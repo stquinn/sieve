@@ -579,6 +579,7 @@ export class SieveWorkspace {
             } else {
               const activeTab = this.#activeTab
               const fresh = activeTab ? !activeTab.hasActivated : true
+              // Read returning viewState strictly from teardown record to avoid race with fresh editor selection
               const last = activeTab?.hasActivated ? activeTab.viewState : null
               ed.activated({ scroll, fresh, last })
               if (activeTab) activeTab.markActivated()
