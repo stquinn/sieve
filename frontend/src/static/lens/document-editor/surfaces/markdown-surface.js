@@ -247,6 +247,19 @@ export class MarkdownSurface extends AbstractSurface {
     }
   }
 
+  /**
+   * @override
+   * Captures current textarea selection as view state for tab preservation.
+   * @returns {{caret: number, range: {from: number, to: number}, selection: {from: number, to: number}}|null}
+   */
+  viewState() {
+    const ta = this.#textarea
+    if (!ta) return null
+    const from = ta.selectionStart || 0
+    const to = ta.selectionEnd || from
+    return { caret: from, range: { from, to }, selection: { from, to } }
+  }
+
   /** Restores focus/selection from a SelectionContext coordinate. Markdown is the
    *  degenerate whole-text case: map the DOCUMENT coordinate back onto the
    *  textarea. No blockCursor — markdown has no block-inner cursor.
@@ -256,8 +269,14 @@ export class MarkdownSurface extends AbstractSurface {
     if (!ta) return
     ta.focus()
     const len = ta.value.length
-    const from = Math.min((ctx && ctx.caret != null) ? ctx.caret : 0, len)
-    const to = Math.min((ctx && ctx.range) ? ctx.range.to : from, len)
+    const from = Math.min(
+      (ctx && ctx.caret != null) ? ctx.caret : ((ctx && /** @type {any} */ (ctx).from != null) ? /** @type {any} */ (ctx).from : 0),
+      len
+    )
+    const to = Math.min(
+      (ctx && ctx.range && ctx.range.to != null) ? ctx.range.to : ((ctx && /** @type {any} */ (ctx).to != null) ? /** @type {any} */ (ctx).to : from),
+      len
+    )
     try { ta.selectionStart = from; ta.selectionEnd = to } catch (_) {}
   }
 
@@ -269,7 +288,10 @@ export class MarkdownSurface extends AbstractSurface {
     const ta = this.#textarea
     if (!ta) return
     if (!fresh && last) {
-      const ctx = /** @type {any} */ (last.selection || last)
+      const raw = /** @type {any} */ (last.selection || last)
+      const ctx = (raw && raw.caret != null)
+        ? raw
+        : { caret: raw?.from ?? raw?.caret ?? null, range: (raw?.from != null && raw?.to != null) ? { from: raw.from, to: raw.to } : raw?.range ?? null }
       this.applyPosition(ctx)
       this.applyScroll(scroll)
       return
@@ -306,6 +328,7 @@ export class MarkdownSurface extends AbstractSurface {
     const width = ta.clientWidth ? (ta.clientWidth - padLeft - padRight) : parseFloat(cs.width)
     if (!width || width <= 0) return 0
 
+    const padTop = parseFloat(cs.paddingTop) || 0
     const mirror = document.createElement('div')
     mirror.style.position = 'absolute'
     mirror.style.visibility = 'hidden'
@@ -323,26 +346,40 @@ export class MarkdownSurface extends AbstractSurface {
     mirror.style.whiteSpace = 'pre-wrap'
     mirror.style.wordWrap = 'break-word'
     mirror.style.boxSizing = 'content-box'
-    mirror.style.padding = '0'
+    mirror.style.paddingTop = cs.paddingTop || '0px'
+    mirror.style.paddingLeft = '0'
+    mirror.style.paddingRight = '0'
+    mirror.style.paddingBottom = '0'
     mirror.style.border = 'none'
 
     document.body.appendChild(mirror)
+    mirror.textContent = 'M'
+    if (mirror.offsetHeight === 0) {
+      mirror.remove()
+      return 0
+    }
+    const lineH = Math.max(1, mirror.offsetHeight - padTop)
+
     const text = ta.value
-    let low = 0
+    let low = 1
     let high = text.length
     let best = 0
+    let found = false
 
     while (low <= high) {
       const mid = Math.floor((low + high) / 2)
       mirror.textContent = text.slice(0, mid)
       const h = mirror.offsetHeight
-      if (h <= scroll) {
-        best = mid
-        low = mid + 1
-      } else {
+      const rowTop = h - lineH
+      if (rowTop >= scroll) {
+        best = mid - 1
+        found = true
         high = mid - 1
+      } else {
+        low = mid + 1
       }
     }
+    if (!found) best = text.length
     mirror.remove()
     return best
   }

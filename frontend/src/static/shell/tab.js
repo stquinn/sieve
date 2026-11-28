@@ -149,15 +149,46 @@ export class SieveTab {
    * follower model is discarded. Idempotent.
    */
   detachMount() {
+    if (this.#mount && this.#mount.getSelectionContext()) {
+      this.#lastSelectionContext = this.#mount.getSelectionContext()
+    }
     if (this.#unsubAdvert) { this.#unsubAdvert(); this.#unsubAdvert = null }
     if (this.#mount) { this.#mount.close(); this.#mount = null }
   }
 
   /**
-   * The last advert the mounted lens made.
+   * The last advert the mounted lens made, or the recorded selection context.
    * @returns {any|null}
    */
-  getSelectionContext() { return this.#mount ? this.#mount.getSelectionContext() : this.#lastSelectionContext }
+  getSelectionContext() {
+    if (this.#editor && typeof this.#editor.getSelectionContext === 'function') {
+      const fromEd = this.#editor.getSelectionContext()
+      if (fromEd && (fromEd.caret != null || fromEd.range != null || fromEd.selection != null)) return fromEd
+    }
+    const live = this.#mount ? this.#mount.getSelectionContext() : null
+    if (live && (live.caret != null || live.range != null || live.selection != null)) return live
+    return this.#lastSelectionContext
+  }
+
+  /**
+   * Records the selection context to survive across mount detaches.
+   * @param {any} ctx
+   */
+  recordSelectionContext(ctx) {
+    if (ctx) this.#lastSelectionContext = ctx
+  }
+
+  /**
+   * Detaches the editor from this tab, capturing its selection coordinate.
+   */
+  detachEditor() {
+    if (this.#editor && typeof this.#editor.getSelectionContext === 'function') {
+      const ctx = this.#editor.getSelectionContext()
+      if (ctx) this.#lastSelectionContext = ctx
+    }
+    if (this.#unsubEditor) { this.#unsubEditor(); this.#unsubEditor = null }
+    this.#editor = null
+  }
 
   /**
    * Takes up the editor's event stream so the Tab self-records mode on each flip.

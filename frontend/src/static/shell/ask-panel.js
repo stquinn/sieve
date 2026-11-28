@@ -180,8 +180,7 @@ export class AskPanel {
     // chip must not arrive 100ms after the panel it belongs to.
     this.#renderSubject()
     this.#refreshLabel()
-    const composer = this.#composer
-    setTimeout(() => composer.focus(), 50)
+    if (this.#composer) this.#composer.focus()
   }
 
   /** Jumps back to the editor, hiding the panel unless it is held open,
@@ -227,8 +226,7 @@ export class AskPanel {
     this.#focusReturn = null
     this.#lastContext = this.#ws.getSelectionContext()
     this.#renderSubject()
-    const composer = this.#composer
-    setTimeout(() => composer.focus(), 50)
+    if (this.#composer) this.#composer.focus()
   }
 
   /**

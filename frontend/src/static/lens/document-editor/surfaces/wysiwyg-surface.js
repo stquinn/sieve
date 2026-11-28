@@ -1521,6 +1521,24 @@ export class WysiwygSurface extends AbstractSurface {
    * caret/range is re-resolved against the current doc size.
    * @param {Partial<import('../selection-model.js').SelectionContext>|null} ctx
    */
+  /**
+   * @override
+   * Captures current selection range/caret as view state for tab preservation.
+   * @returns {{caret: number, range: {from: number, to: number}, selection: {from: number, to: number}}|null}
+   */
+  viewState() {
+    const ed = /** @type {any} */ (this.editorPane)
+    if (!ed || !ed.state || !ed.state.selection) return null
+    const { from, to } = ed.state.selection
+    return { caret: from, range: { from, to }, selection: { from, to } }
+  }
+
+  /**
+   * Restores focus/selection coordinate onto the surface. A coordinate
+   * carrying a blockCursor restores INSIDE that block; otherwise the DOCUMENT
+   * caret/range is re-resolved against the current doc size.
+   * @param {Partial<import('../selection-model.js').SelectionContext>|null} ctx
+   */
   applyPosition(ctx) {
     // (a) block-inner cursor.
     if (ctx && ctx.blockId && ctx.blockCursor != null) {
@@ -1547,7 +1565,10 @@ export class WysiwygSurface extends AbstractSurface {
     if (ed) {
       if (ed.view && typeof ed.view.focus === 'function') ed.view.focus()
       const size = ed.state.doc.content.size
-      const c = ctx && ctx.range ? ctx.range : { from: ctx && ctx.caret, to: ctx && ctx.caret }
+      const c = (ctx && ctx.range)
+        ? ctx.range
+        : { from: (ctx && ctx.caret != null) ? ctx.caret : (ctx && /** @type {any} */ (ctx).from != null ? /** @type {any} */ (ctx).from : null),
+            to: (ctx && ctx.caret != null) ? ctx.caret : (ctx && /** @type {any} */ (ctx).to != null ? /** @type {any} */ (ctx).to : null) }
       const from = Math.min(c.from != null ? c.from : 0, size)
       const to = Math.min(c.to != null ? c.to : from, size)
       try { ed.commands.setTextSelection({ from: from, to: to }) } catch (_) {}
@@ -1562,7 +1583,10 @@ export class WysiwygSurface extends AbstractSurface {
     const ed = /** @type {any} */ (this.editorPane)
     if (!ed) return
     if (!fresh && last) {
-      const ctx = /** @type {any} */ (last.selection || last)
+      const raw = /** @type {any} */ (last.selection || last)
+      const ctx = (raw && raw.caret != null)
+        ? raw
+        : { caret: raw?.from ?? raw?.caret ?? null, range: (raw?.from != null && raw?.to != null) ? { from: raw.from, to: raw.to } : raw?.range ?? null }
       this.applyPosition(ctx)
       this.applyScroll(scroll)
       return

@@ -1792,6 +1792,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
 
     const fakeContext = { caret: 42, range: { from: 42, to: 42 }, scroll: 80 }
     tab.recordViewState({ selection: fakeContext })
+    vi.spyOn(ed, 'getSelectionContext').mockReturnValue(fakeContext)
     ed.activated.mockClear()
 
     // Switch away to a prompt tab
@@ -1804,7 +1805,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     w.initEditor(el, 'doc-a')
     await settle()
 
-    expect(ed.activated).toHaveBeenCalledWith({ scroll: 80, fresh: false, last: { selection: fakeContext } })
+    expect(ed.activated).toHaveBeenCalledWith({ scroll: 80, fresh: false, last: fakeContext })
   })
 
   describe('WysiwygSurface, MarkdownSurface, and ChatLens activation caret and scroll placement', () => {
