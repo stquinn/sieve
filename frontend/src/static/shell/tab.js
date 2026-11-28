@@ -45,9 +45,6 @@ export class SieveTab {
   /** @type {boolean} whether this tab has completed an activation in this session */
   #hasActivated = false
 
-  /** @type {any|null} the last selection advert seen; survives mount detachment */
-  #lastSelectionContext = null
-
   /** @type {(() => void)|null} unsubscribe from the attached editor's event stream */
   #unsubEditor = null
 
@@ -139,7 +136,6 @@ export class SieveTab {
     if (this.#unsubAdvert) { this.#unsubAdvert(); this.#unsubAdvert = null }
     this.#mount = mount
     this.#unsubAdvert = mount.onSelectionAdvert((ctx) => {
-      this.#lastSelectionContext = ctx
       this.#notifySelectionListeners(ctx)
     })
   }
@@ -149,45 +145,16 @@ export class SieveTab {
    * follower model is discarded. Idempotent.
    */
   detachMount() {
-    if (this.#mount && this.#mount.getSelectionContext()) {
-      this.#lastSelectionContext = this.#mount.getSelectionContext()
-    }
     if (this.#unsubAdvert) { this.#unsubAdvert(); this.#unsubAdvert = null }
     if (this.#mount) { this.#mount.close(); this.#mount = null }
   }
 
   /**
-   * The last advert the mounted lens made, or the recorded selection context.
+   * The last advert the mounted lens made, or null when none was.
    * @returns {any|null}
    */
   getSelectionContext() {
-    if (this.#editor && typeof this.#editor.getSelectionContext === 'function') {
-      const fromEd = this.#editor.getSelectionContext()
-      if (fromEd && (fromEd.caret != null || fromEd.range != null || fromEd.selection != null)) return fromEd
-    }
-    const live = this.#mount ? this.#mount.getSelectionContext() : null
-    if (live && (live.caret != null || live.range != null || live.selection != null)) return live
-    return this.#lastSelectionContext
-  }
-
-  /**
-   * Records the selection context to survive across mount detaches.
-   * @param {any} ctx
-   */
-  recordSelectionContext(ctx) {
-    if (ctx) this.#lastSelectionContext = ctx
-  }
-
-  /**
-   * Detaches the editor from this tab, capturing its selection coordinate.
-   */
-  detachEditor() {
-    if (this.#editor && typeof this.#editor.getSelectionContext === 'function') {
-      const ctx = this.#editor.getSelectionContext()
-      if (ctx) this.#lastSelectionContext = ctx
-    }
-    if (this.#unsubEditor) { this.#unsubEditor(); this.#unsubEditor = null }
-    this.#editor = null
+    return this.#mount ? this.#mount.getSelectionContext() : null
   }
 
   /**

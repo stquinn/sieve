@@ -1790,22 +1790,26 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     await settle()
     expect(tab.hasActivated).toBe(true)
 
-    const fakeContext = { caret: 42, range: { from: 42, to: 42 }, scroll: 80 }
-    tab.recordViewState({ selection: fakeContext })
-    vi.spyOn(ed, 'getSelectionContext').mockReturnValue(fakeContext)
-    ed.activated.mockClear()
+    const savedViewState = { caret: 42, range: { from: 42, to: 42 }, selection: { from: 42, to: 42 } }
+    Object.defineProperty(ed, 'viewState', { get: () => savedViewState })
 
-    // Switch away to a prompt tab
-    const tabB = w.openTab('doc-b', 'prompt')
-    tabB.attachMount(hostMount('doc-b', 'prompt'))
+    // Switch away to doc-b (destroys ed, recording ed.viewState into tab.viewState, sets currentUuid to doc-b)
     w.initEditor(document.createElement('div'), 'doc-b', 'markdown', 'prompt')
-    await settle()
+    expect(tab.viewState).toBe(savedViewState)
+
+    // Build real second editor for doc-a on return; do NOT stub getSelectionContext
+    const mount2 = hostMount('doc-a', 'note')
+    vi.spyOn(mount2, 'load').mockResolvedValue({ body: '', meta: { mode: 'wysiwyg' }, scroll: 80, version: 0, presenting: false })
+    tab.attachMount(mount2)
+    const ed2 = new FakeSurfaceNoteEditor('doc-a', { provider: fakeProvider() })
+    vi.spyOn(ed2, 'activated')
+    tab.attachEditor(ed2)
 
     // Switch back to doc-a
     w.initEditor(el, 'doc-a')
     await settle()
 
-    expect(ed.activated).toHaveBeenCalledWith({ scroll: 80, fresh: false, last: fakeContext })
+    expect(ed2.activated).toHaveBeenCalledWith({ scroll: 80, fresh: false, last: savedViewState })
   })
 
   describe('WysiwygSurface, MarkdownSurface, and ChatLens activation caret and scroll placement', () => {

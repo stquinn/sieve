@@ -422,9 +422,6 @@ export class SieveWorkspace {
     // The ONE place a tab's editor goes away: pull its scroll coordinate and flush
     // it BEFORE the SelectionModel holding it is destroyed.
         this.#persistScroll(prev)
-        if (typeof prev.editor.getSelectionContext === 'function') {
-          prev.recordSelectionContext(prev.editor.getSelectionContext())
-        }
         prev.recordViewState(prev.editor.viewState)
         prev.editor.destroy()
         prev.detachEditor()
@@ -582,7 +579,7 @@ export class SieveWorkspace {
             } else {
               const activeTab = this.#activeTab
               const fresh = activeTab ? !activeTab.hasActivated : true
-              const last = activeTab ? (activeTab.getSelectionContext() || activeTab.viewState) : null
+              const last = activeTab?.hasActivated ? activeTab.viewState : null
               ed.activated({ scroll, fresh, last })
               if (activeTab) activeTab.markActivated()
             }

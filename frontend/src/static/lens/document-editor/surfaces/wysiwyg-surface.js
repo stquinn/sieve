@@ -1515,13 +1515,6 @@ export class WysiwygSurface extends AbstractSurface {
   }
 
   /**
-   * Restores focus/selection from a SelectionContext coordinate — the symmetric
-   * WRITE of feedSelection. A ctx naming a block that hosts an inner editor AND
-   * carrying a blockCursor restores INSIDE that block; otherwise the DOCUMENT
-   * caret/range is re-resolved against the current doc size.
-   * @param {Partial<import('../selection-model.js').SelectionContext>|null} ctx
-   */
-  /**
    * @override
    * Captures current selection range/caret as view state for tab preservation.
    * @returns {{caret: number, range: {from: number, to: number}, selection: {from: number, to: number}}|null}
