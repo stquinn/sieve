@@ -735,7 +735,7 @@ export class AbstractEditor extends Lens {
 
   /** Restores focus/selection from a SelectionContext coordinate — the WRITE side
    *  of getSelectionContext. Safe no-op when no surface is mounted.
-   *  @param {import('./document-editor/selection-model.js').SelectionContext} ctx */
+   *  @param {Partial<import('./document-editor/selection-model.js').SelectionContext>|null} ctx */
   applyPosition(ctx) {
     if (!this.#surface) return
     this.#surface.applyPosition(ctx)

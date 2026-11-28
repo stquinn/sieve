@@ -260,7 +260,7 @@ export class AbstractSurface {
    * WRITE side of feedSelection. The concrete surface turns the plain coordinate
    * back into a PM selection / block-inner focus / textarea focus. Base surfaces
    * have no live view, so the default is a no-op focus fallback.
-   * @param {import('./document-editor/selection-model.js').SelectionContext} ctx
+   * @param {Partial<import('./document-editor/selection-model.js').SelectionContext>|null} ctx
    */
   applyPosition(ctx) { /* base: nothing to focus */ }
 

@@ -250,10 +250,27 @@ export class MarkdownSurface extends AbstractSurface {
   /** Restores focus/selection from a SelectionContext coordinate. Markdown is the
    *  degenerate whole-text case: map the DOCUMENT coordinate back onto the
    *  textarea. No blockCursor — markdown has no block-inner cursor.
-   *  @param {import('../selection-model.js').SelectionContext} ctx */
+   *  @param {Partial<import('../selection-model.js').SelectionContext>|null} ctx */
   applyPosition(ctx) {
     const ta = this.#textarea
     if (!ta) return
+    if (ctx && ctx.caret == null && !ctx.range && (ctx.scroll || 0) > 0) {
+      const scroll = ta.scrollTop > 0 ? ta.scrollTop : (ctx.scroll || 0)
+      const rawLh = (typeof window !== 'undefined' && window.getComputedStyle)
+        ? window.getComputedStyle(ta).lineHeight
+        : ta.style.lineHeight
+      const parsedLh = parseFloat(rawLh)
+      const lineHeight = (rawLh && rawLh.endsWith('px') && parsedLh > 0)
+        ? parsedLh
+        : (parsedLh >= 8 ? parsedLh : 24)
+      const lines = ta.value.split('\n')
+      const targetLine = Math.min(Math.max(0, Math.floor(scroll / lineHeight)), Math.max(0, lines.length - 1))
+      let offset = 0
+      for (let i = 0; i < targetLine; i++) offset += lines[i].length + 1
+      try { ta.selectionStart = offset; ta.selectionEnd = offset } catch (_) {}
+      ta.focus({ preventScroll: true })
+      return
+    }
     ta.focus()
     const len = ta.value.length
     const from = Math.min((ctx && ctx.caret != null) ? ctx.caret : 0, len)

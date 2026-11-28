@@ -530,6 +530,7 @@ export class SieveWorkspace {
       return
     }
 
+    const isNewOpen = uuid !== this.#currentUuid
     // Set the staleness guard SYNCHRONOUSLY before the fetch: the load's `.then`
     // re-checks it, so a later init supersedes this load.
     this.#currentUuid = uuid
@@ -571,8 +572,14 @@ export class SieveWorkspace {
             if (this.#currentUuid !== uuid) return
             this.#activeTab?.recordPresenting(ed.presenting)
             this.#mirrorPresenting()
-            // 0 for a never-seen tab is where its surface opens a container, so one call serves both.
-            ed.restoreScroll(data.scroll || 0)
+            const scroll = data.scroll || 0
+            if (isNewOpen) {
+              ed.applyPosition(scroll > 0
+                ? { caret: null, range: null, scroll }
+                : { caret: 0, range: { from: 0, to: 0 }, scroll: 0 })
+            } else {
+              ed.restoreScroll(scroll)
+            }
           })
         })
       })
@@ -892,7 +899,10 @@ export class SieveWorkspace {
 
   /** @param {SieveTab|null} tab */
   #setActiveTab(tab) {
-    if (this.#activeTab === tab) return
+    if (this.#activeTab === tab) {
+      this.#askPanel?.pinFor(tab && SieveWorkspace.#LENSES.lookup(tab.kind).pinsAskPanel ? tab.uuid : null)
+      return
+    }
     this.#activeTab = tab
     this.#switchSelectionSource(tab)
     this.#notifyActiveTabListeners()

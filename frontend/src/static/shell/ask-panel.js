@@ -205,7 +205,14 @@ export class AskPanel {
    */
   pinFor(container) {
     const want = container || ''
-    if (!this.#panel || !this.#composer || want === this.#pinnedFor) return
+    if (!this.#panel || !this.#composer) return
+    if (want === this.#pinnedFor) {
+      if (want) {
+        const composer = this.#composer
+        setTimeout(() => composer.focus(), 50)
+      }
+      return
+    }
     if (!this.#pinnedFor) this.#openBeforePin = !this.#pinned && this.#panel.classList.contains('is-open')
     this.#pinnedFor = want
     this.#present()

@@ -659,7 +659,18 @@ export class WysiwygSurface extends AbstractSurface {
    * @override — the shell scroller's current position, or null when absent.
    * @returns {number|null}
    */
-  feedScroll() { return this.#scroller ? this.#scroller.scrollTop : null }
+  feedScroll() {
+    const scroller = this.#resolveScroller()
+    return scroller ? scroller.scrollTop : null
+  }
+
+  /** @returns {HTMLElement|null} */
+  #resolveScroller() {
+    if (this.#scroller) return this.#scroller
+    const ed = /** @type {any} */ (this.editorPane)
+    const dom = ed && ed.view && ed.view.dom
+    return (dom && typeof dom.closest === 'function') ? dom.closest('#htmx-editor') : null
+  }
 
   /**
    * @override — restores (or parks) the shell scroller. Deferred two animation
@@ -670,7 +681,7 @@ export class WysiwygSurface extends AbstractSurface {
    */
   applyScroll(value) {
     if (value == null) return
-    const scroller = this.#scroller
+    const scroller = this.#resolveScroller()
     if (!scroller) return
     requestAnimationFrame(function () {
       requestAnimationFrame(function () { scroller.scrollTop = value })
@@ -1508,7 +1519,7 @@ export class WysiwygSurface extends AbstractSurface {
    * WRITE of feedSelection. A ctx naming a block that hosts an inner editor AND
    * carrying a blockCursor restores INSIDE that block; otherwise the DOCUMENT
    * caret/range is re-resolved against the current doc size.
-   * @param {import('../selection-model.js').SelectionContext} ctx
+   * @param {Partial<import('../selection-model.js').SelectionContext>|null} ctx
    */
   applyPosition(ctx) {
     // (a) block-inner cursor.
@@ -1533,14 +1544,37 @@ export class WysiwygSurface extends AbstractSurface {
     // (b) doc caret/range re-resolved against the CURRENT doc: a captured Selection
     // is bound to its doc instance and would throw if anything edited in between.
     const ed = /** @type {any} */ (this.editorPane)
-    if (ed) {
-      ed.view.focus()
-      const size = ed.state.doc.content.size
-      const c = ctx && ctx.range ? ctx.range : { from: ctx && ctx.caret, to: ctx && ctx.caret }
-      const from = Math.min(c.from != null ? c.from : 0, size)
-      const to = Math.min(c.to != null ? c.to : from, size)
-      try { ed.commands.setTextSelection({ from: from, to: to }) } catch (_) {}
+    if (!ed) return
+    if (ctx && ctx.caret == null && !ctx.range && (ctx.scroll || 0) > 0) {
+      const scroll = ctx.scroll || 0
+      const scroller = this.#resolveScroller()
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (this.editorPane !== ed) return
+          if (scroller) scroller.scrollTop = scroll
+          const rect = (scroller && scroller.getBoundingClientRect)
+            ? scroller.getBoundingClientRect()
+            : (ed.view && ed.view.dom && ed.view.dom.getBoundingClientRect ? ed.view.dom.getBoundingClientRect() : null)
+          const coords = { left: (rect ? rect.left : 0) + 1, top: (rect ? rect.top : 0) + 1 }
+          const hit = (ed.view && typeof ed.view.posAtCoords === 'function')
+            ? ed.view.posAtCoords(coords)
+            : null
+          const size = ed.state.doc.content.size
+          const pos = Math.min(Math.max(0, (hit && typeof hit.pos === 'number') ? hit.pos : 0), size)
+          try { ed.commands.setTextSelection({ from: pos, to: pos }) } catch (_) {}
+          if (ed.view && typeof ed.view.focus === 'function') ed.view.focus({ preventScroll: true })
+          if (ed.view && ed.view.dom && typeof ed.view.dom.focus === 'function') ed.view.dom.focus({ preventScroll: true })
+        })
+      })
+      return
     }
+    if (ed.view && typeof ed.view.focus === 'function') ed.view.focus()
+    if (ed.view && ed.view.dom && typeof ed.view.dom.focus === 'function') ed.view.dom.focus()
+    const size = ed.state.doc.content.size
+    const c = ctx && ctx.range ? ctx.range : { from: ctx && ctx.caret, to: ctx && ctx.caret }
+    const from = Math.min(c.from != null ? c.from : 0, size)
+    const to = Math.min(c.to != null ? c.to : from, size)
+    try { ed.commands.setTextSelection({ from: from, to: to }) } catch (_) {}
   }
 
   /** Ordered top-level sieve-block descriptors — the read-only-region fold input.
