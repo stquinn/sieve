@@ -733,6 +733,17 @@ export class AbstractEditor extends Lens {
     return this.#surface ? this.#surface.pasteEntries(entries) : Promise.resolve('none')
   }
 
+  /**
+   * Called when this editor's tab is activated / presented.
+   * Routes activation to the mounted surface.
+   * @override
+   * @param {{scroll?: number, fresh?: boolean, last?: unknown}} [info]
+   */
+  activated(info) {
+    if (!this.#surface) return
+    this.#surface.activated(info)
+  }
+
   /** Restores focus/selection from a SelectionContext coordinate — the WRITE side
    *  of getSelectionContext. Safe no-op when no surface is mounted.
    *  @param {Partial<import('./document-editor/selection-model.js').SelectionContext>|null} ctx */

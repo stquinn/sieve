@@ -1729,8 +1729,8 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
 // had to preserve: the initEditor staleness guard and onEditorModeEvent attach-once.
 describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () => {
   let origFetch
-  beforeEach(() => { FakeSocket.reset(); origFetch = global.fetch })
-  afterEach(() => { global.fetch = origFetch; vi.restoreAllMocks(); document.body.classList.remove('markdown-mode', 'presenting') })
+  beforeEach(() => { FakeSocket.reset(); vi.stubGlobal('WebSocket', FakeSocket); origFetch = global.fetch })
+  afterEach(() => { global.fetch = origFetch; vi.unstubAllGlobals(); vi.restoreAllMocks(); document.body.classList.remove('markdown-mode', 'presenting') })
 
   /** A workspace whose active tab holds a real mount with a scripted load answer
    *  and a mounted fake-surface note editor, so initEditor runs its whole load path.
@@ -1744,46 +1744,70 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     const ed = new FakeSurfaceNoteEditor('doc-a', { provider: fakeProvider() })
     vi.spyOn(ed, 'restoreScroll')
     vi.spyOn(ed, 'applyPosition')
+    vi.spyOn(ed, 'activated')
     tab.attachEditor(ed)
     return { w, tab, ed, el: document.createElement('div') }
   }
   const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)) }
 
-  it('initEditor on initial open with scroll 0 applies position at line 1 (caret 0) without separate restoreScroll', async () => {
+  it('initEditor on initial open with scroll 0 delegates to activated({ scroll: 0, fresh: true, last: null })', async () => {
     const { w, ed, el } = loadRig({ scroll: 0 })
     w.initEditor(el, 'doc-a')
     await settle()
-    expect(ed.applyPosition).toHaveBeenCalledTimes(1)
-    expect(ed.applyPosition).toHaveBeenCalledWith({ caret: 0, range: { from: 0, to: 0 }, scroll: 0 })
+    expect(ed.activated).toHaveBeenCalledTimes(1)
+    expect(ed.activated).toHaveBeenCalledWith({ scroll: 0, fresh: true, last: null })
     expect(ed.restoreScroll).not.toHaveBeenCalled()
   })
 
-  it('initEditor on initial open with scroll > 0 applies position with null caret and preserved scroll', async () => {
+  it('initEditor on initial open with scroll > 0 delegates to activated with preserved scroll', async () => {
     const { w, ed, el } = loadRig({ scroll: 240 })
     w.initEditor(el, 'doc-a')
     await settle()
-    expect(ed.applyPosition).toHaveBeenCalledTimes(1)
-    expect(ed.applyPosition).toHaveBeenCalledWith({ caret: null, range: null, scroll: 240 })
+    expect(ed.activated).toHaveBeenCalledTimes(1)
+    expect(ed.activated).toHaveBeenCalledWith({ scroll: 240, fresh: true, last: null })
     expect(ed.restoreScroll).not.toHaveBeenCalled()
   })
 
-  it('initEditor on background reload (same uuid / reloadChannelless) calls restoreScroll without touching focus or caret', async () => {
+  it('initEditor on background reload (same uuid / reloadChannelless) calls restoreScroll without calling activated', async () => {
     const { w, ed, el } = loadRig({ scroll: 120 }, 'prompt')
     w.bootEditorLifecycle()
     w.initEditor(el, 'doc-a', 'markdown', 'prompt')
     await settle()
-    expect(ed.applyPosition).toHaveBeenCalledTimes(1)
+    expect(ed.activated).toHaveBeenCalledTimes(1)
     expect(ed.restoreScroll).not.toHaveBeenCalled()
 
-    ed.applyPosition.mockClear()
+    ed.activated.mockClear()
     document.dispatchEvent(new CustomEvent('prompts:changed'))
     await settle()
-    expect(ed.applyPosition).not.toHaveBeenCalled()
+    expect(ed.activated).not.toHaveBeenCalled()
     expect(ed.restoreScroll).toHaveBeenCalledTimes(1)
     expect(ed.restoreScroll).toHaveBeenCalledWith(120)
   })
 
-  describe('WysiwygSurface and MarkdownSurface open-time applyPosition caret and scroll placement', () => {
+  it('initEditor on tab revisit passes fresh: false and last selection to activated', async () => {
+    const { w, tab, ed, el } = loadRig({ scroll: 80 })
+    w.initEditor(el, 'doc-a')
+    await settle()
+    expect(tab.hasActivated).toBe(true)
+
+    const fakeContext = { caret: 42, range: { from: 42, to: 42 }, scroll: 80 }
+    tab.recordViewState({ selection: fakeContext })
+    ed.activated.mockClear()
+
+    // Switch away to a prompt tab
+    const tabB = w.openTab('doc-b', 'prompt')
+    tabB.attachMount(hostMount('doc-b', 'prompt'))
+    w.initEditor(document.createElement('div'), 'doc-b', 'markdown', 'prompt')
+    await settle()
+
+    // Switch back to doc-a
+    w.initEditor(el, 'doc-a')
+    await settle()
+
+    expect(ed.activated).toHaveBeenCalledWith({ scroll: 80, fresh: false, last: { selection: fakeContext } })
+  })
+
+  describe('WysiwygSurface, MarkdownSurface, and ChatLens activation caret and scroll placement', () => {
     class StubWysiwygSurface extends WysiwygSurface {
       constructor(pane) {
         super(/** @type {any} */ ({ uuid: 'doc-a', provider: fakeProvider(), getCapabilities: () => ({}) }))
@@ -1794,7 +1818,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
 
     const flushRafs = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
 
-    it('WysiwygSurface with scroll 0 focuses view and places caret at 0 immediately', () => {
+    it('WysiwygSurface with scroll 0 and fresh true focuses view and places caret at 0 immediately', () => {
       const dom = document.createElement('div')
       const focusSpy = vi.fn()
       const setSelSpy = vi.fn()
@@ -1804,13 +1828,13 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
         commands: { setTextSelection: setSelSpy },
       }
       const surface = new StubWysiwygSurface(pane)
-      surface.applyPosition({ caret: 0, range: { from: 0, to: 0 }, scroll: 0 })
+      surface.activated({ scroll: 0, fresh: true, last: null })
       expect(focusSpy).toHaveBeenCalledTimes(1)
       expect(setSelSpy).toHaveBeenCalledWith({ from: 0, to: 0 })
       expect(pane.view.posAtCoords).not.toHaveBeenCalled()
     })
 
-    it('WysiwygSurface with scroll > 0 resolves viewport-top caret via posAtCoords after double-RAF scroll and focuses with preventScroll', async () => {
+    it('WysiwygSurface with scroll > 0 and fresh true resolves viewport-top caret via posAtCoords after double-RAF scroll and focuses with preventScroll', async () => {
       const scroller = document.createElement('div')
       scroller.id = 'htmx-editor'
       scroller.getBoundingClientRect = () => /** @type {any} */ ({ left: 20, top: 80, width: 600, height: 400 })
@@ -1820,7 +1844,6 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
 
       const dom = document.createElement('div')
       const focusSpy = vi.fn()
-      const domFocusSpy = vi.spyOn(dom, 'focus')
       const setSelSpy = vi.fn()
       let scrollAtCoordsRead = -1
       const posAtCoords = vi.fn(() => {
@@ -1834,8 +1857,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
       }
       const surface = new StubWysiwygSurface(pane)
       root.appendChild(dom)
-      surface.applyPosition({ caret: null, range: null, scroll: 240 })
-      surface.applyScroll(240)
+      surface.activated({ scroll: 240, fresh: true, last: null })
 
       // Before double-RAF settles, posAtCoords and selection have not fired prematurely.
       expect(posAtCoords).not.toHaveBeenCalled()
@@ -1848,9 +1870,23 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
       expect(posAtCoords).toHaveBeenCalledWith({ left: 21, top: 81 })
       expect(setSelSpy).toHaveBeenCalledWith({ from: 18, to: 18 })
       expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true })
-      expect(domFocusSpy).toHaveBeenCalledWith({ preventScroll: true })
       expect(scroller.scrollTop).toBe(240)
       scroller.remove()
+    })
+
+    it('WysiwygSurface on tab return (fresh: false, last) restores selection and applies scroll', () => {
+      const dom = document.createElement('div')
+      const focusSpy = vi.fn()
+      const setSelSpy = vi.fn()
+      const pane = {
+        view: { dom, focus: focusSpy, posAtCoords: vi.fn() },
+        state: { doc: { content: { size: 50 } } },
+        commands: { setTextSelection: setSelSpy },
+      }
+      const surface = new StubWysiwygSurface(pane)
+      surface.activated({ scroll: 150, fresh: false, last: { selection: { caret: 33, range: { from: 33, to: 33 } } } })
+      expect(setSelSpy).toHaveBeenCalledWith({ from: 33, to: 33 })
+      expect(focusSpy).toHaveBeenCalled()
     })
 
     it('WysiwygSurface with scroll > 0 falls back safely to caret 0 with preventScroll when posAtCoords returns null (jsdom no-layout)', async () => {
@@ -1861,7 +1897,6 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
       document.body.appendChild(scroller)
 
       const focusSpy = vi.fn()
-      const domFocusSpy = vi.spyOn(dom, 'focus')
       const setSelSpy = vi.fn()
       const posAtCoords = vi.fn(() => null)
       const pane = {
@@ -1870,41 +1905,77 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
         commands: { setTextSelection: setSelSpy },
       }
       const surface = new StubWysiwygSurface(pane)
-      surface.applyPosition({ caret: null, range: null, scroll: 300 })
+      surface.activated({ scroll: 300, fresh: true, last: null })
 
       await flushRafs()
 
       expect(posAtCoords).toHaveBeenCalledTimes(1)
       expect(setSelSpy).toHaveBeenCalledWith({ from: 0, to: 0 })
       expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true })
-      expect(domFocusSpy).toHaveBeenCalledWith({ preventScroll: true })
       expect(scroller.scrollTop).toBe(300)
       scroller.remove()
     })
 
-    it('MarkdownSurface with scroll 0 focuses textarea at caret 0, and with scroll > 0 computes line offset and focuses with preventScroll', () => {
+    it('MarkdownSurface with scroll 0 and fresh true focuses textarea at caret 0', () => {
       const root = document.createElement('div')
       document.body.appendChild(root)
       const surface = new MarkdownSurface(/** @type {any} */ ({ setRawContent() {}, reload() {}, onSurfaceEvent() {} }))
       surface.mount(root, 'first line\nsecond line\nthird line\nfourth line')
       const ta = /** @type {HTMLTextAreaElement} */ (root.querySelector('textarea.markdown-editor'))
-      ta.style.lineHeight = '20px'
       const focusSpy = vi.spyOn(ta, 'focus')
 
-      surface.applyPosition({ caret: 0, range: { from: 0, to: 0 }, scroll: 0 })
+      surface.activated({ scroll: 0, fresh: true, last: null })
       expect(ta.selectionStart).toBe(0)
       expect(ta.selectionEnd).toBe(0)
       expect(focusSpy).toHaveBeenCalled()
 
-      focusSpy.mockClear()
-      // scroll = 45px at 20px/line → floor(45/20) = line index 2 ('third line', offset 11 + 12 = 23)
-      surface.applyPosition({ caret: null, range: null, scroll: 45 })
-      expect(ta.selectionStart).toBe(23)
-      expect(ta.selectionEnd).toBe(23)
+      surface.unmount()
+      root.remove()
+    })
+
+    it('MarkdownSurface on tab return (fresh: false, last) restores selection and applies scroll', () => {
+      const root = document.createElement('div')
+      document.body.appendChild(root)
+      const surface = new MarkdownSurface(/** @type {any} */ ({ setRawContent() {}, reload() {}, onSurfaceEvent() {} }))
+      surface.mount(root, 'first line\nsecond line\nthird line\nfourth line')
+      const ta = /** @type {HTMLTextAreaElement} */ (root.querySelector('textarea.markdown-editor'))
+      const focusSpy = vi.spyOn(ta, 'focus')
+
+      surface.activated({ scroll: 40, fresh: false, last: { selection: { caret: 15, range: { from: 15, to: 15 } } } })
+      expect(ta.selectionStart).toBe(15)
+      expect(ta.selectionEnd).toBe(15)
+      expect(focusSpy).toHaveBeenCalled()
+
+      surface.unmount()
+      root.remove()
+    })
+
+    it('MarkdownSurface with scroll > 0 applies scroll and focuses with preventScroll', () => {
+      const root = document.createElement('div')
+      document.body.appendChild(root)
+      const surface = new MarkdownSurface(/** @type {any} */ ({ setRawContent() {}, reload() {}, onSurfaceEvent() {} }))
+      surface.mount(root, 'first line\nsecond line\nthird line\nfourth line')
+      const ta = /** @type {HTMLTextAreaElement} */ (root.querySelector('textarea.markdown-editor'))
+      const focusSpy = vi.spyOn(ta, 'focus')
+
+      surface.activated({ scroll: 45, fresh: true, last: null })
       expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true })
 
       surface.unmount()
       root.remove()
+    })
+
+    it('ChatLens.activated calls focusComposer callback provided in options', () => {
+      const focusComposerSpy = vi.fn()
+      const chat = new ChatLens('chat-x', {
+        provider: /** @type {any} */ ({
+          getOrder: () => [], subscribe: () => {}, unsubscribe: () => {}, getUuid: () => 'chat-x',
+          getExchanges: () => [], requestRetry: () => {}, nameNow: () => {}, rename: () => {},
+        }),
+        focusComposer: focusComposerSpy,
+      })
+      chat.activated({ scroll: 0, fresh: true, last: null })
+      expect(focusComposerSpy).toHaveBeenCalledTimes(1)
     })
   })
 

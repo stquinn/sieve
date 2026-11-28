@@ -193,6 +193,11 @@ export class AskPanel {
     this.#ws.setPosition(this.#focusReturn)
   }
 
+  /** Focuses the composer input. */
+  focusComposer() {
+    if (this.#composer) this.#composer.focus()
+  }
+
   /**
    * Pins the panel open for `container`, writing that container's draft, or,
    * given null or '', releases it to the workspace's draft and to what it was
@@ -205,14 +210,7 @@ export class AskPanel {
    */
   pinFor(container) {
     const want = container || ''
-    if (!this.#panel || !this.#composer) return
-    if (want === this.#pinnedFor) {
-      if (want) {
-        const composer = this.#composer
-        setTimeout(() => composer.focus(), 50)
-      }
-      return
-    }
+    if (!this.#panel || !this.#composer || want === this.#pinnedFor) return
     if (!this.#pinnedFor) this.#openBeforePin = !this.#pinned && this.#panel.classList.contains('is-open')
     this.#pinnedFor = want
     this.#present()

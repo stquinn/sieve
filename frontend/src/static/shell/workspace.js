@@ -454,6 +454,7 @@ export class SieveWorkspace {
         macroCatalog: this.#macroCatalog,
         codeFormattingService: this.#codeFormattingService,
         viewState: tab.viewState,
+        focusComposer: () => this.#askPanel?.focusComposer(),
       }, options)))
     }
     if (reveal && reveal.uuid === uuid && tab.editor) tab.editor.reveal(reveal.leaf, reveal.seek)
@@ -530,7 +531,7 @@ export class SieveWorkspace {
       return
     }
 
-    const isNewOpen = uuid !== this.#currentUuid
+    const isReload = uuid === this.#currentUuid
     // Set the staleness guard SYNCHRONOUSLY before the fetch: the load's `.then`
     // re-checks it, so a later init supersedes this load.
     this.#currentUuid = uuid
@@ -573,12 +574,14 @@ export class SieveWorkspace {
             this.#activeTab?.recordPresenting(ed.presenting)
             this.#mirrorPresenting()
             const scroll = data.scroll || 0
-            if (isNewOpen) {
-              ed.applyPosition(scroll > 0
-                ? { caret: null, range: null, scroll }
-                : { caret: 0, range: { from: 0, to: 0 }, scroll: 0 })
-            } else {
+            if (isReload) {
               ed.restoreScroll(scroll)
+            } else {
+              const activeTab = this.#activeTab
+              const fresh = activeTab ? !activeTab.hasActivated : true
+              const last = activeTab ? (activeTab.getSelectionContext() || activeTab.viewState) : null
+              ed.activated({ scroll, fresh, last })
+              if (activeTab) activeTab.markActivated()
             }
           })
         })
@@ -901,6 +904,9 @@ export class SieveWorkspace {
   #setActiveTab(tab) {
     if (this.#activeTab === tab) {
       this.#askPanel?.pinFor(tab && SieveWorkspace.#LENSES.lookup(tab.kind).pinsAskPanel ? tab.uuid : null)
+      if (tab && SieveWorkspace.#LENSES.lookup(tab.kind).pinsAskPanel && tab.editor) {
+        tab.editor.activated({ fresh: false })
+      }
       return
     }
     this.#activeTab = tab

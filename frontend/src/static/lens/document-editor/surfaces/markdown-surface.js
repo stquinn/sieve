@@ -254,28 +254,97 @@ export class MarkdownSurface extends AbstractSurface {
   applyPosition(ctx) {
     const ta = this.#textarea
     if (!ta) return
-    if (ctx && ctx.caret == null && !ctx.range && (ctx.scroll || 0) > 0) {
-      const scroll = ta.scrollTop > 0 ? ta.scrollTop : (ctx.scroll || 0)
-      const rawLh = (typeof window !== 'undefined' && window.getComputedStyle)
-        ? window.getComputedStyle(ta).lineHeight
-        : ta.style.lineHeight
-      const parsedLh = parseFloat(rawLh)
-      const lineHeight = (rawLh && rawLh.endsWith('px') && parsedLh > 0)
-        ? parsedLh
-        : (parsedLh >= 8 ? parsedLh : 24)
-      const lines = ta.value.split('\n')
-      const targetLine = Math.min(Math.max(0, Math.floor(scroll / lineHeight)), Math.max(0, lines.length - 1))
-      let offset = 0
-      for (let i = 0; i < targetLine; i++) offset += lines[i].length + 1
-      try { ta.selectionStart = offset; ta.selectionEnd = offset } catch (_) {}
-      ta.focus({ preventScroll: true })
-      return
-    }
     ta.focus()
     const len = ta.value.length
     const from = Math.min((ctx && ctx.caret != null) ? ctx.caret : 0, len)
     const to = Math.min((ctx && ctx.range) ? ctx.range.to : from, len)
     try { ta.selectionStart = from; ta.selectionEnd = to } catch (_) {}
+  }
+
+  /**
+   * @override
+   * @param {{scroll?: number, fresh?: boolean, last?: unknown}} [info]
+   */
+  activated({ scroll = 0, fresh = true, last = null } = {}) {
+    const ta = this.#textarea
+    if (!ta) return
+    if (!fresh && last) {
+      const ctx = /** @type {any} */ (last.selection || last)
+      this.applyPosition(ctx)
+      this.applyScroll(scroll)
+      return
+    }
+    if (scroll > 0) {
+      this.applyScroll(scroll)
+      const offset = this.#resolveOffsetAtScroll(ta, scroll)
+      try { ta.selectionStart = offset; ta.selectionEnd = offset } catch (_) {}
+      ta.focus({ preventScroll: true })
+      return
+    }
+    this.applyScroll(0)
+    try { ta.selectionStart = 0; ta.selectionEnd = 0 } catch (_) {}
+    ta.focus()
+  }
+
+  /**
+   * Resolves the character offset at the top of the visible viewport for a scrolled textarea.
+   * Uses geometry/mirror measurement with soft-wrap styles so the caret lands in the viewport
+   * rather than overshooting logical lines on wrapped text.
+   * @param {HTMLTextAreaElement} ta
+   * @param {number} scroll
+   * @returns {number}
+   */
+  #resolveOffsetAtScroll(ta, scroll) {
+    if (!ta || !ta.value || scroll <= 0) return 0
+    if (typeof window === 'undefined' || typeof document === 'undefined' || !document.createElement) return 0
+    const cs = (window.getComputedStyle && typeof window.getComputedStyle === 'function')
+      ? window.getComputedStyle(ta)
+      : null
+    if (!cs) return 0
+    const padLeft = parseFloat(cs.paddingLeft) || 0
+    const padRight = parseFloat(cs.paddingRight) || 0
+    const width = ta.clientWidth ? (ta.clientWidth - padLeft - padRight) : parseFloat(cs.width)
+    if (!width || width <= 0) return 0
+
+    const mirror = document.createElement('div')
+    mirror.style.position = 'absolute'
+    mirror.style.visibility = 'hidden'
+    mirror.style.pointerEvents = 'none'
+    mirror.style.top = '-9999px'
+    mirror.style.left = '-9999px'
+    mirror.style.width = width + 'px'
+    mirror.style.font = cs.font || ''
+    mirror.style.fontFamily = cs.fontFamily
+    mirror.style.fontSize = cs.fontSize
+    mirror.style.fontWeight = cs.fontWeight
+    mirror.style.lineHeight = cs.lineHeight
+    mirror.style.letterSpacing = cs.letterSpacing
+    mirror.style.wordSpacing = cs.wordSpacing
+    mirror.style.whiteSpace = 'pre-wrap'
+    mirror.style.wordWrap = 'break-word'
+    mirror.style.boxSizing = 'content-box'
+    mirror.style.padding = '0'
+    mirror.style.border = 'none'
+
+    document.body.appendChild(mirror)
+    const text = ta.value
+    let low = 0
+    let high = text.length
+    let best = 0
+
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2)
+      mirror.textContent = text.slice(0, mid)
+      const h = mirror.offsetHeight
+      if (h <= scroll) {
+        best = mid
+        low = mid + 1
+      } else {
+        high = mid - 1
+      }
+    }
+    mirror.remove()
+    return best
   }
 
   /**

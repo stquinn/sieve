@@ -1544,9 +1544,30 @@ export class WysiwygSurface extends AbstractSurface {
     // (b) doc caret/range re-resolved against the CURRENT doc: a captured Selection
     // is bound to its doc instance and would throw if anything edited in between.
     const ed = /** @type {any} */ (this.editorPane)
+    if (ed) {
+      if (ed.view && typeof ed.view.focus === 'function') ed.view.focus()
+      const size = ed.state.doc.content.size
+      const c = ctx && ctx.range ? ctx.range : { from: ctx && ctx.caret, to: ctx && ctx.caret }
+      const from = Math.min(c.from != null ? c.from : 0, size)
+      const to = Math.min(c.to != null ? c.to : from, size)
+      try { ed.commands.setTextSelection({ from: from, to: to }) } catch (_) {}
+    }
+  }
+
+  /**
+   * @override
+   * @param {{scroll?: number, fresh?: boolean, last?: unknown}} [info]
+   */
+  activated({ scroll = 0, fresh = true, last = null } = {}) {
+    const ed = /** @type {any} */ (this.editorPane)
     if (!ed) return
-    if (ctx && ctx.caret == null && !ctx.range && (ctx.scroll || 0) > 0) {
-      const scroll = ctx.scroll || 0
+    if (!fresh && last) {
+      const ctx = /** @type {any} */ (last.selection || last)
+      this.applyPosition(ctx)
+      this.applyScroll(scroll)
+      return
+    }
+    if (scroll > 0) {
       const scroller = this.#resolveScroller()
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
@@ -1563,18 +1584,13 @@ export class WysiwygSurface extends AbstractSurface {
           const pos = Math.min(Math.max(0, (hit && typeof hit.pos === 'number') ? hit.pos : 0), size)
           try { ed.commands.setTextSelection({ from: pos, to: pos }) } catch (_) {}
           if (ed.view && typeof ed.view.focus === 'function') ed.view.focus({ preventScroll: true })
-          if (ed.view && ed.view.dom && typeof ed.view.dom.focus === 'function') ed.view.dom.focus({ preventScroll: true })
         })
       })
       return
     }
+    this.applyScroll(0)
+    try { ed.commands.setTextSelection({ from: 0, to: 0 }) } catch (_) {}
     if (ed.view && typeof ed.view.focus === 'function') ed.view.focus()
-    if (ed.view && ed.view.dom && typeof ed.view.dom.focus === 'function') ed.view.dom.focus()
-    const size = ed.state.doc.content.size
-    const c = ctx && ctx.range ? ctx.range : { from: ctx && ctx.caret, to: ctx && ctx.caret }
-    const from = Math.min(c.from != null ? c.from : 0, size)
-    const to = Math.min(c.to != null ? c.to : from, size)
-    try { ed.commands.setTextSelection({ from: from, to: to }) } catch (_) {}
   }
 
   /** Ordered top-level sieve-block descriptors — the read-only-region fold input.
