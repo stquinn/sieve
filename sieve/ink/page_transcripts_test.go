@@ -92,6 +92,18 @@ func (e *transcriptEars) TranscriptChanged(container string, page link.ID) {
 	e.heard = append(e.heard, fmt.Sprintf("%s %s running=%t", page, st.Status, st.Running))
 }
 
+// heardEnd reports whether the last thing heard of page p is that no transcript of it is running.
+func (e *transcriptEars) heardEnd(p link.ID) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i := len(e.heard) - 1; i >= 0; i-- {
+		if strings.HasPrefix(e.heard[i], p.String()+" ") {
+			return strings.HasSuffix(e.heard[i], " running=false")
+		}
+	}
+	return false
+}
+
 func (e *transcriptEars) told() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -138,13 +150,14 @@ func (rig *transcriptsRig) transcript(p link.ID) Transcript {
 	return st
 }
 
-// transcribeAndWait starts transcribing p and waits for the transcript to end.
+// transcribeAndWait starts transcribing p and waits for the transcript to end and for the listener to have
+// heard it end, which it is told after the transcript is no longer running.
 func (rig *transcriptsRig) transcribeAndWait(p link.ID) Transcript {
 	rig.t.Helper()
 	if _, err := rig.transcripts.Transcribe(rig.uuid(), p); err != nil {
 		rig.t.Fatalf("Transcribe(%s): %v", p, err)
 	}
-	waitFor(rig.t, func() bool { return !rig.transcript(p).Running })
+	waitFor(rig.t, func() bool { return !rig.transcript(p).Running && rig.ears.heardEnd(p) })
 	return rig.transcript(p)
 }
 
