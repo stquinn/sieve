@@ -464,8 +464,8 @@ func TestANoHistoryCategoryLeavesExistingHistoryAlone(t *testing.T) {
 	if vs := current.Versions(); len(vs) != 0 {
 		t.Errorf("Versions() = %+v, want none", vs)
 	}
-	if _, err := fs.RetrieveVersion(current, store.VersionRef{ID: "1"}); err == nil {
-		t.Error("RetrieveVersion of a chat succeeded, want an error")
+	if _, err := fs.RetrieveVersion(current, store.VersionRef{ID: "1"}); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("RetrieveVersion of a chat: %v, want os.ErrNotExist", err)
 	}
 	entries, err := os.ReadDir(history)
 	if err != nil || len(entries) != 1 {

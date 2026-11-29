@@ -22,6 +22,7 @@ import (
 	"sieve/sieve"
 	"sieve/sieve/ai"
 	"sieve/sieve/domain"
+	"sieve/sieve/ink"
 	"sieve/sieve/protocol"
 	"sieve/sieve/services"
 	"sieve/store"
@@ -219,6 +220,8 @@ func (a *App) startup(ctx context.Context) {
 		return
 	}
 	fs.MoveFromMachineFolder(domain.Blocks)
+	notebook := ink.NewDigitalNoteKind()
+	fs.MoveKind(notebook.Kind(), domain.Blocks, notebook.ContainerCategory())
 	a.ServiceProvider.Init(fs, a.storePath, a.themesFS)
 	a.Documents = a.ServiceProvider.Documents
 	a.Assets = a.ServiceProvider.Assets

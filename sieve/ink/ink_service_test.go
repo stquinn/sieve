@@ -281,8 +281,8 @@ func TestInkService_ASessionLandsNotesAndStatusListsThem(t *testing.T) {
 	}
 	rig.stopPromptly()
 	expectListed("stopped", rig.svc.Status())
-	if v := rig.expectHeld(records).Versions(); len(v) != 1 {
-		t.Errorf("%d versions after a session that only caught up", len(v))
+	if v := rig.expectHeld(records).Version(); v != 1 {
+		t.Errorf("at version %d after a session that only caught up", v)
 	}
 }
 
@@ -1886,8 +1886,9 @@ func newNotebook(t *testing.T, svc *InkService, title string, d *domain.NoteMeta
 // their .meta on the name they are called by, their summary, and their keywords and categories as
 // their tags; never on content, never for a folder, and never to a search for other kinds. Each is
 // durable, and says its type only when it is a diary chunk. It resolves a Digital Note as the block
-// source does, with its name and summary at container grain, and nothing else; an address of one of
-// its pages opens the note with the page as the leaf to reveal.
+// source does, with its name and summary at container grain, and nothing else; a notebook keeps no
+// history, so an address pinned to a version of one is not found. An address of one of its pages
+// opens the note with the page as the leaf to reveal.
 func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 	rig := newInkRig(t, nil)
 	svc := rig.svc
@@ -1956,6 +1957,13 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 	if _, err := svc.containers.SaveAsset(c, StrokesKey, []byte("{}\n")); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := svc.containers.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := domain.ParseAddress("sieve://" + named + "?version=1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		addr                     domain.Address
 		id, kind, title, summary string
@@ -1970,7 +1978,7 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 		}
 	}
 	for _, addr := range []domain.Address{
-		domain.NewContainerAddress(prose.UUID()), domain.NewContainerAddress(ident.New()), domain.NewLeafAddress(named, "no-such-leaf"),
+		domain.NewContainerAddress(prose.UUID()), domain.NewContainerAddress(ident.New()), domain.NewLeafAddress(named, "no-such-leaf"), pinned,
 	} {
 		if node, err := source.Resolve(addr); !errors.Is(err, domain.ErrNodeNotFound) {
 			t.Errorf("Resolve(%s) = %+v, %v", addr.String(), node, err)

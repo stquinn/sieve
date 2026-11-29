@@ -151,10 +151,11 @@ func (fs *FileStore) pruneVersions(cat store.Category, key, uuid, contentType st
 }
 
 // retrieveVersion reads a body-only snapshot and returns a VersionedStorable. A
-// category that keeps no history has no version to retrieve.
+// category that keeps no history has no version to retrieve, and refuses with an
+// error wrapping os.ErrNotExist, as a version never written does.
 func (fs *FileStore) retrieveVersion(cat store.Category, key, uuid, contentType string, ref store.VersionRef) (store.VersionedStorable, error) {
 	if !fs.keepsHistory(cat) {
-		return store.VersionedStorable{}, fmt.Errorf("filestore: category %s keeps no history", cat.Key)
+		return store.VersionedStorable{}, fmt.Errorf("filestore: category %s keeps no history: %w", cat.Key, os.ErrNotExist)
 	}
 	ver, err := strconv.Atoi(ref.ID)
 	if err != nil {

@@ -10,6 +10,7 @@
 //	{root}/store/{note-name}/.history/     Body-only snapshots
 //	{root}/store/{note-name}/.cache/       Derived data (sessions, links)
 //	{root}/blocks/{kind}/{uuid}/           Block containers (Shared), on their kind's shelf
+//	{root}/digitalink/digital-note/{uuid}/ Digital Notes (Shared, no .history)
 //	{root}/{hostname}/buffers/             WorkingCopy buffers (Isolated)
 //	{root}/{hostname}/config/              State — settings, session (Isolated)
 //	{root}/.sieve                          Store marker / migration state

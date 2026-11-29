@@ -23,6 +23,8 @@ import (
 const (
 	stickyKind  = "test-sticky"
 	facedKind   = "test-faced"
+	inkedKind   = "test-inked"
+	strayKind   = "test-stray"
 	missingUUID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a77"
 )
 
@@ -65,8 +67,17 @@ func (facedProc) Face(b domain.SieveBlock) map[string]string {
 	return map[string]string{"sticky_title": b.StringAttr("title")}
 }
 
-// newTestContainers builds the service over a temporary store, with the test kind
-// registered on top of the prose terminal the document codec needs.
+// categorizedProc is the test kind whose containers are born in cat.
+type categorizedProc struct {
+	stickyProc
+	cat store.Category
+}
+
+func (p categorizedProc) ContainerCategory() store.Category { return p.cat }
+
+// newTestContainers builds the service over a temporary store, with the test kinds
+// registered on top of the prose terminal the document codec needs: inkedKind is
+// born in domain.DigitalInk, strayKind in a category that holds no containers.
 func newTestContainers(t *testing.T) (*services.BlockContainerService, *filestore.FileStore) {
 	t.Helper()
 	st, err := filestore.NewFileStore(t.TempDir(), "testhost")
@@ -77,6 +88,8 @@ func newTestContainers(t *testing.T) (*services.BlockContainerService, *filestor
 	block.RegisterProcessor(&processors.ProseProcessor{})
 	block.RegisterProcessor(stickyProc{FencedDeserializer: block.FencedDeserializer{Kind: stickyKind}})
 	block.RegisterProcessor(facedProc{stickyProc{FencedDeserializer: block.FencedDeserializer{Kind: facedKind}}})
+	block.RegisterProcessor(categorizedProc{stickyProc{FencedDeserializer: block.FencedDeserializer{Kind: inkedKind}}, domain.DigitalInk})
+	block.RegisterProcessor(categorizedProc{stickyProc{FencedDeserializer: block.FencedDeserializer{Kind: strayKind}}, domain.Chats})
 	t.Cleanup(block.ResetRegistry)
 	containers, err := services.NewBlockContainerService(st, block.GlobalRegistry())
 	if err != nil {
@@ -85,118 +98,160 @@ func newTestContainers(t *testing.T) (*services.BlockContainerService, *filestor
 	return containers, st
 }
 
+// A container is born in the category its kind names and keeps a snapshot per
+// save there unless that category keeps no history; a fresh store finds it by
+// uuid and by Find, with its assets, wherever it was born.
 func TestBlockContainer_CreateSaveReloadKeepsVersionsAndAssets(t *testing.T) {
-	containers, st := newTestContainers(t)
+	for _, tc := range []struct {
+		kind         string
+		bornIn       store.Category
+		keepsHistory bool
+	}{
+		{stickyKind, domain.Blocks, true},
+		{inkedKind, domain.DigitalInk, false},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			kind, bornIn, keepsHistory := tc.kind, tc.bornIn, tc.keepsHistory
+			containers, st := newTestContainers(t)
 
-	c, err := containers.Create(stickyKind, map[string]interface{}{"title": "first"})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	uuid := c.UUID()
-	if !ident.Valid(uuid) || c.Block().ID != uuid || c.Block().StringAttr("id") != uuid {
-		t.Fatalf("identity: uuid %q block id %q attr %q", uuid, c.Block().ID, c.Block().StringAttr("id"))
-	}
-	if c.Kind() != stickyKind || c.Block().Kind != stickyKind || c.Block().StringAttr("color") != "yellow" {
-		t.Fatalf("created = %+v", c.Block())
-	}
+			c, err := containers.Create(kind, map[string]interface{}{"title": "first"})
+			if err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			uuid := c.UUID()
+			if !ident.Valid(uuid) || c.Block().ID != uuid || c.Block().StringAttr("id") != uuid {
+				t.Fatalf("identity: uuid %q block id %q attr %q", uuid, c.Block().ID, c.Block().StringAttr("id"))
+			}
+			if c.Kind() != kind || c.Block().Kind != kind || c.Block().StringAttr("color") != "yellow" {
+				t.Fatalf("created = %+v", c.Block())
+			}
+			if got := c.Storable().Category().Key; got != bornIn.Key {
+				t.Errorf("born in %s, want %s", got, bornIn.Key)
+			}
 
-	if _, err := containers.SaveAsset(c, "strokes.jsonl", []byte(`{"seq":1}`)); err != nil {
-		t.Fatalf("SaveAsset: %v", err)
-	}
-	if _, err := containers.AppendAsset(c, "strokes.jsonl", []byte("\n{\"seq\":2}")); err != nil {
-		t.Fatalf("AppendAsset: %v", err)
-	}
-	c.Merge(map[string]interface{}{"title": "second", "id": "not-this"})
-	saved, err := containers.Save(c)
-	if err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	saved.Merge(map[string]interface{}{"title": "third"})
-	saved, err = containers.Save(saved)
-	if err != nil {
-		t.Fatalf("Save: %v", err)
-	}
+			if _, err := containers.SaveAsset(c, "strokes.jsonl", []byte(`{"seq":1}`)); err != nil {
+				t.Fatalf("SaveAsset: %v", err)
+			}
+			if _, err := containers.AppendAsset(c, "strokes.jsonl", []byte("\n{\"seq\":2}")); err != nil {
+				t.Fatalf("AppendAsset: %v", err)
+			}
+			c.Merge(map[string]interface{}{"title": "second", "id": "not-this"})
+			saved, err := containers.Save(c)
+			if err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+			saved.Merge(map[string]interface{}{"title": "third"})
+			saved, err = containers.Save(saved)
+			if err != nil {
+				t.Fatalf("Save: %v", err)
+			}
 
-	dir, _ := st.DocDirByUUID(uuid)
-	for _, name := range []string{uuid + ".block", ".history/" + uuid + ".1.block", ".history/" + uuid + ".2.block", "strokes.jsonl"} {
-		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
-			t.Errorf("expected %s on disk: %v", name, err)
-		}
-	}
+			dir, _ := st.DocDirByUUID(uuid)
+			if rel, _ := filepath.Rel(st.Root(), dir); rel != filepath.Join(bornIn.Key, kind, uuid) {
+				t.Errorf("held at %s, want under %s on the shelf of %s", rel, bornIn.Key, kind)
+			}
+			written := []string{uuid + ".block", "strokes.jsonl"}
+			snapshots := []string{".history/" + uuid + ".1.block", ".history/" + uuid + ".2.block"}
+			if keepsHistory {
+				written = append(written, snapshots...)
+			} else if _, err := os.Stat(filepath.Join(dir, ".history")); !os.IsNotExist(err) {
+				t.Errorf("a category that keeps no history has a .history directory: %v", err)
+			}
+			for _, name := range written {
+				if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+					t.Errorf("expected %s on disk: %v", name, err)
+				}
+			}
 
-	for _, name := range []string{uuid + ".block", ".history/" + uuid + ".1.block"} {
-		raw, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if first, _, _ := strings.Cut(string(raw), "\n"); first != "kind: "+stickyKind {
-			t.Errorf("%s opens with %q, want the kind line", name, first)
-		}
-	}
-	if _, present := saved.Block().Attrs["kind"]; present {
-		t.Errorf("attrs hold the kind: %v", saved.Block().Attrs)
-	}
+			for _, name := range written[:1] {
+				raw, err := os.ReadFile(filepath.Join(dir, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if first, _, _ := strings.Cut(string(raw), "\n"); first != "kind: "+kind {
+					t.Errorf("%s opens with %q, want the kind line", name, first)
+				}
+			}
+			if _, present := saved.Block().Attrs["kind"]; present {
+				t.Errorf("attrs hold the kind: %v", saved.Block().Attrs)
+			}
 
-	// A fresh store resolves everything from disk.
-	fresh, err := filestore.NewFileStore(st.Root(), "testhost")
-	if err != nil {
-		t.Fatalf("NewFileStore: %v", err)
-	}
-	reopened, err := services.NewBlockContainerService(fresh, block.GlobalRegistry())
-	if err != nil {
-		t.Fatalf("NewBlockContainerService: %v", err)
-	}
-	loaded, err := reopened.Load(uuid)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if loaded.Kind() != stickyKind || loaded.Block().StringAttr("title") != "third" || loaded.Block().ID != uuid {
-		t.Errorf("loaded = %+v (kind %q)", loaded.Block(), loaded.Kind())
-	}
-	if !reflect.DeepEqual(loaded.Block().Attrs, saved.Block().Attrs) {
-		t.Errorf("attrs changed across reload:\n%v\n%v", loaded.Block().Attrs, saved.Block().Attrs)
-	}
+			// A fresh store resolves everything from disk.
+			fresh, err := filestore.NewFileStore(st.Root(), "testhost")
+			if err != nil {
+				t.Fatalf("NewFileStore: %v", err)
+			}
+			reopened, err := services.NewBlockContainerService(fresh, block.GlobalRegistry())
+			if err != nil {
+				t.Fatalf("NewBlockContainerService: %v", err)
+			}
+			loaded, err := reopened.Load(uuid)
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if loaded.Kind() != kind || loaded.Block().StringAttr("title") != "third" || loaded.Block().ID != uuid {
+				t.Errorf("loaded = %+v (kind %q)", loaded.Block(), loaded.Kind())
+			}
+			if !reflect.DeepEqual(loaded.Block().Attrs, saved.Block().Attrs) {
+				t.Errorf("attrs changed across reload:\n%v\n%v", loaded.Block().Attrs, saved.Block().Attrs)
+			}
 
-	versions := loaded.Versions()
-	if len(versions) != 2 {
-		t.Fatalf("versions = %+v, want 2", versions)
-	}
-	old, err := reopened.Version(loaded, versions[1])
-	if err != nil {
-		t.Fatalf("Version: %v", err)
-	}
-	if old.StringAttr("title") != "second" || old.ID != uuid || old.Kind != stickyKind {
-		t.Errorf("version 1 = %+v", old)
-	}
-	if _, present := old.Attrs["kind"]; present {
-		t.Errorf("a version's attrs hold the kind: %v", old.Attrs)
-	}
-	if _, err := reopened.Version(loaded, store.VersionRef{ID: "99"}); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("unwritten version: err = %v, want fs.ErrNotExist", err)
-	}
+			if found, err := reopened.Find(kind, nil); err != nil || len(found) != 1 || found[uuid] == nil {
+				t.Errorf("Find(%s) = %v, %v; want it alone", kind, found, err)
+			}
 
-	if assets := loaded.Assets(); len(assets) != 1 || assets[0].Key() != "strokes.jsonl" {
-		t.Fatalf("assets = %v, want only strokes.jsonl", assets)
-	}
-	asset, err := reopened.LoadAsset(loaded, "strokes.jsonl")
-	if err != nil || string(asset.Body()) != "{\"seq\":1}\n{\"seq\":2}" {
-		t.Fatalf("LoadAsset = %v, %v", asset, err)
-	}
-	if err := reopened.DeleteAsset(loaded, "strokes.jsonl"); err != nil {
-		t.Fatalf("DeleteAsset: %v", err)
-	}
-	if _, err := reopened.LoadAsset(loaded, "strokes.jsonl"); err == nil {
-		t.Error("asset still loads after DeleteAsset")
-	}
+			if loaded.Version() != 2 {
+				t.Errorf("loaded at version %d, want 2", loaded.Version())
+			}
+			versions := loaded.Versions()
+			if keepsHistory {
+				if len(versions) != 2 {
+					t.Fatalf("versions = %+v, want 2", versions)
+				}
+				old, err := reopened.Version(loaded, versions[1])
+				if err != nil {
+					t.Fatalf("Version: %v", err)
+				}
+				if old.StringAttr("title") != "second" || old.ID != uuid || old.Kind != kind {
+					t.Errorf("version 1 = %+v", old)
+				}
+				if _, present := old.Attrs["kind"]; present {
+					t.Errorf("a version's attrs hold the kind: %v", old.Attrs)
+				}
+			} else if len(versions) != 0 {
+				t.Errorf("versions = %+v, want none", versions)
+			}
+			for _, id := range []string{"1", "99"} {
+				_, err := reopened.Version(loaded, store.VersionRef{ID: id})
+				if wantErr := id == "99" || !keepsHistory; wantErr != errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("version %s: err = %v, want fs.ErrNotExist %v", id, err, wantErr)
+				}
+			}
 
-	if err := reopened.Delete(loaded); err != nil {
-		t.Fatalf("Delete: %v", err)
-	}
-	if _, err := reopened.Load(uuid); !errors.Is(err, domain.ErrNotBlockContainer) {
-		t.Errorf("Load after Delete: %v, want ErrNotBlockContainer", err)
-	}
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Errorf("directory survives Delete: %v", err)
+			if assets := loaded.Assets(); len(assets) != 1 || assets[0].Key() != "strokes.jsonl" {
+				t.Fatalf("assets = %v, want only strokes.jsonl", assets)
+			}
+			asset, err := reopened.LoadAsset(loaded, "strokes.jsonl")
+			if err != nil || string(asset.Body()) != "{\"seq\":1}\n{\"seq\":2}" {
+				t.Fatalf("LoadAsset = %v, %v", asset, err)
+			}
+			if err := reopened.DeleteAsset(loaded, "strokes.jsonl"); err != nil {
+				t.Fatalf("DeleteAsset: %v", err)
+			}
+			if _, err := reopened.LoadAsset(loaded, "strokes.jsonl"); err == nil {
+				t.Error("asset still loads after DeleteAsset")
+			}
+
+			if err := reopened.Delete(loaded); err != nil {
+				t.Fatalf("Delete: %v", err)
+			}
+			if _, err := reopened.Load(uuid); !errors.Is(err, domain.ErrNotBlockContainer) {
+				t.Errorf("Load after Delete: %v, want ErrNotBlockContainer", err)
+			}
+			if _, err := os.Stat(dir); !os.IsNotExist(err) {
+				t.Errorf("directory survives Delete: %v", err)
+			}
+		})
 	}
 }
 
@@ -437,8 +492,13 @@ func TestBlockContainer_AttrsRoundTripFencedAndAsAContainer(t *testing.T) {
 func TestBlockContainer_RefusesWhatItDoesNotOwn(t *testing.T) {
 	containers, st := newTestContainers(t)
 
-	if _, err := containers.Create("no-such-kind", nil); err == nil {
-		t.Error("Create of an unregistered kind succeeded")
+	for _, kind := range []string{"no-such-kind", strayKind} {
+		if c, err := containers.Create(kind, nil); err == nil {
+			t.Errorf("Create of %s made %s", kind, c.Storable().ExternalRef())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(st.Root(), domain.Chats.Key)); !os.IsNotExist(err) {
+		t.Errorf("a kind born in a category holding no containers wrote there: %v", err)
 	}
 
 	doc, err := st.CreateMetaText(domain.WorkingCopy, "a-document", []byte("prose"))

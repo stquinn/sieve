@@ -155,8 +155,8 @@ func TestDigitalNoteKind_AttrsFaceAndSourceThroughAContainer(t *testing.T) {
 			if lifted["note_whiteboard"] != tc.wantFace["note_whiteboard"] || lifted["note_title"] != tc.wantFace["note_title"] {
 				t.Errorf("a face saved before note_whiteboard, lifted: %v", lifted)
 			}
-			if versions := len(saved.Versions()); versions != min(len(tc.log), 1) {
-				t.Errorf("%d versions; a save that changes nothing makes none, any other one", versions)
+			if version := saved.Version(); version != min(len(tc.log), 1) {
+				t.Errorf("at version %d; a save that changes nothing makes none, any other one", version)
 			}
 		})
 	}

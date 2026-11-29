@@ -7,7 +7,7 @@ import (
 	"sieve/store"
 )
 
-var categories = []store.Category{domain.LibraryCategory, domain.WorkingCopy, domain.State, domain.Blocks, domain.Chats}
+var categories = []store.Category{domain.LibraryCategory, domain.WorkingCopy, domain.State, domain.Blocks, domain.DigitalInk, domain.Chats}
 
 func TestCategories(t *testing.T) {
 	for _, tc := range []struct {
@@ -21,6 +21,7 @@ func TestCategories(t *testing.T) {
 		{domain.WorkingCopy, "buffers", "Working Copy", store.Isolated, true, false},
 		{domain.State, "config", "State", store.Isolated, false, false},
 		{domain.Blocks, "blocks", "Blocks", store.Shared, true, false},
+		{domain.DigitalInk, "digitalink", "Digital Ink", store.Shared, true, true},
 		{domain.Chats, "chats", "Chats", store.Shared, true, true},
 		{domain.Prompts, "prompts", "Prompts", store.Isolated, false, false},
 	} {

@@ -223,7 +223,9 @@ type Store interface {
 
 	// RetrieveVersion fetches the snapshot identified by ref. Returns a
 	// VersionedStorable — a distinct type from Storable so a snapshot cannot
-	// be accidentally saved back as the current document.
+	// be accidentally saved back as the current document. A snapshot the Store
+	// does not hold — never written, pruned, or of a category that declares
+	// NoHistory — is an error wrapping fs.ErrNotExist.
 	RetrieveVersion(s Storable, ref VersionRef) (VersionedStorable, error)
 
 	// SaveMeta writes only the metadata for s — no snapshot, no version bump.
