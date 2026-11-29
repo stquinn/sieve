@@ -112,45 +112,57 @@ describe('a renderer that is the block draws its own find marks', () => {
   afterAll(() => { delete /** @type {any} */ (globalThis).TipTap.MarkdownIt })
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); document.body.innerHTML = '' })
 
-  /** A record of `Renderer` over `attrs`, with its text written as a record view writes it.
-   *  @param {any} Renderer @param {string} kind @param {Record<string, any>} attrs */
-  const drawn = (Renderer, kind, attrs) => {
-    const renderer = new Renderer(new SieveBlock(kind, Object.assign({ id: 'b1' }, attrs)), null, undefined, { readOnly: true })
+  /** A record of `kind` drawing `text`: prose holds it as its content; a kind
+   *  whose text is a `<code>` has it written there, as a record view writes it.
+   *  @param {any} Renderer @param {string} kind @param {string} text @param {Record<string, any>} [attrs] */
+  const drawn = (Renderer, kind, text, attrs = {}) => {
+    const block = new SieveBlock(kind, Object.assign({ id: 'b1' }, attrs, kind === 'prose' ? { content: text } : { source: text }))
+    const renderer = new Renderer(block, null, undefined, { readOnly: true })
     document.body.appendChild(renderer.render())
-    if (renderer.codeElement) renderer.codeElement.textContent = attrs.source
+    if (renderer.codeElement) renderer.codeElement.textContent = text
     return renderer
   }
 
-  it.each([
-    ['prose', ProseRenderer, { content: 'a *b* a' }, 'prose'],
-    ['code', CodeRenderer, { source: 'a b a' }, 'code'],
-    ['log', LogRenderer, { source: 'a b a' }, 'code'],
-    ['diagram', DiagramRenderer, { source: 'a b a', mode: 'edit' }, 'code'],
-  ])('%s: draws the marks for its own id in its text, shows the current one and brings it into view', (_kind, Renderer, attrs, cls) => {
+  /** Its text changed and it was updated: a prose block's content arrives in
+   *  the update; a `<code>` is written first, as a record view does.
+   *  @param {any} renderer @param {string} text */
+  const redrawn = (renderer, text) => {
+    const kind = renderer.block.kind
+    if (renderer.codeElement) renderer.codeElement.textContent = text
+    renderer.update(new SieveBlock(kind, Object.assign({}, renderer.block.payload, kind === 'prose' ? { content: text } : { source: text })))
+  }
+
+  const KINDS = /** @type {const} */ ([
+    ['prose', ProseRenderer, {}, 'prose'],
+    ['code', CodeRenderer, {}, 'code'],
+    ['log', LogRenderer, {}, 'code'],
+    ['diagram', DiagramRenderer, { mode: 'edit' }, 'code'],
+  ])
+
+  it.each(KINDS)('%s: draws its marks, shows the current one, and scrolls only when told to reveal', (kind, Renderer, attrs, cls) => {
     const fake = new FakeHighlights().install()
-    const renderer = drawn(Renderer, _kind, attrs)
-    const marks = [FakeHighlights.mark('a', 0, cls), FakeHighlights.mark('a', 1, cls), FakeHighlights.mark('b', 0, 'label')]
-    renderer.setTextMarks('find', 'other', marks)
-    expect(fake.find().all).toEqual([])
-    renderer.setTextMarks('find', 'b1', marks)
+    const renderer = drawn(Renderer, kind, 'a b a', attrs)
+    renderer.setTextMarks('find', [FakeHighlights.mark('a', 0, cls), FakeHighlights.mark('a', 1, cls), FakeHighlights.mark('b', 0, 'label')])
     expect(fake.find()).toEqual({ all: ['a', 'a'], current: [] })
     /** @type {string[]} */ const scrolled = []
     vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function () { scrolled.push(this === renderer.root ? 'block' : 'mark') })
-    renderer.showCurrentMark('find', 'b1', 1)
-    renderer.showCurrentMark('find', 'b1', 2)
+    renderer.showCurrentMark('find', 0, false)
+    expect([fake.find().current, scrolled]).toEqual([['a'], []])
+    renderer.showCurrentMark('find', 1, true)
+    renderer.showCurrentMark('find', 2, true)
     expect([fake.find().current, scrolled]).toEqual([[], ['mark', 'block']])
-    renderer.showCurrentMark('find', 'b1', 0)
-    expect(fake.find().current).toEqual(['a'])
-    renderer.setTextMarks('find', 'b1', [])
+    renderer.showCurrentMark('find', null, false)
+    renderer.setTextMarks('find', [])
     expect(fake.find()).toEqual({ all: [], current: [] })
   })
 
-  it('prose draws its marks again when it redraws its body', () => {
+  it.each(KINDS)('%s: draws its marks again over its text after update, keeping the current one', (kind, Renderer, attrs, cls) => {
     const fake = new FakeHighlights().install()
-    const renderer = drawn(ProseRenderer, 'prose', { content: 'one' })
-    renderer.setTextMarks('find', 'b1', [FakeHighlights.mark('two', 0, 'prose')])
+    const renderer = drawn(Renderer, kind, 'one', attrs)
+    renderer.setTextMarks('find', [FakeHighlights.mark('two', 0, cls)])
+    renderer.showCurrentMark('find', 0, false)
     expect(fake.find().all).toEqual([])
-    renderer.update(new SieveBlock('prose', { id: 'b1', content: 'one two' }))
-    expect(fake.find().all).toEqual(['two'])
+    redrawn(renderer, 'one two')
+    expect(fake.find()).toEqual({ all: ['two'], current: ['two'] })
   })
 })

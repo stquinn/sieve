@@ -360,30 +360,75 @@ describe('ChatLens — find', () => {
   })
   const signal = () => [FakeHighlights.mark('signal', 0, 'prose')]
 
-  it('draws the marks in the blocks holding them, counts them, and steps through them in the host order', async () => {
+  /** Counts every scrollIntoView. @returns {{count: number}} */
+  const scrolling = () => {
+    const seen = { count: 0 }
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => { seen.count++ })
+    return seen
+  }
+
+  it('draws the marks in the blocks holding them, lands on the first, and steps through them in the host order', async () => {
     const fake = new FakeHighlights().install()
-    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+    scrolling()
     const { lens, sock } = await presented(thread())
     sock.driveMessage(found([[Q1, signal()], [A1, signal()], [A2, signal()]]))
-    expect(fake.find().all).toEqual(['signal', 'signal', 'signal'])
-    expect(lens.findPosition()).toEqual({ current: 0, total: 3 })
-    expect(lens.findStep(1)).toEqual({ current: 1, total: 3 })
+    expect(fake.find()).toEqual({ all: ['signal', 'signal', 'signal'], current: ['signal'] })
+    expect(lens.findPosition()).toEqual({ current: 1, total: 3 })
     expect(lens.currentFindMark()).toMatchObject({ blockId: Q1, quote: 'signal' })
-    expect(fake.find().current).toEqual(['signal'])
+    expect(lens.findStep(1)).toEqual({ current: 2, total: 3 })
+    expect(lens.currentFindMark()).toMatchObject({ blockId: A1 })
+    lens.findStep(-1)
     lens.findStep(-1)
     expect(lens.currentFindMark()).toMatchObject({ blockId: A2 })
     expect(fake.find().current).toEqual(['signal'])
-    sock.driveMessage(found([[A1, signal()]]))
-    expect(fake.find().all).toEqual(['signal'])
-    expect(lens.findPosition()).toEqual({ current: 0, total: 1 })
   })
 
-  it('keeps an answer\'s marks when the answer is drawn again as it is written', async () => {
+  it('a changed term lands on its first mark and leaves exactly one mark shown as current', async () => {
     const fake = new FakeHighlights().install()
+    scrolling()
+    const { lens, sock } = await presented(thread())
+    sock.driveMessage(found([[Q1, signal()], [A1, signal()], [A2, signal()]]))
+    lens.findStep(1)
+    lens.findStep(1)
+    const the = () => [FakeHighlights.mark('the', 0, 'prose')]
+    sock.driveMessage(found([[Q1, the()], [A1, the()]]))
+    expect(lens.findPosition()).toEqual({ current: 1, total: 2 })
+    expect(lens.currentFindMark()).toMatchObject({ blockId: Q1, quote: 'the' })
+    expect(fake.find()).toEqual({ all: ['the', 'the'], current: ['the'] })
+  })
+
+  it('scrolls nothing when a result arrives, and brings the mark into view when the reader steps', async () => {
+    new FakeHighlights().install()
+    const scrolled = scrolling()
+    const { lens, sock } = await presented(thread())
+    const before = scrolled.count
+    sock.driveMessage(found([[Q1, signal()], [A1, signal()]]))
+    expect(scrolled.count).toBe(before)
+    lens.findStep(1)
+    expect(scrolled.count).toBe(before + 1)
+  })
+
+  it('keeps an answer\'s marks and its current mark while the answer is drawn again as it is written, scrolling nothing', async () => {
+    const fake = new FakeHighlights().install()
+    const scrolled = scrolling()
     const { sock } = await presented(thread())
     sock.driveMessage(found([[A2, signal()]]))
+    const before = scrolled.count
     sock.driveMessage({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: X2, attrs: { answer: [element(A2, 'a signal, still being written')] } })
-    expect(fake.find().all).toEqual(['signal'])
+    expect(fake.find()).toEqual({ all: ['signal'], current: ['signal'] })
+    expect(scrolled.count).toBe(before)
+  })
+
+  it('a complete empty result, which closing find sends, leaves nothing drawn and nothing current', async () => {
+    const fake = new FakeHighlights().install()
+    scrolling()
+    const { lens, sock } = await presented(thread())
+    sock.driveMessage(found([[Q1, signal()], [A1, signal()]]))
+    lens.findStep(1)
+    sock.driveMessage(found([]))
+    expect(fake.find()).toEqual({ all: [], current: [] })
+    expect(lens.findPosition()).toEqual({ current: 0, total: 0 })
+    expect(lens.currentFindMark()).toBeNull()
   })
 })
 

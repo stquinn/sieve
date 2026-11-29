@@ -190,10 +190,12 @@ export class FindDialog {
 
   /**
    * Walks to the next or previous match. A closed bar opens instead of walking:
-   * the reader asked to find, and there is nothing to walk yet.
+   * the reader asked to find, and there is nothing to walk yet. Where the
+   * active container does not offer `find`, nothing happens.
    * @param {number} delta
    */
   #walk(delta) {
+    if (!this.#offers(Ability.FIND)) return
     if (!this.#open) { this.open(); return }
     this.#follow()
     const editor = this.#activeEditor()
@@ -208,9 +210,14 @@ export class FindDialog {
    * with it, so the document on screen is the one highlighted and the count is
    * about what the reader can see. Every verb asks again before acting, because
    * a verb is what makes acting on the wrong container irreversible.
+   *
+   * A container that does not offer `find` is never armed: the one searched
+   * before is switched off and the bar, still open, searches nothing until the
+   * reader is on one that does.
    */
   #follow() {
     if (!this.#open) return
+    if (!this.#offers(Ability.FIND)) { this.#disarm(); return }
     const mount = this.#activeMount()
     if (!mount || mount === this.#armedMount) return
     this.#send()

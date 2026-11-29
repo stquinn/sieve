@@ -9,6 +9,7 @@ import { FakeHighlights } from './helpers/fake-highlights.js'
 import MarkdownIt from 'markdown-it'
 import { AiBlockRenderer } from '../src/static/renderers/ai-block-renderer.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
+import { DrawnBlocks } from '../src/static/renderers/drawn-blocks.js'
 
 /** @param {object} payload */
 function blk(payload) { return new SieveBlock('ai-block', payload) }
@@ -131,13 +132,18 @@ describe('AiBlockRenderer (Phase 3 — bare-page DoD)', () => {
     expect(title?.style.display).toBe('none')
   })
 
-  it('draws a find mark on a question element through its question list', () => {
+  it('puts each question element in its DrawnBlocks under the element\'s own id, which draws its marks', () => {
     const hl = new FakeHighlights().install()
     try {
-      const { renderer } = mount({ ...REPRESENTATIVE_ATTRS, question: [{ kind: 'prose', attrs: { id: 'q-el', content: 'What does this do?' } }] })
-      renderer.setTextMarks('find', 'q-el', [FakeHighlights.mark('does', 0, 'prose')])
-      renderer.showCurrentMark('find', 'q-el', 0)
+      const drawnBlocks = new DrawnBlocks()
+      const renderer = new AiBlockRenderer(blk({ ...REPRESENTATIVE_ATTRS, question: [{ kind: 'prose', attrs: { id: 'q-el', content: 'What does this do?' } }] }), undefined, undefined, { drawnBlocks })
+      renderer.render()
+      const element = /** @type {any} */ (drawnBlocks.of('q-el'))
+      element.setTextMarks('find', [FakeHighlights.mark('does', 0, 'prose')])
+      element.showCurrentMark('find', 0, false)
       expect(hl.find()).toEqual({ all: ['does'], current: ['does'] })
+      renderer.destroy()
+      expect(drawnBlocks.of('q-el')).toBeNull()
     } finally { vi.unstubAllGlobals() }
   })
 

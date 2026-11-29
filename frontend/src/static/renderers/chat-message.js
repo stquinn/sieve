@@ -129,8 +129,10 @@ export class ChatMessage {
    * @param {string} container the uuid of the chat the exchange is in, what a
    *   block's asset reference is resolved against
    * @param {MessageIntents} intents
+   * @param {import('./drawn-blocks.js').DrawnBlocks|null} [drawnBlocks] where
+   *   each of the message's blocks is, under its own id, while it is drawn
    */
-  constructor(side, container, intents) {
+  constructor(side, container, intents, drawnBlocks = null) {
     if (side !== ChatMessage.Side.QUESTION && side !== ChatMessage.Side.ANSWER) {
       throw new ContractViolation('ChatMessage: side must be question or answer')
     }
@@ -147,7 +149,7 @@ export class ChatMessage {
     this.#side = side
     this.#container = String(container || '')
     this.#intents = intents
-    this.#view = new QuestionListView(this.#container, { open: intents.open })
+    this.#view = new QuestionListView(this.#container, { open: intents.open, drawnBlocks })
 
     const root = document.createElement('article')
     root.className = ChatMessage.ROOT_CLASS + ' ' + ChatMessage.ROOT_CLASS + '--' + side
@@ -269,19 +271,6 @@ export class ChatMessage {
     }
     if (typeof root.scrollIntoView === 'function') root.scrollIntoView({ block: 'start' })
   }
-
-  /**
-   * Draws one feature's complete mark set for one of the message's blocks; a
-   * block it does not draw keeps the set for when it does.
-   * @param {string} feature @param {string} blockId
-   * @param {ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>} marks
-   */
-  setTextMarks(feature, blockId, marks) { this.#view.setTextMarks(feature, blockId, marks) }
-
-  /** Shows one mark of one of the message's blocks as current and brings it
-   *  into view; index null shows none of that block's.
-   *  @param {string} feature @param {string} blockId @param {number|null} index */
-  showCurrentMark(feature, blockId, index) { this.#view.showCurrentMark(feature, blockId, index) }
 
   /** Releases the renderers the message composed. */
   destroy() {

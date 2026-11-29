@@ -433,12 +433,30 @@ describe('FindDialog — what the container offers', () => {
     note.dialog.close()
   })
 
-  it('opens no bar where find is not offered', () => {
+  it.each(['toggle', 'next', 'prev'])('opens no bar from %s where find is not offered', (verb) => {
     const { dialog, ws, mount } = staged()
-    ws.activeTab = { editor: fakeEditor(undefined, {}), mount: mount }
-    dialog.toggle()
+    const editor = fakeEditor(undefined, { [Ability.FIND]: false })
+    ws.activeTab = { editor: editor, mount: mount }
+    const verbs = /** @type {any} */ (dialog)
+    verbs[verb]()
     expect(dialog.isOpen).toBe(false)
     expect(mount.setFeature).not.toHaveBeenCalled()
+    expect(editor.findStep).not.toHaveBeenCalled()
+  })
+
+  it('an open bar arms no container without find on a tab change, and walks nothing there', () => {
+    const { dialog, mount, ws } = staged({ current: 1, total: 3 })
+    dialog.open()
+    mount.setFeature.mockClear()
+    const chat = fakeMount('chat-1')
+    const chatEditor = fakeEditor(undefined, {})
+    ws.activate({ editor: chatEditor, mount: chat })
+    dialog.next()
+    dialog.prev()
+    expect(chat.setFeature).not.toHaveBeenCalled()
+    expect(mount.setFeature).toHaveBeenCalledWith(Feature.FIND, false, {})
+    expect(chatEditor.findStep).not.toHaveBeenCalled()
+    expect(dialog.isOpen).toBe(true)
   })
 })
 
