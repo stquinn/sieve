@@ -39,6 +39,16 @@ func NewFindInspector(documents *EditorService) *FindInspector {
 // Feature implements Inspector.
 func (f *FindInspector) Feature() string { return domain.FeatureFind }
 
+// Abilities implements Inspector: find reads any text; replace writes it, so it
+// is offered only where the text can be written.
+func (f *FindInspector) Abilities() []domain.Ability {
+	return []domain.Ability{{Name: domain.FeatureFind}, {Name: domain.AbilityReplace, NeedsWritable: true}}
+}
+
+// Delivery implements Inspector: find's count and order are the whole result's,
+// so it is delivered whole.
+func (f *FindInspector) Delivery() MarkDelivery { return DeliverWhole }
+
 // Inspect implements Inspector: one mark per match, at literal grain.
 //
 // EVERY CLASS PARTICIPATES. A reader searching a document means the whole
@@ -127,56 +137,76 @@ func (f *FindInspector) marksIn(segment domain.TextSegment, term string, caseSen
 	return marks
 }
 
-// replaceAll rewrites every current match in every block of uuid that accepts
-// text edits, one batch per block.
+// replaceAll rewrites every current match in every block of uuid whose text can
+// be written, at any depth, one batch per block. It does nothing where the
+// session does not offer replace.
 //
 // ONE BATCH PER BLOCK, never a loop of single edits: the first write moves the
 // text every later anchor was read against, so a loop would stale itself after
 // its first success. One batch is also one merge, one echo and one undo step,
 // which is what makes a block's worth of replacing a single thing to undo.
 //
-// WRITE PARTICIPATION IS THE PROCESSOR'S ANSWER. A kind that bears text but
-// accepts no edits — a captured log, which came from somewhere and would be
-// falsified by editing — is searched and highlighted and silently skipped here.
-// Whether it is skipped is never this feature's decision.
+// WRITE PARTICIPATION IS THE BLOCK'S ANSWER (block.Registry.TextBearers). A
+// kind that bears text but accepts no edits — a captured log, which came from
+// somewhere and would be falsified by editing — and an element of a block that
+// passes no edits down are searched and highlighted and silently skipped here.
 func (f *FindInspector) replaceAll(uuid string, parameters map[string]any) {
 	term, caseSensitive := f.query(parameters)
 	if term == "" {
 		return
 	}
-	shadow := f.documents.shadowFor(uuid)
-	if shadow == nil {
+	s := f.documents.sessionFor(uuid)
+	if s == nil || !s.traits().Offers(f.ability(domain.AbilityReplace)) {
 		return
 	}
 	replacement, _ := parameters[findReplacement].(string)
-	for _, blk := range shadow.SnapshotBlocks() {
-		if _, writable := block.TextUpdaterFor(blk.Kind); !writable {
+	// Only a top-level block holding writable text is copied and read.
+	var roots []string
+	for _, place := range s.textPlaces() {
+		if place.Writable && (len(roots) == 0 || roots[len(roots)-1] != place.Root) {
+			roots = append(roots, place.Root)
+		}
+	}
+	var writable []block.TextBearing
+	for _, root := range roots {
+		if blk, ok := s.holder(root); ok {
+			writable = append(writable, block.GlobalRegistry().TextBearers([]domain.SieveBlock{blk})...)
+		}
+	}
+	for _, bearer := range writable {
+		if !bearer.Writable {
 			continue
 		}
-		edits := f.editsFor(blk, term, caseSensitive, replacement)
+		edits := f.editsFor(bearer, term, caseSensitive, replacement)
 		if len(edits) == 0 {
 			continue
 		}
-		if err := f.documents.ReplaceTextBatch(uuid, blk.ID, edits); err != nil {
-			logger.Warn("find: replace-all left a block untouched", "uuid", uuid, "block", blk.ID, "err", err)
+		if err := f.documents.ReplaceTextBatch(uuid, bearer.Block.ID, edits); err != nil {
+			logger.Warn("find: replace-all left a block untouched", "uuid", uuid, "block", bearer.Block.ID, "err", err)
 		}
 	}
+}
+
+// ability is find's ability called name.
+func (f *FindInspector) ability(name string) domain.Ability {
+	for _, a := range f.Abilities() {
+		if a.Name == name {
+			return a
+		}
+	}
+	return domain.Ability{Name: name}
 }
 
 // editsFor is one block's matches as edits — the same marks Inspect mints, each
 // asking for the same replacement. Minting them all from ONE reading is what
 // stops a replacement that contains the term from cascading: the matches are
 // the ones that were there before any of them was written.
-func (f *FindInspector) editsFor(blk domain.SieveBlock, term string, caseSensitive bool, replacement string) []domain.TextEdit {
-	segments, bearsText := f.documents.readingOf(blk)
-	if !bearsText {
-		return nil
-	}
+func (f *FindInspector) editsFor(bearer block.TextBearing, term string, caseSensitive bool, replacement string) []domain.TextEdit {
 	var edits []domain.TextEdit
-	for _, segment := range segments {
+	for _, segment := range bearer.Segments {
 		for _, mark := range f.marksIn(segment, term, caseSensitive) {
 			edits = append(edits, domain.TextEdit{
-				BlockID:     blk.ID,
+				BlockID:     bearer.Block.ID,
 				Locator:     mark.Locator,
 				Quote:       mark.Quote,
 				Occurrence:  mark.Occurrence,

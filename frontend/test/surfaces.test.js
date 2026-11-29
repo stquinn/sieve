@@ -102,7 +102,7 @@ import { AbstractSurface, SurfaceEvent } from '../src/static/lens/abstract-surfa
 import { MarkdownSurface } from '../src/static/lens/document-editor/surfaces/markdown-surface.js'
 import { WysiwygSurface } from '../src/static/lens/document-editor/surfaces/wysiwyg-surface.js'
 import { SPELL_FEATURE } from '../src/static/lens/document-editor/surfaces/spell-decoration.js'
-import { FIND_FEATURE } from '../src/static/lens/document-editor/surfaces/find-decoration.js'
+import { FIND_FEATURE } from '../src/static/contract/container-update-listener.js'
 import { buildBlocksHTML } from '../src/static/lens/document-editor/surfaces/block-render.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
 import { getBlockSelectionRange } from '../src/static/lens/document-editor/block-chrome.js'
@@ -777,8 +777,8 @@ describe('WysiwygSurface mount lifecycle (P2.B, recording bundle)', () => {
     vi.mocked(computeOrderOp).mockReturnValue({ op: null, next: null })
   })
 
-  function mountWy(host = wyHost()) {
-    const doc = fxSchema.nodes.doc.create(null, [build.p('one', 'b1')])
+  function mountWy(host = wyHost(), blocks = [build.p('one', 'b1')]) {
+    const doc = fxSchema.nodes.doc.create(null, blocks)
     const state = EditorState.create({ schema: fxSchema, doc })
     const { T, editor } = mountBundle(state)
     seedVendor(T) // the surface imports T from the vendor bag (P4.F) — seed the fake bundle
@@ -789,16 +789,15 @@ describe('WysiwygSurface mount lifecycle (P2.B, recording bundle)', () => {
     return { s, root, host, T, ed: editor() }
   }
 
-  // WHOSE MARKS THIS SURFACE DRAWS. Marks arrive for every switched-on producer,
-  // and this surface has a decoration set per producer it can draw: anything
-  // else is dropped, because there is nothing here that knows how to draw it.
-  // The filter is the surface's own, since the surface owns the decoration sets.
+  // WHOSE PER-BLOCK MARKS THIS SURFACE DRAWS. Marks arrive for every
+  // switched-on producer; spelling is drawn as decorations, find is drawn from
+  // its whole result (note-find.test.js), and anything else is dropped.
   describe('the marks this mount draws', () => {
     const mark = { locator: 'content', quote: 'teh', occurrence: 0, grain: 'word', class: 'prose', suggestions: [] }
 
     it.each([
       ['spelling squiggles', SPELL_FEATURE, 1],
-      ['find highlights', FIND_FEATURE, 1],
+      ['find, drawn from its whole result instead', FIND_FEATURE, 0],
       ['a producer nothing here can draw', 'nonesuch', 0],
     ])('%s → %i dispatch', (_name, feature, dispatches) => {
       const { s, ed } = mountWy()
@@ -806,29 +805,19 @@ describe('WysiwygSurface mount lifecycle (P2.B, recording bundle)', () => {
       expect(ed.view.dispatch).toHaveBeenCalledTimes(dispatches)
     })
 
-    // AND WHAT IT ADVERTISES IS ALL OF THEM. The selection descriptor carries
-    // every set's marks under the caret in one flat list, each stamped with the
-    // feature that drew it, and a consumer filters. The plugin states are staged
-    // directly: which marks resolve where is spell-marks.test.js's business.
+    // AND WHAT IT ADVERTISES IS WHAT IT DECORATES. The selection descriptor
+    // carries the marks under the caret, each stamped with the feature that drew
+    // it, and a consumer filters. The plugin state is staged directly: which
+    // marks resolve where is spell-marks.test.js's business.
     /** @param {string} blockId */
     const held = (blockId) => ({
       hits: [{ blockId: blockId, mark: mark, ranges: [{ from: 1, to: 4 }] }],
     })
 
-    it('advertises EVERY set\'s marks under the caret, each stamped with its feature', () => {
+    it('advertises the spelling marks under the caret, each stamped with its feature', () => {
       const { s, ed } = mountWy()
       ed.state.sieveSpellDecoration = held('b1')
-      ed.state.sieveFindDecoration = held('b1')
-      const marks = s.feedSelection().textMarks
-      expect(marks.map((/** @type {any} */ m) => m.feature)).toEqual([SPELL_FEATURE, FIND_FEATURE])
-      expect(marks.map((/** @type {any} */ m) => m.quote)).toEqual(['teh', 'teh'])
-      expect(marks.every((/** @type {any} */ m) => m.blockId === 'b1')).toBe(true)
-    })
-
-    it('advertises the sets that have something there, and nothing at all from the rest', () => {
-      const { s, ed } = mountWy()
-      ed.state.sieveFindDecoration = held('b1')
-      expect(s.feedSelection().textMarks.map((/** @type {any} */ m) => m.feature)).toEqual([FIND_FEATURE])
+      expect(s.feedSelection().textMarks).toEqual([Object.assign({ blockId: 'b1', feature: SPELL_FEATURE }, mark)])
     })
 
     it('advertises none where no set is drawing anything under the caret', () => {

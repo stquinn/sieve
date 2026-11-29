@@ -3,6 +3,7 @@ package block
 import (
 	"strings"
 
+	"sieve/logger"
 	"sieve/sieve/domain"
 	"sieve/store"
 )
@@ -139,4 +140,119 @@ func (Registry) WriteMap(blk domain.SieveBlock) (string, error) {
 // ReadMap parses a YAML map into a block of kind.
 func (Registry) ReadMap(kind, yaml string) (domain.SieveBlock, error) {
 	return FencedDeserializer{Kind: kind}.DeserializeAttrs(yaml)
+}
+
+// TextBearing is one block that bears text, as a text service reads it: the
+// block, its kind's reading of its text, and whether that text can be written.
+// Root is the id of the top-level block it is, or is held by.
+type TextBearing struct {
+	Block    domain.SieveBlock
+	Segments []domain.TextSegment
+	Writable bool
+	Root     string
+}
+
+// TextBearers is every block that bears text among blocks and the children they
+// hold, at any depth, in order: each with its reading and whether its text can
+// be written. A block's text can be written when its kind is a TextUpdater and
+// so is the kind of every parent above it. A parent comes before its children.
+func (r Registry) TextBearers(blocks []domain.SieveBlock) []TextBearing {
+	var out []TextBearing
+	for _, b := range blocks {
+		out = r.appendTextBearers(out, b, b.ID, true)
+	}
+	return out
+}
+
+// appendTextBearers appends b and its children to out. writable is whether every
+// parent above b accepts text edits.
+func (r Registry) appendTextBearers(out []TextBearing, b domain.SieveBlock, root string, writable bool) []TextBearing {
+	processor := r.Get(b.Kind)
+	_, updates := processor.(TextUpdater)
+	writable = writable && updates
+	if bearer, ok := processor.(TextBearer); ok {
+		out = append(out, TextBearing{Block: b, Segments: r.readingOf(bearer, b), Writable: writable, Root: root})
+	}
+	if parent, ok := processor.(BlockParent); ok {
+		for _, child := range parent.Children(&b) {
+			out = r.appendTextBearers(out, *child, root, writable)
+		}
+	}
+	return out
+}
+
+// TextPlace is where one block that bears text sits, without its text: its id,
+// the id of the top-level block it is or is held by, and whether its text can be
+// written by the rule TextBearers states.
+type TextPlace struct {
+	ID       string
+	Root     string
+	Writable bool
+}
+
+// TextPlaces is every block that bears text among blocks and the children they
+// hold, at any depth, in the order TextBearers gives them, read from the kinds
+// alone: no kind is asked for its text. It reads blocks in place and copies none.
+func (r Registry) TextPlaces(blocks []domain.SieveBlock) []TextPlace {
+	var out []TextPlace
+	for i := range blocks {
+		out = r.appendTextPlaces(out, &blocks[i], blocks[i].ID, true)
+	}
+	return out
+}
+
+// appendTextPlaces appends b's place and its children's to out. writable is
+// whether every parent above b accepts text edits.
+func (r Registry) appendTextPlaces(out []TextPlace, b *domain.SieveBlock, root string, writable bool) []TextPlace {
+	processor := r.Get(b.Kind)
+	_, updates := processor.(TextUpdater)
+	writable = writable && updates
+	if _, ok := processor.(TextBearer); ok {
+		out = append(out, TextPlace{ID: b.ID, Root: root, Writable: writable})
+	}
+	if parent, ok := processor.(BlockParent); ok {
+		for _, child := range parent.Children(b) {
+			out = r.appendTextPlaces(out, child, root, writable)
+		}
+	}
+	return out
+}
+
+// readingOf is bearer's reading of b. A processor that panics costs b its
+// reading and nothing else: a text service reads from timer goroutines, where an
+// unrecovered panic takes down the process.
+func (Registry) readingOf(bearer TextBearer, b domain.SieveBlock) (segments []domain.TextSegment) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			logger.Error("block: NormalisedText panicked", "kind", b.Kind, "block", b.ID, "err", rec)
+			segments = nil
+		}
+	}()
+	return bearer.NormalisedText(&b)
+}
+
+// KindHoldsText reports whether a block of kind holds text a text service can
+// read: its kind bears text, or holds children that may. It is asked of the
+// kind, never of a block's present content.
+func (r Registry) KindHoldsText(kind string) bool {
+	processor := r.Get(kind)
+	_, bears := processor.(TextBearer)
+	_, parent := processor.(BlockParent)
+	return bears || parent
+}
+
+// Holds reports whether top is the block id or holds it as a child, at any
+// depth.
+func (r Registry) Holds(top domain.SieveBlock, id string) bool {
+	if top.ID == id {
+		return true
+	}
+	if parent, ok := r.Get(top.Kind).(BlockParent); ok {
+		for _, child := range parent.Children(&top) {
+			if r.Holds(*child, id) {
+				return true
+			}
+		}
+	}
+	return false
 }

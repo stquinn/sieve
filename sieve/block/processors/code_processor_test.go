@@ -697,16 +697,8 @@ func TestCodeBlockProcessor_NormalisedText(t *testing.T) {
 			want:  []domain.TextSegment{{Text: source, Class: domain.TextClassCode}},
 		},
 		{
-			name:  "a named file adds the label",
+			name:  "a filename is not text: no renderer shows it",
 			attrs: map[string]interface{}{"source": source, "filename": "reciever.go"},
-			want: []domain.TextSegment{
-				{Text: source, Class: domain.TextClassCode},
-				{Text: "reciever.go", Class: domain.TextClassLabel},
-			},
-		},
-		{
-			name:  "an empty filename is no segment, not an empty one",
-			attrs: map[string]interface{}{"source": source, "filename": ""},
 			want:  []domain.TextSegment{{Text: source, Class: domain.TextClassCode}},
 		},
 		{
@@ -737,26 +729,22 @@ func TestCodeBlockProcessor_NormalisedText(t *testing.T) {
 // The locator is minted from the slot AND the bytes read out of it, exactly
 // as prose's is (prose_processor_test.go's
 // TestProseProcessor_NormalisedTextBearsOneSegmentOfProsesOwnReading): it is
-// never the bare slot name, source and filename never share one, and
-// different content mints a different one.
+// never the bare slot name, and different content mints a different one.
 func TestCodeBlockProcessor_NormalisedTextLocatorIsMintedNotBare(t *testing.T) {
 	p := NewCodeBlockProcessor(block.BlockServices{})
-	blk := domain.SieveBlock{Kind: "code", Attrs: map[string]interface{}{"source": "a", "filename": "f"}}
+	blk := domain.SieveBlock{Kind: "code", Attrs: map[string]interface{}{"source": "a"}}
 	segs := p.NormalisedText(&blk)
-	if segs[0].Locator == CodeSourceLocator || segs[1].Locator == CodeFilenameLocator {
-		t.Errorf("locator must not be the bare slot name: %q, %q", segs[0].Locator, segs[1].Locator)
+	if segs[0].Locator == CodeSourceLocator {
+		t.Errorf("locator must not be the bare slot name: %q", segs[0].Locator)
 	}
-	if segs[0].Locator == segs[1].Locator {
-		t.Errorf("source and filename minted the same locator %q", segs[0].Locator)
-	}
-	other := domain.SieveBlock{Kind: "code", Attrs: map[string]interface{}{"source": "b", "filename": "f"}}
+	other := domain.SieveBlock{Kind: "code", Attrs: map[string]interface{}{"source": "b"}}
 	if p.NormalisedText(&other)[0].Locator == segs[0].Locator {
 		t.Error("different source content minted the same locator")
 	}
 }
 
-// codeBlockFrom builds a code block over exactly the two slots UpdateText
-// can write: source, and filename when non-empty.
+// codeBlockFrom builds a code block over its source and, when non-empty, a
+// filename, which UpdateText never writes.
 func codeBlockFrom(source, filename string) domain.SieveBlock {
 	attrs := map[string]interface{}{"source": source}
 	if filename != "" {
@@ -772,7 +760,7 @@ func codeAnchoredEdit(t *testing.T, source, filename, slot, quote string, occurr
 	t.Helper()
 	p := NewCodeBlockProcessor(block.BlockServices{})
 	text := source
-	if slot == CodeFilenameLocator {
+	if slot != CodeSourceLocator {
 		text = filename
 	}
 	return domain.TextEdit{
@@ -793,7 +781,7 @@ func codeSpend(t *testing.T, source, filename string, edits ...domain.TextEdit) 
 
 // Code has no parse, so a resolved run addresses the stored slot bytes
 // directly — a splice, not a map back through markup. Both grains land on
-// those same bytes, and a filename slot splices independently of source.
+// those same bytes.
 func TestCodeBlockProcessor_UpdateTextSplicesTheNamedSlot(t *testing.T) {
 	cases := []struct {
 		name                     string
@@ -802,7 +790,7 @@ func TestCodeBlockProcessor_UpdateTextSplicesTheNamedSlot(t *testing.T) {
 		quote                    string
 		occurrence               int
 		grain, replacement       string
-		wantSource, wantFilename string
+		wantSource               string
 	}{
 		{
 			name: "word grain replaces a whole word run in source",
@@ -816,12 +804,6 @@ func TestCodeBlockProcessor_UpdateTextSplicesTheNamedSlot(t *testing.T) {
 			quote: "aa", occurrence: 1, grain: domain.GrainLiteral, replacement: "B",
 			wantSource: "aaB",
 		},
-		{
-			name: "a filename slot splices independently of source",
-			slot: CodeFilenameLocator, source: "x", filename: "reciever.go",
-			quote: "reciever", occurrence: 0, grain: domain.GrainWord, replacement: "receiver",
-			wantSource: "x", wantFilename: "receiver.go",
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -832,9 +814,6 @@ func TestCodeBlockProcessor_UpdateTextSplicesTheNamedSlot(t *testing.T) {
 			}
 			if s, _ := got.Attrs["source"].(string); s != tc.wantSource {
 				t.Errorf("source = %q, want %q", s, tc.wantSource)
-			}
-			if f, _ := got.Attrs["filename"].(string); tc.wantFilename != "" && f != tc.wantFilename {
-				t.Errorf("filename = %q, want %q", f, tc.wantFilename)
 			}
 		})
 	}
@@ -866,20 +845,20 @@ func TestCodeBlockProcessor_UpdateTextBatchIsAllOrNothingAndBackToFront(t *testi
 		t.Errorf("a failed batch must leave source untouched: %q", s)
 	}
 
-	// CROSS-SLOT: one edit per slot, one of them stale — all-or-nothing spans
-	// slots, not just the one a failure happens to name.
+	// A filename is no slot: an edit addressed to it is malformed, and the
+	// batch it rides in writes nothing, the filename included.
 	const filename = "reciever.go"
 	sourceEdit := codeAnchoredEdit(t, source, filename, CodeSourceLocator, "teh", 0, domain.GrainWord, "the")
-	filenameStale := codeAnchoredEdit(t, source, filename, CodeFilenameLocator, "wolrd", 0, domain.GrainWord, "world")
-	got3, err := codeSpend(t, source, filename, sourceEdit, filenameStale)
-	if !errors.Is(err, block.ErrTextStale) {
-		t.Fatalf("err = %v, want ErrTextStale", err)
+	toFilename := codeAnchoredEdit(t, source, filename, "filename", "reciever", 0, domain.GrainWord, "receiver")
+	got3, err := codeSpend(t, source, filename, sourceEdit, toFilename)
+	if !errors.Is(err, block.ErrTextMalformed) {
+		t.Fatalf("err = %v, want ErrTextMalformed", err)
 	}
 	if s, _ := got3.Attrs["source"].(string); s != source {
-		t.Errorf("a failed cross-slot batch must leave source untouched: %q", s)
+		t.Errorf("a refused batch must leave source untouched: %q", s)
 	}
 	if f, _ := got3.Attrs["filename"].(string); f != filename {
-		t.Errorf("a failed cross-slot batch must leave filename untouched: %q", f)
+		t.Errorf("a refused batch must leave filename untouched: %q", f)
 	}
 }
 

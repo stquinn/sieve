@@ -198,6 +198,13 @@ func outboundWireCases() []wireCase {
 			golden:  `{"type":"container-named","name":"Kitchen extension planning"}`,
 		},
 		{
+			// A chat says what can be done with its text: found in, never rewritten.
+			name:    "load-content with abilities",
+			channel: ChannelDocument,
+			frame:   NewLoadContentFrame(DocumentContent{Mode: "wysiwyg", UUID: "chat-1", Kind: "chat", Abilities: map[string]bool{domain.FeatureFind: true, domain.AbilityReplace: false, domain.FeatureSpellCheck: false}}),
+			golden:  `{"type":"load-content","body":"","mode":"wysiwyg","uuid":"chat-1","kind":"chat","scroll":0,"version":0,"abilities":{"find":true,"replace":false,"spell-check":false}}`,
+		},
+		{
 			name:    "load-content of a tab left presenting",
 			channel: ChannelDocument,
 			frame:   NewLoadContentFrame(DocumentContent{Body: "---", Mode: "wysiwyg", UUID: "doc-1", Presenting: true}),
@@ -250,19 +257,33 @@ func outboundWireCases() []wireCase {
 			golden:  `{"type":"export-content","opId":"op-11","format":"markdown","content":"# Auth Design\n"}`,
 		},
 		{
-			name:    "text-marks",
+			name:    "text-marks for one block",
 			channel: ChannelDocument,
-			frame:   NewTextMarksFrame(domain.FeatureSpellCheck, "b1", marks),
-			golden:  `{"type":"text-marks","feature":"spell-check","blockId":"b1","marks":[{"locator":"content","quote":"teh","occurrence":1,"grain":"word","start":15,"end":18,"class":"prose","suggestions":[]}]}`,
+			frame:   NewTextMarksFrame(domain.FeatureSpellCheck, false, []domain.BlockMarks{{BlockID: "b1", Marks: marks}}),
+			golden:  `{"type":"text-marks","feature":"spell-check","complete":false,"count":1,"blocks":[{"blockId":"b1","marks":[{"locator":"content","quote":"teh","occurrence":1,"grain":"word","start":15,"end":18,"class":"prose","suggestions":[]}]}]}`,
 		},
 		{
 			// The clear. An empty set must marshal as [] and never as null — the
 			// client reads a length off it to decide what to drop, and it names the
 			// feature being cleared so no other feature's marks go with it.
-			name:    "text-marks cleared",
+			name:    "text-marks cleared on one block",
 			channel: ChannelDocument,
-			frame:   NewTextMarksFrame(domain.FeatureSpellCheck, "b1", nil),
-			golden:  `{"type":"text-marks","feature":"spell-check","blockId":"b1","marks":[]}`,
+			frame:   NewTextMarksFrame(domain.FeatureSpellCheck, false, []domain.BlockMarks{{BlockID: "b1"}}),
+			golden:  `{"type":"text-marks","feature":"spell-check","complete":false,"count":0,"blocks":[{"blockId":"b1","marks":[]}]}`,
+		},
+		{
+			// A whole result: its blocks in reading order, one of them a child, and
+			// the count across them.
+			name:    "text-marks complete",
+			channel: ChannelDocument,
+			frame:   NewTextMarksFrame(domain.FeatureFind, true, []domain.BlockMarks{{BlockID: "b1", Marks: marks}, {BlockID: "answer-1", Marks: append(marks, marks...)}}),
+			golden:  `{"type":"text-marks","feature":"find","complete":true,"count":3,"blocks":[{"blockId":"b1","marks":[{"locator":"content","quote":"teh","occurrence":1,"grain":"word","start":15,"end":18,"class":"prose","suggestions":[]}]},{"blockId":"answer-1","marks":[{"locator":"content","quote":"teh","occurrence":1,"grain":"word","start":15,"end":18,"class":"prose","suggestions":[]},{"locator":"content","quote":"teh","occurrence":1,"grain":"word","start":15,"end":18,"class":"prose","suggestions":[]}]}]}`,
+		},
+		{
+			name:    "text-marks complete and empty clears the feature",
+			channel: ChannelDocument,
+			frame:   NewTextMarksFrame(domain.FeatureFind, true, nil),
+			golden:  `{"type":"text-marks","feature":"find","complete":true,"count":0,"blocks":[]}`,
 		},
 		{
 			name:    "text-replace-ack applied",

@@ -580,3 +580,96 @@ func TestRegistry_HeldAssets(t *testing.T) {
 		})
 	}
 }
+
+// fakeTextProc is a kind that bears its `content` attr as text, and accepts text
+// edits when updates is set.
+type fakeTextProc struct {
+	fakeProc
+}
+
+func (fakeTextProc) NormalisedText(blk *domain.SieveBlock) []domain.TextSegment {
+	return []domain.TextSegment{{Text: blk.StringAttr("content"), Class: domain.TextClassProse}}
+}
+
+type fakeWritableTextProc struct{ fakeTextProc }
+
+func (fakeWritableTextProc) UpdateText(*domain.SieveBlock, []domain.TextEdit) error { return nil }
+
+// fakeWritableParentProc is a parent that hands text edits down to its children.
+type fakeWritableParentProc struct{ fakeParentProc }
+
+func (fakeWritableParentProc) UpdateText(*domain.SieveBlock, []domain.TextEdit) error { return nil }
+
+// TextBearers walks every block that bears text, a parent before its children,
+// and a block's text can be written only when its kind and every parent above it
+// accept text edits. TextPlaces gives the same places in the same order, and
+// Holds finds each one in its root.
+func TestRegistry_TextBearers(t *testing.T) {
+	for kind, p := range map[string]BlockProcessor{
+		"fk-text":            &fakeTextProc{fakeProc{FencedDeserializer: FencedDeserializer{Kind: "fk-text"}}},
+		"fk-writable":        &fakeWritableTextProc{fakeTextProc{fakeProc{FencedDeserializer: FencedDeserializer{Kind: "fk-writable"}}}},
+		"fk-parent":          newFakeParentProc("fk-parent"),
+		"fk-writable-parent": &fakeWritableParentProc{*newFakeParentProc("fk-writable-parent")},
+	} {
+		RegisterProcessor(p)
+		t.Cleanup(func() { UnregisterProcessor(kind) })
+	}
+	text := func(id, kind, content string) domain.SieveBlock {
+		return domain.SieveBlock{ID: id, Kind: kind, Attrs: map[string]interface{}{"id": id, "content": content}}
+	}
+	child := func(id, kind, content string) map[string]interface{} {
+		return element(kind, map[string]interface{}{"id": id, "content": content})
+	}
+	type bearing struct {
+		id, root, text string
+		writable       bool
+	}
+	cases := []struct {
+		name   string
+		blocks []domain.SieveBlock
+		want   []bearing
+	}{
+		{"a block", []domain.SieveBlock{text("a", "fk-writable", "one"), text("b", "fk-text", "two"), {ID: "c", Kind: "fk-none"}},
+			[]bearing{{"a", "a", "one", true}, {"b", "b", "two", false}}},
+		{"a parent with children", []domain.SieveBlock{parentBlock("fk-writable-parent", child("q", "fk-writable", "asked"), child("r", "fk-text", "read"))},
+			[]bearing{{"q", "parent-1", "asked", true}, {"r", "parent-1", "read", false}}},
+		{"a child whose parent is no TextUpdater", []domain.SieveBlock{parentBlock("fk-parent", child("q", "fk-writable", "asked"))},
+			[]bearing{{"q", "parent-1", "asked", false}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []bearing
+			for _, b := range GlobalRegistry().TextBearers(tc.blocks) {
+				got = append(got, bearing{b.Block.ID, b.Root, b.Segments[0].Text, b.Writable})
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("TextBearers = %+v, want %+v", got, tc.want)
+			}
+			var places []bearing
+			for _, p := range GlobalRegistry().TextPlaces(tc.blocks) {
+				places = append(places, bearing{p.ID, p.Root, "", p.Writable})
+			}
+			var want []bearing
+			for _, w := range tc.want {
+				want = append(want, bearing{w.id, w.root, "", w.writable})
+			}
+			if !reflect.DeepEqual(places, want) {
+				t.Errorf("TextPlaces = %+v, want %+v", places, want)
+			}
+			for _, w := range tc.want {
+				root := tc.blocks[0]
+				for _, b := range tc.blocks {
+					if b.ID == w.root {
+						root = b
+					}
+				}
+				if !GlobalRegistry().Holds(root, w.id) {
+					t.Errorf("Holds(%q, %q) = false", w.root, w.id)
+				}
+			}
+			if GlobalRegistry().Holds(tc.blocks[0], "nowhere") {
+				t.Error("Holds(nowhere) = true")
+			}
+		})
+	}
+}

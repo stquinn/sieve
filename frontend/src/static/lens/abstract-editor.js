@@ -628,10 +628,19 @@ export class AbstractEditor extends Lens {
    */
   onMarksChanged(feature, blockId, marks) {
     if (this.#surface) this.#surface.setTextMarks(feature, blockId, marks || [])
-    // What a producer found changes what is DRAWN, and chrome that counts what is
-    // drawn — a find bar's "n of m" — has no other way to learn that the count
-    // moved. The feature word is passed through, not judged: which producers a
-    // listener cares about is the listener's business.
+  }
+
+  /**
+   * The contract's optional result cue: one feature's whole result, in the
+   * host's order and with its count, after the per-block cues of the same frame.
+   * The surface holds the reader's place in it. Chrome that shows the count — a
+   * find bar's "n of m" — learns it moved from the `marks-changed` event; which
+   * producers a listener cares about is the listener's business.
+   * @param {string} feature
+   * @param {Readonly<import('../contract/container-update-listener.js').MarkResult>} result
+   */
+  onMarkResult(feature, result) {
+    if (this.#surface) this.#surface.setMarkResult(feature, result)
     this.#emitEvent({ type: 'marks-changed', feature: feature })
   }
 

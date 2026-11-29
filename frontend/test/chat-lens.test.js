@@ -9,6 +9,7 @@
 // over, and its ask.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
+import { VerticalScroll } from '../src/static/renderers/vertical-scroll.js'
 import MarkdownIt from 'markdown-it'
 import { ChatLens } from '../src/static/lens/chat/chat-lens.js'
 import { ChatThreadSurface } from '../src/static/lens/chat/chat-thread-surface.js'
@@ -24,6 +25,7 @@ import { ContractViolation } from '../src/static/contract/sieve-block.js'
 import { DocumentFrame } from '../src/static/generated/protocol.js'
 import { providerRig, FakeSocket } from './helpers/service-rig.js'
 import { ChatShowcase } from './helpers/chat-showcase.js'
+import { FakeHighlights } from './helpers/fake-highlights.js'
 
 const CHAT = '0198c1a0-0000-7000-8000-0000000000c1'
 const X1 = '0198c1a0-0000-7000-8000-0000000000e1'
@@ -331,6 +333,103 @@ describe('ChatLens', () => {
     expect(destroyed).toHaveBeenCalledTimes(2)
     sock.driveMessage({ type: DocumentFrame.INSERT_BLOCK, id: X2, kind: 'ai-block', index: -1, attrs: exchange(X2, 'PENDING', 'second?').attrs })
     expect(root.childElementCount).toBe(0)
+  })
+})
+
+// FIND. The host's find result is drawn in the messages holding its blocks,
+// counted and stepped in the host's order.
+describe('ChatLens — find', () => {
+  beforeAll(() => { Object.assign(/** @type {any} */ (globalThis).TipTap, { MarkdownIt }) })
+  afterAll(() => { delete /** @type {any} */ (globalThis).TipTap.MarkdownIt })
+  beforeEach(() => FakeSocket.reset())
+  afterEach(() => { document.body.innerHTML = ''; vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+  const Q1 = '0198c1a0-0000-7000-8000-0000000000a1'
+  const A1 = '0198c1a0-0000-7000-8000-0000000000a2'
+  const A2 = '0198c1a0-0000-7000-8000-0000000000a3'
+  /** @param {string} id @param {string} content */
+  const element = (id, content) => ({ kind: 'prose', attrs: { id, content } })
+  const thread = () => [
+    { id: X1, kind: 'ai-block', attrs: { status: 'COMPLETE', createdAt: '2026-11-27T13:58:09Z', question: [element(Q1, 'why the signal?')], answer: [element(A1, 'the signal was trimmed')] } },
+    { id: X2, kind: 'ai-block', attrs: { status: 'DISPATCHED', createdAt: '2026-11-27T13:59:09Z', question: [prose('and now?')], answer: [element(A2, 'a signal')] } },
+  ]
+  /** @param {Array<[string, any[]]>} blocks */
+  const found = (blocks) => ({
+    type: DocumentFrame.TEXT_MARKS, feature: 'find', complete: true,
+    count: blocks.reduce((n, [, m]) => n + m.length, 0),
+    blocks: blocks.map(([blockId, marks]) => ({ blockId, marks })),
+  })
+  const signal = () => [FakeHighlights.mark('signal', 0, 'prose')]
+
+  /** Counts every time a mark or its block is brought into view. @returns {{count: number}} */
+  const scrolling = () => {
+    const seen = { count: 0 }
+    vi.spyOn(VerticalScroll, 'toBox').mockImplementation(() => { seen.count++ })
+    return seen
+  }
+
+  it('draws the marks in the blocks holding them, lands on the first, and steps through them in the host order', async () => {
+    const fake = new FakeHighlights().install()
+    scrolling()
+    const { lens, sock } = await presented(thread())
+    sock.driveMessage(found([[Q1, signal()], [A1, signal()], [A2, signal()]]))
+    expect(fake.find()).toEqual({ all: ['signal', 'signal', 'signal'], current: ['signal'] })
+    expect(lens.findPosition()).toEqual({ current: 1, total: 3 })
+    expect(lens.currentFindMark()).toMatchObject({ blockId: Q1, quote: 'signal' })
+    expect(lens.findStep(1)).toEqual({ current: 2, total: 3 })
+    expect(lens.currentFindMark()).toMatchObject({ blockId: A1 })
+    lens.findStep(-1)
+    lens.findStep(-1)
+    expect(lens.currentFindMark()).toMatchObject({ blockId: A2 })
+    expect(fake.find().current).toEqual(['signal'])
+  })
+
+  it('a changed term lands on its first mark and leaves exactly one mark shown as current', async () => {
+    const fake = new FakeHighlights().install()
+    scrolling()
+    const { lens, sock } = await presented(thread())
+    sock.driveMessage(found([[Q1, signal()], [A1, signal()], [A2, signal()]]))
+    lens.findStep(1)
+    lens.findStep(1)
+    const the = () => [FakeHighlights.mark('the', 0, 'prose')]
+    sock.driveMessage(found([[Q1, the()], [A1, the()]]))
+    expect(lens.findPosition()).toEqual({ current: 1, total: 2 })
+    expect(lens.currentFindMark()).toMatchObject({ blockId: Q1, quote: 'the' })
+    expect(fake.find()).toEqual({ all: ['the', 'the'], current: ['the'] })
+  })
+
+  it('scrolls nothing when a result arrives, and brings the mark into view when the reader steps', async () => {
+    new FakeHighlights().install()
+    const scrolled = scrolling()
+    const { lens, sock } = await presented(thread())
+    const before = scrolled.count
+    sock.driveMessage(found([[Q1, signal()], [A1, signal()]]))
+    expect(scrolled.count).toBe(before)
+    lens.findStep(1)
+    expect(scrolled.count).toBe(before + 1)
+  })
+
+  it('keeps an answer\'s marks and its current mark while the answer is drawn again as it is written, scrolling nothing', async () => {
+    const fake = new FakeHighlights().install()
+    const scrolled = scrolling()
+    const { sock } = await presented(thread())
+    sock.driveMessage(found([[A2, signal()]]))
+    const before = scrolled.count
+    sock.driveMessage({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: X2, attrs: { answer: [element(A2, 'a signal, still being written')] } })
+    expect(fake.find()).toEqual({ all: ['signal'], current: ['signal'] })
+    expect(scrolled.count).toBe(before)
+  })
+
+  it('a complete empty result, which closing find sends, leaves nothing drawn and nothing current', async () => {
+    const fake = new FakeHighlights().install()
+    scrolling()
+    const { lens, sock } = await presented(thread())
+    sock.driveMessage(found([[Q1, signal()], [A1, signal()]]))
+    lens.findStep(1)
+    sock.driveMessage(found([]))
+    expect(fake.find()).toEqual({ all: [], current: [] })
+    expect(lens.findPosition()).toEqual({ current: 0, total: 0 })
+    expect(lens.currentFindMark()).toBeNull()
   })
 })
 

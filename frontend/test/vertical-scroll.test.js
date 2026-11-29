@@ -9,7 +9,7 @@
 // accident and nothing ever scrolls it back.
 
 import { describe, it, expect, vi } from 'vitest'
-import { VerticalScroll } from '../src/static/lens/document-editor/surfaces/vertical-scroll.js'
+import { VerticalScroll } from '../src/static/renderers/vertical-scroll.js'
 
 /** @param {number} top @param {number} height */
 const rect = (top, height) => ({ top: top, bottom: top + height, height: height })

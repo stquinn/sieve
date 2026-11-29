@@ -323,6 +323,12 @@ func (r *Registry) Features() []string {
 	return []string{domain.FeatureSpellCheck, domain.FeatureFind}
 }
 
+// Abilities returns every ability word: what a load answer's abilities may name.
+// The feature words are abilities too, each governing its own producer's run.
+func (r *Registry) Abilities() []string {
+	return []string{domain.FeatureFind, domain.AbilityReplace, domain.FeatureSpellCheck}
+}
+
 // Topics returns every invalidation topic. The registry owns the list because it
 // owns the vocabulary: a client resyncing after a reconnect walks exactly this,
 // and a topic missing from it is a view that silently never refreshes.

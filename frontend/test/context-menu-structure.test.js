@@ -15,7 +15,7 @@ import { Schema } from '@tiptap/pm/model'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
 import { CellSelection } from '@tiptap/pm/tables'
 import { SPELL_FEATURE } from '../src/static/lens/document-editor/surfaces/spell-decoration.js'
-import { FIND_FEATURE } from '../src/static/lens/document-editor/surfaces/find-decoration.js'
+import { FIND_FEATURE } from '../src/static/contract/container-update-listener.js'
 
 const REGISTERED = ['python', 'go', 'javascript']
 

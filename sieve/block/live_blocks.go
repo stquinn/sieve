@@ -283,3 +283,11 @@ type JobHolder interface {
 	// whole container, or false if the block is absent.
 	SnapshotForJob(blockID string) (domain.SieveBlock, ContainerView, bool)
 }
+
+// TextPlaces is where every block of the live list that bears text sits
+// (Registry.TextPlaces), read under the lock without copying a block.
+func (l *LiveBlocks) TextPlaces() []TextPlace {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return GlobalRegistry().TextPlaces(l.Blocks)
+}

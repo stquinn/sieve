@@ -34,6 +34,9 @@ import { AbstractSurface, SurfaceEvent, SurfaceIntent } from '../abstract-surfac
 import { ChatMessage } from '../../renderers/chat-message.js'
 import { ThreadTime } from '../../renderers/thread-time.js'
 import { rendererStyles } from '../../renderers/renderer-style-registry.js'
+import { DrawnBlocks } from '../../renderers/drawn-blocks.js'
+import { MarkDelivery } from '../mark-delivery.js'
+import { FIND_FEATURE } from '../../contract/container-update-listener.js'
 
 /** @typedef {import('../document-editor/selection-model.js').RawSelectionDescriptor} RawSelectionDescriptor */
 /** @typedef {import('../../renderers/chat-message.js').MessageQuote} MessageQuote */
@@ -211,6 +214,8 @@ export class ChatThreadSurface extends AbstractSurface {
   /** @type {ChatMessage|null} the answer drawn as the latest */ #latest = null
   /** @type {ReadonlyArray<Exchange>} the exchanges as last drawn, in order */ #exchanges = []
   /** @type {string|null} what the selection last fed named */ #fed = null
+  /** @type {DrawnBlocks} the blocks every message drew, by id */ #drawn = new DrawnBlocks()
+  /** @type {MarkDelivery} the find result, delivered to #drawn, and the reader's place in it */ #find = new MarkDelivery(this.#drawn, FIND_FEATURE)
 
   /** @param {ChatThreadHost} host the lens presenting the chat */
   constructor(host) {
@@ -234,6 +239,31 @@ export class ChatThreadSurface extends AbstractSurface {
         Object.freeze({ text: `chat · ${count} exchange${count === 1 ? '' : 's'}`, title: 'Exchanges in this chat' }),
       ]),
     }
+  }
+
+  /**
+   * Takes the find result whole and delivers it to the blocks the thread drew;
+   * any other feature's is ignored. Nothing scrolls until the reader steps.
+   * @override @param {string} feature
+   * @param {Readonly<import('../../contract/container-update-listener.js').MarkResult>} result */
+  setMarkResult(feature, result) {
+    if (feature === FIND_FEATURE) this.#find.setResult(result)
+  }
+
+  /** @override @returns {{current: number, total: number}} */
+  findPosition() { return this.#find.position() }
+
+  /**
+   * Moves to the next (+1) or previous (-1) find mark, shows it as current and
+   * brings it into view; the mark left is shown as current no longer.
+   * @override @param {number} delta @returns {{current: number, total: number}}
+   */
+  findStep(delta) { return this.#find.step(delta) }
+
+  /** @override @returns {Record<string, any>|null} the current find mark, with its block's id */
+  currentFindMark() {
+    const at = this.#find.current()
+    return at ? { ...at.mark, blockId: at.blockId } : null
   }
 
   /** @param {HTMLElement} rootEl */
@@ -268,6 +298,7 @@ export class ChatThreadSurface extends AbstractSurface {
     this.#scrollTimer = null
     for (const turn of this.#turns.values()) { turn.question.destroy(); turn.answer.destroy() }
     this.#turns.clear()
+    this.#find.destroy()
     this.#days.clear()
     this.#latest = null
     this.#exchanges = []
@@ -601,8 +632,8 @@ export class ChatThreadSurface extends AbstractSurface {
         seek ? { type: SurfaceIntent.OPEN_CONTAINER, uri: uri, seek: seek } : { type: SurfaceIntent.OPEN_CONTAINER, uri: uri }),
     }
     return {
-      question: new ChatMessage(ChatMessage.Side.QUESTION, this.#host.uuid, intents),
-      answer: new ChatMessage(ChatMessage.Side.ANSWER, this.#host.uuid, intents),
+      question: new ChatMessage(ChatMessage.Side.QUESTION, this.#host.uuid, intents, this.#drawn),
+      answer: new ChatMessage(ChatMessage.Side.ANSWER, this.#host.uuid, intents, this.#drawn),
     }
   }
 }

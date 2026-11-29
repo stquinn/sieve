@@ -40,6 +40,18 @@ type session interface {
 	// blocks is what the session holds, as copies.
 	blocks() []domain.SieveBlock
 
+	// holder is a copy of the top-level block that is id or holds it, at any
+	// depth, or false when the session holds neither.
+	holder(id string) (domain.SieveBlock, bool)
+
+	// textPlaces is where every block of the session that bears text sits
+	// (block.Registry.TextPlaces), read without copying the session's blocks.
+	textPlaces() []block.TextPlace
+
+	// traits is what the session's container is. It is the same answer for as
+	// long as the session is open.
+	traits() domain.ContainerTraits
+
 	// close ends the session. reason names the flush in the log.
 	close(es *EditorService, reason string)
 
@@ -64,6 +76,16 @@ func (d documentSession) save(es *EditorService, reason string) error {
 }
 
 func (d documentSession) blocks() []domain.SieveBlock { return d.shadow.SnapshotBlocks() }
+
+func (d documentSession) holder(id string) (domain.SieveBlock, bool) {
+	return d.shadow.SnapshotHolder(id)
+}
+
+func (d documentSession) textPlaces() []block.TextPlace { return d.shadow.TextPlaces() }
+
+func (d documentSession) traits() domain.ContainerTraits {
+	return domain.ContainerTraits{HoldsText: true}
+}
 
 func (d documentSession) close(es *EditorService, reason string) {
 	d.shadow.StopDebounce()
@@ -105,6 +127,14 @@ func (c chatSession) save(es *EditorService, reason string) error {
 
 func (c chatSession) blocks() []domain.SieveBlock { return c.shadow.SnapshotBlocks() }
 
+func (c chatSession) holder(id string) (domain.SieveBlock, bool) { return c.shadow.SnapshotHolder(id) }
+
+func (c chatSession) textPlaces() []block.TextPlace { return c.shadow.TextPlaces() }
+
+func (c chatSession) traits() domain.ContainerTraits {
+	return domain.ContainerTraits{HoldsText: true, ReadOnly: true}
+}
+
 // close saves the chat, so an answer a running job has written so far is kept.
 func (c chatSession) close(es *EditorService, reason string) {
 	_ = es.saveChat(c.shadow, reason)
@@ -140,6 +170,28 @@ func (c *containerSession) blocks() []domain.SieveBlock {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return []domain.SieveBlock{c.container.Block().Clone()}
+}
+
+func (c *containerSession) holder(id string) (domain.SieveBlock, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	blk := c.container.Block()
+	if !block.GlobalRegistry().Holds(blk, id) {
+		return domain.SieveBlock{}, false
+	}
+	return blk.Clone(), true
+}
+
+func (c *containerSession) textPlaces() []block.TextPlace {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return block.GlobalRegistry().TextPlaces([]domain.SieveBlock{c.container.Block()})
+}
+
+func (c *containerSession) traits() domain.ContainerTraits {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return domain.ContainerTraits{HoldsText: block.GlobalRegistry().KindHoldsText(c.container.Block().Kind), ReadOnly: true}
 }
 
 func (c *containerSession) close(*EditorService, string) {}
@@ -213,6 +265,28 @@ func (n *nodeSession) blocks() []domain.SieveBlock {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return []domain.SieveBlock{n.blk.Clone()}
+}
+
+func (n *nodeSession) holder(id string) (domain.SieveBlock, bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	blk := n.blk
+	if !block.GlobalRegistry().Holds(blk, id) {
+		return domain.SieveBlock{}, false
+	}
+	return blk.Clone(), true
+}
+
+func (n *nodeSession) textPlaces() []block.TextPlace {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return block.GlobalRegistry().TextPlaces([]domain.SieveBlock{n.blk})
+}
+
+func (n *nodeSession) traits() domain.ContainerTraits {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return domain.ContainerTraits{HoldsText: block.GlobalRegistry().KindHoldsText(n.blk.Kind), ReadOnly: true}
 }
 
 func (n *nodeSession) close(*EditorService, string) {}

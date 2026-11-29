@@ -207,13 +207,25 @@ export class AbstractSurface {
   hasSlideMarkers() { return false }
 
   /** Draws one FEATURE's COMPLETE set of text marks for one block, replacing what
-   *  was drawn for that pair; an empty set clears it. A surface with no way to
-   *  draw a mark ignores them — which is what "a mark is a reading affordance"
-   *  means — and a surface that draws one producer's findings ignores the rest.
+   *  was drawn for that pair; an empty set clears it. It is for a surface that
+   *  draws a per-block feature its own way; one that draws none, or not that
+   *  producer's, ignores it — which is what "a mark is a reading affordance"
+   *  means. Find is not drawn from these: its result arrives whole through
+   *  `setMarkResult`.
    *  @param {string} feature which producer found them
    *  @param {string} blockId
    *  @param {ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>} marks */
   setTextMarks(feature, blockId, marks) {}
+
+  /** Takes one FEATURE's whole result as the host holds it, after the
+   *  `setTextMarks` calls of the same frame: the blocks with marks in reading
+   *  order, and their count. A surface that walks a feature's marks — find —
+   *  hands the result to a `MarkDelivery` over its lens's `DrawnBlocks`, which
+   *  delivers each block's marks to what drew it and keeps the reader's place;
+   *  a result arriving scrolls nothing. Any other surface ignores it.
+   *  @param {string} feature
+   *  @param {Readonly<import('../contract/container-update-listener.js').MarkResult>} result */
+  setMarkResult(feature, result) {}
 
   /** The title of the `@Title` token at `pos`, or null where there is none. A
    *  surface that marks nothing has none anywhere.

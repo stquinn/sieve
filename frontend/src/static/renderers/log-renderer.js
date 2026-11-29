@@ -21,6 +21,7 @@ import { logStyles } from './log-renderer.styles.js'
 import { LineGutter } from './line-gutter.js'
 import { AdvancedHeaderProvider, badgeEl, HeaderBar } from './header-bar.js'
 import { registerBlockRenderer } from './block-kinds.js'
+import { TextHighlights } from './text-highlights.js'
 
 /** @typedef {{ id?: string, source?: string, parsedAssetRef?: string, resolvedAssetUrl?: string, logFormatName?: string, logFormatRegex?: string, status?: string, mode?: string, filter?: string, disabledCols?: string, hideNoise?: boolean }} LogAttrs */
 /** @typedef {{ key: string, name: string }} LogColumn */
@@ -162,6 +163,7 @@ export class LogRenderer extends BlockRenderer {
   /** @type {HeaderBar|null} */ #headerBar = null
   /** @type {HTMLElement|null} */ #gutter = null
   /** @type {HTMLElement|null} */ #codeEl = null
+  /** @type {TextHighlights} */ #highlights = new TextHighlights()
   /** @type {HTMLElement|null} */ #editArea = null
   /** @type {HTMLElement|null} */ #exploreArea = null
   /** @type {HTMLElement|null} */ #tableContainer = null
@@ -285,6 +287,7 @@ export class LogRenderer extends BlockRenderer {
     if (this.#headerBar) this.#headerBar.update(attrs, this)
     const assetChanged = prev.parsedAssetRef !== attrs.parsedAssetRef || prev.status !== attrs.status
     this.#syncBody(attrs, assetChanged)
+    this.#highlights.redraw()
   }
 
 
@@ -337,7 +340,16 @@ export class LogRenderer extends BlockRenderer {
   /** The editable <code> the adapter binds as ProseMirror's contentDOM. @returns {HTMLElement|null} */
   get codeElement() { return this.#codeEl }
 
+  /** @override @param {string} feature
+   *  @param {ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>} marks */
+  setTextMarks(feature, marks) { this.#highlights.draw(feature, { [TextHighlights.TextClass.CODE]: this.#codeEl }, marks) }
+
+  /** @override @param {string} feature @param {number|null} index @param {boolean} reveal */
+  showCurrentMark(feature, index, reveal) { this.#highlights.showCurrent(feature, index, reveal, this.root) }
+
   destroy() {
+    this.#highlights.clear()
+    super.destroy()
     if (this.#tableObserver) { this.#tableObserver.disconnect(); this.#tableObserver = null }
   }
 

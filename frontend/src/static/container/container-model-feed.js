@@ -82,6 +82,6 @@ export class ContainerModelFeed {
    */
   #asContent(content) {
     const c = content || {}
-    return { uuid: c.uuid, name: c.name, blocks: c.blocks || [] }
+    return { uuid: c.uuid, name: c.name, blocks: c.blocks || [], abilities: c.abilities }
   }
 }

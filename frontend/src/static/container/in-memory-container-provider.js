@@ -49,6 +49,9 @@ export class InMemoryContainerProvider {
   /** @returns {string} */
   getKind() { return this.#model.getKind() }
 
+  /** @returns {Readonly<Record<string, boolean>>} */
+  getAbilities() { return this.#model.getAbilities() }
+
   /** @returns {string} */
   getName() { return this.#model.getName() }
 

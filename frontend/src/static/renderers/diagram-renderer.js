@@ -25,6 +25,7 @@ import { StatusBadge } from './status-badge.js'
 import { AdvancedHeaderProvider, HeaderBar, expandButton } from './header-bar.js'
 import { expandBlock } from '../ui/media-lightbox.js'
 import { registerBlockRenderer } from './block-kinds.js'
+import { TextHighlights } from './text-highlights.js'
 import { resolveImageSrc, isContainerRelativeAssetRef } from './asset-urls.js'
 
 /**
@@ -263,6 +264,7 @@ export class DiagramRenderer extends BlockRenderer {
   /** @type {HTMLElement|null} */ #renderBody = null
   /** @type {HTMLElement|null} */ #gutter = null
   /** @type {HTMLElement|null} */ #codeEl = null
+  /** @type {TextHighlights} */ #highlights = new TextHighlights()
   /** @type {(() => void)|null} */ #panzoomCleanup = null
   /** @type {{ modeChangedTo: 'edit'|'render' }|null} */ #modeTransition = null
   /** The signature of what #renderBody currently shows, or null before the first
@@ -273,6 +275,13 @@ export class DiagramRenderer extends BlockRenderer {
   /** The editable <code> the adapter binds as ProseMirror's contentDOM. Stable
    *  across mode swaps. @returns {HTMLElement|null} */
   get codeElement() { return this.#codeEl }
+
+  /** @override @param {string} feature
+   *  @param {ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>} marks */
+  setTextMarks(feature, marks) { this.#highlights.draw(feature, { [TextHighlights.TextClass.CODE]: this.#codeEl }, marks) }
+
+  /** @override @param {string} feature @param {number|null} index @param {boolean} reveal */
+  showCurrentMark(feature, index, reveal) { this.#highlights.showCurrent(feature, index, reveal, this.root) }
 
   /**
    * Consume the last mode transition — non-null only when attrs.mode changed on
@@ -316,6 +325,7 @@ export class DiagramRenderer extends BlockRenderer {
     if (this.#headerBar) this.#headerBar.update(attrs, this)
     this.#applyMode(attrs)
     this.#modeTransition = prevMode === attrs.mode ? null : { modeChangedTo: attrs.mode }
+    this.#highlights.redraw()
   }
 
   /**
@@ -368,6 +378,8 @@ export class DiagramRenderer extends BlockRenderer {
 
   destroy() {
     this.#destroyed = true
+    this.#highlights.clear()
+    super.destroy()
     if (this.#panzoomCleanup) { this.#panzoomCleanup(); this.#panzoomCleanup = null }
     DiagramRenderer.#liveInstances.delete(this)
   }

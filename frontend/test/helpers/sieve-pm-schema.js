@@ -13,12 +13,16 @@
 
 import { Schema } from '@tiptap/pm/model'
 
+/** The element a projected native node draws, read off `data-element-id` as
+ *  the BlockId extension's global attribute reads it. */
+const ELEMENT_ID = { getAttrs: (/** @type {any} */ el) => ({ elementId: el.getAttribute('data-element-id') || '' }) }
+
 /** The native half — the document top level and the nodes markdown parses to. */
 const NATIVE_NODES = {
   doc: { content: '(block | sieveBlock)+' },
   paragraph: {
-    group: 'block', content: 'inline*', attrs: { id: { default: '' } },
-    parseDOM: [{ tag: 'p' }], toDOM: () => ['p', 0],
+    group: 'block', content: 'inline*', attrs: { id: { default: '' }, elementId: { default: '' } },
+    parseDOM: [{ tag: 'p', ...ELEMENT_ID }], toDOM: () => ['p', 0],
   },
   heading: {
     group: 'block', content: 'inline*', attrs: { id: { default: '' }, level: { default: 1 } },
@@ -26,21 +30,21 @@ const NATIVE_NODES = {
     toDOM: (/** @type {any} */ n) => ['h' + n.attrs.level, 0],
   },
   bulletList: {
-    group: 'block', content: 'listItem+', attrs: { id: { default: '' } },
-    parseDOM: [{ tag: 'ul' }], toDOM: () => ['ul', 0],
+    group: 'block', content: 'listItem+', attrs: { id: { default: '' }, elementId: { default: '' } },
+    parseDOM: [{ tag: 'ul', ...ELEMENT_ID }], toDOM: () => ['ul', 0],
   },
   orderedList: {
-    group: 'block', content: 'listItem+', attrs: { id: { default: '' } },
-    parseDOM: [{ tag: 'ol' }], toDOM: () => ['ol', 0],
+    group: 'block', content: 'listItem+', attrs: { id: { default: '' }, elementId: { default: '' } },
+    parseDOM: [{ tag: 'ol', ...ELEMENT_ID }], toDOM: () => ['ol', 0],
   },
   listItem: { content: 'paragraph block*', parseDOM: [{ tag: 'li' }], toDOM: () => ['li', 0] },
   blockquote: {
-    group: 'block', content: 'block+', attrs: { id: { default: '' } },
-    parseDOM: [{ tag: 'blockquote' }], toDOM: () => ['blockquote', 0],
+    group: 'block', content: 'block+', attrs: { id: { default: '' }, elementId: { default: '' } },
+    parseDOM: [{ tag: 'blockquote', ...ELEMENT_ID }], toDOM: () => ['blockquote', 0],
   },
   codeBlock: {
-    group: 'block', content: 'text*', code: true, marks: '', attrs: { id: { default: '' } },
-    parseDOM: [{ tag: 'pre' }], toDOM: () => ['pre', ['code', 0]],
+    group: 'block', content: 'text*', code: true, marks: '', attrs: { id: { default: '' }, elementId: { default: '' } },
+    parseDOM: [{ tag: 'pre', ...ELEMENT_ID }], toDOM: () => ['pre', ['code', 0]],
   },
   horizontalRule: {
     group: 'block', atom: true, attrs: { id: { default: '' } },

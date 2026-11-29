@@ -2,11 +2,15 @@
 // The one surface BlockLens has: each block of the container drawn as a record by
 // its kind's renderer, or as a card naming the kind and the block's title when
 // nothing draws that kind. It is redrawn whole on every change — a block
-// container holds one block — and offers nothing to type into.
+// container holds one block — and offers nothing to type into. The find result
+// is drawn by the renderer of each block it names.
 
 import { AbstractSurface } from '../abstract-surface.js'
 import { BlockRecordView } from '../../renderers/block-record-view.js'
 import { rendererStyles } from '../../renderers/renderer-style-registry.js'
+import { DrawnBlocks } from '../../renderers/drawn-blocks.js'
+import { MarkDelivery } from '../mark-delivery.js'
+import { FIND_FEATURE } from '../../contract/container-update-listener.js'
 
 export class BlockRecordSurface extends AbstractSurface {
   /** The mode this surface presents. */
@@ -47,6 +51,8 @@ export class BlockRecordSurface extends AbstractSurface {
   /** @type {string} */ #container
   /** @type {HTMLElement|null} */ #root = null
   /** @type {BlockRecordView[]} */ #views = []
+  /** @type {DrawnBlocks} the blocks every view drew, by id */ #drawn = new DrawnBlocks()
+  /** @type {MarkDelivery} the find result, delivered to #drawn, and the reader's place in it */ #find = new MarkDelivery(this.#drawn, FIND_FEATURE)
 
   /** @param {string} container the uuid of the container drawn */
   constructor(container) {
@@ -61,6 +67,31 @@ export class BlockRecordSurface extends AbstractSurface {
   /** @returns {{ chars: number, lines: number, blockCount: number }} */
   stats() { return { chars: 0, lines: 0, blockCount: this.#views.length } }
 
+  /**
+   * Takes the find result whole and delivers it to the blocks the surface drew;
+   * any other feature's is ignored. Nothing scrolls until the reader steps.
+   * @override @param {string} feature
+   * @param {Readonly<import('../../contract/container-update-listener.js').MarkResult>} result */
+  setMarkResult(feature, result) {
+    if (feature === FIND_FEATURE) this.#find.setResult(result)
+  }
+
+  /** @override @returns {{current: number, total: number}} */
+  findPosition() { return this.#find.position() }
+
+  /**
+   * Moves to the next (+1) or previous (-1) find mark, shows it as current and
+   * brings it into view; the mark left is shown as current no longer.
+   * @override @param {number} delta @returns {{current: number, total: number}}
+   */
+  findStep(delta) { return this.#find.step(delta) }
+
+  /** @override @returns {Record<string, any>|null} the current find mark, with its block's id */
+  currentFindMark() {
+    const at = this.#find.current()
+    return at ? { ...at.mark, blockId: at.blockId } : null
+  }
+
   /** @param {HTMLElement} rootEl */
   mount(rootEl) {
     this.#root = document.createElement('div')
@@ -70,6 +101,7 @@ export class BlockRecordSurface extends AbstractSurface {
 
   unmount() {
     this.#release()
+    this.#find.destroy()
     if (this.#root) this.#root.remove()
     this.#root = null
   }
@@ -86,7 +118,7 @@ export class BlockRecordSurface extends AbstractSurface {
     for (const id of provider.getOrder()) {
       const node = provider.getBlock(id)
       if (!node) continue
-      const view = new BlockRecordView(this.#container)
+      const view = new BlockRecordView(this.#container, { drawnBlocks: this.#drawn })
       this.#views.push(view)
       root.appendChild(view.draw(node.kind, node.attrs) || this.#card(node.kind, node.attrs))
     }

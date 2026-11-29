@@ -1789,36 +1789,21 @@ pre.tiptap-code-block code {
 }
 
 /* ── Find marks ──────────────────────────────────────────────────────────
-   TWO TIERS, and the classes compose. Every match carries a weak tint — enough
-   to count while reading, not enough to compete. The one the reader stands on
-   carries a solid fill, the flipped text colour and a ring, because it is the
-   only one that has to be picked out of the others at a glance; the ring is a
-   box-shadow, so nothing reflows as it moves.
+   TWO TIERS, painted by TextHighlights through the CSS Custom Highlight API,
+   which takes colours and no box. Every match carries a yellow fill strong
+   enough to be found by eye on any surface it lands on, the accent-tinted
+   bubble of a question included, with the text colour stated so it stays
+   readable there. The one the reader stands on carries a solid fill in another
+   hue and the flipped text colour, so it is told from the others at a glance.
+   ───────────────────────────────────────────────────────────────────────── */
 
-   The settle pulse runs on the one repaint that made a match current, and on
-   BACKGROUND-COLOUR ONLY: a transform beside a contentEditable repaints it, and
-   will-change rasterises it blurry under WebKitGTK. ─────────────────────── */
-
-.sieve-find-mark {
-  background: color-mix(in srgb, var(--theme-accentPrimary) 22%, transparent);
-  border-radius: 2px;
+::highlight(sieve-find) {
+  background-color: color-mix(in srgb, var(--theme-accentYellow) 55%, transparent);
+  color: var(--theme-text);
 }
-.sieve-find-mark--current {
-  background: var(--theme-accentOrange);
+::highlight(sieve-find-current) {
+  background-color: var(--theme-accentOrange);
   color: var(--theme-bg);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-accentOrange) 45%, transparent);
-}
-.sieve-find-mark--settling {
-  animation: sieve-find-settle 250ms ease-out;
-}
-
-@keyframes sieve-find-settle {
-  from { background-color: var(--theme-accentYellow); }
-  to   { background-color: var(--theme-accentOrange); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sieve-find-mark--settling { animation: none; }
 }
 
 /* ── Status Bar ──────────────────────────────────────────────────────── */

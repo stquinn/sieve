@@ -49,6 +49,21 @@ export let ProseBlock
             },
           },
         },
+      }, {
+        types: PROSE_NODE_TYPES,
+        attributes: {
+          // The ELEMENT a projected node draws, which is not a block identity:
+          // set only on the nodes a block's body projection builds from one of
+          // its elements (an ai-block's prose answer), parsed from
+          // `data-element-id`. It is what a text mark naming that element
+          // resolves against. It is never rendered, so the DOM, a copy and a
+          // save carry no element identity.
+          elementId: {
+            default: '',
+            parseHTML: function (el) { return el.getAttribute('data-element-id') || '' },
+            renderHTML: function () { return {} },
+          },
+        },
       }]
     },
 

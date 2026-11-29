@@ -22,9 +22,21 @@ export class VerticalScroll {
    * @param {'center'|'nearest'} place
    */
   static into(el, place) {
-    const scroller = VerticalScroll.#scrollerOf(el)
-    if (!el || !scroller) return
-    const delta = VerticalScroll.deltaFor(el.getBoundingClientRect(), scroller.getBoundingClientRect(), place)
+    if (el) VerticalScroll.toBox(el, el.getBoundingClientRect(), place)
+  }
+
+  /**
+   * Scrolls the nearest vertically-scrolling ancestor of `within` until `box`,
+   * a rectangle in the viewport's coordinates inside `within` (a text range's,
+   * say), is in view. Silent when nothing above `within` scrolls.
+   * @param {Element|null} within
+   * @param {{top: number, bottom: number, height: number}} box
+   * @param {'center'|'nearest'} place
+   */
+  static toBox(within, box, place) {
+    const scroller = VerticalScroll.#scrollerOf(within)
+    if (!within || !scroller) return
+    const delta = VerticalScroll.deltaFor(box, scroller.getBoundingClientRect(), place)
     if (!delta) return
     const top = scroller.scrollTop + delta
     if (typeof scroller.scrollTo === 'function') {

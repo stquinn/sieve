@@ -490,6 +490,11 @@ components:
           description: 'WYSIWYG only: the block list, already through the shadow so ids are stable'
           items:
             $ref: '#/components/schemas/BlockFrontendBlock'
+        abilities:
+          type: object
+          description: 'what can be done with this container''s text, by ability word: find | replace | spell-check; an absent word is false'
+          additionalProperties:
+            type: boolean
       required:
         - body
         - mode

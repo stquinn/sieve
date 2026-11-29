@@ -913,8 +913,8 @@ func (h *WsHandler) OnContainerNamed(uuid, name string) {
 
 // TextMarks implements editor.TextMarksNotifier. Marks are a render-back, not an
 // ack — nobody asked for them — so they go to uuid's registered owner.
-func (h *WsHandler) TextMarks(uuid, feature, blockID string, marks []domain.TextMark) {
-	h.sendTo(uuid, protocol.NewTextMarksFrame(feature, blockID, marks))
+func (h *WsHandler) TextMarks(uuid, feature string, complete bool, blocks []domain.BlockMarks) {
+	h.sendTo(uuid, protocol.NewTextMarksFrame(feature, complete, blocks))
 }
 
 // Either way the created block reaches the client as a render-back

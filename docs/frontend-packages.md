@@ -47,7 +47,11 @@ It is a LEAF: it imports nothing, pinned by `frontend/test/contract-purity.test.
 - `BlockChannel` / `WsDial`.
 - `DocumentService` is THE document vocabulary: every frame shape, ack/reply pattern, timeout and
   both HTTP halves, uuid-addressed and stateless. A wire change is `sieve/protocol/` + this file.
-- `ContainerModel` is the client's ONE follower of a container.
+- `ContainerModel` is the client's ONE follower of a container. `getAbilities()` is the load
+  answer's `abilities` (the generated `Ability` words; absent is false), passed on by every
+  provider adapter. A `text-marks` frame is folded by its own word: a complete one replaces the
+  feature's whole result in the order it came, any other only the blocks it names; a listener gets
+  `onMarksChanged` per block touched, then `onMarkResult(feature, {count, blocks})`.
 - `ContainerModelFeed` / `ProviderAdapter` / `BlockProviderAdapter` / `WholeContentAdapter` /
   `InkProviderAdapter` / `ChatProviderAdapter` are the wall: guards and ack settling over (model, `DocumentService`),
   computing nothing. `ProviderAdapter` delivers every container's feed, and a kind's adapter
@@ -67,6 +71,13 @@ quarantine list names the couplings still to be removed.
   dispatch, the presence seam, and `reveal(leaf, seek)`.
 - `abstract-editor.js` — `AbstractEditor`.
 - `abstract-surface.js` — the surface contract every editor's surfaces implement.
+- `mark-cursor.js` — `MarkCursor`, the reader's place in one feature's result (`position`, `step`,
+  `current`). A new search stands on its first mark. It draws nothing and orders nothing.
+- `mark-delivery.js` — `MarkDelivery`, how every surface delivers a feature's result: each block's
+  marks go to the drawer the lens's `DrawnBlocks` holds for its id, a drawer added later or that
+  drew again is handed the marks held for it, `holdsMarks` says whether a result names any block, a block nothing drew is counted and not drawn, and exactly one mark is
+  shown as current. A result arriving reveals nothing; only a step does. The surfaces' find verbs
+  delegate to one, under `FIND_FEATURE` (`contract/container-update-listener.js`).
 - `extensions.js` — custom TipTap extensions (vanilla JS, not in the vendor bundle). Imported by
   `lens/document-editor/note-editor.js`, `lens/document-editor/context-menu.js` and
   `lens/document-editor/surfaces/wysiwyg-surface.js`.
@@ -225,7 +236,14 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
 ### Renderer classes
 
 - `BlockRenderer` base. Its `readOnly` option is the framework flag each kind honours by dropping
-  its own editing/mutating affordances.
+  its own editing/mutating affordances. A renderer is one drawn block: `setTextMarks(feature,
+  marks)` draws one feature's complete mark set over what it drew, and draws it again when it
+  redraws its body; `showCurrentMark(feature, index, reveal)` shows one as current, and scrolls only
+  with `reveal`. Handed a `DrawnBlocks` in its options, it adds itself under its block's id when it
+  renders and removes itself in `destroy()`.
+- `drawn-blocks.js`: `DrawnBlocks`, the renderers of the blocks one mounted lens has drawn, by
+  block id: `add` records a drawer, `redrawn(id)` tells watchers the held one drew again. A child
+  block (a question or answer element) is in it under its own id. It holds no blocks and no marks.
 - `RendererStyleRegistry`, `StatusBadge`, `LineGutter`.
 - `QuestionListView`: lens-agnostic drawing of a question's body slot — every element a whole
   block, read-only. A host hands it `QuestionList.drawn(question, container)`: the body slot and
@@ -272,8 +290,17 @@ that classifies them); `action-label.js`; `address-status.js`.
 
 - `html-escape.js`, `job-status.js`, `sanctioned-markdown.js`, `highlighting.js`.
 - `quote-anchor.js`: PM-free quote+occurrence text resolution — the marks anchor that
-  `TextMarkDecorations` (the base under the spell and find decorations) resolves every pushed mark
-  through.
+  `TextMarkDecorations` (the base under the spell decorations) resolves every pushed mark through,
+  against top-level blocks, and that `TextHighlights` resolves find's marks through.
+- `text-highlights.js`: `TextHighlights`, how a renderer paints marks: resolved through
+  `QuoteAnchor` in one element (or several, read in turn), with a newline between block-level
+  children, and drawn with the CSS Custom Highlight API (`::highlight(sieve-find)`, `::highlight(sieve-find-current)`).
+  ProseMirror draws no find match: in a note, a prose block ProseMirror draws natively is drawn
+  by `native-prose-marks.js`, its stand-in in `DrawnBlocks`, which the WYSIWYG surface registers
+  only while find holds marks and then redraws only for the top-level blocks a change touched. A revealed current mark has its own
+  rectangle centred vertically, through `VerticalScroll`.
+- `vertical-scroll.js`: `VerticalScroll`, bringing an element or a rectangle into view by
+  writing only the nearest vertical scroller's position, never the horizontal one.
 - `vendor-libs.js`: the bundled non-PM lib seam.
 
 ### Ink

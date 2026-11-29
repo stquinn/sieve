@@ -4,10 +4,12 @@
 // builds AND fills the body from bodyMarkdown() and the title from
 // attrs.question, so a chat turn or embedded card gets a working block for free.
 // (The note lens swaps an empty PM-managed body via buildBody.)
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
+import { FakeHighlights } from './helpers/fake-highlights.js'
 import MarkdownIt from 'markdown-it'
 import { AiBlockRenderer } from '../src/static/renderers/ai-block-renderer.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
+import { DrawnBlocks } from '../src/static/renderers/drawn-blocks.js'
 
 /** @param {object} payload */
 function blk(payload) { return new SieveBlock('ai-block', payload) }
@@ -130,6 +132,21 @@ describe('AiBlockRenderer (Phase 3 — bare-page DoD)', () => {
     expect(title?.style.display).toBe('none')
   })
 
+  it('puts each question element in its DrawnBlocks under the element\'s own id, which draws its marks', () => {
+    const hl = new FakeHighlights().install()
+    try {
+      const drawnBlocks = new DrawnBlocks()
+      const renderer = new AiBlockRenderer(blk({ ...REPRESENTATIVE_ATTRS, question: [{ kind: 'prose', attrs: { id: 'q-el', content: 'What does this do?' } }] }), undefined, undefined, { drawnBlocks })
+      renderer.render()
+      const element = /** @type {any} */ (drawnBlocks.of('q-el'))
+      element.setTextMarks('find', [FakeHighlights.mark('does', 0, 'prose')])
+      element.showCurrentMark('find', 0, false)
+      expect(hl.find()).toEqual({ all: ['does'], current: ['does'] })
+      renderer.destroy()
+      expect(drawnBlocks.of('q-el')).toBeNull()
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it('badge state machine: PENDING (fresh) shows the thinking state, EXPLAIN types show EXPLAIN', () => {
     const { dom } = mount({ id: 'ai-b2c3', ref: 'doc', type: 'EXPLAIN', status: 'PENDING', createdAt: new Date().toISOString() })
     const badge = dom.querySelector('.ai-block__badge')
@@ -168,9 +185,13 @@ describe('AiBlockRenderer (Phase 3 — bare-page DoD)', () => {
     expect(badgeAfter?.className).toBe('ai-block__badge')
   })
 
-  it('destroy() is safe to call and does not throw (base no-op — no timers/observers)', () => {
-    const { renderer } = mount(REPRESENTATIVE_ATTRS)
-    expect(() => renderer.destroy()).not.toThrow()
+  it('is in its DrawnBlocks under its own id while drawn, and destroy() takes it out', () => {
+    const drawnBlocks = new DrawnBlocks()
+    const renderer = new AiBlockRenderer(blk(REPRESENTATIVE_ATTRS), undefined, undefined, { drawnBlocks })
+    renderer.render()
+    expect(drawnBlocks.of(REPRESENTATIVE_ATTRS.id)).toBe(renderer)
+    renderer.destroy()
+    expect(drawnBlocks.of(REPRESENTATIVE_ATTRS.id)).toBeNull()
   })
 })
 

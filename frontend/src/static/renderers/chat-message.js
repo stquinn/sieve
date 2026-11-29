@@ -129,8 +129,10 @@ export class ChatMessage {
    * @param {string} container the uuid of the chat the exchange is in, what a
    *   block's asset reference is resolved against
    * @param {MessageIntents} intents
+   * @param {import('./drawn-blocks.js').DrawnBlocks|null} [drawnBlocks] where
+   *   each of the message's blocks is, under its own id, while it is drawn
    */
-  constructor(side, container, intents) {
+  constructor(side, container, intents, drawnBlocks = null) {
     if (side !== ChatMessage.Side.QUESTION && side !== ChatMessage.Side.ANSWER) {
       throw new ContractViolation('ChatMessage: side must be question or answer')
     }
@@ -147,7 +149,7 @@ export class ChatMessage {
     this.#side = side
     this.#container = String(container || '')
     this.#intents = intents
-    this.#view = new QuestionListView(this.#container, { open: intents.open })
+    this.#view = new QuestionListView(this.#container, { open: intents.open, drawnBlocks })
 
     const root = document.createElement('article')
     root.className = ChatMessage.ROOT_CLASS + ' ' + ChatMessage.ROOT_CLASS + '--' + side

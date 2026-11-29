@@ -6,11 +6,17 @@
 // AiBlockRenderer / WebClipRenderer classes (both inherit these defaults
 // unmodified) rather than a throwaway subclass, so this suite proves the
 // exact kinds the defect named actually get the fix.
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
+import { VerticalScroll } from '../src/static/renderers/vertical-scroll.js'
 import MarkdownIt from 'markdown-it'
 import { AiBlockRenderer } from '../src/static/renderers/ai-block-renderer.js'
 import { WebClipRenderer } from '../src/static/renderers/web-clip-renderer.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
+import { ProseRenderer } from '../src/static/renderers/prose-renderer.js'
+import { CodeRenderer } from '../src/static/renderers/code-renderer.js'
+import { LogRenderer } from '../src/static/renderers/log-renderer.js'
+import { DiagramRenderer } from '../src/static/renderers/diagram-renderer.js'
+import { FakeHighlights } from './helpers/fake-highlights.js'
 
 function clearInjectedStyles() {
   document.adoptedStyleSheets = []
@@ -97,4 +103,67 @@ describe("a kind's root outer margin", () => {
       }
       expect(found).toEqual([])
     })
+})
+
+describe('a renderer that is the block draws its own find marks', () => {
+  beforeAll(() => {
+    /** @type {any} */ (globalThis).TipTap = /** @type {any} */ (globalThis).TipTap || {}
+    Object.assign(/** @type {any} */ (globalThis).TipTap, { MarkdownIt })
+  })
+  afterAll(() => { delete /** @type {any} */ (globalThis).TipTap.MarkdownIt })
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); document.body.innerHTML = '' })
+
+  /** A record of `kind` drawing `text`: prose holds it as its content; a kind
+   *  whose text is a `<code>` has it written there, as a record view writes it.
+   *  @param {any} Renderer @param {string} kind @param {string} text @param {Record<string, any>} [attrs] */
+  const drawn = (Renderer, kind, text, attrs = {}) => {
+    const block = new SieveBlock(kind, Object.assign({ id: 'b1' }, attrs, kind === 'prose' ? { content: text } : { source: text }))
+    const renderer = new Renderer(block, null, undefined, { readOnly: true })
+    document.body.appendChild(renderer.render())
+    if (renderer.codeElement) renderer.codeElement.textContent = text
+    return renderer
+  }
+
+  /** Its text changed and it was updated: a prose block's content arrives in
+   *  the update; a `<code>` is written first, as a record view does.
+   *  @param {any} renderer @param {string} text */
+  const redrawn = (renderer, text) => {
+    const kind = renderer.block.kind
+    if (renderer.codeElement) renderer.codeElement.textContent = text
+    renderer.update(new SieveBlock(kind, Object.assign({}, renderer.block.payload, kind === 'prose' ? { content: text } : { source: text })))
+  }
+
+  const KINDS = /** @type {const} */ ([
+    ['prose', ProseRenderer, {}, 'prose'],
+    ['code', CodeRenderer, {}, 'code'],
+    ['log', LogRenderer, {}, 'code'],
+    ['diagram', DiagramRenderer, { mode: 'edit' }, 'code'],
+  ])
+
+  it.each(KINDS)('%s: draws its marks, shows the current one, and scrolls only when told to reveal', (kind, Renderer, attrs, cls) => {
+    const fake = new FakeHighlights().install()
+    const renderer = drawn(Renderer, kind, 'a b a', attrs)
+    renderer.setTextMarks('find', [FakeHighlights.mark('a', 0, cls), FakeHighlights.mark('a', 1, cls), FakeHighlights.mark('b', 0, 'label')])
+    expect(fake.find()).toEqual({ all: ['a', 'a'], current: [] })
+    /** @type {string[]} */ const scrolled = []
+    vi.spyOn(VerticalScroll, 'toBox').mockImplementation((within) => { scrolled.push(within === renderer.root ? 'block' : 'mark') })
+    renderer.showCurrentMark('find', 0, false)
+    expect([fake.find().current, scrolled]).toEqual([['a'], []])
+    renderer.showCurrentMark('find', 1, true)
+    renderer.showCurrentMark('find', 2, true)
+    expect([fake.find().current, scrolled]).toEqual([[], ['mark', 'block']])
+    renderer.showCurrentMark('find', null, false)
+    renderer.setTextMarks('find', [])
+    expect(fake.find()).toEqual({ all: [], current: [] })
+  })
+
+  it.each(KINDS)('%s: draws its marks again over its text after update, keeping the current one', (kind, Renderer, attrs, cls) => {
+    const fake = new FakeHighlights().install()
+    const renderer = drawn(Renderer, kind, 'one', attrs)
+    renderer.setTextMarks('find', [FakeHighlights.mark('two', 0, cls)])
+    renderer.showCurrentMark('find', 0, false)
+    expect(fake.find().all).toEqual([])
+    redrawn(renderer, 'one two')
+    expect(fake.find()).toEqual({ all: ['two'], current: ['two'] })
+  })
 })

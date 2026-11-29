@@ -521,12 +521,9 @@ func (p *DiagramProcessor) fence(blk domain.SieveBlock, src string) string {
 	return "```" + lang + "\n" + src + "\n```"
 }
 
-// Locators a diagram's segments are named by. A diagram's payload is its
-// script and, when it has been given one, its title.
-const (
-	DiagramSourceLocator = "source"
-	DiagramTitleLocator  = "title"
-)
+// DiagramSourceLocator names a diagram's one segment, its script. A title the
+// diagram carries is not text: no renderer shows it, so nothing finds it.
+const DiagramSourceLocator = "source"
 
 // diagramLocator mints and reads a diagram's {slot, hash} locator — the
 // shared slottedLocator (slotted_locator.go), which every kind whose reading
@@ -540,15 +537,11 @@ func (p *DiagramProcessor) mintLocator(slot, text string) string {
 }
 
 // slotText returns blk's current stored text for slot, and whether slot is
-// one this processor has ever minted a locator for. source and title are
-// the only two; naming anything else is a locator this processor never made.
+// one this processor has ever minted a locator for. source is the only one;
+// naming anything else is a locator this processor never made.
 func (p *DiagramProcessor) slotText(blk *domain.SieveBlock, slot string) (string, bool) {
-	switch slot {
-	case DiagramSourceLocator:
+	if slot == DiagramSourceLocator {
 		return p.RawContent(*blk), true
-	case DiagramTitleLocator:
-		title, _ := blk.Attrs[DiagramTitleLocator].(string)
-		return title, true
 	}
 	return "", false
 }
@@ -561,31 +554,29 @@ func (p *DiagramProcessor) readLocator(blk *domain.SieveBlock, locator string) (
 
 // NormalisedText makes a diagram a TextBearer. Its script is CODE, not prose —
 // a spell checker reads neither, and says so by class rather than by naming the
-// kind — and a title it carries is a label. Both segments are the stored bytes
-// verbatim, and each carries a locator minted from its own slot and bytes
-// (mintLocator).
+// kind. The segment is the stored bytes verbatim, under a locator minted from
+// its slot and bytes (mintLocator).
+//
+// The script is handed out only while the diagram's mode is edit: a diagram
+// showing its picture shows no script, so it holds no text there to find or
+// count.
 func (p *DiagramProcessor) NormalisedText(blk *domain.SieveBlock) []domain.TextSegment {
 	if blk == nil {
 		return nil
 	}
-	source := p.RawContent(*blk)
-	segments := []domain.TextSegment{{
-		Locator: p.mintLocator(DiagramSourceLocator, source),
-		Text:    source,
-		Class:   domain.TextClassCode,
-	}}
-	if title, _ := blk.Attrs["title"].(string); title != "" {
+	var segments []domain.TextSegment
+	if mode, _ := blk.Attrs["mode"].(string); mode == "edit" {
+		source := p.RawContent(*blk)
 		segments = append(segments, domain.TextSegment{
-			Locator: p.mintLocator(DiagramTitleLocator, title),
-			Text:    title,
-			Class:   domain.TextClassLabel,
+			Locator: p.mintLocator(DiagramSourceLocator, source),
+			Text:    source,
+			Class:   domain.TextClassCode,
 		})
 	}
 	return segments
 }
 
-// UpdateText makes a diagram a TextUpdater: its segments — the script and,
-// when present, the title — are each independently writable. THE WRITE LANDS
+// UpdateText makes a diagram a TextUpdater: its script is writable. THE WRITE LANDS
 // ON THE SCRIPT ATTR ITSELF, never on the block's serialized YAML form: the
 // splice happens here, in Go memory, before Serialize ever runs, so the
 // inner-fence protection Serialize applies (4-space indent + forced literal

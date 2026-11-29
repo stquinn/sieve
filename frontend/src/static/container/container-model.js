@@ -52,6 +52,9 @@ import { DocumentFrame } from '../generated/protocol.js'
  * @typedef {object} ContainerUpdateListener
  * @property {(change: Readonly<ContainerChange>) => void} onChanged
  * @property {((feature: string, blockId: string, marks: ReadonlyArray<Readonly<SieveTextMark>>) => void)} [onMarksChanged]
+ * @property {((feature: string, result: Readonly<MarkResult>) => void)} [onMarkResult]
+ *
+ * @typedef {import('../contract/container-update-listener.js').MarkResult} MarkResult
  */
 
 /**
@@ -62,6 +65,7 @@ import { DocumentFrame } from '../generated/protocol.js'
  * @property {string} [uuid]  empty when Go found nothing, which seeds an empty container
  * @property {string} [name]  what the container is called; absent from an answer that does not say, which leaves the name held
  * @property {Array<{id?: string, kind?: string, attrs?: Record<string, any>}>} [blocks]
+ * @property {Record<string, boolean>} [abilities]  what can be done with the container's text, by ability word; absent leaves what is held
  */
 
 // A block arriving without a kind is a WYSIWYG block, and the surface's own
@@ -73,6 +77,7 @@ export class ContainerModel {
   /** @type {string} */ #uuid
   /** @type {string} */ #kind
   /** @type {string} */ #name = ''
+  /** @type {Readonly<Record<string, boolean>>} */ #abilities = Object.freeze({})
   /** @type {string[]} */ #order = []
   /** @type {Map<string, Readonly<BlockNode>>} */ #nodes = new Map()
   /** @type {Map<string, Map<string, ReadonlyArray<Readonly<SieveTextMark>>>>} feature →
@@ -103,6 +108,12 @@ export class ContainerModel {
 
   /** @returns {string} */
   getKind() { return this.#kind }
+
+  /** What can be done with the container's text, by ability word, as the load
+   *  answer stated it; an absent word is false. It does not change while the
+   *  container is open.
+   *  @returns {Readonly<Record<string, boolean>>} */
+  getAbilities() { return this.#abilities }
 
   /** @returns {string} what the container is called; '' when it has no name */
   getName() { return this.#name }
@@ -160,6 +171,7 @@ export class ContainerModel {
     this.#deliver(listener, this.#change(this.#order, true))
     for (const [feature, held] of this.#marks) {
       for (const [blockId, marks] of held) this.#deliverMarks(listener, feature, blockId, marks)
+      this.#deliverResult(listener, feature, this.markResult(feature))
     }
   }
 
@@ -188,6 +200,7 @@ export class ContainerModel {
     this.#order = order
     this.#nodes = nodes
     if (typeof c.name === 'string') this.#name = c.name
+    if (c.abilities && typeof c.abilities === 'object') this.#abilities = Object.freeze({ ...c.abilities })
     this.#emit(order, true)
   }
 
@@ -218,25 +231,63 @@ export class ContainerModel {
   }
 
   /**
-   * Installs one feature's COMPLETE mark set for one block, replacing whatever
-   * this model held for that PAIR — so an empty array is the CLEAR, and the
-   * frame a corrected block gets, while every other feature's marks on the same
-   * block are untouched. They are not folded into the block: a mark is a reading
-   * OF a block, it never travels back, and a lens is HANDED it rather than
-   * reading it.
+   * Folds one feature's `text-marks` frame. A COMPLETE frame is the feature's
+   * whole result and replaces everything held for it, in the order it came: a
+   * block held before and absent now is cleared. Any other frame replaces what
+   * is held for the blocks it names, and nothing else. Each block whose marks
+   * the frame touched is handed to `onMarksChanged`, then the feature's result
+   * as it now stands to `onMarkResult`. Marks are not folded into the block: a
+   * mark is a reading OF a block, it never travels back.
    * @param {Record<string, any>} f
    */
   #applyMarks(f) {
-    if (!f.blockId || !f.feature) return
-    /** @type {SieveTextMark[]} */
-    const cloned = structuredClone(f.marks || [])
-    const marks = this.#deepFreeze(cloned)
-    const held = this.#marks.get(f.feature) || new Map()
-    if (marks.length) held.set(f.blockId, marks)
-    else held.delete(f.blockId)
+    if (!f.feature) return
+    /** @type {Array<{blockId: string, marks: ReadonlyArray<Readonly<SieveTextMark>>}>} */
+    const named = []
+    for (const b of Array.isArray(f.blocks) ? f.blocks : []) {
+      if (!b || !b.blockId) continue
+      /** @type {SieveTextMark[]} */
+      const cloned = structuredClone(b.marks || [])
+      named.push({ blockId: b.blockId, marks: this.#deepFreeze(cloned) })
+    }
+    const before = this.#marks.get(f.feature) || new Map()
+    const held = f.complete ? new Map() : new Map(before)
+    for (const b of named) {
+      if (b.marks.length) held.set(b.blockId, b.marks)
+      else held.delete(b.blockId)
+    }
     if (held.size) this.#marks.set(f.feature, held)
     else this.#marks.delete(f.feature)
-    for (const listener of this.#listeners) this.#deliverMarks(listener, f.feature, f.blockId, marks)
+
+    /** @type {ReadonlyArray<Readonly<SieveTextMark>>} */
+    const none = Object.freeze([])
+    const touched = named.slice()
+    if (f.complete) {
+      for (const blockId of before.keys()) {
+        if (!held.has(blockId) && !named.some((b) => b.blockId === blockId)) touched.push({ blockId, marks: none })
+      }
+    }
+    const result = this.markResult(f.feature)
+    for (const listener of this.#listeners) {
+      for (const b of touched) this.#deliverMarks(listener, f.feature, b.blockId, b.marks)
+      this.#deliverResult(listener, f.feature, result)
+    }
+  }
+
+  /**
+   * One feature's result as this model holds it: the blocks with marks, in the
+   * order the host sent them, and how many marks they hold.
+   * @param {string} feature @returns {Readonly<MarkResult>}
+   */
+  markResult(feature) {
+    const held = this.#marks.get(feature) || new Map()
+    const blocks = []
+    let count = 0
+    for (const [blockId, marks] of held) {
+      blocks.push(Object.freeze({ blockId, marks }))
+      count += marks.length
+    }
+    return Object.freeze({ count, blocks: Object.freeze(blocks) })
   }
 
   /** Retires every feature's marks on a block the container no longer holds.
@@ -373,6 +424,14 @@ export class ContainerModel {
   #deliverMarks(listener, feature, blockId, marks) {
     if (typeof listener.onMarksChanged !== 'function') return
     try { listener.onMarksChanged(feature, blockId, marks) } catch (e) { console.error('[container-model] listener threw', e) }
+  }
+
+  /** As #deliverMarks, for a feature's whole result.
+   *  @param {ContainerUpdateListener} listener @param {string} feature
+   *  @param {Readonly<MarkResult>} result */
+  #deliverResult(listener, feature, result) {
+    if (typeof listener.onMarkResult !== 'function') return
+    try { listener.onMarkResult(feature, result) } catch (e) { console.error('[container-model] listener threw', e) }
   }
 
   /**

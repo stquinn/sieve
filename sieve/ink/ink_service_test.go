@@ -889,17 +889,19 @@ func TestInkService_ARewoundReplicaIsHeardAsARestartedLog(t *testing.T) {
 	rig.svc.Subscribe(heard)
 	rig.enable(linkKey)
 	rig.start()
-	restarted := func() bool { return slices.Contains(heard.heard(), "restarted held=true") }
+	count := func() (restarts, committed int) {
+		for _, e := range heard.heard() {
+			restarts += strings.Count(e, "restarted held=true")
+			committed += strings.Count(e, "record ")
+		}
+		return restarts, committed
+	}
 	rig.await("set aside and caught up again", func(st Status) bool {
-		return connected(st) && restarted() && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
+		restarts, _ := count()
+		return connected(st) && restarts >= 2 && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
 	})
 	rig.stopPromptly()
-	var restarts, committed int
-	for _, e := range heard.heard() {
-		restarts += strings.Count(e, "restarted held=true")
-		committed += strings.Count(e, "record ")
-	}
-	if restarts != 2 || committed != 0 {
+	if restarts, committed := count(); restarts != 2 || committed != 0 {
 		t.Errorf("heard %v, want the set-aside and the new log each heard as a restart", heard.heard())
 	}
 	if !rig.jobs.seenLine("active Repairing ") || len(rig.jobs.open()) != 0 {

@@ -43,18 +43,19 @@ export class QuestionListView {
   /** @type {Array<BlockRecordView>} the record views this draw owns */ #composed = []
   /** @type {MutationObserver|null} keeps late content anonymous */ #watcher = null
   /** @type {string} the container whose assets an element's refs name */ #container
-  /** @type {{open?: (uri: string, seek?: string) => void}} what each element's record view is handed */ #intents
+  /** @type {{open?: (uri: string, seek?: string) => void, drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null}} what each element's record view is handed */ #options
 
   /**
    * @param {string} [container] the uuid of the document the question is asked
    *   in — what an element's asset reference is resolved against
-   * @param {{open?: (uri: string, seek?: string) => void}} [intents] `open` is
-   *   told the address an element asks to open and the text it seeks there, if
-   *   any (BlockRecordView)
+   * @param {{open?: (uri: string, seek?: string) => void, drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null}} [options]
+   *   `open` is told the address an element asks to open and the text it seeks
+   *   there, if any (BlockRecordView). Each element is in `drawnBlocks` under
+   *   its own id while it is drawn; its DOM still carries no id.
    */
-  constructor(container, intents = {}) {
+  constructor(container, options = {}) {
     this.#container = String(container || '')
-    this.#intents = Object.freeze({ open: intents.open })
+    this.#options = Object.freeze({ open: options.open, drawnBlocks: options.drawnBlocks || null })
   }
 
   /**
@@ -114,7 +115,7 @@ export class QuestionListView {
    * @returns {HTMLElement}
    */
   #content(element) {
-    const view = new BlockRecordView(this.#container, this.#intents)
+    const view = new BlockRecordView(this.#container, this.#options)
     const dom = view.draw(element.kind, element.attrs || {})
     if (!dom) return QuestionListView.#unknown(element)
     this.#composed.push(view)

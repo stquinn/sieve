@@ -11,6 +11,8 @@ import { ChatMessage } from '../src/static/renderers/chat-message.js'
 import { PendingSlot } from '../src/static/renderers/pending-slot.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
 import { ChatShowcase } from './helpers/chat-showcase.js'
+import { FakeHighlights } from './helpers/fake-highlights.js'
+import { DrawnBlocks } from '../src/static/renderers/drawn-blocks.js'
 
 const CHAT = '0198c1a0-0000-7000-8000-0000000000c1'
 const EXCHANGE = '0198c1a0-0000-7000-8000-0000000000e1'
@@ -34,10 +36,11 @@ function intents() {
 }
 
 /** Draws one side of one exchange, placed in the page.
- *  @param {'question'|'answer'} side @param {Record<string, any>} attrs */
-function drawn(side, attrs) {
+ *  @param {'question'|'answer'} side @param {Record<string, any>} attrs
+ *  @param {DrawnBlocks|null} [drawnBlocks] */
+function drawn(side, attrs, drawnBlocks = null) {
   const spies = intents()
-  const message = new ChatMessage(side, CHAT, spies)
+  const message = new ChatMessage(side, CHAT, spies, drawnBlocks)
   message.draw({ id: EXCHANGE, attrs: Object.assign({ question: QUESTION, createdAt: ASKED }, attrs) })
   document.body.appendChild(message.element)
   return { message, spies, el: message.element }
@@ -521,6 +524,44 @@ describe('ChatMessage — the text it holds', () => {
   ])('an answer judges %s', (_name, quoted, held) => {
     const { message } = drawn(A, { status: 'COMPLETE', answer: ANSWER })
     expect(message.holds(quoted)).toBe(held)
+  })
+})
+
+// MARKS. A message hands a block's marks to the renderer drawing that block, by
+// the block's id, though nothing in its DOM carries one.
+describe('ChatMessage — its blocks in DrawnBlocks', () => {
+  beforeAll(() => { Object.assign(/** @type {any} */ (globalThis).TipTap, { MarkdownIt }) })
+  afterAll(() => { delete /** @type {any} */ (globalThis).TipTap.MarkdownIt })
+  afterEach(() => { document.body.innerHTML = ''; vi.unstubAllGlobals() })
+
+  const P1 = '0198c1a0-0000-7000-8000-0000000000a1'
+  const C1 = '0198c1a0-0000-7000-8000-0000000000a2'
+  const blocks = [{ kind: 'prose', attrs: { id: P1, content: 'signal one' } }, { kind: 'code', attrs: { id: C1, source: 'signal()', language: 'go' } }]
+
+  it.each([
+    ['question', Q, { question: blocks }],
+    ['answer', A, { status: 'COMPLETE', answer: blocks }],
+  ])('a %s puts each of its blocks there under its own id while its DOM carries no element id', (_name, side, attrs) => {
+    const fake = new FakeHighlights().install()
+    const drawnBlocks = new DrawnBlocks()
+    const { message, el } = drawn(side, attrs, drawnBlocks)
+    const prose = /** @type {any} */ (drawnBlocks.of(P1))
+    const code = /** @type {any} */ (drawnBlocks.of(C1))
+    prose.setTextMarks('find', [FakeHighlights.mark('one', 0, 'prose')])
+    code.setTextMarks('find', [FakeHighlights.mark('signal', 0, 'code')])
+    expect(fake.find().all.sort()).toEqual(['one', 'signal'])
+    expect(el.querySelectorAll('[data-id]').length).toBe(0)
+    expect(el.innerHTML).not.toContain(C1)
+    message.destroy()
+    expect([drawnBlocks.of(P1), drawnBlocks.of(C1)]).toEqual([null, null])
+  })
+
+  it('a code block handed its marks as it renders has them drawn over the source written after', () => {
+    const fake = new FakeHighlights().install()
+    const drawnBlocks = new DrawnBlocks()
+    drawnBlocks.watch((id, drawer) => { if (id === C1) drawer.setTextMarks('find', [FakeHighlights.mark('signal', 0, 'code')]) })
+    drawn(A, { status: 'COMPLETE', answer: blocks }, drawnBlocks)
+    expect(fake.find().all).toEqual(['signal'])
   })
 })
 

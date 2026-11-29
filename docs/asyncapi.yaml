@@ -894,17 +894,20 @@ components:
     documentTextMarks:
       name: text-marks
       title: text-marks
-      summary: TextMarksFrame is the server-initiated render-back carrying ONE feature's complete mark set for ONE block.
+      summary: TextMarksFrame is the server-initiated render-back carrying ONE feature's marks for a container.
       description: |-
         TextMarksFrame is the server-initiated render-back carrying ONE feature's
-        complete mark set for ONE block. It is not an answer to anything: the server
-        inspects a document when it opens and whenever its text settles, and pushes to
-        the document's registered owner.
+        marks for a container. It is not an answer to anything: the server inspects a
+        container when it opens and whenever its text settles, and pushes to the
+        container's registered owner.
 
-        Marks REPLACE what the client holds for that (feature, block) pair. An empty
-        array is therefore the clear — the frame a corrected block gets — and not a
-        no-op. Two features flagging the same block are two independent sets, so
-        neither can clear or overwrite the other.
+        A complete frame is the feature's whole result, its blocks in reading order,
+        and replaces everything the client holds for the feature: a complete frame
+        with no blocks is the feature's clear. Otherwise each block's marks REPLACE
+        what the client holds for that (feature, block) pair and nothing else, so an
+        empty marks array is the clear a corrected block gets, not a no-op. Two
+        features flagging the same block are two independent sets, so neither can
+        clear or overwrite the other.
 
         Feature is PRESENTATION AND BOOKKEEPING: it says who found this, so a client
         can draw each producer's findings its own way. It never travels back — a
@@ -1467,6 +1470,21 @@ components:
         - type
         - id
         - attrs
+    ProtocolBlockMarksWire:
+      type: object
+      description: BlockMarksWire is one block's whole mark set for one feature.
+      properties:
+        blockId:
+          type: string
+          description: 'the block whose text the marks are in: a top-level block or a child of one'
+        marks:
+          type: array
+          description: never null; an empty array clears this feature's marks on this block
+          items:
+            $ref: '#/components/schemas/ProtocolTextMarkWire'
+      required:
+        - blockId
+        - marks
     ProtocolBlockOpFrame:
       type: object
       description: |-
@@ -2634,6 +2652,11 @@ components:
           description: 'WYSIWYG only: the block list, already through the shadow so ids are stable'
           items:
             $ref: '#/components/schemas/BlockFrontendBlock'
+        abilities:
+          type: object
+          description: 'what can be done with this container''s text, by ability word: find | replace | spell-check; an absent word is false'
+          additionalProperties:
+            type: boolean
         opId:
           type: string
       required:
@@ -3088,14 +3111,17 @@ components:
       type: object
       description: |-
         TextMarksFrame is the server-initiated render-back carrying ONE feature's
-        complete mark set for ONE block. It is not an answer to anything: the server
-        inspects a document when it opens and whenever its text settles, and pushes to
-        the document's registered owner.
+        marks for a container. It is not an answer to anything: the server inspects a
+        container when it opens and whenever its text settles, and pushes to the
+        container's registered owner.
 
-        Marks REPLACE what the client holds for that (feature, block) pair. An empty
-        array is therefore the clear — the frame a corrected block gets — and not a
-        no-op. Two features flagging the same block are two independent sets, so
-        neither can clear or overwrite the other.
+        A complete frame is the feature's whole result, its blocks in reading order,
+        and replaces everything the client holds for the feature: a complete frame
+        with no blocks is the feature's clear. Otherwise each block's marks REPLACE
+        what the client holds for that (feature, block) pair and nothing else, so an
+        empty marks array is the clear a corrected block gets, not a no-op. Two
+        features flagging the same block are two independent sets, so neither can
+        clear or overwrite the other.
 
         Feature is PRESENTATION AND BOOKKEEPING: it says who found this, so a client
         can draw each producer's findings its own way. It never travels back — a
@@ -3106,19 +3132,23 @@ components:
         feature:
           type: string
           description: which producer these are from; the client keys and draws marks per feature
-        blockId:
-          type: string
-          description: the block whose whole mark set this is
-        marks:
+        complete:
+          type: boolean
+          description: 'true: this is the feature''s whole result for the container, in reading order, and replaces everything held for the feature. false: it replaces what is held for the blocks it names and nothing else'
+        count:
+          type: integer
+          description: how many marks the frame holds across its blocks
+        blocks:
           type: array
-          description: never null — an empty array clears this feature's marks on this block
+          description: never null; one entry per block, each the block's whole mark set
           items:
-            $ref: '#/components/schemas/ProtocolTextMarkWire'
+            $ref: '#/components/schemas/ProtocolBlockMarksWire'
       required:
         - type
         - feature
-        - blockId
-        - marks
+        - complete
+        - count
+        - blocks
     ProtocolTextReplaceAckFrame:
       type: object
       description: |-

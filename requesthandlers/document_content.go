@@ -64,6 +64,7 @@ func (c documentContent) read(uuid string) (protocol.DocumentContent, bool) {
 			content.Blocks = blocks
 		}
 	}
+	content.Abilities = c.abilities(uuid)
 	return content, true
 }
 
@@ -79,7 +80,7 @@ func (c documentContent) readContainer(uuid string, tab domain.Tab) (protocol.Do
 		return protocol.DocumentContent{}, false
 	}
 	if c.sp.Editor.IsChat(uuid) {
-		content := protocol.DocumentContent{Mode: "wysiwyg", UUID: uuid, Kind: domain.ChatKind, Scroll: tab.Scroll, Blocks: blocks}
+		content := protocol.DocumentContent{Mode: "wysiwyg", UUID: uuid, Kind: domain.ChatKind, Scroll: tab.Scroll, Blocks: blocks, Abilities: c.abilities(uuid)}
 		if chat, err := c.sp.Chats.Load(uuid); err == nil {
 			content.Name = chat.Name()
 		}
@@ -89,11 +90,12 @@ func (c documentContent) readContainer(uuid string, tab domain.Tab) (protocol.Do
 		return protocol.DocumentContent{}, false
 	}
 	content := protocol.DocumentContent{
-		Mode:   "wysiwyg",
-		UUID:   uuid,
-		Kind:   blocks[0].Kind,
-		Scroll: tab.Scroll,
-		Blocks: blocks,
+		Mode:      "wysiwyg",
+		UUID:      uuid,
+		Kind:      blocks[0].Kind,
+		Scroll:    tab.Scroll,
+		Blocks:    blocks,
+		Abilities: c.abilities(uuid),
 	}
 	if version, stored := c.sp.Editor.ContainerVersion(uuid); stored {
 		content.Version = version
@@ -113,4 +115,13 @@ func (c documentContent) tab(uuid string) domain.Tab {
 	}
 	tab, _ := c.sp.State.LoadSession().Tab(uuid)
 	return tab
+}
+
+// abilities is what can be done with uuid's text while it is open; nil when no
+// session holds it open, which a client reads as nothing offered.
+func (c documentContent) abilities(uuid string) map[string]bool {
+	if c.sp.Inspection == nil {
+		return nil
+	}
+	return c.sp.Inspection.AbilitiesOf(uuid)
 }

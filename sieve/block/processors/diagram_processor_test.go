@@ -189,26 +189,28 @@ func TestDiagramProcessor_NormalisedText(t *testing.T) {
 		want  []domain.TextSegment
 	}{
 		{
-			name:  "the script alone",
-			attrs: map[string]interface{}{"source": source},
+			name:  "the script alone, in edit",
+			attrs: map[string]interface{}{"source": source, "mode": "edit"},
 			want:  []domain.TextSegment{{Text: source, Class: domain.TextClassCode}},
 		},
 		{
-			name:  "a titled diagram adds the label",
-			attrs: map[string]interface{}{"source": source, "title": "Recieving pipeline"},
-			want: []domain.TextSegment{
-				{Text: source, Class: domain.TextClassCode},
-				{Text: "Recieving pipeline", Class: domain.TextClassLabel},
-			},
+			name:  "no script while the picture shows",
+			attrs: map[string]interface{}{"source": source, "mode": "render"},
+			want:  nil,
 		},
 		{
-			name:  "an empty title is no segment, not an empty one",
-			attrs: map[string]interface{}{"source": source, "title": ""},
+			name:  "a title is not text in edit: no renderer shows it",
+			attrs: map[string]interface{}{"source": source, "title": "Recieving pipeline", "mode": "edit"},
 			want:  []domain.TextSegment{{Text: source, Class: domain.TextClassCode}},
 		},
 		{
-			name:  "a sourceless diagram still bears its one segment",
-			attrs: map[string]interface{}{},
+			name:  "a title is not text while the picture shows",
+			attrs: map[string]interface{}{"source": source, "title": "Recieving pipeline", "mode": "render"},
+			want:  nil,
+		},
+		{
+			name:  "a sourceless diagram in edit still bears its one segment",
+			attrs: map[string]interface{}{"mode": "edit"},
 			want:  []domain.TextSegment{{Text: "", Class: domain.TextClassCode}},
 		},
 	}
@@ -233,28 +235,24 @@ func TestDiagramProcessor_NormalisedText(t *testing.T) {
 
 // The locator is minted from the slot AND the bytes read out of it, exactly
 // as prose's and code's are (prose_processor_test.go, code_processor_test.go):
-// it is never the bare slot name, source and title never share one, and
-// different content mints a different one.
+// it is never the bare slot name, and different content mints a different one.
 func TestDiagramProcessor_NormalisedTextLocatorIsMintedNotBare(t *testing.T) {
 	p := NewDiagramProcessor(block.BlockServices{})
-	blk := domain.SieveBlock{Kind: "diagram", Attrs: map[string]interface{}{"source": "a", "title": "t"}}
+	blk := domain.SieveBlock{Kind: "diagram", Attrs: map[string]interface{}{"source": "a", "mode": "edit"}}
 	segs := p.NormalisedText(&blk)
-	if segs[0].Locator == DiagramSourceLocator || segs[1].Locator == DiagramTitleLocator {
-		t.Errorf("locator must not be the bare slot name: %q, %q", segs[0].Locator, segs[1].Locator)
+	if segs[0].Locator == DiagramSourceLocator {
+		t.Errorf("locator must not be the bare slot name: %q", segs[0].Locator)
 	}
-	if segs[0].Locator == segs[1].Locator {
-		t.Errorf("source and title minted the same locator %q", segs[0].Locator)
-	}
-	other := domain.SieveBlock{Kind: "diagram", Attrs: map[string]interface{}{"source": "b", "title": "t"}}
+	other := domain.SieveBlock{Kind: "diagram", Attrs: map[string]interface{}{"source": "b", "mode": "edit"}}
 	if p.NormalisedText(&other)[0].Locator == segs[0].Locator {
 		t.Error("different source content minted the same locator")
 	}
 }
 
-// diagramBlockFrom builds a diagram over exactly the two slots UpdateText can
-// write: source, and title when non-empty.
+// diagramBlockFrom builds a diagram in edit mode over its script and, when
+// non-empty, a title, which UpdateText never writes.
 func diagramBlockFrom(source, title string) domain.SieveBlock {
-	attrs := map[string]interface{}{"source": source}
+	attrs := map[string]interface{}{"source": source, "mode": "edit"}
 	if title != "" {
 		attrs["title"] = title
 	}
@@ -268,7 +266,7 @@ func diagramAnchoredEdit(t *testing.T, source, title, slot, quote string, occurr
 	t.Helper()
 	p := NewDiagramProcessor(block.BlockServices{})
 	text := source
-	if slot == DiagramTitleLocator {
+	if slot != DiagramSourceLocator {
 		text = title
 	}
 	return domain.TextEdit{
@@ -289,7 +287,7 @@ func diagramSpend(t *testing.T, source, title string, edits ...domain.TextEdit) 
 
 // A diagram has no parse, so a resolved run addresses the stored slot bytes
 // directly — a splice, not a map back through markup. Both grains land on
-// those same bytes, and a title slot splices independently of the script.
+// those same bytes.
 func TestDiagramProcessor_UpdateTextSplicesTheNamedSlot(t *testing.T) {
 	cases := []struct {
 		name                  string
@@ -298,7 +296,7 @@ func TestDiagramProcessor_UpdateTextSplicesTheNamedSlot(t *testing.T) {
 		quote                 string
 		occurrence            int
 		grain, replacement    string
-		wantSource, wantTitle string
+		wantSource               string
 	}{
 		{
 			name: "word grain replaces a whole word run in the script",
@@ -312,12 +310,6 @@ func TestDiagramProcessor_UpdateTextSplicesTheNamedSlot(t *testing.T) {
 			quote: "aa", occurrence: 1, grain: domain.GrainLiteral, replacement: "B",
 			wantSource: "aaB",
 		},
-		{
-			name: "a title slot splices independently of the script",
-			slot: DiagramTitleLocator, source: "x", title: "Recieving pipeline",
-			quote: "Recieving", occurrence: 0, grain: domain.GrainWord, replacement: "Receiving",
-			wantSource: "x", wantTitle: "Receiving pipeline",
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -328,9 +320,6 @@ func TestDiagramProcessor_UpdateTextSplicesTheNamedSlot(t *testing.T) {
 			}
 			if s, _ := got.Attrs["source"].(string); s != tc.wantSource {
 				t.Errorf("source = %q, want %q", s, tc.wantSource)
-			}
-			if title, _ := got.Attrs["title"].(string); tc.wantTitle != "" && title != tc.wantTitle {
-				t.Errorf("title = %q, want %q", title, tc.wantTitle)
 			}
 		})
 	}

@@ -68,9 +68,27 @@
  * implement it — and `subscribe` cues it for every (feature, block) the host
  * already holds marks for, the way it cues `onChanged` with the whole container.
  *
+ * `onMarkResult` follows the `onMarksChanged` calls a `text-marks` frame
+ * causes: one feature's whole result as the host now holds it, the blocks with
+ * marks in the host's reading order and the count of their marks. The count and
+ * the order are the host's; a lens works out neither. It is optional too, and
+ * `subscribe` cues it for every feature the host holds marks for.
+ *
+ * @typedef {object} BlockMarks
+ * @property {string} blockId  a top-level block or a child of one
+ * @property {ReadonlyArray<Readonly<SieveTextMark>>} marks
+ *
+ * @typedef {object} MarkResult
+ * @property {number} count  how many marks the blocks hold
+ * @property {ReadonlyArray<Readonly<BlockMarks>>} blocks  in reading order
+ *
  * @typedef {object} ContainerUpdateListener
  * @property {(change: Readonly<ContainerChange>) => void} onChanged
  * @property {((feature: string, blockId: string, marks: ReadonlyArray<Readonly<SieveTextMark>>) => void)} [onMarksChanged]
+ * @property {((feature: string, result: Readonly<MarkResult>) => void)} [onMarkResult]
  */
 
-export {}
+/** The feature whose result a lens walks with its find verbs. The word is the
+ *  wire's `Feature.FIND`; a lens may not import the generated wire module, and
+ *  mark-delivery.test.js pins the two together. */
+export const FIND_FEATURE = 'find'

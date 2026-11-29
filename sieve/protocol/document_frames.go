@@ -319,6 +319,9 @@ type DocumentContent struct {
 	// Blocks is what WYSIWYG renders from; markdown mode serves Body only and the
 	// client never builds blocks there.
 	Blocks []block.FrontendBlock `json:"blocks,omitempty" doc:"WYSIWYG only: the block list, already through the shadow so ids are stable"`
+	// Abilities are derived in Go from the open session and fixed while it stays
+	// open; the chrome reads them and nothing else to decide what it offers.
+	Abilities map[string]bool `json:"abilities,omitempty" doc:"what can be done with this container's text, by ability word: find | replace | spell-check; an absent word is false"`
 }
 
 // ContainerNamedFrame is this channel's block container called something else now.
@@ -519,47 +522,62 @@ type TextMarkWire struct {
 }
 
 // TextMarksFrame is the server-initiated render-back carrying ONE feature's
-// complete mark set for ONE block. It is not an answer to anything: the server
-// inspects a document when it opens and whenever its text settles, and pushes to
-// the document's registered owner.
+// marks for a container. It is not an answer to anything: the server inspects a
+// container when it opens and whenever its text settles, and pushes to the
+// container's registered owner.
 //
-// Marks REPLACE what the client holds for that (feature, block) pair. An empty
-// array is therefore the clear — the frame a corrected block gets — and not a
-// no-op. Two features flagging the same block are two independent sets, so
-// neither can clear or overwrite the other.
+// A complete frame is the feature's whole result, its blocks in reading order,
+// and replaces everything the client holds for the feature: a complete frame
+// with no blocks is the feature's clear. Otherwise each block's marks REPLACE
+// what the client holds for that (feature, block) pair and nothing else, so an
+// empty marks array is the clear a corrected block gets, not a no-op. Two
+// features flagging the same block are two independent sets, so neither can
+// clear or overwrite the other.
 //
 // Feature is PRESENTATION AND BOOKKEEPING: it says who found this, so a client
 // can draw each producer's findings its own way. It never travels back — a
 // text-replace names an anchor and nothing about who made it.
 type TextMarksFrame struct {
-	Type    string         `json:"type"`
-	Feature string         `json:"feature" doc:"which producer these are from; the client keys and draws marks per feature"`
-	BlockID string         `json:"blockId" doc:"the block whose whole mark set this is"`
-	Marks   []TextMarkWire `json:"marks" doc:"never null — an empty array clears this feature's marks on this block"`
+	Type     string           `json:"type"`
+	Feature  string           `json:"feature" doc:"which producer these are from; the client keys and draws marks per feature"`
+	Complete bool             `json:"complete" doc:"true: this is the feature's whole result for the container, in reading order, and replaces everything held for the feature. false: it replaces what is held for the blocks it names and nothing else"`
+	Count    int              `json:"count" doc:"how many marks the frame holds across its blocks"`
+	Blocks   []BlockMarksWire `json:"blocks" doc:"never null; one entry per block, each the block's whole mark set"`
 }
 
-// NewTextMarksFrame builds one feature's mark set for one block, dropping the
-// block id each mark carries in Go: the frame names the block, so repeating it
-// per mark would let the two disagree.
-func NewTextMarksFrame(feature, blockID string, marks []domain.TextMark) TextMarksFrame {
-	wire := make([]TextMarkWire, 0, len(marks))
-	for _, m := range marks {
-		suggestions := m.Suggestions
-		if suggestions == nil {
-			suggestions = []string{}
+// BlockMarksWire is one block's whole mark set for one feature.
+type BlockMarksWire struct {
+	BlockID string         `json:"blockId" doc:"the block whose text the marks are in: a top-level block or a child of one"`
+	Marks   []TextMarkWire `json:"marks" doc:"never null; an empty array clears this feature's marks on this block"`
+}
+
+// NewTextMarksFrame builds one feature's marks for the given blocks, dropping
+// the block id each mark carries in Go: the entry names the block, so repeating
+// it per mark would let the two disagree.
+func NewTextMarksFrame(feature string, complete bool, blocks []domain.BlockMarks) TextMarksFrame {
+	frame := TextMarksFrame{Type: TypeTextMarks, Feature: feature, Complete: complete, Blocks: make([]BlockMarksWire, 0, len(blocks))}
+	for _, b := range blocks {
+		wire := make([]TextMarkWire, 0, len(b.Marks))
+		for _, m := range b.Marks {
+			suggestions := m.Suggestions
+			if suggestions == nil {
+				suggestions = []string{}
+			}
+			wire = append(wire, TextMarkWire{
+				Locator:     m.Locator,
+				Quote:       m.Quote,
+				Occurrence:  m.Occurrence,
+				Grain:       m.Grain,
+				Start:       m.Start,
+				End:         m.End,
+				Class:       m.Class,
+				Suggestions: suggestions,
+			})
 		}
-		wire = append(wire, TextMarkWire{
-			Locator:     m.Locator,
-			Quote:       m.Quote,
-			Occurrence:  m.Occurrence,
-			Grain:       m.Grain,
-			Start:       m.Start,
-			End:         m.End,
-			Class:       m.Class,
-			Suggestions: suggestions,
-		})
+		frame.Count += len(wire)
+		frame.Blocks = append(frame.Blocks, BlockMarksWire{BlockID: b.BlockID, Marks: wire})
 	}
-	return TextMarksFrame{Type: TypeTextMarks, Feature: feature, BlockID: blockID, Marks: wire}
+	return frame
 }
 
 // TextReplaceFrame asks for one anchored run of a block's text to be replaced.

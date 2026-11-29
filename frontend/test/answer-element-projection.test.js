@@ -34,6 +34,14 @@ import { getBlockKind, registerBlockKind } from '../src/static/renderers/block-k
 import { AiBlockRenderer } from '../src/static/renderers/ai-block-renderer.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
 import { computeBlockSync, seedBaseline } from '../src/static/lens/document-editor/block-sync.js'
+import { renderSanctionedMarkdown } from '../src/static/renderers/sanctioned-markdown.js'
+
+// The real markdown, spied so a row can hand the projection drawn HTML that
+// markdown-it itself never produces.
+vi.mock('../src/static/renderers/sanctioned-markdown.js', async (actual) => {
+  const real = /** @type {any} */ (await actual())
+  return Object.assign({}, real, { renderSanctionedMarkdown: vi.fn(real.renderSanctionedMarkdown) })
+})
 
 const VENDOR = /** @type {any} */ (globalThis).TipTap
 
@@ -222,6 +230,29 @@ describe('the answer projects as element-mode sieve nodes', () => {
     expect(nodes[0].textContent).toContain('connection pool was exhausted')
   })
 
+  // An element's id rides on every node it projects to, so a text mark naming
+  // the element finds them: a costume as its `id`, a native reading as its
+  // never-rendered `elementId`.
+  it('every projected node carries the id of the element it draws', () => {
+    const multi = { kind: 'prose', attrs: { id: 'p-el', content: 'first part\n\n- a listed point' } }
+    const nodes = parseNodes(registry.elementsHTML([...SHOWCASE_ANSWER, multi]))
+    expect(nodes.map((n) => n.attrs.id || n.attrs.elementId)).toEqual([...SHOWCASE_ANSWER.map((el) => el.attrs.id), 'p-el', 'p-el'])
+    expect(nodes.filter((n) => n.type.name === 'paragraph' || n.type.name === 'bulletList').every((n) => !n.attrs.id)).toBe(true)
+  })
+
+  // Inline content at the top level of an element's drawn HTML is gathered into
+  // a paragraph, and that paragraph carries the element's id.
+  it.each([
+    ['text alone', 'just text', [['paragraph', 'just text']]],
+    ['text then an inline element', 'foo <strong>x</strong>', [['paragraph', 'foo x']]],
+    ['an inline run between blocks', '<p>lead</p>\nfoo <em>y</em>\n<ul><li>point</li></ul>', [['paragraph', 'lead'], ['paragraph', 'foo y'], ['bulletList', 'point']]],
+  ])('an element drawn as %s is stamped on every node it projects to', (_name, drawn, expected) => {
+    vi.mocked(renderSanctionedMarkdown).mockReturnValueOnce(drawn)
+    const nodes = parseNodes(registry.elementsHTML([{ kind: 'prose', attrs: { id: 'p-el', content: 'unread' } }]))
+    expect(nodes.map((n) => [n.type.name, n.textContent.trim()])).toEqual(expected)
+    expect(nodes.map((n) => n.attrs.elementId)).toEqual(expected.map(() => 'p-el'))
+  })
+
   it('a kind with no node type of its own still reads, rather than vanishing', () => {
     const nodes = parseNodes(registry.elementsHTML([{ kind: 'not-a-kind', attrs: { content: 'still legible' } }]))
     expect(nodes.length).toBe(1)
@@ -308,6 +339,13 @@ describe('save-blindness: a projected element is invisible to the sync diff', ()
     const baseline = seedBaseline(triples(before))
     const sync = computeBlockSync(triples(after), baseline)
     expect(sync.ops).toEqual([])
+  })
+
+  it('a note holding an ai-block saves byte for byte as before its answer was projected with element ids', () => {
+    const bare = JSON.stringify(triples(docOf([aiBlock(SHOWCASE_ANSWER)])))
+    const projected = docOf([aiBlock(SHOWCASE_ANSWER, parseNodes(registry.elementsHTML(SHOWCASE_ANSWER)))])
+    expect(posOf(projected, (n) => n.attrs.elementId === SHOWCASE_ANSWER[0].attrs.id)).toBeGreaterThan(0)
+    expect(JSON.stringify(triples(projected))).toBe(bare)
   })
 
   it("the block's change signature is its attrs, so nested nodes cannot move it", () => {

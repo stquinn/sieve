@@ -209,16 +209,16 @@ func TestWS_SpellingVerbsClearMarksOnTheDocumentWire(t *testing.T) {
 
 			doc := dialWS(t, srv, uuid)
 			marked := readUntil(t, doc, protocol.TypeTextMarks, 2*time.Second)
-			if got, _ := marked["marks"].([]interface{}); len(got) != 1 {
-				t.Fatalf("opening the document pushed %v, want the one mark", marked["marks"])
+			if _, got := firstBlockMarks(marked); len(got) != 1 {
+				t.Fatalf("opening the document pushed %v, want the one mark", marked)
 			}
 
 			ws := dialWorkspaceWS(t, srv)
 			send(t, ws, tc.frame)
 
 			cleared := readUntil(t, doc, protocol.TypeTextMarks, 2*time.Second)
-			if got, _ := cleared["marks"].([]interface{}); len(got) != 0 {
-				t.Errorf("after %s the document heard %v, want an EMPTY mark set", tc.name, cleared["marks"])
+			if _, got := firstBlockMarks(cleared); len(got) != 0 {
+				t.Errorf("after %s the document heard %v, want an EMPTY mark set", tc.name, cleared)
 			}
 			_ = ws.Close()
 			closeAndSettle(doc)

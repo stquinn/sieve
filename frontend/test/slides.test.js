@@ -6,9 +6,9 @@
 // block node as the live registry mints it (so each kind draws through its real
 // NodeView), the `slideMarker` node and the `SlideFocus` plugin.
 
-import './helpers/real-vendor.js'
+import { SIEVE_KINDS } from './helpers/live-sieve-nodes.js'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { Editor, Node, mergeAttributes } from '@tiptap/core'
+import { Editor, Node } from '@tiptap/core'
 import { StarterKit } from '@tiptap/starter-kit'
 import { Markdown } from 'tiptap-markdown'
 import { Table } from '@tiptap/extension-table'
@@ -17,7 +17,6 @@ import { TableHeader } from '@tiptap/extension-table-header'
 import { TableCell } from '@tiptap/extension-table-cell'
 import { TaskList } from '@tiptap/extension-task-list'
 import { TaskItem } from '@tiptap/extension-task-item'
-import { DOMParser } from '@tiptap/pm/model'
 import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
 import { SlideMarker } from '../src/static/lens/document-editor/surfaces/slide-marker.js'
 import { SlideFocus } from '../src/static/lens/document-editor/surfaces/slide-focus.js'
@@ -25,19 +24,6 @@ import { BlockImage } from '../src/static/lens/document-editor/surfaces/block-im
 import { ProseGroup } from '../src/static/lens/document-editor/surfaces/prose-group.js'
 import { getSieveNodes } from '../src/static/lens/document-editor/surfaces/sieve-block-extension.js'
 import { listBlockKinds } from '../src/static/renderers/block-kinds.js'
-
-Object.assign(/** @type {any} */ (globalThis).TipTap, { mergeAttributes, ProseMirrorDOMParser: DOMParser })
-// DiagramRenderer injects a real <script> when window.mermaid is absent.
-Object.assign(window, {
-  mermaid: {
-    initialize() {},
-    render() { return Promise.resolve({ svg: '<svg xmlns="http://www.w3.org/2000/svg"></svg>' }) },
-  },
-})
-
-/** The structured kinds, each registered by its node-view module. */
-const SIEVE_KINDS = Object.freeze(['code', 'diagram', 'log', 'smart-image', 'smart-card', 'web-clip', 'ai-block', 'reference'])
-for (const kind of SIEVE_KINDS) await import(`../src/static/lens/document-editor/surfaces/node-views/${kind}-node-view.js`)
 
 /** @type {any} */
 let editor
