@@ -4,7 +4,8 @@
 // builds AND fills the body from bodyMarkdown() and the title from
 // attrs.question, so a chat turn or embedded card gets a working block for free.
 // (The note lens swaps an empty PM-managed body via buildBody.)
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
+import { FakeHighlights } from './helpers/fake-highlights.js'
 import MarkdownIt from 'markdown-it'
 import { AiBlockRenderer } from '../src/static/renderers/ai-block-renderer.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
@@ -128,6 +129,16 @@ describe('AiBlockRenderer (Phase 3 — bare-page DoD)', () => {
     const bare = mount({ ...REPRESENTATIVE_ATTRS, question: [{ kind: 'reference', attrs: { uri: 'sieve://' + DOC, rel: 'target' } }] }, DOC)
     const title = /** @type {HTMLElement|null} */ (bare.dom.querySelector('.sieve-block__heading'))
     expect(title?.style.display).toBe('none')
+  })
+
+  it('draws a find mark on a question element through its question list', () => {
+    const hl = new FakeHighlights().install()
+    try {
+      const { renderer } = mount({ ...REPRESENTATIVE_ATTRS, question: [{ kind: 'prose', attrs: { id: 'q-el', content: 'What does this do?' } }] })
+      renderer.setTextMarks('find', 'q-el', [FakeHighlights.mark('does', 0, 'prose')])
+      renderer.showCurrentMark('find', 'q-el', 0)
+      expect(hl.find()).toEqual({ all: ['does'], current: ['does'] })
+    } finally { vi.unstubAllGlobals() }
   })
 
   it('badge state machine: PENDING (fresh) shows the thinking state, EXPLAIN types show EXPLAIN', () => {

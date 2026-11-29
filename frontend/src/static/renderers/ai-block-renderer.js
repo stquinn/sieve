@@ -500,6 +500,19 @@ export class AiBlockRenderer extends BlockRenderer {
     badge.textContent = attrs.type ? String(attrs.type) : 'ASK'
   }
 
+  /** Draws one feature's marks for an element of the question, through the
+   *  question list that drew it; any other block's are not this renderer's.
+   *  @override @param {string} feature @param {string} blockId
+   *  @param {ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>} marks */
+  setTextMarks(feature, blockId, marks) {
+    if (this.#questionView) this.#questionView.setTextMarks(feature, blockId, marks)
+  }
+
+  /** @override @param {string} feature @param {string} blockId @param {number|null} index */
+  showCurrentMark(feature, blockId, index) {
+    if (this.#questionView) this.#questionView.showCurrentMark(feature, blockId, index)
+  }
+
   /** Releases the renderers the question list composed; this class owns no
    *  timers or observers of its own. */
   destroy() {
