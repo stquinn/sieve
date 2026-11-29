@@ -333,6 +333,16 @@ describe('ContainerModel fold — unclaimed frames', () => {
   })
 })
 
+describe('ContainerModel abilities', () => {
+  it('keeps the load answer\'s abilities, frozen, and is empty when the answer has none', () => {
+    const model = new ContainerModel('chat-1', 'chat')
+    expect(model.getAbilities()).toEqual({})
+    model.applyLoad({ uuid: 'chat-1', blocks: [], abilities: { find: true, replace: false } })
+    expect(model.getAbilities()).toEqual({ find: true, replace: false })
+    expect(Object.isFrozen(model.getAbilities())).toBe(true)
+  })
+})
+
 describe('ContainerModel fold — text-marks', () => {
   /** @param {string} quote @param {number} [occurrence] */
   const mark = (quote, occurrence) => ({
@@ -345,7 +355,14 @@ describe('ContainerModel fold — text-marks', () => {
 
   /** One feature's push for one block. @param {string} feature @param {string} blockId @param {any[]} marks */
   const push = (feature, blockId, marks) =>
-    ({ type: DocumentFrame.TEXT_MARKS, feature: feature, blockId: blockId, marks: marks })
+    ({ type: DocumentFrame.TEXT_MARKS, feature: feature, complete: false, count: marks.length, blocks: [{ blockId: blockId, marks: marks }] })
+
+  /** One feature's whole result. @param {string} feature @param {Array<[string, any[]]>} blocks */
+  const whole = (feature, blocks) => ({
+    type: DocumentFrame.TEXT_MARKS, feature: feature, complete: true,
+    count: blocks.reduce((n, [, m]) => n + m.length, 0),
+    blocks: blocks.map(([blockId, marks]) => ({ blockId, marks })),
+  })
 
   /** A recorder that also hears the optional marks cue. Each cue is recorded as
    *  the triple it arrives as, so a test can assert WHOSE marks landed where.
@@ -454,6 +471,29 @@ describe('ContainerModel fold — text-marks', () => {
     expect(() => model.applyFrame(push('', 'p1', [mark('teh')]))).not.toThrow()
     expect(() => model.applyFrame(push(SPELL, 'p1', [mark('teh')]))).not.toThrow()
     expect(plain.seen).toHaveLength(1)
+  })
+
+  it('a complete frame replaces the feature\'s whole result, clears what it left out, and keeps its order', () => {
+    const model = seeded()
+    /** @type {any[]} */ const results = []
+    const rec = { ...marksRecorder(), onMarkResult: (/** @type {string} */ f, /** @type {any} */ r) => { results.push([f, r]) } }
+    model.subscribe(rec)
+    model.applyFrame(whole(OTHER, [['c1', [mark('x')]], ['p1', [mark('x'), mark('x', 1)]]]))
+    model.applyFrame(whole(OTHER, [['el-9', [mark('x')]], ['c1', [mark('x')]]]))
+    expect(rec.marks.slice(2)).toEqual([[OTHER, 'el-9', [mark('x')]], [OTHER, 'c1', [mark('x')]], [OTHER, 'p1', []]])
+    const [feature, result] = results[results.length - 1]
+    expect(feature).toBe(OTHER)
+    expect(result.count).toBe(2)
+    expect(result.blocks.map((/** @type {any} */ b) => b.blockId)).toEqual(['el-9', 'c1'])
+    expect(model.markResult(OTHER)).toEqual(result)
+  })
+
+  it('a frame that is not complete replaces only the blocks it names', () => {
+    const model = seeded()
+    model.applyFrame(push(SPELL, 'p1', [mark('teh')]))
+    model.applyFrame(push(SPELL, 'c1', [mark('adn')]))
+    model.applyFrame(push(SPELL, 'p1', []))
+    expect(model.markResult(SPELL)).toEqual({ count: 1, blocks: [{ blockId: 'c1', marks: [mark('adn')] }] })
   })
 
   it('isolates a listener that throws on the marks cue', () => {

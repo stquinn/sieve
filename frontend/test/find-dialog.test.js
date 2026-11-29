@@ -11,12 +11,14 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { FindDialog } from '../src/static/shell/find-dialog.js'
-import { Feature } from '../src/static/generated/protocol.js'
+import { Ability, Feature } from '../src/static/generated/protocol.js'
 
-/** The lens's answers about what it has drawn, and the verbs the bar drives. */
-function fakeEditor(position = { current: 0, total: 0 }) {
+/** The lens's answers about what it has drawn, and the verbs the bar drives.
+ *  Its provider states the container's abilities, a note's by default. */
+function fakeEditor(position = { current: 0, total: 0 }, abilities = { [Ability.FIND]: true, [Ability.REPLACE]: true }) {
   /** @type {Array<(e: any) => void>} */ const listeners = []
   return {
+    provider: { getAbilities: () => abilities },
     position: position,
     findPosition: vi.fn(function () { return this.position }),
     findStep: vi.fn(),
@@ -413,6 +415,32 @@ describe('FindDialog — the two replaces', () => {
 // the bar is laid out against the pane's box — so what is assertable here is
 // which box it hangs in, and that the close button is one of row 1's controls
 // rather than an ornament floating over them.
+
+describe('FindDialog — what the container offers', () => {
+  it('shows the Replace row only where the abilities say replace, and refuses both replaces elsewhere', () => {
+    const note = staged({ current: 1, total: 2 })
+    note.dialog.open()
+    const row = /** @type {HTMLElement} */ (document.querySelector('.editor-find-bar')).children[2]
+    expect(/** @type {HTMLElement} */ (row).style.display).toBe('')
+
+    note.ws.activate({ editor: fakeEditor({ current: 1, total: 2 }, { [Ability.FIND]: true, [Ability.REPLACE]: false }), mount: fakeMount('chat-1') })
+    expect(/** @type {HTMLElement} */ (row).style.display).toBe('none')
+    note.ws.activeTab.mount.setFeature.mockClear()
+    note.dialog.replaceOne()
+    note.dialog.replaceAll()
+    expect(note.ws.activeTab.mount.replaceText).not.toHaveBeenCalled()
+    expect(note.ws.activeTab.mount.setFeature).not.toHaveBeenCalled()
+    note.dialog.close()
+  })
+
+  it('opens no bar where find is not offered', () => {
+    const { dialog, ws, mount } = staged()
+    ws.activeTab = { editor: fakeEditor(undefined, {}), mount: mount }
+    dialog.toggle()
+    expect(dialog.isOpen).toBe(false)
+    expect(mount.setFeature).not.toHaveBeenCalled()
+  })
+})
 
 describe('FindDialog — the bar\'s chrome', () => {
   /** The editor column the app renders around the mounted lens. */
