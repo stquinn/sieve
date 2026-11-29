@@ -270,6 +270,7 @@ func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
 			if got, want := frontendIDs(t, es, uuid), []string{fixtureID("pr-1"), host, fixtureID("pr-3"), popupCopy}; !reflect.DeepEqual(got, want) {
 				t.Errorf("the popup block's copy is not after its anchor: %v", got)
 			}
+			stored() // the popup copy's job writes the document; it lands before TempDir is removed
 		})
 	}
 }
