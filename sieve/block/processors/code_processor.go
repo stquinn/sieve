@@ -320,12 +320,9 @@ func (p *CodeBlockProcessor) RawContent(blk domain.SieveBlock) string {
 	return src
 }
 
-// Locators a code block's segments are named by: its source and, when it has
-// been given one, the file it stands for.
-const (
-	CodeSourceLocator   = "source"
-	CodeFilenameLocator = "filename"
-)
+// CodeSourceLocator names a code block's one segment, its source. A filename
+// the block carries is not text: no renderer shows it, so nothing finds it.
+const CodeSourceLocator = "source"
 
 // codeLocator mints and reads code's {slot, hash} locator — the shared
 // slottedLocator (slotted_locator.go), which every kind whose reading is its
@@ -339,15 +336,11 @@ func (p *CodeBlockProcessor) mintLocator(slot, text string) string {
 }
 
 // slotText returns blk's current stored text for slot, and whether slot is
-// one this processor has ever minted a locator for. source and filename are
-// the only two; naming anything else is a locator this processor never made.
+// one this processor has ever minted a locator for. source is the only one;
+// naming anything else is a locator this processor never made.
 func (p *CodeBlockProcessor) slotText(blk *domain.SieveBlock, slot string) (string, bool) {
-	switch slot {
-	case CodeSourceLocator:
+	if slot == CodeSourceLocator {
 		return p.RawContent(*blk), true
-	case CodeFilenameLocator:
-		filename, _ := blk.Attrs[CodeFilenameLocator].(string)
-		return filename, true
 	}
 	return "", false
 }
@@ -358,33 +351,23 @@ func (p *CodeBlockProcessor) readLocator(blk *domain.SieveBlock, locator string)
 	return codeLocator.Read(locator, func(slot string) (string, bool) { return p.slotText(blk, slot) })
 }
 
-// NormalisedText makes a code block a TextBearer. Its source is CODE — a
-// spell checker reads prose and nothing else, and the class is how it knows to
-// leave a variable name alone — and a filename it carries is a label. Both
-// segments are the stored bytes verbatim, and each carries a locator minted
-// from its own slot and bytes (mintLocator).
+// NormalisedText makes a code block a TextBearer: one segment, its source,
+// classed CODE — a spell checker reads prose and nothing else, and the class is
+// how it knows to leave a variable name alone. The segment is the stored bytes
+// verbatim, under a locator minted from its slot and bytes (mintLocator).
 func (p *CodeBlockProcessor) NormalisedText(blk *domain.SieveBlock) []domain.TextSegment {
 	if blk == nil {
 		return nil
 	}
 	source := p.RawContent(*blk)
-	segments := []domain.TextSegment{{
+	return []domain.TextSegment{{
 		Locator: p.mintLocator(CodeSourceLocator, source),
 		Text:    source,
 		Class:   domain.TextClassCode,
 	}}
-	if filename, _ := blk.Attrs["filename"].(string); filename != "" {
-		segments = append(segments, domain.TextSegment{
-			Locator: p.mintLocator(CodeFilenameLocator, filename),
-			Text:    filename,
-			Class:   domain.TextClassLabel,
-		})
-	}
-	return segments
 }
 
-// UpdateText makes code a TextUpdater: its segments — source and, when
-// present, filename — are each independently writable.
+// UpdateText makes code a TextUpdater: its source is writable.
 //
 // CODE HAS NO PARSE: a segment's reading IS the stored bytes of the slot its
 // locator names, so a resolved run addresses those bytes directly and a
