@@ -185,9 +185,13 @@ describe('AiBlockRenderer (Phase 3 — bare-page DoD)', () => {
     expect(badgeAfter?.className).toBe('ai-block__badge')
   })
 
-  it('destroy() is safe to call and does not throw (base no-op — no timers/observers)', () => {
-    const { renderer } = mount(REPRESENTATIVE_ATTRS)
-    expect(() => renderer.destroy()).not.toThrow()
+  it('is in its DrawnBlocks under its own id while drawn, and destroy() takes it out', () => {
+    const drawnBlocks = new DrawnBlocks()
+    const renderer = new AiBlockRenderer(blk(REPRESENTATIVE_ATTRS), undefined, undefined, { drawnBlocks })
+    renderer.render()
+    expect(drawnBlocks.of(REPRESENTATIVE_ATTRS.id)).toBe(renderer)
+    renderer.destroy()
+    expect(drawnBlocks.of(REPRESENTATIVE_ATTRS.id)).toBeNull()
   })
 })
 
