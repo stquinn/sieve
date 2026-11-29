@@ -1,19 +1,13 @@
 // @ts-check
 // Find matches as inline decorations: every match the server found highlighted,
 // and the one the reader is standing on emphasised. The mark machinery is
-// `TextMarkDecorations`; what is here is the highlight, the current match, and
-// walking between them.
+// `TextMarkDecorations`; what is here is the highlight and the current match.
 //
-// THE CURRENT MATCH IS A LENS'S OWN BUSINESS. Which of a document's matches a
-// reader is looking at is nothing the server was told and nothing another mount
-// shares, so it lives in this plugin's state and never on the wire.
-//
-// IT IS AN INDEX INTO THE RESOLVED HITS, held across rebuilds and taken modulo
-// however many there now are. Marks arrive per block and the set is rebuilt on
-// every change, so an index is the only thing that survives a repaint. The
-// modulo is both rules at once: stepping past either end wraps to the other, and
-// a set that shrank under the reader lands them on the match that took their
-// place rather than on nothing.
+// THE CURRENT MATCH IS TOLD, NEVER WORKED OUT. Which match the reader stands on
+// is the surface's `MarkCursor`, read off the host's whole result; this plugin
+// holds only the `{blockId, index}` it was last told and paints the hit that
+// names it. The set is rebuilt on every change, so the told target is held
+// across rebuilds, and a hit that stops resolving simply stops being drawn.
 
 import { TextMarkDecorations } from './text-mark-decorations.js'
 import { VerticalScroll } from './vertical-scroll.js'
@@ -25,15 +19,18 @@ export const FIND_MARK_CLASS = 'sieve-find-mark'
 export const FIND_CURRENT_CLASS = 'sieve-find-mark--current'
 
 /** The class a match carries on the ONE repaint that made it current, and on no
- *  other — a walk, or the first match after a set arrived. Its presence is the
- *  whole one-shot: the next rebuild drops it, so the settle animation it names
- *  runs once per arrival rather than on every keystroke that repaints the set. */
+ *  other. Its presence is the whole one-shot: the next rebuild drops it, so the
+ *  settle animation it names runs once per arrival rather than on every
+ *  keystroke that repaints the set. */
 export const FIND_SETTLE_CLASS = 'sieve-find-mark--settling'
 
 /** The producer whose marks this draws. A lens may not import the generated wire
  *  module, so this states the word the contract's `feature` is compared against;
  *  `find-marks` rows in `spell-marks.test.js` pin it to the Go-side vocabulary. */
 export const FIND_FEATURE = 'find'
+
+/** @typedef {{blockId: string, index: number}} FindTarget the current match: a
+ *  block and the mark's place among that block's marks */
 
 export class FindDecorations extends TextMarkDecorations {
   /** @param {any} T the TipTap/ProseMirror vendor bag */
@@ -43,80 +40,41 @@ export class FindDecorations extends TextMarkDecorations {
 
   /**
    * @override — every resolved match is highlighted; the current one is
-   * highlighted AND emphasised; and the one that just BECAME current is settled
-   * in on top of both. The classes compose rather than replacing each other.
-   *
-   * The cursor is the current match's index, clamped into the hits that now
-   * exist. A `step` message moves it and wraps at either end; anything else —
-   * a marks push, an edit — keeps where the reader was, which is what makes
-   * typing next to a match leave the reader where they stood. NO hits means NO
-   * cursor, so the match a set arrives with is one the reader arrives at.
+   * highlighted AND emphasised; and on the repaint that MADE it current it is
+   * settled in on top of both. The classes compose rather than replacing each
+   * other. A `show` message replaces the held target; anything else — a marks
+   * push, an edit — keeps it.
    * @param {ReadonlyArray<import('./text-mark-decorations.js').MarkHit>} hits
    * @param {any} meta @param {any} cursor @param {any} Decoration
    * @returns {{cursor: any, decorations: any[]}}
    */
   paintHits(hits, meta, cursor, Decoration) {
-    const total = hits.length
-    if (!total) return { cursor: null, decorations: [] }
-    const step = (meta && typeof meta.step === 'number') ? meta.step : null
-    const from = (typeof cursor === 'number' && cursor >= 0) ? cursor : 0
-    const at = (((from + (step || 0)) % total) + total) % total
-    // A walk, or the first hits a set arrived with: the match BECAME current on
-    // this repaint, and settles in. Every other repaint leaves it standing.
-    const current = (step !== null || typeof cursor !== 'number')
+    const told = !!meta && Object.prototype.hasOwnProperty.call(meta, 'current')
+    const target = told ? meta.current : cursor
+    const current = (told && meta.settle)
       ? FIND_MARK_CLASS + ' ' + FIND_CURRENT_CLASS + ' ' + FIND_SETTLE_CLASS
       : FIND_MARK_CLASS + ' ' + FIND_CURRENT_CLASS
 
     /** @type {any[]} */ const decorations = []
-    hits.forEach((hit, index) => {
-      const className = index === at ? current : FIND_MARK_CLASS
+    for (const hit of hits) {
+      const className = FindDecorations.#names(hit, target) ? current : FIND_MARK_CLASS
       for (const range of hit.ranges) {
         decorations.push(Decoration.inline(range.from, range.to, { class: className }))
       }
-    })
-    return { cursor: at, decorations: decorations }
+    }
+    return { cursor: target || null, decorations: decorations }
   }
 
   /**
-   * Where the reader stands among the matches, as a reader counts: 1-based, and
-   * `0 of 0` when there is nothing to stand on.
-   * @param {any} state a ProseMirror editor state
-   * @returns {{current: number, total: number}}
-   */
-  position(state) {
-    const total = this.heldHits(state).length
-    if (!total) return { current: 0, total: 0 }
-    const cursor = this.heldCursor(state)
-    return { current: (typeof cursor === 'number' ? cursor : 0) + 1, total: total }
-  }
-
-  /**
-   * The match the reader is standing on, carrying the block it was pushed for —
-   * the anchor a replace is spent through. Null when there is no match to stand
-   * on.
-   * @param {any} state a ProseMirror editor state
-   * @returns {Record<string, any>|null}
-   */
-  current(state) {
-    const hits = this.heldHits(state)
-    if (!hits.length) return null
-    const cursor = this.heldCursor(state)
-    const hit = hits[typeof cursor === 'number' ? cursor : 0]
-    return hit ? Object.assign({ blockId: hit.blockId }, hit.mark) : null
-  }
-
-  /**
-   * Moves to the next (`+1`) or previous (`-1`) match, wrapping at either end,
-   * and scrolls what it landed on into view.
+   * Tells the view which match is current — null for none of the matches it
+   * draws — as a meta-only transaction. `settle` marks this repaint as the one
+   * the match BECAME current on.
    * @param {any} view a ProseMirror view
-   * @param {number} delta
-   * @returns {{current: number, total: number}} where the reader now stands
+   * @param {FindTarget|null} current
+   * @param {boolean} settle
    */
-  step(view, delta) {
-    if (!view) return { current: 0, total: 0 }
-    this.signal(view, { step: delta })
-    this.scrollToCurrent(view)
-    return this.position(view.state)
+  show(view, current, settle) {
+    this.signal(view, { current: current ? { blockId: current.blockId, index: current.index } : null, settle: !!settle })
   }
 
   /**
@@ -152,10 +110,8 @@ export class FindDecorations extends TextMarkDecorations {
     const drawn = (view.dom && view.dom.querySelector) ? view.dom.querySelector('.' + FIND_CURRENT_CLASS) : null
     if (drawn) return drawn
 
-    const hits = this.heldHits(view.state)
-    if (!hits.length) return null
-    const cursor = this.heldCursor(view.state)
-    const hit = hits[typeof cursor === 'number' ? cursor : 0]
+    const target = this.heldCursor(view.state)
+    const hit = this.heldHits(view.state).find((h) => FindDecorations.#names(h, target))
     if (!hit || !hit.ranges.length) return null
     const at = hit.ranges[0].from
 
@@ -166,5 +122,10 @@ export class FindDecorations extends TextMarkDecorations {
     if (dom && document.contains(dom) && box && (box.width || box.height)) return dom
     const $pos = view.state.doc.resolve(at)
     return $pos.depth >= 1 ? view.nodeDOM($pos.before(1)) : null
+  }
+
+  /** @param {import('./text-mark-decorations.js').MarkHit} hit @param {any} target */
+  static #names(hit, target) {
+    return !!target && hit.blockId === target.blockId && hit.index === target.index
   }
 }

@@ -11,6 +11,7 @@ import { ChatMessage } from '../src/static/renderers/chat-message.js'
 import { PendingSlot } from '../src/static/renderers/pending-slot.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
 import { ChatShowcase } from './helpers/chat-showcase.js'
+import { FakeHighlights } from './helpers/fake-highlights.js'
 
 const CHAT = '0198c1a0-0000-7000-8000-0000000000c1'
 const EXCHANGE = '0198c1a0-0000-7000-8000-0000000000e1'
@@ -521,6 +522,40 @@ describe('ChatMessage — the text it holds', () => {
   ])('an answer judges %s', (_name, quoted, held) => {
     const { message } = drawn(A, { status: 'COMPLETE', answer: ANSWER })
     expect(message.holds(quoted)).toBe(held)
+  })
+})
+
+// MARKS. A message hands a block's marks to the renderer drawing that block, by
+// the block's id, though nothing in its DOM carries one.
+describe('ChatMessage — the marks of its blocks', () => {
+  beforeAll(() => { Object.assign(/** @type {any} */ (globalThis).TipTap, { MarkdownIt }) })
+  afterAll(() => { delete /** @type {any} */ (globalThis).TipTap.MarkdownIt })
+  afterEach(() => { document.body.innerHTML = ''; vi.unstubAllGlobals() })
+
+  const P1 = '0198c1a0-0000-7000-8000-0000000000a1'
+  const C1 = '0198c1a0-0000-7000-8000-0000000000a2'
+  const answer = [{ kind: 'prose', attrs: { id: P1, content: 'signal one' } }, { kind: 'code', attrs: { id: C1, source: 'signal()', language: 'go' } }]
+
+  it('draws a mark set in the child with that id, shows its current mark, and keeps its DOM free of any element id', () => {
+    const fake = new FakeHighlights().install()
+    const { message, el } = drawn(A, { status: 'COMPLETE', answer })
+    message.setTextMarks('find', C1, [FakeHighlights.mark('signal', 0, 'code')])
+    message.setTextMarks('find', P1, [FakeHighlights.mark('one', 0, 'prose')])
+    expect(fake.find().all.sort()).toEqual(['one', 'signal'])
+    message.showCurrentMark('find', C1, 0)
+    expect(fake.find().current).toEqual(['signal'])
+    message.setTextMarks('find', P1, [])
+    expect(fake.find().all).toEqual(['signal'])
+    expect(el.querySelectorAll('[data-id]').length).toBe(0)
+    expect(el.innerHTML).not.toContain(C1)
+  })
+
+  it('draws a mark set held for a block it draws only later', () => {
+    const fake = new FakeHighlights().install()
+    const { message } = drawn(A, { status: 'PENDING', answer: [] })
+    message.setTextMarks('find', P1, [FakeHighlights.mark('one', 0, 'prose')])
+    message.draw({ id: EXCHANGE, attrs: { question: QUESTION, createdAt: ASKED, status: 'COMPLETE', answer } })
+    expect(fake.find().all).toEqual(['one'])
   })
 })
 

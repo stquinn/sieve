@@ -230,6 +230,7 @@ describe('lens/ is reachable-from nothing but contract/, renderers/ and the libr
       path.join('lens', 'ink', 'tablet-opener.js'),
       path.join('lens', 'ink', 'transcript-surface.js'),
       path.join('lens', 'lens.js'),
+      path.join('lens', 'mark-cursor.js'),
       path.join('lens', 'outline', 'outline-lens.js'),
       path.join('lens', 'prompt', 'prompt-editor.js'),
     ])
@@ -300,8 +301,9 @@ describe.each([
   ['the ink lenses', 'ink'],
 ])('%s import only the lens bases, contract/, renderers/ and their own directory', (_name, dir) => {
   // A lens of its own kind sits beside the editor: what it may name is the wall,
-  // the look-and-feel, and the two bases a lens is built on.
-  const BASES = Object.freeze([path.join('lens', 'abstract-editor.js'), path.join('lens', 'abstract-surface.js')])
+  // the look-and-feel, the two bases a lens is built on, and the cursor a
+  // surface walks a feature's marks with.
+  const BASES = Object.freeze([path.join('lens', 'abstract-editor.js'), path.join('lens', 'abstract-surface.js'), path.join('lens', 'mark-cursor.js')])
   const ALLOWED = Object.freeze(['contract', 'renderers', path.join('lens', dir)])
   const files = ImportGraph.sources(path.join(LENS_DIR, dir))
 

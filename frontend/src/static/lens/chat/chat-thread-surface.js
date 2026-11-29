@@ -34,6 +34,8 @@ import { AbstractSurface, SurfaceEvent, SurfaceIntent } from '../abstract-surfac
 import { ChatMessage } from '../../renderers/chat-message.js'
 import { ThreadTime } from '../../renderers/thread-time.js'
 import { rendererStyles } from '../../renderers/renderer-style-registry.js'
+import { MarkCursor } from '../mark-cursor.js'
+import { TextHighlights } from '../../renderers/text-highlights.js'
 
 /** @typedef {import('../document-editor/selection-model.js').RawSelectionDescriptor} RawSelectionDescriptor */
 /** @typedef {import('../../renderers/chat-message.js').MessageQuote} MessageQuote */
@@ -211,6 +213,8 @@ export class ChatThreadSurface extends AbstractSurface {
   /** @type {ChatMessage|null} the answer drawn as the latest */ #latest = null
   /** @type {ReadonlyArray<Exchange>} the exchanges as last drawn, in order */ #exchanges = []
   /** @type {string|null} what the selection last fed named */ #fed = null
+  /** @type {Map<string, Map<string, ReadonlyArray<import('../../contract/container-update-listener.js').SieveTextMark>>>} feature → block id → its marks, what a message made later is handed */ #marks = new Map()
+  /** @type {MarkCursor} the reader's place among the find marks */ #find = new MarkCursor()
 
   /** @param {ChatThreadHost} host the lens presenting the chat */
   constructor(host) {
@@ -234,6 +238,60 @@ export class ChatThreadSurface extends AbstractSurface {
         Object.freeze({ text: `chat · ${count} exchange${count === 1 ? '' : 's'}`, title: 'Exchanges in this chat' }),
       ]),
     }
+  }
+
+  /**
+   * Hands one feature's complete mark set for one block to every message; the
+   * message drawing that block draws it, and a message keeps it for a block it
+   * draws later.
+   * @override @param {string} feature @param {string} blockId
+   * @param {ReadonlyArray<import('../../contract/container-update-listener.js').SieveTextMark>} marks
+   */
+  setTextMarks(feature, blockId, marks) {
+    let byBlock = this.#marks.get(feature)
+    if (!byBlock) { byBlock = new Map(); this.#marks.set(feature, byBlock) }
+    if (marks && marks.length) byBlock.set(blockId, marks)
+    else byBlock.delete(blockId)
+    for (const message of this.#messages()) message.setTextMarks(feature, blockId, marks || [])
+  }
+
+  /** @override @param {string} feature
+   *  @param {Readonly<import('../../contract/container-update-listener.js').MarkResult>} result */
+  setMarkResult(feature, result) {
+    if (feature === TextHighlights.Feature.FIND) this.#find.setResult(result)
+  }
+
+  /** @override @returns {{current: number, total: number}} */
+  findPosition() { return this.#find.position() }
+
+  /**
+   * Moves to the next (+1) or previous (-1) find mark, shows it as current and
+   * brings it into view; the mark left is shown as current no longer.
+   * @override @param {number} delta @returns {{current: number, total: number}}
+   */
+  findStep(delta) {
+    const was = this.#find.current()
+    const position = this.#find.step(delta)
+    const now = this.#find.current()
+    if (was && (!now || was.blockId !== now.blockId)) this.#showCurrent(was.blockId, null)
+    if (now) this.#showCurrent(now.blockId, now.index)
+    return position
+  }
+
+  /** @override @returns {Record<string, any>|null} the current find mark, with its block's id */
+  currentFindMark() {
+    const at = this.#find.current()
+    return at ? { ...at.mark, blockId: at.blockId } : null
+  }
+
+  /** @param {string} blockId @param {number|null} index */
+  #showCurrent(blockId, index) {
+    for (const message of this.#messages()) message.showCurrentMark(TextHighlights.Feature.FIND, blockId, index)
+  }
+
+  /** @returns {ChatMessage[]} every message the thread holds */
+  #messages() {
+    return Array.from(this.#turns.values()).flatMap((turn) => [turn.question, turn.answer])
   }
 
   /** @param {HTMLElement} rootEl */
@@ -600,9 +658,13 @@ export class ChatThreadSurface extends AbstractSurface {
       open: (/** @type {string} */ uri, /** @type {string|undefined} */ seek) => this.#host.onSurfaceEvent(
         seek ? { type: SurfaceIntent.OPEN_CONTAINER, uri: uri, seek: seek } : { type: SurfaceIntent.OPEN_CONTAINER, uri: uri }),
     }
-    return {
+    const turn = {
       question: new ChatMessage(ChatMessage.Side.QUESTION, this.#host.uuid, intents),
       answer: new ChatMessage(ChatMessage.Side.ANSWER, this.#host.uuid, intents),
     }
+    for (const [feature, byBlock] of this.#marks) {
+      for (const [blockId, marks] of byBlock) { turn.question.setTextMarks(feature, blockId, marks); turn.answer.setTextMarks(feature, blockId, marks) }
+    }
+    return turn
   }
 }

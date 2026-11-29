@@ -44,6 +44,9 @@ export class QuestionListView {
   /** @type {MutationObserver|null} keeps late content anonymous */ #watcher = null
   /** @type {string} the container whose assets an element's refs name */ #container
   /** @type {{open?: (uri: string, seek?: string) => void}} what each element's record view is handed */ #intents
+  /** @type {Map<string, import('./block-renderer.js').BlockRenderer>} element id → the renderer drawing it; the DOM carries no id */ #byId = new Map()
+  /** @type {Map<string, Map<string, ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>>>} feature → element id → its marks */ #marks = new Map()
+  /** @type {Map<string, {blockId: string, index: number}>} feature → the mark shown as current */ #current = new Map()
 
   /**
    * @param {string} [container] the uuid of the document the question is asked
@@ -72,7 +75,38 @@ export class QuestionListView {
     const elements = body || []
     for (const element of elements) el.appendChild(this.#row(element))
     this.#keepAnonymous(el)
+    for (const [feature, byBlock] of this.#marks) {
+      for (const [blockId, marks] of byBlock) this.#byId.get(blockId)?.setTextMarks(feature, blockId, marks)
+    }
+    for (const [feature, at] of this.#current) this.#byId.get(at.blockId)?.showCurrentMark(feature, at.blockId, at.index)
     return elements.length
+  }
+
+  /**
+   * Draws one feature's complete mark set for one element, through the renderer
+   * drawing it. The set is held, so an element drawn later, or drawn again, is
+   * drawn with it; an empty set clears it.
+   * @param {string} feature @param {string} blockId
+   * @param {ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>} marks
+   */
+  setTextMarks(feature, blockId, marks) {
+    let byBlock = this.#marks.get(feature)
+    if (!byBlock) { byBlock = new Map(); this.#marks.set(feature, byBlock) }
+    if (marks && marks.length) byBlock.set(blockId, marks)
+    else byBlock.delete(blockId)
+    this.#byId.get(blockId)?.setTextMarks(feature, blockId, marks || [])
+  }
+
+  /**
+   * Shows one mark of an element as current, through the renderer drawing it;
+   * index null shows none of that element's as current.
+   * @param {string} feature @param {string} blockId @param {number|null} index
+   */
+  showCurrentMark(feature, blockId, index) {
+    const held = this.#current.get(feature)
+    if (index !== null) this.#current.set(feature, { blockId, index })
+    else if (held && held.blockId === blockId) this.#current.delete(feature)
+    this.#byId.get(blockId)?.showCurrentMark(feature, blockId, index)
   }
 
   /** Releases the renderers this view composed, and the watcher over them. */
@@ -80,6 +114,7 @@ export class QuestionListView {
     if (this.#watcher) { this.#watcher.disconnect(); this.#watcher = null }
     for (const renderer of this.#composed) renderer.destroy()
     this.#composed = []
+    this.#byId.clear()
   }
 
   /**
@@ -118,6 +153,8 @@ export class QuestionListView {
     const dom = view.draw(element.kind, element.attrs || {})
     if (!dom) return QuestionListView.#unknown(element)
     this.#composed.push(view)
+    const id = String((element.attrs && element.attrs.id) || '')
+    if (id && view.renderer) this.#byId.set(id, view.renderer)
     return BlockIdentity.strip(dom)
   }
 

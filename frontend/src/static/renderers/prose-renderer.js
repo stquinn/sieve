@@ -12,6 +12,7 @@
 
 import { BlockRenderer } from './block-renderer.js'
 import { registerBlockRenderer } from './block-kinds.js'
+import { TextHighlights } from './text-highlights.js'
 
 /** @typedef {{ id?: string, content?: string }} ProseAttrs */
 
@@ -19,6 +20,7 @@ export class ProseRenderer extends BlockRenderer {
   static rootClass = 'sieve-block sieve-block--prose'
 
   /** @type {HTMLElement|null} */ #contentEl = null
+  /** @type {TextHighlights} */ #highlights = new TextHighlights()
 
   /** The rendered markdown, through the sanctioned instance. @returns {HTMLElement} */
   buildBody() {
@@ -32,7 +34,21 @@ export class ProseRenderer extends BlockRenderer {
   update(block) {
     super.update(block)
     if (this.#contentEl) this.fillBody(this.#contentEl, this.bodyMarkdown())
+    this.#highlights.redraw()
   }
+
+  /** @override @param {string} feature @param {string} blockId
+   *  @param {ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>} marks */
+  setTextMarks(feature, blockId, marks) {
+    if (blockId === this.id) this.#highlights.draw(feature, { [TextHighlights.TextClass.PROSE]: this.#contentEl }, marks)
+  }
+
+  /** @override @param {string} feature @param {string} blockId @param {number|null} index */
+  showCurrentMark(feature, blockId, index) {
+    if (blockId === this.id) this.#highlights.showCurrent(feature, index, this.root)
+  }
+
+  destroy() { this.#highlights.clear() }
 
   /** The markdown this block is. @returns {string} */
   bodyMarkdown() {

@@ -1812,6 +1812,16 @@ pre.tiptap-code-block code {
   animation: sieve-find-settle 250ms ease-out;
 }
 
+/* The same two looks over drawn (not edited) text, painted by TextHighlights
+   through the CSS Custom Highlight API, which takes colours and no box. */
+::highlight(sieve-find) {
+  background-color: color-mix(in srgb, var(--theme-accentPrimary) 22%, transparent);
+}
+::highlight(sieve-find-current) {
+  background-color: var(--theme-accentOrange);
+  color: var(--theme-bg);
+}
+
 @keyframes sieve-find-settle {
   from { background-color: var(--theme-accentYellow); }
   to   { background-color: var(--theme-accentOrange); }

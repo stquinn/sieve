@@ -31,7 +31,7 @@ import { FlatText } from './flat-text.js'
 
 /**
  * @typedef {{quote?: string, occurrence?: number, grain?: string}} AnchoredMark
- * @typedef {{blockId: string, mark: any, ranges: Array<{from: number, to: number}>}} MarkHit
+ * @typedef {{blockId: string, index: number, mark: any, ranges: Array<{from: number, to: number}>}} MarkHit
  */
 
 export class TextMarkDecorations {
@@ -184,7 +184,8 @@ export class TextMarkDecorations {
 
   /**
    * Where each held mark resolves in `doc`: the block it was pushed for, the
-   * mark itself, and the document ranges its quote occupies. A block id the
+   * mark itself and its place among that block's marks, and the document ranges
+   * its quote occupies. A block id the
    * document does not hold, a mark whose quote no longer resolves at its
    * occurrence, and one that resolves onto no document position at all
    * contribute nothing.
@@ -202,7 +203,7 @@ export class TextMarkDecorations {
       const flat = FlatText.ofNode(node, offset)
       for (const hit of QuoteAnchor.spansFor(flat.text, marks)) {
         const ranges = flat.ranges(hit.start, hit.end)
-        if (ranges.length) hits.push({ blockId: id, mark: hit.mark, ranges: ranges })
+        if (ranges.length) hits.push({ blockId: id, index: marks.indexOf(hit.mark), mark: hit.mark, ranges: ranges })
       }
     })
     return hits

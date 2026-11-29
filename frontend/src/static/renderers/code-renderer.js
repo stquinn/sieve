@@ -14,6 +14,7 @@ import { LineGutter } from './line-gutter.js'
 import { AdvancedHeaderProvider, badgeEl, HeaderBar } from './header-bar.js'
 import { StatusBadge } from './status-badge.js'
 import { registerBlockRenderer } from './block-kinds.js'
+import { TextHighlights } from './text-highlights.js'
 
 /** @typedef {{ id?: string, source?: string, language?: string, detectionMethod?: string, status?: string, createdAt?: string|null }} CodeAttrs */
 
@@ -42,6 +43,7 @@ export class CodeRenderer extends BlockRenderer {
   /** @type {HeaderBar|null} */ #headerBar = null
   /** @type {HTMLElement|null} */ #gutter = null
   /** @type {HTMLElement|null} */ #codeEl = null
+  /** @type {TextHighlights} */ #highlights = new TextHighlights()
 
   /**
    * This kind IS insertable from the keyboard, and this is what a fresh one is:
@@ -116,6 +118,17 @@ export class CodeRenderer extends BlockRenderer {
   /** The editable <code> the adapter binds as ProseMirror's contentDOM. @returns {HTMLElement|null} */
   get codeElement() { return this.#codeEl }
 
+  /** @override @param {string} feature @param {string} blockId
+   *  @param {ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>} marks */
+  setTextMarks(feature, blockId, marks) {
+    if (blockId === this.id) this.#highlights.draw(feature, { [TextHighlights.TextClass.CODE]: this.#codeEl }, marks)
+  }
+
+  /** @override @param {string} feature @param {string} blockId @param {number|null} index */
+  showCurrentMark(feature, blockId, index) {
+    if (blockId === this.id) this.#highlights.showCurrent(feature, index, this.root)
+  }
+
   /** Live-typing gutter sync the adapter's MutationObserver drives (outside the
    *  render/update lifecycle). @param {string} source */
   syncGutterLineCount(source) { if (this.#gutter) LineGutter.sync(this.#gutter, source) }
@@ -126,6 +139,8 @@ export class CodeRenderer extends BlockRenderer {
    * @param {string} text
    */
   setContent(text) { this._pushAttrs({ source: text }) }
+
+  destroy() { this.#highlights.clear() }
 }
 
 registerBlockRenderer('code', () => CodeRenderer)

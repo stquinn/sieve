@@ -212,6 +212,24 @@ export class BlockRenderer {
   destroy() {}
 
   /**
+   * Draws one feature's complete mark set for one block, replacing what this
+   * renderer drew for that pair; an empty list clears it. A renderer that is the
+   * block draws the marks in its own way; a renderer that drew the block as a
+   * child hands them to that child's renderer; any other draws nothing.
+   * @param {string} feature @param {string} blockId
+   * @param {ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>} marks
+   */
+  setTextMarks(feature, blockId, marks) {}
+
+  /**
+   * Shows one mark of a block as the current one and brings it into view; a
+   * mark it has not drawn brings the block into view. index null shows none as
+   * current.
+   * @param {string} feature @param {string} blockId @param {number|null} index
+   */
+  showCurrentMark(feature, blockId, index) {}
+
+  /**
    * The plain text a consumer copies for this block: the kind's own
    * bodyMarkdown() when it exposes one, else ''. Kinds with a cleaner raw value
    * override it.

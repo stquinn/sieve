@@ -22,6 +22,7 @@ import { MentionDecorations } from './mention-decoration.js'
 import { CommandVerbDecorations } from './command-verb-decoration.js'
 import { SpellDecorations, SPELL_FEATURE } from './spell-decoration.js'
 import { FindDecorations, FIND_FEATURE } from './find-decoration.js'
+import { MarkCursor } from '../../mark-cursor.js'
 import { FlatText } from './flat-text.js'
 import { VerticalScroll } from './vertical-scroll.js'
 import { SelectionHighlight, HighlightMark, AiShortcuts, HeadingShortcuts } from '../../extensions.js'
@@ -148,6 +149,13 @@ export class WysiwygSurface extends AbstractSurface {
    *  surface for the same reason */
   #find = null
 
+  /** @type {MarkCursor} the reader's place in the host's find result */
+  #findCursor = new MarkCursor()
+
+  /** @type {{blockId: string, index: number}|null} the renderer-drawn find
+   *  match last shown as current, so the next show can clear it */
+  #rendererCurrent = null
+
   /** @type {Record<string, string>|null} per-mount block-sync cache
    *  ({ [blockId]: serializedContent }) the thin observer diffs against */
   #blockContentCache = null
@@ -238,32 +246,90 @@ export class WysiwygSurface extends AbstractSurface {
   }
 
   /**
-   * @override — where the reader stands among the matches this surface DRAWS.
-   * The matches are the host's: they arrive as find marks and resolve against
-   * what is on screen, so this counts what a reader can actually see.
+   * @override — where the reader stands in the host's find result: its count
+   * and its order, whichever of this surface's blocks draws each match.
    * @returns {{current:number,total:number}}
    */
-  findPosition() {
-    const ed = /** @type {any} */ (this.editorPane)
-    if (!ed || !ed.state || !this.#find) return { current: 0, total: 0 }
-    return this.#find.position(ed.state)
-  }
+  findPosition() { return this.#findCursor.position() }
 
-  /** @override @param {number} delta +1 for the next match, -1 for the previous
+  /** @override — moves through the result's order, wraps at either end, and
+   *  draws and scrolls to what it landed on.
+   *  @param {number} delta +1 for the next match, -1 for the previous
    *  @returns {{current:number,total:number}} */
   findStep(delta) {
-    const ed = /** @type {any} */ (this.editorPane)
-    if (!ed || !ed.view || !this.#find) return { current: 0, total: 0 }
-    return this.#find.step(ed.view, delta)
+    const at = this.#findCursor.step(delta)
+    this.#showCurrentFind(true)
+    return at
   }
 
-  /** @override — the match the reader is standing on, as the anchor a replace is
-   *  spent through, or null when there is none.
+  /** @override — the match the reader is standing on, carrying the block it was
+   *  pushed for, as the anchor a replace is spent through; null when there is
+   *  none.
    *  @returns {Record<string, any>|null} */
   currentFindMark() {
+    const cur = this.#findCursor.current()
+    return cur ? Object.assign({ blockId: cur.blockId }, cur.mark) : null
+  }
+
+  /** @override @param {string} feature
+   *  @param {Readonly<import('../../../contract/container-update-listener.js').MarkResult>} result */
+  setMarkResult(feature, result) {
+    if (feature !== FIND_FEATURE) return
+    this.#findCursor.setResult(result)
+    this.#showCurrentFind(false)
+  }
+
+  /**
+   * Draws the cursor's current match wherever its block is drawn: told to the
+   * decorations when ProseMirror holds that block's text, otherwise to the node
+   * views' renderers, clearing whichever renderer mark was current before. A
+   * `settle`d show is a move, and scrolls the decoration it drew into view.
+   * @param {boolean} settle
+   */
+  #showCurrentFind(settle) {
     const ed = /** @type {any} */ (this.editorPane)
-    if (!ed || !ed.state || !this.#find) return null
-    return this.#find.current(ed.state)
+    if (!ed || !ed.view || !this.#find) return
+    const cur = this.#findCursor.current()
+    const routed = !!cur && !this.#holdsTopLevel(cur.blockId)
+    this.#find.show(ed.view, cur && !routed ? cur : null, settle)
+    const was = this.#rendererCurrent
+    this.#rendererCurrent = routed && cur ? { blockId: cur.blockId, index: cur.index } : null
+    if (was && !(routed && cur && was.blockId === cur.blockId && was.index === cur.index)) {
+      this.#tellNodeViewRenderers('showCurrentMark', FIND_FEATURE, was.blockId, null)
+    }
+    if (routed && cur) this.#tellNodeViewRenderers('showCurrentMark', FIND_FEATURE, cur.blockId, cur.index)
+    if (settle && cur && !routed) this.#find.scrollToCurrent(ed.view)
+  }
+
+  /**
+   * Calls `method` on the renderer of every top-level block node view that
+   * holds one (PM's view descriptors carry the node view as `spec`). The
+   * renderer that drew the block an id names routes the call; any other
+   * ignores it.
+   * @param {'setTextMarks'|'showCurrentMark'} method
+   * @param {...any} args
+   */
+  #tellNodeViewRenderers(method, ...args) {
+    const ed = /** @type {any} */ (this.editorPane)
+    const children = (ed && ed.view && ed.view.docView && ed.view.docView.children) || []
+    for (const desc of children) {
+      const renderer = desc && desc.spec && desc.spec.renderer
+      if (renderer && typeof renderer[method] === 'function') renderer[method](...args)
+    }
+  }
+
+  /**
+   * Whether this document holds a top-level node carrying `blockId` — a block
+   * whose text, if any, is ProseMirror's to draw.
+   * @param {string} blockId @returns {boolean}
+   */
+  #holdsTopLevel(blockId) {
+    const ed = /** @type {any} */ (this.editorPane)
+    const doc = ed && ed.state && ed.state.doc
+    if (!doc) return false
+    let found = false
+    doc.forEach((/** @type {any} */ node) => { if (!found && node.attrs && node.attrs.id === blockId) found = true })
+    return found
   }
 
   /**
@@ -546,6 +612,8 @@ export class WysiwygSurface extends AbstractSurface {
     this.#commandVerb = null
     this.#spell = null
     this.#find = null
+    this.#findCursor = new MarkCursor()
+    this.#rendererCurrent = null
     this.#blockContentCache = null
     if (this.#claimsDocumentGlobals()) window.__tiptap = null
   }
@@ -621,11 +689,17 @@ export class WysiwygSurface extends AbstractSurface {
   }
 
   /**
-   * @override — draws one block's marks for the one feature this surface has a
-   * decoration set for, replacing what was drawn for that pair; any other
-   * producer's findings are dropped, because nothing here knows how to draw
-   * them. A meta-only transaction, for the reason `setMentionTitles` is: what a
-   * producer found about a block is not an edit to it.
+   * @override — draws one block's marks, replacing what was drawn for that pair.
+   *
+   * A block a top-level node carries has its text in ProseMirror, and its marks
+   * are drawn by the decoration set for their feature; any other producer's
+   * findings are dropped, because nothing here knows how to draw them. A
+   * meta-only transaction, for the reason `setMentionTitles` is: what a producer
+   * found about a block is not an edit to it.
+   *
+   * Any other id — an element a block's renderer drew, such as an ai-block's
+   * question or answer — is handed to the node views' renderers, and the one
+   * that drew it draws them. A clear is told to both sides.
    * @param {string} feature
    * @param {string} blockId
    * @param {ReadonlyArray<import('../../../contract/container-update-listener.js').SieveTextMark>} marks
@@ -633,6 +707,10 @@ export class WysiwygSurface extends AbstractSurface {
   setTextMarks(feature, blockId, marks) {
     const ed = /** @type {any} */ (this.editorPane)
     if (!ed || !ed.view) return
+    if (!this.#holdsTopLevel(blockId)) {
+      this.#tellNodeViewRenderers('setTextMarks', feature, blockId, marks)
+      if (marks && marks.length) return
+    }
     if (feature === SPELL_FEATURE && this.#spell) this.#spell.apply(ed.view, blockId, marks)
     if (feature === FIND_FEATURE && this.#find) this.#find.apply(ed.view, blockId, marks)
   }

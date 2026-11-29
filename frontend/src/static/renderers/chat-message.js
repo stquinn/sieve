@@ -270,6 +270,19 @@ export class ChatMessage {
     if (typeof root.scrollIntoView === 'function') root.scrollIntoView({ block: 'start' })
   }
 
+  /**
+   * Draws one feature's complete mark set for one of the message's blocks; a
+   * block it does not draw keeps the set for when it does.
+   * @param {string} feature @param {string} blockId
+   * @param {ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>} marks
+   */
+  setTextMarks(feature, blockId, marks) { this.#view.setTextMarks(feature, blockId, marks) }
+
+  /** Shows one mark of one of the message's blocks as current and brings it
+   *  into view; index null shows none of that block's.
+   *  @param {string} feature @param {string} blockId @param {number|null} index */
+  showCurrentMark(feature, blockId, index) { this.#view.showCurrentMark(feature, blockId, index) }
+
   /** Releases the renderers the message composed. */
   destroy() {
     this.#view.destroy()

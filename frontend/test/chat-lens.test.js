@@ -24,6 +24,7 @@ import { ContractViolation } from '../src/static/contract/sieve-block.js'
 import { DocumentFrame } from '../src/static/generated/protocol.js'
 import { providerRig, FakeSocket } from './helpers/service-rig.js'
 import { ChatShowcase } from './helpers/chat-showcase.js'
+import { FakeHighlights } from './helpers/fake-highlights.js'
 
 const CHAT = '0198c1a0-0000-7000-8000-0000000000c1'
 const X1 = '0198c1a0-0000-7000-8000-0000000000e1'
@@ -331,6 +332,58 @@ describe('ChatLens', () => {
     expect(destroyed).toHaveBeenCalledTimes(2)
     sock.driveMessage({ type: DocumentFrame.INSERT_BLOCK, id: X2, kind: 'ai-block', index: -1, attrs: exchange(X2, 'PENDING', 'second?').attrs })
     expect(root.childElementCount).toBe(0)
+  })
+})
+
+// FIND. The host's find result is drawn in the messages holding its blocks,
+// counted and stepped in the host's order.
+describe('ChatLens — find', () => {
+  beforeAll(() => { Object.assign(/** @type {any} */ (globalThis).TipTap, { MarkdownIt }) })
+  afterAll(() => { delete /** @type {any} */ (globalThis).TipTap.MarkdownIt })
+  beforeEach(() => FakeSocket.reset())
+  afterEach(() => { document.body.innerHTML = ''; vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+  const Q1 = '0198c1a0-0000-7000-8000-0000000000a1'
+  const A1 = '0198c1a0-0000-7000-8000-0000000000a2'
+  const A2 = '0198c1a0-0000-7000-8000-0000000000a3'
+  /** @param {string} id @param {string} content */
+  const element = (id, content) => ({ kind: 'prose', attrs: { id, content } })
+  const thread = () => [
+    { id: X1, kind: 'ai-block', attrs: { status: 'COMPLETE', createdAt: '2026-11-27T13:58:09Z', question: [element(Q1, 'why the signal?')], answer: [element(A1, 'the signal was trimmed')] } },
+    { id: X2, kind: 'ai-block', attrs: { status: 'DISPATCHED', createdAt: '2026-11-27T13:59:09Z', question: [prose('and now?')], answer: [element(A2, 'a signal')] } },
+  ]
+  /** @param {Array<[string, any[]]>} blocks */
+  const found = (blocks) => ({
+    type: DocumentFrame.TEXT_MARKS, feature: 'find', complete: true,
+    count: blocks.reduce((n, [, m]) => n + m.length, 0),
+    blocks: blocks.map(([blockId, marks]) => ({ blockId, marks })),
+  })
+  const signal = () => [FakeHighlights.mark('signal', 0, 'prose')]
+
+  it('draws the marks in the blocks holding them, counts them, and steps through them in the host order', async () => {
+    const fake = new FakeHighlights().install()
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+    const { lens, sock } = await presented(thread())
+    sock.driveMessage(found([[Q1, signal()], [A1, signal()], [A2, signal()]]))
+    expect(fake.find().all).toEqual(['signal', 'signal', 'signal'])
+    expect(lens.findPosition()).toEqual({ current: 0, total: 3 })
+    expect(lens.findStep(1)).toEqual({ current: 1, total: 3 })
+    expect(lens.currentFindMark()).toMatchObject({ blockId: Q1, quote: 'signal' })
+    expect(fake.find().current).toEqual(['signal'])
+    lens.findStep(-1)
+    expect(lens.currentFindMark()).toMatchObject({ blockId: A2 })
+    expect(fake.find().current).toEqual(['signal'])
+    sock.driveMessage(found([[A1, signal()]]))
+    expect(fake.find().all).toEqual(['signal'])
+    expect(lens.findPosition()).toEqual({ current: 0, total: 1 })
+  })
+
+  it('keeps an answer\'s marks when the answer is drawn again as it is written', async () => {
+    const fake = new FakeHighlights().install()
+    const { sock } = await presented(thread())
+    sock.driveMessage(found([[A2, signal()]]))
+    sock.driveMessage({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: X2, attrs: { answer: [element(A2, 'a signal, still being written')] } })
+    expect(fake.find().all).toEqual(['signal'])
   })
 })
 

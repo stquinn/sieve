@@ -835,6 +835,117 @@ describe('WysiwygSurface mount lifecycle (P2.B, recording bundle)', () => {
       const { s } = mountWy()
       expect(s.feedSelection().textMarks).toEqual([])
     })
+
+    // FIND WALKS THE HOST'S RESULT. Marks for a block ProseMirror holds are
+    // decorated; marks for any other id — an ai-block's question or answer — go
+    // to the node views' renderers. The count and the order are the result's,
+    // fed the way AbstractEditor.onMarkResult feeds them: every block's
+    // setTextMarks, then setMarkResult.
+    describe('find across decorations and renderers', () => {
+      const proseHit = Object.assign({}, mark, { quote: 'one', grain: 'literal' })
+      const elementHit = Object.assign({}, mark, { quote: 'answer', grain: 'literal', locator: 'answer' })
+
+      /** A mount whose doc holds prose b1 beside an ai-block node view whose
+       *  renderer drew element `q1`. */
+      function mountWithRenderer() {
+        const m = mountWy()
+        const renderer = { setTextMarks: vi.fn(), showCurrentMark: vi.fn() }
+        m.ed.view.docView = { children: [{ spec: {} }, { spec: { renderer } }] }
+        return Object.assign(m, { renderer })
+      }
+
+      /** @param {any} s @param {Array<{blockId: string, marks: any[]}>} blocks @param {number} [count] */
+      function feed(s, blocks, count) {
+        for (const b of blocks) s.setTextMarks(FIND_FEATURE, b.blockId, b.marks)
+        s.setMarkResult(FIND_FEATURE, { count: count ?? blocks.reduce((n, b) => n + b.marks.length, 0), blocks })
+      }
+
+      /** The current match each find show told the decorations, in order. */
+      const toldCurrent = (/** @type {any} */ ed) => ed.view.dispatch.mock.calls
+        .map(([tr]) => tr.getMeta(/** @type {any} */ ({})))
+        .filter((m) => m && 'current' in m)
+        .map((m) => m.current)
+
+      const mixed = [{ blockId: 'b1', marks: [proseHit] }, { blockId: 'q1', marks: [elementHit] }]
+
+      it('hands an element\'s marks to the renderers and decorates nothing for them', () => {
+        const { s, ed, renderer } = mountWithRenderer()
+        s.setTextMarks(FIND_FEATURE, 'q1', [elementHit])
+        expect(renderer.setTextMarks).toHaveBeenCalledWith(FIND_FEATURE, 'q1', [elementHit])
+        expect(ed.view.dispatch).not.toHaveBeenCalled()
+      })
+
+      it('decorates a prose block\'s marks and hands the renderers nothing', () => {
+        const { s, ed, renderer } = mountWithRenderer()
+        s.setTextMarks(FIND_FEATURE, 'b1', [proseHit])
+        expect(ed.view.dispatch).toHaveBeenCalledTimes(1)
+        expect(renderer.setTextMarks).not.toHaveBeenCalled()
+      })
+
+      it('counts the result\'s count, and stands on nothing until a step', () => {
+        const { s } = mountWithRenderer()
+        feed(s, mixed, 7)
+        expect(s.findPosition()).toEqual({ current: 0, total: 7 })
+        expect(s.currentFindMark()).toBeNull()
+      })
+
+      it('steps between a prose match and an element match in the result\'s order', () => {
+        const { s, ed, renderer } = mountWithRenderer()
+        feed(s, mixed)
+
+        expect(s.findStep(1)).toEqual({ current: 1, total: 2 })
+        expect(s.currentFindMark()).toEqual(Object.assign({ blockId: 'b1' }, proseHit))
+        expect(toldCurrent(ed).at(-1)).toEqual({ blockId: 'b1', index: 0 })
+        expect(renderer.showCurrentMark).not.toHaveBeenCalled()
+
+        expect(s.findStep(1)).toEqual({ current: 2, total: 2 })
+        expect(s.currentFindMark()).toEqual(Object.assign({ blockId: 'q1' }, elementHit))
+        expect(toldCurrent(ed).at(-1)).toBeNull()
+        expect(renderer.showCurrentMark).toHaveBeenLastCalledWith(FIND_FEATURE, 'q1', 0)
+
+        expect(s.findStep(1)).toEqual({ current: 1, total: 2 })
+        expect(renderer.showCurrentMark).toHaveBeenLastCalledWith(FIND_FEATURE, 'q1', null)
+        expect(toldCurrent(ed).at(-1)).toEqual({ blockId: 'b1', index: 0 })
+      })
+
+      /** @type {Array<[string, number[], {current: number, total: number}]>} */
+      const walks = [
+        ['forward', [1], { current: 1, total: 3 }],
+        ['forward to the end', [1, 1, 1], { current: 3, total: 3 }],
+        ['forward past the end wraps to the first', [1, 1, 1, 1], { current: 1, total: 3 }],
+        ['backward from nothing lands on the last', [-1], { current: 3, total: 3 }],
+        ['backward from the first wraps to the last', [1, -1], { current: 3, total: 3 }],
+      ]
+      it.each(walks)('walking %s', (_name, steps, want) => {
+        const { s } = mountWithRenderer()
+        feed(s, [{ blockId: 'b1', marks: [proseHit] }, { blockId: 'q1', marks: [elementHit, Object.assign({}, elementHit, { occurrence: 1 })] }])
+        let at = { current: 0, total: 0 }
+        for (const delta of steps) at = s.findStep(delta)
+        expect(at).toEqual(want)
+        expect(s.findPosition()).toEqual(want)
+      })
+
+      it('keeps where the reader stood across a fresh result holding the same match', () => {
+        const { s } = mountWithRenderer()
+        feed(s, mixed)
+        s.findStep(1)
+        s.findStep(1)
+        feed(s, mixed)
+        expect(s.findPosition()).toEqual({ current: 2, total: 2 })
+      })
+
+      it('stands on nothing, and steps to nothing, once the result is empty — clearing the renderer\'s current', () => {
+        const { s, renderer } = mountWithRenderer()
+        feed(s, mixed)
+        s.findStep(1)
+        s.findStep(1)
+        feed(s, [{ blockId: 'b1', marks: [] }, { blockId: 'q1', marks: [] }])
+        expect(renderer.setTextMarks).toHaveBeenLastCalledWith(FIND_FEATURE, 'q1', [])
+        expect(renderer.showCurrentMark).toHaveBeenLastCalledWith(FIND_FEATURE, 'q1', null)
+        expect(s.findStep(1)).toEqual({ current: 0, total: 0 })
+        expect(s.currentFindMark()).toBeNull()
+      })
+    })
   })
 
   // THE TRIGGERS ONE MOUNT ANSWERS TO (#118). `{` is unconditional; `@` and `/`

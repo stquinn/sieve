@@ -594,10 +594,9 @@ describe('AbstractEditor#replaceText — asking for a correction', () => {
 
 // ── The find decoration set ──────────────────────────────────────────────────
 // The same mark machinery drawn as a highlight instead of a squiggle, plus the
-// one thing find keeps that spelling does not: WHERE THE READER STANDS. That
-// index is the lens's own — nothing pushed it and nothing is told it — so what
-// the tests below pin is that it survives a repaint, wraps at both ends, and
-// stays inside a set that shrank under it.
+// match the surface TELLS it is current. Counting and walking are the surface's
+// MarkCursor (surfaces.test.js); what the tests below pin is how the told match
+// is painted and that it survives a repaint.
 
 describe('the feature the find lens draws', () => {
   it('is the word the wire pushes find marks under', () => {
@@ -661,86 +660,46 @@ describe('FindDecorations — highlights and the current match', () => {
   const CURRENT = FIND_MARK_CLASS + ' ' + FIND_CURRENT_CLASS
   const ARRIVED = CURRENT + ' ' + FIND_SETTLE_CLASS
 
-  it('highlights every match and emphasises the one the reader stands on', () => {
+  it('highlights every match and emphasises the one it is told is current', () => {
     const { find, view, decos } = threeMatches()
-    find.step(view, 1)
-    expect(tiers(decos())).toEqual([HIGHLIGHTED, ARRIVED, HIGHLIGHTED])
+    find.show(view, { blockId: 'b1', index: 1 }, false)
+    expect(tiers(decos())).toEqual([HIGHLIGHTED, CURRENT, HIGHLIGHTED])
   })
 
-  it('SETTLES the first match a set arrives with — the reader arrives with it', () => {
+  it('emphasises nothing until it is told — a set arrives with no current match', () => {
     const { decos } = threeMatches()
-    expect(tiers(decos())).toEqual([ARRIVED, HIGHLIGHTED, HIGHLIGHTED])
+    expect(tiers(decos())).toEqual([HIGHLIGHTED, HIGHLIGHTED, HIGHLIGHTED])
   })
 
-  it('does NOT settle a repaint that moved nobody — the pulse is one-shot, not a state', () => {
+  it('SETTLES the match a settling show made current', () => {
     const { find, view, decos } = threeMatches()
-    find.step(view, 1)
+    find.show(view, { blockId: 'b1', index: 2 }, true)
+    expect(tiers(decos())).toEqual([HIGHLIGHTED, HIGHLIGHTED, ARRIVED])
+  })
+
+  it('does NOT settle a repaint that moved nobody, and keeps the told match across it', () => {
+    const { find, view, decos } = threeMatches()
+    find.show(view, { blockId: 'b1', index: 1 }, true)
     find.apply(view, 'b1', [hit('the', 0), hit('the', 1), hit('the', 2)])
     expect(tiers(decos())).toEqual([HIGHLIGHTED, CURRENT, HIGHLIGHTED])
   })
 
+  it('emphasises nothing when told none, or a match in a block it does not draw', () => {
+    const { find, view, decos } = threeMatches()
+    find.show(view, { blockId: 'b1', index: 1 }, false)
+    find.show(view, null, false)
+    expect(tiers(decos())).toEqual([HIGHLIGHTED, HIGHLIGHTED, HIGHLIGHTED])
+    find.show(view, { blockId: 'elsewhere', index: 1 }, false)
+    expect(tiers(decos())).toEqual([HIGHLIGHTED, HIGHLIGHTED, HIGHLIGHTED])
+  })
+
   it('scrolls the PANE to what it drew, and only downwards', () => {
     const { find, view, pane } = threeMatches()
-    find.step(view, 1)
+    find.show(view, { blockId: 'b1', index: 1 }, true)
+    find.scrollToCurrent(view)
     // The drawn match sits 400 below a 200-tall pane's top, so centring it is
     // 400 - (200 - 20) / 2. The sideways place comes back as it was found: a run
     // of replaces is a run of these, and the reader put it there.
     expect(pane.scrollTo).toHaveBeenCalledWith({ top: 310, left: 64, behavior: 'smooth' })
-  })
-
-  it('counts as a reader counts: 1-based, and nothing of nothing when there is no match', () => {
-    const { find, view } = threeMatches()
-    expect(find.position(view.state)).toEqual({ current: 1, total: 3 })
-    const empty = pushedFind(doc(para('b1', 'the other there')), 'b1', [])
-    expect(empty.find.position(empty.view.state)).toEqual({ current: 0, total: 0 })
-  })
-
-  /** @type {Array<[string, number[], {current: number, total: number}]>} */
-  const walks = [
-    ['forward', [1], { current: 2, total: 3 }],
-    ['forward to the end', [1, 1], { current: 3, total: 3 }],
-    ['forward past the end wraps to the first', [1, 1, 1], { current: 1, total: 3 }],
-    ['backward from the first wraps to the last', [-1], { current: 3, total: 3 }],
-    ['backward and forward again returns where it started', [-1, 1], { current: 1, total: 3 }],
-  ]
-
-  for (const [name, steps, want] of walks) {
-    it('walking ' + name, () => {
-      const { find, view } = threeMatches()
-      let at = { current: 0, total: 0 }
-      for (const delta of steps) at = find.step(view, delta)
-      expect(at).toEqual(want)
-      expect(find.position(view.state)).toEqual(want)
-    })
-  }
-
-  it('hands back the WHOLE current mark, with the block it belongs to on it', () => {
-    const { find, view } = threeMatches()
-    find.step(view, 1)
-    expect(find.current(view.state)).toEqual(Object.assign({ blockId: 'b1' }, hit('the', 1)))
-    expect(find.current({ doc: view.state.doc })).toBeNull()
-  })
-
-  it('keeps where the reader stood across a fresh push of the same matches', () => {
-    const { find, view } = threeMatches()
-    find.step(view, 1)
-    find.apply(view, 'b1', [hit('the', 0), hit('the', 1), hit('the', 2)])
-    expect(find.position(view.state)).toEqual({ current: 2, total: 3 })
-  })
-
-  it('lands the reader inside a set that shrank under them', () => {
-    const { find, view } = threeMatches()
-    find.step(view, 1)
-    find.step(view, 1)
-    find.apply(view, 'b1', [hit('the', 0)])
-    expect(find.position(view.state)).toEqual({ current: 1, total: 1 })
-    expect(find.current(view.state)).toEqual(Object.assign({ blockId: 'b1' }, hit('the', 0)))
-  })
-
-  it('stands on nothing, and steps to nothing, once the marks are cleared', () => {
-    const { find, view } = threeMatches()
-    find.apply(view, 'b1', [])
-    expect(find.step(view, 1)).toEqual({ current: 0, total: 0 })
-    expect(find.current(view.state)).toBeNull()
   })
 })

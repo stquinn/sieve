@@ -20,7 +20,7 @@ import { getLowlight, hastToHtml } from './highlighting.js'
 export class BlockRecordView {
   /** @type {string} */ #container
   /** @type {((uri: string, seek?: string) => void)|null} */ #open
-  /** @type {{destroy: () => void}|null} */ #renderer = null
+  /** @type {import('./block-renderer.js').BlockRenderer|null} */ #renderer = null
 
   /**
    * @param {string} [container] the uuid of the container the block lives in
@@ -63,6 +63,9 @@ export class BlockRecordView {
       else open(uri)
     })
   }
+
+  /** The renderer of the block last drawn, or null. @returns {import('./block-renderer.js').BlockRenderer|null} */
+  get renderer() { return this.#renderer }
 
   /** Releases the renderer this view drew with. Idempotent. */
   destroy() {
