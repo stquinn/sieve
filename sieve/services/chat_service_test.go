@@ -12,6 +12,7 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/services"
+	"sieve/store"
 	"sieve/store/filestore"
 )
 
@@ -58,10 +59,17 @@ func TestChatService_CreateSaveLoadDelete(t *testing.T) {
 	}
 
 	dir, _ := st.DocDirByUUID(uuid)
-	for _, name := range []string{uuid + ".chat", ".history/" + uuid + ".1.chat", "page.html"} {
+	for _, name := range []string{uuid + ".chat", "page.html"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			t.Errorf("expected %s on disk: %v", name, err)
 		}
+	}
+	if saved.Version() != 1 || len(saved.Storable().Versions()) != 0 {
+		t.Errorf("saved at version %d with %d versions, want 1 with none", saved.Version(), len(saved.Storable().Versions()))
+	}
+	c.SetExchanges([]domain.SieveBlock{first})
+	if _, err := chats.Save(c); !errors.Is(err, store.ErrStaleStorable) {
+		t.Errorf("Save of the stale chat: %v, want ErrStaleStorable", err)
 	}
 	if rel, _ := filepath.Rel(st.Root(), dir); !strings.HasPrefix(rel, domain.Chats.Key+string(filepath.Separator)) {
 		t.Errorf("chat lives at %s, want under %s", rel, domain.Chats.Key)
@@ -94,6 +102,17 @@ func TestChatService_CreateSaveLoadDelete(t *testing.T) {
 	}
 	if err := reopened.DeleteAsset(loaded, "page.html"); err != nil {
 		t.Fatalf("DeleteAsset: %v", err)
+	}
+	loaded.SetExchanges([]domain.SieveBlock{first})
+	loaded, err = reopened.Save(loaded)
+	if err != nil {
+		t.Fatalf("Save through a fresh store: %v", err)
+	}
+	if loaded.Version() != 2 {
+		t.Errorf("version after a save through a fresh store = %d, want 2", loaded.Version())
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".history")); !os.IsNotExist(err) {
+		t.Errorf("a chat has a .history directory: %v", err)
 	}
 
 	if err := reopened.Delete(loaded); err != nil {

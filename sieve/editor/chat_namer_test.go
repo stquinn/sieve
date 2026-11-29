@@ -2,8 +2,6 @@ package editor
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -184,16 +182,9 @@ func (rig *chatNamerRig) named(name, summary string, answered int) {
 	}
 }
 
-// snapshots is how many snapshots the chat's history holds.
-func (rig *chatNamerRig) snapshots() int {
-	dir, _ := rig.st.DocDirByUUID(rig.uuid)
-	entries, _ := os.ReadDir(filepath.Join(dir, ".history"))
-	return len(entries)
-}
-
 // A chat is described once its first exchange is answered, without waiting to settle: one job,
 // shown each answered exchange's question and answer and no address, whose description is kept
-// in the chat's .meta, its version and its history unmoved, and whose new name is announced. An
+// in the chat's .meta, its version unmoved, and whose new name is announced. An
 // unanswered exchange is not shown, and a chat that has not grown is not described again.
 func TestChatNamer_DescribesAChatOnceItsFirstExchangeIsAnswered(t *testing.T) {
 	rig := newChatNamerRig(t)
@@ -203,7 +194,7 @@ func TestChatNamer_DescribesAChatOnceItsFirstExchangeIsAnswered(t *testing.T) {
 	}
 	pending := domain.NewSieveBlock(block.KindAIBlock, "", map[string]interface{}{"status": block.BlockStatusPending})
 	rig.answered(answeredExchange("What errors can a parser raise?", "Three kinds."), pending)
-	version, history := rig.chat().Version(), rig.snapshots()
+	version := rig.chat().Version()
 	rig.settled(0)
 
 	calls := rig.describer.calls()
@@ -214,8 +205,8 @@ func TestChatNamer_DescribesAChatOnceItsFirstExchangeIsAnswered(t *testing.T) {
 		t.Errorf("shown the turn %q", turn)
 	}
 	rig.named(parserChat.Title, parserChat.Summary, 1)
-	if c := rig.chat(); c.Version() != version || rig.snapshots() != history {
-		t.Errorf("the description moved the chat to version %d with %d snapshots, from %d with %d", c.Version(), rig.snapshots(), version, history)
+	if c := rig.chat(); c.Version() != version {
+		t.Errorf("the description moved the chat to version %d, from %d", c.Version(), version)
 	}
 	if got, want := rig.saves.namings(), []string{rig.uuid + " " + parserChat.Title}; !slices.Equal(got, want) {
 		t.Errorf("announced %v, want %v", got, want)

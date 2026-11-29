@@ -16,6 +16,20 @@ import (
 // selected by the glob that found the file, so it is not matched here.
 var snapshotRe = regexp.MustCompile(`^(.+)\.(\d+)\.[^.]+$`)
 
+// keepsHistory reports whether storables of cat are snapshotted. The category
+// PrepareCategory recorded under cat.Key decides, so a Category rebuilt from a
+// path, which carries only Key and Isolation, answers as its declaration does.
+// A category never prepared answers by its own NoHistory.
+func (fs *FileStore) keepsHistory(cat store.Category) bool {
+	fs.categoryMu.RLock()
+	declared, ok := fs.categories[cat.Key]
+	fs.categoryMu.RUnlock()
+	if ok {
+		cat = declared
+	}
+	return !cat.NoHistory
+}
+
 // historyDir returns the absolute path of the .history directory for a
 // document. History is now co-located inside the document directory.
 func (fs *FileStore) historyDir(cat store.Category, key string) string {
@@ -43,9 +57,10 @@ func (fs *FileStore) writeSnapshot(cat store.Category, key, uuid, contentType st
 }
 
 // loadVersions scans the document's .history directory and returns VersionRef
-// values newest-first.
+// values newest-first. A category that keeps no history has none, and its
+// .history directory is not read.
 func (fs *FileStore) loadVersions(uuid, contentType string, cat store.Category, key string) []store.VersionRef {
-	if uuid == "" {
+	if uuid == "" || !fs.keepsHistory(cat) {
 		return []store.VersionRef{}
 	}
 	dir := fs.historyDir(cat, key)
@@ -135,8 +150,12 @@ func (fs *FileStore) pruneVersions(cat store.Category, key, uuid, contentType st
 	}
 }
 
-// retrieveVersion reads a body-only snapshot and returns a VersionedStorable.
+// retrieveVersion reads a body-only snapshot and returns a VersionedStorable. A
+// category that keeps no history has no version to retrieve.
 func (fs *FileStore) retrieveVersion(cat store.Category, key, uuid, contentType string, ref store.VersionRef) (store.VersionedStorable, error) {
+	if !fs.keepsHistory(cat) {
+		return store.VersionedStorable{}, fmt.Errorf("filestore: category %s keeps no history", cat.Key)
+	}
 	ver, err := strconv.Atoi(ref.ID)
 	if err != nil {
 		return store.VersionedStorable{}, fmt.Errorf("filestore: invalid version ref %q: %w", ref.ID, err)

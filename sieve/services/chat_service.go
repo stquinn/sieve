@@ -113,12 +113,12 @@ func (s *ChatService) stored(uuid string) (store.MetaStorable, error) {
 	return ms, nil
 }
 
-// Save writes c's exchanges, bumping the version and writing a snapshot as the
-// store does for every save. The .meta written is the chat's .meta as stored now,
-// so what a SaveMeta wrote after c was loaded is kept, and c's own .meta gives
-// only the version it was loaded at. It returns the new chat; c is stale.
-// store.ErrStaleStorable is surfaced. Nothing is written when an exchange is
-// refused by the format.
+// Save writes c's exchanges and bumps the version, which is the optimistic lock
+// alone: domain.Chats keeps no history, so no snapshot is written. The .meta
+// written is the chat's .meta as stored now, so what a SaveMeta wrote after c
+// was loaded is kept, and c's own .meta gives only the version it was loaded at.
+// It returns the new chat; c is stale. store.ErrStaleStorable is surfaced.
+// Nothing is written when an exchange is refused by the format.
 func (s *ChatService) Save(c *domain.Chat) (*domain.Chat, error) {
 	body, err := s.format.Encode(c.Exchanges())
 	if err != nil {
@@ -196,7 +196,7 @@ func (s *ChatService) Rename(uuid, name string) (*domain.Chat, error) {
 	})
 }
 
-// Delete removes the chat, its history and its files.
+// Delete removes the chat's directory and every file in it.
 func (s *ChatService) Delete(c *domain.Chat) error {
 	return s.store.Delete(c.Storable())
 }

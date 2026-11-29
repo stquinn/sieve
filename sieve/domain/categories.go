@@ -22,7 +22,8 @@ var (
 	// Blocks holds block containers. Shared across all hosts.
 	Blocks = store.Category{Key: "blocks", DisplayName: "Blocks", MetaEnabled: true, Isolation: store.Shared}
 	// Chats holds chats, a directory per chat holding its files. Shared across all hosts.
-	Chats = store.Category{Key: "chats", DisplayName: "Chats", MetaEnabled: true, Isolation: store.Shared}
+	// It keeps no version history.
+	Chats = store.Category{Key: "chats", DisplayName: "Chats", MetaEnabled: true, Isolation: store.Shared, NoHistory: true}
 	// State holds application state (settings, session). Scoped to the current host.
 	State = store.Category{Key: "config", DisplayName: "State", MetaEnabled: false, Isolation: store.Isolated}
 	// Prompts holds each AI task's addendum. Scoped to the current host.

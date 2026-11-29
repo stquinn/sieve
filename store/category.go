@@ -64,6 +64,11 @@ type Category struct {
 	// Isolation determines whether data is shared across hosts or scoped to
 	// the current host and user.
 	Isolation IsolationLevel
+	// NoHistory declares that the Store keeps no version history for the
+	// category's storables: a save writes no snapshot, and Versions is empty.
+	// The version stamped on every save still moves, because it is the
+	// optimistic lock (ErrStaleStorable). The zero value keeps history.
+	NoHistory bool
 }
 
 // The concrete Category values (Library, WorkingCopy, State) are defined in the

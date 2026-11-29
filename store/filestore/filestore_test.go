@@ -2,6 +2,8 @@ package filestore_test
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,19 +24,28 @@ import (
 var (
 	testLibrary     = store.Category{Key: "store", DisplayName: "Library", Isolation: store.Shared}
 	testWorkingCopy = store.Category{Key: "buffers", DisplayName: "Working Copy", Isolation: store.Isolated}
+	testChats       = store.Category{Key: "chats", DisplayName: "Chats", MetaEnabled: true, Isolation: store.Shared, NoHistory: true}
 )
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 func newTestStore(t *testing.T) *filestore.FileStore {
 	t.Helper()
-	dir := t.TempDir()
-	fs, err := filestore.NewFileStore(dir, "testhost")
+	return openTestStore(t, t.TempDir())
+}
+
+// openTestStore opens a FileStore over root with every test category prepared.
+func openTestStore(t *testing.T, root string) *filestore.FileStore {
+	t.Helper()
+	fs, err := filestore.NewFileStore(root, "testhost")
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	fs.PrepareCategory(testLibrary)
-	fs.PrepareCategory(testWorkingCopy)
+	for _, cat := range []store.Category{testLibrary, testWorkingCopy, testChats} {
+		if err := fs.PrepareCategory(cat); err != nil {
+			t.Fatalf("PrepareCategory(%s): %v", cat.Key, err)
+		}
+	}
 	return fs
 }
 
@@ -352,32 +363,116 @@ func TestSaveMetaMutationPersisted(t *testing.T) {
 	}
 }
 
-func TestSaveWritesVersionSnapshot(t *testing.T) {
-	for _, tc := range contentTypes {
-		t.Run(tc.contentType, func(t *testing.T) {
-			fs := newTestStore(t)
-			ms := mustCreateTyped(t, fs, testWorkingCopy, "buf", tc.contentType, nil)
-			ms.SetBody([]byte("v1 content"))
-
-			saved, err := fs.Save(ms)
-			if err != nil {
-				t.Fatalf("Save: %v", err)
-			}
-			if len(saved.Versions()) != 1 {
-				t.Fatalf("Versions() = %d after first save, want 1", len(saved.Versions()))
-			}
-
-			uuid := saved.Key()
-			dir := mustDocDir(t, fs, uuid)
-			for _, path := range []string{
-				filepath.Join(dir, uuid+tc.ext),
-				filepath.Join(dir, ".history", uuid+".1"+tc.ext),
-			} {
-				if got, err := os.ReadFile(path); err != nil || string(got) != "v1 content" {
-					t.Errorf("%s = %q, %v; want the saved body", path, got, err)
+// Every save writes the content file and moves the .meta version, which refuses a
+// stale save; only a category that keeps history snapshots it. The category's
+// declaration decides even for a storable a fresh store reached through its
+// index, which rebuilds the storable's Category from its path.
+func TestSaveSnapshotsOnlyWhereTheCategoryKeepsHistory(t *testing.T) {
+	for _, cc := range []struct {
+		name         string
+		cat          store.Category
+		keepsHistory bool
+	}{
+		{"keeps history", testWorkingCopy, true},
+		{"keeps no history", testChats, false},
+	} {
+		for _, tc := range contentTypes {
+			t.Run(cc.name+"/"+tc.contentType, func(t *testing.T) {
+				fs := newTestStore(t)
+				ms := mustCreateTyped(t, fs, cc.cat, "buf", tc.contentType, nil)
+				saveAndCheck := func(fs *filestore.FileStore, s store.Storable, version int) store.Storable {
+					t.Helper()
+					body := "v" + strconv.Itoa(version) + " content"
+					s.(store.MetaStorable).SetBody([]byte(body))
+					saved, err := fs.Save(s)
+					if err != nil {
+						t.Fatalf("Save: %v", err)
+					}
+					uuid := saved.Key()
+					dir := mustDocDir(t, fs, uuid)
+					if got, err := os.ReadFile(filepath.Join(dir, uuid+tc.ext)); err != nil || string(got) != body {
+						t.Errorf("content file = %q, %v; want %q", got, err, body)
+					}
+					var onDisk struct{ Version int }
+					raw, err := os.ReadFile(filepath.Join(dir, ".meta"))
+					if err == nil {
+						err = json.Unmarshal(raw, &onDisk)
+					}
+					if err != nil || onDisk.Version != version {
+						t.Errorf(".meta version = %d, %v; want %d", onDisk.Version, err, version)
+					}
+					snapshot := filepath.Join(dir, ".history", uuid+"."+strconv.Itoa(version)+tc.ext)
+					if got, err := os.ReadFile(snapshot); cc.keepsHistory && (err != nil || string(got) != body) {
+						t.Errorf("snapshot = %q, %v; want %q", got, err, body)
+					} else if !cc.keepsHistory && !os.IsNotExist(err) {
+						t.Errorf("snapshot %s written: %v", snapshot, err)
+					}
+					wantVersions := 0
+					if cc.keepsHistory {
+						wantVersions = version
+					}
+					if got := len(saved.Versions()); got != wantVersions {
+						t.Errorf("Versions() = %d after save %d, want %d", got, version, wantVersions)
+					}
+					return saved
 				}
-			}
-		})
+
+				saved := saveAndCheck(fs, ms, 1)
+				ms.SetBody([]byte("stale write"))
+				if _, err := fs.Save(ms); !errors.Is(err, store.ErrStaleStorable) {
+					t.Errorf("stale Save: %v, want ErrStaleStorable", err)
+				}
+
+				fresh := openTestStore(t, fs.Root())
+				reached, err := fresh.LoadByUUID(saved.Key())
+				if err != nil {
+					t.Fatalf("LoadByUUID on a fresh store: %v", err)
+				}
+				if got := reached.Category(); got.NoHistory || got.MetaEnabled {
+					t.Fatalf("reached through a Category that carries declarations: %+v", got)
+				}
+				saveAndCheck(fresh, reached, 2)
+			})
+		}
+	}
+}
+
+// A category that keeps no history neither reads nor prunes a .history directory
+// already on disk, and retrieves no version.
+func TestANoHistoryCategoryLeavesExistingHistoryAlone(t *testing.T) {
+	fs := newTestStore(t)
+	fs.SetMaxVersions(1)
+	var current store.Storable = mustCreateTyped(t, fs, testChats, "chat", store.TypeChat, nil)
+	uuid := current.Key()
+	history := filepath.Join(mustDocDir(t, fs, uuid), ".history")
+	if err := os.MkdirAll(history, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	planted := filepath.Join(history, uuid+".1.chat")
+	if err := os.WriteFile(planted, []byte("old snapshot"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for i := 1; i <= 3; i++ {
+		current.(store.MetaStorable).SetBody([]byte("v" + strconv.Itoa(i)))
+		saved, err := fs.Save(current)
+		if err != nil {
+			t.Fatalf("Save %d: %v", i, err)
+		}
+		current = saved
+	}
+	if vs := current.Versions(); len(vs) != 0 {
+		t.Errorf("Versions() = %+v, want none", vs)
+	}
+	if _, err := fs.RetrieveVersion(current, store.VersionRef{ID: "1"}); err == nil {
+		t.Error("RetrieveVersion of a chat succeeded, want an error")
+	}
+	entries, err := os.ReadDir(history)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf(".history holds %d entries (%v), want the planted one alone", len(entries), err)
+	}
+	if got, err := os.ReadFile(planted); err != nil || string(got) != "old snapshot" {
+		t.Errorf("planted snapshot = %q, %v; want it untouched", got, err)
 	}
 }
 
@@ -409,26 +504,6 @@ func TestSavePrunesOldestSnapshots(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestSaveStaleReturnsError(t *testing.T) {
-	fs := newTestStore(t)
-	s := mustCreate(t, fs, testWorkingCopy, "buf", nil)
-	ms := s.(store.MetaStorable)
-
-	ms.SetBody([]byte("first"))
-	saved, err := fs.Save(ms)
-	if err != nil {
-		t.Fatalf("first Save: %v", err)
-	}
-
-	// Try to save the stale original.
-	ms.SetBody([]byte("stale write"))
-	_, err = fs.Save(ms)
-	if err == nil {
-		t.Error("expected ErrStaleStorable but got nil")
-	}
-	_ = saved
 }
 
 // ── SaveMeta ──────────────────────────────────────────────────────────────────

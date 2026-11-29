@@ -78,6 +78,9 @@ type FileStore struct {
 	indexMu   sync.RWMutex
 	uuidIndex map[string]store.Storable // uuid → cached Storable
 
+	categoryMu sync.RWMutex
+	categories map[string]store.Category // Category.Key → the category as PrepareCategory declared it
+
 	sniffedBytes atomic.Int64 // bytes read from asset files to infer encodings
 }
 
@@ -92,6 +95,7 @@ func NewFileStore(root, hostname string) (*FileStore, error) {
 		hostname:    hostname,
 		maxVersions: 200,
 		uuidIndex:   make(map[string]store.Storable),
+		categories:  make(map[string]store.Category),
 	}
 	if err := fs.ensureStoreMarker(); err != nil {
 		return nil, err
@@ -921,7 +925,7 @@ func (fs *FileStore) saveContent(s *fileMetaStorable) (store.Storable, error) {
 	}
 
 	// Write body-only snapshot.
-	if uuid != "" {
+	if uuid != "" && fs.keepsHistory(s.category) {
 		_ = fs.writeSnapshot(s.category, path, uuid, s.contentType, nextVer, s.body)
 		fs.pruneVersions(s.category, path, uuid, s.contentType, fs.maxVersions)
 	}
@@ -1136,12 +1140,16 @@ func extFromBytes(b []byte) string {
 // Root returns the base directory where the store is persisted on disk.
 func (fs *FileStore) Root() string { return fs.root }
 
-// PrepareCategory creates the category directory. Per-document .history/ and
-// asset directories are created on demand; no shared subdirs needed.
+// PrepareCategory creates the category directory and records cat as the
+// declaration for its Key. Per-document .history/ and asset directories are
+// created on demand; no shared subdirs needed.
 func (fs *FileStore) PrepareCategory(cat store.Category) error {
 	dir := fs.categoryDir(cat)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("filestore: prepare category %s: %w", cat.DisplayName, err)
 	}
+	fs.categoryMu.Lock()
+	fs.categories[cat.Key] = cat
+	fs.categoryMu.Unlock()
 	return nil
 }

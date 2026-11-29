@@ -161,10 +161,10 @@ type Store interface {
 	CreateOrLoadFolder(category Category, name string) (FolderStorable, error)
 
 	// Save persists the current state of s. The Store stamps the version and
-	// modified timestamp, writes a snapshot unconditionally, and checks the
-	// optimistic lock. Returns ErrStaleStorable if s is based on a version that
-	// is no longer current. Returns a new Storable — the input is stale after
-	// this call.
+	// modified timestamp, writes a snapshot unless the category declares
+	// NoHistory, and checks the optimistic lock. Returns ErrStaleStorable if s
+	// is based on a version that is no longer current. Returns a new Storable —
+	// the input is stale after this call.
 	Save(s Storable) (Storable, error)
 
 	// Load retrieves the Storable identified by category and key. ExternalRef
@@ -207,7 +207,9 @@ type Store interface {
 	Move(s Storable, to Category) (Storable, error)
 
 	// PrepareCategory establishes any necessary directories or infrastructure
-	// for the given category before items can be saved within it.
+	// for the given category before items can be saved within it. What the
+	// category declares here (NoHistory) governs every storable of its Key,
+	// whatever Category value a storable later carries.
 	PrepareCategory(category Category) error
 
 	// Reparent moves s under folder. For FileStore this physically relocates
