@@ -215,6 +215,14 @@ export class AbstractSurface {
    *  @param {ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>} marks */
   setTextMarks(feature, blockId, marks) {}
 
+  /** Takes one FEATURE's whole result as the host holds it, after the
+   *  `setTextMarks` calls of the same frame: the blocks with marks in reading
+   *  order, and their count. A surface that walks a feature's marks keeps the
+   *  reader's place in it with a `MarkCursor`; any other ignores it.
+   *  @param {string} feature
+   *  @param {Readonly<import('../contract/container-update-listener.js').MarkResult>} result */
+  setMarkResult(feature, result) {}
+
   /** The title of the `@Title` token at `pos`, or null where there is none. A
    *  surface that marks nothing has none anywhere.
    *  @param {number} pos a position in this surface's own coordinates

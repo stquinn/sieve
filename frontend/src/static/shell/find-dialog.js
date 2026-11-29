@@ -13,13 +13,18 @@
 // answer comes back. Replace-all is not a spend at all: it rides the control
 // frame as a parameter the find feature obeys against the live document, so it
 // is idempotent and unanswered, and needs no ack gate. Both are offered only
-// while the lens is drawing something to replace.
+// where the container's abilities say `replace`, and armed only while there
+// is a match to replace.
 //
-// WHERE THE READER STANDS IS THE LENS'S. The count and the current match are
-// read off what the lens has drawn, because a match nothing could resolve on
-// screen is not a match the reader can be sent to.
+// THE BAR READS ABILITIES, NOT KINDS. Whether the active container can be
+// searched, and whether its text can be replaced, is the load answer's
+// `abilities` (`getAbilities` on the lens's provider). An absent word is false.
+//
+// THE COUNT IS THE BACKEND'S. The count and the order are what the host found;
+// the lens holds the reader's place in that result (`findPosition`), and this
+// shows it.
 
-import { Feature } from '../generated/protocol.js'
+import { Ability, Feature } from '../generated/protocol.js'
 
 /** How long typing settles before the search is sent. Long enough that a typed
  *  word is one search, short enough that the highlights feel like typing. */
@@ -34,6 +39,7 @@ export class FindDialog {
   /** @type {HTMLButtonElement|null} */ #replaceButton = null
   /** @type {HTMLButtonElement|null} */ #replaceAllButton = null
   /** @type {HTMLElement|null} */ #count = null
+  /** @type {HTMLElement|null} */ #replaceRow = null
   /** @type {boolean} */ #open = false
   /** @type {boolean} */ #caseSensitive = false
   /** @type {any} the pending debounce handle */ #pending = null
@@ -58,7 +64,7 @@ export class FindDialog {
   /** Opens the bar if it is closed, closes it if it is open. */
   toggle() {
     if (this.#open) this.close()
-    else this.open()
+    else if (this.#offers(Ability.FIND)) this.open()
   }
 
   /**
@@ -112,6 +118,7 @@ export class FindDialog {
    */
   replaceOne() {
     if (this.#spending) return
+    if (!this.#offers(Ability.REPLACE)) return
     this.#follow()
     const editor = this.#activeEditor()
     const mount = this.#activeMount()
@@ -145,6 +152,7 @@ export class FindDialog {
    * what would change nor that anything did.
    */
   replaceAll() {
+    if (!this.#offers(Ability.REPLACE)) return
     this.#follow()
     const mount = this.#activeMount()
     if (!mount || !this.#searchTerm() || !this.#matchCount()) return
@@ -166,6 +174,16 @@ export class FindDialog {
 
   /** @returns {any} the workspace's active editor lens, or null */
   #activeEditor() { return (this.#ws.activeTab && this.#ws.activeTab.editor) || null }
+
+  /** Whether the active container's abilities say word; with no container,
+   *  or a provider that states none, nothing is offered.
+   *  @param {string} word @returns {boolean} */
+  #offers(word) {
+    const editor = this.#activeEditor()
+    const provider = editor && editor.provider
+    if (!provider || typeof provider.getAbilities !== 'function') return false
+    return provider.getAbilities()[word] === true
+  }
 
   /** @returns {any} the active tab's mount binding, or null */
   #activeMount() { return (this.#ws.activeTab && this.#ws.activeTab.mount) || null }
@@ -245,8 +263,8 @@ export class FindDialog {
     if (this.#unsub) { this.#unsub(); this.#unsub = null }
   }
 
-  /** Follows the armed mount's marks: the count is what the lens drew, and it
-   *  only changes when a producer's findings do. */
+  /** Follows the armed mount's marks: the count is the host's result as the
+   *  lens holds it, and it only changes when a producer's findings do. */
   #watchEditor() {
     const editor = this.#activeEditor()
     if (!editor || typeof editor.onEvent !== 'function') return
@@ -255,9 +273,7 @@ export class FindDialog {
     })
   }
 
-  /** How many matches the lens is drawing right now. It is the only count there
-   *  is: a match nothing resolved on screen is not one a reader can be sent to,
-   *  and not one either replace offers to write.
+  /** How many matches the host found in the active container.
    *  @returns {number} */
   #matchCount() {
     const editor = this.#activeEditor()
@@ -272,6 +288,7 @@ export class FindDialog {
     const nothingToReplace = this.#spending || at.total === 0
     if (this.#replaceButton) this.#replaceButton.disabled = nothingToReplace
     if (this.#replaceAllButton) this.#replaceAllButton.disabled = nothingToReplace
+    if (this.#replaceRow) this.#replaceRow.style.display = this.#offers(Ability.REPLACE) ? '' : 'none'
   }
 
   /**
@@ -353,6 +370,7 @@ export class FindDialog {
     this.#caseToggle = caseToggle
     this.#replaceButton = replaceButton
     this.#replaceAllButton = replaceAllButton
+    this.#replaceRow = replaceRow
     this.#count = count
     this.#renderCount()
     return bar
