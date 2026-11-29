@@ -11,20 +11,32 @@ import (
 	"sieve/store/filestore"
 )
 
-var testBlocks = store.Category{Key: "blocks", DisplayName: "Blocks", MetaEnabled: true, Isolation: store.Shared}
+var (
+	testBlocks = store.Category{Key: "blocks", DisplayName: "Blocks", MetaEnabled: true, Isolation: store.Shared}
+	testInk    = store.Category{Key: "digitalink", DisplayName: "Digital Ink", MetaEnabled: true, Isolation: store.Shared, NoHistory: true}
+)
 
-// legacyContainer is a block container as an Isolated Blocks category held it:
-// {root}/{host}/blocks/{uuid}/ with its .meta, content file, an asset and a snapshot.
-type legacyContainer struct {
+// storedContainer is a block container as a migration finds it: {parent}/{uuid}/
+// with its .meta, content file, a strokes log, a page image, a transcript and a
+// snapshot.
+type storedContainer struct {
 	uuid, dir string
 }
 
-// writeLegacyContainer writes a container of kind into host's machine folder.
-// metaJSON, when not empty, is written as the .meta in place of a valid one.
-func writeLegacyContainer(t *testing.T, root, host, kind, metaJSON string) legacyContainer {
+// containerFiles are the names writeContainer writes for the container uuid.
+func containerFiles(uuid string) []string {
+	return []string{".meta", uuid + ".block", "strokes.jsonl", "page-1-k.png", "transcript-1-k.json", ".history/" + uuid + ".1.block"}
+}
+
+// containerAssets are the asset keys writeContainer writes.
+var containerAssets = []string{"strokes.jsonl", "page-1-k.png", "transcript-1-k.json"}
+
+// writeContainer writes a container of kind into parent. metaJSON, when not
+// empty, is written as the .meta in place of a valid one.
+func writeContainer(t *testing.T, parent, kind, metaJSON string) storedContainer {
 	t.Helper()
 	uuid := ident.New()
-	dir := filepath.Join(root, host, "blocks", uuid)
+	dir := filepath.Join(parent, uuid)
 	if err := os.MkdirAll(filepath.Join(dir, ".history"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -35,26 +47,52 @@ func writeLegacyContainer(t *testing.T, root, host, kind, metaJSON string) legac
 		}
 		metaJSON = string(raw)
 	}
-	for name, body := range map[string]string{
-		".meta":                         metaJSON,
-		uuid + ".block":                 "kind: " + kind + "\n",
-		"strokes.jsonl":                 "{}\n",
-		".history/" + uuid + ".1.block": "kind: " + kind + "\n",
-	} {
+	for _, name := range containerFiles(uuid) {
+		body := "kind: " + kind + "\n"
+		if name == ".meta" {
+			body = metaJSON
+		}
 		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return legacyContainer{uuid: uuid, dir: dir}
+	return storedContainer{uuid: uuid, dir: dir}
 }
 
-// assertWhole reports whether dir holds the files writeLegacyContainer wrote for c.
-func assertWhole(t *testing.T, dir string, c legacyContainer) {
+// writeLegacyContainer writes a container of kind into host's machine folder of
+// Blocks, where an Isolated Blocks category held it.
+func writeLegacyContainer(t *testing.T, root, host, kind, metaJSON string) storedContainer {
 	t.Helper()
-	for _, name := range []string{".meta", c.uuid + ".block", "strokes.jsonl", ".history/" + c.uuid + ".1.block"} {
+	return writeContainer(t, filepath.Join(root, host, testBlocks.Key), kind, metaJSON)
+}
+
+// assertWhole reports whether dir holds the files writeContainer wrote for c.
+func assertWhole(t *testing.T, dir string, c storedContainer) {
+	t.Helper()
+	for _, name := range containerFiles(c.uuid) {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// assertTargetUntouched reports whether target still holds only the file
+// plantTarget put there.
+func assertTargetUntouched(t *testing.T, target string) {
+	t.Helper()
+	if entries, err := os.ReadDir(target); err != nil || len(entries) != 1 || entries[0].Name() != "already-here" {
+		t.Errorf("the existing target was changed: %v, %v", entries, err)
+	}
+}
+
+// plantTarget makes target a directory that already holds a file.
+func plantTarget(t *testing.T, target string) {
+	t.Helper()
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "already-here"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -71,7 +109,7 @@ func TestMoveFromMachineFolder(t *testing.T) {
 
 	t.Run("containers move whole onto their kind's shelf, once", func(t *testing.T) {
 		fs := newTestStore(t)
-		notes := []legacyContainer{
+		notes := []storedContainer{
 			writeLegacyContainer(t, fs.Root(), "testhost", "digital-note", ""),
 			writeLegacyContainer(t, fs.Root(), "testhost", "digital-note", ""),
 		}
@@ -121,23 +159,16 @@ func TestMoveFromMachineFolder(t *testing.T) {
 		unreadable := writeLegacyContainer(t, fs.Root(), "testhost", "digital-note", "{not json")
 		clash := writeLegacyContainer(t, fs.Root(), "testhost", "digital-note", "")
 		target := filepath.Join(fs.Root(), "blocks", "digital-note", clash.uuid)
-		if err := os.MkdirAll(target, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(target, "already-here"), []byte("x"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		plantTarget(t, target)
 		movable := writeLegacyContainer(t, fs.Root(), "testhost", "digital-note", "")
 
 		if moved := fs.MoveFromMachineFolder(testBlocks); moved != 1 {
 			t.Fatalf("moved %d, want only the movable one", moved)
 		}
-		for _, c := range []legacyContainer{noKind, badKind, unreadable, clash} {
+		for _, c := range []storedContainer{noKind, badKind, unreadable, clash} {
 			assertWhole(t, c.dir, c)
 		}
-		if entries, err := os.ReadDir(target); err != nil || len(entries) != 1 || entries[0].Name() != "already-here" {
-			t.Errorf("the existing target was changed: %v, %v", entries, err)
-		}
+		assertTargetUntouched(t, target)
 		assertWhole(t, filepath.Join(fs.Root(), "blocks", "digital-note", movable.uuid), movable)
 		if _, err := os.Stat(filepath.Join(fs.Root(), "escape")); !os.IsNotExist(err) {
 			t.Errorf("a kind climbed out of the category: %v", err)
@@ -162,5 +193,130 @@ func TestMoveFromMachineFolder(t *testing.T) {
 			t.Errorf("moved %d", moved)
 		}
 		assertWhole(t, ours.dir, ours)
+	})
+}
+
+func TestMoveFolder(t *testing.T) {
+	const kind = "digital-note"
+	shelf := func(fs *filestore.FileStore, cat store.Category, kind string) string {
+		return filepath.Join(fs.Root(), cat.Key, kind)
+	}
+	// inked is where testInk holds the block uuid.
+	inked := func(fs *filestore.FileStore, uuid string) string {
+		return filepath.Join(fs.Root(), testInk.Key, uuid)
+	}
+
+	t.Run("a fresh store moves nothing", func(t *testing.T) {
+		fs := newTestStore(t)
+		if moved := fs.MoveFolder(testBlocks, kind, testInk); moved != 0 {
+			t.Errorf("moved %d", moved)
+		}
+		for _, cat := range []store.Category{testBlocks, testInk} {
+			if _, err := os.Stat(filepath.Join(fs.Root(), cat.Key)); !os.IsNotExist(err) {
+				t.Errorf("the move created %s: %v", cat.Key, err)
+			}
+		}
+	})
+
+	t.Run("a notebook moves whole and loads with every asset, once", func(t *testing.T) {
+		fs := newTestStore(t)
+		notes := []storedContainer{
+			writeContainer(t, shelf(fs, testBlocks, kind), kind, ""),
+			writeContainer(t, shelf(fs, testBlocks, kind), kind, ""),
+		}
+		other := writeContainer(t, shelf(fs, testBlocks, "other-kind"), "other-kind", "")
+
+		if moved := fs.MoveFolder(testBlocks, kind, testInk); moved != 2 {
+			t.Fatalf("moved %d, want 2", moved)
+		}
+		for _, c := range notes {
+			assertWhole(t, inked(fs, c.uuid), c)
+		}
+		assertWhole(t, other.dir, other)
+		if _, err := os.Stat(shelf(fs, testBlocks, kind)); !os.IsNotExist(err) {
+			t.Errorf("the emptied shelf is still there: %v", err)
+		}
+
+		fresh := openTestStore(t, fs.Root())
+		for _, cat := range []store.Category{testBlocks, testInk} {
+			if err := fresh.PrepareCategory(cat); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, c := range notes {
+			s, err := fresh.LoadByUUID(c.uuid)
+			if err != nil {
+				t.Errorf("LoadByUUID(%s): %v", c.uuid, err)
+				continue
+			}
+			if s.Category().Key != testInk.Key || len(s.Versions()) != 0 {
+				t.Errorf("LoadByUUID(%s) is in %s with %d versions, want %s with none", c.uuid, s.Category().Key, len(s.Versions()), testInk.Key)
+			}
+			for _, asset := range containerAssets {
+				if _, err := fresh.LoadAsset(s.Category(), c.uuid, asset); err != nil {
+					t.Errorf("LoadAsset(%s, %s): %v", c.uuid, asset, err)
+				}
+			}
+		}
+		if s, err := fresh.LoadByUUID(other.uuid); err != nil || s.Category().Key != testBlocks.Key || len(s.Versions()) != 1 {
+			t.Errorf("LoadByUUID(%s) = %v, %v; want it in blocks with its snapshot", other.uuid, s, err)
+		}
+		if listed, err := fresh.List(testInk, ""); err != nil || len(listed) != len(notes) {
+			t.Errorf("List(%s) = %d, %v; want %d", testInk.Key, len(listed), err, len(notes))
+		}
+
+		if moved := fresh.MoveFolder(testBlocks, kind, testInk); moved != 0 {
+			t.Errorf("a second run moved %d", moved)
+		}
+		for _, c := range notes {
+			assertWhole(t, inked(fs, c.uuid), c)
+		}
+	})
+
+	for _, tc := range []struct {
+		name, kind, metaJSON string
+		targetExists         bool
+		moves                bool
+	}{
+		{"a notebook", kind, "", false, true},
+		{"an unreadable .meta", kind, "{not json", false, false},
+		{"a target that exists", kind, "", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := newTestStore(t)
+			c := writeContainer(t, shelf(fs, testBlocks, kind), tc.kind, tc.metaJSON)
+			target := inked(fs, c.uuid)
+			if tc.targetExists {
+				plantTarget(t, target)
+			}
+			movable := writeContainer(t, shelf(fs, testBlocks, kind), kind, "")
+
+			want := 1
+			if tc.moves {
+				want = 2
+			}
+			if moved := fs.MoveFolder(testBlocks, kind, testInk); moved != want {
+				t.Fatalf("moved %d, want %d", moved, want)
+			}
+			assertWhole(t, inked(fs, movable.uuid), movable)
+			switch {
+			case tc.moves:
+				assertWhole(t, target, c)
+			case tc.targetExists:
+				assertWhole(t, c.dir, c)
+				assertTargetUntouched(t, target)
+			default:
+				assertWhole(t, c.dir, c)
+			}
+		})
+	}
+
+	t.Run("a category moves nothing into itself", func(t *testing.T) {
+		fs := newTestStore(t)
+		c := writeContainer(t, shelf(fs, testBlocks, kind), kind, "")
+		if moved := fs.MoveFolder(testBlocks, kind, testBlocks); moved != 0 {
+			t.Errorf("moved %d", moved)
+		}
+		assertWhole(t, c.dir, c)
 	})
 }

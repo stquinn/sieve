@@ -246,11 +246,33 @@ func (fs *FileStore) MoveFromMachineFolder(cat store.Category) int {
 	if cat.Isolation != store.Shared {
 		return 0
 	}
-	machineDir := filepath.Join(fs.root, fs.hostname, cat.Key)
-	entries, err := os.ReadDir(machineDir)
+	return fs.moveDirsIn(filepath.Join(fs.root, fs.hostname, cat.Key), cat)
+}
+
+// MoveFolder moves every storable directory in folder of from, {from}/{folder}/,
+// to where to lays it out, and returns how many it moved.
+//
+// Each moves by MoveFromMachineFolder's rule: whole, by one rename, with its
+// assets and any .history directory, to the directory it would be created in
+// under to; a directory whose .meta cannot be read, that holds no content, whose
+// place cannot be derived or whose target already exists stays where it is and is
+// logged; nothing is deleted or overwritten, and one failure does not stop the
+// rest. The folder is removed once it is empty. A folder that does not name one
+// directory, or a from laid out in to's own directory, moves nothing.
+func (fs *FileStore) MoveFolder(from store.Category, folder string, to store.Category) int {
+	if !fs.isDirName(folder) || fs.categoryDir(from) == fs.categoryDir(to) {
+		return 0
+	}
+	return fs.moveDirsIn(filepath.Join(fs.categoryDir(from), folder), to)
+}
+
+// moveDirsIn moves each visible directory in dir into to by moveStorableDir,
+// removes dir once it is empty, and returns how many it moved.
+func (fs *FileStore) moveDirsIn(dir string, to store.Category) int {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if !os.IsNotExist(err) {
-			logger.Warn("filestore: cannot read machine folder", "dir", machineDir, "err", err)
+			logger.Warn("filestore: cannot read a directory to move out of", "dir", dir, "err", err)
 		}
 		return 0
 	}
@@ -259,48 +281,47 @@ func (fs *FileStore) MoveFromMachineFolder(cat store.Category) int {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
-		if fs.moveOutOfMachineFolder(cat, machineDir, e.Name()) {
+		if fs.moveStorableDir(filepath.Join(dir, e.Name()), to) {
 			moved++
 		}
 	}
-	if err := os.Remove(machineDir); err == nil {
-		logger.Info("filestore: machine folder emptied", "dir", machineDir)
+	if err := os.Remove(dir); err == nil {
+		logger.Info("filestore: emptied and removed", "dir", dir)
 	}
 	if moved > 0 {
-		logger.Info("filestore: moved out of the machine folder", "category", cat.Key, "moved", moved)
+		logger.Info("filestore: moved storables", "from", dir, "category", to.Key, "moved", moved)
 	}
 	return moved
 }
 
-// moveOutOfMachineFolder moves the storable directory name in machineDir into
-// cat, reporting whether it moved.
-func (fs *FileStore) moveOutOfMachineFolder(cat store.Category, machineDir, name string) bool {
-	src := filepath.Join(machineDir, name)
+// moveStorableDir moves the storable directory src into to, reporting whether it
+// moved.
+func (fs *FileStore) moveStorableDir(src string, to store.Category) bool {
 	dm, err := readMetaJSONFromPath(filepath.Join(src, ".meta"))
 	if err != nil {
-		logger.Warn("filestore: left in machine folder: unreadable .meta", "dir", src, "err", err)
+		logger.Warn("filestore: left where it is: unreadable .meta", "dir", src, "err", err)
 		return false
 	}
 	if !fs.holdsContent(dm.Type) {
-		logger.Warn("filestore: left in machine folder: holds no content", "dir", src, "type", dm.Type)
+		logger.Warn("filestore: left where it is: holds no content", "dir", src, "type", dm.Type)
 		return false
 	}
-	key, err := fs.contentDirKey(name, dm.Type, dm.Kind)
+	key, err := fs.contentDirKey(to, filepath.Base(src), dm.Type, dm.Kind)
 	if err != nil {
-		logger.Warn("filestore: left in machine folder", "dir", src, "err", err)
+		logger.Warn("filestore: left where it is", "dir", src, "err", err)
 		return false
 	}
-	dst := fs.docDir(cat, key)
+	dst := fs.docDir(to, key)
 	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
-		logger.Warn("filestore: left in machine folder: target exists", "dir", src, "target", dst, "err", err)
+		logger.Warn("filestore: left where it is: target exists", "dir", src, "target", dst, "err", err)
 		return false
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		logger.Warn("filestore: left in machine folder", "dir", src, "err", err)
+		logger.Warn("filestore: left where it is", "dir", src, "err", err)
 		return false
 	}
 	if err := os.Rename(src, dst); err != nil {
-		logger.Warn("filestore: left in machine folder", "dir", src, "err", err)
+		logger.Warn("filestore: left where it is", "dir", src, "err", err)
 		return false
 	}
 	fs.indexDel(dm.UUID)

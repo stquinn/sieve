@@ -264,6 +264,12 @@ A Digital Note is a `BlockContainer` (`.meta` `type: block`): one block written 
 `{uuid}.block`, whose first line is `kind: digital-note`, beside its **source** asset in the same
 directory. The block never carries ink.
 
+A Digital Note is held in the Digital Ink category, `{root}/digitalink/{uuid}/`, which
+keeps no version history: a save writes no snapshot, the note has no versions, and an address pinned
+to a version of it (`sieve://{container}?version={n}`) is not found. The `.meta` `version` still
+moves on every save. A note found in `{root}/blocks/digital-note/` is moved there whole at startup;
+a `.history` directory it brings is neither read nor removed.
+
 | field | |
 |---|---|
 | `id` | the container's uuid, Sieve's own (`ident.New`), never the companion's note id |

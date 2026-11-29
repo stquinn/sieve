@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"sieve/sieve/domain"
+	"sieve/store"
 )
 
 // Registry is the package-global processor registry as a value: the
@@ -118,6 +119,16 @@ func (r Registry) ContainerName(blk domain.SieveBlock, meta map[string]string) s
 		return namer.ContainerName(blk, meta)
 	}
 	return strings.TrimSpace(blk.StringAttr("title"))
+}
+
+// ContainerCategory is the category a container of kind is born in: its kind's
+// ContainerCategory (CategoryNamer), otherwise domain.Blocks, an unregistered
+// kind included.
+func (r Registry) ContainerCategory(kind string) store.Category {
+	if namer, ok := r.Get(kind).(CategoryNamer); ok {
+		return namer.ContainerCategory()
+	}
+	return domain.Blocks
 }
 
 // WriteMap renders blk as the YAML map a fenced block holds.

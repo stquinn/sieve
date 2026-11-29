@@ -3,6 +3,7 @@ package services
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
 
 	"sieve/ident"
@@ -31,6 +32,10 @@ type ContainableKinds interface {
 
 	// ReadMap parses a YAML map into a block of kind.
 	ReadMap(kind, yaml string) (domain.SieveBlock, error)
+
+	// ContainerCategory is the category a container of kind is born in:
+	// domain.Blocks for a kind that names none.
+	ContainerCategory(kind string) store.Category
 }
 
 // ContainerChangeListener is told that a container changed behind whoever holds it
@@ -42,7 +47,9 @@ type ContainerChangeListener interface {
 
 // BlockContainerService owns every store.TypeBlock storable: it is to a
 // domain.BlockContainer what services.DocumentService is to a domain.Document. A
-// container may be in any category; new ones are born in domain.Blocks.
+// container may be in any category; a new one is born in the category its kind
+// names (ContainableKinds.ContainerCategory), which must be one of
+// containerCategories.
 type BlockContainerService struct {
 	store    store.Store
 	kinds    ContainableKinds
@@ -51,10 +58,13 @@ type BlockContainerService struct {
 	writes sync.Mutex
 }
 
-// NewBlockContainerService prepares the Blocks category and builds the service.
+// NewBlockContainerService prepares every one of containerCategories and builds
+// the service.
 func NewBlockContainerService(st store.Store, kinds ContainableKinds) (*BlockContainerService, error) {
-	if err := st.PrepareCategory(domain.Blocks); err != nil {
-		return nil, err
+	for _, cat := range containerCategories {
+		if err := st.PrepareCategory(cat); err != nil {
+			return nil, err
+		}
 	}
 	return &BlockContainerService{store: st, kinds: kinds}, nil
 }
@@ -66,13 +76,18 @@ func (s *BlockContainerService) SetChangeListener(l ContainerChangeListener) {
 }
 
 // Create makes a new container holding a fresh block of kind, seeded by the kind's
-// InitAttrs from overrides. A kind with no registered processor is an error. Its
-// uuid is minted here and names its directory.
+// InitAttrs from overrides, in the category the kind names. A kind with no
+// registered processor, or naming a category not in containerCategories, is an
+// error. Its uuid is minted here and names its directory.
 func (s *BlockContainerService) Create(kind string, overrides map[string]interface{}) (*domain.BlockContainer, error) {
 	id := ident.New()
 	attrs, ok := s.kinds.InitialAttrs(kind, id, overrides)
 	if !ok {
 		return nil, fmt.Errorf("block container: no processor for kind %q", kind)
+	}
+	cat := s.kinds.ContainerCategory(kind)
+	if !slices.ContainsFunc(containerCategories, func(held store.Category) bool { return held.Key == cat.Key }) {
+		return nil, fmt.Errorf("block container: kind %q is born in category %q, which holds no containers", kind, cat.Key)
 	}
 	blk := domain.NewSieveBlock(kind, id, attrs)
 	body, err := s.render(blk)
@@ -80,7 +95,7 @@ func (s *BlockContainerService) Create(kind string, overrides map[string]interfa
 		return nil, err
 	}
 	meta := s.withFace(map[string]string{"uuid": id, store.MetaKeyKind: kind}, blk)
-	ms, err := s.store.CreateTyped(domain.Blocks, id, store.TypeBlock, meta, body)
+	ms, err := s.store.CreateTyped(cat, id, store.TypeBlock, meta, body)
 	if err != nil {
 		return nil, fmt.Errorf("block container: create %s: %w", kind, err)
 	}
@@ -206,8 +221,9 @@ func (s *BlockContainerService) Delete(c *domain.BlockContainer) error {
 	return s.store.Delete(c.Storable())
 }
 
-// Version reads the block as saved at ref. A version nobody wrote, or one pruned
-// from history, wraps fs.ErrNotExist.
+// Version reads the block as saved at ref. A version nobody wrote, one pruned
+// from history, or any version of a container in a category that keeps no
+// history wraps fs.ErrNotExist.
 func (s *BlockContainerService) Version(c *domain.BlockContainer, ref store.VersionRef) (domain.SieveBlock, error) {
 	snapshot, err := s.store.RetrieveVersion(c.Storable(), ref)
 	if err != nil {
@@ -240,9 +256,12 @@ func (s *BlockContainerService) DeleteAsset(c *domain.BlockContainer, assetKey s
 	return s.store.DeleteAsset(c.Storable().Category(), c.UUID(), assetKey)
 }
 
-// searchedCategories are the categories Find looks in: every one that holds
-// content storables.
-var searchedCategories = []store.Category{domain.Blocks, domain.LibraryCategory, domain.WorkingCopy}
+// containerCategories are the categories a container is born in.
+var containerCategories = []store.Category{domain.Blocks, domain.DigitalInk}
+
+// searchedCategories are the categories Find looks in: every one a container is
+// born in, and every one a container can be moved to.
+var searchedCategories = slices.Concat(containerCategories, []store.Category{domain.LibraryCategory, domain.WorkingCopy})
 
 // Find returns the .meta of every container of kind whose .meta holds each of
 // face's fields with the same value, keyed by uuid, in any category and at any

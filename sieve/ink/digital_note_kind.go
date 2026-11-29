@@ -11,6 +11,7 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/ink/link"
+	"sieve/store"
 )
 
 // KindDigitalNote is the block kind of a Digital Note.
@@ -75,6 +76,7 @@ var (
 	_ block.BlockProcessor = DigitalNoteKind{}
 	_ block.FaceBearer     = DigitalNoteKind{}
 	_ block.ContainerNamer = DigitalNoteKind{}
+	_ block.CategoryNamer  = DigitalNoteKind{}
 )
 
 // NewDigitalNoteKind is the processor of kind digital-note.
@@ -83,6 +85,9 @@ func NewDigitalNoteKind() DigitalNoteKind {
 }
 
 func (k DigitalNoteKind) Kind() string { return KindDigitalNote }
+
+// ContainerCategory is domain.DigitalInk, where a Digital Note is born.
+func (k DigitalNoteKind) ContainerCategory() store.Category { return domain.DigitalInk }
 
 // Attrs are the attrs describing note, as replayed, from p; they carry no id and no source,
 // which InitAttrs sets.

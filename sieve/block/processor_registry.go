@@ -12,6 +12,7 @@ import (
 	"sieve/sieve/ai"
 	"sieve/sieve/domain"
 	"sieve/sieve/fencedblock"
+	"sieve/store"
 )
 
 // RegionShape is the kind-qualified delimiter pair a processor relies on — the
@@ -1001,6 +1002,14 @@ type FaceBearer interface {
 // kind that does not implement it is called by its block's title.
 type ContainerNamer interface {
 	ContainerName(blk domain.SieveBlock, meta map[string]string) string
+}
+
+// CategoryNamer is the optional capability a processor implements when a
+// container of its kind is born in a category other than domain.Blocks.
+// ContainerCategory is that category; a kind that does not implement it is born
+// in domain.Blocks.
+type CategoryNamer interface {
+	ContainerCategory() store.Category
 }
 
 // MarkdownContenter is the optional interface a processor implements when a given

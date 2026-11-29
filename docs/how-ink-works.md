@@ -55,7 +55,14 @@ Settings shows it as needing a newer Sieve.
 
 - **`DigitalNoteKind`** — the kind and its `.meta` face. The face carries the note's properties
   (`note_type`; `note_period` when it is a `YYYY-MM` month; `note_properties` = the whole map as
-  JSON) and `note_device_id`.
+  JSON) and `note_device_id`. It is a `block.CategoryNamer`: its containers are born in
+  `domain.DigitalInk`, `{root}/digitalink/{uuid}/`, a category that keeps no version
+  history. A save still moves the `.meta` version, which is the optimistic lock, but writes no
+  snapshot; a note lists no versions and an address pinned to one (`?version=n`) is not found.
+- **Startup move.** `FileStore.MoveFolder`, called from `app.go` on every library open after
+  `MoveFromMachineFolder(domain.Blocks)`, moves each note still in `{root}/blocks/digital-note/` to
+  `digitalink` whole, by one rename, with its log, page images, transcripts and any `.history`
+  directory, which is then neither read nor removed. What cannot move stays and is logged.
 - **`StrokeBasedNote`** — the replay of a `strokes.jsonl` log: the note's and each page's
   `Properties` (contract §3: last record wins, unknown keys kept, a page's `name` among them) and
   its §4.2 export page.

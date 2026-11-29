@@ -47,7 +47,12 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
   `processor_registry.go`).
 - **Owned by `services/`**: `ContainableKinds` — what `BlockContainerService` needs of the kinds a
   container can hold, expressed in `domain` types and implemented by `block.Registry`. This is what
-  lets a service use kinds without importing `block/`.
+  lets a service use kinds without importing `block/`. Among its questions is `ContainerCategory`,
+  the category a kind's containers are born in: a kind declares one by implementing the optional
+  `block.CategoryNamer` capability (as `ink.DigitalNoteKind` names `domain.DigitalInk`), and any
+  other kind is born in `domain.Blocks`. The categories a container can be born in are the
+  service's `containerCategories`, each prepared when the service is built; `Create` refuses a kind
+  naming any other.
 - **Owned by `ink/`**: `ContainerNodes`, behind which `Notebooks` resolves a note through
   `editor.BlockSource`.
 

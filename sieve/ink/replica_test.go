@@ -251,8 +251,14 @@ func TestReplica_FullCatchUpCreatesTheNoteAndHoldsTheCompanionsLog(t *testing.T)
 	if c.Block().StringAttr("note_source_id") != noteID.String() || c.Block().StringAttr("note_companion") != companionID {
 		t.Errorf("provenance %v", c.Block().Attrs)
 	}
-	if v := c.Versions(); len(v) != 1 {
-		t.Errorf("%d versions after one session", len(v))
+	if v := c.Version(); v != 1 {
+		t.Errorf("at version %d after one session", v)
+	}
+	if cat := c.Storable().Category(); cat.Key != domain.DigitalInk.Key || len(c.Versions()) != 0 {
+		t.Errorf("held in %s with %d versions, want %s with none", cat.Key, len(c.Versions()), domain.DigitalInk.Key)
+	}
+	if _, err := os.Stat(filepath.Join(rig.dir(c), ".history")); !os.IsNotExist(err) {
+		t.Errorf("a notebook has a .history directory: %v", err)
 	}
 	note := ReadStrokeBasedNote(c.UUID(), rig.asset(c, StrokesKey))
 	if note.PageCount() != 2 || len(note.Strokes(0)) != 0 || len(note.Strokes(1)) != 1 {
@@ -589,8 +595,8 @@ func TestReplica_SavesOncePerSessionAndSkipsWhatIsHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := rig.expectHeld(records)
-	if v := c.Versions(); len(v) != 2 {
-		t.Errorf("%d versions after two sessions", len(v))
+	if v := c.Version(); v != 2 {
+		t.Errorf("at version %d after two sessions", v)
 	}
 
 	// A broken asset a replay would cut: skipping the note must leave it as it is.
@@ -614,8 +620,8 @@ func TestReplica_SavesOncePerSessionAndSkipsWhatIsHeld(t *testing.T) {
 	if err := rig.replicas.End(); err != nil {
 		t.Fatal(err)
 	}
-	if v := rig.container().Versions(); len(v) != 2 {
-		t.Errorf("an unchanged note was saved: %d versions", len(v))
+	if v := rig.container().Version(); v != 2 {
+		t.Errorf("an unchanged note was saved: at version %d", v)
 	}
 }
 
@@ -681,19 +687,19 @@ func TestReplica_SavesWhenSettledAndOnStructureButNeverPerStroke(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := rig.expectHeld(all[:len(caughtUp)])
-			if c.Storable().Meta()["note_pages"] != "1" || len(c.Versions()) != 1 {
-				t.Errorf("caught up: face %v, %d versions", c.Storable().Meta(), len(c.Versions()))
+			if c.Storable().Meta()["note_pages"] != "1" || c.Version() != 1 {
+				t.Errorf("caught up: face %v, at version %d", c.Storable().Meta(), c.Version())
 			}
 			appendAll(all[len(caughtUp):])
-			if v := len(rig.container().Versions()); v != tc.live1 {
-				t.Errorf("%d versions after the live records, want %d", v, tc.live1)
+			if v := rig.container().Version(); v != tc.live1 {
+				t.Errorf("at version %d after the live records, want %d", v, tc.live1)
 			}
 			if err := rig.replicas.End(); err != nil {
 				t.Fatal(err)
 			}
 			rig.expectHeld(all)
-			if v := len(rig.container().Versions()); v != tc.ended || v > 2+len(tc.live) {
-				t.Errorf("%d versions after End, want %d", v, tc.ended)
+			if v := rig.container().Version(); v != tc.ended || v > 2+len(tc.live) {
+				t.Errorf("at version %d after End, want %d", v, tc.ended)
 			}
 		})
 	}
