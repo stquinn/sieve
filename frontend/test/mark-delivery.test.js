@@ -67,6 +67,20 @@ describe('MarkDelivery', () => {
     expect(log).toHaveLength(2)
   })
 
+  it('hands a drawer that drew again the marks it holds, and says whether it holds any', () => {
+    const drawn = new DrawnBlocks(), log = /** @type {string[]} */ ([])
+    drawn.add('a', recorder('a', log))
+    const d = new MarkDelivery(drawn, 'find')
+    expect(d.holdsMarks).toBe(false)
+    d.setResult(result([['a', [mark('x')]]]))
+    expect(d.holdsMarks).toBe(true)
+    log.length = 0
+    drawn.redrawn('a')
+    expect(log).toEqual(['a:marks:1', 'a:current:0:false'])
+    d.setResult(result([]))
+    expect(d.holdsMarks).toBe(false)
+  })
+
   it('names the feature the find verbs walk by the wire word', () => {
     expect(FIND_FEATURE).toBe(Feature.FIND)
   })

@@ -55,6 +55,9 @@ export class MarkDelivery {
   /** @returns {{current: number, total: number}} */
   position() { return this.#cursor.position() }
 
+  /** Whether the result it holds names any block. */
+  get holdsMarks() { return this.#held.size > 0 }
+
   /** Moves the reader to the next (+1) or previous (-1) mark and brings it into
    *  view. @param {number} delta @returns {{current: number, total: number}} */
   step(delta) {

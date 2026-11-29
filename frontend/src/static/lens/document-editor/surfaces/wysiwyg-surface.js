@@ -160,8 +160,12 @@ export class WysiwygSurface extends AbstractSurface {
   #nativeProse = new Map()
 
   /** @type {MutationObserver|null} what tells this surface ProseMirror drew
-   *  something again */
+   *  something again, observing only while #drawnDoc is held */
   #redrawn = null
+
+  /** @type {any} the document #nativeProse was last brought up to, null while
+   *  find holds no marks */
+  #drawnDoc = null
 
   /** @type {Record<string, string>|null} per-mount block-sync cache
    *  ({ [blockId]: serializedContent }) the thin observer diffs against */
@@ -274,72 +278,109 @@ export class WysiwygSurface extends AbstractSurface {
     return cur ? Object.assign({ blockId: cur.blockId }, cur.mark) : null
   }
 
-  /** @override — find's result is drawn by what drew each block it names.
+  /** @override — find's result is drawn by what drew each block it names. While
+   *  it names none, nothing stands in for native prose and nothing is redrawn.
    *  @param {string} feature
    *  @param {Readonly<import('../../../contract/container-update-listener.js').MarkResult>} result */
   setMarkResult(feature, result) {
-    if (feature === FIND_FEATURE) this.#find.setResult(result)
+    if (feature !== FIND_FEATURE) return
+    const ed = /** @type {any} */ (this.#editorPane)
+    const names = !!(result && result.blocks && result.blocks.length)
+    if (names && !this.#drawnDoc && ed && ed.view) this.#startDrawing(ed.view)
+    this.#find.setResult(result)
+    if (!this.#find.holdsMarks) this.#stopDrawing()
   }
 
-  /** Draws over what ProseMirror drew again, as these changes to its DOM say.
-   *  @param {ReadonlyArray<MutationRecord>} records */
+  /**
+   * Stands a NativeProseMarks in #drawn for each native prose block and each
+   * prose element of a block's projected body, and starts hearing of what
+   * ProseMirror draws again.
+   * @param {any} view a ProseMirror view
+   */
+  #startDrawing(view) {
+    /** @type {Set<string>} */ const present = new Set()
+    view.state.doc.forEach((/** @type {any} */ node, /** @type {number} */ pos) => this.#drawBlock(view, node, pos, present))
+    this.#drawnDoc = view.state.doc
+    if (this.#redrawn) this.#redrawn.observe(view.dom, { childList: true, characterData: true, subtree: true })
+  }
+
+  /** Stops hearing of what ProseMirror draws again, and takes every
+   *  NativeProseMarks out of #drawn. */
+  #stopDrawing() {
+    if (this.#redrawn) this.#redrawn.disconnect()
+    for (const id of Array.from(this.#nativeProse.keys())) this.#forgetNative(id)
+    this.#drawnDoc = null
+  }
+
+  /**
+   * Draws over what ProseMirror drew again: the top-level blocks these changes
+   * to its DOM fall in, and the blocks the document changed in since #drawnDoc.
+   * A NativeProseMarks is added for native prose that appeared there and removed
+   * for native prose that left. Silent unless marks are held.
+   * @param {ReadonlyArray<MutationRecord>} records
+   */
   #drawnAgain(records) {
     const ed = /** @type {any} */ (this.#editorPane)
-    if (!ed || !ed.view || !records.length) return
-    this.#syncDrawn(ed.view, WysiwygSurface.#redrawnIndexes(ed.view, records))
-  }
-
-  /**
-   * Brings #drawn up to what ProseMirror now draws: a NativeProseMarks for each
-   * native prose block and for each prose element of a block's projected body,
-   * over the nodes drawing it, added when one appears and removed when it goes.
-   * Each top-level block `redrawn` names is drawn again by whatever drew it and
-   * its elements, so a mark follows its text into the DOM ProseMirror drew it as;
-   * a renderer is told by being added again, which hands it its marks again.
-   * @param {any} view a ProseMirror view
-   * @param {Set<number>} redrawn the top-level indexes ProseMirror drew again
-   */
-  #syncDrawn(view, redrawn) {
-    /** @type {Set<string>} */ const present = new Set()
-    view.state.doc.forEach((/** @type {any} */ node, /** @type {number} */ pos, /** @type {number} */ index) => {
-      const again = redrawn.has(index)
-      if (isNativeProseNodeName(node.type.name)) {
-        const id = node.attrs.id
-        if (id) this.#drawNative(id, again || !this.#nativeProse.has(id) ? [view.nodeDOM(pos)] : null, present)
-        return
+    const was = this.#drawnDoc
+    if (!ed || !ed.view || !was) return
+    const view = ed.view
+    const doc = view.state.doc
+    const again = WysiwygSurface.#redrawnBlocks(view, records)
+    /** @type {Set<string>} */ const gone = new Set()
+    if (was !== doc) {
+      const start = was.content.findDiffStart(doc.content)
+      const end = start == null ? null : was.content.findDiffEnd(doc.content)
+      if (start != null && end) {
+        const overlap = start - Math.min(end.a, end.b)
+        const endWas = overlap > 0 ? end.a + overlap : end.a
+        const endNow = overlap > 0 ? end.b + overlap : end.b
+        WysiwygSurface.#eachBlockBetween(was, start, endWas, (node) => {
+          for (const id of WysiwygSurface.#nativeProseIds(node)) gone.add(id)
+        })
+        WysiwygSurface.#eachBlockBetween(doc, start, endNow, (_node, pos, index) => again.set(index, pos))
       }
-      if (again) this.#addedAgain(node.attrs.id)
-      /** @type {Map<string, Element[]>} */ const prose = new Map()
-      node.forEach((/** @type {any} */ child, /** @type {number} */ offset) => {
-        const id = child.attrs.id || child.attrs.elementId || ''
-        if (!id) return
-        if (!isNativeProseNodeName(child.type.name)) { if (again) this.#addedAgain(id); return }
-        if (!again && this.#nativeProse.has(id)) { present.add(id); return }
-        const held = prose.get(id)
-        const dom = view.nodeDOM(pos + 1 + offset)
-        if (held) held.push(dom)
-        else prose.set(id, [dom])
-      })
-      for (const [id, elements] of prose) this.#drawNative(id, elements, present)
-    })
-    for (const [id, marks] of this.#nativeProse) {
-      if (present.has(id)) continue
-      this.#drawn.remove(id, marks)
-      marks.clear()
-      this.#nativeProse.delete(id)
+      this.#drawnDoc = doc
     }
+    /** @type {Set<string>} */ const present = new Set()
+    for (const [index, pos] of again) this.#drawBlock(view, doc.child(index), pos, present)
+    for (const id of gone) if (!present.has(id)) this.#forgetNative(id)
   }
 
   /**
-   * Records that native prose `id` is drawn, and draws its marks over
-   * `elements` when they are given: what ProseMirror drew it as since they were
-   * last drawn. Null leaves the NativeProseMarks it has as it is.
-   * @param {string} id @param {Element[]|null} elements @param {Set<string>} present
+   * Draws top-level block `node` at `pos` again with whatever drew it and its
+   * elements, so a mark follows its text into the DOM ProseMirror drew it as:
+   * a native prose block or prose element over the nodes drawing it, any other
+   * by telling #drawn it drew again.
+   * @param {any} view @param {any} node @param {number} pos @param {Set<string>} present
+   *   the native prose ids drawn, added to
+   */
+  #drawBlock(view, node, pos, present) {
+    if (isNativeProseNodeName(node.type.name)) {
+      if (node.attrs.id) this.#drawNative(node.attrs.id, [WysiwygSurface.#domAt(view, pos)], present)
+      return
+    }
+    this.#drawn.redrawn(node.attrs.id)
+    /** @type {Map<string, Array<Element|null>>} */ const prose = new Map()
+    node.forEach((/** @type {any} */ child, /** @type {number} */ offset) => {
+      const id = child.attrs.id || child.attrs.elementId || ''
+      if (!id) return
+      if (!isNativeProseNodeName(child.type.name)) { this.#drawn.redrawn(id); return }
+      const dom = WysiwygSurface.#domAt(view, pos + 1 + offset)
+      const held = prose.get(id)
+      if (held) held.push(dom)
+      else prose.set(id, [dom])
+    })
+    for (const [id, elements] of prose) this.#drawNative(id, elements, present)
+  }
+
+  /**
+   * Draws native prose `id`'s marks over `elements`, what ProseMirror drew it
+   * as, adding a NativeProseMarks for it when it has none.
+   * @param {string} id @param {Array<Element|null>} elements @param {Set<string>} present
    */
   #drawNative(id, elements, present) {
     present.add(id)
-    if (!elements) return
-    const drawnAs = elements.filter(Boolean)
+    const drawnAs = /** @type {Element[]} */ (elements.filter(Boolean))
     const held = this.#nativeProse.get(id)
     if (held) { held.redraw(drawnAs); return }
     const marks = new NativeProseMarks(drawnAs)
@@ -347,35 +388,97 @@ export class WysiwygSurface extends AbstractSurface {
     this.#drawn.add(id, marks)
   }
 
-  /** Adds what drew block `id` again. @param {string} id */
-  #addedAgain(id) {
-    const drawer = id ? this.#drawn.of(id) : null
-    if (drawer) this.#drawn.add(id, drawer)
+  /** Takes native prose `id`'s NativeProseMarks out of #drawn, and what it
+   *  painted with it. @param {string} id */
+  #forgetNative(id) {
+    const marks = this.#nativeProse.get(id)
+    if (!marks) return
+    this.#drawn.remove(id, marks)
+    marks.clear()
+    this.#nativeProse.delete(id)
+  }
+
+  /** The DOM node drawing the node at `pos`, or null when the view draws none
+   *  there. @param {any} view @param {number} pos @returns {Element|null} */
+  static #domAt(view, pos) {
+    try {
+      return view.nodeDOM(pos) || null
+    } catch (_) {
+      return null
+    }
+  }
+
+  /** The ids of the native prose `node` holds: its own when it is native prose,
+   *  else its native prose elements'. @param {any} node @returns {string[]} */
+  static #nativeProseIds(node) {
+    if (isNativeProseNodeName(node.type.name)) return node.attrs.id ? [node.attrs.id] : []
+    /** @type {string[]} */ const ids = []
+    node.forEach((/** @type {any} */ child) => {
+      const id = child.attrs.id || child.attrs.elementId
+      if (id && isNativeProseNodeName(child.type.name)) ids.push(id)
+    })
+    return ids
   }
 
   /**
-   * The top-level indexes whose DOM these mutations changed: each changed
-   * node's outermost element below the editor's root, read back to the
-   * document's top-level block it draws.
-   * @param {any} view @param {ReadonlyArray<MutationRecord>} records
-   * @returns {Set<number>}
+   * Calls `visit` with each top-level block of `doc` that the range `from`…`to`
+   * touches, its position and its index.
+   * @param {any} doc @param {number} from @param {number} to
+   * @param {(node: any, pos: number, index: number) => void} visit
    */
-  static #redrawnIndexes(view, records) {
+  static #eachBlockBetween(doc, from, to, visit) {
+    if (from > to) to = from
+    const $from = doc.resolve(Math.min(from, doc.content.size))
+    let index = $from.index(0)
+    let pos = $from.depth > 0 ? $from.before(1) : $from.pos
+    while (index < doc.childCount && pos < to) {
+      const node = doc.child(index)
+      visit(node, pos, index)
+      pos += node.nodeSize
+      index++
+    }
+  }
+
+  /** What block chrome draws: no text of a block is inside it. */
+  static #CHROME = '.block-chrome-host'
+
+  /** Whether `record` changed nothing but block chrome: inside it, or adding
+   *  and removing only it. @param {MutationRecord} record @returns {boolean} */
+  static #onlyChrome(record) {
+    const target = record.target.nodeType === 1 ? /** @type {Element} */ (record.target) : record.target.parentElement
+    if (target && target.closest(WysiwygSurface.#CHROME)) return true
+    if (record.type !== 'childList') return false
+    const changed = [...Array.from(record.addedNodes), ...Array.from(record.removedNodes)]
+    return changed.length > 0 && changed.every((n) => n.nodeType === 1 && /** @type {Element} */ (n).matches(WysiwygSurface.#CHROME))
+  }
+
+  /**
+   * The top-level blocks whose DOM these mutations changed, by index, with
+   * each one's position: each changed node's outermost element below the
+   * editor's root, read back to the document's top-level block it draws.
+   * @param {any} view @param {ReadonlyArray<MutationRecord>} records
+   * @returns {Map<number, number>}
+   */
+  static #redrawnBlocks(view, records) {
     /** @type {Set<Node>} */ const tops = new Set()
     for (const record of records) {
+      if (WysiwygSurface.#onlyChrome(record)) continue
       if (record.target === view.dom) { record.addedNodes.forEach((n) => tops.add(n)); continue }
       let top = /** @type {Node|null} */ (record.target)
       while (top && top.parentNode !== view.dom) top = top.parentNode
       if (top) tops.add(top)
     }
-    /** @type {Set<number>} */ const indexes = new Set()
+    const doc = view.state.doc
+    /** @type {Map<number, number>} */ const blocks = new Map()
     for (const top of tops) {
       if (!top.isConnected) continue
       try {
-        indexes.add(view.state.doc.resolve(view.posAtDOM(top, 0)).index(0))
+        const $at = doc.resolve(view.posAtDOM(top, 0))
+        const index = $at.index(0)
+        if (index < doc.childCount) blocks.set(index, $at.depth > 0 ? $at.before(1) : $at.pos)
       } catch (_) { /* a node the view no longer maps */ }
     }
-    return indexes
+    return blocks
   }
 
   /**
@@ -565,7 +668,7 @@ export class WysiwygSurface extends AbstractSurface {
       onTransaction: function () {
         // The view has drawn this transaction by now, so what it drew again is
         // drawn over before anything else reads it.
-        if (self.#redrawn) self.#drawnAgain(self.#redrawn.takeRecords())
+        if (self.#redrawn && self.#drawnDoc) self.#drawnAgain(self.#redrawn.takeRecords())
         self.#host.onSurfaceEvent(SurfaceEvent.TRANSACTION)
       },
       onUpdate: function (p) {
@@ -597,7 +700,6 @@ export class WysiwygSurface extends AbstractSurface {
     // adds itself to.
     editorPane.drawnBlocks = this.#drawn
     this.#redrawn = new MutationObserver(function (records) { self.#drawnAgain(records) })
-    this.#redrawn.observe(editorPane.view.dom, { childList: true, characterData: true, subtree: true })
     // The global names THE DOCUMENT pane (X-C debt: block-chrome and the app
     // menu read it). A mount that holds no blocks is not a document, so it
     // leaves the pointer where it is rather than aiming the menu at a draft.
@@ -665,6 +767,7 @@ export class WysiwygSurface extends AbstractSurface {
     this.#spell = null
     for (const marks of this.#nativeProse.values()) marks.clear()
     this.#nativeProse.clear()
+    this.#drawnDoc = null
     this.#find.destroy()
     this.#drawn = new DrawnBlocks()
     this.#find = new MarkDelivery(this.#drawn, FIND_FEATURE)

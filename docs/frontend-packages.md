@@ -74,8 +74,8 @@ quarantine list names the couplings still to be removed.
 - `mark-cursor.js` — `MarkCursor`, the reader's place in one feature's result (`position`, `step`,
   `current`). A new search stands on its first mark. It draws nothing and orders nothing.
 - `mark-delivery.js` — `MarkDelivery`, how every surface delivers a feature's result: each block's
-  marks go to the drawer the lens's `DrawnBlocks` holds for its id, a drawer added later is handed
-  the marks held for it, a block nothing drew is counted and not drawn, and exactly one mark is
+  marks go to the drawer the lens's `DrawnBlocks` holds for its id, a drawer added later or that
+  drew again is handed the marks held for it, `holdsMarks` says whether a result names any block, a block nothing drew is counted and not drawn, and exactly one mark is
   shown as current. A result arriving reveals nothing; only a step does. The surfaces' find verbs
   delegate to one, under `FIND_FEATURE` (`contract/container-update-listener.js`).
 - `extensions.js` — custom TipTap extensions (vanilla JS, not in the vendor bundle). Imported by
@@ -242,8 +242,8 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
   with `reveal`. Handed a `DrawnBlocks` in its options, it adds itself under its block's id when it
   renders and removes itself in `destroy()`.
 - `drawn-blocks.js`: `DrawnBlocks`, the renderers of the blocks one mounted lens has drawn, by
-  block id. A child block (a question or answer element) is in it under its own id. It holds no
-  blocks and no marks.
+  block id: `add` records a drawer, `redrawn(id)` tells watchers the held one drew again. A child
+  block (a question or answer element) is in it under its own id. It holds no blocks and no marks.
 - `RendererStyleRegistry`, `StatusBadge`, `LineGutter`.
 - `QuestionListView`: lens-agnostic drawing of a question's body slot — every element a whole
   block, read-only. A host hands it `QuestionList.drawn(question, container)`: the body slot and
@@ -296,7 +296,8 @@ that classifies them); `action-label.js`; `address-status.js`.
   `QuoteAnchor` in one element (or several, read in turn), with a newline between block-level
   children, and drawn with the CSS Custom Highlight API (`::highlight(sieve-find)`, `::highlight(sieve-find-current)`).
   ProseMirror draws no find match: in a note, a prose block ProseMirror draws natively is drawn
-  by `native-prose-marks.js`, its stand-in in `DrawnBlocks`. A revealed current mark has its own
+  by `native-prose-marks.js`, its stand-in in `DrawnBlocks`, which the WYSIWYG surface registers
+  only while find holds marks and then redraws only for the top-level blocks a change touched. A revealed current mark has its own
   rectangle centred vertically, through `VerticalScroll`.
 - `vertical-scroll.js`: `VerticalScroll`, bringing an element or a rectangle into view by
   writing only the nearest vertical scroller's position, never the horizontal one.

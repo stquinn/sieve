@@ -12,34 +12,14 @@
 // NEW FILE because surfaces.test.js mocks sieve-block-extension.js for the
 // whole file, so no node view can be built there.
 
-import './helpers/real-vendor.js'
+import './helpers/live-sieve-nodes.js'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { Editor, mergeAttributes } from '@tiptap/core'
-import { StarterKit } from '@tiptap/starter-kit'
-import { Markdown } from 'tiptap-markdown'
-import { Link } from '@tiptap/extension-link'
-import { Placeholder } from '@tiptap/extension-placeholder'
-import { Highlight } from '@tiptap/extension-highlight'
-import { TaskList } from '@tiptap/extension-task-list'
-import { TaskItem } from '@tiptap/extension-task-item'
-import { DOMParser } from '@tiptap/pm/model'
 import { TextSelection } from '@tiptap/pm/state'
-import markdownItMark from 'markdown-it-mark'
 import { FakeHighlights } from './helpers/fake-highlights.js'
 import { FIND_FEATURE } from '../src/static/contract/container-update-listener.js'
-
-Object.assign(/** @type {any} */ (globalThis).TipTap, {
-  Editor, mergeAttributes, StarterKit, Markdown, Link, Placeholder, Highlight, markdownItMark,
-  TaskList, TaskItem, ProseMirrorDOMParser: DOMParser,
-})
-// DiagramRenderer injects a real <script> when window.mermaid is absent.
-Object.assign(window, {
-  mermaid: { initialize() {}, render() { return Promise.resolve({ svg: '<svg xmlns="http://www.w3.org/2000/svg"></svg>' }) } },
-})
-for (const kind of ['code', 'log', 'diagram', 'ai-block', 'reference']) {
-  await import(`../src/static/lens/document-editor/surfaces/node-views/${kind}-node-view.js`)
-}
-const { WysiwygSurface } = await import('../src/static/lens/document-editor/surfaces/wysiwyg-surface.js')
+import { WysiwygSurface } from '../src/static/lens/document-editor/surfaces/wysiwyg-surface.js'
+import { VerticalScroll } from '../src/static/renderers/vertical-scroll.js'
+import { NativeProseMarks } from '../src/static/lens/document-editor/surfaces/native-prose-marks.js'
 
 const { mark } = FakeHighlights
 
@@ -81,6 +61,10 @@ const RESULT = Object.freeze({
 /** What each place's match paints, in the result's order. */
 const DRAWN = ['paragraph', 'codeword', 'question', 'answer', 'answercode', 'below']
 
+/** The blocks and elements ProseMirror draws natively, the question aside: a
+ *  question element is drawn by a renderer. */
+const NATIVE = Object.freeze(['b1', 'a1', 'b2'])
+
 /** Lets the body projection's deferred transaction run. */
 const settle = async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)) }
 
@@ -95,12 +79,14 @@ const provider = Object.freeze({
 
 /** @type {any} */ let surface = null
 /** @type {FakeHighlights} */ let fake
-/** @type {any} */ let scrolled
+/** @type {any} */ let scrolled // every bringing of a match into view
 
 beforeEach(() => {
   blocks = BLOCKS
   fake = new FakeHighlights().install()
-  scrolled = vi.spyOn(window.HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
+  scrolled = vi.fn()
+  vi.spyOn(VerticalScroll, 'toBox').mockImplementation(scrolled)
+  vi.spyOn(VerticalScroll, 'into').mockImplementation(scrolled)
 })
 
 afterEach(async () => {
@@ -153,9 +139,13 @@ describe('find in a note', () => {
     const { s, ed } = await mounted()
     s.setMarkResult(FIND_FEATURE, { count: 2, blocks: [{ blockId: 'a1', marks: [mark('part\nsecond', 0, 'prose'), mark('answer', 1, 'prose')] }] })
     const ranges = Array.from(/** @type {Set<Range>} */ (fake.registry.get('sieve-find')))
-    const second = ed.view.domAtPos(textStart(ed, 'second answer')).node
-    expect(ranges.map((r) => r.toString())).toEqual(['answer'])
-    expect(second.contains(ranges[0].startContainer) || second === ranges[0].startContainer).toBe(true)
+    const first = ed.view.nodeDOM(textStart(ed, 'first answer') - 1)
+    const second = ed.view.nodeDOM(textStart(ed, 'second answer') - 1)
+    expect([first.tagName, second.tagName, first === second]).toEqual(['P', 'P', false])
+    const [across, answer] = ranges
+    expect(ranges.map((r) => r.toString())).toEqual(['partsecond', 'answer'])
+    expect([first.contains(across.startContainer), second.contains(across.endContainer)]).toEqual([true, true])
+    expect(second.contains(answer.startContainer)).toBe(true)
   })
 
   it('lands a new search on its first match, shown as current and not brought into view', async () => {
@@ -230,6 +220,32 @@ describe('find in a note', () => {
     expect(fake.find()).toEqual({ all: expect.arrayContaining(['codeword']), current: ['codeword'] })
   })
 
+
+  it('does no work for marks while it holds none, and stands in for native prose when a result arrives', async () => {
+    const { s, ed } = await mounted()
+    const drawn = ed.drawnBlocks
+    const added = vi.spyOn(drawn, 'add'), redrawn = vi.spyOn(drawn, 'redrawn'), redraw = vi.spyOn(NativeProseMarks.prototype, 'redraw')
+    ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, textStart(ed, 'paragraph above'))).insertText('typed '))
+    await settle()
+    expect([added.mock.calls.length, redrawn.mock.calls.length, redraw.mock.calls.length]).toEqual([0, 0, 0])
+    expect(NATIVE.map((id) => drawn.of(id))).toEqual(NATIVE.map(() => null))
+    s.setMarkResult(FIND_FEATURE, RESULT)
+    expect(NATIVE.map((id) => drawn.of(id) instanceof NativeProseMarks)).toEqual(NATIVE.map(() => true))
+    s.setMarkResult(FIND_FEATURE, { count: 0, blocks: [] })
+    expect(NATIVE.map((id) => drawn.of(id))).toEqual(NATIVE.map(() => null))
+  })
+
+  it('with marks held, draws again only the paragraph an edit changed', async () => {
+    const { s, ed } = await mounted()
+    s.setMarkResult(FIND_FEATURE, RESULT)
+    const redraw = vi.spyOn(NativeProseMarks.prototype, 'redraw')
+    const told = vi.spyOn(ed.drawnBlocks, 'redrawn')
+    ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, textStart(ed, 'the paragraph below'))).insertText('typed '))
+    await settle()
+    expect(redraw.mock.contexts).toEqual([ed.drawnBlocks.of('b2')])
+    expect(told).not.toHaveBeenCalled()
+    expect(fake.find().all.sort()).toEqual([...DRAWN].sort())
+  })
   it('stops drawing a prose block that leaves the document', async () => {
     const { s, ed } = await mounted()
     s.setMarkResult(FIND_FEATURE, RESULT)

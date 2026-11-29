@@ -2,9 +2,10 @@
 // DrawnBlocks — the renderers of the blocks one mounted lens has drawn, by
 // block id. A lens owns one for as long as it is mounted and hands it to every
 // renderer it creates (BlockRenderer's `drawnBlocks` option); a renderer adds
-// itself under its block's id when it renders and removes itself when it is
-// destroyed. A child block drawn by its parent's renderer is here under its own
-// id, exactly as a top-level block is.
+// itself under its block's id when it first renders, says it drew again when
+// it renders again, and removes itself when it is destroyed. A child block
+// drawn by its parent's renderer is here under its own id, exactly as a
+// top-level block is.
 //
 // It holds no blocks and no marks: the model is the blocks, and this is what
 // one lens drew of them.
@@ -19,7 +20,7 @@
 
 export class DrawnBlocks {
   /** @type {Map<string, MarkDrawer>} */ #byId = new Map()
-  /** @type {Set<(id: string, drawer: MarkDrawer) => void>} */ #onAdded = new Set()
+  /** @type {Set<(id: string, drawer: MarkDrawer) => void>} */ #watchers = new Set()
 
   /**
    * Records that `drawer` drew block `id`, replacing any earlier one, and tells
@@ -29,7 +30,17 @@ export class DrawnBlocks {
   add(id, drawer) {
     if (!id) return
     this.#byId.set(id, drawer)
-    for (const listener of this.#onAdded) listener(id, drawer)
+    this.#tell(id, drawer)
+  }
+
+  /**
+   * Tells every watcher that what drew block `id` drew it again, over DOM that
+   * holds none of what it painted before. Nothing is told when nothing drew it.
+   * @param {string} id
+   */
+  redrawn(id) {
+    const drawer = id ? this.#byId.get(id) : undefined
+    if (drawer) this.#tell(id, drawer)
   }
 
   /**
@@ -45,12 +56,18 @@ export class DrawnBlocks {
   of(id) { return this.#byId.get(id) || null }
 
   /**
-   * Tells `listener` of every drawer added from now on.
+   * Tells `listener` of every drawer added, and every drawer that drew again,
+   * from now on.
    * @param {(id: string, drawer: MarkDrawer) => void} listener
    * @returns {() => void} stops telling it
    */
   watch(listener) {
-    this.#onAdded.add(listener)
-    return () => { this.#onAdded.delete(listener) }
+    this.#watchers.add(listener)
+    return () => { this.#watchers.delete(listener) }
+  }
+
+  /** @param {string} id @param {MarkDrawer} drawer */
+  #tell(id, drawer) {
+    for (const listener of this.#watchers) listener(id, drawer)
   }
 }

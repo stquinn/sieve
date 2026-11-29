@@ -31,6 +31,18 @@ describe('DrawnBlocks', () => {
     expect(heard).toEqual(['a'])
   })
 
+  it('tells a watcher a held drawer drew again, under its own word, and tells nothing for a block nothing drew', () => {
+    const drawn = new DrawnBlocks()
+    const a = drawer()
+    drawn.add('a', a)
+    /** @type {Array<[string, any]>} */ const heard = []
+    drawn.watch((id, d) => heard.push([id, d]))
+    drawn.redrawn('a')
+    drawn.redrawn('unseen')
+    expect(heard).toEqual([['a', a]])
+    expect(drawn.of('unseen')).toBe(null)
+  })
+
   it('holds a renderer handed it from when it renders until it is destroyed', () => {
     const drawn = new DrawnBlocks()
     const r = new ProseRenderer(new SieveBlock('prose', { id: 'p1', content: 'x' }), null, undefined, { drawnBlocks: drawn })
