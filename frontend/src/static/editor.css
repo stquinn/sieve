@@ -1790,13 +1790,16 @@ pre.tiptap-code-block code {
 
 /* ── Find marks ──────────────────────────────────────────────────────────
    TWO TIERS, painted by TextHighlights through the CSS Custom Highlight API,
-   which takes colours and no box. Every match carries a weak tint — enough to
-   count while reading, not enough to compete. The one the reader stands on
-   carries a solid fill and the flipped text colour, because it is the only one
-   that has to be picked out of the others at a glance. ───────────────────── */
+   which takes colours and no box. Every match carries a yellow fill strong
+   enough to be found by eye on any surface it lands on, the accent-tinted
+   bubble of a question included, with the text colour stated so it stays
+   readable there. The one the reader stands on carries a solid fill in another
+   hue and the flipped text colour, so it is told from the others at a glance.
+   ───────────────────────────────────────────────────────────────────────── */
 
 ::highlight(sieve-find) {
-  background-color: color-mix(in srgb, var(--theme-accentPrimary) 22%, transparent);
+  background-color: color-mix(in srgb, var(--theme-accentYellow) 55%, transparent);
+  color: var(--theme-text);
 }
 ::highlight(sieve-find-current) {
   background-color: var(--theme-accentOrange);
