@@ -90,11 +90,11 @@ func (c documentContent) readContainer(uuid string, tab domain.Tab) (protocol.Do
 		return protocol.DocumentContent{}, false
 	}
 	content := protocol.DocumentContent{
-		Mode:   "wysiwyg",
-		UUID:   uuid,
-		Kind:   blocks[0].Kind,
-		Scroll: tab.Scroll,
-		Blocks: blocks,
+		Mode:      "wysiwyg",
+		UUID:      uuid,
+		Kind:      blocks[0].Kind,
+		Scroll:    tab.Scroll,
+		Blocks:    blocks,
 		Abilities: c.abilities(uuid),
 	}
 	if version, stored := c.sp.Editor.ContainerVersion(uuid); stored {

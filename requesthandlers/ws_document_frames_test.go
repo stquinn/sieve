@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -80,6 +81,9 @@ func TestWS_Load_AnswersWithTheChannelsDocument(t *testing.T) {
 	blocks, _ := reply["blocks"].([]interface{})
 	if len(blocks) == 0 {
 		t.Errorf("wysiwyg load must carry the block list, got %v", reply["blocks"])
+	}
+	if want := map[string]interface{}{"find": true, "replace": true, "spell-check": true}; !reflect.DeepEqual(reply["abilities"], want) {
+		t.Errorf("abilities = %v, want a document's: %v", reply["abilities"], want)
 	}
 	closeAndSettle(c)
 }
@@ -602,6 +606,9 @@ func TestWS_BlockContainer_LoadsItsBlockAndRefusesEdits(t *testing.T) {
 	}
 	if first, _ := blocks[0].(map[string]interface{}); first["id"] != uuid {
 		t.Errorf("block id = %v, want the container's uuid", first["id"])
+	}
+	if want := map[string]interface{}{"find": true, "replace": false, "spell-check": false}; !reflect.DeepEqual(reply["abilities"], want) {
+		t.Errorf("abilities = %v, want a read-only text-bearing container's: %v", reply["abilities"], want)
 	}
 
 	// An ack names its refusal in "error"; a frame with no ack is answered by an

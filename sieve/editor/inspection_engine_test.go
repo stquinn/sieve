@@ -2,6 +2,7 @@ package editor
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -1121,6 +1122,215 @@ func TestInspectionEngine_ReplaceAllActsOnlyOnAnEnabledSearch(t *testing.T) {
 				if _, kept := held[forgotten]; kept {
 					t.Errorf("the engine remembers %+v, want %q consumed", held, forgotten)
 				}
+			}
+		})
+	}
+}
+
+// inspectedContainer is one container open on an engine wired as the
+// composition root wires it, spelling switched on for the workspace and find
+// registered per channel, plus the elements of its exchanges by role.
+type inspectedContainer struct {
+	engine    *InspectionEngine
+	es        *EditorService
+	uuid      string
+	questions []string // the question element of each exchange, in order
+	answers   []string // the answer element of each exchange, in order
+}
+
+// openInspected opens exchanges, each an answered ai-block, either as a chat or
+// as a document whose body is lead, then the exchanges, then tail (each prose).
+func openInspected(t *testing.T, asChat bool, lead, tail string, exchanges ...domain.SieveBlock) inspectedContainer {
+	t.Helper()
+	// A run never finishes while the test reads: an exchange left being answered
+	// stays so until the test ends.
+	done := make(chan struct{})
+	es, chats, _, uuid := newChatEditor(t, func(domain.Exchange) (string, error) { <-done; return "", nil })
+	t.Cleanup(func() { close(done) })
+	got := inspectedContainer{es: es}
+	for _, ex := range exchanges {
+		got.questions = append(got.questions, ex.Elements(block.QuestionAttr)[0].ID)
+		got.answers = append(got.answers, ex.Elements(block.AnswerAttr)[0].ID)
+	}
+	if asChat {
+		c, err := chats.Load(uuid)
+		if err != nil {
+			t.Fatalf("Load chat: %v", err)
+		}
+		c.SetExchanges(exchanges)
+		if _, err := chats.Save(c); err != nil {
+			t.Fatalf("Save chat: %v", err)
+		}
+	} else {
+		blocks := append([]domain.SieveBlock{domain.NewSieveBlock(block.KindProse, proseA, map[string]interface{}{"content": lead})}, exchanges...)
+		blocks = append(blocks, domain.NewSieveBlock(block.KindProse, proseB, map[string]interface{}{"content": tail}))
+		body, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize(blocks)
+		if err != nil {
+			t.Fatalf("Serialize: %v", err)
+		}
+		doc, err := es.documents.New()
+		if err != nil {
+			t.Fatalf("New doc: %v", err)
+		}
+		doc.SetBody([]byte(body))
+		if doc, err = es.documents.Save(doc); err != nil {
+			t.Fatalf("Save doc: %v", err)
+		}
+		uuid = doc.UUID()
+	}
+	if err := es.Open(uuid); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	got.uuid = uuid
+	got.engine = NewInspectionEngine(es)
+	got.engine.Register(NewSpellInspector(testSpell, got.engine), ScopeWorkspace)
+	got.engine.Register(NewFindInspector(es), ScopeDocument)
+	if err := got.engine.SetWorkspaceFeature(domain.FeatureSpellCheck, true, nil); err != nil {
+		t.Fatalf("enable spelling: %v", err)
+	}
+	es.SetInspectionEngine(got.engine)
+	return got
+}
+
+// find switches find on for the container with term and drains what it seeds.
+func (c inspectedContainer) find(t *testing.T, clock *fakeClock, term string) {
+	t.Helper()
+	if err := c.engine.SetDocumentFeature(c.uuid, domain.FeatureFind, true, map[string]any{findTerm: term}); err != nil {
+		t.Fatalf("enable find: %v", err)
+	}
+	clock.fire()
+}
+
+// lastWhole is the last complete frame find sent, as its block ids and count.
+func lastWhole(t *testing.T, notifier *recordingNotifier) ([]string, int) {
+	t.Helper()
+	frames := notifier.framesFor(domain.FeatureFind)
+	if len(frames) == 0 {
+		t.Fatal("find sent nothing")
+	}
+	last := frames[len(frames)-1]
+	if !last.complete {
+		t.Fatalf("find sent a frame that is not complete: %+v", last)
+	}
+	var ids []string
+	count := 0
+	for _, b := range last.blocks {
+		ids = append(ids, b.BlockID)
+		count += len(b.Marks)
+	}
+	return ids, count
+}
+
+// Find reads every block that bears text at any depth, an exchange's question
+// and answer elements under their own ids, and delivers its result whole: one
+// complete frame, the blocks in reading order, the count across them.
+func TestInspectionEngine_FindDeliversOneWholeResultInReadingOrder(t *testing.T) {
+	first, second := answeredExchange("the question", "the answer"), answeredExchange("unrelated", "the final answer")
+	for _, asChat := range []bool{true, false} {
+		t.Run(map[bool]string{true: "chat", false: "document"}[asChat], func(t *testing.T) {
+			c := openInspected(t, asChat, "the lead", "the tail", first, second)
+			clock, notifier := staged(c.engine)
+			c.find(t, clock, "the")
+
+			want := []string{c.questions[0], c.answers[0], c.answers[1]}
+			if !asChat {
+				want = append(append([]string{proseA}, want...), proseB)
+			}
+			ids, count := lastWhole(t, notifier)
+			if strings.Join(ids, ",") != strings.Join(want, ",") || count != len(want) {
+				t.Errorf("find result = %v (%d marks), want %v (%d)", ids, count, want, len(want))
+			}
+			if frames := notifier.framesFor(domain.FeatureFind); len(frames) != 1 {
+				t.Errorf("find sent %d frames for one search, want one", len(frames))
+			}
+		})
+	}
+}
+
+// Spelling needs text that can be written: it pushes nothing to a chat, and
+// nothing for the elements of an ai-block in a document, while the document's
+// own prose is still checked.
+func TestInspectionEngine_SpellingRunsOnlyWhereTextCanBeWritten(t *testing.T) {
+	ex := answeredExchange("a helllo asked", "a helllo answered")
+	for _, asChat := range []bool{true, false} {
+		t.Run(map[bool]string{true: "chat", false: "document"}[asChat], func(t *testing.T) {
+			c := openInspected(t, asChat, "a helllo here", "fine", ex)
+			clock, notifier := staged(c.engine)
+			c.engine.CheckAndPush(c.uuid)
+			clock.fire()
+
+			for _, id := range []string{c.questions[0], c.answers[0]} {
+				if _, pushed := notifier.forBlock(id); pushed {
+					t.Errorf("spelling pushed marks for element %s, whose text nobody can correct", id)
+				}
+			}
+			_, pushed := notifier.forBlock(proseA)
+			if pushed == asChat {
+				t.Errorf("the document's prose pushed=%v, want %v", pushed, !asChat)
+			}
+		})
+	}
+}
+
+// While an answer streams, each block added to it re-inspects the exchange, so
+// its matches arrive as the text does; an answer started over leaves nothing of
+// the old one in the next result.
+func TestInspectionEngine_AnAnswerIsReinspectedAsItStreams(t *testing.T) {
+	ex := answeredExchange("the question", "the first answer")
+	ex.Attrs["status"] = block.BlockStatusDispatched
+	c := openInspected(t, true, "", "", ex)
+	clock, notifier := staged(c.engine)
+	c.find(t, clock, "the")
+	exchange := domain.Exchange{Container: c.uuid, Block: ex.ID}
+
+	more := domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "and the rest"})
+	if err := c.es.AppendToAnswer(exchange, more, false); err != nil {
+		t.Fatalf("AppendToAnswer: %v", err)
+	}
+	clock.fire()
+	if ids, _ := lastWhole(t, notifier); strings.Join(ids, ",") != strings.Join([]string{c.questions[0], c.answers[0], more.ID}, ",") {
+		t.Errorf("after an answer block streamed in, result = %v", ids)
+	}
+
+	again := domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "nothing here"})
+	if err := c.es.AppendToAnswer(exchange, again, true); err != nil {
+		t.Fatalf("AppendToAnswer startOver: %v", err)
+	}
+	clock.fire()
+	if ids, count := lastWhole(t, notifier); strings.Join(ids, ",") != c.questions[0] || count != 1 {
+		t.Errorf("after the answer started over, result = %v (%d marks), want the question alone", ids, count)
+	}
+}
+
+// AbilitiesOf derives a container's abilities from its session's traits and
+// each inspector's declared needs; with no session open there are none.
+func TestInspectionEngine_AbilitiesOfDerivesFromTheSessionsTraits(t *testing.T) {
+	c := openInspected(t, true, "", "", answeredExchange("q", "a"))
+	doc := openInspected(t, false, "lead", "tail")
+	const textNode, otherNode = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4b10", "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4b11"
+	c.es.mu.Lock()
+	c.es.sessions[textNode] = &nodeSession{blk: domain.SieveBlock{ID: textNode, Kind: block.KindProse}}
+	c.es.sessions[otherNode] = &nodeSession{blk: domain.SieveBlock{ID: otherNode, Kind: "no-such-kind"}}
+	c.es.mu.Unlock()
+
+	all := func(find, replace, spell bool) map[string]bool {
+		return map[string]bool{domain.FeatureFind: find, domain.AbilityReplace: replace, domain.FeatureSpellCheck: spell}
+	}
+	for _, tc := range []struct {
+		name   string
+		engine *InspectionEngine
+		uuid   string
+		want   map[string]bool
+	}{
+		{"a document", doc.engine, doc.uuid, all(true, true, true)},
+		{"a chat", c.engine, c.uuid, all(true, false, false)},
+		{"a node of a text-bearing kind", c.engine, textNode, all(true, false, false)},
+		{"a node of another kind", c.engine, otherNode, all(false, false, false)},
+		{"nothing open", c.engine, testMissingUUID, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.engine.AbilitiesOf(tc.uuid); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("AbilitiesOf = %v, want %v", got, tc.want)
 			}
 		})
 	}

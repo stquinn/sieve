@@ -12,6 +12,7 @@ import (
 
 	"sieve/ident"
 	"sieve/sieve/block"
+	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
 	"sieve/sieve/services"
 )
@@ -535,5 +536,34 @@ func TestChatSession_TheListOnlyGrows(t *testing.T) {
 	stored, _ := chats.Load(uuid)
 	if got := stored.Exchanges(); len(got) != 2 || got[1].Status() != block.BlockStatusComplete || fmt.Sprint(answerTexts(got[1])) != fmt.Sprint([]string{"An answer."}) {
 		t.Errorf("the stranded exchange was not run again on open: %+v", got)
+	}
+}
+
+// Each session kind states what its container is; a session holding one block
+// holds text when its kind bears text or holds children, asked of the kind.
+func TestSessions_StateTheirTraits(t *testing.T) {
+	resetRegistry()
+	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
+	t.Cleanup(resetRegistry)
+	readOnly := func(holds bool) domain.ContainerTraits {
+		return domain.ContainerTraits{HoldsText: holds, ReadOnly: true}
+	}
+	for _, tc := range []struct {
+		name    string
+		session session
+		want    domain.ContainerTraits
+	}{
+		{"a document", documentSession{}, domain.ContainerTraits{HoldsText: true}},
+		{"a chat", chatSession{}, readOnly(true)},
+		{"a block of a text-bearing kind", &nodeSession{blk: domain.SieveBlock{Kind: block.KindProse}}, readOnly(true)},
+		{"a block of a parent kind", &nodeSession{blk: domain.SieveBlock{Kind: block.KindAIBlock}}, readOnly(true)},
+		{"a block of any other kind", &nodeSession{blk: domain.SieveBlock{Kind: "no-such-kind"}}, readOnly(false)},
+		{"a stored block of any other kind", &containerSession{container: domain.NewBlockContainer(nil, domain.SieveBlock{Kind: "no-such-kind"})}, readOnly(false)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.session.traits(); got != tc.want {
+				t.Errorf("traits = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }

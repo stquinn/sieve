@@ -59,6 +59,10 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
 and every operation on it. Also `Address`, `Buffer`, `Note`, `Session`, `Settings`, `Categories`,
 `ImageAsset`, `FilingRecommendation`, `ImageDesc`, `LinkPreviewResult`, `Candidate`.
 
+`ContainerTraits` is what a container is to a text service (`HoldsText`, `ReadOnly`), stated by the
+session type holding it open; an `Ability` (`find`, `replace`, `spell-check`) names what it needs of
+those traits, and `ContainerTraits.Offers` decides it. `BlockMarks` is one feature's marks for one block.
+
 ### `sieve/services/` — persistence
 
 `DocumentService`, `AssetService`, `StateService`, `JobTracker`, `JobEngine`, `LinkPreviewService`,
@@ -71,6 +75,9 @@ a sibling of `Document`. `BlockContainerService` parses and renders a `domain.Bl
 
 `DocumentCodec`, `RegionScanner`, `ShadowDocument`, `Registry` (which owns any reading of a block
 that depends on what its kind can do), `ports.go`, `processor_registry.go`.
+`Registry.TextBearers` is the one walk of every block that bears text at any depth, each with its
+reading and whether it can be written (its kind and every parent above it are `TextUpdater`s); the
+inspection engine, find's replace-all and `EditorService.ReplaceTextBatch` all read through it.
 
 ### `sieve/block/processors/` — one processor per kind
 
