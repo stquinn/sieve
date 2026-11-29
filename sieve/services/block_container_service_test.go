@@ -98,8 +98,9 @@ func newTestContainers(t *testing.T) (*services.BlockContainerService, *filestor
 	return containers, st
 }
 
-// A container is born in the category its kind names and keeps a snapshot per
-// save there unless that category keeps no history; a fresh store finds it by
+// A container is born in the category its kind names, on its kind's shelf there
+// unless the category lays its blocks out flat, and keeps a snapshot per save
+// unless that category keeps no history; a fresh store finds it by
 // uuid and by Find, with its assets, wherever it was born.
 func TestBlockContainer_CreateSaveReloadKeepsVersionsAndAssets(t *testing.T) {
 	for _, tc := range []struct {
@@ -146,9 +147,13 @@ func TestBlockContainer_CreateSaveReloadKeepsVersionsAndAssets(t *testing.T) {
 				t.Fatalf("Save: %v", err)
 			}
 
+			held := filepath.Join(bornIn.Key, kind, uuid)
+			if bornIn.FlatBlocks {
+				held = filepath.Join(bornIn.Key, uuid)
+			}
 			dir, _ := st.DocDirByUUID(uuid)
-			if rel, _ := filepath.Rel(st.Root(), dir); rel != filepath.Join(bornIn.Key, kind, uuid) {
-				t.Errorf("held at %s, want under %s on the shelf of %s", rel, bornIn.Key, kind)
+			if rel, _ := filepath.Rel(st.Root(), dir); rel != held {
+				t.Errorf("held at %s, want %s", rel, held)
 			}
 			written := []string{uuid + ".block", "strokes.jsonl"}
 			snapshots := []string{".history/" + uuid + ".1.block", ".history/" + uuid + ".2.block"}

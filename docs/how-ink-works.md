@@ -56,7 +56,7 @@ Settings shows it as needing a newer Sieve.
 - **`DigitalNoteKind`** — the kind and its `.meta` face. The face carries the note's properties
   (`note_type`; `note_period` when it is a `YYYY-MM` month; `note_properties` = the whole map as
   JSON) and `note_device_id`. It is a `block.CategoryNamer`: its containers are born in
-  `domain.DigitalInk`, `{root}/digitalink/digital-note/{uuid}/`, a category that keeps no version
+  `domain.DigitalInk`, `{root}/digitalink/{uuid}/`, a category that keeps no version
   history. A save still moves the `.meta` version, which is the optimistic lock, but writes no
   snapshot; a note lists no versions and an address pinned to one (`?version=n`) is not found.
 - **Startup move.** `FileStore.MoveKind`, called from `app.go` on every library open after

@@ -313,7 +313,7 @@ func (fs *FileStore) moveStorableDir(src string, to store.Category, wanted func(
 		logger.Warn("filestore: left where it is: holds no content", "dir", src, "type", dm.Type)
 		return false
 	}
-	key, err := fs.contentDirKey(filepath.Base(src), dm.Type, dm.Kind)
+	key, err := fs.contentDirKey(to, filepath.Base(src), dm.Type, dm.Kind)
 	if err != nil {
 		logger.Warn("filestore: left where it is", "dir", src, "err", err)
 		return false

@@ -69,6 +69,10 @@ type Category struct {
 	// The version stamped on every save still moves, because it is the
 	// optimistic lock (ErrStaleStorable). The zero value keeps history.
 	NoHistory bool
+	// FlatBlocks declares that the category's blocks lie directly in it, each in
+	// a directory named by its key, where a category otherwise lays its blocks
+	// out by kind. It is for a category that holds one kind.
+	FlatBlocks bool
 }
 
 // The concrete Category values (Library, WorkingCopy, State) are defined in the

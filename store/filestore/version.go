@@ -16,18 +16,22 @@ import (
 // selected by the glob that found the file, so it is not matched here.
 var snapshotRe = regexp.MustCompile(`^(.+)\.(\d+)\.[^.]+$`)
 
-// keepsHistory reports whether storables of cat are snapshotted. The category
-// PrepareCategory recorded under cat.Key decides, so a Category rebuilt from a
-// path, which carries only Key and Isolation, answers as its declaration does.
-// A category never prepared answers by its own NoHistory.
-func (fs *FileStore) keepsHistory(cat store.Category) bool {
+// declared is cat as PrepareCategory recorded it under cat.Key, so a Category
+// rebuilt from a path, which carries only Key and Isolation, answers as its
+// declaration does. A category never prepared is cat itself.
+func (fs *FileStore) declared(cat store.Category) store.Category {
 	fs.categoryMu.RLock()
-	declared, ok := fs.categories[cat.Key]
-	fs.categoryMu.RUnlock()
-	if ok {
-		cat = declared
+	defer fs.categoryMu.RUnlock()
+	if held, ok := fs.categories[cat.Key]; ok {
+		return held
 	}
-	return !cat.NoHistory
+	return cat
+}
+
+// keepsHistory reports whether storables of cat are snapshotted, as cat is
+// declared.
+func (fs *FileStore) keepsHistory(cat store.Category) bool {
+	return !fs.declared(cat).NoHistory
 }
 
 // historyDir returns the absolute path of the .history directory for a

@@ -13,7 +13,7 @@ import (
 
 var (
 	testBlocks = store.Category{Key: "blocks", DisplayName: "Blocks", MetaEnabled: true, Isolation: store.Shared}
-	testInk    = store.Category{Key: "digitalink", DisplayName: "Digital Ink", MetaEnabled: true, Isolation: store.Shared, NoHistory: true}
+	testInk    = store.Category{Key: "digitalink", DisplayName: "Digital Ink", MetaEnabled: true, Isolation: store.Shared, NoHistory: true, FlatBlocks: true}
 )
 
 // storedContainer is a block container as a migration finds it: {parent}/{uuid}/
@@ -201,6 +201,10 @@ func TestMoveKind(t *testing.T) {
 	shelf := func(fs *filestore.FileStore, cat store.Category, kind string) string {
 		return filepath.Join(fs.Root(), cat.Key, kind)
 	}
+	// inked is where testInk, which lays its blocks out flat, holds the block uuid.
+	inked := func(fs *filestore.FileStore, uuid string) string {
+		return filepath.Join(fs.Root(), testInk.Key, uuid)
+	}
 
 	t.Run("a fresh store moves nothing", func(t *testing.T) {
 		fs := newTestStore(t)
@@ -226,7 +230,7 @@ func TestMoveKind(t *testing.T) {
 			t.Fatalf("moved %d, want 2", moved)
 		}
 		for _, c := range notes {
-			assertWhole(t, filepath.Join(shelf(fs, testInk, kind), c.uuid), c)
+			assertWhole(t, inked(fs, c.uuid), c)
 		}
 		assertWhole(t, other.dir, other)
 		if _, err := os.Stat(shelf(fs, testBlocks, kind)); !os.IsNotExist(err) {
@@ -265,7 +269,7 @@ func TestMoveKind(t *testing.T) {
 			t.Errorf("a second run moved %d", moved)
 		}
 		for _, c := range notes {
-			assertWhole(t, filepath.Join(shelf(fs, testInk, kind), c.uuid), c)
+			assertWhole(t, inked(fs, c.uuid), c)
 		}
 	})
 
@@ -282,7 +286,7 @@ func TestMoveKind(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fs := newTestStore(t)
 			c := writeContainer(t, shelf(fs, testBlocks, kind), tc.kind, tc.metaJSON)
-			target := filepath.Join(shelf(fs, testInk, kind), c.uuid)
+			target := inked(fs, c.uuid)
 			if tc.targetExists {
 				plantTarget(t, target)
 			}
@@ -295,7 +299,7 @@ func TestMoveKind(t *testing.T) {
 			if moved := fs.MoveKind(kind, testBlocks, testInk); moved != want {
 				t.Fatalf("moved %d, want %d", moved, want)
 			}
-			assertWhole(t, filepath.Join(shelf(fs, testInk, kind), movable.uuid), movable)
+			assertWhole(t, inked(fs, movable.uuid), movable)
 			switch {
 			case tc.moves:
 				assertWhole(t, target, c)
