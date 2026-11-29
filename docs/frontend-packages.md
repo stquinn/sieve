@@ -72,7 +72,12 @@ quarantine list names the couplings still to be removed.
 - `abstract-editor.js` — `AbstractEditor`.
 - `abstract-surface.js` — the surface contract every editor's surfaces implement.
 - `mark-cursor.js` — `MarkCursor`, the reader's place in one feature's result (`position`, `step`,
-  `current`); every surface's find verbs delegate to one. It draws nothing and orders nothing.
+  `current`). A new search stands on its first mark. It draws nothing and orders nothing.
+- `mark-delivery.js` — `MarkDelivery`, how every surface delivers a feature's result: each block's
+  marks go to the drawer the lens's `DrawnBlocks` holds for its id, a drawer added later is handed
+  the marks held for it, a block nothing drew is counted and not drawn, and exactly one mark is
+  shown as current. A result arriving reveals nothing; only a step does. The surfaces' find verbs
+  delegate to one, under `FIND_FEATURE` (`contract/container-update-listener.js`).
 - `extensions.js` — custom TipTap extensions (vanilla JS, not in the vendor bundle). Imported by
   `lens/document-editor/note-editor.js`, `lens/document-editor/context-menu.js` and
   `lens/document-editor/surfaces/wysiwyg-surface.js`.
@@ -231,10 +236,14 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
 ### Renderer classes
 
 - `BlockRenderer` base. Its `readOnly` option is the framework flag each kind honours by dropping
-  its own editing/mutating affordances. `setTextMarks(feature, blockId, marks)` draws one
-  feature's marks for a block and `showCurrentMark(feature, blockId, index)` shows one as current;
-  a renderer that drew the block as a child (`ChatMessage`, `QuestionListView`) hands them to
-  that child's renderer.
+  its own editing/mutating affordances. A renderer is one drawn block: `setTextMarks(feature,
+  marks)` draws one feature's complete mark set over what it drew, and draws it again when it
+  redraws its body; `showCurrentMark(feature, index, reveal)` shows one as current, and scrolls only
+  with `reveal`. Handed a `DrawnBlocks` in its options, it adds itself under its block's id when it
+  renders and removes itself in `destroy()`.
+- `drawn-blocks.js`: `DrawnBlocks`, the renderers of the blocks one mounted lens has drawn, by
+  block id. A child block (a question or answer element) is in it under its own id. It holds no
+  blocks and no marks.
 - `RendererStyleRegistry`, `StatusBadge`, `LineGutter`.
 - `QuestionListView`: lens-agnostic drawing of a question's body slot — every element a whole
   block, read-only. A host hands it `QuestionList.drawn(question, container)`: the body slot and
@@ -281,14 +290,13 @@ that classifies them); `action-label.js`; `address-status.js`.
 
 - `html-escape.js`, `job-status.js`, `sanctioned-markdown.js`, `highlighting.js`.
 - `quote-anchor.js`: PM-free quote+occurrence text resolution — the marks anchor that
-  `TextMarkDecorations` (the base under the spell and find decorations) resolves every pushed mark
-  through. It resolves a block id against the node answering to it at any depth: a block's `id`,
-  or the `elementId` a body projection writes on each native node an ai-block's prose answer
-  element parses to (never rendered, never saved). In a note, a mark set for a node ProseMirror
-  holds is decorated; any other goes to the node views' renderers.
-- `text-highlights.js`: `TextHighlights`, how a plain renderer paints marks: resolved through
-  `QuoteAnchor` in one element and drawn with the CSS Custom Highlight API
-  (`::highlight(sieve-find)`, `::highlight(sieve-find-current)`).
+  `TextMarkDecorations` (the base under the spell decorations) resolves every pushed mark through,
+  against top-level blocks, and that `TextHighlights` resolves find's marks through.
+- `text-highlights.js`: `TextHighlights`, how a renderer paints marks: resolved through
+  `QuoteAnchor` in one element, read with a newline between block-level children, and drawn with
+  the CSS Custom Highlight API (`::highlight(sieve-find)`, `::highlight(sieve-find-current)`).
+  ProseMirror draws no find match: in a note, a prose block ProseMirror draws natively is drawn
+  by `native-prose-marks.js`, its stand-in in `DrawnBlocks`.
 - `vendor-libs.js`: the bundled non-PM lib seam.
 
 ### Ink

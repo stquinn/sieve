@@ -1269,7 +1269,10 @@ opens the whole find-and-replace surface, as every editor's Mod+F does.
 Mod+F opens the bar only where the active container's abilities say `find`,
 and the Replace row is shown only where they say `replace`: a chat is
 searched and highlighted, never rewritten. The count and the order the verbs
-walk are the backend's result, held by the lens's `MarkCursor`.
+walk are the backend's result, held by the lens's `MarkCursor`. A new search
+stands on its first match (`1 of N`); a result arriving never scrolls, only
+`next`/`prev` do. `next` and `prev` do nothing where the container does not
+offer `find`, and a bar left open does not arm such a container on a tab change.
 
 **The bar's own keys never reach the editor.** Enter (next), Shift+Enter
 (previous) and Escape (close) are handled on the bar's own inputs, which live
