@@ -1266,6 +1266,10 @@ buttons including the "n of m" refresh) via
 OPEN it (conventional "start searching") rather than silently advancing a hidden
 search. Replace is inside the bar rather than a menu row of its own: one chord
 opens the whole find-and-replace surface, as every editor's Mod+F does.
+Mod+F opens the bar only where the active container's abilities say `find`,
+and the Replace row is shown only where they say `replace`: a chat is
+searched and highlighted, never rewritten. The count and the order the verbs
+walk are the backend's result, held by the lens's `MarkCursor`.
 
 **The bar's own keys never reach the editor.** Enter (next), Shift+Enter
 (previous) and Escape (close) are handled on the bar's own inputs, which live

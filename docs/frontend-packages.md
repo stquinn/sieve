@@ -47,7 +47,11 @@ It is a LEAF: it imports nothing, pinned by `frontend/test/contract-purity.test.
 - `BlockChannel` / `WsDial`.
 - `DocumentService` is THE document vocabulary: every frame shape, ack/reply pattern, timeout and
   both HTTP halves, uuid-addressed and stateless. A wire change is `sieve/protocol/` + this file.
-- `ContainerModel` is the client's ONE follower of a container.
+- `ContainerModel` is the client's ONE follower of a container. `getAbilities()` is the load
+  answer's `abilities` (the generated `Ability` words; absent is false), passed on by every
+  provider adapter. A `text-marks` frame is folded by its own word: a complete one replaces the
+  feature's whole result in the order it came, any other only the blocks it names; a listener gets
+  `onMarksChanged` per block touched, then `onMarkResult(feature, {count, blocks})`.
 - `ContainerModelFeed` / `ProviderAdapter` / `BlockProviderAdapter` / `WholeContentAdapter` /
   `InkProviderAdapter` / `ChatProviderAdapter` are the wall: guards and ack settling over (model, `DocumentService`),
   computing nothing. `ProviderAdapter` delivers every container's feed, and a kind's adapter
@@ -67,6 +71,8 @@ quarantine list names the couplings still to be removed.
   dispatch, the presence seam, and `reveal(leaf, seek)`.
 - `abstract-editor.js` — `AbstractEditor`.
 - `abstract-surface.js` — the surface contract every editor's surfaces implement.
+- `mark-cursor.js` — `MarkCursor`, the reader's place in one feature's result (`position`, `step`,
+  `current`); every surface's find verbs delegate to one. It draws nothing and orders nothing.
 - `extensions.js` — custom TipTap extensions (vanilla JS, not in the vendor bundle). Imported by
   `lens/document-editor/note-editor.js`, `lens/document-editor/context-menu.js` and
   `lens/document-editor/surfaces/wysiwyg-surface.js`.
@@ -225,7 +231,10 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
 ### Renderer classes
 
 - `BlockRenderer` base. Its `readOnly` option is the framework flag each kind honours by dropping
-  its own editing/mutating affordances.
+  its own editing/mutating affordances. `setTextMarks(feature, blockId, marks)` draws one
+  feature's marks for a block and `showCurrentMark(feature, blockId, index)` shows one as current;
+  a renderer that drew the block as a child (`ChatMessage`, `QuestionListView`) hands them to
+  that child's renderer.
 - `RendererStyleRegistry`, `StatusBadge`, `LineGutter`.
 - `QuestionListView`: lens-agnostic drawing of a question's body slot — every element a whole
   block, read-only. A host hands it `QuestionList.drawn(question, container)`: the body slot and
@@ -274,6 +283,9 @@ that classifies them); `action-label.js`; `address-status.js`.
 - `quote-anchor.js`: PM-free quote+occurrence text resolution — the marks anchor that
   `TextMarkDecorations` (the base under the spell and find decorations) resolves every pushed mark
   through.
+- `text-highlights.js`: `TextHighlights`, how a plain renderer paints marks: resolved through
+  `QuoteAnchor` in one element and drawn with the CSS Custom Highlight API
+  (`::highlight(sieve-find)`, `::highlight(sieve-find-current)`).
 - `vendor-libs.js`: the bundled non-PM lib seam.
 
 ### Ink

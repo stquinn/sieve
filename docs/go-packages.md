@@ -77,7 +77,10 @@ a sibling of `Document`. `BlockContainerService` parses and renders a `domain.Bl
 that depends on what its kind can do), `ports.go`, `processor_registry.go`.
 `Registry.TextBearers` is the one walk of every block that bears text at any depth, each with its
 reading and whether it can be written (its kind and every parent above it are `TextUpdater`s); the
-inspection engine, find's replace-all and `EditorService.ReplaceTextBatch` all read through it.
+inspection engine reads the blocks it inspects through it. `Registry.TextPlaces` is the same walk
+from the kinds alone (id, root, writability, no text read and no block copied): reading order for a
+whole result, and the lookup `ReplaceTextBatch` and replace-all make. `Registry.Holds` says whether
+a top-level block is or holds an id.
 
 ### `sieve/block/processors/` — one processor per kind
 
