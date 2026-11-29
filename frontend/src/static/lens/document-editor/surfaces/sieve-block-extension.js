@@ -679,7 +679,7 @@ class NodeViewRegistry {
           // provider (its outbound verbs go inert), no identity in its DOM, no
           // chrome, and none of the framework's block verbs.
           var elementMode = NodeViewRegistry.isElementPosition(editorPane, getPos)
-          var renderOptions = Object.freeze({ readOnly: elementMode })
+          var renderOptions = Object.freeze({ readOnly: elementMode, drawnBlocks: editorPane.drawnBlocks || null })
 
           var blockCtx = {
             id: node.attrs.id,

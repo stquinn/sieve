@@ -35,6 +35,17 @@ describe('TextHighlights', () => {
     expect(fake.find().all).toEqual(['two\nthree', 'one two'])
   })
 
+  it('reads a part handed as several elements as one reading, in the order handed', () => {
+    const fake = new FakeHighlights()
+    const h = new TextHighlights(fake.registry)
+    const host = drawn('<h2>the pool</h2><p>other</p><p>the pool again</p>')
+    const [heading, , last] = Array.from(host.children)
+    h.draw('find', { prose: [heading, last] }, [mark('pool', 1, 'prose'), mark('pool the', 0, 'prose'), mark('other', 0, 'prose')])
+    const ranges = Array.from(/** @type {Set<Range>} */ (fake.registry.get('sieve-find')))
+    expect(ranges.map((r) => r.toString())).toEqual(['pool'])
+    expect(last.contains(ranges[0].startContainer)).toBe(true)
+  })
+
   it('shows one mark as current, and a new set or null takes it off', () => {
     const fake = new FakeHighlights()
     const h = new TextHighlights(fake.registry)

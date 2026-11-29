@@ -11,7 +11,8 @@
 // A mark is resolved by name (QuoteAnchor) in the reading of the PART its
 // `class` says it is in: the element the renderer handed for that class, read
 // as its text with a newline between block-level elements — the newline the
-// document's FlatText joins textblocks with — and at each `<br>`. A mark whose
+// document's FlatText joins textblocks with — and at each `<br>`. A part handed
+// as several elements reads as each in turn, joined the same way. A mark whose
 // part was not handed, or whose quote does not resolve there, is not drawn.
 
 import { QuoteAnchor } from './quote-anchor.js'
@@ -19,7 +20,7 @@ import { QuoteAnchor } from './quote-anchor.js'
 /** @typedef {import('../contract/container-update-listener.js').SieveTextMark} SieveTextMark */
 /** @typedef {{add: (r: Range) => any, delete: (r: Range) => any, priority?: number}} HighlightLike */
 /** @typedef {{get: (name: string) => any, set: (name: string, h: any) => any}} HighlightRegistry */
-/** @typedef {Readonly<Record<string, Element|null|undefined>>} TextParts  a mark's class → the element holding that part's text */
+/** @typedef {Readonly<Record<string, Element|ReadonlyArray<Element>|null|undefined>>} TextParts  a mark's class → the element, or the elements in reading order, holding that part's text */
 /** @typedef {{parts: TextParts, marks: ReadonlyArray<Readonly<SieveTextMark>>, ranges: Map<number, Range>, current: number|null}} FeaturePaint */
 
 /** One text node's place in a part's reading. @typedef {{node: Text, start: number, end: number}} TextSpan */
@@ -152,13 +153,15 @@ export class TextHighlights {
       else byPart.set(part, [{ mark, index }])
     })
     for (const [part, entries] of byPart) {
-      const el = parts[part]
-      if (!el) continue
-      const { text, spans } = TextHighlights.#read(el)
+      const held = parts[part]
+      /** @type {ReadonlyArray<Element>} */
+      const roots = !held ? [] : Array.isArray(held) ? held : [/** @type {Element} */ (held)]
+      if (!roots.length) continue
+      const { text, spans } = TextHighlights.#read(roots)
       const resolved = QuoteAnchor.spansFor(text, entries.map((e) => e.mark))
       for (const at of resolved) {
         const entry = /** @type {{mark: any, index: number}} */ (entries.find((e) => e.mark === at.mark))
-        const range = TextHighlights.#range(el, spans, at.start, at.end)
+        const range = TextHighlights.#range(roots[0], spans, at.start, at.end)
         if (range) ranges.set(entry.index, range)
       }
     }
@@ -166,28 +169,30 @@ export class TextHighlights {
   }
 
   /**
-   * An element's reading and where each of its text nodes sits in it.
-   * @param {Element} root @returns {{text: string, spans: TextSpan[]}}
+   * The elements' reading, each in turn, and where each of their text nodes
+   * sits in it.
+   * @param {ReadonlyArray<Element>} roots @returns {{text: string, spans: TextSpan[]}}
    */
-  static #read(root) {
+  static #read(roots) {
     /** @type {TextSpan[]} */ const spans = []
     let text = ''
     /** @type {Element|null} */ let lastBlock = null
-    const doc = root.ownerDocument
-    const walker = doc.createTreeWalker(root, 5 /* SHOW_ELEMENT | SHOW_TEXT */)
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (node.nodeType === 1) {
-        if (/** @type {Element} */ (node).tagName === 'BR') text += '\n'
-        continue
+    for (const root of roots) {
+      const walker = root.ownerDocument.createTreeWalker(root, 5 /* SHOW_ELEMENT | SHOW_TEXT */)
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.nodeType === 1) {
+          if (/** @type {Element} */ (node).tagName === 'BR') text += '\n'
+          continue
+        }
+        const t = /** @type {Text} */ (node)
+        if (TextHighlights.#isLayout(t)) continue
+        const value = t.data
+        const block = TextHighlights.#blockOf(t, root)
+        if (lastBlock && block !== lastBlock && text && !text.endsWith('\n')) text += '\n'
+        lastBlock = block
+        spans.push({ node: t, start: text.length, end: text.length + value.length })
+        text += value
       }
-      const t = /** @type {Text} */ (node)
-      if (TextHighlights.#isLayout(t)) continue
-      const value = t.data
-      const block = TextHighlights.#blockOf(t, root)
-      if (lastBlock && block !== lastBlock && text && !text.endsWith('\n')) text += '\n'
-      lastBlock = block
-      spans.push({ node: t, start: text.length, end: text.length + value.length })
-      text += value
     }
     return { text, spans }
   }

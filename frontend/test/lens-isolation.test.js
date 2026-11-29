@@ -188,11 +188,11 @@ describe('lens/ is reachable-from nothing but contract/, renderers/ and the libr
       path.join('lens', 'document-editor', 'surfaces', 'cell-selection-guard.js'),
       path.join('lens', 'document-editor', 'surfaces', 'code-format-action.js'),
       path.join('lens', 'document-editor', 'surfaces', 'command-verb-decoration.js'),
-      path.join('lens', 'document-editor', 'surfaces', 'find-decoration.js'),
       path.join('lens', 'document-editor', 'surfaces', 'flat-text.js'),
       path.join('lens', 'document-editor', 'surfaces', 'markdown-surface.js'),
       path.join('lens', 'document-editor', 'surfaces', 'mention-decoration.js'),
       path.join('lens', 'document-editor', 'surfaces', 'mention-ranges.js'),
+      path.join('lens', 'document-editor', 'surfaces', 'native-prose-marks.js'),
       path.join('lens', 'document-editor', 'surfaces', 'node-views', 'ai-block-node-view.js'),
       path.join('lens', 'document-editor', 'surfaces', 'node-views', 'code-node-view.js'),
       path.join('lens', 'document-editor', 'surfaces', 'node-views', 'diagram-node-view.js'),
@@ -231,6 +231,7 @@ describe('lens/ is reachable-from nothing but contract/, renderers/ and the libr
       path.join('lens', 'ink', 'transcript-surface.js'),
       path.join('lens', 'lens.js'),
       path.join('lens', 'mark-cursor.js'),
+      path.join('lens', 'mark-delivery.js'),
       path.join('lens', 'outline', 'outline-lens.js'),
       path.join('lens', 'prompt', 'prompt-editor.js'),
     ])
@@ -301,9 +302,9 @@ describe.each([
   ['the ink lenses', 'ink'],
 ])('%s import only the lens bases, contract/, renderers/ and their own directory', (_name, dir) => {
   // A lens of its own kind sits beside the editor: what it may name is the wall,
-  // the look-and-feel, the two bases a lens is built on, and the cursor a
-  // surface walks a feature's marks with.
-  const BASES = Object.freeze([path.join('lens', 'abstract-editor.js'), path.join('lens', 'abstract-surface.js'), path.join('lens', 'mark-cursor.js')])
+  // the look-and-feel, the two bases a lens is built on, and the cursor and the
+  // delivery a surface walks and draws a feature's marks with.
+  const BASES = Object.freeze([path.join('lens', 'abstract-editor.js'), path.join('lens', 'abstract-surface.js'), path.join('lens', 'mark-cursor.js'), path.join('lens', 'mark-delivery.js')])
   const ALLOWED = Object.freeze(['contract', 'renderers', path.join('lens', dir)])
   const files = ImportGraph.sources(path.join(LENS_DIR, dir))
 

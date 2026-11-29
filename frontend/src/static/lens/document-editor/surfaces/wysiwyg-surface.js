@@ -21,9 +21,10 @@ import { AiTargetDecoration } from './ai-target-decoration.js'
 import { MentionDecorations } from './mention-decoration.js'
 import { CommandVerbDecorations } from './command-verb-decoration.js'
 import { SpellDecorations, SPELL_FEATURE } from './spell-decoration.js'
-import { FindDecorations, FIND_FEATURE } from './find-decoration.js'
-import { TextMarkDecorations } from './text-mark-decorations.js'
-import { MarkCursor } from '../../mark-cursor.js'
+import { NativeProseMarks } from './native-prose-marks.js'
+import { MarkDelivery } from '../../mark-delivery.js'
+import { DrawnBlocks } from '../../../renderers/drawn-blocks.js'
+import { FIND_FEATURE } from '../../../contract/container-update-listener.js'
 import { FlatText } from './flat-text.js'
 import { VerticalScroll } from './vertical-scroll.js'
 import { SelectionHighlight, HighlightMark, AiShortcuts, HeadingShortcuts } from '../../extensions.js'
@@ -146,16 +147,21 @@ export class WysiwygSurface extends AbstractSurface {
    *  per surface for the same reason */
   #spell = null
 
-  /** @type {FindDecorations|null} this mount's find highlights, one instance per
-   *  surface for the same reason */
-  #find = null
+  /** @type {DrawnBlocks} what drew each block and element of this mount, by id:
+   *  the renderer of each node view, and a NativeProseMarks for each prose block
+   *  ProseMirror draws natively */
+  #drawn = new DrawnBlocks()
 
-  /** @type {MarkCursor} the reader's place in the host's find result */
-  #findCursor = new MarkCursor()
+  /** @type {MarkDelivery} the host's find result, handed to what drew each block */
+  #find = new MarkDelivery(this.#drawn, FIND_FEATURE)
 
-  /** @type {{blockId: string, index: number}|null} the renderer-drawn find
-   *  match last shown as current, so the next show can clear it */
-  #rendererCurrent = null
+  /** @type {Map<string, NativeProseMarks>} the NativeProseMarks this surface added
+   *  to #drawn, by block or element id */
+  #nativeProse = new Map()
+
+  /** @type {MutationObserver|null} what tells this surface ProseMirror drew
+   *  something again */
+  #redrawn = null
 
   /** @type {Record<string, string>|null} per-mount block-sync cache
    *  ({ [blockId]: serializedContent }) the thin observer diffs against */
@@ -251,91 +257,125 @@ export class WysiwygSurface extends AbstractSurface {
    * and its order, whichever of this surface's blocks draws each match.
    * @returns {{current:number,total:number}}
    */
-  findPosition() { return this.#findCursor.position() }
+  findPosition() { return this.#find.position() }
 
   /** @override — moves through the result's order, wraps at either end, and
-   *  draws and scrolls to what it landed on.
+   *  shows what it landed on, bringing it into view.
    *  @param {number} delta +1 for the next match, -1 for the previous
    *  @returns {{current:number,total:number}} */
-  findStep(delta) {
-    const at = this.#findCursor.step(delta)
-    this.#showCurrentFind(true)
-    return at
-  }
+  findStep(delta) { return this.#find.step(delta) }
 
   /** @override — the match the reader is standing on, carrying the block it was
    *  pushed for, as the anchor a replace is spent through; null when there is
    *  none.
    *  @returns {Record<string, any>|null} */
   currentFindMark() {
-    const cur = this.#findCursor.current()
+    const cur = this.#find.current()
     return cur ? Object.assign({ blockId: cur.blockId }, cur.mark) : null
   }
 
-  /** @override @param {string} feature
+  /** @override — find's result is drawn by what drew each block it names.
+   *  @param {string} feature
    *  @param {Readonly<import('../../../contract/container-update-listener.js').MarkResult>} result */
   setMarkResult(feature, result) {
-    if (feature !== FIND_FEATURE) return
-    this.#findCursor.setResult(result)
-    this.#showCurrentFind(false)
+    if (feature === FIND_FEATURE) this.#find.setResult(result)
+  }
+
+  /** Draws over what ProseMirror drew again, as these changes to its DOM say.
+   *  @param {ReadonlyArray<MutationRecord>} records */
+  #drawnAgain(records) {
+    const ed = /** @type {any} */ (this.#editorPane)
+    if (!ed || !ed.view || !records.length) return
+    this.#syncDrawn(ed.view, WysiwygSurface.#redrawnIndexes(ed.view, records))
   }
 
   /**
-   * Draws the cursor's current match wherever its block is drawn: told to the
-   * decorations when ProseMirror holds a node for that block, otherwise to the node
-   * views' renderers, clearing whichever renderer mark was current before. A
-   * `settle`d show is a move, and scrolls the decoration it drew into view.
-   * @param {boolean} settle
+   * Brings #drawn up to what ProseMirror now draws: a NativeProseMarks for each
+   * native prose block and for each prose element of a block's projected body,
+   * over the nodes drawing it, added when one appears and removed when it goes.
+   * Each top-level block `redrawn` names is drawn again by whatever drew it and
+   * its elements, so a mark follows its text into the DOM ProseMirror drew it as;
+   * a renderer is told by being added again, which hands it its marks again.
+   * @param {any} view a ProseMirror view
+   * @param {Set<number>} redrawn the top-level indexes ProseMirror drew again
    */
-  #showCurrentFind(settle) {
-    const ed = /** @type {any} */ (this.editorPane)
-    if (!ed || !ed.view || !this.#find) return
-    const cur = this.#findCursor.current()
-    const routed = !!cur && !this.#holdsNode(cur.blockId)
-    this.#find.show(ed.view, cur && !routed ? cur : null, settle)
-    const was = this.#rendererCurrent
-    this.#rendererCurrent = routed && cur ? { blockId: cur.blockId, index: cur.index } : null
-    if (was && !(routed && cur && was.blockId === cur.blockId && was.index === cur.index)) {
-      this.#tellNodeViewRenderers('showCurrentMark', FIND_FEATURE, was.blockId, null)
-    }
-    if (routed && cur) this.#tellNodeViewRenderers('showCurrentMark', FIND_FEATURE, cur.blockId, cur.index)
-    if (settle && cur && !routed) this.#find.scrollToCurrent(ed.view)
-  }
-
-  /**
-   * Calls `method` on the renderer of every top-level block node view that
-   * holds one (PM's view descriptors carry the node view as `spec`). The
-   * renderer that drew the block an id names routes the call; any other
-   * ignores it.
-   * @param {'setTextMarks'|'showCurrentMark'} method
-   * @param {...any} args
-   */
-  #tellNodeViewRenderers(method, ...args) {
-    const ed = /** @type {any} */ (this.editorPane)
-    const children = (ed && ed.view && ed.view.docView && ed.view.docView.children) || []
-    for (const desc of children) {
-      const renderer = desc && desc.spec && desc.spec.renderer
-      if (renderer && typeof renderer[method] === 'function') renderer[method](...args)
-    }
-  }
-
-  /**
-   * Whether ProseMirror holds a node, at any depth, answering to `blockId`: a
-   * block, or an element a block's body projection drew as nodes. Its text, if
-   * any, is ProseMirror's to draw.
-   * @param {string} blockId @returns {boolean}
-   */
-  #holdsNode(blockId) {
-    const ed = /** @type {any} */ (this.editorPane)
-    const doc = ed && ed.state && ed.state.doc
-    if (!doc || !blockId) return false
-    let found = false
-    doc.descendants((/** @type {any} */ node) => {
-      if (found) return false
-      if (TextMarkDecorations.idOf(node) === blockId) found = true
-      return !found
+  #syncDrawn(view, redrawn) {
+    /** @type {Set<string>} */ const present = new Set()
+    view.state.doc.forEach((/** @type {any} */ node, /** @type {number} */ pos, /** @type {number} */ index) => {
+      const again = redrawn.has(index)
+      if (isNativeProseNodeName(node.type.name)) {
+        const id = node.attrs.id
+        if (id) this.#drawNative(id, again || !this.#nativeProse.has(id) ? [view.nodeDOM(pos)] : null, present)
+        return
+      }
+      if (again) this.#addedAgain(node.attrs.id)
+      /** @type {Map<string, Element[]>} */ const prose = new Map()
+      node.forEach((/** @type {any} */ child, /** @type {number} */ offset) => {
+        const id = child.attrs.id || child.attrs.elementId || ''
+        if (!id) return
+        if (!isNativeProseNodeName(child.type.name)) { if (again) this.#addedAgain(id); return }
+        if (!again && this.#nativeProse.has(id)) { present.add(id); return }
+        const held = prose.get(id)
+        const dom = view.nodeDOM(pos + 1 + offset)
+        if (held) held.push(dom)
+        else prose.set(id, [dom])
+      })
+      for (const [id, elements] of prose) this.#drawNative(id, elements, present)
     })
-    return found
+    for (const [id, marks] of this.#nativeProse) {
+      if (present.has(id)) continue
+      this.#drawn.remove(id, marks)
+      marks.clear()
+      this.#nativeProse.delete(id)
+    }
+  }
+
+  /**
+   * Records that native prose `id` is drawn, and draws its marks over
+   * `elements` when they are given: what ProseMirror drew it as since they were
+   * last drawn. Null leaves the NativeProseMarks it has as it is.
+   * @param {string} id @param {Element[]|null} elements @param {Set<string>} present
+   */
+  #drawNative(id, elements, present) {
+    present.add(id)
+    if (!elements) return
+    const drawnAs = elements.filter(Boolean)
+    const held = this.#nativeProse.get(id)
+    if (held) { held.redraw(drawnAs); return }
+    const marks = new NativeProseMarks(drawnAs)
+    this.#nativeProse.set(id, marks)
+    this.#drawn.add(id, marks)
+  }
+
+  /** Adds what drew block `id` again. @param {string} id */
+  #addedAgain(id) {
+    const drawer = id ? this.#drawn.of(id) : null
+    if (drawer) this.#drawn.add(id, drawer)
+  }
+
+  /**
+   * The top-level indexes whose DOM these mutations changed: each changed
+   * node's outermost element below the editor's root, read back to the
+   * document's top-level block it draws.
+   * @param {any} view @param {ReadonlyArray<MutationRecord>} records
+   * @returns {Set<number>}
+   */
+  static #redrawnIndexes(view, records) {
+    /** @type {Set<Node>} */ const tops = new Set()
+    for (const record of records) {
+      if (record.target === view.dom) { record.addedNodes.forEach((n) => tops.add(n)); continue }
+      let top = /** @type {Node|null} */ (record.target)
+      while (top && top.parentNode !== view.dom) top = top.parentNode
+      if (top) tops.add(top)
+    }
+    /** @type {Set<number>} */ const indexes = new Set()
+    for (const top of tops) {
+      if (!top.isConnected) continue
+      try {
+        indexes.add(view.state.doc.resolve(view.posAtDOM(top, 0)).index(0))
+      } catch (_) { /* a node the view no longer maps */ }
+    }
+    return indexes
   }
 
   /**
@@ -370,8 +410,6 @@ export class WysiwygSurface extends AbstractSurface {
     this.#commandVerb = commandVerb
     var spell = new SpellDecorations(T)
     this.#spell = spell
-    var find = new FindDecorations(T)
-    this.#find = find
 
     // The doc top level holds NATIVE block nodes and structured sieve blocks as
     // siblings: a prose block IS one native top-level node, not a custom
@@ -396,7 +434,6 @@ export class WysiwygSurface extends AbstractSurface {
         mentions.extension,
         commandVerb.extension,
         spell.extension,
-        find.extension,
         TableMarkdown.node({ resizable: false }),
         T.TableRow,
         T.TableHeader,
@@ -526,6 +563,9 @@ export class WysiwygSurface extends AbstractSurface {
         self.#host.onSurfaceEvent(SurfaceEvent.SELECTION_CHANGED)
       },
       onTransaction: function () {
+        // The view has drawn this transaction by now, so what it drew again is
+        // drawn over before anything else reads it.
+        if (self.#redrawn) self.#drawnAgain(self.#redrawn.takeRecords())
         self.#host.onSurfaceEvent(SurfaceEvent.TRANSACTION)
       },
       onUpdate: function (p) {
@@ -553,6 +593,11 @@ export class WysiwygSurface extends AbstractSurface {
     // The mounted container's PROVIDER rides the same stamp, and is the whole of
     // what a renderer can reach outward.
     editorPane.blockProvider = this.#host.provider || null
+    // So does this mount's DrawnBlocks, which every renderer a node view builds
+    // adds itself to.
+    editorPane.drawnBlocks = this.#drawn
+    this.#redrawn = new MutationObserver(function (records) { self.#drawnAgain(records) })
+    this.#redrawn.observe(editorPane.view.dom, { childList: true, characterData: true, subtree: true })
     // The global names THE DOCUMENT pane (X-C debt: block-chrome and the app
     // menu read it). A mount that holds no blocks is not a document, so it
     // leaves the pointer where it is rather than aiming the menu at a draft.
@@ -608,6 +653,7 @@ export class WysiwygSurface extends AbstractSurface {
     if (this.#scroller && this.#onScroll) this.#scroller.removeEventListener('scroll', this.#onScroll)
     this.#scroller = null
     this.#onScroll = null
+    if (this.#redrawn) { this.#redrawn.disconnect(); this.#redrawn = null }
     if (this.#editorPane) {
       this.#editorPane.destroy()
       this.#editorPane = null
@@ -617,9 +663,11 @@ export class WysiwygSurface extends AbstractSurface {
     this.#mentions = null
     this.#commandVerb = null
     this.#spell = null
-    this.#find = null
-    this.#findCursor = new MarkCursor()
-    this.#rendererCurrent = null
+    for (const marks of this.#nativeProse.values()) marks.clear()
+    this.#nativeProse.clear()
+    this.#find.destroy()
+    this.#drawn = new DrawnBlocks()
+    this.#find = new MarkDelivery(this.#drawn, FIND_FEATURE)
     this.#blockContentCache = null
     if (this.#claimsDocumentGlobals()) window.__tiptap = null
   }
@@ -695,32 +743,18 @@ export class WysiwygSurface extends AbstractSurface {
   }
 
   /**
-   * @override — draws one block's marks, replacing what was drawn for that pair.
-   *
-   * A block or element ProseMirror holds a node for, at any depth, has its
-   * text in ProseMirror — a top-level block, and an element of an ai-block's
-   * answer, which the body projection drew as nodes — and its marks are drawn
-   * by the decoration set for their feature; any other producer's findings are
-   * dropped, because nothing here knows how to draw them. A meta-only
-   * transaction, for the reason `setMentionTitles` is: what a producer found
-   * about a block is not an edit to it.
-   *
-   * Any other id — an element a block's renderer drew, such as an ai-block's
-   * question — is handed to the node views' renderers, and the one that drew
-   * it draws them. A clear is told to both sides.
+   * @override — draws one top-level block's spelling marks as squiggles,
+   * replacing what was drawn for it. A meta-only transaction, for the reason
+   * `setMentionTitles` is: what a producer found about a block is not an edit to
+   * it. Every other feature's per-block marks are ignored: find's are drawn
+   * from its whole result (`setMarkResult`).
    * @param {string} feature
    * @param {string} blockId
    * @param {ReadonlyArray<import('../../../contract/container-update-listener.js').SieveTextMark>} marks
    */
   setTextMarks(feature, blockId, marks) {
     const ed = /** @type {any} */ (this.editorPane)
-    if (!ed || !ed.view) return
-    if (!this.#holdsNode(blockId)) {
-      this.#tellNodeViewRenderers('setTextMarks', feature, blockId, marks)
-      if (marks && marks.length) return
-    }
-    if (feature === SPELL_FEATURE && this.#spell) this.#spell.apply(ed.view, blockId, marks)
-    if (feature === FIND_FEATURE && this.#find) this.#find.apply(ed.view, blockId, marks)
+    if (feature === SPELL_FEATURE && ed && ed.view && this.#spell) this.#spell.apply(ed.view, blockId, marks)
   }
 
   /**
@@ -1562,21 +1596,15 @@ export class WysiwygSurface extends AbstractSurface {
   }
 
   /**
-   * Every mark this surface draws under `[from, to]`, from ALL of its decoration
-   * sets, as one flat list in the order the sets are held. The advertisement is
-   * a broadcast: it says everything the surface knows is under there, each mark
-   * stamped with the feature that drew it, and a consumer decides which of them
-   * are its business.
+   * Every mark this surface draws as a decoration under `[from, to]`, each
+   * stamped with the feature that drew it; a consumer decides which of them are
+   * its business.
    * @param {any} state a ProseMirror editor state
    * @param {number} from @param {number} to
    * @returns {Array<Record<string, any>>}
    */
   #textMarksAt(state, from, to) {
-    /** @type {Array<Record<string, any>>} */ const marks = []
-    for (const set of [this.#spell, this.#find]) {
-      if (set) marks.push(...set.marksAt(state, from, to))
-    }
-    return marks
+    return this.#spell ? this.#spell.marksAt(state, from, to) : []
   }
 
   /**

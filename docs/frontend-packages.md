@@ -293,8 +293,8 @@ that classifies them); `action-label.js`; `address-status.js`.
   `TextMarkDecorations` (the base under the spell decorations) resolves every pushed mark through,
   against top-level blocks, and that `TextHighlights` resolves find's marks through.
 - `text-highlights.js`: `TextHighlights`, how a renderer paints marks: resolved through
-  `QuoteAnchor` in one element, read with a newline between block-level children, and drawn with
-  the CSS Custom Highlight API (`::highlight(sieve-find)`, `::highlight(sieve-find-current)`).
+  `QuoteAnchor` in one element (or several, read in turn), with a newline between block-level
+  children, and drawn with the CSS Custom Highlight API (`::highlight(sieve-find)`, `::highlight(sieve-find-current)`).
   ProseMirror draws no find match: in a note, a prose block ProseMirror draws natively is drawn
   by `native-prose-marks.js`, its stand-in in `DrawnBlocks`.
 - `vendor-libs.js`: the bundled non-PM lib seam.

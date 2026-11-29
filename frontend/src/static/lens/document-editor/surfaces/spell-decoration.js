@@ -22,19 +22,12 @@ export class SpellDecorations extends TextMarkDecorations {
   }
 
   /**
-   * @override — every resolved mark gets the same squiggle. Spelling keeps
-   * nothing alongside its hits: one misspelling is no more current than another.
+   * @override — every resolved mark gets the same squiggle.
    * @param {ReadonlyArray<import('./text-mark-decorations.js').MarkHit>} hits
-   * @param {any} _meta @param {any} _cursor @param {any} Decoration
-   * @returns {{cursor: any, decorations: any[]}}
+   * @param {any} Decoration
+   * @returns {any[]}
    */
-  paintHits(hits, _meta, _cursor, Decoration) {
-    /** @type {any[]} */ const decorations = []
-    for (const hit of hits) {
-      for (const range of hit.ranges) {
-        decorations.push(Decoration.inline(range.from, range.to, { class: SPELL_MARK_CLASS }))
-      }
-    }
-    return { cursor: null, decorations: decorations }
+  paintHits(hits, Decoration) {
+    return hits.flatMap((hit) => hit.ranges.map((range) => Decoration.inline(range.from, range.to, { class: SPELL_MARK_CLASS })))
   }
 }

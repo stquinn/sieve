@@ -22,7 +22,6 @@ import { describe, it, expect, vi } from 'vitest'
 import { Schema } from '@tiptap/pm/model'
 import { QuoteAnchor, TextGrain } from '../src/static/renderers/quote-anchor.js'
 import { SpellDecorations, SPELL_MARK_CLASS, SPELL_FEATURE } from '../src/static/lens/document-editor/surfaces/spell-decoration.js'
-import { FindDecorations, FIND_MARK_CLASS, FIND_CURRENT_CLASS, FIND_SETTLE_CLASS, FIND_FEATURE } from '../src/static/lens/document-editor/surfaces/find-decoration.js'
 import { Feature } from '../src/static/generated/protocol.js'
 import { AbstractEditor } from '../src/static/lens/abstract-editor.js'
 import { AbstractSurface } from '../src/static/lens/abstract-surface.js'
@@ -366,7 +365,7 @@ describe('SpellDecorations — the plugin', () => {
     const { T } = vendor()
     const spell = new SpellDecorations(T)
     const plugin = /** @type {any} */ (spell.extension).addProseMirrorPlugins()[0]
-    expect(plugin.state.init()).toEqual({ marks: new Map(), hits: [], cursor: null, decos: 'EMPTY' })
+    expect(plugin.state.init()).toEqual({ marks: new Map(), hits: [], decos: 'EMPTY' })
   })
 
   it('a push with marks decorates the quote it resolves', () => {
@@ -461,27 +460,18 @@ describe('SpellDecorations#apply — pushing one block\'s marks to the view', ()
 // edge included) and 2 and 7 are the characters either side of it.
 
 describe('TextMarkDecorations#marksAt — the marks a selection sits on', () => {
-  /** One set of `make`'s kind, pushed `marks` for `blockId`, and the editor state
-   *  its plugin then holds — built by the plugin's own `apply`, so what `marksAt`
+  /** A spelling set pushed `marks` for `blockId`, and the editor state its
+   *  plugin then holds — built by the plugin's own `apply`, so what `marksAt`
    *  reads is what the surface really resolved.
-   *  @param {(T: any) => any} make @param {any} d @param {string} blockId @param {Array<any>} marks */
-  const pushedInto = (make, d, blockId, marks) => {
+   *  @param {any} d @param {string} blockId @param {Array<any>} marks */
+  const pushedInto = (d, blockId, marks) => {
     const { T } = vendor('slot')
-    const set = make(T)
+    const set = new SpellDecorations(T)
     const init = /** @type {any} */ (set.extension).addProseMirrorPlugins()[0].state.init()
     return { set: set, state: { doc: d, slot: pushed(set, init, d, blockId, marks) } }
   }
 
-  /** Both concrete sets: neither overrides the read, and the stamp differs.
-   *  @type {Array<[string, (T: any) => any, string]>} */
-  const sets = [
-    ['spelling', (/** @type {any} */ T) => new SpellDecorations(T), SPELL_FEATURE],
-    ['find', (/** @type {any} */ T) => new FindDecorations(T), FIND_FEATURE],
-  ]
-  const aSpellSet = sets[0][1]
-
-  /** @param {(T: any) => any} make */
-  const oneMarkedWord = (make) => pushedInto(make, doc(para('b1', 'a teh word')), 'b1', [mark('teh')])
+  const oneMarkedWord = () => pushedInto(doc(para('b1', 'a teh word')), 'b1', [mark('teh')])
 
   /** @type {Array<[string, number, number, string[]]>} */
   const cases = [
@@ -496,37 +486,33 @@ describe('TextMarkDecorations#marksAt — the marks a selection sits on', () => 
     ['a BACKWARDS selection reads the same as its forward twin', 4, 1, ['teh']],
   ]
 
-  for (const [setName, make, feature] of sets) {
-    for (const [name, from, to, quotes] of cases) {
-      it(setName + ': ' + name, () => {
-        const { set, state } = oneMarkedWord(make)
-        expect(set.marksAt(state, from, to).map((/** @type {any} */ m) => m.quote)).toEqual(quotes)
-      })
-    }
+  it.each(cases)('%s', (_name, from, to, quotes) => {
+    const { set, state } = oneMarkedWord()
+    expect(set.marksAt(state, from, to).map((/** @type {any} */ m) => m.quote)).toEqual(quotes)
+  })
 
-    it(setName + ': hands back the WHOLE mark, with its block and the feature that drew it', () => {
-      const { set, state } = oneMarkedWord(make)
-      expect(set.marksAt(state, 4, 4)).toEqual([
-        { blockId: 'b1', feature: feature, quote: 'teh', occurrence: 0, grain: TextGrain.WORD, locator: 'content', class: 'prose' },
-      ])
-    })
-  }
+  it('hands back the WHOLE mark, with its block and the feature that drew it', () => {
+    const { set, state } = oneMarkedWord()
+    expect(set.marksAt(state, 4, 4)).toEqual([
+      { blockId: 'b1', feature: SPELL_FEATURE, quote: 'teh', occurrence: 0, grain: TextGrain.WORD, locator: 'content', class: 'prose' },
+    ])
+  })
 
   it('answers only the mark under the selection, not the block\'s others', () => {
-    const { set, state } = pushedInto(aSpellSet, doc(para('b1', 'teh cat adn dog')), 'b1', [mark('teh'), mark('adn')])
+    const { set, state } = pushedInto(doc(para('b1', 'teh cat adn dog')), 'b1', [mark('teh'), mark('adn')])
     expect(set.marksAt(state, 2, 2).map((/** @type {any} */ m) => m.quote)).toEqual(['teh'])
     expect(set.marksAt(state, 10, 10).map((/** @type {any} */ m) => m.quote)).toEqual(['adn'])
   })
 
   it('answers nothing where nothing has been pushed, and without a state at all', () => {
-    const { set, state } = pushedInto(aSpellSet, doc(para('b1', 'a teh word')), 'b1', [])
+    const { set, state } = pushedInto(doc(para('b1', 'a teh word')), 'b1', [])
     expect(set.marksAt(state, 4, 4)).toEqual([])
     expect(set.marksAt({ doc: state.doc }, 4, 4)).toEqual([])
     expect(set.marksAt(null, 4, 4)).toEqual([])
   })
 
   it('answers nothing for a mark the block no longer bears, though it is still held', () => {
-    const { set, state } = pushedInto(aSpellSet, doc(para('b1', 'a the word')), 'b1', [mark('teh')])
+    const { set, state } = pushedInto(doc(para('b1', 'a the word')), 'b1', [mark('teh')])
     expect(state.slot.marks.get('b1')).toEqual([mark('teh')])
     expect(set.marksAt(state, 4, 4)).toEqual([])
   })
@@ -589,117 +575,5 @@ describe('AbstractEditor#replaceText — asking for a correction', () => {
     const { lens, log } = mounted(false)
     lens.replaceText(aMark, 'hello')
     expect(log).toEqual([])
-  })
-})
-
-// ── The find decoration set ──────────────────────────────────────────────────
-// The same mark machinery drawn as a highlight instead of a squiggle, plus the
-// match the surface TELLS it is current. Counting and walking are the surface's
-// MarkCursor (surfaces.test.js); what the tests below pin is how the told match
-// is painted and that it survives a repaint.
-
-describe('the feature the find lens draws', () => {
-  it('is the word the wire pushes find marks under', () => {
-    expect(FIND_FEATURE).toBe(Feature.FIND)
-  })
-})
-
-describe('FindDecorations — highlights and the current match', () => {
-  /** @param {string} quote @param {number} [occurrence] */
-  const hit = (quote, occurrence) => ({ locator: 'content', quote: quote, occurrence: occurrence || 0, grain: TextGrain.LITERAL, class: 'prose' })
-
-  /**
-   * A find set with one block's marks pushed into it, over a fake view whose
-   * dispatch runs the plugin's own `apply` — so stepping goes through exactly
-   * the transaction the surface would send.
-   * @param {any} d @param {string} blockId @param {Array<any>} marks
-   */
-  function pushedFind(d, blockId, marks) {
-    const { T } = vendor('find')
-    const find = new FindDecorations(T)
-    const plugin = /** @type {any} */ (find.extension).addProseMirrorPlugins()[0]
-    let slot = plugin.state.init()
-    // What the surface has DRAWN for the current match, which is what a scroll
-    // goes to: the decoration itself, reachable from the view's own DOM — and
-    // the pane around it, because a scroll is written on the SCROLLER.
-    const drawn = document.createElement('span')
-    drawn.className = FIND_MARK_CLASS + ' ' + FIND_CURRENT_CLASS
-    drawn.getBoundingClientRect = () => /** @type {any} */ ({ top: 400, bottom: 420, height: 20 })
-    const dom = document.createElement('div')
-    dom.appendChild(drawn)
-    const pane = document.createElement('div')
-    pane.style.overflowY = 'auto'
-    Object.defineProperty(pane, 'scrollHeight', { value: 2000 })
-    Object.defineProperty(pane, 'clientHeight', { value: 200 })
-    pane.getBoundingClientRect = () => /** @type {any} */ ({ top: 0, bottom: 200, height: 200 })
-    pane.scrollTop = 0
-    pane.scrollLeft = 64
-    pane.scrollTo = vi.fn()
-    pane.appendChild(dom)
-    // On the page: what scrolls is decided from COMPUTED style, which a detached
-    // element has none of.
-    document.body.appendChild(pane)
-    const view = {
-      dom: dom,
-      get state() { return { doc: d, find: slot, tr: { setMeta: (/** @type {any} */ _k, /** @type {any} */ m) => ({ meta: m }) } } },
-      dispatch: (/** @type {any} */ tr) => {
-        slot = plugin.state.apply({ getMeta: () => tr.meta, docChanged: false }, slot, null, { doc: d })
-      },
-      domAtPos: () => ({ node: null }),
-      nodeDOM: () => null,
-    }
-    find.apply(view, blockId, marks)
-    return { find, view, pane, decos: () => slot.decos }
-  }
-
-  const threeMatches = () => pushedFind(doc(para('b1', 'the other there')), 'b1', [hit('the', 0), hit('the', 1), hit('the', 2)])
-
-  /** The classes each match carries, in document order. @param {any[]} decos */
-  const tiers = (decos) => decos.map((/** @type {any} */ d) => d.attrs.class)
-  const HIGHLIGHTED = FIND_MARK_CLASS
-  const CURRENT = FIND_MARK_CLASS + ' ' + FIND_CURRENT_CLASS
-  const ARRIVED = CURRENT + ' ' + FIND_SETTLE_CLASS
-
-  it('highlights every match and emphasises the one it is told is current', () => {
-    const { find, view, decos } = threeMatches()
-    find.show(view, { blockId: 'b1', index: 1 }, false)
-    expect(tiers(decos())).toEqual([HIGHLIGHTED, CURRENT, HIGHLIGHTED])
-  })
-
-  it('emphasises nothing until it is told — a set arrives with no current match', () => {
-    const { decos } = threeMatches()
-    expect(tiers(decos())).toEqual([HIGHLIGHTED, HIGHLIGHTED, HIGHLIGHTED])
-  })
-
-  it('SETTLES the match a settling show made current', () => {
-    const { find, view, decos } = threeMatches()
-    find.show(view, { blockId: 'b1', index: 2 }, true)
-    expect(tiers(decos())).toEqual([HIGHLIGHTED, HIGHLIGHTED, ARRIVED])
-  })
-
-  it('does NOT settle a repaint that moved nobody, and keeps the told match across it', () => {
-    const { find, view, decos } = threeMatches()
-    find.show(view, { blockId: 'b1', index: 1 }, true)
-    find.apply(view, 'b1', [hit('the', 0), hit('the', 1), hit('the', 2)])
-    expect(tiers(decos())).toEqual([HIGHLIGHTED, CURRENT, HIGHLIGHTED])
-  })
-
-  it('emphasises nothing when told none, or a match in a block it does not draw', () => {
-    const { find, view, decos } = threeMatches()
-    find.show(view, { blockId: 'b1', index: 1 }, false)
-    find.show(view, null, false)
-    expect(tiers(decos())).toEqual([HIGHLIGHTED, HIGHLIGHTED, HIGHLIGHTED])
-    find.show(view, { blockId: 'elsewhere', index: 1 }, false)
-    expect(tiers(decos())).toEqual([HIGHLIGHTED, HIGHLIGHTED, HIGHLIGHTED])
-  })
-
-  it('scrolls the PANE to what it drew, and only downwards', () => {
-    const { find, view, pane } = threeMatches()
-    find.show(view, { blockId: 'b1', index: 1 }, true)
-    find.scrollToCurrent(view)
-    // The drawn match sits 400 below a 200-tall pane's top, so centring it is
-    // 400 - (200 - 20) / 2. The sideways place comes back as it was found: a run
-    // of replaces is a run of these, and the reader put it there.
-    expect(pane.scrollTo).toHaveBeenCalledWith({ top: 310, left: 64, behavior: 'smooth' })
   })
 })
