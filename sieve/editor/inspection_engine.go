@@ -390,6 +390,15 @@ func (e *InspectionEngine) CheckAndPush(uuid string) {
 		return
 	}
 	traits := s.traits()
+	// A seed delivers every whole feature's result again, as it stands, even
+	// one the client was last sent.
+	e.queueMu.Lock()
+	if q, ok := e.queues[uuid]; ok {
+		for feature := range q.sent {
+			q.sent[feature] = nil
+		}
+	}
+	e.queueMu.Unlock()
 	for _, blk := range s.blocks() {
 		e.enqueueWith(uuid, traits, blk.ID)
 	}
@@ -660,10 +669,15 @@ func (e *InspectionEngine) drain(uuid string) {
 	for _, bearer := range bearers {
 		for _, feature := range active {
 			word := feature.inspector.Feature()
-			if abandoned[word] || (feature.own.NeedsWritable && !bearer.Writable) {
+			if abandoned[word] {
 				continue
 			}
-			marks := e.inspect(feature, bearer.Segments, bearer.Block)
+			// Text nobody can write is not read by a feature that needs it to be,
+			// and answers no marks — the clear, if its kind changed under it.
+			marks := []domain.TextMark{}
+			if !feature.own.NeedsWritable || bearer.Writable {
+				marks = e.inspect(feature, bearer.Segments, bearer.Block)
+			}
 			if feature.inspector.Delivery() == DeliverWhole {
 				if found[word] == nil {
 					found[word] = map[string][]domain.TextMark{}

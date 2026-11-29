@@ -302,9 +302,15 @@ func (es *EditorService) notifyBlockReplaced(uuid, oldID string, blk domain.Siev
 func (es *EditorService) notifyBlockRemoved(uuid, blockID string) {
 	es.mu.RLock()
 	l := es.listener
+	inspection := es.inspection
 	es.mu.RUnlock()
 	if l != nil {
 		l.OnBlockRemoved(uuid, blockID)
+	}
+	// A removed block is queued too: the drain forgets it, and a feature that
+	// delivers its whole result sends one without it.
+	if inspection != nil {
+		inspection.enqueue(uuid, blockID)
 	}
 }
 
@@ -844,7 +850,10 @@ func (es *EditorService) ReplaceTextBatch(uuid, blockID string, edits []domain.T
 	// UpdateText hands each edit down to the child it names.
 	blk := target.Block
 	if target.Root != blockID {
-		blk, _ = shadow.SnapshotBlock(target.Root)
+		var found bool
+		if blk, found = shadow.SnapshotBlock(target.Root); !found {
+			return fmt.Errorf("text-replace: no block %q in document %q", target.Root, uuid)
+		}
 	}
 	updater, _ := block.TextUpdaterFor(blk.Kind)
 	if err := es.updateText(updater, &blk, edits); err != nil {

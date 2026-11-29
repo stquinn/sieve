@@ -1243,6 +1243,17 @@ func TestInspectionEngine_FindDeliversOneWholeResultInReadingOrder(t *testing.T)
 			if frames := notifier.framesFor(domain.FeatureFind); len(frames) != 1 {
 				t.Errorf("find sent %d frames for one search, want one", len(frames))
 			}
+			if asChat {
+				return
+			}
+			// A deleted block leaves the next result, which arrives unasked.
+			if err := c.es.HandleBlockOp(c.uuid, block.BlockOp{Type: "delete-block", BlockID: proseB}); err != nil {
+				t.Fatalf("delete-block: %v", err)
+			}
+			clock.fire()
+			if ids, count := lastWhole(t, notifier); strings.Join(ids, ",") != strings.Join(want[:len(want)-1], ",") || count != len(want)-1 {
+				t.Errorf("after a delete, find result = %v (%d marks), want %v", ids, count, want[:len(want)-1])
+			}
 		})
 	}
 }
