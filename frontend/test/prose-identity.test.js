@@ -48,6 +48,13 @@ describe('prose identity unification (blockId → id)', () => {
     expect(Object.keys(BlockId.addGlobalAttributes()[0].attributes)).toEqual(['id'])
   })
 
+  it('carries the element a projected node draws apart from its identity, and never renders it', () => {
+    const def = BlockId.addGlobalAttributes()[1].attributes.elementId
+    expect(Object.keys(BlockId.addGlobalAttributes()[1].attributes)).toEqual(['elementId'])
+    expect(def.parseHTML({ getAttribute: (k) => (k === 'data-element-id' ? 'el-1' : null) })).toBe('el-1')
+    expect(def.renderHTML({ elementId: 'el-1' })).toEqual({})
+  })
+
   it('renderHTML emits data-id and block-node together — a real block has both from birth', () => {
     const def = BlockId.addGlobalAttributes()[0].attributes.id
     expect(def.renderHTML({ id: 'pr-1' })).toEqual({ 'data-id': 'pr-1', class: 'block-node' })
