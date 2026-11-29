@@ -9,6 +9,7 @@
 // over, and its ask.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
+import { VerticalScroll } from '../src/static/renderers/vertical-scroll.js'
 import MarkdownIt from 'markdown-it'
 import { ChatLens } from '../src/static/lens/chat/chat-lens.js'
 import { ChatThreadSurface } from '../src/static/lens/chat/chat-thread-surface.js'
@@ -360,10 +361,10 @@ describe('ChatLens — find', () => {
   })
   const signal = () => [FakeHighlights.mark('signal', 0, 'prose')]
 
-  /** Counts every scrollIntoView. @returns {{count: number}} */
+  /** Counts every time a mark or its block is brought into view. @returns {{count: number}} */
   const scrolling = () => {
     const seen = { count: 0 }
-    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => { seen.count++ })
+    vi.spyOn(VerticalScroll, 'toBox').mockImplementation(() => { seen.count++ })
     return seen
   }
 

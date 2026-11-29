@@ -7,6 +7,7 @@
 // unmodified) rather than a throwaway subclass, so this suite proves the
 // exact kinds the defect named actually get the fix.
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
+import { VerticalScroll } from '../src/static/renderers/vertical-scroll.js'
 import MarkdownIt from 'markdown-it'
 import { AiBlockRenderer } from '../src/static/renderers/ai-block-renderer.js'
 import { WebClipRenderer } from '../src/static/renderers/web-clip-renderer.js'
@@ -145,7 +146,7 @@ describe('a renderer that is the block draws its own find marks', () => {
     renderer.setTextMarks('find', [FakeHighlights.mark('a', 0, cls), FakeHighlights.mark('a', 1, cls), FakeHighlights.mark('b', 0, 'label')])
     expect(fake.find()).toEqual({ all: ['a', 'a'], current: [] })
     /** @type {string[]} */ const scrolled = []
-    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function () { scrolled.push(this === renderer.root ? 'block' : 'mark') })
+    vi.spyOn(VerticalScroll, 'toBox').mockImplementation((within) => { scrolled.push(within === renderer.root ? 'block' : 'mark') })
     renderer.showCurrentMark('find', 0, false)
     expect([fake.find().current, scrolled]).toEqual([['a'], []])
     renderer.showCurrentMark('find', 1, true)
