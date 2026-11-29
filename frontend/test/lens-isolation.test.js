@@ -215,7 +215,6 @@ describe('lens/ is reachable-from nothing but contract/, renderers/ and the libr
       path.join('lens', 'document-editor', 'surfaces', 'table-markdown.js'),
       path.join('lens', 'document-editor', 'surfaces', 'text-mark-decorations.js'),
       path.join('lens', 'document-editor', 'surfaces', 'tiptap-vendor.js'),
-      path.join('lens', 'document-editor', 'surfaces', 'vertical-scroll.js'),
       path.join('lens', 'document-editor', 'surfaces', 'wysiwyg-surface.js'),
       path.join('lens', 'extensions.js'),
       path.join('lens', 'ink', 'digital-note-lens.js'),

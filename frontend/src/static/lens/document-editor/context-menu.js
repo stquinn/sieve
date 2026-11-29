@@ -47,10 +47,9 @@ import { selectNextScope } from './interaction-policy.js'
    *  the offers past this hang in a flyout rather than being dropped. */
   var SPELLING_OFFERS = 3
 
-  /** The mark this menu is about, or null. The advertisement carries every
-   *  feature's marks under the caret, so SPELLING'S ARE PICKED OUT BY FEATURE:
-   *  a find highlight sits on the same word and offers nothing to correct. The
-   *  caret sits on one word, but a caret between two marked words touches both,
+  /** The mark this menu is about, or null. The advertisement carries the text
+   *  marks the surface decorates under the caret, each stamped with its
+   *  feature, and only spelling's offer corrections. The caret sits on one word, but a caret between two marked words touches both,
    *  so the one carrying corrections wins and the first is the fallback when
    *  neither does. A mount that cannot be written to this way is not asked.
    *  @param {any} lens @returns {any} */

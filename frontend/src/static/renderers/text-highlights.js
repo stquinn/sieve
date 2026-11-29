@@ -16,6 +16,7 @@
 // part was not handed, or whose quote does not resolve there, is not drawn.
 
 import { QuoteAnchor } from './quote-anchor.js'
+import { VerticalScroll } from './vertical-scroll.js'
 
 /** @typedef {import('../contract/container-update-listener.js').SieveTextMark} SieveTextMark */
 /** @typedef {{add: (r: Range) => any, delete: (r: Range) => any, priority?: number}} HighlightLike */
@@ -73,8 +74,9 @@ export class TextHighlights {
 
   /**
    * Shows mark `index` of the feature's set as current; `null` shows none.
-   * With `reveal` the mark is brought into view, or `fallback` when the mark is
-   * not drawn; without it nothing scrolls.
+   * With `reveal` the mark's own rectangle is centred in the nearest pane that
+   * scrolls vertically, and nothing scrolls sideways; `fallback` is brought into
+   * view instead when the mark is not drawn. Without `reveal` nothing scrolls.
    * @param {string} feature @param {number|null} index @param {boolean} reveal
    * @param {Element|null} [fallback]
    */
@@ -88,8 +90,12 @@ export class TextHighlights {
     if (index === null || !reveal) return
     const range = paint ? paint.ranges.get(index) : undefined
     const start = range ? range.startContainer : null
-    const target = start ? (start.nodeType === 1 ? /** @type {Element} */ (start) : start.parentElement) : (fallback || null)
-    if (target && typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'nearest' })
+    const within = start ? (start.nodeType === 1 ? /** @type {Element} */ (start) : start.parentElement) : null
+    if (range && within && typeof range.getBoundingClientRect === 'function') {
+      VerticalScroll.toBox(within, range.getBoundingClientRect(), 'center')
+    } else if (fallback) {
+      VerticalScroll.into(fallback, 'nearest')
+    }
   }
 
   /** Removes everything this painted. */

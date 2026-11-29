@@ -296,7 +296,10 @@ that classifies them); `action-label.js`; `address-status.js`.
   `QuoteAnchor` in one element (or several, read in turn), with a newline between block-level
   children, and drawn with the CSS Custom Highlight API (`::highlight(sieve-find)`, `::highlight(sieve-find-current)`).
   ProseMirror draws no find match: in a note, a prose block ProseMirror draws natively is drawn
-  by `native-prose-marks.js`, its stand-in in `DrawnBlocks`.
+  by `native-prose-marks.js`, its stand-in in `DrawnBlocks`. A revealed current mark has its own
+  rectangle centred vertically, through `VerticalScroll`.
+- `vertical-scroll.js`: `VerticalScroll`, bringing an element or a rectangle into view by
+  writing only the nearest vertical scroller's position, never the horizontal one.
 - `vendor-libs.js`: the bundled non-PM lib seam.
 
 ### Ink

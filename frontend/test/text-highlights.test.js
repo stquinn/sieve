@@ -2,7 +2,7 @@
 // TextHighlights: marks resolved in a renderer's own DOM and painted as the
 // shared named highlights, adding and removing only its own ranges.
 
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { TextHighlights } from '../src/static/renderers/text-highlights.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
 
@@ -64,26 +64,67 @@ describe('TextHighlights', () => {
     const fake = new FakeHighlights()
     const h = new TextHighlights(fake.registry)
     const el = drawn('<ul><li><code>x</code> <em>y</em><ul><li>z</li></ul></li></ul>')
-    h.draw('find', { prose: el }, [mark('x y', 0, 'prose'), mark('xy', 0, 'prose'), mark('y\nz', 0, 'prose')])
-    expect(fake.find().all).toEqual(['x y', 'yz'])
+    /** @param {string} quote */
+    const alone = (quote) => { h.draw('find', { prose: el }, [mark(quote, 0, 'prose')]); return fake.find().all }
+    expect(alone('x y')).toEqual(['x y'])
+    expect(alone('xy')).toEqual([])
+    expect(alone('y\nz')).toEqual(['yz'])
   })
 
-  it('brings the current mark into view only when told to reveal it, or the fallback when it is not drawn', () => {
-    const h = new TextHighlights(new FakeHighlights().registry)
-    const el = drawn('<code>x</code>')
-    const fallback = document.createElement('div')
-    /** @type {string[]} */ const scrolled = []
-    const code = /** @type {HTMLElement} */ (el.firstElementChild)
-    code.scrollIntoView = () => scrolled.push('mark')
-    fallback.scrollIntoView = () => scrolled.push('fallback')
-    h.draw('find', { code: el }, [mark('x'), mark('nope')])
-    h.showCurrent('find', 0, false, fallback)
-    h.showCurrent('find', 1, false, fallback)
-    expect(scrolled).toEqual([])
-    h.showCurrent('find', 0, true, fallback)
-    h.showCurrent('find', 1, true, fallback)
-    h.showCurrent('find', null, true, fallback)
-    expect(scrolled).toEqual(['mark', 'fallback'])
+  describe('revealing the current mark', () => {
+    /** A pane 200px tall that scrolls, scrolled to 500 down and 77 across,
+     *  holding one code block taller than it whose text nodes sit at the
+     *  stated tops. @param {number[]} tops */
+    function staged(tops) {
+      const scroller = document.createElement('div')
+      scroller.style.overflowY = 'auto'
+      Object.defineProperty(scroller, 'scrollHeight', { value: 5000 })
+      Object.defineProperty(scroller, 'clientHeight', { value: 200 })
+      scroller.getBoundingClientRect = () => /** @type {any} */ ({ top: 0, bottom: 200, height: 200 })
+      scroller.scrollTop = 500
+      scroller.scrollLeft = 77
+      scroller.scrollTo = vi.fn()
+      scroller.scrollIntoView = vi.fn()
+      const code = document.createElement('code')
+      code.innerHTML = tops.map((_, i) => '<div>line' + i + '</div>').join('')
+      code.getBoundingClientRect = () => /** @type {any} */ ({ top: -100, bottom: 3900, height: 4000 })
+      code.scrollIntoView = vi.fn()
+      scroller.appendChild(code)
+      document.body.appendChild(scroller)
+      const tops_ = new Map(Array.from(code.querySelectorAll('div')).map((d, i) => [d.firstChild, tops[i]]))
+      vi.spyOn(Range.prototype, 'getBoundingClientRect').mockImplementation(function () {
+        const top = /** @type {number} */ (tops_.get(this.startContainer))
+        return /** @type {any} */ ({ top: top, bottom: top + 20, height: 20 })
+      })
+      return { scroller, code }
+    }
+    afterEach(() => { vi.restoreAllMocks() })
+
+    it('centres the match itself, in a block taller than the view, and never scrolls sideways', () => {
+      const { scroller, code } = staged([10, 3000])
+      const h = new TextHighlights(new FakeHighlights().registry)
+      h.draw('find', { code: code }, [mark('line0', 0), mark('line1', 0)])
+      h.showCurrent('find', 1, true)
+      expect(scroller.scrollTo).toHaveBeenCalledWith({ top: 500 + 3000 - 90, left: 77, behavior: 'smooth' })
+      expect(code.scrollIntoView).not.toHaveBeenCalled()
+      expect(scroller.scrollIntoView).not.toHaveBeenCalled()
+    })
+
+    it('scrolls only when told to reveal, and to the fallback when the mark is not drawn', () => {
+      const { scroller, code } = staged([3000])
+      const fallback = document.createElement('div')
+      fallback.getBoundingClientRect = () => /** @type {any} */ ({ top: 400, bottom: 420, height: 20 })
+      scroller.appendChild(fallback)
+      const h = new TextHighlights(new FakeHighlights().registry)
+      h.draw('find', { code: code }, [mark('line0', 0), mark('nope')])
+      h.showCurrent('find', 0, false, fallback)
+      h.showCurrent('find', 1, false, fallback)
+      expect(scroller.scrollTo).not.toHaveBeenCalled()
+      h.showCurrent('find', 1, true, fallback)
+      expect(scroller.scrollTo).toHaveBeenLastCalledWith({ top: 500 + 220, left: 77, behavior: 'smooth' })
+      h.showCurrent('find', null, true, fallback)
+      expect(scroller.scrollTo).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('shares the named highlight with others, removing only its own ranges', () => {
