@@ -354,14 +354,28 @@ class NodeViewRegistry {
     }).join('')
   }
 
-  /** `html` with `data-element-id` on each top-level element, text outside any
-   *  element wrapped in a paragraph that carries it; unchanged for no id.
+  /** The tags a projected element's markdown draws as a top-level block; any
+   *  other top-level node is inline content. */
+  static #BLOCK_TAGS = Object.freeze(['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'PRE',
+    'BLOCKQUOTE', 'TABLE', 'HR', 'DIV', 'FIGURE'])
+
+  /** `html` with `data-element-id` on each top-level block element, each run of
+   *  inline content at the top level (text holding more than whitespace, an
+   *  inline element) wrapped in a paragraph that carries it; unchanged for no id.
    *  @param {string} html @param {any} id @returns {string} */
   static #stampElement(html, id) {
     if (!id || !html) return html
     var holder = document.createElement('div')
     holder.innerHTML = html
-    if (!holder.firstElementChild) holder.innerHTML = '<p>' + html + '</p>'
+    /** @type {HTMLElement|null} the paragraph the current inline run is gathered into */
+    var run = null
+    for (var node = holder.firstChild, next = null; node; node = next) {
+      next = node.nextSibling
+      if (node.nodeType === 1 && NodeViewRegistry.#BLOCK_TAGS.includes(/** @type {Element} */ (node).tagName)) { run = null; continue }
+      if (!run && node.nodeType === 3 && !(node.textContent || '').trim()) continue
+      if (!run) { run = document.createElement('p'); holder.insertBefore(run, node) }
+      run.appendChild(node)
+    }
     for (var child = holder.firstElementChild; child; child = child.nextElementSibling) {
       child.setAttribute('data-element-id', String(id))
     }
