@@ -282,7 +282,10 @@ that classifies them); `action-label.js`; `address-status.js`.
 - `html-escape.js`, `job-status.js`, `sanctioned-markdown.js`, `highlighting.js`.
 - `quote-anchor.js`: PM-free quote+occurrence text resolution — the marks anchor that
   `TextMarkDecorations` (the base under the spell and find decorations) resolves every pushed mark
-  through.
+  through. It resolves a block id against the node answering to it at any depth: a block's `id`,
+  or the `elementId` a body projection writes on each native node an ai-block's prose answer
+  element parses to (never rendered, never saved). In a note, a mark set for a node ProseMirror
+  holds is decorated; any other goes to the node views' renderers.
 - `text-highlights.js`: `TextHighlights`, how a plain renderer paints marks: resolved through
   `QuoteAnchor` in one element and drawn with the CSS Custom Highlight API
   (`::highlight(sieve-find)`, `::highlight(sieve-find-current)`).

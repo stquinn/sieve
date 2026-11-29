@@ -22,6 +22,7 @@ import { MentionDecorations } from './mention-decoration.js'
 import { CommandVerbDecorations } from './command-verb-decoration.js'
 import { SpellDecorations, SPELL_FEATURE } from './spell-decoration.js'
 import { FindDecorations, FIND_FEATURE } from './find-decoration.js'
+import { TextMarkDecorations } from './text-mark-decorations.js'
 import { MarkCursor } from '../../mark-cursor.js'
 import { FlatText } from './flat-text.js'
 import { VerticalScroll } from './vertical-scroll.js'
@@ -281,7 +282,7 @@ export class WysiwygSurface extends AbstractSurface {
 
   /**
    * Draws the cursor's current match wherever its block is drawn: told to the
-   * decorations when ProseMirror holds that block's text, otherwise to the node
+   * decorations when ProseMirror holds a node for that block, otherwise to the node
    * views' renderers, clearing whichever renderer mark was current before. A
    * `settle`d show is a move, and scrolls the decoration it drew into view.
    * @param {boolean} settle
@@ -290,7 +291,7 @@ export class WysiwygSurface extends AbstractSurface {
     const ed = /** @type {any} */ (this.editorPane)
     if (!ed || !ed.view || !this.#find) return
     const cur = this.#findCursor.current()
-    const routed = !!cur && !this.#holdsTopLevel(cur.blockId)
+    const routed = !!cur && !this.#holdsNode(cur.blockId)
     this.#find.show(ed.view, cur && !routed ? cur : null, settle)
     const was = this.#rendererCurrent
     this.#rendererCurrent = routed && cur ? { blockId: cur.blockId, index: cur.index } : null
@@ -319,16 +320,21 @@ export class WysiwygSurface extends AbstractSurface {
   }
 
   /**
-   * Whether this document holds a top-level node carrying `blockId` — a block
-   * whose text, if any, is ProseMirror's to draw.
+   * Whether ProseMirror holds a node, at any depth, answering to `blockId`: a
+   * block, or an element a block's body projection drew as nodes. Its text, if
+   * any, is ProseMirror's to draw.
    * @param {string} blockId @returns {boolean}
    */
-  #holdsTopLevel(blockId) {
+  #holdsNode(blockId) {
     const ed = /** @type {any} */ (this.editorPane)
     const doc = ed && ed.state && ed.state.doc
-    if (!doc) return false
+    if (!doc || !blockId) return false
     let found = false
-    doc.forEach((/** @type {any} */ node) => { if (!found && node.attrs && node.attrs.id === blockId) found = true })
+    doc.descendants((/** @type {any} */ node) => {
+      if (found) return false
+      if (TextMarkDecorations.idOf(node) === blockId) found = true
+      return !found
+    })
     return found
   }
 
@@ -691,15 +697,17 @@ export class WysiwygSurface extends AbstractSurface {
   /**
    * @override — draws one block's marks, replacing what was drawn for that pair.
    *
-   * A block a top-level node carries has its text in ProseMirror, and its marks
-   * are drawn by the decoration set for their feature; any other producer's
-   * findings are dropped, because nothing here knows how to draw them. A
-   * meta-only transaction, for the reason `setMentionTitles` is: what a producer
-   * found about a block is not an edit to it.
+   * A block or element ProseMirror holds a node for, at any depth, has its
+   * text in ProseMirror — a top-level block, and an element of an ai-block's
+   * answer, which the body projection drew as nodes — and its marks are drawn
+   * by the decoration set for their feature; any other producer's findings are
+   * dropped, because nothing here knows how to draw them. A meta-only
+   * transaction, for the reason `setMentionTitles` is: what a producer found
+   * about a block is not an edit to it.
    *
    * Any other id — an element a block's renderer drew, such as an ai-block's
-   * question or answer — is handed to the node views' renderers, and the one
-   * that drew it draws them. A clear is told to both sides.
+   * question — is handed to the node views' renderers, and the one that drew
+   * it draws them. A clear is told to both sides.
    * @param {string} feature
    * @param {string} blockId
    * @param {ReadonlyArray<import('../../../contract/container-update-listener.js').SieveTextMark>} marks
@@ -707,7 +715,7 @@ export class WysiwygSurface extends AbstractSurface {
   setTextMarks(feature, blockId, marks) {
     const ed = /** @type {any} */ (this.editorPane)
     if (!ed || !ed.view) return
-    if (!this.#holdsTopLevel(blockId)) {
+    if (!this.#holdsNode(blockId)) {
       this.#tellNodeViewRenderers('setTextMarks', feature, blockId, marks)
       if (marks && marks.length) return
     }

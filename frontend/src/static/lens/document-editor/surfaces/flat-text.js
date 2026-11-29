@@ -81,6 +81,34 @@ export class FlatText {
   }
 
   /**
+   * The flat reading of several nodes read as one, in the order given: each
+   * node's own reading, joined by the newline that joins blocks. What a block
+   * projected as more than one node reads as.
+   * @param {ReadonlyArray<{node: any, pos: number}>} placed each node and its document position
+   * @returns {FlatText}
+   */
+  static ofNodes(placed) {
+    if (placed.length === 1) return FlatText.ofNode(placed[0].node, placed[0].pos)
+    const flat = new FlatText(null)
+    /** @type {FlatRun[]} */ const runs = []
+    let offset = 0
+    for (const { node, pos } of placed) {
+      if (runs.length) {
+        runs.push({ text: '\n', start: offset, pmStart: -1, pmEnd: -1, literal: false })
+        offset += 1
+      }
+      for (const run of FlatText.ofNode(node, pos).runs) {
+        runs.push(Object.assign({}, run, { start: offset + run.start }))
+      }
+      offset = runs.length ? runs[runs.length - 1].start + runs[runs.length - 1].text.length : 0
+    }
+    flat.#runs = runs
+    flat.#text = runs.map((run) => run.text).join('')
+    flat.#base = placed.length ? placed[0].pos + 1 : 0
+    return flat
+  }
+
+  /**
    * The flat offset holding the document position `pmPos` — the caret's place
    * in the reading. A position past the reading answers its length.
    * @param {number} pmPos @returns {number}

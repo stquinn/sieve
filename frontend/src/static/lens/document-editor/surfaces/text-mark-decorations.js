@@ -196,17 +196,46 @@ export class TextMarkDecorations {
   static hits(doc, marksByBlock) {
     /** @type {Array<MarkHit>} */ const hits = []
     if (!doc || !marksByBlock || marksByBlock.size === 0) return hits
-    doc.forEach((/** @type {any} */ node, /** @type {number} */ offset) => {
-      const id = (node.attrs && node.attrs.id) || ''
-      const marks = id ? marksByBlock.get(id) : null
-      if (!marks || !marks.length) return
-      const flat = FlatText.ofNode(node, offset)
+    for (const [id, placed] of TextMarkDecorations.#nodesOf(doc, marksByBlock)) {
+      const marks = /** @type {ReadonlyArray<AnchoredMark>} */ (marksByBlock.get(id))
+      const flat = FlatText.ofNodes(placed)
       for (const hit of QuoteAnchor.spansFor(flat.text, marks)) {
         const ranges = flat.ranges(hit.start, hit.end)
         if (ranges.length) hits.push({ blockId: id, index: marks.indexOf(hit.mark), mark: hit.mark, ranges: ranges })
       }
-    })
+    }
     return hits
+  }
+
+  /**
+   * The id a node answers to for a mark: the block it is, or the element of a
+   * block it was projected from. '' for neither.
+   * @param {any} node @returns {string}
+   */
+  static idOf(node) {
+    const attrs = (node && node.attrs) || {}
+    return attrs.id || attrs.elementId || ''
+  }
+
+  /**
+   * Each marked id's nodes, at any depth, in document order, keyed in the order
+   * their first node comes: a block is one node, and an element projected as
+   * several is all of them. A marked node is not descended into.
+   * @param {any} doc @param {Map<string, ReadonlyArray<any>>} marksByBlock
+   * @returns {Map<string, Array<{node: any, pos: number}>>}
+   */
+  static #nodesOf(doc, marksByBlock) {
+    /** @type {Map<string, Array<{node: any, pos: number}>>} */ const byId = new Map()
+    doc.descendants((/** @type {any} */ node, /** @type {number} */ pos) => {
+      const id = TextMarkDecorations.idOf(node)
+      const marks = id ? marksByBlock.get(id) : null
+      if (!marks || !marks.length) return true
+      const held = byId.get(id)
+      if (held) held.push({ node, pos })
+      else byId.set(id, [{ node, pos }])
+      return false
+    })
+    return byId
   }
 
   /**

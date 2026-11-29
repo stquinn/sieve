@@ -10,7 +10,7 @@ export const schema = new Schema({
   nodes: {
     doc: { content: 'block+' },
     paragraph: {
-      group: 'block', content: 'inline*', attrs: { id: { default: '' } },
+      group: 'block', content: 'inline*', attrs: { id: { default: '' }, elementId: { default: '' } },
       toDOM: (nd) => ['p', { 'data-id': nd.attrs.id }, 0], parseDOM: [{ tag: 'p' }],
     },
     heading: {
@@ -58,7 +58,14 @@ export const schema = new Schema({
     hardBreak: { group: 'inline', inline: true, selectable: false, toDOM: () => ['br'] },
     // a generic sieve atom (e.g. sieve-code), and the ai-block follow-up atom
     'sieve-code': sieveAtom('code'),
-    'sieve-ai-block': sieveAtom('ai-block'),
+    // the ai-block holds the nodes its answer is projected as, as the real one does
+    'sieve-ai-block': Object.assign(sieveAtom('ai-block'), { atom: false, content: 'block*' }),
+    // a structured element whose text is the node's own, as a log's lines are
+    'sieve-log': {
+      group: 'block', content: 'text*', code: true,
+      attrs: { id: { default: '' }, kind: { default: 'log' } },
+      toDOM: (nd) => ['pre', { 'data-type': 'sieve-log' }, 0],
+    },
     'sieve-reference': sieveAtom('reference'),
     // a sieve CONTAINER: a non-atom block whose body holds blocks
     'sieve-web-clip': {
@@ -156,7 +163,10 @@ export const build = {
     (texts || ['one', 'two']).map((s) => n.paragraph.create(null, t(s)))),
   webClip: (id, text) => n['sieve-web-clip'].create({ id }, n.paragraph.create(null, t(text || 'body'))),
   reference: (id) => n['sieve-reference'].create({ id, kind: 'reference', serialisedForm: '' }),
-  aiBlock: (id, ref) => n['sieve-ai-block'].create({ id, kind: 'ai-block', serialisedForm: '', ref: ref || '' }),
+  aiBlock: (id, ref, answer) => n['sieve-ai-block'].create({ id, kind: 'ai-block', serialisedForm: '', ref: ref || '' }, answer || null),
+  // An answer's prose element, projected: a paragraph naming the element it draws.
+  elementP: (text, elementId) => n.paragraph.create({ elementId }, t(text)),
+  log: (id, text) => n['sieve-log'].create({ id, kind: 'log' }, text ? t(text) : null),
   br: () => n.hardBreak.create(),
   // A paragraph over arbitrary inline content — the builder a break needs, since
   // `p` takes a string.

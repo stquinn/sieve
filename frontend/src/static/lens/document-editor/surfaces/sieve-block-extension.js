@@ -339,14 +339,33 @@ class NodeViewRegistry {
   // Each element's HTML is TRIMMED and the pieces butted together: whitespace
   // between two block elements is a stray text node, and a parse wraps one in a
   // paragraph of its own — an empty line between every element of the answer.
+  //
+  // Every node an element projects to carries the element's id: a costume as
+  // its `id`, and each native node a markdown reading parses to as its
+  // `elementId`, so a text mark naming the element finds the nodes that draw it.
   /** @param {ReadonlyArray<{kind: string, attrs: Record<string, any>}>} elements @returns {string} */
   elementsHTML(elements) {
     var self = this
     return (elements || []).map(function (el) {
       var attrs = (el && el.attrs) || {}
       var costume = (el && self.#adapters[el.kind]) ? self.buildBlockHTML(el.kind, attrs) : ''
-      return (costume || renderSanctionedMarkdown(String(attrs.content || attrs.source || ''))).trim()
+      if (costume) return costume.trim()
+      return NodeViewRegistry.#stampElement(renderSanctionedMarkdown(String(attrs.content || attrs.source || '')).trim(), attrs.id)
     }).join('')
+  }
+
+  /** `html` with `data-element-id` on each top-level element, text outside any
+   *  element wrapped in a paragraph that carries it; unchanged for no id.
+   *  @param {string} html @param {any} id @returns {string} */
+  static #stampElement(html, id) {
+    if (!id || !html) return html
+    var holder = document.createElement('div')
+    holder.innerHTML = html
+    if (!holder.firstElementChild) holder.innerHTML = '<p>' + html + '</p>'
+    for (var child = holder.firstElementChild; child; child = child.nextElementSibling) {
+      child.setAttribute('data-element-id', String(id))
+    }
+    return holder.innerHTML
   }
 
   // The backend returns [{kind, actions}]. The frontend is a dumb renderer: it shows

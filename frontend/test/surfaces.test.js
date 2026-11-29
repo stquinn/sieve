@@ -777,8 +777,8 @@ describe('WysiwygSurface mount lifecycle (P2.B, recording bundle)', () => {
     vi.mocked(computeOrderOp).mockReturnValue({ op: null, next: null })
   })
 
-  function mountWy(host = wyHost()) {
-    const doc = fxSchema.nodes.doc.create(null, [build.p('one', 'b1')])
+  function mountWy(host = wyHost(), blocks = [build.p('one', 'b1')]) {
+    const doc = fxSchema.nodes.doc.create(null, blocks)
     const state = EditorState.create({ schema: fxSchema, doc })
     const { T, editor } = mountBundle(state)
     seedVendor(T) // the surface imports T from the vendor bag (P4.F) — seed the fake bundle
@@ -836,19 +836,27 @@ describe('WysiwygSurface mount lifecycle (P2.B, recording bundle)', () => {
       expect(s.feedSelection().textMarks).toEqual([])
     })
 
-    // FIND WALKS THE HOST'S RESULT. Marks for a block ProseMirror holds are
-    // decorated; marks for any other id — an ai-block's question or answer — go
-    // to the node views' renderers. The count and the order are the result's,
+    // FIND WALKS THE HOST'S RESULT. Marks for a block or element ProseMirror
+    // holds a node for, at any depth, are decorated — prose, and an ai-block's
+    // answer elements, which the body projection drew as nodes; marks for any
+    // other id — an ai-block's question — go to the node views' renderers. The count and the order are the result's,
     // fed the way AbstractEditor.onMarkResult feeds them: every block's
     // setTextMarks, then setMarkResult.
     describe('find across decorations and renderers', () => {
       const proseHit = Object.assign({}, mark, { quote: 'one', grain: 'literal' })
-      const elementHit = Object.assign({}, mark, { quote: 'answer', grain: 'literal', locator: 'answer' })
+      const elementHit = Object.assign({}, mark, { quote: 'answer', grain: 'literal', locator: 'question' })
+      const answerHit = Object.assign({}, mark, { quote: 'answer', grain: 'literal', locator: 'answer' })
 
-      /** A mount whose doc holds prose b1 beside an ai-block node view whose
-       *  renderer drew element `q1`. */
+      /** A mount whose doc holds prose b1, then an ai-block whose renderer drew
+       *  question element `q1` and whose answer was projected as prose element
+       *  `a1` and log element `l1`, then prose b2; the ai-block's node view is
+       *  the second of the doc's children. */
       function mountWithRenderer() {
-        const m = mountWy()
+        const m = mountWy(wyHost(), [
+          build.p('one answer', 'b1'),
+          build.aiBlock('x1', '', [build.elementP('an answer', 'a1'), build.log('l1', 'answer: ok')]),
+          build.p('answer below', 'b2'),
+        ])
         const renderer = { setTextMarks: vi.fn(), showCurrentMark: vi.fn() }
         m.ed.view.docView = { children: [{ spec: {} }, { spec: { renderer } }] }
         return Object.assign(m, { renderer })
@@ -868,11 +876,46 @@ describe('WysiwygSurface mount lifecycle (P2.B, recording bundle)', () => {
 
       const mixed = [{ blockId: 'b1', marks: [proseHit] }, { blockId: 'q1', marks: [elementHit] }]
 
-      it('hands an element\'s marks to the renderers and decorates nothing for them', () => {
+      it('hands a question element\'s marks to the renderers and decorates nothing for them', () => {
         const { s, ed, renderer } = mountWithRenderer()
         s.setTextMarks(FIND_FEATURE, 'q1', [elementHit])
         expect(renderer.setTextMarks).toHaveBeenCalledWith(FIND_FEATURE, 'q1', [elementHit])
         expect(ed.view.dispatch).not.toHaveBeenCalled()
+      })
+
+      // An answer's elements are nodes inside the ai-block, a prose element as
+      // native paragraphs and a log or code element as its own node holding its
+      // text, as at the top level: ProseMirror holds their text, so it draws it.
+      it.each([
+        ['a prose element of an answer', 'a1'],
+        ['a log element of an answer, whose text its node holds', 'l1'],
+      ])('decorates %s and hands the renderers nothing', (_name, id) => {
+        const { s, ed, renderer } = mountWithRenderer()
+        s.setTextMarks(FIND_FEATURE, id, [answerHit])
+        expect(ed.view.dispatch).toHaveBeenCalledTimes(1)
+        expect(ed.view.dispatch.mock.calls[0][0].getMeta(/** @type {any} */ ({}))).toEqual({ blockId: id, marks: [answerHit] })
+        expect(renderer.setTextMarks).not.toHaveBeenCalled()
+      })
+
+      it('steps through the prose above, the question, the answer and the prose below, in that order', () => {
+        const { s, ed, renderer } = mountWithRenderer()
+        feed(s, [
+          { blockId: 'b1', marks: [proseHit] },
+          { blockId: 'q1', marks: [elementHit] },
+          { blockId: 'a1', marks: [answerHit] },
+          { blockId: 'b2', marks: [answerHit] },
+        ])
+        /** @type {any[]} */ const seen = []
+        for (let i = 0; i < 4; i++) {
+          s.findStep(1)
+          seen.push([s.currentFindMark()?.blockId, toldCurrent(ed).at(-1), renderer.showCurrentMark.mock.calls.at(-1)?.slice(1) ?? null])
+        }
+        expect(seen).toEqual([
+          ['b1', { blockId: 'b1', index: 0 }, null],
+          ['q1', null, ['q1', 0]],
+          ['a1', { blockId: 'a1', index: 0 }, ['q1', null]],
+          ['b2', { blockId: 'b2', index: 0 }, ['q1', null]],
+        ])
       })
 
       it('decorates a prose block\'s marks and hands the renderers nothing', () => {
