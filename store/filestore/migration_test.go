@@ -13,7 +13,7 @@ import (
 
 var (
 	testBlocks = store.Category{Key: "blocks", DisplayName: "Blocks", MetaEnabled: true, Isolation: store.Shared}
-	testInk    = store.Category{Key: "digitalink", DisplayName: "Digital Ink", MetaEnabled: true, Isolation: store.Shared, NoHistory: true, FlatBlocks: true}
+	testInk    = store.Category{Key: "digitalink", DisplayName: "Digital Ink", MetaEnabled: true, Isolation: store.Shared, NoHistory: true}
 )
 
 // storedContainer is a block container as a migration finds it: {parent}/{uuid}/
@@ -196,19 +196,19 @@ func TestMoveFromMachineFolder(t *testing.T) {
 	})
 }
 
-func TestMoveKind(t *testing.T) {
+func TestMoveFolder(t *testing.T) {
 	const kind = "digital-note"
 	shelf := func(fs *filestore.FileStore, cat store.Category, kind string) string {
 		return filepath.Join(fs.Root(), cat.Key, kind)
 	}
-	// inked is where testInk, which lays its blocks out flat, holds the block uuid.
+	// inked is where testInk holds the block uuid.
 	inked := func(fs *filestore.FileStore, uuid string) string {
 		return filepath.Join(fs.Root(), testInk.Key, uuid)
 	}
 
 	t.Run("a fresh store moves nothing", func(t *testing.T) {
 		fs := newTestStore(t)
-		if moved := fs.MoveKind(kind, testBlocks, testInk); moved != 0 {
+		if moved := fs.MoveFolder(testBlocks, kind, testInk); moved != 0 {
 			t.Errorf("moved %d", moved)
 		}
 		for _, cat := range []store.Category{testBlocks, testInk} {
@@ -226,7 +226,7 @@ func TestMoveKind(t *testing.T) {
 		}
 		other := writeContainer(t, shelf(fs, testBlocks, "other-kind"), "other-kind", "")
 
-		if moved := fs.MoveKind(kind, testBlocks, testInk); moved != 2 {
+		if moved := fs.MoveFolder(testBlocks, kind, testInk); moved != 2 {
 			t.Fatalf("moved %d, want 2", moved)
 		}
 		for _, c := range notes {
@@ -265,7 +265,7 @@ func TestMoveKind(t *testing.T) {
 			t.Errorf("List(%s) = %d, %v; want %d", testInk.Key, len(listed), err, len(notes))
 		}
 
-		if moved := fresh.MoveKind(kind, testBlocks, testInk); moved != 0 {
+		if moved := fresh.MoveFolder(testBlocks, kind, testInk); moved != 0 {
 			t.Errorf("a second run moved %d", moved)
 		}
 		for _, c := range notes {
@@ -280,7 +280,6 @@ func TestMoveKind(t *testing.T) {
 	}{
 		{"a notebook", kind, "", false, true},
 		{"an unreadable .meta", kind, "{not json", false, false},
-		{"another kind on the shelf", "other-kind", "", false, false},
 		{"a target that exists", kind, "", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -296,7 +295,7 @@ func TestMoveKind(t *testing.T) {
 			if tc.moves {
 				want = 2
 			}
-			if moved := fs.MoveKind(kind, testBlocks, testInk); moved != want {
+			if moved := fs.MoveFolder(testBlocks, kind, testInk); moved != want {
 				t.Fatalf("moved %d, want %d", moved, want)
 			}
 			assertWhole(t, inked(fs, movable.uuid), movable)
@@ -315,7 +314,7 @@ func TestMoveKind(t *testing.T) {
 	t.Run("a category moves nothing into itself", func(t *testing.T) {
 		fs := newTestStore(t)
 		c := writeContainer(t, shelf(fs, testBlocks, kind), kind, "")
-		if moved := fs.MoveKind(kind, testBlocks, testBlocks); moved != 0 {
+		if moved := fs.MoveFolder(testBlocks, kind, testBlocks); moved != 0 {
 			t.Errorf("moved %d", moved)
 		}
 		assertWhole(t, c.dir, c)

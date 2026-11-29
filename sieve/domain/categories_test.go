@@ -16,18 +16,17 @@ func TestCategories(t *testing.T) {
 		isolation   store.IsolationLevel
 		metaEnabled bool
 		noHistory   bool
-		flatBlocks  bool
 	}{
-		{domain.LibraryCategory, "store", "Library", store.Shared, true, false, false},
-		{domain.WorkingCopy, "buffers", "Working Copy", store.Isolated, true, false, false},
-		{domain.State, "config", "State", store.Isolated, false, false, false},
-		{domain.Blocks, "blocks", "Blocks", store.Shared, true, false, false},
-		{domain.DigitalInk, "digitalink", "Digital Ink", store.Shared, true, true, true},
-		{domain.Chats, "chats", "Chats", store.Shared, true, true, false},
-		{domain.Prompts, "prompts", "Prompts", store.Isolated, false, false, false},
+		{domain.LibraryCategory, "store", "Library", store.Shared, true, false},
+		{domain.WorkingCopy, "buffers", "Working Copy", store.Isolated, true, false},
+		{domain.State, "config", "State", store.Isolated, false, false},
+		{domain.Blocks, "blocks", "Blocks", store.Shared, true, false},
+		{domain.DigitalInk, "digitalink", "Digital Ink", store.Shared, true, true},
+		{domain.Chats, "chats", "Chats", store.Shared, true, true},
+		{domain.Prompts, "prompts", "Prompts", store.Isolated, false, false},
 	} {
 		c := tc.cat
-		if c.Key != tc.key || c.DisplayName != tc.name || c.Isolation != tc.isolation || c.MetaEnabled != tc.metaEnabled || c.NoHistory != tc.noHistory || c.FlatBlocks != tc.flatBlocks {
+		if c.Key != tc.key || c.DisplayName != tc.name || c.Isolation != tc.isolation || c.MetaEnabled != tc.metaEnabled || c.NoHistory != tc.noHistory {
 			t.Errorf("%s = %+v, want key %q, name %q, isolation %v, meta %v, no history %v", tc.name, c, tc.key, tc.name, tc.isolation, tc.metaEnabled, tc.noHistory)
 		}
 	}

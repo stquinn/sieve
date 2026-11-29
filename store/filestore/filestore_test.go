@@ -1006,18 +1006,24 @@ func TestCreateTypedStoresBytesAndRefusesContentlessTypes(t *testing.T) {
 	}
 }
 
-// A block is created on the shelf of its kind, {category}/{kind}/{key}, in either
-// isolation, while every caller still addresses it by its uuid; a kind or key that
-// cannot name one directory is refused.
-func TestABlockLivesOnTheShelfOfItsKind(t *testing.T) {
+// A block in the blocks category is created on the shelf of its kind,
+// {category}/{kind}/{key}, in either isolation; a block in any other category is
+// created at its key. Every caller addresses it by its uuid either way. A key
+// that cannot name one directory is refused, and so is a kind that cannot where
+// the kind names a shelf.
+func TestABlockLivesOnTheShelfOfItsKindInTheBlocksCategory(t *testing.T) {
+	hostBlocks := store.Category{Key: testBlocks.Key, DisplayName: "Blocks", MetaEnabled: true, Isolation: store.Isolated}
 	for _, tc := range []struct {
+		name    string
 		cat     store.Category
 		wantRef string
 	}{
-		{testLibrary, "store/test-kind/blk"},
-		{testWorkingCopy, "testhost/buffers/test-kind/blk"},
+		{"blocks, shared", testBlocks, "blocks/test-kind/blk"},
+		{"blocks, isolated", hostBlocks, "testhost/blocks/test-kind/blk"},
+		{"another category, shared", testInk, "digitalink/blk"},
+		{"another category, isolated", testWorkingCopy, "testhost/buffers/blk"},
 	} {
-		t.Run(tc.cat.Key, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			fs := newTestStore(t)
 			ms := mustCreateTyped(t, fs, tc.cat, "blk", store.TypeBlock, []byte("body"))
 			if ms.Key() != ms.Meta()["uuid"] || ms.ExternalRef() != tc.wantRef {
@@ -1042,17 +1048,21 @@ func TestABlockLivesOnTheShelfOfItsKind(t *testing.T) {
 			}
 			listed, err := fs.List(tc.cat, "")
 			if err != nil || len(listed) != 1 || listed[0].Key() != ms.Key() {
-				t.Errorf("List = %v, %v; want the block alone, without its shelf", listed, err)
+				t.Errorf("List = %v, %v; want the block alone", listed, err)
 			}
 		})
 	}
 
 	fs := newTestStore(t)
-	for _, bad := range []struct{ key, kind string }{
-		{"blk", ""}, {"blk", ".hidden"}, {"blk", "a/b"}, {"blk", `a\b`}, {"sub/blk", "test-kind"},
+	for _, bad := range []struct {
+		cat       store.Category
+		key, kind string
+	}{
+		{testBlocks, "blk", ""}, {testBlocks, "blk", ".hidden"}, {testBlocks, "blk", "a/b"}, {testBlocks, "blk", `a\b`},
+		{testBlocks, "sub/blk", "test-kind"}, {testInk, "sub/blk", "test-kind"},
 	} {
-		if _, err := fs.CreateTyped(testLibrary, bad.key, store.TypeBlock, map[string]string{store.MetaKeyKind: bad.kind}, nil); err == nil {
-			t.Errorf("CreateTyped(key %q, kind %q) succeeded, want a refusal", bad.key, bad.kind)
+		if _, err := fs.CreateTyped(bad.cat, bad.key, store.TypeBlock, map[string]string{store.MetaKeyKind: bad.kind}, nil); err == nil {
+			t.Errorf("CreateTyped(%s, key %q, kind %q) succeeded, want a refusal", bad.cat.Key, bad.key, bad.kind)
 		}
 	}
 }

@@ -10,7 +10,7 @@
 //	{root}/store/{note-name}/.history/     Body-only snapshots
 //	{root}/store/{note-name}/.cache/       Derived data (sessions, links)
 //	{root}/blocks/{kind}/{uuid}/           Block containers (Shared), on their kind's shelf
-//	{root}/digitalink/{uuid}/              Digital Notes (Shared, no .history), flat
+//	{root}/digitalink/{uuid}/              Digital Notes (Shared, no .history)
 //	{root}/{hostname}/buffers/             WorkingCopy buffers (Isolated)
 //	{root}/{hostname}/config/              State — settings, session (Isolated)
 //	{root}/.sieve                          Store marker / migration state
@@ -24,10 +24,11 @@
 //	WorkingCopy  "buf-20240102-1504" → {root}/{hostname}/buffers/buf-20240102-1504/
 //	State        "settings.json"    → {root}/{hostname}/config/settings.json  (plain file)
 //
-// A block (.meta type "block") is the exception: its directory is not its key but
-// {kind}/{key}, on a shelf named by the .meta kind that holds no .meta of its own.
-// Callers address it by its uuid, which is its Key, and never see the shelf. A
-// category declared FlatBlocks has no shelves: a block's directory is its key.
+// A block (.meta type "block") in the blocks category is the exception: its
+// directory is not its key but {kind}/{key}, on a shelf named by the .meta kind
+// that holds no .meta of its own. Callers address it by its uuid, which is its
+// Key, and never see the shelf. In every other category a block's directory is
+// its key.
 //
 // # ExternalRef
 //
@@ -611,12 +612,16 @@ func (fs *FileStore) contentFileName(uuid, contentType string) string {
 	return uuid + contentExtensions[contentType]
 }
 
+// shelvedCategoryKey is the Key of the one category whose blocks are shelved by
+// kind: the category that holds blocks of every kind.
+const shelvedCategoryKey = "blocks"
+
 // contentDirKey is the cat-relative directory of a content storable created at
-// key. A block lives on the shelf of its kind, {kind}/{key}: one directory per
-// kind, holding no .meta of its own, with that kind's blocks flat inside it. In a
-// category declared FlatBlocks a block lives at key, and so does every other
-// type. A block's key, and its kind where it names a shelf, must each name one
-// directory.
+// key, which is key itself except for a block in the category keyed
+// shelvedCategoryKey. There a block lives on the shelf of its kind, {kind}/{key}:
+// one directory per kind, holding no .meta of its own, with that kind's blocks
+// flat inside it. A block's key, and its kind where it names a shelf, must each
+// name one directory.
 func (fs *FileStore) contentDirKey(cat store.Category, key, contentType, kind string) (string, error) {
 	if contentType != store.TypeBlock {
 		return key, nil
@@ -624,7 +629,7 @@ func (fs *FileStore) contentDirKey(cat store.Category, key, contentType, kind st
 	if !fs.isDirName(key) {
 		return "", fmt.Errorf("filestore: create %s: a block key must name one directory", key)
 	}
-	if fs.declared(cat).FlatBlocks {
+	if cat.Key != shelvedCategoryKey {
 		return key, nil
 	}
 	if !fs.isDirName(kind) {

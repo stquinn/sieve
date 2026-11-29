@@ -98,8 +98,8 @@ func newTestContainers(t *testing.T) (*services.BlockContainerService, *filestor
 	return containers, st
 }
 
-// A container is born in the category its kind names, on its kind's shelf there
-// unless the category lays its blocks out flat, and keeps a snapshot per save
+// A container is born in the category its kind names, on its kind's shelf in
+// domain.Blocks and directly in any other, and keeps a snapshot per save
 // unless that category keeps no history; a fresh store finds it by
 // uuid and by Find, with its assets, wherever it was born.
 func TestBlockContainer_CreateSaveReloadKeepsVersionsAndAssets(t *testing.T) {
@@ -148,7 +148,7 @@ func TestBlockContainer_CreateSaveReloadKeepsVersionsAndAssets(t *testing.T) {
 			}
 
 			held := filepath.Join(bornIn.Key, kind, uuid)
-			if bornIn.FlatBlocks {
+			if bornIn.Key != domain.Blocks.Key {
 				held = filepath.Join(bornIn.Key, uuid)
 			}
 			dir, _ := st.DocDirByUUID(uuid)

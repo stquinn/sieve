@@ -59,7 +59,7 @@ Settings shows it as needing a newer Sieve.
   `domain.DigitalInk`, `{root}/digitalink/{uuid}/`, a category that keeps no version
   history. A save still moves the `.meta` version, which is the optimistic lock, but writes no
   snapshot; a note lists no versions and an address pinned to one (`?version=n`) is not found.
-- **Startup move.** `FileStore.MoveKind`, called from `app.go` on every library open after
+- **Startup move.** `FileStore.MoveFolder`, called from `app.go` on every library open after
   `MoveFromMachineFolder(domain.Blocks)`, moves each note still in `{root}/blocks/digital-note/` to
   `digitalink` whole, by one rename, with its log, page images, transcripts and any `.history`
   directory, which is then neither read nor removed. What cannot move stays and is logged.

@@ -246,33 +246,29 @@ func (fs *FileStore) MoveFromMachineFolder(cat store.Category) int {
 	if cat.Isolation != store.Shared {
 		return 0
 	}
-	return fs.moveDirsIn(filepath.Join(fs.root, fs.hostname, cat.Key), cat, nil)
+	return fs.moveDirsIn(filepath.Join(fs.root, fs.hostname, cat.Key), cat)
 }
 
-// MoveKind moves every storable of kind that from holds, the blocks on kind's
-// shelf {from}/{kind}/, to where to lays them out, and returns how many it moved.
+// MoveFolder moves every storable directory in folder of from, {from}/{folder}/,
+// to where to lays it out, and returns how many it moved.
 //
 // Each moves by MoveFromMachineFolder's rule: whole, by one rename, with its
 // assets and any .history directory, to the directory it would be created in
-// under to; a directory whose .meta cannot be read, whose place cannot be derived
-// or whose target already exists stays where it is and is logged; nothing is
-// deleted or overwritten, and one failure does not stop the rest. A directory on
-// the shelf whose .meta names another type or kind stays where it is. The shelf
-// is removed once it is empty. A kind that cannot name a shelf, or a from laid
-// out in to's own directory, moves nothing.
-func (fs *FileStore) MoveKind(kind string, from, to store.Category) int {
-	if !fs.isDirName(kind) || fs.categoryDir(from) == fs.categoryDir(to) {
+// under to; a directory whose .meta cannot be read, that holds no content, whose
+// place cannot be derived or whose target already exists stays where it is and is
+// logged; nothing is deleted or overwritten, and one failure does not stop the
+// rest. The folder is removed once it is empty. A folder that does not name one
+// directory, or a from laid out in to's own directory, moves nothing.
+func (fs *FileStore) MoveFolder(from store.Category, folder string, to store.Category) int {
+	if !fs.isDirName(folder) || fs.categoryDir(from) == fs.categoryDir(to) {
 		return 0
 	}
-	return fs.moveDirsIn(filepath.Join(fs.categoryDir(from), kind), to, func(dm *docMeta) bool {
-		return dm.Type == store.TypeBlock && dm.Kind == kind
-	})
+	return fs.moveDirsIn(filepath.Join(fs.categoryDir(from), folder), to)
 }
 
-// moveDirsIn moves each visible directory in dir whose .meta wanted accepts into
-// to by moveStorableDir, removes dir once it is empty, and returns how many it
-// moved. A nil wanted accepts every .meta.
-func (fs *FileStore) moveDirsIn(dir string, to store.Category, wanted func(*docMeta) bool) int {
+// moveDirsIn moves each visible directory in dir into to by moveStorableDir,
+// removes dir once it is empty, and returns how many it moved.
+func (fs *FileStore) moveDirsIn(dir string, to store.Category) int {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -285,7 +281,7 @@ func (fs *FileStore) moveDirsIn(dir string, to store.Category, wanted func(*docM
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
-		if fs.moveStorableDir(filepath.Join(dir, e.Name()), to, wanted) {
+		if fs.moveStorableDir(filepath.Join(dir, e.Name()), to) {
 			moved++
 		}
 	}
@@ -299,14 +295,11 @@ func (fs *FileStore) moveDirsIn(dir string, to store.Category, wanted func(*docM
 }
 
 // moveStorableDir moves the storable directory src into to, reporting whether it
-// moved. A src whose .meta wanted refuses stays where it is and is not logged.
-func (fs *FileStore) moveStorableDir(src string, to store.Category, wanted func(*docMeta) bool) bool {
+// moved.
+func (fs *FileStore) moveStorableDir(src string, to store.Category) bool {
 	dm, err := readMetaJSONFromPath(filepath.Join(src, ".meta"))
 	if err != nil {
 		logger.Warn("filestore: left where it is: unreadable .meta", "dir", src, "err", err)
-		return false
-	}
-	if wanted != nil && !wanted(dm) {
 		return false
 	}
 	if !fs.holdsContent(dm.Type) {
