@@ -182,13 +182,13 @@ type registration struct {
 // InspectionEngine turns an open document's text into marks, for every feature
 // that is switched on. It sits beside EditorService rather than inside it
 // because inspection is a READER of the block-text substrate and not part of the
-// document model: it only ever reads a shadow, and mutates nothing there — the
+// document model: it only ever reads an open session's blocks, and mutates nothing there — the
 // registry, the enablement and the liveness queues below are the only state it
 // owns.
 //
 // Registration is participation: a feature exists because an inspector
 // registered it, so a control frame naming anything else is refused rather than
-// remembered. One shadow walk per drain feeds every enabled inspector, which is
+// remembered. One reading of the queued blocks per drain feeds every enabled inspector, which is
 // why a second feature costs a document nothing but its own inspect.
 type InspectionEngine struct {
 	documents *EditorService
@@ -399,8 +399,12 @@ func (e *InspectionEngine) CheckAndPush(uuid string) {
 		}
 	}
 	e.queueMu.Unlock()
-	for _, blk := range s.blocks() {
-		e.enqueueWith(uuid, traits, blk.ID)
+	queued := map[string]bool{}
+	for _, place := range s.textPlaces() {
+		if !queued[place.Root] {
+			queued[place.Root] = true
+			e.enqueueWith(uuid, traits, place.Root)
+		}
 	}
 }
 
@@ -601,8 +605,8 @@ func (e *InspectionEngine) clear(uuid, feature string) {
 	}
 }
 
-// drain is the pending-check queue's one consumer: for every top-level block id
-// queued for uuid, recompute what each enabled feature says about every block
+// drain is the pending-check queue's one consumer: for every block id queued
+// for uuid, recompute what each enabled feature says about every block
 // that bears text in it, at any depth, and decide what to push. A block absent
 // from the session (deleted before the timer fired) is forgotten. A block that
 // bears no text, itself or below it, is skipped: it was queued because SOME op
@@ -644,18 +648,19 @@ func (e *InspectionEngine) drain(uuid string) {
 	notifier := e.notifier
 	e.mu.RUnlock()
 
-	blocks := s.blocks()
+	// Only the queued blocks are copied and read. A queued id that names a child
+	// is inspected through the top-level block holding it.
 	var queued []domain.SieveBlock
-	present := map[string]bool{}
-	for _, blk := range blocks {
-		present[blk.ID] = true
-		if _, due := pending[blk.ID]; due {
-			queued = append(queued, blk)
-		}
-	}
+	seen := map[string]bool{}
 	for blockID := range pending {
-		if !present[blockID] {
+		blk, present := s.holder(blockID)
+		if !present {
 			e.forget(q, blockID)
+			continue
+		}
+		if !seen[blk.ID] {
+			seen[blk.ID] = true
+			queued = append(queued, blk)
 		}
 	}
 	registry := block.GlobalRegistry()
@@ -700,7 +705,7 @@ func (e *InspectionEngine) drain(uuid string) {
 	if len(whole) == 0 {
 		return
 	}
-	order := registry.TextBearers(blocks)
+	order := s.textPlaces()
 	for _, feature := range whole {
 		e.pushWhole(uuid, feature.inspector.Feature(), q, found[feature.inspector.Feature()], order, notifier)
 	}
@@ -755,12 +760,12 @@ func (e *InspectionEngine) push(uuid, feature, blockID, root string, q *inspecti
 
 // pushWhole settles one whole feature's result: it folds found (the marks of the
 // blocks this drain re-inspected) into what the feature holds, assembles the
-// result in the reading order of order (every block that bears text in the
-// container), and sends it as one complete frame when it differs from the last
+// result in the reading order of order (where every block that bears text in
+// the container sits), and sends it as one complete frame when it differs from the last
 // one sent. A block order no longer holds is dropped from what is held, so an
 // answer started over leaves nothing behind. All of it is under sendMu, for the
 // reason push is.
-func (e *InspectionEngine) pushWhole(uuid, feature string, q *inspectionQueue, found map[string][]domain.TextMark, order []block.TextBearing, notifier TextMarksNotifier) {
+func (e *InspectionEngine) pushWhole(uuid, feature string, q *inspectionQueue, found map[string][]domain.TextMark, order []block.TextPlace, notifier TextMarksNotifier) {
 	e.sendMu.Lock()
 	defer e.sendMu.Unlock()
 
@@ -778,14 +783,14 @@ func (e *InspectionEngine) pushWhole(uuid, feature string, q *inspectionQueue, f
 	}
 	kept := map[string][]domain.TextMark{}
 	result := []domain.BlockMarks{}
-	for _, bearer := range order {
-		marks, ok := held[bearer.Block.ID]
+	for _, place := range order {
+		marks, ok := held[place.ID]
 		if !ok {
 			continue
 		}
-		kept[bearer.Block.ID] = marks
+		kept[place.ID] = marks
 		if len(marks) > 0 {
-			result = append(result, domain.BlockMarks{BlockID: bearer.Block.ID, Marks: marks})
+			result = append(result, domain.BlockMarks{BlockID: place.ID, Marks: marks})
 		}
 	}
 	q.held[feature] = kept

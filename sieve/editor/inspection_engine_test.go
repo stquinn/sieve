@@ -1313,6 +1313,30 @@ func TestInspectionEngine_AnAnswerIsReinspectedAsItStreams(t *testing.T) {
 	}
 }
 
+// A queued id that names an element is inspected through the top-level block
+// holding it, not dropped as absent.
+func TestInspectionEngine_AQueuedElementIsInspectedThroughItsHolder(t *testing.T) {
+	c := openInspected(t, true, "", "", answeredExchange("the question", "the answer"))
+	clock, notifier := staged(c.engine)
+	c.find(t, clock, "the")
+	before := len(notifier.framesFor(domain.FeatureFind))
+
+	c.engine.queueMu.Lock()
+	q := c.engine.queues[c.uuid]
+	q.held[domain.FeatureFind] = nil
+	q.sent[domain.FeatureFind] = nil
+	c.engine.queueMu.Unlock()
+	c.engine.enqueue(c.uuid, c.answers[0])
+	clock.fire()
+
+	if len(notifier.framesFor(domain.FeatureFind)) == before {
+		t.Fatal("an element id queued alone was dropped")
+	}
+	if ids, _ := lastWhole(t, notifier); strings.Join(ids, ",") != c.questions[0]+","+c.answers[0] {
+		t.Errorf("result = %v, want the exchange's question and answer", ids)
+	}
+}
+
 // AbilitiesOf derives a container's abilities from its session's traits and
 // each inspector's declared needs; with no session open there are none.
 func TestInspectionEngine_AbilitiesOfDerivesFromTheSessionsTraits(t *testing.T) {

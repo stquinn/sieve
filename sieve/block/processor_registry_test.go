@@ -602,7 +602,8 @@ func (fakeWritableParentProc) UpdateText(*domain.SieveBlock, []domain.TextEdit) 
 
 // TextBearers walks every block that bears text, a parent before its children,
 // and a block's text can be written only when its kind and every parent above it
-// accept text edits.
+// accept text edits. TextPlaces gives the same places in the same order, and
+// Holds finds each one in its root.
 func TestRegistry_TextBearers(t *testing.T) {
 	for kind, p := range map[string]BlockProcessor{
 		"fk-text":            &fakeTextProc{fakeProc{FencedDeserializer: FencedDeserializer{Kind: "fk-text"}}},
@@ -643,6 +644,31 @@ func TestRegistry_TextBearers(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("TextBearers = %+v, want %+v", got, tc.want)
+			}
+			var places []bearing
+			for _, p := range GlobalRegistry().TextPlaces(tc.blocks) {
+				places = append(places, bearing{p.ID, p.Root, "", p.Writable})
+			}
+			var want []bearing
+			for _, w := range tc.want {
+				want = append(want, bearing{w.id, w.root, "", w.writable})
+			}
+			if !reflect.DeepEqual(places, want) {
+				t.Errorf("TextPlaces = %+v, want %+v", places, want)
+			}
+			for _, w := range tc.want {
+				root := tc.blocks[0]
+				for _, b := range tc.blocks {
+					if b.ID == w.root {
+						root = b
+					}
+				}
+				if !GlobalRegistry().Holds(root, w.id) {
+					t.Errorf("Holds(%q, %q) = false", w.root, w.id)
+				}
+			}
+			if GlobalRegistry().Holds(tc.blocks[0], "nowhere") {
+				t.Error("Holds(nowhere) = true")
 			}
 		})
 	}

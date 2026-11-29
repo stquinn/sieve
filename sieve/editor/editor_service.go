@@ -832,11 +832,10 @@ func (es *EditorService) ReplaceTextBatch(uuid, blockID string, edits []domain.T
 	if err != nil {
 		return fmt.Errorf("text-replace: %w", err)
 	}
-	blocks := shadow.SnapshotBlocks()
-	var target *block.TextBearing
-	for _, bearer := range block.GlobalRegistry().TextBearers(blocks) {
-		if bearer.Block.ID == blockID {
-			target = &bearer
+	var target *block.TextPlace
+	for _, place := range shadow.TextPlaces() {
+		if place.ID == blockID {
+			target = &place
 			break
 		}
 	}
@@ -844,16 +843,13 @@ func (es *EditorService) ReplaceTextBatch(uuid, blockID string, edits []domain.T
 		return fmt.Errorf("text-replace: no block %q bearing text in document %q", blockID, uuid)
 	}
 	if !target.Writable {
-		return fmt.Errorf("text-replace: the text of block %q (kind %q) cannot be written", blockID, target.Block.Kind)
+		return fmt.Errorf("text-replace: the text of block %q cannot be written", blockID)
 	}
 	// A child is written through the top-level block holding it, whose kind's
 	// UpdateText hands each edit down to the child it names.
-	blk := target.Block
-	if target.Root != blockID {
-		var found bool
-		if blk, found = shadow.SnapshotBlock(target.Root); !found {
-			return fmt.Errorf("text-replace: no block %q in document %q", target.Root, uuid)
-		}
+	blk, found := shadow.SnapshotBlock(target.Root)
+	if !found {
+		return fmt.Errorf("text-replace: no block %q in document %q", target.Root, uuid)
 	}
 	updater, _ := block.TextUpdaterFor(blk.Kind)
 	if err := es.updateText(updater, &blk, edits); err != nil {
@@ -888,25 +884,6 @@ func (es *EditorService) updateText(updater block.TextUpdater, blk *domain.Sieve
 		}
 	}()
 	return updater.UpdateText(blk, edits)
-}
-
-// readingOf returns blk's kind's own reading of its text, and whether the kind
-// bears text at all. A processor that panics costs its caller the reading and
-// nothing else: this is called from the WS read loop and from timer goroutines
-// alike, where an unrecovered panic takes down more than the read that caused
-// it.
-func (es *EditorService) readingOf(blk domain.SieveBlock) (segments []domain.TextSegment, bearsText bool) {
-	bearer, bearsText := block.TextBearerFor(blk.Kind)
-	if !bearsText {
-		return nil, false
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			logger.Error("editor: NormalisedText panicked", "kind", blk.Kind, "block", blk.ID, "err", r)
-			segments = nil
-		}
-	}()
-	return bearer.NormalisedText(&blk), true
 }
 
 // Export renders the LIVE shadow through generator: every block surviving the

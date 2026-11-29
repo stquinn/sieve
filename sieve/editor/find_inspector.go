@@ -160,7 +160,20 @@ func (f *FindInspector) replaceAll(uuid string, parameters map[string]any) {
 		return
 	}
 	replacement, _ := parameters[findReplacement].(string)
-	for _, bearer := range block.GlobalRegistry().TextBearers(s.blocks()) {
+	// Only a top-level block holding writable text is copied and read.
+	var roots []string
+	for _, place := range s.textPlaces() {
+		if place.Writable && (len(roots) == 0 || roots[len(roots)-1] != place.Root) {
+			roots = append(roots, place.Root)
+		}
+	}
+	var writable []block.TextBearing
+	for _, root := range roots {
+		if blk, ok := s.holder(root); ok {
+			writable = append(writable, block.GlobalRegistry().TextBearers([]domain.SieveBlock{blk})...)
+		}
+	}
+	for _, bearer := range writable {
 		if !bearer.Writable {
 			continue
 		}
