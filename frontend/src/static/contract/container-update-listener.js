@@ -88,4 +88,7 @@
  * @property {((feature: string, result: Readonly<MarkResult>) => void)} [onMarkResult]
  */
 
-export {}
+/** The feature whose result a lens walks with its find verbs. The word is the
+ *  wire's `Feature.FIND`; a lens may not import the generated wire module, and
+ *  mark-delivery.test.js pins the two together. */
+export const FIND_FEATURE = 'find'

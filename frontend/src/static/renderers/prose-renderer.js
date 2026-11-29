@@ -37,18 +37,17 @@ export class ProseRenderer extends BlockRenderer {
     this.#highlights.redraw()
   }
 
-  /** @override @param {string} feature @param {string} blockId
+  /** @override @param {string} feature
    *  @param {ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>} marks */
-  setTextMarks(feature, blockId, marks) {
-    if (blockId === this.id) this.#highlights.draw(feature, { [TextHighlights.TextClass.PROSE]: this.#contentEl }, marks)
-  }
+  setTextMarks(feature, marks) { this.#highlights.draw(feature, { [TextHighlights.TextClass.PROSE]: this.#contentEl }, marks) }
 
-  /** @override @param {string} feature @param {string} blockId @param {number|null} index */
-  showCurrentMark(feature, blockId, index) {
-    if (blockId === this.id) this.#highlights.showCurrent(feature, index, this.root)
-  }
+  /** @override @param {string} feature @param {number|null} index @param {boolean} reveal */
+  showCurrentMark(feature, index, reveal) { this.#highlights.showCurrent(feature, index, reveal, this.root) }
 
-  destroy() { this.#highlights.clear() }
+  destroy() {
+    this.#highlights.clear()
+    super.destroy()
+  }
 
   /** The markdown this block is. @returns {string} */
   bodyMarkdown() {

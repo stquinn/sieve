@@ -276,16 +276,12 @@ export class DiagramRenderer extends BlockRenderer {
    *  across mode swaps. @returns {HTMLElement|null} */
   get codeElement() { return this.#codeEl }
 
-  /** @override @param {string} feature @param {string} blockId
+  /** @override @param {string} feature
    *  @param {ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>} marks */
-  setTextMarks(feature, blockId, marks) {
-    if (blockId === this.id) this.#highlights.draw(feature, { [TextHighlights.TextClass.CODE]: this.#codeEl }, marks)
-  }
+  setTextMarks(feature, marks) { this.#highlights.draw(feature, { [TextHighlights.TextClass.CODE]: this.#codeEl }, marks) }
 
-  /** @override @param {string} feature @param {string} blockId @param {number|null} index */
-  showCurrentMark(feature, blockId, index) {
-    if (blockId === this.id) this.#highlights.showCurrent(feature, index, this.root)
-  }
+  /** @override @param {string} feature @param {number|null} index @param {boolean} reveal */
+  showCurrentMark(feature, index, reveal) { this.#highlights.showCurrent(feature, index, reveal, this.root) }
 
   /**
    * Consume the last mode transition — non-null only when attrs.mode changed on
@@ -329,6 +325,7 @@ export class DiagramRenderer extends BlockRenderer {
     if (this.#headerBar) this.#headerBar.update(attrs, this)
     this.#applyMode(attrs)
     this.#modeTransition = prevMode === attrs.mode ? null : { modeChangedTo: attrs.mode }
+    this.#highlights.redraw()
   }
 
   /**
@@ -382,6 +379,7 @@ export class DiagramRenderer extends BlockRenderer {
   destroy() {
     this.#destroyed = true
     this.#highlights.clear()
+    super.destroy()
     if (this.#panzoomCleanup) { this.#panzoomCleanup(); this.#panzoomCleanup = null }
     DiagramRenderer.#liveInstances.delete(this)
   }

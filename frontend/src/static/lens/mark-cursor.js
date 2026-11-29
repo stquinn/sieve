@@ -16,8 +16,8 @@
  * surface find verbs (`position`, `step`, `current`) from the result's own
  * order and count: it draws nothing and works out no order. A new result keeps
  * the reader on the same mark when the result still holds it (same block,
- * same quote and occurrence); otherwise the reader stands on nothing until the
- * next step.
+ * same quote and occurrence); otherwise the reader stands on its first mark, so
+ * a new search reads `1 of N`.
  */
 export class MarkCursor {
   /** @type {ReadonlyArray<CursorMark>} */ #flat = Object.freeze([])
@@ -35,11 +35,8 @@ export class MarkCursor {
     }
     this.#flat = Object.freeze(flat)
     this.#total = result && typeof result.count === 'number' ? result.count : flat.length
-    this.#current = 0
-    if (was) {
-      const at = flat.findIndex((m) => m.blockId === was.blockId && this.#same(m.mark, was.mark))
-      if (at >= 0) this.#current = at + 1
-    }
+    const kept = was ? flat.findIndex((m) => m.blockId === was.blockId && this.#same(m.mark, was.mark)) : -1
+    this.#current = kept >= 0 ? kept + 1 : (flat.length ? 1 : 0)
   }
 
   /** @returns {{current: number, total: number}} */

@@ -287,6 +287,7 @@ export class LogRenderer extends BlockRenderer {
     if (this.#headerBar) this.#headerBar.update(attrs, this)
     const assetChanged = prev.parsedAssetRef !== attrs.parsedAssetRef || prev.status !== attrs.status
     this.#syncBody(attrs, assetChanged)
+    this.#highlights.redraw()
   }
 
 
@@ -339,19 +340,16 @@ export class LogRenderer extends BlockRenderer {
   /** The editable <code> the adapter binds as ProseMirror's contentDOM. @returns {HTMLElement|null} */
   get codeElement() { return this.#codeEl }
 
-  /** @override @param {string} feature @param {string} blockId
+  /** @override @param {string} feature
    *  @param {ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>} marks */
-  setTextMarks(feature, blockId, marks) {
-    if (blockId === this.id) this.#highlights.draw(feature, { [TextHighlights.TextClass.CODE]: this.#codeEl }, marks)
-  }
+  setTextMarks(feature, marks) { this.#highlights.draw(feature, { [TextHighlights.TextClass.CODE]: this.#codeEl }, marks) }
 
-  /** @override @param {string} feature @param {string} blockId @param {number|null} index */
-  showCurrentMark(feature, blockId, index) {
-    if (blockId === this.id) this.#highlights.showCurrent(feature, index, this.root)
-  }
+  /** @override @param {string} feature @param {number|null} index @param {boolean} reveal */
+  showCurrentMark(feature, index, reveal) { this.#highlights.showCurrent(feature, index, reveal, this.root) }
 
   destroy() {
     this.#highlights.clear()
+    super.destroy()
     if (this.#tableObserver) { this.#tableObserver.disconnect(); this.#tableObserver = null }
   }
 

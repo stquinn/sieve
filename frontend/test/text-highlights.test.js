@@ -5,7 +5,6 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { TextHighlights } from '../src/static/renderers/text-highlights.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
-import { Feature } from '../src/static/generated/protocol.js'
 
 const { mark } = FakeHighlights
 
@@ -39,19 +38,26 @@ describe('TextHighlights', () => {
   it('shows one mark as current, and a new set or null takes it off', () => {
     const fake = new FakeHighlights()
     const h = new TextHighlights(fake.registry)
-    const el = drawn('<code>x y x</code>')
+    const el = drawn('<code>x y x z</code>')
     h.draw('find', { code: el }, [mark('x', 0), mark('x', 1)])
-    h.showCurrent('find', 1)
+    h.showCurrent('find', 1, false)
     expect(fake.find()).toEqual({ all: ['x', 'x'], current: ['x'] })
-    h.draw('find', { code: el }, [mark('y')])
-    expect(fake.find()).toEqual({ all: ['y'], current: [] })
-    h.draw('find', { code: el }, [mark('x'), mark('y')])
-    h.showCurrent('find', 0)
-    h.showCurrent('find', null)
+    h.draw('find', { code: el }, [mark('y'), mark('z')])
+    expect(fake.find()).toEqual({ all: ['y', 'z'], current: [] })
+    h.showCurrent('find', 0, false)
+    h.showCurrent('find', null, false)
     expect(fake.find().current).toEqual([])
   })
 
-  it('brings the current mark into view, or the fallback when the mark is not drawn', () => {
+  it('keeps an inline space between inline elements in a part that also holds a block', () => {
+    const fake = new FakeHighlights()
+    const h = new TextHighlights(fake.registry)
+    const el = drawn('<ul><li><code>x</code> <em>y</em><ul><li>z</li></ul></li></ul>')
+    h.draw('find', { prose: el }, [mark('x y', 0, 'prose'), mark('xy', 0, 'prose'), mark('y\nz', 0, 'prose')])
+    expect(fake.find().all).toEqual(['x y', 'yz'])
+  })
+
+  it('brings the current mark into view only when told to reveal it, or the fallback when it is not drawn', () => {
     const h = new TextHighlights(new FakeHighlights().registry)
     const el = drawn('<code>x</code>')
     const fallback = document.createElement('div')
@@ -60,9 +66,12 @@ describe('TextHighlights', () => {
     code.scrollIntoView = () => scrolled.push('mark')
     fallback.scrollIntoView = () => scrolled.push('fallback')
     h.draw('find', { code: el }, [mark('x'), mark('nope')])
-    h.showCurrent('find', 0, fallback)
-    h.showCurrent('find', 1, fallback)
-    h.showCurrent('find', null, fallback)
+    h.showCurrent('find', 0, false, fallback)
+    h.showCurrent('find', 1, false, fallback)
+    expect(scrolled).toEqual([])
+    h.showCurrent('find', 0, true, fallback)
+    h.showCurrent('find', 1, true, fallback)
+    h.showCurrent('find', null, true, fallback)
     expect(scrolled).toEqual(['mark', 'fallback'])
   })
 
@@ -83,18 +92,14 @@ describe('TextHighlights', () => {
     const h = new TextHighlights(fake.registry)
     const el = drawn('<p>a b</p>')
     h.draw('find', { prose: el }, [mark('b', 0, 'prose')])
-    h.showCurrent('find', 0)
+    h.showCurrent('find', 0, false)
     el.innerHTML = '<p>a b c</p>'
     h.redraw()
     expect(fake.find()).toEqual({ all: ['b'], current: ['b'] })
   })
 
-  it('names the features it styles by the wire words', () => {
-    expect(TextHighlights.Feature.FIND).toBe(Feature.FIND)
-  })
-
   it('draws nothing, and does not throw, on a page with no highlight registry', () => {
     const h = new TextHighlights(null)
-    expect(() => { h.draw('find', { code: drawn('<code>x</code>') }, [mark('x')]); h.showCurrent('find', 0) }).not.toThrow()
+    expect(() => { h.draw('find', { code: drawn('<code>x</code>') }, [mark('x')]); h.showCurrent('find', 0, true) }).not.toThrow()
   })
 })

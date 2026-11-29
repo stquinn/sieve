@@ -25,11 +25,6 @@ import { QuoteAnchor } from './quote-anchor.js'
 /** One text node's place in a part's reading. @typedef {{node: Text, start: number, end: number}} TextSpan */
 
 export class TextHighlights {
-  /** The features whose marks the stylesheet gives a look (`::highlight(sieve-{feature})`).
-   *  A renderer may not import the generated wire module, so the words are
-   *  stated here; text-highlights.test.js pins them to the wire's `Feature`. */
-  static Feature = Object.freeze({ FIND: 'find' })
-
   /** The classes a mark's part is named by; the words are Go's `domain.TextClass*`. */
   static TextClass = Object.freeze({ PROSE: 'prose', CODE: 'code', LABEL: 'label', CAPTION: 'caption', KEY: 'key' })
 
@@ -51,18 +46,16 @@ export class TextHighlights {
 
   /**
    * Paints one feature's complete mark set, replacing what this painted for it.
-   * The current mark is kept when the new set still has that index.
+   * None of the new set is current until showCurrent says which.
    * @param {string} feature
    * @param {TextParts} parts
    * @param {ReadonlyArray<Readonly<SieveTextMark>>} marks
    */
   draw(feature, parts, marks) {
-    const was = this.#paints.get(feature)
     this.#unpaint(feature)
     if (!marks || !marks.length) { this.#paints.delete(feature); return }
     /** @type {FeaturePaint} */
-    const paint = { parts: parts, marks: marks, ranges: this.#resolve(parts, marks), current: was ? was.current : null }
-    if (paint.current !== null && paint.current >= marks.length) paint.current = null
+    const paint = { parts: parts, marks: marks, ranges: this.#resolve(parts, marks), current: null }
     this.#paints.set(feature, paint)
     this.#paint(feature)
   }
@@ -78,19 +71,20 @@ export class TextHighlights {
   }
 
   /**
-   * Shows mark `index` of the feature's set as current and brings it into view;
-   * a mark not drawn brings `fallback` into view instead. `null` shows none as
-   * current and moves nothing.
-   * @param {string} feature @param {number|null} index @param {Element|null} [fallback]
+   * Shows mark `index` of the feature's set as current; `null` shows none.
+   * With `reveal` the mark is brought into view, or `fallback` when the mark is
+   * not drawn; without it nothing scrolls.
+   * @param {string} feature @param {number|null} index @param {boolean} reveal
+   * @param {Element|null} [fallback]
    */
-  showCurrent(feature, index, fallback) {
+  showCurrent(feature, index, reveal, fallback) {
     const paint = this.#paints.get(feature)
     if (paint) {
       this.#unpaint(feature)
       paint.current = index
       this.#paint(feature)
     }
-    if (index === null) return
+    if (index === null || !reveal) return
     const range = paint ? paint.ranges.get(index) : undefined
     const start = range ? range.startContainer : null
     const target = start ? (start.nodeType === 1 ? /** @type {Element} */ (start) : start.parentElement) : (fallback || null)
@@ -198,13 +192,17 @@ export class TextHighlights {
     return { text, spans }
   }
 
-  /** Whether a text node is only the whitespace between block-level elements.
+  /** Whether a text node is only the whitespace between block-level elements:
+   *  each side of it is a block-level element or the edge of its parent, and at
+   *  least one is an element. A space between two inline elements is text.
    *  @param {Text} t @returns {boolean} */
   static #isLayout(t) {
     if (t.data.trim() !== '') return false
     const parent = t.parentElement
     if (!parent || parent.closest('pre')) return false
-    return Array.from(parent.children).some((c) => TextHighlights.#BLOCKS.has(c.tagName))
+    const sides = [t.previousSibling, t.nextSibling]
+    if (!sides.some(Boolean)) return false
+    return sides.every((n) => !n || (n.nodeType === 1 && TextHighlights.#BLOCKS.has(/** @type {Element} */ (n).tagName)))
   }
 
   /** @param {Node} node @param {Element} root @returns {Element} */

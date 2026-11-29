@@ -13,7 +13,11 @@
 //                        false → EXTERNALLY MANAGED: the base places `container`,
 //                        records the claim, skips the hook, and update() skips
 //                        the region permanently.
-//       - options      : { readOnly } — see below.
+//       - options      : { readOnly, drawnBlocks } — see below. A renderer
+//                        handed a DrawnBlocks (drawn-blocks.js) adds itself
+//                        under its block's id when it renders and removes
+//                        itself in destroy(); an override of destroy() calls
+//                        super.destroy().
 //
 //   READ-ONLY is a FRAMEWORK CONCEPT, not a lens's private arrangement. A block
 //   is drawn read-only when it is a RECORD of something rather than a live thing
@@ -78,6 +82,7 @@ export class BlockRenderer {
   /** @type {import('../contract/container-provider.js').BlockContainerProvider|null} */ #provider
   /** @type {((renderer: BlockRenderer, region: string, container: HTMLElement, block: SieveBlock) => boolean)|null} */ #handleBuild
   /** @type {boolean} */ #readOnly = false
+  /** @type {import('./drawn-blocks.js').DrawnBlocks|null} */ #drawnBlocks = null
   /** @type {Set<string>} */ #external = new Set()
   /** @type {HTMLElement|null} */ #root = null
   /** @type {HTMLElement|null} */ #header = null
@@ -89,7 +94,7 @@ export class BlockRenderer {
    * @param {SieveBlock} block  the typed block
    * @param {import('../contract/container-provider.js').BlockContainerProvider|null} [provider]  omitted for scratch instances
    * @param {(renderer: BlockRenderer, region: string, container: HTMLElement, block: SieveBlock) => boolean} [handleBuild]
-   * @param {{readOnly?: boolean}} [options]
+   * @param {{readOnly?: boolean, drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null}} [options]
    */
   constructor(block, provider, handleBuild, options) {
     if (new.target === BlockRenderer) {
@@ -106,6 +111,7 @@ export class BlockRenderer {
     this.#provider = provider || null
     this.#handleBuild = handleBuild || null
     this.#readOnly = !!(options && options.readOnly)
+    this.#drawnBlocks = (options && options.drawnBlocks) || null
   }
 
   get block() { return this.#block }
@@ -116,6 +122,10 @@ export class BlockRenderer {
    * that affordance only when it is false. @returns {boolean}
    */
   get readOnly() { return this.#readOnly }
+  /** The DrawnBlocks this renderer was handed, for a renderer that draws child
+   *  blocks to hand on to theirs; null when it was handed none.
+   *  @returns {import('./drawn-blocks.js').DrawnBlocks|null} */
+  get _drawnBlocks() { return this.#drawnBlocks }
   get id() { return this.#block.id }
   /** The block root element (available after render()). */
   get root() { return this.#root }
@@ -157,6 +167,7 @@ export class BlockRenderer {
     })
     this.#footer = footer && footer.nodeType === 1 ? /** @type {HTMLElement} */ (footer) : null
 
+    if (this.#drawnBlocks) this.#drawnBlocks.add(this.id, this)
     return root
   }
 
@@ -208,26 +219,29 @@ export class BlockRenderer {
     this.#block = block
   }
 
-  /** Release timers/observers/listeners this renderer owns. Base is a no-op. */
-  destroy() {}
+  /** Releases timers/observers/listeners this renderer owns, and takes it out
+   *  of the DrawnBlocks it was handed. An override calls super.destroy(). */
+  destroy() {
+    if (this.#drawnBlocks) this.#drawnBlocks.remove(this.id, this)
+  }
 
   /**
-   * Draws one feature's complete mark set for one block, replacing what this
-   * renderer drew for that pair; an empty list clears it. A renderer that is the
-   * block draws the marks in its own way; a renderer that drew the block as a
-   * child hands them to that child's renderer; any other draws nothing.
-   * @param {string} feature @param {string} blockId
+   * Draws one feature's complete mark set over what this renderer drew, in its
+   * own way, replacing what it drew for that feature; an empty list clears it.
+   * The renderer keeps the set and draws it again whenever it redraws its body.
+   * A renderer that draws no text draws nothing.
+   * @param {string} feature
    * @param {ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>} marks
    */
-  setTextMarks(feature, blockId, marks) {}
+  setTextMarks(feature, marks) {}
 
   /**
-   * Shows one mark of a block as the current one and brings it into view; a
-   * mark it has not drawn brings the block into view. index null shows none as
-   * current.
-   * @param {string} feature @param {string} blockId @param {number|null} index
+   * Shows one of its marks as the current one; index null shows none as
+   * current. reveal brings it into view, or the block when the mark is not
+   * drawn. Without reveal nothing scrolls.
+   * @param {string} feature @param {number|null} index @param {boolean} reveal
    */
-  showCurrentMark(feature, blockId, index) {}
+  showCurrentMark(feature, index, reveal) {}
 
   /**
    * The plain text a consumer copies for this block: the kind's own
