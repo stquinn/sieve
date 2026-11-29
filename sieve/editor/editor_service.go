@@ -815,6 +815,9 @@ func (es *EditorService) ReplaceText(uuid string, edit domain.TextEdit) error {
 // It is as marks-blind as its batch-of-one sibling: a domain.TextEdit names a
 // run, and nothing here can tell which producer — or whether any producer — put
 // a mark on it.
+//
+// A block whose text cannot be written is refused: its kind, or the kind of a
+// parent above it, accepts no text edits (block.Registry.TextBearers).
 func (es *EditorService) ReplaceTextBatch(uuid, blockID string, edits []domain.TextEdit) error {
 	if len(edits) == 0 {
 		return nil
@@ -823,14 +826,27 @@ func (es *EditorService) ReplaceTextBatch(uuid, blockID string, edits []domain.T
 	if err != nil {
 		return fmt.Errorf("text-replace: %w", err)
 	}
-	blk, found := shadow.SnapshotBlock(blockID)
-	if !found {
-		return fmt.Errorf("text-replace: no block %q in document %q", blockID, uuid)
+	blocks := shadow.SnapshotBlocks()
+	var target *block.TextBearing
+	for _, bearer := range block.GlobalRegistry().TextBearers(blocks) {
+		if bearer.Block.ID == blockID {
+			target = &bearer
+			break
+		}
 	}
-	updater, writable := block.TextUpdaterFor(blk.Kind)
-	if !writable {
-		return fmt.Errorf("text-replace: kind %q does not accept text edits", blk.Kind)
+	if target == nil {
+		return fmt.Errorf("text-replace: no block %q bearing text in document %q", blockID, uuid)
 	}
+	if !target.Writable {
+		return fmt.Errorf("text-replace: the text of block %q (kind %q) cannot be written", blockID, target.Block.Kind)
+	}
+	// A child is written through the top-level block holding it, whose kind's
+	// UpdateText hands each edit down to the child it names.
+	blk := target.Block
+	if target.Root != blockID {
+		blk, _ = shadow.SnapshotBlock(target.Root)
+	}
+	updater, _ := block.TextUpdaterFor(blk.Kind)
 	if err := es.updateText(updater, &blk, edits); err != nil {
 		return err
 	}

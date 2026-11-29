@@ -564,16 +564,23 @@ func (p *DiagramProcessor) readLocator(blk *domain.SieveBlock, locator string) (
 // kind — and a title it carries is a label. Both segments are the stored bytes
 // verbatim, and each carries a locator minted from its own slot and bytes
 // (mintLocator).
+//
+// The script is handed out only while the diagram's mode is edit: a diagram
+// showing its picture shows no script, so it holds no text there to find or
+// count. The title is handed out in either mode.
 func (p *DiagramProcessor) NormalisedText(blk *domain.SieveBlock) []domain.TextSegment {
 	if blk == nil {
 		return nil
 	}
-	source := p.RawContent(*blk)
-	segments := []domain.TextSegment{{
-		Locator: p.mintLocator(DiagramSourceLocator, source),
-		Text:    source,
-		Class:   domain.TextClassCode,
-	}}
+	var segments []domain.TextSegment
+	if mode, _ := blk.Attrs["mode"].(string); mode == "edit" {
+		source := p.RawContent(*blk)
+		segments = append(segments, domain.TextSegment{
+			Locator: p.mintLocator(DiagramSourceLocator, source),
+			Text:    source,
+			Class:   domain.TextClassCode,
+		})
+	}
 	if title, _ := blk.Attrs["title"].(string); title != "" {
 		segments = append(segments, domain.TextSegment{
 			Locator: p.mintLocator(DiagramTitleLocator, title),

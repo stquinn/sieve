@@ -20,18 +20,30 @@ const (
 	probeC = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4b03"
 )
 
-// recordedMarks is one TextMarks call. The notifier records rather than
-// asserts, so a test can check both what was pushed and what was NOT.
+// recordedMarks is one block's marks out of one TextMarks call. The notifier
+// records rather than asserts, so a test can check both what was pushed and what
+// was NOT. A call carrying several blocks is recorded as one entry per block, in
+// order, each with the call's complete flag.
 type recordedMarks struct {
-	uuid    string
-	feature string
-	blockID string
-	marks   []domain.TextMark
+	uuid     string
+	feature  string
+	complete bool
+	blockID  string
+	marks    []domain.TextMark
+}
+
+// recordedFrame is one TextMarks call whole.
+type recordedFrame struct {
+	uuid     string
+	feature  string
+	complete bool
+	blocks   []domain.BlockMarks
 }
 
 type recordingNotifier struct {
-	mu  sync.Mutex
-	got []recordedMarks
+	mu     sync.Mutex
+	got    []recordedMarks
+	frames []recordedFrame
 
 	// gate, when set, PARKS every push of a non-empty set after the first until
 	// the channel is closed — the seam a test uses to hold a drain inside its
@@ -42,11 +54,15 @@ type recordingNotifier struct {
 	arrivals int
 }
 
-func (n *recordingNotifier) TextMarks(uuid, feature, blockID string, marks []domain.TextMark) {
+func (n *recordingNotifier) TextMarks(uuid, feature string, complete bool, blocks []domain.BlockMarks) {
+	marked := false
+	for _, b := range blocks {
+		marked = marked || len(b.Marks) > 0
+	}
 	n.mu.Lock()
 	n.arrivals++
 	gate := n.gate
-	park := gate != nil && len(marks) > 0 && n.arrivals > 1
+	park := gate != nil && marked && n.arrivals > 1
 	n.mu.Unlock()
 	if park {
 		<-gate
@@ -54,7 +70,23 @@ func (n *recordingNotifier) TextMarks(uuid, feature, blockID string, marks []dom
 
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.got = append(n.got, recordedMarks{uuid: uuid, feature: feature, blockID: blockID, marks: marks})
+	n.frames = append(n.frames, recordedFrame{uuid: uuid, feature: feature, complete: complete, blocks: blocks})
+	for _, b := range blocks {
+		n.got = append(n.got, recordedMarks{uuid: uuid, feature: feature, complete: complete, blockID: b.BlockID, marks: b.Marks})
+	}
+}
+
+// framesFor returns every call one feature made, whole, in call order.
+func (n *recordingNotifier) framesFor(feature string) []recordedFrame {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var out []recordedFrame
+	for _, f := range n.frames {
+		if f.feature == feature {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // arrived is how many pushes have STARTED, parked ones included.
@@ -290,10 +322,21 @@ func (p *panickyTextBearerProcessor) NormalisedText(_ *domain.SieveBlock) []doma
 	panic("boom")
 }
 
+// anyText is what a stand-in producer declares: it needs nothing of a
+// container's text and pushes block by block.
+type anyText struct{}
+
+func (anyText) Abilities() []domain.Ability { return nil }
+
+func (anyText) Delivery() MarkDelivery { return DeliverPerBlock }
+
 // panickyInspector is a registered producer that always panics — the other half
 // of the same containment, since a producer is third-party code to the engine
 // exactly as a processor is.
-type panickyInspector struct{ feature string }
+type panickyInspector struct {
+	anyText
+	feature string
+}
 
 func (p panickyInspector) Feature() string { return p.feature }
 
@@ -665,7 +708,10 @@ func TestInspectionEngine_TogglingClearsEverythingAndThenRestoresIt(t *testing.T
 // quoteInspector is a stand-in producer: it flags one word it is TOLD to look
 // for, so a test can register a second feature and see whose marks are whose. It
 // reads every class, which is also how it differs from spelling.
-type quoteInspector struct{ feature string }
+type quoteInspector struct {
+	anyText
+	feature string
+}
 
 func (q quoteInspector) Feature() string { return q.feature }
 

@@ -96,15 +96,15 @@ func TestWS_TextMarks_ArePushedWhenTheChannelOpens(t *testing.T) {
 	c := dialWS(t, srv, uuid)
 	frame := readUntil(t, c, protocol.TypeTextMarks, 2*time.Second)
 
-	if frame["blockId"] == "" || frame["blockId"] == nil {
+	blockID, marks := firstBlockMarks(frame)
+	if blockID == "" {
 		t.Errorf("text-marks named no block: %v", frame)
 	}
 	if frame["feature"] != domain.FeatureSpellCheck {
 		t.Errorf("feature = %v, want %q", frame["feature"], domain.FeatureSpellCheck)
 	}
-	marks, _ := frame["marks"].([]interface{})
 	if len(marks) != 1 {
-		t.Fatalf("marks = %v, want the one misspelling", frame["marks"])
+		t.Fatalf("marks = %v, want the one misspelling", marks)
 	}
 	mark, _ := marks[0].(map[string]interface{})
 	if mark["quote"] != "helllo" {
@@ -135,9 +135,9 @@ func TestWS_Find_SearchesAndReplacesFromTheControlFrame(t *testing.T) {
 	send(t, c, `{"type":"feature-control","feature":"find","enabled":true,"parameters":{"term":"the"}}`)
 
 	found := readUntilFeature(t, c, domain.FeatureFind, 3*time.Second)
-	marks, _ := found["marks"].([]interface{})
+	_, marks := firstBlockMarks(found)
 	if len(marks) != 2 {
-		t.Fatalf("marks = %v, want both matches of the term", found["marks"])
+		t.Fatalf("marks = %v, want both matches of the term", marks)
 	}
 	mark, _ := marks[0].(map[string]interface{})
 	if mark["quote"] != "the" || mark["grain"] != domain.GrainLiteral {

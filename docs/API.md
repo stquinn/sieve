@@ -87,7 +87,7 @@ alone, so the token appears in no response header.
 | `pong` | `protocol.PongFrame` | — | PongFrame answers a PingFrame. |
 | `remove-block` | `protocol.RemoveBlockFrame` | — | RemoveBlockFrame is the render-back for a block that left the container: the client retires it by id rather than reloading the document. |
 | `replace-block` | `protocol.ReplaceBlockFrame` | — | ReplaceBlockFrame is the render-back for a block the SERVER rewrote in place: an in-place transform, or a text edit the client asked for and Go executed. |
-| `text-marks` | `protocol.TextMarksFrame` | — | TextMarksFrame is the server-initiated render-back carrying ONE feature's complete mark set for ONE block. |
+| `text-marks` | `protocol.TextMarksFrame` | — | TextMarksFrame is the server-initiated render-back carrying ONE feature's marks for a container. |
 | `text-replace-ack` | `protocol.TextReplaceAckFrame` | `opId` | TextReplaceAckFrame is the correlated outcome of a text-replace. |
 | `wysiwyg-content` | `protocol.WysiwygContentFrame` | `opId` | WysiwygContentFrame is the re-parsed block list the WYSIWYG editor mounts after a mode switch. |
 
@@ -606,6 +606,7 @@ LoadContentFrame answers a load.
 | `version` | `int` | yes | the version of the content served here; 0 when the container keeps no version history |
 | `presenting` | `bool` | no | the tab was last left in Presentation Mode; absent when it was not |
 | `blocks` | `[]block.FrontendBlock` | no | WYSIWYG only: the block list, already through the shadow so ids are stable |
+| `abilities` | `map[string]bool` | no | what can be done with this container's text, by ability word: find \| replace \| spell-check; an absent word is false |
 | `opId` | `string` | no |  |
 
 #### `markdown-content` — server → client
@@ -675,14 +676,15 @@ ReplaceBlockFrame is the render-back for a block the SERVER rewrote in place: an
 
 #### `text-marks` — server → client
 
-TextMarksFrame is the server-initiated render-back carrying ONE feature's complete mark set for ONE block.
+TextMarksFrame is the server-initiated render-back carrying ONE feature's marks for a container.
 
 | Field | Go type | Required | Description |
 |---|---|---|---|
 | `type` | `string` | yes |  |
 | `feature` | `string` | yes | which producer these are from; the client keys and draws marks per feature |
-| `blockId` | `string` | yes | the block whose whole mark set this is |
-| `marks` | `[]protocol.TextMarkWire` | yes | never null — an empty array clears this feature's marks on this block |
+| `complete` | `bool` | yes | true: this is the feature's whole result for the container, in reading order, and replaces everything held for the feature. false: it replaces what is held for the blocks it names and nothing else |
+| `count` | `int` | yes | how many marks the frame holds across its blocks |
+| `blocks` | `[]protocol.BlockMarksWire` | yes | never null; one entry per block, each the block's whole mark set |
 
 #### `text-replace-ack` — server → client
 
@@ -986,6 +988,7 @@ DocumentContent is a container as the editor mounts it: for a document the buffe
 | `version` | `int` | yes | the version of the content served here; 0 when the container keeps no version history |
 | `presenting` | `bool` | no | the tab was last left in Presentation Mode; absent when it was not |
 | `blocks` | `[]block.FrontendBlock` | no | WYSIWYG only: the block list, already through the shadow so ids are stable |
+| `abilities` | `map[string]bool` | no | what can be done with this container's text, by ability word: find \| replace \| spell-check; an absent word is false |
 
 ### `POST /api/document/save`
 
@@ -1303,6 +1306,15 @@ SearchField is one face of a thing that a search's terms are matched against.
 ### `domain.SearchFields`
 
 SearchFields is a set of SearchField.
+
+### `protocol.BlockMarksWire`
+
+BlockMarksWire is one block's whole mark set for one feature.
+
+| Field | Go type | Required | Description |
+|---|---|---|---|
+| `blockId` | `string` | yes | the block whose text the marks are in: a top-level block or a child of one |
+| `marks` | `[]protocol.TextMarkWire` | yes | never null; an empty array clears this feature's marks on this block |
 
 ### `protocol.CommandArgs`
 

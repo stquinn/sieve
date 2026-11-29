@@ -341,7 +341,7 @@ func TestWS_TextReplaceAck_ReportsAppliedOrStale(t *testing.T) {
 func pushedLocator(t *testing.T, c *websocket.Conn) string {
 	t.Helper()
 	frame := readUntil(t, c, protocol.TypeTextMarks, 3*time.Second)
-	marks, _ := frame["marks"].([]interface{})
+	_, marks := firstBlockMarks(frame)
 	if len(marks) == 0 {
 		t.Fatalf("the marks push carried nothing to anchor on: %v", frame)
 	}
@@ -351,4 +351,17 @@ func pushedLocator(t *testing.T, c *websocket.Conn) string {
 		t.Fatalf("the pushed mark carries no locator: %v", mark)
 	}
 	return locator
+}
+
+// firstBlockMarks is the block id and marks of a text-marks frame's first block
+// entry: every frame these tests read is about one block.
+func firstBlockMarks(frame map[string]interface{}) (string, []interface{}) {
+	blocks, _ := frame["blocks"].([]interface{})
+	if len(blocks) == 0 {
+		return "", nil
+	}
+	entry, _ := blocks[0].(map[string]interface{})
+	blockID, _ := entry["blockId"].(string)
+	marks, _ := entry["marks"].([]interface{})
+	return blockID, marks
 }

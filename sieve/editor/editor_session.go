@@ -40,6 +40,10 @@ type session interface {
 	// blocks is what the session holds, as copies.
 	blocks() []domain.SieveBlock
 
+	// traits is what the session's container is. It is the same answer for as
+	// long as the session is open.
+	traits() domain.ContainerTraits
+
 	// close ends the session. reason names the flush in the log.
 	close(es *EditorService, reason string)
 
@@ -64,6 +68,10 @@ func (d documentSession) save(es *EditorService, reason string) error {
 }
 
 func (d documentSession) blocks() []domain.SieveBlock { return d.shadow.SnapshotBlocks() }
+
+func (d documentSession) traits() domain.ContainerTraits {
+	return domain.ContainerTraits{HoldsText: true}
+}
 
 func (d documentSession) close(es *EditorService, reason string) {
 	d.shadow.StopDebounce()
@@ -105,6 +113,10 @@ func (c chatSession) save(es *EditorService, reason string) error {
 
 func (c chatSession) blocks() []domain.SieveBlock { return c.shadow.SnapshotBlocks() }
 
+func (c chatSession) traits() domain.ContainerTraits {
+	return domain.ContainerTraits{HoldsText: true, ReadOnly: true}
+}
+
 // close saves the chat, so an answer a running job has written so far is kept.
 func (c chatSession) close(es *EditorService, reason string) {
 	_ = es.saveChat(c.shadow, reason)
@@ -140,6 +152,12 @@ func (c *containerSession) blocks() []domain.SieveBlock {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return []domain.SieveBlock{c.container.Block().Clone()}
+}
+
+func (c *containerSession) traits() domain.ContainerTraits {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return domain.ContainerTraits{HoldsText: block.GlobalRegistry().KindHoldsText(c.container.Block().Kind), ReadOnly: true}
 }
 
 func (c *containerSession) close(*EditorService, string) {}
@@ -213,6 +231,12 @@ func (n *nodeSession) blocks() []domain.SieveBlock {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return []domain.SieveBlock{n.blk.Clone()}
+}
+
+func (n *nodeSession) traits() domain.ContainerTraits {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return domain.ContainerTraits{HoldsText: block.GlobalRegistry().KindHoldsText(n.blk.Kind), ReadOnly: true}
 }
 
 func (n *nodeSession) close(*EditorService, string) {}

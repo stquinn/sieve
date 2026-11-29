@@ -33,6 +33,7 @@ func (g *Generator) ProtocolJS() ([]byte, error) {
 	}
 	g.writeTopicConstants(&b)
 	g.writeFeatureConstants(&b)
+	g.writeAbilityConstants(&b)
 	g.writeCommandConstants(&b)
 	g.writeAssetBuilder(&b)
 
@@ -197,4 +198,20 @@ func (g *Generator) jsExportName(word string) string {
 		return word
 	}
 	return strings.ToUpper(word[:1]) + word[1:]
+}
+
+// writeAbilityConstants publishes the ability words a load answer's abilities
+// are keyed by, so the chrome names what it asks about from here and never from
+// a literal.
+func (g *Generator) writeAbilityConstants(b *strings.Builder) {
+	if len(g.contract.Abilities) == 0 {
+		return
+	}
+	b.WriteString("/** Ability words: what a load answer's `abilities` says can be done with a container's text. An absent word is false. */\n")
+	b.WriteString("export const Ability = Object.freeze({\n")
+	for _, a := range g.contract.Abilities {
+		b.WriteString(fmt.Sprintf("  %s: '%s',\n", g.jsConstantName(a), a))
+	}
+	b.WriteString("})\n")
+	b.WriteString("/** @typedef {typeof Ability[keyof typeof Ability]} AbilityName */\n\n")
 }

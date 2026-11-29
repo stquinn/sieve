@@ -136,6 +136,14 @@ export const Feature = Object.freeze({
 })
 /** @typedef {typeof Feature[keyof typeof Feature]} FeatureName */
 
+/** Ability words: what a load answer's `abilities` says can be done with a container's text. An absent word is false. */
+export const Ability = Object.freeze({
+  FIND: 'find',
+  REPLACE: 'replace',
+  SPELL_CHECK: 'spell-check',
+})
+/** @typedef {typeof Ability[keyof typeof Ability]} AbilityName */
+
 /** Command families — the namespace a `command` frame declares it is invoking within. */
 export const CommandFamily = Object.freeze({
   AI: 'ai',

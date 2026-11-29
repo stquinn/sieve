@@ -182,3 +182,13 @@ func (Registry) readingOf(bearer TextBearer, b domain.SieveBlock) (segments []do
 	}()
 	return bearer.NormalisedText(&b)
 }
+
+// KindHoldsText reports whether a block of kind holds text a text service can
+// read: its kind bears text, or holds children that may. It is asked of the
+// kind, never of a block's present content.
+func (r Registry) KindHoldsText(kind string) bool {
+	processor := r.Get(kind)
+	_, bears := processor.(TextBearer)
+	_, parent := processor.(BlockParent)
+	return bears || parent
+}

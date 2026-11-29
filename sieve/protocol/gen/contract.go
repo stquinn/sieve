@@ -41,6 +41,7 @@ type Contract struct {
 	Endpoints []protocol.EndpointEntry
 	Topics    []protocol.Topic
 	Features  []string
+	Abilities []string
 	Routes    []Route
 	Commands  []CommandWord
 	// AssetURLPrefix is the served-asset route prefix the store mints. The JS
@@ -67,6 +68,7 @@ func NewContract() (Contract, error) {
 		Endpoints:      registry.Endpoints(),
 		Topics:         registry.Topics(),
 		Features:       registry.Features(),
+		Abilities:      registry.Abilities(),
 		AssetURLPrefix: store.AssetURLPrefix,
 		WSSubprotocol:  protocol.WSSubprotocol,
 		DeclaredIn:     reflect.TypeOf(protocol.PingFrame{}).PkgPath(),
