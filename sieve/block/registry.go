@@ -3,6 +3,7 @@ package block
 import (
 	"strings"
 
+	"sieve/logger"
 	"sieve/sieve/domain"
 )
 
@@ -128,4 +129,56 @@ func (Registry) WriteMap(blk domain.SieveBlock) (string, error) {
 // ReadMap parses a YAML map into a block of kind.
 func (Registry) ReadMap(kind, yaml string) (domain.SieveBlock, error) {
 	return FencedDeserializer{Kind: kind}.DeserializeAttrs(yaml)
+}
+
+// TextBearing is one block that bears text, as a text service reads it: the
+// block, its kind's reading of its text, and whether that text can be written.
+// Root is the id of the top-level block it is, or is held by.
+type TextBearing struct {
+	Block    domain.SieveBlock
+	Segments []domain.TextSegment
+	Writable bool
+	Root     string
+}
+
+// TextBearers is every block that bears text among blocks and the children they
+// hold, at any depth, in order: each with its reading and whether its text can
+// be written. A block's text can be written when its kind is a TextUpdater and
+// so is the kind of every parent above it. A parent comes before its children.
+func (r Registry) TextBearers(blocks []domain.SieveBlock) []TextBearing {
+	var out []TextBearing
+	for _, b := range blocks {
+		out = r.appendTextBearers(out, b, b.ID, true)
+	}
+	return out
+}
+
+// appendTextBearers appends b and its children to out. writable is whether every
+// parent above b accepts text edits.
+func (r Registry) appendTextBearers(out []TextBearing, b domain.SieveBlock, root string, writable bool) []TextBearing {
+	processor := r.Get(b.Kind)
+	_, updates := processor.(TextUpdater)
+	writable = writable && updates
+	if bearer, ok := processor.(TextBearer); ok {
+		out = append(out, TextBearing{Block: b, Segments: r.readingOf(bearer, b), Writable: writable, Root: root})
+	}
+	if parent, ok := processor.(BlockParent); ok {
+		for _, child := range parent.Children(&b) {
+			out = r.appendTextBearers(out, *child, root, writable)
+		}
+	}
+	return out
+}
+
+// readingOf is bearer's reading of b. A processor that panics costs b its
+// reading and nothing else: a text service reads from timer goroutines, where an
+// unrecovered panic takes down the process.
+func (Registry) readingOf(bearer TextBearer, b domain.SieveBlock) (segments []domain.TextSegment) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			logger.Error("block: NormalisedText panicked", "kind", b.Kind, "block", b.ID, "err", rec)
+			segments = nil
+		}
+	}()
+	return bearer.NormalisedText(&b)
 }
