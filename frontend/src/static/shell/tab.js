@@ -42,6 +42,9 @@ export class SieveTab {
    */
   #viewState = null
 
+  /** @type {boolean} whether this tab has completed an activation in this session */
+  #hasActivated = false
+
   /** @type {(() => void)|null} unsubscribe from the attached editor's event stream */
   #unsubEditor = null
 
@@ -103,6 +106,12 @@ export class SieveTab {
    */
   recordPresenting(presenting) { this.#presenting = !!presenting }
 
+  /** @returns {boolean} whether this tab has completed activation in this session */
+  get hasActivated() { return this.#hasActivated }
+
+  /** Marks that this tab has completed activation. */
+  markActivated() { this.#hasActivated = true }
+
   /** @returns {unknown} the view state recorded last; null before one is */
   get viewState() { return this.#viewState }
 
@@ -126,7 +135,9 @@ export class SieveTab {
     if (!(mount instanceof MountBinding)) throw new Error('SieveTab.attachMount: expected a MountBinding')
     if (this.#unsubAdvert) { this.#unsubAdvert(); this.#unsubAdvert = null }
     this.#mount = mount
-    this.#unsubAdvert = mount.onSelectionAdvert((ctx) => this.#notifySelectionListeners(ctx))
+    this.#unsubAdvert = mount.onSelectionAdvert((ctx) => {
+      this.#notifySelectionListeners(ctx)
+    })
   }
 
   /**
@@ -139,10 +150,12 @@ export class SieveTab {
   }
 
   /**
-   * The last advert the mounted lens made.
+   * The last advert the mounted lens made, or null when none was.
    * @returns {any|null}
    */
-  getSelectionContext() { return this.#mount ? this.#mount.getSelectionContext() : null }
+  getSelectionContext() {
+    return this.#mount ? this.#mount.getSelectionContext() : null
+  }
 
   /**
    * Takes up the editor's event stream so the Tab self-records mode on each flip.

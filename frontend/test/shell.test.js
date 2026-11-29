@@ -63,6 +63,8 @@ import { ChatProviderAdapter } from '../src/static/container/chat-provider-adapt
 import { WholeContentAdapter } from '../src/static/container/whole-content-adapter.js'
 import { BlockProviderAdapter } from '../src/static/container/block-provider-adapter.js'
 import { AbstractSurface, SurfaceIntent } from '../src/static/lens/abstract-surface.js'
+import { WysiwygSurface } from '../src/static/lens/document-editor/surfaces/wysiwyg-surface.js'
+import { MarkdownSurface } from '../src/static/lens/document-editor/surfaces/markdown-surface.js'
 import { AskPanel } from '../src/static/shell/ask-panel.js'
 import { EditorMode } from '../src/static/lens/document-editor/editor-mode.js'
 import { blockInsertPos } from '../src/static/lens/document-editor/surfaces/ai-target.js'
@@ -1558,7 +1560,7 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
       w.bootChrome()
       return { w, el: /** @type {HTMLElement} */ (document.getElementById('ask-panel')) }
     }
-    afterEach(() => { document.body.innerHTML = ''; vi.restoreAllMocks() })
+    afterEach(() => { document.body.innerHTML = ''; vi.restoreAllMocks(); vi.useRealTimers() })
 
     it.each([
       ['chat', ChatLens, true],
@@ -1614,6 +1616,62 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
       gone(w)
       w.activateDocument('doc-chat', edOpts, 'chat')
       expect(panel?.composer?.provider).not.toBe(chatDraft)
+    })
+
+    it('keeps document.activeElement inside the Ask composer after 200ms across sidebar open, tab switch, new chat, and re-clicking the active chat sidebar row', () => {
+      vi.useFakeTimers()
+      const { w, el } = withPanel()
+      const inputHost = /** @type {HTMLElement} */ (el.querySelector('.ask-popup__input'))
+      const sidebarRow = document.createElement('button')
+      sidebarRow.className = 'sidebar__file ink-tree__item'
+      document.body.appendChild(sidebarRow)
+
+      vi.mocked(ComposerEditor.prototype.presentSurface).mockRestore()
+      vi.spyOn(ComposerEditor.prototype, '_createSurface').mockImplementation(function () {
+        const surface = new FakeSurface('wysiwyg')
+        const origMount = surface.mount.bind(surface)
+        surface.mount = (rootEl, content) => {
+          origMount(rootEl, content)
+          const editable = document.createElement('button')
+          editable.className = 'ProseMirror'
+          rootEl.appendChild(editable)
+          surface.editorPaneValue = {
+            commands: { focus: () => { editable.focus() } },
+          }
+        }
+        return /** @type {any} */ (surface)
+      })
+
+      // 1. Open chat from sidebar (focus starts on the clicked sidebar row)
+      sidebarRow.focus()
+      expect(document.activeElement).toBe(sidebarRow)
+      w.activateDocument('chat-1', edOpts, 'chat')
+      vi.advanceTimersByTime(200)
+      expect(inputHost.contains(document.activeElement)).toBe(true)
+      expect(w.askPanel?.composer?.hasFocus()).toBe(true)
+
+      // 2. Switch from a note to a chat
+      w.activateDocument('note-1', edOpts, 'note')
+      sidebarRow.focus()
+      w.activateDocument('chat-1', edOpts, 'chat')
+      vi.advanceTimersByTime(200)
+      expect(inputHost.contains(document.activeElement)).toBe(true)
+      expect(w.askPanel?.composer?.hasFocus()).toBe(true)
+
+      // 3. Create a new chat
+      sidebarRow.focus()
+      w.activateDocument('chat-2', edOpts, 'chat')
+      vi.advanceTimersByTime(200)
+      expect(inputHost.contains(document.activeElement)).toBe(true)
+      expect(w.askPanel?.composer?.hasFocus()).toBe(true)
+
+      // 4. Re-click the already-active chat's sidebar row (focus moves to row on mousedown)
+      sidebarRow.focus()
+      expect(document.activeElement).toBe(sidebarRow)
+      w.activateDocument('chat-2', edOpts, 'chat')
+      vi.advanceTimersByTime(200)
+      expect(inputHost.contains(document.activeElement)).toBe(true)
+      expect(w.askPanel?.composer?.hasFocus()).toBe(true)
     })
   })
 
@@ -1671,24 +1729,260 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
 // had to preserve: the initEditor staleness guard and onEditorModeEvent attach-once.
 describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () => {
   let origFetch
-  beforeEach(() => { FakeSocket.reset(); origFetch = global.fetch })
-  afterEach(() => { global.fetch = origFetch; vi.restoreAllMocks(); document.body.classList.remove('markdown-mode', 'presenting') })
+  beforeEach(() => { FakeSocket.reset(); vi.stubGlobal('WebSocket', FakeSocket); origFetch = global.fetch })
+  afterEach(() => { global.fetch = origFetch; vi.unstubAllGlobals(); vi.restoreAllMocks(); document.body.classList.remove('markdown-mode', 'presenting') })
 
   /** A workspace whose active tab holds a real mount with a scripted load answer
    *  and a mounted fake-surface note editor, so initEditor runs its whole load path.
    *  @param {object} answer the load answer's typed shape */
-  function loadRig(answer) {
+  function loadRig(answer, kind = 'note') {
     const w = new SieveWorkspace()
-    const tab = w.openTab('doc-a')
-    const mount = hostMount('doc-a')
+    const tab = w.openTab('doc-a', kind)
+    const mount = hostMount('doc-a', kind)
     vi.spyOn(mount, 'load').mockResolvedValue(Object.assign({ body: '', meta: { mode: 'wysiwyg' }, scroll: 0, version: 0, presenting: false }, answer))
     tab.attachMount(mount)
     const ed = new FakeSurfaceNoteEditor('doc-a', { provider: fakeProvider() })
-    ed.restoreScroll = vi.fn()
+    vi.spyOn(ed, 'restoreScroll')
+    vi.spyOn(ed, 'applyPosition')
+    vi.spyOn(ed, 'activated')
     tab.attachEditor(ed)
     return { w, tab, ed, el: document.createElement('div') }
   }
   const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)) }
+
+  it('initEditor on initial open with scroll 0 delegates to activated({ scroll: 0, fresh: true, last: null })', async () => {
+    const { w, ed, el } = loadRig({ scroll: 0 })
+    w.initEditor(el, 'doc-a')
+    await settle()
+    expect(ed.activated).toHaveBeenCalledTimes(1)
+    expect(ed.activated).toHaveBeenCalledWith({ scroll: 0, fresh: true, last: null })
+    expect(ed.restoreScroll).not.toHaveBeenCalled()
+  })
+
+  it('initEditor on initial open with scroll > 0 delegates to activated with preserved scroll', async () => {
+    const { w, ed, el } = loadRig({ scroll: 240 })
+    w.initEditor(el, 'doc-a')
+    await settle()
+    expect(ed.activated).toHaveBeenCalledTimes(1)
+    expect(ed.activated).toHaveBeenCalledWith({ scroll: 240, fresh: true, last: null })
+    expect(ed.restoreScroll).not.toHaveBeenCalled()
+  })
+
+  it('initEditor on background reload (same uuid / reloadChannelless) calls restoreScroll without calling activated', async () => {
+    const { w, ed, el } = loadRig({ scroll: 120 }, 'prompt')
+    w.bootEditorLifecycle()
+    w.initEditor(el, 'doc-a', 'markdown', 'prompt')
+    await settle()
+    expect(ed.activated).toHaveBeenCalledTimes(1)
+    expect(ed.restoreScroll).not.toHaveBeenCalled()
+
+    ed.activated.mockClear()
+    document.dispatchEvent(new CustomEvent('prompts:changed'))
+    await settle()
+    expect(ed.activated).not.toHaveBeenCalled()
+    expect(ed.restoreScroll).toHaveBeenCalledTimes(1)
+    expect(ed.restoreScroll).toHaveBeenCalledWith(120)
+  })
+
+  it('initEditor on tab revisit passes fresh: false and last selection to activated', async () => {
+    const { w, tab, ed, el } = loadRig({ scroll: 80 })
+    w.initEditor(el, 'doc-a')
+    await settle()
+    expect(tab.hasActivated).toBe(true)
+
+    const savedViewState = { caret: 42, range: { from: 42, to: 42 }, selection: { from: 42, to: 42 } }
+    Object.defineProperty(ed, 'viewState', { get: () => savedViewState })
+
+    // Switch away to doc-b (destroys ed, recording ed.viewState into tab.viewState, sets currentUuid to doc-b)
+    w.initEditor(document.createElement('div'), 'doc-b', 'markdown', 'prompt')
+    expect(tab.viewState).toBe(savedViewState)
+
+    // Build real second editor for doc-a on return; do NOT stub getSelectionContext
+    const mount2 = hostMount('doc-a', 'note')
+    vi.spyOn(mount2, 'load').mockResolvedValue({ body: '', meta: { mode: 'wysiwyg' }, scroll: 80, version: 0, presenting: false })
+    tab.attachMount(mount2)
+    const ed2 = new FakeSurfaceNoteEditor('doc-a', { provider: fakeProvider() })
+    vi.spyOn(ed2, 'activated')
+    tab.attachEditor(ed2)
+
+    // Switch back to doc-a
+    w.initEditor(el, 'doc-a')
+    await settle()
+
+    expect(ed2.activated).toHaveBeenCalledWith({ scroll: 80, fresh: false, last: savedViewState })
+  })
+
+  describe('WysiwygSurface, MarkdownSurface, and ChatLens activation caret and scroll placement', () => {
+    class StubWysiwygSurface extends WysiwygSurface {
+      constructor(pane) {
+        super(/** @type {any} */ ({ uuid: 'doc-a', provider: fakeProvider(), getCapabilities: () => ({}) }))
+        this._pane = pane
+      }
+      get editorPane() { return this._pane }
+    }
+
+    const flushRafs = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+
+    it('WysiwygSurface with scroll 0 and fresh true focuses view and places caret at 0 immediately', () => {
+      const dom = document.createElement('div')
+      const focusSpy = vi.fn()
+      const setSelSpy = vi.fn()
+      const pane = {
+        view: { dom, focus: focusSpy, posAtCoords: vi.fn() },
+        state: { doc: { content: { size: 50 } } },
+        commands: { setTextSelection: setSelSpy },
+      }
+      const surface = new StubWysiwygSurface(pane)
+      surface.activated({ scroll: 0, fresh: true, last: null })
+      expect(focusSpy).toHaveBeenCalledTimes(1)
+      expect(setSelSpy).toHaveBeenCalledWith({ from: 0, to: 0 })
+      expect(pane.view.posAtCoords).not.toHaveBeenCalled()
+    })
+
+    it('WysiwygSurface with scroll > 0 and fresh true resolves viewport-top caret via posAtCoords after double-RAF scroll and focuses with preventScroll', async () => {
+      const scroller = document.createElement('div')
+      scroller.id = 'htmx-editor'
+      scroller.getBoundingClientRect = () => /** @type {any} */ ({ left: 20, top: 80, width: 600, height: 400 })
+      const root = document.createElement('div')
+      scroller.appendChild(root)
+      document.body.appendChild(scroller)
+
+      const dom = document.createElement('div')
+      const focusSpy = vi.fn()
+      const setSelSpy = vi.fn()
+      let scrollAtCoordsRead = -1
+      const posAtCoords = vi.fn(() => {
+        scrollAtCoordsRead = scroller.scrollTop
+        return { pos: 18, inside: 16 }
+      })
+      const pane = {
+        view: { dom, focus: focusSpy, posAtCoords },
+        state: { doc: { content: { size: 50 } } },
+        commands: { setTextSelection: setSelSpy },
+      }
+      const surface = new StubWysiwygSurface(pane)
+      root.appendChild(dom)
+      surface.activated({ scroll: 240, fresh: true, last: null })
+
+      // Before double-RAF settles, posAtCoords and selection have not fired prematurely.
+      expect(posAtCoords).not.toHaveBeenCalled()
+      expect(setSelSpy).not.toHaveBeenCalled()
+
+      await flushRafs()
+
+      expect(scroller.scrollTop).toBe(240)
+      expect(scrollAtCoordsRead).toBe(240)
+      expect(posAtCoords).toHaveBeenCalledWith({ left: 21, top: 81 })
+      expect(setSelSpy).toHaveBeenCalledWith({ from: 18, to: 18 })
+      expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true })
+      expect(scroller.scrollTop).toBe(240)
+      scroller.remove()
+    })
+
+    it('WysiwygSurface on tab return (fresh: false, last) restores selection and applies scroll', () => {
+      const dom = document.createElement('div')
+      const focusSpy = vi.fn()
+      const setSelSpy = vi.fn()
+      const pane = {
+        view: { dom, focus: focusSpy, posAtCoords: vi.fn() },
+        state: { doc: { content: { size: 50 } } },
+        commands: { setTextSelection: setSelSpy },
+      }
+      const surface = new StubWysiwygSurface(pane)
+      surface.activated({ scroll: 150, fresh: false, last: { selection: { caret: 33, range: { from: 33, to: 33 } } } })
+      expect(setSelSpy).toHaveBeenCalledWith({ from: 33, to: 33 })
+      expect(focusSpy).toHaveBeenCalled()
+    })
+
+    it('WysiwygSurface with scroll > 0 falls back safely to caret 0 with preventScroll when posAtCoords returns null (jsdom no-layout)', async () => {
+      const scroller = document.createElement('div')
+      scroller.id = 'htmx-editor'
+      const dom = document.createElement('div')
+      scroller.appendChild(dom)
+      document.body.appendChild(scroller)
+
+      const focusSpy = vi.fn()
+      const setSelSpy = vi.fn()
+      const posAtCoords = vi.fn(() => null)
+      const pane = {
+        view: { dom, focus: focusSpy, posAtCoords },
+        state: { doc: { content: { size: 50 } } },
+        commands: { setTextSelection: setSelSpy },
+      }
+      const surface = new StubWysiwygSurface(pane)
+      surface.activated({ scroll: 300, fresh: true, last: null })
+
+      await flushRafs()
+
+      expect(posAtCoords).toHaveBeenCalledTimes(1)
+      expect(setSelSpy).toHaveBeenCalledWith({ from: 0, to: 0 })
+      expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true })
+      expect(scroller.scrollTop).toBe(300)
+      scroller.remove()
+    })
+
+    it('MarkdownSurface with scroll 0 and fresh true focuses textarea at caret 0', () => {
+      const root = document.createElement('div')
+      document.body.appendChild(root)
+      const surface = new MarkdownSurface(/** @type {any} */ ({ setRawContent() {}, reload() {}, onSurfaceEvent() {} }))
+      surface.mount(root, 'first line\nsecond line\nthird line\nfourth line')
+      const ta = /** @type {HTMLTextAreaElement} */ (root.querySelector('textarea.markdown-editor'))
+      const focusSpy = vi.spyOn(ta, 'focus')
+
+      surface.activated({ scroll: 0, fresh: true, last: null })
+      expect(ta.selectionStart).toBe(0)
+      expect(ta.selectionEnd).toBe(0)
+      expect(focusSpy).toHaveBeenCalled()
+
+      surface.unmount()
+      root.remove()
+    })
+
+    it('MarkdownSurface on tab return (fresh: false, last) restores selection and applies scroll', () => {
+      const root = document.createElement('div')
+      document.body.appendChild(root)
+      const surface = new MarkdownSurface(/** @type {any} */ ({ setRawContent() {}, reload() {}, onSurfaceEvent() {} }))
+      surface.mount(root, 'first line\nsecond line\nthird line\nfourth line')
+      const ta = /** @type {HTMLTextAreaElement} */ (root.querySelector('textarea.markdown-editor'))
+      const focusSpy = vi.spyOn(ta, 'focus')
+
+      surface.activated({ scroll: 40, fresh: false, last: { selection: { caret: 15, range: { from: 15, to: 15 } } } })
+      expect(ta.selectionStart).toBe(15)
+      expect(ta.selectionEnd).toBe(15)
+      expect(focusSpy).toHaveBeenCalled()
+
+      surface.unmount()
+      root.remove()
+    })
+
+    it('MarkdownSurface with scroll > 0 applies scroll and focuses with preventScroll', () => {
+      const root = document.createElement('div')
+      document.body.appendChild(root)
+      const surface = new MarkdownSurface(/** @type {any} */ ({ setRawContent() {}, reload() {}, onSurfaceEvent() {} }))
+      surface.mount(root, 'first line\nsecond line\nthird line\nfourth line')
+      const ta = /** @type {HTMLTextAreaElement} */ (root.querySelector('textarea.markdown-editor'))
+      const focusSpy = vi.spyOn(ta, 'focus')
+
+      surface.activated({ scroll: 45, fresh: true, last: null })
+      expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true })
+
+      surface.unmount()
+      root.remove()
+    })
+
+    it('ChatLens.activated calls focusComposer callback provided in options', () => {
+      const focusComposerSpy = vi.fn()
+      const chat = new ChatLens('chat-x', {
+        provider: /** @type {any} */ ({
+          getOrder: () => [], subscribe: () => {}, unsubscribe: () => {}, getUuid: () => 'chat-x',
+          getExchanges: () => [], requestRetry: () => {}, nameNow: () => {}, rename: () => {},
+        }),
+        focusComposer: focusComposerSpy,
+      })
+      chat.activated({ scroll: 0, fresh: true, last: null })
+      expect(focusComposerSpy).toHaveBeenCalledTimes(1)
+    })
+  })
 
   it.each([
     ['markdown-mode from the load answer', { meta: { mode: 'markdown' } }, null, 'markdown-mode'],

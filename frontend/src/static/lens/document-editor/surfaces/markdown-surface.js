@@ -247,18 +247,141 @@ export class MarkdownSurface extends AbstractSurface {
     }
   }
 
+  /**
+   * @override
+   * Captures current textarea selection as view state for tab preservation.
+   * @returns {{caret: number, range: {from: number, to: number}, selection: {from: number, to: number}}|null}
+   */
+  viewState() {
+    const ta = this.#textarea
+    if (!ta) return null
+    const from = ta.selectionStart || 0
+    const to = ta.selectionEnd || from
+    return { caret: from, range: { from, to }, selection: { from, to } }
+  }
+
   /** Restores focus/selection from a SelectionContext coordinate. Markdown is the
    *  degenerate whole-text case: map the DOCUMENT coordinate back onto the
    *  textarea. No blockCursor — markdown has no block-inner cursor.
-   *  @param {import('../selection-model.js').SelectionContext} ctx */
+   *  @param {Partial<import('../selection-model.js').SelectionContext>|null} ctx */
   applyPosition(ctx) {
     const ta = this.#textarea
     if (!ta) return
     ta.focus()
     const len = ta.value.length
-    const from = Math.min((ctx && ctx.caret != null) ? ctx.caret : 0, len)
-    const to = Math.min((ctx && ctx.range) ? ctx.range.to : from, len)
+    const from = Math.min(
+      (ctx && ctx.caret != null) ? ctx.caret : ((ctx && /** @type {any} */ (ctx).from != null) ? /** @type {any} */ (ctx).from : 0),
+      len
+    )
+    const to = Math.min(
+      (ctx && ctx.range && ctx.range.to != null) ? ctx.range.to : ((ctx && /** @type {any} */ (ctx).to != null) ? /** @type {any} */ (ctx).to : from),
+      len
+    )
     try { ta.selectionStart = from; ta.selectionEnd = to } catch (_) {}
+  }
+
+  /**
+   * @override
+   * @param {{scroll?: number, fresh?: boolean, last?: unknown}} [info]
+   */
+  activated({ scroll = 0, fresh = true, last = null } = {}) {
+    const ta = this.#textarea
+    if (!ta) return
+    if (!fresh && last) {
+      const raw = /** @type {any} */ (last.selection || last)
+      const ctx = (raw && raw.caret != null)
+        ? raw
+        : { caret: raw?.from ?? raw?.caret ?? null, range: (raw?.from != null && raw?.to != null) ? { from: raw.from, to: raw.to } : raw?.range ?? null }
+      this.applyPosition(ctx)
+      this.applyScroll(scroll)
+      return
+    }
+    if (scroll > 0) {
+      this.applyScroll(scroll)
+      const offset = this.#resolveOffsetAtScroll(ta, scroll)
+      try { ta.selectionStart = offset; ta.selectionEnd = offset } catch (_) {}
+      ta.focus({ preventScroll: true })
+      return
+    }
+    this.applyScroll(0)
+    try { ta.selectionStart = 0; ta.selectionEnd = 0 } catch (_) {}
+    ta.focus()
+  }
+
+  /**
+   * Resolves the character offset at the top of the visible viewport for a scrolled textarea.
+   * Uses geometry/mirror measurement with soft-wrap styles so the caret lands in the viewport
+   * rather than overshooting logical lines on wrapped text.
+   * @param {HTMLTextAreaElement} ta
+   * @param {number} scroll
+   * @returns {number}
+   */
+  #resolveOffsetAtScroll(ta, scroll) {
+    if (!ta || !ta.value || scroll <= 0) return 0
+    if (typeof window === 'undefined' || typeof document === 'undefined' || !document.createElement) return 0
+    const cs = (window.getComputedStyle && typeof window.getComputedStyle === 'function')
+      ? window.getComputedStyle(ta)
+      : null
+    if (!cs) return 0
+    const padLeft = parseFloat(cs.paddingLeft) || 0
+    const padRight = parseFloat(cs.paddingRight) || 0
+    const width = ta.clientWidth ? (ta.clientWidth - padLeft - padRight) : parseFloat(cs.width)
+    if (!width || width <= 0) return 0
+
+    const padTop = parseFloat(cs.paddingTop) || 0
+    const mirror = document.createElement('div')
+    mirror.style.position = 'absolute'
+    mirror.style.visibility = 'hidden'
+    mirror.style.pointerEvents = 'none'
+    mirror.style.top = '-9999px'
+    mirror.style.left = '-9999px'
+    mirror.style.width = width + 'px'
+    mirror.style.font = cs.font || ''
+    mirror.style.fontFamily = cs.fontFamily
+    mirror.style.fontSize = cs.fontSize
+    mirror.style.fontWeight = cs.fontWeight
+    mirror.style.lineHeight = cs.lineHeight
+    mirror.style.letterSpacing = cs.letterSpacing
+    mirror.style.wordSpacing = cs.wordSpacing
+    mirror.style.whiteSpace = 'pre-wrap'
+    mirror.style.wordWrap = 'break-word'
+    mirror.style.boxSizing = 'content-box'
+    mirror.style.paddingTop = cs.paddingTop || '0px'
+    mirror.style.paddingLeft = '0'
+    mirror.style.paddingRight = '0'
+    mirror.style.paddingBottom = '0'
+    mirror.style.border = 'none'
+
+    document.body.appendChild(mirror)
+    mirror.textContent = 'M'
+    if (mirror.offsetHeight === 0) {
+      mirror.remove()
+      return 0
+    }
+    const lineH = Math.max(1, mirror.offsetHeight - padTop)
+
+    const text = ta.value
+    let low = 1
+    let high = text.length
+    let best = 0
+    let found = false
+
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2)
+      mirror.textContent = text.slice(0, mid)
+      const h = mirror.offsetHeight
+      const rowTop = h - lineH
+      if (rowTop >= scroll) {
+        best = mid - 1
+        found = true
+        high = mid - 1
+      } else {
+        low = mid + 1
+      }
+    }
+    if (!found) best = text.length
+    mirror.remove()
+    return best
   }
 
   /**

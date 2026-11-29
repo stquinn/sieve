@@ -55,9 +55,12 @@ export class ChatLens extends AbstractEditor {
   /** How long, in ms, an exchange asked into view is still owed to the thread presented next. */
   static REVEAL_OWED_MS = 3000
 
+  /** @type {(() => void)|null} callback to focus Ask composer on activation */
+  #focusComposer = null
+
   /**
    * @param {string} uuid the chat
-   * @param {import('../abstract-editor.js').AbstractEditorOptions} [options]
+   * @param {import('../abstract-editor.js').AbstractEditorOptions & { focusComposer?: () => void }} [options]
    *   `provider` must be a ChatContainerProvider
    */
   constructor(uuid, options = {}) {
@@ -66,6 +69,15 @@ export class ChatLens extends AbstractEditor {
       typeof this.provider.nameNow !== 'function' || typeof this.provider.rename !== 'function') {
       throw new ContractViolation('ChatLens: construct with a ChatContainerProvider')
     }
+    this.#focusComposer = typeof options.focusComposer === 'function' ? options.focusComposer : null
+  }
+
+  /**
+   * @override
+   * @param {{scroll?: number, fresh?: boolean, last?: unknown}} [_info]
+   */
+  activated(_info) {
+    if (this.#focusComposer) this.#focusComposer()
   }
 
   /** @returns {boolean} whether the chat's name is being typed in the toolbar */

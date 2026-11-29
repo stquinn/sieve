@@ -454,6 +454,7 @@ export class SieveWorkspace {
         macroCatalog: this.#macroCatalog,
         codeFormattingService: this.#codeFormattingService,
         viewState: tab.viewState,
+        focusComposer: () => this.#askPanel?.focusComposer(),
       }, options)))
     }
     if (reveal && reveal.uuid === uuid && tab.editor) tab.editor.reveal(reveal.leaf, reveal.seek)
@@ -530,6 +531,7 @@ export class SieveWorkspace {
       return
     }
 
+    const isReload = uuid === this.#currentUuid
     // Set the staleness guard SYNCHRONOUSLY before the fetch: the load's `.then`
     // re-checks it, so a later init supersedes this load.
     this.#currentUuid = uuid
@@ -571,8 +573,17 @@ export class SieveWorkspace {
             if (this.#currentUuid !== uuid) return
             this.#activeTab?.recordPresenting(ed.presenting)
             this.#mirrorPresenting()
-            // 0 for a never-seen tab is where its surface opens a container, so one call serves both.
-            ed.restoreScroll(data.scroll || 0)
+            const scroll = data.scroll || 0
+            if (isReload) {
+              ed.restoreScroll(scroll)
+            } else {
+              const activeTab = this.#activeTab
+              const fresh = activeTab ? !activeTab.hasActivated : true
+              // Read returning viewState strictly from teardown record to avoid race with fresh editor selection
+              const last = activeTab?.hasActivated ? activeTab.viewState : null
+              ed.activated({ scroll, fresh, last })
+              if (activeTab) activeTab.markActivated()
+            }
           })
         })
       })
@@ -892,7 +903,13 @@ export class SieveWorkspace {
 
   /** @param {SieveTab|null} tab */
   #setActiveTab(tab) {
-    if (this.#activeTab === tab) return
+    if (this.#activeTab === tab) {
+      this.#askPanel?.pinFor(tab && SieveWorkspace.#LENSES.lookup(tab.kind).pinsAskPanel ? tab.uuid : null)
+      if (tab && SieveWorkspace.#LENSES.lookup(tab.kind).pinsAskPanel && tab.editor) {
+        tab.editor.activated({ fresh: false })
+      }
+      return
+    }
     this.#activeTab = tab
     this.#switchSelectionSource(tab)
     this.#notifyActiveTabListeners()

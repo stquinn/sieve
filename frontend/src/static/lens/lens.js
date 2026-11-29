@@ -94,6 +94,14 @@ export class Lens {
   reveal(leaf, seek) {}
 
   /**
+   * Called by the host when this lens becomes active or is presented.
+   * Gives the lens the scroll coordinate, whether this is a fresh open or a tab revisit,
+   * and the previous view state / selection context if returning.
+   * @param {{scroll?: number, fresh?: boolean, last?: unknown}} [info]
+   */
+  activated(info) {}
+
+  /**
    * Registers the host's presence sink, or clears it with null.
    * @param {import('../contract/selection-listener.js').SelectionListener|null} listener
    */

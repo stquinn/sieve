@@ -249,6 +249,15 @@ export class AbstractSurface {
   toolbarContents() { return [] }
 
   /**
+   * Called when this surface's lens is activated or presented.
+   * Concrete surfaces handle caret focus and scroll restoration according to fresh open vs tab return.
+   * @param {{scroll?: number, fresh?: boolean, last?: unknown}} [info]
+   */
+  activated(info) {
+    if (info && info.scroll != null) this.applyScroll(info.scroll)
+  }
+
+  /**
    * Raw selection/focus feed — the SelectionModel hook. Declared so the contract
    * is stable; base surfaces inherit this empty stub.
    * @returns {null}
@@ -260,7 +269,7 @@ export class AbstractSurface {
    * WRITE side of feedSelection. The concrete surface turns the plain coordinate
    * back into a PM selection / block-inner focus / textarea focus. Base surfaces
    * have no live view, so the default is a no-op focus fallback.
-   * @param {import('./document-editor/selection-model.js').SelectionContext} ctx
+   * @param {Partial<import('./document-editor/selection-model.js').SelectionContext>|null} ctx
    */
   applyPosition(ctx) { /* base: nothing to focus */ }
 
