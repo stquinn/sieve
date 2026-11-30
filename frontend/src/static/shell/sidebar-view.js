@@ -25,7 +25,6 @@ export class SidebarView {
   /** @type {(e: Event) => void} */ #onConfigRequest
   /** @type {(e: Event) => void} */ #onBeforeSwap
   /** @type {(e: Event) => void} */ #onAfterSettle
-  /** @type {() => void} */ #onSessionInvalidation
   /** @type {number|null} */ #savedScrollTop = null
   /** @type {string} */ #activeUuid = ''
 
@@ -61,13 +60,6 @@ export class SidebarView {
         }
       }
     }
-    this.#onSessionInvalidation = () => {
-      const mount = typeof document !== 'undefined' ? document.getElementById('tiptap-mount') : null
-      const activeUuid = mount ? mount.getAttribute('data-uuid') : null
-      if (activeUuid) {
-        this.setActive(activeUuid)
-      }
-    }
   }
 
   /** @returns {this} */
@@ -75,8 +67,6 @@ export class SidebarView {
     this.#root.addEventListener('htmx:configRequest', this.#onConfigRequest)
     this.#root.addEventListener('htmx:beforeSwap', this.#onBeforeSwap)
     this.#root.addEventListener('htmx:afterSettle', this.#onAfterSettle)
-    this.#root.addEventListener('sieve:invalidate-session', this.#onSessionInvalidation)
-    this.#root.addEventListener('session:changed', this.#onSessionInvalidation)
     return this
   }
 
@@ -85,8 +75,6 @@ export class SidebarView {
     this.#root.removeEventListener('htmx:configRequest', this.#onConfigRequest)
     this.#root.removeEventListener('htmx:beforeSwap', this.#onBeforeSwap)
     this.#root.removeEventListener('htmx:afterSettle', this.#onAfterSettle)
-    this.#root.removeEventListener('sieve:invalidate-session', this.#onSessionInvalidation)
-    this.#root.removeEventListener('session:changed', this.#onSessionInvalidation)
     return this
   }
 
@@ -116,23 +104,12 @@ export class SidebarView {
   }
 
   /**
-   * Finds the #htmx-sidebar container within this.#root or document.
+   * Finds the #htmx-sidebar container within this.#root.
    * @returns {HTMLElement|null}
    */
   #sidebar() {
     const root = /** @type {any} */ (this.#root)
-    if (root.getElementById) {
-      return root.getElementById(SidebarView.SIDEBAR_ID)
-    }
-    if (root.querySelector) {
-      if (root.id === SidebarView.SIDEBAR_ID) return root
-      const found = root.querySelector('#' + SidebarView.SIDEBAR_ID)
-      if (found) return found
-    }
-    if (typeof document !== 'undefined') {
-      return document.getElementById(SidebarView.SIDEBAR_ID)
-    }
-    return null
+    return root.getElementById ? root.getElementById(SidebarView.SIDEBAR_ID) : null
   }
 
   /**

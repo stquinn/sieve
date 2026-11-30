@@ -224,6 +224,7 @@ func (h *NoteHandler) handleTabsClose(w http.ResponseWriter, r *http.Request) {
 		session.Activate(session.ActiveIdx, time.Now())
 	}
 
+	minted := false
 	if len(session.Tabs) == 0 {
 		newNote, err := h.ServiceProvider.Documents.New()
 		if err != nil {
@@ -238,11 +239,15 @@ func (h *NoteHandler) handleTabsClose(w http.ResponseWriter, r *http.Request) {
 			Status:      "unfiled",
 		}}
 		session.Activate(0, time.Now())
+		minted = true
 	}
 
 	_ = h.ServiceProvider.State.SaveSession(session)
 	if h.EmitSessionChanged != nil {
 		h.EmitSessionChanged()
+	}
+	if minted && h.EmitNotesChanged != nil {
+		h.EmitNotesChanged()
 	}
 
 	w.Header().Set("Cache-Control", "no-store")

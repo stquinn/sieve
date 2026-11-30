@@ -1102,9 +1102,6 @@ export class SieveWorkspace {
   /** @returns {FindDialog|null} the find-and-replace bar child */
   get findDialog() { return this.#findDialog }
 
-  /** @returns {SidebarView|null} the sidebar view child */
-  get sidebarView() { return this.#sidebarView }
-
   /**
    * Boots the tab strip and subscribes to the refresh signals every other panel
    * declares as an hx-trigger; the Workspace OWNS the tabbar render, so its mount
