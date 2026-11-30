@@ -113,7 +113,13 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 		EmitSessionChanged:   func() { sessionChanges++ },
 		EmitChatsChanged:     broadcast.ChatsChanged,
 	}).RegisterPaths(r)
-	(&NoteHandler{ServiceProvider: sp, Tmpl: tmpl, EmitContainerDeleted: broadcast.ContainerDeleted}).RegisterPaths(r)
+	(&NoteHandler{
+		ServiceProvider:      sp,
+		Tmpl:                 tmpl,
+		EmitContainerDeleted: broadcast.ContainerDeleted,
+		EmitSessionChanged:   func() { sessionChanges++ },
+		EmitNotesChanged:     func() { broadcast.Invalidate(protocol.TopicNotes) },
+	}).RegisterPaths(r)
 	(&ContextMenuHandler{
 		ServiceProvider:      sp,
 		Tmpl:                 tmpl,
@@ -1727,5 +1733,80 @@ func TestMetaPanel_OffersHistoryOnlyWhereThereIsSome(t *testing.T) {
 				t.Errorf("panel lacks %s", want)
 			}
 		})
+	}
+}
+
+// Creating a note via POST /api/note broadcasts an invalidation for the notes topic
+// so the sidebar buffers update without relying on session triggers.
+func TestNoteCreate_EmitsNotesTopic(t *testing.T) {
+	srv, _ := newItemServer(t)
+
+	ws := dialWorkspaceWS(t, srv)
+	defer ws.Close()
+
+	if status, body := do(t, http.MethodPost, srv.URL+"/api/note", "", ""); status != http.StatusOK {
+		t.Fatalf("new note status %d: %s", status, body)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	found := false
+	for {
+		if time.Now().After(deadline) {
+			t.Fatal("no invalidate frame named the notes topic on note create")
+		}
+		frame := readUntil(t, ws, protocol.TypeInvalidate, time.Until(deadline))
+		if frame["topic"] == string(protocol.TopicNotes) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("notes topic was not broadcast on note create")
+	}
+}
+
+// Closing the last tab mints a fresh buffer and broadcasts an invalidation for the notes topic.
+func TestTabsClose_LastTabMintsBufferAndEmitsNotesTopic(t *testing.T) {
+	srv, sp := newItemServer(t)
+
+	if status, body := do(t, http.MethodPost, srv.URL+"/api/note", "", ""); status != http.StatusOK {
+		t.Fatalf("new note status %d: %s", status, body)
+	}
+
+	session := sp.State.LoadSession()
+	if len(session.Tabs) == 0 {
+		t.Fatal("expected session to have tabs")
+	}
+	tabID := session.Tabs[0].ID
+
+	ws := dialWorkspaceWS(t, srv)
+	defer ws.Close()
+
+	if status, body := do(t, http.MethodPost, srv.URL+"/api/tabs/close", "application/json", `{"ids":["`+tabID+`"]}`); status != http.StatusOK {
+		t.Fatalf("close tabs status %d: %s", status, body)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	found := false
+	for {
+		if time.Now().After(deadline) {
+			t.Fatal("no invalidate frame named the notes topic when last tab closed and minted a buffer")
+		}
+		frame := readUntil(t, ws, protocol.TypeInvalidate, time.Until(deadline))
+		if frame["topic"] == string(protocol.TopicNotes) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("notes topic was not broadcast on last tab close")
+	}
+
+	afterSession := sp.State.LoadSession()
+	if len(afterSession.Tabs) != 1 {
+		t.Fatalf("expected 1 minted buffer tab, got %d", len(afterSession.Tabs))
+	}
+	if afterSession.Tabs[0].ID == tabID {
+		t.Errorf("minted tab ID is same as closed tab ID %s", tabID)
 	}
 }

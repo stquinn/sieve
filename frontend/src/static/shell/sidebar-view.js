@@ -23,23 +23,103 @@ export class SidebarView {
 
   /** @type {EventTarget} */ #root
   /** @type {(e: Event) => void} */ #onConfigRequest
+  /** @type {(e: Event) => void} */ #onBeforeSwap
+  /** @type {(e: Event) => void} */ #onAfterSettle
+  /** @type {number|null} */ #savedScrollTop = null
+  /** @type {string} */ #activeUuid = ''
 
   /** @param {EventTarget} [root] the event root to listen on (the document in the app; injectable for tests) */
   constructor(root) {
     this.#root = root || document
     this.#onConfigRequest = (e) => this.#retarget(/** @type {CustomEvent} */ (e).detail)
+    this.#onBeforeSwap = (e) => {
+      const detail = /** @type {CustomEvent} */ (e).detail
+      if (!detail || !detail.target) return
+      const target = detail.target
+      if (target.id === SidebarView.SIDEBAR_ID || (target.closest && target.closest('#' + SidebarView.SIDEBAR_ID))) {
+        const el = this.#scrollContainer()
+        if (el) {
+          this.#savedScrollTop = el.scrollTop
+        }
+      }
+    }
+    this.#onAfterSettle = (e) => {
+      const detail = /** @type {CustomEvent} */ (e).detail
+      if (!detail || !detail.target) return
+      const target = detail.target
+      if (target.id === SidebarView.SIDEBAR_ID || (target.closest && target.closest('#' + SidebarView.SIDEBAR_ID))) {
+        if (this.#savedScrollTop !== null) {
+          const el = this.#scrollContainer()
+          if (el) {
+            el.scrollTop = this.#savedScrollTop
+          }
+          this.#savedScrollTop = null
+        }
+        if (this.#activeUuid) {
+          this.setActive(this.#activeUuid)
+        }
+      }
+    }
   }
 
   /** @returns {this} */
   attach() {
     this.#root.addEventListener('htmx:configRequest', this.#onConfigRequest)
+    this.#root.addEventListener('htmx:beforeSwap', this.#onBeforeSwap)
+    this.#root.addEventListener('htmx:afterSettle', this.#onAfterSettle)
     return this
   }
 
   /** @returns {this} */
   detach() {
     this.#root.removeEventListener('htmx:configRequest', this.#onConfigRequest)
+    this.#root.removeEventListener('htmx:beforeSwap', this.#onBeforeSwap)
+    this.#root.removeEventListener('htmx:afterSettle', this.#onAfterSettle)
     return this
+  }
+
+  /**
+   * Sets the active document highlight across all sidebar sections (.sidebar__file).
+   * Directly sets `data-active` on matching .sidebar__file[data-ctx-id="${uuid}"] and removes
+   * it from any other elements without triggering DOM re-render or modifying scroll.
+   * @param {string} [uuid]
+   */
+  setActive(uuid) {
+    this.#activeUuid = uuid || ''
+    const sidebar = this.#sidebar()
+    if (!sidebar) return
+
+    const current = sidebar.querySelectorAll('.sidebar__file[data-active]')
+    for (const el of current) {
+      el.removeAttribute('data-active')
+    }
+
+    if (uuid) {
+      const safeId = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(uuid) : uuid.replace(/["\\]/g, '\\$&')
+      const matches = sidebar.querySelectorAll(`.sidebar__file[data-ctx-id="${safeId}"]`)
+      for (const el of matches) {
+        el.setAttribute('data-active', '')
+      }
+    }
+  }
+
+  /**
+   * Finds the #htmx-sidebar container within this.#root.
+   * @returns {HTMLElement|null}
+   */
+  #sidebar() {
+    const root = /** @type {any} */ (this.#root)
+    return root.getElementById ? root.getElementById(SidebarView.SIDEBAR_ID) : null
+  }
+
+  /**
+   * The scrollable element inside the sidebar, or the sidebar container itself.
+   * @returns {HTMLElement|null}
+   */
+  #scrollContainer() {
+    const sidebar = this.#sidebar()
+    if (!sidebar) return null
+    return sidebar.querySelector('.sidebar__content') || sidebar
   }
 
   /**

@@ -22,7 +22,7 @@
     </button>
   </div>
 </div>
-<div style="flex:1;overflow-y:auto;display:flex;flex-direction:column;min-height:0;">
+<div class="sidebar__content" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;min-height:0;">
   <div id="sidebar-ink" class="ink-tree" hx-get="/ui/views/sidebar/ink" hx-trigger="sieve:invalidate-ink from:document" hx-swap="innerHTML">{{template "ink_sidebar.html" .Ink}}</div>
   <div id="sidebar-diary" class="ink-tree" hx-get="/ui/views/sidebar/diary" hx-trigger="sieve:invalidate-ink from:document" hx-swap="innerHTML">{{template "diary_sidebar.html" .Diary}}</div>
   <div id="sidebar-chats" class="ink-tree" hx-get="/ui/views/sidebar/chats" hx-trigger="sieve:invalidate-chats from:document" hx-swap="innerHTML">{{template "chats_sidebar.html" .Chats}}</div>
@@ -73,7 +73,8 @@
 <button
   class="sidebar__file"
   draggable="true"
-  style="position:relative;width:100%;text-align:left;display:flex;align-items:center;gap:8px;padding-left:{{fileIndent .Depth}};{{if .IsActive}}background:var(--theme-bgAlt);color:var(--theme-text);box-shadow:inset 2px 0 0 var(--theme-accentPrimary);{{end}}"
+  style="position:relative;width:100%;text-align:left;display:flex;align-items:center;gap:8px;padding-left:{{fileIndent .Depth}};"{{if .IsActive}}
+  data-active{{end}}
   onmousedown="window.sieveWorkspace.open('{{.ID}}')"
   data-ctx-id="{{.ID}}"
   data-ctx-parent-id="{{.ParentID}}"
@@ -90,7 +91,7 @@
         {{if eq .UserIntent "trash"}}
         <span style="width:6px;height:6px;border-radius:50%;flex-shrink:0;display:inline-block;background:var(--theme-accentRed);"></span>
         {{end}}
-        <span style="font-size:15px;font-weight:{{if .IsActive}}600{{else}}500{{end}};color:{{if .IsActive}}var(--theme-text){{else}}var(--theme-textDim){{end}};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">{{if .DisplayName}}{{.DisplayName}}{{else}}{{.Name}}{{end}}</span>
+        <span class="sidebar__file-name" style="font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">{{if .DisplayName}}{{.DisplayName}}{{else}}{{.Name}}{{end}}</span>
       </div>
     </div>
   </div>

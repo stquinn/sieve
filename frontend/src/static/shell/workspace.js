@@ -486,7 +486,11 @@ export class SieveWorkspace {
       prev.detachMount()
       if (!uuid) this.closeTab(prev.uuid)
     }
-    if (!uuid) return null
+    if (!uuid) {
+      this.#sidebarView?.setActive('')
+      return null
+    }
+    this.#sidebarView?.setActive(uuid)
 
     const tab = this.openTab(uuid, kind)
     if (!tab.editor) {
