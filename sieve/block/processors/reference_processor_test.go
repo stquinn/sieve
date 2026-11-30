@@ -41,6 +41,10 @@ func (f fakeAssets) Save(string, string, []byte) (*domain.ImageAsset, error) {
 	return nil, errors.New("fakeAssets: Save is not part of this kind's job")
 }
 
+func (f fakeAssets) Mint(string, string, []byte) (string, error) {
+	return "", errors.New("fakeAssets: Mint is not part of this kind's job")
+}
+
 func (f fakeAssets) OwnedKeys(string) ([]string, error) { return nil, nil }
 
 func (f fakeAssets) PageAssetAddress(string, string) string { return "" }

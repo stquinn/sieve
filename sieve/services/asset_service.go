@@ -9,8 +9,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
+	"sieve/ident"
 	"sieve/sieve/domain"
 	"sieve/store"
 )
@@ -101,6 +103,79 @@ func (as *AssetService) OwnedKeys(ownerUUID string) ([]string, error) {
 		keys = append(keys, a.Key())
 	}
 	return keys, nil
+}
+
+// Mint saves data as a NEW asset of the container ownerUUID and returns the key
+// the store kept it under, which is never renamed afterwards. The key is chosen
+// from preferredName (the name the bytes arrived under, or "" when they had
+// none):
+//
+// preferredName is reduced to a stem and an extension by domain.AssetName.Split.
+// An empty stem becomes ident.New(), keeping the extension. The key is then made
+// unique within the container, case-insensitively, by appending -2, -3, … to the
+// stem: holiday.png, holiday-2.png, holiday-3.png. A key is taken when it equals
+// a reserved name or an owned key, or — when it has no extension, so the store
+// will append one — the stem of an owned key. OwnedKeys is the only record of
+// what the directory holds, so an owner it cannot list always gets an ident.New()
+// stem. A key with no extension gets one sniffed from the magic bytes by the
+// store (".bin" when nothing matches), so the returned key always has one.
+func (as *AssetService) Mint(ownerUUID, preferredName string, data []byte) (string, error) {
+	key := as.keyFor(ownerUUID, preferredName)
+	asset, err := as.Save(ownerUUID, key, data)
+	if err != nil {
+		return "", err
+	}
+	return asset.Storable().Key(), nil
+}
+
+// keyFor picks the key a new asset of container uuid is saved under (see Mint).
+func (as *AssetService) keyFor(uuid, preferredName string) string {
+	stem, ext := domain.AssetName(preferredName).Split()
+	if stem == "" {
+		return ident.New() + ext
+	}
+	keys, err := as.OwnedKeys(uuid)
+	if err != nil {
+		return ident.New() + ext
+	}
+	var owned []string
+	for _, k := range keys {
+		owned = append(owned, filepath.Base(k))
+	}
+	key := stem + ext
+	for n := 2; as.taken(uuid, owned, key); n++ {
+		key = stem + "-" + strconv.Itoa(n) + ext
+	}
+	return key
+}
+
+// reserved reports whether key (lowercase) names a file the store keeps beside
+// the assets of container uuid: its content file, named {uuid} plus the
+// extension of its content type, or that file's atomic-write temporary. A bare
+// {uuid} is reserved too, since the store would append the extension. The
+// store's dot-files (.meta, .history) need no entry, since a key never starts
+// with a dot.
+func (as *AssetService) reserved(uuid, key string) bool {
+	content := strings.TrimSuffix(key, ".tmp")
+	ext := filepath.Ext(content)
+	return strings.TrimSuffix(content, ext) == strings.ToLower(uuid) && (ext == "" || domain.AssetName(ext).ValidExt())
+}
+
+// taken reports whether key would collide, ignoring case, with a reserved name
+// of container uuid or with one of its owned keys.
+func (as *AssetService) taken(uuid string, owned []string, key string) bool {
+	key = strings.ToLower(key)
+	if as.reserved(uuid, key) {
+		return true
+	}
+	bare := filepath.Ext(key) == ""
+	for _, o := range owned {
+		o = strings.ToLower(o)
+		if o == key || (bare && strings.TrimSuffix(o, filepath.Ext(o)) == key) {
+			return true
+		}
+	}
+	return false
 }
 
 // owner finds the container uuid in the store, whatever category holds it.

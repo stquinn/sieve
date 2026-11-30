@@ -57,6 +57,11 @@ func (r *recordingAssets) Save(_, assetID string, data []byte) (*domain.ImageAss
 	return &domain.ImageAsset{S: fakeAssetStorable{ref: assetID}}, nil
 }
 
+func (r *recordingAssets) Mint(owner, name string, data []byte) (string, error) {
+	a, err := r.Save(owner, name, data)
+	return a.Storable().Key(), err
+}
+
 func (r *recordingAssets) OwnedKeys(string) ([]string, error) { return nil, nil }
 
 func (r *recordingAssets) PageAssetAddress(string, string) string { return "" }

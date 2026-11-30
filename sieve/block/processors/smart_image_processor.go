@@ -249,7 +249,7 @@ func (p *SmartImageProcessor) preferredName(e block.ContentEntry) string {
 	if raw := p.entryImageURL(e); raw != "" {
 		if u, err := url.Parse(raw); err == nil {
 			base := path.Base(u.Path)
-			if _, ext := p.assets.safeName(base); ext != "" {
+			if _, ext := domain.AssetName(base).Split(); ext != "" {
 				return base
 			}
 		}
