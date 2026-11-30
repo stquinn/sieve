@@ -210,6 +210,11 @@ func (l *LiveBlocks) SnapshotBlocks() []domain.SieveBlock {
 func (l *LiveBlocks) TryDispatch(id string) (domain.SieveBlock, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.claim(id)
+}
+
+// claim is TryDispatch with l.mu held by the caller.
+func (l *LiveBlocks) claim(id string) (domain.SieveBlock, bool) {
 	b := l.findBlock(id)
 	if b == nil || b.Status() != BlockStatusPending {
 		return domain.SieveBlock{}, false
@@ -242,7 +247,9 @@ func (l *LiveBlocks) AppendElement(id, key string, el domain.SieveBlock, startOv
 }
 
 // ResetStuckDispatched flips every DISPATCHED block — top-level or an element of
-// one — older than threshold (or with no createdAt) back to PENDING and returns
+// one — dispatched longer ago than threshold back to PENDING. A block is
+// measured from its dispatchedAt when it has one, so time spent queued does not
+// count, otherwise from its createdAt; a block with neither is stuck. It returns
 // their ids, so the caller can re-queue their jobs. Used on (re)open to recover
 // jobs stranded by a crash/restart.
 func (l *LiveBlocks) ResetStuckDispatched(threshold time.Duration) []string {
@@ -253,10 +260,13 @@ func (l *LiveBlocks) ResetStuckDispatched(threshold time.Duration) []string {
 		if blk.Status() != BlockStatusDispatched {
 			return
 		}
-		createdAt := blk.StringAttr("createdAt")
-		stale := createdAt == ""
+		since := blk.StringAttr(DispatchedAtAttr)
+		if since == "" {
+			since = blk.StringAttr("createdAt")
+		}
+		stale := since == ""
 		if !stale {
-			if t, err := time.Parse(time.RFC3339, createdAt); err == nil && time.Since(t) > threshold {
+			if t, err := time.Parse(time.RFC3339, since); err == nil && time.Since(t) > threshold {
 				stale = true
 			}
 		}

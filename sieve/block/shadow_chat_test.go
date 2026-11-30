@@ -90,3 +90,127 @@ func TestShadowChat_SnapshotForJobIsAChatView(t *testing.T) {
 		t.Errorf("AddressOf = %v, Container = %q", got, view.Container())
 	}
 }
+
+// queuedExchange is an exchange asked and not yet answered, in status.
+func queuedExchange(question, status string) domain.SieveBlock {
+	b := chatExchange(question, "")
+	b.Attrs["status"] = status
+	return b
+}
+
+// A chat runs one answer at a time. An exchange is claimed only when no
+// exchange is DISPATCHED and it is the earliest waiting; every exchange waiting
+// directly after it joins its batch, the earlier ones FOLDED under the last's
+// address and the last DISPATCHED. An element of an answer is not queued.
+func TestShadowChat_TryDispatchQueuesAndFolds(t *testing.T) {
+	const uuid = "0198c1a0-0001-7000-8000-0000000000c3"
+	for _, tc := range []struct {
+		name     string
+		statuses []string // per exchange, in order
+		claim    int
+		want     int      // the exchange claimed, -1 for refused
+		folded   []int    // exchanges FOLDED under want
+		after    []string // statuses once claimed
+	}{
+		{"the first exchange claims alone", []string{BlockStatusPending}, 0, 0, nil,
+			[]string{BlockStatusDispatched}},
+		{"a second is refused while the first runs", []string{BlockStatusDispatched, BlockStatusPending}, 1, -1, nil,
+			[]string{BlockStatusDispatched, BlockStatusPending}},
+		{"two queued claim as one after an answer",
+			[]string{BlockStatusComplete, BlockStatusPending, BlockStatusPending}, 1, 2, []int{1},
+			[]string{BlockStatusComplete, BlockStatusFolded, BlockStatusDispatched}},
+		{"two queued claim as one after an error",
+			[]string{BlockStatusError, BlockStatusPending, BlockStatusPending}, 1, 2, []int{1},
+			[]string{BlockStatusError, BlockStatusFolded, BlockStatusDispatched}},
+		{"a later queued exchange waits for the earliest",
+			[]string{BlockStatusComplete, BlockStatusPending, BlockStatusPending}, 2, -1, nil,
+			[]string{BlockStatusComplete, BlockStatusPending, BlockStatusPending}},
+		{"a retried exchange does not reach past an answered turn",
+			[]string{BlockStatusPending, BlockStatusComplete, BlockStatusPending}, 0, 0, nil,
+			[]string{BlockStatusDispatched, BlockStatusComplete, BlockStatusPending}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var exchanges []domain.SieveBlock
+			for i, status := range tc.statuses {
+				exchanges = append(exchanges, queuedExchange(fmt.Sprint("q", i), status))
+			}
+			chat := NewShadowChat(uuid, exchanges)
+			got, ok := chat.TryDispatch(exchanges[tc.claim].ID)
+			if ok != (tc.want >= 0) {
+				t.Fatalf("TryDispatch claimed %v, want %v", ok, tc.want >= 0)
+			}
+			if ok && (got.ID != exchanges[tc.want].ID || got.StringAttr(DispatchedAtAttr) == "") {
+				t.Errorf("claimed %s dispatchedAt %q, want %s stamped", got.ID, got.StringAttr(DispatchedAtAttr), exchanges[tc.want].ID)
+			}
+			blocks := chat.SnapshotBlocks()
+			for i, b := range blocks {
+				if b.Status() != tc.after[i] {
+					t.Errorf("exchange %d status %s, want %s", i, b.Status(), tc.after[i])
+				}
+			}
+			for _, i := range tc.folded {
+				if got, want := blocks[i].StringAttr(AnsweredByAttr), domain.NewLeafAddress(uuid, exchanges[tc.want].ID).String(); got != want {
+					t.Errorf("exchange %d answeredBy %q, want %q", i, got, want)
+				}
+			}
+		})
+	}
+
+	t.Run("an answer element is claimed while its exchange runs", func(t *testing.T) {
+		registerParentKind(t, KindAIBlock)
+		running := queuedExchange("draw it", BlockStatusDispatched)
+		el := domain.NewSieveBlock(KindProse, "", map[string]interface{}{"content": "x", "status": BlockStatusPending})
+		running.SetElements(QuestionAttr, domain.Elements{el})
+		chat := NewShadowChat(uuid, []domain.SieveBlock{running})
+		if _, ok := chat.TryDispatch(el.ID); !ok {
+			t.Error("an answer element was refused")
+		}
+	})
+}
+
+// The next run is the earliest exchange waiting, and there is none while one runs.
+func TestShadowChat_NextQueued(t *testing.T) {
+	waiting := queuedExchange("two", BlockStatusPending)
+	chat := NewShadowChat("0198c1a0-0001-7000-8000-0000000000c4",
+		[]domain.SieveBlock{queuedExchange("one", BlockStatusDispatched), waiting, queuedExchange("three", BlockStatusPending)})
+	if id, ok := chat.NextQueued(); ok {
+		t.Errorf("NextQueued = %s while an exchange runs", id)
+	}
+	chat.PatchBlock(domain.SieveBlock{ID: chat.BlockIDs()[0], Attrs: map[string]interface{}{"status": BlockStatusComplete}})
+	if id, ok := chat.NextQueued(); !ok || id != waiting.ID {
+		t.Errorf("NextQueued = %s, %v; want %s", id, ok, waiting.ID)
+	}
+}
+
+// A settled batch reads back from its pointers: the batch is the folded
+// exchanges then the last, the conversation before it stops short of them, and
+// a folded exchange cannot be retried on its own.
+func TestShadowChat_SettledBatch(t *testing.T) {
+	const uuid = "0198c1a0-0001-7000-8000-0000000000c5"
+	first := chatExchange("Name three rivers.", "Shannon, Liffey, Boyne.")
+	folded := queuedExchange("Which is longest?", BlockStatusPending)
+	last := queuedExchange("And which is shortest?", BlockStatusPending)
+	chat := NewShadowChat(uuid, []domain.SieveBlock{first, folded, last})
+	if _, ok := chat.TryDispatch(folded.ID); !ok {
+		t.Fatal("the queued batch was not claimed")
+	}
+	chat.PatchBlock(domain.SieveBlock{ID: last.ID, Attrs: map[string]interface{}{"status": BlockStatusComplete}})
+
+	if err := chat.AdmitRetry(folded.ID); err == nil {
+		t.Error("a folded exchange was admitted for retry")
+	}
+	if err := chat.AdmitRetry(last.ID); err == nil {
+		t.Error("an answered exchange was admitted for retry")
+	}
+	_, view, _ := chat.SnapshotForJob(last.ID)
+	chatView := view.(ChatView)
+	if got, want := chatView.Batch(last.ID), []string{folded.ID, last.ID}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("Batch = %v, want %v", got, want)
+	}
+	if got := chatView.Batch(first.ID); fmt.Sprint(got) != fmt.Sprint([]string{first.ID}) {
+		t.Errorf("Batch of an unfolded exchange = %v", got)
+	}
+	if earlier, _ := chatView.ConversationBefore(last.ID); fmt.Sprint(earlier) != fmt.Sprint([]string{first.ID}) {
+		t.Errorf("ConversationBefore = %v, want only the first", earlier)
+	}
+}
