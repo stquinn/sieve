@@ -2,7 +2,6 @@ package editor
 
 import (
 	"fmt"
-	"path"
 	"sort"
 	"strings"
 
@@ -11,12 +10,6 @@ import (
 	"sieve/sieve/domain"
 	"sieve/store"
 )
-
-// assetKind is the kind an asset leaf reports, in place of the block kind a
-// block reports. It is a constant, never mime.TypeByExtension, which reads the
-// host's mime files and so would make one address answer differently on
-// different machines.
-const assetKind = "asset"
 
 // containerLeaves answers what inside one container is named {leaf}, for every
 // leaf the grammar admits: a block uuid, a block's declared alias, or an asset
@@ -144,17 +137,12 @@ func (c *containerLeaves) assetList() []domain.NodeAsset {
 		list = append(list, domain.NodeAsset{
 			URI:   domain.NewLeafAddress(c.addr.Container, a.Key()).String(),
 			Key:   a.Key(),
-			Path:  c.assetPath(a),
+			Path:  a.ExternalRef(),
 			Bytes: int(a.Size()),
 		})
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Key < list[j].Key })
 	return list
-}
-
-// assetPath is where an asset's bytes are, relative to the library root.
-func (c *containerLeaves) assetPath(a store.AssetStorable) string {
-	return path.Join(c.owner.ExternalRef(), a.Key())
 }
 
 // blockNode projects a block into the kind-agnostic descriptor shape. Body is
@@ -188,10 +176,10 @@ func (c *containerLeaves) assetNode(a store.AssetStorable) domain.NodeDescriptor
 	return domain.NodeDescriptor{
 		URI:     c.leafURI(a.Key()),
 		ID:      a.Key(),
-		Kind:    assetKind,
+		Kind:    domain.NodeKindAsset,
 		Title:   a.Key(),
 		Summary: "A file.",
-		Path:    c.assetPath(a),
+		Path:    a.ExternalRef(),
 		Bytes:   int(a.Size()),
 	}
 }

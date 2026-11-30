@@ -652,7 +652,8 @@ type AddAssetInput struct {
 }
 
 // AssetAdded is what add_asset reports: the address of the asset now held by
-// the answer's container, the media type its content sniffs as, and its size.
+// the answer's container, its media type by Sieve's one rule (its key's
+// extension, else its content), and its size.
 type AssetAdded struct {
 	URI       string `json:"uri"`
 	MediaType string `json:"media_type"`
@@ -676,7 +677,7 @@ var executableMagic = [][]byte{
 // extension to the extensions it may carry, the first being the one given. A
 // text type is absent: it sniffs as text/plain whatever it holds, so the name's
 // own extension stands.
-var binaryExtensions = map[string][]string{
+var binaryExtensions = map[domain.MediaType][]string{
 	"image/png":       {".png"},
 	"image/jpeg":      {".jpg", ".jpeg"},
 	"image/gif":       {".gif"},
@@ -714,18 +715,18 @@ func (s *Server) addAsset(ctx context.Context, _ *mcpsdk.CallToolRequest, in Add
 	if name == "" {
 		name = filepath.Base(rel)
 	}
-	mediaType := s.assets.DetectContentType(data)
-	key, err := s.assets.Mint(g.exchange.Container, s.correctedName(name, mediaType), data)
+	key, err := s.assets.Mint(g.exchange.Container, s.correctedName(name, domain.UnnamedAsset.MediaType(data)), data)
 	if err != nil {
 		return nil, AssetAdded{}, fmt.Errorf("add_asset: %w", err)
 	}
+	mediaType := domain.AssetName(key).MediaType(data)
 	if root, err := os.OpenRoot(g.scratch); err == nil {
 		_ = root.Remove(rel)
 		_ = root.Close()
 	}
 	uri := domain.NewLeafAddress(g.exchange.Container, key).String()
-	logger.Info("sieve mcp: add_asset", "container", g.exchange.Container, "key", key, "bytes", len(data), "media_type", mediaType)
-	return nil, AssetAdded{URI: uri, MediaType: mediaType, Bytes: len(data)}, nil
+	logger.Info("sieve mcp: add_asset", "container", g.exchange.Container, "key", key, "bytes", len(data), "media_type", string(mediaType))
+	return nil, AssetAdded{URI: uri, MediaType: string(mediaType), Bytes: len(data)}, nil
 }
 
 // readScratch reads the file p names inside scratch and returns its path
@@ -779,7 +780,7 @@ func (s *Server) readScratch(scratch, p string) (string, []byte, error) {
 // correctedName is name with its extension replaced by the one mediaType
 // carries, when mediaType is a binary type of binaryExtensions and name's
 // extension is none of that type's. Any other name is returned as it is.
-func (s *Server) correctedName(name, mediaType string) string {
+func (s *Server) correctedName(name string, mediaType domain.MediaType) string {
 	exts, binary := binaryExtensions[mediaType]
 	if !binary {
 		return name

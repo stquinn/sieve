@@ -95,6 +95,16 @@ describe('SmartImageRenderer (bare-page DoD)', () => {
     expect(SmartImageRenderer.resolveSrc('pic.png', 'doc-uuid')).toBe('/ui/assets/doc-uuid/pic.png')
   })
 
+  it.each([
+    ['an absolute address, against the container it names', 'sieve://doc-uuid/lake.svg', '', '/ui/assets/doc-uuid/lake.svg'],
+    ['a container-relative key, against the container it is drawn from', '/lake.svg', 'doc-uuid', '/ui/assets/doc-uuid/lake.svg'],
+    ['a served route, as it is', '/ui/assets/doc-uuid/lake.svg', 'other-uuid', '/ui/assets/doc-uuid/lake.svg'],
+  ])('draws its image from what its src resolves to: %s', (_name, src, container, served) => {
+    const renderer = new SmartImageRenderer(blk({ id: 'im-r1', src, status: 'COMPLETE' }), null, undefined, { readOnly: true, container })
+    const img = /** @type {HTMLImageElement} */ (renderer.render().querySelector('img'))
+    expect(img.getAttribute('src')).toBe(served)
+  })
+
   it('badge state: PENDING (fresh) shows "Processing…"', () => {
     const { dom } = mount({ id: 'im-b2c3', src: '/x.png', status: 'PENDING', createdAt: new Date().toISOString() })
     const badge = /** @type {HTMLElement} */ (dom.querySelector('.smart-image-status'));

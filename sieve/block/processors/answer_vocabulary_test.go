@@ -16,14 +16,20 @@ import (
 // reference card's example cites.
 const citedNote = "sieve://0198c1a0-0001-7000-8000-000000000001"
 
-// citedNodes resolves citedNote to a note and nothing else.
-type citedNodes struct{}
+// citedNodes resolves citedNote to a note and an asset of a container its
+// assets hold to an asset, and nothing else.
+type citedNodes struct{ assets *services.AssetService }
 
-func (citedNodes) Resolve(addr domain.Address) (domain.NodeDescriptor, error) {
-	if addr.String() != citedNote {
-		return domain.NodeDescriptor{}, domain.ErrNodeNotFound
+func (n citedNodes) Resolve(addr domain.Address) (domain.NodeDescriptor, error) {
+	if addr.String() == citedNote {
+		return domain.NodeDescriptor{URI: citedNote, Kind: "note", Title: "Auth design", Summary: "How tokens rotate."}, nil
 	}
-	return domain.NodeDescriptor{URI: citedNote, Kind: "note", Title: "Auth design", Summary: "How tokens rotate."}, nil
+	if addr.Leaf != "" {
+		if _, err := n.assets.ServeAssetData(addr.Container, addr.Leaf); err == nil {
+			return domain.NodeDescriptor{URI: addr.String(), ID: addr.Leaf, Kind: domain.NodeKindAsset}, nil
+		}
+	}
+	return domain.NodeDescriptor{}, domain.ErrNodeNotFound
 }
 
 // registerEveryKind registers every kind the composition root registers, so the
@@ -39,7 +45,7 @@ func registerEveryKind(t *testing.T) (string, *services.AssetService) {
 		t.Fatalf("new document: %v", err)
 	}
 	assets := services.NewAssetService(fs, "")
-	svc := block.BlockServices{Nodes: citedNodes{}, State: darkState(), Documents: ds, Assets: assets}
+	svc := block.BlockServices{Nodes: citedNodes{assets: assets}, State: darkState(), Documents: ds, Assets: assets}
 	block.RegisterProcessor(NewDiagramProcessor(svc))
 	block.RegisterProcessor(NewSmartImageProcessor(svc))
 	block.RegisterProcessor(NewSmartCardProcessor(svc))
@@ -132,7 +138,7 @@ func TestAnswerVocabulary_BuildsThroughTheKindsProcessor(t *testing.T) {
 		wantAttrs   map[string]any
 		wantFace    map[string]any
 		wantAsset   string            // the key of the asset the element's src names in the document
-		held        map[string][]byte // assets the document holds before the build; "{doc}" in an attr is its uuid
+		held        map[string][]byte // assets the document holds before the build; "{doc}" in an attr or a wanted attr is its uuid
 	}{
 		{name: "prose", contentType: "sieve/prose", attrs: map[string]any{"content": "**Go** compiles."},
 			wantAttrs: map[string]any{"content": "**Go** compiles.", "status": block.BlockStatusComplete}},
@@ -180,6 +186,11 @@ func TestAnswerVocabulary_BuildsThroughTheKindsProcessor(t *testing.T) {
 			wantErr: []string{"sieve/smart-image refused", "no document"}},
 		{name: "reference: born wearing its target's face", contentType: "sieve/reference", attrs: map[string]any{"uri": citedNote},
 			wantAttrs: map[string]any{"uri": citedNote}, wantFace: map[string]any{"title": "Auth design", "mime": "sieve/note", "summary": "How tokens rotate."}},
+		{name: "reference: an asset the note holds is held, not pointed at", contentType: "sieve/reference", attrs: map[string]any{"uri": "sieve://{doc}/plan.md"},
+			held:      map[string][]byte{"plan.md": []byte("# Ship it\n\nOn Friday.\n")},
+			wantAttrs: map[string]any{"uri": "sieve://{doc}/plan.md"}, wantFace: map[string]any{"title": "plan.md", "mime": "text/markdown", "summary": "# Ship it", "bytes": "22"}},
+		{name: "reference: an asset that is an image", contentType: "sieve/reference", attrs: map[string]any{"uri": "sieve://{doc}/chart.png"},
+			held: map[string][]byte{"chart.png": chart}, wantErr: []string{"sieve/reference refused", "is an image", "sieve/smart-image"}},
 		{name: "reference: an address nothing answers for", contentType: "sieve/reference", attrs: map[string]any{"uri": "sieve://0198c1a0-0001-7000-8000-000000000999"},
 			wantErr: []string{"sieve/reference refused", "nothing answers", `"example"`}},
 		{name: "reference: a relative address", contentType: "sieve/reference", attrs: map[string]any{"uri": "/0198c1a0-0001-7000-8000-000000000002"},
@@ -204,9 +215,11 @@ func TestAnswerVocabulary_BuildsThroughTheKindsProcessor(t *testing.T) {
 					t.Fatalf("hold %s: %v", key, err)
 				}
 			}
-			for k, v := range tc.attrs {
-				if s, ok := v.(string); ok {
-					tc.attrs[k] = strings.ReplaceAll(s, "{doc}", doc)
+			for _, m := range []map[string]any{tc.attrs, tc.wantAttrs} {
+				for k, v := range m {
+					if s, ok := v.(string); ok {
+						m[k] = strings.ReplaceAll(s, "{doc}", doc)
+					}
 				}
 			}
 			if tc.pending {

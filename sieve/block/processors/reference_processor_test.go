@@ -90,7 +90,7 @@ func TestReferenceProcessor_InitAttrs_defaults(t *testing.T) {
 	if _, ok := attrs["src"]; ok {
 		t.Error("a reference has ONE address attr; src must not exist")
 	}
-	// targetKind is GONE: it was mimeFamily(mime), stored a second time.
+	// targetKind is GONE: it was MediaType(mime).Family(), stored a second time.
 	if _, ok := attrs["targetKind"]; ok {
 		t.Error("targetKind must not exist — the noun is derived from mime")
 	}

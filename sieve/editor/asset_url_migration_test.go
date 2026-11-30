@@ -8,7 +8,6 @@ import (
 	"sieve/ident"
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
-	"sieve/store"
 )
 
 // A document whose block ids are ALREADY canonical UUIDs but whose asset URLs
@@ -47,7 +46,7 @@ func TestOpen_AssetURLMigrationPersistsImmediately(t *testing.T) {
 	if !strings.Contains(body, "src: sieve://"+uuid+"/x.png") {
 		t.Fatalf("asset route not migrated to its sieve address on disk after open:\n%s", body)
 	}
-	if strings.Contains(body, legacySrc) || strings.Contains(body, store.AssetURL(uuid, "x.png")) {
+	if strings.Contains(body, legacySrc) || strings.Contains(body, "/ui/assets/"+uuid+"/x.png") {
 		t.Fatalf("stored route still on disk after open:\n%s", body)
 	}
 	if !strings.Contains(body, blockID) {

@@ -1,12 +1,10 @@
 package block
 
 import (
-	"regexp"
 	"strings"
 
 	"sieve/logger"
 	"sieve/sieve/domain"
-	"sieve/store"
 )
 
 // DocView is an immutable, lock-free SNAPSHOT of a document's data: the block
@@ -170,23 +168,12 @@ func (d DocView) deriveExport(f BlockFilter, generator ExportGenerator) string {
 	return strings.Join(parts, "\n\n")
 }
 
-// servedAssetRoute matches an asset route Sieve serves: store.AssetURLPrefix, a
-// uuid segment and a key, with or without an origin in front.
-var servedAssetRoute = regexp.MustCompile(`(?:[A-Za-z][A-Za-z0-9+.-]*://[^/\s"'<>()]*)?` +
-	regexp.QuoteMeta(store.AssetURLPrefix) + `[0-9a-fA-F-]{36}/[^\s"'<>()?#]+`)
-
 // exportRepresentation is b's MarkdownRepresentation with every asset route Sieve
 // serves written as the asset's sieve:// address. An export is read outside the
 // running app, where a served route names nothing and the address still names the
 // asset; every generator therefore receives addresses, never app URLs.
 func (d DocView) exportRepresentation(b domain.SieveBlock) string {
-	return servedAssetRoute.ReplaceAllStringFunc(d.markdownRepresentation(b), func(route string) string {
-		addr, err := domain.ResolveAssetReference(route, domain.Address{})
-		if err != nil {
-			return route
-		}
-		return addr.String()
-	})
+	return domain.AssetRoutes{}.ToAddresses(d.markdownRepresentation(b))
 }
 
 // markdownRepresentation asks a single block's processor for its

@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"bytes"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"unicode"
@@ -16,11 +18,49 @@ const AssetStemMax = 80
 // stop contributes no extension.
 const AssetExtMax = 12
 
-// AssetName is a name an asset's bytes arrived under, before it becomes a key.
-// Its methods are the name-only half of key minting: what survives of the name
-// and which suffix counts as an extension. Uniqueness within a container is
-// AssetService.Mint's half, since it needs the container's keys.
+// AssetName is a name an asset's bytes arrived under, or the key they are kept
+// under. Its methods are the name-only half of key minting (what survives of the
+// name and which suffix counts as an extension; uniqueness within a container is
+// AssetService.Mint's half, since it needs the container's keys) and Sieve's one
+// rule for what a file is (MediaType, Viewable).
 type AssetName string
+
+// UnnamedAsset is the name of bytes that arrived with none: its MediaType is
+// decided by the bytes alone.
+const UnnamedAsset AssetName = ""
+
+// KnownMediaType is the media type Sieve's own extension table gives n's
+// extension, case folded, and whether the table has it. It never reads the
+// host's mime.types, so the answer is the same on every machine.
+func (n AssetName) KnownMediaType() (MediaType, bool) {
+	t, ok := extensionMediaTypes[strings.ToLower(filepath.Ext(string(n)))]
+	return t, ok
+}
+
+// MediaType is what a file named n holding data is: KnownMediaType when the
+// table has n's extension, else the type data's leading bytes name, with an SVG
+// (which sniffs as text/xml or text/plain) read as MediaTypeSVG. The result is
+// bare. A caller whose bytes are costly to read asks KnownMediaType first.
+func (n AssetName) MediaType(data []byte) MediaType {
+	if t, ok := n.KnownMediaType(); ok {
+		return t
+	}
+	t := MediaType(http.DetectContentType(data)).Bare()
+	if (t == "text/xml" || t == MediaTypePlainText) && bytes.Contains(data, []byte("<svg")) {
+		return MediaTypeSVG
+	}
+	return t
+}
+
+// Viewable reports whether a file named n may be handed to the desktop's own
+// handler to open. It is decided by the NAME alone, because the desktop picks
+// its handler by name: n's extension must be in Sieve's table and map to a type
+// a handler displays rather than runs (text, image, audio, video, PDF or JSON;
+// not HTML, SVG or a script). Bytes never make a name viewable.
+func (n AssetName) Viewable() bool {
+	t, ok := n.KnownMediaType()
+	return ok && t.opensPassively()
+}
 
 // Split reduces n to the stem and extension a key is built from.
 //

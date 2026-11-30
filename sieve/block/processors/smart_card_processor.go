@@ -247,7 +247,7 @@ func (p *SmartCardProcessor) downloadImage(uuid, blockID, imageURL string) (stri
 	if err != nil {
 		return "", fmt.Errorf("save image asset: %w", err)
 	}
-	return asset.ExternalRef(), nil
+	return domain.NewLeafAddress(uuid, asset.Key()).String(), nil
 }
 
 func (p *SmartCardProcessor) MarkdownRepresentation(blk domain.SieveBlock, _ string) string {

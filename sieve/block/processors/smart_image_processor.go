@@ -24,7 +24,6 @@ import (
 	"sieve/logger"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
-	"sieve/store"
 )
 
 // errEntryNotImage marks a content entry this processor does not ingest, so the
@@ -179,7 +178,7 @@ func (p *SmartImageProcessor) heldImage(raw string) error {
 	if err != nil {
 		return fmt.Errorf("url %q names no file Sieve holds", raw)
 	}
-	if _, _, ok := p.measure(data); !ok && http.DetectContentType(data) != "image/webp" {
+	if _, _, ok := p.measure(data); !ok && domain.UnnamedAsset.MediaType(data) != domain.MediaTypeWebP {
 		return fmt.Errorf("url %q is not an image (PNG, JPEG, GIF, WebP or SVG); place it as a sieve/reference instead", raw)
 	}
 	return nil
@@ -580,7 +579,7 @@ func (p *SmartImageProcessor) DescribeJob(jctx block.JobContext) *block.Processo
 
 func isImageURL(s string) bool {
 	if !strings.HasPrefix(s, "http://") && !strings.HasPrefix(s, "https://") &&
-		!strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "sieve://") && !store.ContainsAssetURL(s) {
+		!strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "sieve://") && !(domain.AssetRoutes{}).Contains(s) {
 		return false
 	}
 	if strings.ContainsAny(s, " \t\n\r") {

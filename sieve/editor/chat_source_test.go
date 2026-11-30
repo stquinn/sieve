@@ -40,7 +40,7 @@ func TestChatSource_SearchAndResolve(t *testing.T) {
 	}{
 		{"chat", "sieve://" + uuid, uuid, domain.ChatKind, "What is a chat?", "And an exchange?", false},
 		{"exchange", "sieve://" + uuid + "/" + second.ID, second.ID, block.KindAIBlock, "", "And an exchange?", true},
-		{"file", "sieve://" + uuid + "/page.html", "page.html", assetKind, "page.html", "", false},
+		{"file", "sieve://" + uuid + "/page.html", "page.html", domain.NodeKindAsset, "page.html", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			node, err := source.Resolve(mustAddress(t, tc.uri))

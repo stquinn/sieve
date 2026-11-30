@@ -11,6 +11,7 @@ import (
 	"sieve/logger"
 	"sieve/sieve"
 	"sieve/sieve/domain"
+	"sieve/sieve/protocol"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -46,7 +47,7 @@ func NewAssetHandler(sp *sieve.ServiceProvider, themes fs.FS) *AssetHandler {
 }
 
 func (h *AssetHandler) RegisterPaths(r chi.Router) {
-	r.Get("/ui/assets/{uuid}/{filename}", h.serveAsset)
+	r.Get(protocol.AssetURLPrefix+"{uuid}/{filename}", h.serveAsset)
 	r.Get("/ui/files/*", h.serveStoreFile)
 	r.Get("/ui/theme.css", h.serveThemeCSS)
 	r.Get("/ui/image-proxy", h.serveProxy)
@@ -60,7 +61,7 @@ func (h *AssetHandler) serveAsset(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	h.writeBytes(w, data)
+	h.writeBytes(w, domain.AssetName(filename), data)
 }
 
 // serveStoreFile serves a file named relative to the library root — what a
@@ -70,16 +71,27 @@ func (h *AssetHandler) serveStoreFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store not initialized", http.StatusServiceUnavailable)
 		return
 	}
-	data, err := h.ServiceProvider.Assets.ServeStoreFile(chi.URLParam(r, "*"))
+	rel := chi.URLParam(r, "*")
+	data, err := h.ServiceProvider.Assets.ServeStoreFile(rel)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	h.writeBytes(w, data)
+	h.writeBytes(w, domain.AssetName(rel), data)
 }
 
-func (h *AssetHandler) writeBytes(w http.ResponseWriter, data []byte) {
-	w.Header().Set("Content-Type", h.ServiceProvider.Assets.DetectContentType(data))
+// writeBytes serves data, the file named name, as the media type Sieve's one rule
+// gives it; a text type is declared UTF-8. A stored file may be written by a
+// model, so a document navigated to here runs sandboxed, in an origin of its own
+// and without script, and the browser keeps to the declared type.
+func (h *AssetHandler) writeBytes(w http.ResponseWriter, name domain.AssetName, data []byte) {
+	contentType := name.MediaType(data)
+	if contentType.IsText() {
+		contentType += "; charset=utf-8"
+	}
+	w.Header().Set("Content-Type", string(contentType))
+	w.Header().Set("Content-Security-Policy", "sandbox")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }

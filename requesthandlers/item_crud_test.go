@@ -1002,6 +1002,14 @@ func TestContainerTab_OpensServesItsAssetAndClosesWithoutFiling(t *testing.T) {
 	if status, body := do(t, http.MethodGet, srv.URL+"/ui/assets/"+uuid+"/strokes.jsonl", "", ""); status != http.StatusOK || body != "12345" {
 		t.Errorf("asset = %d %q, want the container's bytes", status, body)
 	}
+	if resp, err := http.Get(srv.URL + "/ui/assets/" + uuid + "/strokes.jsonl"); err != nil {
+		t.Errorf("asset: %v", err)
+	} else {
+		resp.Body.Close()
+		if csp, sniff := resp.Header.Get("Content-Security-Policy"), resp.Header.Get("X-Content-Type-Options"); csp != "sandbox" || sniff != "nosniff" {
+			t.Errorf("asset served with CSP %q and X-Content-Type-Options %q, want a sandboxed nosniff response", csp, sniff)
+		}
+	}
 
 	before := transitions.Load()
 	if status, body := do(t, http.MethodPost, srv.URL+"/api/tabs/close", "application/json", `{"ids":["`+uuid+`"]}`); status != http.StatusOK {

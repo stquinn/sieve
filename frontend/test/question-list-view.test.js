@@ -433,17 +433,30 @@ describe('the ai-block question — what it draws and what it leaves alone', () 
   })
 
   it.each([
-    ['a reference: its address alone', { uri: 'sieve://' + SELF + '/b1', cache: { title: 'Elsewhere' } }, '.sieve-reference-chip', [['sieve://' + SELF + '/b1']]],
-    ['a quote: its address and the text it seeks there', { uri: 'sieve://' + SELF + '/b1', displayAs: 'quote', cache: { quote: 'the quoted words' } }, '.reference-block__quote', [['sieve://' + SELF + '/b1', 'the quoted words']]],
-  ])('an element that asks to open is passed to the view\'s open as %s, naming no kind', (_name, attrs, drawn, calls) => {
+    ['open, a reference: its address alone', { uri: 'sieve://' + SELF + '/b1', cache: { title: 'Elsewhere' } }, '.sieve-reference-chip', [['sieve://' + SELF + '/b1']], []],
+    ['open, a quote: its address and the text it seeks there', { uri: 'sieve://' + SELF + '/b1', displayAs: 'quote', cache: { quote: 'the quoted words' } }, '.reference-block__quote', [['sieve://' + SELF + '/b1', 'the quoted words']], []],
+    ['openFile, a held file: its address alone', { uri: 'sieve://' + SELF + '/hello.rs', cache: { title: 'hello.rs', mime: 'text/x-rust' } }, '.sieve-reference-chip', [], [['sieve://' + SELF + '/hello.rs']]],
+    ['openFile, a pointer at an asset: its address alone', { uri: 'sieve://' + SELF + '/hello.rs', cache: { title: 'hello.rs', mime: 'sieve/asset' } }, '.sieve-reference-chip', [], [['sieve://' + SELF + '/hello.rs']]],
+  ])('an element that asks to open is passed to the view\'s %s, naming no kind', (_name, attrs, drawn, opens, fileOpens) => {
     const open = vi.fn()
+    const openFile = vi.fn()
     const el = document.createElement('div')
     document.body.appendChild(el)
-    const view = new QuestionListView(SELF, { open })
+    const view = new QuestionListView(SELF, { open, openFile })
     view.fill(el, [{ kind: 'reference', attrs }])
     const face = /** @type {HTMLElement} */ (el.querySelector(drawn))
     face.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
-    expect(open.mock.calls).toEqual(calls)
+    expect(open.mock.calls).toEqual(opens)
+    expect(openFile.mock.calls).toEqual(fileOpens)
+    view.destroy()
+  })
+
+  it('an image element held as an address is drawn from the served asset, not the address', () => {
+    const el = document.createElement('div')
+    const view = new QuestionListView(SELF)
+    view.fill(el, [{ kind: 'smart-image', attrs: { src: 'sieve://' + SELF + '/lake.svg', status: 'COMPLETE' } }])
+    const img = /** @type {HTMLImageElement} */ (el.querySelector('img'))
+    expect(img.getAttribute('src')).toBe('/ui/assets/' + SELF + '/lake.svg')
     view.destroy()
   })
 

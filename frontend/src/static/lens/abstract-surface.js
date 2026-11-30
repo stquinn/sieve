@@ -63,6 +63,8 @@ export const SurfaceEvent = Object.freeze({
  *                    given. `seek`, beside a `uri`, is the text the opener is
  *                    looking for at that address, handed on to the lens that
  *                    reveals it (Lens.reveal) and read by nothing between
+ *   open-file        uri — open the file a block names at this address with
+ *                    the system's own application for it
  *   context-menu     x, y, items — show the app's context menu of `items` at
  *                    that client point. A surface raises it with no items; the
  *                    lens it reports to supplies them.
@@ -76,6 +78,7 @@ export const SurfaceEvent = Object.freeze({
  */
 export const SurfaceIntent = Object.freeze({
   OPEN_CONTAINER: 'open-container',
+  OPEN_FILE: 'open-file',
   CONTEXT_MENU: 'context-menu',
   QUOTE: 'quote',
 })

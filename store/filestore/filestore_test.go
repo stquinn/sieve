@@ -229,9 +229,38 @@ func TestCreateAssetInfersPNG(t *testing.T) {
 	if as.Encoding() != store.Raw {
 		t.Errorf("encoding = %v, want Raw for PNG binary", as.Encoding())
 	}
-	// ExternalRef should use UUID-based URL scheme.
-	if !strings.HasPrefix(as.ExternalRef(), store.AssetURLPrefix) {
-		t.Errorf("ExternalRef = %q, want %s... prefix", as.ExternalRef(), store.AssetURLPrefix)
+}
+
+// An asset's ExternalRef is the store-root relative path of its file: in its
+// owner's directory, or in the category's .assets/ directory when it has none.
+func TestCreateAsset_ExternalRefIsTheFilePath(t *testing.T) {
+	pngBytes := []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00}
+	for _, tc := range []struct {
+		name    string
+		owned   bool
+		wantDir func(doc store.Storable) string
+	}{
+		{"owned", true, func(doc store.Storable) string { return doc.ExternalRef() }},
+		{"ownerless", false, func(store.Storable) string { return testLibrary.Key + "/.assets" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := newTestStore(t)
+			doc := mustCreate(t, fs, testLibrary, "my-doc", nil)
+			parent := ""
+			if tc.owned {
+				parent = doc.Key()
+			}
+			as, err := fs.CreateAsset(testLibrary, parent, "blk-img1", pngBytes)
+			if err != nil {
+				t.Fatalf("CreateAsset: %v", err)
+			}
+			if want := tc.wantDir(doc) + "/blk-img1.png"; as.ExternalRef() != want {
+				t.Errorf("ExternalRef = %q, want %q", as.ExternalRef(), want)
+			}
+			if got, err := os.ReadFile(filepath.Join(fs.Root(), filepath.FromSlash(as.ExternalRef()))); err != nil || !bytes.Equal(got, pngBytes) {
+				t.Errorf("ExternalRef does not name the asset's file: %v", err)
+			}
+		})
 	}
 }
 
@@ -661,31 +690,29 @@ func TestRenamePreservesUUID(t *testing.T) {
 	}
 }
 
-func TestRenameDoesNotChangeAssetURLs(t *testing.T) {
+// An asset's ExternalRef is a location, so it moves with its owner: after a
+// rename the owner's asset names its file in the renamed directory.
+func TestRename_AssetExternalRefFollowsTheOwner(t *testing.T) {
 	fs := newTestStore(t)
 	s := mustCreate(t, fs, testLibrary, "my-note", nil)
 
 	pngBytes := []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
-	asset, err := fs.CreateAsset(testLibrary, s.Key(), "blk-img", pngBytes)
-	if err != nil {
+	if _, err := fs.CreateAsset(testLibrary, s.Key(), "blk-img", pngBytes); err != nil {
 		t.Fatalf("CreateAsset: %v", err)
 	}
-	originalRef := asset.ExternalRef()
-
-	// Rename the parent document.
-	renamed, err := fs.Rename(s, "renamed-note")
-	if err != nil {
+	if _, err := fs.Rename(s, "renamed-note"); err != nil {
 		t.Fatalf("Rename: %v", err)
 	}
-	_ = renamed
-
-	// The asset URL is UUID-based — it should not have changed after rename.
-	if originalRef == "" {
-		t.Fatal("originalRef must not be empty")
+	reloaded, err := fs.LoadByUUID(s.Key())
+	if err != nil {
+		t.Fatalf("LoadByUUID: %v", err)
 	}
-	// Asset URLs use {prefix}{uuid}/... which is stable regardless of directory name.
-	if !strings.HasPrefix(originalRef, store.AssetURLPrefix) {
-		t.Errorf("asset ExternalRef %q should use %s... scheme", originalRef, store.AssetURLPrefix)
+	owns := reloaded.(store.MetaStorable).Owns()
+	if len(owns) != 1 {
+		t.Fatalf("owns %d assets, want 1", len(owns))
+	}
+	if want := reloaded.ExternalRef() + "/blk-img.png"; owns[0].ExternalRef() != want || !strings.HasSuffix(reloaded.ExternalRef(), "/renamed-note") {
+		t.Errorf("asset ExternalRef = %q under owner %q, want %q", owns[0].ExternalRef(), reloaded.ExternalRef(), want)
 	}
 }
 

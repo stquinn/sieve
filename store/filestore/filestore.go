@@ -32,15 +32,20 @@
 //
 // # ExternalRef
 //
-// ExternalRef is the store-root relative path of a document directory:
+// ExternalRef is the store-root relative, slash-separated path of what the
+// Storable is on disk: a document's directory, or an asset's file.
 //
 //	Library note  → "store/sub/my-note"
 //	WorkingCopy   → "{hostname}/buffers/buf-20240102-1504"
+//	Asset         → "store/sub/my-note/diagram.png"
+//	Ownerless     → "store/.assets/diagram.png"
 //
 // # Assets
 //
-// Assets are co-located inside the document directory and served via a
-// UUID-stable URL:  /ui/assets/{uuid}/{filename}
+// An asset is a file co-located inside its owner's directory, or in the
+// category's .assets/ directory when it was created with no owner. Its
+// ExternalRef moves with its owner's directory; its owner's uuid and its key
+// are what stay stable.
 package filestore
 
 import (
@@ -141,20 +146,15 @@ func (fs *FileStore) CreateAsset(cat store.Category, parentKey string, assetID s
 	}
 
 	var assetPath string
-	var docUUID string
 	var resolvedKey string
 
 	if parentKey != "" && parentKey != "new" {
 		// parentKey may be a UUID or a directory key — try UUID cache first.
 		if cached, ok := fs.LookupUUID(parentKey); ok {
 			resolvedKey = dirKey(cached)
-			docUUID = parentKey
 			cat = cached.Category()
 		} else {
 			resolvedKey = parentKey
-			if dm, err := readMetaJSONFromPath(fs.metaPath(cat, resolvedKey)); err == nil {
-				docUUID = dm.UUID
-			}
 		}
 		assetPath = filepath.Join(fs.docDir(cat, resolvedKey), filename)
 	} else {
@@ -169,13 +169,6 @@ func (fs *FileStore) CreateAsset(cat store.Category, parentKey string, assetID s
 		return nil, fmt.Errorf("filestore: create asset %s: %w", filename, err)
 	}
 
-	var extRef string
-	if docUUID != "" {
-		extRef = store.AssetURL(docUUID, filename)
-	} else {
-		extRef = fs.externalRef(cat, ".assets/"+filename)
-	}
-
 	var key string
 	if resolvedKey != "" {
 		key = resolvedKey + "/" + filename
@@ -183,7 +176,7 @@ func (fs *FileStore) CreateAsset(cat store.Category, parentKey string, assetID s
 		key = ".assets/" + filename
 	}
 
-	return fs.newAssetStorable(filename, key, cat, assetPath, extRef)
+	return fs.newAssetStorable(filename, key, cat, assetPath)
 }
 
 // AppendAsset implements store.Store with one append to the asset's file. A key
@@ -215,7 +208,7 @@ func (fs *FileStore) AppendAsset(cat store.Category, uuid string, assetKey strin
 	if err != nil {
 		return nil, fmt.Errorf("filestore: append asset %s: %w", assetKey, err)
 	}
-	return fs.newAssetStorable(assetKey, assetKey, cat, path, store.AssetURL(uuid, assetKey))
+	return fs.newAssetStorable(assetKey, assetKey, cat, path)
 }
 
 func (fs *FileStore) CreateText(cat store.Category, key string, body []byte) (store.Storable, error) {
@@ -659,6 +652,16 @@ func (fs *FileStore) externalRef(cat store.Category, key string) string {
 	return cat.Key + "/" + key
 }
 
+// rootRelative is the store-root relative, slash-separated spelling of abs, an
+// absolute path under the root: an asset's ExternalRef.
+func (fs *FileStore) rootRelative(abs string) string {
+	rel, err := filepath.Rel(fs.root, abs)
+	if err != nil {
+		return filepath.ToSlash(abs)
+	}
+	return filepath.ToSlash(rel)
+}
+
 // ── UUID index ────────────────────────────────────────────────────────────────
 
 // indexSet stores s under its UUID. Overwrites any existing entry so the cache
@@ -854,7 +857,7 @@ func (fs *FileStore) createContent(cat store.Category, key, contentType string, 
 
 // newAssetStorable is the asset stored at file. It reads at most sniffLen bytes
 // of the file to infer the encoding and holds none of them.
-func (fs *FileStore) newAssetStorable(key, path string, cat store.Category, file, extRef string) (*fileAssetStorable, error) {
+func (fs *FileStore) newAssetStorable(key, path string, cat store.Category, file string) (*fileAssetStorable, error) {
 	f, err := os.Open(file)
 	if err != nil {
 		return nil, fmt.Errorf("filestore: open asset %s: %w", key, err)
@@ -870,7 +873,7 @@ func (fs *FileStore) newAssetStorable(key, path string, cat store.Category, file
 		return nil, fmt.Errorf("filestore: read asset %s: %w", key, err)
 	}
 	fs.sniffedBytes.Add(int64(n))
-	return newFileAssetStorable(key, path, cat, file, extRef, inferEncoding(head[:n], info.Size())), nil
+	return newFileAssetStorable(key, path, cat, file, fs.rootRelative(file), inferEncoding(head[:n], info.Size())), nil
 }
 
 func (fs *FileStore) createPlain(cat store.Category, key, absPath string, body []byte) (store.Storable, error) {
@@ -966,7 +969,7 @@ func (fs *FileStore) saveContent(s *fileMetaStorable) (store.Storable, error) {
 // saveAsset writes nothing: an asset's bytes are its file, which changes only
 // through CreateAsset and AppendAsset. It returns a handle on the file as it is.
 func (fs *FileStore) saveAsset(s *fileAssetStorable) (store.Storable, error) {
-	return fs.newAssetStorable(s.key, s.path, s.category, s.file, s.extRef)
+	return fs.newAssetStorable(s.key, s.path, s.category, s.file)
 }
 
 func (fs *FileStore) savePlain(s *fileStorable) (store.Storable, error) {

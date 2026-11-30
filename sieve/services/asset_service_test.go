@@ -61,20 +61,6 @@ func TestServeStoreFile_RefusesDirectoriesAndUnsetRoot(t *testing.T) {
 	}
 }
 
-// An SVG sniffs as text/xml or text/plain, and a browser renders neither as an
-// image — the correction is the whole reason this method exists.
-func TestDetectContentType_CorrectsSVG(t *testing.T) {
-	as, _ := newStoreFileService(t)
-	svg := []byte(`<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"></svg>`)
-	if got := as.DetectContentType(svg); got != "image/svg+xml" {
-		t.Fatalf("svg: got %q", got)
-	}
-	png := []byte("\x89PNG\r\n\x1a\n" + string(make([]byte, 200)))
-	if got := as.DetectContentType(png); got != "image/png" {
-		t.Fatalf("png: got %q", got)
-	}
-}
-
 // Mint's naming policy, end to end through a real store: each case mints its
 // owned names into a fresh document, then mints name and checks the key the
 // store reports. Text bytes sniff to .txt, which is what an extensionless key

@@ -1,11 +1,9 @@
 package services
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -37,22 +35,32 @@ func NewAssetService(st store.Store, rootPath string) *AssetService {
 }
 
 // ServeAssetData returns the raw bytes of the asset filename owned by ownerUUID,
-// wherever its owner lives. Bypasses the owner's own service so concurrent asset
-// requests for the same UUID do not race on shared in-memory state.
+// wherever its owner lives (Asset).
+func (as *AssetService) ServeAssetData(ownerUUID, filename string) ([]byte, error) {
+	a, err := as.Asset(ownerUUID, filename)
+	if err != nil {
+		return nil, err
+	}
+	return a.Body(), nil
+}
+
+// Asset is the asset filename owned by ownerUUID, wherever its owner lives. It
+// bypasses the owner's own service so concurrent asset requests for the same
+// UUID do not race on shared in-memory state.
 //
 // On a miss it reloads the owner, which re-scans its directory, before retrying:
 // an asset can be written after the owner was last read.
-func (as *AssetService) ServeAssetData(ownerUUID, filename string) ([]byte, error) {
+func (as *AssetService) Asset(ownerUUID, filename string) (store.AssetStorable, error) {
 	owner, err := as.st.LoadByUUID(ownerUUID)
 	if err != nil {
 		return nil, fmt.Errorf("asset not found: %s/%s: %w", ownerUUID, filename, err)
 	}
 	if a, err := as.st.LoadAsset(owner.Category(), ownerUUID, filename); err == nil {
-		return a.Body(), nil
+		return a, nil
 	}
 	if _, err := as.st.Load(owner.Category(), ownerUUID); err == nil {
 		if a, err := as.st.LoadAsset(owner.Category(), ownerUUID, filename); err == nil {
-			return a.Body(), nil
+			return a, nil
 		}
 	}
 	return nil, fmt.Errorf("asset not found: %s/%s", ownerUUID, filename)
@@ -76,9 +84,8 @@ func (as *AssetService) Delete(ownerUUID, filename string) error {
 // store holds it, and returns the resulting ImageAsset. The asset is attached to
 // the owner's ownership list without moving the owner's version, and replaces any
 // asset of the same key. The Encoding is inferred from magic bytes by the Store.
-//
-// The returned ImageAsset.ExternalRef() is the opaque reference suitable for
-// direct insertion into editor markdown.
+// A block attr names the asset by its address,
+// domain.NewLeafAddress(ownerUUID, asset.Key()).
 func (as *AssetService) Save(ownerUUID, assetKey string, data []byte) (*domain.ImageAsset, error) {
 	owner, err := as.owner(ownerUUID)
 	if err != nil {
@@ -287,17 +294,4 @@ func (as *AssetService) ServeStoreFile(relPath string) ([]byte, error) {
 		return nil, fmt.Errorf("asset: %q is a directory", relPath)
 	}
 	return os.ReadFile(full)
-}
-
-// DetectContentType names the media type of asset bytes. It corrects the one
-// case http.DetectContentType gets wrong for us: an SVG sniffs as text/xml or
-// text/plain, and a browser will not render it as an image under either.
-func (as *AssetService) DetectContentType(data []byte) string {
-	ct := http.DetectContentType(data)
-	if strings.HasPrefix(ct, "text/xml") || strings.HasPrefix(ct, "text/plain") {
-		if bytes.Contains(data, []byte("<svg")) {
-			return "image/svg+xml"
-		}
-	}
-	return ct
 }

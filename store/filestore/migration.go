@@ -194,9 +194,10 @@ func (fs *FileStore) migrateDocument(cat store.Category, mdPath string) error {
 			logger.Error("filestore: migrate asset %s: %v", assetPath, err)
 			continue
 		}
-		// Update body references.
+		// A body reference is a store-root relative path before and after: the
+		// asset's ExternalRef.
 		oldRef := cat.Key + "/.assets/" + base
-		newRef := store.AssetURL(uuid, newFilename)
+		newRef := fs.rootRelative(destPath)
 		newBody = bytes.ReplaceAll(newBody, []byte(oldRef), []byte(newRef))
 	}
 

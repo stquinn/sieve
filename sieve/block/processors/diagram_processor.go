@@ -499,7 +499,7 @@ func (p *DiagramProcessor) saveAsset(uuid, blockID, existingKey string, data []b
 		return "", err
 	}
 
-	return domain.NewLeafAddress(uuid, asset.Storable().Key()).String(), nil
+	return domain.NewLeafAddress(uuid, asset.Key()).String(), nil
 }
 
 func (p *DiagramProcessor) MarkdownRepresentation(blk domain.SieveBlock, _ string) string {
