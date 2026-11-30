@@ -58,16 +58,6 @@ func NewFileCommand(filer DocumentFiler, docs *services.DocumentService) *Filing
 	}
 }
 
-// NewMetadataCommand builds /metadata: re-evaluate the metadata, file nothing.
-func NewMetadataCommand(filer DocumentFiler, docs *services.DocumentService) *FilingCommand {
-	return &FilingCommand{
-		name:        "metadata",
-		description: "Re-evaluate this document's title, summary and tags",
-		docs:        docs,
-		act:         func(id string) error { filer.UpdateMetadata(id); return nil },
-	}
-}
-
 // NewKeepAndFileCommand builds /keep-and-file: the user says keep, the AI says
 // where.
 //

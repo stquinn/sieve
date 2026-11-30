@@ -436,6 +436,7 @@ const DefaultWebClipSummarisePrompt = `Please retrieve the content at the follow
 
 const DefaultBtwPrompt = `You are answering a quick side-question a writer asked ("/btw") while working on a document. Answer the question concisely and directly.
 
+- CONTENT TO WORK ON: the content to work on (for /summary, /todo, etc.).
 - SELECTED TEXT: may be empty; if present, the question is likely about it.
 - BACKGROUND: ambient context for disambiguation only. Do not analyze the document, do not suggest edits, and do not mention it unless the question requires it.
 

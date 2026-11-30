@@ -50,6 +50,7 @@ type Context struct {
 	SelectedText string                 `json:"selectedText"`
 	BlockID      string                 `json:"blockId"`
 	BlockIDs     []string               `json:"blockIds"`
+	Address      string                 `json:"address"`
 	Raw          map[string]interface{} // everything the lens sent, untyped
 	// Attachments and Body are composer-authored and json:"-" ON PURPOSE: both
 	// are filled from the envelope, never from the context JSON.
@@ -213,11 +214,11 @@ type Job struct {
 }
 
 type Registry struct {
-	engine  *services.JobEngine
-	mu      sync.RWMutex
-	cmds    map[string]Command
-	order   []string
-	running map[string]*runningCommand // correlation id → the command whose Work has not ended
+	engine   *services.JobEngine
+	mu       sync.RWMutex
+	cmds     map[string]Command
+	order    []string
+	running  map[string]*runningCommand // correlation id → the command whose Work has not ended
 }
 
 func NewRegistry() *Registry {

@@ -173,8 +173,8 @@ func TestAIService_AnsweringRuns_BindTheExchangeAndReportAWrittenAnswer(t *testi
 			"discarded: the answer was written with add_to_answer (2 blocks)", ex},
 		{"chat, never written", func(s *AIService) (Answer, error) { return s.RunChat(ChatData{Question: "q"}, ex) }, 0, nil, "", ex},
 		{"ask, the CLI fails", func(s *AIService) (Answer, error) { return s.RunAsk("c", "", "q", ex) }, 1, errors.New("cli timeout after 60 seconds"), "", ex},
-		{"a popup command, never written", func(s *AIService) (Answer, error) { return s.RunBtw("q", "", "", "", held) }, 0, nil, "", held},
-		{"a popup command, written", func(s *AIService) (Answer, error) { return s.RunBtw("q", "", "", "", held) }, 3, nil,
+		{"a popup command, never written", func(s *AIService) (Answer, error) { return s.RunBtw("q", "", "", "", "", held) }, 0, nil, "", held},
+		{"a popup command, written", func(s *AIService) (Answer, error) { return s.RunBtw("q", "", "", "", "", held) }, 3, nil,
 			"discarded: the answer was written with add_to_answer (3 blocks)", held},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -229,7 +229,7 @@ func TestAIService_EveryRunEndsItsToken(t *testing.T) {
 	}{
 		{"ask", func(s *AIService) error { _, err := s.RunAsk("c", "", "q", ex); return err }, ex},
 		{"chat", func(s *AIService) error { _, err := s.RunChat(ChatData{Question: "q"}, ex); return err }, ex},
-		{"btw", func(s *AIService) error { _, err := s.RunBtw("q", "", "", "", ex); return err }, ex},
+		{"btw", func(s *AIService) error { _, err := s.RunBtw("q", "", "", "", "", ex); return err }, ex},
 		{"image", func(s *AIService) error { _, err := s.DescribeImage(doc, page.String(), "b"); return err }, domain.Exchange{Container: doc}},
 		{"note-meta", func(s *AIService) error { _, err := s.DescribeNote(doc, []domain.Address{page}); return err }, domain.Exchange{Container: doc}},
 		{"chat-meta", func(s *AIService) error { _, err := s.DescribeChat(doc, []string{"q\n\n**ANSWER:** a"}); return err }, domain.Exchange{Container: doc}},

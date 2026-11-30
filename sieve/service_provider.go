@@ -127,6 +127,25 @@ func (s *ServiceProvider) BlockServices() block.BlockServices {
 	}
 }
 
+// ContainerNamers returns the namer registered for each container node kind.
+func (s *ServiceProvider) ContainerNamers() map[string]domain.ContainerNamer {
+	if s == nil {
+		return nil
+	}
+	namers := map[string]domain.ContainerNamer{}
+	if s.Editor != nil {
+		namers[string(domain.KindNote)] = s.Editor
+		namers[string(domain.KindBuffer)] = s.Editor
+	}
+	if s.ChatNamer != nil {
+		namers[domain.ChatKind] = s.ChatNamer
+	}
+	if s.InkNamer != nil {
+		namers[ink.KindDigitalNote] = s.InkNamer
+	}
+	return namers
+}
+
 // CommandSet returns every slash command the app registers, in registration
 // order. It is the ONE list: Init registers what this returns, and the protocol
 // generator enumerates the same call to publish the verbs — so a command added
@@ -139,26 +158,31 @@ func (s *ServiceProvider) BlockServices() block.BlockServices {
 // honestly and would fail their own preconditions in Build — which the generator
 // never calls.
 func (s *ServiceProvider) CommandSet() []command.Command {
+	var nodes domain.NodeResolver
+	if s != nil {
+		nodes = s.Nodes
+	}
+	namers := s.ContainerNamers()
 	return []command.Command{
-		ai.NewBtwCommand(s.AI, s.Documents),
+		ai.NewBtwCommand(s.AI, nodes),
 		command.NewNowCommand(),
-		command.NewStatsCommand(s.Documents),
+		command.NewStatsCommand(nodes),
 		command.NewUUIDCommand(),
 		// The sweeper lives in editor/ because only that package sees both the block
 		// codec and the document service; command/ cannot import block/ at all.
 		command.NewMigrateIDsCommand(
 			editor.NewIdentitySweeper(s.Documents, block.NewDocumentCodec(block.GlobalRegistry()))),
-		command.NewHashCommand(s.Documents),
-		command.NewBase64Command(s.Documents),
+		command.NewHashCommand(nodes),
+		command.NewBase64Command(nodes),
 		command.NewEnvCommand(),
 		command.NewJWTCommand(),
-		ai.NewSummaryCommand(s.AI, s.Documents),
-		ai.NewTodoCommand(s.AI, s.Documents),
+		ai.NewSummaryCommand(s.AI, nodes),
+		ai.NewTodoCommand(s.AI, nodes),
 		// The filing family. The EditorService goes in as command.DocumentFiler for
 		// the reason the sweeper goes in as IdentitySweeper: command/ cannot import
 		// editor/, so the port is declared where it is driven and satisfied here.
 		command.NewFileCommand(s.Editor, s.Documents),
-		command.NewMetadataCommand(s.Editor, s.Documents),
+		command.NewMetadataCommand(namers, nodes),
 		command.NewKeepAndFileCommand(s.Editor, s.Documents, s.Invalidator),
 	}
 }
@@ -180,6 +204,9 @@ var (
 	_ ink.ContainerNodes               = (*editor.BlockSource)(nil)
 	_ domain.NodeResolver              = (*editor.Router)(nil)
 	_ domain.SearchService             = (*editor.Router)(nil)
+	_ domain.ContainerNamer            = (*editor.ChatNamer)(nil)
+	_ domain.ContainerNamer            = (*ink.NoteNamer)(nil)
+	_ domain.ContainerNamer            = (*editor.EditorService)(nil)
 	_ command.DocumentFiler            = (*editor.EditorService)(nil)
 	_ ai.MCPEndpoint                   = (*mcp.Server)(nil)
 	_ mcp.AnswerVocabulary             = block.Registry{}

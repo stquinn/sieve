@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -129,7 +130,7 @@ func (n *ChatNamer) ChatAnswered(string) {
 // while that chat's job runs. A uuid naming no chat is domain.ErrNotChat, a dumb AI
 // ErrChatNamingUnavailable and a chat with no answered exchange ErrNothingToName; Refusal says
 // each in words.
-func (n *ChatNamer) NameNow(uuid string) error {
+func (n *ChatNamer) NameNow(ctx context.Context, uuid string) error {
 	if n.describer.Tier() == domain.TierDumb {
 		return ErrChatNamingUnavailable
 	}

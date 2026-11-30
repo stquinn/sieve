@@ -220,7 +220,10 @@ func (h *InkHandler) handleRename(w http.ResponseWriter, r *http.Request) {
 // handleDescribe names a synced note now, answering 204 once its job is submitted or with why
 // not in words.
 func (h *InkHandler) handleDescribe(w http.ResponseWriter, r *http.Request) {
-	namer := h.ServiceProvider.InkNamer
+	var namer domain.ContainerNamer
+	if h.ServiceProvider != nil {
+		namer = h.ServiceProvider.ContainerNamers()[ink.KindDigitalNote]
+	}
 	if namer == nil {
 		http.Error(w, "Notebooks are unavailable.", http.StatusServiceUnavailable)
 		return

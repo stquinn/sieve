@@ -1476,16 +1476,16 @@ a verb sent under a family that is not its own.
 | `ai` | `/btw` | Quick answer in a popup — nothing is added to the document |
 | `ai` | `/file` | File this document where the AI's evaluation says it belongs |
 | `ai` | `/keep-and-file` | Mark this document as kept, then file it |
-| `ai` | `/metadata` | Re-evaluate this document's title, summary and tags |
-| `ai` | `/summary` | 3-bullet summary of document or selection |
-| `ai` | `/todo` | Extract open action items, TODOs, and decisions as a checklist |
+| `ai` | `/metadata` | Re-evaluate the open note or chat's title, summary and tags |
+| `ai` | `/summary` | 3-bullet summary of the open note, chat or selection |
+| `ai` | `/todo` | Extract open action items, TODOs, and decisions from the open note, chat or selection as a checklist |
 | `util` | `/base64` | Base64 encode/decode inline text, selection, or document |
 | `util` | `/env` | Go runtime info: OS, arch, CPUs, goroutines, memory |
 | `util` | `/hash` | SHA-256 hash of inline text, selection, or document |
 | `util` | `/jwt` | Decode & inspect a JWT header + payload (no signature verification) |
 | `util` | `/migrate-ids` | Upgrade every document's block ids to UUIDs so blocks are addressable |
 | `util` | `/now` | Display current timestamp & date in all standard formats |
-| `util` | `/stats` | Word count, character count, reading time & document metrics |
+| `util` | `/stats` | Word count, character count, reading time & metrics of the open note, chat or selection |
 | `util` | `/uuid` | Generate a new random UUID v4 |
 
 ## Route inventory

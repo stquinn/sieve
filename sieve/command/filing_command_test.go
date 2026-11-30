@@ -1,11 +1,14 @@
 package command
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"sieve/sieve/domain"
 	"sieve/sieve/services"
 	"sieve/store/filestore"
 )
@@ -83,7 +86,6 @@ func TestFilingCommands_EachVerbAsksItsOwnFilingCall(t *testing.T) {
 		want  string
 	}{
 		{NewFileCommand, "file:"},
-		{NewMetadataCommand, "metadata:"},
 		{keepAndFileWithoutInvalidator, "keep:"},
 	} {
 		filer := newRecordingFiler()
@@ -194,6 +196,151 @@ func TestFilingCommands_RefuseAnInvocationWithNoLivingDocument(t *testing.T) {
 			case call := <-filer.calls:
 				t.Errorf("a refused invocation still filed: %q", call)
 			case <-time.After(200 * time.Millisecond):
+			}
+		})
+	}
+}
+
+type recordingNamer struct {
+	named []string
+}
+
+func (r *recordingNamer) NameNow(ctx context.Context, uuid string) error {
+	r.named = append(r.named, uuid)
+	return nil
+}
+
+func (r *recordingNamer) Refusal(err error) string {
+	return "refusal"
+}
+
+func TestMetadataCommand_NamesEachRegisteredKindAndRefusesKindWithNone(t *testing.T) {
+	baseNodes := map[string]domain.NodeDescriptor{
+		"sieve://doc-1": {
+			URI:  "sieve://doc-1",
+			ID:   "doc-1",
+			Kind: string(domain.KindNote),
+		},
+		"sieve://chat-1": {
+			URI:  "sieve://chat-1",
+			ID:   "chat-1",
+			Kind: domain.ChatKind,
+		},
+		"sieve://note-1": {
+			URI:  "sieve://note-1",
+			ID:   "note-1",
+			Kind: "digital-note",
+		},
+		"sieve://block-1": {
+			URI:  "sieve://block-1",
+			ID:   "block-1",
+			Kind: "code",
+		},
+	}
+
+	tests := []struct {
+		name        string
+		ctx         Context
+		resolverErr error
+		wantNamer   string
+		wantNamed   string
+		wantErr     string
+	}{
+		{
+			name:      "note",
+			ctx:       Context{DocUUID: "doc-1"},
+			wantNamer: string(domain.KindNote),
+			wantNamed: "doc-1",
+		},
+		{
+			name:      "chat",
+			ctx:       Context{DocUUID: "chat-1"},
+			wantNamer: domain.ChatKind,
+			wantNamed: "chat-1",
+		},
+		{
+			name:      "digital-note",
+			ctx:       Context{DocUUID: "note-1"},
+			wantNamer: "digital-note",
+			wantNamed: "note-1",
+		},
+		{
+			name:    "kind with no namer (block container)",
+			ctx:     Context{DocUUID: "block-1"},
+			wantErr: "/metadata: this has nothing to name",
+		},
+		{
+			name:    "no container carried",
+			ctx:     Context{},
+			wantErr: "carried none",
+		},
+		{
+			name:    "unknown or deleted container",
+			ctx:     Context{DocUUID: "deleted-doc"},
+			wantErr: "/metadata: this has nothing to name",
+		},
+		{
+			name:    "malformed address",
+			ctx:     Context{Address: "invalid://bad-address"},
+			wantErr: "invalid address",
+		},
+		{
+			name:        "resolver error other than ErrNodeNotFound is passed through",
+			ctx:         Context{DocUUID: "doc-1"},
+			resolverErr: errors.New("disk I/O failure"),
+			wantErr:     "disk I/O failure",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			docNamer := &recordingNamer{}
+			chatNamer := &recordingNamer{}
+			digitalNoteNamer := &recordingNamer{}
+
+			namers := map[string]domain.ContainerNamer{
+				string(domain.KindNote): docNamer,
+				domain.ChatKind:         chatNamer,
+				"digital-note":          digitalNoteNamer,
+			}
+
+			resolver := &stubNodeResolver{
+				nodes: baseNodes,
+				err:   tc.resolverErr,
+			}
+
+			cmd := NewMetadataCommand(namers, resolver)
+			job, err := cmd.Build("", tc.ctx)
+			if tc.wantErr != "" {
+				if err == nil {
+					t.Fatalf("Build() succeeded, want error containing %q", tc.wantErr)
+				}
+				if !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Build() error = %q, want error containing %q", err.Error(), tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Build() unexpected error: %v", err)
+			}
+			if _, err := job.Work(); err != nil {
+				t.Fatalf("Work() unexpected error: %v", err)
+			}
+
+			var recorded []string
+			switch tc.wantNamer {
+			case string(domain.KindNote):
+				recorded = docNamer.named
+			case domain.ChatKind:
+				recorded = chatNamer.named
+			case "digital-note":
+				recorded = digitalNoteNamer.named
+			default:
+				t.Fatalf("unexpected wantNamer %q", tc.wantNamer)
+			}
+
+			if len(recorded) != 1 || recorded[0] != tc.wantNamed {
+				t.Errorf("namer %q got %v, want [%q]", tc.wantNamer, recorded, tc.wantNamed)
 			}
 		})
 	}
