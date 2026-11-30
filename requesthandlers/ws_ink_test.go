@@ -714,13 +714,14 @@ func TestWS_Ink_TheLiveViewIsToldTheTabletsWindowAfterAnAnswer(t *testing.T) {
 			uuid := w.container()
 			own := dialWS(t, w.srv, uuid)
 			w.askPage(own, inkPage1.String())
+			live := dialWS(t, w.srv, w.sp.Ink.LiveView().UUID())
 			w.companion.Live, w.companion.Ink = true, c.feed
 			if err := w.sp.Ink.Start(); err != nil {
 				t.Fatal(err)
 			}
 			readUntil(t, own, protocol.TypeInkLive, 5*time.Second)
+			readUntil(t, live, protocol.TypeInkLive, 5*time.Second)
 
-			live := dialWS(t, w.srv, w.sp.Ink.LiveView().UUID())
 			for _, ask := range []string{"the first answer", "a later answer"} {
 				w.askPage(live, inkPage1.String())
 				got := nextInk(t, live, 2)
