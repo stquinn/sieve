@@ -18,7 +18,8 @@
 //   [data-asset-delete]    the row's Delete button, disabled with the reason as
 //                          its title while a block holds the asset
 //
-// A row offers Insert, drag and Delete only where its container takes writes; a
+// A double-click on a row, outside its buttons, opens the asset as the context
+// menu's Open does. A row offers Insert, drag and Delete only where its container takes writes; a
 // row of a read-only container carries none of them, and its context menu offers
 // only what the row does.
 
@@ -32,6 +33,7 @@ export class AssetPlacement {
   /** @type {(e: Event) => void} */ #onClick
   /** @type {(e: Event) => void} */ #onDragStart
   /** @type {(e: Event) => void} */ #onContextMenu
+  /** @type {(e: Event) => void} */ #onDoubleClick
 
   /**
    * @param {{activeTab: any, activeBlockEditor: () => any, openFile?: (uri: string) => any, revealFile?: (uri: string) => any, exportFile?: (uri: string) => any}} ws the workspace whose active tab receives placements
@@ -43,6 +45,7 @@ export class AssetPlacement {
     this.#onClick = (e) => this.#click(/** @type {MouseEvent} */ (e))
     this.#onDragStart = (e) => this.#dragStart(/** @type {DragEvent} */ (e))
     this.#onContextMenu = (e) => this.#contextMenu(/** @type {MouseEvent} */ (e))
+    this.#onDoubleClick = (e) => this.#doubleClick(/** @type {MouseEvent} */ (e))
   }
 
   /** @returns {this} */
@@ -50,6 +53,7 @@ export class AssetPlacement {
     this.#root.addEventListener('click', this.#onClick)
     this.#root.addEventListener('dragstart', this.#onDragStart)
     this.#root.addEventListener('contextmenu', this.#onContextMenu)
+    this.#root.addEventListener('dblclick', this.#onDoubleClick)
     return this
   }
 
@@ -58,6 +62,7 @@ export class AssetPlacement {
     this.#root.removeEventListener('click', this.#onClick)
     this.#root.removeEventListener('dragstart', this.#onDragStart)
     this.#root.removeEventListener('contextmenu', this.#onContextMenu)
+    this.#root.removeEventListener('dblclick', this.#onDoubleClick)
     return this
   }
 
@@ -112,6 +117,16 @@ export class AssetPlacement {
         this.#ws.exportFile(address)
       }
     }
+  }
+
+  /** @param {MouseEvent} e */
+  #doubleClick(e) {
+    if (!(e.target instanceof Element) || e.target.closest('button')) return
+    const row = e.target.closest('[data-asset-row]')
+    const address = row?.getAttribute('data-asset-address') || ''
+    if (!address || typeof this.#ws.openFile !== 'function') return
+    e.preventDefault()
+    this.#ws.openFile(address)
   }
 
   /** @param {DragEvent} e */

@@ -159,6 +159,21 @@ describe('AssetPlacement gestures, delegated from a stable ancestor', () => {
     placement.detach()
   })
 
+  it.each([
+    ['a writable row', false],
+    ['a read-only row', true],
+  ])('a double-click on %s opens the asset; on one of its buttons it does not', (_name, readOnly) => {
+    const { ws, openFile } = workspace()
+    const placement = new AssetPlacement(ws).attach()
+    const r = row({ readOnly })
+    r.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
+    expect(openFile.mock.calls).toEqual([[ADDRESS]])
+    const exportBtn = /** @type {HTMLElement} */ (r.querySelector('[data-asset-export]'))
+    exportBtn.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
+    expect(openFile.mock.calls).toEqual([[ADDRESS]])
+    placement.detach()
+  })
+
   it('a read-only container\'s row offers only what it carries: no Insert, no Delete', () => {
     const { ws, exportFile } = workspace()
     const placement = new AssetPlacement(ws).attach()
