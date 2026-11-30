@@ -5,9 +5,13 @@
 // entry. An ANSWER message is the reply: left, open, at the column's width with
 // no container of its own, each block drawn read-only by its kind's renderer and
 // offering its own Copy. While the answer is being written it shows the
-// PendingSlot in its place, then under its last block, counting from when the
-// question was asked as its host tells it the time (`showElapsed`); once its job
-// failed or timed out it says so there and offers Retry.
+// PendingSlot in its place, then under its last block: "waiting…" while the
+// question is queued behind another being answered (PENDING), then counting
+// from when its run began (dispatchedAt, else when it was asked) as its host
+// tells it the time (`showElapsed`); once its job failed or timed out it says
+// so there and offers Retry. The answer of a FOLDED exchange, one answered
+// together with a later question under that question's answer, draws nothing:
+// the question's bubble is all of that exchange on screen.
 //
 // Under the message, in one row, sit its time and its actions, Copy and Quote.
 // The time is the label its host writes (`showTime`), shown only while the
@@ -97,6 +101,12 @@ export class ChatMessage {
 
   static #COMPLETE = 'COMPLETE'
 
+  /** The status of an exchange queued behind another being answered. */
+  static #QUEUED = 'PENDING'
+
+  /** The status of an exchange answered under a later one's answer. */
+  static #FOLDED = 'FOLDED'
+
   /** The actions' icons, on base/icons.js's 24-unit stroke grid. */
   static #ICONS = Object.freeze({
     copy: ChatMessage.#svg('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
@@ -120,7 +130,8 @@ export class ChatMessage {
   /** @type {string} the message as markdown, what Copy and an unselected Quote read */ #text = ''
   /** @type {Date|null} */ #at = null
   /** @type {boolean} */ #answering = false
-  /** @type {Date|null} when the exchange was asked, what an answer being written counts from */ #askedAt = null
+  /** @type {Date|null} when the exchange was asked */ #askedAt = null
+  /** @type {Date|null} when its run began, else when it was asked: what an answer being written counts from */ #runSince = null
   /** @type {boolean} */ #hovered = false
   /** @type {boolean} */ #focused = false
 
@@ -216,6 +227,7 @@ export class ChatMessage {
     }
     const status = String(attrs.status || 'PENDING')
     this.#askedAt = ThreadTime.parse(attrs.createdAt)
+    this.#runSince = ThreadTime.parse(attrs.dispatchedAt) || this.#askedAt
     if (this.#side === ChatMessage.Side.QUESTION) {
       this.#setAt(this.#askedAt)
       this.#drawQuestion(attrs.question)
@@ -245,7 +257,7 @@ export class ChatMessage {
    * @param {Date} now
    */
   showElapsed(now) {
-    if (this.answering) /** @type {PendingSlot} */ (this.#pending).count(this.#askedAt, now)
+    if (this.answering) /** @type {PendingSlot} */ (this.#pending).count(this.#runSince, now)
   }
 
   /**
@@ -315,16 +327,19 @@ export class ChatMessage {
   }
 
   /** The row under the answer: the pending slot while it is being written, the
-   *  failure and Retry once its job ended unfinished, nothing once answered.
+   *  failure and Retry once its job ended unfinished, nothing once answered. A
+   *  folded exchange's answer is not drawn at all.
    *  @param {string} status @param {string} error */
   #drawStatus(status, error) {
     const row = /** @type {HTMLElement} */ (this.#status)
     row.innerHTML = ''
+    this.#root.hidden = status === ChatMessage.#FOLDED
     const answering = ChatMessage.#ANSWERING.includes(status)
     this.#answering = answering
     this.#root.setAttribute('aria-busy', answering ? 'true' : 'false')
     if (answering) {
       if (!this.#pending) this.#pending = new PendingSlot()
+      this.#pending.wait(status === ChatMessage.#QUEUED)
       row.appendChild(this.#pending.element)
     } else if (ChatMessage.#FAILED.includes(status)) {
       const failure = ChatMessage.#part('div', 'failure')

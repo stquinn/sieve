@@ -303,6 +303,7 @@ export const chatMessageStyles = /* css */ `
     }
   }
 
+  .chat-message[hidden],
   .chat-message [hidden] {
     display: none;
   }
