@@ -101,7 +101,7 @@ type Server struct {
 	linkPreview  *services.LinkPreviewService
 	fetchTimeout time.Duration
 	scratch      scratchSpace                         // where a writing run makes files for add_asset
-	audit        bodyReadAuditor                     // every body read, recorded at one place
+	audit        bodyReadAuditor                      // every body read, recorded at one place
 	vocabulary   AnswerVocabulary                     // content type + attrs → answer element; nil until OpenAnswers
 	answers      map[domain.AnswerHolder]AnswerWriter // appends an element to an exchange's answer, by its holder; nil until OpenAnswers
 
