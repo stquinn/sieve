@@ -153,13 +153,19 @@ describe('BlockRenderer (the renderer half — APPROVED contract rev 2)', () => 
 
     const renderer = new DemoRenderer(blk({ id: 'demo-1', label: 'hello' }))
     const root = renderer.render()
-    expect(root.className).toBe('demo2-root')
+    expect(Array.from(root.classList)).toEqual(['demo2-root', BlockRenderer.TYPESET_CLASS])
     expect(root.getAttribute('data-id')).toBe('demo-1')   // renderer stamps its own data-*
     const body = renderer.body
     expect(body?.textContent).toBe('hello')
     expect(renderer.body).toBe(body)  // pure accessor: same element, no side effect
     renderer.update(blk({ id: 'demo-1', label: 'updated' }))
     expect(body?.textContent).toBe('updated')
+  })
+
+  it('every renderer root wears the typography scope, a renderer with no rootClass included', () => {
+    class BareRootRenderer extends BlockRenderer { update(block) { super.update(block) } }
+    expect(BlockRenderer.TYPESET_CLASS).toBe('sieve-typeset')
+    expect(new BareRootRenderer(blk()).render().className).toBe(BlockRenderer.TYPESET_CLASS)
   })
 
   it('handleBuild claim (false) records the region as externally managed, skips the hook, and the container is the recorded region element', () => {

@@ -475,21 +475,24 @@ describe("the ai-block answer's spacing", () => {
       .sieve-block, .sieve-node { margin-top: 1.5rem; margin-bottom: 2rem; }
       .sieve-block--diagram { margin: 4px 0; }
       .tiptap > * + * { margin-top: 0.4em; }
-      .tiptap p { margin: 0; }
-      .tiptap h2 { margin-top: 1.4em; margin-bottom: 0; }
-      .tiptap ul { margin: 0.5rem 0; }
+      .sieve-typeset p { margin: 0; }
+      .sieve-typeset h2 { margin-top: 1.4em; margin-bottom: 0; }
+      .sieve-typeset ul { margin: 0.5rem 0; }
     `
     document.head.appendChild(el)
     return el
   }
 
-  /** An answered ai-block drawn, and its body emptied for the test to fill. */
-  function answerBody() {
+  /** An answered ai-block drawn, and its body emptied for the test to fill. In
+   *  a document the body is the node view's contentDOM, which wears .tiptap.
+   *  @param {boolean} [inDocument] */
+  function answerBody(inDocument = false) {
     const dom = new AiBlockRenderer(new SieveBlock('ai-block', {
       id: '0198c1a0-0000-7000-8000-000000000020', type: 'ASK', status: 'COMPLETE', question: 'why?', answer: [],
     })).render()
     const body = /** @type {HTMLElement} */ (Array.from(dom.children).find((c) => c.classList.contains('sieve-block__content')))
     body.innerHTML = ''
+    if (inDocument) body.classList.add('tiptap')
     document.body.appendChild(dom)
     return body
   }
@@ -509,7 +512,7 @@ describe("the ai-block answer's spacing", () => {
   // In a document the body holds what ProseMirror projects: a structured
   // element is one .sieve-node, a prose element a run of native nodes.
   it('in a document: one gap on each side of a block, and none set between prose and prose', () => {
-    const body = answerBody()
+    const body = answerBody(true)
     body.innerHTML = [
       '<h2>Why</h2>', '<p>The pool ran out.</p>',
       '<div class="sieve-node sieve-block sieve-block--diagram" data-kind="diagram"></div>',
@@ -528,7 +531,7 @@ describe("the ai-block answer's spacing", () => {
   })
 
   it('in a document: nothing above an answer that opens with a block, nor below one that closes with prose', () => {
-    const body = answerBody()
+    const body = answerBody(true)
     body.innerHTML = '<div class="sieve-node sieve-block sieve-block--diagram" data-kind="diagram"></div><p>after</p>'
     expect(margins(/** @type {Element} */ (body.firstElementChild))[0]).toBe('0px')
     expect(margins(/** @type {Element} */ (body.lastElementChild))[1]).toBe('0px')

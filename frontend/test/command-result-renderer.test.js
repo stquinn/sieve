@@ -77,7 +77,7 @@ describe('CommandResultRenderer (bare-page DoD)', () => {
     const { renderer, dom } = mount(UUID_ATTRS)
     document.body.appendChild(dom)
 
-    expect(dom.className).toBe('sieve-command-result command-result')
+    expect(dom.className).toBe('sieve-command-result command-result sieve-typeset')
     expect(dom.getAttribute('data-id')).toBe('c-uuid-1')
     expect(dom.getAttribute('data-kind')).toBe('command-result')
 
@@ -91,7 +91,7 @@ describe('CommandResultRenderer (bare-page DoD)', () => {
     const title = dom.querySelector('.sieve-block__heading')
     expect(title?.textContent).toContain('🔑 UUID v4')
 
-    const body = dom.querySelector('.sieve-block__content.tiptap')
+    const body = dom.querySelector('.sieve-block__content')
     expect(renderer.body).toBe(body)
     // Fenced code renders as a code block, not the literal ``` fence text.
     expect(body?.querySelector('pre code')).toBeTruthy()
@@ -109,7 +109,7 @@ describe('CommandResultRenderer (bare-page DoD)', () => {
     const badge = dom.querySelector('.command-result__badge')
     expect(badge?.className).toContain('command-result__badge--error')
     expect(badge?.textContent).toBe('ERROR')
-    const body = dom.querySelector('.sieve-block__content.tiptap')
+    const body = dom.querySelector('.sieve-block__content')
     expect(body?.textContent).toContain('expected 3 dot-separated parts')
   })
 
@@ -135,7 +135,7 @@ describe('CommandResultRenderer (bare-page DoD)', () => {
     expect(badgeAfter).toBe(badgeBefore) // same element, patched in place
     expect(badgeAfter?.textContent).toBe('DONE')
     expect(dom.querySelector('.sieve-block__heading')?.textContent).toContain('Current Date & Time')
-    expect(dom.querySelector('.sieve-block__content.tiptap')?.textContent).toContain('the answer')
+    expect(dom.querySelector('.sieve-block__content')?.textContent).toContain('the answer')
   })
 
   it('destroy() is safe to call and does not throw (base no-op)', () => {

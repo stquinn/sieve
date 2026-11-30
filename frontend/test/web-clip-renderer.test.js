@@ -78,7 +78,7 @@ describe('WebClipRenderer (Phase 4 — bare-page DoD)', () => {
     const { renderer, dom } = mount({ id: 'wc-a1b2', source: 'https://example.com', mode: 'fetch', status: 'COMPLETE' })
     document.body.appendChild(dom)
 
-    expect(dom.className).toBe('web-clip-block')
+    expect(dom.className).toBe('web-clip-block sieve-typeset')
     expect(dom.getAttribute('data-id')).toBe('wc-a1b2')
 
     const badge = dom.querySelector('.web-clip-block__badge')

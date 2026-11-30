@@ -74,7 +74,7 @@ describe('SmartImageRenderer (bare-page DoD)', () => {
     const { dom } = mount({ id: 'im-a1b2', src: '/ui/assets/doc-uuid/pic.png', alt: 'a cat', status: 'COMPLETE' })
     document.body.appendChild(dom)
 
-    expect(dom.className).toBe('image-block node-image')
+    expect(dom.className).toBe('image-block node-image sieve-typeset')
     expect(dom.getAttribute('data-id')).toBe('im-a1b2')
     const img = /** @type {HTMLImageElement} */ (dom.querySelector('img'))
     expect(img.src).toContain('/ui/assets/doc-uuid/pic.png')

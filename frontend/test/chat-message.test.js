@@ -27,6 +27,7 @@ const QUESTION = [
   { kind: 'reference', attrs: { uri: 'sieve://0198c1a0-0000-7000-8000-00000000d0c1', rel: 'attach', cache: { title: 'fence-cases.log' } } },
 ]
 const ANSWER = [prose('TrimSpace erases the signal.'), code('if col == 0 { return false }')]
+const TABLE = '| Series 1 | Series 2 |\n|---|---|\n| 10 | 20 |\n| 40 | 50 |'
 const CITED = 'sieve://0198c1a0-0000-7000-8000-00000000d0c2/0198c1a0-0000-7000-8000-00000000b001'
 const ASKED = '2026-11-27T13:58:09Z'
 const COMPLETED = '2026-11-27T13:58:40Z'
@@ -99,10 +100,19 @@ describe('ChatMessage — the two sides', () => {
     expect(styles).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.chat-message--revealed > \.chat-message__bubble,\s*\.chat-message--answer\.chat-message--revealed > \.chat-message__body \{\s*animation: none;/)
   })
 
-  it('sets its own face from the theme\'s UI face, and the answer\'s document typography inherits it', () => {
+  it('sets its own face from the theme\'s UI face', () => {
     expect(ChatMessage.styles).toMatch(/\.chat-message \{[^}]*font-family: var\(--theme-uiFont\)/)
-    expect(ChatMessage.styles).toMatch(/\.chat-message--answer > \.chat-message__body\.tiptap \{[^}]*font-family: inherit/)
-    expect(drawn(A, { status: 'COMPLETE', answer: ANSWER }).el.querySelector('.chat-message__body')?.classList.contains('tiptap')).toBe(true)
+    expect(ChatMessage.styles).not.toMatch(/\.tiptap/)
+  })
+
+  it.each([
+    [Q, { question: [prose(TABLE)], status: 'COMPLETE', answer: ANSWER }],
+    [A, { status: 'COMPLETE', answer: [prose(TABLE)] }],
+  ])('%s: a markdown table is drawn inside the document typography scope, and the body is not the editor root', (side, attrs) => {
+    const body = /** @type {HTMLElement} */ (drawn(side, attrs).el.querySelector('.chat-message__body'))
+    expect(body.querySelector('.sieve-typeset table th')?.textContent).toBe('Series 1')
+    expect(body.classList.contains('tiptap')).toBe(false)
+    expect(body.querySelector('.tiptap')).toBeNull()
   })
 
   it('sets no margin of its own: the space between messages is the thread\'s', () => {

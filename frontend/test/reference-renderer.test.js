@@ -74,7 +74,7 @@ afterEach(() => { document.body.innerHTML = '' })
 describe('ReferenceRenderer — the block is a chip', () => {
   it('draws ONE chip inside a shrink-wrapping line, and no card shell', () => {
     const { dom } = mount(CITES)
-    expect(dom.className).toBe('reference-block')
+    expect(dom.className).toBe('reference-block sieve-typeset')
     expect(dom.getAttribute('data-id')).toBe('ref-2')
     expect(dom.getAttribute('data-kind')).toBe('reference')
     expect(dom.querySelectorAll('.sieve-reference-chip').length).toBe(1)
