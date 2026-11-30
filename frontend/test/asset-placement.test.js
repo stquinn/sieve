@@ -16,15 +16,37 @@ const FILE_HOLDER = { id: 'ref-1', kind: 'reference', attrs: { id: 'ref-1', uri:
 function workspace({ uuid = DOC, blocks = [HOLDER, FILE_HOLDER] } = {}) {
   const editor = { pasteEntries: vi.fn(() => Promise.resolve('block')) }
   const provider = { getBlock: vi.fn((id) => blocks.find((b) => b.id === id) || null) }
-  return { editor, provider, ws: { activeTab: { uuid, editor, mount: { provider } }, activeBlockEditor: () => editor } }
+  const openFile = vi.fn()
+  const revealFile = vi.fn()
+  const exportFile = vi.fn()
+  return {
+    editor,
+    provider,
+    openFile,
+    revealFile,
+    exportFile,
+    ws: {
+      activeTab: { uuid, editor, mount: { provider } },
+      activeBlockEditor: () => editor,
+      openFile,
+      revealFile,
+      exportFile,
+    },
+  }
 }
 
 /** One Assets tab row, as the server renders it. */
-function row({ document: doc = DOC, holder = '' } = {}) {
+function row({ document: doc = DOC, holder = '', name = 'holiday.png', inUse = false, inUseHint = 'Held by a block in this document' } = {}) {
   const list = document.createElement('div')
   list.setAttribute('data-asset-document', doc)
-  list.innerHTML = `<div data-asset-row data-asset-address="${ADDRESS}" data-asset-holder="${holder}" draggable="true">
-    <button data-asset-insert>Insert</button></div>`
+  const deleteBtn = inUse
+    ? `<button disabled title="${inUseHint}">Delete</button>`
+    : `<button hx-get="/ui/views/meta/dialog/delete-asset?uuid=${doc}&key=holiday.png">Delete</button>`
+  list.innerHTML = `<div data-asset-row data-asset-address="${ADDRESS}" data-asset-holder="${holder}" data-asset-name="${name}" draggable="true">
+    <button data-asset-insert>Insert</button>
+    <button data-asset-export>Export</button>
+    ${deleteBtn}
+  </div>`
   document.body.appendChild(list)
   return /** @type {HTMLElement} */ (list.firstElementChild)
 }
@@ -62,6 +84,95 @@ describe('AssetPlacement gestures, delegated from a stable ancestor', () => {
     const placement = new AssetPlacement(ws).attach()
     row().querySelector('[data-asset-insert]').dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(editor.pasteEntries).toHaveBeenCalledWith([{ mimeType: 'text/uri-list', content: ADDRESS }])
+    placement.detach()
+  })
+
+  it('Export hands the workspace the row\'s address', () => {
+    const { ws, exportFile } = workspace()
+    const placement = new AssetPlacement(ws).attach()
+    row().querySelector('[data-asset-export]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(exportFile).toHaveBeenCalledWith(ADDRESS)
+    placement.detach()
+  })
+
+  it('a right-click dispatches sieve:contextmenu with items acting on the row\'s address', () => {
+    const { ws, openFile, revealFile, exportFile, editor } = workspace()
+    const placement = new AssetPlacement(ws).attach()
+    let menuDetail = null
+    const onMenu = (e) => { menuDetail = e.detail }
+    document.addEventListener('sieve:contextmenu', onMenu)
+
+    const r = row({ name: 'holiday.png' })
+    r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 42, clientY: 84 }))
+
+    expect(menuDetail).toBeTruthy()
+    expect(menuDetail.x).toBe(42)
+    expect(menuDetail.y).toBe(84)
+    expect(menuDetail.context.type).toBe('sieveBlock')
+
+    const items = menuDetail.context.items
+    expect(items.map((i) => i.label || i.type)).toEqual([
+      'holiday.png',
+      'Open',
+      'Show in Files',
+      'Export…',
+      'Copy Address',
+      'divider',
+      'Insert',
+      'Delete…',
+    ])
+
+    // Header
+    expect(items[0]).toEqual({ type: 'header', label: 'holiday.png' })
+
+    // Open
+    items[1].action()
+    expect(openFile).toHaveBeenCalledWith(ADDRESS)
+
+    // Show in Files
+    items[2].action()
+    expect(revealFile).toHaveBeenCalledWith(ADDRESS)
+
+    // Export…
+    items[3].action()
+    expect(exportFile).toHaveBeenCalledWith(ADDRESS)
+
+    // Copy Address
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    items[4].action()
+    expect(writeText).toHaveBeenCalledWith(ADDRESS)
+
+    // Insert
+    items[6].action()
+    expect(editor.pasteEntries).toHaveBeenCalledWith([{ mimeType: 'text/uri-list', content: ADDRESS }])
+
+    // Delete (not in use)
+    const deleteBtn = r.querySelector('button[hx-get]')
+    const clickSpy = vi.spyOn(deleteBtn, 'click')
+    items[7].action()
+    expect(clickSpy).toHaveBeenCalled()
+
+    document.removeEventListener('sieve:contextmenu', onMenu)
+    placement.detach()
+  })
+
+  it('Delete is disabled when the asset is in use', () => {
+    const { ws } = workspace()
+    const placement = new AssetPlacement(ws).attach()
+    let menuDetail = null
+    const onMenu = (e) => { menuDetail = e.detail }
+    document.addEventListener('sieve:contextmenu', onMenu)
+
+    const r = row({ inUse: true, inUseHint: 'Used in 1 block' })
+    r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+
+    expect(menuDetail).toBeTruthy()
+    const deleteItem = menuDetail.context.items.find((i) => i.label === 'Delete…')
+    expect(deleteItem.disabled).toBe(true)
+    expect(deleteItem.hint).toBe('Used in 1 block')
+
+    document.removeEventListener('sieve:contextmenu', onMenu)
     placement.detach()
   })
 
