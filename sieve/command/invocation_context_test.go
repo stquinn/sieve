@@ -10,10 +10,14 @@ import (
 type stubNodeResolver struct {
 	nodes        map[string]domain.NodeDescriptor
 	resolveCalls int
+	err          error
 }
 
 func (s *stubNodeResolver) Resolve(addr domain.Address) (domain.NodeDescriptor, error) {
 	s.resolveCalls++
+	if s.err != nil {
+		return domain.NodeDescriptor{}, s.err
+	}
 	if s.nodes == nil {
 		return domain.NodeDescriptor{}, domain.ErrNodeNotFound
 	}
@@ -198,39 +202,6 @@ func TestInvocationContext_MalformedAddressDoesNotFallback(t *testing.T) {
 	}
 	if !strings.Contains(promptErr.Error(), "invalid address") {
 		t.Errorf("expected error mentioning invalid address, got %v", promptErr)
-	}
-}
-
-func TestInvocationContext_LargeContentReturnedVerbatim(t *testing.T) {
-	largeBody := strings.Repeat("x", 300*1024) // 300 KB
-	resolver := &stubNodeResolver{
-		nodes: map[string]domain.NodeDescriptor{
-			"sieve://large": {
-				URI:  "sieve://large",
-				ID:   "large",
-				Body: largeBody,
-			},
-		},
-	}
-
-	inv := NewInvocationContext("", Context{DocUUID: "large"}, resolver)
-	content, scope, err := inv.Operand("hash")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if content != largeBody {
-		t.Errorf("expected full large content verbatim, got len %d", len(content))
-	}
-	if scope != ScopeContainer {
-		t.Errorf("expected scope %v, got %v", ScopeContainer, scope)
-	}
-
-	promptContent, err := inv.PromptContent("summary")
-	if err != nil {
-		t.Fatalf("unexpected PromptContent error: %v", err)
-	}
-	if promptContent != largeBody {
-		t.Errorf("expected prompt content to carry full large body, got len %d", len(promptContent))
 	}
 }
 

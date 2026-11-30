@@ -1330,9 +1330,6 @@ func (es *EditorService) NameNow(_ context.Context, uuid string) error {
 
 // Refusal satisfies domain.ContainerNamer for documents.
 func (es *EditorService) Refusal(err error) string {
-	if errors.Is(err, domain.ErrNotADocument) {
-		return "not a document"
-	}
 	return "document not found"
 }
 

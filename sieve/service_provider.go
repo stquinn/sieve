@@ -343,7 +343,6 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	block.RegisterProcessor(processors.NewWebClipBlockProcessor(svc))
 	block.RegisterProcessor(processors.NewLogProcessor(svc))
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(svc))
-	block.RegisterProcessor(processors.NewProseProcessor(svc))
 	block.RegisterProcessor(ink.NewDigitalNoteKind())
 
 	block.RegisterProcessor(processors.NewAIBlockProcessor(svc))

@@ -61,9 +61,6 @@ func (p popupAnswer) job(label, typ string, question interface{}, prompt, conten
 		Label:   label,
 		Pending: &command.Block{Kind: "ai-block", Attrs: attrs},
 		Work: func() (command.Block, error) {
-			if inv == nil {
-				inv = command.NewInvocationContext("", ctx, p.nodes)
-			}
 			title := inv.Title()
 			summary := inv.Summary()
 			answer, err := p.ai.RunBtw(ctx.Attachments.AppendTo(prompt), ctx.SelectedText, content, title, summary, ctx.Exchange)
