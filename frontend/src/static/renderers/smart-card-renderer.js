@@ -17,6 +17,7 @@ import { BlockRenderer } from './block-renderer.js'
 import { smartCardStyles } from './smart-card-renderer.styles.js'
 import { StatusBadge } from './status-badge.js'
 import { registerBlockRenderer } from './block-kinds.js'
+import { resolveImageSrc } from './asset-urls.js'
 
 /** @typedef {{ id?: string, href?: string, title?: string, description?: string, image?: string, siteName?: string, status?: string, createdAt?: string|null }} SmartCardPayload */
 
@@ -91,7 +92,7 @@ export class SmartCardRenderer extends BlockRenderer {
       thumb.appendChild(spinner)
     } else if (payload.image) {
       const img = document.createElement('img')
-      img.src = payload.image
+      img.src = resolveImageSrc(payload.image, this._container)
       img.alt = payload.title || ''
       img.className = 'smart-card-card__thumb'
       body.appendChild(img)

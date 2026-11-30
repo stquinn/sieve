@@ -266,6 +266,26 @@ export class SieveWorkspace {
     return true
   }
 
+  /**
+   * Opens the file a block holds at a Sieve address with the system's own
+   * application for it. Go decides whether the file's type may be handed to the
+   * system and reveals it in the file manager when it may not; `uri` is as
+   * opaque here as it is to openAddress.
+   * @param {string} uri
+   * @returns {Promise<boolean>} whether the desktop was asked to open it
+   */
+  async openFile(uri) {
+    const app = /** @type {any} */ (window).go?.main?.App
+    if (!uri || !app || typeof app.OpenAsset !== 'function') return false
+    try {
+      await app.OpenAsset(uri)
+      return true
+    } catch (err) {
+      console.warn('[workspace] file opens nothing:', uri, err)
+      return false
+    }
+  }
+
   /** @returns {Promise<any>} */
   newNote() {
     return this.#ajax('POST', '/api/note')
@@ -648,6 +668,7 @@ export class SieveWorkspace {
    *  asking for its own menu, which the app's one context menu shows, and a lens
    *  saying the reader quoted, which the Ask panel puts into its draft.
    *
+   *  `open-file` hands its `uri` to `openFile`.
    *  `open-container` names what to open by EITHER `uri`, an address the lens
    *  was handed, which `openAddress` resolves, OR `uuid`, a container the lens
    *  was handed, which `open` opens; an address is taken when both are given.
@@ -659,6 +680,8 @@ export class SieveWorkspace {
     if (event.type === SurfaceIntent.OPEN_CONTAINER) {
       if (event.uri) this.openAddress(event.uri, event.seek)
       else if (event.uuid) this.open(event.uuid)
+    } else if (event.type === SurfaceIntent.OPEN_FILE) {
+      if (event.uri) this.openFile(event.uri)
     } else if (event.type === SurfaceIntent.QUOTE) {
       const tab = this.#activeTab
       if (tab) this.#askPanel?.insertQuote(tab.uuid, event.blockId || '', event.text || '')

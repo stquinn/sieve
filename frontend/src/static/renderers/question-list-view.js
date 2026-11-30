@@ -43,19 +43,20 @@ export class QuestionListView {
   /** @type {Array<BlockRecordView>} the record views this draw owns */ #composed = []
   /** @type {MutationObserver|null} keeps late content anonymous */ #watcher = null
   /** @type {string} the container whose assets an element's refs name */ #container
-  /** @type {{open?: (uri: string, seek?: string) => void, drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null}} what each element's record view is handed */ #options
+  /** @type {{open?: (uri: string, seek?: string) => void, openFile?: (uri: string) => void, drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null}} what each element's record view is handed */ #options
 
   /**
    * @param {string} [container] the uuid of the document the question is asked
    *   in — what an element's asset reference is resolved against
-   * @param {{open?: (uri: string, seek?: string) => void, drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null}} [options]
+   * @param {{open?: (uri: string, seek?: string) => void, openFile?: (uri: string) => void, drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null}} [options]
    *   `open` is told the address an element asks to open and the text it seeks
-   *   there, if any (BlockRecordView). Each element is in `drawnBlocks` under
+   *   there, if any, and `openFile` the address of a file an element asks to
+   *   open (BlockRecordView). Each element is in `drawnBlocks` under
    *   its own id while it is drawn; its DOM still carries no id.
    */
   constructor(container, options = {}) {
     this.#container = String(container || '')
-    this.#options = Object.freeze({ open: options.open, drawnBlocks: options.drawnBlocks || null })
+    this.#options = Object.freeze({ open: options.open, openFile: options.openFile, drawnBlocks: options.drawnBlocks || null })
   }
 
   /**

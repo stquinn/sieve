@@ -67,10 +67,11 @@ describe('asset-urls', () => {
     expect(isContainerRelativeAssetRef(ref)).toBe(want)
   })
 
-  it('points a relative markdown image at the store file route, and nothing else', () => {
+  it('points a relative markdown image at the store file route, an asset address at its document, and nothing else', () => {
     expect(storeFileSrc('diagrams/flow.png')).toBe('/ui/files/diagrams/flow.png')
     expect(storeFileSrc('./flow.png')).toBe('/ui/files/flow.png')
     expect(storeFileSrc('/ui/assets/doc-1/pic.png')).toBe('/ui/assets/doc-1/pic.png')
+    expect(storeFileSrc('sieve://doc-1/pic.png')).toBe('/ui/assets/doc-1/pic.png')
     expect(storeFileSrc('https://example.com/x.png')).toBe('https://example.com/x.png')
     expect(storeFileSrc('data:image/png;base64,AAAA')).toBe('data:image/png;base64,AAAA')
     expect(storeFileSrc('')).toBe('')

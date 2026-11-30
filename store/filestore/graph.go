@@ -202,7 +202,7 @@ func (fs *FileStore) scanDocAssets(cat store.Category, key, uuid, contentType st
 			continue
 		}
 		// Any remaining file is treated as an asset.
-		asset, err := fs.newAssetStorable(e.Name(), e.Name(), cat, filepath.Join(dir, e.Name()), store.AssetURL(uuid, e.Name()))
+		asset, err := fs.newAssetStorable(e.Name(), e.Name(), cat, filepath.Join(dir, e.Name()))
 		if err != nil {
 			continue
 		}

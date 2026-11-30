@@ -84,11 +84,11 @@ type answerEndpoint struct {
 	written int
 }
 
-func (e *answerEndpoint) EndpointFor(ex domain.Exchange, _ bool) (string, string, []string) {
+func (e *answerEndpoint) EndpointFor(ex domain.Exchange, _ bool) (string, string, []string, string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.ex, e.written = ex, 0
-	return "http://127.0.0.1:1/mcp", "run-token", []string{"add_to_answer"}
+	return "http://127.0.0.1:1/mcp", "run-token", []string{"add_to_answer"}, ""
 }
 
 func (e *answerEndpoint) EndRun(string) int {

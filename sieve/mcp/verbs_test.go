@@ -9,7 +9,9 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -76,7 +78,9 @@ func newTestServerWithStore(t *testing.T) (*Server, *services.DocumentService, *
 		t.Fatalf("NewChatService: %v", err)
 	}
 	router := editor.NewRouter(editor.NewNotesSource(ds), editor.NewChatSource(chats))
-	return NewServer(ds, services.NewAssetService(fs, ""), router, router, services.NewLinkPreviewService()), ds, fs
+	s := NewServer(ds, services.NewAssetService(fs, ""), router, router, services.NewLinkPreviewService())
+	s.scratch = scratchSpace{root: t.TempDir()}
+	return s, ds, fs
 }
 
 // seedNote creates a buffer, stamps metadata, and files it into folder.
@@ -578,7 +582,7 @@ func newAnswerServer(t *testing.T, ex domain.Exchange, writes bool) (*Server, *s
 	w := &stubAnswerWriter{holding: holdings[ex.Holder]}
 	s.OpenAnswers(block.GlobalRegistry(), map[domain.AnswerHolder]AnswerWriter{ex.Holder: w})
 	s.SetBaseURL("http://127.0.0.1:34115")
-	_, token, _ := s.EndpointFor(ex, writes)
+	_, token, _, _ := s.EndpointFor(ex, writes)
 	return s, w, token
 }
 
@@ -781,5 +785,126 @@ func TestAnswerHolders_DecideWhatARunMayWrite(t *testing.T) {
 				t.Errorf("an unknown type: %v, want it refused as no content type, naming what is available", err)
 			}
 		})
+	}
+}
+
+// add_asset turns a file the run wrote in its scratch directory into an asset of
+// the run's container and removes the file: the name defaults to the file's,
+// is suffixed when taken and always ends with an extension, and a binary type's
+// extension follows its content while a text file keeps its own. A path out of
+// the directory, anything but a regular file, an oversize file and an
+// executable are refused and nothing is stored.
+func TestAddAsset_MintsAScratchFileIntoTheContainer(t *testing.T) {
+	png := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 64)...)
+	for _, tc := range []struct {
+		name    string
+		file    string // written under the scratch directory, unless setup makes it
+		body    []byte
+		setup   func(t *testing.T, scratch string) // makes what file names, when body is nil
+		in      AddAssetInput                      // Path "" means the file's absolute path
+		taken   string                             // a key the container already holds
+		wantKey string
+		wantErr string
+	}{
+		{name: "a plain file keeps its name", file: "chart.svg", body: []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`), wantKey: "chart.svg"},
+		{name: "the name defaults to the file's basename", file: "data.csv", body: []byte("a,b\n1,2\n"), wantKey: "data.csv"},
+		{name: "a python file keeps its extension", file: "fit.py", body: []byte("print(1)\n"), in: AddAssetInput{Name: "fit.py"}, wantKey: "fit.py"},
+		{name: "a relative path is read against the scratch directory", file: "fit.py", body: []byte("print(1)\n"), in: AddAssetInput{Path: "fit.py"}, wantKey: "fit.py"},
+		{name: "a name with no extension gains one", file: "x.txt", body: []byte("hello"), in: AddAssetInput{Name: "notes"}, wantKey: "notes.txt"},
+		{name: "a PNG named .txt is stored as .png", file: "chart.txt", body: png, wantKey: "chart.png"},
+		{name: "a taken name is suffixed", file: "chart.svg", body: []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`), taken: "chart.svg", wantKey: "chart-2.svg"},
+		{name: "an ELF named .png is refused", file: "chart.png", body: append([]byte("\x7fELF"), make([]byte, 32)...), wantErr: "executable"},
+		{name: "a PE is refused", file: "tool.dat", body: append([]byte("MZ"), make([]byte, 32)...), wantErr: "executable"},
+		{name: "an oversize file is refused", file: "big.csv", body: make([]byte, assetMaxBytes+1), wantErr: "10 MB"},
+		{name: "a directory is refused", file: "sub", setup: func(t *testing.T, scratch string) {
+			if err := os.Mkdir(filepath.Join(scratch, "sub"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, wantErr: "not a regular file"},
+		{name: "an escape through .. is refused", in: AddAssetInput{Path: "../secret.txt"}, setup: func(t *testing.T, scratch string) {
+			if err := os.WriteFile(filepath.Join(filepath.Dir(scratch), "secret.txt"), []byte("secret"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, wantErr: "secret.txt"},
+		{name: "an escape through a symlink is refused", file: "link.txt", setup: func(t *testing.T, scratch string) {
+			outside := filepath.Join(t.TempDir(), "secret.txt")
+			if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(scratch, "link.txt")); err != nil {
+				t.Fatal(err)
+			}
+		}, wantErr: "not a regular file"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, st := newTestServerWithStore(t)
+			container := newOwningDocument(t, st)
+			if tc.taken != "" {
+				if _, err := s.assets.Mint(container, tc.taken, []byte("held")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.SetBaseURL("http://127.0.0.1:34115")
+			_, token, _, scratch := s.EndpointFor(domain.Exchange{Container: container}, true)
+			if scratch == "" {
+				t.Fatal("the run got no scratch directory")
+			}
+			if tc.body != nil {
+				if err := os.WriteFile(filepath.Join(scratch, tc.file), tc.body, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.setup != nil {
+				tc.setup(t, scratch)
+			}
+			in := tc.in
+			if in.Path == "" {
+				in.Path = filepath.Join(scratch, tc.file)
+			}
+			before, _ := s.assets.OwnedKeys(container)
+			g, _ := s.grantOf(token)
+
+			_, out, err := s.addAsset(g.bind(context.Background()), nil, in)
+
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want it to carry %q", err, tc.wantErr)
+				}
+				if after, _ := s.assets.OwnedKeys(container); len(after) != len(before) {
+					t.Errorf("a refused add stored something: %v -> %v", before, after)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("add_asset: %v", err)
+			}
+			if want := domain.NewLeafAddress(container, tc.wantKey).String(); out.URI != want {
+				t.Errorf("uri = %q, want %q", out.URI, want)
+			}
+			if out.Bytes != len(tc.body) || out.MediaType == "" {
+				t.Errorf("reported %d bytes of %q, want %d bytes and a media type", out.Bytes, out.MediaType, len(tc.body))
+			}
+			if got, err := s.assets.ServeAssetData(container, tc.wantKey); err != nil || !bytes.Equal(got, tc.body) {
+				t.Errorf("the uri does not resolve to the file's bytes (%v)", err)
+			}
+			if _, err := os.Stat(filepath.Join(scratch, tc.file)); !os.IsNotExist(err) {
+				t.Errorf("the scratch file is still there (%v)", err)
+			}
+		})
+	}
+}
+
+// A run with no scratch directory — one that names no container — has nothing
+// to add files from.
+func TestAddAsset_RefusedWithoutAScratchDirectory(t *testing.T) {
+	s, _, _ := newTestServerWithStore(t)
+	s.SetBaseURL("http://127.0.0.1:34115")
+	_, token, _, scratch := s.EndpointFor(domain.Exchange{}, true)
+	if scratch != "" {
+		t.Fatalf("a run with no container got the scratch directory %q", scratch)
+	}
+	g, _ := s.grantOf(token)
+	if _, _, err := s.addAsset(g.bind(context.Background()), nil, AddAssetInput{Path: "/tmp/x.svg"}); err == nil || !strings.Contains(err.Error(), "no scratch directory") {
+		t.Errorf("err = %v, want a refusal for having no scratch directory", err)
 	}
 }

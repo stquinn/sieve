@@ -132,13 +132,13 @@ type fakeDocMCPEndpoint struct {
 	ended      []string
 }
 
-func (f *fakeDocMCPEndpoint) EndpointFor(ex domain.Exchange, writes bool) (string, string, []string) {
+func (f *fakeDocMCPEndpoint) EndpointFor(ex domain.Exchange, writes bool) (string, string, []string, string) {
 	f.lastDoc, f.lastEx, f.lastWrites = ex.Container, ex, writes
 	verbs := []string{"search"}
 	if writes {
 		verbs = append(verbs, "add_to_answer")
 	}
-	return f.url, "tok-doc-" + ex.Container, verbs
+	return f.url, "tok-doc-" + ex.Container, verbs, ""
 }
 
 func (f *fakeDocMCPEndpoint) EndRun(token string) int {

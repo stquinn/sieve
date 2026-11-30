@@ -762,6 +762,17 @@ describe('ChatLens — its selection and its ask', () => {
     expect('seek' in intents[0]).toBe(false)
   })
 
+  it('a file an answer holds, double-clicked, asks the host to open that file', async () => {
+    const uri = 'sieve://' + CHAT + '/hello-world.rs'
+    const held = { kind: 'reference', attrs: { uri, cache: { title: 'hello-world.rs', mime: 'text/x-rust' } } }
+    const { lens, root } = await presented([exchange(X1, 'COMPLETE', 'a file?', [held])])
+    /** @type {any[]} */ const intents = []
+    lens.onEvent((e) => { if (e.type === SurfaceIntent.OPEN_FILE || e.type === SurfaceIntent.OPEN_CONTAINER) intents.push(e) })
+    const chip = /** @type {HTMLElement} */ (message(root, X1, 'answer').querySelector('.reference-block__body'))
+    chip.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
+    expect(intents).toEqual([{ type: SurfaceIntent.OPEN_FILE, uri }])
+  })
+
   it('a quote in a question, double-clicked, asks the host to open its address and seek there the text it quotes', async () => {
     const uri = 'sieve://' + CHAT + '/' + X1
     const quote = { kind: 'reference', attrs: { uri, rel: 'target', displayAs: 'quote', cache: { quote: 'one' } } }

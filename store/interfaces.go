@@ -37,9 +37,13 @@ type Storable interface {
 	// the asset cannot be read.
 	Body() []byte
 
-	// ExternalRef returns the string used to reference this Storable from
-	// outside the Store — in editor content, markdown image links, and AI CLI
-	// calls. Derived by walking the ownership graph at read time; never stored.
+	// ExternalRef returns the store-root relative, slash-separated path of
+	// this Storable: the directory of a document, block or folder, and the file
+	// of an asset or a plain State entry. A caller joins
+	// it to the store root to reach it on disk. It is a location, never an
+	// identity: it changes when the Storable or its owner moves, and nothing
+	// persists it. Derived by walking the ownership graph at read time; never
+	// stored.
 	ExternalRef() string
 
 	// Versions returns lightweight history refs ordered newest-first. Content

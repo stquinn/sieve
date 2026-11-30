@@ -10,16 +10,21 @@ import (
 	"sieve/store/filestore"
 )
 
-type fakeMCPEndpoint struct{ url, token string }
+// fakeMCPEndpoint issues url and token to every run, and scratch as the
+// scratch directory of a run that writes.
+type fakeMCPEndpoint struct{ url, token, scratch string }
 
-func (f fakeMCPEndpoint) EndpointFor(domain.Exchange, bool) (string, string, []string) {
-	return f.url, f.token, nil
+func (f fakeMCPEndpoint) EndpointFor(_ domain.Exchange, writes bool) (string, string, []string, string) {
+	if !writes {
+		return f.url, f.token, nil, ""
+	}
+	return f.url, f.token, nil, f.scratch
 }
 func (f fakeMCPEndpoint) EndRun(string) int { return 0 }
 
 // profileOf is the profile a run answering nothing renders.
 func profileOf(svc *AIService) domain.ContainmentProfile {
-	p, _ := svc.profileFor(domain.Exchange{}, false)
+	p, _, _ := svc.profileFor(domain.Exchange{}, false)
 	return p
 }
 
@@ -128,6 +133,60 @@ func TestProfile_DoesNotLeakBearerIntoCachedSettings(t *testing.T) {
 		if m.Builtin && (m.URL != "" || m.Token != "") {
 			t.Errorf("bearer/url leaked into cached settings: %+v", m)
 		}
+	}
+}
+
+// A run that writes gets its scratch directory as a directory grant and exactly
+// one write rule, confined to it: claude's write-family rule Edit, never scoped
+// to the library or the note's directory. A backend with no name for the grant
+// renders no write at all, a run that only reads gets neither, and the saved
+// settings never see either grant.
+func TestProfile_GrantsTheRunsScratchDirectoryAlone(t *testing.T) {
+	root := t.TempDir()
+	fs, err := filestore.NewFileStore(root, "testhost")
+	if err != nil {
+		t.Fatalf("NewFileStore: %v", err)
+	}
+	state, err := services.NewStateService(fs, "", nil)
+	if err != nil {
+		t.Fatalf("NewStateService: %v", err)
+	}
+	if err := state.SaveSettings(domain.DefaultSettings()); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+	const scratch = "/tmp/sieve/0198c1a0-0001-7000-8000-000000000001/0198c1a0-0001-7000-8000-0000000000aa"
+	saved := state.LoadSettings().AI.Containment
+	svc := &AIService{state: state, storePath: root, mcp: fakeMCPEndpoint{url: "http://127.0.0.1:9/mcp", token: "t", scratch: scratch}}
+
+	p, _, dir := svc.profileFor(domain.Exchange{Container: "0198c1a0-0001-7000-8000-000000000001"}, true)
+	if dir != scratch || !hasName(p.AddDirs(root), scratch) {
+		t.Fatalf("scratch = %q, dirs = %v; want %q granted", dir, p.AddDirs(root), scratch)
+	}
+	run := runFor("claude", p)
+	run.LibraryDir, run.Cwd = root, filepath.Join(root, "note")
+	var writes []string
+	for _, rule := range strings.Split(flagValue(run.args(), "--allowedTools"), ",") {
+		if strings.HasPrefix(rule, "Edit") || strings.HasPrefix(rule, "Write") {
+			writes = append(writes, rule)
+		}
+	}
+	if want := "Edit(/" + scratch + "/**)"; len(writes) != 1 || writes[0] != want {
+		t.Errorf("claude write rules = %v, want exactly [%s]", writes, want)
+	}
+	copilot := runFor("copilot", p).args()
+	if allow := flagValue(copilot, "--allow-tool"); strings.Contains(allow, "Edit") || strings.Contains(strings.ToLower(allow), "write") {
+		t.Errorf("copilot allows a write: %q", allow)
+	}
+	if deny := flagValue(copilot, "--deny-tool"); !strings.Contains(deny, "write") {
+		t.Errorf("copilot no longer denies writes: %q", deny)
+	}
+
+	if p, _, dir := svc.profileFor(domain.Exchange{Container: "0198c1a0-0001-7000-8000-000000000001"}, false); dir != "" || hasName(p.AddDirs(root), scratch) {
+		t.Errorf("a run that only reads was granted the scratch directory %q", dir)
+	}
+	after := state.LoadSettings().AI.Containment
+	if len(after.Tools) != len(saved.Tools) || len(after.Directories) != len(saved.Directories) {
+		t.Errorf("the saved profile changed: %+v -> %+v", saved, after)
 	}
 }
 

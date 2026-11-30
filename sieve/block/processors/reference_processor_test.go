@@ -41,6 +41,10 @@ func (f fakeAssets) Save(string, string, []byte) (*domain.ImageAsset, error) {
 	return nil, errors.New("fakeAssets: Save is not part of this kind's job")
 }
 
+func (f fakeAssets) Mint(string, string, []byte) (string, error) {
+	return "", errors.New("fakeAssets: Mint is not part of this kind's job")
+}
+
 func (f fakeAssets) OwnedKeys(string) ([]string, error) { return nil, nil }
 
 func (f fakeAssets) PageAssetAddress(string, string) string { return "" }
@@ -86,7 +90,7 @@ func TestReferenceProcessor_InitAttrs_defaults(t *testing.T) {
 	if _, ok := attrs["src"]; ok {
 		t.Error("a reference has ONE address attr; src must not exist")
 	}
-	// targetKind is GONE: it was mimeFamily(mime), stored a second time.
+	// targetKind is GONE: it was MediaType(mime).Family(), stored a second time.
 	if _, ok := attrs["targetKind"]; ok {
 		t.Error("targetKind must not exist — the noun is derived from mime")
 	}

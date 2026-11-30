@@ -3,8 +3,6 @@ package processors
 import (
 	"errors"
 	"fmt"
-	"mime"
-	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -108,7 +106,7 @@ func (p *ReferenceProcessor) InitAttrs(id string, overrides map[string]interface
 		"uri":               "", // the one address, whether this block holds or points
 		"rel":               "", // the authored role a consumer classifies on (block.RelTarget/RelAttach); empty falls through to the address rule
 		"displayAs":         "", // how the reference is drawn: ReferenceDisplayQuote, or empty for the chip
-		"status":           block.BlockStatusPending,
+		"status":            block.BlockStatusPending,
 		"createdAt":         time.Now().UTC().Format(time.RFC3339),
 		"completedAt":       "",
 		"error":             "",
@@ -301,7 +299,7 @@ func (p *ReferenceProcessor) placedAsset(e block.ContentEntry) (domain.Address, 
 	if err != nil || addr.IsContainer() || addr.Leaf == "" {
 		return domain.Address{}, false
 	}
-	if strings.HasPrefix(p.sniffMIME(addr.Leaf, nil), "image/") {
+	if domain.AssetName(addr.Leaf).MediaType(nil).IsImage() {
 		return domain.Address{}, false
 	}
 	return addr, true
@@ -405,7 +403,7 @@ func (p *ReferenceProcessor) adoptStored(addr domain.Address, uuid, blockID stri
 	if !ok {
 		return nil
 	}
-	if strings.HasPrefix(p.sniffMIME(addr.Leaf, data), "image/") {
+	if domain.AssetName(addr.Leaf).MediaType(data).IsImage() {
 		logger.Warn("reference: placed asset is an image", "block", blockID, "uri", addr.String())
 		return nil
 	}
@@ -463,10 +461,10 @@ func (p *ReferenceProcessor) holdDroppedFile(e block.ContentEntry, filename, uui
 // heldAttrs is the attrs of a block holding data at address ref under key: the
 // whole face — title, the mime the key and bytes name, size and excerpt.
 func (p *ReferenceProcessor) heldAttrs(ref, key, title string, data []byte) map[string]interface{} {
-	mimeType := p.sniffMIME(key, data)
+	mimeType := domain.AssetName(key).MediaType(data)
 	face := map[string]interface{}{
 		"title": title,
-		"mime":  mimeType,
+		"mime":  string(mimeType),
 		// bytes is stored as a STRING: attrs round-trip through JSON on a paste,
 		// which returns every number as a float64, and yaml.v3 writes a large
 		// float64 in exponent form — so a numeric attr becomes "1e+08" on the
@@ -602,98 +600,34 @@ func (p *ReferenceProcessor) AnswerSource(attrs block.AnswerAttrs) (block.Answer
 	if err != nil {
 		return block.AnswerSource{}, err
 	}
+	if node.Kind == domain.NodeKindAsset {
+		return p.answerHeld(addr)
+	}
 	face := map[string]interface{}{}
 	p.pointAt(face, node)
 	return block.AnswerSource{Overrides: map[string]any{"uri": addr.String(), "cache": face}}, nil
 }
 
-// sniffMIME decides what a held file is. The table below is consulted BEFORE the
-// stdlib's, because mime.TypeByExtension reads the host's /etc/mime.types — so
-// the answer for .yml would differ between machines, and a stamped attr must
-// not. Content sniffing is the last resort.
-func (p *ReferenceProcessor) sniffMIME(filename string, data []byte) string {
-	if m := p.mimeByExtension(filepath.Ext(filename)); m != "" {
-		return m
+// answerHeld is the element an answer's reference to asset addr is born as: it
+// holds the file, its face built from the stored bytes and titled by the key, as
+// a placed asset's is. An image is refused, since smart-image is the kind that
+// shows one, and so is a file that cannot be read or is over the size limit.
+func (p *ReferenceProcessor) answerHeld(addr domain.Address) (block.AnswerSource, error) {
+	data, ok := p.readHeld(addr, "answer")
+	if !ok {
+		return block.AnswerSource{}, fmt.Errorf("uri %q names a file Sieve cannot read or one over the size limit", addr.String())
 	}
-	if m := mime.TypeByExtension(filepath.Ext(filename)); m != "" {
-		return p.bareMIME(m)
+	if domain.AssetName(addr.Leaf).MediaType(data).IsImage() {
+		return block.AnswerSource{}, fmt.Errorf("uri %q is an image; place it as a sieve/smart-image instead", addr.String())
 	}
-	return p.bareMIME(http.DetectContentType(data))
-}
-
-// mimeByExtension is this kind's own extension table — only the formats a
-// thinking tool actually holds. Anything not listed falls through to the stdlib.
-func (p *ReferenceProcessor) mimeByExtension(ext string) string {
-	switch strings.ToLower(ext) {
-	case ".yml", ".yaml":
-		return "text/yaml"
-	case ".json":
-		return "application/json"
-	case ".md", ".markdown":
-		return "text/markdown"
-	case ".csv":
-		return "text/csv"
-	case ".tsv":
-		return "text/tab-separated-values"
-	case ".txt", ".log", ".ini", ".conf", ".cfg":
-		return "text/plain"
-	case ".xml":
-		return "text/xml"
-	case ".toml":
-		return "text/toml"
-	case ".html", ".htm":
-		return "text/html"
-	case ".css":
-		return "text/css"
-	case ".js", ".mjs":
-		return "text/javascript"
-	case ".sql":
-		return "application/sql"
-	case ".pdf":
-		return "application/pdf"
-	case ".docx":
-		return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-	case ".xlsx":
-		return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-	case ".zip":
-		return "application/zip"
-	}
-	return ""
-}
-
-// bareMIME drops the parameters (charset, boundary) a sniffed type carries: the
-// attr names a format, not an encoding.
-func (p *ReferenceProcessor) bareMIME(m string) string {
-	head, _, _ := strings.Cut(m, ";")
-	return strings.TrimSpace(head)
-}
-
-// mimeFamily reduces a mime type to the short noun a chip wears: "yaml", "pdf",
-// "note". sieve/note reduces by the same rule text/yaml does, so one `mime` attr
-// serves both halves of the kind.
-func (p *ReferenceProcessor) mimeFamily(mimeType string) string {
-	_, sub, ok := strings.Cut(mimeType, "/")
-	if !ok || sub == "" {
-		return mimeType
-	}
-	if i := strings.Index(sub, "+"); i > 0 {
-		sub = sub[:i] // image/svg+xml → svg
-	}
-	sub = strings.TrimPrefix(strings.TrimPrefix(sub, "vnd."), "x-")
-	if sub == "plain" {
-		return "text" // "text/plain" reads as "text"; nothing is called a "plain"
-	}
-	if i := strings.LastIndex(sub, "."); i >= 0 {
-		sub = sub[i+1:] // the office types' last segment is the only readable part
-	}
-	return sub
+	return block.AnswerSource{Overrides: p.heldAttrs(addr.String(), addr.Leaf, addr.Leaf, data)}, nil
 }
 
 // excerpt is the whole of a held file's summary: the first line that carries
 // anything, clipped. No CLI call and no AI. Binary formats get nothing — text
 // extraction from a PDF or docx is out of scope.
-func (p *ReferenceProcessor) excerpt(mimeType string, data []byte) string {
-	if !p.isPlainText(mimeType) {
+func (p *ReferenceProcessor) excerpt(mimeType domain.MediaType, data []byte) string {
+	if !mimeType.IsText() {
 		return ""
 	}
 	head := data
@@ -711,21 +645,6 @@ func (p *ReferenceProcessor) excerpt(mimeType string, data []byte) string {
 		return p.clip(line, referenceSummaryChars)
 	}
 	return ""
-}
-
-// isPlainText reports whether these bytes are text this kind will excerpt. It
-// reads the mime attr stamped at mint, never store.Encoding, which describes
-// packaging (raw|base64|zipped) rather than content.
-func (p *ReferenceProcessor) isPlainText(mimeType string) bool {
-	if strings.HasPrefix(mimeType, "text/") {
-		return true
-	}
-	switch mimeType {
-	case "application/json", "application/xml", "application/javascript",
-		"application/sql", "application/yaml", "application/x-yaml":
-		return true
-	}
-	return false
 }
 
 // clip truncates on rune boundaries — a byte slice through a multi-byte
@@ -749,7 +668,7 @@ func (p *ReferenceProcessor) MaterialiseContent(uuid string, attrs map[string]in
 	if !p.held(attrs) {
 		return nil // a pointer holds no bytes of its own
 	}
-	if !p.isPlainText(p.faceStr(attrs, "mime")) {
+	if !domain.MediaType(p.faceStr(attrs, "mime")).IsText() {
 		return nil
 	}
 	// The stamped size is consulted before the read, so an oversized file is never
@@ -857,7 +776,7 @@ func (p *ReferenceProcessor) label(attrs map[string]interface{}, uri string) str
 func (p *ReferenceProcessor) typeLine(attrs map[string]interface{}) string {
 	var parts []string
 	if mimeType := strings.TrimSpace(p.faceStr(attrs, "mime")); mimeType != "" {
-		parts = append(parts, p.mimeFamily(mimeType))
+		parts = append(parts, domain.MediaType(mimeType).Family())
 	}
 	if size := p.humanSize(attrs); size != "" {
 		parts = append(parts, size)

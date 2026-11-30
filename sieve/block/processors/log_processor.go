@@ -499,7 +499,7 @@ func (p *LogProcessor) DescribeJob(jctx block.JobContext) *block.ProcessorJob {
 			}
 
 			return logParseResult{
-				assetRef:   asset.ExternalRef(),
+				assetRef:   domain.NewLeafAddress(uuid, asset.Key()).String(),
 				formatName: parsedData.Format,
 				formatRe:   parsedData.Pattern,
 			}, nil

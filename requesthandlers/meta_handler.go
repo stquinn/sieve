@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
-	"mime"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -568,17 +567,11 @@ func toAssetViews(uuid string, storables []store.Storable, idx assetIndex) []ass
 	var out []assetViewData
 	for _, s := range storables {
 		if as, ok := s.(store.AssetStorable); ok {
-			ref := as.ExternalRef()
-			name := filepath.Base(ref)
-			mt := mime.TypeByExtension(filepath.Ext(name))
-			// .bin is our legacy unknown-type extension. Sniff the content to
-			// detect SVG — the same check the asset server uses when serving.
-			if mt == "" || filepath.Ext(name) == ".bin" {
-				if isSVGBytes(as.Body()) {
-					mt = "image/svg+xml"
-				} else if mt == "" {
-					mt = "application/octet-stream"
-				}
+			name := as.Key()
+			addr := domain.NewLeafAddress(uuid, name)
+			mt, known := domain.AssetName(name).KnownMediaType()
+			if !known {
+				mt = domain.AssetName(name).MediaType(as.Body())
 			}
 			label := labels[name]
 			if label.Name == "" && label.Detail == "" {
@@ -597,14 +590,14 @@ func toAssetViews(uuid string, storables []store.Storable, idx assetIndex) []ass
 			}
 			holder, held := idx.holders[name]
 			view := assetViewData{
-				SrcURL:   ref,
+				SrcURL:   string(protocol.NewAssetURL(addr)),
 				Name:     shown,
 				Detail:   detail,
 				FileName: name,
-				MimeType: mt,
-				IsImage:  strings.HasPrefix(mt, "image/"),
+				MimeType: string(mt),
+				IsImage:  mt.IsImage(),
 				InUse:    held || !idx.known,
-				Address:  domain.NewLeafAddress(uuid, name).String(),
+				Address:  addr.String(),
 			}
 			if held && block.GlobalRegistry().PlacesHeldAssets(holder) {
 				view.HolderID = holder.ID
@@ -613,20 +606,6 @@ func toAssetViews(uuid string, storables []store.Storable, idx assetIndex) []ass
 		}
 	}
 	return out
-}
-
-// isSVGBytes returns true when b begins with an SVG document.
-// http.DetectContentType does not reliably detect SVG so we check bytes directly.
-func isSVGBytes(b []byte) bool {
-	// Trim leading whitespace then check for <svg or <?xml
-	for i, c := range b {
-		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
-			continue
-		}
-		rest := b[i:]
-		return len(rest) >= 4 && (string(rest[:4]) == "<svg" || (len(rest) >= 5 && string(rest[:5]) == "<?xml"))
-	}
-	return false
 }
 
 func metaFmtTime(t time.Time) string {

@@ -11,9 +11,10 @@
 // there under its own id while it is drawn.
 //
 // A renderer that offers an open intent (`onOpen`, reporting a target that
-// carries the address it opens and, optionally, `seek`, the text looked for
-// there) has it forwarded to the `open` callback this view was handed, as that
-// address and that text; the view knows no kind that offers one.
+// carries the address it opens, whether that names a FILE, and optionally
+// `seek`, the text looked for there) has it forwarded to a callback this view
+// was handed: a file's address to `openFile`, any other address to `open` with
+// its text. The view knows no kind that offers one.
 
 import { SieveBlock } from '../contract/sieve-block.js'
 import { getBlockRenderer } from './block-renderers.js'
@@ -23,19 +24,23 @@ import { getLowlight, hastToHtml } from './highlighting.js'
 export class BlockRecordView {
   /** @type {string} */ #container
   /** @type {((uri: string, seek?: string) => void)|null} */ #open
+  /** @type {((uri: string) => void)|null} */ #openFile
   /** @type {import('./drawn-blocks.js').DrawnBlocks|null} */ #drawnBlocks
   /** @type {import('./block-renderer.js').BlockRenderer|null} */ #renderer = null
 
   /**
    * @param {string} [container] the uuid of the container the block lives in
-   * @param {{open?: (uri: string, seek?: string) => void, drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null}} [options]
+   * @param {{open?: (uri: string, seek?: string) => void, openFile?: (uri: string) => void, drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null}} [options]
    *   `open` is told the address a drawn block asks to open, and the text it
-   *   seeks there when it names one; without it no block's open intent is
-   *   heard. `drawnBlocks` is handed to every renderer this view draws with.
+   *   seeks there when it names one; `openFile` is told the address of a file
+   *   a drawn block asks to open. Without the one a target needs, that
+   *   open is not heard. `drawnBlocks` is handed to every renderer this view
+   *   draws with.
    */
   constructor(container, options = {}) {
     this.#container = String(container || '')
     this.#open = typeof options.open === 'function' ? options.open : null
+    this.#openFile = typeof options.openFile === 'function' ? options.openFile : null
     this.#drawnBlocks = options.drawnBlocks || null
   }
 
@@ -49,7 +54,7 @@ export class BlockRecordView {
     this.destroy()
     const Renderer = getBlockRenderer(kind)
     if (!Renderer) return null
-    const renderer = new Renderer(new SieveBlock(kind, this.#resolved(attrs || {})), null, undefined, { readOnly: true, drawnBlocks: this.#drawnBlocks })
+    const renderer = new Renderer(new SieveBlock(kind, this.#resolved(attrs || {})), null, undefined, { readOnly: true, drawnBlocks: this.#drawnBlocks, container: this.#container })
     const dom = renderer.render()
     if (BlockRecordView.#writeOwnText(renderer, attrs || {})) renderer.update(renderer.block)
     this.#forwardOpen(renderer)
@@ -59,12 +64,14 @@ export class BlockRecordView {
 
   /** @param {any} renderer */
   #forwardOpen(renderer) {
-    const open = this.#open
-    if (!open || typeof renderer.onOpen !== 'function') return
-    renderer.onOpen((/** @type {{uri?: string, seek?: string}} */ target) => {
+    const open = this.#open, openFile = this.#openFile
+    if ((!open && !openFile) || typeof renderer.onOpen !== 'function') return
+    renderer.onOpen((/** @type {{uri?: string, seek?: string, file?: boolean}} */ target) => {
       const uri = String((target && target.uri) || '')
       const seek = String((target && target.seek) || '')
       if (!uri) return
+      if (target.file) { if (openFile) openFile(uri); return }
+      if (!open) return
       if (seek) open(uri, seek)
       else open(uri)
     })

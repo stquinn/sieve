@@ -197,7 +197,7 @@ func TestNewPromptService_RemovesOldOverrides(t *testing.T) {
 		t.Errorf("Addendum(ask) = %q; the old override was read", got)
 	}
 	task, _ := ps.Task("ask")
-	if p := ps.Prompt(task, BtwData{}, "", false); !p.Addendum.IsEmpty() || p.Brief != task.Brief {
+	if p := ps.Prompt(task, BtwData{}, "", "", false); !p.Addendum.IsEmpty() || p.Brief != task.Brief {
 		t.Errorf("a removed override reached the prompt: %+v", p)
 	}
 }
@@ -248,7 +248,8 @@ func TestPromptService_DeclaresTheTasks(t *testing.T) {
 	if !strings.Contains(sieveBackground, "a block's address is its container's address, a /, and the block's id") || strings.Contains(sieveBackground, "never construct") {
 		t.Error("the Background does not say how an address is formed, or still forbids constructing one")
 	}
-	tools := []string{"add_to_answer", "describe_answer", "get_note", "get_by_uri", "MCP", "Sieve tools"}
+	tools := []string{"add_to_answer", "describe_answer", "add_asset", "get_note", "get_by_uri", "MCP", "Sieve tools"}
+	const scratchDir = "/tmp/sieve/uuid-1/run-1"
 	for i, w := range want {
 		t.Run(w.name, func(t *testing.T) {
 			task, err := ps.Task(w.name)
@@ -274,9 +275,18 @@ func TestPromptService_DeclaresTheTasks(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, c := range []struct{ container, dataLine string }{{"", ""}, {"uuid-1", "Container: sieve://uuid-1\n\n"}} {
-					for _, sieveTools := range []bool{true, false} {
-						prompt := ps.Prompt(task, data, c.container, sieveTools)
+					for _, tc := range []struct {
+						sieveTools bool
+						scratch    string
+					}{{true, ""}, {false, ""}, {true, scratchDir}, {false, scratchDir}} {
+						sieveTools := tc.sieveTools
+						prompt := ps.Prompt(task, data, c.container, tc.scratch, sieveTools)
+						makesFiles := sieveTools && tc.scratch != "" && w.output == Content
 						background, delivery := sieveBackground, ""
+						if makesFiles {
+							background = strings.Replace(background, "Read only the files this prompt names.",
+								"Read only the files this prompt names. The one exception is your scratch directory, "+scratchDir+", where you may write and read the files you make for your answer.", 1)
+						}
 						if sieveTools {
 							background += "\n\n" + sieveToolsBackground
 						}
@@ -285,6 +295,14 @@ func TestPromptService_DeclaresTheTasks(t *testing.T) {
 							delivery = answerToolGuidance
 						case w.output == Content:
 							delivery = answerPlainGuidance
+						}
+						if makesFiles {
+							delivery = strings.Replace(answerFileGuidance, "%s", scratchDir, 1) + "\n\n" + delivery
+							for _, says := range []string{"under " + scratchDir + " and nowhere else", "add_asset", "sieve/smart-image", "sieve/reference", "Never invent a sieve:// address"} {
+								if !strings.Contains(prompt.Delivery.Text, says) {
+									t.Errorf("a run that makes files is not told %q", says)
+								}
+							}
 						}
 						wantPrompt := Prompt{
 							Background: Layer{Heading: "# Sieve", Text: background},
@@ -298,7 +316,7 @@ func TestPromptService_DeclaresTheTasks(t *testing.T) {
 							wantPrompt.Addendum = Layer{Heading: "# Addendum", Text: addendum}
 						}
 						if prompt != wantPrompt {
-							t.Errorf("with the container %q, the Sieve tools %v and addendum %q, prompt =\n%s\nwant\n%s", c.container, sieveTools, addendum, prompt, wantPrompt)
+							t.Errorf("with the container %q, the Sieve tools %v, scratch %q and addendum %q, prompt =\n%s\nwant\n%s", c.container, sieveTools, tc.scratch, addendum, prompt, wantPrompt)
 						}
 						if prompt.String() != prompt.System()+"\n\n"+prompt.Input() {
 							t.Errorf("System() + Input() is not the whole prompt:\n%s\n---\n%s", prompt.System(), prompt.Input())
@@ -316,6 +334,9 @@ func TestPromptService_DeclaresTheTasks(t *testing.T) {
 						}
 						if offered := strings.Contains(prompt.String(), "add_to_answer"); offered != (sieveTools && w.output == Content) {
 							t.Errorf("with the Sieve tools %v, add_to_answer offered: %v", sieveTools, offered)
+						}
+						if offered := strings.Contains(prompt.String(), scratchDir); offered != makesFiles {
+							t.Errorf("with the Sieve tools %v and scratch %q, the scratch directory named: %v", sieveTools, tc.scratch, offered)
 						}
 					}
 				}
@@ -401,7 +422,7 @@ func TestTaskData_RendersEveryValueVerbatim(t *testing.T) {
 					t.Errorf("the data does not render %q:\n%s", want, text)
 				}
 			}
-			prompt := ps.Prompt(Task{Brief: Layer{Heading: briefHeading, Text: "the brief"}}, tc.data, "", false)
+			prompt := ps.Prompt(Task{Brief: Layer{Heading: briefHeading, Text: "the brief"}}, tc.data, "", "", false)
 			if prompt.Data != (Layer{Heading: dataHeading, Text: text}) || !strings.HasSuffix(prompt.String(), "# Data\n\n"+strings.TrimSpace(text)) {
 				t.Errorf("the prompt does not end with the data verbatim:\n%s", prompt)
 			}

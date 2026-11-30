@@ -18,6 +18,10 @@ export function InitVault(arg1) {
   return window['go']['main']['App']['InitVault'](arg1);
 }
 
+export function OpenAsset(arg1) {
+  return window['go']['main']['App']['OpenAsset'](arg1);
+}
+
 export function PickDirectory() {
   return window['go']['main']['App']['PickDirectory']();
 }

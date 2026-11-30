@@ -2,8 +2,6 @@ package editor
 
 import (
 	"encoding/base64"
-	"mime"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -207,26 +205,10 @@ func (f droppedFile) entry(ceiling int) (block.ContentEntry, bool) {
 	}, true
 }
 
-// mimeType is what this file declares itself to be. The EXTENSION is asked first
-// and the bytes second, because sniffing answers "text/plain" for YAML, JSON and
-// every other structured text, and the type reaches a paste matcher that
-// compares it.
+// mimeType is what this file is by Sieve's one rule: its extension first, then
+// its bytes. The extension goes first because sniffing answers "text/plain" for
+// YAML, JSON and every other structured text, and the type reaches a paste
+// matcher that compares it.
 func (f droppedFile) mimeType(data []byte) string {
-	if t := f.baseType(mime.TypeByExtension(filepath.Ext(string(f)))); t != "" {
-		return t
-	}
-	if t := f.baseType(http.DetectContentType(data)); t != "" {
-		return t
-	}
-	return "application/octet-stream"
-}
-
-// baseType drops the parameters ("; charset=utf-8") a mime type may carry: the
-// type is written into a data URI and compared by prefix in paste matchers.
-func (f droppedFile) baseType(t string) string {
-	base, _, err := mime.ParseMediaType(t)
-	if err != nil {
-		return ""
-	}
-	return base
+	return string(domain.AssetName(filepath.Base(string(f))).MediaType(data))
 }

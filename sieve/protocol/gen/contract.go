@@ -10,7 +10,6 @@ import (
 	"sieve/requesthandlers"
 	"sieve/sieve"
 	"sieve/sieve/protocol"
-	"sieve/store"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -44,9 +43,9 @@ type Contract struct {
 	Abilities []string
 	Routes    []Route
 	Commands  []CommandWord
-	// AssetURLPrefix is the served-asset route prefix the store mints. The JS
-	// module builds asset URLs from it, so the concatenation Go serves and the one
-	// the browser requests come from one constant.
+	// AssetURLPrefix is the served-asset route prefix (protocol.AssetURLPrefix).
+	// The JS module builds asset URLs from it, so the concatenation Go serves and
+	// the one the browser requests come from one constant.
 	AssetURLPrefix string
 	// WSSubprotocol is the subprotocol both wires negotiate. The browser half
 	// dials with it, so it is published for the same reason the frame words are:
@@ -69,7 +68,7 @@ func NewContract() (Contract, error) {
 		Topics:         registry.Topics(),
 		Features:       registry.Features(),
 		Abilities:      registry.Abilities(),
-		AssetURLPrefix: store.AssetURLPrefix,
+		AssetURLPrefix: protocol.AssetURLPrefix,
 		WSSubprotocol:  protocol.WSSubprotocol,
 		DeclaredIn:     reflect.TypeOf(protocol.PingFrame{}).PkgPath(),
 	}

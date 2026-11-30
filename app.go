@@ -609,6 +609,38 @@ func (a *App) ShowInFilesByID(id string) error {
 	return a.showInFiles(id)
 }
 
+// OpenAsset opens the asset address names with the desktop's own handler for
+// it when the asset's name is viewable (domain.AssetName.Viewable), and
+// otherwise reveals its file in the file manager, as it does on Windows.
+// address must be the absolute address of an asset of its container; anything
+// else is refused.
+func (a *App) OpenAsset(address string) error {
+	addr, err := domain.ParseAddress(strings.TrimSpace(address))
+	if err != nil {
+		return fmt.Errorf("open asset: %w", err)
+	}
+	if addr.IsContainer() {
+		return fmt.Errorf("open asset: %s names a container, not an asset", address)
+	}
+	if a.Assets == nil {
+		return fmt.Errorf("open asset: no store is open")
+	}
+	asset, err := a.Assets.Asset(addr.Container, addr.Leaf)
+	if err != nil {
+		return fmt.Errorf("open asset: %w", err)
+	}
+	if !domain.AssetName(asset.Key()).Viewable() || goruntime.GOOS == "windows" {
+		return a.showInFiles(asset.ExternalRef())
+	}
+	path := a.resolvePath(asset.ExternalRef())
+	opener := "xdg-open"
+	if goruntime.GOOS == "darwin" {
+		opener = "open"
+	}
+	logger.Debug("OpenAsset", "path", path, "os", goruntime.GOOS)
+	return exec.Command(opener, path).Start()
+}
+
 func (a *App) showInFiles(path string) error {
 	resolved := a.resolvePath(path)
 	info, err := os.Stat(resolved)

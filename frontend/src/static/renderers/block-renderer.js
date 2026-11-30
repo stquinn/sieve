@@ -13,11 +13,13 @@
 //                        false → EXTERNALLY MANAGED: the base places `container`,
 //                        records the claim, skips the hook, and update() skips
 //                        the region permanently.
-//       - options      : { readOnly, drawnBlocks } — see below. A renderer
-//                        handed a DrawnBlocks (drawn-blocks.js) adds itself
-//                        under its block's id when it renders and removes
-//                        itself in destroy(); an override of destroy() calls
-//                        super.destroy().
+//       - options      : { readOnly, drawnBlocks, container } — see below. A
+//                        renderer handed a DrawnBlocks (drawn-blocks.js) adds
+//                        itself under its block's id when it renders and
+//                        removes itself in destroy(); an override of destroy()
+//                        calls super.destroy(). `container` is the uuid of the
+//                        container the block is drawn from, for a renderer with
+//                        no provider to name it; a provider's uuid wins.
 //
 //   READ-ONLY is a FRAMEWORK CONCEPT, not a lens's private arrangement. A block
 //   is drawn read-only when it is a RECORD of something rather than a live thing
@@ -93,6 +95,7 @@ export class BlockRenderer {
   /** @type {((renderer: BlockRenderer, region: string, container: HTMLElement, block: SieveBlock) => boolean)|null} */ #handleBuild
   /** @type {boolean} */ #readOnly = false
   /** @type {import('./drawn-blocks.js').DrawnBlocks|null} */ #drawnBlocks = null
+  /** @type {string} */ #container = ''
   /** @type {Set<string>} */ #external = new Set()
   /** @type {HTMLElement|null} */ #root = null
   /** @type {HTMLElement|null} */ #header = null
@@ -104,7 +107,7 @@ export class BlockRenderer {
    * @param {SieveBlock} block  the typed block
    * @param {import('../contract/container-provider.js').BlockContainerProvider|null} [provider]  omitted for scratch instances
    * @param {(renderer: BlockRenderer, region: string, container: HTMLElement, block: SieveBlock) => boolean} [handleBuild]
-   * @param {{readOnly?: boolean, drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null}} [options]
+   * @param {{readOnly?: boolean, drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null, container?: string}} [options]
    */
   constructor(block, provider, handleBuild, options) {
     if (new.target === BlockRenderer) {
@@ -122,6 +125,7 @@ export class BlockRenderer {
     this.#handleBuild = handleBuild || null
     this.#readOnly = !!(options && options.readOnly)
     this.#drawnBlocks = (options && options.drawnBlocks) || null
+    this.#container = String((options && options.container) || '')
   }
 
   get block() { return this.#block }
@@ -291,12 +295,14 @@ export class BlockRenderer {
   }
 
   /**
-   * The uuid of the container this block is mounted in — what a kind measures
-   * "inside this document" against. '' for a scratch instance, which is mounted
-   * nowhere: a kind reading it must treat everything as elsewhere.
+   * The uuid of the container this block is drawn from — what a kind measures
+   * "inside this document" against and resolves its own asset addresses
+   * against: the provider's, else the `container` option's. '' for a scratch
+   * instance given neither, which is mounted nowhere: a kind reading it must
+   * treat everything as elsewhere.
    * @protected @returns {string}
    */
-  get _container() { return this.#provider ? this.#provider.getUuid() : '' }
+  get _container() { return this.#provider ? this.#provider.getUuid() : this.#container }
 
   /**
    * The ONLY place a kind's semantic verbs become wire schema. Scratch instances
