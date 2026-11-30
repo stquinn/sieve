@@ -74,4 +74,91 @@ describe('SidebarView — mode survives the invalidation refetch', () => {
     expect(d.path).toBe('/ui/views/sidebar/search')
     expect(d.parameters.q).toBeUndefined()
   })
+
+  it('updates data-active attributes in-place without re-rendering markup', () => {
+    sidebar.innerHTML =
+      '<div class="sidebar__content">' +
+      '<button class="sidebar__file" data-ctx-id="doc-1"><span class="sidebar__file-name">Doc 1</span></button>' +
+      '<button class="sidebar__file" data-ctx-id="doc-2"><span class="sidebar__file-name">Doc 2</span></button>' +
+      '<button class="sidebar__file ink-tree__item" data-ctx-id="ink-1"><span class="ink-tree__label">Note 1</span></button>' +
+      '</div>'
+
+    const doc1 = sidebar.querySelector('[data-ctx-id="doc-1"]')
+    const doc2 = sidebar.querySelector('[data-ctx-id="doc-2"]')
+    const ink1 = sidebar.querySelector('[data-ctx-id="ink-1"]')
+
+    view.setActive('doc-2')
+    expect(doc2?.hasAttribute('data-active')).toBe(true)
+    expect(doc1?.hasAttribute('data-active')).toBe(false)
+    expect(ink1?.hasAttribute('data-active')).toBe(false)
+    // DOM reference is strictly preserved (no re-render or replacement)
+    expect(sidebar.querySelector('[data-ctx-id="doc-2"]')).toBe(doc2)
+
+    view.setActive('ink-1')
+    expect(doc2?.hasAttribute('data-active')).toBe(false)
+    expect(ink1?.hasAttribute('data-active')).toBe(true)
+
+    view.setActive('')
+    expect(ink1?.hasAttribute('data-active')).toBe(false)
+    expect(sidebar.querySelectorAll('.sidebar__file[data-active]').length).toBe(0)
+  })
+
+  it('preserves scroll position across #htmx-sidebar swaps', () => {
+    sidebar.innerHTML =
+      '<div class="sidebar__content">' +
+      '<button class="sidebar__file" data-ctx-id="doc-1">Doc 1</button>' +
+      '</div>'
+    const content = /** @type {HTMLElement} */ (sidebar.querySelector('.sidebar__content'))
+    content.scrollTop = 320
+
+    // 1. Before swap: capture scroll position
+    document.dispatchEvent(new CustomEvent('htmx:beforeSwap', {
+      bubbles: true,
+      detail: { target: sidebar }
+    }))
+
+    // 2. Simulate HTMX swap: innerHTML replaced, scroll resets to 0
+    sidebar.innerHTML =
+      '<div class="sidebar__content">' +
+      '<button class="sidebar__file" data-ctx-id="doc-1">Doc 1</button>' +
+      '<button class="sidebar__file" data-ctx-id="doc-2">Doc 2</button>' +
+      '</div>'
+    const newContent = /** @type {HTMLElement} */ (sidebar.querySelector('.sidebar__content'))
+    expect(newContent.scrollTop).toBe(0)
+
+    // 3. After settle: restore captured scroll position
+    document.dispatchEvent(new CustomEvent('htmx:afterSettle', {
+      bubbles: true,
+      detail: { target: sidebar }
+    }))
+
+    expect(newContent.scrollTop).toBe(320)
+  })
+
+  it('re-applies active highlight after #htmx-sidebar settle if activeUuid was set', () => {
+    sidebar.innerHTML =
+      '<div class="sidebar__content">' +
+      '<button class="sidebar__file" data-ctx-id="doc-1">Doc 1</button>' +
+      '</div>'
+    view.setActive('doc-1')
+
+    document.dispatchEvent(new CustomEvent('htmx:beforeSwap', {
+      bubbles: true,
+      detail: { target: sidebar }
+    }))
+
+    // Simulate swap with fresh HTML where data-active is not yet present
+    sidebar.innerHTML =
+      '<div class="sidebar__content">' +
+      '<button class="sidebar__file" data-ctx-id="doc-1">Doc 1</button>' +
+      '</div>'
+
+    document.dispatchEvent(new CustomEvent('htmx:afterSettle', {
+      bubbles: true,
+      detail: { target: sidebar }
+    }))
+
+    const doc1 = sidebar.querySelector('[data-ctx-id="doc-1"]')
+    expect(doc1?.hasAttribute('data-active')).toBe(true)
+  })
 })
