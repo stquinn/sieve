@@ -606,10 +606,8 @@ textarea::selection {
    Neither --sidebar-w nor --editor-top is read for the same reason: where
    .tiptap sits already accounts for both.
 
-   THE DIRECT CHILD ONLY. `.tiptap` is also worn by renderer bodies that want the
-   document's typography (ai-block, command result). They have no gutter to
-   separate, and drawing in their own box would put a stray rule through each
-   one. */
+   THE DIRECT CHILD ONLY. A `.tiptap` nested in another host (the Ask composer)
+   has no gutter to separate. */
 #tiptap-mount > .tiptap::before {
   content: '';
   position: absolute;
@@ -665,7 +663,8 @@ textarea::selection {
 /* ── Spacing ─────────────────────────────────────────────────────────── */
 
 .tiptap > * + * { margin-top: 0.4em; }
-.tiptap p { margin: 0; }
+.sieve-typeset .sieve-block__content > * + p { margin-top: 0.4em; }
+.sieve-typeset p { margin: 0; }
 
 .markdown-editor {
   flex: 1;
@@ -685,25 +684,25 @@ textarea::selection {
 
 /* ── Headings ─────────────────────────────────────────────────────────── */
 
-.tiptap h1, .tiptap h2, .tiptap h3 {
+.sieve-typeset h1, .sieve-typeset h2, .sieve-typeset h3 {
   font-weight: 600;
   line-height: 1.3;
   color: var(--theme-text);
   margin-top: 1.4em;
   margin-bottom: 0;
 }
-.tiptap h1 { font-size: 1.6em; color: var(--theme-accentPrimary); }
-.tiptap h2 { font-size: 1.2em; color: var(--theme-accentCyan); }
-.tiptap h3 { font-size: 1.05em; color: var(--theme-accentGreen); }
+.sieve-typeset h1 { font-size: 1.6em; color: var(--theme-accentPrimary); }
+.sieve-typeset h2 { font-size: 1.2em; color: var(--theme-accentCyan); }
+.sieve-typeset h3 { font-size: 1.05em; color: var(--theme-accentGreen); }
 
 /* ── Inline ───────────────────────────────────────────────────────────── */
 
-.tiptap strong { color: var(--theme-accentYellow); font-weight: 600; }
-.tiptap em { color: var(--theme-accentPurple); }
-.tiptap a { color: var(--theme-accentPrimary); text-decoration: none; border-bottom: 1px solid var(--theme-border2); }
-.tiptap a:hover { border-bottom-color: var(--theme-accentPrimary); }
+.sieve-typeset strong { color: var(--theme-accentYellow); font-weight: 600; }
+.sieve-typeset em { color: var(--theme-accentPurple); }
+.sieve-typeset a { color: var(--theme-accentPrimary); text-decoration: none; border-bottom: 1px solid var(--theme-border2); }
+.sieve-typeset a:hover { border-bottom-color: var(--theme-accentPrimary); }
 
-.tiptap code {
+.sieve-typeset code {
   background: var(--theme-bgAlt);
   color: var(--theme-accentGreen);
   padding: 0.1em 0.35em;
@@ -718,7 +717,7 @@ textarea::selection {
 
 /* ── Blockquote ──────────────────────────────────────────────────────── */
 
-.tiptap blockquote {
+.sieve-typeset blockquote {
   border-left: 2px solid var(--theme-border2);
   margin: 0;
   padding: 0.1em 1em;
@@ -728,33 +727,33 @@ textarea::selection {
 
 /* ── Lists ───────────────────────────────────────────────────────────── */
 
-.tiptap ul:not([data-type="taskList"]), .tiptap ol {
+.sieve-typeset ul:not([data-type="taskList"]), .sieve-typeset ol {
   list-style: none;
   padding-left: 0;
   margin: 0.5rem 0;
 }
 
-.tiptap ol {
+.sieve-typeset ol {
   counter-reset: tiptap-counter;
 }
 
-.tiptap ul:not([data-type="taskList"]) > li,
-.tiptap ol > li {
+.sieve-typeset ul:not([data-type="taskList"]) > li,
+.sieve-typeset ol > li {
   position: relative;
   padding-left: 2rem;
   margin-bottom: 0.25rem;
 }
 
-.tiptap ul:not([data-type="taskList"]) > li:last-child,
-.tiptap ol > li:last-child {
+.sieve-typeset ul:not([data-type="taskList"]) > li:last-child,
+.sieve-typeset ol > li:last-child {
   margin-bottom: 0;
 }
 
-.tiptap li > p {
+.sieve-typeset li > p {
   margin: 0;
 }
 
-.tiptap ul:not([data-type="taskList"]) > li::before {
+.sieve-typeset ul:not([data-type="taskList"]) > li::before {
   content: "•";
   position: absolute;
   top: 0;          /* pin vertically — WebKit resolves top:auto (static pos) to a line below the text; Blink doesn't */
@@ -763,11 +762,11 @@ textarea::selection {
   text-align: left;
 }
 
-.tiptap ol > li {
+.sieve-typeset ol > li {
   counter-increment: tiptap-counter;
 }
 
-.tiptap ol > li::before {
+.sieve-typeset ol > li::before {
   content: counter(tiptap-counter) ".";
   position: absolute;
   top: 0;          /* pin vertically — WebKit resolves top:auto (static pos) to a line below the text; Blink doesn't */
@@ -777,23 +776,23 @@ textarea::selection {
 }
 
 /* Task lists */
-.tiptap ul[data-type="taskList"] {
+.sieve-typeset ul[data-type="taskList"] {
   list-style: none;
   padding: 0;
 }
 
-.tiptap ul[data-type="taskList"] li {
+.sieve-typeset ul[data-type="taskList"] li {
   display: flex !important;
   align-items: flex-start;
   margin-bottom: 0.25rem;
 }
 
 /* Override the custom line-numbering from App.tsx/CSS for task items */
-.tiptap ul[data-type="taskList"] li::before {
+.sieve-typeset ul[data-type="taskList"] li::before {
   content: none !important;
 }
 
-.tiptap ul[data-type="taskList"] li > label {
+.sieve-typeset ul[data-type="taskList"] li > label {
   flex: 0 0 auto;
   margin-right: 0.6rem;
   user-select: none;
@@ -803,11 +802,11 @@ textarea::selection {
   padding-top: 5px; /* Alignment fix for the checkbox */
 }
 
-.tiptap ul[data-type="taskList"] li > div {
+.sieve-typeset ul[data-type="taskList"] li > div {
   flex: 1 1 auto;
 }
 
-.tiptap ul[data-type="taskList"] li > label input[type="checkbox"] {
+.sieve-typeset ul[data-type="taskList"] li > label input[type="checkbox"] {
   appearance: none;
   background-color: transparent;
   width: 1.1rem;
@@ -822,17 +821,17 @@ textarea::selection {
   transition: all 0.1s ease;
 }
 
-.tiptap ul[data-type="taskList"] li > label input[type="checkbox"]:hover {
+.sieve-typeset ul[data-type="taskList"] li > label input[type="checkbox"]:hover {
   border-color: var(--theme-accentPrimary);
   background-color: color-mix(in srgb, var(--theme-accentPrimary) 10%, transparent);
 }
 
-.tiptap ul[data-type="taskList"] li > label input[type="checkbox"]:checked {
+.sieve-typeset ul[data-type="taskList"] li > label input[type="checkbox"]:checked {
   background-color: var(--theme-accentPrimary);
   border-color: var(--theme-accentPrimary);
 }
 
-.tiptap ul[data-type="taskList"] li > label input[type="checkbox"]:checked::after {
+.sieve-typeset ul[data-type="taskList"] li > label input[type="checkbox"]:checked::after {
   content: '';
   width: 0.3rem;
   height: 0.6rem;
@@ -842,7 +841,7 @@ textarea::selection {
   display: block;
 }
 
-.tiptap ul[data-type="taskList"] li[data-checked="true"] > div {
+.sieve-typeset ul[data-type="taskList"] li[data-checked="true"] > div {
   color: var(--theme-muted);
   text-decoration: line-through;
   opacity: 0.8;
@@ -877,7 +876,7 @@ textarea::selection {
 /* Normal state: always visible as AI-targeted — dashed amber underline.  */
 /* Active state: prominent pill/badge when parent block-anchor is focused. */
 
-.tiptap mark {
+.sieve-typeset mark {
   background: transparent;
   border-radius: 3px;
   text-decoration: underline;
@@ -899,7 +898,7 @@ textarea::selection {
   text-decoration: none;
 }
 
-.tiptap .code-block-wrapper {
+.sieve-typeset .code-block-wrapper {
   margin-top: 0.5em;
   margin-bottom: 0.5em;
 }
@@ -1159,7 +1158,7 @@ pre.tiptap-code-block code {
 
 /* ── Code blocks ─────────────────────────────────────────────────────── */
 
-.tiptap .code-block {
+.sieve-typeset .code-block {
   display: flex;
   background: var(--theme-bgDark);
   border: 1px solid var(--theme-border);
@@ -1173,7 +1172,7 @@ pre.tiptap-code-block code {
   transition: background 0.2s ease, border-color 0.2s ease;
 }
 
-.tiptap .code-block__gutter {
+.sieve-typeset .code-block__gutter {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -1186,12 +1185,12 @@ pre.tiptap-code-block code {
   flex-shrink: 0;
 }
 
-.tiptap .code-block__gutter span {
+.sieve-typeset .code-block__gutter span {
   display: block;
   line-height: 1.6;
 }
 
-.tiptap .code-block code {
+.sieve-typeset .code-block code {
   flex: 1;
   min-width: 0;
   display: block;
@@ -1207,33 +1206,36 @@ pre.tiptap-code-block code {
 
 /* ── Tables ──────────────────────────────────────────────────────────── */
 
-.tiptap table {
+.sieve-typeset table {
   border-collapse: collapse;
   width: 100%;
   margin-top: 0.5em;
   font-size: 0.9em;
 }
 
-.tiptap table th,
-.tiptap table td {
-  border: 1px solid var(--theme-border2);
+.sieve-typeset table th,
+.sieve-typeset table td {
+  border: 1px solid color-mix(in srgb, var(--theme-text) 20%, transparent);
   padding: 0.4em 0.75em;
   text-align: left;
   vertical-align: top;
 }
 
-.tiptap table th {
-  background: var(--theme-bgAlt);
+/* The cell border, the header band and the stripe are --theme-text mixed into
+   transparent, so they tint whatever ground the table sits on: the note, a chat
+   bubble, the Ask composer, the command popup. */
+.sieve-typeset table th {
+  background: color-mix(in srgb, var(--theme-text) 10%, transparent);
   color: var(--theme-text);
   font-weight: 600;
 }
 
-.tiptap table td {
+.sieve-typeset table td {
   color: var(--theme-textDim);
 }
 
-.tiptap table tr:nth-child(even) td {
-  background: var(--theme-bgDark);
+.sieve-typeset table tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--theme-text) 5%, transparent);
 }
 
 /* Cell selection. prosemirror-tables marks every cell of a CellSelection with
@@ -2196,22 +2198,6 @@ pre.tiptap-code-block code {
   background: color-mix(in srgb, var(--quote-accent) var(--quote-tint-strength), transparent);
   color: var(--theme-text);
   font-style: normal;
-}
-
-/* The base table rules (.tiptap table th / tr:nth-child(even) td) assume
-   --theme-bg as their ground — the note editor's, not this box's. Re-toned
-   here the same direction-agnostic way: --theme-text mixed into whichever
-   ground a band actually sits on, at two strengths so header and stripe stay
-   ordered above the plain fill, guaranteed high-contrast in either a dark or
-   a hypothetical light theme because it is the app's own read-against-ground
-   colour. Code blocks and inline code are NOT re-based: both keep their own
-   gutter/border or a lighter --theme-bgAlt fill that already reads distinctly
-   against --ask-composer-bg in every shipped theme — nothing here collides. */
-.ask-panel .ask-popup__input .tiptap table th {
-  background: color-mix(in srgb, var(--theme-text) 10%, var(--ask-composer-bg));
-}
-.ask-panel .ask-popup__input .tiptap table tr:nth-child(even) td {
-  background: color-mix(in srgb, var(--theme-text) 5%, var(--ask-composer-bg));
 }
 
 .ask-panel .ask-popup__footer {

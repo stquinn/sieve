@@ -97,10 +97,9 @@ export class TranscriptSurface extends AbstractSurface {
     outline-offset: 1px;
   }
 
-  .ink-transcript__blocks.tiptap {
-    min-height: 0;
-    padding: 0;
-    max-width: none;
+  .ink-transcript__blocks {
+    font-family: var(--theme-editorFont, inherit);
+    line-height: var(--theme-editorLineHeight, 1.75);
   }
 
   .ink-transcript__blocks > .ai-block__element + .ai-block__element { margin-top: 0.75rem; }
@@ -168,7 +167,7 @@ export class TranscriptSurface extends AbstractSurface {
     this.#newDocument = this.#button('new-document', 'New document', 'Make an ordinary document from this transcript')
     this.#transcribeButton = this.#button('transcribe', 'Transcribe this page', '')
     this.#bar.append(this.#notice, this.#status.element, this.#newDocument, this.#transcribeButton)
-    this.#blocks = this.#element('div', 'ink-transcript__blocks tiptap')
+    this.#blocks = this.#element('div', 'ink-transcript__blocks')
     this.#syncing.element.hidden = true
     page.append(this.#bar, this.#blocks, this.#syncing.element)
     body.append(page)

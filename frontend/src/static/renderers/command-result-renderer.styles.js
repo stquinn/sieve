@@ -63,12 +63,6 @@ export const commandResultStyles = /* css */ `
     border-color: color-mix(in srgb, var(--theme-accentRed) 40%, transparent);
   }
 
-  /* Reset tiptap defaults for the popup-hosted body renderer. */
-  .command-result .tiptap {
-    min-height: 0;
-    padding: 0;
-  }
-
   /* A literal \`---\` in a response is a real markdown hr; render it subtly. */
   .command-result hr {
     border: none;

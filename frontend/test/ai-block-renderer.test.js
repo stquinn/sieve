@@ -95,7 +95,7 @@ describe('AiBlockRenderer (Phase 3 — bare-page DoD)', () => {
     const { renderer, dom } = mount(REPRESENTATIVE_ATTRS)
     document.body.appendChild(dom)
 
-    expect(dom.className).toBe('sieve-ai-block ai-block')
+    expect(dom.className).toBe('sieve-ai-block ai-block sieve-typeset')
     expect(dom.getAttribute('data-id')).toBe('ai-a1b2')
     expect(dom.getAttribute('data-ai-ref')).toBe('wc-c3d4,ai-e5f6')
 
@@ -105,7 +105,7 @@ describe('AiBlockRenderer (Phase 3 — bare-page DoD)', () => {
     // The PURE renderer fills the title (question) + body (answer) itself.
     const title = dom.querySelector('.sieve-block__heading')
     expect(title?.textContent).toContain('What does this function do?')
-    const body = dom.querySelector('.sieve-block__content.tiptap')
+    const body = Array.from(dom.children).find((c) => c.classList.contains('sieve-block__content'))
     expect(body).toBeTruthy()
     expect(renderer.body).toBe(body)
     expect(body?.textContent).toContain('It parses the fence')
@@ -338,14 +338,14 @@ describe('AiBlockRenderer — the answer the body shows', () => {
   })
 
   it('the drawn body carries the answer the list composed', () => {
-    const { dom } = mount({
+    const { renderer } = mount({
       ...REPRESENTATIVE_ATTRS,
       answer: [
         { kind: 'prose', attrs: { content: 'The pool was exhausted first.' } },
         { kind: 'code', attrs: { language: 'go', source: 'func backoff() {}' } },
       ],
     })
-    const content = dom.querySelector('.sieve-block__content.tiptap')
+    const content = renderer.body
     expect(content?.textContent).toContain('The pool was exhausted first.')
     expect(content?.querySelector('code')?.textContent).toContain('func backoff() {}')
   })
@@ -652,7 +652,7 @@ describe('AiBlockRenderer — @mentions inside the question', () => {
   })
 
   it('only the QUESTION is marked — the answer is prose the AI wrote', () => {
-    const { dom } = mount({
+    const { renderer, dom } = mount({
       ...REPRESENTATIVE_ATTRS,
       question: 'Summarise @Auth Design',
       answer: prose('The @Auth Design note says retries are capped.'),
@@ -661,7 +661,7 @@ describe('AiBlockRenderer — @mentions inside the question', () => {
     expect(mentions(heading(dom))).toEqual(['@Auth Design'])
     // The ANSWER body specifically: a prose element drawn inside the question
     // wears the framework's content class too, so the class alone names both.
-    expect(dom.querySelectorAll('.sieve-block__content.tiptap .ai-block__mention').length).toBe(0)
+    expect(/** @type {HTMLElement} */ (renderer.body).querySelectorAll('.ai-block__mention').length).toBe(0)
   })
 
   it('update() marks the question when the server\'s attachments arrive after the block', () => {

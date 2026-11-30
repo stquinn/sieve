@@ -80,6 +80,16 @@ export class BlockRenderer {
    */
   static rootClass = ''
 
+  /**
+   * The document typography scope: the class every renderer root wears beside
+   * its rootClass, and the editor root wears too, so that a block reads the same
+   * drawn inside ProseMirror or out of it. The editor-only rules (caret,
+   * placeholder, root box) stay on `.tiptap`; every typography rule in
+   * editor.css is written against this class.
+   * @returns {string}
+   */
+  static get TYPESET_CLASS() { return 'sieve-typeset' }
+
   /** @type {SieveBlock} */ #block
   /** @type {import('../contract/container-provider.js').BlockContainerProvider|null} */ #provider
   /** @type {((renderer: BlockRenderer, region: string, container: HTMLElement, block: SieveBlock) => boolean)|null} */ #handleBuild
@@ -149,7 +159,7 @@ export class BlockRenderer {
     if (this.#root) return this.#root   // guard against a double render()
     const root = document.createElement('div')
     const cls = /** @type {typeof BlockRenderer} */ (this.constructor).rootClass
-    if (cls) root.className = cls
+    root.className = cls ? `${cls} ${BlockRenderer.TYPESET_CLASS}` : BlockRenderer.TYPESET_CLASS
     if (this.id) root.setAttribute('data-id', this.id)
     if (this.#block.kind) root.setAttribute('data-kind', this.#block.kind)
     this.#root = root

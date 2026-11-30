@@ -4,10 +4,8 @@
 // `--quote-*` tokens it reads are owned by editor.css's `:root`. A tint is a
 // STRENGTH mixed in the rule that paints, as the `--chip-*` set's is.
 //
-// A message sets its own face, the theme's UI face, and the answer's `.tiptap`
-// typography inherits it: `.tiptap` carries the note editor's face, a monospace
-// stack in every shipped theme. A message sets no margin of its own: the
-// spacing between messages is the thread's.
+// A message sets its own face, the theme's UI face. A message sets no margin of
+// its own: the spacing between messages is the thread's.
 //
 // The actions are hidden by opacity, never by display or visibility, so they
 // stay in the tab order and focusing one shows them. A block's Copy is shown by
@@ -71,16 +69,11 @@ export const chatMessageStyles = /* css */ `
     border-top: none;
   }
 
-  /* The answer: left, the column's whole width, and no container of its own. It
-     wears .tiptap for the document's prose typography, and these rules undo
-     what .tiptap is for in a note: the editor's face, its rail and its height. */
-  .chat-message--answer > .chat-message__body.tiptap {
+  /* The answer: left, the column's whole width, and no container of its own. */
+  .chat-message--answer > .chat-message__body {
     width: 100%;
-    margin: 0;
-    padding: 0;
-    min-height: 0;
-    font-family: inherit;
     line-height: 1.62;
+    color: var(--theme-text);
   }
 
   .chat-message--answer > .chat-message__body > .ai-block__element {

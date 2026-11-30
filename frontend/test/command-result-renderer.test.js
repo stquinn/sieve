@@ -5,6 +5,8 @@
 // + status badge, title, sanctioned-markdown body). copyText() prefers the raw
 // `primary` value, falling back to the markdown body.
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
 import MarkdownIt from 'markdown-it'
 import { CommandResultRenderer } from '../src/static/renderers/command-result-renderer.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
@@ -77,7 +79,7 @@ describe('CommandResultRenderer (bare-page DoD)', () => {
     const { renderer, dom } = mount(UUID_ATTRS)
     document.body.appendChild(dom)
 
-    expect(dom.className).toBe('sieve-command-result command-result')
+    expect(dom.className).toBe('sieve-command-result command-result sieve-typeset')
     expect(dom.getAttribute('data-id')).toBe('c-uuid-1')
     expect(dom.getAttribute('data-kind')).toBe('command-result')
 
@@ -91,11 +93,28 @@ describe('CommandResultRenderer (bare-page DoD)', () => {
     const title = dom.querySelector('.sieve-block__heading')
     expect(title?.textContent).toContain('🔑 UUID v4')
 
-    const body = dom.querySelector('.sieve-block__content.tiptap')
+    const body = dom.querySelector('.sieve-block__content')
     expect(renderer.body).toBe(body)
     // Fenced code renders as a code block, not the literal ``` fence text.
     expect(body?.querySelector('pre code')).toBeTruthy()
     expect(body?.textContent).toContain('123e4567-e89b-42d3-a456-426614174000')
+  })
+
+  // Outside the editor no `.tiptap > * + *` spaces a body's paragraphs, and
+  // `.sieve-typeset p` zeroes their own margins: the typography scope owns the gap.
+  it('parts the paragraphs of a body with the document gap, under the real editor.css', () => {
+    const sheet = document.createElement('style')
+    sheet.textContent = fs.readFileSync(path.resolve(process.cwd(), 'src/static/editor.css'), 'utf8')
+    document.head.appendChild(sheet)
+    try {
+      const { dom } = mount({ ...UUID_ATTRS, response: 'one\n\ntwo' })
+      document.body.appendChild(dom)
+      const [first, second] = Array.from(/** @type {Element} */ (dom.querySelector('.sieve-block__content')).children)
+      expect(getComputedStyle(first).marginTop).toBe('0px')
+      expect(getComputedStyle(second).marginTop).toBe('6.4px') // 0.4em of the 16px body
+    } finally {
+      sheet.remove()
+    }
   })
 
   it('empty title hides the heading region (no divider chrome)', () => {
@@ -109,7 +128,7 @@ describe('CommandResultRenderer (bare-page DoD)', () => {
     const badge = dom.querySelector('.command-result__badge')
     expect(badge?.className).toContain('command-result__badge--error')
     expect(badge?.textContent).toBe('ERROR')
-    const body = dom.querySelector('.sieve-block__content.tiptap')
+    const body = dom.querySelector('.sieve-block__content')
     expect(body?.textContent).toContain('expected 3 dot-separated parts')
   })
 
@@ -135,7 +154,7 @@ describe('CommandResultRenderer (bare-page DoD)', () => {
     expect(badgeAfter).toBe(badgeBefore) // same element, patched in place
     expect(badgeAfter?.textContent).toBe('DONE')
     expect(dom.querySelector('.sieve-block__heading')?.textContent).toContain('Current Date & Time')
-    expect(dom.querySelector('.sieve-block__content.tiptap')?.textContent).toContain('the answer')
+    expect(dom.querySelector('.sieve-block__content')?.textContent).toContain('the answer')
   })
 
   it('destroy() is safe to call and does not throw (base no-op)', () => {

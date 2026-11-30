@@ -51,7 +51,7 @@ export class CommandResultRenderer extends BlockRenderer {
   /** The response/error BODY, self-filled via sanctioned markdown. @returns {HTMLElement} */
   buildBody() {
     this.#contentEl = document.createElement('div')
-    this.#contentEl.className = 'sieve-block__content tiptap' // tiptap class → shared markdown styling
+    this.#contentEl.className = 'sieve-block__content'
     this.fillBody(this.#contentEl, this.bodyMarkdown())
     return this.#contentEl
   }

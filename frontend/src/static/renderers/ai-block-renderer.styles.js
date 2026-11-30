@@ -52,7 +52,8 @@ export const aiBlockStyles = /* css */ `
     z-index: 5;
   }
 
-  /* Reset tiptap defaults for the internal ai-block AST renderer */
+  /* In a note the body is the node view's ProseMirror contentDOM and wears
+     .tiptap, the editor root's class; it takes none of the root's box. */
   .ai-block .tiptap {
     min-height: 0;
     padding: 0;
@@ -145,11 +146,10 @@ export const aiBlockStyles = /* css */ `
     margin-bottom: 0;
   }
 
-  /* Rendered markdown outside a .tiptap surface keeps the browser's own
-     paragraph margins. The heading region promises no leading or trailing
-     margin, but its rules reach only its DIRECT children, and an element's text
-     is two levels in — so the promise is re-made where the text actually is.
-     Inner paragraphs keep their margins: those separate prose from prose. */
+  /* The heading region promises no leading or trailing margin, but its rules
+     reach only its DIRECT children, and an element's text is two levels in, so
+     the promise is re-made where the text actually is: a heading or a list keeps
+     its own margins under .sieve-typeset. */
   .ai-block__question .sieve-block__content > :first-child {
     margin-top: 0;
   }
@@ -226,7 +226,7 @@ export const aiBlockStyles = /* css */ `
   }
 
   /* A prose element drawn as a record keeps the document's prose rhythm, which
-     its .tiptap ancestor gives it; only its first child's leading margin and
+     its .sieve-typeset ancestor gives it; only its first child's leading margin and
      its last child's trailing one go, so the row's gap is the only space at its
      edges. */
   .ai-block > .sieve-block__content > .ai-block__element .sieve-block__content > :first-child {

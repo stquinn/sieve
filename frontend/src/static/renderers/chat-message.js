@@ -179,7 +179,6 @@ export class ChatMessage {
       bubble.append(this.#body, this.#attachments)
       root.append(bubble)
     } else {
-      this.#body.classList.add('tiptap')
       this.#status = ChatMessage.#part('div', 'status')
       root.append(this.#body, this.#status)
     }

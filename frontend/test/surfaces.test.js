@@ -1004,6 +1004,11 @@ describe('WysiwygSurface mount lifecycle (P2.B, recording bundle)', () => {
     expect(ed.options.editorProps.handleDOMEvents.click).toBeUndefined()
   })
 
+  it('the editor root wears the document typography scope beside .tiptap', () => {
+    const { ed } = mountWy()
+    expect(ed.options.editorProps.attributes.class).toBe('sieve-typeset')
+  })
+
   it('mount stamps the parent Editor onto the pane as sieveHost (the NodeView→Editor handle)', () => {
     // A block capability (ctx.getEditor) reaches the Editor through
     // editorPane.sieveHost — the pane the surface built, stamped with its host.

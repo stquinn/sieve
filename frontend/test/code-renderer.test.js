@@ -65,7 +65,7 @@ describe('CodeRenderer (bare-page DoD)', () => {
     const { dom } = mount({ id: 'cd-test', source: 'const x = 1', language: 'js' })
     document.body.appendChild(dom)
 
-    expect(dom.className).toBe('sieve-block sieve-block--code')
+    expect(dom.className).toBe('sieve-block sieve-block--code sieve-typeset')
     expect(dom.querySelector('.sieve-block__body')).toBeTruthy()
     expect(dom.querySelector('.sieve-block__gutter')).toBeTruthy()
     expect(dom.querySelector('.sieve-block__code-area')).toBeTruthy()

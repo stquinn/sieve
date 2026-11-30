@@ -91,7 +91,7 @@ describe('DiagramRenderer (Phase 2 pilot — bare-page DoD)', () => {
     const { dom } = mount({ id: 'di-test', source: 'flowchart TD\n  A --> B', diagramType: 'mermaid', mode: 'edit' })
     document.body.appendChild(dom)
 
-    expect(dom.className).toBe('sieve-block sieve-block--diagram')
+    expect(dom.className).toBe('sieve-block sieve-block--diagram sieve-typeset')
     expect(dom.querySelector('.sieve-block__body')).toBeTruthy()
     expect(dom.querySelector('.sieve-block__gutter')).toBeTruthy()
     expect(/** @type {HTMLElement} */ (dom.querySelector('.sieve-block__body')).hidden).toBe(false)

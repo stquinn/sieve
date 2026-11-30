@@ -64,7 +64,7 @@ describe('LogRenderer (bare-page DoD)', () => {
     const { dom } = mount({ id: 'lg-test', source: 'line one', mode: 'raw' })
     document.body.appendChild(dom)
 
-    expect(dom.className).toBe('sieve-block sieve-block--log')
+    expect(dom.className).toBe('sieve-block sieve-block--log sieve-typeset')
     expect(dom.classList.contains('sieve-block--code')).toBe(false)
     expect(dom.querySelector('.sieve-block__body')).toBeTruthy()
     expect(dom.querySelector('.sieve-block__gutter')).toBeTruthy()
