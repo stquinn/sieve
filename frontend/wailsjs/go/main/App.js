@@ -10,6 +10,10 @@ export function CreateVault() {
   return window['go']['main']['App']['CreateVault']();
 }
 
+export function ExportAsset(arg1) {
+  return window['go']['main']['App']['ExportAsset'](arg1);
+}
+
 export function GetActiveUUID() {
   return window['go']['main']['App']['GetActiveUUID']();
 }
@@ -28,6 +32,10 @@ export function PickDirectory() {
 
 export function Quit() {
   return window['go']['main']['App']['Quit']();
+}
+
+export function RevealAsset(arg1) {
+  return window['go']['main']['App']['RevealAsset'](arg1);
 }
 
 export function SelectVault() {

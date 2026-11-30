@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -609,25 +610,33 @@ func (a *App) ShowInFilesByID(id string) error {
 	return a.showInFiles(id)
 }
 
+func (a *App) assetAt(address string) (store.AssetStorable, error) {
+	addr, err := domain.ParseAddress(strings.TrimSpace(address))
+	if err != nil {
+		return nil, fmt.Errorf("open asset: %w", err)
+	}
+	if addr.IsContainer() {
+		return nil, fmt.Errorf("open asset: %s names a container, not an asset", address)
+	}
+	if a.Assets == nil {
+		return nil, fmt.Errorf("open asset: no store is open")
+	}
+	asset, err := a.Assets.Asset(addr.Container, addr.Leaf)
+	if err != nil {
+		return nil, fmt.Errorf("open asset: %w", err)
+	}
+	return asset, nil
+}
+
 // OpenAsset opens the asset address names with the desktop's own handler for
 // it when the asset's name is viewable (domain.AssetName.Viewable), and
 // otherwise reveals its file in the file manager, as it does on Windows.
 // address must be the absolute address of an asset of its container; anything
 // else is refused.
 func (a *App) OpenAsset(address string) error {
-	addr, err := domain.ParseAddress(strings.TrimSpace(address))
+	asset, err := a.assetAt(address)
 	if err != nil {
-		return fmt.Errorf("open asset: %w", err)
-	}
-	if addr.IsContainer() {
-		return fmt.Errorf("open asset: %s names a container, not an asset", address)
-	}
-	if a.Assets == nil {
-		return fmt.Errorf("open asset: no store is open")
-	}
-	asset, err := a.Assets.Asset(addr.Container, addr.Leaf)
-	if err != nil {
-		return fmt.Errorf("open asset: %w", err)
+		return err
 	}
 	if !domain.AssetName(asset.Key()).Viewable() || goruntime.GOOS == "windows" {
 		return a.showInFiles(asset.ExternalRef())
@@ -641,6 +650,38 @@ func (a *App) OpenAsset(address string) error {
 	return exec.Command(opener, path).Start()
 }
 
+// RevealAsset reveals the asset file for address in the desktop's file manager.
+func (a *App) RevealAsset(address string) error {
+	asset, err := a.assetAt(address)
+	if err != nil {
+		return err
+	}
+	return a.showInFiles(asset.ExternalRef())
+}
+
+// ExportAsset prompts the user to save the asset file for address to the filesystem
+// via a native save file dialog and writes the asset body.
+func (a *App) ExportAsset(address string) error {
+	if a.ctx == nil {
+		return fmt.Errorf("app context not initialized")
+	}
+	asset, err := a.assetAt(address)
+	if err != nil {
+		return err
+	}
+	chosen, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		DefaultFilename: asset.Key(),
+		Title:           "Export",
+	})
+	if err != nil {
+		return err
+	}
+	if chosen == "" {
+		return nil
+	}
+	return os.WriteFile(chosen, asset.Body(), 0o644)
+}
+
 func (a *App) showInFiles(path string) error {
 	resolved := a.resolvePath(path)
 	info, err := os.Stat(resolved)
@@ -648,18 +689,32 @@ func (a *App) showInFiles(path string) error {
 		return err
 	}
 	var cmd *exec.Cmd
-	if goruntime.GOOS == "darwin" {
+	switch goruntime.GOOS {
+	case "darwin":
 		if info.IsDir() {
 			cmd = exec.Command("open", resolved)
 		} else {
 			cmd = exec.Command("open", "-R", resolved)
 		}
-	} else {
-		dir := resolved
-		if !info.IsDir() {
-			dir = filepath.Dir(resolved)
+	case "windows":
+		if info.IsDir() {
+			cmd = exec.Command("explorer", resolved)
+		} else {
+			cmd = exec.Command("explorer", "/select,"+resolved)
 		}
-		cmd = exec.Command("xdg-open", dir)
+	default:
+		if info.IsDir() {
+			cmd = exec.Command("xdg-open", resolved)
+		} else {
+			abs, err := filepath.Abs(resolved)
+			if err == nil {
+				fileURI := "file://" + (&url.URL{Path: abs}).EscapedPath()
+				if err := exec.Command("gdbus", "call", "--session", "--dest", "org.freedesktop.FileManager1", "--object-path", "/org/freedesktop/FileManager1", "--method", "org.freedesktop.FileManager1.ShowItems", fmt.Sprintf("['%s']", fileURI), "").Run(); err == nil {
+					return nil
+				}
+			}
+			cmd = exec.Command("xdg-open", filepath.Dir(resolved))
+		}
 	}
 	logger.Debug("ShowInFiles", "path", resolved, "os", goruntime.GOOS)
 	return cmd.Start()

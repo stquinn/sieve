@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	goruntime "runtime"
 	"sort"
 	"strings"
@@ -23,21 +24,41 @@ func TestPickDirectory_RequiresContext(t *testing.T) {
 	}
 }
 
-// OpenAsset hands a file to the desktop only once it has found it as an asset;
-// every address that cannot name one is refused before anything is run.
+func TestExportAsset_RequiresContext(t *testing.T) {
+	err := (&App{}).ExportAsset("sieve://0198c1a0-0001-7000-8000-000000000001/report.pdf")
+	if err == nil {
+		t.Fatal("ExportAsset with nil ctx = nil error, want an error (must not dereference a nil runtime ctx)")
+	}
+}
+
+// OpenAsset, RevealAsset and ExportAsset hand a file to the desktop or save dialog
+// only once it has found it as an asset; every address that cannot name one is
+// refused before anything is run.
 func TestOpenAsset_RefusesWhatIsNotAnAsset(t *testing.T) {
 	const container = "0198c1a0-0001-7000-8000-000000000001"
-	for _, tc := range []struct{ name, address, want string }{
+	cases := []struct{ name, address, want string }{
 		{"not an address", "report.pdf", "malformed address"},
 		{"a relative address", "/report.pdf", "malformed address"},
 		{"a container", "sieve://" + container, "names a container"},
 		{"no store open", "sieve://" + container + "/report.pdf", "no store is open"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := (&App{}).OpenAsset(tc.address); err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("OpenAsset(%q) = %v, want an error carrying %q", tc.address, err, tc.want)
-			}
-		})
+	}
+	verbs := []struct {
+		name string
+		call func(*App, string) error
+	}{
+		{"OpenAsset", (*App).OpenAsset},
+		{"RevealAsset", (*App).RevealAsset},
+		{"ExportAsset", (*App).ExportAsset},
+	}
+	for _, tc := range cases {
+		for _, v := range verbs {
+			t.Run(v.name+"/"+tc.name, func(t *testing.T) {
+				app := &App{ctx: context.Background()}
+				if err := v.call(app, tc.address); err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("%s(%q) = %v, want an error carrying %q", v.name, tc.address, err, tc.want)
+				}
+			})
+		}
 	}
 }
 
