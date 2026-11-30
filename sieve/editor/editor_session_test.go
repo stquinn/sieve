@@ -550,11 +550,13 @@ func TestChatSession_TheListOnlyGrows(t *testing.T) {
 // last question: the earlier ones settle FOLDED, pointing at it, and the client
 // is told so; the run's QUESTION holds them all with the settled turn in its
 // THREAD. It is the same when the chat is closed before the answer settles: the
-// settle opens the chat, runs the batch and closes it again. Exchanges left
-// waiting on disk go the same way when the chat is next opened.
+// settle opens the chat, runs the batch and closes it again. A chat reopened
+// before the answer settles does not run that answer again: it is still running.
+// Exchanges left waiting on disk go the same way when the chat is next opened.
 func TestChatSession_AsksWhileAnsweringGoAsOneRun(t *testing.T) {
-	for _, closes := range []bool{false, true} {
-		t.Run(fmt.Sprint("closed before it settles: ", closes), func(t *testing.T) {
+	for _, before := range []string{"stays open", "closes", "closes and reopens"} {
+		closes := before == "closes"
+		t.Run("before it settles the chat "+before, func(t *testing.T) {
 			type run struct{ block, input string }
 			var mu sync.Mutex
 			var runs []run
@@ -590,8 +592,13 @@ func TestChatSession_AsksWhileAnsweringGoAsOneRun(t *testing.T) {
 			if blocks, _ := es.Blocks(uuid); blocks[1].Status() != block.BlockStatusPending || blocks[2].Status() != block.BlockStatusPending {
 				t.Errorf("asked while answering: %s, %s, want both PENDING", blocks[1].Status(), blocks[2].Status())
 			}
-			if closes {
+			if before != "stays open" {
 				es.Close(uuid)
+			}
+			if before == "closes and reopens" {
+				if err := es.Open(uuid); err != nil {
+					t.Fatalf("reopen while answering: %v", err)
+				}
 			}
 			close(release)
 			es.WaitForJobs()
