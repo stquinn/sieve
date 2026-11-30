@@ -141,13 +141,11 @@ func (t MediaType) Family() string {
 }
 
 // opensPassively reports whether a desktop handler for t displays content
-// rather than running it: text/, image/, audio/ and video/ types,
-// application/pdf and application/json, less the types that carry active
-// content (text/html, image/svg+xml).
+// rather than running it as a program: text/, image/, audio/ and video/ types,
+// application/pdf and application/json. HTML and SVG are among them: their
+// handler is a browser, which runs their script in its own sandbox.
 func (t MediaType) opensPassively() bool {
 	switch t {
-	case "text/html", MediaTypeSVG:
-		return false
 	case "application/pdf", "application/json":
 		return true
 	}

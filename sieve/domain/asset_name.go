@@ -55,8 +55,9 @@ func (n AssetName) MediaType(data []byte) MediaType {
 // Viewable reports whether a file named n may be handed to the desktop's own
 // handler to open. It is decided by the NAME alone, because the desktop picks
 // its handler by name: n's extension must be in Sieve's table and map to a type
-// a handler displays rather than runs (text, image, audio, video, PDF or JSON;
-// not HTML, SVG or a script). Bytes never make a name viewable.
+// a handler displays rather than runs as a program (text, including HTML,
+// image, including SVG, audio, video, PDF or JSON; never a script or an
+// executable). Bytes never make a name viewable.
 func (n AssetName) Viewable() bool {
 	t, ok := n.KnownMediaType()
 	return ok && t.opensPassively()
