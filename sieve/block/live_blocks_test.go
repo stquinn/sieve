@@ -84,7 +84,7 @@ func TestLiveBlocks_hookFiresOnlyForPatchAndMerge(t *testing.T) {
 		}, 0},
 		{"DeleteBlockAttr", func(l *LiveBlocks) { l.DeleteBlockAttr("plain", "k") }, 0},
 		{"ResetStuckDispatched", func(l *LiveBlocks) {
-			if stuck := l.ResetStuckDispatched(time.Hour); len(stuck) != 1 {
+			if stuck := l.ResetStuckDispatched(time.Hour, nil); len(stuck) != 1 {
 				t.Fatalf("ResetStuckDispatched = %v, want the one dispatched block", stuck)
 			}
 		}, 0},
@@ -113,4 +113,29 @@ func TestLiveBlocks_nilHookIsANoOp(t *testing.T) {
 		t.Fatal("PatchBlock did not land on a held block")
 	}
 	live.MergeBlock(domain.SieveBlock{ID: "c", Kind: "code"})
+}
+
+// A dispatched block is measured from when it was claimed, not when it was
+// asked: one that waited in a queue is not stuck the moment it starts.
+func TestLiveBlocks_ResetStuckDispatchedMeasuresFromDispatch(t *testing.T) {
+	old := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
+	fresh := time.Now().UTC().Format(time.RFC3339)
+	for _, tc := range []struct {
+		name  string
+		attrs map[string]interface{}
+		stuck bool
+	}{
+		{"asked long ago, just claimed", map[string]interface{}{"createdAt": old, DispatchedAtAttr: fresh}, false},
+		{"claimed long ago", map[string]interface{}{"createdAt": fresh, DispatchedAtAttr: old}, true},
+		{"asked long ago, never stamped", map[string]interface{}{"createdAt": old}, true},
+		{"neither", map[string]interface{}{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.attrs["status"] = BlockStatusDispatched
+			live := &LiveBlocks{Blocks: []domain.SieveBlock{{ID: "b", Kind: "code", Attrs: tc.attrs}}}
+			if stuck := live.ResetStuckDispatched(time.Hour, nil); (len(stuck) == 1) != tc.stuck {
+				t.Errorf("ResetStuckDispatched = %v, want stuck %v", stuck, tc.stuck)
+			}
+		})
+	}
 }

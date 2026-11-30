@@ -217,13 +217,36 @@ describe('ChatMessage — while the answer is written, and once it ended unfinis
   afterEach(() => { document.body.innerHTML = '' })
 
   it.each([
-    ['PENDING'],
-    ['DISPATCHED'],
-  ])('an unanswered %s answer shows the pending slot in its place', (status) => {
+    ['PENDING', PendingSlot.WAITING_LABEL],
+    ['DISPATCHED', PendingSlot.LABEL],
+  ])('an unanswered %s answer shows the pending slot in its place, reading %j', (status, label) => {
     const { el } = drawn(A, { status, answer: [] })
     expect(/** @type {HTMLElement} */ (el.querySelector('.chat-message__body')).hidden).toBe(true)
-    expect(el.querySelector('.chat-message__status .pending-slot')?.textContent).toBe(PendingSlot.LABEL)
+    expect(el.querySelector('.chat-message__status .pending-slot')?.textContent).toBe(label)
     expect(el.getAttribute('aria-busy')).toBe('true')
+  })
+
+  it('a queued answer counts nothing; once its run begins it counts from then, not from when it was asked', () => {
+    const DISPATCHED_AT = '2026-11-27T13:58:30Z'
+    const now = new Date('2026-11-27T13:58:33Z')
+    const { message, el } = drawn(A, { status: 'PENDING', answer: [] })
+    message.showElapsed(now)
+    expect(el.querySelector('.pending-slot')?.textContent).toBe(PendingSlot.WAITING_LABEL)
+    message.draw({ id: EXCHANGE, attrs: { question: QUESTION, createdAt: ASKED, dispatchedAt: DISPATCHED_AT, status: 'DISPATCHED', answer: [] } })
+    message.showElapsed(now)
+    expect(el.querySelector('.pending-slot')?.textContent).toBe(PendingSlot.LABEL + ' 3s')
+  })
+
+  it('a FOLDED answer draws nothing: no slot, no caption, no actions; its question draws its bubble as any', () => {
+    const answer = drawn(A, { status: 'FOLDED', answeredBy: 'sieve://' + CHAT + '/' + EXCHANGE, answer: [] })
+    expect(answer.el.hidden).toBe(true)
+    expect(answer.el.querySelector('.pending-slot')).toBeNull()
+    expect(intentsIn(answer.el).filter((i) => i === 'retry')).toEqual([])
+    expect(answer.message.answering).toBe(false)
+    const question = drawn(Q, { status: 'FOLDED' })
+    expect(question.el.hidden).toBe(false)
+    expect(question.el.querySelector('.chat-message__bubble')).not.toBeNull()
+    expect(ChatMessage.styles).toMatch(/\.chat-message\[hidden\][^{]*\{[^}]*display: none/)
   })
 
   it('a partly written answer keeps the pending slot under its last block, until it settles', () => {
@@ -240,6 +263,7 @@ describe('ChatMessage — while the answer is written, and once it ended unfinis
   it.each([
     ['PENDING', false],
     ['DISPATCHED', false],
+    ['FOLDED', false],
     ['COMPLETE', false],
     ['ERROR', true],
     ['TIMEOUT', true],

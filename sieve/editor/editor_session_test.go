@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -372,7 +373,7 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 			wrote, release := make(chan struct{}), make(chan struct{})
 			var es *EditorService
 			var endpoint *answerEndpoint
-			es, chats, endpoint, uuid := newChatEditor(t, func(domain.Exchange) (string, error) {
+			es, chats, endpoint, uuid := newChatEditor(t, func(domain.Exchange, string) (string, error) {
 				for _, text := range tc.written {
 					if err := endpoint.write(es, text); err != nil {
 						return "", err
@@ -452,11 +453,12 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 // reopen, and may be asked again: its job runs and answers it. An answered
 // exchange, or one being answered, is not asked again, and nothing that is not
 // an exchange of an open chat is retried or asked. A job a restart stranded is
-// run again when the chat is opened.
+// run again when the chat is opened, however lately it was claimed, and what
+// was asked after it goes in the same run.
 func TestChatSession_TheListOnlyGrows(t *testing.T) {
 	var fails atomic.Bool
 	fails.Store(true)
-	es, chats, _, uuid := newChatEditor(t, func(domain.Exchange) (string, error) {
+	es, chats, _, uuid := newChatEditor(t, func(domain.Exchange, string) (string, error) {
 		if fails.Load() {
 			return "", errors.New("cli exited with status 1")
 		}
@@ -521,11 +523,15 @@ func TestChatSession_TheListOnlyGrows(t *testing.T) {
 	stranded := answeredExchange("Stranded?", "")
 	stranded.SetElements(block.AnswerAttr, nil)
 	stranded.Attrs["status"] = block.BlockStatusDispatched
+	stranded.Attrs[block.DispatchedAtAttr] = time.Now().UTC().Format(time.RFC3339)
+	after := answeredExchange("Asked after?", "")
+	after.SetElements(block.AnswerAttr, nil)
+	after.Attrs["status"] = block.BlockStatusPending
 	c, err := chats.Load(uuid)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	c.SetExchanges(append(c.Exchanges(), stranded))
+	c.SetExchanges(append(c.Exchanges(), stranded, after))
 	if _, err := chats.Save(c); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -534,8 +540,122 @@ func TestChatSession_TheListOnlyGrows(t *testing.T) {
 	}
 	es.WaitForJobs()
 	stored, _ := chats.Load(uuid)
-	if got := stored.Exchanges(); len(got) != 2 || got[1].Status() != block.BlockStatusComplete || fmt.Sprint(answerTexts(got[1])) != fmt.Sprint([]string{"An answer."}) {
-		t.Errorf("the stranded exchange was not run again on open: %+v", got)
+	if got := stored.Exchanges(); len(got) != 3 || got[1].Status() != block.BlockStatusFolded || got[2].Status() != block.BlockStatusComplete || fmt.Sprint(answerTexts(got[2])) != fmt.Sprint([]string{"An answer."}) {
+		t.Errorf("the stranded exchange and the one after it were not run again on open as one: %+v", got)
+	}
+}
+
+// A chat answers one run at a time. What is asked while an answer runs waits,
+// and when it settles everything waiting goes as one run, answered under the
+// last question: the earlier ones settle FOLDED, pointing at it, and the client
+// is told so; the run's QUESTION holds them all with the settled turn in its
+// THREAD. It is the same when the chat is closed before the answer settles: the
+// settle opens the chat, runs the batch and closes it again. A chat reopened
+// before the answer settles does not run that answer again: it is still running.
+// Exchanges left waiting on disk go the same way when the chat is next opened.
+func TestChatSession_AsksWhileAnsweringGoAsOneRun(t *testing.T) {
+	for _, before := range []string{"stays open", "closes", "closes and reopens"} {
+		closes := before == "closes"
+		t.Run("before it settles the chat "+before, func(t *testing.T) {
+			type run struct{ block, input string }
+			var mu sync.Mutex
+			var runs []run
+			release := make(chan struct{})
+			es, chats, _, uuid := newChatEditor(t, func(ex domain.Exchange, input string) (string, error) {
+				mu.Lock()
+				first := len(runs) == 0
+				runs = append(runs, run{ex.Block, input})
+				mu.Unlock()
+				if first {
+					<-release
+					return "Shannon, Liffey, Boyne.", nil
+				}
+				return "The Shannon, and the Boyne.", nil
+			})
+			var told []string
+			es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, attrs map[string]interface{}) {
+				mu.Lock()
+				defer mu.Unlock()
+				told = append(told, id+" "+fmt.Sprint(attrs["status"]))
+			}})
+			if err := es.Open(uuid); err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			var ids []string
+			for _, q := range []string{"Name three rivers.", "Which is longest?", "And which is shortest?"} {
+				id, err := es.AppendExchange(uuid, []domain.SieveBlock{prose(q)})
+				if err != nil {
+					t.Fatalf("AppendExchange: %v", err)
+				}
+				ids = append(ids, id)
+			}
+			if blocks, _ := es.Blocks(uuid); blocks[1].Status() != block.BlockStatusPending || blocks[2].Status() != block.BlockStatusPending {
+				t.Errorf("asked while answering: %s, %s, want both PENDING", blocks[1].Status(), blocks[2].Status())
+			}
+			if before != "stays open" {
+				es.Close(uuid)
+			}
+			if before == "closes and reopens" {
+				if err := es.Open(uuid); err != nil {
+					t.Fatalf("reopen while answering: %v", err)
+				}
+			}
+			close(release)
+			es.WaitForJobs()
+
+			if len(runs) != 2 || runs[0].block != ids[0] || runs[1].block != ids[2] {
+				t.Fatalf("runs = %+v, want the first, then one for the last", runs)
+			}
+			for _, says := range []string{"Which is longest?", "And which is shortest?", "Shannon, Liffey, Boyne."} {
+				if !strings.Contains(runs[1].input, says) {
+					t.Errorf("the batch's prompt does not hold %q:\n%s", says, runs[1].input)
+				}
+			}
+			if open := es.sessionFor(uuid) != nil; open == closes {
+				t.Errorf("the chat is open: %v, want %v", open, !closes)
+			}
+			if !closes {
+				mu.Lock()
+				if !slices.Contains(told, ids[1]+" "+block.BlockStatusFolded) {
+					t.Errorf("the client was told %v, want the folded exchange FOLDED", told)
+				}
+				mu.Unlock()
+				es.Close(uuid)
+			}
+			stored, err := chats.Load(uuid)
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			blocks := stored.Exchanges()
+			if s := blocks[1].Status(); s != block.BlockStatusFolded || blocks[1].StringAttr(block.AnsweredByAttr) != domain.NewLeafAddress(uuid, ids[2]).String() || len(answerTexts(blocks[1])) != 0 {
+				t.Errorf("the folded exchange is %s answeredBy %q, want FOLDED under %s with no answer", s, blocks[1].StringAttr(block.AnsweredByAttr), ids[2])
+			}
+			if blocks[2].Status() != block.BlockStatusComplete || fmt.Sprint(answerTexts(blocks[2])) != fmt.Sprint([]string{"The Shannon, and the Boyne."}) {
+				t.Errorf("the last exchange is %+v, want the one answer", blocks[2].Attrs)
+			}
+
+			waiting := []domain.SieveBlock{answeredExchange("Name three mountains.", ""), answeredExchange("Which is highest?", "")}
+			for _, w := range waiting {
+				w.SetElements(block.AnswerAttr, nil)
+				w.Attrs["status"] = block.BlockStatusPending
+			}
+			stored.SetExchanges(append(stored.Exchanges(), waiting...))
+			if _, err := chats.Save(stored); err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+			if err := es.Open(uuid); err != nil {
+				t.Fatalf("reopen: %v", err)
+			}
+			es.WaitForJobs()
+			if len(runs) != 3 || runs[2].block != waiting[1].ID {
+				t.Fatalf("runs on reopen = %+v, want one for the last waiting exchange", runs[2:])
+			}
+			stored, _ = chats.Load(uuid)
+			got := stored.Exchanges()
+			if got[3].Status() != block.BlockStatusFolded || got[4].Status() != block.BlockStatusComplete {
+				t.Errorf("after the reopen the waiting exchanges are %s, %s, want FOLDED, COMPLETE", got[3].Status(), got[4].Status())
+			}
+		})
 	}
 }
 

@@ -234,6 +234,11 @@ func TestPromptService_DeclaresTheTasks(t *testing.T) {
 		{"web-clip-fetch", "Web Clip — Fetch", Data, DefaultWebClipFetchPrompt},
 		{"web-clip-summarise", "Web Clip — Summarise", Data, DefaultWebClipSummarisePrompt},
 	}
+	for _, says := range []string{"several questions asked in a row", "QUESTION may hold several questions", "answer them together as one turn"} {
+		if !strings.Contains(DefaultChatPrompt, says) {
+			t.Errorf("the chat brief does not say %q", says)
+		}
+	}
 	list := ps.ListPrompts()
 	if len(list) != len(want) {
 		t.Fatalf("ListPrompts lists %d tasks, want %d", len(list), len(want))

@@ -324,11 +324,12 @@ Act as a highly efficient research assistant. Provide the answer concisely with 
 You are continuing a conversation with the user. The user will provide a THREAD (the conversation so far), ABOUT when the question points at material, and the QUESTION to answer now.
 Your task is to answer the QUESTION clearly and concisely, as the next turn of the conversation.
 
-THREAD is the conversation so far, oldest first. Each turn is opened by a "===== TURN n =====" line and headed by its ADDRESS, then shows the question that was asked and the **ANSWER:** given to it. A question that pointed at something opens with a "QUESTION ABOUT:" line giving the addresses of what it pointed at. Use it to understand follow-ups and to build on or revise earlier answers when the QUESTION asks you to. A question that points at a turn names that turn's ADDRESS. When there is no THREAD, the QUESTION opens the conversation.
+THREAD is the conversation so far, oldest first. Each turn is opened by a "===== TURN n =====" line and headed by its ADDRESS, then shows the question that was asked and the **ANSWER:** given to it. A question that pointed at something opens with a "QUESTION ABOUT:" line giving the addresses of what it pointed at. Use it to understand follow-ups and to build on or revise earlier answers when the QUESTION asks you to. A question that points at a turn names that turn's ADDRESS. A turn may show several questions asked in a row, its ADDRESS listing each, answered together by its one **ANSWER:**. When there is no THREAD, the QUESTION opens the conversation.
 
 ABOUT, when present, is the material the QUESTION points at: one or more blocks, each opened by a "===== BLOCK n of m · kind =====" line and headed by its ADDRESS. Ground anything you say about that material in ABOUT as it stands now.
 
 QUESTION is what to answer now. It has the same structure as a THREAD turn but no answer yet — that's what you provide.
+QUESTION may hold several questions the user asked in a row, each under its own ADDRESS: answer them together as one turn, taking them in the order asked.
 `
 
 const DefaultImagePrompt = `Describe the image file and help me describe and categorise it.

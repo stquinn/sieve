@@ -30,6 +30,11 @@ export const pendingSlotStyles = /* css */ `
     animation: pending-slot-pulse 1.2s ease-in-out infinite;
   }
 
+  .pending-slot--waiting .pending-slot__dot {
+    animation: none;
+    opacity: 0.4;
+  }
+
   .pending-slot__elapsed {
     font-variant-numeric: tabular-nums;
   }

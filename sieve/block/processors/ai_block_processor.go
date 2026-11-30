@@ -568,8 +568,10 @@ func (p *AIBlockProcessor) buildTargets(w chainWalk, doc block.ContainerView) st
 //   - thread — the THREAD, oldest first: what the container orders before the
 //     exchange as conversation, then the interior of its reference chain, each a
 //     Q&A entry's context headed by its address.
-//   - question — the ACTION (a chat's QUESTION): the exchange's own question-side
-//     under its ADDRESS header. It must NOT carry its own prior answer: on a retry
+//   - question — the ACTION (a chat's QUESTION): the question-side of each
+//     exchange of the run's batch (ContainerView.Batch), oldest first, each under
+//     its own ADDRESS header; outside a chat, the exchange's own alone. It must
+//     NOT carry its own prior answer: on a retry
 //     the snapshot already holds a stale answer, and leaking it into the ACTION
 //     biases the new one.
 //
@@ -622,14 +624,40 @@ func (p *AIBlockProcessor) assemble(blk *domain.SieveBlock, doc block.ContainerV
 	w.local = leaves
 
 	e := exchangePrompt{target: p.buildTargets(w, doc), conversation: conversation}
-	seen := map[string]bool{blk.ID: true}
-	for _, id := range threadIDs {
-		// THREAD resolution is untouched (nil filter): the conversation history must
-		// keep prior answers verbatim.
-		e.thread = append(e.thread, block.BuildContextForID(id, doc, seen, nil))
+	batch := doc.Batch(blk.ID)
+	seen := map[string]bool{}
+	for _, id := range batch {
+		seen[id] = true
 	}
-	e.question = doc.NodeContext(blk.ID, p.qaHeader(*blk, doc)).String()
+	for _, id := range threadIDs {
+		if conversation && p.folded(id, doc) {
+			continue
+		}
+		// THREAD resolution is untouched (nil filter): the conversation history must
+		// keep prior answers verbatim. A settled batch is one turn.
+		var turn []block.AIContext
+		for _, member := range doc.Batch(id) {
+			turn = append(turn, block.BuildContextForID(member, doc, seen, nil))
+		}
+		e.thread = append(e.thread, block.MergeContexts(turn))
+	}
+	questions := make([]string, 0, len(batch))
+	for _, id := range batch {
+		asked := *blk
+		if id != blk.ID {
+			asked, _ = doc.Block(id)
+		}
+		questions = append(questions, doc.NodeContext(id, p.qaHeader(asked, doc)).String())
+	}
+	e.question = strings.Join(questions, "\n\n")
 	return e
+}
+
+// folded reports whether the exchange id was answered with a later one
+// (block.AnsweredByAttr): its question is shown in that one's turn.
+func (p *AIBlockProcessor) folded(id string, doc block.ContainerView) bool {
+	b, ok := doc.Block(id)
+	return ok && b.StringAttr(block.AnsweredByAttr) != ""
 }
 
 // buildPrompt is the ask and explain tasks' rendering of the assembled prompt:

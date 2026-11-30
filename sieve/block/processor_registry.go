@@ -248,6 +248,11 @@ const (
 	// into (distinct from a generic ERROR so the client can say "timed out"). The
 	// literal "TIMEOUT" is what the frontend renderers key off — keep it in sync.
 	BlockStatusTimeout = "TIMEOUT"
+	// BlockStatusFolded is the settled state of a chat exchange asked while
+	// another was being answered and answered together with the exchanges queued
+	// after it: it carries no answer of its own, and its AnsweredByAttr names the
+	// exchange whose answer covers it. It is neither COMPLETE nor an error.
+	BlockStatusFolded = "FOLDED"
 )
 
 type BlockMode string

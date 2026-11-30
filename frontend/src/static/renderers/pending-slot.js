@@ -2,6 +2,8 @@
 // PendingSlot: the quiet mark of an answer still being written — a dashed box,
 // a pulsing dot and "answering…", followed by how long the answer has been
 // awaited ("answering… 12s", then "answering… 1m 05s") once its host has said so.
+// While the question waits behind another being answered, it reads "waiting…",
+// its dot still, and counts nothing.
 // A host shows it in the answer's place while no block of the answer has landed,
 // and under the last block while more are coming. It carries no progress and no
 // partial text, and it keeps no clock: the time awaited is written only when the
@@ -20,6 +22,12 @@ export class PendingSlot {
   /** The words the slot shows. */
   static LABEL = 'answering…'
 
+  /** The words the slot shows while its question waits to be answered. */
+  static WAITING_LABEL = 'waiting…'
+
+  /** The class the slot is drawn under while its question waits. */
+  static WAITING_CLASS = 'pending-slot--waiting'
+
   /**
    * How long an answer asked for at `since` has been awaited at `now`: whole
    * seconds under a minute ("12s"), then minutes and two-digit seconds
@@ -37,6 +45,8 @@ export class PendingSlot {
 
   /** @type {HTMLElement} */ #element
   /** @type {HTMLElement} the time awaited, which assistive technology is not told every second */ #elapsed
+  /** @type {Text} */ #words
+  /** @type {boolean} */ #waiting = false
 
   constructor() {
     rendererStyles.register(PendingSlot)
@@ -48,7 +58,8 @@ export class PendingSlot {
     dot.setAttribute('aria-hidden', 'true')
     const label = document.createElement('span')
     label.className = PendingSlot.ROOT_CLASS + '__label'
-    label.textContent = PendingSlot.LABEL
+    const words = document.createTextNode(PendingSlot.LABEL)
+    label.appendChild(words)
     const elapsed = document.createElement('span')
     elapsed.className = PendingSlot.ROOT_CLASS + '__elapsed'
     elapsed.setAttribute('aria-hidden', 'true')
@@ -56,6 +67,19 @@ export class PendingSlot {
     el.append(dot, label)
     this.#element = el
     this.#elapsed = elapsed
+    this.#words = words
+  }
+
+  /**
+   * Draws the slot as waiting behind another answer, which counts nothing, or
+   * as answering.
+   * @param {boolean} waiting
+   */
+  wait(waiting) {
+    this.#waiting = !!waiting
+    this.#element.classList.toggle(PendingSlot.WAITING_CLASS, this.#waiting)
+    this.#words.data = this.#waiting ? PendingSlot.WAITING_LABEL : PendingSlot.LABEL
+    if (this.#waiting) this.#elapsed.textContent = ''
   }
 
   /** @returns {HTMLElement} the slot, for its host to place */
@@ -66,6 +90,7 @@ export class PendingSlot {
    * @param {Date|null} since @param {Date} now
    */
   count(since, now) {
+    if (this.#waiting) return
     const said = PendingSlot.elapsed(since, now)
     this.#elapsed.textContent = said ? ' ' + said : ''
   }

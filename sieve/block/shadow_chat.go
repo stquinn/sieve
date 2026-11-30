@@ -3,14 +3,27 @@ package block
 import (
 	"fmt"
 	"sync"
+	"time"
 
 	"sieve/sieve/domain"
 )
+
+// AnsweredByAttr is the attr of a FOLDED exchange holding the absolute address,
+// sieve://{chat}/{uuid}, of the exchange whose answer covers it.
+const AnsweredByAttr = "answeredBy"
+
+// DispatchedAtAttr is the attr stamping, RFC 3339, when an exchange was claimed
+// for its run, as distinct from when it was asked (createdAt).
+const DispatchedAtAttr = "dispatchedAt"
 
 // ShadowChat holds the live state of one open chat: its exchanges, each an
 // ai-block, in the order they were asked, and the job protocol run against
 // them (the embedded LiveBlocks). The list only grows: AppendExchange is the one
 // change it adds to the job protocol.
+//
+// A chat answers one run at a time. An exchange asked while another is
+// DISPATCHED waits PENDING; when the run settles, every exchange waiting goes as
+// one batch (TryDispatch), answered under its last.
 type ShadowChat struct {
 	LiveBlocks
 	UUID string
@@ -39,10 +52,91 @@ func (s *ShadowChat) AppendExchange(exchange domain.SieveBlock) error {
 	return nil
 }
 
-// AdmitRetry reports why the job of block id may not be run again: id names an exchange of the chat
-// that has an answer or is being answered. Only an exchange whose job ended in error or timeout, or
-// never ran, is run again. A block that is not an exchange, an element of an answer, is not the
-// chat's to refuse.
+// TryDispatch claims the run for the batch that begins at exchange id: id must
+// be the earliest PENDING exchange and no exchange of the chat DISPATCHED. Every
+// PENDING exchange directly after id joins the batch; all but the last settle
+// FOLDED with AnsweredByAttr set to the last's absolute address, and the last
+// goes DISPATCHED, stamped DispatchedAtAttr, and is returned as a deep copy. An
+// exchange already folded into one the batch folds (the head of a batch whose
+// run failed or was reset) is pointed at the last too, so the new batch holds
+// every question the old one did. The batch ends at the first exchange that is
+// not PENDING, so it never straddles an answered turn. An element of an answer
+// is claimed as LiveBlocks claims any block.
+func (s *ShadowChat) TryDispatch(id string) (domain.SieveBlock, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	start := -1
+	for i := range s.Blocks {
+		if s.Blocks[i].ID == id {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		return s.claim(id)
+	}
+	if s.Blocks[start].Status() != BlockStatusPending {
+		return domain.SieveBlock{}, false
+	}
+	for i := range s.Blocks {
+		status := s.Blocks[i].Status()
+		if status == BlockStatusDispatched || (i < start && status == BlockStatusPending) {
+			return domain.SieveBlock{}, false
+		}
+	}
+	end := start
+	for end+1 < len(s.Blocks) && s.Blocks[end+1].Status() == BlockStatusPending {
+		end++
+	}
+	last := domain.NewLeafAddress(s.UUID, s.Blocks[end].ID).String()
+	folding := map[string]bool{}
+	for i := start; i < end; i++ {
+		folding[domain.NewLeafAddress(s.UUID, s.Blocks[i].ID).String()] = true
+		s.Blocks[i].Attrs["status"] = BlockStatusFolded
+		s.Blocks[i].Attrs[AnsweredByAttr] = last
+	}
+	for i := range s.Blocks {
+		if folding[s.Blocks[i].StringAttr(AnsweredByAttr)] {
+			s.Blocks[i].Attrs[AnsweredByAttr] = last
+		}
+	}
+	s.Blocks[end].Attrs[DispatchedAtAttr] = time.Now().UTC().Format(time.RFC3339)
+	return s.claim(s.Blocks[end].ID)
+}
+
+// NextQueued is the earliest PENDING exchange, when no exchange is DISPATCHED:
+// the exchange TryDispatch claims the next run for.
+func (s *ShadowChat) NextQueued() (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := ""
+	for _, exchange := range s.Blocks {
+		switch exchange.Status() {
+		case BlockStatusDispatched:
+			return "", false
+		case BlockStatusPending:
+			if next == "" {
+				next = exchange.ID
+			}
+		}
+	}
+	return next, next != ""
+}
+
+// Batch is the exchanges the run of exchange id answers, in chat order
+// (ChatView.Batch), read under the lock.
+func (s *ShadowChat) Batch(id string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return NewChatView(s.UUID, s.Blocks).Batch(id)
+}
+
+// AdmitRetry reports why the job of block id may not be run again: id names an
+// exchange of the chat that has an answer, is being answered, or was answered
+// with a later question (FOLDED). Only an exchange whose job ended in error or
+// timeout, or never ran, is run again; running the last of a batch again runs
+// the whole batch, since the batch is read from AnsweredByAttr. A block that is
+// not an exchange, an element of an answer, is not the chat's to refuse.
 func (s *ShadowChat) AdmitRetry(id string) error {
 	if s.IndexOfBlock(id) < 0 {
 		return nil
@@ -51,6 +145,8 @@ func (s *ShadowChat) AdmitRetry(id string) error {
 	switch status := exchange.Status(); status {
 	case BlockStatusError, BlockStatusTimeout, BlockStatusPending:
 		return nil
+	case BlockStatusFolded:
+		return fmt.Errorf("chat %s: exchange %q was answered with a later question", s.UUID, id)
 	default:
 		return fmt.Errorf("chat %s: exchange %q has an answer or is being answered (status %s)", s.UUID, id, status)
 	}
@@ -112,27 +208,57 @@ func (v ChatView) Block(id string) (domain.SieveBlock, bool) {
 // run in it is given apart.
 func (v ChatView) WholeContext(BlockFilter) AIContext { return AIContext{} }
 
-// ConversationBefore returns the ids of every exchange asked before id, oldest
-// first, and true. An id the chat does not hold as an exchange has none before
-// it.
+// ConversationBefore returns the ids of every exchange asked before id's batch
+// (Batch), oldest first, and true. An id the chat does not hold as an exchange
+// has none before it.
 func (v ChatView) ConversationBefore(id string) ([]string, bool) {
-	for i, exchange := range v.Exchanges {
-		if exchange.ID != id {
-			continue
-		}
-		earlier := make([]string, i)
-		for j := range earlier {
-			earlier[j] = v.Exchanges[j].ID
-		}
-		return earlier, true
+	batch := v.Batch(id)
+	if len(batch) == 0 {
+		return nil, true
 	}
-	return nil, true
+	var earlier []string
+	for _, exchange := range v.Exchanges {
+		if exchange.ID == batch[0] {
+			break
+		}
+		earlier = append(earlier, exchange.ID)
+	}
+	return earlier, true
 }
 
-// Answered is the text of each exchange that has its answer (BlockStatusComplete),
-// oldest first, as the chat task's thread shows a turn: the question asked and the
-// answer given, with no address. An exchange whose context says nothing is left
-// out.
+// Batch is the exchanges one run answers when it answers id: every exchange
+// whose AnsweredByAttr is id's address, in chat order, then id. An exchange
+// nothing was folded into is a batch of one; an id the chat does not hold as an
+// exchange is none.
+func (v ChatView) Batch(id string) []string {
+	if _, ok := v.Block(id); !ok {
+		return nil
+	}
+	address := v.AddressOf(id).String()
+	var batch []string
+	for _, exchange := range v.Exchanges {
+		if exchange.ID != id && exchange.StringAttr(AnsweredByAttr) == address {
+			batch = append(batch, exchange.ID)
+		}
+	}
+	return append(batch, id)
+}
+
+// Turn is the batch answered by id's run as one context (MergeContexts): its
+// addresses are every question's, its content the questions in order and then
+// the one answer. seen is threaded as BuildContextForID threads it.
+func (v ChatView) Turn(id string, seen map[string]bool) AIContext {
+	var ctxs []AIContext
+	for _, member := range v.Batch(id) {
+		ctxs = append(ctxs, BuildContextForID(member, v, seen, nil))
+	}
+	return MergeContexts(ctxs)
+}
+
+// Answered is the text of each turn that has its answer (an exchange
+// BlockStatusComplete, with any folded into it), oldest first, as the chat
+// task's thread shows a turn (Turn): the questions asked and the answer given,
+// with no address. A turn whose context says nothing is left out.
 func (v ChatView) Answered() []string {
 	var turns []string
 	seen := map[string]bool{}
@@ -140,7 +266,7 @@ func (v ChatView) Answered() []string {
 		if exchange.Status() != BlockStatusComplete {
 			continue
 		}
-		ctx := BuildContextForID(exchange.ID, v, seen, nil)
+		ctx := v.Turn(exchange.ID, seen)
 		if !ctx.Speaks() {
 			continue
 		}

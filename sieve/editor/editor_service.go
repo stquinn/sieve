@@ -97,6 +97,41 @@ type EditorService struct {
 	// a flush to disk, so "the goroutine returned" is the only safe "the write
 	// finished" signal.
 	jobsWG sync.WaitGroup
+	// runs is the blocks whose runs this process claimed and has not seen settle.
+	runs runningJobs
+}
+
+// runningJobs is the ids of the blocks whose runs this process claimed
+// (claimJob) and has not seen settle (applyJobUpdate). A block persisted
+// DISPATCHED that is not among them has no run behind it: a quit or a crash
+// stranded it, or its session closed before its job was described.
+type runningJobs struct {
+	mu  sync.Mutex
+	ids map[string]bool
+}
+
+// start records that the run of block id is claimed.
+func (r *runningJobs) start(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ids == nil {
+		r.ids = map[string]bool{}
+	}
+	r.ids[id] = true
+}
+
+// end records that the run of block id has settled, or will never run.
+func (r *runningJobs) end(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.ids, id)
+}
+
+// has reports whether the run of block id is claimed and not yet settled.
+func (r *runningJobs) has(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ids[id]
 }
 
 // NewEditorService creates an EditorService backed by the given DocumentService.
@@ -418,7 +453,7 @@ func (es *EditorService) open(uuid string, recoverStuck bool) error {
 	// Skipped for transient background opens (recoverStuck=false): they must not
 	// spawn jobs that race the immediate Close.
 	if recoverStuck {
-		es.resetStuckDispatched(uuid, shadow)
+		es.resetStuckDispatched(uuid, shadow, dispatchedStuckThreshold)
 	}
 
 	logger.Info("editor: open", "uuid", uuid, "body_bytes", len(doc.Body()))
@@ -451,7 +486,12 @@ func (es *EditorService) openChat(uuid string, notDocument error, recoverStuck b
 	es.sessions[uuid] = chatSession{shadow: shadow}
 	es.mu.Unlock()
 	if recoverStuck {
-		es.resetStuckDispatched(uuid, shadow)
+		// A chat runs one answer at a time, so an exchange left DISPATCHED with no
+		// run behind it would hold every later question: it is reset whatever its age.
+		es.resetStuckDispatched(uuid, shadow, 0)
+		if next, ok := shadow.NextQueued(); ok {
+			es.DispatchJobIfNeeded(uuid, next)
+		}
 	}
 	logger.Info("editor: open chat", "uuid", uuid, "exchanges", len(chat.Exchanges()))
 	return nil
@@ -654,10 +694,11 @@ func (es *EditorService) AssetHolder(uuid, key string) (string, bool, error) {
 	return "", false, nil
 }
 
-// resetStuckDispatched finds DISPATCHED blocks older than dispatchedStuckThreshold
-// and resets them to PENDING so DispatchJobIfNeeded will re-run their jobs.
-func (es *EditorService) resetStuckDispatched(uuid string, jobs block.JobHolder) {
-	stuck := jobs.ResetStuckDispatched(dispatchedStuckThreshold)
+// resetStuckDispatched resets to PENDING every DISPATCHED block dispatched longer
+// ago than threshold whose run this process is not running, and re-runs their
+// jobs (DispatchJobIfNeeded).
+func (es *EditorService) resetStuckDispatched(uuid string, jobs block.JobHolder, threshold time.Duration) {
+	stuck := jobs.ResetStuckDispatched(threshold, es.runs.has)
 	for _, id := range stuck {
 		logger.Info("editor: resetting stuck DISPATCHED block", "uuid", uuid, "block", id)
 		es.DispatchJobIfNeeded(uuid, id)
@@ -1720,37 +1761,56 @@ func (es *EditorService) mergeAndReact(uuid string, op block.BlockOp) (blk domai
 }
 
 // DispatchJobIfNeeded checks if the block — a top-level block or an element of one
-// — has status PENDING. If so, it transitions the block to DISPATCHED, notifies the
-// listener of the transition (as the top-level block that is it or holds it),
-// flushes to disk, and runs the job.
+// — has status PENDING. If so, it claims the block's run (claimJob) and runs the
+// job in its own goroutine.
 func (es *EditorService) DispatchJobIfNeeded(uuid, blockID string) {
-	_, jobs, err := es.jobsOf(uuid)
-	if err != nil {
+	claimed, ok := es.claimJob(uuid, blockID)
+	if !ok {
 		return
 	}
-
-	// Atomically claim the block (PENDING -> DISPATCHED). If it wasn't PENDING,
-	// nothing to do — guarantees the job dispatches exactly once.
-	if _, ok := jobs.TryDispatch(blockID); !ok {
-		return
-	}
-	if holder, ok := jobs.SnapshotHolder(blockID); ok {
-		es.notifyBlockUpdated(uuid, holder)
-	}
-
-	// Save what the session still holds open; a session closed since the claim
-	// was saved by its close.
-	if s := es.sessionFor(uuid); s != nil {
-		_ = s.save(es, "explicit")
-	}
-
 	// Track the goroutine so a retiring service / a WaitForJobs caller can block
 	// until the job (and the flush its completion writes) has fully finished.
 	es.jobsWG.Add(1)
 	go func() {
 		defer es.jobsWG.Done()
-		es.RunJob(context.Background(), uuid, blockID)
+		es.RunJob(context.Background(), uuid, claimed)
 	}()
+}
+
+// claimJob atomically claims the run of the block blockID (JobHolder.TryDispatch),
+// notifies the listener of every block the claim changed (as the top-level block
+// that is it or holds it), saves, and returns the id of the block whose job is
+// to run. That is blockID, except in a chat, where the claim may fold the
+// exchanges queued after it into its run and the run is the batch's last. It
+// returns false when there is nothing to run: the block is not PENDING, or a
+// chat refuses it while another exchange is being answered.
+func (es *EditorService) claimJob(uuid, blockID string) (string, bool) {
+	s, jobs, err := es.jobsOf(uuid)
+	if err != nil {
+		return "", false
+	}
+	claimed, ok := jobs.TryDispatch(blockID)
+	if !ok {
+		return "", false
+	}
+	es.runs.start(claimed.ID)
+	changed := []string{claimed.ID}
+	if c, chat := s.(chatSession); chat {
+		if batch := c.shadow.Batch(claimed.ID); len(batch) > 0 {
+			changed = batch
+		}
+	}
+	for _, id := range changed {
+		if holder, ok := jobs.SnapshotHolder(id); ok {
+			es.notifyBlockUpdated(uuid, holder)
+		}
+	}
+	// Save what the session still holds open; a session closed since the claim
+	// was saved by its close.
+	if s := es.sessionFor(uuid); s != nil {
+		_ = s.save(es, "explicit")
+	}
+	return claimed.ID, true
 }
 
 // WaitForJobs blocks until every dispatched block-job goroutine has fully
@@ -1769,6 +1829,9 @@ func (es *EditorService) WaitForJobs() {
 // it transiently, apply through the same path, then close it (Close saves with
 // reason "close").
 func (es *EditorService) applyJobUpdate(uuid, blockID, kind string, updates map[string]interface{}, deletes []string, settles bool) {
+	if settles {
+		es.runs.end(blockID)
+	}
 	s, jobs, err := es.jobsOf(uuid)
 
 	openedTransiently := false
@@ -1813,8 +1876,18 @@ func (es *EditorService) applyJobUpdate(uuid, blockID, kind string, updates map[
 	if holder, ok := jobs.SnapshotHolder(blockID); ok {
 		es.notifyBlockUpdated(uuid, holder)
 	}
-	if _, chat := s.(chatSession); chat && settles {
+	if c, chat := s.(chatSession); chat && settles {
 		es.notifyChatAnswered(uuid)
+		// The settled run frees the chat: what was asked meanwhile goes now, as
+		// one run. In a transient session its job is described and submitted
+		// synchronously, before the Close below takes the session away.
+		if next, ok := c.shadow.NextQueued(); ok {
+			if !openedTransiently {
+				es.DispatchJobIfNeeded(uuid, next)
+			} else if claimed, ok := es.claimJob(uuid, next); ok {
+				es.RunJob(context.Background(), uuid, claimed)
+			}
+		}
 	}
 
 	if openedTransiently {
@@ -1870,8 +1943,10 @@ func (es *EditorService) chatOf(uuid string) (*block.ShadowChat, error) {
 // question elements of a new ai-block, made by the ai-block processor's
 // InitAttrs and so born PENDING; an element with no id is given one. The
 // exchange is appended after the last, the chat saved, the saved notifier told
-// the chat was asked (ChatListener), the client told of a created block, and its
-// job dispatched. A chat that is not open, and a question
+// the chat was asked (ChatListener) and the client told of a created block. Its
+// job is dispatched now when the chat is idle; while another exchange is being
+// answered it waits PENDING, and goes, folded with whatever else was asked
+// meanwhile, as the next run (ShadowChat.TryDispatch). A chat that is not open, and a question
 // with no blocks, are refused.
 func (es *EditorService) AppendExchange(uuid string, question []domain.SieveBlock) (string, error) {
 	shadow, err := es.chatOf(uuid)
@@ -1909,8 +1984,8 @@ func (es *EditorService) AppendExchange(uuid string, question []domain.SieveBloc
 // RetryBlockJob runs the job of block id in the open container uuid again: the block, a top-level
 // block or an element of one, is made PENDING, stamped now with its error cleared, and its job
 // dispatched. A container that is not open or holds no jobs, an id it does not hold, and a block
-// the container's own rule refuses (a chat's exchange that has an answer or is being answered) are
-// refused, and nothing changes.
+// the container's own rule refuses (a chat's exchange that has an answer, is being answered, or was
+// folded into a later one's run) are refused, and nothing changes.
 func (es *EditorService) RetryBlockJob(uuid, id string) error {
 	s, jobs, err := es.jobsOf(uuid)
 	if err != nil {
@@ -1946,6 +2021,13 @@ func (es *EditorService) IsChat(uuid string) bool {
 // the shadow (applyJobUpdate). On error the finish closure sets status=ERROR — the
 // framework's uniform error handling, so no processor writes tracking/finish code.
 func (es *EditorService) RunJob(ctx context.Context, uuid, blockID string) {
+	// A run that ends before its job is handed on never settles: it is not running.
+	handedOn := false
+	defer func() {
+		if !handedOn {
+			es.runs.end(blockID)
+		}
+	}()
 	_, jobs, err := es.jobsOf(uuid)
 	if err != nil {
 		return
@@ -2018,6 +2100,7 @@ func (es *EditorService) RunJob(ctx context.Context, uuid, blockID string) {
 	}
 
 	meta := domain.JobInfo{JobID: blockID, Label: job.Label, DocID: uuid, SpinTab: false}
+	handedOn = true
 
 	if es.engine != nil {
 		es.submitBlockJob(*job, meta, blkCopy, finish)

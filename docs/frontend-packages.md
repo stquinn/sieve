@@ -272,7 +272,10 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
   answer's `.tiptap` typography inherits, and sets no margin of its own. `PendingSlot`
   (`pending-slot.js`) marks an answer still being written, and says how long it has been awaited
 when its host calls `count(since, now)` (`PendingSlot.elapsed`: "12s" under a minute, then
-"1m 05s"); it keeps no timer. A `ChatMessage` answer counts from its exchange's `createdAt`. Both draw from the `--utterance-*` /
+"1m 05s"); it keeps no timer, and `wait(true)` draws it "waiting…", still and uncounted. A
+`ChatMessage` answer draws a queued (PENDING) exchange as waiting and counts a DISPATCHED one from
+its `dispatchedAt`, else its `createdAt`; the answer of a `FOLDED` exchange (answered under a later
+question's answer, which its `answeredBy` names) is not drawn, so the question's bubble is all of it. Both draw from the `--utterance-*` /
   `--record-*` tokens at `editor.css`'s `:root`.
 - `ThreadTime` (`thread-time.js`): how a time reads in a thread, given `now`: `ofMessage` ("a few
   seconds ago", "N minutes ago" up to five, then the time of day), `ofDay` ("Today", "Yesterday",

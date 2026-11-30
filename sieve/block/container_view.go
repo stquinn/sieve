@@ -39,6 +39,11 @@ type ContainerView interface {
 	// container is a conversation at all. A container that is not one answers
 	// no ids and false.
 	ConversationBefore(id string) (earlier []string, conversation bool)
+
+	// Batch is the blocks one run answers when it answers the block id, in
+	// order, id last: in a chat, the exchanges folded into id's run
+	// (AnsweredByAttr) and then id; anywhere else, id alone.
+	Batch(id string) []string
 }
 
 // ContainerAddressing is the part of a ContainerView that depends on nothing but

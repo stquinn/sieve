@@ -38,6 +38,19 @@ describe('PendingSlot', () => {
     expect(slot.element.textContent).toBe('answering…')
   })
 
+  it('while its question waits it reads "waiting…", its dot still, and counts nothing until it answers', () => {
+    const slot = new PendingSlot()
+    slot.wait(true)
+    slot.count(ASKED, after(12))
+    expect(slot.element.textContent).toBe(PendingSlot.WAITING_LABEL)
+    expect(slot.element.classList.contains(PendingSlot.WAITING_CLASS)).toBe(true)
+    expect(PendingSlot.styles).toMatch(/\.pending-slot--waiting \.pending-slot__dot \{[^}]*animation: none/)
+    slot.wait(false)
+    slot.count(ASKED, after(3))
+    expect(slot.element.textContent).toBe('answering… 3s')
+    expect(slot.element.classList.contains(PendingSlot.WAITING_CLASS)).toBe(false)
+  })
+
   it('carries its stylesheet, colour from tokens only', () => {
     expect(PendingSlot.styles).toContain('.pending-slot')
     expect(PendingSlot.styles).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i)

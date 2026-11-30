@@ -86,6 +86,16 @@ inspection engine reads the blocks it inspects through it. `Registry.TextPlaces`
 from the kinds alone (id, root, writability, no text read and no block copied): reading order for a
 whole result, and the lookup `ReplaceTextBatch` and replace-all make. `Registry.Holds` says whether
 a top-level block is or holds an id.
+`ShadowChat` answers one run at a time: an exchange asked while another is DISPATCHED waits PENDING,
+and when the run settles (`EditorService.applyJobUpdate`, or a reopen) every exchange waiting goes as
+one batch (`TryDispatch`): all but the last settle `FOLDED` with `answeredBy` holding the last's
+absolute address, and the last runs, stamped `dispatchedAt`. `ChatView.Batch` reads a batch back from
+those pointers; the ai-block prompt puts the batch's questions in QUESTION and a settled batch in
+THREAD as one turn, and retrying the last re-runs the batch. A batch that folds an exchange other
+exchanges were folded into takes those too. Because one stranded DISPATCHED exchange would hold the
+whole queue, a chat's user open resets every DISPATCHED block this process is not running
+(`EditorService` keeps the runs it claimed and has not seen settle), whatever its age; a document
+still waits `dispatchedStuckThreshold`.
 
 ### `sieve/block/processors/` — one processor per kind
 
