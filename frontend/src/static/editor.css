@@ -663,6 +663,7 @@ textarea::selection {
 /* ── Spacing ─────────────────────────────────────────────────────────── */
 
 .tiptap > * + * { margin-top: 0.4em; }
+.sieve-typeset .sieve-block__content > * + p { margin-top: 0.4em; }
 .sieve-typeset p { margin: 0; }
 
 .markdown-editor {
@@ -1214,15 +1215,15 @@ pre.tiptap-code-block code {
 
 .sieve-typeset table th,
 .sieve-typeset table td {
-  border: 1px solid var(--theme-border2);
+  border: 1px solid color-mix(in srgb, var(--theme-text) 20%, transparent);
   padding: 0.4em 0.75em;
   text-align: left;
   vertical-align: top;
 }
 
-/* The header band and the stripe are --theme-text mixed into transparent, so
-   they tint whatever ground the table sits on: the note, a chat bubble, the Ask
-   composer, the command popup. */
+/* The cell border, the header band and the stripe are --theme-text mixed into
+   transparent, so they tint whatever ground the table sits on: the note, a chat
+   bubble, the Ask composer, the command popup. */
 .sieve-typeset table th {
   background: color-mix(in srgb, var(--theme-text) 10%, transparent);
   color: var(--theme-text);

@@ -475,6 +475,7 @@ describe("the ai-block answer's spacing", () => {
       .sieve-block, .sieve-node { margin-top: 1.5rem; margin-bottom: 2rem; }
       .sieve-block--diagram { margin: 4px 0; }
       .tiptap > * + * { margin-top: 0.4em; }
+      .sieve-typeset .sieve-block__content > * + p { margin-top: 0.4em; }
       .sieve-typeset p { margin: 0; }
       .sieve-typeset h2 { margin-top: 1.4em; margin-bottom: 0; }
       .sieve-typeset ul { margin: 0.5rem 0; }
