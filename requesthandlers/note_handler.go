@@ -177,6 +177,9 @@ func (h *NoteHandler) handleNoteCreate(w http.ResponseWriter, r *http.Request) {
 	if h.EmitSessionChanged != nil {
 		h.EmitSessionChanged()
 	}
+	if h.EmitNotesChanged != nil {
+		h.EmitNotesChanged()
+	}
 
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
