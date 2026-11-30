@@ -92,7 +92,7 @@ export class AiBlockRenderer extends BlockRenderer {
    *  @returns {HTMLElement} */
   buildBody() {
     this.#contentEl = document.createElement('div')
-    this.#contentEl.className = 'sieve-block__content tiptap' // tiptap class for internal PM styling
+    this.#contentEl.className = 'sieve-block__content'
     this.fillBody(this.#contentEl, this.bodyMarkdown())
     return this.#contentEl
   }

@@ -1229,7 +1229,7 @@ export function detectAndAppendExtractions(spec) { return registry.detectAndAppe
 export { NodeViewRegistry }
 
 // Uses CodeBlockLowlight's decoration system; appearance is the existing
-// .tiptap .code-block CSS plus .hljs-* token colours.
+// .sieve-typeset .code-block CSS plus .hljs-* token colours.
 if (typeof window !== 'undefined' && T.CodeBlockLowlight) {
   window.SieveNativeCodeBlock = T.CodeBlockLowlight.extend({
     // The bundled tiptap-markdown serialiser for code blocks hardcodes a

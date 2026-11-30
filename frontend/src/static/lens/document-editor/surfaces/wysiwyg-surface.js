@@ -56,6 +56,7 @@ import { ProseLink } from './prose-link.js'
 import { BlockDropTarget } from './block-drop-target.js'
 import { ASSET_DRAG_TYPE } from '../../../contract/container-provider.js'
 import { BlockIdentity } from '../../../renderers/block-identity.js'
+import { BlockRenderer } from '../../../renderers/block-renderer.js'
 
 const FORMATTING_GROUPS = Object.freeze([
   Object.freeze([
@@ -606,7 +607,7 @@ export class WysiwygSurface extends AbstractSurface {
       // non-empty doc; an empty doc keeps this typeable paragraph.
       content: '<p></p>',
       editorProps: {
-        attributes: { spellcheck: 'false' },
+        attributes: { spellcheck: 'false', class: BlockRenderer.TYPESET_CLASS },
         handleDOMEvents: {
           // There is deliberately NO `click` handler for Mod+Click. Link
           // activation is APP-GLOBAL: shell/workspace.js's document-level CAPTURE

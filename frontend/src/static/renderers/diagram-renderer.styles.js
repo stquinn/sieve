@@ -244,9 +244,9 @@ export class DiagramTheme {
     box-sizing: border-box;
   }
 
-  /* editor.css's ".tiptap code" styles INLINE code as an accent pill
+  /* editor.css's ".sieve-typeset code" styles INLINE code as an accent pill
      (background, padding, radius, 0.85em). The edit surface's inner <code>
-     sits inside .tiptap, so neutralise it on both layers or the pill and its
+     sits inside .sieve-typeset, so neutralise it on both layers or the pill and its
      smaller line box land on the source text (background-behind-text + gutter
      misalignment). Mirrors CodeTheme's identical reset — the two edit
      surfaces stay visually interchangeable. */

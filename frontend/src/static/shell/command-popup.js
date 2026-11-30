@@ -215,7 +215,7 @@ export class CommandPopup {
    */
   #claim(renderer, region, container) {
     if (region !== REGION.BODY || typeof (/** @type {any} */ (renderer)).bodyElements !== 'function') return true
-    container.className = 'sieve-block__content tiptap'
+    container.className = 'sieve-block__content'
     this.#answerEl = container
     this.#answerView = new QuestionListView()
     return false

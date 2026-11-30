@@ -241,6 +241,9 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
   redraws its body; `showCurrentMark(feature, index, reveal)` shows one as current, and scrolls only
   with `reveal`. Handed a `DrawnBlocks` in its options, it adds itself under its block's id when it
   renders and removes itself in `destroy()`.
+- The renderer root wears `BlockRenderer.TYPESET_CLASS` (`sieve-typeset`) beside its `rootClass`: the
+  document typography scope (`editor.css`). The editor root wears it too; `.tiptap` is the editor
+  root alone, so a host drawing blocks outside ProseMirror adds no class to get the typography.
 - `drawn-blocks.js`: `DrawnBlocks`, the renderers of the blocks one mounted lens has drawn, by
   block id: `add` records a drawer, `redrawn(id)` tells watchers the held one drew again. A child
   block (a question or answer element) is in it under its own id. It holds no blocks and no marks.
