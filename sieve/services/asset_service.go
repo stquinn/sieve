@@ -101,15 +101,26 @@ func (as *AssetService) Save(ownerUUID, assetKey string, data []byte) (*domain.I
 // OwnedKeys returns the key of every asset the container ownerUUID holds, as
 // the store last recorded them.
 func (as *AssetService) OwnedKeys(ownerUUID string) ([]string, error) {
+	owned, err := as.Owned(ownerUUID)
+	if err != nil {
+		return nil, err
+	}
+	var keys []string
+	for _, a := range owned {
+		keys = append(keys, a.Key())
+	}
+	return keys, nil
+}
+
+// Owned returns every asset the container ownerUUID holds, as the store last
+// recorded them, whatever kind of container it is. It is an error when ownerUUID
+// names no container that keeps assets.
+func (as *AssetService) Owned(ownerUUID string) ([]store.Storable, error) {
 	owner, err := as.owner(ownerUUID)
 	if err != nil {
 		return nil, fmt.Errorf("asset: list assets of %s: %w", ownerUUID, err)
 	}
-	var keys []string
-	for _, a := range owner.Owns() {
-		keys = append(keys, a.Key())
-	}
-	return keys, nil
+	return owner.Owns(), nil
 }
 
 // Mint saves data as a NEW asset of the container ownerUUID and returns the key

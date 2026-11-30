@@ -107,14 +107,15 @@ describe('reference NodeView — schema and policy', () => {
 describe('reference NodeView — double click opens where it lives', () => {
   /** @type {any} */ let openAddress
   /** @type {any} */ let openFile
-  /** @type {any} */ let showInFiles
+  /** @type {any} */ let revealFile
+  /** @type {any} */ let exportFile
 
   beforeEach(() => {
     openAddress = vi.fn()
     openFile = vi.fn()
-    showInFiles = vi.fn()
-    W.sieveWorkspace = { openAddress: openAddress, openFile: openFile, activeEditor: null }
-    W.sieveShowInFiles = showInFiles
+    revealFile = vi.fn()
+    exportFile = vi.fn()
+    W.sieveWorkspace = { openAddress: openAddress, openFile: openFile, revealFile: revealFile, exportFile: exportFile, activeEditor: null }
   })
 
   afterEach(() => {
@@ -139,7 +140,7 @@ describe('reference NodeView — double click opens where it lives', () => {
     dblclickChip()
     expect(openAddress).not.toHaveBeenCalled()
     expect(openFile.mock.calls).toEqual([['sieve://doc-1/swagger.yml']])
-    expect(showInFiles).not.toHaveBeenCalled()
+    expect(revealFile).not.toHaveBeenCalled()
   })
 
   it('a pointer at an asset opens the asset as a file — it names one, though it holds none', () => {
@@ -148,7 +149,11 @@ describe('reference NodeView — double click opens where it lives', () => {
     expect(openAddress).not.toHaveBeenCalled()
     expect(openFile.mock.calls).toEqual([['sieve://doc-2/hello-world.rs']])
     const items = adapter.buildContextMenuItems({ node: nodeOf({ uri: 'sieve://doc-2/hello-world.rs', cache: { mime: 'sieve/asset' } }), getEditor: () => ({ uuid: 'doc-1' }) })
-    expect(items.map((/** @type {any} */ i) => i.label)).toEqual(['Reference', 'Open File', 'Copy Address'])
+    expect(items.map((/** @type {any} */ i) => i.label)).toEqual(['Reference', 'Open File', 'Show in Files', 'Export…', 'Copy Address'])
+    items[2].action()
+    expect(revealFile.mock.calls).toEqual([['sieve://doc-2/hello-world.rs']])
+    items[3].action()
+    expect(exportFile.mock.calls).toEqual([['sieve://doc-2/hello-world.rs']])
   })
 
   it('does nothing for a block that addresses nothing', () => {
@@ -156,7 +161,7 @@ describe('reference NodeView — double click opens where it lives', () => {
     dblclickChip()
     expect(openAddress).not.toHaveBeenCalled()
     expect(openFile).not.toHaveBeenCalled()
-    expect(showInFiles).not.toHaveBeenCalled()
+    expect(revealFile).not.toHaveBeenCalled()
   })
 
   it('offers the same one rule from the context menu', () => {
@@ -167,16 +172,13 @@ describe('reference NodeView — double click opens where it lives', () => {
     expect(openAddress.mock.calls).toEqual([['sieve://9f2b', undefined]])
 
     const holds = adapter.buildContextMenuItems({ node: nodeOf({ uri: 'sieve://doc-1/swagger.yml', cache: { mime: 'text/yaml' } }), getEditor: () => ({ uuid: 'doc-1' }) })
-    expect(holds.map((/** @type {any} */ i) => i.label)).toEqual(['Reference', 'Open File', 'Show in Files', 'Copy Filename'])
+    expect(holds.map((/** @type {any} */ i) => i.label)).toEqual(['Reference', 'Open File', 'Show in Files', 'Export…', 'Copy Filename'])
     holds[1].action()
     expect(openFile.mock.calls).toEqual([['sieve://doc-1/swagger.yml']])
     holds[2].action()
-    expect(showInFiles.mock.calls).toEqual([['doc-1']])
-
-    // Show in Files falls back to the active editor when the menu's host names no document.
-    W.sieveWorkspace.activeEditor = { uuid: 'doc-active' }
-    adapter.buildContextMenuItems({ node: nodeOf({ uri: 'sieve://doc-1/swagger.yml', cache: { mime: 'text/yaml' } }), getEditor: () => null })[2].action()
-    expect(showInFiles.mock.calls).toEqual([['doc-1'], ['doc-active']])
+    expect(revealFile.mock.calls).toEqual([['sieve://doc-1/swagger.yml']])
+    holds[3].action()
+    expect(exportFile.mock.calls).toEqual([['sieve://doc-1/swagger.yml']])
 
     // A block addressing nothing offers the header alone — no action that lies.
     expect(adapter.buildContextMenuItems({ node: nodeOf({}), getEditor: () => null }).length).toBe(1)

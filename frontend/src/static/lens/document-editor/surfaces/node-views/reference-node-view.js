@@ -16,9 +16,8 @@
 //   a file (one this block holds, or an asset it points at) → the file, via
 //     window.sieveWorkspace.openFile, which hands its address to Go to open
 //     with the system's application for it. Go decides which types may be
-//     handed over and reveals any other in the file manager. For a file the
-//     block holds, the context menu also offers Show in Files, which reveals
-//     the document's directory.
+//     handed over and reveals any other in the file manager. For any file,
+//     the context menu also offers Show in Files, which reveals the file.
 //
 // `kind` IS RESERVED. BASE_ATTRS declares `kind` on every sieve-* node as the
 // BLOCK's kind, so no processor may name an attr that: the collision would be
@@ -31,17 +30,6 @@ import { ReferenceRenderer } from '../../../../renderers/reference-renderer.js'
 
 ;(function () {
   'use strict'
-
-  /** The document a block belongs to, whose directory Show in Files reveals.
-   *  The active-editor fallback covers a host
-   *  with no getEditor: a document is only ever open in the single active tab,
-   *  so the active editor IS this block's editor. */
-  function uuidOf(host) {
-    var ed = (host && typeof host.getEditor === 'function') ? host.getEditor() : null
-    if (ed && ed.uuid) return ed.uuid
-    var active = window.sieveWorkspace && window.sieveWorkspace.activeEditor
-    return (active && active.uuid) || ''
-  }
 
   /** The ONE place a target becomes an action. @param {{uri: string, title: string, held: boolean, file: boolean, seek?: string}} target */
   function openTarget(target) {
@@ -153,19 +141,35 @@ import { ReferenceRenderer } from '../../../../renderers/reference-renderer.js'
       var items = [{ type: 'header', label: 'Reference' }]
       if (!target) return items
 
-      items.push({
-        icon: IC.externalLink,
-        label: target.file ? 'Open File' : 'Open Reference',
-        action: function () { openTarget(target) },
-      })
-      if (target.held) {
+      if (target.file) {
+        items.push({
+          icon: IC.externalLink,
+          label: 'Open File',
+          action: function () { openTarget(target) },
+        })
         items.push({
           icon: IC.folder,
           label: 'Show in Files',
           action: function () {
-            var uuid = uuidOf(opts)
-            if (uuid && window.sieveShowInFiles) window.sieveShowInFiles(uuid)
+            if (window.sieveWorkspace && typeof window.sieveWorkspace.revealFile === 'function') {
+              window.sieveWorkspace.revealFile(target.uri)
+            }
           },
+        })
+        items.push({
+          icon: IC.promote || IC.externalLink,
+          label: 'Export…',
+          action: function () {
+            if (window.sieveWorkspace && typeof window.sieveWorkspace.exportFile === 'function') {
+              window.sieveWorkspace.exportFile(target.uri)
+            }
+          },
+        })
+      } else {
+        items.push({
+          icon: IC.externalLink,
+          label: 'Open Reference',
+          action: function () { openTarget(target) },
         })
       }
       items.push({

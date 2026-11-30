@@ -286,6 +286,41 @@ export class SieveWorkspace {
     }
   }
 
+  /**
+   * Reveals the file an asset holds at a Sieve address in the desktop's file
+   * manager.
+   * @param {string} uri
+   * @returns {Promise<boolean>}
+   */
+  async revealFile(uri) {
+    const app = /** @type {any} */ (window).go?.main?.App
+    if (!uri || !app || typeof app.RevealAsset !== 'function') return false
+    try {
+      await app.RevealAsset(uri)
+      return true
+    } catch (err) {
+      console.warn('[workspace] file reveals nothing:', uri, err)
+      return false
+    }
+  }
+
+  /**
+   * Exports the file an asset holds at a Sieve address via the desktop save dialog.
+   * @param {string} uri
+   * @returns {Promise<boolean>}
+   */
+  async exportFile(uri) {
+    const app = /** @type {any} */ (window).go?.main?.App
+    if (!uri || !app || typeof app.ExportAsset !== 'function') return false
+    try {
+      await app.ExportAsset(uri)
+      return true
+    } catch (err) {
+      console.warn('[workspace] file exports nothing:', uri, err)
+      return false
+    }
+  }
+
   /** @returns {Promise<any>} */
   newNote() {
     return this.#ajax('POST', '/api/note')

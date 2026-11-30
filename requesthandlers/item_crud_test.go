@@ -1569,7 +1569,8 @@ func TestChatDelete_RemovesTheChatItsFilesAndItsTab(t *testing.T) {
 // does: its name, summary, keywords and categories, who named it, what it was described as of
 // and when it last changed, with Name now posting to the chat's describe route and Rename…
 // opening the rename dialog on the chat's name, and the panel refetching on the chats topic. A
-// chat has no history to open, so the panel offers no History tab, and asking for it shows Meta.
+// chat keeps assets, so the panel offers the Assets tab. A chat has no history to open, so the
+// panel offers no History tab, and asking for it shows Meta.
 func TestMetaPanel_ShowsAChatsMeta(t *testing.T) {
 	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
 	srv, sp := newItemServer(t)
@@ -1624,8 +1625,9 @@ func TestMetaPanel_ShowsAChatsMeta(t *testing.T) {
 				`hx-get="/ui/views/sidebar/dialog/rename?id=` + id, ">Rename…<",
 				`hx-get="/ui/views/meta?uuid=` + id + `&tab=meta" hx-trigger="sieve:invalidate-chats from:document" hx-target="#htmx-meta-panel"`,
 				`data-active-tab="meta"`,
+				`hx-get="/ui/views/meta?uuid=` + id + `&tab=assets"`, ">Assets</button>",
 			}, tc.wants...)
-			absent := append([]string{"No meta", ">History<", ">Assets<", "Focus count"}, tc.absent...)
+			absent := append([]string{"No meta", ">History<", "Focus count"}, tc.absent...)
 			for _, tab := range []string{"meta", "history"} {
 				status, body := do(t, http.MethodGet, srv.URL+"/ui/views/meta?uuid="+id+"&tab="+tab, "", "")
 				if status != http.StatusOK {
@@ -1643,6 +1645,47 @@ func TestMetaPanel_ShowsAChatsMeta(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A chat's Assets tab lists the files it keeps, as a note's does, and its session takes no writes
+// from a client, so a row offers Export but no Insert, no drag and no Delete.
+func TestMetaPanel_ListsAChatsAssetsReadOnly(t *testing.T) {
+	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
+	srv, sp := newItemServer(t)
+	chat, err := sp.Chats.Create("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat.SetExchanges([]domain.SieveBlock{answeredChatExchange("A file?", "Here.")})
+	if chat, err = sp.Chats.Save(chat); err != nil {
+		t.Fatal(err)
+	}
+	id := chat.UUID()
+	key, err := sp.Assets.Mint(id, "hello-world.rs", []byte("fn main() {}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sp.State.SaveSession(domain.Session{Tabs: []domain.Tab{{ID: id, Kind: domain.ChatKind, DisplayName: "x"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sp.Editor.Open(id); err != nil {
+		t.Fatal(err)
+	}
+
+	status, body := do(t, http.MethodGet, srv.URL+"/ui/views/meta?uuid="+id+"&tab=assets", "", "")
+	if status != http.StatusOK {
+		t.Fatalf("GET assets: %d %s", status, body)
+	}
+	for _, want := range []string{`data-active-tab="assets"`, `data-asset-address="` + domain.NewLeafAddress(id, key).String() + `"`, "data-asset-export", key} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the chat's Assets tab lacks %q:\n%s", want, body)
+		}
+	}
+	for _, no := range []string{"data-asset-insert", "data-asset-delete", `draggable="true"`, "No owned assets"} {
+		if strings.Contains(body, no) {
+			t.Errorf("the chat's Assets tab shows %q", no)
+		}
 	}
 }
 

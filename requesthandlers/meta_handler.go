@@ -46,10 +46,16 @@ type metaPanelData struct {
 	PromptType string
 	Now        string
 	HasAssets  bool
+	// KeepsAssets reports that what is shown is a container that keeps assets, of
+	// any kind, and so offers the Assets tab.
+	KeepsAssets bool
+	// ReadOnly reports that the container's open session takes no writes from a
+	// client, so its assets offer no Insert, drag or Delete.
+	ReadOnly bool
 	// InUseHint is why an in-use asset's Delete is disabled.
 	InUseHint string
 	// Container is the container shown that is not a document (a synced Digital Note, a chat), nil
-	// for anything else. It shows its Meta tab only.
+	// for anything else. It shows its Meta and Assets tabs only.
 	Container *metaContainerView
 }
 
@@ -318,9 +324,13 @@ func (h *MetaHandler) buildMetaPanelData(uuidOrPromptName, tab string) metaPanel
 	}
 	if h.ServiceProvider.State != nil {
 		session := h.ServiceProvider.State.LoadSession()
-		if tab, open := session.Tab(uuidOrPromptName); open && !tab.IsDocument() {
-			if v := h.containerView(tab); v != nil {
-				data.Container, data.Tab, data.FileName = v, "meta", v.Name
+		if shown, open := session.Tab(uuidOrPromptName); open && !shown.IsDocument() {
+			if v := h.containerView(shown); v != nil {
+				data.Container, data.FileName = v, v.Name
+			}
+			h.fillAssets(&data, uuidOrPromptName)
+			if data.Tab != "assets" || !data.KeepsAssets {
+				data.Tab = "meta"
 			}
 			return data
 		}
@@ -335,11 +345,31 @@ func (h *MetaHandler) buildMetaPanelData(uuidOrPromptName, tab string) metaPanel
 		}
 		data.Meta = toMetaView(b)
 		data.Versions = toVersionViews(b.Versions(), b.UUID())
-		data.Assets = toAssetViews(b.UUID(), b.Storable().Owns(), h.indexAssets(b.UUID()))
-		data.HasAssets = len(data.Assets) > 0
+		h.fillAssets(&data, b.UUID())
 		return data
 	}
 	return data
+}
+
+// fillAssets fills data with the assets container uuid keeps, whatever kind of
+// container it is, and whether its open session takes writes. A uuid naming no
+// container that keeps assets leaves data without them.
+func (h *MetaHandler) fillAssets(data *metaPanelData, uuid string) {
+	if h.ServiceProvider.Assets == nil {
+		return
+	}
+	owned, err := h.ServiceProvider.Assets.Owned(uuid)
+	if err != nil {
+		return
+	}
+	data.KeepsAssets = true
+	data.Assets = toAssetViews(uuid, owned, h.indexAssets(uuid))
+	data.HasAssets = len(data.Assets) > 0
+	if h.ServiceProvider.Editor != nil {
+		if traits, open := h.ServiceProvider.Editor.Traits(uuid); open {
+			data.ReadOnly = traits.ReadOnly
+		}
+	}
 }
 
 // containerView is the container tab shows, as the Meta tab shows it; nil when its kind has no

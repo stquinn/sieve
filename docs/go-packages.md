@@ -69,7 +69,8 @@ and every operation on it. Also `Address`, `Buffer`, `Note`, `Session`, `Setting
 `AssetName.MediaType` is Sieve's one rule for what a file is: its own extension table first (the same
 on every host, never the host's `mime.types`), then the bytes with SVG read as SVG; the result is a bare
 `MediaType`, which answers `IsImage`, `IsText` and `Family` (a reference chip's noun).
-`AssetName.Viewable` is whether a file may be handed to the desktop's handler (`App.OpenAsset`),
+`AssetName.Viewable` is whether a file may be handed to the desktop's handler (`App.OpenAsset`,
+beside `App.RevealAsset` and `App.ExportAsset`),
 decided by the name alone. `AssetRoutes` reads an asset written as the route the app serves it at
 (`/ui/assets/…`, legacy `/sieve/…`); `ResolveAssetReference` and the load-time migrators go through it.
 

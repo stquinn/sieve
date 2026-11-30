@@ -9,36 +9,51 @@
 //
 //   [data-asset-document]  the document the listed assets belong to
 //   [data-asset-row]       one asset: data-asset-address (its absolute sieve
-//                          address) and data-asset-holder (the id of a block
+//                          address), data-asset-holder (the id of a block
 //                          holding it whose own view a placement is built from;
-//                          empty when none does)
+//                          empty when none does), and data-asset-name (its display
+//                          name for the context menu header)
 //   [data-asset-insert]    the row's Insert button
+//   [data-asset-export]    the row's Export button
+//   [data-asset-delete]    the row's Delete button, disabled with the reason as
+//                          its title while a block holds the asset
+//
+// A double-click on a row, outside its buttons, opens the asset as the context
+// menu's Open does. A row offers Insert, drag and Delete only where its container takes writes; a
+// row of a read-only container carries none of them, and its context menu offers
+// only what the row does.
 
 import { ASSET_DRAG_TYPE } from '../contract/container-provider.js'
 
 /** @typedef {import('../contract/container-provider.js').ContentEntry} ContentEntry */
 
 export class AssetPlacement {
-  /** @type {{activeTab: any, activeBlockEditor: () => any}} */ #ws
+  /** @type {{activeTab: any, activeBlockEditor: () => any, openFile?: (uri: string) => any, revealFile?: (uri: string) => any, exportFile?: (uri: string) => any}} */ #ws
   /** @type {EventTarget} */ #root
   /** @type {(e: Event) => void} */ #onClick
   /** @type {(e: Event) => void} */ #onDragStart
+  /** @type {(e: Event) => void} */ #onContextMenu
+  /** @type {(e: Event) => void} */ #onDoubleClick
 
   /**
-   * @param {{activeTab: any, activeBlockEditor: () => any}} ws the workspace whose active tab receives placements
+   * @param {{activeTab: any, activeBlockEditor: () => any, openFile?: (uri: string) => any, revealFile?: (uri: string) => any, exportFile?: (uri: string) => any}} ws the workspace whose active tab receives placements
    * @param {EventTarget} [root] the stable ancestor listened on (the document in the app)
    */
   constructor(ws, root) {
     this.#ws = ws
     this.#root = root || document
-    this.#onClick = (e) => this.#insert(/** @type {MouseEvent} */ (e))
+    this.#onClick = (e) => this.#click(/** @type {MouseEvent} */ (e))
     this.#onDragStart = (e) => this.#dragStart(/** @type {DragEvent} */ (e))
+    this.#onContextMenu = (e) => this.#contextMenu(/** @type {MouseEvent} */ (e))
+    this.#onDoubleClick = (e) => this.#doubleClick(/** @type {MouseEvent} */ (e))
   }
 
   /** @returns {this} */
   attach() {
     this.#root.addEventListener('click', this.#onClick)
     this.#root.addEventListener('dragstart', this.#onDragStart)
+    this.#root.addEventListener('contextmenu', this.#onContextMenu)
+    this.#root.addEventListener('dblclick', this.#onDoubleClick)
     return this
   }
 
@@ -46,6 +61,8 @@ export class AssetPlacement {
   detach() {
     this.#root.removeEventListener('click', this.#onClick)
     this.#root.removeEventListener('dragstart', this.#onDragStart)
+    this.#root.removeEventListener('contextmenu', this.#onContextMenu)
+    this.#root.removeEventListener('dblclick', this.#onDoubleClick)
     return this
   }
 
@@ -75,15 +92,41 @@ export class AssetPlacement {
     }]
   }
 
-  /** @param {MouseEvent} e */
-  #insert(e) {
-    const button = /** @type {Element|null} */ (e.target instanceof Element ? e.target.closest('[data-asset-insert]') : null)
-    const row = button && button.closest('[data-asset-row]')
-    if (!row) return
+  /** @param {Element} row */
+  #insertRow(row) {
     const entries = this.entriesFor(row)
     const editor = this.#ws.activeBlockEditor()
     if (!entries || !editor) return
     editor.pasteEntries(entries)
+  }
+
+  /** @param {MouseEvent} e */
+  #click(e) {
+    if (!(e.target instanceof Element)) return
+    const insertBtn = e.target.closest('[data-asset-insert]')
+    if (insertBtn) {
+      const row = insertBtn.closest('[data-asset-row]')
+      if (row) this.#insertRow(row)
+      return
+    }
+    const exportBtn = e.target.closest('[data-asset-export]')
+    if (exportBtn) {
+      const row = exportBtn.closest('[data-asset-row]')
+      const address = row?.getAttribute('data-asset-address') || ''
+      if (address && typeof this.#ws.exportFile === 'function') {
+        this.#ws.exportFile(address)
+      }
+    }
+  }
+
+  /** @param {MouseEvent} e */
+  #doubleClick(e) {
+    if (!(e.target instanceof Element) || e.target.closest('button')) return
+    const row = e.target.closest('[data-asset-row]')
+    const address = row?.getAttribute('data-asset-address') || ''
+    if (!address || typeof this.#ws.openFile !== 'function') return
+    e.preventDefault()
+    this.#ws.openFile(address)
   }
 
   /** @param {DragEvent} e */
@@ -94,5 +137,70 @@ export class AssetPlacement {
     if (!entries) { e.preventDefault(); return }
     e.dataTransfer.setData(ASSET_DRAG_TYPE, JSON.stringify(entries))
     e.dataTransfer.effectAllowed = 'copy'
+  }
+
+  /** @param {MouseEvent} e */
+  #contextMenu(e) {
+    const row = e.target instanceof Element ? e.target.closest('[data-asset-row]') : null
+    if (!row) return
+    e.preventDefault()
+    const address = row.getAttribute('data-asset-address') || ''
+    const name = row.getAttribute('data-asset-name') || ''
+    const insertBtn = row.querySelector('[data-asset-insert]')
+    const deleteBtn = /** @type {HTMLButtonElement|null} */ (row.querySelector('[data-asset-delete]'))
+
+    const items = []
+    if (name) items.push({ type: 'header', label: name })
+    items.push({
+      label: 'Open',
+      action: () => {
+        if (address && typeof this.#ws.openFile === 'function') this.#ws.openFile(address)
+      },
+    })
+    items.push({
+      label: 'Show in Files',
+      action: () => {
+        if (address && typeof this.#ws.revealFile === 'function') this.#ws.revealFile(address)
+      },
+    })
+    items.push({
+      label: 'Export…',
+      action: () => {
+        if (address && typeof this.#ws.exportFile === 'function') this.#ws.exportFile(address)
+      },
+    })
+    items.push({
+      label: 'Copy Address',
+      action: () => {
+        if (address && typeof navigator !== 'undefined' && navigator.clipboard) {
+          navigator.clipboard.writeText(address).catch(() => {})
+        }
+      },
+    })
+    if (insertBtn || deleteBtn) items.push({ type: 'divider' })
+    if (insertBtn) {
+      items.push({
+        label: 'Insert',
+        action: () => {
+          this.#insertRow(row)
+        },
+      })
+    }
+    if (deleteBtn) {
+      items.push({
+        label: 'Delete…',
+        disabled: deleteBtn.disabled,
+        hint: deleteBtn.getAttribute('title') || '',
+        cls: 'ctx-item--danger',
+        action: () => {
+          if (!deleteBtn.disabled) deleteBtn.click()
+        },
+      })
+    }
+
+    const rootDoc = (this.#root instanceof Document ? this.#root : (this.#root instanceof Element ? this.#root.ownerDocument : document)) || document
+    rootDoc.dispatchEvent(new CustomEvent('sieve:contextmenu', {
+      detail: { x: e.clientX, y: e.clientY, context: { type: 'sieveBlock', items } },
+    }))
   }
 }
