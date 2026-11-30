@@ -124,18 +124,18 @@ func (e *answerEndpoint) write(es *EditorService, text string) error {
 // handed the exchange it answers, and its result the run's final message.
 type modelCLI struct {
 	endpoint *answerEndpoint
-	answer   func(ex domain.Exchange) (string, error)
+	answer   func(ex domain.Exchange, input string) (string, error)
 }
 
-func (m modelCLI) Run(ai.Run, ai.ResponseNote) (string, error) {
-	return m.answer(m.endpoint.exchange())
+func (m modelCLI) Run(run ai.Run, _ ai.ResponseNote) (string, error) {
+	return m.answer(m.endpoint.exchange(), run.Prompt.Input())
 }
 
 // newChatEditor builds an editor that opens chats, wired as the composition root
 // wires it, over one new chat it answers the uuid of. An exchange's job runs the
 // real ai-block processor and AIService in the smart tier, its CLI run being
-// answer; with no engine wired, WaitForJobs waits for the run.
-func newChatEditor(t *testing.T, answer func(ex domain.Exchange) (string, error)) (*EditorService, *services.ChatService, *answerEndpoint, string) {
+// answer, handed the exchange and the prompt's input; with no engine wired, WaitForJobs waits for the run.
+func newChatEditor(t *testing.T, answer func(ex domain.Exchange, input string) (string, error)) (*EditorService, *services.ChatService, *answerEndpoint, string) {
 	t.Helper()
 	resetRegistry()
 	t.Cleanup(resetRegistry)

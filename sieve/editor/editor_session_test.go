@@ -372,7 +372,7 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 			wrote, release := make(chan struct{}), make(chan struct{})
 			var es *EditorService
 			var endpoint *answerEndpoint
-			es, chats, endpoint, uuid := newChatEditor(t, func(domain.Exchange) (string, error) {
+			es, chats, endpoint, uuid := newChatEditor(t, func(domain.Exchange, string) (string, error) {
 				for _, text := range tc.written {
 					if err := endpoint.write(es, text); err != nil {
 						return "", err
@@ -456,7 +456,7 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 func TestChatSession_TheListOnlyGrows(t *testing.T) {
 	var fails atomic.Bool
 	fails.Store(true)
-	es, chats, _, uuid := newChatEditor(t, func(domain.Exchange) (string, error) {
+	es, chats, _, uuid := newChatEditor(t, func(domain.Exchange, string) (string, error) {
 		if fails.Load() {
 			return "", errors.New("cli exited with status 1")
 		}
@@ -536,6 +536,88 @@ func TestChatSession_TheListOnlyGrows(t *testing.T) {
 	stored, _ := chats.Load(uuid)
 	if got := stored.Exchanges(); len(got) != 2 || got[1].Status() != block.BlockStatusComplete || fmt.Sprint(answerTexts(got[1])) != fmt.Sprint([]string{"An answer."}) {
 		t.Errorf("the stranded exchange was not run again on open: %+v", got)
+	}
+}
+
+// A chat answers one run at a time. What is asked while an answer runs waits,
+// and when it settles everything waiting goes as one run, answered under the
+// last question: the earlier ones settle FOLDED, pointing at it, and the run's
+// QUESTION holds them all with the settled turn in its THREAD. Exchanges left
+// waiting on disk go the same way when the chat is next opened.
+func TestChatSession_AsksWhileAnsweringGoAsOneRun(t *testing.T) {
+	type run struct{ block, input string }
+	var mu sync.Mutex
+	var runs []run
+	release := make(chan struct{})
+	es, chats, _, uuid := newChatEditor(t, func(ex domain.Exchange, input string) (string, error) {
+		mu.Lock()
+		first := len(runs) == 0
+		runs = append(runs, run{ex.Block, input})
+		mu.Unlock()
+		if first {
+			<-release
+			return "Shannon, Liffey, Boyne.", nil
+		}
+		return "The Shannon, and the Boyne.", nil
+	})
+	if err := es.Open(uuid); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	var ids []string
+	for _, q := range []string{"Name three rivers.", "Which is longest?", "And which is shortest?"} {
+		id, err := es.AppendExchange(uuid, []domain.SieveBlock{prose(q)})
+		if err != nil {
+			t.Fatalf("AppendExchange: %v", err)
+		}
+		ids = append(ids, id)
+	}
+	if blocks, _ := es.Blocks(uuid); blocks[1].Status() != block.BlockStatusPending || blocks[2].Status() != block.BlockStatusPending {
+		t.Errorf("asked while answering: %s, %s, want both PENDING", blocks[1].Status(), blocks[2].Status())
+	}
+	close(release)
+	es.WaitForJobs()
+
+	if len(runs) != 2 || runs[0].block != ids[0] || runs[1].block != ids[2] {
+		t.Fatalf("runs = %+v, want the first, then one for the last", runs)
+	}
+	for _, says := range []string{"Which is longest?", "And which is shortest?", "Shannon, Liffey, Boyne."} {
+		if !strings.Contains(runs[1].input, says) {
+			t.Errorf("the batch's prompt does not hold %q:\n%s", says, runs[1].input)
+		}
+	}
+	blocks, _ := es.Blocks(uuid)
+	if s := blocks[1].Status(); s != block.BlockStatusFolded || blocks[1].StringAttr(block.AnsweredByAttr) != domain.NewLeafAddress(uuid, ids[2]).String() || len(answerTexts(blocks[1])) != 0 {
+		t.Errorf("the folded exchange is %s answeredBy %q, want FOLDED under %s with no answer", s, blocks[1].StringAttr(block.AnsweredByAttr), ids[2])
+	}
+	if blocks[2].Status() != block.BlockStatusComplete || fmt.Sprint(answerTexts(blocks[2])) != fmt.Sprint([]string{"The Shannon, and the Boyne."}) {
+		t.Errorf("the last exchange is %+v, want the one answer", blocks[2].Attrs)
+	}
+	es.Close(uuid)
+
+	c, err := chats.Load(uuid)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	waiting := []domain.SieveBlock{answeredExchange("Name three mountains.", ""), answeredExchange("Which is highest?", "")}
+	for _, w := range waiting {
+		w.SetElements(block.AnswerAttr, nil)
+		w.Attrs["status"] = block.BlockStatusPending
+	}
+	c.SetExchanges(append(c.Exchanges(), waiting...))
+	if _, err := chats.Save(c); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if err := es.Open(uuid); err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	es.WaitForJobs()
+	if len(runs) != 3 || runs[2].block != waiting[1].ID {
+		t.Fatalf("runs on reopen = %+v, want one for the last waiting exchange", runs[2:])
+	}
+	stored, _ := chats.Load(uuid)
+	got := stored.Exchanges()
+	if got[3].Status() != block.BlockStatusFolded || got[4].Status() != block.BlockStatusComplete {
+		t.Errorf("after the reopen the waiting exchanges are %s, %s, want FOLDED, COMPLETE", got[3].Status(), got[4].Status())
 	}
 }
 
