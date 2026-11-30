@@ -10,7 +10,6 @@ import (
 	"unicode/utf8"
 
 	"sieve/ident"
-	"sieve/store"
 )
 
 // Scheme is the one internal scheme. Everything Sieve can name lives in it.
@@ -133,8 +132,8 @@ func ResolveAssetReference(ref string, base Address) (Address, error) {
 	if ref == "" {
 		return Address{}, fmt.Errorf("%w: empty reference", ErrBadAddress)
 	}
-	if u, f, ok := store.ParseAssetURL(ref); ok {
-		return NewLeafAddress(u, f), nil
+	if addr, ok := (AssetRoutes{}).Parse(ref); ok {
+		return addr, nil
 	}
 	if strings.HasPrefix(ref, "http://") || strings.HasPrefix(ref, "https://") || strings.HasPrefix(ref, "data:") {
 		return Address{}, fmt.Errorf("%w: %q is a remote or data URL, not an asset reference", ErrBadAddress, ref)

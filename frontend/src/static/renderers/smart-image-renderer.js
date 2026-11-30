@@ -119,7 +119,7 @@ export class SmartImageRenderer extends BlockRenderer {
     const dom = this.root, img = this.#img, badge = this.#badge
     if (!dom || !img || !badge) return
 
-    img.src = payload.src || ''
+    img.src = resolveImageSrc(payload.src || '', this._container)
     img.alt = payload.alt || ''
     // The stored width is INTENT — what the user set, or the image's own measured
     // width — and `max-width:100%` clamps it to the pane for display only, so the

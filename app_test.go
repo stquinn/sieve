@@ -23,6 +23,24 @@ func TestPickDirectory_RequiresContext(t *testing.T) {
 	}
 }
 
+// OpenAsset hands a file to the desktop only once it has found it as an asset;
+// every address that cannot name one is refused before anything is run.
+func TestOpenAsset_RefusesWhatIsNotAnAsset(t *testing.T) {
+	const container = "0198c1a0-0001-7000-8000-000000000001"
+	for _, tc := range []struct{ name, address, want string }{
+		{"not an address", "report.pdf", "malformed address"},
+		{"a relative address", "/report.pdf", "malformed address"},
+		{"a container", "sieve://" + container, "names a container"},
+		{"no store open", "sieve://" + container + "/report.pdf", "no store is open"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := (&App{}).OpenAsset(tc.address); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("OpenAsset(%q) = %v, want an error carrying %q", tc.address, err, tc.want)
+			}
+		})
+	}
+}
+
 // tier is where the keyboard-shortcut taxonomy puts a chord. See
 // docs/editor-interaction-contract.md § Keyboard shortcut taxonomy, which this
 // table is the executable half of.

@@ -25,6 +25,10 @@ func (s stubAssets) Save(string, string, []byte) (*domain.ImageAsset, error) {
 	return nil, errors.New("stubAssets: writes are not part of this test")
 }
 
+func (s stubAssets) Mint(string, string, []byte) (string, error) {
+	return "", errors.New("stubAssets: writes are not part of this test")
+}
+
 func (s stubAssets) OwnedKeys(string) ([]string, error) { return nil, nil }
 
 func (s stubAssets) PageAssetAddress(string, string) string { return "" }

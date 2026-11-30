@@ -59,7 +59,7 @@ func (c *captureRunner) assertRan(t *testing.T, ps *PromptService, name, contain
 	if c.run.Task != task {
 		t.Errorf("ran task %+v, want %+v", c.run.Task, task)
 	}
-	if want := ps.Prompt(task, data, container, c.run.carriesSieveTools()); c.run.Prompt != want {
+	if want := ps.Prompt(task, data, container, "", c.run.carriesSieveTools()); c.run.Prompt != want {
 		t.Errorf("prompt =\n%s\nwant\n%s", c.run.Prompt, want)
 	}
 }

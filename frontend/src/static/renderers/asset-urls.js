@@ -96,15 +96,16 @@ export function resolveImageSrc(src, uuid) {
 }
 
 /**
- * The served URL for a relative `<img>` src in ORDINARY markdown — not a Sieve
- * block's asset, but a file the author referenced by its path within the store
- * (`![](diagrams/flow.png)`). The browser would otherwise resolve it against the
- * page, which is the app shell, so it must be pointed at the store's route
- * explicitly. Rewrite it at RENDER time only: the document keeps the relative
- * path it was written with.
+ * The served URL for an `<img>` src in ORDINARY markdown. An absolute
+ * `sieve://{container}/{key}` names a document's asset and is served from that
+ * document; a relative src names a file by its path within the store
+ * (`![](diagrams/flow.png)`), which the browser would otherwise resolve against
+ * the page, the app shell, so it is pointed at the store's route explicitly.
+ * Rewrite it at RENDER time only: the document keeps the src it was written with.
  * @param {string} src @returns {string}
  */
 export function storeFileSrc(src) {
+  if (src && src.startsWith('sieve://')) return documentAssetUrl('', src)
   if (!src || isAbsolute(src)) return src || ''
   return STORE_FILE_PREFIX + src.replace(/^\.\//, '')
 }

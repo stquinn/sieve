@@ -1,17 +1,11 @@
 package block
 
-import (
-	"strings"
+import "sieve/sieve/domain"
 
-	"sieve/sieve/domain"
-	"sieve/store"
-)
-
-// AssetURLMigrator rewrites the legacy asset route (store.LegacyAssetURLPrefix,
-// "/sieve/{uuid}/{filename}") baked into persisted documents to the current one
-// (store.AssetURLPrefix). The rewrite rule itself lives in
-// store.RewriteLegacyAssetURLs; this type owns only the walk that finds which
-// Attrs values to hand it.
+// AssetURLMigrator rewrites the legacy asset route ("/sieve/{uuid}/{filename}")
+// baked into persisted documents to the served one ("/ui/assets/…"). The
+// rewrite rule itself is domain.AssetRoutes.RewriteLegacy; this type owns only
+// the walk that finds which Attrs values to hand it.
 //
 // EVERY top-level string attr is checked rather than a per-kind key list,
 // because the route surfaces under different keys per kind (`src`, `svgAsset`,
@@ -42,10 +36,10 @@ func (m AssetURLMigrator) rewriteAttrs(attrs map[string]interface{}) (map[string
 	var cloned map[string]interface{}
 	for k, v := range attrs {
 		s, ok := v.(string)
-		if !ok || !strings.Contains(s, store.LegacyAssetURLPrefix) {
+		if !ok {
 			continue
 		}
-		rewritten := store.RewriteLegacyAssetURLs(s)
+		rewritten := domain.AssetRoutes{}.RewriteLegacy(s)
 		if rewritten == s {
 			continue
 		}

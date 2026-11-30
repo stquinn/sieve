@@ -72,9 +72,11 @@ func (ps *PromptService) Task(name string) (Task, error) {
 // addendum when it has one, and data's values. container is the id of the
 // container the run works on, empty when it has none: the Data layer then opens
 // with the line "Container: sieve://{container}" before data's values.
-// sieveTools says whether the run carries the Sieve tools; the framework's
-// layers speak of them only when it does.
-func (ps *PromptService) Prompt(task Task, data TaskData, container string, sieveTools bool) Prompt {
+// scratchDir is the directory the run may make files in, empty when it has
+// none. sieveTools says whether the run carries the Sieve tools; the
+// framework's layers speak of them only when it does, and of scratchDir only
+// when the run answers with them.
+func (ps *PromptService) Prompt(task Task, data TaskData, container, scratchDir string, sieveTools bool) Prompt {
 	dataText := data.Text()
 	if container != "" {
 		dataText = "Container: " + domain.NewContainerAddress(container).String() + "\n\n" + dataText
@@ -87,6 +89,10 @@ func (ps *PromptService) Prompt(task Task, data TaskData, container string, siev
 	if text := ps.loadAddendum(task.Name); text != "" {
 		p.Addendum = Layer{Heading: addendumHeading, Text: text}
 	}
+	makesFiles := sieveTools && task.Writes() && scratchDir != ""
+	if makesFiles {
+		p.Background.Text = strings.Replace(p.Background.Text, readOnlyNamedFiles, readOnlyNamedFiles+fmt.Sprintf(scratchReadException, scratchDir), 1)
+	}
 	if sieveTools {
 		p.Background.Text += "\n\n" + sieveToolsBackground
 	}
@@ -94,6 +100,9 @@ func (ps *PromptService) Prompt(task Task, data TaskData, container string, siev
 		p.Delivery = Layer{Heading: deliveryHeading, Text: answerPlainGuidance}
 		if sieveTools {
 			p.Delivery.Text = answerToolGuidance
+		}
+		if makesFiles {
+			p.Delivery.Text = fmt.Sprintf(answerFileGuidance, scratchDir) + "\n\n" + p.Delivery.Text
 		}
 	}
 	return p
@@ -172,6 +181,18 @@ const sieveBackground = `You are working inside Sieve, a personal tool for notes
 Work silently: do not describe your searches, tool calls or reasoning.
 
 Read only the files this prompt names. Do not scan the disk, and draw no conclusion from a file's name or path.`
+
+// readOnlyNamedFiles is the sentence of sieveBackground that a run with a
+// scratch directory qualifies with scratchReadException.
+const readOnlyNamedFiles = "Read only the files this prompt names."
+
+// scratchReadException follows readOnlyNamedFiles in a run that may make
+// files; %s is its scratch directory.
+const scratchReadException = " The one exception is your scratch directory, %s, where you may write and read the files you make for your answer."
+
+// answerFileGuidance opens the Delivery layer of a run that carries the Sieve
+// tools and has a scratch directory; %s is that directory.
+const answerFileGuidance = `- MAKE FILES IN SCRATCH: When part of your answer is better as a file (an SVG chart, a CSV of data, a code file, a report), write it with the Write tool under %s and nowhere else. Then call add_asset with its path and a meaningful name, and place the uri it returns with add_to_answer: as the url of a sieve/smart-image for an image, or as the uri of a sieve/reference for any other file. Never invent a sieve:// address: cite only a uri a tool gave you.`
 
 const sieveToolsBackground = `The Sieve tools read the user's library: search it, read a note, or read whatever a sieve:// address names.`
 

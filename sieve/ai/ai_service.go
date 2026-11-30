@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,7 +32,7 @@ import (
 // elements of the exchange's answer the run wrote. The internal MCP server
 // satisfies it.
 type MCPEndpoint interface {
-	EndpointFor(ex domain.Exchange, writes bool) (url, token string, verbs []string)
+	EndpointFor(ex domain.Exchange, writes bool) (url, token string, verbs []string, scratchDir string)
 	EndRun(token string) (written int)
 }
 
@@ -76,21 +77,23 @@ func (s *AIService) SetMCPEndpoint(e MCPEndpoint) { s.mcp = e }
 // SetRunner overrides the CLI execution seam.
 func (s *AIService) SetRunner(r CLIRunner) { s.runner = r }
 
-// profileFor returns the containment floor for a CLI call scoped to ex, and the
-// bearer token it carries ("" when no MCP is reachable): the builtin Sieve MCP
+// profileFor returns the containment floor for a CLI call scoped to ex, the
+// bearer token it carries ("" when no MCP is reachable) and the run's scratch
+// directory ("" when it has none; see withScratch): the builtin Sieve MCP
 // grant's runtime URL, a token bound to ex and the verbs the run may call are
 // filled in when an endpoint is wired and reachable; writes says whether those
 // include the write verbs. When none is, the builtin grant keeps its empty URL
 // and the backend renders no MCP flags.
-func (s *AIService) profileFor(ex domain.Exchange, writes bool) (domain.ContainmentProfile, string) {
+func (s *AIService) profileFor(ex domain.Exchange, writes bool) (profile domain.ContainmentProfile, token, scratchDir string) {
 	p := s.savedProfile()
 	if s.mcp == nil {
-		return p, ""
+		return p, "", ""
 	}
-	url, token, verbs := s.mcp.EndpointFor(ex, writes)
+	url, token, verbs, scratchDir := s.mcp.EndpointFor(ex, writes)
 	if url == "" {
-		return p, ""
+		return p, "", ""
 	}
+	p = s.withScratch(p, scratchDir)
 	// LoadSettings returns a cached Settings whose McpServers slice is shared —
 	// copy it before filling the builtin's runtime URL + per-call bearer so the
 	// secret never leaks into the cache (or a later serialisation).
@@ -104,7 +107,28 @@ func (s *AIService) profileFor(ex domain.Exchange, writes bool) (domain.Containm
 		}
 	}
 	p.McpServers = servers
-	return p, token
+	return p, token, scratchDir
+}
+
+// withScratch returns p with the run's scratch directory granted, when it has
+// one: the directory itself (an --add-dir, so the CLI may read it) and one write
+// rule confined to it. The rule is an "other" grant, rendered verbatim, because
+// a "file" grant scopes itself to every directory grant and would write into
+// the library and the note's directory. Claude's write-family permission rule
+// is Edit, which covers its Write tool; a backend with no name for the grant
+// omits it. p's slices are copied, so nothing reaches the cached settings.
+func (s *AIService) withScratch(p domain.ContainmentProfile, scratchDir string) domain.ContainmentProfile {
+	if scratchDir == "" {
+		return p
+	}
+	p.Directories = append(slices.Clone(p.Directories), domain.DirGrant{Label: "Scratch", Path: scratchDir})
+	p.Tools = append(slices.Clone(p.Tools), domain.ToolGrant{
+		Type:       "other",
+		Label:      "Write",
+		Names:      map[string]string{"claude": "Edit"},
+		Constraint: "Edit(/" + scratchDir + "/**)",
+	})
+	return p
 }
 
 // run runs the CLI once for the task named name with data, in cwd, under the
@@ -121,7 +145,7 @@ func (s *AIService) run(settings domain.Settings, name string, data TaskData, cw
 		return Answer{}, err
 	}
 	binary, dialect := settings.ResolveCLI()
-	profile, token := s.profileFor(ex, task.Writes())
+	profile, token, scratchDir := s.profileFor(ex, task.Writes())
 	held := s.runOf(token)
 	run := Run{
 		Task:       task,
@@ -130,7 +154,7 @@ func (s *AIService) run(settings domain.Settings, name string, data TaskData, cw
 		Cwd:        cwd,
 		LibraryDir: s.storePath,
 	}
-	run.Prompt = s.prompts.Prompt(task, data, ex.Container, run.carriesSieveTools())
+	run.Prompt = s.prompts.Prompt(task, data, ex.Container, scratchDir, run.carriesSieveTools())
 	text, err := s.runner.Run(run, held.responseNote)
 	written := held.end()
 	if err != nil {

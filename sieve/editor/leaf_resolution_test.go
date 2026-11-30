@@ -405,8 +405,8 @@ func TestNotesSource_ResolvesAnAssetLeafByKey(t *testing.T) {
 	// Kind is the CONSTANT noun, never a media type sniffed from the extension:
 	// mime.TypeByExtension reads the host's mime files, so that would make one
 	// address answer differently on two machines.
-	if node.Kind != assetKind {
-		t.Errorf("kind = %q, want %q", node.Kind, assetKind)
+	if node.Kind != domain.NodeKindAsset {
+		t.Errorf("kind = %q, want %q", node.Kind, domain.NodeKindAsset)
 	}
 	// A descriptor never carries bytes: it says where they are, and how many.
 	wantPath := path.Join(note.Storable().ExternalRef(), "diagram.png")
@@ -433,8 +433,8 @@ func TestNotesSource_EveryAssetReportsTheSameKind(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Resolve %q: %v", key, err)
 		}
-		if node.Kind != assetKind {
-			t.Errorf("kind for %q = %q, want the host-independent %q", key, node.Kind, assetKind)
+		if node.Kind != domain.NodeKindAsset {
+			t.Errorf("kind for %q = %q, want the host-independent %q", key, node.Kind, domain.NodeKindAsset)
 		}
 	}
 }
@@ -591,7 +591,7 @@ func TestRouter_ResolvesAnAssetAPasteJustSaved(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Resolve %s straight after the save: %v", addr, err)
 			}
-			if node.Kind != assetKind || node.Path == "" {
+			if node.Kind != domain.NodeKindAsset || node.Path == "" {
 				t.Fatalf("node = %+v, want an asset with a Path", node)
 			}
 			if got, err := os.ReadFile(filepath.Join(fs.Root(), node.Path)); err != nil || !bytes.Equal(got, encoded.Bytes()) {
@@ -679,7 +679,7 @@ func TestRouter_ContainerNodeListsItsAssets(t *testing.T) {
 					t.Errorf("assets[%d] = %+v, want key %q, %d bytes, uri %q", i, got, w.key, w.bytes, wantURI)
 				}
 				asset, err := router.Resolve(mustAddress(t, got.URI))
-				if err != nil || asset.Kind != assetKind || asset.Path != got.Path {
+				if err != nil || asset.Kind != domain.NodeKindAsset || asset.Path != got.Path {
 					t.Errorf("listed uri %q resolves to %+v, %v; want the asset at %q", got.URI, asset, err, got.Path)
 				}
 			}

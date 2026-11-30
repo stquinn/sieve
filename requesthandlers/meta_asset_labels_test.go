@@ -21,21 +21,21 @@ import (
 // fakeAsset is the minimum of store.AssetStorable these views read.
 type fakeAsset struct {
 	store.AssetStorable
-	ref   string
+	key   string
 	blkID string
 	body  []byte
 }
 
-func (f fakeAsset) ExternalRef() string { return f.ref }
-func (f fakeAsset) BlkID() string       { return f.blkID }
-func (f fakeAsset) Body() []byte        { return f.body }
+func (f fakeAsset) Key() string   { return f.key }
+func (f fakeAsset) BlkID() string { return f.blkID }
+func (f fakeAsset) Body() []byte  { return f.body }
 
 func TestAssetViews_labelledByTheirOwningBlock(t *testing.T) {
 	// An asset is stored as <blockID><ext>, so the tab would otherwise list two
 	// uuids and leave a user unable to tell two JSON files apart.
 	assets := []store.Storable{
-		fakeAsset{ref: "store/doc/01a01bcd-273b.json", blkID: "01a01bcd-273b"},
-		fakeAsset{ref: "store/doc/01a01bcd-3ec8.json", blkID: "01a01bcd-3ec8"},
+		fakeAsset{key: "01a01bcd-273b.json", blkID: "01a01bcd-273b"},
+		fakeAsset{key: "01a01bcd-3ec8.json", blkID: "01a01bcd-3ec8"},
 	}
 	labels := map[string]assetLabel{
 		"01a01bcd-273b": {Name: "swagger.yml"},
@@ -64,7 +64,7 @@ func TestAssetViews_unclaimedAssetKeepsItsFilename(t *testing.T) {
 	// it never matches) — the row must still be identifiable, not blank.
 	views := toAssetViews(
 		testAssetDoc,
-		[]store.Storable{fakeAsset{ref: "store/doc/01a01bcd-9f2b-img.png", blkID: "01a01bcd-9f2b-img"}},
+		[]store.Storable{fakeAsset{key: "01a01bcd-9f2b-img.png", blkID: "01a01bcd-9f2b-img"}},
 		labelled(map[string]assetLabel{"01a01bcd-9f2b": {Name: "Auth Design"}}),
 	)
 	if len(views) != 1 {
@@ -81,7 +81,7 @@ func TestAssetViews_describedImageKeepsBothNameAndDescription(t *testing.T) {
 	// says what a thing is, never which one it is.
 	views := toAssetViews(
 		testAssetDoc,
-		[]store.Storable{fakeAsset{ref: "store/doc/01a01bcd-273b.png", blkID: "01a01bcd-273b"}},
+		[]store.Storable{fakeAsset{key: "01a01bcd-273b.png", blkID: "01a01bcd-273b"}},
 		labelled(map[string]assetLabel{"01a01bcd-273b": {Name: "diagram.png", Detail: "A dark-themed editor screenshot"}}),
 	)
 	if views[0].Name != "diagram.png" {
@@ -97,7 +97,7 @@ func TestAssetViews_pastedImageFallsBackToItsDescription(t *testing.T) {
 	// description — which still beats showing a uuid.
 	views := toAssetViews(
 		testAssetDoc,
-		[]store.Storable{fakeAsset{ref: "store/doc/01a01bcd-9f2b.png", blkID: "01a01bcd-9f2b"}},
+		[]store.Storable{fakeAsset{key: "01a01bcd-9f2b.png", blkID: "01a01bcd-9f2b"}},
 		labelled(map[string]assetLabel{"01a01bcd-9f2b": {Detail: "A dark-themed editor screenshot"}}),
 	)
 	if views[0].Name != "A dark-themed editor screenshot" {
@@ -114,7 +114,7 @@ func TestAssetViews_unreadableBlocksAreSafe(t *testing.T) {
 	// known, so it is never offered as unused.
 	views := toAssetViews(
 		testAssetDoc,
-		[]store.Storable{fakeAsset{ref: "store/doc/01a01bcd-273b.png", blkID: "01a01bcd-273b"}},
+		[]store.Storable{fakeAsset{key: "01a01bcd-273b.png", blkID: "01a01bcd-273b"}},
 		assetIndex{},
 	)
 	if len(views) != 1 || views[0].Name != "01a01bcd-273b.png" {
@@ -127,8 +127,8 @@ func TestAssetViews_unreadableBlocksAreSafe(t *testing.T) {
 
 func TestAssetViews_labelledByOpaqueAssetKeyOrStem(t *testing.T) {
 	assets := []store.Storable{
-		fakeAsset{ref: "store/doc/0194820a-81c2-7d34.png", blkID: "0194820a-81c2-7d34"},
-		fakeAsset{ref: "store/doc/0194820a-9999-7d34.svg", blkID: "0194820a-9999-7d34"},
+		fakeAsset{key: "0194820a-81c2-7d34.png", blkID: "0194820a-81c2-7d34"},
+		fakeAsset{key: "0194820a-9999-7d34.svg", blkID: "0194820a-9999-7d34"},
 	}
 	labels := map[string]assetLabel{
 		"0194820a-81c2-7d34.png": {Name: "Architecture Diagram"},
@@ -144,6 +144,13 @@ func TestAssetViews_labelledByOpaqueAssetKeyOrStem(t *testing.T) {
 	}
 	if views[1].Name != "Flowchart" {
 		t.Errorf("views[1].Name: got %q, want %q", views[1].Name, "Flowchart")
+	}
+	// The thumbnail is fetched from the served route; the type is the key's.
+	if want := "/ui/assets/" + testAssetDoc + "/0194820a-9999-7d34.svg"; views[1].SrcURL != want {
+		t.Errorf("views[1].SrcURL: got %q, want %q", views[1].SrcURL, want)
+	}
+	if views[1].MimeType != "image/svg+xml" || !views[1].IsImage {
+		t.Errorf("views[1]: type %q image %v, want an image/svg+xml image", views[1].MimeType, views[1].IsImage)
 	}
 }
 
@@ -196,7 +203,7 @@ func TestIndexBlocks_labelsAndHoldersFromOneWalk(t *testing.T) {
 		}
 	}
 
-	file := func(name string) store.Storable { return fakeAsset{ref: "/ui/assets/" + doc + "/" + name, blkID: name} }
+	file := func(name string) store.Storable { return fakeAsset{key: name, blkID: name} }
 	views := toAssetViews(doc, []store.Storable{
 		file("0194820a-81c2-7d34.png"), file("0194820a-9999-7d34.svg"), file("page-suzuka.html"), file("café.pdf"), file("foreign.pdf"), file("loose.png"),
 	}, idx)

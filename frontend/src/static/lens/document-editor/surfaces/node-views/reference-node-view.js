@@ -13,10 +13,12 @@
 //     there (a quote's text) when it carries one. The uri is OPAQUE on this
 //     side: no scheme test, no split, no pin rule.
 //
-//   holds (a non-`sieve/*` mime — a file this block itself holds) → a
-//     `sieve:reference-open-asset` INTENT on document, answered at the bottom of
-//     this file by the DESKTOP realisation (reveal in the OS file manager). A
-//     hosted build answers the same gesture with a download or a viewer.
+//   a file (one this block holds, or an asset it points at) → the file, via
+//     window.sieveWorkspace.openFile, which hands its address to Go to open
+//     with the system's application for it. Go decides which types may be
+//     handed over and reveals any other in the file manager. For a file the
+//     block holds, the context menu also offers Show in Files, which reveals
+//     the document's directory.
 //
 // `kind` IS RESERVED. BASE_ATTRS declares `kind` on every sieve-* node as the
 // BLOCK's kind, so no processor may name an attr that: the collision would be
@@ -30,9 +32,8 @@ import { ReferenceRenderer } from '../../../../renderers/reference-renderer.js'
 ;(function () {
   'use strict'
 
-  var OPEN_ASSET_EVENT = 'sieve:reference-open-asset'
-
-  /** The document a block belongs to. The active-editor fallback covers a host
+  /** The document a block belongs to, whose directory Show in Files reveals.
+   *  The active-editor fallback covers a host
    *  with no getEditor: a document is only ever open in the single active tab,
    *  so the active editor IS this block's editor. */
   function uuidOf(host) {
@@ -42,16 +43,11 @@ import { ReferenceRenderer } from '../../../../renderers/reference-renderer.js'
     return (active && active.uuid) || ''
   }
 
-  /** The ONE place a target becomes an action. @param {{uri: string, title: string, held: boolean, seek?: string}} target */
-  function openTarget(target, uuid) {
-    if (!target) return
-    if (!target.held) {
-      if (window.sieveWorkspace) window.sieveWorkspace.openAddress(target.uri, target.seek)
-      return
-    }
-    document.dispatchEvent(new CustomEvent(OPEN_ASSET_EVENT, {
-      detail: { uri: target.uri, title: target.title || '', uuid: uuid || '' },
-    }))
+  /** The ONE place a target becomes an action. @param {{uri: string, title: string, held: boolean, file: boolean, seek?: string}} target */
+  function openTarget(target) {
+    if (!target || !window.sieveWorkspace) return
+    if (target.file) window.sieveWorkspace.openFile(target.uri)
+    else window.sieveWorkspace.openAddress(target.uri, target.seek)
   }
 
   function fromChrome(e) {
@@ -67,7 +63,7 @@ import { ReferenceRenderer } from '../../../../renderers/reference-renderer.js'
 
     var dom = renderer.render()
 
-    renderer.onOpen(function (target) { openTarget(target, uuidOf(ctx)) })
+    renderer.onOpen(openTarget)
 
     // The block-chrome host (gutter line number + drag handle) is injected as the
     // block's first child, so its events bubble here. A handle drag is a reorder;
@@ -159,9 +155,19 @@ import { ReferenceRenderer } from '../../../../renderers/reference-renderer.js'
 
       items.push({
         icon: IC.externalLink,
-        label: target.held ? 'Show in Files' : 'Open Reference',
-        action: function () { openTarget(target, uuidOf(opts)) },
+        label: target.file ? 'Open File' : 'Open Reference',
+        action: function () { openTarget(target) },
       })
+      if (target.held) {
+        items.push({
+          icon: IC.folder,
+          label: 'Show in Files',
+          action: function () {
+            var uuid = uuidOf(opts)
+            if (uuid && window.sieveShowInFiles) window.sieveShowInFiles(uuid)
+          },
+        })
+      }
       items.push({
         icon: IC.copy,
         label: target.held ? 'Copy Filename' : 'Copy Address',
@@ -175,15 +181,5 @@ import { ReferenceRenderer } from '../../../../renderers/reference-renderer.js'
   }
 
   registerSieveRenderer('reference', ReferenceNodeView)
-
-  // ShowInFilesByID resolves the document to its directory and reveals it, which
-  // is where a held asset lives. Nothing here LAUNCHES the file — Sieve declines
-  // that capability deliberately, since a dropped .desktop would be executed
-  // rather than viewed; reading the asset in place is the chevron's job.
-  document.addEventListener(OPEN_ASSET_EVENT, function (e) {
-    var uuid = (e.detail && e.detail.uuid) || ''
-    if (!uuid) return
-    if (window.sieveShowInFiles) window.sieveShowInFiles(uuid)
-  })
 
 })()

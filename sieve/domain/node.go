@@ -5,6 +5,10 @@ import (
 	"strings"
 )
 
+// NodeKindAsset is the Kind of a node that is an asset, in place of the block
+// kind a block reports.
+const NodeKindAsset = "asset"
+
 // NodeDescriptor is what an address resolves to. It is a projection, not the
 // storable itself: every source flattens its own storage into this one shape, so
 // a consumer never learns which service answered.

@@ -64,6 +64,8 @@ import { ContractViolation } from '../contract/sieve-block.js'
  *   handed over as the chip or block that asked held it, with the text the block
  *   seeks there when it names one (BlockRecordView); without it a chip is a
  *   label and no block opens
+ * @property {(uri: string) => void} [openFile]   open the file a block names at
+ *   this address; without it no file opens
  */
 
 /**
@@ -153,14 +155,16 @@ export class ChatMessage {
         throw new ContractViolation('ChatMessage: intents.' + name + ' must be a function')
       }
     }
-    if (intents.open !== undefined && typeof intents.open !== 'function') {
-      throw new ContractViolation('ChatMessage: intents.open, when given, must be a function')
+    for (const name of ['open', 'openFile']) {
+      if ((/** @type {any} */ (intents))[name] !== undefined && typeof (/** @type {any} */ (intents))[name] !== 'function') {
+        throw new ContractViolation('ChatMessage: intents.' + name + ', when given, must be a function')
+      }
     }
     rendererStyles.register(ChatMessage)
     this.#side = side
     this.#container = String(container || '')
     this.#intents = intents
-    this.#view = new QuestionListView(this.#container, { open: intents.open, drawnBlocks })
+    this.#view = new QuestionListView(this.#container, { open: intents.open, openFile: intents.openFile, drawnBlocks })
 
     const root = document.createElement('article')
     root.className = ChatMessage.ROOT_CLASS + ' ' + ChatMessage.ROOT_CLASS + '--' + side

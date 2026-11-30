@@ -13,6 +13,8 @@ domain ← services ← ai ← block ← block/processors
         command, mcp        editor, ink, protocol
 ```
 
+`block/processors` also imports `protocol`, for the route an asset is served at.
+
 The root package `sieve` (`service_provider.go`) is the composition root and imports all of them.
 
 | Package | Imports (within `sieve/`) |
@@ -23,7 +25,7 @@ The root package `sieve` (`service_provider.go`) is the composition root and imp
 | `mcp` | `domain`, `services` |
 | `ai` | `command`, `domain`, `lang`, `services` |
 | `block` | `ai`, `domain`, `fencedblock` |
-| `block/processors` | `block`, `domain`, `lang` |
+| `block/processors` | `ai`, `block`, `domain`, `lang`, `protocol` |
 | `editor` | `ai`, `block`, `domain`, `fencedblock`, `services` |
 | `ink` | `block`, `domain`, `services`, `ink/link`, `ink/radio` |
 | `ink/link`, `ink/radio`, `lang`, `fencedblock` | nothing |
@@ -62,7 +64,14 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
 
 `SieveBlock` (with its `Elements`) and `BlockContainer`, beside `Document`, hold a block's own data
 and every operation on it. Also `Address`, `Buffer`, `Note`, `Session`, `Settings`, `Categories`,
-`ImageAsset`, `FilingRecommendation`, `ImageDesc`, `LinkPreviewResult`, `Candidate`.
+`ImageAsset`, `AssetName` (the name-only half of minting an asset key: what survives of a name and which suffix is its extension), `FilingRecommendation`, `ImageDesc`, `LinkPreviewResult`, `Candidate`.
+
+`AssetName.MediaType` is Sieve's one rule for what a file is: its own extension table first (the same
+on every host, never the host's `mime.types`), then the bytes with SVG read as SVG; the result is a bare
+`MediaType`, which answers `IsImage`, `IsText` and `Family` (a reference chip's noun).
+`AssetName.Viewable` is whether a file may be handed to the desktop's handler (`App.OpenAsset`),
+decided by the name alone. `AssetRoutes` reads an asset written as the route the app serves it at
+(`/ui/assets/…`, legacy `/sieve/…`); `ResolveAssetReference` and the load-time migrators go through it.
 
 `ContainerTraits` is what a container is to a text service (`HoldsText`, `ReadOnly`), stated by the
 session type holding it open; an `Ability` (`find`, `replace`, `spell-check`) names what it needs of
@@ -72,6 +81,11 @@ those traits, and `ContainerTraits.Offers` decides it. `BlockMarks` is one featu
 
 `DocumentService`, `AssetService`, `StateService`, `JobTracker`, `JobEngine`, `LinkPreviewService`,
 `LibraryService`, `PlantumlService`, `BlockContainerService`.
+
+`AssetService.Mint` is the one place a new asset's key is chosen: the name cleaned by `domain.AssetName`,
+made unique in its container with a `-2`, `-3` suffix, and always given an extension (the store sniffs one,
+`.bin` at worst), so an asset leaf never looks like a block id. `block.AssetsPort.Mint` exposes it to the
+processors.
 
 A **block container** is one block written directly to a file: a `kind:` line, then its YAML map;
 a sibling of `Document`. `BlockContainerService` parses and renders a `domain.BlockContainer`.
@@ -108,6 +122,22 @@ renderers, the point at which an API backend would be swapped in, and `Run`, one
 `task.go` = `Task` (one kind of AI job, declared by `PromptService` in `prompts.go`), `Prompt`
 (its layers) and each task's typed data; `PromptService` also stores each task's addendum (`{task}.addendum.md` in the Prompts category), the one text the Prompts dialog edits and layer 4 of the task's prompt; eval helpers; `image_localise`.
 
+### `sieve/mcp/`
+
+`Server`, the internal Sieve MCP mounted at `/mcp`: read verbs (`search`, `get_meta`, `get_note`,
+`get_by_uri`, `list_facets`, `fetch_page`) and write verbs (`add_to_answer`, `describe_answer`,
+`add_asset`). `EndpointFor` issues each CLI run a bearer token bound to its exchange; `EndRun` revokes it.
+
+A run that writes into a container also gets a **scratch directory**, `os.TempDir()/sieve/{container}/{run}/`
+(0700, symlinked parents refused, recorded with its symlinks resolved), removed by `EndRun`; `SweepScratch`
+clears what a crash left, sparing anything younger than the longest CLI run or an hour. `AIService.profileFor`
+adds that directory to the run's copy of the containment profile with one write rule confined to it
+(`Edit(//{scratch}/**)`, an `other` grant, so it is never scoped to the library or the note's directory, and
+omitted by backends with no name for it); neither grant is saved or shown in the containment panel. The model
+writes a file there, `add_asset` reads it through an `os.Root` (no `..`, no symlink out, regular files only,
+10 MB, no ELF/PE/Mach-O), mints it into the container with a binary type's extension corrected to its content,
+deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve/reference`.
+
 ### `sieve/editor/`
 
 - `EditorService`.
@@ -133,6 +163,10 @@ The single source of truth for every WS frame and typed JSON endpoint: the frame
 structs and the `Registry` (channel, direction, type, payload, method/path, response kind). The
 two WS wires are `GET /api/ws/document/{uuid}` and `GET /api/ws/workspace`.
 
+`AssetURLPrefix` and `NewAssetURL` are the route the app serves an asset at
+(`/ui/assets/{container}/{key}`); the store knows no route, and an asset's `ExternalRef` is its
+file's store-root relative path. `block/processors` renders asset routes through it.
+
 The generator is `sieve/protocol/gen/` + `tools/protocolgen/`. `go generate ./sieve/protocol`
 rebuilds `docs/API.md`, `docs/openapi.yaml`, `docs/asyncapi.yaml` and
 `frontend/src/static/generated/protocol.js`.
@@ -144,5 +178,5 @@ rebuilds `docs/API.md`, `docs/openapi.yaml`, `docs/asyncapi.yaml` and
 | `main` (`main.go`, `app.go`, `handlers.go`, `embeds.go`) | `main.go` constructs the `JobTracker`, the `WorkspaceBroadcast` (the workspace wire's fan-out primitive) and the `App`, then builds the root `apiHandler`. `apiHandler` owns the chi router and the index wiring; it stays in package main because it reads live `App` store state, and it passes the index handler and the embedded static FS into `Registry.Mount`. |
 | `requesthandlers/` | One struct per HTTP concern. `registry.go` (`Registry.Mount`) is the SOLE route-assembly site, so `chi.Walk` inventories the real surface. |
 | `ident/` | All ids: `New` = UUIDv7, `Valid`. A leaf BELOW `store/` and `sieve/`, because `store/` cannot import `sieve/`. |
-| `store/` | `interfaces.go` (`store.Store`, the only layer that touches disk), `owned_assets.go` (`store.OwnedAssets`: asset writes for any MetaStorable), `filestore/` (`FileStore`). |
+| `store/` | `interfaces.go` (`store.Store`, the only layer that touches disk; every `ExternalRef`, an asset's included, is a store-root relative path), `owned_assets.go` (`store.OwnedAssets`: asset writes for any MetaStorable), `filestore/` (`FileStore`). |
 | `watcher/` | `NotesWatcher`, `New`; constructed by `App` at startup. |

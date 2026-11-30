@@ -19,7 +19,8 @@
 //
 //   - Position in the DAG — protocol sits above block/ and domain/ and imports
 //     nothing else from the tree. requesthandlers and the root wire themselves to
-//     it; nothing below it may import it. A payload type owned by block/ or
+//     it, and block/processors renders asset routes through NewAssetURL; nothing
+//     below it may import it. A payload type owned by block/ or
 //     domain/ is REFERENCED, never re-declared here.
 //   - What earns a FRAME rather than an endpoint — an operation belongs on the
 //     document wire when it participates in an open editing session (it needs the

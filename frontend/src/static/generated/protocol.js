@@ -199,8 +199,8 @@ export const ASSET_URL_PREFIX = '/ui/assets/'
 /**
  * Builds the served URL of an asset. It is the ONE place the browser half
  * concatenates this shape, and the prefix comes from the same Go constant the
- * store mints asset references with — so what is written into a document and what
- * is requested for it cannot disagree.
+ * server routes assets under (protocol.AssetURLPrefix) — so what Go renders and
+ * what the browser requests cannot disagree.
  * @param {string} uuid the document holding the asset
  * @param {string} filename the asset's name within it
  * @returns {string}

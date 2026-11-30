@@ -6,11 +6,9 @@
 // that turns into an action:
 //   points (uri, not held) → the container, through workspace.openAddress. Go
 //     owns the address grammar, so this side never parses.
-//   holds  (mime — this block's own uri names bytes it holds) → a
-//     `sieve:reference-open-asset` INTENT, answered separately by the DESKTOP
-//     realisation. Both halves are asserted: the intent is fired with the
-//     document it belongs to, and today's desktop handler answers it by
-//     revealing.
+//   holds  (mime — this block's own uri names bytes it holds) → the file,
+//     through workspace.openFile, handed the same opaque address. Show in Files,
+//     from the context menu, reveals the document's directory.
 //
 // Registration needs a TipTap runtime (NodeViewRegistry.register is an inert
 // no-op without one), so a marker Node.create is seeded BEFORE the import, the
@@ -108,22 +106,18 @@ describe('reference NodeView — schema and policy', () => {
 
 describe('reference NodeView — double click opens where it lives', () => {
   /** @type {any} */ let openAddress
+  /** @type {any} */ let openFile
   /** @type {any} */ let showInFiles
-  /** @type {any[]} */ let intents
-  /** @type {(e: any) => void} */ let spy
 
   beforeEach(() => {
     openAddress = vi.fn()
+    openFile = vi.fn()
     showInFiles = vi.fn()
-    intents = []
-    spy = (e) => intents.push(e.detail)
-    document.addEventListener('sieve:reference-open-asset', spy)
-    W.sieveWorkspace = { openAddress: openAddress, activeEditor: null }
+    W.sieveWorkspace = { openAddress: openAddress, openFile: openFile, activeEditor: null }
     W.sieveShowInFiles = showInFiles
   })
 
   afterEach(() => {
-    document.removeEventListener('sieve:reference-open-asset', spy)
     delete W.sieveWorkspace
     delete W.sieveShowInFiles
     document.body.innerHTML = ''
@@ -132,40 +126,36 @@ describe('reference NodeView — double click opens where it lives', () => {
   it.each([
     ['a reference: the coordinate, seeking nothing', { uri: 'sieve://9f2b', cache: { title: 'Auth Design' } }, '.sieve-reference-chip', [['sieve://9f2b', undefined]]],
     ['a quote: the coordinate, and the quoted text it seeks there', { uri: 'sieve://9f2b/x1', displayAs: 'quote', cache: { quote: 'TrimSpace erases the signal.' } }, '.reference-block__quote', [['sieve://9f2b/x1', 'TrimSpace erases the signal.']]],
-  ])('POINTS: hands the workspace %s, and fires no asset intent', (_name, attrs, drawn, calls) => {
+  ])('POINTS: hands the workspace %s, and opens no file', (_name, attrs, drawn, calls) => {
     mount(attrs, 'doc-1')
     const el = /** @type {HTMLElement} */ (document.querySelector(drawn))
     el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
     expect(openAddress.mock.calls).toEqual(calls)
-    expect(intents).toEqual([])
+    expect(openFile).not.toHaveBeenCalled()
   })
 
-  it('HOLDS: fires the intent with the asset and its document — never a path or a URL', () => {
+  it('HOLDS: hands the workspace the file’s address to open — never a path or a URL', () => {
     mount({ uri: 'sieve://doc-1/swagger.yml', cache: { title: 'Payments API', mime: 'text/yaml' } }, 'doc-1')
     dblclickChip()
     expect(openAddress).not.toHaveBeenCalled()
-    expect(intents).toEqual([{ uri: 'sieve://doc-1/swagger.yml', title: 'Payments API', uuid: 'doc-1' }])
+    expect(openFile.mock.calls).toEqual([['sieve://doc-1/swagger.yml']])
+    expect(showInFiles).not.toHaveBeenCalled()
   })
 
-  it('the DESKTOP handler answers that intent by revealing the document directory', () => {
-    // Swappable by design: a hosted build answers the same event differently.
-    mount({ uri: 'sieve://doc-1/swagger.yml', cache: { mime: 'text/yaml' } }, 'doc-1')
+  it('a pointer at an asset opens the asset as a file — it names one, though it holds none', () => {
+    mount({ uri: 'sieve://doc-2/hello-world.rs', cache: { title: 'hello-world.rs', mime: 'sieve/asset' } }, 'doc-1')
     dblclickChip()
-    expect(showInFiles.mock.calls).toEqual([['doc-1']])
-  })
-
-  it('falls back to the active editor when the block’s ctx has no document', () => {
-    W.sieveWorkspace.activeEditor = { uuid: 'doc-active' }
-    mount({ uri: 'sieve://doc-1/swagger.yml', cache: { mime: 'text/yaml' } }, '')
-    dblclickChip()
-    expect(showInFiles.mock.calls).toEqual([['doc-active']])
+    expect(openAddress).not.toHaveBeenCalled()
+    expect(openFile.mock.calls).toEqual([['sieve://doc-2/hello-world.rs']])
+    const items = adapter.buildContextMenuItems({ node: nodeOf({ uri: 'sieve://doc-2/hello-world.rs', cache: { mime: 'sieve/asset' } }), getEditor: () => ({ uuid: 'doc-1' }) })
+    expect(items.map((/** @type {any} */ i) => i.label)).toEqual(['Reference', 'Open File', 'Copy Address'])
   })
 
   it('does nothing for a block that addresses nothing', () => {
     mount({}, 'doc-1')
     dblclickChip()
     expect(openAddress).not.toHaveBeenCalled()
-    expect(intents).toEqual([])
+    expect(openFile).not.toHaveBeenCalled()
     expect(showInFiles).not.toHaveBeenCalled()
   })
 
@@ -177,9 +167,16 @@ describe('reference NodeView — double click opens where it lives', () => {
     expect(openAddress.mock.calls).toEqual([['sieve://9f2b', undefined]])
 
     const holds = adapter.buildContextMenuItems({ node: nodeOf({ uri: 'sieve://doc-1/swagger.yml', cache: { mime: 'text/yaml' } }), getEditor: () => ({ uuid: 'doc-1' }) })
-    expect(holds.map((/** @type {any} */ i) => i.label)).toEqual(['Reference', 'Show in Files', 'Copy Filename'])
+    expect(holds.map((/** @type {any} */ i) => i.label)).toEqual(['Reference', 'Open File', 'Show in Files', 'Copy Filename'])
     holds[1].action()
+    expect(openFile.mock.calls).toEqual([['sieve://doc-1/swagger.yml']])
+    holds[2].action()
     expect(showInFiles.mock.calls).toEqual([['doc-1']])
+
+    // Show in Files falls back to the active editor when the menu's host names no document.
+    W.sieveWorkspace.activeEditor = { uuid: 'doc-active' }
+    adapter.buildContextMenuItems({ node: nodeOf({ uri: 'sieve://doc-1/swagger.yml', cache: { mime: 'text/yaml' } }), getEditor: () => null })[2].action()
+    expect(showInFiles.mock.calls).toEqual([['doc-1'], ['doc-active']])
 
     // A block addressing nothing offers the header alone — no action that lies.
     expect(adapter.buildContextMenuItems({ node: nodeOf({}), getEditor: () => null }).length).toBe(1)

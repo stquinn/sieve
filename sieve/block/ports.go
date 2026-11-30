@@ -25,6 +25,10 @@ type DocumentsPort interface {
 type AssetsPort interface {
 	// Save keeps data as the asset assetKey of the container ownerUUID.
 	Save(ownerUUID, assetKey string, data []byte) (*domain.ImageAsset, error)
+	// Mint saves data as a NEW asset of the container ownerUUID, keyed from
+	// preferredName and made unique within the container, and returns the key it
+	// was kept under, which always has an extension.
+	Mint(ownerUUID, preferredName string, data []byte) (key string, err error)
 	// OwnedKeys returns the key of every asset the container ownerUUID holds.
 	OwnedKeys(ownerUUID string) ([]string, error)
 	// PageAssetAddress returns the absolute sieve://{uuid}/{key} address of the

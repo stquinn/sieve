@@ -233,7 +233,7 @@ describe('ReferenceRenderer — double click opens, and names no mechanism', () 
     /** @type {any[]} */ const seen = []
     renderer.onOpen((t) => seen.push(t))
     dblclick(chipOf(dom))
-    expect(seen).toEqual([{ uri: 'sieve://9f2b', title: 'Auth Design', held: false }])
+    expect(seen).toEqual([{ uri: 'sieve://9f2b', title: 'Auth Design', held: false, file: false }])
   })
 
   it('reports the ASSET for a block that holds — no URL, no path, no file manager', () => {
@@ -241,12 +241,14 @@ describe('ReferenceRenderer — double click opens, and names no mechanism', () 
     /** @type {any[]} */ const seen = []
     renderer.onOpen((t) => seen.push(t))
     dblclick(chipOf(dom))
-    expect(seen).toEqual([{ uri: 'sieve://doc-1/swagger.yml', title: 'swagger.yml', held: true }])
+    expect(seen).toEqual([{ uri: 'sieve://doc-1/swagger.yml', title: 'swagger.yml', held: true, file: true }])
   })
 
-  it('targetFor: held is read from the FACE (a non-empty mime), never a separate attr', () => {
-    expect(ReferenceRenderer.targetFor(HELD)).toEqual({ uri: 'sieve://doc-1/swagger.yml', title: 'swagger.yml', held: true })
-    expect(ReferenceRenderer.targetFor(CITES)).toEqual({ uri: 'sieve://9f2b', title: 'Auth Design', held: false })
+  it('targetFor: held and file are read from the FACE (its mime), never a separate attr', () => {
+    expect(ReferenceRenderer.targetFor(HELD)).toEqual({ uri: 'sieve://doc-1/swagger.yml', title: 'swagger.yml', held: true, file: true })
+    expect(ReferenceRenderer.targetFor(CITES)).toEqual({ uri: 'sieve://9f2b', title: 'Auth Design', held: false, file: false })
+    // A pointer at an asset holds nothing, yet names a file: it opens as one.
+    expect(ReferenceRenderer.targetFor(withFace(CITES, { mime: 'sieve/asset' }))).toEqual({ uri: 'sieve://9f2b', title: 'Auth Design', held: false, file: true })
     expect(ReferenceRenderer.targetFor({})).toBe(null)
   })
 
@@ -348,7 +350,7 @@ describe('ReferenceRenderer — drawn as a quote', () => {
     /** @type {any[]} */ const opened = []
     renderer.onOpen((target) => opened.push(target))
     dblclick(/** @type {HTMLElement} */ (quoteOf(dom)))
-    expect(opened).toEqual([{ uri: QUOTE.uri, title: QUOTE.uri, held: false, seek: 'look:\n```go\nx := 1' }])
+    expect(opened).toEqual([{ uri: QUOTE.uri, title: QUOTE.uri, held: false, file: false, seek: 'look:\n```go\nx := 1' }])
   })
 
   it.each([

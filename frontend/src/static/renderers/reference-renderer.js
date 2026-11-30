@@ -61,8 +61,11 @@ import { registerBlockRenderer } from './block-kinds.js'
  * @typedef {object} ReferenceTarget
  * @property {string} uri     the coordinate to navigate to
  * @property {string} title   what to call it
- * @property {boolean} held   true when the face carries `mime` — a file this
- *   block itself holds, opened by revealing it rather than navigating to it
+ * @property {boolean} held   true when the face's `mime` names a real format —
+ *   a file this block itself holds
+ * @property {boolean} file   true when the address names a file, opened as a
+ *   file rather than navigated to: one this block holds, or an asset it points
+ *   at (`mime` is {@link ReferenceRenderer.ASSET_MIME})
  * @property {string} [seek]  the text the opener is looking for at `uri`: the
  *   text a reference drawn as a quote quotes (`quoteOf`); absent on any other
  *   reference. A hint to whatever brings the address into view, never part of
@@ -72,6 +75,10 @@ import { registerBlockRenderer } from './block-kinds.js'
 export class ReferenceRenderer extends BlockRenderer {
   static styles = referenceStyles
   static rootClass = 'reference-block'
+
+  /** The face `mime` of a reference pointing at an asset: Sieve's own space,
+   *  `sieve/{kind}`, for the asset node kind. */
+  static ASSET_MIME = 'sieve/asset'
 
   /** The values `displayAs` may take. */
   static DisplayAs = Object.freeze({ QUOTE: 'quote' })
@@ -103,7 +110,9 @@ export class ReferenceRenderer extends BlockRenderer {
     const uri = (p.uri || '').trim()
     if (!uri) return null
     /** @type {ReferenceTarget} */
-    const target = { uri: uri, title: ReferenceRenderer.labelFor(p), held: ReferenceRenderer.#isHeld(p) }
+    const held = ReferenceRenderer.#isHeld(p)
+    const file = held || (ReferenceRenderer.faceOf(p).mime || '').trim() === ReferenceRenderer.ASSET_MIME
+    const target = { uri: uri, title: ReferenceRenderer.labelFor(p), held: held, file: file }
     const seek = ReferenceRenderer.quoteOf(p)
     if (seek) target.seek = seek
     return target

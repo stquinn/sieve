@@ -6,9 +6,12 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"sieve/sieve/domain"
 
@@ -64,7 +67,7 @@ func TestAuth_AcceptsIssuedToken(t *testing.T) {
 	s := newTestServer(t)
 	s.SetBaseURL("http://127.0.0.1:34115")
 
-	url, token, _ := s.EndpointFor(domain.Exchange{}, false)
+	url, token, _, _ := s.EndpointFor(domain.Exchange{}, false)
 	if url != "http://127.0.0.1:34115/mcp" {
 		t.Fatalf("Endpoint url = %q", url)
 	}
@@ -81,7 +84,7 @@ func TestAuth_AcceptsIssuedToken(t *testing.T) {
 
 func TestEndpoint_EmptyWhenNoBaseURL(t *testing.T) {
 	s := newTestServer(t)
-	url, token, verbs := s.EndpointFor(domain.Exchange{}, true)
+	url, token, verbs, _ := s.EndpointFor(domain.Exchange{}, true)
 	if url != "" || token != "" || verbs != nil {
 		t.Errorf("no base URL: Endpoint = (%q, %q, %v), want empty", url, token, verbs)
 	}
@@ -119,7 +122,7 @@ func TestAuth_EndpointForBindsDocumentOverHTTP(t *testing.T) {
 	defer mcpSrv.Close()
 	s.SetBaseURL(mcpSrv.URL)
 
-	mcpURL, token, _ := s.EndpointFor(domain.Exchange{Container: doc.UUID()}, false)
+	mcpURL, token, _, _ := s.EndpointFor(domain.Exchange{Container: doc.UUID()}, false)
 	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "test-cli", Version: "v1"}, nil)
 	session, err := client.Connect(context.Background(), &mcpsdk.StreamableClientTransport{
 		Endpoint: mcpURL,
@@ -159,7 +162,7 @@ func TestAuth_EndpointForBindsTheExchangeOverHTTP(t *testing.T) {
 	defer mcpSrv.Close()
 	s.SetBaseURL(mcpSrv.URL)
 
-	mcpURL, token, verbs := s.EndpointFor(ex, true)
+	mcpURL, token, verbs, _ := s.EndpointFor(ex, true)
 	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "test-cli", Version: "v1"}, nil)
 	session, err := client.Connect(context.Background(), &mcpsdk.StreamableClientTransport{
 		Endpoint:   mcpURL,
@@ -182,9 +185,9 @@ func TestAuth_EndpointForBindsTheExchangeOverHTTP(t *testing.T) {
 	if got := slices.Sorted(slices.Values(verbs)); !slices.Equal(got, names) {
 		t.Errorf("EndpointFor names the verbs %v, want the listed tools %v", verbs, names)
 	}
-	_, dataToken, dataVerbs := s.EndpointFor(ex, false)
+	_, dataToken, dataVerbs, _ := s.EndpointFor(ex, false)
 	s.EndRun(dataToken)
-	want := slices.DeleteFunc(names, func(n string) bool { return n == "add_to_answer" || n == "describe_answer" })
+	want := slices.DeleteFunc(names, func(n string) bool { return n == "add_to_answer" || n == "describe_answer" || n == "add_asset" })
 	if got := slices.Sorted(slices.Values(dataVerbs)); !slices.Equal(got, want) {
 		t.Errorf("a run that may not write is named %v, want %v", dataVerbs, want)
 	}
@@ -213,5 +216,105 @@ func TestAuth_EndpointForBindsTheExchangeOverHTTP(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("a request bearing an ended run's token got %d, want 401", resp.StatusCode)
+	}
+}
+
+// A run that writes into a container gets a scratch directory of its own under
+// sieve/{container}/, recorded with its symlinks resolved; another run on the
+// same container gets another, a run that may not write or names no container
+// gets none, and EndRun removes the run's directory and then the container's
+// once it is empty.
+func TestEndpoint_ScratchDirectoryLifecycle(t *testing.T) {
+	const container = "0198c1a0-0001-7000-8000-000000000001"
+	s, _, _ := newAnswerServer(t, domain.Exchange{}, true)
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "tmp")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	s.scratch = scratchSpace{root: filepath.Join(link, "sieve")}
+	ex := domain.Exchange{Container: container}
+
+	_, one, _, dirOne := s.EndpointFor(ex, true)
+	_, two, _, dirTwo := s.EndpointFor(ex, true)
+	if want := filepath.Join(real, "sieve", container); filepath.Dir(dirOne) != want || filepath.Dir(dirTwo) != want {
+		t.Fatalf("scratch dirs %q and %q, want resolved directories under %q", dirOne, dirTwo, want)
+	}
+	if dirOne == dirTwo {
+		t.Fatalf("two runs share the scratch directory %q", dirOne)
+	}
+	if info, err := os.Stat(dirOne); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("scratch dir: %v, %v; want a 0700 directory", info, err)
+	}
+	if g, _ := s.grantOf(one); g.scratch != dirOne {
+		t.Errorf("the grant records %q, want %q", g.scratch, dirOne)
+	}
+	for _, tc := range []struct {
+		ex     domain.Exchange
+		writes bool
+	}{{ex, false}, {domain.Exchange{}, true}} {
+		if _, tok, _, dir := s.EndpointFor(tc.ex, tc.writes); dir != "" {
+			t.Errorf("EndpointFor(%+v, writes %v) gave the scratch directory %q, want none", tc.ex, tc.writes, dir)
+		} else {
+			s.EndRun(tok)
+		}
+	}
+
+	s.EndRun(one)
+	if _, err := os.Stat(dirOne); !os.IsNotExist(err) {
+		t.Errorf("EndRun left %q (%v)", dirOne, err)
+	}
+	if _, err := os.Stat(dirTwo); err != nil {
+		t.Errorf("ending one run removed another's directory: %v", err)
+	}
+	s.EndRun(two)
+	if _, err := os.Stat(filepath.Dir(dirTwo)); !os.IsNotExist(err) {
+		t.Errorf("the container directory outlived its last run (%v)", err)
+	}
+}
+
+// A symlink where sieve/ or sieve/{container}/ should be is refused, since the
+// temp directory is shared; the run gets no scratch directory.
+func TestEndpoint_ScratchRefusesASymlinkedParent(t *testing.T) {
+	const container = "0198c1a0-0001-7000-8000-000000000001"
+	s, _, _ := newAnswerServer(t, domain.Exchange{}, true)
+	for _, linked := range []string{"sieve", filepath.Join("sieve", container)} {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "sieve"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if linked == "sieve" {
+			_ = os.Remove(filepath.Join(root, "sieve"))
+		}
+		if err := os.Symlink(t.TempDir(), filepath.Join(root, linked)); err != nil {
+			t.Fatal(err)
+		}
+		s.scratch = scratchSpace{root: filepath.Join(root, "sieve")}
+		if _, _, _, dir := s.EndpointFor(domain.Exchange{Container: container}, true); dir != "" {
+			t.Errorf("%s as a symlink: scratch dir %q, want none", linked, dir)
+		}
+	}
+}
+
+// The startup sweep removes a run directory older than the longest run and
+// keeps a younger one, which may be a live run of another instance; however
+// short the longest run, nothing younger than the floor goes.
+func TestSweepScratch_RemovesOnlyStaleRuns(t *testing.T) {
+	s, _, _ := newAnswerServer(t, domain.Exchange{}, true)
+	ex := domain.Exchange{Container: "0198c1a0-0001-7000-8000-000000000001"}
+	_, _, _, stale := s.EndpointFor(ex, true)
+	_, _, _, fresh := s.EndpointFor(ex, true)
+	old := time.Now().Add(-scratchSweepFloor - time.Minute)
+	if err := os.Chtimes(stale, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	s.SweepScratch(time.Second)
+
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Errorf("the sweep kept the stale %q (%v)", stale, err)
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Errorf("the sweep removed the fresh %q: %v", fresh, err)
 	}
 }

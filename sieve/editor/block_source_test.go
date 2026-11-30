@@ -65,7 +65,7 @@ func TestBlockSource_Resolve(t *testing.T) {
 				{"container", "sieve://" + uuid, uuid, kind, "new", "new source", true},
 				{"block leaf", "sieve://" + uuid + "/" + uuid, uuid, kind, "new", "new source", true},
 				{"alias leaf", "sieve://" + uuid + "/sticky-name", uuid, kind, "new", "new source", true},
-				{"asset leaf", "sieve://" + uuid + "/strokes.jsonl", "strokes.jsonl", assetKind, "strokes.jsonl", "", false},
+				{"asset leaf", "sieve://" + uuid + "/strokes.jsonl", "strokes.jsonl", domain.NodeKindAsset, "strokes.jsonl", "", false},
 			}
 			notFound := map[string]string{
 				"unwritten version": "sieve://" + uuid + "?version=99",
