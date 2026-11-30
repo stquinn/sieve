@@ -242,6 +242,7 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	s.Commands = command.NewRegistry()
 	s.Plantuml = services.NewPlantumlService(s.State)
 	settings := s.State.LoadSettings()
+	s.MCP.SweepScratch(settings.LongestCLITimeout())
 	s.Ink = ink.NewInkService(s.State, s.Containers, ink.NewNoteStaging(filepath.Join(os.TempDir(), "sieve-ink")), s.Jobs, s.InkRadio(settings.Ink), s.InkInvalidator)
 	s.RegisterNodeSources()
 	s.InkImages = ink.NewPageImages(s.Ink, s.InkDrawer)

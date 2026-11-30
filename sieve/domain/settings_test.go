@@ -611,3 +611,19 @@ func TestParseSettings_InkAndChatRoundTrip(t *testing.T) {
 		t.Errorf("a chat settles by default after %v, want five minutes", DefaultChatSettle)
 	}
 }
+
+func TestSettings_LongestCLITimeout(t *testing.T) {
+	for _, tc := range []struct {
+		long   int
+		prompt map[string]int
+		want   time.Duration
+	}{
+		{60, nil, time.Minute},
+		{60, map[string]int{"note-meta": 120, "ask": 30}, 2 * time.Minute},
+		{300, map[string]int{"note-meta": 120}, 5 * time.Minute},
+	} {
+		if got := (Settings{CLITimeoutLong: tc.long, PromptTimeouts: tc.prompt}).LongestCLITimeout(); got != tc.want {
+			t.Errorf("long %d, prompts %v: %v, want %v", tc.long, tc.prompt, got, tc.want)
+		}
+	}
+}

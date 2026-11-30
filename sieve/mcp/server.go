@@ -291,12 +291,16 @@ func (s *Server) EndpointFor(ex domain.Exchange, writes bool) (url, token string
 }
 
 // SweepScratch removes the scratch directories a crashed run left behind: every
-// run directory last modified more than olderThan ago. olderThan should be the
-// longest a CLI run may take, so that a live run of this or another Sieve
-// instance keeps its own.
+// run directory last modified more than olderThan ago, or scratchSweepFloor ago
+// when that is longer. olderThan should be the longest a CLI run may take, so
+// that a live run of this instance keeps its own; the floor covers another
+// instance whose settings allow longer runs.
 func (s *Server) SweepScratch(olderThan time.Duration) {
-	s.scratch.sweep(olderThan)
+	s.scratch.sweep(max(olderThan, scratchSweepFloor))
 }
+
+// scratchSweepFloor is the youngest run directory SweepScratch removes.
+const scratchSweepFloor = time.Hour
 
 // EndRun revokes token, so a request bearing it is refused as unauthorised and
 // an add_to_answer already in flight on it writes nothing, and returns how many

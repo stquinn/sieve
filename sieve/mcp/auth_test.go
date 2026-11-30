@@ -297,18 +297,19 @@ func TestEndpoint_ScratchRefusesASymlinkedParent(t *testing.T) {
 }
 
 // The startup sweep removes a run directory older than the longest run and
-// keeps a younger one, which may be a live run of another instance.
+// keeps a younger one, which may be a live run of another instance; however
+// short the longest run, nothing younger than the floor goes.
 func TestSweepScratch_RemovesOnlyStaleRuns(t *testing.T) {
 	s, _, _ := newAnswerServer(t, domain.Exchange{}, true)
 	ex := domain.Exchange{Container: "0198c1a0-0001-7000-8000-000000000001"}
 	_, _, _, stale := s.EndpointFor(ex, true)
 	_, _, _, fresh := s.EndpointFor(ex, true)
-	old := time.Now().Add(-2 * time.Hour)
+	old := time.Now().Add(-scratchSweepFloor - time.Minute)
 	if err := os.Chtimes(stale, old, old); err != nil {
 		t.Fatal(err)
 	}
 
-	s.SweepScratch(time.Hour)
+	s.SweepScratch(time.Second)
 
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {
 		t.Errorf("the sweep kept the stale %q (%v)", stale, err)
