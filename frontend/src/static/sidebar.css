@@ -92,6 +92,22 @@
   opacity: 0.5;
 }
 
+.sidebar__file[data-active] {
+  background: var(--theme-bgAlt);
+  color: var(--theme-text);
+  box-shadow: inset 2px 0 0 var(--theme-accentPrimary);
+}
+
+.sidebar__file-name {
+  font-weight: 500;
+  color: var(--theme-textDim);
+}
+
+.sidebar__file[data-active] .sidebar__file-name {
+  font-weight: 600;
+  color: var(--theme-text);
+}
+
 /* ── Ink: the tree's first item ─────────────────────────────────────── */
 
 .ink-tree {
