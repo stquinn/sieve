@@ -97,6 +97,11 @@ export class TranscriptSurface extends AbstractSurface {
     outline-offset: 1px;
   }
 
+  .ink-transcript__blocks {
+    font-family: var(--theme-editorFont, inherit);
+    line-height: var(--theme-editorLineHeight, 1.75);
+  }
+
   .ink-transcript__blocks > .ai-block__element + .ai-block__element { margin-top: 0.75rem; }
 
   .ink-transcript__blocks[data-stale] { opacity: 0.75; }
