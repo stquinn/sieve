@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -62,10 +65,14 @@ type AnswerAdded struct {
 }
 
 // AnswerCatalogue is what describe_answer returns: every content type this
-// run's answer can be written in, and what else its holder says of it.
+// run's answer can be written in, what else its holder says of it, and where
+// the run may make files.
 type AnswerCatalogue struct {
 	ContentTypes []domain.AnswerCard `json:"content_types"`
 	Note         string              `json:"note,omitempty"`
+	// ScratchDir is the directory this run may write files in for add_asset;
+	// empty when it has none.
+	ScratchDir string `json:"scratch_dir,omitempty"`
 }
 
 // NoteSummary is one search hit: metadata only, never a body.
@@ -507,7 +514,7 @@ func (s *Server) describeAnswer(ctx context.Context, _ *mcpsdk.CallToolRequest, 
 	if writer, ok := s.answers[g.exchange.Holder]; ok {
 		holding = writer.AnswerHolding()
 	}
-	return nil, AnswerCatalogue{ContentTypes: holding.Offers(s.vocabulary.AnswerCards()), Note: holding.Note()}, nil
+	return nil, AnswerCatalogue{ContentTypes: holding.Offers(s.vocabulary.AnswerCards()), Note: holding.Note(), ScratchDir: g.scratch}, nil
 }
 
 // htmlTitle returns the trimmed text of doc's first <title>, or empty when it
@@ -636,4 +643,153 @@ func (s *Server) timeStr(t time.Time) string {
 		return ""
 	}
 	return t.Format(time.RFC3339)
+}
+
+// AddAssetInput is the argument set for add_asset.
+type AddAssetInput struct {
+	Path string `json:"path" jsonschema:"the file to add: a path under scratch_dir (describe_answer gives it), absolute or relative to it"`
+	Name string `json:"name,omitempty" jsonschema:"the name to store the asset under, e.g. q3-revenue.svg; defaults to the file's own name. It is cleaned, suffixed when taken, and given an extension when it has none"`
+}
+
+// AssetAdded is what add_asset reports: the address of the asset now held by
+// the answer's container, the media type its content sniffs as, and its size.
+type AssetAdded struct {
+	URI       string `json:"uri"`
+	MediaType string `json:"media_type"`
+	Bytes     int    `json:"bytes"`
+}
+
+// assetMaxBytes is the largest file add_asset takes.
+const assetMaxBytes = 10 << 20
+
+// executableMagic are the leading bytes of the executable formats add_asset
+// refuses whatever their name: ELF, PE (MZ) and Mach-O, thin and fat.
+var executableMagic = [][]byte{
+	[]byte("\x7fELF"),
+	[]byte("MZ"),
+	{0xfe, 0xed, 0xfa, 0xce}, {0xfe, 0xed, 0xfa, 0xcf},
+	{0xce, 0xfa, 0xed, 0xfe}, {0xcf, 0xfa, 0xed, 0xfe},
+	{0xca, 0xfe, 0xba, 0xbe},
+}
+
+// binaryExtensions maps each binary media type whose content decides its
+// extension to the extensions it may carry, the first being the one given. A
+// text type is absent: it sniffs as text/plain whatever it holds, so the name's
+// own extension stands.
+var binaryExtensions = map[string][]string{
+	"image/png":       {".png"},
+	"image/jpeg":      {".jpg", ".jpeg"},
+	"image/gif":       {".gif"},
+	"image/webp":      {".webp"},
+	"application/pdf": {".pdf"},
+}
+
+// addAsset turns a file the run wrote under its scratch directory into a new
+// asset of the container its exchange names, deletes the file, and returns the
+// asset's address. The file is read through an os.Root on the scratch
+// directory, so a path that leaves it by ".." or by a symlink is refused, as is
+// anything but a regular file, a file over assetMaxBytes and an executable.
+// The asset is named by AssetService.Mint from name (the file's base name when
+// empty); when the content sniffs as a binary type of binaryExtensions, the
+// name's extension is replaced by that type's.
+func (s *Server) addAsset(ctx context.Context, _ *mcpsdk.CallToolRequest, in AddAssetInput) (*mcpsdk.CallToolResult, AssetAdded, error) {
+	g, _ := ctx.Value(grantContextKey{}).(*runGrant)
+	if err := g.refuseWrite("add_asset"); err != nil {
+		return nil, AssetAdded{}, err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.ended {
+		return nil, AssetAdded{}, fmt.Errorf("add_asset: this run has ended")
+	}
+	if g.scratch == "" || s.assets == nil {
+		return nil, AssetAdded{}, fmt.Errorf("add_asset: this run has no scratch directory to add files from")
+	}
+	rel, data, err := s.readScratch(g.scratch, in.Path)
+	if err != nil {
+		logger.Warn("sieve mcp: add_asset refused", "container", g.exchange.Container, "path", in.Path, "err", err)
+		return nil, AssetAdded{}, fmt.Errorf("add_asset: %w", err)
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		name = filepath.Base(rel)
+	}
+	mediaType := s.assets.DetectContentType(data)
+	key, err := s.assets.Mint(g.exchange.Container, s.correctedName(name, mediaType), data)
+	if err != nil {
+		return nil, AssetAdded{}, fmt.Errorf("add_asset: %w", err)
+	}
+	if root, err := os.OpenRoot(g.scratch); err == nil {
+		_ = root.Remove(rel)
+		_ = root.Close()
+	}
+	uri := domain.NewLeafAddress(g.exchange.Container, key).String()
+	logger.Info("sieve mcp: add_asset", "container", g.exchange.Container, "key", key, "bytes", len(data), "media_type", mediaType)
+	return nil, AssetAdded{URI: uri, MediaType: mediaType, Bytes: len(data)}, nil
+}
+
+// readScratch reads the file p names inside scratch and returns its path
+// relative to scratch with its bytes, refusing what addAsset refuses before
+// naming: an escape, anything but a regular file, an oversize file and an
+// executable.
+func (s *Server) readScratch(scratch, p string) (string, []byte, error) {
+	rel := strings.TrimSpace(p)
+	if filepath.IsAbs(rel) {
+		r, err := filepath.Rel(scratch, rel)
+		if err != nil {
+			return "", nil, fmt.Errorf("%s is not under the scratch directory %s", p, scratch)
+		}
+		rel = r
+	}
+	if rel == "" || rel == "." {
+		return "", nil, fmt.Errorf("no file named")
+	}
+	root, err := os.OpenRoot(scratch)
+	if err != nil {
+		return "", nil, err
+	}
+	defer root.Close()
+	info, err := root.Lstat(rel)
+	if err != nil {
+		return "", nil, fmt.Errorf("%s: %w (write the file under the scratch directory %s)", p, err, scratch)
+	}
+	if !info.Mode().IsRegular() {
+		return "", nil, fmt.Errorf("%s is not a regular file", p)
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return "", nil, fmt.Errorf("%s: %w", p, err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, assetMaxBytes+1))
+	if err != nil {
+		return "", nil, fmt.Errorf("%s: %w", p, err)
+	}
+	if len(data) > assetMaxBytes {
+		return "", nil, fmt.Errorf("%s is larger than the %d MB an asset may be", p, assetMaxBytes>>20)
+	}
+	for _, magic := range executableMagic {
+		if bytes.HasPrefix(data, magic) {
+			return "", nil, fmt.Errorf("%s is an executable, which cannot be an asset", p)
+		}
+	}
+	return rel, data, nil
+}
+
+// correctedName is name with its extension replaced by the one mediaType
+// carries, when mediaType is a binary type of binaryExtensions and name's
+// extension is none of that type's. Any other name is returned as it is.
+func (s *Server) correctedName(name, mediaType string) string {
+	exts, binary := binaryExtensions[mediaType]
+	if !binary {
+		return name
+	}
+	stem, ext := domain.AssetName(name).Split()
+	if slices.Contains(exts, ext) {
+		return name
+	}
+	if stem == "" {
+		stem = "asset"
+	}
+	return stem + exts[0]
 }

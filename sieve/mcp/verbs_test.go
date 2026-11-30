@@ -76,7 +76,9 @@ func newTestServerWithStore(t *testing.T) (*Server, *services.DocumentService, *
 		t.Fatalf("NewChatService: %v", err)
 	}
 	router := editor.NewRouter(editor.NewNotesSource(ds), editor.NewChatSource(chats))
-	return NewServer(ds, services.NewAssetService(fs, ""), router, router, services.NewLinkPreviewService()), ds, fs
+	s := NewServer(ds, services.NewAssetService(fs, ""), router, router, services.NewLinkPreviewService())
+	s.scratch = scratchSpace{root: t.TempDir()}
+	return s, ds, fs
 }
 
 // seedNote creates a buffer, stamps metadata, and files it into folder.
@@ -578,7 +580,7 @@ func newAnswerServer(t *testing.T, ex domain.Exchange, writes bool) (*Server, *s
 	w := &stubAnswerWriter{holding: holdings[ex.Holder]}
 	s.OpenAnswers(block.GlobalRegistry(), map[domain.AnswerHolder]AnswerWriter{ex.Holder: w})
 	s.SetBaseURL("http://127.0.0.1:34115")
-	_, token, _ := s.EndpointFor(ex, writes)
+	_, token, _, _ := s.EndpointFor(ex, writes)
 	return s, w, token
 }
 

@@ -30,12 +30,13 @@ type grantContextKey struct{}
 
 // runGrant is what one per-run bearer token is bound to: the exchange the run
 // may write into, whether it may call the write verbs at all, how many
-// elements it has written to that exchange's answer, and whether the run has
-// ended. Its mutex serialises a run's answer writes with each other and with
+// elements it has written to that exchange's answer, the directory it may make
+// files in, and whether the run has ended. Its mutex serialises a run's answer writes with each other and with
 // its end, so the first write is known and none lands after the end.
 type runGrant struct {
 	exchange domain.Exchange
 	writes   bool
+	scratch  string // the run's scratch directory, resolved; "" when it has none
 
 	mu      sync.Mutex
 	written int
@@ -89,8 +90,9 @@ func DocumentFromContext(ctx context.Context) string {
 //
 // Write verbs, which a run that returns its result to Sieve may not call:
 // add_to_answer, once answers are opened (OpenAnswers), appends one block to the
-// answer of the exchange the run's token is bound to, and describe_answer lists
-// the content types it takes.
+// answer of the exchange the run's token is bound to, describe_answer lists
+// the content types it takes, and add_asset turns a file the run wrote in its
+// scratch directory into an asset of the exchange's container.
 type Server struct {
 	documents    *services.DocumentService
 	assets       *services.AssetService // keeps fetch_page's page for the calling document
@@ -98,7 +100,8 @@ type Server struct {
 	finder       SearchService          // criteria → hits; the same Router
 	linkPreview  *services.LinkPreviewService
 	fetchTimeout time.Duration
-	audit        bodyReadAuditor                      // every body read, recorded at one place
+	scratch      scratchSpace                         // where a writing run makes files for add_asset
+	audit        bodyReadAuditor                     // every body read, recorded at one place
 	vocabulary   AnswerVocabulary                     // content type + attrs → answer element; nil until OpenAnswers
 	answers      map[domain.AnswerHolder]AnswerWriter // appends an element to an exchange's answer, by its holder; nil until OpenAnswers
 
@@ -128,6 +131,7 @@ func NewServer(documents *services.DocumentService, assets *services.AssetServic
 		finder:       search,
 		linkPreview:  linkPreview,
 		fetchTimeout: pageFetchTimeout,
+		scratch:      newScratchSpace(),
 		audit:        logAuditor{},
 		tokens:       make(map[string]*runGrant),
 	}
@@ -181,7 +185,7 @@ func NewServer(documents *services.DocumentService, assets *services.AssetServic
 	return s
 }
 
-// OpenAnswers registers add_to_answer and describe_answer over vocabulary and
+// OpenAnswers registers add_to_answer, describe_answer and add_asset over vocabulary and
 // writers, the writer of each holder an exchange's block can live in. Which
 // content types a run may write is decided by its holder's writer
 // (AnswerHolding), so add_to_answer's description names none and points to
@@ -200,6 +204,14 @@ func (s *Server) OpenAnswers(vocabulary AnswerVocabulary, writers map[domain.Ans
 		Name:        s.writeVerb("describe_answer"),
 		Description: "List the content types this answer is written in with add_to_answer: for each, when to use it, the attrs its map takes, a minimal example map, and which of its blocks wait on work after they land.",
 	}, s.describeAnswer)
+	mcpsdk.AddTool(s.sdk, &mcpsdk.Tool{
+		Name: s.writeVerb("add_asset"),
+		Description: "Turn a file you made into a file of this answer's note, and get back its sieve:// address. " +
+			"Write the file with the Write tool under scratch_dir (describe_answer gives it), call add_asset with its path and a meaningful name, " +
+			"then place the returned uri with add_to_answer: as a sieve/smart-image url for an image (PNG, JPEG, GIF, WebP, SVG), or as a sieve/reference uri for any other file. " +
+			"Any file type is taken up to 10 MB; executables are refused. The file is removed from scratch_dir once it is added. " +
+			"The uri names the asset as stored, which may differ from the name asked for: cite it exactly, and never make up a sieve:// address.",
+	}, s.addAsset)
 }
 
 // readVerb records name as one of the server's read verbs, which any run may
@@ -249,22 +261,48 @@ func (s *Server) SetBaseURL(base string) {
 // neither. When writes is false the token refuses the write verbs whatever ex
 // is. An empty URL (no listener yet) means no server is reachable, so the
 // profile renders without MCP flags. The token is valid until EndRun ends its
-// run. Implements ai.MCPEndpoint.
-func (s *Server) EndpointFor(ex domain.Exchange, writes bool) (url, token string, verbs []string) {
+// run.
+//
+// A run that writes and whose exchange names a container also gets scratchDir,
+// a new empty directory of its own under os.TempDir()/sieve/{container}/, with
+// every symlink in its path resolved: the one place add_asset reads files from,
+// removed by EndRun. Any other run gets "", as does a run whose directory could
+// not be made. Implements ai.MCPEndpoint.
+func (s *Server) EndpointFor(ex domain.Exchange, writes bool) (url, token string, verbs []string, scratchDir string) {
 	s.mu.RLock()
 	base := s.baseURL
 	s.mu.RUnlock()
 	if base == "" {
-		return "", "", nil
+		return "", "", nil, ""
 	}
-	tok := s.issueToken(ex, writes)
-	return base + "/mcp", tok, s.Verbs(writes)
+	if container := strings.TrimSpace(ex.Container); writes && container != "" {
+		dir, err := s.scratch.create(container)
+		if err != nil {
+			logger.Warn("sieve mcp: run gets no scratch directory", "container", container, "err", err)
+		}
+		scratchDir = dir
+	}
+	tok := s.issueToken(ex, writes, scratchDir)
+	if tok == "" {
+		s.scratch.remove(scratchDir)
+		scratchDir = ""
+	}
+	return base + "/mcp", tok, s.Verbs(writes), scratchDir
+}
+
+// SweepScratch removes the scratch directories a crashed run left behind: every
+// run directory last modified more than olderThan ago. olderThan should be the
+// longest a CLI run may take, so that a live run of this or another Sieve
+// instance keeps its own.
+func (s *Server) SweepScratch(olderThan time.Duration) {
+	s.scratch.sweep(olderThan)
 }
 
 // EndRun revokes token, so a request bearing it is refused as unauthorised and
 // an add_to_answer already in flight on it writes nothing, and returns how many
-// elements of its exchange's answer the run wrote. A token that is unknown or
-// already ended wrote none. Implements ai.MCPEndpoint.
+// elements of its exchange's answer the run wrote, and removes the run's
+// scratch directory. A token that is unknown or already ended wrote none.
+// Implements ai.MCPEndpoint.
 func (s *Server) EndRun(token string) (written int) {
 	s.mu.Lock()
 	g, ok := s.tokens[token]
@@ -276,10 +314,11 @@ func (s *Server) EndRun(token string) (written int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.ended = true
+	s.scratch.remove(g.scratch)
 	return g.written
 }
 
-func (s *Server) issueToken(ex domain.Exchange, writes bool) string {
+func (s *Server) issueToken(ex domain.Exchange, writes bool, scratch string) string {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
 		logger.Error("sieve mcp: token generation failed", "err", err)
@@ -288,7 +327,7 @@ func (s *Server) issueToken(ex domain.Exchange, writes bool) string {
 	tok := hex.EncodeToString(buf)
 	ex.Container, ex.Block = strings.TrimSpace(ex.Container), strings.TrimSpace(ex.Block)
 	s.mu.Lock()
-	s.tokens[tok] = &runGrant{exchange: ex, writes: writes}
+	s.tokens[tok] = &runGrant{exchange: ex, writes: writes, scratch: scratch}
 	s.mu.Unlock()
 	return tok
 }

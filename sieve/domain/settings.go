@@ -118,6 +118,16 @@ func (s ChatSettings) Settle() time.Duration {
 // cwd is the document directory, so the model opens the file itself.
 const DefaultMaxAttachmentBytes = 25 * 1024 * 1024
 
+// LongestCLITimeout is the longest any CLI run may take under these settings:
+// the greatest of CLITimeoutLong and every PromptTimeouts entry.
+func (s Settings) LongestCLITimeout() time.Duration {
+	longest := s.CLITimeoutLong
+	for _, t := range s.PromptTimeouts {
+		longest = max(longest, t)
+	}
+	return time.Duration(longest) * time.Second
+}
+
 // MaxAttachmentMB is the attachment ceiling in the unit a person thinks in. The
 // setting is stored in bytes so nothing downstream has to convert, and the
 // settings panel is the one place that has to speak megabytes.
