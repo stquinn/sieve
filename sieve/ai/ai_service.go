@@ -315,13 +315,13 @@ func (s *AIService) RunChat(data ChatData, ex domain.Exchange) (Answer, error) {
 // this path never touches the ShadowDoc); an empty one is the floor (no open
 // tab) and falls back to the store root as cwd. The run's MCP grant is bound to
 // ex, so the model may write its answer into the command's block.
-func (s *AIService) RunBtw(question, selection, docTitle, docSummary string, ex domain.Exchange) (Answer, error) {
+func (s *AIService) RunBtw(question, selection, content, docTitle, docSummary string, ex domain.Exchange) (Answer, error) {
 	settings := s.state.LoadSettings()
 	if settings.Tier() == domain.TierDumb {
 		return Answer{}, fmt.Errorf("btw not available in dumb mode")
 	}
 	cwd := s.storePath
-	data := BtwData{Question: question, Selection: selection, DocTitle: docTitle, DocSummary: docSummary}
+	data := BtwData{Question: question, Selection: selection, Content: content, DocTitle: docTitle, DocSummary: docSummary}
 	if ex.Container != "" {
 		cwd = s.noteDir(ex.Container)
 	}

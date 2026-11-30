@@ -184,7 +184,8 @@ func TestAIFamily_NoAttachmentsIsUnchanged(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			bareCap := &captureRunner{ret: "answer"}
 			bare := newSmartTestService(t, bareCap)
-			pending, done, barePrompt := runFamilyCommand(t, tc.make(bare), tc.text, command.NewContext(nil, nil, nil), bareCap)
+			ctxRaw := []byte(`{"selectedText":"selection content"}`)
+			pending, done, barePrompt := runFamilyCommand(t, tc.make(bare), tc.text, command.NewContext(ctxRaw, nil, nil), bareCap)
 
 			if strings.Contains(barePrompt, "ATTACHED") {
 				t.Fatalf("an attachment-less turn grew a section:\n%s", barePrompt)
@@ -198,7 +199,7 @@ func TestAIFamily_NoAttachmentsIsUnchanged(t *testing.T) {
 			attCap := &captureRunner{ret: "answer"}
 			att := newSmartTestService(t, attCap)
 			_, _, withPrompt := runFamilyCommand(t, tc.make(att), tc.text,
-				command.NewContext(nil, attachedPair(), nil), attCap)
+				command.NewContext(ctxRaw, attachedPair(), nil), attCap)
 
 			// Removing the one inserted section must give back the bare prompt
 			// byte-for-byte: the section is the ONLY difference between them.
@@ -233,7 +234,7 @@ func TestAIFamily_AnswersIntoTheCommandsOwnBlock(t *testing.T) {
 				svc := newSmartTestService(t, cap)
 				mcpEp := &fakeDocMCPEndpoint{url: "http://127.0.0.1:41234/mcp", written: written}
 				svc.SetMCPEndpoint(mcpEp)
-				ctx := command.NewContext(nil, nil, nil)
+				ctx := command.NewContext([]byte(`{"selectedText":"selection content"}`), nil, nil)
 				ctx.Exchange = ex
 
 				_, done, _ := runFamilyCommand(t, tc.make(svc), tc.text, ctx, cap)
@@ -255,5 +256,43 @@ func TestAIFamily_AnswersIntoTheCommandsOwnBlock(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestAIFamily_SummaryAndTodo_ChatNoSelectionCarriesBodyInLabelledField(t *testing.T) {
+	chatBody := "What is CQRS?\n\n**ANSWER:** Command Query Responsibility Segregation."
+	resolver := &stubResolver{
+		desc: domain.NodeDescriptor{
+			URI:   "sieve://chat-uuid-1",
+			ID:    "chat-uuid-1",
+			Kind:  domain.ChatKind,
+			Title: "CQRS Chat",
+			Body:  chatBody,
+		},
+	}
+
+	for _, tc := range []struct {
+		name string
+		cmd  func(*AIService) command.Command
+	}{
+		{"summary", func(s *AIService) command.Command { return NewSummaryCommand(s, resolver) }},
+		{"todo", func(s *AIService) command.Command { return NewTodoCommand(s, resolver) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cap := &captureRunner{ret: "answer"}
+			svc := newSmartTestService(t, cap)
+			ctx := command.NewContext(nil, nil, nil)
+			ctx.DocUUID = "chat-uuid-1"
+
+			_, _, prompt := runFamilyCommand(t, tc.cmd(svc), "", ctx, cap)
+
+			// Body must be in the prompt under CONTENT TO WORK ON, not SELECTED TEXT
+			if !strings.Contains(prompt, "CONTENT TO WORK ON:\n"+chatBody) {
+				t.Errorf("prompt missing chat body under CONTENT TO WORK ON:\n%s", prompt)
+			}
+			if strings.Contains(prompt, "SELECTED TEXT:\n"+chatBody) {
+				t.Errorf("chat body should not be under SELECTED TEXT:\n%s", prompt)
+			}
+		})
 	}
 }

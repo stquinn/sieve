@@ -12,43 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"sieve/sieve/services"
+	"sieve/sieve/domain"
 )
-
-// devContentResolver resolves the content a dev command operates on and
-// describes its scope, applying the priority rule: inline text > selection >
-// document. It owns the document service the fallback reads from.
-type devContentResolver struct {
-	docs *services.DocumentService
-}
-
-func (r devContentResolver) resolve(text string, ctx Context) (content, scope string) {
-	if t := strings.TrimSpace(text); t != "" {
-		return text, "Inline Text"
-	}
-	if s := strings.TrimSpace(ctx.SelectedText); s != "" {
-		return ctx.SelectedText, "Selected Text"
-	}
-	if ctx.DocUUID != "" && r.docs != nil {
-		if doc, err := r.docs.LoadByUUID(ctx.DocUUID); err == nil {
-			body := string(doc.Body())
-			if strings.TrimSpace(body) != "" {
-				return body, "Document"
-			}
-		}
-	}
-	return "", ""
-}
-
-// scopeNote returns a parenthetical byte/word count for scope clarity.
-func (r devContentResolver) scopeNote(content, scope string) string {
-	n := len([]byte(content))
-	if scope == "Document" {
-		words := len(strings.Fields(content))
-		return fmt.Sprintf("(%d bytes, %d words)", n, words)
-	}
-	return fmt.Sprintf("(%d bytes)", n)
-}
 
 // ─── /uuid ───────────────────────────────────────────────────────────────────
 
@@ -102,11 +67,11 @@ func (c *UUIDCommand) Build(text string, ctx Context) (Job, error) {
 // ─── /hash ───────────────────────────────────────────────────────────────────
 
 type HashCommand struct {
-	content devContentResolver
+	resolver domain.NodeResolver
 }
 
-func NewHashCommand(docs *services.DocumentService) *HashCommand {
-	return &HashCommand{content: devContentResolver{docs: docs}}
+func NewHashCommand(resolver domain.NodeResolver) *HashCommand {
+	return &HashCommand{resolver: resolver}
 }
 
 func (c *HashCommand) Name() string        { return "hash" }
@@ -121,17 +86,18 @@ func (c *HashCommand) Build(text string, ctx Context) (Job, error) {
 		Label:   "/hash",
 		Pending: nil,
 		Work: func() (Block, error) {
-			content, scope := c.content.resolve(text, ctx)
-			if content == "" {
-				return Block{}, fmt.Errorf("/hash: no content to hash — provide text, make a selection, or open a document")
+			inv := NewInvocationContext(text, ctx, c.resolver)
+			content, scope, err := inv.Operand("hash")
+			if err != nil {
+				return Block{}, err
 			}
 
 			sum := sha256.Sum256([]byte(content))
 			hexHash := hex.EncodeToString(sum[:])
 
 			var inputLine string
-			if scope == "Document" {
-				inputLine = fmt.Sprintf("*Input: **Document** %s*", c.content.scopeNote(content, scope))
+			if scope == ScopeContainer {
+				inputLine = fmt.Sprintf("*Input: **Container** %s*", inv.ScopeNote(content, scope))
 			} else {
 				inputLine = fmt.Sprintf("*Input (%s): `%s`*", scope, content)
 			}
@@ -161,11 +127,11 @@ func (c *HashCommand) Build(text string, ctx Context) (Job, error) {
 // ─── /base64 ─────────────────────────────────────────────────────────────────
 
 type Base64Command struct {
-	content devContentResolver
+	resolver domain.NodeResolver
 }
 
-func NewBase64Command(docs *services.DocumentService) *Base64Command {
-	return &Base64Command{content: devContentResolver{docs: docs}}
+func NewBase64Command(resolver domain.NodeResolver) *Base64Command {
+	return &Base64Command{resolver: resolver}
 }
 
 func (c *Base64Command) Name() string        { return "base64" }
@@ -180,17 +146,18 @@ func (c *Base64Command) Build(text string, ctx Context) (Job, error) {
 		Label:   "/base64",
 		Pending: nil,
 		Work: func() (Block, error) {
-			content, scope := c.content.resolve(text, ctx)
-			if content == "" {
-				return Block{}, fmt.Errorf("/base64: no content — provide text, make a selection, or open a document")
+			inv := NewInvocationContext(text, ctx, c.resolver)
+			content, scope, err := inv.Operand("base64")
+			if err != nil {
+				return Block{}, err
 			}
 
 			trimmed := strings.TrimSpace(content)
 			var title, resp, primary string
 
 			var inputLine string
-			if scope == "Document" {
-				inputLine = fmt.Sprintf("*Input: **Document** %s*", c.content.scopeNote(content, scope))
+			if scope == ScopeContainer {
+				inputLine = fmt.Sprintf("*Input: **Container** %s*", inv.ScopeNote(content, scope))
 			} else {
 				inputLine = fmt.Sprintf("*Input (%s): `%s`*", scope, content)
 			}

@@ -83,7 +83,6 @@ func TestFilingCommands_EachVerbAsksItsOwnFilingCall(t *testing.T) {
 		want  string
 	}{
 		{NewFileCommand, "file:"},
-		{NewMetadataCommand, "metadata:"},
 		{keepAndFileWithoutInvalidator, "keep:"},
 	} {
 		filer := newRecordingFiler()

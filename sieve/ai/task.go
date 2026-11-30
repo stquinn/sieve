@@ -201,17 +201,31 @@ func (d ChatData) Text() string {
 }
 
 // BtwData is the data of the btw task: the question, the selection it may be
-// about, and the open document's title and summary as background.
+// about, the content to work on (for /summary, /todo), and the open document's
+// title and summary as background.
 type BtwData struct {
 	Question   string
 	Selection  string
+	Content    string
 	DocTitle   string
 	DocSummary string
 }
 
 func (d BtwData) Text() string {
-	return fmt.Sprintf("QUESTION:\n%s\n\nSELECTED TEXT:\n%s\n\nBACKGROUND:\n- Document title: %s\n- Document summary: %s",
-		d.Question, d.Selection, d.DocTitle, d.DocSummary)
+	var b strings.Builder
+	b.WriteString("QUESTION:\n")
+	b.WriteString(d.Question)
+	if d.Content != "" {
+		b.WriteString("\n\nCONTENT TO WORK ON:\n")
+		b.WriteString(d.Content)
+	}
+	b.WriteString("\n\nSELECTED TEXT:\n")
+	b.WriteString(d.Selection)
+	b.WriteString("\n\nBACKGROUND:\n- Document title: ")
+	b.WriteString(d.DocTitle)
+	b.WriteString("\n- Document summary: ")
+	b.WriteString(d.DocSummary)
+	return b.String()
 }
 
 // ImageData is the data of the image task: the file name of the image, in the

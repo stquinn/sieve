@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -357,7 +358,7 @@ func TestChatNamer_NameNowDescribesAChatAtOnce(t *testing.T) {
 	rig := newChatNamerRig(t, answeredExchange("One?", "One."))
 	rig.settled(0)
 	rig.describer.set(func(d *fakeChatDescriber) { d.answer = domain.NoteMetadata{Title: "Asked again", Summary: "Again."} })
-	if err := rig.namer.NameNow(rig.uuid); err != nil {
+	if err := rig.namer.NameNow(context.Background(), rig.uuid); err != nil {
 		t.Fatal(err)
 	}
 	rig.settled(0)
@@ -368,11 +369,11 @@ func TestChatNamer_NameNowDescribesAChatAtOnce(t *testing.T) {
 
 	hold := make(chan struct{})
 	rig.describer.set(func(d *fakeChatDescriber) { d.hold = hold })
-	if err := rig.namer.NameNow(rig.uuid); err != nil {
+	if err := rig.namer.NameNow(context.Background(), rig.uuid); err != nil {
 		t.Fatal(err)
 	}
 	clocktest.WaitFor(t, func() bool { return len(rig.describer.calls()) == 3 })
-	if err := rig.namer.NameNow(rig.uuid); err != nil {
+	if err := rig.namer.NameNow(context.Background(), rig.uuid); err != nil {
 		t.Fatal(err)
 	}
 	close(hold)
@@ -405,7 +406,7 @@ func TestChatNamer_NameNowRefusesWhatItCannotName(t *testing.T) {
 			if tc.uuid != "" {
 				uuid = tc.uuid
 			}
-			err := rig.namer.NameNow(uuid)
+			err := rig.namer.NameNow(context.Background(), uuid)
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("NameNow = %v, want %v", err, tc.want)
 			}

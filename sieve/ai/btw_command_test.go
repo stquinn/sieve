@@ -7,8 +7,6 @@ import (
 	"sieve/ident"
 	"sieve/sieve/command"
 	"sieve/sieve/domain"
-	"sieve/sieve/services"
-	"sieve/store/filestore"
 )
 
 func TestBtwBuild_DetachedAiBlockShape(t *testing.T) {
@@ -56,32 +54,29 @@ func TestBtwBuild_DetachedAiBlockShape(t *testing.T) {
 	}
 }
 
+type stubResolver struct {
+	desc domain.NodeDescriptor
+}
+
+func (s *stubResolver) Resolve(addr domain.Address) (domain.NodeDescriptor, error) {
+	return s.desc, nil
+}
+
 func TestBtwBuild_MetaOnlyContext(t *testing.T) {
 	cap := &captureRunner{ret: "A"}
 	aiSvc := newSmartTestService(t, cap)
 
-	fs, err := filestore.NewFileStore(t.TempDir(), "testhost")
-	if err != nil {
-		t.Fatal(err)
-	}
-	docs, err := services.NewDocumentService(fs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := docs.New()
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err = docs.UpdateAiMetadata(doc, &domain.FilingRecommendation{
-		Title:   "Architecture Notes",
-		Summary: "System design principles",
-	}, "")
-	if err != nil {
-		t.Fatal(err)
+	resolver := &stubResolver{
+		desc: domain.NodeDescriptor{
+			URI:     "sieve://doc-1",
+			ID:      "doc-1",
+			Title:   "Architecture Notes",
+			Summary: "System design principles",
+		},
 	}
 
-	c := NewBtwCommand(aiSvc, docs)
-	ctx := command.NewContext([]byte(`{"docUuid":"`+doc.UUID()+`"}`), nil, nil)
+	c := NewBtwCommand(aiSvc, resolver)
+	ctx := command.NewContext([]byte(`{"docUuid":"doc-1"}`), nil, nil)
 	job, err := c.Build("question", ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -100,16 +95,8 @@ func TestBtwBuild_MissingDocTolerated(t *testing.T) {
 	cap := &captureRunner{ret: "A"}
 	aiSvc := newSmartTestService(t, cap)
 
-	fs, err := filestore.NewFileStore(t.TempDir(), "testhost")
-	if err != nil {
-		t.Fatal(err)
-	}
-	docs, err := services.NewDocumentService(fs)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	c := NewBtwCommand(aiSvc, docs)
+	resolver := &stubResolver{}
+	c := NewBtwCommand(aiSvc, resolver)
 	ctx := command.NewContext([]byte(`{"docUuid":"non-existent-uuid"}`), nil, nil)
 	job, err := c.Build("question", ctx)
 	if err != nil {
@@ -122,6 +109,77 @@ func TestBtwBuild_MissingDocTolerated(t *testing.T) {
 	}
 	if got := popupAnswerOf(t, done.Attrs); got != "A" {
 		t.Fatalf("answer = %q, want the CLI's reply", got)
+	}
+}
+
+func TestBtw_NoSelection_PutsNoBodyInPrompt(t *testing.T) {
+	body := "This is the whole document body content that should never enter btw"
+	resolver := &stubResolver{
+		desc: domain.NodeDescriptor{
+			URI:     "sieve://doc-1",
+			ID:      "doc-1",
+			Kind:    string(domain.KindNote),
+			Title:   "Doc Title",
+			Summary: "Doc Summary",
+			Body:    body,
+		},
+	}
+
+	cap := &captureRunner{ret: "answer"}
+	aiSvc := newSmartTestService(t, cap)
+	c := NewBtwCommand(aiSvc, resolver)
+
+	ctx := command.NewContext([]byte(`{"docUuid":"doc-1"}`), nil, nil)
+	job, err := c.Build("what is this?", ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = job.Work()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prompt := cap.run.Prompt.String()
+	if strings.Contains(prompt, body) {
+		t.Fatalf("/btw with no selection must put no Body in its prompt, but prompt contained it:\n%s", prompt)
+	}
+	if !strings.Contains(prompt, "Doc Title") || !strings.Contains(prompt, "Doc Summary") {
+		t.Fatalf("/btw should carry Title and Summary in background:\n%s", prompt)
+	}
+}
+
+func TestSummary_PromptCarriesBodyUnderOwnLabelNotSelectedText(t *testing.T) {
+	body := "This is the document body content to summarize"
+	resolver := &stubResolver{
+		desc: domain.NodeDescriptor{
+			URI:   "sieve://doc-1",
+			ID:    "doc-1",
+			Kind:  string(domain.KindNote),
+			Title: "Doc Title",
+			Body:  body,
+		},
+	}
+
+	cap := &captureRunner{ret: "answer"}
+	aiSvc := newSmartTestService(t, cap)
+	c := NewSummaryCommand(aiSvc, resolver)
+
+	ctx := command.NewContext([]byte(`{"docUuid":"doc-1"}`), nil, nil)
+	job, err := c.Build("", ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = job.Work()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prompt := cap.run.Prompt.String()
+	if !strings.Contains(prompt, "CONTENT TO WORK ON:\n"+body) {
+		t.Fatalf("/summary prompt missing Body under CONTENT TO WORK ON:\n%s", prompt)
+	}
+	if strings.Contains(prompt, "SELECTED TEXT:\n"+body) {
+		t.Fatalf("/summary prompt must not carry Body under SELECTED TEXT:\n%s", prompt)
 	}
 }
 

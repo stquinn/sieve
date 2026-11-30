@@ -1,14 +1,11 @@
 package ai
 
 import (
-	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"sieve/sieve/command"
 	"sieve/sieve/domain"
-	"sieve/sieve/services"
 )
 
 // popupAnswer is the one path a popup AI command answers by: it announces the
@@ -29,12 +26,12 @@ import (
 // encoding are what these literals must equal, and popup_answer_ext_test.go
 // decodes this output through the real block-side reader to hold them to it.
 type popupAnswer struct {
-	ai *AIService
-	docMetaReader
+	ai    *AIService
+	nodes domain.NodeResolver
 }
 
-func newPopupAnswer(aiSvc *AIService, docs *services.DocumentService) popupAnswer {
-	return popupAnswer{ai: aiSvc, docMetaReader: docMetaReader{docs: docs}}
+func newPopupAnswer(aiSvc *AIService, nodes domain.NodeResolver) popupAnswer {
+	return popupAnswer{ai: aiSvc, nodes: nodes}
 }
 
 // available is a popup AI command's precondition: an AI CLI to answer with.
@@ -45,25 +42,11 @@ func (p popupAnswer) available() error {
 	return nil
 }
 
-// readsDocument is the precondition of a command whose prompt reads "the
-// provided text or document": an invocation with no selection from a container
-// that is not a document, such as a chat, has nothing for it to read and is
-// refused in name's words. Any other invocation passes, as it always has.
-func (p popupAnswer) readsDocument(name string, ctx command.Context) error {
-	if strings.TrimSpace(ctx.SelectedText) != "" || ctx.DocUUID == "" || p.docs == nil {
-		return nil
-	}
-	if _, err := p.docs.LoadByUUID(ctx.DocUUID); errors.Is(err, domain.ErrNotADocument) {
-		return fmt.Errorf("/%s reads a document or a selection, and this is not a document", name)
-	}
-	return nil
-}
-
 // job is the command's job: the PENDING ai-block of type typ asking question
 // (its attr value), with what the turn was given recorded on it from then on,
 // and Work answering prompt over the document ctx names. The block's id is the
 // dispatcher's to stamp, so it carries none here.
-func (p popupAnswer) job(label, typ string, question interface{}, prompt string, ctx command.Context) command.Job {
+func (p popupAnswer) job(label, typ string, question interface{}, prompt, content string, ctx command.Context) command.Job {
 	attrs := map[string]interface{}{
 		"status":    "PENDING",
 		"createdAt": time.Now().UTC().Format(time.RFC3339),
@@ -78,8 +61,10 @@ func (p popupAnswer) job(label, typ string, question interface{}, prompt string,
 		Label:   label,
 		Pending: &command.Block{Kind: "ai-block", Attrs: attrs},
 		Work: func() (command.Block, error) {
-			title, summary := p.docMeta(ctx.DocUUID)
-			answer, err := p.ai.RunBtw(ctx.Attachments.AppendTo(prompt), ctx.SelectedText, title, summary, ctx.Exchange)
+			inv := command.NewInvocationContext("", ctx, p.nodes)
+			title := inv.Title()
+			summary := inv.Summary()
+			answer, err := p.ai.RunBtw(ctx.Attachments.AppendTo(prompt), ctx.SelectedText, content, title, summary, ctx.Exchange)
 			if err != nil {
 				return command.Block{}, err
 			}

@@ -105,7 +105,6 @@ func TestServiceProvider_TheSearchFindsDocumentsThenNotebooks(t *testing.T) {
 	s := &ServiceProvider{Jobs: services.NewJobTracker()}
 	s.Init(fs, dir, nil)
 	t.Cleanup(s.Editor.CloseAll)
-	t.Cleanup(block.ResetRegistry)
 	buffer, err := s.Documents.New()
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +150,6 @@ func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *tes
 	s := &ServiceProvider{Jobs: services.NewJobTracker()}
 	s.Init(fs, dir, nil)
 	t.Cleanup(s.Editor.CloseAll)
-	t.Cleanup(block.ResetRegistry)
 	stub := filepath.Join(t.TempDir(), "stub-ai-cli")
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -161,64 +159,214 @@ func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *tes
 	if err := s.State.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.Chats.Create("")
+
+	emptyChat, err := s.Chats.Create("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := json.Marshal(map[string]interface{}{
-		"docUuid": chat.UUID(), "selectionType": "none", "blockIds": []string{},
-		"target": map[string]interface{}{"kind": "document", "ref": "doc", "label": "Chat"},
+	answeredChat, err := s.Chats.Create("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	answeredBlock := domain.NewSieveBlock(block.KindAIBlock, "", map[string]interface{}{
+		"status": block.BlockStatusComplete,
 	})
+	answeredBlock.SetElements(block.QuestionAttr, domain.Elements{domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "What is Sieve?"})})
+	answeredBlock.SetElements(block.AnswerAttr, domain.Elements{domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "A local-first editor."})})
+	answeredChat.SetExchanges([]domain.SieveBlock{answeredBlock})
+	if answeredChat, err = s.Chats.Save(answeredChat); err != nil {
+		t.Fatal(err)
+	}
+
+	doc, err := s.Documents.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.SetBody([]byte("This is a document with body content."))
+	doc, err = s.Documents.Save(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	codeContainer, err := s.Containers.Create("code", map[string]interface{}{"source": "package main\n\nfunc main() {}"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	digitalNote, err := s.Containers.Create(ink.KindDigitalNote, map[string]interface{}{"title": "Kitchen Plans"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	liveViewUUID := s.Ink.LiveView().UUID()
 
 	const works = ""
-	want := map[string]string{
-		"btw":           works,
-		"now":           works,
-		"stats":         "/stats measures a document, a selection or the text after it, and this is not a document",
-		"uuid":          works,
-		"migrate-ids":   works,
-		"hash":          "/hash: no content to hash",
-		"base64":        "/base64: no content",
-		"env":           works,
-		"jwt":           "/jwt: provide a token",
-		"summary":       "/summary reads a document or a selection, and this is not a document",
-		"todo":          "/todo reads a document or a selection, and this is not a document",
-		"file":          "/file files a document, and this is not one",
-		"metadata":      "/metadata files a document, and this is not one",
-		"keep-and-file": "/keep-and-file files a document, and this is not one",
+
+	cases := []struct {
+		name string
+		uuid string
+		want map[string]string
+	}{
+		{
+			name: "an empty chat",
+			uuid: emptyChat.UUID(),
+			want: map[string]string{
+				"btw":           works,
+				"now":           works,
+				"stats":         "/stats: this has nothing to read yet",
+				"uuid":          works,
+				"migrate-ids":   works,
+				"hash":          "/hash: this has nothing to read yet",
+				"base64":        "/base64: this has nothing to read yet",
+				"env":           works,
+				"jwt":           "/jwt: provide a token",
+				"summary":       "/summary: this has nothing to read yet",
+				"todo":          "/todo: this has nothing to read yet",
+				"file":          "/file files a document, and this is not one",
+				"metadata":      works,
+				"keep-and-file": "/keep-and-file files a document, and this is not one",
+			},
+		},
+		{
+			name: "an answered chat",
+			uuid: answeredChat.UUID(),
+			want: map[string]string{
+				"btw":           works,
+				"now":           works,
+				"stats":         works,
+				"uuid":          works,
+				"migrate-ids":   works,
+				"hash":          works,
+				"base64":        works,
+				"env":           works,
+				"jwt":           "/jwt: provide a token",
+				"summary":       works,
+				"todo":          works,
+				"file":          "/file files a document, and this is not one",
+				"metadata":      works,
+				"keep-and-file": "/keep-and-file files a document, and this is not one",
+			},
+		},
+		{
+			name: "a document",
+			uuid: doc.UUID(),
+			want: map[string]string{
+				"btw":           works,
+				"now":           works,
+				"stats":         works,
+				"uuid":          works,
+				"migrate-ids":   works,
+				"hash":          works,
+				"base64":        works,
+				"env":           works,
+				"jwt":           "/jwt: provide a token",
+				"summary":       works,
+				"todo":          works,
+				"file":          works,
+				"metadata":      works,
+				"keep-and-file": works,
+			},
+		},
+		{
+			name: "a block container",
+			uuid: codeContainer.UUID(),
+			want: map[string]string{
+				"btw":           works,
+				"now":           works,
+				"stats":         works,
+				"uuid":          works,
+				"migrate-ids":   works,
+				"hash":          works,
+				"base64":        works,
+				"env":           works,
+				"jwt":           "/jwt: provide a token",
+				"summary":       works,
+				"todo":          works,
+				"file":          "/file files a document, and this is not one",
+				"metadata":      "/metadata: this has nothing to name",
+				"keep-and-file": "/keep-and-file files a document, and this is not one",
+			},
+		},
+		{
+			name: "a digital note",
+			uuid: digitalNote.UUID(),
+			want: map[string]string{
+				"btw":           works,
+				"now":           works,
+				"stats":         works,
+				"uuid":          works,
+				"migrate-ids":   works,
+				"hash":          works,
+				"base64":        works,
+				"env":           works,
+				"jwt":           "/jwt: provide a token",
+				"summary":       works,
+				"todo":          works,
+				"file":          "/file files a document, and this is not one",
+				"metadata":      works,
+				"keep-and-file": "/keep-and-file files a document, and this is not one",
+			},
+		},
+		{
+			name: "the Live view",
+			uuid: liveViewUUID,
+			want: map[string]string{
+				"btw":           works,
+				"now":           works,
+				"stats":         "/stats: this has nothing to read yet",
+				"uuid":          works,
+				"migrate-ids":   works,
+				"hash":          "/hash: this has nothing to read yet",
+				"base64":        "/base64: this has nothing to read yet",
+				"env":           works,
+				"jwt":           "/jwt: provide a token",
+				"summary":       "/summary: this has nothing to read yet",
+				"todo":          "/todo: this has nothing to read yet",
+				"file":          "/file: document not found: " + liveViewUUID,
+				"metadata":      "/metadata: this has nothing to name",
+				"keep-and-file": "/keep-and-file: document not found: " + liveViewUUID,
+			},
+		},
 	}
+
 	cmds := s.CommandSet()
-	if len(cmds) != len(want) {
-		t.Fatalf("the command set holds %d commands, the table %d: a new command needs a row", len(cmds), len(want))
-	}
-	for _, c := range cmds {
-		t.Run(c.Name(), func(t *testing.T) {
-			refusal, ok := want[c.Name()]
-			if !ok {
-				t.Fatalf("no row for /%s", c.Name())
-			}
-			text := ""
-			if c.Name() == "btw" {
-				text = "what is a chat?"
-			}
-			got := ""
-			job, err := c.Build(text, command.NewContext(raw, nil, nil))
-			if err != nil {
-				got = err.Error()
-			} else if c.Family() == command.FamilyUtil {
-				if _, err := job.Work(); err != nil {
-					got = err.Error()
-				}
-			}
-			if refusal == works && got != "" {
-				t.Errorf("/%s refused: %q, want it to work", c.Name(), got)
-			}
-			if refusal != works && !strings.HasPrefix(got, refusal) {
-				t.Errorf("/%s said %q, want its refusal %q", c.Name(), got, refusal)
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(map[string]interface{}{
+				"docUuid": tc.uuid, "selectionType": "none", "blockIds": []string{},
+			})
+
+			for _, c := range cmds {
+				t.Run(c.Name(), func(t *testing.T) {
+					refusal, ok := tc.want[c.Name()]
+					if !ok {
+						t.Fatalf("no row for /%s in %s", c.Name(), tc.name)
+					}
+					text := ""
+					if c.Name() == "btw" {
+						text = "what is this?"
+					}
+					got := ""
+					job, err := c.Build(text, command.NewContext(raw, nil, nil))
+					if err != nil {
+						got = err.Error()
+					} else if c.Family() == command.FamilyUtil {
+						if _, err := job.Work(); err != nil {
+							got = err.Error()
+						}
+					}
+					if refusal == works && got != "" {
+						t.Errorf("/%s refused: %q, want it to work", c.Name(), got)
+					}
+					if refusal != works && !strings.HasPrefix(got, refusal) {
+						t.Errorf("/%s said %q, want its refusal %q", c.Name(), got, refusal)
+					}
+				})
 			}
 		})
 	}
-	if _, err := s.Chats.Load(chat.UUID()); err != nil {
+	if _, err := s.Chats.Load(emptyChat.UUID()); err != nil {
 		t.Errorf("the chat no longer loads as a chat: %v", err)
 	}
 }

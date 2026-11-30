@@ -6,7 +6,7 @@ import (
 
 	"sieve/ident"
 	"sieve/sieve/command"
-	"sieve/sieve/services"
+	"sieve/sieve/domain"
 )
 
 // BtwCommand — the first standalone AI command (#55): a detached ai-block
@@ -17,8 +17,8 @@ type BtwCommand struct {
 	popupAnswer
 }
 
-func NewBtwCommand(aiSvc *AIService, docs *services.DocumentService) *BtwCommand {
-	return &BtwCommand{popupAnswer: newPopupAnswer(aiSvc, docs)}
+func NewBtwCommand(aiSvc *AIService, nodes domain.NodeResolver) *BtwCommand {
+	return &BtwCommand{popupAnswer: newPopupAnswer(aiSvc, nodes)}
 }
 
 func (c *BtwCommand) Name() string        { return "btw" }
@@ -35,7 +35,7 @@ func (c *BtwCommand) Build(text string, ctx command.Context) (command.Job, error
 		return command.Job{}, fmt.Errorf("usage: /btw <question>")
 	}
 	prompt := question.Markdown()
-	return c.job(c.label(prompt), "BTW", question.AttrValue(), prompt, ctx), nil
+	return c.job(c.label(prompt), "BTW", question.AttrValue(), prompt, "", ctx), nil
 }
 
 // question picks the turn's question from the envelope's two projections of

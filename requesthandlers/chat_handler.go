@@ -68,7 +68,7 @@ func (h *ChatHandler) handleDescribe(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Chats are unavailable.", http.StatusServiceUnavailable)
 		return
 	}
-	switch err := namer.NameNow(chi.URLParam(r, "id")); {
+	switch err := namer.NameNow(r.Context(), chi.URLParam(r, "id")); {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, domain.ErrNotChat):

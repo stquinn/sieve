@@ -1,13 +1,11 @@
 package command
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"sieve/sieve/domain"
-	"sieve/sieve/services"
 )
 
 // NowCommand — instant system timestamp and date in all standard formats.
@@ -62,52 +60,32 @@ func (c *NowCommand) Build(text string, ctx Context) (Job, error) {
 
 // StatsCommand — instant word count, character count, reading time & document metrics.
 type StatsCommand struct {
-	docs *services.DocumentService
+	resolver domain.NodeResolver
 }
 
-func NewStatsCommand(docs *services.DocumentService) *StatsCommand {
-	return &StatsCommand{docs: docs}
+func NewStatsCommand(resolver domain.NodeResolver) *StatsCommand {
+	return &StatsCommand{resolver: resolver}
 }
 
-func (c *StatsCommand) Name() string        { return "stats" }
-func (c *StatsCommand) Description() string { return "Word count, character count, reading time & document metrics" }
-func (c *StatsCommand) Family() string      { return FamilyUtil }
-func (c *StatsCommand) ResultKind() string  { return "command-result" }
+func (c *StatsCommand) Name() string { return "stats" }
+func (c *StatsCommand) Description() string {
+	return "Word count, character count, reading time & metrics of the open note, chat or selection"
+}
+func (c *StatsCommand) Family() string     { return FamilyUtil }
+func (c *StatsCommand) ResultKind() string { return "command-result" }
 
-// Build refuses an invocation with no text and no selection from a container
-// that is not a document, such as a chat: there is nothing it could measure.
 func (c *StatsCommand) Build(text string, ctx Context) (Job, error) {
 	createdAt := time.Now().UTC().Format(time.RFC3339)
-	if strings.TrimSpace(text) == "" && strings.TrimSpace(ctx.SelectedText) == "" && ctx.DocUUID != "" && c.docs != nil {
-		if _, err := c.docs.LoadByUUID(ctx.DocUUID); errors.Is(err, domain.ErrNotADocument) {
-			return Job{}, fmt.Errorf("/stats measures a document, a selection or the text after it, and this is not a document")
-		}
+	inv := NewInvocationContext(text, ctx, c.resolver)
+	content, scope, err := inv.Operand("stats")
+	if err != nil {
+		return Job{}, err
 	}
 
 	return Job{
 		Label:   "/stats",
 		Pending: nil,
 		Work: func() (Block, error) {
-			var scope string
-			var content string
-			var docTitle string
-
-			if strings.TrimSpace(ctx.SelectedText) != "" {
-				scope = "Selected Text"
-				content = ctx.SelectedText
-			} else if ctx.DocUUID != "" && c.docs != nil {
-				scope = "Current Document"
-				if doc, err := c.docs.LoadByUUID(ctx.DocUUID); err == nil {
-					docTitle = doc.Meta().DisplayName()
-					content = string(doc.Body())
-				}
-			}
-
-			if strings.TrimSpace(content) == "" {
-				content = text
-				scope = "Input Text"
-			}
-
 			words := len(strings.Fields(content))
 			charsTotal := len([]rune(content))
 			charsNoSpaces := len([]rune(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(content, " ", ""), "\t", ""), "\n", "")))
@@ -119,8 +97,10 @@ func (c *StatsCommand) Build(text string, ctx Context) (Job, error) {
 			}
 
 			title := "📊 Document Metrics"
-			if docTitle != "" {
-				title = fmt.Sprintf("📊 Metrics for *%s*", docTitle)
+			if scope == ScopeContainer {
+				if t := inv.Title(); t != "" {
+					title = fmt.Sprintf("📊 Metrics for *%s*", t)
+				}
 			}
 
 			resp := strings.Join([]string{

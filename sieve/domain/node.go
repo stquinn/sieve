@@ -18,9 +18,9 @@ type NodeDescriptor struct {
 	Kind    string // the source's own noun: "note", "buffer", a block kind, "asset"
 	Title   string
 	Summary string
-	// Body is the resolved content; MCP get_by_uri is what returns it. No prompt
-	// path reads it — a model dereferences what it decides it needs. Empty for an
-	// asset, whose bytes are at Path.
+	// Body is the resolved content; MCP get_by_uri returns it, and commands that
+	// read content fetch it directly when no selection or inline text is given. Empty
+	// for an asset, whose bytes are at Path.
 	Body string
 	// Path is where an asset's bytes are, relative to the library root; empty for
 	// anything else.

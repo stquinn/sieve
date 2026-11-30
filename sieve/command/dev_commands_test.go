@@ -4,100 +4,84 @@ import (
 	"strings"
 	"testing"
 
-	"sieve/sieve/services"
-	"sieve/store/filestore"
+	"sieve/sieve/domain"
 )
 
-// docsWithBody builds a real DocumentService holding one saved document whose
-// body is the given content, and returns the service plus the doc's UUID.
-func docsWithBody(t *testing.T, body string) (*services.DocumentService, string) {
-	t.Helper()
-	fs, err := filestore.NewFileStore(t.TempDir(), "testhost")
-	if err != nil {
-		t.Fatal(err)
+func TestDevCommands_StatsHashBase64_ChatAndBlockContainer(t *testing.T) {
+	resolver := &stubNodeResolver{
+		nodes: map[string]domain.NodeDescriptor{
+			"sieve://chat-1": {
+				URI:   "sieve://chat-1",
+				ID:    "chat-1",
+				Kind:  domain.ChatKind,
+				Title: "My Chat",
+				Body:  "Exchange question\n\nExchange answer",
+			},
+			"sieve://block-1": {
+				URI:   "sieve://block-1",
+				ID:    "block-1",
+				Kind:  "code",
+				Title: "Code Block",
+				Body:  "package main\n\nfunc main() {}",
+			},
+		},
 	}
-	docs, err := services.NewDocumentService(fs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := docs.New()
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc.SetBody([]byte(body))
-	if _, err := docs.Save(doc); err != nil {
-		t.Fatal(err)
-	}
-	return docs, doc.UUID()
-}
 
-func TestDevContentResolver_Resolve(t *testing.T) {
-	docs, uuid := docsWithBody(t, "document body content")
-	emptyDocs, emptyUUID := docsWithBody(t, "   \n  ")
+	statsCmd := NewStatsCommand(resolver)
+	hashCmd := NewHashCommand(resolver)
+	base64Cmd := NewBase64Command(resolver)
 
-	cases := []struct {
-		name        string
-		resolver    devContentResolver
-		text        string
-		ctx         Context
-		wantContent string
-		wantScope   string
+	for _, container := range []struct {
+		name string
+		uuid string
+		body string
 	}{
-		{
-			name:        "inline text wins over selection and document",
-			resolver:    devContentResolver{docs: docs},
-			text:        "  inline  ",
-			ctx:         Context{SelectedText: "selection", DocUUID: uuid},
-			wantContent: "  inline  ", // returned verbatim, not trimmed
-			wantScope:   "Inline Text",
-		},
-		{
-			name:        "selection wins over document when no inline",
-			resolver:    devContentResolver{docs: docs},
-			text:        "   ",
-			ctx:         Context{SelectedText: "selected words", DocUUID: uuid},
-			wantContent: "selected words",
-			wantScope:   "Selected Text",
-		},
-		{
-			name:        "document fallback when no inline or selection",
-			resolver:    devContentResolver{docs: docs},
-			text:        "",
-			ctx:         Context{DocUUID: uuid},
-			wantContent: "document body content",
-			wantScope:   "Document",
-		},
-		{
-			name:        "empty everything yields empty scope",
-			resolver:    devContentResolver{docs: docs},
-			text:        "  ",
-			ctx:         Context{},
-			wantContent: "",
-			wantScope:   "",
-		},
-		{
-			name:        "blank document body is not a fallback",
-			resolver:    devContentResolver{docs: emptyDocs},
-			text:        "",
-			ctx:         Context{DocUUID: emptyUUID},
-			wantContent: "",
-			wantScope:   "",
-		},
-		{
-			name:        "nil docs tolerated",
-			resolver:    devContentResolver{docs: nil},
-			text:        "",
-			ctx:         Context{DocUUID: uuid},
-			wantContent: "",
-			wantScope:   "",
-		},
-	}
+		{"chat container", "chat-1", "Exchange question\n\nExchange answer"},
+		{"block container", "block-1", "package main\n\nfunc main() {}"},
+	} {
+		t.Run(container.name, func(t *testing.T) {
+			ctx := Context{DocUUID: container.uuid}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			content, scope := tc.resolver.resolve(tc.text, tc.ctx)
-			if content != tc.wantContent || scope != tc.wantScope {
-				t.Fatalf("resolve() = (%q, %q), want (%q, %q)", content, scope, tc.wantContent, tc.wantScope)
+			// /stats
+			job, err := statsCmd.Build("", ctx)
+			if err != nil {
+				t.Fatalf("/stats Build failed: %v", err)
+			}
+			block, err := job.Work()
+			if err != nil {
+				t.Fatalf("/stats Work failed: %v", err)
+			}
+			resp, _ := block.Attrs["response"].(string)
+			if !strings.Contains(resp, "Scope: Container") {
+				t.Errorf("/stats response %q missing Scope: Container", resp)
+			}
+
+			// /hash
+			job, err = hashCmd.Build("", ctx)
+			if err != nil {
+				t.Fatalf("/hash Build failed: %v", err)
+			}
+			block, err = job.Work()
+			if err != nil {
+				t.Fatalf("/hash Work failed: %v", err)
+			}
+			resp, _ = block.Attrs["response"].(string)
+			if !strings.Contains(resp, "Input: **Container**") {
+				t.Errorf("/hash response %q missing Container input line", resp)
+			}
+
+			// /base64
+			job, err = base64Cmd.Build("", ctx)
+			if err != nil {
+				t.Fatalf("/base64 Build failed: %v", err)
+			}
+			block, err = job.Work()
+			if err != nil {
+				t.Fatalf("/base64 Work failed: %v", err)
+			}
+			resp, _ = block.Attrs["response"].(string)
+			if !strings.Contains(resp, "Input: **Container**") {
+				t.Errorf("/base64 response %q missing Container input line", resp)
 			}
 		})
 	}
