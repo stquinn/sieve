@@ -592,8 +592,8 @@ describe('ChatLens — times and days', () => {
   /** @param {Element} root @param {string} id @returns {string|null|undefined} what the answer's pending slot reads */
   const elapsedOf = (root, id) => message(root, id, 'answer')?.querySelector('.' + PendingSlot.ROOT_CLASS)?.textContent
 
-  it('an answer being written counts how long it has been awaited, a second at a time, from when it was asked, redrawing no message', async () => {
-    const { root } = await presented([exchange(X1, 'PENDING', 'a?', [], { createdAt: local(28, 11, 59, 50) })])
+  it('an answer being written counts how long it has been awaited, a second at a time, from when its run began (else when it was asked), redrawing no message', async () => {
+    const { root } = await presented([exchange(X1, 'DISPATCHED', 'a?', [], { createdAt: local(28, 11, 59, 50) })])
     const draw = vi.spyOn(ChatMessage.prototype, 'draw')
     expect(elapsedOf(root, X1)).toBe('answering… 10s')
     vi.advanceTimersByTime(ChatThreadSurface.PENDING_TICK_MS)
