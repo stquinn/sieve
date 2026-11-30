@@ -247,17 +247,18 @@ func (l *LiveBlocks) AppendElement(id, key string, el domain.SieveBlock, startOv
 }
 
 // ResetStuckDispatched flips every DISPATCHED block — top-level or an element of
-// one — dispatched longer ago than threshold back to PENDING. A block is
+// one — dispatched longer ago than threshold back to PENDING, unless running
+// (which may be nil) reports its job still runs in this process. A block is
 // measured from its dispatchedAt when it has one, so time spent queued does not
 // count, otherwise from its createdAt; a block with neither is stuck. It returns
 // their ids, so the caller can re-queue their jobs. Used on (re)open to recover
 // jobs stranded by a crash/restart.
-func (l *LiveBlocks) ResetStuckDispatched(threshold time.Duration) []string {
+func (l *LiveBlocks) ResetStuckDispatched(threshold time.Duration, running func(id string) bool) []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var stuck []string
 	l.eachBlock(func(blk *domain.SieveBlock) {
-		if blk.Status() != BlockStatusDispatched {
+		if blk.Status() != BlockStatusDispatched || (running != nil && running(blk.ID)) {
 			return
 		}
 		since := blk.StringAttr(DispatchedAtAttr)
@@ -287,7 +288,7 @@ type JobHolder interface {
 	PatchBlock(patch domain.SieveBlock) bool
 	DeleteBlockAttr(blockID, key string)
 	AppendElement(id, key string, el domain.SieveBlock, startOver bool) (domain.SieveBlock, error)
-	ResetStuckDispatched(threshold time.Duration) []string
+	ResetStuckDispatched(threshold time.Duration, running func(id string) bool) []string
 	// SnapshotForJob returns, under one lock, a deep copy of the block blockID —
 	// a top-level block or an element of one — and an immutable view of the
 	// whole container, or false if the block is absent.

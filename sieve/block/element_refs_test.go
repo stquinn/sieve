@@ -7,9 +7,9 @@ import (
 	"sieve/sieve/domain"
 )
 
-// fakeParentProc is a fake block-mode kind whose payload holds elements — the
-// BlockParent capability, without reaching across into the processors package
-// for the one real implementor.
+// fakeParentProc is a fake block-mode kind whose payload holds elements, in its
+// question and its answer — the BlockParent capability, without reaching across
+// into the processors package for the one real implementor.
 type fakeParentProc struct{ fakeProc }
 
 func newFakeParentProc(kind string) *fakeParentProc {
@@ -17,7 +17,7 @@ func newFakeParentProc(kind string) *fakeParentProc {
 }
 
 func (p *fakeParentProc) Children(blk *domain.SieveBlock) []*domain.SieveBlock {
-	return blk.Elements(QuestionAttr)
+	return append(blk.Elements(QuestionAttr), blk.Elements(AnswerAttr)...)
 }
 
 // registerParentKind installs the parent kind for one test and takes it back out

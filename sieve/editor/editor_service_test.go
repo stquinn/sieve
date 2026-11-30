@@ -19,6 +19,7 @@ import (
 	"sieve/sieve/services"
 	"sieve/store"
 	"sieve/store/filestore"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1652,8 +1653,7 @@ var answerHosts = []answerHost{
 			block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
 			exchange := answeredExchange("Draw it.", "")
 			exchange.SetElements(block.AnswerAttr, nil)
-			exchange.Attrs["status"] = block.BlockStatusDispatched
-			exchange.Attrs["createdAt"] = time.Now().UTC().Format(time.RFC3339)
+			exchange.Attrs["status"] = block.BlockStatusError
 			c, err := chats.Create("")
 			if err != nil {
 				t.Fatalf("Create: %v", err)
@@ -1665,6 +1665,10 @@ var answerHosts = []answerHost{
 			if err := es.Open(c.UUID()); err != nil {
 				t.Fatalf("Open: %v", err)
 			}
+			// Being answered: a DISPATCHED exchange on disk has no run behind it
+			// when the chat opens, and opening resets it.
+			_, jobs, _ := es.jobsOf(c.UUID())
+			jobs.PatchBlock(domain.SieveBlock{ID: exchange.ID, Attrs: map[string]interface{}{"status": block.BlockStatusDispatched}})
 			return c.UUID(), exchange.ID
 		},
 		stored: func(t *testing.T, _ *services.DocumentService, chats *services.ChatService, uuid string) (string, []string) {
@@ -1803,12 +1807,17 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 				t.Cleanup(es.CloseAll)
 				uuid, host := holder.open(t, es, ds, chats)
 
-				var told []string
+				var told, toldRunning []string
 				var toldMu sync.Mutex
-				es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, _ map[string]interface{}) {
+				es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, attrs map[string]interface{}) {
 					toldMu.Lock()
 					defer toldMu.Unlock()
 					told = append(told, id)
+					for _, e := range (&domain.SieveBlock{Attrs: attrs}).Elements(block.AnswerAttr) {
+						if e.Status() == block.BlockStatusDispatched {
+							toldRunning = append(toldRunning, e.ID)
+						}
+					}
 				}})
 				tc.register(t, ds, fs)
 				el := tc.element(t, uuid)
@@ -1844,8 +1853,8 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 						t.Errorf("the client was told of %q, want only the host %q", id, host)
 					}
 				}
-				if len(told) < 2 {
-					t.Errorf("the client was told %d times, want the append, the dispatch and the result", len(told))
+				if len(told) < 3 || !slices.Contains(toldRunning, el.ID) {
+					t.Errorf("the client was told %d times, of the element running: %v; want the append, the dispatch and the result", len(told), slices.Contains(toldRunning, el.ID))
 				}
 				toldMu.Unlock()
 				body, kept := holder.stored(t, ds, chats, uuid)
@@ -1865,7 +1874,7 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 				}
 				jobs.PatchBlock(domain.SieveBlock{ID: host, Attrs: map[string]interface{}{"createdAt": ""}})
 				jobs.PatchBlock(domain.SieveBlock{ID: el.ID, Attrs: map[string]interface{}{"status": block.BlockStatusDispatched, "createdAt": ""}})
-				if stuck := jobs.ResetStuckDispatched(time.Minute); fmt.Sprint(stuck) != fmt.Sprint([]string{host, el.ID}) {
+				if stuck := jobs.ResetStuckDispatched(time.Minute, nil); fmt.Sprint(stuck) != fmt.Sprint([]string{host, el.ID}) {
 					t.Errorf("stuck = %v, want the stale host and its stale element", stuck)
 				}
 

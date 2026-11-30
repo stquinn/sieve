@@ -101,38 +101,50 @@ func queuedExchange(question, status string) domain.SieveBlock {
 // A chat runs one answer at a time. An exchange is claimed only when no
 // exchange is DISPATCHED and it is the earliest waiting; every exchange waiting
 // directly after it joins its batch, the earlier ones FOLDED under the last's
-// address and the last DISPATCHED. An element of an answer is not queued.
+// address and the last DISPATCHED. An exchange already folded into one the batch
+// folds moves to the last with it, so no question drops out of the batch. An
+// element of an answer is not queued.
 func TestShadowChat_TryDispatchQueuesAndFolds(t *testing.T) {
 	const uuid = "0198c1a0-0001-7000-8000-0000000000c3"
 	for _, tc := range []struct {
 		name     string
-		statuses []string // per exchange, in order
+		statuses []string    // per exchange, in order
+		before   map[int]int // exchange FOLDED into exchange, before the claim
 		claim    int
 		want     int      // the exchange claimed, -1 for refused
 		folded   []int    // exchanges FOLDED under want
 		after    []string // statuses once claimed
 	}{
-		{"the first exchange claims alone", []string{BlockStatusPending}, 0, 0, nil,
+		{"the first exchange claims alone", []string{BlockStatusPending}, nil, 0, 0, nil,
 			[]string{BlockStatusDispatched}},
-		{"a second is refused while the first runs", []string{BlockStatusDispatched, BlockStatusPending}, 1, -1, nil,
+		{"a second is refused while the first runs", []string{BlockStatusDispatched, BlockStatusPending}, nil, 1, -1, nil,
 			[]string{BlockStatusDispatched, BlockStatusPending}},
 		{"two queued claim as one after an answer",
-			[]string{BlockStatusComplete, BlockStatusPending, BlockStatusPending}, 1, 2, []int{1},
+			[]string{BlockStatusComplete, BlockStatusPending, BlockStatusPending}, nil, 1, 2, []int{1},
 			[]string{BlockStatusComplete, BlockStatusFolded, BlockStatusDispatched}},
 		{"two queued claim as one after an error",
-			[]string{BlockStatusError, BlockStatusPending, BlockStatusPending}, 1, 2, []int{1},
+			[]string{BlockStatusError, BlockStatusPending, BlockStatusPending}, nil, 1, 2, []int{1},
 			[]string{BlockStatusError, BlockStatusFolded, BlockStatusDispatched}},
 		{"a later queued exchange waits for the earliest",
-			[]string{BlockStatusComplete, BlockStatusPending, BlockStatusPending}, 2, -1, nil,
+			[]string{BlockStatusComplete, BlockStatusPending, BlockStatusPending}, nil, 2, -1, nil,
 			[]string{BlockStatusComplete, BlockStatusPending, BlockStatusPending}},
 		{"a retried exchange does not reach past an answered turn",
-			[]string{BlockStatusPending, BlockStatusComplete, BlockStatusPending}, 0, 0, nil,
+			[]string{BlockStatusPending, BlockStatusComplete, BlockStatusPending}, nil, 0, 0, nil,
 			[]string{BlockStatusDispatched, BlockStatusComplete, BlockStatusPending}},
+		{"a batch reset by a restart folds into the next with its folded question",
+			[]string{BlockStatusComplete, BlockStatusFolded, BlockStatusPending, BlockStatusPending}, map[int]int{1: 2}, 2, 3, []int{1, 2},
+			[]string{BlockStatusComplete, BlockStatusFolded, BlockStatusFolded, BlockStatusDispatched}},
+		{"a retried batch folds into a retried exchange after it with its folded question",
+			[]string{BlockStatusFolded, BlockStatusPending, BlockStatusPending, BlockStatusComplete}, map[int]int{0: 1}, 1, 2, []int{0, 1},
+			[]string{BlockStatusFolded, BlockStatusFolded, BlockStatusDispatched, BlockStatusComplete}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var exchanges []domain.SieveBlock
 			for i, status := range tc.statuses {
 				exchanges = append(exchanges, queuedExchange(fmt.Sprint("q", i), status))
+			}
+			for i, into := range tc.before {
+				exchanges[i].Attrs[AnsweredByAttr] = domain.NewLeafAddress(uuid, exchanges[into].ID).String()
 			}
 			chat := NewShadowChat(uuid, exchanges)
 			got, ok := chat.TryDispatch(exchanges[tc.claim].ID)
@@ -153,6 +165,15 @@ func TestShadowChat_TryDispatchQueuesAndFolds(t *testing.T) {
 					t.Errorf("exchange %d answeredBy %q, want %q", i, got, want)
 				}
 			}
+			if ok {
+				var want []string
+				for _, i := range append(tc.folded, tc.want) {
+					want = append(want, exchanges[i].ID)
+				}
+				if got := chat.Batch(got.ID); fmt.Sprint(got) != fmt.Sprint(want) {
+					t.Errorf("Batch = %v, want %v", got, want)
+				}
+			}
 		})
 	}
 
@@ -160,7 +181,7 @@ func TestShadowChat_TryDispatchQueuesAndFolds(t *testing.T) {
 		registerParentKind(t, KindAIBlock)
 		running := queuedExchange("draw it", BlockStatusDispatched)
 		el := domain.NewSieveBlock(KindProse, "", map[string]interface{}{"content": "x", "status": BlockStatusPending})
-		running.SetElements(QuestionAttr, domain.Elements{el})
+		running.SetElements(AnswerAttr, domain.Elements{el})
 		chat := NewShadowChat(uuid, []domain.SieveBlock{running})
 		if _, ok := chat.TryDispatch(el.ID); !ok {
 			t.Error("an answer element was refused")

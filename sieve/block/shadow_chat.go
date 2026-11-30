@@ -56,10 +56,12 @@ func (s *ShadowChat) AppendExchange(exchange domain.SieveBlock) error {
 // be the earliest PENDING exchange and no exchange of the chat DISPATCHED. Every
 // PENDING exchange directly after id joins the batch; all but the last settle
 // FOLDED with AnsweredByAttr set to the last's absolute address, and the last
-// goes DISPATCHED, stamped DispatchedAtAttr, and is returned as a deep copy. The
-// batch ends at the first exchange that is not PENDING, so it never straddles an
-// answered turn. An element of an answer is claimed as LiveBlocks claims any
-// block.
+// goes DISPATCHED, stamped DispatchedAtAttr, and is returned as a deep copy. An
+// exchange already folded into one the batch folds (the head of a batch whose
+// run failed or was reset) is pointed at the last too, so the new batch holds
+// every question the old one did. The batch ends at the first exchange that is
+// not PENDING, so it never straddles an answered turn. An element of an answer
+// is claimed as LiveBlocks claims any block.
 func (s *ShadowChat) TryDispatch(id string) (domain.SieveBlock, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -87,9 +89,16 @@ func (s *ShadowChat) TryDispatch(id string) (domain.SieveBlock, bool) {
 		end++
 	}
 	last := domain.NewLeafAddress(s.UUID, s.Blocks[end].ID).String()
+	folding := map[string]bool{}
 	for i := start; i < end; i++ {
+		folding[domain.NewLeafAddress(s.UUID, s.Blocks[i].ID).String()] = true
 		s.Blocks[i].Attrs["status"] = BlockStatusFolded
 		s.Blocks[i].Attrs[AnsweredByAttr] = last
+	}
+	for i := range s.Blocks {
+		if folding[s.Blocks[i].StringAttr(AnsweredByAttr)] {
+			s.Blocks[i].Attrs[AnsweredByAttr] = last
+		}
 	}
 	s.Blocks[end].Attrs[DispatchedAtAttr] = time.Now().UTC().Format(time.RFC3339)
 	return s.claim(s.Blocks[end].ID)
@@ -122,11 +131,12 @@ func (s *ShadowChat) Batch(id string) []string {
 	return NewChatView(s.UUID, s.Blocks).Batch(id)
 }
 
-// AdmitRetry reports why the job of block id may not be run again: id names an exchange of the chat
-// that has an answer, is being answered, or was answered with a later question (FOLDED). Only an
-// exchange whose job ended in error or timeout, or never ran, is run again; running the last of a
-// batch again runs the whole batch, since the batch is read from AnsweredByAttr. A block that is not an exchange, an element of an answer, is not the
-// chat's to refuse.
+// AdmitRetry reports why the job of block id may not be run again: id names an
+// exchange of the chat that has an answer, is being answered, or was answered
+// with a later question (FOLDED). Only an exchange whose job ended in error or
+// timeout, or never ran, is run again; running the last of a batch again runs
+// the whole batch, since the batch is read from AnsweredByAttr. A block that is
+// not an exchange, an element of an answer, is not the chat's to refuse.
 func (s *ShadowChat) AdmitRetry(id string) error {
 	if s.IndexOfBlock(id) < 0 {
 		return nil

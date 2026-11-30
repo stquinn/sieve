@@ -84,7 +84,7 @@ func TestLiveBlocks_hookFiresOnlyForPatchAndMerge(t *testing.T) {
 		}, 0},
 		{"DeleteBlockAttr", func(l *LiveBlocks) { l.DeleteBlockAttr("plain", "k") }, 0},
 		{"ResetStuckDispatched", func(l *LiveBlocks) {
-			if stuck := l.ResetStuckDispatched(time.Hour); len(stuck) != 1 {
+			if stuck := l.ResetStuckDispatched(time.Hour, nil); len(stuck) != 1 {
 				t.Fatalf("ResetStuckDispatched = %v, want the one dispatched block", stuck)
 			}
 		}, 0},
@@ -133,7 +133,7 @@ func TestLiveBlocks_ResetStuckDispatchedMeasuresFromDispatch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.attrs["status"] = BlockStatusDispatched
 			live := &LiveBlocks{Blocks: []domain.SieveBlock{{ID: "b", Kind: "code", Attrs: tc.attrs}}}
-			if stuck := live.ResetStuckDispatched(time.Hour); (len(stuck) == 1) != tc.stuck {
+			if stuck := live.ResetStuckDispatched(time.Hour, nil); (len(stuck) == 1) != tc.stuck {
 				t.Errorf("ResetStuckDispatched = %v, want stuck %v", stuck, tc.stuck)
 			}
 		})

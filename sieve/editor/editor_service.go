@@ -97,6 +97,41 @@ type EditorService struct {
 	// a flush to disk, so "the goroutine returned" is the only safe "the write
 	// finished" signal.
 	jobsWG sync.WaitGroup
+	// runs is the blocks whose runs this process claimed and has not seen settle.
+	runs runningJobs
+}
+
+// runningJobs is the ids of the blocks whose runs this process claimed
+// (claimJob) and has not seen settle (applyJobUpdate). A block persisted
+// DISPATCHED that is not among them has no run behind it: a quit or a crash
+// stranded it, or its session closed before its job was described.
+type runningJobs struct {
+	mu  sync.Mutex
+	ids map[string]bool
+}
+
+// start records that the run of block id is claimed.
+func (r *runningJobs) start(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ids == nil {
+		r.ids = map[string]bool{}
+	}
+	r.ids[id] = true
+}
+
+// end records that the run of block id has settled, or will never run.
+func (r *runningJobs) end(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.ids, id)
+}
+
+// has reports whether the run of block id is claimed and not yet settled.
+func (r *runningJobs) has(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ids[id]
 }
 
 // NewEditorService creates an EditorService backed by the given DocumentService.
@@ -418,7 +453,7 @@ func (es *EditorService) open(uuid string, recoverStuck bool) error {
 	// Skipped for transient background opens (recoverStuck=false): they must not
 	// spawn jobs that race the immediate Close.
 	if recoverStuck {
-		es.resetStuckDispatched(uuid, shadow)
+		es.resetStuckDispatched(uuid, shadow, dispatchedStuckThreshold)
 	}
 
 	logger.Info("editor: open", "uuid", uuid, "body_bytes", len(doc.Body()))
@@ -451,7 +486,9 @@ func (es *EditorService) openChat(uuid string, notDocument error, recoverStuck b
 	es.sessions[uuid] = chatSession{shadow: shadow}
 	es.mu.Unlock()
 	if recoverStuck {
-		es.resetStuckDispatched(uuid, shadow)
+		// A chat runs one answer at a time, so an exchange left DISPATCHED with no
+		// run behind it would hold every later question: it is reset whatever its age.
+		es.resetStuckDispatched(uuid, shadow, 0)
 		if next, ok := shadow.NextQueued(); ok {
 			es.DispatchJobIfNeeded(uuid, next)
 		}
@@ -657,10 +694,11 @@ func (es *EditorService) AssetHolder(uuid, key string) (string, bool, error) {
 	return "", false, nil
 }
 
-// resetStuckDispatched finds DISPATCHED blocks older than dispatchedStuckThreshold
-// and resets them to PENDING so DispatchJobIfNeeded will re-run their jobs.
-func (es *EditorService) resetStuckDispatched(uuid string, jobs block.JobHolder) {
-	stuck := jobs.ResetStuckDispatched(dispatchedStuckThreshold)
+// resetStuckDispatched resets to PENDING every DISPATCHED block dispatched longer
+// ago than threshold whose run this process is not running, and re-runs their
+// jobs (DispatchJobIfNeeded).
+func (es *EditorService) resetStuckDispatched(uuid string, jobs block.JobHolder, threshold time.Duration) {
+	stuck := jobs.ResetStuckDispatched(threshold, es.runs.has)
 	for _, id := range stuck {
 		logger.Info("editor: resetting stuck DISPATCHED block", "uuid", uuid, "block", id)
 		es.DispatchJobIfNeeded(uuid, id)
@@ -1755,9 +1793,12 @@ func (es *EditorService) claimJob(uuid, blockID string) (string, bool) {
 	if !ok {
 		return "", false
 	}
+	es.runs.start(claimed.ID)
 	changed := []string{claimed.ID}
 	if c, chat := s.(chatSession); chat {
-		changed = c.shadow.Batch(claimed.ID)
+		if batch := c.shadow.Batch(claimed.ID); len(batch) > 0 {
+			changed = batch
+		}
 	}
 	for _, id := range changed {
 		if holder, ok := jobs.SnapshotHolder(id); ok {
@@ -1788,6 +1829,9 @@ func (es *EditorService) WaitForJobs() {
 // it transiently, apply through the same path, then close it (Close saves with
 // reason "close").
 func (es *EditorService) applyJobUpdate(uuid, blockID, kind string, updates map[string]interface{}, deletes []string, settles bool) {
+	if settles {
+		es.runs.end(blockID)
+	}
 	s, jobs, err := es.jobsOf(uuid)
 
 	openedTransiently := false
@@ -1977,6 +2021,13 @@ func (es *EditorService) IsChat(uuid string) bool {
 // the shadow (applyJobUpdate). On error the finish closure sets status=ERROR — the
 // framework's uniform error handling, so no processor writes tracking/finish code.
 func (es *EditorService) RunJob(ctx context.Context, uuid, blockID string) {
+	// A run that ends before its job is handed on never settles: it is not running.
+	handedOn := false
+	defer func() {
+		if !handedOn {
+			es.runs.end(blockID)
+		}
+	}()
 	_, jobs, err := es.jobsOf(uuid)
 	if err != nil {
 		return
@@ -2049,6 +2100,7 @@ func (es *EditorService) RunJob(ctx context.Context, uuid, blockID string) {
 	}
 
 	meta := domain.JobInfo{JobID: blockID, Label: job.Label, DocID: uuid, SpinTab: false}
+	handedOn = true
 
 	if es.engine != nil {
 		es.submitBlockJob(*job, meta, blkCopy, finish)
