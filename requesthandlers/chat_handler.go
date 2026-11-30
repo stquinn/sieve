@@ -63,7 +63,10 @@ func (h *ChatHandler) handleRename(w http.ResponseWriter, r *http.Request) {
 // handleDescribe names a chat now as protocol.ChatDescribeRequest says, answering
 // 204 once its job is submitted or with why not in words.
 func (h *ChatHandler) handleDescribe(w http.ResponseWriter, r *http.Request) {
-	namer := h.ServiceProvider.ChatNamer
+	var namer domain.ContainerNamer
+	if h.ServiceProvider != nil {
+		namer = h.ServiceProvider.ContainerNamers()[domain.ChatKind]
+	}
 	if namer == nil {
 		http.Error(w, "Chats are unavailable.", http.StatusServiceUnavailable)
 		return

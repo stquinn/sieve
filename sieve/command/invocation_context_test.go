@@ -166,63 +166,72 @@ func TestInvocationContext_EmptyBodyRefused(t *testing.T) {
 	}
 }
 
-func TestInvocationContext_ContentCap(t *testing.T) {
-	exactBody := strings.Repeat("x", ContentCap)
-	overBody := strings.Repeat("y", ContentCap+1)
-
+func TestInvocationContext_MalformedAddressDoesNotFallback(t *testing.T) {
+	c1 := "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
 	resolver := &stubNodeResolver{
 		nodes: map[string]domain.NodeDescriptor{
-			"sieve://exact": {
-				URI:  "sieve://exact",
-				ID:   "exact",
-				Body: exactBody,
-			},
-			"sieve://over": {
-				URI:  "sieve://over",
-				ID:   "over",
-				Body: overBody,
+			"sieve://" + c1: {
+				URI:  "sieve://" + c1,
+				ID:   c1,
+				Body: "valid open container body",
 			},
 		},
 	}
 
-	t.Run("content inlined at cap", func(t *testing.T) {
-		inv := NewInvocationContext("", Context{DocUUID: "exact"}, resolver)
-		content, _, err := inv.Operand("summary")
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if content != exactBody {
-			t.Errorf("content was not inlined verbatim at cap limit")
-		}
-	})
+	ctx := Context{
+		DocUUID: c1,
+		Address: "invalid-address-scheme://not-an-address",
+	}
 
-	t.Run("content left out over cap with get_by_uri instruction", func(t *testing.T) {
-		inv := NewInvocationContext("", Context{DocUUID: "over"}, resolver)
-		content, _, err := inv.Operand("summary")
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if content == overBody {
-			t.Error("large content over cap should have been left out")
-		}
-		if !strings.Contains(content, "get_by_uri") || !strings.Contains(content, "sieve://over") {
-			t.Errorf("content %q should contain get_by_uri instruction and target address", content)
-		}
-	})
+	inv := NewInvocationContext("", ctx, resolver)
+	_, _, err := inv.Operand("stats")
+	if err == nil {
+		t.Fatal("expected error for malformed address, got nil")
+	}
+	if !strings.Contains(err.Error(), "invalid address") {
+		t.Errorf("expected error mentioning invalid address, got %v", err)
+	}
 
-	t.Run("PromptContent also applies cap", func(t *testing.T) {
-		inv := NewInvocationContext("", Context{DocUUID: "over"}, resolver)
-		content, err := inv.PromptContent("summary")
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if content == overBody {
-			t.Error("prompt content over cap should have been left out")
-		}
-		if !strings.Contains(content, "get_by_uri") || !strings.Contains(content, "sieve://over") {
-			t.Errorf("prompt content %q should contain get_by_uri instruction", content)
-		}
-	})
+	_, promptErr := inv.PromptContent("summary")
+	if promptErr == nil {
+		t.Fatal("expected error for malformed address in PromptContent, got nil")
+	}
+	if !strings.Contains(promptErr.Error(), "invalid address") {
+		t.Errorf("expected error mentioning invalid address, got %v", promptErr)
+	}
+}
+
+func TestInvocationContext_LargeContentReturnedVerbatim(t *testing.T) {
+	largeBody := strings.Repeat("x", 300*1024) // 300 KB
+	resolver := &stubNodeResolver{
+		nodes: map[string]domain.NodeDescriptor{
+			"sieve://large": {
+				URI:  "sieve://large",
+				ID:   "large",
+				Body: largeBody,
+			},
+		},
+	}
+
+	inv := NewInvocationContext("", Context{DocUUID: "large"}, resolver)
+	content, scope, err := inv.Operand("hash")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if content != largeBody {
+		t.Errorf("expected full large content verbatim, got len %d", len(content))
+	}
+	if scope != ScopeContainer {
+		t.Errorf("expected scope %v, got %v", ScopeContainer, scope)
+	}
+
+	promptContent, err := inv.PromptContent("summary")
+	if err != nil {
+		t.Fatalf("unexpected PromptContent error: %v", err)
+	}
+	if promptContent != largeBody {
+		t.Errorf("expected prompt content to carry full large body, got len %d", len(promptContent))
+	}
 }
 
 func TestInvocationContext_BodyNotResolvedWhenNoCommandAsks(t *testing.T) {

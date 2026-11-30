@@ -1,8 +1,6 @@
 package sieve
 
 import (
-	"context"
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -129,39 +127,15 @@ func (s *ServiceProvider) BlockServices() block.BlockServices {
 	}
 }
 
-type documentNamer struct {
-	filer command.DocumentFiler
-	docs  *services.DocumentService
-}
-
-func (d *documentNamer) NameNow(ctx context.Context, uuid string) error {
-	if d.docs != nil {
-		if _, err := d.docs.LoadByUUID(uuid); err != nil {
-			return err
-		}
-	}
-	if d.filer != nil {
-		d.filer.UpdateMetadata(uuid)
-	}
-	return nil
-}
-
-func (d *documentNamer) Refusal(err error) string {
-	if errors.Is(err, domain.ErrNotADocument) {
-		return "not a document"
-	}
-	return "document not found"
-}
-
 // ContainerNamers returns the namer registered for each container node kind.
 func (s *ServiceProvider) ContainerNamers() map[string]domain.ContainerNamer {
 	if s == nil {
 		return nil
 	}
-	docNamer := &documentNamer{filer: s.Editor, docs: s.Documents}
-	namers := map[string]domain.ContainerNamer{
-		string(domain.KindNote):   docNamer,
-		string(domain.KindBuffer): docNamer,
+	namers := map[string]domain.ContainerNamer{}
+	if s.Editor != nil {
+		namers[string(domain.KindNote)] = s.Editor
+		namers[string(domain.KindBuffer)] = s.Editor
 	}
 	if s.ChatNamer != nil {
 		namers[domain.ChatKind] = s.ChatNamer
@@ -232,7 +206,7 @@ var (
 	_ domain.SearchService             = (*editor.Router)(nil)
 	_ domain.ContainerNamer            = (*editor.ChatNamer)(nil)
 	_ domain.ContainerNamer            = (*ink.NoteNamer)(nil)
-	_ domain.ContainerNamer            = (*documentNamer)(nil)
+	_ domain.ContainerNamer            = (*editor.EditorService)(nil)
 	_ command.DocumentFiler            = (*editor.EditorService)(nil)
 	_ ai.MCPEndpoint                   = (*mcp.Server)(nil)
 	_ mcp.AnswerVocabulary             = block.Registry{}
@@ -352,7 +326,6 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	s.Editor.SetEngine(s.Engine)
 	s.Editor.SetAI(s.AI)
 	s.Commands.SetEngine(s.Engine)
-	s.Commands.SetResolver(s.Nodes)
 	s.InkNamer = ink.NewNoteNamer(s.Ink, s.InkImages, s.AI, s.Engine)
 	// The chat namer hears a chat's jobs end from the Editor and tells the Editor a chat's new
 	// name, which tells a client holding the chat open and whoever hears chats change.
@@ -370,6 +343,7 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	block.RegisterProcessor(processors.NewWebClipBlockProcessor(svc))
 	block.RegisterProcessor(processors.NewLogProcessor(svc))
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(svc))
+	block.RegisterProcessor(processors.NewProseProcessor(svc))
 	block.RegisterProcessor(ink.NewDigitalNoteKind())
 
 	block.RegisterProcessor(processors.NewAIBlockProcessor(svc))

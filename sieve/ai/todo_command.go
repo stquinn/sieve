@@ -36,5 +36,5 @@ func (c *TodoCommand) Build(text string, ctx command.Context) (command.Job, erro
 		prompt += "\n\nUser request filter: " + text
 	}
 	ctx.SelectedText = ""
-	return c.job("/todo", "TODO", "Extracted Action Items (/todo)", prompt, content, ctx), nil
+	return c.job("/todo", "TODO", "Extracted Action Items (/todo)", prompt, content, ctx, inv), nil
 }

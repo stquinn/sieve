@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"sieve/sieve/domain"
@@ -19,20 +20,26 @@ func NewMetadataCommand(namers map[string]domain.ContainerNamer, resolver domain
 
 func (c *MetadataCommand) Name() string { return "metadata" }
 func (c *MetadataCommand) Description() string {
-	return "Re-evaluate the open note, chat or selection's title, summary and tags"
+	return "Re-evaluate the open note or chat's title, summary and tags"
 }
 func (c *MetadataCommand) Family() string     { return FamilyAI }
 func (c *MetadataCommand) ResultKind() string { return "" }
 
 func (c *MetadataCommand) Build(_ string, ctx Context) (Job, error) {
 	inv := NewInvocationContext("", ctx, c.resolver)
-	addr, ok := inv.TargetAddress()
+	addr, ok, err := inv.TargetAddress()
+	if err != nil {
+		return Job{}, fmt.Errorf("/metadata: %w", err)
+	}
 	if !ok {
 		return Job{}, fmt.Errorf("/metadata needs a container — the invocation carried none")
 	}
 	desc, err := inv.Resolve()
 	if err != nil {
-		return Job{}, fmt.Errorf("/metadata: this has nothing to name")
+		if errors.Is(err, domain.ErrNodeNotFound) {
+			return Job{}, fmt.Errorf("/metadata: this has nothing to name")
+		}
+		return Job{}, fmt.Errorf("/metadata: %w", err)
 	}
 	namer, ok := c.namers[desc.Kind]
 	if !ok || namer == nil {

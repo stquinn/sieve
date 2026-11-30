@@ -166,7 +166,7 @@ export const CommandWords = Object.freeze({
     FILE: 'file',
     // Mark this document as kept, then file it
     KEEP_AND_FILE: 'keep-and-file',
-    // Re-evaluate the open note, chat or selection's title, summary and tags
+    // Re-evaluate the open note or chat's title, summary and tags
     METADATA: 'metadata',
     // 3-bullet summary of the open note, chat or selection
     SUMMARY: 'summary',

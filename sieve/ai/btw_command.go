@@ -35,7 +35,8 @@ func (c *BtwCommand) Build(text string, ctx command.Context) (command.Job, error
 		return command.Job{}, fmt.Errorf("usage: /btw <question>")
 	}
 	prompt := question.Markdown()
-	return c.job(c.label(prompt), "BTW", question.AttrValue(), prompt, "", ctx), nil
+	inv := command.NewInvocationContext(text, ctx, c.nodes)
+	return c.job(c.label(prompt), "BTW", question.AttrValue(), prompt, "", ctx, inv), nil
 }
 
 // question picks the turn's question from the envelope's two projections of

@@ -84,6 +84,7 @@ func TestServiceProvider_InitClosesAnEarlierRunsLiveTabs(t *testing.T) {
 	s := &ServiceProvider{Jobs: services.NewJobTracker()}
 	s.Init(fs, dir, nil)
 	t.Cleanup(s.Editor.CloseAll)
+	t.Cleanup(block.ResetRegistry)
 	tabs := s.State.LoadSession().Tabs
 	if len(tabs) != 2 || tabs[0].ID != "a-note" || tabs[1].ID != "code" {
 		t.Errorf("tabs %+v, want the Live tab gone and the rest kept", tabs)
@@ -105,6 +106,7 @@ func TestServiceProvider_TheSearchFindsDocumentsThenNotebooks(t *testing.T) {
 	s := &ServiceProvider{Jobs: services.NewJobTracker()}
 	s.Init(fs, dir, nil)
 	t.Cleanup(s.Editor.CloseAll)
+	t.Cleanup(block.ResetRegistry)
 	buffer, err := s.Documents.New()
 	if err != nil {
 		t.Fatal(err)
@@ -150,6 +152,7 @@ func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *tes
 	s := &ServiceProvider{Jobs: services.NewJobTracker()}
 	s.Init(fs, dir, nil)
 	t.Cleanup(s.Editor.CloseAll)
+	t.Cleanup(block.ResetRegistry)
 	stub := filepath.Join(t.TempDir(), "stub-ai-cli")
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)

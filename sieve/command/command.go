@@ -62,11 +62,6 @@ type Context struct {
 	// the running command, its id the correlation id, over DocUUID. Dispatch
 	// sets it, never the wire.
 	Exchange domain.Exchange `json:"-"`
-	// Resolver dereferences addresses for commands that read containers. Dispatch
-	// sets it from the registry, never the wire.
-	Resolver domain.NodeResolver `json:"-"`
-	// Text is the command's inline text from the invocation line.
-	Text string `json:"-"`
 }
 
 // NewContext decodes the lens-authored context JSON and attaches what the
@@ -220,7 +215,6 @@ type Job struct {
 
 type Registry struct {
 	engine   *services.JobEngine
-	resolver domain.NodeResolver
 	mu       sync.RWMutex
 	cmds     map[string]Command
 	order    []string
@@ -348,12 +342,6 @@ func (r *Registry) SetEngine(e *services.JobEngine) {
 	r.engine = e
 }
 
-func (r *Registry) SetResolver(res domain.NodeResolver) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.resolver = res
-}
-
 func (r *Registry) Register(c Command) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -421,12 +409,6 @@ func (r *Registry) Dispatch(cmd, expectedFamily, text string, ctx Context, corre
 		return
 	}
 	ctx.Exchange = domain.Exchange{Container: ctx.DocUUID, Block: correlationID, Holder: domain.HeldByCommand}
-	if ctx.Resolver == nil {
-		r.mu.RLock()
-		ctx.Resolver = r.resolver
-		r.mu.RUnlock()
-	}
-	ctx.Text = text
 	job, err := c.Build(text, ctx)
 	if err != nil {
 		emit(Outcome{Status: StatusError, Err: err.Error()})

@@ -1476,7 +1476,7 @@ a verb sent under a family that is not its own.
 | `ai` | `/btw` | Quick answer in a popup — nothing is added to the document |
 | `ai` | `/file` | File this document where the AI's evaluation says it belongs |
 | `ai` | `/keep-and-file` | Mark this document as kept, then file it |
-| `ai` | `/metadata` | Re-evaluate the open note, chat or selection's title, summary and tags |
+| `ai` | `/metadata` | Re-evaluate the open note or chat's title, summary and tags |
 | `ai` | `/summary` | 3-bullet summary of the open note, chat or selection |
 | `ai` | `/todo` | Extract open action items, TODOs, and decisions from the open note, chat or selection as a checklist |
 | `util` | `/base64` | Base64 encode/decode inline text, selection, or document |

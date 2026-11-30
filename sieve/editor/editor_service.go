@@ -1322,6 +1322,20 @@ func (es *EditorService) KeepAndFile(uuid string) {
 	es.submitDocFiling(uuid, "file:", "Filing note…", true, false, true)
 }
 
+// NameNow satisfies domain.ContainerNamer for documents.
+func (es *EditorService) NameNow(_ context.Context, uuid string) error {
+	es.UpdateMetadata(uuid)
+	return nil
+}
+
+// Refusal satisfies domain.ContainerNamer for documents.
+func (es *EditorService) Refusal(err error) string {
+	if errors.Is(err, domain.ErrNotADocument) {
+		return "not a document"
+	}
+	return "document not found"
+}
+
 // submitBlockJob turns a block ProcessorJob into a JobDescriptor and submits it
 // to the communal engine, guaranteeing Apply-before-finish and finish-once. The
 // wrap lives here because Apply and onDone (the attr-diff/shadow merge) operate

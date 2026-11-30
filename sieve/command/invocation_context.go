@@ -1,15 +1,12 @@
 package command
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
 	"sieve/sieve/domain"
 )
-
-// ContentCap is the maximum content size inlined into an AI prompt or operand (200 KB).
-// Content over this size is left out and replaced with an instruction to read it via get_by_uri.
-const ContentCap = 200 * 1024
 
 // Scope describes the source of the content resolved by an InvocationContext.
 type Scope string
@@ -33,11 +30,7 @@ type InvocationContext struct {
 }
 
 // NewInvocationContext creates an InvocationContext for a command invocation.
-// If resolver is nil, it falls back to ctx.Resolver.
 func NewInvocationContext(text string, ctx Context, resolver domain.NodeResolver) *InvocationContext {
-	if resolver == nil {
-		resolver = ctx.Resolver
-	}
 	return &InvocationContext{
 		text:     text,
 		ctx:      ctx,
@@ -47,16 +40,19 @@ func NewInvocationContext(text string, ctx Context, resolver domain.NodeResolver
 
 // TargetAddress returns the address this invocation reads:
 // the Address the lens named, or the open container from DocUUID.
-func (inv *InvocationContext) TargetAddress() (domain.Address, bool) {
+// If Address is non-empty but malformed, it returns an error rather than falling back.
+func (inv *InvocationContext) TargetAddress() (domain.Address, bool, error) {
 	if a := strings.TrimSpace(inv.ctx.Address); a != "" {
-		if addr, err := domain.ParseAddress(a); err == nil {
-			return addr, true
+		addr, err := domain.ParseAddress(a)
+		if err != nil {
+			return domain.Address{}, false, fmt.Errorf("invalid address %q: %w", a, err)
 		}
+		return addr, true, nil
 	}
 	if u := strings.TrimSpace(inv.ctx.DocUUID); u != "" {
-		return domain.NewContainerAddress(u), true
+		return domain.NewContainerAddress(u), true, nil
 	}
-	return domain.Address{}, false
+	return domain.Address{}, false, nil
 }
 
 // Resolve resolves the target address lazily through the Router.
@@ -65,7 +61,11 @@ func (inv *InvocationContext) Resolve() (*domain.NodeDescriptor, error) {
 		return inv.descriptor, inv.resolveErr
 	}
 	inv.resolved = true
-	addr, ok := inv.TargetAddress()
+	addr, ok, err := inv.TargetAddress()
+	if err != nil {
+		inv.resolveErr = err
+		return nil, inv.resolveErr
+	}
 	if !ok {
 		inv.resolveErr = domain.ErrNodeNotFound
 		return nil, inv.resolveErr
@@ -120,20 +120,17 @@ func (inv *InvocationContext) Operand(cmd string) (content string, scope Scope, 
 	if s := strings.TrimSpace(inv.ctx.SelectedText); s != "" {
 		return inv.ctx.SelectedText, ScopeSelectedText, nil
 	}
-	addr, ok := inv.TargetAddress()
-	if !ok {
-		return "", "", fmt.Errorf("/%s: this has nothing to read yet", cmd)
-	}
 	desc, err := inv.Resolve()
-	if err != nil || desc == nil || strings.TrimSpace(desc.Body) == "" {
+	if err != nil {
+		if errors.Is(err, domain.ErrNodeNotFound) {
+			return "", "", fmt.Errorf("/%s: this has nothing to read yet", cmd)
+		}
+		return "", "", fmt.Errorf("/%s: %w", cmd, err)
+	}
+	if strings.TrimSpace(desc.Body) == "" {
 		return "", "", fmt.Errorf("/%s: this has nothing to read yet", cmd)
 	}
-	body := desc.Body
-	if len([]byte(body)) > ContentCap {
-		notice := fmt.Sprintf("Content is too large to include in prompt (>200 KB). Read it with get_by_uri at %s.", addr.String())
-		return notice, ScopeContainer, nil
-	}
-	return body, ScopeContainer, nil
+	return desc.Body, ScopeContainer, nil
 }
 
 // PromptContent resolves the content to work on for AI commands (/summary, /todo):
@@ -147,19 +144,17 @@ func (inv *InvocationContext) PromptContent(cmd string) (string, error) {
 	if len(inv.ctx.Attachments) > 0 {
 		return "", nil
 	}
-	addr, ok := inv.TargetAddress()
-	if !ok {
-		return "", fmt.Errorf("/%s: this has nothing to read yet", cmd)
-	}
 	desc, err := inv.Resolve()
-	if err != nil || desc == nil || strings.TrimSpace(desc.Body) == "" {
+	if err != nil {
+		if errors.Is(err, domain.ErrNodeNotFound) {
+			return "", fmt.Errorf("/%s: this has nothing to read yet", cmd)
+		}
+		return "", fmt.Errorf("/%s: %w", cmd, err)
+	}
+	if strings.TrimSpace(desc.Body) == "" {
 		return "", fmt.Errorf("/%s: this has nothing to read yet", cmd)
 	}
-	body := desc.Body
-	if len([]byte(body)) > ContentCap {
-		return fmt.Sprintf("Content is too large to include in prompt (>200 KB). Read it with get_by_uri at %s.", addr.String()), nil
-	}
-	return body, nil
+	return desc.Body, nil
 }
 
 // ScopeNote returns a parenthetical byte and word count for scope formatting.

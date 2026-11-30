@@ -36,5 +36,5 @@ func (c *SummaryCommand) Build(text string, ctx command.Context) (command.Job, e
 		prompt += "\n\nSpecific focus from user: " + text
 	}
 	ctx.SelectedText = ""
-	return c.job("/summary", "SUMMARY", "Document Summary (/summary)", prompt, content, ctx), nil
+	return c.job("/summary", "SUMMARY", "Document Summary (/summary)", prompt, content, ctx, inv), nil
 }

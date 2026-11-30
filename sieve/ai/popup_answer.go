@@ -46,7 +46,7 @@ func (p popupAnswer) available() error {
 // (its attr value), with what the turn was given recorded on it from then on,
 // and Work answering prompt over the document ctx names. The block's id is the
 // dispatcher's to stamp, so it carries none here.
-func (p popupAnswer) job(label, typ string, question interface{}, prompt, content string, ctx command.Context) command.Job {
+func (p popupAnswer) job(label, typ string, question interface{}, prompt, content string, ctx command.Context, inv *command.InvocationContext) command.Job {
 	attrs := map[string]interface{}{
 		"status":    "PENDING",
 		"createdAt": time.Now().UTC().Format(time.RFC3339),
@@ -61,7 +61,9 @@ func (p popupAnswer) job(label, typ string, question interface{}, prompt, conten
 		Label:   label,
 		Pending: &command.Block{Kind: "ai-block", Attrs: attrs},
 		Work: func() (command.Block, error) {
-			inv := command.NewInvocationContext("", ctx, p.nodes)
+			if inv == nil {
+				inv = command.NewInvocationContext("", ctx, p.nodes)
+			}
 			title := inv.Title()
 			summary := inv.Summary()
 			answer, err := p.ai.RunBtw(ctx.Attachments.AppendTo(prompt), ctx.SelectedText, content, title, summary, ctx.Exchange)
