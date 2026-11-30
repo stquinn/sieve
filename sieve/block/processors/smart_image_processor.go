@@ -137,27 +137,52 @@ func (p *SmartImageProcessor) IsSupportedContent(entries []block.ContentEntry) b
 // into the note, and lands PENDING for its own job to describe it.
 func (p *SmartImageProcessor) AnswerCard() domain.AnswerCard {
 	return domain.AnswerCard{
-		Use:         "an image on the web — a diagram, chart, photo or screenshot — downloaded into the note and shown in the answer",
-		Attrs:       map[string]string{"url": "the image's absolute http or https URL, its path ending in .png, .jpg, .jpeg, .gif, .webp or .svg"},
+		Use:         "an image — a diagram, chart, photo or screenshot — on the web, downloaded into the note, or one add_asset returned, and shown in the answer",
+		Attrs:       map[string]string{"url": "either the image's absolute http or https URL, its path ending in .png, .jpg, .jpeg, .gif, .webp or .svg, or the sieve:// uri add_asset returned for a PNG, JPEG, GIF, WebP or SVG"},
 		Example:     map[string]any{"url": "https://go.dev/images/gophers/ladder.svg"},
 		Waits:       "every image, which is downloaded into the note and described",
 		WaitsAlways: true,
 	}
 }
 
-// AnswerSource takes an image's URL, which must be an absolute http or https
-// URL, as the content a paste of it is (block.AnswerKind).
+// AnswerSource takes an image's URL as the content a paste of it is
+// (block.AnswerKind). The URL is an absolute http or https URL, or the absolute
+// sieve://{container}/{key} address of an asset Sieve holds whose bytes are a
+// PNG, JPEG, GIF, WebP or SVG image; any other sieve:// address is refused.
 func (p *SmartImageProcessor) AnswerSource(attrs block.AnswerAttrs) (block.AnswerSource, error) {
 	s, err := attrs.Strings("url")
 	if err != nil {
 		return block.AnswerSource{}, err
 	}
 	raw := strings.TrimSpace(s["url"])
+	if strings.HasPrefix(raw, domain.Scheme+"://") {
+		if err := p.heldImage(raw); err != nil {
+			return block.AnswerSource{}, err
+		}
+		return block.AnswerSource{Entries: []block.ContentEntry{{MIMEType: "text/uri-list", Content: raw}}}, nil
+	}
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return block.AnswerSource{}, fmt.Errorf("url must be an absolute http or https URL")
 	}
 	return block.AnswerSource{Entries: []block.ContentEntry{{MIMEType: "text/uri-list", Content: raw}}}, nil
+}
+
+// heldImage is nil when raw is the absolute address of an asset whose bytes are
+// a PNG, JPEG, GIF, WebP or SVG image, and otherwise says why it is not.
+func (p *SmartImageProcessor) heldImage(raw string) error {
+	addr, err := domain.ParseAddress(raw)
+	if err != nil || addr.Leaf == "" {
+		return fmt.Errorf("url %q is not the sieve://{container}/{key} address of a file", raw)
+	}
+	data, err := p.assets.read(addr)
+	if err != nil {
+		return fmt.Errorf("url %q names no file Sieve holds", raw)
+	}
+	if _, _, ok := p.measure(data); !ok && http.DetectContentType(data) != "image/webp" {
+		return fmt.Errorf("url %q is not an image (PNG, JPEG, GIF, WebP or SVG); place it as a sieve/reference instead", raw)
+	}
+	return nil
 }
 
 // Transform is Acquire with its failure logged (block.EntryAcquirer).
