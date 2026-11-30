@@ -271,8 +271,8 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
   a text is one of the message's quotes: found, a trailing ellipsis left off and whitespace not
   compared, in the message as drawn or in its text with structure markers left out, the same text
   its opening is cut from. `reveal(marked)` puts the message's top at the top of its scroller and,
-  marked, starts the stylesheet's one brief mark on its face, which no timer ends. It reads in the theme's UI face, which the
-  answer's `.tiptap` typography inherits, and sets no margin of its own. `PendingSlot`
+  marked, starts the stylesheet's one brief mark on its face, which no timer ends. It reads in the theme's UI face and sets no margin
+  of its own. `PendingSlot`
   (`pending-slot.js`) marks an answer still being written, and says how long it has been awaited
 when its host calls `count(since, now)` (`PendingSlot.elapsed`: "12s" under a minute, then
 "1m 05s"); it keeps no timer, and `wait(true)` draws it "waiting…", still and uncounted. A
