@@ -429,6 +429,16 @@ func chatFixture(n int, unanswered ...int) block.ChatView {
 	return view
 }
 
+// foldInto marks exchange folded of view as answered with exchange into's run,
+// as a chat's TryDispatch leaves it: FOLDED, no answer, pointing at into.
+func foldInto(view block.ChatView, folded, into int) block.ChatView {
+	ex := view.Exchanges[folded-1]
+	ex.Attrs["status"] = block.BlockStatusFolded
+	ex.Attrs[block.AnsweredByAttr] = leafAddress(chatUUID, chatTurnID(into))
+	delete(ex.Attrs, block.AnswerAttr)
+	return view
+}
+
 // chatTurns are the turns a chat fixture's exchanges 1 to n are shown as.
 func chatTurns(n int) []ai.ChatTurn {
 	var turns []ai.ChatTurn
@@ -475,6 +485,14 @@ func TestBuildPrompt_AChatShowsItsConversationAsTheThread(t *testing.T) {
 		{"a question quoting an earlier answer", withQuoting, 4, ai.ChatData{Turns: chatTurns(3),
 			Question: "ADDRESS: " + leafAddress(chatUUID, chatTurnID(4)) + "\nQUESTION ABOUT: " + leafAddress(chatUUID, chatTurnID(2)) + "\nWhy?" +
 				"\n\n" + `Specifically regarding: "Answer 2."`}},
+		{"a batch of two asked after a turn", foldInto(chatFixture(3, 2, 3), 2, 3), 3, ai.ChatData{Turns: chatTurns(1),
+			Question: "ADDRESS: " + leafAddress(chatUUID, chatTurnID(2)) + "\nQuestion 2?\n\n" +
+				"ADDRESS: " + leafAddress(chatUUID, chatTurnID(3)) + "\nQuestion 3?"}},
+		{"a settled batch is one turn", foldInto(chatFixture(4, 2, 4), 2, 3), 4, ai.ChatData{
+			Turns: []ai.ChatTurn{chatTurns(1)[0], {
+				Address: leafAddress(chatUUID, chatTurnID(2)) + "," + leafAddress(chatUUID, chatTurnID(3)),
+				Text:    "Question 2?\n\n" + chatTurnText(3)}},
+			Question: "ADDRESS: " + leafAddress(chatUUID, chatTurnID(4)) + "\nQuestion 4?"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			asked, _ := tc.view.Block(chatTurnID(tc.asked))
@@ -506,6 +524,20 @@ func TestBuildPrompt_AChatTurnReadsTheSameWhateverFollowsIt(t *testing.T) {
 	ten, eleven := thread(11), thread(12)
 	if !strings.HasPrefix(eleven, ten+"\n\n===== TURN 11 =====\n") {
 		t.Errorf("the first ten turns changed when an eleventh was added:\nten:\n%s\neleven:\n%s", ten, eleven)
+	}
+}
+
+// The chat namer reads a settled batch as one turn: its questions in the order
+// asked, then the one answer; the folded question is not dropped.
+func TestChatView_AnsweredShowsASettledBatchAsOneTurn(t *testing.T) {
+	resetRegistry()
+	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
+	t.Cleanup(resetRegistry)
+
+	got := foldInto(chatFixture(3, 2), 2, 3).Answered()
+	want := []string{chatTurnText(1), "Question 2?\n\n" + chatTurnText(3)}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("Answered = %q, want %q", got, want)
 	}
 }
 

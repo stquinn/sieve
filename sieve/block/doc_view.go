@@ -70,6 +70,9 @@ func (d DocView) WholeContext(filter BlockFilter) AIContext {
 // and false.
 func (d DocView) ConversationBefore(string) ([]string, bool) { return nil, false }
 
+// Batch is id alone: a document folds no block into another's run.
+func (d DocView) Batch(id string) []string { return []string{id} }
+
 // deriveMarkdown returns the whole-doc markdown a consumer needs (save, an
 // id=="doc" AI ask, block context). Mode-aware, stores nothing: in
 // markdown mode the raw buffer IS the document; in WYSIWYG the tree is serialized
