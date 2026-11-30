@@ -35,15 +35,17 @@ function workspace({ uuid = DOC, blocks = [HOLDER, FILE_HOLDER] } = {}) {
   }
 }
 
-/** One Assets tab row, as the server renders it. */
-function row({ document: doc = DOC, holder = '', name = 'holiday.png', inUse = false, inUseHint = 'Held by a block in this document' } = {}) {
+/** One Assets tab row, as the server renders it. A row of a read-only
+ *  container carries no Insert, no Delete and no drag. */
+function row({ document: doc = DOC, holder = '', name = 'holiday.png', inUse = false, inUseHint = 'Held by a block in this document', readOnly = false } = {}) {
   const list = document.createElement('div')
   list.setAttribute('data-asset-document', doc)
-  const deleteBtn = inUse
-    ? `<button disabled title="${inUseHint}">Delete</button>`
-    : `<button hx-get="/ui/views/meta/dialog/delete-asset?uuid=${doc}&key=holiday.png">Delete</button>`
-  list.innerHTML = `<div data-asset-row data-asset-address="${ADDRESS}" data-asset-holder="${holder}" data-asset-name="${name}" draggable="true">
-    <button data-asset-insert>Insert</button>
+  const deleteBtn = readOnly ? ''
+    : inUse
+      ? `<button data-asset-delete disabled title="${inUseHint}">Delete</button>`
+      : `<button data-asset-delete hx-get="/ui/views/meta/dialog/delete-asset?uuid=${doc}&key=holiday.png">Delete</button>`
+  list.innerHTML = `<div data-asset-row data-asset-address="${ADDRESS}" data-asset-holder="${holder}" data-asset-name="${name}"${readOnly ? '' : ' draggable="true"'}>
+    ${readOnly ? '' : '<button data-asset-insert>Insert</button>'}
     <button data-asset-export>Export</button>
     ${deleteBtn}
   </div>`
@@ -152,6 +154,24 @@ describe('AssetPlacement gestures, delegated from a stable ancestor', () => {
     const clickSpy = vi.spyOn(deleteBtn, 'click')
     items[7].action()
     expect(clickSpy).toHaveBeenCalled()
+
+    document.removeEventListener('sieve:contextmenu', onMenu)
+    placement.detach()
+  })
+
+  it('a read-only container\'s row offers only what it carries: no Insert, no Delete', () => {
+    const { ws, exportFile } = workspace()
+    const placement = new AssetPlacement(ws).attach()
+    let menuDetail = null
+    const onMenu = (e) => { menuDetail = e.detail }
+    document.addEventListener('sieve:contextmenu', onMenu)
+
+    row({ readOnly: true }).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+
+    const items = menuDetail.context.items
+    expect(items.map((i) => i.label || i.type)).toEqual(['holiday.png', 'Open', 'Show in Files', 'Export…', 'Copy Address'])
+    items[3].action()
+    expect(exportFile).toHaveBeenCalledWith(ADDRESS)
 
     document.removeEventListener('sieve:contextmenu', onMenu)
     placement.detach()

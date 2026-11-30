@@ -15,6 +15,12 @@
 //                          name for the context menu header)
 //   [data-asset-insert]    the row's Insert button
 //   [data-asset-export]    the row's Export button
+//   [data-asset-delete]    the row's Delete button, disabled with the reason as
+//                          its title while a block holds the asset
+//
+// A row offers Insert, drag and Delete only where its container takes writes; a
+// row of a read-only container carries none of them, and its context menu offers
+// only what the row does.
 
 import { ASSET_DRAG_TYPE } from '../contract/container-provider.js'
 
@@ -125,12 +131,8 @@ export class AssetPlacement {
     e.preventDefault()
     const address = row.getAttribute('data-asset-address') || ''
     const name = row.getAttribute('data-asset-name') || ''
-    const deleteBtn = /** @type {HTMLButtonElement|null} */ (
-      row.querySelector('[data-asset-delete], button[hx-get*="/delete-asset"], button[disabled]') ||
-      Array.from(row.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Delete')
-    )
-    const inUse = Boolean(deleteBtn && deleteBtn.disabled)
-    const inUseReason = (deleteBtn && deleteBtn.getAttribute('title')) || ''
+    const insertBtn = row.querySelector('[data-asset-insert]')
+    const deleteBtn = /** @type {HTMLButtonElement|null} */ (row.querySelector('[data-asset-delete]'))
 
     const items = []
     if (name) items.push({ type: 'header', label: name })
@@ -160,24 +162,26 @@ export class AssetPlacement {
         }
       },
     })
-    items.push({ type: 'divider' })
-    items.push({
-      label: 'Insert',
-      action: () => {
-        this.#insertRow(row)
-      },
-    })
-    items.push({
-      label: 'Delete…',
-      disabled: inUse,
-      hint: inUseReason,
-      cls: 'ctx-item--danger',
-      action: () => {
-        if (deleteBtn && !deleteBtn.disabled) {
-          deleteBtn.click()
-        }
-      },
-    })
+    if (insertBtn || deleteBtn) items.push({ type: 'divider' })
+    if (insertBtn) {
+      items.push({
+        label: 'Insert',
+        action: () => {
+          this.#insertRow(row)
+        },
+      })
+    }
+    if (deleteBtn) {
+      items.push({
+        label: 'Delete…',
+        disabled: deleteBtn.disabled,
+        hint: deleteBtn.getAttribute('title') || '',
+        cls: 'ctx-item--danger',
+        action: () => {
+          if (!deleteBtn.disabled) deleteBtn.click()
+        },
+      })
+    }
 
     const rootDoc = (this.#root instanceof Document ? this.#root : (this.#root instanceof Element ? this.#root.ownerDocument : document)) || document
     rootDoc.dispatchEvent(new CustomEvent('sieve:contextmenu', {

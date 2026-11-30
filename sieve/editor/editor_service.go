@@ -646,6 +646,15 @@ func (es *EditorService) ContainerVersion(uuid string) (int, bool) {
 	return c.version(), true
 }
 
+// Traits returns what the session holding container uuid open declares it is;
+// ok is false when nothing holds it open.
+func (es *EditorService) Traits(uuid string) (traits domain.ContainerTraits, ok bool) {
+	if s := es.sessionFor(uuid); s != nil {
+		return s.traits(), true
+	}
+	return domain.ContainerTraits{}, false
+}
+
 // Blocks returns container uuid's current blocks: the open session's when it is
 // open, else a document's stored body parsed, a chat's stored exchanges or a
 // block container's one block. The blocks are copies; a uuid naming none of
