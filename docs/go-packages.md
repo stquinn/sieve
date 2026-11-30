@@ -62,7 +62,7 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
 
 `SieveBlock` (with its `Elements`) and `BlockContainer`, beside `Document`, hold a block's own data
 and every operation on it. Also `Address`, `Buffer`, `Note`, `Session`, `Settings`, `Categories`,
-`ImageAsset`, `FilingRecommendation`, `ImageDesc`, `LinkPreviewResult`, `Candidate`.
+`ImageAsset`, `AssetName` (the name-only half of minting an asset key: what survives of a name and which suffix is its extension), `FilingRecommendation`, `ImageDesc`, `LinkPreviewResult`, `Candidate`.
 
 `ContainerTraits` is what a container is to a text service (`HoldsText`, `ReadOnly`), stated by the
 session type holding it open; an `Ability` (`find`, `replace`, `spell-check`) names what it needs of
@@ -72,6 +72,11 @@ those traits, and `ContainerTraits.Offers` decides it. `BlockMarks` is one featu
 
 `DocumentService`, `AssetService`, `StateService`, `JobTracker`, `JobEngine`, `LinkPreviewService`,
 `LibraryService`, `PlantumlService`, `BlockContainerService`.
+
+`AssetService.Mint` is the one place a new asset's key is chosen: the name cleaned by `domain.AssetName`,
+made unique in its container with a `-2`, `-3` suffix, and always given an extension (the store sniffs one,
+`.bin` at worst), so an asset leaf never looks like a block id. `block.AssetsPort.Mint` exposes it to the
+processors.
 
 A **block container** is one block written directly to a file: a `kind:` line, then its YAML map;
 a sibling of `Document`. `BlockContainerService` parses and renders a `domain.BlockContainer`.
@@ -107,6 +112,22 @@ code, diagram, log, prose, smart-image, smart-card, web-clip, ai-block, referenc
 renderers, the point at which an API backend would be swapped in, and `Run`, one call to it;
 `task.go` = `Task` (one kind of AI job, declared by `PromptService` in `prompts.go`), `Prompt`
 (its layers) and each task's typed data; `PromptService` also stores each task's addendum (`{task}.addendum.md` in the Prompts category), the one text the Prompts dialog edits and layer 4 of the task's prompt; eval helpers; `image_localise`.
+
+### `sieve/mcp/`
+
+`Server`, the internal Sieve MCP mounted at `/mcp`: read verbs (`search`, `get_meta`, `get_note`,
+`get_by_uri`, `list_facets`, `fetch_page`) and write verbs (`add_to_answer`, `describe_answer`,
+`add_asset`). `EndpointFor` issues each CLI run a bearer token bound to its exchange; `EndRun` revokes it.
+
+A run that writes into a container also gets a **scratch directory**, `os.TempDir()/sieve/{container}/{run}/`
+(0700, symlinked parents refused, recorded with its symlinks resolved), removed by `EndRun`; `SweepScratch`
+clears what a crash left, sparing anything younger than the longest CLI run or an hour. `AIService.profileFor`
+adds that directory to the run's copy of the containment profile with one write rule confined to it
+(`Edit(//{scratch}/**)`, an `other` grant, so it is never scoped to the library or the note's directory, and
+omitted by backends with no name for it); neither grant is saved or shown in the containment panel. The model
+writes a file there, `add_asset` reads it through an `os.Root` (no `..`, no symlink out, regular files only,
+10 MB, no ELF/PE/Mach-O), mints it into the container with a binary type's extension corrected to its content,
+deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve/reference`.
 
 ### `sieve/editor/`
 
