@@ -73,6 +73,7 @@ export const chatMessageStyles = /* css */ `
   .chat-message--answer > .chat-message__body {
     width: 100%;
     line-height: 1.62;
+    color: var(--theme-text);
   }
 
   .chat-message--answer > .chat-message__body > .ai-block__element {
