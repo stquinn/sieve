@@ -47,6 +47,55 @@ describe('sanctioned-markdown', () => {
     expect(html).toContain('&lt;script&gt;')
   })
 
+  // The exact text TableMarkdown writes for each table it cannot write as a pipe table.
+  it.each([
+    ['no header row', '<table>\n<tr><td>\n\na\n\n</td><td>\n\nb\n\n</td></tr>\n</table>', 2],
+    ['a cell with two paragraphs', '<table>\n<tr><th>\n\nH\n\n</th></tr>\n<tr><td>\n\none\n\ntwo\n\n</td></tr>\n</table>', 2],
+    ['a fence in a cell', '<table>\n<tr><th>\n\nH\n\n</th></tr>\n<tr><td>\n\n```json\n{"id": 1}\n```\n\n</td></tr>\n</table>', 2],
+    ['merged cells', '<table>\n<tr><th colspan="2">\n\nH\n\n</th></tr>\n<tr><td rowspan="2">\n\na\n\n</td><td>\n\nb\n\n</td></tr>\n<tr><td>\n\nc\n\n</td></tr>\n</table>', 4],
+  ])('draws the HTML skeleton TableMarkdown writes for %s as a live table, its cells still markdown', async (_name, markdown, cells) => {
+    const { renderSanctionedMarkdown } = await import('../src/static/renderers/sanctioned-markdown.js')
+    const html = renderSanctionedMarkdown(markdown)
+    expect(html).not.toContain('&lt;')
+    const host = document.createElement('div')
+    host.innerHTML = html
+    expect(host.querySelectorAll('table').length).toBe(1)
+    expect(host.querySelectorAll('td, th').length).toBe(cells)
+    expect(host.querySelector('td p, th p')).not.toBeNull()
+  })
+
+  it('draws the skeleton\'s spans, and a fence in a cell as code', async () => {
+    const { renderSanctionedMarkdown } = await import('../src/static/renderers/sanctioned-markdown.js')
+    const host = document.createElement('div')
+    host.innerHTML = renderSanctionedMarkdown('<table>\n<tr><td colspan="2">\n\n```json\n{"id": 1}\n```\n\n</td></tr>\n</table>')
+    expect(host.querySelector('td')?.getAttribute('colspan')).toBe('2')
+    expect(host.querySelector('td pre code')?.textContent).toBe('{"id": 1}\n')
+  })
+
+  it('draws a <br> in a pipe cell as a line break', async () => {
+    const { renderSanctionedMarkdown } = await import('../src/static/renderers/sanctioned-markdown.js')
+    const host = document.createElement('div')
+    host.innerHTML = renderSanctionedMarkdown('| H |\n| --- |\n| one<br>two |')
+    expect(host.querySelector('td br')).not.toBeNull()
+    expect(host.querySelector('td')?.textContent).toBe('onetwo')
+  })
+
+  it.each([
+    ['a table tag carrying a handler', '<table onclick="window.__pwned = true">\n<tr><td>\n\nx\n\n</td></tr>\n</table>', '&lt;table onclick'],
+    ['a cell carrying a style', '<table>\n<tr><td style="color:red">\n\nx\n\n</td></tr>\n</table>', '&lt;td style'],
+    ['a span that is not a number', '<table>\n<tr><td colspan="x" onclick="y">\n\nx\n\n</td></tr>\n</table>', '&lt;td colspan'],
+    ['a skeleton tag mid-line in prose', 'see <table> here', 'see &lt;table&gt; here'],
+    ['a skeleton line with prose after it', '<table>hi', '&lt;table&gt;hi'],
+    ['a script beside a skeleton tag', '<tr><script>window.__pwned = true</script>', '&lt;script&gt;'],
+    ['a br carrying a handler', 'a<br onclick="x">b', '&lt;br onclick'],
+    ['other inline HTML', '<b>hi</b> <table>', '&lt;b&gt;hi&lt;/b&gt; &lt;table&gt;'],
+  ])('SECURITY (DEFECT SEC-B, #48): %s stays escaped — only the bare skeleton and <br> are admitted', async (_name, markdown, escaped) => {
+    const { renderSanctionedMarkdown } = await import('../src/static/renderers/sanctioned-markdown.js')
+    const html = renderSanctionedMarkdown(markdown)
+    expect(html).toContain(escaped)
+    expect(html).not.toMatch(/<(script|b>|[a-z]+ (onclick|style))/)
+  })
+
   it('falls back to HTML-escaped plain text when the vendor MarkdownIt export is unavailable', async () => {
     delete /** @type {any} */ (globalThis).TipTap.MarkdownIt
     const { renderSanctionedMarkdown } = await import('../src/static/renderers/sanctioned-markdown.js')
