@@ -139,6 +139,15 @@ export class ComposerAttachments {
     return this.#attached.map((a) => a.title).filter(Boolean)
   }
 
+  /** The attached titles that hold a picture, each with its served URL — what
+   *  the draft draws at the token. @returns {Record<string, string>} */
+  pictures() {
+    /** @type {Record<string, string>} */
+    const out = {}
+    for (const a of this.#attached) if (a.title && a.image) out[a.title] = a.image
+    return out
+  }
+
   /**
    * Attaches a picked candidate, by minting its reference element into the
    * draft. Idempotent while it IS attached, so a second accept is a no-op —
@@ -146,7 +155,7 @@ export class ComposerAttachments {
    * deleted is NOT attached, so accepting it again genuinely re-attaches, and
    * its element is re-minted at the back of the draft.
    * A pasted asset is added the same way, its mime and size cached on the
-   * element so the chip can draw it.
+   * element so the draft can draw it.
    * @param {MentionCandidate|HeldAsset|null} candidate
    * @returns {boolean} whether it was added
    */
@@ -294,7 +303,7 @@ export class ComposerAttachments {
     for (const item of this.#attached) row.appendChild(this.#chip(item))
   }
 
-  /** One chip: a thumbnail when it holds a picture, the title, its ADDRESS as
+  /** One chip: the title, its ADDRESS as
    *  the tooltip (identity, and how two chips with the same title are told
    *  apart), and a ✕.
    *  @param {Attachment} item @returns {HTMLElement} */
@@ -304,7 +313,6 @@ export class ComposerAttachments {
     chip.setAttribute('data-uri', item.uri)
     chip.setAttribute('title', item.uri)
     chip.innerHTML =
-      (item.image ? '<img class="ask-chip__thumb" alt="" src="' + esc(item.image) + '">' : '') +
       '<span class="ask-chip__label">' + esc(item.title || item.uri) + '</span>' +
       '<button type="button" class="ask-chip__remove" aria-label="Remove ' + esc(item.title) + '">&#10005;</button>'
 

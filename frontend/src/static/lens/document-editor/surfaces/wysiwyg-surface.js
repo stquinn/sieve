@@ -818,10 +818,11 @@ export class WysiwygSurface extends AbstractSurface {
    * meta-only transaction, so the draft is neither dirtied nor made undoable by
    * a change to what it has attached.
    * @param {ReadonlyArray<string|undefined>} titles
+   * @param {Readonly<Record<string, string>>} [pictures] title → served picture URL
    */
-  setMentionTitles(titles) {
+  setMentionTitles(titles, pictures) {
     const ed = /** @type {any} */ (this.editorPane)
-    if (ed && ed.view && this.#mentions) this.#mentions.apply(ed.view, titles)
+    if (ed && ed.view && this.#mentions) this.#mentions.apply(ed.view, titles, pictures)
   }
 
   /**

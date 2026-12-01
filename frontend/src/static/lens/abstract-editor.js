@@ -292,9 +292,11 @@ export class AbstractEditor extends Lens {
    * this and nothing is marked, which is the correct reading of a document
    * where a mention became a block instead.
    * @param {ReadonlyArray<string|undefined>} titles
+   * @param {Readonly<Record<string, string>>} [pictures] title → served URL of
+   *   the picture an attachment holds, drawn at its token
    */
-  setMentionTitles(titles) {
-    if (this.#surface) this.#surface.setMentionTitles(titles)
+  setMentionTitles(titles, pictures) {
+    if (this.#surface) this.#surface.setMentionTitles(titles, pictures)
   }
 
   /**

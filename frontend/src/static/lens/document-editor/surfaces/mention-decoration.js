@@ -16,12 +16,20 @@
 // ONE INSTANCE PER SURFACE, holding its own plugin key. Two live editors on a
 // page attach different documents, and a key shared between them would let one
 // draft's manifest address the other's state.
+//
+// A PICTURE IS DRAWN AT ITS TOKEN. A title the host pairs with a picture URL
+// gets a widget just before its token showing that picture, so a pasted image
+// is seen where it was pasted. The widget is a decoration, not a node: the draft
+// still holds only the `@Title` text, which is what reconciliation reads.
 
 import { MentionRanges } from './mention-ranges.js'
 
 /** The class the mark carries. Its look is the ai-block's `@Title` mark, so a
  *  name in a draft and the same name in the sent question read alike. */
 export const MENTION_CLASS = 'sieve-mention'
+
+/** The class of the picture drawn before a token whose attachment holds one. */
+export const MENTION_PICTURE_CLASS = 'sieve-mention-picture'
 
 export class MentionDecorations {
   /** @type {any} the plugin key this surface's state lives under */ #key
@@ -40,10 +48,10 @@ export class MentionDecorations {
           new T.Plugin({
             key: key,
             state: {
-              init: function () { return { titles: [] } },
+              init: function () { return { titles: [], pictures: {} } },
               apply: function (/** @type {any} */ tr, /** @type {any} */ prev) {
                 const meta = tr.getMeta(key)
-                return meta && meta.titles ? { titles: meta.titles } : prev
+                return meta && meta.titles ? { titles: meta.titles, pictures: meta.pictures || {} } : prev
               },
             },
             props: {
@@ -52,9 +60,14 @@ export class MentionDecorations {
                 if (!ps || !ps.titles.length) return DecorationSet.empty
                 const ranges = MentionRanges.of(state.doc, ps.titles)
                 if (!ranges.length) return DecorationSet.empty
-                return DecorationSet.create(state.doc, ranges.map(function (r) {
-                  return Decoration.inline(r.from, r.to, { class: MENTION_CLASS })
-                }))
+                const pictures = ps.pictures || {}
+                const decos = []
+                for (const r of ranges) {
+                  decos.push(Decoration.inline(r.from, r.to, { class: MENTION_CLASS }))
+                  const src = pictures[state.doc.textBetween(r.from, r.to).slice(1)]
+                  if (src) decos.push(Decoration.widget(r.from, () => MentionDecorations.picture(src), { side: -1, key: 'picture:' + src }))
+                }
+                return DecorationSet.create(state.doc, decos)
               },
             },
           }),
@@ -67,15 +80,32 @@ export class MentionDecorations {
   get extension() { return this.#extension }
 
   /**
-   * Tells the view which titles its draft has attached. A meta-only transaction:
-   * the document does not change, so nothing here dirties the draft or enters
-   * undo history.
+   * The picture drawn before a token: the image at `src`, not editable and
+   * not draggable, so the caret steps over it as one position-less widget.
+   * @param {string} src the served URL of the picture
+   * @returns {HTMLElement}
+   */
+  static picture(src) {
+    const img = document.createElement('img')
+    img.className = MENTION_PICTURE_CLASS
+    img.alt = ''
+    img.src = src
+    img.contentEditable = 'false'
+    img.draggable = false
+    return img
+  }
+
+  /**
+   * Tells the view which titles its draft has attached, and which of them hold
+   * a picture. A meta-only transaction: the document does not change, so
+   * nothing here dirties the draft or enters undo history.
    * @param {any} view a ProseMirror view
    * @param {ReadonlyArray<string|undefined>} titles
+   * @param {Readonly<Record<string, string>>} [pictures] title → served picture URL
    */
-  apply(view, titles) {
+  apply(view, titles, pictures) {
     if (!view) return
-    view.dispatch(view.state.tr.setMeta(this.#key, { titles: titles || [] }))
+    view.dispatch(view.state.tr.setMeta(this.#key, { titles: titles || [], pictures: pictures || {} }))
   }
 
   /**

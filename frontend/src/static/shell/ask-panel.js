@@ -384,12 +384,13 @@ export class AskPanel {
     this.#markMentions()
   }
 
-  /** Tells the draft which titles are attached, so it marks their tokens. Which
+  /** Tells the draft which titles are attached, so it marks their tokens and
+   *  draws a pasted picture at its own. Which
    *  ones those are is the chips' reading of the draft, so the panel is what
    *  says this — the lens holds no view of what a message drags along. */
   #markMentions() {
     if (this.#composer && this.#attachments) {
-      this.#composer.setMentionTitles(this.#attachments.titles())
+      this.#composer.setMentionTitles(this.#attachments.titles(), this.#attachments.pictures())
     }
   }
 

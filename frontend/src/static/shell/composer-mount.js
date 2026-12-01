@@ -247,9 +247,11 @@ export class ComposerMount {
   /** Tells the draft which documents it has attached, so every `@Title` token
    *  naming one is marked where it was written. Which tokens those are is the
    *  host's reading of the draft, so the host is what says this.
-   *  @param {ReadonlyArray<string|undefined>} titles */
-  setMentionTitles(titles) {
-    if (this.#editor) this.#editor.setMentionTitles(titles)
+   *  A title paired with a picture has the picture drawn at its token.
+   *  @param {ReadonlyArray<string|undefined>} titles
+   *  @param {Readonly<Record<string, string>>} [pictures] title → served picture URL */
+  setMentionTitles(titles, pictures) {
+    if (this.#editor) this.#editor.setMentionTitles(titles, pictures)
   }
 
   /** Tells the draft which command it currently resolves to, so its leading

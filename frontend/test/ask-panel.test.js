@@ -107,6 +107,8 @@ function fakeComposer() {
     recalled: null,
     /** @type {string[]} the titles the panel last told the draft to mark */
     marked: [],
+    /** @type {Record<string, string>} the pictures the panel last told the draft to draw */
+    pictures: {},
     /** @type {string|null} the verb the panel last told the draft to mark */
     verb: null,
     /** @type {any[]} the elements the panel put into the draft, in order */
@@ -114,7 +116,7 @@ function fakeComposer() {
     caps,
     open() { this.opened++ },
     capabilities() { return this.opened ? this.caps : null },
-    setMentionTitles(titles) { this.marked = Array.from(titles || []) },
+    setMentionTitles(titles, pictures) { this.marked = Array.from(titles || []); this.pictures = Object.assign({}, pictures) },
     setCommandVerb(verb) { this.verb = verb || null },
     focus() { focused = true },
     hasFocus: () => focused,
@@ -601,7 +603,7 @@ describe('AskPanel — @ attachments (#74 P4, re-sourced onto the draft in #118)
       return ws
     }
 
-    it('is kept as an asset of the asking container and attached with a thumbnail', async () => {
+    it('is kept as an asset of the asking container, attached, and drawn in the draft at its token', async () => {
       mountPanelDom({ open: true })
       const editor = Object.assign(fakeEditor(), { uuid: '0190c9a4-0000-7000-8000-00000000c4a7' })
       const ws = pasting(editor)
@@ -613,8 +615,9 @@ describe('AskPanel — @ attachments (#74 P4, re-sourced onto the draft in #118)
       expect(ws.attachmentPaste.attach).toHaveBeenCalledWith('0190c9a4-0000-7000-8000-00000000c4a7', { native: true })
       expect(titles).toEqual(['pasted.png'])
       expect(chips().length).toBe(1)
-      const thumb = /** @type {HTMLImageElement} */ (document.querySelector('.ask-chip__thumb'))
-      expect(thumb.getAttribute('src')).toContain('pasted.png')
+      expect(document.querySelector('.ask-chip img')).toBeNull()
+      expect(composer.marked).toEqual(['pasted.png'])
+      expect(composer.pictures['pasted.png']).toContain('pasted.png')
       send()
       expect(sent(editor)).toEqual([QuestionList.attachment(SHOT.uri, 'pasted.png', { mime: 'image/png', bytes: 70 })])
       expect(sent(editor)[0].attrs.cache).toEqual({ title: 'pasted.png', mime: 'image/png', target: 'asset', bytes: '70' })

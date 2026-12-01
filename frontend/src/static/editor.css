@@ -2466,25 +2466,6 @@ pre.tiptap-code-block code {
   white-space: nowrap;
 }
 
-/* A pasted picture's chip leads with the picture; hovering shows it larger. */
-.ask-panel .ask-chip__thumb {
-  height: 32px;
-  width: auto;
-  max-width: 64px;
-  object-fit: cover;
-  border-radius: 3px;
-  margin-right: 4px;
-  transition: transform 0.12s ease;
-  transform-origin: bottom left;
-}
-
-.ask-panel .ask-chip__thumb:hover {
-  transform: scale(4);
-  position: relative;
-  z-index: 10;
-  box-shadow: 0 4px 16px color-mix(in srgb, var(--theme-bgDark) 50%, transparent);
-}
-
 .ask-panel .ask-chip__remove {
   background: none;
   border: none;
@@ -2534,6 +2515,20 @@ pre.tiptap-code-block code {
   font-weight: 500;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
+}
+
+/* The picture a pasted image's attachment holds, drawn just before its token.
+   A widget decoration (mention-decoration.js), so the draft holds only text. */
+.sieve-mention-picture {
+  display: inline-block;
+  max-height: 96px;
+  max-width: 160px;
+  width: auto;
+  object-fit: contain;
+  vertical-align: bottom;
+  margin-right: 2px;
+  border-radius: 4px;
+  border: 1px solid var(--theme-border);
 }
 
 /* The `/verb` the draft resolves to — the same mark, in the command accent, so a
