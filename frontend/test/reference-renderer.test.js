@@ -370,6 +370,33 @@ describe('ReferenceRenderer — drawn as a quote', () => {
   })
 })
 
+describe('ReferenceRenderer — drawn as a picture (#297)', () => {
+  const SHOT = {
+    id: 'ref-4', uri: 'sieve://0198c1a0-0000-7000-8000-0000000000c1/pasted.png',
+    rel: 'attach', displayAs: ReferenceRenderer.DisplayAs.PICTURE,
+    cache: { title: 'pasted.png', mime: 'image/png', target: 'asset', bytes: '70' },
+    status: 'COMPLETE', error: '', createdAt: '2026-08-19T10:00:00Z',
+  }
+  const pictureOf = (/** @type {HTMLElement} */ dom) => /** @type {HTMLImageElement|null} */ (dom.querySelector('img.reference-block__picture'))
+
+  it('draws the image it holds, named by its title, and no chip', () => {
+    const { dom } = mount(SHOT)
+    const img = /** @type {HTMLImageElement} */ (pictureOf(dom))
+    expect(img.getAttribute('src')).toBe(ReferenceRenderer.imageUrlFor(SHOT))
+    expect(img.alt).toBe('pasted.png')
+    expect(chipOf(dom)).toBeNull()
+    expect(dom.classList.contains('reference-block--picture')).toBe(true)
+  })
+
+  it.each([
+    ['not drawn as one', { ...SHOT, displayAs: '' }],
+    ['drawn as one but holding no image', withFace(SHOT, { mime: 'application/pdf' })],
+  ])('a reference %s is its chip', (_name, payload) => {
+    const { dom } = mount(payload)
+    expect([!!pictureOf(dom), !!chipOf(dom)]).toEqual([false, true])
+  })
+})
+
 describe('ReferenceRenderer — the stylesheet', () => {
   // No clearing here: the registry's register-once set is a module singleton, so
   // emptying document.adoptedStyleSheets would prove nothing (the second

@@ -440,6 +440,7 @@ describe('ComposerMount.blocksOf — a question written back as a draft', () => 
   const CHAT = '0198c1a0-0000-7000-8000-0000000000c1'
   const quote = /** @type {any} */ (QuestionList.quotation(CHAT, '0198c1a0-0000-7000-8000-0000000000e1', 'the scanner trims'))
   const attachment = /** @type {any} */ (QuestionList.attachment('sieve://0198c1a0-0002-7000-8000-0000000000f1', 'Auth Design'))
+  const picture = /** @type {any} */ (QuestionList.attachment('sieve://' + CHAT + '/pasted.png', 'pasted.png', { mime: 'image/png', bytes: 70 }))
 
   /** @param {any[]} elements @returns {any[]} the harvest of a draft holding them, ids aside */
   const roundTrip = (elements) => ComposerMount.elementsOf(new InMemoryContainerProvider({
@@ -451,10 +452,17 @@ describe('ComposerMount.blocksOf — a question written back as a draft', () => 
     ['code, as the fence it is harvested from', [{ kind: 'code', attrs: { source: 'panic()', language: 'go' } }], [{ kind: 'code', attrs: { source: 'panic()', language: 'go' } }]],
     ['a quote and an attachment, in place', [quote, { kind: 'prose', attrs: { content: 'why @Auth Design?' } }, attachment],
       [quote, { kind: 'prose', attrs: { content: 'why @Auth Design?' } }, attachment]],
+    ['a pasted picture, drawn as one in the draft and sent without the drawing', [picture], [picture]],
     ['a kind a draft cannot hold, left out', [{ kind: 'prose', attrs: { content: 'see' } }, { kind: 'diagram', attrs: { source: 'a -> b' } }],
       [{ kind: 'prose', attrs: { content: 'see' } }]],
   ])('%s', (_name, elements, harvested) => {
     expect(roundTrip(elements)).toEqual(harvested)
+  })
+
+  it('an attached image is written back drawn as its picture, and any other attachment as it was', () => {
+    const [shot, note] = ComposerMount.blocksOf([picture, attachment])
+    expect(shot.attrs.displayAs).toBe('picture')
+    expect(note.attrs.displayAs).toBeUndefined()
   })
 
   it('a recalled question with a quote and an attachment is presented with both', () => {

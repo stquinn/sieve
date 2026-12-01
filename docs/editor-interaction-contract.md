@@ -1575,13 +1575,23 @@ trailing paragraph. A draft may hold several quotes, each where it was put.
 
 **It is drawn, and it is not text.** The surface paints a `rel` reference only when it declares
 `displayAs`, so a quote is drawn in the body as its renderer draws it — a blockquote of the quoted
-text, plain text and never markdown, with a quiet line saying where it is from — while an attach
+text, plain text and never markdown, with a quiet line saying where it is from — while a mention's attach
 reference is still not drawn there and shows only as its footer chip. A quote is a whole block:
 the arrows select it as one stop, Backspace or Delete on it removes it as any block of the draft is
 removed, and its text cannot be edited (to quote less, select less). Double-click opens what it
 quotes, seeking there the text it quotes, exactly as a quote double-clicked in a chat's thread does
 (`window.sieveWorkspace.openAddress(uri, seek)`; the chat lens's *Taken to an exchange*). The harvest carries every quote in place, in order, with its attrs; the question as asked
 draws them where they were written.
+
+### A pasted picture in the draft
+
+**A pasted image is an attachment drawn as a block of the draft.** A paste the composer's draft
+cannot take (an image, or a clipboard the page reads as empty) is kept as an asset of the container
+being asked, and its `rel: attach` reference goes into the draft where a quote would, with
+`displayAs: picture`, so the surface draws it as the image. It carries no `@` token and no footer
+chip. It is a whole block exactly as a quote is: the arrows select it as one stop, and Backspace or
+Delete removes it, which detaches it; undo puts it back, attached. The harvest sends the attachment
+without `displayAs`, so the question as asked is the same as for any attachment.
 
 **Only the lens says a quote happened, and a quote is not a selection.** A selection that moves,
 whatever text it carries, puts nothing into the draft: the `quote` intent is the one signal, and

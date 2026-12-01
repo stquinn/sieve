@@ -5,7 +5,8 @@
 // reveals `summary`. No card shell, no header bar, no toolbar. A reference
 // whose `displayAs` is a quote is drawn instead as a blockquote of the text it
 // quotes, with a quiet line saying where that is from; it is the same reference,
-// and it opens the same way.
+// and it opens the same way. One whose `displayAs` is a picture, and which
+// holds one (`imageUrlFor`), is drawn as that picture.
 //
 // THE ONE GESTURE IT OWNS: DOUBLE click, fanned out as an INTENT (`onOpen`)
 // carrying the block's target: where it points and, for a quote, the text it
@@ -51,7 +52,8 @@ import { documentAssetUrl } from './asset-urls.js'
  *   own rendering does not read it.
  * @property {string} [displayAs] how the block is DRAWN, never what it is:
  *   `ReferenceRenderer.DisplayAs.QUOTE` draws a blockquote of the cached quote
- *   in place of the chip; absent or any other value draws the chip
+ *   in place of the chip; `PICTURE` draws the image it holds in place of the
+ *   chip, when it holds one; absent or any other value draws the chip
  * @property {string} [status]
  * @property {string} [error]
  * @property {string|null} [createdAt]
@@ -82,7 +84,7 @@ export class ReferenceRenderer extends BlockRenderer {
   static ASSET_MIME = 'sieve/asset'
 
   /** The values `displayAs` may take. */
-  static DisplayAs = Object.freeze({ QUOTE: 'quote' })
+  static DisplayAs = Object.freeze({ QUOTE: 'quote', PICTURE: 'picture' })
 
   /** The cache key a quote's text is held under. */
   static QUOTE_KEY = 'quote'
@@ -297,9 +299,13 @@ export class ReferenceRenderer extends BlockRenderer {
     if (!line || !summaryEl) return
     const root = this.root
     const quote = ReferenceRenderer.quoteOf(payload)
+    const picture = payload && payload.displayAs === ReferenceRenderer.DisplayAs.PICTURE
+      ? ReferenceRenderer.imageUrlFor(payload) : ''
     if (root) root.classList.toggle('reference-block--quote', !!quote)
-    if (quote) {
-      this.#drawQuote(line, payload, quote)
+    if (root) root.classList.toggle('reference-block--picture', !!picture)
+    if (quote || picture) {
+      if (quote) this.#drawQuote(line, payload, quote)
+      else this.#drawPicture(line, payload, picture)
       summaryEl.textContent = ''
       summaryEl.classList.remove('reference-block__summary--shown')
       return
@@ -346,6 +352,22 @@ export class ReferenceRenderer extends BlockRenderer {
     block.title = title ? ReferenceRenderer.#QUOTE_SOURCE + ' from ' + title : ReferenceRenderer.#QUOTE_SOURCE
     line.innerHTML = ''
     line.append(block)
+  }
+
+  /**
+   * Draws the block as the picture it holds: the image alone, its name the
+   * tooltip and the alt text.
+   * @param {HTMLElement} line @param {ReferencePayload} payload @param {string} src the served URL
+   */
+  #drawPicture(line, payload, src) {
+    const img = document.createElement('img')
+    img.className = 'reference-block__picture'
+    img.src = src
+    img.alt = ReferenceRenderer.labelFor(payload)
+    img.title = img.alt
+    img.draggable = false
+    line.innerHTML = ''
+    line.append(img)
   }
 
   /** The disclosure control — a real button, never a tab stop.

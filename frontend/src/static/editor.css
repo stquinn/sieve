@@ -2517,20 +2517,6 @@ pre.tiptap-code-block code {
   box-decoration-break: clone;
 }
 
-/* The picture a pasted image's attachment holds, drawn just before its token.
-   A widget decoration (mention-decoration.js), so the draft holds only text. */
-.sieve-mention-picture {
-  display: inline-block;
-  max-height: 96px;
-  max-width: 160px;
-  width: auto;
-  object-fit: contain;
-  vertical-align: bottom;
-  margin-right: 2px;
-  border-radius: 4px;
-  border: 1px solid var(--theme-border);
-}
-
 /* The `/verb` the draft resolves to — the same mark, in the command accent, so a
    verb and a name are told apart by colour rather than by shape. Drawn as an
    inline decoration (lens/document-editor/surfaces/command-verb-decoration.js)

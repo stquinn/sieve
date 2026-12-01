@@ -254,7 +254,8 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
 - `ReferenceRenderer` draws a reference as its chip, or, when `displayAs` is
   `ReferenceRenderer.DisplayAs.QUOTE`, as a blockquote of its cached quote text
   (`cache[ReferenceRenderer.QUOTE_KEY]`, plain text) whose rule is doubled; where it is from is its
-  tooltip. `QuestionList.quotation`
+  tooltip. When `displayAs` is `PICTURE` and it holds an image (`imageUrlFor`), it is drawn as
+  that image. `QuestionList.quotation`
   is the one definition of a quote's shape.
 - `ChatMessage` (`chat-message.js`): one message of a chat's thread, either side of an exchange
   (`new ChatMessage(side, container, intents)`, `side` `question` or `answer`). A question is drawn
@@ -383,7 +384,7 @@ lenses and the chat lens draw it in the toolbar.
 - `CommandService`, a TENANT of it: slash-command dispatch, correlation-id ack routing,
   cancellation.
 - `MentionService`, another tenant: the `@` picker's `mention-query` / `mention-result` typeahead.
-- `AttachmentPaste`, another tenant: the composer's `attach-paste` / `attach-pasted`. A paste the draft cannot take (an image, or a clipboard the page cannot read) is kept as assets of the container being asked; `AskPanel` adds each as an attachment and the composer writes its `@` token.
+- `AttachmentPaste`, another tenant: the composer's `attach-paste` / `attach-pasted`. A paste the draft cannot take (an image, or a clipboard the page cannot read) is kept as assets of the container being asked; `AskPanel` adds each as an attachment, and `ComposerAttachments` puts its reference into the draft at the caret, drawn as the picture.
 - `InvalidationService`, the push tenant: claims `invalidate` / `jobs-changed` /
   `container-deleted` and re-dispatches them as DOM events.
 - `SpellControl`, a SENDER, not a tenant: outbound-only `spell-ignore` / `spell-learn` verbs plus

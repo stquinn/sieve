@@ -30,6 +30,7 @@ import { CommandService } from '../src/static/shell/command-service.js'
 import { ComposerMount } from '../src/static/shell/composer-mount.js'
 import { InMemoryContainerProvider } from '../src/static/container/in-memory-container-provider.js'
 import { QuestionList } from '../src/static/renderers/question-list.js'
+import { ReferenceRenderer } from '../src/static/renderers/reference-renderer.js'
 import { ChatLens } from '../src/static/lens/chat/chat-lens.js'
 import { ComposerEditor } from '../src/static/lens/document-editor/composer/composer-editor.js'
 import { Ident } from '../src/static/ident/ident.js'
@@ -107,8 +108,6 @@ function fakeComposer() {
     recalled: null,
     /** @type {string[]} the titles the panel last told the draft to mark */
     marked: [],
-    /** @type {Record<string, string>} the pictures the panel last told the draft to draw */
-    pictures: {},
     /** @type {string|null} the verb the panel last told the draft to mark */
     verb: null,
     /** @type {any[]} the elements the panel put into the draft, in order */
@@ -116,7 +115,7 @@ function fakeComposer() {
     caps,
     open() { this.opened++ },
     capabilities() { return this.opened ? this.caps : null },
-    setMentionTitles(titles, pictures) { this.marked = Array.from(titles || []); this.pictures = Object.assign({}, pictures) },
+    setMentionTitles(titles) { this.marked = Array.from(titles || []) },
     setCommandVerb(verb) { this.verb = verb || null },
     focus() { focused = true },
     hasFocus: () => focused,
@@ -144,7 +143,7 @@ function fakeComposer() {
     // is what makes the attachments die with the message.
     reset() { this.resets++; drafts.set(place, fresh()) },
     recallFrom(source) { this.recalled = source },
-    /** @type {((payload: any) => Promise<string[]>)|null} who the panel said attaches a paste */
+    /** @type {((payload: any) => Promise<boolean>)|null} who the panel said attaches a paste */
     attachPaste: null,
     attachPasteWith(fn) { this.attachPaste = fn },
     onSubmit(fn) { submits.push(fn); return () => {} },
@@ -603,37 +602,37 @@ describe('AskPanel — @ attachments (#74 P4, re-sourced onto the draft in #118)
       return ws
     }
 
-    it('is kept as an asset of the asking container, attached, and drawn in the draft at its token', async () => {
+    /** The draft blocks drawn as a picture. */
+    const pictures = (composer) => composer.provider.getOrder().map((id) => composer.provider.getBlock(id))
+      .filter((b) => b.attrs.displayAs === ReferenceRenderer.DisplayAs.PICTURE)
+
+    it('is kept as an asset of the asking container and attached as a picture block in the draft, with no token and no chip', async () => {
       mountPanelDom({ open: true })
       const editor = Object.assign(fakeEditor(), { uuid: '0190c9a4-0000-7000-8000-00000000c4a7' })
       const ws = pasting(editor)
       const { composer } = build(ws)
 
-      const titles = await composer.attachPaste({ native: true })
-      composer.type('what is in @pasted.png ?')
+      expect(await composer.attachPaste({ native: true })).toBe(true)
+      composer.type('what is in this?')
 
       expect(ws.attachmentPaste.attach).toHaveBeenCalledWith('0190c9a4-0000-7000-8000-00000000c4a7', { native: true })
-      expect(titles).toEqual(['pasted.png'])
-      expect(chips().length).toBe(1)
-      expect(document.querySelector('.ask-chip img')).toBeNull()
-      expect(composer.marked).toEqual(['pasted.png'])
-      expect(composer.pictures['pasted.png']).toContain('pasted.png')
+      expect(pictures(composer).length).toBe(1)
+      expect(chips().length).toBe(0)
+      expect(composer.marked).toEqual([])
       send()
       expect(sent(editor)).toEqual([QuestionList.attachment(SHOT.uri, 'pasted.png', { mime: 'image/png', bytes: 70 })])
       expect(sent(editor)[0].attrs.cache).toEqual({ title: 'pasted.png', mime: 'image/png', target: 'asset', bytes: '70' })
     })
 
-    it('is detached when its @ token is deleted before send', async () => {
+    it('is detached when its picture block is deleted before send', async () => {
       mountPanelDom({ open: true })
       const editor = Object.assign(fakeEditor(), { uuid: '0190c9a4-0000-7000-8000-00000000c4a7' })
       const { composer } = build(pasting(editor))
       await composer.attachPaste({ native: true })
-      composer.type('@pasted.png')
-      expect(chips().length).toBe(1)
+      composer.provider.requestRemoveBlock(pictures(composer)[0].id)
 
       composer.type('never mind')
       send()
-      expect(chips().length).toBe(0)
       expect(sent(editor)).toEqual([])
     })
 
@@ -641,7 +640,7 @@ describe('AskPanel — @ attachments (#74 P4, re-sourced onto the draft in #118)
       mountPanelDom({ open: true })
       const ws = pasting(null)
       const { composer } = build(ws)
-      expect(await composer.attachPaste({ native: true })).toEqual([])
+      expect(await composer.attachPaste({ native: true })).toBe(false)
       expect(ws.attachmentPaste.attach).not.toHaveBeenCalled()
     })
   })

@@ -13,6 +13,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { ComposerAttachments } from '../src/static/shell/composer-attachments.js'
 import { InMemoryContainerProvider } from '../src/static/container/in-memory-container-provider.js'
 import { QuestionList } from '../src/static/renderers/question-list.js'
+import { ReferenceRenderer } from '../src/static/renderers/reference-renderer.js'
 
 function mountFooter() {
   document.body.innerHTML = `
@@ -451,5 +452,60 @@ describe('ComposerAttachments — a token that comes back re-attaches', () => {
     expect(model.size).toBe(0)
     expect(model.add(AUTH)).toBe(true)
     expect(model.size).toBe(1)
+  })
+})
+
+// A PASTED PICTURE IS ITS OWN BLOCK (#297): minted at the caret, drawn as a
+// picture, attached while it is in the draft, with no token and no chip.
+describe('ComposerAttachments — a pasted picture', () => {
+  const SHOT = { uri: 'sieve://0198c1a0-0000-7000-8000-0000000000c1/pasted.png', title: 'pasted.png', mime: 'image/png', bytes: 70 }
+  /** @type {ComposerAttachments} */ let model
+  /** @type {ReturnType<typeof fakeDraft> & {anchor?: () => any}} */ let message
+
+  beforeEach(() => {
+    const footer = mountFooter()
+    message = fakeDraft()
+    message.provider.requestAddBlock('prose', { id: 'p1', content: 'before' })
+    message.provider.requestAddBlock('prose', { id: 'p2', content: 'after' })
+    message.anchor = () => 'p1'
+    model = new ComposerAttachments(footer, message)
+  })
+  afterEach(() => { document.body.innerHTML = '' })
+
+  it('is minted at the caret, drawn as a picture, and has no chip and no title to mark', () => {
+    expect(model.add(SHOT)).toBe(true)
+    const order = message.provider.getOrder()
+    expect(order.length).toBe(3)
+    expect(order[0]).toBe('p1')
+    expect(order[2]).toBe('p2')
+    expect(message.provider.getBlock(order[1]).attrs.displayAs).toBe(ReferenceRenderer.DisplayAs.PICTURE)
+    expect(chips().length).toBe(0)
+    expect(model.titles()).toEqual([])
+    expect(model.size).toBe(1)
+  })
+
+  it('stays attached through any text, and is sent at commit, without its drawing', () => {
+    model.add(SHOT)
+    message.set('what is this?')
+    expect(model.commit()).toEqual([{ uri: SHOT.uri, title: 'pasted.png' }])
+    expect(elementsOf(message).length).toBe(1)
+  })
+
+  it('is detached when its block leaves the draft, and attached again when it comes back', () => {
+    model.add(SHOT)
+    const [shot] = elementsOf(message)
+    message.provider.requestRemoveBlock(shot.id)
+    expect(model.reconcile('')).toEqual([])
+    message.provider.requestAddBlock(shot.kind, Object.assign({}, shot.attrs, { id: shot.id }))
+    expect(model.reconcile('')).toEqual([{ uri: SHOT.uri, title: 'pasted.png' }])
+  })
+
+  it('beside a mention, each keeps its own rule: the mention its token and chip', () => {
+    model.add(SHOT)
+    model.add(AUTH)
+    message.set('see @Auth Design')
+    expect(model.reconcile(message.read()).map((a) => a.title)).toEqual(['Auth Design', 'pasted.png'])
+    expect(chips().length).toBe(1)
+    expect(model.titles()).toEqual(['Auth Design'])
   })
 })

@@ -384,13 +384,12 @@ export class AskPanel {
     this.#markMentions()
   }
 
-  /** Tells the draft which titles are attached, so it marks their tokens and
-   *  draws a pasted picture at its own. Which
+  /** Tells the draft which titles are attached, so it marks their tokens. Which
    *  ones those are is the chips' reading of the draft, so the panel is what
    *  says this — the lens holds no view of what a message drags along. */
   #markMentions() {
     if (this.#composer && this.#attachments) {
-      this.#composer.setMentionTitles(this.#attachments.titles(), this.#attachments.pictures())
+      this.#composer.setMentionTitles(this.#attachments.titles())
     }
   }
 
@@ -625,24 +624,22 @@ export class AskPanel {
   /**
    * Attaches what a draft could not paste: its images become assets of the
    * container the question will be asked in (the one the panel is pinned for,
-   * else the active askable lens's) and attachments of the draft. Resolves the
-   * titles attached, empty when there is no such container or nothing was an
-   * image.
+   * else the active askable lens's) and attachments of the draft, each drawn at
+   * the caret as its picture. Resolves whether any was attached: false when
+   * there is no such container or nothing was an image.
    * @param {import('../lens/document-editor/prosemirror-editor.js').PastePayload} payload
-   * @returns {Promise<string[]>}
+   * @returns {Promise<boolean>}
    */
   async #attachPaste(payload) {
     const peer = this.#ws && /** @type {any} */ (this.#ws).attachmentPaste
     const lens = this.#ws.activeAskableLens()
     const container = this.#pinnedFor || (lens && lens.uuid) || ''
-    if (!peer || !container || !this.#attachments) return []
+    if (!peer || !container || !this.#attachments) return false
     /** @type {import('./composer-attachments.js').HeldAsset[]} */
     const held = await peer.attach(container, payload)
-    const titles = []
-    for (const asset of held) {
-      if (this.#attachments.add(asset)) titles.push(asset.title)
-    }
-    return titles
+    let attached = false
+    for (const asset of held) attached = this.#attachments.add(asset) || attached
+    return attached
   }
 
   /** @returns {boolean} whether the active mount can be asked: its lens

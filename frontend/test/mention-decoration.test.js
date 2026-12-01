@@ -14,7 +14,7 @@
 import { describe, it, expect } from 'vitest'
 import { Schema } from '@tiptap/pm/model'
 import { MentionRanges } from '../src/static/lens/document-editor/surfaces/mention-ranges.js'
-import { MentionDecorations, MENTION_CLASS, MENTION_PICTURE_CLASS } from '../src/static/lens/document-editor/surfaces/mention-decoration.js'
+import { MentionDecorations, MENTION_CLASS } from '../src/static/lens/document-editor/surfaces/mention-decoration.js'
 
 // A draft's own vocabulary: paragraphs, the hard break Alt+Enter inserts, a code
 // block and the inline `code` mark — the two ways text in a message is a literal
@@ -138,8 +138,6 @@ function vendor() {
     Decoration: {
       inline: (/** @type {number} */ from, /** @type {number} */ to, /** @type {any} */ attrs) =>
         ({ from, to, attrs }),
-      widget: (/** @type {number} */ pos, /** @type {() => HTMLElement} */ toDOM, /** @type {any} */ spec) =>
-        ({ pos, toDOM, spec }),
     },
     DecorationSet: {
       empty: 'EMPTY',
@@ -150,9 +148,9 @@ function vendor() {
 }
 
 /** The plugin's `decorations` prop, over a doc and a titles state. */
-function decorationsOf(mentions, T, d, titles, pictures = {}) {
+function decorationsOf(mentions, T, d, titles) {
   const plugin = /** @type {any} */ (mentions.extension).addProseMirrorPlugins()[0]
-  plugin.key.state = { titles, pictures }
+  plugin.key.state = { titles }
   return plugin.props.decorations({ doc: d })
 }
 
@@ -170,22 +168,6 @@ describe('MentionDecorations — the plugin', () => {
     const d = doc(p(t('see @Auth Design now')))
     expect(decorationsOf(mentions, T, d, ['Auth Design']))
       .toEqual([{ from: 5, to: 17, attrs: { class: MENTION_CLASS } }])
-  })
-
-  it('draws a title’s PICTURE as a widget just before its token, and none for a title without one', () => {
-    const { T } = vendor()
-    const mentions = new MentionDecorations(T)
-    const d = doc(p(t('@shot.png and @Auth Design')))
-    const decos = /** @type {any[]} */ (decorationsOf(mentions, T, d, ['shot.png', 'Auth Design'], { 'shot.png': '/assets/shot.png' }))
-    const widgets = decos.filter((x) => x.toDOM)
-    expect(decos.filter((x) => x.attrs).length).toBe(2)
-    expect(widgets.length).toBe(1)
-    expect(widgets[0].pos).toBe(1)
-    expect(widgets[0].spec.side).toBe(-1)
-    const img = widgets[0].toDOM()
-    expect(img.tagName).toBe('IMG')
-    expect(img.className).toBe(MENTION_PICTURE_CLASS)
-    expect(img.getAttribute('src')).toBe('/assets/shot.png')
   })
 
   it('DRAWS NOTHING with no titles — the note mount, without a gate to remember', () => {
@@ -209,7 +191,7 @@ describe('MentionDecorations — the plugin', () => {
     /** @type {any[]} */ const dispatched = []
     mentions.apply({ state: { tr }, dispatch: (/** @type {any} */ x) => dispatched.push(x) }, ['Auth Design'])
     expect(metas.length).toBe(1)
-    expect(metas[0].v).toEqual({ titles: ['Auth Design'], pictures: {} })
+    expect(metas[0].v).toEqual({ titles: ['Auth Design'] })
     expect(dispatched).toEqual([tr])
   })
 
@@ -259,11 +241,9 @@ describe('MentionDecorations — the plugin', () => {
     const { T } = vendor()
     const plugin = /** @type {any} */ (new MentionDecorations(T).extension).addProseMirrorPlugins()[0]
     const prev = { titles: ['Auth Design'] }
-    expect(plugin.state.init()).toEqual({ titles: [], pictures: {} })
+    expect(plugin.state.init()).toEqual({ titles: [] })
     expect(plugin.state.apply({ getMeta: () => undefined }, prev)).toBe(prev)
     expect(plugin.state.apply({ getMeta: () => ({ titles: ['Retry RFC'] }) }, prev))
-      .toEqual({ titles: ['Retry RFC'], pictures: {} })
-    expect(plugin.state.apply({ getMeta: () => ({ titles: ['a.png'], pictures: { 'a.png': '/a' } }) }, prev))
-      .toEqual({ titles: ['a.png'], pictures: { 'a.png': '/a' } })
+      .toEqual({ titles: ['Retry RFC'] })
   })
 })

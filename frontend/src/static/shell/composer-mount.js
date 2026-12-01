@@ -31,6 +31,7 @@ import { EditorMode } from '../lens/document-editor/editor-mode.js'
 import { QuestionList } from '../renderers/question-list.js'
 import { Ident } from '../ident/ident.js'
 import { PanelPlacement } from './trigger-host.js'
+import { ComposerAttachments } from './composer-attachments.js'
 
 /**
  * A fenced code block, written on its own: the whole of a draft block, opening
@@ -137,7 +138,7 @@ export class ComposerMount {
   /** @type {Array<() => void>} the live lens's subscriptions, dropped on reset */ #unsubs = []
   /** @type {() => ReadonlyArray<ReadonlyArray<QuestionElement>>} the questions asked, oldest first */
   #asked = () => []
-  /** @type {((payload: import('../lens/document-editor/prosemirror-editor.js').PastePayload) => Promise<string[]>)|null}
+  /** @type {((payload: import('../lens/document-editor/prosemirror-editor.js').PastePayload) => Promise<boolean>)|null}
    *  who attaches what a draft cannot paste */
   #attachPaste = null
 
@@ -189,9 +190,9 @@ export class ComposerMount {
 
   /**
    * Says who attaches a paste a draft cannot take (an image, or a clipboard the
-   * page could not read): `attach` resolves the titles it attached under. Without
+   * page could not read): `attach` resolves whether it attached anything. Without
    * one, such a paste goes native.
-   * @param {(payload: import('../lens/document-editor/prosemirror-editor.js').PastePayload) => Promise<string[]>} attach
+   * @param {(payload: import('../lens/document-editor/prosemirror-editor.js').PastePayload) => Promise<boolean>} attach
    */
   attachPasteWith(attach) {
     this.#attachPaste = attach
@@ -247,11 +248,9 @@ export class ComposerMount {
   /** Tells the draft which documents it has attached, so every `@Title` token
    *  naming one is marked where it was written. Which tokens those are is the
    *  host's reading of the draft, so the host is what says this.
-   *  A title paired with a picture has the picture drawn at its token.
-   *  @param {ReadonlyArray<string|undefined>} titles
-   *  @param {Readonly<Record<string, string>>} [pictures] title → served picture URL */
-  setMentionTitles(titles, pictures) {
-    if (this.#editor) this.#editor.setMentionTitles(titles, pictures)
+   *  @param {ReadonlyArray<string|undefined>} titles */
+  setMentionTitles(titles) {
+    if (this.#editor) this.#editor.setMentionTitles(titles)
   }
 
   /** Tells the draft which command it currently resolves to, so its leading
@@ -328,7 +327,7 @@ export class ComposerMount {
    * THE WALK'S INVERSE: a question's elements as the draft blocks they are
    * written as, in order and without ids. A code element is the prose block
    * wholly fenced that it is harvested from; a reference is the block it is, its
-   * attrs as the element holds them. An element of any other kind is one a
+   * attrs as the element holds them, an attached image drawn as its picture. An element of any other kind is one a
    * draft cannot hold, and it is left out.
    * @param {ReadonlyArray<QuestionElement>} elements
    * @returns {Array<{kind: string, attrs: Record<string, any>}>}
@@ -340,7 +339,7 @@ export class ComposerMount {
       const { id: _id, ...attrs } = element.attrs || {}
       if (element.kind === 'prose') blocks.push({ kind: 'prose', attrs: { content: String(attrs.content || '') } })
       else if (element.kind === 'code') blocks.push({ kind: 'prose', attrs: { content: '```' + String(attrs.language || '') + '\n' + String(attrs.source || '') + '\n```' } })
-      else if (element.kind === 'reference') blocks.push({ kind: 'reference', attrs: attrs })
+      else if (element.kind === 'reference') blocks.push({ kind: 'reference', attrs: ComposerAttachments.draftAttrsOf(attrs) })
     }
     return blocks
   }
@@ -388,17 +387,27 @@ export class ComposerMount {
     const editor = this.open()
     if (editor) editor.flushSave()
     const draft = this.#placeNow().draft
-    const caret = editor ? editor.getSelectionContext().blockId : null
-    draft.requestAddBlock(element.kind, Object.assign({}, element.attrs, { id: Ident.mint() }), this.#anchorFor(draft, caret))
+    draft.requestAddBlock(element.kind, Object.assign({}, element.attrs, { id: Ident.mint() }), this.#anchorFor(draft))
     this.#notify(this.#changeListeners)
   }
 
   /**
-   * What a block put in at the caret is anchored after.
-   * @param {InMemoryContainerProvider} draft @param {string|null|undefined} caret the block the caret is in
+   * Where a block put in at the caret goes, read the way `insert` reads it: the
+   * draft is flushed first, so the caret's block is one the draft holds.
    * @returns {string|null|undefined} a block id, null for the front, undefined to append
    */
-  #anchorFor(draft, caret) {
+  anchor() {
+    if (this.#editor) this.#editor.flushSave()
+    return this.#anchorFor(this.#placeNow().draft)
+  }
+
+  /**
+   * What a block put in at the caret is anchored after.
+   * @param {InMemoryContainerProvider} draft
+   * @returns {string|null|undefined} a block id, null for the front, undefined to append
+   */
+  #anchorFor(draft) {
+    const caret = this.#editor ? this.#editor.getSelectionContext().blockId : null
     const order = draft.getOrder()
     const at = caret ? order.indexOf(caret) : -1
     if (at < 0) return undefined
