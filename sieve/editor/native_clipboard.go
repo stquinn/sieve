@@ -52,28 +52,41 @@ func (es *EditorService) SetNativeClipboard(c NativeClipboardPort) {
 // an ordinary paste, so the registry claims it for smart-image exactly as a
 // browser's copy-image does.
 func (es *EditorService) HandleNativeClipboard(uuid string, index int) block.PasteResult {
+	files, entries := es.readClipboard(uuid)
+	switch {
+	case len(files) > 0:
+		return es.ingestFiles(uuid, files, index)
+	case len(entries) > 0:
+		return es.HandlePaste(uuid, entries, index)
+	}
+	return block.PasteNothing()
+}
+
+// readClipboard reads the OS clipboard as what it holds: the files a copied file
+// list names, or else the views of the one thing copied. Both are empty when no
+// clipboard is wired, it cannot be read, or it holds nothing usable.
+func (es *EditorService) readClipboard(container string) (files []droppedFile, entries []block.ContentEntry) {
 	es.mu.RLock()
 	clip := es.clipboard
 	es.mu.RUnlock()
 	if clip == nil {
-		return block.PasteNothing()
+		return nil, nil
 	}
 	entries, err := clip.Entries()
 	if err != nil {
-		logger.Warn("native-clipboard: read failed", "uuid", uuid, "err", err)
-		return block.PasteNothing()
+		logger.Warn("native-clipboard: read failed", "container", container, "err", err)
+		return nil, nil
 	}
 	if len(entries) == 0 {
-		return block.PasteNothing()
+		return nil, nil
 	}
 	if base, _, err := mime.ParseMediaType(entries[0].MIMEType); err == nil && base == "text/uri-list" {
-		var files []droppedFile
 		for _, e := range entries {
 			files = append(files, uriList(e.Content).files()...)
 		}
-		return es.ingestFiles(uuid, files, index)
+		return files, nil
 	}
-	return es.HandlePaste(uuid, entries, index)
+	return nil, entries
 }
 
 // DraftPaste builds the blocks a paste into a draft makes, without placing them
@@ -123,31 +136,16 @@ var draftKinds = [...]string{"smart-image"}
 // ceiling, and anything else as the one item its views describe. Which kind any
 // of it makes is DraftPaste's call.
 func (es *EditorService) nativeItems(container string) [][]block.ContentEntry {
-	es.mu.RLock()
-	clip := es.clipboard
-	es.mu.RUnlock()
-	if clip == nil {
-		return nil
-	}
-	entries, err := clip.Entries()
-	if err != nil {
-		logger.Warn("draft-paste: clipboard read failed", "container", container, "err", err)
-		return nil
-	}
-	if len(entries) == 0 {
-		return nil
-	}
-	if base, _, err := mime.ParseMediaType(entries[0].MIMEType); err != nil || base != "text/uri-list" {
+	files, entries := es.readClipboard(container)
+	if len(entries) > 0 {
 		return [][]block.ContentEntry{entries}
 	}
 	ceiling := es.attachmentCeiling()
-	var files [][]block.ContentEntry
-	for _, e := range entries {
-		for _, f := range uriList(e.Content).files() {
-			if entry, ok := f.entry(ceiling); ok {
-				files = append(files, []block.ContentEntry{entry})
-			}
+	var items [][]block.ContentEntry
+	for _, f := range files {
+		if entry, ok := f.entry(ceiling); ok {
+			items = append(items, []block.ContentEntry{entry})
 		}
 	}
-	return files
+	return items
 }
