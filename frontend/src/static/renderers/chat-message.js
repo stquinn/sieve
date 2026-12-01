@@ -2,7 +2,7 @@
 // ChatMessage: one message of a chat's thread, either side of an exchange. A
 // QUESTION message is my move: right, in the speaker surface, its blocks by kind
 // and what it was handed docked under it as chips; what it is about has no
-// entry. Its images stand outside the speaker surface, right-aligned above it,
+// entry. Its images stand outside the speaker surface, right-aligned below it,
 // and a question of images alone draws no surface: its smart-image blocks, and
 // the pictures it was handed (`ReferenceRenderer.pictureOf`) drawn as
 // smart-images after them. The surface is wider while it
@@ -96,7 +96,7 @@ export class ChatMessage {
   /** The class of a message the reader was just taken to. */
   static REVEALED_CLASS = 'chat-message--revealed'
 
-  /** The kinds a question draws outside its speaker surface, above it. */
+  /** The kinds a question draws outside its speaker surface, below it. */
   static MEDIA_KINDS = Object.freeze(['smart-image'])
 
   /** The kinds that widen a question's speaker surface; a table in prose does too. */
@@ -135,7 +135,7 @@ export class ChatMessage {
   /** @type {HTMLElement} */ #body
   /** @type {HTMLElement|null} */ #attachments = null
   /** @type {HTMLElement|null} a question's speaker surface */ #bubble = null
-  /** @type {HTMLElement|null} a question's images, above its surface */ #media = null
+  /** @type {HTMLElement|null} a question's images, below its surface */ #media = null
   /** @type {QuestionListView|null} */ #mediaView = null
   /** @type {HTMLElement|null} */ #status = null
   /** @type {HTMLElement} */ #meta
@@ -195,7 +195,7 @@ export class ChatMessage {
       this.#bubble = ChatMessage.#part('div', 'bubble')
       this.#attachments = ChatMessage.#part('div', 'attachments')
       this.#bubble.append(this.#body, this.#attachments)
-      root.append(this.#media, this.#bubble)
+      root.append(this.#bubble, this.#media)
     } else {
       this.#status = ChatMessage.#part('div', 'status')
       root.append(this.#body, this.#status)
