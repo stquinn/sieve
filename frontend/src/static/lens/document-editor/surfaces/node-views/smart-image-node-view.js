@@ -11,8 +11,45 @@ import { DiagramRenderer } from '../../../../renderers/diagram-renderer.js'
 import { SmartImageRenderer } from '../../../../renderers/smart-image-renderer.js'
 import { ImageClipboard } from '../../../../renderers/copy-image.js'
 
+// The SmartImageRenderers alive in any editor, by block id. One id can be drawn
+// by more than one editor at once, so each id holds a set, and find() prefers
+// the renderer inside the editor that asked.
+class LiveSmartImages {
+  /** @type {Map<string, Set<SmartImageRenderer>>} */ #byId = new Map()
+
+  /** @param {string} id @param {SmartImageRenderer} r */
+  track(id, r) {
+    if (!id) return
+    let set = this.#byId.get(id)
+    if (!set) this.#byId.set(id, set = new Set())
+    set.add(r)
+  }
+
+  /** @param {string} id @param {SmartImageRenderer} r */
+  untrack(id, r) {
+    const set = id ? this.#byId.get(id) : undefined
+    if (!set) return
+    set.delete(r)
+    if (set.size === 0) this.#byId.delete(id)
+  }
+
+  /** @param {string} id @param {HTMLElement} [scope] @returns {SmartImageRenderer|null} */
+  find(id, scope) {
+    const set = id ? this.#byId.get(id) : undefined
+    if (!set) return null
+    let any = null
+    for (const r of set) {
+      if (scope && r.root && scope.contains(r.root)) return r
+      any = any || r
+    }
+    return any
+  }
+}
+
 ;(function () {
   'use strict'
+
+  var liveRenderers = new LiveSmartImages()
 
   function makeNodeView(node, editorPane, getPos, ctx) {
     var nodeTypeName = 'sieve-smart-image'
@@ -28,17 +65,22 @@ import { ImageClipboard } from '../../../../renderers/copy-image.js'
     var renderer = new SmartImageRenderer(blockFor(node), ctx.provider || null, undefined, ctx.renderOptions)
 
     var dom = renderer.render()
+    liveRenderers.track(currentAttrs.id, renderer)
 
     return {
       dom: dom,
       renderer: renderer,   // marks this a MIGRATED kind for the seam's branch
       update: function (updatedNode) {
         if (updatedNode.type.name !== nodeTypeName) return false
+        var prevId = currentAttrs.id
         currentAttrs = updatedNode.attrs
+        if (prevId !== currentAttrs.id) liveRenderers.untrack(prevId, renderer)
+        liveRenderers.track(currentAttrs.id, renderer)
         renderer.update(blockFor(updatedNode))
         return true
       },
       destroy: function () {
+        liveRenderers.untrack(currentAttrs.id, renderer)
         renderer.destroy()
       },
     }
@@ -84,20 +126,9 @@ import { ImageClipboard } from '../../../../renderers/copy-image.js'
       return { contextLabel: 'Image', imageIds: node.attrs.id ? [node.attrs.id] : [] }
     },
 
-    // A fresh <img> at the resolved src. Null while the asset job is
-    // PENDING/DISPATCHED or errored — there is nothing meaningful to show yet.
-    getExpandContent: function (node, _dom) {
-      if (!node || !node.attrs || !node.attrs.src) return null
-      var status = node.attrs.status || 'PENDING'
-      if (status === 'PENDING' || status === 'DISPATCHED' || status === 'ERROR' || status === 'TIMEOUT') return null
-      var img = document.createElement('img')
-      // getExpandContent receives (node, dom), not the block ctx, so the uuid comes
-      // from window.sieveWorkspace.activeEditor: a document is only ever open in
-      // the single active tab, so that IS this block's editor.
-      var activeEditor = window.sieveWorkspace && window.sieveWorkspace.activeEditor
-      img.src = SmartImageRenderer.resolveSrc(node.attrs.src, activeEditor && activeEditor.uuid)
-      img.alt = node.attrs.alt || ''
-      return { element: img, title: node.attrs.alt || 'Image', mode: 'media' }
+    getExpandContent: function (node, dom) {
+      var r = node && node.attrs && liveRenderers.find(node.attrs.id, dom)
+      return r ? r.expandContent() : null
     },
 
 

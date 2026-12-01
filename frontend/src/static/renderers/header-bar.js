@@ -60,10 +60,25 @@ export function segmentedToggle(options, activeValue, onChange) {
  */
 export function expandButton(iconHtml, onClick) {
   const xb = document.createElement('button')
+  xb.type = 'button'
   xb.className = 'sieve-block__expand-btn'
   xb.setAttribute('aria-label', 'Expand')
   xb.innerHTML = iconHtml || '⤢'
-  xb.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); onClick() })
+  xb.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return
+    e.preventDefault(); e.stopPropagation()
+    onClick()
+  })
+  xb.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault(); e.stopPropagation()
+      onClick()
+    }
+  })
+  xb.addEventListener('click', (e) => {
+    e.preventDefault(); e.stopPropagation()
+    if (e.detail === 0) onClick()
+  })
   return xb
 }
 

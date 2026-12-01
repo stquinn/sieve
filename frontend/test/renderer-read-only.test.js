@@ -119,12 +119,13 @@ describe('the kinds that honour it', () => {
     }
   })
 
-  it('smart image: the image and its status stay, the resize handles go', () => {
+  it('smart image: the image, its status and its expand button stay, the resize handles go', () => {
     const block = new SieveBlock('smart-image', { id: 'i1', src: 'sieve://c/chart.png', width: '4', height: '3', status: 'COMPLETE' })
     expect(new SmartImageRenderer(block).render().querySelectorAll('.image-resizer').length).toBe(3)
     const record = new SmartImageRenderer(block, null, undefined, READ_ONLY).render()
     expect(record.querySelector('img')).toBeTruthy()
     expect(record.querySelector('.smart-image-status')).toBeTruthy()
+    expect(record.querySelector('.sieve-block__expand-btn')).toBeTruthy()
     expect(record.querySelectorAll('.image-resizer').length).toBe(0)
   })
 
