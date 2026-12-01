@@ -368,4 +368,26 @@ describe('SmartImageNodeView.getExpandContent', () => {
     view.destroy()
     expect(adapter.getExpandContent(node({ src: 'cat.png', status: 'COMPLETE' }))).toBeNull()
   })
+
+  it('resolves the renderer inside the asking editor when two editors draw the same block id', () => {
+    const node = (/** @type {Record<string, any>} */ attrs) => ({
+      type: { name: 'sieve-smart-image' },
+      attrs: Object.assign({ id: 'im-nv-2', kind: 'smart-image', alt: 'Twin' }, attrs),
+    })
+    const ctxFor = (/** @type {string} */ uuid) => ({ provider: null, getEditor: () => ({ uuid }), renderOptions: { readOnly: false } })
+    const editorA = document.createElement('div'), editorB = document.createElement('div')
+    const viewA = adapter.makeNodeView(node({ src: 'a.png' }), {}, () => 0, ctxFor('doc-a'))
+    const viewB = adapter.makeNodeView(node({ src: 'b.png' }), {}, () => 0, ctxFor('doc-b'))
+    editorA.appendChild(viewA.dom); editorB.appendChild(viewB.dom)
+
+    expect(adapter.getExpandContent(node({ src: 'a.png' }), editorA).element.getAttribute('src')).toBe('/ui/assets/doc-a/a.png')
+    expect(adapter.getExpandContent(node({ src: 'b.png' }), editorB).element.getAttribute('src')).toBe('/ui/assets/doc-b/b.png')
+
+    // Destroying one editor's view leaves the other's renderer reachable.
+    viewB.destroy()
+    expect(adapter.getExpandContent(node({ src: 'a.png' }), editorA)).not.toBeNull()
+    expect(adapter.getExpandContent(node({ src: 'a.png' }))).not.toBeNull()
+    viewA.destroy()
+    expect(adapter.getExpandContent(node({ src: 'a.png' }), editorA)).toBeNull()
+  })
 })

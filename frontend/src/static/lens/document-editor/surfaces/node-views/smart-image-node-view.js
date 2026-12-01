@@ -11,11 +11,45 @@ import { DiagramRenderer } from '../../../../renderers/diagram-renderer.js'
 import { SmartImageRenderer } from '../../../../renderers/smart-image-renderer.js'
 import { ImageClipboard } from '../../../../renderers/copy-image.js'
 
+// The SmartImageRenderers alive in any editor, by block id. One id can be drawn
+// by more than one editor at once, so each id holds a set, and find() prefers
+// the renderer inside the editor that asked.
+class LiveSmartImages {
+  /** @type {Map<string, Set<SmartImageRenderer>>} */ #byId = new Map()
+
+  /** @param {string} id @param {SmartImageRenderer} r */
+  track(id, r) {
+    if (!id) return
+    let set = this.#byId.get(id)
+    if (!set) this.#byId.set(id, set = new Set())
+    set.add(r)
+  }
+
+  /** @param {string} id @param {SmartImageRenderer} r */
+  untrack(id, r) {
+    const set = id ? this.#byId.get(id) : undefined
+    if (!set) return
+    set.delete(r)
+    if (set.size === 0) this.#byId.delete(id)
+  }
+
+  /** @param {string} id @param {HTMLElement} [scope] @returns {SmartImageRenderer|null} */
+  find(id, scope) {
+    const set = id ? this.#byId.get(id) : undefined
+    if (!set) return null
+    let any = null
+    for (const r of set) {
+      if (scope && r.root && scope.contains(r.root)) return r
+      any = any || r
+    }
+    return any
+  }
+}
+
 ;(function () {
   'use strict'
 
-  /** @type {Record<string, SmartImageRenderer>} */
-  var liveRenderers = {}
+  var liveRenderers = new LiveSmartImages()
 
   function makeNodeView(node, editorPane, getPos, ctx) {
     var nodeTypeName = 'sieve-smart-image'
@@ -31,7 +65,7 @@ import { ImageClipboard } from '../../../../renderers/copy-image.js'
     var renderer = new SmartImageRenderer(blockFor(node), ctx.provider || null, undefined, ctx.renderOptions)
 
     var dom = renderer.render()
-    if (currentAttrs.id) liveRenderers[currentAttrs.id] = renderer
+    liveRenderers.track(currentAttrs.id, renderer)
 
     return {
       dom: dom,
@@ -40,13 +74,13 @@ import { ImageClipboard } from '../../../../renderers/copy-image.js'
         if (updatedNode.type.name !== nodeTypeName) return false
         var prevId = currentAttrs.id
         currentAttrs = updatedNode.attrs
-        if (prevId && prevId !== currentAttrs.id && liveRenderers[prevId] === renderer) delete liveRenderers[prevId]
-        if (currentAttrs.id) liveRenderers[currentAttrs.id] = renderer
+        if (prevId !== currentAttrs.id) liveRenderers.untrack(prevId, renderer)
+        liveRenderers.track(currentAttrs.id, renderer)
         renderer.update(blockFor(updatedNode))
         return true
       },
       destroy: function () {
-        if (currentAttrs.id && liveRenderers[currentAttrs.id] === renderer) delete liveRenderers[currentAttrs.id]
+        liveRenderers.untrack(currentAttrs.id, renderer)
         renderer.destroy()
       },
     }
@@ -92,8 +126,8 @@ import { ImageClipboard } from '../../../../renderers/copy-image.js'
       return { contextLabel: 'Image', imageIds: node.attrs.id ? [node.attrs.id] : [] }
     },
 
-    getExpandContent: function (node) {
-      var r = node && node.attrs && liveRenderers[node.attrs.id]
+    getExpandContent: function (node, dom) {
+      var r = node && node.attrs && liveRenderers.find(node.attrs.id, dom)
       return r ? r.expandContent() : null
     },
 
