@@ -383,6 +383,7 @@ lenses and the chat lens draw it in the toolbar.
 - `CommandService`, a TENANT of it: slash-command dispatch, correlation-id ack routing,
   cancellation.
 - `MentionService`, another tenant: the `@` picker's `mention-query` / `mention-result` typeahead.
+- `AttachmentPaste`, another tenant: the composer's `attach-paste` / `attach-pasted`. A paste the draft cannot take (an image, or a clipboard the page cannot read) is kept as assets of the container being asked; `AskPanel` adds each as an attachment and the composer writes its `@` token.
 - `InvalidationService`, the push tenant: claims `invalidate` / `jobs-changed` /
   `container-deleted` and re-dispatches them as DOM events.
 - `SpellControl`, a SENDER, not a tenant: outbound-only `spell-ignore` / `spell-learn` verbs plus
