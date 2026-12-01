@@ -183,15 +183,15 @@ export class ReferenceRenderer extends BlockRenderer {
   /**
    * The smart-image attrs that draw the picture a reference holds, or null when
    * it holds none (`imageUrlFor`): its address as the source, its label as the
-   * alt text, and the size its face caches.
+   * alt text, the size its face caches, and NO_JOB: no job describes it.
    * @param {ReferencePayload} payload
-   * @returns {{src: string, alt: string, width?: string, height?: string}|null}
+   * @returns {{src: string, alt: string, status: string, width?: string, height?: string}|null}
    */
   static pictureOf(payload) {
     if (!ReferenceRenderer.imageUrlFor(payload)) return null
     const face = ReferenceRenderer.faceOf(payload)
-    /** @type {{src: string, alt: string, width?: string, height?: string}} */
-    const attrs = { src: String((payload || {}).uri || '').trim(), alt: ReferenceRenderer.labelFor(payload) }
+    /** @type {{src: string, alt: string, status: string, width?: string, height?: string}} */
+    const attrs = { src: String((payload || {}).uri || '').trim(), alt: ReferenceRenderer.labelFor(payload), status: StatusBadge.NO_JOB }
     const width = String(face.width || '').trim(), height = String(face.height || '').trim()
     if (width && height) { attrs.width = width; attrs.height = height }
     return attrs

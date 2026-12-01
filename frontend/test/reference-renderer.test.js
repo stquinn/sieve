@@ -20,6 +20,7 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { ReferenceRenderer } from '../src/static/renderers/reference-renderer.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
+import { StatusBadge } from '../src/static/renderers/status-badge.js'
 
 /** @param {object} payload */
 function blk(payload) { return new SieveBlock('reference', payload) }
@@ -389,9 +390,15 @@ describe('ReferenceRenderer — drawn as a picture (#297)', () => {
     expect(dom.classList.contains('reference-block--picture')).toBe(true)
   })
 
+  it('draws no status on it, since no job ever describes a picture it holds', () => {
+    const badge = /** @type {HTMLElement} */ (mount({ ...SHOT, status: '', createdAt: '' }).dom.querySelector('.smart-image-status'))
+    expect(badge.textContent).toBe('')
+    expect(badge.classList.contains('smart-image-status--error')).toBe(false)
+  })
+
   it.each([
-    ['sizes it from its cached width and height', withFace(SHOT, { width: '640', height: '480' }), { src: SHOT.uri, alt: 'pasted.png', width: '640', height: '480' }, '640px'],
-    ['leaves it unsized without them', SHOT, { src: SHOT.uri, alt: 'pasted.png' }, ''],
+    ['sizes it from its cached width and height', withFace(SHOT, { width: '640', height: '480' }), { src: SHOT.uri, alt: 'pasted.png', status: StatusBadge.NO_JOB, width: '640', height: '480' }, '640px'],
+    ['leaves it unsized without them', SHOT, { src: SHOT.uri, alt: 'pasted.png', status: StatusBadge.NO_JOB }, ''],
   ])('%s', (_name, payload, attrs, width) => {
     expect(ReferenceRenderer.pictureOf(payload)).toEqual(attrs)
     expect(/** @type {HTMLImageElement} */ (pictureOf(mount(payload).dom)).style.width).toBe(width)

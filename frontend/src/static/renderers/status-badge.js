@@ -9,11 +9,14 @@
 
 import { isJobStale } from './job-status.js'
 
-/** @typedef {'pending'|'stale'|'complete'|'timeout'|'error'} StatusBadgeState */
+/** @typedef {'none'|'pending'|'stale'|'complete'|'timeout'|'error'} StatusBadgeState */
 
 export class StatusBadge {
+  /** The status of something no job works on: it classifies as 'none' and draws no badge. A missing status is not this; it reads as PENDING. */
+  static NO_JOB = 'NONE'
+
   /**
-   * Classifies a block's job-lifecycle status into one of five buckets. 'stale'
+   * Classifies a block's job-lifecycle status into one of six buckets: NO_JOB is 'none'. 'stale'
    * means "was PENDING/DISPATCHED, but the server has no record of it AND the
    * CLI-timeout threshold has passed" — see isJobStale in ./job-status.js.
    * @param {string} [status]
@@ -23,6 +26,7 @@ export class StatusBadge {
    */
   static classify(status, createdAt, id) {
     const s = status || 'PENDING'
+    if (s === StatusBadge.NO_JOB) return 'none'
     if (s === 'PENDING' || s === 'DISPATCHED') {
       return isJobStale(createdAt, id) ? 'stale' : 'pending'
     }
