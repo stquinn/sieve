@@ -20,7 +20,6 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { ReferenceRenderer } from '../src/static/renderers/reference-renderer.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
-import { StatusBadge } from '../src/static/renderers/status-badge.js'
 
 /** @param {object} payload */
 function blk(payload) { return new SieveBlock('reference', payload) }
@@ -368,48 +367,6 @@ describe('ReferenceRenderer — drawn as a quote', () => {
   it('reads its quote only when drawn as one', () => {
     expect(ReferenceRenderer.quoteOf(QUOTE)).toBe('look:\n```go\nx := 1')
     expect(ReferenceRenderer.quoteOf({ ...QUOTE, displayAs: '' })).toBe('')
-  })
-})
-
-describe('ReferenceRenderer — drawn as a picture (#297)', () => {
-  const SHOT = {
-    id: 'ref-4', uri: 'sieve://0198c1a0-0000-7000-8000-0000000000c1/pasted.png',
-    rel: 'attach', displayAs: ReferenceRenderer.DisplayAs.PICTURE,
-    cache: { title: 'pasted.png', mime: 'image/png', target: 'asset', bytes: '70' },
-    status: 'COMPLETE', error: '', createdAt: '2026-08-19T10:00:00Z',
-  }
-  const pictureOf = (/** @type {HTMLElement} */ dom) => /** @type {HTMLImageElement|null} */ (dom.querySelector('.reference-block__line > .image-block img'))
-
-  it('draws the image it holds as a read-only smart-image, named by its title, and no chip', () => {
-    const { dom } = mount(SHOT)
-    const img = /** @type {HTMLImageElement} */ (pictureOf(dom))
-    expect(img.getAttribute('src')).toBe(ReferenceRenderer.imageUrlFor(SHOT))
-    expect(img.alt).toBe('pasted.png')
-    expect(dom.querySelector('.image-resizer')).toBeNull()
-    expect(chipOf(dom)).toBeNull()
-    expect(dom.classList.contains('reference-block--picture')).toBe(true)
-  })
-
-  it('draws no status on it, since no job ever describes a picture it holds', () => {
-    const badge = /** @type {HTMLElement} */ (mount({ ...SHOT, status: '', createdAt: '' }).dom.querySelector('.smart-image-status'))
-    expect(badge.textContent).toBe('')
-    expect(badge.classList.contains('smart-image-status--error')).toBe(false)
-  })
-
-  it.each([
-    ['sizes it from its cached width and height', withFace(SHOT, { width: '640', height: '480' }), { src: SHOT.uri, alt: 'pasted.png', status: StatusBadge.NO_JOB, width: '640', height: '480' }, '640px'],
-    ['leaves it unsized without them', SHOT, { src: SHOT.uri, alt: 'pasted.png', status: StatusBadge.NO_JOB }, ''],
-  ])('%s', (_name, payload, attrs, width) => {
-    expect(ReferenceRenderer.pictureOf(payload)).toEqual(attrs)
-    expect(/** @type {HTMLImageElement} */ (pictureOf(mount(payload).dom)).style.width).toBe(width)
-  })
-
-  it.each([
-    ['not drawn as one', { ...SHOT, displayAs: '' }],
-    ['drawn as one but holding no image', withFace(SHOT, { mime: 'application/pdf' })],
-  ])('a reference %s is its chip', (_name, payload) => {
-    const { dom } = mount(payload)
-    expect([!!pictureOf(dom), !!chipOf(dom)]).toEqual([false, true])
   })
 })
 

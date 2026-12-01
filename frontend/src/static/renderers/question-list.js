@@ -40,13 +40,9 @@ import { ReferenceRenderer } from './reference-renderer.js'
 
 /** A Sieve coordinate, read. @typedef {{container: string, leaf: string, version: number}} QuestionAddress */
 
-/** The face of an asset an attachment holds: its mime, its size and, for an
- *  image, its own width and height in pixels.
- * @typedef {{ mime: string, bytes?: number, width?: number, height?: number }} HeldFace */
-
 /** An attachment as the composer holds it — the address is the truth, the title
- *  is the echo that labels it, and `held` is the face of an asset it holds.
- * @typedef {{ uri: string, title?: string, held?: HeldFace }} AttachmentEntry */
+ *  is the echo that labels it.
+ * @typedef {{ uri: string, title?: string }} AttachmentEntry */
 
 /** The roles a composer gesture declares. `target` is material the question is
  *  ABOUT; `attach` is material the turn was HANDED. */
@@ -132,7 +128,7 @@ export class QuestionList {
    */
   attach(entries) {
     for (const entry of entries || []) {
-      const element = QuestionList.attachment(entry && entry.uri, entry && entry.title, entry && entry.held)
+      const element = QuestionList.attachment(entry && entry.uri, entry && entry.title)
       if (element) this.#elements.push(element)
     }
     return this
@@ -143,31 +139,18 @@ export class QuestionList {
    * `attach` stamp, and the title as its cached face. THE SINGLE DEFINITION of
    * the shape, so a composer holding the element as its own truth and a scalar
    * ask minting one at send produce the same value. An entry with no address is
-   * not an attachment. `held` is the face of an asset the attachment holds:
-   * its mime and size are cached with `target: asset`, as on any held file, and an
-   * image's width and height beside them.
+   * not an attachment.
    * @param {any} uri
    * @param {any} [title]
-   * @param {HeldFace|null} [held]
    * @returns {QuestionElement|null}
    */
-  static attachment(uri, title, held) {
+  static attachment(uri, title) {
     const address = String(uri == null ? '' : uri).trim()
     if (!address) return null
     /** @type {Record<string, any>} */
     const attrs = { uri: address, rel: QuestionRel.ATTACH }
     const face = String(title == null ? '' : title).trim()
-    /** @type {Record<string, any>} */
-    const cache = {}
-    if (face) cache.title = face
-    const mime = String((held && held.mime) || '').trim()
-    if (mime) {
-      cache.mime = mime
-      cache.target = 'asset'
-      if (held && held.bytes != null) cache.bytes = String(held.bytes)
-      if (held && held.width && held.height) { cache.width = String(held.width); cache.height = String(held.height) }
-    }
-    if (Object.keys(cache).length) attrs.cache = cache
+    if (face) attrs.cache = { title: face }
     return { kind: KIND_REFERENCE, attrs: attrs }
   }
 
@@ -237,15 +220,7 @@ export class QuestionList {
     if (!el || el.kind !== KIND_REFERENCE) return null
     const attrs = el.attrs || {}
     if (attrs.rel !== QuestionRel.ATTACH) return null
-    const cache = attrs.cache || {}
-    /** @type {AttachmentEntry} */
-    const entry = { uri: String(attrs.uri || ''), title: String(cache.title || '') }
-    if (cache.target === 'asset' && cache.mime) {
-      entry.held = { mime: String(cache.mime) }
-      if (cache.bytes != null && cache.bytes !== '') entry.held.bytes = Number(cache.bytes)
-      if (Number(cache.width) > 0 && Number(cache.height) > 0) { entry.held.width = Number(cache.width); entry.held.height = Number(cache.height) }
-    }
-    return entry
+    return { uri: String(attrs.uri || ''), title: String((attrs.cache && attrs.cache.title) || '') }
   }
 
   /** @returns {QuestionElement[]} the list as minted, in gesture order */

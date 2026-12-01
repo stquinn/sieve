@@ -1485,24 +1485,24 @@ export class WysiwygSurface extends AbstractSurface {
       }
     }
 
-    if (!this.#pasteProvider() && /** @type {any} */ (this.#host).takesPastedAttachments) {
-      return this.#offerAttachment(event, html, text)
+    if (!this.#pasteProvider() && /** @type {any} */ (this.#host).takesDraftPaste) {
+      return this.#offerToDraft(event, html, text)
     }
 
     return false
   }
 
   /**
-   * Offers the lens a paste its container cannot take: one carrying an image
-   * file, or a clipboard the page cannot read at all (a desktop screenshot, see
-   * `#offersNothing`). Anything else, a multi-block slice among them, is left to
-   * the native paste. When the lens declines, the text the page could read is
-   * pasted natively.
+   * Offers a draft's lens a paste its container cannot place: one carrying an
+   * image file, each file an item of its own, or a clipboard the page cannot
+   * read at all (a desktop screenshot, see `#offersNothing`). Anything else, a
+   * multi-block slice among them, is left to the native paste. When the lens
+   * declines, the text the page could read is pasted natively.
    * @param {ClipboardEvent} event
    * @param {string} html @param {string} text
    * @returns {boolean} whether the gesture was claimed
    */
-  #offerAttachment(event, html, text) {
+  #offerToDraft(event, html, text) {
     const transfer = /** @type {DataTransfer} */ (event.clipboardData)
     const nothing = WysiwygSurface.#offersNothing(transfer)
     const images = Array.from(transfer.items || [])
@@ -1515,12 +1515,12 @@ export class WysiwygSurface extends AbstractSurface {
     const offered = nothing
       ? Promise.resolve({ native: true })
       : Promise.all(images.map((f) => WysiwygSurface.#readFile(/** @type {File} */ (f))))
-        .then((read) => ({ entries: read.filter((r) => r !== null) }))
+        .then((read) => ({ items: read.flatMap((r) => r ? [[r]] : []) }))
     offered
-      .then((payload) => host.pasteAttachment(payload))
+      .then((payload) => host.pasteIntoDraft(payload))
       .then((took) => { if (!took && (html || text)) this.#replayNatively(html, text) })
       .catch((err) => {
-        console.error('[wysiwyg-surface] attachment paste failed', err)
+        console.error('[wysiwyg-surface] draft paste failed', err)
         if (html || text) this.#replayNatively(html, text)
       })
     return true

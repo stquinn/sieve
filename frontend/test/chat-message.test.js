@@ -8,7 +8,6 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest'
 import MarkdownIt from 'markdown-it'
 import { ChatMessage } from '../src/static/renderers/chat-message.js'
-import { QuestionList } from '../src/static/renderers/question-list.js'
 import { PendingSlot } from '../src/static/renderers/pending-slot.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
 import { ChatShowcase } from './helpers/chat-showcase.js'
@@ -143,24 +142,6 @@ describe('ChatMessage — the two sides', () => {
     expect(chips.map((c) => c.textContent)).toEqual(['📄fence-cases.log'])
   })
 
-  it('draws an attached picture as a smart-image in the image row, at its own size, beside a note still drawn as its chip (#297)', () => {
-    const shot = 'sieve://' + CHAT + '/pasted.png'
-    const picture = QuestionList.attachment(shot, 'pasted.png', { mime: 'image/png', bytes: 70, width: 640, height: 480 })
-    const note = QuestionList.attachment('sieve://0198c1a0-0000-7000-8000-00000000d0c1', 'Auth Design')
-    const { el } = drawn(Q, { question: [prose('What is in this?'), image(), picture, note] })
-    const media = /** @type {HTMLElement} */ (el.querySelector('.chat-message__media'))
-    expect(Array.from(media.children).map((r) => r.getAttribute('data-kind'))).toEqual(['smart-image', 'smart-image'])
-    const img = /** @type {HTMLImageElement} */ (media.children[1].querySelector('img'))
-    expect(img.getAttribute('src')).toContain(CHAT)
-    expect(img.getAttribute('src')).toContain('pasted.png')
-    expect(img.alt).toBe('pasted.png')
-    expect(img.style.width).toBe('640px')
-    expect(media.children[1].querySelector('.smart-image-status')?.textContent).toBe('')
-    const bubble = /** @type {HTMLElement} */ (el.querySelector('.chat-message__bubble'))
-    expect(bubble.querySelector('img')).toBeNull()
-    expect(Array.from(bubble.querySelectorAll('.sieve-reference-chip__label')).map((c) => c.textContent)).toEqual(['Auth Design'])
-  })
-
   it.each([
     ['the bubble', /\.chat-message__bubble \{[^}]*min-width: 0;[^}]*overflow-wrap: anywhere;/],
     ['the answer', /\.chat-message--answer > \.chat-message__body \{[^}]*min-width: 0;[^}]*overflow-wrap: anywhere;/],
@@ -190,7 +171,6 @@ describe('ChatMessage — the two sides', () => {
 
   it.each([
     ['images alone draw no bubble', [image()], true, false],
-    ['a pasted picture alone draws no bubble', [QuestionList.attachment('sieve://' + CHAT + '/pasted.png', 'pasted.png', { mime: 'image/png' })], true, false],
     ['words alone draw no image row', [prose('Why?')], false, true],
   ])('%s', (_name, question, bubbleHidden, mediaHidden) => {
     const { el } = drawn(Q, { question })

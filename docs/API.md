@@ -97,9 +97,9 @@ alone, so the token appears in no response header.
 
 | Type | Payload | Correlated on | Purpose |
 |---|---|---|---|
-| `attach-paste` | `protocol.AttachPasteFrame` | `correlationId` | AttachPasteFrame asks the server to keep what a composer paste carries as assets of Container. |
 | `command` | `protocol.CommandFrame` | `correlationId` | CommandFrame dispatches one slash command. |
 | `command-cancel` | `protocol.CommandCancelFrame` | `correlationId` | CommandCancelFrame cancels an in-flight command by its correlation id. |
+| `draft-paste` | `protocol.DraftPasteFrame` | `correlationId` | DraftPasteFrame asks the server for the blocks a paste into a draft makes. |
 | `feature-control` | `protocol.FeatureControlFrame` | — | FeatureControlFrame switches one text-service feature on or off, and says what it is to work with. |
 | `ink-page-drawn` | `protocol.InkPageDrawnFrame` | `correlationId` | InkPageDrawnFrame answers an ink-draw-page with the page as a PNG, or why it could not be drawn. |
 | `mention-query` | `protocol.MentionQueryFrame` | `correlationId` | MentionQueryFrame is the `@`-picker's typeahead question. |
@@ -113,10 +113,10 @@ alone, so the token appears in no response header.
 
 | Type | Payload | Correlated on | Purpose |
 |---|---|---|---|
-| `attach-pasted` | `protocol.AttachPastedFrame` | `correlationId` | AttachPastedFrame answers an attach-paste. |
 | `command-result` | `protocol.CommandResultFrame` | `correlationId` | CommandResultFrame reports one step of a command's lifecycle. |
 | `container-deleted` | `protocol.ContainerDeletedFrame` | — | ContainerDeletedFrame is NEWS, not an instruction: the container it names is already gone from the store, and every workspace socket hears so. |
 | `container-saved` | `protocol.ContainerSavedFrame` | — | ContainerSavedFrame is NEWS: the container it names has just reached disk, and every workspace socket hears so. |
+| `draft-pasted` | `protocol.DraftPastedFrame` | `correlationId` | DraftPastedFrame answers a draft-paste. |
 | `ink-draw-page` | `protocol.InkDrawPageFrame` | `correlationId` | InkDrawPageFrame asks one workspace client to draw a page of a Digital Note as a PNG, and is answered by an ink-page-drawn carrying the same correlation id. |
 | `invalidate` | `protocol.InvalidateFrame` | — | InvalidateFrame tells every connected workspace socket that a subject changed and the views showing it are stale. |
 | `jobs-changed` | `protocol.JobsChangedFrame` | — | JobsChangedFrame broadcasts the whole job snapshot whenever it changes. |
@@ -712,18 +712,6 @@ WysiwygContentFrame is the re-parsed block list the WYSIWYG editor mounts after 
 
 ### `workspace` channel
 
-#### `attach-paste` — client → server
-
-AttachPasteFrame asks the server to keep what a composer paste carries as assets of Container.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `correlationId` | `string` | yes |  |
-| `container` | `string` | yes | the container the question will be asked in; it owns the assets |
-| `entries` | `[]block.ContentEntry` | no | what the page could read: image data URIs, a file's name in context |
-| `native` | `bool` | no | the page could read nothing; the server reads the OS clipboard itself |
-
 #### `command` — client → server
 
 CommandFrame dispatches one slash command.
@@ -747,6 +735,18 @@ CommandCancelFrame cancels an in-flight command by its correlation id.
 |---|---|---|---|
 | `type` | `string` | yes |  |
 | `correlationId` | `string` | yes |  |
+
+#### `draft-paste` — client → server
+
+DraftPasteFrame asks the server for the blocks a paste into a draft makes.
+
+| Field | Go type | Required | Description |
+|---|---|---|---|
+| `type` | `string` | yes |  |
+| `correlationId` | `string` | yes |  |
+| `container` | `string` | yes | the container the draft will be sent to; it owns the assets |
+| `items` | `[][]block.ContentEntry` | no | what the page could read, one list of views per clipboard item: an image file is one view, its data URI with its name in context |
+| `native` | `bool` | no | the page could read nothing; the server reads the OS clipboard itself |
 
 #### `feature-control` — client → server
 
@@ -827,16 +827,6 @@ SpellLearnFrame adds a word to the user's durable dictionary, which survives a r
 | `type` | `string` | yes |  |
 | `word` | `string` | yes | the word as it was written; the server folds it to the form the dictionary is keyed by |
 
-#### `attach-pasted` — server → client
-
-AttachPastedFrame answers an attach-paste.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `correlationId` | `string` | yes |  |
-| `attachments` | `[]domain.HeldAsset` | yes | never null; each uri is the absolute sieve://{container}/{key} |
-
 #### `command-result` — server → client
 
 CommandResultFrame reports one step of a command's lifecycle.
@@ -868,6 +858,16 @@ ContainerSavedFrame is NEWS: the container it names has just reached disk, and e
 | `type` | `string` | yes |  |
 | `uuid` | `string` | yes | the container whose content just reached disk |
 | `version` | `int` | yes | the document version this save produced; 0 when the container keeps no version history |
+
+#### `draft-pasted` — server → client
+
+DraftPastedFrame answers a draft-paste.
+
+| Field | Go type | Required | Description |
+|---|---|---|---|
+| `type` | `string` | yes |  |
+| `correlationId` | `string` | yes |  |
+| `blocks` | `[]block.FrontendBlock` | yes | never null; in paste order, each a whole block of a kind a draft takes |
 
 #### `ink-draw-page` — server → client
 
@@ -1307,19 +1307,6 @@ Candidate is one hit of a search, and the one hit type every consumer reads: wha
 | `tags` | `[]string` | no |  |
 | `modified` | `string` | no |  |
 | `matched` | `domain.SearchFields` | no |  |
-
-### `domain.HeldAsset`
-
-HeldAsset is a newly kept asset offered as an attachment: its absolute address, the key it was kept under (which is its title), and the facts a reference caches about held bytes, with an image's own size, so the client can draw it before anything is fetched.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `uri` | `string` | yes | the absolute sieve://{container}/{key} |
-| `title` | `string` | yes | the key the asset was kept under |
-| `mime` | `string` | yes | the media type the bytes were decoded as |
-| `bytes` | `int` | yes | the asset's size |
-| `width` | `int` | no | the image's own width in pixels; absent when its format declares none Go can read |
-| `height` | `int` | no | the image's own height in pixels; absent with width |
 
 ### `domain.JobInfo`
 

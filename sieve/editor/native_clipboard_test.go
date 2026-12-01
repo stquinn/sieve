@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"sieve/ident"
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
@@ -260,83 +261,88 @@ func newClipboardEditor(t *testing.T) (*EditorService, string) {
 	return es, uuid
 }
 
-// A composer paste keeps every image as an asset of the asking container and
-// answers it as an attachment; it places no block, and anything that is not an
-// image answers none so the client pastes it natively.
-func TestAttachPasted(t *testing.T) {
+// A paste into a draft builds each item's block as a note's paste would, its
+// bytes kept as an asset of the container, and places none; an item whose kind a
+// draft does not take (a copied yml file is a reference) answers nothing, so the
+// client pastes it natively.
+func TestDraftPaste(t *testing.T) {
 	png := onePixelPNG(t)
 	named := png
 	named.Context = map[string]interface{}{"filename": "diagram.png"}
 	text := block.ContentEntry{MIMEType: "text/plain", Content: "hello"}
+	items := func(entries ...block.ContentEntry) [][]block.ContentEntry {
+		out := make([][]block.ContentEntry, len(entries))
+		for i, e := range entries {
+			out[i] = []block.ContentEntry{e}
+		}
+		return out
+	}
 
 	cases := []struct {
-		name      string
-		entries   []block.ContentEntry
-		clip      NativeClipboardPort
-		native    bool
-		unknown   bool
-		wantTitle []string
+		name    string
+		items   [][]block.ContentEntry
+		clip    NativeClipboardPort
+		native  bool
+		unknown bool
+		wantKey []string
 	}{
-		{name: "a data-URI image", entries: []block.ContentEntry{png}, wantTitle: []string{"pasted.png"}},
-		{name: "an image under its file's name", entries: []block.ContentEntry{named}, wantTitle: []string{"diagram.png"}},
-		{name: "a text-only paste", entries: []block.ContentEntry{text}},
-		{name: "the native image", native: true, clip: &fakeClipboard{entries: []block.ContentEntry{png}}, wantTitle: []string{"pasted.png"}},
-		{name: "a native uri-list keeps only its image", native: true, clip: &fakeClipboard{entries: []block.ContentEntry{{
+		{name: "a data-URI image", items: items(png), wantKey: []string{"image.png"}},
+		{name: "an image under its file's name", items: items(named), wantKey: []string{"diagram.png"}},
+		{name: "two images, in paste order", items: items(png, png), wantKey: []string{"image.png", "image-2.png"}},
+		{name: "a text-only paste", items: items(text)},
+		{name: "the native image", native: true, clip: &fakeClipboard{entries: []block.ContentEntry{png}}, wantKey: []string{"image.png"}},
+		{name: "a native file list keeps only what a draft takes", native: true, clip: &fakeClipboard{entries: []block.ContentEntry{{
 			MIMEType: "text/uri-list",
 			Content: writeDroppedBytes(t, "shot.png", png) + "\r\n" +
 				writeDropped(t, "notes.yml", "openapi: 3.0.0") + "\r\n",
-		}}}, wantTitle: []string{"shot.png"}},
+		}}}, wantKey: []string{"shot.png"}},
 		{name: "native with nothing on the clipboard", native: true, clip: &fakeClipboard{}},
-		{name: "native ignores what the page sent", native: true, clip: &fakeClipboard{}, entries: []block.ContentEntry{png}},
-		{name: "an unknown container", unknown: true, entries: []block.ContentEntry{png}},
+		{name: "native ignores what the page sent", native: true, clip: &fakeClipboard{}, items: items(png)},
+		{name: "an unknown container", unknown: true, items: items(png)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			es, uuid := newClipboardEditor(t)
+			es, uuid := newDraftPasteEditor(t)
 			es.SetNativeClipboard(tc.clip)
 			container := uuid
 			if tc.unknown {
 				container = "0190c9a4-0000-7000-8000-000000000000"
 			}
 
-			held := es.AttachPasted(container, tc.entries, tc.native)
+			built := es.DraftPaste(container, tc.items, tc.native)
 
-			if len(held) != len(tc.wantTitle) {
-				t.Fatalf("got %d attachments %+v, want %v", len(held), held, tc.wantTitle)
+			if len(built) != len(tc.wantKey) {
+				t.Fatalf("got %d blocks %+v, want %v", len(built), built, tc.wantKey)
 			}
-			for i, h := range held {
-				if h.Title != tc.wantTitle[i] {
-					t.Errorf("title = %q, want %q", h.Title, tc.wantTitle[i])
+			for i, b := range built {
+				if b.Kind != "smart-image" || !ident.Valid(b.ID) || b.Attrs["id"] != b.ID {
+					t.Errorf("block = %s %q (attrs id %v), want a smart-image named by one minted id", b.Kind, b.ID, b.Attrs["id"])
 				}
-				if want := "sieve://" + container + "/" + h.Title; h.URI != want {
-					t.Errorf("uri = %q, want the absolute %q", h.URI, want)
+				if want := "sieve://" + container + "/" + tc.wantKey[i]; b.Attrs["src"] != want {
+					t.Errorf("src = %v, want the absolute %q", b.Attrs["src"], want)
 				}
-				if h.MIME != "image/png" || h.Bytes == 0 {
-					t.Errorf("mime/bytes = %q/%d, want image/png and the decoded size", h.MIME, h.Bytes)
+				if b.Attrs["status"] != block.BlockStatusComplete {
+					t.Errorf("status = %v, want COMPLETE: no job runs on a draft", b.Attrs["status"])
 				}
-				if h.Width != 1 || h.Height != 1 {
-					t.Errorf("size = %dx%d, want the image's own 1x1", h.Width, h.Height)
+				if b.Attrs["width"] != "1" || b.Attrs["height"] != "1" {
+					t.Errorf("size = %vx%v, want the image's own 1x1", b.Attrs["width"], b.Attrs["height"])
 				}
 			}
 			if got := len(es.shadowFor(uuid).SnapshotBlocks()); got != 0 {
-				t.Errorf("a composer paste must place no block, got %d", got)
+				t.Errorf("a draft paste must place no block, got %d", got)
 			}
 		})
 	}
 }
 
-// Two pastes into one container get distinct keys, so their @ tokens differ.
-func TestAttachPasted_SecondPasteGetsItsOwnKey(t *testing.T) {
-	es, uuid := newClipboardEditor(t)
-	entries := []block.ContentEntry{onePixelPNG(t)}
-	first := es.AttachPasted(uuid, entries, false)
-	second := es.AttachPasted(uuid, entries, false)
-	if len(first) != 1 || len(second) != 1 {
-		t.Fatalf("want one attachment each, got %+v and %+v", first, second)
-	}
-	if first[0].Title != "pasted.png" || second[0].Title != "pasted-2.png" {
-		t.Errorf("titles = %q, %q; want pasted.png, pasted-2.png", first[0].Title, second[0].Title)
-	}
+// newDraftPasteEditor is the drop editor with the real smart-image kind in place
+// of the fake one, so a draft's image is built by the processor a note's paste
+// uses.
+func newDraftPasteEditor(t *testing.T) (*EditorService, string) {
+	t.Helper()
+	es, uuid := newDropEditor(t)
+	block.RegisterProcessor(processors.NewSmartImageProcessor(es.services))
+	return es, uuid
 }
 
 // writeDroppedBytes writes a data-URI entry's bytes to a temp file and returns

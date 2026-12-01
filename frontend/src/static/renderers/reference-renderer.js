@@ -5,9 +5,7 @@
 // reveals `summary`. No card shell, no header bar, no toolbar. A reference
 // whose `displayAs` is a quote is drawn instead as a blockquote of the text it
 // quotes, with a quiet line saying where that is from; it is the same reference,
-// and it opens the same way. One whose `displayAs` is a picture, and which
-// holds one (`imageUrlFor`), is drawn as that picture by the smart-image
-// renderer, read-only, at the size its face caches (`pictureOf`).
+// and it opens the same way.
 //
 // THE ONE GESTURE IT OWNS: DOUBLE click, fanned out as an INTENT (`onOpen`)
 // carrying the block's target: where it points and, for a quote, the text it
@@ -19,9 +17,6 @@ import { referenceStyles } from './reference-renderer.styles.js'
 import { ReferenceChip } from './reference-chip.js'
 import { StatusBadge } from './status-badge.js'
 import { registerBlockRenderer } from './block-kinds.js'
-import { documentAssetUrl } from './asset-urls.js'
-import { SmartImageRenderer } from './smart-image-renderer.js'
-import { SieveBlock } from '../contract/sieve-block.js'
 
 /**
  * What the last resolve took from the TARGET — the reference's cached face,
@@ -33,8 +28,6 @@ import { SieveBlock } from '../contract/sieve-block.js'
  * @property {string} [title]    the cached name
  * @property {string} [summary]  one line under the title; what the chevron reveals
  * @property {string} [bytes]    a held file's size, as a STRING (see the processor for why)
- * @property {string} [width]    a held image's own width in pixels, as a STRING
- * @property {string} [height]   a held image's own height in pixels, as a STRING
  * @property {string} [mime]     what this block points at or holds; non-sieve/* ⇔ held
  * @property {string} [cachedAt] when this face was taken from the target
  * @property {string} [quote]    the text a reader quoted from the target, written
@@ -57,8 +50,7 @@ import { SieveBlock } from '../contract/sieve-block.js'
  *   own rendering does not read it.
  * @property {string} [displayAs] how the block is DRAWN, never what it is:
  *   `ReferenceRenderer.DisplayAs.QUOTE` draws a blockquote of the cached quote
- *   in place of the chip; `PICTURE` draws the image it holds in place of the
- *   chip, when it holds one; absent or any other value draws the chip
+ *   in place of the chip; absent or any other value draws the chip
  * @property {string} [status]
  * @property {string} [error]
  * @property {string|null} [createdAt]
@@ -89,7 +81,7 @@ export class ReferenceRenderer extends BlockRenderer {
   static ASSET_MIME = 'sieve/asset'
 
   /** The values `displayAs` may take. */
-  static DisplayAs = Object.freeze({ QUOTE: 'quote', PICTURE: 'picture' })
+  static DisplayAs = Object.freeze({ QUOTE: 'quote' })
 
   /** The cache key a quote's text is held under. */
   static QUOTE_KEY = 'quote'
@@ -107,7 +99,6 @@ export class ReferenceRenderer extends BlockRenderer {
   /** @type {HTMLElement|null} the revealed summary */ #summaryEl = null
   /** @type {boolean} disclosure state — VIEW state, never persisted (the kind has no attr for it) */ #expanded = false
   /** @type {Array<(target: ReferenceTarget) => void>} */ #openListeners = []
-  /** @type {SmartImageRenderer|null} what draws the block while it is drawn as a picture */ #picture = null
 
   /**
    * The one thing a reference addresses, whatever it points at or holds.
@@ -161,40 +152,6 @@ export class ReferenceRenderer extends BlockRenderer {
     if (title) return title
     if (ReferenceRenderer.#isHeld(p)) return ReferenceRenderer.filenameOf(p.uri)
     return (p.uri || '').trim() || ReferenceRenderer.#UNADDRESSED_LABEL
-  }
-
-  /**
-   * The served URL of the picture a reference holds, or '' when it is not one:
-   * its cached mime is `image/*` and its address names an asset of a container
-   * (`sieve://{container}/{key}`). Every row that draws a reference as either a
-   * picture or a chip decides by this method alone.
-   * @param {ReferencePayload} payload
-   * @returns {string}
-   */
-  static imageUrlFor(payload) {
-    const p = payload || {}
-    const mime = String(ReferenceRenderer.faceOf(p).mime || '').trim().toLowerCase()
-    if (!mime.startsWith('image/')) return ''
-    const uri = (p.uri || '').trim()
-    if (!/^sieve:\/\/[^\/\?#]+\/[^\/\?#]+/.test(uri)) return ''
-    return documentAssetUrl('', uri)
-  }
-
-  /**
-   * The smart-image attrs that draw the picture a reference holds, or null when
-   * it holds none (`imageUrlFor`): its address as the source, its label as the
-   * alt text, the size its face caches, and NO_JOB: no job describes it.
-   * @param {ReferencePayload} payload
-   * @returns {{src: string, alt: string, status: string, width?: string, height?: string}|null}
-   */
-  static pictureOf(payload) {
-    if (!ReferenceRenderer.imageUrlFor(payload)) return null
-    const face = ReferenceRenderer.faceOf(payload)
-    /** @type {{src: string, alt: string, status: string, width?: string, height?: string}} */
-    const attrs = { src: String((payload || {}).uri || '').trim(), alt: ReferenceRenderer.labelFor(payload), status: StatusBadge.NO_JOB }
-    const width = String(face.width || '').trim(), height = String(face.height || '').trim()
-    if (width && height) { attrs.width = width; attrs.height = height }
-    return attrs
   }
 
   /**
@@ -254,12 +211,6 @@ export class ReferenceRenderer extends BlockRenderer {
   update(block) {
     super.update(block)
     this.#draw(/** @type {ReferencePayload} */ (block.payload))
-  }
-
-  /** @override */
-  destroy() {
-    this.#dropPicture()
-    super.destroy()
   }
 
   /**
@@ -328,14 +279,9 @@ export class ReferenceRenderer extends BlockRenderer {
     if (!line || !summaryEl) return
     const root = this.root
     const quote = ReferenceRenderer.quoteOf(payload)
-    const picture = payload && payload.displayAs === ReferenceRenderer.DisplayAs.PICTURE
-      ? ReferenceRenderer.pictureOf(payload) : null
-    this.#dropPicture()
     if (root) root.classList.toggle('reference-block--quote', !!quote)
-    if (root) root.classList.toggle('reference-block--picture', !!picture)
-    if (quote || picture) {
-      if (quote) this.#drawQuote(line, payload, quote)
-      else this.#drawPicture(line, payload, picture)
+    if (quote) {
+      this.#drawQuote(line, payload, quote)
       summaryEl.textContent = ''
       summaryEl.classList.remove('reference-block__summary--shown')
       return
@@ -382,27 +328,6 @@ export class ReferenceRenderer extends BlockRenderer {
     block.title = title ? ReferenceRenderer.#QUOTE_SOURCE + ' from ' + title : ReferenceRenderer.#QUOTE_SOURCE
     line.innerHTML = ''
     line.append(block)
-  }
-
-  /**
-   * Draws the block as the picture it holds, as a read-only smart-image: the
-   * image at its own size within the line, and the smart-image's own expand.
-   * @param {HTMLElement} line @param {ReferencePayload} payload
-   * @param {{src: string, alt: string, width?: string, height?: string}} attrs
-   */
-  #drawPicture(line, payload, attrs) {
-    const picture = new SmartImageRenderer(new SieveBlock('smart-image', attrs), null, undefined, { readOnly: true, container: this._container })
-    const dom = picture.render()
-    dom.title = ReferenceRenderer.labelFor(payload)
-    this.#picture = picture
-    line.innerHTML = ''
-    line.append(dom)
-  }
-
-  /** Releases the smart-image a picture was drawn with, if any. */
-  #dropPicture() {
-    if (this.#picture) this.#picture.destroy()
-    this.#picture = null
   }
 
   /** The disclosure control — a real button, never a tab stop.

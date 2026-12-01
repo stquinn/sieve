@@ -1,17 +1,12 @@
 package editor
 
 import (
-	"bytes"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"mime"
-	"strings"
+	"slices"
 
+	"sieve/ident"
 	"sieve/logger"
 	"sieve/sieve/block"
-	"sieve/sieve/domain"
 )
 
 // NativeClipboardPort reads the OS clipboard in the UI process, outside the
@@ -81,61 +76,53 @@ func (es *EditorService) HandleNativeClipboard(uuid string, index int) block.Pas
 	return es.HandlePaste(uuid, entries, index)
 }
 
-// AttachPasted keeps every image a paste carries as an asset of container and
-// answers each as a HeldAsset, sized when it is a PNG, JPEG or GIF. It places no block in any document: it is the
-// composer's paste, whose draft holds attachments rather than blocks.
+// DraftPaste builds the blocks a paste into a draft makes, without placing them
+// in any document: the draft is the client's, and the client places them. Each
+// item (the views of one clipboard thing) is matched by the registry and built
+// by its kind's processor, exactly as a note's paste builds it, any bytes it
+// keeps landing as assets of container. An item is taken only when its kind is
+// one a draft takes (draftKinds); any other answers nothing, so a paste that
+// makes no block answers none and the client then pastes natively.
 //
-// With native set the entries are ignored and the OS clipboard is read instead,
-// under the same security gates as HandleNativeClipboard. A copied file is
-// taken only when it is an image, and is read under the attachment ceiling.
-// Text views are ignored, so a paste holding no image answers none, and the
-// client then pastes natively.
-func (es *EditorService) AttachPasted(container string, entries []block.ContentEntry, native bool) []domain.HeldAsset {
+// A block answered here is COMPLETE: it will be an element of a question, which
+// no job ever reaches, so it is never left PENDING.
+//
+// With native set the items are ignored and the OS clipboard is read instead,
+// under the same security gates as HandleNativeClipboard: a copied file list is
+// one item per file, each read under the attachment ceiling, and anything else
+// is one item.
+func (es *EditorService) DraftPaste(container string, items [][]block.ContentEntry, native bool) []block.FrontendBlock {
 	if native {
-		entries = es.nativeImages(container)
+		items = es.nativeItems(container)
 	}
-	assets := es.services.Assets
-	if assets == nil {
-		return nil
-	}
-	var held []domain.HeldAsset
-	for _, e := range entries {
-		base, _, err := mime.ParseMediaType(e.MIMEType)
-		if err != nil || !strings.HasPrefix(base, "image/") {
+	var built []block.FrontendBlock
+	for _, entries := range items {
+		kind, processor, _, ok := block.FirstPasteMatch(entries, block.ActionPaste)
+		if !ok || !slices.Contains(draftKinds[:], kind) {
 			continue
 		}
-		data, err := e.DecodeDataURI()
-		if err != nil {
-			logger.Warn("attach-paste: undecodable image", "container", container, "err", err)
+		id := ident.New()
+		overrides := processor.Transform(block.ContentEntries(entries).ViewFirst(kind), container, id, block.ActionPaste)
+		if overrides == nil {
 			continue
 		}
-		name, _ := e.Context["filename"].(string)
-		if name == "" {
-			name = "pasted"
-		}
-		key, err := assets.Mint(container, name, data)
-		if err != nil {
-			logger.Warn("attach-paste: mint failed", "container", container, "err", err)
-			continue
-		}
-		asset := domain.HeldAsset{
-			URI:   domain.NewLeafAddress(container, key).String(),
-			Title: key,
-			MIME:  base,
-			Bytes: len(data),
-		}
-		if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
-			asset.Width, asset.Height = cfg.Width, cfg.Height
-		}
-		held = append(held, asset)
+		attrs := processor.InitAttrs(id, overrides)
+		attrs["status"] = block.BlockStatusComplete
+		built = append(built, block.FrontendBlock{ID: id, Kind: kind, Attrs: attrs})
 	}
-	return held
+	return built
 }
 
-// nativeImages reads the OS clipboard for AttachPasted: a raster image as it
-// comes, a copied file's uri-list as the files it names, each read under the
-// attachment ceiling. Whether any of it is an image is AttachPasted's call.
-func (es *EditorService) nativeImages(container string) []block.ContentEntry {
+// draftKinds are the kinds a paste into a draft may build. A kind joins only when
+// a block of it is whole as its processor builds it, since no job runs on a
+// draft's blocks.
+var draftKinds = [...]string{"smart-image"}
+
+// nativeItems reads the OS clipboard for DraftPaste as the items it holds: a
+// copied file list as one item per file, each read under the attachment
+// ceiling, and anything else as the one item its views describe. Which kind any
+// of it makes is DraftPaste's call.
+func (es *EditorService) nativeItems(container string) [][]block.ContentEntry {
 	es.mu.RLock()
 	clip := es.clipboard
 	es.mu.RUnlock()
@@ -144,21 +131,21 @@ func (es *EditorService) nativeImages(container string) []block.ContentEntry {
 	}
 	entries, err := clip.Entries()
 	if err != nil {
-		logger.Warn("attach-paste: clipboard read failed", "container", container, "err", err)
+		logger.Warn("draft-paste: clipboard read failed", "container", container, "err", err)
 		return nil
 	}
 	if len(entries) == 0 {
 		return nil
 	}
 	if base, _, err := mime.ParseMediaType(entries[0].MIMEType); err != nil || base != "text/uri-list" {
-		return entries
+		return [][]block.ContentEntry{entries}
 	}
 	ceiling := es.attachmentCeiling()
-	var files []block.ContentEntry
+	var files [][]block.ContentEntry
 	for _, e := range entries {
 		for _, f := range uriList(e.Content).files() {
 			if entry, ok := f.entry(ceiling); ok {
-				files = append(files, entry)
+				files = append(files, []block.ContentEntry{entry})
 			}
 		}
 	}

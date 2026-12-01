@@ -18,11 +18,7 @@
 //      label, so it takes the text column's width and the `--quote-*` tokens
 //      every quoted passage reads.
 //
-//   4. A PICTURE IS ITS IMAGE. A reference drawn as a picture is a read-only
-//      smart-image, sized as the smart-image sizes itself, no wider than
-//      --reference-picture-max-width so a screenshot stays a preview.
-//
-//   5. THE DISCLOSURE. The chevron is a flex child OF the chip, so hover tints
+//   4. THE DISCLOSURE. The chevron is a flex child OF the chip, so hover tints
 //      the two as one object.
 //
 // NO TRANSFORMS. The chevron flips by swapping its GLYPH, not by rotating:
@@ -117,9 +113,5 @@ export const referenceStyles = /* css */ `
     font-style: normal;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-  }
-
-  .reference-block.reference-block--picture .reference-block__line > .image-block {
-    max-width: min(100%, var(--reference-picture-max-width, 320px));
   }
 `

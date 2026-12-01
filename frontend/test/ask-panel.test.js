@@ -30,7 +30,6 @@ import { CommandService } from '../src/static/shell/command-service.js'
 import { ComposerMount } from '../src/static/shell/composer-mount.js'
 import { InMemoryContainerProvider } from '../src/static/container/in-memory-container-provider.js'
 import { QuestionList } from '../src/static/renderers/question-list.js'
-import { ReferenceRenderer } from '../src/static/renderers/reference-renderer.js'
 import { ChatLens } from '../src/static/lens/chat/chat-lens.js'
 import { ComposerEditor } from '../src/static/lens/document-editor/composer/composer-editor.js'
 import { Ident } from '../src/static/ident/ident.js'
@@ -121,9 +120,11 @@ function fakeComposer() {
     hasFocus: () => focused,
     blur() { focused = false },
     read: () => draft().value,
-    insert(element) {
-      this.inserted.push(element)
-      draft().provider.requestAddBlock(element.kind, Object.assign({}, element.attrs))
+    insert(...elements) {
+      for (const element of elements) {
+        this.inserted.push(element)
+        draft().provider.requestAddBlock(element.kind, Object.assign({}, element.attrs))
+      }
       changes.forEach((f) => f())
     },
     cut(start, end) { const d = draft(); d.value = d.value.slice(0, start) + d.value.slice(end); changes.forEach((f) => f()) },
@@ -143,9 +144,9 @@ function fakeComposer() {
     // is what makes the attachments die with the message.
     reset() { this.resets++; drafts.set(place, fresh()) },
     recallFrom(source) { this.recalled = source },
-    /** @type {((payload: any) => Promise<boolean>)|null} who the panel said attaches a paste */
-    attachPaste: null,
-    attachPasteWith(fn) { this.attachPaste = fn },
+    /** @type {((payload: any) => Promise<boolean>)|null} who the panel said places a paste's blocks */
+    draftPaste: null,
+    draftPasteWith(fn) { this.draftPaste = fn },
     onSubmit(fn) { submits.push(fn); return () => {} },
     onChanged(fn) { changes.push(fn); return () => {} },
     onMention(fn) { mentions.push(fn); return () => {} },
@@ -592,58 +593,6 @@ describe('AskPanel — @ attachments (#74 P4, re-sourced onto the draft in #118)
    *  attachment travels as a BLOCK OF THE MESSAGE, so that is where it is read. */
   const question = (editor) => editor.askAi.mock.calls[0][0].question
   const sent = (editor) => question(editor).filter((el) => el.kind === 'reference')
-
-  describe('a pasted image (#297)', () => {
-    const SHOT = { uri: 'sieve://0190c9a4-0000-7000-8000-00000000c4a7/pasted.png', title: 'pasted.png', mime: 'image/png', bytes: 70 }
-    /** A workspace whose active lens is the chat SHOT lives in, and whose peer keeps the paste. */
-    const pasting = (editor) => {
-      const ws = /** @type {any} */ (fakeWorkspace(editor))
-      ws.attachmentPaste = { attach: vi.fn(() => Promise.resolve([SHOT])) }
-      return ws
-    }
-
-    /** The draft blocks drawn as a picture. */
-    const pictures = (composer) => composer.provider.getOrder().map((id) => composer.provider.getBlock(id))
-      .filter((b) => b.attrs.displayAs === ReferenceRenderer.DisplayAs.PICTURE)
-
-    it('is kept as an asset of the asking container and attached as a picture block in the draft, with no token and no chip', async () => {
-      mountPanelDom({ open: true })
-      const editor = Object.assign(fakeEditor(), { uuid: '0190c9a4-0000-7000-8000-00000000c4a7' })
-      const ws = pasting(editor)
-      const { composer } = build(ws)
-
-      expect(await composer.attachPaste({ native: true })).toBe(true)
-      composer.type('what is in this?')
-
-      expect(ws.attachmentPaste.attach).toHaveBeenCalledWith('0190c9a4-0000-7000-8000-00000000c4a7', { native: true })
-      expect(pictures(composer).length).toBe(1)
-      expect(chips().length).toBe(0)
-      expect(composer.marked).toEqual([])
-      send()
-      expect(sent(editor)).toEqual([QuestionList.attachment(SHOT.uri, 'pasted.png', { mime: 'image/png', bytes: 70 })])
-      expect(sent(editor)[0].attrs.cache).toEqual({ title: 'pasted.png', mime: 'image/png', target: 'asset', bytes: '70' })
-    })
-
-    it('is detached when its picture block is deleted before send', async () => {
-      mountPanelDom({ open: true })
-      const editor = Object.assign(fakeEditor(), { uuid: '0190c9a4-0000-7000-8000-00000000c4a7' })
-      const { composer } = build(pasting(editor))
-      await composer.attachPaste({ native: true })
-      composer.provider.requestRemoveBlock(pictures(composer)[0].id)
-
-      composer.type('never mind')
-      send()
-      expect(sent(editor)).toEqual([])
-    })
-
-    it('with no container to ask in, attaches nothing and lets the paste go native', async () => {
-      mountPanelDom({ open: true })
-      const ws = pasting(null)
-      const { composer } = build(ws)
-      expect(await composer.attachPaste({ native: true })).toBe(false)
-      expect(ws.attachmentPaste.attach).not.toHaveBeenCalled()
-    })
-  })
 
   it('a candidate accepted in the draft adds a chip carrying its address', () => {
     const el = mountPanelDom({ open: true })
@@ -1675,5 +1624,64 @@ describe('AskPanel — Up recalls what the current editor says was asked of it (
     expect([press(mount, 'ArrowUp'), draft(mount)]).toEqual([true, 'to b?'])
     expect(press(mount, 'ArrowUp')).toBe(true)
     expect(draft(mount)).toBe('to b?')
+  })
+})
+
+describe('AskPanel — a paste into the draft (#297)', () => {
+  const CHAT = '0190c9a4-0000-7000-8000-00000000c4a7'
+  const SHOT = { id: '0190c9a4-0000-7000-8000-0000000000a1', kind: 'smart-image',
+    attrs: { id: '0190c9a4-0000-7000-8000-0000000000a1', src: 'sieve://' + CHAT + '/image.png', width: '1', height: '1', status: 'COMPLETE' } }
+  const SECOND = { id: '0190c9a4-0000-7000-8000-0000000000a2', kind: 'smart-image',
+    attrs: { id: '0190c9a4-0000-7000-8000-0000000000a2', src: 'sieve://' + CHAT + '/image-2.png', status: 'COMPLETE' } }
+  /** A workspace whose active lens is the chat, and whose peer builds `blocks` for any paste. */
+  const pasting = (editor, blocks) => {
+    const ws = /** @type {any} */ (fakeWorkspace(editor))
+    ws.draftPaste = { build: vi.fn(() => Promise.resolve(blocks)) }
+    return ws
+  }
+  const images = (composer) => composer.provider.getOrder().map((id) => composer.provider.getBlock(id))
+    .filter((b) => b.kind === 'smart-image')
+  const question = (editor) => editor.askAi.mock.calls[0][0].question
+
+  it('asks for the blocks in the asking container and places each, in order, as a block of the draft', async () => {
+    mountPanelDom({ open: true })
+    const editor = Object.assign(fakeEditor(), { uuid: CHAT })
+    const ws = pasting(editor, [SHOT, SECOND])
+    const { composer } = build(ws)
+
+    expect(await composer.draftPaste({ native: true })).toBe(true)
+
+    expect(ws.draftPaste.build).toHaveBeenCalledWith(CHAT, { native: true })
+    expect(images(composer).map((b) => b.attrs.src)).toEqual([SHOT.attrs.src, SECOND.attrs.src])
+  })
+
+  it('sends a placed image as a smart-image element of the question, with no attachment', async () => {
+    mountPanelDom({ open: true })
+    const editor = Object.assign(fakeEditor(), { uuid: CHAT })
+    const { composer } = build(pasting(editor, [SHOT]))
+    await composer.draftPaste({ native: true })
+    composer.type('what is in this?')
+
+    send()
+
+    const sent = question(editor)
+    expect(sent.filter((el) => el.kind === 'reference')).toEqual([])
+    expect(sent.filter((el) => el.kind === 'smart-image').map((el) => el.attrs.src)).toEqual([SHOT.attrs.src])
+  })
+
+  it('places nothing, and lets the paste go native, when the paste made no block', async () => {
+    mountPanelDom({ open: true })
+    const editor = Object.assign(fakeEditor(), { uuid: CHAT })
+    const { composer } = build(pasting(editor, []))
+    expect(await composer.draftPaste({ native: true })).toBe(false)
+    expect(images(composer)).toEqual([])
+  })
+
+  it('with no container to ask in, asks for nothing and lets the paste go native', async () => {
+    mountPanelDom({ open: true })
+    const ws = pasting(null, [SHOT])
+    const { composer } = build(ws)
+    expect(await composer.draftPaste({ native: true })).toBe(false)
+    expect(ws.draftPaste.build).not.toHaveBeenCalled()
   })
 })

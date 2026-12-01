@@ -29,12 +29,6 @@
 // THE POOL IS CONTAINER-ORDERED, and that order is what `#pairs` hands tokens
 // out in: accepting a second `@Notes` re-mints it at the back, so it pairs with
 // the second token rather than stealing the first one's.
-//
-// A PICTURE IS ITS OWN BLOCK, NOT A TOKEN. A pasted image's element is minted at
-// the caret and drawn `displayAs` a picture, so the draft shows it where it was
-// pasted and it has no `@Title` and no chip. Its presence in the draft is what
-// attaches it: deleting the block detaches it, and undoing that re-attaches it.
-// The question it is sent in carries the same attachment either way.
 
 import { esc } from '../renderers/html-escape.js'
 // The token rule is SHARED with the ai-block, which marks the same `@Title`
@@ -44,7 +38,6 @@ import { MentionTokens } from '../renderers/mention-tokens.js'
 // The element vocabulary is the QUESTION's, minted and read through the one
 // definition of it, so what the draft holds is what the wire carries.
 import { QuestionList } from '../renderers/question-list.js'
-import { ReferenceRenderer } from '../renderers/reference-renderer.js'
 import { Ident } from '../ident/ident.js'
 
 /**
@@ -68,20 +61,6 @@ import { Ident } from '../ident/ident.js'
  * @property {string} id
  * @property {string} uri
  * @property {string} title
- * @property {boolean} picture  drawn in the draft as a picture, attached while
- *   its block is there rather than while a token names it
- */
-
-/**
- * A pasted asset as Go kept it (`domain.HeldAsset`): an attachment that also
- * carries the face of the bytes it holds.
- * @typedef {object} HeldAsset
- * @property {string} uri
- * @property {string} title
- * @property {string} [mime]
- * @property {number} [bytes]
- * @property {number} [width]
- * @property {number} [height]
  */
 
 /**
@@ -93,8 +72,6 @@ import { Ident } from '../ident/ident.js'
  * @property {() => string} read
  * @property {(start: number, end: number) => void} cut
  * @property {any} provider
- * @property {() => (string|null|undefined)} [anchor] where a block put in at the
- *   caret goes: after this block id, null for the front, undefined to append
  */
 
 /**
@@ -143,25 +120,11 @@ export class ComposerAttachments {
     return this.#attached.map((a) => ({ uri: a.uri, title: a.title }))
   }
 
-  /** The attached titles a `@Title` token in the message names, and so what the
-   *  draft marks. Titleless attachments and pictures contribute nothing: there
-   *  is no token to find for either. @returns {string[]} */
+  /** The attached titles — what a `@Title` token in the message names, and so
+   *  what the draft marks. Titleless attachments contribute nothing: there is no
+   *  token to find for one. @returns {string[]} */
   titles() {
-    return this.#attached.filter((a) => !a.picture).map((a) => a.title).filter(Boolean)
-  }
-
-  /**
-   * The attrs a reference element is held in the draft with: an attachment
-   * holding an image is drawn as a picture, and every other element as it is.
-   * Recall and paste both put an element into the draft through this, so a
-   * question brought back draws its picture as the paste did.
-   * @param {Record<string, any>} attrs the element's attrs
-   * @returns {Record<string, any>}
-   */
-  static draftAttrsOf(attrs) {
-    const attached = QuestionList.attachmentOf({ kind: 'reference', attrs: attrs })
-    if (!attached || !ReferenceRenderer.imageUrlFor(attrs)) return attrs
-    return Object.assign({}, attrs, { displayAs: ReferenceRenderer.DisplayAs.PICTURE })
+    return this.#attached.map((a) => a.title).filter(Boolean)
   }
 
   /**
@@ -170,20 +133,14 @@ export class ComposerAttachments {
    * though its `@Title` echo still lands in the text. A document whose token was
    * deleted is NOT attached, so accepting it again genuinely re-attaches, and
    * its element is re-minted at the back of the draft.
-   * A pasted asset is added the same way, its mime and size cached on the
-   * element; an image is minted at the caret and drawn there as a picture.
-   * @param {MentionCandidate|HeldAsset|null} candidate
+   * @param {MentionCandidate|null} candidate
    * @returns {boolean} whether it was added
    */
   add(candidate) {
     const uri = (candidate && candidate.uri || '').trim()
     if (!uri) return false                                  // no address = not an attachment
     if (this.#attached.some((a) => a.uri === uri)) return false
-    const asset = /** @type {HeldAsset} */ (candidate)
-    const held = candidate && 'mime' in candidate && candidate.mime
-      ? { mime: String(asset.mime), bytes: asset.bytes, width: asset.width, height: asset.height }
-      : null
-    const item = this.#mint(uri, (candidate && candidate.title || '').trim(), held)
+    const item = this.#mint(uri, (candidate && candidate.title || '').trim())
     if (!item) return false                                 // no draft to attach to
     this.#attached = this.#attached.concat([item])
     this.#render()
@@ -214,9 +171,7 @@ export class ComposerAttachments {
    * @returns {AttachmentEntry[]} the surviving manifest
    */
   reconcile(text) {
-    const pool = this.#pool()
-    this.#attached = this.#pairs(text || '', pool).map((p) => p.item)
-      .concat(pool.filter((a) => a.picture))
+    this.#attached = this.#pairs(text || '').map((p) => p.item)
     this.#render()
     return this.manifest()
   }
@@ -240,18 +195,15 @@ export class ComposerAttachments {
    * Pairs each pooled attachment with the `@Title` token carrying it, walking the
    * pool in order and handing each the next unspoken-for token of its title. An
    * attachment with no token left is absent from the result, which is precisely
-   * what "not attached" means. A picture has no token and is never paired. What
-   * IS a token is MentionTokens' rule.
+   * what "not attached" means. What IS a token is MentionTokens' rule.
    * @param {string} text
-   * @param {Attachment[]} [pool] the pool, when the caller has just read it
    * @returns {TokenPair[]}
    */
-  #pairs(text, pool = this.#pool()) {
+  #pairs(text) {
     /** @type {Map<string, number>} title → how many of its tokens are spoken for */
     const spent = new Map()
     /** @type {TokenPair[]} */ const pairs = []
-    for (const item of pool) {
-      if (item.picture) continue
+    for (const item of this.#pool()) {
       const spans = MentionTokens.spans(text, item.title)
       const nth = spent.get(item.title) || 0
       spent.set(item.title, nth + 1)
@@ -270,36 +222,24 @@ export class ComposerAttachments {
     for (const id of provider.getOrder()) {
       const node = provider.getBlock(id)
       const entry = QuestionList.attachmentOf(node)
-      if (entry) items.push({ id: node.id, uri: entry.uri, title: entry.title, picture: ComposerAttachments.#isPicture(node.attrs) })
+      if (entry) items.push({ id: node.id, uri: entry.uri, title: entry.title })
     }
     return items
   }
 
-  /** Mints `uri`'s element at the BACK of the draft, or a picture at the caret.
-   *  Pool order is the order `#pairs` hands out tokens, so a document accepted
-   *  again is re-minted rather than left where it was, and pairs with the token
-   *  just written for it.
-   *  @param {string} uri @param {string} title
-   *  @param {import('../renderers/question-list.js').HeldFace|null} held @returns {Attachment|null} */
-  #mint(uri, title, held) {
+  /** Mints `uri`'s element at the BACK of the draft. Pool order is the order
+   *  `#pairs` hands out tokens, so a document accepted again is re-minted rather
+   *  than left where it was, and pairs with the token just written for it.
+   *  @param {string} uri @param {string} title @returns {Attachment|null} */
+  #mint(uri, title) {
     const provider = this.#provider()
-    const element = QuestionList.attachment(uri, title, held)
+    const element = QuestionList.attachment(uri, title)
     if (!provider || !element) return null
-    const pooled = this.#pool().find((a) => a.uri === uri)
-    if (pooled) provider.requestRemoveBlock(pooled.id)
+    const held = this.#pool().find((a) => a.uri === uri)
+    if (held) provider.requestRemoveBlock(held.id)
     const id = Ident.mint()
-    const attrs = ComposerAttachments.draftAttrsOf(element.attrs)
-    const picture = ComposerAttachments.#isPicture(attrs)
-    const draft = this.#draft
-    const anchor = picture && draft && draft.anchor ? draft.anchor() : undefined
-    provider.requestAddBlock(element.kind, Object.assign({ id: id }, attrs), anchor)
-    return { id: id, uri: uri, title: title, picture: picture }
-  }
-
-  /** @param {Record<string, any>|undefined} attrs @returns {boolean} whether a
-   *  draft block with these attrs is drawn as a picture */
-  static #isPicture(attrs) {
-    return !!attrs && attrs.displayAs === ReferenceRenderer.DisplayAs.PICTURE
+    provider.requestAddBlock(element.kind, Object.assign({ id: id }, element.attrs))
+    return { id: id, uri: uri, title: title }
   }
 
   /** Takes one attachment's element out of the draft. @param {Attachment} item */
@@ -332,14 +272,12 @@ export class ComposerAttachments {
     const row = this.#row
     if (!row) return
     row.innerHTML = ''
-    const chipped = this.#attached.filter((a) => !a.picture)
-    row.style.display = chipped.length ? 'flex' : 'none'
-    for (const item of chipped) row.appendChild(this.#chip(item))
+    row.style.display = this.#attached.length ? 'flex' : 'none'
+    for (const item of this.#attached) row.appendChild(this.#chip(item))
   }
 
-  /** One chip: the title, its ADDRESS as
-   *  the tooltip (identity, and how two chips with the same title are told
-   *  apart), and a ✕.
+  /** One chip: the title, its ADDRESS as the tooltip (identity, and how two
+   *  chips with the same title are told apart), and a ✕.
    *  @param {Attachment} item @returns {HTMLElement} */
   #chip(item) {
     const chip = document.createElement('span')

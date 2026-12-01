@@ -135,7 +135,7 @@ func NewWsHandler(sp *sieve.ServiceProvider, broadcast *WorkspaceBroadcast, toke
 		protocol.TypeSpellLearn:     h.handleSpellLearn,
 		protocol.TypeFeatureControl: h.handleWorkspaceFeatureControl,
 		protocol.TypeInkPageDrawn:   h.handleInkPageDrawn,
-		protocol.TypeAttachPaste:    h.handleAttachPaste,
+		protocol.TypeDraftPaste:     h.handleDraftPaste,
 	}
 	return h
 }
@@ -1326,25 +1326,24 @@ func (h *WsHandler) handleMentionResolve(f inboundFrame) {
 	h.replyTo(f.conn, protocol.NewMentionResolvedFrame(msg.CorrelationID, msg.URI, target))
 }
 
-// handleAttachPaste keeps a composer paste's images as assets of the named
-// container and answers them as attachments. A paste that keeps nothing (no
-// image, an unknown container, a failed mint) answers an empty list, which the
-// client reads as "paste natively".
-func (h *WsHandler) handleAttachPaste(f inboundFrame) {
-	var msg protocol.AttachPasteFrame
+// handleDraftPaste builds the blocks a paste into a draft makes and answers
+// them. A paste that makes none (no image, an unknown container, a failed mint)
+// answers an empty list, which the client reads as "paste natively".
+func (h *WsHandler) handleDraftPaste(f inboundFrame) {
+	var msg protocol.DraftPasteFrame
 	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeAttachPaste, err)
+		h.refuse(f, protocol.TypeDraftPaste, err)
 		return
 	}
 	if msg.CorrelationID == "" {
-		h.refuse(f, protocol.TypeAttachPaste, errCorrelationless)
+		h.refuse(f, protocol.TypeDraftPaste, errCorrelationless)
 		return
 	}
-	var held []domain.HeldAsset
+	var blocks []block.FrontendBlock
 	if h.ServiceProvider.Editor != nil && msg.Container != "" {
-		held = h.ServiceProvider.Editor.AttachPasted(msg.Container, msg.Entries, msg.Native)
+		blocks = h.ServiceProvider.Editor.DraftPaste(msg.Container, msg.Items, msg.Native)
 	}
-	h.replyTo(f.conn, protocol.NewAttachPastedFrame(msg.CorrelationID, held))
+	h.replyTo(f.conn, protocol.NewDraftPastedFrame(msg.CorrelationID, blocks))
 }
 
 // resolveTarget asks the Router where an address opens, treating an unwired

@@ -110,7 +110,7 @@ const (
 	TypeSpellIgnore    = "spell-ignore"
 	TypeSpellLearn     = "spell-learn"
 	TypeInkPageDrawn   = "ink-page-drawn"
-	TypeAttachPaste    = "attach-paste"
+	TypeDraftPaste     = "draft-paste"
 
 	// Workspace channel, server → client.
 	TypeCommandResult    = "command-result"
@@ -121,7 +121,7 @@ const (
 	TypeContainerDeleted = "container-deleted"
 	TypeContainerSaved   = "container-saved"
 	TypeInkDrawPage      = "ink-draw-page"
-	TypeAttachPasted     = "attach-pasted"
+	TypeDraftPasted      = "draft-pasted"
 )
 
 // Topic is what an invalidate frame invalidates — the subject a view refetches

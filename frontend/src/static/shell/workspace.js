@@ -26,7 +26,7 @@ import { SpellControl } from './spell-control.js'
 import { WorkspaceService } from './workspace-service.js'
 import { CommandService } from './command-service.js'
 import { MentionService } from './mention-service.js'
-import { AttachmentPaste } from './attachment-paste.js'
+import { DraftPaste } from './draft-paste.js'
 import { InvalidationService } from './invalidation-service.js'
 import { InkPageDrawer } from './ink-page-drawer.js'
 import { CommandBadges } from './command-badges.js'
@@ -123,8 +123,8 @@ export class SieveWorkspace {
 
   /** @type {MentionService} the plane's `@`-picker tenant. */
   #mentionService
-  /** @type {AttachmentPaste} the composer paste's peer */
-  #attachmentPaste
+  /** @type {DraftPaste} the peer a paste into a draft asks for its blocks */
+  #draftPaste
 
   /** @type {CodeFormattingService} what a menu asks to pretty-print source. Not
    *  a wire tenant at all — every formatter it holds runs in the browser. */
@@ -161,7 +161,7 @@ export class SieveWorkspace {
       commands: typeof window !== 'undefined' ? /** @type {any} */ (window).__sieveCommands || [] : [],
     })
     this.#mentionService = new MentionService(this.#workspaceService)
-    this.#attachmentPaste = new AttachmentPaste(this.#workspaceService)
+    this.#draftPaste = new DraftPaste(this.#workspaceService)
     this.#codeFormattingService = new CodeFormattingService([new PrettierFormatter()])
     // Constructed with its siblings, and before anything can open the socket
     // lazily: the server pushes the jobs snapshot the instant a socket connects,
@@ -182,7 +182,7 @@ export class SieveWorkspace {
 
   get mentionService() { return this.#mentionService }
 
-  get attachmentPaste() { return this.#attachmentPaste }
+  get draftPaste() { return this.#draftPaste }
 
   get codeFormattingService() { return this.#codeFormattingService }
 

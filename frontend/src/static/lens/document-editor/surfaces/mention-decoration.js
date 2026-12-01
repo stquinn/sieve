@@ -52,7 +52,7 @@ export class MentionDecorations {
                 if (!ps || !ps.titles.length) return DecorationSet.empty
                 const ranges = MentionRanges.of(state.doc, ps.titles)
                 if (!ranges.length) return DecorationSet.empty
-                return DecorationSet.create(state.doc, ranges.map(function (/** @type {any} */ r) {
+                return DecorationSet.create(state.doc, ranges.map(function (r) {
                   return Decoration.inline(r.from, r.to, { class: MENTION_CLASS })
                 }))
               },
@@ -67,8 +67,9 @@ export class MentionDecorations {
   get extension() { return this.#extension }
 
   /**
-   * Tells the view which titles its draft has attached. A meta-only transaction: the document does not change, so
-   * nothing here dirties the draft or enters undo history.
+   * Tells the view which titles its draft has attached. A meta-only transaction:
+   * the document does not change, so nothing here dirties the draft or enters
+   * undo history.
    * @param {any} view a ProseMirror view
    * @param {ReadonlyArray<string|undefined>} titles
    */

@@ -193,8 +193,7 @@ export class AbstractSurface {
 
   /** Marks the `@Title` tokens of these titles in what is drawn. A surface with
    *  no way to draw a mark ignores them, which is what "the mark is a reading
-   *  affordance" means.
-   *  @param {ReadonlyArray<string|undefined>} titles */
+   *  affordance" means. @param {ReadonlyArray<string|undefined>} titles */
   setMentionTitles(titles) {}
 
   /** Marks the leading `/verb` token in what is drawn, when the host says the

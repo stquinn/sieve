@@ -125,12 +125,12 @@ channels:
     address: /api/ws/workspace
     title: workspace channel
     messages:
-      workspaceAttachPaste:
-        $ref: '#/components/messages/workspaceAttachPaste'
       workspaceCommand:
         $ref: '#/components/messages/workspaceCommand'
       workspaceCommandCancel:
         $ref: '#/components/messages/workspaceCommandCancel'
+      workspaceDraftPaste:
+        $ref: '#/components/messages/workspaceDraftPaste'
       workspaceFeatureControl:
         $ref: '#/components/messages/workspaceFeatureControl'
       workspaceInkPageDrawn:
@@ -147,14 +147,14 @@ channels:
         $ref: '#/components/messages/workspaceSpellIgnore'
       workspaceSpellLearn:
         $ref: '#/components/messages/workspaceSpellLearn'
-      workspaceAttachPasted:
-        $ref: '#/components/messages/workspaceAttachPasted'
       workspaceCommandResult:
         $ref: '#/components/messages/workspaceCommandResult'
       workspaceContainerDeleted:
         $ref: '#/components/messages/workspaceContainerDeleted'
       workspaceContainerSaved:
         $ref: '#/components/messages/workspaceContainerSaved'
+      workspaceDraftPasted:
+        $ref: '#/components/messages/workspaceDraftPasted'
       workspaceInkDrawPage:
         $ref: '#/components/messages/workspaceInkDrawPage'
       workspaceInvalidate:
@@ -239,9 +239,9 @@ operations:
       $ref: '#/channels/workspace'
     summary: Frames the server accepts on the workspace channel.
     messages:
-      - $ref: '#/channels/workspace/messages/workspaceAttachPaste'
       - $ref: '#/channels/workspace/messages/workspaceCommand'
       - $ref: '#/channels/workspace/messages/workspaceCommandCancel'
+      - $ref: '#/channels/workspace/messages/workspaceDraftPaste'
       - $ref: '#/channels/workspace/messages/workspaceFeatureControl'
       - $ref: '#/channels/workspace/messages/workspaceInkPageDrawn'
       - $ref: '#/channels/workspace/messages/workspaceMentionQuery'
@@ -256,10 +256,10 @@ operations:
       $ref: '#/channels/workspace'
     summary: Frames the server emits on the workspace channel.
     messages:
-      - $ref: '#/channels/workspace/messages/workspaceAttachPasted'
       - $ref: '#/channels/workspace/messages/workspaceCommandResult'
       - $ref: '#/channels/workspace/messages/workspaceContainerDeleted'
       - $ref: '#/channels/workspace/messages/workspaceContainerSaved'
+      - $ref: '#/channels/workspace/messages/workspaceDraftPasted'
       - $ref: '#/channels/workspace/messages/workspaceInkDrawPage'
       - $ref: '#/channels/workspace/messages/workspaceInvalidate'
       - $ref: '#/channels/workspace/messages/workspaceJobsChanged'
@@ -951,20 +951,6 @@ components:
         $ref: '#/components/correlationIds/opId'
       payload:
         $ref: '#/components/schemas/ProtocolWysiwygContentFrame'
-    workspaceAttachPaste:
-      name: attach-paste
-      title: attach-paste
-      summary: AttachPasteFrame asks the server to keep what a composer paste carries as assets of Container.
-      description: |-
-        AttachPasteFrame asks the server to keep what a composer paste carries as
-        assets of Container. It rides the workspace channel, never HTTP, because
-        Native reads the user's clipboard and only the socket's origin allow-list and
-        upgrade token keep that to the app's own page.
-      contentType: application/json
-      correlationId:
-        $ref: '#/components/correlationIds/correlationId'
-      payload:
-        $ref: '#/components/schemas/ProtocolAttachPasteFrame'
     workspaceCommand:
       name: command
       title: command
@@ -985,6 +971,22 @@ components:
         $ref: '#/components/correlationIds/correlationId'
       payload:
         $ref: '#/components/schemas/ProtocolCommandCancelFrame'
+    workspaceDraftPaste:
+      name: draft-paste
+      title: draft-paste
+      summary: DraftPasteFrame asks the server for the blocks a paste into a draft makes.
+      description: |-
+        DraftPasteFrame asks the server for the blocks a paste into a draft makes. A
+        draft is the client's own, so the server places nothing: it matches and builds
+        each item's block as a note's paste would, keeping any bytes as assets of
+        Container, and answers the blocks in draft-pasted. It rides the workspace channel, never HTTP, because Native reads
+        the user's clipboard and only the socket's origin allow-list and upgrade token
+        keep that to the app's own page.
+      contentType: application/json
+      correlationId:
+        $ref: '#/components/correlationIds/correlationId'
+      payload:
+        $ref: '#/components/schemas/ProtocolDraftPasteFrame'
     workspaceFeatureControl:
       name: feature-control
       title: feature-control
@@ -1100,18 +1102,6 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/ProtocolSpellLearnFrame'
-    workspaceAttachPasted:
-      name: attach-pasted
-      title: attach-pasted
-      summary: AttachPastedFrame answers an attach-paste.
-      description: |-
-        AttachPastedFrame answers an attach-paste. An empty list means nothing was an
-        image, and the client pastes natively.
-      contentType: application/json
-      correlationId:
-        $ref: '#/components/correlationIds/correlationId'
-      payload:
-        $ref: '#/components/schemas/ProtocolAttachPastedFrame'
     workspaceCommandResult:
       name: command-result
       title: command-result
@@ -1177,6 +1167,18 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/ProtocolContainerSavedFrame'
+    workspaceDraftPasted:
+      name: draft-pasted
+      title: draft-pasted
+      summary: DraftPastedFrame answers a draft-paste.
+      description: |-
+        DraftPastedFrame answers a draft-paste. An empty list means the paste made no
+        block, and the client pastes natively.
+      contentType: application/json
+      correlationId:
+        $ref: '#/components/correlationIds/correlationId'
+      payload:
+        $ref: '#/components/schemas/ProtocolDraftPastedFrame'
     workspaceInkDrawPage:
       name: ink-draw-page
       title: ink-draw-page
@@ -1424,37 +1426,6 @@ components:
         - kind
         - detail
         - summary
-    DomainHeldAsset:
-      type: object
-      description: |-
-        HeldAsset is a newly kept asset offered as an attachment: its absolute
-        address, the key it was kept under (which is its title), and the facts a
-        reference caches about held bytes, with an image's own size, so the client
-        can draw it before anything is fetched.
-      properties:
-        uri:
-          type: string
-          description: the absolute sieve://{container}/{key}
-        title:
-          type: string
-          description: the key the asset was kept under
-        mime:
-          type: string
-          description: the media type the bytes were decoded as
-        bytes:
-          type: integer
-          description: the asset's size
-        width:
-          type: integer
-          description: the image's own width in pixels; absent when its format declares none Go can read
-        height:
-          type: integer
-          description: the image's own height in pixels; absent with width
-      required:
-        - uri
-        - title
-        - mime
-        - bytes
     DomainJobInfo:
       type: object
       description: |-
@@ -1516,52 +1487,6 @@ components:
         - type
         - opId
         - ok
-    ProtocolAttachPasteFrame:
-      type: object
-      description: |-
-        AttachPasteFrame asks the server to keep what a composer paste carries as
-        assets of Container. It rides the workspace channel, never HTTP, because
-        Native reads the user's clipboard and only the socket's origin allow-list and
-        upgrade token keep that to the app's own page.
-      properties:
-        type:
-          type: string
-        correlationId:
-          type: string
-        container:
-          type: string
-          description: the container the question will be asked in; it owns the assets
-        entries:
-          type: array
-          description: 'what the page could read: image data URIs, a file''s name in context'
-          items:
-            $ref: '#/components/schemas/BlockContentEntry'
-        native:
-          type: boolean
-          description: the page could read nothing; the server reads the OS clipboard itself
-      required:
-        - type
-        - correlationId
-        - container
-    ProtocolAttachPastedFrame:
-      type: object
-      description: |-
-        AttachPastedFrame answers an attach-paste. An empty list means nothing was an
-        image, and the client pastes natively.
-      properties:
-        type:
-          type: string
-        correlationId:
-          type: string
-        attachments:
-          type: array
-          description: never null; each uri is the absolute sieve://{container}/{key}
-          items:
-            $ref: '#/components/schemas/DomainHeldAsset'
-      required:
-        - type
-        - correlationId
-        - attachments
     ProtocolBlockAttrsUpdatedFrame:
       type: object
       description: |-
@@ -1865,6 +1790,56 @@ components:
       required:
         - type
         - markdown
+    ProtocolDraftPasteFrame:
+      type: object
+      description: |-
+        DraftPasteFrame asks the server for the blocks a paste into a draft makes. A
+        draft is the client's own, so the server places nothing: it matches and builds
+        each item's block as a note's paste would, keeping any bytes as assets of
+        Container, and answers the blocks in draft-pasted. It rides the workspace channel, never HTTP, because Native reads
+        the user's clipboard and only the socket's origin allow-list and upgrade token
+        keep that to the app's own page.
+      properties:
+        type:
+          type: string
+        correlationId:
+          type: string
+        container:
+          type: string
+          description: the container the draft will be sent to; it owns the assets
+        items:
+          type: array
+          description: 'what the page could read, one list of views per clipboard item: an image file is one view, its data URI with its name in context'
+          items:
+            type: array
+            items:
+              $ref: '#/components/schemas/BlockContentEntry'
+        native:
+          type: boolean
+          description: the page could read nothing; the server reads the OS clipboard itself
+      required:
+        - type
+        - correlationId
+        - container
+    ProtocolDraftPastedFrame:
+      type: object
+      description: |-
+        DraftPastedFrame answers a draft-paste. An empty list means the paste made no
+        block, and the client pastes natively.
+      properties:
+        type:
+          type: string
+        correlationId:
+          type: string
+        blocks:
+          type: array
+          description: never null; in paste order, each a whole block of a kind a draft takes
+          items:
+            $ref: '#/components/schemas/BlockFrontendBlock'
+      required:
+        - type
+        - correlationId
+        - blocks
     ProtocolEnterMarkdownFrame:
       type: object
       description: |-

@@ -125,7 +125,7 @@ export class AskPanel {
     // about to do.
     this.#cue = new CommandCue(this.#panel.querySelector('.ask-popup__footer'))
     this.#composer.recallFrom(() => this.#askedBefore())
-    this.#composer.attachPasteWith((payload) => this.#attachPaste(payload))
+    this.#composer.draftPasteWith((payload) => this.#draftPaste(payload))
     this.#wireComposer()
     this.#wireDom()
     this.#wirePinToggle()
@@ -622,24 +622,24 @@ export class AskPanel {
   }
 
   /**
-   * Attaches what a draft could not paste: its images become assets of the
-   * container the question will be asked in (the one the panel is pinned for,
-   * else the active askable lens's) and attachments of the draft, each drawn at
-   * the caret as its picture. Resolves whether any was attached: false when
-   * there is no such container or nothing was an image.
+   * Places the blocks a paste into the draft makes, at the caret. Go builds them,
+   * any bytes they hold kept as assets of the container the question will be
+   * asked in: the one the panel is pinned for, else the active askable lens's.
+   * Resolves whether any was placed: false when there is no such container or
+   * the paste made no block.
    * @param {import('../lens/document-editor/prosemirror-editor.js').PastePayload} payload
    * @returns {Promise<boolean>}
    */
-  async #attachPaste(payload) {
-    const peer = this.#ws && /** @type {any} */ (this.#ws).attachmentPaste
+  async #draftPaste(payload) {
+    const peer = this.#ws && /** @type {any} */ (this.#ws).draftPaste
     const lens = this.#ws.activeAskableLens()
     const container = this.#pinnedFor || (lens && lens.uuid) || ''
-    if (!peer || !container || !this.#attachments) return false
-    /** @type {import('./composer-attachments.js').HeldAsset[]} */
-    const held = await peer.attach(container, payload)
-    let attached = false
-    for (const asset of held) attached = this.#attachments.add(asset) || attached
-    return attached
+    if (!peer || !container || !this.#composer) return false
+    /** @type {import('./draft-paste.js').DraftBlock[]} */
+    const blocks = await peer.build(container, payload)
+    if (!blocks.length) return false
+    this.#composer.insert(...blocks.map((b) => ({ kind: b.kind, attrs: b.attrs })))
+    return true
   }
 
   /** @returns {boolean} whether the active mount can be asked: its lens
