@@ -51,13 +51,13 @@ func TestSmartImageProcessor_MarkdownRepresentation(t *testing.T) {
 	}
 }
 
-// BuildContext names the image by its asset key, decoded, and by its absolute
-// address, whatever spelling the src takes: the key resolves from the CLI's cwd
-// (the container's root), the address through the Sieve tools.
+// BuildContext gives the image's path, its asset key decoded, which the CLI reads
+// from its cwd (the container's root), and its uri, its absolute address,
+// whatever spelling the src takes.
 func TestSmartImageProcessor_BuildContext_namesTheKeyAndTheAddress(t *testing.T) {
 	p := NewSmartImageProcessor(block.BlockServices{})
 	doc := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: imageDocUUID}}
-	want := "Image: 日本.png (" + domain.NewLeafAddress(imageDocUUID, "日本.png").String() + ")\n"
+	want := "image: {\n  path: 日本.png\n  uri: " + domain.NewLeafAddress(imageDocUUID, "日本.png").String() + "\n}\n"
 	for _, src := range []string{
 		"sieve://" + imageDocUUID + "/%E6%97%A5%E6%9C%AC.png",
 		"/日本.png",
