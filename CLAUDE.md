@@ -55,7 +55,8 @@ This file is in every session's context. **Budget: under 20 KB** (`wc -c CLAUDE.
 | **Editor interaction contract (NORMATIVE)** | `docs/editor-interaction-contract.md` |
 | **How to write idiomatic JS (NORMATIVE for new JS)** | `docs/how-to-idiomatic-js.md` |
 | How to build a Sieve block / a fenced block | `docs/how-to-intelligent-fenced-blocks.md` (`how-to-sieve-block-framework.md` is STALE) |
-| Tech debt register; feature backlog | `docs/TECH-DEBT.md`; `docs/FEATURE-BACKLOG.md` |
+| Feature backlog | `docs/FEATURE-BACKLOG.md` |
+| Legacy tech-debt register: READ-ONLY, never add to it. New tech debt is a Forgejo issue | `docs/TECH-DEBT.md` |
 
 **Docs layout.** `docs/` root = long-lived contracts, behaviour specs, living registers, how-tos. `docs/design/` = design history: brainstorms, `specs/`, `archive/`. A spec in `docs/design/specs/` is thin (problem, decision, architecture, rationale) and its header carries `Tracked: #N` while work is active. **Plans are Forgejo issues, NOT files** (an epic issue + per-phase issues for large work; drafted in scratchpad, posted via `tea api`, reviewed on the issue); never add to `docs/design/plans/`. A completed or superseded spec is stamped with a status banner and `git mv`'d to `docs/design/archive/specs/` in the change that closes its issue.
 
