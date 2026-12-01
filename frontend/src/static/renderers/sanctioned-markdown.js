@@ -7,6 +7,8 @@
 // works; that instance's output is filtered by the PM schema before it reaches
 // the DOM, which is why html:true is safe THERE and unsafe here. Escaped raw
 // HTML displaying as literal text in a title or body is the accepted trade.
+// Two exceptions are admitted live, by TableSkeletonRule and nothing else: a line
+// made only of the HTML skeleton TableMarkdown writes a table in, and a bare <br>.
 //
 // markdown-it-mark (the ==mark== extension) is `.use()`d here explicitly to
 // match the editor's feature set, which gets it through a tiptap-markdown hook
@@ -31,6 +33,7 @@ export function sanctionedMarkdownIt() {
   _md = new T.MarkdownIt({ html: false })
   if (T.markdownItMark) _md.use(T.markdownItMark)
   installStoreFileImageRule(_md)
+  new TableSkeletonRule().installOn(_md)
   return _md
 }
 
@@ -50,6 +53,56 @@ function installStoreFileImageRule(md) {
     return inherited
       ? inherited(tokens, idx, options, env, self)
       : self.renderToken(tokens, idx, options)
+  }
+}
+
+/**
+ * Admits, live, exactly the raw HTML that `TableMarkdown` writes: the table
+ * skeleton it uses for a table a pipe row cannot hold, and the `<br>` a hard
+ * break in a pipe cell is written as. The block rule accepts a line only when
+ * the whole line is skeleton tags; a cell's markdown between those lines is
+ * parsed as ordinary markdown, and the browser assembles the table around it.
+ * The only attributes admitted are numeric `colspan`/`rowspan`. Any other raw
+ * HTML stays escaped.
+ */
+export class TableSkeletonRule {
+  /** A whole line of skeleton tags, nothing else. @type {RegExp} */
+  static LINE = /^(?:<\/?(?:table|tr)>|<(?:td|th)(?: (?:colspan|rowspan)="\d{1,3}")*>|<\/(?:td|th)>)+$/
+
+  /** A bare line break at the start of the input. @type {RegExp} */
+  static BREAK = /^<br ?\/?>/
+
+  /** Puts both rules on `md`, ahead of markdown-it's own (inert) HTML rules.
+   *  @param {any} md the markdown-it instance */
+  installOn(md) {
+    md.block.ruler.before('html_block', 'table_skeleton', this.#blockRule.bind(this), {
+      alt: ['paragraph', 'reference', 'blockquote'],
+    })
+    md.inline.ruler.before('html_inline', 'table_skeleton_br', this.#inlineRule.bind(this))
+  }
+
+  /** @param {any} state @param {number} startLine @param {number} _endLine @param {boolean} silent
+   *  @returns {boolean} */
+  #blockRule(state, startLine, _endLine, silent) {
+    if (state.sCount[startLine] - state.blkIndent >= 4) return false
+    const line = state.src.slice(state.bMarks[startLine] + state.tShift[startLine], state.eMarks[startLine]).trimEnd()
+    if (!TableSkeletonRule.LINE.test(line)) return false
+    if (silent) return true
+    state.line = startLine + 1
+    const token = state.push('html_block', '', 0)
+    token.map = [startLine, state.line]
+    token.content = line + '\n'
+    return true
+  }
+
+  /** @param {any} state @param {boolean} silent @returns {boolean} */
+  #inlineRule(state, silent) {
+    if (state.src.charCodeAt(state.pos) !== 0x3C) return false
+    const match = TableSkeletonRule.BREAK.exec(state.src.slice(state.pos))
+    if (!match) return false
+    if (!silent) state.push('html_inline', '', 0).content = '<br>'
+    state.pos += match[0].length
+    return true
   }
 }
 
