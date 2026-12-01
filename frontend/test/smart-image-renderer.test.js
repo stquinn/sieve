@@ -264,6 +264,35 @@ describe('SmartImageRenderer (bare-page DoD)', () => {
     expect(lightboxImg.style.width).toBe('')
     expect(dom.querySelector('.smart-image-frame img')?.isConnected).toBe(true)
   })
+
+  it('activates the ⤢ button via Enter, Space, and keyboard/AT click without double-firing on mouse click', () => {
+    const { renderer, dom } = mount({
+      id: 'im-kbd', src: '/ui/assets/doc-uuid/pic.png', alt: 'Chart', status: 'COMPLETE',
+    })
+    document.body.appendChild(dom)
+    const expandSpy = vi.spyOn(renderer, 'expand').mockImplementation(() => {})
+    const btn = /** @type {HTMLButtonElement} */ (dom.querySelector('.sieve-block__expand-btn'))
+
+    expect(btn.type).toBe('button')
+
+    // Mouse click sequence (mousedown + detail:1 click) fires once.
+    btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, detail: 1 }))
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, detail: 1 }))
+    expect(expandSpy).toHaveBeenCalledTimes(1)
+
+    // Right-click mousedown does not expand.
+    btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2, detail: 1 }))
+    expect(expandSpy).toHaveBeenCalledTimes(1)
+
+    // Keyboard activation via Enter and Space.
+    btn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    btn.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }))
+    expect(expandSpy).toHaveBeenCalledTimes(3)
+
+    // Programmatic / assistive-tech click (detail === 0).
+    btn.click()
+    expect(expandSpy).toHaveBeenCalledTimes(4)
+  })
 })
 
 describe('SmartImageNodeView.getExpandContent', () => {
