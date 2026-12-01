@@ -361,7 +361,7 @@ export class ComposerMount {
   static #elementFor(node) {
     if (!node) return null
     const attached = QuestionList.attachmentOf(node)
-    if (attached) return QuestionList.attachment(attached.uri, attached.title)
+    if (attached) return QuestionList.attachment(attached.uri, attached.title, attached.held)
     if (node.kind !== 'prose') return { kind: node.kind, attrs: Object.assign({}, node.attrs, { id: node.id }) }
     const content = String((node.attrs && node.attrs.content) || '').trim()
     if (!content) return null

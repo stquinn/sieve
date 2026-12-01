@@ -41,8 +41,8 @@ import { ReferenceRenderer } from './reference-renderer.js'
 /** A Sieve coordinate, read. @typedef {{container: string, leaf: string, version: number}} QuestionAddress */
 
 /** An attachment as the composer holds it — the address is the truth, the title
- *  is the echo that labels it.
- * @typedef {{ uri: string, title?: string }} AttachmentEntry */
+ *  is the echo that labels it, and `held` is the face of an asset it holds.
+ * @typedef {{ uri: string, title?: string, held?: {mime: string, bytes?: number} }} AttachmentEntry */
 
 /** The roles a composer gesture declares. `target` is material the question is
  *  ABOUT; `attach` is material the turn was HANDED. */
@@ -128,7 +128,7 @@ export class QuestionList {
    */
   attach(entries) {
     for (const entry of entries || []) {
-      const element = QuestionList.attachment(entry && entry.uri, entry && entry.title)
+      const element = QuestionList.attachment(entry && entry.uri, entry && entry.title, entry && entry.held)
       if (element) this.#elements.push(element)
     }
     return this
@@ -231,7 +231,14 @@ export class QuestionList {
     if (!el || el.kind !== KIND_REFERENCE) return null
     const attrs = el.attrs || {}
     if (attrs.rel !== QuestionRel.ATTACH) return null
-    return { uri: String(attrs.uri || ''), title: String((attrs.cache && attrs.cache.title) || '') }
+    const cache = attrs.cache || {}
+    /** @type {AttachmentEntry} */
+    const entry = { uri: String(attrs.uri || ''), title: String(cache.title || '') }
+    if (cache.target === 'asset' && cache.mime) {
+      entry.held = { mime: String(cache.mime) }
+      if (cache.bytes != null && cache.bytes !== '') entry.held.bytes = Number(cache.bytes)
+    }
+    return entry
   }
 
   /** @returns {QuestionElement[]} the list as minted, in gesture order */

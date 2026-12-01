@@ -8,6 +8,7 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest'
 import MarkdownIt from 'markdown-it'
 import { ChatMessage } from '../src/static/renderers/chat-message.js'
+import { QuestionList } from '../src/static/renderers/question-list.js'
 import { PendingSlot } from '../src/static/renderers/pending-slot.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
 import { ChatShowcase } from './helpers/chat-showcase.js'
@@ -139,6 +140,21 @@ describe('ChatMessage — the two sides', () => {
     expect(bubble.querySelector('.sieve-block--code code')?.textContent).toBe('trimmed := strings.TrimSpace(line)')
     const chips = Array.from(bubble.querySelectorAll('.chat-message__attachments .sieve-reference-chip'))
     expect(chips.map((c) => c.textContent)).toEqual(['📄fence-cases.log'])
+  })
+
+  it('draws an attached picture as the picture, beside a note still drawn as its chip, and opens it on click (#297)', () => {
+    const shot = 'sieve://' + CHAT + '/pasted.png'
+    const picture = QuestionList.attachment(shot, 'pasted.png', { mime: 'image/png', bytes: 70 })
+    const note = QuestionList.attachment('sieve://0198c1a0-0000-7000-8000-00000000d0c1', 'Auth Design')
+    const { el, spies } = drawn(Q, { question: [prose('What is in this?'), picture, note] })
+    const row = /** @type {HTMLElement} */ (el.querySelector('.chat-message__attachments'))
+    const img = /** @type {HTMLImageElement} */ (row.querySelector('img.chat-message__image'))
+    expect(img.getAttribute('src')).toContain(CHAT)
+    expect(img.getAttribute('src')).toContain('pasted.png')
+    expect(img.alt).toBe('pasted.png')
+    expect(Array.from(row.querySelectorAll('.sieve-reference-chip__label')).map((c) => c.textContent)).toEqual(['Auth Design'])
+    img.click()
+    expect(spies.open.mock.calls).toEqual([[shot]])
   })
 
   it('draws a quote in my question where it was written, as the blockquote it is drawn as', () => {

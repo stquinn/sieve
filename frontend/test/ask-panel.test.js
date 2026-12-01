@@ -142,6 +142,9 @@ function fakeComposer() {
     // is what makes the attachments die with the message.
     reset() { this.resets++; drafts.set(place, fresh()) },
     recallFrom(source) { this.recalled = source },
+    /** @type {((payload: any) => Promise<string[]>)|null} who the panel said attaches a paste */
+    attachPaste: null,
+    attachPasteWith(fn) { this.attachPaste = fn },
     onSubmit(fn) { submits.push(fn); return () => {} },
     onChanged(fn) { changes.push(fn); return () => {} },
     onMention(fn) { mentions.push(fn); return () => {} },
@@ -588,6 +591,57 @@ describe('AskPanel — @ attachments (#74 P4, re-sourced onto the draft in #118)
    *  attachment travels as a BLOCK OF THE MESSAGE, so that is where it is read. */
   const question = (editor) => editor.askAi.mock.calls[0][0].question
   const sent = (editor) => question(editor).filter((el) => el.kind === 'reference')
+
+  describe('a pasted image (#297)', () => {
+    const SHOT = { uri: 'sieve://0190c9a4-0000-7000-8000-00000000c4a7/pasted.png', title: 'pasted.png', mime: 'image/png', bytes: 70 }
+    /** A workspace whose active lens is the chat SHOT lives in, and whose peer keeps the paste. */
+    const pasting = (editor) => {
+      const ws = /** @type {any} */ (fakeWorkspace(editor))
+      ws.attachmentPaste = { attach: vi.fn(() => Promise.resolve([SHOT])) }
+      return ws
+    }
+
+    it('is kept as an asset of the asking container and attached with a thumbnail', async () => {
+      mountPanelDom({ open: true })
+      const editor = Object.assign(fakeEditor(), { uuid: '0190c9a4-0000-7000-8000-00000000c4a7' })
+      const ws = pasting(editor)
+      const { composer } = build(ws)
+
+      const titles = await composer.attachPaste({ native: true })
+      composer.type('what is in @pasted.png ?')
+
+      expect(ws.attachmentPaste.attach).toHaveBeenCalledWith('0190c9a4-0000-7000-8000-00000000c4a7', { native: true })
+      expect(titles).toEqual(['pasted.png'])
+      expect(chips().length).toBe(1)
+      const thumb = /** @type {HTMLImageElement} */ (document.querySelector('.ask-chip__thumb'))
+      expect(thumb.getAttribute('src')).toContain('pasted.png')
+      send()
+      expect(sent(editor)).toEqual([QuestionList.attachment(SHOT.uri, 'pasted.png', { mime: 'image/png', bytes: 70 })])
+      expect(sent(editor)[0].attrs.cache).toEqual({ title: 'pasted.png', mime: 'image/png', target: 'asset', bytes: '70' })
+    })
+
+    it('is detached when its @ token is deleted before send', async () => {
+      mountPanelDom({ open: true })
+      const editor = Object.assign(fakeEditor(), { uuid: '0190c9a4-0000-7000-8000-00000000c4a7' })
+      const { composer } = build(pasting(editor))
+      await composer.attachPaste({ native: true })
+      composer.type('@pasted.png')
+      expect(chips().length).toBe(1)
+
+      composer.type('never mind')
+      send()
+      expect(chips().length).toBe(0)
+      expect(sent(editor)).toEqual([])
+    })
+
+    it('with no container to ask in, attaches nothing and lets the paste go native', async () => {
+      mountPanelDom({ open: true })
+      const ws = pasting(null)
+      const { composer } = build(ws)
+      expect(await composer.attachPaste({ native: true })).toEqual([])
+      expect(ws.attachmentPaste.attach).not.toHaveBeenCalled()
+    })
+  })
 
   it('a candidate accepted in the draft adds a chip carrying its address', () => {
     const el = mountPanelDom({ open: true })
