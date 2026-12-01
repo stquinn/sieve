@@ -1,6 +1,11 @@
 package editor
 
 import (
+	"bytes"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"mime"
 	"strings"
 
@@ -77,7 +82,7 @@ func (es *EditorService) HandleNativeClipboard(uuid string, index int) block.Pas
 }
 
 // AttachPasted keeps every image a paste carries as an asset of container and
-// answers each as a HeldAsset. It places no block in any document: it is the
+// answers each as a HeldAsset, sized when it is a PNG, JPEG or GIF. It places no block in any document: it is the
 // composer's paste, whose draft holds attachments rather than blocks.
 //
 // With native set the entries are ignored and the OS clipboard is read instead,
@@ -113,12 +118,16 @@ func (es *EditorService) AttachPasted(container string, entries []block.ContentE
 			logger.Warn("attach-paste: mint failed", "container", container, "err", err)
 			continue
 		}
-		held = append(held, domain.HeldAsset{
+		asset := domain.HeldAsset{
 			URI:   domain.NewLeafAddress(container, key).String(),
 			Title: key,
 			MIME:  base,
 			Bytes: len(data),
-		})
+		}
+		if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
+			asset.Width, asset.Height = cfg.Width, cfg.Height
+		}
+		held = append(held, asset)
 	}
 	return held
 }

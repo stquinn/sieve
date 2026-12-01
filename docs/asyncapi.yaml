@@ -1429,7 +1429,7 @@ components:
       description: |-
         HeldAsset is a newly kept asset offered as an attachment: its absolute
         address, the key it was kept under (which is its title), and the facts a
-        reference caches about held bytes, so the client can draw it before anything
+        reference caches about held bytes, with an image's own size, so the client can draw it before anything
         is fetched.
       properties:
         uri:
@@ -1444,6 +1444,12 @@ components:
         bytes:
           type: integer
           description: the asset's size
+        width:
+          type: integer
+          description: the image's own width in pixels; absent when its format declares none Go can read
+        height:
+          type: integer
+          description: the image's own height in pixels; absent with width
       required:
         - uri
         - title

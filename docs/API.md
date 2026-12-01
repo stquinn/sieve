@@ -1310,7 +1310,7 @@ Candidate is one hit of a search, and the one hit type every consumer reads: wha
 
 ### `domain.HeldAsset`
 
-HeldAsset is a newly kept asset offered as an attachment: its absolute address, the key it was kept under (which is its title), and the facts a reference caches about held bytes, so the client can draw it before anything is fetched.
+HeldAsset is a newly kept asset offered as an attachment: its absolute address, the key it was kept under (which is its title), and the facts a reference caches about held bytes, with an image's own size, so the client can draw it before anything is fetched.
 
 | Field | Go type | Required | Description |
 |---|---|---|---|
@@ -1318,6 +1318,8 @@ HeldAsset is a newly kept asset offered as an attachment: its absolute address, 
 | `title` | `string` | yes | the key the asset was kept under |
 | `mime` | `string` | yes | the media type the bytes were decoded as |
 | `bytes` | `int` | yes | the asset's size |
+| `width` | `int` | no | the image's own width in pixels; absent when its format declares none Go can read |
+| `height` | `int` | no | the image's own height in pixels; absent with width |
 
 ### `domain.JobInfo`
 

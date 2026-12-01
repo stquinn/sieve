@@ -314,6 +314,9 @@ func TestAttachPasted(t *testing.T) {
 				if h.MIME != "image/png" || h.Bytes == 0 {
 					t.Errorf("mime/bytes = %q/%d, want image/png and the decoded size", h.MIME, h.Bytes)
 				}
+				if h.Width != 1 || h.Height != 1 {
+					t.Errorf("size = %dx%d, want the image's own 1x1", h.Width, h.Height)
+				}
 			}
 			if got := len(es.shadowFor(uuid).SnapshotBlocks()); got != 0 {
 				t.Errorf("a composer paste must place no block, got %d", got)
