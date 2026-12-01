@@ -740,6 +740,11 @@ func TestRoot_EnclosesTheStorableAndWhatBelongsToIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateOrLoadFolder: %v", err)
 	}
+	buffer := mustCreate(t, fs, testWorkingCopy, "buf", nil)
+	bufferAsset, err := fs.CreateAsset(testWorkingCopy, buffer.Key(), "blk-img", pngBytes)
+	if err != nil {
+		t.Fatalf("CreateAsset: %v", err)
+	}
 	reloaded, err := fs.Load(testLibrary, doc.Key())
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -760,6 +765,8 @@ func TestRoot_EnclosesTheStorableAndWhatBelongsToIt(t *testing.T) {
 		{"a listed asset's root is its owner's", listed[0], doc.ExternalRef()},
 		{"an ownerless asset's root is where it sits", ownerless, testLibrary.Key + "/.assets"},
 		{"a folder is its own root", folder, folder.ExternalRef()},
+		{"an isolated category's container is its own root, under its host", buffer, "testhost/buffers/buf"},
+		{"an isolated category's asset's root is its owner's", bufferAsset, "testhost/buffers/buf"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.got.Root() != tc.want {

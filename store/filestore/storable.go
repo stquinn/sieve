@@ -2,7 +2,6 @@ package filestore
 
 import (
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,6 +23,7 @@ type fileStorable struct {
 	path     string // filesystem identity, category-relative: a container's or folder's directory key; an asset's file, {owner}/{file} (.assets/{file} with no owner)
 	category store.Category
 	extRef   string
+	root     string // store-root relative: the directory enclosing the storable and all that belongs to it
 	versions []store.VersionRef
 
 	mu         sync.RWMutex // guards body, isModified (and meta/owns in embedders)
@@ -36,9 +36,9 @@ func (s *fileStorable) Category() store.Category     { return s.category }
 func (s *fileStorable) ExternalRef() string          { return s.extRef }
 func (s *fileStorable) Versions() []store.VersionRef { return s.versions }
 
-// Root is the directory the storable's file sits in: for an asset, its owning
-// container's directory; for a plain State entry, the directory holding it.
-func (s *fileStorable) Root() string { return path.Dir(s.extRef) }
+// Root is stamped from the storable's path by FileStore: a container's or
+// folder's own directory, an asset's owner's, a plain entry's directory.
+func (s *fileStorable) Root() string { return s.root }
 
 func (s *fileStorable) Body() []byte {
 	s.mu.RLock()
@@ -66,10 +66,6 @@ type fileMetaStorable struct {
 }
 
 func (s *fileMetaStorable) Type() string { return s.contentType }
-
-// Root is the container's own directory: its content file, .meta, versions and
-// assets all sit in it.
-func (s *fileMetaStorable) Root() string { return s.extRef }
 
 func (s *fileMetaStorable) Meta() map[string]string {
 	s.mu.RLock()
@@ -148,13 +144,13 @@ func (s *fileAssetStorable) Body() []byte {
 }
 
 // newFileAssetStorable is the asset at file, with its encoding already inferred.
-func newFileAssetStorable(key, path string, cat store.Category, file, extRef string, enc store.Encoding) *fileAssetStorable {
+func newFileAssetStorable(key, path string, cat store.Category, file, extRef, root string, enc store.Encoding) *fileAssetStorable {
 	blkId := key
 	if dot := strings.LastIndex(key, "."); dot > 0 {
 		blkId = key[:dot]
 	}
 	return &fileAssetStorable{
-		fileStorable: fileStorable{key: key, path: path, category: cat, extRef: extRef},
+		fileStorable: fileStorable{key: key, path: path, category: cat, extRef: extRef, root: root},
 		encoding:     enc,
 		blkId:        blkId,
 		file:         file,
@@ -171,6 +167,4 @@ type fileFolderStorable struct {
 
 func (s *fileFolderStorable) Name() string { return filepath.Base(s.path) }
 
-// Root is the folder's own directory.
-func (s *fileFolderStorable) Root() string           { return s.extRef }
 func (s *fileFolderStorable) Owns() []store.Storable { return s.owns }

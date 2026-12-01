@@ -153,6 +153,7 @@ func (fs *FileStore) scanFolderNode(cat store.Category, dirKey string) (*fileFol
 			path:     dirKey,
 			category: cat,
 			extRef:   fs.externalRef(cat, dirKey),
+			root:     fs.rootOf(cat, dirKey),
 		},
 		owns: owns,
 	}, nil
@@ -173,6 +174,7 @@ func (fs *FileStore) buildDocStorable(cat store.Category, key string, dm *docMet
 			category: cat,
 			body:     body,
 			extRef:   fs.externalRef(cat, key),
+			root:     fs.rootOf(cat, key),
 			versions: versions,
 		},
 		contentType: dm.Type,

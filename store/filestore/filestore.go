@@ -54,6 +54,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	slashpath "path"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -340,6 +341,7 @@ func (fs *FileStore) SaveMeta(s store.MetaStorable) (store.MetaStorable, error) 
 			category: ms.Category(),
 			body:     ms.Body(),
 			extRef:   ms.ExternalRef(),
+			root:     ms.root,
 			versions: ms.Versions(),
 		},
 		contentType: ms.contentType,
@@ -385,6 +387,7 @@ func (fs *FileStore) loadAt(cat store.Category, key string) (store.Storable, err
 			category: cat,
 			body:     data,
 			extRef:   fs.externalRef(cat, key),
+			root:     fs.rootOfFile(cat, key),
 		}, nil
 	}
 
@@ -403,6 +406,7 @@ func (fs *FileStore) loadAt(cat store.Category, key string) (store.Storable, err
 				category: cat,
 				body:     data,
 				extRef:   fs.externalRef(cat, key),
+				root:     fs.rootOfFile(cat, key),
 			}, nil
 		}
 		return nil, fmt.Errorf("filestore: load .meta for %s: %w", key, err)
@@ -423,6 +427,7 @@ func (fs *FileStore) loadAt(cat store.Category, key string) (store.Storable, err
 			category: cat,
 			body:     body,
 			extRef:   fs.externalRef(cat, key),
+			root:     fs.rootOf(cat, key),
 			versions: versions,
 		},
 		contentType: dm.Type,
@@ -652,6 +657,23 @@ func (fs *FileStore) externalRef(cat store.Category, key string) string {
 	return cat.Key + "/" + key
 }
 
+// rootOf is the store-root relative location of the directory dirKey names in
+// cat, spelled as externalRef spells a location; the category's own when
+// dirKey is empty. It is a Storable's Root, stamped from its path.
+func (fs *FileStore) rootOf(cat store.Category, dirKey string) string {
+	dirKey = slashpath.Clean(filepath.ToSlash(dirKey))
+	if dirKey == "." || dirKey == "/" {
+		return strings.TrimSuffix(fs.externalRef(cat, ""), "/")
+	}
+	return fs.externalRef(cat, dirKey)
+}
+
+// rootOfFile is rootOf the directory the category-relative file filePath sits
+// in: an asset's owner's, or a plain entry's own directory.
+func (fs *FileStore) rootOfFile(cat store.Category, filePath string) string {
+	return fs.rootOf(cat, slashpath.Dir(filepath.ToSlash(filePath)))
+}
+
 // rootRelative is the store-root relative, slash-separated spelling of abs, an
 // absolute path under the root: an asset's ExternalRef.
 func (fs *FileStore) rootRelative(abs string) string {
@@ -846,6 +868,7 @@ func (fs *FileStore) createContent(cat store.Category, key, contentType string, 
 			category: cat,
 			body:     body,
 			extRef:   fs.externalRef(cat, key),
+			root:     fs.rootOf(cat, key),
 			versions: fs.loadVersions(dm.UUID, contentType, cat, key),
 		},
 		contentType: contentType,
@@ -873,7 +896,7 @@ func (fs *FileStore) newAssetStorable(key, path string, cat store.Category, file
 		return nil, fmt.Errorf("filestore: read asset %s: %w", key, err)
 	}
 	fs.sniffedBytes.Add(int64(n))
-	return newFileAssetStorable(key, path, cat, file, fs.rootRelative(file), inferEncoding(head[:n], info.Size())), nil
+	return newFileAssetStorable(key, path, cat, file, fs.rootRelative(file), fs.rootOfFile(cat, path), inferEncoding(head[:n], info.Size())), nil
 }
 
 func (fs *FileStore) createPlain(cat store.Category, key, absPath string, body []byte) (store.Storable, error) {
@@ -891,6 +914,7 @@ func (fs *FileStore) createPlain(cat store.Category, key, absPath string, body [
 		category: cat,
 		body:     body,
 		extRef:   extRef,
+		root:     fs.rootOfFile(cat, key),
 	}, nil
 }
 
@@ -956,6 +980,7 @@ func (fs *FileStore) saveContent(s *fileMetaStorable) (store.Storable, error) {
 			category: s.category,
 			body:     s.body,
 			extRef:   s.extRef,
+			root:     s.root,
 			versions: versions,
 		},
 		contentType: s.contentType,
@@ -979,9 +1004,11 @@ func (fs *FileStore) savePlain(s *fileStorable) (store.Storable, error) {
 	}
 	return &fileStorable{
 		key:      s.key,
+		path:     s.path,
 		category: s.category,
 		body:     s.body,
 		extRef:   s.extRef,
+		root:     s.root,
 	}, nil
 }
 
