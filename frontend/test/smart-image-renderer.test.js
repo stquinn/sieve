@@ -5,9 +5,11 @@
 // protocol: render() alone yields the complete block. Scratch construction is
 // (block) only; the resize tests construct LIVE instances over a real
 // ContainerTransport with a registered fake applier (the v1 transport).
-import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
 import { SmartImageRenderer } from '../src/static/renderers/smart-image-renderer.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
+import { getBlockKind } from '../src/static/renderers/block-kinds.js'
+import { closeLightbox } from '../src/static/ui/media-lightbox.js'
 import { providerRig } from './helpers/service-rig.js'
 
 /** @param {object} payload */
@@ -59,7 +61,7 @@ describe('SmartImageRenderer (bare-page DoD)', () => {
 
   beforeAll(() => { clearInjectedStyles() })
   beforeEach(() => { rootVars = installBareThemeVars() })
-  afterEach(() => { rootVars.remove(); document.body.innerHTML = '' })
+  afterEach(() => { closeLightbox(); rootVars.remove(); document.body.innerHTML = '' })
 
   it('registers its static styles exactly once across multiple instances (register-once contract)', () => {
     new SmartImageRenderer(blk({}))
@@ -199,5 +201,109 @@ describe('SmartImageRenderer (bare-page DoD)', () => {
   it('destroy() is safe to call and does not throw (base no-op)', () => {
     const { renderer } = mount({ id: 'im-a7b8', src: '/x.png', status: 'COMPLETE' })
     expect(() => renderer.destroy()).not.toThrow()
+  })
+
+  it.each([
+    ['COMPLETE with a served route', { src: '/ui/assets/doc-uuid/pic.png', alt: 'a cat', status: 'COMPLETE' }, '', '/ui/assets/doc-uuid/pic.png', 'a cat'],
+    ['PENDING (describing) with an absolute sieve:// address', { src: 'sieve://doc-uuid/pic.png', title: 'sketch.png', status: 'PENDING' }, '', '/ui/assets/doc-uuid/pic.png', 'sketch.png'],
+    ['ERROR (dumb mode) with an absolute sieve:// address', { src: 'sieve://doc-uuid/pic.png', status: 'ERROR', error: 'AI disabled' }, '', '/ui/assets/doc-uuid/pic.png', 'Image'],
+    ['container-relative src when a container is given', { src: '/pic.png', alt: 'chart', status: 'DISPATCHED' }, 'doc-uuid', '/ui/assets/doc-uuid/pic.png', 'chart'],
+  ])('offers expandContent() and the ⤢ button whenever src resolves: %s', (_label, payload, container, expectedSrc, expectedTitle) => {
+    const renderer = new SmartImageRenderer(blk({ id: 'im-ex', ...payload }), null, undefined, container ? { container } : undefined)
+    const dom = renderer.render()
+
+    const spec = renderer.expandContent()
+    expect(spec).not.toBeNull()
+    expect(spec?.mode).toBe('media')
+    expect(spec?.title).toBe(expectedTitle)
+    expect(spec?.element).toBeInstanceOf(HTMLImageElement)
+    expect(spec?.element.isConnected).toBe(false)
+    expect(spec?.element.getAttribute('src')).toBe(expectedSrc)
+
+    const btn = dom.querySelector('.smart-image-frame .sieve-block__expand-btn')
+    expect(btn).not.toBeNull()
+    expect(btn?.getAttribute('aria-label')).toBe('Expand')
+    expect(btn?.textContent).toBe('⤢')
+  })
+
+  it('omits expandContent() and the ⤢ button when src is empty or unresolvable, and syncs across update()', () => {
+    for (const payload of [{}, { src: '' }, { src: '   ' }, { src: 'pic.png' }, { src: '/pic.png' }]) {
+      const { renderer, dom } = mount({ id: 'im-no-ex', status: 'COMPLETE', ...payload })
+      expect(renderer.expandContent()).toBeNull()
+      expect(dom.querySelector('.sieve-block__expand-btn')).toBeNull()
+    }
+
+    const { renderer, dom } = mount({ id: 'im-sync', src: '', status: 'PENDING' })
+    expect(dom.querySelector('.sieve-block__expand-btn')).toBeNull()
+
+    renderer.update(blk({ id: 'im-sync', src: '/ui/assets/doc-uuid/pic.png', status: 'PENDING' }))
+    expect(dom.querySelector('.smart-image-frame .sieve-block__expand-btn')).not.toBeNull()
+
+    renderer.update(blk({ id: 'im-sync', src: '', status: 'PENDING' }))
+    expect(dom.querySelector('.sieve-block__expand-btn')).toBeNull()
+  })
+
+  it('clicking the ⤢ button calls expand() and opens the lightbox with a fresh unresized <img>', () => {
+    const { renderer, dom } = mount({
+      id: 'im-click', src: '/ui/assets/doc-uuid/pic.png', alt: 'Architecture', width: '180', height: '90', status: 'PENDING',
+    })
+    document.body.appendChild(dom)
+    const expandSpy = vi.spyOn(renderer, 'expand')
+
+    const btn = /** @type {HTMLElement} */ (dom.querySelector('.sieve-block__expand-btn'))
+    expect(btn).not.toBeNull()
+    btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+
+    expect(expandSpy).toHaveBeenCalledTimes(1)
+    const overlay = document.querySelector('.media-lightbox')
+    expect(overlay).not.toBeNull()
+    expect(overlay?.querySelector('.media-lightbox__title')?.textContent).toBe('Architecture')
+    const lightboxImg = /** @type {HTMLImageElement} */ (overlay?.querySelector('.media-lightbox__content img'))
+    expect(lightboxImg).toBeInstanceOf(HTMLImageElement)
+    expect(lightboxImg.getAttribute('src')).toBe('/ui/assets/doc-uuid/pic.png')
+    expect(lightboxImg.style.width).toBe('')
+    expect(dom.querySelector('.smart-image-frame img')?.isConnected).toBe(true)
+  })
+})
+
+describe('SmartImageNodeView.getExpandContent', () => {
+  const VENDOR = /** @type {any} */ (globalThis).TipTap
+  /** @type {any} */ let adapter
+
+  beforeAll(async () => {
+    VENDOR.Node = { create: (/** @type {any} */ cfg) => ({ __node: cfg.name }) }
+    VENDOR.mergeAttributes = (/** @type {any} */ a, /** @type {any} */ b) => Object.assign({}, a, b)
+    await import('../src/static/lens/document-editor/surfaces/node-views/smart-image-node-view.js')
+    adapter = getBlockKind('smart-image').renderer
+  })
+
+  afterAll(() => { delete VENDOR.Node; delete VENDOR.mergeAttributes })
+  afterEach(() => { closeLightbox(); document.body.innerHTML = '' })
+
+  it('delegates to the live SmartImageRenderer.expandContent() across statuses, updates, and destroy()', () => {
+    const node = (/** @type {Record<string, any>} */ attrs) => ({
+      type: { name: 'sieve-smart-image' },
+      attrs: Object.assign({ id: 'im-nv-1', kind: 'smart-image', alt: 'Sketch' }, attrs),
+    })
+    const ctx = {
+      provider: null,
+      getEditor: () => ({ uuid: 'doc-1' }),
+      renderOptions: { readOnly: false },
+    }
+    const view = adapter.makeNodeView(node({ src: 'cat.png', status: 'PENDING' }), {}, () => 0, ctx)
+
+    const pendingSpec = adapter.getExpandContent(node({ src: 'cat.png', status: 'PENDING' }))
+    expect(pendingSpec).not.toBeNull()
+    expect(pendingSpec.title).toBe('Sketch')
+    expect(pendingSpec.element.getAttribute('src')).toBe('/ui/assets/doc-1/cat.png')
+
+    view.update(node({ src: '', status: 'COMPLETE' }))
+    expect(adapter.getExpandContent(node({ src: '', status: 'COMPLETE' }))).toBeNull()
+
+    view.update(node({ src: 'cat.png', status: 'ERROR', error: 'dumb mode' }))
+    expect(adapter.getExpandContent(node({ src: 'cat.png', status: 'ERROR' }))).not.toBeNull()
+
+    view.destroy()
+    expect(adapter.getExpandContent(node({ src: 'cat.png', status: 'COMPLETE' }))).toBeNull()
   })
 })

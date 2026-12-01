@@ -14,9 +14,13 @@ import { ImageClipboard } from '../../../../renderers/copy-image.js'
 ;(function () {
   'use strict'
 
+  /** @type {Record<string, SmartImageRenderer>} */
+  var liveRenderers = {}
+
   function makeNodeView(node, editorPane, getPos, ctx) {
     var nodeTypeName = 'sieve-smart-image'
     var currentAttrs = Object.assign({}, node.attrs)
+    var isElement = !!(ctx && ctx.renderOptions && ctx.renderOptions.readOnly)
 
     // The typed block with `src` overlaid as the RESOLVED asset URL. Resolution
     // needs the held Editor's uuid, which is why it happens here and not in the
@@ -28,17 +32,24 @@ import { ImageClipboard } from '../../../../renderers/copy-image.js'
     var renderer = new SmartImageRenderer(blockFor(node), ctx.provider || null, undefined, ctx.renderOptions)
 
     var dom = renderer.render()
+    if (!isElement && currentAttrs.id) liveRenderers[currentAttrs.id] = renderer
 
     return {
       dom: dom,
       renderer: renderer,   // marks this a MIGRATED kind for the seam's branch
       update: function (updatedNode) {
         if (updatedNode.type.name !== nodeTypeName) return false
+        var prevId = currentAttrs.id
         currentAttrs = updatedNode.attrs
+        if (!isElement) {
+          if (prevId && prevId !== currentAttrs.id && liveRenderers[prevId] === renderer) delete liveRenderers[prevId]
+          if (currentAttrs.id) liveRenderers[currentAttrs.id] = renderer
+        }
         renderer.update(blockFor(updatedNode))
         return true
       },
       destroy: function () {
+        if (!isElement && currentAttrs.id && liveRenderers[currentAttrs.id] === renderer) delete liveRenderers[currentAttrs.id]
         renderer.destroy()
       },
     }
@@ -84,20 +95,9 @@ import { ImageClipboard } from '../../../../renderers/copy-image.js'
       return { contextLabel: 'Image', imageIds: node.attrs.id ? [node.attrs.id] : [] }
     },
 
-    // A fresh <img> at the resolved src. Null while the asset job is
-    // PENDING/DISPATCHED or errored — there is nothing meaningful to show yet.
-    getExpandContent: function (node, _dom) {
-      if (!node || !node.attrs || !node.attrs.src) return null
-      var status = node.attrs.status || 'PENDING'
-      if (status === 'PENDING' || status === 'DISPATCHED' || status === 'ERROR' || status === 'TIMEOUT') return null
-      var img = document.createElement('img')
-      // getExpandContent receives (node, dom), not the block ctx, so the uuid comes
-      // from window.sieveWorkspace.activeEditor: a document is only ever open in
-      // the single active tab, so that IS this block's editor.
-      var activeEditor = window.sieveWorkspace && window.sieveWorkspace.activeEditor
-      img.src = SmartImageRenderer.resolveSrc(node.attrs.src, activeEditor && activeEditor.uuid)
-      img.alt = node.attrs.alt || ''
-      return { element: img, title: node.attrs.alt || 'Image', mode: 'media' }
+    getExpandContent: function (node) {
+      var r = node && node.attrs && liveRenderers[node.attrs.id]
+      return r ? r.expandContent() : null
     },
 
 
