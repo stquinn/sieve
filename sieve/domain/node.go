@@ -25,6 +25,11 @@ type NodeDescriptor struct {
 	// Path is where an asset's bytes are, relative to the library root; empty for
 	// anything else.
 	Path string
+	// Root is the location enclosing the container the node is or is inside,
+	// and everything that container holds (store.Storable.Root), relative to the
+	// library root: the same for a container and every node in it. Empty for a
+	// node no store holds.
+	Root string
 	// Bytes is an asset's size; zero for anything else.
 	Bytes int
 	// Attrs is the block's YAML map when the target is a block; nil otherwise. It

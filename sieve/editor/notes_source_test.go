@@ -109,6 +109,9 @@ func TestNotesSource_ResolvesALiveAddress(t *testing.T) {
 	if !strings.Contains(node.Body, "Bearer tokens.") {
 		t.Errorf("body not resolved: %q", node.Body)
 	}
+	if want := note.Storable().Root(); node.Root != want || want == "" {
+		t.Errorf("root = %q, want the note's own %q", node.Root, want)
+	}
 }
 
 // THE point of a pin: it answers with the snapshot it names, not with whatever

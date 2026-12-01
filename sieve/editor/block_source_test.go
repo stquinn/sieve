@@ -88,6 +88,9 @@ func TestBlockSource_Resolve(t *testing.T) {
 					if tc.wantAttrs != (node.Attrs != nil) {
 						t.Errorf("Attrs = %v, want present=%v", node.Attrs, tc.wantAttrs)
 					}
+					if want := c.Storable().Root(); node.Root != want || want == "" {
+						t.Errorf("root = %q, want the container's own %q, at every grain", node.Root, want)
+					}
 					if tc.wantAttrs && (node.Attrs["mark"] != "kept" || node.Summary != "the summary") {
 						t.Errorf("descriptor lost the map: %+v", node)
 					}

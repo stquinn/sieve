@@ -531,7 +531,11 @@ func (p *SmartImageProcessor) BuildContext(blk domain.SieveBlock, doc block.Cont
 		return block.AIContext{}
 	}
 	var sb strings.Builder
-	sb.WriteString("Image: " + p.assets.filename(src) + "\n")
+	sb.WriteString("Image: " + p.assets.filename(src))
+	if addr, err := domain.ResolveAssetReference(src, domain.NewContainerAddress(doc.Container())); err == nil && addr.Container != "" {
+		sb.WriteString(" (" + addr.String() + ")")
+	}
+	sb.WriteString("\n")
 	ctx := doc.NodeContext(blk.ID, sb.String())
 	ctx.Tags = []block.Tag{
 		{Label: "ALT", Values: []string{alt}},

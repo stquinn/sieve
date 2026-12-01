@@ -190,40 +190,43 @@ func TestProfile_GrantsTheRunsScratchDirectoryAlone(t *testing.T) {
 	}
 }
 
-// noteDir must resolve to the note's OWN folder (which holds its markdown +
-// assets), not the note's parent directory — the CLI cwd and the "note"
-// containment grant scope to this note. Regression: an earlier filepath.Dir
-// over-scoped cwd to the buffers/category root.
-func TestNoteDir_ResolvesNoteOwnFolder(t *testing.T) {
-	root := t.TempDir()
-	fs, err := filestore.NewFileStore(root, "testhost")
-	if err != nil {
-		t.Fatalf("NewFileStore: %v", err)
+// An AI op runs in its container's root, whatever kind of container it is, as
+// the resolver reads it off the container's node: never the parent directory,
+// which over-scopes the "note" grant, and the library root only when there is
+// no container to run in.
+func TestContainerDir_IsTheContainersRoot(t *testing.T) {
+	const chat, note = "0197b1f4-5a5a-7000-8000-00000000c001", "0197b1f4-5a5a-7000-8000-00000000d001"
+	roots := rootResolver{"sieve://" + chat: "chats/" + chat, "sieve://" + note: "testhost/buffers/" + note, "sieve://rootless": ""}
+	for _, tc := range []struct {
+		name  string
+		nodes domain.NodeResolver
+		uuid  string
+		want  string
+	}{
+		{"a chat runs in its own root", roots, chat, filepath.Join("/vault", "chats", chat)},
+		{"a note runs in its own root", roots, note, filepath.Join("/vault", "testhost", "buffers", note)},
+		{"a container no source holds runs in the library root", roots, "0197b1f4-5a5a-7000-8000-00000000e001", "/vault"},
+		{"a node with no root runs in the library root", roots, "rootless", "/vault"},
+		{"no container runs in the library root", roots, "", "/vault"},
+		{"no resolver runs in the library root", nil, chat, "/vault"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &AIService{nodes: tc.nodes, storePath: "/vault"}
+			if got := svc.containerDir(tc.uuid); got != tc.want {
+				t.Errorf("containerDir = %q, want %q", got, tc.want)
+			}
+		})
 	}
-	ds, err := services.NewDocumentService(fs)
-	if err != nil {
-		t.Fatalf("NewDocumentService: %v", err)
-	}
-	doc, err := ds.New()
-	if err != nil {
-		t.Fatalf("New buffer: %v", err)
-	}
-	doc.SetBody([]byte("# note"))
-	doc, err = ds.Save(doc)
-	if err != nil {
-		t.Fatalf("Save: %v", err)
-	}
+}
 
-	svc := &AIService{documents: ds, storePath: root}
-	got := svc.noteDir(doc.UUID())
+// rootResolver answers each container address with the root it is given for it.
+type rootResolver map[string]string
 
-	want := filepath.Join(root, doc.Storable().ExternalRef())
-	if got != want {
-		t.Fatalf("noteDir = %q, want the note's own folder %q", got, want)
+func (r rootResolver) Resolve(addr domain.Address) (domain.NodeDescriptor, error) {
+	if root, ok := r[addr.String()]; ok {
+		return domain.NodeDescriptor{URI: addr.String(), Root: root}, nil
 	}
-	if got == filepath.Dir(want) {
-		t.Errorf("noteDir over-scoped to the parent directory %q", got)
-	}
+	return domain.NodeDescriptor{}, domain.ErrNodeNotFound
 }
 
 // floorCwd is defence-in-depth in the runner: an empty cwd is a bug (an AI op

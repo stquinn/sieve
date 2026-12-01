@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 	"testing"
 	"time"
@@ -78,6 +79,7 @@ func (f fakeAssetStorable) Key() string                  { return f.ref }
 func (f fakeAssetStorable) Category() store.Category     { return store.Category{} }
 func (f fakeAssetStorable) Body() []byte                 { return nil }
 func (f fakeAssetStorable) ExternalRef() string          { return f.ref }
+func (f fakeAssetStorable) Root() string                 { return path.Dir(f.ref) }
 func (f fakeAssetStorable) Versions() []store.VersionRef { return nil }
 func (f fakeAssetStorable) IsModified() bool             { return false }
 func (f fakeAssetStorable) Encoding() store.Encoding     { return store.Raw }

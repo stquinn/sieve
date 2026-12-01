@@ -716,6 +716,62 @@ func TestRename_AssetExternalRefFollowsTheOwner(t *testing.T) {
 	}
 }
 
+// A Storable's Root encloses it and everything that belongs to it: a container
+// and a folder are their own root, holding the container's files; an asset's
+// root is its owner's, however the asset was reached (created, appended, or
+// listed when its owner is loaded); an ownerless asset's is where it sits.
+func TestRoot_EnclosesTheStorableAndWhatBelongsToIt(t *testing.T) {
+	fs := newTestStore(t)
+	doc := mustCreate(t, fs, testLibrary, "my-note", nil)
+	pngBytes := []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
+	created, err := fs.CreateAsset(testLibrary, doc.Key(), "blk-img", pngBytes)
+	if err != nil {
+		t.Fatalf("CreateAsset: %v", err)
+	}
+	appended, err := fs.AppendAsset(testLibrary, doc.Key(), "log.txt", []byte("line"))
+	if err != nil {
+		t.Fatalf("AppendAsset: %v", err)
+	}
+	ownerless, err := fs.CreateAsset(testLibrary, "", "loose", pngBytes)
+	if err != nil {
+		t.Fatalf("CreateAsset: %v", err)
+	}
+	folder, err := fs.CreateOrLoadFolder(testLibrary, "Work")
+	if err != nil {
+		t.Fatalf("CreateOrLoadFolder: %v", err)
+	}
+	reloaded, err := fs.Load(testLibrary, doc.Key())
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	listed := reloaded.(store.MetaStorable).Owns()
+	if len(listed) == 0 {
+		t.Fatal("the reloaded owner lists no assets")
+	}
+
+	for _, tc := range []struct {
+		name string
+		got  store.Storable
+		want string
+	}{
+		{"a container is its own root", doc, doc.ExternalRef()},
+		{"a created asset's root is its owner's", created, doc.ExternalRef()},
+		{"an appended asset's root is its owner's", appended, doc.ExternalRef()},
+		{"a listed asset's root is its owner's", listed[0], doc.ExternalRef()},
+		{"an ownerless asset's root is where it sits", ownerless, testLibrary.Key + "/.assets"},
+		{"a folder is its own root", folder, folder.ExternalRef()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.got.Root() != tc.want {
+				t.Errorf("Root = %q, want %q", tc.got.Root(), tc.want)
+			}
+		})
+	}
+	if _, err := os.Stat(filepath.Join(fs.Root(), filepath.FromSlash(doc.Root()), ".meta")); err != nil {
+		t.Errorf("a container's root does not hold its .meta: %v", err)
+	}
+}
+
 // A folder rename must be atomic from the caller's view: the directory move on
 // disk and the reload that refreshes the cache either both land or neither
 // does. renameKey used to reload the moved entity via Load, which rejects

@@ -53,6 +53,9 @@ func TestChatSource_SearchAndResolve(t *testing.T) {
 			if tc.wantAttrs != (node.Attrs != nil) {
 				t.Errorf("Attrs = %v, want present=%v", node.Attrs, tc.wantAttrs)
 			}
+			if want := c.Storable().Root(); node.Root != want || want == "" {
+				t.Errorf("root = %q, want the chat's own %q, at every grain", node.Root, want)
+			}
 		})
 	}
 	node, err := source.Resolve(mustAddress(t, "sieve://"+uuid))

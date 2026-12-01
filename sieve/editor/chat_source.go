@@ -78,6 +78,7 @@ func (s *ChatSource) Resolve(addr domain.Address) (domain.NodeDescriptor, error)
 		Title:   chat.Name(),
 		Summary: strings.TrimSpace(description.Summary),
 		Body:    strings.Join(bodies, "\n\n"),
+		Root:    chat.Storable().Root(),
 		Assets:  leaves.assetList(),
 	}, nil
 }

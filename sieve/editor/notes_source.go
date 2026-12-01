@@ -84,6 +84,7 @@ func (s *NotesSource) nodeOf(addr domain.Address, doc domain.Document, body stri
 		Title:   meta.DisplayName(),
 		Summary: summary,
 		Body:    body,
+		Root:    doc.Storable().Root(),
 		Assets:  (&containerLeaves{addr: addr, owner: doc.Storable()}).assetList(),
 	}
 }

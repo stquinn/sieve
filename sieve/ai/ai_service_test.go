@@ -149,8 +149,9 @@ func (f *fakeDocMCPEndpoint) EndRun(token string) int {
 	return f.written
 }
 
-// RunAsk, RunExplain and RunBtw bind the run's MCP token to the exchange they answer,
-// end the run once the CLI has exited however it ended, and report whether the
+// RunAsk, RunExplain, RunChat and RunBtw run in the root of the container they
+// answer in, bind the run's MCP token to the exchange they answer, end the run
+// once the CLI has exited however it ended, and report whether the
 // model wrote the answer through it; the final message is returned either way,
 // and the response log is told it was discarded when the answer was written.
 func TestAIService_AnsweringRuns_BindTheExchangeAndReportAWrittenAnswer(t *testing.T) {
@@ -182,8 +183,12 @@ func TestAIService_AnsweringRuns_BindTheExchangeAndReportAWrittenAnswer(t *testi
 			svc := newSmartTestService(t, cap)
 			mcpEp := &fakeDocMCPEndpoint{url: "http://127.0.0.1:41234/mcp", written: tc.written}
 			svc.SetMCPEndpoint(mcpEp)
+			svc.nodes = rootResolver{"sieve://" + ex.Container: "chats/" + ex.Container}
 
 			got, err := tc.run(svc)
+			if want := filepath.Join(svc.storePath, "chats", ex.Container); cap.run.Cwd != want {
+				t.Errorf("cwd = %q, want the container's root %q", cap.run.Cwd, want)
+			}
 			if fmt.Sprint(mcpEp.ended) != fmt.Sprint([]string{"tok-doc-" + ex.Container}) {
 				t.Errorf("runs ended = %q, want the run's own token, once", mcpEp.ended)
 			}
@@ -466,7 +471,7 @@ func TestAIService_DescribeNote_ShowsThePagesAndReadsTheAnswer(t *testing.T) {
 	}
 }
 
-// DescribeChat runs in the library's directory, shows the chat's turns oldest first, offers the
+// DescribeChat runs in the chat's own root, shows the chat's turns oldest first, offers the
 // library's top-level folders as the categories, uses the chat's own containment profile, which may
 // not write an answer, and reads the model's JSON bare or fenced. A chat with no turns, or a dumb
 // tier, is an error, and the CLI does not run.
@@ -508,6 +513,7 @@ func TestAIService_DescribeChat_ShowsTheThreadAndReadsTheAnswer(t *testing.T) {
 			}
 			mcpEp := &fakeDocMCPEndpoint{url: "http://127.0.0.1:41234/mcp"}
 			svc.SetMCPEndpoint(mcpEp)
+			svc.nodes = rootResolver{"sieve://" + chat: "chats/" + chat}
 
 			got, err := svc.DescribeChat(chat, tc.turns)
 			if tc.wantErr {
@@ -523,7 +529,7 @@ func TestAIService_DescribeChat_ShowsTheThreadAndReadsTheAnswer(t *testing.T) {
 			if fmt.Sprint(got) != fmt.Sprint(want) {
 				t.Errorf("DescribeChat = %+v", got)
 			}
-			if cap.run.Task.Name != "chat-meta" || cap.run.Task.Writes() || cap.run.Cwd != svc.storePath || mcpEp.lastDoc != chat || mcpEp.lastWrites {
+			if cap.run.Task.Name != "chat-meta" || cap.run.Task.Writes() || cap.run.Cwd != filepath.Join(svc.storePath, "chats", chat) || mcpEp.lastDoc != chat || mcpEp.lastWrites {
 				t.Errorf("op %q (writes %v), cwd %q, profile for %q (writes %v)", cap.run.Task.Name, cap.run.Task.Writes(), cap.run.Cwd, mcpEp.lastDoc, mcpEp.lastWrites)
 			}
 			cap.assertRan(t, svc.prompts, "chat-meta", chat, ChatMetaData{Turns: turns, Categories: []string{"Home", "Work"}})
