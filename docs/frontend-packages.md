@@ -296,6 +296,9 @@ that classifies them); `action-label.js`; `address-status.js`.
 ### Shared utilities
 
 - `html-escape.js`, `job-status.js`, `sanctioned-markdown.js`, `highlighting.js`.
+- `sanctioned-markdown.js` runs `html: false`; its `TableSkeletonRule` admits live exactly the raw HTML
+  `TableMarkdown` writes — whole lines of `table`/`tr`/`td`/`th` tags with numeric `colspan`/`rowspan`,
+  and a bare `<br>` — and escapes every other tag.
 - `quote-anchor.js`: PM-free quote+occurrence text resolution — the marks anchor that
   `TextMarkDecorations` (the base under the spell decorations) resolves every pushed mark through,
   against top-level blocks, and that `TextHighlights` resolves find's marks through.

@@ -29,6 +29,7 @@ const QUESTION = [
 const ANSWER = [prose('TrimSpace erases the signal.'), code('if col == 0 { return false }')]
 const image = () => ({ kind: 'smart-image', attrs: { src: 'sieve://' + CHAT + '/chart.png', status: 'COMPLETE', width: '1600', height: '900' } })
 const TABLE = '| Series 1 | Series 2 |\n|---|---|\n| 10 | 20 |\n| 40 | 50 |'
+const SKELETON = '<table>\n<tr><td>\n\none\n\ntwo\n\n</td><td>\n\nb\n\n</td></tr>\n</table>'
 const CITED = 'sieve://0198c1a0-0000-7000-8000-00000000d0c2/0198c1a0-0000-7000-8000-00000000b001'
 const ASKED = '2026-11-27T13:58:09Z'
 const COMPLETED = '2026-11-27T13:58:40Z'
@@ -181,6 +182,7 @@ describe('ChatMessage — the two sides', () => {
   it.each([
     ['prose', [prose('A link: https://example.com/' + 'x'.repeat(200))], false],
     ['a table', [prose(TABLE)], true],
+    ['a table written as its HTML skeleton', [prose(SKELETON)], true],
     ['code', [prose('See'), code('x := 1')], true],
     ['an image beside prose', [image(), prose('See')], false],
   ])('a bubble of %s is wide: %s', (_name, question, wide) => {
