@@ -34,15 +34,23 @@ const COMPOSER_MODES = Object.freeze([EditorMode.WYSIWYG])
 /**
  * @typedef {import('../../abstract-editor.js').AbstractEditorOptions & {
  *   recall?: ((step: -1|1) => boolean)|null,
+ *   attachPaste?: ((payload: import('../prosemirror-editor.js').PastePayload) => Promise<string[]>)|null,
  * }} ComposerEditorOptions
  * `recall` is the host's answer to a bare Up (-1, older) or Down (1, newer) in
  * this draft: it returns whether it recalled a message, which is whether the
  * key is claimed. Without one neither key is ever claimed.
+ *
+ * `attachPaste` is the host's answer to a paste the draft cannot take, an image
+ * or a clipboard the page could not read: it attaches what it can and resolves
+ * the titles it attached under, empty when it attached nothing.
  */
 
 export class ComposerEditor extends ProseMirrorEditor {
   /** @type {((step: -1|1) => boolean)|null} */
   #recall
+
+  /** @type {((payload: import('../prosemirror-editor.js').PastePayload) => Promise<string[]>)|null} */
+  #attachPaste
 
   /** @type {Array<() => void>} who is told the message is finished */
   #submitListeners = []
@@ -63,6 +71,27 @@ export class ComposerEditor extends ProseMirrorEditor {
   constructor(uuid, options = {}) {
     super(uuid, options)
     this.#recall = options.recall || null
+    this.#attachPaste = options.attachPaste || null
+  }
+
+  /** @override @returns {boolean} */
+  get takesPastedAttachments() { return !!this.#attachPaste }
+
+  /**
+   * @override — a pasted image becomes an attachment, never a block: the host
+   * attaches it, and its `@Title` token goes in at the caret, in one
+   * transaction, exactly as an accepted `@` candidate's does.
+   * @param {import('../prosemirror-editor.js').PastePayload} payload
+   * @returns {Promise<boolean>}
+   */
+  async pasteAttachment(payload) {
+    if (!this.#attachPaste) return false
+    const titles = await this.#attachPaste(payload)
+    if (!titles.length) return false
+    const ed = this.editorPane
+    if (!ed) return true
+    ed.view.dispatch(ed.state.tr.insertText(titles.map((t) => '@' + t + ' ').join('')))
+    return true
   }
 
   /**

@@ -139,18 +139,29 @@ export class QuestionList {
    * `attach` stamp, and the title as its cached face. THE SINGLE DEFINITION of
    * the shape, so a composer holding the element as its own truth and a scalar
    * ask minting one at send produce the same value. An entry with no address is
-   * not an attachment.
+   * not an attachment. `held` is the face of an asset the attachment holds:
+   * its mime and size are cached with `target: asset`, as on any held file.
    * @param {any} uri
    * @param {any} [title]
+   * @param {{mime: string, bytes?: number}|null} [held]
    * @returns {QuestionElement|null}
    */
-  static attachment(uri, title) {
+  static attachment(uri, title, held) {
     const address = String(uri == null ? '' : uri).trim()
     if (!address) return null
     /** @type {Record<string, any>} */
     const attrs = { uri: address, rel: QuestionRel.ATTACH }
     const face = String(title == null ? '' : title).trim()
-    if (face) attrs.cache = { title: face }
+    /** @type {Record<string, any>} */
+    const cache = {}
+    if (face) cache.title = face
+    const mime = String((held && held.mime) || '').trim()
+    if (mime) {
+      cache.mime = mime
+      cache.target = 'asset'
+      if (held && held.bytes != null) cache.bytes = String(held.bytes)
+    }
+    if (Object.keys(cache).length) attrs.cache = cache
     return { kind: KIND_REFERENCE, attrs: attrs }
   }
 

@@ -1439,18 +1439,7 @@ export class WysiwygSurface extends AbstractSurface {
         Array.from(event.clipboardData.items).forEach(function(item) {
           if (item.kind === 'file') {
             var file = item.getAsFile()
-            if (file) {
-              promises.push(new Promise(function(resolve) {
-                var reader = new FileReader()
-                reader.onload = function(e) {
-                  const entry = { mimeType: file.type, content: /** @type {any} */ (e.target).result }
-                  if (file.name) entry.context = { filename: file.name }
-                  resolve(entry)
-                }
-                reader.onerror = function() { resolve(null) }
-                reader.readAsDataURL(file)
-              }))
-            }
+            if (file) promises.push(WysiwygSurface.#readFile(file))
           } else if (item.kind === 'string') {
             promises.push(new Promise(function(resolve) {
               item.getAsString(function(str) {
@@ -1496,7 +1485,65 @@ export class WysiwygSurface extends AbstractSurface {
       }
     }
 
+    if (!this.#pasteProvider() && /** @type {any} */ (this.#host).takesPastedAttachments) {
+      return this.#offerAttachment(event, html, text)
+    }
+
     return false
+  }
+
+  /**
+   * Offers the lens a paste its container cannot take: one carrying an image
+   * file, or a clipboard the page cannot read at all (a desktop screenshot, see
+   * `#offersNothing`). Anything else, a multi-block slice among them, is left to
+   * the native paste. When the lens declines, the text the page could read is
+   * pasted natively.
+   * @param {ClipboardEvent} event
+   * @param {string} html @param {string} text
+   * @returns {boolean} whether the gesture was claimed
+   */
+  #offerAttachment(event, html, text) {
+    const transfer = /** @type {DataTransfer} */ (event.clipboardData)
+    const nothing = WysiwygSurface.#offersNothing(transfer)
+    const images = Array.from(transfer.items || [])
+      .filter((i) => i.kind === 'file' && (i.type || '').startsWith('image/'))
+      .map((i) => i.getAsFile())
+      .filter((f) => f !== null)
+    if (!nothing && images.length === 0) return false
+    event.preventDefault()
+    const host = /** @type {any} */ (this.#host)
+    const offered = nothing
+      ? Promise.resolve({ native: true })
+      : Promise.all(images.map((f) => WysiwygSurface.#readFile(/** @type {File} */ (f))))
+        .then((read) => ({ entries: read.filter((r) => r !== null) }))
+    offered
+      .then((payload) => host.pasteAttachment(payload))
+      .then((took) => { if (!took && (html || text)) this.#replayNatively(html, text) })
+      .catch((err) => {
+        console.error('[wysiwyg-surface] attachment paste failed', err)
+        if (html || text) this.#replayNatively(html, text)
+      })
+    return true
+  }
+
+  /**
+   * One clipboard file as a content entry: a data URI, with its name in
+   * context when it has one. Null when it cannot be read.
+   * @param {File} file
+   * @returns {Promise<{mimeType: string, content: string, context?: Record<string, any>}|null>}
+   */
+  static #readFile(file) {
+    return new Promise((resolve) => {
+      const reader = new FileReader()
+      reader.onload = () => {
+        /** @type {{mimeType: string, content: string, context?: Record<string, any>}} */
+        const entry = { mimeType: file.type, content: String(reader.result) }
+        if (file.name) entry.context = { filename: file.name }
+        resolve(entry)
+      }
+      reader.onerror = () => resolve(null)
+      reader.readAsDataURL(file)
+    })
   }
 
   /**

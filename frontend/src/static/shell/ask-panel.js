@@ -125,6 +125,7 @@ export class AskPanel {
     // about to do.
     this.#cue = new CommandCue(this.#panel.querySelector('.ask-popup__footer'))
     this.#composer.recallFrom(() => this.#askedBefore())
+    this.#composer.attachPasteWith((payload) => this.#attachPaste(payload))
     this.#wireComposer()
     this.#wireDom()
     this.#wirePinToggle()
@@ -618,6 +619,29 @@ export class AskPanel {
   #askedBefore() {
     const lens = /** @type {any} */ (this.#ws.activeAskableLens())
     return lens && typeof lens.questionsAsked === 'function' ? lens.questionsAsked() : []
+  }
+
+  /**
+   * Attaches what a draft could not paste: its images become assets of the
+   * container the question will be asked in (the one the panel is pinned for,
+   * else the active askable lens's) and attachments of the draft. Resolves the
+   * titles attached, empty when there is no such container or nothing was an
+   * image.
+   * @param {import('../lens/document-editor/prosemirror-editor.js').PastePayload} payload
+   * @returns {Promise<string[]>}
+   */
+  async #attachPaste(payload) {
+    const peer = this.#ws && /** @type {any} */ (this.#ws).attachmentPaste
+    const lens = this.#ws.activeAskableLens()
+    const container = this.#pinnedFor || (lens && lens.uuid) || ''
+    if (!peer || !container || !this.#attachments) return []
+    /** @type {import('./composer-attachments.js').HeldAsset[]} */
+    const held = await peer.attach(container, payload)
+    const titles = []
+    for (const asset of held) {
+      if (this.#attachments.add(asset)) titles.push(asset.title)
+    }
+    return titles
   }
 
   /** @returns {boolean} whether the active mount can be asked: its lens

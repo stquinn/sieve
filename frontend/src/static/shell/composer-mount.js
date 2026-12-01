@@ -137,6 +137,9 @@ export class ComposerMount {
   /** @type {Array<() => void>} the live lens's subscriptions, dropped on reset */ #unsubs = []
   /** @type {() => ReadonlyArray<ReadonlyArray<QuestionElement>>} the questions asked, oldest first */
   #asked = () => []
+  /** @type {((payload: import('../lens/document-editor/prosemirror-editor.js').PastePayload) => Promise<string[]>)|null}
+   *  who attaches what a draft cannot paste */
+  #attachPaste = null
 
   /**
    * @param {HTMLElement|null} el the element the composer is mounted into
@@ -185,6 +188,16 @@ export class ComposerMount {
   }
 
   /**
+   * Says who attaches a paste a draft cannot take (an image, or a clipboard the
+   * page could not read): `attach` resolves the titles it attached under. Without
+   * one, such a paste goes native.
+   * @param {(payload: import('../lens/document-editor/prosemirror-editor.js').PastePayload) => Promise<string[]>} attach
+   */
+  attachPasteWith(attach) {
+    this.#attachPaste = attach
+  }
+
+  /**
    * Drops `place`'s draft. When it is the current place its lens is retired
    * too, and the next `open` starts an empty draft.
    * @param {string} place
@@ -211,6 +224,7 @@ export class ComposerMount {
       provider: this.#placeNow().draft,
       triggerPlacement: new PanelPlacement(),
       recall: (/** @type {-1|1} */ step) => this.#recall(step),
+      attachPaste: this.#attachPaste,
     }))
     this.#unsubs = [
       editor.onSubmit(() => this.#notify(this.#submitListeners)),

@@ -38,6 +38,7 @@ import { MentionTokens } from '../renderers/mention-tokens.js'
 // The element vocabulary is the QUESTION's, minted and read through the one
 // definition of it, so what the draft holds is what the wire carries.
 import { QuestionList } from '../renderers/question-list.js'
+import { ReferenceRenderer } from '../renderers/reference-renderer.js'
 import { Ident } from '../ident/ident.js'
 
 /**
@@ -61,6 +62,17 @@ import { Ident } from '../ident/ident.js'
  * @property {string} id
  * @property {string} uri
  * @property {string} title
+ * @property {string} image  the served URL of the picture it holds, '' when none
+ */
+
+/**
+ * A pasted asset as Go kept it (`domain.HeldAsset`): an attachment that also
+ * carries the face of the bytes it holds.
+ * @typedef {object} HeldAsset
+ * @property {string} uri
+ * @property {string} title
+ * @property {string} [mime]
+ * @property {number} [bytes]
  */
 
 /**
@@ -133,14 +145,19 @@ export class ComposerAttachments {
    * though its `@Title` echo still lands in the text. A document whose token was
    * deleted is NOT attached, so accepting it again genuinely re-attaches, and
    * its element is re-minted at the back of the draft.
-   * @param {MentionCandidate|null} candidate
+   * A pasted asset is added the same way, its mime and size cached on the
+   * element so the chip can draw it.
+   * @param {MentionCandidate|HeldAsset|null} candidate
    * @returns {boolean} whether it was added
    */
   add(candidate) {
     const uri = (candidate && candidate.uri || '').trim()
     if (!uri) return false                                  // no address = not an attachment
     if (this.#attached.some((a) => a.uri === uri)) return false
-    const item = this.#mint(uri, (candidate && candidate.title || '').trim())
+    const held = candidate && 'mime' in candidate && candidate.mime
+      ? { mime: String(candidate.mime), bytes: /** @type {HeldAsset} */ (candidate).bytes }
+      : null
+    const item = this.#mint(uri, (candidate && candidate.title || '').trim(), held)
     if (!item) return false                                 // no draft to attach to
     this.#attached = this.#attached.concat([item])
     this.#render()
@@ -222,7 +239,7 @@ export class ComposerAttachments {
     for (const id of provider.getOrder()) {
       const node = provider.getBlock(id)
       const entry = QuestionList.attachmentOf(node)
-      if (entry) items.push({ id: node.id, uri: entry.uri, title: entry.title })
+      if (entry) items.push({ id: node.id, uri: entry.uri, title: entry.title, image: ReferenceRenderer.imageUrlFor(node.attrs) })
     }
     return items
   }
@@ -230,16 +247,17 @@ export class ComposerAttachments {
   /** Mints `uri`'s element at the BACK of the draft. Pool order is the order
    *  `#pairs` hands out tokens, so a document accepted again is re-minted rather
    *  than left where it was, and pairs with the token just written for it.
-   *  @param {string} uri @param {string} title @returns {Attachment|null} */
-  #mint(uri, title) {
+   *  @param {string} uri @param {string} title
+   *  @param {{mime: string, bytes?: number}|null} held @returns {Attachment|null} */
+  #mint(uri, title, held) {
     const provider = this.#provider()
-    const element = QuestionList.attachment(uri, title)
+    const element = QuestionList.attachment(uri, title, held)
     if (!provider || !element) return null
-    const held = this.#pool().find((a) => a.uri === uri)
-    if (held) provider.requestRemoveBlock(held.id)
+    const pooled = this.#pool().find((a) => a.uri === uri)
+    if (pooled) provider.requestRemoveBlock(pooled.id)
     const id = Ident.mint()
     provider.requestAddBlock(element.kind, Object.assign({ id: id }, element.attrs))
-    return { id: id, uri: uri, title: title }
+    return { id: id, uri: uri, title: title, image: ReferenceRenderer.imageUrlFor(element.attrs) }
   }
 
   /** Takes one attachment's element out of the draft. @param {Attachment} item */
@@ -276,8 +294,9 @@ export class ComposerAttachments {
     for (const item of this.#attached) row.appendChild(this.#chip(item))
   }
 
-  /** One chip: the title, its ADDRESS as the tooltip (identity, and how two
-   *  chips with the same title are told apart), and a ✕.
+  /** One chip: a thumbnail when it holds a picture, the title, its ADDRESS as
+   *  the tooltip (identity, and how two chips with the same title are told
+   *  apart), and a ✕.
    *  @param {Attachment} item @returns {HTMLElement} */
   #chip(item) {
     const chip = document.createElement('span')
@@ -285,6 +304,7 @@ export class ComposerAttachments {
     chip.setAttribute('data-uri', item.uri)
     chip.setAttribute('title', item.uri)
     chip.innerHTML =
+      (item.image ? '<img class="ask-chip__thumb" alt="" src="' + esc(item.image) + '">' : '') +
       '<span class="ask-chip__label">' + esc(item.title || item.uri) + '</span>' +
       '<button type="button" class="ask-chip__remove" aria-label="Remove ' + esc(item.title) + '">&#10005;</button>'
 

@@ -92,6 +92,9 @@ export class ChatMessage {
   /** The class of a message the reader was just taken to. */
   static REVEALED_CLASS = 'chat-message--revealed'
 
+  /** An attached picture in the attachments row. */
+  static IMAGE_CLASS = 'chat-message__image'
+
   /** The most a quote of a message's opening holds, in characters. */
   static OPENING_CHARS = 200
 
@@ -435,10 +438,36 @@ export class ChatMessage {
   #chip(element) {
     const attrs = element.attrs || {}
     const uri = String(attrs.uri || '').trim()
+    const image = ReferenceRenderer.imageUrlFor(attrs)
+    if (image) return this.#picture(uri, image, ReferenceRenderer.labelFor(attrs))
     const chip = new ReferenceChip({ uri: uri, label: ReferenceRenderer.labelFor(attrs), tooltip: uri })
     const open = this.#intents.open
     if (open) chip.onActivate((address) => open(address))
     return chip.element
+  }
+
+  /**
+   * An attached picture, drawn as itself. Clicking it opens it, as a chip's
+   * click opens what the chip names.
+   * @param {string} uri @param {string} src @param {string} label
+   * @returns {HTMLElement}
+   */
+  #picture(uri, src, label) {
+    const img = document.createElement('img')
+    img.className = ChatMessage.IMAGE_CLASS
+    img.src = src
+    img.alt = label
+    img.title = label
+    img.setAttribute('data-uri', uri)
+    const open = this.#intents.open
+    if (open) {
+      img.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        open(uri)
+      })
+    }
+    return img
   }
 
   #syncActive() {

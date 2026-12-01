@@ -11,6 +11,14 @@ import { EditorMode } from './editor-mode.js'
 import { blockInsertPos } from './surfaces/ai-target.js'
 import { emptyParagraphAnchor, blockIndexForInsert } from './surfaces/block-position.js'
 
+/**
+ * What a paste offered to `pasteAttachment` carries: the views the page could
+ * read, or `native` when it could read nothing.
+ * @typedef {object} PastePayload
+ * @property {Array<{mimeType: string, content: string, context?: Record<string, any>}>} [entries]
+ * @property {boolean} [native]
+ */
+
 export class ProseMirrorEditor extends AbstractEditor {
   /** @override
    *  @returns {any} the mounted surface's TipTap Editor (the vendor bundle is
@@ -136,6 +144,20 @@ export class ProseMirrorEditor extends AbstractEditor {
 
   /** @returns {{ afterBlockId: string|null|undefined, anchor: {id: string}|null }} */
   peekInsertAnchorForBlock() { return this.peekInsertAnchor(this.captureInsertPos()) }
+
+  /** Whether this lens takes a paste its container cannot (one with no `paste`)
+   *  as attachments. The surface offers `pasteAttachment` a paste only when it is.
+   *  @returns {boolean} */
+  get takesPastedAttachments() { return false }
+
+  /**
+   * Offered a paste whose container has no `paste`: an image, or a clipboard
+   * the page could not read. Resolves whether the lens took it; when it did
+   * not, the surface pastes natively what it could read.
+   * @param {PastePayload} _payload
+   * @returns {Promise<boolean>}
+   */
+  pasteAttachment(_payload) { return Promise.resolve(false) }
 
   /** @param {number} pos
    *  @returns {{ afterBlockId: string|null|undefined, anchor: {id: string}|null }} */

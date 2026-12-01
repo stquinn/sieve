@@ -63,6 +63,16 @@ export const chatMessageStyles = /* css */ `
     border-top: 1px solid color-mix(in srgb, var(--utterance-accent) var(--utterance-rule-strength), transparent);
   }
 
+  .chat-message__image {
+    height: 160px;
+    width: auto;
+    max-width: 100%;
+    object-fit: contain;
+    border-radius: 6px;
+    border: 1px solid color-mix(in srgb, var(--utterance-accent) var(--utterance-rule-strength), transparent);
+    cursor: zoom-in;
+  }
+
   .chat-message__body[hidden] + .chat-message__attachments {
     margin-top: 0;
     padding-top: 0;

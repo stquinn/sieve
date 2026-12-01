@@ -17,6 +17,7 @@ import { referenceStyles } from './reference-renderer.styles.js'
 import { ReferenceChip } from './reference-chip.js'
 import { StatusBadge } from './status-badge.js'
 import { registerBlockRenderer } from './block-kinds.js'
+import { documentAssetUrl } from './asset-urls.js'
 
 /**
  * What the last resolve took from the TARGET — the reference's cached face,
@@ -152,6 +153,23 @@ export class ReferenceRenderer extends BlockRenderer {
     if (title) return title
     if (ReferenceRenderer.#isHeld(p)) return ReferenceRenderer.filenameOf(p.uri)
     return (p.uri || '').trim() || ReferenceRenderer.#UNADDRESSED_LABEL
+  }
+
+  /**
+   * The served URL of the picture a reference holds, or '' when it is not one:
+   * its cached mime is `image/*` and its address names an asset of a container
+   * (`sieve://{container}/{key}`). Every row that draws a reference as either a
+   * picture or a chip decides by this method alone.
+   * @param {ReferencePayload} payload
+   * @returns {string}
+   */
+  static imageUrlFor(payload) {
+    const p = payload || {}
+    const mime = String(ReferenceRenderer.faceOf(p).mime || '').trim().toLowerCase()
+    if (!mime.startsWith('image/')) return ''
+    const uri = (p.uri || '').trim()
+    if (!/^sieve:\/\/[^\/\?#]+\/[^\/\?#]+/.test(uri)) return ''
+    return documentAssetUrl('', uri)
   }
 
   /**
