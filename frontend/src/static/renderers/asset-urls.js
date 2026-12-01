@@ -8,7 +8,7 @@
 // documents, so what a document says an asset is and what the browser asks for
 // cannot drift apart.
 
-import { assetUrl } from '../generated/protocol.js'
+import { assetUrl, ASSET_URL_PREFIX } from '../generated/protocol.js'
 
 /** Where a remote image is fetched through, so the page never hits the network itself. */
 const IMAGE_PROXY_PATH = '/ui/image-proxy'
@@ -50,14 +50,20 @@ export function documentAssetUrl(uuid, ref) {
   if (ref.startsWith('sieve://')) {
     const m = ref.match(/^sieve:\/\/([^\/\?#]+)\/([^\/\?#]+)/)
     if (m) return assetUrl(m[1], m[2])
+    return ''
   }
-  if (ref.startsWith('/ui/assets/') || ref.startsWith('/sieve/')) return ref
+  if (ref.startsWith(ASSET_URL_PREFIX)) {
+    return ref.startsWith(ASSET_URL_PREFIX + '/') ? '' : ref
+  }
+  if (ref.startsWith('/sieve/')) return ref
   if (ref.startsWith('/')) {
     const key = ref.slice(1)
-    if (!key.includes('/') && key) return assetUrl(uuid || '', key)
+    if (!key.includes('/') && key) return uuid ? assetUrl(uuid, key) : ''
     return ref
   }
-  return assetUrl(uuid || '', String(ref).split('/').pop() || '')
+  if (!uuid) return ''
+  const key = String(ref).split('/').pop() || ''
+  return key ? assetUrl(uuid, key) : ''
 }
 
 /**
@@ -85,7 +91,8 @@ export function resolveImageSrc(src, uuid) {
   if (src.startsWith('http://') || src.startsWith('https://')) return imageProxyUrl(src)
   if (src.startsWith('data:') || src.startsWith('blob:')) return src
   if (src.startsWith('sieve://')) return documentAssetUrl(uuid || '', src)
-  if (src.startsWith('/ui/assets/') || src.startsWith('/sieve/') || src.startsWith('/ui/files/')) return src
+  if (src.startsWith(ASSET_URL_PREFIX)) return src.startsWith(ASSET_URL_PREFIX + '/') ? '' : src
+  if (src.startsWith('/sieve/') || src.startsWith(STORE_FILE_PREFIX)) return src
   if (src.startsWith('/')) {
     const key = src.slice(1)
     if (!key.includes('/') && key) return documentAssetUrl(uuid || '', src)

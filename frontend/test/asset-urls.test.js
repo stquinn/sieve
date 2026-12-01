@@ -35,8 +35,11 @@ describe('asset-urls', () => {
     // Only the final segment is meaningful: assets are flat within a document.
     expect(documentAssetUrl('doc-1', 'nested/pic.png')).toBe('/ui/assets/doc-1/pic.png')
     expect(documentAssetUrl('doc-1', '')).toBe('')
-    // Already a route — left exactly as it is.
+    // Already a route — left exactly as it is; a missing container segment is invalid.
     expect(documentAssetUrl('doc-1', '/ui/assets/other/pic.png')).toBe('/ui/assets/other/pic.png')
+    expect(documentAssetUrl('doc-1', '/ui/assets//pic.png')).toBe('')
+    expect(documentAssetUrl('', 'pic.png')).toBe('')
+    expect(documentAssetUrl('', '/pic.png')).toBe('')
   })
 
   it('resolveImageSrc climbs the whole ladder in order', () => {
@@ -50,6 +53,9 @@ describe('asset-urls', () => {
     expect(resolveImageSrc('sieve://other-doc/pic.png', 'doc-1')).toBe('/ui/assets/other-doc/pic.png')
     expect(resolveImageSrc('.assets/pic.png', 'doc-1')).toBe('/ui/assets/doc-1/pic.png')
     expect(resolveImageSrc('pic.png', 'doc-1')).toBe('/ui/assets/doc-1/pic.png')
+    expect(resolveImageSrc('pic.png', '')).toBe('')
+    expect(resolveImageSrc('/pic.png', '')).toBe('')
+    expect(resolveImageSrc('/ui/assets//pic.png', 'doc-1')).toBe('')
     expect(resolveImageSrc('')).toBe('')
   })
 

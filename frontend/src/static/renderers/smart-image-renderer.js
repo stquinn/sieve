@@ -14,7 +14,7 @@ import { smartImageStyles } from './smart-image-renderer.styles.js'
 import { StatusBadge } from './status-badge.js'
 import { expandButton } from './header-bar.js'
 import { expandBlock } from '../ui/media-lightbox.js'
-import { resolveImageSrc, isContainerRelativeAssetRef } from './asset-urls.js'
+import { resolveImageSrc } from './asset-urls.js'
 import { registerBlockRenderer } from './block-kinds.js'
 
 /** @typedef {{ id?: string, src?: string, title?: string, alt?: string, summary?: string, width?: string, height?: string, status?: string, createdAt?: string|null, error?: string, showSummary?: boolean }} SmartImagePayload */
@@ -146,10 +146,7 @@ export class SmartImageRenderer extends BlockRenderer {
   /** @param {SmartImagePayload} payload @returns {string} */
   #resolvedSrc(payload) {
     const raw = (payload.src || '').trim()
-    if (!raw) return ''
-    if (isContainerRelativeAssetRef(raw) && !this._container) return ''
-    const src = resolveImageSrc(raw, this._container)
-    return (!src || src.startsWith('/ui/assets//')) ? '' : src
+    return raw ? resolveImageSrc(raw, this._container) : ''
   }
 
   /** @param {SmartImagePayload} payload */
