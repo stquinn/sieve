@@ -1429,8 +1429,8 @@ components:
       description: |-
         HeldAsset is a newly kept asset offered as an attachment: its absolute
         address, the key it was kept under (which is its title), and the facts a
-        reference caches about held bytes, with an image's own size, so the client can draw it before anything
-        is fetched.
+        reference caches about held bytes, with an image's own size, so the client
+        can draw it before anything is fetched.
       properties:
         uri:
           type: string
