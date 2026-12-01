@@ -121,7 +121,7 @@ code, diagram, log, prose, smart-image, smart-card, web-clip, ai-block, referenc
 `AIService`; `cli.go` = the CLI runner (`execCLIRunner.Run`) and the per-backend argument
 renderers, the point at which an API backend would be swapped in, and `Run`, one call to it;
 `task.go` = `Task` (one kind of AI job, declared by `PromptService` in `prompts.go`), `Prompt`
-(its layers) and each task's typed data; `PromptService` also stores each task's addendum (`{task}.addendum.md` in the Prompts category), the one text the Prompts dialog edits and layer 4 of the task's prompt; eval helpers; `image_localise`.
+(its layers) and each task's typed data; every run executes in the `Root` of the container it is for, read off the container's node through the Router, so a file the container keeps is a path relative to the CLI's cwd; `PromptService` also stores each task's addendum (`{task}.addendum.md` in the Prompts category), the one text the Prompts dialog edits and layer 4 of the task's prompt; eval helpers; `image_localise`.
 
 ### `sieve/mcp/`
 
@@ -142,7 +142,7 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
 ### `sieve/editor/`
 
 - `EditorService`.
-- `Router` + `NotesSource` + `ChatSource` + `BlockSource` = address → Node.
+- `Router` + `NotesSource` + `ChatSource` + `BlockSource` = address → Node. Every node carries its container's `Root`.
 - `ChatNamer`: names and describes chats (`docs/how-the-sidebar-works.md`, "Naming a chat"). It is
   here, not in `services/`, because it asks `AIService`; it stores through `ChatService`.
 - `IdentitySweeper`.
@@ -179,5 +179,5 @@ rebuilds `docs/API.md`, `docs/openapi.yaml`, `docs/asyncapi.yaml` and
 | `main` (`main.go`, `app.go`, `handlers.go`, `embeds.go`) | `main.go` constructs the `JobTracker`, the `WorkspaceBroadcast` (the workspace wire's fan-out primitive) and the `App`, then builds the root `apiHandler`. `apiHandler` owns the chi router and the index wiring; it stays in package main because it reads live `App` store state, and it passes the index handler and the embedded static FS into `Registry.Mount`. |
 | `requesthandlers/` | One struct per HTTP concern. `registry.go` (`Registry.Mount`) is the SOLE route-assembly site, so `chi.Walk` inventories the real surface. |
 | `ident/` | All ids: `New` = UUIDv7, `Valid`. A leaf BELOW `store/` and `sieve/`, because `store/` cannot import `sieve/`. |
-| `store/` | `interfaces.go` (`store.Store`, the only layer that touches disk; every `ExternalRef`, an asset's included, is a store-root relative path), `owned_assets.go` (`store.OwnedAssets`: asset writes for any MetaStorable), `filestore/` (`FileStore`). |
+| `store/` | `interfaces.go` (`store.Store`, the only layer that touches disk; every `ExternalRef`, an asset's included, is a store-root relative path, and `Root` the location enclosing a storable and all that belongs to it: a container's own, an asset's owner's), `owned_assets.go` (`store.OwnedAssets`: asset writes for any MetaStorable), `filestore/` (`FileStore`). |
 | `watcher/` | `NotesWatcher`, `New`; constructed by `App` at startup. |

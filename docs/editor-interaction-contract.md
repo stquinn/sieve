@@ -1583,7 +1583,7 @@ trailing paragraph. A draft may hold several quotes, each where it was put.
 
 **It is drawn, and it is not text.** The surface paints a `rel` reference only when it declares
 `displayAs`, so a quote is drawn in the body as its renderer draws it — a blockquote of the quoted
-text, plain text and never markdown, with a quiet line saying where it is from — while a mention's attach
+text, plain text and never markdown, with a quiet line saying where it is from — while an attach
 reference is still not drawn there and shows only as its footer chip. A quote is a whole block:
 the arrows select it as one stop, Backspace or Delete on it removes it as any block of the draft is
 removed, and its text cannot be edited (to quote less, select less). Double-click opens what it
@@ -1591,18 +1591,18 @@ quotes, seeking there the text it quotes, exactly as a quote double-clicked in a
 (`window.sieveWorkspace.openAddress(uri, seek)`; the chat lens's *Taken to an exchange*). The harvest carries every quote in place, in order, with its attrs; the question as asked
 draws them where they were written.
 
-### A pasted picture in the draft
+### A pasted image in the draft
 
-**A pasted image is an attachment drawn as a block of the draft.** A paste the composer's draft
-cannot take (an image, or a clipboard the page reads as empty) is kept as an asset of the container
-being asked, and its `rel: attach` reference goes into the draft where a quote would, with
-`displayAs: picture` and the image's own width and height cached on it, so the surface draws it as
-a read-only smart-image at that size, no wider than a preview. It carries no `@` token and no footer
-chip. It is a whole block exactly as a quote is: the arrows select it as one stop, and Backspace or
-Delete removes it, which detaches it; undo puts it back, attached. The harvest sends the attachment
-without `displayAs`, so the question as asked is the same as for any attachment. In the thread the
-sent question draws it as a smart-image in its image row, below the bubble and outside it, as it draws a
-smart-image block; a question of pasted pictures alone has no bubble. The picture draws no status badge: no job describes it.
+**A pasted image is a smart-image block of the draft.** A paste the draft's container cannot
+place (an image, or a clipboard the page reads as empty) is built by Go as a note's paste builds
+it (`draft-paste`): a smart-image whose bytes are an asset of the container being asked, COMPLETE,
+since no job runs on a draft. It goes into the draft where a quote would, after the block the
+caret is in, several in paste order. It is a block like any other: the arrows select it as one
+stop, Backspace or Delete removes it, undo puts it back, and its size can be set in the draft and
+is the size the thread draws. Nothing is attached: no `@` token and no footer chip. The harvest
+sends it as a smart-image element of the question, and Up recalls it as the same block. In the
+thread the sent question draws it in its image row, below the bubble and outside it; a question
+of images alone has no bubble.
 
 **Only the lens says a quote happened, and a quote is not a selection.** A selection that moves,
 whatever text it carries, puts nothing into the draft: the `quote` intent is the one signal, and
