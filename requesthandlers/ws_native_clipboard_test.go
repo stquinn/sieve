@@ -96,3 +96,47 @@ func TestWS_NativeClipboard_NothingUsableIsNothing(t *testing.T) {
 	}
 	closeAndSettle(c)
 }
+
+// A composer paste rides the WORKSPACE wire as attach-paste and comes back as a
+// correlated attach-pasted: the clipboard's image kept as an asset of the named
+// container, and no block placed anywhere.
+func TestWS_AttachPaste_KeepsTheClipboardImageAsAnAttachment(t *testing.T) {
+	srv, sp, _, uuid := newWsTestServer(t)
+	sp.Editor.SetServices(block.BlockServices{Documents: sp.Documents, Assets: services.NewAssetService(sp.Store, "")})
+	sp.Editor.SetNativeClipboard(stubClipboard{entries: []block.ContentEntry{{
+		MIMEType: "image/png",
+		Content:  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+	}}})
+
+	c := dialWorkspaceWS(t, srv)
+	send(t, c, `{"type":"attach-paste","correlationId":"ap-1","container":"`+uuid+`","native":true}`)
+
+	reply := readUntil(t, c, "attach-pasted", 2*time.Second)
+	if reply["correlationId"] != "ap-1" {
+		t.Errorf("correlationId = %v, want ap-1", reply["correlationId"])
+	}
+	list, _ := reply["attachments"].([]interface{})
+	if len(list) != 1 {
+		t.Fatalf("want one attachment, got %v", reply)
+	}
+	got, _ := list[0].(map[string]interface{})
+	if got["uri"] != "sieve://"+uuid+"/pasted.png" || got["title"] != "pasted.png" || got["mime"] != "image/png" {
+		t.Errorf("attachment = %v, want the pasted.png asset of %s", got, uuid)
+	}
+}
+
+// Nothing kept is an empty list, never null: the client reads it as "paste
+// natively", and a null would crash the reader instead.
+func TestWS_AttachPaste_NothingKeptIsAnEmptyList(t *testing.T) {
+	srv, sp, _, _ := newWsTestServer(t)
+	sp.Editor.SetNativeClipboard(stubClipboard{})
+
+	c := dialWorkspaceWS(t, srv)
+	send(t, c, `{"type":"attach-paste","correlationId":"ap-2","container":"no-such-container","entries":[{"mimeType":"text/plain","content":"hi"}]}`)
+
+	reply := readUntil(t, c, "attach-pasted", 2*time.Second)
+	list, ok := reply["attachments"].([]interface{})
+	if !ok || len(list) != 0 {
+		t.Errorf("attachments = %#v, want an empty list", reply["attachments"])
+	}
+}

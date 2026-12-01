@@ -476,6 +476,22 @@ func outboundWireCases() []wireCase {
 			legacy:  map[string]interface{}{"type": "mention-result", "correlationId": "c-2", "candidates": candidates},
 		},
 		{
+			name:    "attach-pasted",
+			channel: ChannelWorkspace,
+			frame:   NewAttachPastedFrame("c-4", []domain.HeldAsset{{URI: "sieve://9f2b/pasted.png", Title: "pasted.png", MIME: "image/png", Bytes: 70}}),
+			golden:  `{"type":"attach-pasted","correlationId":"c-4","attachments":[{"uri":"sieve://9f2b/pasted.png","title":"pasted.png","mime":"image/png","bytes":70}]}`,
+			legacy: map[string]interface{}{"type": "attach-pasted", "correlationId": "c-4", "attachments": []map[string]interface{}{
+				{"uri": "sieve://9f2b/pasted.png", "title": "pasted.png", "mime": "image/png", "bytes": 70},
+			}},
+		},
+		{
+			name:    "attach-pasted with no image",
+			channel: ChannelWorkspace,
+			frame:   NewAttachPastedFrame("c-4", nil),
+			golden:  `{"type":"attach-pasted","correlationId":"c-4","attachments":[]}`,
+			legacy:  map[string]interface{}{"type": "attach-pasted", "correlationId": "c-4", "attachments": []domain.HeldAsset{}},
+		},
+		{
 			name:    "mention-result with no matches",
 			channel: ChannelWorkspace,
 			frame:   NewMentionResultFrame("c-2", nil),
@@ -860,6 +876,12 @@ func TestInboundFrames_DecodeFromCurrentClientJSON(t *testing.T) {
 			raw:  `{"type":"mention-query","q":"auth","limit":8,"correlationId":"c-2"}`,
 			into: &MentionQueryFrame{},
 			want: &MentionQueryFrame{Type: TypeMentionQuery, Q: "auth", Limit: 8, CorrelationID: "c-2"},
+		},
+		{
+			name: "attach-paste",
+			raw:  `{"type":"attach-paste","correlationId":"c-4","container":"9f2b","native":true}`,
+			into: &AttachPasteFrame{},
+			want: &AttachPasteFrame{Type: TypeAttachPaste, CorrelationID: "c-4", Container: "9f2b", Native: true},
 		},
 		{
 			name: "mention-resolve",

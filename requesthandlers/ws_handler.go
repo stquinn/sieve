@@ -135,6 +135,7 @@ func NewWsHandler(sp *sieve.ServiceProvider, broadcast *WorkspaceBroadcast, toke
 		protocol.TypeSpellLearn:     h.handleSpellLearn,
 		protocol.TypeFeatureControl: h.handleWorkspaceFeatureControl,
 		protocol.TypeInkPageDrawn:   h.handleInkPageDrawn,
+		protocol.TypeAttachPaste:    h.handleAttachPaste,
 	}
 	return h
 }
@@ -1323,6 +1324,27 @@ func (h *WsHandler) handleMentionResolve(f inboundFrame) {
 		return
 	}
 	h.replyTo(f.conn, protocol.NewMentionResolvedFrame(msg.CorrelationID, msg.URI, target))
+}
+
+// handleAttachPaste keeps a composer paste's images as assets of the named
+// container and answers them as attachments. A paste that keeps nothing (no
+// image, an unknown container, a failed mint) answers an empty list, which the
+// client reads as "paste natively".
+func (h *WsHandler) handleAttachPaste(f inboundFrame) {
+	var msg protocol.AttachPasteFrame
+	if err := json.Unmarshal(f.raw, &msg); err != nil {
+		h.refuse(f, protocol.TypeAttachPaste, err)
+		return
+	}
+	if msg.CorrelationID == "" {
+		h.refuse(f, protocol.TypeAttachPaste, errCorrelationless)
+		return
+	}
+	var held []domain.HeldAsset
+	if h.ServiceProvider.Editor != nil && msg.Container != "" {
+		held = h.ServiceProvider.Editor.AttachPasted(msg.Container, msg.Entries, msg.Native)
+	}
+	h.replyTo(f.conn, protocol.NewAttachPastedFrame(msg.CorrelationID, held))
 }
 
 // resolveTarget asks the Router where an address opens, treating an unwired

@@ -84,6 +84,7 @@ export const DocumentFrame = Object.freeze({
 /** Frame type words the workspace channel (`/api/ws/workspace`) carries. */
 export const WorkspaceFrame = Object.freeze({
   // client → server
+  ATTACH_PASTE: 'attach-paste',
   COMMAND: 'command',
   COMMAND_CANCEL: 'command-cancel',
   FEATURE_CONTROL: 'feature-control',
@@ -95,6 +96,7 @@ export const WorkspaceFrame = Object.freeze({
   SPELL_IGNORE: 'spell-ignore',
   SPELL_LEARN: 'spell-learn',
   // server → client
+  ATTACH_PASTED: 'attach-pasted',
   COMMAND_RESULT: 'command-result',
   CONTAINER_DELETED: 'container-deleted',
   CONTAINER_SAVED: 'container-saved',

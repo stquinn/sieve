@@ -34,11 +34,11 @@ func TestRegistry_HoldsTheWholeVocabulary(t *testing.T) {
 		}},
 		{ChannelWorkspace, Inbound, []string{
 			"ping", "command", "command-cancel", "mention-query", "mention-resolve",
-			"session-scroll", "spell-ignore", "spell-learn", "feature-control", "ink-page-drawn",
+			"session-scroll", "spell-ignore", "spell-learn", "feature-control", "ink-page-drawn", "attach-paste",
 		}},
 		{ChannelWorkspace, Outbound, []string{
 			"pong", "command-result", "mention-result", "mention-resolved",
-			"invalidate", "jobs-changed", "container-deleted", "container-saved", "ink-draw-page",
+			"invalidate", "jobs-changed", "container-deleted", "container-saved", "ink-draw-page", "attach-pasted",
 		}},
 	}
 

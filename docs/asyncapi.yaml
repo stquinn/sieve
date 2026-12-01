@@ -125,6 +125,8 @@ channels:
     address: /api/ws/workspace
     title: workspace channel
     messages:
+      workspaceAttachPaste:
+        $ref: '#/components/messages/workspaceAttachPaste'
       workspaceCommand:
         $ref: '#/components/messages/workspaceCommand'
       workspaceCommandCancel:
@@ -145,6 +147,8 @@ channels:
         $ref: '#/components/messages/workspaceSpellIgnore'
       workspaceSpellLearn:
         $ref: '#/components/messages/workspaceSpellLearn'
+      workspaceAttachPasted:
+        $ref: '#/components/messages/workspaceAttachPasted'
       workspaceCommandResult:
         $ref: '#/components/messages/workspaceCommandResult'
       workspaceContainerDeleted:
@@ -235,6 +239,7 @@ operations:
       $ref: '#/channels/workspace'
     summary: Frames the server accepts on the workspace channel.
     messages:
+      - $ref: '#/channels/workspace/messages/workspaceAttachPaste'
       - $ref: '#/channels/workspace/messages/workspaceCommand'
       - $ref: '#/channels/workspace/messages/workspaceCommandCancel'
       - $ref: '#/channels/workspace/messages/workspaceFeatureControl'
@@ -251,6 +256,7 @@ operations:
       $ref: '#/channels/workspace'
     summary: Frames the server emits on the workspace channel.
     messages:
+      - $ref: '#/channels/workspace/messages/workspaceAttachPasted'
       - $ref: '#/channels/workspace/messages/workspaceCommandResult'
       - $ref: '#/channels/workspace/messages/workspaceContainerDeleted'
       - $ref: '#/channels/workspace/messages/workspaceContainerSaved'
@@ -945,6 +951,20 @@ components:
         $ref: '#/components/correlationIds/opId'
       payload:
         $ref: '#/components/schemas/ProtocolWysiwygContentFrame'
+    workspaceAttachPaste:
+      name: attach-paste
+      title: attach-paste
+      summary: AttachPasteFrame asks the server to keep what a composer paste carries as assets of Container.
+      description: |-
+        AttachPasteFrame asks the server to keep what a composer paste carries as
+        assets of Container. It rides the workspace channel, never HTTP, because
+        Native reads the user's clipboard and only the socket's origin allow-list and
+        upgrade token keep that to the app's own page.
+      contentType: application/json
+      correlationId:
+        $ref: '#/components/correlationIds/correlationId'
+      payload:
+        $ref: '#/components/schemas/ProtocolAttachPasteFrame'
     workspaceCommand:
       name: command
       title: command
@@ -1080,6 +1100,18 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/ProtocolSpellLearnFrame'
+    workspaceAttachPasted:
+      name: attach-pasted
+      title: attach-pasted
+      summary: AttachPastedFrame answers an attach-paste.
+      description: |-
+        AttachPastedFrame answers an attach-paste. An empty list means nothing was an
+        image, and the client pastes natively.
+      contentType: application/json
+      correlationId:
+        $ref: '#/components/correlationIds/correlationId'
+      payload:
+        $ref: '#/components/schemas/ProtocolAttachPastedFrame'
     workspaceCommandResult:
       name: command-result
       title: command-result
@@ -1392,6 +1424,31 @@ components:
         - kind
         - detail
         - summary
+    DomainHeldAsset:
+      type: object
+      description: |-
+        HeldAsset is a newly kept asset offered as an attachment: its absolute
+        address, the key it was kept under (which is its title), and the facts a
+        reference caches about held bytes, so the client can draw it before anything
+        is fetched.
+      properties:
+        uri:
+          type: string
+          description: the absolute sieve://{container}/{key}
+        title:
+          type: string
+          description: the key the asset was kept under
+        mime:
+          type: string
+          description: the media type the bytes were decoded as
+        bytes:
+          type: integer
+          description: the asset's size
+      required:
+        - uri
+        - title
+        - mime
+        - bytes
     DomainJobInfo:
       type: object
       description: |-
@@ -1453,6 +1510,52 @@ components:
         - type
         - opId
         - ok
+    ProtocolAttachPasteFrame:
+      type: object
+      description: |-
+        AttachPasteFrame asks the server to keep what a composer paste carries as
+        assets of Container. It rides the workspace channel, never HTTP, because
+        Native reads the user's clipboard and only the socket's origin allow-list and
+        upgrade token keep that to the app's own page.
+      properties:
+        type:
+          type: string
+        correlationId:
+          type: string
+        container:
+          type: string
+          description: the container the question will be asked in; it owns the assets
+        entries:
+          type: array
+          description: 'what the page could read: image data URIs, a file''s name in context'
+          items:
+            $ref: '#/components/schemas/BlockContentEntry'
+        native:
+          type: boolean
+          description: the page could read nothing; the server reads the OS clipboard itself
+      required:
+        - type
+        - correlationId
+        - container
+    ProtocolAttachPastedFrame:
+      type: object
+      description: |-
+        AttachPastedFrame answers an attach-paste. An empty list means nothing was an
+        image, and the client pastes natively.
+      properties:
+        type:
+          type: string
+        correlationId:
+          type: string
+        attachments:
+          type: array
+          description: never null; each uri is the absolute sieve://{container}/{key}
+          items:
+            $ref: '#/components/schemas/DomainHeldAsset'
+      required:
+        - type
+        - correlationId
+        - attachments
     ProtocolBlockAttrsUpdatedFrame:
       type: object
       description: |-

@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/json"
 
+	"sieve/sieve/block"
 	"sieve/sieve/domain"
 )
 
@@ -311,4 +312,32 @@ func NewJobsChangedFrame(snapshot JobsSnapshot) JobsChangedFrame {
 		snapshot.Queued = []domain.JobInfo{}
 	}
 	return JobsChangedFrame{Type: TypeJobsChanged, JobsSnapshot: snapshot}
+}
+
+// AttachPasteFrame asks the server to keep what a composer paste carries as
+// assets of Container. It rides the workspace channel, never HTTP, because
+// Native reads the user's clipboard and only the socket's origin allow-list and
+// upgrade token keep that to the app's own page.
+type AttachPasteFrame struct {
+	Type          string               `json:"type"`
+	CorrelationID string               `json:"correlationId"`
+	Container     string               `json:"container" doc:"the container the question will be asked in; it owns the assets"`
+	Entries       []block.ContentEntry `json:"entries,omitempty" doc:"what the page could read: image data URIs, a file's name in context"`
+	Native        bool                 `json:"native,omitempty" doc:"the page could read nothing; the server reads the OS clipboard itself"`
+}
+
+// AttachPastedFrame answers an attach-paste. An empty list means nothing was an
+// image, and the client pastes natively.
+type AttachPastedFrame struct {
+	Type          string             `json:"type"`
+	CorrelationID string             `json:"correlationId"`
+	Attachments   []domain.HeldAsset `json:"attachments" doc:"never null; each uri is the absolute sieve://{container}/{key}"`
+}
+
+// NewAttachPastedFrame builds the answer. A nil slice is normalised to empty.
+func NewAttachPastedFrame(correlationID string, held []domain.HeldAsset) AttachPastedFrame {
+	if held == nil {
+		held = []domain.HeldAsset{}
+	}
+	return AttachPastedFrame{Type: TypeAttachPasted, CorrelationID: correlationID, Attachments: held}
 }

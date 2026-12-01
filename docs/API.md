@@ -97,6 +97,7 @@ alone, so the token appears in no response header.
 
 | Type | Payload | Correlated on | Purpose |
 |---|---|---|---|
+| `attach-paste` | `protocol.AttachPasteFrame` | `correlationId` | AttachPasteFrame asks the server to keep what a composer paste carries as assets of Container. |
 | `command` | `protocol.CommandFrame` | `correlationId` | CommandFrame dispatches one slash command. |
 | `command-cancel` | `protocol.CommandCancelFrame` | `correlationId` | CommandCancelFrame cancels an in-flight command by its correlation id. |
 | `feature-control` | `protocol.FeatureControlFrame` | — | FeatureControlFrame switches one text-service feature on or off, and says what it is to work with. |
@@ -112,6 +113,7 @@ alone, so the token appears in no response header.
 
 | Type | Payload | Correlated on | Purpose |
 |---|---|---|---|
+| `attach-pasted` | `protocol.AttachPastedFrame` | `correlationId` | AttachPastedFrame answers an attach-paste. |
 | `command-result` | `protocol.CommandResultFrame` | `correlationId` | CommandResultFrame reports one step of a command's lifecycle. |
 | `container-deleted` | `protocol.ContainerDeletedFrame` | — | ContainerDeletedFrame is NEWS, not an instruction: the container it names is already gone from the store, and every workspace socket hears so. |
 | `container-saved` | `protocol.ContainerSavedFrame` | — | ContainerSavedFrame is NEWS: the container it names has just reached disk, and every workspace socket hears so. |
@@ -710,6 +712,18 @@ WysiwygContentFrame is the re-parsed block list the WYSIWYG editor mounts after 
 
 ### `workspace` channel
 
+#### `attach-paste` — client → server
+
+AttachPasteFrame asks the server to keep what a composer paste carries as assets of Container.
+
+| Field | Go type | Required | Description |
+|---|---|---|---|
+| `type` | `string` | yes |  |
+| `correlationId` | `string` | yes |  |
+| `container` | `string` | yes | the container the question will be asked in; it owns the assets |
+| `entries` | `[]block.ContentEntry` | no | what the page could read: image data URIs, a file's name in context |
+| `native` | `bool` | no | the page could read nothing; the server reads the OS clipboard itself |
+
 #### `command` — client → server
 
 CommandFrame dispatches one slash command.
@@ -812,6 +826,16 @@ SpellLearnFrame adds a word to the user's durable dictionary, which survives a r
 |---|---|---|---|
 | `type` | `string` | yes |  |
 | `word` | `string` | yes | the word as it was written; the server folds it to the form the dictionary is keyed by |
+
+#### `attach-pasted` — server → client
+
+AttachPastedFrame answers an attach-paste.
+
+| Field | Go type | Required | Description |
+|---|---|---|---|
+| `type` | `string` | yes |  |
+| `correlationId` | `string` | yes |  |
+| `attachments` | `[]domain.HeldAsset` | yes | never null; each uri is the absolute sieve://{container}/{key} |
 
 #### `command-result` — server → client
 
@@ -1283,6 +1307,17 @@ Candidate is one hit of a search, and the one hit type every consumer reads: wha
 | `tags` | `[]string` | no |  |
 | `modified` | `string` | no |  |
 | `matched` | `domain.SearchFields` | no |  |
+
+### `domain.HeldAsset`
+
+HeldAsset is a newly kept asset offered as an attachment: its absolute address, the key it was kept under (which is its title), and the facts a reference caches about held bytes, so the client can draw it before anything is fetched.
+
+| Field | Go type | Required | Description |
+|---|---|---|---|
+| `uri` | `string` | yes | the absolute sieve://{container}/{key} |
+| `title` | `string` | yes | the key the asset was kept under |
+| `mime` | `string` | yes | the media type the bytes were decoded as |
+| `bytes` | `int` | yes | the asset's size |
 
 ### `domain.JobInfo`
 
