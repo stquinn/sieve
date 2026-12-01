@@ -157,11 +157,11 @@ describe('ChatMessage — the two sides', () => {
     expect(styles).toMatch(/\.chat-message__media img \{[^}]*max-width: 85cqi !important;/)
   })
 
-  it('draws my question\'s images right, above the bubble and outside it, and the rest in the bubble as written', () => {
+  it('draws my question\'s images right, below the bubble and outside it, and the rest in the bubble as written', () => {
     const { el, message } = drawn(Q, { question: [prose('Before'), image(), prose('After')] })
     const media = /** @type {HTMLElement} */ (el.querySelector('.chat-message__media'))
     const bubble = /** @type {HTMLElement} */ (el.querySelector('.chat-message__bubble'))
-    expect(media.nextElementSibling).toBe(bubble)
+    expect(bubble.nextElementSibling).toBe(media)
     expect(media.hidden).toBe(false)
     expect(Array.from(media.children).map((r) => r.getAttribute('data-kind'))).toEqual(['smart-image'])
     expect(media.querySelector('img')).not.toBeNull()

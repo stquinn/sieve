@@ -99,6 +99,7 @@ alone, so the token appears in no response header.
 |---|---|---|---|
 | `command` | `protocol.CommandFrame` | `correlationId` | CommandFrame dispatches one slash command. |
 | `command-cancel` | `protocol.CommandCancelFrame` | `correlationId` | CommandCancelFrame cancels an in-flight command by its correlation id. |
+| `draft-paste` | `protocol.DraftPasteFrame` | `correlationId` | DraftPasteFrame asks the server for the blocks a paste into a draft makes. |
 | `feature-control` | `protocol.FeatureControlFrame` | — | FeatureControlFrame switches one text-service feature on or off, and says what it is to work with. |
 | `ink-page-drawn` | `protocol.InkPageDrawnFrame` | `correlationId` | InkPageDrawnFrame answers an ink-draw-page with the page as a PNG, or why it could not be drawn. |
 | `mention-query` | `protocol.MentionQueryFrame` | `correlationId` | MentionQueryFrame is the `@`-picker's typeahead question. |
@@ -115,6 +116,7 @@ alone, so the token appears in no response header.
 | `command-result` | `protocol.CommandResultFrame` | `correlationId` | CommandResultFrame reports one step of a command's lifecycle. |
 | `container-deleted` | `protocol.ContainerDeletedFrame` | — | ContainerDeletedFrame is NEWS, not an instruction: the container it names is already gone from the store, and every workspace socket hears so. |
 | `container-saved` | `protocol.ContainerSavedFrame` | — | ContainerSavedFrame is NEWS: the container it names has just reached disk, and every workspace socket hears so. |
+| `draft-pasted` | `protocol.DraftPastedFrame` | `correlationId` | DraftPastedFrame answers a draft-paste. |
 | `ink-draw-page` | `protocol.InkDrawPageFrame` | `correlationId` | InkDrawPageFrame asks one workspace client to draw a page of a Digital Note as a PNG, and is answered by an ink-page-drawn carrying the same correlation id. |
 | `invalidate` | `protocol.InvalidateFrame` | — | InvalidateFrame tells every connected workspace socket that a subject changed and the views showing it are stale. |
 | `jobs-changed` | `protocol.JobsChangedFrame` | — | JobsChangedFrame broadcasts the whole job snapshot whenever it changes. |
@@ -734,6 +736,18 @@ CommandCancelFrame cancels an in-flight command by its correlation id.
 | `type` | `string` | yes |  |
 | `correlationId` | `string` | yes |  |
 
+#### `draft-paste` — client → server
+
+DraftPasteFrame asks the server for the blocks a paste into a draft makes.
+
+| Field | Go type | Required | Description |
+|---|---|---|---|
+| `type` | `string` | yes |  |
+| `correlationId` | `string` | yes |  |
+| `container` | `string` | yes | the container the draft will be sent to; it owns the assets |
+| `items` | `[][]block.ContentEntry` | no | what the page could read, one list of views per clipboard item: an image file is one view, its data URI with its name in context |
+| `native` | `bool` | no | the page could read nothing; the server reads the OS clipboard itself |
+
 #### `feature-control` — client → server
 
 FeatureControlFrame switches one text-service feature on or off, and says what it is to work with.
@@ -844,6 +858,16 @@ ContainerSavedFrame is NEWS: the container it names has just reached disk, and e
 | `type` | `string` | yes |  |
 | `uuid` | `string` | yes | the container whose content just reached disk |
 | `version` | `int` | yes | the document version this save produced; 0 when the container keeps no version history |
+
+#### `draft-pasted` — server → client
+
+DraftPastedFrame answers a draft-paste.
+
+| Field | Go type | Required | Description |
+|---|---|---|---|
+| `type` | `string` | yes |  |
+| `correlationId` | `string` | yes |  |
+| `blocks` | `[]block.FrontendBlock` | yes | never null; in paste order, each a whole block of a kind a draft takes |
 
 #### `ink-draw-page` — server → client
 

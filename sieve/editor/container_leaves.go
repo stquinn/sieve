@@ -161,6 +161,7 @@ func (c *containerLeaves) blockNode(b domain.SieveBlock) domain.NodeDescriptor {
 		Title:   strings.TrimSpace(b.StringAttr("title")),
 		Summary: strings.TrimSpace(b.StringAttr("summary")),
 		Body:    body,
+		Root:    c.owner.Root(),
 		Attrs:   b.Attrs,
 	}
 }
@@ -180,6 +181,7 @@ func (c *containerLeaves) assetNode(a store.AssetStorable) domain.NodeDescriptor
 		Title:   a.Key(),
 		Summary: "A file.",
 		Path:    a.ExternalRef(),
+		Root:    c.owner.Root(),
 		Bytes:   int(a.Size()),
 	}
 }

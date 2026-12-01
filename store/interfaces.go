@@ -46,6 +46,14 @@ type Storable interface {
 	// stored.
 	ExternalRef() string
 
+	// Root returns the store-root relative, slash-separated location that
+	// encloses this Storable and everything that belongs to it: its own bytes,
+	// its metadata and its assets. A document, block, chat or folder is its own
+	// root; an asset's root is that of the container owning it, and a plain State
+	// entry's is the location it sits in. Like ExternalRef it is a location,
+	// spelled as the store lays things out, never an identity.
+	Root() string
+
 	// Versions returns lightweight history refs ordered newest-first. Content
 	// is not included; call Store.RetrieveVersion to fetch a snapshot.
 	Versions() []VersionRef

@@ -523,6 +523,11 @@ func (p *SmartImageProcessor) parseCSSLength(s string) float64 {
 
 func (p *SmartImageProcessor) OnChange(_ *domain.SieveBlock) {}
 
+// BuildContext gives the image as the file a model reads and the address it
+// resolves: its path is its asset key, relative to its container's root, which
+// is where every AI run executes; its uri is its absolute address. Only an image
+// of the container being asked is ever built here: one in another container
+// reaches a prompt as a reference, by its address alone.
 func (p *SmartImageProcessor) BuildContext(blk domain.SieveBlock, doc block.ContainerView, seen map[string]bool) block.AIContext {
 	src, _ := blk.Attrs["src"].(string)
 	alt, _ := blk.Attrs["alt"].(string)
@@ -531,7 +536,11 @@ func (p *SmartImageProcessor) BuildContext(blk domain.SieveBlock, doc block.Cont
 		return block.AIContext{}
 	}
 	var sb strings.Builder
-	sb.WriteString("Image: " + p.assets.filename(src) + "\n")
+	sb.WriteString("image: {\n  path: " + p.assets.filename(src) + "\n")
+	if addr, err := domain.ResolveAssetReference(src, domain.NewContainerAddress(doc.Container())); err == nil && addr.Container != "" {
+		sb.WriteString("  uri: " + addr.String() + "\n")
+	}
+	sb.WriteString("}\n")
 	ctx := doc.NodeContext(blk.ID, sb.String())
 	ctx.Tags = []block.Tag{
 		{Label: "ALT", Values: []string{alt}},

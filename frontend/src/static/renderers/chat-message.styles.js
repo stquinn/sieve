@@ -64,7 +64,7 @@ export const chatMessageStyles = /* css */ `
     max-width: 85%;
   }
 
-  /* My question's images: right, above the bubble, in no surface of their own
+  /* My question's images: right, below the bubble, in no surface of their own
      but the image's, held to the wide bubble's measure. */
   .chat-message__media {
     display: flex;
@@ -72,8 +72,11 @@ export const chatMessageStyles = /* css */ `
     align-items: flex-end;
     gap: 8px;
     max-width: 85cqi;
-    margin-bottom: 6px;
     border-radius: 8px;
+  }
+
+  .chat-message__bubble:not([hidden]) + .chat-message__media {
+    margin-top: 6px;
   }
 
   .chat-message__media .image-block {

@@ -20,9 +20,10 @@ import (
 // (Body) otherwise (caught by go test -race via ws_takeover_test.go).
 type fileStorable struct {
 	key      string // logical identity (UUID for docs/folders, filename for assets)
-	path     string // filesystem identity (category-relative directory key)
+	path     string // filesystem identity, category-relative: a container's or folder's directory key; an asset's file, {owner}/{file} (.assets/{file} with no owner)
 	category store.Category
 	extRef   string
+	root     string // store-root relative: the directory enclosing the storable and all that belongs to it
 	versions []store.VersionRef
 
 	mu         sync.RWMutex // guards body, isModified (and meta/owns in embedders)
@@ -31,10 +32,13 @@ type fileStorable struct {
 }
 
 func (s *fileStorable) Key() string                  { return s.key }
-func (s *fileStorable) Path() string                 { return s.path }
 func (s *fileStorable) Category() store.Category     { return s.category }
 func (s *fileStorable) ExternalRef() string          { return s.extRef }
 func (s *fileStorable) Versions() []store.VersionRef { return s.versions }
+
+// Root is stamped from the storable's path by FileStore: a container's or
+// folder's own directory, an asset's owner's, a plain entry's directory.
+func (s *fileStorable) Root() string { return s.root }
 
 func (s *fileStorable) Body() []byte {
 	s.mu.RLock()
@@ -140,13 +144,13 @@ func (s *fileAssetStorable) Body() []byte {
 }
 
 // newFileAssetStorable is the asset at file, with its encoding already inferred.
-func newFileAssetStorable(key, path string, cat store.Category, file, extRef string, enc store.Encoding) *fileAssetStorable {
+func newFileAssetStorable(key, path string, cat store.Category, file, extRef, root string, enc store.Encoding) *fileAssetStorable {
 	blkId := key
 	if dot := strings.LastIndex(key, "."); dot > 0 {
 		blkId = key[:dot]
 	}
 	return &fileAssetStorable{
-		fileStorable: fileStorable{key: key, path: path, category: cat, extRef: extRef},
+		fileStorable: fileStorable{key: key, path: path, category: cat, extRef: extRef, root: root},
 		encoding:     enc,
 		blkId:        blkId,
 		file:         file,
@@ -161,5 +165,6 @@ type fileFolderStorable struct {
 	owns []store.Storable
 }
 
-func (s *fileFolderStorable) Name() string           { return filepath.Base(s.path) }
+func (s *fileFolderStorable) Name() string { return filepath.Base(s.path) }
+
 func (s *fileFolderStorable) Owns() []store.Storable { return s.owns }

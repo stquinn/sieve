@@ -3,9 +3,9 @@
 //
 // Two facts are the class's own, and no host arrangement can change either.
 //
-// IT MINTS NO BLOCKS. A draft holds prose, native structure and pointers;
-// everything a Sieve block does — classification, jobs, rendering — is a reading
-// affordance, and reading happens in the record the draft is sent to.
+// IT MINTS NO BLOCKS. A draft holds prose, native structure and the blocks its
+// host places in it (a quote, a pasted image), each built whole by its host:
+// nothing in a draft is classified and no job runs on it.
 //
 // IT HAS ONE SURFACE. There is no markdown half to flip to: a draft's container
 // offers no whole-content projection to flip through.
@@ -34,15 +34,23 @@ const COMPOSER_MODES = Object.freeze([EditorMode.WYSIWYG])
 /**
  * @typedef {import('../../abstract-editor.js').AbstractEditorOptions & {
  *   recall?: ((step: -1|1) => boolean)|null,
+ *   draftPaste?: ((payload: import('../prosemirror-editor.js').PastePayload) => Promise<boolean>)|null,
  * }} ComposerEditorOptions
  * `recall` is the host's answer to a bare Up (-1, older) or Down (1, newer) in
  * this draft: it returns whether it recalled a message, which is whether the
  * key is claimed. Without one neither key is ever claimed.
+ *
+ * `draftPaste` is the host's answer to a paste the draft's container cannot
+ * place, an image or a clipboard the page could not read: it puts the blocks the
+ * paste makes into the draft at the caret, and resolves whether it put any.
  */
 
 export class ComposerEditor extends ProseMirrorEditor {
   /** @type {((step: -1|1) => boolean)|null} */
   #recall
+
+  /** @type {((payload: import('../prosemirror-editor.js').PastePayload) => Promise<boolean>)|null} */
+  #draftPaste
 
   /** @type {Array<() => void>} who is told the message is finished */
   #submitListeners = []
@@ -63,6 +71,20 @@ export class ComposerEditor extends ProseMirrorEditor {
   constructor(uuid, options = {}) {
     super(uuid, options)
     this.#recall = options.recall || null
+    this.#draftPaste = options.draftPaste || null
+  }
+
+  /** @override @returns {boolean} */
+  get takesDraftPaste() { return !!this.#draftPaste }
+
+  /**
+   * @override — the host places the blocks the paste makes.
+   * @param {import('../prosemirror-editor.js').PastePayload} payload
+   * @returns {Promise<boolean>}
+   */
+  async pasteIntoDraft(payload) {
+    if (!this.#draftPaste) return false
+    return this.#draftPaste(payload)
   }
 
   /**

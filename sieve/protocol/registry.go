@@ -151,6 +151,7 @@ func (r *Registry) registerWorkspaceFrames() {
 	r.addFrame(ChannelWorkspace, Inbound, TypeSpellLearn, SpellLearnFrame{})
 	r.addFrame(ChannelWorkspace, Inbound, TypeFeatureControl, FeatureControlFrame{})
 	r.addFrame(ChannelWorkspace, Inbound, TypeInkPageDrawn, InkPageDrawnFrame{})
+	r.addFrame(ChannelWorkspace, Inbound, TypeDraftPaste, DraftPasteFrame{})
 
 	r.addFrame(ChannelWorkspace, Outbound, TypePong, PongFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeCommandResult, CommandResultFrame{})
@@ -161,6 +162,7 @@ func (r *Registry) registerWorkspaceFrames() {
 	r.addFrame(ChannelWorkspace, Outbound, TypeContainerDeleted, ContainerDeletedFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeContainerSaved, ContainerSavedFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeInkDrawPage, InkDrawPageFrame{})
+	r.addFrame(ChannelWorkspace, Outbound, TypeDraftPasted, DraftPastedFrame{})
 }
 
 func (r *Registry) registerEndpoints() {

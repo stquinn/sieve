@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"sieve/ident"
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
@@ -258,4 +259,99 @@ func newClipboardEditor(t *testing.T) (*EditorService, string) {
 	es, uuid := newDropEditor(t)
 	block.RegisterProcessor(newFakeImageKind())
 	return es, uuid
+}
+
+// A paste into a draft builds each item's block as a note's paste would, its
+// bytes kept as an asset of the container, and places none; an item whose kind a
+// draft does not take (a copied yml file is a reference) answers nothing, so the
+// client pastes it natively.
+func TestDraftPaste(t *testing.T) {
+	png := onePixelPNG(t)
+	named := png
+	named.Context = map[string]interface{}{"filename": "diagram.png"}
+	text := block.ContentEntry{MIMEType: "text/plain", Content: "hello"}
+	items := func(entries ...block.ContentEntry) [][]block.ContentEntry {
+		out := make([][]block.ContentEntry, len(entries))
+		for i, e := range entries {
+			out[i] = []block.ContentEntry{e}
+		}
+		return out
+	}
+
+	cases := []struct {
+		name    string
+		items   [][]block.ContentEntry
+		clip    NativeClipboardPort
+		native  bool
+		unknown bool
+		wantKey []string
+	}{
+		{name: "a data-URI image", items: items(png), wantKey: []string{"image.png"}},
+		{name: "an image under its file's name", items: items(named), wantKey: []string{"diagram.png"}},
+		{name: "two images, in paste order", items: items(png, png), wantKey: []string{"image.png", "image-2.png"}},
+		{name: "a text-only paste", items: items(text)},
+		{name: "the native image", native: true, clip: &fakeClipboard{entries: []block.ContentEntry{png}}, wantKey: []string{"image.png"}},
+		{name: "a native file list keeps only what a draft takes", native: true, clip: &fakeClipboard{entries: []block.ContentEntry{{
+			MIMEType: "text/uri-list",
+			Content: writeDroppedBytes(t, "shot.png", png) + "\r\n" +
+				writeDropped(t, "notes.yml", "openapi: 3.0.0") + "\r\n",
+		}}}, wantKey: []string{"shot.png"}},
+		{name: "native with nothing on the clipboard", native: true, clip: &fakeClipboard{}},
+		{name: "native ignores what the page sent", native: true, clip: &fakeClipboard{}, items: items(png)},
+		{name: "an unknown container", unknown: true, items: items(png)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			es, uuid := newDraftPasteEditor(t)
+			es.SetNativeClipboard(tc.clip)
+			container := uuid
+			if tc.unknown {
+				container = "0190c9a4-0000-7000-8000-000000000000"
+			}
+
+			built := es.DraftPaste(container, tc.items, tc.native)
+
+			if len(built) != len(tc.wantKey) {
+				t.Fatalf("got %d blocks %+v, want %v", len(built), built, tc.wantKey)
+			}
+			for i, b := range built {
+				if b.Kind != "smart-image" || !ident.Valid(b.ID) || b.Attrs["id"] != b.ID {
+					t.Errorf("block = %s %q (attrs id %v), want a smart-image named by one minted id", b.Kind, b.ID, b.Attrs["id"])
+				}
+				if want := "sieve://" + container + "/" + tc.wantKey[i]; b.Attrs["src"] != want {
+					t.Errorf("src = %v, want the absolute %q", b.Attrs["src"], want)
+				}
+				if b.Attrs["status"] != block.BlockStatusComplete {
+					t.Errorf("status = %v, want COMPLETE: no job runs on a draft", b.Attrs["status"])
+				}
+				if b.Attrs["width"] != "1" || b.Attrs["height"] != "1" {
+					t.Errorf("size = %vx%v, want the image's own 1x1", b.Attrs["width"], b.Attrs["height"])
+				}
+			}
+			if got := len(es.shadowFor(uuid).SnapshotBlocks()); got != 0 {
+				t.Errorf("a draft paste must place no block, got %d", got)
+			}
+		})
+	}
+}
+
+// newDraftPasteEditor is the drop editor with the real smart-image kind in place
+// of the fake one, so a draft's image is built by the processor a note's paste
+// uses.
+func newDraftPasteEditor(t *testing.T) (*EditorService, string) {
+	t.Helper()
+	es, uuid := newDropEditor(t)
+	block.RegisterProcessor(processors.NewSmartImageProcessor(es.services))
+	return es, uuid
+}
+
+// writeDroppedBytes writes a data-URI entry's bytes to a temp file and returns
+// its file: URI.
+func writeDroppedBytes(t *testing.T, name string, e block.ContentEntry) string {
+	t.Helper()
+	data, err := e.DecodeDataURI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return writeDropped(t, name, string(data))
 }

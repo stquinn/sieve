@@ -476,6 +476,24 @@ func outboundWireCases() []wireCase {
 			legacy:  map[string]interface{}{"type": "mention-result", "correlationId": "c-2", "candidates": candidates},
 		},
 		{
+			name:    "draft-pasted",
+			channel: ChannelWorkspace,
+			frame: NewDraftPastedFrame("c-4", []block.FrontendBlock{{ID: "0190c9a4-0000-7000-8000-000000000001", Kind: "smart-image",
+				Attrs: map[string]interface{}{"id": "0190c9a4-0000-7000-8000-000000000001", "src": "sieve://9f2b/image.png"}}}),
+			golden: `{"type":"draft-pasted","correlationId":"c-4","blocks":[{"id":"0190c9a4-0000-7000-8000-000000000001","kind":"smart-image","attrs":{"id":"0190c9a4-0000-7000-8000-000000000001","src":"sieve://9f2b/image.png"}}]}`,
+			legacy: map[string]interface{}{"type": "draft-pasted", "correlationId": "c-4", "blocks": []map[string]interface{}{
+				{"id": "0190c9a4-0000-7000-8000-000000000001", "kind": "smart-image",
+					"attrs": map[string]interface{}{"id": "0190c9a4-0000-7000-8000-000000000001", "src": "sieve://9f2b/image.png"}},
+			}},
+		},
+		{
+			name:    "draft-pasted with no block",
+			channel: ChannelWorkspace,
+			frame:   NewDraftPastedFrame("c-4", nil),
+			golden:  `{"type":"draft-pasted","correlationId":"c-4","blocks":[]}`,
+			legacy:  map[string]interface{}{"type": "draft-pasted", "correlationId": "c-4", "blocks": []block.FrontendBlock{}},
+		},
+		{
 			name:    "mention-result with no matches",
 			channel: ChannelWorkspace,
 			frame:   NewMentionResultFrame("c-2", nil),
@@ -860,6 +878,12 @@ func TestInboundFrames_DecodeFromCurrentClientJSON(t *testing.T) {
 			raw:  `{"type":"mention-query","q":"auth","limit":8,"correlationId":"c-2"}`,
 			into: &MentionQueryFrame{},
 			want: &MentionQueryFrame{Type: TypeMentionQuery, Q: "auth", Limit: 8, CorrelationID: "c-2"},
+		},
+		{
+			name: "draft-paste",
+			raw:  `{"type":"draft-paste","correlationId":"c-4","container":"9f2b","native":true}`,
+			into: &DraftPasteFrame{},
+			want: &DraftPasteFrame{Type: TypeDraftPaste, CorrelationID: "c-4", Container: "9f2b", Native: true},
 		},
 		{
 			name: "mention-resolve",

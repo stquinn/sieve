@@ -124,6 +124,9 @@ class DraftPlace {
 }
 
 export class ComposerMount {
+  /** The kinds a question element is written back into a draft as, unchanged. */
+  static #HELD_AS_IS = Object.freeze(['reference', 'smart-image'])
+
   /** @type {HTMLElement|null} the fixture the lens goes in (null → headless) */ #el
   /** @type {ComposerDependencies} what every draft's lens is built with */ #deps
   /** @type {Map<string, DraftPlace>} each place's draft */ #places = new Map()
@@ -137,6 +140,9 @@ export class ComposerMount {
   /** @type {Array<() => void>} the live lens's subscriptions, dropped on reset */ #unsubs = []
   /** @type {() => ReadonlyArray<ReadonlyArray<QuestionElement>>} the questions asked, oldest first */
   #asked = () => []
+  /** @type {((payload: import('../lens/document-editor/prosemirror-editor.js').PastePayload) => Promise<boolean>)|null}
+   *  who places the blocks a paste into the draft makes */
+  #draftPaste = null
 
   /**
    * @param {HTMLElement|null} el the element the composer is mounted into
@@ -185,6 +191,16 @@ export class ComposerMount {
   }
 
   /**
+   * Says who places the blocks a paste makes when the draft's container cannot
+   * (an image, or a clipboard the page could not read): `paste` resolves whether
+   * it placed any. Without one, such a paste goes native.
+   * @param {(payload: import('../lens/document-editor/prosemirror-editor.js').PastePayload) => Promise<boolean>} paste
+   */
+  draftPasteWith(paste) {
+    this.#draftPaste = paste
+  }
+
+  /**
    * Drops `place`'s draft. When it is the current place its lens is retired
    * too, and the next `open` starts an empty draft.
    * @param {string} place
@@ -211,6 +227,7 @@ export class ComposerMount {
       provider: this.#placeNow().draft,
       triggerPlacement: new PanelPlacement(),
       recall: (/** @type {-1|1} */ step) => this.#recall(step),
+      draftPaste: this.#draftPaste,
     }))
     this.#unsubs = [
       editor.onSubmit(() => this.#notify(this.#submitListeners)),
@@ -311,9 +328,9 @@ export class ComposerMount {
   /**
    * THE WALK'S INVERSE: a question's elements as the draft blocks they are
    * written as, in order and without ids. A code element is the prose block
-   * wholly fenced that it is harvested from; a reference is the block it is, its
-   * attrs as the element holds them. An element of any other kind is one a
-   * draft cannot hold, and it is left out.
+   * wholly fenced that it is harvested from; a reference or a smart-image is the
+   * block it is, its attrs as the element holds them. An element of any other
+   * kind is one a draft cannot hold, and it is left out.
    * @param {ReadonlyArray<QuestionElement>} elements
    * @returns {Array<{kind: string, attrs: Record<string, any>}>}
    */
@@ -324,7 +341,7 @@ export class ComposerMount {
       const { id: _id, ...attrs } = element.attrs || {}
       if (element.kind === 'prose') blocks.push({ kind: 'prose', attrs: { content: String(attrs.content || '') } })
       else if (element.kind === 'code') blocks.push({ kind: 'prose', attrs: { content: '```' + String(attrs.language || '') + '\n' + String(attrs.source || '') + '\n```' } })
-      else if (element.kind === 'reference') blocks.push({ kind: 'reference', attrs: attrs })
+      else if (ComposerMount.#HELD_AS_IS.includes(element.kind)) blocks.push({ kind: element.kind, attrs: attrs })
     }
     return blocks
   }
@@ -360,21 +377,26 @@ export class ComposerMount {
   }
 
   /**
-   * Puts `element` into the draft as a block of its own: after the block the
-   * caret is in, before it when that block is an empty paragraph (so no empty
-   * line is left above it and the paragraph is where writing goes on), or last
-   * when the caret is in no block of the draft. The lens draws it where it lands
-   * and puts the caret in the block after it. The block is named here, as every
-   * block of a draft is.
-   * @param {import('../renderers/question-list.js').QuestionElement} element
+   * Puts `elements` into the draft as blocks of their own, in order: after the
+   * block the caret is in, before it when that block is an empty paragraph (so
+   * no empty line is left above them and the paragraph is where writing goes
+   * on), or last when the caret is in no block of the draft. The lens draws
+   * them where they land and puts the caret in the block after them. Each block
+   * is named here, as every block of a draft is.
+   * @param {...import('../renderers/question-list.js').QuestionElement} elements
    */
-  insert(element) {
+  insert(...elements) {
     const editor = this.open()
     if (editor) editor.flushSave()
     const draft = this.#placeNow().draft
     const caret = editor ? editor.getSelectionContext().blockId : null
-    draft.requestAddBlock(element.kind, Object.assign({}, element.attrs, { id: Ident.mint() }), this.#anchorFor(draft, caret))
-    this.#notify(this.#changeListeners)
+    let anchor = this.#anchorFor(draft, caret)
+    for (const element of elements) {
+      const id = Ident.mint()
+      draft.requestAddBlock(element.kind, Object.assign({}, element.attrs, { id: id }), anchor)
+      if (anchor !== undefined) anchor = id
+    }
+    if (elements.length) this.#notify(this.#changeListeners)
   }
 
   /**

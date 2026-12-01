@@ -51,7 +51,7 @@ type AIService struct {
 	state     *services.StateService
 	prompts   *PromptService
 	documents *services.DocumentService
-	nodes     domain.NodeResolver // dereferences an image block's src to its asset file
+	nodes     domain.NodeResolver // dereferences an address: an image's src to its file, a container to its root
 	storePath string
 	runner    CLIRunner   // exec seam; stubbable in tests
 	mcp       MCPEndpoint // internal Sieve MCP endpoint; nil until wired
@@ -285,7 +285,7 @@ func (s *AIService) RunExplain(content, history, question string, ex domain.Exch
 		return Answer{}, fmt.Errorf("explain not available in dumb mode")
 	}
 	data := ThreadData{ContentType: s.detectContentType(content), Content: content, History: history, Action: question}
-	return s.run(settings, "explain", data, s.noteDir(ex.Container), ex)
+	return s.run(settings, "explain", data, s.containerDir(ex.Container), ex)
 }
 
 // RunAsk asks the AI a question with the given content as context. history may
@@ -296,18 +296,19 @@ func (s *AIService) RunAsk(content, history, question string, ex domain.Exchange
 		return Answer{}, fmt.Errorf("ask not available in dumb mode")
 	}
 	data := ThreadData{ContentType: s.detectContentType(content), Content: content, History: history, Action: question}
-	return s.run(settings, "ask", data, s.noteDir(ex.Container), ex)
+	return s.run(settings, "ask", data, s.containerDir(ex.Container), ex)
 }
 
 // RunChat answers the exchange ex of a chat, given the chat so far in data. The
-// CLI runs in the library's directory, and its MCP grant is bound to ex, so the
-// model may write its answer into ex's block.
+// CLI runs in the chat's own folder, so the files it keeps resolve by name, and
+// its MCP grant is bound to ex, so the model may write its answer into ex's
+// block.
 func (s *AIService) RunChat(data ChatData, ex domain.Exchange) (Answer, error) {
 	settings := s.state.LoadSettings()
 	if settings.Tier() == domain.TierDumb {
 		return Answer{}, fmt.Errorf("chat not available in dumb mode")
 	}
-	return s.run(settings, "chat", data, s.storePath, ex)
+	return s.run(settings, "chat", data, s.containerDir(ex.Container), ex)
 }
 
 // RunBtw answers a popup command's question for the exchange ex, the command's
@@ -323,7 +324,7 @@ func (s *AIService) RunBtw(question, selection, content, docTitle, docSummary st
 	cwd := s.storePath
 	data := BtwData{Question: question, Selection: selection, Content: content, DocTitle: docTitle, DocSummary: docSummary}
 	if ex.Container != "" {
-		cwd = s.noteDir(ex.Container)
+		cwd = s.containerDir(ex.Container)
 	}
 	return s.run(settings, "btw", data, cwd, ex)
 }
@@ -417,7 +418,7 @@ func (s *AIService) DescribeChat(uuid string, turns []string) (domain.NoteMetada
 		return domain.NoteMetadata{}, fmt.Errorf("chat %s: no answered exchange to describe", uuid)
 	}
 	data := ChatMetaData{Turns: turns, Categories: s.libraryFolders()}
-	resp, err := s.run(settings, "chat-meta", data, s.storePath, domain.Exchange{Container: uuid})
+	resp, err := s.run(settings, "chat-meta", data, s.containerDir(uuid), domain.Exchange{Container: uuid})
 	if err != nil {
 		return domain.NoteMetadata{}, err
 	}
@@ -632,28 +633,29 @@ func (s *AIService) resolvePath(path string) string {
 	return path
 }
 
-// resolveNotePath looks up a document by UUID and returns its store-relative
-// path, used to derive the CLI working directory. Returns empty string if the
-// UUID is empty or the document cannot be found.
-func (s *AIService) resolveNotePath(uuid string) string {
-	if uuid == "" || s.documents == nil {
-		return ""
-	}
-	doc, err := s.documents.LoadByUUID(uuid)
-	if err != nil {
-		return ""
-	}
-	return doc.Storable().ExternalRef()
+// containerDir returns the absolute location of container uuid's root, the one
+// enclosing its content and its assets, whatever kind of container it is, as
+// the resolver reads it off the container's node. It is the CLI's cwd, so the
+// files the container keeps resolve by name, and the "note" containment grant
+// scopes to it. An empty uuid, or one no source holds, resolves to the library
+// root.
+func (s *AIService) containerDir(uuid string) string {
+	root, _ := s.containerRoot(uuid)
+	return s.resolvePath(root)
 }
 
-// noteDir returns the absolute path of the note's OWN directory — the folder
-// that holds its markdown and assets (ExternalRef is that folder, not its
-// parent). It is the CLI's cwd so relative asset paths in the note resolve and
-// the "note" containment grant scopes to this note. Empty/unknown uuid resolves
-// to the library root. (Do NOT filepath.Dir this — that lands on the category/
-// buffers parent and over-scopes the note grant.)
-func (s *AIService) noteDir(uuid string) string {
-	return s.resolvePath(s.resolveNotePath(uuid))
+// containerRoot returns container uuid's root as the resolver reads it off the
+// container's node, relative to the library root, and whether uuid resolved to
+// a container any store holds.
+func (s *AIService) containerRoot(uuid string) (string, bool) {
+	if uuid == "" || s.nodes == nil {
+		return "", false
+	}
+	node, err := s.nodes.Resolve(domain.NewContainerAddress(uuid))
+	if err != nil || node.Root == "" {
+		return "", false
+	}
+	return node.Root, true
 }
 
 // FilingOutcome is the result of AIService.EvaluateAndFileDoc.
@@ -736,18 +738,9 @@ func (s *AIService) RunWebClip(uuid, id, source, mode, docContent string) (title
 		taskName, data = "web-clip-summarise", WebClipSummariseData{Source: source, Document: docContent}
 	}
 
-	var doc domain.Document
-	var loadErr error
-	if s.documents != nil {
-		doc, loadErr = s.documents.LoadByUUID(uuid)
-	}
-	cwd := ""
-	docDir := ""
-	if loadErr == nil && doc != nil {
-		// cwd is the note's OWN folder (== docDir), not its parent — same as the
-		// other AI ops (see noteDir). filepath.Dir here over-scoped to the
-		// category/buffers root.
-		docDir = filepath.Join(s.storePath, doc.Storable().ExternalRef())
+	cwd, docDir := "", ""
+	if root, ok := s.containerRoot(uuid); ok {
+		docDir = s.resolvePath(root)
 		cwd = docDir
 	}
 

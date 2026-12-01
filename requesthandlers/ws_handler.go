@@ -135,6 +135,7 @@ func NewWsHandler(sp *sieve.ServiceProvider, broadcast *WorkspaceBroadcast, toke
 		protocol.TypeSpellLearn:     h.handleSpellLearn,
 		protocol.TypeFeatureControl: h.handleWorkspaceFeatureControl,
 		protocol.TypeInkPageDrawn:   h.handleInkPageDrawn,
+		protocol.TypeDraftPaste:     h.handleDraftPaste,
 	}
 	return h
 }
@@ -1323,6 +1324,26 @@ func (h *WsHandler) handleMentionResolve(f inboundFrame) {
 		return
 	}
 	h.replyTo(f.conn, protocol.NewMentionResolvedFrame(msg.CorrelationID, msg.URI, target))
+}
+
+// handleDraftPaste builds the blocks a paste into a draft makes and answers
+// them. A paste that makes none (no image, an unknown container, a failed mint)
+// answers an empty list, which the client reads as "paste natively".
+func (h *WsHandler) handleDraftPaste(f inboundFrame) {
+	var msg protocol.DraftPasteFrame
+	if err := json.Unmarshal(f.raw, &msg); err != nil {
+		h.refuse(f, protocol.TypeDraftPaste, err)
+		return
+	}
+	if msg.CorrelationID == "" {
+		h.refuse(f, protocol.TypeDraftPaste, errCorrelationless)
+		return
+	}
+	var blocks []block.FrontendBlock
+	if h.ServiceProvider.Editor != nil && msg.Container != "" {
+		blocks = h.ServiceProvider.Editor.DraftPaste(msg.Container, msg.Items, msg.Native)
+	}
+	h.replyTo(f.conn, protocol.NewDraftPastedFrame(msg.CorrelationID, blocks))
 }
 
 // resolveTarget asks the Router where an address opens, treating an unwired

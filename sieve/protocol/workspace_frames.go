@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/json"
 
+	"sieve/sieve/block"
 	"sieve/sieve/domain"
 )
 
@@ -311,4 +312,34 @@ func NewJobsChangedFrame(snapshot JobsSnapshot) JobsChangedFrame {
 		snapshot.Queued = []domain.JobInfo{}
 	}
 	return JobsChangedFrame{Type: TypeJobsChanged, JobsSnapshot: snapshot}
+}
+
+// DraftPasteFrame asks the server for the blocks a paste into a draft makes. A
+// draft is the client's own, so the server places nothing: it matches and builds
+// each item's block as a note's paste would, keeping any bytes as assets of
+// Container, and answers the blocks in draft-pasted. It rides the workspace channel, never HTTP, because Native reads
+// the user's clipboard and only the socket's origin allow-list and upgrade token
+// keep that to the app's own page.
+type DraftPasteFrame struct {
+	Type          string                 `json:"type"`
+	CorrelationID string                 `json:"correlationId"`
+	Container     string                 `json:"container" doc:"the container the draft will be sent to; it owns the assets"`
+	Items         [][]block.ContentEntry `json:"items,omitempty" doc:"what the page could read, one list of views per clipboard item: an image file is one view, its data URI with its name in context"`
+	Native        bool                   `json:"native,omitempty" doc:"the page could read nothing; the server reads the OS clipboard itself"`
+}
+
+// DraftPastedFrame answers a draft-paste. An empty list means the paste made no
+// block, and the client pastes natively.
+type DraftPastedFrame struct {
+	Type          string                `json:"type"`
+	CorrelationID string                `json:"correlationId"`
+	Blocks        []block.FrontendBlock `json:"blocks" doc:"never null; in paste order, each a whole block of a kind a draft takes"`
+}
+
+// NewDraftPastedFrame builds the answer. A nil slice is normalised to empty.
+func NewDraftPastedFrame(correlationID string, blocks []block.FrontendBlock) DraftPastedFrame {
+	if blocks == nil {
+		blocks = []block.FrontendBlock{}
+	}
+	return DraftPastedFrame{Type: TypeDraftPasted, CorrelationID: correlationID, Blocks: blocks}
 }

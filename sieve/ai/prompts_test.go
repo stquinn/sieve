@@ -18,7 +18,7 @@ type mockStorable struct {
 }
 
 func (m *mockStorable) Key() string                  { return m.key }
-func (m *mockStorable) Path() string                 { return m.key }
+func (m *mockStorable) Root() string                 { return "" }
 func (m *mockStorable) Category() store.Category     { return m.category }
 func (m *mockStorable) Body() []byte                 { return m.body }
 func (m *mockStorable) ExternalRef() string          { return "" }

@@ -51,18 +51,21 @@ func TestSmartImageProcessor_MarkdownRepresentation(t *testing.T) {
 	}
 }
 
-// BuildContext names the image by its asset key, decoded, whatever spelling the
-// src takes.
-func TestSmartImageProcessor_BuildContext_namesTheKey(t *testing.T) {
+// BuildContext gives the image's path, its asset key decoded, which the CLI reads
+// from its cwd (the container's root), and its uri, its absolute address,
+// whatever spelling the src takes.
+func TestSmartImageProcessor_BuildContext_namesTheKeyAndTheAddress(t *testing.T) {
 	p := NewSmartImageProcessor(block.BlockServices{})
+	doc := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: imageDocUUID}}
+	want := "image: {\n  path: 日本.png\n  uri: " + domain.NewLeafAddress(imageDocUUID, "日本.png").String() + "\n}\n"
 	for _, src := range []string{
 		"sieve://" + imageDocUUID + "/%E6%97%A5%E6%9C%AC.png",
 		"/日本.png",
 		"/ui/assets/" + imageDocUUID + "/日本.png",
 	} {
-		ctx := p.BuildContext(domain.SieveBlock{ID: "im-1", Attrs: map[string]interface{}{"src": src}}, block.DocView{}, nil)
-		if ctx.Content != "Image: 日本.png\n" {
-			t.Errorf("BuildContext(%q).Content = %q, want the decoded key", src, ctx.Content)
+		ctx := p.BuildContext(domain.SieveBlock{ID: "im-1", Attrs: map[string]interface{}{"src": src}}, doc, nil)
+		if ctx.Content != want {
+			t.Errorf("BuildContext(%q).Content = %q, want %q", src, ctx.Content, want)
 		}
 	}
 }

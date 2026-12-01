@@ -1591,6 +1591,19 @@ quotes, seeking there the text it quotes, exactly as a quote double-clicked in a
 (`window.sieveWorkspace.openAddress(uri, seek)`; the chat lens's *Taken to an exchange*). The harvest carries every quote in place, in order, with its attrs; the question as asked
 draws them where they were written.
 
+### A pasted image in the draft
+
+**A pasted image is a smart-image block of the draft.** A paste the draft's container cannot
+place (an image, or a clipboard the page reads as empty) is built by Go as a note's paste builds
+it (`draft-paste`): a smart-image whose bytes are an asset of the container being asked, COMPLETE,
+since no job runs on a draft. It goes into the draft where a quote would, after the block the
+caret is in, several in paste order. It is a block like any other: the arrows select it as one
+stop, Backspace or Delete removes it, undo puts it back, and its size can be set in the draft and
+is the size the thread draws. Nothing is attached: no `@` token and no footer chip. The harvest
+sends it as a smart-image element of the question, and Up recalls it as the same block. In the
+thread the sent question draws it in its image row, below the bubble and outside it; a question
+of images alone has no bubble.
+
 **Only the lens says a quote happened, and a quote is not a selection.** A selection that moves,
 whatever text it carries, puts nothing into the draft: the `quote` intent is the one signal, and
 the panel answers it the same way whatever the container is. Raising it does not move the lens's

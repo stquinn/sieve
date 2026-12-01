@@ -173,3 +173,57 @@ func TestListingReadsNoMoreThanTheHeadOfAnAsset(t *testing.T) {
 		t.Errorf("listing read %d bytes of a %d-byte asset, want %d", got, len(large), sniffLen)
 	}
 }
+
+// An asset's path has one shape however the asset is reached: its file under its
+// owner's directory key, whether CreateAsset made it, AppendAsset grew it, or
+// the owner's listing found it.
+func TestAssetPathIsOneShapeHoweverReached(t *testing.T) {
+	cat := store.Category{Key: "store", DisplayName: "Library", Isolation: store.Shared}
+	fs, err := NewFileStore(t.TempDir(), "testhost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs.PrepareCategory(cat)
+	ms, err := fs.CreateTyped(cat, "my-note", store.TypeBlock, map[string]string{store.MetaKeyKind: "k"}, []byte("body"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := ms.(*fileMetaStorable).path
+	created, err := fs.CreateAsset(cat, ms.Key(), "shot.png", []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A})
+	if err != nil {
+		t.Fatal(err)
+	}
+	appended, err := fs.AppendAsset(cat, ms.Key(), "log.txt", []byte("line"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := fs.Load(cat, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]store.Storable{}
+	for _, a := range reloaded.(store.MetaStorable).Owns() {
+		listed[a.Key()] = a
+	}
+
+	for _, tc := range []struct {
+		name string
+		got  store.Storable
+		want string
+	}{
+		{"created", created, owner + "/shot.png"},
+		{"appended", appended, owner + "/log.txt"},
+		{"listed", listed["shot.png"], owner + "/shot.png"},
+		{"listed after an append", listed["log.txt"], owner + "/log.txt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, ok := tc.got.(*fileAssetStorable)
+			if !ok {
+				t.Fatalf("got %T, want an asset", tc.got)
+			}
+			if a.path != tc.want {
+				t.Errorf("path = %q, want %q", a.path, tc.want)
+			}
+		})
+	}
+}

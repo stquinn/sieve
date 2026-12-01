@@ -2,7 +2,9 @@ package editor
 
 import (
 	"mime"
+	"slices"
 
+	"sieve/ident"
 	"sieve/logger"
 	"sieve/sieve/block"
 )
@@ -50,26 +52,100 @@ func (es *EditorService) SetNativeClipboard(c NativeClipboardPort) {
 // an ordinary paste, so the registry claims it for smart-image exactly as a
 // browser's copy-image does.
 func (es *EditorService) HandleNativeClipboard(uuid string, index int) block.PasteResult {
+	files, entries := es.readClipboard(uuid)
+	switch {
+	case len(files) > 0:
+		return es.ingestFiles(uuid, files, index)
+	case len(entries) > 0:
+		return es.HandlePaste(uuid, entries, index)
+	}
+	return block.PasteNothing()
+}
+
+// readClipboard reads the OS clipboard as what it holds: the files a copied file
+// list names, or else the views of the one thing copied. Both are empty when no
+// clipboard is wired, it cannot be read, or it holds nothing usable.
+func (es *EditorService) readClipboard(container string) (files []droppedFile, entries []block.ContentEntry) {
 	es.mu.RLock()
 	clip := es.clipboard
 	es.mu.RUnlock()
 	if clip == nil {
-		return block.PasteNothing()
+		return nil, nil
 	}
 	entries, err := clip.Entries()
 	if err != nil {
-		logger.Warn("native-clipboard: read failed", "uuid", uuid, "err", err)
-		return block.PasteNothing()
+		logger.Warn("native-clipboard: read failed", "container", container, "err", err)
+		return nil, nil
 	}
 	if len(entries) == 0 {
-		return block.PasteNothing()
+		return nil, nil
 	}
 	if base, _, err := mime.ParseMediaType(entries[0].MIMEType); err == nil && base == "text/uri-list" {
-		var files []droppedFile
 		for _, e := range entries {
 			files = append(files, uriList(e.Content).files()...)
 		}
-		return es.ingestFiles(uuid, files, index)
+		return files, nil
 	}
-	return es.HandlePaste(uuid, entries, index)
+	return nil, entries
+}
+
+// DraftPaste builds the blocks a paste into a draft makes, without placing them
+// in any document: the draft is the client's, and the client places them. Each
+// item (the views of one clipboard thing) is matched by the registry and built
+// by its kind's processor, exactly as a note's paste builds it, any bytes it
+// keeps landing as assets of container. An item is taken only when its kind is
+// one a draft takes (draftKinds); any other answers nothing, so a paste that
+// makes no block answers none and the client then pastes natively.
+//
+// A block answered here is COMPLETE: it will be an element of a question, which
+// no job ever reaches, so it is never left PENDING.
+//
+// With native set the items are ignored and the OS clipboard is read instead,
+// under the same security gates as HandleNativeClipboard: a copied file list is
+// one item per file, each read under the attachment ceiling, and anything else
+// is one item.
+func (es *EditorService) DraftPaste(container string, items [][]block.ContentEntry, native bool) []block.FrontendBlock {
+	if native {
+		items = es.nativeItems(container)
+	}
+	var built []block.FrontendBlock
+	for _, entries := range items {
+		kind, processor, _, ok := block.FirstPasteMatch(entries, block.ActionPaste)
+		if !ok || !slices.Contains(draftKinds[:], kind) {
+			continue
+		}
+		id := ident.New()
+		overrides := processor.Transform(block.ContentEntries(entries).ViewFirst(kind), container, id, block.ActionPaste)
+		if overrides == nil {
+			continue
+		}
+		attrs := processor.InitAttrs(id, overrides)
+		attrs["status"] = block.BlockStatusComplete
+		built = append(built, block.FrontendBlock{ID: id, Kind: kind, Attrs: attrs})
+	}
+	return built
+}
+
+// draftKinds are the kinds a paste into a draft may build. A kind joins only when
+// a block of it is whole as its processor builds it, since no job runs on a
+// draft's blocks.
+var draftKinds = [...]string{"smart-image"}
+
+// nativeItems reads the OS clipboard for DraftPaste as the items it holds: a
+// copied file list as one item per file, each read under the attachment
+// ceiling, and anything else as the one item its views describe. Which kind any
+// of it makes is DraftPaste's call.
+func (es *EditorService) nativeItems(container string) [][]block.ContentEntry {
+	files, entries := es.readClipboard(container)
+	if len(entries) > 0 {
+		return [][]block.ContentEntry{entries}
+	}
+	ceiling := es.attachmentCeiling()
+	var items [][]block.ContentEntry
+	for _, f := range files {
+		if entry, ok := f.entry(ceiling); ok {
+			items = append(items, []block.ContentEntry{entry})
+		}
+	}
+	return items
 }

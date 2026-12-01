@@ -11,6 +11,15 @@ import { EditorMode } from './editor-mode.js'
 import { blockInsertPos } from './surfaces/ai-target.js'
 import { emptyParagraphAnchor, blockIndexForInsert } from './surfaces/block-position.js'
 
+/**
+ * What a paste offered to `pasteIntoDraft` carries: the items the page could
+ * read, each the views of one clipboard thing, or `native` when it could read
+ * nothing.
+ * @typedef {object} PastePayload
+ * @property {Array<Array<{mimeType: string, content: string, context?: Record<string, any>}>>} [items]
+ * @property {boolean} [native]
+ */
+
 export class ProseMirrorEditor extends AbstractEditor {
   /** @override
    *  @returns {any} the mounted surface's TipTap Editor (the vendor bundle is
@@ -136,6 +145,21 @@ export class ProseMirrorEditor extends AbstractEditor {
 
   /** @returns {{ afterBlockId: string|null|undefined, anchor: {id: string}|null }} */
   peekInsertAnchorForBlock() { return this.peekInsertAnchor(this.captureInsertPos()) }
+
+  /** Whether this lens is a draft's, taking the blocks a paste its container
+   *  cannot place (one with no `paste`) makes. The surface offers
+   *  `pasteIntoDraft` a paste only when it is.
+   *  @returns {boolean} */
+  get takesDraftPaste() { return false }
+
+  /**
+   * Offered a paste whose container has no `paste`: an image, or a clipboard
+   * the page could not read. Resolves whether the lens took it; when it did
+   * not, the surface pastes natively what it could read.
+   * @param {PastePayload} _payload
+   * @returns {Promise<boolean>}
+   */
+  pasteIntoDraft(_payload) { return Promise.resolve(false) }
 
   /** @param {number} pos
    *  @returns {{ afterBlockId: string|null|undefined, anchor: {id: string}|null }} */
