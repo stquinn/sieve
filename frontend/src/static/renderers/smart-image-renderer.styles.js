@@ -89,6 +89,8 @@ export const smartImageStyles = /* css */ `
      rule, never an inline style, so Presentation Mode's .slide-hidden wins. */
   .image-block {
     display: block;
+    box-sizing: border-box;
+    max-width: 100%;
     border-radius: 8px;
     transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
     border-left: 3px solid transparent;
