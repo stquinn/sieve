@@ -458,7 +458,7 @@ describe('ComposerAttachments — a token that comes back re-attaches', () => {
 // A PASTED PICTURE IS ITS OWN BLOCK (#297): minted at the caret, drawn as a
 // picture, attached while it is in the draft, with no token and no chip.
 describe('ComposerAttachments — a pasted picture', () => {
-  const SHOT = { uri: 'sieve://0198c1a0-0000-7000-8000-0000000000c1/pasted.png', title: 'pasted.png', mime: 'image/png', bytes: 70 }
+  const SHOT = { uri: 'sieve://0198c1a0-0000-7000-8000-0000000000c1/pasted.png', title: 'pasted.png', mime: 'image/png', bytes: 70, width: 640, height: 480 }
   /** @type {ComposerAttachments} */ let model
   /** @type {ReturnType<typeof fakeDraft> & {anchor?: () => any}} */ let message
 
@@ -472,13 +472,16 @@ describe('ComposerAttachments — a pasted picture', () => {
   })
   afterEach(() => { document.body.innerHTML = '' })
 
-  it('is minted at the caret, drawn as a picture, and has no chip and no title to mark', () => {
+  it('is minted at the caret, drawn as a picture at its own size, and has no chip and no title to mark', () => {
     expect(model.add(SHOT)).toBe(true)
     const order = message.provider.getOrder()
     expect(order.length).toBe(3)
     expect(order[0]).toBe('p1')
     expect(order[2]).toBe('p2')
-    expect(message.provider.getBlock(order[1]).attrs.displayAs).toBe(ReferenceRenderer.DisplayAs.PICTURE)
+    const attrs = message.provider.getBlock(order[1]).attrs
+    expect(attrs.displayAs).toBe(ReferenceRenderer.DisplayAs.PICTURE)
+    expect(attrs.cache).toMatchObject({ mime: 'image/png', bytes: '70', width: '640', height: '480', target: 'asset' })
+    expect(QuestionList.attachmentOf({ kind: 'reference', attrs: attrs })?.held).toEqual({ mime: 'image/png', bytes: 70, width: 640, height: 480 })
     expect(chips().length).toBe(0)
     expect(model.titles()).toEqual([])
     expect(model.size).toBe(1)

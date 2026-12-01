@@ -143,19 +143,21 @@ describe('ChatMessage — the two sides', () => {
     expect(chips.map((c) => c.textContent)).toEqual(['📄fence-cases.log'])
   })
 
-  it('draws an attached picture as the picture, beside a note still drawn as its chip, and opens it on click (#297)', () => {
+  it('draws an attached picture as a smart-image in the image row, at its own size, beside a note still drawn as its chip (#297)', () => {
     const shot = 'sieve://' + CHAT + '/pasted.png'
-    const picture = QuestionList.attachment(shot, 'pasted.png', { mime: 'image/png', bytes: 70 })
+    const picture = QuestionList.attachment(shot, 'pasted.png', { mime: 'image/png', bytes: 70, width: 640, height: 480 })
     const note = QuestionList.attachment('sieve://0198c1a0-0000-7000-8000-00000000d0c1', 'Auth Design')
-    const { el, spies } = drawn(Q, { question: [prose('What is in this?'), picture, note] })
-    const row = /** @type {HTMLElement} */ (el.querySelector('.chat-message__attachments'))
-    const img = /** @type {HTMLImageElement} */ (row.querySelector('img.chat-message__image'))
+    const { el } = drawn(Q, { question: [prose('What is in this?'), image(), picture, note] })
+    const media = /** @type {HTMLElement} */ (el.querySelector('.chat-message__media'))
+    expect(Array.from(media.children).map((r) => r.getAttribute('data-kind'))).toEqual(['smart-image', 'smart-image'])
+    const img = /** @type {HTMLImageElement} */ (media.children[1].querySelector('img'))
     expect(img.getAttribute('src')).toContain(CHAT)
     expect(img.getAttribute('src')).toContain('pasted.png')
     expect(img.alt).toBe('pasted.png')
-    expect(Array.from(row.querySelectorAll('.sieve-reference-chip__label')).map((c) => c.textContent)).toEqual(['Auth Design'])
-    img.click()
-    expect(spies.open.mock.calls).toEqual([[shot]])
+    expect(img.style.width).toBe('640px')
+    const bubble = /** @type {HTMLElement} */ (el.querySelector('.chat-message__bubble'))
+    expect(bubble.querySelector('img')).toBeNull()
+    expect(Array.from(bubble.querySelectorAll('.sieve-reference-chip__label')).map((c) => c.textContent)).toEqual(['Auth Design'])
   })
 
   it.each([
@@ -187,6 +189,7 @@ describe('ChatMessage — the two sides', () => {
 
   it.each([
     ['images alone draw no bubble', [image()], true, false],
+    ['a pasted picture alone draws no bubble', [QuestionList.attachment('sieve://' + CHAT + '/pasted.png', 'pasted.png', { mime: 'image/png' })], true, false],
     ['words alone draw no image row', [prose('Why?')], false, true],
   ])('%s', (_name, question, bubbleHidden, mediaHidden) => {
     const { el } = drawn(Q, { question })

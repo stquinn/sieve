@@ -18,8 +18,9 @@
 //      label, so it takes the text column's width and the `--quote-*` tokens
 //      every quoted passage reads.
 //
-//   4. A PICTURE IS ITS IMAGE. A reference drawn as a picture is the image
-//      alone, at a thumbnail's height and its own aspect ratio.
+//   4. A PICTURE IS ITS IMAGE. A reference drawn as a picture is a read-only
+//      smart-image, sized as the smart-image sizes itself, no wider than
+//      --reference-picture-max-width so a screenshot stays a preview.
 //
 //   5. THE DISCLOSURE. The chevron is a flex child OF the chip, so hover tints
 //      the two as one object.
@@ -118,14 +119,7 @@ export const referenceStyles = /* css */ `
     overflow-wrap: anywhere;
   }
 
-  .reference-block.reference-block--picture .reference-block__line img.reference-block__picture {
-    display: block;
-    max-height: 120px;
-    max-width: 100%;
-    width: auto;
-    object-fit: contain;
-    border-radius: 6px;
-    border: 1px solid var(--theme-border);
-    cursor: pointer;
+  .reference-block.reference-block--picture .reference-block__line > .image-block {
+    max-width: min(100%, var(--reference-picture-max-width, 320px));
   }
 `

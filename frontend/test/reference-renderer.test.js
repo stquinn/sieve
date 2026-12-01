@@ -377,15 +377,24 @@ describe('ReferenceRenderer — drawn as a picture (#297)', () => {
     cache: { title: 'pasted.png', mime: 'image/png', target: 'asset', bytes: '70' },
     status: 'COMPLETE', error: '', createdAt: '2026-08-19T10:00:00Z',
   }
-  const pictureOf = (/** @type {HTMLElement} */ dom) => /** @type {HTMLImageElement|null} */ (dom.querySelector('img.reference-block__picture'))
+  const pictureOf = (/** @type {HTMLElement} */ dom) => /** @type {HTMLImageElement|null} */ (dom.querySelector('.reference-block__line > .image-block img'))
 
-  it('draws the image it holds, named by its title, and no chip', () => {
+  it('draws the image it holds as a read-only smart-image, named by its title, and no chip', () => {
     const { dom } = mount(SHOT)
     const img = /** @type {HTMLImageElement} */ (pictureOf(dom))
     expect(img.getAttribute('src')).toBe(ReferenceRenderer.imageUrlFor(SHOT))
     expect(img.alt).toBe('pasted.png')
+    expect(dom.querySelector('.image-resizer')).toBeNull()
     expect(chipOf(dom)).toBeNull()
     expect(dom.classList.contains('reference-block--picture')).toBe(true)
+  })
+
+  it.each([
+    ['sizes it from its cached width and height', withFace(SHOT, { width: '640', height: '480' }), { src: SHOT.uri, alt: 'pasted.png', width: '640', height: '480' }, '640px'],
+    ['leaves it unsized without them', SHOT, { src: SHOT.uri, alt: 'pasted.png' }, ''],
+  ])('%s', (_name, payload, attrs, width) => {
+    expect(ReferenceRenderer.pictureOf(payload)).toEqual(attrs)
+    expect(/** @type {HTMLImageElement} */ (pictureOf(mount(payload).dom)).style.width).toBe(width)
   })
 
   it.each([

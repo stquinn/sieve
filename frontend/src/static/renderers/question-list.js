@@ -40,9 +40,13 @@ import { ReferenceRenderer } from './reference-renderer.js'
 
 /** A Sieve coordinate, read. @typedef {{container: string, leaf: string, version: number}} QuestionAddress */
 
+/** The face of an asset an attachment holds: its mime, its size and, for an
+ *  image, its own width and height in pixels.
+ * @typedef {{ mime: string, bytes?: number, width?: number, height?: number }} HeldFace */
+
 /** An attachment as the composer holds it — the address is the truth, the title
  *  is the echo that labels it, and `held` is the face of an asset it holds.
- * @typedef {{ uri: string, title?: string, held?: {mime: string, bytes?: number} }} AttachmentEntry */
+ * @typedef {{ uri: string, title?: string, held?: HeldFace }} AttachmentEntry */
 
 /** The roles a composer gesture declares. `target` is material the question is
  *  ABOUT; `attach` is material the turn was HANDED. */
@@ -140,10 +144,11 @@ export class QuestionList {
    * the shape, so a composer holding the element as its own truth and a scalar
    * ask minting one at send produce the same value. An entry with no address is
    * not an attachment. `held` is the face of an asset the attachment holds:
-   * its mime and size are cached with `target: asset`, as on any held file.
+   * its mime and size are cached with `target: asset`, as on any held file, and an
+   * image's width and height beside them.
    * @param {any} uri
    * @param {any} [title]
-   * @param {{mime: string, bytes?: number}|null} [held]
+   * @param {HeldFace|null} [held]
    * @returns {QuestionElement|null}
    */
   static attachment(uri, title, held) {
@@ -160,6 +165,7 @@ export class QuestionList {
       cache.mime = mime
       cache.target = 'asset'
       if (held && held.bytes != null) cache.bytes = String(held.bytes)
+      if (held && held.width && held.height) { cache.width = String(held.width); cache.height = String(held.height) }
     }
     if (Object.keys(cache).length) attrs.cache = cache
     return { kind: KIND_REFERENCE, attrs: attrs }
@@ -237,6 +243,7 @@ export class QuestionList {
     if (cache.target === 'asset' && cache.mime) {
       entry.held = { mime: String(cache.mime) }
       if (cache.bytes != null && cache.bytes !== '') entry.held.bytes = Number(cache.bytes)
+      if (Number(cache.width) > 0 && Number(cache.height) > 0) { entry.held.width = Number(cache.width); entry.held.height = Number(cache.height) }
     }
     return entry
   }

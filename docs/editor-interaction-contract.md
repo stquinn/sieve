@@ -1596,10 +1596,13 @@ draws them where they were written.
 **A pasted image is an attachment drawn as a block of the draft.** A paste the composer's draft
 cannot take (an image, or a clipboard the page reads as empty) is kept as an asset of the container
 being asked, and its `rel: attach` reference goes into the draft where a quote would, with
-`displayAs: picture`, so the surface draws it as the image. It carries no `@` token and no footer
+`displayAs: picture` and the image's own width and height cached on it, so the surface draws it as
+a read-only smart-image at that size, no wider than a preview. It carries no `@` token and no footer
 chip. It is a whole block exactly as a quote is: the arrows select it as one stop, and Backspace or
 Delete removes it, which detaches it; undo puts it back, attached. The harvest sends the attachment
-without `displayAs`, so the question as asked is the same as for any attachment.
+without `displayAs`, so the question as asked is the same as for any attachment. In the thread the
+sent question draws it as a smart-image in its image row, outside the bubble, as it draws a
+smart-image block; a question of pasted pictures alone has no bubble.
 
 **Only the lens says a quote happened, and a quote is not a selection.** A selection that moves,
 whatever text it carries, puts nothing into the draft: the `quote` intent is the one signal, and

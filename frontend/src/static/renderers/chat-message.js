@@ -3,7 +3,9 @@
 // QUESTION message is my move: right, in the speaker surface, its blocks by kind
 // and what it was handed docked under it as chips; what it is about has no
 // entry. Its images stand outside the speaker surface, right-aligned above it,
-// and a question of images alone draws no surface. The surface is wider while it
+// and a question of images alone draws no surface: its smart-image blocks, and
+// the pictures it was handed (`ReferenceRenderer.pictureOf`) drawn as
+// smart-images after them. The surface is wider while it
 // holds a block that needs the width (WIDE_KINDS, or a table). An ANSWER message is the reply: left, open, at the column's width with
 // no container of its own, each block drawn read-only by its kind's renderer and
 // offering its own Copy. While the answer is being written it shows the
@@ -93,9 +95,6 @@ export class ChatMessage {
 
   /** The class of a message the reader was just taken to. */
   static REVEALED_CLASS = 'chat-message--revealed'
-
-  /** An attached picture in the attachments row. */
-  static IMAGE_CLASS = 'chat-message__image'
 
   /** The kinds a question draws outside its speaker surface, above it. */
   static MEDIA_KINDS = Object.freeze(['smart-image'])
@@ -327,15 +326,18 @@ export class ChatMessage {
     if (key === this.#drawn) return
     this.#drawn = key
     this.#text = AiBlockRenderer.answerMarkdown(slots.body)
+    const pictures = slots.attachments.map((el) => ReferenceRenderer.pictureOf(el.attrs || {}))
+    const chips = slots.attachments.filter((_el, i) => !pictures[i])
     const media = drawn.filter((el) => ChatMessage.MEDIA_KINDS.includes(el.kind))
+      .concat(pictures.flatMap((attrs) => attrs ? [{ kind: 'smart-image', attrs: attrs }] : []))
     const spoken = drawn.filter((el) => !ChatMessage.MEDIA_KINDS.includes(el.kind))
     const mediaEl = /** @type {HTMLElement} */ (this.#media)
     mediaEl.hidden = /** @type {QuestionListView} */ (this.#mediaView).fill(mediaEl, media) === 0
     this.#body.hidden = this.#view.fill(this.#body, spoken) === 0
     const attachments = /** @type {HTMLElement} */ (this.#attachments)
     attachments.innerHTML = ''
-    attachments.hidden = slots.attachments.length === 0
-    for (const element of slots.attachments) attachments.appendChild(this.#chip(element))
+    attachments.hidden = chips.length === 0
+    for (const element of chips) attachments.appendChild(this.#chip(element))
     const bubble = /** @type {HTMLElement} */ (this.#bubble)
     bubble.hidden = this.#body.hidden && attachments.hidden
     bubble.classList.toggle(ChatMessage.WIDE_CLASS,
@@ -463,36 +465,10 @@ export class ChatMessage {
   #chip(element) {
     const attrs = element.attrs || {}
     const uri = String(attrs.uri || '').trim()
-    const image = ReferenceRenderer.imageUrlFor(attrs)
-    if (image) return this.#picture(uri, image, ReferenceRenderer.labelFor(attrs))
     const chip = new ReferenceChip({ uri: uri, label: ReferenceRenderer.labelFor(attrs), tooltip: uri })
     const open = this.#intents.open
     if (open) chip.onActivate((address) => open(address))
     return chip.element
-  }
-
-  /**
-   * An attached picture, drawn as itself. Clicking it opens it, as a chip's
-   * click opens what the chip names.
-   * @param {string} uri @param {string} src @param {string} label
-   * @returns {HTMLElement}
-   */
-  #picture(uri, src, label) {
-    const img = document.createElement('img')
-    img.className = ChatMessage.IMAGE_CLASS
-    img.src = src
-    img.alt = label
-    img.title = label
-    img.setAttribute('data-uri', uri)
-    const open = this.#intents.open
-    if (open) {
-      img.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        open(uri)
-      })
-    }
-    return img
   }
 
   #syncActive() {

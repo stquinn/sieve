@@ -80,6 +80,8 @@ import { Ident } from '../ident/ident.js'
  * @property {string} title
  * @property {string} [mime]
  * @property {number} [bytes]
+ * @property {number} [width]
+ * @property {number} [height]
  */
 
 /**
@@ -177,8 +179,9 @@ export class ComposerAttachments {
     const uri = (candidate && candidate.uri || '').trim()
     if (!uri) return false                                  // no address = not an attachment
     if (this.#attached.some((a) => a.uri === uri)) return false
+    const asset = /** @type {HeldAsset} */ (candidate)
     const held = candidate && 'mime' in candidate && candidate.mime
-      ? { mime: String(candidate.mime), bytes: /** @type {HeldAsset} */ (candidate).bytes }
+      ? { mime: String(asset.mime), bytes: asset.bytes, width: asset.width, height: asset.height }
       : null
     const item = this.#mint(uri, (candidate && candidate.title || '').trim(), held)
     if (!item) return false                                 // no draft to attach to
@@ -277,7 +280,7 @@ export class ComposerAttachments {
    *  again is re-minted rather than left where it was, and pairs with the token
    *  just written for it.
    *  @param {string} uri @param {string} title
-   *  @param {{mime: string, bytes?: number}|null} held @returns {Attachment|null} */
+   *  @param {import('../renderers/question-list.js').HeldFace|null} held @returns {Attachment|null} */
   #mint(uri, title, held) {
     const provider = this.#provider()
     const element = QuestionList.attachment(uri, title, held)
