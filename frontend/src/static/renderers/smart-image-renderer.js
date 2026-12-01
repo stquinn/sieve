@@ -137,7 +137,7 @@ export class SmartImageRenderer extends BlockRenderer {
     return { element: img, title, mode: 'media' }
   }
 
-  /** Expand the image into the media lightbox. */
+  /** @override */
   expand() {
     const spec = this.expandContent()
     if (spec) expandBlock(spec)

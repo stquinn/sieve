@@ -20,7 +20,6 @@ import { ImageClipboard } from '../../../../renderers/copy-image.js'
   function makeNodeView(node, editorPane, getPos, ctx) {
     var nodeTypeName = 'sieve-smart-image'
     var currentAttrs = Object.assign({}, node.attrs)
-    var isElement = !!(ctx && ctx.renderOptions && ctx.renderOptions.readOnly)
 
     // The typed block with `src` overlaid as the RESOLVED asset URL. Resolution
     // needs the held Editor's uuid, which is why it happens here and not in the
@@ -32,7 +31,7 @@ import { ImageClipboard } from '../../../../renderers/copy-image.js'
     var renderer = new SmartImageRenderer(blockFor(node), ctx.provider || null, undefined, ctx.renderOptions)
 
     var dom = renderer.render()
-    if (!isElement && currentAttrs.id) liveRenderers[currentAttrs.id] = renderer
+    if (currentAttrs.id) liveRenderers[currentAttrs.id] = renderer
 
     return {
       dom: dom,
@@ -41,15 +40,13 @@ import { ImageClipboard } from '../../../../renderers/copy-image.js'
         if (updatedNode.type.name !== nodeTypeName) return false
         var prevId = currentAttrs.id
         currentAttrs = updatedNode.attrs
-        if (!isElement) {
-          if (prevId && prevId !== currentAttrs.id && liveRenderers[prevId] === renderer) delete liveRenderers[prevId]
-          if (currentAttrs.id) liveRenderers[currentAttrs.id] = renderer
-        }
+        if (prevId && prevId !== currentAttrs.id && liveRenderers[prevId] === renderer) delete liveRenderers[prevId]
+        if (currentAttrs.id) liveRenderers[currentAttrs.id] = renderer
         renderer.update(blockFor(updatedNode))
         return true
       },
       destroy: function () {
-        if (!isElement && currentAttrs.id && liveRenderers[currentAttrs.id] === renderer) delete liveRenderers[currentAttrs.id]
+        if (currentAttrs.id && liveRenderers[currentAttrs.id] === renderer) delete liveRenderers[currentAttrs.id]
         renderer.destroy()
       },
     }
