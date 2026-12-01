@@ -125,3 +125,14 @@ func (a Attachments) AttrValue() []interface{} {
 	}
 	return out
 }
+
+// HeldAsset is a newly kept asset offered as an attachment: its absolute
+// address, the key it was kept under (which is its title), and the facts a
+// reference caches about held bytes, so the client can draw it before anything
+// is fetched.
+type HeldAsset struct {
+	URI   string `json:"uri" doc:"the absolute sieve://{container}/{key}"`
+	Title string `json:"title" doc:"the key the asset was kept under"`
+	MIME  string `json:"mime" doc:"the media type the bytes were decoded as"`
+	Bytes int    `json:"bytes" doc:"the asset's size"`
+}

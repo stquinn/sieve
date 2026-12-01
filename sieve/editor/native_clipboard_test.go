@@ -259,3 +259,90 @@ func newClipboardEditor(t *testing.T) (*EditorService, string) {
 	block.RegisterProcessor(newFakeImageKind())
 	return es, uuid
 }
+
+// A composer paste keeps every image as an asset of the asking container and
+// answers it as an attachment; it places no block, and anything that is not an
+// image answers none so the client pastes it natively.
+func TestAttachPasted(t *testing.T) {
+	png := onePixelPNG(t)
+	named := png
+	named.Context = map[string]interface{}{"filename": "diagram.png"}
+	text := block.ContentEntry{MIMEType: "text/plain", Content: "hello"}
+
+	cases := []struct {
+		name      string
+		entries   []block.ContentEntry
+		clip      NativeClipboardPort
+		native    bool
+		unknown   bool
+		wantTitle []string
+	}{
+		{name: "a data-URI image", entries: []block.ContentEntry{png}, wantTitle: []string{"pasted.png"}},
+		{name: "an image under its file's name", entries: []block.ContentEntry{named}, wantTitle: []string{"diagram.png"}},
+		{name: "a text-only paste", entries: []block.ContentEntry{text}},
+		{name: "the native image", native: true, clip: &fakeClipboard{entries: []block.ContentEntry{png}}, wantTitle: []string{"pasted.png"}},
+		{name: "a native uri-list keeps only its image", native: true, clip: &fakeClipboard{entries: []block.ContentEntry{{
+			MIMEType: "text/uri-list",
+			Content: writeDroppedBytes(t, "shot.png", png) + "\r\n" +
+				writeDropped(t, "notes.yml", "openapi: 3.0.0") + "\r\n",
+		}}}, wantTitle: []string{"shot.png"}},
+		{name: "native with nothing on the clipboard", native: true, clip: &fakeClipboard{}},
+		{name: "native ignores what the page sent", native: true, clip: &fakeClipboard{}, entries: []block.ContentEntry{png}},
+		{name: "an unknown container", unknown: true, entries: []block.ContentEntry{png}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			es, uuid := newClipboardEditor(t)
+			es.SetNativeClipboard(tc.clip)
+			container := uuid
+			if tc.unknown {
+				container = "0190c9a4-0000-7000-8000-000000000000"
+			}
+
+			held := es.AttachPasted(container, tc.entries, tc.native)
+
+			if len(held) != len(tc.wantTitle) {
+				t.Fatalf("got %d attachments %+v, want %v", len(held), held, tc.wantTitle)
+			}
+			for i, h := range held {
+				if h.Title != tc.wantTitle[i] {
+					t.Errorf("title = %q, want %q", h.Title, tc.wantTitle[i])
+				}
+				if want := "sieve://" + container + "/" + h.Title; h.URI != want {
+					t.Errorf("uri = %q, want the absolute %q", h.URI, want)
+				}
+				if h.MIME != "image/png" || h.Bytes == 0 {
+					t.Errorf("mime/bytes = %q/%d, want image/png and the decoded size", h.MIME, h.Bytes)
+				}
+			}
+			if got := len(es.shadowFor(uuid).SnapshotBlocks()); got != 0 {
+				t.Errorf("a composer paste must place no block, got %d", got)
+			}
+		})
+	}
+}
+
+// Two pastes into one container get distinct keys, so their @ tokens differ.
+func TestAttachPasted_SecondPasteGetsItsOwnKey(t *testing.T) {
+	es, uuid := newClipboardEditor(t)
+	entries := []block.ContentEntry{onePixelPNG(t)}
+	first := es.AttachPasted(uuid, entries, false)
+	second := es.AttachPasted(uuid, entries, false)
+	if len(first) != 1 || len(second) != 1 {
+		t.Fatalf("want one attachment each, got %+v and %+v", first, second)
+	}
+	if first[0].Title != "pasted.png" || second[0].Title != "pasted-2.png" {
+		t.Errorf("titles = %q, %q; want pasted.png, pasted-2.png", first[0].Title, second[0].Title)
+	}
+}
+
+// writeDroppedBytes writes a data-URI entry's bytes to a temp file and returns
+// its file: URI.
+func writeDroppedBytes(t *testing.T, name string, e block.ContentEntry) string {
+	t.Helper()
+	data, err := e.DecodeDataURI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return writeDropped(t, name, string(data))
+}
