@@ -403,16 +403,6 @@ The ancestor of all four is `smart-link` itself: introduced 2026-05-02 (`e391458
 
 **Retires when:** either `store/version.go`'s doc comment is corrected to describe what filestore actually returns, or filestore is made to honour the documented contract (metadata as of the snapshot, and a real `Owns` for versions that own assets) — whichever the store maintainer decides is the intended contract.
 
-## G-B: a FileStore asset's private `path` has two shapes
-
-**Tracked:** register only (found in #297, while adding `store.Storable.Root`).
-
-**What:** `fileStorable.path` is documented as the "category-relative directory key", which is what a container's and a folder's hold. An asset's holds `{owner}/{file}` when `CreateAsset` builds it (`store/filestore/filestore.go`, the `newAssetStorable` call at the end of `CreateAsset`), but the bare `{file}` when `AppendAsset` builds it or the ownership graph lists it (`graph.go`). The same asset therefore carries a different `path` depending on how it was reached. Nothing reads an asset's `path` today (the public `Path()` was dead and is gone), and `Root()` is derived from the asset's `ExternalRef`, not from it.
-
-**Why deferred:** no reader is affected, and changing it is store-internal work unrelated to #297.
-
-**Retires when:** an asset's `path` has one shape whichever path builds it, and its comment says what that shape is.
-
 ## H-A: `max_attachment_bytes` misnames the drop-path ceiling — predates #100
 
 **Tracked:** register only (found while building #100's `ReferenceProcessor.maxHeldBytes`, which reads this setting).
@@ -447,7 +437,7 @@ The ancestor of all four is `smart-link` itself: introduced 2026-05-02 (`e391458
 
 **Tracked:** register only (deferred with pinning at #101 close-out, 2026-08-27).
 
-**What:** a question is a list of blocks and the model admits any kind in it, but the composer mints only a few shapes: a target reference from the selection, prose from the typed text, an attach reference per `@` mention (`QuestionList.about`/`ask`/`attach`), a quote (`AskPanel.insertQuote`), and a pasted image as a smart-image (#297, the kinds `EditorService.DraftPaste` builds). There is no gesture that puts the material ITSELF into the question — "quote this passage and ask about it" can only be done by naming the block and hoping the model reads it. The renderer and the fold both already handle a quoted element (the showcase note carries prose, code and log elements the composer cannot produce), so what is missing is only the gesture.
+**What:** a question is a list of blocks and the model admits any kind in it, but the composer mints exactly three shapes: a target reference from the selection, one prose element from the typed text, and an attach reference per `@` mention (`QuestionList.about`/`ask`/`attach`). There is no gesture that puts the material ITSELF into the question — "quote this passage and ask about it" can only be done by naming the block and hoping the model reads it. The renderer and the fold both already handle a quoted element (the showcase note carries prose, code and log elements the composer cannot produce), so what is missing is only the gesture.
 
 **Why deferred:** #101 deliberately kept the composer's expressiveness where it was — the model grew, the gestures did not, and growing them later needs no framework change. Which quote form is right is also open: an inline copy of the text (a prose/code element) or a PINNED reference (`sieve://{container}/{leaf}?version={n}`), which is by-value semantics without a copy and is what brainstorm 5 §8c's freeze story points at. That choice wants the versions work behind it.
 

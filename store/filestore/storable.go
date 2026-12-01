@@ -21,7 +21,7 @@ import (
 // (Body) otherwise (caught by go test -race via ws_takeover_test.go).
 type fileStorable struct {
 	key      string // logical identity (UUID for docs/folders, filename for assets)
-	path     string // filesystem identity (category-relative directory key)
+	path     string // filesystem identity, category-relative: a container's or folder's directory key; an asset's file, {owner}/{file} (.assets/{file} with no owner)
 	category store.Category
 	extRef   string
 	versions []store.VersionRef

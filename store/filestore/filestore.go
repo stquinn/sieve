@@ -208,7 +208,7 @@ func (fs *FileStore) AppendAsset(cat store.Category, uuid string, assetKey strin
 	if err != nil {
 		return nil, fmt.Errorf("filestore: append asset %s: %w", assetKey, err)
 	}
-	return fs.newAssetStorable(assetKey, assetKey, cat, path)
+	return fs.newAssetStorable(assetKey, owner.path+"/"+assetKey, cat, path)
 }
 
 func (fs *FileStore) CreateText(cat store.Category, key string, body []byte) (store.Storable, error) {
