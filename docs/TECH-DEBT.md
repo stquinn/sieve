@@ -481,3 +481,13 @@ anything block-level in a cell. Original entry below for history.
 **Why deferred:** `#editor-col` is static markup in `index.html`: one element for the life of the page, whatever is mounted inside it. While that holds, asking once per open is asking as often as the answer can change, and the bar falls back to `document.body` where the column is absent.
 
 **Retires when:** `#editor-col` becomes swappable — an hx-swap/oob target, or a per-tab pane — at which point the `#hang` call moves into `#follow()` so the bar is re-parented wherever the reader now is.
+
+## X-G: `DiagramRenderer` and `SmartImageRenderer` open `MediaLightbox` directly instead of raising a host intent
+
+**Tracked:** register only (#295 close-out; cross-ref **X-F**).
+
+**What:** Both `DiagramRenderer` (`frontend/src/static/renderers/diagram-renderer.js`) and `SmartImageRenderer` (`frontend/src/static/renderers/smart-image-renderer.js`) import `expandBlock` from `../ui/media-lightbox.js` and open host chrome directly from `expand()`. Both edges (`renderers/diagram-renderer.js → ../ui/media-lightbox.js` and `renderers/smart-image-renderer.js → ../ui/media-lightbox.js`) are quarantined in `frontend/test/lens-isolation.test.js` (`QUARANTINE`).
+
+**Why deferred:** #295 gave `SmartImageRenderer` the same direct `expand()` and `⤢` button `DiagramRenderer` already used so expand works immediately and uniformly across Chats, notes, read-only answers, `BlockLens` and ink transcripts, rather than introducing a half-migrated intent path for images alone while diagrams still open the lightbox inline.
+
+**Retires when:** Both `DiagramRenderer` and `SmartImageRenderer` (plus the editor's `interaction-policy.js` and `sieve-block-extension.js` expand call sites) raise an expand intent across the lens/surface boundary for the host (`SieveWorkspace`) to answer with `MediaLightbox`, and both `renderers/*-renderer.js → ../ui/media-lightbox.js` entries are removed from `QUARANTINE` in `frontend/test/lens-isolation.test.js`.

@@ -75,8 +75,11 @@ Every colour below is a theme token; the colour words are glosses of the default
 (Sublime Mariana) theme and must never be hard-coded. All sizes ride the existing
 `--doc-size` tier system (×1 body · ×0.85 code · ×0.72 chips · ×0.7 badges).
 
-- **My move (the question list)**: right-aligned, `width: fit-content`, max ~75% of the
-  column. Full border on the speaker surface: border
+- **My move (the question list)**: right-aligned, `width: fit-content`, max 75% of the
+  column, or 85% while it holds a table, code, a diagram, a log, a smart card or a web
+  clip. A run of text with no space in it breaks at that edge and never widens it; a
+  table too wide scrolls inside it. Images stand outside the bubble, right-aligned above
+  it and capped at 85% of the column; a question of images alone has no bubble. Full border on the speaker surface: border
   `color-mix(--theme-accentPrimary 22%, transparent)`, background
   `color-mix(--theme-accentPrimary 7%, transparent)`, radius 8 — `accentPrimary`
   ("orange" in Mariana) because it is already the human's accent (`--theme-cursorColor`,

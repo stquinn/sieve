@@ -28,6 +28,7 @@ const QUESTION = [
   { kind: 'reference', attrs: { uri: 'sieve://0198c1a0-0000-7000-8000-00000000d0c1', rel: 'attach', cache: { title: 'fence-cases.log' } } },
 ]
 const ANSWER = [prose('TrimSpace erases the signal.'), code('if col == 0 { return false }')]
+const image = () => ({ kind: 'smart-image', attrs: { src: 'sieve://' + CHAT + '/chart.png', status: 'COMPLETE', width: '1600', height: '900' } })
 const TABLE = '| Series 1 | Series 2 |\n|---|---|\n| 10 | 20 |\n| 40 | 50 |'
 const CITED = 'sieve://0198c1a0-0000-7000-8000-00000000d0c2/0198c1a0-0000-7000-8000-00000000b001'
 const ASKED = '2026-11-27T13:58:09Z'
@@ -97,8 +98,8 @@ describe('ChatMessage — the two sides', () => {
     const frames = /** @type {RegExpMatchArray} */ (styles.match(/@keyframes chat-message-revealed \{([\s\S]*?)\n  \}/))
     expect(frames[1]).toContain('color-mix(in srgb, var(--theme-accentPrimary) 10%, transparent)')
     expect(frames[1]).not.toMatch(/background/)
-    expect(styles).toMatch(/\.chat-message--revealed > \.chat-message__bubble,\s*\.chat-message--answer\.chat-message--revealed > \.chat-message__body \{\s*animation: chat-message-revealed/)
-    expect(styles).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.chat-message--revealed > \.chat-message__bubble,\s*\.chat-message--answer\.chat-message--revealed > \.chat-message__body \{\s*animation: none;/)
+    expect(styles).toMatch(/\.chat-message--revealed > \.chat-message__media,\s*\.chat-message--revealed > \.chat-message__bubble,\s*\.chat-message--answer\.chat-message--revealed > \.chat-message__body \{\s*animation: chat-message-revealed/)
+    expect(styles).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.chat-message--revealed > \.chat-message__media,\s*\.chat-message--revealed > \.chat-message__bubble,\s*\.chat-message--answer\.chat-message--revealed > \.chat-message__body \{\s*animation: none;/)
   })
 
   it('sets its own face from the theme\'s UI face', () => {
@@ -155,6 +156,53 @@ describe('ChatMessage — the two sides', () => {
     expect(Array.from(row.querySelectorAll('.sieve-reference-chip__label')).map((c) => c.textContent)).toEqual(['Auth Design'])
     img.click()
     expect(spies.open.mock.calls).toEqual([[shot]])
+  })
+
+  it.each([
+    ['the bubble', /\.chat-message__bubble \{[^}]*min-width: 0;[^}]*overflow-wrap: anywhere;/],
+    ['the answer', /\.chat-message--answer > \.chat-message__body \{[^}]*min-width: 0;[^}]*overflow-wrap: anywhere;/],
+  ])('%s breaks a run of text with no space in it rather than widen', (_name, rule) => {
+    expect(ChatMessage.styles).toMatch(rule)
+  })
+
+  it('holds a table to its face, scrolling past it, and an image in a question to a length its ancestors do not decide', () => {
+    const styles = ChatMessage.styles
+    expect(styles).toMatch(/\.chat-message \.sieve-typeset table \{[^}]*max-width: 100%;[^}]*overflow-x: auto;/)
+    expect(styles).toMatch(/\.chat-message--question \{[^}]*container-type: inline-size;/)
+    expect(styles).toMatch(/\.chat-message__media img \{[^}]*max-width: 85cqi !important;/)
+  })
+
+  it('draws my question\'s images right, above the bubble and outside it, and the rest in the bubble as written', () => {
+    const { el, message } = drawn(Q, { question: [prose('Before'), image(), prose('After')] })
+    const media = /** @type {HTMLElement} */ (el.querySelector('.chat-message__media'))
+    const bubble = /** @type {HTMLElement} */ (el.querySelector('.chat-message__bubble'))
+    expect(media.nextElementSibling).toBe(bubble)
+    expect(media.hidden).toBe(false)
+    expect(Array.from(media.children).map((r) => r.getAttribute('data-kind'))).toEqual(['smart-image'])
+    expect(media.querySelector('img')).not.toBeNull()
+    expect(kindsIn(bubble)).toEqual(['prose', 'prose'])
+    expect(bubble.querySelector('img')).toBeNull()
+    expect(message.holds('Before After')).toBe(true)
+  })
+
+  it.each([
+    ['images alone draw no bubble', [image()], true, false],
+    ['words alone draw no image row', [prose('Why?')], false, true],
+  ])('%s', (_name, question, bubbleHidden, mediaHidden) => {
+    const { el } = drawn(Q, { question })
+    expect(/** @type {HTMLElement} */ (el.querySelector('.chat-message__bubble')).hidden).toBe(bubbleHidden)
+    expect(/** @type {HTMLElement} */ (el.querySelector('.chat-message__media')).hidden).toBe(mediaHidden)
+  })
+
+  it.each([
+    ['prose', [prose('A link: https://example.com/' + 'x'.repeat(200))], false],
+    ['a table', [prose(TABLE)], true],
+    ['code', [prose('See'), code('x := 1')], true],
+    ['an image beside prose', [image(), prose('See')], false],
+  ])('a bubble of %s is wide: %s', (_name, question, wide) => {
+    const { el } = drawn(Q, { question })
+    expect(/** @type {HTMLElement} */ (el.querySelector('.chat-message__bubble')).classList.contains(ChatMessage.WIDE_CLASS)).toBe(wide)
+    expect(ChatMessage.styles).toMatch(/\.chat-message__bubble--wide \{\s*max-width: 85%;/)
   })
 
   it('draws a quote in my question where it was written, as the blockquote it is drawn as', () => {

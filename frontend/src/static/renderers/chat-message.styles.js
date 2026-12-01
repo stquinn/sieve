@@ -10,6 +10,13 @@
 // The actions are hidden by opacity, never by display or visibility, so they
 // stay in the tab order and focusing one shows them. A block's Copy is shown by
 // its own block's hover or focus and by nothing about the message.
+//
+// Nothing a message holds is wider than its face. A run of text with no space
+// in it breaks anywhere rather than widen the bubble, a table too wide for its
+// face scrolls inside it, and an image is held to a length that does not depend
+// on its shrink-to-fit ancestors: a percentage width under `fit-content` is
+// circular, so a question is an inline-size container and its images are capped
+// in `cqi`.
 
 export const chatMessageStyles = /* css */ `
   .chat-message {
@@ -24,12 +31,14 @@ export const chatMessageStyles = /* css */ `
   }
 
   .chat-message:focus-visible .chat-message__bubble,
+  .chat-message:focus-visible .chat-message__media,
   .chat-message--answer:focus-visible .chat-message__body {
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-accentPrimary) 35%, transparent);
   }
 
   .chat-message--question {
     align-items: flex-end;
+    container-type: inline-size;
   }
 
   .chat-message--answer {
@@ -41,11 +50,46 @@ export const chatMessageStyles = /* css */ `
     box-sizing: border-box;
     width: fit-content;
     max-width: 75%;
+    min-width: 0;
+    overflow-wrap: anywhere;
     padding: 10px 14px;
     border: 1px solid color-mix(in srgb, var(--utterance-accent) var(--utterance-border-strength), transparent);
     border-radius: var(--utterance-radius);
     background: color-mix(in srgb, var(--utterance-accent) var(--utterance-tint-strength), transparent);
     line-height: 1.6;
+  }
+
+  /* A bubble holding a table, code, a diagram, a log, a card or a clip. */
+  .chat-message__bubble--wide {
+    max-width: 85%;
+  }
+
+  /* My question's images: right, above the bubble, in no surface of their own
+     but the image's, held to the wide bubble's measure. */
+  .chat-message__media {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    max-width: 85cqi;
+    margin-bottom: 6px;
+    border-radius: 8px;
+  }
+
+  .chat-message__media .image-block {
+    padding: 0;
+    border-left: 0;
+  }
+
+  /* The renderer writes max-width: 100% on the image itself; under a
+     shrink-to-fit ancestor that percentage holds nothing, so this replaces it. */
+  .chat-message__media img {
+    max-width: 85cqi !important;
+  }
+
+  .chat-message__bubble .sieve-block__content img {
+    max-width: min(100%, 85cqi);
+    height: auto;
   }
 
   .chat-message__bubble > .chat-message__body > .ai-block__element + .ai-block__element {
@@ -82,6 +126,8 @@ export const chatMessageStyles = /* css */ `
   /* The answer: left, the column's whole width, and no container of its own. */
   .chat-message--answer > .chat-message__body {
     width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
     line-height: 1.62;
     color: var(--theme-text);
   }
@@ -104,6 +150,31 @@ export const chatMessageStyles = /* css */ `
   .chat-message__body .sieve-block--prose .sieve-block__content > * {
     margin-top: 0;
     margin-bottom: 0;
+  }
+
+  .chat-message__body .ai-block__element {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* A table is as wide as its cells need, up to its face, and scrolls past it. */
+  .chat-message .sieve-typeset table {
+    display: block;
+    width: max-content;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .chat-message__body .sieve-block--prose .sieve-block__content img {
+    max-width: 100%;
+    height: auto;
+  }
+
+  /* A cell breaks a long word only where it must, so a column is not squeezed
+     to one character to make room for another. */
+  .chat-message .sieve-typeset table th,
+  .chat-message .sieve-typeset table td {
+    overflow-wrap: break-word;
   }
 
   .chat-message--question .sieve-block--prose .sieve-block__content > * + * {
@@ -284,6 +355,7 @@ export const chatMessageStyles = /* css */ `
     border-radius: 6px;
   }
 
+  .chat-message--revealed > .chat-message__media,
   .chat-message--revealed > .chat-message__bubble,
   .chat-message--answer.chat-message--revealed > .chat-message__body {
     animation: chat-message-revealed 1s ease-out 1;
@@ -300,6 +372,7 @@ export const chatMessageStyles = /* css */ `
   }
 
   @media (prefers-reduced-motion: reduce) {
+    .chat-message--revealed > .chat-message__media,
     .chat-message--revealed > .chat-message__bubble,
     .chat-message--answer.chat-message--revealed > .chat-message__body {
       animation: none;

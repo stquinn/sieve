@@ -1,21 +1,23 @@
 // @ts-check
 // SmartImageRenderer — the 'smart-image' kind's look-and-feel: the image frame,
-// the resize handles, the status badge and the description strap, plus this
-// kind's stylesheet.
+// the resize handles, the expand button, the status badge and the description
+// strap, plus this kind's stylesheet.
 //
-// A true atom — its BODY is the image + resize handles + badge, appended straight
-// to the root as a fragment. The resize COMMIT is this kind's SEMANTIC VERB
-// `resize(width, height)`, self-invoked by the drag handles; the drag itself is
-// pure DOM/pointer handling here. resolveSrc is a PURE (src, uuid) → URL
-// function the adapter uses when authoring the block overlay.
+// A true atom — its BODY is the image + resize handles + expand button + badge,
+// appended straight to the root as a fragment. The resize COMMIT is this kind's
+// SEMANTIC VERB `resize(width, height)`, self-invoked by the drag handles; the
+// drag itself is pure DOM/pointer handling here. resolveSrc is a PURE
+// (src, uuid) → URL function the adapter uses when authoring the block overlay.
 
 import { BlockRenderer } from './block-renderer.js'
 import { smartImageStyles } from './smart-image-renderer.styles.js'
 import { StatusBadge } from './status-badge.js'
+import { expandButton } from './header-bar.js'
+import { expandBlock } from '../ui/media-lightbox.js'
 import { resolveImageSrc } from './asset-urls.js'
 import { registerBlockRenderer } from './block-kinds.js'
 
-/** @typedef {{ id?: string, src?: string, alt?: string, summary?: string, width?: string, height?: string, status?: string, createdAt?: string|null, error?: string, showSummary?: boolean }} SmartImagePayload */
+/** @typedef {{ id?: string, src?: string, title?: string, alt?: string, summary?: string, width?: string, height?: string, status?: string, createdAt?: string|null, error?: string, showSummary?: boolean }} SmartImagePayload */
 /** @typedef {'both' | 'x' | 'y'} ResizeAxis */
 
 /** The smallest size, in CSS px, a drag may leave on either axis. */
@@ -45,9 +47,13 @@ export class SmartImageRenderer extends BlockRenderer {
     return resolveImageSrc(src, uuid)
   }
 
+  /** @type {HTMLElement|null} */ #frame = null
   /** @type {HTMLImageElement|null} */ #img = null
   /** @type {HTMLElement|null} */ #badge = null
   /** @type {HTMLElement|null} */ #summary = null
+  /** @type {HTMLButtonElement|null} */ #expandBtn = null
+  /** @type {string} */ #lastSrc = ''
+  /** @type {boolean} */ #loadFailed = false
 
   /** @returns {DocumentFragment} */
   buildBody() {
@@ -58,7 +64,18 @@ export class SmartImageRenderer extends BlockRenderer {
     img.style.display = 'block'
     // Registered once, for the element's life: `src` changes across updates and
     // each new source is re-judged on its own merits.
-    img.addEventListener('load', () => this.#fillIfSizeless())
+    img.addEventListener('load', () => {
+      if (this.#loadFailed) {
+        this.#loadFailed = false
+        this.#syncExpandButton()
+      }
+      this.#fillIfSizeless()
+    })
+    img.addEventListener('error', () => {
+      if (!this.#lastSrc) return
+      this.#loadFailed = true
+      this.#syncExpandButton()
+    })
 
     const badge = document.createElement('span')
     badge.className = 'smart-image-status'
@@ -91,6 +108,7 @@ export class SmartImageRenderer extends BlockRenderer {
     frag.appendChild(frame)
     frag.appendChild(summary)
 
+    this.#frame = frame
     this.#img = img
     this.#badge = badge
     this.#summary = summary
@@ -114,13 +132,60 @@ export class SmartImageRenderer extends BlockRenderer {
     this._pushAttrs({ width: width, height: height })
   }
 
+  /**
+   * Capability probe + lightbox spec — non-null whenever `src` resolves and the
+   * image has not failed to load, independent of the async description job's status.
+   * Returns a detached `<img>` so block-level resize styles never clamp the
+   * lightbox view.
+   * @returns {{ element: HTMLImageElement, title: string, mode: 'media' }|null}
+   */
+  expandContent() {
+    const payload = /** @type {SmartImagePayload} */ (this.block.payload)
+    const src = this.#resolvedSrc(payload)
+    if (!src || this.#loadFailed) return null
+    const img = document.createElement('img')
+    img.src = src
+    img.alt = payload.alt || ''
+    const title = (payload.alt || payload.title || '').trim() || 'Image'
+    return { element: img, title, mode: 'media' }
+  }
+
+  /** @override */
+  expand() {
+    const spec = this.expandContent()
+    if (spec) expandBlock(spec)
+  }
+
+  /** @param {SmartImagePayload} payload @returns {string} */
+  #resolvedSrc(payload) {
+    const raw = (payload.src || '').trim()
+    return raw ? resolveImageSrc(raw, this._container) : ''
+  }
+
+  #syncExpandButton() {
+    if (!this.#frame) return
+    if (this.#lastSrc && !this.#loadFailed) {
+      if (!this.#expandBtn) this.#expandBtn = expandButton('⤢', () => this.expand())
+      if (!this.#expandBtn.parentNode) this.#frame.appendChild(this.#expandBtn)
+    } else if (this.#expandBtn && this.#expandBtn.parentNode) {
+      this.#expandBtn.remove()
+    }
+  }
+
   /** @param {SmartImagePayload} payload */
   #renderState(payload) {
     const dom = this.root, img = this.#img, badge = this.#badge
     if (!dom || !img || !badge) return
 
-    img.src = resolveImageSrc(payload.src || '', this._container)
+    const src = this.#resolvedSrc(payload)
+    if (src !== this.#lastSrc) {
+      this.#lastSrc = src
+      this.#loadFailed = false
+      if (src) img.src = src
+      else img.removeAttribute('src')
+    }
     img.alt = payload.alt || ''
+    this.#syncExpandButton()
     // The stored width is INTENT — what the user set, or the image's own measured
     // width — and `max-width:100%` clamps it to the pane for display only, so the
     // stored value survives a narrow window. Height is never stamped: a clamped

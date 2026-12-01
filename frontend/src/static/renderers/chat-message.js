@@ -2,7 +2,9 @@
 // ChatMessage: one message of a chat's thread, either side of an exchange. A
 // QUESTION message is my move: right, in the speaker surface, its blocks by kind
 // and what it was handed docked under it as chips; what it is about has no
-// entry. An ANSWER message is the reply: left, open, at the column's width with
+// entry. Its images stand outside the speaker surface, right-aligned above it,
+// and a question of images alone draws no surface. The surface is wider while it
+// holds a block that needs the width (WIDE_KINDS, or a table). An ANSWER message is the reply: left, open, at the column's width with
 // no container of its own, each block drawn read-only by its kind's renderer and
 // offering its own Copy. While the answer is being written it shows the
 // PendingSlot in its place, then under its last block: "waiting…" while the
@@ -95,6 +97,15 @@ export class ChatMessage {
   /** An attached picture in the attachments row. */
   static IMAGE_CLASS = 'chat-message__image'
 
+  /** The kinds a question draws outside its speaker surface, above it. */
+  static MEDIA_KINDS = Object.freeze(['smart-image'])
+
+  /** The kinds that widen a question's speaker surface; a table in prose does too. */
+  static WIDE_KINDS = Object.freeze(['code', 'command-result', 'diagram', 'log', 'smart-card', 'web-clip'])
+
+  /** The class of a speaker surface widened for what it holds. */
+  static WIDE_CLASS = 'chat-message__bubble--wide'
+
   /** The most a quote of a message's opening holds, in characters. */
   static OPENING_CHARS = 200
 
@@ -124,6 +135,9 @@ export class ChatMessage {
   /** @type {HTMLElement} */ #root
   /** @type {HTMLElement} */ #body
   /** @type {HTMLElement|null} */ #attachments = null
+  /** @type {HTMLElement|null} a question's speaker surface */ #bubble = null
+  /** @type {HTMLElement|null} a question's images, above its surface */ #media = null
+  /** @type {QuestionListView|null} */ #mediaView = null
   /** @type {HTMLElement|null} */ #status = null
   /** @type {HTMLElement} */ #meta
   /** @type {HTMLTimeElement} */ #time
@@ -177,10 +191,12 @@ export class ChatMessage {
 
     this.#body = ChatMessage.#part('div', 'body')
     if (side === ChatMessage.Side.QUESTION) {
-      const bubble = ChatMessage.#part('div', 'bubble')
+      this.#mediaView = new QuestionListView(this.#container, { open: intents.open, openFile: intents.openFile, drawnBlocks })
+      this.#media = ChatMessage.#part('div', 'media')
+      this.#bubble = ChatMessage.#part('div', 'bubble')
       this.#attachments = ChatMessage.#part('div', 'attachments')
-      bubble.append(this.#body, this.#attachments)
-      root.append(bubble)
+      this.#bubble.append(this.#body, this.#attachments)
+      root.append(this.#media, this.#bubble)
     } else {
       this.#status = ChatMessage.#part('div', 'status')
       root.append(this.#body, this.#status)
@@ -293,6 +309,7 @@ export class ChatMessage {
   /** Releases the renderers the message composed. */
   destroy() {
     this.#view.destroy()
+    if (this.#mediaView) this.#mediaView.destroy()
   }
 
   /** @param {Date|null} at */
@@ -310,11 +327,19 @@ export class ChatMessage {
     if (key === this.#drawn) return
     this.#drawn = key
     this.#text = AiBlockRenderer.answerMarkdown(slots.body)
-    this.#body.hidden = this.#view.fill(this.#body, drawn) === 0
+    const media = drawn.filter((el) => ChatMessage.MEDIA_KINDS.includes(el.kind))
+    const spoken = drawn.filter((el) => !ChatMessage.MEDIA_KINDS.includes(el.kind))
+    const mediaEl = /** @type {HTMLElement} */ (this.#media)
+    mediaEl.hidden = /** @type {QuestionListView} */ (this.#mediaView).fill(mediaEl, media) === 0
+    this.#body.hidden = this.#view.fill(this.#body, spoken) === 0
     const attachments = /** @type {HTMLElement} */ (this.#attachments)
     attachments.innerHTML = ''
     attachments.hidden = slots.attachments.length === 0
     for (const element of slots.attachments) attachments.appendChild(this.#chip(element))
+    const bubble = /** @type {HTMLElement} */ (this.#bubble)
+    bubble.hidden = this.#body.hidden && attachments.hidden
+    bubble.classList.toggle(ChatMessage.WIDE_CLASS,
+      spoken.some((el) => ChatMessage.WIDE_KINDS.includes(el.kind)) || this.#body.querySelector('table') !== null)
   }
 
   /** @param {any} answer */

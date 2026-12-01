@@ -54,6 +54,7 @@ const QUARANTINE = Object.freeze([
   'lens/document-editor/surfaces/wysiwyg-surface.js → ../../../shell/trigger-providers.js',
   'renderers/asset-urls.js → ../generated/protocol.js',
   'renderers/diagram-renderer.js → ../ui/media-lightbox.js',
+  'renderers/smart-image-renderer.js → ../ui/media-lightbox.js',
 ])
 
 // The modules those edges drag in, transitively — the closure's forbidden half.

@@ -89,6 +89,8 @@ export const smartImageStyles = /* css */ `
      rule, never an inline style, so Presentation Mode's .slide-hidden wins. */
   .image-block {
     display: block;
+    box-sizing: border-box;
+    max-width: 100%;
     border-radius: 8px;
     transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
     border-left: 3px solid transparent;
@@ -188,5 +190,37 @@ export const smartImageStyles = /* css */ `
 
   .smart-image-status--error {
     background: color-mix(in srgb, var(--theme-accentRed) 75%, transparent);
+  }
+
+  /* ── Expand button (top-right of frame, opposite the status badge) ───── */
+
+  .smart-image-frame .sieve-block__expand-btn {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    z-index: 10;
+    font-size: 12px;
+    line-height: 1;
+    padding: 3px 6px;
+    border-radius: 4px;
+    border: 1px solid color-mix(in srgb, var(--theme-text) 18%, transparent);
+    background: color-mix(in srgb, var(--theme-bgDark) 72%, transparent);
+    color: color-mix(in srgb, var(--theme-text) 82%, transparent);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+  }
+
+  .image-block:hover .sieve-block__expand-btn,
+  .image-block:focus-within .sieve-block__expand-btn,
+  .image-block.ProseMirror-selectednode .sieve-block__expand-btn {
+    opacity: 1;
+  }
+
+  .smart-image-frame .sieve-block__expand-btn:hover,
+  .smart-image-frame .sieve-block__expand-btn:focus-visible {
+    background: color-mix(in srgb, var(--theme-bgDark) 88%, transparent);
+    color: var(--theme-text);
+    outline: none;
   }
 `
