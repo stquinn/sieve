@@ -52,6 +52,8 @@ export class SmartImageRenderer extends BlockRenderer {
   /** @type {HTMLElement|null} */ #badge = null
   /** @type {HTMLElement|null} */ #summary = null
   /** @type {HTMLButtonElement|null} */ #expandBtn = null
+  /** @type {string} */ #lastSrc = ''
+  /** @type {boolean} */ #loadFailed = false
 
   /** @returns {DocumentFragment} */
   buildBody() {
@@ -62,7 +64,18 @@ export class SmartImageRenderer extends BlockRenderer {
     img.style.display = 'block'
     // Registered once, for the element's life: `src` changes across updates and
     // each new source is re-judged on its own merits.
-    img.addEventListener('load', () => this.#fillIfSizeless())
+    img.addEventListener('load', () => {
+      if (this.#loadFailed) {
+        this.#loadFailed = false
+        this.#syncExpandButton()
+      }
+      this.#fillIfSizeless()
+    })
+    img.addEventListener('error', () => {
+      if (!this.#lastSrc) return
+      this.#loadFailed = true
+      this.#syncExpandButton()
+    })
 
     const badge = document.createElement('span')
     badge.className = 'smart-image-status'
@@ -129,7 +142,7 @@ export class SmartImageRenderer extends BlockRenderer {
   expandContent() {
     const payload = /** @type {SmartImagePayload} */ (this.block.payload)
     const src = this.#resolvedSrc(payload)
-    if (!src) return null
+    if (!src || this.#loadFailed) return null
     const img = document.createElement('img')
     img.src = src
     img.alt = payload.alt || ''
@@ -149,21 +162,30 @@ export class SmartImageRenderer extends BlockRenderer {
     return raw ? resolveImageSrc(raw, this._container) : ''
   }
 
+  #syncExpandButton() {
+    if (!this.#frame) return
+    if (this.#lastSrc && !this.#loadFailed) {
+      if (!this.#expandBtn) this.#expandBtn = expandButton('⤢', () => this.expand())
+      if (!this.#expandBtn.parentNode) this.#frame.appendChild(this.#expandBtn)
+    } else if (this.#expandBtn && this.#expandBtn.parentNode) {
+      this.#expandBtn.remove()
+    }
+  }
+
   /** @param {SmartImagePayload} payload */
   #renderState(payload) {
     const dom = this.root, img = this.#img, badge = this.#badge
     if (!dom || !img || !badge) return
 
-    img.src = resolveImageSrc(payload.src || '', this._container)
-    img.alt = payload.alt || ''
-    if (this.#frame) {
-      if (this.#resolvedSrc(payload)) {
-        if (!this.#expandBtn) this.#expandBtn = expandButton('⤢', () => this.expand())
-        if (!this.#expandBtn.parentNode) this.#frame.appendChild(this.#expandBtn)
-      } else if (this.#expandBtn && this.#expandBtn.parentNode) {
-        this.#expandBtn.remove()
-      }
+    const src = this.#resolvedSrc(payload)
+    if (src !== this.#lastSrc) {
+      this.#lastSrc = src
+      this.#loadFailed = false
+      if (src) img.src = src
+      else img.removeAttribute('src')
     }
+    img.alt = payload.alt || ''
+    this.#syncExpandButton()
     // The stored width is INTENT — what the user set, or the image's own measured
     // width — and `max-width:100%` clamps it to the pane for display only, so the
     // stored value survives a narrow window. Height is never stamped: a clamped

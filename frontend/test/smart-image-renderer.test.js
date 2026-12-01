@@ -293,6 +293,39 @@ describe('SmartImageRenderer (bare-page DoD)', () => {
     btn.click()
     expect(expandSpy).toHaveBeenCalledTimes(4)
   })
+
+  it('suppresses expandContent() and removes the ⤢ button when the image fails to load, and restores on a new src or load', () => {
+    const { renderer, dom } = mount({
+      id: 'im-broken', src: '/ui/assets/doc-uuid/missing.png', status: 'ERROR', error: 'fetch failed',
+    })
+    document.body.appendChild(dom)
+    const img = /** @type {HTMLImageElement} */ (dom.querySelector('img'))
+    expect(renderer.expandContent()).not.toBeNull()
+    expect(dom.querySelector('.sieve-block__expand-btn')).not.toBeNull()
+
+    img.dispatchEvent(new Event('error'))
+    expect(renderer.expandContent()).toBeNull()
+    expect(dom.querySelector('.sieve-block__expand-btn')).toBeNull()
+    renderer.expand()
+    expect(document.querySelector('.media-lightbox')).toBeNull()
+
+    // Unrelated update on the same broken src does not re-enable expand.
+    renderer.update(blk({ id: 'im-broken', src: '/ui/assets/doc-uuid/missing.png', status: 'TIMEOUT' }))
+    expect(renderer.expandContent()).toBeNull()
+    expect(dom.querySelector('.sieve-block__expand-btn')).toBeNull()
+
+    // A new src resets the failure state and restores expand.
+    renderer.update(blk({ id: 'im-broken', src: '/ui/assets/doc-uuid/ok.png', status: 'COMPLETE' }))
+    expect(renderer.expandContent()).not.toBeNull()
+    expect(dom.querySelector('.sieve-block__expand-btn')).not.toBeNull()
+
+    // Failing again then succeeding on load restores expand too.
+    img.dispatchEvent(new Event('error'))
+    expect(renderer.expandContent()).toBeNull()
+    img.dispatchEvent(new Event('load'))
+    expect(renderer.expandContent()).not.toBeNull()
+    expect(dom.querySelector('.sieve-block__expand-btn')).not.toBeNull()
+  })
 })
 
 describe('SmartImageNodeView.getExpandContent', () => {

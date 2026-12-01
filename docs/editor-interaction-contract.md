@@ -111,8 +111,9 @@ for why the mechanism is precedence rather than a policy flag.
   Ctrl/Mod+Enter render-toggle listener. **Esc** closes the lightbox
   overlay and restores focus to the editor. Current adopters: diagram
   (render mode only — `getExpandContent` returns `null` in edit mode) and
-  smart-image (as soon as `src` resolves, independent of whether the async
-  description job is `PENDING`, `COMPLETE` or `ERROR`).
+  smart-image (as soon as `src` resolves and the image has not failed to
+  load, independent of whether the async description job is `PENDING`,
+  `COMPLETE`, `ERROR` or `TIMEOUT`).
 - **`expandable` is a declared capability, not just a chord** — a kind that
   declares `interactionPolicy.expandable: true` and provides
   `getExpandContent(node, dom)` (returning `{ element, title, mode }`, or
