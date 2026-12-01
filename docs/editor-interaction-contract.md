@@ -111,7 +111,8 @@ for why the mechanism is precedence rather than a policy flag.
   Ctrl/Mod+Enter render-toggle listener. **Esc** closes the lightbox
   overlay and restores focus to the editor. Current adopters: diagram
   (render mode only — `getExpandContent` returns `null` in edit mode) and
-  smart-image (once the asset is resolved).
+  smart-image (as soon as `src` resolves, independent of whether the async
+  description job is `PENDING`, `COMPLETE` or `ERROR`).
 - **`expandable` is a declared capability, not just a chord** — a kind that
   declares `interactionPolicy.expandable: true` and provides
   `getExpandContent(node, dom)` (returning `{ element, title, mode }`, or
@@ -119,8 +120,14 @@ for why the mechanism is precedence rather than a policy flag.
   framework-provided affordances for free: a header expand button (when the
   kind also has a `headerProvider`), a gated context-menu "Expand" item, and
   the Mod+Alt+E chord above. `getExpandContent` returning `null` (diagram in
-  edit mode; image still pending/errored) suppresses all three — the
-  renderer writes zero conditional wiring.
+  edit mode; image with no resolvable `src`) suppresses all three — the
+  renderer writes zero conditional wiring. Both `DiagramRenderer` and
+  `SmartImageRenderer` also own their `⤢` button (`expandButton()` →
+  `renderer.expand()`) directly — diagram in its header bar, smart-image as a
+  hover/focus/selection-revealed overlay at the top-right of
+  `.smart-image-frame` (since images have no header bar) — so expanding works
+  identically across notes, Chats, read-only answers, `BlockLens`, and ink
+  transcripts (#295).
 - **Ctrl(=Mod)+wheel = zoom, Ctrl+drag = pan** (inline, render-mode diagram,
   #35) — a lightweight in-place pan/zoom on the diagram render pane, distinct
   from the fullscreen lightbox. Ctrl-gated so bare wheel/click always pass
