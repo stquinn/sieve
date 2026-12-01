@@ -133,8 +133,8 @@ export class SmartImageRenderer extends BlockRenderer {
   }
 
   /**
-   * Capability probe + lightbox spec — non-null whenever `src` resolves to a
-   * fetchable image URL, independent of the async description job's status.
+   * Capability probe + lightbox spec — non-null whenever `src` resolves and the
+   * image has not failed to load, independent of the async description job's status.
    * Returns a detached `<img>` so block-level resize styles never clamp the
    * lightbox view.
    * @returns {{ element: HTMLImageElement, title: string, mode: 'media' }|null}
