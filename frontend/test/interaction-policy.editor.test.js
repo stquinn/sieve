@@ -25,6 +25,7 @@ import { CellSelectionGuard } from '../src/static/lens/document-editor/surfaces/
 import { BlockChrome } from '../src/static/lens/document-editor/block-chrome.js'
 import { registerBlockKind } from '../src/static/renderers/block-kinds.js'
 import { buildInteractionPolicyExtension, policyEnterKeydown, policySelectAllKeydown, CODE_TEXT_POLICY } from '../src/static/lens/document-editor/interaction-policy.js'
+import { SoftBreakKeys } from '../src/static/lens/extensions.js'
 import { NodeViewRegistry, HOST_BODY_SYNC } from '../src/static/lens/document-editor/surfaces/sieve-block-extension.js'
 
 // The shape every raw-text renderer really has: a text/plain view of the WHOLE
@@ -850,12 +851,17 @@ describe('Shift+Enter universal escape (contract: insert ¶ after block)', () =>
     expect(handled).toBe(true)
     expect(editor.getJSON().content[1].type).toBe('paragraph')
   })
-  it('leaves prose Shift+Enter native (soft break)', () => {
-    makeEditor({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'ab' }] }] })
+  it.each([
+    ['Shift+Enter', { shiftKey: true }],
+    ['Mod+Enter', { ctrlKey: true }],
+  ])('prose %s is one soft break, and the caret is scrolled to', (_chord, modifiers) => {
+    makeEditor({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'ab' }] }] }, [SoftBreakKeys])
     caretAt(2)
-    press('Enter', { shiftKey: true })
-    // HardBreak keymap (native) handles it — our handler returned false.
-    expect(JSON.stringify(editor.getJSON())).toContain('hardBreak')
+    const scrolled = []
+    editor.on('transaction', ({ transaction }) => scrolled.push(transaction.scrolledIntoView))
+    expect(press('Enter', modifiers).handled).toBe(true)
+    expect(editor.getJSON().content[0].content.map((n) => n.type)).toEqual(['text', 'hardBreak', 'text'])
+    expect(scrolled).toEqual([true])
   })
 })
 

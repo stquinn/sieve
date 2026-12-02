@@ -37,7 +37,7 @@ import Link from '@tiptap/extension-link'
 // pattern — Object.assign(globalThis.TipTap, …), never reassign) and clear them
 // after each test so a fake bundle never leaks forward.
 vi.mock('../src/static/lens/extensions.js', () => ({
-  SelectionHighlight: {}, HighlightMark: {}, HeadingShortcuts: {},
+  SelectionHighlight: {}, HighlightMark: {}, HeadingShortcuts: {}, SoftBreakKeys: {},
   AiShortcuts: { configure: () => ({}) },
 }))
 vi.mock('../src/static/lens/document-editor/block-chrome.js', () => ({

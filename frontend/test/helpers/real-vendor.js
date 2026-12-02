@@ -16,11 +16,13 @@ import { TableHeader } from '@tiptap/extension-table-header'
 import { TableCell } from '@tiptap/extension-table-cell'
 import { CodeBlockLowlight } from '@tiptap/extension-code-block-lowlight'
 import { Image } from '@tiptap/extension-image'
+import { Highlight } from '@tiptap/extension-highlight'
+import markdownItMark from 'markdown-it-mark'
 import { common, createLowlight } from 'lowlight'
 
 Object.assign(/** @type {any} */ (globalThis).TipTap, {
   Extension, Node, Mark, Plugin, PluginKey, Selection, TextSelection, NodeSelection, Decoration, DecorationSet,
-  Table, TableRow, TableHeader, TableCell, CodeBlockLowlight, Image, common, createLowlight,
+  Table, TableRow, TableHeader, TableCell, CodeBlockLowlight, Image, Highlight, markdownItMark, common, createLowlight,
 })
 
 export {}

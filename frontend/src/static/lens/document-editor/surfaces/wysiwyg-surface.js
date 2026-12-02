@@ -27,7 +27,7 @@ import { DrawnBlocks } from '../../../renderers/drawn-blocks.js'
 import { FIND_FEATURE } from '../../../contract/container-update-listener.js'
 import { FlatText } from './flat-text.js'
 import { VerticalScroll } from '../../../renderers/vertical-scroll.js'
-import { SelectionHighlight, HighlightMark, AiShortcuts, HeadingShortcuts } from '../../extensions.js'
+import { SelectionHighlight, HighlightMark, AiShortcuts, HeadingShortcuts, SoftBreakKeys } from '../../extensions.js'
 import { policyEnterKeydown, policySelectAllKeydown, buildInteractionPolicyExtension } from '../interaction-policy.js'
 import { TriggerPopover } from '../../../shell/trigger-popover.js'
 import {
@@ -560,6 +560,7 @@ export class WysiwygSurface extends AbstractSurface {
         // After StarterKit: the heading node type must exist for the autoformat
         // to have something to convert to.
         HeadingShortcuts,
+        SoftBreakKeys,
         T.Extension.create({
           name: 'sieveFocusPlugin',
           addProseMirrorPlugins: function () {
