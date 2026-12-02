@@ -44,9 +44,6 @@ import { resolveImageSrc, isContainerRelativeAssetRef } from './asset-urls.js'
 
 const ENGINES = Object.freeze(['mermaid', 'plantuml'])
 
-/** Events the title field keeps from ProseMirror (keydown is handled on its own). */
-const TITLE_OWN_EVENTS = Object.freeze(['mousedown', 'paste', 'copy', 'cut', 'beforeinput', 'input', 'compositionstart', 'compositionupdate', 'compositionend'])
-
 const EDIT_SVG = '<svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5">' +
   '<path d="M1 7.5 L6 2 L8 4 L3 9 L1 9 Z"/><line x1="5" y1="3" x2="7" y2="5"/></svg>'
 const RENDER_SVG = '<svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5">' +
@@ -68,18 +65,15 @@ class DiagramHeader extends AdvancedHeaderProvider {
    *  from badge(), which is not handed the renderer and so cannot see readOnly.
    *  @param {DiagramAttrs} attrs @param {DiagramRenderer} r @returns {HTMLElement[]} */
   left(attrs, r) {
-    if (r.readOnly || attrs.mode !== 'edit') return DiagramHeader.#titleText(attrs)
-    return [badgeEl('diagram'), DiagramHeader.#enginePicker(attrs, r), DiagramHeader.#titleInput(attrs, r)]
-  }
-
-  /** @param {DiagramAttrs} attrs @returns {HTMLElement[]} */
-  static #titleText(attrs) {
-    const title = attrs.title || ''
-    if (!title) return []
-    const span = document.createElement('span')
-    span.className = 'diagram-block__title'
-    span.textContent = title
-    return [span]
+    if (r.readOnly || attrs.mode !== 'edit') return HeaderBar.titleText(attrs.title, 'diagram-block__title')
+    const input = HeaderBar.titleInput({
+      value: attrs.title || '',
+      current: () => r.title,
+      ariaLabel: 'Diagram title',
+      className: 'diagram-block__title-input',
+      onCommit: (v) => r.setTitle(v),
+    })
+    return [badgeEl('diagram'), DiagramHeader.#enginePicker(attrs, r), input]
   }
 
   /** The engine picker — a native <select> styled AS the type label (chevron on
@@ -111,31 +105,6 @@ class DiagramHeader extends AdvancedHeaderProvider {
 
     wrap.appendChild(select)
     return wrap
-  }
-
-  /** The title field. It commits on `change` (blur, or Enter, which blurs), so
-   *  one rename is one push and one undo step. Escape restores the committed
-   *  title and blurs. Keys, clipboard and composition stay in the field: none
-   *  reaches ProseMirror, whose stopEvent lets Mod-chords and paste through.
-   *  @param {DiagramAttrs} attrs @param {DiagramRenderer} r @returns {HTMLInputElement} */
-  static #titleInput(attrs, r) {
-    const input = document.createElement('input')
-    input.type = 'text'
-    input.className = 'diagram-block__title-input'
-    input.placeholder = 'Title…'
-    input.setAttribute('aria-label', 'Diagram title')
-    input.value = attrs.title || ''
-    for (const type of TITLE_OWN_EVENTS) input.addEventListener(type, (e) => { e.stopPropagation() })
-    input.addEventListener('keydown', (e) => {
-      e.stopPropagation()
-      if (e.key === 'Escape') input.value = r.title
-      if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); input.blur() }
-    })
-    input.addEventListener('change', (e) => {
-      e.stopPropagation()
-      r.setTitle(input.value)
-    })
-    return input
   }
 
   /** @param {DiagramAttrs} attrs @param {DiagramRenderer} r — the renderer (semantic verbs) */
