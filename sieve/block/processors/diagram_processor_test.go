@@ -27,6 +27,9 @@ func TestDiagramProcessor_InitAttrs_defaults(t *testing.T) {
 	if attrs["mode"] != "edit" {
 		t.Errorf("mode with empty source: got %v, want edit", attrs["mode"])
 	}
+	if attrs["title"] != "" {
+		t.Errorf("title: got %v, want untitled", attrs["title"])
+	}
 	if attrs["supportsEmbedding"] != true {
 		t.Errorf("supportsEmbedding: got %v, want true", attrs["supportsEmbedding"])
 	}

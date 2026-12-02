@@ -219,6 +219,57 @@ describe('DiagramRenderer (Phase 2 pilot — bare-page DoD)', () => {
     renderer2.setDiagramType('mermaid')
     expect(pushes.length).toBe(1)
   })
+
+  it('the header is mode-aware: edit holds the chip, engine and title field; render holds only the title', () => {
+    const attrs = { id: 'di-h', source: 'graph TD', diagramType: 'mermaid', title: 'Request flow' }
+    const edit = mount(Object.assign({}, attrs, { mode: 'edit' })).dom
+    expect(edit.querySelector('.sieve-block__badge')?.textContent).toBe('diagram')
+    expect(edit.querySelector('select.diagram-block__engine')).toBeTruthy()
+    const input = /** @type {HTMLInputElement} */ (edit.querySelector('input.diagram-block__title-input'))
+    expect(input.value).toBe('Request flow')
+    expect(input.placeholder).toBe('Title…')
+    expect(edit.querySelector('.diagram-block__title')).toBeNull()
+
+    const render = mount(Object.assign({}, attrs, { mode: 'render' })).dom
+    expect(render.querySelector('.sieve-block__badge')).toBeNull()
+    expect(render.querySelector('select.diagram-block__engine')).toBeNull()
+    expect(render.querySelector('input.diagram-block__title-input')).toBeNull()
+    expect(render.querySelector('.diagram-block__title')?.textContent).toBe('Request flow')
+
+    const untitled = mount(Object.assign({}, attrs, { mode: 'render', title: '' })).dom
+    expect(untitled.querySelector('.diagram-block__title')).toBeNull()
+  })
+
+  it('the title field pushes a trimmed title once on change, and an unchanged title pushes nothing', () => {
+    /** @type {{id: string, patch: object}[]} */
+    const pushes = []
+    const provider = { requestSetBlock: (id, patch) => { pushes.push({ id, patch }) }, getBlock: () => null }
+    const renderer = new DiagramRenderer(blk({ id: 'di-t', source: 'A->B', diagramType: 'mermaid', mode: 'edit', title: 'Old' }), provider)
+    const dom = renderer.render()
+    const input = /** @type {HTMLInputElement} */ (dom.querySelector('input.diagram-block__title-input'))
+    input.value = 'Old'
+    input.dispatchEvent(new Event('change'))
+    expect(pushes).toEqual([])
+    input.value = '  Request flow  '
+    input.dispatchEvent(new Event('change'))
+    expect(pushes).toEqual([{ id: 'di-t', patch: { title: 'Request flow' } }])
+  })
+
+  it('the title field keeps its keys and clipboard from the editor, and Escape restores the committed title', () => {
+    const { dom } = mount({ id: 'di-e', source: 'A->B', diagramType: 'mermaid', mode: 'edit', title: 'Kept' })
+    /** @type {string[]} */
+    const leaked = []
+    for (const type of ['keydown', 'paste', 'mousedown']) dom.addEventListener(type, () => { leaked.push(type) })
+    const input = /** @type {HTMLInputElement} */ (dom.querySelector('input.diagram-block__title-input'))
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))
+    input.dispatchEvent(new Event('paste', { bubbles: true }))
+    input.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(leaked).toEqual([])
+
+    input.value = 'Discarded'
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(input.value).toBe('Kept')
+  })
 })
 
 // A rendered diagram is a pure function of (engine, theme, source), and drawing
@@ -293,6 +344,22 @@ describe('DiagramRenderer — the rendered SVG is memoized', () => {
     expect(svgIn(second.dom)).toBeTruthy()
     expect(svgIn(second.dom)?.getAttribute('id')).toBe(painted?.getAttribute('id'))
     expect(mermaid.sources.length).toBe(1)
+  })
+
+  it('a title change leaves the painted SVG untouched — the title is not a render input', async () => {
+    const mermaid = installCountingMermaid()
+    const attrs = { id: 'di-mem-t', source: 'graph TD; title --> only', diagramType: 'mermaid', mode: 'render', title: 'Before' }
+    const { renderer, dom } = mount(attrs)
+    document.body.appendChild(dom)
+    await settle()
+    const painted = svgIn(dom)
+    expect(painted).toBeTruthy()
+
+    renderer.update(blk(Object.assign({}, attrs, { title: 'After' })))
+    await settle()
+    expect(svgIn(dom)).toBe(painted)
+    expect(mermaid.sources.length).toBe(1)
+    expect(dom.querySelector('.diagram-block__title')?.textContent).toBe('After')
   })
 
   it('a changed source repaints', async () => {

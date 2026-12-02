@@ -118,6 +118,44 @@ export class DiagramTheme {
     color: var(--theme-text);
   }
 
+  /* Title: plain text in render mode, a borderless field in edit mode. */
+  .diagram-block__title {
+    font-size: calc(var(--doc-size) * 0.8);
+    font-weight: 600;
+    color: var(--theme-text);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .diagram-block__title-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 40ch;
+    margin: 0;
+    padding: 1px 6px;
+    font-family: inherit;
+    font-size: calc(var(--doc-size) * 0.8);
+    line-height: 1.4;
+    color: var(--theme-text);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    outline: none;
+    transition: border-color 0.1s, background-color 0.1s;
+  }
+
+  .diagram-block__title-input::placeholder {
+    color: var(--theme-fg3);
+  }
+
+  .diagram-block__title-input:hover,
+  .diagram-block__title-input:focus {
+    border-color: var(--theme-border2);
+    background: var(--theme-bgLight);
+  }
+
   /* Pill mode toggle */
   .diagram-block__toggle {
     display: flex;

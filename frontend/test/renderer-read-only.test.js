@@ -66,8 +66,8 @@ describe('the kinds that honour it', () => {
   afterAll(() => { delete /** @type {any} */ (globalThis).TipTap.MarkdownIt })
   afterEach(() => { document.body.innerHTML = '' })
 
-  it('diagram: no EDIT toggle and no engine picker — a record is the rendered diagram', () => {
-    const attrs = { id: 'd1', diagramType: 'mermaid', mode: 'edit', source: 'graph TD; a-->b' }
+  it('diagram: no EDIT toggle, no engine picker and no title field — a record is the rendered diagram', () => {
+    const attrs = { id: 'd1', diagramType: 'mermaid', mode: 'edit', source: 'graph TD; a-->b', title: 'Request flow' }
     const live = new DiagramRenderer(new SieveBlock('diagram', attrs)).render()
     expect(live.querySelector('.diagram-block__toggle')).toBeTruthy()
     expect(live.querySelector('select.diagram-block__engine')).toBeTruthy()
@@ -77,7 +77,10 @@ describe('the kinds that honour it', () => {
     expect(record.querySelector('select.diagram-block__engine')).toBeNull()
     // mode:'edit' on the block, RENDERED all the same — the record shows the
     // diagram, never the source surface it was last left on.
-    expect(record.querySelector('.diagram-block__engine-wrap')?.textContent).toBe('mermaid')
+    expect(record.querySelector('input.diagram-block__title-input')).toBeNull()
+    expect(record.querySelector('.diagram-block__engine-wrap')).toBeNull()
+    expect(record.querySelector('.sieve-block__badge')).toBeNull()
+    expect(record.querySelector('.diagram-block__title')?.textContent).toBe('Request flow')
   })
 
   it('code: the language badge stays, the text surface stops accepting edits', () => {

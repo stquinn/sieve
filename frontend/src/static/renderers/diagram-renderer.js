@@ -1,8 +1,9 @@
 // @ts-check
-// DiagramRenderer — the diagram kind's look-and-feel: the header (badge +
-// engine dropdown + edit/render toggle + expand), the edit-mode chrome (gutter +
-// code-area), the render-mode SVG (including the --theme-* → themeVariables
-// mapping and the mermaid escape-hatch CSS patch), and this kind's stylesheet.
+// DiagramRenderer — the diagram kind's look-and-feel: the header (in edit mode
+// badge + engine dropdown + title input, in render mode the title; then the
+// edit/render toggle + expand), the edit-mode chrome (gutter + code-area), the
+// render-mode SVG (including the --theme-* → themeVariables mapping and the
+// mermaid escape-hatch CSS patch), and this kind's stylesheet.
 //
 // TWO ENGINES, ONE KIND: `diagramType` picks the engine. mermaid renders
 // client-side (a held render promise); plantuml renders as a backend JOB and the
@@ -22,7 +23,7 @@ import { BlockRenderer } from './block-renderer.js'
 import { MODE } from '../contract/sieve-block.js'
 import { DiagramTheme } from './diagram-renderer.styles.js'
 import { StatusBadge } from './status-badge.js'
-import { AdvancedHeaderProvider, HeaderBar, expandButton } from './header-bar.js'
+import { AdvancedHeaderProvider, HeaderBar, badgeEl, expandButton } from './header-bar.js'
 import { expandBlock } from '../ui/media-lightbox.js'
 import { registerBlockRenderer } from './block-kinds.js'
 import { TextHighlights } from './text-highlights.js'
@@ -34,6 +35,7 @@ import { resolveImageSrc, isContainerRelativeAssetRef } from './asset-urls.js'
  * @property {string} source
  * @property {string} [diagramType]  'mermaid' | 'plantuml' — the render engine.
  * @property {'edit'|'render'} mode
+ * @property {string} [title]         the user's name for the diagram, shown in the render header; not a render input.
  * @property {string} [status]        job lifecycle (plantuml render) — PENDING/COMPLETE/ERROR/TIMEOUT.
  * @property {string|null} [createdAt]
  * @property {string} [svgAsset]      same-origin ExternalRef of the rendered SVG (plantuml, COMPLETE).
@@ -41,6 +43,9 @@ import { resolveImageSrc, isContainerRelativeAssetRef } from './asset-urls.js'
  */
 
 const ENGINES = Object.freeze(['mermaid', 'plantuml'])
+
+/** Events the title field keeps from ProseMirror (keydown is handled on its own). */
+const TITLE_OWN_EVENTS = Object.freeze(['mousedown', 'paste', 'copy', 'cut', 'beforeinput', 'input', 'compositionstart', 'compositionupdate', 'compositionend'])
 
 const EDIT_SVG = '<svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5">' +
   '<path d="M1 7.5 L6 2 L8 4 L3 9 L1 9 Z"/><line x1="5" y1="3" x2="7" y2="5"/></svg>'
@@ -57,21 +62,32 @@ function toggleBtn(label, icon, active, activeCls, onClick) {
 }
 
 class DiagramHeader extends AdvancedHeaderProvider {
-  badge() { return 'diagram' }
+  /** The header depends on the mode. Edit: the `diagram` chip, the engine
+   *  picker and the title input. Render, and every read-only block: the title as
+   *  plain text, or nothing when untitled. The chip is emitted here rather than
+   *  from badge(), which is not handed the renderer and so cannot see readOnly.
+   *  @param {DiagramAttrs} attrs @param {DiagramRenderer} r @returns {HTMLElement[]} */
+  left(attrs, r) {
+    if (r.readOnly || attrs.mode !== 'edit') return DiagramHeader.#titleText(attrs)
+    return [badgeEl('diagram'), DiagramHeader.#enginePicker(attrs, r), DiagramHeader.#titleInput(attrs, r)]
+  }
+
+  /** @param {DiagramAttrs} attrs @returns {HTMLElement[]} */
+  static #titleText(attrs) {
+    const title = attrs.title || ''
+    if (!title) return []
+    const span = document.createElement('span')
+    span.className = 'diagram-block__title'
+    span.textContent = title
+    return [span]
+  }
+
   /** The engine picker — a native <select> styled AS the type label (chevron on
    *  hover). A pointer widget: native <select> keyboard handling is the
    *  platform's, never a per-renderer handleKeyDown.
-   *  @param {DiagramAttrs} attrs @param {DiagramRenderer} r @returns {HTMLElement[]} */
-  left(attrs, r) {
-    const current = (attrs && attrs.diagramType) || 'mermaid'
-    // The picker rewrites the block's engine; a record shows the engine as a
-    // label instead, so what it was drawn with is still legible.
-    if (r.readOnly) {
-      const label = document.createElement('span')
-      label.className = 'diagram-block__engine-wrap'
-      label.textContent = current
-      return [label]
-    }
+   *  @param {DiagramAttrs} attrs @param {DiagramRenderer} r @returns {HTMLElement} */
+  static #enginePicker(attrs, r) {
+    const current = attrs.diagramType || 'mermaid'
     const wrap = document.createElement('span')
     wrap.className = 'diagram-block__engine-wrap'
 
@@ -94,8 +110,34 @@ class DiagramHeader extends AdvancedHeaderProvider {
     })
 
     wrap.appendChild(select)
-    return [wrap]
+    return wrap
   }
+
+  /** The title field. It commits on `change` (blur, or Enter, which blurs), so
+   *  one rename is one push and one undo step. Escape restores the committed
+   *  title and blurs. Keys, clipboard and composition stay in the field: none
+   *  reaches ProseMirror, whose stopEvent lets Mod-chords and paste through.
+   *  @param {DiagramAttrs} attrs @param {DiagramRenderer} r @returns {HTMLInputElement} */
+  static #titleInput(attrs, r) {
+    const input = document.createElement('input')
+    input.type = 'text'
+    input.className = 'diagram-block__title-input'
+    input.placeholder = 'Title…'
+    input.setAttribute('aria-label', 'Diagram title')
+    input.value = attrs.title || ''
+    for (const type of TITLE_OWN_EVENTS) input.addEventListener(type, (e) => { e.stopPropagation() })
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation()
+      if (e.key === 'Escape') input.value = r.title
+      if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); input.blur() }
+    })
+    input.addEventListener('change', (e) => {
+      e.stopPropagation()
+      r.setTitle(input.value)
+    })
+    return input
+  }
+
   /** @param {DiagramAttrs} attrs @param {DiagramRenderer} r — the renderer (semantic verbs) */
   right(attrs, r) {
     if (r.readOnly) return []
@@ -358,6 +400,19 @@ export class DiagramRenderer extends BlockRenderer {
     this._pushAttrs({ diagramType: wire })
   }
 
+  /** The committed title, '' when untitled. @returns {string} */
+  get title() { return /** @type {DiagramAttrs} */ (this.block.payload).title || '' }
+
+  /**
+   * Name the diagram. Trimmed; an unchanged title pushes nothing.
+   * @param {string} title
+   */
+  setTitle(title) {
+    const wire = String(title || '').trim()
+    if (wire === this.title) return
+    this._pushAttrs({ title: wire })
+  }
+
   /**
    * Capability probe + spec builder — non-null only when there is something to
    * expand (render mode; edit mode is raw text).
@@ -367,7 +422,7 @@ export class DiagramRenderer extends BlockRenderer {
     const attrs = /** @type {DiagramAttrs} */ (this.block.payload)
     if (attrs.mode === 'edit') return null
     const svg = this.root ? this.root.querySelector('.diagram-block__render svg') : null
-    return { element: svg, title: (attrs.diagramType || 'mermaid') + ' diagram', mode: 'media' }
+    return { element: svg, title: attrs.title || ((attrs.diagramType || 'mermaid') + ' diagram'), mode: 'media' }
   }
 
   /** Expand the rendered SVG into the lightbox. */
