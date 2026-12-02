@@ -151,9 +151,11 @@ describe('CodeRenderer (bare-page DoD)', () => {
     input.value = '  Old  '
     input.dispatchEvent(new Event('change'))
     expect(pushes).toEqual([])
+    expect(input.value).toBe('Old')
     input.value = '  main.go  '
     input.dispatchEvent(new Event('change'))
     expect(pushes).toEqual([{ id: 'cd-t', patch: { title: 'main.go' } }])
+    expect(input.value).toBe('main.go')
   })
 
   it('the title field keeps its keys and clipboard from the editor, blurs on Enter, and restores the committed title on Escape', () => {

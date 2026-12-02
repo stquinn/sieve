@@ -97,7 +97,7 @@ describe('the kinds that honour it', () => {
     expect(pre.getAttribute('contenteditable')).toBe('false')
     expect(pre.style.pointerEvents).toBe('none')
 
-    const untitled = new CodeRenderer(new SieveBlock('code', { id: 'c2', language: 'go', source: 'func f() {}' }), null, undefined, READ_ONLY).render()
+    const untitled = new CodeRenderer(new SieveBlock('code', { id: 'c2', language: 'go', source: 'func f() {}', title: '   ' }), null, undefined, READ_ONLY).render()
     expect(untitled.querySelector('.sieve-block__badge')?.textContent).toBe('go')
     expect(untitled.querySelector('.code-block__title')).toBeNull()
     expect(untitled.querySelector('input.code-block__title-input')).toBeNull()

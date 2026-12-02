@@ -215,7 +215,7 @@ describe('CodeNodeView — title attribute and labels', () => {
     expect(adapter.buildContextMenuItems({ node: titled, provider: {} })[0]).toEqual({ type: 'header', label: 'main.go' })
     expect(adapter.buildAiCtx(titled)).toEqual({ contextLabel: 'main.go' })
 
-    const untitledLang = nodeOf({ language: 'go', title: '', source: 'x' })
+    const untitledLang = nodeOf({ language: 'go', title: '   ', source: 'x' })
     expect(adapter.buildContextMenuItems({ node: untitledLang, provider: {} })[0]).toEqual({ type: 'header', label: 'go block' })
     expect(adapter.buildAiCtx(untitledLang)).toEqual({ contextLabel: 'go block' })
 

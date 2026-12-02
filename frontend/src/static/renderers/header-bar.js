@@ -162,7 +162,7 @@ export class HeaderBar {
    * @param {string|undefined|null} title @param {string} className @returns {HTMLElement[]}
    */
   static titleText(title, className) {
-    const text = title || ''
+    const text = String(title || '').trim()
     if (!text) return []
     const span = document.createElement('span')
     span.className = className
@@ -193,7 +193,9 @@ export class HeaderBar {
     })
     input.addEventListener('change', (e) => {
       e.stopPropagation()
-      onCommit(input.value)
+      const trimmed = input.value.trim()
+      input.value = trimmed
+      onCommit(trimmed)
     })
     return input
   }

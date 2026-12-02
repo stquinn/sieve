@@ -326,8 +326,9 @@ func (p *CodeBlockProcessor) RawContent(blk domain.SieveBlock) string {
 	return src
 }
 
-// CodeSourceLocator names a code block's one segment, its source. A filename
-// the block carries is not text: no renderer shows it, so nothing finds it.
+// CodeSourceLocator names a code block's one segment, its source. A title the
+// block carries is header chrome rather than body text, so NormalisedText
+// exposes only source.
 const CodeSourceLocator = "source"
 
 // codeLocator mints and reads code's {slot, hash} locator — the shared

@@ -198,7 +198,8 @@ import { CodeFormatAction } from '../code-format-action.js'
 
   // Ask AI, Explain, and Delete are injected by sieve-block-extension.js framework.
   CodeNodeView.buildAiCtx = function (node) {
-    if (node.attrs.title) return { contextLabel: node.attrs.title }
+    var title = String(node.attrs.title || '').trim()
+    if (title) return { contextLabel: title }
     var lang = node.attrs.language
     var label = lang && lang !== 'unknown' ? lang + ' block' : 'Code block'
     return { contextLabel: label }
