@@ -225,7 +225,8 @@ func (s *AIService) savedProfile() domain.ContainmentProfile {
 //
 // A discard verdict (keep: false) is honoured only when fileAfter is set and the
 // user has not said keep: with allowDiscard the document is deleted, without it
-// the document stays an unfiled buffer (Rejected) carrying the verdict. A failed
+// the document is left where it is (Rejected), carrying the verdict: a buffer
+// stays unfiled and a note is not refiled. A failed
 // evaluation is no verdict and leaves the document as it was.
 func (s *AIService) EvaluateAndFileDoc(id string, fileAfter bool, allowDiscard bool) (FilingOutcome, error) {
 	doc, err := s.documents.LoadByUUID(id)
@@ -674,7 +675,7 @@ func (s *AIService) containerRoot(uuid string) (string, bool) {
 
 // FilingOutcome is the result of AIService.EvaluateAndFileDoc. Discarded means
 // the document was deleted; Rejected means the AI said discard on an explicit
-// file and Document is left an unfiled buffer.
+// file and Document was left where it was.
 type FilingOutcome struct {
 	Discarded bool
 	Rejected  bool
