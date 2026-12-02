@@ -2574,3 +2574,65 @@ func BenchmarkNotebooks_SearchContent(b *testing.B) {
 		svc.searchNotebooks(criteria)
 	}
 }
+
+// A notebook opens read-only: a patch, a retry and a replace aimed at one of its pages or at a block of a
+// page's transcript are refused and change nothing, and find is not offered in it.
+func TestNotebooks_RefuseEditsAtAPageOrATranscriptBlock(t *testing.T) {
+	rig := newInkRig(t, nil)
+	svc := rig.svc
+	uuid := newNotebook(t, svc, "Kitchen", nil)
+	measured := domain.NewSieveBlock("prose", "", map[string]interface{}{"content": "The worktop is 2400 by 600"})
+	if _, err := svc.containers.Update(uuid, func(b *domain.SieveBlock) {
+		note, _ := b.Attrs["note"].(map[string]interface{})
+		note["pages"] = []interface{}{map[string]interface{}{"id": page(1).String(), AttrTranscript: domain.Elements{measured},
+			AttrTranscriptKey: "k", AttrTranscriptStatus: "ready"}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ds, err := services.NewDocumentService(rig.st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	es := editor.NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	es.SetContainers(svc.containers)
+	t.Cleanup(es.CloseAll)
+	engine := editor.NewInspectionEngine(es)
+	engine.Register(editor.NewFindInspector(es), editor.ScopeDocument)
+	if err := es.Open(uuid); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	stored := func() int64 {
+		t.Helper()
+		c, err := svc.containers.Load(uuid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return int64(c.Version())
+	}
+	version := stored()
+
+	for _, target := range []struct{ name, id string }{{"a page", page(1).String()}, {"a transcript block", measured.ID}} {
+		for _, verb := range []struct {
+			name string
+			do   func(id string) error
+		}{
+			{"patch", func(id string) error {
+				return es.HandleBlockOp(uuid, block.BlockOp{Type: "update-block", BlockID: id, Kind: KindInkPage, Attrs: map[string]interface{}{"content": "x"}})
+			}},
+			{"retry", func(id string) error { return es.RetryBlockJob(uuid, id) }},
+			{"replace", func(id string) error {
+				return es.ReplaceText(uuid, domain.TextEdit{BlockID: id, Quote: "2400", Replacement: "2500", Grain: domain.GrainLiteral})
+			}},
+		} {
+			if err := verb.do(target.id); !errors.Is(err, editor.ErrNotDocument) {
+				t.Errorf("%s at %s: %v, want ErrNotDocument", verb.name, target.name, err)
+			}
+		}
+	}
+	if v := stored(); v != version {
+		t.Errorf("a refused edit wrote the notebook: version %d → %d", version, v)
+	}
+	if abilities := engine.AbilitiesOf(uuid); abilities == nil || abilities[domain.FeatureFind] {
+		t.Errorf("abilities in a notebook = %v, want find not offered", abilities)
+	}
+}
