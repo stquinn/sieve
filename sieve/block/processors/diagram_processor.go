@@ -54,7 +54,7 @@ func (p *DiagramProcessor) AnswerCard() domain.AnswerCard {
 			"diagramType": "optional: mermaid (the default) or plantuml",
 			"title":       "optional: a short name for the diagram, shown above it",
 		},
-		Example: map[string]any{"source": "graph TD\n    A[request] --> B{cached?}\n    B -->|yes| C[serve]\n    B -->|no| D[fetch]"},
+		Example: map[string]any{"title": "Request routing", "source": "graph TD\n    A[request] --> B{cached?}\n    B -->|yes| C[serve]\n    B -->|no| D[fetch]"},
 		Waits:   "a PlantUML diagram, which is drawn on the server",
 	}
 }
