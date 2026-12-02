@@ -494,3 +494,76 @@ func TestPageTranscripts_TheStatusIsKeptInThePage(t *testing.T) {
 		t.Errorf("a stale page at its key: %+v, %v, %d calls", st, err, len(rig.transcriber.calls()))
 	}
 }
+
+// The pass made when a library opens moves an older Sieve's transcript files into their pages, with their
+// block ids, ready at the page's key and stale at an older one, preferring the file at the page's key, and
+// then deletes them; it deletes a page's leftover files, leaves a file that does not parse or names no page
+// of the note, gives a page its image file, sets a page left running due again, and a second pass writes
+// nothing.
+func TestPageTranscripts_ReconcileMovesKeptTranscriptsIntoTheirPages(t *testing.T) {
+	rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), pageAdd(page(2), 1, nil, link.BoundsFixed),
+		pageAdd(page(3), 2, nil, link.BoundsFixed), pageAdd(page(4), 3, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+	kept := func(p link.ID, key, text string) (string, []byte) {
+		body := fmt.Sprintf(`{"key":%q,"blocks":[{"id":"019a0000-0000-7000-8000-0000000000%s","kind":"prose","attrs":{"content":%q}}]}`,
+			key, p.String()[34:], text)
+		return "transcript-" + p.String() + "-" + key + ".json", []byte(body)
+	}
+	c := rig.container()
+	save := func(name string, body []byte) {
+		t.Helper()
+		if _, err := rig.containers.SaveAsset(c, name, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key1, key2 := rig.key(page(1)), rig.key(page(2))
+	atKey, atKeyBody := kept(page(1), key1, "at its key")
+	older, olderBody := kept(page(1), "0000000000000000", "older")
+	save(atKey, atKeyBody)
+	save(older, olderBody)
+	stale, staleBody := kept(page(2), "0000000000000000", "stale")
+	save(stale, staleBody)
+	broken := "transcript-" + page(3).String() + "-" + "1111111111111111.json"
+	save(broken, []byte("{not json"))
+	stray, strayBody := kept(page(9), "2222222222222222", "stray")
+	save(stray, strayBody)
+	image := "page-" + page(4).String() + "-" + rig.key(page(4)) + ".png"
+	save(image, append([]byte(nil), pngSignature...))
+	transcript := domain.Elements{domain.NewSieveBlock("prose", "", map[string]interface{}{"content": "own"})}
+	if err := rig.svc.updatePage(rig.uuid(), page(3), func(p *domain.SieveBlock) { p.Attrs[AttrTranscriptStatus] = "running" }); err != nil {
+		t.Fatal(err)
+	}
+	if err := rig.svc.updatePage(rig.uuid(), page(4), func(p *domain.SieveBlock) {
+		p.SetElements(AttrTranscript, transcript)
+		p.Attrs[AttrTranscriptStatus] = "running"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	leftover, leftoverBody := kept(page(4), "3333333333333333", "leftover")
+	save(leftover, leftoverBody)
+
+	rig.transcripts.Reconcile()
+
+	p1, p2, p3, p4 := rig.pageAttrs(page(1)), rig.pageAttrs(page(2)), rig.pageAttrs(page(3)), rig.pageAttrs(page(4))
+	if blocks := NewInkPageKind().Children(&domain.SieveBlock{Attrs: p1}); len(blocks) != 1 || blocks[0].Content() != "at its key" ||
+		blocks[0].ID != "019a0000-0000-7000-8000-000000000011" || p1[AttrTranscriptKey] != key1 || p1[AttrTranscriptStatus] != "ready" {
+		t.Errorf("page 1: %v", p1)
+	}
+	if p2[AttrTranscriptStatus] != "stale" || p2[AttrTranscriptKey] != "0000000000000000" || p2[AttrTranscriptKey] == key2 {
+		t.Errorf("page 2: %v", p2)
+	}
+	if _, has := p3[AttrTranscriptStatus]; has {
+		t.Errorf("page 3, left running with no transcript: %v", p3)
+	}
+	if p4[AttrTranscriptStatus] != "stale" || p4[AttrPageImage] != domain.NewLeafAddress(rig.uuid(), image).String() {
+		t.Errorf("page 4: %v", p4)
+	}
+	if got, want := rig.transcriptAssets(), rig.sorted(broken, stray); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("assets left %v, want %v", got, want)
+	}
+
+	version := rig.container().Version()
+	rig.transcripts.Reconcile()
+	if v := rig.container().Version(); v != version {
+		t.Errorf("a second pass wrote the block: version %d → %d", version, v)
+	}
+}
