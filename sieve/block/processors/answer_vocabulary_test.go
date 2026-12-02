@@ -146,6 +146,8 @@ func TestAnswerVocabulary_BuildsThroughTheKindsProcessor(t *testing.T) {
 			wantAttrs: map[string]any{"source": "func main() {}", "language": "go", "detectionMethod": "manual", "status": block.BlockStatusComplete}},
 		{name: "diagram: Mermaid, drawn", contentType: "sieve/diagram", attrs: map[string]any{"source": "graph TD\n  A --> B"},
 			wantAttrs: map[string]any{"diagramType": "mermaid", "mode": "render", "status": block.BlockStatusComplete}},
+		{name: "diagram: a title rides beside the source", contentType: "sieve/diagram", attrs: map[string]any{"source": "graph TD\n  A --> B", "title": " Request flow "},
+			wantAttrs: map[string]any{"title": "Request flow", "diagramType": "mermaid", "mode": "render"}},
 		{name: "diagram: PlantUML lands waiting on its render job", contentType: "sieve/diagram", attrs: map[string]any{"source": "A -> B", "diagramType": "plantuml"},
 			wantAttrs: map[string]any{"diagramType": "plantuml", "mode": "render", "status": block.BlockStatusPending}},
 		{name: "diagram: an engine there is none of", contentType: "sieve/diagram", attrs: map[string]any{"source": "A -> B", "diagramType": "graphviz"},

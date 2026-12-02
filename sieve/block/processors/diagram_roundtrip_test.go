@@ -25,6 +25,10 @@ const hostileDiagramSource = "flowchart TD\n" +
 	"  note[\"```fenced```\"]\n" +
 	"\n"
 
+// diagramTitle is the title every round-tripped diagram carries; it is not
+// part of the source and must survive beside it.
+const diagramTitle = "Request flow: a → b"
+
 // serializeDiagram builds a one-diagram document and returns its on-disk form.
 func serializeDiagram(t *testing.T, source string) string {
 	t.Helper()
@@ -37,6 +41,7 @@ func serializeDiagram(t *testing.T, source string) string {
 			"mode":        "edit",
 			"status":      block.BlockStatusComplete,
 			"source":      source,
+			"title":       diagramTitle,
 		},
 	}}
 	md, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize(blocks)
@@ -126,6 +131,9 @@ func TestDiagram_RoundTripKeepsInnerFenceInsideTheBlock(t *testing.T) {
 		}
 		t.Fatalf("inner fence split the document into %d blocks (%s):\n%s",
 			len(blocks), strings.Join(kinds, ", "), md)
+	}
+	if got := blocks[0].Attrs["title"]; got != diagramTitle {
+		t.Errorf("title did not survive the round trip: got %v, want %q", got, diagramTitle)
 	}
 }
 

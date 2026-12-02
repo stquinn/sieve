@@ -642,6 +642,12 @@ exercised the branch. Fixed 2026-07-29; the same commit split the old `rawText`
 flag (which meant three things and implemented one) into `tabIndents` +
 `smartHome`.
 
+**A block header's text field is not the block's text.** A field in a block's header (the
+diagram's `Title…`) keeps every key it is given: none reaches ProseMirror, so no
+policy flag applies to it. The diagram title commits on `change`: Enter commits it and blurs the
+field, as leaving it does; Escape puts back the committed title and blurs. A rename is one push
+and one undo step, never one per keystroke.
+
 ## Autoformat input rules (revised 2026-09-15, #138)
 
 On-type substitutions: a token typed at the **start of a textblock**, closed by a

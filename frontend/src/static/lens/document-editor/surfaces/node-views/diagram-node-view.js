@@ -118,6 +118,7 @@ export function renderDiagramSvgEntry(sourceNode, entries, containerUuid) { retu
       source:      { default: '', parseHTML: function (el) { return el.getAttribute('data-source')       || '' } },
       diagramType: { default: 'mermaid', parseHTML: function (el) { return el.getAttribute('data-diagram-type') || 'mermaid' } },
       mode:        { default: 'render', parseHTML: function (el) { return el.getAttribute('data-mode')   || 'render' } },
+      title:       { default: '',   parseHTML: function (el) { return el.getAttribute('data-title')      || '' } },
       svgAsset:    { default: '',   parseHTML: function (el) { return el.getAttribute('data-svg-asset')  || '' } },
       error:       { default: null, parseHTML: function (el) { return el.getAttribute('data-error')      || null } },
     },
@@ -139,6 +140,7 @@ export function renderDiagramSvgEntry(sourceNode, entries, containerUuid) { retu
         source:      typeof data.source === 'string' ? data.source : '',
         diagramType: data.diagramType || 'mermaid',
         mode:        data.mode        || 'render',
+        title:       typeof data.title === 'string' ? data.title : '',
         svgAsset:    typeof data.svgAsset === 'string' ? data.svgAsset : '',
         error:       data.error       || null,
       }
@@ -352,7 +354,7 @@ export function renderDiagramSvgEntry(sourceNode, entries, containerUuid) { retu
 
     var modeLabel = n.attrs.mode === 'render' ? 'Edit source' : 'Render'
 
-    var headerLabel = n.attrs.diagramType + ' Diagram'
+    var headerLabel = n.attrs.title || (n.attrs.diagramType + ' Diagram')
 
     return [
        { type: 'header', label: headerLabel},

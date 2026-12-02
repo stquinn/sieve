@@ -52,16 +52,17 @@ func (p *DiagramProcessor) AnswerCard() domain.AnswerCard {
 		Attrs: map[string]string{
 			"source":      "the diagram source, without markdown fences",
 			"diagramType": "optional: mermaid (the default) or plantuml",
+			"title":       "optional: a short name for the diagram, shown above it",
 		},
-		Example: map[string]any{"source": "graph TD\n    A[request] --> B{cached?}\n    B -->|yes| C[serve]\n    B -->|no| D[fetch]"},
+		Example: map[string]any{"title": "Request routing", "source": "graph TD\n    A[request] --> B{cached?}\n    B -->|yes| C[serve]\n    B -->|no| D[fetch]"},
 		Waits:   "a PlantUML diagram, which is drawn on the server",
 	}
 }
 
-// AnswerSource takes a diagram element's source and engine, drawn in render
-// mode (block.AnswerKind).
+// AnswerSource takes a diagram element's source, engine and optional title,
+// drawn in render mode (block.AnswerKind).
 func (p *DiagramProcessor) AnswerSource(attrs block.AnswerAttrs) (block.AnswerSource, error) {
-	s, err := attrs.StringsWith([]string{"source"}, "diagramType")
+	s, err := attrs.StringsWith([]string{"source"}, "diagramType", "title")
 	if err != nil {
 		return block.AnswerSource{}, err
 	}
@@ -73,7 +74,11 @@ func (p *DiagramProcessor) AnswerSource(attrs block.AnswerAttrs) (block.AnswerSo
 	default:
 		return block.AnswerSource{}, fmt.Errorf("diagramType must be mermaid or plantuml, not %q", s["diagramType"])
 	}
-	return block.AnswerSource{Overrides: map[string]any{"source": s["source"], "diagramType": engine, "mode": "render"}}, nil
+	overrides := map[string]any{"source": s["source"], "diagramType": engine, "mode": "render"}
+	if title := strings.TrimSpace(s["title"]); title != "" {
+		overrides["title"] = title
+	}
+	return block.AnswerSource{Overrides: overrides}, nil
 }
 
 func (p *DiagramProcessor) InitAttrs(id string, overrides map[string]interface{}) map[string]interface{} {
@@ -83,6 +88,7 @@ func (p *DiagramProcessor) InitAttrs(id string, overrides map[string]interface{}
 		"source":            "",
 		"diagramType":       p.defaultDiagramType(),
 		"mode":              "render",
+		"title":             "",
 		"svgAsset":          "",
 		"renderedHash":      "",
 		"error":             "",
