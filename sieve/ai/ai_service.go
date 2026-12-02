@@ -220,7 +220,14 @@ func (s *AIService) savedProfile() domain.ContainmentProfile {
 
 // EvaluateAndFileDoc runs the full evaluate-and-file pipeline for the document
 // at path. fileAfter promotes a buffer to the LibraryCategory (or refiles a note).
-// allowDiscard permits deletion of empty bodies and trash-intent documents.
+// allowDiscard permits deletion of empty bodies, trash-intent documents and
+// documents the AI evaluation says to discard.
+//
+// A discard verdict (keep: false) is honoured only when fileAfter is set and the
+// user has not said keep: with allowDiscard the document is deleted, without it
+// the document is left where it is (Rejected), carrying the verdict: a buffer
+// stays unfiled and a note is not refiled. A failed
+// evaluation is no verdict and leaves the document as it was.
 func (s *AIService) EvaluateAndFileDoc(id string, fileAfter bool, allowDiscard bool) (FilingOutcome, error) {
 	doc, err := s.documents.LoadByUUID(id)
 	if err != nil {
@@ -260,6 +267,14 @@ func (s *AIService) EvaluateAndFileDoc(id string, fileAfter bool, allowDiscard b
 			return FilingOutcome{}, fmt.Errorf("filing: update meta %s: %w", doc.Storable().ExternalRef(), err)
 		}
 		evaluated = true
+		if fileAfter && !rec.Keep && userIntent != "keep" {
+			if allowDiscard {
+				logger.Info("filing: discarded: AI verdict", "uuid", id)
+				return FilingOutcome{Discarded: true}, s.documents.Delete(doc)
+			}
+			logger.Info("filing: kept as buffer: AI verdict discard", "uuid", id)
+			return FilingOutcome{Rejected: true, Document: doc}, nil
+		}
 	}
 
 	return s.filingCommitDocument(doc, evaluated || userIntent == "keep", fileAfter)
@@ -658,10 +673,12 @@ func (s *AIService) containerRoot(uuid string) (string, bool) {
 	return node.Root, true
 }
 
-// FilingOutcome is the result of AIService.EvaluateAndFileDoc.
-// Exactly one of Note or Buffer is non-nil when Discarded is false.
+// FilingOutcome is the result of AIService.EvaluateAndFileDoc. Discarded means
+// the document was deleted; Rejected means the AI said discard on an explicit
+// file and Document was left where it was.
 type FilingOutcome struct {
 	Discarded bool
+	Rejected  bool
 	Document  domain.Document
 }
 

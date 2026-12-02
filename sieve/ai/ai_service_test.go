@@ -300,10 +300,11 @@ func TestAIService_EveryRunEndsItsToken(t *testing.T) {
 	}
 }
 
-// Filing a stored document runs on that document, so its prompt names the
-// container.
-func TestAIService_EvaluateAndFileDoc_RunsOnItsDocument(t *testing.T) {
-	cap := &captureRunner{ret: `{"worth_keeping": true}`}
+// newFilingTestService is a Smart-tier AIService whose documents are a real
+// DocumentService over the service's own store, so a filing run can be
+// observed on disk.
+func newFilingTestService(t *testing.T, cap *captureRunner) (*AIService, *services.DocumentService) {
+	t.Helper()
 	svc := newSmartTestService(t, cap)
 	fs, err := filestore.NewFileStore(svc.storePath, "testhost")
 	if err != nil {
@@ -314,6 +315,15 @@ func TestAIService_EvaluateAndFileDoc_RunsOnItsDocument(t *testing.T) {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
 	svc.documents = ds
+	svc.SetMCPEndpoint(&fakeDocMCPEndpoint{url: "http://127.0.0.1:41234/mcp"})
+	return svc, ds
+}
+
+// Filing a stored document runs on that document, so its prompt names the
+// container.
+func TestAIService_EvaluateAndFileDoc_RunsOnItsDocument(t *testing.T) {
+	cap := &captureRunner{ret: `{"keep": true, "title": "Worth a look"}`}
+	svc, ds := newFilingTestService(t, cap)
 	mcpEp := &fakeDocMCPEndpoint{url: "http://127.0.0.1:41234/mcp"}
 	svc.SetMCPEndpoint(mcpEp)
 	doc, err := ds.New()
@@ -324,12 +334,110 @@ func TestAIService_EvaluateAndFileDoc_RunsOnItsDocument(t *testing.T) {
 	if doc, err = ds.Save(doc); err != nil {
 		t.Fatalf("Save doc: %v", err)
 	}
-	_, _ = svc.EvaluateAndFileDoc(doc.UUID(), false, false)
+	if _, err := svc.EvaluateAndFileDoc(doc.UUID(), false, false); err != nil {
+		t.Fatalf("EvaluateAndFileDoc: %v", err)
+	}
 	if cap.run.Task.Name != "file" || mcpEp.lastEx != (domain.Exchange{Container: doc.UUID()}) {
 		t.Errorf("ran %q bound to %+v, want file bound to the document", cap.run.Task.Name, mcpEp.lastEx)
 	}
 	if want := "Container: sieve://" + doc.UUID() + "\n\n"; !strings.HasPrefix(cap.run.Prompt.Data.Text, want) {
 		t.Errorf("data = %q, want it to open with %q", cap.run.Prompt.Data.Text, want)
+	}
+}
+
+// The AI's keep verdict decides what a filing run does with a buffer: on close a
+// discard deletes it, on an explicit file it stays an unfiled buffer, and
+// user_intent "keep" beats a discard. No verdict (the runner failed) leaves the
+// buffer untouched.
+func TestAIService_EvaluateAndFileDoc_HonoursKeepVerdict(t *testing.T) {
+	type path struct{ fileAfter, allowDiscard bool }
+	var (
+		closing  = path{true, true}
+		explicit = path{true, false}
+		metadata = path{false, false}
+	)
+	const (
+		deleted  = "deleted"
+		filed    = "filed"
+		buffer   = "buffer"
+		keepJSON = `{"keep": true, "title": "Plans"}`
+		dropJSON = `{"keep": false, "title": "Gibberish keyboard typing"}`
+	)
+	cases := []struct {
+		name       string
+		ret        string
+		runErr     error
+		userIntent string
+		path       path
+		want       string
+		wantErr    bool
+		wantAiKeep string // "" when the run records no verdict
+	}{
+		{name: "close, AI keeps", ret: keepJSON, path: closing, want: filed, wantAiKeep: "true"},
+		{name: "close, AI discards", ret: dropJSON, path: closing, want: deleted},
+		{name: "close, AI discards, user keeps", ret: dropJSON, userIntent: "keep", path: closing, want: filed, wantAiKeep: "false"},
+		{name: "close, runner fails", runErr: errors.New("timeout"), path: closing, want: buffer, wantErr: true},
+		{name: "explicit file, AI keeps", ret: keepJSON, path: explicit, want: filed, wantAiKeep: "true"},
+		{name: "explicit file, AI discards", ret: dropJSON, path: explicit, want: buffer, wantAiKeep: "false"},
+		{name: "explicit file, AI discards, user keeps", ret: dropJSON, userIntent: "keep", path: explicit, want: filed, wantAiKeep: "false"},
+		{name: "metadata, AI keeps", ret: keepJSON, path: metadata, want: buffer, wantAiKeep: "true"},
+		{name: "metadata, AI discards", ret: dropJSON, path: metadata, want: buffer, wantAiKeep: "false"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, ds := newFilingTestService(t, &captureRunner{ret: tc.ret, err: tc.runErr})
+			doc, err := ds.New()
+			if err != nil {
+				t.Fatalf("New doc: %v", err)
+			}
+			doc.SetBody([]byte("asdf jkl; qwer uiop"))
+			if tc.userIntent != "" {
+				ui := tc.userIntent
+				doc.Meta().SetUserIntent(&ui)
+			}
+			if doc, err = ds.Save(doc); err != nil {
+				t.Fatalf("Save doc: %v", err)
+			}
+			version := doc.Meta().Version()
+
+			out, err := svc.EvaluateAndFileDoc(doc.UUID(), tc.path.fileAfter, tc.path.allowDiscard)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("EvaluateAndFileDoc err = %v, want error: %v", err, tc.wantErr)
+			}
+
+			got, loadErr := ds.LoadByUUID(doc.UUID())
+			switch {
+			case loadErr != nil:
+				if tc.want != deleted {
+					t.Fatalf("document is gone (%v), want %s", loadErr, tc.want)
+				}
+				if !out.Discarded {
+					t.Errorf("outcome %+v, want Discarded", out)
+				}
+				return
+			case tc.want == deleted:
+				t.Fatalf("document survives as %s, want it deleted", got.Kind())
+			case tc.want == filed && got.Kind() != domain.KindNote:
+				t.Errorf("kind = %s, want filed as a note", got.Kind())
+			case tc.want == buffer && got.Kind() != domain.KindBuffer:
+				t.Errorf("kind = %s, want left a buffer", got.Kind())
+			}
+			if tc.path == explicit && tc.want == buffer {
+				if !out.Rejected {
+					t.Errorf("outcome %+v, want Rejected", out)
+				}
+				if v := got.Meta().Version(); v != version {
+					t.Errorf("version = %d, want %d: recording a verdict is not an edit", v, version)
+				}
+			}
+			gotKeep := ""
+			if k := got.Meta().AiKeep(); k != nil {
+				gotKeep = fmt.Sprint(*k)
+			}
+			if gotKeep != tc.wantAiKeep {
+				t.Errorf("ai_keep = %q, want %q", gotKeep, tc.wantAiKeep)
+			}
+		})
 	}
 }
 

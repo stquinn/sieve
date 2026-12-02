@@ -63,6 +63,8 @@ In Tier 1 dumb mode this guarantee does not apply — tab close discards silentl
 | Tab close — `user_intent: keep` | N/A | Silent file — AI names, tags, summarises |
 | Tab close — AI says discard | N/A | Discarded — AI conscious decision |
 | Tab close — AI says keep | N/A | Filed — AI conscious decision |
+| Smart File (no close) — AI says discard | N/A | Not filed — stays an open buffer, verdict recorded as `ai_keep: false` |
+| Smart File (no close) or close — AI says discard, `user_intent: keep` | N/A | Filed — the user's keep beats the AI |
 | Tab close — AI timeout, user hits Delete | N/A | Discarded — user explicit decision |
 | Tab close — AI timeout, user hits Cancel | N/A | Buffer stays open — no decision, no loss |
 | Tab close — AI timeout, user hits Accept | N/A | Filed with user provided name |
