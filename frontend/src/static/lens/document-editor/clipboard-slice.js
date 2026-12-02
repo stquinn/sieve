@@ -28,12 +28,12 @@
 
 import { sieveBlockEntries, rendererFor } from './surfaces/sieve-block-extension.js'
 import { getBlockKind, hostsBlocks } from '../../renderers/block-kinds.js'
+import { BlockClipboard } from '../../renderers/copy-block.js'
 import { BlockSelection } from './block-selection.js'
 import { ContractViolation } from '../../contract/sieve-block.js'
 import { ClipboardText } from './clipboard-text.js'
 
 const SIEVE_PREFIX = 'sieve-'
-const SIEVE_VIEW_PREFIX = 'sieve/'
 
 /**
  * @typedef {object} ClipboardSliceInput
@@ -47,11 +47,7 @@ const SIEVE_VIEW_PREFIX = 'sieve/'
  *   `context.container` on a block's own `sieve/<kind>` view
  */
 
-/**
- * One `sieve/slice` item: a block's ContentEntry set, whether the range covered
- * that block whole, and whether it is a sieve block.
- * @typedef {{entries: any[], whole: boolean, sieve: boolean}} SliceItem
- */
+/** @typedef {import('../../renderers/copy-block.js').CopiedItem} SliceItem */
 
 /**
  * @typedef {{items: SliceItem[], plain: string[], html: string[], hasSieve: boolean}} Composition
@@ -117,21 +113,11 @@ export class ClipboardSlice {
     const composed = this.#compose()
     if (!composed) return false
 
-    clipboardData.setData('text/plain', composed.plain.filter(Boolean).join('\n\n'))
-    clipboardData.setData('text/html', composed.html.filter(Boolean).join('\n'))
-    // Only a block covered whole has views of its own; characters alone are text.
-    const items = composed.items
-    if (!items.some((item) => item.whole)) return true
-    clipboardData.setData('sieve/slice', JSON.stringify(items.map((item) => item.entries)))
-    // A single whole sieve block also exposes the rest of its ContentEntry array,
-    // so a cross-context paste hits the same backend matchers. Not its text views:
-    // setData replaces, and those were composed above.
-    if (items.length === 1 && items[0].sieve) {
-      items[0].entries.forEach((/** @type {{mimeType: string, content: string}} */ entry) => {
-        if (entry.mimeType === 'text/plain' || entry.mimeType === 'text/html') return
-        clipboardData.setData(entry.mimeType, entry.content)
-      })
-    }
+    BlockClipboard.write(clipboardData, {
+      plain: composed.plain.filter(Boolean).join('\n\n'),
+      html: composed.html.filter(Boolean).join('\n'),
+      items: composed.items,
+    })
     return true
   }
 
@@ -295,11 +281,7 @@ export class ClipboardSlice {
    *  name relative to that document. @param {any} node @returns {any[]} */
   #entriesOf(node) {
     if (String(node.type.name).indexOf(SIEVE_PREFIX) === 0) {
-      const own = SIEVE_VIEW_PREFIX + node.attrs.kind
-      return sieveBlockEntries(node, rendererFor(node.attrs.kind)).map((/** @type {any} */ entry) =>
-        (this.#uuid && entry.mimeType === own)
-          ? Object.assign({}, entry, { context: Object.assign({}, entry.context, { container: this.#uuid }) })
-          : entry)
+      return sieveBlockEntries(node, rendererFor(node.attrs.kind), this.#uuid)
     }
     const proseKind = getBlockKind ? getBlockKind('prose') : null
     return (proseKind && proseKind.asContentEntry && proseKind.asContentEntry(node, this.#editor)) || []

@@ -188,6 +188,45 @@ describe('ChatLens', () => {
     } finally { Object.defineProperty(navigator, 'clipboard', { value: real, configurable: true }) }
   })
 
+  describe('a copy holding a diagram', () => {
+    const DIAGRAM = { kind: 'diagram', attrs: { id: 'd1', title: 'Request flow', source: 'graph TD\n  A --> B', diagramType: 'mermaid', mode: 'render' } }
+    const FENCE = '```mermaid\ngraph TD\n  A --> B\n```'
+    const viewOf = (/** @type {any} */ el) => ({ mimeType: 'sieve/' + el.kind, content: JSON.stringify(el.attrs), context: { container: CHAT } })
+
+    it.each([
+      ['a block\'s Copy is that block beside its text', 'block-copy', true, FENCE, [DIAGRAM], JSON.stringify(DIAGRAM.attrs)],
+      ['the answer\'s Copy is its blocks in order beside its text', 'copy', true, FENCE + '\n\none', [DIAGRAM, prose('one')], undefined],
+      ['it is the text alone where the webview serves no copy', 'block-copy', false, FENCE, [], undefined],
+    ])('%s', async (_name, intent, served, text, blocks, ownView) => {
+      const real = navigator.clipboard
+      const writeText = vi.fn(() => Promise.resolve())
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+      /** @type {Record<string, string>} */ const held = {}
+      const doc = /** @type {any} */ (document)
+      const realExec = doc.execCommand
+      const copyEvent = () => Object.assign(new Event('copy', { bubbles: true, cancelable: true }), {
+        clipboardData: { setData: (/** @type {string} */ mime, /** @type {string} */ value) => { held[mime] = value } },
+      })
+      // WebKit answers false even for a copy a listener served.
+      doc.execCommand = () => { if (served) document.body.dispatchEvent(copyEvent()); return false }
+      try {
+        const { root } = await presented([exchange(X1, 'COMPLETE', 'first?', [DIAGRAM, prose('one')])])
+        control(message(root, X1, 'answer'), intent).click()
+        expect(writeText.mock.calls).toEqual(served ? [] : [[text]])
+        expect(held['text/plain']).toBe(served ? text : undefined)
+        expect(JSON.parse(held['sieve/slice'] || '[]')).toEqual(blocks.map((el) => [viewOf(el)]))
+        expect(held['sieve/diagram']).toBe(ownView)
+        // The next copy is the browser's own again.
+        const next = copyEvent()
+        document.body.dispatchEvent(next)
+        expect(next.defaultPrevented).toBe(false)
+      } finally {
+        doc.execCommand = realExec
+        Object.defineProperty(navigator, 'clipboard', { value: real, configurable: true })
+      }
+    })
+  })
+
   it('offers Copy and Quote on each message, and no expand', async () => {
     const { root } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')])])
     const intents = (/** @type {HTMLElement} */ el) => Array.from(el.querySelectorAll('[data-intent]')).map((b) => b.getAttribute('data-intent'))

@@ -421,9 +421,9 @@ describe('ChatMessage — its actions', () => {
   })
 
   it.each([
-    [Q, 'copy', 'copy', ['Why does this drop the closing fence?\n\n```go\ntrimmed := strings.TrimSpace(line)\n```']],
-    [A, 'copy', 'copy', ['TrimSpace erases the signal.\n\n```go\nif col == 0 { return false }\n```']],
-    [A, 'block-copy', 'copy', ['TrimSpace erases the signal.']],
+    [Q, 'copy', 'copy', ['Why does this drop the closing fence?\n\n```go\ntrimmed := strings.TrimSpace(line)\n```', QUESTION.slice(1, 3)]],
+    [A, 'copy', 'copy', ['TrimSpace erases the signal.\n\n```go\nif col == 0 { return false }\n```', ANSWER]],
+    [A, 'block-copy', 'copy', ['TrimSpace erases the signal.', [ANSWER[0]]]],
   ])('on a %s, the %s action reports %s and nothing else', (side, intent, reported, args) => {
     const { el, spies } = drawn(side, { status: 'COMPLETE', answer: ANSWER })
     const outer = vi.fn()
@@ -447,7 +447,7 @@ describe('ChatMessage — its actions', () => {
     const second = el.querySelectorAll('.chat-message__body > .ai-block__element')[1]
     const copy = /** @type {HTMLButtonElement} */ (second.querySelector('[data-intent="block-copy"]'))
     copy.click()
-    expect(spies.copy.mock.calls).toEqual([['```go\nif col == 0 { return false }\n```']])
+    expect(spies.copy.mock.calls).toEqual([['```go\nif col == 0 { return false }\n```', [ANSWER[1]]]])
     expect(el.classList.contains(ChatMessage.ACTIVE_CLASS)).toBe(false)
   })
 

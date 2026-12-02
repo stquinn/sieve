@@ -50,7 +50,7 @@ import { FIND_FEATURE } from '../../contract/container-update-listener.js'
  * @typedef {object} ChatThreadHost
  * @property {string} uuid the chat
  * @property {(exchangeId: string) => void} retry
- * @property {(text: string) => unknown} copy
+ * @property {(text: string, blocks: ReadonlyArray<import('../../renderers/question-list.js').QuestionElement>) => unknown} copy
  * @property {(event: import('../abstract-surface.js').SurfaceEventMsg) => void} onSurfaceEvent
  *   told when the thread holds a different number of exchanges, when the
  *   selection it feeds changes, when a message is quoted, when a message asks
@@ -626,7 +626,7 @@ export class ChatThreadSurface extends AbstractSurface {
   /** @returns {Turn} */
   #turnFor() {
     const intents = {
-      copy: (/** @type {string} */ text) => { this.#host.copy(text) },
+      copy: (/** @type {string} */ text, /** @type {ReadonlyArray<import('../../renderers/question-list.js').QuestionElement>} */ blocks) => { this.#host.copy(text, blocks) },
       quote: (/** @type {MessageQuote} */ quote) => this.#host.onSurfaceEvent({ type: SurfaceIntent.QUOTE, blockId: quote.exchangeId, text: quote.text }),
       retry: (/** @type {string} */ exchangeId) => this.#host.retry(exchangeId),
       open: (/** @type {string} */ uri, /** @type {string|undefined} */ seek) => this.#host.onSurfaceEvent(

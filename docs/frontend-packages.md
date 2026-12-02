@@ -170,7 +170,9 @@ unmount) rewrites them without redrawing a message. While any answer is being wr
 (`ChatMessage.answering`) a second timer, `PENDING_TICK_MS` (one second), tells each such answer
 the time (`showElapsed(now)`) so its pending slot counts; it runs only while one is (`ticking`), is
 started and stopped as a repaint finds one or none, and stops on unmount. It tells the last exchange's answer it is the
-latest. A message's Retry reaches `requestRetry`; its Copy is written to the clipboard by the lens.
+latest. A message's Retry reaches `requestRetry`; its Copy is written to the clipboard by the lens,
+blocks through `BlockClipboard` (`renderers/copy-block.js`), which a note's copy writes through too
+(`ClipboardSlice` works out what a selection covers; `BlockClipboard` is what a copied block is).
 Its scroll joins the session scroll every tab keeps, through the surface's `feedScroll` /
 `applyScroll`: the value is the distance in px UP FROM THE NEWEST message, 0 within the follow
 slack, so the host's 0 for a never-seen tab opens a chat at the newest and a reader who left it

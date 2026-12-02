@@ -76,6 +76,20 @@ var DecorationSet = VENDOR.DecorationSet
     }
   })
 
+  // The soft break's keys, for text that is native prose: the break HardBreak
+  // inserts, with the caret scrolled to. HardBreak's own bindings ask for no
+  // scroll, and ProseMirror follows the caret only for a transaction that does.
+  // Its priority is above HardBreak's default of 100, so these bindings win.
+  export var SoftBreakKeys = Extension.create({
+    name: 'softBreakKeys',
+    priority: 101,
+    addKeyboardShortcuts: function () {
+      var editor = this.editor
+      var softBreak = function () { return editor.chain().setHardBreak().scrollIntoView().run() }
+      return { 'Shift-Enter': softBreak, 'Mod-Enter': softBreak }
+    },
+  })
+
   // Reads ONLY the AI target the editor already resolved into its SelectionContext
   // (context.target = {kind, ref, range, label}) — no PM walk, no re-derivation.
   export function buildAiContext(context) {
