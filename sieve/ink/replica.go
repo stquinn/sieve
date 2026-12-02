@@ -792,15 +792,19 @@ func (r *NoteReplica) stopTimer() {
 	}
 }
 
-// save writes the queue and, when the replica changed since its last save, saves its block. It
-// is called only while the replica follows. r.mu is held.
+// save writes the queue and, when the replica changed since its last save, saves its block, in
+// the same Update marking the pages touched since then due again; otherwise it marks them alone.
+// It is called only while the replica follows. r.mu is held.
 func (r *NoteReplica) save() error {
 	r.stopTimer()
 	if err := r.flush(); err != nil {
 		return err
 	}
-	if !r.changed || r.container == nil {
+	if r.container == nil {
 		return nil
+	}
+	if !r.changed {
+		return r.markDue()
 	}
 	touched, all := r.touched, r.touchedAll
 	saved, err := r.owner.containers.Update(r.container.UUID(), func(b *domain.SieveBlock) {
