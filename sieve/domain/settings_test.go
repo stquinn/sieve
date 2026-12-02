@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -571,7 +572,7 @@ func TestSettings_WithSpellcheckPersistsBothAnswers(t *testing.T) {
 }
 
 // The ink and chat objects round-trip whole, each independent of the other, and a file without one
-// reads it empty, so its settle time is the default.
+// reads it empty, so its settle time is the default and it transcribes pages without being asked.
 func TestParseSettings_InkAndChatRoundTrip(t *testing.T) {
 	for _, want := range []struct {
 		ink  InkSettings
@@ -581,6 +582,8 @@ func TestParseSettings_InkAndChatRoundTrip(t *testing.T) {
 		{ink: InkSettings{Enabled: true, Key: "MFRG GZDF MZTW Q2LK", TCP: "127.0.0.1:7777", SettleSeconds: 30}},
 		{chat: ChatSettings{SettleSeconds: 90}},
 		{ink: InkSettings{SettleSeconds: 30}, chat: ChatSettings{SettleSeconds: 600}},
+		{ink: InkSettings{}.WithAutoTranscribe(false)},
+		{ink: InkSettings{}.WithAutoTranscribe(true)},
 	} {
 		s := DefaultSettings()
 		s.Ink, s.Chat = want.ink, want.chat
@@ -588,13 +591,22 @@ func TestParseSettings_InkAndChatRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Marshal: %v", err)
 		}
-		if got := ParseSettings(data); got.Ink != want.ink || got.Chat != want.chat {
+		if want.ink.AutoTranscribe != nil && !strings.Contains(string(data), `"auto_transcribe"`) {
+			t.Errorf("marshalled settings omit auto_transcribe for %v: %s", *want.ink.AutoTranscribe, data)
+		}
+		if got := ParseSettings(data); !reflect.DeepEqual(got.Ink, want.ink) || got.Chat != want.chat {
 			t.Errorf("round trip of %+v read back as %+v, %+v", want, got.Ink, got.Chat)
 		}
 	}
 	got := ParseSettings([]byte(`{"theme":"nord"}`))
 	if got.Ink != (InkSettings{}) || got.Chat != (ChatSettings{}) {
 		t.Errorf("a file without ink or chat reads %+v, %+v", got.Ink, got.Chat)
+	}
+	if !got.Ink.AutoTranscribes() || !ParseSettings([]byte(`{"ink":{"settle_seconds":30}}`)).Ink.AutoTranscribes() {
+		t.Error("a file without auto_transcribe does not transcribe pages without being asked")
+	}
+	if (InkSettings{}).WithAutoTranscribe(false).AutoTranscribes() {
+		t.Error("auto_transcribe set off still transcribes")
 	}
 	for _, tc := range []struct {
 		settle, want time.Duration

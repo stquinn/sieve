@@ -71,6 +71,20 @@ type InkSettings struct {
 	// SettleSeconds, when above 0, is how long a note must go without a new record to be named;
 	// otherwise it is DefaultInkSettle.
 	SettleSeconds int `json:"settle_seconds,omitempty"`
+	// AutoTranscribe is whether a page due a transcript is transcribed without being asked, when
+	// its note settles or when it is looked at. Absent is on: read it through AutoTranscribes.
+	AutoTranscribe *bool `json:"auto_transcribe,omitempty"`
+}
+
+// AutoTranscribes is whether pages are transcribed without being asked; on unless set off.
+func (s InkSettings) AutoTranscribes() bool {
+	return s.AutoTranscribe == nil || *s.AutoTranscribe
+}
+
+// WithAutoTranscribe is s with AutoTranscribe set to on, so that the key is written either way.
+func (s InkSettings) WithAutoTranscribe(on bool) InkSettings {
+	s.AutoTranscribe = &on
+	return s
 }
 
 // DefaultInkSettle is how long a note goes without a new record before it is named, unless
