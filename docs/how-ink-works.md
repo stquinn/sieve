@@ -94,9 +94,14 @@ durable-only.
 ## 7. Finding notes: Notebooks
 
 `Notebooks` is the Router's source for Digital Notes, registered after the documents and before
-`BlockSource`. Notes are found by name, summary and keywords/categories, read from `.meta` alone
-(`InkService.searchNotebooks`), and resolved through `editor.BlockSource` behind the
-`ink.ContainerNodes` port.
+`BlockSource`. Notes are found by name, summary and keywords/categories, read from `.meta`
+(`InkService.searchNotebooks`), and, when a search asks for content and has terms, by the text of each
+page's transcript, read from the block through `block.Registry.TextBearers` one page at a time; a content
+hit's `Detail` is `Page n[, name] · {text around the match}`, cut by `SearchCriteria.Snippet` as a
+document's is. Each search parses every notebook's block (`BenchmarkNotebooks_SearchContent`). A note
+is resolved through `editor.BlockSource` behind the `ink.ContainerNodes` port: `sieve://{note}/{page}`
+names a page, since a stored container's leaves include its root's children, and both read as their
+transcripts' markdown. An open note offers no find (`block.UnshownText`) until its lens can show a match.
 
 ## 8. Naming
 
@@ -115,12 +120,31 @@ durable-only.
 
 ## 9. Transcripts
 
+A Digital Note's pages are its children: `DigitalNoteKind` is a `block.BlockParent` answering one
+`ink-page` block per entry of `note.pages`, and `InkPageKind` (`ink_page_kind.go`) a `BlockParent`
+answering its `transcript` elements, as `ai-block` answers its answer. A page is not a `TextBearer` or
+a `TextUpdater`: its text is its transcript's, which nobody edits. Its markdown, and a note's, is its
+transcripts'.
+
 `PageTranscripts` transcribes a page on demand with ONE AI-pool job per page through
 `AIService.TranscribePage` (prompt `page-transcript`). Its parts are made prose and diagram blocks
-(PlantUML drawn through `PlantumlService`) and kept as `transcript-{page}-{key}.json`. A page is
-never transcribed twice at one key, and a superseded key's transcript is dropped. Its state —
-none/ready/stale × running × available — reaches the note's socket as `ink-transcript-changed`.
-`EditorService.NewDocument` copies a transcript into an ordinary note.
+(PlantUML drawn through `PlantumlService`), and the page's `transcript`, `transcript_key`,
+`transcript_status` and `transcript_error` are written through `BlockContainerService.Update`
+(contract §5): `running` at the start, `failed` or the transcript `ready` at the end. Then the page's
+key is worked out again, and a key the job did not draw sets the page due; checking after the write
+closes the race with a flush that saw `running`. A page whose `transcript_key` is its key runs no job.
+
+Replication writes the block only through `Update` too, merging the kind's rebuilt attrs, which carry
+each page's derived attrs across (`DigitalNoteKind.Carried`). It keeps the pages records touched since
+its last save and, on each save and timed flush, sets each `ready` or `failed` one due
+(`InkPageKind.MarkDue`). Replaying the log on open touches only records past `note_synced_seq`. An
+edit passed to `Update` is pure: a page's key is worked out before the call, because `noteLog` takes
+the replicas' locks and the replica calls `Update` holding its own.
+
+`PageTranscripts.Reconcile` runs in the background each time a library opens. It moves an older
+Sieve's `transcript-{page}-{key}.json` files into their pages, deleting them once stored, names a page's
+image file, and sets a page left `running` due. The transcript's state still reaches the note's socket
+as `ink-transcript-changed`. `EditorService.NewDocument` copies a transcript into an ordinary note.
 
 ## 10. The Diary
 
