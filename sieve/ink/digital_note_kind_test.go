@@ -85,7 +85,7 @@ func TestDigitalNoteKind_AttrsFaceAndSourceThroughAContainer(t *testing.T) {
 				note.Apply(r)
 			}
 			prov := Provenance{Companion: companionID, SourceID: noteID, SyncedSeq: uint32(len(tc.log))}
-			c, err := containers.Create(KindDigitalNote, kind.Attrs(NewHeaderFold(""), Provenance{Companion: companionID, SourceID: noteID}))
+			c, err := containers.Create(KindDigitalNote, kind.Attrs(NewHeaderFold(""), Provenance{Companion: companionID, SourceID: noteID}, domain.SieveBlock{}))
 			if err != nil {
 				t.Fatalf("Create: %v", err)
 			}
@@ -94,7 +94,7 @@ func TestDigitalNoteKind_AttrsFaceAndSourceThroughAContainer(t *testing.T) {
 				t.Errorf("face on create = %v", created)
 			}
 
-			c.Merge(kind.Attrs(note, prov))
+			c.Merge(kind.Attrs(note, prov, domain.SieveBlock{}))
 			saved, err := containers.Save(c)
 			if err != nil {
 				t.Fatalf("Save: %v", err)
@@ -166,11 +166,11 @@ func TestDigitalNoteKind_AttrsFaceAndSourceThroughAContainer(t *testing.T) {
 func TestDigitalNoteKind_FoundByItsFaceWithoutItsBody(t *testing.T) {
 	containers, st := newTestContainers(t)
 	kind := NewDigitalNoteKind()
-	ours, err := containers.Create(KindDigitalNote, kind.Attrs(NewHeaderFold(""), Provenance{Companion: companionID, SourceID: noteID}))
+	ours, err := containers.Create(KindDigitalNote, kind.Attrs(NewHeaderFold(""), Provenance{Companion: companionID, SourceID: noteID}, domain.SieveBlock{}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := containers.Create(KindDigitalNote, kind.Attrs(NewHeaderFold(""), Provenance{Companion: "another", SourceID: noteID})); err != nil {
+	if _, err := containers.Create(KindDigitalNote, kind.Attrs(NewHeaderFold(""), Provenance{Companion: "another", SourceID: noteID}, domain.SieveBlock{})); err != nil {
 		t.Fatal(err)
 	}
 	dir, _ := st.DocDirByUUID(ours.UUID())
@@ -206,7 +206,7 @@ func TestDigitalNoteKind_FoundByItsFaceWithoutItsBody(t *testing.T) {
 	for _, r := range logOf(header("November"), noteProperty("type", "diary"), noteProperty("period", "2026-11")) {
 		diary.Apply(r)
 	}
-	chunk, err := fresh.Create(KindDigitalNote, kind.Attrs(diary, Provenance{Companion: companionID, SourceID: testID(2)}))
+	chunk, err := fresh.Create(KindDigitalNote, kind.Attrs(diary, Provenance{Companion: companionID, SourceID: testID(2)}, domain.SieveBlock{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestDigitalNoteKind_FoundByItsFaceWithoutItsBody(t *testing.T) {
 		t.Errorf("the diary chunk found as %v, %v", found, err)
 	}
 	diary.Apply(link.Record{Seq: 4, Op: link.OpNoteProperty, Key: "type"})
-	chunk.Merge(kind.Attrs(diary, Provenance{Companion: companionID, SourceID: testID(2)}))
+	chunk.Merge(kind.Attrs(diary, Provenance{Companion: companionID, SourceID: testID(2)}, domain.SieveBlock{}))
 	if _, err := fresh.Save(chunk); err != nil {
 		t.Fatal(err)
 	}
@@ -347,5 +347,54 @@ func TestDigitalNoteKind_PackageImportsNothingAboveBlockContainers(t *testing.T)
 		case "sieve/sieve/editor", "sieve/sieve/ai", "sieve/requesthandlers":
 			t.Errorf("imports %s", path)
 		}
+	}
+}
+
+// A note's pages are its children, one per entry of note.pages in order, each holding its entry's
+// own map; a rebuild keeps what Sieve derived for a page that stays and drops it for one removed;
+// an entry with an invalid, nil or repeated id is left out.
+func TestDigitalNoteKind_PagesAreItsChildren(t *testing.T) {
+	kind := NewDigitalNoteKind()
+	note := NewHeaderFold("")
+	for _, r := range logOf(header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), pageAdd(page(2), 1, nil, link.BoundsFixed)) {
+		note.Apply(r)
+	}
+	blk := domain.SieveBlock{Kind: KindDigitalNote, Attrs: kind.Attrs(note, Provenance{}, domain.SieveBlock{})}
+	pages := kind.Children(&blk)
+	if len(pages) != 2 || pages[0].ID != page(1).String() || pages[1].ID != page(2).String() || pages[0].Kind != KindInkPage {
+		t.Fatalf("children = %v", pages)
+	}
+	pages[1].Attrs[AttrTranscriptStatus] = string(TranscriptReady)
+	pages[1].Attrs[AttrPageImage] = "sieve://n/page.png"
+	if entry := blk.Attrs["note"].(map[string]interface{})["pages"].([]interface{})[1].(map[string]interface{}); entry[AttrTranscriptStatus] != "ready" {
+		t.Errorf("a write through a page did not land in its entry: %v", entry)
+	}
+
+	note.Apply(pageRemove(page(2)))
+	note.Apply(pageAdd(page(3), 1, nil, link.BoundsFixed))
+	stored := blk
+	blk.Attrs = kind.Attrs(note, Provenance{}, stored)
+	if pages := kind.Children(&blk); len(pages) != 2 || pages[1].Attrs[AttrTranscriptStatus] != nil {
+		t.Errorf("a removed page's derived attrs outlived it: %v", pages)
+	}
+	note.Apply(pageAdd(page(2), 2, nil, link.BoundsFixed))
+	blk.Attrs = kind.Attrs(note, Provenance{}, stored)
+	if pages := kind.Children(&blk); len(pages) != 3 || pages[2].Attrs[AttrTranscriptStatus] != "ready" || pages[2].Attrs[AttrPageImage] != "sieve://n/page.png" {
+		t.Errorf("a kept page lost its derived attrs: %v", pages)
+	}
+	if pages := kind.Children(&blk); pages[0].Attrs[AttrTranscriptStatus] != nil {
+		t.Errorf("another page took them: %v", pages[0].Attrs)
+	}
+
+	entries := []interface{}{
+		map[string]interface{}{"id": "not-a-uuid"},
+		map[string]interface{}{"id": nilUUID},
+		map[string]interface{}{"id": page(1).String()},
+		map[string]interface{}{"id": page(1).String()},
+		map[string]interface{}{"id": page(2).String()},
+	}
+	odd := domain.SieveBlock{Attrs: map[string]interface{}{"note": map[string]interface{}{"pages": entries}}}
+	if pages := kind.Children(&odd); len(pages) != 2 || pages[0].ID != page(1).String() || pages[1].ID != page(2).String() {
+		t.Errorf("children of odd entries = %v", pages)
 	}
 }

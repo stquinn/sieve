@@ -344,6 +344,7 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	block.RegisterProcessor(processors.NewLogProcessor(svc))
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(svc))
 	block.RegisterProcessor(ink.NewDigitalNoteKind())
+	block.RegisterProcessor(ink.NewInkPageKind())
 
 	block.RegisterProcessor(processors.NewAIBlockProcessor(svc))
 	s.MCP.OpenAnswers(block.GlobalRegistry(), map[domain.AnswerHolder]mcp.AnswerWriter{

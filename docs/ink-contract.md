@@ -275,12 +275,29 @@ a `.history` directory it brings is neither read nor removed.
 | `id` | the container's uuid, Sieve's own (`ident.New`), never the companion's note id |
 | `kind` | `digital-note`, the file's first line |
 | `title` | the note title |
-| `note` | the header: `created`, `pageAspect`, `template`, `pages`, a list of `{id, template, bounds}` each with `name` when the page has one, and `properties`, the note's properties as a map of key to list of strings, only when it has any |
+| `note` | the header: `created`, `pageAspect`, `template`, `pages`, a list of `{id, template, bounds}` each with `name` when the page has one and the page attrs below when Sieve has derived them, and `properties`, the note's properties as a map of key to list of strings, only when it has any |
 | `note_device` | the note's `device` from its header: `{id, name, model}` |
 | `note_companion` | the companion's identity (the GATT `identity` value) |
 | `note_source_id` | the companion's note id |
 | `note_synced_seq` | the `seq` of the last record of the source the block describes; the source holds at least that far, and the block may lag it between saves |
 | `source` | the source asset's absolute address, `sieve://{container}/{key}` |
+
+**Pages.** Each entry of `note.pages` is a block of kind `ink-page` whose id is the tablet's page id
+(a UUID; an entry whose id is not one, is the nil UUID or repeats an earlier entry's is skipped). Its
+`id`, `template`, `bounds` and `name` are the log's, rebuilt by replication on every save. These are
+Sieve's, derived from the page and carried across every rebuild for a page the log still holds; a page
+the tablet removes loses them:
+
+| page attr | written by | |
+|---|---|---|
+| `image` | `PageImages` | the absolute address of the page's image, `page-{pageId}-{key}.png` |
+| `transcript` | `PageTranscripts` | the transcript: `prose` and `diagram` blocks as elements, in the page's order, ids minted by `ident.New` |
+| `transcript_key` | `PageTranscripts` | the page key the transcript is of; a page that has it is transcribed, even when nothing was found on it |
+| `transcript_status` | `PageTranscripts`; replication sets it due | `running`, `ready`, `failed` or `stale`; absent for a page never transcribed |
+| `transcript_error` | `PageTranscripts` | what the last failure said |
+
+The log's attrs are replication's to write, the page attrs Sieve's; every writer goes through
+`BlockContainerService.Update`, so none loses what another wrote.
 
 - **StrokeBasedNote:** `source` is `strokes.jsonl` (§4.1).
 - **FileBasedNote:** `source` is the PDF or PNG a producer delivered.
@@ -321,16 +338,15 @@ a `.history` directory it brings is neither read nor removed.
   renamed. Absent, the describer names it. Either way the describer still writes the rest.
   `title` stays what the tablet wrote. A note is shown by `display_name` when it has one and is not
   named by its tablet, otherwise by `title`.
-- **Transcript.** A page is transcribed only when the reader asks. Its transcript is the asset
-  `transcript-{pageId}-{key}.json` beside the source, where `key` is the page key (16 hex digits of a
-  SHA-256 of what is on the page — its ink, template, bounds and heading (§6) —
-  `StrokeBasedNote.PageKey`, as for its image `page-{pageId}-{key}.png`): `{"key": …, "blocks": [{"id",
-  "kind", "attrs"}, …]}`, the page's text as `prose` blocks and its diagrams as `diagram` blocks, in
-  the page's order, every id minted by `ident.New`. A PlantUML diagram's SVG is kept beside it as
-  `transcript-{pageId}-{key}-{blockId}.svg`, and the block's `svgAsset` is its absolute address. A page
-  whose key has a transcript is never transcribed again. Keeping a transcript removes the page's transcripts of
-  every other key, and their SVGs, while its key is still the page's. Neither the block nor the
-  source changes.
+- **Transcript.** A page is transcribed only when the reader asks, and its transcript is kept in its
+  page (the table above), with the page key it is of: 16 hex digits of a SHA-256 of what is on the page
+  — its ink, template, bounds and heading (§6) — `StrokeBasedNote.PageKey`, as for its image. A
+  PlantUML diagram's SVG is the asset `transcript-{pageId}-{key}-{blockId}.svg`, and the block's
+  `svgAsset` is its absolute address; an SVG the page no longer holds is deleted. A page whose
+  `transcript_key` is its key now is never transcribed again. Writing on a `ready` or `failed` page
+  (a stroke, its template or a property), or on the note's header or properties, sets it due:
+  `stale` when it holds a transcript, otherwise no status. Older Sieves kept a transcript as
+  `transcript-{pageId}-{key}.json`; such a file is moved into its page and deleted when a library opens.
 
 ## 6. Templates
 

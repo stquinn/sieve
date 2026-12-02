@@ -241,6 +241,14 @@ func (r Registry) KindHoldsText(kind string) bool {
 	return bears || parent
 }
 
+// KindShowsText reports whether a container holding a block of kind offers what
+// is done with its text: its kind holds text (KindHoldsText) and is not an
+// UnshownText, whose view cannot yet show where a match is.
+func (r Registry) KindShowsText(kind string) bool {
+	_, unshown := r.Get(kind).(UnshownText)
+	return r.KindHoldsText(kind) && !unshown
+}
+
 // Holds reports whether top is the block id or holds it as a child, at any
 // depth.
 func (r Registry) Holds(top domain.SieveBlock, id string) bool {

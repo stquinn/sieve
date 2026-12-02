@@ -119,10 +119,15 @@ func (b *SieveBlock) SetAttachments(a Attachments) {
 // assetAttrs are the attrs a block names a stored asset under, whatever its kind.
 var assetAttrs = [...]string{"src", "svgAsset", "page", "asset", "uri", "image", "parsedAssetRef"}
 
+// absoluteAssetAttrs are the attrs a block names a stored asset under only as an
+// absolute sieve:// address: a code or log block keeps verbatim text in source,
+// which must never read as an asset key.
+var absoluteAssetAttrs = [...]string{"source"}
+
 // OwnHeldAssets returns the keys of the assets of document self this block's
 // own attrs hold: every asset attr, read from the attrs or else the face, in any
-// spelling ResolveAssetReference reads. An asset of another document is not
-// held. What the block's elements hold is not counted here: only its kind knows
+// spelling ResolveAssetReference reads, and every absoluteAssetAttrs attr holding
+// an absolute address. An asset of another document is not held. What the block's elements hold is not counted here: only its kind knows
 // whether it has any.
 func (b SieveBlock) OwnHeldAssets(self Address) []string {
 	var out []string
@@ -133,6 +138,13 @@ func (b SieveBlock) OwnHeldAssets(self Address) []string {
 		}
 		addr, err := ResolveAssetReference(ref, self)
 		if err != nil || addr.Container != self.Container || addr.Leaf == "" {
+			continue
+		}
+		out = append(out, addr.Leaf)
+	}
+	for _, k := range absoluteAssetAttrs {
+		addr, err := ParseAddress(strings.TrimSpace(b.StringAttr(k)))
+		if err != nil || addr.IsContainer() || addr.Container != self.Container {
 			continue
 		}
 		out = append(out, addr.Leaf)

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"sieve/logger"
+	"sieve/sieve/block"
 	"sieve/sieve/domain"
 )
 
@@ -62,8 +63,10 @@ func (n *Notebooks) Resolve(addr domain.Address) (domain.NodeDescriptor, error) 
 
 // searchNotebooks is every Digital Note held that c asks for, ordered by name: matched on its
 // name (DigitalNoteKind.Called), its summary, and its keywords and categories as its tags, read
-// from its .meta alone; CONTENT finds nothing in a notebook. A notebook is durable and has no
-// folder, so none is offered when c gives a folder.
+// from its .meta, and, when c asks for content and has terms, on the text of each page's
+// transcript, whatever its status, read from its block. A content hit's Detail is the first page
+// that matched and the text around the match. A notebook is durable and has no folder, so none
+// is offered when c gives a folder.
 func (s *InkService) searchNotebooks(c domain.SearchCriteria) []domain.Candidate {
 	if !c.Includes(KindDigitalNote, true) || !c.InFolder("") {
 		return nil
@@ -75,17 +78,30 @@ func (s *InkService) searchNotebooks(c domain.SearchCriteria) []domain.Candidate
 	}
 	var out []domain.Candidate
 	kind := NewDigitalNoteKind()
+	content := c.Fields.Has(domain.SearchContent) && strings.TrimSpace(c.Terms) != ""
 	for uuid, meta := range found {
 		face := kind.searched(meta)
-		matched, ok := c.Match(map[domain.SearchField][]string{
+		faces := map[domain.SearchField][]string{
 			domain.SearchName: {face.name}, domain.SearchSummary: {face.summary}, domain.SearchTags: face.tags,
-		})
+		}
+		var pages []searchedPage
+		if content {
+			pages = s.searchedPages(uuid)
+			for _, p := range pages {
+				faces[domain.SearchContent] = append(faces[domain.SearchContent], p.text)
+			}
+		}
+		matched, ok := c.Match(faces)
 		if !ok {
 			continue
 		}
+		detail := meta["note_device"]
+		if matched.Has(domain.SearchContent) {
+			detail = kind.contentDetail(c, pages)
+		}
 		out = append(out, domain.Candidate{
 			URI: domain.NewContainerAddress(uuid).String(), Title: face.name, Kind: KindDigitalNote, Type: meta["note_type"],
-			Detail: meta["note_device"], Summary: face.summary, Tags: face.tags, Modified: face.modified, Matched: matched,
+			Detail: detail, Summary: face.summary, Tags: face.tags, Modified: face.modified, Matched: matched,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -98,6 +114,53 @@ func (s *InkService) searchNotebooks(c domain.SearchCriteria) []domain.Candidate
 		out = out[:c.Limit]
 	}
 	return out
+}
+
+// searchedPage is one page of a Digital Note as a search reads it: its number from 1, its name, and
+// the text of its transcript.
+type searchedPage struct {
+	number int
+	name   string
+	text   string
+}
+
+// searchedPages are the pages of the Digital Note in container uuid as its block is stored, each with
+// the text the registry reads from it alone; none when it cannot be loaded.
+func (s *InkService) searchedPages(uuid string) []searchedPage {
+	c, err := s.containers.Load(uuid)
+	if err != nil {
+		return nil
+	}
+	blk := c.Block()
+	registry := block.GlobalRegistry()
+	var out []searchedPage
+	for i, pg := range NewDigitalNoteKind().Children(&blk) {
+		var text []string
+		for _, bearing := range registry.TextBearers([]domain.SieveBlock{*pg}) {
+			for _, seg := range bearing.Segments {
+				text = append(text, seg.Text)
+			}
+		}
+		out = append(out, searchedPage{number: i + 1, name: pg.StringAttr("name"), text: strings.Join(text, "\n")})
+	}
+	return out
+}
+
+// contentDetail is a content hit's Detail: the first of pages whose text c's terms are in, as
+// "Page n" or "Page n, name", then the text around the match.
+func (k DigitalNoteKind) contentDetail(c domain.SearchCriteria, pages []searchedPage) string {
+	terms := strings.ToLower(strings.TrimSpace(c.Terms))
+	for _, p := range pages {
+		if !strings.Contains(strings.ToLower(p.text), terms) {
+			continue
+		}
+		where := fmt.Sprintf("Page %d", p.number)
+		if p.name != "" {
+			where += ", " + p.name
+		}
+		return where + " · " + c.Snippet(p.text)
+	}
+	return ""
 }
 
 // searchedFace is a Digital Note as a search reads it from its .meta.

@@ -54,7 +54,7 @@ type BlockContainerService struct {
 	store    store.Store
 	kinds    ContainableKinds
 	listener ContainerChangeListener
-	// writes is held while Save or SaveMeta reads a container's stored .meta and writes it.
+	// writes is held while Save, SaveMeta or Update reads a container's stored .meta and writes it.
 	writes sync.Mutex
 }
 
@@ -148,15 +148,76 @@ func (s *BlockContainerService) save(c *domain.BlockContainer) (*domain.BlockCon
 	}
 	ms.SetMeta(s.withFace(meta, c.Block()))
 	ms.SetBody(body)
+	return s.write(ms, c.UUID())
+}
+
+// write saves ms, bumping its version and writing a snapshot, and opens what was
+// saved. The caller holds writes.
+func (s *BlockContainerService) write(ms store.MetaStorable, uuid string) (*domain.BlockContainer, error) {
 	saved, err := s.store.Save(ms)
 	if err != nil {
-		return nil, fmt.Errorf("block container %s: save: %w", c.UUID(), err)
+		return nil, fmt.Errorf("block container %s: save: %w", uuid, err)
 	}
 	savedMS, ok := saved.(store.MetaStorable)
 	if !ok {
-		return nil, fmt.Errorf("block container %s: save: not MetaStorable", c.UUID())
+		return nil, fmt.Errorf("block container %s: save: not MetaStorable", uuid)
 	}
 	return s.open(savedMS)
+}
+
+// Update applies edit to the block of container uuid as it is stored now and
+// saves it. Update, Save and SaveMeta run one at a time and each starts from
+// what is stored, so no caller loses what another wrote. An edit that changes
+// nothing writes nothing, moves no version and tells nobody. Otherwise the
+// listener hears it as it hears a Save.
+//
+// edit must be pure: it reads and writes the block it is given, calls no service
+// and takes no lock. Whatever it needs, a page's key included, is worked out
+// before the call.
+func (s *BlockContainerService) Update(uuid string, edit func(*domain.SieveBlock)) (*domain.BlockContainer, error) {
+	updated, changed, err := s.update(uuid, edit)
+	if err != nil || !changed {
+		return updated, err
+	}
+	if s.listener != nil {
+		if err := s.listener.Refresh(uuid); err != nil {
+			logger.Warn("block container: listener could not reload", "uuid", uuid, "err", err)
+		}
+	}
+	return updated, nil
+}
+
+// update is Update without telling the listener; changed is false when edit left
+// the block as stored and nothing was written.
+func (s *BlockContainerService) update(uuid string, edit func(*domain.SieveBlock)) (*domain.BlockContainer, bool, error) {
+	s.writes.Lock()
+	defer s.writes.Unlock()
+	ms, err := s.stored(uuid)
+	if err != nil {
+		return nil, false, err
+	}
+	current, err := s.open(ms)
+	if err != nil {
+		return nil, false, err
+	}
+	before, err := s.render(current.Block())
+	if err != nil {
+		return nil, false, err
+	}
+	blk := current.Block()
+	edit(&blk)
+	blk.Attrs["id"] = uuid
+	body, err := s.render(blk)
+	if err != nil {
+		return nil, false, err
+	}
+	if string(body) == string(before) {
+		return current, false, nil
+	}
+	ms.SetMeta(s.withFace(maps.Clone(ms.Meta()), blk))
+	ms.SetBody(body)
+	written, err := s.write(ms, uuid)
+	return written, err == nil, err
 }
 
 // SaveMeta applies edit to the .meta of container uuid as it is stored now and

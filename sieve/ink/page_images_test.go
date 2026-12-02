@@ -164,7 +164,7 @@ func imageName(p link.ID, key string) string { return "page-" + p.String() + "-"
 
 // A page is drawn once for its key and kept beside the log as page-{page}-{key}.png: asking again,
 // even of a Sieve started again, draws nothing. The drawer is given the page whole, and keeping the
-// image moves neither the block's version nor the log.
+// image leaves the log as it was and names it in its page once, an image named already writing nothing.
 func TestPageImages_DrawsAPageOnceAndKeepsItBesideTheLog(t *testing.T) {
 	rig := newImagesRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed),
 		pageAdd(page(2), 1, nil, link.BoundsUnbounded), strokeAdd(page(1), stroke(1)))
@@ -202,8 +202,13 @@ func TestPageImages_DrawsAPageOnceAndKeepsItBesideTheLog(t *testing.T) {
 	}
 
 	after := rig.container()
-	if after.Version() != before.Version() || !bytes.Equal(rig.asset(after, StrokesKey), log) {
+	if !bytes.Equal(rig.asset(after, StrokesKey), log) || after.Version() != before.Version()+2 {
 		t.Errorf("version %d → %d, log changed: %v", before.Version(), after.Version(), !bytes.Equal(rig.asset(after, StrokesKey), log))
+	}
+	blk := after.Block()
+	pages := NewDigitalNoteKind().Children(&blk)
+	if pages[0].StringAttr(AttrPageImage) != rig.image(0).Address.String() || pages[1].StringAttr(AttrPageImage) != rig.image(1).Address.String() {
+		t.Errorf("the pages name images %q and %q", pages[0].StringAttr(AttrPageImage), pages[1].StringAttr(AttrPageImage))
 	}
 }
 

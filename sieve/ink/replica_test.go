@@ -364,6 +364,8 @@ func TestReplica_ADamagedLogIsRewoundToItsLastGoodRecordAndRefilled(t *testing.T
 					t.Fatal(err)
 				}
 				rig.opens()
+				transcript := domain.Elements{domain.NewSieveBlock("prose", "", map[string]interface{}{"content": "kept"})}
+				rig.setPage(page(1), map[string]interface{}{AttrTranscript: transcript, AttrTranscriptKey: "k1", AttrTranscriptStatus: "ready"})
 				rig.restart()
 				aside := tc.detect(t, rig)
 				rig.companion.SetRecords(records)
@@ -375,6 +377,9 @@ func TestReplica_ADamagedLogIsRewoundToItsLastGoodRecordAndRefilled(t *testing.T
 					t.Errorf("OPENs asked from %v, want %d", got, d.good)
 				}
 				rig.expectAside(rig.expectHeld(records), aside)
+				if p1 := rig.pageAttrs(page(1)); p1[AttrTranscriptKey] != "k1" || len(NewInkPageKind().Children(&domain.SieveBlock{Attrs: p1})) != 1 {
+					t.Errorf("a rewind that keeps page 1 lost its transcript: %v", p1)
+				}
 			})
 		}
 	}
@@ -428,7 +433,8 @@ func TestReplica_AStagedCatchUpThatDoesNotReachItsCursorIsRewound(t *testing.T) 
 
 // A catch-up writes nothing into the container until its DONE, however often its queue is
 // written; at the DONE its records are published in one write — the whole log for a note that had
-// none, otherwise one append to the same file — and its staged file is dropped.
+// none, otherwise one append to the same file — and its staged file is dropped. While it runs,
+// attrsOf answers the published note with what Sieve derived for its pages.
 func TestReplica_ACatchUpIsPublishedWholeAtItsDone(t *testing.T) {
 	records := strokesLog(8)
 	for _, tc := range []struct {
@@ -451,14 +457,22 @@ func TestReplica_ACatchUpIsPublishedWholeAtItsDone(t *testing.T) {
 					t.Fatal(err)
 				}
 				before = info
+				rig.setPage(page(1), map[string]interface{}{AttrTranscriptKey: "k1", AttrTranscriptStatus: "ready"})
 				rig.restart()
 			}
 			rig.companion.SetRecords(records)
 			rig.replicas.flushBytes = 1
 			var during []string
+			var lacking []uint32
 			err := rig.syncHeard(catchUpObserver{committed: func(rec link.Record) {
 				if got := rig.assetOrNil(rig.container(), StrokesKey); !bytes.Equal(got, jsonlOf(t, records[:tc.synced])) {
 					during = append(during, fmt.Sprintf("seq %d: %d bytes", rec.Seq, len(got)))
+				}
+				if tc.synced == 0 {
+					return
+				}
+				if attrs, ok := rig.replicas.attrsOf(rig.container().UUID()); !ok || NewDigitalNoteKind().Children(&domain.SieveBlock{Attrs: attrs})[0].Attrs[AttrTranscriptKey] != "k1" {
+					lacking = append(lacking, rec.Seq)
 				}
 			}})
 			if err != nil {
@@ -466,6 +480,9 @@ func TestReplica_ACatchUpIsPublishedWholeAtItsDone(t *testing.T) {
 			}
 			if len(during) > 0 {
 				t.Errorf("the container's log moved before the DONE: %v", during)
+			}
+			if len(lacking) > 0 {
+				t.Errorf("attrsOf lacked the derived attrs while catching up, at seqs %v", lacking)
 			}
 			c := rig.expectHeld(records)
 			after, err := os.Stat(filepath.Join(rig.dir(c), StrokesKey))
@@ -886,5 +903,138 @@ func TestReplica_ForgetStopsWritesAndRestorePutsThemBack(t *testing.T) {
 	}
 	if got := rig.assetOrNil(c, StrokesKey); !bytes.Equal(got, jsonlOf(t, records[:2])) {
 		t.Errorf("asset after restore and End: %q", got)
+	}
+}
+
+// pageAttrs are the attrs of page p of the note in c as stored now.
+func (rig *replicaRig) pageAttrs(p link.ID) map[string]interface{} {
+	rig.t.Helper()
+	c := rig.container()
+	blk := c.Block()
+	for _, pg := range NewDigitalNoteKind().Children(&blk) {
+		if pg.ID == p.String() {
+			return pg.Attrs
+		}
+	}
+	rig.t.Fatalf("no page %s", p)
+	return nil
+}
+
+// setPage writes attrs into page p of the stored note, as a transcript kept or failed does.
+func (rig *replicaRig) setPage(p link.ID, attrs map[string]interface{}) {
+	rig.t.Helper()
+	_, err := rig.containers.Update(rig.container().UUID(), func(b *domain.SieveBlock) {
+		for _, pg := range NewDigitalNoteKind().Children(b) {
+			if pg.ID == p.String() {
+				for k, v := range attrs {
+					pg.Attrs[k] = v
+				}
+			}
+		}
+	})
+	if err != nil {
+		rig.t.Fatal(err)
+	}
+}
+
+// What Sieve derived for a page outlives every save of the note, and the replica marks a page due
+// again when it is written on: a stroke marks its ready page stale on the timed flush, once; a page
+// template sets a failed page due; a header marks every page; attrsOf carries the derived attrs.
+// Opening the replica marks nothing but the pages of records past note_synced_seq.
+func TestReplica_MarksWrittenPagesDueAndKeepsWhatWasDerived(t *testing.T) {
+	all := logOf(header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), pageAdd(page(2), 1, nil, link.BoundsFixed),
+		strokeAdd(page(1), stroke(1)), strokeAdd(page(1), stroke(2)), pageTemplate(page(2), dots), header("Renamed"),
+		strokeAdd(page(2), stroke(3)))
+	rig := newReplicaRig(t, nil)
+	rig.replicas.flushAfter = 5 * time.Millisecond
+	opened, err := rig.replicas.Open(noteID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := opened.(*NoteReplica)
+	appendRecord := func(rec link.Record) {
+		t.Helper()
+		body, err := rec.Body()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Append(rec, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, rec := range all[:3] {
+		appendRecord(rec)
+	}
+	transcript := domain.Elements{domain.NewSieveBlock("prose", "", map[string]interface{}{"content": "kept"})}
+	rig.setPage(page(1), map[string]interface{}{AttrTranscript: transcript, AttrTranscriptKey: "k1", AttrTranscriptStatus: "ready",
+		AttrPageImage: "sieve://x/page.png"})
+	rig.setPage(page(2), map[string]interface{}{AttrTranscriptStatus: "failed", AttrTranscriptError: "no"})
+
+	if attrs, ok := rig.replicas.attrsOf(r.UUID()); !ok || NewDigitalNoteKind().Children(&domain.SieveBlock{Attrs: attrs})[0].Attrs[AttrTranscriptKey] != "k1" {
+		t.Errorf("attrsOf while following lacks the derived attrs: %v", attrs)
+	}
+
+	appendRecord(all[3])
+	waitFor(t, func() bool { return rig.pageAttrs(page(1))[AttrTranscriptStatus] == "stale" })
+	// A save writes the content file, then the .meta that holds the version: the status can be read
+	// between the two. Flush waits for the save to be done.
+	if err := r.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	version := rig.container().Version()
+	appendRecord(all[4])
+	if err := r.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if v := rig.container().Version(); v != version {
+		t.Errorf("a second stroke on a stale page wrote the block: version %d → %d", version, v)
+	}
+	if p2 := rig.pageAttrs(page(2)); p2[AttrTranscriptStatus] != "failed" {
+		t.Errorf("a stroke on page 1 touched page 2: %v", p2)
+	}
+
+	appendRecord(all[5])
+	p1, p2 := rig.pageAttrs(page(1)), rig.pageAttrs(page(2))
+	if p1[AttrTranscriptKey] != "k1" || p1[AttrPageImage] != "sieve://x/page.png" || len(NewInkPageKind().Children(&domain.SieveBlock{Attrs: p1})) != 1 {
+		t.Errorf("a save lost page 1's derived attrs: %v", p1)
+	}
+	if _, has := p2[AttrTranscriptStatus]; has || p2[AttrTranscriptError] != nil {
+		t.Errorf("a failed page with no transcript is not due after its template changed: %v", p2)
+	}
+
+	rig.setPage(page(1), map[string]interface{}{AttrTranscriptStatus: "ready"})
+	rig.setPage(page(2), map[string]interface{}{AttrTranscript: transcript, AttrTranscriptKey: "k2", AttrTranscriptStatus: "failed", AttrTranscriptError: "no"})
+	appendRecord(all[6])
+	if p1, p2 := rig.pageAttrs(page(1)), rig.pageAttrs(page(2)); p1[AttrTranscriptStatus] != "stale" || p2[AttrTranscriptStatus] != "stale" || p2[AttrTranscriptError] != nil {
+		t.Errorf("a header did not mark every page: %v %v", p1, p2)
+	}
+	if err := rig.replicas.End(); err != nil {
+		t.Fatal(err)
+	}
+
+	rig.setPage(page(1), map[string]interface{}{AttrTranscriptStatus: "ready"})
+	rig.restart()
+	if _, err := rig.replicas.Open(noteID); err != nil {
+		t.Fatal(err)
+	}
+	if err := rig.replicas.End(); err != nil {
+		t.Fatal(err)
+	}
+	if p1 := rig.pageAttrs(page(1)); p1[AttrTranscriptStatus] != "ready" {
+		t.Errorf("opening the replica marked page 1: %v", p1)
+	}
+
+	rig.setPage(page(2), map[string]interface{}{AttrTranscriptStatus: "ready"})
+	rig.writeLog(rig.container(), jsonlOf(t, all))
+	rig.restart()
+	if _, err := rig.replicas.Open(noteID); err != nil {
+		t.Fatal(err)
+	}
+	if err := rig.replicas.End(); err != nil {
+		t.Fatal(err)
+	}
+	if p1, p2 := rig.pageAttrs(page(1)), rig.pageAttrs(page(2)); p1[AttrTranscriptStatus] != "ready" || p2[AttrTranscriptStatus] != "stale" {
+		t.Errorf("a stroke past note_synced_seq: page 1 %v, page 2 %v", p1[AttrTranscriptStatus], p2[AttrTranscriptStatus])
 	}
 }

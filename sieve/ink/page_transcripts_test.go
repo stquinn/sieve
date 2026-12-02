@@ -1,12 +1,16 @@
 package ink
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"sieve/ident"
 	"sieve/sieve/block"
@@ -200,7 +204,7 @@ func (rig *transcriptsRig) shape(blocks []domain.SieveBlock) []string {
 
 // A page is transcribed once, on demand, in a job: what is known of it runs none → running → ready, the
 // listener hears the transcript begin and end, the transcriber is shown the page's image, and the transcript
-// is kept beside the log as transcript-{page}-{key}.json, its PlantUML SVG beside it. Asking to transcribe
+// is kept in its page with its key and status, its PlantUML SVG beside the log. Asking to transcribe
 // a page already transcribed at its key, even of a Sieve started again, transcribes nothing; another page has
 // no transcript of its own.
 func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
@@ -230,7 +234,7 @@ func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 		t.Errorf("the listener heard %v", heard)
 	}
 	svg := "transcript-" + page(1).String() + "-" + key + "-" + ready.Blocks[2].ID + ".svg"
-	if assets := rig.transcriptAssets(); strings.Join(assets, " ") != strings.Join(rig.sorted("transcript-"+page(1).String()+"-"+key+".json", svg), " ") {
+	if assets := rig.transcriptAssets(); strings.Join(assets, " ") != svg {
 		t.Errorf("assets %v", assets)
 	}
 	if ready.Blocks[2].StringAttr("svgAsset") != "sieve://"+rig.uuid()+"/"+svg || string(rig.asset(rig.container(), svg)) != "<svg>drawn</svg>" {
@@ -261,8 +265,7 @@ func (rig *transcriptsRig) sorted(names ...string) []string {
 }
 
 // A page that changes after it was transcribed has a stale transcript, the old blocks still answered; read
-// again, its transcript of the earlier key and that transcript's SVG are removed while another page's
-// transcript is kept.
+// again, the earlier transcript's SVG is deleted while another page's is kept.
 func TestPageTranscripts_APageThatChangedIsStaleUntilTranscribedAgain(t *testing.T) {
 	rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed),
 		pageAdd(page(2), 1, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)), strokeAdd(page(2), stroke(2)))
@@ -281,8 +284,8 @@ func TestPageTranscripts_APageThatChangedIsStaleUntilTranscribedAgain(t *testing
 		t.Fatalf("transcribe again: %+v, %d transcripts", fresh, len(rig.transcriber.calls()))
 	}
 	want := rig.sorted(
-		"transcript-"+page(1).String()+"-"+fresh.Key+".json", "transcript-"+page(1).String()+"-"+fresh.Key+"-"+fresh.Blocks[2].ID+".svg",
-		"transcript-"+page(2).String()+"-"+other.Key+".json", "transcript-"+page(2).String()+"-"+other.Key+"-"+other.Blocks[2].ID+".svg")
+		"transcript-"+page(1).String()+"-"+fresh.Key+"-"+fresh.Blocks[2].ID+".svg",
+		"transcript-"+page(2).String()+"-"+other.Key+"-"+other.Blocks[2].ID+".svg")
 	if got := rig.transcriptAssets(); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("assets\n%v\nwant\n%v", got, want)
 	}
@@ -437,5 +440,247 @@ func TestPageTranscripts_ACopyIsTheTranscriptNamedForThePage(t *testing.T) {
 	name, blocks, err := rig.transcripts.Copy(rig.uuid(), page(2))
 	if err != nil || name != "Ideas — page 2" || strings.Join(rig.shape(blocks), "\n") != strings.Join(rig.shape(ready.Blocks), "\n") {
 		t.Errorf("copy: %q, %v, %v", name, rig.shape(blocks), err)
+	}
+}
+
+// pageAttrs are page p's attrs as its note's block is stored now.
+func (rig *transcriptsRig) pageAttrs(p link.ID) map[string]interface{} {
+	rig.t.Helper()
+	pg, ok := rig.svc.storedPage(rig.uuid(), p)
+	if !ok {
+		rig.t.Fatalf("the block holds no page %s", p)
+	}
+	return pg.Attrs
+}
+
+// A transcript's status is kept in its page and moves running → ready, or running → failed keeping the
+// earlier transcript; a page written on while its job ran ends due again, stale; a stale page whose key has
+// not moved goes ready with no job.
+func TestPageTranscripts_TheStatusIsKeptInThePage(t *testing.T) {
+	rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+	hold := make(chan struct{})
+	rig.transcriber.set(func(f *fakeTranscriber) { f.hold = hold })
+	if _, err := rig.transcripts.Transcribe(rig.uuid(), page(1)); err != nil {
+		t.Fatal(err)
+	}
+	if got := rig.pageAttrs(page(1))[AttrTranscriptStatus]; got != "running" {
+		t.Errorf("status while the job runs = %v", got)
+	}
+	drawn := rig.key(page(1))
+	waitFor(t, func() bool { return len(rig.transcriber.calls()) == 1 })
+	rig.append(strokeAdd(page(1), stroke(2)))
+	close(hold)
+	waitFor(t, func() bool { return !rig.transcript(page(1)).Running })
+	pg := rig.pageAttrs(page(1))
+	if pg[AttrTranscriptStatus] != "stale" || pg[AttrTranscriptKey] != drawn || len(NewInkPageKind().Children(&domain.SieveBlock{Attrs: pg})) != 3 {
+		t.Errorf("a page written on while its job ran: %v", pg)
+	}
+
+	rig.transcriber.set(func(f *fakeTranscriber) { f.hold, f.err = nil, errors.New("down") })
+	failed := rig.transcribeAndWait(page(1))
+	pg = rig.pageAttrs(page(1))
+	if pg[AttrTranscriptStatus] != "failed" || pg[AttrTranscriptError] != "The page could not be transcribed: down" ||
+		failed.Status != TranscriptStale || len(failed.Blocks) != 3 {
+		t.Errorf("a failure: page %v, transcript %+v", pg, failed)
+	}
+
+	rig.transcriber.set(func(f *fakeTranscriber) { f.err = nil })
+	rig.transcribeAndWait(page(1))
+	if pg := rig.pageAttrs(page(1)); pg[AttrTranscriptStatus] != "ready" || pg[AttrTranscriptKey] != rig.key(page(1)) || pg[AttrTranscriptError] != nil {
+		t.Errorf("transcribed again: %v", pg)
+	}
+	calls := len(rig.transcriber.calls())
+	if err := rig.svc.updatePage(rig.uuid(), page(1), func(p *domain.SieveBlock) { p.Attrs[AttrTranscriptStatus] = "stale" }); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := rig.transcripts.Transcribe(rig.uuid(), page(1)); err != nil || st.Status != TranscriptReady || st.Running ||
+		rig.pageAttrs(page(1))[AttrTranscriptStatus] != "ready" || len(rig.transcriber.calls()) != calls {
+		t.Errorf("a stale page at its key: %+v, %v, %d calls", st, err, len(rig.transcriber.calls()))
+	}
+}
+
+// A page nothing could be read from is transcribed: it is ready at its key and not asked about again
+// until it changes, when it is stale like any other.
+func TestPageTranscripts_APageWithNothingToReadIsTranscribedOnce(t *testing.T) {
+	rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+	rig.transcriber.set(func(f *fakeTranscriber) { f.transcript = domain.PageTranscript{} })
+	for range 2 {
+		if st := rig.transcribeAndWait(page(1)); st.Status != TranscriptReady || st.Key != rig.key(page(1)) || len(st.Blocks) != 0 {
+			t.Fatalf("a page with nothing on it: %+v", st)
+		}
+	}
+	if calls := rig.transcriber.calls(); len(calls) != 1 {
+		t.Errorf("the transcriber was asked %d times of one page", len(calls))
+	}
+	rig.append(strokeAdd(page(1), stroke(2)))
+	if err := rig.replica.Settle(); err != nil {
+		t.Fatal(err)
+	}
+	if st, stored := rig.transcript(page(1)), rig.pageAttrs(page(1))[AttrTranscriptStatus]; st.Status != TranscriptStale || stored != "stale" {
+		t.Errorf("written on since: %s, stored %v", st.Status, stored)
+	}
+}
+
+// A note's title changed on the tablet leaves its pages as they were drawn, so their transcripts are
+// ready, whatever the stored status says, and transcribing one again asks for nothing.
+func TestPageTranscripts_ARenamedNoteKeepsItsTranscriptsReady(t *testing.T) {
+	rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+	was := rig.transcribeAndWait(page(1))
+	rig.append(header("Kitchen"))
+	if st := rig.transcript(page(1)); st.Status != TranscriptReady || st.Key != was.Key {
+		t.Errorf("after a rename: %+v", st)
+	}
+	if _, err := rig.transcripts.Transcribe(rig.uuid(), page(1)); err != nil || len(rig.transcriber.calls()) != 1 {
+		t.Errorf("transcribed again: %v, %d calls", err, len(rig.transcriber.calls()))
+	}
+	if stored := rig.pageAttrs(page(1))[AttrTranscriptStatus]; stored != "ready" {
+		t.Errorf("stored status %v", stored)
+	}
+}
+
+// The replica's saves, transcripts being kept, images being named, the opening pass and readers run
+// together and all finish: an edit passed to Update takes no lock the replica holds while it calls it.
+// No page that changed after it was transcribed is left ready.
+func TestPageTranscripts_ReplicaSavesAndTranscriptsRunTogether(t *testing.T) {
+	rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), pageAdd(page(2), 1, nil, link.BoundsFixed),
+		strokeAdd(page(1), stroke(1)), strokeAdd(page(2), stroke(2)))
+	at := func(i int) link.ID { return page(byte(1 + i%2)) }
+	var wg sync.WaitGroup
+	repeat := func(n int, f func(i int)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range n {
+				f(i)
+			}
+		}()
+	}
+	repeat(40, func(i int) {
+		rig.append(strokeAdd(at(i), stroke(byte(10+i))))
+		if i%5 == 0 {
+			if err := rig.replica.Settle(); err != nil {
+				t.Errorf("Settle: %v", err)
+			}
+		}
+	})
+	repeat(40, func(i int) {
+		if _, err := rig.transcripts.Transcribe(rig.uuid(), at(i)); err != nil {
+			t.Errorf("Transcribe: %v", err)
+		}
+	})
+	repeat(40, func(i int) {
+		if _, err := rig.images.Image(context.Background(), rig.uuid(), i%2); err != nil {
+			t.Errorf("Image: %v", err)
+		}
+	})
+	repeat(10, func(int) { rig.transcripts.Reconcile() })
+	repeat(40, func(i int) { rig.svc.noteAttrs(rig.uuid()) })
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Minute):
+		t.Fatal("the replica and the transcripts wait on each other")
+	}
+	waitFor(t, func() bool { return !rig.transcript(page(1)).Running && !rig.transcript(page(2)).Running })
+	if err := rig.replica.Settle(); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []link.ID{page(1), page(2)} {
+		pg := rig.pageAttrs(p)
+		if status := pg[AttrTranscriptStatus]; status == "running" || (status == "ready" && pg[AttrTranscriptKey] != rig.key(p)) {
+			t.Errorf("page %s ends %v at key %v, its key now %s", p, status, pg[AttrTranscriptKey], rig.key(p))
+		}
+	}
+}
+
+// The pass made when a library opens moves an older Sieve's transcript files into their pages, with their
+// block ids, ready at the page's key and stale at an older one, preferring the file at the page's key, and
+// then deletes them; it deletes a page's leftover files, leaves a file that does not parse or names no page
+// of the note, gives a page its image file, sets a page left running due again, and a second pass writes
+// nothing. A pass whose save fails deletes no file.
+func TestPageTranscripts_ReconcileMovesKeptTranscriptsIntoTheirPages(t *testing.T) {
+	rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), pageAdd(page(2), 1, nil, link.BoundsFixed),
+		pageAdd(page(3), 2, nil, link.BoundsFixed), pageAdd(page(4), 3, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+	kept := func(p link.ID, key, text string) (string, []byte) {
+		body := fmt.Sprintf(`{"key":%q,"blocks":[{"id":"019a0000-0000-7000-8000-0000000000%s","kind":"prose","attrs":{"content":%q}}]}`,
+			key, p.String()[34:], text)
+		return "transcript-" + p.String() + "-" + key + ".json", []byte(body)
+	}
+	c := rig.container()
+	save := func(name string, body []byte) {
+		t.Helper()
+		if _, err := rig.containers.SaveAsset(c, name, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key1, key2 := rig.key(page(1)), rig.key(page(2))
+	atKey, atKeyBody := kept(page(1), key1, "at its key")
+	older, olderBody := kept(page(1), "0000000000000000", "older")
+	save(atKey, atKeyBody)
+	save(older, olderBody)
+	stale, staleBody := kept(page(2), "0000000000000000", "stale")
+	save(stale, staleBody)
+	broken := "transcript-" + page(3).String() + "-" + "1111111111111111.json"
+	save(broken, []byte("{not json"))
+	stray, strayBody := kept(page(9), "2222222222222222", "stray")
+	save(stray, strayBody)
+	image := "page-" + page(4).String() + "-" + rig.key(page(4)) + ".png"
+	save(image, append([]byte(nil), pngSignature...))
+	transcript := domain.Elements{domain.NewSieveBlock("prose", "", map[string]interface{}{"content": "own"})}
+	if err := rig.svc.updatePage(rig.uuid(), page(3), func(p *domain.SieveBlock) { p.Attrs[AttrTranscriptStatus] = "running" }); err != nil {
+		t.Fatal(err)
+	}
+	if err := rig.svc.updatePage(rig.uuid(), page(4), func(p *domain.SieveBlock) {
+		p.SetElements(AttrTranscript, transcript)
+		p.Attrs[AttrTranscriptKey] = "4444444444444444"
+		p.Attrs[AttrTranscriptStatus] = "running"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	leftover, leftoverBody := kept(page(4), "3333333333333333", "leftover")
+	save(leftover, leftoverBody)
+
+	dir, _ := rig.st.DocDirByUUID(rig.uuid())
+	content, err := filepath.Glob(filepath.Join(dir, rig.uuid()+".*"))
+	if err != nil || len(content) != 1 {
+		t.Fatalf("the note's content file: %v %v", content, err)
+	}
+	blocker := content[0] + ".tmp"
+	if err := os.MkdirAll(filepath.Join(blocker, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rig.transcripts.Reconcile()
+	if got, want := rig.transcriptAssets(), rig.sorted(atKey, older, stale, broken, stray, leftover); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("a pass whose save failed left %v, want every file kept: %v", got, want)
+	}
+	if err := os.RemoveAll(blocker); err != nil {
+		t.Fatal(err)
+	}
+
+	rig.transcripts.Reconcile()
+
+	p1, p2, p3, p4 := rig.pageAttrs(page(1)), rig.pageAttrs(page(2)), rig.pageAttrs(page(3)), rig.pageAttrs(page(4))
+	if blocks := NewInkPageKind().Children(&domain.SieveBlock{Attrs: p1}); len(blocks) != 1 || blocks[0].Content() != "at its key" ||
+		blocks[0].ID != "019a0000-0000-7000-8000-000000000011" || p1[AttrTranscriptKey] != key1 || p1[AttrTranscriptStatus] != "ready" {
+		t.Errorf("page 1: %v", p1)
+	}
+	if p2[AttrTranscriptStatus] != "stale" || p2[AttrTranscriptKey] != "0000000000000000" || p2[AttrTranscriptKey] == key2 {
+		t.Errorf("page 2: %v", p2)
+	}
+	if _, has := p3[AttrTranscriptStatus]; has {
+		t.Errorf("page 3, left running with no transcript: %v", p3)
+	}
+	if p4[AttrTranscriptStatus] != "stale" || p4[AttrPageImage] != domain.NewLeafAddress(rig.uuid(), image).String() {
+		t.Errorf("page 4: %v", p4)
+	}
+	if got, want := rig.transcriptAssets(), rig.sorted(broken, stray); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("assets left %v, want %v", got, want)
+	}
+
+	version := rig.container().Version()
+	rig.transcripts.Reconcile()
+	if v := rig.container().Version(); v != version {
+		t.Errorf("a second pass wrote the block: version %d → %d", version, v)
 	}
 }

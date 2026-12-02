@@ -231,6 +231,23 @@ func (c SearchCriteria) Match(faces map[SearchField][]string) (SearchFields, boo
 	return matched, len(matched) > 0
 }
 
+// Snippet is body cut to the first place Terms are found in it, with thirty bytes either side, on one
+// line, and "..." where it was cut; body's start when Terms are not in it.
+func (c SearchCriteria) Snippet(body string) string {
+	terms := strings.ToLower(strings.TrimSpace(c.Terms))
+	idx := strings.Index(strings.ToLower(body), terms)
+	start := max(0, min(len(body), idx-30))
+	end := min(len(body), max(idx, 0)+len(terms)+30)
+	snippet := strings.ReplaceAll(body[start:end], "\n", " ")
+	if start > 0 {
+		snippet = "..." + snippet
+	}
+	if end < len(body) {
+		snippet += "..."
+	}
+	return strings.TrimSpace(snippet)
+}
+
 // SearchService finds things: the consumer says what it wants through the
 // criteria and reads every hit as a Candidate. editor.Router implements it;
 // every consumer that finds things takes it by injection.

@@ -1152,6 +1152,7 @@ func TestTabStrip_ATabIsStampedViewedWhenItBecomesActive(t *testing.T) {
 func TestTabStrip_NotebookTabsCarryTheirOwnMenus(t *testing.T) {
 	srv, sp, _, _ := newItemServerCountingJobs(t)
 	block.RegisterProcessor(ink.NewDigitalNoteKind())
+	block.RegisterProcessor(ink.NewInkPageKind())
 	c, err := sp.Containers.Create(ink.KindDigitalNote, map[string]interface{}{"title": ""})
 	if err != nil {
 		t.Fatalf("Create: %v", err)

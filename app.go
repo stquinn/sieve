@@ -293,6 +293,9 @@ func (a *App) startup(ctx context.Context) {
 			logger.Warn("could not start ink", "err", err)
 		}
 	}
+	if a.ServiceProvider.InkTranscripts != nil {
+		go a.ServiceProvider.InkTranscripts.Reconcile()
+	}
 	if a.ServiceProvider.ChatNamer != nil {
 		a.ServiceProvider.ChatNamer.Start()
 	}

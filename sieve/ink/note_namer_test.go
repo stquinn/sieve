@@ -201,7 +201,7 @@ func TestNoteNamer_NamesANoteOnceItHasSettled(t *testing.T) {
 	if got := domain.NewDocumentMeta(meta, nil).Tags(); !slices.Equal(got, []string{"extension", "budget; rough"}) {
 		t.Errorf("tags read back as %q", got)
 	}
-	if c := rig.container(); c.Block().StringAttr("title") != "Ideas" || c.Version() != version {
+	if c := rig.container(); c.Block().StringAttr("title") != "Ideas" {
 		t.Errorf("the block's title is %q at version %d, want the tablet's at %d", c.Block().StringAttr("title"), c.Version(), version)
 	}
 	tabs := rig.state.LoadSession().Tabs

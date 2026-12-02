@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"sieve/ident"
+	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
 	"sieve/sieve/ink/link"
@@ -1001,7 +1002,7 @@ func TestInkService_ResyncSyncsANoteAgainFromItsFirstRecord(t *testing.T) {
 		t.Errorf("Resync with no tablet: %v", err)
 	}
 	unlisted, err := rig.containers.Create(KindDigitalNote, NewDigitalNoteKind().Attrs(NewHeaderFold(""),
-		Provenance{Companion: companionID, SourceID: link.ID{0xfe, 15: 1}}))
+		Provenance{Companion: companionID, SourceID: link.ID{0xfe, 15: 1}}, domain.SieveBlock{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1350,7 +1351,7 @@ func TestOpenNotes_RefuseWhatIsNoDigitalNotePage(t *testing.T) {
 	if err := note.AnswerPage(page(9), nil, func(PageAnswer) error { called = true; return nil }, nil); !errors.Is(err, ErrNoSuchPage) || called {
 		t.Errorf("an absent page: %v, answered %t", err, called)
 	}
-	empty, err := rig.containers.Create(KindDigitalNote, NewDigitalNoteKind().Attrs(NewHeaderFold(""), Provenance{Companion: companionID}))
+	empty, err := rig.containers.Create(KindDigitalNote, NewDigitalNoteKind().Attrs(NewHeaderFold(""), Provenance{Companion: companionID}, domain.SieveBlock{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1886,7 +1887,7 @@ func newNotebook(t *testing.T, svc *InkService, title string, d *domain.NoteMeta
 
 // The notebooks source offers the Digital Notes a search asks for, in order of name, matched from
 // their .meta on the name they are called by, their summary, and their keywords and categories as
-// their tags; never on content, never for a folder, and never to a search for other kinds. Each is
+// their tags; on content only by a transcript, never for a folder, and never to a search for other kinds. Each is
 // durable, and says its type only when it is a diary chunk. It resolves a Digital Note as the block
 // source does, with its name and summary at container grain, and nothing else; a notebook keeps no
 // history, so an address pinned to a version of one is not found. An address of one of its pages
@@ -1985,6 +1986,99 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 		if node, err := source.Resolve(addr); !errors.Is(err, domain.ErrNodeNotFound) {
 			t.Errorf("Resolve(%s) = %+v, %v", addr.String(), node, err)
 		}
+	}
+}
+
+// A page's address resolves through the Router to the page, its Body its transcript's markdown, empty
+// without one, and the note's to its pages' transcripts in order; a transcript block is no leaf of the
+// notebook. A search that asks for content finds a notebook by a word in a page's transcript, ready or
+// stale, its Detail the page and the text around the match; not when content is not asked for, and
+// never by an attr name or a block id the stored transcript holds. A notebook holds its log, and each
+// page its image and its transcript's SVGs.
+func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
+	rig := newInkRig(t, nil)
+	svc := rig.svc
+	uuid := newNotebook(t, svc, "Kitchen", nil)
+	measured := domain.NewSieveBlock("prose", "", map[string]interface{}{"content": "The worktop is 2400 by 600"})
+	old := domain.NewSieveBlock("prose", "", map[string]interface{}{"content": "an older reading"})
+	if _, err := svc.containers.Update(uuid, func(b *domain.SieveBlock) {
+		note, _ := b.Attrs["note"].(map[string]interface{})
+		note["pages"] = []interface{}{
+			map[string]interface{}{"id": page(1).String()},
+			map[string]interface{}{"id": page(2).String(), "name": "Measurements", AttrTranscript: domain.Elements{measured},
+				AttrTranscriptKey: "k", AttrTranscriptStatus: "ready"},
+			map[string]interface{}{"id": page(3).String(), AttrTranscript: domain.Elements{old}, AttrTranscriptKey: "k", AttrTranscriptStatus: "stale"},
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	router := editor.NewRouter(NewNotebooks(svc, editor.NewBlockSource(svc.containers)))
+	content := domain.SearchFields{domain.SearchName, domain.SearchContent}
+
+	for _, tc := range []struct {
+		addr       domain.Address
+		kind, body string
+	}{
+		{domain.NewLeafAddress(uuid, page(2).String()), KindInkPage, "The worktop is 2400 by 600"},
+		{domain.NewLeafAddress(uuid, page(1).String()), KindInkPage, ""},
+		{domain.NewContainerAddress(uuid), KindDigitalNote, "The worktop is 2400 by 600\n\nan older reading"},
+	} {
+		node, err := router.Resolve(tc.addr)
+		if err != nil || node.Kind != tc.kind || node.Body != tc.body {
+			t.Errorf("Resolve(%s) = %s %q, %v", tc.addr.String(), node.Kind, node.Body, err)
+		}
+	}
+	if node, err := router.Resolve(domain.NewLeafAddress(uuid, measured.ID)); !errors.Is(err, domain.ErrNodeNotFound) {
+		t.Errorf("a transcript block resolved as a leaf of the notebook: %+v, %v", node, err)
+	}
+	c, err := svc.containers.Load(uuid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := block.GlobalRegistry().HeldAssets(c.Block(), domain.NewContainerAddress(uuid))
+	if !slices.Contains(held, StrokesKey) {
+		t.Errorf("the notebook holds %v, not its log", held)
+	}
+	drawn := newNotebook(t, svc, "Drawn", nil)
+	image, svg := "page-"+page(1).String()+"-k.png", "transcript-diagram.svg"
+	diagram := domain.NewSieveBlock("diagram", "", map[string]interface{}{"svgAsset": domain.NewLeafAddress(drawn, svg).String()})
+	if _, err := svc.containers.Update(drawn, func(b *domain.SieveBlock) {
+		note, _ := b.Attrs["note"].(map[string]interface{})
+		note["pages"] = []interface{}{map[string]interface{}{"id": page(1).String(), AttrPageImage: domain.NewLeafAddress(drawn, image).String(),
+			AttrTranscript: domain.Elements{diagram}, AttrTranscriptKey: "k", AttrTranscriptStatus: "ready"}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = svc.containers.Load(drawn); err != nil {
+		t.Fatal(err)
+	}
+	held = block.GlobalRegistry().HeldAssets(c.Block(), domain.NewContainerAddress(drawn))
+	if !slices.Contains(held, image) || !slices.Contains(held, svg) {
+		t.Errorf("a notebook whose page has an image and a diagram holds %v", held)
+	}
+	for _, tc := range []struct {
+		name     string
+		criteria domain.SearchCriteria
+		detail   string
+	}{
+		{"a word in page 2", domain.SearchCriteria{Terms: "2400", Fields: content}, "Page 2, Measurements · The worktop is 2400 by 600"},
+		{"a stale transcript", domain.SearchCriteria{Terms: "older reading", Fields: content}, "Page 3 · an older reading"},
+		{"content not asked for", domain.SearchCriteria{Terms: "2400", Fields: domain.SearchFields{domain.SearchName}}, ""},
+		{"an attr name", domain.SearchCriteria{Terms: AttrTranscriptStatus, Fields: content}, ""},
+		{"a block id", domain.SearchCriteria{Terms: measured.ID, Fields: content}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hits := router.Search(tc.criteria)
+			if tc.detail == "" {
+				if len(hits) != 0 {
+					t.Errorf("found %+v", hits)
+				}
+				return
+			}
+			if len(hits) != 1 || hits[0].Container() != uuid || hits[0].Detail != tc.detail || !hits[0].Matched.Has(domain.SearchContent) {
+				t.Errorf("hits %+v", hits)
+			}
+		})
 	}
 }
 
@@ -2454,4 +2548,91 @@ func TestInkService_ANoteNamedOnlyByLiveIsOffered(t *testing.T) {
 		t.Errorf("deleting the note being written: %v", err)
 	}
 	rig.stopPromptly()
+}
+
+// BenchmarkNotebooks_SearchContent is one content search over 50 notebooks of 50 transcribed pages of
+// about 2 KB each, the cost every keystroke in the sidebar search and the @ picker now pays.
+func BenchmarkNotebooks_SearchContent(b *testing.B) {
+	containers, _ := newTestContainers(b)
+	svc := NewInkService(nil, containers, NewNoteStaging(b.TempDir()), nil, nil, nil)
+	paragraph := strings.Repeat("The worktop runs the length of the east wall and the sink sits under the window. ", 25)
+	for n := range 50 {
+		pages := make([]interface{}, 50)
+		for p := range pages {
+			pages[p] = map[string]interface{}{"id": ident.New(), AttrTranscriptKey: "k", AttrTranscriptStatus: "ready",
+				AttrTranscript: domain.Elements{domain.NewSieveBlock("prose", "", map[string]interface{}{"content": paragraph})}}
+		}
+		attrs := NewDigitalNoteKind().Attrs(NewHeaderFold(""), Provenance{Companion: companionID, SourceID: testID(byte(n))}, domain.SieveBlock{})
+		attrs["note"].(map[string]interface{})["pages"] = pages
+		if _, err := containers.Create(KindDigitalNote, attrs); err != nil {
+			b.Fatal(err)
+		}
+	}
+	criteria := domain.SearchCriteria{Terms: "nowhere in any page", Fields: domain.SearchFields{domain.SearchName, domain.SearchContent}}
+	b.ResetTimer()
+	for b.Loop() {
+		svc.searchNotebooks(criteria)
+	}
+}
+
+// A notebook opens read-only: a patch, a retry and a replace aimed at one of its pages or at a block of a
+// page's transcript are refused and change nothing, and find is not offered in it.
+func TestNotebooks_RefuseEditsAtAPageOrATranscriptBlock(t *testing.T) {
+	rig := newInkRig(t, nil)
+	svc := rig.svc
+	uuid := newNotebook(t, svc, "Kitchen", nil)
+	measured := domain.NewSieveBlock("prose", "", map[string]interface{}{"content": "The worktop is 2400 by 600"})
+	if _, err := svc.containers.Update(uuid, func(b *domain.SieveBlock) {
+		note, _ := b.Attrs["note"].(map[string]interface{})
+		note["pages"] = []interface{}{map[string]interface{}{"id": page(1).String(), AttrTranscript: domain.Elements{measured},
+			AttrTranscriptKey: "k", AttrTranscriptStatus: "ready"}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ds, err := services.NewDocumentService(rig.st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	es := editor.NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	es.SetContainers(svc.containers)
+	t.Cleanup(es.CloseAll)
+	engine := editor.NewInspectionEngine(es)
+	engine.Register(editor.NewFindInspector(es), editor.ScopeDocument)
+	if err := es.Open(uuid); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	stored := func() int64 {
+		t.Helper()
+		c, err := svc.containers.Load(uuid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return int64(c.Version())
+	}
+	version := stored()
+
+	for _, target := range []struct{ name, id string }{{"a page", page(1).String()}, {"a transcript block", measured.ID}} {
+		for _, verb := range []struct {
+			name string
+			do   func(id string) error
+		}{
+			{"patch", func(id string) error {
+				return es.HandleBlockOp(uuid, block.BlockOp{Type: "update-block", BlockID: id, Kind: KindInkPage, Attrs: map[string]interface{}{"content": "x"}})
+			}},
+			{"retry", func(id string) error { return es.RetryBlockJob(uuid, id) }},
+			{"replace", func(id string) error {
+				return es.ReplaceText(uuid, domain.TextEdit{BlockID: id, Quote: "2400", Replacement: "2500", Grain: domain.GrainLiteral})
+			}},
+		} {
+			if err := verb.do(target.id); !errors.Is(err, editor.ErrNotDocument) {
+				t.Errorf("%s at %s: %v, want ErrNotDocument", verb.name, target.name, err)
+			}
+		}
+	}
+	if v := stored(); v != version {
+		t.Errorf("a refused edit wrote the notebook: version %d → %d", version, v)
+	}
+	if abilities := engine.AbilitiesOf(uuid); abilities == nil || abilities[domain.FeatureFind] {
+		t.Errorf("abilities in a notebook = %v, want find not offered", abilities)
+	}
 }

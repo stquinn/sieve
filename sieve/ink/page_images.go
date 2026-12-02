@@ -53,7 +53,8 @@ type PageImage struct {
 
 // PageImages makes the images of synced notes' pages and keeps them beside each note's log, one
 // per page: the image of page P drawn at key K is the asset page-{P}-{K}.png, and saving it
-// removes the page's images of other keys once K is the page's key at that moment. Saving an image
+// removes the page's images of other keys once K is the page's key at that moment. The image
+// answered for a page is named by its page's image attr. Saving an image
 // moves neither the block's version nor the log. It is safe for concurrent use.
 type PageImages struct {
 	notes  *InkService
@@ -93,7 +94,7 @@ func (p *PageImages) Image(ctx context.Context, uuid string, page int) (PageImag
 	}
 	asset := p.assetKey(drawing.Page, drawing.Key)
 	if img, ok := p.kept(uuid, asset, drawing.Key); ok {
-		return img, nil
+		return p.named(uuid, drawing.Page, img)
 	}
 	p.mu.Lock()
 	d, running := p.drawing[uuid+"/"+asset]
@@ -105,10 +106,23 @@ func (p *PageImages) Image(ctx context.Context, uuid string, page int) (PageImag
 	p.mu.Unlock()
 	select {
 	case <-d.done:
-		return d.image, d.err
+		if d.err != nil {
+			return d.image, d.err
+		}
+		return p.named(uuid, drawing.Page, d.image)
 	case <-ctx.Done():
 		return PageImage{}, ctx.Err()
 	}
+}
+
+// named sets img as the image of page of uuid, in its page's image attr, and answers it. Naming the
+// image it already names writes nothing.
+func (p *PageImages) named(uuid string, page link.ID, img PageImage) (PageImage, error) {
+	address := img.Address.String()
+	if err := p.notes.updatePage(uuid, page, func(pg *domain.SieveBlock) { pg.Attrs[AttrPageImage] = address }); err != nil {
+		return PageImage{}, err
+	}
+	return img, nil
 }
 
 // current is the page at index page of the note in uuid as it stands now, ready to draw.
