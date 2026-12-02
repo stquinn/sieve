@@ -117,6 +117,7 @@ func NewWsHandler(sp *sieve.ServiceProvider, broadcast *WorkspaceBroadcast, toke
 		protocol.TypeSetPresenting:         h.handleSetPresenting,
 		protocol.TypeInkPage:               h.handleInkPage,
 		protocol.TypeInkKeepDrawing:        h.handleInkKeepDrawing,
+		protocol.TypeInkPageViewed:         h.handleInkPageViewed,
 		protocol.TypeInkOpenOnTablet:       h.handleInkOpenOnTablet,
 		protocol.TypeInkTranscript:         h.handleInkTranscript,
 		protocol.TypeInkTranscribePage:     h.handleInkTranscribePage,
@@ -693,6 +694,19 @@ func (h *WsHandler) handleInkKeepDrawing(f inboundFrame) {
 	}
 	if stream := h.inkStream(); stream != nil {
 		stream.keepDrawing(f.uuid, msg)
+	}
+}
+
+// handleInkPageViewed tells the page transcripts that the reader has stayed on a page of this
+// channel's Digital Note; it is not answered.
+func (h *WsHandler) handleInkPageViewed(f inboundFrame) {
+	var msg protocol.InkPageViewedFrame
+	if err := json.Unmarshal(f.raw, &msg); err != nil {
+		h.refuse(f, protocol.TypeInkPageViewed, err)
+		return
+	}
+	if stream := h.inkStream(); stream != nil {
+		stream.pageViewed(f.uuid, msg)
 	}
 }
 

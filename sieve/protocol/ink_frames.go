@@ -69,6 +69,15 @@ type InkKeepDrawingFrame struct {
 	Drawing string `json:"drawing" doc:"the page as an SVG document, whose root element carries data-ink-key, this key, and then data-ink-renderer, the version of the renderer that drew it"`
 }
 
+// InkPageViewedFrame says the reader has stayed on one page of this channel's Digital Note for a
+// while, in Page view with the window showing. It is not answered: when the page is due a transcript
+// and pages are transcribed without being asked, it is transcribed, and that arrives as any
+// transcript's progress does.
+type InkPageViewedFrame struct {
+	Type   string `json:"type"`
+	PageID string `json:"pageId" doc:"the page looked at, as the block's note.pages lists it"`
+}
+
 // NewInkPageRefusedFrame builds the answer to an ink-page that names no page there is.
 func NewInkPageRefusedFrame(opID, pageID string, err error) InkPageContentFrame {
 	return InkPageContentFrame{Type: TypeInkPageContent, OpID: opID, PageID: pageID, Error: err.Error()}

@@ -1420,7 +1420,8 @@ func transcriptOf(t *testing.T, frame map[string]interface{}) string {
 // transcript's start and end pushed with the answer to the transcribe request between, ready with its blocks when
 // asked again, and stale once a stroke lands on the page. New document answers a document of its
 // own, named for the note and the page, holding the transcript's blocks, and leaves the note's
-// transcript as it was. A page that is no id, and a channel holding no note, are refused.
+// transcript as it was. The stale page looked at (ink-page-viewed) is transcribed again. A page
+// that is no id, and a channel holding no note, are refused.
 func TestWS_InkTranscript_IsAskedTranscribedHeardAndCopied(t *testing.T) {
 	block.RegisterProcessor(&processors.ProseProcessor{})
 	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
@@ -1499,6 +1500,16 @@ func TestWS_InkTranscript_IsAskedTranscribedHeardAndCopied(t *testing.T) {
 	closeAndSettle(d)
 	if got := ask(protocol.TypeInkTranscript); transcriptOf(t, got) != "stale running=false prose,diagram" {
 		t.Errorf("the note's transcript after New document: %v", got)
+	}
+
+	send(t, c, `{"type":"ink-page-viewed","pageId":"`+inkPage1.String()+`"}`)
+	for {
+		if got := readUntil(t, c, protocol.TypeInkTranscriptChanged, 5*time.Second); transcriptOf(t, got) == "ready running=false prose,diagram" {
+			break
+		}
+	}
+	if transcriber.count() != 2 {
+		t.Errorf("a stale page looked at was transcribed %d times in all, want 2", transcriber.count())
 	}
 
 	send(t, c, `{"type":"ink-transcript","opId":"op-x","pageId":"first"}`)

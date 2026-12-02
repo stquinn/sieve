@@ -47,6 +47,7 @@ alone, so the token appears in no response header.
 | `ink-keep-drawing` | `protocol.InkKeepDrawingFrame` | — | InkKeepDrawingFrame hands over the drawing of one page of this channel's Digital Note, for the next asker of the page to be answered with while the note stands as it did. |
 | `ink-open-on-tablet` | `protocol.InkOpenOnTabletFrame` | `opId` | InkOpenOnTabletFrame asks the tablet this channel's Digital Note came from to open it at a page. |
 | `ink-page` | `protocol.InkPageFrame` | `opId` | InkPageFrame asks for one page of this channel's Digital Note as it is drawn now. |
+| `ink-page-viewed` | `protocol.InkPageViewedFrame` | — | InkPageViewedFrame says the reader has stayed on one page of this channel's Digital Note for a while, in Page view with the window showing. |
 | `ink-transcribe-page` | `protocol.InkTranscribePageFrame` | `opId` | InkTranscribePageFrame asks for one page of this channel's Digital Note to be transcribed, unless it has a transcript of what it holds now or is being transcribed. |
 | `ink-transcript` | `protocol.InkTranscriptFrame` | `opId` | InkTranscriptFrame asks what is known of the transcript of one page of this channel's Digital Note. |
 | `ink-transcript-document` | `protocol.InkTranscriptDocumentFrame` | `opId` | InkTranscriptDocumentFrame asks for a new document made from the transcript of one page of this channel's Digital Note: an ordinary untitled note holding a copy of the transcript's blocks, linked to nothing. |
@@ -290,6 +291,15 @@ InkPageFrame asks for one page of this channel's Digital Note as it is drawn now
 | `opId` | `string` | no | echoed on the ink-page-content reply |
 | `pageId` | `string` | yes | the page's id, as the block's note.pages lists it; empty asks of the note alone, which has no page to answer with and is refused, syncing while the note has no published log |
 | `renderer` | `string` | no | the version of the asker's ink renderer; present when the asker takes, in place of the page, a drawing of it that renderer kept |
+
+#### `ink-page-viewed` — client → server
+
+InkPageViewedFrame says the reader has stayed on one page of this channel's Digital Note for a while, in Page view with the window showing.
+
+| Field | Go type | Required | Description |
+|---|---|---|---|
+| `type` | `string` | yes |  |
+| `pageId` | `string` | yes | the page looked at, as the block's note.pages lists it |
 
 #### `ink-transcribe-page` — client → server
 

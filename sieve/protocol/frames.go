@@ -59,6 +59,7 @@ const (
 	TypeSetPresenting         = "set-presenting"
 	TypeInkPage               = "ink-page"
 	TypeInkKeepDrawing        = "ink-keep-drawing"
+	TypeInkPageViewed         = "ink-page-viewed"
 	TypeInkOpenOnTablet       = "ink-open-on-tablet"
 	TypeInkTranscript         = "ink-transcript"
 	TypeInkTranscribePage     = "ink-transcribe-page"
