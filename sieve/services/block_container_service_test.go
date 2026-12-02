@@ -2,6 +2,7 @@ package services_test
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"sieve/ident"
@@ -710,4 +712,65 @@ func TestAssetService_KeepsAFileForAnOwnerNamedByUUID(t *testing.T) {
 			t.Error("OwnedKeys for an unknown owner succeeded")
 		}
 	})
+}
+
+// Update edits the block as stored: concurrent Updates and SaveMetas each keep
+// what the others wrote, and an Update that changes nothing writes nothing, moves
+// no version and tells no listener.
+func TestBlockContainer_UpdateStartsFromWhatIsStored(t *testing.T) {
+	containers, st := newTestContainers(t)
+	c, err := containers.Create(facedKind, map[string]interface{}{"title": "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const n = 8
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if _, err := containers.Update(c.UUID(), func(b *domain.SieveBlock) { b.Attrs[fmt.Sprintf("u%d", i)] = "set" }); err != nil {
+				t.Errorf("Update %d: %v", i, err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if _, err := containers.SaveMeta(c.UUID(), func(m domain.DocumentMeta) { m.All()[fmt.Sprintf("m%d", i)] = "set" }); err != nil {
+				t.Errorf("SaveMeta %d: %v", i, err)
+			}
+		}()
+	}
+	wg.Wait()
+	reloaded, err := reopen(t, st).Load(c.UUID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range n {
+		if reloaded.Block().Attrs[fmt.Sprintf("u%d", i)] != "set" || reloaded.Storable().Meta()[fmt.Sprintf("m%d", i)] != "set" {
+			t.Fatalf("Update or SaveMeta %d was lost: attrs %v, meta %v", i, reloaded.Block().Attrs, reloaded.Storable().Meta())
+		}
+	}
+	if reloaded.Version() != c.Version()+n {
+		t.Errorf("%d Updates moved the version %d → %d", n, c.Version(), reloaded.Version())
+	}
+
+	heard := &refreshes{}
+	containers.SetChangeListener(heard)
+	same, err := containers.Update(c.UUID(), func(b *domain.SieveBlock) { b.Attrs["u0"] = "set" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if same.Version() != reloaded.Version() || len(heard.uuids) != 0 {
+		t.Errorf("an Update that changed nothing moved the version %d → %d or told %v", reloaded.Version(), same.Version(), heard.uuids)
+	}
+	changed, err := containers.Update(c.UUID(), func(b *domain.SieveBlock) { b.Attrs["title"] = "b" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed.Version() != reloaded.Version()+1 || changed.Storable().Meta()["sticky_title"] != "b" || len(heard.uuids) != 1 {
+		t.Errorf("an Update gave version %d, face %v, told %v", changed.Version(), changed.Storable().Meta(), heard.uuids)
+	}
+	if _, err := containers.Update(missingUUID, func(*domain.SieveBlock) {}); !errors.Is(err, domain.ErrNotBlockContainer) {
+		t.Errorf("Update of no container: %v", err)
+	}
 }
