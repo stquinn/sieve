@@ -530,9 +530,12 @@ Nothing in it edits, removes, reorders, extracts or files an exchange, and nothi
 - **Actions.** Each message has Copy and Quote, in the row with its time. They show on pointer
   hover **or** keyboard focus of that message, and stay shown on the latest answer; both paths are
   required, and the actions stay in the tab order while hidden, so focusing one shows them. Copy
-  on a question copies its text; on an answer, the whole answer as markdown. Each block of an
+  on a question copies the question; on an answer, the whole answer. Each block of an
   answer has its own Copy, shown while that block is hovered or focused, whatever the message is
-  doing; one click copies that block. Retry is offered on the answer of an exchange whose job
+  doing; one click copies that block. A copy holding a Sieve block is those blocks, so pasting it
+  into a note makes the same blocks with everything they hold (a diagram's title and engine
+  included), and pasting it anywhere else gives their markdown; a copy of prose alone is its
+  markdown. Retry is offered on the answer of an exchange whose job
   failed or timed out, and asks it again.
 - **Quote.** Quote on a message is an action, and every press is a quote: it quotes the text
   selected inside that message when the selection lies within it, otherwise its opening (about

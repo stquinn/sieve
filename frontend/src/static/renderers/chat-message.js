@@ -55,9 +55,9 @@ import { ContractViolation } from '../contract/sieve-block.js'
 /**
  * What a message reports, one callback per intent.
  * @typedef {object} MessageIntents
- * @property {(text: string) => void} copy   put this text on the clipboard: the
- *   whole message as markdown from the message's Copy, one block's from that
- *   block's
+ * @property {(text: string, blocks: ReadonlyArray<QuestionElement>) => void} copy
+ *   put this on the clipboard, as markdown and as the blocks it is the markdown
+ *   of: the whole message from the message's Copy, one block from that block's
  * @property {(quote: MessageQuote) => void} quote   quote this message
  * @property {(exchangeId: string) => void} [retry]   run this exchange's job
  *   again; required of an answer, which offers it only once its status is ERROR
@@ -144,6 +144,7 @@ export class ChatMessage {
   /** @type {string} */ #exchangeId = ''
   /** @type {string|null} the blocks last drawn, serialized */ #drawn = null
   /** @type {string} the message as markdown, what Copy and an unselected Quote read */ #text = ''
+  /** @type {ReadonlyArray<QuestionElement>} the blocks #text is the markdown of */ #blocks = []
   /** @type {Date|null} */ #at = null
   /** @type {boolean} */ #answering = false
   /** @type {Date|null} when the exchange was asked */ #askedAt = null
@@ -201,7 +202,7 @@ export class ChatMessage {
 
     this.#time = /** @type {HTMLTimeElement} */ (ChatMessage.#part('time', 'time'))
     this.#actions = ChatMessage.#part('div', 'actions')
-    const copy = this.#iconButton('copy', side === ChatMessage.Side.QUESTION ? 'Copy question' : 'Copy answer', () => this.#intents.copy(this.#text))
+    const copy = this.#iconButton('copy', side === ChatMessage.Side.QUESTION ? 'Copy question' : 'Copy answer', () => this.#intents.copy(this.#text, this.#blocks))
     const quote = this.#iconButton('quote', 'Quote in your next question', () => this.#intents.quote({ exchangeId: this.#exchangeId, side: this.#side, text: this.#quotedText() }))
     this.#actions.append(copy, quote)
     this.#meta = ChatMessage.#part('div', 'meta')
@@ -324,6 +325,7 @@ export class ChatMessage {
     if (key === this.#drawn) return
     this.#drawn = key
     this.#text = AiBlockRenderer.answerMarkdown(slots.body)
+    this.#blocks = slots.body
     const media = drawn.filter((el) => ChatMessage.MEDIA_KINDS.includes(el.kind))
     const spoken = drawn.filter((el) => !ChatMessage.MEDIA_KINDS.includes(el.kind))
     const mediaEl = /** @type {HTMLElement} */ (this.#media)
@@ -346,11 +348,12 @@ export class ChatMessage {
     if (key === this.#drawn) return
     this.#drawn = key
     this.#text = AiBlockRenderer.answerMarkdown(blocks)
+    this.#blocks = blocks
     this.#body.hidden = this.#view.fill(this.#body, blocks) === 0
     const rows = Array.from(this.#body.children).filter((row) => row.classList.contains('ai-block__element'))
     rows.forEach((row, i) => {
       const element = blocks[i]
-      row.appendChild(this.#iconButton('block-copy', 'Copy this block', () => this.#intents.copy(AiBlockRenderer.answerMarkdown([element]))))
+      row.appendChild(this.#iconButton('block-copy', 'Copy this block', () => this.#intents.copy(AiBlockRenderer.answerMarkdown([element]), [element])))
     })
   }
 

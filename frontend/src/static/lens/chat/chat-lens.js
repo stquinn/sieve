@@ -20,6 +20,7 @@ import { SurfaceEvent } from '../abstract-surface.js'
 import { LensCapability } from '../../contract/lens-capabilities.js'
 import { ContractViolation } from '../../contract/sieve-block.js'
 import { ActionStatus } from '../../renderers/action-status.js'
+import { BlockClipboard } from '../../renderers/copy-block.js'
 import { QuestionList } from '../../renderers/question-list.js'
 import { ButtonGroup, ToolbarButton, ToolbarField, ToolbarLabel, ToolbarPlace } from '../../renderers/toolbar-button.js'
 import { ChatThreadSurface } from './chat-thread-surface.js'
@@ -260,12 +261,16 @@ export class ChatLens extends AbstractEditor {
   retry(exchangeId) { this.provider.requestRetry(exchangeId) }
 
   /**
-   * Puts `text` on the clipboard. Called from a control's click, which is the
-   * user gesture the clipboard requires.
+   * Puts `text` on the clipboard, and with it the blocks it is the text of: a
+   * paste into a note then makes those blocks, with everything they hold, and a
+   * paste anywhere else is the text. Prose alone is its text. Called from a
+   * control's click, which is the user gesture the clipboard requires.
    * @param {string} text
+   * @param {ReadonlyArray<import('../../renderers/question-list.js').QuestionElement>} blocks
    * @returns {Promise<void>} settles once the clipboard took it or refused
    */
-  copy(text) {
+  copy(text, blocks) {
+    if (BlockClipboard.copyBlocks(text, blocks, this.uuid)) return Promise.resolve()
     const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : null
     if (!clipboard || typeof clipboard.writeText !== 'function') return Promise.resolve()
     return clipboard.writeText(text).catch((err) => { console.warn('[chat] the clipboard did not take the copy', err) })

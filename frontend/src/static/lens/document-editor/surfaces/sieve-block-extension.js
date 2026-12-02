@@ -74,6 +74,7 @@ import { BlockIdentity } from '../../../renderers/block-identity.js'
 import { labelForAction } from '../../../renderers/action-label.js'
 import { expandBlock } from '../../../ui/media-lightbox.js'
 import { HeaderBar } from '../../../renderers/header-bar.js'
+import { BlockClipboard } from '../../../renderers/copy-block.js'
 import { SieveBlock } from '../../../contract/sieve-block.js'
 import { BlockSelection } from '../block-selection.js'
 
@@ -152,20 +153,21 @@ export var HOST_BODY_SYNC = 'sieve-md-sync'
 
 // The universal "sieve/<kind>" view every block exposes: its attrs as a JSON map.
 // The backend keys off the kind and reads the attrs.
-function sieveFrameworkEntry(node) {
-  return { mimeType: 'sieve/' + node.attrs.kind, content: JSON.stringify(sieveBlockAttrs(node)) }
+function sieveFrameworkEntry(node, container) {
+  return BlockClipboard.viewOf(node.attrs.kind, sieveBlockAttrs(node), container)
 }
 
 // The ContentEntry array describing a sieve block: the renderer's own custom views
 // PLUS the framework's sieve/<kind> view. Both the context-menu extraction push and
 // the clipboard copy path use this, so the backend always receives the same two.
-export function sieveBlockEntries(node, renderer) {
+// `container`, when given, is the document the block is copied out of.
+export function sieveBlockEntries(node, renderer, container) {
   var entries = []
   if (renderer && typeof renderer.asContentEntry === 'function') {
     var custom = renderer.asContentEntry(node)
     if (custom && custom.length) entries = entries.concat(custom)
   }
-  entries.push(sieveFrameworkEntry(node))
+  entries.push(sieveFrameworkEntry(node, container))
   return entries
 }
 
