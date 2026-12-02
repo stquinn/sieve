@@ -57,13 +57,13 @@ export const codeStyles = /* css */ `
   }
 
   .code-block__title-input::placeholder {
-    color: var(--theme-fg3);
+    color: var(--theme-muted);
   }
 
   .code-block__title-input:hover,
   .code-block__title-input:focus {
     border-color: var(--theme-border2);
-    background: var(--theme-bgLight);
+    background: var(--theme-bgAlt);
   }
 
   .sieve-block--code .sieve-block__body {

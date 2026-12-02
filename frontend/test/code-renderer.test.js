@@ -25,6 +25,9 @@ function installBareThemeVars() {
   el.textContent = `
     :root {
       --theme-bgDark: #16161e;
+      --theme-bgAlt: #1e2030;
+      --theme-border2: #3b4261;
+      --theme-muted: #565f89;
       --theme-aiBlockBorder: rgba(122, 162, 247, 0.28);
       --theme-gutterLineColor: #3b4261;
       --theme-lineNumberColor: #565f89;
