@@ -1,6 +1,7 @@
 package ink
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"sieve/ident"
 	"sieve/sieve/block"
@@ -497,6 +499,101 @@ func TestPageTranscripts_TheStatusIsKeptInThePage(t *testing.T) {
 	}
 }
 
+// A page nothing could be read from is transcribed: it is ready at its key and not asked about again
+// until it changes, when it is stale like any other.
+func TestPageTranscripts_APageWithNothingToReadIsTranscribedOnce(t *testing.T) {
+	rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+	rig.transcriber.set(func(f *fakeTranscriber) { f.transcript = domain.PageTranscript{} })
+	for range 2 {
+		if st := rig.transcribeAndWait(page(1)); st.Status != TranscriptReady || st.Key != rig.key(page(1)) || len(st.Blocks) != 0 {
+			t.Fatalf("a page with nothing on it: %+v", st)
+		}
+	}
+	if calls := rig.transcriber.calls(); len(calls) != 1 {
+		t.Errorf("the transcriber was asked %d times of one page", len(calls))
+	}
+	rig.append(strokeAdd(page(1), stroke(2)))
+	if err := rig.replica.Settle(); err != nil {
+		t.Fatal(err)
+	}
+	if st, stored := rig.transcript(page(1)), rig.pageAttrs(page(1))[AttrTranscriptStatus]; st.Status != TranscriptStale || stored != "stale" {
+		t.Errorf("written on since: %s, stored %v", st.Status, stored)
+	}
+}
+
+// A note's title changed on the tablet leaves its pages as they were drawn, so their transcripts are
+// ready, whatever the stored status says, and transcribing one again asks for nothing.
+func TestPageTranscripts_ARenamedNoteKeepsItsTranscriptsReady(t *testing.T) {
+	rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+	was := rig.transcribeAndWait(page(1))
+	rig.append(header("Kitchen"))
+	if st := rig.transcript(page(1)); st.Status != TranscriptReady || st.Key != was.Key {
+		t.Errorf("after a rename: %+v", st)
+	}
+	if _, err := rig.transcripts.Transcribe(rig.uuid(), page(1)); err != nil || len(rig.transcriber.calls()) != 1 {
+		t.Errorf("transcribed again: %v, %d calls", err, len(rig.transcriber.calls()))
+	}
+	if stored := rig.pageAttrs(page(1))[AttrTranscriptStatus]; stored != "ready" {
+		t.Errorf("stored status %v", stored)
+	}
+}
+
+// The replica's saves, transcripts being kept, images being named, the opening pass and readers run
+// together and all finish: an edit passed to Update takes no lock the replica holds while it calls it.
+// No page that changed after it was transcribed is left ready.
+func TestPageTranscripts_ReplicaSavesAndTranscriptsRunTogether(t *testing.T) {
+	rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), pageAdd(page(2), 1, nil, link.BoundsFixed),
+		strokeAdd(page(1), stroke(1)), strokeAdd(page(2), stroke(2)))
+	at := func(i int) link.ID { return page(byte(1 + i%2)) }
+	var wg sync.WaitGroup
+	repeat := func(n int, f func(i int)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range n {
+				f(i)
+			}
+		}()
+	}
+	repeat(40, func(i int) {
+		rig.append(strokeAdd(at(i), stroke(byte(10+i))))
+		if i%5 == 0 {
+			if err := rig.replica.Settle(); err != nil {
+				t.Errorf("Settle: %v", err)
+			}
+		}
+	})
+	repeat(40, func(i int) {
+		if _, err := rig.transcripts.Transcribe(rig.uuid(), at(i)); err != nil {
+			t.Errorf("Transcribe: %v", err)
+		}
+	})
+	repeat(40, func(i int) {
+		if _, err := rig.images.Image(context.Background(), rig.uuid(), i%2); err != nil {
+			t.Errorf("Image: %v", err)
+		}
+	})
+	repeat(10, func(int) { rig.transcripts.Reconcile() })
+	repeat(40, func(i int) { rig.svc.noteAttrs(rig.uuid()) })
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Minute):
+		t.Fatal("the replica and the transcripts wait on each other")
+	}
+	waitFor(t, func() bool { return !rig.transcript(page(1)).Running && !rig.transcript(page(2)).Running })
+	if err := rig.replica.Settle(); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []link.ID{page(1), page(2)} {
+		pg := rig.pageAttrs(p)
+		if status := pg[AttrTranscriptStatus]; status == "running" || (status == "ready" && pg[AttrTranscriptKey] != rig.key(p)) {
+			t.Errorf("page %s ends %v at key %v, its key now %s", p, status, pg[AttrTranscriptKey], rig.key(p))
+		}
+	}
+}
+
 // The pass made when a library opens moves an older Sieve's transcript files into their pages, with their
 // block ids, ready at the page's key and stale at an older one, preferring the file at the page's key, and
 // then deletes them; it deletes a page's leftover files, leaves a file that does not parse or names no page
@@ -536,6 +633,7 @@ func TestPageTranscripts_ReconcileMovesKeptTranscriptsIntoTheirPages(t *testing.
 	}
 	if err := rig.svc.updatePage(rig.uuid(), page(4), func(p *domain.SieveBlock) {
 		p.SetElements(AttrTranscript, transcript)
+		p.Attrs[AttrTranscriptKey] = "4444444444444444"
 		p.Attrs[AttrTranscriptStatus] = "running"
 	}); err != nil {
 		t.Fatal(err)

@@ -737,7 +737,9 @@ func (r *NoteReplica) load(uuid string) error {
 		logger.Warn("ink: a note's log is damaged", "container", uuid, "seq", cursor.Seq, "synced", synced, "unread", len(log)-read)
 		return r.rewind(math.MaxUint32)
 	}
-	r.touchPast(log, uint32(synced))
+	if uint32(synced) < cursor.Seq {
+		r.touchPast(log, uint32(synced))
+	}
 	staged, err := r.owner.staging.Resume(uuid, cursor)
 	if err != nil {
 		logger.Warn("ink: a staged catch-up could not be resumed", "container", uuid, "err", err.Error())

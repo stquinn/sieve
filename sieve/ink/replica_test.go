@@ -999,7 +999,7 @@ func TestReplica_MarksWrittenPagesDueAndKeepsWhatWasDerived(t *testing.T) {
 	}
 
 	rig.setPage(page(1), map[string]interface{}{AttrTranscriptStatus: "ready"})
-	rig.setPage(page(2), map[string]interface{}{AttrTranscript: transcript, AttrTranscriptStatus: "failed", AttrTranscriptError: "no"})
+	rig.setPage(page(2), map[string]interface{}{AttrTranscript: transcript, AttrTranscriptKey: "k2", AttrTranscriptStatus: "failed", AttrTranscriptError: "no"})
 	appendRecord(all[6])
 	if p1, p2 := rig.pageAttrs(page(1)), rig.pageAttrs(page(2)); p1[AttrTranscriptStatus] != "stale" || p2[AttrTranscriptStatus] != "stale" || p2[AttrTranscriptError] != nil {
 		t.Errorf("a header did not mark every page: %v %v", p1, p2)

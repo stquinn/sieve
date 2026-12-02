@@ -392,6 +392,8 @@ func (r *PageTranscripts) keep(uuid string, page link.ID, key string, blocks []d
 }
 
 // state is what is known of the transcript of page of uuid, whose key is key now, as its page holds it.
+// A transcript of key is ready even in a page stored as stale: a record marks every page it may have
+// changed without working out a key (NoteReplica.touch).
 func (r *PageTranscripts) state(uuid string, page link.ID, key string) Transcript {
 	st := Transcript{Page: page, Status: TranscriptNone, Available: true}
 	if r.transcriber.Tier() == domain.TierDumb {
@@ -399,13 +401,13 @@ func (r *PageTranscripts) state(uuid string, page link.ID, key string) Transcrip
 	}
 	if pg, ok := r.notes.storedPage(uuid, page); ok {
 		st.Failed = pg.StringAttr(AttrTranscriptError)
-		if children := NewInkPageKind().Children(&pg); len(children) > 0 {
+		if kind := NewInkPageKind(); kind.Transcribed(&pg) {
 			st.Key = pg.StringAttr(AttrTranscriptKey)
-			for _, b := range children {
+			for _, b := range kind.Children(&pg) {
 				st.Blocks = append(st.Blocks, *b)
 			}
 			st.Status = TranscriptStale
-			if st.Key == key && pg.StringAttr(AttrTranscriptStatus) != string(TranscriptStale) {
+			if st.Key == key {
 				st.Status = TranscriptReady
 			}
 		}
@@ -534,7 +536,7 @@ func (r *PageTranscripts) reconcile(uuid string) error {
 		if at := slices.Index(names, "transcript-"+id+"-"+keys[id]+".json"); at > 0 {
 			names[0], names[at] = names[at], names[0]
 		}
-		has := len(NewInkPageKind().Children(&pg)) > 0
+		has := NewInkPageKind().Transcribed(&pg)
 		for _, name := range names {
 			kept, ok := r.readKept(c, name)
 			if !ok {
@@ -575,7 +577,7 @@ func (r *PageTranscripts) reconcile(uuid string) error {
 					return
 				}
 				delete(p.Attrs, AttrTranscriptStatus)
-				if len(NewInkPageKind().Children(p)) > 0 {
+				if NewInkPageKind().Transcribed(p) {
 					p.Attrs[AttrTranscriptStatus] = string(TranscriptStale)
 				}
 			})

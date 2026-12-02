@@ -292,7 +292,7 @@ the tablet removes loses them:
 |---|---|---|
 | `image` | `PageImages` | the absolute address of the page's image, `page-{pageId}-{key}.png` |
 | `transcript` | `PageTranscripts` | the transcript: `prose` and `diagram` blocks as elements, in the page's order, ids minted by `ident.New` |
-| `transcript_key` | `PageTranscripts` | the page key the transcript is of |
+| `transcript_key` | `PageTranscripts` | the page key the transcript is of; a page that has it is transcribed, even when nothing was found on it |
 | `transcript_status` | `PageTranscripts`; replication sets it due | `running`, `ready`, `failed` or `stale`; absent for a page never transcribed |
 | `transcript_error` | `PageTranscripts` | what the last failure said |
 

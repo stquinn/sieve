@@ -17,7 +17,8 @@ const (
 	AttrPageImage = "image"
 	// AttrTranscript is the page's transcript, its elements in the page's order.
 	AttrTranscript = "transcript"
-	// AttrTranscriptKey is the page key the transcript is of.
+	// AttrTranscriptKey is the page key the transcript is of. A page that has it has been transcribed,
+	// whether or not anything was found on it (InkPageKind.Transcribed).
 	AttrTranscriptKey = "transcript_key"
 	// AttrTranscriptStatus is a TranscriptStatus: ready, stale, running or failed; absent for a page
 	// never transcribed.
@@ -103,6 +104,12 @@ func (k InkPageKind) BuildContext(domain.SieveBlock, block.ContainerView, map[st
 	return block.AIContext{}
 }
 
+// Transcribed reports whether page has a transcript, one with nothing in it included: a page
+// nothing could be read from is transcribed, and is not asked about again until it changes.
+func (k InkPageKind) Transcribed(page *domain.SieveBlock) bool {
+	return page.StringAttr(AttrTranscriptKey) != ""
+}
+
 // MarkDue sets page due to be transcribed again when its transcript is ready or failed: stale when
 // it has a transcript, otherwise with no status, and with no error either way. A page that is stale,
 // running or has no status is left as it is.
@@ -113,7 +120,7 @@ func (k InkPageKind) MarkDue(page *domain.SieveBlock) {
 		return
 	}
 	delete(page.Attrs, AttrTranscriptError)
-	if len(k.Children(page)) == 0 {
+	if !k.Transcribed(page) {
 		delete(page.Attrs, AttrTranscriptStatus)
 		return
 	}
