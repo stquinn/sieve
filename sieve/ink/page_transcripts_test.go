@@ -684,3 +684,139 @@ func TestPageTranscripts_ReconcileMovesKeptTranscriptsIntoTheirPages(t *testing.
 		t.Errorf("a second pass wrote the block: version %d → %d", version, v)
 	}
 }
+
+// autoRig is a transcriptsRig whose service reads its settings from a state service, with pages
+// transcribed without being asked when auto is true, and whose transcriber is at tier.
+func newAutoRig(t *testing.T, auto bool, tier domain.Tier, records ...link.Record) *transcriptsRig {
+	t.Helper()
+	rig := newTranscriptsRig(t, records...)
+	state, err := services.NewStateService(rig.st, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := state.LoadSettings()
+	settings.Ink = settings.Ink.WithAutoTranscribe(auto)
+	if err := state.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	rig.svc.settings = state
+	rig.transcriber.set(func(f *fakeTranscriber) { f.tier = tier })
+	return rig
+}
+
+// trigger is one way a page is transcribed without being asked; it answers what NoteSettled
+// answered, or true for PageViewed.
+type trigger struct {
+	name string
+	fire func(rig *transcriptsRig, p link.ID) bool
+}
+
+var autoTriggers = []trigger{
+	{"settled", func(rig *transcriptsRig, _ link.ID) bool { return rig.transcripts.NoteSettled(rig.uuid(), 1) }},
+	{"viewed", func(rig *transcriptsRig, p link.ID) bool {
+		if err := rig.transcripts.PageViewed(rig.uuid(), p); err != nil {
+			rig.t.Errorf("PageViewed: %v", err)
+		}
+		return true
+	}},
+}
+
+// drained waits until no job is queued or running.
+func (rig *transcriptsRig) drained() {
+	rig.t.Helper()
+	waitFor(rig.t, func() bool { return len(rig.tracker.Active())+len(rig.tracker.Queued()) == 0 })
+}
+
+// A page is due a transcript without being asked, by either trigger, when it has ink and its stored
+// status is absent or stale; a ready, running or failed page, or one with no ink, is not. The
+// note's other page is ready, so a settled note transcribes only the page under test.
+func TestPageTranscripts_TranscribesADuePageWithoutBeingAsked(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		page      link.ID
+		status    TranscriptStatus
+		submitted bool
+	}{
+		{"absent, with ink", page(1), "", true},
+		{"stale, with ink", page(1), TranscriptStale, true},
+		{"ready", page(1), TranscriptReady, false},
+		{"running", page(1), TranscriptRunning, false},
+		{"failed", page(1), TranscriptFailed, false},
+		{"no ink", page(2), "", false},
+	} {
+		for _, tr := range autoTriggers {
+			t.Run(tr.name+"/"+tc.name, func(t *testing.T) {
+				rig := newAutoRig(t, true, domain.TierSmart, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed),
+					pageAdd(page(2), 1, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+				set := map[link.ID]TranscriptStatus{tc.page: tc.status}
+				if tc.page != page(1) {
+					set[page(1)] = TranscriptReady
+				}
+				for p, status := range set {
+					if status == "" {
+						continue
+					}
+					if err := rig.svc.updatePage(rig.uuid(), p, func(pg *domain.SieveBlock) {
+						pg.Attrs[AttrTranscriptStatus] = string(status)
+						pg.Attrs[AttrTranscriptKey] = "earlier"
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if !tr.fire(rig, tc.page) {
+					t.Error("a settled note was not dealt with")
+				}
+				rig.drained()
+				if got := len(rig.transcriber.calls()) == 1; got != tc.submitted {
+					t.Errorf("transcribed %d times, want submitted=%t", len(rig.transcriber.calls()), tc.submitted)
+				}
+				if !tc.submitted {
+					if got := rig.pageAttrs(tc.page)[AttrTranscriptStatus]; got != nil && got != string(tc.status) {
+						t.Errorf("status became %v, want %q kept", got, tc.status)
+					}
+				}
+			})
+		}
+	}
+}
+
+// With no AI configured, or the setting off, neither trigger submits anything or changes a page's
+// status, and a settled note is dealt with. With nothing connected that can draw, a settled note
+// submits nothing, marks no page failed and is not dealt with.
+func TestPageTranscripts_NothingIsTranscribedUnaskedWhenItCannotBe(t *testing.T) {
+	records := []link.Record{header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1))}
+	for _, tc := range []struct {
+		name    string
+		auto    bool
+		tier    domain.Tier
+		drawer  bool
+		settled bool
+	}{
+		{"no AI", true, domain.TierDumb, true, true},
+		{"the setting off", false, domain.TierSmart, true, true},
+		{"no drawer", true, domain.TierSmart, false, false},
+	} {
+		for _, tr := range autoTriggers {
+			if !tc.drawer && tr.name == "viewed" {
+				continue
+			}
+			t.Run(tr.name+"/"+tc.name, func(t *testing.T) {
+				rig := newAutoRig(t, tc.auto, tc.tier, records...)
+				if !tc.drawer {
+					rig.images = NewPageImages(rig.svc, nil)
+					rig.transcripts.images = rig.images
+				}
+				if got := tr.fire(rig, page(1)); got != tc.settled {
+					t.Errorf("dealt with = %t, want %t", got, tc.settled)
+				}
+				rig.drained()
+				if calls := rig.transcriber.calls(); len(calls) != 0 {
+					t.Errorf("transcribed %d times", len(calls))
+				}
+				if got, ok := rig.pageAttrs(page(1))[AttrTranscriptStatus]; ok {
+					t.Errorf("the page's status became %v", got)
+				}
+			})
+		}
+	}
+}
