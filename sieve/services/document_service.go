@@ -546,21 +546,9 @@ func (ds *DocumentService) searchHit(c domain.SearchCriteria, kind domain.Docume
 // searchSnippet is where the terms were found: the content around them, or else
 // the summary, shortened.
 func (ds *DocumentService) searchSnippet(c domain.SearchCriteria, matched domain.SearchFields, faces map[domain.SearchField][]string) string {
-	terms := strings.ToLower(strings.TrimSpace(c.Terms))
 	switch {
 	case matched.Has(domain.SearchContent):
-		body := faces[domain.SearchContent][0]
-		idx := strings.Index(strings.ToLower(body), terms)
-		start := max(0, min(len(body), idx-30))
-		end := min(len(body), idx+len(terms)+30)
-		snippet := strings.ReplaceAll(body[start:end], "\n", " ")
-		if start > 0 {
-			snippet = "..." + snippet
-		}
-		if end < len(body) {
-			snippet += "..."
-		}
-		return strings.TrimSpace(snippet)
+		return c.Snippet(faces[domain.SearchContent][0])
 	case matched.Has(domain.SearchSummary):
 		summary := faces[domain.SearchSummary][0]
 		if len(summary) > 60 {

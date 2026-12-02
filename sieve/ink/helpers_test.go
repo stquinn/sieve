@@ -18,7 +18,7 @@ const companionID = "companion-identity"
 
 // newTestContainers builds the container service over a temporary store, with the digital-note
 // kind registered.
-func newTestContainers(t *testing.T) (*services.BlockContainerService, *filestore.FileStore) {
+func newTestContainers(t testing.TB) (*services.BlockContainerService, *filestore.FileStore) {
 	t.Helper()
 	st, err := filestore.NewFileStore(t.TempDir(), "testhost")
 	if err != nil {

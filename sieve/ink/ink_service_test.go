@@ -1886,7 +1886,7 @@ func newNotebook(t *testing.T, svc *InkService, title string, d *domain.NoteMeta
 
 // The notebooks source offers the Digital Notes a search asks for, in order of name, matched from
 // their .meta on the name they are called by, their summary, and their keywords and categories as
-// their tags; never on content, never for a folder, and never to a search for other kinds. Each is
+// their tags; on content only by a transcript, never for a folder, and never to a search for other kinds. Each is
 // durable, and says its type only when it is a diary chunk. It resolves a Digital Note as the block
 // source does, with its name and summary at container grain, and nothing else; a notebook keeps no
 // history, so an address pinned to a version of one is not found. An address of one of its pages
@@ -1985,6 +1985,54 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 		if node, err := source.Resolve(addr); !errors.Is(err, domain.ErrNodeNotFound) {
 			t.Errorf("Resolve(%s) = %+v, %v", addr.String(), node, err)
 		}
+	}
+}
+
+// A search that asks for content finds a notebook by a word in a page's transcript, ready or stale, through
+// the Router, its Detail the page and the text around the match; not when content is not asked for, and
+// never by an attr name or a block id the stored transcript holds.
+func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
+	rig := newInkRig(t, nil)
+	svc := rig.svc
+	uuid := newNotebook(t, svc, "Kitchen", nil)
+	measured := domain.NewSieveBlock("prose", "", map[string]interface{}{"content": "The worktop is 2400 by 600"})
+	old := domain.NewSieveBlock("prose", "", map[string]interface{}{"content": "an older reading"})
+	if _, err := svc.containers.Update(uuid, func(b *domain.SieveBlock) {
+		note, _ := b.Attrs["note"].(map[string]interface{})
+		note["pages"] = []interface{}{
+			map[string]interface{}{"id": page(1).String()},
+			map[string]interface{}{"id": page(2).String(), "name": "Measurements", AttrTranscript: domain.Elements{measured},
+				AttrTranscriptKey: "k", AttrTranscriptStatus: "ready"},
+			map[string]interface{}{"id": page(3).String(), AttrTranscript: domain.Elements{old}, AttrTranscriptKey: "k", AttrTranscriptStatus: "stale"},
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	router := editor.NewRouter(NewNotebooks(svc, editor.NewBlockSource(svc.containers)))
+	content := domain.SearchFields{domain.SearchName, domain.SearchContent}
+	for _, tc := range []struct {
+		name     string
+		criteria domain.SearchCriteria
+		detail   string
+	}{
+		{"a word in page 2", domain.SearchCriteria{Terms: "2400", Fields: content}, "Page 2, Measurements · The worktop is 2400 by 600"},
+		{"a stale transcript", domain.SearchCriteria{Terms: "older reading", Fields: content}, "Page 3 · an older reading"},
+		{"content not asked for", domain.SearchCriteria{Terms: "2400", Fields: domain.SearchFields{domain.SearchName}}, ""},
+		{"an attr name", domain.SearchCriteria{Terms: AttrTranscriptStatus, Fields: content}, ""},
+		{"a block id", domain.SearchCriteria{Terms: measured.ID, Fields: content}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hits := router.Search(tc.criteria)
+			if tc.detail == "" {
+				if len(hits) != 0 {
+					t.Errorf("found %+v", hits)
+				}
+				return
+			}
+			if len(hits) != 1 || hits[0].Container() != uuid || hits[0].Detail != tc.detail || !hits[0].Matched.Has(domain.SearchContent) {
+				t.Errorf("hits %+v", hits)
+			}
+		})
 	}
 }
 
@@ -2454,4 +2502,29 @@ func TestInkService_ANoteNamedOnlyByLiveIsOffered(t *testing.T) {
 		t.Errorf("deleting the note being written: %v", err)
 	}
 	rig.stopPromptly()
+}
+
+// BenchmarkNotebooks_SearchContent is one content search over 50 notebooks of 50 transcribed pages of
+// about 2 KB each, the cost every keystroke in the sidebar search and the @ picker now pays.
+func BenchmarkNotebooks_SearchContent(b *testing.B) {
+	containers, _ := newTestContainers(b)
+	svc := NewInkService(nil, containers, NewNoteStaging(b.TempDir()), nil, nil, nil)
+	paragraph := strings.Repeat("The worktop runs the length of the east wall and the sink sits under the window. ", 25)
+	for n := range 50 {
+		pages := make([]interface{}, 50)
+		for p := range pages {
+			pages[p] = map[string]interface{}{"id": ident.New(), AttrTranscriptKey: "k", AttrTranscriptStatus: "ready",
+				AttrTranscript: domain.Elements{domain.NewSieveBlock("prose", "", map[string]interface{}{"content": paragraph})}}
+		}
+		attrs := NewDigitalNoteKind().Attrs(NewHeaderFold(""), Provenance{Companion: companionID, SourceID: testID(byte(n))}, domain.SieveBlock{})
+		attrs["note"].(map[string]interface{})["pages"] = pages
+		if _, err := containers.Create(KindDigitalNote, attrs); err != nil {
+			b.Fatal(err)
+		}
+	}
+	criteria := domain.SearchCriteria{Terms: "nowhere in any page", Fields: domain.SearchFields{domain.SearchName, domain.SearchContent}}
+	b.ResetTimer()
+	for b.Loop() {
+		svc.searchNotebooks(criteria)
+	}
 }
