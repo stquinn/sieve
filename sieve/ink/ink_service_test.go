@@ -1993,7 +1993,8 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 // without one, and the note's to its pages' transcripts in order; a transcript block is no leaf of the
 // notebook. A search that asks for content finds a notebook by a word in a page's transcript, ready or
 // stale, its Detail the page and the text around the match; not when content is not asked for, and
-// never by an attr name or a block id the stored transcript holds.
+// never by an attr name or a block id the stored transcript holds. A notebook holds its log, and each
+// page its image and its transcript's SVGs.
 func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
 	rig := newInkRig(t, nil)
 	svc := rig.svc
@@ -2037,6 +2038,23 @@ func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
 	held := block.GlobalRegistry().HeldAssets(c.Block(), domain.NewContainerAddress(uuid))
 	if !slices.Contains(held, StrokesKey) {
 		t.Errorf("the notebook holds %v, not its log", held)
+	}
+	drawn := newNotebook(t, svc, "Drawn", nil)
+	image, svg := "page-"+page(1).String()+"-k.png", "transcript-diagram.svg"
+	diagram := domain.NewSieveBlock("diagram", "", map[string]interface{}{"svgAsset": domain.NewLeafAddress(drawn, svg).String()})
+	if _, err := svc.containers.Update(drawn, func(b *domain.SieveBlock) {
+		note, _ := b.Attrs["note"].(map[string]interface{})
+		note["pages"] = []interface{}{map[string]interface{}{"id": page(1).String(), AttrPageImage: domain.NewLeafAddress(drawn, image).String(),
+			AttrTranscript: domain.Elements{diagram}, AttrTranscriptKey: "k", AttrTranscriptStatus: "ready"}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = svc.containers.Load(drawn); err != nil {
+		t.Fatal(err)
+	}
+	held = block.GlobalRegistry().HeldAssets(c.Block(), domain.NewContainerAddress(drawn))
+	if !slices.Contains(held, image) || !slices.Contains(held, svg) {
+		t.Errorf("a notebook whose page has an image and a diagram holds %v", held)
 	}
 	for _, tc := range []struct {
 		name     string
