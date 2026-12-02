@@ -27,6 +27,7 @@ func newTestContainers(t *testing.T) (*services.BlockContainerService, *filestor
 	block.ResetRegistry()
 	block.RegisterProcessor(&processors.ProseProcessor{})
 	block.RegisterProcessor(NewDigitalNoteKind())
+	block.RegisterProcessor(NewInkPageKind())
 	t.Cleanup(block.ResetRegistry)
 	containers, err := services.NewBlockContainerService(st, block.GlobalRegistry())
 	if err != nil {

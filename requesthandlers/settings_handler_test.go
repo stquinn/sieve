@@ -578,6 +578,7 @@ func newInkServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 	h, _ := newTestSettingsHandler(t)
 	sp := h.ServiceProvider
 	block.RegisterProcessor(ink.NewDigitalNoteKind())
+	block.RegisterProcessor(ink.NewInkPageKind())
 	containers, err := services.NewBlockContainerService(sp.Store, block.GlobalRegistry())
 	if err != nil {
 		t.Fatal(err)

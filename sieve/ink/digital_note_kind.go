@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"sieve/ident"
+	"sieve/logger"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/ink/link"
@@ -77,6 +79,7 @@ var (
 	_ block.FaceBearer     = DigitalNoteKind{}
 	_ block.ContainerNamer = DigitalNoteKind{}
 	_ block.CategoryNamer  = DigitalNoteKind{}
+	_ block.BlockParent    = DigitalNoteKind{}
 )
 
 // NewDigitalNoteKind is the processor of kind digital-note.
@@ -90,8 +93,9 @@ func (k DigitalNoteKind) Kind() string { return KindDigitalNote }
 func (k DigitalNoteKind) ContainerCategory() store.Category { return domain.DigitalInk }
 
 // Attrs are the attrs describing note, as replayed, from p; they carry no id and no source,
-// which InitAttrs sets.
-func (k DigitalNoteKind) Attrs(note *StrokeBasedNote, p Provenance) map[string]interface{} {
+// which InitAttrs sets. Each page entry keeps the attrs Sieve derived for the page of the same id
+// in stored, the block as stored (pageDerivedAttrs); a page note no longer holds keeps nothing.
+func (k DigitalNoteKind) Attrs(note *StrokeBasedNote, p Provenance, stored domain.SieveBlock) map[string]interface{} {
 	h := note.Header()
 	pages := make([]interface{}, 0, note.PageCount())
 	for _, page := range note.Pages() {
@@ -120,19 +124,106 @@ func (k DigitalNoteKind) Attrs(note *StrokeBasedNote, p Provenance) map[string]i
 		}
 		header["properties"] = attr
 	}
-	return map[string]interface{}{
+	return k.Carried(map[string]interface{}{
 		"title":           h.Title,
 		"note":            header,
 		"note_device":     map[string]interface{}{"id": h.Device.ID, "name": h.Device.Name, "model": h.Device.Model},
 		"note_companion":  p.Companion,
 		"note_source_id":  p.SourceID.String(),
 		"note_synced_seq": int(p.SyncedSeq),
+	}, stored)
+}
+
+// Carried is a copy of attrs, a note's attrs as rebuilt, whose every page entry carries the attrs
+// Sieve derived for the page of the same id in stored, the block as stored (pageDerivedAttrs). A page
+// stored does not hold carries nothing; attrs itself is not changed.
+func (k DigitalNoteKind) Carried(attrs map[string]interface{}, stored domain.SieveBlock) map[string]interface{} {
+	if attrs == nil {
+		return nil
+	}
+	derived := k.derived(stored)
+	out := maps.Clone(attrs)
+	note, ok := attrs["note"].(map[string]interface{})
+	if !ok {
+		return out
+	}
+	note = maps.Clone(note)
+	entries, _ := note["pages"].([]interface{})
+	pages := make([]interface{}, len(entries))
+	for i, e := range entries {
+		entry, ok := e.(map[string]interface{})
+		if !ok {
+			pages[i] = e
+			continue
+		}
+		entry = maps.Clone(entry)
+		id, _ := entry["id"].(string)
+		for key, v := range derived[id] {
+			entry[key] = v
+		}
+		pages[i] = entry
+	}
+	note["pages"] = pages
+	out["note"] = note
+	return out
+}
+
+// MarkDue sets each page of b that touched names, or every page when all, due to be transcribed
+// again (InkPageKind.MarkDue).
+func (k DigitalNoteKind) MarkDue(b *domain.SieveBlock, touched map[link.ID]bool, all bool) {
+	pages := NewInkPageKind()
+	for _, page := range k.Children(b) {
+		id, err := link.ParseID(page.ID)
+		if all || (err == nil && touched[id]) {
+			pages.MarkDue(page)
+		}
 	}
 }
 
+// derived is, by page id, the attrs of pageDerivedAttrs each page of stored holds.
+func (k DigitalNoteKind) derived(stored domain.SieveBlock) map[string]map[string]interface{} {
+	out := map[string]map[string]interface{}{}
+	for _, page := range k.Children(&stored) {
+		kept := map[string]interface{}{}
+		for _, key := range pageDerivedAttrs {
+			if v, ok := page.Attrs[key]; ok {
+				kept[key] = v
+			}
+		}
+		if len(kept) > 0 {
+			out[page.ID] = kept
+		}
+	}
+	return out
+}
+
+// Children are the note's pages, one ink-page block per entry of note.pages in order, each
+// holding the entry's own map as its attrs. An entry whose id is not a valid UUID, is the nil
+// UUID, or repeats an earlier entry's is left out and logged.
+func (k DigitalNoteKind) Children(blk *domain.SieveBlock) []*domain.SieveBlock {
+	note, _ := blk.Attrs["note"].(map[string]interface{})
+	entries, _ := note["pages"].([]interface{})
+	out := make([]*domain.SieveBlock, 0, len(entries))
+	seen := make(map[string]bool, len(entries))
+	for i, e := range entries {
+		entry, _ := e.(map[string]interface{})
+		id, _ := entry["id"].(string)
+		if !ident.Valid(id) || id == nilUUID || seen[id] {
+			logger.Warn("ink: a page entry of a Digital Note is left out", "container", blk.ID, "index", i, "id", id)
+			continue
+		}
+		seen[id] = true
+		out = append(out, &domain.SieveBlock{ID: id, Kind: KindInkPage, Attrs: entry})
+	}
+	return out
+}
+
+// nilUUID is the UUID no page may have.
+const nilUUID = "00000000-0000-0000-0000-000000000000"
+
 // InitAttrs is the attrs of an empty note, overridden by overrides, with id and source pinned.
 func (k DigitalNoteKind) InitAttrs(id string, overrides map[string]interface{}) map[string]interface{} {
-	attrs := k.Attrs(NewHeaderFold(id), Provenance{})
+	attrs := k.Attrs(NewHeaderFold(id), Provenance{}, domain.SieveBlock{})
 	attrs["note_source_id"] = ""
 	for key, v := range overrides {
 		attrs[key] = v
@@ -367,9 +458,9 @@ func (k DigitalNoteKind) BuildContext(domain.SieveBlock, block.ContainerView, ma
 	return block.AIContext{}
 }
 
-// MarkdownRepresentation names the note; its ink has no markdown form.
-func (k DigitalNoteKind) MarkdownRepresentation(b domain.SieveBlock, _ string) string {
-	return fmt.Sprintf("> Digital note: %s (%s pages)", b.StringAttr("title"), k.Face(b)["note_pages"])
+// MarkdownRepresentation is its pages' transcripts, in page order; "" when none has one.
+func (k DigitalNoteKind) MarkdownRepresentation(b domain.SieveBlock, uuid string) string {
+	return NewInkPageKind().markdownOf(k.Children(&b), uuid)
 }
 
 // template is a TemplateRef as an attr: nil, or {id, params} with params by name.

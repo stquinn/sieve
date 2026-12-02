@@ -47,6 +47,7 @@ func newPageDrawing(t *testing.T) *pageDrawing {
 	t.Helper()
 	wires, sp, h, _ := newWsTestServer(t)
 	block.RegisterProcessor(ink.NewDigitalNoteKind())
+	block.RegisterProcessor(ink.NewInkPageKind())
 	sp.Ink = ink.NewInkService(sp.State, sp.Containers, ink.NewNoteStaging(t.TempDir()), nil, holdingRadio{}, nil)
 	sp.InkImages = ink.NewPageImages(sp.Ink, NewInkPageDrawer(h.broadcast.Requests()))
 	sp.Nodes = editor.NewRouter(editor.NewBlockSource(sp.Containers))

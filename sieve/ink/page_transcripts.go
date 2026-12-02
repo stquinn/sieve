@@ -45,8 +45,13 @@ const (
 	TranscriptNone TranscriptStatus = "none"
 	// TranscriptReady is a page whose transcript is of the key the page has now.
 	TranscriptReady TranscriptStatus = "ready"
-	// TranscriptStale is a page whose only transcript is of a key it no longer has.
+	// TranscriptStale is a page whose only transcript is of a key it no longer has, or that was
+	// written on since it was transcribed.
 	TranscriptStale TranscriptStatus = "stale"
+	// TranscriptRunning is a page a job is transcribing.
+	TranscriptRunning TranscriptStatus = "running"
+	// TranscriptFailed is a page whose last transcription failed; it may still hold an earlier transcript.
+	TranscriptFailed TranscriptStatus = "failed"
 )
 
 // TranscriptUnavailable is what the transcriber is told while the AI's tier is dumb.

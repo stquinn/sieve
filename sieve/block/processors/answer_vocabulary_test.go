@@ -54,6 +54,7 @@ func registerEveryKind(t *testing.T) (string, *services.AssetService) {
 	block.RegisterProcessor(NewLogProcessor(svc))
 	block.RegisterProcessor(NewCodeBlockProcessor(svc))
 	block.RegisterProcessor(ink.NewDigitalNoteKind())
+	block.RegisterProcessor(ink.NewInkPageKind())
 	block.RegisterProcessor(NewAIBlockProcessor(svc))
 	t.Cleanup(resetRegistry)
 	return doc.UUID(), assets

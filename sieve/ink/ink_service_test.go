@@ -1001,7 +1001,7 @@ func TestInkService_ResyncSyncsANoteAgainFromItsFirstRecord(t *testing.T) {
 		t.Errorf("Resync with no tablet: %v", err)
 	}
 	unlisted, err := rig.containers.Create(KindDigitalNote, NewDigitalNoteKind().Attrs(NewHeaderFold(""),
-		Provenance{Companion: companionID, SourceID: link.ID{0xfe, 15: 1}}))
+		Provenance{Companion: companionID, SourceID: link.ID{0xfe, 15: 1}}, domain.SieveBlock{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1350,7 +1350,7 @@ func TestOpenNotes_RefuseWhatIsNoDigitalNotePage(t *testing.T) {
 	if err := note.AnswerPage(page(9), nil, func(PageAnswer) error { called = true; return nil }, nil); !errors.Is(err, ErrNoSuchPage) || called {
 		t.Errorf("an absent page: %v, answered %t", err, called)
 	}
-	empty, err := rig.containers.Create(KindDigitalNote, NewDigitalNoteKind().Attrs(NewHeaderFold(""), Provenance{Companion: companionID}))
+	empty, err := rig.containers.Create(KindDigitalNote, NewDigitalNoteKind().Attrs(NewHeaderFold(""), Provenance{Companion: companionID}, domain.SieveBlock{}))
 	if err != nil {
 		t.Fatal(err)
 	}
