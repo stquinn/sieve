@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"sieve/ident"
+	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
 	"sieve/sieve/ink/link"
@@ -1988,8 +1989,10 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 	}
 }
 
-// A search that asks for content finds a notebook by a word in a page's transcript, ready or stale, through
-// the Router, its Detail the page and the text around the match; not when content is not asked for, and
+// A page's address resolves through the Router to the page, its Body its transcript's markdown, empty
+// without one, and the note's to its pages' transcripts in order; a transcript block is no leaf of the
+// notebook. A search that asks for content finds a notebook by a word in a page's transcript, ready or
+// stale, its Detail the page and the text around the match; not when content is not asked for, and
 // never by an attr name or a block id the stored transcript holds.
 func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
 	rig := newInkRig(t, nil)
@@ -2010,6 +2013,31 @@ func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
 	}
 	router := editor.NewRouter(NewNotebooks(svc, editor.NewBlockSource(svc.containers)))
 	content := domain.SearchFields{domain.SearchName, domain.SearchContent}
+
+	for _, tc := range []struct {
+		addr       domain.Address
+		kind, body string
+	}{
+		{domain.NewLeafAddress(uuid, page(2).String()), KindInkPage, "The worktop is 2400 by 600"},
+		{domain.NewLeafAddress(uuid, page(1).String()), KindInkPage, ""},
+		{domain.NewContainerAddress(uuid), KindDigitalNote, "The worktop is 2400 by 600\n\nan older reading"},
+	} {
+		node, err := router.Resolve(tc.addr)
+		if err != nil || node.Kind != tc.kind || node.Body != tc.body {
+			t.Errorf("Resolve(%s) = %s %q, %v", tc.addr.String(), node.Kind, node.Body, err)
+		}
+	}
+	if node, err := router.Resolve(domain.NewLeafAddress(uuid, measured.ID)); !errors.Is(err, domain.ErrNodeNotFound) {
+		t.Errorf("a transcript block resolved as a leaf of the notebook: %+v, %v", node, err)
+	}
+	c, err := svc.containers.Load(uuid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := block.GlobalRegistry().HeldAssets(c.Block(), domain.NewContainerAddress(uuid))
+	if !slices.Contains(held, StrokesKey) {
+		t.Errorf("the notebook holds %v, not its log", held)
+	}
 	for _, tc := range []struct {
 		name     string
 		criteria domain.SearchCriteria

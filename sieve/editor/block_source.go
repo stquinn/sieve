@@ -51,7 +51,9 @@ func (s *BlockSource) Resolve(addr domain.Address) (domain.NodeDescriptor, error
 // at container grain c's block, live or as of the version the address pins,
 // titled with what the container is called (block.Registry.ContainerName) and
 // listing the container's assets; at a leaf the block or an asset beside it. A
-// version nobody wrote or a leaf c does not answer to is domain.ErrNodeNotFound.
+// version nobody wrote or a leaf c does not answer to is domain.ErrNodeNotFound. A
+// leaf may name the block, or one of its children when its kind is a
+// block.BlockParent.
 func (s *BlockSource) Node(addr domain.Address, c *domain.BlockContainer) (domain.NodeDescriptor, error) {
 	var err error
 	blk := c.Block()
@@ -64,11 +66,12 @@ func (s *BlockSource) Node(addr domain.Address, c *domain.BlockContainer) (domai
 			return domain.NodeDescriptor{}, err
 		}
 	}
+	registry := block.GlobalRegistry()
 	leaves := &containerLeaves{
 		addr:     addr,
 		owner:    c.Storable(),
-		registry: block.GlobalRegistry(),
-		blocks:   []domain.SieveBlock{blk},
+		registry: registry,
+		blocks:   s.leafBlocks(registry, blk),
 	}
 	if addr.IsContainer() {
 		node := leaves.blockNode(blk)
@@ -78,4 +81,17 @@ func (s *BlockSource) Node(addr domain.Address, c *domain.BlockContainer) (domai
 		return node, nil
 	}
 	return leaves.resolve()
+}
+
+// leafBlocks are the blocks a leaf of a container holding blk may name: blk, then,
+// when its kind is a block.BlockParent, its children. A child's own children are
+// not leaves of the container.
+func (s *BlockSource) leafBlocks(registry block.Registry, blk domain.SieveBlock) []domain.SieveBlock {
+	out := []domain.SieveBlock{blk}
+	if parent, ok := registry.Get(blk.Kind).(block.BlockParent); ok {
+		for _, child := range parent.Children(&blk) {
+			out = append(out, *child)
+		}
+	}
+	return out
 }

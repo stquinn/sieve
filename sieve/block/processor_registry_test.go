@@ -570,6 +570,9 @@ func TestRegistry_HeldAssets(t *testing.T) {
 		{"log parsed asset", domain.SieveBlock{Kind: "log", Attrs: map[string]interface{}{"parsedAssetRef": "/ui/assets/" + elemDocUUID + "/l-parsed.json"}}, []string{"l-parsed.json"}},
 		{"another document's asset", domain.SieveBlock{Kind: "smart-image", Attrs: map[string]interface{}{"src": "sieve://" + elemOtherUUID + "/x.png"}}, nil},
 		{"remote URL", domain.SieveBlock{Kind: "smart-card", Attrs: map[string]interface{}{"image": "https://example.com/x.png"}}, nil},
+		{"a notebook's source, absolute", domain.SieveBlock{Kind: "digital-note", Attrs: map[string]interface{}{"source": own + "strokes.jsonl"}}, []string{"strokes.jsonl"}},
+		{"a code block's source, a bare word", domain.SieveBlock{Kind: "code", Attrs: map[string]interface{}{"source": "strokes.jsonl"}}, nil},
+		{"a code block's source, a relative path", domain.SieveBlock{Kind: "code", Attrs: map[string]interface{}{"source": "/etc/hosts"}}, nil},
 		{"an element's image", parentBlock("fk-parent", element("smart-image", map[string]interface{}{"src": own + "answer.png"})), []string{"answer.png"}},
 	}
 	for _, tc := range cases {

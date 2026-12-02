@@ -80,6 +80,7 @@ var (
 	_ block.ContainerNamer = DigitalNoteKind{}
 	_ block.CategoryNamer  = DigitalNoteKind{}
 	_ block.BlockParent    = DigitalNoteKind{}
+	_ block.UnshownText    = DigitalNoteKind{}
 )
 
 // NewDigitalNoteKind is the processor of kind digital-note.
@@ -217,6 +218,10 @@ func (k DigitalNoteKind) Children(blk *domain.SieveBlock) []*domain.SieveBlock {
 	}
 	return out
 }
+
+// UnshownText marks a note's transcripts as text its view cannot show a place in, so an open note
+// offers no find.
+func (k DigitalNoteKind) UnshownText() {}
 
 // nilUUID is the UUID no page may have.
 const nilUUID = "00000000-0000-0000-0000-000000000000"
