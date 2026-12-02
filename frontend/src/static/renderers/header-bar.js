@@ -135,6 +135,9 @@ export class AdvancedHeaderProvider extends SieveBlockHeader {
 
 const HEADER_FOCUSABLE = 'input, textarea, select, button'
 
+/** Events the title field keeps from ProseMirror (keydown is handled on its own). */
+const TITLE_OWN_EVENTS = Object.freeze(['mousedown', 'paste', 'copy', 'cut', 'beforeinput', 'input', 'compositionstart', 'compositionupdate', 'compositionend'])
+
 // The per-block context the provider needs (injected actions + live view state
 // such as log's columns) is passed per call by the kind; HeaderBar holds only
 // its current bar element.
@@ -152,6 +155,49 @@ export class HeaderBar {
   constructor(provider, decorate) {
     this.#provider = provider
     this.#decorate = decorate || null
+  }
+
+  /**
+   * Read-only title span for a block header, or an empty list when untitled.
+   * @param {string|undefined|null} title @param {string} className @returns {HTMLElement[]}
+   */
+  static titleText(title, className) {
+    const text = String(title || '').trim()
+    if (!text) return []
+    const span = document.createElement('span')
+    span.className = className
+    span.textContent = text
+    return [span]
+  }
+
+  /**
+   * Editable title field for a block header. Commits on `change` (blur, or Enter,
+   * which blurs), so one rename is one push and one undo step; Escape restores
+   * `current()` and blurs. Keys, clipboard and composition stay in the field:
+   * none reaches ProseMirror, whose stopEvent lets Mod-chords and paste through.
+   * @param {{ value?: string, current: () => string, ariaLabel: string, className: string, onCommit: (value: string) => void }} opts
+   * @returns {HTMLInputElement}
+   */
+  static titleInput({ value, current, ariaLabel, className, onCommit }) {
+    const input = document.createElement('input')
+    input.type = 'text'
+    input.className = className
+    input.placeholder = 'Title…'
+    input.setAttribute('aria-label', ariaLabel)
+    input.value = value || ''
+    for (const type of TITLE_OWN_EVENTS) input.addEventListener(type, (e) => { e.stopPropagation() })
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation()
+      if (e.key === 'Escape') input.value = current()
+      if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); input.blur() }
+    })
+    input.addEventListener('change', (e) => {
+      e.stopPropagation()
+      const trimmed = input.value.trim()
+      input.value = trimmed
+      onCommit(trimmed)
+    })
+    return input
   }
 
   /** The current bar element. */

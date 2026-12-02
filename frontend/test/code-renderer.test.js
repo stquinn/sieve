@@ -25,6 +25,9 @@ function installBareThemeVars() {
   el.textContent = `
     :root {
       --theme-bgDark: #16161e;
+      --theme-bgAlt: #1e2030;
+      --theme-border2: #3b4261;
+      --theme-muted: #565f89;
       --theme-aiBlockBorder: rgba(122, 162, 247, 0.28);
       --theme-gutterLineColor: #3b4261;
       --theme-lineNumberColor: #565f89;
@@ -128,5 +131,74 @@ describe('CodeRenderer (bare-page DoD)', () => {
       type: 'block-op', uuid: 'doc-1', opId: expect.stringMatching(/^op-\d+$/),
       op: { type: 'update-block', blockId: 'cd-test', kind: 'code', attrs: { source: 'const y = 2' } },
     }])
+  })
+
+  it('the live header holds both the language badge and the title input', () => {
+    const { dom } = mount({ id: 'cd-h', source: 'package main', language: 'go', title: 'main.go' })
+    expect(dom.querySelector('.sieve-block__badge')?.textContent).toBe('go')
+    const input = /** @type {HTMLInputElement} */ (dom.querySelector('input.code-block__title-input'))
+    expect(input).toBeTruthy()
+    expect(input.value).toBe('main.go')
+    expect(input.placeholder).toBe('Title…')
+    expect(input.getAttribute('aria-label')).toBe('Code title')
+    expect(dom.querySelector('.code-block__title')).toBeNull()
+  })
+
+  it('the title field pushes a trimmed title once on change, and an unchanged title pushes nothing', () => {
+    /** @type {{id: string, patch: object}[]} */
+    const pushes = []
+    const provider = /** @type {any} */ ({ requestSetBlock: (/** @type {string} */ id, /** @type {object} */ patch) => { pushes.push({ id, patch }) }, getBlock: () => null })
+    const renderer = new CodeRenderer(blk({ id: 'cd-t', source: 'x', language: 'go', title: 'Old' }), provider)
+    const dom = renderer.render()
+    const input = /** @type {HTMLInputElement} */ (dom.querySelector('input.code-block__title-input'))
+    input.value = '  Old  '
+    input.dispatchEvent(new Event('change'))
+    expect(pushes).toEqual([])
+    expect(input.value).toBe('Old')
+    input.value = '  main.go  '
+    input.dispatchEvent(new Event('change'))
+    expect(pushes).toEqual([{ id: 'cd-t', patch: { title: 'main.go' } }])
+    expect(input.value).toBe('main.go')
+  })
+
+  it('the title field keeps its keys and clipboard from the editor, blurs on Enter, and restores the committed title on Escape', () => {
+    const { dom } = mount({ id: 'cd-e', source: 'x', language: 'go', title: 'Kept' })
+    document.body.appendChild(dom)
+    /** @type {string[]} */
+    const leaked = []
+    for (const type of ['keydown', 'paste', 'mousedown']) dom.addEventListener(type, () => { leaked.push(type) })
+    const input = /** @type {HTMLInputElement} */ (dom.querySelector('input.code-block__title-input'))
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))
+    input.dispatchEvent(new Event('paste', { bubbles: true }))
+    input.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(leaked).toEqual([])
+
+    input.focus()
+    expect(document.activeElement).toBe(input)
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    expect(document.activeElement).not.toBe(input)
+
+    input.focus()
+    input.value = 'Discarded'
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(input.value).toBe('Kept')
+    expect(document.activeElement).not.toBe(input)
+  })
+
+  it('a language-detection update preserves focus and in-flight text in the title input', () => {
+    const { renderer, dom } = mount({ id: 'cd-f', source: 'package main', status: 'PENDING', createdAt: new Date().toISOString() })
+    document.body.appendChild(dom)
+    expect(dom.querySelector('.sieve-block__badge')?.textContent).toBe('detecting…')
+
+    const input = /** @type {HTMLInputElement} */ (dom.querySelector('input.code-block__title-input'))
+    input.focus()
+    input.value = 'main.g'
+    input.setSelectionRange(6, 6)
+
+    renderer.update(blk({ id: 'cd-f', source: 'package main', language: 'go', detectionMethod: 'ai', status: 'COMPLETE' }))
+    expect(dom.querySelector('.sieve-block__badge')?.textContent).toBe('go')
+    expect(document.activeElement).toBe(input)
+    expect(input.value).toBe('main.g')
+    expect(input.selectionStart).toBe(6)
   })
 })
