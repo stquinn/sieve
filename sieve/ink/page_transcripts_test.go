@@ -3,6 +3,8 @@ package ink
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -499,7 +501,7 @@ func TestPageTranscripts_TheStatusIsKeptInThePage(t *testing.T) {
 // block ids, ready at the page's key and stale at an older one, preferring the file at the page's key, and
 // then deletes them; it deletes a page's leftover files, leaves a file that does not parse or names no page
 // of the note, gives a page its image file, sets a page left running due again, and a second pass writes
-// nothing.
+// nothing. A pass whose save fails deletes no file.
 func TestPageTranscripts_ReconcileMovesKeptTranscriptsIntoTheirPages(t *testing.T) {
 	rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), pageAdd(page(2), 1, nil, link.BoundsFixed),
 		pageAdd(page(3), 2, nil, link.BoundsFixed), pageAdd(page(4), 3, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
@@ -540,6 +542,23 @@ func TestPageTranscripts_ReconcileMovesKeptTranscriptsIntoTheirPages(t *testing.
 	}
 	leftover, leftoverBody := kept(page(4), "3333333333333333", "leftover")
 	save(leftover, leftoverBody)
+
+	dir, _ := rig.st.DocDirByUUID(rig.uuid())
+	content, err := filepath.Glob(filepath.Join(dir, rig.uuid()+".*"))
+	if err != nil || len(content) != 1 {
+		t.Fatalf("the note's content file: %v %v", content, err)
+	}
+	blocker := content[0] + ".tmp"
+	if err := os.MkdirAll(filepath.Join(blocker, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rig.transcripts.Reconcile()
+	if got, want := rig.transcriptAssets(), rig.sorted(atKey, older, stale, broken, stray, leftover); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("a pass whose save failed left %v, want every file kept: %v", got, want)
+	}
+	if err := os.RemoveAll(blocker); err != nil {
+		t.Fatal(err)
+	}
 
 	rig.transcripts.Reconcile()
 

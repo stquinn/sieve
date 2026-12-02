@@ -364,6 +364,8 @@ func TestReplica_ADamagedLogIsRewoundToItsLastGoodRecordAndRefilled(t *testing.T
 					t.Fatal(err)
 				}
 				rig.opens()
+				transcript := domain.Elements{domain.NewSieveBlock("prose", "", map[string]interface{}{"content": "kept"})}
+				rig.setPage(page(1), map[string]interface{}{AttrTranscript: transcript, AttrTranscriptKey: "k1", AttrTranscriptStatus: "ready"})
 				rig.restart()
 				aside := tc.detect(t, rig)
 				rig.companion.SetRecords(records)
@@ -375,6 +377,9 @@ func TestReplica_ADamagedLogIsRewoundToItsLastGoodRecordAndRefilled(t *testing.T
 					t.Errorf("OPENs asked from %v, want %d", got, d.good)
 				}
 				rig.expectAside(rig.expectHeld(records), aside)
+				if p1 := rig.pageAttrs(page(1)); p1[AttrTranscriptKey] != "k1" || len(NewInkPageKind().Children(&domain.SieveBlock{Attrs: p1})) != 1 {
+					t.Errorf("a rewind that keeps page 1 lost its transcript: %v", p1)
+				}
 			})
 		}
 	}
@@ -428,7 +433,8 @@ func TestReplica_AStagedCatchUpThatDoesNotReachItsCursorIsRewound(t *testing.T) 
 
 // A catch-up writes nothing into the container until its DONE, however often its queue is
 // written; at the DONE its records are published in one write — the whole log for a note that had
-// none, otherwise one append to the same file — and its staged file is dropped.
+// none, otherwise one append to the same file — and its staged file is dropped. While it runs,
+// attrsOf answers the published note with what Sieve derived for its pages.
 func TestReplica_ACatchUpIsPublishedWholeAtItsDone(t *testing.T) {
 	records := strokesLog(8)
 	for _, tc := range []struct {
@@ -451,14 +457,22 @@ func TestReplica_ACatchUpIsPublishedWholeAtItsDone(t *testing.T) {
 					t.Fatal(err)
 				}
 				before = info
+				rig.setPage(page(1), map[string]interface{}{AttrTranscriptKey: "k1", AttrTranscriptStatus: "ready"})
 				rig.restart()
 			}
 			rig.companion.SetRecords(records)
 			rig.replicas.flushBytes = 1
 			var during []string
+			var lacking []uint32
 			err := rig.syncHeard(catchUpObserver{committed: func(rec link.Record) {
 				if got := rig.assetOrNil(rig.container(), StrokesKey); !bytes.Equal(got, jsonlOf(t, records[:tc.synced])) {
 					during = append(during, fmt.Sprintf("seq %d: %d bytes", rec.Seq, len(got)))
+				}
+				if tc.synced == 0 {
+					return
+				}
+				if attrs, ok := rig.replicas.attrsOf(rig.container().UUID()); !ok || NewDigitalNoteKind().Children(&domain.SieveBlock{Attrs: attrs})[0].Attrs[AttrTranscriptKey] != "k1" {
+					lacking = append(lacking, rec.Seq)
 				}
 			}})
 			if err != nil {
@@ -466,6 +480,9 @@ func TestReplica_ACatchUpIsPublishedWholeAtItsDone(t *testing.T) {
 			}
 			if len(during) > 0 {
 				t.Errorf("the container's log moved before the DONE: %v", during)
+			}
+			if len(lacking) > 0 {
+				t.Errorf("attrsOf lacked the derived attrs while catching up, at seqs %v", lacking)
 			}
 			c := rig.expectHeld(records)
 			after, err := os.Stat(filepath.Join(rig.dir(c), StrokesKey))
