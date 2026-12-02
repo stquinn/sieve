@@ -159,7 +159,8 @@ describe('the ai-block question — the showcase note, drawn', () => {
     const diagram = rows[4]
     expect(diagram.querySelector('.diagram-block__toggle')).toBeNull()
     expect(diagram.querySelector('.diagram-block__engine')).toBeNull()   // the picker rewrites the block
-    expect(diagram.querySelector('.diagram-block__engine-wrap')?.textContent).toBe('mermaid')
+    expect(diagram.querySelector('.diagram-block__engine-wrap')).toBeNull()
+    expect(diagram.querySelector('input.diagram-block__title-input')).toBeNull()
   })
 
   // THE SHOWCASE CARRIES BOTH READ-ONLY LOG ARMS. The unprocessed one falls back
