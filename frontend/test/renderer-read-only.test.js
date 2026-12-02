@@ -83,16 +83,24 @@ describe('the kinds that honour it', () => {
     expect(record.querySelector('.diagram-block__title')?.textContent).toBe('Request flow')
   })
 
-  it('code: the language badge stays, the text surface stops accepting edits', () => {
-    const attrs = { id: 'c1', language: 'go', source: 'func f() {}' }
+  it('code: the language badge stays, the title renders as plain text, and the text surface stops accepting edits', () => {
+    const attrs = { id: 'c1', language: 'go', source: 'func f() {}', title: 'main.go' }
     const live = new CodeRenderer(new SieveBlock('code', attrs)).render()
     expect(/** @type {HTMLElement} */ (live.querySelector('pre')).getAttribute('contenteditable')).toBeNull()
+    expect(live.querySelector('input.code-block__title-input')).toBeTruthy()
 
     const record = new CodeRenderer(new SieveBlock('code', attrs), null, undefined, READ_ONLY).render()
     expect(record.querySelector('.sieve-block__badge')?.textContent).toBe('go')
+    expect(record.querySelector('.code-block__title')?.textContent).toBe('main.go')
+    expect(record.querySelector('input.code-block__title-input')).toBeNull()
     const pre = /** @type {HTMLElement} */ (record.querySelector('pre'))
     expect(pre.getAttribute('contenteditable')).toBe('false')
     expect(pre.style.pointerEvents).toBe('none')
+
+    const untitled = new CodeRenderer(new SieveBlock('code', { id: 'c2', language: 'go', source: 'func f() {}' }), null, undefined, READ_ONLY).render()
+    expect(untitled.querySelector('.sieve-block__badge')?.textContent).toBe('go')
+    expect(untitled.querySelector('.code-block__title')).toBeNull()
+    expect(untitled.querySelector('input.code-block__title-input')).toBeNull()
   })
 
   it('log: the bar keeps what it SAYS and loses what it DOES', () => {

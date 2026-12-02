@@ -23,6 +23,49 @@ export const codeStyles = /* css */ `
     box-shadow: 0 4px 20px color-mix(in srgb, var(--theme-bgDark) 25%, transparent);
   }
 
+  .sieve-block--code .sieve-block__header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .code-block__title {
+    font-size: calc(var(--doc-size) * 0.8);
+    font-weight: 600;
+    color: var(--theme-text);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .code-block__title-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 40ch;
+    margin: 0;
+    padding: 1px 6px;
+    font-family: inherit;
+    font-size: calc(var(--doc-size) * 0.8);
+    line-height: 1.4;
+    color: var(--theme-text);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    outline: none;
+    transition: border-color 0.1s, background-color 0.1s;
+  }
+
+  .code-block__title-input::placeholder {
+    color: var(--theme-fg3);
+  }
+
+  .code-block__title-input:hover,
+  .code-block__title-input:focus {
+    border-color: var(--theme-border2);
+    background: var(--theme-bgLight);
+  }
+
   .sieve-block--code .sieve-block__body {
     display: flex;
     overflow: hidden;

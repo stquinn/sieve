@@ -1,6 +1,6 @@
 // @ts-check
 // CodeRenderer — the 'code' kind's look-and-feel: the block shell, the HEADER (a
-// stateful language badge), the gutter + code-area body chrome, this kind's
+// stateful language badge + title), the gutter + code-area body chrome, this kind's
 // stylesheet, and the content→source outbound mapping (setContent).
 //
 // PM-specific concerns stay adapter-side: the raw text is ProseMirror-owned (the
@@ -16,7 +16,7 @@ import { StatusBadge } from './status-badge.js'
 import { registerBlockRenderer } from './block-kinds.js'
 import { TextHighlights } from './text-highlights.js'
 
-/** @typedef {{ id?: string, source?: string, language?: string, detectionMethod?: string, status?: string, createdAt?: string|null }} CodeAttrs */
+/** @typedef {{ id?: string, source?: string, language?: string, title?: string, detectionMethod?: string, status?: string, createdAt?: string|null }} CodeAttrs */
 
 class CodeHeader extends AdvancedHeaderProvider {
   /** @param {CodeAttrs} attrs @returns {HTMLElement} */
@@ -33,6 +33,18 @@ class CodeHeader extends AdvancedHeaderProvider {
       b.title = 'Detected via ' + attrs.detectionMethod
     }
     return b
+  }
+
+  /** @param {CodeAttrs} attrs @param {CodeRenderer} r @returns {HTMLElement[]} */
+  left(attrs, r) {
+    if (r.readOnly) return HeaderBar.titleText(attrs.title, 'code-block__title')
+    return [HeaderBar.titleInput({
+      value: attrs.title || '',
+      current: () => r.title,
+      ariaLabel: 'Code title',
+      className: 'code-block__title-input',
+      onCommit: (v) => r.setTitle(v),
+    })]
   }
 }
 
@@ -129,6 +141,16 @@ export class CodeRenderer extends BlockRenderer {
   /** Live-typing gutter sync the adapter's MutationObserver drives (outside the
    *  render/update lifecycle). @param {string} source */
   syncGutterLineCount(source) { if (this.#gutter) LineGutter.sync(this.#gutter, source) }
+
+  /** @returns {string} */
+  get title() { return /** @type {CodeAttrs} */ (this.block.payload).title || '' }
+
+  /** @param {string} title */
+  setTitle(title) {
+    const wire = String(title || '').trim()
+    if (wire === this.title) return
+    this._pushAttrs({ title: wire })
+  }
 
   /**
    * Outbound truth report — THIS kind's content attr is `source`, knowledge
