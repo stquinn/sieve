@@ -38,20 +38,25 @@ func (p *CodeBlockProcessor) AnswerCard() domain.AnswerCard {
 		Attrs: map[string]string{
 			"source":   "the code itself, without markdown fences",
 			"language": "its language, e.g. go, python, sql, bash, yaml",
+			"title":    "optional: a short name or filename for the code, shown above it",
 		},
-		Example: map[string]any{"language": "go", "source": "func main() {\n\tfmt.Println(\"hello\")\n}"},
+		Example: map[string]any{"title": "main.go", "language": "go", "source": "func main() {\n\tfmt.Println(\"hello\")\n}"},
 	}
 }
 
-// AnswerSource takes a code element's source and language; the language is
-// the author's word, so it is stamped as a manual pick and nothing refines it
-// (block.AnswerKind).
+// AnswerSource takes a code element's source, language and optional title; the
+// language is the author's word, so it is stamped as a manual pick and nothing
+// refines it (block.AnswerKind).
 func (p *CodeBlockProcessor) AnswerSource(attrs block.AnswerAttrs) (block.AnswerSource, error) {
-	s, err := attrs.Strings("source", "language")
+	s, err := attrs.StringsWith([]string{"source", "language"}, "title")
 	if err != nil {
 		return block.AnswerSource{}, err
 	}
-	return block.AnswerSource{Overrides: map[string]any{"source": s["source"], "language": strings.TrimSpace(s["language"]), "detectionMethod": "manual"}}, nil
+	overrides := map[string]any{"source": s["source"], "language": strings.TrimSpace(s["language"]), "detectionMethod": "manual"}
+	if title := strings.TrimSpace(s["title"]); title != "" {
+		overrides["title"] = title
+	}
+	return block.AnswerSource{Overrides: overrides}, nil
 }
 
 func (p *CodeBlockProcessor) InitAttrs(id string, overrides map[string]interface{}) map[string]interface{} {
@@ -60,6 +65,7 @@ func (p *CodeBlockProcessor) InitAttrs(id string, overrides map[string]interface
 		"status":            block.BlockStatusPending,
 		"source":            "",
 		"language":          "",
+		"title":             "",
 		"detectionMethod":   "",
 		"createdAt":         time.Now().UTC().Format(time.RFC3339),
 		"supportsEmbedding": true,

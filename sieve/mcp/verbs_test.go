@@ -550,6 +550,7 @@ type answerAppend struct {
 // refuse when it is set, and holds its answers as holding says.
 type stubAnswerWriter struct {
 	calls   []answerAppend
+	blocks  []domain.SieveBlock
 	refuse  error
 	holding domain.AnswerHolding
 }
@@ -561,6 +562,7 @@ func (w *stubAnswerWriter) AppendToAnswer(ex domain.Exchange, el domain.SieveBlo
 		return w.refuse
 	}
 	w.calls = append(w.calls, answerAppend{ex: ex, kind: el.Kind, startOver: startOver})
+	w.blocks = append(w.blocks, el)
 	return nil
 }
 
@@ -596,7 +598,7 @@ func TestAddToAnswer_AppendsToTheTokensExchange(t *testing.T) {
 	exchange := domain.Exchange{Container: "0198c1a0-0001-7000-8000-000000000001", Block: "0198c1a0-0001-7000-8000-000000000020"}
 	held := domain.Exchange{Block: "0198c1a0-0001-7000-8000-000000000021", Holder: domain.HeldByCommand}
 	prose := AddToAnswerInput{ContentType: "sieve/prose", Attrs: map[string]any{"content": "Go compiles."}}
-	code := AddToAnswerInput{ContentType: "sieve/code", Attrs: map[string]any{"source": "func main() {}", "language": "go"}}
+	code := AddToAnswerInput{ContentType: "sieve/code", Attrs: map[string]any{"source": "func main() {}", "language": "go", "title": " main.go "}}
 
 	for _, tc := range []struct {
 		name      string
@@ -646,8 +648,23 @@ func TestAddToAnswer_AppendsToTheTokensExchange(t *testing.T) {
 			if fmt.Sprint(w.calls) != fmt.Sprint(tc.wantCalls) {
 				t.Errorf("appends = %+v, want %+v", w.calls, tc.wantCalls)
 			}
-			if _, _, err := s.describeAnswer(ctx, nil, struct{}{}); (err != nil) != tc.data {
-				t.Errorf("describe_answer: %v, want it refused exactly when the run may not write", err)
+			if len(w.blocks) == 2 && w.blocks[1].StringAttr("title") != "main.go" {
+				t.Errorf("code block title = %q, want trimmed \"main.go\"", w.blocks[1].StringAttr("title"))
+			}
+			_, cat, descErr := s.describeAnswer(ctx, nil, struct{}{})
+			if (descErr != nil) != tc.data {
+				t.Errorf("describe_answer: %v, want it refused exactly when the run may not write", descErr)
+			}
+			if descErr == nil {
+				var codeCard *domain.AnswerCard
+				for i := range cat.ContentTypes {
+					if cat.ContentTypes[i].ContentType == "sieve/code" {
+						codeCard = &cat.ContentTypes[i]
+					}
+				}
+				if codeCard == nil || codeCard.Attrs["title"] == "" || codeCard.Example["title"] != "main.go" {
+					t.Errorf("sieve/code card = %+v, want title advertised in Attrs and Example", codeCard)
+				}
 			}
 			if got := s.EndRun(token); got != len(tc.wantCalls) {
 				t.Errorf("EndRun = %d written, want %d", got, len(tc.wantCalls))

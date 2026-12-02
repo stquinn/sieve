@@ -47,7 +47,7 @@ func TestSerialize_RoundTripsThroughProductionParser(t *testing.T) {
 
 	blocks := []domain.SieveBlock{
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "Intro **prose**."}},
-		{ID: "co-1", Kind: "code", Attrs: map[string]interface{}{"id": "co-1", "source": "x = 1"}},
+		{ID: "co-1", Kind: "code", Attrs: map[string]interface{}{"id": "co-1", "source": "x = 1", "title": "main.go"}},
 		{ID: "pr-2", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "Tail."}},
 	}
 
@@ -66,7 +66,7 @@ func TestSerialize_RoundTripsThroughProductionParser(t *testing.T) {
 	if back[0].Kind != block.KindProse || back[0].Content() != "Intro **prose**." {
 		t.Errorf("prose[0] did not round-trip: %+v", back[0])
 	}
-	if back[1].Kind != "code" || back[1].ID != "co-1" || back[1].Attrs["source"] != "x = 1" {
+	if back[1].Kind != "code" || back[1].ID != "co-1" || back[1].Attrs["source"] != "x = 1" || back[1].Attrs["title"] != "main.go" {
 		t.Errorf("code did not round-trip: %+v", back[1])
 	}
 	if back[2].Kind != block.KindProse || back[2].Content() != "Tail." {

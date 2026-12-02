@@ -36,6 +36,9 @@ func TestCodeBlockProcessor_InitAttrs_zeroState(t *testing.T) {
 	if attrs["detectionMethod"] != "" {
 		t.Errorf("expected empty detectionMethod, got %v", attrs["detectionMethod"])
 	}
+	if title, present := attrs["title"]; !present || title != "" {
+		t.Errorf("expected title=\"\" default, got %v (present=%v)", title, present)
+	}
 }
 
 func TestCodeBlockProcessor_InitAttrs_heuristicsApplied(t *testing.T) {
