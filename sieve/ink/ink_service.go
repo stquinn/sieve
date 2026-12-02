@@ -706,6 +706,27 @@ func (s *InkService) noteAttrs(uuid string) map[string]interface{} {
 	return c.Block().Attrs
 }
 
+// updatePage applies edit to page of the Digital Note in container uuid as its block is stored now,
+// through BlockContainerService.Update: a page the block does not hold is not edited, and an edit
+// that changes nothing writes nothing. edit must be pure.
+func (s *InkService) updatePage(uuid string, page link.ID, edit func(*domain.SieveBlock)) error {
+	_, err := s.containers.Update(uuid, func(b *domain.SieveBlock) { NewDigitalNoteKind().EditPage(b, page, edit) })
+	return err
+}
+
+// storedPage is page of the Digital Note in container uuid as its block is stored now; false when
+// the block does not hold it.
+func (s *InkService) storedPage(uuid string, page link.ID) (domain.SieveBlock, bool) {
+	c, err := s.digitalNote(uuid)
+	if err != nil {
+		return domain.SieveBlock{}, false
+	}
+	b := c.Block()
+	var found domain.SieveBlock
+	ok := NewDigitalNoteKind().EditPage(&b, page, func(pg *domain.SieveBlock) { found = *pg })
+	return found, ok
+}
+
 // noteName is what the Digital Note in container uuid is called (DigitalNoteKind.Name), its
 // tablet's title read as noteAttrs reads it; "" when no Digital Note is held there.
 func (s *InkService) noteName(uuid string) string {

@@ -480,3 +480,15 @@ func (k DigitalNoteKind) number(f float32) float64 {
 	v, _ := strconv.ParseFloat(strconv.FormatFloat(float64(f), 'g', -1, 32), 64)
 	return v
 }
+
+// EditPage applies edit to the page of b whose id is page; a page b does not hold is not edited. It
+// reports whether the page was found.
+func (k DigitalNoteKind) EditPage(b *domain.SieveBlock, page link.ID, edit func(*domain.SieveBlock)) bool {
+	for _, pg := range k.Children(b) {
+		if pg.ID == page.String() {
+			edit(pg)
+			return true
+		}
+	}
+	return false
+}
