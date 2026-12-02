@@ -976,6 +976,11 @@ func TestReplica_MarksWrittenPagesDueAndKeepsWhatWasDerived(t *testing.T) {
 
 	appendRecord(all[3])
 	waitFor(t, func() bool { return rig.pageAttrs(page(1))[AttrTranscriptStatus] == "stale" })
+	// A save writes the content file, then the .meta that holds the version: the status can be read
+	// between the two. Flush waits for the save to be done.
+	if err := r.Flush(); err != nil {
+		t.Fatal(err)
+	}
 	version := rig.container().Version()
 	appendRecord(all[4])
 	if err := r.Flush(); err != nil {
