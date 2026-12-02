@@ -48,6 +48,7 @@ import { CodeFormatAction } from '../code-format-action.js'
     attrs: {
       source:          { default: '', parseHTML: function (el) { return el.getAttribute('data-source')           || '' } },
       language:        { default: '', parseHTML: function (el) { return el.getAttribute('data-language')         || '' } },
+      title:           { default: '', parseHTML: function (el) { return el.getAttribute('data-title')            || '' } },
       detectionMethod: { default: '', parseHTML: function (el) { return el.getAttribute('data-detection-method') || '' } },
     },
 
@@ -66,6 +67,7 @@ import { CodeFormatAction } from '../code-format-action.js'
       return {
         language:        data.language        || '',
         source:          typeof data.source === 'string' ? data.source : '',
+        title:           typeof data.title === 'string'  ? data.title  : '',
         detectionMethod: data.detectionMethod || '',
       }
     },
@@ -196,6 +198,7 @@ import { CodeFormatAction } from '../code-format-action.js'
 
   // Ask AI, Explain, and Delete are injected by sieve-block-extension.js framework.
   CodeNodeView.buildAiCtx = function (node) {
+    if (node.attrs.title) return { contextLabel: node.attrs.title }
     var lang = node.attrs.language
     var label = lang && lang !== 'unknown' ? lang + ' block' : 'Code block'
     return { contextLabel: label }
@@ -240,9 +243,8 @@ import { CodeFormatAction } from '../code-format-action.js'
 
   CodeNodeView.buildContextMenuItems = function ({ node, editorPane, getPos, provider, getEditor }) {
     var lang = node.attrs.language
-    var label = lang && lang !== 'unknown' ? lang + ' block' : 'Code block'
     var items = [
-      { type: 'header', label: label },
+      { type: 'header', label: CodeNodeView.buildAiCtx(node).contextLabel },
     ]
     // One gate for both verbs: a mount that cannot commit an attr change cannot
     // be written to at all, so neither picking a language nor formatting the

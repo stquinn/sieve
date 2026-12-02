@@ -199,3 +199,28 @@ describe('CodeNodeView.buildContextMenuItems — the Format entry', () => {
       .map((/** @type {any} */ i) => i.label)).not.toContain('Format')
   })
 })
+
+describe('CodeNodeView — title attribute and labels', () => {
+  it('declares title in attrs and parseAttrs so data-title round-trips through HTML parse', () => {
+    expect(adapter.attrs.title.default).toBe('')
+    const el = document.createElement('div')
+    el.setAttribute('data-title', 'main.go')
+    expect(adapter.attrs.title.parseHTML(el)).toBe('main.go')
+    expect(adapter.parseAttrs({ source: 'x', language: 'go', title: 'main.go' }).title).toBe('main.go')
+    expect(adapter.parseAttrs({ source: 'x' }).title).toBe('')
+  })
+
+  it('prefers title for the context-menu header and buildAiCtx, falling back to <lang> block / Code block when untitled', () => {
+    const titled = nodeOf({ language: 'go', title: 'main.go', source: 'x' })
+    expect(adapter.buildContextMenuItems({ node: titled, provider: {} })[0]).toEqual({ type: 'header', label: 'main.go' })
+    expect(adapter.buildAiCtx(titled)).toEqual({ contextLabel: 'main.go' })
+
+    const untitledLang = nodeOf({ language: 'go', title: '', source: 'x' })
+    expect(adapter.buildContextMenuItems({ node: untitledLang, provider: {} })[0]).toEqual({ type: 'header', label: 'go block' })
+    expect(adapter.buildAiCtx(untitledLang)).toEqual({ contextLabel: 'go block' })
+
+    const untitledPlain = nodeOf({ language: 'unknown', title: '', source: 'x' })
+    expect(adapter.buildContextMenuItems({ node: untitledPlain, provider: {} })[0]).toEqual({ type: 'header', label: 'Code block' })
+    expect(adapter.buildAiCtx(untitledPlain)).toEqual({ contextLabel: 'Code block' })
+  })
+})
