@@ -151,6 +151,9 @@ export class FakeInkProvider {
   /** @param {string} pageId @param {string} key @param {string} drawing */
   keepDrawing(pageId, key, drawing) { this.kept.push({ pageId, key, drawing }) }
 
+  /** @param {string} pageId */
+  pageViewed(pageId) { this.calls.push('pageViewed ' + pageId) }
+
   /** @param {string|null} pageId */
   openOnTablet(pageId) {
     this.calls.push('openOnTablet ' + pageId)

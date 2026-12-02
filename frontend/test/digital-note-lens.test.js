@@ -1584,4 +1584,62 @@ describe('DigitalNoteLens', () => {
       expect([page.mode, page.shownPage, [...page.unseenPages]]).toEqual([PageSurface.MODE, 'p2', ['p1']])
     })
   })
+
+  describe('telling the host the reader stayed on a page', () => {
+    /** @param {FakeInkProvider} provider @returns {string[]} */
+    const viewed = (provider) => provider.calls.filter((c) => c.startsWith('pageViewed'))
+    /** @param {boolean} hidden */
+    const showWindow = (hidden) => {
+      vi.spyOn(document, 'hidden', 'get').mockReturnValue(hidden)
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+
+    it('tells it once, after three seconds on a page in Page view', async () => {
+      vi.useFakeTimers()
+      const { provider } = await presented()
+      vi.advanceTimersByTime(2999)
+      expect(viewed(provider)).toEqual([])
+      vi.advanceTimersByTime(1)
+      expect(viewed(provider)).toEqual(['pageViewed p1'])
+      vi.advanceTimersByTime(10000)
+      expect(viewed(provider)).toEqual(['pageViewed p1'])
+    })
+
+    it('tells it nothing of pages flicked past, only of the page stayed on', async () => {
+      vi.useFakeTimers()
+      const { provider, surface } = await presented({ ids: ['p1', 'p2', 'p3'] })
+      vi.advanceTimersByTime(2000)
+      surface.turn(1)
+      await settle()
+      vi.advanceTimersByTime(2000)
+      surface.turn(1)
+      await settle()
+      expect(viewed(provider)).toEqual([])
+      vi.advanceTimersByTime(3000)
+      expect(viewed(provider)).toEqual(['pageViewed p3'])
+    })
+
+    it('tells it nothing in Transcript view', async () => {
+      vi.useFakeTimers()
+      const { provider, lens } = await presented()
+      await lens.setMode(TranscriptSurface.MODE)
+      await settle()
+      vi.advanceTimersByTime(10000)
+      expect(viewed(provider)).toEqual([])
+    })
+
+    it('tells it nothing while the window is hidden, and waits again once it shows', async () => {
+      vi.useFakeTimers()
+      const { provider } = await presented()
+      vi.advanceTimersByTime(2000)
+      showWindow(true)
+      vi.advanceTimersByTime(10000)
+      expect(viewed(provider)).toEqual([])
+      showWindow(false)
+      vi.advanceTimersByTime(2999)
+      expect(viewed(provider)).toEqual([])
+      vi.advanceTimersByTime(1)
+      expect(viewed(provider)).toEqual(['pageViewed p1'])
+    })
+  })
 })

@@ -201,6 +201,9 @@ export const InkRefusal = Object.freeze({
  *   key is `key`, for a later `loadPage` to answer with while the note stands as
  *   it did. Nothing answers it, and a drawing of a note that has moved on is
  *   dropped.
+ * - `pageViewed` says the reader has stayed on the page `pageId` names, in Page
+ *   view with the window showing. Nothing answers it: the host decides whether the
+ *   page is transcribed, and a transcript arrives as any transcript does.
  * - `openOnTablet` asks for the note at the page `pageId` names, the page shown
  *   here; a page the note does not have leaves the page to the tablet. It
  *   REJECTS when nothing could be asked: the container holds no note from a
@@ -225,6 +228,7 @@ export const InkRefusal = Object.freeze({
  *   loadPage: (pageId: string, renderer?: string) => Promise<InkPageAnswer>,
  *   noteSyncing: () => Promise<boolean>,
  *   keepDrawing: (pageId: string, key: string, drawing: string) => void,
+ *   pageViewed: (pageId: string) => void,
  *   openOnTablet: (pageId: string) => Promise<InkOpeningResult>,
  *   loadTranscript: (pageId: string) => Promise<InkTranscript>,
  *   transcribePage: (pageId: string) => Promise<InkTranscript>,

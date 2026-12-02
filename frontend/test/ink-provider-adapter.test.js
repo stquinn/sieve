@@ -80,6 +80,12 @@ describe('InkProviderAdapter', () => {
     expect(await pending).toBe(syncing)
   })
 
+  it('pageViewed sends an ink-page-viewed naming the page and waits for nothing', () => {
+    const { provider, sock } = rig()
+    expect(provider.pageViewed('p2')).toBeUndefined()
+    expect(sock.sentOfType(DocumentFrame.INK_PAGE_VIEWED)).toEqual([{ type: DocumentFrame.INK_PAGE_VIEWED, pageId: 'p2' }])
+  })
+
   it('openOnTablet asks for the page shown, resolves what came of asking the tablet, frozen, and rejects what asked nothing', async () => {
     const { provider, sock } = rig()
     const opId = () => sock.sentOfType(DocumentFrame.INK_OPEN_ON_TABLET).at(-1).opId
