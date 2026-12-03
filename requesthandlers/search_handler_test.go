@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -65,11 +66,12 @@ func getBody(t *testing.T, srv *httptest.Server, path string) string {
 // Each finding view asks the search service for what it shows, and renders the
 // hits it is given.
 func TestSearchHandler_EachViewAsksForWhatItShows(t *testing.T) {
-	note, buffer := ident.New(), ident.New()
+	note, buffer, chat := ident.New(), ident.New(), ident.New()
 	hits := []domain.Candidate{
 		{URI: domain.NewContainerAddress(note).String(), Title: "Auth Design", Kind: "note",
 			Detail: "design · the auth flow", Folder: "design", Matched: domain.SearchFields{domain.SearchName, domain.SearchContent}},
 		{URI: domain.NewContainerAddress(buffer).String(), Title: "Scratch", Kind: "buffer"},
+		{URI: domain.NewContainerAddress(chat).String(), Title: "Auth chat", Kind: "chat", Matched: domain.SearchFields{domain.SearchContent}},
 	}
 	all := domain.SearchFields{domain.SearchName, domain.SearchSummary, domain.SearchTags, domain.SearchContent}
 
@@ -98,9 +100,10 @@ func TestSearchHandler_EachViewAsksForWhatItShows(t *testing.T) {
 		{
 			name:  "sidebar search: what the sidebar shows, on every field",
 			path:  "/ui/views/sidebar/search?list_only=true&q=auth",
-			asked: []domain.SearchCriteria{{Terms: "auth", Fields: all, Kinds: []string{"note", "digital-note", "buffer"}}},
-			renders: []string{"open('" + note + "')", "Auth Design", "design · the auth flow",
-				`store-search__badge">Title`, "Content</span>", "open('" + buffer + "')", "Scratch"},
+			asked: []domain.SearchCriteria{{Terms: "auth", Fields: all, Kinds: []string{"note", "digital-note", "buffer", "chat"}}},
+			renders: []string{`data-container="` + note + `" data-sought="auth">`, "Auth Design", "design · the auth flow",
+				`store-search__badge">Title`, "Content</span>", `data-container="` + buffer + `">`, "Scratch",
+				`data-container="` + chat + `" data-sought="auth">`, `class="ink-icon"`},
 		},
 		{
 			name:    "sidebar search: no query asks nothing",
@@ -184,7 +187,9 @@ func TestSearchHandler_QuickSwitcherMarksWhatIsOpen(t *testing.T) {
 }
 
 // Through the search the composition root builds, the sidebar search finds a notebook by its name,
-// a word of its summary and a keyword, and the quick switcher lists it.
+// a word of its summary and a keyword, and the quick switcher lists it. A hit found in a page's
+// transcript opens at that page with the query, escaped for the script it is written into; a hit
+// found otherwise opens the notebook as a whole.
 func TestSearchHandler_FindsANotebook(t *testing.T) {
 	srv, sp := newInkServer(t)
 	c, err := sp.Containers.Create(ink.KindDigitalNote, map[string]interface{}{"title": "Untitled 05/11"})
@@ -196,17 +201,31 @@ func TestSearchHandler_FindsANotebook(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	opens := "open('" + c.UUID() + "')"
-	for _, tc := range []struct{ path, badge string }{
-		{"/ui/views/sidebar/search?list_only=true&q=kitchen", `store-search__badge">Title`},
-		{"/ui/views/sidebar/search?list_only=true&q=budget", `store-search__badge">Summary`},
-		{"/ui/views/sidebar/search?list_only=true&q=extension", `store-search__badge">Tag`},
-		{"/ui/views/search?q=", ""},
-		{"/ui/views/search?q=plans", ""},
+	opens := `data-container="` + c.UUID() + `">`
+	switches := "open('" + c.UUID() + "')"
+	for _, tc := range []struct{ path, opens, badge string }{
+		{"/ui/views/sidebar/search?list_only=true&q=kitchen", opens, `store-search__badge">Title`},
+		{"/ui/views/sidebar/search?list_only=true&q=budget", opens, `store-search__badge">Summary`},
+		{"/ui/views/sidebar/search?list_only=true&q=extension", opens, `store-search__badge">Tag`},
+		{"/ui/views/search?q=", switches, ""},
+		{"/ui/views/search?q=plans", switches, ""},
 	} {
 		body := getBody(t, srv, tc.path)
-		if !strings.Contains(body, opens) || !strings.Contains(body, "Kitchen plans") || !strings.Contains(body, tc.badge) {
+		if !strings.Contains(body, tc.opens) || !strings.Contains(body, "Kitchen plans") || !strings.Contains(body, tc.badge) {
 			t.Errorf("%s lacks the notebook:\n%s", tc.path, body)
 		}
+	}
+
+	const page = "019a0000-0000-7000-8000-000000000031"
+	if _, err := sp.Containers.Update(c.UUID(), func(b *domain.SieveBlock) {
+		b.Attrs["note"] = map[string]interface{}{"pages": []interface{}{map[string]interface{}{"id": page,
+			ink.AttrTranscript: []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"content": "the joiner's a < b rule"}}}}}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	body := getBody(t, srv, "/ui/views/sidebar/search?list_only=true&q="+url.QueryEscape("joiner's a < b"))
+	at := domain.NewLeafAddress(c.UUID(), page).String()
+	if want := `data-container="` + c.UUID() + `" data-at="` + at + `" data-sought="joiner&#39;s a &lt; b">`; !strings.Contains(body, want) {
+		t.Errorf("a hit in a transcript does not name its page and the query, want %s:\n%s", want, body)
 	}
 }

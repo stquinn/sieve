@@ -235,6 +235,35 @@ func (p *WebClipBlockProcessor) DescribeJob(jctx block.JobContext) *block.Proces
 	}
 }
 
+// The slots a web clip's text lives in, as its segments' locators name them.
+const (
+	WebClipSourceLocator  = "source"
+	WebClipTitleLocator   = "title"
+	WebClipContentLocator = "content"
+)
+
+// NormalisedText makes a web clip a TextBearer, READ-ONLY: its page's address as a
+// key, once the clip is complete and its header shows it; then the title as a
+// label and the content, each as prose reads markdown, which is how its renderer
+// draws both. It is no TextUpdater, since a clip records what a page said, so its
+// locators are bare slot names that no write ever reads.
+func (p *WebClipBlockProcessor) NormalisedText(blk *domain.SieveBlock) []domain.TextSegment {
+	if blk == nil {
+		return nil
+	}
+	title, _ := blk.Attrs["title"].(string)
+	content, _ := blk.Attrs["content"].(string)
+	var segments []domain.TextSegment
+	if status, _ := blk.Attrs["status"].(string); status == block.BlockStatusComplete {
+		source, _ := blk.Attrs["source"].(string)
+		segments = append(segments, domain.TextSegment{Locator: WebClipSourceLocator, Text: source, Class: domain.TextClassKey})
+	}
+	return append(segments,
+		domain.TextSegment{Locator: WebClipTitleLocator, Text: NewProseReading(strings.TrimSpace(title)).Text(), Class: domain.TextClassLabel},
+		domain.TextSegment{Locator: WebClipContentLocator, Text: NewProseReading(strings.TrimSpace(content)).Text(), Class: domain.TextClassProse},
+	)
+}
+
 func (p *WebClipBlockProcessor) MarkdownRepresentation(blk domain.SieveBlock, _ string) string {
 	content, _ := blk.Attrs["content"].(string)
 	content = strings.TrimSpace(content)

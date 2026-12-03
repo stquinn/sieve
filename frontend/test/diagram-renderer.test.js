@@ -10,6 +10,7 @@
 // here). The stub keeps every assertion about DiagramRenderer's own DOM/CSS.
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
 import { DiagramRenderer } from '../src/static/renderers/diagram-renderer.js'
+import { FakeHighlights } from './helpers/fake-highlights.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
 
 /** @param {object} payload */
@@ -179,6 +180,21 @@ describe('DiagramRenderer (Phase 2 pilot — bare-page DoD)', () => {
     // An update must not walk a record back into an editable surface.
     renderer.update(blk({ id: 'di-ro', source: 'graph TD; A-->B', diagramType: 'mermaid', mode: 'edit' }))
     expect(editBody.hidden).toBe(true)
+  })
+
+  it('a read-only diagram shows its script for a revealed match, and its picture again after', () => {
+    installMermaidStub()
+    const renderer = new DiagramRenderer(blk({ source: 'graph TD\nA-->B', mode: 'render' }), null, undefined, { readOnly: true })
+    const dom = renderer.render()
+    const script = /** @type {HTMLElement} */ (dom.querySelector('.sieve-block__body'))
+    const picture = /** @type {HTMLElement} */ (dom.querySelector('.diagram-block__render'))
+    renderer.setTextMarks('find', [FakeHighlights.mark('A-->B', 0, 'code')])
+    renderer.showCurrentMark('find', 0, false)
+    expect([script.hidden, picture.hidden]).toEqual([true, false])
+    renderer.showCurrentMark('find', 0, true)
+    expect([script.hidden, picture.hidden, renderer.codeElement?.textContent]).toEqual([false, true, 'graph TD\nA-->B'])
+    renderer.showCurrentMark('find', null, false)
+    expect([script.hidden, picture.hidden]).toEqual([true, false])
   })
 
   it('syncGutterLineCount keeps the gutter line count current without a full update() call', () => {

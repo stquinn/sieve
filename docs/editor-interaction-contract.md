@@ -367,6 +367,14 @@ it.
   height) and `+`/`=` and `-`/`_` (zoom in and out by 1.25 about the window's centre; Shift is
   allowed, since it is how `+` is typed). Alt, Ctrl or Cmd leaves every other key unclaimed
   (`Mod+Enter` switches mode, above).
+- **Find.** `Mod+F` opens the find bar (the note offers `find`, never `replace`), which searches
+  every page's transcript; the count covers every page and the page shown does not move. `Enter`
+  steps to the next match and `Shift+Enter` to the previous, wrapping at either end, each turning to
+  the match's page and showing the transcript (a step out of Page view is one mode change). As everywhere, the
+  first `Enter` after a search shows match 1 and does not move on; the next goes to match 2. The ink
+  shows no marks. A sidebar search result
+  found in a page's transcript opens the note on that page, in its transcript, at the text; it
+  does not open the find bar.
 - **Pointer.** Every control is in the workspace toolbar (above); the lens draws no bar of its own.
   The pager is previous, a drop-down of every page, and next; previous and next are disabled at the
   first and last page. The drop-down's closed face is the page's place (`3 / 12`); its list names
@@ -1286,13 +1294,46 @@ buttons including the "n of m" refresh) via
 OPEN it (conventional "start searching") rather than silently advancing a hidden
 search. Replace is inside the bar rather than a menu row of its own: one chord
 opens the whole find-and-replace surface, as every editor's Mod+F does.
+Mod+F with the bar open and the keyboard elsewhere, in the editor say, gives
+the bar the keyboard with its term selected, and searches nothing again; with
+the keyboard already in the bar it closes it, as Escape does.
 Mod+F opens the bar only where the active container's abilities say `find`,
 and the Replace row is shown only where they say `replace`: a chat is
 searched and highlighted, never rewritten. The count and the order the verbs
 walk are the backend's result, held by the lens's `MarkCursor`. A new search
 stands on its first match (`1 of N`); a result arriving never scrolls, only
-`next`/`prev` do. `next` and `prev` do nothing where the container does not
+`next`/`prev` do. **The first `next` after a search shows match 1** and does not
+move on, wherever match 1 is: on screen, down the page, in text that is not
+showing, or on another page of a notebook. The one after goes to match 2. A
+match stays shown while the results go on holding it, so typing in the document
+does not ask for it again. `prev` always moves. `next` and `prev` do nothing where the container does not
 offer `find`, and a bar left open does not arm such a container on a tab change.
+A bar left open searches any other container the reader goes to for the term in
+it, as soon as that container has loaded.
+
+**Find searches the text a block can show**: prose, code, a log, a diagram's
+script, a web clip's address, title and content, a link card's site, title,
+description and address, an image's description, and a reference's title and
+summary or its quote. Text that is not showing (an image description that is off,
+a closed reference summary, the script of a diagram showing its picture) opens
+while a match that `next`, `prev` or a followed search result brought the reader
+to is in it, and closes when they move on. Nothing is saved and no mode changes,
+and neither takes focus. Writing in a script opened that way puts the diagram in
+edit mode, the caret where it is, so it stays open; `Render` closes it.
+
+**Replace writes prose, code and a diagram's script in a note**, a script that is
+not showing included. Replace writes only a match the reader has been shown: on
+one not yet brought into view it shows the match, as the first `next` does, and
+writes nothing; the next Replace writes it. Replace all is not held to this. Every other kind is read and never written, as is anything
+inside an AI block; a chat and a notebook offer no Replace.
+
+**A sidebar search result found in the content** of a note, a buffer or a chat
+opens it with the first match in view. Find does it: once the container has
+loaded and the reader's place is restored, it is searched for the query, and the
+first match is shown as `next` would show it, without stepping. An open bar takes
+the query as its term and reads `1 of N`; a closed one stays closed, and the
+marks go after 3 seconds. Where find has no match, the container opens where the
+reader left it. An ordinary tab switch scrolls to no match.
 
 **The bar's own keys never reach the editor.** Enter (next), Shift+Enter
 (previous) and Escape (close) are handled on the bar's own inputs, which live

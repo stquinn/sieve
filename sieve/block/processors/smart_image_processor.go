@@ -678,3 +678,17 @@ func (p *SmartImageProcessor) MarkdownRepresentation(blk domain.SieveBlock, uuid
 	// back as the stored address (block.DocView).
 	return "![" + strings.TrimSpace(alt) + "](" + url + ")"
 }
+
+// SmartImageSummaryLocator names the slot an image's description lives in.
+const SmartImageSummaryLocator = "summary"
+
+// NormalisedText makes an image a TextBearer, READ-ONLY: its description, whether
+// or not the block is showing it, since the renderer opens it for a match. Its
+// alt text is drawn nowhere and is not borne.
+func (p *SmartImageProcessor) NormalisedText(blk *domain.SieveBlock) []domain.TextSegment {
+	if blk == nil {
+		return nil
+	}
+	summary, _ := blk.Attrs["summary"].(string)
+	return []domain.TextSegment{{Locator: SmartImageSummaryLocator, Text: strings.TrimSpace(summary), Class: domain.TextClassCaption}}
+}

@@ -80,6 +80,9 @@ export class ReferenceChip {
   /** The chip's DOM, ready to append. @returns {HTMLElement} */
   get element() { return this.#element }
 
+  /** The element holding the chip's label. @returns {HTMLElement} */
+  get labelElement() { return /** @type {HTMLElement} */ (this.#element.querySelector('.' + ReferenceChip.ROOT_CLASS + '__label')) }
+
   /** The coordinate this chip stands for ('' when it has none). @returns {string} */
   get uri() { return this.#uri }
 

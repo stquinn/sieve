@@ -261,6 +261,12 @@ export class ChatThreadSurface extends AbstractSurface {
    */
   findStep(delta) { return this.#find.step(delta) }
 
+  /** @override */
+  showFindMark() { this.#find.showCurrent() }
+
+  /** @override */
+  findMarkShown() { return this.#find.currentRevealed }
+
   /** @override @returns {Record<string, any>|null} the current find mark, with its block's id */
   currentFindMark() {
     const at = this.#find.current()

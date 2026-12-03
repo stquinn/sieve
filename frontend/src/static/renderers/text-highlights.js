@@ -98,6 +98,14 @@ export class TextHighlights {
     }
   }
 
+  /** The class of the part mark `index` of the feature's set is in, or ''.
+   *  @param {string} feature @param {number|null} index @returns {string} */
+  classOf(feature, index) {
+    const paint = this.#paints.get(feature)
+    const mark = paint && index !== null ? paint.marks[index] : undefined
+    return String((mark && mark.class) || '')
+  }
+
   /** Removes everything this painted. */
   clear() {
     for (const feature of this.#paints.keys()) this.#unpaint(feature)

@@ -202,7 +202,7 @@ func (c *containerSession) root() domain.SieveBlock {
 func (c *containerSession) traits() domain.ContainerTraits {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return domain.ContainerTraits{HoldsText: block.GlobalRegistry().KindShowsText(c.container.Block().Kind), ReadOnly: true}
+	return domain.ContainerTraits{HoldsText: block.GlobalRegistry().KindHoldsText(c.container.Block().Kind), ReadOnly: true}
 }
 
 func (c *containerSession) close(*EditorService, string) {}

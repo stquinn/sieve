@@ -18,6 +18,7 @@
 import { BlockRenderer } from './block-renderer.js'
 import { webClipStyles } from './web-clip-renderer.styles.js'
 import { StatusBadge } from './status-badge.js'
+import { TextHighlights } from './text-highlights.js'
 import { registerBlockRenderer } from './block-kinds.js'
 
 /** @typedef {{ id?: string, source?: string, mode?: string, status?: string, createdAt?: string|null, error?: string|null, title?: string|null, content?: string|null }} WebClipAttrs */
@@ -56,6 +57,7 @@ export class WebClipRenderer extends BlockRenderer {
   /** @type {HTMLButtonElement|null} */ #retryBtn = null
   /** @type {HTMLElement|null} */ #titleEl = null
   /** @type {HTMLElement|null} */ #contentEl = null
+  /** @type {TextHighlights} */ #highlights = new TextHighlights()
 
   /** The status chrome — this kind's HEADER region — plus root-level drag/
    *  selection guards (the base stamps data-id). @returns {HTMLElement} */
@@ -159,7 +161,25 @@ export class WebClipRenderer extends BlockRenderer {
     if (this.#titleEl) this.fillTitleSlot(this.#titleEl, attrs.title || '')
     // REF-GUARDED — a claimed (externally managed) body recorded no #contentEl.
     if (this.#contentEl) this.fillBody(this.#contentEl, this.bodyMarkdown())
+    this.#highlights.redraw()
   }
+
+  /** @override — over the address, the title and the body, whoever fills the body.
+   *  @param {string} feature
+   *  @param {ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>} marks */
+  setTextMarks(feature, marks) {
+    this.#highlights.draw(feature, {
+      [TextHighlights.TextClass.KEY]: this.#linkEl,
+      [TextHighlights.TextClass.LABEL]: this.title,
+      [TextHighlights.TextClass.PROSE]: this.body,
+    }, marks)
+  }
+
+  /** @override @param {string} feature @param {number|null} index @param {boolean} reveal */
+  showCurrentMark(feature, index, reveal) { this.#highlights.showCurrent(feature, index, reveal, this.root) }
+
+  /** @override @returns {string} */
+  get markedText() { return [this.title, this.body].map((el) => (el && el.textContent) || '').join('\n') }
 
   /** @param {WebClipAttrs} attrs */
   #updateChrome(attrs) {
@@ -200,7 +220,10 @@ export class WebClipRenderer extends BlockRenderer {
     if (retryBtn) retryBtn.hidden = !chrome.retry
   }
 
-  // destroy(): base no-op is correct — this class owns no timers/observers.
+  destroy() {
+    this.#highlights.clear()
+    super.destroy()
+  }
 }
 
 registerBlockRenderer('web-clip', () => WebClipRenderer)

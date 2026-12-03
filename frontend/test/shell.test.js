@@ -2023,6 +2023,46 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     if (cls === 'presenting') expect(tab.presenting).toBe(true)
   })
 
+  it('an open find bar searches a container once its load answer says it can be, and is handed the text it was opened for, once', async () => {
+    const { w, tab, ed, el } = loadRig({})
+    /** @type {Record<string, boolean>} */ let abilities = {}
+    Object.defineProperty(ed.provider, 'getAbilities', { value: () => abilities })
+    vi.mocked(tab.mount.load).mockImplementation(async () => {
+      abilities = { find: true }
+      return /** @type {any} */ ({ body: '', meta: { mode: 'wysiwyg' }, scroll: 0, version: 0, presenting: false })
+    })
+    const sent = vi.spyOn(tab.mount, 'setFeature').mockImplementation(() => {})
+    w.bootChrome()
+    const bar = /** @type {import('../src/static/shell/find-dialog.js').FindDialog} */ (w.findDialog)
+    bar.open()
+    const term = /** @type {HTMLInputElement} */ (document.querySelector('.editor-find__input'))
+    term.value = 'transaction'
+    const other = w.openTab('doc-b', 'note')
+    sent.mockClear()
+    w.initEditor(el, 'doc-a')
+    expect(sent.mock.calls.filter((c) => c[1])).toEqual([])
+    await settle()
+    expect(sent.mock.calls.filter((c) => c[1])).toEqual([['find', true, { term: 'transaction', caseSensitive: false }]])
+
+    const presented = vi.spyOn(bar, 'containerPresented')
+    vi.spyOn(w, 'open').mockResolvedValue(undefined)
+    // A reload of the container in front, between the click and the open it causes, is not that open.
+    const otherMount = hostMount('doc-b', 'note')
+    vi.spyOn(otherMount, 'load').mockResolvedValue(/** @type {any} */ ({ body: '', meta: { mode: 'wysiwyg' }, scroll: 0, version: 0, presenting: false }))
+    other.attachMount(otherMount)
+    other.attachEditor(new FakeSurfaceNoteEditor('doc-b', { provider: fakeProvider({ getAbilities: () => ({ find: true }) }) }))
+    await w.openSought('doc-b', 'ledger')
+    w.initEditor(el, 'doc-a')
+    await settle()
+    w.initEditor(el, 'doc-b')
+    await settle()
+    w.initEditor(el, 'doc-b')
+    await settle()
+    expect(presented.mock.calls).toEqual([[''], ['ledger'], ['']])
+    bar.close()
+    document.querySelector('.editor-find-bar')?.remove()
+  })
+
   it('togglePresentation toggles the active editor, records it on the wire and mirrors it', async () => {
     const { w, ed, el } = loadRig({})
     w.initEditor(el, 'doc-a')

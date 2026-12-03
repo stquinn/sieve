@@ -30,6 +30,10 @@ import { Ability, Feature } from '../generated/protocol.js'
  *  word is one search, short enough that the highlights feel like typing. */
 const TERM_DEBOUNCE_MS = 200
 
+/** How long a text sought at an open is searched for, and its marks shown, before
+ *  the search is switched off again under a closed bar. */
+const SOUGHT_MS = 3000
+
 export class FindDialog {
   /** @type {import('./workspace.js').SieveWorkspace} */ #ws
   /** @type {HTMLElement|null} lazily created <div.editor-find-bar> */ #bar = null
@@ -49,22 +53,25 @@ export class FindDialog {
    *  BINDING and not its uuid, so the switch can always be turned off where it
    *  was turned on — including after the reader has moved to another tab. */
   #armedMount = null
+  /** @type {ReturnType<typeof setTimeout>|null} ends the search for a text sought at an open */ #soughtTimer = null
+  /** @type {boolean} whether the first match of a text sought is still to be brought into view */ #showing = false
 
   /** @param {import('./workspace.js').SieveWorkspace} ws */
   constructor(ws) {
     // NO DOM in the constructor (vitest-safe): the bar is built lazily on first
     // open.
     this.#ws = ws
-    ws.onActiveTabChanged(() => { this.#follow(); this.#renderCount() })
+    ws.onActiveTabChanged(() => { this.#endSought(); this.#follow(); this.#renderCount() })
   }
 
   /** @returns {boolean} whether the bar is showing */
   get isOpen() { return this.#open }
 
-  /** Opens the bar if it is closed, closes it if it is open. */
+  /** Opens the bar if it is closed, gives an open one the keyboard when it is
+   *  elsewhere, and closes one that already has it. */
   toggle() {
-    if (this.#open) this.close()
-    else if (this.#offers(Ability.FIND)) this.open()
+    if (this.#open && this.#bar && this.#bar.contains(document.activeElement)) this.close()
+    else if (this.#open || this.#offers(Ability.FIND)) this.open()
   }
 
   /**
@@ -77,6 +84,7 @@ export class FindDialog {
     this.#hang(bar)
     bar.style.display = 'flex'
     if (!this.#open) {
+      this.#endSought()
       this.#open = true
       this.#send()
     }
@@ -92,6 +100,7 @@ export class FindDialog {
   close() {
     if (this.#bar) this.#bar.style.display = 'none'
     if (!this.#open) return
+    this.#endSought()
     this.#open = false
     this.#cancelPending()
     this.#disarm()
@@ -102,6 +111,66 @@ export class FindDialog {
     if (editor && typeof editor.focus === 'function') editor.focus()
   }
 
+  /**
+   * The active container has loaded, its lens is presented and the reader's place
+   * in it restored. An open bar searches it now, since what a container offers is
+   * its load answer's to say and is unknown when its tab is activated.
+   *
+   * With `sought`, the text the container was opened for, that is what is
+   * searched for, and the first match is brought into view when the result
+   * arrives. An open bar takes the text as its term and stops matching case, as
+   * what found the text ignored it. A closed one stays closed,
+   * and the search is switched off again after SOUGHT_MS.
+   * @param {string} [sought]
+   */
+  containerPresented(sought = '') {
+    const text = sought.trim()
+    if (text && this.#offers(Ability.FIND)) this.#seek(text)
+    else this.#follow()
+    this.#renderCount()
+  }
+
+  /** Searches the active container for `text` afresh, its first match to be shown.
+   *  @param {string} text */
+  #seek(text) {
+    const mount = this.#activeMount()
+    if (!mount) return
+    this.#endSought()
+    this.#cancelPending()
+    // Off before on: a search already running for the same text would push nothing.
+    this.#disarm()
+    this.#arm(mount)
+    this.#showing = true
+    this.#soughtTimer = setTimeout(() => this.#endSought(), SOUGHT_MS)
+    if (this.#open && this.#term) {
+      this.#term.value = text
+      this.#setCase(false)
+      this.#send()
+      return
+    }
+    mount.setFeature(Feature.FIND, true, { term: text, caseSensitive: false })
+  }
+
+  /** Brings the first match of the text sought into view, once there is one. It
+   *  waits the two frames a surface takes to restore the reader's place. */
+  #showSought() {
+    const editor = this.#activeEditor()
+    if (!this.#showing || !editor || editor.findPosition().total === 0) return
+    this.#showing = false
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (this.#activeEditor() === editor) editor.showFindMark()
+    }))
+  }
+
+  /** Ends the search for a text sought, switching it off when no bar is open to own it. */
+  #endSought() {
+    if (this.#soughtTimer === null) return
+    clearTimeout(this.#soughtTimer)
+    this.#soughtTimer = null
+    this.#showing = false
+    if (!this.#open) this.#disarm()
+  }
+
   /** Moves to the next match, opening the bar first when it is closed. */
   next() { this.#walk(1) }
 
@@ -109,7 +178,8 @@ export class FindDialog {
   prev() { this.#walk(-1) }
 
   /**
-   * Replaces the match the reader is standing on.
+   * Replaces the match the reader is standing on. One not yet brought into view
+   * is shown instead and left as it is, so nothing unseen is written.
    *
    * ACK-GATED, NEVER RATE-LIMITED: the verb is disarmed while the write is in
    * flight and re-armed when the answer arrives, whatever the answer says. A run
@@ -125,6 +195,7 @@ export class FindDialog {
     if (!editor || !mount) return
     const mark = editor.currentFindMark()
     if (!mark) return
+    if (!editor.findMarkShown()) { editor.showFindMark(); return }
     // The host is about to rewrite the block's text, so anything typed since the
     // last debounced sync has to reach it first — otherwise the echo places text
     // that predates the typing, and the typing is gone. Handing the text over is
@@ -197,6 +268,7 @@ export class FindDialog {
   #walk(delta) {
     if (!this.#offers(Ability.FIND)) return
     if (!this.#open) { this.open(); return }
+    this.#endSought()
     this.#follow()
     const editor = this.#activeEditor()
     if (editor) editor.findStep(delta)
@@ -206,10 +278,11 @@ export class FindDialog {
   /**
    * Makes sure the bar is searching the container the reader is now looking at.
    *
-   * It runs on ACTIVATION — the host announces the new tab and the bar moves
-   * with it, so the document on screen is the one highlighted and the count is
-   * about what the reader can see. Every verb asks again before acting, because
-   * a verb is what makes acting on the wrong container irreversible.
+   * It runs on ACTIVATION, which switches the container searched before off, and
+   * again once the new one is PRESENTED (containerPresented), so the document on
+   * screen is the one highlighted and the count is about what the reader can see.
+   * Every verb asks again before acting, because a verb is what makes acting on
+   * the wrong container irreversible.
    *
    * A container that does not offer `find` is never armed: the one searched
    * before is switched off and the bar, still open, searches nothing until the
@@ -229,6 +302,7 @@ export class FindDialog {
    * two frames.
    */
   #schedule() {
+    this.#endSought()
     this.#cancelPending()
     this.#pending = setTimeout(() => { this.#pending = null; this.#send() }, TERM_DEBOUNCE_MS)
   }
@@ -276,7 +350,7 @@ export class FindDialog {
     const editor = this.#activeEditor()
     if (!editor || typeof editor.onEvent !== 'function') return
     this.#unsub = editor.onEvent((/** @type {{type: string, feature?: string}} */ e) => {
-      if (e && e.type === 'marks-changed' && e.feature === Feature.FIND) this.#renderCount()
+      if (e && e.type === 'marks-changed' && e.feature === Feature.FIND) { this.#renderCount(); this.#showSought() }
     })
   }
 
@@ -385,9 +459,14 @@ export class FindDialog {
 
   /** Flips case sensitivity and re-runs the search. */
   #flipCase() {
-    this.#caseSensitive = !this.#caseSensitive
-    if (this.#caseToggle) this.#caseToggle.setAttribute('aria-pressed', String(this.#caseSensitive))
+    this.#setCase(!this.#caseSensitive)
     this.#schedule()
+  }
+
+  /** Sets case sensitivity and says so on the toggle; searches nothing. @param {boolean} on */
+  #setCase(on) {
+    this.#caseSensitive = on
+    if (this.#caseToggle) this.#caseToggle.setAttribute('aria-pressed', String(on))
   }
 
   /**

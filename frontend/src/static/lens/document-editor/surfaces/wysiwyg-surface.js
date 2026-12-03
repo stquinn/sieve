@@ -270,6 +270,12 @@ export class WysiwygSurface extends AbstractSurface {
    *  @returns {{current:number,total:number}} */
   findStep(delta) { return this.#find.step(delta) }
 
+  /** @override */
+  showFindMark() { this.#find.showCurrent() }
+
+  /** @override */
+  findMarkShown() { return this.#find.currentRevealed }
+
   /** @override — the match the reader is standing on, carrying the block it was
    *  pushed for, as the anchor a replace is spent through; null when there is
    *  none.

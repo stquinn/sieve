@@ -95,13 +95,15 @@ func (s *InkService) searchNotebooks(c domain.SearchCriteria) []domain.Candidate
 		if !ok {
 			continue
 		}
-		detail := meta["note_device"]
+		detail, at := meta["note_device"], ""
 		if matched.Has(domain.SearchContent) {
-			detail = kind.contentDetail(c, pages)
+			if hit, found := kind.firstHit(c, pages); found {
+				detail, at = kind.contentDetail(c, hit), domain.NewLeafAddress(uuid, hit.id).String()
+			}
 		}
 		out = append(out, domain.Candidate{
 			URI: domain.NewContainerAddress(uuid).String(), Title: face.name, Kind: KindDigitalNote, Type: meta["note_type"],
-			Detail: detail, Summary: face.summary, Tags: face.tags, Modified: face.modified, Matched: matched,
+			Detail: detail, Summary: face.summary, Tags: face.tags, Modified: face.modified, Matched: matched, At: at,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -116,9 +118,10 @@ func (s *InkService) searchNotebooks(c domain.SearchCriteria) []domain.Candidate
 	return out
 }
 
-// searchedPage is one page of a Digital Note as a search reads it: its number from 1, its name, and
-// the text of its transcript.
+// searchedPage is one page of a Digital Note as a search reads it: its id, its number from 1, its
+// name, and the text of its transcript.
 type searchedPage struct {
+	id     string
 	number int
 	name   string
 	text   string
@@ -141,26 +144,30 @@ func (s *InkService) searchedPages(uuid string) []searchedPage {
 				text = append(text, seg.Text)
 			}
 		}
-		out = append(out, searchedPage{number: i + 1, name: pg.StringAttr("name"), text: strings.Join(text, "\n")})
+		out = append(out, searchedPage{id: pg.ID, number: i + 1, name: pg.StringAttr("name"), text: strings.Join(text, "\n")})
 	}
 	return out
 }
 
-// contentDetail is a content hit's Detail: the first of pages whose text c's terms are in, as
-// "Page n" or "Page n, name", then the text around the match.
-func (k DigitalNoteKind) contentDetail(c domain.SearchCriteria, pages []searchedPage) string {
+// firstHit is the first of pages whose text c's terms are in, ignoring case; false when none is.
+func (k DigitalNoteKind) firstHit(c domain.SearchCriteria, pages []searchedPage) (searchedPage, bool) {
 	terms := strings.ToLower(strings.TrimSpace(c.Terms))
 	for _, p := range pages {
-		if !strings.Contains(strings.ToLower(p.text), terms) {
-			continue
+		if strings.Contains(strings.ToLower(p.text), terms) {
+			return p, true
 		}
-		where := fmt.Sprintf("Page %d", p.number)
-		if p.name != "" {
-			where += ", " + p.name
-		}
-		return where + " · " + c.Snippet(p.text)
 	}
-	return ""
+	return searchedPage{}, false
+}
+
+// contentDetail is a content hit's Detail for the page p its terms were found in: "Page n" or
+// "Page n, name", then the text around the match.
+func (k DigitalNoteKind) contentDetail(c domain.SearchCriteria, p searchedPage) string {
+	where := fmt.Sprintf("Page %d", p.number)
+	if p.name != "" {
+		where += ", " + p.name
+	}
+	return where + " · " + c.Snippet(p.text)
 }
 
 // searchedFace is a Digital Note as a search reads it from its .meta.

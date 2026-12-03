@@ -96,6 +96,8 @@ describe('BlockLens — find', () => {
     expect(lens.findPosition()).toEqual({ current: 1, total: 2 })
     expect(lens.currentFindMark()).toMatchObject({ blockId: UUID, occurrence: 0 })
     expect(scrolled).not.toHaveBeenCalled()
+    expect(lens.findStep(1)).toEqual({ current: 1, total: 2 })
+    expect(scrolled).toHaveBeenCalledTimes(1)
     expect(lens.findStep(1)).toEqual({ current: 2, total: 2 })
     expect(lens.currentFindMark()).toMatchObject({ blockId: UUID, occurrence: 1 })
     expect(scrolled).toHaveBeenCalled()

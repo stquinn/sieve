@@ -20,7 +20,13 @@ import { MarkCursor } from './mark-cursor.js'
  * is counted and not drawn.
  *
  * Exactly one mark is shown as current: the one the cursor stands on. A result
- * arriving shows it without bringing it into view; only a step reveals it.
+ * arriving shows it without bringing it into view; only a step, or
+ * showCurrent, reveals it. A step forward from a mark not yet revealed reveals
+ * that mark and does not move on, so the first step after a search shows its
+ * first match wherever that is. A mark stays revealed while results go on
+ * holding it. A surface that draws only some of its blocks at a time gives a
+ * `bring`, called with the block id just before a mark in it is revealed, to
+ * draw that block where the reader can see it.
  */
 export class MarkDelivery {
   /** @type {DrawnBlocks} */ #drawn
@@ -28,12 +34,18 @@ export class MarkDelivery {
   /** @type {MarkCursor} */ #cursor = new MarkCursor()
   /** @type {Map<string, ReadonlyArray<Readonly<SieveTextMark>>>} block id → its marks */ #held = new Map()
   /** @type {{blockId: string, index: number}|null} the mark shown as current */ #shown = null
+  /** @type {boolean} whether the mark the cursor stands on has been revealed */ #revealed = false
   /** @type {() => void} */ #unwatch
+  /** @type {((blockId: string) => void)|null} draws a block where the reader can see it */ #bring
 
-  /** @param {DrawnBlocks} drawn the lens's drawn blocks @param {string} feature */
-  constructor(drawn, feature) {
+  /**
+   * @param {DrawnBlocks} drawn the lens's drawn blocks @param {string} feature
+   * @param {{bring?: (blockId: string) => void}} [options]
+   */
+  constructor(drawn, feature, options = {}) {
     this.#drawn = drawn
     this.#feature = feature
+    this.#bring = options.bring || null
     this.#unwatch = drawn.watch((id, drawer) => this.#added(id, drawer))
   }
 
@@ -48,7 +60,7 @@ export class MarkDelivery {
     }
     for (const [id, marks] of next) this.#drawn.of(id)?.setTextMarks(this.#feature, marks)
     this.#held = next
-    this.#cursor.setResult(result)
+    if (!this.#cursor.setResult(result)) this.#revealed = false
     this.#show(false)
   }
 
@@ -58,12 +70,24 @@ export class MarkDelivery {
   /** Whether the result it holds names any block. */
   get holdsMarks() { return this.#held.size > 0 }
 
+  /** Whether the mark the reader stands on has been brought into view. */
+  get currentRevealed() { return this.#revealed }
+
   /** Moves the reader to the next (+1) or previous (-1) mark and brings it into
-   *  view. @param {number} delta @returns {{current: number, total: number}} */
+   *  view. A step forward from a mark not yet revealed reveals that mark instead.
+   *  @param {number} delta @returns {{current: number, total: number}} */
   step(delta) {
+    if (delta > 0 && !this.#revealed && this.#cursor.current()) return this.showCurrent()
     const at = this.#cursor.step(delta)
-    this.#show(true)
+    this.#reveal()
     return at
+  }
+
+  /** Brings the mark the reader stands on into view without moving the reader.
+   *  @returns {{current: number, total: number}} */
+  showCurrent() {
+    this.#reveal()
+    return this.#cursor.position()
   }
 
   /** The mark the reader stands on, with its block id, or null. */
@@ -71,6 +95,14 @@ export class MarkDelivery {
 
   /** Stops hearing of drawers added to the lens's drawn blocks. */
   destroy() { this.#unwatch() }
+
+  /** Brings the cursor's block in, then shows its mark as current and reveals it. */
+  #reveal() {
+    const at = this.#cursor.current()
+    if (at && this.#bring) this.#bring(at.blockId)
+    this.#revealed = !!at
+    this.#show(true)
+  }
 
   /** Shows the cursor's mark as current, and takes current off the one shown
    *  before when that was another. @param {boolean} reveal */

@@ -98,10 +98,14 @@ durable-only.
 (`InkService.searchNotebooks`), and, when a search asks for content and has terms, by the text of each
 page's transcript, read from the block through `block.Registry.TextBearers` one page at a time; a content
 hit's `Detail` is `Page n[, name] · {text around the match}`, cut by `SearchCriteria.Snippet` as a
-document's is. Each search parses every notebook's block (`BenchmarkNotebooks_SearchContent`). A note
+document's is, and its `At` is that page's address, `sieve://{note}/{page}`, while its `URI` stays the
+note's. The sidebar opens such a hit with `openAddress(At, query)`, and the lens shows that page in its
+transcript at the first block holding the query. Each search parses every notebook's block (`BenchmarkNotebooks_SearchContent`). A note
 is resolved through `editor.BlockSource` behind the `ink.ContainerNodes` port: `sieve://{note}/{page}`
 names a page, since a stored container's leaves include its root's children, and both read as their
-transcripts' markdown. An open note offers no find (`block.UnshownText`) until its lens can show a match.
+transcripts' markdown. An open note offers find over every page's transcript (its kind holds text, as a
+`block.BlockParent`), and neither replace nor spelling, since it is read-only; the result is in page
+order, and a page's changes raised by the session re-inspect it.
 
 ## 8. Naming
 

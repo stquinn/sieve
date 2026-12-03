@@ -17,6 +17,7 @@ import { referenceStyles } from './reference-renderer.styles.js'
 import { ReferenceChip } from './reference-chip.js'
 import { StatusBadge } from './status-badge.js'
 import { registerBlockRenderer } from './block-kinds.js'
+import { TextHighlights } from './text-highlights.js'
 
 /**
  * What the last resolve took from the TARGET — the reference's cached face,
@@ -99,6 +100,9 @@ export class ReferenceRenderer extends BlockRenderer {
   /** @type {HTMLElement|null} the revealed summary */ #summaryEl = null
   /** @type {boolean} disclosure state — VIEW state, never persisted (the kind has no attr for it) */ #expanded = false
   /** @type {Array<(target: ReferenceTarget) => void>} */ #openListeners = []
+  /** @type {TextHighlights} */ #highlights = new TextHighlights()
+  /** @type {Record<string, HTMLElement|null>} the element drawing each class of text now */ #parts = {}
+  /** @type {boolean} is the summary open because a revealed match is in it */ #foundInSummary = false
 
   /**
    * The one thing a reference addresses, whatever it points at or holds.
@@ -231,14 +235,15 @@ export class ReferenceRenderer extends BlockRenderer {
    * @returns {boolean} the resulting state
    */
   toggleSummary(force) {
-    const next = force === undefined ? !this.#expanded : !!force
+    const next = force === undefined ? !this.expanded : !!force
+    this.#foundInSummary = false
     this.#expanded = next && !!this.summaryText()
     this.#draw(/** @type {ReferencePayload} */ (this.block.payload))
     return this.#expanded
   }
 
-  /** @returns {boolean} */
-  get expanded() { return this.#expanded }
+  /** Is the summary open: by its chevron, or for a match revealed in it. @returns {boolean} */
+  get expanded() { return this.#expanded || this.#foundInSummary }
 
   /** The one line the chevron reveals ('' when the block has none). @returns {string} */
   summaryText() {
@@ -284,6 +289,7 @@ export class ReferenceRenderer extends BlockRenderer {
       this.#drawQuote(line, payload, quote)
       summaryEl.textContent = ''
       summaryEl.classList.remove('reference-block__summary--shown')
+      this.#drew({ [TextHighlights.TextClass.PROSE]: line })
       return
     }
 
@@ -306,12 +312,52 @@ export class ReferenceRenderer extends BlockRenderer {
     line.appendChild(chip.element)
 
     summaryEl.textContent = summary
-    summaryEl.classList.toggle('reference-block__summary--shown', this.#expanded && !!summary)
+    summaryEl.classList.toggle('reference-block__summary--shown', this.expanded && !!summary)
+    this.#drew({ [TextHighlights.TextClass.LABEL]: chip.labelElement, [TextHighlights.TextClass.CAPTION]: summaryEl })
 
     if (root) {
       const pending = StatusBadge.classify(payload.status, payload.createdAt, payload.id) === 'pending'
       root.classList.toggle('reference-block--pending', pending)
     }
+  }
+
+  /** Takes the elements a draw put the text in, and paints the marks over them.
+   *  @param {Record<string, HTMLElement>} parts */
+  #drew(parts) {
+    const { PROSE, LABEL, CAPTION } = TextHighlights.TextClass
+    Object.assign(this.#parts, { [PROSE]: null, [LABEL]: null, [CAPTION]: null }, parts)
+    this.#highlights.redraw()
+  }
+
+  /** @override — over the quote, or the chip's label and the summary.
+   *  @param {string} feature
+   *  @param {ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>} marks */
+  setTextMarks(feature, marks) {
+    this.#highlights.draw(feature, this.#parts, marks)
+    if (!marks.length) this.#openForMatch(false)
+  }
+
+  /** @override — a closed summary is open while a match revealed in it is
+   *  current. @param {string} feature @param {number|null} index @param {boolean} reveal */
+  showCurrentMark(feature, index, reveal) {
+    const inSummary = this.#highlights.classOf(feature, index) === TextHighlights.TextClass.CAPTION
+    this.#openForMatch(inSummary && (reveal || this.#foundInSummary))
+    this.#highlights.showCurrent(feature, index, reveal, this.root)
+  }
+
+  /** @override @returns {string} */
+  get markedText() { return Object.values(this.#parts).map((el) => (el && el.textContent) || '').filter(Boolean).join('\n') }
+
+  /** @param {boolean} open */
+  #openForMatch(open) {
+    if (open === this.#foundInSummary) return
+    this.#foundInSummary = open
+    this.#draw(/** @type {ReferencePayload} */ (this.block.payload))
+  }
+
+  destroy() {
+    this.#highlights.clear()
+    super.destroy()
   }
 
   /**
@@ -337,9 +383,9 @@ export class ReferenceRenderer extends BlockRenderer {
     btn.type = 'button'
     btn.className = 'reference-block__chevron'
     btn.tabIndex = -1
-    btn.setAttribute('aria-expanded', this.#expanded ? 'true' : 'false')
-    btn.setAttribute('aria-label', this.#expanded ? 'Hide summary' : 'Show summary')
-    btn.textContent = this.#expanded ? ReferenceRenderer.#CHEVRON.EXPANDED : ReferenceRenderer.#CHEVRON.COLLAPSED
+    btn.setAttribute('aria-expanded', this.expanded ? 'true' : 'false')
+    btn.setAttribute('aria-label', this.expanded ? 'Hide summary' : 'Show summary')
+    btn.textContent = this.expanded ? ReferenceRenderer.#CHEVRON.EXPANDED : ReferenceRenderer.#CHEVRON.COLLAPSED
     btn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()

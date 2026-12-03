@@ -164,24 +164,41 @@ func TestFindInspector_CopiesTheSegmentLocatorVerbatim(t *testing.T) {
 }
 
 // Replace-all writes only text that can be written: nothing in a chat, and in a
-// document the prose around an ai-block but none of its elements.
+// document the prose around an ai-block and the script of a diagram showing its
+// picture, but none of the ai-block's elements, a diagram among them included.
 func TestFindInspector_ReplaceAllLeavesTextNobodyCanWrite(t *testing.T) {
+	const answered, placed = "019ff758-7aaf-79b1-a2e3-4221af4bb7d1", "019ff758-7aaf-79b1-a2e3-4221af4bb7d2"
+	drawn := func(id string) domain.SieveBlock {
+		return domain.NewSieveBlock(block.KindDiagram, id, map[string]interface{}{"diagramType": "mermaid", "mode": "render", "source": "the --> B"})
+	}
 	ex := answeredExchange("the question", "the answer")
+	ex.SetElements(block.AnswerAttr, append(domain.Elements(nil), domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "the answer"}), drawn(answered)))
 	for _, asChat := range []bool{true, false} {
 		t.Run(map[bool]string{true: "chat", false: "document"}[asChat], func(t *testing.T) {
 			c := openInspected(t, asChat, "the lead", "the tail", ex)
+			block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
+			if !asChat {
+				d := drawn(placed)
+				if err := c.es.HandleBlockOp(c.uuid, block.BlockOp{Type: "create-block", BlockID: d.ID, Kind: d.Kind, Attrs: d.Attrs}); err != nil {
+					t.Fatalf("place a diagram: %v", err)
+				}
+			}
 			if err := c.engine.SetDocumentFeature(c.uuid, domain.FeatureFind, true,
 				map[string]any{findTerm: "the", findReplacement: "a", findReplaceAll: true}); err != nil {
 				t.Fatalf("replace-all: %v", err)
 			}
-			want := map[string]string{c.questions[0]: "the question", c.answers[0]: "the answer"}
+			want := map[string]string{c.questions[0]: "the question", c.answers[0]: "the answer", answered: "the --> B"}
 			if !asChat {
-				want[proseA], want[proseB] = "a lead", "a tail"
+				want[proseA], want[proseB], want[placed] = "a lead", "a tail", "a --> B"
 			}
 			for _, bearer := range block.GlobalRegistry().TextBearers(c.es.sessionFor(c.uuid).blocks()) {
 				if text, named := want[bearer.Block.ID]; named && bearer.Segments[0].Text != text {
 					t.Errorf("block %s reads %q, want %q", bearer.Block.ID, bearer.Segments[0].Text, text)
 				}
+				delete(want, bearer.Block.ID)
+			}
+			if len(want) != 0 {
+				t.Errorf("never read: %v", want)
 			}
 		})
 	}

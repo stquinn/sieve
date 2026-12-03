@@ -25,8 +25,9 @@ const { mark } = FakeHighlights
 
 /** The note: prose, code, an ai-block whose question is one prose element and
  *  whose answer is a prose element drawn as two paragraphs and a code element,
- *  then prose again. */
-const ORDER = Object.freeze(['b1', 'c1', 'x1', 'b2'])
+ *  a web clip, a link card, an image whose description is not shown, a reference
+ *  whose summary is closed, a diagram showing its picture, then prose again. */
+const ORDER = Object.freeze(['b1', 'c1', 'x1', 'w1', 'l1', 'i1', 'r1', 'd1', 'b2'])
 /** A block as the container model holds it, its id in its attrs too.
  *  @param {string} id @param {string} kind @param {Record<string, any>} attrs */
 const held = (id, kind, attrs) => ({ id, kind, attrs: Object.assign({ id }, attrs) })
@@ -42,28 +43,42 @@ const BLOCKS = {
         { kind: 'code', attrs: { id: 'a2', language: 'text', source: 'let answercode = 2' } },
       ],
   }),
+  w1: held('w1', 'web-clip', { status: 'COMPLETE', mode: 'fetch', source: 'https://example.com', title: 'Clipped title', content: '## Heading\n\na **bold** transaction here' }),
+  l1: held('l1', 'smart-card', { status: 'COMPLETE', href: 'https://card.example', siteName: 'Cardsite', title: 'Cardtitle', description: 'Carddescription' }),
+  i1: held('i1', 'smart-image', { status: 'COMPLETE', src: '', summary: 'a pictured chart', showSummary: false }),
+  r1: held('r1', 'reference', { status: 'COMPLETE', uri: 'sieve://d/x', cache: { title: 'Reftitle', summary: 'Refsummary', mime: 'sieve/note' } }),
+  d1: held('d1', 'diagram', { status: 'COMPLETE', mode: 'render', diagramType: 'mermaid', source: 'graph TD\n  scriptword --> B' }),
   b2: held('b2', 'prose', { content: 'the paragraph below' }),
 }
 
 /** One match in each place a note draws text, in the host's reading order. */
 const RESULT = Object.freeze({
-  count: 6,
+  count: 17,
   blocks: [
     { blockId: 'b1', marks: [mark('paragraph', 0, 'prose')] },
     { blockId: 'c1', marks: [mark('codeword', 0, 'code')] },
     { blockId: 'q1', marks: [mark('question', 0, 'prose')] },
     { blockId: 'a1', marks: [mark('answer', 1, 'prose')] },
     { blockId: 'a2', marks: [mark('answercode', 0, 'code')] },
+    { blockId: 'w1', marks: [mark('example.com', 0, 'key'), mark('Clipped', 0, 'label'), mark('bold transaction', 0, 'prose')] },
+    { blockId: 'l1', marks: [mark('Cardsite', 0, 'label'), mark('Cardtitle', 0, 'label'), mark('Carddescription', 0, 'caption'), mark('card.example', 0, 'key')] },
+    { blockId: 'i1', marks: [mark('pictured', 0, 'caption')] },
+    { blockId: 'r1', marks: [mark('Reftitle', 0, 'label'), mark('Refsummary', 0, 'caption')] },
+    { blockId: 'd1', marks: [mark('scriptword', 0, 'code')] },
     { blockId: 'b2', marks: [mark('below', 0, 'prose')] },
   ],
 })
 
 /** What each place's match paints, in the result's order. */
-const DRAWN = ['paragraph', 'codeword', 'question', 'answer', 'answercode', 'below']
+const DRAWN = ['paragraph', 'codeword', 'question', 'answer', 'answercode', 'example.com', 'Clipped', 'bold transaction',
+  'Cardsite', 'Cardtitle', 'Carddescription', 'card.example', 'pictured', 'Reftitle', 'Refsummary', 'scriptword', 'below']
 
 /** The blocks and elements ProseMirror draws natively, the question aside: a
  *  question element is drawn by a renderer. */
 const NATIVE = Object.freeze(['b1', 'a1', 'b2'])
+
+/** Matches a diagram's script while it is showing. */
+const SCRIPT_SHOWN = '.sieve-block--diagram .sieve-block__body:not([hidden])'
 
 /** Lets the body projection's deferred transaction run. */
 const settle = async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)) }
@@ -71,10 +86,12 @@ const settle = async () => { for (let i = 0; i < 3; i++) await new Promise((r) =
 /** @type {Record<string, {id: string, kind: string, attrs: Record<string, any>}>} what the container holds now */
 let blocks = BLOCKS
 
+const pushed = vi.fn() // every attr a renderer asked the host to set
+
 const provider = Object.freeze({
   getUuid: () => 'doc-1', getKind: () => 'note',
   getOrder: () => ORDER, getBlock: (/** @type {string} */ id) => blocks[id] || null,
-  subscribe() {}, unsubscribe() {}, requestSetBlock() {}, requestRetry() {}, flush() {},
+  subscribe() {}, unsubscribe() {}, requestSetBlock: pushed, requestRetry() {}, flush() {},
 })
 
 /** @type {any} */ let surface = null
@@ -83,6 +100,7 @@ const provider = Object.freeze({
 
 beforeEach(() => {
   blocks = BLOCKS
+  pushed.mockClear()
   fake = new FakeHighlights().install()
   scrolled = vi.fn()
   vi.spyOn(VerticalScroll, 'toBox').mockImplementation(scrolled)
@@ -151,7 +169,7 @@ describe('find in a note', () => {
   it('lands a new search on its first match, shown as current and not brought into view', async () => {
     const { s } = await mounted()
     s.setMarkResult(FIND_FEATURE, RESULT)
-    expect(s.findPosition()).toEqual({ current: 1, total: 6 })
+    expect(s.findPosition()).toEqual({ current: 1, total: RESULT.count })
     expect(fake.find().current).toEqual(['paragraph'])
     expect(scrolled).not.toHaveBeenCalled()
   })
@@ -165,10 +183,54 @@ describe('find in a note', () => {
       seen.push([s.currentFindMark()?.blockId, fake.find().current])
     }
     expect(seen).toEqual([
-      ['c1', ['codeword']], ['q1', ['question']], ['a1', ['answer']],
-      ['a2', ['answercode']], ['b2', ['below']], ['b1', ['paragraph']],
+      ['b1', ['paragraph']], ['c1', ['codeword']], ['q1', ['question']], ['a1', ['answer']],
+      ['a2', ['answercode']], ['w1', ['example.com']], ['w1', ['Clipped']], ['w1', ['bold transaction']],
+      ['l1', ['Cardsite']], ['l1', ['Cardtitle']], ['l1', ['Carddescription']], ['l1', ['card.example']],
+      ['i1', ['pictured']], ['r1', ['Reftitle']], ['r1', ['Refsummary']], ['d1', ['scriptword']],
+      ['b2', ['below']],
     ])
     expect(scrolled).toHaveBeenCalledTimes(DRAWN.length)
+  })
+
+  it.each([
+    ['an image description', 'i1', '.smart-image-summary--shown'],
+    ['a reference summary', 'r1', '.reference-block__summary--shown'],
+    ['a diagram script', 'd1', SCRIPT_SHOWN],
+  ])('opens %s that is not shown only while a match revealed in it is current', async (_name, id, shown) => {
+    const { s } = await mounted()
+    const bar = document.body.appendChild(document.createElement('input'))
+    bar.focus()
+    const open = () => !!document.querySelector(shown)
+    const only = { count: 1, blocks: RESULT.blocks.filter((b) => b.blockId === id).map((b) => ({ blockId: id, marks: b.marks.slice(-1) })) }
+    s.setMarkResult(FIND_FEATURE, only)
+    expect(open()).toBe(false)
+    s.showFindMark()
+    await settle()
+    expect(open()).toBe(true)
+    s.setMarkResult(FIND_FEATURE, { count: 2, blocks: [...only.blocks, ...RESULT.blocks.slice(-1)] })
+    s.findStep(1)
+    expect([s.currentFindMark()?.blockId, open()]).toEqual(['b2', false])
+    s.findStep(1)
+    expect(open()).toBe(true)
+    s.setMarkResult(FIND_FEATURE, { count: 0, blocks: [] })
+    expect(open()).toBe(false)
+    expect([document.activeElement, pushed.mock.calls]).toEqual([bar, []])
+  })
+
+  it.each([
+    ['written in by the reader becomes edit mode and stays open', true],
+    ['rewritten by Replace closes when find moves on', false],
+  ])('a diagram script opened for a match and %s', async (_name, typed) => {
+    const { s, ed } = await mounted()
+    s.setMarkResult(FIND_FEATURE, { count: 1, blocks: RESULT.blocks.filter((b) => b.blockId === 'd1') })
+    s.showFindMark()
+    vi.spyOn(ed.view, 'hasFocus').mockReturnValue(typed)
+    const at = textStart(ed, 'scriptword')
+    ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, at + 3)).insertText('x'))
+    await settle()
+    expect(pushed.mock.calls.filter(([, patch]) => 'mode' in patch)).toEqual(typed ? [['d1', { mode: 'edit' }]] : [])
+    s.setMarkResult(FIND_FEATURE, { count: 0, blocks: [] })
+    expect(!!document.querySelector(SCRIPT_SHOWN)).toBe(typed)
   })
 
   it('takes every match down with an empty result', async () => {
@@ -192,10 +254,19 @@ describe('find in a note', () => {
     expect(scrolled).not.toHaveBeenCalled()
   })
 
+  it('shows the match the reader stands on without stepping', async () => {
+    const { s } = await mounted()
+    s.setMarkResult(FIND_FEATURE, RESULT)
+    expect(scrolled).not.toHaveBeenCalled()
+    s.showFindMark()
+    expect(scrolled).toHaveBeenCalledTimes(1)
+    expect([s.findPosition(), fake.find().current]).toEqual([{ current: 1, total: RESULT.count }, [DRAWN[0]]])
+  })
+
   it('draws an answer projected again with the marks its elements held, the current one still current', async () => {
     const { s } = await mounted()
     s.setMarkResult(FIND_FEATURE, RESULT)
-    for (let i = 0; i < 4; i++) s.findStep(1)
+    for (let i = 0; i < 5; i++) s.findStep(1)
     const x1 = BLOCKS.x1
     blocks = Object.assign({}, BLOCKS, { x1: held('x1', 'ai-block', Object.assign({}, x1.attrs, {
       answer: x1.attrs.answer.concat([{ kind: 'prose', attrs: { id: 'a3', content: 'one more line' } }]),
@@ -204,12 +275,13 @@ describe('find in a note', () => {
     await settle()
     expect(fake.find().all.sort()).toEqual([...DRAWN].sort())
     expect(fake.find().current).toEqual(['answercode'])
-    expect(scrolled).toHaveBeenCalledTimes(4)
+    expect(scrolled).toHaveBeenCalledTimes(5)
   })
 
   it('draws a block whose node view was built again with the marks it held, without a new result', async () => {
     const { s, ed } = await mounted()
     s.setMarkResult(FIND_FEATURE, RESULT)
+    s.findStep(1)
     s.findStep(1)
     const drawnBefore = codeHolding('codeword')
     const pos = ed.state.doc.child(0).nodeSize

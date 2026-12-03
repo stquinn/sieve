@@ -3,6 +3,7 @@ package processors
 import (
 	"bytes"
 	"html"
+	"reflect"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"strconv"
@@ -120,6 +121,10 @@ func TestProcessors_TextCapabilitiesAnswerThroughTheRegistry(t *testing.T) {
 	block.RegisterProcessor(&CodeBlockProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "code"}})
 	block.RegisterProcessor(&DiagramProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "diagram"}})
 	block.RegisterProcessor(&LogProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "log"}})
+	block.RegisterProcessor(NewWebClipBlockProcessor(block.BlockServices{}))
+	block.RegisterProcessor(NewSmartCardProcessor(block.BlockServices{}))
+	block.RegisterProcessor(NewSmartImageProcessor(block.BlockServices{}))
+	block.RegisterProcessor(NewReferenceProcessor(block.BlockServices{}))
 	t.Cleanup(func() {
 		block.ResetRegistry()
 		block.RegisterProcessor(&ProseProcessor{})
@@ -142,6 +147,12 @@ func TestProcessors_TextCapabilitiesAnswerThroughTheRegistry(t *testing.T) {
 		// reading and writing are separate predicates, and log answers yes to
 		// the first and no to the second.
 		{kind: "log", bears: true},
+		// What these say was taken from a page, a picture or a target: read, never
+		// written (TestDisplayKinds_NormalisedText).
+		{kind: "web-clip", bears: true},
+		{kind: "smart-card", bears: true},
+		{kind: "smart-image", bears: true},
+		{kind: "reference", bears: true},
 		{kind: "no-such-kind"},
 	}
 	for _, tc := range cases {
@@ -151,6 +162,48 @@ func TestProcessors_TextCapabilitiesAnswerThroughTheRegistry(t *testing.T) {
 			}
 			if _, ok := block.TextUpdaterFor(tc.kind); ok != tc.updatable {
 				t.Errorf("TextUpdaterFor(%q) = %v, want %v", tc.kind, ok, tc.updatable)
+			}
+		})
+	}
+}
+
+// The text a card, an image and a reference bear: what each one's renderer can
+// show, and nothing it has nowhere to draw.
+func TestDisplayKinds_NormalisedText(t *testing.T) {
+	card := NewSmartCardProcessor(block.BlockServices{})
+	image := NewSmartImageProcessor(block.BlockServices{})
+	ref := NewReferenceProcessor(block.BlockServices{})
+	const uri = "sieve://0198f3a2-6f00-7000-8000-000000000001"
+	cache := map[string]interface{}{"title": "Auth Design", "summary": "Token rotation", "mime": "sieve/note", "quote": "rotate hourly"}
+	cases := []struct {
+		name   string
+		bearer block.TextBearer
+		attrs  map[string]interface{}
+		want   []string // "class: text" per segment
+	}{
+		{"a card", card, map[string]interface{}{"siteName": "Site", "title": "Page", "description": "About", "href": "https://a.b"},
+			[]string{"label: Site\nPage", "caption: About", "key: https://a.b"}},
+		{"a card nothing was fetched for", card, map[string]interface{}{"href": "https://a.b"},
+			[]string{"label: ", "caption: ", "key: https://a.b"}},
+		{"an image not showing its description", image, map[string]interface{}{"alt": "unseen", "summary": " A chart ", "showSummary": false},
+			[]string{"caption: A chart"}},
+		{"a reference", ref, map[string]interface{}{"uri": uri, "cache": cache},
+			[]string{"label: Auth Design", "caption: Token rotation"}},
+		{"a reference nothing resolved", ref, map[string]interface{}{"uri": uri},
+			[]string{"label: " + uri, "caption: "}},
+		{"a quote, whatever its role", ref, map[string]interface{}{"uri": uri, "cache": cache, "rel": block.RelTarget, "displayAs": ReferenceDisplayQuote},
+			[]string{"prose: rotate hourly"}},
+		{"what a question is about", ref, map[string]interface{}{"uri": uri, "cache": cache, "rel": block.RelTarget}, nil},
+		{"what a question was handed", ref, map[string]interface{}{"uri": uri, "cache": cache, "rel": block.RelAttach}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			for _, s := range tc.bearer.NormalisedText(&domain.SieveBlock{Attrs: tc.attrs}) {
+				got = append(got, s.Class+": "+s.Text)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("segments = %q, want %q", got, tc.want)
 			}
 		})
 	}

@@ -97,6 +97,10 @@ export class SieveWorkspace {
    *  container discards it */
   #pendingReveal = null
 
+  /** @type {{uuid: string, text: string}|null} the text `openSought` is to find in the container it
+   *  opened, for the next presentation to hand the find bar; any presentation takes it */
+  #pendingSought = null
+
   /** @type {string|null|undefined} the insert anchor `beginFileAttach` captured
    *  before the file picker blurred the editor, held for `attachFile` to spend.
    *  `undefined` is "append", as every insert anchor reads it. */
@@ -248,6 +252,21 @@ export class SieveWorkspace {
     // compare against decoded ids, so a `prompt:` uuid must arrive with a literal
     // colon. Percent-encoding it makes prompt opens 404.
     return this.#ajax('POST', '/api/container/open/' + uuid)
+  }
+
+  /**
+   * Opens the container for a uuid and, once it is presented, finds `text` in it
+   * and brings the first match into view. One that holds no match, or does not
+   * offer find, opens as `open` opens it.
+   * @param {string} uuid @param {string} text @returns {Promise<any>}
+   */
+  openSought(uuid, text) {
+    const pending = { uuid: uuid, text: text }
+    this.#pendingSought = pending
+    return this.open(uuid).catch((/** @type {unknown} */ err) => {
+      if (this.#pendingSought === pending) this.#pendingSought = null
+      throw err
+    })
   }
 
   /**
@@ -582,6 +601,8 @@ export class SieveWorkspace {
    * @param {string} [kind] the container's kind, as the server stated it
    */
   initEditor(mountEl, uuid, mode, kind) {
+    const sought = this.#pendingSought && this.#pendingSought.uuid === uuid ? this.#pendingSought.text : ''
+    if (sought) this.#pendingSought = null
     // Flush the previous editor while it is still attached, so its edits go out on
     // ITS socket before any teardown.
     const prev = this.activeEditor
@@ -649,6 +670,8 @@ export class SieveWorkspace {
               ed.activated({ scroll, fresh, last })
               if (activeTab) activeTab.markActivated()
             }
+            // After the reader's place is restored, which a match brought into view is to win over.
+            this.#findDialog?.containerPresented(sought)
           })
         })
       })
@@ -1065,7 +1088,7 @@ export class SieveWorkspace {
     if (!this.#insertDialogs) this.#insertDialogs = new InsertDialogs(this)
     if (!this.#findDialog) this.#findDialog = new FindDialog(this)
     if (!this.#statusBar) this.#statusBar = new StatusBar(this)
-    if (!this.#sidebarView) this.#sidebarView = new SidebarView().attach()
+    if (!this.#sidebarView) this.#sidebarView = new SidebarView(document, this).attach()
     if (!this.#assetPlacement) this.#assetPlacement = new AssetPlacement(this).attach()
   }
 

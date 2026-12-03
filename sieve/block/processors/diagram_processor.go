@@ -563,23 +563,18 @@ func (p *DiagramProcessor) readLocator(blk *domain.SieveBlock, locator string) (
 // kind. The segment is the stored bytes verbatim, under a locator minted from
 // its slot and bytes (mintLocator).
 //
-// The script is handed out only while the diagram's mode is edit: a diagram
-// showing its picture shows no script, so it holds no text there to find or
-// count.
+// The script is handed out whichever mode the diagram is in: the renderer of one
+// showing its picture shows the script while a match in it is current.
 func (p *DiagramProcessor) NormalisedText(blk *domain.SieveBlock) []domain.TextSegment {
 	if blk == nil {
 		return nil
 	}
-	var segments []domain.TextSegment
-	if mode, _ := blk.Attrs["mode"].(string); mode == "edit" {
-		source := p.RawContent(*blk)
-		segments = append(segments, domain.TextSegment{
-			Locator: p.mintLocator(DiagramSourceLocator, source),
-			Text:    source,
-			Class:   domain.TextClassCode,
-		})
-	}
-	return segments
+	source := p.RawContent(*blk)
+	return []domain.TextSegment{{
+		Locator: p.mintLocator(DiagramSourceLocator, source),
+		Text:    source,
+		Class:   domain.TextClassCode,
+	}}
 }
 
 // UpdateText makes a diagram a TextUpdater: its script is writable. THE WRITE LANDS

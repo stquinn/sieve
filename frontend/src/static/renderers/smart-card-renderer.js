@@ -18,6 +18,7 @@ import { smartCardStyles } from './smart-card-renderer.styles.js'
 import { StatusBadge } from './status-badge.js'
 import { registerBlockRenderer } from './block-kinds.js'
 import { resolveImageSrc } from './asset-urls.js'
+import { TextHighlights } from './text-highlights.js'
 
 /** @typedef {{ id?: string, href?: string, title?: string, description?: string, image?: string, siteName?: string, status?: string, createdAt?: string|null }} SmartCardPayload */
 
@@ -31,6 +32,9 @@ export class SmartCardRenderer extends BlockRenderer {
   static rootClass = 'smart-card-card'
 
   /** @type {HTMLElement|null} */ #renderEl = null
+  /** @type {TextHighlights} */ #highlights = new TextHighlights()
+  /** @type {Record<string, HTMLElement[]>} the elements holding the card's own text, by
+   *  class; a stand-in (a domain, an address) shown for text it has not got is in none */ #parts = {}
 
   /** @returns {HTMLElement} */
   buildBody() {
@@ -125,9 +129,29 @@ export class SmartCardRenderer extends BlockRenderer {
 
     body.appendChild(content)
     renderEl.appendChild(body)
+
+    Object.assign(this.#parts, {
+      [TextHighlights.TextClass.LABEL]: isPending ? [] : [payload.siteName ? site : null, payload.title ? titleEl : null].filter(Boolean),
+      [TextHighlights.TextClass.CAPTION]: Array.from(content.querySelectorAll('.smart-card-card__description')),
+      [TextHighlights.TextClass.KEY]: [urlEl],
+    })
+    this.#highlights.redraw()
   }
 
-  // destroy(): base no-op is correct — this class owns no timers/observers.
+  /** @override @param {string} feature
+   *  @param {ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>} marks */
+  setTextMarks(feature, marks) { this.#highlights.draw(feature, this.#parts, marks) }
+
+  /** @override @param {string} feature @param {number|null} index @param {boolean} reveal */
+  showCurrentMark(feature, index, reveal) { this.#highlights.showCurrent(feature, index, reveal, this.root) }
+
+  /** @override @returns {string} */
+  get markedText() { return Object.values(this.#parts).flat().map((el) => el.textContent || '').join('\n') }
+
+  destroy() {
+    this.#highlights.clear()
+    super.destroy()
+  }
 }
 
 registerBlockRenderer('smart-card', () => SmartCardRenderer)

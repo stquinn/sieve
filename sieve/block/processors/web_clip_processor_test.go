@@ -2,6 +2,7 @@ package processors
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"sieve/sieve/ai"
@@ -100,4 +101,32 @@ func TestWebClipProcessor_RunJob_stampsPageAttr(t *testing.T) {
 			t.Errorf("title = %v, want Suzuka Schedule", blk.Attrs["title"])
 		}
 	})
+}
+
+// What a clip's reader sees is what it bears: the title, then the content with
+// its markdown read past. It accepts no edits.
+func TestWebClipProcessor_BearsItsTitleAndContentReadOnly(t *testing.T) {
+	resetRegistry()
+	t.Cleanup(resetRegistry)
+	p := NewWebClipBlockProcessor(block.BlockServices{})
+	block.RegisterProcessor(p)
+
+	blk := domain.SieveBlock{Kind: p.Kind(), Attrs: map[string]interface{}{
+		"status": block.BlockStatusComplete, "source": "https://example.com/ledger", "title": " *Ledgers* ", "content": "## Posting\n\na **bold** transaction\n",
+	}}
+	want := []domain.TextSegment{
+		{Locator: WebClipSourceLocator, Text: "https://example.com/ledger", Class: domain.TextClassKey},
+		{Locator: WebClipTitleLocator, Text: "Ledgers", Class: domain.TextClassLabel},
+		{Locator: WebClipContentLocator, Text: "Posting\na bold transaction", Class: domain.TextClassProse},
+	}
+	if got := p.NormalisedText(&blk); !reflect.DeepEqual(got, want) {
+		t.Errorf("segments = %#v, want %#v", got, want)
+	}
+	blk.Attrs["status"] = block.BlockStatusPending
+	if got := p.NormalisedText(&blk); !reflect.DeepEqual(got, want[1:]) {
+		t.Errorf("a pending clip shows no address: segments = %#v, want %#v", got, want[1:])
+	}
+	if _, ok := block.TextUpdaterFor(p.Kind()); ok {
+		t.Error("a web clip must not be a TextUpdater: it records what a page said")
+	}
 }

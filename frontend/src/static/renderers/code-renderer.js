@@ -138,6 +138,9 @@ export class CodeRenderer extends BlockRenderer {
   /** @override @param {string} feature @param {number|null} index @param {boolean} reveal */
   showCurrentMark(feature, index, reveal) { this.#highlights.showCurrent(feature, index, reveal, this.root) }
 
+  /** @override @returns {string} */
+  get markedText() { return this.#codeEl ? this.#codeEl.textContent || '' : '' }
+
   /** Live-typing gutter sync the adapter's MutationObserver drives (outside the
    *  render/update lifecycle). @param {string} source */
   syncGutterLineCount(source) { if (this.#gutter) LineGutter.sync(this.#gutter, source) }

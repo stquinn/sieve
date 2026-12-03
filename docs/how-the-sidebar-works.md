@@ -4,7 +4,8 @@ The library tree has four items that are not folders of notes: **Notebooks** fir
 directly after it, **Chats** directly after Diary, **Buffers** last. Each is a folder-like row rendered in place by
 `SideBarHandler.Render` (`requesthandlers/sidebar_handler.go`) inside its own element, and each
 keeps its expansion as a folder does: an id in `Session.OpenFolders`, set through
-`PATCH /api/folder/{id}`. The sidebar search view shows none of them.
+`PATCH /api/folder/{id}`. The sidebar search view shows none of them; it lists
+notes, notebooks, buffers and chats whose name, summary, tags or content hold the query.
 
 | Item | Present | Template | Element | Tree id | Refetches itself |
 |---|---|---|---|---|---|

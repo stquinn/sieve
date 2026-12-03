@@ -171,8 +171,23 @@ export function renderDiagramSvgEntry(sourceNode, entries, containerUuid) { retu
       var contentDOM = renderer.codeElement
 
       var updateTimer = null
+      // Where the caret sits in this diagram's source, or -1 when it is not in it.
+      // The node is told by itself, or by its id once it has one: two diagrams
+      // not yet given an id are not each other.
+      function caretInSource() {
+        try {
+          var $from = editorPane.view.state.selection.$from
+          var parent = $from.parent
+          var mine = parent === node || (parent.type.name === nodeTypeName && !!currentAttrs.id && parent.attrs.id === currentAttrs.id)
+          return mine ? $from.parentOffset : -1
+        } catch (e) { return -1 }
+      }
+
       var observer = new MutationObserver(function() {
         var text = contentDOM.textContent
+        // A change with the caret here and the editor focused is the reader's own;
+        // find's Replace writes with the focus in the find bar.
+        if (caretInSource() >= 0 && editorPane.view.hasFocus()) renderer.keepOpen()
         renderer.syncGutterLineCount(text)
         clearTimeout(updateTimer)
         updateTimer = setTimeout(function() {
@@ -222,23 +237,20 @@ export function renderDiagramSvgEntry(sourceNode, entries, containerUuid) { retu
           // Render-ward: remember where the caret sat in the source (PM's selection
           // still points into this node's text) for the next edit-ward flip.
           if (transition && transition.modeChangedTo === 'render') {
-            try {
-              var sel = editorPane.view.state.selection
-              if (sel.$from.parent === updatedNode ||
-                  (sel.$from.parent.type.name === 'sieve-diagram' && sel.$from.parent.attrs.id === currentAttrs.id)) {
-                savedCursorPos = sel.$from.parentOffset
-              }
-            } catch (e) {}
+            var left = caretInSource()
+            if (left >= 0) savedCursorPos = left
           }
 
           // Only a genuine transition into edit needs PM's help. On the render-ward
           // one DiagramRenderer focuses the render pane itself, with no PM involved.
           if (transition && transition.modeChangedTo === 'edit') {
-            var pos = savedCursorPos
             if (editorPane && editorPane.commands && getPos) {
               setTimeout(function() {
                 try {
-                  var pmPos = getPos() + 1 + Math.min(pos, (updatedNode.textContent || '').length)
+                  // A caret already in the source stays where it is.
+                  var at = caretInSource()
+                  var pos = at >= 0 ? at : savedCursorPos
+                  var pmPos = getPos() + 1 + Math.min(pos, (node.textContent || '').length)
                   editorPane.commands.setTextSelection(pmPos)
                   editorPane.commands.focus()
                 } catch (e) {

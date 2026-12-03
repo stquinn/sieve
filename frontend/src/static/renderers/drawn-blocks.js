@@ -16,6 +16,7 @@
  * @typedef {object} MarkDrawer
  * @property {(feature: string, marks: ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>) => void} setTextMarks
  * @property {(feature: string, index: number|null, reveal: boolean) => void} showCurrentMark
+ * @property {string} [markedText] the drawn text its marks are found in; '' or absent when it draws none
  */
 
 export class DrawnBlocks {

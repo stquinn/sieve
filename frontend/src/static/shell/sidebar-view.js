@@ -13,24 +13,43 @@
  * "Close Search" button issues the identical GET from a DIFFERENT elt, and that
  * one must go through untouched or search could never be closed.
  *
+ * It also opens a search result the reader clicks. A result row says what it is
+ * in data attributes: `data-container`, the container's uuid; `data-at`, the
+ * address of the place in it the terms were found; `data-sought`, the query,
+ * on a row found by its content.
+ *
  * Focus and caret need no handling here: htmx restores both to the element with
  * the same id after a swap, and the re-rendered input keeps `sidebar-search-input`.
  */
+/**
+ * What a clicked search result is opened through.
+ * @typedef {object} HitOpener
+ * @property {(uuid: string) => Promise<any>} open
+ * @property {(uuid: string, text: string) => Promise<any>} openSought
+ * @property {(uri: string, seek?: string) => Promise<boolean>} openAddress
+ */
+
 export class SidebarView {
   static SIDEBAR_ID = 'htmx-sidebar'
+  static HIT_SELECTOR = '.store-search__item[data-container]'
   static TREE_PATH = '/ui/views/sidebar'
   static SEARCH_PATH = '/ui/views/sidebar/search'
 
   /** @type {EventTarget} */ #root
+  /** @type {HitOpener|null} */ #opener
+  /** @type {(e: Event) => void} */ #onClick
   /** @type {(e: Event) => void} */ #onConfigRequest
   /** @type {(e: Event) => void} */ #onBeforeSwap
   /** @type {(e: Event) => void} */ #onAfterSettle
   /** @type {number|null} */ #savedScrollTop = null
   /** @type {string} */ #activeUuid = ''
 
-  /** @param {EventTarget} [root] the event root to listen on (the document in the app; injectable for tests) */
-  constructor(root) {
+  /** @param {EventTarget} [root] the event root to listen on (the document in the app; injectable for tests)
+   *  @param {HitOpener} [opener] opens a search result clicked; without one a click opens nothing */
+  constructor(root, opener) {
     this.#root = root || document
+    this.#opener = opener || null
+    this.#onClick = (e) => this.#openHit(e)
     this.#onConfigRequest = (e) => this.#retarget(/** @type {CustomEvent} */ (e).detail)
     this.#onBeforeSwap = (e) => {
       const detail = /** @type {CustomEvent} */ (e).detail
@@ -67,6 +86,7 @@ export class SidebarView {
     this.#root.addEventListener('htmx:configRequest', this.#onConfigRequest)
     this.#root.addEventListener('htmx:beforeSwap', this.#onBeforeSwap)
     this.#root.addEventListener('htmx:afterSettle', this.#onAfterSettle)
+    this.#root.addEventListener('click', this.#onClick)
     return this
   }
 
@@ -75,6 +95,7 @@ export class SidebarView {
     this.#root.removeEventListener('htmx:configRequest', this.#onConfigRequest)
     this.#root.removeEventListener('htmx:beforeSwap', this.#onBeforeSwap)
     this.#root.removeEventListener('htmx:afterSettle', this.#onAfterSettle)
+    this.#root.removeEventListener('click', this.#onClick)
     return this
   }
 
@@ -101,6 +122,24 @@ export class SidebarView {
         el.setAttribute('data-active', '')
       }
     }
+  }
+
+  /**
+   * Opens the search result a click landed in: at the place its terms were found
+   * when the row names one, falling back to the container when that address
+   * opens nothing; with its first match in view when it was found by its
+   * content; otherwise as it was left.
+   * @param {Event} e
+   */
+  #openHit(e) {
+    const target = /** @type {Element|null} */ (e.target)
+    const row = /** @type {HTMLElement|null} */ (target && target.closest ? target.closest('#' + SidebarView.SIDEBAR_ID + ' ' + SidebarView.HIT_SELECTOR) : null)
+    const opener = this.#opener
+    if (!row || !opener) return
+    const { container = '', at, sought = '' } = row.dataset
+    if (at) opener.openAddress(at, sought).then((opened) => opened || opener.open(container))
+    else if (sought) opener.openSought(container, sought)
+    else opener.open(container)
   }
 
   /**

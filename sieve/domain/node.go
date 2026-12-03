@@ -114,6 +114,10 @@ type Candidate struct {
 	// Matched is the fields the search's terms were found in; empty when the
 	// search had no terms.
 	Matched SearchFields `json:"matched,omitempty"`
+	// At is the address of the place inside the target where the search's terms
+	// were found, such as a notebook's page; empty when the hit is the target as
+	// a whole. URI stays the target's.
+	At string `json:"at,omitempty"`
 }
 
 // Container is the uuid of the container the candidate's address names, or

@@ -222,6 +222,7 @@ describe('lens/ is reachable-from nothing but contract/, renderers/ and the libr
       path.join('lens', 'ink', 'ink-lens.js'),
       path.join('lens', 'ink', 'ink-place.js'),
       path.join('lens', 'ink', 'ink-sheet.js'),
+      path.join('lens', 'ink', 'kept-in-view.js'),
       path.join('lens', 'ink', 'live-ink-lens.js'),
       path.join('lens', 'ink', 'live-surface.js'),
       path.join('lens', 'ink', 'note-pager.js'),

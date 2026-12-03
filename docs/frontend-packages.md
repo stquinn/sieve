@@ -76,7 +76,11 @@ quarantine list names the couplings still to be removed.
 - `mark-delivery.js` — `MarkDelivery`, how every surface delivers a feature's result: each block's
   marks go to the drawer the lens's `DrawnBlocks` holds for its id, a drawer added later or that
   drew again is handed the marks held for it, `holdsMarks` says whether a result names any block, a block nothing drew is counted and not drawn, and exactly one mark is
-  shown as current. A result arriving reveals nothing; only a step does. The surfaces' find verbs
+  shown as current. A result arriving reveals nothing; only a step, or `showCurrent` (which reveals
+  the current mark without moving), does. A step forward from a mark not yet revealed reveals it
+  and does not move on, for every surface; `currentRevealed` says whether it has been, which a
+  surface answers `findMarkShown` from and Replace asks before it writes. A surface that draws only some of its blocks gives it a
+  `bring(blockId)`, called just before a mark in that block is revealed. The surfaces' find verbs
   delegate to one, under `FIND_FEATURE` (`contract/container-update-listener.js`).
 - `extensions.js` — custom TipTap extensions (vanilla JS, not in the vendor bundle). Imported by
   `lens/document-editor/note-editor.js`, `lens/document-editor/context-menu.js` and
@@ -87,8 +91,8 @@ overrides it. `Workspace.openAddress(uri, seek)` hands it `OpenTarget.blockId` a
 open causes, before the lens is presented again. `seek`, optional, is the text the opener is looking
 for at the leaf (a quote's text), passed from the opener to the lens unread; a lens may use it to
 choose what at the leaf to bring into view, and may ignore it. `DigitalNoteLens` reveals a page in
-either mode, asked before its pages are known or after, and ignores `seek`. `ChatLens` reveals an
-exchange (below).
+either mode, asked before its pages are known or after, and with `seek` its transcript at the text.
+`ChatLens` reveals an exchange (below).
 
 ### The editor hierarchy
 
@@ -153,6 +157,18 @@ and holds once the page the reader is on, the pager, the unseen marks and the se
   and `canDescribe` say so (the load answer's `transcribe` and `describe` abilities); without
   `transcribe` each page renderer is built read-only and the Transcript toggle shows only when some
   page has a transcript.
+- Find: the surface holds one `MarkDelivery` over the `DrawnBlocks` it hands each page's renderer,
+  so the count covers every page and a page drawn later is handed its marks. Its `bring` turns to the
+  page whose `transcript` holds the block and shows the transcript through the lens's `setMode`
+  (`NotebookSurfaceHost`), the transcript first so the sheet keeps the page it last drew.
+- `reveal(leaf, seek)`: with `seek` on a page with a transcript, the lens shows the transcript and the
+  surface scrolls to the first block whose `markedText` (the text find marks, so a diagram's
+  script) holds it, ignoring case (the top when none does). The surface presented next is
+  taken there too, once: with none showing whenever that is, over one showing within
+  `REVEAL_OWED_MS`, as `ChatLens` does.
+- `kept-in-view.js` — `KeptInView` shows the place a seek or a find step went to again each time the
+  transcript changes size (a diagram drawn late), until the reader's first gesture, another page or
+  another mode.
 - `InkPlace.describe` gives the page shown as the selection's `address`
   (`sieve://{note}/{page}`), so a command reads that page.
 

@@ -1378,6 +1378,8 @@ components:
           type: string
         matched:
           $ref: '#/components/schemas/DomainSearchFields'
+        at:
+          type: string
       required:
         - uri
         - title

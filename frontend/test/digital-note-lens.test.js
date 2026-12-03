@@ -18,6 +18,8 @@ import { ActionStatus } from '../src/static/renderers/action-status.js'
 import { ImageClipboard } from '../src/static/renderers/copy-image.js'
 import { InkRenderer } from '../src/static/renderers/ink-renderer.js'
 import { InkFeed, InkOpening, InkRefusal } from '../src/static/contract/ink-container-provider.js'
+import { VerticalScroll } from '../src/static/renderers/vertical-scroll.js'
+import { FakeHighlights } from './helpers/fake-highlights.js'
 import {
   ASPECT, DOTS, asDiary, bandData, FakeInkProvider, headingOf, Frames, GRID, Resizes, UUID, begin, drag, expectWindow, exportPage, key, layOut, layer, mark, noteAttrs, pen, pencil, points, press, renderer, settle, shownWindow, strokeEls, svgOf, tabletWindow, view, viewBoxOf, wheel,
   copiedImages, transcribed, TRANSCRIPT_BLOCKS, item, tap, toolbarFor, toolbarIds, placesOf, faceOf, optionsOf, choose, rightClick, menuOf,
@@ -26,8 +28,8 @@ import {
 /**
  * A lens presented over a note of pages `ids`, each answered with `strokes` at seq 10, or over
  * a note with no published log when `syncing`; with `days`, a diary whose pages are named those days;
- * handed `viewState` and asked to reveal `reveal` before it is presented.
- * @param {{ids?: string[], strokes?: any[], bounds?: string, template?: any, syncing?: boolean, key?: string, drawing?: string, days?: string[], viewState?: any, reveal?: string,
+ * handed `viewState` and asked to reveal `reveal`, seeking `seek`, before it is presented.
+ * @param {{ids?: string[], strokes?: any[], bounds?: string, template?: any, syncing?: boolean, key?: string, drawing?: string, days?: string[], viewState?: any, reveal?: string, seek?: string,
  *   abilities?: Record<string, boolean>, transcribed?: Record<string, Record<string, any>>}} [opts] with `abilities`, the container's; with `transcribed`, those pages' attrs
  */
 async function presented(opts = {}) {
@@ -41,7 +43,7 @@ async function presented(opts = {}) {
     page: exportPage(opts.strokes || [pen('s1')], opts.template, days ? days[i] ?? '' : undefined), seq: 10, key: opts.key, drawing: opts.drawing,
   }))
   const lens = new DigitalNoteLens(UUID, { provider, viewState: opts.viewState })
-  if (opts.reveal) lens.reveal(opts.reveal)
+  if (opts.reveal) lens.reveal(opts.reveal, opts.seek)
   const root = document.createElement('div')
   document.body.appendChild(root)
   const { bar, toolbar } = toolbarFor(lens)
@@ -1640,6 +1642,143 @@ describe('DigitalNoteLens', () => {
       expect(disabled()).toBe(false)
     })
 
+    describe('find across the pages, and a page revealed at the text sought', () => {
+      /** @param {string} id @param {string} content */
+      const prose = (id, content) => ({ kind: 'prose', attrs: { id, content } })
+      /** Pages p1, p3 and p4 transcribed, p3 holding two of the word and p4 a diagram scripted with it; p2 not. */
+      const PAGES = Object.freeze({
+        p1: transcribed('ready', { transcript: [prose('a1', 'the kitchen tiles')] }),
+        p3: transcribed('ready', { transcript: [prose('c1', 'nothing here'), prose('c2', 'the kitchen sink'), prose('c3', 'kitchen again')] }),
+        p4: transcribed('ready', { transcript: [
+          { kind: 'diagram', attrs: { id: 'd1', diagramType: 'mermaid', mode: 'render', source: 'flowchart TD; A[Kitchen] --> B' } }, prose('d2', 'the kitchen door'),
+        ] }),
+      })
+      const kitchen = () => [FakeHighlights.mark('kitchen', 0, 'prose')]
+      const RESULT = Object.freeze({ count: 3, blocks: [{ blockId: 'a1', marks: kitchen() }, { blockId: 'c2', marks: kitchen() }, { blockId: 'c3', marks: kitchen() }] })
+      /** @param {Parameters<typeof presented>[0]} [opts] */
+      const notebook = (opts = {}) => presented({ ids: ['p1', 'p2', 'p3', 'p4'], transcribed: PAGES, ...opts })
+      /** @returns {Element[]} each element scrolled to from now on, once however often it is brought back */
+      const scrolls = () => {
+        /** @type {Element[]} */ const scrolled = []
+        vi.spyOn(VerticalScroll, 'into').mockImplementation((el) => { if (el && scrolled.at(-1) !== el) scrolled.push(el) })
+        return scrolled
+      }
+      /** @param {any} shown @returns {[string, string|null]} */
+      const where = (shown) => [shown.lens.mode, shown.surface.shownPage]
+
+      it('counts every page from Page view without moving; the first step shows match 1 in its transcript, the next goes on, turning and wrapping', async () => {
+        const fake = new FakeHighlights().install()
+        const shown = await notebook({ reveal: 'p2' })
+        /** @type {string[]} */ const modes = []
+        shown.lens.onEvent((e) => { if (e.type === 'mode-changed') modes.push(String(e.mode)) })
+        shown.lens.onMarkResult('find', RESULT)
+        expect([shown.lens.findPosition(), where(shown)]).toEqual([{ current: 1, total: 3 }, [NotebookSurface.Mode.PAGE, 'p2']])
+        expect(shown.lens.findStep(1)).toEqual({ current: 1, total: 3 })
+        expect(where(shown)).toEqual([NotebookSurface.Mode.TRANSCRIPT, 'p1'])
+        expect(fake.find().current).toEqual(['kitchen'])
+        expect(shown.lens.findStep(1)).toEqual({ current: 2, total: 3 })
+        expect(where(shown)).toEqual([NotebookSurface.Mode.TRANSCRIPT, 'p3'])
+        expect(shown.lens.findStep(1)).toEqual({ current: 3, total: 3 })
+        expect(shown.lens.findStep(1)).toEqual({ current: 1, total: 3 })
+        expect(where(shown)).toEqual([NotebookSurface.Mode.TRANSCRIPT, 'p1'])
+        expect(shown.lens.findStep(-1)).toEqual({ current: 3, total: 3 })
+        expect(where(shown)).toEqual([NotebookSurface.Mode.TRANSCRIPT, 'p3'])
+        await settle()
+        expect(modes).toEqual([NotebookSurface.Mode.TRANSCRIPT])
+        expect(shown.lens.currentFindMark()).toMatchObject({ blockId: 'c3', quote: 'kitchen' })
+      })
+
+      it('steps past a mark in a block no page\'s transcript holds', async () => {
+        new FakeHighlights().install()
+        const shown = await transcript_({ ids: ['p1', 'p2', 'p3'], transcribed: PAGES })
+        shown.lens.onMarkResult('find', { count: 3, blocks: [{ blockId: 'a1', marks: kitchen() }, { blockId: 'nowhere', marks: kitchen() }, { blockId: 'c2', marks: kitchen() }] })
+        expect([1, 2, 3].map(() => shown.lens.findStep(1).current)).toEqual([1, 2, 3])
+        expect(where(shown)).toEqual([NotebookSurface.Mode.TRANSCRIPT, 'p3'])
+      })
+
+      it('draws the marks of a page turned to by hand', async () => {
+        const fake = new FakeHighlights().install()
+        const shown = await transcript_({ ids: ['p1', 'p2', 'p3'], transcribed: PAGES })
+        shown.lens.onMarkResult('find', RESULT)
+        expect(fake.find().all).toEqual(['kitchen'])
+        key(shown.root, 'PageDown')
+        key(shown.root, 'PageDown')
+        await settle()
+        expect([shown.surface.shownPage, fake.find().all]).toEqual(['p3', ['kitchen', 'kitchen']])
+      })
+
+      it.each([
+        ['before a surface is presented, the text on the page', true, 'p3', 'SINK', NotebookSurface.Mode.TRANSCRIPT, 'c2'],
+        ['before a surface is presented, the text not on the page', true, 'p3', 'nowhere', NotebookSurface.Mode.TRANSCRIPT, ''],
+        ['before a surface is presented, a page with no transcript', true, 'p2', 'kitchen', NotebookSurface.Mode.PAGE, ''],
+        ['over an open notebook, the text on the page', false, 'p3', 'sink', NotebookSurface.Mode.TRANSCRIPT, 'c2'],
+        ['over an open notebook, the text not on the page', false, 'p3', 'nowhere', NotebookSurface.Mode.TRANSCRIPT, ''],
+        ['over an open notebook, a page with no transcript', false, 'p2', 'kitchen', NotebookSurface.Mode.PAGE, ''],
+        ['to a diagram whose script is the first to hold the text', true, 'p4', 'kitchen', NotebookSurface.Mode.TRANSCRIPT, 'd1'],
+      ])('reveals a page with a seek %s', async (_name, early, page, seek, mode, block) => {
+        const scrolled = scrolls()
+        const shown = early ? await notebook({ reveal: page, seek }) : await notebook()
+        if (!early) {
+          shown.lens.reveal(page, seek)
+          await settle()
+        }
+        expect(where(shown)).toEqual([mode, page])
+        const sought = /** @type {any} */ (PAGES)[page]?.transcript.findIndex((/** @type {any} */ b) => b.attrs.id === block) ?? -1
+        expect(scrolled.map((el) => Array.from(/** @type {Element} */ (el.parentElement).children).indexOf(el))).toEqual(sought < 0 ? [] : [sought])
+      })
+
+      it.each([
+        ['at once, at the text', 0, true],
+        ['later, where the reader is', DigitalNoteLens.REVEAL_OWED_MS + 1, false],
+      ])('a notebook revealed while open is presented again %s', async (_name, after, again) => {
+        const scrolled = scrolls()
+        const shown = await notebook()
+        const now = Date.now()
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+        shown.lens.reveal('p3', 'sink')
+        clock.mockReturnValue(now + after)
+        await shown.lens.presentMode('wysiwyg', shown.root)
+        await settle()
+        expect([shown.lens.mode, /** @type {NotebookSurface} */ (shown.lens.surface).shownPage]).toEqual([NotebookSurface.Mode.TRANSCRIPT, 'p3'])
+        expect(scrolled.map((el) => el.isConnected)).toEqual(again ? [false, true] : [false])
+      })
+
+      it.each([
+        ['a seek', (/** @type {any} */ shown) => shown.lens.reveal('p3', 'sink')],
+        ['a find step', (/** @type {any} */ shown) => { shown.lens.onMarkResult('find', RESULT); shown.lens.findStep(-1) }],
+      ])('keeps the place %s went to in view as the transcript grows, until the reader moves', async (_name, go) => {
+        const resizes = new Resizes()
+        resizes.install()
+        new FakeHighlights().install()
+        const shown = await notebook()
+        const into = vi.spyOn(VerticalScroll, 'into').mockImplementation(() => {})
+        const toBox = vi.spyOn(VerticalScroll, 'toBox').mockImplementation(() => {})
+        const count = () => into.mock.calls.length + toBox.mock.calls.length
+        go(shown)
+        const blocks = /** @type {HTMLElement} */ (shown.root.querySelector('.ink-transcript__blocks'))
+        expect(count()).toBe(1)
+        resizes.resize(blocks, 600, 900)
+        expect(count()).toBe(2)
+        blocks.dispatchEvent(new Event('wheel', { bubbles: true }))
+        resizes.resize(blocks, 600, 1200)
+        expect(count()).toBe(2)
+      })
+
+      it('steps out of Page view without drawing the ink of the page it turns to', async () => {
+        const shown = await notebook()
+        shown.lens.onMarkResult('find', { count: 1, blocks: [{ blockId: 'c2', marks: kitchen() }] })
+        shown.lens.findStep(1)
+        await settle()
+        expect([where(shown), shown.surface.sheet.shown]).toEqual([[NotebookSurface.Mode.TRANSCRIPT, 'p3'], 'p1'])
+        expect(shown.provider.calls.filter((c) => c.startsWith('loadPage'))).toEqual(['loadPage p1'])
+      })
+
+      it('opens at a page revealed with a seek over the mode the reader left the note in', async () => {
+        const shown = await notebook({ reveal: 'p3', seek: 'sink', viewState: { mode: NotebookSurface.Mode.PAGE, page: 'p1' } })
+        expect(where(shown)).toEqual([NotebookSurface.Mode.TRANSCRIPT, 'p3'])
+      })
+    })
+
     it('keeps its mode, page and marks across a tab switch, and hands them back to the page', async () => {
       const shown = await transcript_()
       shown.surface.turn(1)
@@ -1765,9 +1904,10 @@ describe('DigitalNoteLens', () => {
     const viewed = (provider) => provider.calls.filter((c) => c.startsWith('pageViewed'))
     /** @param {boolean} hidden */
     const showWindow = (hidden) => {
-      vi.spyOn(document, 'hidden', 'get').mockReturnValue(hidden)
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
       document.dispatchEvent(new Event('visibilitychange'))
     }
+    afterEach(() => { Reflect.deleteProperty(document, 'hidden') })
 
     it('tells it once, after three seconds on a page in Page view', async () => {
       vi.useFakeTimers()

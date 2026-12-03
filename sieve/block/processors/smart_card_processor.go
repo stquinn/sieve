@@ -272,3 +272,34 @@ func (p *SmartCardProcessor) MarkdownRepresentation(blk domain.SieveBlock, _ str
 	}
 	return sb.String()
 }
+
+// The slots a card's text lives in, as its segments' locators name them.
+const (
+	SmartCardNameLocator        = "name"
+	SmartCardDescriptionLocator = "description"
+	SmartCardHrefLocator        = "href"
+)
+
+// NormalisedText makes a card a TextBearer, READ-ONLY: the site's name and the
+// page's title as one label, a line each, then the description and the address,
+// in the order the card shows them. It is no TextUpdater, since what a card says
+// was taken from its page.
+func (p *SmartCardProcessor) NormalisedText(blk *domain.SieveBlock) []domain.TextSegment {
+	if blk == nil {
+		return nil
+	}
+	site, _ := blk.Attrs["siteName"].(string)
+	name, _ := blk.Attrs["title"].(string)
+	if site != "" && name != "" {
+		name = site + "\n" + name
+	} else if name == "" {
+		name = site
+	}
+	description, _ := blk.Attrs["description"].(string)
+	href, _ := blk.Attrs["href"].(string)
+	return []domain.TextSegment{
+		{Locator: SmartCardNameLocator, Text: name, Class: domain.TextClassLabel},
+		{Locator: SmartCardDescriptionLocator, Text: description, Class: domain.TextClassCaption},
+		{Locator: SmartCardHrefLocator, Text: href, Class: domain.TextClassKey},
+	}
+}
