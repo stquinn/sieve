@@ -36,6 +36,9 @@ type DocumentMeta interface {
 	// RecordAiRun records that the AI did work on the thing at at, with the CLI named cli: its
 	// AiLastEvaluated in MetaAiTimeLayout and its CLI, which an empty cli leaves as it was.
 	RecordAiRun(cli string, at time.Time)
+	// AiRun is the CLI and the time of the run last recorded, the time as AiLastEvaluated holds it
+	// (MetaAiTimeLayout); "" for each that was not.
+	AiRun() (cli, at string)
 
 	AiFolderSuggestion() *string
 	SetAiFolderSuggestion(v *string)
@@ -165,6 +168,16 @@ func (d *documentMeta) RecordAiRun(cli string, at time.Time) {
 	if cli != "" {
 		d.SetCLI(&cli)
 	}
+}
+
+func (d *documentMeta) AiRun() (cli, at string) {
+	if v := d.CLI(); v != nil {
+		cli = *v
+	}
+	if v := d.AiLastEvaluated(); v != nil {
+		at = *v
+	}
+	return cli, at
 }
 
 func (d *documentMeta) CLI() *string     { return metaNullableStr(d.m, "cli") }

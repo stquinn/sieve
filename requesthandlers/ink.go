@@ -282,7 +282,7 @@ func (h *InkHandler) handleOpenOnTablet(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	device := ""
-	if note, _, _, err := svc.Notebook(uuid); err == nil {
+	if note, err := svc.Notebook(uuid); err == nil {
 		device = note.Device
 	}
 	opening := inkOpening(result)

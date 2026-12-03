@@ -464,20 +464,35 @@ func (s *InkService) Status() Status {
 	return st
 }
 
-// Notebook is the Digital Note in container uuid as the Meta panel shows it: the note as Status
-// lists it and its stored description, with the seq that description is of (0 before it is
-// named). A container that is not a Digital Note is ErrNoSuchPage.
-func (s *InkService) Notebook(uuid string) (SyncedNote, domain.NoteMetadata, uint32, error) {
+// NotebookMeta is a Digital Note as the Meta panel shows it: the note as Status lists it, and its
+// stored description.
+type NotebookMeta struct {
+	SyncedNote
+	Description domain.NoteMetadata
+	// DescribedSeq is the seq the description is of, 0 before the note is named.
+	DescribedSeq uint32
+	// DescribedBy and DescribedAt are the AI CLI that last described the note and when, as
+	// domain.DocumentMeta.AiRun answers them.
+	DescribedBy, DescribedAt string
+	// WrittenAt is when, by the tablet's clock, the newest stroke ever put in the note was begun, one
+	// since erased included; zero for a note never written on.
+	WrittenAt time.Time
+}
+
+// Notebook is the Digital Note in container uuid as the Meta panel shows it. A container that is
+// not a Digital Note is ErrNoSuchPage.
+func (s *InkService) Notebook(uuid string) (NotebookMeta, error) {
 	c, err := s.digitalNote(uuid)
 	if err != nil {
-		return SyncedNote{}, domain.NoteMetadata{}, 0, err
+		return NotebookMeta{}, err
 	}
+	kind := NewDigitalNoteKind()
 	meta := c.Storable().Meta()
 	face := NewDigitalNoteKind().Face(c.Block())
 	pages, _ := strconv.Atoi(face["note_pages"])
 	seq, _ := strconv.ParseUint(face["note_synced_seq"], 10, 32)
 	note := SyncedNote{UUID: uuid, Title: face["note_title"], Pages: pages, Seq: uint32(seq),
-		Companion: face["note_companion"], Device: face["note_device"]}
+		Companion: face["note_companion"], Device: face["note_device"], Created: kind.created(face["note_created"])}
 	s.mu.Lock()
 	run := s.run
 	s.mu.Unlock()
@@ -488,10 +503,16 @@ func (s *InkService) Notebook(uuid string) (SyncedNote, domain.NoteMetadata, uin
 			}
 		}
 	}
-	kind := NewDigitalNoteKind()
 	note.Name = kind.Name(meta, note.Title)
-	d, described, _ := kind.Description(meta)
-	return note, d, described, nil
+	out := NotebookMeta{SyncedNote: note}
+	if log, err := s.noteLog(uuid); err == nil && !note.Created.IsZero() {
+		if start, ok := link.NewestStart(log); ok {
+			out.WrittenAt = note.Created.Add(time.Duration(start) * time.Millisecond)
+		}
+	}
+	out.Description, out.DescribedSeq, _ = kind.Description(meta)
+	out.DescribedBy, out.DescribedAt = domain.NewDocumentMeta(meta, func(map[string]string) {}).AiRun()
+	return out, nil
 }
 
 // Live is the note and page a companion shows as being written now; the zero LiveNote when none

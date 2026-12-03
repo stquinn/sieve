@@ -117,6 +117,10 @@ transcripts' markdown. An open note offers no find (`block.UnshownText`) until i
   counts as handed on up to the seq its stored description is of.
 - **`NameNow`** names one at once: `POST /api/ink/notes/{uuid}/describe`, the `ink-describe` frame,
   the notebook menus and the Meta panel's button.
+- **The Meta panel's times** (`InkService.Notebook`). *AI described* and the CLI are the run the
+  description recorded. *Last written* is the note's created time plus the newest `startMillis` in its
+  log (`link.NewestStart`), the tablet's clock; no record but a stroke carries a time, so an erasure, a
+  rename or a template moves nothing.
 - **`InkService.Rename`** is a name given by hand (Rename… on the notebook menus,
   `POST /api/ink/notes/{uuid}/rename`, `.meta` `note_named_by: hand`). The namer and `NameNow` keep
   it while describing the rest; it is sent as `META` as the AI's is. A blank one hands naming back.

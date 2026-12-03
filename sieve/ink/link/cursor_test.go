@@ -66,3 +66,37 @@ func TestCursorReplaysJSONLinesToTheBinaryChain(t *testing.T) {
 		t.Errorf("JSON Lines reached %+v, the binary log %+v", fromLines, fromBinary)
 	}
 }
+
+// NewestStart is the latest start of any stroke added, in whatever order and erased since or not;
+// text that spells the member names no stroke.
+func TestNewestStart(t *testing.T) {
+	stroke := func(n byte, start uint64) Record {
+		return Record{Op: OpStrokeAdd, Page: ID{1}, Stroke: ID{n}, Tool: ToolPen, WidthClass: 2, StartMillis: start, Points: []Point{{X: 0.5, Y: 0.5, Pressure: 0.5, TMillis: 90}}}
+	}
+	header := Record{Op: OpNoteHeader, Note: ID{9}, Title: `"startMillis":999999`, PageAspect: 0.75}
+	for _, tc := range []struct {
+		name    string
+		records []Record
+		want    uint64
+		found   bool
+	}{
+		{"no stroke", []Record{header}, 0, false},
+		{"one at the start", []Record{header, stroke(1, 0)}, 0, true},
+		{"the newest first, then erased", []Record{header, stroke(1, 5000), stroke(2, 40), {Op: OpStrokeRemove, Page: ID{1}, Stroke: ID{1}}}, 5000, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var log []byte
+			for i, r := range tc.records {
+				r.Seq = uint32(i + 1)
+				line, err := r.JSONLine()
+				if err != nil {
+					t.Fatal(err)
+				}
+				log = append(log, line...)
+			}
+			if got, found := NewestStart(log); got != tc.want || found != tc.found {
+				t.Errorf("NewestStart = %d, %v; want %d, %v", got, found, tc.want, tc.found)
+			}
+		})
+	}
+}

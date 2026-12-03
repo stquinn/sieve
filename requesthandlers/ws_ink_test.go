@@ -1310,16 +1310,21 @@ func TestInkDescribe_NamesANoteOnDemandThroughItsSocketAndItsRoute(t *testing.T)
 }
 
 // A notebook's Meta tab shows, read-only, its name and its tablet's title where they differ, its
-// summary, keywords and categories, device, pages, the seq it is synced to and the seq it is
-// described as of, or that it is not yet named, and its uuid, with a button that names it now
+// summary, keywords and categories, the AI's CLI and when it described the note, device, pages,
+// when it was created and last written, by its newest stroke, erased or not, the seq it is synced to
+// and the seq it is described as of, or that it is not yet named, and its uuid, with a button that names it now
 // through its describe route and says what came of that beside itself; it refreshes on the ink
 // invalidation, and History and Assets are not offered. The Live view's tab shows no meta.
 func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
-	records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
+	later := inkStrokeAdd(inkPage1, inkStroke(2))
+	later.StartMillis = 3 * 24 * 3600 * 1000
+	records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)), later, inkStrokeAdd(inkPage1, inkStroke(3)),
+		link.Record{Op: link.OpStrokeRemove, Page: inkPage1, Stroke: inkStroke(2)})
 	w := newInkWire(t, records)
 	w.session(records)
 	note := w.container()
 	view := w.sp.Ink.LiveView().UUID()
+	created := time.UnixMilli(1_700_000_000_000)
 	tmpl, err := NewTemplates(os.DirFS(".."))
 	if err != nil {
 		t.Fatal(err)
@@ -1352,6 +1357,7 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 	unnamed := panel(note, "history")
 	for _, want := range []string{row("Name", "Ideas"), row("Keywords", "—"), row("Categories", "—"), row("Pages", "1"),
 		row("Synced to", fmt.Sprintf("seq %d", len(records))), row("Described as of", "not yet named"), note, button,
+		row("CLI", "—"), row("AI described", "—"), row("Created", metaFmtTime(created)), row("Last written", metaFmtTime(created.AddDate(0, 0, 3))),
 		">Refresh name and summary<", "data-meta-name-now-status", refresh, `data-active-tab="meta"`} {
 		if !strings.Contains(unnamed, want) {
 			t.Errorf("an unnamed notebook's panel lacks %q:\n%s", want, unnamed)
@@ -1365,13 +1371,15 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 
 	if _, err := w.sp.Containers.SaveMeta(note, func(m domain.DocumentMeta) {
 		ink.NewDigitalNoteKind().Describe(m, domain.NoteMetadata{Title: "Kitchen extension planning", Summary: "Plans.",
-			Keywords: []string{"extension", "budget"}, Categories: []string{"Home"}}, 1)
+			Keywords: []string{"extension", "budget"}, Categories: []string{"Home"}, CLI: "claude"}, 1)
+		m.RecordAiRun("claude", time.Date(2026, 12, 3, 9, 42, 0, 0, time.Local))
 	}); err != nil {
 		t.Fatal(err)
 	}
 	named := panel(note, "meta")
 	for _, want := range []string{row("Name", "Kitchen extension planning"), row("Tablet title", "Ideas"), "Plans.",
-		">extension<", ">budget<", "data-meta-categories", ">Home<", row("Described as of", "seq 1")} {
+		">extension<", ">budget<", "data-meta-categories", ">Home<", row("Described as of", "seq 1"),
+		row("CLI", "claude"), row("AI described", "Dec 3, 2026, 9:42 AM")} {
 		if !strings.Contains(named, want) {
 			t.Errorf("a named notebook's panel lacks %q:\n%s", want, named)
 		}
