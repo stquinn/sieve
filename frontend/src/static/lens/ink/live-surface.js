@@ -13,7 +13,7 @@ import { PageNames } from '../../renderers/page-names.js'
 import { rendererStyles } from '../../renderers/renderer-style-registry.js'
 import { InkPlace } from './ink-place.js'
 import { InkSheet } from './ink-sheet.js'
-import { PageSurface } from './page-surface.js'
+import { NotebookSurface } from './notebook-surface.js'
 
 /** @typedef {import('../../contract/ink-container-provider.js').InkContainerProvider} InkContainerProvider */
 /** @typedef {import('../../contract/ink-container-provider.js').InkFeedEvent} InkFeedEvent */
@@ -63,7 +63,7 @@ export class LiveSurface extends AbstractSurface {
     super()
     this.#provider = provider
     this.#host = host
-    rendererStyles.register(PageSurface)
+    rendererStyles.register(NotebookSurface)
     this.#sheet = new InkSheet(provider, { onSheetChanged: () => this.#measured() }, InkSheet.Policy.MIRROR, InkSheet.Scale.PAGE)
     this.#root = this.#el('div', 'ink-page ink-page--mirror')
     this.#root.append(this.#sheet.element)
@@ -192,7 +192,7 @@ export class LiveSurface extends AbstractSurface {
    * @returns {Promise<void>}
    */
   copyPage() {
-    const words = PageSurface.CopyWords
+    const words = NotebookSurface.CopyWords
     const status = this.#host.actionStatus
     return this.#sheet.copyPage().then(
       (copied) => status.showResult(copied ? words.COPIED : words.NOTHING),

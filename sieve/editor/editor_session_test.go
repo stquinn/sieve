@@ -15,6 +15,7 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
+	"sieve/sieve/ink"
 	"sieve/sieve/services"
 )
 
@@ -67,6 +68,220 @@ func TestContainerSession_OpensItsOneBlockWithoutAShadow(t *testing.T) {
 	}
 	if err := es.Open(testMissingUUID); err == nil {
 		t.Error("Open of a uuid naming nothing succeeded")
+	}
+}
+
+// Notebook pages in these tests.
+const (
+	notebookPage1 = "019a0000-0000-7000-8000-000000000011"
+	notebookPage2 = "019a0000-0000-7000-8000-000000000012"
+	notebookPage3 = "019a0000-0000-7000-8000-000000000013"
+	transcribed   = "019a0000-0000-7000-8000-0000000000a1"
+)
+
+// notebookPage is a page entry of a Digital Note's note.pages, with attrs over its id.
+func notebookPage(id string, attrs map[string]interface{}) map[string]interface{} {
+	entry := map[string]interface{}{"id": id, "bounds": "fixed"}
+	for k, v := range attrs {
+		entry[k] = v
+	}
+	return entry
+}
+
+// newNotebookEditor builds an editor over a Digital Note of two pages, the first transcribed, with
+// the ink kinds registered as the composition root registers them.
+func newNotebookEditor(t *testing.T) (*EditorService, *services.BlockContainerService, string) {
+	t.Helper()
+	es, containers, _, _ := newContainerEditor(t)
+	block.RegisterProcessor(ink.NewDigitalNoteKind())
+	block.RegisterProcessor(ink.NewInkPageKind())
+	block.RegisterProcessor(&processors.ProseProcessor{})
+	transcript := []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"id": transcribed, "content": "a line read"}}}
+	c, err := containers.Create(ink.KindDigitalNote, map[string]interface{}{"title": "Ideas", "note": map[string]interface{}{
+		"pageAspect": 0.75, "pages": []interface{}{
+			notebookPage(notebookPage1, map[string]interface{}{ink.AttrTranscript: transcript, ink.AttrTranscriptKey: "k1", ink.AttrTranscriptStatus: "ready"}),
+			notebookPage(notebookPage2, nil),
+		}}})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	return es, containers, c.UUID()
+}
+
+// A stored container whose root kind holds children is held open as those children: its blocks are
+// a notebook's pages, each carrying every steady attr, empty where it has none; it answers its
+// root's kind and its own attrs, without its pages; a transcript's block is held by its page, which
+// is the top-level block of its text. Blocks still answers the root, which holds the strokes log.
+func TestContainerSession_ANotebookIsItsPages(t *testing.T) {
+	es, _, uuid := newNotebookEditor(t)
+	if err := es.Open(uuid); err != nil {
+		t.Fatal(err)
+	}
+	blocks, ok := es.FrontendBlocks(uuid)
+	if !ok || len(blocks) != 2 || blocks[0].ID != notebookPage1 || blocks[1].ID != notebookPage2 || blocks[1].Kind != ink.KindInkPage {
+		t.Fatalf("FrontendBlocks = %+v, %v; want the two pages", blocks, ok)
+	}
+	for _, key := range []string{"name", ink.AttrPageImage, ink.AttrTranscriptKey, ink.AttrTranscriptStatus, ink.AttrTranscriptError} {
+		if v, has := blocks[1].Attrs[key]; !has || v != "" {
+			t.Errorf("an untranscribed page's %s = %v, %v; want it empty", key, v, has)
+		}
+	}
+	if kind, open := es.ContainerKind(uuid); !open || kind != ink.KindDigitalNote {
+		t.Errorf("ContainerKind = %q, %v", kind, open)
+	}
+	own := es.ContainerAttrs(uuid)
+	if note, _ := own["note"].(map[string]interface{}); own["title"] != "Ideas" || note == nil || note["pages"] != nil || note["pageAspect"] != 0.75 {
+		t.Errorf("ContainerAttrs = %v; want the note without its pages", own)
+	}
+	s := es.sessionFor(uuid)
+	if page, held := s.holder(transcribed); !held || page.ID != notebookPage1 {
+		t.Errorf("holder of a transcript block = %v, %v; want page 1", page.ID, held)
+	}
+	if places := s.textPlaces(); len(places) != 1 || places[0].ID != transcribed || places[0].Root != notebookPage1 {
+		t.Errorf("textPlaces = %+v", places)
+	}
+	for _, state := range []string{"open", "closed"} {
+		if state == "closed" {
+			es.Close(uuid)
+		}
+		if roots, err := es.Blocks(uuid); err != nil || len(roots) != 1 || roots[0].ID != uuid || roots[0].Kind != ink.KindDigitalNote {
+			t.Errorf("Blocks of the %s notebook = %+v, %v; want its root", state, roots, err)
+		}
+		if holding, held, err := es.AssetHolder(uuid, ink.StrokesKey); err != nil || !held || holding != uuid {
+			t.Errorf("AssetHolder of the %s notebook's strokes log = %q, %v, %v; want its root", state, holding, held, err)
+		}
+	}
+	if attrs := es.ContainerAttrs(uuid); attrs != nil {
+		t.Errorf("ContainerAttrs of a closed notebook = %v", attrs)
+	}
+}
+
+// A container held as its root has no own attrs; its kind is its root's.
+func TestContainerSession_AContainerHeldAsItsRootHasNoOwnAttrs(t *testing.T) {
+	es, _, c, _ := newContainerEditor(t)
+	if err := es.Open(c.UUID()); err != nil {
+		t.Fatal(err)
+	}
+	if attrs := es.ContainerAttrs(c.UUID()); attrs != nil {
+		t.Errorf("ContainerAttrs = %v", attrs)
+	}
+	if kind, _ := es.ContainerKind(c.UUID()); kind != containerKind {
+		t.Errorf("ContainerKind = %q", kind)
+	}
+}
+
+// A write to an open notebook raises one standard event for each page it removed, added, moved or
+// changed, and an attrs update under the notebook's uuid when its own attrs changed; nothing for a
+// page that did not change. A status and error cleared reach the client as empty.
+func TestContainerSession_AReloadRaisesAnEventPerPageChanged(t *testing.T) {
+	pagesOf := func(b *domain.SieveBlock) []interface{} {
+		note, _ := b.Attrs["note"].(map[string]interface{})
+		pages, _ := note["pages"].([]interface{})
+		return pages
+	}
+	setPages := func(b *domain.SieveBlock, pages []interface{}) {
+		note, _ := b.Attrs["note"].(map[string]interface{})
+		note["pages"] = pages
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(b *domain.SieveBlock)
+		want []string
+	}{
+		{"nothing", func(*domain.SieveBlock) {}, nil},
+		{"a page's status", func(b *domain.SieveBlock) {
+			pagesOf(b)[1].(map[string]interface{})[ink.AttrTranscriptStatus] = "running"
+		}, []string{"updated " + notebookPage2 + " running"}},
+		{"a status and error cleared", func(b *domain.SieveBlock) {
+			page := pagesOf(b)[0].(map[string]interface{})
+			delete(page, ink.AttrTranscriptStatus)
+			delete(page, ink.AttrTranscriptError)
+		}, []string{"updated " + notebookPage1 + " "}},
+		{"the notebook's title", func(b *domain.SieveBlock) { b.Attrs["title"] = "Renamed" }, []string{"own Renamed"}},
+		{"a page added", func(b *domain.SieveBlock) {
+			pages := pagesOf(b)
+			setPages(b, []interface{}{pages[0], notebookPage(notebookPage3, nil), pages[1]})
+		}, []string{"created " + notebookPage3 + " 1"}},
+		{"a page removed", func(b *domain.SieveBlock) { setPages(b, pagesOf(b)[1:]) }, []string{"removed " + notebookPage1}},
+		{"the pages moved", func(b *domain.SieveBlock) {
+			pages := pagesOf(b)
+			setPages(b, []interface{}{pages[1], pages[0]})
+		}, []string{"order " + notebookPage2 + "," + notebookPage1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			es, containers, uuid := newNotebookEditor(t)
+			var heard []string
+			es.SetLifecycleListener(&mockLifecycleListener{
+				onUpdated: func(_, blockID string, attrs map[string]interface{}) {
+					if blockID == uuid {
+						heard = append(heard, fmt.Sprint("own ", attrs["title"]))
+						return
+					}
+					heard = append(heard, fmt.Sprint("updated ", blockID, " ", attrs[ink.AttrTranscriptStatus]))
+				},
+				onCreatedAt: func(_, blockID string, index int) { heard = append(heard, fmt.Sprint("created ", blockID, " ", index)) },
+				onRemoved:   func(_, blockID string) { heard = append(heard, "removed "+blockID) },
+				onOrder:     func(_ string, order []string) { heard = append(heard, "order "+strings.Join(order, ",")) },
+			})
+			if err := es.Open(uuid); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := containers.Update(uuid, tc.edit); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(heard, tc.want) {
+				t.Errorf("heard %q, want %q", heard, tc.want)
+			}
+		})
+	}
+}
+
+// A notebook's page runs its own job: a retry of it reaches the page's kind, which refuses it here
+// since it was given nothing to transcribe with, and a retry of a transcript's block is refused as
+// any block's in a session that holds no jobs.
+func TestContainerSession_APagesRetryReachesItsKind(t *testing.T) {
+	es, _, uuid := newNotebookEditor(t)
+	if err := es.Open(uuid); err != nil {
+		t.Fatal(err)
+	}
+	if err := es.RetryBlockJob(uuid, notebookPage2); !errors.Is(err, ink.ErrNoTranscriber) {
+		t.Errorf("a page's retry = %v, want its kind's answer", err)
+	}
+	if err := es.RetryBlockJob(uuid, transcribed); !errors.Is(err, ErrNotDocument) {
+		t.Errorf("a transcript block's retry = %v, want ErrNotDocument", err)
+	}
+}
+
+// What an AI can do with a container is its kind's AI ability words while an AI is configured when
+// it opens, and nothing otherwise; a container of a kind with none has none either way.
+func TestContainerSession_OffersItsKindsAIAbilitiesWhileAnAIIsConfigured(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		tier domain.Tier
+		want map[string]bool
+	}{
+		{"with an AI", domain.TierSmart, map[string]bool{domain.AbilityTranscribe: true, domain.AbilityDescribe: true}},
+		{"without one", domain.TierDumb, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			es, containers, uuid := newNotebookEditor(t)
+			es.SetTier(func() domain.Tier { return tc.tier })
+			code, err := containers.Create(containerKind, map[string]interface{}{"source": "x"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, open := range []string{uuid, code.UUID()} {
+				if err := es.Open(open); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := es.AIAbilities(uuid); fmt.Sprint(got) != fmt.Sprint(tc.want) {
+				t.Errorf("a notebook's AI abilities = %v, want %v", got, tc.want)
+			}
+			if got := es.AIAbilities(code.UUID()); got != nil {
+				t.Errorf("a code container's AI abilities = %v", got)
+			}
+		})
 	}
 }
 

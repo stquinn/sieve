@@ -567,8 +567,8 @@ func TestAIService_DescribeNote_ShowsThePagesAndReadsTheAnswer(t *testing.T) {
 				t.Fatalf("DescribeNote: %v", err)
 			}
 			want := domain.NoteMetadata{Title: "Kitchen extension planning", Keywords: []string{"extension", "budget, rough"},
-				Categories: []string{"Home"}, Summary: "Plans."}
-			if fmt.Sprint(got) != fmt.Sprint(want) {
+				Categories: []string{"Home"}, Summary: "Plans.", CLI: svc.state.LoadSettings().CLI}
+			if want.CLI == "" || fmt.Sprint(got) != fmt.Sprint(want) {
 				t.Errorf("DescribeNote = %+v", got)
 			}
 			if cap.run.Task.Name != "note-meta" || cap.run.Cwd != filepath.Join(svc.storePath, "blocks", note) || mcpEp.lastDoc != note {

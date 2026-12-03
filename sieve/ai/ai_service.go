@@ -384,7 +384,8 @@ func (s *AIService) DescribeImage(uuid string, src string, blkId string) (domain
 // its pages: pages are their absolute addresses, in page order, and must all name
 // files in one directory, the CLI's working directory, which the prompt lists by
 // file name. The library's top-level folders are offered as the categories to
-// choose from. The answer is parsed and nothing else is checked of it.
+// choose from. The answer is parsed and nothing else is checked of it, but the CLI
+// that ran, as the settings name it, is the description's CLI.
 func (s *AIService) DescribeNote(uuid string, pages []domain.Address) (domain.NoteMetadata, error) {
 	settings := s.state.LoadSettings()
 	if settings.Tier() == domain.TierDumb {
@@ -415,6 +416,7 @@ func (s *AIService) DescribeNote(uuid string, pages []domain.Address) (domain.No
 	if err := json.Unmarshal([]byte(s.extractJSONFallback(resp.Text)), &meta); err != nil {
 		return domain.NoteMetadata{}, fmt.Errorf("parse note description: %w", err)
 	}
+	meta.CLI = settings.CLI
 	return meta, nil
 }
 

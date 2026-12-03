@@ -343,6 +343,30 @@ describe('ContainerModel abilities', () => {
   })
 })
 
+describe('ContainerModel container attrs', () => {
+  it('holds the load answer\'s own attrs, merges an update of the container\'s uuid into them and cues it', () => {
+    const model = new ContainerModel('nb-1', 'digital-note')
+    model.applyLoad({ uuid: 'nb-1', blocks: [{ id: 'pg1', kind: 'ink-page', attrs: {} }], attrs: { title: 'Ideas', note: { pageAspect: 0.75 } } })
+    const rec = recorder()
+    model.subscribe(rec)
+    model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: 'nb-1', attrs: { title: 'Renamed' } })
+    expect(model.getAttrs()).toEqual({ title: 'Renamed', note: { pageAspect: 0.75 } })
+    expect(Object.isFrozen(model.getAttrs())).toBe(true)
+    expect(rec.seen[1]).toEqual({ blockIds: ['nb-1'], orderChanged: false, replaced: [] })
+    expect(model.getOrder()).toEqual(['pg1'])
+  })
+
+  it('is null for a container that has none, and an update of its uuid then changes nothing', () => {
+    const model = seeded()
+    expect(model.getAttrs()).toBeNull()
+    const rec = recorder()
+    model.subscribe(rec)
+    model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: 'doc-1', attrs: { title: 'x' } })
+    expect(model.getAttrs()).toBeNull()
+    expect(rec.seen).toHaveLength(1)
+  })
+})
+
 describe('ContainerModel fold — text-marks', () => {
   /** @param {string} quote @param {number} [occurrence] */
   const mark = (quote, occurrence) => ({

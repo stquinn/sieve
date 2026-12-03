@@ -210,31 +210,7 @@ describe('DocumentService ink — a page asked for, and the ink frames observed'
     }
     stop()
     sock.driveMessage({ type: 'ink-live' })
-    expect(types).toEqual(['ink-live-page', 'ink-live', 'ink-stroke-added', 'ink-stroke-removed', 'ink-transcript-changed', 'ink-log-restarted'])
-  })
-
-  const transcript = { state: 'ready', key: 'k1', blocks: [{ id: 'b1', kind: 'prose', attrs: { content: '# Kitchen' } }], running: false, available: true }
-
-  it.each([
-    ['inkTranscript', 'ink-transcript'],
-    ['inkTranscribePage', 'ink-transcribe-page'],
-  ])('%s sends {pageId} as %s and resolves the transcript the answer carries', async (verb, type) => {
-    const { documentService, sock } = serviceRig({ uuid: 'doc-1' })
-    const pending = /** @type {any} */ (documentService)[verb]('doc-1', 'p1')
-    expect(sock.sentOfType(type)[0]).toEqual({ type, pageId: 'p1', opId: lastOpId(sock, type) })
-    sock.driveMessage({ type: 'ink-transcript-content', opId: lastOpId(sock, type), pageId: 'p1', transcript })
-    await expect(pending).resolves.toEqual(transcript)
-  })
-
-  it.each([
-    ['inkTranscript', 'ink-transcript'],
-    ['inkTranscribePage', 'ink-transcribe-page'],
-  ])('%s rejects a refusal, naming why, and with no channel', async (verb, type) => {
-    const { documentService, sock } = serviceRig({ uuid: 'doc-1' })
-    const pending = /** @type {any} */ (documentService)[verb]('doc-1', 'p9')
-    sock.driveMessage({ type: 'ink-transcript-content', opId: lastOpId(sock, type), pageId: 'p9', transcript: null, error: 'no page p9' })
-    await expect(pending).rejects.toThrow('no page p9')
-    await expect(/** @type {any} */ (serviceRig({ uuid: null }).documentService)[verb]('doc-1', 'p1')).rejects.toThrow()
+    expect(types).toEqual(['ink-live-page', 'ink-live', 'ink-stroke-added', 'ink-stroke-removed', 'ink-log-restarted'])
   })
 
   it('asks for a document from a page\'s transcript and resolves its uuid, and rejects one made of nothing', async () => {

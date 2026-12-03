@@ -71,14 +71,7 @@ func (c *Chat) Description() (NoteMetadata, int) {
 // DescribedBy is the AI CLI that last described the chat and the time it did, as AiLastEvaluated
 // holds it (MetaAiTimeLayout); "" for each when the chat has not been described by an AI.
 func (c *Chat) DescribedBy() (cli, at string) {
-	meta := NewDocumentMeta(c.storable.Meta(), func(map[string]string) {})
-	if v := meta.CLI(); v != nil {
-		cli = *v
-	}
-	if v := meta.AiLastEvaluated(); v != nil {
-		at = *v
-	}
-	return cli, at
+	return NewDocumentMeta(c.storable.Meta(), func(map[string]string) {}).AiRun()
 }
 
 // Name is what the chat is called: its title, or else the opening words of its

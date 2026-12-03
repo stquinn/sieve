@@ -1,10 +1,13 @@
 package ink
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/sieve/ink/link"
 )
 
 // KindInkPage is the block kind of one page of a Digital Note: an entry of its note.pages.
@@ -37,12 +40,20 @@ var pageDerivedAttrs = [...]string{AttrPageImage, AttrTranscript, AttrTranscript
 type InkPageKind struct {
 	block.FencedSerializer
 	block.FencedDeserializer
+	// transcripts runs a page's transcript again; nil in a kind that runs none.
+	transcripts *PageTranscripts
 }
 
 var (
 	_ block.BlockProcessor = InkPageKind{}
 	_ block.BlockParent    = InkPageKind{}
+	_ block.SteadyAttrs    = InkPageKind{}
+	_ block.OwnJobRunner   = InkPageKind{}
 )
+
+// ErrNoTranscriber is a page asked to be transcribed while nothing can transcribe it: no AI is
+// configured, or the kind was given no transcripts.
+var ErrNoTranscriber = errors.New("ink: nothing is configured to transcribe a page")
 
 // NewInkPageKind is the processor of kind ink-page.
 func NewInkPageKind() InkPageKind {
@@ -50,6 +61,27 @@ func NewInkPageKind() InkPageKind {
 }
 
 func (k InkPageKind) Kind() string { return KindInkPage }
+
+// TranscribedBy is the kind whose pages are transcribed again by transcripts when asked.
+func (k InkPageKind) TranscribedBy(transcripts *PageTranscripts) InkPageKind {
+	k.transcripts = transcripts
+	return k
+}
+
+// RetryOwnJob transcribes page blk of the Digital Note in container uuid again
+// (PageTranscripts.Transcribe). While nothing can transcribe it, it is ErrNoTranscriber and
+// nothing is stored on the page.
+func (k InkPageKind) RetryOwnJob(uuid string, blk domain.SieveBlock) error {
+	if k.transcripts == nil {
+		return ErrNoTranscriber
+	}
+	page, err := link.ParseID(blk.ID)
+	if err != nil {
+		return fmt.Errorf("%w: %s is no page id", ErrNoSuchPage, blk.ID)
+	}
+	_, err = k.transcripts.Transcribe(uuid, page)
+	return err
+}
 
 // InitAttrs is overrides with id pinned.
 func (k InkPageKind) InitAttrs(id string, overrides map[string]interface{}) map[string]interface{} {
@@ -59,6 +91,15 @@ func (k InkPageKind) InitAttrs(id string, overrides map[string]interface{}) map[
 	}
 	attrs["id"] = id
 	return attrs
+}
+
+// SteadyAttrs are the page's name, image and transcript attrs, each empty for a page without it, so
+// a status, error or transcript a page no longer has is cleared on the client.
+func (k InkPageKind) SteadyAttrs() map[string]interface{} {
+	return map[string]interface{}{
+		"name": "", AttrPageImage: "", AttrTranscript: []interface{}{}, AttrTranscriptKey: "",
+		AttrTranscriptStatus: "", AttrTranscriptError: "",
+	}
 }
 
 // Children are the elements of the page's transcript, in order, each sharing its attrs with the

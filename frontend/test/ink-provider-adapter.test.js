@@ -8,17 +8,18 @@ import { serviceRig, FakeSocket } from './helpers/service-rig.js'
 import { ContainerModel } from '../src/static/container/container-model.js'
 import { InkProviderAdapter } from '../src/static/container/ink-provider-adapter.js'
 import { ProviderAdapter } from '../src/static/container/provider-adapter.js'
-import { InkFeed, InkNoteSyncing, InkOpening, InkTranscriptState } from '../src/static/contract/ink-container-provider.js'
+import { InkFeed, InkNoteSyncing, InkOpening } from '../src/static/contract/ink-container-provider.js'
 import { DocumentFrame } from '../src/static/generated/protocol.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
 
 const UUID = 'note-1'
 const STROKE = { id: 's1', tool: 'pen', widthClass: 2, startMillis: 5, points: [{ x: 0.25, y: 0.5, pressure: 0.75, tMillis: 0, tiltX: 0, tiltY: 0, size: 0 }] }
 
-function rig() {
+/** @param {Record<string, boolean>} [abilities] what the load answer says can be done */
+function rig(abilities) {
   const r = serviceRig({ uuid: UUID })
   const model = new ContainerModel(UUID, 'digital-note')
-  model.applyLoad({ uuid: UUID, blocks: [{ id: UUID, kind: 'digital-note', attrs: { title: 'Ideas' } }] })
+  model.applyLoad({ uuid: UUID, blocks: [{ id: 'p1', kind: 'ink-page', attrs: {} }], attrs: { title: 'Ideas' }, abilities })
   return Object.assign(r, { provider: new InkProviderAdapter(model, r.documentService) })
 }
 
@@ -31,13 +32,21 @@ function pageOpId(sock) {
 describe('InkProviderAdapter', () => {
   beforeEach(() => FakeSocket.reset())
 
-  it('demands a DocumentService, and reads its block as any provider does', () => {
+  it('demands a DocumentService, and reads its pages and its own attrs as any provider does', () => {
     const model = new ContainerModel(UUID, 'digital-note')
     expect(() => new InkProviderAdapter(model, /** @type {any} */ ({}))).toThrow(ContractViolation)
     const { provider } = rig()
     expect(provider).toBeInstanceOf(ProviderAdapter)
     expect(provider.getKind()).toBe('digital-note')
-    expect(provider.getBlock(UUID)?.attrs.title).toBe('Ideas')
+    expect(provider.getAttrs()?.title).toBe('Ideas')
+    expect(provider.getBlock('p1')?.kind).toBe('ink-page')
+  })
+
+  it('requestRetry sends a retry-block-job naming a page it holds, and drops one it does not', () => {
+    const { provider, sock } = rig()
+    provider.requestRetry('p1')
+    provider.requestRetry('ghost')
+    expect(sock.sentOfType(DocumentFrame.RETRY_BLOCK_JOB)).toEqual([{ type: DocumentFrame.RETRY_BLOCK_JOB, uuid: UUID, id: 'p1' }])
   })
 
   it('loadPage resolves the page the wire carried and the seq it reflects, frozen where it is', async () => {
@@ -101,21 +110,11 @@ describe('InkProviderAdapter', () => {
   })
 
   it.each([
-    ['loadTranscript', DocumentFrame.INK_TRANSCRIPT],
-    ['transcribePage', DocumentFrame.INK_TRANSCRIBE_PAGE],
-  ])('%s resolves the page\'s transcript, frozen, every field said', async (verb, type) => {
-    const { provider, sock } = rig()
-    const pending = /** @type {any} */ (provider)[verb]('p1')
-    sock.driveMessage({
-      type: DocumentFrame.INK_TRANSCRIPT_CONTENT, opId: sock.sentOfType(type).at(-1).opId, pageId: 'p1',
-      transcript: { state: InkTranscriptState.STALE, key: 'k0', running: true, available: true, blocks: [{ id: 'b1', kind: 'prose', attrs: { content: 'hi' } }] },
-    })
-    const transcript = await pending
-    expect(transcript).toEqual({
-      pageId: 'p1', state: InkTranscriptState.STALE, key: 'k0', running: true, available: true, unavailable: '', failed: '',
-      blocks: [{ id: 'b1', kind: 'prose', attrs: { id: 'b1', content: 'hi' } }],
-    })
-    expect(Object.isFrozen(transcript.blocks[0].attrs)).toBe(true)
+    ['an AI configured', { transcribe: true, describe: true }, [true, true]],
+    ['no AI configured', undefined, [false, false]],
+  ])('says whether it can transcribe and describe, by the load answer\'s abilities, with %s', (_name, abilities, can) => {
+    const { provider } = rig(abilities)
+    expect([provider.canTranscribe(), provider.canDescribe()]).toEqual(can)
   })
 
   it('refreshDescription resolves once the host accepted it, and rejects with the host\'s words', async () => {
@@ -152,7 +151,6 @@ describe('InkProviderAdapter', () => {
     sock.driveMessage({ type: DocumentFrame.INK_STROKE_ADDED, pageId: 'p1', seq: 5, stroke: STROKE })
     sock.driveMessage({ type: DocumentFrame.INK_STROKE_REMOVED, pageId: 'p1', seq: 6, strokeId: 's1' })
     sock.driveMessage({ type: DocumentFrame.INK_LOG_RESTARTED })
-    sock.driveMessage({ type: DocumentFrame.INK_TRANSCRIPT_CHANGED, pageId: 'p1', transcript: { state: InkTranscriptState.NONE, running: true, available: true } })
     sock.driveMessage({ type: DocumentFrame.INK_LIVE_PAGE, live: false })
     expect(heard).toEqual([
       { type: InkFeed.LIVE_PAGE, live: true, pageId: 'p1', view: 'v1' },
@@ -166,10 +164,6 @@ describe('InkProviderAdapter', () => {
       { type: InkFeed.STROKE_ADDED, pageId: 'p1', seq: 5, stroke: STROKE },
       { type: InkFeed.STROKE_REMOVED, pageId: 'p1', seq: 6, strokeId: 's1' },
       { type: InkFeed.LOG_RESTARTED },
-      {
-        type: InkFeed.TRANSCRIPT,
-        transcript: { pageId: 'p1', state: InkTranscriptState.NONE, key: '', blocks: [], running: true, available: true, unavailable: '', failed: '' },
-      },
       { type: InkFeed.LIVE_PAGE, live: false, pageId: null, view: null },
     ])
     expect(heard.every((e) => Object.isFrozen(e))).toBe(true)

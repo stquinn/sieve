@@ -135,15 +135,29 @@ A new lens lands beside the editor, not inside it.
 
 ### `lens/ink/`
 
-`DigitalNoteLens` has two modes; Mod+Enter switches.
+`DigitalNoteLens` has two modes, `page` and `transcript`; Mod+Enter switches. Both are one
+`NotebookSurface`, which answers `AbstractSurface.showMode`, so a switch changes its mode without
+replacing it (`AbstractEditor` presents another surface only when `showMode` answers false). It
+reads the note's facts from the container's attrs (`getAttrs`) and its pages from the block list,
+and holds once the page the reader is on, the pager, the unseen marks and the seq heard.
 
-- `page` = `PageSurface`: one page at a time as the tablet drew it, read-only. Ink arrives as it is
-  written and nothing moves the reader.
-- `transcript` = `TranscriptSurface`: the page as text and diagrams, drawn read-only through
-  `QuestionListView`, with Transcribe this page and New document.
+- The page shown is drawn by the `ink-page` kind's renderer, `renderers/ink-page-renderer.js`
+  (`InkPageRenderer`), a new one per page. Its `ink` mode is a slot the surface puts its one
+  `InkSheet` in (`hostInk`; the page's `image` while nothing is hosted); its `transcript` mode
+  draws the page's `transcript` elements through `QuestionListView` and says what
+  `transcript_status` says, with Transcribe (`retry()`) and New document.
+- The sheet stays attached for the surface's life and hears the feed while the transcript is shown,
+  so a whiteboard's window, the size and a stroke under the pen survive a switch. It is asked for no
+  page until Page view is first shown. The surface keeps each side's scroll.
+- Transcribing and Refresh name and summary are offered only while the provider's `canTranscribe`
+  and `canDescribe` say so (the load answer's `transcribe` and `describe` abilities); without
+  `transcribe` each page renderer is built read-only and the Transcript toggle shows only when some
+  page has a transcript.
+- `InkPlace.describe` gives the page shown as the selection's `address`
+  (`sieve://{note}/{page}`), so a command reads that page.
 
-Both offer the workspace toolbar a `NotePager` and a `TabletOpener` (Open on device at the page
-shown).
+Both modes offer the workspace toolbar a `NotePager` and a `TabletOpener` (Open on device at the
+page shown).
 
 `LiveInkLens` + `LiveSurface` is the Live view: a strict mirror of the tablet's note, page and
 window, with Open this note.

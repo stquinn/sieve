@@ -5,7 +5,8 @@
 //
 // The pending state is KIND-AGNOSTIC: `block` starts as null and the popup shows
 // a generic spinner + command name. Only when the server result arrives does the
-// block become a real SieveBlock with its final kind.
+// block become a real SieveBlock with its final kind. A command that completes
+// with no block has nothing to show: its badge goes and no popup opens.
 
 import { SieveBlock } from '../contract/sieve-block.js'
 import { CommandPopup } from './command-popup.js'
@@ -79,6 +80,10 @@ export class CommandBadges {
 
   /** @param {BadgeEntry} entry @param {import('./command-service.js').CommandResult} r */
   #onResult(entry, r) {
+    if (r.status === 'COMPLETE' && !r.block && !entry.block) {
+      this.#remove(entry)
+      return
+    }
     if (r.block) {
       entry.block = new SieveBlock(r.block.kind, r.block.attrs)
     } else if (r.status === 'ERROR') {
@@ -130,6 +135,11 @@ export class CommandBadges {
     if (entry.state === 'pending' && entry.handle && typeof entry.handle.cancel === 'function') {
       entry.handle.cancel()
     }
+    this.#remove(entry)
+  }
+
+  /** Takes the badge and its popup away. @param {BadgeEntry} entry */
+  #remove(entry) {
     if (entry.popup) {
       entry.popup.destroy()
     }

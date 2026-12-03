@@ -888,6 +888,37 @@ type BlockParent interface {
 	Children(blk *domain.SieveBlock) []*domain.SieveBlock
 }
 
+// OwnAttrsHolder is the optional capability of a BlockParent kind that roots a
+// block container: OwnAttrs are the root's attrs that are the container's own,
+// without its children, as a copy. A container whose root kind is a
+// BlockParent is held open as that root's children; these are what is left.
+type OwnAttrsHolder interface {
+	OwnAttrs(root domain.SieveBlock) map[string]interface{}
+}
+
+// SteadyAttrs is the optional capability of a kind whose blocks the client is
+// always told certain attrs of: SteadyAttrs is each such key with the value a
+// block that lacks it is sent with. The client merges an attrs update into what
+// it holds and never drops a key the update leaves out, so a key the block no
+// longer has reaches it as that value.
+type SteadyAttrs interface {
+	SteadyAttrs() map[string]interface{}
+}
+
+// OwnJobRunner is the optional capability of a kind whose blocks run their own
+// job when held by a session that holds no jobs: RetryOwnJob runs blk's job in
+// container uuid again, or says why it cannot.
+type OwnJobRunner interface {
+	RetryOwnJob(uuid string, blk domain.SieveBlock) error
+}
+
+// AIAbilities is the optional capability of a kind that roots a block container
+// an AI can do things with: AIAbilities are their ability words, offered while
+// an AI is configured.
+type AIAbilities interface {
+	AIAbilities() []string
+}
+
 // UnshownText is the optional capability a processor implements when its
 // block holds text that a text service reads, but whose view cannot show a
 // place in that text: a session holding such a block open offers nothing that

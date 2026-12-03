@@ -119,8 +119,6 @@ func NewWsHandler(sp *sieve.ServiceProvider, broadcast *WorkspaceBroadcast, toke
 		protocol.TypeInkKeepDrawing:        h.handleInkKeepDrawing,
 		protocol.TypeInkPageViewed:         h.handleInkPageViewed,
 		protocol.TypeInkOpenOnTablet:       h.handleInkOpenOnTablet,
-		protocol.TypeInkTranscript:         h.handleInkTranscript,
-		protocol.TypeInkTranscribePage:     h.handleInkTranscribePage,
 		protocol.TypeInkTranscriptDocument: h.handleInkTranscriptDocument,
 		protocol.TypeInkDescribe:           h.handleInkDescribe,
 		protocol.TypeChatAppendExchange:    h.handleChatAppendExchange,
@@ -741,53 +739,6 @@ func (h *WsHandler) handleInkDescribe(f inboundFrame) {
 		return
 	}
 	go stream.describe(h.ServiceProvider.InkNamer, f.uuid, msg, f.reply)
-}
-
-// handleInkTranscript answers with what is known of the transcript of a page of this channel's Digital
-// Note.
-func (h *WsHandler) handleInkTranscript(f inboundFrame) {
-	var msg protocol.InkTranscriptFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeInkTranscript, err)
-		return
-	}
-	h.answerTranscript(f, msg.OpID, msg.PageID, func(s *inkStream, page link.ID) (ink.Transcript, error) {
-		return s.transcripts.Transcript(f.uuid, page)
-	})
-}
-
-// handleInkTranscribePage starts transcribing a page of this channel's Digital Note and answers with what is
-// then known of its transcript.
-func (h *WsHandler) handleInkTranscribePage(f inboundFrame) {
-	var msg protocol.InkTranscribePageFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeInkTranscribePage, err)
-		return
-	}
-	h.answerTranscript(f, msg.OpID, msg.PageID, func(s *inkStream, page link.ID) (ink.Transcript, error) {
-		return s.transcripts.Transcribe(f.uuid, page)
-	})
-}
-
-// answerTranscript answers an ink-transcript or ink-transcribe-page for pageID with what ask says of its
-// transcript, or refuses it.
-func (h *WsHandler) answerTranscript(f inboundFrame, opID, pageID string, ask func(*inkStream, link.ID) (ink.Transcript, error)) {
-	stream := h.inkStream()
-	if stream == nil || stream.transcripts == nil {
-		f.reply(protocol.NewInkTranscriptRefusedFrame(opID, pageID, errors.New("ink is unavailable")))
-		return
-	}
-	page, err := link.ParseID(pageID)
-	if err != nil {
-		f.reply(protocol.NewInkTranscriptRefusedFrame(opID, pageID, fmt.Errorf("%w: page %q: %v", ink.ErrNoSuchPage, pageID, err)))
-		return
-	}
-	transcript, err := ask(stream, page)
-	if err != nil {
-		f.reply(protocol.NewInkTranscriptRefusedFrame(opID, pageID, err))
-		return
-	}
-	f.reply(protocol.NewInkTranscriptContentFrame(opID, pageID, stream.transcriptOf(transcript)))
 }
 
 // handleInkTranscriptDocument makes a new document from the transcript of a page of this channel's

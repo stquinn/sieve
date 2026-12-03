@@ -81,6 +81,8 @@ var (
 	_ block.CategoryNamer  = DigitalNoteKind{}
 	_ block.BlockParent    = DigitalNoteKind{}
 	_ block.UnshownText    = DigitalNoteKind{}
+	_ block.OwnAttrsHolder = DigitalNoteKind{}
+	_ block.AIAbilities    = DigitalNoteKind{}
 )
 
 // NewDigitalNoteKind is the processor of kind digital-note.
@@ -169,13 +171,12 @@ func (k DigitalNoteKind) Carried(attrs map[string]interface{}, stored domain.Sie
 	return out
 }
 
-// MarkDue sets each page of b that touched names, or every page when all, due to be transcribed
-// again (InkPageKind.MarkDue).
-func (k DigitalNoteKind) MarkDue(b *domain.SieveBlock, touched map[link.ID]bool, all bool) {
+// MarkDue sets each page of b that touched names due to be transcribed again (InkPageKind.MarkDue).
+func (k DigitalNoteKind) MarkDue(b *domain.SieveBlock, touched map[link.ID]bool) {
 	pages := NewInkPageKind()
 	for _, page := range k.Children(b) {
 		id, err := link.ParseID(page.ID)
-		if all || (err == nil && touched[id]) {
+		if err == nil && touched[id] {
 			pages.MarkDue(page)
 		}
 	}
@@ -217,6 +218,29 @@ func (k DigitalNoteKind) Children(blk *domain.SieveBlock) []*domain.SieveBlock {
 		out = append(out, &domain.SieveBlock{ID: id, Kind: KindInkPage, Attrs: entry})
 	}
 	return out
+}
+
+// OwnAttrs are the note's attrs without its pages: everything but note.pages, copied.
+func (k DigitalNoteKind) OwnAttrs(root domain.SieveBlock) map[string]interface{} {
+	out := make(map[string]interface{}, len(root.Attrs))
+	for key, v := range root.Attrs {
+		out[key] = v
+	}
+	if note, ok := root.Attrs["note"].(map[string]interface{}); ok {
+		own := make(map[string]interface{}, len(note))
+		for key, v := range note {
+			if key != "pages" {
+				own[key] = v
+			}
+		}
+		out["note"] = own
+	}
+	return out
+}
+
+// AIAbilities are transcribing a note's pages and naming and summarising the note.
+func (k DigitalNoteKind) AIAbilities() []string {
+	return []string{domain.AbilityTranscribe, domain.AbilityDescribe}
 }
 
 // UnshownText marks a note's transcripts as text its view cannot show a place in, so an open note

@@ -47,10 +47,6 @@ channels:
         $ref: '#/components/messages/documentInkPage'
       documentInkPageViewed:
         $ref: '#/components/messages/documentInkPageViewed'
-      documentInkTranscribePage:
-        $ref: '#/components/messages/documentInkTranscribePage'
-      documentInkTranscript:
-        $ref: '#/components/messages/documentInkTranscript'
       documentInkTranscriptDocument:
         $ref: '#/components/messages/documentInkTranscriptDocument'
       documentLoad:
@@ -95,10 +91,6 @@ channels:
         $ref: '#/components/messages/documentInkStrokeAdded'
       documentInkStrokeRemoved:
         $ref: '#/components/messages/documentInkStrokeRemoved'
-      documentInkTranscriptChanged:
-        $ref: '#/components/messages/documentInkTranscriptChanged'
-      documentInkTranscriptContent:
-        $ref: '#/components/messages/documentInkTranscriptContent'
       documentInkTranscriptDocumentResult:
         $ref: '#/components/messages/documentInkTranscriptDocumentResult'
       documentInsertBlock:
@@ -192,8 +184,6 @@ operations:
       - $ref: '#/channels/document/messages/documentInkOpenOnTablet'
       - $ref: '#/channels/document/messages/documentInkPage'
       - $ref: '#/channels/document/messages/documentInkPageViewed'
-      - $ref: '#/channels/document/messages/documentInkTranscribePage'
-      - $ref: '#/channels/document/messages/documentInkTranscript'
       - $ref: '#/channels/document/messages/documentInkTranscriptDocument'
       - $ref: '#/channels/document/messages/documentLoad'
       - $ref: '#/channels/document/messages/documentPaste'
@@ -222,8 +212,6 @@ operations:
       - $ref: '#/channels/document/messages/documentInkPageContent'
       - $ref: '#/channels/document/messages/documentInkStrokeAdded'
       - $ref: '#/channels/document/messages/documentInkStrokeRemoved'
-      - $ref: '#/channels/document/messages/documentInkTranscriptChanged'
-      - $ref: '#/channels/document/messages/documentInkTranscriptContent'
       - $ref: '#/channels/document/messages/documentInkTranscriptDocumentResult'
       - $ref: '#/channels/document/messages/documentInsertBlock'
       - $ref: '#/channels/document/messages/documentLoadContent'
@@ -483,29 +471,6 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/ProtocolInkPageViewedFrame'
-    documentInkTranscribePage:
-      name: ink-transcribe-page
-      title: ink-transcribe-page
-      summary: InkTranscribePageFrame asks for one page of this channel's Digital Note to be transcribed, unless it has a transcript of what it holds now or is being transcribed.
-      description: |-
-        InkTranscribePageFrame asks for one page of this channel's Digital Note to be transcribed, unless it has a
-        transcript of what it holds now or is being transcribed. It is answered at once with what is then known of
-        the page's transcript; the transcript's end arrives as an ink-transcript-changed.
-      contentType: application/json
-      correlationId:
-        $ref: '#/components/correlationIds/opId'
-      payload:
-        $ref: '#/components/schemas/ProtocolInkTranscribePageFrame'
-    documentInkTranscript:
-      name: ink-transcript
-      title: ink-transcript
-      summary: InkTranscriptFrame asks what is known of the transcript of one page of this channel's Digital Note.
-      description: InkTranscriptFrame asks what is known of the transcript of one page of this channel's Digital Note.
-      contentType: application/json
-      correlationId:
-        $ref: '#/components/correlationIds/opId'
-      payload:
-        $ref: '#/components/schemas/ProtocolInkTranscriptFrame'
     documentInkTranscriptDocument:
       name: ink-transcript-document
       title: ink-transcript-document
@@ -769,28 +734,6 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/ProtocolInkStrokeRemovedFrame'
-    documentInkTranscriptChanged:
-      name: ink-transcript-changed
-      title: ink-transcript-changed
-      summary: 'InkTranscriptChangedFrame is what is known of the transcript of a page of this channel''s note now that it has changed: a transcript began, or ended in a transcript kept or in a failure.'
-      description: |-
-        InkTranscriptChangedFrame is what is known of the transcript of a page of this channel's note now
-        that it has changed: a transcript began, or ended in a transcript kept or in a failure.
-      contentType: application/json
-      payload:
-        $ref: '#/components/schemas/ProtocolInkTranscriptChangedFrame'
-    documentInkTranscriptContent:
-      name: ink-transcript-content
-      title: ink-transcript-content
-      summary: InkTranscriptContentFrame answers an ink-transcript or an ink-transcribe-page with what is known of the page's transcript, or why there is none to say.
-      description: |-
-        InkTranscriptContentFrame answers an ink-transcript or an ink-transcribe-page with what is known of the
-        page's transcript, or why there is none to say.
-      contentType: application/json
-      correlationId:
-        $ref: '#/components/correlationIds/opId'
-      payload:
-        $ref: '#/components/schemas/ProtocolInkTranscriptContentFrame'
     documentInkTranscriptDocumentResult:
       name: ink-transcript-document-result
       title: ink-transcript-document-result
@@ -2527,92 +2470,6 @@ components:
         - pageId
         - seq
         - strokeId
-    ProtocolInkTranscribePageFrame:
-      type: object
-      description: |-
-        InkTranscribePageFrame asks for one page of this channel's Digital Note to be transcribed, unless it has a
-        transcript of what it holds now or is being transcribed. It is answered at once with what is then known of
-        the page's transcript; the transcript's end arrives as an ink-transcript-changed.
-      properties:
-        type:
-          type: string
-        opId:
-          type: string
-          description: echoed on the ink-transcript-content reply
-        pageId:
-          type: string
-          description: the page's id, as the block's note.pages lists it
-      required:
-        - type
-        - pageId
-    ProtocolInkTranscript:
-      type: object
-      description: InkTranscript is what is known of the transcript of one page.
-      properties:
-        state:
-          type: string
-          description: none | ready (a transcript of the page as it is now) | stale (a transcript of the page as it was before it changed)
-        key:
-          type: string
-          description: the page key the transcript is of; absent with none
-        blocks:
-          type: array
-          description: the transcript, in the page's order, in the shape a load's blocks take; absent with none
-          items:
-            $ref: '#/components/schemas/BlockFrontendBlock'
-        running:
-          type: boolean
-          description: a transcript of the page is under way
-        available:
-          type: boolean
-          description: false while nothing can transcribe a page
-        unavailable:
-          type: string
-          description: why nothing can transcribe a page; present only when available is false
-        failed:
-          type: string
-          description: what went wrong the last time the page was transcribed; absent when nothing did
-      required:
-        - state
-        - running
-        - available
-    ProtocolInkTranscriptChangedFrame:
-      type: object
-      description: |-
-        InkTranscriptChangedFrame is what is known of the transcript of a page of this channel's note now
-        that it has changed: a transcript began, or ended in a transcript kept or in a failure.
-      properties:
-        type:
-          type: string
-        pageId:
-          type: string
-        transcript:
-          $ref: '#/components/schemas/ProtocolInkTranscript'
-      required:
-        - type
-        - pageId
-        - transcript
-    ProtocolInkTranscriptContentFrame:
-      type: object
-      description: |-
-        InkTranscriptContentFrame answers an ink-transcript or an ink-transcribe-page with what is known of the
-        page's transcript, or why there is none to say.
-      properties:
-        type:
-          type: string
-        opId:
-          type: string
-        pageId:
-          type: string
-          description: the page asked of, echoed
-        transcript:
-          $ref: '#/components/schemas/ProtocolInkTranscript'
-        error:
-          type: string
-          description: 'present only when refused: the channel holds no Digital Note, the note has no page of that id, or ink is unavailable'
-      required:
-        - type
-        - pageId
     ProtocolInkTranscriptDocumentFrame:
       type: object
       description: |-
@@ -2649,21 +2506,6 @@ components:
           description: 'present only when no document was made: the page has no transcript, or ink is unavailable'
       required:
         - type
-    ProtocolInkTranscriptFrame:
-      type: object
-      description: InkTranscriptFrame asks what is known of the transcript of one page of this channel's Digital Note.
-      properties:
-        type:
-          type: string
-        opId:
-          type: string
-          description: echoed on the ink-transcript-content reply
-        pageId:
-          type: string
-          description: the page's id, as the block's note.pages lists it
-      required:
-        - type
-        - pageId
     ProtocolInsertBlockFrame:
       type: object
       description: |-
@@ -2767,9 +2609,12 @@ components:
           description: 'WYSIWYG only: the block list, already through the shadow so ids are stable'
           items:
             $ref: '#/components/schemas/BlockFrontendBlock'
+        attrs:
+          type: object
+          description: a block container's own attrs, without its blocks; absent for a container that has none
         abilities:
           type: object
-          description: 'what can be done with this container''s text, by ability word: find | replace | spell-check; an absent word is false'
+          description: 'what can be done with this container, by ability word: find | replace | spell-check | transcribe | describe; an absent word is false'
           additionalProperties:
             type: boolean
         opId:

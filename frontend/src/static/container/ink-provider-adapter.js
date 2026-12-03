@@ -6,15 +6,14 @@
 
 import { ProviderAdapter } from './provider-adapter.js'
 import { ContractViolation } from '../contract/sieve-block.js'
-import { InkFeed, InkNoteSyncing, InkTranscriptState } from '../contract/ink-container-provider.js'
-import { DocumentFrame } from '../generated/protocol.js'
+import { InkFeed, InkNoteSyncing } from '../contract/ink-container-provider.js'
+import { Ability, DocumentFrame } from '../generated/protocol.js'
 import { DocumentService } from './document-service.js'
 
 /** @typedef {import('../contract/ink-container-provider.js').InkPageAnswer} InkPageAnswer */
 /** @typedef {import('../contract/ink-container-provider.js').InkOpeningResult} InkOpeningResult */
 /** @typedef {import('../contract/ink-container-provider.js').InkFeedEvent} InkFeedEvent */
 /** @typedef {import('../contract/ink-container-provider.js').InkLiveRecord} InkLiveRecord */
-/** @typedef {import('../contract/ink-container-provider.js').InkTranscript} InkTranscript */
 
 export class InkProviderAdapter extends ProviderAdapter {
   /** @type {import('./document-service.js').DocumentService} */ #documents
@@ -27,7 +26,7 @@ export class InkProviderAdapter extends ProviderAdapter {
     super(model)
     if (!documentService || typeof documentService.inkPage !== 'function' || typeof documentService.observeInk !== 'function' ||
       typeof documentService.inkKeepDrawing !== 'function' ||
-      typeof documentService.inkOpenOnTablet !== 'function' || typeof documentService.inkTranscript !== 'function' ||
+      typeof documentService.inkOpenOnTablet !== 'function' ||
       typeof documentService.inkDescribe !== 'function') {
       throw new ContractViolation('InkProviderAdapter: construct over the DocumentService')
     }
@@ -76,14 +75,21 @@ export class InkProviderAdapter extends ProviderAdapter {
     return this.#documents.inkDescribe(this.getUuid())
   }
 
-  /** @param {string} pageId @returns {Promise<InkTranscript>} */
-  loadTranscript(pageId) {
-    return this.#documents.inkTranscript(this.getUuid(), pageId).then((wire) => this.#transcript(pageId, wire))
-  }
+  /** @returns {boolean} whether the container's abilities say `transcribe` */
+  canTranscribe() { return this.getAbilities()[Ability.TRANSCRIBE] === true }
 
-  /** @param {string} pageId @returns {Promise<InkTranscript>} */
-  transcribePage(pageId) {
-    return this.#documents.inkTranscribePage(this.getUuid(), pageId).then((wire) => this.#transcript(pageId, wire))
+  /** @returns {boolean} whether the container's abilities say `describe` */
+  canDescribe() { return this.getAbilities()[Ability.DESCRIBE] === true }
+
+  /** Runs the job of a page it holds again, which for a page is its transcript; one
+   *  it does not hold is dropped. The outcome arrives as the page's attrs changing.
+   *  @param {string} blockId */
+  requestRetry(blockId) {
+    if (!this.getBlock(blockId)) {
+      console.warn('[ink-provider] requestRetry: unknown page id, dropped', blockId)
+      return
+    }
+    this.#documents.retry(this.getUuid(), blockId)
   }
 
   /** @param {string} pageId @returns {Promise<string>} */
@@ -121,32 +127,8 @@ export class InkProviderAdapter extends ProviderAdapter {
           : { type: InkFeed.LIVE_PAGE, live: false, pageId: null, view: null }
       case DocumentFrame.INK_LOG_RESTARTED:
         return { type: InkFeed.LOG_RESTARTED }
-      case DocumentFrame.INK_TRANSCRIPT_CHANGED:
-        return { type: InkFeed.TRANSCRIPT, transcript: this.#transcriptOf(String(frame.pageId), frame.transcript || {}) }
       default:
         return null
-    }
-  }
-
-  /** A transcript as the wire carries it, as the contract's frozen InkTranscript.
-   *  @param {string} pageId @param {Record<string, any>} wire @returns {InkTranscript} */
-  #transcript(pageId, wire) {
-    return /** @type {InkTranscript} */ (ProviderAdapter._frozen(this.#transcriptOf(pageId, wire)))
-  }
-
-  /** @param {string} pageId @param {Record<string, any>} wire @returns {InkTranscript} */
-  #transcriptOf(pageId, wire) {
-    return {
-      pageId: pageId,
-      state: String(wire.state || InkTranscriptState.NONE),
-      key: String(wire.key || ''),
-      blocks: (wire.blocks || []).map((/** @type {Record<string, any>} */ b) => ({
-        id: String(b.id), kind: String(b.kind), attrs: Object.assign({}, b.attrs, { id: String(b.id) }),
-      })),
-      running: wire.running === true,
-      available: wire.available === true,
-      unavailable: String(wire.unavailable || ''),
-      failed: String(wire.failed || ''),
     }
   }
 

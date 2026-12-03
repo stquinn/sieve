@@ -1210,6 +1210,8 @@ type mockLifecycleListener struct {
 	onReplaced func(uuid, oldID, newKind, newID string, attrs map[string]interface{}, markdown string)
 	onRemoved  func(uuid, blockID string)
 	onOrder    func(uuid string, order []string)
+	// onCreatedAt hears a created block with the index it was placed at.
+	onCreatedAt func(uuid, blockID string, index int)
 }
 
 func (l *mockLifecycleListener) OnBlockReplaced(uuid, oldID, newKind, newID string, attrs map[string]interface{}, markdown string) {
@@ -1233,6 +1235,9 @@ func (l *mockLifecycleListener) OnOrderChanged(uuid string, order []string) {
 func (l *mockLifecycleListener) OnBlockCreated(uuid, kind, blockID string, attrs map[string]interface{}, markdown string, index int) {
 	if l.onCreated != nil {
 		l.onCreated(uuid, kind, blockID, markdown)
+	}
+	if l.onCreatedAt != nil {
+		l.onCreatedAt(uuid, blockID, index)
 	}
 }
 

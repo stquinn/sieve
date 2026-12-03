@@ -1,7 +1,6 @@
 package ink
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"math"
@@ -400,10 +399,8 @@ type NoteReplica struct {
 	err       error
 	// changed is the fold or cursor having moved since the block was last saved.
 	changed bool
-	// touched are the pages records changed since the block was last saved, and touchedAll a
-	// record having changed what every page's key is made of.
-	touched    map[link.ID]bool
-	touchedAll bool
+	// touched are the pages whose key records moved since the block was last saved (apply).
+	touched map[link.ID]bool
 	// length is how many bytes the published log was left at.
 	length int64
 	// published is the cursor the published log stands at, and publishedAttrs the block's attrs
@@ -479,11 +476,11 @@ func (r *NoteReplica) Append(rec link.Record, body []byte) error {
 			return err
 		}
 	}
-	r.fold.Apply(rec)
+	r.apply(rec)
 	if r.container == nil {
 		c, err := r.owner.containers.Create(KindDigitalNote, r.attrs(domain.SieveBlock{}))
 		if err != nil {
-			r.fold = NewHeaderFold("")
+			r.fold, r.touched = NewHeaderFold(""), nil
 			return err
 		}
 		r.container, r.fold.id = c, c.UUID()
@@ -491,9 +488,6 @@ func (r *NoteReplica) Append(rec link.Record, body []byte) error {
 	r.cursor = next
 	r.queue = append(r.queue, line...)
 	r.changed = true
-	if r.state == stateFollowing {
-		r.touch(rec)
-	}
 	if r.state == stateFollowing && rec.Op != link.OpStrokeAdd && rec.Op != link.OpStrokeRemove {
 		if err := r.save(); errors.Is(err, link.ErrRewound) {
 			return err
@@ -603,9 +597,6 @@ func (r *NoteReplica) Settle() error {
 		}
 		r.publication = &Publication{Records: staged.Records, First: first}
 		r.changed = true
-		for _, rec := range staged.Records {
-			r.touch(rec)
-		}
 	}
 	r.state, r.publishedAttrs = stateFollowing, nil
 	if err := r.saveSettled(); err != nil {
@@ -632,7 +623,7 @@ func (r *NoteReplica) rewind(seq uint32) error {
 	r.stopTimer()
 	r.queue = r.queue[:0]
 	r.state, r.published, r.publishedAttrs, r.publication = stateRewound, link.Cursor{}, nil, nil
-	r.touched, r.touchedAll = nil, false
+	r.touched = nil
 	if r.container == nil {
 		r.cursor, r.fold, r.length, r.changed = link.Cursor{}, NewHeaderFold(""), 0, false
 		return nil
@@ -730,15 +721,13 @@ func (r *NoteReplica) load(uuid string) error {
 	if asset, err := svc.LoadAsset(c, StrokesKey); err == nil {
 		log = asset.Body()
 	}
-	cursor, read := r.fold.Read(log)
-	r.cursor, r.length = cursor, int64(read)
 	synced, _ := strconv.ParseUint(c.Storable().Meta()["note_synced_seq"], 10, 32)
+	cursor, read := r.fold.ReadTo(log, uint32(synced))
+	cursor, read = r.fold.ReadOn(log, cursor, read, r.apply)
+	r.cursor, r.length = cursor, int64(read)
 	if read < len(log) || uint32(synced) > cursor.Seq {
 		logger.Warn("ink: a note's log is damaged", "container", uuid, "seq", cursor.Seq, "synced", synced, "unread", len(log)-read)
 		return r.rewind(math.MaxUint32)
-	}
-	if uint32(synced) < cursor.Seq {
-		r.touchPast(log, uint32(synced))
 	}
 	staged, err := r.owner.staging.Resume(uuid, cursor)
 	if err != nil {
@@ -750,7 +739,7 @@ func (r *NoteReplica) load(uuid string) error {
 	}
 	r.state, r.published, r.publishedAttrs = stateCatchingUp, cursor, r.attrs(domain.SieveBlock{})
 	for _, rec := range staged.Records {
-		r.fold.Apply(rec)
+		r.apply(rec)
 	}
 	r.cursor, r.changed = staged.Cursor, true
 	return nil
@@ -808,16 +797,16 @@ func (r *NoteReplica) save() error {
 	if !r.changed {
 		return r.markDue()
 	}
-	touched, all := r.touched, r.touchedAll
+	touched := r.touched
 	saved, err := r.owner.containers.Update(r.container.UUID(), func(b *domain.SieveBlock) {
 		b.Merge(domain.SieveBlock{Attrs: r.attrs(*b)})
-		r.owner.kind.MarkDue(b, touched, all)
+		r.owner.kind.MarkDue(b, touched)
 	})
 	if err != nil {
 		return err
 	}
 	r.container, r.changed = saved, false
-	r.touched, r.touchedAll = nil, false
+	r.touched = nil
 	return nil
 }
 
@@ -825,47 +814,58 @@ func (r *NoteReplica) save() error {
 // (InkPageKind.MarkDue), and forgets them. It does nothing while the replica catches up. r.mu is
 // held.
 func (r *NoteReplica) markDue() error {
-	if r.state != stateFollowing || r.container == nil || (len(r.touched) == 0 && !r.touchedAll) {
+	if r.state != stateFollowing || r.container == nil || len(r.touched) == 0 {
 		return nil
 	}
-	touched, all := r.touched, r.touchedAll
+	touched := r.touched
 	saved, err := r.owner.containers.Update(r.container.UUID(), func(b *domain.SieveBlock) {
-		r.owner.kind.MarkDue(b, touched, all)
+		r.owner.kind.MarkDue(b, touched)
 	})
 	if err != nil {
 		return err
 	}
 	r.container = saved
-	r.touched, r.touchedAll = nil, false
+	r.touched = nil
 	return nil
 }
 
-// touch records the pages rec changes what is drawn or keyed on: a stroke, a page's template or a
-// page's property its page, a note header or note property every page. r.mu is held.
-func (r *NoteReplica) touch(rec link.Record) {
-	switch rec.Op {
-	case link.OpNoteHeader, link.OpNoteProperty:
-		r.touchedAll = true
-	case link.OpStrokeAdd, link.OpStrokeRemove, link.OpPageTemplate, link.OpPageProperty:
-		if r.touched == nil {
-			r.touched = map[link.ID]bool{}
+// apply folds rec in and touches the pages whose PageKey it moved: a stroke's page, and for any
+// other record each page whose key, taken from the fold before and after, differs. A header fold
+// keeps no strokes, so that key is everything on a page but its ink: a rename, a note property or
+// the name of a page in an ordinary notebook moves none. r.mu is held.
+func (r *NoteReplica) apply(rec link.Record) {
+	if rec.Op == link.OpStrokeAdd || rec.Op == link.OpStrokeRemove {
+		r.fold.Apply(rec)
+		r.touch(rec.Page)
+		return
+	}
+	before := r.pageKeys()
+	r.fold.Apply(rec)
+	for page, key := range r.pageKeys() {
+		if before[page] != key {
+			r.touch(page)
 		}
-		r.touched[rec.Page] = true
 	}
 }
 
-// touchPast touches the pages of every record of log past seq synced: ink that reached the log
-// after the block was last saved. r.mu is held.
-func (r *NoteReplica) touchPast(log []byte, synced uint32) {
-	for line := range bytes.Lines(log) {
-		rec, err := link.ParseJSONLine(line)
-		if err != nil {
-			return
-		}
-		if rec.Seq > synced {
-			r.touch(rec)
+// pageKeys are the fold's PageKey of each page present. r.mu is held.
+func (r *NoteReplica) pageKeys() map[link.ID]string {
+	pages := r.fold.Pages()
+	keys := make(map[link.ID]string, len(pages))
+	for i, p := range pages {
+		if key, err := r.fold.PageKey(i); err == nil {
+			keys[p.ID] = key
 		}
 	}
+	return keys
+}
+
+// touch records page as touched since the block was last saved. r.mu is held.
+func (r *NoteReplica) touch(page link.ID) {
+	if r.touched == nil {
+		r.touched = map[link.ID]bool{}
+	}
+	r.touched[page] = true
 }
 
 // synced is the replica as Settings shows a note, false before it has a container. r.mu is not

@@ -8,7 +8,8 @@ import (
 	"sieve/sieve/domain"
 )
 
-// MetadataCommand re-evaluates the title, summary and tags of any container that has a namer.
+// MetadataCommand re-evaluates the title, summary and tags of any container that has a namer. An
+// invocation that names a part of a container, as a notebook's page, names the container.
 type MetadataCommand struct {
 	namers   map[string]domain.ContainerNamer
 	resolver domain.NodeResolver
@@ -33,6 +34,10 @@ func (c *MetadataCommand) Build(_ string, ctx Context) (Job, error) {
 	}
 	if !ok {
 		return Job{}, fmt.Errorf("/metadata needs a container — the invocation carried none")
+	}
+	if addr.Container != "" {
+		ctx.Address, ctx.DocUUID = "", addr.Container
+		inv = NewInvocationContext("", ctx, c.resolver)
 	}
 	desc, err := inv.Resolve()
 	if err != nil {

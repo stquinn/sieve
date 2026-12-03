@@ -231,6 +231,16 @@ func TestMetadataCommand_NamesEachRegisteredKindAndRefusesKindWithNone(t *testin
 			ID:   "note-1",
 			Kind: "digital-note",
 		},
+		"sieve://019a0000-0000-7000-8000-0000000000aa": {
+			URI:  "sieve://019a0000-0000-7000-8000-0000000000aa",
+			ID:   "019a0000-0000-7000-8000-0000000000aa",
+			Kind: "digital-note",
+		},
+		"sieve://019a0000-0000-7000-8000-0000000000aa/019a0000-0000-7000-8000-000000000011": {
+			URI:  "sieve://019a0000-0000-7000-8000-0000000000aa/019a0000-0000-7000-8000-000000000011",
+			ID:   "019a0000-0000-7000-8000-000000000011",
+			Kind: "ink-page",
+		},
 		"sieve://block-1": {
 			URI:  "sieve://block-1",
 			ID:   "block-1",
@@ -263,6 +273,12 @@ func TestMetadataCommand_NamesEachRegisteredKindAndRefusesKindWithNone(t *testin
 			ctx:       Context{DocUUID: "note-1"},
 			wantNamer: "digital-note",
 			wantNamed: "note-1",
+		},
+		{
+			name:      "a digital-note's page names the note",
+			ctx:       Context{DocUUID: "019a0000-0000-7000-8000-0000000000aa", Address: "sieve://019a0000-0000-7000-8000-0000000000aa/019a0000-0000-7000-8000-000000000011"},
+			wantNamer: "digital-note",
+			wantNamed: "019a0000-0000-7000-8000-0000000000aa",
 		},
 		{
 			name:    "kind with no namer (block container)",

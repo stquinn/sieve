@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -221,11 +222,12 @@ func (w *inkWire) holds(uuid string) bool {
 }
 
 // inkFrames reads c until the page stops being live, returning every ink frame read in one line
-// each, in order, and how many pages the last block attrs frame read lists.
-func inkFrames(t *testing.T, c *websocket.Conn) ([]string, int) {
+// each, in order, and how the last page heard of arrived: "insert {id}@{index}" for a page inserted,
+// "attrs {n}" for a block attrs frame listing n pages.
+func inkFrames(t *testing.T, c *websocket.Conn) ([]string, string) {
 	t.Helper()
 	var out []string
-	pages := 0
+	pages := ""
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		_ = c.SetReadDeadline(deadline)
@@ -235,6 +237,8 @@ func inkFrames(t *testing.T, c *websocket.Conn) ([]string, int) {
 		}
 		var f struct {
 			Type, PageID, StrokeID string
+			ID, Kind               string
+			Index                  int
 			Seq                    uint32
 			Live                   bool
 			Stroke                 json.RawMessage
@@ -246,8 +250,11 @@ func inkFrames(t *testing.T, c *websocket.Conn) ([]string, int) {
 		if json.Unmarshal(raw, &f) != nil {
 			continue
 		}
-		if f.Type == protocol.TypeBlockAttrsUpdated {
-			pages = len(f.Attrs.Note.Pages)
+		if f.Type == protocol.TypeBlockAttrsUpdated && f.Attrs.Note.Pages != nil {
+			pages = fmt.Sprintf("attrs %d", len(f.Attrs.Note.Pages))
+		}
+		if f.Type == protocol.TypeInsertBlock && f.Kind == ink.KindInkPage {
+			pages = fmt.Sprintf("insert %s@%d", f.ID, f.Index)
 		}
 		if !strings.HasPrefix(f.Type, "ink-") {
 			continue
@@ -412,8 +419,8 @@ func TestWS_Ink_ASessionReachesTheSocketHoldingTheNote(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("ink frames\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if pages != 2 {
-		t.Errorf("the block's attrs frame lists %d pages, want the page the session added", pages)
+	if want := "insert " + inkPage2.String() + "@1"; pages != want {
+		t.Errorf("the page the session added arrived as %q, want %q", pages, want)
 	}
 	expectNoMessage(t, elsewhere, `"type":"ink-`, 300*time.Millisecond)
 
@@ -572,13 +579,17 @@ func TestWS_Ink_TheLiveViewMirrorsTheLiveNoteBesideItsOwnSocket(t *testing.T) {
 		"removed 5 " + p1 + " " + inkStroke(1).String(),
 		"live false ",
 	}
-	for name, c := range map[string]*websocket.Conn{"the note's socket": own, "the Live view's socket": live} {
-		got, pages := inkFrames(t, c)
+	for _, socket := range []struct {
+		name  string
+		c     *websocket.Conn
+		pages string
+	}{{"the note's socket", own, "insert " + inkPage2.String() + "@1"}, {"the Live view's socket", live, "attrs 2"}} {
+		got, pages := inkFrames(t, socket.c)
 		if strings.Join(got, "\n") != strings.Join(want, "\n") {
-			t.Errorf("%s heard\n%s\nwant\n%s", name, strings.Join(got, "\n"), strings.Join(want, "\n"))
+			t.Errorf("%s heard\n%s\nwant\n%s", socket.name, strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
-		if pages != 2 {
-			t.Errorf("%s: the last attrs frame lists %d pages, want the page the session added", name, pages)
+		if pages != socket.pages {
+			t.Errorf("%s: the page the session added arrived as %q, want %q", socket.name, pages, socket.pages)
 		}
 	}
 	closeAndSettle(own)
@@ -1299,16 +1310,21 @@ func TestInkDescribe_NamesANoteOnDemandThroughItsSocketAndItsRoute(t *testing.T)
 }
 
 // A notebook's Meta tab shows, read-only, its name and its tablet's title where they differ, its
-// summary, keywords and categories, device, pages, the seq it is synced to and the seq it is
-// described as of, or that it is not yet named, and its uuid, with a button that names it now
+// summary, keywords and categories, the AI's CLI and when it described the note, device, pages,
+// when it was created and last written, by its newest stroke, erased or not, the seq it is synced to
+// and the seq it is described as of, or that it is not yet named, and its uuid, with a button that names it now
 // through its describe route and says what came of that beside itself; it refreshes on the ink
 // invalidation, and History and Assets are not offered. The Live view's tab shows no meta.
 func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
-	records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
+	later := inkStrokeAdd(inkPage1, inkStroke(2))
+	later.StartMillis = 3 * 24 * 3600 * 1000
+	records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)), later, inkStrokeAdd(inkPage1, inkStroke(3)),
+		link.Record{Op: link.OpStrokeRemove, Page: inkPage1, Stroke: inkStroke(2)})
 	w := newInkWire(t, records)
 	w.session(records)
 	note := w.container()
 	view := w.sp.Ink.LiveView().UUID()
+	created := time.UnixMilli(1_700_000_000_000)
 	tmpl, err := NewTemplates(os.DirFS(".."))
 	if err != nil {
 		t.Fatal(err)
@@ -1341,6 +1357,7 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 	unnamed := panel(note, "history")
 	for _, want := range []string{row("Name", "Ideas"), row("Keywords", "—"), row("Categories", "—"), row("Pages", "1"),
 		row("Synced to", fmt.Sprintf("seq %d", len(records))), row("Described as of", "not yet named"), note, button,
+		row("CLI", "—"), row("AI described", "—"), row("Created", metaFmtTime(created)), row("Last written", metaFmtTime(created.AddDate(0, 0, 3))),
 		">Refresh name and summary<", "data-meta-name-now-status", refresh, `data-active-tab="meta"`} {
 		if !strings.Contains(unnamed, want) {
 			t.Errorf("an unnamed notebook's panel lacks %q:\n%s", want, unnamed)
@@ -1354,13 +1371,15 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 
 	if _, err := w.sp.Containers.SaveMeta(note, func(m domain.DocumentMeta) {
 		ink.NewDigitalNoteKind().Describe(m, domain.NoteMetadata{Title: "Kitchen extension planning", Summary: "Plans.",
-			Keywords: []string{"extension", "budget"}, Categories: []string{"Home"}}, 1)
+			Keywords: []string{"extension", "budget"}, Categories: []string{"Home"}, CLI: "claude"}, 1)
+		m.RecordAiRun("claude", time.Date(2026, 12, 3, 9, 42, 0, 0, time.Local))
 	}); err != nil {
 		t.Fatal(err)
 	}
 	named := panel(note, "meta")
 	for _, want := range []string{row("Name", "Kitchen extension planning"), row("Tablet title", "Ideas"), "Plans.",
-		">extension<", ">budget<", "data-meta-categories", ">Home<", row("Described as of", "seq 1")} {
+		">extension<", ">budget<", "data-meta-categories", ">Home<", row("Described as of", "seq 1"),
+		row("CLI", "claude"), row("AI described", "Dec 3, 2026, 9:42 AM")} {
 		if !strings.Contains(named, want) {
 			t.Errorf("a named notebook's panel lacks %q:\n%s", want, named)
 		}
@@ -1400,29 +1419,26 @@ func (r *cannedTranscriber) count() int {
 	return r.calls
 }
 
-// transcriptOf is the transcript an ink-transcript-content or ink-transcript-changed carries, as "{state}
-// running={bool} {kinds}".
-func transcriptOf(t *testing.T, frame map[string]interface{}) string {
-	t.Helper()
-	transcript, _ := frame["transcript"].(map[string]interface{})
-	if transcript == nil {
-		t.Fatalf("no transcript in %v", frame)
+// transcriptStatus is the transcript status the note in container note keeps on page.
+func (w *inkWire) transcriptStatus(note string, page link.ID) string {
+	w.t.Helper()
+	c, err := w.sp.Containers.Load(note)
+	if err != nil {
+		w.t.Fatal(err)
 	}
-	var kinds []string
-	blocks, _ := transcript["blocks"].([]interface{})
-	for _, b := range blocks {
-		kinds = append(kinds, fmt.Sprint(b.(map[string]interface{})["kind"]))
+	blk := c.Block()
+	for _, pg := range ink.NewDigitalNoteKind().Children(&blk) {
+		if pg.ID == page.String() {
+			return pg.StringAttr(ink.AttrTranscriptStatus)
+		}
 	}
-	return fmt.Sprintf("%v running=%v %s", transcript["state"], transcript["running"], strings.Join(kinds, ","))
+	return ""
 }
 
-// Over the note's own socket a page's transcript is asked, started and heard: none before, the
-// transcript's start and end pushed with the answer to the transcribe request between, ready with its blocks when
-// asked again, and stale once a stroke lands on the page. New document answers a document of its
-// own, named for the note and the page, holding the transcript's blocks, and leaves the note's
-// transcript as it was. The stale page looked at (ink-page-viewed) is transcribed again. A page
-// that is no id, and a channel holding no note, are refused.
-func TestWS_InkTranscript_IsAskedTranscribedHeardAndCopied(t *testing.T) {
+// Over the note's own socket, New document answers a document of its own, named for the note and
+// the page, holding the transcript's blocks, and leaves the note's transcript as it was. The stale
+// page looked at (ink-page-viewed) is transcribed again. A channel holding no note is refused.
+func TestWS_InkTranscript_IsCopiedAndTranscribedWhenViewed(t *testing.T) {
 	block.RegisterProcessor(&processors.ProseProcessor{})
 	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
 	records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
@@ -1432,53 +1448,17 @@ func TestWS_InkTranscript_IsAskedTranscribedHeardAndCopied(t *testing.T) {
 	transcriber := &cannedTranscriber{}
 	w.sp.InkTranscripts = ink.NewPageTranscripts(w.sp.Ink, ink.NewPageImages(w.sp.Ink, pngDrawer{}), transcriber, nil,
 		block.NewDocumentCodec(block.GlobalRegistry()), services.NewJobEngine(nil, 1, nil))
-	c := dialWS(t, w.srv, note)
-	ask := func(frameType string) map[string]interface{} {
-		t.Helper()
-		send(t, c, `{"type":"`+frameType+`","opId":"op-r","pageId":"`+inkPage1.String()+`"}`)
-		return readUntil(t, c, protocol.TypeInkTranscriptContent, 2*time.Second)
+	if _, err := w.sp.InkTranscripts.Transcribe(note, inkPage1); err != nil {
+		t.Fatal(err)
 	}
-
-	if got := ask(protocol.TypeInkTranscript); transcriptOf(t, got) != "none running=false " || got["opId"] != "op-r" ||
-		got["pageId"] != inkPage1.String() || got["transcript"].(map[string]interface{})["available"] != true {
-		t.Errorf("before transcript: %v", got)
-	}
-	send(t, c, `{"type":"ink-transcribe-page","opId":"op-transcribe","pageId":"`+inkPage1.String()+`"}`)
-	var heard []string
-	for len(heard) < 3 {
-		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
-		_, raw, err := c.ReadMessage()
-		if err != nil {
-			t.Fatalf("after %v: %v", heard, err)
-		}
-		var f map[string]interface{}
-		if json.Unmarshal(raw, &f) != nil {
-			continue
-		}
-		switch f["type"] {
-		case protocol.TypeInkTranscriptChanged:
-			heard = append(heard, "pushed "+transcriptOf(t, f))
-		case protocol.TypeInkTranscriptContent:
-			heard = append(heard, "answered "+transcriptOf(t, f))
-		}
-	}
-	if want := []string{"pushed none running=true ", "answered none running=true ", "pushed ready running=false prose,diagram"}; strings.Join(heard, "|") != strings.Join(want, "|") {
-		t.Errorf("heard\n%v\nwant\n%v", heard, want)
-	}
-	if got := ask(protocol.TypeInkTranscript); transcriptOf(t, got) != "ready running=false prose,diagram" {
-		t.Errorf("asked again: %v", got)
-	}
-	if got := ask(protocol.TypeInkTranscribePage); transcriptOf(t, got) != "ready running=false prose,diagram" || transcriber.count() != 1 {
-		t.Errorf("transcribe again: %v, %d transcripts", got, transcriber.count())
-	}
+	waitFor(t, func() bool { return w.transcriptStatus(note, inkPage1) == "ready" }, "the page to be transcribed")
 
 	more := append(records, inkStrokeAdd(inkPage1, inkStroke(2)))
 	more[len(more)-1].Seq = uint32(len(more))
 	w.session(more)
-	if got := ask(protocol.TypeInkTranscript); transcriptOf(t, got) != "stale running=false prose,diagram" {
-		t.Errorf("after a stroke: %v", got)
-	}
+	waitFor(t, func() bool { return w.transcriptStatus(note, inkPage1) == "stale" }, "the stroke to stale the transcript")
 
+	c := dialWS(t, w.srv, note)
 	send(t, c, `{"type":"ink-transcript-document","opId":"op-doc","pageId":"`+inkPage1.String()+`"}`)
 	made := readUntil(t, c, protocol.TypeInkTranscriptDocumentResult, 2*time.Second)
 	uuid, _ := made["uuid"].(string)
@@ -1498,25 +1478,15 @@ func TestWS_InkTranscript_IsAskedTranscribedHeardAndCopied(t *testing.T) {
 		t.Errorf("the new document loads as %v", loaded)
 	}
 	closeAndSettle(d)
-	if got := ask(protocol.TypeInkTranscript); transcriptOf(t, got) != "stale running=false prose,diagram" {
-		t.Errorf("the note's transcript after New document: %v", got)
+	if got := w.transcriptStatus(note, inkPage1); got != "stale" || transcriber.count() != 1 {
+		t.Errorf("the note's transcript after New document: %q, %d transcripts", got, transcriber.count())
 	}
 
 	send(t, c, `{"type":"ink-page-viewed","pageId":"`+inkPage1.String()+`"}`)
-	for {
-		if got := readUntil(t, c, protocol.TypeInkTranscriptChanged, 5*time.Second); transcriptOf(t, got) == "ready running=false prose,diagram" {
-			break
-		}
-	}
-	if transcriber.count() != 2 {
-		t.Errorf("a stale page looked at was transcribed %d times in all, want 2", transcriber.count())
-	}
-
-	send(t, c, `{"type":"ink-transcript","opId":"op-x","pageId":"first"}`)
-	if got := readUntil(t, c, protocol.TypeInkTranscriptContent, 2*time.Second); got["error"] == nil || got["transcript"] != nil {
-		t.Errorf("a page that is no id: %v", got)
-	}
+	waitFor(t, func() bool { return transcriber.count() == 2 && w.transcriptStatus(note, inkPage1) == "ready" },
+		"the stale page looked at to be transcribed again")
 	closeAndSettle(c)
+
 	other := newContainerOnWire(t, w.sp)
 	o := dialWS(t, w.srv, other.UUID())
 	send(t, o, `{"type":"ink-transcript-document","opId":"op-o","pageId":"`+inkPage1.String()+`"}`)
@@ -1680,5 +1650,44 @@ func TestWS_InkPage_AnswersWithTheDrawingKeptWhileTheNoteStands(t *testing.T) {
 	reopen(paged)
 	if a := ask("2"); a["drawing"] != nil || a["page"] == nil || a["seq"] != float64(len(paged)) {
 		t.Errorf("after a page was added: drawing %v, page %v, seq %v", a["drawing"], a["page"] != nil, a["seq"])
+	}
+}
+
+// A notebook opens as its pages, any number of them, none included: the load answer names the
+// notebook's own kind and carries its own attrs, the note without its pages.
+func TestWS_Load_ANotebookOpensAsItsPages(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		ops   []link.Record
+		pages []string
+	}{
+		{"of no pages", []link.Record{{Op: link.OpPageRemove, Page: inkPage1}}, nil},
+		{"of several pages", []link.Record{{Op: link.OpPageAdd, Page: inkPage2, Index: 1, Bounds: link.BoundsFixed}},
+			[]string{inkPage1.String(), inkPage2.String()}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			records := inkLog(tc.ops...)
+			w := newInkWire(t, records)
+			w.session(records)
+			c := dialWS(t, w.srv, w.container())
+			send(t, c, `{"type":"load","opId":"op-load"}`)
+			reply := readUntil(t, c, "load-content", 2*time.Second)
+			closeAndSettle(c)
+			var pages []string
+			blocks, _ := reply["blocks"].([]interface{})
+			for _, b := range blocks {
+				blk := b.(map[string]interface{})
+				if blk["kind"] != ink.KindInkPage {
+					t.Errorf("a block of kind %v", blk["kind"])
+				}
+				pages = append(pages, fmt.Sprint(blk["id"]))
+			}
+			attrs, _ := reply["attrs"].(map[string]interface{})
+			note, _ := attrs["note"].(map[string]interface{})
+			if reply["kind"] != ink.KindDigitalNote || reply["uuid"] != w.container() || !slices.Equal(pages, tc.pages) ||
+				attrs["title"] != "Ideas" || note == nil || note["pages"] != nil {
+				t.Errorf("load answered kind %v, pages %v, attrs %v", reply["kind"], pages, attrs)
+			}
+		})
 	}
 }

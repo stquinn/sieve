@@ -30,6 +30,19 @@ function raw(overrides = {}) {
   }, overrides)
 }
 
+describe('SelectionModel — the address of what the lens shows', () => {
+  it('pushes a change of address, and carries it through a focus-zone change', () => {
+    const m = new SelectionModel(UUID)
+    /** @type {any[]} */ const heard = []
+    m.onUpdate((ctx) => heard.push(ctx.address))
+    m.ingest(raw({ address: 'sieve://n/p1' }))
+    m.ingest(raw({ address: 'sieve://n/p1' }))
+    m.ingest(raw({ address: 'sieve://n/p2' }))
+    m.setFocusZone('ask')
+    expect([heard, m.getContext().address]).toEqual([['sieve://n/p1', 'sieve://n/p2', 'sieve://n/p2'], 'sieve://n/p2'])
+  })
+})
+
 describe('SelectionModel — initial context (P3.A)', () => {
   it('starts with a frozen none context for the injected docUuid', () => {
     const m = new SelectionModel(UUID)
@@ -44,6 +57,7 @@ describe('SelectionModel — initial context (P3.A)', () => {
       blockIds: [],
       blockKind: null,
       ref: null,
+      address: null,
       focusZone: 'editor',
       // P3.E: no block hosts an inner cursor at 'none'.
       blockCursor: null,

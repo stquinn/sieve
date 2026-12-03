@@ -48,8 +48,6 @@ alone, so the token appears in no response header.
 | `ink-open-on-tablet` | `protocol.InkOpenOnTabletFrame` | `opId` | InkOpenOnTabletFrame asks the tablet this channel's Digital Note came from to open it at a page. |
 | `ink-page` | `protocol.InkPageFrame` | `opId` | InkPageFrame asks for one page of this channel's Digital Note as it is drawn now. |
 | `ink-page-viewed` | `protocol.InkPageViewedFrame` | — | InkPageViewedFrame says the reader has stayed on one page of this channel's Digital Note for a while, in Page view with the window showing. |
-| `ink-transcribe-page` | `protocol.InkTranscribePageFrame` | `opId` | InkTranscribePageFrame asks for one page of this channel's Digital Note to be transcribed, unless it has a transcript of what it holds now or is being transcribed. |
-| `ink-transcript` | `protocol.InkTranscriptFrame` | `opId` | InkTranscriptFrame asks what is known of the transcript of one page of this channel's Digital Note. |
 | `ink-transcript-document` | `protocol.InkTranscriptDocumentFrame` | `opId` | InkTranscriptDocumentFrame asks for a new document made from the transcript of one page of this channel's Digital Note: an ordinary untitled note holding a copy of the transcript's blocks, linked to nothing. |
 | `load` | `protocol.LoadFrame` | `opId` | LoadFrame asks for the document this channel is bound to, as the editor mounts it. |
 | `paste` | `protocol.PasteFrame` | `opId` | PasteFrame hands a clipboard to the server to make sense of. |
@@ -77,8 +75,6 @@ alone, so the token appears in no response header.
 | `ink-page-content` | `protocol.InkPageContentFrame` | `opId` | InkPageContentFrame answers an ink-page: the page and the seq of the last record it reflects, or why there is none. |
 | `ink-stroke-added` | `protocol.InkStrokeAddedFrame` | — | InkStrokeAddedFrame is a stroke now present on a page, committed by the record of Seq. |
 | `ink-stroke-removed` | `protocol.InkStrokeRemovedFrame` | — | InkStrokeRemovedFrame is a stroke gone from a page, removed by the record of Seq. |
-| `ink-transcript-changed` | `protocol.InkTranscriptChangedFrame` | — | InkTranscriptChangedFrame is what is known of the transcript of a page of this channel's note now that it has changed: a transcript began, or ended in a transcript kept or in a failure. |
-| `ink-transcript-content` | `protocol.InkTranscriptContentFrame` | `opId` | InkTranscriptContentFrame answers an ink-transcript or an ink-transcribe-page with what is known of the page's transcript, or why there is none to say. |
 | `ink-transcript-document-result` | `protocol.InkTranscriptDocumentResultFrame` | `opId` | InkTranscriptDocumentResultFrame answers an ink-transcript-document with the new document's uuid, or why none was made. |
 | `insert-block` | `protocol.InsertBlockFrame` | — | InsertBlockFrame is the render-back for a block the SERVER created: the client places this authoritative node at this index as a tracked transaction, and never computes a position of its own. |
 | `load-content` | `protocol.LoadContentFrame` | `opId` | LoadContentFrame answers a load. |
@@ -300,26 +296,6 @@ InkPageViewedFrame says the reader has stayed on one page of this channel's Digi
 |---|---|---|---|
 | `type` | `string` | yes |  |
 | `pageId` | `string` | yes | the page looked at, as the block's note.pages lists it |
-
-#### `ink-transcribe-page` — client → server
-
-InkTranscribePageFrame asks for one page of this channel's Digital Note to be transcribed, unless it has a transcript of what it holds now or is being transcribed.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | no | echoed on the ink-transcript-content reply |
-| `pageId` | `string` | yes | the page's id, as the block's note.pages lists it |
-
-#### `ink-transcript` — client → server
-
-InkTranscriptFrame asks what is known of the transcript of one page of this channel's Digital Note.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | no | echoed on the ink-transcript-content reply |
-| `pageId` | `string` | yes | the page's id, as the block's note.pages lists it |
 
 #### `ink-transcript-document` — client → server
 
@@ -556,28 +532,6 @@ InkStrokeRemovedFrame is a stroke gone from a page, removed by the record of Seq
 | `seq` | `uint32` | yes | the seq of the record that removed the stroke |
 | `strokeId` | `string` | yes |  |
 
-#### `ink-transcript-changed` — server → client
-
-InkTranscriptChangedFrame is what is known of the transcript of a page of this channel's note now that it has changed: a transcript began, or ended in a transcript kept or in a failure.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `pageId` | `string` | yes |  |
-| `transcript` | `protocol.InkTranscript` | yes |  |
-
-#### `ink-transcript-content` — server → client
-
-InkTranscriptContentFrame answers an ink-transcript or an ink-transcribe-page with what is known of the page's transcript, or why there is none to say.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | no |  |
-| `pageId` | `string` | yes | the page asked of, echoed |
-| `transcript` | `*protocol.InkTranscript` | no | null when refused |
-| `error` | `string` | no | present only when refused: the channel holds no Digital Note, the note has no page of that id, or ink is unavailable |
-
 #### `ink-transcript-document-result` — server → client
 
 InkTranscriptDocumentResultFrame answers an ink-transcript-document with the new document's uuid, or why none was made.
@@ -618,7 +572,8 @@ LoadContentFrame answers a load.
 | `version` | `int` | yes | the version of the content served here; 0 when the container keeps no version history |
 | `presenting` | `bool` | no | the tab was last left in Presentation Mode; absent when it was not |
 | `blocks` | `[]block.FrontendBlock` | no | WYSIWYG only: the block list, already through the shadow so ids are stable |
-| `abilities` | `map[string]bool` | no | what can be done with this container's text, by ability word: find \| replace \| spell-check; an absent word is false |
+| `attrs` | `map[string]interface {}` | no | a block container's own attrs, without its blocks; absent for a container that has none |
+| `abilities` | `map[string]bool` | no | what can be done with this container, by ability word: find \| replace \| spell-check \| transcribe \| describe; an absent word is false |
 | `opId` | `string` | no |  |
 
 #### `markdown-content` — server → client
@@ -1009,7 +964,7 @@ DocumentLoadRequest reads a channel-less pseudo-document's content.
 
 **Response** — `protocol.DocumentContent`
 
-DocumentContent is a container as the editor mounts it: for a document the buffer, the mode it was last in, and — in WYSIWYG — the block list it renders from; for a block container its one block.
+DocumentContent is a container as the editor mounts it: for a document the buffer, the mode it was last in, and — in WYSIWYG — the block list it renders from; for a block container its blocks and its own attrs.
 
 | Field | Go type | Required | Description |
 |---|---|---|---|
@@ -1022,7 +977,8 @@ DocumentContent is a container as the editor mounts it: for a document the buffe
 | `version` | `int` | yes | the version of the content served here; 0 when the container keeps no version history |
 | `presenting` | `bool` | no | the tab was last left in Presentation Mode; absent when it was not |
 | `blocks` | `[]block.FrontendBlock` | no | WYSIWYG only: the block list, already through the shadow so ids are stable |
-| `abilities` | `map[string]bool` | no | what can be done with this container's text, by ability word: find \| replace \| spell-check; an absent word is false |
+| `attrs` | `map[string]interface {}` | no | a block container's own attrs, without its blocks; absent for a container that has none |
+| `abilities` | `map[string]bool` | no | what can be done with this container, by ability word: find \| replace \| spell-check \| transcribe \| describe; an absent word is false |
 
 ### `POST /api/document/save`
 
@@ -1451,20 +1407,6 @@ InkLiveRecord is one record about the stroke under the pen on the live page, or 
 | `tMillis` | `uint32` | yes | point only: milliseconds since its stroke's begin |
 | `tiltX` | `int8` | yes | point only: degrees |
 | `tiltY` | `int8` | yes | point only: degrees |
-
-### `protocol.InkTranscript`
-
-InkTranscript is what is known of the transcript of one page.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `state` | `string` | yes | none \| ready (a transcript of the page as it is now) \| stale (a transcript of the page as it was before it changed) |
-| `key` | `string` | no | the page key the transcript is of; absent with none |
-| `blocks` | `[]block.FrontendBlock` | no | the transcript, in the page's order, in the shape a load's blocks take; absent with none |
-| `running` | `bool` | yes | a transcript of the page is under way |
-| `available` | `bool` | yes | false while nothing can transcribe a page |
-| `unavailable` | `string` | no | why nothing can transcribe a page; present only when available is false |
-| `failed` | `string` | no | what went wrong the last time the page was transcribed; absent when nothing did |
 
 ### `protocol.JobsSnapshot`
 

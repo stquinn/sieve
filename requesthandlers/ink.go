@@ -14,7 +14,6 @@ import (
 
 	"sieve/logger"
 	"sieve/sieve"
-	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/ink"
 	"sieve/sieve/ink/link"
@@ -283,7 +282,7 @@ func (h *InkHandler) handleOpenOnTablet(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	device := ""
-	if note, _, _, err := svc.Notebook(uuid); err == nil {
+	if note, err := svc.Notebook(uuid); err == nil {
 		device = note.Device
 	}
 	opening := inkOpening(result)
@@ -638,54 +637,20 @@ func (w *tabletWindow) replay(container string, page link.ID, reply func(interfa
 	reply(protocol.NewInkLiveFrame([]protocol.InkLiveRecord{{Record: protocol.InkLiveView, X: w.x, Y: w.y}}))
 }
 
-var (
-	_ ink.Listener           = (*inkStream)(nil)
-	_ ink.TranscriptListener = (*inkStream)(nil)
-)
+var _ ink.Listener = (*inkStream)(nil)
 
-// newInkStream subscribes a stream to svc, and to transcripts when there are any, that sends through
-// send, a uuid naming the socket that has it open.
+// newInkStream subscribes a stream to svc, holding transcripts, that sends through send, a uuid
+// naming the socket that has it open.
 func newInkStream(svc *ink.InkService, transcripts *ink.PageTranscripts, send func(uuid string, frame interface{})) *inkStream {
 	s := &inkStream{svc: svc, transcripts: transcripts, send: send, notes: ink.NewOpenNotes(svc), drawings: ink.NewPageDrawings(svc),
 		view: svc.LiveView().UUID()}
 	svc.Subscribe(s)
-	if transcripts != nil {
-		transcripts.Subscribe(s)
-	}
 	return s
 }
 
 // close unsubscribes the stream.
 func (s *inkStream) close() {
 	s.svc.Unsubscribe(s)
-	if s.transcripts != nil {
-		s.transcripts.Unsubscribe(s)
-	}
-}
-
-// TranscriptChanged sends what is now known of the transcript of page to the socket of the container
-// holding its note.
-func (s *inkStream) TranscriptChanged(container string, page link.ID) {
-	transcript, err := s.transcripts.Transcript(container, page)
-	if err != nil {
-		logger.Warn("ink: a changed transcript could not be read", "container", container, "page", page.String(), "err", err.Error())
-		return
-	}
-	s.send(container, protocol.NewInkTranscriptChangedFrame(page.String(), s.transcriptOf(transcript)))
-}
-
-// transcriptOf is r as the wire carries it.
-func (s *inkStream) transcriptOf(r ink.Transcript) protocol.InkTranscript {
-	blocks, _ := block.BlockDocToFrontendBlocks(r.Blocks)
-	state := protocol.InkTranscriptNone
-	switch r.Status {
-	case ink.TranscriptReady:
-		state = protocol.InkTranscriptReady
-	case ink.TranscriptStale:
-		state = protocol.InkTranscriptStale
-	}
-	return protocol.InkTranscript{State: state, Key: r.Key, Blocks: blocks, Running: r.Running, Available: r.Available,
-		Unavailable: r.Unavailable, Failed: r.Failed}
 }
 
 // answerPage answers an ink-page asked on socket through reply, from the note of the socket's

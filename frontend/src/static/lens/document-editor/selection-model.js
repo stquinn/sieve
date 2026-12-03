@@ -41,6 +41,7 @@ const DOCUMENT_TARGET = Object.freeze({ kind: 'document', ref: 'doc', range: nul
  * @property {string[]}    blockIds                               all blocks the range spans (⊇ [blockId]); [] when 'none'
  * @property {string|null} blockKind                              primary block kind
  * @property {string|null} ref                                    block ref/anchor (ai-block re-chain)
+ * @property {string|null} address                                the sieve:// address of what the lens shows, when it shows a part of the container rather than all of it (a notebook's page); null otherwise. Go reads it as the command's target
  * @property {'editor'|'block-inner'|'ask'|'markdown'|'outside'} focusZone   doc selection persists across 'ask'
  * @property {object|null} blockCursor                            FORWARD SEAM: the caret inside a block whose editor is NOT ProseMirror. Nothing populates it; `null` in practice. OPAQUE + CARET-LIKE (excluded from the meaningful diff). See the module header.
  * @property {ReadonlyArray<Record<string, any>>} textMarks       the text marks the surface DECORATES under this selection (spelling's; find's are drawn by renderers and are not here), one flat list, each carrying its blockId and its `feature` — consumers filter by feature, never by position in the list. CARET-CLASS: it moves with the caret, so it is excluded from the meaningful diff and rides the pulled snapshot. `[]` from a surface that draws none.
@@ -63,6 +64,7 @@ const DOCUMENT_TARGET = Object.freeze({ kind: 'document', ref: 'doc', range: nul
  * @property {string[]}    [blockIds]
  * @property {string|null} [blockKind]
  * @property {string|null} [ref]
+ * @property {string|null} [address]
  * @property {object|null} [blockCursor]
  * @property {ReadonlyArray<Record<string, any>>} [textMarks]
  * @property {AiTarget} [target]
@@ -70,7 +72,7 @@ const DOCUMENT_TARGET = Object.freeze({ kind: 'document', ref: 'doc', range: nul
 
 /** Keys whose change is MEANINGFUL (a push): identity/context, not the caret coordinate. */
 const MEANINGFUL_KEYS = Object.freeze([
-  'selectionType', 'blockId', 'selectedText', 'blockKind', 'ref', 'focusZone',
+  'selectionType', 'blockId', 'selectedText', 'blockKind', 'ref', 'address', 'focusZone',
 ])
 
 export class SelectionModel {
@@ -100,6 +102,7 @@ export class SelectionModel {
       blockIds: [],
       blockKind: null,
       ref: null,
+      address: null,
       focusZone: 'editor',
       blockCursor: null,
       textMarks: [],
@@ -146,6 +149,7 @@ export class SelectionModel {
       blockIds: c.blockIds,
       blockKind: c.blockKind,
       ref: c.ref,
+      address: c.address,
       focusZone: zone,
       blockCursor: c.blockCursor,
       textMarks: c.textMarks,
@@ -175,6 +179,7 @@ export class SelectionModel {
       blockIds: c.blockIds,
       blockKind: c.blockKind,
       ref: c.ref,
+      address: c.address,
       focusZone: c.focusZone,
       blockCursor: c.blockCursor,
       textMarks: c.textMarks,
@@ -235,6 +240,7 @@ export class SelectionModel {
       blockIds: Array.isArray(raw.blockIds) ? raw.blockIds.slice() : [],
       blockKind: (raw.blockKind === undefined) ? null : raw.blockKind,
       ref: (raw.ref === undefined) ? null : raw.ref,
+      address: raw.address || null,
       focusZone: focusZone,
       blockCursor: (raw.blockCursor == null) ? null : raw.blockCursor,
       textMarks: Array.isArray(raw.textMarks) ? raw.textMarks.slice() : [],

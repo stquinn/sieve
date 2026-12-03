@@ -83,6 +83,29 @@ func (r Record) JSONLine() ([]byte, error) {
 	return w.b, w.err
 }
 
+// NewestStart is the latest startMillis of the stroke-add lines of jsonl, and false when it has none.
+// It reads that member of each line and parses nothing else, so it costs little of what a replay of
+// jsonl does.
+func NewestStart(jsonl []byte) (uint64, bool) {
+	member := []byte(`"startMillis":`)
+	var newest uint64
+	found := false
+	for {
+		at := bytes.Index(jsonl, member)
+		if at < 0 {
+			return newest, found
+		}
+		jsonl = jsonl[at+len(member):]
+		end := 0
+		for end < len(jsonl) && jsonl[end] >= '0' && jsonl[end] <= '9' {
+			end++
+		}
+		if start, err := strconv.ParseUint(string(jsonl[:end]), 10, 64); err == nil {
+			newest, found = max(newest, start), true
+		}
+	}
+}
+
 // ParseJSONLine decodes one §4.1 line, with or without its "\n". The keys must be exactly those
 // of the record's op, in the contract's order; an unknown op, a missing or extra key, trailing
 // data, an integer out of its field's range, or a created time finer than a millisecond does not

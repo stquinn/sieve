@@ -40,8 +40,6 @@ export const DocumentFrame = Object.freeze({
   INK_OPEN_ON_TABLET: 'ink-open-on-tablet',
   INK_PAGE: 'ink-page',
   INK_PAGE_VIEWED: 'ink-page-viewed',
-  INK_TRANSCRIBE_PAGE: 'ink-transcribe-page',
-  INK_TRANSCRIPT: 'ink-transcript',
   INK_TRANSCRIPT_DOCUMENT: 'ink-transcript-document',
   LOAD: 'load',
   PASTE: 'paste',
@@ -65,8 +63,6 @@ export const DocumentFrame = Object.freeze({
   INK_PAGE_CONTENT: 'ink-page-content',
   INK_STROKE_ADDED: 'ink-stroke-added',
   INK_STROKE_REMOVED: 'ink-stroke-removed',
-  INK_TRANSCRIPT_CHANGED: 'ink-transcript-changed',
-  INK_TRANSCRIPT_CONTENT: 'ink-transcript-content',
   INK_TRANSCRIPT_DOCUMENT_RESULT: 'ink-transcript-document-result',
   INSERT_BLOCK: 'insert-block',
   LOAD_CONTENT: 'load-content',
@@ -144,6 +140,8 @@ export const Ability = Object.freeze({
   FIND: 'find',
   REPLACE: 'replace',
   SPELL_CHECK: 'spell-check',
+  TRANSCRIBE: 'transcribe',
+  DESCRIBE: 'describe',
 })
 /** @typedef {typeof Ability[keyof typeof Ability]} AbilityName */
 

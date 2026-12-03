@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -939,7 +940,7 @@ func (rig *replicaRig) setPage(p link.ID, attrs map[string]interface{}) {
 
 // What Sieve derived for a page outlives every save of the note, and the replica marks a page due
 // again when it is written on: a stroke marks its ready page stale on the timed flush, once; a page
-// template sets a failed page due; a header marks every page; attrsOf carries the derived attrs.
+// template sets a failed page due; a rename marks no page; attrsOf carries the derived attrs.
 // Opening the replica marks nothing but the pages of records past note_synced_seq.
 func TestReplica_MarksWrittenPagesDueAndKeepsWhatWasDerived(t *testing.T) {
 	all := logOf(header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), pageAdd(page(2), 1, nil, link.BoundsFixed),
@@ -1006,14 +1007,13 @@ func TestReplica_MarksWrittenPagesDueAndKeepsWhatWasDerived(t *testing.T) {
 	rig.setPage(page(1), map[string]interface{}{AttrTranscriptStatus: "ready"})
 	rig.setPage(page(2), map[string]interface{}{AttrTranscript: transcript, AttrTranscriptKey: "k2", AttrTranscriptStatus: "failed", AttrTranscriptError: "no"})
 	appendRecord(all[6])
-	if p1, p2 := rig.pageAttrs(page(1)), rig.pageAttrs(page(2)); p1[AttrTranscriptStatus] != "stale" || p2[AttrTranscriptStatus] != "stale" || p2[AttrTranscriptError] != nil {
-		t.Errorf("a header did not mark every page: %v %v", p1, p2)
+	if p1, p2 := rig.pageAttrs(page(1)), rig.pageAttrs(page(2)); p1[AttrTranscriptStatus] != "ready" || p2[AttrTranscriptStatus] != "failed" {
+		t.Errorf("a rename marked a page: %v %v", p1, p2)
 	}
 	if err := rig.replicas.End(); err != nil {
 		t.Fatal(err)
 	}
 
-	rig.setPage(page(1), map[string]interface{}{AttrTranscriptStatus: "ready"})
 	rig.restart()
 	if _, err := rig.replicas.Open(noteID); err != nil {
 		t.Fatal(err)
@@ -1036,5 +1036,108 @@ func TestReplica_MarksWrittenPagesDueAndKeepsWhatWasDerived(t *testing.T) {
 	}
 	if p1, p2 := rig.pageAttrs(page(1)), rig.pageAttrs(page(2)); p1[AttrTranscriptStatus] != "ready" || p2[AttrTranscriptStatus] != "stale" {
 		t.Errorf("a stroke past note_synced_seq: page 1 %v, page 2 %v", p1[AttrTranscriptStatus], p2[AttrTranscriptStatus])
+	}
+}
+
+// A page is marked due only when a record moved its key: a rename, a note property or a page's name
+// in an ordinary notebook marks none; a template for the note marks the pages drawn with it; a
+// page's template its page; another page shape every page. It is so as the record is appended, through
+// a catch-up, through a staged catch-up resumed, and for records past note_synced_seq on open.
+func TestReplica_MarksOnlyThePagesWhoseKeyMoved(t *testing.T) {
+	base := func() []link.Record {
+		return []link.Record{header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), pageAdd(page(2), 1, dots, link.BoundsFixed),
+			strokeAdd(page(1), stroke(1)), strokeAdd(page(2), stroke(2))}
+	}
+	reshaped := header("Ideas")
+	reshaped.PageAspect = 1
+	retemplated := header("Ideas")
+	retemplated.Template = dots
+	records := []struct {
+		name  string
+		rec   link.Record
+		stale []link.ID
+	}{
+		{"a rename", header("Renamed"), nil},
+		{"a note property", noteProperty("tag", "work"), nil},
+		{"a page name", pageProperty(page(1), "name", "2026-01-05"), nil},
+		{"a note template", retemplated, []link.ID{page(1)}},
+		{"a page template", pageTemplate(page(2), ruled), []link.ID{page(2)}},
+		{"a page shape", reshaped, []link.ID{page(1), page(2)}},
+	}
+	ways := []struct {
+		name string
+		run  func(t *testing.T, rig *replicaRig, all []link.Record)
+	}{
+		{"appended", func(t *testing.T, rig *replicaRig, all []link.Record) {
+			opened, err := rig.replicas.Open(noteID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := all[len(all)-1]
+			body, err := rec.Body()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := opened.Append(rec, body); err != nil {
+				t.Fatal(err)
+			}
+			if err := rig.replicas.End(); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"caught up", func(t *testing.T, rig *replicaRig, all []link.Record) {
+			rig.companion.SetRecords(all)
+			if err := rig.sync(); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"resumed", func(t *testing.T, rig *replicaRig, all []link.Record) {
+			if err := rig.staging.Append(rig.container().UUID(), jsonlOf(t, all[len(all)-1:])); err != nil {
+				t.Fatal(err)
+			}
+			rig.restart()
+			rig.companion.SetRecords(all)
+			if err := rig.sync(); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"past note_synced_seq", func(t *testing.T, rig *replicaRig, all []link.Record) {
+			rig.writeLog(rig.container(), jsonlOf(t, all))
+			rig.restart()
+			if _, err := rig.replicas.Open(noteID); err != nil {
+				t.Fatal(err)
+			}
+			if err := rig.replicas.End(); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	transcript := domain.Elements{domain.NewSieveBlock("prose", "", map[string]interface{}{"content": "kept"})}
+	for _, way := range ways {
+		for _, tc := range records {
+			t.Run(way.name+"/"+tc.name, func(t *testing.T) {
+				all := logOf(append(base(), tc.rec)...)
+				rig := newReplicaRig(t, all[:len(all)-1])
+				if err := rig.sync(); err != nil {
+					t.Fatal(err)
+				}
+				for _, p := range []link.ID{page(1), page(2)} {
+					rig.setPage(p, map[string]interface{}{AttrTranscript: transcript, AttrTranscriptKey: "k", AttrTranscriptStatus: "ready"})
+				}
+				rig.restart()
+
+				way.run(t, rig, all)
+
+				for _, p := range []link.ID{page(1), page(2)} {
+					want := "ready"
+					if slices.Contains(tc.stale, p) {
+						want = "stale"
+					}
+					if got := rig.pageAttrs(p)[AttrTranscriptStatus]; got != want {
+						t.Errorf("page %s is %v, want %s", p, got, want)
+					}
+				}
+			})
+		}
 	}
 }

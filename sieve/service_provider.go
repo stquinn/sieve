@@ -325,6 +325,7 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	s.Engine = services.NewJobEngine(poolSizes, defaultWorkers, s.Jobs)
 	s.Editor.SetEngine(s.Engine)
 	s.Editor.SetAI(s.AI)
+	s.Editor.SetTier(s.AI.Tier)
 	s.Commands.SetEngine(s.Engine)
 	s.InkNamer = ink.NewNoteNamer(s.Ink, s.InkImages, s.AI, s.Engine)
 	// The chat namer hears a chat's jobs end from the Editor and tells the Editor a chat's new
@@ -345,7 +346,7 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	block.RegisterProcessor(processors.NewLogProcessor(svc))
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(svc))
 	block.RegisterProcessor(ink.NewDigitalNoteKind())
-	block.RegisterProcessor(ink.NewInkPageKind())
+	block.RegisterProcessor(ink.NewInkPageKind().TranscribedBy(s.InkTranscripts))
 
 	block.RegisterProcessor(processors.NewAIBlockProcessor(svc))
 	s.MCP.OpenAnswers(block.GlobalRegistry(), map[domain.AnswerHolder]mcp.AnswerWriter{

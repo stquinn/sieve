@@ -104,8 +104,6 @@ func (r *Registry) registerDocumentFrames() {
 	r.addFrame(ChannelDocument, Inbound, TypeInkKeepDrawing, InkKeepDrawingFrame{})
 	r.addFrame(ChannelDocument, Inbound, TypeInkPageViewed, InkPageViewedFrame{})
 	r.addFrame(ChannelDocument, Inbound, TypeInkOpenOnTablet, InkOpenOnTabletFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeInkTranscript, InkTranscriptFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeInkTranscribePage, InkTranscribePageFrame{})
 	r.addFrame(ChannelDocument, Inbound, TypeInkTranscriptDocument, InkTranscriptDocumentFrame{})
 	r.addFrame(ChannelDocument, Inbound, TypeInkDescribe, InkDescribeFrame{})
 	r.addFrame(ChannelDocument, Inbound, TypeChatAppendExchange, ChatAppendExchangeFrame{})
@@ -134,8 +132,6 @@ func (r *Registry) registerDocumentFrames() {
 	r.addFrame(ChannelDocument, Outbound, TypeInkLivePage, InkLivePageFrame{})
 	r.addFrame(ChannelDocument, Outbound, TypeInkLogRestarted, InkLogRestartedFrame{})
 	r.addFrame(ChannelDocument, Outbound, TypeInkOpenOnTabletResult, InkOpenOnTabletResultFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeInkTranscriptContent, InkTranscriptContentFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeInkTranscriptChanged, InkTranscriptChangedFrame{})
 	r.addFrame(ChannelDocument, Outbound, TypeInkTranscriptDocumentResult, InkTranscriptDocumentResultFrame{})
 	r.addFrame(ChannelDocument, Outbound, TypeInkDescribeResult, InkDescribeResultFrame{})
 	r.addFrame(ChannelDocument, Outbound, TypeContainerNamed, ContainerNamedFrame{})
@@ -329,7 +325,7 @@ func (r *Registry) Features() []string {
 // Abilities returns every ability word: what a load answer's abilities may name.
 // The feature words are abilities too, each governing its own producer's run.
 func (r *Registry) Abilities() []string {
-	return []string{domain.FeatureFind, domain.AbilityReplace, domain.FeatureSpellCheck}
+	return []string{domain.FeatureFind, domain.AbilityReplace, domain.FeatureSpellCheck, domain.AbilityTranscribe, domain.AbilityDescribe}
 }
 
 // Topics returns every invalidation topic. The registry owns the list because it

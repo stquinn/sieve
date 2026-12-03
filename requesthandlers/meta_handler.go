@@ -389,22 +389,26 @@ func (h *MetaHandler) notebookView(uuid string) *metaContainerView {
 	if h.ServiceProvider.Ink == nil {
 		return nil
 	}
-	note, d, described, err := h.ServiceProvider.Ink.Notebook(uuid)
+	note, err := h.ServiceProvider.Ink.Notebook(uuid)
 	if err != nil {
 		return nil
 	}
 	describedAs := "not yet named"
-	if described > 0 {
-		describedAs = fmt.Sprintf("seq %d", described)
+	if note.DescribedSeq > 0 {
+		describedAs = fmt.Sprintf("seq %d", note.DescribedSeq)
 	}
+	d := note.Description
 	device := note.Device
 	if device == "" {
 		device = "—"
 	}
 	v := &metaContainerView{UUID: uuid, Name: note.Name, Summary: d.Summary, Keywords: d.Keywords, Categories: d.Categories,
+		Provenance: []MetaRow{{"CLI", h.orDash(note.DescribedBy)}, {"AI described", h.orDash(metaFmtTimeStr(note.DescribedAt))}},
 		Facts: []MetaRow{
 			{"Device", device},
 			{"Pages", fmt.Sprintf("%d", note.Pages)},
+			{"Created", h.orDash(metaFmtTime(note.Created.Local()))},
+			{"Last written", h.orDash(metaFmtTime(note.WrittenAt.Local()))},
 			{"Synced to", fmt.Sprintf("seq %d", note.Seq)},
 			{"Described as of", describedAs},
 		},

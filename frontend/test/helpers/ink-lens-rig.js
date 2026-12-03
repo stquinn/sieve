@@ -1,6 +1,7 @@
 // @ts-check
 // ink-lens-rig.js — what the ink lens suites share: an InkContainerProvider over
-// one block whose pages the test answers, animation frames run when the test
+// a note — its own attrs and its pages as ink-page blocks, as the host holds a
+// stored notebook, or one block for the Live view — whose pages the test answers, animation frames run when the test
 // says, the strokes, pages and live records they feed, the transcribes of what the
 // mounted SVG shows, the workspace toolbar a lens fills, and the images copied
 // from it.
@@ -70,18 +71,27 @@ export const noteAttrs = (ids, bounds = 'fixed') => ({
   note: { created: '2026-11-05T00:00:00Z', pageAspect: 0.75, template: RULED, pages: ids.map((id) => ({ id, template: null, bounds })) },
 })
 
-/** A transcript of a page as the host answers it. @param {string} pageId @param {Record<string, any>} [over] */
-export const transcript = (pageId, over = {}) => ({
-  pageId, state: 'none', key: '', blocks: [], running: false, available: true, unavailable: '', failed: '', ...over,
-})
-
-/** The blocks of a ready transcript: a heading and a Mermaid diagram. */
+/** The elements of a ready transcript: a heading and a Mermaid diagram. */
 export const TRANSCRIPT_BLOCKS = Object.freeze([
-  { id: 'b1', kind: 'prose', attrs: { id: 'b1', content: '# Kitchen\n\nTiles [?] by Friday.' } },
-  { id: 'b2', kind: 'diagram', attrs: { id: 'b2', source: 'flowchart TD\n  A --> B', diagramType: 'mermaid', mode: 'render', status: 'COMPLETE' } },
+  { kind: 'prose', attrs: { id: 'b1', content: '# Kitchen\n\nTiles [?] by Friday.' } },
+  { kind: 'diagram', attrs: { id: 'b2', source: 'flowchart TD\n  A --> B', diagramType: 'mermaid', mode: 'render', status: 'COMPLETE' } },
 ])
 
-/** An InkContainerProvider over one block whose pages and transcripts the test answers. */
+/** What a page's attrs say of its transcript when it has one: TRANSCRIPT_BLOCKS, of key `k1`.
+ *  @param {string} [status] @param {Record<string, any>} [over] */
+export const transcribed = (status = 'ready', over = {}) => ({
+  transcript: TRANSCRIPT_BLOCKS, transcript_key: 'k1', transcript_status: status, transcript_error: '', ...over,
+})
+
+/** The attrs every page carries on the wire, empty when the page has none. */
+const STEADY_PAGE = Object.freeze({ name: '', image: '', transcript: [], transcript_key: '', transcript_status: '', transcript_error: '' })
+
+/**
+ * An InkContainerProvider over a note whose pages the test answers. A stored
+ * notebook (kind `digital-note`) is held as the host holds it: the note's own
+ * attrs, everything but `note.pages`, and each page an `ink-page` block. Any
+ * other kind is its one block, as the Live view is.
+ */
 export class FakeInkProvider {
   /** @type {string[]} the provider calls, in order */ calls = []
   /** @type {Set<any>} */ feedListeners = new Set()
@@ -94,34 +104,61 @@ export class FakeInkProvider {
   /** @type {Array<{pageId: string, resolve: (a: any) => void}>} */ waiting = []
   /** @type {any} what openOnTablet resolves with, or settles as when it is a promise; an Error rejects */ opening = { outcome: 'opened', reason: '' }
   /** @type {string} what the container is called */ name = ''
-  /** @type {Map<string, any>} what loadTranscript answers, by page; a page with none is unread */ transcripts = new Map()
-  /** @type {Map<string, any>} what transcribePage answers, by page; a page with none answers its transcript running */ transcribes = new Map()
+  /** @type {Record<string, boolean>} the container's abilities */ abilities = { transcribe: true, describe: true }
   /** @type {any} what newDocumentFromTranscript resolves with; an Error rejects */ made = 'doc-new'
   /** @type {any} what refreshDescription settles as when it is a promise; an Error or a string rejects */ described = undefined
-  /** @type {any} */ #block
+  /** @type {any} the Live view's one block */ #block = null
+  /** @type {any} a notebook's own attrs */ #attrs = null
+  /** @type {any[]} a notebook's pages, as blocks in order */ #pages = []
 
   /** @type {string} */ #uuid
   /** @type {string} */ #kind
 
-  /** @param {Record<string, any>} attrs @param {string} [uuid] @param {string} [kind] */
+  /** @param {Record<string, any>} attrs the note's root attrs, its pages in note.pages @param {string} [uuid] @param {string} [kind] */
   constructor(attrs, uuid = UUID, kind = 'digital-note') {
     this.#uuid = uuid
     this.#kind = kind
-    this.#block = deepFrozen({ id: uuid, kind, attrs })
+    this.#hold(attrs)
   }
+
+  get #notebook() { return this.#kind === 'digital-note' }
+
+  /** @param {Record<string, any>} attrs */
+  #hold(attrs) {
+    if (!this.#notebook) {
+      this.#block = deepFrozen({ id: this.#uuid, kind: this.#kind, attrs })
+      return
+    }
+    const { pages = [], ...note } = attrs.note || {}
+    this.#attrs = deepFrozen({ ...attrs, note })
+    this.#pages = pages.map((/** @type {any} */ p) => this.#page(p))
+  }
+
+  /** @param {Record<string, any>} entry @returns {any} */
+  #page(entry) { return deepFrozen({ id: entry.id, kind: 'ink-page', attrs: { ...STEADY_PAGE, ...structuredClone(entry) } }) }
 
   getUuid() { return this.#uuid }
   getKind() { return this.#kind }
   getName() { return this.name }
-  getOrder() { return [this.#uuid] }
+  getAbilities() { return Object.freeze({ ...this.abilities }) }
+  canTranscribe() { return this.abilities.transcribe === true }
+  canDescribe() { return this.abilities.describe === true }
+  getAttrs() { return this.#notebook ? this.#attrs : null }
+  getOrder() { return this.#notebook ? this.#pages.map((p) => p.id) : [this.#uuid] }
   /** @param {string} id */
-  getBlock(id) { return id === this.#uuid ? this.#block : null }
+  getBlock(id) {
+    if (!this.#notebook) return id === this.#uuid ? this.#block : null
+    return this.#pages.find((p) => p.id === id) || null
+  }
+
+  /** @returns {string[]} every id a whole-container cue names */
+  #all() { return [this.#uuid, ...this.#pages.map((p) => p.id)] }
 
   /** @param {any} listener */
   subscribe(listener) {
     this.calls.push('subscribe')
     this.modelListeners.add(listener)
-    listener.onChanged({ blockIds: [this.#uuid], orderChanged: true, replaced: [] })
+    listener.onChanged({ blockIds: this.#all(), orderChanged: true, replaced: [] })
   }
 
   /** @param {any} listener */
@@ -163,18 +200,8 @@ export class FakeInkProvider {
     })
   }
 
-  /** @param {string} pageId */
-  loadTranscript(pageId) {
-    this.calls.push('loadTranscript ' + pageId)
-    return Promise.resolve(deepFrozen(structuredClone(this.transcripts.get(pageId) || transcript(pageId))))
-  }
-
-  /** @param {string} pageId */
-  transcribePage(pageId) {
-    this.calls.push('transcribePage ' + pageId)
-    const answer = this.transcribes.get(pageId) || transcript(pageId, { running: true })
-    return Promise.resolve(deepFrozen(structuredClone(answer)))
-  }
+  /** @param {string} blockId */
+  requestRetry(blockId) { this.calls.push('requestRetry ' + blockId) }
 
   /** @param {string} pageId */
   newDocumentFromTranscript(pageId) {
@@ -195,10 +222,36 @@ export class FakeInkProvider {
   /** @returns {number} how many pages have been asked for */
   get loads() { return this.calls.filter((c) => c.startsWith('loadPage')).length }
 
-  /** The block changes, and every follower is cued. @param {Record<string, any>} attrs */
+  /** The whole note changes, and every follower is cued. @param {Record<string, any>} attrs */
   setAttrs(attrs) {
-    this.#block = deepFrozen({ id: this.#uuid, kind: this.#kind, attrs })
-    for (const listener of [...this.modelListeners]) listener.onChanged({ blockIds: [this.#uuid], orderChanged: false, replaced: [] })
+    this.#hold(attrs)
+    this.#cue(this.#notebook ? this.#all() : [this.#uuid], true)
+  }
+
+  /**
+   * One page's attrs change, as a block-attrs-updated of it is merged.
+   * @param {string} pageId @param {Record<string, any>} attrs
+   */
+  setPage(pageId, attrs) {
+    this.#pages = this.#pages.map((p) => (p.id === pageId ? deepFrozen({ ...p, attrs: { ...p.attrs, ...structuredClone(attrs) } }) : p))
+    this.#cue([pageId], false)
+  }
+
+  /** A page is inserted at `index`. @param {Record<string, any>} entry @param {number} index */
+  insertPage(entry, index) {
+    this.#pages = [...this.#pages.slice(0, index), this.#page(entry), ...this.#pages.slice(index)]
+    this.#cue([entry.id], true)
+  }
+
+  /** A page is removed. @param {string} pageId */
+  removePage(pageId) {
+    this.#pages = this.#pages.filter((p) => p.id !== pageId)
+    this.#cue([pageId], true)
+  }
+
+  /** @param {string[]} blockIds @param {boolean} orderChanged */
+  #cue(blockIds, orderChanged) {
+    for (const listener of [...this.modelListeners]) listener.onChanged({ blockIds, orderChanged, replaced: [] })
   }
 
   /** @param {Record<string, any>} event */

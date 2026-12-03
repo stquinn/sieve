@@ -1207,6 +1207,32 @@ describe('NoteEditor.setMode — the flip is ONE lens using both of its containe
     expect(events.filter((t) => t === 'mode-changed')).toHaveLength(2)
   })
 
+  it('a surface that presents the mode itself is not replaced: one mode-changed, and the stats and toolbar asked again', async () => {
+    class OneSurface extends withFakeSurfaces(AbstractEditor) {
+      get _modes() { return ['first', 'second'] }
+      get _defaultMode() { return 'first' }
+      get _blockMode() { return 'first' }
+      get _seedlessModes() { return ['first', 'second'] }
+      get _innateCapabilities() { return { markdown: false, mentions: false, commands: false, blocks: false } }
+      _createSurface(mode) {
+        const s = super._createSurface(mode)
+        let shown = mode
+        Object.defineProperty(s, 'mode', { get: () => shown })
+        s.showMode = (/** @type {string} */ m) => { shown = m; return true }
+        return s
+      }
+    }
+    const ed = new OneSurface('u', { provider: wholeContentProvider() })
+    await ed.presentMode('first', document.createElement('div'))
+    const surface = ed.surface
+    /** @type {any[]} */ const events = []
+    ed.onEvent((e) => events.push(e.type))
+    await expect(ed.setMode('second')).resolves.toBe(true)
+    expect([ed.surface, ed.mode, ed.made.length]).toEqual([surface, 'second', 1])
+    expect(events.filter((t) => t === 'mode-changed')).toHaveLength(1)
+    expect(events).toEqual(expect.arrayContaining(['stats', 'toolbar-changed']))
+  })
+
   it('reentrant setMode while a flip is in flight coalesces to the same promise', async () => {
     const rig = flipRig('markdown')
     const held = deferred()
