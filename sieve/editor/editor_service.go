@@ -623,7 +623,7 @@ func (es *EditorService) openUUIDs() []string {
 // FrontendBlocks projects the OPEN session's blocks into the wire shape the
 // WYSIWYG load renders from — the load-through-shadow path, so the client sees
 // the shadow's minted handles (real data-id) and identity is shared. A block
-// container's is its one block. Returns false when the uuid has no open session.
+// container's are the blocks its session holds it as. Returns false when the uuid has no open session.
 func (es *EditorService) FrontendBlocks(uuid string) ([]block.FrontendBlock, bool) {
 	s := es.sessionFor(uuid)
 	if s == nil {
@@ -634,6 +634,31 @@ func (es *EditorService) FrontendBlocks(uuid string) ([]block.FrontendBlock, boo
 		return nil, false
 	}
 	return blocks, true
+}
+
+// ContainerKind is the kind of the root block of the block container or other
+// node open under uuid, and false when what is open there is neither, or
+// nothing is.
+func (es *EditorService) ContainerKind(uuid string) (string, bool) {
+	switch s := es.sessionFor(uuid).(type) {
+	case *containerSession:
+		return s.root().Kind, true
+	case *nodeSession:
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.blk.Kind, true
+	}
+	return "", false
+}
+
+// ContainerAttrs are the own attrs of the stored block container open under uuid
+// (block.Registry.ContainerAttrs); nil when what is open there has none, or is
+// no stored block container.
+func (es *EditorService) ContainerAttrs(uuid string) map[string]interface{} {
+	if c, ok := es.sessionFor(uuid).(*containerSession); ok {
+		return block.GlobalRegistry().ContainerAttrs(c.root())
+	}
+	return nil
 }
 
 // ContainerVersion is the version of the stored block container open under uuid,
@@ -657,9 +682,14 @@ func (es *EditorService) Traits(uuid string) (traits domain.ContainerTraits, ok 
 
 // Blocks returns container uuid's current blocks: the open session's when it is
 // open, else a document's stored body parsed, a chat's stored exchanges or a
-// block container's one block. The blocks are copies; a uuid naming none of
-// them answers why it is not a document.
+// block container's root block. A stored block container answers its root,
+// open or closed, whatever the session holds it as, since its root holds what
+// its children do not. The blocks are copies; a uuid naming none of them
+// answers why it is not a document.
 func (es *EditorService) Blocks(uuid string) ([]domain.SieveBlock, error) {
+	if c, ok := es.sessionFor(uuid).(*containerSession); ok {
+		return []domain.SieveBlock{c.root()}, nil
+	}
 	if s := es.sessionFor(uuid); s != nil {
 		return s.blocks(), nil
 	}

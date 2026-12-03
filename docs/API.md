@@ -618,6 +618,7 @@ LoadContentFrame answers a load.
 | `version` | `int` | yes | the version of the content served here; 0 when the container keeps no version history |
 | `presenting` | `bool` | no | the tab was last left in Presentation Mode; absent when it was not |
 | `blocks` | `[]block.FrontendBlock` | no | WYSIWYG only: the block list, already through the shadow so ids are stable |
+| `attrs` | `map[string]interface {}` | no | a block container's own attrs, without its blocks; absent for a container that has none |
 | `abilities` | `map[string]bool` | no | what can be done with this container's text, by ability word: find \| replace \| spell-check; an absent word is false |
 | `opId` | `string` | no |  |
 
@@ -1009,7 +1010,7 @@ DocumentLoadRequest reads a channel-less pseudo-document's content.
 
 **Response** — `protocol.DocumentContent`
 
-DocumentContent is a container as the editor mounts it: for a document the buffer, the mode it was last in, and — in WYSIWYG — the block list it renders from; for a block container its one block.
+DocumentContent is a container as the editor mounts it: for a document the buffer, the mode it was last in, and — in WYSIWYG — the block list it renders from; for a block container its blocks and its own attrs.
 
 | Field | Go type | Required | Description |
 |---|---|---|---|
@@ -1022,6 +1023,7 @@ DocumentContent is a container as the editor mounts it: for a document the buffe
 | `version` | `int` | yes | the version of the content served here; 0 when the container keeps no version history |
 | `presenting` | `bool` | no | the tab was last left in Presentation Mode; absent when it was not |
 | `blocks` | `[]block.FrontendBlock` | no | WYSIWYG only: the block list, already through the shadow so ids are stable |
+| `attrs` | `map[string]interface {}` | no | a block container's own attrs, without its blocks; absent for a container that has none |
 | `abilities` | `map[string]bool` | no | what can be done with this container's text, by ability word: find \| replace \| spell-check; an absent word is false |
 
 ### `POST /api/document/save`

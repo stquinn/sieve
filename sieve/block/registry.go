@@ -249,6 +249,53 @@ func (r Registry) KindShowsText(kind string) bool {
 	return r.KindHoldsText(kind) && !unshown
 }
 
+// ContainerBlocks are the blocks a stored block container whose root block is
+// root is held open as: copies of root's children when its kind is a
+// BlockParent, each with its kind's SteadyAttrs filled in where it lacks them,
+// none included; otherwise a copy of root alone.
+func (r Registry) ContainerBlocks(root domain.SieveBlock) []domain.SieveBlock {
+	parent, ok := r.Get(root.Kind).(BlockParent)
+	if !ok {
+		return []domain.SieveBlock{root.Clone()}
+	}
+	children := parent.Children(&root)
+	out := make([]domain.SieveBlock, 0, len(children))
+	for _, child := range children {
+		out = append(out, r.Steady(*child))
+	}
+	return out
+}
+
+// IsContainerOfChildren reports whether a stored block container whose root is
+// of kind is held open as that root's children (ContainerBlocks).
+func (r Registry) IsContainerOfChildren(kind string) bool {
+	_, ok := r.Get(kind).(BlockParent)
+	return ok
+}
+
+// Steady is a copy of b with each of its kind's SteadyAttrs it lacks set to
+// the value the kind gives.
+func (r Registry) Steady(b domain.SieveBlock) domain.SieveBlock {
+	cp := b.Clone()
+	if steady, ok := r.Get(b.Kind).(SteadyAttrs); ok {
+		for key, empty := range steady.SteadyAttrs() {
+			if _, has := cp.Attrs[key]; !has {
+				cp.Attrs[key] = empty
+			}
+		}
+	}
+	return cp
+}
+
+// ContainerAttrs are the own attrs of a block container whose root block is
+// root (OwnAttrsHolder); nil when its kind declares none.
+func (r Registry) ContainerAttrs(root domain.SieveBlock) map[string]interface{} {
+	if holder, ok := r.Get(root.Kind).(OwnAttrsHolder); ok {
+		return holder.OwnAttrs(root)
+	}
+	return nil
+}
+
 // Holds reports whether top is the block id or holds it as a child, at any
 // depth.
 func (r Registry) Holds(top domain.SieveBlock, id string) bool {

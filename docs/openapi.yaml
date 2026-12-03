@@ -459,7 +459,7 @@ components:
       description: |-
         DocumentContent is a container as the editor mounts it: for a document the
         buffer, the mode it was last in, and — in WYSIWYG — the block list it renders
-        from; for a block container its one block.
+        from; for a block container its blocks and its own attrs.
       properties:
         body:
           type: string
@@ -490,6 +490,9 @@ components:
           description: 'WYSIWYG only: the block list, already through the shadow so ids are stable'
           items:
             $ref: '#/components/schemas/BlockFrontendBlock'
+        attrs:
+          type: object
+          description: a block container's own attrs, without its blocks; absent for a container that has none
         abilities:
           type: object
           description: 'what can be done with this container''s text, by ability word: find | replace | spell-check; an absent word is false'

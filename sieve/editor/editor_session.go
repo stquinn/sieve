@@ -3,6 +3,8 @@ package editor
 import (
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"sync"
 
 	"sieve/logger"
@@ -143,8 +145,10 @@ func (c chatSession) close(es *EditorService, reason string) {
 // reload adopts nothing: a chat changes only through its open session.
 func (c chatSession) reload(*EditorService) error { return nil }
 
-// containerSession is a block container open for reading. Its one block has the
-// container's uuid for its id. Closing it writes nothing.
+// containerSession is a block container open for reading. A container whose
+// root kind is a block.BlockParent holds that root's children as its blocks
+// (block.Registry.ContainerBlocks); any other holds its root, whose id is the
+// container's uuid. Closing it writes nothing.
 type containerSession struct {
 	mu        sync.Mutex
 	container *domain.BlockContainer
@@ -169,23 +173,28 @@ func (c *containerSession) save(*EditorService, string) error { return nil }
 func (c *containerSession) blocks() []domain.SieveBlock {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return []domain.SieveBlock{c.container.Block().Clone()}
+	return block.GlobalRegistry().ContainerBlocks(c.container.Block())
 }
 
 func (c *containerSession) holder(id string) (domain.SieveBlock, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	blk := c.container.Block()
-	if !block.GlobalRegistry().Holds(blk, id) {
-		return domain.SieveBlock{}, false
+	registry := block.GlobalRegistry()
+	for _, blk := range c.blocks() {
+		if registry.Holds(blk, id) {
+			return blk, true
+		}
 	}
-	return blk.Clone(), true
+	return domain.SieveBlock{}, false
 }
 
 func (c *containerSession) textPlaces() []block.TextPlace {
+	return block.GlobalRegistry().TextPlaces(c.blocks())
+}
+
+// root is a copy of the container's root block.
+func (c *containerSession) root() domain.SieveBlock {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return block.GlobalRegistry().TextPlaces([]domain.SieveBlock{c.container.Block()})
+	return c.container.Block().Clone()
 }
 
 func (c *containerSession) traits() domain.ContainerTraits {
@@ -196,24 +205,79 @@ func (c *containerSession) traits() domain.ContainerTraits {
 
 func (c *containerSession) close(*EditorService, string) {}
 
-// reload reads the container again and pushes its block's attrs to the client
-// through the same lifecycle event a document block's attr update takes, and its
-// name when that changed.
+// reload reads the container again and tells the client what changed, through
+// the lifecycle events a document's blocks take. A container held as its root
+// raises an attrs update of that block. One held as its root's children raises
+// one event for each child removed, added, moved or changed, and an attrs update
+// under the container's uuid when its own attrs changed; nothing for what did
+// not change. Its name is told when that changed.
 func (c *containerSession) reload(es *EditorService) error {
 	loaded, err := es.containers.Load(c.uuid())
 	if err != nil {
 		logger.Warn("editor: block container reload failed", "uuid", c.uuid(), "err", err)
 		return err
 	}
-	was := c.name()
+	registry := block.GlobalRegistry()
+	was, wasRoot, wasBlocks := c.name(), c.root(), c.blocks()
 	c.mu.Lock()
 	c.container = loaded
 	c.mu.Unlock()
-	es.pushBlockAttrs(loaded.UUID(), loaded.Block())
+	uuid, root := loaded.UUID(), loaded.Block()
+	if !registry.IsContainerOfChildren(root.Kind) {
+		es.pushBlockAttrs(uuid, root)
+	} else {
+		if own := registry.ContainerAttrs(root); own != nil && !reflect.DeepEqual(own, registry.ContainerAttrs(wasRoot)) {
+			es.pushBlockAttrs(uuid, domain.SieveBlock{ID: uuid, Attrs: own})
+		}
+		c.raiseChanges(es, wasBlocks, c.blocks())
+	}
 	if now := c.name(); now != was {
-		es.notifyNamed(loaded.UUID(), now)
+		es.notifyNamed(uuid, now)
 	}
 	return nil
+}
+
+// raiseChanges tells the client how the blocks was became now: each removed,
+// then each added at its index in now, then the order when the blocks both hold
+// stand in another order, then each that both hold whose attrs changed.
+func (c *containerSession) raiseChanges(es *EditorService, was, now []domain.SieveBlock) {
+	uuid := c.uuid()
+	before := make(map[string]domain.SieveBlock, len(was))
+	for _, blk := range was {
+		before[blk.ID] = blk
+	}
+	after := make(map[string]bool, len(now))
+	for _, blk := range now {
+		after[blk.ID] = true
+	}
+	var kept []string
+	for _, blk := range was {
+		if after[blk.ID] {
+			kept = append(kept, blk.ID)
+		} else {
+			es.notifyBlockRemoved(uuid, blk.ID)
+		}
+	}
+	var keptNow []string
+	for i, blk := range now {
+		if _, held := before[blk.ID]; held {
+			keptNow = append(keptNow, blk.ID)
+		} else {
+			es.notifyBlockCreated(uuid, blk, i)
+		}
+	}
+	if !slices.Equal(kept, keptNow) {
+		order := make([]string, len(now))
+		for i, blk := range now {
+			order[i] = blk.ID
+		}
+		es.notifyOrderChanged(uuid, order)
+	}
+	for _, blk := range now {
+		if old, held := before[blk.ID]; held && !reflect.DeepEqual(old.Attrs, blk.Attrs) {
+			es.notifyBlockUpdated(uuid, blk)
+		}
+	}
 }
 
 // name is what the container is called (block.Registry.ContainerName).

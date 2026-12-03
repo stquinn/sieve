@@ -42,6 +42,7 @@ type InkPageKind struct {
 var (
 	_ block.BlockProcessor = InkPageKind{}
 	_ block.BlockParent    = InkPageKind{}
+	_ block.SteadyAttrs    = InkPageKind{}
 )
 
 // NewInkPageKind is the processor of kind ink-page.
@@ -59,6 +60,15 @@ func (k InkPageKind) InitAttrs(id string, overrides map[string]interface{}) map[
 	}
 	attrs["id"] = id
 	return attrs
+}
+
+// SteadyAttrs are the page's name, image and transcript attrs, each empty for a page without it, so
+// a status, error or transcript a page no longer has is cleared on the client.
+func (k InkPageKind) SteadyAttrs() map[string]interface{} {
+	return map[string]interface{}{
+		"name": "", AttrPageImage: "", AttrTranscript: []interface{}{}, AttrTranscriptKey: "",
+		AttrTranscriptStatus: "", AttrTranscriptError: "",
+	}
 }
 
 // Children are the elements of the page's transcript, in order, each sharing its attrs with the

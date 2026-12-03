@@ -81,6 +81,7 @@ var (
 	_ block.CategoryNamer  = DigitalNoteKind{}
 	_ block.BlockParent    = DigitalNoteKind{}
 	_ block.UnshownText    = DigitalNoteKind{}
+	_ block.OwnAttrsHolder = DigitalNoteKind{}
 )
 
 // NewDigitalNoteKind is the processor of kind digital-note.
@@ -214,6 +215,24 @@ func (k DigitalNoteKind) Children(blk *domain.SieveBlock) []*domain.SieveBlock {
 		}
 		seen[id] = true
 		out = append(out, &domain.SieveBlock{ID: id, Kind: KindInkPage, Attrs: entry})
+	}
+	return out
+}
+
+// OwnAttrs are the note's attrs without its pages: everything but note.pages, copied.
+func (k DigitalNoteKind) OwnAttrs(root domain.SieveBlock) map[string]interface{} {
+	out := make(map[string]interface{}, len(root.Attrs))
+	for key, v := range root.Attrs {
+		out[key] = v
+	}
+	if note, ok := root.Attrs["note"].(map[string]interface{}); ok {
+		own := make(map[string]interface{}, len(note))
+		for key, v := range note {
+			if key != "pages" {
+				own[key] = v
+			}
+		}
+		out["note"] = own
 	}
 	return out
 }

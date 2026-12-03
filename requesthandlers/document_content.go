@@ -69,8 +69,9 @@ func (c documentContent) read(uuid string) (protocol.DocumentContent, bool) {
 }
 
 // readContainer returns the content of uuid as the blocks the editor opens it to — a chat's
-// exchanges in order, kind chat; or the one block of a block container, at its version, or of
-// another node, unversioned — or false when the editor opens nothing there.
+// exchanges in order, kind chat; or the blocks of a block container, any number of them, of its
+// root's kind, at its version and with its own attrs, or of another node, unversioned — or false
+// when the editor opens nothing there.
 func (c documentContent) readContainer(uuid string, tab domain.Tab) (protocol.DocumentContent, bool) {
 	if err := c.sp.Editor.Open(uuid); err != nil {
 		return protocol.DocumentContent{}, false
@@ -86,15 +87,17 @@ func (c documentContent) readContainer(uuid string, tab domain.Tab) (protocol.Do
 		}
 		return content, true
 	}
-	if len(blocks) != 1 {
+	kind, ok := c.sp.Editor.ContainerKind(uuid)
+	if !ok {
 		return protocol.DocumentContent{}, false
 	}
 	content := protocol.DocumentContent{
 		Mode:      "wysiwyg",
 		UUID:      uuid,
-		Kind:      blocks[0].Kind,
+		Kind:      kind,
 		Scroll:    tab.Scroll,
 		Blocks:    blocks,
+		Attrs:     c.sp.Editor.ContainerAttrs(uuid),
 		Abilities: c.abilities(uuid),
 	}
 	if version, stored := c.sp.Editor.ContainerVersion(uuid); stored {

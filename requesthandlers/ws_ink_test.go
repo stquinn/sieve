@@ -1,6 +1,7 @@
 package requesthandlers
 
 import (
+	"slices"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -221,11 +222,12 @@ func (w *inkWire) holds(uuid string) bool {
 }
 
 // inkFrames reads c until the page stops being live, returning every ink frame read in one line
-// each, in order, and how many pages the last block attrs frame read lists.
-func inkFrames(t *testing.T, c *websocket.Conn) ([]string, int) {
+// each, in order, and how the last page heard of arrived: "insert {id}@{index}" for a page inserted,
+// "attrs {n}" for a block attrs frame listing n pages.
+func inkFrames(t *testing.T, c *websocket.Conn) ([]string, string) {
 	t.Helper()
 	var out []string
-	pages := 0
+	pages := ""
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		_ = c.SetReadDeadline(deadline)
@@ -235,6 +237,8 @@ func inkFrames(t *testing.T, c *websocket.Conn) ([]string, int) {
 		}
 		var f struct {
 			Type, PageID, StrokeID string
+			ID, Kind               string
+			Index                  int
 			Seq                    uint32
 			Live                   bool
 			Stroke                 json.RawMessage
@@ -246,8 +250,11 @@ func inkFrames(t *testing.T, c *websocket.Conn) ([]string, int) {
 		if json.Unmarshal(raw, &f) != nil {
 			continue
 		}
-		if f.Type == protocol.TypeBlockAttrsUpdated {
-			pages = len(f.Attrs.Note.Pages)
+		if f.Type == protocol.TypeBlockAttrsUpdated && f.Attrs.Note.Pages != nil {
+			pages = fmt.Sprintf("attrs %d", len(f.Attrs.Note.Pages))
+		}
+		if f.Type == protocol.TypeInsertBlock && f.Kind == ink.KindInkPage {
+			pages = fmt.Sprintf("insert %s@%d", f.ID, f.Index)
 		}
 		if !strings.HasPrefix(f.Type, "ink-") {
 			continue
@@ -412,8 +419,8 @@ func TestWS_Ink_ASessionReachesTheSocketHoldingTheNote(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("ink frames\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if pages != 2 {
-		t.Errorf("the block's attrs frame lists %d pages, want the page the session added", pages)
+	if want := "insert " + inkPage2.String() + "@1"; pages != want {
+		t.Errorf("the page the session added arrived as %q, want %q", pages, want)
 	}
 	expectNoMessage(t, elsewhere, `"type":"ink-`, 300*time.Millisecond)
 
@@ -572,13 +579,17 @@ func TestWS_Ink_TheLiveViewMirrorsTheLiveNoteBesideItsOwnSocket(t *testing.T) {
 		"removed 5 " + p1 + " " + inkStroke(1).String(),
 		"live false ",
 	}
-	for name, c := range map[string]*websocket.Conn{"the note's socket": own, "the Live view's socket": live} {
-		got, pages := inkFrames(t, c)
+	for _, socket := range []struct {
+		name  string
+		c     *websocket.Conn
+		pages string
+	}{{"the note's socket", own, "insert " + inkPage2.String() + "@1"}, {"the Live view's socket", live, "attrs 2"}} {
+		got, pages := inkFrames(t, socket.c)
 		if strings.Join(got, "\n") != strings.Join(want, "\n") {
-			t.Errorf("%s heard\n%s\nwant\n%s", name, strings.Join(got, "\n"), strings.Join(want, "\n"))
+			t.Errorf("%s heard\n%s\nwant\n%s", socket.name, strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
-		if pages != 2 {
-			t.Errorf("%s: the last attrs frame lists %d pages, want the page the session added", name, pages)
+		if pages != socket.pages {
+			t.Errorf("%s: the page the session added arrived as %q, want %q", socket.name, pages, socket.pages)
 		}
 	}
 	closeAndSettle(own)
@@ -1680,5 +1691,44 @@ func TestWS_InkPage_AnswersWithTheDrawingKeptWhileTheNoteStands(t *testing.T) {
 	reopen(paged)
 	if a := ask("2"); a["drawing"] != nil || a["page"] == nil || a["seq"] != float64(len(paged)) {
 		t.Errorf("after a page was added: drawing %v, page %v, seq %v", a["drawing"], a["page"] != nil, a["seq"])
+	}
+}
+
+// A notebook opens as its pages, any number of them, none included: the load answer names the
+// notebook's own kind and carries its own attrs, the note without its pages.
+func TestWS_Load_ANotebookOpensAsItsPages(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		ops   []link.Record
+		pages []string
+	}{
+		{"of no pages", []link.Record{{Op: link.OpPageRemove, Page: inkPage1}}, nil},
+		{"of several pages", []link.Record{{Op: link.OpPageAdd, Page: inkPage2, Index: 1, Bounds: link.BoundsFixed}},
+			[]string{inkPage1.String(), inkPage2.String()}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			records := inkLog(tc.ops...)
+			w := newInkWire(t, records)
+			w.session(records)
+			c := dialWS(t, w.srv, w.container())
+			send(t, c, `{"type":"load","opId":"op-load"}`)
+			reply := readUntil(t, c, "load-content", 2*time.Second)
+			closeAndSettle(c)
+			var pages []string
+			blocks, _ := reply["blocks"].([]interface{})
+			for _, b := range blocks {
+				blk := b.(map[string]interface{})
+				if blk["kind"] != ink.KindInkPage {
+					t.Errorf("a block of kind %v", blk["kind"])
+				}
+				pages = append(pages, fmt.Sprint(blk["id"]))
+			}
+			attrs, _ := reply["attrs"].(map[string]interface{})
+			note, _ := attrs["note"].(map[string]interface{})
+			if reply["kind"] != ink.KindDigitalNote || reply["uuid"] != w.container() || !slices.Equal(pages, tc.pages) ||
+				attrs["title"] != "Ideas" || note == nil || note["pages"] != nil {
+				t.Errorf("load answered kind %v, pages %v, attrs %v", reply["kind"], pages, attrs)
+			}
+		})
 	}
 }
