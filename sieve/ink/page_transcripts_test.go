@@ -711,6 +711,36 @@ func TestPageTranscripts_ReconcileReadiesAStalePageAtItsKey(t *testing.T) {
 	}
 }
 
+// A page's kind, given the transcripts, transcribes the page when its job is asked again; while no AI
+// is configured it refuses, and nothing is stored on the page.
+func TestInkPageKind_RetryTranscribesThePageWhileAnAIIsConfigured(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		tier   domain.Tier
+		err    error
+		status string
+	}{
+		{"with an AI", domain.TierSmart, nil, "ready"},
+		{"without one", domain.TierDumb, ErrNoTranscriber, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+			rig.transcriber.set(func(f *fakeTranscriber) { f.tier = tc.tier })
+			kind := NewInkPageKind().TranscribedBy(rig.transcripts)
+			if err := kind.RetryOwnJob(rig.uuid(), domain.SieveBlock{ID: page(1).String(), Kind: KindInkPage}); !errors.Is(err, tc.err) {
+				t.Fatalf("RetryOwnJob = %v, want %v", err, tc.err)
+			}
+			rig.drained()
+			if got, _ := rig.pageAttrs(page(1))[AttrTranscriptStatus].(string); got != tc.status {
+				t.Errorf("the page is %q, want %q", got, tc.status)
+			}
+		})
+	}
+	if err := NewInkPageKind().RetryOwnJob("x", domain.SieveBlock{ID: page(1).String()}); !errors.Is(err, ErrNoTranscriber) {
+		t.Errorf("a kind with no transcripts: %v", err)
+	}
+}
+
 // autoRig is a transcriptsRig whose service reads its settings from a state service, with pages
 // transcribed without being asked when auto is true, and whose transcriber is at tier.
 func newAutoRig(t *testing.T, auto bool, tier domain.Tier, records ...link.Record) *transcriptsRig {

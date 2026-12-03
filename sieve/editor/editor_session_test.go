@@ -236,6 +236,55 @@ func TestContainerSession_AReloadRaisesAnEventPerPageChanged(t *testing.T) {
 	}
 }
 
+// A notebook's page runs its own job: a retry of it reaches the page's kind, which refuses it here
+// since it was given nothing to transcribe with, and a retry of a transcript's block is refused as
+// any block's in a session that holds no jobs.
+func TestContainerSession_APagesRetryReachesItsKind(t *testing.T) {
+	es, _, uuid := newNotebookEditor(t)
+	if err := es.Open(uuid); err != nil {
+		t.Fatal(err)
+	}
+	if err := es.RetryBlockJob(uuid, notebookPage2); !errors.Is(err, ink.ErrNoTranscriber) {
+		t.Errorf("a page's retry = %v, want its kind's answer", err)
+	}
+	if err := es.RetryBlockJob(uuid, transcribed); !errors.Is(err, ErrNotDocument) {
+		t.Errorf("a transcript block's retry = %v, want ErrNotDocument", err)
+	}
+}
+
+// What an AI can do with a container is its kind's AI ability words while an AI is configured when
+// it opens, and nothing otherwise; a container of a kind with none has none either way.
+func TestContainerSession_OffersItsKindsAIAbilitiesWhileAnAIIsConfigured(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		tier domain.Tier
+		want map[string]bool
+	}{
+		{"with an AI", domain.TierSmart, map[string]bool{domain.AbilityTranscribe: true, domain.AbilityDescribe: true}},
+		{"without one", domain.TierDumb, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			es, containers, uuid := newNotebookEditor(t)
+			es.SetTier(func() domain.Tier { return tc.tier })
+			code, err := containers.Create(containerKind, map[string]interface{}{"source": "x"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, open := range []string{uuid, code.UUID()} {
+				if err := es.Open(open); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := es.AIAbilities(uuid); fmt.Sprint(got) != fmt.Sprint(tc.want) {
+				t.Errorf("a notebook's AI abilities = %v, want %v", got, tc.want)
+			}
+			if got := es.AIAbilities(code.UUID()); got != nil {
+				t.Errorf("a code container's AI abilities = %v", got)
+			}
+		})
+	}
+}
+
 // nodeResolver resolves one uuid, until it is gone, to a node of kind nodeKind with the attrs it
 // holds; every other address is domain.ErrNodeNotFound.
 type nodeResolver struct {

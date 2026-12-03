@@ -329,7 +329,7 @@ func (r *Registry) Features() []string {
 // Abilities returns every ability word: what a load answer's abilities may name.
 // The feature words are abilities too, each governing its own producer's run.
 func (r *Registry) Abilities() []string {
-	return []string{domain.FeatureFind, domain.AbilityReplace, domain.FeatureSpellCheck}
+	return []string{domain.FeatureFind, domain.AbilityReplace, domain.FeatureSpellCheck, domain.AbilityTranscribe, domain.AbilityDescribe}
 }
 
 // Topics returns every invalidation topic. The registry owns the list because it

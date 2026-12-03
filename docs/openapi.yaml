@@ -495,7 +495,7 @@ components:
           description: a block container's own attrs, without its blocks; absent for a container that has none
         abilities:
           type: object
-          description: 'what can be done with this container''s text, by ability word: find | replace | spell-check; an absent word is false'
+          description: 'what can be done with this container, by ability word: find | replace | spell-check | transcribe | describe; an absent word is false'
           additionalProperties:
             type: boolean
       required:

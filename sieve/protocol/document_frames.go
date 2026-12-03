@@ -325,7 +325,7 @@ type DocumentContent struct {
 	Attrs map[string]interface{} `json:"attrs,omitempty" doc:"a block container's own attrs, without its blocks; absent for a container that has none"`
 	// Abilities are derived in Go from the open session and fixed while it stays
 	// open; the chrome reads them and nothing else to decide what it offers.
-	Abilities map[string]bool `json:"abilities,omitempty" doc:"what can be done with this container's text, by ability word: find | replace | spell-check; an absent word is false"`
+	Abilities map[string]bool `json:"abilities,omitempty" doc:"what can be done with this container, by ability word: find | replace | spell-check | transcribe | describe; an absent word is false"`
 }
 
 // ContainerNamedFrame is this channel's block container called something else now.

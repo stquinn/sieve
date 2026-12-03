@@ -152,6 +152,8 @@ func (c chatSession) reload(*EditorService) error { return nil }
 type containerSession struct {
 	mu        sync.Mutex
 	container *domain.BlockContainer
+	// abilities are what an AI can do with the container, fixed when it opened.
+	abilities map[string]bool
 }
 
 func (c *containerSession) document() (*block.ShadowDocument, error) {

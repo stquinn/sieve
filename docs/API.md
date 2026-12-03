@@ -619,7 +619,7 @@ LoadContentFrame answers a load.
 | `presenting` | `bool` | no | the tab was last left in Presentation Mode; absent when it was not |
 | `blocks` | `[]block.FrontendBlock` | no | WYSIWYG only: the block list, already through the shadow so ids are stable |
 | `attrs` | `map[string]interface {}` | no | a block container's own attrs, without its blocks; absent for a container that has none |
-| `abilities` | `map[string]bool` | no | what can be done with this container's text, by ability word: find \| replace \| spell-check; an absent word is false |
+| `abilities` | `map[string]bool` | no | what can be done with this container, by ability word: find \| replace \| spell-check \| transcribe \| describe; an absent word is false |
 | `opId` | `string` | no |  |
 
 #### `markdown-content` — server → client
@@ -1024,7 +1024,7 @@ DocumentContent is a container as the editor mounts it: for a document the buffe
 | `presenting` | `bool` | no | the tab was last left in Presentation Mode; absent when it was not |
 | `blocks` | `[]block.FrontendBlock` | no | WYSIWYG only: the block list, already through the shadow so ids are stable |
 | `attrs` | `map[string]interface {}` | no | a block container's own attrs, without its blocks; absent for a container that has none |
-| `abilities` | `map[string]bool` | no | what can be done with this container's text, by ability word: find \| replace \| spell-check; an absent word is false |
+| `abilities` | `map[string]bool` | no | what can be done with this container, by ability word: find \| replace \| spell-check \| transcribe \| describe; an absent word is false |
 
 ### `POST /api/document/save`
 

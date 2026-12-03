@@ -82,6 +82,7 @@ var (
 	_ block.BlockParent    = DigitalNoteKind{}
 	_ block.UnshownText    = DigitalNoteKind{}
 	_ block.OwnAttrsHolder = DigitalNoteKind{}
+	_ block.AIAbilities    = DigitalNoteKind{}
 )
 
 // NewDigitalNoteKind is the processor of kind digital-note.
@@ -235,6 +236,11 @@ func (k DigitalNoteKind) OwnAttrs(root domain.SieveBlock) map[string]interface{}
 		out["note"] = own
 	}
 	return out
+}
+
+// AIAbilities are transcribing a note's pages and naming and summarising the note.
+func (k DigitalNoteKind) AIAbilities() []string {
+	return []string{domain.AbilityTranscribe, domain.AbilityDescribe}
 }
 
 // UnshownText marks a note's transcripts as text its view cannot show a place in, so an open note

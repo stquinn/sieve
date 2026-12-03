@@ -120,11 +120,19 @@ func (c documentContent) tab(uuid string) domain.Tab {
 	return tab
 }
 
-// abilities is what can be done with uuid's text while it is open; nil when no
-// session holds it open, which a client reads as nothing offered.
+// abilities is what can be done with uuid while it is open: with its text, and
+// what an AI can do with it; nil when no session holds it open, which a client
+// reads as nothing offered.
 func (c documentContent) abilities(uuid string) map[string]bool {
-	if c.sp.Inspection == nil {
-		return nil
+	var abilities map[string]bool
+	if c.sp.Inspection != nil {
+		abilities = c.sp.Inspection.AbilitiesOf(uuid)
 	}
-	return c.sp.Inspection.AbilitiesOf(uuid)
+	for word, on := range c.sp.Editor.AIAbilities(uuid) {
+		if abilities == nil {
+			abilities = map[string]bool{}
+		}
+		abilities[word] = on
+	}
+	return abilities
 }

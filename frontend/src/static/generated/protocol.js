@@ -144,6 +144,8 @@ export const Ability = Object.freeze({
   FIND: 'find',
   REPLACE: 'replace',
   SPELL_CHECK: 'spell-check',
+  TRANSCRIBE: 'transcribe',
+  DESCRIBE: 'describe',
 })
 /** @typedef {typeof Ability[keyof typeof Ability]} AbilityName */
 

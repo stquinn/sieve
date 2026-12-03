@@ -78,6 +78,7 @@ type EditorService struct {
 	jobs       *services.JobTracker // not a processor concern; EditorService tracks job spinners directly
 	engine     *services.JobEngine
 	ai         docFiler // synchronous AI brain; document-lifecycle jobs call it inside their Work
+	tier       func() domain.Tier
 	debounce   time.Duration
 	mu         sync.RWMutex
 	sessions   map[string]session
@@ -516,7 +517,7 @@ func (es *EditorService) openContainer(uuid string, notDocument error) error {
 	}
 	es.mu.Lock()
 	if _, ok := es.sessions[uuid]; !ok {
-		es.sessions[uuid] = &containerSession{container: c}
+		es.sessions[uuid] = &containerSession{container: c, abilities: es.aiAbilities(c.Block().Kind)}
 	}
 	es.mu.Unlock()
 	logger.Info("editor: open block container", "uuid", uuid, "kind", c.Kind())
@@ -1234,6 +1235,38 @@ func (es *EditorService) SetEngine(e *services.JobEngine) { es.engine = e }
 // sync methods inside a JobDescriptor.Work — the engine (not AIService) owns all
 // concurrency now.
 func (es *EditorService) SetAI(a *ai.AIService) { es.ai = a }
+
+// SetTier gives the service what tells it which AI is configured, read when a
+// container opens; with none set, no AI is.
+func (es *EditorService) SetTier(tier func() domain.Tier) {
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	es.tier = tier
+}
+
+// aiAbilities are kind's AI ability words (block.AIAbilities), each true, while
+// an AI is configured; nil otherwise. es.mu is held.
+func (es *EditorService) aiAbilities(kind string) map[string]bool {
+	words, ok := block.GlobalRegistry().Get(kind).(block.AIAbilities)
+	if !ok || es.tier == nil || es.tier() == domain.TierDumb {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, word := range words.AIAbilities() {
+		out[word] = true
+	}
+	return out
+}
+
+// AIAbilities are what an AI can do with the block container open under uuid,
+// fixed when it opened: its kind's ability words while an AI was configured then;
+// nil otherwise, and for anything else open there.
+func (es *EditorService) AIAbilities(uuid string) map[string]bool {
+	if c, ok := es.sessionFor(uuid).(*containerSession); ok {
+		return c.abilities
+	}
+	return nil
+}
 
 // ── Document-lifecycle jobs ─────────────────────────────────────────────────
 //
@@ -2033,12 +2066,17 @@ func (es *EditorService) AppendExchange(uuid string, question []domain.SieveBloc
 
 // RetryBlockJob runs the job of block id in the open container uuid again: the block, a top-level
 // block or an element of one, is made PENDING, stamped now with its error cleared, and its job
-// dispatched. A container that is not open or holds no jobs, an id it does not hold, and a block
+// dispatched. A container that holds no jobs asks the kind of its top-level block id whether it
+// runs its own job (block.OwnJobRunner), and that kind's answer is the retry's. A container that is
+// not open, one that holds no jobs whose block's kind runs none, an id it does not hold, and a block
 // the container's own rule refuses (a chat's exchange that has an answer, is being answered, or was
 // folded into a later one's run) are refused, and nothing changes.
 func (es *EditorService) RetryBlockJob(uuid, id string) error {
 	s, jobs, err := es.jobsOf(uuid)
 	if err != nil {
+		if blk, runner, ok := es.ownJobRunner(uuid, id); ok {
+			return runner.RetryOwnJob(uuid, blk)
+		}
 		return fmt.Errorf("retry-block-job %s: %w", id, err)
 	}
 	if err := s.admitRetry(id); err != nil {
@@ -2055,6 +2093,24 @@ func (es *EditorService) RetryBlockJob(uuid, id string) error {
 	}
 	es.DispatchJobIfNeeded(uuid, id)
 	return nil
+}
+
+// ownJobRunner is the top-level block id of the session open under uuid, and
+// its kind, when that kind runs its own job (block.OwnJobRunner); false
+// otherwise, an element of a block included.
+func (es *EditorService) ownJobRunner(uuid, id string) (domain.SieveBlock, block.OwnJobRunner, bool) {
+	s := es.sessionFor(uuid)
+	if s == nil {
+		return domain.SieveBlock{}, nil, false
+	}
+	for _, blk := range s.blocks() {
+		if blk.ID != id {
+			continue
+		}
+		runner, ok := block.GlobalRegistry().Get(blk.Kind).(block.OwnJobRunner)
+		return blk, runner, ok
+	}
+	return domain.SieveBlock{}, nil, false
 }
 
 // IsChat reports whether the session open under uuid is a chat.

@@ -905,6 +905,20 @@ type SteadyAttrs interface {
 	SteadyAttrs() map[string]interface{}
 }
 
+// OwnJobRunner is the optional capability of a kind whose blocks run their own
+// job when held by a session that holds no jobs: RetryOwnJob runs blk's job in
+// container uuid again, or says why it cannot.
+type OwnJobRunner interface {
+	RetryOwnJob(uuid string, blk domain.SieveBlock) error
+}
+
+// AIAbilities is the optional capability of a kind that roots a block container
+// an AI can do things with: AIAbilities are their ability words, offered while
+// an AI is configured.
+type AIAbilities interface {
+	AIAbilities() []string
+}
+
 // UnshownText is the optional capability a processor implements when its
 // block holds text that a text service reads, but whose view cannot show a
 // place in that text: a session holding such a block open offers nothing that

@@ -2576,7 +2576,8 @@ func BenchmarkNotebooks_SearchContent(b *testing.B) {
 }
 
 // A notebook opens read-only: a patch, a retry and a replace aimed at one of its pages or at a block of a
-// page's transcript are refused and change nothing, and find is not offered in it.
+// page's transcript are refused and change nothing, and find is not offered in it. A page's retry is its
+// kind's to answer, which refuses it here, with nothing to transcribe with.
 func TestNotebooks_RefuseEditsAtAPageOrATranscriptBlock(t *testing.T) {
 	rig := newInkRig(t, nil)
 	svc := rig.svc
@@ -2624,8 +2625,12 @@ func TestNotebooks_RefuseEditsAtAPageOrATranscriptBlock(t *testing.T) {
 				return es.ReplaceText(uuid, domain.TextEdit{BlockID: id, Quote: "2400", Replacement: "2500", Grain: domain.GrainLiteral})
 			}},
 		} {
-			if err := verb.do(target.id); !errors.Is(err, editor.ErrNotDocument) {
-				t.Errorf("%s at %s: %v, want ErrNotDocument", verb.name, target.name, err)
+			want := editor.ErrNotDocument
+			if verb.name == "retry" && target.name == "a page" {
+				want = ErrNoTranscriber
+			}
+			if err := verb.do(target.id); !errors.Is(err, want) {
+				t.Errorf("%s at %s: %v, want %v", verb.name, target.name, err, want)
 			}
 		}
 	}
