@@ -1273,6 +1273,7 @@ Candidate is one hit of a search, and the one hit type every consumer reads: wha
 | `tags` | `[]string` | no |  |
 | `modified` | `string` | no |  |
 | `matched` | `domain.SearchFields` | no |  |
+| `at` | `string` | no |  |
 
 ### `domain.JobInfo`
 

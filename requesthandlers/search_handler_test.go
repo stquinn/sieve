@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -184,7 +185,9 @@ func TestSearchHandler_QuickSwitcherMarksWhatIsOpen(t *testing.T) {
 }
 
 // Through the search the composition root builds, the sidebar search finds a notebook by its name,
-// a word of its summary and a keyword, and the quick switcher lists it.
+// a word of its summary and a keyword, and the quick switcher lists it. A hit found in a page's
+// transcript opens at that page with the query, escaped for the script it is written into; a hit
+// found otherwise opens the notebook as a whole.
 func TestSearchHandler_FindsANotebook(t *testing.T) {
 	srv, sp := newInkServer(t)
 	c, err := sp.Containers.Create(ink.KindDigitalNote, map[string]interface{}{"title": "Untitled 05/11"})
@@ -208,5 +211,18 @@ func TestSearchHandler_FindsANotebook(t *testing.T) {
 		if !strings.Contains(body, opens) || !strings.Contains(body, "Kitchen plans") || !strings.Contains(body, tc.badge) {
 			t.Errorf("%s lacks the notebook:\n%s", tc.path, body)
 		}
+	}
+
+	const page = "019a0000-0000-7000-8000-000000000031"
+	if _, err := sp.Containers.Update(c.UUID(), func(b *domain.SieveBlock) {
+		b.Attrs["note"] = map[string]interface{}{"pages": []interface{}{map[string]interface{}{"id": page,
+			ink.AttrTranscript: []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"content": "the joiner's a < b rule"}}}}}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	body := getBody(t, srv, "/ui/views/sidebar/search?list_only=true&q="+url.QueryEscape("joiner's a < b"))
+	at := domain.NewLeafAddress(c.UUID(), page).String()
+	if want := "openAddress(&#34;" + at + "&#34;, &#34;joiner&#39;s a \\u003c b&#34;)"; !strings.Contains(body, want) || strings.Contains(body, opens) {
+		t.Errorf("a hit in a transcript does not open at its page with the query, want %s:\n%s", want, body)
 	}
 }

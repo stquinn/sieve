@@ -1930,7 +1930,7 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 			var got []string
 			for _, hit := range hits {
 				got = append(got, hit.Container())
-				if hit.Kind != KindDigitalNote || hit.Type != "" || fmt.Sprint(hit.Matched) != fmt.Sprint(tc.matched) || hit.Detail != "Note Air" {
+				if hit.Kind != KindDigitalNote || hit.Type != "" || fmt.Sprint(hit.Matched) != fmt.Sprint(tc.matched) || hit.Detail != "Note Air" || hit.At != "" {
 					t.Errorf("hit %+v", hit)
 				}
 			}
@@ -2060,12 +2060,13 @@ func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
 		name     string
 		criteria domain.SearchCriteria
 		detail   string
+		at       byte
 	}{
-		{"a word in page 2", domain.SearchCriteria{Terms: "2400", Fields: content}, "Page 2, Measurements · The worktop is 2400 by 600"},
-		{"a stale transcript", domain.SearchCriteria{Terms: "older reading", Fields: content}, "Page 3 · an older reading"},
-		{"content not asked for", domain.SearchCriteria{Terms: "2400", Fields: domain.SearchFields{domain.SearchName}}, ""},
-		{"an attr name", domain.SearchCriteria{Terms: AttrTranscriptStatus, Fields: content}, ""},
-		{"a block id", domain.SearchCriteria{Terms: measured.ID, Fields: content}, ""},
+		{"a word in page 2", domain.SearchCriteria{Terms: "2400", Fields: content}, "Page 2, Measurements · The worktop is 2400 by 600", 2},
+		{"a stale transcript", domain.SearchCriteria{Terms: "older reading", Fields: content}, "Page 3 · an older reading", 3},
+		{"content not asked for", domain.SearchCriteria{Terms: "2400", Fields: domain.SearchFields{domain.SearchName}}, "", 0},
+		{"an attr name", domain.SearchCriteria{Terms: AttrTranscriptStatus, Fields: content}, "", 0},
+		{"a block id", domain.SearchCriteria{Terms: measured.ID, Fields: content}, "", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hits := router.Search(tc.criteria)
@@ -2076,7 +2077,10 @@ func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
 				return
 			}
 			if len(hits) != 1 || hits[0].Container() != uuid || hits[0].Detail != tc.detail || !hits[0].Matched.Has(domain.SearchContent) {
-				t.Errorf("hits %+v", hits)
+				t.Fatalf("hits %+v", hits)
+			}
+			if want := domain.NewLeafAddress(uuid, page(tc.at).String()).String(); hits[0].At != want || hits[0].URI != domain.NewContainerAddress(uuid).String() {
+				t.Errorf("a content hit is at %q with URI %q, want at %q in the notebook", hits[0].At, hits[0].URI, want)
 			}
 		})
 	}
@@ -2576,7 +2580,7 @@ func BenchmarkNotebooks_SearchContent(b *testing.B) {
 }
 
 // A notebook opens read-only: a patch, a retry and a replace aimed at one of its pages or at a block of a
-// page's transcript are refused and change nothing, and find is not offered in it. A page's retry is its
+// page's transcript are refused and change nothing, and find is offered in it while replace is not. A page's retry is its
 // kind's to answer, which refuses it here, with nothing to transcribe with.
 func TestNotebooks_RefuseEditsAtAPageOrATranscriptBlock(t *testing.T) {
 	rig := newInkRig(t, nil)
@@ -2637,7 +2641,7 @@ func TestNotebooks_RefuseEditsAtAPageOrATranscriptBlock(t *testing.T) {
 	if v := stored(); v != version {
 		t.Errorf("a refused edit wrote the notebook: version %d → %d", version, v)
 	}
-	if abilities := engine.AbilitiesOf(uuid); abilities == nil || abilities[domain.FeatureFind] {
-		t.Errorf("abilities in a notebook = %v, want find not offered", abilities)
+	if abilities := engine.AbilitiesOf(uuid); !abilities[domain.FeatureFind] || abilities[domain.AbilityReplace] {
+		t.Errorf("abilities in a notebook = %v, want find and not replace", abilities)
 	}
 }
