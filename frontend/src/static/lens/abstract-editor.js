@@ -689,6 +689,9 @@ export class AbstractEditor extends Lens {
    *  @returns {{current:number,total:number}} */
   findStep(delta) { return this.#surface ? this.#surface.findStep(delta) : { current: 0, total: 0 } }
 
+  /** Brings the match the reader is standing on into view, without stepping. */
+  showFindMark() { if (this.#surface) this.#surface.showFindMark() }
+
   /** The match the reader is standing on, as the anchor a replace is spent
    *  through — `replaceText` takes exactly this.
    *  @returns {Record<string, any>|null} */

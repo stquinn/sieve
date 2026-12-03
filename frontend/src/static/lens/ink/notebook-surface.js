@@ -39,6 +39,7 @@ import { ButtonGroup, ToolbarButton, ToolbarLabel, ToolbarPlace, ToolbarSelect }
 import { MarkDelivery } from '../mark-delivery.js'
 import { InkPlace } from './ink-place.js'
 import { InkSheet } from './ink-sheet.js'
+import { KeptInView } from './kept-in-view.js'
 import { NotePager } from './note-pager.js'
 
 /** @typedef {import('../../contract/ink-container-provider.js').InkContainerProvider} InkContainerProvider */
@@ -167,6 +168,7 @@ export class NotebookSurface extends AbstractSurface {
   /** @type {string} the mode shown, one of Mode */ #mode
   /** @type {boolean} between mount and unmount */ #mounted = false
   /** @type {HTMLElement} */ #root
+  /** @type {KeptInView} the place in the transcript the reader was last taken to */ #kept
   /** @type {HTMLElement} what the transcript side says while no page is shown */ #empty
   /** @type {HTMLElement} */ #emptyNotice
   /** @type {SyncingPanel} shown in place of the empty notice while the note syncs */ #syncing = new SyncingPanel()
@@ -227,6 +229,7 @@ export class NotebookSurface extends AbstractSurface {
     }
     this.#root = this.#el('div', 'ink-page ink-page--reader')
     this.#root.tabIndex = 0
+    this.#kept = new KeptInView(this.#root)
     this.#empty = this.#el('div', 'ink-notebook__empty')
     this.#emptyNotice = this.#el('p', 'ink-notebook__notice')
     this.#emptyNotice.textContent = NO_PAGES
@@ -248,6 +251,7 @@ export class NotebookSurface extends AbstractSurface {
     const M = NotebookSurface.Mode
     if (mode !== M.PAGE && mode !== M.TRANSCRIPT) return false
     if (mode === this.#mode) return true
+    this.#kept.release()
     const leaving = this.#scroller()
     if (leaving) this.#scroll[this.#mode] = { left: leaving.scrollLeft, top: leaving.scrollTop }
     this.#mode = mode
@@ -289,8 +293,24 @@ export class NotebookSurface extends AbstractSurface {
    */
   findStep(delta) {
     const at = this.#find.current()
-    if (delta > 0 && at && !this.#onScreen(at.blockId)) return this.#find.showCurrent()
-    return this.#find.step(delta)
+    const position = delta > 0 && at && !this.#onScreen(at.blockId) ? this.#find.showCurrent() : this.#find.step(delta)
+    this.#keepFound()
+    return position
+  }
+
+  /** @override */
+  showFindMark() {
+    this.#find.showCurrent()
+    this.#keepFound()
+  }
+
+  /** Keeps the current find mark, which a step has just shown, in view until the result it is in is replaced. */
+  #keepFound() {
+    const found = this.#find.current()
+    if (!found) return
+    this.#kept.keep(this.#blocksElement(), () => {
+      if (this.#find.current() === found) this.#find.showCurrent()
+    })
   }
 
   /** @override @returns {Record<string, any>|null} the current find mark, with its block's id */
@@ -612,17 +632,34 @@ export class NotebookSurface extends AbstractSurface {
     if (seek) this.#seek(seek)
   }
 
+  /** @returns {HTMLElement|null} the element holding a row for each block of the page shown's transcript */
+  #blocksElement() {
+    const scroller = this.#page ? this.#page.transcriptElement : null
+    return scroller ? scroller.querySelector('.ink-transcript__blocks') : null
+  }
+
   /** Scrolls the transcript shown to the first of its blocks whose text holds `text`, ignoring case,
-   *  else to its top. @param {string} text */
+   *  and keeps it in view, else to its top. A block's text is what find would mark in it, so a
+   *  diagram is found by its script. @param {string} text */
   #seek(text) {
     const page = this.#page
     const scroller = page ? page.transcriptElement : null
-    if (this.#mode !== NotebookSurface.Mode.TRANSCRIPT || !scroller) return
+    const blocks = this.#blocksElement()
+    if (this.#mode !== NotebookSurface.Mode.TRANSCRIPT || !page || !scroller || !blocks) return
     const sought = text.toLowerCase()
-    const rows = [...scroller.querySelectorAll('.ink-transcript__blocks > [data-kind]')]
-    const found = rows.find((row) => String(row.textContent).toLowerCase().includes(sought))
-    if (found) VerticalScroll.into(found, 'center')
-    else scroller.scrollTop = 0
+    const at = page.transcript.findIndex((e) => {
+      const drawer = this.#drawn.of(String((e.attrs && e.attrs.id) || ''))
+      return !!drawer && String(drawer.markedText || '').toLowerCase().includes(sought)
+    })
+    const row = at < 0 ? null : blocks.children[at]
+    if (row) {
+      const show = () => VerticalScroll.into(row, 'center')
+      show()
+      this.#kept.keep(blocks, show)
+      return
+    }
+    this.#kept.release()
+    scroller.scrollTop = 0
   }
 
   /**
@@ -787,12 +824,13 @@ export class NotebookSurface extends AbstractSurface {
     return this.#mode === NotebookSurface.Mode.TRANSCRIPT && this.#shown !== null && this.#pageOf(blockId) === this.#shown
   }
 
-  /** Turns to the page whose transcript holds `blockId` and shows the transcript, through the lens
-   *  so the mode is recorded. @param {string} blockId */
+  /** Shows the transcript, through the lens so the mode is recorded, and turns to the page whose
+   *  transcript holds `blockId`. The transcript comes first, so the sheet keeps the page it last
+   *  drew. @param {string} blockId */
   #bring(blockId) {
     const page = this.#pageOf(blockId)
-    if (page !== null && page !== this.#shown) this.#show(page)
     if (this.#mode !== NotebookSurface.Mode.TRANSCRIPT) this.#host.setMode(NotebookSurface.Mode.TRANSCRIPT)
+    if (page !== null && page !== this.#shown) this.#show(page)
   }
 
   /** @returns {number} the index of the page shown; -1 when none is */
@@ -841,6 +879,7 @@ export class NotebookSurface extends AbstractSurface {
   #dropPage() {
     const page = this.#page
     this.#page = null
+    this.#kept.release()
     if (!page) return
     this.#root.insertBefore(this.#sheet.element, this.#empty)
     page.destroy()

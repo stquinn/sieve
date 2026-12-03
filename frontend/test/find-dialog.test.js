@@ -22,6 +22,7 @@ function fakeEditor(position = { current: 0, total: 0 }, abilities = { [Ability.
     position: position,
     findPosition: vi.fn(function () { return this.position }),
     findStep: vi.fn(),
+    showFindMark: vi.fn(),
     currentFindMark: vi.fn(function () {
       return this.position.total ? { blockId: 'b1', quote: 'the', occurrence: 0, grain: 'literal' } : null
     }),
@@ -72,8 +73,12 @@ const countText = () => /** @type {HTMLElement} */ (document.querySelector('.edi
 const press = (el, key, mods = {}) =>
   el.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: key, bubbles: true, cancelable: true }, mods)))
 
-beforeEach(() => { vi.useFakeTimers(); document.body.innerHTML = '' })
-afterEach(() => { vi.useRealTimers() })
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (/** @type {() => void} */ fn) => setTimeout(fn, 16))
+  document.body.innerHTML = ''
+})
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 describe('FindDialog — switching the feature on and off', () => {
   it('opening sends the search on the container that is open, without waiting for a debounce', () => {
@@ -216,6 +221,58 @@ describe('FindDialog — switching the feature on and off', () => {
     const { dialog, ws } = staged()
     ws.activate(null)
     expect(() => { dialog.open(); dialog.next(); dialog.replaceOne(); dialog.replaceAll(); dialog.close() }).not.toThrow()
+  })
+})
+
+describe('FindDialog — a text sought at an open', () => {
+  const FOUND = Object.freeze({ type: 'marks-changed', feature: Feature.FIND })
+  /** The frames sent on a mount, as [enabled, term]. @param {any} mount */
+  const sent = (mount) => mount.setFeature.mock.calls.map((/** @type {any[]} */ c) => [c[1], c[2].term])
+
+  it('under a closed bar is searched for, shown once when found, and switched off after a while', () => {
+    const { dialog, editor, mount } = staged()
+    dialog.containerPresented(' transaction ')
+    expect([dialog.isOpen, sent(mount)]).toEqual([false, [[true, 'transaction']]])
+    editor.emit(FOUND)
+    vi.advanceTimersByTime(100)
+    expect(editor.showFindMark).not.toHaveBeenCalled()
+    editor.position = { current: 1, total: 2 }
+    editor.emit(FOUND)
+    editor.emit(FOUND)
+    vi.advanceTimersByTime(100)
+    expect(editor.showFindMark).toHaveBeenCalledTimes(1)
+    expect(editor.findStep).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(3000)
+    expect(sent(mount)).toEqual([[true, 'transaction'], [false, undefined]])
+  })
+
+  it('becomes the term of an open bar, searched afresh and left on', () => {
+    const { dialog, editor, mount } = staged()
+    dialog.open()
+    termInput().value = 'transaction'
+    mount.setFeature.mockClear()
+    dialog.containerPresented('transaction')
+    expect(sent(mount)).toEqual([[false, undefined], [true, 'transaction']])
+    editor.position = { current: 1, total: 2 }
+    editor.emit(FOUND)
+    vi.advanceTimersByTime(5000)
+    expect([termInput().value, countText()]).toEqual(['transaction', '1 of 2'])
+    expect(editor.showFindMark).toHaveBeenCalledTimes(1)
+    expect(sent(mount)).toHaveLength(2)
+  })
+
+  it('found too late, or after the reader has gone on typing, moves nothing', () => {
+    const { dialog, editor } = staged()
+    dialog.containerPresented('transaction')
+    vi.advanceTimersByTime(3001)
+    editor.position = { current: 1, total: 2 }
+    editor.emit(FOUND)
+    dialog.open()
+    dialog.containerPresented('transaction')
+    termInput().dispatchEvent(new Event('input'))
+    editor.emit(FOUND)
+    vi.advanceTimersByTime(1000)
+    expect(editor.showFindMark).not.toHaveBeenCalled()
   })
 })
 

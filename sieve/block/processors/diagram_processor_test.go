@@ -197,9 +197,9 @@ func TestDiagramProcessor_NormalisedText(t *testing.T) {
 			want:  []domain.TextSegment{{Text: source, Class: domain.TextClassCode}},
 		},
 		{
-			name:  "no script while the picture shows",
+			name:  "the script while the picture shows",
 			attrs: map[string]interface{}{"source": source, "mode": "render"},
-			want:  nil,
+			want:  []domain.TextSegment{{Text: source, Class: domain.TextClassCode}},
 		},
 		{
 			name:  "a title is not text in edit: no renderer shows it",
@@ -209,7 +209,7 @@ func TestDiagramProcessor_NormalisedText(t *testing.T) {
 		{
 			name:  "a title is not text while the picture shows",
 			attrs: map[string]interface{}{"source": source, "title": "Recieving pipeline", "mode": "render"},
-			want:  nil,
+			want:  []domain.TextSegment{{Text: source, Class: domain.TextClassCode}},
 		},
 		{
 			name:  "a sourceless diagram in edit still bears its one segment",

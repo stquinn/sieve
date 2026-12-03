@@ -1301,6 +1301,30 @@ walk are the backend's result, held by the lens's `MarkCursor`. A new search
 stands on its first match (`1 of N`); a result arriving never scrolls, only
 `next`/`prev` do. `next` and `prev` do nothing where the container does not
 offer `find`, and a bar left open does not arm such a container on a tab change.
+A bar left open searches any other container the reader goes to for the term in
+it, as soon as that container has loaded.
+
+**Find searches the text a block can show**: prose, code, a log, a diagram's
+script, a web clip's address, title and content, a link card's site, title,
+description and address, an image's description, and a reference's title and
+summary or its quote. Text that is not showing (an image description that is off,
+a closed reference summary, the script of a diagram showing its picture) opens
+while a match that `next`, `prev` or a followed search result brought the reader
+to is in it, and closes when they move on. Nothing is saved and no mode changes,
+and neither takes focus. Writing in a script opened that way puts the diagram in
+edit mode, the caret where it is, so it stays open; `Render` closes it.
+
+**Replace writes prose, code and a diagram's script in a note**, a script that is
+not showing included. Every other kind is read and never written, as is anything
+inside an AI block; a chat and a notebook offer no Replace.
+
+**A sidebar search result found in the content** of a note, a buffer or a chat
+opens it with the first match in view. Find does it: once the container has
+loaded and the reader's place is restored, it is searched for the query, and the
+first match is shown as `next` would show it, without stepping. An open bar takes
+the query as its term and reads `1 of N`; a closed one stays closed, and the
+marks go after 3 seconds. Where find has no match, the container opens where the
+reader left it. An ordinary tab switch scrolls to no match.
 
 **The bar's own keys never reach the editor.** Enter (next), Shift+Enter
 (previous) and Escape (close) are handled on the bar's own inputs, which live

@@ -16,6 +16,7 @@ import { expandButton } from './header-bar.js'
 import { expandBlock } from '../ui/media-lightbox.js'
 import { resolveImageSrc } from './asset-urls.js'
 import { registerBlockRenderer } from './block-kinds.js'
+import { TextHighlights } from './text-highlights.js'
 
 /** @typedef {{ id?: string, src?: string, title?: string, alt?: string, summary?: string, width?: string, height?: string, status?: string, createdAt?: string|null, error?: string, showSummary?: boolean }} SmartImagePayload */
 /** @typedef {'both' | 'x' | 'y'} ResizeAxis */
@@ -54,6 +55,8 @@ export class SmartImageRenderer extends BlockRenderer {
   /** @type {HTMLButtonElement|null} */ #expandBtn = null
   /** @type {string} */ #lastSrc = ''
   /** @type {boolean} */ #loadFailed = false
+  /** @type {TextHighlights} */ #highlights = new TextHighlights()
+  /** @type {boolean} is the description open because a revealed match is in it */ #foundInSummary = false
 
   /** @returns {DocumentFragment} */
   buildBody() {
@@ -199,10 +202,10 @@ export class SmartImageRenderer extends BlockRenderer {
     if (img.complete) this.#fillIfSizeless()
 
     // showSummary is a PERSISTED attribute, so a block re-opens as it was left.
-    const summaryText = (payload.summary || '').trim()
     if (this.#summary) {
-      this.#summary.textContent = summaryText
-      this.#summary.classList.toggle('smart-image-summary--shown', !!(payload.showSummary && summaryText))
+      this.#summary.textContent = (payload.summary || '').trim()
+      this.#syncSummary()
+      this.#highlights.redraw()
     }
 
     const state = StatusBadge.classify(payload.status, payload.createdAt, payload.id)
@@ -218,6 +221,40 @@ export class SmartImageRenderer extends BlockRenderer {
       badge.textContent = ''
       badge.className = 'smart-image-status'
     }
+  }
+
+  /** Shows the description when the block is set to show it, or while a match
+   *  revealed in it is current. */
+  #syncSummary() {
+    const summary = this.#summary
+    if (!summary) return
+    const payload = /** @type {SmartImagePayload} */ (this.block.payload)
+    summary.classList.toggle('smart-image-summary--shown', !!summary.textContent && (!!payload.showSummary || this.#foundInSummary))
+  }
+
+  /** @override — over the description. @param {string} feature
+   *  @param {ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>} marks */
+  setTextMarks(feature, marks) {
+    this.#highlights.draw(feature, { [TextHighlights.TextClass.CAPTION]: this.#summary }, marks)
+    if (!marks.length) this.#openForMatch(false)
+  }
+
+  /** @override — a description not shown is open while a match revealed in it is
+   *  current. @param {string} feature @param {number|null} index @param {boolean} reveal */
+  showCurrentMark(feature, index, reveal) {
+    const inSummary = this.#highlights.classOf(feature, index) === TextHighlights.TextClass.CAPTION
+    this.#openForMatch(inSummary && (reveal || this.#foundInSummary))
+    this.#highlights.showCurrent(feature, index, reveal, this.root)
+  }
+
+  /** @override @returns {string} */
+  get markedText() { return (this.#summary && this.#summary.textContent) || '' }
+
+  /** @param {boolean} open */
+  #openForMatch(open) {
+    if (open === this.#foundInSummary) return
+    this.#foundInSummary = open
+    this.#syncSummary()
   }
 
   /**
@@ -327,7 +364,11 @@ export class SmartImageRenderer extends BlockRenderer {
     }
   }
 
-  // destroy(): base no-op — resize listeners live on `window` only during a drag.
+  /** Resize listeners live on `window` only during a drag, so there are none to remove. */
+  destroy() {
+    this.#highlights.clear()
+    super.destroy()
+  }
 }
 
 registerBlockRenderer('smart-image', () => SmartImageRenderer)

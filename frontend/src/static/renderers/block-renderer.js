@@ -257,6 +257,10 @@ export class BlockRenderer {
    */
   showCurrentMark(feature, index, reveal) {}
 
+  /** The drawn text its marks are found in, without its chrome; '' for a
+   *  renderer that draws no text. @returns {string} */
+  get markedText() { return '' }
+
   /**
    * The plain text a consumer copies for this block: the kind's own
    * bodyMarkdown() when it exposes one, else ''. Kinds with a cleaner raw value

@@ -130,6 +130,10 @@ export class AbstractSurface {
   /** @param {number} _delta @returns {{current:number,total:number}} */
   findStep(_delta) { return { current: 0, total: 0 } }
 
+  /** Brings the find mark the reader stands on into view without moving the
+   *  reader to another. Base surfaces draw none. */
+  showFindMark() {}
+
   /** @returns {Record<string, any>|null} */
   currentFindMark() { return null }
 

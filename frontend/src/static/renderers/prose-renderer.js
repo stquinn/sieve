@@ -44,6 +44,9 @@ export class ProseRenderer extends BlockRenderer {
   /** @override @param {string} feature @param {number|null} index @param {boolean} reveal */
   showCurrentMark(feature, index, reveal) { this.#highlights.showCurrent(feature, index, reveal, this.root) }
 
+  /** @override @returns {string} */
+  get markedText() { return this.#contentEl ? this.#contentEl.textContent || '' : '' }
+
   destroy() {
     this.#highlights.clear()
     super.destroy()

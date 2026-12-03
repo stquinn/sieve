@@ -89,8 +89,8 @@ overrides it. `Workspace.openAddress(uri, seek)` hands it `OpenTarget.blockId` a
 open causes, before the lens is presented again. `seek`, optional, is the text the opener is looking
 for at the leaf (a quote's text), passed from the opener to the lens unread; a lens may use it to
 choose what at the leaf to bring into view, and may ignore it. `DigitalNoteLens` reveals a page in
-either mode, asked before its pages are known or after, and ignores `seek`. `ChatLens` reveals an
-exchange (below).
+either mode, asked before its pages are known or after, and with `seek` its transcript at the text.
+`ChatLens` reveals an exchange (below).
 
 ### The editor hierarchy
 
@@ -158,11 +158,16 @@ and holds once the page the reader is on, the pager, the unseen marks and the se
 - Find: the surface holds one `MarkDelivery` over the `DrawnBlocks` it hands each page's renderer,
   so the count covers every page and a page drawn later is handed its marks. Its `bring` turns to the
   page whose `transcript` holds the block and shows the transcript through the lens's `setMode`
-  (`NotebookSurfaceHost`). A step forward from a mark not on screen (the transcript not showing,
-  or another page shown) calls `showCurrent` instead of moving on.
+  (`NotebookSurfaceHost`), the transcript first so the sheet keeps the page it last drew. A step
+  forward from a mark not on screen (the transcript not showing, or another page shown) calls `showCurrent` instead of moving on.
 - `reveal(leaf, seek)`: with `seek` on a page with a transcript, the lens shows the transcript and the
-  surface scrolls to the first block whose text holds it, ignoring case (the top when none does);
-  asked before a surface is presented, `_defaultMode` is then the transcript, once.
+  surface scrolls to the first block whose `markedText` (the text find marks, so a diagram's
+  script) holds it, ignoring case (the top when none does). The surface presented next is
+  taken there too, once: with none showing whenever that is, over one showing within
+  `REVEAL_OWED_MS`, as `ChatLens` does.
+- `kept-in-view.js` — `KeptInView` shows the place a seek or a find step went to again each time the
+  transcript changes size (a diagram drawn late), until the reader's first gesture, another page or
+  another mode.
 - `InkPlace.describe` gives the page shown as the selection's `address`
   (`sieve://{note}/{page}`), so a command reads that page.
 

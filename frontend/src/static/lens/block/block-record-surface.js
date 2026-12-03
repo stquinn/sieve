@@ -86,6 +86,9 @@ export class BlockRecordSurface extends AbstractSurface {
    */
   findStep(delta) { return this.#find.step(delta) }
 
+  /** @override */
+  showFindMark() { this.#find.showCurrent() }
+
   /** @override @returns {Record<string, any>|null} the current find mark, with its block's id */
   currentFindMark() {
     const at = this.#find.current()

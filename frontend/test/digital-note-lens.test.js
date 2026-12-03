@@ -1645,15 +1645,24 @@ describe('DigitalNoteLens', () => {
     describe('find across the pages, and a page revealed at the text sought', () => {
       /** @param {string} id @param {string} content */
       const prose = (id, content) => ({ kind: 'prose', attrs: { id, content } })
-      /** Pages p1 and p3 transcribed, p3 holding two of the word; p2 not. */
+      /** Pages p1, p3 and p4 transcribed, p3 holding two of the word and p4 a diagram scripted with it; p2 not. */
       const PAGES = Object.freeze({
         p1: transcribed('ready', { transcript: [prose('a1', 'the kitchen tiles')] }),
         p3: transcribed('ready', { transcript: [prose('c1', 'nothing here'), prose('c2', 'the kitchen sink'), prose('c3', 'kitchen again')] }),
+        p4: transcribed('ready', { transcript: [
+          { kind: 'diagram', attrs: { id: 'd1', diagramType: 'mermaid', mode: 'render', source: 'flowchart TD; A[Kitchen] --> B' } }, prose('d2', 'the kitchen door'),
+        ] }),
       })
       const kitchen = () => [FakeHighlights.mark('kitchen', 0, 'prose')]
       const RESULT = Object.freeze({ count: 3, blocks: [{ blockId: 'a1', marks: kitchen() }, { blockId: 'c2', marks: kitchen() }, { blockId: 'c3', marks: kitchen() }] })
       /** @param {Parameters<typeof presented>[0]} [opts] */
-      const notebook = (opts = {}) => presented({ ids: ['p1', 'p2', 'p3'], transcribed: PAGES, ...opts })
+      const notebook = (opts = {}) => presented({ ids: ['p1', 'p2', 'p3', 'p4'], transcribed: PAGES, ...opts })
+      /** @returns {Element[]} each element scrolled to from now on, once however often it is brought back */
+      const scrolls = () => {
+        /** @type {Element[]} */ const scrolled = []
+        vi.spyOn(VerticalScroll, 'into').mockImplementation((el) => { if (el && scrolled.at(-1) !== el) scrolled.push(el) })
+        return scrolled
+      }
       /** @param {any} shown @returns {[string, string|null]} */
       const where = (shown) => [shown.lens.mode, shown.surface.shownPage]
 
@@ -1697,17 +1706,63 @@ describe('DigitalNoteLens', () => {
         ['over an open notebook, the text on the page', false, 'p3', 'sink', NotebookSurface.Mode.TRANSCRIPT, 'c2'],
         ['over an open notebook, the text not on the page', false, 'p3', 'nowhere', NotebookSurface.Mode.TRANSCRIPT, ''],
         ['over an open notebook, a page with no transcript', false, 'p2', 'kitchen', NotebookSurface.Mode.PAGE, ''],
+        ['to a diagram whose script is the first to hold the text', true, 'p4', 'kitchen', NotebookSurface.Mode.TRANSCRIPT, 'd1'],
       ])('reveals a page with a seek %s', async (_name, early, page, seek, mode, block) => {
-        /** @type {string[]} */ const scrolled = []
-        vi.spyOn(VerticalScroll, 'into').mockImplementation((el) => { scrolled.push(String(el?.textContent)) })
+        const scrolled = scrolls()
         const shown = early ? await notebook({ reveal: page, seek }) : await notebook()
         if (!early) {
           shown.lens.reveal(page, seek)
           await settle()
         }
         expect(where(shown)).toEqual([mode, page])
-        const sought = /** @type {any} */ (PAGES)[page]?.transcript.find((/** @type {any} */ b) => b.attrs.id === block)
-        expect(scrolled).toEqual(sought ? [expect.stringContaining(sought.attrs.content)] : [])
+        const sought = /** @type {any} */ (PAGES)[page]?.transcript.findIndex((/** @type {any} */ b) => b.attrs.id === block) ?? -1
+        expect(scrolled.map((el) => Array.from(/** @type {Element} */ (el.parentElement).children).indexOf(el))).toEqual(sought < 0 ? [] : [sought])
+      })
+
+      it.each([
+        ['at once, at the text', 0, true],
+        ['later, where the reader is', DigitalNoteLens.REVEAL_OWED_MS + 1, false],
+      ])('a notebook revealed while open is presented again %s', async (_name, after, again) => {
+        const scrolled = scrolls()
+        const shown = await notebook()
+        const now = Date.now()
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+        shown.lens.reveal('p3', 'sink')
+        clock.mockReturnValue(now + after)
+        await shown.lens.presentMode('wysiwyg', shown.root)
+        await settle()
+        expect([shown.lens.mode, /** @type {NotebookSurface} */ (shown.lens.surface).shownPage]).toEqual([NotebookSurface.Mode.TRANSCRIPT, 'p3'])
+        expect(scrolled.map((el) => el.isConnected)).toEqual(again ? [false, true] : [false])
+      })
+
+      it.each([
+        ['a seek', (/** @type {any} */ shown) => shown.lens.reveal('p3', 'sink')],
+        ['a find step', (/** @type {any} */ shown) => { shown.lens.onMarkResult('find', RESULT); shown.lens.findStep(-1) }],
+      ])('keeps the place %s went to in view as the transcript grows, until the reader moves', async (_name, go) => {
+        const resizes = new Resizes()
+        resizes.install()
+        new FakeHighlights().install()
+        const shown = await notebook()
+        const into = vi.spyOn(VerticalScroll, 'into').mockImplementation(() => {})
+        const toBox = vi.spyOn(VerticalScroll, 'toBox').mockImplementation(() => {})
+        const count = () => into.mock.calls.length + toBox.mock.calls.length
+        go(shown)
+        const blocks = /** @type {HTMLElement} */ (shown.root.querySelector('.ink-transcript__blocks'))
+        expect(count()).toBe(1)
+        resizes.resize(blocks, 600, 900)
+        expect(count()).toBe(2)
+        blocks.dispatchEvent(new Event('wheel', { bubbles: true }))
+        resizes.resize(blocks, 600, 1200)
+        expect(count()).toBe(2)
+      })
+
+      it('steps out of Page view without drawing the ink of the page it turns to', async () => {
+        const shown = await notebook()
+        shown.lens.onMarkResult('find', { count: 1, blocks: [{ blockId: 'c2', marks: kitchen() }] })
+        shown.lens.findStep(1)
+        await settle()
+        expect([where(shown), shown.surface.sheet.shown]).toEqual([[NotebookSurface.Mode.TRANSCRIPT, 'p3'], 'p1'])
+        expect(shown.provider.calls.filter((c) => c.startsWith('loadPage'))).toEqual(['loadPage p1'])
       })
 
       it('opens at a page revealed with a seek over the mode the reader left the note in', async () => {

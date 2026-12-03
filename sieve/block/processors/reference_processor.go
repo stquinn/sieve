@@ -826,3 +826,33 @@ func (p *ReferenceProcessor) MarkdownRepresentation(blk domain.SieveBlock, uuid 
 	}
 	return "[" + p.label(blk.Attrs, uri) + "](" + href + ")"
 }
+
+// The slots a reference's text lives in, as its segments' locators name them.
+const (
+	ReferenceLabelLocator   = "label"
+	ReferenceSummaryLocator = "summary"
+	ReferenceQuoteLocator   = "quote"
+)
+
+// NormalisedText makes a reference a TextBearer, READ-ONLY: the quoted text when
+// it is drawn as a quote, else what its chip is called and the summary the chip
+// reveals, which the renderer opens for a match. A reference that only plays a
+// role in a question (RelTarget, RelAttach) and is not drawn as a quote is not
+// drawn as a block, and bears nothing.
+func (p *ReferenceProcessor) NormalisedText(blk *domain.SieveBlock) []domain.TextSegment {
+	if blk == nil {
+		return nil
+	}
+	displayAs, _ := blk.Attrs["displayAs"].(string)
+	quote := strings.TrimSpace(p.faceStr(blk.Attrs, ReferenceQuoteKey))
+	if displayAs == ReferenceDisplayQuote && quote != "" {
+		return []domain.TextSegment{{Locator: ReferenceQuoteLocator, Text: quote, Class: domain.TextClassProse}}
+	}
+	if rel, _ := blk.Attrs["rel"].(string); displayAs == "" && (rel == block.RelTarget || rel == block.RelAttach) {
+		return nil
+	}
+	return []domain.TextSegment{
+		{Locator: ReferenceLabelLocator, Text: p.label(blk.Attrs, p.uri(blk.Attrs)), Class: domain.TextClassLabel},
+		{Locator: ReferenceSummaryLocator, Text: strings.TrimSpace(p.faceStr(blk.Attrs, "summary")), Class: domain.TextClassCaption},
+	}
+}

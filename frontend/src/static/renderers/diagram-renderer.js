@@ -276,6 +276,8 @@ export class DiagramRenderer extends BlockRenderer {
   /** @type {HTMLElement|null} */ #gutter = null
   /** @type {HTMLElement|null} */ #codeEl = null
   /** @type {TextHighlights} */ #highlights = new TextHighlights()
+  /** @type {boolean} is the script shown in the picture's place because a revealed match is in it */ #foundInScript = false
+  /** @type {boolean} is it to stay shown until the mode it was asked to change to arrives */ #keptOpen = false
   /** @type {(() => void)|null} */ #panzoomCleanup = null
   /** @type {{ modeChangedTo: 'edit'|'render' }|null} */ #modeTransition = null
   /** The signature of what #renderBody currently shows, or null before the first
@@ -289,10 +291,43 @@ export class DiagramRenderer extends BlockRenderer {
 
   /** @override @param {string} feature
    *  @param {ReadonlyArray<import('../contract/container-update-listener.js').SieveTextMark>} marks */
-  setTextMarks(feature, marks) { this.#highlights.draw(feature, { [TextHighlights.TextClass.CODE]: this.#codeEl }, marks) }
+  setTextMarks(feature, marks) {
+    // A record's script is in no editor, so nothing else puts it in its element.
+    if (marks.length && this.readOnly && this.#codeEl && !this.#codeEl.textContent) this.#codeEl.textContent = this.#source
+    this.#highlights.draw(feature, { [TextHighlights.TextClass.CODE]: this.#codeEl }, marks)
+    if (!marks.length) this.#openForMatch(false)
+  }
 
-  /** @override @param {string} feature @param {number|null} index @param {boolean} reveal */
-  showCurrentMark(feature, index, reveal) { this.#highlights.showCurrent(feature, index, reveal, this.root) }
+  /** @override — a diagram showing its picture shows its script instead while a
+   *  match revealed in it is current; its mode does not change.
+   *  @param {string} feature @param {number|null} index @param {boolean} reveal */
+  showCurrentMark(feature, index, reveal) {
+    const inScript = this.#highlights.classOf(feature, index) === TextHighlights.TextClass.CODE
+    this.#openForMatch(inScript && (reveal || this.#foundInScript))
+    this.#highlights.showCurrent(feature, index, reveal, this.root)
+  }
+
+  /** @override @returns {string} */
+  get markedText() { return this.#source }
+
+  /** The script as the block holds it. @returns {string} */
+  get #source() { return /** @type {DiagramAttrs} */ (this.block.payload).source || '' }
+
+  /** The reader is writing in the script: one shown for a match becomes the
+   *  diagram's edit mode, so moving on from the match does not hide it. */
+  keepOpen() {
+    if (!this.#foundInScript || this.#keptOpen || this.readOnly) return
+    if (/** @type {DiagramAttrs} */ (this.block.payload).mode === 'edit') return
+    this.#keptOpen = true
+    this.setMode(MODE.EDIT)
+  }
+
+  /** @param {boolean} open */
+  #openForMatch(open) {
+    if (open === this.#foundInScript || this.#keptOpen) return
+    this.#foundInScript = open
+    this.#applyMode(/** @type {DiagramAttrs} */ (this.block.payload), false)
+  }
 
   /**
    * Consume the last mode transition — non-null only when attrs.mode changed on
@@ -334,19 +369,27 @@ export class DiagramRenderer extends BlockRenderer {
     super.update(block)
     const attrs = /** @type {DiagramAttrs} */ (block.payload)
     if (this.#headerBar) this.#headerBar.update(attrs, this)
+    if (prevMode !== attrs.mode) {
+      this.#foundInScript = false
+      this.#keptOpen = false
+    }
     this.#applyMode(attrs)
     this.#modeTransition = prevMode === attrs.mode ? null : { modeChangedTo: attrs.mode }
     this.#highlights.redraw()
   }
 
   /**
-   * MODE → this kind's wire strings. DEFAULT = render.
+   * MODE → this kind's wire strings. DEFAULT = render. Asking for the mode it is
+   * in pushes nothing; render takes away a script shown for a match.
    * @param {string} mode
    */
   setMode(mode) {
     const wire = mode === MODE.EDIT ? 'edit' : 'render'
     const current = /** @type {DiagramAttrs} */ (this.block.payload).mode || 'render'
-    if (wire === current) return
+    if (wire === current) {
+      if (wire === 'render') this.#openForMatch(false)
+      return
+    }
     this._pushAttrs({ mode: wire })
   }
 
@@ -425,7 +468,7 @@ export class DiagramRenderer extends BlockRenderer {
       if ((attrs.source || '').trim()) this._pushAttrs({ source: attrs.source })
       return
     }
-    this.#renderInto(attrs)
+    if (!this.#foundInScript) this.#renderInto(attrs)
   }
 
   /** @returns {HTMLElement} */
@@ -474,19 +517,21 @@ export class DiagramRenderer extends BlockRenderer {
   /**
    * Show the mode's surface and hide the other — never detach either (see this
    * file's header). A RECORD has no editable surface to offer, so read-only
-   * pins the block in render mode whatever its attrs say.
+   * pins the block in render mode whatever its attrs say. A script shown for a
+   * match is shown over either.
    * @param {DiagramAttrs} attrs
+   * @param {boolean} [focus] whether the picture, shown in the script's place, takes focus
    */
-  #applyMode(attrs) {
+  #applyMode(attrs, focus = true) {
     const editBody = this.#editBody
     const renderBody = this.#renderBody
     if (!editBody || !renderBody) return
 
-    if (this.readOnly || attrs.mode === 'render') {
+    if (!this.#foundInScript && (this.readOnly || attrs.mode === 'render')) {
       const comingFromEdit = !editBody.hidden
       editBody.hidden = true
       renderBody.hidden = false
-      if (comingFromEdit) renderBody.focus()
+      if (comingFromEdit && focus) renderBody.focus()
       this.#renderInto(attrs)
     } else {
       renderBody.hidden = true

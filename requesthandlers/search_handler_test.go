@@ -66,11 +66,12 @@ func getBody(t *testing.T, srv *httptest.Server, path string) string {
 // Each finding view asks the search service for what it shows, and renders the
 // hits it is given.
 func TestSearchHandler_EachViewAsksForWhatItShows(t *testing.T) {
-	note, buffer := ident.New(), ident.New()
+	note, buffer, chat := ident.New(), ident.New(), ident.New()
 	hits := []domain.Candidate{
 		{URI: domain.NewContainerAddress(note).String(), Title: "Auth Design", Kind: "note",
 			Detail: "design · the auth flow", Folder: "design", Matched: domain.SearchFields{domain.SearchName, domain.SearchContent}},
 		{URI: domain.NewContainerAddress(buffer).String(), Title: "Scratch", Kind: "buffer"},
+		{URI: domain.NewContainerAddress(chat).String(), Title: "Auth chat", Kind: "chat", Matched: domain.SearchFields{domain.SearchContent}},
 	}
 	all := domain.SearchFields{domain.SearchName, domain.SearchSummary, domain.SearchTags, domain.SearchContent}
 
@@ -99,9 +100,10 @@ func TestSearchHandler_EachViewAsksForWhatItShows(t *testing.T) {
 		{
 			name:  "sidebar search: what the sidebar shows, on every field",
 			path:  "/ui/views/sidebar/search?list_only=true&q=auth",
-			asked: []domain.SearchCriteria{{Terms: "auth", Fields: all, Kinds: []string{"note", "digital-note", "buffer"}}},
-			renders: []string{"open('" + note + "')", "Auth Design", "design · the auth flow",
-				`store-search__badge">Title`, "Content</span>", "open('" + buffer + "')", "Scratch"},
+			asked: []domain.SearchCriteria{{Terms: "auth", Fields: all, Kinds: []string{"note", "digital-note", "buffer", "chat"}}},
+			renders: []string{"openSought(&#34;" + note + "&#34;, &#34;auth&#34;)", "Auth Design", "design · the auth flow",
+				`store-search__badge">Title`, "Content</span>", "open('" + buffer + "')", "Scratch",
+				"openSought(&#34;" + chat + "&#34;, &#34;auth&#34;)", `class="ink-icon"`},
 		},
 		{
 			name:    "sidebar search: no query asks nothing",
@@ -222,7 +224,7 @@ func TestSearchHandler_FindsANotebook(t *testing.T) {
 	}
 	body := getBody(t, srv, "/ui/views/sidebar/search?list_only=true&q="+url.QueryEscape("joiner's a < b"))
 	at := domain.NewLeafAddress(c.UUID(), page).String()
-	if want := "openAddress(&#34;" + at + "&#34;, &#34;joiner&#39;s a \\u003c b&#34;)"; !strings.Contains(body, want) || strings.Contains(body, opens) {
-		t.Errorf("a hit in a transcript does not open at its page with the query, want %s:\n%s", want, body)
+	if want := "openAddress(&#34;" + at + "&#34;, &#34;joiner&#39;s a \\u003c b&#34;).then((opened) => opened || window.sieveWorkspace.open(&#34;" + c.UUID() + "&#34;))"; !strings.Contains(body, want) || strings.Contains(body, opens) {
+		t.Errorf("a hit in a transcript does not open at its page with the query, else the notebook, want %s:\n%s", want, body)
 	}
 }
