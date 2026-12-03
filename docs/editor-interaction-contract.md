@@ -367,6 +367,14 @@ it.
   height) and `+`/`=` and `-`/`_` (zoom in and out by 1.25 about the window's centre; Shift is
   allowed, since it is how `+` is typed). Alt, Ctrl or Cmd leaves every other key unclaimed
   (`Mod+Enter` switches mode, above).
+- **Find.** `Mod+F` opens the find bar (the note offers `find`, never `replace`), which searches
+  every page's transcript; the count covers every page and the page shown does not move. `Enter`
+  steps to the next match and `Shift+Enter` to the previous, wrapping at either end, each turning to
+  the match's page and showing the transcript (a step out of Page view is one mode change). The first
+  `Enter` after a search shows match 1 when it is not on screen, in Page view or on another page,
+  and does not move on; the next goes to match 2. The ink shows no marks. A sidebar search result
+  found in a page's transcript opens the note on that page, in its transcript, at the text; it
+  does not open the find bar.
 - **Pointer.** Every control is in the workspace toolbar (above); the lens draws no bar of its own.
   The pager is previous, a drop-down of every page, and next; previous and next are disabled at the
   first and last page. The drop-down's closed face is the page's place (`3 / 12`); its list names
