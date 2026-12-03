@@ -30,6 +30,9 @@ const MODE_TOGGLE = Object.freeze({
 const PAGE_ONLY = Object.freeze([PageSurface.MODE])
 const TRANSCRIPT_ONLY = Object.freeze([TranscriptSurface.MODE])
 
+/** How long the reader stays on one page in Page view, with the window showing, before the host is told. */
+const VIEWED_AFTER_MS = 3000
+
 /** The page each page key turns by. */
 const PAGE_KEYS = Object.freeze({ PageUp: -1, PageDown: 1 })
 
@@ -55,6 +58,18 @@ export class DigitalNoteLens extends InkLens {
   /** @type {TabletOpener} */ #opener = new TabletOpener(this.provider, this.actionStatus, () => this.onSurfaceEvent(SurfaceEvent.TOOLBAR_CHANGED))
   /** @type {Promise<void>|null} the Refresh name and summary under way */ #refreshing = null
   /** @type {string|null} the page asked to be revealed before a surface was presented */ #revealing = null
+  /** @type {string|null} the page in Page view the reader is on, timed or already told */ #viewing = null
+  /** @type {ReturnType<typeof setTimeout>|null} */ #viewTimer = null
+  #onVisibility = () => this.#watchView()
+
+  /**
+   * @param {string} uuid
+   * @param {import('../abstract-editor.js').AbstractEditorOptions} [options]
+   */
+  constructor(uuid, options = {}) {
+    super(uuid, options)
+    document.addEventListener('visibilitychange', this.#onVisibility)
+  }
 
   /** @protected @returns {ReadonlyArray<string>} */
   get _modes() { return MODES }
@@ -158,6 +173,53 @@ export class DigitalNoteLens extends InkLens {
       })
     status.showPending(W.ASKING)
     return this.#refreshing
+  }
+
+  /**
+   * @override — what a surface shows having changed may be the reader on
+   * another page, or out of Page view.
+   * @param {import('../abstract-surface.js').SurfaceEventMsg} event
+   */
+  onSurfaceEvent(event) {
+    super.onSurfaceEvent(event)
+    this.#watchView()
+  }
+
+  /** @override */
+  unmount() {
+    this.#stopWatching()
+    super.unmount()
+  }
+
+  /** @override */
+  destroy() {
+    document.removeEventListener('visibilitychange', this.#onVisibility)
+    this.#stopWatching()
+    super.destroy()
+  }
+
+  /**
+   * Times the reader's stay on the page shown in Page view while the window
+   * shows, and tells the host once they have stayed VIEWED_AFTER_MS on it, once a
+   * stay. Another page, another mode or a hidden window starts the wait again.
+   */
+  #watchView() {
+    const surface = this.surface
+    const page = surface instanceof PageSurface && !document.hidden ? surface.shownPage || null : null
+    if (page === this.#viewing) return
+    this.#stopWatching()
+    this.#viewing = page
+    if (page === null) return
+    this.#viewTimer = setTimeout(() => {
+      this.#viewTimer = null
+      this.provider.pageViewed(page)
+    }, VIEWED_AFTER_MS)
+  }
+
+  #stopWatching() {
+    if (this.#viewTimer !== null) clearTimeout(this.#viewTimer)
+    this.#viewTimer = null
+    this.#viewing = null
   }
 
   /** @override @protected @param {string} mode

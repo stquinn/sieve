@@ -45,6 +45,8 @@ channels:
         $ref: '#/components/messages/documentInkOpenOnTablet'
       documentInkPage:
         $ref: '#/components/messages/documentInkPage'
+      documentInkPageViewed:
+        $ref: '#/components/messages/documentInkPageViewed'
       documentInkTranscribePage:
         $ref: '#/components/messages/documentInkTranscribePage'
       documentInkTranscript:
@@ -189,6 +191,7 @@ operations:
       - $ref: '#/channels/document/messages/documentInkKeepDrawing'
       - $ref: '#/channels/document/messages/documentInkOpenOnTablet'
       - $ref: '#/channels/document/messages/documentInkPage'
+      - $ref: '#/channels/document/messages/documentInkPageViewed'
       - $ref: '#/channels/document/messages/documentInkTranscribePage'
       - $ref: '#/channels/document/messages/documentInkTranscript'
       - $ref: '#/channels/document/messages/documentInkTranscriptDocument'
@@ -468,6 +471,18 @@ components:
         $ref: '#/components/correlationIds/opId'
       payload:
         $ref: '#/components/schemas/ProtocolInkPageFrame'
+    documentInkPageViewed:
+      name: ink-page-viewed
+      title: ink-page-viewed
+      summary: InkPageViewedFrame says the reader has stayed on one page of this channel's Digital Note for a while, in Page view with the window showing.
+      description: |-
+        InkPageViewedFrame says the reader has stayed on one page of this channel's Digital Note for a
+        while, in Page view with the window showing. It is not answered: when the page is due a transcript
+        and pages are transcribed without being asked, it is transcribed, and that arrives as any
+        transcript's progress does.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/ProtocolInkPageViewedFrame'
     documentInkTranscribePage:
       name: ink-transcribe-page
       title: ink-transcribe-page
@@ -2457,6 +2472,22 @@ components:
         renderer:
           type: string
           description: the version of the asker's ink renderer; present when the asker takes, in place of the page, a drawing of it that renderer kept
+      required:
+        - type
+        - pageId
+    ProtocolInkPageViewedFrame:
+      type: object
+      description: |-
+        InkPageViewedFrame says the reader has stayed on one page of this channel's Digital Note for a
+        while, in Page view with the window showing. It is not answered: when the page is due a transcript
+        and pages are transcribed without being asked, it is transcribed, and that arrives as any
+        transcript's progress does.
+      properties:
+        type:
+          type: string
+        pageId:
+          type: string
+          description: the page looked at, as the block's note.pages lists it
       required:
         - type
         - pageId

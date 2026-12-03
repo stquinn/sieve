@@ -60,6 +60,11 @@ export class InkProviderAdapter extends ProviderAdapter {
     this.#documents.inkKeepDrawing(this.getUuid(), pageId, key, drawing)
   }
 
+  /** @param {string} pageId */
+  pageViewed(pageId) {
+    this.#documents.inkPageViewed(this.getUuid(), pageId)
+  }
+
   /** @param {string} pageId @returns {Promise<InkOpeningResult>} */
   openOnTablet(pageId) {
     return this.#documents.inkOpenOnTablet(this.getUuid(), pageId)

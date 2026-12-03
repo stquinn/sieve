@@ -612,3 +612,107 @@ func TestNoteNamer_TheJobIsLabelledWithTheNote(t *testing.T) {
 	close(hold)
 	rig.settled(0)
 }
+
+// settledEars is a SettledNoteListener that keeps the seq each hand-off is since and answers answer.
+type settledEars struct {
+	mu     sync.Mutex
+	answer bool
+	heard  []uint32
+}
+
+func (e *settledEars) NoteSettled(_ string, since uint32) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.heard = append(e.heard, since)
+	return e.answer
+}
+
+func (e *settledEars) seqs() []uint32 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.heard)
+}
+
+// listen makes a listener answering answer the namer's, and answers it.
+func (rig *namerRig) listen(answer bool) *settledEars {
+	ears := &settledEars{answer: answer}
+	rig.namer.OnSettled(ears)
+	return ears
+}
+
+// The namer hands a settled note on once for each seq, with the seq it was last handed on at: at the start, a note with records past its
+// stored description is handed on and, once described, one without is not; a record is handed on
+// once the note settles again, and not before, one that came before the namer had read the faces
+// included; and a note named by hand before it settles is still handed on.
+func TestNoteNamer_HandsASettledNoteOnOncePerSeq(t *testing.T) {
+	rig := newNamerRig(t, inkLog()...)
+	ears := rig.listen(true)
+	rig.settled(testSettle)
+	if got := ears.seqs(); !slices.Equal(got, []uint32{0}) {
+		t.Fatalf("at the start, a note never described was handed on since %v, want [0]", got)
+	}
+	rig.settled(3 * testSettle)
+	if got := ears.seqs(); len(got) != 1 {
+		t.Fatalf("an unchanged note was handed on again: %v", got)
+	}
+
+	rig.namer.stop()
+	rig.namer = rig.newNamer()
+	restarted := rig.listen(true)
+	rig.settled(2 * testSettle)
+	if got := restarted.seqs(); len(got) != 0 {
+		t.Fatalf("at the start, a note described at its seq was handed on since %v", got)
+	}
+
+	rig.commit(strokeAdd(page(2), stroke(7)))
+	rig.settled(testSettle / 2)
+	if got := restarted.seqs(); len(got) != 0 {
+		t.Fatalf("handed on before it settled: %v", got)
+	}
+	rig.settled(testSettle)
+	if got := restarted.seqs(); !slices.Equal(got, []uint32{6}) {
+		t.Fatalf("after a record, handed on since %v, want [6]", got)
+	}
+
+	rig.commit(strokeAdd(page(2), stroke(8)))
+	if err := rig.nameNow(); err != nil {
+		t.Fatal(err)
+	}
+	rig.settled(testSettle)
+	if got := restarted.seqs(); !slices.Equal(got, []uint32{6, 7}) {
+		t.Errorf("a note named by hand before it settled was handed on since %v, want [6 7]", got)
+	}
+
+	rig.namer.stop()
+	rig.namer = rig.newNamer()
+	early := rig.listen(true)
+	rig.commit(strokeAdd(page(2), stroke(9)))
+	rig.settled(0)
+	rig.settled(2 * testSettle)
+	if got := early.seqs(); !slices.Equal(got, []uint32{8}) {
+		t.Errorf("a record before the faces were read: handed on since %v, want [8]", got)
+	}
+}
+
+// A hand-off the listener answers false for leaves the note due: it is handed on again after the
+// retry pause, and not before.
+func TestNoteNamer_AHandOffNotDealtWithIsTriedAgainAfterThePause(t *testing.T) {
+	rig := newNamerRig(t, inkLog()...)
+	ears := rig.listen(false)
+	rig.settled(testSettle)
+	if got := ears.seqs(); len(got) != 1 {
+		t.Fatalf("handed on %d times once settled, want 1", len(got))
+	}
+	rig.settled(retryBase - time.Second)
+	if got := ears.seqs(); len(got) != 1 {
+		t.Fatalf("handed on again within the pause: %v", got)
+	}
+	ears.mu.Lock()
+	ears.answer = true
+	ears.mu.Unlock()
+	rig.settled(time.Second)
+	rig.settled(retryMax)
+	if got := ears.seqs(); !slices.Equal(got, []uint32{0, 0}) {
+		t.Errorf("handed on since %v, want [0 0]: once, then once again after the pause", got)
+	}
+}

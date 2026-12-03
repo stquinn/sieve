@@ -219,6 +219,18 @@ func (h *SettingsHandler) handleSettingsSave(w http.ResponseWriter, r *http.Requ
 			settings.Chat.SettleSeconds = val
 		}
 	}
+	if settle, ok := r.PostForm["ink_settle_seconds"]; ok {
+		if v := strings.TrimSpace(settle[0]); v == "" {
+			settings.Ink.SettleSeconds = 0
+		} else if val, err := strconv.Atoi(v); err == nil && val > 0 {
+			settings.Ink.SettleSeconds = val
+		}
+	}
+	// The Notebooks tab posts ink_auto_transcribe as "off" from a hidden field and then "on" from
+	// the checkbox when it is ticked; a form without the field leaves the setting alone.
+	if auto, ok := r.PostForm["ink_auto_transcribe"]; ok {
+		settings.Ink = settings.Ink.WithAutoTranscribe(auto[len(auto)-1] == "on")
+	}
 	if longStr := r.FormValue("cli_timeout_long"); longStr != "" {
 		if val, err := strconv.Atoi(longStr); err == nil && val > 0 {
 			settings.CLITimeoutLong = val

@@ -313,6 +313,17 @@ func (s *InkService) attachNamer(namer *NoteNamer) {
 	}
 }
 
+// beingWritten is NoteNamer.beingWritten of the note in uuid; false while nothing names the notes.
+func (s *InkService) beingWritten(uuid string) (since uint32, writing bool) {
+	s.mu.Lock()
+	namer := s.namer
+	s.mu.Unlock()
+	if namer == nil {
+		return 0, false
+	}
+	return namer.beingWritten(uuid)
+}
+
 // SetChangeListener registers who is told that the Live view's node changed.
 func (s *InkService) SetChangeListener(l services.ContainerChangeListener) { s.view.setListener(l) }
 

@@ -48,6 +48,14 @@ var (
 	ErrNoInk = errors.New("ink: the note has no ink")
 )
 
+// SettledNoteListener hears that a Digital Note has gone the settle time without a record.
+type SettledNoteListener interface {
+	// NoteSettled is the note in container settled, its log having moved since it was last handed
+	// on at seq since, 0 when it never was. It returns whether the note was dealt with; false leaves
+	// it due, to be tried after the namer's retry pause with the same since.
+	NoteSettled(container string, since uint32) bool
+}
+
 // NoteNamer gives Digital Notes their names. A note is due when no record has been committed to it
 // for the settle time (domain.InkSettings.Settle) and its log has moved past the seq its stored
 // description is of, whether or not the tablet shows it live. The settle time counts from the last
@@ -72,7 +80,13 @@ var (
 // due note can settle. Nothing is described while the AI's tier is dumb, a note with no ink is
 // never described, and a note whose pages cannot be drawn is tried again after a bounded pause. A
 // describer that fails leaves the note undescribed until its log moves again or the namer starts
-// again. It is safe for concurrent use.
+// again.
+//
+// The same settle clock hands each settled note to the SettledNoteListener given to OnSettled, once
+// for each seq its log moves to, apart from naming: a note named by hand before it settles is still
+// handed on, and a note the listener answers false for is handed on again after a bounded pause of
+// its own. A note found when the namer first reads the faces, or first found later, has been handed on
+// up to the seq its stored description is of. It is safe for concurrent use.
 type NoteNamer struct {
 	notes     *InkService
 	images    PageImager
@@ -83,9 +97,12 @@ type NoteNamer struct {
 	afterFunc func(d time.Duration, f func()) (stop func() bool)
 
 	mu      sync.Mutex
+	settled SettledNoteListener
 	running bool
 	started time.Time
 	held    map[string]*namedNote
+	// read is the faces having been read once.
+	read bool
 	// stopTimer stops the pending wake, due at wakeAt; nil when none is pending. wakes numbers the
 	// timers, so one that fires after another replaced it does nothing.
 	stopTimer func() bool
@@ -110,6 +127,13 @@ type namedNote struct {
 	// retryAt is when it may be tried again, after a pause of pause.
 	retryAt time.Time
 	pause   time.Duration
+	// transcribed is the seq at which the note was last handed to the SettledNoteListener; handing
+	// is a hand-off under way, and handAt and handPause are when it may be handed on again, after
+	// what pause, when the listener last answered false.
+	transcribed uint32
+	handing     bool
+	handAt      time.Time
+	handPause   time.Duration
 }
 
 var _ Listener = (*NoteNamer)(nil)
@@ -124,6 +148,16 @@ func NewNoteNamer(notes *InkService, images PageImager, describer NoteDescriber,
 	}
 	notes.attachNamer(n)
 	return n
+}
+
+// OnSettled makes l the listener every settled note is handed to.
+func (n *NoteNamer) OnSettled(l SettledNoteListener) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.settled = l
+	if n.running {
+		n.setTimer(n.now())
+	}
 }
 
 // start begins naming: the notes held are found from their faces at once. It does nothing while
@@ -258,7 +292,8 @@ func (n *NoteNamer) Refusal(err error) string {
 }
 
 // wake is the timer numbered wake firing: the notes held are read from their faces, a note no
-// longer held is forgotten, and every due note that has settled is named.
+// longer held is forgotten, every due note that has settled is named, and every one due a hand-off
+// is handed on.
 func (n *NoteNamer) wake(wake uint64) {
 	faces, err := n.notes.containers.Find(KindDigitalNote, nil)
 	if err != nil {
@@ -273,29 +308,78 @@ func (n *NoteNamer) wake(wake uint64) {
 	n.stopTimer = nil
 	if err == nil {
 		for uuid, note := range n.held {
-			if _, held := faces[uuid]; !held && !note.job {
+			if _, held := faces[uuid]; !held && !note.job && !note.handing {
 				delete(n.held, uuid)
 			}
 		}
 	}
 	for uuid, face := range faces {
+		_, known := n.held[uuid]
 		note := n.note(uuid, domain.NewDocumentMeta(face, nil).Modified())
 		note.seq = max(note.seq, kind.seq(face, "note_synced_seq"))
 		note.described = max(note.described, kind.DescribedSeq(face))
+		if !known || !n.read {
+			note.transcribed = max(note.transcribed, note.described)
+		}
 	}
+	n.read = n.read || err == nil
 	now, settle := n.now(), n.settle()
 	var ready []string
+	handOff := map[string]handedSeqs{}
 	for uuid, note := range n.held {
-		if at, due := n.dueAt(note, settle); due && !now.Before(at) {
+		if at, due := n.nameAt(note, settle); due && !now.Before(at) {
 			note.job, note.auto, note.known = true, true, note.seq
 			ready = append(ready, uuid)
 		}
+		if at, due := n.handOffAt(note, settle); due && !now.Before(at) {
+			note.handing = true
+			handOff[uuid] = handedSeqs{since: note.transcribed, at: note.seq}
+		}
 	}
+	listener := n.settled
 	n.arm()
 	n.mu.Unlock()
 	for _, uuid := range ready {
 		n.name(uuid)
 	}
+	for uuid, seqs := range handOff {
+		n.handedOn(uuid, seqs.at, listener.NoteSettled(uuid, seqs.since))
+	}
+}
+
+// handedSeqs are the seqs of one hand-off: the one the note was last handed on at, and the one its log
+// stands at now.
+type handedSeqs struct{ since, at uint32 }
+
+// beingWritten reports whether the note in uuid has records it has not settled since, so that it will be
+// handed on, and the seq it was last handed on at.
+func (n *NoteNamer) beingWritten(uuid string) (since uint32, writing bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	note, ok := n.held[uuid]
+	if !ok || !n.running || n.settled == nil {
+		return 0, false
+	}
+	return note.transcribed, note.seq > note.transcribed && n.now().Before(note.last.Add(n.settle()))
+}
+
+// handedOn is the hand-off of the note in uuid at seq over, dealt with when ok; otherwise it is
+// handed on again after its pause.
+func (n *NoteNamer) handedOn(uuid string, seq uint32, ok bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	note := n.note(uuid, time.Time{})
+	note.handing = false
+	if ok {
+		note.transcribed, note.handPause, note.handAt = max(note.transcribed, seq), 0, time.Time{}
+	} else {
+		if note.handPause == 0 {
+			logger.Info("ink: a settled note was not dealt with, to be tried again", "container", uuid, "seq", seq)
+		}
+		note.handPause = min(max(2*note.handPause, retryBase), retryMax)
+		note.handAt = n.now().Add(note.handPause)
+	}
+	n.arm()
 }
 
 // name submits the job that describes the note in uuid, whose job flag is set, or clears the flag
@@ -411,9 +495,40 @@ func (n *NoteNamer) retry(uuid, why string, err error) {
 	n.arm()
 }
 
-// dueAt is when note settles, no sooner than a settle time after the describer was last asked of
-// it by the namer itself, and whether it is due, with no job running. n.mu is held.
+// dueAt is the sooner of nameAt and handOffAt, and whether either is due. n.mu is held.
 func (n *NoteNamer) dueAt(note *namedNote, settle time.Duration) (time.Time, bool) {
+	name, named := n.nameAt(note, settle)
+	hand, handed := n.handOffAt(note, settle)
+	switch {
+	case named && handed:
+		if hand.Before(name) {
+			return hand, true
+		}
+		return name, true
+	case handed:
+		return hand, true
+	default:
+		return name, named
+	}
+}
+
+// handOffAt is when note settles to be handed to the listener, no sooner than its hand-off pause
+// allows, and whether a hand-off is due: there is a listener, none is under way, and its log has
+// moved past the seq it was last handed on at. n.mu is held.
+func (n *NoteNamer) handOffAt(note *namedNote, settle time.Duration) (time.Time, bool) {
+	if n.settled == nil || note.handing || note.seq <= note.transcribed {
+		return time.Time{}, false
+	}
+	at := note.last.Add(settle)
+	if note.handAt.After(at) {
+		at = note.handAt
+	}
+	return at, true
+}
+
+// nameAt is when note settles to be named, no sooner than a settle time after the describer was
+// last asked of it by the namer itself, and whether it is due, with no job running. n.mu is held.
+func (n *NoteNamer) nameAt(note *namedNote, settle time.Duration) (time.Time, bool) {
 	if note.job || note.seq <= note.described {
 		return time.Time{}, false
 	}

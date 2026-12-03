@@ -778,6 +778,21 @@ func (s *inkStream) keepDrawing(container string, msg protocol.InkKeepDrawingFra
 	})
 }
 
+// pageViewed hands the page msg names, of the note in container, to the page transcripts as looked
+// at; what comes of it is logged, not answered.
+func (s *inkStream) pageViewed(container string, msg protocol.InkPageViewedFrame) {
+	if s.transcripts == nil {
+		return
+	}
+	page, err := link.ParseID(msg.PageID)
+	if err == nil {
+		err = s.transcripts.PageViewed(container, page)
+	}
+	if err != nil {
+		logger.Warn("ink: a page looked at", "container", container, "page", msg.PageID, "err", err.Error())
+	}
+}
+
 // openOnTablet asks the tablet to open the Digital Note in container at the page msg names, and
 // answers through reply with what came of it. It waits for the tablet, so it runs on a goroutine
 // of its own.

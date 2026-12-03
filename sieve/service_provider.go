@@ -332,6 +332,7 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	s.ChatNamer = editor.NewChatNamer(s.Chats, s.AI, s.Engine, s.Jobs, s.State, s.Editor)
 	s.Editor.SetChatAnsweredListener(s.ChatNamer)
 	s.InkTranscripts = ink.NewPageTranscripts(s.Ink, s.InkImages, s.AI, s.Plantuml, block.NewDocumentCodec(block.GlobalRegistry()), s.Engine)
+	s.InkNamer.OnSettled(s.InkTranscripts)
 	for _, cmd := range s.CommandSet() {
 		s.Commands.Register(cmd)
 	}

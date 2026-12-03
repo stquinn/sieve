@@ -39,6 +39,7 @@ export const DocumentFrame = Object.freeze({
   INK_KEEP_DRAWING: 'ink-keep-drawing',
   INK_OPEN_ON_TABLET: 'ink-open-on-tablet',
   INK_PAGE: 'ink-page',
+  INK_PAGE_VIEWED: 'ink-page-viewed',
   INK_TRANSCRIBE_PAGE: 'ink-transcribe-page',
   INK_TRANSCRIPT: 'ink-transcript',
   INK_TRANSCRIPT_DOCUMENT: 'ink-transcript-document',

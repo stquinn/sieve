@@ -517,6 +517,19 @@ if (x &lt;= y) return "ok";</code>
     <div class="settings-tab-content" id="settings-tab-ink" style="display: {{if eq .LastSettingsPanel "ink"}}block{{else}}none{{end}};">
       <h3 style="font-size: 1.125rem; font-weight: 600; color: var(--theme-text); margin-bottom: 1.5rem;">Notebooks</h3>
       <div id="ink-status" hx-get="/ui/views/settings/ink" hx-trigger="load, sieve:invalidate-ink from:document" hx-target="this" hx-swap="innerHTML" hx-params="none"></div>
+
+      <div style="margin-top: 1.5rem; margin-bottom: 1.5rem;">
+        <label for="ink-settle-seconds" style="display: block; font-size: 0.75rem; font-weight: bold; color: var(--theme-muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.5rem;">A notebook settles after (seconds)</label>
+        <input type="number" min="1" id="ink-settle-seconds" name="ink_settle_seconds" value="{{printf "%.0f" .Ink.Settle.Seconds}}" style="width: 100%; background: var(--theme-bg); border: 1px solid var(--theme-border); border-radius: 0.5rem; padding: 0.6rem 1rem; color: var(--theme-text); outline: none;">
+        <p style="margin-top: 0.4rem; font-size: 0.75rem; color: var(--theme-textDim); line-height: 1.4;">Once a notebook has gone this long with nothing written in it, the AI names and summarises it again. Blank is five minutes.</p>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 0.75rem;">
+        <input type="hidden" name="ink_auto_transcribe" value="off">
+        <input type="checkbox" id="ink-auto-transcribe" name="ink_auto_transcribe" value="on" {{if .Ink.AutoTranscribes}}checked{{end}} style="width: 1rem; height: 1rem; border-radius: 0.25rem; background: var(--theme-bg); border: 1px solid var(--theme-border);">
+        <label for="ink-auto-transcribe" style="font-size: 0.875rem; color: var(--theme-text);">Transcribe pages automatically</label>
+      </div>
+      <p style="margin-top: 0.4rem; font-size: 0.75rem; color: var(--theme-textDim); line-height: 1.4;">When a notebook settles, each page written on since it was last transcribed is transcribed, one AI call a page. A page you stay on for a few seconds is transcribed too, if it has none or it is out of date. A page whose transcript failed waits until you write on it or ask.</p>
     </div>
 
     <div class="settings-tab-content" id="settings-tab-chats" style="display: {{if eq .LastSettingsPanel "chats"}}block{{else}}none{{end}};">

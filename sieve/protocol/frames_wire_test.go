@@ -699,6 +699,12 @@ func TestInboundFrames_DecodeFromCurrentClientJSON(t *testing.T) {
 			want: &InkKeepDrawingFrame{Type: TypeInkKeepDrawing, PageID: "019a0000-0000-7000-8000-000000000011", Key: "ab12", Drawing: `<svg data-ink-key="ab12" data-ink-renderer="2"></svg>`},
 		},
 		{
+			name: "ink-page-viewed",
+			raw:  `{"type":"ink-page-viewed","pageId":"019a0000-0000-7000-8000-000000000011"}`,
+			into: &InkPageViewedFrame{},
+			want: &InkPageViewedFrame{Type: TypeInkPageViewed, PageID: "019a0000-0000-7000-8000-000000000011"},
+		},
+		{
 			name: "ink-page-drawn",
 			raw:  `{"type":"ink-page-drawn","correlationId":"c-1","png":"iVBORw0KGgo="}`,
 			into: &InkPageDrawnFrame{},

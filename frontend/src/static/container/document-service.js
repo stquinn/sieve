@@ -579,6 +579,15 @@ export class DocumentService {
   }
 
   /**
+   * Tells Go that the reader has stayed on the page `pageId` names of this
+   * container's Digital Note. Fire-and-forget: Go decides whether it is transcribed.
+   * @param {string} uuid @param {string} pageId
+   */
+  inkPageViewed(uuid, pageId) {
+    this.#transport._send(uuid, { type: DocumentFrame.INK_PAGE_VIEWED, pageId: pageId })
+  }
+
+  /**
    * Asks the tablet this container's Digital Note came from to open it at the
    * page `pageId` names, and resolves with what came of that: `outcome` as the
    * wire names it and the tablet's `reason` ('' unless refused). A page the note

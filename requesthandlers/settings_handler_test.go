@@ -403,56 +403,115 @@ func TestSettingsSaveRoute_PersistsEachWidthAndShowsItBack(t *testing.T) {
 	}
 }
 
-// End-to-end over the REAL /api/settings save route and the settings view: the Chats tab's settle
-// time is saved in seconds, a blank one as the default, one that is not a positive number leaves
-// the setting as it was, a form without the field leaves it alone, and the view shows the time in
-// force back in its field.
-func TestSettingsSaveRoute_PersistsTheChatSettleTimeAndShowsItBack(t *testing.T) {
+// postSettings posts form, over the defaults every save carries, to the REAL /api/settings save
+// route of h and answers the settings view it renders.
+func postSettings(t *testing.T, h *SettingsHandler, form url.Values) string {
+	t.Helper()
+	r := chi.NewRouter()
+	h.RegisterPaths(r)
+	srv := httptest.NewServer(r)
+	t.Cleanup(srv.Close)
+	posted := url.Values{"cli": {"claude"}, "cli_timeout_long": {"20"}}
+	for k, v := range form {
+		posted[k] = v
+	}
+	resp, err := http.PostForm(srv.URL+"/api/settings", posted)
+	if err != nil {
+		t.Fatalf("POST /api/settings: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	return string(body)
+}
+
+// End-to-end over the REAL /api/settings save route and the settings view: the settle times of the
+// Chats and Notebooks tabs are saved in seconds, a blank one as the default, one that is not a
+// positive number leaves the setting as it was, a form without the field leaves it alone, the view
+// shows the time in force back in its field, and the other tab's time is untouched.
+func TestSettingsSaveRoute_PersistsTheSettleTimesAndShowsThemBack(t *testing.T) {
+	type settle = func(*domain.Settings) *int
+	for _, tab := range []struct {
+		field, panel, button string
+		this, other          settle
+	}{
+		{"chat_settle_seconds", "chats", "Chats", func(s *domain.Settings) *int { return &s.Chat.SettleSeconds }, func(s *domain.Settings) *int { return &s.Ink.SettleSeconds }},
+		{"ink_settle_seconds", "ink", "Notebooks", func(s *domain.Settings) *int { return &s.Ink.SettleSeconds }, func(s *domain.Settings) *int { return &s.Chat.SettleSeconds }},
+	} {
+		for _, tc := range []struct {
+			name   string
+			value  []string
+			stored int
+			shown  string
+		}{
+			{"a number of seconds", []string{"90"}, 90, "90"},
+			{"padded", []string{" 600 "}, 600, "600"},
+			{"blank is the default", []string{""}, 0, "300"},
+			{"not a positive number", []string{"-5"}, 45, "45"},
+			{"absent", nil, 45, "45"},
+		} {
+			t.Run(tab.panel+"/"+tc.name, func(t *testing.T) {
+				h, _ := newTestSettingsHandler(t)
+				settings := h.ServiceProvider.State.LoadSettings()
+				*tab.this(&settings) = 45
+				if err := h.ServiceProvider.State.SaveSettings(settings); err != nil {
+					t.Fatal(err)
+				}
+				form := url.Values{"last_settings_panel": {tab.panel}}
+				if tc.value != nil {
+					form[tab.field] = tc.value
+				}
+				body := postSettings(t, h, form)
+				saved := h.ServiceProvider.State.LoadSettings()
+				if *tab.this(&saved) != tc.stored || *tab.other(&saved) != 0 {
+					t.Errorf("%s saved as %d (the other %d), want %d and the other untouched", tab.field, *tab.this(&saved), *tab.other(&saved), tc.stored)
+				}
+				for _, want := range []string{`name="` + tab.field + `" value="` + tc.shown + `"`, `id="settings-tab-` + tab.panel + `" style="display: block;"`, `transition: all 0.2s;">` + tab.button + `</button>`} {
+					if !strings.Contains(body, want) {
+						t.Errorf("the settings view lacks %s", want)
+					}
+				}
+			})
+		}
+	}
+}
+
+// The Notebooks tab's auto-transcribe checkbox: its hidden "off" alone turns the setting off, with
+// the checkbox's "on" after it turns it on, a form without the field leaves it as it was, and the
+// view shows the checkbox ticked exactly when the setting is on. A settings file without the key
+// shows it ticked.
+func TestSettingsSaveRoute_PersistsAutoTranscribe(t *testing.T) {
+	const ticked = `name="ink_auto_transcribe" value="on" checked`
 	for _, tc := range []struct {
 		name   string
-		form   url.Values
-		stored int
-		shown  string
+		before *bool
+		value  []string
+		want   bool
 	}{
-		{"a number of seconds", url.Values{"chat_settle_seconds": {"90"}}, 90, "90"},
-		{"padded", url.Values{"chat_settle_seconds": {" 600 "}}, 600, "600"},
-		{"blank is the default", url.Values{"chat_settle_seconds": {""}}, 0, "300"},
-		{"not a positive number", url.Values{"chat_settle_seconds": {"-5"}}, 45, "45"},
-		{"absent", url.Values{}, 45, "45"},
+		{"unticked", nil, []string{"off"}, false},
+		{"ticked", new(bool), []string{"off", "on"}, true},
+		{"absent from a file without the key", nil, nil, true},
+		{"absent leaves off as off", new(bool), nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _ := newTestSettingsHandler(t)
 			settings := h.ServiceProvider.State.LoadSettings()
-			settings.Chat.SettleSeconds = 45
+			settings.Ink.AutoTranscribe = tc.before
 			if err := h.ServiceProvider.State.SaveSettings(settings); err != nil {
 				t.Fatal(err)
 			}
-			r := chi.NewRouter()
-			h.RegisterPaths(r)
-			srv := httptest.NewServer(r)
-			t.Cleanup(srv.Close)
-
-			form := url.Values{"cli": {"claude"}, "cli_timeout_long": {"20"}, "last_settings_panel": {"chats"}}
-			for k, v := range tc.form {
-				form[k] = v
+			form := url.Values{"last_settings_panel": {"ink"}}
+			if tc.value != nil {
+				form["ink_auto_transcribe"] = tc.value
 			}
-			resp, err := http.PostForm(srv.URL+"/api/settings", form)
-			if err != nil {
-				t.Fatalf("POST /api/settings: %v", err)
+			body := postSettings(t, h, form)
+			if got := h.ServiceProvider.State.LoadSettings().Ink.AutoTranscribes(); got != tc.want {
+				t.Errorf("auto-transcribe saved as %v, want %v", got, tc.want)
 			}
-			body, _ := io.ReadAll(resp.Body)
-			resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				t.Fatalf("status = %d, want 200", resp.StatusCode)
-			}
-			saved := h.ServiceProvider.State.LoadSettings()
-			if saved.Chat.SettleSeconds != tc.stored || saved.Ink.SettleSeconds != 0 {
-				t.Errorf("chat settle saved as %d (ink %d), want %d and ink untouched", saved.Chat.SettleSeconds, saved.Ink.SettleSeconds, tc.stored)
-			}
-			for _, want := range []string{`name="chat_settle_seconds" value="` + tc.shown + `"`, `id="settings-tab-chats" style="display: block;"`, `transition: all 0.2s;">Chats</button>`} {
-				if !strings.Contains(string(body), want) {
-					t.Errorf("the settings view lacks %s", want)
-				}
+			if strings.Contains(body, ticked) != tc.want {
+				t.Errorf("the checkbox ticked = %v, want %v", strings.Contains(body, ticked), tc.want)
 			}
 		})
 	}
