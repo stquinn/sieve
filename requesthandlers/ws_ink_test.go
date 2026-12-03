@@ -1411,29 +1411,26 @@ func (r *cannedTranscriber) count() int {
 	return r.calls
 }
 
-// transcriptOf is the transcript an ink-transcript-content or ink-transcript-changed carries, as "{state}
-// running={bool} {kinds}".
-func transcriptOf(t *testing.T, frame map[string]interface{}) string {
-	t.Helper()
-	transcript, _ := frame["transcript"].(map[string]interface{})
-	if transcript == nil {
-		t.Fatalf("no transcript in %v", frame)
+// transcriptStatus is the transcript status the note in container note keeps on page.
+func (w *inkWire) transcriptStatus(note string, page link.ID) string {
+	w.t.Helper()
+	c, err := w.sp.Containers.Load(note)
+	if err != nil {
+		w.t.Fatal(err)
 	}
-	var kinds []string
-	blocks, _ := transcript["blocks"].([]interface{})
-	for _, b := range blocks {
-		kinds = append(kinds, fmt.Sprint(b.(map[string]interface{})["kind"]))
+	blk := c.Block()
+	for _, pg := range ink.NewDigitalNoteKind().Children(&blk) {
+		if pg.ID == page.String() {
+			return pg.StringAttr(ink.AttrTranscriptStatus)
+		}
 	}
-	return fmt.Sprintf("%v running=%v %s", transcript["state"], transcript["running"], strings.Join(kinds, ","))
+	return ""
 }
 
-// Over the note's own socket a page's transcript is asked, started and heard: none before, the
-// transcript's start and end pushed with the answer to the transcribe request between, ready with its blocks when
-// asked again, and stale once a stroke lands on the page. New document answers a document of its
-// own, named for the note and the page, holding the transcript's blocks, and leaves the note's
-// transcript as it was. The stale page looked at (ink-page-viewed) is transcribed again. A page
-// that is no id, and a channel holding no note, are refused.
-func TestWS_InkTranscript_IsAskedTranscribedHeardAndCopied(t *testing.T) {
+// Over the note's own socket, New document answers a document of its own, named for the note and
+// the page, holding the transcript's blocks, and leaves the note's transcript as it was. The stale
+// page looked at (ink-page-viewed) is transcribed again. A channel holding no note is refused.
+func TestWS_InkTranscript_IsCopiedAndTranscribedWhenViewed(t *testing.T) {
 	block.RegisterProcessor(&processors.ProseProcessor{})
 	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
 	records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
@@ -1443,53 +1440,17 @@ func TestWS_InkTranscript_IsAskedTranscribedHeardAndCopied(t *testing.T) {
 	transcriber := &cannedTranscriber{}
 	w.sp.InkTranscripts = ink.NewPageTranscripts(w.sp.Ink, ink.NewPageImages(w.sp.Ink, pngDrawer{}), transcriber, nil,
 		block.NewDocumentCodec(block.GlobalRegistry()), services.NewJobEngine(nil, 1, nil))
-	c := dialWS(t, w.srv, note)
-	ask := func(frameType string) map[string]interface{} {
-		t.Helper()
-		send(t, c, `{"type":"`+frameType+`","opId":"op-r","pageId":"`+inkPage1.String()+`"}`)
-		return readUntil(t, c, protocol.TypeInkTranscriptContent, 2*time.Second)
+	if _, err := w.sp.InkTranscripts.Transcribe(note, inkPage1); err != nil {
+		t.Fatal(err)
 	}
-
-	if got := ask(protocol.TypeInkTranscript); transcriptOf(t, got) != "none running=false " || got["opId"] != "op-r" ||
-		got["pageId"] != inkPage1.String() || got["transcript"].(map[string]interface{})["available"] != true {
-		t.Errorf("before transcript: %v", got)
-	}
-	send(t, c, `{"type":"ink-transcribe-page","opId":"op-transcribe","pageId":"`+inkPage1.String()+`"}`)
-	var heard []string
-	for len(heard) < 3 {
-		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
-		_, raw, err := c.ReadMessage()
-		if err != nil {
-			t.Fatalf("after %v: %v", heard, err)
-		}
-		var f map[string]interface{}
-		if json.Unmarshal(raw, &f) != nil {
-			continue
-		}
-		switch f["type"] {
-		case protocol.TypeInkTranscriptChanged:
-			heard = append(heard, "pushed "+transcriptOf(t, f))
-		case protocol.TypeInkTranscriptContent:
-			heard = append(heard, "answered "+transcriptOf(t, f))
-		}
-	}
-	if want := []string{"pushed none running=true ", "answered none running=true ", "pushed ready running=false prose,diagram"}; strings.Join(heard, "|") != strings.Join(want, "|") {
-		t.Errorf("heard\n%v\nwant\n%v", heard, want)
-	}
-	if got := ask(protocol.TypeInkTranscript); transcriptOf(t, got) != "ready running=false prose,diagram" {
-		t.Errorf("asked again: %v", got)
-	}
-	if got := ask(protocol.TypeInkTranscribePage); transcriptOf(t, got) != "ready running=false prose,diagram" || transcriber.count() != 1 {
-		t.Errorf("transcribe again: %v, %d transcripts", got, transcriber.count())
-	}
+	waitFor(t, func() bool { return w.transcriptStatus(note, inkPage1) == "ready" }, "the page to be transcribed")
 
 	more := append(records, inkStrokeAdd(inkPage1, inkStroke(2)))
 	more[len(more)-1].Seq = uint32(len(more))
 	w.session(more)
-	if got := ask(protocol.TypeInkTranscript); transcriptOf(t, got) != "stale running=false prose,diagram" {
-		t.Errorf("after a stroke: %v", got)
-	}
+	waitFor(t, func() bool { return w.transcriptStatus(note, inkPage1) == "stale" }, "the stroke to stale the transcript")
 
+	c := dialWS(t, w.srv, note)
 	send(t, c, `{"type":"ink-transcript-document","opId":"op-doc","pageId":"`+inkPage1.String()+`"}`)
 	made := readUntil(t, c, protocol.TypeInkTranscriptDocumentResult, 2*time.Second)
 	uuid, _ := made["uuid"].(string)
@@ -1509,25 +1470,15 @@ func TestWS_InkTranscript_IsAskedTranscribedHeardAndCopied(t *testing.T) {
 		t.Errorf("the new document loads as %v", loaded)
 	}
 	closeAndSettle(d)
-	if got := ask(protocol.TypeInkTranscript); transcriptOf(t, got) != "stale running=false prose,diagram" {
-		t.Errorf("the note's transcript after New document: %v", got)
+	if got := w.transcriptStatus(note, inkPage1); got != "stale" || transcriber.count() != 1 {
+		t.Errorf("the note's transcript after New document: %q, %d transcripts", got, transcriber.count())
 	}
 
 	send(t, c, `{"type":"ink-page-viewed","pageId":"`+inkPage1.String()+`"}`)
-	for {
-		if got := readUntil(t, c, protocol.TypeInkTranscriptChanged, 5*time.Second); transcriptOf(t, got) == "ready running=false prose,diagram" {
-			break
-		}
-	}
-	if transcriber.count() != 2 {
-		t.Errorf("a stale page looked at was transcribed %d times in all, want 2", transcriber.count())
-	}
-
-	send(t, c, `{"type":"ink-transcript","opId":"op-x","pageId":"first"}`)
-	if got := readUntil(t, c, protocol.TypeInkTranscriptContent, 2*time.Second); got["error"] == nil || got["transcript"] != nil {
-		t.Errorf("a page that is no id: %v", got)
-	}
+	waitFor(t, func() bool { return transcriber.count() == 2 && w.transcriptStatus(note, inkPage1) == "ready" },
+		"the stale page looked at to be transcribed again")
 	closeAndSettle(c)
+
 	other := newContainerOnWire(t, w.sp)
 	o := dialWS(t, w.srv, other.UUID())
 	send(t, o, `{"type":"ink-transcript-document","opId":"op-o","pageId":"`+inkPage1.String()+`"}`)

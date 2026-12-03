@@ -340,34 +340,6 @@ func outboundWireCases() []wireCase {
 			golden:  `{"type":"ink-open-on-tablet-result","opId":"op-1","error":"no note"}`,
 		},
 		{
-			name:    "ink-transcript-content",
-			channel: ChannelDocument,
-			frame: NewInkTranscriptContentFrame("op-1", "p1", InkTranscript{State: InkTranscriptReady, Key: "k1", Running: true, Available: true,
-				Blocks: []block.FrontendBlock{{ID: "b1", Kind: "prose", Attrs: map[string]interface{}{"content": "# Kitchen"}}}}),
-			golden: `{"type":"ink-transcript-content","opId":"op-1","pageId":"p1","transcript":{"state":"ready","key":"k1",` +
-				`"blocks":[{"id":"b1","kind":"prose","attrs":{"content":"# Kitchen"}}],"running":true,"available":true}}`,
-		},
-		{
-			// A transcript that cannot be had says why, and a failed one what went wrong.
-			name:    "ink-transcript-content unavailable and failed",
-			channel: ChannelDocument,
-			frame:   NewInkTranscriptContentFrame("op-1", "p1", InkTranscript{State: InkTranscriptNone, Unavailable: "no AI", Failed: "timed out"}),
-			golden: `{"type":"ink-transcript-content","opId":"op-1","pageId":"p1","transcript":{"state":"none","running":false,"available":false,` +
-				`"unavailable":"no AI","failed":"timed out"}}`,
-		},
-		{
-			name:    "ink-transcript-content refused",
-			channel: ChannelDocument,
-			frame:   NewInkTranscriptRefusedFrame("op-1", "p9", errors.New("no such page")),
-			golden:  `{"type":"ink-transcript-content","opId":"op-1","pageId":"p9","transcript":null,"error":"no such page"}`,
-		},
-		{
-			name:    "ink-transcript-changed",
-			channel: ChannelDocument,
-			frame:   NewInkTranscriptChangedFrame("p1", InkTranscript{State: InkTranscriptStale, Key: "k0", Running: true, Available: true}),
-			golden:  `{"type":"ink-transcript-changed","pageId":"p1","transcript":{"state":"stale","key":"k0","running":true,"available":true}}`,
-		},
-		{
 			name:    "ink-transcript-document-result",
 			channel: ChannelDocument,
 			frame:   NewInkTranscriptDocumentResultFrame("op-1", "doc-2"),

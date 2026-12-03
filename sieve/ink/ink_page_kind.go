@@ -79,14 +79,8 @@ func (k InkPageKind) RetryOwnJob(uuid string, blk domain.SieveBlock) error {
 	if err != nil {
 		return fmt.Errorf("%w: %s is no page id", ErrNoSuchPage, blk.ID)
 	}
-	st, err := k.transcripts.Transcribe(uuid, page)
-	if err != nil {
-		return err
-	}
-	if !st.Available {
-		return ErrNoTranscriber
-	}
-	return nil
+	_, err = k.transcripts.Transcribe(uuid, page)
+	return err
 }
 
 // InitAttrs is overrides with id pinned.

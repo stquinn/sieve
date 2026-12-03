@@ -77,52 +77,14 @@ func (f *fakePlantuml) Render(source string) ([]byte, error) {
 	return []byte("<svg>drawn</svg>"), nil
 }
 
-// transcriptEars records every change it is told of, as "{page} {status} running={bool}" read back
-// at the moment it is told.
-type transcriptEars struct {
-	mu          sync.Mutex
-	transcripts *PageTranscripts
-	heard       []string
-}
-
-func (e *transcriptEars) TranscriptChanged(container string, page link.ID) {
-	st, err := e.transcripts.Transcript(container, page)
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if err != nil {
-		e.heard = append(e.heard, err.Error())
-		return
-	}
-	e.heard = append(e.heard, fmt.Sprintf("%s %s running=%t", page, st.Status, st.Running))
-}
-
-// heardEnd reports whether the last thing heard of page p is that no transcript of it is running.
-func (e *transcriptEars) heardEnd(p link.ID) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for i := len(e.heard) - 1; i >= 0; i-- {
-		if strings.HasPrefix(e.heard[i], p.String()+" ") {
-			return strings.HasSuffix(e.heard[i], " running=false")
-		}
-	}
-	return false
-}
-
-func (e *transcriptEars) told() []string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return append([]string(nil), e.heard...)
-}
-
 // transcriptsRig is an imagesRig whose pages are transcribed by a fake transcriber, their PlantUML drawn by a
-// fake drawer, on the real job engine, with the diagram kind registered and a listener told.
+// fake drawer, on the real job engine, with the diagram kind registered.
 type transcriptsRig struct {
 	*imagesRig
 	transcriber *fakeTranscriber
 	plantuml    *fakePlantuml
 	tracker     *services.JobTracker
 	transcripts *PageTranscripts
-	ears        *transcriptEars
 }
 
 // theTranscript is what the fake transcriber reads off every page.
@@ -139,29 +101,22 @@ func newTranscriptsRig(t *testing.T, records ...link.Record) *transcriptsRig {
 	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
 	rig.transcripts = NewPageTranscripts(rig.svc, rig.images, rig.transcriber, rig.plantuml, block.NewDocumentCodec(block.GlobalRegistry()),
 		services.NewJobEngine(nil, 2, rig.tracker))
-	rig.ears = &transcriptEars{transcripts: rig.transcripts}
-	rig.transcripts.Subscribe(rig.ears)
 	return rig
 }
 
-// transcript is what is known of the transcript of p, failing on an error.
+// transcript is what is known of the transcript of p as the page stands now, failing on an error.
 func (rig *transcriptsRig) transcript(p link.ID) Transcript {
 	rig.t.Helper()
-	st, err := rig.transcripts.Transcript(rig.uuid(), p)
-	if err != nil {
-		rig.t.Fatalf("Transcript(%s): %v", p, err)
-	}
-	return st
+	return rig.transcripts.state(rig.uuid(), p, rig.key(p))
 }
 
-// transcribeAndWait starts transcribing p and waits for the transcript to end and for the listener to have
-// heard it end, which it is told after the transcript is no longer running.
+// transcribeAndWait starts transcribing p and waits for the transcript to end.
 func (rig *transcriptsRig) transcribeAndWait(p link.ID) Transcript {
 	rig.t.Helper()
 	if _, err := rig.transcripts.Transcribe(rig.uuid(), p); err != nil {
 		rig.t.Fatalf("Transcribe(%s): %v", p, err)
 	}
-	waitFor(rig.t, func() bool { return !rig.transcript(p).Running && rig.ears.heardEnd(p) })
+	waitFor(rig.t, func() bool { return !rig.transcript(p).Running })
 	return rig.transcript(p)
 }
 
@@ -203,14 +158,14 @@ func (rig *transcriptsRig) shape(blocks []domain.SieveBlock) []string {
 }
 
 // A page is transcribed once, on demand, in a job: what is known of it runs none → running → ready, the
-// listener hears the transcript begin and end, the transcriber is shown the page's image, and the transcript
+// transcriber is shown the page's image, and the transcript
 // is kept in its page with its key and status, its PlantUML SVG beside the log. Asking to transcribe
 // a page already transcribed at its key, even of a Sieve started again, transcribes nothing; another page has
 // no transcript of its own.
 func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 	rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed),
 		pageAdd(page(2), 1, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
-	if st := rig.transcript(page(1)); st.Status != TranscriptNone || st.Running || !st.Available || st.Blocks != nil || st.Failed != "" {
+	if st := rig.transcript(page(1)); st.Status != TranscriptNone || st.Running || st.Blocks != nil || st.Failed != "" {
 		t.Fatalf("before transcript: %+v", st)
 	}
 	key := rig.key(page(1))
@@ -228,10 +183,6 @@ func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 	}
 	if calls := rig.transcriber.calls(); len(calls) != 1 || calls[0].String() != "sieve://"+rig.uuid()+"/"+imageName(page(1), key) {
 		t.Errorf("the transcriber was shown %v", calls)
-	}
-	if heard := rig.ears.told(); len(heard) != 2 || heard[0] != page(1).String()+" none running=true" ||
-		heard[1] != page(1).String()+" ready running=false" {
-		t.Errorf("the listener heard %v", heard)
 	}
 	svg := "transcript-" + page(1).String() + "-" + key + "-" + ready.Blocks[2].ID + ".svg"
 	if assets := rig.transcriptAssets(); strings.Join(assets, " ") != svg {
@@ -253,7 +204,7 @@ func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 	if st := rig.transcript(page(2)); st.Status != TranscriptNone {
 		t.Errorf("page 2: %+v", st)
 	}
-	if _, err := rig.transcripts.Transcript(rig.uuid(), page(9)); !errors.Is(err, ErrNoSuchPage) {
+	if _, err := rig.transcripts.Transcribe(rig.uuid(), page(9)); !errors.Is(err, ErrNoSuchPage) {
 		t.Errorf("a page the note does not have: %v", err)
 	}
 }
@@ -349,7 +300,7 @@ func TestPageTranscripts_PartsBecomeBlocks(t *testing.T) {
 	}
 }
 
-// A transcript that fails keeps nothing, says why, and the listener hears it begin and end; read
+// A transcript that fails keeps nothing and says why; read
 // again, the failure is forgotten while the page is transcribed. Nothing connected that can draw is said
 // in words the transcriber can act on.
 func TestPageTranscripts_AFailedTranscriptKeepsNothingAndSaysWhy(t *testing.T) {
@@ -374,9 +325,6 @@ func TestPageTranscripts_AFailedTranscriptKeepsNothingAndSaysWhy(t *testing.T) {
 			}
 			if assets := rig.transcriptAssets(); len(assets) != 0 {
 				t.Errorf("kept %v", assets)
-			}
-			if heard := rig.ears.told(); len(heard) != 2 || !strings.HasSuffix(heard[1], "none running=false") {
-				t.Errorf("the listener heard %v", heard)
 			}
 			hold := make(chan struct{})
 			rig.transcriber.set(func(f *fakeTranscriber) { f.err, f.hold = nil, hold })
@@ -413,17 +361,16 @@ func TestPageTranscripts_OneTranscriptOfAPageAtATime(t *testing.T) {
 	}
 }
 
-// While the AI's tier is dumb nothing can transcribe a page: what is known says so and why, and asking to
-// transcribe starts nothing.
+// While the AI's tier is dumb nothing can transcribe a page: asking to transcribe is ErrNoTranscriber
+// and starts nothing.
 func TestPageTranscripts_NothingIsTranscribedWhileTheTierIsDumb(t *testing.T) {
 	rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
 	rig.transcriber.set(func(f *fakeTranscriber) { f.tier = domain.TierDumb })
-	st, err := rig.transcripts.Transcribe(rig.uuid(), page(1))
-	if err != nil || st.Available || st.Unavailable != TranscriptUnavailable || st.Running || st.Status != TranscriptNone {
-		t.Errorf("transcribe while dumb: %+v, %v", st, err)
+	if _, err := rig.transcripts.Transcribe(rig.uuid(), page(1)); !errors.Is(err, ErrNoTranscriber) {
+		t.Errorf("transcribe while dumb: %v", err)
 	}
-	if len(rig.transcriber.calls()) != 0 || len(rig.ears.told()) != 0 {
-		t.Errorf("%d transcripts, heard %v", len(rig.transcriber.calls()), rig.ears.told())
+	if st := rig.transcript(page(1)); len(rig.transcriber.calls()) != 0 || st.Running || st.Status != TranscriptNone {
+		t.Errorf("%d transcripts, %+v", len(rig.transcriber.calls()), st)
 	}
 }
 

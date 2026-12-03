@@ -1,10 +1,6 @@
 package protocol
 
-import (
-	"encoding/json"
-
-	"sieve/sieve/block"
-)
+import "encoding/json"
 
 // The ink frames ride the document channel of a Digital Note's block container. The page list,
 // the title and every other page-level fact are the block's attrs and arrive as the block's attrs
@@ -216,22 +212,6 @@ func NewInkOpenOnTabletFailedFrame(opID string, err error) InkOpenOnTabletResult
 	return InkOpenOnTabletResultFrame{Type: TypeInkOpenOnTabletResult, OpID: opID, Error: err.Error()}
 }
 
-// InkTranscriptFrame asks what is known of the transcript of one page of this channel's Digital Note.
-type InkTranscriptFrame struct {
-	Type   string `json:"type"`
-	OpID   string `json:"opId,omitempty" doc:"echoed on the ink-transcript-content reply"`
-	PageID string `json:"pageId" doc:"the page's id, as the block's note.pages lists it"`
-}
-
-// InkTranscribePageFrame asks for one page of this channel's Digital Note to be transcribed, unless it has a
-// transcript of what it holds now or is being transcribed. It is answered at once with what is then known of
-// the page's transcript; the transcript's end arrives as an ink-transcript-changed.
-type InkTranscribePageFrame struct {
-	Type   string `json:"type"`
-	OpID   string `json:"opId,omitempty" doc:"echoed on the ink-transcript-content reply"`
-	PageID string `json:"pageId" doc:"the page's id, as the block's note.pages lists it"`
-}
-
 // InkTranscriptDocumentFrame asks for a new document made from the transcript of one page of this
 // channel's Digital Note: an ordinary untitled note holding a copy of the transcript's blocks, linked
 // to nothing. The note and its transcript are not changed.
@@ -239,58 +219,6 @@ type InkTranscriptDocumentFrame struct {
 	Type   string `json:"type"`
 	OpID   string `json:"opId,omitempty" doc:"echoed on the ink-transcript-document-result reply"`
 	PageID string `json:"pageId" doc:"the page whose transcript the document is made from"`
-}
-
-// The states of a page's transcript.
-const (
-	InkTranscriptNone  = "none"
-	InkTranscriptReady = "ready"
-	InkTranscriptStale = "stale"
-)
-
-// InkTranscript is what is known of the transcript of one page.
-type InkTranscript struct {
-	State       string                `json:"state" doc:"none | ready (a transcript of the page as it is now) | stale (a transcript of the page as it was before it changed)"`
-	Key         string                `json:"key,omitempty" doc:"the page key the transcript is of; absent with none"`
-	Blocks      []block.FrontendBlock `json:"blocks,omitempty" doc:"the transcript, in the page's order, in the shape a load's blocks take; absent with none"`
-	Running     bool                  `json:"running" doc:"a transcript of the page is under way"`
-	Available   bool                  `json:"available" doc:"false while nothing can transcribe a page"`
-	Unavailable string                `json:"unavailable,omitempty" doc:"why nothing can transcribe a page; present only when available is false"`
-	Failed      string                `json:"failed,omitempty" doc:"what went wrong the last time the page was transcribed; absent when nothing did"`
-}
-
-// InkTranscriptContentFrame answers an ink-transcript or an ink-transcribe-page with what is known of the
-// page's transcript, or why there is none to say.
-type InkTranscriptContentFrame struct {
-	Type    string      `json:"type"`
-	OpID    string      `json:"opId,omitempty"`
-	PageID  string      `json:"pageId" doc:"the page asked of, echoed"`
-	Transcript *InkTranscript `json:"transcript" doc:"null when refused"`
-	Error   string      `json:"error,omitempty" doc:"present only when refused: the channel holds no Digital Note, the note has no page of that id, or ink is unavailable"`
-}
-
-// NewInkTranscriptContentFrame builds the answer carrying transcript.
-func NewInkTranscriptContentFrame(opID, pageID string, transcript InkTranscript) InkTranscriptContentFrame {
-	return InkTranscriptContentFrame{Type: TypeInkTranscriptContent, OpID: opID, PageID: pageID, Transcript: &transcript}
-}
-
-// NewInkTranscriptRefusedFrame builds the answer to an ink-transcript or ink-transcribe-page that names no
-// page there is.
-func NewInkTranscriptRefusedFrame(opID, pageID string, err error) InkTranscriptContentFrame {
-	return InkTranscriptContentFrame{Type: TypeInkTranscriptContent, OpID: opID, PageID: pageID, Error: err.Error()}
-}
-
-// InkTranscriptChangedFrame is what is known of the transcript of a page of this channel's note now
-// that it has changed: a transcript began, or ended in a transcript kept or in a failure.
-type InkTranscriptChangedFrame struct {
-	Type    string     `json:"type"`
-	PageID  string     `json:"pageId"`
-	Transcript InkTranscript `json:"transcript"`
-}
-
-// NewInkTranscriptChangedFrame builds the transcript push.
-func NewInkTranscriptChangedFrame(pageID string, transcript InkTranscript) InkTranscriptChangedFrame {
-	return InkTranscriptChangedFrame{Type: TypeInkTranscriptChanged, PageID: pageID, Transcript: transcript}
 }
 
 // InkTranscriptDocumentResultFrame answers an ink-transcript-document with the new document's uuid, or

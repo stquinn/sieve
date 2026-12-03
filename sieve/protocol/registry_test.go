@@ -19,7 +19,7 @@ func TestRegistry_HoldsTheWholeVocabulary(t *testing.T) {
 			"retry-block-job", "extract", "block-op",
 			"load", "paste", "detect-extractions", "export", "focus", "text-replace",
 			"feature-control", "set-presenting", "ink-page", "ink-keep-drawing", "ink-page-viewed", "ink-open-on-tablet",
-			"ink-transcript", "ink-transcribe-page", "ink-transcript-document", "ink-describe",
+			"ink-transcript-document", "ink-describe",
 			"chat-append-exchange",
 		}},
 		{ChannelDocument, Outbound, []string{
@@ -29,7 +29,7 @@ func TestRegistry_HoldsTheWholeVocabulary(t *testing.T) {
 			"load-content", "paste-ack", "detect-extractions-result", "export-content",
 			"text-marks", "text-replace-ack",
 			"ink-page-content", "ink-stroke-added", "ink-stroke-removed", "ink-live", "ink-live-page", "ink-log-restarted",
-			"ink-open-on-tablet-result", "ink-transcript-content", "ink-transcript-changed", "ink-transcript-document-result", "ink-describe-result",
+			"ink-open-on-tablet-result", "ink-transcript-document-result", "ink-describe-result",
 			"container-named",
 		}},
 		{ChannelWorkspace, Inbound, []string{
