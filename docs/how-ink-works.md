@@ -132,6 +132,27 @@ answering its `transcript` elements, as `ai-block` answers its answer. A page is
 a `TextUpdater`: its text is its transcript's, which nobody edits. Its markdown, and a note's, is its
 transcripts'.
 
+**An open notebook is its pages.** The editor session of a stored container whose root kind is a
+`BlockParent` holds the root's children as its blocks (`Registry.ContainerBlocks`): the client gets
+one `ink-page` block per page and hears of each by the standard block events. A page's wire shape is
+its attrs with every `SteadyAttrs` key present, empty when the page has none (`name`, `image`,
+`transcript`, `transcript_key`, `transcript_status`, `transcript_error`), because the client
+merges an attrs update and never drops a key. `reload` compares the pages it held with those it
+loaded and raises an insert, remove, order or attrs event only for what changed. The note's own attrs,
+everything but `note.pages` (`OwnAttrsHolder`), are the load answer's `attrs` and change by a
+`block-attrs-updated` naming the container. `EditorService.Blocks` still answers the root block, so
+the strokes log stays held by the note's `source` for the Meta panel.
+
+A page's retry (`retry-block-job`) reaches its kind through `OwnJobRunner`: `InkPageKind` runs
+`PageTranscripts.Transcribe`, refused with nothing stored while no AI is configured. The load
+answer's abilities carry `transcribe` and `describe` for a notebook while an AI is configured
+(`AIAbilities`), fixed while it is open.
+
+**A page goes stale only when its key moves.** For a record that is not a stroke the replica takes
+each page's `PageKey` before and after applying it and touches the pages whose key moved; a stroke
+touches its page. A rename, a note property or a page name moves no key. `Reconcile` puts back to
+`ready` a `stale` page whose `transcript_key` is its key now.
+
 `PageTranscripts` transcribes a page on demand with ONE AI-pool job per page through
 `AIService.TranscribePage` (prompt `page-transcript`). Its parts are made prose and diagram blocks
 (PlantUML drawn through `PlantumlService`), and the page's `transcript`, `transcript_key`,
@@ -158,15 +179,15 @@ stored `transcript_status` is absent or `stale` (`PageTranscripts.due`). `ready`
   out answers `false`, submitting nothing and marking no page `failed`, so the note stays due.
 - `PageViewed`, from the `ink-page-viewed` frame: `DigitalNoteLens` sends it once the reader has
   stayed 3 s on one page in Page view with the window showing. A page written on in a note that has not
-  settled since is left for `NoteSettled` (`NoteNamer.beingWritten`). Transcript view already transcribes a
-  page with no transcript when it is shown; thumbnails and the image endpoint never trigger it.
+  settled since is left for `NoteSettled` (`NoteNamer.beingWritten`). Showing a transcript never starts one;
+  thumbnails and the image endpoint never trigger it.
 
 There is no backfill: an old notebook catches up page by page, as it is written in and read.
 
 `PageTranscripts.Reconcile` runs in the background each time a library opens. It moves an older
 Sieve's `transcript-{page}-{key}.json` files into their pages, deleting them once stored, names a page's
-image file, and sets a page left `running` due. The transcript's state still reaches the note's socket
-as `ink-transcript-changed`. `EditorService.NewDocument` copies a transcript into an ordinary note.
+image file, and sets a page left `running` due. The transcript and its state reach the client as
+the page's attrs. `EditorService.NewDocument` copies a transcript into an ordinary note.
 
 ## 10. The Diary
 

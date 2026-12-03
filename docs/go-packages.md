@@ -55,6 +55,13 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
   other kind is born in `domain.Blocks`. The categories a container can be born in are the
   service's `containerCategories`, each prepared when the service is built; `Create` refuses a kind
   naming any other.
+- **Optional kind capabilities read by the editor** (`block/processor_registry.go`, asked through
+  `block.Registry`): a container whose root kind is a `BlockParent` is held open as the root's
+  children (`Registry.ContainerBlocks`); `SteadyAttrs` names the keys a child always carries on
+  the wire; `OwnAttrsHolder` the root's attrs that are the container's own (the load answer's
+  `attrs`); `OwnJobRunner` a kind that runs its own job on a retry; `AIAbilities` the ability words
+  a kind's containers gain while an AI is configured. `ink.DigitalNoteKind` and `ink.InkPageKind`
+  are the kinds that implement them (`docs/how-ink-works.md` §9).
 - **Owned by `ink/`**: `ContainerNodes`, behind which `Notebooks` resolves a note through
   `editor.BlockSource`.
 
