@@ -169,13 +169,12 @@ func (k DigitalNoteKind) Carried(attrs map[string]interface{}, stored domain.Sie
 	return out
 }
 
-// MarkDue sets each page of b that touched names, or every page when all, due to be transcribed
-// again (InkPageKind.MarkDue).
-func (k DigitalNoteKind) MarkDue(b *domain.SieveBlock, touched map[link.ID]bool, all bool) {
+// MarkDue sets each page of b that touched names due to be transcribed again (InkPageKind.MarkDue).
+func (k DigitalNoteKind) MarkDue(b *domain.SieveBlock, touched map[link.ID]bool) {
 	pages := NewInkPageKind()
 	for _, page := range k.Children(b) {
 		id, err := link.ParseID(page.ID)
-		if all || (err == nil && touched[id]) {
+		if err == nil && touched[id] {
 			pages.MarkDue(page)
 		}
 	}

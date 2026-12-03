@@ -276,8 +276,16 @@ func (n *StrokeBasedNote) Read(jsonl []byte) (link.Cursor, int) {
 
 // ReadTo is Read stopping also before the first record whose seq is past last.
 func (n *StrokeBasedNote) ReadTo(jsonl []byte, last uint32) (link.Cursor, int) {
-	var cursor link.Cursor
-	read := 0
+	return n.readOn(jsonl, link.Cursor{}, 0, last, func(r link.Record) { n.Apply(r) })
+}
+
+// ReadOn is Read going on from a read that stood at cursor with its first read bytes taken, each
+// record taken given to apply, which must fold it into n.
+func (n *StrokeBasedNote) ReadOn(jsonl []byte, cursor link.Cursor, read int, apply func(link.Record)) (link.Cursor, int) {
+	return n.readOn(jsonl, cursor, read, math.MaxUint32, apply)
+}
+
+func (n *StrokeBasedNote) readOn(jsonl []byte, cursor link.Cursor, read int, last uint32, apply func(link.Record)) (link.Cursor, int) {
 	for read < len(jsonl) {
 		end := bytes.IndexByte(jsonl[read:], '\n')
 		if end < 0 {
@@ -294,7 +302,7 @@ func (n *StrokeBasedNote) ReadTo(jsonl []byte, last uint32) (link.Cursor, int) {
 		if err := cursor.Accept(r, body); err != nil {
 			break
 		}
-		n.Apply(r)
+		apply(r)
 		read += end + 1
 	}
 	return cursor, read

@@ -685,6 +685,32 @@ func TestPageTranscripts_ReconcileMovesKeptTranscriptsIntoTheirPages(t *testing.
 	}
 }
 
+// The opening pass puts right a page a record marked stale without changing it: a stale page whose
+// transcript is of its key now is ready, and one whose page changed since stays stale.
+func TestPageTranscripts_ReconcileReadiesAStalePageAtItsKey(t *testing.T) {
+	rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), pageAdd(page(2), 1, nil, link.BoundsFixed),
+		strokeAdd(page(1), stroke(1)))
+	transcript := domain.Elements{domain.NewSieveBlock("prose", "", map[string]interface{}{"content": "own"})}
+	for p, key := range map[link.ID]string{page(1): rig.key(page(1)), page(2): "0000000000000000"} {
+		if err := rig.svc.updatePage(rig.uuid(), p, func(pg *domain.SieveBlock) {
+			pg.SetElements(AttrTranscript, transcript)
+			pg.Attrs[AttrTranscriptKey] = key
+			pg.Attrs[AttrTranscriptStatus] = "stale"
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rig.transcripts.Reconcile()
+
+	if p1 := rig.pageAttrs(page(1)); p1[AttrTranscriptStatus] != "ready" {
+		t.Errorf("a stale page at its key: %v", p1[AttrTranscriptStatus])
+	}
+	if p2 := rig.pageAttrs(page(2)); p2[AttrTranscriptStatus] != "stale" {
+		t.Errorf("a stale page that changed: %v", p2[AttrTranscriptStatus])
+	}
+}
+
 // autoRig is a transcriptsRig whose service reads its settings from a state service, with pages
 // transcribed without being asked when auto is true, and whose transcriber is at tier.
 func newAutoRig(t *testing.T, auto bool, tier domain.Tier, records ...link.Record) *transcriptsRig {

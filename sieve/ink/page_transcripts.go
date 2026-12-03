@@ -534,8 +534,7 @@ func (r *PageTranscripts) keep(uuid string, page link.ID, key string, blocks []d
 }
 
 // state is what is known of the transcript of page of uuid, whose key is key now, as its page holds it.
-// A transcript of key is ready even in a page stored as stale: a record marks every page it may have
-// changed without working out a key (NoteReplica.touch).
+// A transcript of key is ready even in a page stored as stale.
 func (r *PageTranscripts) state(uuid string, page link.ID, key string) Transcript {
 	st := Transcript{Page: page, Status: TranscriptNone, Available: true}
 	if r.transcriber.Tier() == domain.TierDumb {
@@ -609,8 +608,8 @@ func (r *PageTranscripts) assetKey(page link.ID, key string) string {
 // blocks, ids and all, and its key, ready when that key is the page's now and otherwise stale, the file
 // at the page's key preferred; once that is stored, the page's files are deleted, as they are for a page
 // that has its transcript already. A file that does not parse, or names a page the note does not have, is
-// logged and left. A page with an image file and no image gets it, and a page left running by a Sieve
-// that stopped goes due again. A note needing none of that is not read past its block.
+// logged and left. A page with an image file and no image gets it, a page left running by a Sieve
+// that stopped goes due again, and a stale page whose transcript is of its key now is ready. A note needing none of that is not read past its block.
 func (r *PageTranscripts) Reconcile() {
 	found, err := r.notes.containers.Find(KindDigitalNote, nil)
 	if err != nil {
@@ -635,7 +634,8 @@ func (r *PageTranscripts) reconcile(uuid string) error {
 	need := false
 	for _, pg := range NewDigitalNoteKind().Children(&blk) {
 		pages[pg.ID] = *pg
-		need = need || pg.StringAttr(AttrTranscriptStatus) == string(TranscriptRunning)
+		status := TranscriptStatus(pg.StringAttr(AttrTranscriptStatus))
+		need = need || status == TranscriptRunning || status == TranscriptStale
 	}
 	files := map[string][]string{}
 	images := map[string][]string{}
@@ -721,6 +721,13 @@ func (r *PageTranscripts) reconcile(uuid string) error {
 				delete(p.Attrs, AttrTranscriptStatus)
 				if NewInkPageKind().Transcribed(p) {
 					p.Attrs[AttrTranscriptStatus] = string(TranscriptStale)
+				}
+			})
+		}
+		if key := keys[id]; key != "" && pg.StringAttr(AttrTranscriptStatus) == string(TranscriptStale) && pg.StringAttr(AttrTranscriptKey) == key {
+			steps = append(steps, func(p *domain.SieveBlock) {
+				if p.StringAttr(AttrTranscriptStatus) == string(TranscriptStale) && p.StringAttr(AttrTranscriptKey) == key {
+					p.Attrs[AttrTranscriptStatus] = string(TranscriptReady)
 				}
 			})
 		}
