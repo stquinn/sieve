@@ -1588,6 +1588,21 @@ describe('DigitalNoteLens', () => {
       expect([opened, working(shown.root)]).toEqual([['doc-new'], InkPageRenderer.Words.NOT_MADE])
     })
 
+    it("keeps the toolbar's New document disabled only while a document is being made", async () => {
+      const { provider, root, bar } = await transcript_({ transcribed: { p1: transcribed() } })
+      const disabled = () => /** @type {HTMLButtonElement} */ (item(bar, 'tb-new-document')).disabled
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      /** @type {(err: Error) => void} */ let fail = () => {}
+      provider.newDocumentFromTranscript = () => new Promise((_, reject) => { fail = reject })
+      press(root, 'new-document')
+      await settle()
+      expect(disabled()).toBe(true)
+      fail(new Error('not made'))
+      await settle()
+      await settle()
+      expect(disabled()).toBe(false)
+    })
+
     it('keeps its mode, page and marks across a tab switch, and hands them back to the page', async () => {
       const shown = await transcript_()
       shown.surface.turn(1)
@@ -1662,13 +1677,26 @@ describe('DigitalNoteLens', () => {
       const surround = /** @type {HTMLElement} */ (page.root.querySelector('.ink-page__surround'))
       const surface = /** @type {NotebookSurface} */ (page.lens.surface)
       surface.setScale(200)
-      surround.scrollTop = 120
+      Object.assign(surround, { scrollTop: 120, scrollLeft: 90 })
       await page.lens.toggleMode()
       await settle()
-      surround.scrollTop = 0
+      Object.assign(surround, { scrollTop: 0, scrollLeft: 0 })
       await page.lens.toggleMode()
       await settle()
-      expect([surround.scrollTop, surface.scale]).toEqual([120, 200])
+      expect([surround.scrollTop, surround.scrollLeft, surface.scale]).toEqual([120, 90, 200])
+    })
+
+    it('draws the page again on the way back only when what it is drawn with changed while the transcript was shown', async () => {
+      const { lens, provider } = await presented()
+      const there = async (/** @type {Record<string, any>} */ attrs) => {
+        await lens.toggleMode()
+        provider.setPage('p1', attrs)
+        await settle()
+        await lens.toggleMode()
+        await settle()
+        return provider.loads
+      }
+      expect([await there({ transcript_status: 'running' }), await there({ template: DOTS }), await there({})]).toEqual([1, 2, 2])
     })
   })
 

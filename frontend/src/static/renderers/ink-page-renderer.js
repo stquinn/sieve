@@ -110,6 +110,7 @@ export class InkPageRenderer extends BlockRenderer {
 
   /** @type {string} */ #mode = InkPageRenderer.MODE.INK
   /** @type {(() => Promise<void>)|null} */ #onNewDocument = null
+  /** @type {(() => void)|null} */ #onMakingChanged = null
   /** @type {Promise<void>|null} the New document under way */ #making = null
   /** @type {ActionStatus} what is under way, or came of the last New document */ #status = new ActionStatus()
   /** @type {QuestionListView|null} */ #list = null
@@ -167,6 +168,9 @@ export class InkPageRenderer extends BlockRenderer {
     this.#onNewDocument = fn
     this.#drawTranscript()
   }
+
+  /** Hears each time `making` changes. @param {(() => void)|null} fn */
+  set onMakingChanged(fn) { this.#onMakingChanged = fn }
 
   /** @returns {HTMLElement} the ink side, then the transcript side */
   buildBody() {
@@ -258,7 +262,9 @@ export class InkPageRenderer extends BlockRenderer {
       .finally(() => {
         this.#making = null
         button.disabled = false
+        if (this.#onMakingChanged) this.#onMakingChanged()
       })
+    if (this.#onMakingChanged) this.#onMakingChanged()
     return this.#making
   }
 

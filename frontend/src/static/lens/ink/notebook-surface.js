@@ -163,7 +163,8 @@ export class NotebookSurface extends AbstractSurface {
 
   /** @type {string|null} the page the reader is on */ #shown = null
   /** @type {InkPageRenderer|null} the renderer of the page shown */ #page = null
-  /** @type {boolean} whether the sheet has been asked for a page, which waits for Page view */ #sheetAsked = false
+  /** @type {string|null} what the page the sheet was last asked for was to be drawn with (InkSheet.drawnWith);
+   *  null until it is asked for one, which waits for Page view */ #askedWith = null
   /** @type {boolean} whether a page, or the note's having none, has been shown */ #painted = false
   /** @type {Set<string>} pages with ink not seen since it arrived */ #unseen = new Set()
   /** @type {ReaderView|null} the view handed to this surface */ #handed = null
@@ -173,7 +174,7 @@ export class NotebookSurface extends AbstractSurface {
   /** @type {number} the latest stroke start heard, in a page answer or a stroke event; -1 before any */ #heardMillis = -1
   /** @type {string|null} the Live view mirroring this note while it is live; null when it is not */ #liveView = null
   /** @type {number} the syncing ask under way, so only the latest is drawn */ #syncAsk = 0
-  /** @type {Record<string, number>} the scroll each side was left at, by mode */ #scroll = { page: 0, transcript: 0 }
+  /** @type {Record<string, {left: number, top: number}>} the scroll each side was left at, by mode; none for a side not left yet */ #scroll = {}
 
   /** @type {{id: number, x: number, y: number}|null} the pointer dragging the sheet */ #drag = null
   /** @type {number} the scale the last WebKit gesture event reported */ #gestureScale = 1
@@ -231,14 +232,18 @@ export class NotebookSurface extends AbstractSurface {
     if (mode !== M.PAGE && mode !== M.TRANSCRIPT) return false
     if (mode === this.#mode) return true
     const leaving = this.#scroller()
-    if (leaving) this.#scroll[this.#mode] = leaving.scrollTop
+    if (leaving) this.#scroll[this.#mode] = { left: leaving.scrollLeft, top: leaving.scrollTop }
     this.#mode = mode
     if (this.#page) this.#page.setMode(this.#rendererMode())
     this.#layOut()
-    if (mode === M.PAGE && (!this.#sheetAsked || this.#sheet.shown !== this.#shown)) this.#showSheet()
+    if (mode === M.PAGE && this.#sheetLags()) this.#showSheet()
     if (mode === M.TRANSCRIPT && this.#shown === null) this.#drawEmpty()
     const arriving = this.#scroller()
-    if (arriving) arriving.scrollTop = this.#scroll[mode]
+    if (arriving) {
+      const { left, top } = this.#scroll[mode] || { left: 0, top: 0 }
+      arriving.scrollLeft = left
+      arriving.scrollTop = top
+    }
     this.#toolbarChanged()
     this.#measured()
     return true
@@ -440,10 +445,8 @@ export class NotebookSurface extends AbstractSurface {
    * @param {{blockIds?: ReadonlyArray<string>}} change @param {InkContainerProvider} provider
    */
   applyContainerChange(change, provider) {
-    const sheet = this.#sheet
     const shown = this.#shown
     const index = this.#index()
-    const before = sheet.drawnWith(shown)
     this.#read(provider)
     const target = this.#target(index)
     if (!this.#painted || target !== shown) {
@@ -456,8 +459,7 @@ export class NotebookSurface extends AbstractSurface {
       const block = this.#blockOf(target)
       if (block) page.update(block)
     }
-    const undrawn = target !== null && target !== sheet.drawn && !sheet.loading
-    if (this.#mode === NotebookSurface.Mode.PAGE && (undrawn || sheet.drawnWith(target) !== before)) this.#showSheet()
+    if (this.#mode === NotebookSurface.Mode.PAGE && this.#sheetLags()) this.#showSheet()
     this.#toolbarChanged()
     this.#measured()
   }
@@ -524,7 +526,7 @@ export class NotebookSurface extends AbstractSurface {
       case InkFeed.LOG_RESTARTED:
         this.#unseen.clear()
         this.#heardSeq = 0
-        if (this.#sheetAsked) this.#sheet.restart(NO_PAGES)
+        if (this.#askedWith !== null) this.#sheet.restart(NO_PAGES)
         if (this.#shown === null && this.#sheet.pages.length) this.#show(this.#sheet.pages[this.#names.startOf(this.#sheet.pages, this.#diary)].id)
         break
     }
@@ -701,7 +703,7 @@ export class NotebookSurface extends AbstractSurface {
     this.#painted = true
     if (pageId !== null) this.#unseen.delete(pageId)
     if (pageId !== this.#shown || again || (pageId !== null && !this.#page)) {
-      if (pageId !== this.#shown) this.#scroll[NotebookSurface.Mode.TRANSCRIPT] = 0
+      if (pageId !== this.#shown) delete this.#scroll[NotebookSurface.Mode.TRANSCRIPT]
       this.#dropPage()
       this.#shown = pageId
       const block = pageId === null ? null : this.#blockOf(pageId)
@@ -721,6 +723,7 @@ export class NotebookSurface extends AbstractSurface {
     page.onNewDocument = () => this.#provider.newDocumentFromTranscript(pageId).then((uuid) => {
       this.#host.onSurfaceEvent({ type: SurfaceIntent.OPEN_CONTAINER, uuid })
     })
+    page.onMakingChanged = () => this.#toolbarChanged()
     this.#root.insertBefore(page.render(), this.#empty)
     page.setMode(this.#rendererMode())
     page.hostInk(this.#sheet.element)
@@ -737,9 +740,18 @@ export class NotebookSurface extends AbstractSurface {
     if (page.root) page.root.remove()
   }
 
+  /** @returns {boolean} whether the sheet has to be asked for the page shown: it was asked for none or
+   *  another, what the page is drawn with has changed since, or it is not drawn (its load failed) */
+  #sheetLags() {
+    const sheet = this.#sheet
+    const shown = this.#shown
+    return this.#askedWith !== sheet.drawnWith(shown) || sheet.shown !== shown ||
+      (shown !== null && sheet.drawn !== shown && !sheet.loading)
+  }
+
   /** Asks the sheet for the page shown, opening a whiteboard where the view handed over left it. */
   #showSheet() {
-    this.#sheetAsked = true
+    this.#askedWith = this.#sheet.drawnWith(this.#shown)
     const restored = this.#restored
     this.#sheet.show(this.#shown, NO_PAGES, restored && restored.page === this.#shown ? restored.window : null)
   }
