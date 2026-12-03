@@ -72,6 +72,7 @@
  * @property {() => string} getKind                    the container's kind as a DATA word, the noun the server states ('note', 'chat', a block's kind, …); affordances read it, nothing subclasses on it
  * @property {() => Readonly<Record<string, boolean>>} getAbilities  what can be done with the container's text, by the generated `Ability` words; an absent word is false, and it does not change while the container is open
  * @property {() => string} getName                    what the container is called; '' when it has no name. A new name arrives as an `onChanged` naming no block
+ * @property {() => Readonly<Record<string, any>>|null} getAttrs  the container's own attrs, those of its root that are not its blocks; null for a container that has none. A change arrives as an `onChanged` naming the container's uuid
  * @property {() => ReadonlyArray<string>} getOrder     child ids in container order
  * @property {(id: string) => Readonly<BlockData>|null} getBlock
  * @property {(listener: import('./container-update-listener.js').ContainerUpdateListener) => void} subscribe

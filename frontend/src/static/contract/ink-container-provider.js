@@ -212,6 +212,9 @@ export const InkRefusal = Object.freeze({
  *   transcript it, unless it has a transcript of what it holds now or is being read,
  *   and answers what is then known, the transcript's end arriving on the feed. Both
  *   REJECT for a page the note does not have, and when the host cannot answer.
+ * - `requestRetry` runs the job of a page the note holds again, which is its
+ *   transcript; the outcome arrives as the page's attrs changing. A page it does
+ *   not hold is dropped, and while no AI is configured the host refuses it.
  * - `newDocumentFromTranscript` makes an ordinary new document holding a copy of
  *   the page's transcript, linked to nothing, and resolves its uuid; it REJECTS when
  *   the page has no transcript, and when the host cannot answer. Nothing of the
@@ -232,6 +235,7 @@ export const InkRefusal = Object.freeze({
  *   openOnTablet: (pageId: string) => Promise<InkOpeningResult>,
  *   loadTranscript: (pageId: string) => Promise<InkTranscript>,
  *   transcribePage: (pageId: string) => Promise<InkTranscript>,
+ *   requestRetry: (blockId: string) => void,
  *   newDocumentFromTranscript: (pageId: string) => Promise<string>,
  *   refreshDescription: () => Promise<void>,
  * }} InkContainerProvider

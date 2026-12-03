@@ -86,6 +86,17 @@ export class InkProviderAdapter extends ProviderAdapter {
     return this.#documents.inkTranscribePage(this.getUuid(), pageId).then((wire) => this.#transcript(pageId, wire))
   }
 
+  /** Runs the job of a page it holds again, which for a page is its transcript; one
+   *  it does not hold is dropped. The outcome arrives as the page's attrs changing.
+   *  @param {string} blockId */
+  requestRetry(blockId) {
+    if (!this.getBlock(blockId)) {
+      console.warn('[ink-provider] requestRetry: unknown page id, dropped', blockId)
+      return
+    }
+    this.#documents.retry(this.getUuid(), blockId)
+  }
+
   /** @param {string} pageId @returns {Promise<string>} */
   newDocumentFromTranscript(pageId) {
     return this.#documents.inkTranscriptDocument(this.getUuid(), pageId)

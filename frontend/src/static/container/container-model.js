@@ -66,6 +66,7 @@ import { DocumentFrame } from '../generated/protocol.js'
  * @property {string} [name]  what the container is called; absent from an answer that does not say, which leaves the name held
  * @property {Array<{id?: string, kind?: string, attrs?: Record<string, any>}>} [blocks]
  * @property {Record<string, boolean>} [abilities]  what can be done with the container's text, by ability word; absent leaves what is held
+ * @property {Record<string, any>} [attrs]  the container's own attrs, without its blocks; absent for a container that has none
  */
 
 // A block arriving without a kind is a WYSIWYG block, and the surface's own
@@ -78,6 +79,7 @@ export class ContainerModel {
   /** @type {string} */ #kind
   /** @type {string} */ #name = ''
   /** @type {Readonly<Record<string, boolean>>} */ #abilities = Object.freeze({})
+  /** @type {Readonly<Record<string, any>>|null} */ #attrs = null
   /** @type {string[]} */ #order = []
   /** @type {Map<string, Readonly<BlockNode>>} */ #nodes = new Map()
   /** @type {Map<string, Map<string, ReadonlyArray<Readonly<SieveTextMark>>>>} feature →
@@ -117,6 +119,12 @@ export class ContainerModel {
 
   /** @returns {string} what the container is called; '' when it has no name */
   getName() { return this.#name }
+
+  /** The container's own attrs, those of its root that are not its blocks, as
+   *  the load answer gave them and updates naming the container's uuid merged
+   *  into them; null for a container that has none.
+   *  @returns {Readonly<Record<string, any>>|null} */
+  getAttrs() { return this.#attrs ? this.#deepFreeze(structuredClone(this.#attrs)) : null }
 
   /** @returns {ReadonlyArray<string>} the child ids in container order */
   getOrder() { return Object.freeze(this.#order.slice()) }
@@ -201,6 +209,7 @@ export class ContainerModel {
     this.#nodes = nodes
     if (typeof c.name === 'string') this.#name = c.name
     if (c.abilities && typeof c.abilities === 'object') this.#abilities = Object.freeze({ ...c.abilities })
+    this.#attrs = c.attrs && typeof c.attrs === 'object' ? this.#deepFreeze(structuredClone(c.attrs)) : null
     this.#emit(order, true)
   }
 
@@ -332,9 +341,17 @@ export class ContainerModel {
     this.#emit(f.oldId ? [f.oldId, f.newId] : [f.newId], true, [f.newId])
   }
 
-  /** @param {Record<string, any>} f */
+  /** An update of a block this container holds merges into its node; one naming
+   *  the container's own uuid, when no block has that id, merges into the
+   *  container's own attrs and cues the listeners with that uuid.
+   *  @param {Record<string, any>} f */
   #applyAttrs(f) {
     const prior = f.id ? this.#nodes.get(f.id) : undefined
+    if (!prior && f.id === this.#uuid && this.#attrs) {
+      this.#attrs = this.#deepFreeze(structuredClone(Object.assign({}, this.#attrs, f.attrs)))
+      this.#emit([f.id], false)
+      return
+    }
     if (!prior) return // an id this container never held has no kind to author under
     // MERGE, though Go documents this frame's attrs as the full bag: a partial bag
     // must not silently erase the keys it omits, and a full one makes the merge an

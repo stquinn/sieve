@@ -18,7 +18,7 @@ const STROKE = { id: 's1', tool: 'pen', widthClass: 2, startMillis: 5, points: [
 function rig() {
   const r = serviceRig({ uuid: UUID })
   const model = new ContainerModel(UUID, 'digital-note')
-  model.applyLoad({ uuid: UUID, blocks: [{ id: UUID, kind: 'digital-note', attrs: { title: 'Ideas' } }] })
+  model.applyLoad({ uuid: UUID, blocks: [{ id: 'p1', kind: 'ink-page', attrs: {} }], attrs: { title: 'Ideas' } })
   return Object.assign(r, { provider: new InkProviderAdapter(model, r.documentService) })
 }
 
@@ -31,13 +31,21 @@ function pageOpId(sock) {
 describe('InkProviderAdapter', () => {
   beforeEach(() => FakeSocket.reset())
 
-  it('demands a DocumentService, and reads its block as any provider does', () => {
+  it('demands a DocumentService, and reads its pages and its own attrs as any provider does', () => {
     const model = new ContainerModel(UUID, 'digital-note')
     expect(() => new InkProviderAdapter(model, /** @type {any} */ ({}))).toThrow(ContractViolation)
     const { provider } = rig()
     expect(provider).toBeInstanceOf(ProviderAdapter)
     expect(provider.getKind()).toBe('digital-note')
-    expect(provider.getBlock(UUID)?.attrs.title).toBe('Ideas')
+    expect(provider.getAttrs()?.title).toBe('Ideas')
+    expect(provider.getBlock('p1')?.kind).toBe('ink-page')
+  })
+
+  it('requestRetry sends a retry-block-job naming a page it holds, and drops one it does not', () => {
+    const { provider, sock } = rig()
+    provider.requestRetry('p1')
+    provider.requestRetry('ghost')
+    expect(sock.sentOfType(DocumentFrame.RETRY_BLOCK_JOB)).toEqual([{ type: DocumentFrame.RETRY_BLOCK_JOB, uuid: UUID, id: 'p1' }])
   })
 
   it('loadPage resolves the page the wire carried and the seq it reflects, frozen where it is', async () => {
