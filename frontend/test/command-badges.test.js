@@ -65,16 +65,19 @@ describe('CommandBadges', () => {
     expect(popup.textContent).toContain('Don’t Repeat Yourself')
   })
 
-  it('a block-less COMPLETE says the command started, with nothing left spinning', () => {
+  it.each([
+    ['its popup never opened', false],
+    ['its popup open over the pending badge', true],
+  ])('a block-less COMPLETE takes the badge away and shows no popup, %s', (_name, opened) => {
     let resultCb
     const handle = { correlationId: 'c-1', onResult: (cb) => { resultCb = cb }, cancel: vi.fn() }
     badges.track(handle, { cmd: 'metadata', text: '' })
     resultCb({ status: 'PENDING' })
+    if (opened) slot.querySelector('.command-badge').click()
+    expect(document.querySelector('.command-popup') !== null).toBe(opened)
     resultCb({ status: 'COMPLETE' })
-    const popup = document.querySelector('.command-popup')
-    expect(slot.querySelector('.command-badge').className).toContain('command-badge--holding')
-    expect(popup.textContent).toContain('/metadata has started')
-    expect([popup.textContent.includes('working'), popup.querySelector('.command-popup__spinner')]).toEqual([false, null])
+    expect([slot.querySelector('.command-badge'), document.querySelector('.command-popup')]).toEqual([null, null])
+    expect(handle.cancel).not.toHaveBeenCalled()
   })
 
   it('a block-less ERROR does NOT fabricate an ai-block; popup shows a generic error', () => {

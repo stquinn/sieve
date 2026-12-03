@@ -4,9 +4,7 @@
 // parks the answer on its badge; Delete (via onDelete) removes it.
 //
 // The pending state is KIND-AGNOSTIC: when block is null it renders a generic
-// spinner + command name, a generic error view on a block-less terminal error, or,
-// for a command that completed with no block, that it was started: such a command
-// answers with a job it handed on, not with a result.
+// spinner + command name, or a generic error view on a block-less terminal error.
 //
 // Block contract: the popup reads the block's TYPED getters (block.kind /
 // block.status). The opaque payload is the kind renderer's business, so Copy
@@ -28,10 +26,7 @@ import { CommandResultRenderer } from '../renderers/command-result-renderer.js'
 import { QuestionListView } from '../renderers/question-list-view.js'
 import { REGION } from '../renderers/block-renderer.js'
 
-/**
- * `started` is a command that completed with no block to show.
- * @typedef {{ cmd: string, text: string, error?: string, started?: boolean, docUuid?: string }} CommandMeta
- */
+/** @typedef {{ cmd: string, text: string, error?: string, docUuid?: string }} CommandMeta */
 
 /**
  * Kind → renderer resolution for command-result blocks. A new command result
@@ -174,7 +169,6 @@ export class CommandPopup {
     const cmdName = this.#meta.cmd || 'command'
     let suffix
     if (this.#block ? this.#block.status === 'ERROR' : this.#meta.error) suffix = ' failed'
-    else if (!this.#block && this.#meta.started) suffix = ' started'
     else if (!this.#block || this.#block.status === 'PENDING') suffix = ' …'
     else suffix = ' answer'
     this.#titleEl.textContent = '/' + cmdName + suffix
@@ -187,7 +181,6 @@ export class CommandPopup {
       this.#releaseAnswer()
       this.#renderer = null
       if (this.#meta.error) this.#renderStatus(true, '⚠', 'Command failed', this.#meta.error)
-      else if (this.#meta.started) this.#renderStatus(false, '✓', '/' + this.#meta.cmd + ' has started', 'It carries on in the background.')
       else this.#renderStatus(false, null, '/' + this.#meta.cmd + ' is working…', this.#meta.text)
       return
     }
