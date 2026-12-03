@@ -1904,9 +1904,10 @@ describe('DigitalNoteLens', () => {
     const viewed = (provider) => provider.calls.filter((c) => c.startsWith('pageViewed'))
     /** @param {boolean} hidden */
     const showWindow = (hidden) => {
-      vi.spyOn(document, 'hidden', 'get').mockReturnValue(hidden)
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
       document.dispatchEvent(new Event('visibilitychange'))
     }
+    afterEach(() => { Reflect.deleteProperty(document, 'hidden') })
 
     it('tells it once, after three seconds on a page in Page view', async () => {
       vi.useFakeTimers()
