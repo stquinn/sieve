@@ -727,7 +727,44 @@ describe('DigitalNoteLens', () => {
     })
   })
 
-  it('leaves a fixed page to scroll: no gesture or zoom key moves it', async () => {
+  it("draws 100% pressed while the reader's window is at it, and Fit all while the window follows the ink", async () => {
+    const { root, bar } = await whiteboard()
+    const pressed = () => ['tb-zoom-actual', 'tb-zoom-fit'].filter((id) => item(bar, id)?.classList.contains('active'))
+    expect(pressed()).toEqual(['tb-zoom-fit'])
+    tap(bar, 'tb-zoom-actual')
+    frames.run()
+    expect(pressed()).toEqual(['tb-zoom-actual'])
+    drag(root, [[400, 400], [350, 380]])
+    frames.run()
+    expect(pressed()).toEqual(['tb-zoom-actual'])
+    wheel(root, { deltaY: -200, ctrlKey: true, clientX: 300, clientY: 200 })
+    frames.run()
+    expect(pressed()).toEqual([])
+    tap(bar, 'tb-zoom-actual')
+    frames.run()
+    layOut(root, { width: SURROUND.width * 2, height: SURROUND.height * 2 })
+    resizes.resize(/** @type {Element} */ (root.querySelector('.ink-page__surround')), SURROUND.width * 2, SURROUND.height * 2)
+    expect(pressed()).toEqual([])
+    tap(bar, 'tb-zoom-fit')
+    frames.run()
+    expect(pressed()).toEqual(['tb-zoom-fit'])
+  })
+
+  it.each([
+    ['larger than its surround', [3000, 4000], [200, 350]],
+    ['that fits its surround', [1000, 500], [100, 300]],
+  ])('scrolls a fixed page %s with a drag, and only then', async (_name, [scrollWidth, scrollHeight], scrolled) => {
+    const { root } = await presented()
+    const surround = /** @type {HTMLElement} */ (root.querySelector('.ink-page__surround'))
+    for (const [name, value] of Object.entries({ scrollWidth, scrollHeight, clientWidth: 1000, clientHeight: 500 })) {
+      Object.defineProperty(surround, name, { value, configurable: true })
+    }
+    Object.assign(surround, { scrollLeft: 100, scrollTop: 300 })
+    drag(root, [[400, 400], [350, 380], [300, 350]])
+    expect([surround.scrollLeft, surround.scrollTop]).toEqual(scrolled)
+  })
+
+  it('leaves a fixed page that fits to itself: no gesture or zoom key moves it', async () => {
     const { root, bar, surface } = await presented()
     layOut(root, {})
     const viewBox = svgOf(root).getAttribute('viewBox')

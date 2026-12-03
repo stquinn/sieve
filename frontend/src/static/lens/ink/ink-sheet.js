@@ -55,9 +55,11 @@ import { PlaneWindow, WindowEdge } from './plane-window.js'
 
 /**
  * What a sheet tells the surface showing it: that what it draws changed, which
- * is what the surface measures and labels, and each page answer it has drawn.
+ * is what the surface measures and labels, each page answer it has drawn, and
+ * that a whiteboard's zoomPercent changed.
  * @typedef {object} InkSheetHost
  * @property {() => void} onSheetChanged
+ * @property {() => void} [onZoomChanged]
  * @property {(answer: import('../../contract/ink-container-provider.js').InkPageAnswer) => void} [onAnswered]
  */
 
@@ -239,6 +241,7 @@ export class InkSheet {
   /** @type {Set<string>} the committed strokes on the shown page the sheet knows by id, drawn or not */ #strokeIds = new Set()
   /** @type {number} the strokes of a kept drawing that have no node, so are not known by id */ #keptUnknown = 0
   /** @type {number} the latest startMillis among the strokes of the page as it was answered; -1 with none */ #newestStart = -1
+  /** @type {number} the zoomPercent the host was last told of */ #toldZoom = 0
   /** @type {boolean} whether the drawn SVG lags the plane window */ #windowStale = false
   /** @type {Set<string>} strokes the feed added outside the window, not yet in it */ #offWindow = new Set()
   /** @type {Map<string, Element>|null} the drawn SVG's layers by name; null while none is drawn for the shown page */ #layers = null
@@ -386,7 +389,10 @@ export class InkSheet {
     if (this.#policy.fillsSurround && typeof ResizeObserver === 'function') {
       this.#resizing = new ResizeObserver((entries) => {
         const box = entries[entries.length - 1].contentRect
-        if (box.width > 0 && box.height > 0) this.#reshape(box.width / box.height)
+        if (box.width > 0 && box.height > 0) {
+          this.#reshape(box.width / box.height)
+          this.#tellZoom()
+        }
       })
       this.#resizing.observe(this.#surround)
     }
@@ -617,6 +623,20 @@ export class InkSheet {
     const w = this.#shownWindow()
     const width = this.laidOutWidth
     return w && width ? (w.x1 - w.x0) / width : 0
+  }
+
+  /** @returns {number} the percentage a whiteboard is drawn at, 100 being one grid unit to a CSS
+   *  pixel; 0 for a fixed page and while it is not laid out */
+  get zoomPercent() {
+    const units = this.#plane ? this.unitsPerPixel() : 0
+    return units ? Math.round(100 / (units * INK_RULES.grid)) : 0
+  }
+
+  #tellZoom() {
+    const zoom = this.zoomPercent
+    if (!zoom || zoom === this.#toldZoom) return
+    this.#toldZoom = zoom
+    if (this.#host.onZoomChanged) this.#host.onZoomChanged()
   }
 
   /** @returns {boolean} whether the drawn page shows a template it cannot draw */
@@ -855,6 +875,7 @@ export class InkSheet {
     const fresh = this.#fragment(this.#renderer.renderRuling(this.#rulingTemplate(window), window, this.#heading))[0]
     ruling.replaceChildren(...fresh.childNodes)
     this.#markEdges()
+    this.#tellZoom()
   }
 
   /** Shows the mark on each edge of the window beyond which ink the feed added

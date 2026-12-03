@@ -141,6 +141,8 @@ export class NotebookSurface extends AbstractSurface {
     touch-action: none;
   }
 
+  .ink-page--reader[data-draggable] .ink-page__sheet { cursor: grab; user-select: none; }
+
   .ink-page--reader[data-dragging] .ink-page__sheet { cursor: grabbing; }
 `
 
@@ -200,6 +202,7 @@ export class NotebookSurface extends AbstractSurface {
     this.#sheet = new InkSheet(provider, {
       onSheetChanged: () => this.#sheetChanged(),
       onAnswered: (answer) => this.#answered(answer),
+      onZoomChanged: () => this.#measured(),
     }, InkSheet.Policy.READER, scale)
     if (view) {
       this.#handed = view
@@ -357,12 +360,16 @@ export class NotebookSurface extends AbstractSurface {
     })], { label: 'Size', place: ToolbarPlace.MIDDLE })
   }
 
-  /** @returns {ButtonGroup} a whiteboard's zoom and framing, Fit all pressed while the window follows the ink */
+  /** @returns {ButtonGroup} a whiteboard's zoom and framing: Fit all pressed while the window follows the ink,
+   *  100% while the reader's window is at it */
   #windowGroup() {
     return new ButtonGroup([
       new ToolbarButton({ id: 'tb-zoom-out', text: '−', title: 'Zoom out', onClick: () => { this.zoomBy(1 / ZOOM_STEP) } }),
       new ToolbarButton({ id: 'tb-zoom-in', text: '+', title: 'Zoom in', onClick: () => { this.zoomBy(ZOOM_STEP) } }),
-      new ToolbarButton({ id: 'tb-zoom-actual', text: '100%', title: 'One grid unit to a pixel', onClick: () => { this.showActualSize() } }),
+      new ToolbarButton({
+        id: 'tb-zoom-actual', text: '100%', title: 'One grid unit to a pixel',
+        active: () => !this.#sheet.fitting && this.#sheet.zoomPercent === 100, onClick: () => { this.showActualSize() },
+      }),
       new ToolbarButton({
         id: 'tb-zoom-fit', text: 'Fit all', title: 'Frame all the ink, and keep framing it as it changes',
         active: () => this.#sheet.fitting, onClick: () => { this.fitAll() },
@@ -848,9 +855,19 @@ export class NotebookSurface extends AbstractSurface {
     if (this.#host.claimKey(event)) event.preventDefault()
   }
 
+  /** Whether a drag of `event`'s pointer moves the page: a whiteboard's window always, and a fixed
+   *  page larger than its surround, which a finger scrolls as the browser does.
+   *  @param {PointerEvent} event @returns {boolean} */
+  #draggable(event) {
+    if (this.pannable) return true
+    const surround = this.#sheet.element
+    return this.#sheet.drawn !== null && event.pointerType !== 'touch' &&
+      (surround.scrollWidth > surround.clientWidth || surround.scrollHeight > surround.clientHeight)
+  }
+
   /** @param {PointerEvent} event */
   #onPointerDown = (event) => {
-    if (!this.pannable || event.button !== 0) return
+    if (event.button !== 0 || !this.#draggable(event)) return
     event.preventDefault()
     this.#root.focus()
     this.#drag = { id: event.pointerId, x: event.clientX, y: event.clientY }
@@ -862,10 +879,16 @@ export class NotebookSurface extends AbstractSurface {
   /** @param {PointerEvent} event */
   #onPointerMove = (event) => {
     const drag = this.#drag
+    if (!drag) this.#root.toggleAttribute('data-draggable', this.#draggable(event))
     if (!drag || event.pointerId !== drag.id) return
     const [dx, dy] = [event.clientX - drag.x, event.clientY - drag.y]
     drag.x = event.clientX
     drag.y = event.clientY
+    if (!this.pannable) {
+      this.#sheet.element.scrollLeft -= dx
+      this.#sheet.element.scrollTop -= dy
+      return
+    }
     const u = this.#sheet.unitsPerPixel()
     if (u && (dx || dy)) this.#sheet.moveWindow((plane) => plane.pan(-dx * u, -dy * u))
   }

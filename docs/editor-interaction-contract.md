@@ -379,12 +379,15 @@ it.
   the page scrolls), `Fit width` (the surround's width; the page scrolls) and `Fit page` (the whole
   page in the surround, both ways); both fits follow the surround as the window or the Ask panel
   changes it. A note opens at `Fit page` until the reader chooses otherwise. A whiteboard has `−`
-  and `+` (zoom about the centre), `100%` (one grid unit to one CSS pixel, about the centre) and
+  and `+` (zoom about the centre), `100%` (one grid unit to one CSS pixel, about the centre; drawn
+  pressed while the reader's window is at it) and
   `Fit all` (frame all the ink with a margin, and keep framing it — below; the sheet at the origin
   when there is none), and no scale drop-down. A template the lens cannot draw is said in the toolbar (`Unknown template, drawn
   blank`). The device the note was written on is the last cell of the status bar's readout, after
   the page and its strokes.
-- **Zooming a fixed page.** The wheel scrolls it. Ctrl or Cmd with the wheel steps the scale one
+- **Moving and zooming a fixed page.** The wheel scrolls it, and while it is larger than the
+  surround, dragging it with the primary button scrolls it with the pointer (a finger scrolls it as
+  the browser does). Ctrl or Cmd with the wheel steps the scale one
   level for every 40 px of travel (at most one level an event; a change of direction starts the
   count again): up for larger, down for smaller. A WebKit trackpad pinch steps one level each time
   it spreads or closes by a fifth since the last step. From a fit, the step is to the nearest level
