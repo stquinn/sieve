@@ -85,15 +85,24 @@ export const SurfaceIntent = Object.freeze({
 
 export class AbstractSurface {
   /**
-   * The editing mode this surface presents. Fixed per concrete class: the editor's
-   * mode IS the mounted surface's mode, which is what makes a torn-down-limbo mode
-   * unrepresentable.
+   * The editing mode this surface presents. The editor's mode IS the mounted
+   * surface's mode, which is what makes a torn-down-limbo mode unrepresentable;
+   * it changes only through showMode.
    * @abstract
    * @returns {string}
    */
   get mode() {
     throw new Error(this.constructor.name + ' must implement get mode()')
   }
+
+  /**
+   * Presents `mode` without being replaced, for a surface that presents more
+   * than one mode itself. Answers whether it did; the base presents none, so the
+   * editor presents another surface instead.
+   * @param {string} _mode
+   * @returns {boolean}
+   */
+  showMode(_mode) { return false }
 
   /** @returns {unknown|null} the live TipTap instance, or null for surfaces with none */
   get editorPane() { return null }

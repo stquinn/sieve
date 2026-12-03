@@ -896,7 +896,10 @@ export class AbstractEditor extends Lens {
     old.flushPending()
 
     if (this.#seedlessFlip(target)) {
-      this.presentSurface(target, /** @type {HTMLElement} */ (this.host), null)
+      if (old.showMode(target)) {
+        this.#emitStats()
+        this.#emitEvent(SurfaceEvent.TOOLBAR_CHANGED)
+      } else this.presentSurface(target, /** @type {HTMLElement} */ (this.host), null)
       return true
     }
 

@@ -1,19 +1,33 @@
 // @ts-check
-// The reader's surface of a Digital Note: one page at a time on an InkSheet,
-// its pager and scale offered to the workspace toolbar, a right-click on it
-// asking its lens for the lens's menu. It hears the
-// container's feed itself, so the page shown takes committed strokes as they
-// arrive and the stroke under the pen while it is the page being written; and it
-// never moves the reader. Which page
-// is shown, and on a whiteboard which part of the plane, is the reader's alone,
-// and is handed to the next surface over the note as a ReaderView.
+// The reader's surface of a Digital Note, in both of its lens's modes. It holds
+// once what the reader is on — the page, the pager, the pages with unseen ink,
+// the highest seq and stroke start heard, the device and whether the note is a
+// diary — and shows the page through the ink-page kind's renderer: in `page`
+// its ink, on the one InkSheet the surface keeps for its whole life, and in
+// `transcript` its transcript. It changes mode without being replaced
+// (showMode), so the sheet stays attached and hearing the feed while the
+// transcript is shown: a whiteboard's window, the size and a stroke under the
+// pen are where they were on the way back, because nothing was taken down.
+//
+// The sheet is asked for no page until Page view is first shown, and while the
+// transcript is shown it keeps the page it last drew; on the way back it is
+// shown the page the reader is on. Which page is shown, and on a whiteboard
+// which part of the plane, is the reader's alone and is never moved by the
+// tablet; it is handed to the next surface over the note as a ReaderView.
+//
+// The note's facts are the container's attrs and its pages are its blocks. A
+// right-click anywhere asks the lens for the lens's menu.
 
 import { AbstractSurface, SurfaceEvent, SurfaceIntent } from '../abstract-surface.js'
 import { INK_RULES } from '../../renderers/ink-renderer.js'
 import { InkFeed } from '../../contract/ink-container-provider.js'
+import { SieveBlock } from '../../contract/sieve-block.js'
+import { DrawnBlocks } from '../../renderers/drawn-blocks.js'
+import { InkPageRenderer } from '../../renderers/ink-page-renderer.js'
 import { PageHeading } from '../../renderers/page-heading.js'
 import { PageNames } from '../../renderers/page-names.js'
 import { rendererStyles } from '../../renderers/renderer-style-registry.js'
+import { SyncingPanel } from '../../renderers/syncing-panel.js'
 import { ButtonGroup, ToolbarButton, ToolbarLabel, ToolbarPlace, ToolbarSelect } from '../../renderers/toolbar-button.js'
 import { InkPlace } from './ink-place.js'
 import { InkSheet } from './ink-sheet.js'
@@ -23,7 +37,6 @@ import { NotePager } from './note-pager.js'
 /** @typedef {import('../../contract/ink-container-provider.js').InkFeedEvent} InkFeedEvent */
 /** @typedef {import('../../renderers/ink-renderer.js').InkWindow} InkWindow */
 /** @typedef {import('../abstract-surface.js').SurfaceStats} SurfaceStats */
-/** @typedef {import('./plane-window.js').PlaneWindow} PlaneWindow */
 /** @typedef {import('./ink-sheet.js').SheetScale} SheetScale */
 /** @typedef {import('../../contract/ink-container-provider.js').InkPageAnswer} InkPageAnswer */
 
@@ -41,7 +54,7 @@ import { NotePager } from './note-pager.js'
  * What the surface asks of the lens that made it: the key claim, asked first
  * for every key pressed in the surface, where its events are reported, and
  * where what came of an action is said.
- * @typedef {object} PageSurfaceHost
+ * @typedef {object} NotebookSurfaceHost
  * @property {(event: KeyboardEvent) => boolean} claimKey
  * @property {(event: import('../abstract-surface.js').SurfaceEventMsg) => void} onSurfaceEvent
  * @property {import('../../renderers/action-status.js').ActionStatus} actionStatus
@@ -62,12 +75,12 @@ const PINCH_STEP = 1.2
 /** CSS pixels a wheel event counts per line when it reports lines. */
 const WHEEL_LINE_PX = 16
 
-/** What the sheet says when the note has no page. */
+/** What is said when the note has no page. */
 const NO_PAGES = 'This note has no pages yet.'
 
-export class PageSurface extends AbstractSurface {
-  /** The mode this surface presents. */
-  static MODE = 'page'
+export class NotebookSurface extends AbstractSurface {
+  /** The modes this surface presents: a page's ink, and its transcript. */
+  static Mode = Object.freeze({ PAGE: 'page', TRANSCRIPT: 'transcript' })
 
   /** The fits a fixed page's sheet is sized by: whole in the surround, or to the
    *  surround's width. Its scale is one of these or one of InkSheet.LEVELS. */
@@ -95,6 +108,34 @@ export class PageSurface extends AbstractSurface {
 
   .ink-page [hidden] { display: none; }
 
+  .ink-page > .ink-page-block,
+  .ink-page .ink-page-block__body,
+  .ink-page .ink-page-block__ink {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  .ink-page .ink-page-block__body > [hidden],
+  .ink-page .ink-page-block__ink > [hidden] { display: none; }
+
+  .ink-page .ink-transcript,
+  .ink-page > .ink-notebook__empty {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    background: var(--theme-bg);
+  }
+
+  .ink-notebook__empty {
+    box-sizing: border-box;
+    padding: 20px 24px;
+    font-family: var(--theme-uiFont);
+    font-size: 0.85em;
+    color: var(--theme-textDim);
+  }
+
   .ink-page--reader .ink-page__surround[data-bounds="unbounded"] .ink-page__sheet {
     cursor: grab;
     touch-action: none;
@@ -104,23 +145,35 @@ export class PageSurface extends AbstractSurface {
 `
 
   /** @type {InkContainerProvider} */ #provider
-  /** @type {PageSurfaceHost} */ #host
+  /** @type {NotebookSurfaceHost} */ #host
   /** @type {InkSheet} */ #sheet
+  /** @type {boolean} whether the pages may be transcribed, which builds each page's renderer able to */ #transcribes
+  /** @type {DrawnBlocks} what the page shown drew, by block id */ #drawn = new DrawnBlocks()
 
+  /** @type {string} the mode shown, one of Mode */ #mode
   /** @type {boolean} between mount and unmount */ #mounted = false
   /** @type {HTMLElement} */ #root
+  /** @type {HTMLElement} what the transcript side says while no page is shown */ #empty
+  /** @type {HTMLElement} */ #emptyNotice
+  /** @type {SyncingPanel} shown in place of the empty notice while the note syncs */ #syncing = new SyncingPanel()
   /** @type {PageNames} */ #names = new PageNames()
   /** @type {NotePager} */ #pager = new NotePager(this, this.#names)
   /** @type {string} the name of the device the note was written on; '' when unknown */ #device = ''
   /** @type {boolean} whether the note is a diary */ #diary = false
 
+  /** @type {string|null} the page the reader is on */ #shown = null
+  /** @type {InkPageRenderer|null} the renderer of the page shown */ #page = null
+  /** @type {boolean} whether the sheet has been asked for a page, which waits for Page view */ #sheetAsked = false
   /** @type {boolean} whether a page, or the note's having none, has been shown */ #painted = false
   /** @type {Set<string>} pages with ink not seen since it arrived */ #unseen = new Set()
-  /** @type {ReaderView|null} the view handed to this surface, until its first page is drawn */ #restored = null
+  /** @type {ReaderView|null} the view handed to this surface */ #handed = null
+  /** @type {ReaderView|null} the view handed to this surface, until the sheet's first page is drawn */ #restored = null
   /** @type {string|null} the page asked to be revealed before the note's pages were known */ #revealing = null
   /** @type {number} the highest log seq heard, in a page answer or a stroke event */ #heardSeq = 0
   /** @type {number} the latest stroke start heard, in a page answer or a stroke event; -1 before any */ #heardMillis = -1
   /** @type {string|null} the Live view mirroring this note while it is live; null when it is not */ #liveView = null
+  /** @type {number} the syncing ask under way, so only the latest is drawn */ #syncAsk = 0
+  /** @type {Record<string, number>} the scroll each side was left at, by mode */ #scroll = { page: 0, transcript: 0 }
 
   /** @type {{id: number, x: number, y: number}|null} the pointer dragging the sheet */ #drag = null
   /** @type {number} the scale the last WebKit gesture event reported */ #gestureScale = 1
@@ -129,20 +182,26 @@ export class PageSurface extends AbstractSurface {
   /**
    * @param {InkContainerProvider} provider the note's provider; its feed is heard
    *   from mount to unmount
-   * @param {PageSurfaceHost} host
-   * @param {ReaderView|null} [view] where an earlier surface over the note left the reader
+   * @param {NotebookSurfaceHost} host
+   * @param {{mode?: string, view?: ReaderView|null, transcribes?: boolean}} [options]
+   *   the mode shown first, where an earlier surface over the note left the
+   *   reader, and whether its pages may be transcribed
    */
-  constructor(provider, host, view = null) {
+  constructor(provider, host, options = {}) {
     super()
     this.#provider = provider
     this.#host = host
-    rendererStyles.register(PageSurface)
-    const scale = view && PageSurface.#isScale(view.scale) ? view.scale : PageSurface.Scale.PAGE
+    this.#mode = options.mode === NotebookSurface.Mode.TRANSCRIPT ? NotebookSurface.Mode.TRANSCRIPT : NotebookSurface.Mode.PAGE
+    this.#transcribes = options.transcribes === true
+    rendererStyles.register(NotebookSurface)
+    const view = options.view || null
+    const scale = view && NotebookSurface.#isScale(view.scale) ? view.scale : NotebookSurface.Scale.PAGE
     this.#sheet = new InkSheet(provider, {
       onSheetChanged: () => this.#sheetChanged(),
       onAnswered: (answer) => this.#answered(answer),
     }, InkSheet.Policy.READER, scale)
     if (view) {
+      this.#handed = view
       this.#restored = view
       this.#unseen = new Set(view.unseen)
       this.#heardSeq = view.seq
@@ -150,47 +209,132 @@ export class PageSurface extends AbstractSurface {
     }
     this.#root = this.#el('div', 'ink-page ink-page--reader')
     this.#root.tabIndex = 0
-    this.#root.append(this.#sheet.element)
+    this.#empty = this.#el('div', 'ink-notebook__empty')
+    this.#emptyNotice = this.#el('p', 'ink-notebook__notice')
+    this.#emptyNotice.textContent = NO_PAGES
+    this.#syncing.element.hidden = true
+    this.#empty.append(this.#emptyNotice, this.#syncing.element)
+    this.#root.append(this.#sheet.element, this.#empty)
+    this.#layOut()
   }
 
-  /** @returns {string} */
-  get mode() { return PageSurface.MODE }
+  /** @returns {string} the mode shown */
+  get mode() { return this.#mode }
 
   /**
-   * Where the reader is and how much ink it holds: the page's place in the note
-   * (or that it is the whiteboard), the strokes drawn on it, and the device the
-   * note was written on, when it is known.
+   * Shows the note in `mode` without being replaced.
+   * @override @param {string} mode
+   * @returns {boolean} whether `mode` is one this surface presents
+   */
+  showMode(mode) {
+    const M = NotebookSurface.Mode
+    if (mode !== M.PAGE && mode !== M.TRANSCRIPT) return false
+    if (mode === this.#mode) return true
+    const leaving = this.#scroller()
+    if (leaving) this.#scroll[this.#mode] = leaving.scrollTop
+    this.#mode = mode
+    if (this.#page) this.#page.setMode(this.#rendererMode())
+    this.#layOut()
+    if (mode === M.PAGE && (!this.#sheetAsked || this.#sheet.shown !== this.#shown)) this.#showSheet()
+    if (mode === M.TRANSCRIPT && this.#shown === null) this.#drawEmpty()
+    const arriving = this.#scroller()
+    if (arriving) arriving.scrollTop = this.#scroll[mode]
+    this.#toolbarChanged()
+    this.#measured()
+    return true
+  }
+
+  /** @returns {string|null} the id of the page the reader is on */
+  get shownPage() { return this.#shown }
+
+  /** @returns {InkPageRenderer|null} the renderer of the page shown */
+  get pageRenderer() { return this.#page }
+
+  /** @returns {InkSheet} the sheet the ink is drawn on, the surface's whole life */
+  get sheet() { return this.#sheet }
+
+  /** @returns {SheetScale} one of NotebookSurface.Scale or InkSheet.LEVELS */
+  get scale() { return this.#sheet.scale }
+
+  /** @returns {string|null} the Live view mirroring this note while it is live; null when it is not */
+  get liveView() { return this.#liveView }
+
+  /** @returns {boolean} whether the page shown is drawn through a window the reader can move */
+  get pannable() { return this.#mode === NotebookSurface.Mode.PAGE && this.#sheet.pannable }
+
+  /** @returns {InkWindow|null} the part of the plane shown; null for a fixed page */
+  get window() { return this.#sheet.window }
+
+  /** @returns {ReadonlySet<string>} the pages marked as holding ink not yet seen */
+  get unseenPages() { return this.#unseen }
+
+  /** @returns {boolean} whether some page of the note has a transcript */
+  get anyTranscript() {
+    return this.#sheet.pages.some((p) => typeof p.transcript_key === 'string' && p.transcript_key !== '')
+  }
+
+  /** @returns {string} what the page shown is offered to be transcribed as; '' while it is not */
+  get transcribeLabel() { return this.#page ? this.#page.transcribeLabel : '' }
+
+  /** @returns {boolean} whether a document can be made from the transcript of the page shown */
+  get documentOffered() { return !!this.#page && this.#page.documentOffered }
+
+  /** @returns {boolean} whether a New document is under way */
+  get making() { return !!this.#page && this.#page.making }
+
+  /** @override @returns {Readonly<import('../document-editor/selection-model.js').RawSelectionDescriptor>} the page shown */
+  feedSelection() {
+    return InkPlace.describe(this.#mode, this.#names, this.#sheet.pages, this.#index(), this.#provider.getUuid())
+  }
+
+  /**
+   * Where the reader is and what the page holds: its place in the note (or that
+   * it is the whiteboard), then in Page view its strokes and in the transcript
+   * its transcript's blocks, and the device the note was written on.
    * @returns {SurfaceStats}
    */
   stats() {
-    const shown = this.#sheet.shown
-    const index = this.#sheet.indexOf(shown)
+    const index = this.#index()
     const where = index < 0 ? 'No pages'
-      : this.#sheet.isUnbounded(shown) ? 'Whiteboard'
+      : this.#sheet.isUnbounded(this.#shown) ? 'Whiteboard'
         : this.#names.place(this.#sheet.pages, index)
+    const device = this.#device ? [Object.freeze({ text: this.#device, title: 'Written on' })] : []
+    if (this.#mode === NotebookSurface.Mode.TRANSCRIPT) {
+      const page = this.#page
+      const count = page ? page.transcript.length : 0
+      return {
+        chars: 0, lines: 0, blockCount: count,
+        readout: Object.freeze([
+          Object.freeze({ text: where, title: 'Page' }),
+          Object.freeze({ text: page && page.status !== '' ? `Transcript, ${count} block${count === 1 ? '' : 's'}` : 'No transcript', title: 'Transcript' }),
+          ...device,
+        ]),
+      }
+    }
     const count = this.#sheet.strokeCount
     return {
       chars: 0, lines: 0, blockCount: 0,
       readout: Object.freeze([
         Object.freeze({ text: where, title: 'Page' }),
         Object.freeze({ text: `${count} stroke${count === 1 ? '' : 's'}`, title: 'Strokes on this page' }),
-        ...(this.#device ? [Object.freeze({ text: this.#device, title: 'Written on' })] : []),
+        ...device,
       ]),
     }
   }
 
   /**
    * What the surface offers the toolbar: at the start, the pager (but on a
-   * whiteboard of one page) and that the template is unknown; in the middle,
-   * the scale on a fixed page or the window on a whiteboard.
+   * whiteboard of one page); in Page view also that the template is unknown,
+   * and in the middle the scale on a fixed page or the window on a whiteboard.
    * @returns {ButtonGroup[]}
    */
   toolbarContents() {
     const sheet = this.#sheet
-    const whiteboard = sheet.isUnbounded(sheet.shown)
+    const whiteboard = sheet.isUnbounded(this.#shown)
     /** @type {ButtonGroup[]} */
     const groups = []
-    if (!(whiteboard && sheet.pages.length === 1)) groups.push(this.#pager.group(sheet.pages, sheet.shown, this.#unseen))
+    if (!(whiteboard && sheet.pages.length === 1)) groups.push(this.#pager.group(sheet.pages, this.#shown, this.#unseen))
+    if (this.#mode !== NotebookSurface.Mode.PAGE) return groups
     if (sheet.unknownTemplate) {
       groups.push(new ButtonGroup([new ToolbarLabel({ id: 'tb-ink-notice', className: 'tb-notice', text: () => 'Unknown template, drawn blank' })]))
     }
@@ -202,7 +346,7 @@ export class PageSurface extends AbstractSurface {
   #scaleGroup() {
     return new ButtonGroup([new ToolbarSelect({
       id: 'tb-scale', title: 'Size',
-      options: PageSurface.SCALES.map((choice) => ({ value: String(choice.scale), label: choice.label })),
+      options: NotebookSurface.SCALES.map((choice) => ({ value: String(choice.scale), label: choice.label })),
       value: () => String(this.#sheet.scale),
       onChange: (value) => this.setScale(/^\d+$/.test(value) ? Number(value) : value),
     })], { label: 'Size', place: ToolbarPlace.MIDDLE })
@@ -221,41 +365,18 @@ export class PageSurface extends AbstractSurface {
     ], { label: 'Window', place: ToolbarPlace.MIDDLE })
   }
 
-  /** @returns {string|null} the id of the page shown */
-  get shownPage() { return this.#sheet.shown }
-
-  /** @override @returns {Readonly<import('../document-editor/selection-model.js').RawSelectionDescriptor>} the page shown */
-  feedSelection() {
-    const shown = this.#sheet.shown
-    return InkPlace.describe(this.mode, this.#names, this.#sheet.pages, this.#sheet.indexOf(shown))
-  }
-
-  /** @returns {SheetScale} one of PageSurface.Scale or InkSheet.LEVELS */
-  get scale() { return this.#sheet.scale }
-
-  /** @returns {string|null} the Live view mirroring this note while it is live; null when it is not */
-  get liveView() { return this.#liveView }
-
-  /** @returns {boolean} whether the page shown is drawn through a window the reader can move */
-  get pannable() { return this.#sheet.pannable }
-
-  /** @returns {InkWindow|null} the part of the plane shown; null for a fixed page */
-  get window() { return this.#sheet.window }
-
-  /** @returns {ReadonlySet<string>} the pages marked as holding ink not yet seen */
-  get unseenPages() { return this.#unseen }
-
   /**
    * Where the reader is, for the next surface over the note.
    * @returns {ReaderView}
    */
   viewState() {
     const sheet = this.#sheet
-    const drawn = sheet.drawn !== null && sheet.drawn === sheet.shown
+    const handed = this.#handed
+    const drawn = sheet.drawn !== null && sheet.drawn === this.#shown
     return Object.freeze({
-      mode: PageSurface.MODE,
-      page: sheet.shown ?? (this.#restored ? this.#restored.page : null),
-      window: drawn ? sheet.placement : (this.#restored ? this.#restored.window : null),
+      mode: this.#mode,
+      page: this.#shown ?? (handed ? handed.page : null),
+      window: drawn ? sheet.placement : (handed && handed.page === this.#shown ? handed.window : null),
       scale: sheet.scale,
       unseen: Object.freeze([...this.#unseen]),
       seq: this.#heardSeq,
@@ -264,7 +385,7 @@ export class PageSurface extends AbstractSurface {
   }
 
   /**
-   * Puts the page in the editor's root and starts hearing the feed, which is
+   * Puts the note in the editor's root and starts hearing the feed, which is
    * before the container's first cue asks for a page.
    * @param {HTMLElement} rootEl
    */
@@ -294,8 +415,10 @@ export class PageSurface extends AbstractSurface {
     const surround = this.#sheet.element
     this.#provider.unsubscribeFeed(this)
     this.#mounted = false
+    this.#syncAsk++
     this.#sheet.detach()
     this.#drag = null
+    this.#dropPage()
     this.#root.removeEventListener('click', this.#onClick)
     this.#root.removeEventListener('keydown', this.#onKeyDown)
     this.#root.removeEventListener('contextmenu', this.#onContextMenu)
@@ -310,32 +433,41 @@ export class PageSurface extends AbstractSurface {
   }
 
   /**
-   * The note's block changed: the toolbar is asked again, and a page is drawn
-   * only when the page to show is another one, its own entry changed, or it is
-   * not drawn (its load failed).
-   * @param {unknown} _change @param {InkContainerProvider} provider
+   * The note changed. The page shown is redrawn by its renderer when its own
+   * block is among those changed; another page is shown only when the page
+   * shown has gone, and the sheet draws its page again only when what the
+   * drawing depends on changed or it is not drawn (its load failed).
+   * @param {{blockIds?: ReadonlyArray<string>}} change @param {InkContainerProvider} provider
    */
-  applyContainerChange(_change, provider) {
+  applyContainerChange(change, provider) {
     const sheet = this.#sheet
-    const shown = sheet.shown
-    const index = sheet.indexOf(shown)
+    const shown = this.#shown
+    const index = this.#index()
     const before = sheet.drawnWith(shown)
     this.#read(provider)
     const target = this.#target(index)
-    const undrawn = target !== null && target !== sheet.drawn && !sheet.loading
-    if (!this.#painted || undrawn || target !== shown || sheet.drawnWith(target) !== before) this.#show(target)
-    else {
-      this.#toolbarChanged()
-      this.#measured()
+    if (!this.#painted || target !== shown) {
+      this.#show(target)
+      return
     }
+    const ids = change && Array.isArray(change.blockIds) ? change.blockIds : null
+    const page = this.#page
+    if (page && target !== null && (!ids || ids.includes(target))) {
+      const block = this.#blockOf(target)
+      if (block) page.update(block)
+    }
+    const undrawn = target !== null && target !== sheet.drawn && !sheet.loading
+    if (this.#mode === NotebookSurface.Mode.PAGE && (undrawn || sheet.drawnWith(target) !== before)) this.#showSheet()
+    this.#toolbarChanged()
+    this.#measured()
   }
 
-  /** Draws the shown page again from the note as it now stands.
+  /** Draws the page shown again from the note as it now stands.
    *  @param {InkContainerProvider} provider */
   paintContainer(provider) {
-    const index = this.#sheet.indexOf(this.#sheet.shown)
+    const index = this.#index()
     this.#read(provider)
-    this.#show(this.#target(index))
+    this.#show(this.#target(index), true)
   }
 
   /**
@@ -344,33 +476,29 @@ export class PageSurface extends AbstractSurface {
    * page shown while the note lists it; else the page now at the shown page's
    * index, or before any is shown the page a reader starts at
    * (`PageNames.startOf`), else none.
-   * @param {number} index the shown page's index before the block changed
+   * @param {number} index the shown page's index before the note changed
    * @returns {string|null}
    */
   #target(index) {
-    const pages = this.#sheet.pages
+    const sheet = this.#sheet
+    const pages = sheet.pages
     const revealing = this.#revealing
     this.#revealing = null
-    if (this.#sheet.shown === null && this.#sheet.indexOf(revealing) >= 0) return revealing
-    if (this.#sheet.indexOf(this.#sheet.shown) >= 0) return this.#sheet.shown
-    const restored = this.#restored ? this.#restored.page : null
-    if (this.#sheet.shown === null && this.#sheet.indexOf(restored) >= 0) return restored
-    const at = this.#sheet.shown === null ? this.#startIndex() : Math.min(Math.max(index, 0), pages.length - 1)
+    if (!this.#painted && sheet.indexOf(revealing) >= 0) return revealing
+    if (sheet.indexOf(this.#shown) >= 0) return this.#shown
+    const handed = this.#handed ? this.#handed.page : null
+    if (!this.#painted && sheet.indexOf(handed) >= 0) return handed
+    const at = this.#shown === null ? this.#names.startOf(pages, this.#diary) : Math.min(Math.max(index, 0), pages.length - 1)
     return at >= 0 ? pages[at].id : null
-  }
-
-  /** @returns {number} the index of the page a reader of the note starts at; -1 for none */
-  #startIndex() {
-    return this.#names.startOf(this.#sheet.pages, this.#diary)
   }
 
   flushPending() {}
 
-  /** Puts the keyboard on the page. */
+  /** Puts the keyboard on the note. */
   focusEditor() { this.#root.focus() }
 
   /**
-   * One event of the note's feed.
+   * One event of the note's feed, heard in either mode.
    * @param {InkFeedEvent} event
    */
   onFeed(event) {
@@ -379,7 +507,8 @@ export class PageSurface extends AbstractSurface {
       case InkFeed.STROKE_ADDED:
       case InkFeed.STROKE_REMOVED:
         this.#heard(event.seq, event.type === InkFeed.STROKE_ADDED ? [event.stroke] : [])
-        if (!this.#sheet.takeStroke(event)) {
+        this.#sheet.takeStroke(event)
+        if (event.pageId !== this.#shown) {
           this.#unseen.add(event.pageId)
           this.#toolbarChanged()
         }
@@ -395,15 +524,15 @@ export class PageSurface extends AbstractSurface {
       case InkFeed.LOG_RESTARTED:
         this.#unseen.clear()
         this.#heardSeq = 0
-        this.#sheet.restart(NO_PAGES)
-        if (this.#sheet.shown === null && this.#sheet.pages.length) this.#show(this.#sheet.pages[this.#startIndex()].id)
+        if (this.#sheetAsked) this.#sheet.restart(NO_PAGES)
+        if (this.#shown === null && this.#sheet.pages.length) this.#show(this.#sheet.pages[this.#names.startOf(this.#sheet.pages, this.#diary)].id)
         break
     }
   }
 
   /** Shows the page `pageId`. @param {string} pageId */
   showPage(pageId) {
-    if (pageId !== this.#sheet.shown) this.#show(pageId)
+    if (pageId !== this.#shown) this.#show(pageId)
   }
 
   /**
@@ -422,7 +551,7 @@ export class PageSurface extends AbstractSurface {
    */
   turn(delta) {
     const pages = this.#sheet.pages
-    const index = this.#sheet.indexOf(this.#sheet.shown)
+    const index = this.#index()
     const to = Math.min(Math.max(index + delta, 0), pages.length - 1)
     if (to < 0 || to === index) return
     this.#show(pages[to].id)
@@ -432,7 +561,7 @@ export class PageSurface extends AbstractSurface {
    *  again past the last. Does nothing while no page has any. */
   showNextUnseen() {
     const pages = this.#sheet.pages
-    const from = this.#sheet.indexOf(this.#sheet.shown)
+    const from = this.#index()
     for (let i = 1; i <= pages.length; i++) {
       const page = pages[(from + i) % pages.length]
       if (this.#unseen.has(page.id)) {
@@ -442,6 +571,25 @@ export class PageSurface extends AbstractSurface {
     }
   }
 
+  /** Asks for the page shown to be transcribed, as its Transcribe button does. */
+  transcribePage() {
+    if (this.#page) this.#page.retry()
+  }
+
+  /** Has the page shown transcribed if it has never been. */
+  transcribeIfUntranscribed() {
+    if (this.#page && this.#page.status === '') this.#page.retry()
+  }
+
+  /**
+   * Makes a document from the transcript of the page shown, as its New document
+   * button does.
+   * @returns {Promise<void>}
+   */
+  newDocument() {
+    return this.#page ? this.#page.newDocument() : Promise.resolve()
+  }
+
   /** Asks the host to open the Live view mirroring this note. Does nothing while
    *  the note is not live. */
   openLive() {
@@ -449,11 +597,11 @@ export class PageSurface extends AbstractSurface {
   }
 
   /**
-   * Puts the page shown on the clipboard as an image, and says so.
+   * Puts the page drawn on the clipboard as an image, and says so.
    * @returns {Promise<void>}
    */
   copyPage() {
-    const words = PageSurface.CopyWords
+    const words = NotebookSurface.CopyWords
     const status = this.#host.actionStatus
     return this.#sheet.copyPage().then(
       (copied) => status.showResult(copied ? words.COPIED : words.NOTHING),
@@ -463,12 +611,12 @@ export class PageSurface extends AbstractSurface {
       })
   }
 
-  /** @param {unknown} scale @returns {boolean} whether it is one of PageSurface.SCALES */
-  static #isScale(scale) { return PageSurface.SCALES.some((choice) => choice.scale === scale) }
+  /** @param {unknown} scale @returns {boolean} whether it is one of NotebookSurface.SCALES */
+  static #isScale(scale) { return NotebookSurface.SCALES.some((choice) => choice.scale === scale) }
 
-  /** @param {SheetScale} scale one of PageSurface.SCALES: how a fixed page is sized from now on */
+  /** @param {SheetScale} scale one of NotebookSurface.SCALES: how a fixed page is sized from now on */
   setScale(scale) {
-    if (!PageSurface.#isScale(scale) || scale === this.#sheet.scale) return
+    if (!NotebookSurface.#isScale(scale) || scale === this.#sheet.scale) return
     this.#sheet.scale = scale
     this.#toolbarChanged()
   }
@@ -520,23 +668,112 @@ export class PageSurface extends AbstractSurface {
     return this.#sheet.moveWindow((plane) => plane.fitAll())
   }
 
-  /** @param {InkContainerProvider} provider */
+  /** Reads the note's facts from the container's attrs and its pages from its blocks.
+   *  @param {InkContainerProvider} provider */
   #read(provider) {
-    const id = provider.getOrder()[0]
-    const block = id ? provider.getBlock(id) : null
-    const attrs = (block && block.attrs) || {}
-    this.#sheet.setNote(attrs.note)
-    this.#diary = PageHeading.isDiary(attrs.note && attrs.note.properties)
+    const attrs = provider.getAttrs() || {}
+    const note = attrs.note || {}
+    const pages = provider.getOrder()
+      .map((id) => provider.getBlock(id))
+      .filter((b) => b && b.kind === 'ink-page')
+      .map((b) => ({ ...(/** @type {any} */ (b).attrs || {}), id: /** @type {any} */ (b).id }))
+    this.#sheet.setNote({ ...note, pages })
+    this.#diary = PageHeading.isDiary(note.properties)
     this.#device = String((attrs.note_device && attrs.note_device.name) || '')
   }
 
-  /** @param {string|null} pageId */
-  #show(pageId) {
+  /** @param {string} id @returns {SieveBlock|null} the page `id` as a block */
+  #blockOf(id) {
+    const data = this.#provider.getBlock(id)
+    if (!data) return null
+    return new SieveBlock(data.kind, { ...(data.attrs || {}), id: data.id })
+  }
+
+  /** @returns {number} the index of the page shown; -1 when none is */
+  #index() { return this.#sheet.indexOf(this.#shown) }
+
+  /**
+   * Shows the page `pageId`, in a new renderer when it is another page or
+   * `again`, and in Page view on the sheet.
+   * @param {string|null} pageId @param {boolean} [again]
+   */
+  #show(pageId, again = false) {
     this.#painted = true
     if (pageId !== null) this.#unseen.delete(pageId)
-    const restored = this.#restored
-    this.#sheet.show(pageId, NO_PAGES, restored && restored.page === pageId ? restored.window : null)
+    if (pageId !== this.#shown || again || (pageId !== null && !this.#page)) {
+      if (pageId !== this.#shown) this.#scroll[NotebookSurface.Mode.TRANSCRIPT] = 0
+      this.#dropPage()
+      this.#shown = pageId
+      const block = pageId === null ? null : this.#blockOf(pageId)
+      if (block) this.#page = this.#build(block)
+    }
+    this.#layOut()
+    if (this.#mode === NotebookSurface.Mode.PAGE) this.#showSheet()
+    else if (pageId === null) this.#drawEmpty()
     this.#toolbarChanged()
+    this.#measured()
+  }
+
+  /** @param {SieveBlock} block @returns {InkPageRenderer} the renderer of the page shown, its sheet hosted */
+  #build(block) {
+    const page = new InkPageRenderer(block, this.#provider, undefined, { readOnly: !this.#transcribes, drawnBlocks: this.#drawn })
+    const pageId = block.id
+    page.onNewDocument = () => this.#provider.newDocumentFromTranscript(pageId).then((uuid) => {
+      this.#host.onSurfaceEvent({ type: SurfaceIntent.OPEN_CONTAINER, uuid })
+    })
+    this.#root.insertBefore(page.render(), this.#empty)
+    page.setMode(this.#rendererMode())
+    page.hostInk(this.#sheet.element)
+    return page
+  }
+
+  /** Takes the renderer of the page shown down, the sheet back into the surface. */
+  #dropPage() {
+    const page = this.#page
+    this.#page = null
+    if (!page) return
+    this.#root.insertBefore(this.#sheet.element, this.#empty)
+    page.destroy()
+    if (page.root) page.root.remove()
+  }
+
+  /** Asks the sheet for the page shown, opening a whiteboard where the view handed over left it. */
+  #showSheet() {
+    this.#sheetAsked = true
+    const restored = this.#restored
+    this.#sheet.show(this.#shown, NO_PAGES, restored && restored.page === this.#shown ? restored.window : null)
+  }
+
+  /** Says, on the transcript side, that the note has no page, or that it is syncing. */
+  #drawEmpty() {
+    this.#syncing.element.hidden = true
+    this.#emptyNotice.hidden = false
+    const ask = ++this.#syncAsk
+    this.#provider.noteSyncing().then((syncing) => {
+      if (!syncing || ask !== this.#syncAsk || !this.#mounted) return
+      this.#emptyNotice.hidden = true
+      this.#syncing.element.hidden = false
+    }, (err) => console.warn('[ink] whether the note is syncing could not be asked', err))
+  }
+
+  /** Shows what the mode shows: the page's renderer, or with no page the sheet in Page view and the empty notice in the transcript. */
+  #layOut() {
+    const page = this.#mode === NotebookSurface.Mode.PAGE
+    this.#root.dataset.mode = this.#mode
+    this.#empty.hidden = page || this.#page !== null
+    if (!this.#page) this.#sheet.element.hidden = !page
+    else this.#sheet.element.hidden = false
+  }
+
+  /** @returns {string} the renderer's mode for the mode shown */
+  #rendererMode() {
+    return this.#mode === NotebookSurface.Mode.PAGE ? InkPageRenderer.MODE.INK : InkPageRenderer.MODE.TRANSCRIPT
+  }
+
+  /** @returns {HTMLElement|null} what scrolls in the mode shown */
+  #scroller() {
+    if (this.#mode === NotebookSurface.Mode.PAGE) return this.#sheet.element
+    return this.#page ? this.#page.transcriptElement : null
   }
 
   /**
@@ -557,7 +794,7 @@ export class PageSurface extends AbstractSurface {
         if (!this.#mounted) return
         const strokes = other.page ? other.page.strokes : []
         this.#heard(other.seq, strokes)
-        if (page.id === this.#sheet.shown || !strokes.some((s) => s.startMillis > restored.startMillis)) return
+        if (page.id === this.#shown || !strokes.some((s) => s.startMillis > restored.startMillis)) return
         this.#unseen.add(page.id)
         this.#toolbarChanged()
       }, () => {})
@@ -585,10 +822,10 @@ export class PageSurface extends AbstractSurface {
 
   /** Reports that what stats() measures may have changed. */
   #measured() {
-    this.#host.onSurfaceEvent(SurfaceEvent.DOC_PROJECTED)
+    if (this.#mounted) this.#host.onSurfaceEvent(SurfaceEvent.DOC_PROJECTED)
   }
 
-  /** A click on the sheet puts the keyboard on the page. @param {Event} event */
+  /** A click on the sheet puts the keyboard on the note. @param {Event} event */
   #onClick = (event) => {
     const target = /** @type {Element} */ (event.target)
     if (target && this.#sheet.sheetElement.contains(target)) this.#root.focus()
@@ -683,8 +920,9 @@ export class PageSurface extends AbstractSurface {
     }
   }
 
-  /** A right-click, or the menu key, asks the lens for its menu, and nothing
-   *  else is offered over the page. @param {MouseEvent} event */
+  /** A right-click, or the menu key, anywhere in the note — a transcript's block
+   *  included — asks the lens for its menu, and nothing else is offered.
+   *  @param {MouseEvent} event */
   #onContextMenu = (event) => {
     event.preventDefault()
     event.stopPropagation()

@@ -8,27 +8,31 @@
 // the page and the marks carry from one mode to the other. What it can do — open
 // the page on the tablet, copy it, transcribe it, make a document of the transcript, go
 // to the Live view, have the note named and summarised again — is one list,
-// drawn as its context menu and, transcript and naming aside, in the toolbar. It
-// writes nothing of the note.
+// drawn as its context menu and, transcript and naming aside, in the toolbar.
+// Transcribing and naming are offered only while the container's abilities say
+// `transcribe` and `describe`; without `transcribe` the transcript is offered
+// only when some page has one. Both modes are one NotebookSurface, which changes
+// mode without being replaced. It writes nothing of the note.
 
 import { InkLens } from './ink-lens.js'
 import { SurfaceEvent } from '../abstract-surface.js'
 import { ActionList } from '../../renderers/action-list.js'
-import { PageSurface } from './page-surface.js'
-import { TranscriptSurface } from './transcript-surface.js'
+import { NotebookSurface } from './notebook-surface.js'
 import { TabletOpener } from './tablet-opener.js'
 
+const { PAGE, TRANSCRIPT } = NotebookSurface.Mode
+
 /** The modes a note is presented in; neither needs a seed. */
-const MODES = Object.freeze([PageSurface.MODE, TranscriptSurface.MODE])
+const MODES = Object.freeze([PAGE, TRANSCRIPT])
 
 /** How the mode toggle is drawn in each mode: what pressing it shows. */
 const MODE_TOGGLE = Object.freeze({
-  [PageSurface.MODE]: Object.freeze({ text: 'Transcript', title: 'Show the transcript of the page as text and diagrams' }),
-  [TranscriptSurface.MODE]: Object.freeze({ text: 'Page', title: 'Show the page as it was written' }),
+  [PAGE]: Object.freeze({ text: 'Transcript', title: 'Show the transcript of the page as text and diagrams' }),
+  [TRANSCRIPT]: Object.freeze({ text: 'Page', title: 'Show the page as it was written' }),
 })
 
-const PAGE_ONLY = Object.freeze([PageSurface.MODE])
-const TRANSCRIPT_ONLY = Object.freeze([TranscriptSurface.MODE])
+const PAGE_ONLY = Object.freeze([PAGE])
+const TRANSCRIPT_ONLY = Object.freeze([TRANSCRIPT])
 
 /** How long the reader stays on one page in Page view, with the window showing, before the host is told. */
 const VIEWED_AFTER_MS = 3000
@@ -78,11 +82,11 @@ export class DigitalNoteLens extends InkLens {
    *  @protected @returns {string} */
   get _defaultMode() {
     const view = /** @type {{mode?: string}|null} */ (this.viewState)
-    return view && view.mode === TranscriptSurface.MODE ? TranscriptSurface.MODE : PageSurface.MODE
+    return view && view.mode === TRANSCRIPT ? TRANSCRIPT : PAGE
   }
 
   /** @protected @returns {string} */
-  get _blockMode() { return PageSurface.MODE }
+  get _blockMode() { return PAGE }
 
   /** @protected @returns {ReadonlyArray<string>} */
   get _seedlessModes() { return MODES }
@@ -92,8 +96,8 @@ export class DigitalNoteLens extends InkLens {
 
   /** @override @protected @returns {ActionList} */
   _declareActions() {
-    const page = () => (this.surface instanceof PageSurface ? this.surface : null)
-    const transcript = () => (this.surface instanceof TranscriptSurface ? this.surface : null)
+    const page = () => (this.#notebook()?.mode === PAGE ? this.#notebook() : null)
+    const transcript = () => (this.#notebook()?.mode === TRANSCRIPT ? this.#notebook() : null)
     const opener = this.#opener
     return new ActionList([
       {
@@ -106,7 +110,8 @@ export class DigitalNoteLens extends InkLens {
       },
       {
         id: 'transcribe-page', label: () => transcript()?.transcribeLabel || 'Transcribe this page', title: 'Transcribe this page as text and diagrams', modes: MODES,
-        applies: () => (transcript() ? transcript()?.transcribeLabel !== '' : page()?.shownPage != null), menuOnly: true, run: () => this.transcribeThisPage(),
+        applies: () => this.provider.canTranscribe() && (transcript() ? transcript()?.transcribeLabel !== '' : page()?.shownPage != null),
+        menuOnly: true, run: () => this.transcribeThisPage(),
       },
       {
         id: 'new-document', label: 'New document', title: 'Make an ordinary document from this transcript', modes: TRANSCRIPT_ONLY,
@@ -120,33 +125,53 @@ export class DigitalNoteLens extends InkLens {
       {
         id: 'refresh-description', label: 'Refresh name and summary', short: 'Refresh name', modes: MODES,
         title: 'Ask for the note to be named and summarised again from its ink',
-        enabled: () => this.#refreshing === null, menuOnly: true, run: () => this.refreshDescription(),
+        applies: () => this.provider.canDescribe(), enabled: () => this.#refreshing === null, menuOnly: true, run: () => this.refreshDescription(),
       },
     ])
   }
+
+  /** @returns {NotebookSurface|null} the surface presented, once it is */
+  #notebook() { return this.surface instanceof NotebookSurface ? this.surface : null }
+
+  /** @returns {boolean} whether the transcript is offered: while pages can be transcribed,
+   *  while it is shown, or while some page has a transcript to read */
+  get #transcriptOffered() {
+    const notebook = this.#notebook()
+    return this.provider.canTranscribe() || this.mode === TRANSCRIPT || (!!notebook && notebook.anyTranscript)
+  }
+
+  /**
+   * @override — no toggle while the transcript is not offered.
+   * @returns {import('../abstract-editor.js').ModeToggleFace|null}
+   */
+  get modeToggleFace() { return this.#transcriptOffered ? super.modeToggleFace : null }
 
   /**
    * Asks the tablet the note came from to open it at the page the reader is on.
    * @returns {Promise<void>}
    */
   openOnTablet() {
-    const surface = this.surface
-    const shown = surface instanceof PageSurface || surface instanceof TranscriptSurface ? surface.shownPage : null
-    return this.#opener.open(shown)
+    const notebook = this.#notebook()
+    return this.#opener.open(notebook ? notebook.shownPage : null)
   }
 
   /**
    * Transcribes the page the reader is on: in the transcript, as its transcribe button does;
    * on the page, by showing the transcript, which has the page transcribed when it has
-   * no transcript yet.
+   * never been. Without the `transcribe` ability it does nothing.
    * @returns {Promise<void>}
    */
   transcribeThisPage() {
-    if (this.surface instanceof TranscriptSurface) return this.surface.transcribePage()
-    return this.setMode(TranscriptSurface.MODE).then((changed) => {
-      const surface = this.surface
-      if (!(surface instanceof TranscriptSurface)) return
-      surface.transcribeIfUntranscribed()
+    if (!this.provider.canTranscribe()) return Promise.resolve()
+    const notebook = this.#notebook()
+    if (notebook && notebook.mode === TRANSCRIPT) {
+      notebook.transcribePage()
+      return Promise.resolve()
+    }
+    return this.setMode(TRANSCRIPT).then((changed) => {
+      const shown = this.#notebook()
+      if (!shown || shown.mode !== TRANSCRIPT) return
+      shown.transcribeIfUntranscribed()
       if (changed) this.focus()
     })
   }
@@ -204,8 +229,8 @@ export class DigitalNoteLens extends InkLens {
    * stay. Another page, another mode or a hidden window starts the wait again.
    */
   #watchView() {
-    const surface = this.surface
-    const page = surface instanceof PageSurface && !document.hidden ? surface.shownPage || null : null
+    const notebook = this.#notebook()
+    const page = notebook && notebook.mode === PAGE && !document.hidden ? notebook.shownPage || null : null
     if (page === this.#viewing) return
     this.#stopWatching()
     this.#viewing = page
@@ -225,7 +250,7 @@ export class DigitalNoteLens extends InkLens {
   /** @override @protected @param {string} mode
    *  @returns {import('../abstract-editor.js').ModeToggleFace} */
   _modeToggleFace(mode) {
-    return mode === TranscriptSurface.MODE ? MODE_TOGGLE[TranscriptSurface.MODE] : MODE_TOGGLE[PageSurface.MODE]
+    return mode === TRANSCRIPT ? MODE_TOGGLE[TRANSCRIPT] : MODE_TOGGLE[PAGE]
   }
 
   /**
@@ -239,14 +264,14 @@ export class DigitalNoteLens extends InkLens {
    */
   claimKey(event) {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
-      this.toggleMode()
+      if (this.#transcriptOffered) this.toggleMode()
       return true
     }
-    const surface = this.surface
-    if (!(surface instanceof PageSurface) && !(surface instanceof TranscriptSurface)) return false
+    const surface = this.#notebook()
+    if (!surface) return false
     if (event.altKey || event.ctrlKey || event.metaKey) return false
     const key = event.key
-    if (surface instanceof PageSurface) {
+    if (surface.mode === PAGE) {
       if (Object.hasOwn(ZOOM_KEYS, key)) return surface.zoomBy(ZOOM_KEYS[/** @type {keyof typeof ZOOM_KEYS} */ (key)])
       if (event.shiftKey) return false
       if (Object.hasOwn(PAN_KEYS, key)) {
@@ -278,21 +303,19 @@ export class DigitalNoteLens extends InkLens {
    */
   reveal(leaf) {
     if (typeof leaf !== 'string' || !leaf) return
-    const surface = this.surface
-    if (surface instanceof PageSurface || surface instanceof TranscriptSurface) surface.reveal(leaf)
+    const notebook = this.#notebook()
+    if (notebook) notebook.reveal(leaf)
     else this.#revealing = leaf
   }
 
   /**
    * @protected
    * @param {string} mode
-   * @returns {PageSurface|TranscriptSurface}
+   * @returns {NotebookSurface}
    */
   _createSurface(mode) {
-    const view = /** @type {import('./page-surface.js').ReaderView|null} */ (this._handedViewState)
-    const surface = mode === TranscriptSurface.MODE
-      ? new TranscriptSurface(this.provider, this, view)
-      : new PageSurface(this.provider, this, view)
+    const view = /** @type {import('./notebook-surface.js').ReaderView|null} */ (this._handedViewState)
+    const surface = new NotebookSurface(this.provider, this, { mode, view, transcribes: this.provider.canTranscribe() })
     if (this.#revealing !== null) surface.reveal(this.#revealing)
     this.#revealing = null
     return surface

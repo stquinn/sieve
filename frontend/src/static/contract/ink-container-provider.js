@@ -1,10 +1,10 @@
 // @ts-check
-// What a host hands the lens of a Digital Note: the note's one block, read as
-// any block is, the pages drawn on it, and the transcripts of those pages. A page
-// is asked for whole; every later change to it arrives on the container's feed
-// as one stroke added or one removed, each naming the seq of the log record
-// that made it. A page's transcript is asked for, and each change to it arrives on
-// the feed whole.
+// What a host hands the lens of a Digital Note: the note's own attrs, its pages
+// as its blocks — each page's transcript and its state among the page's attrs,
+// read and changed as any block's are — and the ink drawn on each page. A page's
+// ink is asked for whole; every later change to it arrives on the container's
+// feed as one stroke added or one removed, each naming the seq of the log record
+// that made it.
 
 /**
  * One sampled pen point, in page units.
@@ -76,7 +76,6 @@ export const InkFeed = Object.freeze({
   LIVE: 'live',
   LIVE_PAGE: 'live-page',
   LOG_RESTARTED: 'log-restarted',
-  TRANSCRIPT: 'transcript',
 })
 
 /**
@@ -127,34 +126,7 @@ export const InkFeed = Object.freeze({
  * @typedef {Readonly<{type: 'log-restarted'}>} InkLogRestarted
  */
 
-/** Whether a page has a transcript, and of what. */
-export const InkTranscriptState = Object.freeze({
-  /** no transcript is kept */
-  NONE: 'none',
-  /** a transcript of the page as it is now */
-  READY: 'ready',
-  /** a transcript of the page as it was before it changed */
-  STALE: 'stale',
-})
-
-/**
- * What is known of the transcript of one page: its state, the key of the page it
- * is of ('' with none), its blocks in the page's order (empty with none),
- * whether a transcript is under way, whether anything can read a page and, when
- * nothing can, why, and what went wrong the last time the page was read ('' when
- * nothing did).
- * @typedef {Readonly<{pageId: string, state: string, key: string,
- *   blocks: ReadonlyArray<Readonly<import('./container-provider.js').BlockData>>,
- *   running: boolean, available: boolean, unavailable: string, failed: string}>} InkTranscript
- */
-
-/**
- * What is now known of the transcript of a page: a transcript of it began, or ended
- * in a transcript kept or in a failure.
- * @typedef {Readonly<{type: 'transcript', transcript: InkTranscript}>} InkTranscriptChanged
- */
-
-/** @typedef {InkStrokeAdded|InkStrokeRemoved|InkLive|InkLivePage|InkLogRestarted|InkTranscriptChanged} InkFeedEvent */
+/** @typedef {InkStrokeAdded|InkStrokeRemoved|InkLive|InkLivePage|InkLogRestarted} InkFeedEvent */
 
 /** What came of asking the tablet the note came from to open it. */
 export const InkOpening = Object.freeze({
@@ -187,8 +159,8 @@ export const InkRefusal = Object.freeze({
 /**
  * The read minimum and the feed, plus the pages, plus a query that asks the
  * tablet the note came from to open it at a page — a command to the tablet that
- * names the note and the page alone and changes nothing here — plus the transcripts
- * of the pages.
+ * names the note and the page alone and changes nothing here — plus the jobs
+ * that transcribe its pages.
  *
  * - `loadPage` REJECTS for a page the note does not have, and when the host
  *   cannot answer; while the note has no published log it REJECTS with an
@@ -203,15 +175,14 @@ export const InkRefusal = Object.freeze({
  *   dropped.
  * - `pageViewed` says the reader has stayed on the page `pageId` names, in Page
  *   view with the window showing. Nothing answers it: the host decides whether the
- *   page is transcribed, and a transcript arrives as any transcript does.
+ *   page is transcribed, and a transcript arrives as the page's attrs changing.
  * - `openOnTablet` asks for the note at the page `pageId` names, the page shown
  *   here; a page the note does not have leaves the page to the tablet. It
  *   REJECTS when nothing could be asked: the container holds no note from a
  *   tablet, or the host did not answer.
- * - `loadTranscript` answers what is known of a page's transcript; `transcribePage` starts
- *   transcript it, unless it has a transcript of what it holds now or is being read,
- *   and answers what is then known, the transcript's end arriving on the feed. Both
- *   REJECT for a page the note does not have, and when the host cannot answer.
+ * - `canTranscribe` and `canDescribe` say whether the host can transcribe a
+ *   page and name the note, which it can while an AI is configured; each is
+ *   fixed while the container is open.
  * - `requestRetry` runs the job of a page the note holds again, which is its
  *   transcript; the outcome arrives as the page's attrs changing. A page it does
  *   not hold is dropped, and while no AI is configured the host refuses it.
@@ -233,8 +204,8 @@ export const InkRefusal = Object.freeze({
  *   keepDrawing: (pageId: string, key: string, drawing: string) => void,
  *   pageViewed: (pageId: string) => void,
  *   openOnTablet: (pageId: string) => Promise<InkOpeningResult>,
- *   loadTranscript: (pageId: string) => Promise<InkTranscript>,
- *   transcribePage: (pageId: string) => Promise<InkTranscript>,
+ *   canTranscribe: () => boolean,
+ *   canDescribe: () => boolean,
  *   requestRetry: (blockId: string) => void,
  *   newDocumentFromTranscript: (pageId: string) => Promise<string>,
  *   refreshDescription: () => Promise<void>,

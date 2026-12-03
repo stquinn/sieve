@@ -33,7 +33,7 @@ function mount(block, options = {}) {
     renderer, provider, dom,
     ink: () => q('.ink-page-block__ink'),
     image: () => /** @type {HTMLImageElement} */ (q('.ink-page-block__image')),
-    transcript: () => q('.ink-transcript__page'),
+    transcript: () => q('.ink-transcript'),
     notice: () => q('.ink-transcript__notice'),
     transcribe: () => /** @type {HTMLButtonElement} */ (q('[data-ink-action="transcribe"]')),
     newDocument: () => /** @type {HTMLButtonElement} */ (q('[data-ink-action="new-document"]')),

@@ -54,6 +54,8 @@ export class InkPageRenderer extends BlockRenderer {
 
   .ink-page-block__image { display: block; max-width: 100%; margin: 0 auto; }
 
+  .ink-transcript { background: var(--theme-bg); }
+
   .ink-transcript__page {
     box-sizing: border-box;
     max-width: var(--theme-editorMeasure, 46rem);
@@ -120,6 +122,9 @@ export class InkPageRenderer extends BlockRenderer {
   /** @type {HTMLButtonElement|null} */ #newDocumentButton = null
   /** @type {HTMLElement|null} */ #blocks = null
 
+  /** @returns {HTMLElement|null} the transcript side, which a host scrolls; null before render() */
+  get transcriptElement() { return this.#transcriptEl }
+
   /** @returns {string} the way the page is shown, a MODE member */
   get mode() { return this.#mode }
 
@@ -149,6 +154,9 @@ export class InkPageRenderer extends BlockRenderer {
     return this.#onNewDocument !== null && this.status === InkPageRenderer.Status.READY && this.transcript.length > 0
   }
 
+  /** @returns {boolean} whether a New document is under way */
+  get making() { return this.#making !== null }
+
   /**
    * What New document does: the host makes a document from this page's
    * transcript and opens it, settling once it has. Unset, no New document is
@@ -173,7 +181,9 @@ export class InkPageRenderer extends BlockRenderer {
     this.#inkSlot.append(this.#image)
 
     this.#transcriptEl = document.createElement('div')
-    this.#transcriptEl.className = 'ink-transcript__page'
+    this.#transcriptEl.className = 'ink-transcript'
+    const page = document.createElement('div')
+    page.className = 'ink-transcript__page'
     const bar = document.createElement('div')
     bar.className = 'ink-transcript__bar'
     this.#notice = document.createElement('span')
@@ -185,7 +195,8 @@ export class InkPageRenderer extends BlockRenderer {
     bar.append(this.#notice, this.#status.element, this.#newDocumentButton, this.#transcribeButton)
     this.#blocks = document.createElement('div')
     this.#blocks.className = 'ink-transcript__blocks'
-    this.#transcriptEl.append(bar, this.#blocks)
+    page.append(bar, this.#blocks)
+    this.#transcriptEl.append(page)
     this.#list = new QuestionListView(this._container, { drawnBlocks: this._drawnBlocks })
 
     body.append(this.#inkSlot, this.#transcriptEl)

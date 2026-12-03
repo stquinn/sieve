@@ -2,7 +2,7 @@
 // Open on device: asks the tablet a note came from to open the note at a page,
 // saying in an ActionStatus that it is asking and then what came of it. A second
 // ask while one is under way is the same ask. It is offered only for a note that
-// came from a tablet, which the note's block says.
+// came from a tablet, which the container's attrs say.
 
 import { InkOpening, InkRefusal } from '../../contract/ink-container-provider.js'
 
@@ -75,12 +75,8 @@ export class TabletOpener {
     return this.#opening
   }
 
-  /** @returns {Record<string, any>} the note's block attrs as they now stand */
-  #attrs() {
-    const id = this.#provider.getOrder()[0]
-    const block = id ? this.#provider.getBlock(id) : null
-    return (block && block.attrs) || {}
-  }
+  /** @returns {Readonly<Record<string, any>>} the note's own attrs as they now stand */
+  #attrs() { return this.#provider.getAttrs() || {} }
 
   /** @param {InkOpeningResult} result @param {string} device @returns {string} */
   #words(result, device) {
