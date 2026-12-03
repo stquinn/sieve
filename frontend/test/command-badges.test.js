@@ -65,6 +65,18 @@ describe('CommandBadges', () => {
     expect(popup.textContent).toContain('Don’t Repeat Yourself')
   })
 
+  it('a block-less COMPLETE says the command started, with nothing left spinning', () => {
+    let resultCb
+    const handle = { correlationId: 'c-1', onResult: (cb) => { resultCb = cb }, cancel: vi.fn() }
+    badges.track(handle, { cmd: 'metadata', text: '' })
+    resultCb({ status: 'PENDING' })
+    resultCb({ status: 'COMPLETE' })
+    const popup = document.querySelector('.command-popup')
+    expect(slot.querySelector('.command-badge').className).toContain('command-badge--holding')
+    expect(popup.textContent).toContain('/metadata has started')
+    expect([popup.textContent.includes('working'), popup.querySelector('.command-popup__spinner')]).toEqual([false, null])
+  })
+
   it('a block-less ERROR does NOT fabricate an ai-block; popup shows a generic error', () => {
     let resultCb
     const handle = { correlationId: 'c-1', onResult: (cb) => { resultCb = cb }, cancel: vi.fn() }

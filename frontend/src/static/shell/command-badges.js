@@ -91,6 +91,8 @@ export class CommandBadges {
         // on the meta so the popup renders a generic, kind-less error view.
         entry.meta = Object.assign({}, entry.meta, { error: r.error || 'Command failed.' })
       }
+    } else if (r.status === 'COMPLETE' && !entry.block) {
+      entry.meta = Object.assign({}, entry.meta, { started: true })
     }
 
     if (r.status === 'COMPLETE' || r.status === 'ERROR') {
