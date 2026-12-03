@@ -21,9 +21,12 @@ import { MarkCursor } from './mark-cursor.js'
  *
  * Exactly one mark is shown as current: the one the cursor stands on. A result
  * arriving shows it without bringing it into view; only a step, or
- * showCurrent, reveals it. A surface that draws only some of its blocks at a
- * time gives a `bring`, called with the block id just before a mark in it is
- * revealed, to draw that block where the reader can see it.
+ * showCurrent, reveals it. A step forward from a mark not yet revealed reveals
+ * that mark and does not move on, so the first step after a search shows its
+ * first match wherever that is. A mark stays revealed while results go on
+ * holding it. A surface that draws only some of its blocks at a time gives a
+ * `bring`, called with the block id just before a mark in it is revealed, to
+ * draw that block where the reader can see it.
  */
 export class MarkDelivery {
   /** @type {DrawnBlocks} */ #drawn
@@ -31,6 +34,7 @@ export class MarkDelivery {
   /** @type {MarkCursor} */ #cursor = new MarkCursor()
   /** @type {Map<string, ReadonlyArray<Readonly<SieveTextMark>>>} block id → its marks */ #held = new Map()
   /** @type {{blockId: string, index: number}|null} the mark shown as current */ #shown = null
+  /** @type {boolean} whether the mark the cursor stands on has been revealed */ #revealed = false
   /** @type {() => void} */ #unwatch
   /** @type {((blockId: string) => void)|null} draws a block where the reader can see it */ #bring
 
@@ -56,7 +60,7 @@ export class MarkDelivery {
     }
     for (const [id, marks] of next) this.#drawn.of(id)?.setTextMarks(this.#feature, marks)
     this.#held = next
-    this.#cursor.setResult(result)
+    if (!this.#cursor.setResult(result)) this.#revealed = false
     this.#show(false)
   }
 
@@ -66,9 +70,14 @@ export class MarkDelivery {
   /** Whether the result it holds names any block. */
   get holdsMarks() { return this.#held.size > 0 }
 
+  /** Whether the mark the reader stands on has been brought into view. */
+  get currentRevealed() { return this.#revealed }
+
   /** Moves the reader to the next (+1) or previous (-1) mark and brings it into
-   *  view. @param {number} delta @returns {{current: number, total: number}} */
+   *  view. A step forward from a mark not yet revealed reveals that mark instead.
+   *  @param {number} delta @returns {{current: number, total: number}} */
   step(delta) {
+    if (delta > 0 && !this.#revealed && this.#cursor.current()) return this.showCurrent()
     const at = this.#cursor.step(delta)
     this.#reveal()
     return at
@@ -91,6 +100,7 @@ export class MarkDelivery {
   #reveal() {
     const at = this.#cursor.current()
     if (at && this.#bring) this.#bring(at.blockId)
+    this.#revealed = !!at
     this.#show(true)
   }
 

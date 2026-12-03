@@ -287,13 +287,11 @@ export class NotebookSurface extends AbstractSurface {
 
   /**
    * Moves to the next (+1) or previous (-1) find mark and brings it into view,
-   * turning to its page and showing the transcript. A step forward from a mark
-   * not on screen shows that mark instead of moving on.
+   * turning to its page and showing the transcript.
    * @override @param {number} delta @returns {{current: number, total: number}}
    */
   findStep(delta) {
-    const at = this.#find.current()
-    const position = delta > 0 && at && !this.#onScreen(at.blockId) ? this.#find.showCurrent() : this.#find.step(delta)
+    const position = this.#find.step(delta)
     this.#keepFound()
     return position
   }
@@ -303,6 +301,9 @@ export class NotebookSurface extends AbstractSurface {
     this.#find.showCurrent()
     this.#keepFound()
   }
+
+  /** @override */
+  findMarkShown() { return this.#find.currentRevealed }
 
   /** Keeps the current find mark, which a step has just shown, in view until the result it is in is replaced. */
   #keepFound() {
@@ -816,12 +817,6 @@ export class NotebookSurface extends AbstractSurface {
       if (Array.isArray(transcript) && transcript.some((e) => e && e.attrs && e.attrs.id === blockId)) return id
     }
     return null
-  }
-
-  /** @param {string} blockId @returns {boolean} whether the reader can see the block: the transcript
-   *  shows, and it is the page shown's. The page's renderer draws the transcript in Page view too, hidden. */
-  #onScreen(blockId) {
-    return this.#mode === NotebookSurface.Mode.TRANSCRIPT && this.#shown !== null && this.#pageOf(blockId) === this.#shown
   }
 
   /** Shows the transcript, through the lens so the mode is recorded, and turns to the page whose

@@ -30,14 +30,29 @@ describe('MarkDelivery', () => {
     expect(d.position()).toEqual({ current: 1, total: 4 })
   })
 
-  it('reveals only on a step, and takes current off the block it left', () => {
+  it('reveals only on a step: the first forward one shows the mark it stands on, the next moves and takes current off the block it left', () => {
     const drawn = new DrawnBlocks(), log = /** @type {string[]} */ ([])
     drawn.add('a', recorder('a', log)); drawn.add('b', recorder('b', log))
     const d = new MarkDelivery(drawn, 'find')
     d.setResult(result([['a', [mark('x')]], ['b', [mark('y')]]]))
     log.length = 0
-    d.step(1)
+    expect([d.currentRevealed, d.step(1), d.currentRevealed]).toEqual([false, { current: 1, total: 2 }, true])
+    expect(log).toEqual(['a:current:0:true'])
+    log.length = 0
+    expect(d.step(1)).toEqual({ current: 2, total: 2 })
     expect(log).toEqual(['a:current:null:false', 'b:current:0:true'])
+  })
+
+  it('keeps a mark revealed while results go on holding it, and steps back from one not revealed', () => {
+    const d = new MarkDelivery(new DrawnBlocks(), 'find')
+    d.setResult(result([['a', [mark('x')]], ['b', [mark('y')]]]))
+    d.step(1)
+    d.setResult(result([['a', [mark('x')]], ['b', [mark('y')]], ['c', [mark('z')]]]))
+    expect([d.currentRevealed, d.step(1)]).toEqual([true, { current: 2, total: 3 }])
+    d.setResult(result([['c', [mark('z')]], ['d', [mark('w')]]]))
+    expect([d.currentRevealed, d.step(-1), d.currentRevealed]).toEqual([false, { current: 2, total: 2 }, true])
+    d.setResult(result([]))
+    expect([d.currentRevealed, d.step(1)]).toEqual([false, { current: 0, total: 0 }])
   })
 
   it('clears a block absent from the new result, and the current mark with it when the result empties', () => {
@@ -58,6 +73,7 @@ describe('MarkDelivery', () => {
     const drawn = new DrawnBlocks(), log = /** @type {string[]} */ ([])
     const d = new MarkDelivery(drawn, 'find')
     d.setResult(result([['a', [mark('x'), mark('x', 1)]]]))
+    d.step(1)
     d.step(1)
     drawn.add('a', recorder('a', log))
     drawn.add('other', recorder('other', log))

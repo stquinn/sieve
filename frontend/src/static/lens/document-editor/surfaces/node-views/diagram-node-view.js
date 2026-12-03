@@ -172,10 +172,14 @@ export function renderDiagramSvgEntry(sourceNode, entries, containerUuid) { retu
 
       var updateTimer = null
       // Where the caret sits in this diagram's source, or -1 when it is not in it.
+      // The node is told by itself, or by its id once it has one: two diagrams
+      // not yet given an id are not each other.
       function caretInSource() {
         try {
           var $from = editorPane.view.state.selection.$from
-          return $from.parent.type.name === nodeTypeName && $from.parent.attrs.id === currentAttrs.id ? $from.parentOffset : -1
+          var parent = $from.parent
+          var mine = parent === node || (parent.type.name === nodeTypeName && !!currentAttrs.id && parent.attrs.id === currentAttrs.id)
+          return mine ? $from.parentOffset : -1
         } catch (e) { return -1 }
       }
 

@@ -77,7 +77,9 @@ quarantine list names the couplings still to be removed.
   marks go to the drawer the lens's `DrawnBlocks` holds for its id, a drawer added later or that
   drew again is handed the marks held for it, `holdsMarks` says whether a result names any block, a block nothing drew is counted and not drawn, and exactly one mark is
   shown as current. A result arriving reveals nothing; only a step, or `showCurrent` (which reveals
-  the current mark without moving), does. A surface that draws only some of its blocks gives it a
+  the current mark without moving), does. A step forward from a mark not yet revealed reveals it
+  and does not move on, for every surface; `currentRevealed` says whether it has been, which a
+  surface answers `findMarkShown` from and Replace asks before it writes. A surface that draws only some of its blocks gives it a
   `bring(blockId)`, called just before a mark in that block is revealed. The surfaces' find verbs
   delegate to one, under `FIND_FEATURE` (`contract/container-update-listener.js`).
 - `extensions.js` — custom TipTap extensions (vanilla JS, not in the vendor bundle). Imported by
@@ -158,8 +160,7 @@ and holds once the page the reader is on, the pager, the unseen marks and the se
 - Find: the surface holds one `MarkDelivery` over the `DrawnBlocks` it hands each page's renderer,
   so the count covers every page and a page drawn later is handed its marks. Its `bring` turns to the
   page whose `transcript` holds the block and shows the transcript through the lens's `setMode`
-  (`NotebookSurfaceHost`), the transcript first so the sheet keeps the page it last drew. A step
-  forward from a mark not on screen (the transcript not showing, or another page shown) calls `showCurrent` instead of moving on.
+  (`NotebookSurfaceHost`), the transcript first so the sheet keeps the page it last drew.
 - `reveal(leaf, seek)`: with `seek` on a page with a transcript, the lens shows the transcript and the
   surface scrolls to the first block whose `markedText` (the text find marks, so a diagram's
   script) holds it, ignoring case (the top when none does). The surface presented next is

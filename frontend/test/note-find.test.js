@@ -183,11 +183,11 @@ describe('find in a note', () => {
       seen.push([s.currentFindMark()?.blockId, fake.find().current])
     }
     expect(seen).toEqual([
-      ['c1', ['codeword']], ['q1', ['question']], ['a1', ['answer']],
+      ['b1', ['paragraph']], ['c1', ['codeword']], ['q1', ['question']], ['a1', ['answer']],
       ['a2', ['answercode']], ['w1', ['example.com']], ['w1', ['Clipped']], ['w1', ['bold transaction']],
       ['l1', ['Cardsite']], ['l1', ['Cardtitle']], ['l1', ['Carddescription']], ['l1', ['card.example']],
       ['i1', ['pictured']], ['r1', ['Reftitle']], ['r1', ['Refsummary']], ['d1', ['scriptword']],
-      ['b2', ['below']], ['b1', ['paragraph']],
+      ['b2', ['below']],
     ])
     expect(scrolled).toHaveBeenCalledTimes(DRAWN.length)
   })
@@ -266,7 +266,7 @@ describe('find in a note', () => {
   it('draws an answer projected again with the marks its elements held, the current one still current', async () => {
     const { s } = await mounted()
     s.setMarkResult(FIND_FEATURE, RESULT)
-    for (let i = 0; i < 4; i++) s.findStep(1)
+    for (let i = 0; i < 5; i++) s.findStep(1)
     const x1 = BLOCKS.x1
     blocks = Object.assign({}, BLOCKS, { x1: held('x1', 'ai-block', Object.assign({}, x1.attrs, {
       answer: x1.attrs.answer.concat([{ kind: 'prose', attrs: { id: 'a3', content: 'one more line' } }]),
@@ -275,12 +275,13 @@ describe('find in a note', () => {
     await settle()
     expect(fake.find().all.sort()).toEqual([...DRAWN].sort())
     expect(fake.find().current).toEqual(['answercode'])
-    expect(scrolled).toHaveBeenCalledTimes(4)
+    expect(scrolled).toHaveBeenCalledTimes(5)
   })
 
   it('draws a block whose node view was built again with the marks it held, without a new result', async () => {
     const { s, ed } = await mounted()
     s.setMarkResult(FIND_FEATURE, RESULT)
+    s.findStep(1)
     s.findStep(1)
     const drawnBefore = codeHolding('codeword')
     const pos = ed.state.doc.child(0).nodeSize

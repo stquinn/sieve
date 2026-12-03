@@ -692,6 +692,9 @@ export class AbstractEditor extends Lens {
   /** Brings the match the reader is standing on into view, without stepping. */
   showFindMark() { if (this.#surface) this.#surface.showFindMark() }
 
+  /** @returns {boolean} whether the match the reader is standing on has been brought into view */
+  findMarkShown() { return this.#surface ? this.#surface.findMarkShown() : false }
+
   /** The match the reader is standing on, as the anchor a replace is spent
    *  through — `replaceText` takes exactly this.
    *  @returns {Record<string, any>|null} */

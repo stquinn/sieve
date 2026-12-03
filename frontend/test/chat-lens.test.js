@@ -415,6 +415,7 @@ describe('ChatLens — find', () => {
     expect(fake.find()).toEqual({ all: ['signal', 'signal', 'signal'], current: ['signal'] })
     expect(lens.findPosition()).toEqual({ current: 1, total: 3 })
     expect(lens.currentFindMark()).toMatchObject({ blockId: Q1, quote: 'signal' })
+    expect(lens.findStep(1)).toEqual({ current: 1, total: 3 })
     expect(lens.findStep(1)).toEqual({ current: 2, total: 3 })
     expect(lens.currentFindMark()).toMatchObject({ blockId: A1 })
     lens.findStep(-1)

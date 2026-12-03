@@ -25,7 +25,8 @@ export class MarkCursor {
   /** @type {number} */ #total = 0
 
   /** Takes a feature's whole result.
-   *  @param {Readonly<MarkResult>} result */
+   *  @param {Readonly<MarkResult>} result
+   *  @returns {boolean} whether the reader is kept on the mark it stood on */
   setResult(result) {
     const was = this.current()
     /** @type {CursorMark[]} */
@@ -37,6 +38,7 @@ export class MarkCursor {
     this.#total = result && typeof result.count === 'number' ? result.count : flat.length
     const kept = was ? flat.findIndex((m) => m.blockId === was.blockId && this.#same(m.mark, was.mark)) : -1
     this.#current = kept >= 0 ? kept + 1 : (flat.length ? 1 : 0)
+    return kept >= 0
   }
 
   /** @returns {{current: number, total: number}} */

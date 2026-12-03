@@ -1688,6 +1688,14 @@ describe('DigitalNoteLens', () => {
         expect(shown.lens.currentFindMark()).toMatchObject({ blockId: 'c3', quote: 'kitchen' })
       })
 
+      it('steps past a mark in a block no page\'s transcript holds', async () => {
+        new FakeHighlights().install()
+        const shown = await transcript_({ ids: ['p1', 'p2', 'p3'], transcribed: PAGES })
+        shown.lens.onMarkResult('find', { count: 3, blocks: [{ blockId: 'a1', marks: kitchen() }, { blockId: 'nowhere', marks: kitchen() }, { blockId: 'c2', marks: kitchen() }] })
+        expect([1, 2, 3].map(() => shown.lens.findStep(1).current)).toEqual([1, 2, 3])
+        expect(where(shown)).toEqual([NotebookSurface.Mode.TRANSCRIPT, 'p3'])
+      })
+
       it('draws the marks of a page turned to by hand', async () => {
         const fake = new FakeHighlights().install()
         const shown = await transcript_({ ids: ['p1', 'p2', 'p3'], transcribed: PAGES })

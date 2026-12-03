@@ -23,6 +23,7 @@ function fakeEditor(position = { current: 0, total: 0 }, abilities = { [Ability.
     findPosition: vi.fn(function () { return this.position }),
     findStep: vi.fn(),
     showFindMark: vi.fn(),
+    findMarkShown: vi.fn(() => true),
     currentFindMark: vi.fn(function () {
       return this.position.total ? { blockId: 'b1', quote: 'the', occurrence: 0, grain: 'literal' } : null
     }),
@@ -147,6 +148,11 @@ describe('FindDialog — switching the feature on and off', () => {
 
     dialog.toggle()
     expect(dialog.isOpen).toBe(true)
+    // The keyboard gone elsewhere, a toggle brings it back and searches nothing again.
+    termInput().blur()
+    mount.setFeature.mockClear()
+    dialog.toggle()
+    expect([dialog.isOpen, document.activeElement, mount.setFeature.mock.calls]).toEqual([true, termInput(), []])
     dialog.toggle()
     expect(dialog.isOpen).toBe(false)
     expect(mount.setFeature).toHaveBeenLastCalledWith(Feature.FIND, false, {})
@@ -259,6 +265,17 @@ describe('FindDialog — a text sought at an open', () => {
     expect([termInput().value, countText()]).toEqual(['transaction', '1 of 2'])
     expect(editor.showFindMark).toHaveBeenCalledTimes(1)
     expect(sent(mount)).toHaveLength(2)
+  })
+
+  it('stops an open bar matching case, as what found the text ignored it', () => {
+    const { dialog, mount } = staged()
+    dialog.open()
+    control('Match case').click()
+    vi.runOnlyPendingTimers()
+    mount.setFeature.mockClear()
+    dialog.containerPresented('ledger')
+    expect(mount.setFeature.mock.calls.at(-1)).toEqual([Feature.FIND, true, { term: 'ledger', caseSensitive: false }])
+    expect(control('Match case').getAttribute('aria-pressed')).toBe('false')
   })
 
   it('found too late, or after the reader has gone on typing, moves nothing', () => {
@@ -394,6 +411,17 @@ describe('FindDialog — the two replaces', () => {
     dialog.replaceOne()
     mount.answer('stale')
     await vi.waitFor(() => expect(button.disabled).toBe(false))
+  })
+
+  it('replace-one on a match not yet brought into view shows it and writes nothing', () => {
+    const { dialog, editor, mount } = staged({ current: 1, total: 3 })
+    editor.findMarkShown.mockReturnValue(false)
+    dialog.open()
+    dialog.replaceOne()
+    expect([editor.showFindMark.mock.calls.length, mount.replaceText.mock.calls.length]).toEqual([1, 0])
+    editor.findMarkShown.mockReturnValue(true)
+    dialog.replaceOne()
+    expect(mount.replaceText).toHaveBeenCalledTimes(1)
   })
 
   it('offers no replace, and spends nothing, where there is nothing to stand on', () => {

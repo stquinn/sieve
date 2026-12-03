@@ -67,10 +67,11 @@ export class FindDialog {
   /** @returns {boolean} whether the bar is showing */
   get isOpen() { return this.#open }
 
-  /** Opens the bar if it is closed, closes it if it is open. */
+  /** Opens the bar if it is closed, gives an open one the keyboard when it is
+   *  elsewhere, and closes one that already has it. */
   toggle() {
-    if (this.#open) this.close()
-    else if (this.#offers(Ability.FIND)) this.open()
+    if (this.#open && this.#bar && this.#bar.contains(document.activeElement)) this.close()
+    else if (this.#open || this.#offers(Ability.FIND)) this.open()
   }
 
   /**
@@ -117,7 +118,8 @@ export class FindDialog {
    *
    * With `sought`, the text the container was opened for, that is what is
    * searched for, and the first match is brought into view when the result
-   * arrives. An open bar takes the text as its term. A closed one stays closed,
+   * arrives. An open bar takes the text as its term and stops matching case, as
+   * what found the text ignored it. A closed one stays closed,
    * and the search is switched off again after SOUGHT_MS.
    * @param {string} [sought]
    */
@@ -142,6 +144,7 @@ export class FindDialog {
     this.#soughtTimer = setTimeout(() => this.#endSought(), SOUGHT_MS)
     if (this.#open && this.#term) {
       this.#term.value = text
+      this.#setCase(false)
       this.#send()
       return
     }
@@ -175,7 +178,8 @@ export class FindDialog {
   prev() { this.#walk(-1) }
 
   /**
-   * Replaces the match the reader is standing on.
+   * Replaces the match the reader is standing on. One not yet brought into view
+   * is shown instead and left as it is, so nothing unseen is written.
    *
    * ACK-GATED, NEVER RATE-LIMITED: the verb is disarmed while the write is in
    * flight and re-armed when the answer arrives, whatever the answer says. A run
@@ -191,6 +195,7 @@ export class FindDialog {
     if (!editor || !mount) return
     const mark = editor.currentFindMark()
     if (!mark) return
+    if (!editor.findMarkShown()) { editor.showFindMark(); return }
     // The host is about to rewrite the block's text, so anything typed since the
     // last debounced sync has to reach it first — otherwise the echo places text
     // that predates the typing, and the typing is gone. Handing the text over is
@@ -454,9 +459,14 @@ export class FindDialog {
 
   /** Flips case sensitivity and re-runs the search. */
   #flipCase() {
-    this.#caseSensitive = !this.#caseSensitive
-    if (this.#caseToggle) this.#caseToggle.setAttribute('aria-pressed', String(this.#caseSensitive))
+    this.#setCase(!this.#caseSensitive)
     this.#schedule()
+  }
+
+  /** Sets case sensitivity and says so on the toggle; searches nothing. @param {boolean} on */
+  #setCase(on) {
+    this.#caseSensitive = on
+    if (this.#caseToggle) this.#caseToggle.setAttribute('aria-pressed', String(on))
   }
 
   /**

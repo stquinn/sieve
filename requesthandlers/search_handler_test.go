@@ -101,9 +101,9 @@ func TestSearchHandler_EachViewAsksForWhatItShows(t *testing.T) {
 			name:  "sidebar search: what the sidebar shows, on every field",
 			path:  "/ui/views/sidebar/search?list_only=true&q=auth",
 			asked: []domain.SearchCriteria{{Terms: "auth", Fields: all, Kinds: []string{"note", "digital-note", "buffer", "chat"}}},
-			renders: []string{"openSought(&#34;" + note + "&#34;, &#34;auth&#34;)", "Auth Design", "design · the auth flow",
-				`store-search__badge">Title`, "Content</span>", "open('" + buffer + "')", "Scratch",
-				"openSought(&#34;" + chat + "&#34;, &#34;auth&#34;)", `class="ink-icon"`},
+			renders: []string{`data-container="` + note + `" data-sought="auth">`, "Auth Design", "design · the auth flow",
+				`store-search__badge">Title`, "Content</span>", `data-container="` + buffer + `">`, "Scratch",
+				`data-container="` + chat + `" data-sought="auth">`, `class="ink-icon"`},
 		},
 		{
 			name:    "sidebar search: no query asks nothing",
@@ -201,16 +201,17 @@ func TestSearchHandler_FindsANotebook(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	opens := "open('" + c.UUID() + "')"
-	for _, tc := range []struct{ path, badge string }{
-		{"/ui/views/sidebar/search?list_only=true&q=kitchen", `store-search__badge">Title`},
-		{"/ui/views/sidebar/search?list_only=true&q=budget", `store-search__badge">Summary`},
-		{"/ui/views/sidebar/search?list_only=true&q=extension", `store-search__badge">Tag`},
-		{"/ui/views/search?q=", ""},
-		{"/ui/views/search?q=plans", ""},
+	opens := `data-container="` + c.UUID() + `">`
+	switches := "open('" + c.UUID() + "')"
+	for _, tc := range []struct{ path, opens, badge string }{
+		{"/ui/views/sidebar/search?list_only=true&q=kitchen", opens, `store-search__badge">Title`},
+		{"/ui/views/sidebar/search?list_only=true&q=budget", opens, `store-search__badge">Summary`},
+		{"/ui/views/sidebar/search?list_only=true&q=extension", opens, `store-search__badge">Tag`},
+		{"/ui/views/search?q=", switches, ""},
+		{"/ui/views/search?q=plans", switches, ""},
 	} {
 		body := getBody(t, srv, tc.path)
-		if !strings.Contains(body, opens) || !strings.Contains(body, "Kitchen plans") || !strings.Contains(body, tc.badge) {
+		if !strings.Contains(body, tc.opens) || !strings.Contains(body, "Kitchen plans") || !strings.Contains(body, tc.badge) {
 			t.Errorf("%s lacks the notebook:\n%s", tc.path, body)
 		}
 	}
@@ -224,7 +225,7 @@ func TestSearchHandler_FindsANotebook(t *testing.T) {
 	}
 	body := getBody(t, srv, "/ui/views/sidebar/search?list_only=true&q="+url.QueryEscape("joiner's a < b"))
 	at := domain.NewLeafAddress(c.UUID(), page).String()
-	if want := "openAddress(&#34;" + at + "&#34;, &#34;joiner&#39;s a \\u003c b&#34;).then((opened) => opened || window.sieveWorkspace.open(&#34;" + c.UUID() + "&#34;))"; !strings.Contains(body, want) || strings.Contains(body, opens) {
-		t.Errorf("a hit in a transcript does not open at its page with the query, else the notebook, want %s:\n%s", want, body)
+	if want := `data-container="` + c.UUID() + `" data-at="` + at + `" data-sought="joiner&#39;s a &lt; b">`; !strings.Contains(body, want) {
+		t.Errorf("a hit in a transcript does not name its page and the query, want %s:\n%s", want, body)
 	}
 }

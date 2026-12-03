@@ -134,6 +134,9 @@ export class AbstractSurface {
    *  reader to another. Base surfaces draw none. */
   showFindMark() {}
 
+  /** @returns {boolean} whether the find mark the reader stands on has been brought into view */
+  findMarkShown() { return false }
+
   /** @returns {Record<string, any>|null} */
   currentFindMark() { return null }
 

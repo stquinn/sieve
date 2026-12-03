@@ -261,8 +261,12 @@ export class SieveWorkspace {
    * @param {string} uuid @param {string} text @returns {Promise<any>}
    */
   openSought(uuid, text) {
-    this.#pendingSought = { uuid: uuid, text: text }
-    return this.open(uuid)
+    const pending = { uuid: uuid, text: text }
+    this.#pendingSought = pending
+    return this.open(uuid).catch((/** @type {unknown} */ err) => {
+      if (this.#pendingSought === pending) this.#pendingSought = null
+      throw err
+    })
   }
 
   /**
@@ -598,7 +602,7 @@ export class SieveWorkspace {
    */
   initEditor(mountEl, uuid, mode, kind) {
     const sought = this.#pendingSought && this.#pendingSought.uuid === uuid ? this.#pendingSought.text : ''
-    this.#pendingSought = null
+    if (sought) this.#pendingSought = null
     // Flush the previous editor while it is still attached, so its edits go out on
     // ITS socket before any teardown.
     const prev = this.activeEditor
@@ -1084,7 +1088,7 @@ export class SieveWorkspace {
     if (!this.#insertDialogs) this.#insertDialogs = new InsertDialogs(this)
     if (!this.#findDialog) this.#findDialog = new FindDialog(this)
     if (!this.#statusBar) this.#statusBar = new StatusBar(this)
-    if (!this.#sidebarView) this.#sidebarView = new SidebarView().attach()
+    if (!this.#sidebarView) this.#sidebarView = new SidebarView(document, this).attach()
     if (!this.#assetPlacement) this.#assetPlacement = new AssetPlacement(this).attach()
   }
 
