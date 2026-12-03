@@ -61,7 +61,7 @@ export class DigitalNoteLens extends InkLens {
 
   /** @type {TabletOpener} */ #opener = new TabletOpener(this.provider, this.actionStatus, () => this.onSurfaceEvent(SurfaceEvent.TOOLBAR_CHANGED))
   /** @type {Promise<void>|null} the Refresh name and summary under way */ #refreshing = null
-  /** @type {string|null} the page asked to be revealed before a surface was presented */ #revealing = null
+  /** @type {{leaf: string, seek: string}|null} the page asked to be revealed before a surface was presented, and the text sought on it */ #revealing = null
   /** @type {string|null} the page in Page view the reader is on, timed or already told */ #viewing = null
   /** @type {ReturnType<typeof setTimeout>|null} */ #viewTimer = null
   #onVisibility = () => this.#watchView()
@@ -78,9 +78,12 @@ export class DigitalNoteLens extends InkLens {
   /** @protected @returns {ReadonlyArray<string>} */
   get _modes() { return MODES }
 
-  /** The mode the reader left the note in, else `page`.
+  /** The transcript when a page with one was asked to be revealed with text to seek, else the mode the
+   *  reader left the note in, else `page`.
    *  @protected @returns {string} */
   get _defaultMode() {
+    const revealing = this.#revealing
+    if (revealing && revealing.seek && this.#hasTranscript(revealing.leaf)) return TRANSCRIPT
     const view = /** @type {{mode?: string}|null} */ (this.viewState)
     return view && view.mode === TRANSCRIPT ? TRANSCRIPT : PAGE
   }
@@ -296,16 +299,32 @@ export class DigitalNoteLens extends InkLens {
   }
 
   /**
-   * @override — brings the page `leaf` into view in whichever mode is showing;
-   * asked before a surface is presented, the surface presented next opens at it,
-   * once. A page the note does not list changes nothing.
+   * @override — brings the page `leaf` into view. With `seek`, on a page that has
+   * a transcript, the transcript is shown, scrolled to the first of its blocks
+   * whose text holds `seek`; otherwise the page is shown in whichever mode is
+   * showing. Asked before a surface is presented, the surface presented next
+   * opens there, once, over where the reader last left the note. A page the
+   * note does not list changes nothing.
    * @param {string} leaf a page id
+   * @param {string} [seek] the text looked for on the page
    */
-  reveal(leaf) {
+  reveal(leaf, seek) {
     if (typeof leaf !== 'string' || !leaf) return
+    const sought = typeof seek === 'string' ? seek.trim() : ''
     const notebook = this.#notebook()
-    if (notebook) notebook.reveal(leaf)
-    else this.#revealing = leaf
+    if (!notebook) {
+      this.#revealing = { leaf, seek: sought }
+      return
+    }
+    const transcript = sought !== '' && this.#hasTranscript(leaf)
+    if (transcript) this.setMode(TRANSCRIPT)
+    notebook.reveal(leaf, transcript ? sought : '')
+  }
+
+  /** @param {string} pageId @returns {boolean} whether the provider's page `pageId` has a transcript */
+  #hasTranscript(pageId) {
+    const transcript = /** @type {any} */ (this.provider.getBlock(pageId))?.attrs?.transcript
+    return Array.isArray(transcript) && transcript.length > 0
   }
 
   /**
@@ -316,7 +335,8 @@ export class DigitalNoteLens extends InkLens {
   _createSurface(mode) {
     const view = /** @type {import('./notebook-surface.js').ReaderView|null} */ (this._handedViewState)
     const surface = new NotebookSurface(this.provider, this, { mode, view, transcribes: this.provider.canTranscribe() })
-    if (this.#revealing !== null) surface.reveal(this.#revealing)
+    const revealing = this.#revealing
+    if (revealing !== null) surface.reveal(revealing.leaf, mode === TRANSCRIPT ? revealing.seek : '')
     this.#revealing = null
     return surface
   }

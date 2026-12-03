@@ -17,18 +17,26 @@
 //
 // The note's facts are the container's attrs and its pages are its blocks. A
 // right-click anywhere asks the lens for the lens's menu.
+//
+// Find walks every transcribed page. The whole result is held, so its count
+// covers pages not shown; a page drawn, by the reader's hand or a step, is
+// handed its marks. A step to a mark brings its page and the transcript in
+// first, and a step forward from a mark not on screen shows that mark.
 
 import { AbstractSurface, SurfaceEvent, SurfaceIntent } from '../abstract-surface.js'
 import { INK_RULES } from '../../renderers/ink-renderer.js'
 import { InkFeed } from '../../contract/ink-container-provider.js'
 import { SieveBlock } from '../../contract/sieve-block.js'
+import { FIND_FEATURE } from '../../contract/container-update-listener.js'
 import { DrawnBlocks } from '../../renderers/drawn-blocks.js'
 import { InkPageRenderer } from '../../renderers/ink-page-renderer.js'
 import { PageHeading } from '../../renderers/page-heading.js'
 import { PageNames } from '../../renderers/page-names.js'
 import { rendererStyles } from '../../renderers/renderer-style-registry.js'
 import { SyncingPanel } from '../../renderers/syncing-panel.js'
+import { VerticalScroll } from '../../renderers/vertical-scroll.js'
 import { ButtonGroup, ToolbarButton, ToolbarLabel, ToolbarPlace, ToolbarSelect } from '../../renderers/toolbar-button.js'
+import { MarkDelivery } from '../mark-delivery.js'
 import { InkPlace } from './ink-place.js'
 import { InkSheet } from './ink-sheet.js'
 import { NotePager } from './note-pager.js'
@@ -52,10 +60,12 @@ import { NotePager } from './note-pager.js'
 
 /**
  * What the surface asks of the lens that made it: the key claim, asked first
- * for every key pressed in the surface, where its events are reported, and
- * where what came of an action is said.
+ * for every key pressed in the surface, where its events are reported, where
+ * what came of an action is said, and the mode change a find step makes, which
+ * presents before it settles.
  * @typedef {object} NotebookSurfaceHost
  * @property {(event: KeyboardEvent) => boolean} claimKey
+ * @property {(mode: string) => Promise<boolean>} setMode
  * @property {(event: import('../abstract-surface.js').SurfaceEventMsg) => void} onSurfaceEvent
  * @property {import('../../renderers/action-status.js').ActionStatus} actionStatus
  */
@@ -151,6 +161,8 @@ export class NotebookSurface extends AbstractSurface {
   /** @type {InkSheet} */ #sheet
   /** @type {boolean} whether the pages may be transcribed, which builds each page's renderer able to */ #transcribes
   /** @type {DrawnBlocks} what the page shown drew, by block id */ #drawn = new DrawnBlocks()
+  /** @type {MarkDelivery} the find result, delivered to #drawn, and the reader's place in it */
+  #find = new MarkDelivery(this.#drawn, FIND_FEATURE, { bring: (blockId) => this.#bring(blockId) })
 
   /** @type {string} the mode shown, one of Mode */ #mode
   /** @type {boolean} between mount and unmount */ #mounted = false
@@ -172,6 +184,8 @@ export class NotebookSurface extends AbstractSurface {
   /** @type {ReaderView|null} the view handed to this surface */ #handed = null
   /** @type {ReaderView|null} the view handed to this surface, until the sheet's first page is drawn */ #restored = null
   /** @type {string|null} the page asked to be revealed before the note's pages were known */ #revealing = null
+  /** @type {string} the text sought on the page asked to be revealed before the note's pages were known */ #seeking = ''
+  /** @type {string} the text sought on the page about to be shown first */ #sought = ''
   /** @type {number} the highest log seq heard, in a page answer or a stroke event */ #heardSeq = 0
   /** @type {number} the latest stroke start heard, in a page answer or a stroke event; -1 before any */ #heardMillis = -1
   /** @type {string|null} the Live view mirroring this note while it is live; null when it is not */ #liveView = null
@@ -254,6 +268,36 @@ export class NotebookSurface extends AbstractSurface {
 
   /** @returns {string|null} the id of the page the reader is on */
   get shownPage() { return this.#shown }
+
+  /**
+   * Takes the find result whole; any other feature's is ignored. Nothing moves
+   * until the reader steps.
+   * @override @param {string} feature
+   * @param {Readonly<import('../../contract/container-update-listener.js').MarkResult>} result */
+  setMarkResult(feature, result) {
+    if (feature === FIND_FEATURE) this.#find.setResult(result)
+  }
+
+  /** @override @returns {{current: number, total: number}} */
+  findPosition() { return this.#find.position() }
+
+  /**
+   * Moves to the next (+1) or previous (-1) find mark and brings it into view,
+   * turning to its page and showing the transcript. A step forward from a mark
+   * not on screen shows that mark instead of moving on.
+   * @override @param {number} delta @returns {{current: number, total: number}}
+   */
+  findStep(delta) {
+    const at = this.#find.current()
+    if (delta > 0 && at && !this.#onScreen(at.blockId)) return this.#find.showCurrent()
+    return this.#find.step(delta)
+  }
+
+  /** @override @returns {Record<string, any>|null} the current find mark, with its block's id */
+  currentFindMark() {
+    const at = this.#find.current()
+    return at ? { ...at.mark, blockId: at.blockId } : null
+  }
 
   /** @returns {InkPageRenderer|null} the renderer of the page shown */
   get pageRenderer() { return this.#page }
@@ -431,6 +475,7 @@ export class NotebookSurface extends AbstractSurface {
     this.#sheet.detach()
     this.#drag = null
     this.#dropPage()
+    this.#find.destroy()
     this.#root.removeEventListener('click', this.#onClick)
     this.#root.removeEventListener('keydown', this.#onKeyDown)
     this.#root.removeEventListener('contextmenu', this.#onContextMenu)
@@ -492,8 +537,13 @@ export class NotebookSurface extends AbstractSurface {
     const sheet = this.#sheet
     const pages = sheet.pages
     const revealing = this.#revealing
+    const seeking = this.#seeking
     this.#revealing = null
-    if (!this.#painted && sheet.indexOf(revealing) >= 0) return revealing
+    this.#seeking = ''
+    if (!this.#painted && sheet.indexOf(revealing) >= 0) {
+      this.#sought = seeking
+      return revealing
+    }
     if (sheet.indexOf(this.#shown) >= 0) return this.#shown
     const handed = this.#handed ? this.#handed.page : null
     if (!this.#painted && sheet.indexOf(handed) >= 0) return handed
@@ -545,13 +595,34 @@ export class NotebookSurface extends AbstractSurface {
   }
 
   /**
-   * Shows the page `pageId` when the note lists it. Asked before the note's
+   * Shows the page `pageId` when the note lists it and, with `seek` while the
+   * transcript shows, scrolls the transcript to the first of its blocks whose
+   * text holds `seek`, ignoring case, else to its top. Asked before the note's
    * pages are known, it is the page first shown, over the one handed over, once.
-   * @param {string} pageId
+   * @param {string} pageId @param {string} [seek]
    */
-  reveal(pageId) {
-    if (!this.#painted) this.#revealing = pageId
-    else if (this.#sheet.indexOf(pageId) >= 0) this.showPage(pageId)
+  reveal(pageId, seek = '') {
+    if (!this.#painted) {
+      this.#revealing = pageId
+      this.#seeking = seek
+      return
+    }
+    if (this.#sheet.indexOf(pageId) < 0) return
+    this.showPage(pageId)
+    if (seek) this.#seek(seek)
+  }
+
+  /** Scrolls the transcript shown to the first of its blocks whose text holds `text`, ignoring case,
+   *  else to its top. @param {string} text */
+  #seek(text) {
+    const page = this.#page
+    const scroller = page ? page.transcriptElement : null
+    if (this.#mode !== NotebookSurface.Mode.TRANSCRIPT || !scroller) return
+    const sought = text.toLowerCase()
+    const rows = [...scroller.querySelectorAll('.ink-transcript__blocks > [data-kind]')]
+    const found = rows.find((row) => String(row.textContent).toLowerCase().includes(sought))
+    if (found) VerticalScroll.into(found, 'center')
+    else scroller.scrollTop = 0
   }
 
   /**
@@ -698,6 +769,32 @@ export class NotebookSurface extends AbstractSurface {
     return new SieveBlock(data.kind, { ...(data.attrs || {}), id: data.id })
   }
 
+  /**
+   * The page whose transcript holds the block `blockId`.
+   * @param {string} blockId @returns {string|null}
+   */
+  #pageOf(blockId) {
+    for (const id of this.#provider.getOrder()) {
+      const transcript = /** @type {any} */ (this.#provider.getBlock(id))?.attrs?.transcript
+      if (Array.isArray(transcript) && transcript.some((e) => e && e.attrs && e.attrs.id === blockId)) return id
+    }
+    return null
+  }
+
+  /** @param {string} blockId @returns {boolean} whether the reader can see the block: the transcript
+   *  shows, and it is the page shown's. The page's renderer draws the transcript in Page view too, hidden. */
+  #onScreen(blockId) {
+    return this.#mode === NotebookSurface.Mode.TRANSCRIPT && this.#shown !== null && this.#pageOf(blockId) === this.#shown
+  }
+
+  /** Turns to the page whose transcript holds `blockId` and shows the transcript, through the lens
+   *  so the mode is recorded. @param {string} blockId */
+  #bring(blockId) {
+    const page = this.#pageOf(blockId)
+    if (page !== null && page !== this.#shown) this.#show(page)
+    if (this.#mode !== NotebookSurface.Mode.TRANSCRIPT) this.#host.setMode(NotebookSurface.Mode.TRANSCRIPT)
+  }
+
   /** @returns {number} the index of the page shown; -1 when none is */
   #index() { return this.#sheet.indexOf(this.#shown) }
 
@@ -719,6 +816,9 @@ export class NotebookSurface extends AbstractSurface {
     this.#layOut()
     if (this.#mode === NotebookSurface.Mode.PAGE) this.#showSheet()
     else if (pageId === null) this.#drawEmpty()
+    const sought = this.#sought
+    this.#sought = ''
+    if (sought) this.#seek(sought)
     this.#toolbarChanged()
     this.#measured()
   }
