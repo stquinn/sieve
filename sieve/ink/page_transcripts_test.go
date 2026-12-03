@@ -721,10 +721,16 @@ var autoTriggers = []trigger{
 	}},
 }
 
-// drained waits until no job is queued or running.
+// drained waits until no job is queued or running and every transcript has ended, which is after its
+// job has left the tracker.
 func (rig *transcriptsRig) drained() {
 	rig.t.Helper()
-	waitFor(rig.t, func() bool { return len(rig.tracker.Active())+len(rig.tracker.Queued()) == 0 })
+	waitFor(rig.t, func() bool {
+		rig.transcripts.mu.Lock()
+		running := len(rig.transcripts.running)
+		rig.transcripts.mu.Unlock()
+		return running+len(rig.tracker.Active())+len(rig.tracker.Queued()) == 0
+	})
 }
 
 // A page is due a transcript without being asked, by either trigger, when it has ink and its stored
@@ -819,4 +825,113 @@ func TestPageTranscripts_NothingIsTranscribedUnaskedWhenItCannotBe(t *testing.T)
 			})
 		}
 	}
+}
+
+// A settled note has transcribed only what was written on since it was last handed on, and what has a
+// transcript that is out of date: one stroke in an old notebook does not transcribe the whole of it. A
+// new title or ruling writes on no page. A page written on while it is being transcribed leaves the note
+// due. A page the block does not hold is not transcribed.
+func TestPageTranscripts_ASettledNoteLeavesTheRestOfAnOldNotebook(t *testing.T) {
+	records := []link.Record{header("Old")}
+	for i := byte(1); i <= 5; i++ {
+		records = append(records, pageAdd(page(i), uint32(i-1), nil, link.BoundsFixed), strokeAdd(page(i), stroke(i)))
+	}
+	rig := newAutoRig(t, true, domain.TierSmart, records...)
+	settled := func(since uint32, want ...link.ID) {
+		t.Helper()
+		before := len(rig.transcriber.calls())
+		if !rig.transcripts.NoteSettled(rig.uuid(), since) {
+			t.Error("a settled note was not dealt with")
+		}
+		rig.drained()
+		var got, wanted []string
+		for _, call := range rig.transcriber.calls()[before:] {
+			got = append(got, strings.TrimPrefix(call.Leaf, "page-")[:36])
+		}
+		for _, p := range want {
+			wanted = append(wanted, p.String())
+		}
+		if strings.Join(rig.sorted(got...), " ") != strings.Join(wanted, " ") {
+			t.Errorf("settled since %d: transcribed %v, want %v", since, got, wanted)
+		}
+	}
+	old := uint32(len(rig.appended))
+
+	rig.append(header("Renamed"), pageTemplate(page(4), dots))
+	settled(old)
+
+	rig.append(strokeAdd(page(5), stroke(50)))
+	settled(old, page(5))
+
+	stale := uint32(len(rig.appended))
+	rig.append(strokeAdd(page(5), stroke(51)))
+	if err := rig.replica.Settle(); err != nil {
+		t.Fatal(err)
+	}
+	settled(stale+1, page(5))
+
+	hold, during := make(chan struct{}), uint32(len(rig.appended))
+	rig.transcriber.set(func(f *fakeTranscriber) { f.hold = hold })
+	calls := len(rig.transcriber.calls())
+	rig.append(strokeAdd(page(1), stroke(53)))
+	if !rig.transcripts.NoteSettled(rig.uuid(), during) {
+		t.Error("a page written on was not dealt with")
+	}
+	waitFor(t, func() bool { return len(rig.transcriber.calls()) == calls+1 })
+	rig.append(strokeAdd(page(1), stroke(54)))
+	if rig.transcripts.NoteSettled(rig.uuid(), during+1) {
+		t.Error("a note settled with its page still being transcribed was dealt with")
+	}
+	close(hold)
+	rig.transcriber.set(func(f *fakeTranscriber) { f.hold = nil })
+	rig.drained()
+	settled(during+1, page(1))
+
+	last := uint32(len(rig.appended))
+	rig.append(strokeAdd(page(2), stroke(52)))
+	if _, err := rig.containers.Update(rig.uuid(), func(b *domain.SieveBlock) {
+		note := b.Attrs["note"].(map[string]interface{})
+		pages := note["pages"].([]interface{})
+		note["pages"] = append([]interface{}{pages[0]}, pages[2:]...)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	settled(last)
+}
+
+// A page open in Sieve while it is being written on is left until its note settles, and is then
+// transcribed once; another page of the same note is transcribed when it is looked at.
+func TestPageTranscripts_APageBeingWrittenOnWaitsForItsNoteToSettle(t *testing.T) {
+	rig := newNamerRig(t, header("Live"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)),
+		pageAdd(page(2), 1, nil, link.BoundsFixed), strokeAdd(page(2), stroke(2)))
+	transcriber := &fakeTranscriber{tier: domain.TierSmart, transcript: theTranscript}
+	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
+	transcripts := NewPageTranscripts(rig.svc, rig.images, transcriber, &fakePlantuml{}, block.NewDocumentCodec(block.GlobalRegistry()), rig.engine)
+	rig.settled(testSettle)
+	rig.namer.stop()
+	rig.namer = rig.newNamer()
+	rig.namer.OnSettled(transcripts)
+	rig.settled(0)
+	look := func(p link.ID, want int) {
+		t.Helper()
+		if err := transcripts.PageViewed(rig.uuid(), p); err != nil {
+			t.Fatal(err)
+		}
+		rig.settled(0)
+		if got := len(transcriber.calls()); got != want {
+			t.Errorf("after looking at page %s: %d transcribed, want %d", p, got, want)
+		}
+	}
+
+	rig.commit(strokeAdd(page(1), stroke(10)))
+	look(page(1), 0)
+	rig.settled(testSettle / 2)
+	rig.commit(strokeAdd(page(1), stroke(11)))
+	look(page(1), 0)
+	look(page(2), 1)
+
+	rig.settled(testSettle)
+	waitFor(t, func() bool { return len(transcriber.calls()) == 2 })
+	rig.settled(0)
+	look(page(1), 2)
 }

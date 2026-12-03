@@ -110,7 +110,8 @@ transcripts' markdown. An open note offers no find (`block.UnshownText`) until i
   model the note's first eight page images through `AIService.DescribeNote` (prompt `note-meta`),
   keeps the answer in `.meta` and sends it to the tablet as `META`.
 - **The settle clock is shared.** The namer hands each settled note to the `SettledNoteListener`
-  given to `OnSettled` (`PageTranscripts`, §9), once per seq the log moves to, on a watermark of its
+  given to `OnSettled` (`PageTranscripts`, §9), with the seq it was last handed on at, once per seq the
+  log moves to, on a watermark of its
   own (`namedNote.transcribed`) so a note named by hand before it settles is still handed on. A
   hand-off answered `false` is tried again after its own retry pause. A note first found at start
   counts as handed on up to the seq its stored description is of.
@@ -151,14 +152,16 @@ and an AI configured, a page is transcribed when it is *due*: it has ink, no job
 stored `transcript_status` is absent or `stale` (`PageTranscripts.due`). `ready` costs nothing and
 `failed` waits until the page is written on (`MarkDue`) or someone asks. Two triggers ask:
 
-- `NoteSettled`, when the namer hands on a settled note (§8): every due page, through the existing
-  `Transcribe`. The first due page is drawn first; `ErrNoDrawer` (no window) or a drawing that times
+- `NoteSettled`, when the namer hands on a settled note (§8): through the existing `Transcribe`, each due
+  page that was written on since the note was last handed on, and each `stale` one. The other pages of an
+  old notebook are left for their reader. The first page to transcribe is drawn first; `ErrNoDrawer` (no window) or a drawing that times
   out answers `false`, submitting nothing and marking no page `failed`, so the note stays due.
 - `PageViewed`, from the `ink-page-viewed` frame: `DigitalNoteLens` sends it once the reader has
-  stayed 3 s on one page in Page view with the window showing. Transcript view already transcribes a
+  stayed 3 s on one page in Page view with the window showing. A page written on in a note that has not
+  settled since is left for `NoteSettled` (`NoteNamer.beingWritten`). Transcript view already transcribes a
   page with no transcript when it is shown; thumbnails and the image endpoint never trigger it.
 
-There is no backfill: an old notebook catches up as it is read.
+There is no backfill: an old notebook catches up page by page, as it is written in and read.
 
 `PageTranscripts.Reconcile` runs in the background each time a library opens. It moves an older
 Sieve's `transcript-{page}-{key}.json` files into their pages, deleting them once stored, names a page's

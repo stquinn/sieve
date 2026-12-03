@@ -778,9 +778,6 @@ func (s *inkStream) keepDrawing(container string, msg protocol.InkKeepDrawingFra
 	})
 }
 
-// openOnTablet asks the tablet to open the Digital Note in container at the page msg names, and
-// answers through reply with what came of it. It waits for the tablet, so it runs on a goroutine
-// of its own.
 // pageViewed hands the page msg names, of the note in container, to the page transcripts as looked
 // at; what comes of it is logged, not answered.
 func (s *inkStream) pageViewed(container string, msg protocol.InkPageViewedFrame) {
@@ -796,6 +793,9 @@ func (s *inkStream) pageViewed(container string, msg protocol.InkPageViewedFrame
 	}
 }
 
+// openOnTablet asks the tablet to open the Digital Note in container at the page msg names, and
+// answers through reply with what came of it. It waits for the tablet, so it runs on a goroutine
+// of its own.
 func (s *inkStream) openOnTablet(container string, msg protocol.InkOpenOnTabletFrame, reply func(interface{})) {
 	result, err := s.svc.OpenOnTablet(container, msg.PageID)
 	if err != nil {

@@ -1,6 +1,7 @@
 package ink
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -90,8 +91,9 @@ type Transcript struct {
 // shows.
 //
 // A page is also transcribed without being asked when it is due (PageTranscripts.due) and
-// domain.InkSettings.AutoTranscribes: each due page of a note that settles (NoteSettled), and a page
-// the reader stays on (PageViewed). It is safe for concurrent use.
+// domain.InkSettings.AutoTranscribes: when its note settles, a page written on since the note was last
+// handed on, and one whose transcript is out of date (NoteSettled); and a page the reader stays on
+// (PageViewed). It is safe for concurrent use.
 type PageTranscripts struct {
 	notes       *InkService
 	images      PageImager
@@ -212,12 +214,15 @@ const settledDrawWait = 30 * time.Second
 
 var _ SettledNoteListener = (*PageTranscripts)(nil)
 
-// NoteSettled transcribes every due page of the Digital Note in container uuid, which has settled.
-// It does nothing, and answers true, while no AI is configured or pages are not transcribed without
+// NoteSettled transcribes the due pages of the Digital Note in container uuid, which has settled, that
+// were written on since seq since or have a transcript that is out of date. A page never transcribed and
+// not written on since is left for its reader (PageViewed), so writing in an old notebook does not
+// transcribe the whole of it. It does nothing, and answers true, while no AI is configured or pages are not transcribed without
 // being asked. It answers false, submitting nothing, when the note's first due page cannot be drawn
 // now, nothing connected being able to draw it or the drawing not ending in time, so that the note
-// stays due and no page is marked failed.
-func (r *PageTranscripts) NoteSettled(uuid string, _ uint32) bool {
+// stays due and no page is marked failed. It also answers false when a page written on since then is
+// being transcribed already, which may have drawn it before it was written on.
+func (r *PageTranscripts) NoteSettled(uuid string, since uint32) bool {
 	if !r.automatic() {
 		return true
 	}
@@ -226,15 +231,20 @@ func (r *PageTranscripts) NoteSettled(uuid string, _ uint32) bool {
 		logger.Warn("ink: reading a settled note to transcribe it", "container", uuid, "err", err.Error())
 		return errors.Is(err, ErrNoSuchPage)
 	}
-	note := ReadStrokeBasedNote(uuid, log)
+	note, written := ReadStrokeBasedNote(uuid, log), r.writtenSince(log, since)
 	var due []int
-	for i := range note.Pages() {
-		if r.due(uuid, note, i) {
+	done := true
+	for i, at := range note.Pages() {
+		if written[at.ID] && r.isRunning(uuid, at.ID) {
+			done = false
+			continue
+		}
+		if status, ok := r.due(uuid, note, i); ok && (written[at.ID] || status == TranscriptStale) {
 			due = append(due, i)
 		}
 	}
 	if len(due) == 0 {
-		return true
+		return done
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), settledDrawWait)
 	defer cancel()
@@ -248,12 +258,20 @@ func (r *PageTranscripts) NoteSettled(uuid string, _ uint32) bool {
 			logger.Warn("ink: transcribing a settled note's page", "container", uuid, "page", page.String(), "err", err.Error())
 		}
 	}
-	return true
+	return done
+}
+
+// isRunning reports whether a transcript of page of the note in container uuid is under way here.
+func (r *PageTranscripts) isRunning(uuid string, page link.ID) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.running[uuid+"/"+page.String()]
 }
 
 // PageViewed is page of the Digital Note in container uuid having been looked at for a while: it is
-// transcribed when it is due and pages are transcribed without being asked. A container that is
-// not a Digital Note, or a page it does not have, is ErrNoSuchPage.
+// transcribed when it is due and pages are transcribed without being asked. A page written on in a note
+// that has not settled since is left for NoteSettled, so a page is not transcribed half written. A
+// container that is not a Digital Note, or a page it does not have, is ErrNoSuchPage.
 func (r *PageTranscripts) PageViewed(uuid string, page link.ID) error {
 	if !r.automatic() {
 		return nil
@@ -267,9 +285,13 @@ func (r *PageTranscripts) PageViewed(uuid string, page link.ID) error {
 		if at.ID != page {
 			continue
 		}
-		if r.due(uuid, note, i) {
-			_, err = r.Transcribe(uuid, page)
+		if _, ok := r.due(uuid, note, i); !ok {
+			return nil
 		}
+		if since, writing := r.notes.beingWritten(uuid); writing && r.writtenSince(log, since)[page] {
+			return nil
+		}
+		_, err = r.Transcribe(uuid, page)
 		return err
 	}
 	return fmt.Errorf("%w: %s has no page %s", ErrNoSuchPage, uuid, page)
@@ -281,31 +303,44 @@ func (r *PageTranscripts) automatic() bool {
 	return r.transcriber.Tier() != domain.TierDumb && r.notes.settings.LoadSettings().Ink.AutoTranscribes()
 }
 
+// writtenSince are the pages of log that a record past seq since put ink on, took ink off, or added.
+func (r *PageTranscripts) writtenSince(log []byte, since uint32) map[link.ID]bool {
+	written := map[link.ID]bool{}
+	for line := range bytes.Lines(log) {
+		rec, err := link.ParseJSONLine(line)
+		if err != nil {
+			break
+		}
+		if rec.Seq <= since {
+			continue
+		}
+		switch rec.Op {
+		case link.OpStrokeAdd, link.OpStrokeRemove, link.OpPageAdd:
+			written[rec.Page] = true
+		}
+	}
+	return written
+}
+
 // due reports whether the page at index i of note, the note in container uuid, is due a transcript
-// without being asked: it has ink, no transcript of it is under way, and its stored transcript
-// status is absent or stale. A ready page costs nothing, and a failed one waits until it is written
-// on (InkPageKind.MarkDue) or someone asks.
-func (r *PageTranscripts) due(uuid string, note *StrokeBasedNote, i int) bool {
+// without being asked, and its stored transcript status: it has ink, no transcript of it is under way,
+// and that status is absent or stale. A ready page costs nothing, and a failed one waits until it is
+// written on (InkPageKind.MarkDue) or someone asks. A page the block does not hold yet is not due, since
+// its transcript could not be kept.
+func (r *PageTranscripts) due(uuid string, note *StrokeBasedNote, i int) (TranscriptStatus, bool) {
 	if len(note.Strokes(i)) == 0 {
-		return false
+		return "", false
 	}
 	page := note.Pages()[i].ID
-	r.mu.Lock()
-	running := r.running[uuid+"/"+page.String()]
-	r.mu.Unlock()
-	if running {
-		return false
+	if r.isRunning(uuid, page) {
+		return "", false
 	}
 	pg, ok := r.notes.storedPage(uuid, page)
 	if !ok {
-		return true
+		return "", false
 	}
-	switch TranscriptStatus(pg.StringAttr(AttrTranscriptStatus)) {
-	case "", TranscriptStale:
-		return true
-	default:
-		return false
-	}
+	status := TranscriptStatus(pg.StringAttr(AttrTranscriptStatus))
+	return status, status == "" || status == TranscriptStale
 }
 
 // Copy is what a document made from the transcript of page of the Digital Note in container uuid

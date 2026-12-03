@@ -50,9 +50,10 @@ var (
 
 // SettledNoteListener hears that a Digital Note has gone the settle time without a record.
 type SettledNoteListener interface {
-	// NoteSettled is the note in container settled with its log at seq. It returns whether the
-	// note was dealt with; false leaves it due, to be tried after the namer's retry pause.
-	NoteSettled(container string, seq uint32) bool
+	// NoteSettled is the note in container settled, its log having moved since it was last handed
+	// on at seq since, 0 when it never was. It returns whether the note was dealt with; false leaves
+	// it due, to be tried after the namer's retry pause with the same since.
+	NoteSettled(container string, since uint32) bool
 }
 
 // NoteNamer gives Digital Notes their names. A note is due when no record has been committed to it
@@ -84,8 +85,8 @@ type SettledNoteListener interface {
 // The same settle clock hands each settled note to the SettledNoteListener given to OnSettled, once
 // for each seq its log moves to, apart from naming: a note named by hand before it settles is still
 // handed on, and a note the listener answers false for is handed on again after a bounded pause of
-// its own. A note first found when the namer starts has been handed on up to the seq its stored
-// description is of. It is safe for concurrent use.
+// its own. A note found when the namer first reads the faces, or first found later, has been handed on
+// up to the seq its stored description is of. It is safe for concurrent use.
 type NoteNamer struct {
 	notes     *InkService
 	images    PageImager
@@ -100,6 +101,8 @@ type NoteNamer struct {
 	running bool
 	started time.Time
 	held    map[string]*namedNote
+	// read is the faces having been read once.
+	read bool
 	// stopTimer stops the pending wake, due at wakeAt; nil when none is pending. wakes numbers the
 	// timers, so one that fires after another replaced it does nothing.
 	stopTimer func() bool
@@ -315,13 +318,14 @@ func (n *NoteNamer) wake(wake uint64) {
 		note := n.note(uuid, domain.NewDocumentMeta(face, nil).Modified())
 		note.seq = max(note.seq, kind.seq(face, "note_synced_seq"))
 		note.described = max(note.described, kind.DescribedSeq(face))
-		if !known {
-			note.transcribed = note.described
+		if !known || !n.read {
+			note.transcribed = max(note.transcribed, note.described)
 		}
 	}
+	n.read = n.read || err == nil
 	now, settle := n.now(), n.settle()
 	var ready []string
-	handOff := map[string]uint32{}
+	handOff := map[string]handedSeqs{}
 	for uuid, note := range n.held {
 		if at, due := n.nameAt(note, settle); due && !now.Before(at) {
 			note.job, note.auto, note.known = true, true, note.seq
@@ -329,7 +333,7 @@ func (n *NoteNamer) wake(wake uint64) {
 		}
 		if at, due := n.handOffAt(note, settle); due && !now.Before(at) {
 			note.handing = true
-			handOff[uuid] = note.seq
+			handOff[uuid] = handedSeqs{since: note.transcribed, at: note.seq}
 		}
 	}
 	listener := n.settled
@@ -338,9 +342,25 @@ func (n *NoteNamer) wake(wake uint64) {
 	for _, uuid := range ready {
 		n.name(uuid)
 	}
-	for uuid, seq := range handOff {
-		n.handedOn(uuid, seq, listener.NoteSettled(uuid, seq))
+	for uuid, seqs := range handOff {
+		n.handedOn(uuid, seqs.at, listener.NoteSettled(uuid, seqs.since))
 	}
+}
+
+// handedSeqs are the seqs of one hand-off: the one the note was last handed on at, and the one its log
+// stands at now.
+type handedSeqs struct{ since, at uint32 }
+
+// beingWritten reports whether the note in uuid has records it has not settled since, so that it will be
+// handed on, and the seq it was last handed on at.
+func (n *NoteNamer) beingWritten(uuid string) (since uint32, writing bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	note, ok := n.held[uuid]
+	if !ok || !n.running || n.settled == nil {
+		return 0, false
+	}
+	return note.transcribed, note.seq > note.transcribed && n.now().Before(note.last.Add(n.settle()))
 }
 
 // handedOn is the hand-off of the note in uuid at seq over, dealt with when ok; otherwise it is
