@@ -80,7 +80,6 @@ var (
 	_ block.ContainerNamer = DigitalNoteKind{}
 	_ block.CategoryNamer  = DigitalNoteKind{}
 	_ block.BlockParent    = DigitalNoteKind{}
-	_ block.UnshownText    = DigitalNoteKind{}
 	_ block.OwnAttrsHolder = DigitalNoteKind{}
 	_ block.AIAbilities    = DigitalNoteKind{}
 )
@@ -242,10 +241,6 @@ func (k DigitalNoteKind) OwnAttrs(root domain.SieveBlock) map[string]interface{}
 func (k DigitalNoteKind) AIAbilities() []string {
 	return []string{domain.AbilityTranscribe, domain.AbilityDescribe}
 }
-
-// UnshownText marks a note's transcripts as text its view cannot show a place in, so an open note
-// offers no find.
-func (k DigitalNoteKind) UnshownText() {}
 
 // nilUUID is the UUID no page may have.
 const nilUUID = "00000000-0000-0000-0000-000000000000"

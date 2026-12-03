@@ -241,14 +241,6 @@ func (r Registry) KindHoldsText(kind string) bool {
 	return bears || parent
 }
 
-// KindShowsText reports whether a container holding a block of kind offers what
-// is done with its text: its kind holds text (KindHoldsText) and is not an
-// UnshownText, whose view cannot yet show where a match is.
-func (r Registry) KindShowsText(kind string) bool {
-	_, unshown := r.Get(kind).(UnshownText)
-	return r.KindHoldsText(kind) && !unshown
-}
-
 // ContainerBlocks are the blocks a stored block container whose root block is
 // root is held open as: copies of root's children when its kind is a
 // BlockParent, each with its kind's SteadyAttrs filled in where it lacks them,

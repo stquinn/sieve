@@ -919,14 +919,6 @@ type AIAbilities interface {
 	AIAbilities() []string
 }
 
-// UnshownText is the optional capability a processor implements when its
-// block holds text that a text service reads, but whose view cannot show a
-// place in that text: a session holding such a block open offers nothing that
-// is done with its text, while searches across the library still read it.
-type UnshownText interface {
-	UnshownText()
-}
-
 // TextBearer is the optional capability a processor implements when its block's
 // payload holds human-readable text a text service may read. Implementing it IS
 // the participation predicate: nothing enumerates the kinds that bear text — a

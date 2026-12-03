@@ -10,6 +10,7 @@ import (
 
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/sieve/ink"
 	"sieve/sieve/services"
 )
 
@@ -1368,5 +1369,53 @@ func TestInspectionEngine_AbilitiesOfDerivesFromTheSessionsTraits(t *testing.T) 
 				t.Errorf("AbilitiesOf = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// An open notebook offers find over its transcripts, and neither replace nor
+// spelling, since it is read-only. The result holds every transcribed page's
+// matches in page order; a transcript kept while find is on is searched, and a
+// removed page takes its matches with it.
+func TestInspectionEngine_FindReadsANotebooksTranscripts(t *testing.T) {
+	es, containers, uuid := newNotebookEditor(t)
+	if err := es.Open(uuid); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	engine := NewInspectionEngine(es)
+	engine.Register(NewSpellInspector(testSpell, engine), ScopeWorkspace)
+	engine.Register(NewFindInspector(es), ScopeDocument)
+	es.SetInspectionEngine(engine)
+	want := map[string]bool{domain.FeatureFind: true, domain.AbilityReplace: false, domain.FeatureSpellCheck: false}
+	if got := engine.AbilitiesOf(uuid); !reflect.DeepEqual(got, want) {
+		t.Errorf("AbilitiesOf a notebook = %v, want %v", got, want)
+	}
+	clock, notifier := staged(engine)
+	inspectedContainer{es: es, engine: engine, uuid: uuid}.find(t, clock, "read")
+	if ids, count := lastWhole(t, notifier); strings.Join(ids, ",") != transcribed || count != 1 {
+		t.Errorf("find result = %v (%d marks), want page 1's transcript alone", ids, count)
+	}
+
+	const kept = "019a0000-0000-7000-8000-000000000021"
+	setPages := func(edit func(pages []interface{}) []interface{}) {
+		t.Helper()
+		if _, err := containers.Update(uuid, func(b *domain.SieveBlock) {
+			note, _ := b.Attrs["note"].(map[string]interface{})
+			note["pages"] = edit(note["pages"].([]interface{}))
+		}); err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		clock.fire()
+	}
+	setPages(func(pages []interface{}) []interface{} {
+		pages[1].(map[string]interface{})[ink.AttrTranscript] = []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"id": kept, "content": "read it, read it again"}}}
+		return pages
+	})
+	if ids, count := lastWhole(t, notifier); strings.Join(ids, ",") != transcribed+","+kept || count != 3 {
+		t.Errorf("after a transcript was kept, result = %v (%d marks), want both pages in order, 3 marks", ids, count)
+	}
+
+	setPages(func(pages []interface{}) []interface{} { return pages[:1] })
+	if ids, count := lastWhole(t, notifier); strings.Join(ids, ",") != transcribed || count != 1 {
+		t.Errorf("after page 2 was removed, result = %v (%d marks), want page 1's alone", ids, count)
 	}
 }
