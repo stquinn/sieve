@@ -106,35 +106,64 @@ function topLevel(pane) {
   return out
 }
 
-/** The fake surface: a REAL TipTap pane plus a flush recorder. */
+/** The fake surface: a REAL TipTap pane plus a flush recorder. A flush hands
+ *  the pane's top-level ids to `onFlush`, as the block-sync hands Go its adds. */
 class PaneSurface extends AbstractSurface {
-  constructor(pane) { super(); this.pane = pane; this.flushCount = 0 }
+  constructor(pane, onFlush) { super(); this.pane = pane; this.onFlush = onFlush; this.flushCount = 0 }
   get mode() { return 'wysiwyg' }
   get editorPane() { return this.pane }
   mount() {}
   unmount() {}
   applyContainerChange() {}
   paintContainer() {}
-  flushPending() { this.flushCount++ }
+  flushPending() {
+    this.flushCount++
+    const ids = []
+    this.pane.state.doc.forEach((node) => { if (node.attrs.id) ids.push(node.attrs.id) })
+    this.onFlush(ids)
+  }
 }
 
-/** An editor whose surface hands over `pane`, with a recording provider. */
-function makeEditor(pane) {
+/** The ids the stub container holds before anything is flushed. */
+const HELD = Object.freeze(['prose-1', 'blk-1', 'fence-1', 'group-1'])
+
+/**
+ * An editor whose surface hands over `pane`, with a recording provider that
+ * behaves like BlockProviderAdapter where it matters: it holds a set of block
+ * ids, a verb naming any other id is dropped, and a flushed new block becomes
+ * held only when Go's echo arrives, a round trip later, as an `onChanged`.
+ * `echo: false` is a Go that never answers.
+ * @param {any} pane @param {{echo?: boolean}} [opts]
+ */
+function makeEditor(pane, { echo = true } = {}) {
   const sent = []
+  const dropped = []
+  const held = new Set(HELD)
+  const listeners = new Set()
   let surface = null
+  const arrive = (ids) => {
+    const fresh = ids.filter((id) => !held.has(id))
+    if (!fresh.length) return
+    fresh.forEach((id) => held.add(id))
+    listeners.forEach((l) => l.onChanged({ blockIds: fresh, orderChanged: true, replaced: [] }))
+  }
   const provider = {
     requestAddBlock() {},
-    requestTransform: (blockId, targetKind, operation, entries) =>
-      sent.push({ blockId, targetKind, operation, entries, flushedBefore: surface.flushCount }),
-    subscribe() {}, unsubscribe() {},
-    getUuid: () => 'doc-1', getKind: () => 'note', getOrder: () => [], getBlock: () => null,
+    requestTransform: (blockId, targetKind, operation, entries) => {
+      if (!held.has(blockId)) return dropped.push(blockId)
+      sent.push({ blockId, targetKind, operation, entries, flushedBefore: surface.flushCount })
+    },
+    subscribe(l) { listeners.add(l); l.onChanged({ blockIds: [...held], orderChanged: true, replaced: [] }) },
+    unsubscribe(l) { listeners.delete(l) },
+    getUuid: () => 'doc-1', getKind: () => 'note', getOrder: () => [...held],
+    getBlock: (id) => (held.has(id) ? { id } : null),
   }
   class TestEditor extends NoteEditor {
-    _createSurface() { return new PaneSurface(pane) }
+    _createSurface() { return new PaneSurface(pane, (ids) => { if (echo) setTimeout(() => arrive(ids), 0) }) }
   }
   const ed = new TestEditor('doc-1', { provider })
   surface = ed.presentSurface('wysiwyg', document.createElement('div'), null)
-  return { ed, sent, surface }
+  return { ed, sent, dropped, surface, listeners }
 }
 
 /** Caret at a document position. */
@@ -493,6 +522,38 @@ describe('converting a source inside a block (link #67, nested fence #336)', () 
     const { ed, sent } = makeEditor(pane)
     await convertFence(ed, pane)
     expect(sent[0].flushedBefore).toBe(1)
+  })
+
+  it('the transform waits for the container to hold the lifted fence, then names it', async () => {
+    pane = makeGroupPane([para('before'), fence('graph TD'), para('after')])
+    const { ed, sent, dropped, listeners } = makeEditor(pane)
+    const subscribed = listeners.size
+    const done = convertFence(ed, pane)
+    expect(sent).toHaveLength(0)
+    await done
+    expect(dropped).toEqual([])
+    expect(sent).toHaveLength(1)
+    expect(listeners.size).toBe(subscribed)
+  })
+
+  it('a lifted fence Go never echoes is NOT transformed: no verb at an unknown id', async () => {
+    vi.useFakeTimers()
+    try {
+      pane = makeGroupPane([para('before'), fence('graph TD'), para('after')])
+      const { ed, sent, dropped, listeners } = makeEditor(pane, { echo: false })
+      const subscribed = listeners.size
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const done = convertFence(ed, pane)
+      await vi.runAllTimersAsync()
+      await done
+      expect(sent).toEqual([])
+      expect(dropped).toEqual([])
+      expect(listeners.size).toBe(subscribed)
+      expect(warn).toHaveBeenCalled()
+      warn.mockRestore()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('the lift is UNDOABLE (a tracked prose edit)', async () => {

@@ -25,6 +25,9 @@ import { MarkdownSurface } from './surfaces/markdown-surface.js'
  * @property {() => Promise<{body?: string, version?: number, scroll?: number}>} [loadContainer] — the host's loader (see AbstractEditor)
  */
 
+/** How long a conversion waits for Go to echo a block the lens lifted out of a prose block. */
+const LIFT_ECHO_TIMEOUT_MS = 5000
+
 /** Both surfaces, the block one first. */
 const NOTE_MODES = Object.freeze([EditorMode.WYSIWYG, EditorMode.MARKDOWN])
 
@@ -187,7 +190,9 @@ export class NoteEditor extends ProseMirrorEditor {
    * block (a fence in a markdown document Go holds as one block) has no id of its
    * own, so `blockId` names the enclosing block, and transforming that would
    * replace all of it. Its playback is #liftToBlock first: the node becomes a
-   * top-level block, and the transform names that block instead.
+   * top-level block, and the transform names that block instead, once the
+   * container holds it (#whenHeld). A lifted block the container never comes to
+   * hold is not transformed at all.
    * @param {{blockId: string, targetKind: string, operation: string, sourceNode?: object, sourcePos?: number|null, entries: object[], context?: object, sourceRange?: {from: number, to: number}}} payload
    * @returns {Promise<void>}
    */
@@ -197,15 +202,53 @@ export class NoteEditor extends ProseMirrorEditor {
       entries[0].context = context
     }
     let wireOp = operation
+    /** @type {Promise<boolean>} */
+    let held = Promise.resolve(true)
     if (sourceRange) {
       wireOp = 'extract'
       this.#consumeSourceRange(sourceRange)
     } else if (operation === 'transform' && sourcePos != null) {
-      blockId = this.#liftToBlock(sourcePos, sourceNode) || blockId
+      const lifted = this.#liftToBlock(sourcePos, sourceNode)
+      if (lifted) {
+        blockId = lifted
+        held = this.#whenHeld(lifted)
+      }
     }
     const res = resolveEntriesForKind ? resolveEntriesForKind(targetKind, sourceNode, entries, this.uuid) : entries
-    return Promise.resolve(res).then((resolved) => {
+    return Promise.all([held, res]).then(([isHeld, resolved]) => {
+      if (!isHeld) {
+        console.warn('[note-editor] lifted block never reached the container; transform not sent', blockId)
+        return
+      }
       if (this.canEditBlocks) this.provider.requestTransform(blockId, targetKind, wireOp, resolved)
+    })
+  }
+
+  /**
+   * Resolves true once the container holds block `id`, false after
+   * LIFT_ECHO_TIMEOUT_MS without it. A block this lens created reaches the
+   * container only with Go's echo of its create, a round trip after the flush,
+   * and every verb naming it before then is dropped.
+   * @param {string} id
+   * @returns {Promise<boolean>}
+   */
+  #whenHeld(id) {
+    const provider = this.provider
+    if (provider.getBlock(id)) return Promise.resolve(true)
+    return new Promise((resolve) => {
+      let settled = false
+      /** @type {import('../../contract/container-update-listener.js').ContainerUpdateListener} */
+      const listener = { onChanged: () => { if (provider.getBlock(id)) settle(true) } }
+      /** @param {boolean} isHeld */
+      const settle = (isHeld) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        provider.unsubscribe(listener)
+        resolve(isHeld)
+      }
+      const timer = setTimeout(() => settle(false), LIFT_ECHO_TIMEOUT_MS)
+      provider.subscribe(listener)
     })
   }
 

@@ -959,9 +959,12 @@ own, so the menu names the enclosing block. Converting it first **lifts the node
 to a top-level block**: the holder is replaced in place by the part before the
 node (keeping the holder's id), the node (a new id) and the part after (a new id),
 an empty part dropped. The lift is one TRACKED prose edit, flushed before the
-transform, and the transform names the lifted node, so only it is replaced. Undo
-is two steps: the conversion, then the split. `NoteEditor.extract` owns it
-(`sourcePos` ⇒ `#liftToBlock`).
+transform, and the transform names the lifted node, so only it is replaced. The
+transform is sent only once the container holds the lifted node (Go's echo of its
+create, a round trip after the flush; the provider drops a verb naming a block it
+does not hold); if that echo never comes, no transform is sent and the split
+stays. Undo is two steps: the conversion, then the split. `NoteEditor.extract`
+owns it (`sourcePos` ⇒ `#liftToBlock`, then `#whenHeld`).
 
 ## Copy and cut matrix
 
