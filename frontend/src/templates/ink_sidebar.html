@@ -5,7 +5,8 @@
   class="sidebar__file ink-tree__item"
   data-ink-note="{{.UUID}}"{{if .Whiteboard}}
   data-ink-whiteboard{{end}}{{if .Absent}}
-  data-ink-absent{{end}}{{if .DeleteRefused}}
+  data-ink-absent{{end}}{{if .Unreadable}}
+  data-ink-unreadable{{end}}{{if .DeleteRefused}}
   data-ctx-delete-refused="{{.DeleteRefused}}"{{end}}{{if .NameFixed}}
   data-ctx-name-fixed="true"{{end}}
   data-ctx-id="{{.UUID}}"
@@ -14,11 +15,12 @@
   data-active{{end}}
   style="padding-left:{{fileIndent .Depth}};"
   onmousedown="window.sieveWorkspace.open('{{.UUID}}')"
-  title="{{if .Whiteboard}}Whiteboard: {{end}}{{.Title}}{{if .Absent}} (not on the tablet: deleted there or no longer shared){{end}}"
+  title="{{if .Whiteboard}}Whiteboard: {{end}}{{.Title}}{{if .Absent}} (not on the tablet: deleted there or no longer shared){{end}}{{if .Unreadable}} (holds records this Sieve does not understand: a newer Sieve is needed to sync it){{end}}"
 >
   {{if .Diary}}{{template "diary_icon" "ink-icon"}}{{else if .Whiteboard}}{{template "ink_whiteboard_icon"}}{{else}}{{template "ink_note_icon"}}{{end}}
   <span class="ink-tree__label">{{.Title}}</span>
   {{if .Absent}}<span class="ink-tree__absent">not on tablet</span>{{end}}
+  {{if .Unreadable}}<span class="ink-tree__unreadable">needs a newer Sieve</span>{{end}}
   <span class="ink-tree__meta ink-tree__meta--count">{{.Pages}} {{if eq .Pages 1}}page{{else}}pages{{end}}</span>
 </button>
 {{end}}

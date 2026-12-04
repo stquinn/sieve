@@ -6,6 +6,12 @@
 {{if .Error}}
 <p style="font-size: 0.875rem; color: var(--theme-accentRed); margin-bottom: 1.5rem;">{{.Error}}</p>
 {{end}}
+{{if .Unreadable}}
+<div style="margin-bottom: 1.5rem;">
+  <label style="display: block; font-size: 0.75rem; font-weight: bold; color: var(--theme-muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.5rem;">Needs Attention</label>
+  <p id="ink-unreadable" style="font-size: 0.875rem; color: var(--theme-accentRed); line-height: 1.4;">{{if eq .Unreadable 1}}1 notebook holds records this Sieve does not understand: a newer Sieve is needed to sync it. It is marked in the sidebar.{{else}}{{.Unreadable}} notebooks hold records this Sieve does not understand: a newer Sieve is needed to sync them. They are marked in the sidebar.{{end}}</p>
+</div>
+{{end}}
 {{if .Enabled}}
 <div style="margin-bottom: 1.5rem;">
   <label style="display: block; font-size: 0.75rem; font-weight: bold; color: var(--theme-muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.5rem;">Pairing Key</label>
@@ -31,6 +37,7 @@
   <label style="display: block; font-size: 0.75rem; font-weight: bold; color: var(--theme-muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.5rem;">Last Session</label>
   {{with .Session}}
   <div id="ink-session" style="display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 1rem; font-size: 0.875rem; color: var(--theme-text);">
+    <span style="color: var(--theme-textDim);">Companion</span><span>{{.Companion}}</span>
     <span style="color: var(--theme-textDim);">Time to connect</span><span>{{.Connect}}</span>
     <span style="color: var(--theme-textDim);">Records caught up</span><span>{{.Records}}</span>
     <span style="color: var(--theme-textDim);">Received</span><span>{{.Received}}</span>
@@ -41,7 +48,7 @@
   <p style="font-size: 0.875rem; color: var(--theme-textDim);">No session yet.</p>
   {{end}}
 </div>
-{{end}}
+{{end}}{{/* Companions shows whether sync is on or off: which tablets have sent notebooks stays true. */}}
 
 <div style="margin-bottom: 1.5rem;">
   <label style="display: block; font-size: 0.75rem; font-weight: bold; color: var(--theme-muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.5rem;">Companions</label>
@@ -53,21 +60,6 @@
     </div>
     {{else}}
     <p style="font-size: 0.875rem; color: var(--theme-textDim);">No notebooks have come from a companion yet.</p>
-    {{end}}
-  </div>
-</div>
-
-<div>
-  <label style="display: block; font-size: 0.75rem; font-weight: bold; color: var(--theme-muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.5rem;">Synced Notebooks</label>
-  <div id="ink-notes" style="display: flex; flex-direction: column; gap: 0.5rem;">
-    {{range .Notes}}
-    <div style="display: flex; gap: 0.5rem; align-items: center; padding: 0.4rem 1rem; background: var(--theme-bgDark); border: 1px solid var(--theme-border); border-radius: 0.5rem; font-size: 0.875rem;">
-      <span style="flex: 1; color: var(--theme-text);">{{if .Name}}{{.Name}}{{else}}Untitled notebook{{end}}</span>
-      {{if .Unreadable}}<span class="ink-note-unreadable" style="color: var(--theme-accentRed);">holds records this Sieve does not understand: a newer Sieve is needed to sync it</span>{{end}}
-      <span style="color: var(--theme-textDim);">{{.Pages}} {{if eq .Pages 1}}page{{else}}pages{{end}} · seq {{.Seq}}</span>
-    </div>
-    {{else}}
-    <p style="font-size: 0.875rem; color: var(--theme-textDim);">No synced notebooks.</p>
     {{end}}
   </div>
 </div>

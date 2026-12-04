@@ -44,13 +44,16 @@ type inkView struct {
 	Problem    string
 	Session    *inkSessionView
 	Companions []ink.Companion
-	Notes      []ink.SyncedNote
+	// Unreadable is how many synced notes hold records this Sieve does not understand.
+	Unreadable int
 	// Error is an action that failed, in words.
 	Error string
 }
 
 // inkSessionView is a session's numbers as they are shown.
 type inkSessionView struct {
+	// Companion is the tablet the session was with: its device name, or its identity when it has none.
+	Companion string
 	Connect  string
 	Records  int
 	Received string
@@ -98,6 +101,8 @@ type inkNoteItem struct {
 	Whiteboard bool
 	// Absent is the note not on its tablet now (ink.SyncedNote.Absent).
 	Absent bool
+	// Unreadable is the note holding records this Sieve does not understand (ink.SyncedNote.Unreadable).
+	Unreadable bool
 	// DeleteRefused is why Delete is refused now, "" when it is allowed.
 	DeleteRefused string
 	// NameFixed is the note not Renamable: its tablet names it.
@@ -355,7 +360,7 @@ func (it *inkNoteItem) show(n ink.SyncedNote, active string, depth int) {
 		refused = inkDeleteRefused
 	}
 	*it = inkNoteItem{UUID: n.UUID, Title: title, Pages: n.Pages, Active: n.UUID == active, Whiteboard: n.Whiteboard,
-		Absent: n.Absent, DeleteRefused: refused, NameFixed: !n.NamedBy.Renamable(), Diary: n.DiaryChunk(), Depth: depth}
+		Absent: n.Absent, Unreadable: n.Unreadable, DeleteRefused: refused, NameFixed: !n.NamedBy.Renamable(), Diary: n.DiaryChunk(), Depth: depth}
 }
 
 // showChunk fills the item with the diary chunk n as a row at depth shows it: named by its period
@@ -516,17 +521,28 @@ func (h *InkHandler) render(w http.ResponseWriter, failure string) {
 func (h *InkHandler) view(st ink.Status) inkView {
 	v := inkView{
 		Enabled: st.Enabled, Supported: st.Supported, Key: st.Key, SieveID: st.SieveID,
-		Link: h.linkText(st.Link), Problem: st.Link.Problem, Companions: st.Companions, Notes: st.Notes,
+		Link: h.linkText(st.Link), Problem: st.Link.Problem, Companions: st.Companions,
+	}
+	for _, n := range st.Notes {
+		if n.Unreadable {
+			v.Unreadable++
+		}
 	}
 	if st.HasSession {
 		v.Session = &inkSessionView{}
-		v.Session.show(st.Session)
+		v.Session.show(st.Session, st.Companions)
 	}
 	return v
 }
 
-// show fills the view with n.
-func (v *inkSessionView) show(n ink.SessionNumbers) {
+// show fills the view with n, its companion named as companions name it.
+func (v *inkSessionView) show(n ink.SessionNumbers, companions []ink.Companion) {
+	v.Companion = n.Companion
+	for _, c := range companions {
+		if c.Identity == n.Companion && c.Device != "" {
+			v.Companion = c.Device
+		}
+	}
 	v.Connect, v.Records, v.CatchUp = v.duration(n.Connect), n.Records, v.duration(n.CatchUp)
 	v.Received = fmt.Sprintf("%.1f kB", float64(n.Bytes)/1000)
 	v.Throughput = ""
