@@ -2595,6 +2595,11 @@ pre.tiptap-code-block code {
   letter-spacing: 0.02em;
 }
 .ask-popup__send:hover { background: color-mix(in srgb, var(--theme-accentPrimary) 85%, white); }
+.ask-popup__send:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.summary-edit-popup__input { resize: none; font-family: inherit; }
+.summary-edit-popup__count { font-size: 12px; color: var(--theme-muted); }
+.summary-edit-popup__count--over { color: var(--theme-accentRed); }
 
 
 /* ── Base visual frame for modal dialogs using .ask-popup class ─────── */
@@ -2620,7 +2625,8 @@ pre.tiptap-code-block code {
 /* ── Internalize URL dialog — position + input/btn overrides ──────────── */
 
 .internalize-popup,
-.link-edit-popup {
+.link-edit-popup,
+.summary-edit-popup {
   position: fixed;
   top: 30%;
   bottom: auto;
@@ -2632,7 +2638,8 @@ pre.tiptap-code-block code {
 }
 
 .internalize-popup[open],
-.link-edit-popup[open] {
+.link-edit-popup[open],
+.summary-edit-popup[open] {
   display: flex;
   animation: modal-scale-in 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
 }

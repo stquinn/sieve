@@ -16,6 +16,7 @@
 // out of the shared block-kind registry.
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
 import { getBlockKind } from '../src/static/renderers/block-kinds.js'
+import { SummaryEditDialog } from '../src/static/lens/document-editor/summary-edit-dialog.js'
 
 const VENDOR = /** @type {any} */ (globalThis).TipTap
 const W = /** @type {any} */ (globalThis)
@@ -182,5 +183,42 @@ describe('reference NodeView — double click opens where it lives', () => {
 
     // A block addressing nothing offers the header alone — no action that lies.
     expect(adapter.buildContextMenuItems({ node: nodeOf({}), getEditor: () => null }).length).toBe(1)
+  })
+})
+
+describe('reference NodeView — Set Summary… on a held file', () => {
+  const HELD = { uri: 'sieve://doc-1/board.pdf', cache: { title: 'board.pdf', mime: 'application/pdf', bytes: '9' } }
+
+  afterEach(() => { SummaryEditDialog.shared().close() })
+
+  /** @param {object} attrs @param {any} [provider] */
+  function labelsOf(attrs, provider) {
+    return adapter.buildContextMenuItems({ node: nodeOf(attrs), provider: provider, getEditor: () => ({ uuid: 'doc-1' }) })
+      .map((/** @type {any} */ i) => i.label)
+  }
+
+  it('is offered on a held file with a provider, and not on a pointer or without one', () => {
+    const provider = { requestSetBlock: vi.fn() }
+    expect(labelsOf(HELD, provider)).toContain('Set Summary…')
+    expect(labelsOf({ uri: 'sieve://9f2b', cache: { title: 'Auth Design', mime: 'sieve/note' } }, provider)).not.toContain('Set Summary…')
+    expect(labelsOf(HELD, undefined)).not.toContain('Set Summary…')
+    expect(labelsOf(HELD, {})).not.toContain('Set Summary…')
+  })
+
+  it.each([
+    ['saving sends the whole face with the new summary', 'Q3 board pack, final', 'Q3 board pack, final'],
+    ['clearing sends an empty summary, for Go to refill', '   ', ''],
+  ])('%s', (_name, typed, sent) => {
+    const provider = { requestSetBlock: vi.fn() }
+    const items = adapter.buildContextMenuItems({ node: nodeOf(HELD), provider: provider, getEditor: () => ({ uuid: 'doc-1' }) })
+    items.find((/** @type {any} */ i) => i.label === 'Set Summary…').action()
+
+    const input = /** @type {HTMLTextAreaElement} */ (document.querySelector('.summary-edit-popup textarea'))
+    input.value = typed
+    input.dispatchEvent(new Event('input'))
+    const save = /** @type {HTMLButtonElement} */ (document.querySelector('.summary-edit-popup .ask-popup__send'))
+    save.click()
+
+    expect(provider.requestSetBlock.mock.calls).toEqual([['ref-1', { cache: Object.assign({}, HELD.cache, { summary: sent }) }]])
   })
 })

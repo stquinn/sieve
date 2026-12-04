@@ -1826,7 +1826,7 @@ func (es *EditorService) mergeAndReact(uuid string, op block.BlockOp) (blk domai
 
 	attrsChanged := make(map[string]interface{})
 	for k, v := range blkCopy.Attrs {
-		if attrsBefore[k] != v {
+		if !reflect.DeepEqual(attrsBefore[k], v) {
 			attrsChanged[k] = v
 		}
 	}

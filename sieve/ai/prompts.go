@@ -192,7 +192,7 @@ const scratchReadException = " The one exception is your scratch directory, %s, 
 
 // answerFileGuidance opens the Delivery layer of a run that carries the Sieve
 // tools and has a scratch directory; %s is that directory.
-const answerFileGuidance = `- MAKE FILES IN SCRATCH: When part of your answer is better as a file (an SVG chart, a CSV of data, a code file, a report), write it with the Write tool under %s and nowhere else. Then call add_asset with its path and a meaningful name, and place the uri it returns with add_to_answer: as the url of a sieve/smart-image for an image, or as the uri of a sieve/reference for any other file. Never invent a sieve:// address: cite only a uri a tool gave you.`
+const answerFileGuidance = `- MAKE FILES IN SCRATCH: When part of your answer is better as a file (an SVG chart, a CSV of data, a code file, a report), write it with the Write tool under %s and nowhere else. Then call add_asset with its path and a meaningful name, and place the uri it returns with add_to_answer: as the url of a sieve/smart-image for an image, or as the uri of a sieve/reference for any other file, giving that reference a one-line cache.summary saying what the file is. Never invent a sieve:// address: cite only a uri a tool gave you.`
 
 const sieveToolsBackground = `The Sieve tools read the user's library: search it, read a note, or read whatever a sieve:// address names.`
 

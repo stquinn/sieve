@@ -220,6 +220,18 @@ describe('ReferenceRenderer — the chevron reads the asset in place', () => {
     expect(summaryOf(dom).className).toContain('--shown')
   })
 
+  it('shows a summary once a held binary file is given one, and none once it is cleared', () => {
+    const PDF = withFace(HELD, { mime: 'application/pdf', summary: '' })
+    const { dom, renderer } = mount(PDF)
+    expect(chevronOf(dom)).toBe(null)
+    renderer.update(blk(withFace(PDF, { summary: 'Q3 board pack, final' })))
+    expect(chevronOf(dom)).not.toBe(null)
+    expect(summaryOf(dom).textContent).toBe('Q3 board pack, final')
+    const { summary, ...cleared } = withFace(PDF, { summary: 'x' }).cache
+    renderer.update(blk({ ...PDF, cache: cleared }))
+    expect(chevronOf(dom)).toBe(null)
+  })
+
   it('cannot be expanded into nothing', () => {
     const { renderer, dom } = mount(withFace(CITES, { summary: '' }))
     expect(renderer.toggleSummary(true)).toBe(false)

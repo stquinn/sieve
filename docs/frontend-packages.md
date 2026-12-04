@@ -120,7 +120,7 @@ A new lens lands beside the editor, not inside it.
 
 | Directory | Holds |
 |---|---|
-| `lens/document-editor/` | `ProseMirrorEditor` + `NoteEditor` + the entire PM world: `editor-shell.js` (the back-compat `window.SieveEditor` alias), `interaction-policy.js` (`DEFAULT_POLICY`, see `docs/editor-interaction-contract.md`), `context-menu.js` and `surfaces/` |
+| `lens/document-editor/` | `ProseMirrorEditor` + `NoteEditor` + the entire PM world: `editor-shell.js` (the back-compat `window.SieveEditor` alias), `interaction-policy.js` (`DEFAULT_POLICY`, see `docs/editor-interaction-contract.md`), `context-menu.js`, `summary-edit-dialog.js` (`SummaryEditDialog`, the one-line summary a held file's reference wears) and `surfaces/` |
 | `lens/document-editor/surfaces/` | THE PM package, the quarantine: wysiwyg/markdown surfaces, `node-views/`, `sieve-block-extension.js`, prose machinery, `code-format-action.js` |
 | `lens/document-editor/composer/` | `ComposerEditor` |
 | `lens/prompt/` | `PromptEditor` |
