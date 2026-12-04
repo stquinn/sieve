@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"sieve/logger"
 	"sieve/sieve"
-	"sieve/sieve/domain"
 	"sieve/sieve/ink"
 	"sieve/sieve/services"
 	"strings"
@@ -61,12 +60,7 @@ func (h *ContextMenuHandler) handleIntent(w http.ResponseWriter, r *http.Request
 	session := h.ServiceProvider.State.LoadSession()
 	for i := range session.Tabs {
 		if session.Tabs[i].ID == id {
-
-			status := "unfiled"
-			if doc.Kind() == domain.KindNote {
-				status = "filed"
-			}
-			session.Tabs[i].Status = status
+			session.Tabs[i].Status = doc.Kind().FiledStatus()
 			session.Tabs[i].DisplayName = doc.Meta().DisplayName()
 			session.Tabs[i].UserIntent = ""
 			if doc.Meta().UserIntent() != nil {

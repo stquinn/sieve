@@ -127,7 +127,7 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 	activeKind := ""
 	if session.ActiveIdx >= 0 && session.ActiveIdx < len(session.Tabs) {
 		activeUUID = session.Tabs[session.ActiveIdx].ID
-		activeKind = session.Tabs[session.ActiveIdx].ContainerKind()
+		activeKind = string(session.Tabs[session.ActiveIdx].ContainerKind())
 		if m := session.Tabs[session.ActiveIdx].Mode; m != "" {
 			activeMode = m
 		}

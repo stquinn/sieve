@@ -19,7 +19,7 @@ type EditorHandler struct {
 	// EmitContainerSaved announces that a container's content reached disk. A
 	// prompt is the ONE container no service tells of its writes — it is no
 	// stored container — so its save is announced here.
-	EmitContainerSaved func(uuid, kind string, version int)
+	EmitContainerSaved func(uuid string, kind domain.ContainerKind, version int)
 	EmitPromptsChanged func()
 }
 
@@ -53,7 +53,7 @@ func (h *EditorHandler) tabKind(uuid string) string {
 	}
 	for _, t := range h.ServiceProvider.State.LoadSession().Tabs {
 		if t.ID == uuid {
-			return t.ContainerKind()
+			return string(t.ContainerKind())
 		}
 	}
 	return ""

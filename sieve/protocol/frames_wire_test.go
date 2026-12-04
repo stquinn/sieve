@@ -32,12 +32,14 @@ type wireCase struct {
 // wireContainer is a container as the contract shows it, holding no block and
 // nothing but meta in its .meta.
 type wireContainer struct {
-	uuid, kind, name, summary string
-	meta                      map[string]string
+	uuid          string
+	kind          domain.ContainerKind
+	name, summary string
+	meta          map[string]string
 }
 
 func (c wireContainer) UUID() string                { return c.uuid }
-func (c wireContainer) ContainerKind() string       { return c.kind }
+func (c wireContainer) Kind() domain.ContainerKind  { return c.kind }
 func (c wireContainer) Name() string                { return c.name }
 func (c wireContainer) Summary() string             { return c.summary }
 func (c wireContainer) Blocks() []domain.SieveBlock { return nil }

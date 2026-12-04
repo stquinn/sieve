@@ -16,44 +16,44 @@ type ContainerEvents interface {
 	// ContainerSaved is the content of container uuid, of kind, written at
 	// version: 0 for a container that keeps no version. A write of the .meta
 	// alone is never a save.
-	ContainerSaved(uuid, kind string, version int)
+	ContainerSaved(uuid string, kind domain.ContainerKind, version int)
 	// ContainerUpdated is what container uuid is having changed: its .meta was
 	// written, or it was filed or moved. created is true on the write that made
 	// it. It is told the uuid alone and reads what the container now is from
 	// the store.
 	ContainerUpdated(uuid string, created bool)
 	// ContainerDeleted is container uuid, of kind, gone.
-	ContainerDeleted(uuid, kind string)
+	ContainerDeleted(uuid string, kind domain.ContainerKind)
 }
 
 // silentEvents is the ContainerEvents a service tells until one is registered,
 // and after nil is: it hears nothing.
 type silentEvents struct{}
 
-func (silentEvents) ContainerSaved(string, string, int) {}
-func (silentEvents) ContainerUpdated(string, bool)      {}
-func (silentEvents) ContainerDeleted(string, string)    {}
+func (silentEvents) ContainerSaved(string, domain.ContainerKind, int) {}
+func (silentEvents) ContainerUpdated(string, bool)                    {}
+func (silentEvents) ContainerDeleted(string, domain.ContainerKind)    {}
 
 // storedContainer reads what an event says of a stored container off its
 // storable, without parsing its body.
 type storedContainer struct{}
 
-// kind is the kind of the container ms is: a document's DocumentKind by the
-// category it is in, domain.ChatKind, or a block storable's .meta kind; "" for
-// a storable that is no container.
-func (storedContainer) kind(ms store.MetaStorable) string {
+// kind is the kind of the container ms is: a document's by the category it is
+// in, domain.ChatKind or domain.NotebookKind; "" for a storable that is no
+// container.
+func (storedContainer) kind(ms store.MetaStorable) domain.ContainerKind {
 	switch ms.Type() {
 	case store.TypeDocument:
 		switch ms.Category().Key {
 		case domain.LibraryCategory.Key:
-			return string(domain.KindNote)
+			return domain.KindNote
 		case domain.WorkingCopy.Key:
-			return string(domain.KindBuffer)
+			return domain.KindBuffer
 		}
 	case store.TypeChat:
 		return domain.ChatKind
-	case store.TypeBlock:
-		return ms.Meta()[store.MetaKeyKind]
+	case store.TypeNotebook:
+		return domain.NotebookKind
 	}
 	return ""
 }

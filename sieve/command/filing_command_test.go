@@ -183,7 +183,7 @@ func TestMetadataCommand_NamesEachRegisteredKindAndRefusesKindWithNone(t *testin
 		"sieve://chat-1": {
 			URI:  "sieve://chat-1",
 			ID:   "chat-1",
-			Kind: domain.ChatKind,
+			Kind: string(domain.ChatKind),
 		},
 		"sieve://note-1": {
 			URI:  "sieve://note-1",
@@ -211,14 +211,14 @@ func TestMetadataCommand_NamesEachRegisteredKindAndRefusesKindWithNone(t *testin
 		name        string
 		ctx         Context
 		resolverErr error
-		wantNamer   string
+		wantNamer   domain.ContainerKind
 		wantNamed   string
 		wantErr     string
 	}{
 		{
 			name:      "note",
 			ctx:       Context{DocUUID: "doc-1"},
-			wantNamer: string(domain.KindNote),
+			wantNamer: domain.KindNote,
 			wantNamed: "doc-1",
 		},
 		{
@@ -273,10 +273,10 @@ func TestMetadataCommand_NamesEachRegisteredKindAndRefusesKindWithNone(t *testin
 			chatNamer := &recordingNamer{}
 			digitalNoteNamer := &recordingNamer{}
 
-			namers := map[string]domain.ContainerNamer{
-				string(domain.KindNote): docNamer,
-				domain.ChatKind:         chatNamer,
-				"digital-note":          digitalNoteNamer,
+			namers := map[domain.ContainerKind]domain.ContainerNamer{
+				domain.KindNote: docNamer,
+				domain.ChatKind: chatNamer,
+				"digital-note":  digitalNoteNamer,
 			}
 
 			resolver := &stubNodeResolver{
@@ -304,7 +304,7 @@ func TestMetadataCommand_NamesEachRegisteredKindAndRefusesKindWithNone(t *testin
 
 			var recorded []string
 			switch tc.wantNamer {
-			case string(domain.KindNote):
+			case domain.KindNote:
 				recorded = docNamer.named
 			case domain.ChatKind:
 				recorded = chatNamer.named

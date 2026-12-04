@@ -12,7 +12,6 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
-	"sieve/sieve/editor"
 	"sieve/sieve/ink"
 	"sieve/sieve/services"
 	"sieve/store"
@@ -236,15 +235,11 @@ func TestDeleteAsset_refusesHeldRemovesUnused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
-	if err != nil {
-		t.Fatalf("NewDocumentService: %v", err)
-	}
+	rig := newContainerRig(t, fs, 0)
+	ds, es := rig.ds, rig.es
 	assets := services.NewAssetService(fs, "")
 	block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{}))
 	block.RegisterProcessor(processors.NewWebClipBlockProcessor(block.BlockServices{}))
-	es := editor.NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
-	t.Cleanup(es.CloseAll)
 	announced := 0
 	r := chi.NewRouter()
 	(&MetaHandler{
@@ -332,24 +327,10 @@ func TestNotebookAssets_AreHeldByTheNotebookOrItsPage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
-	if err != nil {
-		t.Fatalf("NewDocumentService: %v", err)
-	}
-	notebooks, err := services.NewNotebookService(fs, block.NewNotebookCodec())
-	if err != nil {
-		t.Fatalf("NewNotebookService: %v", err)
-	}
-	chats, err := services.NewChatService(fs, block.NewChatCodec(block.GlobalRegistry()))
-	if err != nil {
-		t.Fatalf("NewChatService: %v", err)
-	}
+	rig := newContainerRig(t, fs, 0)
+	ds, es, notebooks := rig.ds, rig.es, rig.notebooks
 	block.RegisterProcessor(ink.NewInkPageKind())
 	assets := services.NewAssetService(fs, "")
-	es := editor.NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
-	es.SetNotebooks(notebooks)
-	es.SetContainers(services.NewContainers(fs, ds, chats, notebooks))
-	t.Cleanup(es.CloseAll)
 	h := &MetaHandler{ServiceProvider: &sieve.ServiceProvider{Documents: ds, Assets: assets, Editor: es}, EmitAssetsChanged: func() {}}
 	r := chi.NewRouter()
 	h.RegisterPaths(r)

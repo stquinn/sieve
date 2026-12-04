@@ -320,3 +320,77 @@ func TestMoveFolder(t *testing.T) {
 		assertWhole(t, c.dir, c)
 	})
 }
+
+// Retype makes each block of a kind a storable of a type of its own where it lies: its content file
+// and snapshot renamed, its .meta's type rewritten and the rest of it kept, once. One a retype cut
+// short is finished; one already of the type, a block of another kind and one holding content
+// under both names are left as they are, and the last does not stop the rest.
+func TestRetype(t *testing.T) {
+	const kind, from, to = "digital-note", store.TypeBlock, store.TypeNotebook
+	fs := newTestStore(t)
+	if err := fs.PrepareCategory(testInk); err != nil {
+		t.Fatal(err)
+	}
+	inked := filepath.Join(fs.Root(), testInk.Key)
+	notes := []storedContainer{writeContainer(t, inked, kind, ""), writeContainer(t, inked, kind, "")}
+	cutShort := writeContainer(t, inked, kind, "")
+	if err := os.Rename(filepath.Join(cutShort.dir, cutShort.uuid+".block"), filepath.Join(cutShort.dir, cutShort.uuid+".notebook")); err != nil {
+		t.Fatal(err)
+	}
+	notes = append(notes, cutShort)
+	twice := writeContainer(t, inked, kind, "")
+	if err := os.WriteFile(filepath.Join(twice.dir, twice.uuid+".notebook"), []byte("kind: "+kind+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	other := writeContainer(t, inked, "other-kind", "")
+	already, err := fs.CreateTyped(testInk, ident.New(), to, map[string]string{store.MetaKeyKind: kind}, []byte("kind: "+kind+"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	alreadyMeta, _ := os.ReadFile(filepath.Join(inked, already.Key(), ".meta"))
+
+	if retyped := fs.Retype([]store.Category{testInk}, from, kind, to); retyped != len(notes) {
+		t.Fatalf("retyped %d, want %d", retyped, len(notes))
+	}
+	if again := fs.Retype([]store.Category{testInk}, from, kind, to); again != 0 {
+		t.Errorf("a second run retyped %d", again)
+	}
+
+	fresh := openTestStore(t, fs.Root())
+	if err := fresh.PrepareCategory(testInk); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range notes {
+		for _, name := range []string{c.uuid + ".block", ".history/" + c.uuid + ".1.block"} {
+			if _, err := os.Stat(filepath.Join(c.dir, filepath.FromSlash(name))); !os.IsNotExist(err) {
+				t.Errorf("%s is still there: %v", name, err)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(c.dir, ".history", c.uuid+".1.notebook")); err != nil {
+			t.Errorf("its snapshot: %v", err)
+		}
+		s, err := fresh.LoadByUUID(c.uuid)
+		if err != nil {
+			t.Errorf("LoadByUUID(%s): %v", c.uuid, err)
+			continue
+		}
+		ms := s.(store.MetaStorable)
+		if ms.Type() != to || ms.Meta()[store.MetaKeyKind] != kind || ms.Meta()["version"] != "1" || string(ms.Body()) != "kind: "+kind+"\n" {
+			t.Errorf("%s is a %s %s at version %s holding %q", c.uuid, ms.Type(), ms.Meta()[store.MetaKeyKind], ms.Meta()["version"], ms.Body())
+		}
+		for _, asset := range containerAssets {
+			if _, err := fresh.LoadAsset(s.Category(), c.uuid, asset); err != nil {
+				t.Errorf("LoadAsset(%s, %s): %v", c.uuid, asset, err)
+			}
+		}
+	}
+	for _, c := range []storedContainer{twice, other} {
+		assertWhole(t, c.dir, c)
+		if s, err := fresh.LoadByUUID(c.uuid); err != nil || s.(store.MetaStorable).Type() != from {
+			t.Errorf("%s was retyped: %v", c.uuid, err)
+		}
+	}
+	if meta, _ := os.ReadFile(filepath.Join(inked, already.Key(), ".meta")); string(meta) != string(alreadyMeta) {
+		t.Errorf("a storable already of its type was rewritten:\n%s\nwas\n%s", meta, alreadyMeta)
+	}
+}

@@ -35,19 +35,17 @@ func (c *Containers) SetEvents(events ContainerEvents) {
 }
 
 // Changed tells the events what each of changes, read off the disk by the
-// store, is to the container it names: content written is saved, at the
-// version its .meta holds; .meta written or the container moved is updated; a
-// container the store did not hold is updated, created; one gone is deleted. A
+// store, is to the container it names: content or .meta written, or the
+// container moved, is updated; a container the store did not hold is updated,
+// created; one gone is deleted. Content written behind the app is never told as
+// saved: saved is a service's own write reaching disk, which an editor holding
+// the container takes as its own edits being stored. A
 // change to a folder or to a container's assets, or naming no container, is
 // not a container's write and is told nothing.
 func (c *Containers) Changed(changes []store.Change) {
 	for _, change := range changes {
 		switch change.Part {
-		case store.ChangedContent:
-			if ms, kind := c.stored(change.UUID); kind != "" {
-				c.events.ContainerSaved(change.UUID, kind, storedContainer{}.version(ms))
-			}
-		case store.ChangedMeta, store.ChangedCreated:
+		case store.ChangedContent, store.ChangedMeta, store.ChangedCreated:
 			if _, kind := c.stored(change.UUID); kind != "" {
 				c.events.ContainerUpdated(change.UUID, change.Part == store.ChangedCreated)
 			}
@@ -62,7 +60,7 @@ func (c *Containers) Changed(changes []store.Change) {
 }
 
 // stored is the storable uuid names and its kind; "" when it names no container.
-func (c *Containers) stored(uuid string) (store.MetaStorable, string) {
+func (c *Containers) stored(uuid string) (store.MetaStorable, domain.ContainerKind) {
 	storable, err := c.store.LoadByUUID(uuid)
 	if err != nil {
 		return nil, ""
@@ -96,14 +94,14 @@ func (c *Containers) Load(uuid string) (domain.Container, error) {
 			return nil, err
 		}
 		return chat, nil
-	case c.notebooks.owns(ms):
+	case ms.Type() == store.TypeNotebook:
 		nb, err := c.notebooks.open(ms)
 		if err != nil {
 			return nil, err
 		}
 		return nb, nil
 	}
-	return nil, fmt.Errorf("%w: %s is a %s %s", domain.ErrNotContainer, uuid, ms.Type(), ms.Meta()[store.MetaKeyKind])
+	return nil, fmt.Errorf("%w: %s is a %s", domain.ErrNotContainer, uuid, ms.Type())
 }
 
 // RefreshTabs is tabs, each tab that shows a stored container

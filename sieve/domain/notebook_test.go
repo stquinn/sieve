@@ -28,11 +28,11 @@ func storedNotebook(t *testing.T, meta map[string]string, pages ...SieveBlock) *
 	if err := st.PrepareCategory(DigitalInk); err != nil {
 		t.Fatal(err)
 	}
-	stored := map[string]string{"uuid": notebookTestUUID, store.MetaKeyKind: NotebookKind}
+	stored := map[string]string{"uuid": notebookTestUUID, store.MetaKeyKind: string(NotebookKind)}
 	for k, v := range meta {
 		stored[k] = v
 	}
-	ms, err := st.CreateTyped(DigitalInk, notebookTestUUID, store.TypeBlock, stored, []byte("kind: digital-note\n"))
+	ms, err := st.CreateTyped(DigitalInk, notebookTestUUID, store.TypeNotebook, stored, []byte("kind: digital-note\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,8 +266,8 @@ func TestNotebook_PagesAndFacts(t *testing.T) {
 	if fmt.Sprint(ids) != fmt.Sprint([]string{notebookTestPage1, notebookTestPage2}) || len(nb.Blocks()) != 2 || len(nb.Entries()) != 5 {
 		t.Errorf("pages %v, %d blocks, %d entries", ids, len(nb.Blocks()), len(nb.Entries()))
 	}
-	if nb.UUID() != notebookTestUUID || nb.ContainerKind() != NotebookKind || nb.Title() != "Ideas" || nb.Name() != "Ideas" || len(nb.FactsSet()) != 0 {
-		t.Errorf("uuid %s, kind %s, called %q, set %v", nb.UUID(), nb.ContainerKind(), nb.Name(), nb.FactsSet())
+	if nb.UUID() != notebookTestUUID || nb.Kind() != NotebookKind || nb.Title() != "Ideas" || nb.Name() != "Ideas" || len(nb.FactsSet()) != 0 {
+		t.Errorf("uuid %s, kind %s, called %q, set %v", nb.UUID(), nb.Kind(), nb.Name(), nb.FactsSet())
 	}
 	read := nb.NotebookMeta()
 	nb.Meta().All()["note_title"] = "changed"
@@ -276,12 +276,12 @@ func TestNotebook_PagesAndFacts(t *testing.T) {
 	}
 
 	if !nb.EditPage(notebookTestPage2, func(page *SieveBlock) {
-		page.Attrs["transcript_status"] = "ready"
+		page.Attrs["status"] = "COMPLETE"
 		page.Reidentify("moved")
 	}) {
 		t.Fatal("EditPage did not find page 2")
 	}
-	if page, ok := nb.Page(notebookTestPage2); !ok || page.Attrs["transcript_status"] != "ready" || page.StringAttr("id") != notebookTestPage2 {
+	if page, ok := nb.Page(notebookTestPage2); !ok || page.Attrs["status"] != "COMPLETE" || page.StringAttr("id") != notebookTestPage2 {
 		t.Errorf("page 2 after an edit: %v, %v", page.Attrs, ok)
 	}
 	if nb.EditPage("not-a-uuid", func(*SieveBlock) {}) || nb.EditPage(notebookTestPage1+"x", func(*SieveBlock) {}) {

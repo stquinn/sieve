@@ -136,7 +136,7 @@ func newInkRig(t *testing.T, records []link.Record) *inkRig {
 
 func (rig *inkRig) InkChanged() { rig.invalidations.Add(1) }
 
-func (rig *inkRig) ContainerDeleted(uuid, _ string) {
+func (rig *inkRig) ContainerDeleted(uuid string, _ domain.ContainerKind) {
 	rig.mu.Lock()
 	defer rig.mu.Unlock()
 	rig.deleted = append(rig.deleted, uuid)
@@ -148,7 +148,7 @@ func (rig *inkRig) SessionChanged() {
 	rig.sessionChanges++
 }
 
-func (rig *inkRig) ContainerSaved(string, string, int) {}
+func (rig *inkRig) ContainerSaved(string, domain.ContainerKind, int) {}
 
 func (rig *inkRig) ContainerUpdated(uuid string, _ bool) {
 	rig.mu.Lock()
@@ -1748,7 +1748,7 @@ func TestInkService_TheLiveViewLastsFromTheFirstLiveNoteToTheGraceAfterTheLast(t
 		t.Fatalf("before anything is live: %v", err)
 	}
 	session := rig.state.LoadSession()
-	session.Tabs, session.ActiveIdx = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: view.UUID(), Kind: KindLive}}, 1
+	session.Tabs, session.ActiveIdx = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: view.UUID(), Kind: string(KindLive)}}, 1
 	if err := rig.state.SaveSession(session); err != nil {
 		t.Fatal(err)
 	}
@@ -1770,7 +1770,7 @@ func TestInkService_TheLiveViewLastsFromTheFirstLiveNoteToTheGraceAfterTheLast(t
 	note, _ := node.Attrs["note"].(map[string]interface{})
 	pages, _ := note["pages"].([]interface{})
 	device, _ := node.Attrs["note_device"].(map[string]interface{})
-	if node.Kind != KindLive || node.ID != view.UUID() || node.Title != "Live · "+aDevice.Name || node.Attrs["id"] != view.UUID() ||
+	if node.Kind != string(KindLive) || node.ID != view.UUID() || node.Title != "Live · "+aDevice.Name || node.Attrs["id"] != view.UUID() ||
 		len(pages) != 2 || pages[0].(map[string]interface{})["name"] != "2026-11-20" || device["name"] != aDevice.Name {
 		t.Errorf("node %+v", node)
 	}
@@ -1857,11 +1857,11 @@ func TestLiveView_IsFoundByNameWhileItExists(t *testing.T) {
 	}{
 		{"everything by name", domain.SearchCriteria{Fields: name}, true},
 		{"its name", domain.SearchCriteria{Terms: "LIV", Fields: name}, true},
-		{"its kind", domain.SearchCriteria{Terms: "live", Fields: name, Kinds: []string{KindLive}}, true},
+		{"its kind", domain.SearchCriteria{Terms: "live", Fields: name, Kinds: []string{string(KindLive)}}, true},
 		{"another name", domain.SearchCriteria{Terms: "kitchen", Fields: name}, false},
 		{"other fields", domain.SearchCriteria{Terms: "live", Fields: domain.SearchFields{domain.SearchSummary, domain.SearchContent}}, false},
 		{"durable only", domain.SearchCriteria{Terms: "live", Fields: name, DurableOnly: true}, false},
-		{"other kinds", domain.SearchCriteria{Terms: "live", Fields: name, Kinds: []string{"note", KindDigitalNote}}, false},
+		{"other kinds", domain.SearchCriteria{Terms: "live", Fields: name, Kinds: []string{"note", string(KindDigitalNote)}}, false},
 		{"a folder", domain.SearchCriteria{Terms: "live", Fields: name, Folder: "design"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1872,7 +1872,7 @@ func TestLiveView_IsFoundByNameWhileItExists(t *testing.T) {
 				}
 				return
 			}
-			if len(hits) != 1 || hits[0].URI != domain.NewContainerAddress(view.UUID()).String() || hits[0].Title != "Live" || hits[0].Kind != KindLive {
+			if len(hits) != 1 || hits[0].URI != domain.NewContainerAddress(view.UUID()).String() || hits[0].Title != "Live" || hits[0].Kind != string(KindLive) {
 				t.Errorf("found %+v", hits)
 			}
 		})
@@ -1941,7 +1941,7 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 		{"a category", domain.SearchCriteria{Terms: "home", Fields: all}, []string{named}, domain.SearchFields{domain.SearchTags}},
 		{"content alone", domain.SearchCriteria{Terms: "kitchen", Fields: domain.SearchFields{domain.SearchContent}}, nil, nil},
 		{"durable only", domain.SearchCriteria{Terms: "kitchen", Fields: all, DurableOnly: true}, []string{named}, domain.SearchFields{domain.SearchName, domain.SearchSummary}},
-		{"its kind", domain.SearchCriteria{Terms: "kitchen", Fields: all, Kinds: []string{"note", KindDigitalNote}}, []string{named}, domain.SearchFields{domain.SearchName, domain.SearchSummary}},
+		{"its kind", domain.SearchCriteria{Terms: "kitchen", Fields: all, Kinds: []string{"note", string(KindDigitalNote)}}, []string{named}, domain.SearchFields{domain.SearchName, domain.SearchSummary}},
 		{"other kinds", domain.SearchCriteria{Terms: "kitchen", Fields: all, Kinds: []string{"note", "buffer"}}, nil, nil},
 		{"a folder", domain.SearchCriteria{Terms: "kitchen", Fields: all, Folder: "home"}, nil, nil},
 		{"a limit", domain.SearchCriteria{Fields: all, Limit: 2}, []string{titled, named}, nil},
@@ -1951,7 +1951,7 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 			var got []string
 			for _, hit := range hits {
 				got = append(got, hit.Container())
-				if hit.Kind != KindDigitalNote || hit.Type != "" || fmt.Sprint(hit.Matched) != fmt.Sprint(tc.matched) || hit.Detail != "Note Air" || hit.At != "" {
+				if hit.Kind != string(KindDigitalNote) || hit.Type != "" || fmt.Sprint(hit.Matched) != fmt.Sprint(tc.matched) || hit.Detail != "Note Air" || hit.At != "" {
 					t.Errorf("hit %+v", hit)
 				}
 			}
@@ -1970,7 +1970,7 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 		t.Errorf("the diary chunk's hits %+v", hits)
 	}
 	page := domain.NewLeafAddress(chunk, "p1").String()
-	if target, err := editor.NewRouter(source).Target(page); err != nil || target.UUID != chunk || target.BlockID != "p1" || target.Kind != KindDigitalNote {
+	if target, err := editor.NewRouter(source).Target(page); err != nil || target.UUID != chunk || target.BlockID != "p1" || target.Kind != string(KindDigitalNote) {
 		t.Errorf("Target(%s) = %+v, %v", page, target, err)
 	}
 
@@ -1992,8 +1992,8 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 		addr                     domain.Address
 		id, kind, title, summary string
 	}{
-		{domain.NewContainerAddress(named), named, KindDigitalNote, kitchen.Title, kitchen.Summary},
-		{domain.NewContainerAddress(untitled), untitled, KindDigitalNote, UntitledNotebook, ""},
+		{domain.NewContainerAddress(named), named, string(KindDigitalNote), kitchen.Title, kitchen.Summary},
+		{domain.NewContainerAddress(untitled), untitled, string(KindDigitalNote), UntitledNotebook, ""},
 		{domain.NewLeafAddress(named, StrokesKey), StrokesKey, "asset", StrokesKey, "A file."},
 	} {
 		node, err := source.Resolve(tc.addr)
@@ -2025,8 +2025,8 @@ func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
 	setPages(t, svc.notebooks, uuid,
 		pageEntry(page(1).String(), nil),
 		pageEntry(page(2).String(), map[string]interface{}{"name": "Measurements", AttrTranscript: domain.Elements{measured},
-			AttrTranscriptKey: "k", AttrTranscriptStatus: "ready"}),
-		pageEntry(page(3).String(), map[string]interface{}{AttrTranscript: domain.Elements{old}, AttrTranscriptKey: "k", AttrTranscriptStatus: "stale"}),
+			AttrTranscriptKey: "k", "status": block.BlockStatusComplete}),
+		pageEntry(page(3).String(), map[string]interface{}{AttrTranscript: domain.Elements{old}, AttrTranscriptKey: "k", "status": block.BlockStatusPending}),
 	)
 	router := editor.NewRouter(NewNotebooks(svc))
 	content := domain.SearchFields{domain.SearchName, domain.SearchContent}
@@ -2037,7 +2037,7 @@ func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
 	}{
 		{domain.NewLeafAddress(uuid, page(2).String()), KindInkPage, "The worktop is 2400 by 600"},
 		{domain.NewLeafAddress(uuid, page(1).String()), KindInkPage, ""},
-		{domain.NewContainerAddress(uuid), KindDigitalNote, "The worktop is 2400 by 600\n\nan older reading"},
+		{domain.NewContainerAddress(uuid), string(KindDigitalNote), "The worktop is 2400 by 600\n\nan older reading"},
 	} {
 		node, err := router.Resolve(tc.addr)
 		if err != nil || node.Kind != tc.kind || node.Body != tc.body {
@@ -2059,7 +2059,7 @@ func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
 	image, svg := "page-"+page(1).String()+"-k.png", "transcript-diagram.svg"
 	diagram := domain.NewSieveBlock("diagram", "", map[string]interface{}{"svgAsset": domain.NewLeafAddress(drawn, svg).String()})
 	setPages(t, svc.notebooks, drawn, pageEntry(page(1).String(), map[string]interface{}{AttrPageImage: domain.NewLeafAddress(drawn, image).String(),
-		AttrTranscript: domain.Elements{diagram}, AttrTranscriptKey: "k", AttrTranscriptStatus: "ready"}))
+		AttrTranscript: domain.Elements{diagram}, AttrTranscriptKey: "k", "status": block.BlockStatusComplete}))
 	if c, err = svc.notebooks.Load(drawn); err != nil {
 		t.Fatal(err)
 	}
@@ -2076,7 +2076,7 @@ func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
 		{"a word in page 2", domain.SearchCriteria{Terms: "2400", Fields: content}, "Page 2, Measurements · The worktop is 2400 by 600", 2},
 		{"a stale transcript", domain.SearchCriteria{Terms: "older reading", Fields: content}, "Page 3 · an older reading", 3},
 		{"content not asked for", domain.SearchCriteria{Terms: "2400", Fields: domain.SearchFields{domain.SearchName}}, "", 0},
-		{"an attr name", domain.SearchCriteria{Terms: AttrTranscriptStatus, Fields: content}, "", 0},
+		{"an attr name", domain.SearchCriteria{Terms: AttrTranscriptKey, Fields: content}, "", 0},
 		{"a block id", domain.SearchCriteria{Terms: measured.ID, Fields: content}, "", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2147,7 +2147,7 @@ func TestNotebooks_ResolveThroughTheRouter(t *testing.T) {
 		addr domain.Address
 		want domain.NodeDescriptor
 	}{
-		{"the notebook", domain.NewContainerAddress(uuid), domain.NodeDescriptor{ID: uuid, Kind: KindDigitalNote, Title: "Ideas", Root: root,
+		{"the notebook", domain.NewContainerAddress(uuid), domain.NodeDescriptor{ID: uuid, Kind: string(KindDigitalNote), Title: "Ideas", Root: root,
 			Assets: []domain.NodeAsset{asset(image), asset(StrokesKey)}}},
 		{"a named page", domain.NewLeafAddress(uuid, page(1).String()), domain.NodeDescriptor{ID: page(1).String(), Kind: KindInkPage, Root: root,
 			Attrs: pages[0]}},
@@ -2535,7 +2535,7 @@ func TestInkService_ADescriptionGoesToTheTabletItsNoteCameFrom(t *testing.T) {
 	}
 
 	session := rig.state.LoadSession()
-	session.Tabs = []domain.Tab{{ID: uuid, Kind: KindDigitalNote, DisplayName: renamed.Title}}
+	session.Tabs = []domain.Tab{{ID: uuid, Kind: string(KindDigitalNote), DisplayName: renamed.Title}}
 	if err := rig.state.SaveSession(session); err != nil {
 		t.Fatal(err)
 	}
@@ -2660,7 +2660,7 @@ func BenchmarkNotebooks_SearchContent(b *testing.B) {
 	for n := range 50 {
 		pages := make([]domain.SieveBlock, 50)
 		for p := range pages {
-			pages[p] = pageEntry(ident.New(), map[string]interface{}{AttrTranscriptKey: "k", AttrTranscriptStatus: "ready",
+			pages[p] = pageEntry(ident.New(), map[string]interface{}{AttrTranscriptKey: "k", "status": block.BlockStatusComplete,
 				AttrTranscript: domain.Elements{domain.NewSieveBlock("prose", "", map[string]interface{}{"content": paragraph})}})
 		}
 		nb, err := notebooks.Create(NewLoggedNotebook(NewHeaderFold(""), Provenance{Companion: companionID, SourceID: testID(byte(n))}).Born)
@@ -2677,15 +2677,16 @@ func BenchmarkNotebooks_SearchContent(b *testing.B) {
 }
 
 // A notebook opens read-only: a patch, a retry and a replace aimed at one of its pages or at a block of a
-// page's transcript are refused and change nothing, and find is offered in it while replace is not. A page's retry is its
-// kind's to answer, which refuses it here, with nothing to transcribe with.
+// page's transcript are refused and change nothing, and find is offered in it while replace is not. A page's
+// retry is its kind's to answer, which refuses it here, with nothing to transcribe with; a transcript block
+// runs no job of its own.
 func TestNotebooks_RefuseEditsAtAPageOrATranscriptBlock(t *testing.T) {
 	rig := newInkRig(t, nil)
 	svc := rig.svc
 	uuid := newNotebook(t, svc, "Kitchen", nil)
 	measured := domain.NewSieveBlock("prose", "", map[string]interface{}{"content": "The worktop is 2400 by 600"})
 	setPages(t, svc.notebooks, uuid, pageEntry(page(1).String(), map[string]interface{}{AttrTranscript: domain.Elements{measured},
-		AttrTranscriptKey: "k", AttrTranscriptStatus: "ready"}))
+		AttrTranscriptKey: "k", "status": block.BlockStatusComplete}))
 	es, _ := openInEditor(t, rig.svcStore, svc.notebooks, uuid)
 	engine := editor.NewInspectionEngine(es)
 	engine.Register(editor.NewFindInspector(es), editor.ScopeDocument)
@@ -2713,10 +2714,15 @@ func TestNotebooks_RefuseEditsAtAPageOrATranscriptBlock(t *testing.T) {
 			}},
 		} {
 			want := editor.ErrNotDocument
-			if verb.name == "retry" && target.name == "a page" {
+			if verb.name == "retry" {
 				want = ErrNoTranscriber
 			}
-			if err := verb.do(target.id); !errors.Is(err, want) {
+			err := verb.do(target.id)
+			if verb.name == "retry" && target.name == "a transcript block" {
+				if err == nil || errors.Is(err, ErrNoTranscriber) {
+					t.Errorf("retry at a transcript block: %v, want it refused as no page", err)
+				}
+			} else if !errors.Is(err, want) {
 				t.Errorf("%s at %s: %v, want %v", verb.name, target.name, err, want)
 			}
 		}

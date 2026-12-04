@@ -33,7 +33,7 @@ func (c documentContent) read(uuid string) (protocol.DocumentContent, bool) {
 		if err != nil {
 			return protocol.DocumentContent{}, false
 		}
-		return protocol.DocumentContent{Body: body, Mode: "markdown", UUID: uuid, Kind: domain.TabKindPrompt, Scroll: tab.Scroll}, true
+		return protocol.DocumentContent{Body: body, Mode: "markdown", UUID: uuid, Kind: string(domain.TabKindPrompt), Scroll: tab.Scroll}, true
 	}
 
 	content := protocol.DocumentContent{Mode: "wysiwyg", UUID: uuid, Scroll: tab.Scroll}
@@ -41,7 +41,7 @@ func (c documentContent) read(uuid string) (protocol.DocumentContent, bool) {
 	if doc != nil {
 		content.Body = string(doc.Body())
 		content.Presenting = tab.Presenting
-		content.Kind, content.Name, content.Version = doc.ContainerKind(), doc.Name(), doc.Version()
+		content.Kind, content.Name, content.Version = string(doc.Kind()), doc.Name(), doc.Version()
 		content.Meta = maps.Clone(doc.Meta().All())
 		if mode := doc.Meta().Mode(); mode != "" {
 			content.Mode = mode

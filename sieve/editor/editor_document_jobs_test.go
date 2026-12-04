@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"sieve/sieve/ai"
-	"sieve/sieve/block"
 	"sieve/sieve/services"
 )
 
@@ -56,8 +55,8 @@ func (r *recordingFiler) EvaluateAndFileDoc(id string, fileAfter, allowDiscard b
 func TestEditorService_CloseAllAndFile_filesEveryDocOnceBoundedByPool(t *testing.T) {
 	const poolSize = 2
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 
 	tracker := services.NewJobTracker()
 	engine := services.NewJobEngine(map[string]int{"ai": poolSize}, poolSize, tracker)

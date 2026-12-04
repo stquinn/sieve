@@ -149,8 +149,9 @@ and holds once the page the reader is on, the pager, the unseen marks and the se
 - The page shown is drawn by the `ink-page` kind's renderer, `renderers/ink-page-renderer.js`
   (`InkPageRenderer`), a new one per page. Its `ink` mode is a slot the surface puts its one
   `InkSheet` in (`hostInk`; the page's `image` while nothing is hosted); its `transcript` mode
-  draws the page's `transcript` elements through `QuestionListView` and says what
-  `transcript_status` says, with Transcribe (`retry()`) and New document.
+  draws the page's `transcript` elements through `QuestionListView` and says what state its
+  transcription is in, read from the page's job `status` and `transcript_key` (`InkPageRenderer.status`),
+  with Transcribe (`retry()`) and New document.
 - The sheet stays attached for the surface's life and hears the feed while the transcript is shown,
   so a whiteboard's window, the size and a stroke under the pen survive a switch. It is asked for no
   page until Page view is first shown. The surface keeps each side's scroll.

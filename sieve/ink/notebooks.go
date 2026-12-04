@@ -54,10 +54,10 @@ func (n *Notebooks) Search(c domain.SearchCriteria) []domain.Candidate {
 }
 
 // Resolve dereferences an address in a notebook. At container grain the descriptor is the
-// notebook's (block.ContainerLeaves.ContainerNode), carrying, as its
-// body, the markdown of its pages' transcripts in page order. A leaf names a page, by its id, or a
-// file kept beside the notebook, as block.ContainerLeaves looks it up; the notebook's own uuid is no leaf of it. A notebook keeps no
-// version a reader can name. A notebook whose content file will not parse is an error other than
+// notebook's (block.ContainerLeaves.ContainerNode), carrying, as its body, its pages read as one
+// markdown text (block.Registry.Markdown), each page as its transcript. A leaf names a page, by its
+// id, or a file kept beside the notebook, as block.ContainerLeaves looks it up; the notebook's own
+// uuid is no leaf of it. A notebook keeps no version a reader can name. A notebook whose content file will not parse is an error other than
 // domain.ErrNodeNotFound.
 func (n *Notebooks) Resolve(addr domain.Address) (domain.NodeDescriptor, error) {
 	nb, err := n.svc.notebooks.Load(addr.Container)
@@ -75,12 +75,8 @@ func (n *Notebooks) Resolve(addr domain.Address) (domain.NodeDescriptor, error) 
 	if !addr.IsContainer() {
 		return leaves.Resolve()
 	}
-	held := make([]*domain.SieveBlock, len(pages))
-	for i := range pages {
-		held[i] = &pages[i]
-	}
 	node := leaves.ContainerNode(nb)
-	node.Body = NewInkPageKind().markdownOf(held, nb.UUID())
+	node.Body = block.GlobalRegistry().Markdown(nb.UUID(), pages, nil, nil)
 	return node, nil
 }
 
@@ -91,7 +87,7 @@ func (n *Notebooks) Resolve(addr domain.Address) (domain.NodeDescriptor, error) 
 // matched and the text around the match. A notebook is durable and has no folder, so none is
 // offered when c gives a folder.
 func (s *InkService) searchNotebooks(c domain.SearchCriteria) []domain.Candidate {
-	if !c.Includes(KindDigitalNote, true) || !c.InFolder("") {
+	if !c.Includes(string(KindDigitalNote), true) || !c.InFolder("") {
 		return nil
 	}
 	found, err := s.notebooks.Find(nil)
@@ -131,7 +127,7 @@ func (s *InkService) searchNotebooks(c domain.SearchCriteria) []domain.Candidate
 			modified = t.Format(time.RFC3339)
 		}
 		out = append(out, domain.Candidate{
-			URI: domain.NewContainerAddress(uuid).String(), Title: name, Kind: KindDigitalNote, Type: meta.Type(),
+			URI: domain.NewContainerAddress(uuid).String(), Title: name, Kind: string(KindDigitalNote), Type: meta.Type(),
 			Detail: detail, Summary: summary, Tags: tags, Modified: modified, Matched: matched, At: at,
 		})
 	}

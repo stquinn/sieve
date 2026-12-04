@@ -35,22 +35,21 @@ type ContainerChangeListener interface {
 	Refresh(uuid string) error
 }
 
-// NotebookService owns every notebook: every store.TypeBlock storable whose
-// .meta kind is domain.NotebookKind. It is to a domain.Notebook what ChatService
+// NotebookService owns every notebook: every store.TypeNotebook storable. It is to a domain.Notebook what ChatService
 // is to a domain.Chat, and the one writer of a notebook's files: its .meta,
 // which holds its facts, and its content file, which holds its pages. A notebook
-// is born in domain.DigitalInk and may be moved to any of the categories Find
-// looks in.
+// is born in domain.DigitalInk and may be moved to any of
+// domain.NotebookCategories, where Find looks.
 //
 // It tells its ContainerEvents of each write: a write of the content file as
 // saved, and as updated too when the .meta it writes with it changes more than
 // the store's own stamps; a write of the .meta alone and a create as updated; a
 // delete as deleted.
 //
-// Every notebook is read with its facts in its .meta: one whose content file
-// still holds them beside its pages is migrated as it is read
-// (domain.NotebookMigrator), and written in that shape at its next write, or by
-// MigrateStored.
+// Every notebook is read in the shape it has now (domain.NotebookMigrator): its
+// facts in its .meta, and each page's transcription in its job status. One
+// stored in an older shape is migrated as it is read, and written in that shape
+// at its next write, or by MigrateStored.
 type NotebookService struct {
 	store    store.Store
 	format   NotebookFormat
@@ -60,11 +59,6 @@ type NotebookService struct {
 	// on them reads a notebook's stored files and writes them.
 	writes sync.Mutex
 }
-
-// notebookCategories are the categories Find looks in: the one a notebook is
-// born in, domain.Blocks, where one was born before it, and every one a
-// notebook can be moved to.
-var notebookCategories = []store.Category{domain.Blocks, domain.DigitalInk, domain.LibraryCategory, domain.WorkingCopy}
 
 // NewNotebookService prepares domain.DigitalInk and builds the service.
 func NewNotebookService(st store.Store, format NotebookFormat) (*NotebookService, error) {
@@ -103,8 +97,8 @@ func (s *NotebookService) Create(facts func(uuid string) map[string]string) (*do
 	meta := map[string]string{}
 	maps.Copy(meta, facts(id))
 	maps.Copy(meta, domain.NewNotebook(nil, nil, nil).PageCounts())
-	meta["uuid"], meta[store.MetaKeyKind] = id, domain.NotebookKind
-	ms, err := s.store.CreateTyped(domain.DigitalInk, id, store.TypeBlock, meta, body)
+	meta["uuid"], meta[store.MetaKeyKind] = id, string(domain.NotebookKind)
+	ms, err := s.store.CreateTyped(domain.DigitalInk, id, store.TypeNotebook, meta, body)
 	if err != nil {
 		return nil, fmt.Errorf("notebook: create: %w", err)
 	}
@@ -397,7 +391,7 @@ func (s *NotebookService) MarkSent(uuid string, seq uint32) (*domain.Notebook, e
 // can be in and at any folder depth. It reads .meta only and parses no body, so
 // a notebook whose body will not parse is still found.
 func (s *NotebookService) Find(face map[string]string) (map[string]domain.NotebookMeta, error) {
-	listed, err := s.store.ListFrom(notebookCategories, "")
+	listed, err := s.store.ListFrom(domain.NotebookCategories, "")
 	if err != nil {
 		return nil, fmt.Errorf("notebook: find: %w", err)
 	}
@@ -460,7 +454,7 @@ func (s *NotebookService) DeleteAsset(nb *domain.Notebook, assetKey string) erro
 
 // stored is the storable of notebook uuid as the store holds it now; a uuid
 // naming no notebook is domain.ErrNotNotebook, saying what uuid names instead
-// when it names a block storable of another kind.
+// when it names a storable of another type.
 func (s *NotebookService) stored(uuid string) (store.MetaStorable, error) {
 	storable, err := s.store.LoadByUUID(uuid)
 	if err != nil {
@@ -471,15 +465,14 @@ func (s *NotebookService) stored(uuid string) (store.MetaStorable, error) {
 		return nil, fmt.Errorf("%w: %s", domain.ErrNotNotebook, uuid)
 	}
 	if !s.owns(ms) {
-		return nil, fmt.Errorf("%w: %s is a %s %s", domain.ErrNotNotebook, uuid, ms.Type(), ms.Meta()[store.MetaKeyKind])
+		return nil, fmt.Errorf("%w: %s is a %s", domain.ErrNotNotebook, uuid, ms.Type())
 	}
 	return ms, nil
 }
 
-// owns reports whether ms is a notebook: a block storable whose .meta kind is
-// domain.NotebookKind.
+// owns reports whether ms is a notebook: a store.TypeNotebook storable.
 func (s *NotebookService) owns(ms store.MetaStorable) bool {
-	return ms.Type() == store.TypeBlock && ms.Meta()[store.MetaKeyKind] == domain.NotebookKind
+	return ms.Type() == store.TypeNotebook
 }
 
 // tell tells the listener that notebook uuid changed.
@@ -493,13 +486,14 @@ func (s *NotebookService) tell(uuid string) {
 }
 
 // MigrateStored writes once, content file and .meta together, every notebook
-// whose content file still holds its facts beside its pages, so it is stored
-// with its facts in its .meta (domain.NotebookMigrator); a notebook already in
-// that shape is not touched. It logs each notebook it migrates and each it
+// stored in an older shape — its content file holding its facts beside its
+// pages, or a page holding the state of its transcription in attrs of its own —
+// as domain.NotebookMigrator reads it; a notebook already in the shape it is
+// read in is not touched. It logs each notebook it migrates and each it
 // could not, and goes on to the next; it returns how many it migrated. It tells
 // nobody.
 func (s *NotebookService) MigrateStored() int {
-	listed, err := s.store.ListFrom(notebookCategories, "")
+	listed, err := s.store.ListFrom(domain.NotebookCategories, "")
 	if err != nil {
 		logger.Error("notebook: listing notebooks to migrate", "err", err.Error())
 		return 0
@@ -512,16 +506,19 @@ func (s *NotebookService) MigrateStored() int {
 			continue
 		}
 		if done {
-			logger.Info("notebook: migrated its facts to its .meta", "uuid", ms.Key())
+			logger.Info("notebook: migrated to the shape it is read in", "uuid", ms.Key())
 			migrated++
 		}
 	}
 	return migrated
 }
 
-// migrateStored writes notebook uuid, content file and .meta together, when its
-// content file holds its facts beside its pages; done is false, and nothing is
-// written, when it does not.
+// migrateStored writes notebook uuid, its .meta and then its content file, when
+// it is stored in an older shape; done is false, and nothing is written, when it
+// is not. The .meta is written first and alone: an older content file is the
+// only place some of its facts are held, so it is rewritten only once they are
+// in the .meta, and a run cut short between the two is migrated again to the
+// same result.
 func (s *NotebookService) migrateStored(uuid string) (done bool, err error) {
 	s.writes.Lock()
 	defer s.writes.Unlock()
@@ -529,11 +526,8 @@ func (s *NotebookService) migrateStored(uuid string) (done bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	if _, legacy, err := s.format.Decode(ms.Body()); err != nil || legacy == nil {
-		return false, err
-	}
-	nb, err := s.open(ms)
-	if err != nil {
+	nb, older, err := s.opened(ms)
+	if err != nil || !older {
 		return false, err
 	}
 	body, err := s.format.Encode(nb.Entries())
@@ -543,6 +537,9 @@ func (s *NotebookService) migrateStored(uuid string) (done bool, err error) {
 	meta := nb.NotebookMeta()
 	maps.Copy(meta, nb.PageCounts())
 	ms.SetMeta(meta)
+	if _, err := s.store.SaveMeta(ms); err != nil {
+		return false, fmt.Errorf("notebook %s: migrate its .meta: %w", uuid, err)
+	}
 	ms.SetBody(body)
 	_, err = s.write(ms, uuid)
 	return err == nil, err
@@ -566,12 +563,22 @@ func (s *NotebookService) listed(listed []store.Storable) []store.MetaStorable {
 }
 
 // open reads the pages out of a notebook storable's body and pairs them with
-// it, read with its .meta as migrated with the facts its body holds beside them.
+// it, read as domain.NotebookMigrator migrates it: its .meta with the facts its
+// body holds beside them, and its pages.
 func (s *NotebookService) open(ms store.MetaStorable) (*domain.Notebook, error) {
+	nb, _, err := s.opened(ms)
+	return nb, err
+}
+
+// opened is open, and whether the notebook read differs from the one stored:
+// its body held its facts beside its pages, or a page was migrated.
+func (s *NotebookService) opened(ms store.MetaStorable) (*domain.Notebook, bool, error) {
 	pages, legacy, err := s.format.Decode(ms.Body())
 	if err != nil {
-		return nil, fmt.Errorf("notebook %s: parse body: %w", ms.Key(), err)
+		return nil, false, fmt.Errorf("notebook %s: parse body: %w", ms.Key(), err)
 	}
-	meta, _ := domain.NotebookMigrator{}.Migrate(legacy, ms.Meta(), ms.Key())
-	return domain.NewNotebook(ms, meta, pages), nil
+	migrator := domain.NotebookMigrator{}
+	meta, _ := migrator.Migrate(legacy, ms.Meta(), ms.Key())
+	pages, migrated := migrator.Pages(pages)
+	return domain.NewNotebook(ms, meta, pages), legacy != nil || migrated, nil
 }

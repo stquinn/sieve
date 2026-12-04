@@ -320,7 +320,7 @@ func TestChatService_Search(t *testing.T) {
 		{"by a category", domain.SearchCriteria{Terms: "work", Fields: domain.SearchFields{domain.SearchTags}}, []string{uuids[0]}},
 		{"by a word of its summary", domain.SearchCriteria{Terms: "lexer", Fields: domain.SearchFields{domain.SearchSummary}}, []string{uuids[0]}},
 		{"not by its summary unless asked", domain.SearchCriteria{Terms: "lexer", Fields: domain.SearchFields{domain.SearchName}}, nil},
-		{"the chat kind", domain.SearchCriteria{Kinds: []string{domain.ChatKind}, DurableOnly: true}, []string{uuids[1], uuids[0]}},
+		{"the chat kind", domain.SearchCriteria{Kinds: []string{string(domain.ChatKind)}, DurableOnly: true}, []string{uuids[1], uuids[0]}},
 		{"another kind", domain.SearchCriteria{Kinds: []string{string(domain.KindNote)}}, nil},
 		{"a folder", domain.SearchCriteria{Folder: "work"}, nil},
 		{"a limit", domain.SearchCriteria{Limit: 1}, []string{uuids[1]}},
@@ -333,7 +333,7 @@ func TestChatService_Search(t *testing.T) {
 			var got []string
 			for _, h := range hits {
 				got = append(got, h.Container())
-				if h.Kind != domain.ChatKind || h.Title == "" || h.Modified == "" {
+				if h.Kind != string(domain.ChatKind) || h.Title == "" || h.Modified == "" {
 					t.Errorf("hit = %+v", h)
 				}
 			}

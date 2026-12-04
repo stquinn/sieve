@@ -10,7 +10,7 @@
 //	{root}/store/{note-name}/.history/     Body-only snapshots
 //	{root}/store/{note-name}/.cache/       Derived data (sessions, links)
 //	{root}/blocks/{kind}/{uuid}/           Block containers (Shared), on their kind's shelf
-//	{root}/digitalink/{uuid}/              Digital Notes (Shared, no .history)
+//	{root}/digitalink/{uuid}/              Notebooks (Shared, no .history)
 //	{root}/{hostname}/buffers/             WorkingCopy buffers (Isolated)
 //	{root}/{hostname}/config/              State — settings, session (Isolated)
 //	{root}/.sieve                          Store marker / migration state
@@ -75,6 +75,7 @@ var contentExtensions = map[string]string{
 	store.TypeDocument: ".md",
 	store.TypeBlock:    ".block",
 	store.TypeChat:     ".chat",
+	store.TypeNotebook: ".notebook",
 }
 
 // FileStore is a filesystem-backed implementation of store.Store.

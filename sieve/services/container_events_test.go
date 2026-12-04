@@ -204,7 +204,7 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 			if err := r.notebooks.Delete(nb); err != nil {
 				t.Fatal(err)
 			}
-		}, []string{"deleted " + domain.NotebookKind}},
+		}, []string{"deleted " + string(domain.NotebookKind)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newContainersRig(t)
@@ -260,11 +260,11 @@ func TestContainers_ChangedTellsWhatADiskChangeIs(t *testing.T) {
 		{Part: store.ChangedFolder},
 		{UUID: missingUUID, Part: store.ChangedMeta},
 	})
-	want := []string{"saved buffer", "updated", "updated created", "deleted chat"}
+	want := []string{"updated", "updated", "updated created", "deleted chat"}
 	if got := r.heard.take(); !slices.Equal(got, want) {
 		t.Errorf("heard %q, want %q", got, want)
 	}
-	if got := r.heard.versions; len(got) != 1 || got[0] != doc.Meta().Version() {
-		t.Errorf("told versions %v, want the stored %d", got, doc.Meta().Version())
+	if got := r.heard.versions; len(got) != 0 {
+		t.Errorf("content written on disk was told as saved at %v; saved is a service's own write", got)
 	}
 }

@@ -522,11 +522,7 @@ func TestSettingsSaveRoute_PersistsAutoTranscribe(t *testing.T) {
 func withLearnedWords(t *testing.T, h *SettingsHandler, words ...string) {
 	t.Helper()
 	sp := h.ServiceProvider
-	ds, err := services.NewDocumentService(sp.Store, block.NewDocumentCodec(block.GlobalRegistry()))
-	if err != nil {
-		t.Fatalf("NewDocumentService: %v", err)
-	}
-	sp.Editor = editor.NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), time.Hour)
+	sp.Editor = newContainerRig(t, sp.Store, time.Hour).es
 	sp.Inspection = editor.NewInspectionEngine(sp.Editor)
 	sp.RegisterInspectors(services.NewSpellService(sp.State))
 	for _, word := range words {
@@ -771,7 +767,7 @@ func TestInkSidebar_RendersEachState(t *testing.T) {
 	notes := []ink.SyncedNote{{UUID: "n-ideas", Name: "Ideas", Title: "Untitled 05/11", Pages: 2, Deletion: ink.DeleteReturns}, {UUID: "n-board", Pages: 1, Whiteboard: true, Absent: true, Deletion: ink.DeleteLast}}
 	live := ink.LiveStatus{Present: true, UUID: "v-live", Device: "Note Air 2", Note: "n-ideas", NoteTitle: "Ideas"}
 	waiting := ink.LiveStatus{Present: true, UUID: "v-live", Waiting: true}
-	collapsed := domain.Session{Tabs: []domain.Tab{{ID: "n-board", Kind: ink.KindDigitalNote}}}
+	collapsed := domain.Session{Tabs: []domain.Tab{{ID: "n-board", Kind: string(ink.KindDigitalNote)}}}
 	expanded := collapsed
 	expanded.OpenFolders = []string{"a-folder", inkTreeID}
 	row := []string{">Notebooks<", `hx-patch="/api/folder/ink"`, `hx-target="#htmx-sidebar"`}
@@ -869,7 +865,7 @@ func TestDiarySidebar_RendersEachState(t *testing.T) {
 	nov, oct, nameless := chunk("d-nov", "air", "2026-11"), chunk("d-oct", "air", "2026-10"), chunk("d-bad", "air", "")
 	sep := chunk("d-sep", "tab", "2026-09")
 	notebook := ink.SyncedNote{UUID: "n-ideas", Name: "Ideas"}
-	collapsed := domain.Session{Tabs: []domain.Tab{{ID: "d-oct", Kind: ink.KindDigitalNote}}}
+	collapsed := domain.Session{Tabs: []domain.Tab{{ID: "d-oct", Kind: string(ink.KindDigitalNote)}}}
 	expanded := collapsed
 	expanded.OpenFolders = []string{inkTreeID, diaryTreeID}
 	row := []string{">Diary<", `hx-patch="/api/folder/diary"`, `hx-target="#htmx-sidebar"`, `class="diary-tree__open" onclick="fetch('/api/ink/diary/today?device=' + encodeURIComponent(&#34;`}
@@ -1158,7 +1154,7 @@ func TestInkDelete_RemovesSievesCopyAndItsTab(t *testing.T) {
 	srv, sp := newInkServer(t)
 	c := newStoredNotebook(t, sp.Notebooks, nil)
 	session := sp.State.LoadSession()
-	session.Tabs = append(session.Tabs, domain.Tab{ID: c.UUID(), Kind: ink.KindDigitalNote})
+	session.Tabs = append(session.Tabs, domain.Tab{ID: c.UUID(), Kind: string(ink.KindDigitalNote)})
 	session.ActiveIdx = len(session.Tabs) - 1
 	if err := sp.State.SaveSession(session); err != nil {
 		t.Fatal(err)
@@ -1197,7 +1193,7 @@ func TestInkRename_NamesTheNotebookEverywhereItIsShown(t *testing.T) {
 	}
 	c := newStoredNotebook(t, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Ideas" })
 	session := sp.State.LoadSession()
-	session.Tabs, session.OpenFolders = []domain.Tab{{ID: c.UUID(), Kind: ink.KindDigitalNote, DisplayName: "Ideas"}}, []string{inkTreeID}
+	session.Tabs, session.OpenFolders = []domain.Tab{{ID: c.UUID(), Kind: string(ink.KindDigitalNote), DisplayName: "Ideas"}}, []string{inkTreeID}
 	if err := sp.State.SaveSession(session); err != nil {
 		t.Fatal(err)
 	}

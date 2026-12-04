@@ -165,7 +165,7 @@ func (rig *namerRig) meta() domain.NotebookMeta {
 func TestNoteNamer_NamesANoteOnceItHasSettled(t *testing.T) {
 	rig := newNamerRig(t, inkLog()...)
 	session := rig.state.LoadSession()
-	session.Tabs = []domain.Tab{{ID: rig.uuid(), Kind: KindDigitalNote, DisplayName: "Ideas"}, {ID: "other", DisplayName: "Other"}}
+	session.Tabs = []domain.Tab{{ID: rig.uuid(), Kind: string(KindDigitalNote), DisplayName: "Ideas"}, {ID: "other", DisplayName: "Other"}}
 	if err := rig.state.SaveSession(session); err != nil {
 		t.Fatal(err)
 	}

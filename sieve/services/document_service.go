@@ -107,7 +107,7 @@ func (ds *DocumentService) Save(n domain.Document) (domain.Document, error) {
 		return nil, err
 	}
 	if version := doc.Meta().Version(); version != was {
-		ds.events.ContainerSaved(doc.UUID(), doc.ContainerKind(), version)
+		ds.events.ContainerSaved(doc.UUID(), doc.Kind(), version)
 	}
 	return doc, nil
 }
@@ -117,7 +117,7 @@ func (ns *DocumentService) Delete(n domain.Document) error {
 	if err := ns.store.Delete(n.Storable()); err != nil {
 		return err
 	}
-	ns.events.ContainerDeleted(n.UUID(), n.ContainerKind())
+	ns.events.ContainerDeleted(n.UUID(), n.Kind())
 	return nil
 }
 
@@ -483,7 +483,7 @@ func (ds *DocumentService) Count() int {
 // filed notes, durable and filed in folders, then the buffers of the working
 // copy, which are neither.
 var searchShelves = [...]struct {
-	kind     domain.DocumentKind
+	kind     domain.ContainerKind
 	category store.Category
 	durable  bool
 }{
@@ -520,7 +520,7 @@ func (ds *DocumentService) Search(c domain.SearchCriteria) ([]domain.Candidate, 
 
 // searchHit matches one document against c, answering the candidate it is when
 // it is a hit.
-func (ds *DocumentService) searchHit(c domain.SearchCriteria, kind domain.DocumentKind, ms store.MetaStorable) (domain.Candidate, bool) {
+func (ds *DocumentService) searchHit(c domain.SearchCriteria, kind domain.ContainerKind, ms store.MetaStorable) (domain.Candidate, bool) {
 	uuid := metaString(ms.Meta(), "uuid")
 	if !ident.Valid(uuid) {
 		return domain.Candidate{}, false

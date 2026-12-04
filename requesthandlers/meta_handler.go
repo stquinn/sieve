@@ -450,18 +450,14 @@ func (h *MetaHandler) chatView(uuid string) *metaContainerView {
 		Facts:      []MetaRow{{"Modified", modified}},
 		NameNow: metaNameNow{Label: "Name now", URL: "/api/chat/" + uuid + "/describe",
 			Failure: "Could not name this chat"},
-		RenameType: domain.ChatKind,
+		RenameType: string(domain.ChatKind),
 	}
 }
 
 func toMetaView(d domain.Document) *metaViewData {
 	m := d.Meta()
-	status := "unfiled"
-	if d.Kind() == domain.KindNote {
-		status = "filed"
-	}
 	mv := &metaViewData{
-		Status:         status,
+		Status:         d.Kind().FiledStatus(),
 		Version:        m.Version(),
 		FocusCount:     m.FocusCount(),
 		AiEval:         m.AiEval(),

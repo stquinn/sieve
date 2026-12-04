@@ -61,7 +61,7 @@ func (c *NotebookCodec) Encode(pages []domain.SieveBlock) ([]byte, error) {
 		}
 		entries = append(entries, entry)
 	}
-	written, err := fencedblock.SerializeYaml(map[string]interface{}{notebookKindKey: domain.NotebookKind, notebookPagesKey: entries})
+	written, err := fencedblock.SerializeYaml(map[string]interface{}{notebookKindKey: string(domain.NotebookKind), notebookPagesKey: entries})
 	if err != nil {
 		return nil, fmt.Errorf("notebook codec: serialize: %w", err)
 	}
@@ -80,7 +80,7 @@ func (c *NotebookCodec) Decode(body []byte) (pages []domain.SieveBlock, legacy m
 	if err != nil {
 		return nil, nil, fmt.Errorf("notebook codec: parse: %w", err)
 	}
-	if kind, _ := whole[notebookKindKey].(string); kind != domain.NotebookKind {
+	if kind, _ := whole[notebookKindKey].(string); kind != string(domain.NotebookKind) {
 		return nil, nil, fmt.Errorf("notebook codec: body names kind %q, not %s", kind, domain.NotebookKind)
 	}
 	delete(whole, notebookKindKey)

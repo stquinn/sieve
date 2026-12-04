@@ -54,8 +54,8 @@ Settings shows it as needing a newer Sieve.
 
 ## 4. The kind and the log
 
-- **`domain.Notebook`** — the notebook, a container: its `.meta`, which holds its facts, and its
-  pages, which its content file `{uuid}.block` holds alone (contract §5). It is not a block and has
+- **`domain.Notebook`** — the notebook, a container of store type `notebook`: its `.meta`, which
+  holds its facts, and its pages, which its content file `{uuid}.notebook` holds alone (contract §5). It is not a block and has
   no processor; `digital-note` is its container kind, not a registered block kind. Its facts are
   `.meta` keys written by `domain.NotebookFacts.Meta` and read through `domain.NotebookMeta`'s typed
   readings (title, created, page aspect, template, device, properties, type, period, provenance,
@@ -73,6 +73,13 @@ Settings shows it as needing a newer Sieve.
   `MoveFromMachineFolder(domain.Blocks)`, moves each note still in `{root}/blocks/digital-note/` to
   `digitalink` whole, by one rename, with its log, page images, transcripts and any `.history`
   directory, which is then neither read nor removed. What cannot move stays and is logged.
+- **Startup retype.** Next, before `NotebookService` is built, `FileStore.Retype` makes every note
+  still stored as a `block` of kind `digital-note`, in any of `domain.NotebookCategories`, a
+  `notebook` where it lies: its content file renamed `{uuid}.notebook`, then its `.meta` type
+  rewritten. It is idempotent, finishes a retype cut short, and logs and skips one it cannot retype;
+  `NotebookService` owns the type alone and asks no `.meta` kind. Its own sweep
+  (`MigrateStored`) then reads the retyped notes, those still holding their facts beside their pages
+  among them.
 - **`StrokeBasedNote`** — the replay of a `strokes.jsonl` log: the note's and each page's
   `Properties` (contract §3: last record wins, unknown keys kept, a page's `name` among them) and
   its §4.2 export page.
@@ -153,8 +160,8 @@ transcripts'.
 `block.ShadowNotebook`, as a chat is a chat session over a `ShadowChat`: the client gets
 one `ink-page` block per page and hears of each by the standard block events. A page's wire shape is
 its attrs with every `SteadyAttrs` key present, empty when the page has none (`name`, `image`,
-`transcript`, `transcript_key`, `transcript_status`, `transcript_error`), because the client
-merges an attrs update and never drops a key. A notebook is written only by its service; on each write the session's `reload` has the shadow
+`transcript`, `transcript_key`, `error`), and its `status` `COMPLETE` when it has none, because the
+client merges an attrs update and never drops a key. A notebook is written only by its service; on each write the session's `reload` has the shadow
 `Adopt` the stored notebook and raises an insert, remove, order or attrs event only for what
 changed. The notebook's `.meta`, its facts among it, is the load answer's `meta`, as every
 container's is, and its name the answer's `name`. When either changes (`ShadowNotebook.Adopt`
@@ -169,38 +176,64 @@ the lens reads the facts (`lens/ink/notebook-facts.js`) and the pages afresh on 
 answers the pages; the strokes log is held by the notebook itself, through its `note_source_asset`
 (`EditorService.OwnHeldAssets`), which is what the Meta panel reads.
 
-A page's retry (`retry-block-job`) reaches its kind through `OwnJobRunner`: `InkPageKind` runs
-`PageTranscripts.Transcribe`, refused with nothing stored while no AI is configured. The load
-answer's abilities carry `transcribe` and `describe` for a notebook while an AI is configured
+**A page's transcription is its job.** `InkPageKind.DescribeJob` describes it
+(`PageTranscripts.job`), and the job framework claims, runs, applies and reports it as it does a code
+block's language or an ai-block's answer, open or closed: the notebook's session holds jobs
+(`notebookSession.jobs` is its `ShadowNotebook`), and a closed notebook is held open for the job's
+claim and for its write and closed again (`EditorService.holding`), as a closed chat is for its answer.
+The job, in the AI pool, named "Transcribing {note}, page {n}", draws the page, transcribes it through
+`AIService.TranscribePage` (prompt `page-transcript`) and makes its parts prose and diagram blocks
+(PlantUML drawn through `PlantumlService`, each SVG saved before the write that names it); its `Apply`
+lands `transcript` and `transcript_key`, the page `COMPLETE`. A failure is the framework's: `ERROR` (or
+`TIMEOUT`) with `error` saying why, in words the transcriber can act on, the transcript the page had
+kept. Once the settle is written the job's `Settled` deletes the SVGs the page held and holds no longer,
+and sets the page due again when its key moved while it ran. A page whose `transcript_key` is its key
+transcribes nothing.
+
+The page's job status is the state of its transcription (`InkPageKind`): `COMPLETE` with no job, a page
+with no `status` included, whether or not it has a transcript; `PENDING` waiting to be transcribed,
+never or again, its transcript kept until the new one lands; `DISPATCHED` being transcribed; `ERROR` or
+`TIMEOUT` failed. `domain.NotebookMigrator.Pages` reads a page stored with `transcript_status` and
+`transcript_error` this way on load (`running` is `DISPATCHED`, `ready` `COMPLETE`, `stale` `PENDING`,
+`failed` `ERROR`), and `NotebookService.MigrateStored` rewrites it at start-up.
+
+**One writer.** The session never saves its shadow. Every write the job protocol makes to a page (the
+claim, the retry's `PENDING`, the settle, a stuck page's reset) is kept by the shadow until it is
+stored (`ShadowNotebook.Unstored`), and the session's save, made when a job is claimed or settles and on
+close, makes those writes alone on the notebook as stored, in one `NotebookService.Update`. Replication
+and the job's write are serialised there, each starting from what is stored, so neither loses what the
+other wrote; an adoption meanwhile lays the writes not yet stored over what it adopts, so a claim is
+never undone.
+
+A page's retry (`retry-block-job`) is the framework's (`EditorService.RetryBlockJob`). It is refused
+with nothing stored while no AI is configured (`InkPageKind.AdmitJob`: `ErrNoTranscriber`), for a page
+being transcribed (`block.ErrJobRunning`), and for a block of a page's transcript. The load answer's
+abilities carry `transcribe` and `describe` for a notebook while an AI is configured
 (`Notebook.AIAbilities`), fixed while it is open.
 
-**A page goes stale only when its key moves.** For a record that is not a stroke the replica takes
+**A page is due again only when its key moves.** For a record that is not a stroke the replica takes
 each page's `PageKey` before and after applying it and touches the pages whose key moved; a stroke
 touches its page. A rename, a note property or a page name moves no key. `Reconcile` puts back to
-`ready` a `stale` page whose `transcript_key` is its key now.
-
-`PageTranscripts` transcribes a page on demand with ONE AI-pool job per page through
-`AIService.TranscribePage` (prompt `page-transcript`). Its parts are made prose and diagram blocks
-(PlantUML drawn through `PlantumlService`), and the page's `transcript`, `transcript_key`,
-`transcript_status` and `transcript_error` are written through `NotebookService.Update`
-(contract §5): `running` at the start, `failed` or the transcript `ready` at the end. Then the page's
-key is worked out again, and a key the job did not draw sets the page due; checking after the write
-closes the race with a flush that saw `running`. A page whose `transcript_key` is its key runs no job.
+`COMPLETE` a `PENDING` page whose `transcript_key` is its key now.
 
 Replication writes the notebook only through `Update` too, rebuilding it from the log
-(`LoggedNotebook.Rebuild`), which carries each page's derived attrs across. It keeps the pages records touched since
-its last save and, on each save and timed flush, sets each `ready` or `failed` one due
-(`InkPageKind.MarkDue`). Replaying the log on open touches only records past `note_synced_seq`. An
-edit passed to `Update` is pure: a page's key is worked out before the call, because `noteLog` takes
-the replicas' locks and the replica calls `Update` holding its own.
+(`LoggedNotebook.Rebuild`), which carries each page's derived attrs, its job status, error and stamps
+among them, across. It keeps the pages records touched since its last save and, on each save and timed
+flush, sets each whose job has ended due (`InkPageKind.MarkDue`: `PENDING` with a transcript, no job
+without one); a page waiting or being transcribed is left. Replaying the log on open touches only
+records past `note_synced_seq`. An edit passed to `Update` is pure: a page's key is worked out before
+the call, because `noteLog` takes the replicas' locks and the replica calls `Update` holding its own.
 
 **Transcribed without being asked.** With `ink.auto_transcribe` on (the default; absent reads as on)
-and an AI configured, a page is transcribed when it is *due*: it has ink, no job of it runs here, and its
-stored `transcript_status` is absent or `stale` (`PageTranscripts.due`). `ready` costs nothing and
-`failed` waits until the page is written on (`MarkDue`) or someone asks. Two triggers ask:
+and an AI configured, a page is transcribed when it is *due*: it has ink and it waits to be transcribed,
+never transcribed with no job or `PENDING` (`InkPageKind.Due`, `PageTranscripts.due`). A transcribed page
+costs nothing and a failed one waits until the page is written on (`MarkDue`) or someone asks. Two
+triggers ask, each through the page's job (`PageTranscripts.ask`, which asks the editor through the
+`ink.PageJobs` port the composition root wires to `EditorService`):
 
-- `NoteSettled`, when the namer hands on a settled note (§8): through the existing `Transcribe`, each due
-  page that was written on since the note was last handed on, and each `stale` one. The other pages of an
+- `NoteSettled`, when the namer hands on a settled note (§8): each due page that was written on since the
+  note was last handed on, and each `PENDING` one. A page written on that is being transcribed leaves
+  the note due. The other pages of an
   old notebook are left for their reader. The first page to transcribe is drawn first; `ErrNoDrawer` (no window) or a drawing that times
   out answers `false`, submitting nothing and marking no page `failed`, so the note stays due.
 - `PageViewed`, from the `ink-page-viewed` frame: `DigitalNoteLens` sends it once the reader has
@@ -212,8 +245,9 @@ There is no backfill: an old notebook catches up page by page, as it is written 
 
 `PageTranscripts.Reconcile` runs in the background each time a library opens. It moves an older
 Sieve's `transcript-{page}-{key}.json` files into their pages, deleting them once stored, names a page's
-image file, and sets a page left `running` due. The transcript and its state reach the client as
-the page's attrs. `EditorService.NewDocument` copies a transcript into an ordinary note.
+image file, and has the jobs of a notebook with a page left `DISPATCHED` recovered
+(`EditorService.RecoverJobs`, the framework's stuck-job recovery, as opening the notebook does). The
+transcript and its state reach the client as the page's attrs. `EditorService.NewDocument` copies a transcript into an ordinary note.
 
 ## 10. The Diary
 

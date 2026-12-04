@@ -58,13 +58,42 @@ func (l *LiveBlocks) MergeBlock(patch domain.SieveBlock) {
 func (l *LiveBlocks) PatchBlock(patch domain.SieveBlock) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if !l.patch(patch) {
+		return false
+	}
+	l.notifyChanged()
+	return true
+}
+
+// patch is PatchBlock without the owner's hook. Caller holds l.mu.
+func (l *LiveBlocks) patch(patch domain.SieveBlock) bool {
 	b := l.findBlock(patch.ID)
 	if b == nil {
 		return false
 	}
 	b.Merge(patch)
-	l.notifyChanged()
 	return true
+}
+
+// Requeue makes the block id — a top-level block or an element of one —
+// PENDING again, its createdAt now and its error cleared, so that its job runs
+// again once claimed. A block the list does not hold is refused.
+func (l *LiveBlocks) Requeue(id string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.patch(l.requeued(id)) {
+		return fmt.Errorf("holds no such block %q", id)
+	}
+	return nil
+}
+
+// requeued is the patch Requeue merges into the block id.
+func (l *LiveBlocks) requeued(id string) domain.SieveBlock {
+	return domain.SieveBlock{ID: id, Attrs: map[string]interface{}{
+		"status":    BlockStatusPending,
+		"createdAt": time.Now().UTC().Format(time.RFC3339),
+		"error":     "",
+	}}
 }
 
 // IndexOfBlock returns the top-level position of id, or -1 if the list does not
@@ -85,9 +114,18 @@ func (l *LiveBlocks) IndexOfBlock(id string) int {
 func (l *LiveBlocks) DeleteBlockAttr(blockID, key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if b := l.findBlock(blockID); b != nil {
-		delete(b.Attrs, key)
+	l.deleteAttr(blockID, key)
+}
+
+// deleteAttr is DeleteBlockAttr, and reports whether the list holds the block.
+// Caller holds l.mu.
+func (l *LiveBlocks) deleteAttr(blockID, key string) bool {
+	b := l.findBlock(blockID)
+	if b == nil {
+		return false
 	}
+	delete(b.Attrs, key)
+	return true
 }
 
 // BlockIDs returns the top-level child ids in order — the container's order as
@@ -231,6 +269,11 @@ func (l *LiveBlocks) claim(id string) (domain.SieveBlock, bool) {
 func (l *LiveBlocks) AppendElement(id, key string, el domain.SieveBlock, startOver bool) (domain.SieveBlock, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.appendElement(id, key, el, startOver)
+}
+
+// appendElement is AppendElement. Caller holds l.mu.
+func (l *LiveBlocks) appendElement(id, key string, el domain.SieveBlock, startOver bool) (domain.SieveBlock, error) {
 	b := l.findBlock(id)
 	if b == nil {
 		return domain.SieveBlock{}, fmt.Errorf("block %q is not in this document", id)
@@ -256,6 +299,11 @@ func (l *LiveBlocks) AppendElement(id, key string, el domain.SieveBlock, startOv
 func (l *LiveBlocks) ResetStuckDispatched(threshold time.Duration, running func(id string) bool) []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.resetStuck(threshold, running)
+}
+
+// resetStuck is ResetStuckDispatched. Caller holds l.mu.
+func (l *LiveBlocks) resetStuck(threshold time.Duration, running func(id string) bool) []string {
 	var stuck []string
 	l.eachBlock(func(blk *domain.SieveBlock) {
 		if blk.Status() != BlockStatusDispatched || (running != nil && running(blk.ID)) {
@@ -284,6 +332,8 @@ func (l *LiveBlocks) ResetStuckDispatched(threshold time.Duration, running func(
 // from. Every method takes the holder's lock itself; a caller holds none.
 type JobHolder interface {
 	TryDispatch(id string) (domain.SieveBlock, bool)
+	Requeue(id string) error
+	SnapshotBlock(id string) (domain.SieveBlock, bool)
 	SnapshotHolder(id string) (domain.SieveBlock, bool)
 	PatchBlock(patch domain.SieveBlock) bool
 	DeleteBlockAttr(blockID, key string)

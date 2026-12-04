@@ -4,6 +4,7 @@ import (
 	"sync"
 	"testing"
 
+	"sieve/sieve/domain"
 	"sieve/store/filestore"
 )
 
@@ -53,11 +54,11 @@ func (h *heardEvents) add(line string) {
 	h.lines = append(h.lines, line)
 }
 
-func (h *heardEvents) ContainerSaved(_, kind string, version int) {
+func (h *heardEvents) ContainerSaved(_ string, kind domain.ContainerKind, version int) {
 	h.mu.Lock()
 	h.versions = append(h.versions, version)
 	h.mu.Unlock()
-	h.add("saved " + kind)
+	h.add("saved " + string(kind))
 }
 
 func (h *heardEvents) ContainerUpdated(_ string, created bool) {
@@ -68,7 +69,9 @@ func (h *heardEvents) ContainerUpdated(_ string, created bool) {
 	h.add("updated")
 }
 
-func (h *heardEvents) ContainerDeleted(_, kind string) { h.add("deleted " + kind) }
+func (h *heardEvents) ContainerDeleted(_ string, kind domain.ContainerKind) {
+	h.add("deleted " + string(kind))
+}
 
 // take is every line heard since it was last asked.
 func (h *heardEvents) take() []string {

@@ -47,8 +47,8 @@ func TestEditorService_TransformToProse(t *testing.T) {
 	block.RegisterProcessor(&testMarkdownProcessor{md: "promoted content", FencedDeserializer: block.FencedDeserializer{Kind: "test-md"}})
 	t.Cleanup(func() { block.UnregisterProcessor("test-md") })
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	es.SetLifecycleListener(&mockLifecycleListener{})
 
 	doc, _ := ds.New()

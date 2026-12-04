@@ -2,6 +2,7 @@ package filestore
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -327,4 +328,85 @@ func (fs *FileStore) moveStorableDir(src string, to store.Category) bool {
 	}
 	fs.indexDel(dm.UUID)
 	return true
+}
+
+// Retype makes every storable of type from whose .meta kind is kind, in categories at any folder
+// depth, a storable of type to, and returns how many it retyped. It is a migration of the store's
+// own, run at startup before anything reads what it retypes; nothing else changes a type.
+//
+// Each storable is retyped where it lies, one at a time: its content file, and each snapshot of
+// it, is renamed to the name to gives it, and then its .meta's type is rewritten. A storable whose
+// content file already has to's name and whose .meta still says from, as a retype cut short leaves
+// it, has its .meta rewritten alone. A storable already of type to is not listed and is left
+// alone. One whose content file cannot be renamed, whose .meta cannot be written, or that holds
+// content under both names, keeps its type and is logged, and the rest go on; a block on its
+// kind's shelf is never retyped, since only a block is listed from a shelf. A to that holds no
+// content retypes nothing.
+func (fs *FileStore) Retype(categories []store.Category, from, kind, to string) int {
+	if !fs.holdsContent(from) || !fs.holdsContent(to) || from == to {
+		return 0
+	}
+	listed, err := fs.ListFrom(categories, "")
+	if err != nil {
+		logger.Error("filestore: listing storables to retype", "err", err)
+		return 0
+	}
+	retyped := 0
+	for len(listed) > 0 {
+		item := listed[0]
+		listed = listed[1:]
+		if folder, ok := item.(*fileFolderStorable); ok {
+			listed = append(listed, folder.owns...)
+			continue
+		}
+		ms, ok := item.(*fileMetaStorable)
+		if !ok || ms.contentType != from || ms.meta[store.MetaKeyKind] != kind {
+			continue
+		}
+		if key, err := fs.contentDirKey(ms.category, filepath.Base(ms.path), from, kind); err != nil || key != filepath.Base(ms.path) {
+			logger.Warn("filestore: left as it is: a block on its kind's shelf", "uuid", ms.key, "type", from)
+			continue
+		}
+		if err := fs.retype(ms.category, ms.path, to); err != nil {
+			logger.Error("filestore: could not retype a storable", "uuid", ms.key, "from", from, "to", to, "err", err)
+			continue
+		}
+		logger.Info("filestore: retyped a storable", "uuid", ms.key, "from", from, "to", to)
+		retyped++
+	}
+	return retyped
+}
+
+// retype makes the storable whose directory is key in cat a storable of type to, as Retype does.
+func (fs *FileStore) retype(cat store.Category, key, to string) error {
+	dm, err := readMetaJSONFromPath(fs.metaPath(cat, key))
+	if err != nil {
+		return err
+	}
+	was := fs.contentPath(cat, key, dm.UUID, dm.Type)
+	now := fs.contentPath(cat, key, dm.UUID, to)
+	_, wasErr := os.Stat(was)
+	_, nowErr := os.Stat(now)
+	switch {
+	case wasErr == nil && nowErr == nil:
+		return fmt.Errorf("content under both %s and %s", filepath.Base(was), filepath.Base(now))
+	case wasErr == nil:
+		if err := os.Rename(was, now); err != nil {
+			return err
+		}
+	case !os.IsNotExist(wasErr):
+		return wasErr
+	}
+	snapshots, _ := filepath.Glob(filepath.Join(fs.historyDir(cat, key), dm.UUID+".*"+contentExtensions[dm.Type]))
+	for _, snapshot := range snapshots {
+		if err := os.Rename(snapshot, strings.TrimSuffix(snapshot, contentExtensions[dm.Type])+contentExtensions[to]); err != nil {
+			return err
+		}
+	}
+	dm.Type = to
+	if err := writeMetaJSONToPath(fs.metaPath(cat, key), dm); err != nil {
+		return err
+	}
+	fs.indexDel(dm.UUID)
+	return nil
 }

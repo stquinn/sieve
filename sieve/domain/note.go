@@ -13,7 +13,7 @@ type Note struct {
 	s     store.MetaStorable
 	parse func(body string) ([]SieveBlock, error)
 	slug  string // key-derived short identifier, e.g. "my-note"
-	kind  DocumentKind
+	kind  ContainerKind
 }
 
 // NewNote constructs a Note over s and derives the slug once from the Store key.
@@ -64,10 +64,7 @@ func (n *Note) Versions() []store.VersionRef { return n.s.Versions() }
 func (n *Note) Storable() store.MetaStorable { return n.s }
 
 // Kind is the document's kind, KindNote.
-func (n *Note) Kind() DocumentKind { return n.kind }
-
-// ContainerKind is its Kind.
-func (n *Note) ContainerKind() string { return string(n.kind) }
+func (n *Note) Kind() ContainerKind { return n.kind }
 
 // Name is the display name its .meta holds; "" when it holds none.
 func (n *Note) Name() string { return n.Meta().DisplayName() }

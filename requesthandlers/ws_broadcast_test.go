@@ -332,8 +332,9 @@ func TestWorkspaceBroadcast_AVersionIsToldSavedOnce(t *testing.T) {
 	defer c.Close()
 	note, prompt := ident.New(), "prompt:file"
 	for _, save := range []struct {
-		uuid, kind string
-		version    int
+		uuid    string
+		kind    domain.ContainerKind
+		version int
 	}{{note, "note", 2}, {note, "note", 2}, {note, "note", 1}, {prompt, domain.TabKindPrompt, 0}, {prompt, domain.TabKindPrompt, 0}, {note, "note", 3}} {
 		h.broadcast.ContainerSaved(save.uuid, save.kind, save.version)
 	}

@@ -1737,7 +1737,7 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
     })
   })
 
-  it('a block container mounts the fallback lens, read-only, on its own channel', () => {
+  it('a container whose kind has no lens of its own mounts the fallback lens, read-only, on its own channel', () => {
     const log = []
     const w = loggingWorkspace(log)
     const tab = w.activateDocument('blk-1', edOpts, 'code')
@@ -2102,7 +2102,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
 
   it.each([
     ['a prompt, which has no channel to hear its changes on, reloads', 'prompt', 1],
-    ['a block container, which hears them on its channel, does not', 'code', 0],
+    ['a container whose kind has no lens of its own, which hears them on its channel, does not', 'code', 0],
   ])('on prompts:changed %s', (_name, kind, reloads) => {
     const w = /** @type {SieveWorkspace} */ (window.sieveWorkspace)
     vi.stubGlobal('WebSocket', FakeSocket)
@@ -3576,7 +3576,7 @@ describe('SieveWorkspace block verbs — addressed to the active BLOCK editor', 
     ['a note', () => makeNote('n'), true, true],
     ['a prompt', () => new PromptEditor('prompt:p', { provider: wholeContentProvider() }), false, false],
     ['a chat', () => new ChatLens('chat-1', { provider: fakeProvider({ getExchanges: () => [], requestAsk: vi.fn(), nameNow: vi.fn(), rename: vi.fn() }) }), false, true],
-    ['a block container', () => new BlockLens('blk-1', { provider: fakeProvider() }), false, false],
+    ['a container whose kind has no lens of its own', () => new BlockLens('blk-1', { provider: fakeProvider() }), false, false],
   ])('for %s, activeBlockEditor answers only when it can edit blocks and activeAskableLens only when it can be asked', (_label, make, isBlockEditor, isAskable) => {
     const ed = make()
     const { w } = activeWith(ed)

@@ -60,7 +60,7 @@ describe('MountBinding', () => {
   it.each([
     ['a document', 'note', BlockProviderAdapter, true],
     ['a prompt', 'prompt', WholeContentAdapter, false],
-    ['a block container', 'code', ProviderAdapter, true],
+    ['a container whose kind has no lens of its own', 'code', ProviderAdapter, true],
     ['a digital note', 'digital-note', InkProviderAdapter, true],
   ])('mounts %s over the provider its Mounting names, announcing membership only on a channel', async (_name, kind, provider, channel) => {
     const rig = serviceRig({ uuid: null })

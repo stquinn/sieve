@@ -67,7 +67,7 @@ func (c *ChatCodec) Encode(exchanges []domain.SieveBlock) ([]byte, error) {
 		list.Content = append(list.Content, doc.Content[0])
 	}
 	root := &yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{
-		c.scalar(chatKindKey), c.scalar(domain.ChatKind),
+		c.scalar(chatKindKey), c.scalar(string(domain.ChatKind)),
 		c.scalar(chatExchangesKey), list,
 	}}
 	out, err := c.encode(root)
@@ -94,7 +94,7 @@ func (c *ChatCodec) Decode(body []byte) ([]domain.SieveBlock, error) {
 		return nil, fmt.Errorf("chat codec: body is not a map opening %s: %s", chatKindKey, domain.ChatKind)
 	}
 	pairs := doc.Content[0].Content
-	if len(pairs) < 2 || pairs[0].Value != chatKindKey || pairs[1].Value != domain.ChatKind {
+	if len(pairs) < 2 || pairs[0].Value != chatKindKey || pairs[1].Value != string(domain.ChatKind) {
 		return nil, fmt.Errorf("chat codec: body does not open %s: %s", chatKindKey, domain.ChatKind)
 	}
 	var exchanges []domain.SieveBlock

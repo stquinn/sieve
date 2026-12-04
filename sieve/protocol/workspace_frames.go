@@ -254,8 +254,8 @@ type ContainerDeletedFrame struct {
 }
 
 // NewContainerDeletedFrame builds the reconciliation broadcast for one container.
-func NewContainerDeletedFrame(uuid, kind string) ContainerDeletedFrame {
-	return ContainerDeletedFrame{Type: TypeContainerDeleted, UUID: uuid, Kind: kind}
+func NewContainerDeletedFrame(uuid string, kind domain.ContainerKind) ContainerDeletedFrame {
+	return ContainerDeletedFrame{Type: TypeContainerDeleted, UUID: uuid, Kind: string(kind)}
 }
 
 // ContainerSavedFrame is NEWS: the CONTENT of the container it names has just
@@ -285,8 +285,8 @@ type ContainerSavedFrame struct {
 }
 
 // NewContainerSavedFrame builds the saved broadcast for one container.
-func NewContainerSavedFrame(uuid, kind string, version int) ContainerSavedFrame {
-	return ContainerSavedFrame{Type: TypeContainerSaved, UUID: uuid, Kind: kind, Version: version}
+func NewContainerSavedFrame(uuid string, kind domain.ContainerKind, version int) ContainerSavedFrame {
+	return ContainerSavedFrame{Type: TypeContainerSaved, UUID: uuid, Kind: string(kind), Version: version}
 }
 
 // ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it
@@ -312,7 +312,7 @@ type ContainerUpdatedFrame struct {
 // NewContainerUpdatedFrame builds the broadcast of what c now is; created is
 // true when the write it follows made c.
 func NewContainerUpdatedFrame(c domain.Container, created bool) ContainerUpdatedFrame {
-	return ContainerUpdatedFrame{Type: TypeContainerUpdated, UUID: c.UUID(), Kind: c.ContainerKind(),
+	return ContainerUpdatedFrame{Type: TypeContainerUpdated, UUID: c.UUID(), Kind: string(c.Kind()),
 		Name: c.Name(), Meta: maps.Clone(c.Meta().All()), Created: created}
 }
 

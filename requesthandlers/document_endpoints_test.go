@@ -10,9 +10,7 @@ import (
 
 	"sieve/sieve"
 	"sieve/sieve/ai"
-	"sieve/sieve/block"
 	"sieve/sieve/domain"
-	"sieve/sieve/editor"
 	"sieve/sieve/services"
 	"sieve/store/filestore"
 )
@@ -35,10 +33,8 @@ func newDocumentEndpointServer(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
-	if err != nil {
-		t.Fatalf("NewDocumentService: %v", err)
-	}
+	rig := newContainerRig(t, fs, 0)
+	ds, es := rig.ds, rig.es
 	state, err := services.NewStateService(fs, "", nil)
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
@@ -47,14 +43,15 @@ func newDocumentEndpointServer(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	if err != nil {
 		t.Fatalf("NewPromptService: %v", err)
 	}
-	es := editor.NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
 	sp := &sieve.ServiceProvider{Store: fs, Documents: ds, State: state, Prompts: prompts, Editor: es}
 
 	saved := make(chan savedFact, 4)
 	r := chi.NewRouter()
 	(&EditorHandler{
-		ServiceProvider:    sp,
-		EmitContainerSaved: func(uuid, kind string, version int) { saved <- savedFact{uuid, kind, version} },
+		ServiceProvider: sp,
+		EmitContainerSaved: func(uuid string, kind domain.ContainerKind, version int) {
+			saved <- savedFact{uuid, string(kind), version}
+		},
 	}).RegisterPaths(r)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
@@ -203,7 +200,7 @@ func TestDocumentSave_AnnouncesAPromptSaveAsAContainerFact(t *testing.T) {
 
 	select {
 	case got := <-saved:
-		if got.uuid != "prompt:ask" || got.kind != domain.TabKindPrompt {
+		if got.uuid != "prompt:ask" || got.kind != string(domain.TabKindPrompt) {
 			t.Errorf("announced %q, a %q; want prompt:ask — the uuid the editor holds — a prompt", got.uuid, got.kind)
 		}
 		// A prompt addendum is a plain file with no metadata, so there is no

@@ -55,10 +55,12 @@ type SetPresentingFrame struct {
 }
 
 // RetryBlockJobFrame re-runs the job of one block that failed or was interrupted: a block of a note,
-// an exchange of a chat, or a block nested in an answer. It is not answered; the block arrives
-// again as a block-attrs-updated, PENDING. It is refused with an error frame when the container
-// holds no such block or refuses it: a chat refuses an exchange that has an answer or is being
-// answered.
+// an exchange of a chat, a block nested in an answer, or a page of a notebook, whose job is its
+// transcription. It is not answered; the block arrives again as a block-attrs-updated, PENDING. It
+// is refused with an error frame when the container holds no such block or refuses it, or the
+// block's kind refuses to run its job now: a chat refuses an exchange that has an answer or is being
+// answered; a notebook refuses a block of a page's transcript and a page being transcribed; a page is
+// refused while nothing is configured to transcribe it.
 type RetryBlockJobFrame struct {
 	Type string `json:"type"`
 	ID   string `json:"id" doc:"the block whose job re-runs"`

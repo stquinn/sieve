@@ -223,9 +223,9 @@ func TestPageImages_AKeptImageReachesAnOpenNotebookAsItsPageUpdated(t *testing.T
 		page int
 		want []string
 	}{
-		{"page 1 drawn", 0, []string{"updated " + page(1).String() + " status= image=true name="}},
+		{"page 1 drawn", 0, []string{"updated " + page(1).String() + " status=COMPLETE image=true name="}},
 		{"page 1 asked again", 0, nil},
-		{"page 2 drawn", 1, []string{"updated " + page(2).String() + " status= image=true name="}},
+		{"page 2 drawn", 1, []string{"updated " + page(2).String() + " status=COMPLETE image=true name="}},
 	} {
 		rig.image(step.page)
 		if got := heard.take(); !slices.Equal(got, step.want) {

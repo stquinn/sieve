@@ -63,10 +63,8 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
-	if err != nil {
-		t.Fatalf("NewDocumentService: %v", err)
-	}
+	rig := newContainerRig(t, fs, 0)
+	ds, es, notebooks, chats, containers := rig.ds, rig.es, rig.notebooks, rig.chats, rig.containers
 	state, err := services.NewStateService(fs, "", nil)
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
@@ -75,27 +73,12 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	if err != nil {
 		t.Fatalf("NewTemplates: %v", err)
 	}
-	notebooks, err := services.NewNotebookService(fs, block.NewNotebookCodec())
-	if err != nil {
-		t.Fatalf("NewNotebookService: %v", err)
-	}
-	es := editor.NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
-	es.SetNotebooks(notebooks)
-	notebooks.SetChangeListener(es)
-	chats, err := services.NewChatService(fs, block.NewChatCodec(block.GlobalRegistry()))
-	if err != nil {
-		t.Fatalf("NewChatService: %v", err)
-	}
-	es.SetChats(chats)
-	containers := services.NewContainers(fs, ds, chats, notebooks)
-	es.SetContainers(containers)
 	jobs := services.NewJobTracker()
 	transitions := &atomic.Int32{}
 	jobs.Notify = func() { transitions.Add(1) }
 	es.SetJobs(jobs)
 	engine := services.NewJobEngine(map[string]int{block.CategoryAI: 1}, 1, jobs)
 	es.SetEngine(engine)
-	t.Cleanup(es.CloseAll)
 	inkSvc := ink.NewInkService(state, notebooks, ink.NewNoteStaging(t.TempDir()), nil, holdingRadio{}, nil)
 	t.Cleanup(inkSvc.Stop)
 	nodes := editor.NewRouter(editor.NewNotesSource(ds), editor.NewChatSource(chats), ink.NewNotebooks(inkSvc))
@@ -917,7 +900,7 @@ func TestContainerTab_OpensServesItsAssetAndClosesWithoutFiling(t *testing.T) {
 		}
 	}
 	tabs := sp.State.LoadSession().Tabs
-	if len(tabs) != 1 || tabs[0].ID != uuid || tabs[0].Kind != domain.NotebookKind || tabs[0].IsDocument() {
+	if len(tabs) != 1 || tabs[0].ID != uuid || tabs[0].Kind != string(domain.NotebookKind) || tabs[0].IsDocument() {
 		t.Fatalf("session tabs = %+v, want the container's tab, saved with its kind", tabs)
 	}
 	if _, body := do(t, http.MethodGet, srv.URL+"/ui/views/tabs", "", ""); !strings.Contains(body, `data-tab-kind="digital-note"`) {
@@ -1079,7 +1062,7 @@ func TestTabStrip_NotebookTabsCarryTheirOwnMenus(t *testing.T) {
 		t.Errorf("an untitled notebook's tab reads %q", tab.DisplayName)
 	}
 	session := sp.State.LoadSession()
-	session.Tabs = append(session.Tabs, domain.Tab{ID: "v-live", Kind: ink.KindLive, DisplayName: "Live"})
+	session.Tabs = append(session.Tabs, domain.Tab{ID: "v-live", Kind: string(ink.KindLive), DisplayName: "Live"})
 	if err := sp.State.SaveSession(session); err != nil {
 		t.Fatal(err)
 	}
@@ -1193,8 +1176,8 @@ func TestChatsSidebar_SaysWhenEachChatLastChanged(t *testing.T) {
 	id := ident.New()
 	var v chatsSidebarView
 	v.show([]domain.Candidate{
-		{URI: domain.NewContainerAddress(id).String(), Title: "Parser error taxonomy", Kind: domain.ChatKind, Modified: "2026-11-24T08:00:00+02:00"},
-		{URI: domain.NewContainerAddress(ident.New()).String(), Title: "Undated", Kind: domain.ChatKind},
+		{URI: domain.NewContainerAddress(id).String(), Title: "Parser error taxonomy", Kind: string(domain.ChatKind), Modified: "2026-11-24T08:00:00+02:00"},
+		{URI: domain.NewContainerAddress(ident.New()).String(), Title: "Undated", Kind: string(domain.ChatKind)},
 	}, domain.Session{OpenFolders: []string{chatsTreeID}}, now)
 	var out strings.Builder
 	if err := h.Tmpl.ExecuteTemplate(&out, "chats_sidebar.html", v); err != nil {
@@ -1216,7 +1199,7 @@ func TestChatsSidebar_GroupsTheChatsByTheDayTheyLastChanged(t *testing.T) {
 	zone := time.FixedZone("reader", 2*60*60)
 	now := time.Date(2026, time.November, 27, 9, 30, 0, 0, zone)
 	hit := func(title, modified string) domain.Candidate {
-		return domain.Candidate{URI: domain.NewContainerAddress(ident.New()).String(), Title: title, Kind: domain.ChatKind, Modified: modified}
+		return domain.Candidate{URI: domain.NewContainerAddress(ident.New()).String(), Title: title, Kind: string(domain.ChatKind), Modified: modified}
 	}
 	today, todayEarlier := hit("This morning", "2026-11-27T07:05:00Z"), hit("Just after midnight", "2026-11-26T22:30:00Z")
 	yesterday := hit("From yesterday", "2026-11-26T12:00:00+02:00")
@@ -1300,7 +1283,7 @@ func TestChatRenameAndDescribe_NameTheChatWhereverItIsShown(t *testing.T) {
 	}
 	id := chat.UUID()
 	session := sp.State.LoadSession()
-	session.Tabs = append(session.Tabs, domain.Tab{ID: id, Kind: domain.ChatKind, DisplayName: chat.Name()})
+	session.Tabs = append(session.Tabs, domain.Tab{ID: id, Kind: string(domain.ChatKind), DisplayName: chat.Name()})
 	if err := sp.State.SaveSession(session); err != nil {
 		t.Fatal(err)
 	}
@@ -1385,7 +1368,7 @@ func TestChatCreate_MakesAChatAndATabThatIsNeverABuffer(t *testing.T) {
 		t.Fatalf("new chat: %d %s", status, body)
 	}
 	tabs := sp.State.LoadSession().Tabs
-	if len(tabs) != 1 || tabs[0].Kind != domain.ChatKind || tabs[0].IsDocument() || tabs[0].DisplayName != "Untitled chat" {
+	if len(tabs) != 1 || tabs[0].Kind != string(domain.ChatKind) || tabs[0].IsDocument() || tabs[0].DisplayName != "Untitled chat" {
 		t.Fatalf("session tabs = %+v, want the chat's tab", tabs)
 	}
 	id := tabs[0].ID
@@ -1409,7 +1392,7 @@ func TestChatCreate_MakesAChatAndATabThatIsNeverABuffer(t *testing.T) {
 		!strings.Contains(body[open:tag], "text-tn-teal") || strings.Contains(body[open:tag], "bg-") {
 		t.Errorf("the CHAT tag is drawn as %s", body[open:tag])
 	}
-	if made := readUntil(t, ws, protocol.TypeContainerUpdated, 2*time.Second); made["uuid"] != id || made["kind"] != domain.ChatKind || made["created"] != true {
+	if made := readUntil(t, ws, protocol.TypeContainerUpdated, 2*time.Second); made["uuid"] != id || made["kind"] != string(domain.ChatKind) || made["created"] != true {
 		t.Errorf("container-updated = %v, want the chat made", made)
 	}
 
@@ -1451,7 +1434,7 @@ func TestChatDelete_RemovesTheChatItsFilesAndItsTab(t *testing.T) {
 	if err := sp.Editor.Open(id); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if kind, open := sp.Editor.ContainerKind(id); !open || kind != domain.ChatKind {
+	if kind, open := sp.Editor.ContainerKind(id); !open || kind != string(domain.ChatKind) {
 		t.Fatalf("the chat is not open: %q, %v", kind, open)
 	}
 	note, err := sp.Documents.New()
@@ -1490,7 +1473,7 @@ func TestChatDelete_RemovesTheChatItsFilesAndItsTab(t *testing.T) {
 			t.Error("the chat's tab survived")
 		}
 	}
-	if gone := readUntil(t, ws, protocol.TypeContainerDeleted, 2*time.Second); gone["uuid"] != id || gone["kind"] != domain.ChatKind {
+	if gone := readUntil(t, ws, protocol.TypeContainerDeleted, 2*time.Second); gone["uuid"] != id || gone["kind"] != string(domain.ChatKind) {
 		t.Errorf("container-deleted = %v, want the chat", gone)
 	}
 }
@@ -1546,7 +1529,7 @@ func TestMetaPanel_ShowsAChatsMeta(t *testing.T) {
 			}
 			id := chat.UUID()
 			tc.shape(t, id)
-			if err := sp.State.SaveSession(domain.Session{Tabs: []domain.Tab{{ID: id, Kind: domain.ChatKind, DisplayName: "x"}}}); err != nil {
+			if err := sp.State.SaveSession(domain.Session{Tabs: []domain.Tab{{ID: id, Kind: string(domain.ChatKind), DisplayName: "x"}}}); err != nil {
 				t.Fatal(err)
 			}
 			wants := append([]string{
@@ -1596,7 +1579,7 @@ func TestMetaPanel_ListsAChatsAssetsReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := sp.State.SaveSession(domain.Session{Tabs: []domain.Tab{{ID: id, Kind: domain.ChatKind, DisplayName: "x"}}}); err != nil {
+	if err := sp.State.SaveSession(domain.Session{Tabs: []domain.Tab{{ID: id, Kind: string(domain.ChatKind), DisplayName: "x"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := sp.Editor.Open(id); err != nil {

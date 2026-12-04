@@ -183,7 +183,7 @@ func (b *WorkspaceBroadcast) LibraryChanged(changes []store.Change) {
 // ContainerDeleted tells every workspace socket that container uuid, of kind,
 // is gone — see protocol.ContainerDeletedFrame. It satisfies
 // services.ContainerEvents and ink.Invalidator.
-func (b *WorkspaceBroadcast) ContainerDeleted(uuid, kind string) {
+func (b *WorkspaceBroadcast) ContainerDeleted(uuid string, kind domain.ContainerKind) {
 	b.Send(protocol.NewContainerDeletedFrame(uuid, kind))
 }
 
@@ -192,7 +192,7 @@ func (b *WorkspaceBroadcast) ContainerDeleted(uuid, kind string) {
 // satisfies services.ContainerEvents. A version is sent once and in order: a
 // version no newer than one already sent for uuid sends nothing. Version 0, a
 // container that keeps no version, is always sent.
-func (b *WorkspaceBroadcast) ContainerSaved(uuid, kind string, version int) {
+func (b *WorkspaceBroadcast) ContainerSaved(uuid string, kind domain.ContainerKind, version int) {
 	if version > 0 {
 		b.savedMu.Lock()
 		sent := b.saved[uuid]

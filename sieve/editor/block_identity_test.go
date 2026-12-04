@@ -13,8 +13,8 @@ import (
 // Open mints handles for handle-less prose into the shadow's Doc, so the shadow
 // is the single source of identity (load-through-shadow then returns real ids).
 func TestOpen_MintsHandlelessProseIntoShadow(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 
 	doc, _ := ds.New()
 	doc.SetBody([]byte("Just some prose with no handle."))
@@ -36,8 +36,8 @@ func TestOpen_MintsHandlelessProseIntoShadow(t *testing.T) {
 // Re-opening a doc whose prose handle was already persisted keeps the SAME id —
 // minting only fills empty handles, so identity is stable across reopen.
 func TestOpen_PersistedHandleSurvivesReopen(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 
 	doc, _ := ds.New()
 	doc.SetBody([]byte("Stable prose."))
@@ -68,8 +68,8 @@ func TestOpen_MigratesLegacyBlockIDs(t *testing.T) {
 	resetRegistry()
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 
 	doc, _ := ds.New()
 	doc.SetBody([]byte("<!--s:pr-aaaa-->\nProse.\n<!--/s:pr-aaaa-->\n\n" +
@@ -101,10 +101,10 @@ func TestOpen_MigratesLegacyBlockIDs(t *testing.T) {
 // address taken from this document — including a block id a dispatched job is
 // holding — would stop resolving.
 func TestOpen_MigrationPersistsImmediately(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
+	ds, st := newTestDocumentService(t)
 	// A long debounce: if the migration only armed the timer, nothing would be on
 	// disk yet and this test would catch it.
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), time.Hour)
+	es := newTestEditor(t, ds, st, time.Hour)
 
 	doc, _ := ds.New()
 	doc.SetBody([]byte("<!--s:pr-aaaa-->\nProse.\n<!--/s:pr-aaaa-->"))
@@ -133,8 +133,8 @@ func TestOpen_MigrationPersistsImmediately(t *testing.T) {
 // shadow (same minted ids, no reload), so load-through-shadow and the WS share
 // one identity. (The HTTP load ensures-open before the WS connection does.)
 func TestOpen_Idempotent_ReusesShadow(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 
 	doc, _ := ds.New()
 	doc.SetBody([]byte("Some prose."))
@@ -162,8 +162,8 @@ func TestOpen_Idempotent_ReusesShadow(t *testing.T) {
 // Load-through-shadow: FrontendBlocks returns the OPEN shadow's blocks, so the
 // minted prose handle reaches the client as a real data-id (sync cache seeded).
 func TestFrontendBlocks_ReturnsShadowMintedIDs(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 
 	doc, _ := ds.New()
 	doc.SetBody([]byte("Prose needing a handle."))
@@ -186,8 +186,8 @@ func TestFrontendBlocks_ReturnsShadowMintedIDs(t *testing.T) {
 }
 
 func TestFrontendBlocks_ClosedDocReturnsFalse(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	if _, ok := es.FrontendBlocks("not-open"); ok {
 		t.Fatal("expected ok=false for an unopened uuid")
 	}

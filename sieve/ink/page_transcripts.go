@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"sieve/ident"
@@ -32,160 +31,112 @@ type DiagramDrawer interface {
 	Render(source string) ([]byte, error)
 }
 
-// TranscriptStatus is whether a page has a transcript, and of which key.
-type TranscriptStatus string
-
-const (
-	// TranscriptNone is a page with no transcript kept.
-	TranscriptNone TranscriptStatus = "none"
-	// TranscriptReady is a page whose transcript is of the key the page has now.
-	TranscriptReady TranscriptStatus = "ready"
-	// TranscriptStale is a page whose only transcript is of a key it no longer has, or that was
-	// written on since it was transcribed.
-	TranscriptStale TranscriptStatus = "stale"
-	// TranscriptRunning is a page a job is transcribing.
-	TranscriptRunning TranscriptStatus = "running"
-	// TranscriptFailed is a page whose last transcription failed; it may still hold an earlier transcript.
-	TranscriptFailed TranscriptStatus = "failed"
-)
+// PageJobs is what the transcripts need of whatever runs blocks' jobs: a page's transcription is
+// the page's job (InkPageKind.DescribeJob), run whether its notebook is open or not.
+// editor.EditorService implements it.
+type PageJobs interface {
+	// RetryBlockJob makes block id of container uuid PENDING and dispatches its job, or says why it
+	// may not run.
+	RetryBlockJob(uuid, id string) error
+	// RecoverJobs runs again the job of every block of container uuid left DISPATCHED with no run
+	// behind it.
+	RecoverJobs(uuid string)
+}
 
 // TranscriptNoDrawer is what the transcriber is told when a page could not be transcribed because nothing
 // connected could draw it.
 const TranscriptNoDrawer = "Nothing is open that can draw this page. Open Sieve's window and transcribe it again."
 
-// Transcript is what is known of the transcript of one page of a note.
-type Transcript struct {
-	Page   link.ID
-	Status TranscriptStatus
-	// Key is the page key the transcript is of; "" with TranscriptNone.
-	Key string
-	// Blocks are the transcript, in the page's order; nil with TranscriptNone.
-	Blocks []domain.SieveBlock
-	// Running is a transcript of the page under way.
-	Running bool
-	// Failed is what went wrong the last time the page was transcribed, "" when nothing did.
-	Failed string
-}
-
-// PageTranscripts makes the transcripts of synced notes' pages on demand and keeps each in its page
-// of the notebook: transcript, transcript_key (the page key it is of) and transcript_status,
-// with transcript_error after a failure, each written through NotebookService.Update. The SVG
-// of each PlantUML diagram in a transcript is the asset transcript-{P}-{K}-{block id}.svg, saved
-// before the Update that names it and deleted once its page no longer holds it. A page is transcribed
-// by one job in the AI pool, at most one per page at a time: its image is drawn, the transcriber
-// transcribes it, and its parts become blocks — a text part the prose blocks the document codec
-// parses its markdown into, a diagram part a diagram block, a PlantUML one drawn here so that it
-// shows.
+// PageTranscripts is the transcription of synced notes' pages. A page's transcription is the
+// page's job: job describes it for InkPageKind, and the job framework claims, runs, applies and
+// reports it, writing the page through NotebookService, so a page's status is its job status
+// (InkPageKind). The job draws the page's image, has the transcriber transcribe it and makes its parts
+// blocks — a text part the prose blocks the document codec parses its markdown into, a diagram part a
+// diagram block, a PlantUML one drawn here so that it shows — kept in the page as its transcript,
+// with transcript_key the page key it is of. The SVG of each PlantUML diagram in a transcript is the
+// asset transcript-{P}-{K}-{block id}.svg, saved before the write that names it and deleted once its
+// page no longer holds it.
 //
-// A page is also transcribed without being asked when it is due (PageTranscripts.due) and
-// domain.InkSettings.AutoTranscribes: when its note settles, a page written on since the note was last
-// handed on, and one whose transcript is out of date (NoteSettled); and a page the reader stays on
-// (PageViewed). It is safe for concurrent use.
+// It also decides which pages are due a transcript and asks for them (PageJobs.RetryBlockJob) without
+// being asked, while domain.InkSettings.AutoTranscribes: when its note settles, a page written on
+// since the note was last handed on, and one whose transcript is out of date (NoteSettled); and a
+// page the reader stays on (PageViewed). It is safe for concurrent use.
 type PageTranscripts struct {
 	notes       *InkService
 	images      PageImager
 	transcriber PageTranscriber
 	drawer      DiagramDrawer
 	codec       *block.DocumentCodec
-	engine      *services.JobEngine
-
-	mu sync.Mutex
-	// running is by container and page: a transcript under way in this Sieve.
-	running map[string]bool
+	jobs        PageJobs
 }
 
-// NewPageTranscripts keeps the transcripts of notes's pages, drawn by images, transcribed by transcriber, their
-// PlantUML diagrams drawn by drawer, their text parsed by codec, transcribed in jobs on engine. A nil
-// drawer leaves every PlantUML diagram undrawn.
+// NewPageTranscripts transcribes notes's pages, drawn by images, transcribed by transcriber, their
+// PlantUML diagrams drawn by drawer, their text parsed by codec, each as its page's job run by jobs.
+// A nil drawer leaves every PlantUML diagram undrawn.
 func NewPageTranscripts(notes *InkService, images PageImager, transcriber PageTranscriber, drawer DiagramDrawer,
-	codec *block.DocumentCodec, engine *services.JobEngine) *PageTranscripts {
-	return &PageTranscripts{notes: notes, images: images, transcriber: transcriber, drawer: drawer, codec: codec, engine: engine,
-		running: map[string]bool{}}
+	codec *block.DocumentCodec, jobs PageJobs) *PageTranscripts {
+	return &PageTranscripts{notes: notes, images: images, transcriber: transcriber, drawer: drawer, codec: codec, jobs: jobs}
 }
 
-// Transcribe starts transcribing page of the Digital Note in container uuid, unless a transcript of it
-// is under way, and answers what is then known of its transcript. A page whose transcript is of the
-// key it has now runs no job: it is set ready if it is not. While no AI is configured it is
-// ErrNoTranscriber and nothing is stored on the page. A container that is not a Digital Note, or a
-// page it does not have, is ErrNoSuchPage.
-func (r *PageTranscripts) Transcribe(uuid string, page link.ID) (Transcript, error) {
-	index, key, err := r.page(uuid, page)
-	if err != nil {
-		return Transcript{}, err
-	}
+// admit is ErrNoTranscriber while no AI is configured, and otherwise nil.
+func (r *PageTranscripts) admit() error {
 	if r.transcriber.Tier() == domain.TierDumb {
-		return Transcript{}, ErrNoTranscriber
+		return ErrNoTranscriber
 	}
-	st := r.state(uuid, page, key)
-	if st.Running {
-		return st, nil
+	return nil
+}
+
+// ask asks for page of the Digital Note in container uuid to be transcribed. A page whose
+// transcript is of the key it has now runs no job, and is COMPLETE if it is not and is not being
+// transcribed; a page being transcribed starts nothing; any other has its job run
+// (PageJobs.RetryBlockJob). While no AI is configured it is ErrNoTranscriber and nothing is stored
+// on the page. A container that is not a Digital Note, or a page it does not have, is
+// ErrNoSuchPage.
+func (r *PageTranscripts) ask(uuid string, page link.ID) error {
+	_, key, err := r.page(uuid, page)
+	if err != nil {
+		return err
 	}
-	if st.Status != TranscriptNone && st.Key == key {
-		if err := r.notes.updatePage(uuid, page, func(pg *domain.SieveBlock) {
-			if pg.StringAttr(AttrTranscriptStatus) != string(TranscriptRunning) {
-				pg.Attrs[AttrTranscriptStatus] = string(TranscriptReady)
-				delete(pg.Attrs, AttrTranscriptError)
-			}
-		}); err != nil {
-			return Transcript{}, err
+	if err := r.admit(); err != nil {
+		return err
+	}
+	if pg, ok := r.notes.storedPage(uuid, page); ok && r.current(pg, key) {
+		kind := NewInkPageKind()
+		if status := kind.Status(&pg); status == block.BlockStatusComplete || status == block.BlockStatusDispatched {
+			return nil
 		}
-		return r.state(uuid, page, key), nil
-	}
-	id := uuid + "/" + page.String()
-	r.mu.Lock()
-	if r.running[id] {
-		r.mu.Unlock()
-		return r.state(uuid, page, key), nil
-	}
-	r.running[id] = true
-	r.mu.Unlock()
-	if err := r.notes.updatePage(uuid, page, func(pg *domain.SieveBlock) {
-		pg.Attrs[AttrTranscriptStatus] = string(TranscriptRunning)
-		delete(pg.Attrs, AttrTranscriptError)
-	}); err != nil {
-		r.mu.Lock()
-		delete(r.running, id)
-		r.mu.Unlock()
-		return Transcript{}, err
-	}
-	drawn := key
-	r.engine.Submit(services.JobDescriptor{
-		Category: block.CategoryAI,
-		Meta: domain.JobInfo{JobID: "transcribe-page:" + id, DocID: uuid,
-			Label: fmt.Sprintf("Transcribing %s, page %d", r.noteName(uuid), index+1)},
-		Work: func() (any, error) {
-			at, err := r.transcribe(uuid, page)
-			if at != "" {
-				drawn = at
+		return r.notes.updatePage(uuid, page, func(pg *domain.SieveBlock) {
+			if kind.Status(pg) != block.BlockStatusDispatched {
+				pg.Attrs["status"] = block.BlockStatusComplete
+				delete(pg.Attrs, "error")
 			}
-			return nil, err
-		},
-		OnFinished: func(any) {
-			r.finished(uuid, page, drawn)
-		},
-		OnError: func(err error) {
-			logger.Warn("ink: transcript a page failed", "container", uuid, "page", page.String(), "err", err.Error())
-			r.failed(uuid, page, drawn, r.failure(err))
-			r.finished(uuid, page, drawn)
-		},
-	})
-	return r.state(uuid, page, key), nil
+		})
+	}
+	if err := r.jobs.RetryBlockJob(uuid, page.String()); err != nil && !errors.Is(err, block.ErrJobRunning) {
+		return err
+	}
+	return nil
+}
+
+// current reports whether page, whose key is key now, has a transcript of that key.
+func (r *PageTranscripts) current(page domain.SieveBlock, key string) bool {
+	return NewInkPageKind().Transcribed(&page) && page.StringAttr(AttrTranscriptKey) == key
 }
 
 // settledDrawWait bounds the drawing of a settled note's first due page, which tells whether
-// anything connected can draw its pages before any of them is submitted.
+// anything connected can draw its pages before any of them is asked for.
 const settledDrawWait = 30 * time.Second
 
 var _ SettledNoteListener = (*PageTranscripts)(nil)
 
-// NoteSettled transcribes the due pages of the Digital Note in container uuid, which has settled, that
-// were written on since seq since or have a transcript that is out of date. A page never transcribed and
-// not written on since is left for its reader (PageViewed), so writing in an old notebook does not
-// transcribe the whole of it. It does nothing, and answers true, while no AI is configured or pages are not transcribed without
-// being asked. It answers false, submitting nothing, when the note's first due page cannot be drawn
-// now, nothing connected being able to draw it or the drawing not ending in time, so that the note
-// stays due and no page is marked failed. It also answers false when a page written on since then is
-// being transcribed already, which may have drawn it before it was written on.
+// NoteSettled asks for the due pages of the Digital Note in container uuid, which has settled, that
+// were written on since seq since or wait to be transcribed again (PENDING). A page never transcribed
+// and not written on since is left for its reader (PageViewed), so writing in an old notebook does not
+// transcribe the whole of it. It does nothing, and answers true, while no AI is configured or pages are
+// not transcribed without being asked. It answers false, asking for nothing, when the note's first due
+// page cannot be drawn now, nothing connected being able to draw it or the drawing not ending in time,
+// so that the note stays due and no page is marked failed. It also answers false when a page written
+// on since then is being transcribed already, which may have drawn it before it was written on.
 func (r *PageTranscripts) NoteSettled(uuid string, since uint32) bool {
 	if !r.automatic() {
 		return true
@@ -196,14 +147,15 @@ func (r *PageTranscripts) NoteSettled(uuid string, since uint32) bool {
 		return errors.Is(err, ErrNoSuchPage)
 	}
 	note, written := ReadStrokeBasedNote(uuid, log), r.writtenSince(log, since)
+	kind := NewInkPageKind()
 	var due []int
 	done := true
 	for i, at := range note.Pages() {
-		if written[at.ID] && r.isRunning(uuid, at.ID) {
+		if written[at.ID] && r.running(uuid, at.ID) {
 			done = false
 			continue
 		}
-		if status, ok := r.due(uuid, note, i); ok && (written[at.ID] || status == TranscriptStale) {
+		if pg, ok := r.due(uuid, note, i); ok && (written[at.ID] || kind.Status(&pg) == block.BlockStatusPending) {
 			due = append(due, i)
 		}
 	}
@@ -218,22 +170,22 @@ func (r *PageTranscripts) NoteSettled(uuid string, since uint32) bool {
 	for _, i := range due {
 		page := note.Pages()[i].ID
 		logger.Info("ink: transcribing a settled note's page", "container", uuid, "page", page.String())
-		if _, err := r.Transcribe(uuid, page); err != nil {
+		if err := r.ask(uuid, page); err != nil {
 			logger.Warn("ink: transcribing a settled note's page", "container", uuid, "page", page.String(), "err", err.Error())
 		}
 	}
 	return done
 }
 
-// isRunning reports whether a transcript of page of the note in container uuid is under way here.
-func (r *PageTranscripts) isRunning(uuid string, page link.ID) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.running[uuid+"/"+page.String()]
+// running reports whether page of the note in container uuid is being transcribed: its job is
+// DISPATCHED.
+func (r *PageTranscripts) running(uuid string, page link.ID) bool {
+	pg, ok := r.notes.storedPage(uuid, page)
+	return ok && pg.Status() == block.BlockStatusDispatched
 }
 
 // PageViewed is page of the Digital Note in container uuid having been looked at for a while: it is
-// transcribed when it is due and pages are transcribed without being asked. A page written on in a note
+// asked for when it is due and pages are transcribed without being asked. A page written on in a note
 // that has not settled since is left for NoteSettled, so a page is not transcribed half written. A
 // container that is not a Digital Note, or a page it does not have, is ErrNoSuchPage.
 func (r *PageTranscripts) PageViewed(uuid string, page link.ID) error {
@@ -255,8 +207,7 @@ func (r *PageTranscripts) PageViewed(uuid string, page link.ID) error {
 		if since, writing := r.notes.beingWritten(uuid); writing && r.writtenSince(log, since)[page] {
 			return nil
 		}
-		_, err = r.Transcribe(uuid, page)
-		return err
+		return r.ask(uuid, page)
 	}
 	return fmt.Errorf("%w: %s has no page %s", ErrNoSuchPage, uuid, page)
 }
@@ -287,84 +238,158 @@ func (r *PageTranscripts) writtenSince(log []byte, since uint32) map[link.ID]boo
 }
 
 // due reports whether the page at index i of note, the note in container uuid, is due a transcript
-// without being asked, and its stored transcript status: it has ink, no transcript of it is under way,
-// and that status is absent or stale. A ready page costs nothing, and a failed one waits until it is
-// written on (InkPageKind.MarkDue) or someone asks. A page the notebook does not hold yet is not due, since
-// its transcript could not be kept.
-func (r *PageTranscripts) due(uuid string, note *StrokeBasedNote, i int) (TranscriptStatus, bool) {
+// without being asked, with the page as stored: it has ink and waits to be transcribed
+// (InkPageKind.Due). A transcribed page costs nothing, one being transcribed is not due, and a failed
+// one waits until it is written on (InkPageKind.MarkDue) or someone asks. A page the notebook does not
+// hold yet is not due, since its transcript could not be kept.
+func (r *PageTranscripts) due(uuid string, note *StrokeBasedNote, i int) (domain.SieveBlock, bool) {
 	if len(note.Strokes(i)) == 0 {
-		return "", false
+		return domain.SieveBlock{}, false
 	}
-	page := note.Pages()[i].ID
-	if r.isRunning(uuid, page) {
-		return "", false
+	pg, ok := r.notes.storedPage(uuid, note.Pages()[i].ID)
+	if !ok || !NewInkPageKind().Due(&pg) {
+		return domain.SieveBlock{}, false
 	}
-	pg, ok := r.notes.storedPage(uuid, page)
-	if !ok {
-		return "", false
-	}
-	status := TranscriptStatus(pg.StringAttr(AttrTranscriptStatus))
-	return status, status == "" || status == TranscriptStale
+	return pg, true
 }
 
 // Copy is what a document made from the transcript of page of the Digital Note in container uuid
-// holds and is called: the transcript's blocks, ready or stale, and "{the note's name} — page {n}".
-// A page with no transcript is an error; a container that is not a Digital Note, or a page it does
-// not have, is ErrNoSuchPage.
+// holds and is called: the transcript's blocks, of the page as it is or as it was, and "{the note's
+// name} — page {n}". A page with no transcript is an error; a container that is not a Digital Note, or
+// a page it does not have, is ErrNoSuchPage.
 func (r *PageTranscripts) Copy(uuid string, page link.ID) (string, []domain.SieveBlock, error) {
-	index, key, err := r.page(uuid, page)
+	index, _, err := r.page(uuid, page)
 	if err != nil {
 		return "", nil, err
 	}
-	st := r.state(uuid, page, key)
-	if st.Status == TranscriptNone {
+	kind := NewInkPageKind()
+	pg, ok := r.notes.storedPage(uuid, page)
+	if !ok || !kind.Transcribed(&pg) {
 		return "", nil, fmt.Errorf("ink: page %s of %s has no transcript", page, uuid)
 	}
-	return fmt.Sprintf("%s — page %d", r.noteName(uuid), index+1), st.Blocks, nil
+	var blocks []domain.SieveBlock
+	for _, b := range kind.Children(&pg) {
+		blocks = append(blocks, *b)
+	}
+	return fmt.Sprintf("%s — page %d", r.noteName(uuid), index+1), blocks, nil
 }
 
-// transcribe is the job's work: the page is drawn, transcribed and made blocks, and the transcript
-// kept. It answers the key the page was drawn at, "" when it was not drawn.
-func (r *PageTranscripts) transcribe(uuid string, page link.ID) (string, error) {
-	index, _, err := r.page(uuid, page)
+// pageTranscript is what a page's job found: the transcript's blocks, of the page at key; or, with
+// current, that the page's transcript is of the key it has now and nothing was transcribed.
+type pageTranscript struct {
+	key     string
+	blocks  []domain.SieveBlock
+	current bool
+}
+
+// job is the transcription of page, a page of the Digital Note in container uuid, as the page's job
+// (InkPageKind.DescribeJob), in the AI pool and named for the note and the page. Its Work is
+// transcribe, failing in words the transcriber can act on (failure); its Apply lands the transcript
+// on the page at the key it was drawn at, COMPLETE; once that, or the failure, is written, its
+// Settled deletes the SVGs the page held before and holds no longer and sets the page due again
+// (InkPageKind.MarkDue) when it was written on while it was transcribed.
+func (r *PageTranscripts) job(uuid string, page domain.SieveBlock) *block.ProcessorJob {
+	id, err := link.ParseID(page.ID)
 	if err != nil {
-		return "", err
+		return nil
+	}
+	label := "Transcribing " + r.noteName(uuid)
+	index, drawn, err := r.page(uuid, id)
+	if err == nil {
+		label = fmt.Sprintf("%s, page %d", label, index+1)
+	}
+	held := block.GlobalRegistry().HeldAssets(page, domain.NewContainerAddress(uuid))
+	return &block.ProcessorJob{
+		Category: block.CategoryAI,
+		Label:    label,
+		Work: func() (any, error) {
+			found, err := r.transcribe(uuid, id)
+			if found.key != "" {
+				drawn = found.key
+			}
+			if err != nil {
+				logger.Warn("ink: transcribing a page failed", "container", uuid, "page", id.String(), "err", err.Error())
+				return nil, errors.New(r.failure(err))
+			}
+			return found, nil
+		},
+		Apply: func(result any, blk *domain.SieveBlock) {
+			if found, _ := result.(pageTranscript); !found.current {
+				blk.SetElements(AttrTranscript, domain.Elements(found.blocks))
+				blk.Attrs[AttrTranscriptKey] = found.key
+			}
+			blk.Attrs["status"] = block.BlockStatusComplete
+			delete(blk.Attrs, "error")
+		},
+		Settled: func() { r.settled(uuid, id, drawn, held) },
+	}
+}
+
+// transcribe is the work of the job of page of uuid: the page is drawn, transcribed and made blocks.
+// A page whose transcript is of the key it has now is not drawn or transcribed. What it found names
+// the key the page was drawn at, "" when it was not drawn.
+func (r *PageTranscripts) transcribe(uuid string, page link.ID) (pageTranscript, error) {
+	index, key, err := r.page(uuid, page)
+	if err != nil {
+		return pageTranscript{}, err
+	}
+	if pg, ok := r.notes.storedPage(uuid, page); ok && r.current(pg, key) {
+		return pageTranscript{key: key, current: true}, nil
+	}
+	if err := r.admit(); err != nil {
+		return pageTranscript{}, err
 	}
 	img, err := r.images.Image(context.Background(), uuid, index)
 	if err != nil {
-		return "", err
+		return pageTranscript{}, err
 	}
+	found := pageTranscript{key: img.Key}
 	transcript, err := r.transcriber.TranscribePage(uuid, img.Address)
 	if err != nil {
-		return img.Key, err
+		return found, err
 	}
-	blocks, err := r.blocks(uuid, page, img.Key, transcript)
-	if err != nil {
-		return img.Key, err
-	}
-	return img.Key, r.keep(uuid, page, img.Key, blocks)
+	found.blocks, err = r.blocks(uuid, page, img.Key, transcript)
+	return found, err
 }
 
-// finished is the job on page of uuid over, its status already written: the page is due again when
-// its key has moved from drawn, the key the job drew.
-func (r *PageTranscripts) finished(uuid string, page link.ID, drawn string) {
+// settled is what follows the written end of the job on page of uuid, which drew it at drawn and
+// held the assets held before: each transcript SVG of the page it held and holds no longer is
+// deleted, and the page is due again when its key has moved from drawn.
+func (r *PageTranscripts) settled(uuid string, page link.ID, drawn string, held []string) {
+	if stored, ok := r.notes.storedPage(uuid, page); ok {
+		r.dropSuperseded(uuid, page, held, stored)
+	}
 	if _, key, err := r.page(uuid, page); err == nil && key != drawn {
 		if err := r.notes.updatePage(uuid, page, NewInkPageKind().MarkDue); err != nil {
 			logger.Warn("ink: marking a page due", "container", uuid, "page", page.String(), "err", err.Error())
 		}
 	}
-	r.mu.Lock()
-	delete(r.running, uuid+"/"+page.String())
-	r.mu.Unlock()
 }
 
-// failed writes failure as the outcome of the job on page of uuid.
-func (r *PageTranscripts) failed(uuid string, page link.ID, drawn, failure string) {
-	if err := r.notes.updatePage(uuid, page, func(pg *domain.SieveBlock) {
-		pg.Attrs[AttrTranscriptStatus] = string(TranscriptFailed)
-		pg.Attrs[AttrTranscriptError] = failure
-	}); err != nil {
-		logger.Warn("ink: keeping a page's failure", "container", uuid, "page", page.String(), "err", err.Error())
+// dropSuperseded deletes each transcript SVG of page of uuid among held that stored, the page as
+// stored now, holds no longer.
+func (r *PageTranscripts) dropSuperseded(uuid string, page link.ID, held []string, stored domain.SieveBlock) {
+	gone := map[string]bool{}
+	for _, asset := range held {
+		if strings.HasPrefix(asset, r.assetKey(page, "")) {
+			gone[asset] = true
+		}
+	}
+	for _, asset := range block.GlobalRegistry().HeldAssets(stored, domain.NewContainerAddress(uuid)) {
+		delete(gone, asset)
+	}
+	if len(gone) == 0 {
+		return
+	}
+	nb, err := r.notes.notebooks.Load(uuid)
+	if err != nil {
+		logger.Warn("ink: removing a superseded transcript's diagrams", "container", uuid, "err", err.Error())
+		return
+	}
+	for asset := range gone {
+		if err := r.notes.notebooks.DeleteAsset(nb, asset); err != nil {
+			logger.Warn("ink: removing a superseded transcript's diagram", "container", uuid, "asset", asset, "err", err.Error())
+		}
 	}
 }
 
@@ -458,67 +483,6 @@ func (r *PageTranscripts) notDrawn(err error) error {
 	return errors.New("PlantUML could not draw this diagram")
 }
 
-// keep keeps blocks as the transcript of page of uuid at key, ready, in one Update, and then deletes
-// the SVGs the page held before and holds no longer. A page the note no longer holds keeps nothing.
-func (r *PageTranscripts) keep(uuid string, page link.ID, key string, blocks []domain.SieveBlock) error {
-	self := domain.NewContainerAddress(uuid)
-	registry := block.GlobalRegistry()
-	before := map[string]bool{}
-	if pg, ok := r.notes.storedPage(uuid, page); ok {
-		for _, held := range registry.HeldAssets(pg, self) {
-			before[held] = true
-		}
-	}
-	nb, err := r.notes.notebooks.Update(uuid, func(nb *domain.Notebook) {
-		nb.EditPage(page.String(), func(pg *domain.SieveBlock) {
-			pg.SetElements(AttrTranscript, domain.Elements(blocks))
-			pg.Attrs[AttrTranscriptKey] = key
-			pg.Attrs[AttrTranscriptStatus] = string(TranscriptReady)
-			delete(pg.Attrs, AttrTranscriptError)
-		})
-	})
-	if err != nil {
-		return fmt.Errorf("ink: keeping the transcript of page %s of %s: %w", page, uuid, err)
-	}
-	if pg, ok := r.notes.storedPage(uuid, page); ok {
-		for _, held := range registry.HeldAssets(pg, self) {
-			delete(before, held)
-		}
-	}
-	for asset := range before {
-		if !strings.HasPrefix(asset, r.assetKey(page, "")) {
-			continue
-		}
-		if err := r.notes.notebooks.DeleteAsset(nb, asset); err != nil {
-			logger.Warn("ink: removing a superseded transcript's diagram", "container", uuid, "asset", asset, "err", err.Error())
-		}
-	}
-	return nil
-}
-
-// state is what is known of the transcript of page of uuid, whose key is key now, as its page holds it.
-// A transcript of key is ready even in a page stored as stale.
-func (r *PageTranscripts) state(uuid string, page link.ID, key string) Transcript {
-	st := Transcript{Page: page, Status: TranscriptNone}
-	if pg, ok := r.notes.storedPage(uuid, page); ok {
-		st.Failed = pg.StringAttr(AttrTranscriptError)
-		if kind := NewInkPageKind(); kind.Transcribed(&pg) {
-			st.Key = pg.StringAttr(AttrTranscriptKey)
-			for _, b := range kind.Children(&pg) {
-				st.Blocks = append(st.Blocks, *b)
-			}
-			st.Status = TranscriptStale
-			if st.Key == key {
-				st.Status = TranscriptReady
-			}
-		}
-	}
-	r.mu.Lock()
-	st.Running = r.running[uuid+"/"+page.String()]
-	r.mu.Unlock()
-	return st
-}
-
 // page is the index of page in the note in uuid as it stands now, and the page's key.
 func (r *PageTranscripts) page(uuid string, page link.ID) (int, string, error) {
 	log, err := r.notes.noteLog(uuid)
@@ -555,11 +519,13 @@ func (r *PageTranscripts) assetKey(page link.ID, key string) string {
 
 // Reconcile is the pass made when a library opens, over every Digital Note in it: a page with a
 // transcript-{page}-{key}.json file of an older Sieve and no transcript of its own takes the file's
-// blocks, ids and all, and its key, ready when that key is the page's now and otherwise stale, the file
-// at the page's key preferred; once that is stored, the page's files are deleted, as they are for a page
-// that has its transcript already. A file that does not parse, or names a page the note does not have, is
-// logged and left. A page with an image file and no image gets it, a page left running by a Sieve
-// that stopped goes due again, and a stale page whose transcript is of its key now is ready. A note needing none of that is not read past its content file.
+// blocks, ids and all, and its key, COMPLETE when that key is the page's now and otherwise PENDING, the
+// file at the page's key preferred; once that is stored, the page's files are deleted, as they are for a
+// page that has its transcript already. A file that does not parse, or names a page the note does not
+// have, is logged and left. A page with an image file and no image gets it, and a PENDING page whose
+// transcript is of its key now is COMPLETE. A note with a page left being transcribed by a Sieve that
+// stopped has its jobs recovered (PageJobs.RecoverJobs). A note needing none of that is not read past
+// its content file.
 func (r *PageTranscripts) Reconcile() {
 	found, err := r.notes.notebooks.Find(nil)
 	if err != nil {
@@ -579,12 +545,20 @@ func (r *PageTranscripts) reconcile(uuid string) error {
 	if err != nil {
 		return err
 	}
+	kind := NewInkPageKind()
 	pages := map[string]domain.SieveBlock{}
-	need := false
+	need, stuck := false, false
 	for _, pg := range nb.Pages() {
 		pages[pg.ID] = pg
-		status := TranscriptStatus(pg.StringAttr(AttrTranscriptStatus))
-		need = need || status == TranscriptRunning || status == TranscriptStale
+		switch kind.Status(&pg) {
+		case block.BlockStatusDispatched:
+			stuck = true
+		case block.BlockStatusPending:
+			need = true
+		}
+	}
+	if stuck {
+		defer r.jobs.RecoverJobs(uuid)
 	}
 	files := map[string][]string{}
 	images := map[string][]string{}
@@ -627,7 +601,7 @@ func (r *PageTranscripts) reconcile(uuid string) error {
 		if at := slices.Index(names, "transcript-"+id+"-"+keys[id]+".json"); at > 0 {
 			names[0], names[at] = names[at], names[0]
 		}
-		has := NewInkPageKind().Transcribed(&pg)
+		has := kind.Transcribed(&pg)
 		for _, name := range names {
 			kept, ok := r.readKept(nb, name)
 			if !ok {
@@ -638,15 +612,15 @@ func (r *PageTranscripts) reconcile(uuid string) error {
 				continue
 			}
 			has = true
-			status := TranscriptStale
+			status := block.BlockStatusPending
 			if kept.Key == keys[id] {
-				status = TranscriptReady
+				status = block.BlockStatusComplete
 			}
 			blocks := kept.blocks()
 			steps = append(steps, func(p *domain.SieveBlock) {
 				p.SetElements(AttrTranscript, blocks)
 				p.Attrs[AttrTranscriptKey] = kept.Key
-				p.Attrs[AttrTranscriptStatus] = string(status)
+				p.Attrs["status"] = status
 			})
 		}
 		if found := images[id]; len(found) > 0 {
@@ -659,24 +633,10 @@ func (r *PageTranscripts) reconcile(uuid string) error {
 			address := domain.NewLeafAddress(uuid, name).String()
 			steps = append(steps, func(p *domain.SieveBlock) { p.Attrs[AttrPageImage] = address })
 		}
-		r.mu.Lock()
-		running := r.running[uuid+"/"+id]
-		r.mu.Unlock()
-		if pg.StringAttr(AttrTranscriptStatus) == string(TranscriptRunning) && !running {
+		if key := keys[id]; key != "" && kind.Status(&pg) == block.BlockStatusPending && r.current(pg, key) {
 			steps = append(steps, func(p *domain.SieveBlock) {
-				if p.StringAttr(AttrTranscriptStatus) != string(TranscriptRunning) {
-					return
-				}
-				delete(p.Attrs, AttrTranscriptStatus)
-				if NewInkPageKind().Transcribed(p) {
-					p.Attrs[AttrTranscriptStatus] = string(TranscriptStale)
-				}
-			})
-		}
-		if key := keys[id]; key != "" && pg.StringAttr(AttrTranscriptStatus) == string(TranscriptStale) && pg.StringAttr(AttrTranscriptKey) == key {
-			steps = append(steps, func(p *domain.SieveBlock) {
-				if p.StringAttr(AttrTranscriptStatus) == string(TranscriptStale) && p.StringAttr(AttrTranscriptKey) == key {
-					p.Attrs[AttrTranscriptStatus] = string(TranscriptReady)
+				if kind.Status(p) == block.BlockStatusPending && r.current(*p, key) {
+					p.Attrs["status"] = block.BlockStatusComplete
 				}
 			})
 		}

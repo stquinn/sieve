@@ -39,7 +39,7 @@ func (fakeProc) MarkdownRepresentation(domain.SieveBlock, string) string { retur
 
 // fakePageProc is a fake of the page kind a notebook holds, registered under
 // domain.PageKind: a parent of the elements under its transcript, which the
-// client is always told its name, transcript and transcript status and error of.
+// client is always told its name, transcript, job status and error of.
 type fakePageProc struct{ fakeProc }
 
 func (fakePageProc) Children(blk *domain.SieveBlock) []*domain.SieveBlock {
@@ -47,7 +47,7 @@ func (fakePageProc) Children(blk *domain.SieveBlock) []*domain.SieveBlock {
 }
 
 func (fakePageProc) SteadyAttrs() map[string]interface{} {
-	return map[string]interface{}{"name": "", fakePageTranscript: []interface{}{}, "transcript_status": "", "transcript_error": ""}
+	return map[string]interface{}{"name": "", fakePageTranscript: []interface{}{}, "status": BlockStatusComplete, "error": ""}
 }
 
 // fakePageTranscript is the attr a fakePageProc page holds its elements under.

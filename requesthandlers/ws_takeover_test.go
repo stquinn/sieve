@@ -68,32 +68,53 @@ func newTestFileStore(t *testing.T) *filestore.FileStore {
 	return fs
 }
 
-// newWsTestServerOver is newWsTestServerWithJobs over the store fs.
-func newWsTestServerOver(t *testing.T, debounce time.Duration, jobs JobsSource, fs store.Store) (*httptest.Server, *sieve.ServiceProvider, *WsHandler, string) {
+// containerRig is the services of every kind of container over one store, and an editor over them,
+// wired as the composition root wires them: the editor opens what services.Containers says a uuid
+// names, writes each container through its own service and hears every notebook write. Its
+// sessions are closed when the test ends.
+type containerRig struct {
+	ds         *services.DocumentService
+	chats      *services.ChatService
+	notebooks  *services.NotebookService
+	containers *services.Containers
+	es         *editor.EditorService
+}
+
+// newContainerRig is the containerRig over fs; debounce is the editor's autosave, 0 the default.
+func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration) containerRig {
 	t.Helper()
 	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
-	es := editor.NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), debounce)
-	st, err := services.NewStateService(fs, "", nil)
-	if err != nil {
-		t.Fatalf("NewStateService: %v", err)
-	}
 	notebooks, err := services.NewNotebookService(fs, block.NewNotebookCodec())
 	if err != nil {
 		t.Fatalf("NewNotebookService: %v", err)
 	}
-	es.SetNotebooks(notebooks)
-	notebooks.SetChangeListener(es)
 	chats, err := services.NewChatService(fs, block.NewChatCodec(block.GlobalRegistry()))
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
-	es.SetChats(chats)
 	containers := services.NewContainers(fs, ds, chats, notebooks)
+	es := editor.NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), debounce)
+	es.SetChats(chats)
+	es.SetNotebooks(notebooks)
 	es.SetContainers(containers)
-	sp := &sieve.ServiceProvider{Store: fs, Documents: ds, Notebooks: notebooks, Chats: chats, Containers: containers, Editor: es, State: st}
+	notebooks.SetChangeListener(es)
+	t.Cleanup(es.CloseAll)
+	return containerRig{ds: ds, chats: chats, notebooks: notebooks, containers: containers, es: es}
+}
+
+// newWsTestServerOver is newWsTestServerWithJobs over the store fs.
+func newWsTestServerOver(t *testing.T, debounce time.Duration, jobs JobsSource, fs store.Store) (*httptest.Server, *sieve.ServiceProvider, *WsHandler, string) {
+	t.Helper()
+	rig := newContainerRig(t, fs, debounce)
+	es, ds := rig.es, rig.ds
+	st, err := services.NewStateService(fs, "", nil)
+	if err != nil {
+		t.Fatalf("NewStateService: %v", err)
+	}
+	sp := &sieve.ServiceProvider{Store: fs, Documents: rig.ds, Notebooks: rig.notebooks, Chats: rig.chats, Containers: rig.containers, Editor: es, State: st}
 	// The composition root's own wiring, minus the settings read: every producer
 	// the app registers, spelling switched on, and the editor observing the engine
 	// back. Registration goes through the root's own method so a producer added

@@ -124,3 +124,43 @@ func TestNotebookMigrator_Meta(t *testing.T) {
 		})
 	}
 }
+
+// A page holding the state of its transcription in transcript_status and
+// transcript_error holds it in its job status: running is DISPATCHED, ready
+// COMPLETE, stale PENDING and failed ERROR with the failure its error; a state
+// it does not know leaves the page with no job, and a page holding neither is
+// as it was. The pages given are never changed.
+func TestNotebookMigrator_Pages(t *testing.T) {
+	transcript := Elements{NewSieveBlock("prose", "019a0000-0000-7000-8000-000000000011", map[string]interface{}{"content": "kept"})}
+	for _, tc := range []struct {
+		name    string
+		attrs   map[string]interface{}
+		want    map[string]interface{}
+		changed bool
+	}{
+		{"never transcribed", map[string]interface{}{"name": "1"}, map[string]interface{}{"name": "1"}, false},
+		{"already migrated", map[string]interface{}{"status": "PENDING", "transcript_key": "k"}, map[string]interface{}{"status": "PENDING", "transcript_key": "k"}, false},
+		{"running", map[string]interface{}{"transcript_status": "running"}, map[string]interface{}{"status": "DISPATCHED"}, true},
+		{"ready", map[string]interface{}{"transcript_status": "ready", "transcript_key": "k", "transcript": transcript},
+			map[string]interface{}{"status": "COMPLETE", "transcript_key": "k", "transcript": transcript}, true},
+		{"stale", map[string]interface{}{"transcript_status": "stale", "transcript_key": "k", "transcript": transcript},
+			map[string]interface{}{"status": "PENDING", "transcript_key": "k", "transcript": transcript}, true},
+		{"failed", map[string]interface{}{"transcript_status": "failed", "transcript_error": "The model timed out."},
+			map[string]interface{}{"status": "ERROR", "error": "The model timed out."}, true},
+		{"an error and no state", map[string]interface{}{"transcript_error": "left"}, map[string]interface{}{}, true},
+		{"a state it does not know", map[string]interface{}{"transcript_status": "none"}, map[string]interface{}{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			given := SieveBlock{ID: notebookTestPage2, Kind: PageKind, Attrs: maps.Clone(tc.attrs)}
+			other := SieveBlock{ID: notebookTestPage1, Kind: PageKind, Attrs: map[string]interface{}{"name": "other"}}
+			pages := []SieveBlock{other, given}
+			got, changed := NotebookMigrator{}.Pages(pages)
+			if changed != tc.changed || len(got) != 2 || !reflect.DeepEqual(got[1].Attrs, tc.want) || !reflect.DeepEqual(got[0], other) {
+				t.Errorf("changed %t, pages %v\nwant %t, %v", changed, got, tc.changed, tc.want)
+			}
+			if !reflect.DeepEqual(pages[1].Attrs, tc.attrs) {
+				t.Error("Pages changed what it was given")
+			}
+		})
+	}
+}

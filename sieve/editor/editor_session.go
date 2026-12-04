@@ -35,7 +35,8 @@ type session interface {
 	admitRetry(id string) error
 
 	// save writes what the session holds to its store; reason names the write in
-	// the log. A session that holds no jobs writes nothing.
+	// the log. A session that holds no jobs writes nothing; a notebook's writes
+	// only what its pages' jobs changed.
 	save(es *EditorService, reason string) error
 
 	// blocks is what the session holds, as copies.
@@ -54,7 +55,7 @@ type session interface {
 	traits() domain.ContainerTraits
 
 	// containerKind is the kind of the session's container
-	// (domain.Container.ContainerKind), or a node's kind.
+	// (domain.Container.Kind), or a node's kind.
 	containerKind(es *EditorService) string
 
 	// name is what the session's container is called (domain.Container.Name);
@@ -109,7 +110,7 @@ func (d documentSession) traits() domain.ContainerTraits {
 // and false when it no longer loads.
 func (d documentSession) containerKind(es *EditorService) string {
 	if doc, ok := d.stored(es); ok {
-		return doc.ContainerKind()
+		return string(doc.Kind())
 	}
 	return ""
 }
@@ -189,7 +190,7 @@ func (c chatSession) traits() domain.ContainerTraits {
 	return domain.ContainerTraits{HoldsText: true, ReadOnly: true}
 }
 
-func (c chatSession) containerKind(*EditorService) string { return domain.ChatKind }
+func (c chatSession) containerKind(*EditorService) string { return string(domain.ChatKind) }
 
 // name is the chat's name as stored now; "" when it no longer loads.
 func (c chatSession) name(es *EditorService) string {
@@ -230,9 +231,12 @@ func (c chatSession) close(es *EditorService, reason string) {
 func (c chatSession) reload(*EditorService) error { return nil }
 
 // notebookSession is a notebook open for reading: a ShadowNotebook, whose
-// blocks are the notebook's pages. A notebook is written by its service alone,
-// so the session holds no jobs, saves nothing and writes nothing on close; what
-// the service writes reaches it through reload.
+// blocks are the notebook's pages and whose jobs are its pages' jobs. A
+// notebook is written by its service alone: the session is never saved whole,
+// and its save, made when a job is claimed or settles and on close, stores
+// only what the job protocol wrote to the pages (ShadowNotebook.Unstored)
+// through NotebookService.Update, onto the notebook as stored. What the service
+// writes reaches the session through reload.
 type notebookSession struct {
 	shadow *block.ShadowNotebook
 	// abilities are what an AI can do with the notebook, fixed when it opened.
@@ -246,17 +250,39 @@ func (n notebookSession) document() (*block.ShadowDocument, error) {
 	return nil, fmt.Errorf("uuid %q is a notebook, %w", n.shadow.UUID(), ErrNotDocument)
 }
 
-func (n notebookSession) jobs() (block.JobHolder, error) {
-	_, err := n.document()
-	return nil, err
+func (n notebookSession) jobs() (block.JobHolder, error) { return n.shadow, nil }
+
+// admitRetry refuses a block a page holds: only a page's job runs again. A
+// page being transcribed is refused by the shadow's Requeue, under the lock
+// that claims it.
+func (n notebookSession) admitRetry(id string) error {
+	if n.shadow.IndexOfBlock(id) >= 0 {
+		return nil
+	}
+	if page, held := n.shadow.SnapshotHolder(id); held {
+		return fmt.Errorf("notebook %s: %q is held by page %s, and only a page's job runs", n.shadow.UUID(), id, page.ID)
+	}
+	return nil
 }
 
-func (n notebookSession) admitRetry(string) error {
-	_, err := n.document()
-	return err
+// save stores the job protocol's writes to the pages not yet stored, in one
+// NotebookService.Update; saves of one notebook never interleave.
+func (n notebookSession) save(es *EditorService, reason string) error {
+	return n.shadow.WithSaveLock(func() error {
+		edit, writes := n.shadow.Unstored()
+		if writes == 0 {
+			return nil
+		}
+		uuid := n.shadow.UUID()
+		if _, err := es.notebooks.Update(uuid, edit); err != nil {
+			logger.Warn("editor: notebook save failed", "uuid", uuid, "source", reason, "err", err)
+			return err
+		}
+		n.shadow.Stored(writes)
+		logger.Info("editor: saved notebook pages", "uuid", uuid, "source", reason, "writes", writes)
+		return nil
+	})
 }
-
-func (n notebookSession) save(*EditorService, string) error { return nil }
 
 func (n notebookSession) blocks() []domain.SieveBlock { return n.shadow.SnapshotBlocks() }
 
@@ -270,7 +296,9 @@ func (n notebookSession) traits() domain.ContainerTraits {
 	return domain.ContainerTraits{HoldsText: true, ReadOnly: true}
 }
 
-func (n notebookSession) containerKind(*EditorService) string { return domain.NotebookKind }
+func (n notebookSession) containerKind(*EditorService) string {
+	return string(domain.NotebookKind)
+}
 
 func (n notebookSession) name(*EditorService) string { return n.shadow.Name() }
 
@@ -278,7 +306,10 @@ func (n notebookSession) version(*EditorService) (int, bool) { return n.shadow.V
 
 func (n notebookSession) meta(*EditorService) map[string]string { return n.shadow.Meta() }
 
-func (n notebookSession) close(*EditorService, string) {}
+// close stores what a job wrote to the pages and is not yet stored.
+func (n notebookSession) close(es *EditorService, reason string) {
+	_ = n.save(es, reason)
+}
 
 // reload loads the notebook through its service, has the shadow adopt it, and
 // tells each change of a page Adopt returns, in its order, to the client through

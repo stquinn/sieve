@@ -31,7 +31,7 @@ func TestNotebookCodec_EveryGoldenReadsAndIsWrittenInItsShape(t *testing.T) {
 		{"diary", 2, nil},
 		{"whiteboard", 1, nil},
 	} {
-		want, err := os.ReadFile(filepath.Join("testdata", "notebooks", tc.golden+".block"))
+		want, err := os.ReadFile(filepath.Join("testdata", "notebooks", tc.golden+".notebook"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -40,7 +40,7 @@ func TestNotebookCodec_EveryGoldenReadsAndIsWrittenInItsShape(t *testing.T) {
 			path   string
 			legacy bool
 		}{
-			{"pages alone", filepath.Join("testdata", "notebooks", tc.golden+".block"), false},
+			{"pages alone", filepath.Join("testdata", "notebooks", tc.golden+".notebook"), false},
 			{"facts beside its pages", filepath.Join("testdata", "notebooks", "legacy", tc.golden+".block"), true},
 		} {
 			t.Run(tc.golden+"/"+shape.name, func(t *testing.T) {

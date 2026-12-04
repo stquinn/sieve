@@ -134,14 +134,14 @@ func (s *ServiceProvider) BlockServices() block.BlockServices {
 }
 
 // ContainerNamers returns the namer registered for each container node kind.
-func (s *ServiceProvider) ContainerNamers() map[string]domain.ContainerNamer {
+func (s *ServiceProvider) ContainerNamers() map[domain.ContainerKind]domain.ContainerNamer {
 	if s == nil {
 		return nil
 	}
-	namers := map[string]domain.ContainerNamer{}
+	namers := map[domain.ContainerKind]domain.ContainerNamer{}
 	if s.Editor != nil {
-		namers[string(domain.KindNote)] = s.Editor
-		namers[string(domain.KindBuffer)] = s.Editor
+		namers[domain.KindNote] = s.Editor
+		namers[domain.KindBuffer] = s.Editor
 	}
 	if s.ChatNamer != nil {
 		namers[domain.ChatKind] = s.ChatNamer
@@ -239,7 +239,7 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 		return
 	}
 	if migrated := s.Notebooks.MigrateStored(); migrated > 0 {
-		logger.Info("notebooks: migrated their facts to their .meta", "notebooks", migrated)
+		logger.Info("notebooks: migrated to the shape they are read in", "notebooks", migrated)
 	}
 	s.Chats, err = services.NewChatService(store, block.NewChatCodec(block.GlobalRegistry()))
 	if err != nil {
@@ -344,7 +344,7 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	// keeps.
 	s.ChatNamer = editor.NewChatNamer(s.Chats, s.AI, s.Engine, s.Jobs, s.State)
 	s.Editor.SetChatAnsweredListener(s.ChatNamer)
-	s.InkTranscripts = ink.NewPageTranscripts(s.Ink, s.InkImages, s.AI, s.Plantuml, block.NewDocumentCodec(block.GlobalRegistry()), s.Engine)
+	s.InkTranscripts = ink.NewPageTranscripts(s.Ink, s.InkImages, s.AI, s.Plantuml, block.NewDocumentCodec(block.GlobalRegistry()), s.Editor)
 	s.InkNamer.OnSettled(s.InkTranscripts)
 	for _, cmd := range s.CommandSet() {
 		s.Commands.Register(cmd)

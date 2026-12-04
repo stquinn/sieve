@@ -14,6 +14,11 @@ type ProcessorJob struct {
 	Label    string                                   // status-bar label — MUST be non-empty for a returned job
 	Work     func() (any, error)                      // the blocking backend call (e.g. an AI CLI)
 	Apply    func(result any, blk *domain.SieveBlock) // mutate blk.Attrs from Work's result
+	// Settled, when set, runs once the block's settled state — what Apply
+	// changed, or the framework's error — has been written to the block's
+	// container: the place for work that must follow the write, such as
+	// removing what the block held before and holds no longer.
+	Settled func()
 }
 
 // CategoryAI is the engine category for AI (claude CLI) work. It is

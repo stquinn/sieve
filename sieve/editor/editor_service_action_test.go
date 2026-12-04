@@ -19,8 +19,8 @@ func TestHandlePaste_stampsSmartPaste_onDetectionOnly(t *testing.T) {
 	resetRegistry()
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	es.SetLifecycleListener(&mockLifecycleListener{})
 
 	doc, _ := ds.New()
@@ -82,8 +82,8 @@ func newTestEditorServiceWithProseBlock(t *testing.T) (*EditorService, string) {
 	resetRegistry()
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	es.SetLifecycleListener(&mockLifecycleListener{})
 
 	// A prose block wrapping a native code fence — the classic TRANSFORM source.
@@ -182,7 +182,7 @@ func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			ds, fs := newTestDocumentService(t)
-			es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+			es := newTestEditor(t, ds, fs, 0)
 			es.SetLifecycleListener(&mockLifecycleListener{})
 			uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-3"))
 			if tc.stored != nil {
@@ -363,8 +363,8 @@ func TestDetectExtractions_onlyProseTakesAWholeExchange(t *testing.T) {
 	}
 
 	t.Run("Embed in Document replaces the exchange in place", func(t *testing.T) {
-		ds, _ := newTestDocumentService(t)
-		es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+		ds, st := newTestDocumentService(t)
+		es := newTestEditor(t, ds, st, 0)
 		es.SetLifecycleListener(&mockLifecycleListener{})
 		uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-3"))
 		if err := es.HandleBlockOp(uuid, block.BlockOp{

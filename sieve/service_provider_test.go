@@ -76,7 +76,7 @@ func TestServiceProvider_InitClosesAnEarlierRunsLiveTabs(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := state.LoadSession()
-	session.Tabs = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: "an-old-live-view", Kind: ink.KindLive}, {ID: "code", Kind: "code"}}
+	session.Tabs = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: "an-old-live-view", Kind: string(ink.KindLive)}, {ID: "code", Kind: "code"}}
 	session.ActiveIdx = 1
 	if err := state.SaveSession(session); err != nil {
 		t.Fatal(err)
@@ -124,7 +124,7 @@ func TestServiceProvider_TheSearchFindsDocumentsThenNotebooks(t *testing.T) {
 	for _, hit := range s.Search.Search(domain.SearchCriteria{Fields: name}) {
 		found = append(found, hit.Kind+" "+hit.Container())
 	}
-	if want := []string{"buffer " + buffer.UUID(), ink.KindDigitalNote + " " + c.UUID()}; !reflect.DeepEqual(found, want) {
+	if want := []string{"buffer " + buffer.UUID(), string(ink.KindDigitalNote) + " " + c.UUID()}; !reflect.DeepEqual(found, want) {
 		t.Errorf("everything by name: %v, want %v", found, want)
 	}
 	durable := s.Search.Search(domain.SearchCriteria{Terms: "budget", Fields: domain.SearchFields{domain.SearchSummary}, DurableOnly: true})
@@ -132,7 +132,7 @@ func TestServiceProvider_TheSearchFindsDocumentsThenNotebooks(t *testing.T) {
 		t.Errorf("durable only: %+v", durable)
 	}
 	target, err := s.Nodes.Target("sieve://" + c.UUID())
-	if err != nil || target.UUID != c.UUID() || target.Kind != ink.KindDigitalNote || target.Title != "Kitchen plans" {
+	if err != nil || target.UUID != c.UUID() || target.Kind != string(ink.KindDigitalNote) || target.Title != "Kitchen plans" {
 		t.Errorf("Target = %+v, %v", target, err)
 	}
 }

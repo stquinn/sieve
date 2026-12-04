@@ -177,8 +177,8 @@ func openInspectedDoc(t *testing.T, body string) (*InspectionEngine, *EditorServ
 // that must observe the BACKGROUND save an edit arms shortens.
 func openInspectedDocs(t *testing.T, spell *services.SpellService, debounce time.Duration, bodies ...string) (*InspectionEngine, *SpellInspector, *EditorService, []string) {
 	t.Helper()
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), debounce)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, debounce)
 	t.Cleanup(es.CloseAll)
 
 	uuids := make([]string, 0, len(bodies))

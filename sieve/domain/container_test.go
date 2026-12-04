@@ -78,7 +78,7 @@ func TestContainer_Contract(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		container Container
-		kind      string
+		kind      ContainerKind
 		called    string
 		about     string
 		blocks    []string
@@ -89,11 +89,11 @@ func TestContainer_Contract(t *testing.T) {
 		metaReaches bool
 	}{
 		{"a buffer", NewBuffer(storedDocument(t, st, WorkingCopy, "first\n\nsecond\n"), paragraphs),
-			string(KindBuffer), "Groceries", "Milk and eggs.", []string{"first", "second"}, []string{"list.txt"}, "display_name", "Groceries", true},
+			KindBuffer, "Groceries", "Milk and eggs.", []string{"first", "second"}, []string{"list.txt"}, "display_name", "Groceries", true},
 		{"a note", NewNote(storedDocument(t, st, LibraryCategory, "only\n"), paragraphs),
-			string(KindNote), "Groceries", "Milk and eggs.", []string{"only"}, []string{"list.txt"}, "display_name", "Groceries", true},
+			KindNote, "Groceries", "Milk and eggs.", []string{"only"}, []string{"list.txt"}, "display_name", "Groceries", true},
 		{"a document whose body will not parse", NewBuffer(storedDocument(t, st, WorkingCopy, "unparseable\n"), paragraphs),
-			string(KindBuffer), "Groceries", "Milk and eggs.", nil, []string{"list.txt"}, "display_name", "Groceries", true},
+			KindBuffer, "Groceries", "Milk and eggs.", nil, []string{"list.txt"}, "display_name", "Groceries", true},
 		{"a chat", NewChat(chatMS, []SieveBlock{question}),
 			ChatKind, "Planning", "Where to go.", []string{"q1"}, []string{"list.txt"}, "display_name", "Planning", false},
 		{"a notebook", nb,
@@ -108,8 +108,8 @@ func TestContainer_Contract(t *testing.T) {
 			for _, a := range c.Assets() {
 				assets = append(assets, a.Key())
 			}
-			if c.ContainerKind() != tc.kind || c.Name() != tc.called || c.Summary() != tc.about {
-				t.Errorf("a %s called %q about %q; want a %s called %q about %q", c.ContainerKind(), c.Name(), c.Summary(), tc.kind, tc.called, tc.about)
+			if c.Kind() != tc.kind || c.Name() != tc.called || c.Summary() != tc.about {
+				t.Errorf("a %s called %q about %q; want a %s called %q about %q", c.Kind(), c.Name(), c.Summary(), tc.kind, tc.called, tc.about)
 			}
 			if !slices.Equal(blocks, tc.blocks) || !slices.Equal(assets, tc.assets) {
 				t.Errorf("holds %v beside %v; want %v beside %v", blocks, assets, tc.blocks, tc.assets)

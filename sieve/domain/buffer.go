@@ -18,7 +18,7 @@ type Buffer struct {
 	s     store.MetaStorable
 	parse func(body string) ([]SieveBlock, error)
 	slug  string // key-derived short identifier, e.g. "buf-20240102-1504"
-	kind  DocumentKind
+	kind  ContainerKind
 }
 
 // NewBuffer constructs a Buffer over s and derives the slug once from the Store key.
@@ -69,10 +69,7 @@ func (b *Buffer) Versions() []store.VersionRef { return b.s.Versions() }
 func (b *Buffer) Storable() store.MetaStorable { return b.s }
 
 // Kind is the document's kind, KindBuffer.
-func (b *Buffer) Kind() DocumentKind { return b.kind }
-
-// ContainerKind is its Kind.
-func (b *Buffer) ContainerKind() string { return string(b.kind) }
+func (b *Buffer) Kind() ContainerKind { return b.kind }
 
 // Name is the display name its .meta holds; "" when it holds none.
 func (b *Buffer) Name() string { return b.Meta().DisplayName() }

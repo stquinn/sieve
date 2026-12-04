@@ -3,8 +3,8 @@
 // keyed by the container's kind — the noun the server reports for it. It is the
 // one place a kind decides a lens; nothing reads a kind from a uuid.
 //
-// A kind with no entry of its own is a block container whose kind has no lens,
-// and gets the fallback. A mount whose kind was never stated is a document's,
+// A kind with no entry of its own is a container whose kind has no lens of its
+// own, and gets the fallback. A mount whose kind was never stated is a document's,
 // the rule the session applies to a tab saved without one.
 
 import { ContractViolation } from '../contract/sieve-block.js'

@@ -127,7 +127,7 @@ func (c *ContainerLeaves) ContainerNode(container domain.Container) domain.NodeD
 	return domain.NodeDescriptor{
 		URI:     c.addr.String(),
 		ID:      container.UUID(),
-		Kind:    container.ContainerKind(),
+		Kind:    string(container.Kind()),
 		Title:   container.Name(),
 		Summary: container.Summary(),
 		Root:    c.owner.Root(),

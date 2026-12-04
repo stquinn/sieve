@@ -220,7 +220,8 @@ func (a *App) startup(ctx context.Context) {
 		return
 	}
 	fs.MoveFromMachineFolder(domain.Blocks)
-	fs.MoveFolder(domain.Blocks, domain.NotebookKind, domain.DigitalInk)
+	fs.MoveFolder(domain.Blocks, string(domain.NotebookKind), domain.DigitalInk)
+	fs.Retype(domain.NotebookCategories, store.TypeBlock, string(domain.NotebookKind), store.TypeNotebook)
 	a.ServiceProvider.Init(fs, a.storePath, a.themesFS)
 	a.Documents = a.ServiceProvider.Documents
 	a.Assets = a.ServiceProvider.Assets

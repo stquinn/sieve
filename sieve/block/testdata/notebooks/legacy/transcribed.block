@@ -5,8 +5,10 @@ note:
     pageAspect: 0.75
     pages:
         - bounds: fixed
+          createdAt: "2026-01-01T00:00:00Z"
           id: 019a0000-0000-7000-8000-000000000011
           image: sieve://019a0000-0000-7000-8000-0000000000f0/page-019a0000-0000-7000-8000-000000000011-f5ebbae77fa15fef.png
+          status: COMPLETE
           template: null
           transcript:
             - attrs:
@@ -48,7 +50,6 @@ note:
                 title: ""
               kind: diagram
           transcript_key: f5ebbae77fa15fef
-          transcript_status: ready
         - bounds: fixed
           id: 019a0000-0000-7000-8000-000000000012
           template: null

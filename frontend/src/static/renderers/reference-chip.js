@@ -70,7 +70,7 @@ export class ReferenceChip {
       e.stopPropagation()
       this.#activate()
     })
-    // A chip lives inside a read-only block container; it must never start a
+    // A chip is a read-only part of whatever shows it; it must never start a
     // drag or a selection.
     el.addEventListener('mousedown', (e) => e.preventDefault())
 

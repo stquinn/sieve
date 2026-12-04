@@ -20,8 +20,8 @@ import (
 func TestEditorService_Export_CallerOwnsFilter(t *testing.T) {
 	resetRegistry()
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 
 	doc, _ := ds.New()
 	doc.SetBody([]byte("prose stays\n\n```code\nid: co-1\nlanguage: go\nsource: x := 1\nstatus: COMPLETE\n```"))
@@ -66,8 +66,8 @@ func TestEditorService_Export_CallerOwnsFilter(t *testing.T) {
 func TestEditorService_Export_ImagesLeaveAsAddresses(t *testing.T) {
 	resetRegistry()
 	block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{}))
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 
 	doc, _ := ds.New()
 	uuid := doc.UUID()
@@ -140,8 +140,8 @@ func TestEditorService_Export_ConfluenceUATCorpus(t *testing.T) {
 	} {
 		block.RegisterProcessor(p)
 	}
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 
 	const corpus = "../block/testdata/confluence-uat.md"
 	raw, err := os.ReadFile(corpus)

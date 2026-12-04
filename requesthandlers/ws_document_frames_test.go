@@ -611,7 +611,7 @@ func TestWS_Notebook_LoadsItsPagesAndRefusesEdits(t *testing.T) {
 	send(t, conn, `{"type":"load","opId":"op-load"}`)
 	reply := readUntil(t, conn, protocol.TypeLoadContent, 2*time.Second)
 	blocks, _ := reply["blocks"].([]interface{})
-	if reply["kind"] != domain.NotebookKind || reply["uuid"] != uuid || len(blocks) != 1 || reply["version"] != float64(nb.Version()) {
+	if reply["kind"] != string(domain.NotebookKind) || reply["uuid"] != uuid || len(blocks) != 1 || reply["version"] != float64(nb.Version()) {
 		t.Fatalf("load = %v, want the notebook's one page at its version", reply)
 	}
 	if first, _ := blocks[0].(map[string]interface{}); first["id"] != notebookPageOnWire {
@@ -730,7 +730,7 @@ func TestWS_Chat_AnExchangeIsAskedAnsweredAndLoaded(t *testing.T) {
 	conn := dialWS(t, srv, uuid)
 	send(t, conn, `{"type":"load","opId":"op-load"}`)
 	empty := readUntil(t, conn, protocol.TypeLoadContent, 2*time.Second)
-	if blocks, _ := empty["blocks"].([]interface{}); empty["kind"] != domain.ChatKind || empty["uuid"] != uuid || len(blocks) != 0 {
+	if blocks, _ := empty["blocks"].([]interface{}); empty["kind"] != string(domain.ChatKind) || empty["uuid"] != uuid || len(blocks) != 0 {
 		t.Fatalf("load of a new chat = %v, want kind chat, no blocks", empty)
 	}
 
@@ -763,7 +763,7 @@ func TestWS_Chat_AnExchangeIsAskedAnsweredAndLoaded(t *testing.T) {
 	send(t, conn, `{"type":"load","opId":"op-reload"}`)
 	loaded := readUntil(t, conn, protocol.TypeLoadContent, 2*time.Second)
 	blocks, _ := loaded["blocks"].([]interface{})
-	if first, _ := blocks[0].(map[string]interface{}); loaded["kind"] != domain.ChatKind || len(blocks) != 1 || first["id"] != id {
+	if first, _ := blocks[0].(map[string]interface{}); loaded["kind"] != string(domain.ChatKind) || len(blocks) != 1 || first["id"] != id {
 		t.Errorf("load = %v, want the one exchange", loaded)
 	}
 	closeAndSettle(conn)
@@ -897,13 +897,13 @@ func TestDocumentContent_OneAnswerForEveryContainer(t *testing.T) {
 			"body": "# Raw\n", "mode": "markdown", "uuid": raw.UUID(), "kind": "buffer", "name": raw.Name(),
 			"scroll": 0.0, "version": float64(raw.Version())}, "mode", "markdown"},
 		{"a chat", chat.UUID(), map[string]interface{}{
-			"body": "", "mode": "wysiwyg", "uuid": chat.UUID(), "kind": domain.ChatKind, "name": "Planning",
+			"body": "", "mode": "wysiwyg", "uuid": chat.UUID(), "kind": string(domain.ChatKind), "name": "Planning",
 			"scroll": 0.0, "version": 0.0, "abilities": readOnly}, "display_name", "Planning"},
 		{"a notebook", nb.UUID(), map[string]interface{}{
-			"body": "", "mode": "wysiwyg", "uuid": nb.UUID(), "kind": domain.NotebookKind, "name": "Ideas",
+			"body": "", "mode": "wysiwyg", "uuid": nb.UUID(), "kind": string(domain.NotebookKind), "name": "Ideas",
 			"scroll": 0.0, "version": float64(nb.Version()), "blocks": 1, "abilities": readOnly}, "note_title", "Ideas"},
 		{"a notebook with neither a name nor a title", untitled.UUID(), map[string]interface{}{
-			"body": "", "mode": "wysiwyg", "uuid": untitled.UUID(), "kind": domain.NotebookKind, "name": domain.UntitledNotebook,
+			"body": "", "mode": "wysiwyg", "uuid": untitled.UUID(), "kind": string(domain.NotebookKind), "name": domain.UntitledNotebook,
 			"scroll": 0.0, "version": float64(untitled.Version()), "abilities": readOnly}, "note_title", ""},
 		{"a node", node, map[string]interface{}{
 			"body": "", "mode": "wysiwyg", "uuid": node, "kind": "test-node",

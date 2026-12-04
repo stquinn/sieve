@@ -34,3 +34,7 @@ var (
 	// Prompts holds each AI task's addendum. Scoped to the current host.
 	Prompts = store.Category{Key: "prompts", DisplayName: "Prompts", MetaEnabled: false, Isolation: store.Isolated}
 )
+
+// NotebookCategories are the categories a notebook can be in: DigitalInk, where it is born,
+// Blocks, where one was born before it, and every one a notebook can be moved to.
+var NotebookCategories = []store.Category{Blocks, DigitalInk, LibraryCategory, WorkingCopy}

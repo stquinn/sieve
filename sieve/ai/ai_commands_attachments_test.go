@@ -265,7 +265,7 @@ func TestAIFamily_SummaryAndTodo_ChatNoSelectionCarriesBodyInLabelledField(t *te
 		desc: domain.NodeDescriptor{
 			URI:   "sieve://chat-uuid-1",
 			ID:    "chat-uuid-1",
-			Kind:  domain.ChatKind,
+			Kind:  string(domain.ChatKind),
 			Title: "CQRS Chat",
 			Body:  chatBody,
 		},

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/ink/link"
 	"sieve/store/filestore"
@@ -134,7 +135,7 @@ func TestLoggedNotebook_ARebuildKeepsWhatSieveDerived(t *testing.T) {
 	}
 	nb := NewLoggedNotebook(note, Provenance{}).Notebook()
 	nb.EditPage(page(2).String(), func(pg *domain.SieveBlock) {
-		pg.Attrs[AttrTranscriptStatus] = string(TranscriptReady)
+		pg.Attrs["status"] = block.BlockStatusComplete
 		pg.Attrs[AttrPageImage] = "sieve://n/page.png"
 	})
 	stored := domain.NewNotebook(nil, nb.NotebookMeta(), nb.Pages())
@@ -142,7 +143,7 @@ func TestLoggedNotebook_ARebuildKeepsWhatSieveDerived(t *testing.T) {
 	note.Apply(pageRemove(page(2)))
 	note.Apply(pageAdd(page(3), 1, nil, link.BoundsFixed))
 	NewLoggedNotebook(note, Provenance{}).Rebuild(nb)
-	if pages := nb.Pages(); len(pages) != 2 || pages[1].Attrs[AttrTranscriptStatus] != nil {
+	if pages := nb.Pages(); len(pages) != 2 || pages[1].Attrs["status"] != nil {
 		t.Errorf("a removed page's derived attrs outlived it: %v", pages)
 	}
 
@@ -151,13 +152,13 @@ func TestLoggedNotebook_ARebuildKeepsWhatSieveDerived(t *testing.T) {
 	logged := NewLoggedNotebook(note, Provenance{})
 	logged.Rebuild(nb)
 	pages := nb.Pages()
-	if len(pages) != 3 || pages[2].ID != page(2).String() || pages[2].Attrs[AttrTranscriptStatus] != "ready" || pages[2].Attrs[AttrPageImage] != "sieve://n/page.png" {
+	if len(pages) != 3 || pages[2].ID != page(2).String() || pages[2].Attrs["status"] != block.BlockStatusComplete || pages[2].Attrs[AttrPageImage] != "sieve://n/page.png" {
 		t.Errorf("a kept page lost its derived attrs: %v", pages)
 	}
-	if pages[0].Attrs[AttrTranscriptStatus] != nil || pages[1].Attrs[AttrTranscriptStatus] != nil {
+	if pages[0].Attrs["status"] != nil || pages[1].Attrs["status"] != nil {
 		t.Errorf("another page took them: %v", pages)
 	}
-	if fresh := logged.Pages(nil); fresh[2].Attrs[AttrTranscriptStatus] != nil {
+	if fresh := logged.Pages(nil); fresh[2].Attrs["status"] != nil {
 		t.Errorf("a rebuild wrote into the log's own pages: %v", fresh[2].Attrs)
 	}
 }
@@ -193,7 +194,7 @@ type notebookGolden struct {
 
 // path is where the golden is kept.
 func (g notebookGolden) path() string {
-	return filepath.Join("..", "block", "testdata", "notebooks", g.name+".block")
+	return filepath.Join("..", "block", "testdata", "notebooks", g.name+".notebook")
 }
 
 // legacyPath is where the golden of the shape that held its facts beside its pages is kept.

@@ -139,33 +139,63 @@ func setPages(t testing.TB, notebooks *services.NotebookService, uuid string, pa
 	}
 }
 
-// openInEditor opens notebook uuid in an editor over st, the store notebooks is over, wired as the
-// composition root wires it: the editor opens the notebook through notebooks and hears every write
-// notebooks makes. What the editor raises, and the notebook updated as notebooks tells it, is heard
-// by the returned recorder.
+// openInEditor opens notebook uuid in an editor over st, the store notebooks is over (editorOver).
 func openInEditor(t *testing.T, st *filestore.FileStore, notebooks *services.NotebookService, uuid string) (*editor.EditorService, *heardLifecycle) {
 	t.Helper()
-	ds, err := services.NewDocumentService(st, block.NewDocumentCodec(block.GlobalRegistry()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	es := editor.NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
-	es.SetNotebooks(notebooks)
-	notebooks.SetChangeListener(es)
-	heard := &heardLifecycle{notebooks: notebooks}
-	es.SetLifecycleListener(heard)
-	notebooks.SetEvents(heard)
-	t.Cleanup(es.CloseAll)
+	es, heard := editorOver(t, st, notebooks)
 	if err := es.Open(uuid); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	return es, heard
 }
 
+// editorOver is an editor over st, the store notebooks is over, wired as the composition root wires
+// it: the editor opens every container st holds through services.Containers, writes notebooks
+// through notebooks and hears every write notebooks makes. What the
+// editor raises, and the notebook updated as notebooks tells it, is heard by the returned recorder.
+// Its jobs are settled and its sessions closed when the test ends.
+func editorOver(t *testing.T, st *filestore.FileStore, notebooks *services.NotebookService) (*editor.EditorService, *heardLifecycle) {
+	t.Helper()
+	ds, err := services.NewDocumentService(st, block.NewDocumentCodec(block.GlobalRegistry()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chats, err := services.NewChatService(st, block.NewChatCodec(block.GlobalRegistry()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	es := editor.NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	es.SetChats(chats)
+	es.SetNotebooks(notebooks)
+	es.SetContainers(services.NewContainers(st, ds, chats, notebooks))
+	notebooks.SetChangeListener(es)
+	heard := &heardLifecycle{notebooks: notebooks}
+	es.SetLifecycleListener(heard)
+	notebooks.SetEvents(heard)
+	t.Cleanup(func() {
+		es.WaitForJobs()
+		es.CloseAll()
+	})
+	return es, heard
+}
+
+// runTranscripts has transcripts' pages transcribed as their jobs, on engine, by an editor over st,
+// the store notebooks is over (editorOver), with the page kind registered transcribed by transcripts.
+// It answers the editor and what it raises.
+func runTranscripts(t *testing.T, st *filestore.FileStore, notebooks *services.NotebookService, engine *services.JobEngine,
+	transcripts *PageTranscripts) (*editor.EditorService, *heardLifecycle) {
+	t.Helper()
+	es, heard := editorOver(t, st, notebooks)
+	es.SetEngine(engine)
+	transcripts.jobs = es
+	block.RegisterProcessor(NewInkPageKind().TranscribedBy(transcripts))
+	return es, heard
+}
+
 // heardLifecycle records the lifecycle events an editor raises for an open notebook, and the
 // notebook updated as its service tells it, in order, one line each: "own name={name}
 // title={title} seq={note_synced_seq}" for the notebook itself, as stored when heard; "updated {page}
-// status={transcript status} image={whether it names an image} name={name}" for a page; "created
+// status={job status} image={whether it names an image} name={name}" for a page; "created
 // {kind} {id} {index}", "removed {id}", "replaced {old} {new}" and "order {ids}".
 type heardLifecycle struct {
 	notebooks *services.NotebookService
@@ -199,8 +229,8 @@ func (h *heardLifecycle) OnBlockCreated(_, kind, blockID string, _ map[string]in
 	h.add(fmt.Sprint("created ", kind, " ", blockID, " ", index))
 }
 
-func (h *heardLifecycle) ContainerSaved(string, string, int) {}
-func (h *heardLifecycle) ContainerDeleted(string, string)    {}
+func (h *heardLifecycle) ContainerSaved(string, domain.ContainerKind, int) {}
+func (h *heardLifecycle) ContainerDeleted(string, domain.ContainerKind)    {}
 
 func (h *heardLifecycle) ContainerUpdated(uuid string, _ bool) {
 	nb, err := h.notebooks.Load(uuid)
@@ -214,7 +244,7 @@ func (h *heardLifecycle) ContainerUpdated(uuid string, _ bool) {
 
 func (h *heardLifecycle) OnBlockUpdated(_, blockID string, attrs map[string]interface{}) {
 	image, _ := attrs[AttrPageImage].(string)
-	h.add(fmt.Sprint("updated ", blockID, " status=", attrs[AttrTranscriptStatus], " image=", image != "", " name=", attrs["name"]))
+	h.add(fmt.Sprint("updated ", blockID, " status=", attrs["status"], " image=", image != "", " name=", attrs["name"]))
 }
 
 func (h *heardLifecycle) OnBlockReplaced(_, oldID, _, newID string, _ map[string]interface{}, _ string) {

@@ -120,7 +120,7 @@ func TestChatShowcase_HoldsTheFourExchangesInCanonicalForm(t *testing.T) {
 	if err := json.Unmarshal(meta, &m); err != nil {
 		t.Fatalf("parse showcase meta: %v", err)
 	}
-	if m.UUID != chatShowcaseUUID || m.Type != domain.ChatKind || m.DisplayName != chatShowcaseTitle || m.Extra[domain.MetaKeyNamedBy] != domain.MetaNamedByHand {
+	if m.UUID != chatShowcaseUUID || m.Type != string(domain.ChatKind) || m.DisplayName != chatShowcaseTitle || m.Extra[domain.MetaKeyNamedBy] != domain.MetaNamedByHand {
 		t.Errorf("the meta does not name the showcase chat: %+v", m)
 	}
 }

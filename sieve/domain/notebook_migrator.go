@@ -5,16 +5,66 @@ import (
 	"strings"
 )
 
-// NotebookMigrator answers a notebook's .meta holding every one of its facts,
-// given the facts a content file of the shape that held them beside its pages
-// gives (block.NotebookCodec's legacy facts): title; note, the note-header
-// (created, pageAspect, template, properties); note_device (id, name, model);
+// NotebookMigrator answers a notebook as it is read now from a notebook stored
+// in an older shape. Meta is its .meta holding every one of its facts, given the
+// facts a content file of the shape that held them beside its pages gives
+// (block.NotebookCodec's legacy facts): title; note, the note-header (created,
+// pageAspect, template, properties); note_device (id, name, model);
 // note_companion; note_source_id; note_synced_seq; and source, the address of
-// its log. id and any other key are not facts and are dropped.
+// its log. id and any other key are not facts and are dropped. Pages is its
+// pages with the state of each one's transcription in the block's job status.
 //
 // It runs where a notebook is loaded (NotebookService), never inside the codec,
 // which stays a pure parse.
 type NotebookMigrator struct{}
+
+// The attrs a page kept the state of its transcription in before that state was
+// the page's job status.
+const (
+	legacyTranscriptStatus = "transcript_status"
+	legacyTranscriptError  = "transcript_error"
+)
+
+// legacyJobStatus is the job status (block.BlockStatus*) each legacy
+// transcript_status is: a page being transcribed is DISPATCHED, one whose
+// transcript is of the page as it is COMPLETE, one written on since PENDING,
+// and one whose transcription failed ERROR.
+var legacyJobStatus = map[string]string{
+	"running": "DISPATCHED",
+	"ready":   "COMPLETE",
+	"stale":   "PENDING",
+	"failed":  "ERROR",
+}
+
+// Pages is pages with each page holding transcript_status or transcript_error
+// rewritten: its status the job status legacyJobStatus gives, a failed page's
+// error its transcript_error, and both legacy attrs gone. A status it does not
+// know is dropped, leaving the page with no job. It reports whether it rewrote
+// a page. pages is never mutated: a page rewritten is a copy.
+func (m NotebookMigrator) Pages(pages []SieveBlock) ([]SieveBlock, bool) {
+	out := make([]SieveBlock, len(pages))
+	changed := false
+	for i, page := range pages {
+		out[i] = page
+		legacy, hasStatus := page.Attrs[legacyTranscriptStatus]
+		failure, hasError := page.Attrs[legacyTranscriptError]
+		if !hasStatus && !hasError {
+			continue
+		}
+		migrated := page.Clone()
+		delete(migrated.Attrs, legacyTranscriptStatus)
+		delete(migrated.Attrs, legacyTranscriptError)
+		if status, ok := legacyJobStatus[m.text(legacy)]; ok {
+			migrated.Attrs["status"] = status
+			if status == "ERROR" {
+				migrated.Attrs["error"] = m.text(failure)
+			}
+		}
+		out[i] = migrated
+		changed = true
+	}
+	return out, changed
+}
 
 // Migrate is meta with each key of the legacy facts as NotebookFacts.Meta
 // writes them that meta lacks; a key meta holds keeps its value. source is

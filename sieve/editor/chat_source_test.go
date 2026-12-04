@@ -30,7 +30,7 @@ func TestChatSource_SearchAndResolve(t *testing.T) {
 	uuid := c.UUID()
 
 	hits := source.Search(domain.SearchCriteria{Terms: "what is", Fields: domain.SearchFields{domain.SearchName}})
-	if len(hits) != 1 || hits[0].Container() != uuid || hits[0].Kind != domain.ChatKind || hits[0].Title != "What is a chat?" {
+	if len(hits) != 1 || hits[0].Container() != uuid || hits[0].Kind != string(domain.ChatKind) || hits[0].Title != "What is a chat?" {
 		t.Errorf("Search = %+v, want the chat", hits)
 	}
 
@@ -38,7 +38,7 @@ func TestChatSource_SearchAndResolve(t *testing.T) {
 		name, uri, wantID, wantKind, wantTitle, wantBody string
 		wantAttrs                                        bool
 	}{
-		{"chat", "sieve://" + uuid, uuid, domain.ChatKind, "What is a chat?", "And an exchange?", false},
+		{"chat", "sieve://" + uuid, uuid, string(domain.ChatKind), "What is a chat?", "And an exchange?", false},
 		{"exchange", "sieve://" + uuid + "/" + second.ID, second.ID, block.KindAIBlock, "", "And an exchange?", true},
 		{"file", "sieve://" + uuid + "/page.html", "page.html", domain.NodeKindAsset, "page.html", "", false},
 	} {

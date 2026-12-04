@@ -169,8 +169,8 @@ func TestAssetService_KeepsAFileForAnOwnerNamedByUUID(t *testing.T) {
 				t.Fatalf("PrepareCategory: %v", err)
 			}
 			id := ident.New()
-			meta := map[string]string{"uuid": id, store.MetaKeyKind: domain.NotebookKind}
-			if _, err := st.CreateTyped(domain.DigitalInk, id, store.TypeBlock, meta, []byte("kind: "+domain.NotebookKind+"\nid: "+id+"\n")); err != nil {
+			meta := map[string]string{"uuid": id, store.MetaKeyKind: string(domain.NotebookKind)}
+			if _, err := st.CreateTyped(domain.DigitalInk, id, store.TypeNotebook, meta, []byte("kind: "+string(domain.NotebookKind)+"\nid: "+id+"\n")); err != nil {
 				t.Fatalf("CreateTyped: %v", err)
 			}
 			return id

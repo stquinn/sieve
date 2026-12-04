@@ -9,10 +9,6 @@ import (
 	"sieve/store"
 )
 
-// ChatKind is a chat's noun: the kind a chat reports as a search hit and as a
-// resolved node.
-const ChatKind = "chat"
-
 // ErrNotChat reports a uuid that names no chat: nothing at all, or a storable of
 // another type.
 var ErrNotChat = errors.New("chat: uuid names no chat")
@@ -46,8 +42,8 @@ func NewChat(ms store.MetaStorable, exchanges []SieveBlock) *Chat {
 // UUID is the chat's identity.
 func (c *Chat) UUID() string { return c.storable.Key() }
 
-// ContainerKind is ChatKind.
-func (c *Chat) ContainerKind() string { return ChatKind }
+// Kind is ChatKind.
+func (c *Chat) Kind() ContainerKind { return ChatKind }
 
 // Title is the name the chat was given, by a person or by its description: its
 // .meta display_name; "" when it was given none.

@@ -83,9 +83,9 @@ func TestCloseTabs_onlyDocumentTabsAreFiled(t *testing.T) {
 	s := Session{Tabs: []Tab{
 		{ID: "prompt:file"},
 		{ID: "A"},
-		{ID: "C", Kind: NotebookKind},
+		{ID: "C", Kind: string(NotebookKind)},
 		{ID: "N", Kind: string(KindNote)},
-		{ID: "P", Kind: TabKindPrompt},
+		{ID: "P", Kind: string(TabKindPrompt)},
 	}}
 	filed := s.CloseTabs([]string{"prompt:file", "A", "C", "N", "P"})
 	if len(s.Tabs) != 0 {

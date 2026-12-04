@@ -133,7 +133,7 @@ func TestWS_MentionQuery_OffersANotebookThatOpensAsItself(t *testing.T) {
 		t.Fatalf("candidates = %+v, want the notebook", frame["candidates"])
 	}
 	uri := domain.NewContainerAddress(c.UUID()).String()
-	if got, _ := cands[0].(map[string]interface{}); got["uri"] != uri || got["kind"] != ink.KindDigitalNote ||
+	if got, _ := cands[0].(map[string]interface{}); got["uri"] != uri || got["kind"] != string(ink.KindDigitalNote) ||
 		got["title"] != "Kitchen plans" || got["summary"] != "A rough budget." {
 		t.Errorf("candidate = %+v", got)
 	}
@@ -142,7 +142,7 @@ func TestWS_MentionQuery_OffersANotebookThatOpensAsItself(t *testing.T) {
 		t.Fatal(err)
 	}
 	frame = readFrame(t, conn, 2*time.Second)
-	if frame["found"] != true || frame["uuid"] != c.UUID() || frame["kind"] != ink.KindDigitalNote || frame["title"] != "Kitchen plans" {
+	if frame["found"] != true || frame["uuid"] != c.UUID() || frame["kind"] != string(ink.KindDigitalNote) || frame["title"] != "Kitchen plans" {
 		t.Errorf("resolved = %+v", frame)
 	}
 }

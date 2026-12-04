@@ -1,21 +1,33 @@
 package block
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
 	"slices"
+	"sync"
+	"time"
 
 	"sieve/sieve/domain"
 )
+
+// ErrJobRunning is a block asked to run its job again while it runs.
+var ErrJobRunning = errors.New("its job is running")
 
 // ShadowNotebook holds the live state of one open notebook: its pages, in order,
 // as the client is told them, each with its kind's SteadyAttrs filled where it
 // lacks them (Registry.Steady), held as a document's and a chat's blocks are
 // (the embedded LiveBlocks); and, under the same lock, the notebook's uuid,
-// name, summary, .meta, own assets and version. A notebook is written by its
-// service alone: the shadow never saves, and takes what the service holds
-// through Adopt.
+// name, summary, .meta, own assets and version.
+//
+// A notebook is written by its service alone, and the shadow is never saved
+// whole. The jobs of its pages run against it through the job protocol, and
+// each write the protocol makes to a page is kept, in order, until it is stored:
+// Unstored is those writes as an edit of the notebook as stored, which its
+// service applies, and Stored forgets them once it has. What the service holds
+// is taken through Adopt, with every write not yet stored laid over it, so the
+// shadow never goes back on a claim.
 type ShadowNotebook struct {
 	LiveBlocks
 	uuid    string
@@ -24,6 +36,20 @@ type ShadowNotebook struct {
 	meta    domain.NotebookMeta
 	held    []string
 	version int
+	// unstored are the job protocol's writes to the pages not yet stored, in the
+	// order made.
+	unstored []pageWrite
+	// saveMu serializes the storing of unstored (WithSaveLock). It is separate
+	// from mu so the store I/O never blocks a job writing into a page.
+	saveMu sync.Mutex
+}
+
+// pageWrite is one write the job protocol made to block, the page or an element
+// of page: attrs set, then keys deleted.
+type pageWrite struct {
+	page, block string
+	set         map[string]interface{}
+	del         []string
 }
 
 var (
@@ -121,7 +147,157 @@ func (s *ShadowNotebook) Adopt(nb *domain.Notebook) ([]NotebookChange, error) {
 	defer s.mu.Unlock()
 	was := s.Blocks
 	s.hold(nb)
+	for _, w := range s.unstored {
+		s.lay(w)
+	}
 	return s.pageChanges(was, s.Blocks), nil
+}
+
+// TryDispatch claims the run of the block id as LiveBlocks.TryDispatch does,
+// the claim kept to be stored.
+func (s *ShadowNotebook) TryDispatch(id string) (domain.SieveBlock, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	claimed, ok := s.claim(id)
+	if ok {
+		s.record(pageWrite{block: id, set: map[string]interface{}{"status": BlockStatusDispatched}})
+	}
+	return claimed, ok
+}
+
+// Requeue makes the block id PENDING again as LiveBlocks.Requeue does, kept to
+// be stored. A block whose job is running (DISPATCHED) is refused, so that a
+// page's job is claimed once however many ask for it.
+func (s *ShadowNotebook) Requeue(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.findBlock(id)
+	if b == nil {
+		return fmt.Errorf("holds no such block %q", id)
+	}
+	if b.Status() == BlockStatusDispatched {
+		return fmt.Errorf("notebook %s: %q: %w", s.uuid, id, ErrJobRunning)
+	}
+	patch := s.requeued(id)
+	s.patch(patch)
+	s.record(pageWrite{block: id, set: patch.Attrs})
+	return nil
+}
+
+// PatchBlock merges patch into the block it names as LiveBlocks.PatchBlock
+// does, kept to be stored, and reports whether the notebook holds it.
+func (s *ShadowNotebook) PatchBlock(patch domain.SieveBlock) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.patch(patch) {
+		return false
+	}
+	s.record(pageWrite{block: patch.ID, set: maps.Clone(patch.Attrs)})
+	return true
+}
+
+// DeleteBlockAttr removes key from the block blockID, kept to be stored.
+func (s *ShadowNotebook) DeleteBlockAttr(blockID, key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.deleteAttr(blockID, key) {
+		s.record(pageWrite{block: blockID, del: []string{key}})
+	}
+}
+
+// AppendElement writes el into the block id as LiveBlocks.AppendElement does,
+// the element list it then holds kept to be stored.
+func (s *ShadowNotebook) AppendElement(id, key string, el domain.SieveBlock, startOver bool) (domain.SieveBlock, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	blk, err := s.appendElement(id, key, el, startOver)
+	if err != nil {
+		return domain.SieveBlock{}, err
+	}
+	s.record(pageWrite{block: id, set: map[string]interface{}{key: s.findBlock(id).Attrs[key]}})
+	return blk, nil
+}
+
+// ResetStuckDispatched resets stuck blocks as LiveBlocks.ResetStuckDispatched
+// does, each reset kept to be stored.
+func (s *ShadowNotebook) ResetStuckDispatched(threshold time.Duration, running func(id string) bool) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stuck := s.resetStuck(threshold, running)
+	for _, id := range stuck {
+		s.record(pageWrite{block: id, set: map[string]interface{}{"status": BlockStatusPending}})
+	}
+	return stuck
+}
+
+// record keeps w, a write just made to the live pages, to be stored, naming the
+// page that is or holds its block, and fills that page's SteadyAttrs again.
+// Caller holds s.mu.
+func (s *ShadowNotebook) record(w pageWrite) {
+	_, top := s.locate(s.Blocks, w.block)
+	if top == nil {
+		return
+	}
+	w.page = top.ID
+	s.unstored = append(s.unstored, w)
+	*top = GlobalRegistry().Steady(*top)
+}
+
+// lay makes w, a write not yet stored, again on the live pages. Caller holds
+// s.mu.
+func (s *ShadowNotebook) lay(w pageWrite) {
+	for i := range s.Blocks {
+		if s.Blocks[i].ID == w.page {
+			s.write(&s.Blocks[i], w)
+			s.Blocks[i] = GlobalRegistry().Steady(s.Blocks[i])
+			return
+		}
+	}
+}
+
+// write makes w on page, the page it names.
+func (s *ShadowNotebook) write(page *domain.SieveBlock, w pageWrite) {
+	target := page
+	if w.block != page.ID {
+		if target = s.elementOf(page, w.block); target == nil {
+			return
+		}
+	}
+	target.Merge(domain.SieveBlock{Attrs: w.set})
+	for _, key := range w.del {
+		delete(target.Attrs, key)
+	}
+}
+
+// Unstored is an edit that makes every write the job protocol has made to the
+// pages and not yet stored, in the order made, on the notebook it is given —
+// the notebook as stored, inside its service's Update — and how many writes it
+// makes. A write to a page that notebook does not hold is dropped.
+func (s *ShadowNotebook) Unstored() (func(*domain.Notebook), int) {
+	s.mu.Lock()
+	writes := slices.Clone(s.unstored)
+	s.mu.Unlock()
+	return func(nb *domain.Notebook) {
+		for _, w := range writes {
+			nb.EditPage(w.page, func(page *domain.SieveBlock) { s.write(page, w) })
+		}
+	}, len(writes)
+}
+
+// Stored forgets the first n writes Unstored answered, which are stored.
+func (s *ShadowNotebook) Stored(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unstored = slices.Clone(s.unstored[min(n, len(s.unstored)):])
+}
+
+// WithSaveLock runs fn holding the notebook's save lock, so two stores of its
+// unstored writes never interleave. fn may take the notebook's block lock
+// itself.
+func (s *ShadowNotebook) WithSaveLock(fn func() error) error {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+	return fn()
 }
 
 // pageChanges are how the pages was became now, in the order Adopt tells them.
@@ -225,8 +401,8 @@ func (v NotebookView) Block(id string) (domain.SieveBlock, bool) {
 	return domain.SieveBlock{}, false
 }
 
-// WholeContext is the empty context, as a chat's: a notebook is given to an AI
-// by its address, not as one context.
+// WholeContext is the empty context: no job asks about a whole notebook, which
+// is read whole by its address, through the Router, as its node's body.
 func (v NotebookView) WholeContext(BlockFilter) AIContext { return AIContext{} }
 
 // ConversationBefore answers, as a document's view does, that a notebook orders

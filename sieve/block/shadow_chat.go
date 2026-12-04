@@ -205,7 +205,8 @@ func (v ChatView) Block(id string) (domain.SieveBlock, bool) {
 }
 
 // WholeContext is the empty context: a chat's whole is its thread, which every
-// run in it is given apart.
+// run in it is given apart (ConversationBefore), so nothing asks for the chat as
+// one context.
 func (v ChatView) WholeContext(BlockFilter) AIContext { return AIContext{} }
 
 // ConversationBefore returns the ids of every exchange asked before id's batch

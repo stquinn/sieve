@@ -7,12 +7,12 @@ import (
 )
 
 // TabKindPrompt is the kind of a tab showing a prompt.
-const TabKindPrompt = "prompt"
+const TabKindPrompt ContainerKind = "prompt"
 
 // Tab represents one open tab in a session.
 type Tab struct {
 	ID string `json:"id"` // UUID (or "prompt:name" for prompts)
-	// Kind is the shown container's own noun: a DocumentKind, a block kind, or
+	// Kind is the shown container's own noun: a ContainerKind, a block kind, or
 	// TabKindPrompt. A session written before tabs carried one leaves it empty, so
 	// read it through ContainerKind.
 	Kind        string `json:"kind,omitempty"`
@@ -28,26 +28,26 @@ type Tab struct {
 	LastViewed int64 `json:"lastViewed,omitempty"`
 }
 
-// ContainerKind is the kind of container the tab shows. A tab saved without a kind
-// is a prompt tab when its id is a prompt id, and otherwise a document: a filed
-// one is a note, anything else a buffer.
-func (t Tab) ContainerKind() string {
+// ContainerKind is the kind of what the tab shows: Kind as it is stored. A tab
+// saved without a kind is a prompt tab when its id is a prompt id, and otherwise
+// a document: a filed one is a note, anything else a buffer.
+func (t Tab) ContainerKind() ContainerKind {
 	switch {
 	case t.Kind != "":
-		return t.Kind
+		return ContainerKind(t.Kind)
 	case strings.HasPrefix(t.ID, "prompt:"):
 		return TabKindPrompt
 	case t.Status == KindNote.FiledStatus():
-		return string(KindNote)
+		return KindNote
 	default:
-		return string(KindBuffer)
+		return KindBuffer
 	}
 }
 
 // IsDocument reports whether the tab shows a document, which is what a close
 // files.
 func (t Tab) IsDocument() bool {
-	return DocumentKind(t.ContainerKind()).IsDocument()
+	return t.ContainerKind().IsDocument()
 }
 
 // ShowsContainer reports whether the tab shows a stored container: a document,
@@ -57,7 +57,7 @@ func (t Tab) ShowsContainer() bool {
 	case ChatKind, NotebookKind:
 		return true
 	default:
-		return DocumentKind(kind).IsDocument()
+		return kind.IsDocument()
 	}
 }
 
@@ -65,17 +65,16 @@ func (t Tab) ShowsContainer() bool {
 // that is "". A document also gives the tab its filed status and the intent the
 // user declared for it, none clearing the tab's.
 func (t *Tab) Follow(c Container) {
-	t.Kind = c.ContainerKind()
+	t.Kind = string(c.Kind())
 	if name := c.Name(); name != "" {
 		t.DisplayName = name
 	}
-	doc, ok := c.(Document)
-	if !ok {
+	if !c.Kind().IsDocument() {
 		return
 	}
-	t.Status = doc.Kind().FiledStatus()
+	t.Status = c.Kind().FiledStatus()
 	t.UserIntent = ""
-	if intent := doc.Meta().UserIntent(); intent != nil {
+	if intent := c.Meta().UserIntent(); intent != nil {
 		t.UserIntent = *intent
 	}
 }

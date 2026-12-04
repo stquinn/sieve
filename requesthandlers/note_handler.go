@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"sieve/sieve"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink"
 	"strconv"
 	"strings"
 	"time"
@@ -85,7 +84,7 @@ func (h *NoteHandler) handleContainerOpen(w http.ResponseWriter, r *http.Request
 	}
 
 	activeTab := session.Tabs[session.ActiveIdx]
-	if err := h.Tmpl.ExecuteTemplate(w, "editor.html", editorSwap{UUID: activeTab.ID, Mode: activeTab.Mode, Kind: activeTab.ContainerKind()}); err != nil {
+	if err := h.Tmpl.ExecuteTemplate(w, "editor.html", editorSwap{UUID: activeTab.ID, Mode: activeTab.Mode, Kind: string(activeTab.ContainerKind())}); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -103,7 +102,7 @@ func (h *NoteHandler) tabFor(id string) (domain.Tab, error) {
 				break
 			}
 		}
-		return domain.Tab{ID: id, Kind: domain.TabKindPrompt, Mode: "markdown", DisplayName: displayName, Status: "filed"}, nil
+		return domain.Tab{ID: id, Kind: string(domain.TabKindPrompt), Mode: "markdown", DisplayName: displayName, Status: "filed"}, nil
 	}
 	if h.ServiceProvider.Nodes == nil {
 		return domain.Tab{}, errors.New("address resolution is unavailable")
@@ -116,7 +115,7 @@ func (h *NoteHandler) tabFor(id string) (domain.Tab, error) {
 	if err != nil {
 		name := node.Title
 		if name == "" {
-			name = h.untitled(node.Kind)
+			name = node.Kind
 		}
 		return domain.Tab{ID: id, Kind: node.Kind, DisplayName: name}, nil
 	}
@@ -136,19 +135,10 @@ func (h *NoteHandler) tabFor(id string) (domain.Tab, error) {
 	return tab, nil
 }
 
-// untitled is what a tab of a container of kind with no title reads: "Untitled notebook" for a
-// synced Digital Note, otherwise the kind.
-func (h *NoteHandler) untitled(kind string) string {
-	if kind == ink.KindDigitalNote {
-		return ink.UntitledNotebook
-	}
-	return kind
-}
-
 // documentOf is the document node is, read from the store only when node is of a
 // document kind.
 func (h *NoteHandler) documentOf(node domain.NodeDescriptor) (domain.Document, error) {
-	if !domain.DocumentKind(node.Kind).IsDocument() {
+	if !domain.ContainerKind(node.Kind).IsDocument() {
 		return nil, fmt.Errorf("%s is a %s, not a document", node.ID, node.Kind)
 	}
 	return h.ServiceProvider.Documents.LoadByUUID(node.ID)
@@ -247,7 +237,7 @@ func (h *NoteHandler) handleTabsClose(w http.ResponseWriter, r *http.Request) {
 	}
 
 	activeTab := session.Tabs[session.ActiveIdx]
-	if err := h.Tmpl.ExecuteTemplate(w, "editor.html", editorSwap{UUID: activeTab.ID, Mode: activeTab.Mode, Kind: activeTab.ContainerKind()}); err != nil {
+	if err := h.Tmpl.ExecuteTemplate(w, "editor.html", editorSwap{UUID: activeTab.ID, Mode: activeTab.Mode, Kind: string(activeTab.ContainerKind())}); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

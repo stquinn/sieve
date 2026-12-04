@@ -70,7 +70,7 @@ type chatItem struct {
 func (s SideBarHandler) chatCriteria() domain.SearchCriteria {
 	return domain.SearchCriteria{
 		Fields: domain.SearchFields{domain.SearchName},
-		Kinds:  []string{domain.ChatKind},
+		Kinds:  []string{string(domain.ChatKind)},
 	}
 }
 

@@ -67,3 +67,27 @@ func TestGetContextProviderReturnsNilForUnknownKind(t *testing.T) {
 		t.Error("expected nil for unregistered kind")
 	}
 }
+
+// A whole-document reference resolved in a container with no whole to give, a
+// chat or a notebook, contributes nothing: merged with what a block of the same
+// container contributes, it leaves that context as it was.
+func TestBuildContextForID_WholeOfAChatOrNotebookAddsNothing(t *testing.T) {
+	RegisterProcessor(&mockContextProcessor{FencedDeserializer: FencedDeserializer{Kind: "test-whole-kind"}, returnVal: "from-block"})
+	defer UnregisterProcessor("test-whole-kind")
+	const container = "0195f3a0-0000-7000-8000-000000000002"
+	held := []domain.SieveBlock{{ID: "b1", Kind: "test-whole-kind", Attrs: map[string]interface{}{}}}
+
+	for _, view := range []ContainerView{
+		ChatView{ContainerAddressing: ContainerAddressing{UUID: container}, Exchanges: held},
+		NotebookView{ContainerAddressing: ContainerAddressing{UUID: container}, Pages: held},
+	} {
+		whole := BuildContextForID(WholeDocumentRef, view, map[string]bool{}, nil)
+		if !whole.IsEmpty() || whole.Speaks() {
+			t.Errorf("%T: the whole contributed %q", view, whole.String())
+		}
+		own := BuildContextForID("b1", view, map[string]bool{}, nil)
+		if got, want := MergeContexts([]AIContext{whole, own}).String(), own.String(); got != want {
+			t.Errorf("%T: merged %q, want the block's own %q", view, got, want)
+		}
+	}
+}

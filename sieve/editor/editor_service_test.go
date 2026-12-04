@@ -35,8 +35,8 @@ import (
 func TestEditorService_ConcurrentFlush_NoRace(t *testing.T) {
 	resetRegistry()
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 
 	doc, _ := ds.New()
 	doc.SetBody([]byte("# Doc\n\n```code\nid: co-1\nsource: x = 1\nstatus: COMPLETE\n```"))
@@ -86,8 +86,8 @@ func TestHandleBlockOp_createResolvesTheAnchor(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			resetRegistry()
 			block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-			ds, _ := newTestDocumentService(t)
-			es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+			ds, st := newTestDocumentService(t)
+			es := newTestEditor(t, ds, st, 0)
 
 			doc, _ := ds.New()
 			doc.SetBody([]byte("```code\nid: " + firstID + "\nsource: a\nstatus: COMPLETE\n```\n\n```code\nid: " + lastID + "\nsource: b\nstatus: COMPLETE\n```"))
@@ -146,8 +146,8 @@ func TestHandleBlockOp_createResolvesTheAnchor(t *testing.T) {
 
 func TestEditorService_FlushWritesToDisk(t *testing.T) {
 	block.RegisterProcessor(&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "ai-block"}})
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), time.Second)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, time.Second)
 
 	doc, err := ds.New()
 	if err != nil {
@@ -190,8 +190,8 @@ func TestEditorService_FlushWritesToDisk(t *testing.T) {
 func TestEditorService_EnterMarkdownEmbedsBlocks(t *testing.T) {
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
 	t.Cleanup(func() { block.UnregisterProcessor("code") })
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), time.Second)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, time.Second)
 
 	doc, _ := ds.New()
 	doc.SetBody([]byte("# Doc\n\n```code\nid: cb-0001\nsource: old\nstatus: COMPLETE\n```"))
@@ -227,8 +227,8 @@ func TestEditorService_EnterMarkdownEmbedsBlocks(t *testing.T) {
 }
 
 func TestEditorService_CloseFlushesAndRemovesShadow(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), time.Second)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, time.Second)
 
 	doc, _ := ds.New()
 	doc.SetBody([]byte("# Hello\n\nSome prose."))
@@ -257,8 +257,8 @@ func TestEditorService_CloseFlushesAndRemovesShadow(t *testing.T) {
 }
 
 func TestEditorService_FlushAllWritesAllShadows(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), time.Second)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, time.Second)
 
 	var uuids []string
 	for i, body := range []string{"doc one body", "doc two body"} {
@@ -285,21 +285,21 @@ func TestEditorService_FlushAllWritesAllShadows(t *testing.T) {
 }
 
 func TestEditorService_UpdateMarkdown_NoShadowIsNoop(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), time.Second)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, time.Second)
 	// No Open — shadow doesn't exist; should not panic.
 	es.UpdateMarkdown("nonexistent-uuid", "some content")
 }
 
 func TestEditorService_UpdateBlock_NoShadowIsNoop(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), time.Second)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, time.Second)
 	es.UpdateBlock("nonexistent-uuid", domain.SieveBlock{Kind: "ai-block", ID: "ab-0001", Attrs: map[string]interface{}{"id": "ab-0001"}})
 }
 
 func TestEditorService_EnterMarkdown_NoShadowReturnsEmpty(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), time.Second)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, time.Second)
 	result, _ := es.EnterMarkdown("nonexistent-uuid")
 	if result != "" {
 		t.Errorf("expected empty string for missing shadow, got %q", result)
@@ -307,8 +307,8 @@ func TestEditorService_EnterMarkdown_NoShadowReturnsEmpty(t *testing.T) {
 }
 
 func TestEditorService_EnterWysiwyg_NoShadowIsNoop(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), time.Second)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, time.Second)
 	es.EnterWysiwyg("nonexistent-uuid") // must not panic
 }
 
@@ -347,9 +347,9 @@ func (r *recordingSaves) namingChats(chats *services.ChatService) *recordingSave
 	return r
 }
 
-func (r *recordingSaves) ContainerSaved(uuid, kind string, version int) {
+func (r *recordingSaves) ContainerSaved(uuid string, kind domain.ContainerKind, version int) {
 	select {
-	case r.facts <- savedFact{uuid: uuid, kind: kind, version: version}:
+	case r.facts <- savedFact{uuid: uuid, kind: string(kind), version: version}:
 	default:
 	}
 }
@@ -365,7 +365,7 @@ func (r *recordingSaves) ContainerUpdated(uuid string, _ bool) {
 	r.named = append(r.named, line)
 }
 
-func (r *recordingSaves) ContainerDeleted(string, string) {}
+func (r *recordingSaves) ContainerDeleted(string, domain.ContainerKind) {}
 
 func (r *recordingSaves) ChatAnswered(uuid string) {
 	r.mu.Lock()
@@ -400,9 +400,9 @@ func (r *recordingSaves) await(t *testing.T, within time.Duration) savedFact {
 }
 
 func TestEditorService_AnnouncesTheSaveAfterDebounce(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
+	ds, st := newTestDocumentService(t)
 	// Use a very short debounce so the test doesn't take long.
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 50*time.Millisecond)
+	es := newTestEditor(t, ds, st, 50*time.Millisecond)
 
 	doc, _ := ds.New()
 	doc.SetBody([]byte("original"))
@@ -436,8 +436,8 @@ func TestEditorService_AnnouncesTheSaveAfterDebounce(t *testing.T) {
 // for content that is not there. The data-loss guard (empty content over a
 // non-empty document) is the refusal that is easiest to provoke.
 func TestEditorService_ARefusedSaveAnnouncesNothing(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), time.Hour)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, time.Hour)
 
 	doc, _ := ds.New()
 	doc.SetBody([]byte("content worth keeping"))
@@ -469,8 +469,8 @@ func TestEditorService_ARefusedSaveAnnouncesNothing(t *testing.T) {
 // flush — corrupting it. Refresh must replace the shadow with the on-disk
 // content (codec-parsed, so marker ids survive), so neither happens.
 func TestEditorService_Refresh_replacesStaleShadowAndPreservesIDs(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), time.Hour)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, time.Hour)
 
 	doc, _ := ds.New()
 	doc.SetBody([]byte("<!--s:co-1-->\nalpha\n<!--/s:co-1-->"))
@@ -508,9 +508,9 @@ func TestEditorService_Refresh_replacesStaleShadowAndPreservesIDs(t *testing.T) 
 // only after a debounce flush. The announcement is a property of the save
 // (flushShadow), not of the debounce timer.
 func TestEditorService_AnnouncesTheSaveAfterDirectFlush(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
+	ds, st := newTestDocumentService(t)
 	// A long debounce so ONLY the direct Flush can fire the announcement here.
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), time.Hour)
+	es := newTestEditor(t, ds, st, time.Hour)
 
 	doc, _ := ds.New()
 	doc.SetBody([]byte("original"))
@@ -539,8 +539,8 @@ func TestEditorService_AnnouncesTheSaveAfterDirectFlush(t *testing.T) {
 func TestEditorService_EnterWysiwygReparsesBlocks(t *testing.T) {
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
 	t.Cleanup(func() { block.UnregisterProcessor("code") })
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), time.Second)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, time.Second)
 
 	doc, _ := ds.New()
 	doc.SetBody([]byte("# Doc\n\n```code\nid: cb-0001\nsource: original\nstatus: COMPLETE\n```"))
@@ -580,8 +580,8 @@ func TestEditorService_CreateBlock_code(t *testing.T) {
 	resetRegistry()
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 
 	doc, _ := ds.New()
 	doc.SetBody([]byte("# Hello"))
@@ -625,8 +625,8 @@ func TestEditorService_CreateBlock_withOverrides(t *testing.T) {
 	resetRegistry()
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	doc, _ := ds.New()
 	doc.SetBody([]byte("# Hello"))
 	doc, _ = ds.Save(doc)
@@ -651,8 +651,8 @@ func TestEditorService_HandlePaste_delegatesToCreateBlock(t *testing.T) {
 	resetRegistry()
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	doc, _ := ds.New()
 	doc.SetBody([]byte("# Hello"))
 	doc, _ = ds.Save(doc)
@@ -688,8 +688,8 @@ func TestEditorService_HandlePasteSlice_oneBlockPerItemInOrder(t *testing.T) {
 	resetRegistry()
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	doc, _ := ds.New()
 	doc.SetBody([]byte(""))
 	doc, _ = ds.Save(doc)
@@ -1031,8 +1031,8 @@ func TestEditorService_HandlePaste_noMatch(t *testing.T) {
 	resetRegistry()
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	doc, _ := ds.New()
 	doc.SetBody([]byte("# Hello"))
 	doc, _ = ds.Save(doc)
@@ -1187,8 +1187,8 @@ func TestEditorService_placementSharesWherePasteCopies(t *testing.T) {
 func TestEditorService_HandlePaste_urlBecomesContent(t *testing.T) {
 	resetRegistry()
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	es.SetServices(block.BlockServices{LinkPreview: fakeLinkPreview{title: "Example Domain"}})
 	doc, _ := ds.New()
 	doc, _ = ds.Save(doc)
@@ -1281,8 +1281,8 @@ func TestHandleBlockOp_proseCreateMintsDurableID(t *testing.T) {
 	resetRegistry()
 	block.RegisterProcessor(processors.NewProseProcessor(block.BlockServices{}))
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), time.Hour)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, time.Hour)
 	doc, _ := ds.New()
 	_ = es.Open(doc.UUID())
 
@@ -1308,11 +1308,11 @@ func TestHandleBlockOp_updateNotifySendsMergedSnapshotUnderLock(t *testing.T) {
 	resetRegistry()
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, _ := newTestDocumentService(t)
+	ds, st := newTestDocumentService(t)
 	// Use a large debounce so the AfterFunc never fires during the test body.
 	// The assertion comes from the synchronous OnChange notify; Close's explicit
 	// flushShadow("close") persists the doc before TempDir cleanup runs.
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), time.Hour)
+	es := newTestEditor(t, ds, st, time.Hour)
 
 	const goMarker = "package main"
 	type notifyEvent struct{ id, source string }
@@ -1405,8 +1405,8 @@ func (p *testRunJobProcessor) DescribeJob(jctx block.JobContext) *block.Processo
 func TestEditorService_RunJob_dynamicMerging(t *testing.T) {
 	resetRegistry()
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	doc, _ := ds.New()
 	doc.SetBody([]byte("# Test"))
 	doc, _ = ds.Save(doc)
@@ -1503,8 +1503,8 @@ func TestEditorService_AppendToAnswer_WritesWhileTheJobRuns(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resetRegistry()
-			ds, _ := newTestDocumentService(t)
-			es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+			ds, st := newTestDocumentService(t)
+			es := newTestEditor(t, ds, st, 0)
 			doc, _ := ds.New()
 			doc.SetBody([]byte("# Test"))
 			doc, _ = ds.Save(doc)
@@ -1818,9 +1818,7 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 				resetRegistry()
 				t.Cleanup(resetRegistry)
 				chats, notebooks, ds, fs := newTestChats(t)
-				es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
-				es.SetChats(chats)
-				es.SetContainers(services.NewContainers(fs, ds, chats, notebooks))
+				es := newTestEditorOver(fs, ds, chats, notebooks, 0)
 				t.Cleanup(es.CloseAll)
 				uuid, host := holder.open(t, es, ds, chats)
 
@@ -1915,8 +1913,8 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 func TestEditorService_RunJob_shadowRecreatedMidJob(t *testing.T) {
 	resetRegistry()
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	doc, _ := ds.New()
 	doc.SetBody([]byte("# Test"))
 	doc, _ = ds.Save(doc)
@@ -1990,8 +1988,8 @@ func TestApplyJobUpdate_closedDoc(t *testing.T) {
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
 	t.Cleanup(func() { block.UnregisterProcessor("code") })
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 
 	// Create and save a document with a code block; never open it in the EditorService.
 	// createdAt is set to "now" so resetStuckDispatched (called on Open) does not
@@ -2328,22 +2326,28 @@ func TestEditorService_AReplacementIsAutosavedLikeAnyOtherEdit(t *testing.T) {
 	}
 }
 
-// Without a notebook service a notebook does not open: open refuses at the
-// DocumentService wall and leaves no session behind; and with nothing to read a
-// closed container, its blocks are refused as no container's.
+// Without a notebook service a notebook does not open, and leaves no session
+// behind; with nothing to say which container a uuid names, it opens as no
+// container, and its blocks are refused as no container's.
 func TestEditorService_OpenRefusesANotebookWithoutItsService(t *testing.T) {
-	notebooks, ds, _ := newTestNotebooks(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	notebooks, ds, st := newTestNotebooks(t)
 	nb, err := notebooks.Create(func(string) map[string]string { return nil })
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
-	if err := es.Open(nb.UUID()); !errors.Is(err, domain.ErrNotADocument) {
-		t.Fatalf("Open = %v, want ErrNotADocument", err)
+	unwritable := newTestEditor(t, ds, st, 0)
+	unwritable.SetNotebooks(nil)
+	if err := unwritable.Open(nb.UUID()); err == nil {
+		t.Fatal("a notebook opened without its service")
 	}
-	if es.sessionFor(nb.UUID()) != nil {
+	if unwritable.sessionFor(nb.UUID()) != nil {
 		t.Error("a session was left behind for the notebook")
+	}
+
+	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	if err := es.Open(nb.UUID()); !errors.Is(err, domain.ErrNotContainer) {
+		t.Fatalf("Open = %v, want ErrNotContainer", err)
 	}
 	if _, err := es.Blocks(nb.UUID()); !errors.Is(err, domain.ErrNotContainer) {
 		t.Errorf("Blocks = %v, want ErrNotContainer", err)

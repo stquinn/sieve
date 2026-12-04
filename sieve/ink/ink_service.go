@@ -29,7 +29,7 @@ type Invalidator interface {
 	// offers, a sync's progress or the Live view.
 	InkChanged()
 	// ContainerDeleted is container uuid, of kind, no longer existing: the Live view, ended.
-	ContainerDeleted(uuid, kind string)
+	ContainerDeleted(uuid string, kind domain.ContainerKind)
 	// SessionChanged is the session's tabs having changed.
 	SessionChanged()
 }

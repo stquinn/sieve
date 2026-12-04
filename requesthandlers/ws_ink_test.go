@@ -543,7 +543,7 @@ func TestWS_Ink_TheLiveViewMirrorsTheLiveNoteBesideItsOwnSocket(t *testing.T) {
 	first0, _ := blocks[0].(map[string]interface{})
 	attrs, _ := first0["attrs"].(map[string]interface{})
 	mirror, _ := attrs["live"].(map[string]interface{})
-	if reply["kind"] != ink.KindLive || len(blocks) != 1 || first0["id"] != view || mirror["container"] != uuid ||
+	if reply["kind"] != string(ink.KindLive) || len(blocks) != 1 || first0["id"] != view || mirror["container"] != uuid ||
 		mirror["page"] != inkPage1.String() || mirror["waiting"] != false {
 		t.Fatalf("the Live view loads %v", reply)
 	}
@@ -926,7 +926,7 @@ func TestWS_Ink_NoPathOfALiveTabAsksTheStoreForIt(t *testing.T) {
 		open(view)
 		c := dialWS(t, w.srv, view)
 		send(t, c, `{"type":"load","opId":"op-load"}`)
-		if loaded := readUntil(t, c, protocol.TypeLoadContent, 2*time.Second); loaded["kind"] != ink.KindLive {
+		if loaded := readUntil(t, c, protocol.TypeLoadContent, 2*time.Second); loaded["kind"] != string(ink.KindLive) {
 			t.Fatalf("the Live view loads %v", loaded)
 		}
 		w.askPage(c, inkPage1.String())
@@ -1341,7 +1341,7 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 	views := httptest.NewServer(r)
 	defer views.Close()
 	if err := w.sp.State.SaveSession(domain.Session{Tabs: []domain.Tab{
-		{ID: note, Kind: ink.KindDigitalNote, DisplayName: "Ideas"}, {ID: view, Kind: ink.KindLive, DisplayName: "Live"},
+		{ID: note, Kind: string(ink.KindDigitalNote), DisplayName: "Ideas"}, {ID: view, Kind: string(ink.KindLive), DisplayName: "Live"},
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -1428,20 +1428,21 @@ func (r *cannedTranscriber) count() int {
 	return r.calls
 }
 
-// transcriptStatus is the transcript status the note in container note keeps on page.
-func (w *inkWire) transcriptStatus(note string, page link.ID) string {
+// pageStatus is the status of the job of page of the note in container note, as its kind reads it.
+func (w *inkWire) pageStatus(note string, page link.ID) string {
 	w.t.Helper()
 	nb, err := w.sp.Notebooks.Load(note)
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	pg, _ := nb.Page(page.String())
-	return pg.StringAttr(ink.AttrTranscriptStatus)
+	return ink.NewInkPageKind().Status(&pg)
 }
 
-// Over the note's own socket, New document answers a document of its own, named for the note and
-// the page, holding the transcript's blocks, and leaves the note's transcript as it was. The stale
-// page looked at (ink-page-viewed) is transcribed again. A channel holding no note is refused.
+// A page's retry (retry-block-job) transcribes it, its notebook closed. Over the note's own socket, New
+// document answers a document of its own, named for the note and the page, holding the transcript's
+// blocks, and leaves the note's transcript as it was. The page written on since, looked at
+// (ink-page-viewed), is transcribed again. A channel holding no note is refused.
 func TestWS_InkTranscript_IsCopiedAndTranscribedWhenViewed(t *testing.T) {
 	block.RegisterProcessor(&processors.ProseProcessor{})
 	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
@@ -1451,16 +1452,19 @@ func TestWS_InkTranscript_IsCopiedAndTranscribedWhenViewed(t *testing.T) {
 	note := w.container()
 	transcriber := &cannedTranscriber{}
 	w.sp.InkTranscripts = ink.NewPageTranscripts(w.sp.Ink, ink.NewPageImages(w.sp.Ink, pngDrawer{}), transcriber, nil,
-		block.NewDocumentCodec(block.GlobalRegistry()), services.NewJobEngine(nil, 1, nil))
-	if _, err := w.sp.InkTranscripts.Transcribe(note, inkPage1); err != nil {
+		block.NewDocumentCodec(block.GlobalRegistry()), w.sp.Editor)
+	block.RegisterProcessor(ink.NewInkPageKind().TranscribedBy(w.sp.InkTranscripts))
+	if err := w.sp.Editor.RetryBlockJob(note, inkPage1.String()); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return w.transcriptStatus(note, inkPage1) == "ready" }, "the page to be transcribed")
+	waitFor(t, func() bool {
+		return transcriber.count() == 1 && w.pageStatus(note, inkPage1) == block.BlockStatusComplete
+	}, "the page to be transcribed")
 
 	more := append(records, inkStrokeAdd(inkPage1, inkStroke(2)))
 	more[len(more)-1].Seq = uint32(len(more))
 	w.session(more)
-	waitFor(t, func() bool { return w.transcriptStatus(note, inkPage1) == "stale" }, "the stroke to stale the transcript")
+	waitFor(t, func() bool { return w.pageStatus(note, inkPage1) == block.BlockStatusPending }, "the stroke to put the page due")
 
 	c := dialWS(t, w.srv, note)
 	send(t, c, `{"type":"ink-transcript-document","opId":"op-doc","pageId":"`+inkPage1.String()+`"}`)
@@ -1482,13 +1486,15 @@ func TestWS_InkTranscript_IsCopiedAndTranscribedWhenViewed(t *testing.T) {
 		t.Errorf("the new document loads as %v", loaded)
 	}
 	closeAndSettle(d)
-	if got := w.transcriptStatus(note, inkPage1); got != "stale" || transcriber.count() != 1 {
+	if got := w.pageStatus(note, inkPage1); got != block.BlockStatusPending || transcriber.count() != 1 {
 		t.Errorf("the note's transcript after New document: %q, %d transcripts", got, transcriber.count())
 	}
 
 	send(t, c, `{"type":"ink-page-viewed","pageId":"`+inkPage1.String()+`"}`)
-	waitFor(t, func() bool { return transcriber.count() == 2 && w.transcriptStatus(note, inkPage1) == "ready" },
-		"the stale page looked at to be transcribed again")
+	waitFor(t, func() bool {
+		return transcriber.count() == 2 && w.pageStatus(note, inkPage1) == block.BlockStatusComplete
+	},
+		"the page written on, looked at, to be transcribed again")
 	closeAndSettle(c)
 
 	o := dialWS(t, w.srv, w.doc)
@@ -1688,7 +1694,7 @@ func TestWS_Load_ANotebookOpensAsItsPages(t *testing.T) {
 				pages = append(pages, fmt.Sprint(blk["id"]))
 			}
 			meta, _ := reply["meta"].(map[string]interface{})
-			if reply["kind"] != ink.KindDigitalNote || reply["uuid"] != w.container() || !slices.Equal(pages, tc.pages) ||
+			if reply["kind"] != string(ink.KindDigitalNote) || reply["uuid"] != w.container() || !slices.Equal(pages, tc.pages) ||
 				meta["note_title"] != "Ideas" || meta["note_pages"] != fmt.Sprint(len(tc.pages)) {
 				t.Errorf("load answered kind %v, pages %v, meta %v", reply["kind"], pages, meta)
 			}

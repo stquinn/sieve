@@ -1,8 +1,6 @@
 package block
 
 import (
-	"strings"
-
 	"sieve/logger"
 	"sieve/sieve/domain"
 )
@@ -130,14 +128,10 @@ func (d DocView) deriveMarkdownFiltered(f BlockFilter) string {
 	return md
 }
 
-// deriveExport renders the whole document for an export: apply the caller's
-// filter first, then hand each SURVIVING block and its MarkdownRepresentation —
-// NOT the on-disk Serialize, and with asset routes as addresses
-// (exportRepresentation) — to the generator. A block has ONE markdown
-// representation; the generator decides the target format and the caller's
-// BlockFilter is the only policy hook. Empty renders (a pending block, an
-// ai-block with no answer) are skipped; survivors join with a blank line. No
-// frontmatter, no prose <!--s:--> sentinels, no fenced YAML.
+// deriveExport renders the whole document for an export: the blocks the
+// caller's filter accepts, each as the generator renders its
+// MarkdownRepresentation with asset routes as addresses (Registry.Markdown with
+// an export). No frontmatter, no prose <!--s:--> sentinels, no fenced YAML.
 //
 // MARKDOWN-MODE — unlike deriveMarkdownFiltered, this does NOT return the raw buffer
 // verbatim (which would leak prose sentinels and cannot honour the filter). It
@@ -154,34 +148,5 @@ func (d DocView) deriveExport(f BlockFilter, generator ExportGenerator) string {
 		}
 		blocks = parsed
 	}
-	parts := make([]string, 0, len(blocks))
-	for _, b := range blocks {
-		if f != nil && !f(b) {
-			continue
-		}
-		out := generator.RenderBlock(b, d.exportRepresentation(b))
-		if strings.TrimSpace(out) == "" {
-			continue
-		}
-		parts = append(parts, out)
-	}
-	return strings.Join(parts, "\n\n")
-}
-
-// exportRepresentation is b's MarkdownRepresentation with every asset route Sieve
-// serves written as the asset's sieve:// address. An export is read outside the
-// running app, where a served route names nothing and the address still names the
-// asset; every generator therefore receives addresses, never app URLs.
-func (d DocView) exportRepresentation(b domain.SieveBlock) string {
-	return domain.AssetRoutes{}.ToAddresses(d.markdownRepresentation(b))
-}
-
-// markdownRepresentation asks a single block's processor for its
-// MarkdownRepresentation. A kind with no registered processor has none.
-func (d DocView) markdownRepresentation(b domain.SieveBlock) string {
-	p := d.codec.registry.Get(b.Kind)
-	if p == nil {
-		return ""
-	}
-	return p.MarkdownRepresentation(b, d.UUID)
+	return GlobalRegistry().Markdown(d.UUID, blocks, f, generator)
 }

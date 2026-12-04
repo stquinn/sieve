@@ -13,10 +13,6 @@ import (
 	"sieve/store"
 )
 
-// NotebookKind is a notebook's noun: the kind its .meta records, its content
-// file's kind line names, and a search hit and a resolved node report.
-const NotebookKind = "digital-note"
-
 // PageKind is the kind of every block a notebook holds: one page of it.
 const PageKind = "ink-page"
 
@@ -308,8 +304,8 @@ func (n *Notebook) UUID() string {
 	return n.storable.Key()
 }
 
-// ContainerKind is NotebookKind.
-func (n *Notebook) ContainerKind() string { return NotebookKind }
+// Kind is NotebookKind.
+func (n *Notebook) Kind() ContainerKind { return NotebookKind }
 
 // Title is the title the notebook's tablet wrote (NotebookMeta.Title); "" when it
 // wrote none.

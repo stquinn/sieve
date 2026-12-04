@@ -85,13 +85,13 @@ func TestTab_ContainerKind(t *testing.T) {
 		{"id": "doc-3", "mode": "wysiwyg"}
 	]}`))
 	for i, want := range []struct {
-		kind     string
+		kind     ContainerKind
 		document bool
 	}{
 		{TabKindPrompt, false},
-		{string(KindNote), true},
-		{string(KindBuffer), true},
-		{string(KindBuffer), true},
+		{KindNote, true},
+		{KindBuffer, true},
+		{KindBuffer, true},
 	} {
 		tab := legacy.Tabs[i]
 		if tab.ContainerKind() != want.kind || tab.IsDocument() != want.document || tab.ShowsContainer() != want.document || legacy.ShowsNonDocument(tab.ID) == want.document {
@@ -101,7 +101,7 @@ func TestTab_ContainerKind(t *testing.T) {
 	if legacy.ShowsNonDocument("no-such-tab") || !round.ShowsNonDocument("c-1") {
 		t.Error("ShowsNonDocument: a tab nobody has open is not a non-document; a code tab is one")
 	}
-	for _, kind := range []string{ChatKind, NotebookKind} {
+	for _, kind := range []string{string(ChatKind), string(NotebookKind)} {
 		if !(Tab{ID: "c-2", Kind: kind}).ShowsContainer() {
 			t.Errorf("a %s tab does not show a stored container", kind)
 		}

@@ -32,7 +32,7 @@ func (h *SearchHandler) sidebarCriteria(q string) domain.SearchCriteria {
 	return domain.SearchCriteria{
 		Terms:  q,
 		Fields: domain.SearchFields{domain.SearchName, domain.SearchSummary, domain.SearchTags, domain.SearchContent},
-		Kinds:  []string{string(domain.KindNote), ink.KindDigitalNote, string(domain.KindBuffer), domain.ChatKind},
+		Kinds:  []string{string(domain.KindNote), string(ink.KindDigitalNote), string(domain.KindBuffer), string(domain.ChatKind)},
 	}
 }
 

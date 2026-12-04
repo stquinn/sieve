@@ -260,16 +260,23 @@ because §4.1 floats are shortest round-tripping binary32.
 
 ## 5. On-disk form
 
-A Digital Note is a notebook, a container of page blocks (`.meta` `type: block`, `kind:
+A Digital Note is a notebook, a container of page blocks (`.meta` `type: notebook`, `kind:
 digital-note`) of two files beside its **source** asset in the same directory: its `.meta`, which
-holds its facts, and `{uuid}.block`, which holds its pages. Neither carries ink.
+holds its facts, and `{uuid}.notebook`, which holds its pages. Neither carries ink.
 
 A Digital Note is held in the Digital Ink category, `{root}/digitalink/{uuid}/`, which
 keeps no version history: a save writes no snapshot, the note has no versions, and an address pinned
 to a version of it (`sieve://{container}?version={n}`) is not found. The `.meta` `version` moves on
-every write of `{uuid}.block`, and only then: a write of the facts alone writes the `.meta` alone. A
+every write of `{uuid}.notebook`, and only then: a write of the facts alone writes the `.meta` alone. A
 note found in `{root}/blocks/digital-note/` is moved there whole at startup; a `.history` directory
 it brings is neither read nor removed.
+
+A note stored before a notebook had a type of its own is `.meta` `type: block` with its pages in
+`{uuid}.block`. At startup, after that move and before anything reads a note, each one is retyped
+where it lies (`FileStore.Retype`): `{uuid}.block` is renamed `{uuid}.notebook`, then the `.meta`
+`type` is rewritten `notebook`; nothing else in either file changes. A note already of type
+`notebook` is left alone, one whose `.meta` still says `block` after its content was renamed is
+finished, and one that cannot be retyped is logged, keeps its type, and is not read as a notebook.
 
 **Facts.** A note's facts are `.meta` keys, every value a string, a number in decimal and a nested
 value one key holding JSON. Each is written for every note, `""`, `null` or `{}` when it has none,
@@ -292,17 +299,17 @@ but `note_source_asset`, which is written when the note is created:
 | `note_source_asset` | the source asset's absolute address, `sieve://{container}/{key}` |
 | `note_named_by` | `tablet` for a diary chunk (see **Description**) |
 
-`note_pages` (how many page entries `{uuid}.block` holds) and `note_whiteboard` (`true` when one is
-unbounded) are counts read off the pages, not facts, written with `{uuid}.block`. So a listing, a
+`note_pages` (how many page entries `{uuid}.notebook` holds) and `note_whiteboard` (`true` when one is
+unbounded) are counts read off the pages, not facts, written with `{uuid}.notebook`. So a listing, a
 diary's chunks found by `note_type` and `note_device_id` and ordered by `note_period` and
 `note_created`, reads `.meta` alone. The container's uuid is its own, Sieve's (`ident.New`), never
 the companion's note id.
 
-**`{uuid}.block`** is one YAML map, `kind: digital-note` first, then `pages`: the note's page
+**`{uuid}.notebook`** is one YAML map, `kind: digital-note` first, then `pages`: the note's page
 entries in order, a list of `{id, template, bounds}` each with `name` when the page has one and the
 page attrs below when Sieve has derived them. It holds no `id` and no facts.
 
-A note stored before its facts were its `.meta` holds them in `{uuid}.block` beside its pages
+A note stored before its facts were its `.meta` holds them in its content file beside its pages
 (`id`, `title`, `note`: the header with the pages under `note.pages`, `note_device`,
 `note_companion`, `note_source_id`, `note_synced_seq`, `source`). Such a note is read with those facts
 laid into its `.meta` where it lacks the key, and is written in the shape above at its next write,
@@ -319,8 +326,13 @@ the tablet removes loses them:
 | `image` | `PageImages` | the absolute address of the page's image, `page-{pageId}-{key}.png` |
 | `transcript` | `PageTranscripts` | the transcript: `prose` and `diagram` blocks as elements, in the page's order, ids minted by `ident.New` |
 | `transcript_key` | `PageTranscripts` | the page key the transcript is of; a page that has it is transcribed, even when nothing was found on it |
-| `transcript_status` | `PageTranscripts`; replication sets it due | `running`, `ready`, `failed` or `stale`; absent for a page never transcribed |
-| `transcript_error` | `PageTranscripts` | what the last failure said |
+| `status` | the page's job (its transcription); replication sets it due | `PENDING` waiting to be transcribed, `DISPATCHED` being transcribed, `COMPLETE` with no job, `ERROR` or `TIMEOUT` failed; absent is `COMPLETE` |
+| `error` | the page's job | what the last failure said |
+| `createdAt` | the page's job | when it was last asked for |
+
+A page stored with `transcript_status` and `transcript_error` is read with them as its `status` and
+`error` (`running` `DISPATCHED`, `ready` `COMPLETE`, `stale` `PENDING`, `failed` `ERROR`) and is written
+so at its next write, or at startup.
 
 The log's attrs are replication's to write, the page attrs Sieve's; every writer goes through
 `NotebookService.Update`, so none loses what another wrote.
@@ -363,9 +375,9 @@ The log's attrs are replication's to write, the page attrs Sieve's; every writer
   — its ink, template, bounds and heading (§6) — `StrokeBasedNote.PageKey`, as for its image. A
   PlantUML diagram's SVG is the asset `transcript-{pageId}-{key}-{blockId}.svg`, and the block's
   `svgAsset` is its absolute address; an SVG the page no longer holds is deleted. A page whose
-  `transcript_key` is its key now is never transcribed again. Writing on a `ready` or `failed` page
+  `transcript_key` is its key now is never transcribed again. Writing on a page whose job has ended
   (a stroke, its template or a property), or on the note's header or properties, sets it due:
-  `stale` when it holds a transcript, otherwise no status. Older Sieves kept a transcript as
+  `PENDING` when it holds a transcript, which it keeps until the new one lands, otherwise no status. Older Sieves kept a transcript as
   `transcript-{pageId}-{key}.json`; such a file is moved into its page and deleted when a library opens.
 
 ## 6. Templates

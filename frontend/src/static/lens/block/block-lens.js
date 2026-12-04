@@ -1,8 +1,8 @@
 // @ts-check
-// The lens a block container gets when its kind has no lens of its own, so that
-// no block is unopenable. It presents the container's block as a record, in one
-// mode, and is read-only by construction: it is mounted over a provider with no
-// verbs and declares no capability.
+// The lens a container gets when its kind has no lens of its own, so that
+// nothing that opens is unopenable. It presents the container's block as a
+// record, in one mode, and is read-only by construction: it is mounted over a
+// provider with no verbs and declares no capability.
 
 import { AbstractEditor } from '../abstract-editor.js'
 import { LensCapability } from '../../contract/lens-capabilities.js'

@@ -52,7 +52,7 @@ alone, so the token appears in no response header.
 | `load` | `protocol.LoadFrame` | `opId` | LoadFrame asks for the document this channel is bound to, as the editor mounts it. |
 | `paste` | `protocol.PasteFrame` | `opId` | PasteFrame hands a clipboard to the server to make sense of. |
 | `ping` | `protocol.PingFrame` | — | PingFrame is a liveness probe, answered with a PongFrame. |
-| `retry-block-job` | `protocol.RetryBlockJobFrame` | — | RetryBlockJobFrame re-runs the job of one block that failed or was interrupted: a block of a note, an exchange of a chat, or a block nested in an answer. |
+| `retry-block-job` | `protocol.RetryBlockJobFrame` | — | RetryBlockJobFrame re-runs the job of one block that failed or was interrupted: a block of a note, an exchange of a chat, a block nested in an answer, or a page of a notebook, whose job is its transcription. |
 | `set-presenting` | `protocol.SetPresentingFrame` | — | SetPresentingFrame records whether the document is in Presentation Mode on the session's tab, so a reopened tab is handed it back on the load answer. |
 | `text-replace` | `protocol.TextReplaceFrame` | `opId` | TextReplaceFrame asks for one anchored run of a block's text to be replaced. |
 
@@ -339,7 +339,7 @@ PingFrame is a liveness probe, answered with a PongFrame.
 
 #### `retry-block-job` — client → server
 
-RetryBlockJobFrame re-runs the job of one block that failed or was interrupted: a block of a note, an exchange of a chat, or a block nested in an answer.
+RetryBlockJobFrame re-runs the job of one block that failed or was interrupted: a block of a note, an exchange of a chat, a block nested in an answer, or a page of a notebook, whose job is its transcription.
 
 | Field | Go type | Required | Description |
 |---|---|---|---|

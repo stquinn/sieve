@@ -223,7 +223,7 @@ func newDropEditor(t *testing.T) (*EditorService, string) {
 	svc := block.BlockServices{Documents: ds, Assets: services.NewAssetService(fs, dir)}
 	block.RegisterProcessor(processors.NewReferenceProcessor(svc))
 
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	es := newTestEditor(t, ds, fs, 0)
 	es.SetServices(svc)
 	es.SetLifecycleListener(&mockLifecycleListener{})
 	doc, _ := ds.New()

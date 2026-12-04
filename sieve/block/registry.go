@@ -1,6 +1,8 @@
 package block
 
 import (
+	"strings"
+
 	"sieve/logger"
 	"sieve/sieve/domain"
 )
@@ -39,6 +41,49 @@ func (r Registry) HeldAssets(b domain.SieveBlock, self domain.Address) []string 
 		}
 	}
 	return out
+}
+
+// Markdown is blocks read as one markdown text, the rule by which a container's
+// blocks are its text: each block filter accepts (nil accepts every block), in
+// order, as its kind's MarkdownRepresentation in container, the blank ones left
+// out, joined by a blank line.
+//
+// With a nil export, each block's markdown is trimmed of surrounding
+// whitespace, and a block whose kind has no processor says nothing. With an
+// export, each block's markdown, with every asset route written as the asset's
+// sieve:// address (domain.AssetRoutes.ToAddresses), is handed to the
+// generator, and its rendering is kept as the generator gives it; a rendering
+// of nothing but whitespace is left out.
+func (r Registry) Markdown(container string, blocks []domain.SieveBlock, filter BlockFilter, export ExportGenerator) string {
+	parts := make([]string, 0, len(blocks))
+	for _, b := range blocks {
+		if filter != nil && !filter(b) {
+			continue
+		}
+		md := ""
+		if p := r.Get(b.Kind); p != nil {
+			md = p.MarkdownRepresentation(b, container)
+		}
+		if export != nil {
+			md = export.RenderBlock(b, domain.AssetRoutes{}.ToAddresses(md))
+			if strings.TrimSpace(md) == "" {
+				continue
+			}
+		} else if md = strings.TrimSpace(md); md == "" {
+			continue
+		}
+		parts = append(parts, md)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// AdmitJob reports why the job of b may not be run now (JobAdmitter), or nil;
+// a kind that is no JobAdmitter refuses none.
+func (r Registry) AdmitJob(b domain.SieveBlock) error {
+	if admitter, ok := r.Get(b.Kind).(JobAdmitter); ok {
+		return admitter.AdmitJob(b)
+	}
+	return nil
 }
 
 // PlacesHeldAssets reports whether a placement of an asset b holds is built

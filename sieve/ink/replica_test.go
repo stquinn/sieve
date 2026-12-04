@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"sieve/ident"
+	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/ink/link"
 	"sieve/sieve/services"
@@ -163,7 +164,7 @@ func (rig *replicaRig) asset(c *domain.Notebook, key string) []byte {
 func (rig *replicaRig) contentFile(uuid string) []byte {
 	rig.t.Helper()
 	dir, _ := rig.st.DocDirByUUID(uuid)
-	raw, err := os.ReadFile(filepath.Join(dir, uuid+".block"))
+	raw, err := os.ReadFile(filepath.Join(dir, uuid+".notebook"))
 	if err != nil {
 		rig.t.Fatal(err)
 	}
@@ -175,22 +176,27 @@ func (rig *replicaRig) contentFile(uuid string) []byte {
 func (rig *replicaRig) writeContentFile(uuid string, raw []byte) {
 	rig.t.Helper()
 	dir, _ := rig.st.DocDirByUUID(uuid)
-	if err := os.WriteFile(filepath.Join(dir, uuid+".block"), raw, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, uuid+".notebook"), raw, 0o644); err != nil {
 		rig.t.Fatal(err)
 	}
 }
 
-// storeLegacy stores in rig.st a notebook whose content file is body, of the shape that held its
-// facts beside its pages, its notebook named goldenNotebookUUID there, and whose .meta is meta
-// beside its uuid and kind; it returns its uuid.
+// storeLegacy stores in rig.st a notebook as one was stored before it had a type of its own: a
+// store.TypeBlock storable whose content file is body, of the shape that held its facts beside its
+// pages, its notebook named goldenNotebookUUID there, and whose .meta is meta beside its uuid and
+// kind. It is then retyped as start-up retypes it (filestore.FileStore.Retype); it returns its
+// uuid.
 func (rig *replicaRig) storeLegacy(body []byte, meta map[string]string) string {
 	rig.t.Helper()
 	uuid := ident.New()
-	stored := map[string]string{"uuid": uuid, store.MetaKeyKind: domain.NotebookKind}
+	stored := map[string]string{"uuid": uuid, store.MetaKeyKind: string(domain.NotebookKind)}
 	maps.Copy(stored, meta)
 	if _, err := rig.st.CreateTyped(domain.DigitalInk, uuid, store.TypeBlock, stored,
 		bytes.ReplaceAll(body, []byte(goldenNotebookUUID), []byte(uuid))); err != nil {
 		rig.t.Fatal(err)
+	}
+	if rig.st.Retype(domain.NotebookCategories, store.TypeBlock, string(domain.NotebookKind), store.TypeNotebook) != 1 {
+		rig.t.Fatalf("the notebook %s was not retyped", uuid)
 	}
 	return uuid
 }
@@ -408,7 +414,7 @@ func TestReplica_ADamagedLogIsRewoundToItsLastGoodRecordAndRefilled(t *testing.T
 				}
 				rig.opens()
 				transcript := domain.Elements{domain.NewSieveBlock("prose", "", map[string]interface{}{"content": "kept"})}
-				rig.setPage(page(1), map[string]interface{}{AttrTranscript: transcript, AttrTranscriptKey: "k1", AttrTranscriptStatus: "ready"})
+				rig.setPage(page(1), map[string]interface{}{AttrTranscript: transcript, AttrTranscriptKey: "k1", "status": block.BlockStatusComplete})
 				rig.restart()
 				aside := tc.detect(t, rig)
 				rig.companion.SetRecords(records)
@@ -500,7 +506,7 @@ func TestReplica_ACatchUpIsPublishedWholeAtItsDone(t *testing.T) {
 					t.Fatal(err)
 				}
 				before = info
-				rig.setPage(page(1), map[string]interface{}{AttrTranscriptKey: "k1", AttrTranscriptStatus: "ready"})
+				rig.setPage(page(1), map[string]interface{}{AttrTranscriptKey: "k1", "status": block.BlockStatusComplete})
 				rig.restart()
 			}
 			rig.companion.SetRecords(records)
@@ -997,23 +1003,23 @@ func TestReplica_ASaveReachesAnOpenNotebookAsItsEvents(t *testing.T) {
 		{"nothing new", nil, nil},
 		{"a stroke on an untranscribed page", []link.Record{strokeAdd(page(2), stroke(2))}, []string{own("Ideas")}},
 		{"a stroke on a transcribed page", []link.Record{strokeAdd(page(1), stroke(2))},
-			[]string{own("Ideas"), "updated " + p1 + " status=stale image=false name="}},
+			[]string{own("Ideas"), "updated " + p1 + " status=PENDING image=false name="}},
 		{"a stroke removed", []link.Record{strokeRemove(page(1), stroke(1))},
-			[]string{own("Ideas"), "updated " + p1 + " status=stale image=false name="}},
+			[]string{own("Ideas"), "updated " + p1 + " status=PENDING image=false name="}},
 		{"a page added", []link.Record{pageAdd(page(3), 2, nil, link.BoundsFixed)}, []string{own("Ideas"), "created " + KindInkPage + " " + p3 + " 2"}},
 		{"a page added where one is", []link.Record{pageAdd(page(2), 0, nil, link.BoundsFixed)}, []string{own("Ideas")}},
 		{"a page removed", []link.Record{pageRemove(page(2))}, []string{own("Ideas"), "removed " + p2}},
 		{"a page's template", []link.Record{pageTemplate(page(1), dots)},
-			[]string{own("Ideas"), "updated " + p1 + " status=stale image=false name="}},
+			[]string{own("Ideas"), "updated " + p1 + " status=PENDING image=false name="}},
 		{"a page named", []link.Record{pageProperty(page(2), "name", "Plans")},
-			[]string{own("Ideas"), "updated " + p2 + " status= image=false name=Plans"}},
+			[]string{own("Ideas"), "updated " + p2 + " status=COMPLETE image=false name=Plans"}},
 		{"a note property", []link.Record{noteProperty("x.later", "a")}, []string{own("Ideas")}},
 		{"a new header", []link.Record{header("Renamed")}, []string{own("Renamed")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := newImagesRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed),
 				pageAdd(page(2), 1, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
-			rig.setPage(page(1), map[string]interface{}{AttrTranscriptKey: "k1", AttrTranscriptStatus: "ready",
+			rig.setPage(page(1), map[string]interface{}{AttrTranscriptKey: "k1", "status": block.BlockStatusComplete,
 				AttrTranscript: domain.Elements{domain.NewSieveBlock("prose", "", map[string]interface{}{"content": "kept"})}})
 			_, heard := openInEditor(t, rig.store, rig.notebooks, rig.uuid())
 			rig.append(tc.records...)
@@ -1056,16 +1062,16 @@ func TestReplica_MarksWrittenPagesDueAndKeepsWhatWasDerived(t *testing.T) {
 		appendRecord(rec)
 	}
 	transcript := domain.Elements{domain.NewSieveBlock("prose", "", map[string]interface{}{"content": "kept"})}
-	rig.setPage(page(1), map[string]interface{}{AttrTranscript: transcript, AttrTranscriptKey: "k1", AttrTranscriptStatus: "ready",
+	rig.setPage(page(1), map[string]interface{}{AttrTranscript: transcript, AttrTranscriptKey: "k1", "status": block.BlockStatusComplete,
 		AttrPageImage: "sieve://x/page.png"})
-	rig.setPage(page(2), map[string]interface{}{AttrTranscriptStatus: "failed", AttrTranscriptError: "no"})
+	rig.setPage(page(2), map[string]interface{}{"status": block.BlockStatusError, "error": "no"})
 
 	if nb, ok := rig.replicas.notebookOf(r.UUID()); !ok || nb.Pages()[0].Attrs[AttrTranscriptKey] != "k1" {
 		t.Errorf("notebookOf while following lacks the derived attrs: %v, %t", nb, ok)
 	}
 
 	appendRecord(all[3])
-	waitFor(t, func() bool { return rig.pageAttrs(page(1))[AttrTranscriptStatus] == "stale" })
+	waitFor(t, func() bool { return rig.pageAttrs(page(1))["status"] == block.BlockStatusPending })
 	// A save writes the content file, then the .meta that holds the version: the status can be read
 	// between the two. Flush waits for the save to be done.
 	if err := r.Flush(); err != nil {
@@ -1080,7 +1086,7 @@ func TestReplica_MarksWrittenPagesDueAndKeepsWhatWasDerived(t *testing.T) {
 	if v := rig.notebook().Version(); v != version {
 		t.Errorf("a second stroke on a stale page wrote the block: version %d → %d", version, v)
 	}
-	if p2 := rig.pageAttrs(page(2)); p2[AttrTranscriptStatus] != "failed" {
+	if p2 := rig.pageAttrs(page(2)); p2["status"] != block.BlockStatusError {
 		t.Errorf("a stroke on page 1 touched page 2: %v", p2)
 	}
 
@@ -1089,14 +1095,14 @@ func TestReplica_MarksWrittenPagesDueAndKeepsWhatWasDerived(t *testing.T) {
 	if p1[AttrTranscriptKey] != "k1" || p1[AttrPageImage] != "sieve://x/page.png" || len(NewInkPageKind().Children(&domain.SieveBlock{Attrs: p1})) != 1 {
 		t.Errorf("a save lost page 1's derived attrs: %v", p1)
 	}
-	if _, has := p2[AttrTranscriptStatus]; has || p2[AttrTranscriptError] != nil {
+	if _, has := p2["status"]; has || p2["error"] != nil {
 		t.Errorf("a failed page with no transcript is not due after its template changed: %v", p2)
 	}
 
-	rig.setPage(page(1), map[string]interface{}{AttrTranscriptStatus: "ready"})
-	rig.setPage(page(2), map[string]interface{}{AttrTranscript: transcript, AttrTranscriptKey: "k2", AttrTranscriptStatus: "failed", AttrTranscriptError: "no"})
+	rig.setPage(page(1), map[string]interface{}{"status": block.BlockStatusComplete})
+	rig.setPage(page(2), map[string]interface{}{AttrTranscript: transcript, AttrTranscriptKey: "k2", "status": block.BlockStatusError, "error": "no"})
 	appendRecord(all[6])
-	if p1, p2 := rig.pageAttrs(page(1)), rig.pageAttrs(page(2)); p1[AttrTranscriptStatus] != "ready" || p2[AttrTranscriptStatus] != "failed" {
+	if p1, p2 := rig.pageAttrs(page(1)), rig.pageAttrs(page(2)); p1["status"] != block.BlockStatusComplete || p2["status"] != block.BlockStatusError {
 		t.Errorf("a rename marked a page: %v %v", p1, p2)
 	}
 	if err := rig.replicas.End(); err != nil {
@@ -1110,11 +1116,11 @@ func TestReplica_MarksWrittenPagesDueAndKeepsWhatWasDerived(t *testing.T) {
 	if err := rig.replicas.End(); err != nil {
 		t.Fatal(err)
 	}
-	if p1 := rig.pageAttrs(page(1)); p1[AttrTranscriptStatus] != "ready" {
+	if p1 := rig.pageAttrs(page(1)); p1["status"] != block.BlockStatusComplete {
 		t.Errorf("opening the replica marked page 1: %v", p1)
 	}
 
-	rig.setPage(page(2), map[string]interface{}{AttrTranscriptStatus: "ready"})
+	rig.setPage(page(2), map[string]interface{}{"status": block.BlockStatusComplete})
 	rig.writeLog(rig.notebook(), jsonlOf(t, all))
 	rig.restart()
 	if _, err := rig.replicas.Open(noteID); err != nil {
@@ -1123,8 +1129,8 @@ func TestReplica_MarksWrittenPagesDueAndKeepsWhatWasDerived(t *testing.T) {
 	if err := rig.replicas.End(); err != nil {
 		t.Fatal(err)
 	}
-	if p1, p2 := rig.pageAttrs(page(1)), rig.pageAttrs(page(2)); p1[AttrTranscriptStatus] != "ready" || p2[AttrTranscriptStatus] != "stale" {
-		t.Errorf("a stroke past note_synced_seq: page 1 %v, page 2 %v", p1[AttrTranscriptStatus], p2[AttrTranscriptStatus])
+	if p1, p2 := rig.pageAttrs(page(1)), rig.pageAttrs(page(2)); p1["status"] != block.BlockStatusComplete || p2["status"] != block.BlockStatusPending {
+		t.Errorf("a stroke past note_synced_seq: page 1 %v, page 2 %v", p1["status"], p2["status"])
 	}
 }
 
@@ -1211,18 +1217,18 @@ func TestReplica_MarksOnlyThePagesWhoseKeyMoved(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, p := range []link.ID{page(1), page(2)} {
-					rig.setPage(p, map[string]interface{}{AttrTranscript: transcript, AttrTranscriptKey: "k", AttrTranscriptStatus: "ready"})
+					rig.setPage(p, map[string]interface{}{AttrTranscript: transcript, AttrTranscriptKey: "k", "status": block.BlockStatusComplete})
 				}
 				rig.restart()
 
 				way.run(t, rig, all)
 
 				for _, p := range []link.ID{page(1), page(2)} {
-					want := "ready"
+					want := block.BlockStatusComplete
 					if slices.Contains(tc.stale, p) {
-						want = "stale"
+						want = block.BlockStatusPending
 					}
-					if got := rig.pageAttrs(p)[AttrTranscriptStatus]; got != want {
+					if got := rig.pageAttrs(p)["status"]; got != want {
 						t.Errorf("page %s is %v, want %s", p, got, want)
 					}
 				}

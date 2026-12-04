@@ -278,7 +278,7 @@ func (s *ChatService) DeleteAsset(c *domain.Chat, assetKey string) error {
 // tags, and its content file; it is durable and has no folder, so none is
 // offered when c gives a folder. A chat whose body will not parse is not a hit.
 func (s *ChatService) Search(c domain.SearchCriteria) ([]domain.Candidate, error) {
-	if !c.Includes(domain.ChatKind, true) || !c.InFolder("") {
+	if !c.Includes(string(domain.ChatKind), true) || !c.InFolder("") {
 		return nil, nil
 	}
 	chats, err := s.List()
@@ -305,7 +305,7 @@ func (s *ChatService) Search(c domain.SearchCriteria) ([]domain.Candidate, error
 		candidate := domain.Candidate{
 			URI:     domain.NewContainerAddress(chat.UUID()).String(),
 			Title:   chat.Name(),
-			Kind:    domain.ChatKind,
+			Kind:    string(domain.ChatKind),
 			Summary: summary,
 			Tags:    tags,
 			Matched: matched,

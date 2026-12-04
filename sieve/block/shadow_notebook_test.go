@@ -39,7 +39,7 @@ func newNotebookRig(t *testing.T) notebookRig {
 		t.Fatal(err)
 	}
 	ms, err := st.CreateTyped(domain.DigitalInk, shadowNotebookUUID, store.TypeBlock,
-		map[string]string{"uuid": shadowNotebookUUID, store.MetaKeyKind: domain.NotebookKind, "summary": "About kitchens."},
+		map[string]string{"uuid": shadowNotebookUUID, store.MetaKeyKind: string(domain.NotebookKind), "summary": "About kitchens."},
 		[]byte("kind: digital-note\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -48,11 +48,11 @@ func newNotebookRig(t *testing.T) notebookRig {
 }
 
 // page is a page entry: page 1 transcribed, its transcript one text element,
-// and failed once; any other bare.
+// and failed since; any other bare.
 func (r notebookRig) page(id string) domain.SieveBlock {
 	attrs := map[string]interface{}{"id": id, "bounds": "fixed"}
 	if id == shadowPage1 {
-		attrs["transcript_status"], attrs["transcript_error"] = "ready", "once"
+		attrs["status"], attrs["error"] = BlockStatusError, "once"
 		attrs[fakePageTranscript] = []interface{}{
 			map[string]interface{}{"kind": fakePageText, "attrs": map[string]interface{}{"id": shadowWords, "content": "tiles"}},
 		}
@@ -87,7 +87,7 @@ func (r notebookRig) told(change NotebookChange) string {
 	case NotebookPagesReordered:
 		return fmt.Sprint("order ", change.Order)
 	case NotebookPageUpdated:
-		return fmt.Sprint("updated ", change.Page.ID, " ", change.Page.Attrs["transcript_status"])
+		return fmt.Sprint("updated ", change.Page.ID, " ", change.Page.Attrs["status"])
 	}
 	return "unknown " + string(change.Kind)
 }
@@ -104,14 +104,14 @@ func TestShadowNotebook_AdoptTellsWhatChanged(t *testing.T) {
 	}{
 		{"nothing", nil, nil, nil},
 		{"a page's status", func(_ notebookRig, _ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
-			pages[1].Attrs["transcript_status"] = "running"
+			pages[1].Attrs["status"] = BlockStatusDispatched
 			return pages
-		}, nil, []string{"updated " + shadowPage2 + " running"}},
+		}, nil, []string{"updated " + shadowPage2 + " DISPATCHED"}},
 		{"a status and error cleared", func(_ notebookRig, _ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
-			delete(pages[0].Attrs, "transcript_status")
-			delete(pages[0].Attrs, "transcript_error")
+			delete(pages[0].Attrs, "status")
+			delete(pages[0].Attrs, "error")
 			return pages
-		}, nil, []string{"updated " + shadowPage1 + " "}},
+		}, nil, []string{"updated " + shadowPage1 + " COMPLETE"}},
 		{"the notebook's title", func(_ notebookRig, facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 			facts["note_title"] = "Renamed"
 			return pages
@@ -135,10 +135,10 @@ func TestShadowNotebook_AdoptTellsWhatChanged(t *testing.T) {
 		}, nil, []string{"order [" + shadowPage2 + " " + shadowPage1 + "]"}},
 		{"everything at once", func(r notebookRig, facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 			facts["note_title"] = "Renamed"
-			pages[1].Attrs["transcript_status"] = "running"
+			pages[1].Attrs["status"] = BlockStatusDispatched
 			return []domain.SieveBlock{r.page(shadowPage3), pages[1]}
 		}, nil, []string{"removed " + shadowPage1, "created " + shadowPage3 + " 0",
-			"updated " + shadowPage2 + " running"}},
+			"updated " + shadowPage2 + " DISPATCHED"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := newNotebookRig(t)
@@ -197,7 +197,7 @@ func TestShadowNotebook_HoldsItsPagesSteady(t *testing.T) {
 		t.Errorf("a bare page is held as %v", bare.Attrs)
 	}
 	transcribed, _ := shadow.SnapshotBlock(shadowPage1)
-	if transcribed.Attrs["transcript_status"] != "ready" || len(transcribed.Elements(fakePageTranscript)) != 1 {
+	if transcribed.Attrs["status"] != BlockStatusError || len(transcribed.Elements(fakePageTranscript)) != 1 || bare.Attrs["status"] != BlockStatusComplete {
 		t.Errorf("a transcribed page is held as %v", transcribed.Attrs)
 	}
 	if page, _ := nb.Page(shadowPage2); page.Attrs["name"] != nil {
@@ -230,12 +230,12 @@ func TestShadowNotebook_ATranscriptsBlockAndItsJob(t *testing.T) {
 	if !ok || snap.ID != shadowWords || snap.Content() != "tiles" {
 		t.Fatalf("SnapshotForJob = %+v, %v", snap, ok)
 	}
-	shadow.PatchBlock(domain.SieveBlock{ID: shadowPage2, Attrs: map[string]interface{}{"transcript_status": "running"}})
+	shadow.PatchBlock(domain.SieveBlock{ID: shadowPage2, Attrs: map[string]interface{}{"status": BlockStatusDispatched}})
 	nv, ok := view.(NotebookView)
 	if !ok || nv.Name != "Ideas" || nv.Summary != "About kitchens." || view.Container() != shadowNotebookUUID {
 		t.Fatalf("view = %+v", view)
 	}
-	if page, ok := view.Block(shadowPage2); !ok || page.Attrs["transcript_status"] != "" {
+	if page, ok := view.Block(shadowPage2); !ok || page.Attrs["status"] != BlockStatusComplete {
 		t.Errorf("the view's page 2 is %v, %v: it saw a later change", page.Attrs, ok)
 	}
 	for _, id := range []string{"", shadowWords} {
@@ -254,5 +254,74 @@ func TestShadowNotebook_ATranscriptsBlockAndItsJob(t *testing.T) {
 	}
 	if got, want := view.AddressOf(shadowPage1), domain.NewLeafAddress(shadowNotebookUUID, shadowPage1); !got.Equal(want) {
 		t.Errorf("AddressOf = %v", got)
+	}
+}
+
+// A job's writes to the pages are held as the client is told them and kept,
+// in order, until they are stored: a notebook adopted meanwhile has them laid
+// over it, so a claim is never undone and nothing is told of them again; the
+// edit Unstored answers makes them on the notebook as stored, a page's own and
+// its element's alike, dropping one for a page it no longer holds; and Stored
+// forgets those stored. A page whose job runs is not queued again.
+func TestShadowNotebook_KeepsItsJobsWritesUntilStored(t *testing.T) {
+	rig := newNotebookRig(t)
+	shadow := NewShadowNotebook(rig.notebook(nil))
+	if err := shadow.Requeue(shadowPage2); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := shadow.TryDispatch(shadowPage2); !ok {
+		t.Fatal("a queued page was not claimed")
+	}
+	if err := shadow.Requeue(shadowPage2); err == nil {
+		t.Error("a page whose job runs was queued again")
+	}
+	if err := shadow.Requeue(shadowPage3); err == nil {
+		t.Error("a page the notebook does not hold was queued")
+	}
+	shadow.PatchBlock(domain.SieveBlock{ID: shadowWords, Attrs: map[string]interface{}{"content": "grout"}})
+	shadow.DeleteBlockAttr(shadowPage1, "error")
+	if page, _ := shadow.SnapshotBlock(shadowPage1); page.Attrs["error"] != "" {
+		t.Errorf("a page's error deleted is held as %v", page.Attrs["error"])
+	}
+
+	changes, err := shadow.Adopt(rig.notebook(nil))
+	if err != nil || len(changes) != 0 {
+		t.Errorf("adopting the notebook as stored told %v, %v", changes, err)
+	}
+	if page, _ := shadow.SnapshotBlock(shadowPage2); page.Status() != BlockStatusDispatched {
+		t.Errorf("a claim was undone by an adoption: %v", page.Attrs)
+	}
+
+	edit, writes := shadow.Unstored()
+	if writes != 4 {
+		t.Fatalf("%d writes kept, want 4", writes)
+	}
+	stored := rig.notebook(func(r notebookRig, _ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
+		return append(pages, r.page(shadowPage3))
+	})
+	edit(stored)
+	page1, _ := stored.Page(shadowPage1)
+	page2, _ := stored.Page(shadowPage2)
+	page3, _ := stored.Page(shadowPage3)
+	if words := page1.Elements(fakePageTranscript); len(words) != 1 || words[0].Content() != "grout" || page1.Attrs["error"] != nil {
+		t.Errorf("page 1 stored as %v", page1.Attrs)
+	}
+	if page2.Status() != BlockStatusDispatched || page2.StringAttr("createdAt") == "" || page2.Attrs["error"] != "" {
+		t.Errorf("page 2 stored as %v", page2.Attrs)
+	}
+	if page3.Status() != "" {
+		t.Errorf("a page no write named was written: %v", page3.Attrs)
+	}
+
+	shadow.ResetStuckDispatched(0, nil)
+	shadow.Stored(writes)
+	if _, left := shadow.Unstored(); left != 1 {
+		t.Errorf("%d writes kept after storing 4 of 5, want 1", left)
+	}
+	reset := rig.notebook(nil)
+	edit, _ = shadow.Unstored()
+	edit(reset)
+	if page, _ := reset.Page(shadowPage2); page.Status() != BlockStatusPending {
+		t.Errorf("a stuck page's reset stored as %v", page.Attrs)
 	}
 }

@@ -20,8 +20,8 @@ func TestOpen_AssetURLMigrationPersistsImmediately(t *testing.T) {
 	block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{}))
 	defer resetRegistry()
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), time.Hour)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, time.Hour)
 
 	doc, _ := ds.New()
 	uuid := doc.UUID()

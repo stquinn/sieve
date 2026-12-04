@@ -31,7 +31,8 @@ type ContainerView interface {
 
 	// WholeContext is the whole container as one AIContext, rendered from the
 	// blocks filter accepts (nil accepts every block) and headed as
-	// DocumentContext heads it.
+	// DocumentContext heads it. A container with no whole to give answers the
+	// empty context, and a caller treats that as nothing to add.
 	WholeContext(filter BlockFilter) AIContext
 
 	// ConversationBefore returns the ids of the blocks the container orders

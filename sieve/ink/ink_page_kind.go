@@ -2,19 +2,17 @@ package ink
 
 import (
 	"errors"
-	"fmt"
-	"strings"
 
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink/link"
 )
 
 // KindInkPage is the block kind of one page of a Digital Note: an entry of its content file's pages.
 const KindInkPage = domain.PageKind
 
 // The attrs of a page that Sieve works out from the page rather than reads from the log. The
-// replica carries them across every rebuild of the note's attrs for a page it still holds.
+// replica carries them, and the page's job status (pageDerivedAttrs), across every rebuild of the
+// note's attrs for a page it still holds.
 const (
 	// AttrPageImage is the absolute address of the page's image.
 	AttrPageImage = "image"
@@ -23,24 +21,26 @@ const (
 	// AttrTranscriptKey is the page key the transcript is of. A page that has it has been transcribed,
 	// whether or not anything was found on it (InkPageKind.Transcribed).
 	AttrTranscriptKey = "transcript_key"
-	// AttrTranscriptStatus is a TranscriptStatus: ready, stale, running or failed; absent for a page
-	// never transcribed.
-	AttrTranscriptStatus = "transcript_status"
-	// AttrTranscriptError is what went wrong the last time the page was transcribed.
-	AttrTranscriptError = "transcript_error"
 )
 
-// pageDerivedAttrs are the attrs a rebuild of a page keeps from the page as stored.
-var pageDerivedAttrs = [...]string{AttrPageImage, AttrTranscript, AttrTranscriptKey, AttrTranscriptStatus, AttrTranscriptError}
+// pageDerivedAttrs are the attrs a rebuild of a page keeps from the page as stored: what Sieve
+// worked out, and the status of the page's job with its error and stamp.
+var pageDerivedAttrs = [...]string{AttrPageImage, AttrTranscript, AttrTranscriptKey, "status", "error", "createdAt"}
 
 // InkPageKind is the BlockProcessor of kind ink-page: a page of a Digital Note, held only inside
 // one, whose children are the elements of its transcript. It reads nothing from disk, is never
-// built from pasted content, runs no job, and neither bears nor updates text of its own: its text
-// is its transcript's, which nobody edits.
+// built from pasted content, and neither bears nor updates text of its own: its text is its
+// transcript's, which nobody edits.
+//
+// Its one job is its transcription (DescribeJob), and the page's job status is the state of it: a
+// page with no job, never transcribed or transcribed at the key it has, is COMPLETE, which a page
+// with no status is too (SteadyAttrs); one waiting to be transcribed, never or again, PENDING,
+// keeping any transcript it has until the new one lands; one being transcribed DISPATCHED; and one
+// whose transcription failed ERROR or TIMEOUT, with the framework's error saying why.
 type InkPageKind struct {
 	block.FencedSerializer
 	block.FencedDeserializer
-	// transcripts runs a page's transcript again; nil in a kind that runs none.
+	// transcripts transcribes a page; nil in a kind that transcribes none.
 	transcripts *PageTranscripts
 }
 
@@ -48,7 +48,7 @@ var (
 	_ block.BlockProcessor = InkPageKind{}
 	_ block.BlockParent    = InkPageKind{}
 	_ block.SteadyAttrs    = InkPageKind{}
-	_ block.OwnJobRunner   = InkPageKind{}
+	_ block.JobAdmitter    = InkPageKind{}
 )
 
 // ErrNoTranscriber is a page asked to be transcribed while nothing can transcribe it: no AI is
@@ -62,25 +62,27 @@ func NewInkPageKind() InkPageKind {
 
 func (k InkPageKind) Kind() string { return KindInkPage }
 
-// TranscribedBy is the kind whose pages are transcribed again by transcripts when asked.
+// TranscribedBy is the kind whose pages are transcribed by transcripts.
 func (k InkPageKind) TranscribedBy(transcripts *PageTranscripts) InkPageKind {
 	k.transcripts = transcripts
 	return k
 }
 
-// RetryOwnJob transcribes page blk of the Digital Note in container uuid again
-// (PageTranscripts.Transcribe). While nothing can transcribe it, it is ErrNoTranscriber and
-// nothing is stored on the page.
-func (k InkPageKind) RetryOwnJob(uuid string, blk domain.SieveBlock) error {
+// AdmitJob refuses to transcribe a page while nothing can: it is ErrNoTranscriber.
+func (k InkPageKind) AdmitJob(domain.SieveBlock) error {
 	if k.transcripts == nil {
 		return ErrNoTranscriber
 	}
-	page, err := link.ParseID(blk.ID)
-	if err != nil {
-		return fmt.Errorf("%w: %s is no page id", ErrNoSuchPage, blk.ID)
+	return k.transcripts.admit()
+}
+
+// DescribeJob is the transcription of the page (PageTranscripts.job); none in a kind given no
+// transcripts.
+func (k InkPageKind) DescribeJob(ctx block.JobContext) *block.ProcessorJob {
+	if k.transcripts == nil {
+		return nil
 	}
-	_, err = k.transcripts.Transcribe(uuid, page)
-	return err
+	return k.transcripts.job(ctx.UUID, *ctx.Block)
 }
 
 // InitAttrs is overrides with id pinned.
@@ -94,11 +96,12 @@ func (k InkPageKind) InitAttrs(id string, overrides map[string]interface{}) map[
 }
 
 // SteadyAttrs are the page's name, image and transcript attrs, each empty for a page without it, so
-// a status, error or transcript a page no longer has is cleared on the client.
+// an error or transcript a page no longer has is cleared on the client, and its status, COMPLETE for
+// a page with none: a page with no status has no job.
 func (k InkPageKind) SteadyAttrs() map[string]interface{} {
 	return map[string]interface{}{
 		"name": "", AttrPageImage: "", AttrTranscript: []interface{}{}, AttrTranscriptKey: "",
-		AttrTranscriptStatus: "", AttrTranscriptError: "",
+		"status": block.BlockStatusComplete, "error": "",
 	}
 }
 
@@ -108,25 +111,15 @@ func (k InkPageKind) Children(blk *domain.SieveBlock) []*domain.SieveBlock {
 	return blk.Elements(AttrTranscript)
 }
 
-// MarkdownRepresentation is the markdown of the page's transcript blocks, in order; "" when it
-// has none.
+// MarkdownRepresentation is the page's transcript blocks read as one markdown text
+// (block.Registry.Markdown); "" when it has none.
 func (k InkPageKind) MarkdownRepresentation(b domain.SieveBlock, uuid string) string {
-	return k.markdownOf(k.Children(&b), uuid)
-}
-
-// markdownOf is the markdown of blocks, each as its kind renders it, blank ones left out.
-func (k InkPageKind) markdownOf(blocks []*domain.SieveBlock, uuid string) string {
-	parts := make([]string, 0, len(blocks))
-	for _, b := range blocks {
-		processor := block.GetProcessor(b.Kind)
-		if processor == nil {
-			continue
-		}
-		if md := strings.TrimSpace(processor.MarkdownRepresentation(*b, uuid)); md != "" {
-			parts = append(parts, md)
-		}
+	children := k.Children(&b)
+	transcript := make([]domain.SieveBlock, len(children))
+	for i, child := range children {
+		transcript[i] = *child
 	}
-	return strings.Join(parts, "\n\n")
+	return block.GlobalRegistry().Markdown(uuid, transcript, nil, nil)
 }
 
 func (k InkPageKind) IsSupportedContent([]block.ContentEntry) block.SupportedActions {
@@ -137,9 +130,8 @@ func (k InkPageKind) Transform([]block.ContentEntry, string, string, block.Actio
 	return nil
 }
 
-func (k InkPageKind) DescribeJob(block.JobContext) *block.ProcessorJob { return nil }
-func (k InkPageKind) OnChange(*domain.SieveBlock)                      {}
-func (k InkPageKind) Mode() block.BlockMode                            { return block.BlockModeBlock }
+func (k InkPageKind) OnChange(*domain.SieveBlock) {}
+func (k InkPageKind) Mode() block.BlockMode       { return block.BlockModeBlock }
 
 func (k InkPageKind) BuildContext(domain.SieveBlock, block.ContainerView, map[string]bool) block.AIContext {
 	return block.AIContext{}
@@ -151,19 +143,38 @@ func (k InkPageKind) Transcribed(page *domain.SieveBlock) bool {
 	return page.StringAttr(AttrTranscriptKey) != ""
 }
 
-// MarkDue sets page due to be transcribed again when its transcript is ready or failed: stale when
-// it has a transcript, otherwise with no status, and with no error either way. A page that is stale,
-// running or has no status is left as it is.
+// Status is the status of page's job; COMPLETE for a page with none.
+func (k InkPageKind) Status(page *domain.SieveBlock) string {
+	if status := page.Status(); status != "" {
+		return status
+	}
+	return block.BlockStatusComplete
+}
+
+// Due reports whether page waits to be transcribed: PENDING, or never transcribed and with no job.
+func (k InkPageKind) Due(page *domain.SieveBlock) bool {
+	switch k.Status(page) {
+	case block.BlockStatusPending:
+		return true
+	case block.BlockStatusComplete:
+		return !k.Transcribed(page)
+	}
+	return false
+}
+
+// MarkDue sets page, written on, due to be transcribed again when its job has ended: PENDING when
+// it has a transcript, which it keeps, and otherwise with no job; with no error either way. A page
+// waiting or being transcribed is left as it is.
 func (k InkPageKind) MarkDue(page *domain.SieveBlock) {
-	switch TranscriptStatus(page.StringAttr(AttrTranscriptStatus)) {
-	case TranscriptReady, TranscriptFailed:
+	switch k.Status(page) {
+	case block.BlockStatusComplete, block.BlockStatusError, block.BlockStatusTimeout:
 	default:
 		return
 	}
-	delete(page.Attrs, AttrTranscriptError)
+	delete(page.Attrs, "error")
 	if !k.Transcribed(page) {
-		delete(page.Attrs, AttrTranscriptStatus)
+		delete(page.Attrs, "status")
 		return
 	}
-	page.Attrs[AttrTranscriptStatus] = string(TranscriptStale)
+	page.Attrs["status"] = block.BlockStatusPending
 }

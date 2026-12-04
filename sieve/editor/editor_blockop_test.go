@@ -82,8 +82,8 @@ func TestHandleBlockOp_structuredUpdateMergesRunsOnChangeAndNotifies(t *testing.
 		testRunJobProcessor: testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "probe"}},
 	})
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 
 	var notified map[string]interface{}
 	notifyCalled := make(chan struct{}, 1)
@@ -143,8 +143,8 @@ func TestHandleBlockOp_structuredUpdateMergesRunsOnChangeAndNotifies(t *testing.
 func TestHandleBlockOp_proseUpdateUsesAttrsContentAndKeepsAliases(t *testing.T) {
 	resetRegistry() // registers the prose terminal
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	doc, _ := ds.New()
 	doc.SetBody([]byte("seed"))
 	doc, _ = ds.Save(doc)
@@ -197,8 +197,8 @@ func TestHandleBlockOp_proseUpdateUsesAttrsContentAndKeepsAliases(t *testing.T) 
 func TestHandleBlockOp_proseCreateNotifiesLikeEveryKind(t *testing.T) {
 	resetRegistry() // registers the prose terminal
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 
 	created := make(chan string, 1)
 	es.SetLifecycleListener(&mockLifecycleListener{
@@ -281,8 +281,8 @@ func seedProse(t *testing.T, es *EditorService, ds *services.DocumentService, id
 func TestHandleBlockOp_deleteEchoesTheRemovedBlock(t *testing.T) {
 	resetRegistry() // registers the prose terminal
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-2"), fixtureID("pr-3"))
 
 	var removed []string
@@ -314,8 +314,8 @@ func TestHandleBlockOp_deleteEchoesTheRemovedBlock(t *testing.T) {
 func TestHandleBlockOp_setOrderEchoesTheWholeNewOrder(t *testing.T) {
 	resetRegistry()
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-2"), fixtureID("pr-3"))
 
 	var orders [][]string
@@ -348,8 +348,8 @@ func TestHandleBlockOp_setOrderEchoesTheWholeNewOrder(t *testing.T) {
 func TestHandleBlockOp_moveEchoesTheResultingOrder(t *testing.T) {
 	resetRegistry()
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-2"), fixtureID("pr-3"))
 
 	var orders [][]string
@@ -380,8 +380,8 @@ func TestHandleBlockOp_replaceBlockTakesTheStatedKindInItsSlot(t *testing.T) {
 		})
 	}
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-2"), fixtureID("pr-3"))
 	if err := es.HandleBlockOp(uuid, block.BlockOp{
 		Type: "update-block", Kind: "prose", BlockID: fixtureID("pr-2"),
@@ -568,8 +568,8 @@ func TestHandleBlockOp_undoAndRedoRestoreTheStoredForm(t *testing.T) {
 
 	for _, tc := range rows {
 		t.Run(tc.name, func(t *testing.T) {
-			ds, _ := newTestDocumentService(t)
-			es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+			ds, st := newTestDocumentService(t)
+			es := newTestEditor(t, ds, st, 0)
 			es.SetLifecycleListener(&mockLifecycleListener{})
 			uuid := seedProse(t, es, ds, after, fixtureID("pr-3"))
 			id := fixtureID("src")
@@ -630,8 +630,8 @@ func TestHandleBlockOp_undoAndRedoRestoreTheStoredForm(t *testing.T) {
 func TestHandleBlockOp_refusedStructuralOpsEchoNothing(t *testing.T) {
 	resetRegistry()
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-2"))
 
 	var echoes int
@@ -679,8 +679,8 @@ func TestEditorService_HandleBlockOp_UpdatesAndPersists(t *testing.T) {
 	resetRegistry()
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	doc, _ := ds.New()
 	doc.SetBody([]byte("Intro.\n\n```code\nid: co-1\nsource: x = 1\n```"))
 	doc, _ = ds.Save(doc)
@@ -709,8 +709,8 @@ func TestEditorService_HandleBlockOp_UpdatesAndPersists(t *testing.T) {
 }
 
 func TestEditorService_HandleBlockOp_NoShadowErrors(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	if err := es.HandleBlockOp("missing", block.BlockOp{Type: "update-block", BlockID: "x"}); err == nil {
 		t.Fatal("expected error when no document is open")
 	}
@@ -723,8 +723,8 @@ func TestApplyJobUpdate_NoShadow_WritesViaSpine(t *testing.T) {
 	resetRegistry()
 	block.RegisterProcessor(&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "ai-block"}})
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	doc, _ := ds.New()
 	// A real ai-block id is a UUID (#75). It matters here specifically: this path
 	// transiently REOPENS the document, and a job carries the block id it was

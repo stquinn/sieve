@@ -65,16 +65,18 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
   hand.
 - **Optional kind capabilities read by the editor** (`block/processor_registry.go`, asked through
   `block.Registry`): `SteadyAttrs` names the keys a block always carries on the wire, and
-  `OwnJobRunner` is a kind that runs its own job on a retry in a session that holds no jobs.
-  `ink.InkPageKind` implements both (`docs/how-ink-works.md` §9).
+  `JobAdmitter` is a kind that may refuse to run a block's job now (`Registry.AdmitJob`), so the
+  block is neither queued nor claimed. `ink.InkPageKind` implements both (`docs/how-ink-works.md` §9).
+  A `ProcessorJob`'s optional `Settled` runs once its settle is written to the container.
 
 ## 2. What each package holds
 
 ### `sieve/domain/` — persistent leaf types
 
 `SieveBlock` (with its `Elements`) holds a block's own data and every operation on it. `Document`,
-`Chat` and `Notebook` are the containers, and `Container` is the contract a container answers: its
-id, kind (`ContainerKind`), name, summary, `.meta` (`Meta`, a `DocumentMeta`; a chat's and a
+`Chat` and `Notebook` are the containers (§3), and `Container` is the contract a container answers: its
+id, kind (`Kind`, a `ContainerKind`, the one typed kind every container, tab and wire frame names),
+name, summary, `.meta` (`Meta`, a `DocumentMeta`; a chat's and a
 notebook's over a copy, since their services write it), blocks in order, assets and version. Every container
 satisfies it — a `Note` or `Buffer` answering its blocks by a parse of its body — and
 `services.Containers` (`Load(uuid)`) answers which one a uuid names, reading the storable once and
@@ -107,8 +109,9 @@ made unique in its container with a `-2`, `-3` suffix, and always given an exten
 `.bin` at worst), so an asset leaf never looks like a block id. `block.AssetsPort.Mint` exposes it to the
 processors.
 
-A **notebook** is a container of `ink-page` blocks, a sibling of `Document` and `Chat`: its content
-file is one YAML map, `kind: digital-note` then `pages`, and its facts are its `.meta`.
+A **notebook** is a container of `ink-page` blocks, a sibling of `Document` and `Chat`: a storable of
+type `notebook` whose content file, `{uuid}.notebook`, is one YAML map, `kind: digital-note` then
+`pages`, and whose facts are its `.meta`.
 `NotebookService` is its one writer and reads and writes a `domain.Notebook` through
 `block.NotebookCodec`, writing what changed (the content file with the `.meta` when the pages
 changed, the `.meta` alone when only facts did), migrating an older notebook as it reads it
@@ -126,6 +129,10 @@ inspection engine reads the blocks it inspects through it. `Registry.TextPlaces`
 from the kinds alone (id, root, writability, no text read and no block copied): reading order for a
 whole result, and the lookup `ReplaceTextBatch` and replace-all make. `Registry.Holds` says whether
 a top-level block is or holds an id.
+`Registry.Markdown` is the one reading of blocks as markdown text: each block its kind's
+`MarkdownRepresentation`, in order, the blank ones left out, joined by a blank line; with an
+`ExportGenerator`, asset routes become addresses and the generator renders each block. A document's
+export, a chat's and a notebook's resolved body, and a page's own markdown are all it.
 `ShadowChat` answers one run at a time: an exchange asked while another is DISPATCHED waits PENDING,
 and when the run settles (`EditorService.applyJobUpdate`, or a reopen) every exchange waiting goes as
 one batch (`TryDispatch`): all but the last settle `FOLDED` with `answeredBy` holding the last's
@@ -197,12 +204,51 @@ The generator is `sieve/protocol/gen/` + `tools/protocolgen/`. `go generate ./si
 rebuilds `docs/API.md`, `docs/openapi.yaml`, `docs/asyncapi.yaml` and
 `frontend/src/static/generated/protocol.js`.
 
-## 3. Outside `sieve/`
+## 3. Containers
+
+A container is blocks in one content file beside a `.meta` that says what it is: its store type, its
+facts and its name. Every container has the same parts:
+
+- a **domain type** satisfying `domain.Container` (id, `Kind`, name, summary, `.meta`, blocks,
+  assets, version);
+- a **format port** owned by `services/` and the **codec** in `block/` that implements it;
+- a **service**, its one writer, which tells `ContainerEvents` of every write;
+- a **shadow** in `block/` that holds it open and a **session** in `editor/` over the shadow;
+  `EditorService.open` asks `services.Containers` which container a uuid names and opens it as its
+  kind;
+- a **Router source** in `editor/` (or `ink/`) that answers its addresses, its body
+  `Registry.Markdown` of its blocks (a document's, its stored markdown, which is the same reading).
+
+| | Document (`note`, `buffer`) | Chat (`chat`) | Notebook (`digital-note`) |
+|---|---|---|---|
+| Domain type | `Note`, `Buffer` (`Document`) | `Chat` | `Notebook` |
+| Store type, content file | `document`, `{uuid}.md` | `chat`, `{uuid}.chat` | `notebook`, `{uuid}.notebook` |
+| Category | Library (`note`), WorkingCopy (`buffer`) | Chats | DigitalInk |
+| Format, codec | `DocumentFormat`, `DocumentCodec` | `ChatFormat`, `ChatCodec` | `NotebookFormat`, `NotebookCodec` |
+| Service | `DocumentService` | `ChatService` | `NotebookService` |
+| Shadow, session | `ShadowDocument`, `documentSession` | `ShadowChat`, `chatSession` | `ShadowNotebook`, `notebookSession` |
+| Router source | `NotesSource` | `ChatSource` | `ink.Notebooks` |
+
+Where they differ, and only there:
+
+- **Who writes while it is open.** A document is edited in the editor and flushed by its session.
+  A chat grows only by an exchange asked in its session and the answer's job. A notebook is written
+  by replication through `NotebookService`; its session writes only what its pages' jobs changed.
+- **How its blocks are read.** A chat and a notebook parse their content file at load, and one that
+  will not parse does not load. A document loads whatever its body holds, so that a broken body can
+  be mended as markdown, and parses it apart (`Document.Parse`).
+- **History.** A document keeps versions and snapshots; a chat and a notebook keep none.
+- **Naming.** A document is named by the person or by filing (`EditorService`); a chat by its title
+  or its first question (`ChatNamer`); a notebook by its tablet's title, a person or its namer.
+- **Search.** Each kind's service or source searches its own: `DocumentService`, `ChatService`,
+  `InkService.searchNotebooks`.
+
+## 4. Outside `sieve/`
 
 | Package | What it is |
 |---|---|
 | `main` (`main.go`, `app.go`, `handlers.go`, `embeds.go`) | `main.go` constructs the `JobTracker`, the `WorkspaceBroadcast` (the workspace wire's fan-out primitive) and the `App`, then builds the root `apiHandler`. `apiHandler` owns the chi router and the index wiring; it stays in package main because it reads live `App` store state, and it passes the index handler and the embedded static FS into `Registry.Mount`. |
 | `requesthandlers/` | One struct per HTTP concern. `registry.go` (`Registry.Mount`) is the SOLE route-assembly site, so `chi.Walk` inventories the real surface. |
 | `ident/` | All ids: `New` = UUIDv7, `Valid`. A leaf BELOW `store/` and `sieve/`, because `store/` cannot import `sieve/`. |
-| `store/` | `interfaces.go` (`store.Store`, the only layer that touches disk; every `ExternalRef`, an asset's included, is a store-root relative path, and `Root` the location enclosing a storable and all that belongs to it: a container's own, an asset's owner's), `owned_assets.go` (`store.OwnedAssets`: asset writes for any MetaStorable), `filestore/` (`FileStore`). |
+| `store/` | `interfaces.go` (`store.Store`, the only layer that touches disk; every `ExternalRef`, an asset's included, is a store-root relative path, and `Root` the location enclosing a storable and all that belongs to it: a container's own, an asset's owner's), `owned_assets.go` (`store.OwnedAssets`: asset writes for any MetaStorable), `filestore/` (`FileStore`, and the migrations `app.go` runs on it at start-up: `RunMigrationIfNeeded`, `MoveFromMachineFolder`, `MoveFolder`, `Retype`). |
 | `watcher/` | `NotesWatcher`, `New`; constructed by `App` at startup over the Library, it hands each debounced burst's paths to `FileStore.Changes`, then `Containers.Changed` and `WorkspaceBroadcast.LibraryChanged`. |

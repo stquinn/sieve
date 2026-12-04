@@ -6,9 +6,10 @@
 //                element there with hostInk(); with nothing hosted the slot
 //                shows the page's `image`.
 //   transcript — the page's transcript, its blocks drawn read-only through
-//                QuestionListView, under a bar that says what
-//                `transcript_status` says and offers Transcribe (retry(), the
-//                base's verb) and, when the host set onNewDocument, New document.
+//                QuestionListView, under a bar that says what state its
+//                transcription is in (status) and offers Transcribe (retry(),
+//                the base's verb) and, when the host set onNewDocument, New
+//                document.
 //
 // A renderer is of one page: turning the page is a new renderer, and an update
 // of this page redraws the transcript side and the image, never a hosted
@@ -30,7 +31,13 @@ export class InkPageRenderer extends BlockRenderer {
   /** The two ways a page is shown. */
   static MODE = Object.freeze({ INK: 'ink', TRANSCRIPT: 'transcript' })
 
-  /** A page's `transcript_status`; '' for a page never transcribed. */
+  /**
+   * The state of a page's transcription; '' for a page never transcribed and
+   * not being transcribed. It is read from the page's job status and whether it
+   * has a transcript (`transcript_key`): DISPATCHED is RUNNING, ERROR and
+   * TIMEOUT FAILED, PENDING with a transcript STALE, and COMPLETE, which a page
+   * with no status is, READY with a transcript.
+   */
   static Status = Object.freeze({ READY: 'ready', STALE: 'stale', RUNNING: 'running', FAILED: 'failed' })
 
   /** What the transcript side says. */
@@ -129,8 +136,18 @@ export class InkPageRenderer extends BlockRenderer {
   /** @returns {string} the way the page is shown, a MODE member */
   get mode() { return this.#mode }
 
-  /** @returns {string} the page's transcript_status; '' for a page never transcribed */
-  get status() { return String(this.block.payload.transcript_status || '') }
+  /** @returns {string} the state of the page's transcription, a Status member or '' */
+  get status() {
+    const S = InkPageRenderer.Status
+    const transcribed = String(this.block.payload.transcript_key || '') !== ''
+    switch (String(this.block.payload.status || 'COMPLETE')) {
+      case 'DISPATCHED': return S.RUNNING
+      case 'ERROR':
+      case 'TIMEOUT': return S.FAILED
+      case 'PENDING': return transcribed ? S.STALE : ''
+      default: return transcribed ? S.READY : ''
+    }
+  }
 
   /** @returns {ReadonlyArray<QuestionElement>} the page's transcript, in the page's order */
   get transcript() {
@@ -302,7 +319,7 @@ export class InkPageRenderer extends BlockRenderer {
     switch (status) {
       case S.RUNNING: break
       case S.FAILED:
-        text = String(this.block.payload.transcript_error || '')
+        text = String(this.block.payload.error || '')
         tone = 'warn'
         break
       case S.STALE:

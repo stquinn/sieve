@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"sieve/ident"
 	"sieve/store"
 )
 
@@ -18,6 +19,10 @@ func TestChanges_ReadsWhatAPathIs(t *testing.T) {
 	fs := newTestStore(t)
 	note := mustCreate(t, fs, testLibrary, "draft", []byte("hello")).(store.MetaStorable)
 	if _, err := fs.CreateAsset(testLibrary, note.Key(), "a.png", []byte{0x89, 0x50, 0x4E, 0x47}); err != nil {
+		t.Fatal(err)
+	}
+	notebook, err := fs.CreateTyped(testLibrary, ident.New(), store.TypeNotebook, nil, []byte("kind: digital-note\n"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	folder, err := fs.CreateOrLoadFolder(testLibrary, "work")
@@ -49,6 +54,7 @@ func TestChanges_ReadsWhatAPathIs(t *testing.T) {
 		{"its .meta", at(note, ".meta"), []store.Change{{UUID: note.Key(), Part: store.ChangedMeta}}},
 		{"its directory", at(note, ""), []store.Change{{UUID: note.Key(), Part: store.ChangedMeta}}},
 		{"a file kept beside it", at(note, "a.png"), []store.Change{{UUID: note.Key(), Part: store.ChangedAsset}}},
+		{"a notebook's content file", at(notebook, notebook.Key()+".notebook"), []store.Change{{UUID: notebook.Key(), Part: store.ChangedContent}}},
 		{"its versions", at(note, filepath.Join(".versions", "x")), nil},
 		{"a file written beside its target", at(note, ".meta.tmp"), nil},
 		{"a folder's .meta", at(folder, ".meta"), []store.Change{{Part: store.ChangedFolder}}},

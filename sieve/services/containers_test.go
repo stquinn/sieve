@@ -79,20 +79,24 @@ func TestContainers_Load(t *testing.T) {
 		t.Fatalf("Create notebook: %v", err)
 	}
 	legacy := legacyNotebook(t, r.st, "named-page", nil)
-	for _, tc := range []struct{ uuid, kind, name string }{
-		{buffer.UUID(), string(domain.KindBuffer), "Groceries"},
-		{note.UUID(), string(domain.KindNote), "Recipes"},
+	for _, tc := range []struct {
+		uuid string
+		kind domain.ContainerKind
+		name string
+	}{
+		{buffer.UUID(), domain.KindBuffer, "Groceries"},
+		{note.UUID(), domain.KindNote, "Recipes"},
 		{chat.UUID(), domain.ChatKind, "Planning"},
 		{nb.UUID(), domain.NotebookKind, "Ideas"},
 		{legacy, domain.NotebookKind, "Ideas"},
 	} {
-		t.Run(tc.kind, func(t *testing.T) {
+		t.Run(string(tc.kind), func(t *testing.T) {
 			c, err := r.containers.Load(tc.uuid)
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}
-			if c.UUID() != tc.uuid || c.ContainerKind() != tc.kind || c.Name() != tc.name {
-				t.Errorf("loaded %s, a %s called %q; want %s, a %s called %q", c.UUID(), c.ContainerKind(), c.Name(), tc.uuid, tc.kind, tc.name)
+			if c.UUID() != tc.uuid || c.Kind() != tc.kind || c.Name() != tc.name {
+				t.Errorf("loaded %s, a %s called %q; want %s, a %s called %q", c.UUID(), c.Kind(), c.Name(), tc.uuid, tc.kind, tc.name)
 			}
 			if c.Meta().All()["uuid"] != tc.uuid {
 				t.Errorf("meta %v", c.Meta().All())
@@ -115,7 +119,7 @@ func TestContainers_Load(t *testing.T) {
 
 	for _, broken := range []struct{ uuid, file, body string }{
 		{chat.UUID(), chat.UUID() + ".chat", "kind: block\n"},
-		{nb.UUID(), nb.UUID() + ".block", "a: [unclosed\n"},
+		{nb.UUID(), nb.UUID() + ".notebook", "a: [unclosed\n"},
 	} {
 		dir, _ := r.st.DocDirByUUID(broken.uuid)
 		if err := os.WriteFile(filepath.Join(dir, broken.file), []byte(broken.body), 0o644); err != nil {
@@ -184,18 +188,18 @@ func TestContainers_RefreshTabs(t *testing.T) {
 		},
 		{
 			name: "a chat called by its first question",
-			tab:  domain.Tab{ID: chat.UUID(), Kind: domain.ChatKind, DisplayName: "Untitled chat"},
-			want: domain.Tab{ID: chat.UUID(), Kind: domain.ChatKind, DisplayName: "What next?"},
+			tab:  domain.Tab{ID: chat.UUID(), Kind: string(domain.ChatKind), DisplayName: "Untitled chat"},
+			want: domain.Tab{ID: chat.UUID(), Kind: string(domain.ChatKind), DisplayName: "What next?"},
 		},
 		{
 			name: "a notebook renamed since its tab was saved",
-			tab:  domain.Tab{ID: nb.UUID(), Kind: domain.NotebookKind, DisplayName: "Ideas"},
-			want: domain.Tab{ID: nb.UUID(), Kind: domain.NotebookKind, DisplayName: "Kitchen"},
+			tab:  domain.Tab{ID: nb.UUID(), Kind: string(domain.NotebookKind), DisplayName: "Ideas"},
+			want: domain.Tab{ID: nb.UUID(), Kind: string(domain.NotebookKind), DisplayName: "Kitchen"},
 		},
 		{
 			name: "a container that is gone",
-			tab:  domain.Tab{ID: missingUUID, Kind: domain.ChatKind, DisplayName: "Gone", Status: "unfiled"},
-			want: domain.Tab{ID: missingUUID, Kind: domain.ChatKind, DisplayName: "Gone", Status: "unfiled"},
+			tab:  domain.Tab{ID: missingUUID, Kind: string(domain.ChatKind), DisplayName: "Gone", Status: "unfiled"},
+			want: domain.Tab{ID: missingUUID, Kind: string(domain.ChatKind), DisplayName: "Gone", Status: "unfiled"},
 		},
 		{
 			name: "a node no store holds, under a document's uuid",
@@ -204,8 +208,8 @@ func TestContainers_RefreshTabs(t *testing.T) {
 		},
 		{
 			name: "a prompt",
-			tab:  domain.Tab{ID: "prompt:explain", Kind: domain.TabKindPrompt, DisplayName: "explain Prompt", Status: "filed"},
-			want: domain.Tab{ID: "prompt:explain", Kind: domain.TabKindPrompt, DisplayName: "explain Prompt", Status: "filed"},
+			tab:  domain.Tab{ID: "prompt:explain", Kind: string(domain.TabKindPrompt), DisplayName: "explain Prompt", Status: "filed"},
+			want: domain.Tab{ID: "prompt:explain", Kind: string(domain.TabKindPrompt), DisplayName: "explain Prompt", Status: "filed"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

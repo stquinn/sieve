@@ -41,15 +41,13 @@ func notebookPage(id string, attrs map[string]interface{}) domain.SieveBlock {
 
 // newNotebookEditor builds an editor that opens notebooks, wired the way the composition root wires
 // it, over a notebook titled Ideas whose source is its strokes log, of two pages: the first
-// transcribed, the second naming the image pageImage. The ink-page kind is registered as the
+// transcribed and failed since, the second naming the image pageImage. The ink-page kind is registered as the
 // composition root registers it. Filing goes to a counting filer on a real engine.
 func newNotebookEditor(t *testing.T) (*EditorService, *services.NotebookService, string, *countingFiler) {
 	t.Helper()
 	chats, notebooks, ds, st := newTestChats(t)
 	block.RegisterProcessor(ink.NewInkPageKind())
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
-	es.SetNotebooks(notebooks)
-	es.SetContainers(services.NewContainers(st, ds, chats, notebooks))
+	es := newTestEditorOver(st, ds, chats, notebooks, 0)
 	notebooks.SetChangeListener(es)
 	es.SetEngine(services.NewJobEngine(map[string]int{"ai": 1}, 1, services.NewJobTracker()))
 	filer := &countingFiler{seen: map[string]int{}}
@@ -65,7 +63,8 @@ func newNotebookEditor(t *testing.T) (*EditorService, *services.NotebookService,
 	transcript := []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"id": transcribed, "content": "a line read"}}}
 	editNotebook(t, notebooks, nb.UUID(), func(_ map[string]string, _ []domain.SieveBlock) []domain.SieveBlock {
 		return []domain.SieveBlock{
-			notebookPage(notebookPage1, map[string]interface{}{ink.AttrTranscript: transcript, ink.AttrTranscriptKey: "k1", ink.AttrTranscriptStatus: "ready"}),
+			notebookPage(notebookPage1, map[string]interface{}{ink.AttrTranscript: transcript, ink.AttrTranscriptKey: "k1",
+				"status": block.BlockStatusError, "error": "once"}),
 			notebookPage(notebookPage2, map[string]interface{}{ink.AttrPageImage: domain.NewLeafAddress(nb.UUID(), pageImage).String()}),
 		}
 	})
@@ -97,7 +96,7 @@ func editNotebook(t *testing.T, notebooks *services.NotebookService, uuid string
 }
 
 // A notebook opens as its pages, without a document shadow: each page carries every steady attr,
-// empty where it has none; it answers its kind, its version and its .meta, its facts among it; a
+// empty where it has none and with no job COMPLETE; it answers its kind, its version and its .meta, its facts among it; a
 // transcript's block is held by its page, which is the top-level block of its text. Open or closed,
 // its blocks are its pages, an asset a page names is held by that page and its strokes log, which
 // its .meta names, by the notebook itself.
@@ -113,12 +112,12 @@ func TestNotebookSession_ANotebookIsItsPages(t *testing.T) {
 	if !ok || len(blocks) != 2 || blocks[0].ID != notebookPage1 || blocks[1].ID != notebookPage2 || blocks[1].Kind != ink.KindInkPage {
 		t.Fatalf("FrontendBlocks = %+v, %v; want the two pages", blocks, ok)
 	}
-	for _, key := range []string{"name", ink.AttrTranscriptKey, ink.AttrTranscriptStatus, ink.AttrTranscriptError} {
-		if v, has := blocks[1].Attrs[key]; !has || v != "" {
-			t.Errorf("an untranscribed page's %s = %v, %v; want it empty", key, v, has)
+	for key, want := range map[string]string{"name": "", ink.AttrTranscriptKey: "", "status": block.BlockStatusComplete, "error": ""} {
+		if v, has := blocks[1].Attrs[key]; !has || v != want {
+			t.Errorf("an untranscribed page's %s = %v, %v; want %q", key, v, has, want)
 		}
 	}
-	if kind, open := es.ContainerKind(uuid); !open || kind != domain.NotebookKind {
+	if kind, open := es.ContainerKind(uuid); !open || kind != string(domain.NotebookKind) {
 		t.Errorf("ContainerKind = %q, %v", kind, open)
 	}
 	stored, err := notebooks.Load(uuid)
@@ -169,7 +168,7 @@ func TestNotebookSession_ANotebookIsItsPages(t *testing.T) {
 
 // A write to an open notebook raises one standard event for each page it removed, added, moved or
 // changed; nothing for a page that did not change, and nothing for a fact alone, which its service
-// tells. A status and error cleared reach the client as empty.
+// tells. A status and error cleared reach the client as a page with no job: COMPLETE.
 func TestNotebookSession_AReloadRaisesAnEventPerPageChanged(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -178,14 +177,14 @@ func TestNotebookSession_AReloadRaisesAnEventPerPageChanged(t *testing.T) {
 	}{
 		{"nothing", func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock { return pages }, nil},
 		{"a page's status", func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
-			pages[1].Attrs[ink.AttrTranscriptStatus] = "running"
+			pages[1].Attrs["status"] = block.BlockStatusDispatched
 			return pages
-		}, []string{"updated " + notebookPage2 + " running"}},
+		}, []string{"updated " + notebookPage2 + " DISPATCHED"}},
 		{"a status and error cleared", func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
-			delete(pages[0].Attrs, ink.AttrTranscriptStatus)
-			delete(pages[0].Attrs, ink.AttrTranscriptError)
+			delete(pages[0].Attrs, "status")
+			delete(pages[0].Attrs, "error")
 			return pages
-		}, []string{"updated " + notebookPage1 + " "}},
+		}, []string{"updated " + notebookPage1 + " COMPLETE"}},
 		{"the notebook's title", func(facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 			facts["note_title"] = "Renamed"
 			return pages
@@ -196,9 +195,9 @@ func TestNotebookSession_AReloadRaisesAnEventPerPageChanged(t *testing.T) {
 		}, nil},
 		{"its title and a page", func(facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 			facts["note_title"] = "Renamed"
-			pages[1].Attrs[ink.AttrTranscriptStatus] = "running"
+			pages[1].Attrs["status"] = block.BlockStatusDispatched
 			return pages
-		}, []string{"updated " + notebookPage2 + " running"}},
+		}, []string{"updated " + notebookPage2 + " DISPATCHED"}},
 		{"a page added", func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 			return []domain.SieveBlock{pages[0], notebookPage(notebookPage3, nil), pages[1]}
 		}, []string{"created " + notebookPage3 + " 1"}},
@@ -213,7 +212,7 @@ func TestNotebookSession_AReloadRaisesAnEventPerPageChanged(t *testing.T) {
 			var heard []string
 			es.SetLifecycleListener(&mockLifecycleListener{
 				onUpdated: func(_, blockID string, attrs map[string]interface{}) {
-					heard = append(heard, fmt.Sprint("updated ", blockID, " ", attrs[ink.AttrTranscriptStatus]))
+					heard = append(heard, fmt.Sprint("updated ", blockID, " ", attrs["status"]))
 				},
 				onCreatedAt: func(_, blockID string, index int) { heard = append(heard, fmt.Sprint("created ", blockID, " ", index)) },
 				onRemoved:   func(_, blockID string) { heard = append(heard, "removed "+blockID) },
@@ -249,19 +248,248 @@ func TestNotebookSession_ASaveReachesTheOpenSession(t *testing.T) {
 	}
 }
 
-// A notebook's page runs its own job: a retry of it reaches the page's kind, which refuses it here
-// since it was given nothing to transcribe with, and a retry of a transcript's block is refused as
-// any block's in a session that holds no jobs.
-func TestNotebookSession_APagesRetryReachesItsKind(t *testing.T) {
-	es, _, uuid, _ := newNotebookEditor(t)
+// fakeTranscription is the ink-page kind with its transcription stood in for: the job of a page
+// reads "a line read" as its transcript at key k2, waiting on hold while it is set, or fails with
+// err; while refuse is set the kind refuses the job. It counts the jobs it ran and the settles that
+// followed them.
+type fakeTranscription struct {
+	ink.InkPageKind
+	mu      sync.Mutex
+	hold    chan struct{}
+	err     error
+	refuse  error
+	runs    atomic.Int32
+	settled atomic.Int32
+}
+
+// transcribing registers a fakeTranscription as the ink-page kind, for one test.
+func transcribing(t *testing.T) *fakeTranscription {
+	t.Helper()
+	kind := &fakeTranscription{InkPageKind: ink.NewInkPageKind()}
+	block.RegisterProcessor(kind)
+	return kind
+}
+
+func (f *fakeTranscription) set(change func(*fakeTranscription)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change(f)
+}
+
+func (f *fakeTranscription) AdmitJob(domain.SieveBlock) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.refuse
+}
+
+func (f *fakeTranscription) DescribeJob(block.JobContext) *block.ProcessorJob {
+	return &block.ProcessorJob{
+		Category: block.CategoryAI,
+		Label:    "Transcribing",
+		Work: func() (any, error) {
+			f.runs.Add(1)
+			f.mu.Lock()
+			hold, err := f.hold, f.err
+			f.mu.Unlock()
+			if hold != nil {
+				<-hold
+			}
+			return "a line read", err
+		},
+		Apply: func(result any, blk *domain.SieveBlock) {
+			blk.SetElements(ink.AttrTranscript, domain.Elements{domain.NewSieveBlock(block.KindProse, ident.New(),
+				map[string]interface{}{"content": result})})
+			blk.Attrs[ink.AttrTranscriptKey] = "k2"
+			blk.Attrs["status"] = block.BlockStatusComplete
+			delete(blk.Attrs, "error")
+		},
+		Settled: func() { f.settled.Add(1) },
+	}
+}
+
+// storedPage is page id of notebook uuid as stored now.
+func storedPage(t *testing.T, notebooks *services.NotebookService, uuid, id string) domain.SieveBlock {
+	t.Helper()
+	page, ok := loadNotebook(t, notebooks, uuid).Page(id)
+	if !ok {
+		t.Fatalf("the notebook holds no page %s", id)
+	}
+	return page
+}
+
+// A page's job is its kind's, run through the job framework whether its notebook is open or not:
+// asked for, it is claimed, run once and applied, its result written through the notebook's service
+// onto the notebook as stored, so a page written meanwhile, as replication writes, keeps what was
+// written; and then its Settled runs. An open notebook tells the client the page DISPATCHED and then
+// COMPLETE, and stays open; a closed one is held open for the job's claim and its write and closed
+// again.
+func TestNotebookSession_APagesJobRunsOpenOrClosed(t *testing.T) {
+	for _, open := range []bool{true, false} {
+		t.Run(fmt.Sprint("open=", open), func(t *testing.T) {
+			es, notebooks, uuid, _ := newNotebookEditor(t)
+			kind := transcribing(t)
+			hold := make(chan struct{})
+			kind.set(func(f *fakeTranscription) { f.hold = hold })
+			var mu sync.Mutex
+			var heard []string
+			es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, attrs map[string]interface{}) {
+				mu.Lock()
+				defer mu.Unlock()
+				heard = append(heard, fmt.Sprint(id, " ", attrs["status"], " name=", attrs["name"]))
+			}})
+			if open {
+				if err := es.Open(uuid); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := es.RetryBlockJob(uuid, notebookPage2); err != nil {
+				t.Fatalf("RetryBlockJob: %v", err)
+			}
+			waitFiling(t, func() bool { return kind.runs.Load() == 1 })
+			if page := storedPage(t, notebooks, uuid, notebookPage2); page.Status() != block.BlockStatusDispatched {
+				t.Errorf("the page is stored %v while its job runs", page.Attrs)
+			}
+			editNotebook(t, notebooks, uuid, func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
+				pages[1].Attrs["name"] = "Tiles"
+				return pages
+			})
+			close(hold)
+			es.WaitForJobs()
+
+			page := storedPage(t, notebooks, uuid, notebookPage2)
+			if words := page.Elements(ink.AttrTranscript); page.Status() != block.BlockStatusComplete || page.StringAttr(ink.AttrTranscriptKey) != "k2" ||
+				len(words) != 1 || words[0].Content() != "a line read" || page.Attrs["name"] != "Tiles" || page.Attrs["error"] != nil {
+				t.Errorf("the page is stored %v", page.Attrs)
+			}
+			if runs, settled := kind.runs.Load(), kind.settled.Load(); runs != 1 || settled != 1 {
+				t.Errorf("%d runs, %d settles; want one of each", runs, settled)
+			}
+			if held := es.sessionFor(uuid) != nil; held != open {
+				t.Errorf("the notebook is open: %v, want %v", held, open)
+			}
+			if open {
+				mu.Lock()
+				defer mu.Unlock()
+				want := []string{notebookPage2 + " DISPATCHED name=", notebookPage2 + " DISPATCHED name=Tiles", notebookPage2 + " COMPLETE name=Tiles"}
+				if !slices.Equal(heard, want) {
+					t.Errorf("heard %q, want %q", heard, want)
+				}
+			}
+		})
+	}
+}
+
+// However many ask for a page's job at once, it is claimed and run once.
+func TestNotebookSession_APagesJobIsClaimedOnce(t *testing.T) {
+	es, notebooks, uuid, _ := newNotebookEditor(t)
+	kind := transcribing(t)
+	hold := make(chan struct{})
+	kind.set(func(f *fakeTranscription) { f.hold = hold })
 	if err := es.Open(uuid); err != nil {
 		t.Fatal(err)
 	}
-	if err := es.RetryBlockJob(uuid, notebookPage2); !errors.Is(err, ink.ErrNoTranscriber) {
-		t.Errorf("a page's retry = %v, want its kind's answer", err)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = es.RetryBlockJob(uuid, notebookPage2)
+		}()
 	}
-	if err := es.RetryBlockJob(uuid, transcribed); !errors.Is(err, ErrNotDocument) {
-		t.Errorf("a transcript block's retry = %v, want ErrNotDocument", err)
+	wg.Wait()
+	close(hold)
+	es.WaitForJobs()
+	if runs := kind.runs.Load(); runs != 1 {
+		t.Errorf("the page's job ran %d times", runs)
+	}
+	if page := storedPage(t, notebooks, uuid, notebookPage2); page.Status() != block.BlockStatusComplete {
+		t.Errorf("the page is stored %v", page.Attrs)
+	}
+}
+
+// A page's job that fails says why in the standard error, keeping the transcript the page had; asked
+// again it runs again and lands. A page whose kind refuses its job now is refused with the kind's
+// answer and nothing is stored; a page being transcribed, a transcript's block and a block the
+// notebook does not hold are refused.
+func TestNotebookSession_APagesJobFailsSaysWhyAndRunsAgain(t *testing.T) {
+	es, notebooks, uuid, _ := newNotebookEditor(t)
+	kind := transcribing(t)
+	if err := es.Open(uuid); err != nil {
+		t.Fatal(err)
+	}
+	kind.set(func(f *fakeTranscription) { f.err = errors.New("the model failed") })
+	if err := es.RetryBlockJob(uuid, notebookPage1); err != nil {
+		t.Fatal(err)
+	}
+	es.WaitForJobs()
+	page := storedPage(t, notebooks, uuid, notebookPage1)
+	if page.Status() != block.BlockStatusError || page.Attrs["error"] != "the model failed" ||
+		page.StringAttr(ink.AttrTranscriptKey) != "k1" || len(page.Elements(ink.AttrTranscript)) != 1 {
+		t.Errorf("a failed page is stored %v", page.Attrs)
+	}
+
+	kind.set(func(f *fakeTranscription) { f.err = nil })
+	if err := es.RetryBlockJob(uuid, notebookPage1); err != nil {
+		t.Fatal(err)
+	}
+	es.WaitForJobs()
+	if page := storedPage(t, notebooks, uuid, notebookPage1); page.Status() != block.BlockStatusComplete || page.StringAttr(ink.AttrTranscriptKey) != "k2" {
+		t.Errorf("a page run again is stored %v", page.Attrs)
+	}
+
+	kind.set(func(f *fakeTranscription) { f.refuse = ink.ErrNoTranscriber })
+	before := loadNotebook(t, notebooks, uuid).Version()
+	if err := es.RetryBlockJob(uuid, notebookPage2); !errors.Is(err, ink.ErrNoTranscriber) {
+		t.Errorf("a page its kind refuses = %v, want the kind's answer", err)
+	}
+	kind.set(func(f *fakeTranscription) { f.refuse = nil })
+	if err := es.RetryBlockJob(uuid, transcribed); err == nil {
+		t.Error("a transcript's block was asked to run a job")
+	}
+	if err := es.RetryBlockJob(uuid, testMissingUUID); err == nil || !strings.Contains(err.Error(), "no such block") {
+		t.Errorf("a block the notebook does not hold = %v", err)
+	}
+	if after := loadNotebook(t, notebooks, uuid).Version(); after != before {
+		t.Errorf("a refused job wrote the notebook: version %d → %d", before, after)
+	}
+	hold := make(chan struct{})
+	kind.set(func(f *fakeTranscription) { f.hold = hold })
+	if err := es.RetryBlockJob(uuid, notebookPage2); err != nil {
+		t.Fatal(err)
+	}
+	if err := es.RetryBlockJob(uuid, notebookPage2); err == nil {
+		t.Error("a page being transcribed was asked again")
+	}
+	close(hold)
+	es.WaitForJobs()
+}
+
+// A page left DISPATCHED by a run that is gone is recovered: when a person opens its notebook, and
+// when its jobs are recovered with the notebook closed, which is closed again after.
+func TestNotebookSession_AStuckPageIsRecovered(t *testing.T) {
+	for _, how := range []string{"opened", "recovered closed"} {
+		t.Run(how, func(t *testing.T) {
+			es, notebooks, uuid, _ := newNotebookEditor(t)
+			kind := transcribing(t)
+			editNotebook(t, notebooks, uuid, func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
+				pages[1].Attrs["status"] = block.BlockStatusDispatched
+				return pages
+			})
+			if how == "opened" {
+				if err := es.Open(uuid); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				es.RecoverJobs(uuid)
+			}
+			es.WaitForJobs()
+			if page := storedPage(t, notebooks, uuid, notebookPage2); page.Status() != block.BlockStatusComplete || kind.runs.Load() != 1 {
+				t.Errorf("a stuck page after %d runs is stored %v", kind.runs.Load(), page.Attrs)
+			}
+			if held := es.sessionFor(uuid) != nil; held != (how == "opened") {
+				t.Errorf("the notebook is open: %v", held)
+			}
+		})
 	}
 }
 
@@ -338,6 +566,57 @@ func newNodeEditor(t *testing.T) (*EditorService, *nodeResolver) {
 	return es, nodes
 }
 
+// open asks services.Containers which container a uuid names and opens it as its kind: a buffer
+// and a note as documents, a chat and a notebook as theirs. A uuid naming no container opens as
+// the node the resolver gives, and one naming nothing opens nothing.
+func TestEditorService_OpensWhatAUuidNames(t *testing.T) {
+	es, nodes := newNodeEditor(t)
+	buffer, err := es.documents.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if buffer, err = es.documents.Save(buffer); err != nil {
+		t.Fatal(err)
+	}
+	note := seedNoteWithBlocks(t, es.documents, "A note.\n")
+	chat, err := es.chats.Create("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nb, err := es.notebooks.Create(func(string) map[string]string { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		uuid     string
+		kind     string
+		document bool
+	}{
+		{"a buffer", buffer.UUID(), string(domain.KindBuffer), true},
+		{"a note", note.UUID(), string(domain.KindNote), true},
+		{"a chat", chat.UUID(), string(domain.ChatKind), false},
+		{"a notebook", nb.UUID(), string(domain.NotebookKind), false},
+		{"a node", nodes.uuid, nodeKind, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := es.Open(tc.uuid); err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			if kind, open := es.ContainerKind(tc.uuid); !open || kind != tc.kind {
+				t.Errorf("ContainerKind = %q, %v; want %q", kind, open, tc.kind)
+			}
+			if document := es.shadowFor(tc.uuid) != nil; document != tc.document {
+				t.Errorf("opened as a document: %v, want %v", document, tc.document)
+			}
+		})
+	}
+	const nothing = "019a0000-0000-7000-8000-00000000dead"
+	if err := es.Open(nothing); err == nil || es.sessionFor(nothing) != nil {
+		t.Errorf("Open of a uuid naming nothing = %v, session %v", err, es.sessionFor(nothing))
+	}
+}
+
 func TestNodeSession_OpensTheNodesOneBlockAndClosesWhenItNoLongerResolves(t *testing.T) {
 	es, nodes := newNodeEditor(t)
 	type pushed struct {
@@ -383,18 +662,19 @@ func TestNodeSession_OpensTheNodesOneBlockAndClosesWhenItNoLongerResolves(t *tes
 }
 
 // A notebook and a node are read-only sessions: every document verb refuses them, naming
-// what they are, and leaves what they hold as it was. They hold no jobs: an answer is refused, and
-// a dispatch or a run of a job does nothing.
+// what they are, and leaves what they hold as it was. A node holds no jobs: an answer is refused, and
+// a dispatch or a run of a job does nothing; a notebook's jobs are its pages' alone.
 func TestReadOnlySessions_RefuseEveryDocumentVerb(t *testing.T) {
 	for _, session := range []struct {
 		name, says string
+		holdsJobs  bool
 		open       func(t *testing.T) (es *EditorService, uuid, kind string)
 	}{
-		{"notebook", "is a notebook", func(t *testing.T) (*EditorService, string, string) {
+		{"notebook", "is a notebook", true, func(t *testing.T) (*EditorService, string, string) {
 			es, _, uuid, _ := newNotebookEditor(t)
 			return es, uuid, domain.PageKind
 		}},
-		{"node", "is a " + nodeKind + " node", func(t *testing.T) (*EditorService, string, string) {
+		{"node", "is a " + nodeKind + " node", false, func(t *testing.T) (*EditorService, string, string) {
 			es, nodes := newNodeEditor(t)
 			return es, nodes.uuid, nodeKind
 		}},
@@ -409,42 +689,46 @@ func TestReadOnlySessions_RefuseEveryDocumentVerb(t *testing.T) {
 
 			for _, tc := range []struct {
 				name string
+				jobs bool
 				verb func() error
 			}{
-				{"create-block", func() error {
+				{"create-block", false, func() error {
 					return es.HandleBlockOp(uuid, block.BlockOp{Type: "create-block", Kind: kind})
 				}},
-				{"update-block", func() error {
+				{"update-block", false, func() error {
 					return es.HandleBlockOp(uuid, block.BlockOp{Type: "update-block", BlockID: uuid, Kind: kind, Attrs: map[string]interface{}{"source": "y"}})
 				}},
-				{"delete-block", func() error { return es.HandleBlockOp(uuid, block.BlockOp{Type: "delete-block", BlockID: uuid}) }},
-				{"doc-update", func() error { return es.UpdateMarkdown(uuid, "# replaced") }},
-				{"retry-block-job", func() error { return es.RetryBlockJob(uuid, uuid) }},
-				{"update-block merge", func() error {
+				{"delete-block", false, func() error { return es.HandleBlockOp(uuid, block.BlockOp{Type: "delete-block", BlockID: uuid}) }},
+				{"doc-update", false, func() error { return es.UpdateMarkdown(uuid, "# replaced") }},
+				{"retry-block-job", true, func() error { return es.RetryBlockJob(uuid, uuid) }},
+				{"update-block merge", false, func() error {
 					return es.UpdateBlock(uuid, domain.SieveBlock{ID: uuid, Attrs: map[string]interface{}{"status": "PENDING"}})
 				}},
-				{"text-replace", func() error {
+				{"text-replace", false, func() error {
 					return es.ReplaceText(uuid, domain.TextEdit{BlockID: uuid, Quote: "x", Grain: domain.GrainLiteral})
 				}},
-				{"export", func() error { _, err := es.Export(uuid, nil, block.MarkdownGenerator{}); return err }},
-				{"enter-markdown", func() error { _, err := es.EnterMarkdown(uuid); return err }},
-				{"enter-wysiwyg", func() error { return es.EnterWysiwyg(uuid) }},
-				{"flush", func() error { return es.Flush(uuid) }},
-				{"create", func() error { _, _, err := es.CreateBlock(uuid, kind, nil, block.AppendIndex); return err }},
-				{"paste-slice", func() error { _, err := es.HandlePasteSlice(uuid, [][]block.ContentEntry{entries}, 0); return err }},
-				{"extract", func() error {
+				{"export", false, func() error { _, err := es.Export(uuid, nil, block.MarkdownGenerator{}); return err }},
+				{"enter-markdown", false, func() error { _, err := es.EnterMarkdown(uuid); return err }},
+				{"enter-wysiwyg", false, func() error { return es.EnterWysiwyg(uuid) }},
+				{"flush", false, func() error { return es.Flush(uuid) }},
+				{"create", false, func() error { _, _, err := es.CreateBlock(uuid, kind, nil, block.AppendIndex); return err }},
+				{"paste-slice", false, func() error { _, err := es.HandlePasteSlice(uuid, [][]block.ContentEntry{entries}, 0); return err }},
+				{"extract", false, func() error {
 					_, _, err := es.CreateBlockFromEntries(uuid, kind, entries, block.ActionExtract, uuid)
 					return err
 				}},
-				{"transform", func() error {
+				{"transform", false, func() error {
 					_, _, err := es.CreateBlockFromEntries(uuid, kind, entries, block.ActionTransform, uuid)
 					return err
 				}},
-				{"jobs", func() error { _, err := es.sessionFor(uuid).jobs(); return err }},
-				{"append-to-answer", func() error {
+				{"jobs", true, func() error { _, err := es.sessionFor(uuid).jobs(); return err }},
+				{"append-to-answer", true, func() error {
 					return es.AppendToAnswer(domain.Exchange{Container: uuid, Block: uuid}, domain.NewSieveBlock(block.KindProse, "", nil), false)
 				}},
 			} {
+				if tc.jobs && session.holdsJobs {
+					continue
+				}
 				t.Run(tc.name, func(t *testing.T) {
 					err := tc.verb()
 					if !errors.Is(err, ErrNotDocument) {
@@ -608,7 +892,7 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 			if err != nil {
 				t.Fatalf("AppendExchange: %v", err)
 			}
-			if fact := saves.await(t, time.Second); fact.uuid != uuid || fact.kind != domain.ChatKind {
+			if fact := saves.await(t, time.Second); fact.uuid != uuid || fact.kind != string(domain.ChatKind) {
 				t.Errorf("the save announced %q, a %q, want the chat %q", fact.uuid, fact.kind, uuid)
 			}
 			if fmt.Sprint(created) != fmt.Sprint([]string{block.KindAIBlock + " " + id}) {
@@ -656,9 +940,10 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 }
 
 // A chat only grows. An exchange with no answer is kept across a close and a
-// reopen, and may be asked again: its job runs and answers it. An answered
-// exchange, or one being answered, is not asked again, and nothing that is not
-// an exchange of an open chat is retried or asked. A job a restart stranded is
+// reopen, and may be asked again, open or closed: its job runs and answers it,
+// a closed chat held open for it and closed again. An answered exchange, or one
+// being answered, is not asked again, nothing that is not an exchange is
+// retried, and nothing is asked of a closed chat. A job a restart stranded is
 // run again when the chat is opened, however lately it was claimed, and what
 // was asked after it goes in the same run.
 func TestChatSession_TheListOnlyGrows(t *testing.T) {
@@ -679,8 +964,12 @@ func TestChatSession_TheListOnlyGrows(t *testing.T) {
 	}
 	es.WaitForJobs()
 	es.Close(uuid)
-	if err := es.RetryBlockJob(uuid, id); !errors.Is(err, ErrNotOpen) {
-		t.Errorf("a retry in a closed chat: %v, want ErrNotOpen", err)
+	if err := es.RetryBlockJob(uuid, id); err != nil {
+		t.Errorf("a retry in a closed chat: %v", err)
+	}
+	es.WaitForJobs()
+	if es.sessionFor(uuid) != nil {
+		t.Error("a retry left a closed chat open")
 	}
 	if _, err := es.AppendExchange(uuid, []domain.SieveBlock{prose("Closed?")}); !errors.Is(err, ErrNotOpen) {
 		t.Errorf("an ask in a closed chat: %v, want ErrNotOpen", err)

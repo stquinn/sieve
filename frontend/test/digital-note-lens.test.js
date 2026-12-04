@@ -1252,7 +1252,7 @@ describe('DigitalNoteLens', () => {
     const menuNow = (shown) => menuOf(rightClick(shown.lens, /** @type {Element} */ (shown.root.querySelector('.ink-page, .ink-transcript'))).intents[0])
 
     const { note_source_id: _source, ...NOT_FROM_A_TABLET } = noteAttrs(['p1', 'p2'])
-    const FAILED = Object.freeze({ transcript_status: 'failed', transcript_error: 'The model timed out.' })
+    const FAILED = Object.freeze({ status: 'ERROR', error: 'The model timed out.' })
 
     it.each([
       ['the page', {}, null, null,
@@ -1265,11 +1265,11 @@ describe('DigitalNoteLens', () => {
         ['Open on device', 'Transcribe this page', 'Refresh name and summary', '—', 'Page']],
       ['a transcript', { transcript: true }, transcribed(), null,
         ['Open on device', 'New document', 'Refresh name and summary', '—', 'Page']],
-      ['a stale transcript', { transcript: true }, transcribed('stale'), null,
+      ['a stale transcript', { transcript: true }, transcribed('PENDING'), null,
         ['Open on device', 'Transcribe again', 'Refresh name and summary', '—', 'Page']],
       ['a failed transcript', { transcript: true }, FAILED, null,
         ['Open on device', 'Try again', 'Refresh name and summary', '—', 'Page']],
-      ['a transcript under way', { transcript: true }, { transcript_status: 'running' }, null,
+      ['a transcript under way', { transcript: true }, { status: 'DISPATCHED' }, null,
         ['Open on device', 'Refresh name and summary', '—', 'Page']],
     ])('offers, on %s, the actions in the menu, and those not menu-only in the toolbar, from one list', async (_name, opts, page, event, menu) => {
       const shown = await presented()
@@ -1335,7 +1335,7 @@ describe('DigitalNoteLens', () => {
     it.each([
       ['untranscribed, it is transcribed', null, ['requestRetry p1']],
       ['transcribed, it is shown as it is', transcribed(), []],
-      ['being transcribed, it is left to finish', { transcript_status: 'running' }, []],
+      ['being transcribed, it is left to finish', { status: 'DISPATCHED' }, []],
     ])('Transcribe this page, on the page, shows its transcript; %s', async (_name, page, retries) => {
       const shown = await presented()
       if (page) shown.provider.setPage('p1', page)
@@ -1347,7 +1347,7 @@ describe('DigitalNoteLens', () => {
 
     it('Transcribe again in the transcript transcribes the page, as the button beside it does', async () => {
       const shown = await presented()
-      shown.provider.setPage('p1', transcribed('stale'))
+      shown.provider.setPage('p1', transcribed('PENDING'))
       key(shown.root, 'Enter', { ctrlKey: true })
       await settle()
       expect(menuNow(shown)).toContain('Transcribe again')
@@ -1364,7 +1364,7 @@ describe('DigitalNoteLens', () => {
 
     describe('without the transcribe ability', () => {
       it('offers no Transcribe, in the menu or on the page, and asks for none', async () => {
-        const shown = await presented({ abilities: { describe: true }, transcribed: { p1: transcribed('stale'), p2: {} } })
+        const shown = await presented({ abilities: { describe: true }, transcribed: { p1: transcribed('PENDING'), p2: {} } })
         expect(menuNow(shown)).not.toContain('Transcribe this page')
         key(shown.root, 'Enter', { ctrlKey: true })
         await settle()
@@ -1563,12 +1563,12 @@ describe('DigitalNoteLens', () => {
 
     it.each([
       ['untranscribed', {}, InkPageRenderer.Words.INVITE, { transcribe: 'Transcribe this page', 'new-document': '' }, [], ''],
-      ['being transcribed', { transcript_status: 'running' }, '', { transcribe: '', 'new-document': '' }, [], InkPageRenderer.Words.RUNNING],
+      ['being transcribed', { status: 'DISPATCHED' }, '', { transcribe: '', 'new-document': '' }, [], InkPageRenderer.Words.RUNNING],
       ['transcribed', transcribed(), '', { transcribe: '', 'new-document': 'New document' }, ['prose', 'diagram'], ''],
-      ['transcribed before the page changed', transcribed('stale'), InkPageRenderer.Words.STALE,
+      ['transcribed before the page changed', transcribed('PENDING'), InkPageRenderer.Words.STALE,
         { transcribe: 'Transcribe again', 'new-document': '' }, ['prose', 'diagram'], ''],
-      ['being transcribed again', transcribed('running'), '', { transcribe: '', 'new-document': '' }, ['prose', 'diagram'], InkPageRenderer.Words.RUNNING],
-      ['failed', { transcript_status: 'failed', transcript_error: 'The model timed out.' }, 'The model timed out.', { transcribe: 'Try again', 'new-document': '' }, [], ''],
+      ['being transcribed again', transcribed('DISPATCHED'), '', { transcribe: '', 'new-document': '' }, ['prose', 'diagram'], InkPageRenderer.Words.RUNNING],
+      ['failed', { status: 'ERROR', error: 'The model timed out.' }, 'The model timed out.', { transcribe: 'Try again', 'new-document': '' }, [], ''],
     ])('draws a page %s', async (_name, page, said, buttons, kinds, work) => {
       const { root } = await transcript_({ transcribed: { p1: page } })
       expect(notice(root)).toBe(said)
@@ -1592,7 +1592,7 @@ describe('DigitalNoteLens', () => {
       const { provider, root, surface } = await transcript_()
       press(root, 'transcribe')
       expect(provider.calls).toContain('requestRetry p1')
-      provider.setPage('p1', { transcript_status: 'running' })
+      provider.setPage('p1', { status: 'DISPATCHED' })
       expect([working(root), button(root, 'transcribe')]).toEqual([InkPageRenderer.Words.RUNNING, ''])
       const page = /** @type {InkPageRenderer} */ (surface.pageRenderer)
       const update = vi.spyOn(page, 'update')
@@ -1606,7 +1606,7 @@ describe('DigitalNoteLens', () => {
     it('says a page changed since it was transcribed when the host says so; ink elsewhere marks its page', async () => {
       const { provider, root, bar } = await transcript_({ transcribed: { p1: transcribed() } })
       provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p1', seq: 11, stroke: pen('s2') })
-      provider.setPage('p1', { transcript_status: 'stale' })
+      provider.setPage('p1', { status: 'PENDING' })
       expect([notice(root), button(root, 'transcribe'), drawn(root)]).toEqual([InkPageRenderer.Words.STALE, 'Transcribe again', ['prose', 'diagram']])
       expect(unseenPage(bar, 1)).toBe(false)
       provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p2', seq: 13, stroke: pen('s4') })
@@ -1647,9 +1647,9 @@ describe('DigitalNoteLens', () => {
       const prose = (id, content) => ({ kind: 'prose', attrs: { id, content } })
       /** Pages p1, p3 and p4 transcribed, p3 holding two of the word and p4 a diagram scripted with it; p2 not. */
       const PAGES = Object.freeze({
-        p1: transcribed('ready', { transcript: [prose('a1', 'the kitchen tiles')] }),
-        p3: transcribed('ready', { transcript: [prose('c1', 'nothing here'), prose('c2', 'the kitchen sink'), prose('c3', 'kitchen again')] }),
-        p4: transcribed('ready', { transcript: [
+        p1: transcribed('COMPLETE', { transcript: [prose('a1', 'the kitchen tiles')] }),
+        p3: transcribed('COMPLETE', { transcript: [prose('c1', 'nothing here'), prose('c2', 'the kitchen sink'), prose('c3', 'kitchen again')] }),
+        p4: transcribed('COMPLETE', { transcript: [
           { kind: 'diagram', attrs: { id: 'd1', diagramType: 'mermaid', mode: 'render', source: 'flowchart TD; A[Kitchen] --> B' } }, prose('d2', 'the kitchen door'),
         ] }),
       })
@@ -1872,7 +1872,7 @@ describe('DigitalNoteLens', () => {
         await settle()
         return provider.loads
       }
-      expect([await there({ transcript_status: 'running' }), await there({ template: DOTS }), await there({})]).toEqual([1, 2, 2])
+      expect([await there({ status: 'DISPATCHED' }), await there({ template: DOTS }), await there({})]).toEqual([1, 2, 2])
     })
   })
 

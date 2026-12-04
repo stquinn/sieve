@@ -228,3 +228,49 @@ func TestDeriveExport_Confluence(t *testing.T) {
 		})
 	}
 }
+
+// Registry.Markdown is the one reading of a container's blocks as markdown: each
+// block its kind's markdown, in order, the blank ones left out, joined by a blank
+// line; trimmed when read, and the generator's rendering verbatim, routes as
+// addresses, when exported.
+func TestRegistryMarkdown(t *testing.T) {
+	RegisterProcessor(newExportAIProc())
+	RegisterProcessor(&exportSourceProc{fakeProc: *newFakeProc("exp-src")})
+	defer UnregisterProcessor("exp-ai")
+	defer UnregisterProcessor("exp-src")
+	const container = "0195f3a0-0000-7000-8000-000000000001"
+	exchange := func(q, r string) domain.SieveBlock {
+		return domain.SieveBlock{Kind: "exp-ai", Attrs: map[string]interface{}{"question": q, "response": r}}
+	}
+	page := func(src string) domain.SieveBlock {
+		return domain.SieveBlock{Kind: "exp-src", Attrs: map[string]interface{}{"source": src}}
+	}
+
+	cases := []struct {
+		name   string
+		blocks []domain.SieveBlock
+		filter BlockFilter
+		export ExportGenerator
+		want   string
+	}{
+		{"a chat's exchanges, in order", []domain.SieveBlock{exchange("one?", "One."), exchange("two?", "Two.")},
+			nil, nil, "### one?\n\nOne.\n\n### two?\n\nTwo."},
+		{"a notebook's pages, each trimmed", []domain.SieveBlock{page("\n page one \n"), page("page two\n")},
+			nil, nil, "page one\n\npage two"},
+		{"a block with nothing to say is left out", []domain.SieveBlock{
+			page(""), page("kept"), page(" \n "), {Kind: "exp-unregistered"}, exchange("q?", "A."),
+		}, nil, nil, "kept\n\n### q?\n\nA."},
+		{"a filter drops what it rejects", []domain.SieveBlock{exchange("q?", "A."), page("kept")},
+			dropKind("exp-ai"), nil, "kept"},
+		{"an export keeps the generator's rendering with routes as addresses", []domain.SieveBlock{
+			page(" ![x](/ui/assets/" + container + "/a.png) "), page("  "),
+		}, nil, MarkdownGenerator{}, " ![x](sieve://" + container + "/a.png) "},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := GlobalRegistry().Markdown(container, tc.blocks, tc.filter, tc.export); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

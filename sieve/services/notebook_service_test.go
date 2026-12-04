@@ -46,9 +46,12 @@ func notebookFacts(title, companion string, props map[string][]string) func(uuid
 	}
 }
 
-// legacyNotebook stores, in domain.DigitalInk, a notebook whose content file is
-// the legacy golden of that name, its facts beside its pages, and whose .meta is
-// meta beside its uuid and kind; it returns its uuid.
+// legacyNotebook stores, in domain.DigitalInk, a notebook as one was stored before
+// it had a type of its own: a store.TypeBlock storable whose content file is the
+// legacy golden of that name, its facts beside its pages, and whose .meta is meta
+// beside its uuid and kind. It is then retyped as start-up retypes it
+// (filestore.FileStore.Retype), leaving its content in the older shape for the
+// service to migrate; it returns its uuid.
 func legacyNotebook(t *testing.T, st *filestore.FileStore, golden string, meta map[string]string) string {
 	t.Helper()
 	body, err := os.ReadFile(filepath.Join("..", "block", "testdata", "notebooks", "legacy", golden+".block"))
@@ -56,7 +59,7 @@ func legacyNotebook(t *testing.T, st *filestore.FileStore, golden string, meta m
 		t.Fatal(err)
 	}
 	uuid := ident.New()
-	stored := map[string]string{"uuid": uuid, store.MetaKeyKind: domain.NotebookKind}
+	stored := map[string]string{"uuid": uuid, store.MetaKeyKind: string(domain.NotebookKind)}
 	for k, v := range meta {
 		stored[k] = v
 	}
@@ -66,6 +69,9 @@ func legacyNotebook(t *testing.T, st *filestore.FileStore, golden string, meta m
 	if _, err := st.CreateTyped(domain.DigitalInk, uuid, store.TypeBlock, stored,
 		[]byte(strings.ReplaceAll(string(body), "019a0000-0000-7000-8000-0000000000f0", uuid))); err != nil {
 		t.Fatal(err)
+	}
+	if st.Retype(domain.NotebookCategories, store.TypeBlock, string(domain.NotebookKind), store.TypeNotebook) != 1 {
+		t.Fatalf("the notebook %s was not retyped", uuid)
 	}
 	return uuid
 }
@@ -80,7 +86,7 @@ func notebookPage(bounds string) domain.SieveBlock {
 func contentFile(t *testing.T, st *filestore.FileStore, uuid string) string {
 	t.Helper()
 	dir, _ := st.DocDirByUUID(uuid)
-	raw, err := os.ReadFile(filepath.Join(dir, uuid+".block"))
+	raw, err := os.ReadFile(filepath.Join(dir, uuid+".notebook"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +110,7 @@ func TestNotebookService_CreateSaveLoadDelete(t *testing.T) {
 		t.Fatalf("created %s: meta %v, pages %v, called %q", uuid, nb.NotebookMeta(), nb.Pages(), nb.Name())
 	}
 	meta := nb.Storable().Meta()
-	if meta[store.MetaKeyKind] != domain.NotebookKind || meta["note_title"] != "Ideas" || meta["note_pages"] != "0" || meta["note_synced_seq"] != "0" ||
+	if meta[store.MetaKeyKind] != string(domain.NotebookKind) || meta["note_title"] != "Ideas" || meta["note_pages"] != "0" || meta["note_synced_seq"] != "0" ||
 		meta["note_page_aspect"] != "0.75" || meta["note_device"] != "Note Air 2" {
 		t.Errorf("created with .meta %v", meta)
 	}
@@ -217,7 +223,7 @@ func TestNotebookService_RefusesWhatItDoesNotOwn(t *testing.T) {
 	}
 
 	dir, _ := st.DocDirByUUID(nb.UUID())
-	if err := os.WriteFile(filepath.Join(dir, nb.UUID()+".block"), []byte("a: [unclosed\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, nb.UUID()+".notebook"), []byte("a: [unclosed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := notebooksOver(t, reopenedStore(t, st)).Load(nb.UUID()); err == nil || errors.Is(err, domain.ErrNotNotebook) {
@@ -275,7 +281,7 @@ func TestNotebookService_SaveMetaWritesTheMetaAloneAndSaveKeepsIt(t *testing.T) 
 		t.Fatal(err)
 	}
 	kept := found[saved.UUID()]
-	if kept["display_name"] != "Kitchen extension" || kept["foreign"] != "kept" || kept["note_title"] != "Retitled" || kept[store.MetaKeyKind] != domain.NotebookKind {
+	if kept["display_name"] != "Kitchen extension" || kept["foreign"] != "kept" || kept["note_title"] != "Retitled" || kept[store.MetaKeyKind] != string(domain.NotebookKind) {
 		t.Errorf("after a Save of a notebook loaded before SaveMeta, .meta is %v", kept)
 	}
 
@@ -487,7 +493,7 @@ func TestNotebookService_FindReadsTheMetaAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir, _ := st.DocDirByUUID(ours.UUID())
-	if err := os.WriteFile(filepath.Join(dir, ours.UUID()+".block"), []byte("a: [unclosed\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ours.UUID()+".notebook"), []byte("a: [unclosed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.Move(theirs.Storable(), domain.LibraryCategory); err != nil {
@@ -527,22 +533,44 @@ func TestNotebookService_FindReadsTheMetaAlone(t *testing.T) {
 }
 
 // A notebook whose content file holds its facts beside its pages is read with
-// them in its .meta, the files on disk untouched; its next write stores it with
-// its facts in its .meta and its pages alone in its content file; and
-// MigrateStored writes each notebook still stored the old way once, content file
-// and .meta together, never one already migrated, and goes past one it cannot
-// read.
+// them in its .meta, and one whose page holds its transcription's state in attrs
+// of its own is read with it in the page's job status, the files on disk
+// untouched; its next write stores it with its facts in its .meta and its pages
+// alone in its content file; and MigrateStored writes each notebook still stored
+// an old way once, content file and .meta together, never one already migrated,
+// and goes past one it cannot read.
 func TestNotebookService_MigratesANotebookStoredWithItsFactsBesideItsPages(t *testing.T) {
 	notebooks, st := newTestNotebooks(t)
 	written, err := notebooks.Create(notebookFacts("Ideas", "companion-identity", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
+	transcribed, err := notebooks.Create(notebookFacts("Kitchen", "companion-identity", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := notebookPage("0 0 1 1")
+	failed.Attrs["transcript_status"], failed.Attrs["transcript_error"] = "failed", "The model timed out."
+	if _, err := notebooks.Update(transcribed.UUID(), func(nb *domain.Notebook) { nb.Rebuild([]domain.SieveBlock{failed}) }); err != nil {
+		t.Fatal(err)
+	}
+	legacyPage := contentFile(t, st, transcribed.UUID())
+	reread, err := notebooks.Load(transcribed.UUID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page, ok := reread.Page(failed.ID); !ok || page.Attrs["status"] != "ERROR" ||
+		page.Attrs["error"] != "The model timed out." || page.Attrs["transcript_status"] != nil || page.Attrs["transcript_error"] != nil {
+		t.Errorf("a page holding its transcription's state is read as %v", page.Attrs)
+	}
+	if contentFile(t, st, transcribed.UUID()) != legacyPage {
+		t.Error("a read wrote the page")
+	}
 	read := legacyNotebook(t, st, "diary", map[string]string{"display_name": "Mine", domain.MetaKeyNamedBy: "hand"})
 	swept := legacyNotebook(t, st, "whiteboard", nil)
 	broken := legacyNotebook(t, st, "empty", nil)
 	dir, _ := st.DocDirByUUID(broken)
-	if err := os.WriteFile(filepath.Join(dir, broken+".block"), []byte("a: [unclosed\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, broken+".notebook"), []byte("a: [unclosed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	notebooks = notebooksOver(t, reopenedStore(t, st))
@@ -562,7 +590,7 @@ func TestNotebookService_MigratesANotebookStoredWithItsFactsBesideItsPages(t *te
 	}
 
 	if _, err := notebooks.Update(read, func(nb *domain.Notebook) {
-		nb.EditPage(nb.Pages()[0].ID, func(p *domain.SieveBlock) { p.Attrs["transcript_status"] = "ready" })
+		nb.EditPage(nb.Pages()[0].ID, func(p *domain.SieveBlock) { p.Attrs["status"] = "COMPLETE" })
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -576,15 +604,15 @@ func TestNotebookService_MigratesANotebookStoredWithItsFactsBesideItsPages(t *te
 	}
 
 	versions := map[string]int{}
-	for _, uuid := range []string{written.UUID(), read, swept} {
+	for _, uuid := range []string{written.UUID(), transcribed.UUID(), read, swept} {
 		nb, err := notebooks.Load(uuid)
 		if err != nil {
 			t.Fatal(err)
 		}
 		versions[uuid] = nb.Version()
 	}
-	if migrated := notebooks.MigrateStored(); migrated != 1 {
-		t.Errorf("MigrateStored migrated %d notebooks, want the one", migrated)
+	if migrated := notebooks.MigrateStored(); migrated != 2 {
+		t.Errorf("MigrateStored migrated %d notebooks, want the two", migrated)
 	}
 	if migrated := notebooks.MigrateStored(); migrated != 0 {
 		t.Errorf("MigrateStored again migrated %d notebooks", migrated)
@@ -594,7 +622,7 @@ func TestNotebookService_MigratesANotebookStoredWithItsFactsBesideItsPages(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	for uuid, moved := range map[string]int{written.UUID(): 0, read: 0, swept: 1} {
+	for uuid, moved := range map[string]int{written.UUID(): 0, transcribed.UUID(): 1, read: 0, swept: 1} {
 		nb, err := fresh.Load(uuid)
 		if err != nil {
 			t.Fatal(err)
@@ -602,6 +630,9 @@ func TestNotebookService_MigratesANotebookStoredWithItsFactsBesideItsPages(t *te
 		if nb.Version() != versions[uuid]+moved {
 			t.Errorf("%s: version %d → %d, want moved by %d", uuid, versions[uuid], nb.Version(), moved)
 		}
+	}
+	if body := contentFile(t, st, transcribed.UUID()); strings.Contains(body, "transcript_") || !strings.Contains(body, "status: ERROR") {
+		t.Errorf("a page holding its transcription's state swept as\n%s", body)
 	}
 	if body := contentFile(t, st, swept); !strings.HasPrefix(body, "kind: digital-note\npages:") || found[swept]["note_title"] != "Board" ||
 		found[swept]["note_whiteboard"] != "true" || found[swept]["note_pages"] != "1" {

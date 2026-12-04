@@ -393,7 +393,7 @@ func TestRouter_FederatesDocumentsAndChats(t *testing.T) {
 
 	for _, tc := range []struct{ uuid, kind, title string }{
 		{note.UUID(), string(domain.KindNote), "A Note"},
-		{chat.UUID(), domain.ChatKind, "A Chat"},
+		{chat.UUID(), string(domain.ChatKind), "A Chat"},
 	} {
 		target, err := router.Target("sieve://" + tc.uuid)
 		if err != nil {

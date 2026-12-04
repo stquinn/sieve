@@ -13,14 +13,14 @@ func TestDevCommands_StatsHashBase64_ChatAndNotebook(t *testing.T) {
 			"sieve://chat-1": {
 				URI:   "sieve://chat-1",
 				ID:    "chat-1",
-				Kind:  domain.ChatKind,
+				Kind:  string(domain.ChatKind),
 				Title: "My Chat",
 				Body:  "Exchange question\n\nExchange answer",
 			},
 			"sieve://notebook-1": {
 				URI:   "sieve://notebook-1",
 				ID:    "notebook-1",
-				Kind:  domain.NotebookKind,
+				Kind:  string(domain.NotebookKind),
 				Title: "Kitchen plans",
 				Body:  "A line read\n\nAnother page",
 			},

@@ -896,11 +896,11 @@ type SteadyAttrs interface {
 	SteadyAttrs() map[string]interface{}
 }
 
-// OwnJobRunner is the optional capability of a kind whose blocks run their own
-// job when held by a session that holds no jobs: RetryOwnJob runs blk's job in
-// container uuid again, or says why it cannot.
-type OwnJobRunner interface {
-	RetryOwnJob(uuid string, blk domain.SieveBlock) error
+// JobAdmitter is the optional capability of a kind whose blocks' jobs cannot
+// always run: AdmitJob reports why the job of blk may not be run now, or nil. A
+// block whose job is refused is neither queued nor claimed.
+type JobAdmitter interface {
+	AdmitJob(blk domain.SieveBlock) error
 }
 
 // TextBearer is the optional capability a processor implements when its block's

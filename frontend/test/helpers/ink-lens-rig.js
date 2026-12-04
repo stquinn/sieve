@@ -77,14 +77,15 @@ export const TRANSCRIPT_BLOCKS = Object.freeze([
   { kind: 'diagram', attrs: { id: 'b2', source: 'flowchart TD\n  A --> B', diagramType: 'mermaid', mode: 'render', status: 'COMPLETE' } },
 ])
 
-/** What a page's attrs say of its transcript when it has one: TRANSCRIPT_BLOCKS, of key `k1`.
+/** What a page's attrs say of its transcript when it has one: TRANSCRIPT_BLOCKS, of key `k1`, its
+ *  job `status`.
  *  @param {string} [status] @param {Record<string, any>} [over] */
-export const transcribed = (status = 'ready', over = {}) => ({
-  transcript: TRANSCRIPT_BLOCKS, transcript_key: 'k1', transcript_status: status, transcript_error: '', ...over,
+export const transcribed = (status = 'COMPLETE', over = {}) => ({
+  transcript: TRANSCRIPT_BLOCKS, transcript_key: 'k1', status, error: '', ...over,
 })
 
-/** The attrs every page carries on the wire, empty when the page has none. */
-const STEADY_PAGE = Object.freeze({ name: '', image: '', transcript: [], transcript_key: '', transcript_status: '', transcript_error: '' })
+/** The attrs every page carries on the wire, empty when the page has none and COMPLETE with no job. */
+const STEADY_PAGE = Object.freeze({ name: '', image: '', transcript: [], transcript_key: '', status: 'COMPLETE', error: '' })
 
 /**
  * An InkContainerProvider over a note whose pages the test answers, built from

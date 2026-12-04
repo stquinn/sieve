@@ -3,7 +3,6 @@ package editor
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	"sieve/logger"
 	"sieve/sieve/block"
@@ -41,8 +40,8 @@ func (s *ChatSource) Search(criteria domain.SearchCriteria) []domain.Candidate {
 
 // Resolve dereferences an address into the chat it names or into the exchange or
 // file it names inside one. At container grain the descriptor is the chat's
-// (block.ContainerLeaves.ContainerNode), its body the markdown of each exchange
-// that has one, in order. Anything that is not a chat, a pinned address and a
+// (block.ContainerLeaves.ContainerNode), its body its exchanges read as one
+// markdown text (block.Registry.Markdown). Anything that is not a chat, a pinned address and a
 // leaf the chat does not hold are domain.ErrNodeNotFound.
 func (s *ChatSource) Resolve(addr domain.Address) (domain.NodeDescriptor, error) {
 	chat, err := s.chats.Load(addr.Container)
@@ -60,13 +59,7 @@ func (s *ChatSource) Resolve(addr domain.Address) (domain.NodeDescriptor, error)
 	if !addr.IsContainer() {
 		return leaves.Resolve()
 	}
-	bodies := make([]string, 0, len(exchanges))
-	for _, exchange := range exchanges {
-		if body := leaves.BlockNode(exchange).Body; body != "" {
-			bodies = append(bodies, body)
-		}
-	}
 	node := leaves.ContainerNode(chat)
-	node.Body = strings.Join(bodies, "\n\n")
+	node.Body = block.GlobalRegistry().Markdown(addr.Container, exchanges, nil, nil)
 	return node, nil
 }

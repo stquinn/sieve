@@ -1,5 +1,5 @@
 // @ts-check
-// BlockLens — the lens a block container gets when its kind has none of its
+// BlockLens — the lens a container gets when its kind has none of its
 // own. It is mounted over the real read-only provider (ProviderAdapter over a
 // ContainerModel), so what is pinned is the whole path from a load answer and an
 // attrs echo to what is drawn, and that nothing it does can write.

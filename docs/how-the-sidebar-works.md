@@ -123,7 +123,8 @@ frames and nothing else: `container-saved` (its content reached disk; `uuid`, `k
 `container-updated` (its `.meta` changed, or it was made, filed or moved; the container whole, with
 `created` on the write that made it) and `container-deleted` (`uuid`, `kind`). A write the file
 watcher sees in the Library behind the app's back is read by the store (`FileStore.Changes`) and
-told the same way (`Containers.Changed`). `InvalidationService` publishes each as a DOM event on
+told as updated, created or deleted (`Containers.Changed`); it is never told as saved, which is a
+service's own write reaching disk and what an editor clears its dirty state on. `InvalidationService` publishes each as a DOM event on
 `document`, the frame's fields its detail, and a view that lists one kind filters on it. What is
 not a container's write stays an `invalidate` topic: `session`, `prompts`, `library`, `folders`
 (a folder made, renamed or deleted), `assets` (a file kept beside a container) and `ink` (the

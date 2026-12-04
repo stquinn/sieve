@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"sieve/sieve/ai"
-	"sieve/sieve/block"
 	"sieve/sieve/services"
 )
 
@@ -37,8 +36,8 @@ func (c *countingFiler) count(id string) int {
 func newGuardEditorService(t *testing.T) (*EditorService, *services.DocumentService, *countingFiler) {
 	t.Helper()
 	resetRegistry()
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 
 	tracker := services.NewJobTracker()
 	engine := services.NewJobEngine(map[string]int{"ai": 2}, 2, tracker)

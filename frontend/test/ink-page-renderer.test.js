@@ -17,11 +17,11 @@ const W = InkPageRenderer.Words
 function page(over = {}) {
   return new SieveBlock('ink-page', {
     id: PAGE, name: '', image: `sieve://${DOC}/page-${PAGE}.png`, transcript: [],
-    transcript_key: '', transcript_status: '', transcript_error: '', ...over,
+    transcript_key: '', status: 'COMPLETE', error: '', ...over,
   })
 }
 
-const TRANSCRIBED = { transcript: [{ kind: 'prose', attrs: { id: 't1', content: 'Buy milk' } }], transcript_key: 'k1', transcript_status: 'ready' }
+const TRANSCRIBED = { transcript: [{ kind: 'prose', attrs: { id: 't1', content: 'Buy milk' } }], transcript_key: 'k1', status: 'COMPLETE' }
 
 /** @param {SieveBlock} block @param {{readOnly?: boolean, drawnBlocks?: DrawnBlocks}} [options] */
 function mount(block, options = {}) {
@@ -71,23 +71,27 @@ describe('InkPageRenderer', () => {
   })
 
   it.each([
-    ['never transcribed', {}, W.INVITE, 'Transcribe this page', false],
-    ['running', { transcript_status: 'running' }, '', '', false],
-    ['failed', { transcript_status: 'failed', transcript_error: 'The model timed out.' }, 'The model timed out.', 'Try again', false],
-    ['changed since', { ...TRANSCRIBED, transcript_status: 'stale' }, W.STALE, 'Transcribe again', false],
-    ['ready', TRANSCRIBED, '', '', true],
-  ])('says what a page %s says', (_name, attrs, notice, transcribe, offered) => {
+    ['never transcribed', {}, '', W.INVITE, 'Transcribe this page', false],
+    ['with no status', { status: undefined }, '', W.INVITE, 'Transcribe this page', false],
+    ['waiting, never transcribed', { status: 'PENDING' }, '', W.INVITE, 'Transcribe this page', false],
+    ['being transcribed', { status: 'DISPATCHED' }, 'running', '', '', false],
+    ['failed', { status: 'ERROR', error: 'The model failed.' }, 'failed', 'The model failed.', 'Try again', false],
+    ['timed out', { status: 'TIMEOUT', error: 'cli timeout after 60 seconds' }, 'failed', 'cli timeout after 60 seconds', 'Try again', false],
+    ['changed since', { ...TRANSCRIBED, status: 'PENDING' }, 'stale', W.STALE, 'Transcribe again', false],
+    ['ready', TRANSCRIBED, 'ready', '', '', true],
+  ])('says what a page %s says', (_name, attrs, status, notice, transcribe, offered) => {
     const m = mount(page(attrs))
     m.renderer.onNewDocument = () => Promise.resolve()
+    expect(m.renderer.status).toBe(status)
     expect(m.notice().hidden ? '' : m.notice().textContent).toBe(notice)
     expect(m.transcribe().hidden ? '' : m.transcribe().textContent).toBe(transcribe)
     expect(m.newDocument().hidden).toBe(!offered)
-    expect(m.status().textContent).toBe(attrs.transcript_status === 'running' ? W.RUNNING : '')
+    expect(m.status().textContent).toBe(status === 'running' ? W.RUNNING : '')
   })
 
   it('redraws its status when the page is updated, and clears a status that went back to empty', () => {
-    const m = mount(page({ transcript_status: 'failed', transcript_error: 'boom' }))
-    m.renderer.update(page({ transcript_status: 'running' }))
+    const m = mount(page({ status: 'ERROR', error: 'boom' }))
+    m.renderer.update(page({ status: 'DISPATCHED' }))
     expect(m.status().textContent).toBe(W.RUNNING)
     expect(m.notice().hidden).toBe(true)
     m.renderer.update(page(TRANSCRIBED))

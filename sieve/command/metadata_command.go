@@ -11,11 +11,11 @@ import (
 // MetadataCommand re-evaluates the title, summary and tags of any container that has a namer. An
 // invocation that names a part of a container, as a notebook's page, names the container.
 type MetadataCommand struct {
-	namers   map[string]domain.ContainerNamer
+	namers   map[domain.ContainerKind]domain.ContainerNamer
 	resolver domain.NodeResolver
 }
 
-func NewMetadataCommand(namers map[string]domain.ContainerNamer, resolver domain.NodeResolver) *MetadataCommand {
+func NewMetadataCommand(namers map[domain.ContainerKind]domain.ContainerNamer, resolver domain.NodeResolver) *MetadataCommand {
 	return &MetadataCommand{namers: namers, resolver: resolver}
 }
 
@@ -46,7 +46,7 @@ func (c *MetadataCommand) Build(_ string, ctx Context) (Job, error) {
 		}
 		return Job{}, fmt.Errorf("/metadata: %w", err)
 	}
-	namer, ok := c.namers[desc.Kind]
+	namer, ok := c.namers[domain.ContainerKind(desc.Kind)]
 	if !ok || namer == nil {
 		return Job{}, fmt.Errorf("/metadata: this has nothing to name")
 	}

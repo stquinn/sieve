@@ -54,8 +54,8 @@ func newEditorHoldingFile(t *testing.T, filename string, data []byte) (*EditorSe
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
 	block.RegisterProcessor(processors.NewReferenceProcessor(assets))
 
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	es.SetLifecycleListener(&mockLifecycleListener{})
 
 	doc, _ := ds.New()

@@ -95,7 +95,7 @@ func (h *ChatHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session := h.ServiceProvider.State.LoadSession()
-	session.Tabs = append(session.Tabs, domain.Tab{ID: chat.UUID(), Kind: domain.ChatKind, DisplayName: chat.Name()})
+	session.Tabs = append(session.Tabs, domain.Tab{ID: chat.UUID(), Kind: string(domain.ChatKind), DisplayName: chat.Name()})
 	session.Activate(len(session.Tabs)-1, time.Now())
 	_ = h.ServiceProvider.State.SaveSession(session)
 	if h.EmitSessionChanged != nil {
@@ -108,7 +108,7 @@ func (h *ChatHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if err := h.Tmpl.ExecuteTemplate(w, "editor.html", editorSwap{UUID: chat.UUID(), Kind: domain.ChatKind}); err != nil {
+	if err := h.Tmpl.ExecuteTemplate(w, "editor.html", editorSwap{UUID: chat.UUID(), Kind: string(domain.ChatKind)}); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }

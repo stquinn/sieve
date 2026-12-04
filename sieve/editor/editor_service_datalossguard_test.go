@@ -3,16 +3,14 @@ package editor
 import (
 	"strings"
 	"testing"
-
-	"sieve/sieve/block"
 )
 
 // DATA-LOSS GUARD: a failed markdown roundtrip (or a serialize error) yields empty
 // content; flushing that must NOT wipe a non-empty file. The user lost data when an
 // empty derive was saved over their document.
 func TestEditorService_FlushDoesNotWipeNonEmptyDocWithEmptyContent(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	es.SetLifecycleListener(&mockLifecycleListener{})
 
 	doc, _ := ds.New()
@@ -42,8 +40,8 @@ func TestEditorService_FlushDoesNotWipeNonEmptyDocWithEmptyContent(t *testing.T)
 // re-parses it into nothing. Only the flush guard keeps that off disk — the
 // condition the enter-wysiwyg WARN reports.
 func TestEditorService_EnterWysiwygOverEmptyBufferKeepsTheFileIntact(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	es.SetLifecycleListener(&mockLifecycleListener{})
 
 	doc, _ := ds.New()

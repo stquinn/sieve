@@ -17,8 +17,8 @@ import (
 func openSeeded(t *testing.T) (*EditorService, string) {
 	t.Helper()
 	resetRegistry()
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	doc, _ := ds.New()
 	doc.SetBody(nil)
 	doc, _ = ds.Save(doc)
@@ -115,8 +115,8 @@ func TestCreateBlock_refusesAnIDTheDocumentAlreadyHolds(t *testing.T) {
 
 func TestCreateBlock_aClientIDSurvivesTheSaveRoundTrip(t *testing.T) {
 	resetRegistry()
-	ds, _ := newTestDocumentService(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
 	doc, _ := ds.New()
 	doc.SetBody(nil)
 	doc, _ = ds.Save(doc)

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"sieve/sieve/ai"
 	"sieve/sieve/block"
@@ -36,6 +37,34 @@ func newTestDocumentService(t *testing.T) (*services.DocumentService, *filestore
 	}
 
 	return ds, fs
+}
+
+// newTestEditor is an editor over the store st and its document service ds, wired as the
+// composition root wires it to open every kind of container st holds (newTestEditorOver), over a
+// chat and a notebook service of its own. debounce is the autosave's; 0 is the default.
+func newTestEditor(t *testing.T, ds *services.DocumentService, st *filestore.FileStore, debounce time.Duration) *EditorService {
+	t.Helper()
+	chats, err := services.NewChatService(st, block.NewChatCodec(block.GlobalRegistry()))
+	if err != nil {
+		t.Fatalf("NewChatService: %v", err)
+	}
+	notebooks, err := services.NewNotebookService(st, block.NewNotebookCodec())
+	if err != nil {
+		t.Fatalf("NewNotebookService: %v", err)
+	}
+	return newTestEditorOver(st, ds, chats, notebooks, debounce)
+}
+
+// newTestEditorOver is an editor over the services of one store st, wired as the composition root
+// wires it: documents, chats and notebooks are written through their own services, and which
+// container a uuid names is services.Containers' answer. debounce is the autosave's; 0 is the
+// default.
+func newTestEditorOver(st *filestore.FileStore, ds *services.DocumentService, chats *services.ChatService, notebooks *services.NotebookService, debounce time.Duration) *EditorService {
+	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), debounce)
+	es.SetChats(chats)
+	es.SetNotebooks(notebooks)
+	es.SetContainers(services.NewContainers(st, ds, chats, notebooks))
+	return es
 }
 
 // newTestNotebooks builds the notebook service beside the document service over
@@ -138,10 +167,7 @@ func newChatEditor(t *testing.T, answer func(ex domain.Exchange, input string) (
 	resetRegistry()
 	t.Cleanup(resetRegistry)
 	chats, notebooks, ds, fs := newTestChats(t)
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
-	es.SetChats(chats)
-	es.SetNotebooks(notebooks)
-	es.SetContainers(services.NewContainers(fs, ds, chats, notebooks))
+	es := newTestEditorOver(fs, ds, chats, notebooks, 0)
 	t.Cleanup(es.CloseAll)
 
 	state, err := services.NewStateService(fs, "", nil)

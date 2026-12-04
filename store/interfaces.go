@@ -1,18 +1,20 @@
 package store
 
 // The .meta type values. A type is what a directory in the store holds; it says
-// nothing about where that directory lives. TypeDocument, TypeBlock and TypeChat
-// carry a content file, TypeFolder does not.
+// nothing about where that directory lives. TypeDocument, TypeBlock, TypeChat
+// and TypeNotebook carry a content file, TypeFolder does not.
 const (
 	TypeDocument = "document"
 	TypeBlock    = "block"
 	TypeChat     = "chat"
+	TypeNotebook = "notebook"
 	TypeFolder   = "folder"
 )
 
-// MetaKeyKind is the metadata key naming a TypeBlock storable's block kind. The
-// Store persists it. A store may lay the storable out by it; no caller depends on
-// where.
+// MetaKeyKind is the metadata key naming a storable's kind: a TypeBlock
+// storable's block kind, or what any other storable that keeps one says it is.
+// The Store persists it. A store may lay a TypeBlock storable out by it; no
+// caller depends on where.
 const MetaKeyKind = "kind"
 
 // Storable is the base contract for anything the Store can persist. It is a
