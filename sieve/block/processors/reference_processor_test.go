@@ -727,12 +727,22 @@ func TestReferenceProcessor_MarkdownRepresentation(t *testing.T) {
 // The fenced round-trip is inherited whole from FencedSerializer/Deserializer —
 // this asserts the kind is wired to them AND that the nested cache map survives
 // the YAML trip intact.
+// A pointer's face round-trips, and so does a held file's summary its user gave.
 func TestReferenceProcessor_SerializeRoundTrip(t *testing.T) {
+	for _, face := range []map[string]interface{}{
+		{"title": "Auth Design", "mime": "sieve/note"},
+		{"title": "board.pdf", "mime": "application/pdf", "summary": "Q3 board pack, final"},
+	} {
+		t.Run(face["title"].(string), func(t *testing.T) { roundTripReference(t, face) })
+	}
+}
+
+func roundTripReference(t *testing.T, cache map[string]interface{}) {
 	p := NewReferenceProcessor(block.BlockServices{})
 	id := ident.New()
 	blk := domain.NewSieveBlock("reference", id, map[string]interface{}{
 		"uri":   "sieve://" + ident.New(),
-		"cache": map[string]interface{}{"title": "Auth Design", "mime": "sieve/note"},
+		"cache": cache,
 	})
 	md, err := p.Serialize(blk)
 	if err != nil {
@@ -759,9 +769,72 @@ func TestReferenceProcessor_SerializeRoundTrip(t *testing.T) {
 		t.Errorf("uri: got %v, want %v", back[0].Attrs["uri"], blk.Attrs["uri"])
 	}
 	face := refFace(t, back[0].Attrs)
-	if face["title"] != "Auth Design" || face["mime"] != "sieve/note" {
-		t.Errorf("the cache map must round-trip through YAML; got %#v", face)
+	for k, want := range cache {
+		if face[k] != want {
+			t.Errorf("the cache map must round-trip through YAML; %s = %#v, want %q", k, face[k], want)
+		}
 	}
+}
+
+// OnChange keeps a held file's summary to one clipped line, refills the excerpt
+// when the summary is cleared (none for a binary file), never mutates the cache
+// map it was handed, and leaves a pointer alone.
+func TestReferenceProcessor_OnChange(t *testing.T) {
+	docUUID := ident.New()
+	files := map[string][]byte{
+		docUUID + "/plan.md":   []byte("# Ship it\n\nOn Friday.\n"),
+		docUUID + "/board.pdf": []byte("%PDF-1.7\n"),
+	}
+	p := NewReferenceProcessor(block.BlockServices{Assets: fakeAssets{files: files}})
+	long := strings.Repeat("x", referenceSummaryChars+5)
+	for _, tc := range []struct {
+		name, key, mime string
+		summary         interface{} // nil: no summary key at all
+		want            string      // "": no summary key after
+	}{
+		{name: "a user's summary on a text file is kept", key: "plan.md", mime: "text/markdown", summary: "  The release plan ", want: "The release plan"},
+		{name: "a user's summary on a binary file is kept", key: "board.pdf", mime: "application/pdf", summary: "Q3 board pack, final", want: "Q3 board pack, final"},
+		{name: "only the first line is kept", key: "board.pdf", mime: "application/pdf", summary: "Q3 pack\nsecond", want: "Q3 pack"},
+		{name: "an over-long line is clipped", key: "board.pdf", mime: "application/pdf", summary: long, want: strings.Repeat("x", referenceSummaryChars) + "…"},
+		{name: "cleared on a text file, the excerpt comes back", key: "plan.md", mime: "text/markdown", summary: "", want: "# Ship it"},
+		{name: "missing on a text file, the excerpt comes back", key: "plan.md", mime: "text/markdown", want: "# Ship it"},
+		{name: "cleared on a binary file, none", key: "board.pdf", mime: "application/pdf", summary: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handed := map[string]interface{}{"title": tc.key, "mime": tc.mime}
+			if tc.summary != nil {
+				handed["summary"] = tc.summary
+			}
+			before := fmt.Sprint(handed)
+			blk := &domain.SieveBlock{ID: "r-1", Kind: "reference", Attrs: map[string]interface{}{
+				"uri": domain.NewLeafAddress(docUUID, tc.key).String(), "cache": handed,
+			}}
+			p.OnChange(blk)
+			face := refFace(t, blk.Attrs)
+			got, has := face["summary"]
+			if tc.want == "" && has {
+				t.Errorf("summary = %q, want none", got)
+			}
+			if tc.want != "" && got != tc.want {
+				t.Errorf("summary = %q, want %q", got, tc.want)
+			}
+			if face["title"] != tc.key || face["mime"] != tc.mime {
+				t.Errorf("the rest of the face must be kept: %#v", face)
+			}
+			if fmt.Sprint(handed) != before {
+				t.Errorf("OnChange mutated the cache it was handed: %v", handed)
+			}
+		})
+	}
+
+	t.Run("a pointer is left alone", func(t *testing.T) {
+		cache := map[string]interface{}{"title": "Auth Design", "mime": "sieve/note", "summary": "a\nb"}
+		blk := &domain.SieveBlock{ID: "r-2", Kind: "reference", Attrs: map[string]interface{}{"uri": "sieve://" + ident.New(), "cache": cache}}
+		p.OnChange(blk)
+		if face := refFace(t, blk.Attrs); face["summary"] != "a\nb" {
+			t.Errorf("a pointer's face was rewritten: %#v", face)
+		}
+	})
 }
 
 // The legacy fold itself lives on the LOAD PATH (block.ReferenceMigrator, the
