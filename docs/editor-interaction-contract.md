@@ -951,6 +951,18 @@ The link's ContentEntry views MUST include `text/html` (`<a href>`): a rendered
 link's plain text is the label alone, so a text/plain-only entry set carries no
 URL and every processor declines — zero offers, silently.
 
+## Converting a node inside a multi-node prose block (#336)
+
+A native block node (a fence, an image) inside a multi-node prose block — a
+`proseGroup`, as a markdown document loaded from disk is held — has no id of its
+own, so the menu names the enclosing block. Converting it first **lifts the node
+to a top-level block**: the holder is replaced in place by the part before the
+node (keeping the holder's id), the node (a new id) and the part after (a new id),
+an empty part dropped. The lift is one TRACKED prose edit, flushed before the
+transform, and the transform names the lifted node, so only it is replaced. Undo
+is two steps: the conversion, then the split. `NoteEditor.extract` owns it
+(`sourcePos` ⇒ `#liftToBlock`).
+
 ## Copy and cut matrix
 
 Copy and cut are served by the interaction-policy extension in ONE place — no
