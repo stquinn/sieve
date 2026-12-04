@@ -21,7 +21,8 @@
 
 import { getSieveIcon } from '../renderers/block-kinds.js'
 import { listInsertableKinds } from '../renderers/block-renderers.js'
-import { BlockMacro, ActionMacro } from './trigger-providers.js'
+import { BlockMacro, ActionMacro, TextMacro } from './trigger-providers.js'
+import { NowStamp } from './now-stamp.js'
 import { ContractViolation } from '../contract/sieve-block.js'
 import { LensCapability } from '../contract/lens-capabilities.js'
 
@@ -35,13 +36,16 @@ import { LensCapability } from '../contract/lens-capabilities.js'
 
 export class MacroCatalog {
   /** @type {InsertDialogHost} */ #dialogs
+  /** @type {NowStamp} */ #stamp
 
   /** @param {InsertDialogHost} dialogs  the workspace, whose Web Clip dialog the
    *   URL entry fronts. Read at RUN time, so a catalog built before the chrome
-   *   boots still reaches the dialogs once they exist. */
-  constructor(dialogs) {
+   *   boots still reaches the dialogs once they exist.
+   * @param {NowStamp} [stamp]  what the Now entry formats the moment with */
+  constructor(dialogs, stamp = new NowStamp()) {
     if (!dialogs) throw new ContractViolation('MacroCatalog requires a dialog host')
     this.#dialogs = dialogs
+    this.#stamp = stamp
   }
 
   /**
@@ -52,6 +56,7 @@ export class MacroCatalog {
    */
   list() {
     const dialogs = this.#dialogs
+    const stamp = this.#stamp
     /** @type {import('./trigger-providers.js').Macro[]} */
     const entries = listInsertableKinds().map((kind) => new BlockMacro(kind))
     return entries.concat([
@@ -67,16 +72,24 @@ export class MacroCatalog {
         label: 'Attach File',
         name: 'image',
         description: 'A file — the paste pipeline decides its block',
-        icon: MacroCatalog.#attachIcon(),
+        icon: MacroCatalog.#icon('paperclip'),
         requires: LensCapability.BLOCKS,
         action: () => dialogs.beginFileAttach(),
+      }),
+      new TextMacro({
+        label: 'Now',
+        name: 'now',
+        description: "Today's date — =t time, =dt time and date",
+        icon: MacroCatalog.#icon('calendar'),
+        requires: LensCapability.MARKDOWN,
+        text: (arg) => stamp.format(arg),
       }),
     ])
   }
 
-  /** @returns {string} the toolbar's own paperclip icon, read the same way it does */
-  static #attachIcon() {
+  /** @param {string} name @returns {string} the shared icon set's markup for `name`, read the way the toolbar reads it */
+  static #icon(name) {
     const icons = /** @type {any} */ (window).SieveIcons
-    return (icons && icons.paperclip) || ''
+    return (icons && icons[name]) || ''
   }
 }

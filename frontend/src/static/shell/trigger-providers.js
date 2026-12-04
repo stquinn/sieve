@@ -515,6 +515,41 @@ export class ActionMacro extends Macro {
 }
 
 /**
+ * @typedef {MacroSpec & {text: (arg?: string) => string}} TextMacroSpec
+ */
+
+/**
+ * A macro whose acceptance is TEXT: the token is replaced by what `text` returns
+ * for the token's argument tail, in one edit, with the caret left directly after
+ * it. `text` is called at acceptance, so a value that changes over time (the
+ * clock) is read when the user picks the entry, not when the list was built.
+ */
+export class TextMacro extends Macro {
+  /** @type {(arg?: string) => string} */ #text
+
+  /** @param {TextMacroSpec} spec */
+  constructor(spec) {
+    super(spec)
+    if (!spec || typeof spec.text !== 'function') {
+      throw new ContractViolation('a TextMacro needs a text to insert')
+    }
+    this.#text = spec.text
+  }
+
+  /**
+   * @param {import('./trigger-host.js').TriggerHost} host @param {TriggerToken} token
+   * @param {string} [arg]
+   */
+  run(host, token, arg) {
+    const typed = /** @type {import('./trigger-host.js').TypedTriggerHost} */ (/** @type {any} */ (host))
+    if (typeof typed.replaceRange !== 'function') {
+      throw new ContractViolation(`${this.constructor.name} inserts text and needs a host that can be typed into`)
+    }
+    typed.replaceRange(token.start, token.end, this.#text(arg))
+  }
+}
+
+/**
  * @typedef {object} MacroLister
  * @property {() => Macro[]} list
  */

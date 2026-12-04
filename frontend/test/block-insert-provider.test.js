@@ -10,7 +10,7 @@
 // kind to create, an ActionMacro clears the token itself and then calls a verb.
 import { describe, it, expect, vi } from 'vitest'
 import {
-  TriggerProvider, SlashCommandProvider, BlockInsertProvider, EmojiProvider, Macro, BlockMacro, ActionMacro,
+  TriggerProvider, SlashCommandProvider, BlockInsertProvider, EmojiProvider, Macro, BlockMacro, ActionMacro, TextMacro,
   SUBGRID_ROWS,
 } from '../src/static/shell/trigger-providers.js'
 import { TriggerHost } from '../src/static/shell/trigger-host.js'
@@ -282,6 +282,20 @@ describe('BlockInsertProvider — acceptance RUNS THE ENTRY', () => {
       p.accept(item, token, /** @type {any} */ (host))
 
       expect(action).toHaveBeenCalledWith('')
+    })
+
+    it('is handed to a TextMacro, whose text replaces the whole token', () => {
+      const host = new RecordingDocumentHost()
+      const text = vi.fn((arg) => `now:${arg}`)
+      const p = provider([new TextMacro({ label: 'Now', name: 'now', requires: LensCapability.MARKDOWN, text })])
+      const item = p.search('now=t')[0]
+      const token = Object.freeze({ provider: p, start: 0, end: 6, prefix: 'now=t' })
+
+      p.accept(item, token, /** @type {any} */ (host))
+
+      expect(text).toHaveBeenCalledWith('t')
+      expect(host.textCalls).toEqual([['replaceRange', 0, 6, 'now:t']])
+      expect(host.created).toEqual([])
     })
 
     it('is ignored by a BlockMacro kind entry — a kind takes no argument, and nothing breaks carrying one anyway', () => {

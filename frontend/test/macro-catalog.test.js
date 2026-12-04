@@ -4,12 +4,13 @@
 // The catalog is composed against the REAL renderer manifest, not a fixture: the
 // kinds asserted here are the kinds the picker offers. What is pinned is the
 // composition (every insertable kind, then the workspace's own Web Clip verb,
-// then Attach File), the freshness of each read, and what a verb's acceptance
+// then Attach File, then Now), the freshness of each read, and what a verb's acceptance
 // COSTS — the token goes, the verb runs, and nothing is created until whatever
 // it opens says so.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { MacroCatalog } from '../src/static/shell/macro-catalog.js'
-import { BlockMacro, ActionMacro } from '../src/static/shell/trigger-providers.js'
+import { BlockMacro, ActionMacro, TextMacro } from '../src/static/shell/trigger-providers.js'
+import { NowStamp } from '../src/static/shell/now-stamp.js'
 import { TriggerHost } from '../src/static/shell/trigger-host.js'
 
 /** A workspace-shaped dialog host that RECORDS rather than opens. */
@@ -55,10 +56,11 @@ describe('MacroCatalog — what the host offers the `{` picker', () => {
     for (const macro of list.slice(0, 3)) expect(macro).toBeInstanceOf(BlockMacro)
   })
 
-  it('follows them with the Web Clip verb it owns the dialog for, then Attach File', () => {
+  it('follows them with the Web Clip verb it owns the dialog for, then Attach File, then Now', () => {
     const list = new MacroCatalog(dialogHost()).list()
-    expect(list.slice(3).map((m) => m.name)).toEqual(['web-clip', 'image'])
-    for (const macro of list.slice(3)) expect(macro).toBeInstanceOf(ActionMacro)
+    expect(list.slice(3).map((m) => m.name)).toEqual(['web-clip', 'image', 'now'])
+    for (const macro of list.slice(3, 5)) expect(macro).toBeInstanceOf(ActionMacro)
+    expect(list[5]).toBeInstanceOf(TextMacro)
   })
 
   it('names each entry and says what it is', () => {
@@ -131,5 +133,47 @@ describe('MacroCatalog — accepting Attach File', () => {
     const host = new RecordingDocumentHost()
     byName(new MacroCatalog(attachHost()), 'image').run(/** @type {any} */ (host), tokenFor(null))
     expect(host.created).toEqual([])
+  })
+})
+
+describe('MacroCatalog — accepting Now', () => {
+  /** 14:44 local on 4 December 2026. */
+  const AFTERNOON = () => new Date(2026, 11, 4, 14, 44, 31)
+
+  /** @param {() => Date} clock @param {string} [arg] @returns {RecordingDocumentHost} */
+  function acceptNow(clock, arg) {
+    const host = new RecordingDocumentHost()
+    const catalog = new MacroCatalog(dialogHost(), new NowStamp({ clock, locale: 'en-IE' }))
+    byName(catalog, 'now').run(/** @type {any} */ (host), tokenFor(null), arg)
+    return host
+  }
+
+  it.each([
+    ['no argument', undefined, '04/12/2026'],
+    ['=d', 'd', '04/12/2026'],
+    ['an unknown argument', 'x', '04/12/2026'],
+    ['=t', 't', '14:44'],
+    ['=dt', 'dt', '14:44 on 04/12/2026'],
+  ])('replaces the token with the moment — %s', (_case, arg, text) => {
+    expect(acceptNow(AFTERNOON, arg).replaced).toEqual([[6, 10, text]])
+  })
+
+  it('reads the LOCAL day, not UTC, just before midnight', () => {
+    const lateNight = () => new Date(2026, 11, 4, 23, 59)
+    expect(acceptNow(lateNight, 'dt').replaced).toEqual([[6, 10, '23:59 on 04/12/2026']])
+  })
+
+  it('reads the clock when accepted, not when the list was built', () => {
+    let now = new Date(2026, 11, 4, 9, 0)
+    const catalog = new MacroCatalog(dialogHost(), new NowStamp({ clock: () => now, locale: 'en-IE' }))
+    const macro = byName(catalog, 'now')
+    now = new Date(2026, 11, 5, 10, 30)
+    const host = new RecordingDocumentHost()
+    macro.run(/** @type {any} */ (host), tokenFor(null), 'dt')
+    expect(host.replaced).toEqual([[6, 10, '10:30 on 05/12/2026']])
+  })
+
+  it('creates nothing — the text is plain prose', () => {
+    expect(acceptNow(AFTERNOON).created).toEqual([])
   })
 })
