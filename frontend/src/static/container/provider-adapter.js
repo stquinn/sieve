@@ -33,8 +33,8 @@ export class ProviderAdapter {
   /** @returns {string} */
   getName() { return this.#model.getName() }
 
-  /** @returns {Readonly<Record<string, any>>|null} */
-  getAttrs() { return this.#model.getAttrs() }
+  /** @returns {Readonly<Record<string, string>>|null} */
+  getMeta() { return this.#model.getMeta() }
 
   /** @returns {ReadonlyArray<string>} */
   getOrder() { return this.#model.getOrder() }

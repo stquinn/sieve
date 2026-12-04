@@ -9,6 +9,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"sieve/sieve"
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
@@ -243,4 +244,14 @@ func TestWS_FeatureControl_PersistsTheSpellcheckSetting(t *testing.T) {
 	send(t, c, `{"type":"feature-control","feature":"spell-check","enabled":true,"parameters":{}}`)
 	waitFor(t, func() bool { return sp.State.LoadSettings().SpellcheckEnabled() },
 		"the spellcheck setting was never persisted back on")
+}
+
+// hearContainers registers b on every container service of sp, as the
+// composition root does, so a write to a stored container reaches the
+// workspace sockets.
+func (b *WorkspaceBroadcast) hearContainers(sp *sieve.ServiceProvider) {
+	sp.Documents.SetEvents(b)
+	sp.Chats.SetEvents(b)
+	sp.Notebooks.SetEvents(b)
+	sp.Containers.SetEvents(b)
 }

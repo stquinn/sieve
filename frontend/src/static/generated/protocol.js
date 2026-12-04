@@ -108,20 +108,18 @@ export const WorkspaceFrame = Object.freeze({
 
 /** Subjects an `invalidate` frame names. A reconnecting client resyncs all of them. */
 export const Topic = Object.freeze({
-  // the note/folder tree changed
-  NOTES: 'notes',
   // tabs, active tab, or panel state changed
   SESSION: 'session',
   // the prompt library changed
   PROMPTS: 'prompts',
   // the open library changed
   LIBRARY: 'library',
-  // a document's user_intent changed
-  INTENT: 'intent',
-  // the ink link, its last session's numbers or the synced notes changed
+  // a folder of the Library was made, renamed or deleted
+  FOLDERS: 'folders',
+  // a file a container keeps beside it was added, changed or deleted
+  ASSETS: 'assets',
+  // the ink link, its session's numbers, what a tablet offers, a sync's progress or the Live view changed
   INK: 'ink',
-  // a chat was created, deleted or renamed
-  CHATS: 'chats',
 })
 /** @typedef {typeof Topic[keyof typeof Topic]} TopicName */
 

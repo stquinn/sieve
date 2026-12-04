@@ -2,6 +2,7 @@ package block
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 
@@ -59,25 +60,26 @@ func (r notebookRig) page(id string) domain.SieveBlock {
 	return domain.SieveBlock{ID: id, Kind: domain.PageKind, Attrs: attrs}
 }
 
-// notebook is the notebook titled Ideas holding pages 1 and 2, as edit leaves it.
+// notebook is the notebook titled Ideas holding pages 1 and 2, its .meta the
+// storable's with its facts laid over it, as edit leaves it.
 func (r notebookRig) notebook(edit notebookEdit) *domain.Notebook {
-	facts := map[string]interface{}{"title": "Ideas", "note": map[string]interface{}{"created": "2023-11-14T22:13:20Z"}}
+	facts := map[string]string{"note_title": "Ideas", "note_created": "2023-11-14T22:13:20Z"}
 	pages := []domain.SieveBlock{r.page(shadowPage1), r.page(shadowPage2)}
 	if edit != nil {
 		pages = edit(r, facts, pages)
 	}
-	return domain.NewNotebook(r.ms, facts, pages)
+	meta := maps.Clone(r.ms.Meta())
+	maps.Copy(meta, facts)
+	return domain.NewNotebook(r.ms, meta, pages)
 }
 
 // notebookEdit changes a notebook's facts in place and returns its pages as
 // they then stand.
-type notebookEdit = func(r notebookRig, facts map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock
+type notebookEdit = func(r notebookRig, facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock
 
-// told is change, told by shadow, as one line.
-func (r notebookRig) told(shadow *ShadowNotebook, change NotebookChange) string {
+// told is change as one line.
+func (r notebookRig) told(change NotebookChange) string {
 	switch change.Kind {
-	case NotebookItselfChanged:
-		return fmt.Sprint("itself ", shadow.Name(), " titled ", shadow.Facts()["title"])
 	case NotebookPageRemoved:
 		return "removed " + change.PageID
 	case NotebookPageCreated:
@@ -101,38 +103,41 @@ func TestShadowNotebook_AdoptTellsWhatChanged(t *testing.T) {
 		want []string
 	}{
 		{"nothing", nil, nil, nil},
-		{"a page's status", func(_ notebookRig, _ map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock {
+		{"a page's status", func(_ notebookRig, _ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 			pages[1].Attrs["transcript_status"] = "running"
 			return pages
 		}, nil, []string{"updated " + shadowPage2 + " running"}},
-		{"a status and error cleared", func(_ notebookRig, _ map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock {
+		{"a status and error cleared", func(_ notebookRig, _ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 			delete(pages[0].Attrs, "transcript_status")
 			delete(pages[0].Attrs, "transcript_error")
 			return pages
 		}, nil, []string{"updated " + shadowPage1 + " "}},
-		{"the notebook's title", func(_ notebookRig, facts map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock {
-			facts["title"] = "Renamed"
+		{"the notebook's title", func(_ notebookRig, facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
+			facts["note_title"] = "Renamed"
 			return pages
-		}, nil, []string{"itself Renamed titled Renamed"}},
-		{"a fact of its own", func(_ notebookRig, facts map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock {
-			facts["note_synced_seq"] = 5
+		}, nil, nil},
+		{"a fact of its own", func(_ notebookRig, facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
+			facts["note_synced_seq"] = "5"
 			return pages
-		}, nil, []string{"itself Ideas titled Ideas"}},
-		{"a name given", nil, map[string]string{"display_name": "Kitchen"}, []string{"itself Kitchen titled Ideas"}},
-		{"a page added", func(r notebookRig, _ map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock {
+		}, nil, nil},
+		{"a name given", nil, map[string]string{"display_name": "Kitchen"}, nil},
+		{"a key of its .meta beside its facts", nil, map[string]string{"note_meta_sent_seq": "3"}, nil},
+		{"what a write of its content file moves", nil,
+			map[string]string{"version": "5", "modified": "2026-01-01T00:00:00", "note_pages": "9", "note_whiteboard": "true"}, nil},
+		{"a page added", func(r notebookRig, _ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 			return []domain.SieveBlock{pages[0], r.page(shadowPage3), pages[1]}
 		}, nil, []string{"created " + shadowPage3 + " 1"}},
-		{"a page removed", func(_ notebookRig, _ map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock {
+		{"a page removed", func(_ notebookRig, _ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 			return pages[1:]
 		}, nil, []string{"removed " + shadowPage1}},
-		{"the pages moved", func(_ notebookRig, _ map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock {
+		{"the pages moved", func(_ notebookRig, _ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 			return []domain.SieveBlock{pages[1], pages[0]}
 		}, nil, []string{"order [" + shadowPage2 + " " + shadowPage1 + "]"}},
-		{"everything at once", func(r notebookRig, facts map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock {
-			facts["title"] = "Renamed"
+		{"everything at once", func(r notebookRig, facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
+			facts["note_title"] = "Renamed"
 			pages[1].Attrs["transcript_status"] = "running"
 			return []domain.SieveBlock{r.page(shadowPage3), pages[1]}
-		}, nil, []string{"itself Renamed titled Renamed", "removed " + shadowPage1, "created " + shadowPage3 + " 0",
+		}, nil, []string{"removed " + shadowPage1, "created " + shadowPage3 + " 0",
 			"updated " + shadowPage2 + " running"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -152,7 +157,7 @@ func TestShadowNotebook_AdoptTellsWhatChanged(t *testing.T) {
 			}
 			var heard []string
 			for _, change := range changes {
-				heard = append(heard, rig.told(shadow, change))
+				heard = append(heard, rig.told(change))
 			}
 			if !slices.Equal(heard, tc.want) {
 				t.Errorf("told %q, want %q", heard, tc.want)
@@ -161,7 +166,7 @@ func TestShadowNotebook_AdoptTellsWhatChanged(t *testing.T) {
 			for _, page := range adopted.Pages() {
 				ids = append(ids, page.ID)
 			}
-			if !slices.Equal(shadow.BlockIDs(), ids) || shadow.Name() != adopted.Name() || shadow.Facts()["title"] != adopted.Title() {
+			if !slices.Equal(shadow.BlockIDs(), ids) || shadow.Name() != adopted.Name() || !maps.Equal(shadow.Meta(), adopted.NotebookMeta()) {
 				t.Errorf("holds %v called %q, want %v called %q", shadow.BlockIDs(), shadow.Name(), ids, adopted.Name())
 			}
 		})
@@ -182,7 +187,7 @@ func TestShadowNotebook_AdoptRefusesAnotherNotebook(t *testing.T) {
 
 // A notebook held open holds its pages as the client is told them, each with
 // its kind's steady attrs filled where it lacks them and the rest as stored, and
-// answers its uuid, name, summary, own facts and version.
+// answers its uuid, name, summary, .meta and version.
 func TestShadowNotebook_HoldsItsPagesSteady(t *testing.T) {
 	rig := newNotebookRig(t)
 	nb := rig.notebook(nil)
@@ -199,8 +204,8 @@ func TestShadowNotebook_HoldsItsPagesSteady(t *testing.T) {
 		t.Errorf("filling the steady attrs reached the notebook: %v", page.Attrs)
 	}
 	if shadow.UUID() != shadowNotebookUUID || shadow.Name() != "Ideas" || shadow.Summary() != "About kitchens." ||
-		shadow.Facts()["id"] != shadowNotebookUUID || shadow.Version() != nb.Version() {
-		t.Errorf("holds %s called %q about %q, facts %v, version %d", shadow.UUID(), shadow.Name(), shadow.Summary(), shadow.Facts(), shadow.Version())
+		shadow.Meta().Title() != "Ideas" || shadow.Meta()["uuid"] != shadowNotebookUUID || shadow.Version() != nb.Version() {
+		t.Errorf("holds %s called %q about %q, meta %v, version %d", shadow.UUID(), shadow.Name(), shadow.Summary(), shadow.Meta(), shadow.Version())
 	}
 }
 

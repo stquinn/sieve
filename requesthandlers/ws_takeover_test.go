@@ -106,10 +106,7 @@ func newWsTestServerOver(t *testing.T, debounce time.Duration, jobs JobsSource, 
 	es.SetInspectionEngine(sp.Inspection)
 	es.SetFocusListener(sp.Inspection)
 	h := NewWsHandler(sp, NewWorkspaceBroadcast(jobs, sp), testWSToken)
-	// The same edge the composition root wires: a save announces itself to the
-	// workspace fan-out. Without it a test watching for container-saved would be
-	// watching a wire nothing publishes on.
-	es.SetSavedNotifier(h.broadcast)
+	h.broadcast.hearContainers(sp)
 	r := chi.NewRouter()
 	h.RegisterPaths(r)
 	srv := httptest.NewServer(r)

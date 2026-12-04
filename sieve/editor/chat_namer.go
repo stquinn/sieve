@@ -40,12 +40,6 @@ var (
 // chatNamingJob prefixes the JobID of the job that describes a chat; the chat's uuid follows.
 const chatNamingJob = "name-chat:"
 
-// ChatNameListener hears that chat uuid is called something else than it was, once the name is
-// stored. EditorService implements it.
-type ChatNameListener interface {
-	ChatNamed(uuid string)
-}
-
 // ChatNamer gives chats their names, summaries, keywords and categories. A chat grows by its
 // answered exchanges (block.ChatView.Answered), and its .meta says how many its description was of
 // (domain.Chat.Description). A chat is due when it has grown since: at once when it has never been
@@ -68,7 +62,6 @@ type ChatNamer struct {
 	engine    *services.JobEngine
 	jobs      *services.JobTracker // nil is no job of any chat running
 	settings  ChatSettings
-	listener  ChatNameListener // nil leaves a new name unannounced
 	now       func() time.Time
 	// afterFunc calls f once d has passed, unless the stop it returns is called first.
 	afterFunc func(d time.Duration, f func()) (stop func() bool)
@@ -90,10 +83,10 @@ var _ ChatAnsweredListener = (*ChatNamer)(nil)
 
 // NewChatNamer is the namer of the chats chats holds, which describes them through describer,
 // runs its jobs on engine, reads whether a chat has a job running from jobs, reads the settle
-// time from settings and tells listener of each chat's new name. It names nothing until Start.
-func NewChatNamer(chats *services.ChatService, describer ChatDescriber, engine *services.JobEngine, jobs *services.JobTracker, settings ChatSettings, listener ChatNameListener) *ChatNamer {
+// time from settings. ChatService tells each name it keeps. It names nothing until Start.
+func NewChatNamer(chats *services.ChatService, describer ChatDescriber, engine *services.JobEngine, jobs *services.JobTracker, settings ChatSettings) *ChatNamer {
 	return &ChatNamer{
-		chats: chats, describer: describer, engine: engine, jobs: jobs, settings: settings, listener: listener,
+		chats: chats, describer: describer, engine: engine, jobs: jobs, settings: settings,
 		now: time.Now, naming: map[string]bool{}, failed: map[string]int{},
 		afterFunc: func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
 	}
@@ -159,20 +152,13 @@ func (n *ChatNamer) NameNow(ctx context.Context, uuid string) error {
 	return nil
 }
 
-// Rename gives chat uuid name, trimmed, by hand (ChatService.Rename) and announces what the chat
-// is then called. A blank name hands naming back: the chat is read again at once, and described
-// when it has an answered exchange. A uuid naming no chat is domain.ErrNotChat.
+// Rename gives chat uuid name, trimmed, by hand (ChatService.Rename). A blank name hands naming
+// back: the chat is read again at once, and described when it has an answered exchange. A uuid
+// naming no chat is domain.ErrNotChat.
 func (n *ChatNamer) Rename(uuid, name string) error {
-	chat, err := n.chats.Load(uuid)
-	if err != nil {
+	if _, err := n.chats.Rename(uuid, name); err != nil {
 		return err
 	}
-	before := chat.Name()
-	renamed, err := n.chats.Rename(uuid, name)
-	if err != nil {
-		return err
-	}
-	n.announce(before, renamed)
 	if strings.TrimSpace(name) == "" {
 		n.mu.Lock()
 		delete(n.failed, uuid)
@@ -262,7 +248,6 @@ func (n *ChatNamer) submit(uuid, name string) {
 	type described struct {
 		d        domain.NoteMetadata
 		answered int
-		before   string
 	}
 	n.engine.Submit(services.JobDescriptor{
 		Category: block.CategoryAI,
@@ -277,19 +262,17 @@ func (n *ChatNamer) submit(uuid, name string) {
 			if err != nil {
 				return nil, failedDescription{answered: len(turns), err: err}
 			}
-			return described{d: d, answered: len(turns), before: chat.Name()}, nil
+			return described{d: d, answered: len(turns)}, nil
 		},
 		OnFinished: func(result any) {
 			r := result.(described)
-			saved, err := n.chats.Describe(uuid, r.d, r.answered)
-			if err != nil {
+			if _, err := n.chats.Describe(uuid, r.d, r.answered); err != nil {
 				logger.Error("chat: keeping a chat's description", "chat", uuid, "err", err.Error())
 				n.finished(uuid, r.answered, false)
 				return
 			}
 			logger.Info("chat: named a chat", "chat", uuid, "answered", r.answered, "title", r.d.Title)
 			n.finished(uuid, r.answered, true)
-			n.announce(r.before, saved)
 		},
 		OnError: func(err error) {
 			var failed failedDescription
@@ -316,14 +299,6 @@ func (n *ChatNamer) finished(uuid string, answered int, kept bool) {
 	}
 	if n.running {
 		n.setTimer(n.now())
-	}
-}
-
-// announce tells the listener that chat, called before until now, is called something else, when
-// it is.
-func (n *ChatNamer) announce(before string, chat *domain.Chat) {
-	if chat.Name() != before && n.listener != nil {
-		n.listener.ChatNamed(chat.UUID())
 	}
 }
 

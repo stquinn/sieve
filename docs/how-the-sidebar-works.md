@@ -9,9 +9,9 @@ notes, notebooks, buffers and chats whose name, summary, tags or content hold th
 
 | Item | Present | Template | Element | Tree id | Refetches itself |
 |---|---|---|---|---|---|
-| Notebooks | while Ink is enabled | `ink_sidebar.html` | `#sidebar-ink` | `ink` (`inkTreeID`) | `GET /ui/views/sidebar/ink` on `sieve:invalidate-ink from:document` |
-| Diary | while Ink is enabled and a diary chunk is held | `diary_sidebar.html` | `#sidebar-diary` | `diary` (`diaryTreeID`) | `GET /ui/views/sidebar/diary` on `sieve:invalidate-ink from:document` |
-| Chats | always | `chats_sidebar.html` | `#sidebar-chats` | `chats` (`chatsTreeID`) | `GET /ui/views/sidebar/chats` on `sieve:invalidate-chats from:document` |
+| Notebooks | while Ink is enabled | `ink_sidebar.html` | `#sidebar-ink` | `ink` (`inkTreeID`) | `GET /ui/views/sidebar/ink` on the `ink` topic and a notebook's container events |
+| Diary | while Ink is enabled and a diary chunk is held | `diary_sidebar.html` | `#sidebar-diary` | `diary` (`diaryTreeID`) | `GET /ui/views/sidebar/diary`, as Notebooks |
+| Chats | always | `chats_sidebar.html` | `#sidebar-chats` | `chats` (`chatsTreeID`) | `GET /ui/views/sidebar/chats` on a chat's container events and the containers' resync |
 | Buffers | always | `buffers_sidebar.html` | `#sidebar-buffers` | `buffers` (`buffersTreeID`) | no trigger of its own |
 
 Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
@@ -67,11 +67,9 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
 - New Chat is `POST /api/chat` (`ChatHandler`, `requesthandlers/chat_handler.go`): it creates an
   untitled chat through `ChatService` and opens it in a tab. It is also File › New Chat,
   `Mod+Shift+N`, through `window.sieveWorkspace.newChat()`.
-- It refetches ONLY itself, on the `chats` topic, which is raised when a chat is created
-  (`ChatHandler`), deleted (`ChatHandler`) or called something else (`EditorService.ChatNamed`,
-  which `EditorService` calls after a chat's save and `ChatNamer` after a description or a rename:
-  it raises `chats` and `session`, the Meta panel describing the chat, and tells the workspace
-  what the chat now is, below).
+- It refetches ONLY itself, on a chat's container events, which `ChatService` raises at each
+  write: a chat made, saved (a question asked, an answer written: what orders the list), named or
+  described, deleted ("How each view refreshes" below).
 - A chat's tab is kind `chat`, is named by `domain.Chat.Name`, and carries a CHAT tag before the
   name, in the icon's place: small, mono, in `--theme-accentTeal`, on no pill. A chat is
   never a buffer: closing its tab files nothing, and it has no keep or trash intent.
@@ -112,22 +110,44 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   through `ServiceProvider.Search`. Data: `buffersSidebarView.show` in
   `requesthandlers/sidebar_handler.go`; a row's intent is read from its open tab.
 - It has no trigger of its own because every change to a buffer (creation, rename, intent, filing,
-  deletion) raises `session` or `notes`, on which the whole tree already re-renders — a trigger of
-  its own would fetch it twice. `GET /ui/views/sidebar/buffers` serves the item alone.
+  deletion) is a document's `container-updated` or `container-deleted`, on which the whole tree
+  already re-renders — a trigger of its own would fetch it twice. `GET /ui/views/sidebar/buffers`
+  serves the item alone.
 - Styles: `.buffers-tree*`.
+
+## How each view refreshes
+
+A stored container (a document, a chat, a notebook) is announced to every workspace socket by the
+service that writes it (`services.ContainerEvents`, implemented by `WorkspaceBroadcast`), in three
+frames and nothing else: `container-saved` (its content reached disk; `uuid`, `kind`, `version`),
+`container-updated` (its `.meta` changed, or it was made, filed or moved; the container whole, with
+`created` on the write that made it) and `container-deleted` (`uuid`, `kind`). A write the file
+watcher sees in the Library behind the app's back is read by the store (`FileStore.Changes`) and
+told the same way (`Containers.Changed`). `InvalidationService` publishes each as a DOM event on
+`document`, the frame's fields its detail, and a view that lists one kind filters on it. What is
+not a container's write stays an `invalidate` topic: `session`, `prompts`, `library`, `folders`
+(a folder made, renamed or deleted), `assets` (a file kept beside a container) and `ink` (the
+link, its numbers, what a tablet offers, a sync's progress, the Live view). On every connect each
+topic is declared stale and `sieve:containers-resync` is published, for a view on no topic.
+
+| View | Shows | Refetches on |
+|---|---|---|
+| The tree (`#htmx-sidebar`, `index.html`) | folders, notes and buffers by name, filed or not | `sieve:invalidate-folders`; `sieve:container-updated` and `sieve:container-deleted` filtered `[detail.kind=='note'\|\|detail.kind=='buffer']` |
+| Notebooks, Diary, Settings → Ink | the link; each notebook's name, pages, seq | `sieve:invalidate-ink`; the three container events filtered `[detail.kind=='digital-note']` |
+| Chats | each chat's name, newest saved first | `sieve:containers-resync`; the three container events filtered `[detail.kind=='chat']` |
+| The Meta panel (`#htmx-meta-panel`) | the active tab's container | `sieve:invalidate-session`, `sieve:invalidate-assets`, `sieve:container-membership-changed` |
+| The Meta panel's container (`meta_panel.html`, `[data-meta-refresh]`) | what it shows of the uuid shown | `sieve:container-updated[detail.uuid==…]`; and `sieve:container-saved[detail.uuid==…]` for a chat or a notebook, whose panel shows what its content says |
+| The prompts (`#prompts-panel`) | the prompt library | `sieve:invalidate-prompts` |
+| The tab strip (`Workspace.startTabbar`) | the open tabs, each container's name, kind, filed state, intent | `sieve:invalidate-session`; `sieve:container-updated` of a uuid a tab shows |
+
+Every trigger also names `from:document`, and the local `*:changed from:body` events a response's
+`HX-Trigger` raises stay as they are.
 
 ## How a new name reaches a tab
 
-A container whose kind, name, summary or own attrs change is told to every workspace socket as
-`container-updated` (`protocol.ContainerUpdatedFrame`), read from the store by
-`WorkspaceBroadcast.ContainerUpdated`, which is called for a document renamed (`NoteHandler`) or
-filed (the end of a filing job, `EditorService`), a chat named (`EditorService.ChatNamed`), and a
-notebook renamed or described (`InkService`) or its own facts changing while it is open (its
-session's reload). `InvalidationService` publishes it as `sieve:container-updated`, and the
-`Workspace` hands it to the model mounted for that uuid (`ContainerModel.applyContainerUpdate`) and
-to `TabLabels` (`shell/tab-labels.js`), which sets the name on the tab `[data-tab-id]` holding that
-uuid: its `[data-tab-label]` text and its `data-ctx-name`, without fetching the strip again. An
-empty name leaves the tab as it is.
-
-The sidebar's lists do not hear it: they still refetch on the `notes`, `chats` and `ink` topics, and
-the strip and the Meta panel on `session` and `notes`, as above.
+A container's `container-updated` carries what it now is, read from the store by
+`WorkspaceBroadcast.ContainerUpdated`. `InvalidationService` publishes it as
+`sieve:container-updated`, and the `Workspace` hands it to the model mounted for that uuid
+(`ContainerModel.applyContainerUpdate`) and to `TabLabels` (`shell/tab-labels.js`), which sets the
+name on the tab `[data-tab-id]` holding that uuid: its `[data-tab-label]` text and its
+`data-ctx-name`, without waiting for the strip's refetch. An empty name leaves the tab as it is.

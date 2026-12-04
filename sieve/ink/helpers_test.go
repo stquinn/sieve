@@ -71,14 +71,15 @@ func notebooksOver(t testing.TB, st *filestore.FileStore) *services.NotebookServ
 }
 
 // createNotebook creates in notebooks a notebook of no pages whose facts are an empty log's from
-// companion (LoggedNotebook.Born), with no source note, laid over by overrides.
-func createNotebook(t testing.TB, notebooks *services.NotebookService, companion string, overrides map[string]interface{}) *domain.Notebook {
+// companion, with no source note, its source its log, as edit, when not nil, leaves them.
+func createNotebook(t testing.TB, notebooks *services.NotebookService, companion string, edit func(*domain.NotebookFacts)) *domain.Notebook {
 	t.Helper()
-	nb, err := notebooks.Create(func(uuid string) map[string]interface{} {
-		facts := NewLoggedNotebook(NewHeaderFold(uuid), Provenance{Companion: companion}).Born(uuid)
-		facts["note_source_id"] = ""
-		maps.Copy(facts, overrides)
-		return facts
+	nb, err := notebooks.Create(func(uuid string) map[string]string {
+		facts := domain.NotebookFacts{Companion: companion, Source: domain.NewLeafAddress(uuid, StrokesKey).String()}
+		if edit != nil {
+			edit(&facts)
+		}
+		return facts.Meta()
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -101,8 +102,8 @@ func metaOf(t *testing.T, st *filestore.FileStore, uuid string) map[string]inter
 	return meta
 }
 
-// dropWhiteboard rewrites container uuid's .meta without note_whiteboard, as a face saved before
-// that field existed.
+// dropWhiteboard rewrites container uuid's .meta without note_whiteboard, as one written before
+// that key was.
 func dropWhiteboard(t *testing.T, st *filestore.FileStore, uuid string) {
 	t.Helper()
 	meta := metaOf(t, st, uuid)
@@ -133,14 +134,15 @@ func pageEntry(id string, attrs map[string]interface{}) domain.SieveBlock {
 // setPages makes pages, in order, every page of notebook uuid as stored, through notebooks.
 func setPages(t testing.TB, notebooks *services.NotebookService, uuid string, pages ...domain.SieveBlock) {
 	t.Helper()
-	if _, err := notebooks.Update(uuid, func(nb *domain.Notebook) { nb.Rebuild(nb.Facts(), pages) }); err != nil {
+	if _, err := notebooks.Update(uuid, func(nb *domain.Notebook) { nb.Rebuild(pages) }); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // openInEditor opens notebook uuid in an editor over st, the store notebooks is over, wired as the
 // composition root wires it: the editor opens the notebook through notebooks and hears every write
-// notebooks makes. What the editor raises is heard by the returned recorder.
+// notebooks makes. What the editor raises, and the notebook updated as notebooks tells it, is heard
+// by the returned recorder.
 func openInEditor(t *testing.T, st *filestore.FileStore, notebooks *services.NotebookService, uuid string) (*editor.EditorService, *heardLifecycle) {
 	t.Helper()
 	ds, err := services.NewDocumentService(st, block.NewDocumentCodec(block.GlobalRegistry()))
@@ -152,7 +154,7 @@ func openInEditor(t *testing.T, st *filestore.FileStore, notebooks *services.Not
 	notebooks.SetChangeListener(es)
 	heard := &heardLifecycle{notebooks: notebooks}
 	es.SetLifecycleListener(heard)
-	es.SetSavedNotifier(heard)
+	notebooks.SetEvents(heard)
 	t.Cleanup(es.CloseAll)
 	if err := es.Open(uuid); err != nil {
 		t.Fatalf("Open: %v", err)
@@ -161,7 +163,7 @@ func openInEditor(t *testing.T, st *filestore.FileStore, notebooks *services.Not
 }
 
 // heardLifecycle records the lifecycle events an editor raises for an open notebook, and the
-// container updates it tells its saved notifier, in order, one line each: "own name={name}
+// notebook updated as its service tells it, in order, one line each: "own name={name}
 // title={title} seq={note_synced_seq}" for the notebook itself, as stored when heard; "updated {page}
 // status={transcript status} image={whether it names an image} name={name}" for a page; "created
 // {kind} {id} {index}", "removed {id}", "replaced {old} {new}" and "order {ids}".
@@ -197,16 +199,17 @@ func (h *heardLifecycle) OnBlockCreated(_, kind, blockID string, _ map[string]in
 	h.add(fmt.Sprint("created ", kind, " ", blockID, " ", index))
 }
 
-func (h *heardLifecycle) ContainerSaved(string, int) {}
+func (h *heardLifecycle) ContainerSaved(string, string, int) {}
+func (h *heardLifecycle) ContainerDeleted(string, string)    {}
 
-func (h *heardLifecycle) ContainerUpdated(uuid string) {
+func (h *heardLifecycle) ContainerUpdated(uuid string, _ bool) {
 	nb, err := h.notebooks.Load(uuid)
 	if err != nil {
 		h.add("own " + err.Error())
 		return
 	}
-	attrs := nb.Facts()
-	h.add(fmt.Sprint("own name=", nb.Name(), " title=", attrs["title"], " seq=", attrs["note_synced_seq"]))
+	meta := nb.NotebookMeta()
+	h.add(fmt.Sprint("own name=", nb.Name(), " title=", meta.Title(), " seq=", meta.SyncedSeq()))
 }
 
 func (h *heardLifecycle) OnBlockUpdated(_, blockID string, attrs map[string]interface{}) {

@@ -13,14 +13,15 @@ import (
 // as the client is told them, each with its kind's SteadyAttrs filled where it
 // lacks them (Registry.Steady), held as a document's and a chat's blocks are
 // (the embedded LiveBlocks); and, under the same lock, the notebook's uuid,
-// name, summary, own facts, own assets and version. A notebook is written by its service alone:
-// the shadow never saves, and takes what the service holds through Adopt.
+// name, summary, .meta, own assets and version. A notebook is written by its
+// service alone: the shadow never saves, and takes what the service holds
+// through Adopt.
 type ShadowNotebook struct {
 	LiveBlocks
 	uuid    string
 	name    string
 	summary string
-	facts   map[string]interface{}
+	meta    domain.NotebookMeta
 	held    []string
 	version int
 }
@@ -54,11 +55,12 @@ func (s *ShadowNotebook) Summary() string {
 	return s.summary
 }
 
-// Facts are the notebook's own facts, as last held, as a copy of the top level.
-func (s *ShadowNotebook) Facts() map[string]interface{} {
+// Meta is the notebook's .meta, as last held (domain.Notebook.NotebookMeta), as
+// a copy.
+func (s *ShadowNotebook) Meta() domain.NotebookMeta {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return maps.Clone(s.facts)
+	return maps.Clone(s.meta)
 }
 
 // HeldAssets are the keys of the assets the notebook holds itself, as last held
@@ -80,9 +82,6 @@ func (s *ShadowNotebook) Version() int {
 type NotebookChangeKind string
 
 const (
-	// NotebookItselfChanged is the notebook's own facts or its name having
-	// changed; the shadow answers both as they now stand.
-	NotebookItselfChanged NotebookChangeKind = "itself-changed"
 	// NotebookPageRemoved is a page the notebook no longer holds: PageID.
 	NotebookPageRemoved NotebookChangeKind = "page-removed"
 	// NotebookPageCreated is a page the notebook now holds and did not: Page,
@@ -107,9 +106,8 @@ type NotebookChange struct {
 }
 
 // Adopt makes nb, the same notebook loaded afresh, what the shadow holds, and
-// returns what changed, computed under the lock, in the order it is to be told:
-// the notebook itself, once, when its own facts or its name changed; then each
-// page removed, in the old order; then each page created, in the new order,
+// returns what of its pages changed, computed under the lock, in the order it is
+// to be told: each page removed, in the old order; then each page created, in the new order,
 // with its index; then the new order when the pages held before and after stand
 // in another order; then each page held before and after whose attrs changed,
 // in the new order. Nothing is told of what did not change. A page's attrs are
@@ -121,14 +119,9 @@ func (s *ShadowNotebook) Adopt(nb *domain.Notebook) ([]NotebookChange, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	wasFacts, wasName, was := s.facts, s.name, s.Blocks
+	was := s.Blocks
 	s.hold(nb)
-	var changes []NotebookChange
-	if s.name != wasName || !reflect.DeepEqual(wasFacts, s.facts) {
-		changes = append(changes, NotebookChange{Kind: NotebookItselfChanged})
-	}
-	changes = append(changes, s.pageChanges(was, s.Blocks)...)
-	return changes, nil
+	return s.pageChanges(was, s.Blocks), nil
 }
 
 // pageChanges are how the pages was became now, in the order Adopt tells them.
@@ -182,7 +175,7 @@ func (s *ShadowNotebook) hold(nb *domain.Notebook) {
 	for i, page := range pages {
 		s.Blocks[i] = registry.Steady(page)
 	}
-	s.name, s.summary, s.facts, s.version = nb.Name(), nb.Summary(), nb.Facts(), nb.Version()
+	s.name, s.summary, s.meta, s.version = nb.Name(), nb.Summary(), nb.NotebookMeta(), nb.Version()
 	s.held = nb.HeldAssets()
 }
 

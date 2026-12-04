@@ -67,7 +67,7 @@ import { DocumentFrame } from '../generated/protocol.js'
  * @property {string} [name]  what the container is called; absent from an answer that does not say, which leaves the name held
  * @property {Array<{id?: string, kind?: string, attrs?: Record<string, any>}>} [blocks]
  * @property {Record<string, boolean>} [abilities]  what can be done with the container's text, by ability word; absent leaves what is held
- * @property {Record<string, any>} [attrs]  the container's own attrs, without its blocks; absent for a container that has none
+ * @property {Record<string, string>} [meta]  the container's whole .meta, as strings; absent when nothing stored was found
  */
 
 /**
@@ -77,8 +77,8 @@ import { DocumentFrame } from '../generated/protocol.js'
  * @property {string} uuid  the container
  * @property {string} kind  its own noun: note | buffer | chat | digital-note
  * @property {string} name  what it is called now; '' when it has no name
- * @property {string} [summary]  what it is about; absent when nothing has said
- * @property {Record<string, any>} [attrs]  its own attrs, without its blocks; absent for a container that has none
+ * @property {Record<string, string>} [meta]  its whole .meta, as strings; absent from a frame that carries none
+ * @property {boolean} [created]  true on the write that made the container; absent otherwise
  */
 
 // A block arriving without a kind is a WYSIWYG block, and the surface's own
@@ -91,7 +91,7 @@ export class ContainerModel {
   /** @type {string} */ #kind
   /** @type {string} */ #name = ''
   /** @type {Readonly<Record<string, boolean>>} */ #abilities = Object.freeze({})
-  /** @type {Readonly<Record<string, any>>|null} */ #attrs = null
+  /** @type {Readonly<Record<string, string>>|null} */ #meta = null
   /** @type {string[]} */ #order = []
   /** @type {Map<string, Readonly<BlockNode>>} */ #nodes = new Map()
   /** @type {Map<string, Map<string, ReadonlyArray<Readonly<SieveTextMark>>>>} feature →
@@ -132,11 +132,11 @@ export class ContainerModel {
   /** @returns {string} what the container is called; '' when it has no name */
   getName() { return this.#name }
 
-  /** The container's own attrs, the facts it holds of itself apart from its
-   *  blocks, as the load answer or the last `applyContainerUpdate` gave them; null
-   *  for a container that has none.
-   *  @returns {Readonly<Record<string, any>>|null} */
-  getAttrs() { return this.#attrs ? this.#deepFreeze(structuredClone(this.#attrs)) : null }
+  /** The container's .meta, what it is apart from its blocks, as the load answer
+   *  or the last `applyContainerUpdate` gave it; null when the load answer carried
+   *  none.
+   *  @returns {Readonly<Record<string, string>>|null} */
+  getMeta() { return this.#meta ? Object.freeze({ ...this.#meta }) : null }
 
   /** @returns {ReadonlyArray<string>} the child ids in container order */
   getOrder() { return Object.freeze(this.#order.slice()) }
@@ -221,7 +221,7 @@ export class ContainerModel {
     this.#nodes = nodes
     if (typeof c.name === 'string') this.#name = c.name
     if (c.abilities && typeof c.abilities === 'object') this.#abilities = Object.freeze({ ...c.abilities })
-    this.#attrs = c.attrs && typeof c.attrs === 'object' ? this.#deepFreeze(structuredClone(c.attrs)) : null
+    this.#meta = this.#metaOf(c.meta)
     this.#emit(order, true)
   }
 
@@ -242,18 +242,28 @@ export class ContainerModel {
   }
 
   /** Takes a workspace `container-updated` for this container, what it is
-   *  itself, whole: its name and its own attrs replace those held, absent attrs
+   *  itself, whole: its name and its .meta replace those held, an absent meta
    *  leaving it none. An update for another container is ignored. The cue names
    *  no block, and nothing is cued when neither differs from what is held.
    *  @param {Readonly<ContainerUpdate>} update */
   applyContainerUpdate(update) {
     if (!update || update.uuid !== this.#uuid) return
     const name = String(update.name || '')
-    const attrs = update.attrs && typeof update.attrs === 'object' ? update.attrs : null
-    if (name === this.#name && this.#sameValue(attrs, this.#attrs)) return
+    const meta = this.#metaOf(update.meta)
+    if (name === this.#name && this.#sameValue(meta, this.#meta)) return
     this.#name = name
-    this.#attrs = attrs ? this.#deepFreeze(structuredClone(attrs)) : null
+    this.#meta = meta
     this.#emit([], false)
+  }
+
+  /** A .meta as the wire carries it, frozen, each value a string; null for none.
+   *  @param {unknown} meta @returns {Readonly<Record<string, string>>|null} */
+  #metaOf(meta) {
+    if (!meta || typeof meta !== 'object') return null
+    /** @type {Record<string, string>} */
+    const held = {}
+    for (const [key, value] of Object.entries(meta)) held[key] = String(value)
+    return Object.freeze(held)
   }
 
   /**

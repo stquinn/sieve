@@ -908,11 +908,12 @@ func (h *WsHandler) handleExtract(f inboundFrame) {
 // nothing is an ANSWER too — empty content, which the client mounts as an empty
 // document — because the editor is already on screen waiting for one.
 //
-// An answer that carries the container's own attrs is followed by the container
-// as it is stored now, told to the workspace (WorkspaceBroadcast.ContainerUpdated):
-// the two ride different sockets, which have no order between them, so an answer
-// built before a write could otherwise land after that write's container-updated
-// and leave the client holding the older attrs.
+// An answer that carries the container's .meta, as every stored container's
+// does, is followed by the container as it is stored now, told to the workspace
+// (WorkspaceBroadcast.ContainerUpdated): the two ride different sockets, which
+// have no order between them, so an answer built before a write could otherwise
+// land after that write's container-updated and leave the client holding the
+// older .meta.
 func (h *WsHandler) handleLoad(f inboundFrame) {
 	var msg protocol.LoadFrame
 	if err := json.Unmarshal(f.raw, &msg); err != nil {
@@ -929,8 +930,8 @@ func (h *WsHandler) handleLoad(f inboundFrame) {
 		reply = reply.WithOpID(msg.OpID)
 	}
 	f.reply(reply)
-	if content.Attrs != nil {
-		h.broadcast.ContainerUpdated(f.uuid)
+	if content.Meta != nil {
+		h.broadcast.ContainerUpdated(f.uuid, false)
 	}
 }
 

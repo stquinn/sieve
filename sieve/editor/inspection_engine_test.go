@@ -1398,7 +1398,7 @@ func TestInspectionEngine_FindReadsANotebooksTranscripts(t *testing.T) {
 	const kept = "019a0000-0000-7000-8000-000000000021"
 	setPages := func(edit func(pages []domain.SieveBlock) []domain.SieveBlock) {
 		t.Helper()
-		editNotebook(t, notebooks, uuid, func(_ map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock { return edit(pages) })
+		editNotebook(t, notebooks, uuid, func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock { return edit(pages) })
 		clock.fire()
 	}
 	setPages(func(pages []domain.SieveBlock) []domain.SieveBlock {

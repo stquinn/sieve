@@ -192,7 +192,7 @@ func TestSearchHandler_QuickSwitcherMarksWhatIsOpen(t *testing.T) {
 // found otherwise opens the notebook as a whole.
 func TestSearchHandler_FindsANotebook(t *testing.T) {
 	srv, sp := newInkServer(t)
-	c := newStoredNotebook(t, sp.Notebooks, map[string]interface{}{"title": "Untitled 05/11"})
+	c := newStoredNotebook(t, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Untitled 05/11" })
 	if _, err := sp.Notebooks.Describe(c.UUID(), domain.NoteMetadata{Title: "Kitchen plans", Summary: "A rough budget.", Keywords: []string{"extension"}}, 3); err != nil {
 		t.Fatal(err)
 	}
@@ -213,9 +213,7 @@ func TestSearchHandler_FindsANotebook(t *testing.T) {
 
 	const page = "019a0000-0000-7000-8000-000000000031"
 	if _, err := sp.Notebooks.Update(c.UUID(), func(nb *domain.Notebook) {
-		facts := nb.Facts()
-		facts["note"] = map[string]interface{}{}
-		nb.Rebuild(facts, []domain.SieveBlock{{ID: page, Kind: domain.PageKind, Attrs: map[string]interface{}{"id": page,
+		nb.Rebuild([]domain.SieveBlock{{ID: page, Kind: domain.PageKind, Attrs: map[string]interface{}{"id": page,
 			ink.AttrTranscript: []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"content": "the joiner's a < b rule"}}}}}})
 	}); err != nil {
 		t.Fatal(err)

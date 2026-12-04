@@ -60,9 +60,8 @@ type SettledNoteListener interface {
 // for the settle time (domain.InkSettings.Settle) and its log has moved past the seq its stored
 // description is of, whether or not the tablet shows it live. The settle time counts from the last
 // record committed to it while the namer runs; for a note that has had none since the namer first
-// started, from when its notebook was last saved, the modified time of its face, which a replica
-// stamps whenever a session brings the note up to its head or ends; and from the namer's first
-// start when its face carries none. A due note is described by one job in the AI pool, at most one
+// started, from when its pages were last written, the modified time of its .meta; and from the
+// namer's first start when its .meta carries none. A due note is described by one job in the AI pool, at most one
 // per note at a time: the describer is shown images of its first eight pages and
 // InkService.keepDescription keeps what it answers, of the seq the log stood at when the job
 // began. A note that receives a record while its job runs is due again once it settles again.
@@ -75,7 +74,7 @@ type SettledNoteListener interface {
 // namer itself, at most once in a settle time; NameNow, and a person clearing a name given by
 // hand, are not held to that.
 //
-// Which notes are due is read from the faces of the notes held, without reading their logs, when
+// Which notes are due is read from the .meta of the notes held, without reading their logs, when
 // the namer starts and whenever its one timer fires; the timer is set for the earliest moment a
 // due note can settle. Nothing is described while the AI's tier is dumb, a note with no ink is
 // never described, and a note whose pages cannot be drawn is tried again after a bounded pause. A
@@ -85,7 +84,7 @@ type SettledNoteListener interface {
 // The same settle clock hands each settled note to the SettledNoteListener given to OnSettled, once
 // for each seq its log moves to, apart from naming: a note named by hand before it settles is still
 // handed on, and a note the listener answers false for is handed on again after a bounded pause of
-// its own. A note found when the namer first reads the faces, or first found later, has been handed on
+// its own. A note found when the namer first reads their .meta, or first found later, has been handed on
 // up to the seq its stored description is of. It is safe for concurrent use.
 type NoteNamer struct {
 	notes     *InkService
@@ -101,7 +100,7 @@ type NoteNamer struct {
 	running bool
 	started time.Time
 	held    map[string]*namedNote
-	// read is the faces having been read once.
+	// read is their .meta having been read once.
 	read bool
 	// stopTimer stops the pending wake, due at wakeAt; nil when none is pending. wakes numbers the
 	// timers, so one that fires after another replaced it does nothing.
@@ -160,7 +159,7 @@ func (n *NoteNamer) OnSettled(l SettledNoteListener) {
 	}
 }
 
-// start begins naming: the notes held are found from their faces at once. It does nothing while
+// start begins naming: the notes held are found from their .meta at once. It does nothing while
 // the namer runs.
 func (n *NoteNamer) start() {
 	n.mu.Lock()
@@ -197,9 +196,9 @@ func (n *NoteNamer) LogRestarted(container string, _ link.ID) {
 	if container == "" {
 		return
 	}
-	seq := 0
+	var seq uint32
 	if nb := n.notes.notebookNow(container); nb != nil {
-		seq, _ = nb.Facts()["note_synced_seq"].(int)
+		seq = nb.NotebookMeta().SyncedSeq()
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -207,7 +206,7 @@ func (n *NoteNamer) LogRestarted(container string, _ link.ID) {
 		return
 	}
 	note := n.note(container, time.Time{})
-	note.seq, note.last = max(note.seq, uint32(seq)), n.now()
+	note.seq, note.last = max(note.seq, seq), n.now()
 	n.arm()
 }
 
@@ -263,7 +262,7 @@ func (n *NoteNamer) NameNow(ctx context.Context, uuid string) error {
 	return nil
 }
 
-// undescribed is the note in uuid holding no description now: the namer reads it from its face
+// undescribed is the note in uuid holding no description now: the namer reads it from its .meta
 // again at once, and names it when it is due.
 func (n *NoteNamer) undescribed(uuid string) {
 	n.mu.Lock()
@@ -294,7 +293,7 @@ func (n *NoteNamer) Refusal(err error) string {
 	}
 }
 
-// wake is the timer numbered wake firing: the notes held are read from their faces, a note no
+// wake is the timer numbered wake firing: the notes held are read from their .meta, a note no
 // longer held is forgotten, every due note that has settled is named, and every one due a hand-off
 // is handed on.
 func (n *NoteNamer) wake(wake uint64) {

@@ -1,5 +1,7 @@
 {{define "meta_panel.html"}}
 <div class="flex flex-col h-full overflow-hidden" data-active-tab="{{.Tab}}">
+  {{/* The container shown refetches the panel when its .meta changes, and, when it is no document, when its content is saved. */}}
+  {{if and .UUID (not .IsPrompt)}}<div hidden data-meta-refresh hx-get="/ui/views/meta?uuid={{.UUID | urlenc}}&tab={{.Tab}}" hx-trigger="sieve:container-updated[detail.uuid=='{{.UUID}}'] from:document{{if .Container}}, sieve:container-saved[detail.uuid=='{{.UUID}}'] from:document{{end}}" hx-target="#htmx-meta-panel" hx-swap="innerHTML"></div>{{end}}
 
   {{/* Tab header */}}
   <div class="flex items-center justify-between text-[13px] font-semibold uppercase tracking-[0.05em] text-tn-text px-[0.9rem] h-[44px] border-b border-solid border-tn-border shrink-0 bg-tn-bg-dark">
@@ -155,7 +157,6 @@
 
 {{define "meta_container_tab"}}
 <div class="py-[0.3rem]">
-  <div hidden hx-get="/ui/views/meta?uuid={{.UUID | urlenc}}&tab=meta" hx-trigger="sieve:invalidate-{{.Topic}} from:document" hx-target="#htmx-meta-panel" hx-swap="innerHTML"></div>
   {{template "meta_row" (metaRow (or .NameLabel "Name") .Name)}}
   {{if .TabletTitle}}{{template "meta_row" (metaRow "Tablet title" .TabletTitle)}}{{end}}
   {{range .Provenance}}{{template "meta_row" .}}{{end}}

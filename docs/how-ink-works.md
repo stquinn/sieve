@@ -31,7 +31,7 @@ following, catching up or rewound.
   published at DONE in one write — the whole `strokes.jsonl` when there was none, else one append.
   Its records are heard only then; a first log is heard as `LogRestarted`.
 - **Damage** rewinds the replica to its last good record. Damage is: a write leaving the log the
-  wrong length, a replay short of the face's `note_synced_seq`, staged records not reaching the
+  wrong length, a replay short of the `.meta`'s `note_synced_seq`, staged records not reaching the
   cursor.
 - **A chain mismatch, a `REFUSE` ahead, and `InkService.Resync`** rewind it to none. The damaged
   log is kept whole as `strokes.aside-N.jsonl` and the note is opened again from where it then
@@ -54,15 +54,21 @@ Settings shows it as needing a newer Sieve.
 
 ## 4. The kind and the log
 
-- **`domain.Notebook`** — the notebook, a container, and its `.meta` face (`Notebook.Face`). It is
-  not a block and has no processor; `digital-note` is its container kind, not a registered block
-  kind. `LoggedNotebook` (`logged_notebook.go`) is a notebook as the tablet's log gives it at one
-  cursor: it builds the facts and the `ink-page` blocks a `Notebook` is rebuilt from. The face
-  carries the note's properties (`note_type`; `note_period` when it is a `YYYY-MM` month;
-  `note_properties` = the whole map as JSON) and `note_device_id`. A notebook is born in
+- **`domain.Notebook`** — the notebook, a container: its `.meta`, which holds its facts, and its
+  pages, which its content file `{uuid}.block` holds alone (contract §5). It is not a block and has
+  no processor; `digital-note` is its container kind, not a registered block kind. Its facts are
+  `.meta` keys written by `domain.NotebookFacts.Meta` and read through `domain.NotebookMeta`'s typed
+  readings (title, created, page aspect, template, device, properties, type, period, provenance,
+  source asset); `note_pages` and `note_whiteboard` are counts read off its pages
+  (`Notebook.PageCounts`), written with the content file. `LoggedNotebook` (`logged_notebook.go`)
+  is a notebook as the tablet's log gives it at one cursor: it builds the facts, as `.meta` values,
+  and the `ink-page` blocks a `Notebook` is rebuilt from. A notebook whose content file still holds
+  its facts beside its pages is migrated as it is read (`domain.NotebookMigrator`, run by
+  `NotebookService`), written in the new shape at its next write, and every such notebook is written
+  once at startup (`NotebookService.MigrateStored`). A notebook is born in
   `domain.DigitalInk`, `{root}/digitalink/{uuid}/`, a category that keeps no version
-  history. A save still moves the `.meta` version, which is the optimistic lock, but writes no
-  snapshot; a note lists no versions and an address pinned to one (`?version=n`) is not found.
+  history. A write of its pages still moves the `.meta` version, which is the optimistic lock, but
+  writes no snapshot, and a write of its facts alone writes its `.meta` alone and moves none; a note lists no versions and an address pinned to one (`?version=n`) is not found.
 - **Startup move.** `FileStore.MoveFolder`, called from `app.go` on every library open after
   `MoveFromMachineFolder(domain.Blocks)`, moves each note still in `{root}/blocks/digital-note/` to
   `digitalink` whole, by one rename, with its log, page images, transcripts and any `.history`
@@ -104,8 +110,7 @@ hit's `Detail` is `Page n[, name] · {text around the match}`, cut by `SearchCri
 document's is, and its `At` is that page's address, `sieve://{note}/{page}`, while its `URI` stays the
 note's. The sidebar opens such a hit with `openAddress(At, query)`, and the lens shows that page in its
 transcript at the first block holding the query. Each search parses every notebook's block (`BenchmarkNotebooks_SearchContent`). A note
-is resolved from the notebook itself: `sieve://{note}` answers its name, summary, own facts and
-assets, and `sieve://{note}/{leaf}` a page or an asset of it, looked up by `block.ContainerLeaves`
+is resolved from the notebook itself: `sieve://{note}` answers its name, summary and assets, and `sieve://{note}/{leaf}` a page or an asset of it, looked up by `block.ContainerLeaves`
 over its pages. A notebook has no root block, so its own uuid is no leaf of it, and a pinned address
 is not found. Both grains read as their transcripts' markdown. An open note offers find over every
 page's transcript (its session holds text), and neither replace nor spelling, since it is read-only; the result is in page
@@ -114,7 +119,7 @@ order, and a page's changes raised by the session re-inspect it.
 ## 8. Naming
 
 - **`NoteNamer`** names a settled note: no record for `ink.settle_seconds` (default 5 min), live or
-  not, counted across a restart from its face's `modified`. It runs ONE AI-pool job showing the
+  not, counted across a restart from its `.meta`'s `modified`, which a write of its pages moves. It runs ONE AI-pool job showing the
   model the note's first eight page images through `AIService.DescribeNote` (prompt `note-meta`),
   keeps the answer in `.meta` and sends it to the tablet as `META`.
 - **The settle clock is shared.** The namer hands each settled note to the `SettledNoteListener`
@@ -139,7 +144,7 @@ order, and a page's changes raised by the session re-inspect it.
 ## 9. Transcripts
 
 A Digital Note's pages are its blocks: `domain.Notebook` holds one `ink-page` block per entry of
-`note.pages`, and `InkPageKind` (`ink_page_kind.go`) is a `BlockParent` answering a page's
+its content file's `pages`, and `InkPageKind` (`ink_page_kind.go`) is a `BlockParent` answering a page's
 `transcript` elements, as `ai-block` answers its answer. A page is not a `TextBearer` or
 a `TextUpdater`: its text is its transcript's, which nobody edits. Its markdown, and a note's, is its
 transcripts'.
@@ -151,15 +156,17 @@ its attrs with every `SteadyAttrs` key present, empty when the page has none (`n
 `transcript`, `transcript_key`, `transcript_status`, `transcript_error`), because the client
 merges an attrs update and never drops a key. A notebook is written only by its service; on each write the session's `reload` has the shadow
 `Adopt` the stored notebook and raises an insert, remove, order or attrs event only for what
-changed. The notebook's own facts, everything but `note.pages` (`Notebook.Facts`), are the load
-answer's `attrs`, and its name the answer's `name`. When either changes, the reload first tells
-the workspace, which sends every workspace socket one `container-updated` read from the store,
-carrying both whole, which the client takes in place of what it held. It rides the workspace
-channel, not the notebook's own, so it is not ordered with the page events: the lens reads the
-facts and the pages afresh on every change. A rename or a description kept (`InkService`'s
+changed. The notebook's `.meta`, its facts among it, is the load answer's `meta`, as every
+container's is, and its name the answer's `name`. When either changes (`ShadowNotebook.Adopt`
+leaves out the keys a write of its pages moves: `version`, `modified`, `note_pages`,
+`note_whiteboard`), the reload first tells the workspace, which sends every workspace socket one
+`container-updated` read from the store, carrying both whole, which the client takes in place of
+what it held. A write of its facts alone writes its `.meta` alone and is told this way alone. It
+rides the workspace channel, not the notebook's own, so it is not ordered with the page events:
+the lens reads the facts (`lens/ink/notebook-facts.js`) and the pages afresh on every change. A rename or a description kept (`InkService`'s
 `metaChanged`) sends it too, whether the notebook is open or not.
 `EditorService.Blocks`
-answers the pages; the strokes log is held by the notebook itself, through its `source` fact
+answers the pages; the strokes log is held by the notebook itself, through its `note_source_asset`
 (`EditorService.OwnHeldAssets`), which is what the Meta panel reads.
 
 A page's retry (`retry-block-job`) reaches its kind through `OwnJobRunner`: `InkPageKind` runs
@@ -212,8 +219,8 @@ the page's attrs. `EditorService.NewDocument` copies a transcript into an ordina
 
 The Diary is derived, never stored. `ink.Status.Diaries` groups the synced notes whose
 `SyncedNote.Type` is `diary` by `DeviceID` into `ink.Diary` values, chunks ordered by `Period`
-then `Created` (the note-header's `created`, the face's `note_created`), read from the face or the
-open replica alike.
+then `Created` (the note-header's `created`, the `.meta`'s `note_created`), read from the `.meta` or
+the open replica alike.
 
 `InkService.DiaryOn(diary, day)` answers where one opens on a day: the chunk whose month holds the
 day, at its last page named the day's date, else its last page; the newest chunk when none holds

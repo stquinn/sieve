@@ -260,29 +260,55 @@ because §4.1 floats are shortest round-tripping binary32.
 
 ## 5. On-disk form
 
-A Digital Note is a notebook, a container of page blocks (`.meta` `type: block`): its facts and
-its pages written as YAML to `{uuid}.block`, whose first line is `kind: digital-note`, beside its
-**source** asset in the same directory. The file never carries ink.
+A Digital Note is a notebook, a container of page blocks (`.meta` `type: block`, `kind:
+digital-note`) of two files beside its **source** asset in the same directory: its `.meta`, which
+holds its facts, and `{uuid}.block`, which holds its pages. Neither carries ink.
 
 A Digital Note is held in the Digital Ink category, `{root}/digitalink/{uuid}/`, which
 keeps no version history: a save writes no snapshot, the note has no versions, and an address pinned
-to a version of it (`sieve://{container}?version={n}`) is not found. The `.meta` `version` still
-moves on every save. A note found in `{root}/blocks/digital-note/` is moved there whole at startup;
-a `.history` directory it brings is neither read nor removed.
+to a version of it (`sieve://{container}?version={n}`) is not found. The `.meta` `version` moves on
+every write of `{uuid}.block`, and only then: a write of the facts alone writes the `.meta` alone. A
+note found in `{root}/blocks/digital-note/` is moved there whole at startup; a `.history` directory
+it brings is neither read nor removed.
 
-| field | |
+**Facts.** A note's facts are `.meta` keys, every value a string, a number in decimal and a nested
+value one key holding JSON. Each is written for every note, `""`, `null` or `{}` when it has none,
+but `note_source_asset`, which is written when the note is created:
+
+| `.meta` key | |
 |---|---|
-| `id` | the container's uuid, Sieve's own (`ident.New`), never the companion's note id |
-| `kind` | `digital-note`, the file's first line |
-| `title` | the note title |
-| `note` | the header: `created`, `pageAspect`, `template`, `pages`, a list of `{id, template, bounds}` each with `name` when the page has one and the page attrs below when Sieve has derived them, and `properties`, the note's properties as a map of key to list of strings, only when it has any |
-| `note_device` | the note's `device` from its header: `{id, name, model}` |
+| `note_title` | the note title |
+| `note_created` | the header's `created`, RFC 3339; `""` before any header |
+| `note_page_aspect` | the header's `pageAspect` |
+| `note_template` | the header's `template`, `{"id", "params"}` with params by name, as JSON; `null` for none |
+| `note_device`, `note_device_id`, `note_device_model` | the header's `device`: its name, id and model |
+| `note_type` | the note's `type` property when it has exactly one, otherwise `""` |
+| `note_period` | its `period` property when that is a `YYYY-MM` month, otherwise `""` |
+| `note_properties` | every note property, as one JSON object of key to list of strings, keys ascending |
 | `note_companion` | the companion's identity (the GATT `identity` value) |
 | `note_source_id` | the companion's note id |
-| `note_synced_seq` | the `seq` of the last record of the source the block describes; the source holds at least that far, and the block may lag it between saves |
-| `source` | the source asset's absolute address, `sieve://{container}/{key}` |
+| `note_synced_seq` | the `seq` of the last record of the source the note describes; the source holds at least that far, and the note may lag it between saves |
+| `note_source` | `strokes` |
+| `note_source_asset` | the source asset's absolute address, `sieve://{container}/{key}` |
+| `note_named_by` | `tablet` for a diary chunk (see **Description**) |
 
-**Pages.** Each entry of `note.pages` is a block of kind `ink-page` whose id is the tablet's page id
+`note_pages` (how many page entries `{uuid}.block` holds) and `note_whiteboard` (`true` when one is
+unbounded) are counts read off the pages, not facts, written with `{uuid}.block`. So a listing, a
+diary's chunks found by `note_type` and `note_device_id` and ordered by `note_period` and
+`note_created`, reads `.meta` alone. The container's uuid is its own, Sieve's (`ident.New`), never
+the companion's note id.
+
+**`{uuid}.block`** is one YAML map, `kind: digital-note` first, then `pages`: the note's page
+entries in order, a list of `{id, template, bounds}` each with `name` when the page has one and the
+page attrs below when Sieve has derived them. It holds no `id` and no facts.
+
+A note stored before its facts were its `.meta` holds them in `{uuid}.block` beside its pages
+(`id`, `title`, `note`: the header with the pages under `note.pages`, `note_device`,
+`note_companion`, `note_source_id`, `note_synced_seq`, `source`). Such a note is read with those facts
+laid into its `.meta` where it lacks the key, and is written in the shape above at its next write,
+or at startup, when every note still in that shape is written once.
+
+**Pages.** Each entry of `pages` is a block of kind `ink-page` whose id is the tablet's page id
 (a UUID; an entry whose id is not one, is the nil UUID or repeats an earlier entry's is skipped). Its
 `id`, `template`, `bounds` and `name` are the log's, rebuilt by replication on every save. These are
 Sieve's, derived from the page and carried across every rebuild for a page the log still holds; a page
@@ -299,8 +325,8 @@ the tablet removes loses them:
 The log's attrs are replication's to write, the page attrs Sieve's; every writer goes through
 `NotebookService.Update`, so none loses what another wrote.
 
-- **StrokeBasedNote:** `source` is `strokes.jsonl` (§4.1).
-- **FileBasedNote:** `source` is the PDF or PNG a producer delivered.
+- **StrokeBasedNote:** the source is `strokes.jsonl` (§4.1).
+- **FileBasedNote:** the source is the PDF or PNG a producer delivered.
 - A committed record is appended to the source first, then sent to an open lens. Points of
   the live feed go to an open lens only and never to the source.
 - The catch-up cursor is the `seq` the source replays to: replication resumes with `OPEN {noteId,
@@ -315,29 +341,23 @@ The log's attrs are replication's to write, the page attrs Sieve's; every writer
   `strokes.aside-N.jsonl`, cut to its last good record, `note_synced_seq` set there, and the note
   opened again with `OPEN` from it. A chain that does not hold against `HEAD`, a `REFUSE` `ahead`
   and a Resync asked by hand rewind it to no record.
-- `note_device` is copied from the `note-header` and never edited. It says which device a note came
-  from; `note_companion` remains the companion's identity on the link.
+- `note_device`, `note_device_id` and `note_device_model` are copied from the `note-header` and never
+  edited. They say which device a note came from; `note_companion` remains the companion's identity
+  on the link.
 - One Sieve holds at most one live container per `(note_companion, note_source_id)`.
-- **Face.** `.meta` carries, beside `note_title`, `note_pages`, `note_device` (the device's name) and
-  `note_whiteboard`: `note_created` (the header's `created`), `note_device_id` (the header's device
-  id), `note_type` (the note's `type`), `note_period` (its `period` when that is a `YYYY-MM` month)
-  and `note_properties` (every note property as one JSON object, keys ascending). Each is written on
-  every save, `""` or `{}` when the note has none, so a diary's chunks are found by `note_type` and
-  `note_device_id`, and ordered by `note_period` and `note_created`, from `.meta` alone.
-  A container saved before these keys has none of them and is a notebook or a whiteboard.
 - **Unknown op.** A note whose catch-up meets an op this Sieve does not know keeps its records before
   that one staged and unpublished, as after a lost link; its source and `note_synced_seq` stay where
   the catch-up began, and a Sieve that knows the op takes it up from there.
-- **Description.** What Sieve says of a note is kept in `.meta` and never in the block: `display_name`
+- **Description.** What Sieve says of a note is kept in `.meta` beside its facts: `display_name`
   (its name), `summary`, `tags` (its keywords, a comma within one written as `;`), `note_keywords`
   and `note_categories` (JSON arrays of strings, as described), `note_meta_seq` (the `seq` the
   description is of), `note_meta_sent_seq` (the `seq` of the description last sent as `META`) and
   `note_named_by`, who names the note when Sieve's describer does not: `hand` for a name a person
-  gave, kept as `display_name` and sent as `META` `title`; `tablet` for a diary chunk, which the
-  face writes on every save of one, has no `display_name`, is sent with an empty `title` and is not
+  gave, kept as `display_name` and sent as `META` `title`; `tablet` for a diary chunk, which its
+  facts write on every save of one, has no `display_name`, is sent with an empty `title` and is not
   renamed. Absent, the describer names it. Either way the describer still writes the rest.
-  `title` stays what the tablet wrote. A note is shown by `display_name` when it has one and is not
-  named by its tablet, otherwise by `title`.
+  `note_title` stays what the tablet wrote. A note is shown by `display_name` when it has one and is
+  not named by its tablet, otherwise by `note_title`.
 - **Transcript.** A page is transcribed only when the reader asks, and its transcript is kept in its
   page (the table above), with the page key it is of: 16 hex digits of a SHA-256 of what is on the page
   — its ink, template, bounds and heading (§6) — `StrokeBasedNote.PageKey`, as for its image. A

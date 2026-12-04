@@ -1,14 +1,17 @@
 // @ts-check
 // invalidation-service.test.js — the workspace channel's push tenant: every
 // server-INITIATED frame becomes a page-global DOM event, and a (re)connect
-// declares every topic stale.
+// declares every topic stale and the containers to be resynced.
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { WorkspaceService } from '../src/static/shell/workspace-service.js'
 import { InvalidationService } from '../src/static/shell/invalidation-service.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
 
 /** Every topic the contract names, in the order the resync fires them. */
-const TOPICS = ['notes', 'session', 'prompts', 'library', 'intent', 'ink']
+const TOPICS = ['session', 'prompts', 'library', 'folders', 'assets', 'ink']
+
+/** What a connect publishes: every topic stale, then the containers' resync. */
+const RESYNC = [...TOPICS.map((t) => 'sieve:invalidate-' + t), InvalidationService.CONTAINERS_RESYNC]
 
 class FakeWebSocket {
   /** @type {any} */ onopen = null
@@ -52,6 +55,8 @@ describe('InvalidationService — the push tenant', () => {
       target.addEventListener('sieve:invalidate-' + topic,
         () => seen.push({ name: 'sieve:invalidate-' + topic, detail: null }))
     }
+    target.addEventListener(InvalidationService.CONTAINERS_RESYNC,
+      () => seen.push({ name: InvalidationService.CONTAINERS_RESYNC, detail: null }))
     target.addEventListener('sieve:jobs-changed',
       (e) => seen.push({ name: 'sieve:jobs-changed', detail: /** @type {CustomEvent} */ (e).detail }))
     target.addEventListener('sieve:container-deleted',
@@ -81,9 +86,9 @@ describe('InvalidationService — the push tenant', () => {
   it('re-dispatches an invalidate frame as sieve:invalidate-{topic}', () => {
     tenant()
     workspace.open()
-    sockets[0].receive({ type: 'invalidate', topic: 'notes' })
+    sockets[0].receive({ type: 'invalidate', topic: 'folders' })
     sockets[0].receive({ type: 'invalidate', topic: 'prompts' })
-    expect(seen.map((e) => e.name)).toEqual(['sieve:invalidate-notes', 'sieve:invalidate-prompts'])
+    expect(seen.map((e) => e.name)).toEqual(['sieve:invalidate-folders', 'sieve:invalidate-prompts'])
   })
 
   it('re-dispatches jobs-changed with the snapshot as its detail', () => {
@@ -103,11 +108,11 @@ describe('InvalidationService — the push tenant', () => {
     expect(seen[0].detail).toEqual({ active: [], queued: [] })
   })
 
-  it('re-dispatches container-deleted with the uuid as its detail', () => {
+  it('re-dispatches container-deleted with the uuid and the kind as its detail', () => {
     tenant()
     workspace.open()
-    sockets[0].receive({ type: 'container-deleted', uuid: 'doc-a' })
-    expect(seen).toEqual([{ name: 'sieve:container-deleted', detail: { uuid: 'doc-a' } }])
+    sockets[0].receive({ type: 'container-deleted', uuid: 'doc-a', kind: 'note' })
+    expect(seen).toEqual([{ name: 'sieve:container-deleted', detail: { uuid: 'doc-a', kind: 'note' } }])
   })
 
   it('ignores a container-deleted that names no uuid — there is nothing to reconcile', () => {
@@ -117,11 +122,11 @@ describe('InvalidationService — the push tenant', () => {
     expect(seen).toEqual([])
   })
 
-  it('re-dispatches container-saved with the uuid AND the version as its detail', () => {
+  it('re-dispatches container-saved with the uuid, the kind AND the version as its detail', () => {
     tenant()
     workspace.open()
-    sockets[0].receive({ type: 'container-saved', uuid: 'doc-a', version: 12 })
-    expect(seen).toEqual([{ name: 'sieve:container-saved', detail: { uuid: 'doc-a', version: 12 } }])
+    sockets[0].receive({ type: 'container-saved', uuid: 'doc-a', kind: 'chat', version: 12 })
+    expect(seen).toEqual([{ name: 'sieve:container-saved', detail: { uuid: 'doc-a', kind: 'chat', version: 12 } }])
   })
 
   // An unversioned container (a prompt is a plain file) carries no version at
@@ -130,8 +135,8 @@ describe('InvalidationService — the push tenant', () => {
   it('publishes version 0 for a container that reports none', () => {
     tenant()
     workspace.open()
-    sockets[0].receive({ type: 'container-saved', uuid: 'prompt:ask' })
-    expect(seen).toEqual([{ name: 'sieve:container-saved', detail: { uuid: 'prompt:ask', version: 0 } }])
+    sockets[0].receive({ type: 'container-saved', uuid: 'prompt:ask', kind: 'prompt' })
+    expect(seen).toEqual([{ name: 'sieve:container-saved', detail: { uuid: 'prompt:ask', kind: 'prompt', version: 0 } }])
   })
 
   it('ignores a container-saved that names no uuid — no editor could match it', () => {
@@ -143,14 +148,17 @@ describe('InvalidationService — the push tenant', () => {
 
   it.each([
     ['a notebook, whole',
-      { uuid: 'nb-1', kind: 'digital-note', name: 'Kitchen', summary: 'Units.', attrs: { title: 'Ideas' } },
-      { uuid: 'nb-1', kind: 'digital-note', name: 'Kitchen', summary: 'Units.', attrs: { title: 'Ideas' } }],
-    ['a chat with no summary and no attrs',
+      { uuid: 'nb-1', kind: 'digital-note', name: 'Kitchen', meta: { summary: 'Units.', note_title: 'Ideas' } },
+      { uuid: 'nb-1', kind: 'digital-note', name: 'Kitchen', meta: { summary: 'Units.', note_title: 'Ideas' } }],
+    ['a chat with no meta',
       { uuid: 'chat-1', kind: 'chat', name: 'Parser errors' },
       { uuid: 'chat-1', kind: 'chat', name: 'Parser errors' }],
     ['a container with no name',
-      { uuid: 'doc-a', kind: 'buffer', name: '' },
-      { uuid: 'doc-a', kind: 'buffer', name: '' }],
+      { uuid: 'doc-a', kind: 'buffer', name: '', meta: { uuid: 'doc-a' } },
+      { uuid: 'doc-a', kind: 'buffer', name: '', meta: { uuid: 'doc-a' } }],
+    ['a container just made',
+      { uuid: 'chat-2', kind: 'chat', name: '', meta: { uuid: 'chat-2' }, created: true },
+      { uuid: 'chat-2', kind: 'chat', name: '', meta: { uuid: 'chat-2' }, created: true }],
   ])('re-dispatches container-updated with the frame\'s fields as its detail: %s', (_, frame, detail) => {
     tenant()
     workspace.open()
@@ -165,11 +173,11 @@ describe('InvalidationService — the push tenant', () => {
     expect(seen).toEqual([])
   })
 
-  it('declares EVERY topic stale when the socket connects — the blanket resync', () => {
+  it('declares EVERY topic stale and the containers to resync when the socket connects', () => {
     tenant()
     workspace.open()
     sockets[0].driveOpen()
-    expect(seen.map((e) => e.name)).toEqual(TOPICS.map((t) => 'sieve:invalidate-' + t))
+    expect(seen.map((e) => e.name)).toEqual(RESYNC)
   })
 
   it('resyncs again on every RECONNECT, because that is when it missed the most', () => {
@@ -179,7 +187,7 @@ describe('InvalidationService — the push tenant', () => {
     seen.length = 0
     // A reconnect is a fresh socket reaching OPEN — the same signal, no first-time flag.
     sockets[0].driveOpen()
-    expect(seen.map((e) => e.name)).toEqual(TOPICS.map((t) => 'sieve:invalidate-' + t))
+    expect(seen.map((e) => e.name)).toEqual(RESYNC)
   })
 
   it('does NOT ask for jobs on connect — the server pushes that snapshot unprompted', () => {

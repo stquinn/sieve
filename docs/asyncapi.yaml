@@ -1079,13 +1079,12 @@ components:
         ContainerDeletedFrame is NEWS, not an instruction: the container it names is
         already gone from the store, and every workspace socket hears so. A client
         RECONCILES against it — drops whatever it still holds for that uuid (its tab
-        bookkeeping, its editor, that editor's document socket) — rather than being
-        asked to perform a deletion of its own.
+        bookkeeping, its editor, that editor's document socket) and refetches the
+        views that list containers of its kind — rather than being asked to perform a
+        deletion of its own.
 
         Acting on it is IDEMPOTENT: a client that never held the container does
         nothing, and one that hears the same news twice does nothing the second time.
-        It carries a uuid rather than a topic, because what went stale is the client's
-        own state and not a view to refetch.
 
         It is emitted BEFORE the deleting request renders its response, so on loopback
         a client normally tears its editor down first and the response's out-of-band
@@ -1096,21 +1095,24 @@ components:
     workspaceContainerSaved:
       name: container-saved
       title: container-saved
-      summary: 'ContainerSavedFrame is NEWS: the container it names has just reached disk, and every workspace socket hears so.'
+      summary: 'ContainerSavedFrame is NEWS: the CONTENT of the container it names has just reached disk, and every workspace socket hears so.'
       description: |-
-        ContainerSavedFrame is NEWS: the container it names has just reached disk, and
-        every workspace socket hears so. A client holding an editor for that uuid
-        clears its dirty state; one that does not, does nothing.
+        ContainerSavedFrame is NEWS: the CONTENT of the container it names has just
+        reached disk, and every workspace socket hears so. A client holding an editor
+        for that uuid clears its dirty state; a view listing containers of its kind
+        refetches; anything else does nothing. A write of the container's .meta alone
+        is never a save: it is a ContainerUpdatedFrame.
 
-        It is the ONE saved-signal and every writer publishes it — the explicit flush,
-        the debounce autosave, a finished job's write, the prompt pseudo-document's
-        HTTP save. It names its uuid because the workspace channel is bound to the
-        window, not to a document.
+        The container's service raises it at its write, whoever asked for the write;
+        the prompt pseudo-document's HTTP save raises it too. A write the file
+        watcher sees behind the app's back raises it for the container whose content
+        file changed. A version is announced once: a second sighting of a version
+        already announced is not sent.
 
         Version makes the fact ORDERABLE: the store stamps a strictly increasing
-        version on every write, so a listener can tell a save newer than the state it
-        knew from a debounce write already in flight. A container with no version
-        history reports 0, and a real document's first save is version 1.
+        version on every content write, so a listener can tell a save newer than the
+        state it knew from a debounce write already in flight. A container with no
+        version history reports 0, and a real document's first save is version 1.
 
         A FAILED save emits nothing — the document simply stays dirty, and the server
         logs the reason.
@@ -1120,17 +1122,19 @@ components:
     workspaceContainerUpdated:
       name: container-updated
       title: container-updated
-      summary: 'ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it now stands — its kind, what it is called, what it is about and its own attrs.'
+      summary: 'ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it now stands — its kind, what it is called and its .meta, which holds what it is about and, for a notebook, its facts.'
       description: |-
         ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it
-        now stands — its kind, what it is called, what it is about and its own attrs.
-        It names no block and carries none of the container's content. Every
-        workspace socket hears it whenever any of those changes: a rename, a buffer
-        filed into a note, a new summary, a notebook's own facts.
+        now stands — its kind, what it is called and its .meta, which holds what it is
+        about and, for a notebook, its facts. It names no block and carries none of
+        the container's content. Every workspace socket hears it whenever any of
+        those changes, and when the container is made: a create, a rename, a buffer
+        filed into a note, a note moved to another folder, a new summary, a
+        notebook's facts. A view listing containers of its kind refetches on it.
 
-        A holder REPLACES what it has with it, so a fact this frame leaves out is a
-        fact the container no longer has. A client that shows nothing of the uuid
-        does nothing. It is not ordered with any document channel's frames.
+        A holder REPLACES what it has with it, so a key this frame leaves out is a
+        key the container's .meta no longer holds. A client that shows nothing of the
+        uuid does nothing. It is not ordered with any document channel's frames.
       contentType: application/json
       payload:
         $ref: '#/components/schemas/ProtocolContainerUpdatedFrame'
@@ -1638,13 +1642,12 @@ components:
         ContainerDeletedFrame is NEWS, not an instruction: the container it names is
         already gone from the store, and every workspace socket hears so. A client
         RECONCILES against it — drops whatever it still holds for that uuid (its tab
-        bookkeeping, its editor, that editor's document socket) — rather than being
-        asked to perform a deletion of its own.
+        bookkeeping, its editor, that editor's document socket) and refetches the
+        views that list containers of its kind — rather than being asked to perform a
+        deletion of its own.
 
         Acting on it is IDEMPOTENT: a client that never held the container does
         nothing, and one that hears the same news twice does nothing the second time.
-        It carries a uuid rather than a topic, because what went stale is the client's
-        own state and not a view to refetch.
 
         It is emitted BEFORE the deleting request renders its response, so on loopback
         a client normally tears its editor down first and the response's out-of-band
@@ -1655,25 +1658,32 @@ components:
         uuid:
           type: string
           description: the container that no longer exists
+        kind:
+          type: string
+          description: 'the kind the container was: note | buffer | chat | digital-note | ink-live'
       required:
         - type
         - uuid
+        - kind
     ProtocolContainerSavedFrame:
       type: object
       description: |-
-        ContainerSavedFrame is NEWS: the container it names has just reached disk, and
-        every workspace socket hears so. A client holding an editor for that uuid
-        clears its dirty state; one that does not, does nothing.
+        ContainerSavedFrame is NEWS: the CONTENT of the container it names has just
+        reached disk, and every workspace socket hears so. A client holding an editor
+        for that uuid clears its dirty state; a view listing containers of its kind
+        refetches; anything else does nothing. A write of the container's .meta alone
+        is never a save: it is a ContainerUpdatedFrame.
 
-        It is the ONE saved-signal and every writer publishes it — the explicit flush,
-        the debounce autosave, a finished job's write, the prompt pseudo-document's
-        HTTP save. It names its uuid because the workspace channel is bound to the
-        window, not to a document.
+        The container's service raises it at its write, whoever asked for the write;
+        the prompt pseudo-document's HTTP save raises it too. A write the file
+        watcher sees behind the app's back raises it for the container whose content
+        file changed. A version is announced once: a second sighting of a version
+        already announced is not sent.
 
         Version makes the fact ORDERABLE: the store stamps a strictly increasing
-        version on every write, so a listener can tell a save newer than the state it
-        knew from a debounce write already in flight. A container with no version
-        history reports 0, and a real document's first save is version 1.
+        version on every content write, so a listener can tell a save newer than the
+        state it knew from a debounce write already in flight. A container with no
+        version history reports 0, and a real document's first save is version 1.
 
         A FAILED save emits nothing — the document simply stays dirty, and the server
         logs the reason.
@@ -1683,25 +1693,31 @@ components:
         uuid:
           type: string
           description: the container whose content just reached disk
+        kind:
+          type: string
+          description: 'the container''s kind: note | buffer | chat | digital-note | prompt'
         version:
           type: integer
           description: the document version this save produced; 0 when the container keeps no version history
       required:
         - type
         - uuid
+        - kind
         - version
     ProtocolContainerUpdatedFrame:
       type: object
       description: |-
         ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it
-        now stands — its kind, what it is called, what it is about and its own attrs.
-        It names no block and carries none of the container's content. Every
-        workspace socket hears it whenever any of those changes: a rename, a buffer
-        filed into a note, a new summary, a notebook's own facts.
+        now stands — its kind, what it is called and its .meta, which holds what it is
+        about and, for a notebook, its facts. It names no block and carries none of
+        the container's content. Every workspace socket hears it whenever any of
+        those changes, and when the container is made: a create, a rename, a buffer
+        filed into a note, a note moved to another folder, a new summary, a
+        notebook's facts. A view listing containers of its kind refetches on it.
 
-        A holder REPLACES what it has with it, so a fact this frame leaves out is a
-        fact the container no longer has. A client that shows nothing of the uuid
-        does nothing. It is not ordered with any document channel's frames.
+        A holder REPLACES what it has with it, so a key this frame leaves out is a
+        key the container's .meta no longer holds. A client that shows nothing of the
+        uuid does nothing. It is not ordered with any document channel's frames.
       properties:
         type:
           type: string
@@ -1714,17 +1730,20 @@ components:
         name:
           type: string
           description: what the container is called now; empty when it has no name
-        summary:
-          type: string
-          description: what the container is about; absent when nothing has said
-        attrs:
+        meta:
           type: object
-          description: the container's own attrs, without its blocks; absent for a container that has none
+          description: the container's whole .meta, the store's own keys (uuid, version, modified, type) included, as strings
+          additionalProperties:
+            type: string
+        created:
+          type: boolean
+          description: true on the write that made the container; omitted otherwise
       required:
         - type
         - uuid
         - kind
         - name
+        - meta
     ProtocolDetectExtractionsFrame:
       type: object
       description: |-
@@ -2213,7 +2232,7 @@ components:
           type: string
         pageId:
           type: string
-          description: the page drawn, as the block's note.pages lists it
+          description: the page drawn, as the notebook's pages list it
         key:
           type: string
           description: the key of the ink-page-content the drawing was made from
@@ -2334,7 +2353,7 @@ components:
           description: echoed on the ink-open-on-tablet-result reply
         pageId:
           type: string
-          description: the page to open the note at, as the block's note.pages lists it; absent, or a page the note does not have, leaves the page to the tablet
+          description: the page to open the note at, as the notebook's pages list it; absent, or a page the note does not have, leaves the page to the tablet
       required:
         - type
     ProtocolInkOpenOnTabletResultFrame:
@@ -2464,7 +2483,7 @@ components:
           type: string
         pageId:
           type: string
-          description: the page looked at, as the block's note.pages lists it
+          description: the page looked at, as the notebook's pages list it
       required:
         - type
         - pageId
@@ -2643,9 +2662,11 @@ components:
           description: 'WYSIWYG only: the block list, already through the shadow so ids are stable'
           items:
             $ref: '#/components/schemas/BlockFrontendBlock'
-        attrs:
+        meta:
           type: object
-          description: the container's own attrs, without its blocks; absent for a container that has none
+          description: the container's whole .meta, the store's own keys (uuid, version, modified, type) included, as strings; absent when nothing stored was found
+          additionalProperties:
+            type: string
         abilities:
           type: object
           description: 'what can be done with this container, by ability word: find | replace | spell-check | transcribe | describe; an absent word is false'
@@ -3227,15 +3248,16 @@ components:
         Topic is what an invalidate frame invalidates — the subject a view refetches
         when it hears one. Topics are DATA on a single frame type, deliberately: a new
         subject to invalidate is a new constant here, never a new frame type, so the
-        vocabulary the two sides must agree on stays fixed.
+        vocabulary the two sides must agree on stays fixed. A change to a stored
+        container (a document, a chat, a notebook) is never a topic: it is a
+        container-saved, container-updated or container-deleted frame.
       enum:
-        - notes
         - session
         - prompts
         - library
-        - intent
+        - folders
+        - assets
         - ink
-        - chats
     ProtocolWysiwygContentFrame:
       type: object
       description: |-

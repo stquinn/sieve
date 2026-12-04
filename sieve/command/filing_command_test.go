@@ -49,21 +49,6 @@ func filingDocs(t *testing.T) *services.DocumentService {
 	return docs
 }
 
-// keepAndFileWithoutInvalidator adapts /keep-and-file to the shape the other two
-// verbs have. Filing is what this case is about; the invalidation has its own.
-func keepAndFileWithoutInvalidator(filer DocumentFiler, docs *services.DocumentService) *FilingCommand {
-	return NewKeepAndFileCommand(filer, docs, nil)
-}
-
-// recordingInvalidator records that the note tree was declared stale.
-type recordingInvalidator struct{ calls chan struct{} }
-
-func newRecordingInvalidator() *recordingInvalidator {
-	return &recordingInvalidator{calls: make(chan struct{}, 4)}
-}
-
-func (r *recordingInvalidator) NotesChanged() { r.calls <- struct{}{} }
-
 // contextFor builds the invocation context a lens authors for an open document.
 func contextFor(uuid string) Context {
 	raw, _ := json.Marshal(map[string]string{"docUuid": uuid})
@@ -86,7 +71,7 @@ func TestFilingCommands_EachVerbAsksItsOwnFilingCall(t *testing.T) {
 		want  string
 	}{
 		{NewFileCommand, "file:"},
-		{keepAndFileWithoutInvalidator, "keep:"},
+		{NewKeepAndFileCommand, "keep:"},
 	} {
 		filer := newRecordingFiler()
 		cmd := verb.build(filer, docs)
@@ -122,7 +107,7 @@ func TestKeepAndFile_WritesTheUserOwnedIntent(t *testing.T) {
 
 	filer := newRecordingFiler()
 	r := testRegistry(t)
-	r.Register(NewKeepAndFileCommand(filer, docs, nil))
+	r.Register(NewKeepAndFileCommand(filer, docs))
 
 	emit, ch := collector()
 	r.Dispatch("keep-and-file", FamilyAI, "", contextFor(doc.UUID()), "c-keep", emit)
@@ -137,32 +122,6 @@ func TestKeepAndFile_WritesTheUserOwnedIntent(t *testing.T) {
 	intent := kept.Meta().UserIntent()
 	if intent == nil || *intent != "keep" {
 		t.Errorf("user_intent = %v, want keep", intent)
-	}
-}
-
-// The intent write is synchronous and visible in the sidebar, so /keep-and-file
-// declares the note tree stale at that moment rather than leaving it to the file
-// watcher's debounce.
-func TestKeepAndFile_InvalidatesTheNotesImmediately(t *testing.T) {
-	docs := filingDocs(t)
-	doc, _ := docs.New()
-	doc, _ = docs.Save(doc)
-
-	notes := newRecordingInvalidator()
-	filer := newRecordingFiler()
-	r := testRegistry(t)
-	r.Register(NewKeepAndFileCommand(filer, docs, notes))
-
-	emit, ch := collector()
-	r.Dispatch("keep-and-file", FamilyAI, "", contextFor(doc.UUID()), "c-keep", emit)
-	<-ch // PENDING
-	filer.awaited(t)
-	<-ch // COMPLETE
-
-	select {
-	case <-notes.calls:
-	case <-time.After(2 * time.Second):
-		t.Fatal("the note tree was never declared stale")
 	}
 }
 

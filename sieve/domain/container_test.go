@@ -54,8 +54,10 @@ func storedDocument(t *testing.T, st *filestore.FileStore, cat store.Category, c
 }
 
 // Every container answers the contract from what it holds: its kind, what it
-// is called and about, its blocks in order, the files kept beside it and its
-// version. A document reads its blocks out of its body on every call, and a body
+// is called and about, its .meta, its blocks in order, the files kept beside it
+// and its version. A document's .meta is its own, so what is set on it reaches
+// the document; a chat's and a notebook's is a copy, written by their services
+// alone. A document reads its blocks out of its body on every call, and a body
 // that will not parse holds none.
 func TestContainer_Contract(t *testing.T) {
 	st := containerTestStore(t)
@@ -70,7 +72,7 @@ func TestContainer_Contract(t *testing.T) {
 	if _, err := (store.OwnedAssets{Store: st}).Save(chatMS, "list.txt", []byte("milk")); err != nil {
 		t.Fatal(err)
 	}
-	nb := storedNotebook(t, map[string]string{"summary": "About kitchens.", "version": "3"}, map[string]interface{}{"title": "Ideas"},
+	nb := storedNotebook(t, map[string]string{"summary": "About kitchens.", "version": "3", "note_title": "Ideas"},
 		notebookPage(notebookTestPage1, nil), notebookPage(notebookTestPage2, nil))
 
 	for _, tc := range []struct {
@@ -81,17 +83,21 @@ func TestContainer_Contract(t *testing.T) {
 		about     string
 		blocks    []string
 		assets    []string
+		// metaKey is a key of its .meta beside the store's own, and metaValue its value.
+		metaKey, metaValue string
+		// metaReaches is whether a name set on its .meta reaches the container.
+		metaReaches bool
 	}{
 		{"a buffer", NewBuffer(storedDocument(t, st, WorkingCopy, "first\n\nsecond\n"), paragraphs),
-			string(KindBuffer), "Groceries", "Milk and eggs.", []string{"first", "second"}, []string{"list.txt"}},
+			string(KindBuffer), "Groceries", "Milk and eggs.", []string{"first", "second"}, []string{"list.txt"}, "display_name", "Groceries", true},
 		{"a note", NewNote(storedDocument(t, st, LibraryCategory, "only\n"), paragraphs),
-			string(KindNote), "Groceries", "Milk and eggs.", []string{"only"}, []string{"list.txt"}},
+			string(KindNote), "Groceries", "Milk and eggs.", []string{"only"}, []string{"list.txt"}, "display_name", "Groceries", true},
 		{"a document whose body will not parse", NewBuffer(storedDocument(t, st, WorkingCopy, "unparseable\n"), paragraphs),
-			string(KindBuffer), "Groceries", "Milk and eggs.", nil, []string{"list.txt"}},
+			string(KindBuffer), "Groceries", "Milk and eggs.", nil, []string{"list.txt"}, "display_name", "Groceries", true},
 		{"a chat", NewChat(chatMS, []SieveBlock{question}),
-			ChatKind, "Planning", "Where to go.", []string{"q1"}, []string{"list.txt"}},
+			ChatKind, "Planning", "Where to go.", []string{"q1"}, []string{"list.txt"}, "display_name", "Planning", false},
 		{"a notebook", nb,
-			NotebookKind, "Ideas", "About kitchens.", []string{notebookTestPage1, notebookTestPage2}, nil},
+			NotebookKind, "Ideas", "About kitchens.", []string{notebookTestPage1, notebookTestPage2}, nil, "note_title", "Ideas", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := tc.container
@@ -110,6 +116,14 @@ func TestContainer_Contract(t *testing.T) {
 			}
 			if c.Version() != 3 {
 				t.Errorf("version %d, want 3", c.Version())
+			}
+			meta := c.Meta()
+			if meta.Version() != 3 || meta.All()[tc.metaKey] != tc.metaValue || meta.All()["uuid"] != c.UUID() {
+				t.Errorf("meta %v; want version 3, %s %q and its uuid", meta.All(), tc.metaKey, tc.metaValue)
+			}
+			meta.SetDisplayName("Renamed")
+			if reached := c.Name() == "Renamed"; reached != tc.metaReaches {
+				t.Errorf("a name set on its .meta reached it: %t, want %t", reached, tc.metaReaches)
 			}
 		})
 	}

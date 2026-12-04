@@ -516,7 +516,7 @@ if (x &lt;= y) return "ok";</code>
 
     <div class="settings-tab-content" id="settings-tab-ink" style="display: {{if eq .LastSettingsPanel "ink"}}block{{else}}none{{end}};">
       <h3 style="font-size: 1.125rem; font-weight: 600; color: var(--theme-text); margin-bottom: 1.5rem;">Notebooks</h3>
-      <div id="ink-status" hx-get="/ui/views/settings/ink" hx-trigger="load, sieve:invalidate-ink from:document" hx-target="this" hx-swap="innerHTML" hx-params="none"></div>
+      <div id="ink-status" hx-get="/ui/views/settings/ink" hx-trigger="load, sieve:invalidate-ink from:document, sieve:container-saved[detail.kind=='digital-note'] from:document, sieve:container-updated[detail.kind=='digital-note'] from:document, sieve:container-deleted[detail.kind=='digital-note'] from:document" hx-target="this" hx-swap="innerHTML" hx-params="none"></div>
 
       <div style="margin-top: 1.5rem; margin-bottom: 1.5rem;">
         <label for="ink-settle-seconds" style="display: block; font-size: 0.75rem; font-weight: bold; color: var(--theme-muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.5rem;">A notebook settles after (seconds)</label>

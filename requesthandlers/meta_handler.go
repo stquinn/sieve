@@ -21,9 +21,10 @@ import (
 )
 
 type MetaHandler struct {
-	ServiceProvider  *sieve.ServiceProvider
-	Tmpl             *template.Template
-	EmitNotesChanged func()
+	ServiceProvider *sieve.ServiceProvider
+	Tmpl            *template.Template
+	// EmitAssetsChanged announces that a file a container keeps was added, changed or deleted.
+	EmitAssetsChanged func()
 }
 
 func (h *MetaHandler) RegisterPaths(r chi.Router) {
@@ -81,8 +82,6 @@ type metaContainerView struct {
 	Categories    []string
 	// Facts are what only this kind has to say, shown beneath the description.
 	Facts []MetaRow
-	// Topic is the workspace invalidation topic whose raising refetches the panel.
-	Topic protocol.Topic
 	// NameNow is the verb that describes the container at once.
 	NameNow metaNameNow
 	// RenameType is the type the sidebar's rename dialog is opened with for a container renamed by
@@ -244,7 +243,6 @@ func (h *MetaHandler) handleRestore(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "restore failed", http.StatusInternalServerError)
 		return
 	}
-	h.EmitNotesChanged()
 
 	// Reload the open shadow from the just-restored disk so the editor renders the
 	// restored BLOCKS (codec-parsed, marker ids intact) via the block-list path —
@@ -298,7 +296,9 @@ func (h *MetaHandler) handleDeleteAsset(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "asset not found", http.StatusNotFound)
 		return
 	}
-	h.EmitNotesChanged()
+	if h.EmitAssetsChanged != nil {
+		h.EmitAssetsChanged()
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -414,7 +414,6 @@ func (h *MetaHandler) notebookView(uuid string) *metaContainerView {
 			{"Synced to", fmt.Sprintf("seq %d", note.Seq)},
 			{"Described as of", describedAs},
 		},
-		Topic: protocol.TopicInk,
 		NameNow: metaNameNow{Label: "Refresh name and summary", URL: "/api/ink/notes/" + uuid + "/describe",
 			Failure: "Could not name this notebook"},
 	}
@@ -449,7 +448,6 @@ func (h *MetaHandler) chatView(uuid string) *metaContainerView {
 		Summary: d.Summary, Keywords: d.Keywords, Categories: d.Categories,
 		Provenance: []MetaRow{{"Name you gave", userName}, {"CLI", h.orDash(cli)}, {"AI described", h.orDash(metaFmtTimeStr(at))}},
 		Facts:      []MetaRow{{"Modified", modified}},
-		Topic:      protocol.TopicChats,
 		NameNow: metaNameNow{Label: "Name now", URL: "/api/chat/" + uuid + "/describe",
 			Failure: "Could not name this chat"},
 		RenameType: domain.ChatKind,

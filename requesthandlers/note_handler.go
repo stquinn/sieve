@@ -27,15 +27,8 @@ type editorSwap struct {
 type NoteHandler struct {
 	ServiceProvider *sieve.ServiceProvider
 	Tmpl            *template.Template
-	// EmitContainerDeleted announces an accomplished deletion by uuid to every
-	// workspace socket, which is the only signal that reaches a client holding
-	// the document open — see handleNoteDelete.
-	EmitContainerDeleted func(uuid string)
-	// EmitContainerUpdated tells every workspace socket what container uuid now
-	// is, after a rename.
-	EmitContainerUpdated func(uuid string)
-	EmitSessionChanged   func()
-	EmitNotesChanged     func()
+	// EmitSessionChanged announces that the session's tabs changed.
+	EmitSessionChanged func()
 }
 
 // RegisterPaths mounts the note's own lifecycle — create, rename, delete — the
@@ -180,9 +173,6 @@ func (h *NoteHandler) handleNoteCreate(w http.ResponseWriter, r *http.Request) {
 	if h.EmitSessionChanged != nil {
 		h.EmitSessionChanged()
 	}
-	if h.EmitNotesChanged != nil {
-		h.EmitNotesChanged()
-	}
 
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -227,7 +217,6 @@ func (h *NoteHandler) handleTabsClose(w http.ResponseWriter, r *http.Request) {
 		session.Activate(session.ActiveIdx, time.Now())
 	}
 
-	minted := false
 	if len(session.Tabs) == 0 {
 		newNote, err := h.ServiceProvider.Documents.New()
 		if err != nil {
@@ -242,15 +231,11 @@ func (h *NoteHandler) handleTabsClose(w http.ResponseWriter, r *http.Request) {
 			Status:      "unfiled",
 		}}
 		session.Activate(0, time.Now())
-		minted = true
 	}
 
 	_ = h.ServiceProvider.State.SaveSession(session)
 	if h.EmitSessionChanged != nil {
 		h.EmitSessionChanged()
-	}
-	if minted && h.EmitNotesChanged != nil {
-		h.EmitNotesChanged()
 	}
 
 	w.Header().Set("Cache-Control", "no-store")
@@ -350,12 +335,6 @@ func (h *NoteHandler) handleNotePatch(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = h.ServiceProvider.State.SaveSession(session)
 
-	if h.EmitContainerUpdated != nil {
-		h.EmitContainerUpdated(id)
-	}
-	if h.EmitNotesChanged != nil {
-		h.EmitNotesChanged()
-	}
 	w.Header().Set("HX-Trigger", "notes:changed")
 	SideBarHandler{h.ServiceProvider, h.Tmpl}.Render(w)
 }
@@ -372,15 +351,6 @@ func (h *NoteHandler) handleNoteDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The document is gone: that is news, broadcast to every workspace socket so
-	// each client can reconcile — drop the tab it still holds and destroy that
-	// tab's editor, closing its document socket. No swap in this response reaches
-	// a client holding the note open in the BACKGROUND, and a client in another
-	// window is not the requester at all.
-	if h.EmitContainerDeleted != nil {
-		h.EmitContainerDeleted(id)
-	}
-
 	h.deletionReconciler().reconcile(w, id)
 }
 
@@ -388,10 +358,5 @@ func (h *NoteHandler) handleNoteDelete(w http.ResponseWriter, r *http.Request) {
 // handler's own dependencies — the folder delete assembles the same seam from
 // its own, so neither owns it and the two answer identically.
 func (h *NoteHandler) deletionReconciler() deletionReconciler {
-	return deletionReconciler{
-		sp:                 h.ServiceProvider,
-		tmpl:               h.Tmpl,
-		emitSessionChanged: h.EmitSessionChanged,
-		emitNotesChanged:   h.EmitNotesChanged,
-	}
+	return deletionReconciler{sp: h.ServiceProvider, tmpl: h.Tmpl, emitSessionChanged: h.EmitSessionChanged}
 }

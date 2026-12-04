@@ -1,27 +1,9 @@
 kind: digital-note
-id: 019a0000-0000-7000-8000-0000000000f0
-note:
-    created: "2023-11-14T22:13:20Z"
-    pageAspect: 0.75
-    pages:
-        - bounds: fixed
-          id: 019a0000-0000-7000-8000-000000000011
-          name: Measurements
-          template: null
-        - bounds: fixed
-          id: 019a0000-0000-7000-8000-000000000012
-          template: null
-    template:
-        id: ruled
-        params:
-            margin: 0.12
-            spacing: 0.05
-note_companion: companion-identity
-note_device:
-    id: device-id
-    model: ONYX NoteAir2
-    name: Note Air 2
-note_source_id: 019a0000-0000-7000-8000-0000000000a0
-note_synced_seq: 4
-source: sieve://019a0000-0000-7000-8000-0000000000f0/strokes.jsonl
-title: Ideas
+pages:
+    - bounds: fixed
+      id: 019a0000-0000-7000-8000-000000000011
+      name: Measurements
+      template: null
+    - bounds: fixed
+      id: 019a0000-0000-7000-8000-000000000012
+      template: null

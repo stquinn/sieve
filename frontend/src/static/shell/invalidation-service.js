@@ -2,10 +2,12 @@
 // invalidation-service.js — InvalidationService: the workspace channel's push
 // tenant. It claims the server-INITIATED frames `invalidate`, `jobs-changed`,
 // `container-deleted`, `container-saved` and `container-updated`, and re-publishes each as a
-// page-global DOM event on `document`. DOM events rather than registered
-// listeners because htmx views subscribe to these through `hx-trigger`, and htmx
-// listens for real DOM events and nothing else. It re-dispatches; it never acts,
-// and nothing here knows what a topic MEANS.
+// page-global DOM event on `document`, a container frame with its fields as the
+// event's detail. DOM events rather than registered listeners because htmx views
+// subscribe to these through `hx-trigger`, and htmx listens for real DOM events
+// and nothing else; a view that lists one kind of container filters on the
+// detail (`sieve:container-saved[detail.kind=='chat'] from:document`). It
+// re-dispatches; it never acts, and nothing here knows what a topic MEANS.
 
 import { ContractViolation } from '../contract/sieve-block.js'
 import { WorkspaceFrame, AllTopics } from '../generated/protocol.js'
@@ -21,8 +23,7 @@ const PUSH_FRAMES = Object.freeze([
 /**
  * Every subject the server can declare stale. A CLOSED list on both sides: a
  * topic no client knows is a view nothing refetches. It is also the list
- * onConnect resyncs. `intent` has no server-side emitter today, so that resync
- * is the only occasion it fires.
+ * onConnect resyncs.
  */
 const TOPICS = AllTopics
 
@@ -40,7 +41,26 @@ const TOPICS = AllTopics
  *   — where the events are published; defaults to `document`. Injected for tests.
  */
 
+/**
+ * What a container frame carries as the detail of its event.
+ * @typedef {object} ContainerSaved
+ * @property {string} uuid
+ * @property {string} kind
+ * @property {number} version 0 for a container that keeps no version
+ *
+ * @typedef {object} ContainerDeleted
+ * @property {string} uuid
+ * @property {string} kind
+ */
+
 export class InvalidationService {
+  /**
+   * The event published once on every connect, beside every topic: whatever the
+   * container frames say may have changed while the socket was down. A view
+   * that refetches on container events and on no topic triggers on it too.
+   */
+  static CONTAINERS_RESYNC = 'sieve:containers-resync'
+
   /** @type {import('./workspace-service.js').WorkspaceService} */ #workspace
   /** @type {EventTarget} */ #target
 
@@ -69,11 +89,13 @@ export class InvalidationService {
       return
     }
     if (msg.type === WorkspaceFrame.CONTAINER_DELETED) {
-      if (msg.uuid) this.#publishContainerDeleted(String(msg.uuid))
+      if (msg.uuid) this.#publishContainerDeleted({ uuid: String(msg.uuid), kind: String(msg.kind || '') })
       return
     }
     if (msg.type === WorkspaceFrame.CONTAINER_SAVED) {
-      if (msg.uuid) this.#publishContainerSaved(String(msg.uuid), Number(msg.version) || 0)
+      if (msg.uuid) {
+        this.#publishContainerSaved({ uuid: String(msg.uuid), kind: String(msg.kind || ''), version: Number(msg.version) || 0 })
+      }
       return
     }
     if (msg.type === WorkspaceFrame.CONTAINER_UPDATED) {
@@ -84,17 +106,19 @@ export class InvalidationService {
   }
 
   /**
-   * Declares EVERY topic stale, once — the client cannot know what it missed
-   * before the socket came up. The jobs snapshot is deliberately not resynced
-   * here: the server sends one unprompted on every connect.
+   * Declares EVERY topic stale, once, and publishes CONTAINERS_RESYNC — the
+   * client cannot know what it missed before the socket came up. The jobs
+   * snapshot is deliberately not resynced here: the server sends one unprompted
+   * on every connect.
    */
   onConnect() {
     for (const topic of TOPICS) this.#publishInvalidation(topic)
+    this.#target.dispatchEvent(new CustomEvent(InvalidationService.CONTAINERS_RESYNC, { bubbles: true }))
   }
 
   /**
-   * Publishes one topic as `sieve:invalidate-{topic}`. The topic is in the event
-   * NAME, not the detail: `hx-trigger` matches a name and cannot filter a payload.
+   * Publishes one topic as `sieve:invalidate-{topic}`, the topic in the event's
+   * name and no detail.
    * @param {string} topic
    */
   #publishInvalidation(topic) {
@@ -115,27 +139,21 @@ export class InvalidationService {
   }
 
   /**
-   * Publishes an accomplished deletion as `sieve:container-deleted`, detail =
-   * `{uuid}`.
-   * @param {string} uuid
+   * Publishes an accomplished deletion as `sieve:container-deleted`.
+   * @param {ContainerDeleted} detail
    */
-  #publishContainerDeleted(uuid) {
-    this.#target.dispatchEvent(
-      new CustomEvent('sieve:container-deleted', { detail: { uuid: uuid }, bubbles: true }),
-    )
+  #publishContainerDeleted(detail) {
+    this.#target.dispatchEvent(new CustomEvent('sieve:container-deleted', { detail: detail, bubbles: true }))
   }
 
   /**
-   * Publishes an accomplished save as `sieve:container-saved`, detail =
-   * `{uuid, version}`. A version of 0 means the container keeps no version
+   * Publishes an accomplished save of a container's content as
+   * `sieve:container-saved`. A version of 0 means the container keeps no version
    * history and cannot answer "is this newer than what I hold".
-   * @param {string} uuid
-   * @param {number} version
+   * @param {ContainerSaved} detail
    */
-  #publishContainerSaved(uuid, version) {
-    this.#target.dispatchEvent(
-      new CustomEvent('sieve:container-saved', { detail: { uuid: uuid, version: version }, bubbles: true }),
-    )
+  #publishContainerSaved(detail) {
+    this.#target.dispatchEvent(new CustomEvent('sieve:container-saved', { detail: detail, bubbles: true }))
   }
 
   /**
@@ -150,8 +168,8 @@ export class InvalidationService {
       kind: String(msg.kind || ''),
       name: String(msg.name || ''),
     }
-    if (msg.summary) detail.summary = String(msg.summary)
-    if (msg.attrs && typeof msg.attrs === 'object') detail.attrs = msg.attrs
+    if (msg.meta && typeof msg.meta === 'object') detail.meta = msg.meta
+    if (msg.created === true) detail.created = true
     this.#target.dispatchEvent(new CustomEvent('sieve:container-updated', { detail: detail, bubbles: true }))
   }
 }

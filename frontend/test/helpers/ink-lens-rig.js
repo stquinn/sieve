@@ -87,10 +87,10 @@ export const transcribed = (status = 'ready', over = {}) => ({
 const STEADY_PAGE = Object.freeze({ name: '', image: '', transcript: [], transcript_key: '', transcript_status: '', transcript_error: '' })
 
 /**
- * An InkContainerProvider over a note whose pages the test answers. A stored
- * notebook (kind `digital-note`) is held as the host holds it: the note's own
- * attrs, everything but `note.pages`, and each page an `ink-page` block. Any
- * other kind is its one block, as the Live view is.
+ * An InkContainerProvider over a note whose pages the test answers, built from
+ * the note's block attrs (noteAttrs). A stored notebook (kind `digital-note`) is
+ * held as the host holds it: its facts as the .meta the wire carries, and each
+ * page an `ink-page` block. Any other kind is its one block, as the Live view is.
  */
 export class FakeInkProvider {
   /** @type {string[]} the provider calls, in order */ calls = []
@@ -108,7 +108,7 @@ export class FakeInkProvider {
   /** @type {any} what newDocumentFromTranscript resolves with; an Error rejects */ made = 'doc-new'
   /** @type {any} what refreshDescription settles as when it is a promise; an Error or a string rejects */ described = undefined
   /** @type {any} the Live view's one block */ #block = null
-  /** @type {any} a notebook's own attrs */ #attrs = null
+  /** @type {Readonly<Record<string, string>>|null} a notebook's .meta */ #meta = null
   /** @type {any[]} a notebook's pages, as blocks in order */ #pages = []
 
   /** @type {string} */ #uuid
@@ -130,8 +130,25 @@ export class FakeInkProvider {
       return
     }
     const { pages = [], ...note } = attrs.note || {}
-    this.#attrs = deepFrozen({ ...attrs, note })
+    this.#meta = Object.freeze(this.#metaOf(attrs, note))
     this.#pages = pages.map((/** @type {any} */ p) => this.#page(p))
+  }
+
+  /**
+   * A notebook's .meta as the wire carries it, from its block attrs: its facts,
+   * each a string, a nested value its JSON.
+   * @param {Record<string, any>} attrs @param {Record<string, any>} note the note without its pages
+   * @returns {Record<string, string>}
+   */
+  #metaOf(attrs, note) {
+    const device = attrs.note_device || {}
+    return {
+      uuid: this.#uuid, note_title: String(attrs.title || ''), note_created: String(note.created || ''),
+      note_page_aspect: note.pageAspect === undefined ? '' : String(note.pageAspect), note_template: JSON.stringify(note.template ?? null),
+      note_properties: JSON.stringify(note.properties || {}), note_device: String(device.name || ''), note_device_id: String(device.id || ''),
+      note_device_model: String(device.model || ''), note_companion: String(attrs.note_companion || ''),
+      note_source_id: String(attrs.note_source_id || ''),
+    }
   }
 
   /** @param {Record<string, any>} entry @returns {any} */
@@ -143,7 +160,7 @@ export class FakeInkProvider {
   getAbilities() { return Object.freeze({ ...this.abilities }) }
   canTranscribe() { return this.abilities.transcribe === true }
   canDescribe() { return this.abilities.describe === true }
-  getAttrs() { return this.#notebook ? this.#attrs : null }
+  getMeta() { return this.#notebook ? this.#meta : null }
   getOrder() { return this.#notebook ? this.#pages.map((p) => p.id) : [this.#uuid] }
   /** @param {string} id */
   getBlock(id) {

@@ -142,7 +142,8 @@ A new lens lands beside the editor, not inside it.
 `DigitalNoteLens` has two modes, `page` and `transcript`; Mod+Enter switches. Both are one
 `NotebookSurface`, which answers `AbstractSurface.showMode`, so a switch changes its mode without
 replacing it (`AbstractEditor` presents another surface only when `showMode` answers false). It
-reads the note's facts from the container's attrs (`getAttrs`) and its pages from the block list,
+reads the note's facts from the container's `.meta` (`getMeta`, read by `NotebookFacts`,
+`lens/ink/notebook-facts.js`) and its pages from the block list,
 and holds once the page the reader is on, the pager, the unseen marks and the seq heard.
 
 - The page shown is drawn by the `ink-page` kind's renderer, `renderers/ink-page-renderer.js`
@@ -260,7 +261,7 @@ It takes part in the Ask panel as every lens does, and knows no panel:
   implements the last two over `DocumentService.chatDescribe` and `chatRename`, the HTTP calls to
   `POST /api/chat/{id}/describe` and `POST /api/chat/{id}/rename`; a chat's new name reaches the
   model as the workspace's `container-updated`, its tab through `TabLabels`, and the Chats item on
-  the `chats` topic.
+  that event filtered to chats.
 
 The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (below).
 
@@ -422,9 +423,15 @@ lenses and the chat lens draw it in the toolbar.
 - `DraftPaste`, another tenant: `draft-paste` / `draft-pasted`. A paste the draft's container cannot place (an image, or a clipboard the page cannot read) is built by Go into blocks, any bytes kept as assets of the container being asked; `AskPanel` places them in the draft at the caret through `ComposerMount.insert`.
 - `InvalidationService`, the push tenant: claims `invalidate` / `jobs-changed` /
   `container-deleted` / `container-saved` / `container-updated` and re-dispatches them as DOM
-  events. `Workspace` hands a `sieve:container-updated` to the model mounted for its uuid
-  (`ContainerModel.applyContainerUpdate`) and to `TabLabels` (`shell/tab-labels.js`), which sets
-  the name on that uuid's tab in the rendered strip.
+  events on `document`: a topic as `sieve:invalidate-{topic}`, a container frame as
+  `sieve:container-{saved,updated,deleted}` with its fields as the detail (`uuid`, `kind`, and
+  `version`, or the container whole with `created`), which an `hx-trigger` filters on
+  (`[detail.kind=='chat']`). On every connect it declares each topic stale and publishes
+  `InvalidationService.CONTAINERS_RESYNC` (`sieve:containers-resync`) for a view that refetches on
+  container events and no topic. `Workspace` hands a `sieve:container-updated` to the model mounted
+  for its uuid (`ContainerModel.applyContainerUpdate`), to `TabLabels` (`shell/tab-labels.js`),
+  which sets the name on that uuid's tab in the rendered strip, and, when a tab shows the uuid, to
+  the strip's refetch. Which view refetches on what: `docs/how-the-sidebar-works.md`.
 - `SpellControl`, a SENDER, not a tenant: outbound-only `spell-ignore` / `spell-learn` verbs plus
   the workspace-scoped `feature-control` toggle. It claims no inbound frame words.
 

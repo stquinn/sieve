@@ -5,7 +5,7 @@
  * library search) across an invalidation refetch.
  *
  * #htmx-sidebar carries ONE hard-wired `hx-get="/ui/views/sidebar"` — the tree —
- * fired by `sieve:invalidate-notes` / `sieve:invalidate-session`. The search
+ * fired by a document's container events and the folders topic. The search
  * panel is swapped into that SAME container, so without re-pointing that request
  * any tab change, rename or delete refetches the tree over live search results.
  *

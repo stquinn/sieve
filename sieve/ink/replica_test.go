@@ -15,9 +15,11 @@ import (
 	"testing"
 	"time"
 
+	"sieve/ident"
 	"sieve/sieve/domain"
 	"sieve/sieve/ink/link"
 	"sieve/sieve/services"
+	"sieve/store"
 	"sieve/store/filestore"
 )
 
@@ -178,6 +180,21 @@ func (rig *replicaRig) writeContentFile(uuid string, raw []byte) {
 	}
 }
 
+// storeLegacy stores in rig.st a notebook whose content file is body, of the shape that held its
+// facts beside its pages, its notebook named goldenNotebookUUID there, and whose .meta is meta
+// beside its uuid and kind; it returns its uuid.
+func (rig *replicaRig) storeLegacy(body []byte, meta map[string]string) string {
+	rig.t.Helper()
+	uuid := ident.New()
+	stored := map[string]string{"uuid": uuid, store.MetaKeyKind: domain.NotebookKind}
+	maps.Copy(stored, meta)
+	if _, err := rig.st.CreateTyped(domain.DigitalInk, uuid, store.TypeBlock, stored,
+		bytes.ReplaceAll(body, []byte(goldenNotebookUUID), []byte(uuid))); err != nil {
+		rig.t.Fatal(err)
+	}
+	return uuid
+}
+
 // assetOrNil reads an asset of c from disk, nil while there is none.
 func (rig *replicaRig) assetOrNil(c *domain.Notebook, key string) []byte {
 	raw, _ := os.ReadFile(filepath.Join(rig.dir(c), key))
@@ -248,11 +265,11 @@ func (rig *replicaRig) expectHeld(records []link.Record) *domain.Notebook {
 	if len(held) != len(records) || chainOf(rig.t, held) != chainOf(rig.t, records) {
 		rig.t.Errorf("holds %d records whose chain is not the companion's %d", len(held), len(records))
 	}
-	if got := c.Facts()["note_synced_seq"]; got != len(records) {
+	if got := c.NotebookMeta().SyncedSeq(); got != uint32(len(records)) {
 		rig.t.Errorf("note_synced_seq = %v, want %d", got, len(records))
 	}
 	if got := c.Storable().Meta()["note_synced_seq"]; got != strconv.Itoa(len(records)) {
-		rig.t.Errorf("face note_synced_seq = %q", got)
+		rig.t.Errorf("stored note_synced_seq = %q", got)
 	}
 	return c
 }
@@ -271,11 +288,11 @@ func TestReplica_FullCatchUpCreatesTheNoteAndHoldsTheCompanionsLog(t *testing.T)
 		t.Fatal(err)
 	}
 	c := rig.expectHeld(records)
-	if facts := c.Facts(); c.Title() != "Ideas" || c.Storable().Meta()["note_pages"] != "2" || facts["id"] != c.UUID() {
-		t.Errorf("facts %v", facts)
+	if meta := c.NotebookMeta(); c.Title() != "Ideas" || meta.PageCount() != 2 || meta.SourceAsset() != "sieve://"+c.UUID()+"/"+StrokesKey {
+		t.Errorf("meta %v", meta)
 	}
-	if facts := c.Facts(); facts["note_source_id"] != noteID.String() || facts["note_companion"] != companionID {
-		t.Errorf("provenance %v", facts)
+	if meta := c.NotebookMeta(); meta.SourceID() != noteID.String() || meta.Companion() != companionID {
+		t.Errorf("provenance %v", meta)
 	}
 	if v := c.Version(); v != 1 {
 		t.Errorf("at version %d after one session", v)
@@ -621,9 +638,9 @@ func TestReplica_ALogTheCompanionDisownsIsRewoundToNothingAndReplayed(t *testing
 	}
 }
 
-// A catch-up saves a changed note's block once, when the note reaches its head, however many
-// records it takes; a session that changes nothing saves nothing, and one that skips a note never
-// replays its asset.
+// A catch-up saves a changed note once, when the note reaches its head, however many records it
+// takes: strokes alone move its facts, so its .meta alone is written and its version stays; a
+// session that changes nothing writes nothing, and one that skips a note never replays its asset.
 func TestReplica_SavesOncePerSessionAndSkipsWhatIsHeld(t *testing.T) {
 	records := strokesLog(300)
 	rig := newReplicaRig(t, records[:200])
@@ -638,9 +655,17 @@ func TestReplica_SavesOncePerSessionAndSkipsWhatIsHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := rig.expectHeld(records)
-	if v := c.Version(); v != 2 {
-		t.Errorf("at version %d after two sessions", v)
+	if v := c.Version(); v != 1 {
+		t.Errorf("at version %d after two sessions, the second of strokes alone", v)
 	}
+	metaFile := func() []byte {
+		raw, err := os.ReadFile(filepath.Join(rig.dir(c), ".meta"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	held := metaFile()
 
 	// A broken asset a replay would cut: skipping the note must leave it as it is.
 	broken := append(rig.asset(c, StrokesKey), "{not a record"...)
@@ -663,16 +688,17 @@ func TestReplica_SavesOncePerSessionAndSkipsWhatIsHeld(t *testing.T) {
 	if err := rig.replicas.End(); err != nil {
 		t.Fatal(err)
 	}
-	if v := rig.notebook().Version(); v != 2 {
-		t.Errorf("an unchanged note was saved: at version %d", v)
+	if v := rig.notebook().Version(); v != 1 || !bytes.Equal(metaFile(), held) {
+		t.Errorf("an unchanged note was written: at version %d", v)
 	}
 }
 
 // The first block of a note already describes its header, and its container holds no log until
 // the catch-up settles. Once it has, its block and face equal what the asset holds, with the
-// session still open; after that a structural record saves the block at once and a stroke record
-// never does, so End saves only what strokes moved. A session's versions are at most one for the
-// catch-up, one per structural record after it, and one at End.
+// session still open; after that a structural record saves the notebook at once and a stroke record
+// never does, so End saves only what strokes moved. Only a write of its pages moves its version: one
+// for the catch-up and one per record after it that changes a page; a header and the seq strokes
+// move are its facts, written to its .meta alone.
 func TestReplica_SavesWhenSettledAndOnStructureButNeverPerStroke(t *testing.T) {
 	caughtUp := strokesLog(3)
 	strokes := func(from, n int) []link.Record {
@@ -689,10 +715,10 @@ func TestReplica_SavesWhenSettledAndOnStructureButNeverPerStroke(t *testing.T) {
 		live1, ended int
 	}{
 		{"nothing after the catch-up", nil, 1, 1},
-		{"a run of strokes", strokes(10, 20), 1, 2},
+		{"a run of strokes", strokes(10, 20), 1, 1},
 		{"a page added", []link.Record{pageAdd(page(2), 1, dots, link.BoundsFixed)}, 2, 2},
-		{"a page added and drawn on", append([]link.Record{pageAdd(page(2), 1, nil, link.BoundsFixed)}, strokes(10, 3)...), 2, 3},
-		{"a template, a removal and a new header", []link.Record{pageTemplate(page(1), dots), pageRemove(page(1)), header("Renamed")}, 4, 4},
+		{"a page added and drawn on", append([]link.Record{pageAdd(page(2), 1, nil, link.BoundsFixed)}, strokes(10, 3)...), 2, 2},
+		{"a template, a removal and a new header", []link.Record{pageTemplate(page(1), dots), pageRemove(page(1)), header("Renamed")}, 3, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			all := logOf(append(append([]link.Record(nil), caughtUp...), tc.live...)...)
@@ -719,8 +745,8 @@ func TestReplica_SavesWhenSettledAndOnStructureButNeverPerStroke(t *testing.T) {
 			}
 			appendAll(all[:1])
 			if c := rig.notebook(); c.Title() != "Strokes" || c.Storable().Meta()["note_device"] != aDevice.Name ||
-				c.Facts()["note_synced_seq"] != 0 {
-				t.Errorf("first facts %v", c.Facts())
+				c.NotebookMeta().SyncedSeq() != 0 {
+				t.Errorf("first facts %v", c.NotebookMeta())
 			}
 			appendAll(all[1:len(caughtUp)])
 			if log := rig.assetOrNil(rig.notebook(), StrokesKey); log != nil {
@@ -801,7 +827,7 @@ func TestReplica_SavesAndADescriptionKeepEachOther(t *testing.T) {
 			c := rig.notebook()
 			meta := c.Storable().Meta()
 			if meta["display_name"] != kitchen.Title || meta["note_meta_seq"] != "6" || meta["note_pages"] != "3" ||
-				meta["note_synced_seq"] != "7" || c.Facts()["note_synced_seq"] != 7 || c.Version() != before+1 {
+				meta["note_synced_seq"] != "7" || c.NotebookMeta().SyncedSeq() != 7 || c.Version() != before+1 {
 				t.Errorf("version %d (from %d), .meta %v", c.Version(), before, meta)
 			}
 		})

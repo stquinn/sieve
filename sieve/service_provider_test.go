@@ -112,7 +112,7 @@ func TestServiceProvider_TheSearchFindsDocumentsThenNotebooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := s.Notebooks.Create(func(string) map[string]interface{} { return map[string]interface{}{"title": "Untitled 05/11"} })
+	c, err := s.Notebooks.Create(func(string) map[string]string { return domain.NotebookFacts{Title: "Untitled 05/11"}.Meta() })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *tes
 		t.Fatal(err)
 	}
 
-	digitalNote, err := s.Notebooks.Create(func(string) map[string]interface{} { return map[string]interface{}{"title": "Kitchen Plans"} })
+	digitalNote, err := s.Notebooks.Create(func(string) map[string]string { return domain.NotebookFacts{Title: "Kitchen Plans"}.Meta() })
 	if err != nil {
 		t.Fatal(err)
 	}

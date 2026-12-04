@@ -152,7 +152,7 @@ func TestSweepLibrary_NeverTouchesANotebook(t *testing.T) {
 	sweeper := NewIdentitySweeper(ds, block.NewDocumentCodec(block.GlobalRegistry()))
 	var made []*domain.Notebook
 	for _, title := range []string{"stayed", "filed"} {
-		nb, err := notebooks.Create(func(string) map[string]interface{} { return map[string]interface{}{"title": title} })
+		nb, err := notebooks.Create(func(string) map[string]string { return domain.NotebookFacts{Title: title}.Meta() })
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}

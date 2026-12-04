@@ -248,8 +248,8 @@ func TestDeleteAsset_refusesHeldRemovesUnused(t *testing.T) {
 	announced := 0
 	r := chi.NewRouter()
 	(&MetaHandler{
-		ServiceProvider:  &sieve.ServiceProvider{Documents: ds, Assets: assets, Editor: es},
-		EmitNotesChanged: func() { announced++ },
+		ServiceProvider:   &sieve.ServiceProvider{Documents: ds, Assets: assets, Editor: es},
+		EmitAssetsChanged: func() { announced++ },
 	}).RegisterPaths(r)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
@@ -350,7 +350,7 @@ func TestNotebookAssets_AreHeldByTheNotebookOrItsPage(t *testing.T) {
 	es.SetNotebooks(notebooks)
 	es.SetContainers(services.NewContainers(fs, ds, chats, notebooks))
 	t.Cleanup(es.CloseAll)
-	h := &MetaHandler{ServiceProvider: &sieve.ServiceProvider{Documents: ds, Assets: assets, Editor: es}, EmitNotesChanged: func() {}}
+	h := &MetaHandler{ServiceProvider: &sieve.ServiceProvider{Documents: ds, Assets: assets, Editor: es}, EmitAssetsChanged: func() {}}
 	r := chi.NewRouter()
 	h.RegisterPaths(r)
 	srv := httptest.NewServer(r)
@@ -361,7 +361,7 @@ func TestNotebookAssets_AreHeldByTheNotebookOrItsPage(t *testing.T) {
 	uuid := nb.UUID()
 	image := domain.NewLeafAddress(uuid, "page-1.png").String()
 	if _, err := notebooks.Update(uuid, func(n *domain.Notebook) {
-		n.Rebuild(n.Facts(), []domain.SieveBlock{{ID: page, Kind: domain.PageKind, Attrs: map[string]interface{}{"id": page, ink.AttrPageImage: image}}})
+		n.Rebuild([]domain.SieveBlock{{ID: page, Kind: domain.PageKind, Attrs: map[string]interface{}{"id": page, ink.AttrPageImage: image}}})
 	}); err != nil {
 		t.Fatal(err)
 	}

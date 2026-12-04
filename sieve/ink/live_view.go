@@ -2,7 +2,6 @@ package ink
 
 import (
 	"fmt"
-	"maps"
 	"sync"
 	"time"
 
@@ -199,7 +198,7 @@ func (v *LiveView) end(epoch uint64) {
 	v.svc.liveEnded(v.uuid)
 	v.changed()
 	if v.svc.invalidator != nil {
-		v.svc.invalidator.ContainerDeleted(v.uuid)
+		v.svc.invalidator.ContainerDeleted(v.uuid, KindLive)
 		v.svc.invalidator.SessionChanged()
 	}
 	v.svc.invalidate()
@@ -255,25 +254,45 @@ func (v *LiveView) attrs(live LiveNote, waiting bool) map[string]interface{} {
 	return attrs
 }
 
-// noteAttrs are the facts of notebook uuid as it stands now (InkService.notebookNow), its note
-// fact holding its page entries' attrs under pages; nil when no notebook is held there.
+// noteAttrs are the attrs of notebook uuid as it stands now (InkService.notebookNow): note, its
+// note-header (created, pageAspect, template, and its properties when it has any) holding its page
+// entries' attrs under pages, and note_device (id, name, model), each read from its .meta; nil
+// when no notebook is held there.
 func (v *LiveView) noteAttrs(uuid string) map[string]interface{} {
 	nb := v.svc.notebookNow(uuid)
 	if nb == nil {
 		return nil
 	}
-	facts := nb.Facts()
-	if note, ok := facts["note"].(map[string]interface{}); ok {
-		entries := nb.Entries()
-		pages := make([]interface{}, len(entries))
-		for i, entry := range entries {
-			pages[i] = entry.Attrs
-		}
-		note = maps.Clone(note)
-		note["pages"] = pages
-		facts["note"] = note
+	meta := nb.NotebookMeta()
+	entries := nb.Entries()
+	pages := make([]interface{}, len(entries))
+	for i, entry := range entries {
+		pages[i] = entry.Attrs
 	}
-	return facts
+	note := map[string]interface{}{"created": meta.CreatedText(), "pageAspect": meta.PageAspect(), "template": nil, "pages": pages}
+	if t := meta.Template(); t != nil {
+		params := make(map[string]interface{}, len(t.Params))
+		for name, value := range t.Params {
+			params[name] = value
+		}
+		note["template"] = map[string]interface{}{"id": t.ID, "params": params}
+	}
+	if props := meta.Properties(); len(props) > 0 {
+		held := make(map[string]interface{}, len(props))
+		for key, values := range props {
+			list := make([]interface{}, len(values))
+			for i, value := range values {
+				list[i] = value
+			}
+			held[key] = list
+		}
+		note["properties"] = held
+	}
+	device := meta.Device()
+	return map[string]interface{}{
+		"note":        note,
+		"note_device": map[string]interface{}{"id": device.ID, "name": device.Name, "model": device.Model},
+	}
 }
 
 // deviceOf is the device name a note's attrs give, "" when they give none.

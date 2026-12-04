@@ -17,17 +17,11 @@ import (
 type ContextMenuHandler struct {
 	ServiceProvider *sieve.ServiceProvider
 	Tmpl            *template.Template
-	// EmitContainerDeleted announces one accomplished deletion by uuid. Deleting
-	// a folder deletes every container under it, so this fires once per
-	// container — see handleFolderDelete.
-	EmitContainerDeleted func(uuid string)
-	EmitSessionChanged   func()
-	EmitNotesChanged     func()
-	EmitPromptsChanged   func()
-	// EmitIntentChanged announces that some document's user_intent changed. It is
-	// its own topic rather than a flavour of notes: the tree is unaffected, and
-	// the only view that restates an intent is the meta panel.
-	EmitIntentChanged func()
+	// EmitSessionChanged announces that the session's tabs changed.
+	EmitSessionChanged func()
+	// EmitFoldersChanged announces that a folder was made, renamed or deleted.
+	EmitFoldersChanged func()
+	EmitPromptsChanged func()
 }
 
 // RegisterPaths mounts the folder's lifecycle and the sidebar item actions that
@@ -83,12 +77,6 @@ func (h *ContextMenuHandler) handleIntent(w http.ResponseWriter, r *http.Request
 	}
 	_ = h.ServiceProvider.State.SaveSession(session)
 
-	if h.EmitNotesChanged != nil {
-		h.EmitNotesChanged()
-	}
-	if h.EmitIntentChanged != nil {
-		h.EmitIntentChanged()
-	}
 	w.Header().Set("HX-Trigger", fmt.Sprintf(`{"intent:changed": {"uuid": "%s"}, "notes:changed": true}`, id))
 	SideBarHandler{h.ServiceProvider, h.Tmpl}.Render(w)
 }
@@ -103,7 +91,7 @@ func (h *ContextMenuHandler) handleFolderCreate(w http.ResponseWriter, r *http.R
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	h.notesChanged(w)
+	h.foldersChanged(w)
 	SideBarHandler{h.ServiceProvider, h.Tmpl}.Render(w)
 }
 
@@ -123,7 +111,7 @@ func (h *ContextMenuHandler) handleFolderPatch(w http.ResponseWriter, r *http.Re
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		h.notesChanged(w)
+		h.foldersChanged(w)
 	}
 	if req.Open != nil {
 		session := h.ServiceProvider.State.LoadSession()
@@ -139,13 +127,8 @@ func (h *ContextMenuHandler) handleFolderDelete(w http.ResponseWriter, r *http.R
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	// Deleting the folder deleted every document under it. Each is announced by
-	// uuid so clients reconcile: a note open in a tab has no other way to learn
-	// its document ceased to exist.
-	if h.EmitContainerDeleted != nil {
-		for _, uuid := range deleted {
-			h.EmitContainerDeleted(uuid)
-		}
+	if h.EmitFoldersChanged != nil {
+		h.EmitFoldersChanged()
 	}
 
 	// A folder delete answers with the whole workspace, not just the tree it
@@ -160,20 +143,15 @@ func (h *ContextMenuHandler) handleFolderDelete(w http.ResponseWriter, r *http.R
 // deletionReconciler builds the shared second half of a deletion from this
 // handler's own dependencies — see NoteHandler.deletionReconciler.
 func (h *ContextMenuHandler) deletionReconciler() deletionReconciler {
-	return deletionReconciler{
-		sp:                 h.ServiceProvider,
-		tmpl:               h.Tmpl,
-		emitSessionChanged: h.EmitSessionChanged,
-		emitNotesChanged:   h.EmitNotesChanged,
-	}
+	return deletionReconciler{sp: h.ServiceProvider, tmpl: h.Tmpl, emitSessionChanged: h.EmitSessionChanged}
 }
 
-// notesChanged announces a changed note tree both ways: the header htmx reads
+// foldersChanged announces a changed folder both ways: the header htmx reads
 // and the push every other client listens on. It must run before the fragment
 // is written, because a header set after the body is lost.
-func (h *ContextMenuHandler) notesChanged(w http.ResponseWriter) {
-	if h.EmitNotesChanged != nil {
-		h.EmitNotesChanged()
+func (h *ContextMenuHandler) foldersChanged(w http.ResponseWriter) {
+	if h.EmitFoldersChanged != nil {
+		h.EmitFoldersChanged()
 	}
 	w.Header().Set("HX-Trigger", "notes:changed")
 }
@@ -263,9 +241,6 @@ func (h *ContextMenuHandler) handleRevertPrompt(w http.ResponseWriter, r *http.R
 
 	w.Header().Set("HX-Trigger", `{"prompts:changed": true, "notes:changed": true}`)
 	w.WriteHeader(http.StatusNoContent)
-	if h.EmitNotesChanged != nil {
-		h.EmitNotesChanged()
-	}
 }
 
 func (h *ContextMenuHandler) handleMoveItem(w http.ResponseWriter, r *http.Request) {
@@ -280,9 +255,6 @@ func (h *ContextMenuHandler) handleMoveItem(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	if h.EmitNotesChanged != nil {
-		h.EmitNotesChanged()
-	}
 	w.Header().Set("HX-Trigger", "notes:changed")
 	SideBarHandler{h.ServiceProvider, h.Tmpl}.Render(w)
 }

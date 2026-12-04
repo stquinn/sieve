@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"maps"
 	"strings"
 	"time"
 
@@ -123,6 +124,12 @@ func (c *Chat) Exchanges() []SieveBlock { return append([]SieveBlock(nil), c.exc
 // ai-block.
 func (c *Chat) SetExchanges(exchanges []SieveBlock) {
 	c.exchanges = append([]SieveBlock(nil), exchanges...)
+}
+
+// Meta is the chat's .meta, over a copy: setting it changes nothing the chat
+// holds, which ChatService.SaveMeta writes.
+func (c *Chat) Meta() DocumentMeta {
+	return NewDocumentMeta(maps.Clone(c.storable.Meta()), func(map[string]string) {})
 }
 
 // Version is the store's version of the chat's last save.

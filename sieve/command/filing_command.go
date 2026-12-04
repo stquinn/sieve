@@ -24,14 +24,6 @@ type DocumentFiler interface {
 	KeepAndFile(uuid string)
 }
 
-// NotesInvalidator is told that the note tree changed and every view showing it
-// is stale. It carries no topic because command/ cannot name a wire type (the
-// edge runs protocol → block → ai → command), so the caller that CAN chooses
-// which topic a "notes changed" means.
-type NotesInvalidator interface {
-	NotesChanged()
-}
-
 // FilingCommand asks the AI to look at the document the invocation came from
 // and act on what it finds. The three verbs differ only in which act that is,
 // so they are one type: naming a command's identity and its action together at
@@ -65,11 +57,9 @@ func NewFileCommand(filer DocumentFiler, docs *services.DocumentService) *Filing
 // user-owned: this command is the explicit user action that means "keep", and
 // no AI path may write that field.
 //
-// It is the one filing verb that invalidates immediately: the intent write is
-// synchronous and visible in the sidebar, where the other two verbs only ask the
-// AI and change nothing yet. A wiring with no invalidator still files — the file
-// watcher notices the same write, just a debounce later.
-func NewKeepAndFileCommand(filer DocumentFiler, docs *services.DocumentService, notes NotesInvalidator) *FilingCommand {
+// The intent write is synchronous, and DocumentService tells it as it writes,
+// where the other two verbs only ask the AI and change nothing yet.
+func NewKeepAndFileCommand(filer DocumentFiler, docs *services.DocumentService) *FilingCommand {
 	return &FilingCommand{
 		name:        "keep-and-file",
 		description: "Mark this document as kept, then file it",
@@ -81,9 +71,6 @@ func NewKeepAndFileCommand(filer DocumentFiler, docs *services.DocumentService, 
 			}
 			if _, err := docs.SetUserIntent(doc, "keep"); err != nil {
 				return err
-			}
-			if notes != nil {
-				notes.NotesChanged()
 			}
 			filer.KeepAndFile(id)
 			return nil

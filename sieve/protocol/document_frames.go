@@ -291,7 +291,8 @@ type LoadFrame struct {
 
 // DocumentContent is a container as the editor mounts it: for a document the
 // buffer, the mode it was last in, and — in WYSIWYG — the block list it renders
-// from; for any other container its blocks, its name and its own attrs.
+// from; for any other container its blocks and its name; for every container
+// stored, its .meta.
 type DocumentContent struct {
 	Body string `json:"body" doc:"raw markdown"`
 	Mode string `json:"mode" doc:"wysiwyg | markdown — the mode this document was last in"`
@@ -319,9 +320,9 @@ type DocumentContent struct {
 	// Blocks is what WYSIWYG renders from; markdown mode serves Body only and the
 	// client never builds blocks there.
 	Blocks []block.FrontendBlock `json:"blocks,omitempty" doc:"WYSIWYG only: the block list, already through the shadow so ids are stable"`
-	// Attrs are the container's own attrs: the facts it holds of itself, apart
-	// from its blocks. A container-updated frame for its uuid replaces them whole.
-	Attrs map[string]interface{} `json:"attrs,omitempty" doc:"the container's own attrs, without its blocks; absent for a container that has none"`
+	// Meta is the container's .meta: what it is, its facts among it, apart from
+	// its blocks. A container-updated frame for its uuid replaces it whole.
+	Meta map[string]string `json:"meta,omitempty" doc:"the container's whole .meta, the store's own keys (uuid, version, modified, type) included, as strings; absent when nothing stored was found"`
 	// Abilities are derived in Go from the open session and fixed while it stays
 	// open; the chrome reads them and nothing else to decide what it offers.
 	Abilities map[string]bool `json:"abilities,omitempty" doc:"what can be done with this container, by ability word: find | replace | spell-check | transcribe | describe; an absent word is false"`

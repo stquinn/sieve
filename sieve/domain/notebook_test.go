@@ -17,9 +17,9 @@ const (
 	notebookTestPage2 = "019a0000-0000-7000-8000-000000000012"
 )
 
-// storedNotebook is a notebook holding facts and pages over a storable whose
-// .meta is meta, in a temporary store.
-func storedNotebook(t *testing.T, meta map[string]string, facts map[string]interface{}, pages ...SieveBlock) *Notebook {
+// storedNotebook is a notebook holding pages over a storable whose .meta is
+// meta, in a temporary store.
+func storedNotebook(t *testing.T, meta map[string]string, pages ...SieveBlock) *Notebook {
 	t.Helper()
 	st, err := filestore.NewFileStore(t.TempDir(), "testhost")
 	if err != nil {
@@ -36,7 +36,7 @@ func storedNotebook(t *testing.T, meta map[string]string, facts map[string]inter
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewNotebook(ms, facts, pages)
+	return NewNotebook(ms, ms.Meta(), pages)
 }
 
 // notebookPage is a page entry of id holding attrs beside its id.
@@ -168,59 +168,88 @@ func TestNotebookMeta_TitledCreatedAndSynced(t *testing.T) {
 	}
 }
 
-// A notebook's face is every note_ key for every notebook, read from its facts
-// and its page entries; a diary's says its tablet names it.
-func TestNotebook_Face(t *testing.T) {
-	facts := func(title string, synced int, props map[string]interface{}) map[string]interface{} {
-		note := map[string]interface{}{"created": "2023-11-14T22:13:20Z", "pageAspect": 0.75}
-		if props != nil {
-			note["properties"] = props
-		}
-		return map[string]interface{}{
-			"title": title, "note": note, "note_companion": "companion-identity", "note_source_id": "019a0000-0000-7000-8000-0000000000a0",
-			"note_synced_seq": synced, "note_device": map[string]interface{}{"id": "device-id", "model": "ONYX NoteAir2", "name": "Note Air 2"},
-		}
+// A notebook's facts are written as .meta values, every key for every notebook
+// but its source asset, written only when it has one; a diary's say its tablet
+// names it; and each reads back from its .meta as it was written.
+func TestNotebookFacts_MetaReadsBack(t *testing.T) {
+	ruled := &NotebookTemplate{ID: "ruled", Params: map[string]float64{"margin": 0.12, "spacing": 0.05}}
+	device := NotebookDevice{ID: "device-id", Name: "Note Air 2", Model: "ONYX NoteAir2"}
+	facts := func(title string, synced uint32, props map[string][]string) NotebookFacts {
+		return NotebookFacts{Title: title, Created: "2023-11-14T22:13:20Z", PageAspect: 0.75, Template: ruled, Properties: props, Device: device,
+			Companion: "companion-identity", SourceID: "019a0000-0000-7000-8000-0000000000a0", SyncedSeq: synced}
 	}
-	common := func(face map[string]string) map[string]string {
-		for k, v := range map[string]string{"note_created": "2023-11-14T22:13:20Z", "note_device": "Note Air 2", "note_device_id": "device-id",
-			"note_source": "strokes", "note_source_id": "019a0000-0000-7000-8000-0000000000a0", "note_companion": "companion-identity"} {
-			face[k] = v
+	common := func(meta map[string]string) map[string]string {
+		for k, v := range map[string]string{"note_created": "2023-11-14T22:13:20Z", "note_page_aspect": "0.75",
+			"note_template": `{"id":"ruled","params":{"margin":0.12,"spacing":0.05}}`, "note_device": "Note Air 2", "note_device_id": "device-id",
+			"note_device_model": "ONYX NoteAir2", "note_source": "strokes", "note_source_id": "019a0000-0000-7000-8000-0000000000a0",
+			"note_companion": "companion-identity"} {
+			meta[k] = v
 		}
-		return face
+		return meta
 	}
+	diary := facts("November", 7, map[string][]string{"period": {"2026-11"}, "type": {"diary"}})
+	diary.Source = "sieve://" + notebookTestUUID + "/strokes.jsonl"
 	for _, tc := range []struct {
 		name  string
-		facts map[string]interface{}
-		pages []SieveBlock
+		facts NotebookFacts
 		want  map[string]string
 	}{
-		{"the diary golden", facts("November", 7, map[string]interface{}{"period": []interface{}{"2026-11"}, "type": []interface{}{"diary"}}),
-			[]SieveBlock{
-				notebookPage(notebookTestPage1, map[string]interface{}{"bounds": "fixed", "name": "2026-11-20"}),
-				notebookPage(notebookTestPage2, map[string]interface{}{"bounds": "fixed", "name": "2026-11-21"}),
-			},
-			common(map[string]string{"note_title": "November", "note_pages": "2", "note_synced_seq": "7", "note_whiteboard": "false",
-				"note_type": "diary", "note_period": "2026-11", "note_properties": `{"period":["2026-11"],"type":["diary"]}`, "note_named_by": "tablet"})},
-		{"the whiteboard golden", facts("Board", 3, nil),
-			[]SieveBlock{notebookPage(notebookTestPage1, map[string]interface{}{"bounds": PageBoundsUnbounded})},
-			common(map[string]string{"note_title": "Board", "note_pages": "1", "note_synced_seq": "3", "note_whiteboard": "true",
-				"note_type": "", "note_period": "", "note_properties": "{}"})},
-		{"a period that is not a month, and an entry that is no page", facts("Q4", 2, map[string]interface{}{"period": []interface{}{"2026-Q4"}}),
-			[]SieveBlock{notebookPage("not-a-uuid", nil)},
-			common(map[string]string{"note_title": "Q4", "note_pages": "1", "note_synced_seq": "2", "note_whiteboard": "false",
-				"note_type": "", "note_period": "", "note_properties": `{"period":["2026-Q4"]}`})},
+		{"the diary golden", diary,
+			common(map[string]string{"note_title": "November", "note_synced_seq": "7", "note_type": "diary", "note_period": "2026-11",
+				"note_properties": `{"period":["2026-11"],"type":["diary"]}`, "note_named_by": "tablet",
+				"note_source_asset": "sieve://" + notebookTestUUID + "/strokes.jsonl"})},
+		{"a period that is not a month", facts("Q4", 2, map[string][]string{"period": {"2026-Q4"}}),
+			common(map[string]string{"note_title": "Q4", "note_synced_seq": "2", "note_type": "", "note_period": "", "note_properties": `{"period":["2026-Q4"]}`})},
+		{"no header, template or properties", NotebookFacts{},
+			map[string]string{"note_title": "", "note_created": "", "note_page_aspect": "0", "note_template": "null", "note_device": "", "note_device_id": "",
+				"note_device_model": "", "note_source": "strokes", "note_source_id": "", "note_companion": "", "note_synced_seq": "0", "note_type": "",
+				"note_period": "", "note_properties": "{}"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := NewNotebook(nil, tc.facts, tc.pages).Face(); !reflect.DeepEqual(got, tc.want) {
-				t.Errorf("face %v\nwant %v", got, tc.want)
+			meta := tc.facts.Meta()
+			if !reflect.DeepEqual(meta, tc.want) {
+				t.Errorf("meta %v\nwant %v", meta, tc.want)
+			}
+			m := NotebookMeta(meta)
+			props := tc.facts.Properties
+			if props == nil {
+				props = map[string][]string{}
+			}
+			if m.Title() != tc.facts.Title || m.CreatedText() != tc.facts.Created || m.PageAspect() != tc.facts.PageAspect ||
+				!reflect.DeepEqual(m.Template(), tc.facts.Template) || !reflect.DeepEqual(m.Properties(), props) || m.Device() != tc.facts.Device ||
+				m.Companion() != tc.facts.Companion || m.SourceID() != tc.facts.SourceID || m.SyncedSeq() != tc.facts.SyncedSeq ||
+				m.SourceAsset() != tc.facts.Source || m.Type() != meta["note_type"] || m.Period() != meta["note_period"] {
+				t.Errorf("read back %v", m)
 			}
 		})
 	}
 }
 
+// A notebook's page counts are read off every page entry it holds, those that
+// are not its pages included.
+func TestNotebook_PageCounts(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		pages []SieveBlock
+		want  map[string]string
+	}{
+		{"no pages", nil, map[string]string{"note_pages": "0", "note_whiteboard": "false"}},
+		{"a whiteboard", []SieveBlock{notebookPage(notebookTestPage1, map[string]interface{}{"bounds": PageBoundsUnbounded})},
+			map[string]string{"note_pages": "1", "note_whiteboard": "true"}},
+		{"an entry that is no page", []SieveBlock{notebookPage("not-a-uuid", nil), notebookPage(notebookTestPage1, map[string]interface{}{"bounds": "fixed"})},
+			map[string]string{"note_pages": "2", "note_whiteboard": "false"}},
+	} {
+		if got := NewNotebook(nil, nil, tc.pages).PageCounts(); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 // A notebook holds every page entry as given and answers as its pages only those
 // with a valid id not held before; a page is edited in place, keeping its id, and
-// a rebuild replaces facts and entries together; its facts' id is its uuid.
+// a rebuild replaces the entries; a fact set is read back at once and recorded
+// for the next write, and reaches neither a copy of its .meta handed out before
+// nor its storable.
 func TestNotebook_PagesAndFacts(t *testing.T) {
 	entries := []SieveBlock{
 		notebookPage("not-a-uuid", nil),
@@ -229,7 +258,7 @@ func TestNotebook_PagesAndFacts(t *testing.T) {
 		notebookPage(notebookTestPage1, map[string]interface{}{"bounds": "fixed"}),
 		notebookPage(notebookTestPage2, map[string]interface{}{"bounds": "fixed"}),
 	}
-	nb := storedNotebook(t, nil, map[string]interface{}{"title": "Ideas", "id": "another"}, entries...)
+	nb := storedNotebook(t, map[string]string{"note_title": "Ideas"}, entries...)
 	var ids []string
 	for _, page := range nb.Pages() {
 		ids = append(ids, page.ID)
@@ -237,12 +266,13 @@ func TestNotebook_PagesAndFacts(t *testing.T) {
 	if fmt.Sprint(ids) != fmt.Sprint([]string{notebookTestPage1, notebookTestPage2}) || len(nb.Blocks()) != 2 || len(nb.Entries()) != 5 {
 		t.Errorf("pages %v, %d blocks, %d entries", ids, len(nb.Blocks()), len(nb.Entries()))
 	}
-	if nb.UUID() != notebookTestUUID || nb.ContainerKind() != NotebookKind || nb.Facts()["id"] != notebookTestUUID || nb.Title() != "Ideas" || nb.Name() != "Ideas" {
-		t.Errorf("uuid %s, kind %s, facts %v, called %q", nb.UUID(), nb.ContainerKind(), nb.Facts(), nb.Name())
+	if nb.UUID() != notebookTestUUID || nb.ContainerKind() != NotebookKind || nb.Title() != "Ideas" || nb.Name() != "Ideas" || len(nb.FactsSet()) != 0 {
+		t.Errorf("uuid %s, kind %s, called %q, set %v", nb.UUID(), nb.ContainerKind(), nb.Name(), nb.FactsSet())
 	}
-	nb.Facts()["title"] = "changed"
+	read := nb.NotebookMeta()
+	nb.Meta().All()["note_title"] = "changed"
 	if nb.Title() != "Ideas" {
-		t.Error("a change to the facts' copy reached the notebook")
+		t.Error("a change to a copy of the .meta reached the notebook")
 	}
 
 	if !nb.EditPage(notebookTestPage2, func(page *SieveBlock) {
@@ -261,14 +291,22 @@ func TestNotebook_PagesAndFacts(t *testing.T) {
 		t.Error("an entry with a bad id was answered as a page")
 	}
 
-	nb.Rebuild(map[string]interface{}{"title": "Board"}, []SieveBlock{notebookPage(notebookTestPage2, nil)})
-	if pages := nb.Pages(); len(pages) != 1 || pages[0].ID != notebookTestPage2 || nb.Title() != "Board" || nb.Facts()["id"] != notebookTestUUID {
-		t.Errorf("rebuilt: pages %v, facts %v", pages, nb.Facts())
+	nb.Rebuild([]SieveBlock{notebookPage(notebookTestPage2, nil)})
+	nb.SetFacts(map[string]string{"note_title": "Board"})
+	nb.SetSyncedSeq(4)
+	if pages := nb.Pages(); len(pages) != 1 || pages[0].ID != notebookTestPage2 || nb.Title() != "Board" || nb.NotebookMeta().SyncedSeq() != 4 {
+		t.Errorf("rebuilt: pages %v, meta %v", pages, nb.NotebookMeta())
+	}
+	if set := nb.FactsSet(); !reflect.DeepEqual(set, map[string]string{"note_title": "Board", "note_synced_seq": "4"}) {
+		t.Errorf("facts set %v", set)
+	}
+	if read.Title() != "Ideas" || nb.Storable().Meta()["note_title"] != "Ideas" {
+		t.Error("a fact set reached a copy handed out before, or the storable")
 	}
 }
 
-// A notebook's name is the one Sieve gave it over its tablet's title as its
-// facts hold it, and its summary is its description's.
+// A notebook's name is the one Sieve gave it over its tablet's title, a title
+// set since it was read included, and its summary is its description's.
 func TestNotebook_NameAndSummaryFromItsMeta(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -279,14 +317,15 @@ func TestNotebook_NameAndSummaryFromItsMeta(t *testing.T) {
 		{"titled by its tablet", nil, "Ideas", "Ideas"},
 		{"untitled", nil, "", UntitledNotebook},
 		{"named", map[string]string{"display_name": "Kitchen"}, "Ideas", "Kitchen"},
-		{"its tablet's title as the facts hold it over a stale face", map[string]string{"note_title": "Old"}, "New", "New"},
+		{"its tablet's title as set over the one read", map[string]string{"note_title": "Old"}, "New", "New"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			meta := map[string]string{"summary": "About kitchens."}
 			for k, v := range tc.meta {
 				meta[k] = v
 			}
-			nb := storedNotebook(t, meta, map[string]interface{}{"title": tc.title})
+			nb := storedNotebook(t, meta)
+			nb.SetFacts(map[string]string{"note_title": tc.title})
 			if nb.Name() != tc.want || nb.Summary() != "About kitchens." {
 				t.Errorf("called %q about %q", nb.Name(), nb.Summary())
 			}
@@ -294,25 +333,25 @@ func TestNotebook_NameAndSummaryFromItsMeta(t *testing.T) {
 	}
 }
 
-// A notebook holds the asset its source fact addresses when that is one of its
-// own, in either spelling, and none otherwise.
+// A notebook holds the asset its .meta's note_source_asset addresses when that
+// is one of its own, in either spelling, and none otherwise.
 func TestNotebook_HeldAssets(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		source interface{}
+		source string
 		want   []string
 	}{
 		{"an absolute address of its own", "sieve://" + notebookTestUUID + "/strokes.jsonl", []string{"strokes.jsonl"}},
 		{"a relative address", "/strokes.jsonl", []string{"strokes.jsonl"}},
 		{"another container's asset", "sieve://019a0000-0000-7000-8000-0000000000f1/strokes.jsonl", nil},
-		{"no source", nil, nil},
+		{"no source", "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			facts := map[string]interface{}{"title": "Ideas"}
-			if tc.source != nil {
-				facts["source"] = tc.source
+			meta := map[string]string{"note_title": "Ideas"}
+			if tc.source != "" {
+				meta["note_source_asset"] = tc.source
 			}
-			if got := storedNotebook(t, nil, facts).HeldAssets(); !reflect.DeepEqual(got, tc.want) {
+			if got := storedNotebook(t, meta).HeldAssets(); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("HeldAssets = %v, want %v", got, tc.want)
 			}
 		})

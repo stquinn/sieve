@@ -773,6 +773,28 @@ func (fs *FileStore) rebuildIndex() {
 	}
 }
 
+// locate is the category and category-relative directory key of dir, an
+// absolute directory under the root that a storable may live in; false for the
+// root, a category's own directory, or a path outside the root.
+func (fs *FileStore) locate(dir string) (store.Category, string, bool) {
+	rel, err := filepath.Rel(fs.root, dir)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return store.Category{}, "", false
+	}
+	parts := strings.SplitN(filepath.ToSlash(rel), "/", 3)
+	var cat store.Category
+	var dk string
+	switch {
+	case len(parts) >= 2 && parts[0] == fs.hostname:
+		cat = store.Category{Key: parts[1], Isolation: store.Isolated}
+		dk = strings.Join(parts[2:], "/")
+	default:
+		cat = store.Category{Key: parts[0], Isolation: store.Shared}
+		dk = strings.Join(parts[1:], "/")
+	}
+	return cat, dk, dk != ""
+}
+
 func (fs *FileStore) walkIndexDir(dir string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -792,29 +814,13 @@ func (fs *FileStore) walkIndexDir(dir string) {
 			continue
 		}
 		if dm.UUID != "" {
-			// Reconstruct category + dirKey from the filesystem path.
-			rel, err := filepath.Rel(fs.root, subDir)
-			if err == nil {
-				rel = filepath.ToSlash(rel)
-				parts := strings.SplitN(rel, "/", 3)
-				var cat store.Category
-				var dk string
+			if cat, dk, ok := fs.locate(subDir); ok {
 				switch {
-				case len(parts) >= 2 && parts[0] == fs.hostname:
-					cat = store.Category{Key: parts[1], Isolation: store.Isolated}
-					dk = strings.Join(parts[2:], "/")
-				case len(parts) >= 1:
-					cat = store.Category{Key: parts[0], Isolation: store.Shared}
-					dk = strings.Join(parts[1:], "/")
-				}
-				if dk != "" {
-					switch {
-					case fs.holdsContent(dm.Type):
-						fs.buildDocStorable(cat, dk, dm) // registers in index
-					case dm.Type == store.TypeFolder:
-						if folder, err := fs.scanFolder(cat, dk); err == nil {
-							fs.indexSet(dm.UUID, folder)
-						}
+				case fs.holdsContent(dm.Type):
+					fs.buildDocStorable(cat, dk, dm) // registers in index
+				case dm.Type == store.TypeFolder:
+					if folder, err := fs.scanFolder(cat, dk); err == nil {
+						fs.indexSet(dm.UUID, folder)
 					}
 				}
 			}

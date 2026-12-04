@@ -15,7 +15,7 @@
 // which part of the plane, is the reader's alone and is never moved by the
 // tablet; it is handed to the next surface over the note as a ReaderView.
 //
-// The note's facts are the container's attrs and its pages are its blocks. A
+// The note's facts are the container's .meta (NotebookFacts) and its pages are its blocks. A
 // right-click anywhere asks the lens for the lens's menu.
 //
 // Find walks every transcribed page. The whole result is held, so its count
@@ -30,7 +30,6 @@ import { SieveBlock } from '../../contract/sieve-block.js'
 import { FIND_FEATURE } from '../../contract/container-update-listener.js'
 import { DrawnBlocks } from '../../renderers/drawn-blocks.js'
 import { InkPageRenderer } from '../../renderers/ink-page-renderer.js'
-import { PageHeading } from '../../renderers/page-heading.js'
 import { PageNames } from '../../renderers/page-names.js'
 import { rendererStyles } from '../../renderers/renderer-style-registry.js'
 import { SyncingPanel } from '../../renderers/syncing-panel.js'
@@ -40,6 +39,7 @@ import { MarkDelivery } from '../mark-delivery.js'
 import { InkPlace } from './ink-place.js'
 import { InkSheet } from './ink-sheet.js'
 import { KeptInView } from './kept-in-view.js'
+import { NotebookFacts } from './notebook-facts.js'
 import { NotePager } from './note-pager.js'
 
 /** @typedef {import('../../contract/ink-container-provider.js').InkContainerProvider} InkContainerProvider */
@@ -786,18 +786,17 @@ export class NotebookSurface extends AbstractSurface {
     return this.#sheet.moveWindow((plane) => plane.fitAll())
   }
 
-  /** Reads the note's facts from the container's attrs and its pages from its blocks.
+  /** Reads the note's facts from the container's .meta and its pages from its blocks.
    *  @param {InkContainerProvider} provider */
   #read(provider) {
-    const attrs = provider.getAttrs() || {}
-    const note = attrs.note || {}
+    const facts = new NotebookFacts(provider.getMeta())
     const pages = provider.getOrder()
       .map((id) => provider.getBlock(id))
       .filter((b) => b && b.kind === 'ink-page')
       .map((b) => ({ ...(/** @type {any} */ (b).attrs || {}), id: /** @type {any} */ (b).id }))
-    this.#sheet.setNote({ ...note, pages })
-    this.#diary = PageHeading.isDiary(note.properties)
-    this.#device = String((attrs.note_device && attrs.note_device.name) || '')
+    this.#sheet.setNote({ ...facts.header(), pages })
+    this.#diary = facts.isDiary
+    this.#device = facts.device
   }
 
   /** @param {string} id @returns {SieveBlock|null} the page `id` as a block */

@@ -927,7 +927,7 @@ func TestPageTranscripts_ASettledNoteLeavesTheRestOfAnOldNotebook(t *testing.T) 
 	rig.append(strokeAdd(page(2), stroke(52)))
 	if _, err := rig.notebooks.Update(rig.uuid(), func(nb *domain.Notebook) {
 		pages := nb.Entries()
-		nb.Rebuild(nb.Facts(), append([]domain.SieveBlock{pages[0]}, pages[2:]...))
+		nb.Rebuild(append([]domain.SieveBlock{pages[0]}, pages[2:]...))
 	}); err != nil {
 		t.Fatal(err)
 	}

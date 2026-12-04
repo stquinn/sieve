@@ -2,7 +2,7 @@
 // sidebar-view.test.js — the sidebar's MODE survives an invalidation refetch.
 //
 // #htmx-sidebar carries ONE hard-wired hx-get="/ui/views/sidebar" (the tree)
-// fired by sieve:invalidate-notes / sieve:invalidate-session. The search panel
+// fired by a document's container events and the folders topic. The search panel
 // is swapped into that same container, so opening a file — which adds a tab and
 // therefore invalidates `session` — used to refetch the tree and destroy the
 // search mid-flow (issue #93).

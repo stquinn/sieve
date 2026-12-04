@@ -2,9 +2,10 @@
 // Open on device: asks the tablet a note came from to open the note at a page,
 // saying in an ActionStatus that it is asking and then what came of it. A second
 // ask while one is under way is the same ask. It is offered only for a note that
-// came from a tablet, which the container's attrs say.
+// came from a tablet, which the container's .meta says (NotebookFacts).
 
 import { InkOpening, InkRefusal } from '../../contract/ink-container-provider.js'
+import { NotebookFacts } from './notebook-facts.js'
 
 /** @typedef {import('../../contract/ink-container-provider.js').InkContainerProvider} InkContainerProvider */
 /** @typedef {import('../../contract/ink-container-provider.js').InkOpeningResult} InkOpeningResult */
@@ -41,13 +42,10 @@ export class TabletOpener {
   }
 
   /** @returns {string} the name of the device the note was written on; '' when unknown */
-  get device() {
-    const device = this.#attrs().note_device
-    return String((device && device.name) || '')
-  }
+  get device() { return this.#facts().device }
 
   /** @returns {boolean} whether the note came from a tablet, which is when it is offered */
-  get offered() { return !!this.#attrs().note_source_id }
+  get offered() { return this.#facts().fromTablet }
 
   /** @returns {boolean} whether an ask is under way */
   get opening() { return this.#opening !== null }
@@ -75,8 +73,8 @@ export class TabletOpener {
     return this.#opening
   }
 
-  /** @returns {Readonly<Record<string, any>>} the note's own attrs as they now stand */
-  #attrs() { return this.#provider.getAttrs() || {} }
+  /** @returns {NotebookFacts} the note's facts as they now stand */
+  #facts() { return new NotebookFacts(this.#provider.getMeta()) }
 
   /** @param {InkOpeningResult} result @param {string} device @returns {string} */
   #words(result, device) {

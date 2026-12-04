@@ -117,7 +117,7 @@ func TestWS_MentionQuery_OffersANotebookThatOpensAsItself(t *testing.T) {
 	sp.Nodes = editor.NewRouter()
 	sp.RegisterNodeSources()
 	sp.Search = sp.Nodes
-	c := newStoredNotebook(t, sp.Notebooks, map[string]interface{}{"title": "Untitled 05/11"})
+	c := newStoredNotebook(t, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Untitled 05/11" })
 	if _, err := sp.Notebooks.Describe(c.UUID(), domain.NoteMetadata{Title: "Kitchen plans", Summary: "A rough budget."}, 3); err != nil {
 		t.Fatal(err)
 	}

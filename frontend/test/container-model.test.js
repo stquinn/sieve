@@ -337,22 +337,22 @@ describe('ContainerModel abilities', () => {
   })
 })
 
-describe('ContainerModel container attrs', () => {
-  it('holds the load answer\'s own attrs, frozen, and none for a container that has none', () => {
+describe('ContainerModel container meta', () => {
+  it('holds the load answer\'s .meta, frozen, each value a string, and none when the answer carries none', () => {
     const model = new ContainerModel('nb-1', 'digital-note')
-    model.applyLoad({ uuid: 'nb-1', blocks: [], attrs: { title: 'Ideas', note: { pageAspect: 0.75 } } })
-    expect(model.getAttrs()).toEqual({ title: 'Ideas', note: { pageAspect: 0.75 } })
-    expect(Object.isFrozen(model.getAttrs())).toBe(true)
-    expect(seeded().getAttrs()).toBeNull()
+    model.applyLoad({ uuid: 'nb-1', blocks: [], meta: { uuid: 'nb-1', note_title: 'Ideas', note_page_aspect: '0.75' } })
+    expect(model.getMeta()).toEqual({ uuid: 'nb-1', note_title: 'Ideas', note_page_aspect: '0.75' })
+    expect(Object.isFrozen(model.getMeta())).toBe(true)
+    expect(seeded().getMeta()).toBeNull()
   })
 
   it('ignores a block-attrs-updated naming the container\'s own uuid, which is no block it holds', () => {
     const model = new ContainerModel('nb-1', 'digital-note')
-    model.applyLoad({ uuid: 'nb-1', blocks: [{ id: 'pg1', kind: 'ink-page', attrs: {} }], attrs: { title: 'Ideas' } })
+    model.applyLoad({ uuid: 'nb-1', blocks: [{ id: 'pg1', kind: 'ink-page', attrs: {} }], meta: { note_title: 'Ideas' } })
     const rec = recorder()
     model.subscribe(rec)
-    model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: 'nb-1', attrs: { title: 'Renamed' } })
-    expect(model.getAttrs()).toEqual({ title: 'Ideas' })
+    model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: 'nb-1', attrs: { note_title: 'Renamed' } })
+    expect(model.getMeta()).toEqual({ note_title: 'Ideas' })
     expect(model.getBlock('nb-1')).toBeNull()
     expect(rec.seen).toHaveLength(1)
   })
@@ -360,37 +360,37 @@ describe('ContainerModel container attrs', () => {
 
 describe('ContainerModel — applyContainerUpdate', () => {
   const LOADED = { uuid: 'nb-1', name: 'Ideas', blocks: [{ id: 'pg1', kind: 'ink-page', attrs: {} }],
-    attrs: { title: 'Ideas', note_synced_seq: 4, note: { pageAspect: 0.75 } } }
+    meta: { uuid: 'nb-1', note_title: 'Ideas', note_synced_seq: '4', note_page_aspect: '0.75' } }
   const NO_BLOCK = { blockIds: [], orderChanged: false, replaced: [] }
 
   it.each([
-    ['a new name and attrs',
-      { name: 'Kitchen', attrs: { title: 'Kitchen', note_synced_seq: 4, note: { pageAspect: 0.75 } } },
-      'Kitchen', { title: 'Kitchen', note_synced_seq: 4, note: { pageAspect: 0.75 } }, [NO_BLOCK]],
+    ['a new name and meta',
+      { name: 'Kitchen', meta: { ...LOADED.meta, display_name: 'Kitchen' } },
+      'Kitchen', { ...LOADED.meta, display_name: 'Kitchen' }, [NO_BLOCK]],
     ['a fact changed, the name kept',
-      { name: 'Ideas', attrs: { title: 'Ideas', note_synced_seq: 5, note: { pageAspect: 0.75 } } },
-      'Ideas', { title: 'Ideas', note_synced_seq: 5, note: { pageAspect: 0.75 } }, [NO_BLOCK]],
-    ['a fact left out, which is gone',
-      { name: 'Ideas', attrs: { title: 'Ideas', note: { pageAspect: 0.75 } } },
-      'Ideas', { title: 'Ideas', note: { pageAspect: 0.75 } }, [NO_BLOCK]],
-    ['no attrs, which leaves none',
+      { name: 'Ideas', meta: { ...LOADED.meta, note_synced_seq: '5' } },
+      'Ideas', { ...LOADED.meta, note_synced_seq: '5' }, [NO_BLOCK]],
+    ['a key left out, which is gone',
+      { name: 'Ideas', meta: { uuid: 'nb-1', note_title: 'Ideas' } },
+      'Ideas', { uuid: 'nb-1', note_title: 'Ideas' }, [NO_BLOCK]],
+    ['no meta, which leaves none',
       { name: 'Ideas' },
       'Ideas', null, [NO_BLOCK]],
     ['no name, which leaves none',
-      { attrs: LOADED.attrs },
-      '', LOADED.attrs, [NO_BLOCK]],
+      { meta: LOADED.meta },
+      '', LOADED.meta, [NO_BLOCK]],
     ['nothing different, keys in another order, which tells nobody',
-      { name: 'Ideas', attrs: { note: { pageAspect: 0.75 }, note_synced_seq: 4, title: 'Ideas' } },
-      'Ideas', LOADED.attrs, []],
-  ])('replaces the name and own attrs whole: %s', (_, frame, name, attrs, cues) => {
+      { name: 'Ideas', meta: { note_page_aspect: '0.75', note_synced_seq: '4', note_title: 'Ideas', uuid: 'nb-1' } },
+      'Ideas', LOADED.meta, []],
+  ])('replaces the name and meta whole: %s', (_, frame, name, meta, cues) => {
     const model = new ContainerModel('nb-1', 'digital-note')
     model.applyLoad(LOADED)
     const rec = recorder()
     model.subscribe(rec)
-    model.applyContainerUpdate({ uuid: 'nb-1', kind: 'digital-note', name: '', ...frame })
+    model.applyContainerUpdate(/** @type {any} */ ({ uuid: 'nb-1', kind: 'digital-note', name: '', ...frame }))
     expect(model.getName()).toBe(name)
-    expect(model.getAttrs()).toEqual(attrs)
-    if (attrs) expect(Object.isFrozen(model.getAttrs())).toBe(true)
+    expect(model.getMeta()).toEqual(meta)
+    if (meta) expect(Object.isFrozen(model.getMeta())).toBe(true)
     expect(rec.seen.slice(1)).toEqual(cues)
     expect(model.getOrder()).toEqual(['pg1'])
   })
@@ -400,10 +400,10 @@ describe('ContainerModel — applyContainerUpdate', () => {
     model.applyLoad(LOADED)
     const rec = recorder()
     model.subscribe(rec)
-    model.applyContainerUpdate({ uuid: 'nb-2', kind: 'digital-note', name: 'Kitchen', attrs: { title: 'Kitchen' } })
+    model.applyContainerUpdate({ uuid: 'nb-2', kind: 'digital-note', name: 'Kitchen', meta: { note_title: 'Kitchen' } })
     model.applyFrame({ type: 'container-updated', uuid: 'nb-1', kind: 'digital-note', name: 'Kitchen' })
     expect(model.getName()).toBe('Ideas')
-    expect(model.getAttrs()).toEqual(LOADED.attrs)
+    expect(model.getMeta()).toEqual(LOADED.meta)
     expect(rec.seen).toHaveLength(1)
   })
 })

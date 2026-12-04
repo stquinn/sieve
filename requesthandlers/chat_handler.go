@@ -20,12 +20,8 @@ import (
 type ChatHandler struct {
 	ServiceProvider *sieve.ServiceProvider
 	Tmpl            *template.Template
-	// EmitContainerDeleted announces an accomplished deletion by uuid, the only
-	// signal that reaches a client holding the chat open.
-	EmitContainerDeleted func(uuid string)
-	EmitSessionChanged   func()
-	// EmitChatsChanged announces that the set of chats changed.
-	EmitChatsChanged func()
+	// EmitSessionChanged announces that the session's tabs changed.
+	EmitSessionChanged func()
 }
 
 // RegisterPaths mounts the chat's lifecycle.
@@ -105,9 +101,6 @@ func (h *ChatHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if h.EmitSessionChanged != nil {
 		h.EmitSessionChanged()
 	}
-	if h.EmitChatsChanged != nil {
-		h.EmitChatsChanged()
-	}
 
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -145,12 +138,6 @@ func (h *ChatHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
 		logger.Error("chat: deleting", "uuid", id, "err", err.Error())
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
-	}
-	if h.EmitContainerDeleted != nil {
-		h.EmitContainerDeleted(id)
-	}
-	if h.EmitChatsChanged != nil {
-		h.EmitChatsChanged()
 	}
 	deletionReconciler{
 		sp: h.ServiceProvider, tmpl: h.Tmpl, emitSessionChanged: h.EmitSessionChanged,

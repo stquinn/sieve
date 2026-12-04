@@ -2222,6 +2222,30 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
 // — goes away. Nothing here performs a deletion, so the handler must be
 // idempotent and must tolerate a tab the response's OOB editor swap already
 // tore down.
+describe('SieveWorkspace tab strip refresh (shell/workspace.js startTabbar)', () => {
+  // The strip shows which tabs are open and what each container is, so it refetches on the
+  // session topic and on a container-updated of a container one of its tabs shows; nothing
+  // else a container's write announces reaches it.
+  it('refetches on the session and on container-updated of a container a tab shows, and on nothing else', () => {
+    const w = new SieveWorkspace()
+    w.openTab('doc-a')
+    const load = vi.spyOn(w, 'loadTabs').mockReturnValue(Promise.resolve())
+    w.startTabbar()
+    load.mockClear()
+    const fire = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail }))
+
+    fire('sieve:container-updated', { uuid: 'doc-a', kind: 'buffer', name: 'Plans' })
+    expect(load).toHaveBeenCalledTimes(1)
+    fire('sieve:container-updated', { uuid: 'doc-elsewhere', kind: 'note', name: 'x' })
+    fire('sieve:container-updated', {})
+    fire('sieve:container-saved', { uuid: 'doc-a', kind: 'buffer', version: 3 })
+    fire('sieve:invalidate-notes')
+    expect(load).toHaveBeenCalledTimes(1)
+    fire('sieve:invalidate-session')
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bootEditorLifecycle)', () => {
   beforeEach(() => FakeSocket.reset())
 
@@ -2284,7 +2308,7 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
 
     document.dispatchEvent(new CustomEvent('sieve:container-deleted', { detail: {} }))
     document.dispatchEvent(new CustomEvent('sieve:container-deleted'))
-    document.dispatchEvent(new CustomEvent('sieve:invalidate-notes'))
+    document.dispatchEvent(new CustomEvent('sieve:invalidate-folders'))
     expect(closeTab).not.toHaveBeenCalled()
   })
 

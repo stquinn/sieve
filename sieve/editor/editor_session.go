@@ -3,6 +3,7 @@ package editor
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 
 	"sieve/logger"
@@ -64,6 +65,11 @@ type session interface {
 	// and false when the session keeps none.
 	version(es *EditorService) (int, bool)
 
+	// meta is the session's container's .meta (domain.Container.Meta), as a
+	// copy; nil for a node, which is no container, and for a container that no
+	// longer loads.
+	meta(es *EditorService) map[string]string
+
 	// close ends the session. reason names the flush in the log.
 	close(es *EditorService, reason string)
 
@@ -120,6 +126,13 @@ func (d documentSession) version(es *EditorService) (int, bool) {
 		return doc.Version(), true
 	}
 	return 0, false
+}
+
+func (d documentSession) meta(es *EditorService) map[string]string {
+	if doc, ok := d.stored(es); ok {
+		return maps.Clone(doc.Meta().All())
+	}
+	return nil
 }
 
 // stored is the document as stored now, and false when it does not load.
@@ -180,17 +193,29 @@ func (c chatSession) containerKind(*EditorService) string { return domain.ChatKi
 
 // name is the chat's name as stored now; "" when it no longer loads.
 func (c chatSession) name(es *EditorService) string {
+	if chat, ok := c.stored(es); ok {
+		return chat.Name()
+	}
+	return ""
+}
+
+func (c chatSession) meta(es *EditorService) map[string]string {
+	if chat, ok := c.stored(es); ok {
+		return chat.Meta().All()
+	}
+	return nil
+}
+
+// stored is the chat as stored now, and false when it does not load.
+func (c chatSession) stored(es *EditorService) (*domain.Chat, bool) {
 	es.mu.RLock()
 	chats := es.chats
 	es.mu.RUnlock()
 	if chats == nil {
-		return ""
+		return nil, false
 	}
 	chat, err := chats.Load(c.shadow.UUID)
-	if err != nil {
-		return ""
-	}
-	return chat.Name()
+	return chat, err == nil
 }
 
 // version is false: the session holds the chat's exchanges, not its version.
@@ -251,12 +276,14 @@ func (n notebookSession) name(*EditorService) string { return n.shadow.Name() }
 
 func (n notebookSession) version(*EditorService) (int, bool) { return n.shadow.Version(), true }
 
+func (n notebookSession) meta(*EditorService) map[string]string { return n.shadow.Meta() }
+
 func (n notebookSession) close(*EditorService, string) {}
 
 // reload loads the notebook through its service, has the shadow adopt it, and
-// tells each change Adopt returns, in its order: the notebook itself to the saved
-// notifier as the container updated, and a page to the client through the
-// lifecycle events a document's blocks take. Reloads of one session run one
+// tells each change of a page Adopt returns, in its order, to the client through
+// the lifecycle events a document's blocks take; the notebook's own .meta is
+// told by its service as it writes it. Reloads of one session run one
 // at a time, each loading after the last one told its changes.
 func (n notebookSession) reload(es *EditorService) error {
 	n.reloading.Lock()
@@ -273,8 +300,6 @@ func (n notebookSession) reload(es *EditorService) error {
 	}
 	for _, change := range changes {
 		switch change.Kind {
-		case block.NotebookItselfChanged:
-			es.notifyContainerUpdated(uuid)
 		case block.NotebookPageRemoved:
 			es.notifyBlockRemoved(uuid, change.PageID)
 		case block.NotebookPageCreated:
@@ -351,6 +376,8 @@ func (n *nodeSession) containerKind(*EditorService) string {
 func (n *nodeSession) name(*EditorService) string { return "" }
 
 func (n *nodeSession) version(*EditorService) (int, bool) { return 0, false }
+
+func (n *nodeSession) meta(*EditorService) map[string]string { return nil }
 
 func (n *nodeSession) close(*EditorService, string) {}
 

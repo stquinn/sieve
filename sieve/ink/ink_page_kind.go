@@ -10,7 +10,7 @@ import (
 	"sieve/sieve/ink/link"
 )
 
-// KindInkPage is the block kind of one page of a Digital Note: an entry of its note.pages.
+// KindInkPage is the block kind of one page of a Digital Note: an entry of its content file's pages.
 const KindInkPage = domain.PageKind
 
 // The attrs of a page that Sieve works out from the page rather than reads from the log. The

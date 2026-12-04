@@ -111,8 +111,8 @@ func (d *DocIndex) index(importPath string, p *doc.Package) {
 }
 
 // indexValues records each constant's doc AGAINST ITS VALUE, because that is
-// what the wire carries: the artifacts describe the topic "notes", never the
-// identifier TopicNotes. A constant whose own line carries the comment (the
+// what the wire carries: the artifacts describe the topic "session", never the
+// identifier TopicSession. A constant whose own line carries the comment (the
 // house style for a vocabulary block) keeps it in the spec's trailing comment,
 // so both positions are read.
 func (d *DocIndex) indexValues(importPath string, values []*doc.Value) {

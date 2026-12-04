@@ -3,7 +3,6 @@ package domain
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"strconv"
 	"strings"
@@ -66,17 +65,17 @@ func (n NamedBy) Kept() bool { return n != NamedByNamer }
 func (n NamedBy) Renamable() bool { return n != NamedByTablet }
 
 // NotebookMeta is a notebook as its .meta alone shows it, read without parsing
-// its content file: what it is called, who named it, its description and how far
-// it has been sent to its tablet. The tablet's title it falls back on is the face
-// key note_title. It is read-only: the map is the .meta it was given.
+// its content file: its facts (NotebookFacts), what it is called, who named it,
+// its description and how far it has been sent to its tablet. It is read-only:
+// the map is the .meta it was given.
 type NotebookMeta map[string]string
 
 // Name is what the notebook is called wherever it is shown: the name Sieve gave
 // it, when there is one, otherwise the title its tablet wrote.
-func (m NotebookMeta) Name() string { return m.name(m["note_title"]) }
+func (m NotebookMeta) Name() string { return m.name(m[metaKeyNoteTitle]) }
 
 // Called is Name, or UntitledNotebook when that is blank.
-func (m NotebookMeta) Called() string { return m.called(m["note_title"]) }
+func (m NotebookMeta) Called() string { return m.called(m[metaKeyNoteTitle]) }
 
 // NamedBy is who gives the notebook its name.
 func (m NotebookMeta) NamedBy() NamedBy { return NamedBy(m[MetaKeyNamedBy]) }
@@ -122,19 +121,86 @@ func (m NotebookMeta) Tags() []string {
 // not say.
 func (m NotebookMeta) Modified() time.Time { return NewDocumentMeta(m, nil).Modified() }
 
-// Created is when the notebook's note-header says it was created, its face's
+// Title is the title its tablet wrote, note_title.
+func (m NotebookMeta) Title() string { return m[metaKeyNoteTitle] }
+
+// Created is when the notebook's note-header says it was created, its
 // note_created; zero when that is not an RFC 3339 time.
 func (m NotebookMeta) Created() time.Time {
-	t, err := time.Parse(time.RFC3339, m["note_created"])
+	t, err := time.Parse(time.RFC3339, m[metaKeyNoteCreated])
 	if err != nil {
 		return time.Time{}
 	}
 	return t
 }
 
-// SyncedSeq is the seq of the tablet's log the face says the notebook is synced
-// to, its note_synced_seq; 0 when it says none.
-func (m NotebookMeta) SyncedSeq() uint32 { return m.seq("note_synced_seq") }
+// CreatedText is note_created as written: RFC 3339, "" before any header.
+func (m NotebookMeta) CreatedText() string { return m[metaKeyNoteCreated] }
+
+// PageAspect is its pages' width over height, its note_page_aspect; 0 when that
+// is no number.
+func (m NotebookMeta) PageAspect() float64 {
+	aspect, _ := strconv.ParseFloat(m[metaKeyNotePageAspect], 64)
+	return aspect
+}
+
+// Template is the template its pages are drawn with, its note_template; nil
+// for none, and when that is not the JSON of a template.
+func (m NotebookMeta) Template() *NotebookTemplate {
+	var template *NotebookTemplate
+	if err := json.Unmarshal([]byte(m[metaKeyNoteTemplate]), &template); err != nil {
+		return nil
+	}
+	return template
+}
+
+// Device is the device it was written on: note_device, note_device_id and
+// note_device_model.
+func (m NotebookMeta) Device() NotebookDevice {
+	return NotebookDevice{ID: m[metaKeyNoteDeviceID], Name: m[metaKeyNoteDevice], Model: m[metaKeyNoteDeviceModel]}
+}
+
+// Properties are its note's properties, its note_properties; empty, never nil,
+// when it holds none or that is not their JSON.
+func (m NotebookMeta) Properties() map[string][]string {
+	props := map[string][]string{}
+	if err := json.Unmarshal([]byte(m[metaKeyNoteProperties]), &props); err != nil || props == nil {
+		return map[string][]string{}
+	}
+	return props
+}
+
+// Type is its type property, note_type; "" when it has not exactly one.
+func (m NotebookMeta) Type() string { return m[metaKeyNoteType] }
+
+// Period is its period property when that is a YYYY-MM month, note_period;
+// "" otherwise.
+func (m NotebookMeta) Period() string { return m[metaKeyNotePeriod] }
+
+// SourceID is the companion's id of the note, note_source_id.
+func (m NotebookMeta) SourceID() string { return m[metaKeyNoteSourceID] }
+
+// Companion is the identity of the companion it came from, note_companion; ""
+// for none.
+func (m NotebookMeta) Companion() string { return m[metaKeyNoteCompanion] }
+
+// SyncedSeq is the seq of the tablet's log its facts describe, its
+// note_synced_seq; 0 when it says none.
+func (m NotebookMeta) SyncedSeq() uint32 { return m.seq(metaKeyNoteSyncedSeq) }
+
+// SourceAsset is the address of its source asset, note_source_asset; "" when
+// it names none.
+func (m NotebookMeta) SourceAsset() string { return m[metaKeyNoteSourceAsset] }
+
+// PageCount is how many page entries its content file holds, its note_pages; 0
+// when it does not say.
+func (m NotebookMeta) PageCount() int {
+	pages, _ := strconv.Atoi(m[metaKeyNotePages])
+	return pages
+}
+
+// Whiteboard is whether one of its pages is unbounded, its note_whiteboard.
+func (m NotebookMeta) Whiteboard() bool { return m[metaKeyNoteWhiteboard] == "true" }
 
 // Titled is m as it shows a notebook whose tablet's title is title: a copy whose
 // note_title is title, so Name and Called fall back on it.
@@ -143,15 +209,15 @@ func (m NotebookMeta) Titled(title string) NotebookMeta {
 	if titled == nil {
 		titled = NotebookMeta{}
 	}
-	titled["note_title"] = title
+	titled[metaKeyNoteTitle] = title
 	return titled
 }
 
 // Lifted is m with note_whiteboard read from the notebook load gives when m lacks
-// it: a face saved before that key was written. m itself is returned when it has
+// it: a .meta written before that key was. m itself is returned when it has
 // note_whiteboard, and when load fails.
 func (m NotebookMeta) Lifted(load func() (*Notebook, error)) NotebookMeta {
-	if _, ok := m["note_whiteboard"]; ok {
+	if _, ok := m[metaKeyNoteWhiteboard]; ok {
 		return m
 	}
 	nb, err := load()
@@ -159,7 +225,7 @@ func (m NotebookMeta) Lifted(load func() (*Notebook, error)) NotebookMeta {
 		return m
 	}
 	lifted := maps.Clone(m)
-	lifted["note_whiteboard"] = nb.Face()["note_whiteboard"]
+	lifted[metaKeyNoteWhiteboard] = nb.PageCounts()[metaKeyNoteWhiteboard]
 	return lifted
 }
 
@@ -194,16 +260,15 @@ func (m NotebookMeta) seq(key string) uint32 {
 	return uint32(seq)
 }
 
-// Notebook is a notebook of Digital Ink: its own facts and its pages, each a
-// block of PageKind, in order. Its facts are the map its content file holds
-// beside its pages: the tablet's title, the note's header without its pages
-// (note), the device, the companion, the source and how far it is synced. A page
-// holds its entry's map as its attrs, its transcript among them as elements
-// (SieveBlock.Elements).
+// Notebook is a notebook of Digital Ink: its .meta and its pages, each a block
+// of PageKind, in order. What it is (its facts: its tablet's title, its
+// note-header, its device, where its log comes from and how far it is synced)
+// is held in its .meta and read through NotebookMeta. A page holds its entry's
+// map as its attrs, its transcript among them as elements (SieveBlock.Elements).
 //
 // A notebook is a container, not a block: a sibling of Chat and Document over
-// store.MetaStorable, written by its service alone, whose content file is a
-// notebook's own YAML (block.NotebookCodec). It holds every page entry as
+// store.MetaStorable, written by its service alone, whose content file holds
+// its page entries alone (block.NotebookCodec). It holds every page entry as
 // stored, so each is written back; one whose id is not a valid UUID, is the nil
 // UUID or repeats an earlier one's is not one of its Pages.
 //
@@ -211,25 +276,31 @@ func (m NotebookMeta) seq(key string) uint32 {
 // been passed to NotebookService.Save.
 type Notebook struct {
 	storable store.MetaStorable
-	facts    map[string]interface{}
+	// meta is the notebook's .meta as it was read, with the facts set since laid
+	// over it.
+	meta map[string]string
+	// set are the facts set since the notebook was read (SetFacts).
+	set map[string]string
 	// entries are the page entries as stored, in order.
 	entries []SieveBlock
 	// pages are the indexes in entries of the pages.
 	pages []int
 }
 
-// NewNotebook pairs a notebook's storable with its facts and its page entries,
-// in order, already parsed out of its body. The facts' id is pinned to the
-// storable's key. ms may be nil for a notebook not yet stored: it then has no
-// uuid, .meta, version or assets, and answers its facts, pages and face.
-func NewNotebook(ms store.MetaStorable, facts map[string]interface{}, pages []SieveBlock) *Notebook {
-	n := &Notebook{storable: ms}
-	n.Rebuild(facts, pages)
+// NewNotebook pairs a notebook's storable with the .meta it is read with and its
+// page entries, in order, already parsed out of its body. ms may be nil for a
+// notebook not yet stored: it then has no uuid, version or assets. The notebook
+// keeps meta and pages as copies.
+func NewNotebook(ms store.MetaStorable, meta map[string]string, pages []SieveBlock) *Notebook {
+	n := &Notebook{storable: ms, meta: maps.Clone(meta), set: map[string]string{}}
+	if n.meta == nil {
+		n.meta = map[string]string{}
+	}
+	n.Rebuild(pages)
 	return n
 }
 
-// UUID is the notebook's identity, and the id its facts hold; "" for a notebook
-// not yet stored.
+// UUID is the notebook's identity; "" for a notebook not yet stored.
 func (n *Notebook) UUID() string {
 	if n.storable == nil {
 		return ""
@@ -240,43 +311,64 @@ func (n *Notebook) UUID() string {
 // ContainerKind is NotebookKind.
 func (n *Notebook) ContainerKind() string { return NotebookKind }
 
-// Title is the title the notebook's tablet wrote, its title fact; "" when it
+// Title is the title the notebook's tablet wrote (NotebookMeta.Title); "" when it
 // wrote none.
-func (n *Notebook) Title() string { return n.fact("title") }
+func (n *Notebook) Title() string { return n.meta[metaKeyNoteTitle] }
 
-// Meta is the notebook as its .meta shows it.
-func (n *Notebook) Meta() NotebookMeta {
-	if n.storable == nil {
-		return nil
-	}
-	return NotebookMeta(n.storable.Meta())
+// NotebookMeta is the notebook as its .meta shows it, the facts set since it was
+// read included, as a copy.
+func (n *Notebook) NotebookMeta() NotebookMeta { return maps.Clone(n.meta) }
+
+// Meta is NotebookMeta as a DocumentMeta, over a copy: setting it changes nothing
+// the notebook holds.
+func (n *Notebook) Meta() DocumentMeta {
+	return NewDocumentMeta(maps.Clone(n.meta), func(map[string]string) {})
 }
+
+// SetFacts lays facts, .meta values such as NotebookFacts.Meta writes, over the
+// notebook's .meta, key by key. The change is local until
+// NotebookService.Update or Save writes the .meta.
+func (n *Notebook) SetFacts(facts map[string]string) {
+	maps.Copy(n.meta, facts)
+	maps.Copy(n.set, facts)
+}
+
+// SetSyncedSeq sets the seq of its log its facts describe, its note_synced_seq,
+// and no other fact, as SetFacts does.
+func (n *Notebook) SetSyncedSeq(seq uint32) {
+	n.SetFacts(map[string]string{metaKeyNoteSyncedSeq: strconv.FormatUint(uint64(seq), 10)})
+}
+
+// FactsSet are the facts set since the notebook was read, as a copy.
+func (n *Notebook) FactsSet() map[string]string { return maps.Clone(n.set) }
 
 // Name is what the notebook is called: the name Sieve gave it, otherwise its
 // Title, otherwise UntitledNotebook.
-func (n *Notebook) Name() string { return n.Meta().called(n.Title()) }
+func (n *Notebook) Name() string { return NotebookMeta(n.meta).Called() }
 
 // AIAbilities are the ability words of what an AI can do with a notebook:
 // transcribe its pages, and name and summarise it.
 func (n *Notebook) AIAbilities() []string { return []string{AbilityTranscribe, AbilityDescribe} }
 
 // Summary is its description's summary (NotebookMeta.Summary).
-func (n *Notebook) Summary() string { return n.Meta().Summary() }
+func (n *Notebook) Summary() string { return NotebookMeta(n.meta).Summary() }
 
 // NamedBy is who gives the notebook its name (NotebookMeta.NamedBy).
-func (n *Notebook) NamedBy() NamedBy { return n.Meta().NamedBy() }
+func (n *Notebook) NamedBy() NamedBy { return NotebookMeta(n.meta).NamedBy() }
 
 // Description is the description its .meta holds (NotebookMeta.Description).
-func (n *Notebook) Description() (NoteMetadata, uint32, bool) { return n.Meta().Description() }
+func (n *Notebook) Description() (NoteMetadata, uint32, bool) {
+	return NotebookMeta(n.meta).Description()
+}
 
 // DescribedSeq is the seq its description is of (NotebookMeta.DescribedSeq).
-func (n *Notebook) DescribedSeq() uint32 { return n.Meta().DescribedSeq() }
+func (n *Notebook) DescribedSeq() uint32 { return NotebookMeta(n.meta).DescribedSeq() }
 
 // SentSeq is the seq last sent to its tablet (NotebookMeta.SentSeq).
-func (n *Notebook) SentSeq() uint32 { return n.Meta().SentSeq() }
+func (n *Notebook) SentSeq() uint32 { return NotebookMeta(n.meta).SentSeq() }
 
 // Unsent is whether its description is unsent (NotebookMeta.Unsent).
-func (n *Notebook) Unsent() bool { return n.Meta().Unsent() }
+func (n *Notebook) Unsent() bool { return NotebookMeta(n.meta).Unsent() }
 
 // Pages are the notebook's pages in order. The slice is a copy; each page
 // shares its attrs with the entry the notebook holds.
@@ -305,10 +397,6 @@ func (n *Notebook) Page(id string) (SieveBlock, bool) {
 // entry shares its attrs with the notebook's.
 func (n *Notebook) Entries() []SieveBlock { return append([]SieveBlock(nil), n.entries...) }
 
-// Facts are the notebook's own facts, without its pages, as a copy of the top
-// level. Its id is its uuid.
-func (n *Notebook) Facts() map[string]interface{} { return maps.Clone(n.facts) }
-
 // EditPage applies edit to the page whose id is id, in place, so what edit
 // writes is what the notebook holds; the page keeps its id whatever edit does.
 // It reports whether the notebook holds the page; a page it does not hold is not
@@ -324,18 +412,10 @@ func (n *Notebook) EditPage(id string, edit func(*SieveBlock)) bool {
 	return true
 }
 
-// Rebuild makes facts the notebook's own facts, its id pinned to its uuid, and
-// pages, in order, its whole list of page entries. facts must not hold the
-// pages. The notebook keeps facts' top level and pages' slice as copies, and
-// shares their values. The change is local until NotebookService.Save.
-func (n *Notebook) Rebuild(facts map[string]interface{}, pages []SieveBlock) {
-	n.facts = maps.Clone(facts)
-	if n.facts == nil {
-		n.facts = map[string]interface{}{}
-	}
-	if n.storable != nil {
-		n.facts["id"] = n.storable.Key()
-	}
+// Rebuild makes pages, in order, the notebook's whole list of page entries. The
+// notebook keeps pages' slice as a copy, and shares their attrs. The change is
+// local until NotebookService.Save.
+func (n *Notebook) Rebuild(pages []SieveBlock) {
 	n.entries = append([]SieveBlock(nil), pages...)
 	n.pages = n.pages[:0]
 	seen := make(map[string]bool, len(n.entries))
@@ -349,58 +429,28 @@ func (n *Notebook) Rebuild(facts map[string]interface{}, pages []SieveBlock) {
 	}
 }
 
-// Face is what the notebook shows in its .meta, so a listing reads it without
-// its content file: note_title, its Title; note_created, the header's created
-// time (RFC 3339, "" before any header); note_pages, how many page entries it
-// holds; note_whiteboard, whether one is PageBoundsUnbounded; note_device and
-// note_device_id, the device's name and id; note_source, "strokes";
-// note_source_id, note_companion and note_synced_seq, its provenance;
-// note_type, its type property, and note_period, its period property when that
-// is a YYYY-MM month, each "" otherwise; note_properties, all its properties as
-// one JSON object, keys ascending, {} for none. Every one of those keys is
-// written for every notebook, so a property removed leaves no stale value. A
-// diary also carries MetaKeyNamedBy NamedByTablet; no other notebook carries
-// MetaKeyNamedBy in its face, so the face never replaces who named it.
-func (n *Notebook) Face() map[string]string {
-	note, _ := n.facts["note"].(map[string]interface{})
-	device, _ := n.facts["note_device"].(map[string]interface{})
-	deviceName, _ := device["name"].(string)
-	deviceID, _ := device["id"].(string)
-	created, _ := note["created"].(string)
-	props := n.properties(note)
-	propsJSON, _ := json.Marshal(props)
+// PageCounts are the .meta values read off the notebook's page entries, written
+// with its content file so a listing need not parse it: note_pages, how many
+// page entries it holds, and note_whiteboard, whether one is
+// PageBoundsUnbounded.
+func (n *Notebook) PageCounts() map[string]string {
 	whiteboard := false
 	for _, entry := range n.entries {
 		if entry.Attrs["bounds"] == PageBoundsUnbounded {
 			whiteboard = true
 		}
 	}
-	face := map[string]string{
-		"note_title":      n.Title(),
-		"note_created":    created,
-		"note_pages":      strconv.Itoa(len(n.entries)),
-		"note_device":     deviceName,
-		"note_source":     "strokes",
-		"note_source_id":  n.fact("note_source_id"),
-		"note_companion":  n.fact("note_companion"),
-		"note_synced_seq": fmt.Sprint(n.facts["note_synced_seq"]),
-		"note_whiteboard": strconv.FormatBool(whiteboard),
-		"note_device_id":  deviceID,
-		"note_type":       n.property(props, "type"),
-		"note_period":     n.period(props),
-		"note_properties": string(propsJSON),
+	return map[string]string{
+		metaKeyNotePages:      strconv.Itoa(len(n.entries)),
+		metaKeyNoteWhiteboard: strconv.FormatBool(whiteboard),
 	}
-	if n.property(props, "type") == notebookDiaryType {
-		face[MetaKeyNamedBy] = string(NamedByTablet)
-	}
-	return face
 }
 
 // Version is the store's version of the notebook's last save.
-func (n *Notebook) Version() int { return metaInt(n.Meta(), "version") }
+func (n *Notebook) Version() int { return metaInt(n.meta, "version") }
 
 // Modified is when the notebook was last saved; zero when its .meta does not say.
-func (n *Notebook) Modified() time.Time { return metaTime(n.Meta(), "modified") }
+func (n *Notebook) Modified() time.Time { return metaTime(n.meta, "modified") }
 
 // Storable returns the underlying MetaStorable for direct Store operations; nil
 // for a notebook not yet stored.
@@ -416,12 +466,12 @@ func (n *Notebook) Assets() []store.Storable {
 }
 
 // HeldAssets are the keys of the assets the notebook holds itself rather than
-// through a page: its source, the tablet's log its source fact addresses, in any
-// spelling ResolveAssetReference reads. None when it names no source, or one in
-// another container.
+// through a page: its source, the tablet's log its .meta addresses
+// (NotebookMeta.SourceAsset), in any spelling ResolveAssetReference reads. None
+// when it names no source, or one in another container.
 func (n *Notebook) HeldAssets() []string {
 	self := NewContainerAddress(n.UUID())
-	addr, err := ResolveAssetReference(strings.TrimSpace(n.fact("source")), self)
+	addr, err := ResolveAssetReference(strings.TrimSpace(NotebookMeta(n.meta).SourceAsset()), self)
 	if err != nil || addr.Container != self.Container || addr.Leaf == "" {
 		return nil
 	}
@@ -436,43 +486,4 @@ func (n *Notebook) pageAt(id string) (int, bool) {
 		}
 	}
 	return 0, false
-}
-
-// fact is the string fact under key; "" when it is absent or not a string.
-func (n *Notebook) fact(key string) string {
-	s, _ := n.facts[key].(string)
-	return s
-}
-
-// properties are the note's properties as note holds them, each key with its
-// string values; empty, never nil, when it holds none.
-func (n *Notebook) properties(note map[string]interface{}) map[string][]string {
-	held, _ := note["properties"].(map[string]interface{})
-	props := map[string][]string{}
-	for key, v := range held {
-		list, _ := v.([]interface{})
-		for _, value := range list {
-			if text, ok := value.(string); ok {
-				props[key] = append(props[key], text)
-			}
-		}
-	}
-	return props
-}
-
-// property is key's value in props when it holds exactly one, otherwise "".
-func (n *Notebook) property(props map[string][]string, key string) string {
-	if values := props[key]; len(values) == 1 {
-		return values[0]
-	}
-	return ""
-}
-
-// period is props' period when it is a YYYY-MM month, otherwise "".
-func (n *Notebook) period(props map[string][]string) string {
-	period := n.property(props, "period")
-	if _, err := time.Parse("2006-01", period); err != nil {
-		return ""
-	}
-	return period
 }

@@ -1,5 +1,6 @@
 // Package watcher watches the store's notes directory tree for filesystem
-// changes (e.g. external edits or sync) and fires a debounced callback.
+// changes (e.g. external edits or sync) and fires a debounced callback with the
+// paths that changed.
 package watcher
 
 import (
@@ -16,18 +17,21 @@ import (
 )
 
 // NotesWatcher watches a directory tree for filesystem changes and calls
-// notify (debounced) whenever a relevant change occurs.
+// notify (debounced) whenever a relevant change occurs, with every path that
+// changed since the last call, each once, in the order first seen.
 type NotesWatcher struct {
 	fw     *fsnotify.Watcher
 	mu     sync.Mutex
 	timer  *time.Timer
-	notify func()
+	paths  []string
+	seen   map[string]bool
+	notify func(paths []string)
 	done   chan struct{}
 }
 
 // New starts a NotesWatcher rooted at root, invoking notify (debounced) on
-// every relevant filesystem change.
-func New(root string, notify func()) (*NotesWatcher, error) {
+// every relevant filesystem change with the paths that changed.
+func New(root string, notify func(paths []string)) (*NotesWatcher, error) {
 	fw, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, err
@@ -36,6 +40,7 @@ func New(root string, notify func()) (*NotesWatcher, error) {
 	w := &NotesWatcher{
 		fw:     fw,
 		notify: notify,
+		seen:   map[string]bool{},
 		done:   make(chan struct{}),
 	}
 
@@ -81,7 +86,7 @@ func (w *NotesWatcher) run() {
 					_ = w.addRecursive(event.Name)
 				}
 			}
-			w.schedule()
+			w.schedule(event.Name)
 
 		case err, ok := <-w.fw.Errors:
 			if !ok {
@@ -92,11 +97,16 @@ func (w *NotesWatcher) run() {
 	}
 }
 
-// schedule debounces the notify call — coalesces rapid bursts of events
-// (e.g. an editor writing multiple temp files) into a single callback.
-func (w *NotesWatcher) schedule() {
+// schedule records path and debounces the notify call — coalesces rapid bursts
+// of events (e.g. an editor writing multiple temp files) into a single callback
+// carrying every path the burst touched.
+func (w *NotesWatcher) schedule(path string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if !w.seen[path] {
+		w.seen[path] = true
+		w.paths = append(w.paths, path)
+	}
 	if w.timer != nil {
 		w.timer.Reset(350 * time.Millisecond)
 		return
@@ -104,8 +114,10 @@ func (w *NotesWatcher) schedule() {
 	w.timer = time.AfterFunc(350*time.Millisecond, func() {
 		w.mu.Lock()
 		w.timer = nil
+		paths := w.paths
+		w.paths, w.seen = nil, map[string]bool{}
 		w.mu.Unlock()
-		w.notify()
+		w.notify(paths)
 	})
 }
 

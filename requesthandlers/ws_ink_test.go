@@ -903,7 +903,7 @@ func TestWS_Ink_NoPathOfALiveTabAsksTheStoreForIt(t *testing.T) {
 	}
 	r := chi.NewRouter()
 	(&NoteHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
-	(&MetaHandler{ServiceProvider: w.sp, Tmpl: tmpl, EmitNotesChanged: func() {}}).RegisterPaths(r)
+	(&MetaHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&TabHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&SideBarHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&InkHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
@@ -1337,7 +1337,7 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := chi.NewRouter()
-	(&MetaHandler{ServiceProvider: w.sp, Tmpl: tmpl, EmitNotesChanged: func() {}}).RegisterPaths(r)
+	(&MetaHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
 	views := httptest.NewServer(r)
 	defer views.Close()
 	if err := w.sp.State.SaveSession(domain.Session{Tabs: []domain.Tab{
@@ -1360,7 +1360,7 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 	button := `hx-post="/api/ink/notes/` + note + `/describe"
       hx-target="this"
       hx-swap="none"`
-	refresh := `hx-get="/ui/views/meta?uuid=` + note + `&tab=meta" hx-trigger="sieve:invalidate-ink from:document" hx-target="#htmx-meta-panel"`
+	refresh := metaRefresh(note, true)
 	unnamed := panel(note, "history")
 	for _, want := range []string{row("Name", "Ideas"), row("Keywords", "—"), row("Categories", "—"), row("Pages", "1"),
 		row("Synced to", fmt.Sprintf("seq %d", len(records))), row("Described as of", "not yet named"), note, button,
@@ -1657,7 +1657,7 @@ func TestWS_InkPage_AnswersWithTheDrawingKeptWhileTheNoteStands(t *testing.T) {
 }
 
 // A notebook opens as its pages in its order, any number of them, none included: the load answer names the
-// notebook's own kind and carries its own attrs, the note without its pages.
+// notebook's own kind and carries its .meta, its facts among it.
 func TestWS_Load_ANotebookOpensAsItsPages(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -1687,11 +1687,10 @@ func TestWS_Load_ANotebookOpensAsItsPages(t *testing.T) {
 				}
 				pages = append(pages, fmt.Sprint(blk["id"]))
 			}
-			attrs, _ := reply["attrs"].(map[string]interface{})
-			note, _ := attrs["note"].(map[string]interface{})
+			meta, _ := reply["meta"].(map[string]interface{})
 			if reply["kind"] != ink.KindDigitalNote || reply["uuid"] != w.container() || !slices.Equal(pages, tc.pages) ||
-				attrs["title"] != "Ideas" || note == nil || note["pages"] != nil {
-				t.Errorf("load answered kind %v, pages %v, attrs %v", reply["kind"], pages, attrs)
+				meta["note_title"] != "Ideas" || meta["note_pages"] != fmt.Sprint(len(tc.pages)) {
+				t.Errorf("load answered kind %v, pages %v, meta %v", reply["kind"], pages, meta)
 			}
 		})
 	}

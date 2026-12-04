@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"maps"
 
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
@@ -236,13 +237,12 @@ func NewInvalidateFrame(topic Topic) InvalidateFrame {
 // ContainerDeletedFrame is NEWS, not an instruction: the container it names is
 // already gone from the store, and every workspace socket hears so. A client
 // RECONCILES against it — drops whatever it still holds for that uuid (its tab
-// bookkeeping, its editor, that editor's document socket) — rather than being
-// asked to perform a deletion of its own.
+// bookkeeping, its editor, that editor's document socket) and refetches the
+// views that list containers of its kind — rather than being asked to perform a
+// deletion of its own.
 //
 // Acting on it is IDEMPOTENT: a client that never held the container does
 // nothing, and one that hears the same news twice does nothing the second time.
-// It carries a uuid rather than a topic, because what went stale is the client's
-// own state and not a view to refetch.
 //
 // It is emitted BEFORE the deleting request renders its response, so on loopback
 // a client normally tears its editor down first and the response's out-of-band
@@ -250,63 +250,70 @@ func NewInvalidateFrame(topic Topic) InvalidateFrame {
 type ContainerDeletedFrame struct {
 	Type string `json:"type"`
 	UUID string `json:"uuid" doc:"the container that no longer exists"`
+	Kind string `json:"kind" doc:"the kind the container was: note | buffer | chat | digital-note | ink-live"`
 }
 
 // NewContainerDeletedFrame builds the reconciliation broadcast for one container.
-func NewContainerDeletedFrame(uuid string) ContainerDeletedFrame {
-	return ContainerDeletedFrame{Type: TypeContainerDeleted, UUID: uuid}
+func NewContainerDeletedFrame(uuid, kind string) ContainerDeletedFrame {
+	return ContainerDeletedFrame{Type: TypeContainerDeleted, UUID: uuid, Kind: kind}
 }
 
-// ContainerSavedFrame is NEWS: the container it names has just reached disk, and
-// every workspace socket hears so. A client holding an editor for that uuid
-// clears its dirty state; one that does not, does nothing.
+// ContainerSavedFrame is NEWS: the CONTENT of the container it names has just
+// reached disk, and every workspace socket hears so. A client holding an editor
+// for that uuid clears its dirty state; a view listing containers of its kind
+// refetches; anything else does nothing. A write of the container's .meta alone
+// is never a save: it is a ContainerUpdatedFrame.
 //
-// It is the ONE saved-signal and every writer publishes it — the explicit flush,
-// the debounce autosave, a finished job's write, the prompt pseudo-document's
-// HTTP save. It names its uuid because the workspace channel is bound to the
-// window, not to a document.
+// The container's service raises it at its write, whoever asked for the write;
+// the prompt pseudo-document's HTTP save raises it too. A write the file
+// watcher sees behind the app's back raises it for the container whose content
+// file changed. A version is announced once: a second sighting of a version
+// already announced is not sent.
 //
 // Version makes the fact ORDERABLE: the store stamps a strictly increasing
-// version on every write, so a listener can tell a save newer than the state it
-// knew from a debounce write already in flight. A container with no version
-// history reports 0, and a real document's first save is version 1.
+// version on every content write, so a listener can tell a save newer than the
+// state it knew from a debounce write already in flight. A container with no
+// version history reports 0, and a real document's first save is version 1.
 //
 // A FAILED save emits nothing — the document simply stays dirty, and the server
 // logs the reason.
 type ContainerSavedFrame struct {
 	Type    string `json:"type"`
 	UUID    string `json:"uuid" doc:"the container whose content just reached disk"`
+	Kind    string `json:"kind" doc:"the container's kind: note | buffer | chat | digital-note | prompt"`
 	Version int    `json:"version" doc:"the document version this save produced; 0 when the container keeps no version history"`
 }
 
 // NewContainerSavedFrame builds the saved broadcast for one container.
-func NewContainerSavedFrame(uuid string, version int) ContainerSavedFrame {
-	return ContainerSavedFrame{Type: TypeContainerSaved, UUID: uuid, Version: version}
+func NewContainerSavedFrame(uuid, kind string, version int) ContainerSavedFrame {
+	return ContainerSavedFrame{Type: TypeContainerSaved, UUID: uuid, Kind: kind, Version: version}
 }
 
 // ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it
-// now stands — its kind, what it is called, what it is about and its own attrs.
-// It names no block and carries none of the container's content. Every
-// workspace socket hears it whenever any of those changes: a rename, a buffer
-// filed into a note, a new summary, a notebook's own facts.
+// now stands — its kind, what it is called and its .meta, which holds what it is
+// about and, for a notebook, its facts. It names no block and carries none of
+// the container's content. Every workspace socket hears it whenever any of
+// those changes, and when the container is made: a create, a rename, a buffer
+// filed into a note, a note moved to another folder, a new summary, a
+// notebook's facts. A view listing containers of its kind refetches on it.
 //
-// A holder REPLACES what it has with it, so a fact this frame leaves out is a
-// fact the container no longer has. A client that shows nothing of the uuid
-// does nothing. It is not ordered with any document channel's frames.
+// A holder REPLACES what it has with it, so a key this frame leaves out is a
+// key the container's .meta no longer holds. A client that shows nothing of the
+// uuid does nothing. It is not ordered with any document channel's frames.
 type ContainerUpdatedFrame struct {
-	Type    string                 `json:"type"`
-	UUID    string                 `json:"uuid" doc:"the container"`
-	Kind    string                 `json:"kind" doc:"the container's own noun: note | buffer | chat | digital-note"`
-	Name    string                 `json:"name" doc:"what the container is called now; empty when it has no name"`
-	Summary string                 `json:"summary,omitempty" doc:"what the container is about; absent when nothing has said"`
-	Attrs   map[string]interface{} `json:"attrs,omitempty" doc:"the container's own attrs, without its blocks; absent for a container that has none"`
+	Type    string            `json:"type"`
+	UUID    string            `json:"uuid" doc:"the container"`
+	Kind    string            `json:"kind" doc:"the container's own noun: note | buffer | chat | digital-note"`
+	Name    string            `json:"name" doc:"what the container is called now; empty when it has no name"`
+	Meta    map[string]string `json:"meta" doc:"the container's whole .meta, the store's own keys (uuid, version, modified, type) included, as strings"`
+	Created bool              `json:"created,omitempty" doc:"true on the write that made the container; omitted otherwise"`
 }
 
-// NewContainerUpdatedFrame builds the broadcast of what c now is, its own attrs
-// being attrs, nil for a container that has none.
-func NewContainerUpdatedFrame(c domain.Container, attrs map[string]interface{}) ContainerUpdatedFrame {
+// NewContainerUpdatedFrame builds the broadcast of what c now is; created is
+// true when the write it follows made c.
+func NewContainerUpdatedFrame(c domain.Container, created bool) ContainerUpdatedFrame {
 	return ContainerUpdatedFrame{Type: TypeContainerUpdated, UUID: c.UUID(), Kind: c.ContainerKind(),
-		Name: c.Name(), Summary: c.Summary(), Attrs: attrs}
+		Name: c.Name(), Meta: maps.Clone(c.Meta().All()), Created: created}
 }
 
 // JobsSnapshot is every job the UI can see, in insertion order.

@@ -38,7 +38,7 @@ Subprotocol: `fixture.v1`.
 
 | Topic | Meaning |
 |---|---|
-| `notes` |  |
+| `session` |  |
 
 ## Frame reference
 

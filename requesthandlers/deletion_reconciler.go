@@ -24,13 +24,13 @@ type deletionReconciler struct {
 	sp                 *sieve.ServiceProvider
 	tmpl               *template.Template
 	emitSessionChanged func()
-	emitNotesChanged   func()
 }
 
 // reconcile finishes a deletion whose documents are already gone from the store:
-// it prunes the session of every deleted uuid, announces the two subjects the
-// deletion changed, and writes the workspace — the tab strip as the body, with
-// the sidebar and the new active tab's editor riding along out-of-band.
+// it prunes the session of every deleted uuid, announces that the session's
+// tabs changed, and writes the workspace — the tab strip as the body, with the
+// sidebar and the new active tab's editor riding along out-of-band. The
+// deletion itself was announced by the service that deleted.
 //
 // It is terminal: the response is written here, so a template failure is
 // reported and nothing follows.
@@ -39,9 +39,6 @@ func (d deletionReconciler) reconcile(w http.ResponseWriter, deleted ...string) 
 
 	if d.emitSessionChanged != nil {
 		d.emitSessionChanged()
-	}
-	if d.emitNotesChanged != nil {
-		d.emitNotesChanged()
 	}
 
 	w.Header().Set("Cache-Control", "no-store")

@@ -35,20 +35,39 @@ func notebooksOver(t *testing.T, st *filestore.FileStore) *services.NotebookServ
 	return notebooks
 }
 
-// notebookFacts are the facts of a notebook titled title, from companion's note,
-// with the note properties props (none when nil), as its tablet's header gives them.
-func notebookFacts(title, companion string, props map[string]interface{}) func(uuid string) map[string]interface{} {
-	return func(uuid string) map[string]interface{} {
-		note := map[string]interface{}{"created": "2023-11-14T22:13:20Z", "pageAspect": 0.75, "template": nil}
-		if props != nil {
-			note["properties"] = props
-		}
-		return map[string]interface{}{
-			"title": title, "note": note, "note_companion": companion, "note_source_id": "019a0000-0000-7000-8000-0000000000a0",
-			"note_synced_seq": 0, "note_device": map[string]interface{}{"id": "device-id", "name": "Note Air 2"},
-			"source": domain.NewLeafAddress(uuid, "strokes.jsonl").String(),
-		}
+// notebookFacts are the facts, as .meta values, of a notebook titled title, from
+// companion's note, with the note properties props, as its tablet's header gives
+// them.
+func notebookFacts(title, companion string, props map[string][]string) func(uuid string) map[string]string {
+	return func(uuid string) map[string]string {
+		return domain.NotebookFacts{Title: title, Created: "2023-11-14T22:13:20Z", PageAspect: 0.75, Properties: props,
+			Device: domain.NotebookDevice{ID: "device-id", Name: "Note Air 2"}, Companion: companion,
+			SourceID: "019a0000-0000-7000-8000-0000000000a0", Source: domain.NewLeafAddress(uuid, "strokes.jsonl").String()}.Meta()
 	}
+}
+
+// legacyNotebook stores, in domain.DigitalInk, a notebook whose content file is
+// the legacy golden of that name, its facts beside its pages, and whose .meta is
+// meta beside its uuid and kind; it returns its uuid.
+func legacyNotebook(t *testing.T, st *filestore.FileStore, golden string, meta map[string]string) string {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join("..", "block", "testdata", "notebooks", "legacy", golden+".block"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	uuid := ident.New()
+	stored := map[string]string{"uuid": uuid, store.MetaKeyKind: domain.NotebookKind}
+	for k, v := range meta {
+		stored[k] = v
+	}
+	if err := st.PrepareCategory(domain.DigitalInk); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateTyped(domain.DigitalInk, uuid, store.TypeBlock, stored,
+		[]byte(strings.ReplaceAll(string(body), "019a0000-0000-7000-8000-0000000000f0", uuid))); err != nil {
+		t.Fatal(err)
+	}
+	return uuid
 }
 
 // notebookPage is a page entry with a fresh id and bounds.
@@ -68,8 +87,9 @@ func contentFile(t *testing.T, st *filestore.FileStore, uuid string) string {
 	return string(raw)
 }
 
-// A notebook is born in domain.DigitalInk with no pages, its facts' id its uuid
-// and its face in its .meta; it is saved with its pages and keeps no history; a
+// A notebook is born in domain.DigitalInk with no pages and its facts in its
+// .meta, its content file holding its empty list of pages alone; it is saved with
+// its pages and keeps no history; a
 // fresh store reads it, its pages in order and its assets; and Delete takes all
 // of it.
 func TestNotebookService_CreateSaveLoadDelete(t *testing.T) {
@@ -80,14 +100,15 @@ func TestNotebookService_CreateSaveLoadDelete(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	uuid := nb.UUID()
-	if !ident.Valid(uuid) || nb.Facts()["id"] != uuid || len(nb.Pages()) != 0 || nb.Name() != "Ideas" {
-		t.Fatalf("created %s: facts %v, pages %v, called %q", uuid, nb.Facts(), nb.Pages(), nb.Name())
+	if !ident.Valid(uuid) || len(nb.Pages()) != 0 || nb.Name() != "Ideas" || nb.NotebookMeta().SourceAsset() != "sieve://"+uuid+"/strokes.jsonl" {
+		t.Fatalf("created %s: meta %v, pages %v, called %q", uuid, nb.NotebookMeta(), nb.Pages(), nb.Name())
 	}
 	meta := nb.Storable().Meta()
-	if meta[store.MetaKeyKind] != domain.NotebookKind || meta["note_title"] != "Ideas" || meta["note_pages"] != "0" || meta["note_synced_seq"] != "0" {
+	if meta[store.MetaKeyKind] != domain.NotebookKind || meta["note_title"] != "Ideas" || meta["note_pages"] != "0" || meta["note_synced_seq"] != "0" ||
+		meta["note_page_aspect"] != "0.75" || meta["note_device"] != "Note Air 2" {
 		t.Errorf("created with .meta %v", meta)
 	}
-	if body := contentFile(t, st, uuid); !strings.HasPrefix(body, "kind: digital-note\nid: "+uuid+"\n") || !strings.Contains(body, "pages: []") {
+	if body := contentFile(t, st, uuid); body != "kind: digital-note\npages: []\n" {
 		t.Errorf("created as\n%s", body)
 	}
 	dir, _ := st.DocDirByUUID(uuid)
@@ -96,7 +117,7 @@ func TestNotebookService_CreateSaveLoadDelete(t *testing.T) {
 	}
 
 	first, board := notebookPage("fixed"), notebookPage(domain.PageBoundsUnbounded)
-	nb.Rebuild(nb.Facts(), []domain.SieveBlock{first, board})
+	nb.Rebuild([]domain.SieveBlock{first, board})
 	saved, err := notebooks.Save(nb)
 	if err != nil {
 		t.Fatalf("Save: %v", err)
@@ -187,7 +208,7 @@ func TestNotebookService_RefusesWhatItDoesNotOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := contentFile(t, st, nb.UUID())
-	nb.Rebuild(nb.Facts(), []domain.SieveBlock{{ID: ident.New(), Kind: block.KindProse}})
+	nb.Rebuild([]domain.SieveBlock{{ID: ident.New(), Kind: block.KindProse}})
 	if _, err := notebooks.Save(nb); err == nil {
 		t.Error("Save of a page that is not of the page kind succeeded")
 	}
@@ -205,9 +226,9 @@ func TestNotebookService_RefusesWhatItDoesNotOwn(t *testing.T) {
 }
 
 // SaveMeta writes .meta alone: the version, the body and the files kept beside
-// the notebook stay as they were, and the face and keys it was not asked to
-// change are kept; a Save of a notebook
-// loaded before it keeps what it wrote while laying its own face over. The
+// the notebook stay as they were, and the facts and keys it was not asked to
+// change are kept; a Save of a notebook loaded before it keeps what it wrote
+// while laying the facts it set over. The
 // listener hears each Save and SaveMeta, and a SaveMeta that fails tells it
 // nothing.
 func TestNotebookService_SaveMetaWritesTheMetaAloneAndSaveKeepsIt(t *testing.T) {
@@ -218,6 +239,7 @@ func TestNotebookService_SaveMetaWritesTheMetaAloneAndSaveKeepsIt(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	nb.SetSyncedSeq(1)
 	if nb, err = notebooks.Save(nb); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +265,7 @@ func TestNotebookService_SaveMetaWritesTheMetaAloneAndSaveKeepsIt(t *testing.T) 
 	}
 
 	stale := nb
-	stale.Rebuild(map[string]interface{}{"title": "Retitled", "note": map[string]interface{}{}}, stale.Pages())
+	stale.SetFacts(map[string]string{"note_title": "Retitled"})
 	saved, err := notebooks.Save(stale)
 	if err != nil {
 		t.Fatalf("Save: %v", err)
@@ -264,8 +286,7 @@ func TestNotebookService_SaveMetaWritesTheMetaAloneAndSaveKeepsIt(t *testing.T) 
 }
 
 // Update starts from what is stored, so concurrent Updates and SaveMetas lose
-// nothing; an Update that changes no byte writes nothing and tells nobody, and
-// one that does moves the version, lays its face and is heard.
+// nothing.
 func TestNotebookService_UpdateStartsFromWhatIsStored(t *testing.T) {
 	notebooks, st := newTestNotebooks(t)
 	nb, err := notebooks.Create(notebookFacts("Ideas", "companion-identity", nil))
@@ -279,9 +300,8 @@ func TestNotebookService_UpdateStartsFromWhatIsStored(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			if _, err := notebooks.Update(nb.UUID(), func(nb *domain.Notebook) {
-				facts := nb.Facts()
-				facts[fmt.Sprintf("u%d", i)] = "set"
-				nb.Rebuild(facts, nb.Entries())
+				nb.Rebuild(append(nb.Entries(), notebookPage("fixed")))
+				nb.SetFacts(map[string]string{fmt.Sprintf("u%d", i): "set"})
 			}); err != nil {
 				t.Errorf("Update %d: %v", i, err)
 			}
@@ -299,39 +319,84 @@ func TestNotebookService_UpdateStartsFromWhatIsStored(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range n {
-		if reloaded.Facts()[fmt.Sprintf("u%d", i)] != "set" || reloaded.Storable().Meta()[fmt.Sprintf("m%d", i)] != "set" {
-			t.Fatalf("Update or SaveMeta %d was lost: facts %v, meta %v", i, reloaded.Facts(), reloaded.Storable().Meta())
+		if meta := reloaded.Storable().Meta(); meta[fmt.Sprintf("u%d", i)] != "set" || meta[fmt.Sprintf("m%d", i)] != "set" {
+			t.Fatalf("Update or SaveMeta %d was lost: meta %v", i, meta)
 		}
 	}
-	if reloaded.Version() != nb.Version()+n {
-		t.Errorf("%d Updates moved the version %d → %d", n, nb.Version(), reloaded.Version())
+	if reloaded.Version() != nb.Version()+n || len(reloaded.Pages()) != n || reloaded.NotebookMeta().PageCount() != n {
+		t.Errorf("%d Updates moved the version %d → %d and left %d pages", n, nb.Version(), reloaded.Version(), len(reloaded.Pages()))
+	}
+}
+
+// An Update writes what its edit changed: nothing for an edit that changes
+// nothing, telling nobody; the .meta alone for a fact, the content file and its
+// version untouched; the content file with the .meta for a page, the version
+// moved and the counts of its pages written with it; and for a notebook whose
+// content file still holds its facts beside its pages, a fact writes the content
+// file in the shape that holds its pages alone. Each write is heard.
+func TestNotebookService_UpdateWritesWhatChanged(t *testing.T) {
+	page := notebookPage(domain.PageBoundsUnbounded)
+	for _, tc := range []struct {
+		name string
+		// legacy is the legacy golden the notebook is stored as; "" for one created.
+		legacy string
+		edit   func(*domain.Notebook)
+		// content and moved are whether the content file is written and the version moves.
+		content, moved bool
+		// meta are keys the .meta then holds.
+		meta map[string]string
+	}{
+		{"nothing", "", func(nb *domain.Notebook) { nb.EditPage(page.ID, func(p *domain.SieveBlock) { p.Attrs["x"] = 1 }) }, false, false, nil},
+		{"a fact set to what it is", "", func(nb *domain.Notebook) { nb.SetFacts(map[string]string{"note_title": "Ideas"}) }, false, false, nil},
+		{"a fact", "", func(nb *domain.Notebook) { nb.SetSyncedSeq(9) }, false, false, map[string]string{"note_synced_seq": "9", "note_pages": "0"}},
+		{"a page", "", func(nb *domain.Notebook) { nb.Rebuild([]domain.SieveBlock{page}) }, true, true,
+			map[string]string{"note_pages": "1", "note_whiteboard": "true", "note_synced_seq": "0"}},
+		{"a fact of a notebook stored with its facts beside its pages", "named-page", func(nb *domain.Notebook) { nb.SetSyncedSeq(9) }, true, true,
+			map[string]string{"note_synced_seq": "9", "note_title": "Ideas", "note_page_aspect": "0.75", "note_pages": "2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			notebooks, st := newTestNotebooks(t)
+			uuid := ""
+			if tc.legacy != "" {
+				uuid = legacyNotebook(t, st, tc.legacy, nil)
+				notebooks = notebooksOver(t, reopenedStore(t, st))
+			} else {
+				nb, err := notebooks.Create(notebookFacts("Ideas", "companion-identity", nil))
+				if err != nil {
+					t.Fatal(err)
+				}
+				uuid = nb.UUID()
+			}
+			before, err := notebooks.Load(uuid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := contentFile(t, st, uuid)
+			heard := &refreshes{}
+			notebooks.SetChangeListener(heard)
+			updated, err := notebooks.Update(uuid, tc.edit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			written := tc.content || tc.meta != nil
+			if (contentFile(t, st, uuid) != body) != tc.content || (updated.Version() != before.Version()) != tc.moved || (len(heard.uuids) == 1) != written {
+				t.Errorf("content file written: %t, version %d → %d, told %v", contentFile(t, st, uuid) != body, before.Version(), updated.Version(), heard.uuids)
+			}
+			if tc.content && !strings.HasPrefix(contentFile(t, st, uuid), "kind: digital-note\npages:") {
+				t.Errorf("written as\n%s", contentFile(t, st, uuid))
+			}
+			stored, err := notebooksOver(t, reopenedStore(t, st)).Find(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for k, v := range tc.meta {
+				if stored[uuid][k] != v {
+					t.Errorf(".meta %s = %q, want %q", k, stored[uuid][k], v)
+				}
+			}
+		})
 	}
 
-	heard := &refreshes{}
-	notebooks.SetChangeListener(heard)
-	page := notebookPage("fixed")
-	same, err := notebooks.Update(nb.UUID(), func(nb *domain.Notebook) { nb.EditPage(page.ID, func(p *domain.SieveBlock) { p.Attrs["x"] = 1 }) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if same.Version() != reloaded.Version() || len(heard.uuids) != 0 {
-		t.Errorf("an Update that changed nothing moved the version %d → %d or told %v", reloaded.Version(), same.Version(), heard.uuids)
-	}
-	changed, err := notebooks.Update(nb.UUID(), func(nb *domain.Notebook) { nb.Rebuild(nb.Facts(), []domain.SieveBlock{page}) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if changed.Version() != reloaded.Version()+1 || changed.Storable().Meta()["note_pages"] != "1" || len(heard.uuids) != 1 {
-		t.Errorf("an Update gave version %d, .meta %v, told %v", changed.Version(), changed.Storable().Meta(), heard.uuids)
-	}
-	if _, err := notebooks.Update(nb.UUID(), func(nb *domain.Notebook) {
-		nb.EditPage(page.ID, func(p *domain.SieveBlock) { p.Attrs["transcript_status"] = "ready" })
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if again, _ := notebooks.Load(nb.UUID()); again.Pages()[0].Attrs["transcript_status"] != "ready" {
-		t.Errorf("an edit of a page was not kept: %v", again.Pages()[0].Attrs)
-	}
 }
 
 // A description is kept in .meta of the seq it is of, and is unsent until marked
@@ -380,7 +445,7 @@ func TestNotebookService_DescribeRenameAndMarkSent(t *testing.T) {
 		}
 	}
 
-	diary, err := notebooks.Create(notebookFacts("November", "companion-identity", map[string]interface{}{"type": []interface{}{"diary"}}))
+	diary, err := notebooks.Create(notebookFacts("November", "companion-identity", map[string][]string{"type": {"diary"}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,8 +466,9 @@ func TestNotebookService_DescribeRenameAndMarkSent(t *testing.T) {
 
 // Find answers from .meta alone, matching every field asked: a notebook whose
 // body no longer parses is still found, one moved to the Library is found and
-// still loads, and nothing that is not a notebook is.
-func TestNotebookService_FindReadsTheFaceAlone(t *testing.T) {
+// still loads, one whose content file holds its facts beside its pages is found
+// by its .meta as stored, and nothing that is not a notebook is.
+func TestNotebookService_FindReadsTheMetaAlone(t *testing.T) {
 	notebooks, st := newTestNotebooks(t)
 	ours, err := notebooks.Create(notebookFacts("Ideas", "companion-identity", nil))
 	if err != nil {
@@ -412,10 +478,11 @@ func TestNotebookService_FindReadsTheFaceAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	diary, err := notebooks.Create(notebookFacts("November", "companion-identity", map[string]interface{}{"type": []interface{}{"diary"}}))
+	diary, err := notebooks.Create(notebookFacts("November", "companion-identity", map[string][]string{"type": {"diary"}}))
 	if err != nil {
 		t.Fatal(err)
 	}
+	legacy := legacyNotebook(t, st, "pages", map[string]string{"note_companion": "companion-identity"})
 	if _, err := chatsOver(t, st).Create("Ideas"); err != nil {
 		t.Fatal(err)
 	}
@@ -432,8 +499,9 @@ func TestNotebookService_FindReadsTheFaceAlone(t *testing.T) {
 		face map[string]string
 		want []string
 	}{
-		{"every notebook", nil, []string{ours.UUID(), theirs.UUID(), diary.UUID()}},
-		{"this companion's", map[string]string{"note_companion": "companion-identity"}, []string{ours.UUID(), diary.UUID()}},
+		{"every notebook", nil, []string{ours.UUID(), theirs.UUID(), diary.UUID(), legacy}},
+		{"this companion's", map[string]string{"note_companion": "companion-identity"}, []string{ours.UUID(), diary.UUID(), legacy}},
+		{"by a fact its content file holds", map[string]string{"note_title": "Ideas", "note_companion": "companion-identity"}, []string{ours.UUID()}},
 		{"a diary chunk", map[string]string{"note_type": "diary"}, []string{diary.UUID()}},
 		{"by its tablet's title", map[string]string{"note_title": "Board"}, []string{theirs.UUID()}},
 		{"nothing", map[string]string{"note_title": "Nowhere"}, nil},
@@ -455,5 +523,88 @@ func TestNotebookService_FindReadsTheFaceAlone(t *testing.T) {
 	}
 	if moved, err := fresh.Load(theirs.UUID()); err != nil || moved.Title() != "Board" {
 		t.Errorf("a notebook moved to the Library loads as %v, %v", moved, err)
+	}
+}
+
+// A notebook whose content file holds its facts beside its pages is read with
+// them in its .meta, the files on disk untouched; its next write stores it with
+// its facts in its .meta and its pages alone in its content file; and
+// MigrateStored writes each notebook still stored the old way once, content file
+// and .meta together, never one already migrated, and goes past one it cannot
+// read.
+func TestNotebookService_MigratesANotebookStoredWithItsFactsBesideItsPages(t *testing.T) {
+	notebooks, st := newTestNotebooks(t)
+	written, err := notebooks.Create(notebookFacts("Ideas", "companion-identity", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := legacyNotebook(t, st, "diary", map[string]string{"display_name": "Mine", domain.MetaKeyNamedBy: "hand"})
+	swept := legacyNotebook(t, st, "whiteboard", nil)
+	broken := legacyNotebook(t, st, "empty", nil)
+	dir, _ := st.DocDirByUUID(broken)
+	if err := os.WriteFile(filepath.Join(dir, broken+".block"), []byte("a: [unclosed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	notebooks = notebooksOver(t, reopenedStore(t, st))
+
+	body := contentFile(t, st, read)
+	nb, err := notebooks.Load(read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := nb.NotebookMeta()
+	if nb.Title() != "November" || nb.Name() != "Mine" || meta.PageAspect() != 0.75 || meta.Device().Model != "ONYX NoteAir2" ||
+		meta.SourceAsset() != "sieve://"+read+"/strokes.jsonl" || meta.Template().ID != "ruled" || meta.Type() != "diary" || len(nb.Pages()) != 2 {
+		t.Errorf("read as %v with %d pages", meta, len(nb.Pages()))
+	}
+	if found, _ := notebooks.Find(nil); contentFile(t, st, read) != body || found[read]["note_title"] != "" {
+		t.Errorf("a read wrote: .meta %v", found[read])
+	}
+
+	if _, err := notebooks.Update(read, func(nb *domain.Notebook) {
+		nb.EditPage(nb.Pages()[0].ID, func(p *domain.SieveBlock) { p.Attrs["transcript_status"] = "ready" })
+	}); err != nil {
+		t.Fatal(err)
+	}
+	found, err := notebooks.Find(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := contentFile(t, st, read); !strings.HasPrefix(after, "kind: digital-note\npages:") || strings.Contains(after, "title:") ||
+		found[read]["note_title"] != "November" || found[read]["display_name"] != "Mine" || found[read]["note_page_aspect"] != "0.75" {
+		t.Errorf("its next write stored\n%s\nwith .meta %v", after, found[read])
+	}
+
+	versions := map[string]int{}
+	for _, uuid := range []string{written.UUID(), read, swept} {
+		nb, err := notebooks.Load(uuid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		versions[uuid] = nb.Version()
+	}
+	if migrated := notebooks.MigrateStored(); migrated != 1 {
+		t.Errorf("MigrateStored migrated %d notebooks, want the one", migrated)
+	}
+	if migrated := notebooks.MigrateStored(); migrated != 0 {
+		t.Errorf("MigrateStored again migrated %d notebooks", migrated)
+	}
+	fresh := notebooksOver(t, reopenedStore(t, st))
+	found, err = fresh.Find(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for uuid, moved := range map[string]int{written.UUID(): 0, read: 0, swept: 1} {
+		nb, err := fresh.Load(uuid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if nb.Version() != versions[uuid]+moved {
+			t.Errorf("%s: version %d → %d, want moved by %d", uuid, versions[uuid], nb.Version(), moved)
+		}
+	}
+	if body := contentFile(t, st, swept); !strings.HasPrefix(body, "kind: digital-note\npages:") || found[swept]["note_title"] != "Board" ||
+		found[swept]["note_whiteboard"] != "true" || found[swept]["note_pages"] != "1" {
+		t.Errorf("swept as\n%s\nwith .meta %v", body, found[swept])
 	}
 }

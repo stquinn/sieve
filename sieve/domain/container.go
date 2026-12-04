@@ -11,9 +11,9 @@ import (
 var ErrNotContainer = errors.New("container: uuid names no container")
 
 // Container is what every container answers, whatever it holds and however it is
-// stored: its identity, its kind, what it is called and what it is about, the
-// blocks it holds in order, the files kept beside it, and the store's version of
-// its last save.
+// stored: its identity, its kind, what it is called and what it is about, its
+// .meta, the blocks it holds in order, the files kept beside it, and the store's
+// version of its last save.
 type Container interface {
 	// UUID is the container's identity, the container of every address into it.
 	UUID() string
@@ -28,6 +28,11 @@ type Container interface {
 	// Summary is what the container is about, in a sentence or two; "" when
 	// nothing has said.
 	Summary() string
+
+	// Meta is the container's .meta: what it is, the store's own keys (uuid,
+	// version, modified, type) included. Whether setting it reaches the
+	// container is the container's to say.
+	Meta() DocumentMeta
 
 	// Blocks are the blocks the container holds, in its order. The slice is a
 	// copy; whether the blocks share their attrs with the container is the

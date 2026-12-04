@@ -80,7 +80,7 @@ func (a *App) mintWSToken() error {
 }
 
 // NewApp builds the Wails app backend. broadcast MUST be non-nil: startup and
-// the notes watcher both call a.broadcast.Invalidate unconditionally (startup
+// the notes watcher both reach a.broadcast unconditionally (startup
 // synchronously, the watcher from its own goroutine on every debounced fs
 // change), and WorkspaceBroadcast.Send dereferences its receiver — a nil
 // broadcast panics the watcher goroutine on the first notes edit, not at
@@ -276,10 +276,16 @@ func (a *App) startup(ctx context.Context) {
 		logger.Debug("window position restored", "x", win.X, "y", win.Y)
 	}
 
-	// File-system watcher for notes.
-	w, err := watcher.New(a.notesDir(), func() {
-		logger.Debug("notes changed — invalidating")
-		a.broadcast.Invalidate(protocol.TopicNotes)
+	// File-system watcher for notes: what changed on disk, read by the store, is
+	// told as each container's service tells its own writes, and the rest as
+	// the topics it is.
+	w, err := watcher.New(a.notesDir(), func(paths []string) {
+		changes := fs.Changes(paths)
+		logger.Debug("notes changed on disk", "paths", len(paths), "changes", len(changes))
+		if a.ServiceProvider.Containers != nil {
+			a.ServiceProvider.Containers.Changed(changes)
+		}
+		a.broadcast.LibraryChanged(changes)
 	})
 	if err != nil {
 		logger.Warn("could not start notes watcher", "err", err)

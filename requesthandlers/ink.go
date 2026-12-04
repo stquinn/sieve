@@ -26,10 +26,10 @@ import (
 // once and answer with the fragment, and the export of a synced note's page; and the Ink item of
 // the sidebar's tree.
 type InkHandler struct {
-	ServiceProvider    *sieve.ServiceProvider
-	Tmpl               *template.Template
+	ServiceProvider *sieve.ServiceProvider
+	Tmpl            *template.Template
+	// EmitSessionChanged announces that the session's tabs changed.
 	EmitSessionChanged func()
-	EmitNotesChanged   func()
 	// now is the clock today is read from; nil reads time.Now.
 	now func() time.Time
 }
@@ -186,10 +186,7 @@ func (h *InkHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	deletionReconciler{
-		sp: h.ServiceProvider, tmpl: h.Tmpl,
-		emitSessionChanged: h.EmitSessionChanged, emitNotesChanged: h.EmitNotesChanged,
-	}.reconcile(w, uuid)
+	deletionReconciler{sp: h.ServiceProvider, tmpl: h.Tmpl, emitSessionChanged: h.EmitSessionChanged}.reconcile(w, uuid)
 }
 
 // handleRename gives a synced note the form's name by hand, a blank one handing naming back to the

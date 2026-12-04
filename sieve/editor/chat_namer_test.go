@@ -77,7 +77,6 @@ type chatNamerRig struct {
 	describer *fakeChatDescriber
 	tracker   *services.JobTracker
 	engine    *services.JobEngine
-	saves     *recordingSaves
 	namer     *ChatNamer
 	uuid      string
 }
@@ -88,7 +87,7 @@ func newChatNamerRig(t *testing.T, exchanges ...domain.SieveBlock) *chatNamerRig
 	t.Cleanup(resetRegistry)
 	chats, _, _, st := newTestChats(t)
 	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
-	rig := &chatNamerRig{t: t, chats: chats, st: st, clock: clocktest.New(), saves: newRecordingSaves().namingChats(chats),
+	rig := &chatNamerRig{t: t, chats: chats, st: st, clock: clocktest.New(),
 		describer: &fakeChatDescriber{tier: domain.TierSmart, answer: parserChat}, tracker: services.NewJobTracker()}
 	rig.engine = services.NewJobEngine(nil, 2, rig.tracker)
 	c, err := chats.Create("")
@@ -112,7 +111,7 @@ func (rig *chatNamerRig) newNamer() *ChatNamer {
 	if err := state.SaveSettings(settings); err != nil {
 		rig.t.Fatal(err)
 	}
-	n := NewChatNamer(rig.chats, rig.describer, rig.engine, rig.tracker, state, rig.saves)
+	n := NewChatNamer(rig.chats, rig.describer, rig.engine, rig.tracker, state)
 	n.now, n.afterFunc = rig.clock.Now, rig.clock.AfterFunc
 	n.Start()
 	rig.t.Cleanup(n.Stop)
@@ -208,9 +207,6 @@ func TestChatNamer_DescribesAChatOnceItsFirstExchangeIsAnswered(t *testing.T) {
 	rig.named(parserChat.Title, parserChat.Summary, 1)
 	if c := rig.chat(); c.Version() != version {
 		t.Errorf("the description moved the chat to version %d, from %d", c.Version(), version)
-	}
-	if got, want := rig.saves.namings(), []string{rig.uuid + " " + parserChat.Title}; !slices.Equal(got, want) {
-		t.Errorf("announced %v, want %v", got, want)
 	}
 	if cli, at := rig.chat().DescribedBy(); cli != parserChat.CLI {
 		t.Errorf("described by CLI %q, want %q", cli, parserChat.CLI)
@@ -344,10 +340,6 @@ func TestChatNamer_KeepsANameGivenByHandUntilItIsCleared(t *testing.T) {
 		t.Errorf("described %d times, want again once the name was cleared", len(calls))
 	}
 	rig.named("Parser errors, ranked", "Ranked.", 2)
-	want := []string{rig.uuid + " " + parserChat.Title, rig.uuid + " Mine", rig.uuid + " What errors can a parser raise?", rig.uuid + " Parser errors, ranked"}
-	if got := rig.saves.namings(); !slices.Equal(got, want) {
-		t.Errorf("announced %v, want %v", got, want)
-	}
 	if err := rig.namer.Rename(ident.New(), "x"); !errors.Is(err, domain.ErrNotChat) {
 		t.Errorf("renaming no chat: %v, want ErrNotChat", err)
 	}

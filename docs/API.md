@@ -111,8 +111,8 @@ alone, so the token appears in no response header.
 |---|---|---|---|
 | `command-result` | `protocol.CommandResultFrame` | `correlationId` | CommandResultFrame reports one step of a command's lifecycle. |
 | `container-deleted` | `protocol.ContainerDeletedFrame` | — | ContainerDeletedFrame is NEWS, not an instruction: the container it names is already gone from the store, and every workspace socket hears so. |
-| `container-saved` | `protocol.ContainerSavedFrame` | — | ContainerSavedFrame is NEWS: the container it names has just reached disk, and every workspace socket hears so. |
-| `container-updated` | `protocol.ContainerUpdatedFrame` | — | ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it now stands — its kind, what it is called, what it is about and its own attrs. |
+| `container-saved` | `protocol.ContainerSavedFrame` | — | ContainerSavedFrame is NEWS: the CONTENT of the container it names has just reached disk, and every workspace socket hears so. |
+| `container-updated` | `protocol.ContainerUpdatedFrame` | — | ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it now stands — its kind, what it is called and its .meta, which holds what it is about and, for a notebook, its facts. |
 | `draft-pasted` | `protocol.DraftPastedFrame` | `correlationId` | DraftPastedFrame answers a draft-paste. |
 | `ink-draw-page` | `protocol.InkDrawPageFrame` | `correlationId` | InkDrawPageFrame asks one workspace client to draw a page of a Digital Note as a PNG, and is answered by an ink-page-drawn carrying the same correlation id. |
 | `invalidate` | `protocol.InvalidateFrame` | — | InvalidateFrame tells every connected workspace socket that a subject changed and the views showing it are stale. |
@@ -127,13 +127,12 @@ Topic is what an invalidate frame invalidates — the subject a view refetches w
 
 | Topic | Meaning |
 |---|---|
-| `notes` | the note/folder tree changed |
 | `session` | tabs, active tab, or panel state changed |
 | `prompts` | the prompt library changed |
 | `library` | the open library changed |
-| `intent` | a document's user_intent changed |
-| `ink` | the ink link, its last session's numbers or the synced notes changed |
-| `chats` | a chat was created, deleted or renamed |
+| `folders` | a folder of the Library was made, renamed or deleted |
+| `assets` | a file a container keeps beside it was added, changed or deleted |
+| `ink` | the ink link, its session's numbers, what a tablet offers, a sync's progress or the Live view changed |
 
 ## Frame reference
 
@@ -263,7 +262,7 @@ InkKeepDrawingFrame hands over the drawing of one page of this channel's Digital
 | Field | Go type | Required | Description |
 |---|---|---|---|
 | `type` | `string` | yes |  |
-| `pageId` | `string` | yes | the page drawn, as the block's note.pages lists it |
+| `pageId` | `string` | yes | the page drawn, as the notebook's pages list it |
 | `key` | `string` | yes | the key of the ink-page-content the drawing was made from |
 | `drawing` | `string` | yes | the page as an SVG document, whose root element carries data-ink-key, this key, and then data-ink-renderer, the version of the renderer that drew it |
 
@@ -275,7 +274,7 @@ InkOpenOnTabletFrame asks the tablet this channel's Digital Note came from to op
 |---|---|---|---|
 | `type` | `string` | yes |  |
 | `opId` | `string` | no | echoed on the ink-open-on-tablet-result reply |
-| `pageId` | `string` | no | the page to open the note at, as the block's note.pages lists it; absent, or a page the note does not have, leaves the page to the tablet |
+| `pageId` | `string` | no | the page to open the note at, as the notebook's pages list it; absent, or a page the note does not have, leaves the page to the tablet |
 
 #### `ink-page` — client → server
 
@@ -295,7 +294,7 @@ InkPageViewedFrame says the reader has stayed on one page of this channel's Digi
 | Field | Go type | Required | Description |
 |---|---|---|---|
 | `type` | `string` | yes |  |
-| `pageId` | `string` | yes | the page looked at, as the block's note.pages lists it |
+| `pageId` | `string` | yes | the page looked at, as the notebook's pages list it |
 
 #### `ink-transcript-document` — client → server
 
@@ -563,7 +562,7 @@ LoadContentFrame answers a load.
 | `version` | `int` | yes | the version of the content served here; 0 when the container keeps no version history |
 | `presenting` | `bool` | no | the tab was last left in Presentation Mode; absent when it was not |
 | `blocks` | `[]block.FrontendBlock` | no | WYSIWYG only: the block list, already through the shadow so ids are stable |
-| `attrs` | `map[string]interface {}` | no | the container's own attrs, without its blocks; absent for a container that has none |
+| `meta` | `map[string]string` | no | the container's whole .meta, the store's own keys (uuid, version, modified, type) included, as strings; absent when nothing stored was found |
 | `abilities` | `map[string]bool` | no | what can be done with this container, by ability word: find \| replace \| spell-check \| transcribe \| describe; an absent word is false |
 | `opId` | `string` | no |  |
 
@@ -804,20 +803,22 @@ ContainerDeletedFrame is NEWS, not an instruction: the container it names is alr
 |---|---|---|---|
 | `type` | `string` | yes |  |
 | `uuid` | `string` | yes | the container that no longer exists |
+| `kind` | `string` | yes | the kind the container was: note \| buffer \| chat \| digital-note \| ink-live |
 
 #### `container-saved` — server → client
 
-ContainerSavedFrame is NEWS: the container it names has just reached disk, and every workspace socket hears so.
+ContainerSavedFrame is NEWS: the CONTENT of the container it names has just reached disk, and every workspace socket hears so.
 
 | Field | Go type | Required | Description |
 |---|---|---|---|
 | `type` | `string` | yes |  |
 | `uuid` | `string` | yes | the container whose content just reached disk |
+| `kind` | `string` | yes | the container's kind: note \| buffer \| chat \| digital-note \| prompt |
 | `version` | `int` | yes | the document version this save produced; 0 when the container keeps no version history |
 
 #### `container-updated` — server → client
 
-ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it now stands — its kind, what it is called, what it is about and its own attrs.
+ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it now stands — its kind, what it is called and its .meta, which holds what it is about and, for a notebook, its facts.
 
 | Field | Go type | Required | Description |
 |---|---|---|---|
@@ -825,8 +826,8 @@ ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it now 
 | `uuid` | `string` | yes | the container |
 | `kind` | `string` | yes | the container's own noun: note \| buffer \| chat \| digital-note |
 | `name` | `string` | yes | what the container is called now; empty when it has no name |
-| `summary` | `string` | no | what the container is about; absent when nothing has said |
-| `attrs` | `map[string]interface {}` | no | the container's own attrs, without its blocks; absent for a container that has none |
+| `meta` | `map[string]string` | yes | the container's whole .meta, the store's own keys (uuid, version, modified, type) included, as strings |
+| `created` | `bool` | no | true on the write that made the container; omitted otherwise |
 
 #### `draft-pasted` — server → client
 
@@ -968,7 +969,7 @@ DocumentLoadRequest reads a channel-less pseudo-document's content.
 
 **Response** — `protocol.DocumentContent`
 
-DocumentContent is a container as the editor mounts it: for a document the buffer, the mode it was last in, and — in WYSIWYG — the block list it renders from; for any other container its blocks, its name and its own attrs.
+DocumentContent is a container as the editor mounts it: for a document the buffer, the mode it was last in, and — in WYSIWYG — the block list it renders from; for any other container its blocks and its name; for every container stored, its .meta.
 
 | Field | Go type | Required | Description |
 |---|---|---|---|
@@ -981,7 +982,7 @@ DocumentContent is a container as the editor mounts it: for a document the buffe
 | `version` | `int` | yes | the version of the content served here; 0 when the container keeps no version history |
 | `presenting` | `bool` | no | the tab was last left in Presentation Mode; absent when it was not |
 | `blocks` | `[]block.FrontendBlock` | no | WYSIWYG only: the block list, already through the shadow so ids are stable |
-| `attrs` | `map[string]interface {}` | no | the container's own attrs, without its blocks; absent for a container that has none |
+| `meta` | `map[string]string` | no | the container's whole .meta, the store's own keys (uuid, version, modified, type) included, as strings; absent when nothing stored was found |
 | `abilities` | `map[string]bool` | no | what can be done with this container, by ability word: find \| replace \| spell-check \| transcribe \| describe; an absent word is false |
 
 ### `POST /api/document/save`

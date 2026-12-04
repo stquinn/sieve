@@ -1,6 +1,7 @@
 package requesthandlers
 
 import (
+	"maps"
 	"strings"
 
 	"sieve/sieve"
@@ -19,7 +20,7 @@ type documentContent struct {
 // read returns the content for uuid, or false when nothing is stored under it.
 // A prompt id (prompt:{name}) resolves to the task's addendum, raw, in markdown
 // mode. Every container is answered by one assembly: a document's body, mode and
-// what it is (kind, name, version) are read from it as stored, and in WYSIWYG
+// what it is (kind, name, version, .meta) are read from it as stored, and in WYSIWYG
 // its blocks THROUGH the shadow, which mints prose handles, so the editor and
 // the shadow share block identity from the first render; a chat, a notebook or
 // any other node the editor opens answers what it is and its blocks from the
@@ -41,6 +42,7 @@ func (c documentContent) read(uuid string) (protocol.DocumentContent, bool) {
 		content.Body = string(doc.Body())
 		content.Presenting = tab.Presenting
 		content.Kind, content.Name, content.Version = doc.ContainerKind(), doc.Name(), doc.Version()
+		content.Meta = maps.Clone(doc.Meta().All())
 		if mode := doc.Meta().Mode(); mode != "" {
 			content.Mode = mode
 		}
@@ -61,8 +63,8 @@ func (c documentContent) read(uuid string) (protocol.DocumentContent, bool) {
 		content.Kind, _ = c.sp.Editor.ContainerKind(uuid)
 		content.Name, _ = c.sp.Editor.ContainerName(uuid)
 		content.Version, _ = c.sp.Editor.ContainerVersion(uuid)
+		content.Meta = c.sp.Editor.ContainerMeta(uuid)
 	}
-	content.Attrs = c.sp.Editor.ContainerAttrs(uuid)
 	content.Abilities = c.abilities(uuid)
 	return content, true
 }

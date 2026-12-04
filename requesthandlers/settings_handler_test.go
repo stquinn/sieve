@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -629,28 +628,16 @@ func (holdingRadio) Dial(ctx context.Context) (radio.Link, error) {
 }
 
 // newStoredNotebook creates through notebooks a notebook as an empty log of no companion's note
-// gives one, with facts laid over its facts key by key. The entries under facts' note.pages, when
-// it has any, are its page entries, in order.
-func newStoredNotebook(t *testing.T, notebooks *services.NotebookService, facts map[string]interface{}) *domain.Notebook {
+// gives one, its source its log, its facts as edit, when not nil, leaves them, and pages, in order,
+// its page entries.
+func newStoredNotebook(t *testing.T, notebooks *services.NotebookService, edit func(*domain.NotebookFacts), pages ...domain.SieveBlock) *domain.Notebook {
 	t.Helper()
-	var pages []domain.SieveBlock
-	if note, ok := facts["note"].(map[string]interface{}); ok {
-		list, _ := note["pages"].([]interface{})
-		for _, item := range list {
-			entry, _ := item.(map[string]interface{})
-			id, _ := entry["id"].(string)
-			pages = append(pages, domain.SieveBlock{ID: id, Kind: domain.PageKind, Attrs: entry})
+	nb, err := notebooks.Create(func(uuid string) map[string]string {
+		facts := domain.NotebookFacts{Source: domain.NewLeafAddress(uuid, ink.StrokesKey).String()}
+		if edit != nil {
+			edit(&facts)
 		}
-		note = maps.Clone(note)
-		delete(note, "pages")
-		facts = maps.Clone(facts)
-		facts["note"] = note
-	}
-	nb, err := notebooks.Create(func(uuid string) map[string]interface{} {
-		born := ink.NewLoggedNotebook(ink.NewHeaderFold(uuid), ink.Provenance{}).Born(uuid)
-		born["note_source_id"] = ""
-		maps.Copy(born, facts)
-		return born
+		return facts.Meta()
 	})
 	if err != nil {
 		t.Fatalf("Create notebook: %v", err)
@@ -658,7 +645,7 @@ func newStoredNotebook(t *testing.T, notebooks *services.NotebookService, facts 
 	if len(pages) == 0 {
 		return nb
 	}
-	if nb, err = notebooks.Update(nb.UUID(), func(n *domain.Notebook) { n.Rebuild(n.Facts(), pages) }); err != nil {
+	if nb, err = notebooks.Update(nb.UUID(), func(n *domain.Notebook) { n.Rebuild(pages) }); err != nil {
 		t.Fatalf("Update notebook: %v", err)
 	}
 	return nb
@@ -1045,7 +1032,7 @@ func TestInkSidebar_IsTheFirstItemOfTheTreeWhileInkIsEnabled(t *testing.T) {
 		}
 		return body
 	}
-	mount := `<div id="sidebar-ink" class="ink-tree" hx-get="/ui/views/sidebar/ink" hx-trigger="sieve:invalidate-ink from:document" hx-swap="innerHTML">`
+	mount := `<div id="sidebar-ink" class="ink-tree" hx-get="/ui/views/sidebar/ink" hx-trigger="` + notebooksRefresh + `" hx-swap="innerHTML">`
 	tree := get("/ui/views/sidebar")
 	if !strings.Contains(tree, mount+"</div>") || !strings.Contains(tree, "No filed documents yet") || get("/ui/views/sidebar/ink") != "" {
 		t.Errorf("Ink off: the tree is\n%s", tree)
@@ -1107,7 +1094,7 @@ func TestDiarySidebar_FollowsNotebooksWhileADiaryIsHeld(t *testing.T) {
 	if err := sp.State.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	mount := `<div id="sidebar-diary" class="ink-tree" hx-get="/ui/views/sidebar/diary" hx-trigger="sieve:invalidate-ink from:document" hx-swap="innerHTML">`
+	mount := `<div id="sidebar-diary" class="ink-tree" hx-get="/ui/views/sidebar/diary" hx-trigger="` + notebooksRefresh + `" hx-swap="innerHTML">`
 	if tree := get("/ui/views/sidebar"); !strings.Contains(tree, mount+"</div>") || get("/ui/views/sidebar/diary") != "" {
 		t.Errorf("no diary held: the tree is\n%s", tree)
 	}
@@ -1115,11 +1102,11 @@ func TestDiarySidebar_FollowsNotebooksWhileADiaryIsHeld(t *testing.T) {
 		t.Errorf("today with no diary: %d, want 404", status)
 	}
 
-	chunk := newStoredNotebook(t, sp.Notebooks, map[string]interface{}{"title": "November",
-		"note_device": map[string]interface{}{"id": "air", "name": "Note Air"},
-		"note": map[string]interface{}{"pages": []interface{}{map[string]interface{}{"id": "p1", "name": "2026-11-20"},
-			map[string]interface{}{"id": "p2", "name": "2026-11-21"}},
-			"properties": map[string]interface{}{"type": []interface{}{"diary"}, "period": []interface{}{"2026-11"}}}})
+	chunk := newStoredNotebook(t, sp.Notebooks, func(f *domain.NotebookFacts) {
+		f.Title, f.Device = "November", domain.NotebookDevice{ID: "air", Name: "Note Air"}
+		f.Properties = map[string][]string{"type": {"diary"}, "period": {"2026-11"}}
+	}, domain.SieveBlock{ID: "p1", Kind: domain.PageKind, Attrs: map[string]interface{}{"id": "p1", "name": "2026-11-20"}},
+		domain.SieveBlock{ID: "p2", Kind: domain.PageKind, Attrs: map[string]interface{}{"id": "p2", "name": "2026-11-21"}})
 	if err := sp.Documents.NewFolder("Work"); err != nil {
 		t.Fatal(err)
 	}
@@ -1208,7 +1195,7 @@ func TestInkRename_NamesTheNotebookEverywhereItIsShown(t *testing.T) {
 	if err := sp.State.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	c := newStoredNotebook(t, sp.Notebooks, map[string]interface{}{"title": "Ideas"})
+	c := newStoredNotebook(t, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Ideas" })
 	session := sp.State.LoadSession()
 	session.Tabs, session.OpenFolders = []domain.Tab{{ID: c.UUID(), Kind: ink.KindDigitalNote, DisplayName: "Ideas"}}, []string{inkTreeID}
 	if err := sp.State.SaveSession(session); err != nil {
@@ -1249,8 +1236,9 @@ func TestInkRename_NamesTheNotebookEverywhereItIsShown(t *testing.T) {
 	if status, _ := do(t, http.MethodPost, srv.URL+"/api/ink/notes/"+ident.New()+"/rename", "application/x-www-form-urlencoded", "name=x"); status != http.StatusNotFound {
 		t.Errorf("renaming what is no notebook: %d, want 404", status)
 	}
-	diary := newStoredNotebook(t, sp.Notebooks, map[string]interface{}{"title": "November",
-		"note": map[string]interface{}{"properties": map[string]interface{}{"type": []interface{}{"diary"}}}})
+	diary := newStoredNotebook(t, sp.Notebooks, func(f *domain.NotebookFacts) {
+		f.Title, f.Properties = "November", map[string][]string{"type": {"diary"}}
+	})
 	if status, body := do(t, http.MethodPost, srv.URL+"/api/ink/notes/"+diary.UUID()+"/rename", "application/x-www-form-urlencoded", "name=x"); status != http.StatusConflict || !strings.Contains(body, inkNameFixed) {
 		t.Errorf("renaming a diary: %d %q, want 409", status, body)
 	}

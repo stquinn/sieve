@@ -29,8 +29,12 @@ type wireCase struct {
 	legacy interface{}
 }
 
-// wireContainer is a container as the contract shows it, holding nothing.
-type wireContainer struct{ uuid, kind, name, summary string }
+// wireContainer is a container as the contract shows it, holding no block and
+// nothing but meta in its .meta.
+type wireContainer struct {
+	uuid, kind, name, summary string
+	meta                      map[string]string
+}
 
 func (c wireContainer) UUID() string                { return c.uuid }
 func (c wireContainer) ContainerKind() string       { return c.kind }
@@ -39,6 +43,9 @@ func (c wireContainer) Summary() string             { return c.summary }
 func (c wireContainer) Blocks() []domain.SieveBlock { return nil }
 func (c wireContainer) Assets() []store.Storable    { return nil }
 func (c wireContainer) Version() int                { return 0 }
+func (c wireContainer) Meta() domain.DocumentMeta {
+	return domain.NewDocumentMeta(c.meta, func(map[string]string) {})
+}
 
 func outboundWireCases() []wireCase {
 	attrs := map[string]interface{}{"status": "done", "source": "x = 1"}
@@ -502,8 +509,8 @@ func outboundWireCases() []wireCase {
 		{
 			name:    "invalidate",
 			channel: ChannelWorkspace,
-			frame:   NewInvalidateFrame(TopicNotes),
-			golden:  `{"type":"invalidate","topic":"notes"}`,
+			frame:   NewInvalidateFrame(TopicFolders),
+			golden:  `{"type":"invalidate","topic":"folders"}`,
 		},
 		{
 			name:    "jobs-changed",
@@ -530,12 +537,12 @@ func outboundWireCases() []wireCase {
 			golden:  `{"type":"jobs-changed","active":[],"queued":[]}`,
 		},
 		{
-			// A bare uuid is the whole payload: the client reconciles by identity,
-			// and there is nothing about a document that no longer exists to send.
+			// A uuid and the kind it was are the whole payload: the client reconciles
+			// by identity, and a view listing that kind refetches.
 			name:    "container-deleted",
 			channel: ChannelWorkspace,
-			frame:   NewContainerDeletedFrame("0198f3c1-1b2a-7000-8000-000000000001"),
-			golden:  `{"type":"container-deleted","uuid":"0198f3c1-1b2a-7000-8000-000000000001"}`,
+			frame:   NewContainerDeletedFrame("0198f3c1-1b2a-7000-8000-000000000001", "note"),
+			golden:  `{"type":"container-deleted","uuid":"0198f3c1-1b2a-7000-8000-000000000001","kind":"note"}`,
 		},
 		{
 			// The saved fact is near its deleted sibling's shape: a uuid, no opId —
@@ -543,24 +550,26 @@ func outboundWireCases() []wireCase {
 			// version that makes it orderable against what a listener already knew.
 			name:    "container-saved",
 			channel: ChannelWorkspace,
-			frame:   NewContainerSavedFrame("0198f3c1-1b2a-7000-8000-000000000001", 7),
-			golden:  `{"type":"container-saved","uuid":"0198f3c1-1b2a-7000-8000-000000000001","version":7}`,
+			frame:   NewContainerSavedFrame("0198f3c1-1b2a-7000-8000-000000000001", "chat", 7),
+			golden:  `{"type":"container-saved","uuid":"0198f3c1-1b2a-7000-8000-000000000001","kind":"chat","version":7}`,
 		},
 		{
-			// A container is told whole, by its uuid: its kind, name, summary and own attrs.
+			// A container is told whole, by its uuid: its kind, its name and its whole .meta, as strings.
 			name:    "container-updated",
 			channel: ChannelWorkspace,
-			frame: NewContainerUpdatedFrame(wireContainer{"0198f3c1-1b2a-7000-8000-000000000001", domain.NotebookKind, "Kitchen extension planning", "Where the units go."},
-				map[string]interface{}{"title": "Kitchen", "note_synced_seq": 5}),
+			frame: NewContainerUpdatedFrame(wireContainer{"0198f3c1-1b2a-7000-8000-000000000001", domain.NotebookKind, "Kitchen extension planning", "Where the units go.",
+				map[string]string{"uuid": "0198f3c1-1b2a-7000-8000-000000000001", "summary": "Where the units go.", "note_title": "Kitchen", "note_synced_seq": "5"}}, false),
 			golden: `{"type":"container-updated","uuid":"0198f3c1-1b2a-7000-8000-000000000001","kind":"digital-note",` +
-				`"name":"Kitchen extension planning","summary":"Where the units go.","attrs":{"note_synced_seq":5,"title":"Kitchen"}}`,
+				`"name":"Kitchen extension planning","meta":{"note_synced_seq":"5","note_title":"Kitchen","summary":"Where the units go.",` +
+				`"uuid":"0198f3c1-1b2a-7000-8000-000000000001"}}`,
 		},
 		{
-			// A container with no own attrs and no summary says none, and one with no name an empty name.
-			name:    "container-updated of a container with no attrs, summary or name",
+			// A container just made, with no name, is told with an empty name and created.
+			name:    "container-updated of a container just made",
 			channel: ChannelWorkspace,
-			frame:   NewContainerUpdatedFrame(wireContainer{"0198f3c1-1b2a-7000-8000-000000000002", domain.ChatKind, "", ""}, nil),
-			golden:  `{"type":"container-updated","uuid":"0198f3c1-1b2a-7000-8000-000000000002","kind":"chat","name":""}`,
+			frame: NewContainerUpdatedFrame(wireContainer{"0198f3c1-1b2a-7000-8000-000000000002", domain.ChatKind, "", "",
+				map[string]string{"uuid": "0198f3c1-1b2a-7000-8000-000000000002"}}, true),
+			golden: `{"type":"container-updated","uuid":"0198f3c1-1b2a-7000-8000-000000000002","kind":"chat","name":"","meta":{"uuid":"0198f3c1-1b2a-7000-8000-000000000002"},"created":true}`,
 		},
 		{
 			name:    "ink-draw-page",

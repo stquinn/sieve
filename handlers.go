@@ -55,14 +55,9 @@ func newAPIHandler(app *App, broadcast *requesthandlers.WorkspaceBroadcast, sp *
 	// The job tracker and its wiring into broadcast (constructor-injected, so it
 	// is set exactly once before any socket can dial in) live in main(), which
 	// builds both before this function runs — sp.Jobs already carries it here.
-	// /keep-and-file writes user_intent and the sidebar must show it NOW; the
-	// watcher notices the same write only after its debounce. command/ cannot name
-	// a topic, so it drives a port and gets the concrete here.
-	sp.Invalidator = broadcast
-	// A save is a workspace-wide fact, so the Editor's save chokepoint publishes
-	// through the same fan-out. Set here for the same reason Invalidator is: the
-	// port lives below this package and the concrete above it. Init reads it.
-	sp.SavedNotifier = broadcast
+	// A write to a stored container is a workspace-wide fact its service tells:
+	// the port lives below this package and the concrete above it. Init reads it.
+	sp.ContainerEvents = broadcast
 	sp.InkInvalidator = broadcast
 	sp.InkDrawer = requesthandlers.NewInkPageDrawer(broadcast.Requests())
 	// NOTE: the JobEngine and the Editor's SetJobs/SetEngine/SetAI wiring live in

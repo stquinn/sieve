@@ -266,7 +266,7 @@ func TestRegistry_TopicsAreTheInvalidationVocabulary(t *testing.T) {
 		got = append(got, string(topic))
 	}
 	sort.Strings(got)
-	want := []string{"chats", "ink", "intent", "library", "notes", "prompts", "session"}
+	want := []string{"assets", "folders", "ink", "library", "prompts", "session"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("topics\n got: %v\nwant: %v", got, want)
 	}

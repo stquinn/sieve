@@ -124,17 +124,18 @@ const (
 // Topic is what an invalidate frame invalidates — the subject a view refetches
 // when it hears one. Topics are DATA on a single frame type, deliberately: a new
 // subject to invalidate is a new constant here, never a new frame type, so the
-// vocabulary the two sides must agree on stays fixed.
+// vocabulary the two sides must agree on stays fixed. A change to a stored
+// container (a document, a chat, a notebook) is never a topic: it is a
+// container-saved, container-updated or container-deleted frame.
 type Topic string
 
 const (
-	TopicNotes   Topic = "notes"   // the note/folder tree changed
 	TopicSession Topic = "session" // tabs, active tab, or panel state changed
 	TopicPrompts Topic = "prompts" // the prompt library changed
 	TopicLibrary Topic = "library" // the open library changed
-	TopicIntent  Topic = "intent"  // a document's user_intent changed
-	TopicInk     Topic = "ink"     // the ink link, its last session's numbers or the synced notes changed
-	TopicChats   Topic = "chats"   // a chat was created, deleted or renamed
+	TopicFolders Topic = "folders" // a folder of the Library was made, renamed or deleted
+	TopicAssets  Topic = "assets"  // a file a container keeps beside it was added, changed or deleted
+	TopicInk     Topic = "ink"     // the ink link, its session's numbers, what a tablet offers, a sync's progress or the Live view changed
 )
 
 // PingFrame is a liveness probe, answered with a PongFrame. Both channels carry

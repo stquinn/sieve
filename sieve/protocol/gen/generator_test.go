@@ -349,16 +349,16 @@ func TestOpenAPI_AdvertisesEveryEncodingAnOperationAccepts(t *testing.T) {
 }
 
 // A constant's documentation is indexed against its VALUE, because the wire
-// carries the value: the artifacts describe the topic "notes", never the
-// identifier TopicNotes.
+// carries the value: the artifacts describe the topic "session", never the
+// identifier TopicSession.
 func TestDocIndex_DescribesConstantsByValue(t *testing.T) {
 	docs := NewDocIndex(testModule(t))
 	pkg := reflect.TypeOf(protocol.PingFrame{}).PkgPath()
 	if _, err := docs.Load(pkg); err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if got := docs.ConstValue(pkg, string(protocol.TopicNotes)); got == "" {
-		t.Errorf("topic %q has no description", protocol.TopicNotes)
+	if got := docs.ConstValue(pkg, string(protocol.TopicSession)); got == "" {
+		t.Errorf("topic %q has no description", protocol.TopicSession)
 	}
 	if got := docs.Type(pkg, "Topic"); got == "" {
 		t.Error("the Topic type has no godoc")

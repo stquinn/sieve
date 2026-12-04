@@ -21,9 +21,9 @@ const (
 )
 
 // NoteReplicas is this Sieve's replicas of one companion's notes, each a notebook found by
-// (note_companion, note_source_id) in its face, and written through the notebook service. It
-// implements link.Replicas. A replica's saves write the notebook's facts, pages and face over its
-// .meta as stored, so a description written meanwhile, through writeMeta or not, is kept.
+// (note_companion, note_source_id) in its .meta, and written through the notebook service. It
+// implements link.Replicas. A replica's saves set the notebook's facts and pages over what is
+// stored, so a description written meanwhile, through writeMeta or not, is kept.
 //
 // A notebook is created on the first record appended to its replica, never on Open, with that
 // record folded in; until its first catch-up is published it holds no strokes.jsonl. The
@@ -43,12 +43,12 @@ type NoteReplicas struct {
 	flushAfter time.Duration
 
 	mu sync.Mutex
-	// held is each found notebook's uuid and face seq, nil until the next Have or Open looks.
+	// held is each found notebook's uuid and synced seq, nil until the next Have or Open looks.
 	held map[link.ID]heldNote
 	open map[link.ID]*NoteReplica
 }
 
-// heldNote is a notebook found for a note: its uuid, and the note_synced_seq of its face.
+// heldNote is a notebook found for a note: its uuid, and the note_synced_seq of its .meta.
 type heldNote struct {
 	uuid   string
 	synced uint32
@@ -80,7 +80,7 @@ func (rs *NoteReplicas) Have(note link.ID) (uint32, error) {
 }
 
 // Open returns the note's replica. A held note's asset is replayed to find its cursor; a log that
-// does not replay whole, or to the seq its face states, is rewound to its last good record, and
+// does not replay whole, or to the seq its .meta states, is rewound to its last good record, and
 // otherwise a staged catch-up that follows it is resumed. An unknown note's replica is at the zero
 // cursor with nothing on disk. A replica whose write failed is dropped and opened again from its
 // asset.
@@ -350,7 +350,7 @@ func (rs *NoteReplicas) End() error {
 	return errors.Join(errs...)
 }
 
-// find fills held from the face of this companion's notebooks, once until End. Of two notebooks
+// find fills held from the .meta of this companion's notebooks, once until End. Of two notebooks
 // for one note, the later uuid is held. rs.mu is held.
 func (rs *NoteReplicas) find() error {
 	if rs.held != nil {
@@ -362,7 +362,7 @@ func (rs *NoteReplicas) find() error {
 	}
 	held := map[link.ID]heldNote{}
 	for uuid, meta := range found {
-		note, err := link.ParseID(meta["note_source_id"])
+		note, err := link.ParseID(meta.SourceID())
 		if err != nil {
 			continue
 		}
@@ -508,7 +508,7 @@ func (r *NoteReplica) Flush() error {
 
 // Rewind starts the replica again from the cursor at seq, or the nearest one below it that the
 // published log still replays to. The queue and any catch-up under way, staged records and all,
-// are dropped. The notebook is saved at that cursor when its face stands elsewhere; then, when the
+// are dropped. The notebook is saved at that cursor when its .meta stands elsewhere; then, when the
 // published log holds more than the records kept, the whole of it is kept as the next free
 // strokes.aside-N.jsonl asset and the records kept are published in its place, none at all as no
 // strokes.jsonl. The replica takes no append until its next Begin.
@@ -646,19 +646,17 @@ func (r *NoteReplica) rewind(seq uint32) error {
 	return nil
 }
 
-// cut saves the notebook at the cursor when its face stands elsewhere, changing nothing of it but
+// cut saves the notebook at the cursor when its .meta stands elsewhere, changing nothing of it but
 // note_synced_seq when the cursor is at zero, so a note synced again keeps what it was until its
 // log is published, and, when log, the published log, holds more than its first read bytes, keeps
 // the whole of it aside and publishes those bytes in its place. r.mu is held.
 func (r *NoteReplica) cut(log []byte, read int) error {
 	svc := r.owner.notebooks
-	if r.notebook.Meta().SyncedSeq() != r.cursor.Seq {
+	if r.notebook.NotebookMeta().SyncedSeq() != r.cursor.Seq {
 		atZero, logged := r.cursor.Seq == 0, r.logged()
 		saved, err := svc.Update(r.notebook.UUID(), func(nb *domain.Notebook) {
 			if atZero {
-				facts := nb.Facts()
-				facts["note_synced_seq"] = 0
-				nb.Rebuild(facts, nb.Entries())
+				nb.SetSyncedSeq(0)
 				return
 			}
 			logged.Rebuild(nb)
@@ -707,7 +705,7 @@ func (r *NoteReplica) asideKey() string {
 }
 
 // load opens notebook uuid: its asset is replayed to the cursor, and a log that does not
-// replay whole, or replays short of its face's note_synced_seq, is rewound to its last good record.
+// replay whole, or replays short of its .meta's note_synced_seq, is rewound to its last good record.
 // Otherwise a staged catch-up that follows the asset is then replayed on from it, and the replica
 // catches up from where it reaches; one that cannot be read is logged and left to the next Settle.
 func (r *NoteReplica) load(uuid string) error {
@@ -721,7 +719,7 @@ func (r *NoteReplica) load(uuid string) error {
 	if asset, err := svc.LoadAsset(nb, StrokesKey); err == nil {
 		log = asset.Body()
 	}
-	synced := nb.Meta().SyncedSeq()
+	synced := nb.NotebookMeta().SyncedSeq()
 	cursor, read := r.fold.ReadTo(log, synced)
 	cursor, read = r.fold.ReadOn(log, cursor, read, r.apply)
 	r.cursor, r.length = cursor, int64(read)
@@ -880,7 +878,7 @@ func (r *NoteReplica) touch(page link.ID) {
 	r.touched[page] = true
 }
 
-// synced is the replica as Settings shows a note, read from the face of the notebook its fold and
+// synced is the replica as Settings shows a note, read from the .meta of the notebook its fold and
 // cursor give; false before it has a notebook. r.mu is not held.
 func (r *NoteReplica) synced() (SyncedNote, bool) {
 	r.mu.Lock()
@@ -888,10 +886,10 @@ func (r *NoteReplica) synced() (SyncedNote, bool) {
 	if r.notebook == nil {
 		return SyncedNote{}, false
 	}
-	face := domain.NotebookMeta(r.logged().Notebook().Face())
+	meta := r.logged().Notebook().NotebookMeta()
 	return SyncedNote{UUID: r.notebook.UUID(), Title: r.fold.Title(), Pages: r.fold.PageCount(), Seq: r.cursor.Seq,
-		Companion: r.owner.companion, Device: face["note_device"], Whiteboard: face["note_whiteboard"] == "true",
-		Type: face["note_type"], Period: face["note_period"], DeviceID: face["note_device_id"], Created: face.Created()}, true
+		Companion: r.owner.companion, Device: meta.Device().Name, Whiteboard: meta.Whiteboard(),
+		Type: meta.Type(), Period: meta.Period(), DeviceID: meta.Device().ID, Created: meta.Created()}, true
 }
 
 // log is the asset followed, while the replica follows, by the queue, read under r.mu so no

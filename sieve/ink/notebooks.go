@@ -54,7 +54,7 @@ func (n *Notebooks) Search(c domain.SearchCriteria) []domain.Candidate {
 }
 
 // Resolve dereferences an address in a notebook. At container grain the descriptor is the
-// notebook's (block.ContainerLeaves.ContainerNode), carrying its own facts as its attrs and, as its
+// notebook's (block.ContainerLeaves.ContainerNode), carrying, as its
 // body, the markdown of its pages' transcripts in page order. A leaf names a page, by its id, or a
 // file kept beside the notebook, as block.ContainerLeaves looks it up; the notebook's own uuid is no leaf of it. A notebook keeps no
 // version a reader can name. A notebook whose content file will not parse is an error other than
@@ -81,7 +81,6 @@ func (n *Notebooks) Resolve(addr domain.Address) (domain.NodeDescriptor, error) 
 	}
 	node := leaves.ContainerNode(nb)
 	node.Body = NewInkPageKind().markdownOf(held, nb.UUID())
-	node.Attrs = nb.Facts()
 	return node, nil
 }
 
@@ -118,7 +117,7 @@ func (s *InkService) searchNotebooks(c domain.SearchCriteria) []domain.Candidate
 		if !ok {
 			continue
 		}
-		detail, at := meta["note_device"], ""
+		detail, at := meta.Device().Name, ""
 		if matched.Has(domain.SearchContent) {
 			for _, p := range pages {
 				if p.holds(c) {
@@ -132,7 +131,7 @@ func (s *InkService) searchNotebooks(c domain.SearchCriteria) []domain.Candidate
 			modified = t.Format(time.RFC3339)
 		}
 		out = append(out, domain.Candidate{
-			URI: domain.NewContainerAddress(uuid).String(), Title: name, Kind: KindDigitalNote, Type: meta["note_type"],
+			URI: domain.NewContainerAddress(uuid).String(), Title: name, Kind: KindDigitalNote, Type: meta.Type(),
 			Detail: detail, Summary: summary, Tags: tags, Modified: modified, Matched: matched, At: at,
 		})
 	}

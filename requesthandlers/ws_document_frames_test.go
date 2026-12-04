@@ -587,12 +587,12 @@ const notebookPageOnWire = "019a0000-0000-7000-8000-000000000011"
 func newNotebookOnWire(t *testing.T, sp *sieve.ServiceProvider) *domain.Notebook {
 	t.Helper()
 	block.RegisterProcessor(ink.NewInkPageKind())
-	nb, err := sp.Notebooks.Create(func(string) map[string]interface{} { return map[string]interface{}{"title": "Ideas"} })
+	nb, err := sp.Notebooks.Create(func(string) map[string]string { return domain.NotebookFacts{Title: "Ideas"}.Meta() })
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	page := domain.SieveBlock{ID: notebookPageOnWire, Kind: domain.PageKind, Attrs: map[string]interface{}{"id": notebookPageOnWire, "bounds": "fixed"}}
-	nb, err = sp.Notebooks.Update(nb.UUID(), func(nb *domain.Notebook) { nb.Rebuild(nb.Facts(), []domain.SieveBlock{page}) })
+	nb, err = sp.Notebooks.Update(nb.UUID(), func(nb *domain.Notebook) { nb.Rebuild([]domain.SieveBlock{page}) })
 	if err != nil {
 		t.Fatalf("Update: %v", err)
 	}
@@ -842,9 +842,9 @@ func TestWS_Chat_ARetryRerunsAFailedExchange(t *testing.T) {
 
 // One assembly answers the load of every container: a document, in either mode, from what it holds
 // as stored; a chat, a notebook and a node from the session the editor opens. Each answer carries
-// what its container has and nothing it lacks — a chat no version, a node no name, only a notebook
-// attrs, only a document a body — and a notebook with neither a name nor a title is called
-// domain.UntitledNotebook.
+// what its container has and nothing it lacks — a chat no version, a node no name and no meta, only
+// a document a body — every container its whole .meta, and a notebook with neither a name nor a
+// title is called domain.UntitledNotebook.
 func TestDocumentContent_OneAnswerForEveryContainer(t *testing.T) {
 	block.RegisterProcessor(&processors.ProseProcessor{})
 	_, sp, _, buffer := newWsTestServer(t)
@@ -869,7 +869,7 @@ func TestDocumentContent_OneAnswerForEveryContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	nb := newNotebookOnWire(t, sp)
-	untitled, err := sp.Notebooks.Create(func(string) map[string]interface{} { return map[string]interface{}{"title": ""} })
+	untitled, err := sp.Notebooks.Create(func(string) map[string]string { return domain.NotebookFacts{}.Meta() })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -886,27 +886,28 @@ func TestDocumentContent_OneAnswerForEveryContainer(t *testing.T) {
 		name string
 		uuid string
 		want map[string]interface{}
+		// metaKey is a key of the answer's meta beside the container's uuid, and metaValue its
+		// value; "" for an answer that carries no meta.
+		metaKey, metaValue string
 	}{
 		{"a buffer in wysiwyg", buffer, map[string]interface{}{
 			"body": "hello from disk", "mode": "wysiwyg", "uuid": buffer, "kind": "buffer", "name": stored.Name(),
-			"scroll": 0.0, "version": float64(stored.Version()), "blocks": 1, "abilities": document}},
+			"scroll": 0.0, "version": float64(stored.Version()), "blocks": 1, "abilities": document}, "display_name", stored.Name()},
 		{"a buffer in markdown", raw.UUID(), map[string]interface{}{
 			"body": "# Raw\n", "mode": "markdown", "uuid": raw.UUID(), "kind": "buffer", "name": raw.Name(),
-			"scroll": 0.0, "version": float64(raw.Version())}},
+			"scroll": 0.0, "version": float64(raw.Version())}, "mode", "markdown"},
 		{"a chat", chat.UUID(), map[string]interface{}{
 			"body": "", "mode": "wysiwyg", "uuid": chat.UUID(), "kind": domain.ChatKind, "name": "Planning",
-			"scroll": 0.0, "version": 0.0, "abilities": readOnly}},
+			"scroll": 0.0, "version": 0.0, "abilities": readOnly}, "display_name", "Planning"},
 		{"a notebook", nb.UUID(), map[string]interface{}{
 			"body": "", "mode": "wysiwyg", "uuid": nb.UUID(), "kind": domain.NotebookKind, "name": "Ideas",
-			"scroll": 0.0, "version": float64(nb.Version()), "blocks": 1, "attrs": map[string]interface{}{"id": nb.UUID(), "note": map[string]interface{}{}, "title": "Ideas"},
-			"abilities": readOnly}},
+			"scroll": 0.0, "version": float64(nb.Version()), "blocks": 1, "abilities": readOnly}, "note_title", "Ideas"},
 		{"a notebook with neither a name nor a title", untitled.UUID(), map[string]interface{}{
 			"body": "", "mode": "wysiwyg", "uuid": untitled.UUID(), "kind": domain.NotebookKind, "name": domain.UntitledNotebook,
-			"scroll": 0.0, "version": float64(untitled.Version()), "attrs": map[string]interface{}{"id": untitled.UUID(), "note": map[string]interface{}{}, "title": ""},
-			"abilities": readOnly}},
+			"scroll": 0.0, "version": float64(untitled.Version()), "abilities": readOnly}, "note_title", ""},
 		{"a node", node, map[string]interface{}{
 			"body": "", "mode": "wysiwyg", "uuid": node, "kind": "test-node",
-			"scroll": 0.0, "version": 0.0, "blocks": 1, "abilities": map[string]interface{}{"find": false, "replace": false, "spell-check": false}}},
+			"scroll": 0.0, "version": 0.0, "blocks": 1, "abilities": map[string]interface{}{"find": false, "replace": false, "spell-check": false}}, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			content, ok := documentContent{sp: sp}.read(tc.uuid)
@@ -923,6 +924,11 @@ func TestDocumentContent_OneAnswerForEveryContainer(t *testing.T) {
 			}
 			if blocks, ok := got["blocks"].([]interface{}); ok {
 				got["blocks"] = len(blocks)
+			}
+			meta, carried := got["meta"].(map[string]interface{})
+			delete(got, "meta")
+			if carried != (tc.metaKey != "") || (carried && (meta["uuid"] != tc.uuid || meta[tc.metaKey] != tc.metaValue)) {
+				t.Errorf("meta %v; want its uuid and %s %q", meta, tc.metaKey, tc.metaValue)
 			}
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("answered %s\nwant      %v", encoded, tc.want)

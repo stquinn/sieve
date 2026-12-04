@@ -85,7 +85,7 @@ func TestChatSource_SearchAndResolve(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	notebook, err := notebooks.Create(func(string) map[string]interface{} { return nil })
+	notebook, err := notebooks.Create(func(string) map[string]string { return nil })
 	if err != nil {
 		t.Fatalf("Create notebook: %v", err)
 	}

@@ -5,11 +5,11 @@ import (
 	"sync"
 
 	"sieve/logger"
-	"sieve/sieve/command"
 	"sieve/sieve/domain"
-	"sieve/sieve/editor"
 	"sieve/sieve/ink"
 	"sieve/sieve/protocol"
+	"sieve/sieve/services"
+	"sieve/store"
 )
 
 // JobsSource is the live job state a jobs-changed frame carries. It is an
@@ -27,25 +27,16 @@ type ContainerSource interface {
 	Container(uuid string) (domain.Container, error)
 }
 
-// ownAttrs is a container that holds facts of itself apart from its blocks: a
-// notebook.
-type ownAttrs interface {
-	Facts() map[string]interface{}
-}
-
 // The ports WorkspaceBroadcast is handed for. An optional one is found by a type
 // assertion where it is read, which a method that drifts fails in silence.
 var (
-	_ editor.ContainerSavedNotifier  = (*WorkspaceBroadcast)(nil)
-	_ editor.ContainerUpdateListener = (*WorkspaceBroadcast)(nil)
-	_ editor.ChatListener            = (*WorkspaceBroadcast)(nil)
-	_ ink.Invalidator                = (*WorkspaceBroadcast)(nil)
-	_ command.NotesInvalidator       = (*WorkspaceBroadcast)(nil)
+	_ services.ContainerEvents = (*WorkspaceBroadcast)(nil)
+	_ ink.Invalidator          = (*WorkspaceBroadcast)(nil)
 )
 
 // WorkspaceBroadcast is the push side of the workspace wire: a frame handed to
 // it reaches EVERY connected workspace socket, which is what a UI-wide signal
-// like "the notes changed" means. It is deliberately not the reply side — a
+// like "this container was saved" means. It is deliberately not the reply side — a
 // correlated reply is requester-affine and goes back through WsHandler.replyTo.
 //
 // It keeps its own set of connections rather than reading WsHandler's channels
@@ -64,6 +55,11 @@ type WorkspaceBroadcast struct {
 	// requests asks one of these sockets' clients for something and waits for its answer.
 	requests *WorkspaceRequests
 
+	savedMu sync.Mutex
+	// saved is the newest version of each container a container-saved has been
+	// sent for.
+	saved map[string]int
+
 	mu sync.RWMutex
 	// conns is every connected socket and the order it joined in, from 1.
 	conns  map[*wsConn]uint64
@@ -80,7 +76,7 @@ type WorkspaceBroadcast struct {
 // before any socket can dial in — a mutable exported field would let a caller
 // reassign it after sockets are already reading it.
 func NewWorkspaceBroadcast(jobs JobsSource, containers ContainerSource) *WorkspaceBroadcast {
-	b := &WorkspaceBroadcast{jobs: jobs, containers: containers, conns: make(map[*wsConn]uint64)}
+	b := &WorkspaceBroadcast{jobs: jobs, containers: containers, conns: make(map[*wsConn]uint64), saved: make(map[string]int)}
 	b.requests = newWorkspaceRequests(b)
 	return b
 }
@@ -153,60 +149,69 @@ func (b *WorkspaceBroadcast) Invalidate(topic protocol.Topic) {
 	b.Send(protocol.NewInvalidateFrame(topic))
 }
 
-// NotesChanged satisfies command.NotesInvalidator, the port the filing family
-// drives. That port is topic-free because command/ cannot import protocol/ (the
-// edge runs protocol → block → ai → command), so the topic is chosen here.
-func (b *WorkspaceBroadcast) NotesChanged() {
-	b.Invalidate(protocol.TopicNotes)
+// invalidator is Invalidate of topic, as a handler is handed it.
+func (b *WorkspaceBroadcast) invalidator(topic protocol.Topic) func() {
+	return func() { b.Invalidate(topic) }
 }
 
-// InkChanged satisfies ink.Invalidator: what Settings → Ink and the sidebar's Ink
-// section show is stale.
+// InkChanged satisfies ink.Invalidator: what Settings → Ink and the sidebar's
+// Notebooks and Diary items show of the link, its session, what a tablet offers,
+// a sync's progress or the Live view is stale.
 func (b *WorkspaceBroadcast) InkChanged() {
 	b.Invalidate(protocol.TopicInk)
 }
 
-// ChatsChanged tells every workspace socket that the set of chats, or a chat's
-// name, changed: what the sidebar's Chats item shows is stale. It satisfies
-// editor.ChatListener.
-func (b *WorkspaceBroadcast) ChatsChanged() {
-	b.Invalidate(protocol.TopicChats)
-}
-
-// ChatAsked satisfies editor.ChatListener: the Chats item lists chats newest
-// first, each with the time it was last asked, so it is stale.
-func (b *WorkspaceBroadcast) ChatAsked(string) {
-	b.Invalidate(protocol.TopicChats)
-}
-
-// SessionChanged satisfies ink.Invalidator and editor.ChatListener: the
-// session's tabs, or what the Meta panel shows of the active one, changed.
+// SessionChanged satisfies ink.Invalidator: the session's tabs changed.
 func (b *WorkspaceBroadcast) SessionChanged() {
 	b.Invalidate(protocol.TopicSession)
 }
 
-// ContainerDeleted tells every workspace socket that a container is gone —
-// see protocol.ContainerDeletedFrame for the reconciliation contract and the
-// CONTAINER-not-"document" naming rationale.
-func (b *WorkspaceBroadcast) ContainerDeleted(uuid string) {
-	b.Send(protocol.NewContainerDeletedFrame(uuid))
+// LibraryChanged tells every workspace socket what of changes, read off the
+// disk by the store, is no container's write: a folder changed is the folders
+// topic, a container's assets changed the assets topic, each sent once.
+func (b *WorkspaceBroadcast) LibraryChanged(changes []store.Change) {
+	topics := map[store.ChangedPart]protocol.Topic{store.ChangedFolder: protocol.TopicFolders, store.ChangedAsset: protocol.TopicAssets}
+	sent := map[protocol.Topic]bool{}
+	for _, change := range changes {
+		if topic, ok := topics[change.Part]; ok && !sent[topic] {
+			sent[topic] = true
+			b.Invalidate(topic)
+		}
+	}
 }
 
-// ContainerSaved tells every workspace socket that a container's content
-// reached disk — see protocol.ContainerSavedFrame for why a save is a
-// workspace-wide fact rather than a reply on the document wire. It satisfies
-// editor.ContainerSavedNotifier, which is how EditorService's save chokepoint
-// reaches this fan-out without naming it.
-func (b *WorkspaceBroadcast) ContainerSaved(uuid string, version int) {
-	b.Send(protocol.NewContainerSavedFrame(uuid, version))
+// ContainerDeleted tells every workspace socket that container uuid, of kind,
+// is gone — see protocol.ContainerDeletedFrame. It satisfies
+// services.ContainerEvents and ink.Invalidator.
+func (b *WorkspaceBroadcast) ContainerDeleted(uuid, kind string) {
+	b.Send(protocol.NewContainerDeletedFrame(uuid, kind))
+}
+
+// ContainerSaved tells every workspace socket that the content of container
+// uuid, of kind, reached disk at version — see protocol.ContainerSavedFrame. It
+// satisfies services.ContainerEvents. A version is sent once and in order: a
+// version no newer than one already sent for uuid sends nothing. Version 0, a
+// container that keeps no version, is always sent.
+func (b *WorkspaceBroadcast) ContainerSaved(uuid, kind string, version int) {
+	if version > 0 {
+		b.savedMu.Lock()
+		sent := b.saved[uuid]
+		if version > sent {
+			b.saved[uuid] = version
+		}
+		b.savedMu.Unlock()
+		if version <= sent {
+			return
+		}
+	}
+	b.Send(protocol.NewContainerSavedFrame(uuid, kind, version))
 }
 
 // ContainerUpdated tells every workspace socket what container uuid now is, read
-// from the store — see protocol.ContainerUpdatedFrame. A uuid that names no
-// stored container sends nothing. It satisfies editor.ContainerUpdateListener
-// and ink.Invalidator, and is what every writer that changes a container's kind,
-// name, summary or own attrs calls.
-func (b *WorkspaceBroadcast) ContainerUpdated(uuid string) {
+// from the store — see protocol.ContainerUpdatedFrame; created is true on the
+// write that made it. A uuid that names no stored container sends nothing. It
+// satisfies services.ContainerEvents.
+func (b *WorkspaceBroadcast) ContainerUpdated(uuid string, created bool) {
 	if b.containers == nil {
 		return
 	}
@@ -217,11 +222,7 @@ func (b *WorkspaceBroadcast) ContainerUpdated(uuid string) {
 		}
 		return
 	}
-	var attrs map[string]interface{}
-	if own, ok := c.(ownAttrs); ok {
-		attrs = own.Facts()
-	}
-	b.Send(protocol.NewContainerUpdatedFrame(c, attrs))
+	b.Send(protocol.NewContainerUpdatedFrame(c, created))
 }
 
 // jobsFrame composes the current snapshot. It is the ONE composition, so the

@@ -130,7 +130,7 @@ paths:
         the document and {key} the asset's key, path-escaped. An asset a block of the
         document still holds is refused with 409, judged against the blocks the editor
         holds now; deleting the block that holds it is the way to free it. A deleted
-        asset is announced as an invalidate of the notes topic. The request has no body.
+        asset is announced as an invalidate of the assets topic. The request has no body.
       parameters:
         - name: uuid
           in: path
@@ -430,7 +430,7 @@ components:
         the document and {key} the asset's key, path-escaped. An asset a block of the
         document still holds is refused with 409, judged against the blocks the editor
         holds now; deleting the block that holds it is the way to free it. A deleted
-        asset is announced as an invalidate of the notes topic. The request has no body.
+        asset is announced as an invalidate of the assets topic. The request has no body.
     ProtocolChatDescribeRequest:
       type: object
       description: |-
@@ -459,7 +459,8 @@ components:
       description: |-
         DocumentContent is a container as the editor mounts it: for a document the
         buffer, the mode it was last in, and — in WYSIWYG — the block list it renders
-        from; for any other container its blocks, its name and its own attrs.
+        from; for any other container its blocks and its name; for every container
+        stored, its .meta.
       properties:
         body:
           type: string
@@ -490,9 +491,11 @@ components:
           description: 'WYSIWYG only: the block list, already through the shadow so ids are stable'
           items:
             $ref: '#/components/schemas/BlockFrontendBlock'
-        attrs:
+        meta:
           type: object
-          description: the container's own attrs, without its blocks; absent for a container that has none
+          description: the container's whole .meta, the store's own keys (uuid, version, modified, type) included, as strings; absent when nothing stored was found
+          additionalProperties:
+            type: string
         abilities:
           type: object
           description: 'what can be done with this container, by ability word: find | replace | spell-check | transcribe | describe; an absent word is false'

@@ -56,15 +56,14 @@ func newNotebookEditor(t *testing.T) (*EditorService, *services.NotebookService,
 	es.ai = filer
 	t.Cleanup(es.CloseAll)
 
-	nb, err := notebooks.Create(func(uuid string) map[string]interface{} {
-		return map[string]interface{}{"title": "Ideas", "source": domain.NewLeafAddress(uuid, ink.StrokesKey).String(),
-			"note": map[string]interface{}{"pageAspect": 0.75}}
+	nb, err := notebooks.Create(func(uuid string) map[string]string {
+		return domain.NotebookFacts{Title: "Ideas", PageAspect: 0.75, Source: domain.NewLeafAddress(uuid, ink.StrokesKey).String()}.Meta()
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	transcript := []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"id": transcribed, "content": "a line read"}}}
-	editNotebook(t, notebooks, nb.UUID(), func(_ map[string]interface{}, _ []domain.SieveBlock) []domain.SieveBlock {
+	editNotebook(t, notebooks, nb.UUID(), func(_ map[string]string, _ []domain.SieveBlock) []domain.SieveBlock {
 		return []domain.SieveBlock{
 			notebookPage(notebookPage1, map[string]interface{}{ink.AttrTranscript: transcript, ink.AttrTranscriptKey: "k1", ink.AttrTranscriptStatus: "ready"}),
 			notebookPage(notebookPage2, map[string]interface{}{ink.AttrPageImage: domain.NewLeafAddress(nb.UUID(), pageImage).String()}),
@@ -73,8 +72,6 @@ func newNotebookEditor(t *testing.T) (*EditorService, *services.NotebookService,
 	return es, notebooks, nb.UUID(), filer
 }
 
-// editNotebook writes notebook uuid through notebooks as edit leaves it: edit changes the facts in
-// place and returns the pages, in order, the notebook then holds.
 // loadNotebook is notebook uuid as stored now.
 func loadNotebook(t *testing.T, notebooks *services.NotebookService, uuid string) *domain.Notebook {
 	t.Helper()
@@ -85,22 +82,25 @@ func loadNotebook(t *testing.T, notebooks *services.NotebookService, uuid string
 	return nb
 }
 
-func editNotebook(t *testing.T, notebooks *services.NotebookService, uuid string, edit func(facts map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock) {
+// editNotebook writes notebook uuid through notebooks as edit leaves it: edit sets facts, .meta
+// values, in the map it is given, and returns the pages, in order, the notebook then holds.
+func editNotebook(t *testing.T, notebooks *services.NotebookService, uuid string, edit func(facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock) {
 	t.Helper()
 	if _, err := notebooks.Update(uuid, func(nb *domain.Notebook) {
-		facts := nb.Facts()
+		facts := map[string]string{}
 		pages := edit(facts, nb.Pages())
-		nb.Rebuild(facts, pages)
+		nb.SetFacts(facts)
+		nb.Rebuild(pages)
 	}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 }
 
 // A notebook opens as its pages, without a document shadow: each page carries every steady attr,
-// empty where it has none; it answers its kind, its version and its own facts, without its pages; a
+// empty where it has none; it answers its kind, its version and its .meta, its facts among it; a
 // transcript's block is held by its page, which is the top-level block of its text. Open or closed,
 // its blocks are its pages, an asset a page names is held by that page and its strokes log, which
-// its facts name, by the notebook itself.
+// its .meta names, by the notebook itself.
 func TestNotebookSession_ANotebookIsItsPages(t *testing.T) {
 	es, notebooks, uuid, _ := newNotebookEditor(t)
 	if err := es.Open(uuid); err != nil {
@@ -128,9 +128,9 @@ func TestNotebookSession_ANotebookIsItsPages(t *testing.T) {
 	if version, open := es.ContainerVersion(uuid); !open || version != stored.Version() {
 		t.Errorf("ContainerVersion = %d, %v; want %d", version, open, stored.Version())
 	}
-	own := es.ContainerAttrs(uuid)
-	if note, _ := own["note"].(map[string]interface{}); own["title"] != "Ideas" || own["id"] != uuid || note == nil || note["pages"] != nil || note["pageAspect"] != 0.75 {
-		t.Errorf("ContainerAttrs = %v; want the notebook's facts, the note without its pages", own)
+	meta := domain.NotebookMeta(es.ContainerMeta(uuid))
+	if meta.Title() != "Ideas" || meta["uuid"] != uuid || meta.PageAspect() != 0.75 || meta.PageCount() != 2 {
+		t.Errorf("ContainerMeta = %v; want the notebook's .meta", meta)
 	}
 	s := es.sessionFor(uuid)
 	if page, held := s.holder(transcribed); !held || page.ID != notebookPage1 {
@@ -159,67 +159,66 @@ func TestNotebookSession_ANotebookIsItsPages(t *testing.T) {
 			}
 		}
 	}
-	if attrs := es.ContainerAttrs(uuid); attrs != nil {
-		t.Errorf("ContainerAttrs of a closed notebook = %v", attrs)
+	if meta := es.ContainerMeta(uuid); meta != nil {
+		t.Errorf("ContainerMeta of a closed notebook = %v", meta)
 	}
 	if err := es.Open(testMissingUUID); err == nil {
 		t.Error("Open of a uuid naming nothing succeeded")
 	}
 }
 
-// A write to an open notebook raises the container updated, first and once, when its own facts or
-// its name changed, then one standard event for each page it removed, added, moved or changed;
-// nothing for a page that did not change. A status and error cleared reach the client as empty. A
-// write to a notebook no session holds raises nothing.
+// A write to an open notebook raises one standard event for each page it removed, added, moved or
+// changed; nothing for a page that did not change, and nothing for a fact alone, which its service
+// tells. A status and error cleared reach the client as empty.
 func TestNotebookSession_AReloadRaisesAnEventPerPageChanged(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		edit func(facts map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock
+		edit func(facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock
 		want []string
 	}{
-		{"nothing", func(_ map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock { return pages }, nil},
-		{"a page's status", func(_ map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock {
+		{"nothing", func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock { return pages }, nil},
+		{"a page's status", func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 			pages[1].Attrs[ink.AttrTranscriptStatus] = "running"
 			return pages
 		}, []string{"updated " + notebookPage2 + " running"}},
-		{"a status and error cleared", func(_ map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock {
+		{"a status and error cleared", func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 			delete(pages[0].Attrs, ink.AttrTranscriptStatus)
 			delete(pages[0].Attrs, ink.AttrTranscriptError)
 			return pages
 		}, []string{"updated " + notebookPage1 + " "}},
-		{"the notebook's title", func(facts map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock {
-			facts["title"] = "Renamed"
+		{"the notebook's title", func(facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
+			facts["note_title"] = "Renamed"
 			return pages
-		}, []string{"itself Renamed titled Renamed"}},
-		{"its title and a page", func(facts map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock {
-			facts["title"] = "Renamed"
+		}, nil},
+		{"the seq it is synced to", func(facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
+			facts["note_synced_seq"] = "5"
+			return pages
+		}, nil},
+		{"its title and a page", func(facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
+			facts["note_title"] = "Renamed"
 			pages[1].Attrs[ink.AttrTranscriptStatus] = "running"
 			return pages
-		}, []string{"itself Renamed titled Renamed", "updated " + notebookPage2 + " running"}},
-		{"a page added", func(_ map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock {
+		}, []string{"updated " + notebookPage2 + " running"}},
+		{"a page added", func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 			return []domain.SieveBlock{pages[0], notebookPage(notebookPage3, nil), pages[1]}
 		}, []string{"created " + notebookPage3 + " 1"}},
-		{"a page removed", func(_ map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock { return pages[1:] },
+		{"a page removed", func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock { return pages[1:] },
 			[]string{"removed " + notebookPage1}},
-		{"the pages moved", func(_ map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock {
+		{"the pages moved", func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 			return []domain.SieveBlock{pages[1], pages[0]}
 		}, []string{"order " + notebookPage2 + "," + notebookPage1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			es, notebooks, uuid, _ := newNotebookEditor(t)
 			var heard []string
-			(&mockLifecycleListener{
-				onContainer: func(uuid string) {
-					nb := loadNotebook(t, notebooks, uuid)
-					heard = append(heard, fmt.Sprint("itself ", nb.Name(), " titled ", nb.Facts()["title"]))
-				},
+			es.SetLifecycleListener(&mockLifecycleListener{
 				onUpdated: func(_, blockID string, attrs map[string]interface{}) {
 					heard = append(heard, fmt.Sprint("updated ", blockID, " ", attrs[ink.AttrTranscriptStatus]))
 				},
 				onCreatedAt: func(_, blockID string, index int) { heard = append(heard, fmt.Sprint("created ", blockID, " ", index)) },
 				onRemoved:   func(_, blockID string) { heard = append(heard, "removed "+blockID) },
 				onOrder:     func(_ string, order []string) { heard = append(heard, "order "+strings.Join(order, ",")) },
-			}).hear(es)
+			})
 			if err := es.Open(uuid); err != nil {
 				t.Fatal(err)
 			}
@@ -231,45 +230,22 @@ func TestNotebookSession_AReloadRaisesAnEventPerPageChanged(t *testing.T) {
 	}
 }
 
-// A save of a notebook no session holds reaches nothing; one of an open notebook is told as the
-// container updated, once the session holds what was saved.
-func TestNotebookSession_ASaveReachesOnlyTheOpenSession(t *testing.T) {
+// A save of an open notebook reaches its session, which then holds what was saved.
+func TestNotebookSession_ASaveReachesTheOpenSession(t *testing.T) {
 	es, notebooks, uuid, _ := newNotebookEditor(t)
-	type pushed struct {
-		uuid, name string
-		attrs      map[string]interface{}
-	}
-	var got []pushed
-	(&mockLifecycleListener{onContainer: func(uuid string) {
-		name, _ := es.ContainerName(uuid)
-		got = append(got, pushed{uuid, name, es.ContainerAttrs(uuid)})
-	}}).hear(es)
-	save := func(seq int) {
-		t.Helper()
-		nb, err := notebooks.Load(uuid)
-		if err != nil {
-			t.Fatal(err)
-		}
-		facts := nb.Facts()
-		facts["note_synced_seq"] = seq
-		nb.Rebuild(facts, nb.Entries())
-		if _, err := notebooks.Save(nb); err != nil {
-			t.Fatalf("Save: %v", err)
-		}
-	}
-	save(1)
-	if len(got) != 0 {
-		t.Fatalf("a save with no session open pushed %+v", got)
-	}
 	if err := es.Open(uuid); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	save(2)
-	if len(got) != 1 || got[0].uuid != uuid || got[0].name != "Ideas" || got[0].attrs["note_synced_seq"] != 2 {
-		t.Fatalf("pushed %+v, want the container updated once, carrying its name and the saved facts", got)
+	nb, err := notebooks.Load(uuid)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if attrs := es.ContainerAttrs(uuid); attrs["note_synced_seq"] != 2 {
-		t.Errorf("the session still holds %v", attrs["note_synced_seq"])
+	nb.SetSyncedSeq(2)
+	if _, err := notebooks.Save(nb); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if meta := domain.NotebookMeta(es.ContainerMeta(uuid)); meta.SyncedSeq() != 2 {
+		t.Errorf("the session still holds %v", meta.SyncedSeq())
 	}
 }
 
@@ -525,39 +501,48 @@ func TestNotebookSession_CloseFilesNothing(t *testing.T) {
 }
 
 // An open notebook answers what it is called: the name it was given, else its tablet's title, else
-// domain.UntitledNotebook. A write that changes the name, a rename in its .meta or a new title in its facts alike,
-// reaches the open session as the container updated with its new name, and one that leaves it
-// alone does not.
+// domain.UntitledNotebook. A write that changes its name, a rename or a new title among its facts,
+// reaches the open session.
 func TestNotebookSession_ANewNameReachesTheOpenSession(t *testing.T) {
 	es, notebooks, uuid, _ := newNotebookEditor(t)
-	var named []string
-	(&mockLifecycleListener{onContainer: func(uuid string) {
-		named = append(named, uuid+" "+loadNotebook(t, notebooks, uuid).Name())
-	}}).hear(es)
 	if _, open := es.ContainerName(uuid); open {
 		t.Error("a notebook no session holds has a name")
 	}
 	if err := es.Open(uuid); err != nil {
 		t.Fatal(err)
 	}
-	if name, open := es.ContainerName(uuid); !open || name != "Ideas" {
-		t.Errorf("ContainerName = %q, %v", name, open)
-	}
-	if _, err := notebooks.SaveMeta(uuid, func(m domain.DocumentMeta) { m.All()["foreign"] = "x" }); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := notebooks.Rename(uuid, "Kitchen"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := notebooks.Rename(uuid, ""); err != nil {
-		t.Fatal(err)
-	}
-	editNotebook(t, notebooks, uuid, func(facts map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock {
-		facts["title"] = ""
-		return pages
-	})
-	if name, _ := es.ContainerName(uuid); name != domain.UntitledNotebook || strings.Join(named, ",") != uuid+" Kitchen,"+uuid+" Ideas,"+uuid+" "+domain.UntitledNotebook {
-		t.Errorf("ContainerName = %q, heard %q", name, named)
+	for _, step := range []struct {
+		name  string
+		write func()
+		want  string
+	}{
+		{"opened", func() {}, "Ideas"},
+		{"a key of its .meta", func() {
+			if _, err := notebooks.SaveMeta(uuid, func(m domain.DocumentMeta) { m.All()["foreign"] = "x" }); err != nil {
+				t.Fatal(err)
+			}
+		}, "Ideas"},
+		{"renamed", func() {
+			if _, err := notebooks.Rename(uuid, "Kitchen"); err != nil {
+				t.Fatal(err)
+			}
+		}, "Kitchen"},
+		{"naming handed back", func() {
+			if _, err := notebooks.Rename(uuid, ""); err != nil {
+				t.Fatal(err)
+			}
+		}, "Ideas"},
+		{"its title gone", func() {
+			editNotebook(t, notebooks, uuid, func(facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
+				facts["note_title"] = ""
+				return pages
+			})
+		}, domain.UntitledNotebook},
+	} {
+		step.write()
+		if name, open := es.ContainerName(uuid); !open || name != step.want {
+			t.Errorf("%s: ContainerName = %q, %v; want %q", step.name, name, open, step.want)
+		}
 	}
 }
 
@@ -609,7 +594,7 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 				return "the final message", nil
 			})
 			saves := newRecordingSaves().namingChats(chats)
-			es.SetSavedNotifier(saves)
+			chats.SetEvents(saves)
 			es.SetChatAnsweredListener(saves)
 			var created []string
 			es.SetLifecycleListener(&mockLifecycleListener{
@@ -623,8 +608,8 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 			if err != nil {
 				t.Fatalf("AppendExchange: %v", err)
 			}
-			if fact := saves.await(t, time.Second); fact.uuid != uuid {
-				t.Errorf("the save announced %q, want the chat %q", fact.uuid, uuid)
+			if fact := saves.await(t, time.Second); fact.uuid != uuid || fact.kind != domain.ChatKind {
+				t.Errorf("the save announced %q, a %q, want the chat %q", fact.uuid, fact.kind, uuid)
 			}
 			if fmt.Sprint(created) != fmt.Sprint([]string{block.KindAIBlock + " " + id}) {
 				t.Errorf("created = %v, want the exchange", created)
@@ -641,13 +626,6 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 			}
 			if got, want := saves.namings(), []string{uuid + " What is a chat? And a turn?"}; fmt.Sprint(got) != fmt.Sprint(want) {
 				t.Errorf("the chat was told as %v, want %v", got, want)
-			}
-			if listed := saves.listings(); listed != 1 {
-				t.Errorf("the views of chats were made stale %d times, want once", listed)
-			}
-			// The ask is heard once; the saves that write its answer are not asks.
-			if got, want := saves.asks(), []string{uuid}; fmt.Sprint(got) != fmt.Sprint(want) {
-				t.Errorf("the chat was asked %v, want %v", got, want)
 			}
 			if got, want := saves.answers(), []string{uuid}; fmt.Sprint(got) != fmt.Sprint(want) {
 				t.Errorf("the end of the exchange's job was heard %v, want %v", got, want)

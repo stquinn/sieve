@@ -312,29 +312,28 @@ func TestEditorService_EnterWysiwyg_NoShadowIsNoop(t *testing.T) {
 	es.EnterWysiwyg("nonexistent-uuid") // must not panic
 }
 
-// savedFact is one announcement, as the workspace would broadcast it.
+// savedFact is one container-saved, as the workspace would broadcast it.
 type savedFact struct {
-	uuid    string
-	version int
+	uuid, kind string
+	version    int
 }
 
-// recordingSaves is a ContainerSavedNotifier that hands each announcement to
-// whoever is waiting. Buffered, because a save fires from the debounce timer's
-// own goroutine and must never block on a reader.
-// It is also a ContainerUpdateListener, a ChatListener, a ChatNameListener and a
-// ChatAnsweredListener, keeping what it heard in order. nameOf, when set, is what
-// a container is called as stored when it is heard of.
+// recordingSaves is the services.ContainerEvents a test registers on a
+// container's service: it hands each save to whoever is waiting and keeps every
+// container heard updated in order. Its channel is buffered and a save past
+// what it holds is dropped, because a save fires from the debounce timer's own
+// goroutine and must never block on a reader. It is also a
+// ChatAnsweredListener. nameOf, when set, is what a container is called as
+// stored when it is heard of.
 type recordingSaves struct {
 	facts    chan savedFact
 	nameOf   func(uuid string) string
 	mu       sync.Mutex
 	named    []string
-	asked    []string
 	answered []string
-	listed   int
 }
 
-func newRecordingSaves() *recordingSaves { return &recordingSaves{facts: make(chan savedFact, 8)} }
+func newRecordingSaves() *recordingSaves { return &recordingSaves{facts: make(chan savedFact, 32)} }
 
 // namingChats is r, calling each container it hears of what chats has it called.
 func (r *recordingSaves) namingChats(chats *services.ChatService) *recordingSaves {
@@ -348,13 +347,15 @@ func (r *recordingSaves) namingChats(chats *services.ChatService) *recordingSave
 	return r
 }
 
+func (r *recordingSaves) ContainerSaved(uuid, kind string, version int) {
+	select {
+	case r.facts <- savedFact{uuid: uuid, kind: kind, version: version}:
+	default:
+	}
+}
+
 // ContainerUpdated records the container as "uuid name".
-func (r *recordingSaves) ContainerUpdated(uuid string) { r.heardOf(uuid) }
-
-// ChatNamed records the chat as "uuid name".
-func (r *recordingSaves) ChatNamed(uuid string) { r.heardOf(uuid) }
-
-func (r *recordingSaves) heardOf(uuid string) {
+func (r *recordingSaves) ContainerUpdated(uuid string, _ bool) {
 	line := uuid
 	if r.nameOf != nil {
 		line += " " + r.nameOf(uuid)
@@ -364,28 +365,7 @@ func (r *recordingSaves) heardOf(uuid string) {
 	r.named = append(r.named, line)
 }
 
-// ChatsChanged counts the times the views of chats were made stale; SessionChanged is told with it
-// and not counted.
-func (r *recordingSaves) ChatsChanged() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.listed++
-}
-
-func (r *recordingSaves) SessionChanged() {}
-
-// listings is the number of times ChatsChanged has been heard.
-func (r *recordingSaves) listings() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.listed
-}
-
-func (r *recordingSaves) ChatAsked(uuid string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.asked = append(r.asked, uuid)
-}
+func (r *recordingSaves) ContainerDeleted(string, string) {}
 
 func (r *recordingSaves) ChatAnswered(uuid string) {
 	r.mu.Lock()
@@ -400,22 +380,11 @@ func (r *recordingSaves) answers() []string {
 	return append([]string(nil), r.answered...)
 }
 
-// asks is what ChatAsked has heard so far, in order.
-func (r *recordingSaves) asks() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]string(nil), r.asked...)
-}
-
-// namings is every container heard of so far, as "uuid name" in order.
+// namings is every container heard updated so far, as "uuid name" in order.
 func (r *recordingSaves) namings() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]string(nil), r.named...)
-}
-
-func (r *recordingSaves) ContainerSaved(uuid string, version int) {
-	r.facts <- savedFact{uuid: uuid, version: version}
 }
 
 // await returns the next announcement, or fails the test.
@@ -434,13 +403,13 @@ func TestEditorService_AnnouncesTheSaveAfterDebounce(t *testing.T) {
 	ds, _ := newTestDocumentService(t)
 	// Use a very short debounce so the test doesn't take long.
 	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 50*time.Millisecond)
-	saves := newRecordingSaves()
-	es.SetSavedNotifier(saves)
 
 	doc, _ := ds.New()
 	doc.SetBody([]byte("original"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
+	saves := newRecordingSaves()
+	ds.SetEvents(saves)
 
 	_ = es.Open(uuid)
 	es.UpdateMarkdown(uuid, "updated content")
@@ -469,13 +438,13 @@ func TestEditorService_AnnouncesTheSaveAfterDebounce(t *testing.T) {
 func TestEditorService_ARefusedSaveAnnouncesNothing(t *testing.T) {
 	ds, _ := newTestDocumentService(t)
 	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), time.Hour)
-	saves := newRecordingSaves()
-	es.SetSavedNotifier(saves)
 
 	doc, _ := ds.New()
 	doc.SetBody([]byte("content worth keeping"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
+	saves := newRecordingSaves()
+	ds.SetEvents(saves)
 
 	_ = es.Open(uuid)
 	es.UpdateMarkdown(uuid, "   ")
@@ -542,13 +511,13 @@ func TestEditorService_AnnouncesTheSaveAfterDirectFlush(t *testing.T) {
 	ds, _ := newTestDocumentService(t)
 	// A long debounce so ONLY the direct Flush can fire the announcement here.
 	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), time.Hour)
-	saves := newRecordingSaves()
-	es.SetSavedNotifier(saves)
 
 	doc, _ := ds.New()
 	doc.SetBody([]byte("original"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
+	saves := newRecordingSaves()
+	ds.SetEvents(saves)
 
 	_ = es.Open(uuid)
 	es.UpdateMarkdown(uuid, "updated content")
@@ -1254,23 +1223,6 @@ type mockLifecycleListener struct {
 	onOrder    func(uuid string, order []string)
 	// onCreatedAt hears a created block with the index it was placed at.
 	onCreatedAt func(uuid, blockID string, index int)
-	// onContainer hears that what container uuid is has changed.
-	onContainer func(uuid string)
-}
-
-// hear makes l the lifecycle listener of es and its saved notifier, which hears containers, so l
-// hears a block's events and a container's in the order es tells them.
-func (l *mockLifecycleListener) hear(es *EditorService) {
-	es.SetLifecycleListener(l)
-	es.SetSavedNotifier(l)
-}
-
-func (l *mockLifecycleListener) ContainerSaved(string, int) {}
-
-func (l *mockLifecycleListener) ContainerUpdated(uuid string) {
-	if l.onContainer != nil {
-		l.onContainer(uuid)
-	}
 }
 
 func (l *mockLifecycleListener) OnBlockReplaced(uuid, oldID, newKind, newID string, attrs map[string]interface{}, markdown string) {
@@ -2360,7 +2312,7 @@ func TestEditorService_AReplacementIsAutosavedLikeAnyOtherEdit(t *testing.T) {
 	_, inspector, es, uuids := openInspectedDocs(t, testSpell, 20*time.Millisecond, proseRegion(proseA, "a helllo here"))
 	uuid := uuids[0]
 	saves := newRecordingSaves()
-	es.SetSavedNotifier(saves)
+	es.documents.SetEvents(saves)
 
 	if err := es.ReplaceText(uuid, editFor(theMarkOn(t, es, inspector, uuid, proseA), "hello")); err != nil {
 		t.Fatalf("ReplaceText: %v", err)
@@ -2382,7 +2334,7 @@ func TestEditorService_AReplacementIsAutosavedLikeAnyOtherEdit(t *testing.T) {
 func TestEditorService_OpenRefusesANotebookWithoutItsService(t *testing.T) {
 	notebooks, ds, _ := newTestNotebooks(t)
 	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
-	nb, err := notebooks.Create(func(string) map[string]interface{} { return nil })
+	nb, err := notebooks.Create(func(string) map[string]string { return nil })
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}

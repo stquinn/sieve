@@ -23,14 +23,13 @@ type Provenance struct {
 }
 
 // LoggedNotebook is a notebook as its tablet's log gives it at one cursor: the facts and pages a
-// fold of the log and its provenance make, taken when it is built. Its facts are title, note (the
-// header: created, pageAspect, template, and the note's properties when it has any),
-// note_device, note_companion, note_source_id and note_synced_seq (contract §5); its pages are one
-// block of domain.PageKind per page of the fold, in order, holding id, template and bounds, and
-// its name when it has one. It carries no ink, and nothing Sieve derived for a page: what a
-// stored notebook holds of that is kept by Pages and Rebuild.
+// fold of the log and its provenance make, taken when it is built. Its facts are a
+// domain.NotebookFacts (contract §5), written as .meta values; its pages are one block of
+// domain.PageKind per page of the fold, in order, holding id, template and bounds, and its name
+// when it has one. It carries no ink, and nothing Sieve derived for a page: what a stored notebook
+// holds of that is kept by Pages and Rebuild.
 type LoggedNotebook struct {
-	facts map[string]interface{}
+	facts domain.NotebookFacts
 	pages []domain.SieveBlock
 }
 
@@ -47,43 +46,30 @@ func NewLoggedNotebook(note *StrokeBasedNote, p Provenance) LoggedNotebook {
 		}
 		l.pages = append(l.pages, domain.SieveBlock{ID: page.ID.String(), Kind: domain.PageKind, Attrs: entry})
 	}
-	header := map[string]interface{}{
-		"created":    note.Created(),
-		"pageAspect": l.number(h.PageAspect),
-		"template":   l.template(h.Template),
-	}
-	if props := note.Properties(); len(props) > 0 {
-		held := make(map[string]interface{}, len(props))
-		for key, values := range props {
-			list := make([]interface{}, len(values))
-			for i, v := range values {
-				list[i] = v
-			}
-			held[key] = list
-		}
-		header["properties"] = held
-	}
-	l.facts = map[string]interface{}{
-		"title":           h.Title,
-		"note":            header,
-		"note_device":     map[string]interface{}{"id": h.Device.ID, "name": h.Device.Name, "model": h.Device.Model},
-		"note_companion":  p.Companion,
-		"note_source_id":  p.SourceID.String(),
-		"note_synced_seq": int(p.SyncedSeq),
+	l.facts = domain.NotebookFacts{
+		Title:      h.Title,
+		Created:    note.Created(),
+		PageAspect: l.number(h.PageAspect),
+		Template:   l.noteTemplate(h.Template),
+		Properties: note.Properties(),
+		Device:     domain.NotebookDevice{ID: h.Device.ID, Name: h.Device.Name, Model: h.Device.Model},
+		Companion:  p.Companion,
+		SourceID:   p.SourceID.String(),
+		SyncedSeq:  p.SyncedSeq,
 	}
 	return l
 }
 
-// Facts are the notebook's own facts as the log gives them, without its id, its source or its
-// pages, as a copy of the top level.
-func (l LoggedNotebook) Facts() map[string]interface{} { return maps.Clone(l.facts) }
+// Meta are the notebook's facts as the log gives them, without its source, as .meta values
+// (domain.NotebookFacts.Meta).
+func (l LoggedNotebook) Meta() map[string]string { return l.facts.Meta() }
 
-// Born are the facts of the new notebook uuid: Facts, with source, the absolute address of its
-// log. It is what NotebookService.Create is handed.
-func (l LoggedNotebook) Born(uuid string) map[string]interface{} {
-	facts := l.Facts()
-	facts["source"] = domain.NewLeafAddress(uuid, StrokesKey).String()
-	return facts
+// Born are the facts of the new notebook uuid as .meta values: Meta, with its source asset the
+// absolute address of its log. It is what NotebookService.Create is handed.
+func (l LoggedNotebook) Born(uuid string) map[string]string {
+	facts := l.facts
+	facts.Source = domain.NewLeafAddress(uuid, StrokesKey).String()
+	return facts.Meta()
 }
 
 // Pages are the notebook's pages as the log gives them, in order, each carrying the attrs Sieve
@@ -107,20 +93,23 @@ func (l LoggedNotebook) Pages(held *domain.Notebook) []domain.SieveBlock {
 	return pages
 }
 
-// Rebuild makes nb the notebook the log gives: its own facts with Facts laid over them, key by
-// key, and Pages(nb) its whole list of pages. The change is local until the notebook is saved.
+// Rebuild makes nb the notebook the log gives: Meta set as its facts (domain.Notebook.SetFacts),
+// and Pages(nb) its whole list of pages. The change is local until the notebook is written.
 func (l LoggedNotebook) Rebuild(nb *domain.Notebook) {
-	facts := nb.Facts()
-	maps.Copy(facts, l.facts)
-	nb.Rebuild(facts, l.Pages(nb))
+	nb.SetFacts(l.Meta())
+	nb.Rebuild(l.Pages(nb))
 }
 
-// Notebook is the notebook the log gives, as a notebook never stored.
+// Notebook is the notebook the log gives, as a notebook never stored: its .meta Meta and the counts
+// of its pages (domain.Notebook.PageCounts).
 func (l LoggedNotebook) Notebook() *domain.Notebook {
-	return domain.NewNotebook(nil, l.Facts(), l.Pages(nil))
+	pages := l.Pages(nil)
+	meta := l.Meta()
+	maps.Copy(meta, domain.NewNotebook(nil, nil, pages).PageCounts())
+	return domain.NewNotebook(nil, meta, pages)
 }
 
-// template is a TemplateRef as a fact: nil, or {id, params} with params by name.
+// template is a TemplateRef as a page's attr: nil, or {id, params} with params by name.
 func (l LoggedNotebook) template(t *link.Template) interface{} {
 	if t == nil {
 		return nil
@@ -132,7 +121,19 @@ func (l LoggedNotebook) template(t *link.Template) interface{} {
 	return map[string]interface{}{"id": t.ID, "params": params}
 }
 
-// number is f as the float64 of its shortest binary32 form, so the YAML reads as the log does.
+// noteTemplate is a TemplateRef as the note's fact: nil, or its id and params by name.
+func (l LoggedNotebook) noteTemplate(t *link.Template) *domain.NotebookTemplate {
+	if t == nil {
+		return nil
+	}
+	params := map[string]float64{}
+	for _, p := range t.Params {
+		params[p.Name] = l.number(p.Value)
+	}
+	return &domain.NotebookTemplate{ID: t.ID, Params: params}
+}
+
+// number is f as the float64 of its shortest binary32 form, so a fact reads as the log does.
 func (l LoggedNotebook) number(f float32) float64 {
 	v, _ := strconv.ParseFloat(strconv.FormatFloat(float64(f), 'g', -1, 32), 64)
 	return v

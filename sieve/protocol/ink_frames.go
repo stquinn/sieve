@@ -3,8 +3,8 @@ package protocol
 import "encoding/json"
 
 // The ink frames ride the document channel of a Digital Note. The note's title and every other
-// fact it holds of itself are its own attrs and arrive on the workspace channel as
-// container-updated; each page is a block,
+// fact of it are its .meta and arrive on the workspace channel as container-updated; each page is
+// a block,
 // whose facts arrive as that block's attrs frame; these carry what is drawn on a page. Every frame
 // but the page answer is pushed, never replayed and never part of a load: a client that missed one
 // asks for the page again.
@@ -62,7 +62,7 @@ func NewInkPageSyncingFrame(opID, pageID string, err error) InkPageContentFrame 
 // and a drawing made at a key the note no longer stands at is dropped.
 type InkKeepDrawingFrame struct {
 	Type    string `json:"type"`
-	PageID  string `json:"pageId" doc:"the page drawn, as the block's note.pages lists it"`
+	PageID  string `json:"pageId" doc:"the page drawn, as the notebook's pages list it"`
 	Key     string `json:"key" doc:"the key of the ink-page-content the drawing was made from"`
 	Drawing string `json:"drawing" doc:"the page as an SVG document, whose root element carries data-ink-key, this key, and then data-ink-renderer, the version of the renderer that drew it"`
 }
@@ -73,7 +73,7 @@ type InkKeepDrawingFrame struct {
 // transcript's progress does.
 type InkPageViewedFrame struct {
 	Type   string `json:"type"`
-	PageID string `json:"pageId" doc:"the page looked at, as the block's note.pages lists it"`
+	PageID string `json:"pageId" doc:"the page looked at, as the notebook's pages list it"`
 }
 
 // NewInkPageRefusedFrame builds the answer to an ink-page that names no page there is.
@@ -182,7 +182,7 @@ func NewInkLogRestartedFrame() InkLogRestartedFrame {
 type InkOpenOnTabletFrame struct {
 	Type   string `json:"type"`
 	OpID   string `json:"opId,omitempty" doc:"echoed on the ink-open-on-tablet-result reply"`
-	PageID string `json:"pageId,omitempty" doc:"the page to open the note at, as the block's note.pages lists it; absent, or a page the note does not have, leaves the page to the tablet"`
+	PageID string `json:"pageId,omitempty" doc:"the page to open the note at, as the notebook's pages list it; absent, or a page the note does not have, leaves the page to the tablet"`
 }
 
 // What came of an ink-open-on-tablet.

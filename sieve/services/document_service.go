@@ -22,10 +22,13 @@ type DocumentFormat interface {
 }
 
 // DocumentService owns every store.TypeDocument storable: the buffers of the
-// WorkingCopy and the notes of the Library.
+// WorkingCopy and the notes of the Library. It is their one writer, and tells
+// its ContainerEvents of each write: a content Save as saved; a .meta write, a
+// create, a filing and a move as updated; a delete as deleted.
 type DocumentService struct {
 	store  store.Store
 	format DocumentFormat
+	events ContainerEvents
 }
 
 // NewDocumentService prepares the Library and the WorkingCopy and builds the
@@ -37,7 +40,16 @@ func NewDocumentService(st store.Store, format DocumentFormat) (*DocumentService
 	if err := st.PrepareCategory(domain.WorkingCopy); err != nil {
 		return nil, err
 	}
-	return &DocumentService{store: st, format: format}, nil
+	return &DocumentService{store: st, format: format, events: silentEvents{}}, nil
+}
+
+// SetEvents registers who hears each write; nil hears nothing. It must be called
+// before the service is shared: the field is read without a lock.
+func (ds *DocumentService) SetEvents(events ContainerEvents) {
+	if events == nil {
+		events = silentEvents{}
+	}
+	ds.events = events
 }
 
 // open is the wall between documents and every other MetaStorable: anything not
@@ -78,8 +90,10 @@ func (ds *DocumentService) LoadByUUID(uuid string) (domain.Document, error) {
 
 // Save persists the current state of n. The Store bumps the version and
 // modified timestamp and writes a snapshot. Returns a new Note — n is stale
-// after this call.
+// after this call. A save the store finds changes nothing moves no version and
+// is told to nobody.
 func (ds *DocumentService) Save(n domain.Document) (domain.Document, error) {
+	was := storedContainer{}.version(n.Storable())
 	saved, err := ds.store.Save(n.Storable())
 	if err != nil {
 		return nil, fmt.Errorf("document: save: %w", err)
@@ -92,17 +106,24 @@ func (ds *DocumentService) Save(n domain.Document) (domain.Document, error) {
 	if err != nil {
 		return nil, err
 	}
+	if version := doc.Meta().Version(); version != was {
+		ds.events.ContainerSaved(doc.UUID(), doc.ContainerKind(), version)
+	}
 	return doc, nil
 }
 
 // Delete removes the note and its entire version history from the Store.
 func (ns *DocumentService) Delete(n domain.Document) error {
-	return ns.store.Delete(n.Storable())
+	if err := ns.store.Delete(n.Storable()); err != nil {
+		return err
+	}
+	ns.events.ContainerDeleted(n.UUID(), n.ContainerKind())
+	return nil
 }
 
 // DeleteFolder removes the folder and everything beneath it — the Store deletes
 // the whole directory, subfolders included — and returns the uuid of every
-// container that went with it, whatever its type.
+// container that went with it, whatever its type. Each is told deleted.
 //
 // Those uuids are the point of the return value: a deleted document is news the
 // rest of the app has to hear, and once the directory is gone there is nothing
@@ -112,30 +133,37 @@ func (ns *DocumentService) DeleteFolder(id string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	deleted := ns.uuidsBeneath(folder.Owns())
+	beneath := ns.storedBeneath(folder.Owns())
 	if err := ns.store.Delete(folder); err != nil {
 		return nil, err
+	}
+	deleted := make([]string, len(beneath))
+	for i, ms := range beneath {
+		deleted[i] = ms.Key()
 	}
 	// The delete named only the folder, so every uuid beneath it would still
 	// resolve to a storable whose directory no longer exists. Same list, second
 	// use: the uuids collected above are exactly what has to stop resolving.
 	ns.store.ForgetUUIDs(deleted)
+	for _, ms := range beneath {
+		ns.events.ContainerDeleted(ms.Key(), storedContainer{}.kind(ms))
+	}
 	return deleted, nil
 }
 
-// uuidsBeneath collects the uuid of every MetaStorable at every depth, documents
-// or not: this is what a folder delete destroys.
-func (ns *DocumentService) uuidsBeneath(children []store.Storable) []string {
-	var uuids []string
+// storedBeneath collects every MetaStorable at every depth, documents or not:
+// this is what a folder delete destroys.
+func (ns *DocumentService) storedBeneath(children []store.Storable) []store.MetaStorable {
+	var beneath []store.MetaStorable
 	for _, child := range children {
 		switch child := child.(type) {
 		case store.MetaStorable:
-			uuids = append(uuids, child.Key())
+			beneath = append(beneath, child)
 		case store.FolderStorable:
-			uuids = append(uuids, ns.uuidsBeneath(child.Owns())...)
+			beneath = append(beneath, ns.storedBeneath(child.Owns())...)
 		}
 	}
-	return uuids
+	return beneath
 }
 
 // FolderContents is what a folder delete would destroy, counted before it is
@@ -203,18 +231,24 @@ func (ds *DocumentService) SetUserIntent(d domain.Document, intent string) (doma
 }
 
 // SaveMeta persists only the metadata of the document, avoiding a version bump.
+// It is told as updated.
 func (ds *DocumentService) SaveMeta(n domain.Document) (domain.Document, error) {
 	ms, err := ds.store.SaveMeta(n.Storable())
 	if err != nil {
 		return nil, err
 	}
-	return ds.open(ms)
+	doc, err := ds.open(ms)
+	if err != nil {
+		return nil, err
+	}
+	ds.events.ContainerUpdated(doc.UUID(), false)
+	return doc, nil
 }
 
 // AttachAsset attaches an asset Storable to the note and saves it.
 func (ds *DocumentService) AttachAsset(n domain.Document, a store.AssetStorable) error {
 	n.Storable().AttachAsset(a)
-	_, err := ds.store.Save(n.Storable())
+	_, err := ds.Save(n)
 	return err
 }
 
@@ -308,7 +342,7 @@ func (ds *DocumentService) Rename(d domain.Document, name string) (domain.Docume
 
 // New creates a new empty buffer in the WorkingCopy category with an
 // "Untitled N" display name. The Store generates a timestamped key and stamps
-// uuid, version, created, and modified.
+// uuid, version, created, and modified. It is told as updated, created.
 func (ds *DocumentService) New() (domain.Document, error) {
 	n := ds.nextUntitledNumber()
 	body := ds.defaultMetaBody(n)
@@ -317,7 +351,9 @@ func (ds *DocumentService) New() (domain.Document, error) {
 	if err != nil {
 		return nil, fmt.Errorf("document: new: %w", err)
 	}
-	return domain.NewBuffer(s, ds.format.Deserialize), nil
+	buffer := domain.NewBuffer(s, ds.format.Deserialize)
+	ds.events.ContainerUpdated(buffer.UUID(), true)
+	return buffer, nil
 }
 
 func (ds *DocumentService) NewFolder(folderName string) error {
@@ -328,6 +364,8 @@ func (ds *DocumentService) NewFolder(folderName string) error {
 	return nil
 }
 
+// File files b: a buffer becomes a note in the Library, in the folder and under
+// the name its .meta derives. It is told as updated.
 func (ds *DocumentService) File(b domain.Document) (domain.Document, error) {
 	// Update meta before renaming.
 	raw := b.Storable().Meta()
@@ -371,7 +409,9 @@ func (ds *DocumentService) File(b domain.Document) (domain.Document, error) {
 	if !ok {
 		return nil, fmt.Errorf("buffer: file: moved storable is not MetaStorable")
 	}
-	return domain.NewNote(ms, ds.format.Deserialize), nil
+	filed := domain.NewNote(ms, ds.format.Deserialize)
+	ds.events.ContainerUpdated(filed.UUID(), false)
+	return filed, nil
 }
 
 // List returns the LibraryCategory tree as a []NoteEntry (the same projection used
@@ -413,7 +453,8 @@ func (ds *DocumentService) AllUUIDs() ([]string, error) {
 
 // Move relocates a note to a different folder within the LibraryCategory. folder is
 // the target folder path (e.g. "ai-stuff" or "projects/go"). An empty folder
-// moves the note to the LibraryCategory root. The filename is preserved.
+// moves the note to the LibraryCategory root. The filename is preserved. It is
+// told as updated.
 func (ds *DocumentService) Move(n domain.Document, folderName string) (domain.Document, error) {
 	folder, err := ds.store.CreateOrLoadFolder(n.Storable().Category(), folderName)
 	if err != nil {
@@ -424,7 +465,9 @@ func (ds *DocumentService) Move(n domain.Document, folderName string) (domain.Do
 	if !ok {
 		return nil, fmt.Errorf("buffer: file: moved storable is not MetaStorable")
 	}
-	return domain.NewNote(ms, ds.format.Deserialize), nil
+	note := domain.NewNote(ms, ds.format.Deserialize)
+	ds.events.ContainerUpdated(note.UUID(), false)
+	return note, nil
 }
 
 // Count returns the number of notes in the LibraryCategory.

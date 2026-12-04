@@ -15,13 +15,14 @@ import (
 )
 
 // containersRig is every service that owns a kind of container, and Containers
-// over them, sharing one temporary store.
+// over them, sharing one temporary store; heard is what all of them tell.
 type containersRig struct {
 	st         *filestore.FileStore
 	documents  *services.DocumentService
 	chats      *services.ChatService
 	notebooks  *services.NotebookService
 	containers *services.Containers
+	heard      *heardEvents
 }
 
 func newContainersRig(t *testing.T) containersRig {
@@ -36,8 +37,12 @@ func containersRigOver(t *testing.T, st *filestore.FileStore) containersRig {
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
-	r := containersRig{st: st, documents: documents, chats: chatsOver(t, st), notebooks: notebooksOver(t, st)}
+	r := containersRig{st: st, documents: documents, chats: chatsOver(t, st), notebooks: notebooksOver(t, st), heard: &heardEvents{}}
 	r.containers = services.NewContainers(st, r.documents, r.chats, r.notebooks)
+	r.documents.SetEvents(r.heard)
+	r.chats.SetEvents(r.heard)
+	r.notebooks.SetEvents(r.heard)
+	r.containers.SetEvents(r.heard)
 	return r
 }
 
@@ -55,7 +60,7 @@ func (r containersRig) buffer(t *testing.T, name string) domain.Document {
 }
 
 // Each kind of container a uuid can name is loaded through the service that
-// owns it; a uuid naming nothing, or a storable no container service owns, is
+// owns it, with its .meta, a notebook's migrated as it is read; a uuid naming nothing, or a storable no container service owns, is
 // domain.ErrNotContainer; and a chat or a notebook whose body will not parse is
 // another error.
 func TestContainers_Load(t *testing.T) {
@@ -73,11 +78,13 @@ func TestContainers_Load(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create notebook: %v", err)
 	}
+	legacy := legacyNotebook(t, r.st, "named-page", nil)
 	for _, tc := range []struct{ uuid, kind, name string }{
 		{buffer.UUID(), string(domain.KindBuffer), "Groceries"},
 		{note.UUID(), string(domain.KindNote), "Recipes"},
 		{chat.UUID(), domain.ChatKind, "Planning"},
 		{nb.UUID(), domain.NotebookKind, "Ideas"},
+		{legacy, domain.NotebookKind, "Ideas"},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			c, err := r.containers.Load(tc.uuid)
@@ -86,6 +93,9 @@ func TestContainers_Load(t *testing.T) {
 			}
 			if c.UUID() != tc.uuid || c.ContainerKind() != tc.kind || c.Name() != tc.name {
 				t.Errorf("loaded %s, a %s called %q; want %s, a %s called %q", c.UUID(), c.ContainerKind(), c.Name(), tc.uuid, tc.kind, tc.name)
+			}
+			if c.Meta().All()["uuid"] != tc.uuid {
+				t.Errorf("meta %v", c.Meta().All())
 			}
 		})
 	}

@@ -1143,12 +1143,15 @@ export class SieveWorkspace {
   /**
    * Boots the tab strip and subscribes to the refresh signals every other panel
    * declares as an hx-trigger; the Workspace OWNS the tabbar render, so its mount
-   * has no attributes of its own to carry them.
+   * has no attributes of its own to carry them. The strip shows which tabs are
+   * open (the session) and what each container is (its name, kind, filed state
+   * and intent), so it refetches on the session topic and on a container-updated
+   * of a container one of its tabs shows.
    *
-   * TWO SIGNALS, ONE SUBJECT: the invalidation push (reaching every client) and
-   * the HX-Trigger response event (reaching only the client that made the
-   * request). Both are listened for because they answer different questions, and
-   * a duplicate refetch is cheaper than a strip that lags its own click.
+   * TWO SIGNALS, ONE SUBJECT: the push (reaching every client) and the
+   * HX-Trigger response event (reaching only the client that made the request).
+   * Both are listened for because they answer different questions, and a
+   * duplicate refetch is cheaper than a strip that lags its own click.
    */
   startTabbar() {
     const boot = () => { if (document.getElementById('htmx-tabbar')) this.loadTabs() }
@@ -1159,7 +1162,10 @@ export class SieveWorkspace {
     }
     const refresh = () => this.loadTabs()
     document.addEventListener('sieve:invalidate-session', refresh)
-    document.addEventListener('sieve:invalidate-notes', refresh)
+    document.addEventListener('sieve:container-updated', (e) => {
+      const uuid = /** @type {CustomEvent} */ (e).detail?.uuid
+      if (uuid && this.getTab(uuid)) this.loadTabs()
+    })
     document.addEventListener('session:changed', refresh)
     document.addEventListener('notes:changed', refresh)
   }

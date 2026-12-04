@@ -46,19 +46,16 @@ type ServiceProvider struct {
 	Plantuml    *services.PlantumlService
 	MCP         *mcp.Server
 	Ink         *ink.InkService
-	// Invalidator carries a command's "this changed" to the connected clients. It
-	// is set by the composition root before Init, because the push side lives
-	// above this package and a command may only name the port.
-	Invalidator command.NotesInvalidator
-	// SavedNotifier publishes "this container's content reached disk" to the
-	// connected clients. Set by the composition root before Init for the same
-	// reason Invalidator is, and handed to the Editor there.
-	SavedNotifier editor.ContainerSavedNotifier
-	// InkInvalidator hears every change Settings → Ink shows. Set by the composition root before
-	// Init, for the reason Invalidator is.
+	// ContainerEvents hears every write to a stored container, from the service
+	// that writes it. It is set by the composition root before Init, because the
+	// push side lives above this package; Init registers it on every container's
+	// service.
+	ContainerEvents services.ContainerEvents
+	// InkInvalidator hears every change Settings → Ink shows that no notebook's write says. Set by
+	// the composition root before Init, for the reason ContainerEvents is.
 	InkInvalidator ink.Invalidator
 	// InkDrawer draws a note's page as a PNG. Set by the composition root before Init, for the
-	// reason Invalidator is; nil is nothing that can draw.
+	// reason ContainerEvents is; nil is nothing that can draw.
 	InkDrawer ink.PageDrawer
 	// InkImages keeps the images of synced notes' pages.
 	InkImages *ink.PageImages
@@ -192,7 +189,7 @@ func (s *ServiceProvider) CommandSet() []command.Command {
 		// editor/, so the port is declared where it is driven and satisfied here.
 		command.NewFileCommand(s.Editor, s.Documents),
 		command.NewMetadataCommand(namers, nodes),
-		command.NewKeepAndFileCommand(s.Editor, s.Documents, s.Invalidator),
+		command.NewKeepAndFileCommand(s.Editor, s.Documents),
 	}
 }
 
@@ -217,7 +214,6 @@ var (
 	_ domain.ContainerNamer            = (*ink.NoteNamer)(nil)
 	_ domain.ContainerNamer            = (*editor.EditorService)(nil)
 	_ command.DocumentFiler            = (*editor.EditorService)(nil)
-	_ editor.ChatNameListener          = (*editor.EditorService)(nil)
 	_ ai.MCPEndpoint                   = (*mcp.Server)(nil)
 	_ mcp.AnswerVocabulary             = block.Registry{}
 	_ mcp.AnswerWriter                 = (*editor.EditorService)(nil)
@@ -242,12 +238,19 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 		logger.Error("notebooks init failed", "err", err)
 		return
 	}
+	if migrated := s.Notebooks.MigrateStored(); migrated > 0 {
+		logger.Info("notebooks: migrated their facts to their .meta", "notebooks", migrated)
+	}
 	s.Chats, err = services.NewChatService(store, block.NewChatCodec(block.GlobalRegistry()))
 	if err != nil {
 		logger.Error("chats init failed", "err", err)
 		return
 	}
 	s.Containers = services.NewContainers(store, s.Documents, s.Chats, s.Notebooks)
+	s.Documents.SetEvents(s.ContainerEvents)
+	s.Chats.SetEvents(s.ContainerEvents)
+	s.Notebooks.SetEvents(s.ContainerEvents)
+	s.Containers.SetEvents(s.ContainerEvents)
 	// The Router: address → NodeDescriptor, and the one search. MCP get_by_uri
 	// reaches through this same Router. Its sources are registered once the ink
 	// service exists (RegisterNodeSources).
@@ -303,9 +306,6 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	// than failing.
 	s.Editor.SetNativeClipboard(clipboard.New())
 	s.Editor.SetPendingDrops(nativedrop.Default)
-	if s.SavedNotifier != nil {
-		s.Editor.SetSavedNotifier(s.SavedNotifier)
-	}
 	s.Editor.SetJobs(s.Jobs) // s.Jobs is the tracker main() builds and wires into the broadcast before startup — no hub exists
 	// Inspection reads the open documents the Editor owns, so it is built with it
 	// and after it. The dictionary parse happens here, once.
@@ -340,9 +340,9 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	s.Editor.SetTier(s.AI.Tier)
 	s.Commands.SetEngine(s.Engine)
 	s.InkNamer = ink.NewNoteNamer(s.Ink, s.InkImages, s.AI, s.Engine)
-	// The chat namer hears a chat's jobs end from the Editor and tells the Editor a chat's new
-	// name, which tells a client holding the chat open and whoever hears chats change.
-	s.ChatNamer = editor.NewChatNamer(s.Chats, s.AI, s.Engine, s.Jobs, s.State, s.Editor)
+	// The chat namer hears a chat's jobs end from the Editor; the chat service tells each name it
+	// keeps.
+	s.ChatNamer = editor.NewChatNamer(s.Chats, s.AI, s.Engine, s.Jobs, s.State)
 	s.Editor.SetChatAnsweredListener(s.ChatNamer)
 	s.InkTranscripts = ink.NewPageTranscripts(s.Ink, s.InkImages, s.AI, s.Plantuml, block.NewDocumentCodec(block.GlobalRegistry()), s.Engine)
 	s.InkNamer.OnSettled(s.InkTranscripts)

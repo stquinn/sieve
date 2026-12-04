@@ -21,9 +21,9 @@
     <div id="app-root" class="theme-{{.ThemeName}}" style="--sidebar-w: {{.SidebarWidth}}px; --meta-w: {{.MetaWidth}}px; --prompts-h: {{.PromptsHeight}}px; --ask-panel-h: {{.AskPanelHeight}}px; --wails-drop-target: drop;">
         {{template "session_layout.html" .}}
         <div id="sidebar-wrapper">
-            <div id="htmx-sidebar" class="sidebar" hx-get="/ui/views/sidebar" hx-trigger="load, sieve:invalidate-notes from:document, notes:changed from:body"></div>
+            <div id="htmx-sidebar" class="sidebar" hx-get="/ui/views/sidebar" hx-trigger="load, sieve:invalidate-folders from:document, sieve:container-updated[detail.kind=='note'||detail.kind=='buffer'] from:document, sieve:container-deleted[detail.kind=='note'||detail.kind=='buffer'] from:document, notes:changed from:body"></div>
             <div class="prompts-handle"></div>
-            <div id="prompts-panel" hx-get="/ui/views/prompts" hx-trigger="load, sieve:invalidate-prompts from:document, sieve:invalidate-notes from:document, prompts:changed from:body, notes:changed from:body"></div>
+            <div id="prompts-panel" hx-get="/ui/views/prompts" hx-trigger="load, sieve:invalidate-prompts from:document, prompts:changed from:body, notes:changed from:body"></div>
         </div>
         <div class="sidebar-handle"></div>
 
@@ -123,7 +123,7 @@
                 </div>
 
                 <div class="meta-handle"></div>
-                <div id="htmx-meta-panel" class="flex flex-col flex-shrink-0 overflow-hidden bg-tn-bg-dark border-l border-tn-border text-base" hx-get="/ui/views/meta" hx-vals='js:{"tab": window.__metaActiveTab || "meta"}' hx-trigger="load, sieve:invalidate-session from:document, sieve:invalidate-notes from:document, sieve:container-membership-changed from:document, session:changed from:body, notes:changed from:body"></div>
+                <div id="htmx-meta-panel" class="flex flex-col flex-shrink-0 overflow-hidden bg-tn-bg-dark border-l border-tn-border text-base" hx-get="/ui/views/meta" hx-vals='js:{"tab": window.__metaActiveTab || "meta"}' hx-trigger="load, sieve:invalidate-session from:document, sieve:invalidate-assets from:document, sieve:container-membership-changed from:document, session:changed from:body, notes:changed from:body"></div>
             </div>
 
             <div class="status-bar">
@@ -391,16 +391,11 @@
         refreshMetaPanelFor(e.detail && e.detail.uuid);
     });
 
-    // TWO SIGNALS, ONE SUBJECT (see Workspace.startTabbar): intent:changed is the
-    // HX-Trigger on the response, so the client that clicked sees its own change
-    // immediately; sieve:invalidate-intent is the broadcast fact, so every OTHER
-    // window hears it too. The push carries a topic and no uuid — topics are the
-    // vocabulary, uuids are not — hence the null.
+    // intent:changed is the HX-Trigger on the response, so the client that
+    // clicked sees its own change immediately; every window hears the document's
+    // container-updated, on which the panel showing it refetches itself.
     document.addEventListener('intent:changed', function(e) {
         refreshMetaPanelFor(e.detail && e.detail.uuid);
-    });
-    document.addEventListener('sieve:invalidate-intent', function() {
-        refreshMetaPanelFor(null);
     });
 
 

@@ -53,6 +53,16 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
   `block.ChatCodec` and `block.NotebookCodec`. This is what lets
   a service read and write its container without importing `block/`. A service asks no kind for
   anything about its container: a container has no processor.
+- **Owned by `services/`**: `ContainerEvents` (`container_events.go`) — `ContainerSaved(uuid, kind,
+  version)`, `ContainerUpdated(uuid, created)`, `ContainerDeleted(uuid, kind)`. Each container's
+  service is its one writer and tells it at the write: a content write as saved (and as updated
+  too when it changed the `.meta` beyond the store's stamps, or what a chat is called); a `.meta`
+  write, a create, a filing and a move as updated; a delete as deleted; a write that changes
+  nothing as nothing. `Containers.Changed` tells it what the file watcher saw, read by the store
+  (`FileStore.Changes`, a list of `store.Change`). `requesthandlers.WorkspaceBroadcast` implements
+  it, registered at the composition root (`ServiceProvider.ContainerEvents`), and is the only
+  thing that announces a stored container's change: nothing above the services raises one by
+  hand.
 - **Optional kind capabilities read by the editor** (`block/processor_registry.go`, asked through
   `block.Registry`): `SteadyAttrs` names the keys a block always carries on the wire, and
   `OwnJobRunner` is a kind that runs its own job on a retry in a session that holds no jobs.
@@ -64,12 +74,14 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
 
 `SieveBlock` (with its `Elements`) holds a block's own data and every operation on it. `Document`,
 `Chat` and `Notebook` are the containers, and `Container` is the contract a container answers: its
-id, kind (`ContainerKind`), name, summary, blocks in order, assets and version. Every container
+id, kind (`ContainerKind`), name, summary, `.meta` (`Meta`, a `DocumentMeta`; a chat's and a
+notebook's over a copy, since their services write it), blocks in order, assets and version. Every container
 satisfies it — a `Note` or `Buffer` answering its blocks by a parse of its body — and
 `services.Containers` (`Load(uuid)`) answers which one a uuid names, reading the storable once and
 opening it through the service that owns its type, `domain.ErrNotContainer` for none. A notebook's
-own attrs (`Notebook.Facts`) are not in the contract. `NotebookMeta`
-is a notebook as its `.meta` alone shows it, for listings that parse no body. Also `Address`, `Buffer`, `Note`, `Session`, `Settings`, `Categories`,
+facts are its `.meta`: `NotebookFacts` writes them as `.meta` values and `NotebookMeta` reads a
+notebook from its `.meta` alone, typed, for listings that parse no body. `NotebookMigrator` lifts the
+facts a content file of the older shape held beside its pages into the `.meta`. Also `Address`, `Buffer`, `Note`, `Session`, `Settings`, `Categories`,
 `ImageAsset`, `AssetName` (the name-only half of minting an asset key: what survives of a name and which suffix is its extension), `FilingRecommendation`, `ImageDesc`, `LinkPreviewResult`, `Candidate`.
 
 `AssetName.MediaType` is Sieve's one rule for what a file is: its own extension table first (the same
@@ -96,9 +108,13 @@ made unique in its container with a `-2`, `-3` suffix, and always given an exten
 processors.
 
 A **notebook** is a container of `ink-page` blocks, a sibling of `Document` and `Chat`: its content
-file is a `kind: digital-note` line, then a YAML map holding the notebook's own facts and, under
-`note.pages`, its pages. `NotebookService` is its one writer and reads and writes a `domain.Notebook`
-through `block.NotebookCodec`; it tells a `ContainerChangeListener` (the editor) after each write.
+file is one YAML map, `kind: digital-note` then `pages`, and its facts are its `.meta`.
+`NotebookService` is its one writer and reads and writes a `domain.Notebook` through
+`block.NotebookCodec`, writing what changed (the content file with the `.meta` when the pages
+changed, the `.meta` alone when only facts did), migrating an older notebook as it reads it
+(`domain.NotebookMigrator`) and, at startup, every one still stored the older way
+(`MigrateStored`); it tells a `ContainerChangeListener` (the editor) after each write, and its
+`ContainerEvents` what the write was.
 
 ### `sieve/block/` — the kinds and machinery around `domain.SieveBlock`
 
@@ -189,4 +205,4 @@ rebuilds `docs/API.md`, `docs/openapi.yaml`, `docs/asyncapi.yaml` and
 | `requesthandlers/` | One struct per HTTP concern. `registry.go` (`Registry.Mount`) is the SOLE route-assembly site, so `chi.Walk` inventories the real surface. |
 | `ident/` | All ids: `New` = UUIDv7, `Valid`. A leaf BELOW `store/` and `sieve/`, because `store/` cannot import `sieve/`. |
 | `store/` | `interfaces.go` (`store.Store`, the only layer that touches disk; every `ExternalRef`, an asset's included, is a store-root relative path, and `Root` the location enclosing a storable and all that belongs to it: a container's own, an asset's owner's), `owned_assets.go` (`store.OwnedAssets`: asset writes for any MetaStorable), `filestore/` (`FileStore`). |
-| `watcher/` | `NotesWatcher`, `New`; constructed by `App` at startup. |
+| `watcher/` | `NotesWatcher`, `New`; constructed by `App` at startup over the Library, it hands each debounced burst's paths to `FileStore.Changes`, then `Containers.Changed` and `WorkspaceBroadcast.LibraryChanged`. |

@@ -154,7 +154,7 @@ func (rig *namerRig) meta() domain.NotebookMeta {
 	if err != nil {
 		rig.t.Fatal(err)
 	}
-	return c.Meta()
+	return c.NotebookMeta()
 }
 
 // A note is named once it has gone the settle time without a record, counted from its face's last

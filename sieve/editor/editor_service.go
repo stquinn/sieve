@@ -29,35 +29,6 @@ type docFiler interface {
 	EvaluateAndFileDoc(id string, fileAfter, allowDiscard bool) (ai.FilingOutcome, error)
 }
 
-// ContainerSavedNotifier hears that a container's content reached disk. It is an
-// interface here because the publisher is the workspace broadcast, which lives
-// in requesthandlers — far above this package in the DAG — and because a save is
-// a fact about a container rather than a message to one client: whoever tells
-// the world is the composition root's choice, not this service's.
-type ContainerSavedNotifier interface {
-	ContainerSaved(uuid string, version int)
-}
-
-// ChatListener is the optional interface a ContainerSavedNotifier implements to
-// hear what makes the views that list chats, or describe the active one, stale.
-// ChatAsked is a question asked of chat uuid, which makes it the most recently
-// active chat; an answer being written is not. ChatsChanged is the Chats item
-// listing a chat by a name it no longer has, and SessionChanged the Meta panel
-// describing it so.
-type ChatListener interface {
-	ChatAsked(uuid string)
-	ChatsChanged()
-	SessionChanged()
-}
-
-// ContainerUpdateListener is the optional interface a ContainerSavedNotifier
-// implements to hear that what container uuid is has changed: its kind, its
-// name, its summary or its own attrs. It is told the uuid alone, after the
-// change is stored, and reads what the container now is from the store.
-type ContainerUpdateListener interface {
-	ContainerUpdated(uuid string)
-}
-
 // ChatAnsweredListener hears that the job of an exchange of chat uuid, or of a
 // block in its answer, has ended, in success or not, and that the chat as it then
 // stood has been saved. It is told once per job, after the save.
@@ -95,7 +66,6 @@ type EditorService struct {
 	mu         sync.RWMutex
 	sessions   map[string]session
 	listener   block.BlockLifecycleListener
-	saved      ContainerSavedNotifier
 	inspection *InspectionEngine // observed after every op lands on a shadow; nil is a no-op (most tests never wire inspection)
 	// focused is the document the user is reading right now, and focusListener
 	// hears it change. Both are volatile run state, guarded by mu like the rest.
@@ -217,14 +187,6 @@ func (es *EditorService) SetLifecycleListener(l block.BlockLifecycleListener) {
 	es.listener = l
 }
 
-// SetSavedNotifier registers who publishes the container-saved fact. Nil leaves
-// saves unannounced, which is what a test that does not care about the fact gets.
-func (es *EditorService) SetSavedNotifier(n ContainerSavedNotifier) {
-	es.mu.Lock()
-	defer es.mu.Unlock()
-	es.saved = n
-}
-
 // SetChatAnsweredListener registers who hears that a job in a chat ended. Nil
 // leaves it unheard.
 func (es *EditorService) SetChatAnsweredListener(l ChatAnsweredListener) {
@@ -293,21 +255,6 @@ func (es *EditorService) FocusedDocument() string {
 	es.mu.RLock()
 	defer es.mu.RUnlock()
 	return es.focused
-}
-
-// notifySaved publishes the one fact a successful save produces. It is called
-// from flushShadow — the single chokepoint every document write funnels through
-// — so explicit flush, debounce autosave, a finished job's write and close-time
-// flush all announce the same thing in the same words. version is the one the
-// store stamped on THIS write, which is what makes the fact orderable against
-// the state a waiting client already knew.
-func (es *EditorService) notifySaved(uuid string, version int) {
-	es.mu.RLock()
-	n := es.saved
-	es.mu.RUnlock()
-	if n != nil {
-		n.ContainerSaved(uuid, version)
-	}
 }
 
 func (es *EditorService) notifyBlockCreated(uuid string, blk domain.SieveBlock, index int) {
@@ -380,17 +327,6 @@ func (es *EditorService) notifyBlockRemoved(uuid, blockID string) {
 	// delivers its whole result sends one without it.
 	if inspection != nil {
 		inspection.enqueue(uuid, blockID)
-	}
-}
-
-// notifyContainerUpdated tells the saved notifier, when it hears containers,
-// that what container uuid is has changed.
-func (es *EditorService) notifyContainerUpdated(uuid string) {
-	es.mu.RLock()
-	l, ok := es.saved.(ContainerUpdateListener)
-	es.mu.RUnlock()
-	if ok {
-		l.ContainerUpdated(uuid)
 	}
 }
 
@@ -673,13 +609,17 @@ func (es *EditorService) ContainerKind(uuid string) (string, bool) {
 	return s.containerKind(es), true
 }
 
-// ContainerAttrs are the own facts of the notebook open under uuid
-// (block.ShadowNotebook.Facts); nil when what is open there is no notebook.
-func (es *EditorService) ContainerAttrs(uuid string) map[string]interface{} {
-	if n, ok := es.sessionFor(uuid).(notebookSession); ok {
-		return n.shadow.Facts()
+// ContainerMeta is the .meta of the container open under uuid
+// (domain.Container.Meta), the store's own keys included, as a copy: a
+// notebook's as its session last adopted it, a document's and a chat's as
+// stored now. It is nil when nothing is open there, when what is open is a node
+// and no container, and when the container no longer loads.
+func (es *EditorService) ContainerMeta(uuid string) map[string]string {
+	s := es.sessionFor(uuid)
+	if s == nil {
+		return nil
 	}
-	return nil
+	return s.meta(es)
 }
 
 // ContainerVersion is the store's version of the container open under uuid, and
@@ -1093,19 +1033,12 @@ func (es *EditorService) flushShadow(shadow *block.ShadowDocument, source string
 			return err
 		}
 		logger.Info("editor: saved", "uuid", shadow.UUID, "source", source, "bytes", len(merged), "version", saved.Meta().Version())
-		// Publish the fact on EVERY successful save — not just the debounce path.
-		// flushShadow is the single chokepoint every saver funnels through (Flush,
-		// the debounce closure, FlushAll, applyJobUpdate), so announcing here makes
-		// "the world hears about the save" a property of the save itself. Neither
-		// early return above reaches this line, so a failed write and a refused
-		// (data-loss-guard) one both announce nothing — the document stays dirty.
-		es.notifySaved(shadow.UUID, saved.Meta().Version())
 		return nil
 	})
 }
 
 // saveChat writes shadow's exchanges as the chat's whole list, starting from the
-// chat as the store holds it now, and announces the save as flushShadow does.
+// chat as the store holds it now; ChatService tells the save.
 // Saves of one chat never interleave. A list holding fewer exchanges than the
 // store is refused: a chat only grows, so writing it would lose exchanges.
 func (es *EditorService) saveChat(shadow *block.ShadowChat, reason string) error {
@@ -1127,7 +1060,6 @@ func (es *EditorService) saveChat(shadow *block.ShadowChat, reason string) error
 				"held", len(exchanges), "stored", len(chat.Exchanges()))
 			return fmt.Errorf("chat %s: holds %d exchanges, the store %d", shadow.UUID, len(exchanges), len(chat.Exchanges()))
 		}
-		before := chat.Name()
 		chat.SetExchanges(exchanges)
 		saved, err := chats.Save(chat)
 		if err != nil {
@@ -1135,36 +1067,8 @@ func (es *EditorService) saveChat(shadow *block.ShadowChat, reason string) error
 			return err
 		}
 		logger.Info("editor: saved chat", "uuid", shadow.UUID, "source", reason, "exchanges", len(exchanges), "version", saved.Version())
-		es.notifySaved(shadow.UUID, saved.Version())
-		if saved.Name() != before {
-			es.ChatNamed(shadow.UUID)
-		}
 		return nil
 	})
-}
-
-// ChatNamed is "chat uuid is called something else now", from whatever named
-// it, told once the name is stored: the saved notifier hears what the chat now
-// is, and, when it hears chats, that the views listing or describing it are
-// stale.
-func (es *EditorService) ChatNamed(uuid string) {
-	es.notifyContainerUpdated(uuid)
-	if n, ok := es.chatListener(); ok {
-		n.ChatsChanged()
-		n.SessionChanged()
-	}
-}
-
-// ChatAsked is "a question was asked of chat uuid", passed to the saved
-// notifier when it hears chats.
-func (es *EditorService) ChatAsked(uuid string) { es.notifyChatAsked(uuid) }
-
-// notifyChatAsked tells the saved notifier, when it hears chats, that a question
-// was asked of chat uuid.
-func (es *EditorService) notifyChatAsked(uuid string) {
-	if n, ok := es.chatListener(); ok {
-		n.ChatAsked(uuid)
-	}
 }
 
 // notifyChatAnswered tells the answered listener, when one is registered, that a
@@ -1176,14 +1080,6 @@ func (es *EditorService) notifyChatAnswered(uuid string) {
 	if l != nil {
 		l.ChatAnswered(uuid)
 	}
-}
-
-// chatListener is the saved notifier as a ChatListener, when it is one.
-func (es *EditorService) chatListener() (ChatListener, bool) {
-	es.mu.RLock()
-	defer es.mu.RUnlock()
-	n, ok := es.saved.(ChatListener)
-	return n, ok
 }
 
 // Refresh is "this container changed behind its open session": the session adopts
@@ -1328,10 +1224,9 @@ func (es *EditorService) submitDocFiling(id, jobPrefix, label string, fileAfter,
 		return
 	}
 	es.engine.Submit(services.JobDescriptor{
-		Category:   block.CategoryAI,
-		Meta:       domain.JobInfo{JobID: jobPrefix + id, Label: label, DocID: id, SpinTab: spinTab},
-		Work:       func() (any, error) { return es.ai.EvaluateAndFileDoc(id, fileAfter, allowDiscard) },
-		OnFinished: func(any) { es.notifyContainerUpdated(id) },
+		Category: block.CategoryAI,
+		Meta:     domain.JobInfo{JobID: jobPrefix + id, Label: label, DocID: id, SpinTab: spinTab},
+		Work:     func() (any, error) { return es.ai.EvaluateAndFileDoc(id, fileAfter, allowDiscard) },
 		OnError: func(err error) {
 			logger.Warn("editor: document filing failed", "job", jobPrefix+id, "uuid", id, "err", err)
 		},
@@ -2085,7 +1980,6 @@ func (es *EditorService) AppendExchange(uuid string, question []domain.SieveBloc
 	if err := es.saveChat(shadow, "exchange-asked"); err != nil {
 		return "", fmt.Errorf("append-exchange: %w", err)
 	}
-	es.notifyChatAsked(uuid)
 	if created, ok := shadow.SnapshotBlock(id); ok {
 		es.notifyBlockCreated(uuid, created, shadow.IndexOfBlock(id))
 	}

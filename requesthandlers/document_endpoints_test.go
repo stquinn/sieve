@@ -11,6 +11,7 @@ import (
 	"sieve/sieve"
 	"sieve/sieve/ai"
 	"sieve/sieve/block"
+	"sieve/sieve/domain"
 	"sieve/sieve/editor"
 	"sieve/sieve/services"
 	"sieve/store/filestore"
@@ -19,8 +20,8 @@ import (
 // savedFact is one container-saved announcement, as the workspace would
 // broadcast it.
 type savedFact struct {
-	uuid    string
-	version int
+	uuid, kind string
+	version    int
 }
 
 // newDocumentEndpointServer boots the CHANNEL-LESS document pair over a real
@@ -53,7 +54,7 @@ func newDocumentEndpointServer(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	r := chi.NewRouter()
 	(&EditorHandler{
 		ServiceProvider:    sp,
-		EmitContainerSaved: func(uuid string, version int) { saved <- savedFact{uuid, version} },
+		EmitContainerSaved: func(uuid, kind string, version int) { saved <- savedFact{uuid, kind, version} },
 	}).RegisterPaths(r)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
@@ -188,10 +189,9 @@ func TestDocumentSave_WritesAPromptTheLoadHalfReadsBack(t *testing.T) {
 	}
 }
 
-// A PROMPT's save announces the same container-saved fact a note's does. It is
-// the only write that does not funnel through EditorService's flush chokepoint
-// (a prompt has no shadow), and before this the prompt editor had no
-// saved-signal at all — it cleared its own dirty flag on faith.
+// A PROMPT's save announces the same container-saved fact a note's does, of
+// its kind. It is the only save no container's service tells: a prompt is no
+// stored container.
 func TestDocumentSave_AnnouncesAPromptSaveAsAContainerFact(t *testing.T) {
 	srv, _, _, saved := newDocumentEndpointServer(t)
 
@@ -203,8 +203,8 @@ func TestDocumentSave_AnnouncesAPromptSaveAsAContainerFact(t *testing.T) {
 
 	select {
 	case got := <-saved:
-		if got.uuid != "prompt:ask" {
-			t.Errorf("announced uuid = %q, want prompt:ask — the uuid the editor holds", got.uuid)
+		if got.uuid != "prompt:ask" || got.kind != domain.TabKindPrompt {
+			t.Errorf("announced %q, a %q; want prompt:ask — the uuid the editor holds — a prompt", got.uuid, got.kind)
 		}
 		// A prompt addendum is a plain file with no metadata, so there is no
 		// version to report and 0 is the honest answer. It is asserted rather than

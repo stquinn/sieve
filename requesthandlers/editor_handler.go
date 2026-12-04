@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"sieve/sieve"
+	"sieve/sieve/domain"
 	"sieve/sieve/protocol"
 
 	"github.com/go-chi/chi/v5"
@@ -16,10 +17,9 @@ type EditorHandler struct {
 	ServiceProvider *sieve.ServiceProvider
 	Tmpl            *template.Template
 	// EmitContainerSaved announces that a container's content reached disk. A
-	// prompt is the ONE container whose write does not funnel through
-	// EditorService's flush chokepoint — it has no shadow — so this is the second
-	// and only other emission site for the fact.
-	EmitContainerSaved func(uuid string, version int)
+	// prompt is the ONE container no service tells of its writes — it is no
+	// stored container — so its save is announced here.
+	EmitContainerSaved func(uuid, kind string, version int)
 	EmitPromptsChanged func()
 }
 
@@ -110,7 +110,7 @@ func (h *EditorHandler) handleDocumentSave(w http.ResponseWriter, r *http.Reques
 	// version history, so there is no number to report. The saved-fact's listeners
 	// read 0 as "this container cannot order its saves".
 	if h.EmitContainerSaved != nil {
-		h.EmitContainerSaved(req.UUID, 0)
+		h.EmitContainerSaved(req.UUID, domain.TabKindPrompt, 0)
 	}
 	if h.EmitPromptsChanged != nil {
 		h.EmitPromptsChanged()

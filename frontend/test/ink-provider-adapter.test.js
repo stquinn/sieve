@@ -19,7 +19,7 @@ const STROKE = { id: 's1', tool: 'pen', widthClass: 2, startMillis: 5, points: [
 function rig(abilities) {
   const r = serviceRig({ uuid: UUID })
   const model = new ContainerModel(UUID, 'digital-note')
-  model.applyLoad({ uuid: UUID, blocks: [{ id: 'p1', kind: 'ink-page', attrs: {} }], attrs: { title: 'Ideas' }, abilities })
+  model.applyLoad({ uuid: UUID, blocks: [{ id: 'p1', kind: 'ink-page', attrs: {} }], meta: { note_title: 'Ideas' }, abilities })
   return Object.assign(r, { provider: new InkProviderAdapter(model, r.documentService) })
 }
 
@@ -32,13 +32,13 @@ function pageOpId(sock) {
 describe('InkProviderAdapter', () => {
   beforeEach(() => FakeSocket.reset())
 
-  it('demands a DocumentService, and reads its pages and its own attrs as any provider does', () => {
+  it('demands a DocumentService, and reads its pages and its .meta as any provider does', () => {
     const model = new ContainerModel(UUID, 'digital-note')
     expect(() => new InkProviderAdapter(model, /** @type {any} */ ({}))).toThrow(ContractViolation)
     const { provider } = rig()
     expect(provider).toBeInstanceOf(ProviderAdapter)
     expect(provider.getKind()).toBe('digital-note')
-    expect(provider.getAttrs()?.title).toBe('Ideas')
+    expect(provider.getMeta()?.note_title).toBe('Ideas')
     expect(provider.getBlock('p1')?.kind).toBe('ink-page')
   })
 

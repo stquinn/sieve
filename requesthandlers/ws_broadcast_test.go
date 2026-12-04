@@ -1,23 +1,25 @@
 package requesthandlers
 
 import (
-	"maps"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"reflect"
+	"slices"
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/gorilla/websocket"
 
+	"sieve/ident"
 	"sieve/sieve"
+	"sieve/sieve/block"
+	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
-	"sieve/sieve/editor"
 	"sieve/sieve/ink"
 	"sieve/sieve/protocol"
 	"sieve/sieve/services"
+	"sieve/store"
 )
 
 // A broadcast reaches EVERY connected workspace socket — the app window and any
@@ -35,189 +37,344 @@ func TestWorkspaceBroadcast_ReachesEveryWorkspaceSocketOnly(t *testing.T) {
 	doc := dialWS(t, srv, uuid)
 	defer doc.Close()
 
-	h.broadcast.Invalidate(protocol.TopicNotes)
+	h.broadcast.Invalidate(protocol.TopicFolders)
 
 	for i, c := range workspaces {
 		got := readUntil(t, c, protocol.TypeInvalidate, 2*time.Second)
-		if got["topic"] != string(protocol.TopicNotes) {
-			t.Errorf("workspace socket %d got topic %v, want notes", i, got["topic"])
+		if got["topic"] != string(protocol.TopicFolders) {
+			t.Errorf("workspace socket %d got topic %v, want folders", i, got["topic"])
 		}
 	}
 	expectNoMessage(t, doc, protocol.TypeInvalidate, 300*time.Millisecond)
 }
 
-// What a container is reaches every workspace socket as container-updated, whole and read from
-// the store, whatever changed it: a chat named, a notebook renamed while open and while closed, a
-// notebook's own facts changing while open, a document renamed, a buffer filed. A socket holding
-// the container open is not told it on its document channel. A chat's name is also on the Chats
-// item and the Meta panel, so the chats and session topics follow it.
-func TestWorkspaceBroadcast_AContainerChangedIsToldWhole(t *testing.T) {
-	type rig struct {
-		t   *testing.T
-		srv *httptest.Server
-		sp  *sieve.ServiceProvider
-		h   *WsHandler
+// wsWriteRig is what a case of the container-write table works over: the item server, which mounts
+// the app's handlers, and its services, told to the workspace as the composition root tells it.
+type wsWriteRig struct {
+	t   *testing.T
+	srv *httptest.Server
+	sp  *sieve.ServiceProvider
+}
+
+// do sends one request to the item server and fails the case unless it answers want.
+func (r wsWriteRig) do(method, path, contentType, body string, want int) {
+	r.t.Helper()
+	if status, answer := do(r.t, method, r.srv.URL+path, contentType, body); status != want {
+		r.t.Fatalf("%s %s: %d %s", method, path, status, answer)
 	}
-	notebook := func(r rig) string { return newNotebookOnWire(r.t, r.sp).UUID() }
-	buffer := func(r rig) string {
-		doc, err := r.sp.Documents.New()
-		if err != nil {
+}
+
+// buffer is a new buffer, saved once.
+func (r wsWriteRig) buffer() []string { return []string{newSavedNote(r.t, r.sp)} }
+
+// note is a new buffer, saved once and filed into a note.
+func (r wsWriteRig) note() []string {
+	r.t.Helper()
+	doc, err := r.sp.Documents.LoadByUUID(newSavedNote(r.t, r.sp))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if doc, err = r.sp.Documents.File(doc); err != nil {
+		r.t.Fatal(err)
+	}
+	return []string{doc.UUID()}
+}
+
+// chat is a new chat holding exchanges.
+func (r wsWriteRig) chat(exchanges ...domain.SieveBlock) []string {
+	r.t.Helper()
+	chat, err := r.sp.Chats.Create("")
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if len(exchanges) > 0 {
+		chat.SetExchanges(exchanges)
+		if chat, err = r.sp.Chats.Save(chat); err != nil {
 			r.t.Fatal(err)
 		}
-		return doc.UUID()
 	}
+	return []string{chat.UUID()}
+}
+
+// notebook is a new notebook titled Ideas holding no page, as a replica makes one.
+func (r wsWriteRig) notebook() []string {
+	r.t.Helper()
+	nb, err := r.sp.Notebooks.Create(func(string) map[string]string { return domain.NotebookFacts{Title: "Ideas"}.Meta() })
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return []string{nb.UUID()}
+}
+
+// updateNotebook applies edit to notebook uuid as a replica's save does.
+func (r wsWriteRig) updateNotebook(uuid string, edit func(*domain.Notebook)) {
+	r.t.Helper()
+	if _, err := r.sp.Notebooks.Update(uuid, edit); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// heard reads workspace until want frames naming one of uuids have arrived and it has then been
+// quiet a while, and answers each such frame as one line, "saved|updated|deleted {kind}", with
+// " created" after an update that made its container; and the topic of every invalidate heard.
+func (r wsWriteRig) heard(workspace *websocket.Conn, uuids []string, want int) (frames, topics []string) {
+	r.t.Helper()
+	of := map[string]bool{}
+	for _, uuid := range uuids {
+		of[uuid] = true
+	}
+	verbs := map[string]string{protocol.TypeContainerSaved: "saved", protocol.TypeContainerUpdated: "updated", protocol.TypeContainerDeleted: "deleted"}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if len(frames) >= want {
+			deadline = time.Now().Add(300 * time.Millisecond)
+		}
+		_ = workspace.SetReadDeadline(deadline)
+		_, raw, err := workspace.ReadMessage()
+		if err != nil {
+			return frames, topics
+		}
+		var frame map[string]interface{}
+		if json.Unmarshal(raw, &frame) != nil {
+			continue
+		}
+		if frame["type"] == protocol.TypeInvalidate {
+			topics = append(topics, fmt.Sprint(frame["topic"]))
+			continue
+		}
+		verb, ok := verbs[fmt.Sprint(frame["type"])]
+		if !ok || !of[fmt.Sprint(frame["uuid"])] {
+			continue
+		}
+		line := verb + " " + fmt.Sprint(frame["kind"])
+		if frame["created"] == true {
+			line += " created"
+		}
+		if meta, _ := frame["meta"].(map[string]interface{}); verb == "updated" && meta["uuid"] != frame["uuid"] {
+			r.t.Errorf("container-updated carries meta %v, want the container's whole .meta", meta)
+		}
+		frames = append(frames, line)
+	}
+}
+
+// Every write to a stored container, of every kind, reaches every workspace socket as the frames
+// its service tells at the write and as nothing else: content reaching disk is saved, a .meta
+// written or a container made, filed or moved is updated, a container gone is deleted, and a
+// write that changes nothing is nothing. No write raises an invalidate of a topic but the ones it
+// names; no container's write raises notes, chats, ink or intent.
+func TestWorkspaceBroadcast_EveryContainerWriteIsToldByItsFrames(t *testing.T) {
+	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
+	block.RegisterProcessor(ink.NewInkPageKind())
+	page := domain.SieveBlock{ID: notebookPageOnWire, Kind: domain.PageKind, Attrs: map[string]interface{}{"id": notebookPageOnWire, "bounds": "fixed"}}
 	for _, tc := range []struct {
 		name string
-		make func(r rig) string
-		open bool
-		// change changes container uuid as the app does.
-		change func(r rig, uuid string)
-		want   map[string]interface{}
-		attrs  map[string]interface{}
-		topics []protocol.Topic
+		// made is what exists before the socket dials, the containers the case watches.
+		made func(r wsWriteRig) []string
+		// write writes as the app does and answers the containers to watch, made's when nil.
+		write  func(r wsWriteRig, uuids []string) []string
+		want   []string
+		topics []string
 	}{
-		{
-			name: "a chat named",
-			make: func(r rig) string {
-				chat, err := r.sp.Chats.Create("")
-				if err != nil {
-					r.t.Fatal(err)
-				}
-				return chat.UUID()
-			},
-			change: func(r rig, uuid string) {
-				namer := editor.NewChatNamer(r.sp.Chats, &stubChatDescriber{tier: domain.TierSmart}, services.NewJobEngine(nil, 1, nil), nil, r.sp.State, r.sp.Editor)
-				if err := namer.Rename(uuid, "Parser errors"); err != nil {
-					r.t.Fatal(err)
-				}
-			},
-			want:   map[string]interface{}{"kind": domain.ChatKind, "name": "Parser errors"},
-			topics: []protocol.Topic{protocol.TopicChats, protocol.TopicSession},
-		},
-		{
-			name: "a notebook renamed while open", make: notebook, open: true,
-			change: func(r rig, uuid string) {
-				if _, err := r.sp.Notebooks.Rename(uuid, "Kitchen"); err != nil {
-					r.t.Fatal(err)
-				}
-			},
-			want:  map[string]interface{}{"kind": domain.NotebookKind, "name": "Kitchen"},
-			attrs: map[string]interface{}{"title": "Ideas"},
-		},
-		{
-			name: "a notebook renamed while closed", make: notebook,
-			change: func(r rig, uuid string) {
-				svc := ink.NewInkService(r.sp.State, r.sp.Notebooks, ink.NewNoteStaging(r.t.TempDir()), nil, holdingRadio{}, r.h.broadcast)
-				r.t.Cleanup(svc.Stop)
-				if err := svc.Rename(uuid, "Kitchen"); err != nil {
-					r.t.Fatal(err)
-				}
-			},
-			want:  map[string]interface{}{"kind": domain.NotebookKind, "name": "Kitchen"},
-			attrs: map[string]interface{}{"title": "Ideas"},
-		},
-		{
-			name: "a notebook's own facts changing while open", make: notebook, open: true,
-			change: func(r rig, uuid string) {
-				if _, err := r.sp.Notebooks.Update(uuid, func(nb *domain.Notebook) {
-					facts := nb.Facts()
-					facts["note_synced_seq"] = 5
-					nb.Rebuild(facts, nb.Entries())
-				}); err != nil {
-					r.t.Fatal(err)
-				}
-			},
-			want:  map[string]interface{}{"kind": domain.NotebookKind, "name": "Ideas"},
-			attrs: map[string]interface{}{"title": "Ideas", "note_synced_seq": float64(5)},
-		},
-		{
-			name: "a document renamed", make: buffer, open: true,
-			change: func(r rig, uuid string) {
-				tmpl, err := NewTemplates(os.DirFS(".."))
-				if err != nil {
-					r.t.Fatal(err)
-				}
-				router := chi.NewRouter()
-				(&NoteHandler{ServiceProvider: r.sp, Tmpl: tmpl, EmitContainerUpdated: r.h.broadcast.ContainerUpdated}).RegisterPaths(router)
-				views := httptest.NewServer(router)
-				defer views.Close()
-				if status, body := do(r.t, http.MethodPatch, views.URL+"/api/note/"+uuid, "application/json", `{"name":"Plans"}`); status != http.StatusOK {
-					r.t.Fatalf("rename: %d %s", status, body)
-				}
-			},
-			want: map[string]interface{}{"kind": string(domain.KindBuffer), "name": "Plans"},
-		},
-		{
-			name: "a buffer filed", make: buffer,
-			change: func(r rig, uuid string) {
-				doc, err := r.sp.Documents.LoadByUUID(uuid)
-				if err != nil {
-					r.t.Fatal(err)
-				}
-				summary := "Where the units go."
-				doc.Meta().SetDisplayName("Kitchen")
-				doc.Meta().SetSummary(&summary)
-				if doc, err = r.sp.Documents.SaveMeta(doc); err != nil {
-					r.t.Fatal(err)
-				}
-				if _, err := r.sp.Documents.File(doc); err != nil {
-					r.t.Fatal(err)
-				}
-				r.h.broadcast.ContainerUpdated(uuid)
-			},
-			want: map[string]interface{}{"kind": string(domain.KindNote), "name": "Kitchen", "summary": "Where the units go."},
-		},
+		{name: "a document created", write: func(r wsWriteRig, _ []string) []string {
+			r.do(http.MethodPost, "/api/note", "", "", http.StatusOK)
+			tabs := r.sp.State.LoadSession().Tabs
+			return []string{tabs[len(tabs)-1].ID}
+		}, want: []string{"updated buffer created"}},
+		{name: "a document saved", made: wsWriteRig.buffer, write: func(r wsWriteRig, uuids []string) []string {
+			if err := r.sp.Editor.Open(uuids[0]); err != nil {
+				r.t.Fatal(err)
+			}
+			r.sp.Editor.UpdateMarkdown(uuids[0], "kitchen units")
+			if err := r.sp.Editor.Flush(uuids[0]); err != nil {
+				r.t.Fatal(err)
+			}
+			return nil
+		}, want: []string{"saved buffer"}},
+		{name: "a document saved that changed nothing", made: wsWriteRig.buffer, write: func(r wsWriteRig, uuids []string) []string {
+			doc, err := r.sp.Documents.LoadByUUID(uuids[0])
+			if err != nil {
+				r.t.Fatal(err)
+			}
+			if _, err := r.sp.Documents.Save(doc); err != nil {
+				r.t.Fatal(err)
+			}
+			return nil
+		}},
+		{name: "a document renamed", made: wsWriteRig.buffer, write: func(r wsWriteRig, uuids []string) []string {
+			r.do(http.MethodPatch, "/api/note/"+uuids[0], "application/json", `{"name":"Plans"}`, http.StatusOK)
+			return nil
+		}, want: []string{"updated buffer"}},
+		{name: "its intent set", made: wsWriteRig.buffer, write: func(r wsWriteRig, uuids []string) []string {
+			r.do(http.MethodPost, "/api/sidebar/intent?id="+uuids[0]+"&value=keep", "", "", http.StatusOK)
+			return nil
+		}, want: []string{"updated buffer"}},
+		{name: "a document filed", made: wsWriteRig.buffer, write: func(r wsWriteRig, uuids []string) []string {
+			doc, err := r.sp.Documents.LoadByUUID(uuids[0])
+			if err != nil {
+				r.t.Fatal(err)
+			}
+			if _, err := r.sp.Documents.File(doc); err != nil {
+				r.t.Fatal(err)
+			}
+			return nil
+		}, want: []string{"updated note"}},
+		{name: "a note moved", made: wsWriteRig.note, write: func(r wsWriteRig, uuids []string) []string {
+			r.do(http.MethodPost, "/api/sidebar/move?id="+uuids[0]+"&target=Projects", "", "", http.StatusOK)
+			return nil
+		}, want: []string{"updated note"}},
+		{name: "a document deleted", made: wsWriteRig.buffer, write: func(r wsWriteRig, uuids []string) []string {
+			r.do(http.MethodDelete, "/api/note/"+uuids[0], "", "", http.StatusOK)
+			return nil
+		}, want: []string{"deleted buffer"}, topics: []string{"session"}},
+		{name: "a folder deleted with the notes in it", made: func(r wsWriteRig) []string {
+			folder, held := seedNotesInFolder(r.t, r.srv, r.sp, "Doomed", "First", "Second")
+			uuids := []string{folder}
+			for uuid := range held {
+				uuids = append(uuids, uuid)
+			}
+			return uuids
+		}, write: func(r wsWriteRig, uuids []string) []string {
+			r.do(http.MethodDelete, "/api/folder/"+uuids[0], "", "", http.StatusOK)
+			return uuids[1:]
+		}, want: []string{"deleted note", "deleted note"}, topics: []string{"folders", "session"}},
+		{name: "a chat created", write: func(r wsWriteRig, _ []string) []string {
+			r.do(http.MethodPost, "/api/chat", "", "", http.StatusOK)
+			tabs := r.sp.State.LoadSession().Tabs
+			return []string{tabs[len(tabs)-1].ID}
+		}, want: []string{"updated chat created"}, topics: []string{"session"}},
+		{name: "a chat asked first", made: func(r wsWriteRig) []string { return r.chat() }, write: func(r wsWriteRig, uuids []string) []string {
+			r.chatAsked(uuids[0])
+			return nil
+		}, want: []string{"saved chat", "updated chat"}},
+		{name: "a chat asked again", made: func(r wsWriteRig) []string {
+			return r.chat(answeredChatExchange("What errors can a parser raise?", "Three kinds."))
+		}, write: func(r wsWriteRig, uuids []string) []string {
+			r.chatAsked(uuids[0])
+			return nil
+		}, want: []string{"saved chat"}},
+		{name: "a chat named", made: func(r wsWriteRig) []string { return r.chat() }, write: func(r wsWriteRig, uuids []string) []string {
+			r.do(http.MethodPost, "/api/chat/"+uuids[0]+"/rename", "application/x-www-form-urlencoded", "name=Mine", http.StatusNoContent)
+			return nil
+		}, want: []string{"updated chat"}},
+		{name: "a chat deleted", made: func(r wsWriteRig) []string { return r.chat() }, write: func(r wsWriteRig, uuids []string) []string {
+			r.do(http.MethodDelete, "/api/chat/"+uuids[0], "", "", http.StatusOK)
+			return nil
+		}, want: []string{"deleted chat"}, topics: []string{"session"}},
+		{name: "a notebook created by replication", write: func(r wsWriteRig, _ []string) []string { return r.notebook() },
+			want: []string{"updated digital-note created"}},
+		{name: "a page synced in", made: wsWriteRig.notebook, write: func(r wsWriteRig, uuids []string) []string {
+			r.updateNotebook(uuids[0], func(nb *domain.Notebook) { nb.Rebuild([]domain.SieveBlock{page}) })
+			return nil
+		}, want: []string{"saved digital-note", "updated digital-note"}},
+		{name: "a notebook's facts alone", made: wsWriteRig.notebook, write: func(r wsWriteRig, uuids []string) []string {
+			r.updateNotebook(uuids[0], func(nb *domain.Notebook) { nb.SetSyncedSeq(5) })
+			return nil
+		}, want: []string{"updated digital-note"}},
+		{name: "a notebook update that changes nothing", made: wsWriteRig.notebook, write: func(r wsWriteRig, uuids []string) []string {
+			r.updateNotebook(uuids[0], func(*domain.Notebook) {})
+			return nil
+		}},
+		{name: "a notebook renamed", made: wsWriteRig.notebook, write: func(r wsWriteRig, uuids []string) []string {
+			if _, err := r.sp.Notebooks.Rename(uuids[0], "Kitchen"); err != nil {
+				r.t.Fatal(err)
+			}
+			return nil
+		}, want: []string{"updated digital-note"}},
+		{name: "a notebook described", made: wsWriteRig.notebook, write: func(r wsWriteRig, uuids []string) []string {
+			if _, err := r.sp.Notebooks.Describe(uuids[0], domain.NoteMetadata{Title: "Kitchen", Summary: "Where the units go."}, 3); err != nil {
+				r.t.Fatal(err)
+			}
+			return nil
+		}, want: []string{"updated digital-note"}},
+		{name: "a notebook deleted", made: wsWriteRig.notebook, write: func(r wsWriteRig, uuids []string) []string {
+			nb, err := r.sp.Notebooks.Load(uuids[0])
+			if err != nil {
+				r.t.Fatal(err)
+			}
+			if err := r.sp.Notebooks.Delete(nb); err != nil {
+				r.t.Fatal(err)
+			}
+			return nil
+		}, want: []string{"deleted digital-note"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			srv, sp, h, _ := newWsTestServer(t)
-			r := rig{t: t, srv: srv, sp: sp, h: h}
-			uuid := tc.make(r)
-			var doc *websocket.Conn
-			if tc.open {
-				doc = dialWS(t, srv, uuid)
-				defer closeAndSettle(doc)
-				send(t, doc, `{"type":"load","opId":"op-load"}`)
-				readUntil(t, doc, protocol.TypeLoadContent, 2*time.Second)
+			srv, sp := newItemServer(t)
+			r := wsWriteRig{t: t, srv: srv, sp: sp}
+			var uuids []string
+			if tc.made != nil {
+				uuids = tc.made(r)
 			}
 			workspace := dialWorkspaceWS(t, srv)
 			defer workspace.Close()
 
-			tc.change(r, uuid)
-			frame := readUntil(t, workspace, protocol.TypeContainerUpdated, 2*time.Second)
-			attrs, _ := frame["attrs"].(map[string]interface{})
-			delete(frame, "attrs")
-			want := map[string]interface{}{"type": protocol.TypeContainerUpdated, "uuid": uuid}
-			maps.Copy(want, tc.want)
-			if !reflect.DeepEqual(frame, want) {
-				t.Errorf("container-updated = %v, want %v", frame, want)
+			if watched := tc.write(r, uuids); watched != nil {
+				uuids = watched
 			}
-			for key, value := range tc.attrs {
-				if attrs[key] != value {
-					t.Errorf("attrs[%s] = %v, want %v", key, attrs[key], value)
+			frames, topics := r.heard(workspace, uuids, len(tc.want))
+			if !slices.Equal(frames, tc.want) {
+				t.Errorf("heard %q, want %q", frames, tc.want)
+			}
+			for _, topic := range topics {
+				if !slices.Contains(tc.topics, topic) {
+					t.Errorf("heard the %q topic, want only %q", topic, tc.topics)
 				}
-			}
-			if tc.attrs == nil && attrs != nil {
-				t.Errorf("attrs = %v, want none", attrs)
-			}
-			if len(tc.topics) > 0 {
-				readInvalidations(t, workspace, tc.topics...)
-			}
-			if doc != nil {
-				expectNoMessage(t, doc, `"`+protocol.TypeContainerUpdated+`"`, 300*time.Millisecond)
 			}
 		})
 	}
 }
 
-// A question asked of a chat raises the chats topic alone: the Chats item orders
-// and stamps chats by their last question, and a tab shows neither.
-func TestWorkspaceBroadcast_AChatAskedRaisesTheChatsTopic(t *testing.T) {
+// A version of a container is told saved once and in order: a sighting of a version already told,
+// or older, sends nothing, as the file watcher's sighting of the app's own write is; a container
+// that keeps no version is told every time.
+func TestWorkspaceBroadcast_AVersionIsToldSavedOnce(t *testing.T) {
 	srv, _, h, _ := newWsTestServer(t)
 	c := dialWorkspaceWS(t, srv)
 	defer c.Close()
-	h.broadcast.ChatAsked("a-chat")
-	readInvalidations(t, c, protocol.TopicChats)
+	note, prompt := ident.New(), "prompt:file"
+	for _, save := range []struct {
+		uuid, kind string
+		version    int
+	}{{note, "note", 2}, {note, "note", 2}, {note, "note", 1}, {prompt, domain.TabKindPrompt, 0}, {prompt, domain.TabKindPrompt, 0}, {note, "note", 3}} {
+		h.broadcast.ContainerSaved(save.uuid, save.kind, save.version)
+	}
+	var heard []string
+	for range 4 {
+		frame := readUntil(t, c, protocol.TypeContainerSaved, 2*time.Second)
+		heard = append(heard, fmt.Sprint(frame["uuid"], " ", frame["kind"], " ", frame["version"]))
+	}
+	want := []string{note + " note 2", prompt + " prompt 0", prompt + " prompt 0", note + " note 3"}
+	if !slices.Equal(heard, want) {
+		t.Errorf("heard %q, want %q", heard, want)
+	}
+	expectNoMessage(t, c, protocol.TypeContainerSaved, 300*time.Millisecond)
+}
+
+// What the store read off the disk that is no container's write is told as its topic, once a
+// burst: a folder's change as folders, an asset's as assets; a container's part is told by
+// Containers, not here.
+func TestWorkspaceBroadcast_ALibraryChangeIsToldAsItsTopic(t *testing.T) {
+	srv, _, h, _ := newWsTestServer(t)
+	c := dialWorkspaceWS(t, srv)
+	defer c.Close()
+	h.broadcast.LibraryChanged([]store.Change{{Part: store.ChangedFolder}, {UUID: ident.New(), Part: store.ChangedAsset},
+		{Part: store.ChangedFolder}, {UUID: ident.New(), Part: store.ChangedMeta}})
+	if heard := readInvalidations(t, c, protocol.TopicFolders, protocol.TopicAssets); len(heard) != 2 {
+		t.Errorf("heard %q, want folders and assets once each", heard)
+	}
 	expectNoMessage(t, c, protocol.TypeInvalidate, 300*time.Millisecond)
+}
+
+// chatAsked appends a question to chat uuid and saves it, as asking a chat does.
+func (r wsWriteRig) chatAsked(uuid string) {
+	r.t.Helper()
+	chat, err := r.sp.Chats.Load(uuid)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	chat.SetExchanges(append(chat.Exchanges(), answeredChatExchange("Which is worst?", "The silent one.")))
+	if _, err := r.sp.Chats.Save(chat); err != nil {
+		r.t.Fatal(err)
+	}
 }
 
 // A socket that dies leaves the fan-out set, and its departure costs the
@@ -293,22 +450,32 @@ func TestJobsChanged_BroadcastsTheSnapshotOnEveryTransition(t *testing.T) {
 	}
 }
 
-// A load answer that carries a container's own attrs is followed by the container
-// as stored, told to the workspace; one that carries none is followed by nothing.
-func TestWS_Load_AnAnswerWithItsOwnAttrsIsFollowedByTheContainerAsStored(t *testing.T) {
+// A load answer carries the container's whole .meta, for every kind of container stored, and is
+// followed by the container as stored, told to the workspace; an answer for a uuid naming nothing
+// stored carries none and is followed by nothing.
+func TestWS_Load_AnAnswerCarriesTheMetaAndIsFollowedByTheContainerAsStored(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		make func(t *testing.T, sp *sieve.ServiceProvider) string
-		told bool
+		// key is a key of the container's .meta beside its uuid, and value its value; "" for no container.
+		key, value string
 	}{
-		{"a notebook", func(t *testing.T, sp *sieve.ServiceProvider) string { return newNotebookOnWire(t, sp).UUID() }, true},
+		{"a notebook", func(t *testing.T, sp *sieve.ServiceProvider) string { return newNotebookOnWire(t, sp).UUID() }, "note_title", "Ideas"},
 		{"a buffer", func(t *testing.T, sp *sieve.ServiceProvider) string {
 			doc, err := sp.Documents.New()
 			if err != nil {
 				t.Fatal(err)
 			}
 			return doc.UUID()
-		}, false},
+		}, "type", "document"},
+		{"a chat", func(t *testing.T, sp *sieve.ServiceProvider) string {
+			chat, err := sp.Chats.Create("Planning")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return chat.UUID()
+		}, "display_name", "Planning"},
+		{"nothing", func(*testing.T, *sieve.ServiceProvider) string { return ident.New() }, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, sp, _, _ := newWsTestServer(t)
@@ -319,13 +486,21 @@ func TestWS_Load_AnAnswerWithItsOwnAttrsIsFollowedByTheContainerAsStored(t *test
 			defer closeAndSettle(doc)
 
 			send(t, doc, `{"type":"load","opId":"op-load"}`)
-			readUntil(t, doc, protocol.TypeLoadContent, 2*time.Second)
-			if !tc.told {
+			answer := readUntil(t, doc, protocol.TypeLoadContent, 2*time.Second)
+			meta, carried := answer["meta"].(map[string]interface{})
+			if tc.key == "" {
+				if carried {
+					t.Errorf("an answer for nothing carries meta %v", meta)
+				}
 				expectNoMessage(t, workspace, `"`+protocol.TypeContainerUpdated+`"`, 300*time.Millisecond)
 				return
 			}
-			if frame := readUntil(t, workspace, protocol.TypeContainerUpdated, 2*time.Second); frame["uuid"] != uuid {
-				t.Errorf("container-updated names %v, want %s", frame["uuid"], uuid)
+			if meta["uuid"] != uuid || meta[tc.key] != tc.value {
+				t.Errorf("the answer's meta = %v, want its uuid and %s %q", meta, tc.key, tc.value)
+			}
+			frame := readUntil(t, workspace, protocol.TypeContainerUpdated, 2*time.Second)
+			if told, _ := frame["meta"].(map[string]interface{}); frame["uuid"] != uuid || told[tc.key] != tc.value {
+				t.Errorf("container-updated = %v, want %s with its meta", frame, uuid)
 			}
 		})
 	}

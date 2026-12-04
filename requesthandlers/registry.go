@@ -14,7 +14,8 @@ import (
 // Registry constructs the full set of RequestHandlers and registers their
 // routes. It owns which handlers exist and which topic each one's invalidation
 // closure pushes, keeping that assembly cohesive within the requesthandlers
-// package rather than in the composition root.
+// package rather than in the composition root. A write to a stored container is
+// announced by the service that writes it, never by a handler.
 //
 // Mount is the ONLY place the app's route table is assembled, which is what lets
 // tools/protocolgen walk the real surface: a route mounted anywhere else would
@@ -45,82 +46,48 @@ func (reg Registry) Mount(r chi.Router) {
 		&SideBarHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&TabHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&ContextMenuHandler{
-			ServiceProvider:      sp,
-			Tmpl:                 tmpl,
-			EmitContainerDeleted: broadcast.ContainerDeleted,
-			EmitSessionChanged: func() {
-				broadcast.Invalidate(protocol.TopicSession)
-			},
-			EmitNotesChanged: func() {
-				broadcast.Invalidate(protocol.TopicNotes)
-			},
-			EmitPromptsChanged: func() {
-				broadcast.Invalidate(protocol.TopicPrompts)
-			},
-			EmitIntentChanged: func() {
-				broadcast.Invalidate(protocol.TopicIntent)
-			},
+			ServiceProvider:    sp,
+			Tmpl:               tmpl,
+			EmitSessionChanged: broadcast.invalidator(protocol.TopicSession),
+			EmitFoldersChanged: broadcast.invalidator(protocol.TopicFolders),
+			EmitPromptsChanged: broadcast.invalidator(protocol.TopicPrompts),
 		},
 		&MetaHandler{
-			ServiceProvider: sp,
-			Tmpl:            tmpl,
-			EmitNotesChanged: func() {
-				broadcast.Invalidate(protocol.TopicNotes)
-			},
+			ServiceProvider:   sp,
+			Tmpl:              tmpl,
+			EmitAssetsChanged: broadcast.invalidator(protocol.TopicAssets),
 		},
 		&EditorHandler{
 			ServiceProvider:    sp,
 			Tmpl:               tmpl,
 			EmitContainerSaved: broadcast.ContainerSaved,
-			EmitPromptsChanged: func() {
-				broadcast.Invalidate(protocol.TopicPrompts)
-			},
+			EmitPromptsChanged: broadcast.invalidator(protocol.TopicPrompts),
 		},
 		&SettingsHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&InkHandler{
-			ServiceProvider: sp,
-			Tmpl:            tmpl,
-			EmitSessionChanged: func() {
-				broadcast.Invalidate(protocol.TopicSession)
-			},
-			EmitNotesChanged: func() {
-				broadcast.Invalidate(protocol.TopicNotes)
-			},
+			ServiceProvider:    sp,
+			Tmpl:               tmpl,
+			EmitSessionChanged: broadcast.invalidator(protocol.TopicSession),
 		},
 		&HelpHandler{Tmpl: tmpl, Version: reg.Version, Credits: reg.Credits},
 		&SearchHandler{ServiceProvider: sp, Tmpl: tmpl},
 		NewAssetHandler(sp, reg.Themes),
 		&PromptsHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&SessionHandler{
-			ServiceProvider: sp,
-			Tmpl:            tmpl,
-			EmitPromptsChanged: func() {
-				broadcast.Invalidate(protocol.TopicPrompts)
-			},
-			EmitSessionChanged: func() {
-				broadcast.Invalidate(protocol.TopicSession)
-			},
+			ServiceProvider:    sp,
+			Tmpl:               tmpl,
+			EmitPromptsChanged: broadcast.invalidator(protocol.TopicPrompts),
+			EmitSessionChanged: broadcast.invalidator(protocol.TopicSession),
 		},
 		&NoteHandler{
-			ServiceProvider:      sp,
-			Tmpl:                 tmpl,
-			EmitContainerDeleted: broadcast.ContainerDeleted,
-			EmitContainerUpdated: broadcast.ContainerUpdated,
-			EmitSessionChanged: func() {
-				broadcast.Invalidate(protocol.TopicSession)
-			},
-			EmitNotesChanged: func() {
-				broadcast.Invalidate(protocol.TopicNotes)
-			},
+			ServiceProvider:    sp,
+			Tmpl:               tmpl,
+			EmitSessionChanged: broadcast.invalidator(protocol.TopicSession),
 		},
 		&ChatHandler{
-			ServiceProvider:      sp,
-			Tmpl:                 tmpl,
-			EmitContainerDeleted: broadcast.ContainerDeleted,
-			EmitSessionChanged: func() {
-				broadcast.Invalidate(protocol.TopicSession)
-			},
-			EmitChatsChanged: broadcast.ChatsChanged,
+			ServiceProvider:    sp,
+			Tmpl:               tmpl,
+			EmitSessionChanged: broadcast.invalidator(protocol.TopicSession),
 		},
 		NewWsHandler(sp, broadcast, reg.WSToken),
 		&LibraryHandler{

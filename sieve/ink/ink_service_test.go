@@ -102,7 +102,8 @@ func (r *testRadio) drop() {
 }
 
 // inkRig is a Sieve's store and settings, a companion reached through a testRadio, and the
-// service over them. It counts the service's invalidations.
+// service over them. It counts the service's invalidations, and hears its notebooks' writes as
+// their service tells them.
 type inkRig struct {
 	*replicaRig
 	state         *services.StateService
@@ -115,7 +116,7 @@ type inkRig struct {
 	jobs *jobRecorder
 
 	mu sync.Mutex
-	// deleted, sessionChanges and updated are what the rig was told besides InkChanged.
+	// deleted, sessionChanges and updated are what the rig was told besides InkChanged and saves.
 	deleted        []string
 	sessionChanges int
 	updated        []string
@@ -135,7 +136,7 @@ func newInkRig(t *testing.T, records []link.Record) *inkRig {
 
 func (rig *inkRig) InkChanged() { rig.invalidations.Add(1) }
 
-func (rig *inkRig) ContainerDeleted(uuid string) {
+func (rig *inkRig) ContainerDeleted(uuid, _ string) {
 	rig.mu.Lock()
 	defer rig.mu.Unlock()
 	rig.deleted = append(rig.deleted, uuid)
@@ -147,7 +148,9 @@ func (rig *inkRig) SessionChanged() {
 	rig.sessionChanges++
 }
 
-func (rig *inkRig) ContainerUpdated(uuid string) {
+func (rig *inkRig) ContainerSaved(string, string, int) {}
+
+func (rig *inkRig) ContainerUpdated(uuid string, _ bool) {
 	rig.mu.Lock()
 	defer rig.mu.Unlock()
 	rig.updated = append(rig.updated, uuid)
@@ -156,7 +159,9 @@ func (rig *inkRig) ContainerUpdated(uuid string) {
 // newService is a service over the rig, as a Sieve starting again builds it.
 func (rig *inkRig) newService() *InkService {
 	rig.svcStore = reopenStore(rig.t, rig.st)
-	svc := NewInkService(rig.state, notebooksOver(rig.t, rig.svcStore), rig.staging, rig.jobs.tracker, rig.radio, rig)
+	notebooks := notebooksOver(rig.t, rig.svcStore)
+	notebooks.SetEvents(rig)
+	svc := NewInkService(rig.state, notebooks, rig.staging, rig.jobs.tracker, rig.radio, rig)
 	svc.redial.base = 10 * time.Millisecond
 	rig.t.Cleanup(svc.Stop)
 	return svc
@@ -1318,7 +1323,7 @@ func TestOpenNotes_AnswerAPageAtTheSeqItsPublishedLogReaches(t *testing.T) {
 				rig.svc.run = &sessionRun{replicas: rig.replicas, link: namedLink{identity: companionID}}
 				rig.svc.mu.Unlock()
 			}
-			if got := rig.svc.notebookNow(uuid).Facts()["note_synced_seq"]; got != tc.seen {
+			if got := rig.svc.notebookNow(uuid).NotebookMeta().SyncedSeq(); got != uint32(tc.seen) {
 				t.Errorf("the notebook's facts stand at %v", got)
 			}
 			notes := NewOpenNotes(rig.svc)
@@ -1885,7 +1890,7 @@ func TestLiveView_IsFoundByNameWhileItExists(t *testing.T) {
 // not nil.
 func newNotebook(t *testing.T, svc *InkService, title string, d *domain.NoteMetadata) string {
 	t.Helper()
-	c := createNotebook(t, svc.notebooks, "", map[string]interface{}{"title": title, "note_device": map[string]interface{}{"name": "Note Air"}})
+	c := createNotebook(t, svc.notebooks, "", func(f *domain.NotebookFacts) { f.Title, f.Device.Name = title, "Note Air" })
 	if d != nil {
 		if _, err := svc.notebooks.Describe(c.UUID(), *d, 4); err != nil {
 			t.Fatal(err)
@@ -2114,30 +2119,17 @@ func notebookRouter(t *testing.T) (*editor.Router, *imagesRig) {
 	return editor.NewRouter(NewNotebooks(rig.svc)), rig
 }
 
-// notebookRouterAttrs are the facts of the notebookRouter rig's notebook uuid as stored, without
-// its pages, and the attrs of each of its pages, the first naming its image by the asset key image.
-func notebookRouterAttrs(uuid, image string) (map[string]interface{}, []map[string]interface{}) {
-	pages := []map[string]interface{}{
+// notebookRouterPages are the attrs of each page of the notebookRouter rig's notebook uuid, the
+// first naming its image by the asset key image.
+func notebookRouterPages(uuid, image string) []map[string]interface{} {
+	return []map[string]interface{}{
 		{"bounds": "fixed", "id": page(1).String(), "image": domain.NewLeafAddress(uuid, image).String(), "name": "Plans", "template": nil},
 		{"bounds": "fixed", "id": page(2).String(), "template": nil},
 	}
-	return map[string]interface{}{
-		"id": uuid,
-		"note": map[string]interface{}{
-			"created": "2023-11-14T22:13:20Z", "pageAspect": 0.75,
-			"template": map[string]interface{}{"id": "ruled", "params": map[string]interface{}{"margin": 0.12, "spacing": 0.05}},
-		},
-		"note_companion":  companionID,
-		"note_device":     map[string]interface{}{"id": aDevice.ID, "model": aDevice.Model, "name": aDevice.Name},
-		"note_source_id":  noteID.String(),
-		"note_synced_seq": 5,
-		"source":          domain.NewLeafAddress(uuid, StrokesKey).String(),
-		"title":           "Ideas",
-	}, pages
 }
 
 // Through the Router a whole notebook is the notebook: of its kind, called by its tablet's title,
-// its Attrs its own facts as stored, without its pages, its Assets every asset it owns in key order. A page
+// with no Attrs, as a chat has none, its Assets every asset it owns in key order. A page
 // is its block, untitled, its Attrs the page's own; the strokes log is an asset, its Path and Bytes
 // its file's. A leaf it holds nothing by, a leaf naming the notebook itself, which has no root block,
 // and any pinned version, is domain.ErrNodeNotFound.
@@ -2145,7 +2137,7 @@ func TestNotebooks_ResolveThroughTheRouter(t *testing.T) {
 	router, rig := notebookRouter(t)
 	uuid, c := rig.uuid(), rig.notebook()
 	image := imageName(page(1), rig.image(0).Key)
-	attrs, pages := notebookRouterAttrs(uuid, image)
+	pages := notebookRouterPages(uuid, image)
 	root := "digitalink/" + uuid
 	asset := func(key string) domain.NodeAsset {
 		return domain.NodeAsset{URI: domain.NewLeafAddress(uuid, key).String(), Key: key, Path: root + "/" + key, Bytes: len(rig.asset(c, key))}
@@ -2156,7 +2148,7 @@ func TestNotebooks_ResolveThroughTheRouter(t *testing.T) {
 		want domain.NodeDescriptor
 	}{
 		{"the notebook", domain.NewContainerAddress(uuid), domain.NodeDescriptor{ID: uuid, Kind: KindDigitalNote, Title: "Ideas", Root: root,
-			Attrs: attrs, Assets: []domain.NodeAsset{asset(image), asset(StrokesKey)}}},
+			Assets: []domain.NodeAsset{asset(image), asset(StrokesKey)}}},
 		{"a named page", domain.NewLeafAddress(uuid, page(1).String()), domain.NodeDescriptor{ID: page(1).String(), Kind: KindInkPage, Root: root,
 			Attrs: pages[0]}},
 		{"a page", domain.NewLeafAddress(uuid, page(2).String()), domain.NodeDescriptor{ID: page(2).String(), Kind: KindInkPage, Root: root,
@@ -2199,10 +2191,10 @@ func newDiaryChunk(t *testing.T, svc *InkService, deviceID, period string, pages
 			entries[i].Attrs["name"] = p[1]
 		}
 	}
-	c := createNotebook(t, svc.notebooks, "", map[string]interface{}{"title": period,
-		"note_device": map[string]interface{}{"id": deviceID, "name": "Note Air"},
-		"note": map[string]interface{}{"properties": map[string]interface{}{
-			"type": []interface{}{diaryType}, "period": []interface{}{period}}}})
+	c := createNotebook(t, svc.notebooks, "", func(f *domain.NotebookFacts) {
+		f.Title, f.Device = period, domain.NotebookDevice{ID: deviceID, Name: "Note Air"}
+		f.Properties = map[string][]string{"type": {diaryType}, "period": {period}}
+	})
 	setPages(t, svc.notebooks, c.UUID(), entries...)
 	return c.UUID()
 }
@@ -2486,8 +2478,9 @@ func TestInkService_ADescriptionGoesToTheTabletItsNoteCameFrom(t *testing.T) {
 	uuid := st.Notes[0].UUID
 	elsewhere := func(companion string, note link.ID) string {
 		t.Helper()
-		return createNotebook(t, rig.svc.notebooks, "", map[string]interface{}{
-			"title": "Elsewhere", "note_companion": companion, "note_source_id": note.String(), "note_synced_seq": 3}).UUID()
+		return createNotebook(t, rig.svc.notebooks, "", func(f *domain.NotebookFacts) {
+			f.Title, f.Companion, f.SourceID, f.SyncedSeq = "Elsewhere", companion, note.String(), 3
+		}).UUID()
 	}
 	others := []string{elsewhere("another-companion", noteID), elsewhere(companionID, testID(0xb0))}
 	for _, other := range others {
@@ -2581,7 +2574,7 @@ func TestInkService_ADescriptionGoesToTheTabletItsNoteCameFrom(t *testing.T) {
 	rig.mu.Lock()
 	told := rig.updated[toldBefore:]
 	rig.mu.Unlock()
-	if !slices.Equal(told, []string{uuid, uuid}) {
+	if len(told) < 2 || slices.ContainsFunc(told, func(of string) bool { return of != uuid }) {
 		t.Errorf("the workspace was told %v of the two renames, want the note each time", told)
 	}
 }
