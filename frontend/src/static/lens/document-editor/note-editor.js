@@ -8,6 +8,7 @@
 import { ProseMirrorEditor } from './prosemirror-editor.js'
 import { EditorMode } from './editor-mode.js'
 import { blockIndexAt, docPosForBlockIndex } from './surfaces/block-position.js'
+import { Ident } from '../../ident/ident.js'
 import { buildAiContext, applyTargetHighlight } from '../extensions.js'
 import { resolveEntriesForKind } from './surfaces/sieve-block-extension.js'
 import { QuestionList } from '../../renderers/question-list.js'
@@ -181,10 +182,16 @@ export class NoteEditor extends ProseMirrorEditor {
    * block, so an in-place TRANSFORM has nothing to replace and would destroy the
    * surrounding sentence. Its playback is #consumeSourceRange instead — an
    * ordinary additive create, so the wire verb stays `extract`.
-   * @param {{blockId: string, targetKind: string, operation: string, sourceNode?: object, entries: object[], context?: object, sourceRange?: {from: number, to: number}}} payload
+   *
+   * NESTED NODE SOURCES (`sourcePos`). A native node inside a multi-node prose
+   * block (a fence in a markdown document Go holds as one block) has no id of its
+   * own, so `blockId` names the enclosing block, and transforming that would
+   * replace all of it. Its playback is #liftToBlock first: the node becomes a
+   * top-level block, and the transform names that block instead.
+   * @param {{blockId: string, targetKind: string, operation: string, sourceNode?: object, sourcePos?: number|null, entries: object[], context?: object, sourceRange?: {from: number, to: number}}} payload
    * @returns {Promise<void>}
    */
-  extract({ blockId, targetKind, operation, sourceNode, entries, context, sourceRange }) {
+  extract({ blockId, targetKind, operation, sourceNode, sourcePos, entries, context, sourceRange }) {
     entries = entries || []
     if (entries.length > 0 && context && Object.keys(context).length > 0) {
       entries[0].context = context
@@ -193,6 +200,8 @@ export class NoteEditor extends ProseMirrorEditor {
     if (sourceRange) {
       wireOp = 'extract'
       this.#consumeSourceRange(sourceRange)
+    } else if (operation === 'transform' && sourcePos != null) {
+      blockId = this.#liftToBlock(sourcePos, sourceNode) || blockId
     }
     const res = resolveEntriesForKind ? resolveEntriesForKind(targetKind, sourceNode, entries, this.uuid) : entries
     return Promise.resolve(res).then((resolved) => {
@@ -256,6 +265,51 @@ export class NoteEditor extends ProseMirrorEditor {
       ed.view.dispatch(ed.state.tr.delete(from, from + para.nodeSize))
     }
     this.flushEdits()
+  }
+
+  /**
+   * Lifts the block node at `pos` out of the top-level block that holds it and
+   * returns its new block id, or '' when there is nothing to lift (the node is
+   * already top level, is inline, or `pos` is stale).
+   *
+   * The holder is replaced, in place, by up to three top-level nodes: the part
+   * before the node (keeping the holder's id), the node (a new id), and the part
+   * after (a new id). An empty part is dropped. It is ONE tracked prose edit,
+   * never addToHistory:false, flushed so Go applies it before the transform that
+   * follows on the same socket.
+   * @param {number} pos the position just before the node
+   * @param {object} [sourceNode] the node the caller saw there
+   * @returns {string}
+   */
+  #liftToBlock(pos, sourceNode) {
+    const ed = this.editorPane
+    if (!ed) return ''
+    const doc = ed.state.doc
+    if (pos < 0 || pos >= doc.content.size) return ''
+    const $pos = doc.resolve(pos)
+    const node = doc.nodeAt(pos)
+    if ($pos.depth === 0 || !node || !node.isBlock) return ''
+    if (sourceNode && /** @type {any} */ (sourceNode).type !== node.type) return ''
+
+    const index = $pos.index(0)
+    const holder = doc.child(index)
+    const start = docPosForBlockIndex(doc, index)
+    const before = holder.cut(0, pos - start - 1)
+    const after = holder.cut(pos + node.nodeSize - start - 1)
+    const id = Ident.mint()
+    const parts = [
+      before,
+      node.type.create(Object.assign({}, node.attrs, { id }), node.content, node.marks),
+      after.type.create(Object.assign({}, after.attrs, { id: Ident.mint() }), after.content, after.marks),
+    ].filter((part, i) => i === 1 || part.content.size > 0)
+    try {
+      parts.forEach((part) => part.check())
+    } catch (_) {
+      return ''
+    }
+    ed.view.dispatch(ed.state.tr.replaceWith(start, start + holder.nodeSize, parts))
+    this.flushEdits()
+    return id
   }
 
   /**
