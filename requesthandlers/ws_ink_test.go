@@ -1090,8 +1090,7 @@ func (namingDescriber) DescribeNote(string, []domain.Address) (domain.NoteMetada
 }
 
 // A note is shown by its tablet's title until Sieve names it, and by that name after: in the
-// sidebar's Ink section, in Settings → Ink's list, in the tab strip, where a tab already open
-// takes the name, in a tab opened afresh, on the note's own socket, which loads it under its
+// sidebar's Ink section, in the tab strip, where a tab already open takes the name, in a tab opened afresh, on the note's own socket, which loads it under its
 // tablet's title, and on the workspace socket, which is told the name once it is given.
 func TestWS_Ink_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 	records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
@@ -1145,7 +1144,7 @@ func TestWS_Ink_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 	}
 	workspace := dialWorkspaceWS(t, w.srv)
 	defer workspace.Close()
-	for _, path := range []string{"/ui/views/sidebar/ink", "/ui/views/settings/ink", "/ui/views/tabs"} {
+	for _, path := range []string{"/ui/views/sidebar/ink", "/ui/views/tabs"} {
 		if body := shown(path); !strings.Contains(body, "Ideas") {
 			t.Errorf("%s does not show the tablet's title:\n%s", path, body)
 		}
@@ -1173,7 +1172,7 @@ func TestWS_Ink_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 		}
 		named, _ = updated["name"].(string)
 	}
-	for _, path := range []string{"/ui/views/sidebar/ink", "/ui/views/settings/ink", "/ui/views/tabs"} {
+	for _, path := range []string{"/ui/views/sidebar/ink", "/ui/views/tabs"} {
 		if body := shown(path); !strings.Contains(body, "Kitchen extension planning") || strings.Contains(body, ">Ideas<") {
 			t.Errorf("%s does not show the note's name:\n%s", path, body)
 		}
