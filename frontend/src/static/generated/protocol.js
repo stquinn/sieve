@@ -50,7 +50,6 @@ export const DocumentFrame = Object.freeze({
   // server → client
   BLOCK_ATTRS_UPDATED: 'block-attrs-updated',
   BLOCK_OP_ACK: 'block-op-ack',
-  CONTAINER_UPDATED: 'container-updated',
   DETECT_EXTRACTIONS_RESULT: 'detect-extractions-result',
   ERROR: 'error',
   EXPORT_CONTENT: 'export-content',
@@ -96,6 +95,7 @@ export const WorkspaceFrame = Object.freeze({
   COMMAND_RESULT: 'command-result',
   CONTAINER_DELETED: 'container-deleted',
   CONTAINER_SAVED: 'container-saved',
+  CONTAINER_UPDATED: 'container-updated',
   DRAFT_PASTED: 'draft-pasted',
   INK_DRAW_PAGE: 'ink-draw-page',
   INVALIDATE: 'invalidate',

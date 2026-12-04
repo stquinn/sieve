@@ -181,6 +181,39 @@ func TestNotesSource_DeletedAddressDangles(t *testing.T) {
 	}
 }
 
+// Only a uuid that names no document dangles — nothing at all, or a container of
+// another kind; a document that fails to load for any other reason is that
+// failure, never a dangling address.
+func TestNotesSource_OnlyAUuidNamingNoDocumentDangles(t *testing.T) {
+	chats, _, ds, st := newTestChats(t)
+	src := NewNotesSource(ds)
+	chat, err := chats.Create("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PrepareCategory(domain.DigitalInk); err != nil {
+		t.Fatal(err)
+	}
+	stray, err := st.CreateMetaText(domain.DigitalInk, "", []byte("---\ndisplay_name: Stray\n---\nbody\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		uuid     string
+		dangling bool
+	}{
+		{"nothing", testMissingUUID, true},
+		{"a chat", chat.UUID(), true},
+		{"a document outside the Library and the WorkingCopy", stray.Meta()["uuid"], false},
+	} {
+		_, err := src.Resolve(domain.NewContainerAddress(tc.uuid))
+		if err == nil || errors.Is(err, domain.ErrNodeNotFound) != tc.dangling {
+			t.Errorf("%s: err = %v, want dangling %v", tc.name, err, tc.dangling)
+		}
+	}
+}
+
 // The source offers filed notes and buffers, a buffer only to a search that does
 // not ask for durable things, and every offer resolves to the kind it was
 // offered as.

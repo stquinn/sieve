@@ -30,7 +30,6 @@ func TestRegistry_HoldsTheWholeVocabulary(t *testing.T) {
 			"text-marks", "text-replace-ack",
 			"ink-page-content", "ink-stroke-added", "ink-stroke-removed", "ink-live", "ink-live-page", "ink-log-restarted",
 			"ink-open-on-tablet-result", "ink-transcript-document-result", "ink-describe-result",
-			"container-updated",
 		}},
 		{ChannelWorkspace, Inbound, []string{
 			"ping", "command", "command-cancel", "mention-query", "mention-resolve",
@@ -38,7 +37,7 @@ func TestRegistry_HoldsTheWholeVocabulary(t *testing.T) {
 		}},
 		{ChannelWorkspace, Outbound, []string{
 			"pong", "command-result", "mention-result", "mention-resolved",
-			"invalidate", "jobs-changed", "container-deleted", "container-saved", "ink-draw-page", "draft-pasted",
+			"invalidate", "jobs-changed", "container-deleted", "container-saved", "container-updated", "ink-draw-page", "draft-pasted",
 		}},
 	}
 

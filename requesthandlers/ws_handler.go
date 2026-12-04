@@ -872,11 +872,6 @@ func (h *WsHandler) OnOrderChanged(uuid string, order []string) {
 	h.sendTo(uuid, protocol.NewOrderChangedFrame(order))
 }
 
-// OnContainerUpdated implements editor.ContainerUpdateListener.
-func (h *WsHandler) OnContainerUpdated(uuid, name string, attrs map[string]interface{}) {
-	h.sendTo(uuid, protocol.NewContainerUpdatedFrame(name, attrs))
-}
-
 // TextMarks implements editor.TextMarksNotifier. Marks are a render-back, not an
 // ack — nobody asked for them — so they go to uuid's registered owner.
 func (h *WsHandler) TextMarks(uuid, feature string, complete bool, blocks []domain.BlockMarks) {
@@ -912,6 +907,12 @@ func (h *WsHandler) handleExtract(f inboundFrame) {
 // handleLoad answers with the document this channel is bound to. Finding
 // nothing is an ANSWER too — empty content, which the client mounts as an empty
 // document — because the editor is already on screen waiting for one.
+//
+// An answer that carries the container's own attrs is followed by the container
+// as it is stored now, told to the workspace (WorkspaceBroadcast.ContainerUpdated):
+// the two ride different sockets, which have no order between them, so an answer
+// built before a write could otherwise land after that write's container-updated
+// and leave the client holding the older attrs.
 func (h *WsHandler) handleLoad(f inboundFrame) {
 	var msg protocol.LoadFrame
 	if err := json.Unmarshal(f.raw, &msg); err != nil {
@@ -928,6 +929,9 @@ func (h *WsHandler) handleLoad(f inboundFrame) {
 		reply = reply.WithOpID(msg.OpID)
 	}
 	f.reply(reply)
+	if content.Attrs != nil {
+		h.broadcast.ContainerUpdated(f.uuid)
+	}
 }
 
 // handlePaste hands a clipboard to the block registry to make sense of. Every

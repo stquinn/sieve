@@ -257,7 +257,7 @@ func TestAIService_EveryRunEndsItsToken(t *testing.T) {
 			cap := &captureRunner{ret: "{}"}
 			svc := newSmartTestService(t, cap)
 			svc.nodes = pathResolver{page.String(): "blocks/" + doc + "/page-1.png"}
-			ds, err := services.NewDocumentService(svc.state.Store())
+			ds, err := services.NewDocumentService(svc.state.Store(), unparsedFormat{})
 			if err != nil {
 				t.Fatalf("NewDocumentService: %v", err)
 			}
@@ -310,7 +310,7 @@ func newFilingTestService(t *testing.T, cap *captureRunner) (*AIService, *servic
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs)
+	ds, err := services.NewDocumentService(fs, unparsedFormat{})
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -448,7 +448,7 @@ func TestAIService_RunWebClip_PromptAssemblyAndDocScopedProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs)
+	ds, err := services.NewDocumentService(fs, unparsedFormat{})
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -536,7 +536,7 @@ func TestAIService_DescribeNote_ShowsThePagesAndReadsTheAnswer(t *testing.T) {
 			cap := &captureRunner{ret: tc.reply}
 			svc := newSmartTestService(t, cap)
 			svc.nodes = resolver
-			ds, err := services.NewDocumentService(svc.state.Store())
+			ds, err := services.NewDocumentService(svc.state.Store(), unparsedFormat{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -602,7 +602,7 @@ func TestAIService_DescribeChat_ShowsTheThreadAndReadsTheAnswer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cap := &captureRunner{ret: tc.reply}
 			svc := newSmartTestService(t, cap)
-			ds, err := services.NewDocumentService(svc.state.Store())
+			ds, err := services.NewDocumentService(svc.state.Store(), unparsedFormat{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -706,4 +706,12 @@ func TestAIService_TranscribePage_ShowsThePageAndParsesItsParts(t *testing.T) {
 			cap.assertRan(t, svc.prompts, "page-transcript", note, PageTranscriptData{File: "page-p1-k1.png"})
 		})
 	}
+}
+
+// unparsedFormat is the document format of a test that reads no document's
+// blocks: it parses nothing, so a document read for its blocks holds none.
+type unparsedFormat struct{}
+
+func (unparsedFormat) Deserialize(string) ([]domain.SieveBlock, error) {
+	return nil, errors.New("unparsedFormat: this test reads no document's blocks")
 }

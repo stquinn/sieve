@@ -31,6 +31,9 @@ type NoteHandler struct {
 	// workspace socket, which is the only signal that reaches a client holding
 	// the document open — see handleNoteDelete.
 	EmitContainerDeleted func(uuid string)
+	// EmitContainerUpdated tells every workspace socket what container uuid now
+	// is, after a rename.
+	EmitContainerUpdated func(uuid string)
 	EmitSessionChanged   func()
 	EmitNotesChanged     func()
 }
@@ -347,6 +350,9 @@ func (h *NoteHandler) handleNotePatch(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = h.ServiceProvider.State.SaveSession(session)
 
+	if h.EmitContainerUpdated != nil {
+		h.EmitContainerUpdated(id)
+	}
 	if h.EmitNotesChanged != nil {
 		h.EmitNotesChanged()
 	}

@@ -40,10 +40,10 @@ func (s *ChatSource) Search(criteria domain.SearchCriteria) []domain.Candidate {
 }
 
 // Resolve dereferences an address into the chat it names or into the exchange or
-// file it names inside one. At container grain the descriptor is titled with the
-// chat's name, carries the summary of its description, its body is the markdown
-// of each exchange that has one, in order, and it lists the chat's files. Anything that is not a chat, a pinned address and a leaf the chat
-// does not hold are domain.ErrNodeNotFound.
+// file it names inside one. At container grain the descriptor is the chat's
+// (block.ContainerLeaves.ContainerNode), its body the markdown of each exchange
+// that has one, in order. Anything that is not a chat, a pinned address and a
+// leaf the chat does not hold are domain.ErrNodeNotFound.
 func (s *ChatSource) Resolve(addr domain.Address) (domain.NodeDescriptor, error) {
 	chat, err := s.chats.Load(addr.Container)
 	if errors.Is(err, domain.ErrNotChat) {
@@ -66,15 +66,7 @@ func (s *ChatSource) Resolve(addr domain.Address) (domain.NodeDescriptor, error)
 			bodies = append(bodies, body)
 		}
 	}
-	description, _ := chat.Description()
-	return domain.NodeDescriptor{
-		URI:     addr.String(),
-		ID:      chat.UUID(),
-		Kind:    domain.ChatKind,
-		Title:   chat.Name(),
-		Summary: strings.TrimSpace(description.Summary),
-		Body:    strings.Join(bodies, "\n\n"),
-		Root:    chat.Storable().Root(),
-		Assets:  leaves.AssetList(),
-	}, nil
+	node := leaves.ContainerNode(chat)
+	node.Body = strings.Join(bodies, "\n\n")
+	return node, nil
 }

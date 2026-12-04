@@ -143,15 +143,16 @@ func setPages(t testing.TB, notebooks *services.NotebookService, uuid string, pa
 // notebooks makes. What the editor raises is heard by the returned recorder.
 func openInEditor(t *testing.T, st *filestore.FileStore, notebooks *services.NotebookService, uuid string) (*editor.EditorService, *heardLifecycle) {
 	t.Helper()
-	ds, err := services.NewDocumentService(st)
+	ds, err := services.NewDocumentService(st, block.NewDocumentCodec(block.GlobalRegistry()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	es := editor.NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
 	es.SetNotebooks(notebooks)
 	notebooks.SetChangeListener(es)
-	heard := &heardLifecycle{}
+	heard := &heardLifecycle{notebooks: notebooks}
 	es.SetLifecycleListener(heard)
+	es.SetSavedNotifier(heard)
 	t.Cleanup(es.CloseAll)
 	if err := es.Open(uuid); err != nil {
 		t.Fatalf("Open: %v", err)
@@ -159,13 +160,15 @@ func openInEditor(t *testing.T, st *filestore.FileStore, notebooks *services.Not
 	return es, heard
 }
 
-// heardLifecycle records the lifecycle events an editor raises for an open notebook, in order, one
-// line each: "own name={name} title={title} seq={note_synced_seq}" for the notebook itself; "updated {page}
+// heardLifecycle records the lifecycle events an editor raises for an open notebook, and the
+// container updates it tells its saved notifier, in order, one line each: "own name={name}
+// title={title} seq={note_synced_seq}" for the notebook itself, as stored when heard; "updated {page}
 // status={transcript status} image={whether it names an image} name={name}" for a page; "created
 // {kind} {id} {index}", "removed {id}", "replaced {old} {new}" and "order {ids}".
 type heardLifecycle struct {
-	mu    sync.Mutex
-	lines []string
+	notebooks *services.NotebookService
+	mu        sync.Mutex
+	lines     []string
 }
 
 func (h *heardLifecycle) add(line string) {
@@ -194,8 +197,16 @@ func (h *heardLifecycle) OnBlockCreated(_, kind, blockID string, _ map[string]in
 	h.add(fmt.Sprint("created ", kind, " ", blockID, " ", index))
 }
 
-func (h *heardLifecycle) OnContainerUpdated(_, name string, attrs map[string]interface{}) {
-	h.add(fmt.Sprint("own name=", name, " title=", attrs["title"], " seq=", attrs["note_synced_seq"]))
+func (h *heardLifecycle) ContainerSaved(string, int) {}
+
+func (h *heardLifecycle) ContainerUpdated(uuid string) {
+	nb, err := h.notebooks.Load(uuid)
+	if err != nil {
+		h.add("own " + err.Error())
+		return
+	}
+	attrs := nb.Facts()
+	h.add(fmt.Sprint("own name=", nb.Name(), " title=", attrs["title"], " seq=", attrs["note_synced_seq"]))
 }
 
 func (h *heardLifecycle) OnBlockUpdated(_, blockID string, attrs map[string]interface{}) {

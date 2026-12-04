@@ -63,7 +63,7 @@ func newTestServerWithStore(t *testing.T) (*Server, *services.DocumentService, *
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs)
+	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -679,7 +679,7 @@ func TestAddToAnswer_AppendsToTheTokensExchange(t *testing.T) {
 // newOwningDocument stores a new document in st and answers its uuid.
 func newOwningDocument(t *testing.T, st *filestore.FileStore) string {
 	t.Helper()
-	docs, err := services.NewDocumentService(st)
+	docs, err := services.NewDocumentService(st, block.NewDocumentCodec(block.GlobalRegistry()))
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}

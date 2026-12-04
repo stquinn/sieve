@@ -53,11 +53,10 @@ func (n *Notebooks) Search(c domain.SearchCriteria) []domain.Candidate {
 	return n.svc.searchNotebooks(c)
 }
 
-// Resolve dereferences an address in a notebook. At container grain the descriptor is of kind
-// KindDigitalNote, titled with the notebook's name, carrying its summary, its own facts as its
-// attrs and, as its body, the markdown of its pages' transcripts in page order, and lists the files
-// kept beside it. A leaf names a page, by its id, or a file kept beside the notebook, as
-// block.ContainerLeaves looks it up; the notebook's own uuid is no leaf of it. A notebook keeps no
+// Resolve dereferences an address in a notebook. At container grain the descriptor is the
+// notebook's (block.ContainerLeaves.ContainerNode), carrying its own facts as its attrs and, as its
+// body, the markdown of its pages' transcripts in page order. A leaf names a page, by its id, or a
+// file kept beside the notebook, as block.ContainerLeaves looks it up; the notebook's own uuid is no leaf of it. A notebook keeps no
 // version a reader can name. A notebook whose content file will not parse is an error other than
 // domain.ErrNodeNotFound.
 func (n *Notebooks) Resolve(addr domain.Address) (domain.NodeDescriptor, error) {
@@ -80,17 +79,10 @@ func (n *Notebooks) Resolve(addr domain.Address) (domain.NodeDescriptor, error) 
 	for i := range pages {
 		held[i] = &pages[i]
 	}
-	return domain.NodeDescriptor{
-		URI:     addr.String(),
-		ID:      nb.UUID(),
-		Kind:    KindDigitalNote,
-		Title:   nb.Name(),
-		Summary: nb.Summary(),
-		Body:    NewInkPageKind().markdownOf(held, nb.UUID()),
-		Root:    nb.Storable().Root(),
-		Attrs:   nb.Facts(),
-		Assets:  leaves.AssetList(),
-	}, nil
+	node := leaves.ContainerNode(nb)
+	node.Body = NewInkPageKind().markdownOf(held, nb.UUID())
+	node.Attrs = nb.Facts()
+	return node, nil
 }
 
 // searchNotebooks is every notebook held that c asks for, ordered by name: matched on its name

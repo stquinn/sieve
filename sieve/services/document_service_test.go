@@ -19,12 +19,20 @@ func newTestDocumentService(t *testing.T) (*DocumentService, *filestore.FileStor
 		t.Fatalf("NewFileStore: %v", err)
 	}
 
-	ds, err := NewDocumentService(fs)
+	ds, err := NewDocumentService(fs, unparsedFormat{})
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
 
 	return ds, fs
+}
+
+// unparsedFormat is the document format of a test that reads no document's
+// blocks: it parses nothing, so a document read for its blocks holds none.
+type unparsedFormat struct{}
+
+func (unparsedFormat) Deserialize(string) ([]domain.SieveBlock, error) {
+	return nil, errors.New("unparsedFormat: this test reads no document's blocks")
 }
 
 // seedBlockIn creates a type: block storable whose name and body carry the word

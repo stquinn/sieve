@@ -31,6 +31,9 @@ type Invalidator interface {
 	ContainerDeleted(uuid string)
 	// SessionChanged is the session's tabs having changed.
 	SessionChanged()
+	// ContainerUpdated is what container uuid is, as stored now, having changed: its name, its
+	// summary or its own attrs.
+	ContainerUpdated(uuid string)
 }
 
 // LinkPhase is where the link to a companion stands.
@@ -757,13 +760,13 @@ func (s *InkService) storedPage(uuid string, page link.ID) (domain.SieveBlock, b
 }
 
 // noteName is what notebook uuid is called (domain.NotebookMeta.Name), its tablet's title read as
-// notebookNow reads it; "" when no notebook is held there.
+// notebookNow reads it; "" when no notebook is held there, or it has neither a name nor a title.
 func (s *InkService) noteName(uuid string) string {
 	nb := s.notebookNow(uuid)
 	if nb == nil {
 		return ""
 	}
-	return nb.PlainName()
+	return nb.Meta().Titled(nb.Title()).Name()
 }
 
 // keepDescription keeps d as the description of notebook uuid as its log stood at seq, in its
@@ -813,10 +816,14 @@ func (s *InkService) Rename(uuid, name string) error {
 }
 
 // metaChanged shows what the .meta of notebook uuid holds now: the ink views
-// are invalidated, every session tab of the note takes its name, the Live view is told when it
-// mirrors the note, and its description is sent to the tablet as sendDescription sends it.
+// are invalidated, the workspace is told what the note now is, every session tab of the note takes
+// its name, the Live view is told when it mirrors the note, and its description is sent to the
+// tablet as sendDescription sends it.
 func (s *InkService) metaChanged(uuid string) {
 	s.invalidate()
+	if s.invalidator != nil {
+		s.invalidator.ContainerUpdated(uuid)
+	}
 	renamed, err := s.settings.RenameTabs(uuid, s.noteName(uuid))
 	if err != nil {
 		logger.Error("ink: renaming a named note's tabs", "container", uuid, "err", err.Error())

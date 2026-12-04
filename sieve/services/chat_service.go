@@ -201,23 +201,6 @@ func (s *ChatService) Delete(c *domain.Chat) error {
 	return s.store.Delete(c.Storable())
 }
 
-// RefreshTabNames gives each tab that shows a chat the chat's name as the store
-// has it now, so a tab follows a chat called something else after its first
-// question. A tab that shows no chat, and one whose chat no longer loads, keeps
-// what it had. The input slice is not mutated: a refreshed copy is returned.
-func (s *ChatService) RefreshTabNames(tabs []domain.Tab) []domain.Tab {
-	out := append([]domain.Tab(nil), tabs...)
-	for i := range out {
-		if out[i].ContainerKind() != domain.ChatKind {
-			continue
-		}
-		if chat, err := s.Load(out[i].ID); err == nil {
-			out[i].DisplayName = chat.Name()
-		}
-	}
-	return out
-}
-
 // SaveAsset keeps data as a file beside the chat, replacing any file of the same
 // key. The chat's version does not move.
 func (s *ChatService) SaveAsset(c *domain.Chat, assetKey string, data []byte) (store.AssetStorable, error) {

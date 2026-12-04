@@ -3,7 +3,8 @@ package protocol
 import "encoding/json"
 
 // The ink frames ride the document channel of a Digital Note. The note's title and every other
-// fact it holds of itself are its own attrs and arrive as container-updated; each page is a block,
+// fact it holds of itself are its own attrs and arrive on the workspace channel as
+// container-updated; each page is a block,
 // whose facts arrive as that block's attrs frame; these carry what is drawn on a page. Every frame
 // but the page answer is pushed, never replayed and never part of a load: a client that missed one
 // asks for the page again.
@@ -244,7 +245,7 @@ func NewInkTranscriptDocumentFailedFrame(opID string, err error) InkTranscriptDo
 // InkDescribeFrame asks for this channel's Digital Note to be named now: its name, summary,
 // keywords and categories described again from its pages, whether or not they are of the note as
 // it stands. It is answered once the job is submitted, or with why it was not; the new name
-// arrives as the note's container-updated and the ink invalidation.
+// arrives as the note's container-updated, on the workspace channel, and the ink invalidation.
 type InkDescribeFrame struct {
 	Type string `json:"type"`
 	OpID string `json:"opId,omitempty" doc:"echoed on the ink-describe-result reply"`

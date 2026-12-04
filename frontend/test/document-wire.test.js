@@ -205,7 +205,7 @@ describe('DocumentService ink — a page asked for, and the ink frames observed'
     /** @type {string[]} */ const types = []
     const stop = documentService.observeInk('doc-1', (msg) => types.push(msg.type))
     for (const type of ['ink-live-page', 'insert-block', 'ink-live', 'ink-stroke-added', 'block-attrs-updated', 'ink-stroke-removed',
-      'ink-transcript-changed', 'container-updated', 'ink-describe-result', 'ink-log-restarted']) {
+      'ink-transcript-changed', 'ink-describe-result', 'ink-log-restarted']) {
       sock.driveMessage({ type })
     }
     stop()

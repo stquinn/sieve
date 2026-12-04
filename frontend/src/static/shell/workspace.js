@@ -40,6 +40,7 @@ import { StatusBar } from './status-bar.js'
 import { SidebarView } from './sidebar-view.js'
 import { AssetPlacement } from './asset-placement.js'
 import { WorkspaceToolbar } from './workspace-toolbar.js'
+import { TabLabels } from './tab-labels.js'
 
 /** A document: a block tree that also projects itself as text. */
 const DOCUMENT_MOUNTING = Object.freeze({ lens: NoteEditor, provider: BlockProviderAdapter, channel: true, document: true })
@@ -816,6 +817,14 @@ export class SieveWorkspace {
       }
       tab.detachMount()
       this.closeTab(uuid)
+    })
+
+    const tabLabels = new TabLabels(document)
+    document.addEventListener('sieve:container-updated', (e) => {
+      const update = /** @type {CustomEvent<import('../container/container-model.js').ContainerUpdate>} */ (e).detail
+      if (!update?.uuid) return
+      this.#feed.get(update.uuid)?.applyContainerUpdate(update)
+      tabLabels.rename(update.uuid, update.name)
     })
 
     // Capture phase is load-bearing: it must win before link handlers.

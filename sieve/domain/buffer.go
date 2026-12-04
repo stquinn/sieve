@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode"
 
+	"sieve/logger"
 	"sieve/store"
 )
 
@@ -14,17 +15,21 @@ import (
 // It wraps a MetaStorable returned by the Store — never constructed directly.
 // Use BufferService to create, load, save, and discard buffers.
 type Buffer struct {
-	s    store.MetaStorable
-	slug string // key-derived short identifier, e.g. "buf-20240102-1504"
-	kind DocumentKind
+	s     store.MetaStorable
+	parse func(body string) ([]SieveBlock, error)
+	slug  string // key-derived short identifier, e.g. "buf-20240102-1504"
+	kind  DocumentKind
 }
 
-// NewBuffer constructs a Buffer and derives the slug once from the Store key.
-func NewBuffer(s store.MetaStorable) *Buffer {
+// NewBuffer constructs a Buffer over s and derives the slug once from the Store key.
+// parse reads a document's body into its blocks, in order, as a pure parse that
+// mints and migrates nothing; Blocks answers through it.
+func NewBuffer(s store.MetaStorable, parse func(body string) ([]SieveBlock, error)) *Buffer {
 	return &Buffer{
-		s:    s,
-		slug: NewDocumentMeta(s.Meta(), s.SetMeta).DisplayName(),
-		kind: KindBuffer,
+		s:     s,
+		parse: parse,
+		slug:  NewDocumentMeta(s.Meta(), s.SetMeta).DisplayName(),
+		kind:  KindBuffer,
 	}
 }
 
@@ -63,7 +68,44 @@ func (b *Buffer) Versions() []store.VersionRef { return b.s.Versions() }
 // Storable returns the underlying MetaStorable for direct Store operations.
 func (b *Buffer) Storable() store.MetaStorable { return b.s }
 
-func (n *Buffer) Kind() DocumentKind { return n.kind }
+// Kind is the document's kind, KindBuffer.
+func (b *Buffer) Kind() DocumentKind { return b.kind }
+
+// ContainerKind is its Kind.
+func (b *Buffer) ContainerKind() string { return string(b.kind) }
+
+// Name is the display name its .meta holds; "" when it holds none.
+func (b *Buffer) Name() string { return b.Meta().DisplayName() }
+
+// Summary is the summary its .meta holds; "" when it holds none.
+func (b *Buffer) Summary() string {
+	if summary := b.Meta().Summary(); summary != nil {
+		return *summary
+	}
+	return ""
+}
+
+// Parse is its body's blocks, in order, parsed afresh on every call, or why the
+// body will not parse.
+func (b *Buffer) Parse() ([]SieveBlock, error) { return b.parse(string(b.Body())) }
+
+// Blocks are Parse's blocks. A body that will not parse holds no blocks: the
+// failure is logged and Blocks is empty. A caller that must tell a document with
+// no blocks from one that cannot be read asks Parse.
+func (b *Buffer) Blocks() []SieveBlock {
+	blocks, err := b.Parse()
+	if err != nil {
+		logger.Warn("document: a body that will not parse holds no blocks", "uuid", b.UUID(), "err", err)
+		return nil
+	}
+	return blocks
+}
+
+// Assets lists the files kept beside the document.
+func (b *Buffer) Assets() []store.Storable { return b.s.Owns() }
+
+// Version is the store's version of the document's last save.
+func (b *Buffer) Version() int { return b.Meta().Version() }
 
 // ── Shared string helpers used by BufferService and NoteService ───────────────
 

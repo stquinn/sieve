@@ -71,7 +71,7 @@ func newTestFileStore(t *testing.T) *filestore.FileStore {
 // newWsTestServerOver is newWsTestServerWithJobs over the store fs.
 func newWsTestServerOver(t *testing.T, debounce time.Duration, jobs JobsSource, fs store.Store) (*httptest.Server, *sieve.ServiceProvider, *WsHandler, string) {
 	t.Helper()
-	ds, err := services.NewDocumentService(fs)
+	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -91,7 +91,9 @@ func newWsTestServerOver(t *testing.T, debounce time.Duration, jobs JobsSource, 
 		t.Fatalf("NewChatService: %v", err)
 	}
 	es.SetChats(chats)
-	sp := &sieve.ServiceProvider{Store: fs, Documents: ds, Notebooks: notebooks, Chats: chats, Editor: es, State: st}
+	containers := services.NewContainers(fs, ds, chats, notebooks)
+	es.SetContainers(containers)
+	sp := &sieve.ServiceProvider{Store: fs, Documents: ds, Notebooks: notebooks, Chats: chats, Containers: containers, Editor: es, State: st}
 	// The composition root's own wiring, minus the settings read: every producer
 	// the app registers, spelling switched on, and the editor observing the engine
 	// back. Registration goes through the root's own method so a producer added
@@ -103,7 +105,7 @@ func newWsTestServerOver(t *testing.T, debounce time.Duration, jobs JobsSource, 
 	}
 	es.SetInspectionEngine(sp.Inspection)
 	es.SetFocusListener(sp.Inspection)
-	h := NewWsHandler(sp, NewWorkspaceBroadcast(jobs), testWSToken)
+	h := NewWsHandler(sp, NewWorkspaceBroadcast(jobs, sp), testWSToken)
 	// The same edge the composition root wires: a save announces itself to the
 	// workspace fan-out. Without it a test watching for container-saved would be
 	// watching a wire nothing publishes on.

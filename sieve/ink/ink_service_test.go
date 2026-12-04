@@ -115,9 +115,10 @@ type inkRig struct {
 	jobs *jobRecorder
 
 	mu sync.Mutex
-	// deleted and sessionChanges are what the rig was told besides InkChanged.
+	// deleted, sessionChanges and updated are what the rig was told besides InkChanged.
 	deleted        []string
 	sessionChanges int
+	updated        []string
 }
 
 func newInkRig(t *testing.T, records []link.Record) *inkRig {
@@ -144,6 +145,12 @@ func (rig *inkRig) SessionChanged() {
 	rig.mu.Lock()
 	defer rig.mu.Unlock()
 	rig.sessionChanges++
+}
+
+func (rig *inkRig) ContainerUpdated(uuid string) {
+	rig.mu.Lock()
+	defer rig.mu.Unlock()
+	rig.updated = append(rig.updated, uuid)
 }
 
 // newService is a service over the rig, as a Sieve starting again builds it.
@@ -1900,7 +1907,7 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 	named := newNotebook(t, svc, "Untitled 05/11", &kitchen)
 	titled := newNotebook(t, svc, "Garden", nil)
 	untitled := newNotebook(t, svc, "", nil)
-	documents, err := services.NewDocumentService(rig.st)
+	documents, err := services.NewDocumentService(rig.st, block.NewDocumentCodec(block.GlobalRegistry()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2465,8 +2472,8 @@ func (rig *inkRig) awaitMetas(n int) []link.Meta {
 // and listed the note, as META of the description's fields and seq, and the seq sent is recorded:
 // never for another tablet's note or one this tablet did not list, and not again for the same seq.
 // A description kept while no tablet is connected goes once the tablet next lists the note. A name
-// given by hand goes at once at the seq already sent, and its tab and listing take it; one too long
-// for META is refused; cleared, the note is called by its tablet's title and nothing is sent until
+// given by hand goes at once at the seq already sent, its tab and listing take it and the workspace
+// is told the note; one too long for META is refused; cleared, the note is called by its tablet's title and nothing is sent until
 // it is described again.
 func TestInkService_ADescriptionGoesToTheTabletItsNoteCameFrom(t *testing.T) {
 	records := inkLog()
@@ -2539,6 +2546,9 @@ func TestInkService_ADescriptionGoesToTheTabletItsNoteCameFrom(t *testing.T) {
 	if err := rig.state.SaveSession(session); err != nil {
 		t.Fatal(err)
 	}
+	rig.mu.Lock()
+	toldBefore := len(rig.updated)
+	rig.mu.Unlock()
 	if err := rig.svc.Rename(uuid, strings.Repeat("é", MaxNameBytes/2+1)); !errors.Is(err, ErrNameTooLong) {
 		t.Errorf("a name too long for META: %v", err)
 	}
@@ -2567,6 +2577,12 @@ func TestInkService_ADescriptionGoesToTheTabletItsNoteCameFrom(t *testing.T) {
 	rig.awaitMetas(3)
 	if tab := rig.state.LoadSession().Tabs[0]; tab.DisplayName != "Ideas" {
 		t.Errorf("cleared, the tab reads %q", tab.DisplayName)
+	}
+	rig.mu.Lock()
+	told := rig.updated[toldBefore:]
+	rig.mu.Unlock()
+	if !slices.Equal(told, []string{uuid, uuid}) {
+		t.Errorf("the workspace was told %v of the two renames, want the note each time", told)
 	}
 }
 

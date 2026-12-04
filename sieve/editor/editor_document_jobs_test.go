@@ -1,6 +1,8 @@
 package editor
 
 import (
+	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -22,6 +24,8 @@ type recordingFiler struct {
 	peak   int
 	hold   time.Duration
 	wg     *sync.WaitGroup
+	// fail is the ids whose filing fails.
+	fail map[string]bool
 }
 
 func (r *recordingFiler) EvaluateAndFileDoc(id string, fileAfter, allowDiscard bool) (ai.FilingOutcome, error) {
@@ -37,8 +41,12 @@ func (r *recordingFiler) EvaluateAndFileDoc(id string, fileAfter, allowDiscard b
 
 	r.mu.Lock()
 	r.active--
+	failed := r.fail[id]
 	r.mu.Unlock()
 	r.wg.Done()
+	if failed {
+		return ai.FilingOutcome{}, errors.New("filing failed")
+	}
 	return ai.FilingOutcome{}, nil
 }
 
@@ -90,5 +98,27 @@ func TestEditorService_CloseAllAndFile_filesEveryDocOnceBoundedByPool(t *testing
 	}
 	if filer.peak < 2 {
 		t.Fatalf("expected real parallelism (peak >= 2 with pool %d), got peak %d", poolSize, filer.peak)
+	}
+}
+
+// A filing job that finishes tells the saved notifier that what the document is has changed — its
+// name, its summary, or a buffer filed into a note — and one that fails tells nothing.
+func TestEditorService_AFiledDocumentIsToldAsUpdated(t *testing.T) {
+	ds, _ := newTestDocumentService(t)
+	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	tracker := services.NewJobTracker()
+	es.SetEngine(services.NewJobEngine(map[string]int{"ai": 1}, 1, tracker))
+	saves := newRecordingSaves()
+	es.SetSavedNotifier(saves)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	es.ai = &recordingFiler{seen: map[string]int{}, wg: &wg, fail: map[string]bool{"b": true}}
+
+	es.FileDocument("a")
+	es.FileDocument("b")
+	wg.Wait()
+	waitFiling(t, func() bool { return len(tracker.Active())+len(tracker.Queued()) == 0 && len(saves.namings()) > 0 })
+	if got := saves.namings(); !slices.Equal(got, []string{"a"}) {
+		t.Errorf("told %v, want the filed document alone", got)
 	}
 }

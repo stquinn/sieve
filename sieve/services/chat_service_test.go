@@ -194,35 +194,6 @@ func TestChatService_Name(t *testing.T) {
 	}
 }
 
-// A tab that shows a chat is named by the chat as stored now; every other tab, and a tab of a chat
-// that no longer loads, is left as it was, and the input is not mutated.
-func TestChatService_RefreshTabNames(t *testing.T) {
-	chats, _ := newTestChats(t)
-	c, err := chats.Create("")
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	c.SetExchanges([]domain.SieveBlock{askedChat("What next?")})
-	saved, err := chats.Save(c)
-	if err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	in := []domain.Tab{
-		{ID: saved.UUID(), Kind: domain.ChatKind, DisplayName: "Untitled chat"},
-		{ID: "gone", Kind: domain.ChatKind, DisplayName: "Gone"},
-		{ID: "note", Kind: string(domain.KindNote), DisplayName: "A note"},
-	}
-	got := chats.RefreshTabNames(in)
-	for i, want := range []string{"What next?", "Gone", "A note"} {
-		if got[i].DisplayName != want {
-			t.Errorf("tab %d is named %q, want %q", i, got[i].DisplayName, want)
-		}
-	}
-	if in[0].DisplayName != "Untitled chat" {
-		t.Error("the input was mutated")
-	}
-}
-
 // A description and a name given by hand are written to the chat's .meta alone: neither moves the
 // chat's version nor writes a snapshot, and a later save of its exchanges keeps them. A
 // description names the chat unless a person did, and keeps its summary, keywords, categories and

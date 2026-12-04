@@ -299,8 +299,8 @@ type DocumentContent struct {
 	// Kind is what the host mounts the content with: a container that is not a
 	// document is drawn by its kind's lens, from its blocks, and edited by nobody.
 	Kind string `json:"kind,omitempty" doc:"the container's own noun: note | buffer | prompt | chat | digital-note, or for a node served as its one block that block's kind; absent when nothing was found"`
-	// Name is what the container is called. A change to it while the container
-	// is open arrives as a container-updated frame.
+	// Name is what the container is called. A change to it arrives on the
+	// workspace channel as a container-updated frame.
 	Name string `json:"name,omitempty" doc:"what the container is called; absent when it has no name"`
 	// Scroll is a per-user VIEW property, not document metadata, so it rides the
 	// session's tab list. It is in the measure of the surface that reported it,
@@ -320,27 +320,11 @@ type DocumentContent struct {
 	// client never builds blocks there.
 	Blocks []block.FrontendBlock `json:"blocks,omitempty" doc:"WYSIWYG only: the block list, already through the shadow so ids are stable"`
 	// Attrs are the container's own attrs: the facts it holds of itself, apart
-	// from its blocks. A container-updated frame replaces them whole.
+	// from its blocks. A container-updated frame for its uuid replaces them whole.
 	Attrs map[string]interface{} `json:"attrs,omitempty" doc:"the container's own attrs, without its blocks; absent for a container that has none"`
 	// Abilities are derived in Go from the open session and fixed while it stays
 	// open; the chrome reads them and nothing else to decide what it offers.
 	Abilities map[string]bool `json:"abilities,omitempty" doc:"what can be done with this container, by ability word: find | replace | spell-check | transcribe | describe; an absent word is false"`
-}
-
-// ContainerUpdatedFrame is what this channel's container is itself, whole, as it
-// now stands: what it is called and its own attrs. It names no block. A client
-// replaces the name and the own attrs it holds with these, so a fact this frame
-// leaves out is a fact the container no longer has.
-type ContainerUpdatedFrame struct {
-	Type  string                 `json:"type"`
-	Name  string                 `json:"name" doc:"what the container is called now; empty when it has no name"`
-	Attrs map[string]interface{} `json:"attrs,omitempty" doc:"the container's own attrs, without its blocks; absent for a container that has none"`
-}
-
-// NewContainerUpdatedFrame builds the push that the container is now called name
-// and its own attrs are attrs, nil for a container that has none.
-func NewContainerUpdatedFrame(name string, attrs map[string]interface{}) ContainerUpdatedFrame {
-	return ContainerUpdatedFrame{Type: TypeContainerUpdated, Name: name, Attrs: attrs}
 }
 
 // LoadContentFrame answers a load. The content is EMBEDDED so its fields sit at

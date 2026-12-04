@@ -1,23 +1,30 @@
 package domain
 
-import "sieve/store"
+import (
+	"sieve/logger"
+	"sieve/store"
+)
 
 // Note is a filed document in the Library category.
 // It wraps a MetaStorable returned by the Store — never constructed directly.
 // The business type (Note vs Buffer) is the authoritative signal for filed
 // status; the status frontmatter field is a pass-through for external editors.
 type Note struct {
-	s    store.MetaStorable
-	slug string // key-derived short identifier, e.g. "my-note"
-	kind DocumentKind
+	s     store.MetaStorable
+	parse func(body string) ([]SieveBlock, error)
+	slug  string // key-derived short identifier, e.g. "my-note"
+	kind  DocumentKind
 }
 
-// NewNote constructs a Note and derives the slug once from the Store key.
-func NewNote(s store.MetaStorable) *Note {
+// NewNote constructs a Note over s and derives the slug once from the Store key.
+// parse reads a document's body into its blocks, in order, as a pure parse that
+// mints and migrates nothing; Blocks answers through it.
+func NewNote(s store.MetaStorable, parse func(body string) ([]SieveBlock, error)) *Note {
 	return &Note{
-		s:    s,
-		slug: NewDocumentMeta(s.Meta(), s.SetMeta).DisplayName(),
-		kind: KindNote,
+		s:     s,
+		parse: parse,
+		slug:  NewDocumentMeta(s.Meta(), s.SetMeta).DisplayName(),
+		kind:  KindNote,
 	}
 }
 
@@ -56,4 +63,41 @@ func (n *Note) Versions() []store.VersionRef { return n.s.Versions() }
 // Storable returns the underlying MetaStorable for direct Store operations.
 func (n *Note) Storable() store.MetaStorable { return n.s }
 
+// Kind is the document's kind, KindNote.
 func (n *Note) Kind() DocumentKind { return n.kind }
+
+// ContainerKind is its Kind.
+func (n *Note) ContainerKind() string { return string(n.kind) }
+
+// Name is the display name its .meta holds; "" when it holds none.
+func (n *Note) Name() string { return n.Meta().DisplayName() }
+
+// Summary is the summary its .meta holds; "" when it holds none.
+func (n *Note) Summary() string {
+	if summary := n.Meta().Summary(); summary != nil {
+		return *summary
+	}
+	return ""
+}
+
+// Parse is its body's blocks, in order, parsed afresh on every call, or why the
+// body will not parse.
+func (n *Note) Parse() ([]SieveBlock, error) { return n.parse(string(n.Body())) }
+
+// Blocks are Parse's blocks. A body that will not parse holds no blocks: the
+// failure is logged and Blocks is empty. A caller that must tell a document with
+// no blocks from one that cannot be read asks Parse.
+func (n *Note) Blocks() []SieveBlock {
+	blocks, err := n.Parse()
+	if err != nil {
+		logger.Warn("document: a body that will not parse holds no blocks", "uuid", n.UUID(), "err", err)
+		return nil
+	}
+	return blocks
+}
+
+// Assets lists the files kept beside the document.
+func (n *Note) Assets() []store.Storable { return n.s.Owns() }
+
+// Version is the store's version of the document's last save.
+func (n *Note) Version() int { return n.Meta().Version() }

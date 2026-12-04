@@ -134,7 +134,6 @@ func (r *Registry) registerDocumentFrames() {
 	r.addFrame(ChannelDocument, Outbound, TypeInkOpenOnTabletResult, InkOpenOnTabletResultFrame{})
 	r.addFrame(ChannelDocument, Outbound, TypeInkTranscriptDocumentResult, InkTranscriptDocumentResultFrame{})
 	r.addFrame(ChannelDocument, Outbound, TypeInkDescribeResult, InkDescribeResultFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeContainerUpdated, ContainerUpdatedFrame{})
 }
 
 func (r *Registry) registerWorkspaceFrames() {
@@ -158,6 +157,7 @@ func (r *Registry) registerWorkspaceFrames() {
 	r.addFrame(ChannelWorkspace, Outbound, TypeJobsChanged, JobsChangedFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeContainerDeleted, ContainerDeletedFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeContainerSaved, ContainerSavedFrame{})
+	r.addFrame(ChannelWorkspace, Outbound, TypeContainerUpdated, ContainerUpdatedFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeInkDrawPage, InkDrawPageFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeDraftPasted, DraftPastedFrame{})
 }

@@ -105,6 +105,7 @@ func (reg Registry) Mount(r chi.Router) {
 			ServiceProvider:      sp,
 			Tmpl:                 tmpl,
 			EmitContainerDeleted: broadcast.ContainerDeleted,
+			EmitContainerUpdated: broadcast.ContainerUpdated,
 			EmitSessionChanged: func() {
 				broadcast.Invalidate(protocol.TopicSession)
 			},

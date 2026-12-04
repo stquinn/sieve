@@ -45,9 +45,39 @@ func (t Tab) ContainerKind() string {
 }
 
 // IsDocument reports whether the tab shows a document, which is what a close
-// files and a status refresh re-reads.
+// files.
 func (t Tab) IsDocument() bool {
 	return DocumentKind(t.ContainerKind()).IsDocument()
+}
+
+// ShowsContainer reports whether the tab shows a stored container: a document,
+// a chat or a notebook, rather than a prompt or a node no store holds.
+func (t Tab) ShowsContainer() bool {
+	switch kind := t.ContainerKind(); kind {
+	case ChatKind, NotebookKind:
+		return true
+	default:
+		return DocumentKind(kind).IsDocument()
+	}
+}
+
+// Follow makes the tab show c as it now stands: c's kind, and c's name unless
+// that is "". A document also gives the tab its filed status and the intent the
+// user declared for it, none clearing the tab's.
+func (t *Tab) Follow(c Container) {
+	t.Kind = c.ContainerKind()
+	if name := c.Name(); name != "" {
+		t.DisplayName = name
+	}
+	doc, ok := c.(Document)
+	if !ok {
+		return
+	}
+	t.Status = doc.Kind().FiledStatus()
+	t.UserIntent = ""
+	if intent := doc.Meta().UserIntent(); intent != nil {
+		t.UserIntent = *intent
+	}
 }
 
 // Window holds the saved window position and size.

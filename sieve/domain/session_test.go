@@ -70,6 +70,8 @@ func TestParseSession_AskPanelHeight(t *testing.T) {
 
 // A tab's kind round-trips, and a session.json predating the field reads as
 // before: a prompt id is a prompt, any other tab a document of its filed status.
+// A document's, a chat's and a notebook's tab show a stored container; no other
+// does.
 func TestTab_ContainerKind(t *testing.T) {
 	round := ParseSession(mustMarshal(t, Session{Tabs: []Tab{{ID: "c-1", Kind: "code"}}}))
 	if got := round.Tabs[0].ContainerKind(); got != "code" {
@@ -92,12 +94,20 @@ func TestTab_ContainerKind(t *testing.T) {
 		{string(KindBuffer), true},
 	} {
 		tab := legacy.Tabs[i]
-		if tab.ContainerKind() != want.kind || tab.IsDocument() != want.document || legacy.ShowsNonDocument(tab.ID) == want.document {
+		if tab.ContainerKind() != want.kind || tab.IsDocument() != want.document || tab.ShowsContainer() != want.document || legacy.ShowsNonDocument(tab.ID) == want.document {
 			t.Errorf("%s: kind %q document %v, want %q %v", tab.ID, tab.ContainerKind(), tab.IsDocument(), want.kind, want.document)
 		}
 	}
 	if legacy.ShowsNonDocument("no-such-tab") || !round.ShowsNonDocument("c-1") {
 		t.Error("ShowsNonDocument: a tab nobody has open is not a non-document; a code tab is one")
+	}
+	for _, kind := range []string{ChatKind, NotebookKind} {
+		if !(Tab{ID: "c-2", Kind: kind}).ShowsContainer() {
+			t.Errorf("a %s tab does not show a stored container", kind)
+		}
+	}
+	if round.Tabs[0].ShowsContainer() {
+		t.Error("a code tab shows a stored container")
 	}
 }
 
@@ -108,4 +118,22 @@ func mustMarshal(t *testing.T, s Session) []byte {
 		t.Fatalf("Marshal: %v", err)
 	}
 	return data
+}
+
+// A tab follows a container whose name is "" in everything but its name, which
+// stays the tab's.
+func TestTab_FollowKeepsItsNameOverANamelessContainer(t *testing.T) {
+	st := containerTestStore(t)
+	ms, err := st.CreateMetaText(WorkingCopy, "", []byte("---\nuser_intent: keep\n---\nbody\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := ms.Meta()
+	delete(meta, "display_name")
+	ms.SetMeta(meta)
+	tab := Tab{ID: ms.Key(), Kind: string(KindNote), DisplayName: "Draft", Status: "filed"}
+	tab.Follow(NewBuffer(ms, paragraphs))
+	if want := (Tab{ID: ms.Key(), Kind: string(KindBuffer), DisplayName: "Draft", Status: "unfiled", UserIntent: "keep"}); tab != want {
+		t.Errorf("followed to %+v, want %+v", tab, want)
+	}
 }

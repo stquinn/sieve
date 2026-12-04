@@ -284,6 +284,31 @@ func NewContainerSavedFrame(uuid string, version int) ContainerSavedFrame {
 	return ContainerSavedFrame{Type: TypeContainerSaved, UUID: uuid, Version: version}
 }
 
+// ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it
+// now stands — its kind, what it is called, what it is about and its own attrs.
+// It names no block and carries none of the container's content. Every
+// workspace socket hears it whenever any of those changes: a rename, a buffer
+// filed into a note, a new summary, a notebook's own facts.
+//
+// A holder REPLACES what it has with it, so a fact this frame leaves out is a
+// fact the container no longer has. A client that shows nothing of the uuid
+// does nothing. It is not ordered with any document channel's frames.
+type ContainerUpdatedFrame struct {
+	Type    string                 `json:"type"`
+	UUID    string                 `json:"uuid" doc:"the container"`
+	Kind    string                 `json:"kind" doc:"the container's own noun: note | buffer | chat | digital-note"`
+	Name    string                 `json:"name" doc:"what the container is called now; empty when it has no name"`
+	Summary string                 `json:"summary,omitempty" doc:"what the container is about; absent when nothing has said"`
+	Attrs   map[string]interface{} `json:"attrs,omitempty" doc:"the container's own attrs, without its blocks; absent for a container that has none"`
+}
+
+// NewContainerUpdatedFrame builds the broadcast of what c now is, its own attrs
+// being attrs, nil for a container that has none.
+func NewContainerUpdatedFrame(c domain.Container, attrs map[string]interface{}) ContainerUpdatedFrame {
+	return ContainerUpdatedFrame{Type: TypeContainerUpdated, UUID: c.UUID(), Kind: c.ContainerKind(),
+		Name: c.Name(), Summary: c.Summary(), Attrs: attrs}
+}
+
 // JobsSnapshot is every job the UI can see, in insertion order.
 type JobsSnapshot struct {
 	Active []domain.JobInfo `json:"active" doc:"jobs a worker is running now; never null"`

@@ -321,22 +321,64 @@ type savedFact struct {
 // recordingSaves is a ContainerSavedNotifier that hands each announcement to
 // whoever is waiting. Buffered, because a save fires from the debounce timer's
 // own goroutine and must never block on a reader.
-// It is also a ChatListener and a ChatAnsweredListener, keeping what it heard in
-// order.
+// It is also a ContainerUpdateListener, a ChatListener, a ChatNameListener and a
+// ChatAnsweredListener, keeping what it heard in order. nameOf, when set, is what
+// a container is called as stored when it is heard of.
 type recordingSaves struct {
 	facts    chan savedFact
+	nameOf   func(uuid string) string
 	mu       sync.Mutex
 	named    []string
 	asked    []string
 	answered []string
+	listed   int
 }
 
 func newRecordingSaves() *recordingSaves { return &recordingSaves{facts: make(chan savedFact, 8)} }
 
-func (r *recordingSaves) ChatNamed(uuid, name string) {
+// namingChats is r, calling each container it hears of what chats has it called.
+func (r *recordingSaves) namingChats(chats *services.ChatService) *recordingSaves {
+	r.nameOf = func(uuid string) string {
+		chat, err := chats.Load(uuid)
+		if err != nil {
+			return ""
+		}
+		return chat.Name()
+	}
+	return r
+}
+
+// ContainerUpdated records the container as "uuid name".
+func (r *recordingSaves) ContainerUpdated(uuid string) { r.heardOf(uuid) }
+
+// ChatNamed records the chat as "uuid name".
+func (r *recordingSaves) ChatNamed(uuid string) { r.heardOf(uuid) }
+
+func (r *recordingSaves) heardOf(uuid string) {
+	line := uuid
+	if r.nameOf != nil {
+		line += " " + r.nameOf(uuid)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.named = append(r.named, uuid+" "+name)
+	r.named = append(r.named, line)
+}
+
+// ChatsChanged counts the times the views of chats were made stale; SessionChanged is told with it
+// and not counted.
+func (r *recordingSaves) ChatsChanged() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.listed++
+}
+
+func (r *recordingSaves) SessionChanged() {}
+
+// listings is the number of times ChatsChanged has been heard.
+func (r *recordingSaves) listings() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.listed
 }
 
 func (r *recordingSaves) ChatAsked(uuid string) {
@@ -365,7 +407,7 @@ func (r *recordingSaves) asks() []string {
 	return append([]string(nil), r.asked...)
 }
 
-// namings is what ChatNamed has heard so far, as "uuid name" in order.
+// namings is every container heard of so far, as "uuid name" in order.
 func (r *recordingSaves) namings() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -1212,13 +1254,22 @@ type mockLifecycleListener struct {
 	onOrder    func(uuid string, order []string)
 	// onCreatedAt hears a created block with the index it was placed at.
 	onCreatedAt func(uuid, blockID string, index int)
-	// onContainer hears what an open container is itself, whole.
-	onContainer func(uuid, name string, attrs map[string]interface{})
+	// onContainer hears that what container uuid is has changed.
+	onContainer func(uuid string)
 }
 
-func (l *mockLifecycleListener) OnContainerUpdated(uuid, name string, attrs map[string]interface{}) {
+// hear makes l the lifecycle listener of es and its saved notifier, which hears containers, so l
+// hears a block's events and a container's in the order es tells them.
+func (l *mockLifecycleListener) hear(es *EditorService) {
+	es.SetLifecycleListener(l)
+	es.SetSavedNotifier(l)
+}
+
+func (l *mockLifecycleListener) ContainerSaved(string, int) {}
+
+func (l *mockLifecycleListener) ContainerUpdated(uuid string) {
 	if l.onContainer != nil {
-		l.onContainer(uuid, name, attrs)
+		l.onContainer(uuid)
 	}
 }
 
@@ -1814,9 +1865,10 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 			t.Run(tc.name+" "+holder.name, func(t *testing.T) {
 				resetRegistry()
 				t.Cleanup(resetRegistry)
-				chats, _, ds, fs := newTestChats(t)
+				chats, notebooks, ds, fs := newTestChats(t)
 				es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
 				es.SetChats(chats)
+				es.SetContainers(services.NewContainers(fs, ds, chats, notebooks))
 				t.Cleanup(es.CloseAll)
 				uuid, host := holder.open(t, es, ds, chats)
 
@@ -2325,8 +2377,8 @@ func TestEditorService_AReplacementIsAutosavedLikeAnyOtherEdit(t *testing.T) {
 }
 
 // Without a notebook service a notebook does not open: open refuses at the
-// DocumentService wall, leaves no session behind, and its blocks are refused
-// alike.
+// DocumentService wall and leaves no session behind; and with nothing to read a
+// closed container, its blocks are refused as no container's.
 func TestEditorService_OpenRefusesANotebookWithoutItsService(t *testing.T) {
 	notebooks, ds, _ := newTestNotebooks(t)
 	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
@@ -2341,7 +2393,7 @@ func TestEditorService_OpenRefusesANotebookWithoutItsService(t *testing.T) {
 	if es.sessionFor(nb.UUID()) != nil {
 		t.Error("a session was left behind for the notebook")
 	}
-	if _, err := es.Blocks(nb.UUID()); !errors.Is(err, domain.ErrNotADocument) {
-		t.Errorf("Blocks = %v, want ErrNotADocument", err)
+	if _, err := es.Blocks(nb.UUID()); !errors.Is(err, domain.ErrNotContainer) {
+		t.Errorf("Blocks = %v, want ErrNotContainer", err)
 	}
 }

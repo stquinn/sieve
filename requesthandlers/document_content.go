@@ -17,11 +17,13 @@ type documentContent struct {
 }
 
 // read returns the content for uuid, or false when nothing is stored under it.
-// A prompt id (prompt:{name}) resolves to the task's addendum, raw, in markdown mode; a note
-// resolves THROUGH the shadow, which mints prose handles, so the editor and the
-// shadow share block identity from the first render; a chat, a notebook or any
-// other node the editor opens resolves to its blocks, through the same open
-// session its channel reads.
+// A prompt id (prompt:{name}) resolves to the task's addendum, raw, in markdown
+// mode. Every container is answered by one assembly: a document's body, mode and
+// what it is (kind, name, version) are read from it as stored, and in WYSIWYG
+// its blocks THROUGH the shadow, which mints prose handles, so the editor and
+// the shadow share block identity from the first render; a chat, a notebook or
+// any other node the editor opens answers what it is and its blocks from the
+// same open session its channel reads.
 func (c documentContent) read(uuid string) (protocol.DocumentContent, bool) {
 	tab := c.tab(uuid)
 
@@ -33,80 +35,49 @@ func (c documentContent) read(uuid string) (protocol.DocumentContent, bool) {
 		return protocol.DocumentContent{Body: body, Mode: "markdown", UUID: uuid, Kind: domain.TabKindPrompt, Scroll: tab.Scroll}, true
 	}
 
-	if !tab.IsDocument() {
-		return c.readContainer(uuid, tab)
-	}
-	doc, err := c.sp.Documents.LoadByUUID(uuid)
-	if err != nil {
-		return c.readContainer(uuid, tab)
-	}
-	mode := doc.Meta().All()["mode"]
-	if mode == "" {
-		mode = "wysiwyg"
-	}
-	content := protocol.DocumentContent{
-		Body:       string(doc.Body()),
-		Mode:       mode,
-		UUID:       doc.UUID(),
-		Kind:       string(doc.Kind()),
-		Name:       doc.Meta().DisplayName(),
-		Scroll:     tab.Scroll,
-		Version:    doc.Meta().Version(),
-		Presenting: tab.Presenting,
-	}
-	// WYSIWYG renders from the block list, so ensuring the shadow here is the
-	// identity step: whichever of this read and the document channel comes first
-	// mints the ids, and the other reuses that same shadow. Markdown mode serves
-	// the raw body only — the client never builds blocks there.
-	if mode != "markdown" {
-		_ = c.sp.Editor.Open(uuid)
-		if blocks, ok := c.sp.Editor.FrontendBlocks(uuid); ok {
-			content.Blocks = blocks
+	content := protocol.DocumentContent{Mode: "wysiwyg", UUID: uuid, Scroll: tab.Scroll}
+	doc := c.document(uuid, tab)
+	if doc != nil {
+		content.Body = string(doc.Body())
+		content.Presenting = tab.Presenting
+		content.Kind, content.Name, content.Version = doc.ContainerKind(), doc.Name(), doc.Version()
+		if mode := doc.Meta().Mode(); mode != "" {
+			content.Mode = mode
 		}
 	}
+	// WYSIWYG renders from the block list, so opening the session here is the
+	// identity step: whichever of this read and the document channel comes first
+	// mints the ids, and the other reuses that same session. Markdown mode serves
+	// a document's raw body only — the client never builds blocks there.
+	if content.Mode != "markdown" {
+		opened := c.sp.Editor.Open(uuid) == nil
+		blocks, held := c.sp.Editor.FrontendBlocks(uuid)
+		if doc == nil && (!opened || !held) {
+			return protocol.DocumentContent{}, false
+		}
+		content.Blocks = blocks
+	}
+	if doc == nil {
+		content.Kind, _ = c.sp.Editor.ContainerKind(uuid)
+		content.Name, _ = c.sp.Editor.ContainerName(uuid)
+		content.Version, _ = c.sp.Editor.ContainerVersion(uuid)
+	}
+	content.Attrs = c.sp.Editor.ContainerAttrs(uuid)
 	content.Abilities = c.abilities(uuid)
 	return content, true
 }
 
-// readContainer returns the content of uuid as the blocks the editor opens it to — a chat's
-// exchanges in order, kind chat; a notebook's pages, any number of them, of the notebook's kind,
-// at its version and with its own facts as attrs; or another node's one block, unversioned — or
-// false when the editor opens nothing there.
-func (c documentContent) readContainer(uuid string, tab domain.Tab) (protocol.DocumentContent, bool) {
-	if err := c.sp.Editor.Open(uuid); err != nil {
-		return protocol.DocumentContent{}, false
+// document is the document uuid names as stored now, when its tab shows a
+// document; nil otherwise. A uuid with no tab is read as a document.
+func (c documentContent) document(uuid string, tab domain.Tab) domain.Document {
+	if !tab.IsDocument() {
+		return nil
 	}
-	blocks, ok := c.sp.Editor.FrontendBlocks(uuid)
-	if !ok {
-		return protocol.DocumentContent{}, false
+	doc, err := c.sp.Documents.LoadByUUID(uuid)
+	if err != nil {
+		return nil
 	}
-	if c.sp.Editor.IsChat(uuid) {
-		content := protocol.DocumentContent{Mode: "wysiwyg", UUID: uuid, Kind: domain.ChatKind, Scroll: tab.Scroll, Blocks: blocks, Abilities: c.abilities(uuid)}
-		if chat, err := c.sp.Chats.Load(uuid); err == nil {
-			content.Name = chat.Name()
-		}
-		return content, true
-	}
-	kind, ok := c.sp.Editor.ContainerKind(uuid)
-	if !ok {
-		return protocol.DocumentContent{}, false
-	}
-	content := protocol.DocumentContent{
-		Mode:      "wysiwyg",
-		UUID:      uuid,
-		Kind:      kind,
-		Scroll:    tab.Scroll,
-		Blocks:    blocks,
-		Attrs:     c.sp.Editor.ContainerAttrs(uuid),
-		Abilities: c.abilities(uuid),
-	}
-	if version, stored := c.sp.Editor.ContainerVersion(uuid); stored {
-		content.Version = version
-	}
-	if name, stored := c.sp.Editor.ContainerName(uuid); stored {
-		content.Name = name
-	}
-	return content, true
+	return doc
 }
 
 // tab is uuid's session tab, or the zero Tab when there is none — a tab never

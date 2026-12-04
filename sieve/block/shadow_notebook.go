@@ -40,8 +40,7 @@ func NewShadowNotebook(nb *domain.Notebook) *ShadowNotebook {
 // UUID is the notebook's identity.
 func (s *ShadowNotebook) UUID() string { return s.uuid }
 
-// Name is what the notebook is called, as last held, without a fallback: ""
-// when it has neither a given name nor a title (domain.Notebook.PlainName).
+// Name is what the notebook is called, as last held (domain.Notebook.Name).
 func (s *ShadowNotebook) Name() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -81,9 +80,8 @@ func (s *ShadowNotebook) Version() int {
 type NotebookChangeKind string
 
 const (
-	// NotebookItselfChanged is what the notebook is itself, when its own facts
-	// or its name changed: Name, as ShadowNotebook.Name answers it, and Facts,
-	// both whole as they now stand.
+	// NotebookItselfChanged is the notebook's own facts or its name having
+	// changed; the shadow answers both as they now stand.
 	NotebookItselfChanged NotebookChangeKind = "itself-changed"
 	// NotebookPageRemoved is a page the notebook no longer holds: PageID.
 	NotebookPageRemoved NotebookChangeKind = "page-removed"
@@ -102,12 +100,10 @@ const (
 // notebook. Kind says which fields it carries.
 type NotebookChange struct {
 	Kind   NotebookChangeKind
-	Facts  map[string]interface{}
 	PageID string
 	Page   domain.SieveBlock
 	Index  int
 	Order  []string
-	Name   string
 }
 
 // Adopt makes nb, the same notebook loaded afresh, what the shadow holds, and
@@ -129,7 +125,7 @@ func (s *ShadowNotebook) Adopt(nb *domain.Notebook) ([]NotebookChange, error) {
 	s.hold(nb)
 	var changes []NotebookChange
 	if s.name != wasName || !reflect.DeepEqual(wasFacts, s.facts) {
-		changes = append(changes, NotebookChange{Kind: NotebookItselfChanged, Name: s.name, Facts: maps.Clone(s.facts)})
+		changes = append(changes, NotebookChange{Kind: NotebookItselfChanged})
 	}
 	changes = append(changes, s.pageChanges(was, s.Blocks)...)
 	return changes, nil
@@ -186,7 +182,7 @@ func (s *ShadowNotebook) hold(nb *domain.Notebook) {
 	for i, page := range pages {
 		s.Blocks[i] = registry.Steady(page)
 	}
-	s.name, s.summary, s.facts, s.version = nb.PlainName(), nb.Summary(), nb.Facts(), nb.Version()
+	s.name, s.summary, s.facts, s.version = nb.Name(), nb.Summary(), nb.Facts(), nb.Version()
 	s.held = nb.HeldAssets()
 }
 

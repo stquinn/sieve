@@ -39,13 +39,23 @@ type ContainerSavedNotifier interface {
 }
 
 // ChatListener is the optional interface a ContainerSavedNotifier implements to
-// hear what changes how a chat is listed: that a chat, as it was just saved, is
-// called something else than it was before the save, and that a question was
-// asked of it, which makes it the most recently active chat. An answer being
-// written is neither.
+// hear what makes the views that list chats, or describe the active one, stale.
+// ChatAsked is a question asked of chat uuid, which makes it the most recently
+// active chat; an answer being written is not. ChatsChanged is the Chats item
+// listing a chat by a name it no longer has, and SessionChanged the Meta panel
+// describing it so.
 type ChatListener interface {
-	ChatNamed(uuid, name string)
 	ChatAsked(uuid string)
+	ChatsChanged()
+	SessionChanged()
+}
+
+// ContainerUpdateListener is the optional interface a ContainerSavedNotifier
+// implements to hear that what container uuid is has changed: its kind, its
+// name, its summary or its own attrs. It is told the uuid alone, after the
+// change is stored, and reads what the container now is from the store.
+type ContainerUpdateListener interface {
+	ContainerUpdated(uuid string)
 }
 
 // ChatAnsweredListener hears that the job of an exchange of chat uuid, or of a
@@ -73,6 +83,7 @@ type EditorService struct {
 	documents  *services.DocumentService
 	chats      *services.ChatService     // nil leaves chats unopenable
 	notebooks  *services.NotebookService // nil leaves notebooks unopenable
+	containers *services.Containers      // nil leaves a container that is not open unread
 	nodes      domain.NodeResolver       // nil leaves every other node unopenable
 	codec      *block.DocumentCodec
 	services   block.BlockServices
@@ -167,6 +178,27 @@ func (es *EditorService) SetNotebooks(n *services.NotebookService) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.notebooks = n
+}
+
+// SetContainers registers what reads a container that is not open, whatever its
+// kind. Without it, a container that is not open answers as one that is not
+// there.
+func (es *EditorService) SetContainers(c *services.Containers) {
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	es.containers = c
+}
+
+// stored is container uuid as the store holds it now; domain.ErrNotContainer
+// when uuid names none, or nothing reads containers.
+func (es *EditorService) stored(uuid string) (domain.Container, error) {
+	es.mu.RLock()
+	containers := es.containers
+	es.mu.RUnlock()
+	if containers == nil {
+		return nil, fmt.Errorf("%w: %s", domain.ErrNotContainer, uuid)
+	}
+	return containers.Load(uuid)
 }
 
 // SetNodes registers the resolver a uuid that names no document, chat or
@@ -351,36 +383,25 @@ func (es *EditorService) notifyBlockRemoved(uuid, blockID string) {
 	}
 }
 
-// ContainerUpdateListener is the optional interface a lifecycle listener
-// implements to hear that what an open container is itself changed.
-// OnContainerUpdated carries the container whole as it now stands: name is what
-// it is called, empty when it has none, and attrs are its own attrs, without its
-// blocks, nil for a container that has none. Each call replaces what the last
-// one said.
-type ContainerUpdateListener interface {
-	OnContainerUpdated(uuid, name string, attrs map[string]interface{})
-}
-
-// notifyContainerUpdated tells the lifecycle listener, when it hears containers,
-// that container uuid is now called name and its own attrs are attrs.
-func (es *EditorService) notifyContainerUpdated(uuid, name string, attrs map[string]interface{}) {
+// notifyContainerUpdated tells the saved notifier, when it hears containers,
+// that what container uuid is has changed.
+func (es *EditorService) notifyContainerUpdated(uuid string) {
 	es.mu.RLock()
-	l, ok := es.listener.(ContainerUpdateListener)
+	l, ok := es.saved.(ContainerUpdateListener)
 	es.mu.RUnlock()
 	if ok {
-		l.OnContainerUpdated(uuid, name, attrs)
+		l.ContainerUpdated(uuid)
 	}
 }
 
-// ContainerName is what the notebook open under uuid is called
-// (block.ShadowNotebook.Name), and false when what is open there is no notebook,
-// or nothing is.
+// ContainerName is what the container open under uuid is called, "" for a node
+// that is no container; false when nothing is open there.
 func (es *EditorService) ContainerName(uuid string) (string, bool) {
-	n, ok := es.sessionFor(uuid).(notebookSession)
-	if !ok {
+	s := es.sessionFor(uuid)
+	if s == nil {
 		return "", false
 	}
-	return n.shadow.Name(), true
+	return s.name(es), true
 }
 
 // notifyOrderChanged announces a reorder. order is read back from the shadow
@@ -641,19 +662,15 @@ func (es *EditorService) FrontendBlocks(uuid string) ([]block.FrontendBlock, boo
 	return blocks, true
 }
 
-// ContainerKind is the kind of the notebook or other node open under uuid:
-// domain.NotebookKind, or the node's kind; false when what is open there is
-// neither, or nothing is.
+// ContainerKind is the kind of the container open under uuid
+// (domain.Container.ContainerKind), or of the node open there; false when
+// nothing is open there.
 func (es *EditorService) ContainerKind(uuid string) (string, bool) {
-	switch s := es.sessionFor(uuid).(type) {
-	case notebookSession:
-		return domain.NotebookKind, true
-	case *nodeSession:
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return s.blk.Kind, true
+	s := es.sessionFor(uuid)
+	if s == nil {
+		return "", false
 	}
-	return "", false
+	return s.containerKind(es), true
 }
 
 // ContainerAttrs are the own facts of the notebook open under uuid
@@ -665,14 +682,15 @@ func (es *EditorService) ContainerAttrs(uuid string) map[string]interface{} {
 	return nil
 }
 
-// ContainerVersion is the version of the notebook open under uuid, and false
-// when what is open there is no notebook, or nothing is.
+// ContainerVersion is the store's version of the container open under uuid, and
+// false when its session keeps none (a chat's, a node's) or nothing is open
+// there.
 func (es *EditorService) ContainerVersion(uuid string) (int, bool) {
-	n, ok := es.sessionFor(uuid).(notebookSession)
-	if !ok {
+	s := es.sessionFor(uuid)
+	if s == nil {
 		return 0, false
 	}
-	return n.shadow.Version(), true
+	return s.version(es)
 }
 
 // Traits returns what the session holding container uuid open declares it is;
@@ -685,31 +703,22 @@ func (es *EditorService) Traits(uuid string) (traits domain.ContainerTraits, ok 
 }
 
 // Blocks returns container uuid's current blocks: the open session's when it is
-// open, else a document's stored body parsed, a chat's stored exchanges or a
-// notebook's stored pages. The blocks are copies; a uuid naming none of them
-// answers why it is not a document.
+// open, else the stored container's (domain.Container.Blocks). The blocks are
+// copies; a uuid naming no container is domain.ErrNotContainer, and a stored
+// document whose body will not parse is that parse's error, never no blocks: a
+// caller deciding what a container holds must not take a broken one for empty.
 func (es *EditorService) Blocks(uuid string) ([]domain.SieveBlock, error) {
 	if s := es.sessionFor(uuid); s != nil {
 		return s.blocks(), nil
 	}
-	doc, err := es.documents.LoadByUUID(uuid)
-	if err == nil {
-		return es.codec.Deserialize(string(doc.Body()))
+	c, err := es.stored(uuid)
+	if err != nil {
+		return nil, err
 	}
-	es.mu.RLock()
-	chats, notebooks := es.chats, es.notebooks
-	es.mu.RUnlock()
-	if chats != nil {
-		if chat, cerr := chats.Load(uuid); cerr == nil {
-			return chat.Exchanges(), nil
-		}
+	if doc, ok := c.(domain.Document); ok {
+		return doc.Parse()
 	}
-	if notebooks != nil {
-		if nb, nerr := notebooks.Load(uuid); nerr == nil {
-			return nb.Pages(), nil
-		}
-	}
-	return nil, err
+	return c.Blocks(), nil
 }
 
 // OwnHeldAssets are the keys of the assets container uuid holds itself rather
@@ -720,17 +729,14 @@ func (es *EditorService) OwnHeldAssets(uuid string) []string {
 	if n, ok := es.sessionFor(uuid).(notebookSession); ok {
 		return n.shadow.HeldAssets()
 	}
-	es.mu.RLock()
-	notebooks := es.notebooks
-	es.mu.RUnlock()
-	if notebooks == nil {
-		return nil
-	}
-	nb, err := notebooks.Load(uuid)
+	c, err := es.stored(uuid)
 	if err != nil {
 		return nil
 	}
-	return nb.HeldAssets()
+	if nb, ok := c.(*domain.Notebook); ok {
+		return nb.HeldAssets()
+	}
+	return nil
 }
 
 // AssetHolder returns the id of what in container uuid holds asset key, and
@@ -1130,29 +1136,28 @@ func (es *EditorService) saveChat(shadow *block.ShadowChat, reason string) error
 		}
 		logger.Info("editor: saved chat", "uuid", shadow.UUID, "source", reason, "exchanges", len(exchanges), "version", saved.Version())
 		es.notifySaved(shadow.UUID, saved.Version())
-		if name := saved.Name(); name != before {
-			es.notifyChatNamed(shadow.UUID, name)
+		if saved.Name() != before {
+			es.ChatNamed(shadow.UUID)
 		}
 		return nil
 	})
 }
 
-// ChatNamed is "chat uuid is now called name", from whatever named it: a client
-// holding the chat open is told the chat as it now is, a chat having no own
-// attrs, and the saved notifier, when it hears chats, is told too.
-func (es *EditorService) ChatNamed(uuid, name string) {
-	es.notifyContainerUpdated(uuid, name, nil)
+// ChatNamed is "chat uuid is called something else now", from whatever named
+// it, told once the name is stored: the saved notifier hears what the chat now
+// is, and, when it hears chats, that the views listing or describing it are
+// stale.
+func (es *EditorService) ChatNamed(uuid string) {
+	es.notifyContainerUpdated(uuid)
 	if n, ok := es.chatListener(); ok {
-		n.ChatNamed(uuid, name)
+		n.ChatsChanged()
+		n.SessionChanged()
 	}
 }
 
 // ChatAsked is "a question was asked of chat uuid", passed to the saved
 // notifier when it hears chats.
 func (es *EditorService) ChatAsked(uuid string) { es.notifyChatAsked(uuid) }
-
-// notifyChatNamed is ChatNamed for this service's own saves.
-func (es *EditorService) notifyChatNamed(uuid, name string) { es.ChatNamed(uuid, name) }
 
 // notifyChatAsked tells the saved notifier, when it hears chats, that a question
 // was asked of chat uuid.
@@ -1323,9 +1328,10 @@ func (es *EditorService) submitDocFiling(id, jobPrefix, label string, fileAfter,
 		return
 	}
 	es.engine.Submit(services.JobDescriptor{
-		Category: block.CategoryAI,
-		Meta:     domain.JobInfo{JobID: jobPrefix + id, Label: label, DocID: id, SpinTab: spinTab},
-		Work:     func() (any, error) { return es.ai.EvaluateAndFileDoc(id, fileAfter, allowDiscard) },
+		Category:   block.CategoryAI,
+		Meta:       domain.JobInfo{JobID: jobPrefix + id, Label: label, DocID: id, SpinTab: spinTab},
+		Work:       func() (any, error) { return es.ai.EvaluateAndFileDoc(id, fileAfter, allowDiscard) },
+		OnFinished: func(any) { es.notifyContainerUpdated(id) },
 		OnError: func(err error) {
 			logger.Warn("editor: document filing failed", "job", jobPrefix+id, "uuid", id, "err", err)
 		},
@@ -1333,20 +1339,18 @@ func (es *EditorService) submitDocFiling(id, jobPrefix, label string, fileAfter,
 }
 
 // neverFiled reports whether id names a container that is never filed: one open as
-// anything but a document, or a notebook, open or not.
+// anything but a document, or a stored container that is not a document.
 func (es *EditorService) neverFiled(id string) bool {
 	if s := es.sessionFor(id); s != nil {
 		_, err := s.document()
 		return errors.Is(err, ErrNotDocument)
 	}
-	es.mu.RLock()
-	notebooks := es.notebooks
-	es.mu.RUnlock()
-	if notebooks == nil {
+	c, err := es.stored(id)
+	if err != nil {
 		return false
 	}
-	_, err := notebooks.Load(id)
-	return err == nil
+	_, isDocument := c.(domain.Document)
+	return !isDocument
 }
 
 // alreadyFiled reports whether id names a document that has already been promoted
@@ -2136,12 +2140,6 @@ func (es *EditorService) ownJobRunner(uuid, id string) (domain.SieveBlock, block
 		return blk, runner, ok
 	}
 	return domain.SieveBlock{}, nil, false
-}
-
-// IsChat reports whether the session open under uuid is a chat.
-func (es *EditorService) IsChat(uuid string) bool {
-	_, ok := es.sessionFor(uuid).(chatSession)
-	return ok
 }
 
 // RunJob asks the block's processor to DESCRIBE its job (DescribeJob), then routes

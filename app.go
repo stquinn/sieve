@@ -591,25 +591,35 @@ func (a *App) InitVault(path string) error {
 
 // ── File manager ──────────────────────────────────────────────────────────────
 
-// ShowInFilesByID reveals a document, notebook or folder in the OS file manager.
-// id is a UUID (note/buffer/notebook), an opaque folder ID (ExternalRef), or "prompt:name".
+// ShowInFilesByID reveals a container — a document, a chat or a notebook — a
+// prompt, or a folder in the OS file manager.
 func (a *App) ShowInFilesByID(id string) error {
 	if strings.HasPrefix(id, "prompt:") {
 		return a.showInFiles(a.promptsDir())
 	}
-	if a.Documents != nil {
-		if doc, err := a.Documents.LoadByUUID(id); err == nil {
-			return a.showInFiles(doc.Storable().ExternalRef())
-		}
-	}
-	if a.ServiceProvider != nil && a.ServiceProvider.Notebooks != nil {
-		if nb, err := a.ServiceProvider.Notebooks.Load(id); err == nil {
-			return a.showInFiles(nb.Storable().ExternalRef())
+	if a.ServiceProvider != nil && a.ServiceProvider.Containers != nil {
+		if c, err := a.ServiceProvider.Containers.Load(id); err == nil {
+			if stored, ok := c.(storedContainer); ok {
+				return a.showInFiles(stored.Storable().ExternalRef())
+			}
 		}
 	}
 	// Folder: id is an ExternalRef (e.g. "store/my-folder") — resolvePath handles it.
 	return a.showInFiles(id)
 }
+
+// storedContainer is a container as the store holds it, which every container
+// Containers loads is.
+type storedContainer interface {
+	Storable() store.MetaStorable
+}
+
+var (
+	_ storedContainer = (*domain.Note)(nil)
+	_ storedContainer = (*domain.Buffer)(nil)
+	_ storedContainer = (*domain.Chat)(nil)
+	_ storedContainer = (*domain.Notebook)(nil)
+)
 
 func (a *App) assetAt(address string) (store.AssetStorable, error) {
 	addr, err := domain.ParseAddress(strings.TrimSpace(address))

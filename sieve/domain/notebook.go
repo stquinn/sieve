@@ -237,8 +237,8 @@ func (n *Notebook) UUID() string {
 	return n.storable.Key()
 }
 
-// Kind is NotebookKind.
-func (n *Notebook) Kind() string { return NotebookKind }
+// ContainerKind is NotebookKind.
+func (n *Notebook) ContainerKind() string { return NotebookKind }
 
 // Title is the title the notebook's tablet wrote, its title fact; "" when it
 // wrote none.
@@ -255,10 +255,6 @@ func (n *Notebook) Meta() NotebookMeta {
 // Name is what the notebook is called: the name Sieve gave it, otherwise its
 // Title, otherwise UntitledNotebook.
 func (n *Notebook) Name() string { return n.Meta().called(n.Title()) }
-
-// PlainName is Name without its fallback: the name Sieve gave the notebook,
-// otherwise its Title, "" when it has neither (NotebookMeta.Name).
-func (n *Notebook) PlainName() string { return n.Meta().name(n.Title()) }
 
 // AIAbilities are the ability words of what an AI can do with a notebook:
 // transcribe its pages, and name and summarise it.

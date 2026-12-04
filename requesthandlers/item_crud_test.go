@@ -63,7 +63,7 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs)
+	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -87,6 +87,8 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 		t.Fatalf("NewChatService: %v", err)
 	}
 	es.SetChats(chats)
+	containers := services.NewContainers(fs, ds, chats, notebooks)
+	es.SetContainers(containers)
 	jobs := services.NewJobTracker()
 	transitions := &atomic.Int32{}
 	jobs.Notify = func() { transitions.Add(1) }
@@ -97,13 +99,13 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	inkSvc := ink.NewInkService(state, notebooks, ink.NewNoteStaging(t.TempDir()), nil, holdingRadio{}, nil)
 	t.Cleanup(inkSvc.Stop)
 	nodes := editor.NewRouter(editor.NewNotesSource(ds), editor.NewChatSource(chats), ink.NewNotebooks(inkSvc))
-	broadcast := NewWorkspaceBroadcast(nil)
+	broadcast := NewWorkspaceBroadcast(nil, nil)
 	es.SetSavedNotifier(broadcast)
 	sp := &sieve.ServiceProvider{
-		Store: fs, Documents: ds, State: state, Notebooks: notebooks, Chats: chats, Editor: es, Jobs: jobs, Engine: engine,
+		Store: fs, Documents: ds, State: state, Notebooks: notebooks, Chats: chats, Containers: containers, Editor: es, Jobs: jobs, Engine: engine,
 		Nodes: nodes, Search: nodes,
 		Assets:    services.NewAssetService(fs, ""),
-		ChatNamer: editor.NewChatNamer(chats, &stubChatDescriber{tier: domain.TierSmart}, engine, jobs, state, broadcast),
+		ChatNamer: editor.NewChatNamer(chats, &stubChatDescriber{tier: domain.TierSmart}, engine, jobs, state, es),
 	}
 
 	r := chi.NewRouter()
@@ -1525,8 +1527,11 @@ func TestChatDelete_RemovesTheChatItsFilesAndItsTab(t *testing.T) {
 	if status, body := do(t, http.MethodPost, srv.URL+"/api/container/open/"+id, "", ""); status != http.StatusOK {
 		t.Fatalf("open: %d %s", status, body)
 	}
-	if err := sp.Editor.Open(id); err != nil || !sp.Editor.IsChat(id) {
-		t.Fatalf("the chat is not open: %v", err)
+	if err := sp.Editor.Open(id); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if kind, open := sp.Editor.ContainerKind(id); !open || kind != domain.ChatKind {
+		t.Fatalf("the chat is not open: %q, %v", kind, open)
 	}
 	note, err := sp.Documents.New()
 	if err != nil {
@@ -1556,7 +1561,7 @@ func TestChatDelete_RemovesTheChatItsFilesAndItsTab(t *testing.T) {
 	if _, err := sp.Store.LoadAsset(domain.Chats, id, "notes.txt"); err == nil {
 		t.Error("the chat's file survived")
 	}
-	if sp.Editor.IsChat(id) {
+	if _, open := sp.Editor.ContainerKind(id); open {
 		t.Error("the chat's session survived")
 	}
 	for _, tab := range sp.State.LoadSession().Tabs {

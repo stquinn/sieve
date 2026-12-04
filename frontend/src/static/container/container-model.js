@@ -2,7 +2,8 @@
 // The client's follower model of ONE container.
 //
 // It is a FOLD over the wire shapes that already exist: the load answer is the
-// initial state, and the document channel's render-backs maintain it. There is no
+// initial state, and the document channel's render-backs and the workspace's
+// `container-updated` maintain it. There is no
 // serialized-container frame and deliberately no optimistic apply path — Go
 // leads, this follows, and an intent shows up here only as the effect Go echoed
 // back.
@@ -69,6 +70,17 @@ import { DocumentFrame } from '../generated/protocol.js'
  * @property {Record<string, any>} [attrs]  the container's own attrs, without its blocks; absent for a container that has none
  */
 
+/**
+ * What a container is, whole, as the workspace's `container-updated` tells it.
+ *
+ * @typedef {object} ContainerUpdate
+ * @property {string} uuid  the container
+ * @property {string} kind  its own noun: note | buffer | chat | digital-note
+ * @property {string} name  what it is called now; '' when it has no name
+ * @property {string} [summary]  what it is about; absent when nothing has said
+ * @property {Record<string, any>} [attrs]  its own attrs, without its blocks; absent for a container that has none
+ */
+
 // A block arriving without a kind is a WYSIWYG block, and the surface's own
 // default for one is 'code'. Two independent defaults for the same absent field
 // would put a differently-shaped block on each side of the same wire.
@@ -121,7 +133,7 @@ export class ContainerModel {
   getName() { return this.#name }
 
   /** The container's own attrs, the facts it holds of itself apart from its
-   *  blocks, as the load answer or the last `container-updated` gave them; null
+   *  blocks, as the load answer or the last `applyContainerUpdate` gave them; null
    *  for a container that has none.
    *  @returns {Readonly<Record<string, any>>|null} */
   getAttrs() { return this.#attrs ? this.#deepFreeze(structuredClone(this.#attrs)) : null }
@@ -227,16 +239,17 @@ export class ContainerModel {
     else if (f.type === DocumentFrame.REMOVE_BLOCK) this.#applyRemove(f)
     else if (f.type === DocumentFrame.ORDER_CHANGED) this.#applyOrderChanged(f)
     else if (f.type === DocumentFrame.TEXT_MARKS) this.#applyMarks(f)
-    else if (f.type === DocumentFrame.CONTAINER_UPDATED) this.#applyContainer(f)
   }
 
-  /** Takes what the container is itself, whole: its name and its own attrs
-   *  replace those held, absent attrs leaving it none. The cue names no block,
-   *  and nothing is cued when neither differs from what is held.
-   *  @param {Record<string, any>} f */
-  #applyContainer(f) {
-    const name = String(f.name || '')
-    const attrs = f.attrs && typeof f.attrs === 'object' ? f.attrs : null
+  /** Takes a workspace `container-updated` for this container, what it is
+   *  itself, whole: its name and its own attrs replace those held, absent attrs
+   *  leaving it none. An update for another container is ignored. The cue names
+   *  no block, and nothing is cued when neither differs from what is held.
+   *  @param {Readonly<ContainerUpdate>} update */
+  applyContainerUpdate(update) {
+    if (!update || update.uuid !== this.#uuid) return
+    const name = String(update.name || '')
+    const attrs = update.attrs && typeof update.attrs === 'object' ? update.attrs : null
     if (name === this.#name && this.#sameValue(attrs, this.#attrs)) return
     this.#name = name
     this.#attrs = attrs ? this.#deepFreeze(structuredClone(attrs)) : null

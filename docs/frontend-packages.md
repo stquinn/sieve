@@ -258,8 +258,9 @@ It takes part in the Ask panel as every lens does, and knows no panel:
 - **Provider verbs.** `ChatContainerProvider` (`contract/chat-container-provider.js`) is
   `getExchanges`, `requestAsk`, `requestRetry`, `nameNow` and `rename`. `ChatProviderAdapter`
   implements the last two over `DocumentService.chatDescribe` and `chatRename`, the HTTP calls to
-  `POST /api/chat/{id}/describe` and `POST /api/chat/{id}/rename`; a chat's new name reaches its
-  tab and the Chats item on the `chats` and `session` topics, not the lens.
+  `POST /api/chat/{id}/describe` and `POST /api/chat/{id}/rename`; a chat's new name reaches the
+  model as the workspace's `container-updated`, its tab through `TabLabels`, and the Chats item on
+  the `chats` topic.
 
 The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (below).
 
@@ -420,7 +421,10 @@ lenses and the chat lens draw it in the toolbar.
 - `MentionService`, another tenant: the `@` picker's `mention-query` / `mention-result` typeahead.
 - `DraftPaste`, another tenant: `draft-paste` / `draft-pasted`. A paste the draft's container cannot place (an image, or a clipboard the page cannot read) is built by Go into blocks, any bytes kept as assets of the container being asked; `AskPanel` places them in the draft at the caret through `ComposerMount.insert`.
 - `InvalidationService`, the push tenant: claims `invalidate` / `jobs-changed` /
-  `container-deleted` and re-dispatches them as DOM events.
+  `container-deleted` / `container-saved` / `container-updated` and re-dispatches them as DOM
+  events. `Workspace` hands a `sieve:container-updated` to the model mounted for its uuid
+  (`ContainerModel.applyContainerUpdate`) and to `TabLabels` (`shell/tab-labels.js`), which sets
+  the name on that uuid's tab in the rendered strip.
 - `SpellControl`, a SENDER, not a tenant: outbound-only `spell-ignore` / `spell-learn` verbs plus
   the workspace-scoped `feature-control` toggle. It claims no inbound frame words.
 

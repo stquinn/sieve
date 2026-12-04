@@ -65,8 +65,6 @@ channels:
         $ref: '#/components/messages/documentBlockAttrsUpdated'
       documentBlockOpAck:
         $ref: '#/components/messages/documentBlockOpAck'
-      documentContainerUpdated:
-        $ref: '#/components/messages/documentContainerUpdated'
       documentDetectExtractionsResult:
         $ref: '#/components/messages/documentDetectExtractionsResult'
       documentError:
@@ -147,6 +145,8 @@ channels:
         $ref: '#/components/messages/workspaceContainerDeleted'
       workspaceContainerSaved:
         $ref: '#/components/messages/workspaceContainerSaved'
+      workspaceContainerUpdated:
+        $ref: '#/components/messages/workspaceContainerUpdated'
       workspaceDraftPasted:
         $ref: '#/components/messages/workspaceDraftPasted'
       workspaceInkDrawPage:
@@ -199,7 +199,6 @@ operations:
     messages:
       - $ref: '#/channels/document/messages/documentBlockAttrsUpdated'
       - $ref: '#/channels/document/messages/documentBlockOpAck'
-      - $ref: '#/channels/document/messages/documentContainerUpdated'
       - $ref: '#/channels/document/messages/documentDetectExtractionsResult'
       - $ref: '#/channels/document/messages/documentError'
       - $ref: '#/channels/document/messages/documentExportContent'
@@ -250,6 +249,7 @@ operations:
       - $ref: '#/channels/workspace/messages/workspaceCommandResult'
       - $ref: '#/channels/workspace/messages/workspaceContainerDeleted'
       - $ref: '#/channels/workspace/messages/workspaceContainerSaved'
+      - $ref: '#/channels/workspace/messages/workspaceContainerUpdated'
       - $ref: '#/channels/workspace/messages/workspaceDraftPasted'
       - $ref: '#/channels/workspace/messages/workspaceInkDrawPage'
       - $ref: '#/channels/workspace/messages/workspaceInvalidate'
@@ -420,7 +420,7 @@ components:
         InkDescribeFrame asks for this channel's Digital Note to be named now: its name, summary,
         keywords and categories described again from its pages, whether or not they are of the note as
         it stands. It is answered once the job is submitted, or with why it was not; the new name
-        arrives as the note's container-updated and the ink invalidation.
+        arrives as the note's container-updated, on the workspace channel, and the ink invalidation.
       contentType: application/json
       correlationId:
         $ref: '#/components/correlationIds/opId'
@@ -590,18 +590,6 @@ components:
         $ref: '#/components/correlationIds/opId'
       payload:
         $ref: '#/components/schemas/ProtocolAckFrame'
-    documentContainerUpdated:
-      name: container-updated
-      title: container-updated
-      summary: 'ContainerUpdatedFrame is what this channel''s container is itself, whole, as it now stands: what it is called and its own attrs.'
-      description: |-
-        ContainerUpdatedFrame is what this channel's container is itself, whole, as it
-        now stands: what it is called and its own attrs. It names no block. A client
-        replaces the name and the own attrs it holds with these, so a fact this frame
-        leaves out is a fact the container no longer has.
-      contentType: application/json
-      payload:
-        $ref: '#/components/schemas/ProtocolContainerUpdatedFrame'
     documentDetectExtractionsResult:
       name: detect-extractions-result
       title: detect-extractions-result
@@ -1129,6 +1117,23 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/ProtocolContainerSavedFrame'
+    workspaceContainerUpdated:
+      name: container-updated
+      title: container-updated
+      summary: 'ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it now stands — its kind, what it is called, what it is about and its own attrs.'
+      description: |-
+        ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it
+        now stands — its kind, what it is called, what it is about and its own attrs.
+        It names no block and carries none of the container's content. Every
+        workspace socket hears it whenever any of those changes: a rename, a buffer
+        filed into a note, a new summary, a notebook's own facts.
+
+        A holder REPLACES what it has with it, so a fact this frame leaves out is a
+        fact the container no longer has. A client that shows nothing of the uuid
+        does nothing. It is not ordered with any document channel's frames.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/ProtocolContainerUpdatedFrame'
     workspaceDraftPasted:
       name: draft-pasted
       title: draft-pasted
@@ -1688,21 +1693,37 @@ components:
     ProtocolContainerUpdatedFrame:
       type: object
       description: |-
-        ContainerUpdatedFrame is what this channel's container is itself, whole, as it
-        now stands: what it is called and its own attrs. It names no block. A client
-        replaces the name and the own attrs it holds with these, so a fact this frame
-        leaves out is a fact the container no longer has.
+        ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it
+        now stands — its kind, what it is called, what it is about and its own attrs.
+        It names no block and carries none of the container's content. Every
+        workspace socket hears it whenever any of those changes: a rename, a buffer
+        filed into a note, a new summary, a notebook's own facts.
+
+        A holder REPLACES what it has with it, so a fact this frame leaves out is a
+        fact the container no longer has. A client that shows nothing of the uuid
+        does nothing. It is not ordered with any document channel's frames.
       properties:
         type:
           type: string
+        uuid:
+          type: string
+          description: the container
+        kind:
+          type: string
+          description: 'the container''s own noun: note | buffer | chat | digital-note'
         name:
           type: string
           description: what the container is called now; empty when it has no name
+        summary:
+          type: string
+          description: what the container is about; absent when nothing has said
         attrs:
           type: object
           description: the container's own attrs, without its blocks; absent for a container that has none
       required:
         - type
+        - uuid
+        - kind
         - name
     ProtocolDetectExtractionsFrame:
       type: object
@@ -1992,7 +2013,7 @@ components:
         InkDescribeFrame asks for this channel's Digital Note to be named now: its name, summary,
         keywords and categories described again from its pages, whether or not they are of the note as
         it stands. It is answered once the job is submitted, or with why it was not; the new name
-        arrives as the note's container-updated and the ink invalidation.
+        arrives as the note's container-updated, on the workspace channel, and the ink invalidation.
       properties:
         type:
           type: string

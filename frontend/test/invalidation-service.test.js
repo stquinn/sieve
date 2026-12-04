@@ -58,6 +58,8 @@ describe('InvalidationService — the push tenant', () => {
       (e) => seen.push({ name: 'sieve:container-deleted', detail: /** @type {CustomEvent} */ (e).detail }))
     target.addEventListener('sieve:container-saved',
       (e) => seen.push({ name: 'sieve:container-saved', detail: /** @type {CustomEvent} */ (e).detail }))
+    target.addEventListener('sieve:container-updated',
+      (e) => seen.push({ name: 'sieve:container-updated', detail: /** @type {CustomEvent} */ (e).detail }))
   })
 
   /** @returns {InvalidationService} a tenant published onto the recording target */
@@ -68,9 +70,9 @@ describe('InvalidationService — the push tenant', () => {
     expect(() => new InvalidationService(/** @type {any} */ ({}))).toThrow(ContractViolation)
   })
 
-  it('claims the four server-initiated words, and nothing else', () => {
+  it('claims the five server-initiated words, and nothing else', () => {
     const t = tenant()
-    expect(t.frameTypes).toEqual(['invalidate', 'jobs-changed', 'container-deleted', 'container-saved'])
+    expect(t.frameTypes).toEqual(['invalidate', 'jobs-changed', 'container-deleted', 'container-saved', 'container-updated'])
     // The claim is exclusive: a second tenant on either word is refused.
     expect(() => workspace.registerTenant({ frameTypes: ['invalidate'], onFrame: () => {} }))
       .toThrow(ContractViolation)
@@ -136,6 +138,30 @@ describe('InvalidationService — the push tenant', () => {
     tenant()
     workspace.open()
     expect(() => sockets[0].receive({ type: 'container-saved' })).not.toThrow()
+    expect(seen).toEqual([])
+  })
+
+  it.each([
+    ['a notebook, whole',
+      { uuid: 'nb-1', kind: 'digital-note', name: 'Kitchen', summary: 'Units.', attrs: { title: 'Ideas' } },
+      { uuid: 'nb-1', kind: 'digital-note', name: 'Kitchen', summary: 'Units.', attrs: { title: 'Ideas' } }],
+    ['a chat with no summary and no attrs',
+      { uuid: 'chat-1', kind: 'chat', name: 'Parser errors' },
+      { uuid: 'chat-1', kind: 'chat', name: 'Parser errors' }],
+    ['a container with no name',
+      { uuid: 'doc-a', kind: 'buffer', name: '' },
+      { uuid: 'doc-a', kind: 'buffer', name: '' }],
+  ])('re-dispatches container-updated with the frame\'s fields as its detail: %s', (_, frame, detail) => {
+    tenant()
+    workspace.open()
+    sockets[0].receive({ type: 'container-updated', ...frame })
+    expect(seen).toEqual([{ name: 'sieve:container-updated', detail }])
+  })
+
+  it('ignores a container-updated that names no uuid — nothing could hold it', () => {
+    tenant()
+    workspace.open()
+    expect(() => sockets[0].receive({ type: 'container-updated', name: 'x' })).not.toThrow()
     expect(seen).toEqual([])
   })
 

@@ -1,0 +1,142 @@
+package domain
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"sieve/store"
+	"sieve/store/filestore"
+)
+
+// containerTestStore is a temporary store with every category a container is
+// born in prepared.
+func containerTestStore(t *testing.T) *filestore.FileStore {
+	t.Helper()
+	st, err := filestore.NewFileStore(t.TempDir(), "testhost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cat := range []store.Category{WorkingCopy, LibraryCategory, Chats} {
+		if err := st.PrepareCategory(cat); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return st
+}
+
+// paragraphs parses a document's body as one block per paragraph, each block's
+// id its paragraph; a body holding "unparseable" will not parse.
+func paragraphs(body string) ([]SieveBlock, error) {
+	if strings.Contains(body, "unparseable") {
+		return nil, errors.New("paragraphs: unparseable")
+	}
+	var out []SieveBlock
+	for _, p := range strings.Split(strings.TrimSpace(body), "\n\n") {
+		out = append(out, SieveBlock{ID: p, Kind: "test-paragraph"})
+	}
+	return out, nil
+}
+
+// storedDocument is a document in cat over a body of front matter, then
+// content, at version 3, with a file kept beside it.
+func storedDocument(t *testing.T, st *filestore.FileStore, cat store.Category, content string) store.MetaStorable {
+	t.Helper()
+	ms, err := st.CreateMetaText(cat, "", []byte("---\ndisplay_name: Groceries\nsummary: Milk and eggs.\nversion: 3\n---\n"+content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (store.OwnedAssets{Store: st}).Save(ms, "list.txt", []byte("milk")); err != nil {
+		t.Fatal(err)
+	}
+	return ms
+}
+
+// Every container answers the contract from what it holds: its kind, what it
+// is called and about, its blocks in order, the files kept beside it and its
+// version. A document reads its blocks out of its body on every call, and a body
+// that will not parse holds none.
+func TestContainer_Contract(t *testing.T) {
+	st := containerTestStore(t)
+	question := NewSieveBlock("ai-block", "", nil)
+	question.Reidentify("q1")
+
+	chatMS, err := st.CreateTyped(Chats, "019a0000-0000-7000-8000-0000000000c0", store.TypeChat,
+		map[string]string{"display_name": "Planning", "summary": " Where to go. ", "version": "3"}, []byte("kind: chat\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (store.OwnedAssets{Store: st}).Save(chatMS, "list.txt", []byte("milk")); err != nil {
+		t.Fatal(err)
+	}
+	nb := storedNotebook(t, map[string]string{"summary": "About kitchens.", "version": "3"}, map[string]interface{}{"title": "Ideas"},
+		notebookPage(notebookTestPage1, nil), notebookPage(notebookTestPage2, nil))
+
+	for _, tc := range []struct {
+		name      string
+		container Container
+		kind      string
+		called    string
+		about     string
+		blocks    []string
+		assets    []string
+	}{
+		{"a buffer", NewBuffer(storedDocument(t, st, WorkingCopy, "first\n\nsecond\n"), paragraphs),
+			string(KindBuffer), "Groceries", "Milk and eggs.", []string{"first", "second"}, []string{"list.txt"}},
+		{"a note", NewNote(storedDocument(t, st, LibraryCategory, "only\n"), paragraphs),
+			string(KindNote), "Groceries", "Milk and eggs.", []string{"only"}, []string{"list.txt"}},
+		{"a document whose body will not parse", NewBuffer(storedDocument(t, st, WorkingCopy, "unparseable\n"), paragraphs),
+			string(KindBuffer), "Groceries", "Milk and eggs.", nil, []string{"list.txt"}},
+		{"a chat", NewChat(chatMS, []SieveBlock{question}),
+			ChatKind, "Planning", "Where to go.", []string{"q1"}, []string{"list.txt"}},
+		{"a notebook", nb,
+			NotebookKind, "Ideas", "About kitchens.", []string{notebookTestPage1, notebookTestPage2}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := tc.container
+			var blocks, assets []string
+			for _, b := range c.Blocks() {
+				blocks = append(blocks, b.ID)
+			}
+			for _, a := range c.Assets() {
+				assets = append(assets, a.Key())
+			}
+			if c.ContainerKind() != tc.kind || c.Name() != tc.called || c.Summary() != tc.about {
+				t.Errorf("a %s called %q about %q; want a %s called %q about %q", c.ContainerKind(), c.Name(), c.Summary(), tc.kind, tc.called, tc.about)
+			}
+			if !slices.Equal(blocks, tc.blocks) || !slices.Equal(assets, tc.assets) {
+				t.Errorf("holds %v beside %v; want %v beside %v", blocks, assets, tc.blocks, tc.assets)
+			}
+			if c.Version() != 3 {
+				t.Errorf("version %d, want 3", c.Version())
+			}
+		})
+	}
+}
+
+// A document tells one with no blocks from one whose body cannot be read: Parse
+// is the body's blocks, or why it will not parse, where Blocks is then empty.
+func TestDocument_ParseSaysWhyABodyWillNotParse(t *testing.T) {
+	st := containerTestStore(t)
+	for _, tc := range []struct {
+		name    string
+		content string
+		blocks  int
+		fails   bool
+	}{
+		{"a body that parses", "one\n\ntwo\n", 2, false},
+		{"a body that will not parse", "unparseable\n", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := NewBuffer(storedDocument(t, st, WorkingCopy, tc.content), paragraphs)
+			blocks, err := doc.Parse()
+			if len(blocks) != tc.blocks || (err != nil) != tc.fails {
+				t.Errorf("Parse = %d blocks, %v", len(blocks), err)
+			}
+			if got := doc.Blocks(); len(got) != tc.blocks {
+				t.Errorf("Blocks = %d, want %d", len(got), tc.blocks)
+			}
+		})
+	}
+}

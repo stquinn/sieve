@@ -52,6 +52,18 @@ type session interface {
 	// long as the session is open.
 	traits() domain.ContainerTraits
 
+	// containerKind is the kind of the session's container
+	// (domain.Container.ContainerKind), or a node's kind.
+	containerKind(es *EditorService) string
+
+	// name is what the session's container is called (domain.Container.Name);
+	// "" for a node, which is no container.
+	name(es *EditorService) string
+
+	// version is the store's version of the session's container's last save,
+	// and false when the session keeps none.
+	version(es *EditorService) (int, bool)
+
 	// close ends the session. reason names the flush in the log.
 	close(es *EditorService, reason string)
 
@@ -85,6 +97,35 @@ func (d documentSession) textPlaces() []block.TextPlace { return d.shadow.TextPl
 
 func (d documentSession) traits() domain.ContainerTraits {
 	return domain.ContainerTraits{HoldsText: true}
+}
+
+// containerKind, name and version answer the document as stored now; "", ""
+// and false when it no longer loads.
+func (d documentSession) containerKind(es *EditorService) string {
+	if doc, ok := d.stored(es); ok {
+		return doc.ContainerKind()
+	}
+	return ""
+}
+
+func (d documentSession) name(es *EditorService) string {
+	if doc, ok := d.stored(es); ok {
+		return doc.Name()
+	}
+	return ""
+}
+
+func (d documentSession) version(es *EditorService) (int, bool) {
+	if doc, ok := d.stored(es); ok {
+		return doc.Version(), true
+	}
+	return 0, false
+}
+
+// stored is the document as stored now, and false when it does not load.
+func (d documentSession) stored(es *EditorService) (domain.Document, bool) {
+	doc, err := es.documents.LoadByUUID(d.shadow.UUID)
+	return doc, err == nil
 }
 
 func (d documentSession) close(es *EditorService, reason string) {
@@ -135,6 +176,26 @@ func (c chatSession) traits() domain.ContainerTraits {
 	return domain.ContainerTraits{HoldsText: true, ReadOnly: true}
 }
 
+func (c chatSession) containerKind(*EditorService) string { return domain.ChatKind }
+
+// name is the chat's name as stored now; "" when it no longer loads.
+func (c chatSession) name(es *EditorService) string {
+	es.mu.RLock()
+	chats := es.chats
+	es.mu.RUnlock()
+	if chats == nil {
+		return ""
+	}
+	chat, err := chats.Load(c.shadow.UUID)
+	if err != nil {
+		return ""
+	}
+	return chat.Name()
+}
+
+// version is false: the session holds the chat's exchanges, not its version.
+func (c chatSession) version(*EditorService) (int, bool) { return 0, false }
+
 // close saves the chat, so an answer a running job has written so far is kept.
 func (c chatSession) close(es *EditorService, reason string) {
 	_ = es.saveChat(c.shadow, reason)
@@ -184,12 +245,18 @@ func (n notebookSession) traits() domain.ContainerTraits {
 	return domain.ContainerTraits{HoldsText: true, ReadOnly: true}
 }
 
+func (n notebookSession) containerKind(*EditorService) string { return domain.NotebookKind }
+
+func (n notebookSession) name(*EditorService) string { return n.shadow.Name() }
+
+func (n notebookSession) version(*EditorService) (int, bool) { return n.shadow.Version(), true }
+
 func (n notebookSession) close(*EditorService, string) {}
 
 // reload loads the notebook through its service, has the shadow adopt it, and
-// tells the client each change Adopt returns, in its order: the notebook itself
-// as the container updated, with its name and its own facts, and a page through
-// the lifecycle events a document's blocks take. Reloads of one session run one
+// tells each change Adopt returns, in its order: the notebook itself to the saved
+// notifier as the container updated, and a page to the client through the
+// lifecycle events a document's blocks take. Reloads of one session run one
 // at a time, each loading after the last one told its changes.
 func (n notebookSession) reload(es *EditorService) error {
 	n.reloading.Lock()
@@ -207,7 +274,7 @@ func (n notebookSession) reload(es *EditorService) error {
 	for _, change := range changes {
 		switch change.Kind {
 		case block.NotebookItselfChanged:
-			es.notifyContainerUpdated(uuid, change.Name, change.Facts)
+			es.notifyContainerUpdated(uuid)
 		case block.NotebookPageRemoved:
 			es.notifyBlockRemoved(uuid, change.PageID)
 		case block.NotebookPageCreated:
@@ -274,6 +341,16 @@ func (n *nodeSession) traits() domain.ContainerTraits {
 	defer n.mu.Unlock()
 	return domain.ContainerTraits{HoldsText: block.GlobalRegistry().KindHoldsText(n.blk.Kind), ReadOnly: true}
 }
+
+func (n *nodeSession) containerKind(*EditorService) string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.blk.Kind
+}
+
+func (n *nodeSession) name(*EditorService) string { return "" }
+
+func (n *nodeSession) version(*EditorService) (int, bool) { return 0, false }
 
 func (n *nodeSession) close(*EditorService, string) {}
 

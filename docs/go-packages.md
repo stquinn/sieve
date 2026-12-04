@@ -47,9 +47,10 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
   stubbable in tests; they are not breaking a cycle. `BlockServices.AI` is concrete while its
   siblings are ports, because the `block → ai` edge never needed inverting (see the note in
   `processor_registry.go`).
-- **Owned by `services/`**: `ChatFormat` and `NotebookFormat` — what `ChatService` and
-  `NotebookService` need of the format their container's content file is written in, expressed in
-  `domain` types and implemented by `block.ChatCodec` and `block.NotebookCodec`. This is what lets
+- **Owned by `services/`**: `DocumentFormat`, `ChatFormat` and `NotebookFormat` — what
+  `DocumentService`, `ChatService` and `NotebookService` need of the format their container's
+  content file is written in, expressed in `domain` types and implemented by `block.DocumentCodec`,
+  `block.ChatCodec` and `block.NotebookCodec`. This is what lets
   a service read and write its container without importing `block/`. A service asks no kind for
   anything about its container: a container has no processor.
 - **Optional kind capabilities read by the editor** (`block/processor_registry.go`, asked through
@@ -63,7 +64,11 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
 
 `SieveBlock` (with its `Elements`) holds a block's own data and every operation on it. `Document`,
 `Chat` and `Notebook` are the containers, and `Container` is the contract a container answers: its
-id, kind, name, summary, blocks in order, assets and version. `Notebook` satisfies it; `NotebookMeta`
+id, kind (`ContainerKind`), name, summary, blocks in order, assets and version. Every container
+satisfies it — a `Note` or `Buffer` answering its blocks by a parse of its body — and
+`services.Containers` (`Load(uuid)`) answers which one a uuid names, reading the storable once and
+opening it through the service that owns its type, `domain.ErrNotContainer` for none. A notebook's
+own attrs (`Notebook.Facts`) are not in the contract. `NotebookMeta`
 is a notebook as its `.meta` alone shows it, for listings that parse no body. Also `Address`, `Buffer`, `Note`, `Session`, `Settings`, `Categories`,
 `ImageAsset`, `AssetName` (the name-only half of minting an asset key: what survives of a name and which suffix is its extension), `FilingRecommendation`, `ImageDesc`, `LinkPreviewResult`, `Candidate`.
 
@@ -82,7 +87,8 @@ those traits, and `ContainerTraits.Offers` decides it. `BlockMarks` is one featu
 ### `sieve/services/` — persistence
 
 `DocumentService`, `AssetService`, `StateService`, `JobTracker`, `JobEngine`, `LinkPreviewService`,
-`LibraryService`, `PlantumlService`, `ChatService`, `NotebookService`.
+`LibraryService`, `PlantumlService`, `ChatService`, `NotebookService`, `Containers` (which
+container a uuid names, whatever its kind; it holds no state and writes nothing).
 
 `AssetService.Mint` is the one place a new asset's key is chosen: the name cleaned by `domain.AssetName`,
 made unique in its container with a `-2`, `-3` suffix, and always given an extension (the store sniffs one,

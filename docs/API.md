@@ -62,7 +62,6 @@ alone, so the token appears in no response header.
 |---|---|---|---|
 | `block-attrs-updated` | `protocol.BlockAttrsUpdatedFrame` | — | BlockAttrsUpdatedFrame is the render-back for a block whose attrs the server changed — a finished job's result, a status transition. |
 | `block-op-ack` | `protocol.AckFrame` | `opId` | AckFrame is the request-correlated outcome of a block-op or an extract. |
-| `container-updated` | `protocol.ContainerUpdatedFrame` | — | ContainerUpdatedFrame is what this channel's container is itself, whole, as it now stands: what it is called and its own attrs. |
 | `detect-extractions-result` | `protocol.DetectExtractionsResultFrame` | `opId` | DetectExtractionsResultFrame is one offer per kind that would accept the selection. |
 | `error` | `protocol.ErrorFrame` | — | ErrorFrame reports that an operation failed, in words meant for the user. |
 | `export-content` | `protocol.ExportContentFrame` | `opId` | ExportContentFrame carries the exported document. |
@@ -113,6 +112,7 @@ alone, so the token appears in no response header.
 | `command-result` | `protocol.CommandResultFrame` | `correlationId` | CommandResultFrame reports one step of a command's lifecycle. |
 | `container-deleted` | `protocol.ContainerDeletedFrame` | — | ContainerDeletedFrame is NEWS, not an instruction: the container it names is already gone from the store, and every workspace socket hears so. |
 | `container-saved` | `protocol.ContainerSavedFrame` | — | ContainerSavedFrame is NEWS: the container it names has just reached disk, and every workspace socket hears so. |
+| `container-updated` | `protocol.ContainerUpdatedFrame` | — | ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it now stands — its kind, what it is called, what it is about and its own attrs. |
 | `draft-pasted` | `protocol.DraftPastedFrame` | `correlationId` | DraftPastedFrame answers a draft-paste. |
 | `ink-draw-page` | `protocol.InkDrawPageFrame` | `correlationId` | InkDrawPageFrame asks one workspace client to draw a page of a Digital Note as a PNG, and is answered by an ink-page-drawn carrying the same correlation id. |
 | `invalidate` | `protocol.InvalidateFrame` | — | InvalidateFrame tells every connected workspace socket that a subject changed and the views showing it are stale. |
@@ -393,16 +393,6 @@ AckFrame is the request-correlated outcome of a block-op or an extract.
 | `opId` | `string` | yes |  |
 | `ok` | `bool` | yes |  |
 | `error` | `string` | no | present only when ok is false |
-
-#### `container-updated` — server → client
-
-ContainerUpdatedFrame is what this channel's container is itself, whole, as it now stands: what it is called and its own attrs.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `name` | `string` | yes | what the container is called now; empty when it has no name |
-| `attrs` | `map[string]interface {}` | no | the container's own attrs, without its blocks; absent for a container that has none |
 
 #### `detect-extractions-result` — server → client
 
@@ -824,6 +814,19 @@ ContainerSavedFrame is NEWS: the container it names has just reached disk, and e
 | `type` | `string` | yes |  |
 | `uuid` | `string` | yes | the container whose content just reached disk |
 | `version` | `int` | yes | the document version this save produced; 0 when the container keeps no version history |
+
+#### `container-updated` — server → client
+
+ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it now stands — its kind, what it is called, what it is about and its own attrs.
+
+| Field | Go type | Required | Description |
+|---|---|---|---|
+| `type` | `string` | yes |  |
+| `uuid` | `string` | yes | the container |
+| `kind` | `string` | yes | the container's own noun: note \| buffer \| chat \| digital-note |
+| `name` | `string` | yes | what the container is called now; empty when it has no name |
+| `summary` | `string` | no | what the container is about; absent when nothing has said |
+| `attrs` | `map[string]interface {}` | no | the container's own attrs, without its blocks; absent for a container that has none |
 
 #### `draft-pasted` — server → client
 

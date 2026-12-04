@@ -523,7 +523,7 @@ func TestSettingsSaveRoute_PersistsAutoTranscribe(t *testing.T) {
 func withLearnedWords(t *testing.T, h *SettingsHandler, words ...string) {
 	t.Helper()
 	sp := h.ServiceProvider
-	ds, err := services.NewDocumentService(sp.Store)
+	ds, err := services.NewDocumentService(sp.Store, block.NewDocumentCodec(block.GlobalRegistry()))
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -678,7 +678,7 @@ func newInkServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 	if sp.Notebooks, err = services.NewNotebookService(sp.Store, block.NewNotebookCodec()); err != nil {
 		t.Fatal(err)
 	}
-	if sp.Documents, err = services.NewDocumentService(sp.Store); err != nil {
+	if sp.Documents, err = services.NewDocumentService(sp.Store, block.NewDocumentCodec(block.GlobalRegistry())); err != nil {
 		t.Fatal(err)
 	}
 	if sp.Chats, err = services.NewChatService(sp.Store, block.NewChatCodec(block.GlobalRegistry())); err != nil {

@@ -19,7 +19,7 @@ import (
 // walkRoutes returns every mounted route as "METHOD /path", sorted.
 func walkRoutes(t *testing.T) []string {
 	t.Helper()
-	broadcast := requesthandlers.NewWorkspaceBroadcast(nil)
+	broadcast := requesthandlers.NewWorkspaceBroadcast(nil, nil)
 	sp := &sieve.ServiceProvider{}
 	app := NewApp(t.TempDir(), themes, broadcast, sp, nil)
 	api, err := newAPIHandler(app, broadcast, sp)
@@ -201,7 +201,7 @@ func TestViews_AreNeverCached(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	broadcast := requesthandlers.NewWorkspaceBroadcast(nil)
+	broadcast := requesthandlers.NewWorkspaceBroadcast(nil, nil)
 	sp := &sieve.ServiceProvider{Jobs: services.NewJobTracker()}
 	sp.Init(store, dir, themes)
 	api, err := newAPIHandler(NewApp(dir, themes, broadcast, sp, nil), broadcast, sp)

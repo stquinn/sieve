@@ -237,8 +237,8 @@ func TestNotebook_PagesAndFacts(t *testing.T) {
 	if fmt.Sprint(ids) != fmt.Sprint([]string{notebookTestPage1, notebookTestPage2}) || len(nb.Blocks()) != 2 || len(nb.Entries()) != 5 {
 		t.Errorf("pages %v, %d blocks, %d entries", ids, len(nb.Blocks()), len(nb.Entries()))
 	}
-	if nb.UUID() != notebookTestUUID || nb.Kind() != NotebookKind || nb.Facts()["id"] != notebookTestUUID || nb.Title() != "Ideas" || nb.Name() != "Ideas" {
-		t.Errorf("uuid %s, kind %s, facts %v, called %q", nb.UUID(), nb.Kind(), nb.Facts(), nb.Name())
+	if nb.UUID() != notebookTestUUID || nb.ContainerKind() != NotebookKind || nb.Facts()["id"] != notebookTestUUID || nb.Title() != "Ideas" || nb.Name() != "Ideas" {
+		t.Errorf("uuid %s, kind %s, facts %v, called %q", nb.UUID(), nb.ContainerKind(), nb.Facts(), nb.Name())
 	}
 	nb.Facts()["title"] = "changed"
 	if nb.Title() != "Ideas" {
@@ -268,20 +268,18 @@ func TestNotebook_PagesAndFacts(t *testing.T) {
 }
 
 // A notebook's name is the one Sieve gave it over its tablet's title as its
-// facts hold it, its plain name the same without the untitled fallback, and its
-// summary is its description's.
+// facts hold it, and its summary is its description's.
 func TestNotebook_NameAndSummaryFromItsMeta(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		meta      map[string]string
-		title     string
-		want      string
-		wantPlain string
+		name  string
+		meta  map[string]string
+		title string
+		want  string
 	}{
-		{"titled by its tablet", nil, "Ideas", "Ideas", "Ideas"},
-		{"untitled", nil, "", UntitledNotebook, ""},
-		{"named", map[string]string{"display_name": "Kitchen"}, "Ideas", "Kitchen", "Kitchen"},
-		{"its tablet's title as the facts hold it over a stale face", map[string]string{"note_title": "Old"}, "New", "New", "New"},
+		{"titled by its tablet", nil, "Ideas", "Ideas"},
+		{"untitled", nil, "", UntitledNotebook},
+		{"named", map[string]string{"display_name": "Kitchen"}, "Ideas", "Kitchen"},
+		{"its tablet's title as the facts hold it over a stale face", map[string]string{"note_title": "Old"}, "New", "New"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			meta := map[string]string{"summary": "About kitchens."}
@@ -289,8 +287,8 @@ func TestNotebook_NameAndSummaryFromItsMeta(t *testing.T) {
 				meta[k] = v
 			}
 			nb := storedNotebook(t, meta, map[string]interface{}{"title": tc.title})
-			if nb.Name() != tc.want || nb.PlainName() != tc.wantPlain || nb.Summary() != "About kitchens." {
-				t.Errorf("called %q (plainly %q) about %q", nb.Name(), nb.PlainName(), nb.Summary())
+			if nb.Name() != tc.want || nb.Summary() != "About kitchens." {
+				t.Errorf("called %q about %q", nb.Name(), nb.Summary())
 			}
 		})
 	}

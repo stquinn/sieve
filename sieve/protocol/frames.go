@@ -96,7 +96,6 @@ const (
 	TypeInkOpenOnTabletResult       = "ink-open-on-tablet-result"
 	TypeInkTranscriptDocumentResult = "ink-transcript-document-result"
 	TypeInkDescribeResult           = "ink-describe-result"
-	TypeContainerUpdated            = "container-updated"
 
 	// Workspace channel, client → server.
 	TypeCommand        = "command"
@@ -117,6 +116,7 @@ const (
 	TypeJobsChanged      = "jobs-changed"
 	TypeContainerDeleted = "container-deleted"
 	TypeContainerSaved   = "container-saved"
+	TypeContainerUpdated = "container-updated"
 	TypeInkDrawPage      = "ink-draw-page"
 	TypeDraftPasted      = "draft-pasted"
 )

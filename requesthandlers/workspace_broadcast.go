@@ -1,9 +1,14 @@
 package requesthandlers
 
 import (
+	"errors"
 	"sync"
 
+	"sieve/logger"
+	"sieve/sieve/command"
 	"sieve/sieve/domain"
+	"sieve/sieve/editor"
+	"sieve/sieve/ink"
 	"sieve/sieve/protocol"
 )
 
@@ -15,6 +20,28 @@ type JobsSource interface {
 	Active() []domain.JobInfo
 	Queued() []domain.JobInfo
 }
+
+// ContainerSource answers the container a uuid names, in the library open now.
+// sieve.ServiceProvider implements it.
+type ContainerSource interface {
+	Container(uuid string) (domain.Container, error)
+}
+
+// ownAttrs is a container that holds facts of itself apart from its blocks: a
+// notebook.
+type ownAttrs interface {
+	Facts() map[string]interface{}
+}
+
+// The ports WorkspaceBroadcast is handed for. An optional one is found by a type
+// assertion where it is read, which a method that drifts fails in silence.
+var (
+	_ editor.ContainerSavedNotifier  = (*WorkspaceBroadcast)(nil)
+	_ editor.ContainerUpdateListener = (*WorkspaceBroadcast)(nil)
+	_ editor.ChatListener            = (*WorkspaceBroadcast)(nil)
+	_ ink.Invalidator                = (*WorkspaceBroadcast)(nil)
+	_ command.NotesInvalidator       = (*WorkspaceBroadcast)(nil)
+)
 
 // WorkspaceBroadcast is the push side of the workspace wire: a frame handed to
 // it reaches EVERY connected workspace socket, which is what a UI-wide signal
@@ -31,6 +58,9 @@ type WorkspaceBroadcast struct {
 	// construction by the composition root; a nil jobs (e.g. in a test that
 	// never wires one) simply composes an empty snapshot.
 	jobs JobsSource
+	// containers is read whenever a container-updated frame is composed; nil
+	// composes none.
+	containers ContainerSource
 	// requests asks one of these sockets' clients for something and waits for its answer.
 	requests *WorkspaceRequests
 
@@ -41,15 +71,16 @@ type WorkspaceBroadcast struct {
 }
 
 // NewWorkspaceBroadcast returns an empty fan-out wired to jobs (nil is valid —
-// jobsFrame composes an empty snapshot). One instance is shared by the whole
+// jobsFrame composes an empty snapshot) and to containers (nil is valid —
+// ContainerUpdated sends nothing). One instance is shared by the whole
 // app: the WS handler fills it as sockets connect, and everything with news to
 // push holds it. jobs is a constructor parameter, not a post-construction
 // setter, because it is read from socket goroutines (jobsFrame on connect,
 // PushJobs on every transition) and the composition root sets it exactly once,
 // before any socket can dial in — a mutable exported field would let a caller
 // reassign it after sockets are already reading it.
-func NewWorkspaceBroadcast(jobs JobsSource) *WorkspaceBroadcast {
-	b := &WorkspaceBroadcast{jobs: jobs, conns: make(map[*wsConn]uint64)}
+func NewWorkspaceBroadcast(jobs JobsSource, containers ContainerSource) *WorkspaceBroadcast {
+	b := &WorkspaceBroadcast{jobs: jobs, containers: containers, conns: make(map[*wsConn]uint64)}
 	b.requests = newWorkspaceRequests(b)
 	return b
 }
@@ -136,16 +167,10 @@ func (b *WorkspaceBroadcast) InkChanged() {
 }
 
 // ChatsChanged tells every workspace socket that the set of chats, or a chat's
-// name, changed: what the sidebar's Chats item shows is stale.
+// name, changed: what the sidebar's Chats item shows is stale. It satisfies
+// editor.ChatListener.
 func (b *WorkspaceBroadcast) ChatsChanged() {
 	b.Invalidate(protocol.TopicChats)
-}
-
-// ChatNamed satisfies editor.ChatListener: a chat's name is on the Chats item
-// and on its tab, so both views are stale.
-func (b *WorkspaceBroadcast) ChatNamed(string, string) {
-	b.Invalidate(protocol.TopicChats)
-	b.Invalidate(protocol.TopicSession)
 }
 
 // ChatAsked satisfies editor.ChatListener: the Chats item lists chats newest
@@ -154,7 +179,8 @@ func (b *WorkspaceBroadcast) ChatAsked(string) {
 	b.Invalidate(protocol.TopicChats)
 }
 
-// SessionChanged satisfies ink.Invalidator: the session's tabs changed.
+// SessionChanged satisfies ink.Invalidator and editor.ChatListener: the
+// session's tabs, or what the Meta panel shows of the active one, changed.
 func (b *WorkspaceBroadcast) SessionChanged() {
 	b.Invalidate(protocol.TopicSession)
 }
@@ -173,6 +199,29 @@ func (b *WorkspaceBroadcast) ContainerDeleted(uuid string) {
 // reaches this fan-out without naming it.
 func (b *WorkspaceBroadcast) ContainerSaved(uuid string, version int) {
 	b.Send(protocol.NewContainerSavedFrame(uuid, version))
+}
+
+// ContainerUpdated tells every workspace socket what container uuid now is, read
+// from the store — see protocol.ContainerUpdatedFrame. A uuid that names no
+// stored container sends nothing. It satisfies editor.ContainerUpdateListener
+// and ink.Invalidator, and is what every writer that changes a container's kind,
+// name, summary or own attrs calls.
+func (b *WorkspaceBroadcast) ContainerUpdated(uuid string) {
+	if b.containers == nil {
+		return
+	}
+	c, err := b.containers.Container(uuid)
+	if err != nil {
+		if !errors.Is(err, domain.ErrNotContainer) {
+			logger.Warn("workspace: container-updated not sent", "uuid", uuid, "err", err.Error())
+		}
+		return
+	}
+	var attrs map[string]interface{}
+	if own, ok := c.(ownAttrs); ok {
+		attrs = own.Facts()
+	}
+	b.Send(protocol.NewContainerUpdatedFrame(c, attrs))
 }
 
 // jobsFrame composes the current snapshot. It is the ONE composition, so the

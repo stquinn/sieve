@@ -13,24 +13,37 @@ import (
 	"time"
 )
 
-type DocumentService struct {
-	store store.Store
+// DocumentFormat is what a document needs of the format its body is written in.
+// block.DocumentCodec implements it.
+type DocumentFormat interface {
+	// Deserialize reads a document's body into its blocks, in order. It is a
+	// pure parse: it mints no id and migrates nothing.
+	Deserialize(markdown string) ([]domain.SieveBlock, error)
 }
 
-func NewDocumentService(st store.Store) (*DocumentService, error) {
+// DocumentService owns every store.TypeDocument storable: the buffers of the
+// WorkingCopy and the notes of the Library.
+type DocumentService struct {
+	store  store.Store
+	format DocumentFormat
+}
+
+// NewDocumentService prepares the Library and the WorkingCopy and builds the
+// service; format reads each document's body into its blocks.
+func NewDocumentService(st store.Store, format DocumentFormat) (*DocumentService, error) {
 	if err := st.PrepareCategory(domain.LibraryCategory); err != nil {
 		return nil, err
 	}
 	if err := st.PrepareCategory(domain.WorkingCopy); err != nil {
 		return nil, err
 	}
-	return &DocumentService{store: st}, nil
+	return &DocumentService{store: st, format: format}, nil
 }
 
-// documentFromStoreable is the wall between documents and every other
-// MetaStorable: anything not of type document is domain.ErrNotADocument, in every
-// category, because the category alone does not say what a body holds.
-func (ds *DocumentService) documentFromStoreable(item store.MetaStorable) (domain.Document, error) {
+// open is the wall between documents and every other MetaStorable: anything not
+// of type document is domain.ErrNotADocument, in every category, because the
+// category alone does not say what a body holds.
+func (ds *DocumentService) open(item store.MetaStorable) (domain.Document, error) {
 	if item == nil {
 		return nil, fmt.Errorf("Nill MetaStoreable not allowed")
 	}
@@ -38,31 +51,29 @@ func (ds *DocumentService) documentFromStoreable(item store.MetaStorable) (domai
 		return nil, fmt.Errorf("%w: %s has type %q", domain.ErrNotADocument, item.Key(), item.Type())
 	}
 	if item.Category().Key == domain.LibraryCategory.Key {
-		result := domain.NewNote(item)
+		result := domain.NewNote(item, ds.format.Deserialize)
 		return result, nil
 	}
 	if item.Category().Key == domain.WorkingCopy.Key {
-		result := domain.NewBuffer(item)
+		result := domain.NewBuffer(item, ds.format.Deserialize)
 		return result, nil
 	}
 	return nil, fmt.Errorf("Unsupported MetaStoreable type %s", item.Category().Key)
 }
 
-// LoadByUUID retrieves a document by its UUID metadata field. This is O(n)
-// over both categories — use sparingly (bridge operations, not hot paths).
-// The scan skips version loading for performance; a targeted Load is issued
-// only for the matched document so Versions() returns the full history.
+// LoadByUUID retrieves the document uuid names. A uuid the store holds nothing
+// under, or nothing with a .meta, is domain.ErrNotContainer; a storable of
+// another type is domain.ErrNotADocument.
 func (ds *DocumentService) LoadByUUID(uuid string) (domain.Document, error) {
-
 	storable, err := ds.store.LoadByUUID(uuid)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %s: %v", domain.ErrNotContainer, uuid, err)
 	}
 	ms, ok := storable.(store.MetaStorable)
 	if !ok {
-		return nil, fmt.Errorf("document: LoadByUUID %s: not MetaStorable", uuid)
+		return nil, fmt.Errorf("%w: %s: not MetaStorable", domain.ErrNotContainer, uuid)
 	}
-	return ds.documentFromStoreable(ms)
+	return ds.open(ms)
 }
 
 // Save persists the current state of n. The Store bumps the version and
@@ -77,7 +88,7 @@ func (ds *DocumentService) Save(n domain.Document) (domain.Document, error) {
 	if !ok {
 		return nil, fmt.Errorf("document: save: not MetaStorable")
 	}
-	doc, err := ds.documentFromStoreable(ms)
+	doc, err := ds.open(ms)
 	if err != nil {
 		return nil, err
 	}
@@ -197,7 +208,7 @@ func (ds *DocumentService) SaveMeta(n domain.Document) (domain.Document, error) 
 	if err != nil {
 		return nil, err
 	}
-	return ds.documentFromStoreable(ms)
+	return ds.open(ms)
 }
 
 // AttachAsset attaches an asset Storable to the note and saves it.
@@ -212,38 +223,6 @@ func (ds *DocumentService) IncrementFocusCount(n domain.Document) (domain.Docume
 	meta := n.Meta()
 	meta.SetFocusCount(meta.FocusCount() + 1)
 	return ds.SaveMeta(n)
-}
-
-// RefreshTabStatus re-derives each open document tab's presentation fields
-// (Kind, Status, DisplayName, UserIntent) from the live document, so a tab whose buffer was
-// filed (buffer→note, which happens asynchronously on close) reflects the new
-// state on the very next render. The stored session values are only a startup
-// snapshot; the backend document is the source of truth. A tab that shows no
-// document, and one whose document no longer loads, keeps its stored values. The input
-// slice is not mutated — a refreshed copy is returned.
-func (ds *DocumentService) RefreshTabStatus(tabs []domain.Tab) []domain.Tab {
-	out := make([]domain.Tab, len(tabs))
-	copy(out, tabs)
-	for i := range out {
-		if !out[i].IsDocument() {
-			continue
-		}
-		doc, err := ds.LoadByUUID(out[i].ID)
-		if err != nil {
-			continue // unknown/deleted — keep the stored snapshot
-		}
-		out[i].Kind = string(doc.Kind())
-		out[i].Status = doc.Kind().FiledStatus()
-		if dn := doc.Meta().DisplayName(); dn != "" {
-			out[i].DisplayName = dn
-		}
-		if ui := doc.Meta().UserIntent(); ui != nil {
-			out[i].UserIntent = *ui
-		} else {
-			out[i].UserIntent = ""
-		}
-	}
-	return out
 }
 
 // UpdateAiMetadata applies an AI filing recommendation to the document metadata and saves it.
@@ -319,7 +298,7 @@ func (ds *DocumentService) Rename(d domain.Document, name string) (domain.Docume
 		if !ok {
 			return nil, fmt.Errorf("note: document: renamed storable is not MetaStorable")
 		}
-		renamedNote := domain.NewNote(ms)
+		renamedNote := domain.NewNote(ms, ds.format.Deserialize)
 		renamedNote.Meta().SetDisplayName(name)
 		return ds.SaveMeta(renamedNote)
 	}
@@ -338,7 +317,7 @@ func (ds *DocumentService) New() (domain.Document, error) {
 	if err != nil {
 		return nil, fmt.Errorf("document: new: %w", err)
 	}
-	return domain.NewBuffer(s), nil
+	return domain.NewBuffer(s, ds.format.Deserialize), nil
 }
 
 func (ds *DocumentService) NewFolder(folderName string) error {
@@ -392,7 +371,7 @@ func (ds *DocumentService) File(b domain.Document) (domain.Document, error) {
 	if !ok {
 		return nil, fmt.Errorf("buffer: file: moved storable is not MetaStorable")
 	}
-	return domain.NewNote(ms), nil
+	return domain.NewNote(ms, ds.format.Deserialize), nil
 }
 
 // List returns the LibraryCategory tree as a []NoteEntry (the same projection used
@@ -445,7 +424,7 @@ func (ds *DocumentService) Move(n domain.Document, folderName string) (domain.Do
 	if !ok {
 		return nil, fmt.Errorf("buffer: file: moved storable is not MetaStorable")
 	}
-	return domain.NewNote(ms), nil
+	return domain.NewNote(ms, ds.format.Deserialize), nil
 }
 
 // Count returns the number of notes in the LibraryCategory.

@@ -20,6 +20,7 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
+	"sieve/sieve/editor"
 	"sieve/sieve/ink"
 	"sieve/sieve/protocol"
 	"sieve/sieve/services"
@@ -659,30 +660,6 @@ func TestWS_Notebook_LoadsItsPagesAndRefusesEdits(t *testing.T) {
 	}
 }
 
-// A notebook saved by its own service while a tab has it open reaches that tab as the container
-// updated: its name and its own facts, naming no block.
-func TestWS_Notebook_ASaveReachesTheOpenSocket(t *testing.T) {
-	srv, sp, _, _ := newWsTestServer(t)
-	nb := newNotebookOnWire(t, sp)
-
-	conn := dialWS(t, srv, nb.UUID())
-	send(t, conn, `{"type":"load","opId":"op-load"}`)
-	readUntil(t, conn, protocol.TypeLoadContent, 2*time.Second)
-
-	facts := nb.Facts()
-	facts["title"] = "Kitchen"
-	nb.Rebuild(facts, nb.Entries())
-	if _, err := sp.Notebooks.Save(nb); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	frame := readUntil(t, conn, protocol.TypeContainerUpdated, 2*time.Second)
-	attrs, _ := frame["attrs"].(map[string]interface{})
-	if _, named := frame["id"]; named || frame["name"] != "Kitchen" || attrs["title"] != "Kitchen" {
-		t.Errorf("container-updated = %v, want the notebook named by its saved title, with it among its own facts", frame)
-	}
-	closeAndSettle(conn)
-}
-
 // chatRunner is a CLI runner standing in for a model: each run is answer, whose result is the
 // run's final message, and a run is counted when it starts.
 type chatRunner struct {
@@ -861,4 +838,95 @@ func TestWS_Chat_ARetryRerunsAFailedExchange(t *testing.T) {
 		t.Errorf("the model ran %d times, want 2", runs)
 	}
 	closeAndSettle(conn)
+}
+
+// One assembly answers the load of every container: a document, in either mode, from what it holds
+// as stored; a chat, a notebook and a node from the session the editor opens. Each answer carries
+// what its container has and nothing it lacks — a chat no version, a node no name, only a notebook
+// attrs, only a document a body — and a notebook with neither a name nor a title is called
+// domain.UntitledNotebook.
+func TestDocumentContent_OneAnswerForEveryContainer(t *testing.T) {
+	block.RegisterProcessor(&processors.ProseProcessor{})
+	_, sp, _, buffer := newWsTestServer(t)
+	seedBody(t, sp, buffer, "hello from disk")
+	stored, err := sp.Documents.LoadByUUID(buffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := sp.Documents.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw.SetBody([]byte("# Raw\n"))
+	raw.Meta().SetMode("markdown")
+	if raw, err = sp.Documents.Save(raw); err != nil {
+		t.Fatal(err)
+	}
+
+	chat, err := sp.Chats.Create("Planning")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nb := newNotebookOnWire(t, sp)
+	untitled, err := sp.Notebooks.Create(func(string) map[string]interface{} { return map[string]interface{}{"title": ""} })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const node = "019a0000-0000-7000-8000-00000000a0de"
+	nodeURI := domain.NewContainerAddress(node).String()
+	sp.Editor.SetNodes(editor.NewRouter(&stubSource{nodes: map[string]domain.NodeDescriptor{
+		nodeURI: {URI: nodeURI, ID: node, Kind: "test-node", Title: "A node", Attrs: map[string]interface{}{"content": "x"}},
+	}}))
+
+	document := map[string]interface{}{"find": true, "replace": true, "spell-check": true}
+	readOnly := map[string]interface{}{"find": true, "replace": false, "spell-check": false}
+	for _, tc := range []struct {
+		name string
+		uuid string
+		want map[string]interface{}
+	}{
+		{"a buffer in wysiwyg", buffer, map[string]interface{}{
+			"body": "hello from disk", "mode": "wysiwyg", "uuid": buffer, "kind": "buffer", "name": stored.Name(),
+			"scroll": 0.0, "version": float64(stored.Version()), "blocks": 1, "abilities": document}},
+		{"a buffer in markdown", raw.UUID(), map[string]interface{}{
+			"body": "# Raw\n", "mode": "markdown", "uuid": raw.UUID(), "kind": "buffer", "name": raw.Name(),
+			"scroll": 0.0, "version": float64(raw.Version())}},
+		{"a chat", chat.UUID(), map[string]interface{}{
+			"body": "", "mode": "wysiwyg", "uuid": chat.UUID(), "kind": domain.ChatKind, "name": "Planning",
+			"scroll": 0.0, "version": 0.0, "abilities": readOnly}},
+		{"a notebook", nb.UUID(), map[string]interface{}{
+			"body": "", "mode": "wysiwyg", "uuid": nb.UUID(), "kind": domain.NotebookKind, "name": "Ideas",
+			"scroll": 0.0, "version": float64(nb.Version()), "blocks": 1, "attrs": map[string]interface{}{"id": nb.UUID(), "note": map[string]interface{}{}, "title": "Ideas"},
+			"abilities": readOnly}},
+		{"a notebook with neither a name nor a title", untitled.UUID(), map[string]interface{}{
+			"body": "", "mode": "wysiwyg", "uuid": untitled.UUID(), "kind": domain.NotebookKind, "name": domain.UntitledNotebook,
+			"scroll": 0.0, "version": float64(untitled.Version()), "attrs": map[string]interface{}{"id": untitled.UUID(), "note": map[string]interface{}{}, "title": ""},
+			"abilities": readOnly}},
+		{"a node", node, map[string]interface{}{
+			"body": "", "mode": "wysiwyg", "uuid": node, "kind": "test-node",
+			"scroll": 0.0, "version": 0.0, "blocks": 1, "abilities": map[string]interface{}{"find": false, "replace": false, "spell-check": false}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			content, ok := documentContent{sp: sp}.read(tc.uuid)
+			if !ok {
+				t.Fatal("nothing was read")
+			}
+			encoded, err := json.Marshal(content)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got map[string]interface{}
+			if err := json.Unmarshal(encoded, &got); err != nil {
+				t.Fatal(err)
+			}
+			if blocks, ok := got["blocks"].([]interface{}); ok {
+				got["blocks"] = len(blocks)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("answered %s\nwant      %v", encoded, tc.want)
+			}
+		})
+	}
 }

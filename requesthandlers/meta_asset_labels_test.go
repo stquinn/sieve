@@ -236,7 +236,7 @@ func TestDeleteAsset_refusesHeldRemovesUnused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs)
+	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -332,7 +332,7 @@ func TestNotebookAssets_AreHeldByTheNotebookOrItsPage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs)
+	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -340,10 +340,15 @@ func TestNotebookAssets_AreHeldByTheNotebookOrItsPage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewNotebookService: %v", err)
 	}
+	chats, err := services.NewChatService(fs, block.NewChatCodec(block.GlobalRegistry()))
+	if err != nil {
+		t.Fatalf("NewChatService: %v", err)
+	}
 	block.RegisterProcessor(ink.NewInkPageKind())
 	assets := services.NewAssetService(fs, "")
 	es := editor.NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
 	es.SetNotebooks(notebooks)
+	es.SetContainers(services.NewContainers(fs, ds, chats, notebooks))
 	t.Cleanup(es.CloseAll)
 	h := &MetaHandler{ServiceProvider: &sieve.ServiceProvider{Documents: ds, Assets: assets, Editor: es}, EmitNotesChanged: func() {}}
 	r := chi.NewRouter()

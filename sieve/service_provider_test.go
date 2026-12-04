@@ -52,7 +52,7 @@ func registrationReady(t *testing.T) *ServiceProvider {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	documents, err := services.NewDocumentService(fs)
+	documents, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}

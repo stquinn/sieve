@@ -26,16 +26,11 @@ func (h *TabHandler) handleTabs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	session := h.ServiceProvider.State.LoadSession()
-	// Re-derive each tab's filed status / display name from the live document so a
-	// buffer that was filed (buffer→note, asynchronously on close) shows the filed
-	// icon on this render. The stored session Status is only a startup snapshot.
-	if h.ServiceProvider.Documents != nil {
-		session.Tabs = h.ServiceProvider.Documents.RefreshTabStatus(session.Tabs)
-	}
-	// A chat is called by its first question, which a save writes after its tab
-	// was made, so its tab's name is read from the chat.
-	if h.ServiceProvider.Chats != nil {
-		session.Tabs = h.ServiceProvider.Chats.RefreshTabNames(session.Tabs)
+	// A tab's name, kind and a document's filed status are read from its
+	// container as stored now: the session holds only what they were when the
+	// tab was last saved.
+	if h.ServiceProvider.Containers != nil {
+		session.Tabs = h.ServiceProvider.Containers.RefreshTabs(session.Tabs)
 	}
 	if err := h.Tmpl.ExecuteTemplate(w, "tabbar.html", session); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

@@ -12,7 +12,7 @@ import (
 
 // ContainerLeaves answers what inside one container is named {leaf}, for every
 // leaf the grammar admits: a block uuid, a block's declared alias, or an asset
-// key.
+// key; and it describes the container itself (ContainerNode).
 //
 // The answer is always a LOOKUP, never an inference from the leaf string — the
 // three vocabularies are not distinguishable by shape, so each index is offered
@@ -116,6 +116,23 @@ func (c *ContainerLeaves) ownedAssets() []store.AssetStorable {
 		}
 	}
 	return assets
+}
+
+// ContainerNode describes the container at container grain, from what every
+// container answers: its id, kind, name as title and summary, the library root
+// its storable sits under, and the files kept beside it (AssetList). Its URI is
+// the address, pin and all. Body and Attrs are left empty: what the container
+// reads as text, and any attrs of its own, are its kind's to add.
+func (c *ContainerLeaves) ContainerNode(container domain.Container) domain.NodeDescriptor {
+	return domain.NodeDescriptor{
+		URI:     c.addr.String(),
+		ID:      container.UUID(),
+		Kind:    container.ContainerKind(),
+		Title:   container.Name(),
+		Summary: container.Summary(),
+		Root:    c.owner.Root(),
+		Assets:  c.AssetList(),
+	}
 }
 
 // AssetList lists the container's assets for its container-grain node, ordered

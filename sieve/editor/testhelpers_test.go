@@ -30,7 +30,7 @@ func newTestDocumentService(t *testing.T) (*services.DocumentService, *filestore
 		t.Fatalf("NewFileStore: %v", err)
 	}
 
-	ds, err := services.NewDocumentService(fs)
+	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -141,6 +141,7 @@ func newChatEditor(t *testing.T, answer func(ex domain.Exchange, input string) (
 	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
 	es.SetChats(chats)
 	es.SetNotebooks(notebooks)
+	es.SetContainers(services.NewContainers(fs, ds, chats, notebooks))
 	t.Cleanup(es.CloseAll)
 
 	state, err := services.NewStateService(fs, "", nil)

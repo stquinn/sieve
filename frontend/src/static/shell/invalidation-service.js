@@ -1,7 +1,7 @@
 // @ts-check
 // invalidation-service.js — InvalidationService: the workspace channel's push
 // tenant. It claims the server-INITIATED frames `invalidate`, `jobs-changed`,
-// `container-deleted` and `container-saved`, and re-publishes each as a
+// `container-deleted`, `container-saved` and `container-updated`, and re-publishes each as a
 // page-global DOM event on `document`. DOM events rather than registered
 // listeners because htmx views subscribe to these through `hx-trigger`, and htmx
 // listens for real DOM events and nothing else. It re-dispatches; it never acts,
@@ -15,6 +15,7 @@ const PUSH_FRAMES = Object.freeze([
   WorkspaceFrame.JOBS_CHANGED,
   WorkspaceFrame.CONTAINER_DELETED,
   WorkspaceFrame.CONTAINER_SAVED,
+  WorkspaceFrame.CONTAINER_UPDATED,
 ])
 
 /**
@@ -75,6 +76,10 @@ export class InvalidationService {
       if (msg.uuid) this.#publishContainerSaved(String(msg.uuid), Number(msg.version) || 0)
       return
     }
+    if (msg.type === WorkspaceFrame.CONTAINER_UPDATED) {
+      if (msg.uuid) this.#publishContainerUpdated(msg)
+      return
+    }
     if (msg.topic) this.#publishInvalidation(String(msg.topic))
   }
 
@@ -131,5 +136,22 @@ export class InvalidationService {
     this.#target.dispatchEvent(
       new CustomEvent('sieve:container-saved', { detail: { uuid: uuid, version: version }, bubbles: true }),
     )
+  }
+
+  /**
+   * Publishes what a container now is as `sieve:container-updated`, detail = the
+   * frame's fields.
+   * @param {Record<string, any>} msg
+   */
+  #publishContainerUpdated(msg) {
+    /** @type {import('../container/container-model.js').ContainerUpdate} */
+    const detail = {
+      uuid: String(msg.uuid),
+      kind: String(msg.kind || ''),
+      name: String(msg.name || ''),
+    }
+    if (msg.summary) detail.summary = String(msg.summary)
+    if (msg.attrs && typeof msg.attrs === 'object') detail.attrs = msg.attrs
+    this.#target.dispatchEvent(new CustomEvent('sieve:container-updated', { detail: detail, bubbles: true }))
   }
 }

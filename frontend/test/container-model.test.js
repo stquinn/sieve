@@ -358,7 +358,7 @@ describe('ContainerModel container attrs', () => {
   })
 })
 
-describe('ContainerModel fold — container-updated', () => {
+describe('ContainerModel — applyContainerUpdate', () => {
   const LOADED = { uuid: 'nb-1', name: 'Ideas', blocks: [{ id: 'pg1', kind: 'ink-page', attrs: {} }],
     attrs: { title: 'Ideas', note_synced_seq: 4, note: { pageAspect: 0.75 } } }
   const NO_BLOCK = { blockIds: [], orderChanged: false, replaced: [] }
@@ -387,12 +387,24 @@ describe('ContainerModel fold — container-updated', () => {
     model.applyLoad(LOADED)
     const rec = recorder()
     model.subscribe(rec)
-    model.applyFrame({ type: DocumentFrame.CONTAINER_UPDATED, ...frame })
+    model.applyContainerUpdate({ uuid: 'nb-1', kind: 'digital-note', name: '', ...frame })
     expect(model.getName()).toBe(name)
     expect(model.getAttrs()).toEqual(attrs)
     if (attrs) expect(Object.isFrozen(model.getAttrs())).toBe(true)
     expect(rec.seen.slice(1)).toEqual(cues)
     expect(model.getOrder()).toEqual(['pg1'])
+  })
+
+  it('ignores an update for another container, and one arriving on the document channel', () => {
+    const model = new ContainerModel('nb-1', 'digital-note')
+    model.applyLoad(LOADED)
+    const rec = recorder()
+    model.subscribe(rec)
+    model.applyContainerUpdate({ uuid: 'nb-2', kind: 'digital-note', name: 'Kitchen', attrs: { title: 'Kitchen' } })
+    model.applyFrame({ type: 'container-updated', uuid: 'nb-1', kind: 'digital-note', name: 'Kitchen' })
+    expect(model.getName()).toBe('Ideas')
+    expect(model.getAttrs()).toEqual(LOADED.attrs)
+    expect(rec.seen).toHaveLength(1)
   })
 })
 

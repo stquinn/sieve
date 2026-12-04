@@ -88,7 +88,7 @@ func (c *Contract) walkRoutes() error {
 	stub := http.NotFoundHandler()
 	requesthandlers.Registry{
 		ServiceProvider: &sieve.ServiceProvider{},
-		Broadcast:       requesthandlers.NewWorkspaceBroadcast(nil),
+		Broadcast:       requesthandlers.NewWorkspaceBroadcast(nil, nil),
 		MCP:             stub,
 		Static:          stub,
 		Index:           stub,

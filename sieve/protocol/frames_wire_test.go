@@ -10,6 +10,7 @@ import (
 
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/store"
 )
 
 // The `legacy` values below are the maps requesthandlers/ws_handler.go builds at
@@ -27,6 +28,17 @@ type wireCase struct {
 	// faithful to.
 	legacy interface{}
 }
+
+// wireContainer is a container as the contract shows it, holding nothing.
+type wireContainer struct{ uuid, kind, name, summary string }
+
+func (c wireContainer) UUID() string                { return c.uuid }
+func (c wireContainer) ContainerKind() string       { return c.kind }
+func (c wireContainer) Name() string                { return c.name }
+func (c wireContainer) Summary() string             { return c.summary }
+func (c wireContainer) Blocks() []domain.SieveBlock { return nil }
+func (c wireContainer) Assets() []store.Storable    { return nil }
+func (c wireContainer) Version() int                { return 0 }
 
 func outboundWireCases() []wireCase {
 	attrs := map[string]interface{}{"status": "done", "source": "x = 1"}
@@ -190,21 +202,6 @@ func outboundWireCases() []wireCase {
 				Blocks: []block.FrontendBlock{{ID: "c-1", Kind: "code", Attrs: map[string]interface{}{"source": "x"}}},
 			}),
 			golden: `{"type":"load-content","body":"","mode":"wysiwyg","uuid":"c-1","kind":"code","name":"a snippet","scroll":0,"version":3,"blocks":[{"id":"c-1","kind":"code","attrs":{"source":"x"}}]}`,
-		},
-		{
-			// A container is told whole: its name and its own attrs.
-			name:    "container-updated",
-			channel: ChannelDocument,
-			frame:   NewContainerUpdatedFrame("Kitchen extension planning", map[string]interface{}{"title": "Kitchen", "note_synced_seq": 5}),
-			golden:  `{"type":"container-updated","name":"Kitchen extension planning","attrs":{"note_synced_seq":5,"title":"Kitchen"}}`,
-		},
-		{
-			// A container that has no own attrs says none, and one with no name an
-			// empty name.
-			name:    "container-updated of a container with no attrs and no name",
-			channel: ChannelDocument,
-			frame:   NewContainerUpdatedFrame("", nil),
-			golden:  `{"type":"container-updated","name":""}`,
 		},
 		{
 			// A chat says what can be done with its text: found in, never rewritten.
@@ -548,6 +545,22 @@ func outboundWireCases() []wireCase {
 			channel: ChannelWorkspace,
 			frame:   NewContainerSavedFrame("0198f3c1-1b2a-7000-8000-000000000001", 7),
 			golden:  `{"type":"container-saved","uuid":"0198f3c1-1b2a-7000-8000-000000000001","version":7}`,
+		},
+		{
+			// A container is told whole, by its uuid: its kind, name, summary and own attrs.
+			name:    "container-updated",
+			channel: ChannelWorkspace,
+			frame: NewContainerUpdatedFrame(wireContainer{"0198f3c1-1b2a-7000-8000-000000000001", domain.NotebookKind, "Kitchen extension planning", "Where the units go."},
+				map[string]interface{}{"title": "Kitchen", "note_synced_seq": 5}),
+			golden: `{"type":"container-updated","uuid":"0198f3c1-1b2a-7000-8000-000000000001","kind":"digital-note",` +
+				`"name":"Kitchen extension planning","summary":"Where the units go.","attrs":{"note_synced_seq":5,"title":"Kitchen"}}`,
+		},
+		{
+			// A container with no own attrs and no summary says none, and one with no name an empty name.
+			name:    "container-updated of a container with no attrs, summary or name",
+			channel: ChannelWorkspace,
+			frame:   NewContainerUpdatedFrame(wireContainer{"0198f3c1-1b2a-7000-8000-000000000002", domain.ChatKind, "", ""}, nil),
+			golden:  `{"type":"container-updated","uuid":"0198f3c1-1b2a-7000-8000-000000000002","kind":"chat","name":""}`,
 		},
 		{
 			name:    "ink-draw-page",

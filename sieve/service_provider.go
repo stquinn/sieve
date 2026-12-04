@@ -1,6 +1,7 @@
 package sieve
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -27,6 +28,7 @@ type ServiceProvider struct {
 	Documents   *services.DocumentService
 	Notebooks   *services.NotebookService
 	Chats       *services.ChatService
+	Containers  *services.Containers // which container a uuid names, whatever its kind
 	Nodes       *editor.Router
 	Search      domain.SearchService // what every consumer that finds things is handed: the Router, as the port
 	Assets      *services.AssetService
@@ -66,6 +68,16 @@ type ServiceProvider struct {
 	InkNamer *ink.NoteNamer
 	// ChatNamer names the chats.
 	ChatNamer *editor.ChatNamer
+}
+
+// Container is the container uuid names in the library open now
+// (services.Containers.Load); domain.ErrNotContainer while no library is open.
+func (s *ServiceProvider) Container(uuid string) (domain.Container, error) {
+	containers := s.Containers
+	if containers == nil {
+		return nil, fmt.Errorf("%w: %s: no library is open", domain.ErrNotContainer, uuid)
+	}
+	return containers.Load(uuid)
 }
 
 // InkRadio is the radio Ink dials: the TCP companion at settings.TCP when one is set, otherwise
@@ -193,6 +205,7 @@ var (
 	_ block.StatePort                  = (*services.StateService)(nil)
 	_ block.LinkPreviewPort            = (*services.LinkPreviewService)(nil)
 	_ block.PlantumlPort               = (*services.PlantumlService)(nil)
+	_ services.DocumentFormat          = (*block.DocumentCodec)(nil)
 	_ services.ChatFormat              = (*block.ChatCodec)(nil)
 	_ services.NotebookFormat          = (*block.NotebookCodec)(nil)
 	_ services.ContainerChangeListener = (*editor.EditorService)(nil)
@@ -204,6 +217,7 @@ var (
 	_ domain.ContainerNamer            = (*ink.NoteNamer)(nil)
 	_ domain.ContainerNamer            = (*editor.EditorService)(nil)
 	_ command.DocumentFiler            = (*editor.EditorService)(nil)
+	_ editor.ChatNameListener          = (*editor.EditorService)(nil)
 	_ ai.MCPEndpoint                   = (*mcp.Server)(nil)
 	_ mcp.AnswerVocabulary             = block.Registry{}
 	_ mcp.AnswerWriter                 = (*editor.EditorService)(nil)
@@ -218,7 +232,7 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	s.Store = store
 	var err error
 
-	s.Documents, err = services.NewDocumentService(store)
+	s.Documents, err = services.NewDocumentService(store, block.NewDocumentCodec(block.GlobalRegistry()))
 	if err != nil {
 		logger.Error("buffers init failed", "err", err)
 		return
@@ -233,6 +247,7 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 		logger.Error("chats init failed", "err", err)
 		return
 	}
+	s.Containers = services.NewContainers(store, s.Documents, s.Chats, s.Notebooks)
 	// The Router: address → NodeDescriptor, and the one search. MCP get_by_uri
 	// reaches through this same Router. Its sources are registered once the ink
 	// service exists (RegisterNodeSources).
@@ -279,6 +294,7 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	s.Editor.SetServices(s.BlockServices())
 	s.Editor.SetChats(s.Chats)
 	s.Editor.SetNotebooks(s.Notebooks)
+	s.Editor.SetContainers(s.Containers)
 	s.Editor.SetNodes(s.Nodes)
 	s.Notebooks.SetChangeListener(s.Editor)
 	s.Ink.SetChangeListener(s.Editor)

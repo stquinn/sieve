@@ -73,11 +73,11 @@ func (r notebookRig) notebook(edit notebookEdit) *domain.Notebook {
 // they then stand.
 type notebookEdit = func(r notebookRig, facts map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock
 
-// told is change as one line.
-func (r notebookRig) told(change NotebookChange) string {
+// told is change, told by shadow, as one line.
+func (r notebookRig) told(shadow *ShadowNotebook, change NotebookChange) string {
 	switch change.Kind {
 	case NotebookItselfChanged:
-		return fmt.Sprint("itself ", change.Name, " titled ", change.Facts["title"])
+		return fmt.Sprint("itself ", shadow.Name(), " titled ", shadow.Facts()["title"])
 	case NotebookPageRemoved:
 		return "removed " + change.PageID
 	case NotebookPageCreated:
@@ -152,7 +152,7 @@ func TestShadowNotebook_AdoptTellsWhatChanged(t *testing.T) {
 			}
 			var heard []string
 			for _, change := range changes {
-				heard = append(heard, rig.told(change))
+				heard = append(heard, rig.told(shadow, change))
 			}
 			if !slices.Equal(heard, tc.want) {
 				t.Errorf("told %q, want %q", heard, tc.want)
@@ -161,8 +161,8 @@ func TestShadowNotebook_AdoptTellsWhatChanged(t *testing.T) {
 			for _, page := range adopted.Pages() {
 				ids = append(ids, page.ID)
 			}
-			if !slices.Equal(shadow.BlockIDs(), ids) || shadow.Name() != adopted.PlainName() || shadow.Facts()["title"] != adopted.Title() {
-				t.Errorf("holds %v called %q, want %v called %q", shadow.BlockIDs(), shadow.Name(), ids, adopted.PlainName())
+			if !slices.Equal(shadow.BlockIDs(), ids) || shadow.Name() != adopted.Name() || shadow.Facts()["title"] != adopted.Title() {
+				t.Errorf("holds %v called %q, want %v called %q", shadow.BlockIDs(), shadow.Name(), ids, adopted.Name())
 			}
 		})
 	}

@@ -42,7 +42,7 @@ func filingDocs(t *testing.T) *services.DocumentService {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	docs, err := services.NewDocumentService(fs)
+	docs, err := services.NewDocumentService(fs, unparsedFormat{})
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -360,4 +360,12 @@ func TestMetadataCommand_NamesEachRegisteredKindAndRefusesKindWithNone(t *testin
 			}
 		})
 	}
+}
+
+// unparsedFormat is the document format of a test that reads no document's
+// blocks: it parses nothing, so a document read for its blocks holds none.
+type unparsedFormat struct{}
+
+func (unparsedFormat) Deserialize(string) ([]domain.SieveBlock, error) {
+	return nil, errors.New("unparsedFormat: this test reads no document's blocks")
 }

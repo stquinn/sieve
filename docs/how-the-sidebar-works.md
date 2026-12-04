@@ -68,10 +68,10 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   untitled chat through `ChatService` and opens it in a tab. It is also File › New Chat,
   `Mod+Shift+N`, through `window.sieveWorkspace.newChat()`.
 - It refetches ONLY itself, on the `chats` topic, which is raised when a chat is created
-  (`ChatHandler`), deleted (`ChatHandler`) or called something else
-  (`WorkspaceBroadcast.ChatNamed`, which `EditorService` calls after a chat's save and `ChatNamer`
-  after a description or a rename, and which also raises `session`, because the chat's tab is
-  named by it).
+  (`ChatHandler`), deleted (`ChatHandler`) or called something else (`EditorService.ChatNamed`,
+  which `EditorService` calls after a chat's save and `ChatNamer` after a description or a rename:
+  it raises `chats` and `session`, the Meta panel describing the chat, and tells the workspace
+  what the chat now is, below).
 - A chat's tab is kind `chat`, is named by `domain.Chat.Name`, and carries a CHAT tag before the
   name, in the icon's place: small, mono, in `--theme-accentTeal`, on no pill. A chat is
   never a buffer: closing its tab files nothing, and it has no keep or trash intent.
@@ -115,3 +115,19 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   deletion) raises `session` or `notes`, on which the whole tree already re-renders — a trigger of
   its own would fetch it twice. `GET /ui/views/sidebar/buffers` serves the item alone.
 - Styles: `.buffers-tree*`.
+
+## How a new name reaches a tab
+
+A container whose kind, name, summary or own attrs change is told to every workspace socket as
+`container-updated` (`protocol.ContainerUpdatedFrame`), read from the store by
+`WorkspaceBroadcast.ContainerUpdated`, which is called for a document renamed (`NoteHandler`) or
+filed (the end of a filing job, `EditorService`), a chat named (`EditorService.ChatNamed`), and a
+notebook renamed or described (`InkService`) or its own facts changing while it is open (its
+session's reload). `InvalidationService` publishes it as `sieve:container-updated`, and the
+`Workspace` hands it to the model mounted for that uuid (`ContainerModel.applyContainerUpdate`) and
+to `TabLabels` (`shell/tab-labels.js`), which sets the name on the tab `[data-tab-id]` holding that
+uuid: its `[data-tab-label]` text and its `data-ctx-name`, without fetching the strip again. An
+empty name leaves the tab as it is.
+
+The sidebar's lists do not hear it: they still refetch on the `notes`, `chats` and `ink` topics, and
+the strip and the Meta panel on `session` and `notes`, as above.

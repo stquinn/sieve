@@ -31,12 +31,16 @@ func (k DocumentKind) FiledStatus() string {
 	return "unfiled"
 }
 
+// Document is a container of markdown the person writes: a buffer, or a note
+// filed in the Library.
 type Document interface {
+	Container
 	Kind() DocumentKind
-	UUID() string
 	Slug() string
 	Body() []byte
 	SetBody(v []byte)
+	// Parse is the body's blocks, in order, or why the body will not parse.
+	Parse() ([]SieveBlock, error)
 	Meta() DocumentMeta
 	Versions() []store.VersionRef
 	Storable() store.MetaStorable

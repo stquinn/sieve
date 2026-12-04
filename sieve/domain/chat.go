@@ -45,6 +45,9 @@ func NewChat(ms store.MetaStorable, exchanges []SieveBlock) *Chat {
 // UUID is the chat's identity.
 func (c *Chat) UUID() string { return c.storable.Key() }
 
+// ContainerKind is ChatKind.
+func (c *Chat) ContainerKind() string { return ChatKind }
+
 // Title is the name the chat was given, by a person or by its description: its
 // .meta display_name; "" when it was given none.
 func (c *Chat) Title() string {
@@ -100,6 +103,15 @@ func (c *Chat) openingWords(exchange SieveBlock) string {
 	}
 	return strings.Join(words, " ")
 }
+
+// Summary is its description's summary, trimmed; "" when it has none.
+func (c *Chat) Summary() string {
+	d, _ := c.Description()
+	return strings.TrimSpace(d.Summary)
+}
+
+// Blocks are its Exchanges.
+func (c *Chat) Blocks() []SieveBlock { return c.Exchanges() }
 
 // Exchanges returns the chat's exchanges in order, as last set by SetExchanges
 // when they have not been saved. The slice is a copy; the blocks share their

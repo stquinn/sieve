@@ -290,11 +290,13 @@ func main() {
 	// wired right after: a method value naming broadcast.PushJobs, taken now
 	// that broadcast exists.
 	jobTracker := services.NewJobTracker()
-	// The workspace push, held by everything with news: the app, the request
-	// handlers, the job tracker. It outlives every socket that joins it.
-	broadcast := requesthandlers.NewWorkspaceBroadcast(jobTracker)
-	jobTracker.Notify = broadcast.PushJobs
 	serviceProvider := &sieve.ServiceProvider{Jobs: jobTracker}
+	// The workspace push, held by everything with news: the app, the request
+	// handlers, the job tracker. It outlives every socket that joins it, and
+	// reads a container through the service provider, whose library is the one
+	// open when it reads.
+	broadcast := requesthandlers.NewWorkspaceBroadcast(jobTracker, serviceProvider)
+	jobTracker.Notify = broadcast.PushJobs
 	app := NewApp(storePath, themes, broadcast, serviceProvider, libSvc)
 	// Before the router is assembled: the WS upgrade gate is built with whatever
 	// the token is at Mount time, and the app shell is rendered with it. Without a

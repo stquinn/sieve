@@ -45,10 +45,11 @@ func notebookPage(id string, attrs map[string]interface{}) domain.SieveBlock {
 // composition root registers it. Filing goes to a counting filer on a real engine.
 func newNotebookEditor(t *testing.T) (*EditorService, *services.NotebookService, string, *countingFiler) {
 	t.Helper()
-	notebooks, ds, _ := newTestNotebooks(t)
+	chats, notebooks, ds, st := newTestChats(t)
 	block.RegisterProcessor(ink.NewInkPageKind())
 	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
 	es.SetNotebooks(notebooks)
+	es.SetContainers(services.NewContainers(st, ds, chats, notebooks))
 	notebooks.SetChangeListener(es)
 	es.SetEngine(services.NewJobEngine(map[string]int{"ai": 1}, 1, services.NewJobTracker()))
 	filer := &countingFiler{seen: map[string]int{}}
@@ -74,6 +75,16 @@ func newNotebookEditor(t *testing.T) (*EditorService, *services.NotebookService,
 
 // editNotebook writes notebook uuid through notebooks as edit leaves it: edit changes the facts in
 // place and returns the pages, in order, the notebook then holds.
+// loadNotebook is notebook uuid as stored now.
+func loadNotebook(t *testing.T, notebooks *services.NotebookService, uuid string) *domain.Notebook {
+	t.Helper()
+	nb, err := notebooks.Load(uuid)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	return nb
+}
+
 func editNotebook(t *testing.T, notebooks *services.NotebookService, uuid string, edit func(facts map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock) {
 	t.Helper()
 	if _, err := notebooks.Update(uuid, func(nb *domain.Notebook) {
@@ -197,9 +208,10 @@ func TestNotebookSession_AReloadRaisesAnEventPerPageChanged(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			es, notebooks, uuid, _ := newNotebookEditor(t)
 			var heard []string
-			es.SetLifecycleListener(&mockLifecycleListener{
-				onContainer: func(_, name string, attrs map[string]interface{}) {
-					heard = append(heard, fmt.Sprint("itself ", name, " titled ", attrs["title"]))
+			(&mockLifecycleListener{
+				onContainer: func(uuid string) {
+					nb := loadNotebook(t, notebooks, uuid)
+					heard = append(heard, fmt.Sprint("itself ", nb.Name(), " titled ", nb.Facts()["title"]))
 				},
 				onUpdated: func(_, blockID string, attrs map[string]interface{}) {
 					heard = append(heard, fmt.Sprint("updated ", blockID, " ", attrs[ink.AttrTranscriptStatus]))
@@ -207,7 +219,7 @@ func TestNotebookSession_AReloadRaisesAnEventPerPageChanged(t *testing.T) {
 				onCreatedAt: func(_, blockID string, index int) { heard = append(heard, fmt.Sprint("created ", blockID, " ", index)) },
 				onRemoved:   func(_, blockID string) { heard = append(heard, "removed "+blockID) },
 				onOrder:     func(_ string, order []string) { heard = append(heard, "order "+strings.Join(order, ",")) },
-			})
+			}).hear(es)
 			if err := es.Open(uuid); err != nil {
 				t.Fatal(err)
 			}
@@ -219,8 +231,8 @@ func TestNotebookSession_AReloadRaisesAnEventPerPageChanged(t *testing.T) {
 	}
 }
 
-// A save of a notebook no session holds reaches nothing; one of an open notebook reaches it as
-// the container updated, carrying its name and its own facts, which the session then holds.
+// A save of a notebook no session holds reaches nothing; one of an open notebook is told as the
+// container updated, once the session holds what was saved.
 func TestNotebookSession_ASaveReachesOnlyTheOpenSession(t *testing.T) {
 	es, notebooks, uuid, _ := newNotebookEditor(t)
 	type pushed struct {
@@ -228,9 +240,10 @@ func TestNotebookSession_ASaveReachesOnlyTheOpenSession(t *testing.T) {
 		attrs      map[string]interface{}
 	}
 	var got []pushed
-	es.SetLifecycleListener(&mockLifecycleListener{onContainer: func(uuid, name string, attrs map[string]interface{}) {
-		got = append(got, pushed{uuid, name, attrs})
-	}})
+	(&mockLifecycleListener{onContainer: func(uuid string) {
+		name, _ := es.ContainerName(uuid)
+		got = append(got, pushed{uuid, name, es.ContainerAttrs(uuid)})
+	}}).hear(es)
 	save := func(seq int) {
 		t.Helper()
 		nb, err := notebooks.Load(uuid)
@@ -512,15 +525,15 @@ func TestNotebookSession_CloseFilesNothing(t *testing.T) {
 }
 
 // An open notebook answers what it is called: the name it was given, else its tablet's title, else
-// nothing. A write that changes the name, a rename in its .meta or a new title in its facts alike,
+// domain.UntitledNotebook. A write that changes the name, a rename in its .meta or a new title in its facts alike,
 // reaches the open session as the container updated with its new name, and one that leaves it
 // alone does not.
 func TestNotebookSession_ANewNameReachesTheOpenSession(t *testing.T) {
 	es, notebooks, uuid, _ := newNotebookEditor(t)
 	var named []string
-	es.SetLifecycleListener(&mockLifecycleListener{onContainer: func(uuid, name string, _ map[string]interface{}) {
-		named = append(named, uuid+" "+name)
-	}})
+	(&mockLifecycleListener{onContainer: func(uuid string) {
+		named = append(named, uuid+" "+loadNotebook(t, notebooks, uuid).Name())
+	}}).hear(es)
 	if _, open := es.ContainerName(uuid); open {
 		t.Error("a notebook no session holds has a name")
 	}
@@ -543,7 +556,7 @@ func TestNotebookSession_ANewNameReachesTheOpenSession(t *testing.T) {
 		facts["title"] = ""
 		return pages
 	})
-	if name, _ := es.ContainerName(uuid); name != "" || strings.Join(named, ",") != uuid+" Kitchen,"+uuid+" Ideas,"+uuid+" " {
+	if name, _ := es.ContainerName(uuid); name != domain.UntitledNotebook || strings.Join(named, ",") != uuid+" Kitchen,"+uuid+" Ideas,"+uuid+" "+domain.UntitledNotebook {
 		t.Errorf("ContainerName = %q, heard %q", name, named)
 	}
 }
@@ -563,9 +576,10 @@ func answerTexts(exchange domain.SieveBlock) []string {
 // final message. It is answered alike when the chat is closed before the answer
 // settles: what was written while it was open is kept, and the settle opens the
 // chat for the write and closes it again. The saves that follow the first
-// question name the untitled chat once, by that question's opening words, and
-// the client is told the chat by that name, with no own attrs. The end of the exchange's job is heard once, after the save that holds its
-// answer.
+// question name the untitled chat once, by that question's opening words: the
+// workspace is told the chat as it is then called, and that the views of chats
+// are stale. The end of the exchange's job is heard once, after the save that
+// holds its answer.
 func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -594,19 +608,12 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 				}
 				return "the final message", nil
 			})
-			saves := newRecordingSaves()
+			saves := newRecordingSaves().namingChats(chats)
 			es.SetSavedNotifier(saves)
 			es.SetChatAnsweredListener(saves)
 			var created []string
-			var toldMu sync.Mutex
-			var told []string
 			es.SetLifecycleListener(&mockLifecycleListener{
 				onCreated: func(_, kind, id, _ string) { created = append(created, kind+" "+id) },
-				onContainer: func(uuid, name string, attrs map[string]interface{}) {
-					toldMu.Lock()
-					defer toldMu.Unlock()
-					told = append(told, fmt.Sprint(uuid, " ", name, " attrs=", attrs != nil))
-				},
 			})
 			if err := es.Open(uuid); err != nil {
 				t.Fatalf("Open: %v", err)
@@ -633,13 +640,11 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 				t.Errorf("the chat is open: %v, want %v", open, !tc.closes)
 			}
 			if got, want := saves.namings(), []string{uuid + " What is a chat? And a turn?"}; fmt.Sprint(got) != fmt.Sprint(want) {
-				t.Errorf("the chat was named %v, want %v", got, want)
+				t.Errorf("the chat was told as %v, want %v", got, want)
 			}
-			toldMu.Lock()
-			if want := []string{uuid + " What is a chat? And a turn? attrs=false"}; !slices.Equal(told, want) {
-				t.Errorf("the client was told the chat is %q, want %q", told, want)
+			if listed := saves.listings(); listed != 1 {
+				t.Errorf("the views of chats were made stale %d times, want once", listed)
 			}
-			toldMu.Unlock()
 			// The ask is heard once; the saves that write its answer are not asks.
 			if got, want := saves.asks(), []string{uuid}; fmt.Sprint(got) != fmt.Sprint(want) {
 				t.Errorf("the chat was asked %v, want %v", got, want)
