@@ -14,7 +14,7 @@ import (
 )
 
 // NoteStaging holds the records of catch-ups not yet published, outside the library: one file
-// per digital-note container, {uuid}.jsonl in its directory, holding §4.1 lines that follow the
+// per notebook, {uuid}.jsonl in its directory, holding §4.1 lines that follow the
 // container's published log. Nothing removes a file but Drop and Resume; one left by a container
 // since deleted stays until the directory's owner removes it. It is safe for concurrent use on
 // different containers.

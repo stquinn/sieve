@@ -60,7 +60,7 @@ type SettledNoteListener interface {
 // for the settle time (domain.InkSettings.Settle) and its log has moved past the seq its stored
 // description is of, whether or not the tablet shows it live. The settle time counts from the last
 // record committed to it while the namer runs; for a note that has had none since the namer first
-// started, from when its block was last saved, the modified time of its face, which a replica
+// started, from when its notebook was last saved, the modified time of its face, which a replica
 // stamps whenever a session brings the note up to its head or ends; and from the namer's first
 // start when its face carries none. A due note is described by one job in the AI pool, at most one
 // per note at a time: the describer is shown images of its first eight pages and
@@ -197,7 +197,10 @@ func (n *NoteNamer) LogRestarted(container string, _ link.ID) {
 	if container == "" {
 		return
 	}
-	seq, _ := n.notes.noteAttrs(container)["note_synced_seq"].(int)
+	seq := 0
+	if nb := n.notes.notebookNow(container); nb != nil {
+		seq, _ = nb.Facts()["note_synced_seq"].(int)
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if !n.running {
@@ -295,11 +298,10 @@ func (n *NoteNamer) Refusal(err error) string {
 // longer held is forgotten, every due note that has settled is named, and every one due a hand-off
 // is handed on.
 func (n *NoteNamer) wake(wake uint64) {
-	faces, err := n.notes.containers.Find(KindDigitalNote, nil)
+	faces, err := n.notes.notebooks.Find(nil)
 	if err != nil {
 		logger.Error("ink: finding notes to name", "err", err.Error())
 	}
-	kind := NewDigitalNoteKind()
 	n.mu.Lock()
 	if !n.running || wake != n.wakes {
 		n.mu.Unlock()
@@ -315,9 +317,9 @@ func (n *NoteNamer) wake(wake uint64) {
 	}
 	for uuid, face := range faces {
 		_, known := n.held[uuid]
-		note := n.note(uuid, domain.NewDocumentMeta(face, nil).Modified())
-		note.seq = max(note.seq, kind.seq(face, "note_synced_seq"))
-		note.described = max(note.described, kind.DescribedSeq(face))
+		note := n.note(uuid, face.Modified())
+		note.seq = max(note.seq, face.SyncedSeq())
+		note.described = max(note.described, face.DescribedSeq())
 		if !known || !n.read {
 			note.transcribed = max(note.transcribed, note.described)
 		}

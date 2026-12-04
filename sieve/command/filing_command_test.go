@@ -281,7 +281,7 @@ func TestMetadataCommand_NamesEachRegisteredKindAndRefusesKindWithNone(t *testin
 			wantNamed: "019a0000-0000-7000-8000-0000000000aa",
 		},
 		{
-			name:    "kind with no namer (block container)",
+			name:    "a kind with no namer",
 			ctx:     Context{DocUUID: "block-1"},
 			wantErr: "/metadata: this has nothing to name",
 		},

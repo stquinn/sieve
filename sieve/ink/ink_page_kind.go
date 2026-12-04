@@ -11,7 +11,7 @@ import (
 )
 
 // KindInkPage is the block kind of one page of a Digital Note: an entry of its note.pages.
-const KindInkPage = "ink-page"
+const KindInkPage = domain.PageKind
 
 // The attrs of a page that Sieve works out from the page rather than reads from the log. The
 // replica carries them across every rebuild of the note's attrs for a page it still holds.

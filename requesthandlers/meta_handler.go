@@ -151,9 +151,11 @@ type assetViewData struct {
 	HolderID string
 }
 
-// assetIndex is what a document's blocks say about its assets, from one walk:
-// the label each is known by, and the block holding each. known is false when
-// the blocks could not be read, and nothing can then be said to be unused.
+// assetIndex is what a container's blocks say about its assets, from one walk:
+// the label each is known by, and the block holding each, the container itself
+// (a block of its uuid alone) holding one it holds rather than a block of it.
+// known is false when the blocks could not be read, and nothing can then be
+// said to be unused.
 type assetIndex struct {
 	labels  map[string]assetLabel
 	holders map[string]domain.SieveBlock
@@ -532,8 +534,9 @@ func toVersionViews(refs []store.VersionRef, uuidEnc string) []versionViewData {
 	return out
 }
 
-// indexAssets reads document uuid's current blocks once for both answers the
-// Assets tab needs.
+// indexAssets reads container uuid's current blocks once for both answers the
+// Assets tab needs, and counts as held what the container holds itself
+// (editor.EditorService.OwnHeldAssets).
 //
 // A label maps an asset's key, stem, or legacy block id to the name its block
 // knows it by: an asset that arrived without a name is keyed by a uuid (or a
@@ -551,7 +554,13 @@ func (h *MetaHandler) indexAssets(uuid string) assetIndex {
 	if err != nil {
 		return assetIndex{}
 	}
-	return h.indexBlocks(uuid, blocks)
+	idx := h.indexBlocks(uuid, blocks)
+	for _, key := range h.ServiceProvider.Editor.OwnHeldAssets(uuid) {
+		if _, held := idx.holders[key]; !held {
+			idx.holders[key] = domain.SieveBlock{ID: uuid}
+		}
+	}
+	return idx
 }
 
 // indexBlocks is indexAssets over blocks already read.

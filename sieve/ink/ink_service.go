@@ -155,7 +155,7 @@ type Companion struct {
 // open, otherwise from its container's face.
 type SyncedNote struct {
 	UUID string
-	// Name is what the note is called (DigitalNoteKind.Name); Title is the title the tablet wrote.
+	// Name is what the note is called (domain.NotebookMeta.Name); Title is the title the tablet wrote.
 	Name      string
 	Title     string
 	Pages     int
@@ -199,6 +199,9 @@ const (
 	DeleteReturns
 )
 
+// MaxNameBytes is the longest name META carries to the tablet (docs/ink-contract.md §7.3).
+const MaxNameBytes = 512
+
 // ErrNameTooLong is a name given by hand longer than MaxNameBytes.
 var ErrNameTooLong = fmt.Errorf("ink: a notebook's name is at most %d bytes", MaxNameBytes)
 
@@ -236,12 +239,12 @@ type Status struct {
 }
 
 // InkService makes this Sieve the central for SieveInk companions. While Ink is enabled it dials
-// a companion, replicates every note past this Sieve's cursor into a digital-note container,
+// a companion, replicates every note past this Sieve's cursor into a notebook,
 // follows the note shown live, and dials again whenever the link ends. While it is disabled the
 // radio is never dialled. It is safe for concurrent use.
 type InkService struct {
 	settings    *services.StateService
-	containers  *services.BlockContainerService
+	notebooks   *services.NotebookService
 	staging     *NoteStaging
 	jobs        *services.JobTracker
 	radio       radio.Radio
@@ -279,19 +282,19 @@ type InkService struct {
 	namer *NoteNamer
 	// offered is, by companion identity, the notes its last NOTES listed in this run.
 	offered map[string]map[link.ID]bool
-	// unreadable are the containers whose note a session parked, until a later session brings
+	// unreadable are the notebooks whose note a session parked, until a later session brings
 	// that note to its DONE.
 	unreadable map[string]bool
 	// sending is held while a note's description is sent to the tablet and recorded as sent.
 	sending sync.Mutex
 }
 
-// NewInkService is the service over this machine's settings and session, the container store and
-// r, staging its catch-ups in staging and showing each sync as a job on jobs, which may be nil.
+// NewInkService is the service over this machine's settings and session, the notebooks and r,
+// staging its catch-ups in staging and showing each sync as a job on jobs, which may be nil.
 // inv, which may be nil, hears every change the views of ink show. It does nothing until Start.
-func NewInkService(settings *services.StateService, containers *services.BlockContainerService, staging *NoteStaging, jobs *services.JobTracker, r radio.Radio, inv Invalidator) *InkService {
+func NewInkService(settings *services.StateService, notebooks *services.NotebookService, staging *NoteStaging, jobs *services.JobTracker, r radio.Radio, inv Invalidator) *InkService {
 	s := &InkService{
-		settings: settings, containers: containers, staging: staging, jobs: jobs, radio: r, invalidator: inv,
+		settings: settings, notebooks: notebooks, staging: staging, jobs: jobs, radio: r, invalidator: inv,
 		throttle: time.Second, after: time.After, answerWait: time.After, wake: make(chan struct{}, 1), state: LinkState{Phase: LinkOff},
 		redial: redialPause{base: time.Second, max: 30 * time.Second}, unreadable: map[string]bool{},
 	}
@@ -479,20 +482,17 @@ type NotebookMeta struct {
 	WrittenAt time.Time
 }
 
-// Notebook is the Digital Note in container uuid as the Meta panel shows it. A container that is
-// not a Digital Note is ErrNoSuchPage.
+// Notebook is notebook uuid as the Meta panel shows it. A uuid that names no notebook is
+// ErrNoSuchPage.
 func (s *InkService) Notebook(uuid string) (NotebookMeta, error) {
-	c, err := s.digitalNote(uuid)
+	nb, err := s.digitalNote(uuid)
 	if err != nil {
 		return NotebookMeta{}, err
 	}
-	kind := NewDigitalNoteKind()
-	meta := c.Storable().Meta()
-	face := NewDigitalNoteKind().Face(c.Block())
+	meta, face := nb.Meta(), domain.NotebookMeta(nb.Face())
 	pages, _ := strconv.Atoi(face["note_pages"])
-	seq, _ := strconv.ParseUint(face["note_synced_seq"], 10, 32)
-	note := SyncedNote{UUID: uuid, Title: face["note_title"], Pages: pages, Seq: uint32(seq),
-		Companion: face["note_companion"], Device: face["note_device"], Created: kind.created(face["note_created"])}
+	note := SyncedNote{UUID: uuid, Title: face["note_title"], Pages: pages, Seq: face.SyncedSeq(),
+		Companion: face["note_companion"], Device: face["note_device"], Created: face.Created()}
 	s.mu.Lock()
 	run := s.run
 	s.mu.Unlock()
@@ -503,14 +503,14 @@ func (s *InkService) Notebook(uuid string) (NotebookMeta, error) {
 			}
 		}
 	}
-	note.Name = kind.Name(meta, note.Title)
+	note.Name = meta.Titled(note.Title).Name()
 	out := NotebookMeta{SyncedNote: note}
 	if log, err := s.noteLog(uuid); err == nil && !note.Created.IsZero() {
 		if start, ok := link.NewestStart(log); ok {
 			out.WrittenAt = note.Created.Add(time.Duration(start) * time.Millisecond)
 		}
 	}
-	out.Description, out.DescribedSeq, _ = kind.Description(meta)
+	out.Description, out.DescribedSeq, _ = meta.Description()
 	out.DescribedBy, out.DescribedAt = domain.NewDocumentMeta(meta, func(map[string]string) {}).AiRun()
 	return out, nil
 }
@@ -523,15 +523,15 @@ func (s *InkService) Live() LiveNote {
 	return s.live
 }
 
-// ExportPage is the page at index page of the Digital Note in container uuid, in the §4.2 export
-// shape. A container that is not a Digital Note, or a page it does not have, is ErrNoSuchPage.
+// ExportPage is the page at index page of notebook uuid, in the §4.2 export shape. A uuid that
+// names no notebook, or a page it does not have, is ErrNoSuchPage.
 func (s *InkService) ExportPage(uuid string, page int) ([]byte, error) {
-	c, err := s.digitalNote(uuid)
+	nb, err := s.digitalNote(uuid)
 	if err != nil {
 		return nil, err
 	}
 	var log []byte
-	if asset, err := s.containers.LoadAsset(c, StrokesKey); err == nil {
+	if asset, err := s.notebooks.LoadAsset(nb, StrokesKey); err == nil {
 		log = asset.Body()
 	}
 	note := ReadStrokeBasedNote(uuid, log)
@@ -541,20 +541,21 @@ func (s *InkService) ExportPage(uuid string, page int) ([]byte, error) {
 	return note.ExportPage(page)
 }
 
-// OpenOnTablet asks the tablet the Digital Note in container uuid came from to open it at the page
+// OpenOnTablet asks the tablet notebook uuid came from to open it at the page
 // pageID names, sending it the note's id and that page's, and waits a few seconds at most for its
 // answer. pageID is a page id as the note's pages list it; "", or one that does not parse or is
 // not one of the note's pages, is sent as the nil page id, leaving the page to the tablet. The
-// tablet must be connected now: nothing is queued for a later session. A container that is not a
-// Digital Note from a companion is ErrNoSuchNote. It may be called from any goroutine and never
+// tablet must be connected now: nothing is queued for a later session. A uuid that names no
+// notebook from a companion is ErrNoSuchNote. It may be called from any goroutine and never
 // holds up the session.
 func (s *InkService) OpenOnTablet(uuid, pageID string) (OpenResult, error) {
-	attrs := s.noteAttrs(uuid)
-	if attrs == nil {
+	nb := s.notebookNow(uuid)
+	if nb == nil {
 		return OpenResult{}, fmt.Errorf("%w: %s", ErrNoSuchNote, uuid)
 	}
-	companion, _ := attrs["note_companion"].(string)
-	source, _ := attrs["note_source_id"].(string)
+	facts := nb.Facts()
+	companion, _ := facts["note_companion"].(string)
+	source, _ := facts["note_source_id"].(string)
 	note, err := link.ParseID(source)
 	if err != nil || companion == "" {
 		return OpenResult{}, fmt.Errorf("%w: %s came from no companion", ErrNoSuchNote, uuid)
@@ -588,7 +589,7 @@ func (s *InkService) OpenOnTablet(uuid, pageID string) (OpenResult, error) {
 	}
 }
 
-// pageOf is the page of the Digital Note in container uuid that pageID names, the zero ID when
+// pageOf is the page of notebook uuid that pageID names, the zero ID when
 // pageID does not parse or the note has no such page now.
 func (s *InkService) pageOf(uuid, pageID string) link.ID {
 	page, err := link.ParseID(pageID)
@@ -607,11 +608,11 @@ func (s *InkService) pageOf(uuid, pageID string) link.ID {
 	return page
 }
 
-// noteLog is the published log of the Digital Note in container uuid as it stands now: the open
-// session's replica of it, as NoteReplicas.log reads it, otherwise its asset; empty while the
-// note has none. A container that is not a Digital Note is ErrNoSuchPage.
+// noteLog is the published log of notebook uuid as it stands now: the open session's replica of
+// it, as NoteReplicas.log reads it, otherwise its asset; empty while the notebook has none. A uuid
+// that names no notebook is ErrNoSuchPage.
 func (s *InkService) noteLog(uuid string) ([]byte, error) {
-	c, err := s.digitalNote(uuid)
+	nb, err := s.digitalNote(uuid)
 	if err != nil {
 		return nil, err
 	}
@@ -623,15 +624,15 @@ func (s *InkService) noteLog(uuid string) ([]byte, error) {
 			return log, nil
 		}
 	}
-	if asset, err := s.containers.LoadAsset(c, StrokesKey); err == nil {
+	if asset, err := s.notebooks.LoadAsset(nb, StrokesKey); err == nil {
 		return asset.Body(), nil
 	}
 	return nil, nil
 }
 
-// stands is the seq the published log of the Digital Note in container uuid is known to reach: its
-// open replica's, as NoteReplicas.publishedSeq reads it, otherwise its face's note_synced_seq;
-// false when no Digital Note is held there.
+// stands is the seq the published log of notebook uuid is known to reach: its open replica's, as
+// NoteReplicas.publishedSeq reads it, otherwise its face's note_synced_seq; false when no notebook
+// is held there.
 func (s *InkService) stands(uuid string) (uint32, bool) {
 	s.mu.Lock()
 	run := s.run
@@ -641,29 +642,29 @@ func (s *InkService) stands(uuid string) (uint32, bool) {
 			return seq, true
 		}
 	}
-	c, err := s.digitalNote(uuid)
+	nb, err := s.digitalNote(uuid)
 	if err != nil {
 		return 0, false
 	}
-	seq, err := strconv.ParseUint(c.Storable().Meta()["note_synced_seq"], 10, 32)
+	seq, err := strconv.ParseUint(nb.Meta()["note_synced_seq"], 10, 32)
 	return uint32(seq), err == nil
 }
 
-// rewind rewinds the replica of the Digital Note in container uuid to its last good record, as
+// rewind rewinds the replica of notebook uuid to its last good record, as
 // rewindTo does, the refill a repair.
 func (s *InkService) rewind(uuid string) error {
 	return s.rewindTo(uuid, math.MaxUint32, syncRepair)
 }
 
-// Resync sets the log of the Digital Note in container uuid aside and syncs it again from its
-// first record. The tablet it came from must be connected now and list the note: otherwise it is
-// ErrNotOffered and nothing changes. A container that is not a Digital Note is ErrNoSuchPage.
+// Resync sets the log of notebook uuid aside and syncs it again from its first record. The tablet
+// it came from must be connected now and list the note: otherwise it is ErrNotOffered and nothing
+// changes. A uuid that names no notebook is ErrNoSuchPage.
 func (s *InkService) Resync(uuid string) error {
-	c, err := s.digitalNote(uuid)
+	nb, err := s.digitalNote(uuid)
 	if err != nil {
 		return err
 	}
-	face := c.Storable().Meta()
+	face := nb.Meta()
 	note, err := link.ParseID(face["note_source_id"])
 	s.mu.Lock()
 	run := s.run
@@ -677,23 +678,23 @@ func (s *InkService) Resync(uuid string) error {
 	return s.rewindTo(uuid, 0, syncResync)
 }
 
-// rewindTo rewinds the replica of the Digital Note in container uuid as NoteReplica.Rewind does to
+// rewindTo rewinds the replica of notebook uuid as NoteReplica.Rewind does to
 // seq, and the note is heard as its log restarted. While a session with the tablet it came from
 // runs, that session's replica is rewound and the note opened again from where it then stands, its
 // refill a sync of kind;
 // otherwise the rewind reaches the log and the face alone, and the next listing of the note catches
-// it up. A container that is not a Digital Note is ErrNoSuchPage.
+// it up. A uuid that names no notebook is ErrNoSuchPage.
 func (s *InkService) rewindTo(uuid string, seq uint32, kind syncKind) error {
-	c, err := s.digitalNote(uuid)
+	nb, err := s.digitalNote(uuid)
 	if err != nil {
 		return err
 	}
-	companion := c.Storable().Meta()["note_companion"]
+	companion := nb.Meta()["note_companion"]
 	s.mu.Lock()
 	run := s.run
 	s.mu.Unlock()
 	if run == nil || run.link.Identity() != companion {
-		replicas := NewNoteReplicas(s.containers, s.staging, companion)
+		replicas := NewNoteReplicas(s.notebooks, s.staging, companion)
 		note, _, err := replicas.Rewind(uuid, seq)
 		if endErr := replicas.End(); err == nil {
 			err = endErr
@@ -716,10 +717,9 @@ func (s *InkService) rewindTo(uuid string, seq uint32, kind syncKind) error {
 	return nil
 }
 
-// noteAttrs are the attrs of the Digital Note in container uuid as they stand now: its open
-// replica's, as NoteReplicas.attrsOf reads them, otherwise its block's; nil when no Digital Note is
-// held there.
-func (s *InkService) noteAttrs(uuid string) map[string]interface{} {
+// notebookNow is notebook uuid as it stands now, never saved as such: as its open replica holds it
+// (NoteReplicas.notebookOf), otherwise as it is stored; nil when no notebook is held there.
+func (s *InkService) notebookNow(uuid string) *domain.Notebook {
 	if uuid == "" {
 		return nil
 	}
@@ -727,83 +727,79 @@ func (s *InkService) noteAttrs(uuid string) map[string]interface{} {
 	run := s.run
 	s.mu.Unlock()
 	if run != nil {
-		if attrs, ok := run.replicas.attrsOf(uuid); ok {
-			return attrs
+		if nb, ok := run.replicas.notebookOf(uuid); ok {
+			return nb
 		}
 	}
-	c, err := s.digitalNote(uuid)
+	nb, err := s.digitalNote(uuid)
 	if err != nil {
 		return nil
 	}
-	return c.Block().Attrs
+	return nb
 }
 
-// updatePage applies edit to page of the Digital Note in container uuid as its block is stored now,
-// through BlockContainerService.Update: a page the block does not hold is not edited, and an edit
-// that changes nothing writes nothing. edit must be pure.
+// updatePage applies edit to page of notebook uuid as it is stored now, through
+// NotebookService.Update: a page the notebook does not hold is not edited, and an edit that
+// changes nothing writes nothing. edit must be pure.
 func (s *InkService) updatePage(uuid string, page link.ID, edit func(*domain.SieveBlock)) error {
-	_, err := s.containers.Update(uuid, func(b *domain.SieveBlock) { NewDigitalNoteKind().EditPage(b, page, edit) })
+	_, err := s.notebooks.Update(uuid, func(nb *domain.Notebook) { nb.EditPage(page.String(), edit) })
 	return err
 }
 
-// storedPage is page of the Digital Note in container uuid as its block is stored now; false when
-// the block does not hold it.
+// storedPage is page of notebook uuid as it is stored now; false when the notebook does not hold
+// it.
 func (s *InkService) storedPage(uuid string, page link.ID) (domain.SieveBlock, bool) {
-	c, err := s.digitalNote(uuid)
+	nb, err := s.digitalNote(uuid)
 	if err != nil {
 		return domain.SieveBlock{}, false
 	}
-	b := c.Block()
-	var found domain.SieveBlock
-	ok := NewDigitalNoteKind().EditPage(&b, page, func(pg *domain.SieveBlock) { found = *pg })
-	return found, ok
+	return nb.Page(page.String())
 }
 
-// noteName is what the Digital Note in container uuid is called (DigitalNoteKind.Name), its
-// tablet's title read as noteAttrs reads it; "" when no Digital Note is held there.
+// noteName is what notebook uuid is called (domain.NotebookMeta.Name), its tablet's title read as
+// notebookNow reads it; "" when no notebook is held there.
 func (s *InkService) noteName(uuid string) string {
-	attrs := s.noteAttrs(uuid)
-	if attrs == nil {
+	nb := s.notebookNow(uuid)
+	if nb == nil {
 		return ""
 	}
-	title, _ := attrs["title"].(string)
-	var meta map[string]string
-	if c, err := s.containers.Load(uuid); err == nil {
-		meta = c.Storable().Meta()
-	}
-	return NewDigitalNoteKind().Name(meta, title)
+	return nb.PlainName()
 }
 
-// keepDescription keeps d as the description of the Digital Note in container uuid as its log
-// stood at seq, in its .meta, and then shows it as metaChanged does. The block, and the title the
-// tablet wrote in it, are not touched.
+// keepDescription keeps d as the description of notebook uuid as its log stood at seq, in its
+// .meta, and then shows it as metaChanged does. Its content file, and the title the tablet wrote
+// in it, are not touched.
 func (s *InkService) keepDescription(uuid string, seq uint32, d domain.NoteMetadata) error {
-	if err := s.writeNoteMeta(uuid, func(m domain.DocumentMeta) { NewDigitalNoteKind().Describe(m, d, seq) }); err != nil {
+	if err := s.writeNoteMeta(uuid, func(nbs *services.NotebookService) (*domain.Notebook, error) {
+		return nbs.Describe(uuid, d, seq)
+	}); err != nil {
 		return err
 	}
 	s.metaChanged(uuid)
 	return nil
 }
 
-// Rename gives the Digital Note in container uuid name, trimmed, by hand, and shows it as
+// Rename gives notebook uuid name, trimmed, by hand, and shows it as
 // keepDescription shows a description: the namer then keeps the note's summary and keywords
 // current and never its name, and the name is sent to the tablet as a description is. A blank name
 // hands naming back to the namer, which names the note when it is next due; meanwhile it is called
 // by its tablet's title. A name longer than MaxNameBytes is ErrNameTooLong; a note that is not
-// Renamable is ErrNamedByTablet; a container that is not a Digital Note is ErrNoSuchPage.
+// Renamable is ErrNamedByTablet; a uuid that names no notebook is ErrNoSuchPage.
 func (s *InkService) Rename(uuid, name string) error {
 	name = strings.TrimSpace(name)
 	if len(name) > MaxNameBytes {
 		return fmt.Errorf("%w: %d bytes", ErrNameTooLong, len(name))
 	}
-	c, err := s.digitalNote(uuid)
+	nb, err := s.digitalNote(uuid)
 	if err != nil {
 		return err
 	}
-	if !NewDigitalNoteKind().NamedBy(c.Storable().Meta()).Renamable() {
+	if !nb.NamedBy().Renamable() {
 		return fmt.Errorf("%w: %s", ErrNamedByTablet, uuid)
 	}
-	if err := s.writeNoteMeta(uuid, func(m domain.DocumentMeta) { NewDigitalNoteKind().NameByHand(m, name) }); err != nil {
+	if err := s.writeNoteMeta(uuid, func(nbs *services.NotebookService) (*domain.Notebook, error) {
+		return nbs.Rename(uuid, name)
+	}); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -816,7 +812,7 @@ func (s *InkService) Rename(uuid, name string) error {
 	return nil
 }
 
-// metaChanged shows what the .meta of the Digital Note in container uuid holds now: the ink views
+// metaChanged shows what the .meta of notebook uuid holds now: the ink views
 // are invalidated, every session tab of the note takes its name, the Live view is told when it
 // mirrors the note, and its description is sent to the tablet as sendDescription sends it.
 func (s *InkService) metaChanged(uuid string) {
@@ -832,38 +828,39 @@ func (s *InkService) metaChanged(uuid string) {
 	s.sendDescription(uuid)
 }
 
-// writeNoteMeta applies edit to the .meta of container uuid: under the open replica holding it,
-// whose handle then holds what was written, when a session has one, otherwise directly.
-func (s *InkService) writeNoteMeta(uuid string, edit func(domain.DocumentMeta)) error {
+// writeNoteMeta makes write, a write of the .meta of notebook uuid alone through the notebook
+// service: under the open replica holding it, whose handle then holds what was written, when a
+// session has one, otherwise directly.
+func (s *InkService) writeNoteMeta(uuid string, write func(*services.NotebookService) (*domain.Notebook, error)) error {
 	s.mu.Lock()
 	run := s.run
 	s.mu.Unlock()
 	if run != nil {
-		if held, err := run.replicas.writeMeta(uuid, edit); held {
+		if held, err := run.replicas.writeMeta(uuid, write); held {
 			return err
 		}
 	}
-	_, err := s.containers.SaveMeta(uuid, edit)
+	_, err := write(s.notebooks)
 	return err
 }
 
-// sendDescription sends META of the Digital Note in container uuid, and records the seq sent, when
-// the session running now is with the tablet the note came from, that tablet listed the note on
-// this connection, and the note's stored description is unsent (DigitalNoteKind.Unsent) and not
+// sendDescription sends META of notebook uuid, and records the seq sent, when the session running
+// now is with the tablet the note came from, that tablet listed the note on this connection, and
+// the note's stored description is unsent (domain.NotebookMeta.Unsent) and not
 // past the head the tablet listed. META carries the description's fields, its title the name Sieve
 // gave the note, empty for one NamedByTablet, and its seq, and nothing else.
 func (s *InkService) sendDescription(uuid string) {
 	s.sending.Lock()
 	defer s.sending.Unlock()
-	c, err := s.digitalNote(uuid)
+	nb, err := s.digitalNote(uuid)
 	if err != nil {
 		return
 	}
-	kind, meta := NewDigitalNoteKind(), c.Storable().Meta()
-	if !kind.Unsent(meta) {
+	meta := nb.Meta()
+	if !meta.Unsent() {
 		return
 	}
-	d, seq, _ := kind.Description(meta)
+	d, seq, _ := meta.Description()
 	note, err := link.ParseID(meta["note_source_id"])
 	if err != nil {
 		return
@@ -882,7 +879,9 @@ func (s *InkService) sendDescription(uuid string) {
 		logger.Info("ink: a note's description was not sent", "container", uuid, "err", err.Error())
 		return
 	}
-	if err := s.writeNoteMeta(uuid, func(m domain.DocumentMeta) { kind.MarkSent(m, seq) }); err != nil {
+	if err := s.writeNoteMeta(uuid, func(nbs *services.NotebookService) (*domain.Notebook, error) {
+		return nbs.MarkSent(uuid, seq)
+	}); err != nil {
 		logger.Error("ink: recording a sent description", "container", uuid, "err", err.Error())
 	}
 }
@@ -890,14 +889,13 @@ func (s *InkService) sendDescription(uuid string) {
 // sendDescriptions sends, as sendDescription does, the description of every note of run's tablet
 // whose stored description is unsent.
 func (s *InkService) sendDescriptions(run *sessionRun) {
-	found, err := s.containers.Find(KindDigitalNote, map[string]string{"note_companion": run.link.Identity()})
+	found, err := s.notebooks.Find(map[string]string{"note_companion": run.link.Identity()})
 	if err != nil {
 		logger.Error("ink: finding descriptions to send", "err", err.Error())
 		return
 	}
-	kind := NewDigitalNoteKind()
 	for uuid, meta := range found {
-		if kind.Unsent(meta) {
+		if meta.Unsent() {
 			s.sendDescription(uuid)
 		}
 	}
@@ -918,43 +916,43 @@ func (s *InkService) offer(companion string, listed map[link.ID]bool) {
 	}
 }
 
-// Deletion returns whether Sieve's copy of the Digital Note in container uuid may be deleted now,
-// and what its deletion means. A container that is not a Digital Note is ErrNoSuchPage.
+// Deletion returns whether Sieve's copy of notebook uuid may be deleted now, and what its deletion
+// means. A uuid that names no notebook is ErrNoSuchPage.
 func (s *InkService) Deletion(uuid string) (Deletion, error) {
-	c, err := s.digitalNote(uuid)
+	nb, err := s.digitalNote(uuid)
 	if err != nil {
 		return DeleteRefused, err
 	}
-	face := NewDigitalNoteKind().Face(c.Block())
+	face := nb.Face()
 	s.mu.Lock()
 	run := s.run
 	s.mu.Unlock()
 	return run.deletion(face), nil
 }
 
-// Delete removes Sieve's copy of the Digital Note in container uuid, closes its tabs and tells
+// Delete removes Sieve's copy of notebook uuid, closes its tabs and tells
 // the invalidator. A session holding the note open stops writing it. Nothing remembers the
 // deletion: a note its companion still has is synced again whole at its next listing. A note
-// whose Deletion is DeleteRefused is ErrStillOffered; a container that is not a Digital Note is
+// whose Deletion is DeleteRefused is ErrStillOffered; a uuid that names no notebook is
 // ErrNoSuchPage.
 func (s *InkService) Delete(uuid string) error {
-	c, err := s.digitalNote(uuid)
+	nb, err := s.digitalNote(uuid)
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
 	run := s.run
 	s.mu.Unlock()
-	if run.deletion(NewDigitalNoteKind().Face(c.Block())) == DeleteRefused {
+	if run.deletion(nb.Face()) == DeleteRefused {
 		return fmt.Errorf("%w: %s", ErrStillOffered, uuid)
 	}
 	if run != nil {
 		restore := run.replicas.forget(uuid)
-		if err := s.containers.Delete(c); err != nil {
+		if err := s.notebooks.Delete(nb); err != nil {
 			restore()
 			return err
 		}
-	} else if err := s.containers.Delete(c); err != nil {
+	} else if err := s.notebooks.Delete(nb); err != nil {
 		return err
 	}
 	if _, err := s.settings.CloseTabs(func(t domain.Tab) bool { return t.ID == uuid }); err != nil {
@@ -975,16 +973,14 @@ func (s *InkService) liveEnded(uuid string) {
 	}
 }
 
-// digitalNote is the container uuid, which must be a Digital Note; otherwise ErrNoSuchPage.
-func (s *InkService) digitalNote(uuid string) (*domain.BlockContainer, error) {
-	c, err := s.containers.Load(uuid)
+// digitalNote is notebook uuid as it is stored; a uuid that names no notebook, or one whose content
+// file will not parse, is ErrNoSuchPage.
+func (s *InkService) digitalNote(uuid string) (*domain.Notebook, error) {
+	nb, err := s.notebooks.Load(uuid)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %v", ErrNoSuchPage, uuid, err)
 	}
-	if c.Kind() != KindDigitalNote {
-		return nil, fmt.Errorf("%w: %s is a %s", ErrNoSuchPage, uuid, c.Kind())
-	}
-	return c, nil
+	return nb, nil
 }
 
 // ensureKey is the key in settings, minted and saved when there is none.
@@ -1066,14 +1062,14 @@ func (s *InkService) session(ctx context.Context) bool {
 	}
 	s.setRadioProblem("")
 	run := &sessionRun{svc: s, link: l, received: &countedReader{r: l},
-		replicas: NewNoteReplicas(s.containers, s.staging, l.Identity())}
+		replicas: NewNoteReplicas(s.notebooks, s.staging, l.Identity())}
 	run.jobs = newSyncJobs(s.jobs, run.describe)
 	s.mu.Lock()
 	run.session = link.NewSession(run, s.key, run.replicas, run, link.Plan{CatchUp: true, Follow: true})
 	s.run = run
 	delete(s.offered, l.Identity())
 	s.mu.Unlock()
-	if held, err := s.containers.Find(KindDigitalNote, map[string]string{"note_companion": l.Identity()}); err == nil && len(held) > 0 {
+	if held, err := s.notebooks.Find(map[string]string{"note_companion": l.Identity()}); err == nil && len(held) > 0 {
 		s.invalidate()
 	}
 	stop := context.AfterFunc(ctx, func() { l.Close() })
@@ -1162,28 +1158,19 @@ func (s *InkService) invalidateSoon() {
 // synced lists the held Digital Notes by name and the companions they came from: each note in
 // open as it stands there, every other from its face.
 func (s *InkService) synced(open []SyncedNote) ([]SyncedNote, []Companion) {
-	found, err := s.containers.Find(KindDigitalNote, nil)
+	found, err := s.notebooks.Find(nil)
 	if err != nil {
 		logger.Error("ink: listing synced notes", "err", err.Error())
 		return nil, nil
 	}
-	kind := NewDigitalNoteKind()
 	byUUID := map[string]SyncedNote{}
 	for uuid, face := range found {
-		face = kind.Lifted(face, func() (domain.SieveBlock, error) {
-			c, err := s.containers.Load(uuid)
-			if err != nil {
-				return domain.SieveBlock{}, err
-			}
-			return c.Block(), nil
-		})
+		face = face.Lifted(func() (*domain.Notebook, error) { return s.notebooks.Load(uuid) })
 		found[uuid] = face
 		pages, _ := strconv.Atoi(face["note_pages"])
-		seq, _ := strconv.ParseUint(face["note_synced_seq"], 10, 32)
-		byUUID[uuid] = SyncedNote{UUID: uuid, Title: face["note_title"], Pages: pages, Seq: uint32(seq),
+		byUUID[uuid] = SyncedNote{UUID: uuid, Title: face["note_title"], Pages: pages, Seq: face.SyncedSeq(),
 			Companion: face["note_companion"], Device: face["note_device"], Whiteboard: face["note_whiteboard"] == "true",
-			Type: face["note_type"], Period: face["note_period"], DeviceID: face["note_device_id"],
-			Created: kind.created(face["note_created"])}
+			Type: face["note_type"], Period: face["note_period"], DeviceID: face["note_device_id"], Created: face.Created()}
 	}
 	for _, n := range open {
 		byUUID[n.UUID] = n
@@ -1193,7 +1180,7 @@ func (s *InkService) synced(open []SyncedNote) ([]SyncedNote, []Companion) {
 	s.mu.Unlock()
 	notes := make([]SyncedNote, 0, len(byUUID))
 	for uuid, n := range byUUID {
-		n.Name, n.NamedBy = kind.Name(found[uuid], n.Title), kind.NamedBy(found[uuid])
+		n.Name, n.NamedBy = found[uuid].Titled(n.Title).Name(), found[uuid].NamedBy()
 		n.Deletion = run.deletion(found[uuid])
 		n.Unreadable = unreadable[uuid]
 		if listed, ok := offered[n.Companion]; ok {

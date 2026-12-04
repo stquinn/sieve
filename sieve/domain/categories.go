@@ -20,9 +20,10 @@ var (
 	LibraryCategory = store.Category{Key: "store", DisplayName: "Library", MetaEnabled: true, Isolation: store.Shared}
 	// WorkingCopy holds in-progress buffers. Scoped to the current host.
 	WorkingCopy = store.Category{Key: "buffers", DisplayName: "Working Copy", MetaEnabled: true, Isolation: store.Isolated}
-	// Blocks holds block containers. Shared across all hosts.
+	// Blocks is where a notebook was born before DigitalInk, and where
+	// NotebookService still finds one. Shared across all hosts.
 	Blocks = store.Category{Key: "blocks", DisplayName: "Blocks", MetaEnabled: true, Isolation: store.Shared}
-	// DigitalInk holds the block containers of Digital Notes, the ink notebooks. Shared across
+	// DigitalInk holds the notebooks of Digital Ink. Shared across
 	// all hosts. It keeps no version history.
 	DigitalInk = store.Category{Key: "digitalink", DisplayName: "Digital Ink", MetaEnabled: true, Isolation: store.Shared, NoHistory: true}
 	// Chats holds chats, a directory per chat holding its files. Shared across all hosts.

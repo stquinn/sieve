@@ -25,7 +25,7 @@ type ServiceProvider struct {
 	Store       store.Store
 	Library     services.LibraryService
 	Documents   *services.DocumentService
-	Containers  *services.BlockContainerService
+	Notebooks   *services.NotebookService
 	Chats       *services.ChatService
 	Nodes       *editor.Router
 	Search      domain.SearchService // what every consumer that finds things is handed: the Router, as the port
@@ -78,16 +78,13 @@ func (s *ServiceProvider) InkRadio(settings domain.InkSettings) radio.Radio {
 }
 
 // RegisterNodeSources registers with the Router, in offer order, every source it federates: the
-// documents, the chats, the notebooks, every other block container, and the Live view. Registering a source
-// is the one line that makes a container kind addressable and found. The documents come first so
-// that a document's address is read from the store once; the notebooks precede the block source,
-// which resolves any container and offers none.
+// documents, the chats, the notebooks and the Live view. Registering a source is the one line that
+// makes a container kind addressable and found. The documents come first so that a document's
+// address is read from the store once.
 func (s *ServiceProvider) RegisterNodeSources() {
-	blocks := editor.NewBlockSource(s.Containers)
 	s.Nodes.Register(editor.NewNotesSource(s.Documents))
 	s.Nodes.Register(editor.NewChatSource(s.Chats))
-	s.Nodes.Register(ink.NewNotebooks(s.Ink, blocks))
-	s.Nodes.Register(blocks)
+	s.Nodes.Register(ink.NewNotebooks(s.Ink))
 	s.Nodes.Register(s.Ink.LiveView())
 }
 
@@ -196,12 +193,11 @@ var (
 	_ block.StatePort                  = (*services.StateService)(nil)
 	_ block.LinkPreviewPort            = (*services.LinkPreviewService)(nil)
 	_ block.PlantumlPort               = (*services.PlantumlService)(nil)
-	_ services.ContainableKinds        = block.Registry{}
 	_ services.ChatFormat              = (*block.ChatCodec)(nil)
+	_ services.NotebookFormat          = (*block.NotebookCodec)(nil)
 	_ services.ContainerChangeListener = (*editor.EditorService)(nil)
 	_ editor.NodeSource                = (*ink.LiveView)(nil)
 	_ editor.NodeSource                = (*ink.Notebooks)(nil)
-	_ ink.ContainerNodes               = (*editor.BlockSource)(nil)
 	_ domain.NodeResolver              = (*editor.Router)(nil)
 	_ domain.SearchService             = (*editor.Router)(nil)
 	_ domain.ContainerNamer            = (*editor.ChatNamer)(nil)
@@ -227,9 +223,9 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 		logger.Error("buffers init failed", "err", err)
 		return
 	}
-	s.Containers, err = services.NewBlockContainerService(store, block.GlobalRegistry())
+	s.Notebooks, err = services.NewNotebookService(store, block.NewNotebookCodec())
 	if err != nil {
-		logger.Error("block containers init failed", "err", err)
+		logger.Error("notebooks init failed", "err", err)
 		return
 	}
 	s.Chats, err = services.NewChatService(store, block.NewChatCodec(block.GlobalRegistry()))
@@ -270,7 +266,7 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	s.Plantuml = services.NewPlantumlService(s.State)
 	settings := s.State.LoadSettings()
 	s.MCP.SweepScratch(settings.LongestCLITimeout())
-	s.Ink = ink.NewInkService(s.State, s.Containers, ink.NewNoteStaging(filepath.Join(os.TempDir(), "sieve-ink")), s.Jobs, s.InkRadio(settings.Ink), s.InkInvalidator)
+	s.Ink = ink.NewInkService(s.State, s.Notebooks, ink.NewNoteStaging(filepath.Join(os.TempDir(), "sieve-ink")), s.Jobs, s.InkRadio(settings.Ink), s.InkInvalidator)
 	s.RegisterNodeSources()
 	s.InkImages = ink.NewPageImages(s.Ink, s.InkDrawer)
 	// A Live view's uuid is minted per run, so a tab of one saved by an earlier run names nothing.
@@ -282,9 +278,9 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	s.Editor = editor.NewEditorService(s.Documents, block.NewDocumentCodec(block.GlobalRegistry()), autosave)
 	s.Editor.SetServices(s.BlockServices())
 	s.Editor.SetChats(s.Chats)
-	s.Editor.SetContainers(s.Containers)
+	s.Editor.SetNotebooks(s.Notebooks)
 	s.Editor.SetNodes(s.Nodes)
-	s.Containers.SetChangeListener(s.Editor)
+	s.Notebooks.SetChangeListener(s.Editor)
 	s.Ink.SetChangeListener(s.Editor)
 	// The OS clipboard, read outside the webview. On a cgo-off build this is the
 	// package's no-op half, so a native-clipboard paste answers "nothing" rather
@@ -345,7 +341,6 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	block.RegisterProcessor(processors.NewWebClipBlockProcessor(svc))
 	block.RegisterProcessor(processors.NewLogProcessor(svc))
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(svc))
-	block.RegisterProcessor(ink.NewDigitalNoteKind())
 	block.RegisterProcessor(ink.NewInkPageKind().TranscribedBy(s.InkTranscripts))
 
 	block.RegisterProcessor(processors.NewAIBlockProcessor(svc))

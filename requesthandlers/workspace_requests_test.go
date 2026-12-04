@@ -46,11 +46,10 @@ type pageDrawing struct {
 func newPageDrawing(t *testing.T) *pageDrawing {
 	t.Helper()
 	wires, sp, h, _ := newWsTestServer(t)
-	block.RegisterProcessor(ink.NewDigitalNoteKind())
 	block.RegisterProcessor(ink.NewInkPageKind())
-	sp.Ink = ink.NewInkService(sp.State, sp.Containers, ink.NewNoteStaging(t.TempDir()), nil, holdingRadio{}, nil)
+	sp.Ink = ink.NewInkService(sp.State, sp.Notebooks, ink.NewNoteStaging(t.TempDir()), nil, holdingRadio{}, nil)
 	sp.InkImages = ink.NewPageImages(sp.Ink, NewInkPageDrawer(h.broadcast.Requests()))
-	sp.Nodes = editor.NewRouter(editor.NewBlockSource(sp.Containers))
+	sp.Nodes = editor.NewRouter(ink.NewNotebooks(sp.Ink))
 	p := &pageDrawing{t: t, wires: wires, sp: sp, h: h, clock: make(chan time.Time, 1)}
 	h.broadcast.requests.after = func(time.Duration) <-chan time.Time { return p.clock }
 	for _, rec := range inkLog(inkStrokeAdd(inkPage1, inkStroke(1))) {
@@ -60,11 +59,8 @@ func newPageDrawing(t *testing.T) *pageDrawing {
 		}
 		p.jsonl = append(p.jsonl, line...)
 	}
-	c, err := sp.Containers.Create(ink.KindDigitalNote, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sp.Containers.SaveAsset(c, ink.StrokesKey, p.jsonl); err != nil {
+	c := newStoredNotebook(t, sp.Notebooks, nil)
+	if _, err := sp.Notebooks.SaveAsset(c, ink.StrokesKey, p.jsonl); err != nil {
 		t.Fatal(err)
 	}
 	p.note = c.UUID()
@@ -103,7 +99,7 @@ func (p *pageDrawing) image() (*http.Response, []byte) { return p.get(p.note + "
 // pageImages are the page images in the note's directory.
 func (p *pageDrawing) pageImages() []string {
 	p.t.Helper()
-	c, err := p.sp.Containers.Load(p.note)
+	c, err := p.sp.Notebooks.Load(p.note)
 	if err != nil {
 		p.t.Fatal(err)
 	}

@@ -1,4 +1,4 @@
-package editor
+package block
 
 import (
 	"fmt"
@@ -6,50 +6,43 @@ import (
 	"strings"
 
 	"sieve/ident"
-	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/store"
 )
 
-// containerLeaves answers what inside one container is named {leaf}, for every
+// ContainerLeaves answers what inside one container is named {leaf}, for every
 // leaf the grammar admits: a block uuid, a block's declared alias, or an asset
 // key.
 //
 // The answer is always a LOOKUP, never an inference from the leaf string — the
 // three vocabularies are not distinguishable by shape, so each index is offered
 // the same string in turn and the first hit wins.
-type containerLeaves struct {
+type ContainerLeaves struct {
 	addr     domain.Address
 	owner    store.MetaStorable
-	registry block.ProcessorRegistry
+	registry ProcessorRegistry
 	blocks   []domain.SieveBlock
 }
 
-// newContainerLeaves indexes a container for leaf lookup. body must be the
-// content the ADDRESS names — live, or the snapshot it pins — so a pinned leaf
-// reads out of the frozen text.
-//
-// A body that will not parse is an error, never a dangling address: the caller
-// must not report a broken document as a stale reference.
-func newContainerLeaves(addr domain.Address, doc domain.Document, body string) (*containerLeaves, error) {
-	registry := block.GlobalRegistry()
-	blocks, err := block.NewDocumentCodec(registry).Deserialize(body)
-	if err != nil {
-		return nil, fmt.Errorf("container %s: parse body: %w", addr.Container, err)
-	}
-	return &containerLeaves{addr: addr, owner: doc.Storable(), registry: registry, blocks: blocks}, nil
+// NewContainerLeaves indexes the container addr names for leaf lookup: owner is
+// its storable, whose assets are its asset leaves, and blocks are the blocks a
+// leaf may name, in the container's order. blocks must be the content the
+// ADDRESS names — live, or the snapshot it pins — so a pinned leaf reads out of
+// the frozen content. A block is described through the global registry.
+func NewContainerLeaves(addr domain.Address, owner store.MetaStorable, blocks []domain.SieveBlock) *ContainerLeaves {
+	return &ContainerLeaves{addr: addr, owner: owner, registry: GlobalRegistry(), blocks: blocks}
 }
 
-// resolve dereferences the address's leaf against the three indexes, in order:
+// Resolve dereferences the address's leaf against the three indexes, in order:
 // block id, block alias, asset key. No match is domain.ErrNodeNotFound —
 // dangling is a normal state.
 //
 // LOOKUP ORDER DOMINATES and exact-beats-folded holds only WITHIN one lookup: a
 // folded id hit outranks an exact alias hit, and either outranks an asset key.
 // Case-forgiveness rescues a miss; it must never re-rank the vocabularies.
-func (c *containerLeaves) resolve() (domain.NodeDescriptor, error) {
+func (c *ContainerLeaves) Resolve() (domain.NodeDescriptor, error) {
 	if blk, ok := c.blockNamed(c.addr.Leaf); ok {
-		return c.blockNode(blk), nil
+		return c.BlockNode(blk), nil
 	}
 	if asset, ok := c.assetNamed(c.addr.Leaf); ok {
 		return c.assetNode(asset), nil
@@ -61,7 +54,7 @@ func (c *containerLeaves) resolve() (domain.NodeDescriptor, error) {
 // alias second. Both lookups fold case (ids through ident.Canonical), with an
 // exact match beating a folded one within each. The two lookups are ordered,
 // not merged: an exact alias hit does not outrank a folded id hit.
-func (c *containerLeaves) blockNamed(leaf string) (domain.SieveBlock, bool) {
+func (c *ContainerLeaves) blockNamed(leaf string) (domain.SieveBlock, bool) {
 	var foldedID, exactAlias, foldedAlias *domain.SieveBlock
 	canonical := ident.Canonical(leaf)
 	for i := range c.blocks {
@@ -100,7 +93,7 @@ func (c *containerLeaves) blockNamed(leaf string) (domain.SieveBlock, bool) {
 // matches neither exactly, the winner is whichever Owns() yields first —
 // directory scan order, not a guarantee. Do not build on it; spell the key you
 // mean.
-func (c *containerLeaves) assetNamed(leaf string) (store.AssetStorable, bool) {
+func (c *ContainerLeaves) assetNamed(leaf string) (store.AssetStorable, bool) {
 	var folded store.AssetStorable
 	for _, asset := range c.ownedAssets() {
 		if asset.Key() == leaf {
@@ -115,7 +108,7 @@ func (c *containerLeaves) assetNamed(leaf string) (store.AssetStorable, bool) {
 
 // ownedAssets is every asset the container owns now, in the order Owns()
 // yields them.
-func (c *containerLeaves) ownedAssets() []store.AssetStorable {
+func (c *ContainerLeaves) ownedAssets() []store.AssetStorable {
 	var assets []store.AssetStorable
 	for _, owned := range c.owner.Owns() {
 		if asset, ok := owned.(store.AssetStorable); ok {
@@ -125,9 +118,9 @@ func (c *containerLeaves) ownedAssets() []store.AssetStorable {
 	return assets
 }
 
-// assetList lists the container's assets for its container-grain node, ordered
+// AssetList lists the container's assets for its container-grain node, ordered
 // by key. Each URI is the asset's absolute, unpinned address.
-func (c *containerLeaves) assetList() []domain.NodeAsset {
+func (c *ContainerLeaves) AssetList() []domain.NodeAsset {
 	assets := c.ownedAssets()
 	if len(assets) == 0 {
 		return nil
@@ -145,11 +138,11 @@ func (c *containerLeaves) assetList() []domain.NodeAsset {
 	return list
 }
 
-// blockNode projects a block into the kind-agnostic descriptor shape. Body is
-// the block's markdown representation, not its on-disk Serialize form, which
-// wraps every kind in fenced YAML. A kind with no registered processor
-// contributes an empty body.
-func (c *containerLeaves) blockNode(b domain.SieveBlock) domain.NodeDescriptor {
+// BlockNode projects a block into the kind-agnostic descriptor shape, at the
+// leaf of its id. Body is the block's markdown representation, not its on-disk
+// Serialize form, which wraps every kind in fenced YAML. A kind with no
+// registered processor contributes an empty body.
+func (c *ContainerLeaves) BlockNode(b domain.SieveBlock) domain.NodeDescriptor {
 	body := ""
 	if p := c.registry.Get(b.Kind); p != nil {
 		body = p.MarkdownRepresentation(b, c.addr.Container)
@@ -173,7 +166,7 @@ func (c *containerLeaves) blockNode(b domain.SieveBlock) domain.NodeDescriptor {
 //
 // Summary is cached onto reference chips shown in OTHER documents, so it is
 // worded for a person and names no document.
-func (c *containerLeaves) assetNode(a store.AssetStorable) domain.NodeDescriptor {
+func (c *ContainerLeaves) assetNode(a store.AssetStorable) domain.NodeDescriptor {
 	return domain.NodeDescriptor{
 		URI:     c.leafURI(a.Key()),
 		ID:      a.Key(),
@@ -189,7 +182,7 @@ func (c *containerLeaves) assetNode(a store.AssetStorable) domain.NodeDescriptor
 // leafURI rebuilds the coordinate around the leaf spelling the CONTAINER holds,
 // keeping the pin. It must never echo the caller's spelling: an asset key builds
 // a served asset URL, which 404s in any spelling the file does not have.
-func (c *containerLeaves) leafURI(leaf string) string {
+func (c *ContainerLeaves) leafURI(leaf string) string {
 	addr := c.addr
 	addr.Leaf = leaf
 	return addr.String()

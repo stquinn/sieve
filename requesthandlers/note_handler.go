@@ -49,7 +49,7 @@ func (h *NoteHandler) RegisterPaths(r chi.Router) {
 }
 
 // handleContainerOpen opens a tab for any container — a prompt, a document, a
-// block container or another node the Router resolves — or focuses the one
+// chat, a notebook or another node the Router resolves — or focuses the one
 // already open, and answers with the tab strip and the editor mount.
 func (h *NoteHandler) handleContainerOpen(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")

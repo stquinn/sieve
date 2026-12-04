@@ -1,11 +1,20 @@
 package ink
 
 import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/clocktest"
+	"sieve/sieve/domain"
+	"sieve/sieve/editor"
 	"sieve/sieve/ink/link"
 	"sieve/sieve/services"
 	"sieve/store/filestore"
@@ -16,9 +25,9 @@ var linkKey = link.Key{'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'}
 
 const companionID = "companion-identity"
 
-// newTestContainers builds the container service over a temporary store, with the digital-note
-// kind registered.
-func newTestContainers(t testing.TB) (*services.BlockContainerService, *filestore.FileStore) {
+// newTestNotebooks builds the notebook service over a temporary store, with the ink-page kind
+// registered for the editor that opens a notebook.
+func newTestNotebooks(t testing.TB) (*services.NotebookService, *filestore.FileStore) {
 	t.Helper()
 	st, err := filestore.NewFileStore(t.TempDir(), "testhost")
 	if err != nil {
@@ -26,32 +35,182 @@ func newTestContainers(t testing.TB) (*services.BlockContainerService, *filestor
 	}
 	block.ResetRegistry()
 	block.RegisterProcessor(&processors.ProseProcessor{})
-	block.RegisterProcessor(NewDigitalNoteKind())
 	block.RegisterProcessor(NewInkPageKind())
 	t.Cleanup(block.ResetRegistry)
-	containers, err := services.NewBlockContainerService(st, block.GlobalRegistry())
+	notebooks, err := services.NewNotebookService(st, block.NewNotebookCodec())
 	if err != nil {
-		t.Fatalf("NewBlockContainerService: %v", err)
+		t.Fatalf("NewNotebookService: %v", err)
 	}
-	return containers, st
+	return notebooks, st
 }
 
 // reopen is a service over a fresh store at st's root, resolving everything from disk.
-func reopen(t *testing.T, st *filestore.FileStore) *services.BlockContainerService {
+func reopen(t testing.TB, st *filestore.FileStore) *services.NotebookService {
+	t.Helper()
+	return notebooksOver(t, reopenStore(t, st))
+}
+
+// reopenStore is a fresh store at st's root, resolving everything from disk.
+func reopenStore(t testing.TB, st *filestore.FileStore) *filestore.FileStore {
 	t.Helper()
 	fresh, err := filestore.NewFileStore(st.Root(), "testhost")
 	if err != nil {
 		t.Fatal(err)
 	}
-	containers, err := services.NewBlockContainerService(fresh, block.GlobalRegistry())
+	return fresh
+}
+
+// notebooksOver is the notebook service over st.
+func notebooksOver(t testing.TB, st *filestore.FileStore) *services.NotebookService {
+	t.Helper()
+	notebooks, err := services.NewNotebookService(st, block.NewNotebookCodec())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return containers
+	return notebooks
+}
+
+// createNotebook creates in notebooks a notebook of no pages whose facts are an empty log's from
+// companion (LoggedNotebook.Born), with no source note, laid over by overrides.
+func createNotebook(t testing.TB, notebooks *services.NotebookService, companion string, overrides map[string]interface{}) *domain.Notebook {
+	t.Helper()
+	nb, err := notebooks.Create(func(uuid string) map[string]interface{} {
+		facts := NewLoggedNotebook(NewHeaderFold(uuid), Provenance{Companion: companion}).Born(uuid)
+		facts["note_source_id"] = ""
+		maps.Copy(facts, overrides)
+		return facts
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	return nb
+}
+
+// metaOf reads a container's .meta from disk.
+func metaOf(t *testing.T, st *filestore.FileStore, uuid string) map[string]interface{} {
+	t.Helper()
+	dir, _ := st.DocDirByUUID(uuid)
+	raw, err := os.ReadFile(filepath.Join(dir, ".meta"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta map[string]interface{}
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatal(err)
+	}
+	return meta
+}
+
+// dropWhiteboard rewrites container uuid's .meta without note_whiteboard, as a face saved before
+// that field existed.
+func dropWhiteboard(t *testing.T, st *filestore.FileStore, uuid string) {
+	t.Helper()
+	meta := metaOf(t, st, uuid)
+	delete(meta["extra"].(map[string]interface{}), "note_whiteboard")
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := st.DocDirByUUID(uuid)
+	if err := os.WriteFile(filepath.Join(dir, ".meta"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // waitFor polls until ok holds, failing after five seconds.
 func waitFor(t *testing.T, ok func() bool) {
 	t.Helper()
 	clocktest.WaitFor(t, ok)
+}
+
+// pageEntry is a page of id holding attrs beside its id.
+func pageEntry(id string, attrs map[string]interface{}) domain.SieveBlock {
+	entry := map[string]interface{}{"id": id}
+	maps.Copy(entry, attrs)
+	return domain.SieveBlock{ID: id, Kind: domain.PageKind, Attrs: entry}
+}
+
+// setPages makes pages, in order, every page of notebook uuid as stored, through notebooks.
+func setPages(t testing.TB, notebooks *services.NotebookService, uuid string, pages ...domain.SieveBlock) {
+	t.Helper()
+	if _, err := notebooks.Update(uuid, func(nb *domain.Notebook) { nb.Rebuild(nb.Facts(), pages) }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// openInEditor opens notebook uuid in an editor over st, the store notebooks is over, wired as the
+// composition root wires it: the editor opens the notebook through notebooks and hears every write
+// notebooks makes. What the editor raises is heard by the returned recorder.
+func openInEditor(t *testing.T, st *filestore.FileStore, notebooks *services.NotebookService, uuid string) (*editor.EditorService, *heardLifecycle) {
+	t.Helper()
+	ds, err := services.NewDocumentService(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	es := editor.NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	es.SetNotebooks(notebooks)
+	notebooks.SetChangeListener(es)
+	heard := &heardLifecycle{notebook: uuid}
+	es.SetLifecycleListener(heard)
+	t.Cleanup(es.CloseAll)
+	if err := es.Open(uuid); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	return es, heard
+}
+
+// heardLifecycle records the lifecycle events an editor raises for an open notebook, in order, one
+// line each: "own title={title} seq={note_synced_seq}" for the notebook's own attrs; "updated {page}
+// status={transcript status} image={whether it names an image} name={name}" for a page; "created
+// {kind} {id} {index}", "removed {id}", "replaced {old} {new}" and "order {ids}".
+type heardLifecycle struct {
+	notebook string
+
+	mu    sync.Mutex
+	lines []string
+}
+
+func (h *heardLifecycle) add(line string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.lines = append(h.lines, line)
+}
+
+// take is every line heard since it was last asked.
+func (h *heardLifecycle) take() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := h.lines
+	h.lines = nil
+	return out
+}
+
+// count is the number of lines heard since take was last asked.
+func (h *heardLifecycle) count() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.lines)
+}
+
+func (h *heardLifecycle) OnBlockCreated(_, kind, blockID string, _ map[string]interface{}, _ string, index int) {
+	h.add(fmt.Sprint("created ", kind, " ", blockID, " ", index))
+}
+
+func (h *heardLifecycle) OnBlockUpdated(_, blockID string, attrs map[string]interface{}) {
+	if blockID == h.notebook {
+		h.add(fmt.Sprint("own title=", attrs["title"], " seq=", attrs["note_synced_seq"]))
+		return
+	}
+	image, _ := attrs[AttrPageImage].(string)
+	h.add(fmt.Sprint("updated ", blockID, " status=", attrs[AttrTranscriptStatus], " image=", image != "", " name=", attrs["name"]))
+}
+
+func (h *heardLifecycle) OnBlockReplaced(_, oldID, _, newID string, _ map[string]interface{}, _ string) {
+	h.add("replaced " + oldID + " " + newID)
+}
+
+func (h *heardLifecycle) OnBlockRemoved(_, blockID string) { h.add("removed " + blockID) }
+
+func (h *heardLifecycle) OnOrderChanged(_ string, order []string) {
+	h.add("order " + strings.Join(order, ","))
 }

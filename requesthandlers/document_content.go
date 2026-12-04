@@ -19,8 +19,8 @@ type documentContent struct {
 // read returns the content for uuid, or false when nothing is stored under it.
 // A prompt id (prompt:{name}) resolves to the task's addendum, raw, in markdown mode; a note
 // resolves THROUGH the shadow, which mints prose handles, so the editor and the
-// shadow share block identity from the first render; a block container or any
-// other node the editor opens resolves to its one block, through the same open
+// shadow share block identity from the first render; a chat, a notebook or any
+// other node the editor opens resolves to its blocks, through the same open
 // session its channel reads.
 func (c documentContent) read(uuid string) (protocol.DocumentContent, bool) {
 	tab := c.tab(uuid)
@@ -69,9 +69,9 @@ func (c documentContent) read(uuid string) (protocol.DocumentContent, bool) {
 }
 
 // readContainer returns the content of uuid as the blocks the editor opens it to — a chat's
-// exchanges in order, kind chat; or the blocks of a block container, any number of them, of its
-// root's kind, at its version and with its own attrs, or of another node, unversioned — or false
-// when the editor opens nothing there.
+// exchanges in order, kind chat; a notebook's pages, any number of them, of the notebook's kind,
+// at its version and with its own facts as attrs; or another node's one block, unversioned — or
+// false when the editor opens nothing there.
 func (c documentContent) readContainer(uuid string, tab domain.Tab) (protocol.DocumentContent, bool) {
 	if err := c.sp.Editor.Open(uuid); err != nil {
 		return protocol.DocumentContent{}, false

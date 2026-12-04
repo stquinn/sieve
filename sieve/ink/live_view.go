@@ -2,6 +2,7 @@ package ink
 
 import (
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
@@ -27,7 +28,7 @@ type LiveStatus struct {
 	Device string
 	// Note is the uuid of the container holding the mirrored note, "" before one holds it.
 	Note string
-	// NoteTitle is what the mirrored note is called (DigitalNoteKind.Name).
+	// NoteTitle is what the mirrored note is called (domain.NotebookMeta.Name).
 	NoteTitle string
 	// Waiting is the tablet not live, within LiveGrace of the last live note.
 	Waiting bool
@@ -41,7 +42,8 @@ type LiveStatus struct {
 //
 // It is the Router's source for that uuid: Resolve answers, only while the view exists, a node
 // of kind KindLive whose attrs are id, title, live (container, title, page, waiting) and the
-// mirrored note's note and note_device attrs in the digital-note block's shape. Every change to
+// mirrored notebook's note and note_device facts, note holding the notebook's page entries under
+// pages, as its content file holds them. Every change to
 // them is told to the change listener; when the view ends, every session tab of it is closed and
 // the invalidator is told the container is deleted. It is safe for concurrent use.
 type LiveView struct {
@@ -130,7 +132,7 @@ func (v *LiveView) Status() LiveStatus {
 	if !present {
 		return LiveStatus{}
 	}
-	note := v.svc.noteAttrs(live.Container)
+	note := v.noteAttrs(live.Container)
 	return LiveStatus{Present: true, UUID: v.uuid, Device: v.deviceOf(note), Note: live.Container,
 		NoteTitle: v.svc.noteName(live.Container), Waiting: waiting}
 }
@@ -227,7 +229,7 @@ func (v *LiveView) changed() {
 
 // attrs are the node's attrs with live mirrored.
 func (v *LiveView) attrs(live LiveNote, waiting bool) map[string]interface{} {
-	note := v.svc.noteAttrs(live.Container)
+	note := v.noteAttrs(live.Container)
 	title := "Live"
 	if device := v.deviceOf(note); device != "" {
 		title += " · " + device
@@ -251,6 +253,27 @@ func (v *LiveView) attrs(live LiveNote, waiting bool) map[string]interface{} {
 		}
 	}
 	return attrs
+}
+
+// noteAttrs are the facts of notebook uuid as it stands now (InkService.notebookNow), its note
+// fact holding its page entries' attrs under pages; nil when no notebook is held there.
+func (v *LiveView) noteAttrs(uuid string) map[string]interface{} {
+	nb := v.svc.notebookNow(uuid)
+	if nb == nil {
+		return nil
+	}
+	facts := nb.Facts()
+	if note, ok := facts["note"].(map[string]interface{}); ok {
+		entries := nb.Entries()
+		pages := make([]interface{}, len(entries))
+		for i, entry := range entries {
+			pages[i] = entry.Attrs
+		}
+		note = maps.Clone(note)
+		note["pages"] = pages
+		facts["note"] = note
+	}
+	return facts
 }
 
 // deviceOf is the device name a note's attrs give, "" when they give none.

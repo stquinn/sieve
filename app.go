@@ -23,7 +23,6 @@ import (
 	"sieve/sieve"
 	"sieve/sieve/ai"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink"
 	"sieve/sieve/protocol"
 	"sieve/sieve/services"
 	"sieve/store"
@@ -221,8 +220,7 @@ func (a *App) startup(ctx context.Context) {
 		return
 	}
 	fs.MoveFromMachineFolder(domain.Blocks)
-	notebook := ink.NewDigitalNoteKind()
-	fs.MoveFolder(domain.Blocks, notebook.Kind(), notebook.ContainerCategory())
+	fs.MoveFolder(domain.Blocks, domain.NotebookKind, domain.DigitalInk)
 	a.ServiceProvider.Init(fs, a.storePath, a.themesFS)
 	a.Documents = a.ServiceProvider.Documents
 	a.Assets = a.ServiceProvider.Assets
@@ -593,8 +591,8 @@ func (a *App) InitVault(path string) error {
 
 // ── File manager ──────────────────────────────────────────────────────────────
 
-// ShowInFilesByID reveals a document, block container or folder in the OS file manager.
-// id is a UUID (note/buffer/block container), an opaque folder ID (ExternalRef), or "prompt:name".
+// ShowInFilesByID reveals a document, notebook or folder in the OS file manager.
+// id is a UUID (note/buffer/notebook), an opaque folder ID (ExternalRef), or "prompt:name".
 func (a *App) ShowInFilesByID(id string) error {
 	if strings.HasPrefix(id, "prompt:") {
 		return a.showInFiles(a.promptsDir())
@@ -604,9 +602,9 @@ func (a *App) ShowInFilesByID(id string) error {
 			return a.showInFiles(doc.Storable().ExternalRef())
 		}
 	}
-	if a.ServiceProvider != nil && a.ServiceProvider.Containers != nil {
-		if c, err := a.ServiceProvider.Containers.Load(id); err == nil {
-			return a.showInFiles(c.Storable().ExternalRef())
+	if a.ServiceProvider != nil && a.ServiceProvider.Notebooks != nil {
+		if nb, err := a.ServiceProvider.Notebooks.Load(id); err == nil {
+			return a.showInFiles(nb.Storable().ExternalRef())
 		}
 	}
 	// Folder: id is an ExternalRef (e.g. "store/my-folder") — resolvePath handles it.

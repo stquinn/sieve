@@ -3,8 +3,6 @@ package editor
 import (
 	"errors"
 	"fmt"
-	"reflect"
-	"slices"
 	"sync"
 
 	"sieve/logger"
@@ -16,16 +14,16 @@ import (
 var ErrNotOpen = errors.New("no open document")
 
 // ErrNotDocument reports a verb that edits a document, or reads one as text, asked
-// of a session open on a block container or another node. Such a session is
+// of a session open on a chat, a notebook or another node. Such a session is
 // read-only from the client: its block changes only through the service that owns
 // it, and reaches an open session through Refresh.
 var ErrNotDocument = errors.New("not a document")
 
 // session is one container EditorService holds open. Its implementations are the
-// only place the service tells a document from a block container or another node.
+// only place the service tells a document from a chat, a notebook or another node.
 type session interface {
-	// document is the shadow a document verb works on; a block container answers
-	// ErrNotDocument.
+	// document is the shadow a document verb works on; any other container
+	// answers ErrNotDocument.
 	document() (*block.ShadowDocument, error)
 
 	// jobs is what the jobs of the session's blocks run against. A session that
@@ -145,164 +143,89 @@ func (c chatSession) close(es *EditorService, reason string) {
 // reload adopts nothing: a chat changes only through its open session.
 func (c chatSession) reload(*EditorService) error { return nil }
 
-// containerSession is a block container open for reading. A container whose
-// root kind is a block.BlockParent holds that root's children as its blocks
-// (block.Registry.ContainerBlocks); any other holds its root, whose id is the
-// container's uuid. Closing it writes nothing.
-type containerSession struct {
-	mu        sync.Mutex
-	container *domain.BlockContainer
-	// abilities are what an AI can do with the container, fixed when it opened.
+// notebookSession is a notebook open for reading: a ShadowNotebook, whose
+// blocks are the notebook's pages. A notebook is written by its service alone,
+// so the session holds no jobs, saves nothing and writes nothing on close; what
+// the service writes reaches it through reload.
+type notebookSession struct {
+	shadow *block.ShadowNotebook
+	// abilities are what an AI can do with the notebook, fixed when it opened.
 	abilities map[string]bool
+	// reloading is held across one reload, so that two writes told at once are
+	// adopted one after the other and the later load is never the older one.
+	reloading *sync.Mutex
 }
 
-func (c *containerSession) document() (*block.ShadowDocument, error) {
-	return nil, fmt.Errorf("uuid %q is a block container, %w", c.uuid(), ErrNotDocument)
+func (n notebookSession) document() (*block.ShadowDocument, error) {
+	return nil, fmt.Errorf("uuid %q is a notebook, %w", n.shadow.UUID(), ErrNotDocument)
 }
 
-func (c *containerSession) jobs() (block.JobHolder, error) {
-	_, err := c.document()
+func (n notebookSession) jobs() (block.JobHolder, error) {
+	_, err := n.document()
 	return nil, err
 }
 
-func (c *containerSession) admitRetry(string) error {
-	_, err := c.document()
+func (n notebookSession) admitRetry(string) error {
+	_, err := n.document()
 	return err
 }
 
-func (c *containerSession) save(*EditorService, string) error { return nil }
+func (n notebookSession) save(*EditorService, string) error { return nil }
 
-func (c *containerSession) blocks() []domain.SieveBlock {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return block.GlobalRegistry().ContainerBlocks(c.container.Block())
+func (n notebookSession) blocks() []domain.SieveBlock { return n.shadow.SnapshotBlocks() }
+
+func (n notebookSession) holder(id string) (domain.SieveBlock, bool) {
+	return n.shadow.SnapshotHolder(id)
 }
 
-func (c *containerSession) holder(id string) (domain.SieveBlock, bool) {
-	registry := block.GlobalRegistry()
-	for _, blk := range c.blocks() {
-		if registry.Holds(blk, id) {
-			return blk, true
-		}
-	}
-	return domain.SieveBlock{}, false
+func (n notebookSession) textPlaces() []block.TextPlace { return n.shadow.TextPlaces() }
+
+func (n notebookSession) traits() domain.ContainerTraits {
+	return domain.ContainerTraits{HoldsText: true, ReadOnly: true}
 }
 
-func (c *containerSession) textPlaces() []block.TextPlace {
-	return block.GlobalRegistry().TextPlaces(c.blocks())
-}
+func (n notebookSession) close(*EditorService, string) {}
 
-// root is a copy of the container's root block.
-func (c *containerSession) root() domain.SieveBlock {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.container.Block().Clone()
-}
-
-func (c *containerSession) traits() domain.ContainerTraits {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return domain.ContainerTraits{HoldsText: block.GlobalRegistry().KindHoldsText(c.container.Block().Kind), ReadOnly: true}
-}
-
-func (c *containerSession) close(*EditorService, string) {}
-
-// reload reads the container again and tells the client what changed, through
-// the lifecycle events a document's blocks take. A container held as its root
-// raises an attrs update of that block. One held as its root's children raises
-// one event for each child removed, added, moved or changed, and an attrs update
-// under the container's uuid when its own attrs changed; nothing for what did
-// not change. Its name is told when that changed.
-func (c *containerSession) reload(es *EditorService) error {
-	loaded, err := es.containers.Load(c.uuid())
+// reload loads the notebook through its service, has the shadow adopt it, and
+// tells the client each change Adopt returns, in its order, through the
+// lifecycle events a document's blocks take: a change to the notebook's own
+// facts as an attrs update under the notebook's uuid, a page as the block it is,
+// and a new name as the container named. Reloads of one session run one at a
+// time, each loading after the last one told its changes.
+func (n notebookSession) reload(es *EditorService) error {
+	n.reloading.Lock()
+	defer n.reloading.Unlock()
+	uuid := n.shadow.UUID()
+	loaded, err := es.notebooks.Load(uuid)
 	if err != nil {
-		logger.Warn("editor: block container reload failed", "uuid", c.uuid(), "err", err)
+		logger.Warn("editor: notebook reload failed", "uuid", uuid, "err", err)
 		return err
 	}
-	registry := block.GlobalRegistry()
-	was, wasRoot, wasBlocks := c.name(), c.root(), c.blocks()
-	c.mu.Lock()
-	c.container = loaded
-	c.mu.Unlock()
-	uuid, root := loaded.UUID(), loaded.Block()
-	if !registry.IsContainerOfChildren(root.Kind) {
-		es.pushBlockAttrs(uuid, root)
-	} else {
-		if own := registry.ContainerAttrs(root); own != nil && !reflect.DeepEqual(own, registry.ContainerAttrs(wasRoot)) {
-			es.pushBlockAttrs(uuid, domain.SieveBlock{ID: uuid, Attrs: own})
-		}
-		c.raiseChanges(es, wasBlocks, c.blocks())
+	changes, err := n.shadow.Adopt(loaded)
+	if err != nil {
+		return err
 	}
-	if now := c.name(); now != was {
-		es.notifyNamed(uuid, now)
+	for _, change := range changes {
+		switch change.Kind {
+		case block.NotebookFactsChanged:
+			es.pushBlockAttrs(uuid, domain.SieveBlock{ID: uuid, Attrs: change.Facts})
+		case block.NotebookPageRemoved:
+			es.notifyBlockRemoved(uuid, change.PageID)
+		case block.NotebookPageCreated:
+			es.notifyBlockCreated(uuid, change.Page, change.Index)
+		case block.NotebookPagesReordered:
+			es.notifyOrderChanged(uuid, change.Order)
+		case block.NotebookPageUpdated:
+			es.notifyBlockUpdated(uuid, change.Page)
+		case block.NotebookRenamed:
+			es.notifyNamed(uuid, change.Name)
+		}
 	}
 	return nil
 }
 
-// raiseChanges tells the client how the blocks was became now: each removed,
-// then each added at its index in now, then the order when the blocks both hold
-// stand in another order, then each that both hold whose attrs changed.
-func (c *containerSession) raiseChanges(es *EditorService, was, now []domain.SieveBlock) {
-	uuid := c.uuid()
-	before := make(map[string]domain.SieveBlock, len(was))
-	for _, blk := range was {
-		before[blk.ID] = blk
-	}
-	after := make(map[string]bool, len(now))
-	for _, blk := range now {
-		after[blk.ID] = true
-	}
-	var kept []string
-	for _, blk := range was {
-		if after[blk.ID] {
-			kept = append(kept, blk.ID)
-		} else {
-			es.notifyBlockRemoved(uuid, blk.ID)
-		}
-	}
-	var keptNow []string
-	for i, blk := range now {
-		if _, held := before[blk.ID]; held {
-			keptNow = append(keptNow, blk.ID)
-		} else {
-			es.notifyBlockCreated(uuid, blk, i)
-		}
-	}
-	if !slices.Equal(kept, keptNow) {
-		order := make([]string, len(now))
-		for i, blk := range now {
-			order[i] = blk.ID
-		}
-		es.notifyOrderChanged(uuid, order)
-	}
-	for _, blk := range now {
-		if old, held := before[blk.ID]; held && !reflect.DeepEqual(old.Attrs, blk.Attrs) {
-			es.notifyBlockUpdated(uuid, blk)
-		}
-	}
-}
-
-// name is what the container is called (block.Registry.ContainerName).
-func (c *containerSession) name() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return block.GlobalRegistry().ContainerName(c.container.Block(), c.container.Storable().Meta())
-}
-
-func (c *containerSession) version() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.container.Version()
-}
-
-func (c *containerSession) uuid() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.container.UUID()
-}
-
-// nodeSession is a node the Router resolves that is neither a document nor a
-// stored block container, open for reading: its one block, built from the node's
+// nodeSession is a node the Router resolves that is neither a document, a chat
+// nor a notebook, open for reading: its one block, built from the node's
 // descriptor, whose id is the node's. Closing it writes nothing.
 type nodeSession struct {
 	mu  sync.Mutex

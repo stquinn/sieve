@@ -10,6 +10,9 @@ import (
 	"sieve/sieve/domain"
 )
 
+// diaryType is the type property of a diary chunk, which its tablet names.
+const diaryType = "diary"
+
 // Diary is one device's diary: the diary chunks held that were written on that device, oldest
 // first, by period and then by their note-headers' created time. It is derived from the notes held
 // and never stored.
@@ -105,9 +108,29 @@ func (s *InkService) DiaryOn(d Diary, day time.Time) (domain.Address, error) {
 	if !ok {
 		return domain.Address{}, fmt.Errorf("%w: the diary of %q holds no chunk", ErrNoSuchPage, d.DeviceID)
 	}
-	page := NewDigitalNoteKind().pageFor(s.noteAttrs(chunk.UUID), day.Format(time.DateOnly))
+	page := d.pageOn(s.notebookNow(chunk.UUID), day.Format(time.DateOnly))
 	if page == "" {
 		return domain.NewContainerAddress(chunk.UUID), nil
 	}
 	return domain.NewLeafAddress(chunk.UUID, page), nil
+}
+
+// pageOn is the id of the page chunk, one of the diary's chunks, opens at for the day named day,
+// read from its page entries as stored (domain.Notebook.Entries): its last entry named day, else
+// its last entry; "" when it has none or is nil.
+func (d Diary) pageOn(chunk *domain.Notebook, day string) string {
+	if chunk == nil {
+		return ""
+	}
+	entries := chunk.Entries()
+	last := ""
+	for i := len(entries) - 1; i >= 0; i-- {
+		if last == "" {
+			last = entries[i].ID
+		}
+		if entries[i].StringAttr("name") == day && entries[i].ID != "" {
+			return entries[i].ID
+		}
+	}
+	return last
 }

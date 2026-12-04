@@ -1,0 +1,68 @@
+kind: digital-note
+id: 019a0000-0000-7000-8000-0000000000f0
+note:
+    created: "2023-11-14T22:13:20Z"
+    pageAspect: 0.75
+    pages:
+        - bounds: fixed
+          id: 019a0000-0000-7000-8000-000000000011
+          image: sieve://019a0000-0000-7000-8000-0000000000f0/page-019a0000-0000-7000-8000-000000000011-f5ebbae77fa15fef.png
+          template: null
+          transcript:
+            - attrs:
+                content: |-
+                    # Kitchen
+
+                    Tiles [?] by Friday.
+
+                    - grout
+                    - sealant
+                id: 019a0000-0000-7000-8000-000000000100
+              kind: prose
+            - attrs:
+                createdAt: "2026-01-01T00:00:00Z"
+                diagramType: mermaid
+                error: ""
+                id: 019a0000-0000-7000-8000-000000000101
+                mode: render
+                renderedHash: ""
+                source: |-
+                    flowchart TD
+                      A --> B
+                status: COMPLETE
+                supportsEmbedding: true
+                svgAsset: ""
+                title: ""
+              kind: diagram
+            - attrs:
+                createdAt: "2026-01-01T00:00:00Z"
+                diagramType: plantuml
+                error: ""
+                id: 019a0000-0000-7000-8000-000000000102
+                mode: render
+                renderedHash: d8d7e5f3d8724530f13ed25ae4938016658d20ebb1a9f2814a94340421164ff4
+                source: 'Alice -> Bob: hi'
+                status: COMPLETE
+                supportsEmbedding: true
+                svgAsset: sieve://019a0000-0000-7000-8000-0000000000f0/transcript-019a0000-0000-7000-8000-000000000011-f5ebbae77fa15fef-019a0000-0000-7000-8000-000000000102.svg
+                title: ""
+              kind: diagram
+          transcript_key: f5ebbae77fa15fef
+          transcript_status: ready
+        - bounds: fixed
+          id: 019a0000-0000-7000-8000-000000000012
+          template: null
+    template:
+        id: ruled
+        params:
+            margin: 0.12
+            spacing: 0.05
+note_companion: companion-identity
+note_device:
+    id: device-id
+    model: ONYX NoteAir2
+    name: Note Air 2
+note_source_id: 019a0000-0000-7000-8000-0000000000a0
+note_synced_seq: 4
+source: sieve://019a0000-0000-7000-8000-0000000000f0/strokes.jsonl
+title: Kitchen

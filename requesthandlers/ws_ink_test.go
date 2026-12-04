@@ -115,6 +115,8 @@ type inkWire struct {
 	companion *link.ScriptedCompanion
 	// addr is where the companion listens.
 	addr string
+	// doc is the uuid of the harness's buffer: a container that holds no note.
+	doc string
 }
 
 func newInkWire(t *testing.T, records []link.Record) *inkWire {
@@ -125,10 +127,9 @@ func newInkWire(t *testing.T, records []link.Record) *inkWire {
 // newInkWireOver is newInkWire over the store st.
 func newInkWireOver(t *testing.T, records []link.Record, st store.Store) *inkWire {
 	t.Helper()
-	srv, sp, h, _ := newWsTestServerOver(t, 0, nil, st)
-	block.RegisterProcessor(ink.NewDigitalNoteKind())
+	srv, sp, h, doc := newWsTestServerOver(t, 0, nil, st)
 	block.RegisterProcessor(ink.NewInkPageKind())
-	w := &inkWire{t: t, srv: srv, sp: sp, h: h, companion: link.NewScriptedCompanion(inkKey, inkNoteID, inkPage1, records)}
+	w := &inkWire{t: t, srv: srv, sp: sp, h: h, companion: link.NewScriptedCompanion(inkKey, inkNoteID, inkPage1, records), doc: doc}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -152,9 +153,9 @@ func newInkWireOver(t *testing.T, records []link.Record, st store.Store) *inkWir
 	if err := sp.State.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	sp.Ink = ink.NewInkService(sp.State, sp.Containers, ink.NewNoteStaging(t.TempDir()), nil, radio.NewTCP(listener.Addr().String(), "companion"), nil)
+	sp.Ink = ink.NewInkService(sp.State, sp.Notebooks, ink.NewNoteStaging(t.TempDir()), nil, radio.NewTCP(listener.Addr().String(), "companion"), nil)
 	t.Cleanup(sp.Ink.Stop)
-	sp.Nodes = editor.NewRouter(editor.NewBlockSource(sp.Containers), sp.Ink.LiveView())
+	sp.Nodes = editor.NewRouter(ink.NewNotebooks(sp.Ink), sp.Ink.LiveView())
 	sp.Editor.SetNodes(sp.Nodes)
 	sp.Ink.SetChangeListener(sp.Editor)
 	return w
@@ -309,10 +310,9 @@ func TestWS_InkPage_AnswersAPageAndRefusesWhatIsNone(t *testing.T) {
 	}
 	closeAndSettle(c)
 
-	other := newContainerOnWire(t, w.sp)
-	c = dialWS(t, w.srv, other.UUID())
-	if refused := w.askPage(c, inkPage1.String()); !strings.Contains(refused["error"].(string), "code") || refused["page"] != nil {
-		t.Errorf("a code container answered %v", refused)
+	c = dialWS(t, w.srv, w.doc)
+	if refused := w.askPage(c, inkPage1.String()); !strings.Contains(refused["error"].(string), "names no notebook") || refused["page"] != nil {
+		t.Errorf("a document answered %v", refused)
 	}
 	closeAndSettle(c)
 }
@@ -325,11 +325,11 @@ func TestWS_InkPage_ANoteWithNoPublishedLogIsSyncing(t *testing.T) {
 	w := newInkWire(t, records)
 	w.session(records)
 	uuid := w.container()
-	held, err := w.sp.Containers.Load(uuid)
+	held, err := w.sp.Notebooks.Load(uuid)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := w.sp.Containers.DeleteAsset(held, ink.StrokesKey); err != nil {
+	if err := w.sp.Notebooks.DeleteAsset(held, ink.StrokesKey); err != nil {
 		t.Fatal(err)
 	}
 
@@ -382,7 +382,7 @@ func TestWS_Ink_ASessionReachesTheSocketHoldingTheNote(t *testing.T) {
 	if answer := w.askPage(c, inkPage1.String()); answer["seq"] != float64(len(first)) {
 		t.Fatalf("answer %v", answer)
 	}
-	elsewhere := dialWS(t, w.srv, newContainerOnWire(t, w.sp).UUID())
+	elsewhere := dialWS(t, w.srv, w.doc)
 
 	le := binary.LittleEndian
 	feed := []byte{byte(link.LiveBegin)}
@@ -1025,7 +1025,7 @@ func TestWS_InkOpenOnTablet_AnswersWithWhatCameOfIt(t *testing.T) {
 			w.companion.SetOpenNoteAnswer(c.answer)
 			w.sp.Ink = ours
 			if c.connect != "" && c.connect != "companion" {
-				w.sp.Ink = ink.NewInkService(w.sp.State, w.sp.Containers, ink.NewNoteStaging(t.TempDir()), nil, radio.NewTCP(w.addr, c.connect), nil)
+				w.sp.Ink = ink.NewInkService(w.sp.State, w.sp.Notebooks, ink.NewNoteStaging(t.TempDir()), nil, radio.NewTCP(w.addr, c.connect), nil)
 			}
 			if c.connect != "" {
 				if err := w.sp.Ink.Start(); err != nil {
@@ -1062,15 +1062,15 @@ func TestWS_InkOpenOnTablet_AnswersWithWhatCameOfIt(t *testing.T) {
 		})
 	}
 
-	other := newContainerOnWire(t, w.sp).UUID()
+	other := w.doc
 	sock := dialWS(t, w.srv, other)
 	send(t, sock, `{"type":"ink-open-on-tablet","opId":"op-open"}`)
 	if got := readUntil(t, sock, protocol.TypeInkOpenOnTabletResult, 2*time.Second); got["error"] == nil || got["outcome"] != nil {
-		t.Errorf("a code container answered %v", got)
+		t.Errorf("a document answered %v", got)
 	}
 	closeAndSettle(sock)
 	if status, body := do(t, http.MethodPost, routes.URL+"/api/ink/notes/"+other+"/open-on-tablet", "", ""); status != http.StatusNotFound {
-		t.Errorf("the route answered a code container %d %s", status, body)
+		t.Errorf("the route answered a document %d %s", status, body)
 	}
 }
 
@@ -1298,14 +1298,14 @@ func TestInkDescribe_NamesANoteOnDemandThroughItsSocketAndItsRoute(t *testing.T)
 		}
 	}
 
-	other := newContainerOnWire(t, w.sp).UUID()
+	other := w.doc
 	sock := dialWS(t, w.srv, other)
 	defer closeAndSettle(sock)
 	if refusal := ask("socket", other, sock); !strings.Contains(refusal, "not a notebook") {
-		t.Errorf("a code container's socket was answered %q", refusal)
+		t.Errorf("a document's socket was answered %q", refusal)
 	}
 	if refusal := ask("route", other, nil); !strings.HasPrefix(refusal, "404 ") {
-		t.Errorf("a code container's route answered %q", refusal)
+		t.Errorf("a document's route answered %q", refusal)
 	}
 }
 
@@ -1369,9 +1369,11 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 		}
 	}
 
-	if _, err := w.sp.Containers.SaveMeta(note, func(m domain.DocumentMeta) {
-		ink.NewDigitalNoteKind().Describe(m, domain.NoteMetadata{Title: "Kitchen extension planning", Summary: "Plans.",
-			Keywords: []string{"extension", "budget"}, Categories: []string{"Home"}, CLI: "claude"}, 1)
+	if _, err := w.sp.Notebooks.Describe(note, domain.NoteMetadata{Title: "Kitchen extension planning", Summary: "Plans.",
+		Keywords: []string{"extension", "budget"}, Categories: []string{"Home"}, CLI: "claude"}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.sp.Notebooks.SaveMeta(note, func(m domain.DocumentMeta) {
 		m.RecordAiRun("claude", time.Date(2026, 12, 3, 9, 42, 0, 0, time.Local))
 	}); err != nil {
 		t.Fatal(err)
@@ -1422,17 +1424,12 @@ func (r *cannedTranscriber) count() int {
 // transcriptStatus is the transcript status the note in container note keeps on page.
 func (w *inkWire) transcriptStatus(note string, page link.ID) string {
 	w.t.Helper()
-	c, err := w.sp.Containers.Load(note)
+	nb, err := w.sp.Notebooks.Load(note)
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	blk := c.Block()
-	for _, pg := range ink.NewDigitalNoteKind().Children(&blk) {
-		if pg.ID == page.String() {
-			return pg.StringAttr(ink.AttrTranscriptStatus)
-		}
-	}
-	return ""
+	pg, _ := nb.Page(page.String())
+	return pg.StringAttr(ink.AttrTranscriptStatus)
 }
 
 // Over the note's own socket, New document answers a document of its own, named for the note and
@@ -1487,11 +1484,10 @@ func TestWS_InkTranscript_IsCopiedAndTranscribedWhenViewed(t *testing.T) {
 		"the stale page looked at to be transcribed again")
 	closeAndSettle(c)
 
-	other := newContainerOnWire(t, w.sp)
-	o := dialWS(t, w.srv, other.UUID())
+	o := dialWS(t, w.srv, w.doc)
 	send(t, o, `{"type":"ink-transcript-document","opId":"op-o","pageId":"`+inkPage1.String()+`"}`)
 	if got := readUntil(t, o, protocol.TypeInkTranscriptDocumentResult, 2*time.Second); got["error"] == nil || got["uuid"] != nil {
-		t.Errorf("a code container answered %v", got)
+		t.Errorf("a document answered %v", got)
 	}
 	closeAndSettle(o)
 }
@@ -1538,8 +1534,8 @@ func TestInkDelete_IsRefusedWhileTheTabletOffersTheNotebook(t *testing.T) {
 	if status != http.StatusConflict || strings.TrimSpace(body) != inkDeleteRefused {
 		t.Errorf("the route answered %d %q", status, body)
 	}
-	if _, err := w.sp.Containers.Load(uuid); err != nil {
-		t.Errorf("a refused delete removed the container: %v", err)
+	if _, err := w.sp.Notebooks.Load(uuid); err != nil {
+		t.Errorf("a refused delete removed the notebook: %v", err)
 	}
 }
 
@@ -1653,7 +1649,7 @@ func TestWS_InkPage_AnswersWithTheDrawingKeptWhileTheNoteStands(t *testing.T) {
 	}
 }
 
-// A notebook opens as its pages, any number of them, none included: the load answer names the
+// A notebook opens as its pages in its order, any number of them, none included: the load answer names the
 // notebook's own kind and carries its own attrs, the note without its pages.
 func TestWS_Load_ANotebookOpensAsItsPages(t *testing.T) {
 	for _, tc := range []struct {
@@ -1664,6 +1660,8 @@ func TestWS_Load_ANotebookOpensAsItsPages(t *testing.T) {
 		{"of no pages", []link.Record{{Op: link.OpPageRemove, Page: inkPage1}}, nil},
 		{"of several pages", []link.Record{{Op: link.OpPageAdd, Page: inkPage2, Index: 1, Bounds: link.BoundsFixed}},
 			[]string{inkPage1.String(), inkPage2.String()}},
+		{"of a page placed before another", []link.Record{{Op: link.OpPageAdd, Page: inkPage2, Index: 0, Bounds: link.BoundsFixed}},
+			[]string{inkPage2.String(), inkPage1.String()}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			records := inkLog(tc.ops...)

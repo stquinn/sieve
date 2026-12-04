@@ -20,6 +20,7 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
+	"sieve/sieve/ink"
 	"sieve/sieve/protocol"
 	"sieve/sieve/services"
 )
@@ -577,35 +578,43 @@ func TestWS_SetPresenting_RecordsOnTheTabAndLoadHandsItBack(t *testing.T) {
 	closeAndSettle(c)
 }
 
-// newContainerOnWire creates a code block container in the harness's store. The
-// code kind registers for the test: the harness wires only prose.
-func newContainerOnWire(t *testing.T, sp *sieve.ServiceProvider) *domain.BlockContainer {
+// notebookPageOnWire is the page of every notebook newNotebookOnWire creates.
+const notebookPageOnWire = "019a0000-0000-7000-8000-000000000011"
+
+// newNotebookOnWire creates a notebook titled Ideas of one page in the harness's store. The
+// ink-page kind registers for the test: the harness wires only prose.
+func newNotebookOnWire(t *testing.T, sp *sieve.ServiceProvider) *domain.Notebook {
 	t.Helper()
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-	c, err := sp.Containers.Create("code", map[string]interface{}{"title": "a snippet", "source": "x := 1"})
+	block.RegisterProcessor(ink.NewInkPageKind())
+	nb, err := sp.Notebooks.Create(func(string) map[string]interface{} { return map[string]interface{}{"title": "Ideas"} })
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	return c
+	page := domain.SieveBlock{ID: notebookPageOnWire, Kind: domain.PageKind, Attrs: map[string]interface{}{"id": notebookPageOnWire, "bounds": "fixed"}}
+	nb, err = sp.Notebooks.Update(nb.UUID(), func(nb *domain.Notebook) { nb.Rebuild(nb.Facts(), []domain.SieveBlock{page}) })
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	return nb
 }
 
-// A block container's channel loads its one block with its kind, refuses every
-// frame that would edit it — an ack or an error frame, never silence — runs no
-// text inspection, and writes nothing when it closes.
-func TestWS_BlockContainer_LoadsItsBlockAndRefusesEdits(t *testing.T) {
+// A notebook's channel loads its pages under its own kind at its version, refuses every frame
+// that would edit it — an ack or an error frame, never silence — runs no text inspection, and
+// writes nothing when it closes.
+func TestWS_Notebook_LoadsItsPagesAndRefusesEdits(t *testing.T) {
 	srv, sp, _, _ := newWsTestServer(t)
-	c := newContainerOnWire(t, sp)
-	uuid := c.UUID()
+	nb := newNotebookOnWire(t, sp)
+	uuid := nb.UUID()
 
 	conn := dialWS(t, srv, uuid)
 	send(t, conn, `{"type":"load","opId":"op-load"}`)
 	reply := readUntil(t, conn, protocol.TypeLoadContent, 2*time.Second)
 	blocks, _ := reply["blocks"].([]interface{})
-	if reply["kind"] != "code" || reply["uuid"] != uuid || len(blocks) != 1 || reply["version"] != float64(c.Version()) {
-		t.Fatalf("load = %v, want the container's one code block at its version", reply)
+	if reply["kind"] != domain.NotebookKind || reply["uuid"] != uuid || len(blocks) != 1 || reply["version"] != float64(nb.Version()) {
+		t.Fatalf("load = %v, want the notebook's one page at its version", reply)
 	}
-	if first, _ := blocks[0].(map[string]interface{}); first["id"] != uuid {
-		t.Errorf("block id = %v, want the container's uuid", first["id"])
+	if first, _ := blocks[0].(map[string]interface{}); first["id"] != notebookPageOnWire {
+		t.Errorf("block id = %v, want the notebook's page", first["id"])
 	}
 	if want := map[string]interface{}{"find": true, "replace": false, "spell-check": false}; !reflect.DeepEqual(reply["abilities"], want) {
 		t.Errorf("abilities = %v, want a read-only text-bearing container's: %v", reply["abilities"], want)
@@ -614,10 +623,11 @@ func TestWS_BlockContainer_LoadsItsBlockAndRefusesEdits(t *testing.T) {
 	// An ack names its refusal in "error"; a frame with no ack is answered by an
 	// error frame naming the verb, so a refusal left over from an earlier case
 	// cannot answer for a later one.
+	page := notebookPageOnWire
 	for _, tc := range []struct{ name, frame, answer, field, says string }{
-		{"block-op", `{"type":"block-op","opId":"o1","op":{"type":"update-block","blockId":"` + uuid + `","kind":"code","attrs":{"source":"y"}}}`, protocol.TypeBlockOpAck, "error", "update-block"},
-		{"text-replace", `{"type":"text-replace","opId":"o2","blockId":"` + uuid + `","quote":"x","grain":"literal"}`, protocol.TypeTextReplaceAck, "error", "text-replace"},
-		{"extract", `{"type":"extract","opId":"o3","blockId":"` + uuid + `","targetKind":"code","entries":[{"mimeType":"text/plain","content":"y"}]}`, protocol.TypeExtractAck, "error", "extract"},
+		{"block-op", `{"type":"block-op","opId":"o1","op":{"type":"update-block","blockId":"` + page + `","kind":"ink-page","attrs":{"name":"y"}}}`, protocol.TypeBlockOpAck, "error", "update-block"},
+		{"text-replace", `{"type":"text-replace","opId":"o2","blockId":"` + page + `","quote":"x","grain":"literal"}`, protocol.TypeTextReplaceAck, "error", "text-replace"},
+		{"extract", `{"type":"extract","opId":"o3","blockId":"` + page + `","targetKind":"prose","entries":[{"mimeType":"text/plain","content":"y"}]}`, protocol.TypeExtractAck, "error", "extract"},
 		{"enter-markdown", `{"type":"enter-markdown","opId":"o4"}`, protocol.TypeError, "message", "enter-markdown"},
 		{"export", `{"type":"export","opId":"o5"}`, protocol.TypeError, "message", "export"},
 	} {
@@ -629,8 +639,8 @@ func TestWS_BlockContainer_LoadsItsBlockAndRefusesEdits(t *testing.T) {
 				if !strings.Contains(msg, tc.says) {
 					continue
 				}
-				if !strings.Contains(msg, "block container") {
-					t.Errorf("%s = %v, want the block container refusal", tc.answer, answer)
+				if !strings.Contains(msg, "is a notebook") {
+					t.Errorf("%s = %v, want the notebook refusal", tc.answer, answer)
 				}
 				return
 			}
@@ -643,30 +653,32 @@ func TestWS_BlockContainer_LoadsItsBlockAndRefusesEdits(t *testing.T) {
 	expectNoMessage(t, conn, protocol.TypeTextMarks, 300*time.Millisecond)
 	closeAndSettle(conn)
 
-	stored, err := sp.Containers.Load(uuid)
-	if err != nil || stored.Version() != c.Version() || stored.Block().Attrs["source"] != "x := 1" {
-		t.Errorf("the container changed: %+v, %v", stored, err)
+	stored, err := sp.Notebooks.Load(uuid)
+	if err != nil || stored.Version() != nb.Version() || len(stored.Pages()) != 1 || stored.Pages()[0].StringAttr("name") != "" {
+		t.Errorf("the notebook changed: %+v, %v", stored, err)
 	}
 }
 
-// A block container saved by its own service while a tab has it open reaches
-// that tab as the attrs frame a document block's update takes.
-func TestWS_BlockContainer_ASaveReachesTheOpenSocket(t *testing.T) {
+// A notebook saved by its own service while a tab has it open reaches that tab as the attrs frame
+// of its own facts, under its uuid.
+func TestWS_Notebook_ASaveReachesTheOpenSocket(t *testing.T) {
 	srv, sp, _, _ := newWsTestServer(t)
-	c := newContainerOnWire(t, sp)
+	nb := newNotebookOnWire(t, sp)
 
-	conn := dialWS(t, srv, c.UUID())
+	conn := dialWS(t, srv, nb.UUID())
 	send(t, conn, `{"type":"load","opId":"op-load"}`)
 	readUntil(t, conn, protocol.TypeLoadContent, 2*time.Second)
 
-	c.Merge(map[string]interface{}{"source": "y := 2"})
-	if _, err := sp.Containers.Save(c); err != nil {
+	facts := nb.Facts()
+	facts["title"] = "Kitchen"
+	nb.Rebuild(facts, nb.Entries())
+	if _, err := sp.Notebooks.Save(nb); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 	frame := readUntil(t, conn, protocol.TypeBlockAttrsUpdated, 2*time.Second)
 	attrs, _ := frame["attrs"].(map[string]interface{})
-	if frame["id"] != c.UUID() || attrs["source"] != "y := 2" {
-		t.Errorf("attrs frame = %v, want the saved source on the container's block", frame)
+	if frame["id"] != nb.UUID() || attrs["title"] != "Kitchen" {
+		t.Errorf("attrs frame = %v, want the saved title on the notebook's own facts", frame)
 	}
 	closeAndSettle(conn)
 }

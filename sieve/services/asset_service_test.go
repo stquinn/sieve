@@ -3,11 +3,14 @@ package services
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"sieve/ident"
 	"sieve/sieve/domain"
+	"sieve/store"
 )
 
 func newStoreFileService(t *testing.T) (*AssetService, string) {
@@ -122,4 +125,103 @@ func TestAssetService_Mint_keyPolicy(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An asset is kept for its owner named by uuid, in whatever category holds the
+// owner, and every reader of the store then sees it owned and addressed, without
+// the owner's version moving.
+func TestAssetService_KeepsAFileForAnOwnerNamedByUUID(t *testing.T) {
+	documents, st := newTestDocumentService(t)
+	assets := NewAssetService(st, "")
+
+	newBuffer := func(t *testing.T) domain.Document {
+		d, err := documents.New()
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if d, err = documents.Save(d); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+		return d
+	}
+	version := func(t *testing.T, uuid string) int {
+		stored, err := st.LoadByUUID(uuid)
+		if err != nil {
+			t.Fatalf("LoadByUUID: %v", err)
+		}
+		v, _ := strconv.Atoi(stored.(store.MetaStorable).Meta()["version"])
+		return v
+	}
+	owners := []struct {
+		name string
+		make func(t *testing.T) string
+	}{
+		{"a buffer", func(t *testing.T) string { return newBuffer(t).UUID() }},
+		{"a note", func(t *testing.T) string {
+			d, err := documents.File(newBuffer(t))
+			if err != nil {
+				t.Fatalf("File: %v", err)
+			}
+			return d.UUID()
+		}},
+		{"a notebook", func(t *testing.T) string {
+			if err := st.PrepareCategory(domain.DigitalInk); err != nil {
+				t.Fatalf("PrepareCategory: %v", err)
+			}
+			id := ident.New()
+			meta := map[string]string{"uuid": id, store.MetaKeyKind: domain.NotebookKind}
+			if _, err := st.CreateTyped(domain.DigitalInk, id, store.TypeBlock, meta, []byte("kind: "+domain.NotebookKind+"\nid: "+id+"\n")); err != nil {
+				t.Fatalf("CreateTyped: %v", err)
+			}
+			return id
+		}},
+	}
+	for _, o := range owners {
+		t.Run(o.name, func(t *testing.T) {
+			uuid := o.make(t)
+			before := version(t, uuid)
+			pageURL := "https://example.com/news/story"
+			pageKey := assets.PageAssetKey(pageURL)
+			if got := assets.PageAssetAddress(uuid, pageURL); got != "" {
+				t.Fatalf("page address before the page is kept = %q, want none", got)
+			}
+
+			saved, err := assets.Save(uuid, pageKey, []byte("<html></html>"))
+			if err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+			if saved.Storable().Key() != pageKey {
+				t.Errorf("saved key = %q, want %q", saved.Storable().Key(), pageKey)
+			}
+			keys, err := assets.OwnedKeys(uuid)
+			if err != nil || !slices.Contains(keys, pageKey) {
+				t.Errorf("OwnedKeys = %v, %v, want %q listed", keys, err, pageKey)
+			}
+			if want := domain.NewLeafAddress(uuid, pageKey).String(); assets.PageAssetAddress(uuid, pageURL) != want {
+				t.Errorf("PageAssetAddress = %q, want %q", assets.PageAssetAddress(uuid, pageURL), want)
+			}
+			if body, err := assets.ServeAssetData(uuid, pageKey); err != nil || string(body) != "<html></html>" {
+				t.Errorf("ServeAssetData = %q, %v", body, err)
+			}
+			if after := version(t, uuid); after != before {
+				t.Errorf("owner version moved %d -> %d", before, after)
+			}
+			if err := assets.Delete(uuid, pageKey); err != nil {
+				t.Fatalf("Delete: %v", err)
+			}
+			if body, err := assets.ServeAssetData(uuid, pageKey); err == nil {
+				t.Errorf("ServeAssetData after Delete = %q, want an error", body)
+			}
+		})
+	}
+
+	t.Run("an unknown owner keeps nothing", func(t *testing.T) {
+		unknown := ident.New()
+		if _, err := assets.Save(unknown, "a.png", []byte("x")); err == nil {
+			t.Error("Save for an unknown owner succeeded")
+		}
+		if _, err := assets.OwnedKeys(unknown); err == nil {
+			t.Error("OwnedKeys for an unknown owner succeeded")
+		}
+	})
 }

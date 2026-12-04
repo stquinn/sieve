@@ -2316,23 +2316,24 @@ func TestEditorService_AReplacementIsAutosavedLikeAnyOtherEdit(t *testing.T) {
 	}
 }
 
-// A block container has no markdown shadow: open refuses at the DocumentService
-// wall and leaves no session behind.
-func TestEditorService_OpenRefusesABlockContainer(t *testing.T) {
-	containers, ds, _ := newTestContainers(t)
+// Without a notebook service a notebook does not open: open refuses at the
+// DocumentService wall, leaves no session behind, and its blocks are refused
+// alike.
+func TestEditorService_OpenRefusesANotebookWithoutItsService(t *testing.T) {
+	notebooks, ds, _ := newTestNotebooks(t)
 	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
-	c, err := containers.Create(containerKind, nil)
+	nb, err := notebooks.Create(func(string) map[string]interface{} { return nil })
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
-	if err := es.Open(c.UUID()); !errors.Is(err, domain.ErrNotADocument) {
+	if err := es.Open(nb.UUID()); !errors.Is(err, domain.ErrNotADocument) {
 		t.Fatalf("Open = %v, want ErrNotADocument", err)
 	}
-	if es.shadowFor(c.UUID()) != nil {
-		t.Error("a shadow was left behind for the block container")
+	if es.sessionFor(nb.UUID()) != nil {
+		t.Error("a session was left behind for the notebook")
 	}
-	if _, err := es.Blocks(c.UUID()); !errors.Is(err, domain.ErrNotADocument) {
+	if _, err := es.Blocks(nb.UUID()); !errors.Is(err, domain.ErrNotADocument) {
 		t.Errorf("Blocks = %v, want ErrNotADocument", err)
 	}
 }

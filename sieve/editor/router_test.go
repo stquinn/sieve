@@ -380,17 +380,12 @@ func TestRouter_TargetSurfacesTheGrammarAndDanglingSentinels(t *testing.T) {
 	}
 }
 
-// The real sources federate: each uuid reaches the source that owns its type,
-// and a block's OpenTarget carries the block kind.
-func TestRouter_FederatesDocumentsChatsAndBlockContainers(t *testing.T) {
-	chats, containers, ds, _ := newTestChats(t)
-	router := NewRouter(NewNotesSource(ds), NewChatSource(chats), NewBlockSource(containers))
+// The real sources federate: each uuid reaches the source that owns its type.
+func TestRouter_FederatesDocumentsAndChats(t *testing.T) {
+	chats, _, ds, _ := newTestChats(t)
+	router := NewRouter(NewNotesSource(ds), NewChatSource(chats))
 
 	note := seedFiledNote(t, ds, "A Note", "", nil, "", "body")
-	c, err := containers.Create(containerKind, map[string]interface{}{"title": "A Sticky"})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
 	chat, err := chats.Create("A Chat")
 	if err != nil {
 		t.Fatalf("Create chat: %v", err)
@@ -398,7 +393,6 @@ func TestRouter_FederatesDocumentsChatsAndBlockContainers(t *testing.T) {
 
 	for _, tc := range []struct{ uuid, kind, title string }{
 		{note.UUID(), string(domain.KindNote), "A Note"},
-		{c.UUID(), containerKind, "A Sticky"},
 		{chat.UUID(), domain.ChatKind, "A Chat"},
 	} {
 		target, err := router.Target("sieve://" + tc.uuid)
@@ -414,6 +408,6 @@ func TestRouter_FederatesDocumentsChatsAndBlockContainers(t *testing.T) {
 		t.Errorf("missing uuid: err = %v, want ErrNodeNotFound", err)
 	}
 	if hits := router.Search(domain.SearchCriteria{}); len(hits) != 2 || hits[0].Container() != note.UUID() || hits[1].Container() != chat.UUID() {
-		t.Errorf("Search = %+v, want the note and the chat and never the block container", hits)
+		t.Errorf("Search = %+v, want the note and the chat", hits)
 	}
 }

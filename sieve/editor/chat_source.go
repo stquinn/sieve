@@ -55,18 +55,14 @@ func (s *ChatSource) Resolve(addr domain.Address) (domain.NodeDescriptor, error)
 	if addr.IsPinned() {
 		return domain.NodeDescriptor{}, fmt.Errorf("%w: %s: a chat keeps no readable version", domain.ErrNodeNotFound, addr.String())
 	}
-	leaves := &containerLeaves{
-		addr:     addr,
-		owner:    chat.Storable(),
-		registry: block.GlobalRegistry(),
-		blocks:   chat.Exchanges(),
-	}
+	exchanges := chat.Exchanges()
+	leaves := block.NewContainerLeaves(addr, chat.Storable(), exchanges)
 	if !addr.IsContainer() {
-		return leaves.resolve()
+		return leaves.Resolve()
 	}
-	bodies := make([]string, 0, len(leaves.blocks))
-	for _, exchange := range leaves.blocks {
-		if body := leaves.blockNode(exchange).Body; body != "" {
+	bodies := make([]string, 0, len(exchanges))
+	for _, exchange := range exchanges {
+		if body := leaves.BlockNode(exchange).Body; body != "" {
 			bodies = append(bodies, body)
 		}
 	}
@@ -79,6 +75,6 @@ func (s *ChatSource) Resolve(addr domain.Address) (domain.NodeDescriptor, error)
 		Summary: strings.TrimSpace(description.Summary),
 		Body:    strings.Join(bodies, "\n\n"),
 		Root:    chat.Storable().Root(),
-		Assets:  leaves.assetList(),
+		Assets:  leaves.AssetList(),
 	}, nil
 }

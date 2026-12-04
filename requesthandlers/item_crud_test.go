@@ -52,8 +52,8 @@ func newItemServerCountingSession(t *testing.T) (*httptest.Server, *sieve.Servic
 }
 
 // newItemServerCountingJobs is newItemServerCountingSession that also counts the
-// job tracker's transitions — what a close that files would move. Block
-// containers open beside documents, the tab strip and the asset route are
+// job tracker's transitions — what a close that files would move. Chats and
+// notebooks open beside documents, the tab strip and the asset route are
 // mounted, and the AI brain is absent, so a filing job that does run fails in
 // its worker without a CLI.
 func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServiceProvider, *int, *atomic.Int32) {
@@ -75,13 +75,13 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	if err != nil {
 		t.Fatalf("NewTemplates: %v", err)
 	}
-	containers, err := services.NewBlockContainerService(fs, block.GlobalRegistry())
+	notebooks, err := services.NewNotebookService(fs, block.NewNotebookCodec())
 	if err != nil {
-		t.Fatalf("NewBlockContainerService: %v", err)
+		t.Fatalf("NewNotebookService: %v", err)
 	}
 	es := editor.NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
-	es.SetContainers(containers)
-	containers.SetChangeListener(es)
+	es.SetNotebooks(notebooks)
+	notebooks.SetChangeListener(es)
 	chats, err := services.NewChatService(fs, block.NewChatCodec(block.GlobalRegistry()))
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
@@ -94,11 +94,13 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	engine := services.NewJobEngine(map[string]int{block.CategoryAI: 1}, 1, jobs)
 	es.SetEngine(engine)
 	t.Cleanup(es.CloseAll)
-	nodes := editor.NewRouter(editor.NewNotesSource(ds), editor.NewChatSource(chats), editor.NewBlockSource(containers))
+	inkSvc := ink.NewInkService(state, notebooks, ink.NewNoteStaging(t.TempDir()), nil, holdingRadio{}, nil)
+	t.Cleanup(inkSvc.Stop)
+	nodes := editor.NewRouter(editor.NewNotesSource(ds), editor.NewChatSource(chats), ink.NewNotebooks(inkSvc))
 	broadcast := NewWorkspaceBroadcast(nil)
 	es.SetSavedNotifier(broadcast)
 	sp := &sieve.ServiceProvider{
-		Store: fs, Documents: ds, State: state, Containers: containers, Chats: chats, Editor: es, Jobs: jobs, Engine: engine,
+		Store: fs, Documents: ds, State: state, Notebooks: notebooks, Chats: chats, Editor: es, Jobs: jobs, Engine: engine,
 		Nodes: nodes, Search: nodes,
 		Assets:    services.NewAssetService(fs, ""),
 		ChatNamer: editor.NewChatNamer(chats, &stubChatDescriber{tier: domain.TierSmart}, engine, jobs, state, broadcast),
@@ -973,19 +975,16 @@ func TestRevertPrompt_AnnouncesNothingWhenTheDeleteFails(t *testing.T) {
 	}
 }
 
-// A block container opens in a tab of its own kind through the one open route,
-// named for its block, mounted with its kind; its asset is served; and closing
-// the tab removes it and nothing else — no flush, no filing job — while closing
-// a buffer files it.
+// A notebook opens in a tab of its own kind through the one open route, named
+// for the notebook, mounted with its kind; its asset is served; and closing the
+// tab removes it and nothing else — no write, no filing job — while closing a
+// buffer files it.
 func TestContainerTab_OpensServesItsAssetAndClosesWithoutFiling(t *testing.T) {
 	srv, sp, _, transitions := newItemServerCountingJobs(t)
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-	c, err := sp.Containers.Create("code", map[string]interface{}{"title": "a snippet", "source": "x := 1"})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	block.RegisterProcessor(ink.NewInkPageKind())
+	c := newStoredNotebook(t, sp.Notebooks, map[string]interface{}{"title": "Ideas"})
 	uuid := c.UUID()
-	if _, err := sp.Containers.SaveAsset(c, "strokes.jsonl", []byte("12345")); err != nil {
+	if _, err := sp.Notebooks.SaveAsset(c, ink.StrokesKey, []byte("12345")); err != nil {
 		t.Fatalf("SaveAsset: %v", err)
 	}
 
@@ -993,16 +992,16 @@ func TestContainerTab_OpensServesItsAssetAndClosesWithoutFiling(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("open: %d %s", status, body)
 	}
-	for _, want := range []string{`data-tab-kind="code"`, `data-ctx-type="tab"`, `data-ctx-name="a snippet"`, `data-uuid="` + uuid + `"`, `data-kind="code"`} {
+	for _, want := range []string{`data-tab-kind="digital-note"`, `data-ctx-type="notebook"`, `data-ctx-name="Ideas"`, `data-uuid="` + uuid + `"`, `data-kind="digital-note"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("open response lacks %s", want)
 		}
 	}
 	tabs := sp.State.LoadSession().Tabs
-	if len(tabs) != 1 || tabs[0].ID != uuid || tabs[0].Kind != "code" || tabs[0].IsDocument() {
+	if len(tabs) != 1 || tabs[0].ID != uuid || tabs[0].Kind != domain.NotebookKind || tabs[0].IsDocument() {
 		t.Fatalf("session tabs = %+v, want the container's tab, saved with its kind", tabs)
 	}
-	if _, body := do(t, http.MethodGet, srv.URL+"/ui/views/tabs", "", ""); !strings.Contains(body, `data-tab-kind="code"`) {
+	if _, body := do(t, http.MethodGet, srv.URL+"/ui/views/tabs", "", ""); !strings.Contains(body, `data-tab-kind="digital-note"`) {
 		t.Errorf("the tab strip refreshed the container's tab away: %s", body)
 	}
 	if status, body := do(t, http.MethodGet, srv.URL+"/ui/assets/"+uuid+"/strokes.jsonl", "", ""); status != http.StatusOK || body != "12345" {
@@ -1023,10 +1022,10 @@ func TestContainerTab_OpensServesItsAssetAndClosesWithoutFiling(t *testing.T) {
 	}
 	sp.Editor.WaitForJobs()
 	if got := transitions.Load(); got != before {
-		t.Errorf("closing a block container moved the job tracker %d time(s)", got-before)
+		t.Errorf("closing a notebook moved the job tracker %d time(s)", got-before)
 	}
-	if stored, err := sp.Containers.Load(uuid); err != nil || stored.Version() != c.Version() {
-		t.Errorf("closing wrote the container: %v, %v", stored, err)
+	if stored, err := sp.Notebooks.Load(uuid); err != nil || stored.Version() != c.Version() {
+		t.Errorf("closing wrote the notebook: %v, %v", stored, err)
 	}
 	for _, tab := range sp.State.LoadSession().Tabs {
 		if tab.ID == uuid {
@@ -1151,12 +1150,8 @@ func TestTabStrip_ATabIsStampedViewedWhenItBecomesActive(t *testing.T) {
 // and no title from its tablet reads as an untitled notebook, never as its kind.
 func TestTabStrip_NotebookTabsCarryTheirOwnMenus(t *testing.T) {
 	srv, sp, _, _ := newItemServerCountingJobs(t)
-	block.RegisterProcessor(ink.NewDigitalNoteKind())
 	block.RegisterProcessor(ink.NewInkPageKind())
-	c, err := sp.Containers.Create(ink.KindDigitalNote, map[string]interface{}{"title": ""})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	c := newStoredNotebook(t, sp.Notebooks, map[string]interface{}{"title": ""})
 	status, body := do(t, http.MethodPost, srv.URL+"/api/container/open/"+c.UUID(), "", "")
 	if status != http.StatusOK {
 		t.Fatalf("open: %d %s", status, body)

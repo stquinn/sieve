@@ -27,7 +27,7 @@ type ChatFormat interface {
 }
 
 // ChatService owns every store.TypeChat storable: it is to a domain.Chat what
-// BlockContainerService is to a domain.BlockContainer. Every chat lives in
+// NotebookService is to a domain.Notebook. Every chat lives in
 // domain.Chats, in a directory of its own that holds its files.
 type ChatService struct {
 	store  store.Store

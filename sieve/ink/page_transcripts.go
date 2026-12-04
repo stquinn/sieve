@@ -68,8 +68,8 @@ type Transcript struct {
 }
 
 // PageTranscripts makes the transcripts of synced notes' pages on demand and keeps each in its page
-// of the note's block: transcript, transcript_key (the page key it is of) and transcript_status,
-// with transcript_error after a failure, each written through BlockContainerService.Update. The SVG
+// of the notebook: transcript, transcript_key (the page key it is of) and transcript_status,
+// with transcript_error after a failure, each written through NotebookService.Update. The SVG
 // of each PlantUML diagram in a transcript is the asset transcript-{P}-{K}-{block id}.svg, saved
 // before the Update that names it and deleted once its page no longer holds it. A page is transcribed
 // by one job in the AI pool, at most one per page at a time: its image is drawn, the transcriber
@@ -289,7 +289,7 @@ func (r *PageTranscripts) writtenSince(log []byte, since uint32) map[link.ID]boo
 // due reports whether the page at index i of note, the note in container uuid, is due a transcript
 // without being asked, and its stored transcript status: it has ink, no transcript of it is under way,
 // and that status is absent or stale. A ready page costs nothing, and a failed one waits until it is
-// written on (InkPageKind.MarkDue) or someone asks. A page the block does not hold yet is not due, since
+// written on (InkPageKind.MarkDue) or someone asks. A page the notebook does not hold yet is not due, since
 // its transcript could not be kept.
 func (r *PageTranscripts) due(uuid string, note *StrokeBasedNote, i int) (TranscriptStatus, bool) {
 	if len(note.Strokes(i)) == 0 {
@@ -438,12 +438,12 @@ func (r *PageTranscripts) diagram(uuid string, page link.ID, key string, part do
 		drawn.NotDrawn(&blk, r.notDrawn(err))
 		return blk, nil
 	}
-	c, err := r.notes.containers.Load(uuid)
+	nb, err := r.notes.notebooks.Load(uuid)
 	if err != nil {
 		return domain.SieveBlock{}, err
 	}
 	asset := r.assetKey(page, key) + "-" + id + ".svg"
-	if _, err := r.notes.containers.SaveAsset(c, asset, svg); err != nil {
+	if _, err := r.notes.notebooks.SaveAsset(nb, asset, svg); err != nil {
 		return domain.SieveBlock{}, fmt.Errorf("ink: keeping a diagram of page %s of %s: %w", page, uuid, err)
 	}
 	drawn.Drawn(&blk, domain.NewLeafAddress(uuid, asset).String())
@@ -469,8 +469,8 @@ func (r *PageTranscripts) keep(uuid string, page link.ID, key string, blocks []d
 			before[held] = true
 		}
 	}
-	c, err := r.notes.containers.Update(uuid, func(b *domain.SieveBlock) {
-		NewDigitalNoteKind().EditPage(b, page, func(pg *domain.SieveBlock) {
+	nb, err := r.notes.notebooks.Update(uuid, func(nb *domain.Notebook) {
+		nb.EditPage(page.String(), func(pg *domain.SieveBlock) {
 			pg.SetElements(AttrTranscript, domain.Elements(blocks))
 			pg.Attrs[AttrTranscriptKey] = key
 			pg.Attrs[AttrTranscriptStatus] = string(TranscriptReady)
@@ -489,7 +489,7 @@ func (r *PageTranscripts) keep(uuid string, page link.ID, key string, blocks []d
 		if !strings.HasPrefix(asset, r.assetKey(page, "")) {
 			continue
 		}
-		if err := r.notes.containers.DeleteAsset(c, asset); err != nil {
+		if err := r.notes.notebooks.DeleteAsset(nb, asset); err != nil {
 			logger.Warn("ink: removing a superseded transcript's diagram", "container", uuid, "asset", asset, "err", err.Error())
 		}
 	}
@@ -559,9 +559,9 @@ func (r *PageTranscripts) assetKey(page link.ID, key string) string {
 // at the page's key preferred; once that is stored, the page's files are deleted, as they are for a page
 // that has its transcript already. A file that does not parse, or names a page the note does not have, is
 // logged and left. A page with an image file and no image gets it, a page left running by a Sieve
-// that stopped goes due again, and a stale page whose transcript is of its key now is ready. A note needing none of that is not read past its block.
+// that stopped goes due again, and a stale page whose transcript is of its key now is ready. A note needing none of that is not read past its content file.
 func (r *PageTranscripts) Reconcile() {
-	found, err := r.notes.containers.Find(KindDigitalNote, nil)
+	found, err := r.notes.notebooks.Find(nil)
 	if err != nil {
 		logger.Warn("ink: finding the notes to reconcile", "err", err.Error())
 		return
@@ -573,23 +573,22 @@ func (r *PageTranscripts) Reconcile() {
 	}
 }
 
-// reconcile is Reconcile of the note in container uuid.
+// reconcile is Reconcile of notebook uuid.
 func (r *PageTranscripts) reconcile(uuid string) error {
-	c, err := r.notes.containers.Load(uuid)
+	nb, err := r.notes.notebooks.Load(uuid)
 	if err != nil {
 		return err
 	}
-	blk := c.Block()
 	pages := map[string]domain.SieveBlock{}
 	need := false
-	for _, pg := range NewDigitalNoteKind().Children(&blk) {
-		pages[pg.ID] = *pg
+	for _, pg := range nb.Pages() {
+		pages[pg.ID] = pg
 		status := TranscriptStatus(pg.StringAttr(AttrTranscriptStatus))
 		need = need || status == TranscriptRunning || status == TranscriptStale
 	}
 	files := map[string][]string{}
 	images := map[string][]string{}
-	for _, a := range c.Assets() {
+	for _, a := range nb.Assets() {
 		name := a.Key()
 		switch {
 		case strings.HasPrefix(name, "transcript-") && strings.HasSuffix(name, ".json"):
@@ -630,7 +629,7 @@ func (r *PageTranscripts) reconcile(uuid string) error {
 		}
 		has := NewInkPageKind().Transcribed(&pg)
 		for _, name := range names {
-			kept, ok := r.readKept(c, name)
+			kept, ok := r.readKept(nb, name)
 			if !ok {
 				continue
 			}
@@ -689,18 +688,16 @@ func (r *PageTranscripts) reconcile(uuid string) error {
 			}
 		}
 	}
-	saved, err := r.notes.containers.Update(uuid, func(b *domain.SieveBlock) {
-		for _, pg := range NewDigitalNoteKind().Children(b) {
-			if edit, ok := edits[pg.ID]; ok {
-				edit(pg)
-			}
+	saved, err := r.notes.notebooks.Update(uuid, func(nb *domain.Notebook) {
+		for id, edit := range edits {
+			nb.EditPage(id, edit)
 		}
 	})
 	if err != nil {
 		return err
 	}
 	for _, name := range drop {
-		if err := r.notes.containers.DeleteAsset(saved, name); err != nil {
+		if err := r.notes.notebooks.DeleteAsset(saved, name); err != nil {
 			logger.Warn("ink: removing a transcript moved into its page", "container", uuid, "asset", name, "err", err.Error())
 		}
 	}
@@ -716,16 +713,16 @@ func (r *PageTranscripts) pageOfAsset(name, prefix string) string {
 	return rest[:36]
 }
 
-// readKept is the transcript the asset name of c holds; false, logged, when it cannot be read or parsed.
-func (r *PageTranscripts) readKept(c *domain.BlockContainer, name string) (keptTranscript, bool) {
-	asset, err := r.notes.containers.LoadAsset(c, name)
+// readKept is the transcript the asset name of nb holds; false, logged, when it cannot be read or parsed.
+func (r *PageTranscripts) readKept(nb *domain.Notebook, name string) (keptTranscript, bool) {
+	asset, err := r.notes.notebooks.LoadAsset(nb, name)
 	if err != nil {
-		logger.Warn("ink: a kept transcript cannot be read", "container", c.UUID(), "asset", name, "err", err.Error())
+		logger.Warn("ink: a kept transcript cannot be read", "container", nb.UUID(), "asset", name, "err", err.Error())
 		return keptTranscript{}, false
 	}
 	var kept keptTranscript
 	if err := json.Unmarshal(asset.Body(), &kept); err != nil || kept.Key == "" {
-		logger.Warn("ink: a kept transcript does not parse", "container", c.UUID(), "asset", name)
+		logger.Warn("ink: a kept transcript does not parse", "container", nb.UUID(), "asset", name)
 		return keptTranscript{}, false
 	}
 	return kept, true

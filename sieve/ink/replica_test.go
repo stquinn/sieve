@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -42,18 +43,20 @@ func (catchUpObserver) Parked(link.ID, uint32, link.Op) {}
 
 // replicaRig is one Sieve's store and one companion serving noteID, synced by real sessions.
 type replicaRig struct {
-	t          *testing.T
-	st         *filestore.FileStore
-	containers *services.BlockContainerService
-	companion  *link.ScriptedCompanion
-	replicas   *NoteReplicas
+	t  *testing.T
+	st *filestore.FileStore
+	// store is the store notebooks is over, which a restart replaces.
+	store     *filestore.FileStore
+	notebooks *services.NotebookService
+	companion *link.ScriptedCompanion
+	replicas  *NoteReplicas
 	// staging outlives a restart, as the machine's temporary directory does.
 	staging *NoteStaging
 }
 
 func newReplicaRig(t *testing.T, records []link.Record) *replicaRig {
-	containers, st := newTestContainers(t)
-	rig := &replicaRig{t: t, st: st, containers: containers, staging: NewNoteStaging(t.TempDir()),
+	notebooks, st := newTestNotebooks(t)
+	rig := &replicaRig{t: t, st: st, notebooks: notebooks, staging: NewNoteStaging(t.TempDir()),
 		companion: link.NewScriptedCompanion(linkKey, noteID, page(1), records)}
 	rig.restart()
 	return rig
@@ -61,8 +64,9 @@ func newReplicaRig(t *testing.T, records []link.Record) *replicaRig {
 
 // restart is the Sieve starting again: a fresh store over the same disk, and fresh replicas.
 func (rig *replicaRig) restart() {
-	rig.containers = reopen(rig.t, rig.st)
-	rig.replicas = NewNoteReplicas(rig.containers, rig.staging, companionID)
+	rig.store = reopenStore(rig.t, rig.st)
+	rig.notebooks = notebooksOver(rig.t, rig.store)
+	rig.replicas = NewNoteReplicas(rig.notebooks, rig.staging, companionID)
 }
 
 // sync runs one catch-up session to its end, then ends the replicas' session.
@@ -120,10 +124,10 @@ func (rig *replicaRig) opens() []uint32 {
 	}
 }
 
-// container is the one container holding noteID, or nil.
-func (rig *replicaRig) container() *domain.BlockContainer {
+// notebook is the one notebook holding noteID, or nil.
+func (rig *replicaRig) notebook() *domain.Notebook {
 	rig.t.Helper()
-	found, err := reopen(rig.t, rig.st).Find(KindDigitalNote, map[string]string{"note_source_id": noteID.String()})
+	found, err := reopen(rig.t, rig.st).Find(map[string]string{"note_source_id": noteID.String()})
 	if err != nil || len(found) > 1 {
 		rig.t.Fatalf("found %v, %v", found, err)
 	}
@@ -138,13 +142,13 @@ func (rig *replicaRig) container() *domain.BlockContainer {
 }
 
 // dir is a container's directory.
-func (rig *replicaRig) dir(c *domain.BlockContainer) string {
+func (rig *replicaRig) dir(c *domain.Notebook) string {
 	dir, _ := rig.st.DocDirByUUID(c.UUID())
 	return dir
 }
 
 // asset reads an asset of c from disk.
-func (rig *replicaRig) asset(c *domain.BlockContainer, key string) []byte {
+func (rig *replicaRig) asset(c *domain.Notebook, key string) []byte {
 	rig.t.Helper()
 	raw, err := os.ReadFile(filepath.Join(rig.dir(c), key))
 	if err != nil {
@@ -153,8 +157,29 @@ func (rig *replicaRig) asset(c *domain.BlockContainer, key string) []byte {
 	return raw
 }
 
+// contentFile reads the content file of container uuid from disk.
+func (rig *replicaRig) contentFile(uuid string) []byte {
+	rig.t.Helper()
+	dir, _ := rig.st.DocDirByUUID(uuid)
+	raw, err := os.ReadFile(filepath.Join(dir, uuid+".block"))
+	if err != nil {
+		rig.t.Fatal(err)
+	}
+	return raw
+}
+
+// writeContentFile replaces the content file of container uuid on disk with raw, under every
+// service.
+func (rig *replicaRig) writeContentFile(uuid string, raw []byte) {
+	rig.t.Helper()
+	dir, _ := rig.st.DocDirByUUID(uuid)
+	if err := os.WriteFile(filepath.Join(dir, uuid+".block"), raw, 0o644); err != nil {
+		rig.t.Fatal(err)
+	}
+}
+
 // assetOrNil reads an asset of c from disk, nil while there is none.
-func (rig *replicaRig) assetOrNil(c *domain.BlockContainer, key string) []byte {
+func (rig *replicaRig) assetOrNil(c *domain.Notebook, key string) []byte {
 	raw, _ := os.ReadFile(filepath.Join(rig.dir(c), key))
 	return raw
 }
@@ -178,7 +203,7 @@ var logDamages = []logDamage{
 }
 
 // writeLog replaces the published log of c on disk with raw, under every replica.
-func (rig *replicaRig) writeLog(c *domain.BlockContainer, raw []byte) {
+func (rig *replicaRig) writeLog(c *domain.Notebook, raw []byte) {
 	rig.t.Helper()
 	if err := os.WriteFile(filepath.Join(rig.dir(c), StrokesKey), raw, 0o644); err != nil {
 		rig.t.Fatal(err)
@@ -186,7 +211,7 @@ func (rig *replicaRig) writeLog(c *domain.BlockContainer, raw []byte) {
 }
 
 // expectAside checks that c keeps exactly one log aside, holding want.
-func (rig *replicaRig) expectAside(c *domain.BlockContainer, want []byte) {
+func (rig *replicaRig) expectAside(c *domain.Notebook, want []byte) {
 	rig.t.Helper()
 	if got := rig.assetOrNil(c, "strokes.aside-1.jsonl"); !bytes.Equal(got, want) {
 		rig.t.Errorf("the aside holds %q, want %q", got, want)
@@ -198,9 +223,9 @@ func (rig *replicaRig) expectAside(c *domain.BlockContainer, want []byte) {
 
 // expectHeld checks that the container holds exactly records: every line re-parses, their chain
 // is the companion's, and the block's synced seq and face agree with them.
-func (rig *replicaRig) expectHeld(records []link.Record) *domain.BlockContainer {
+func (rig *replicaRig) expectHeld(records []link.Record) *domain.Notebook {
 	rig.t.Helper()
-	c := rig.container()
+	c := rig.notebook()
 	if c == nil {
 		rig.t.Fatal("no container")
 	}
@@ -223,7 +248,7 @@ func (rig *replicaRig) expectHeld(records []link.Record) *domain.BlockContainer 
 	if len(held) != len(records) || chainOf(rig.t, held) != chainOf(rig.t, records) {
 		rig.t.Errorf("holds %d records whose chain is not the companion's %d", len(held), len(records))
 	}
-	if got := c.Block().Attrs["note_synced_seq"]; got != len(records) {
+	if got := c.Facts()["note_synced_seq"]; got != len(records) {
 		rig.t.Errorf("note_synced_seq = %v, want %d", got, len(records))
 	}
 	if got := c.Storable().Meta()["note_synced_seq"]; got != strconv.Itoa(len(records)) {
@@ -236,7 +261,7 @@ func TestReplica_FullCatchUpCreatesTheNoteAndHoldsTheCompanionsLog(t *testing.T)
 	records := logOf(header("Ideas"), pageAdd(page(1), 0, ruled, link.BoundsFixed), strokeAdd(page(1), stroke(1)),
 		pageAdd(page(2), 1, nil, link.BoundsFixed), strokeAdd(page(2), stroke(2), offSheet), strokeRemove(page(1), stroke(1)))
 	rig := newReplicaRig(t, records)
-	if _, err := rig.replicas.Open(noteID); err != nil || rig.container() != nil {
+	if _, err := rig.replicas.Open(noteID); err != nil || rig.notebook() != nil {
 		t.Fatalf("opening an unknown note: %v, or it created a container", err)
 	}
 	if err := rig.replicas.End(); err != nil {
@@ -246,17 +271,17 @@ func TestReplica_FullCatchUpCreatesTheNoteAndHoldsTheCompanionsLog(t *testing.T)
 		t.Fatal(err)
 	}
 	c := rig.expectHeld(records)
-	if c.Block().StringAttr("title") != "Ideas" || c.Storable().Meta()["note_pages"] != "2" || c.Block().ID != c.UUID() {
-		t.Errorf("block %v", c.Block().Attrs)
+	if facts := c.Facts(); c.Title() != "Ideas" || c.Storable().Meta()["note_pages"] != "2" || facts["id"] != c.UUID() {
+		t.Errorf("facts %v", facts)
 	}
-	if c.Block().StringAttr("note_source_id") != noteID.String() || c.Block().StringAttr("note_companion") != companionID {
-		t.Errorf("provenance %v", c.Block().Attrs)
+	if facts := c.Facts(); facts["note_source_id"] != noteID.String() || facts["note_companion"] != companionID {
+		t.Errorf("provenance %v", facts)
 	}
 	if v := c.Version(); v != 1 {
 		t.Errorf("at version %d after one session", v)
 	}
-	if cat := c.Storable().Category(); cat.Key != domain.DigitalInk.Key || len(c.Versions()) != 0 {
-		t.Errorf("held in %s with %d versions, want %s with none", cat.Key, len(c.Versions()), domain.DigitalInk.Key)
+	if cat := c.Storable().Category(); cat.Key != domain.DigitalInk.Key || len(c.Storable().Versions()) != 0 {
+		t.Errorf("held in %s with %d versions, want %s with none", cat.Key, len(c.Storable().Versions()), domain.DigitalInk.Key)
 	}
 	if _, err := os.Stat(filepath.Join(rig.dir(c), ".history")); !os.IsNotExist(err) {
 		t.Errorf("a notebook has a .history directory: %v", err)
@@ -281,7 +306,7 @@ func TestReplica_ResumesFromWhatTheAssetHolds(t *testing.T) {
 				t.Fatal("a gap was taken")
 			}
 			rig.companion.GapAt = 0
-			if c := rig.container(); rig.assetOrNil(c, StrokesKey) != nil || c.Storable().Meta()["note_synced_seq"] != "0" {
+			if c := rig.notebook(); rig.assetOrNil(c, StrokesKey) != nil || c.Storable().Meta()["note_synced_seq"] != "0" {
 				t.Errorf("a catch-up the link dropped reached the container: face %v", c.Storable().Meta())
 			}
 		}, []uint32{0, 3}},
@@ -290,8 +315,8 @@ func TestReplica_ResumesFromWhatTheAssetHolds(t *testing.T) {
 			if err := rig.sync(); err != nil {
 				t.Fatal(err)
 			}
-			c := rig.container()
-			if _, err := rig.containers.AppendAsset(c, StrokesKey, jsonlOf(t, records[3:5])); err != nil {
+			c := rig.notebook()
+			if _, err := rig.notebooks.AppendAsset(c, StrokesKey, jsonlOf(t, records[3:5])); err != nil {
 				t.Fatal(err)
 			}
 			rig.companion.SetRecords(records)
@@ -328,7 +353,7 @@ func TestReplica_ADamagedLogIsRewoundToItsLastGoodRecordAndRefilled(t *testing.T
 		}{
 			{"on open", func(t *testing.T, rig *replicaRig) []byte {
 				damaged := d.damage(t, published)
-				rig.writeLog(rig.container(), damaged)
+				rig.writeLog(rig.notebook(), damaged)
 				return damaged
 			}},
 			{"on the next append", func(t *testing.T, rig *replicaRig) []byte {
@@ -339,7 +364,7 @@ func TestReplica_ADamagedLogIsRewoundToItsLastGoodRecordAndRefilled(t *testing.T
 				r := opened.(*NoteReplica)
 				rig.replicas.flushBytes, rig.replicas.flushAfter = 1, time.Hour
 				damaged := d.damage(t, published)
-				rig.writeLog(rig.container(), damaged)
+				rig.writeLog(rig.notebook(), damaged)
 				for i, rec := range records[6:] {
 					body, _ := rec.Body()
 					err := r.Append(rec, body)
@@ -435,7 +460,7 @@ func TestReplica_AStagedCatchUpThatDoesNotReachItsCursorIsRewound(t *testing.T) 
 // A catch-up writes nothing into the container until its DONE, however often its queue is
 // written; at the DONE its records are published in one write — the whole log for a note that had
 // none, otherwise one append to the same file — and its staged file is dropped. While it runs,
-// attrsOf answers the published note with what Sieve derived for its pages.
+// notebookOf answers the published note with what Sieve derived for its pages.
 func TestReplica_ACatchUpIsPublishedWholeAtItsDone(t *testing.T) {
 	records := strokesLog(8)
 	for _, tc := range []struct {
@@ -453,7 +478,7 @@ func TestReplica_ACatchUpIsPublishedWholeAtItsDone(t *testing.T) {
 				if err := rig.sync(); err != nil {
 					t.Fatal(err)
 				}
-				info, err := os.Stat(filepath.Join(rig.dir(rig.container()), StrokesKey))
+				info, err := os.Stat(filepath.Join(rig.dir(rig.notebook()), StrokesKey))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -466,13 +491,13 @@ func TestReplica_ACatchUpIsPublishedWholeAtItsDone(t *testing.T) {
 			var during []string
 			var lacking []uint32
 			err := rig.syncHeard(catchUpObserver{committed: func(rec link.Record) {
-				if got := rig.assetOrNil(rig.container(), StrokesKey); !bytes.Equal(got, jsonlOf(t, records[:tc.synced])) {
+				if got := rig.assetOrNil(rig.notebook(), StrokesKey); !bytes.Equal(got, jsonlOf(t, records[:tc.synced])) {
 					during = append(during, fmt.Sprintf("seq %d: %d bytes", rec.Seq, len(got)))
 				}
 				if tc.synced == 0 {
 					return
 				}
-				if attrs, ok := rig.replicas.attrsOf(rig.container().UUID()); !ok || NewDigitalNoteKind().Children(&domain.SieveBlock{Attrs: attrs})[0].Attrs[AttrTranscriptKey] != "k1" {
+				if nb, ok := rig.replicas.notebookOf(rig.notebook().UUID()); !ok || nb.Pages()[0].Attrs[AttrTranscriptKey] != "k1" {
 					lacking = append(lacking, rec.Seq)
 				}
 			}})
@@ -483,7 +508,7 @@ func TestReplica_ACatchUpIsPublishedWholeAtItsDone(t *testing.T) {
 				t.Errorf("the container's log moved before the DONE: %v", during)
 			}
 			if len(lacking) > 0 {
-				t.Errorf("attrsOf lacked the derived attrs while catching up, at seqs %v", lacking)
+				t.Errorf("notebookOf lacked the derived attrs while catching up, at seqs %v", lacking)
 			}
 			c := rig.expectHeld(records)
 			after, err := os.Stat(filepath.Join(rig.dir(c), StrokesKey))
@@ -528,7 +553,7 @@ func TestReplica_ResumesAStagedCatchUpOnlyWhereItFollowsThePublishedLog(t *testi
 				t.Fatal(err)
 			}
 			rig.opens()
-			uuid := rig.container().UUID()
+			uuid := rig.notebook().UUID()
 			if err := rig.staging.Append(uuid, tc.staged(t)); err != nil {
 				t.Fatal(err)
 			}
@@ -568,7 +593,7 @@ func TestReplica_ALogTheCompanionDisownsIsRewoundToNothingAndReplayed(t *testing
 		}},
 		{"a line altered", func(t *testing.T, rig *replicaRig) []byte {
 			altered := bytes.Replace(jsonlOf(t, records[:2]), []byte(`"Strokes"`), []byte(`"Strokez"`), 1)
-			rig.writeLog(rig.container(), altered)
+			rig.writeLog(rig.notebook(), altered)
 			return altered
 		}},
 	} {
@@ -577,7 +602,7 @@ func TestReplica_ALogTheCompanionDisownsIsRewoundToNothingAndReplayed(t *testing
 			if err := rig.sync(); err != nil {
 				t.Fatal(err)
 			}
-			first := rig.container()
+			first := rig.notebook()
 			rig.companion.SetRecords(records)
 			published := tc.setup(t, rig)
 			rig.restart()
@@ -638,7 +663,7 @@ func TestReplica_SavesOncePerSessionAndSkipsWhatIsHeld(t *testing.T) {
 	if err := rig.replicas.End(); err != nil {
 		t.Fatal(err)
 	}
-	if v := rig.container().Version(); v != 2 {
+	if v := rig.notebook().Version(); v != 2 {
 		t.Errorf("an unchanged note was saved: at version %d", v)
 	}
 }
@@ -693,12 +718,12 @@ func TestReplica_SavesWhenSettledAndOnStructureButNeverPerStroke(t *testing.T) {
 				}
 			}
 			appendAll(all[:1])
-			if c := rig.container(); c.Block().StringAttr("title") != "Strokes" || c.Storable().Meta()["note_device"] != aDevice.Name ||
-				c.Block().Attrs["note_synced_seq"] != 0 {
-				t.Errorf("first block %v", c.Block().Attrs)
+			if c := rig.notebook(); c.Title() != "Strokes" || c.Storable().Meta()["note_device"] != aDevice.Name ||
+				c.Facts()["note_synced_seq"] != 0 {
+				t.Errorf("first facts %v", c.Facts())
 			}
 			appendAll(all[1:len(caughtUp)])
-			if log := rig.assetOrNil(rig.container(), StrokesKey); log != nil {
+			if log := rig.assetOrNil(rig.notebook(), StrokesKey); log != nil {
 				t.Errorf("the container holds %q before the catch-up settled", log)
 			}
 			if err := r.Settle(); err != nil {
@@ -709,57 +734,60 @@ func TestReplica_SavesWhenSettledAndOnStructureButNeverPerStroke(t *testing.T) {
 				t.Errorf("caught up: face %v, at version %d", c.Storable().Meta(), c.Version())
 			}
 			appendAll(all[len(caughtUp):])
-			if v := rig.container().Version(); v != tc.live1 {
+			if v := rig.notebook().Version(); v != tc.live1 {
 				t.Errorf("at version %d after the live records, want %d", v, tc.live1)
 			}
 			if err := rig.replicas.End(); err != nil {
 				t.Fatal(err)
 			}
 			rig.expectHeld(all)
-			if v := rig.container().Version(); v != tc.ended || v > 2+len(tc.live) {
+			if v := rig.notebook().Version(); v != tc.ended || v > 2+len(tc.live) {
 				t.Errorf("at version %d after End, want %d", v, tc.ended)
 			}
 		})
 	}
 }
 
-// A replica's saves and a note's description, written through the service or straight to the
-// container, never undo each other: in either order, and at once, the block and its face are the
-// replica's last and the description is the last written. Writing the description moves no
-// version.
+// A replica's saves and a note's description, written through the ink service or straight to the
+// notebook service, never undo each other: in either order, and at once, the notebook and its face
+// are the replica's last and the description is the last written. Writing the description moves
+// no version.
 func TestReplica_SavesAndADescriptionKeepEachOther(t *testing.T) {
-	kind := NewDigitalNoteKind()
 	for _, tc := range []struct {
 		name string
-		// direct writes the description straight to the container rather than through the service.
+		// direct writes the description straight to the notebook service rather than through the
+		// ink service.
 		direct bool
 		// describedFirst describes before the replica's next save rather than after it.
 		describedFirst bool
 	}{
 		{"described during the session, then saved", false, true},
 		{"saved, then described", false, false},
-		{"described straight to the container, then saved", true, true},
-		{"saved, then described straight to the container", true, false},
+		{"described straight to the notebook, then saved", true, true},
+		{"saved, then described straight to the notebook", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := newImagesRig(t, inkLog()...)
 			describe := func(seq uint32) {
 				t.Helper()
-				edit := func(m domain.DocumentMeta) { kind.Describe(m, kitchen, seq) }
+				uuid := rig.uuid()
+				write := func(nbs *services.NotebookService) (*domain.Notebook, error) {
+					return nbs.Describe(uuid, kitchen, seq)
+				}
 				var err error
 				if tc.direct {
-					_, err = rig.containers.SaveMeta(rig.uuid(), edit)
+					_, err = write(rig.notebooks)
 				} else {
-					err = rig.svc.writeNoteMeta(rig.uuid(), edit)
+					err = rig.svc.writeNoteMeta(rig.uuid(), write)
 				}
 				if err != nil {
 					t.Fatal(err)
 				}
 			}
-			before := rig.container().Version()
+			before := rig.notebook().Version()
 			if tc.describedFirst {
 				describe(6)
-				if v := rig.container().Version(); v != before {
+				if v := rig.notebook().Version(); v != before {
 					t.Errorf("describing moved the version %d → %d", before, v)
 				}
 			}
@@ -770,22 +798,21 @@ func TestReplica_SavesAndADescriptionKeepEachOther(t *testing.T) {
 			if err := rig.replicas.End(); err != nil {
 				t.Fatal(err)
 			}
-			c := rig.container()
+			c := rig.notebook()
 			meta := c.Storable().Meta()
 			if meta["display_name"] != kitchen.Title || meta["note_meta_seq"] != "6" || meta["note_pages"] != "3" ||
-				meta["note_synced_seq"] != "7" || c.Block().Attrs["note_synced_seq"] != 7 || c.Version() != before+1 {
+				meta["note_synced_seq"] != "7" || c.Facts()["note_synced_seq"] != 7 || c.Version() != before+1 {
 				t.Errorf("version %d (from %d), .meta %v", c.Version(), before, meta)
 			}
 		})
 	}
 }
 
-// A replica saving its block on every page added while descriptions are written beside it ends
-// with its last block and face and the last description.
+// A replica saving its notebook on every page added while descriptions are written beside it ends
+// with its last facts, pages and face and the last description.
 func TestReplica_SavesAndDescriptionsAtOnceKeepEachOther(t *testing.T) {
 	const rounds = 40
 	rig := newImagesRig(t, inkLog()...)
-	kind := NewDigitalNoteKind()
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
@@ -794,10 +821,13 @@ func TestReplica_SavesAndDescriptionsAtOnceKeepEachOther(t *testing.T) {
 			rig.append(pageAdd(testID(0x80+byte(i)), uint32(2+i), nil, link.BoundsFixed))
 		}
 	}()
+	uuid := rig.uuid()
 	go func() {
 		defer wg.Done()
 		for seq := uint32(1); seq <= rounds; seq++ {
-			if err := rig.svc.writeNoteMeta(rig.uuid(), func(m domain.DocumentMeta) { kind.Describe(m, kitchen, seq) }); err != nil {
+			if err := rig.svc.writeNoteMeta(uuid, func(nbs *services.NotebookService) (*domain.Notebook, error) {
+				return nbs.Describe(uuid, kitchen, seq)
+			}); err != nil {
 				t.Error(err)
 			}
 		}
@@ -806,7 +836,7 @@ func TestReplica_SavesAndDescriptionsAtOnceKeepEachOther(t *testing.T) {
 	if err := rig.replicas.End(); err != nil {
 		t.Fatal(err)
 	}
-	meta := rig.container().Storable().Meta()
+	meta := rig.notebook().Storable().Meta()
 	if meta["note_meta_seq"] != strconv.Itoa(rounds) || meta["note_pages"] != strconv.Itoa(2+rounds) ||
 		meta["note_synced_seq"] != strconv.Itoa(6+rounds) || meta["display_name"] != kitchen.Title {
 		t.Errorf(".meta %v", meta)
@@ -837,7 +867,7 @@ func TestReplica_WritesOnTheTimerAndReportsAFailedWrite(t *testing.T) {
 	if err := appendRecord(records[2]); err == nil || r.Cursor().Seq != 1 {
 		t.Errorf("a record out of order was taken: %v at %d", err, r.Cursor().Seq)
 	}
-	c, err := rig.containers.Load(r.UUID())
+	c, err := rig.notebooks.Load(r.UUID())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -895,7 +925,7 @@ func TestReplica_ForgetStopsWritesAndRestorePutsThemBack(t *testing.T) {
 	if err := appendRecord(records[1]); err != nil {
 		t.Fatalf("an Append after restore: %v", err)
 	}
-	c, err := rig.containers.Load(r.UUID())
+	c, err := rig.notebooks.Load(r.UUID())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -907,40 +937,73 @@ func TestReplica_ForgetStopsWritesAndRestorePutsThemBack(t *testing.T) {
 	}
 }
 
-// pageAttrs are the attrs of page p of the note in c as stored now.
+// pageAttrs are the attrs of page p of the notebook as stored now.
 func (rig *replicaRig) pageAttrs(p link.ID) map[string]interface{} {
 	rig.t.Helper()
-	c := rig.container()
-	blk := c.Block()
-	for _, pg := range NewDigitalNoteKind().Children(&blk) {
-		if pg.ID == p.String() {
-			return pg.Attrs
-		}
+	pg, ok := rig.notebook().Page(p.String())
+	if !ok {
+		rig.t.Fatalf("no page %s", p)
 	}
-	rig.t.Fatalf("no page %s", p)
-	return nil
+	return pg.Attrs
 }
 
-// setPage writes attrs into page p of the stored note, as a transcript kept or failed does.
+// setPage writes attrs into page p of the stored notebook, as a transcript kept or failed does.
 func (rig *replicaRig) setPage(p link.ID, attrs map[string]interface{}) {
 	rig.t.Helper()
-	_, err := rig.containers.Update(rig.container().UUID(), func(b *domain.SieveBlock) {
-		for _, pg := range NewDigitalNoteKind().Children(b) {
-			if pg.ID == p.String() {
-				for k, v := range attrs {
-					pg.Attrs[k] = v
-				}
-			}
-		}
+	_, err := rig.notebooks.Update(rig.notebook().UUID(), func(nb *domain.Notebook) {
+		nb.EditPage(p.String(), func(pg *domain.SieveBlock) { maps.Copy(pg.Attrs, attrs) })
 	})
 	if err != nil {
 		rig.t.Fatal(err)
 	}
 }
 
+// Each save a following replica makes reaches an open notebook as its own attrs updated, then one
+// event for each page it added, removed or changed; a settle that brings nothing raises nothing.
+func TestReplica_ASaveReachesAnOpenNotebookAsItsEvents(t *testing.T) {
+	own := func(title string) string { return "own title=" + title + " seq=5" }
+	p1, p2, p3 := page(1).String(), page(2).String(), page(3).String()
+	for _, tc := range []struct {
+		name    string
+		records []link.Record
+		want    []string
+	}{
+		{"nothing new", nil, nil},
+		{"a stroke on an untranscribed page", []link.Record{strokeAdd(page(2), stroke(2))}, []string{own("Ideas")}},
+		{"a stroke on a transcribed page", []link.Record{strokeAdd(page(1), stroke(2))},
+			[]string{own("Ideas"), "updated " + p1 + " status=stale image=false name="}},
+		{"a stroke removed", []link.Record{strokeRemove(page(1), stroke(1))},
+			[]string{own("Ideas"), "updated " + p1 + " status=stale image=false name="}},
+		{"a page added", []link.Record{pageAdd(page(3), 2, nil, link.BoundsFixed)}, []string{own("Ideas"), "created " + KindInkPage + " " + p3 + " 2"}},
+		{"a page added where one is", []link.Record{pageAdd(page(2), 0, nil, link.BoundsFixed)}, []string{own("Ideas")}},
+		{"a page removed", []link.Record{pageRemove(page(2))}, []string{own("Ideas"), "removed " + p2}},
+		{"a page's template", []link.Record{pageTemplate(page(1), dots)},
+			[]string{own("Ideas"), "updated " + p1 + " status=stale image=false name="}},
+		{"a page named", []link.Record{pageProperty(page(2), "name", "Plans")},
+			[]string{own("Ideas"), "updated " + p2 + " status= image=false name=Plans"}},
+		{"a note property", []link.Record{noteProperty("x.later", "a")}, []string{own("Ideas")}},
+		{"a new header", []link.Record{header("Renamed")}, []string{own("Renamed")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newImagesRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed),
+				pageAdd(page(2), 1, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+			rig.setPage(page(1), map[string]interface{}{AttrTranscriptKey: "k1", AttrTranscriptStatus: "ready",
+				AttrTranscript: domain.Elements{domain.NewSieveBlock("prose", "", map[string]interface{}{"content": "kept"})}})
+			_, heard := openInEditor(t, rig.store, rig.notebooks, rig.uuid())
+			rig.append(tc.records...)
+			if err := rig.replica.Settle(); err != nil {
+				t.Fatal(err)
+			}
+			if got := heard.take(); !slices.Equal(got, tc.want) {
+				t.Errorf("heard %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // What Sieve derived for a page outlives every save of the note, and the replica marks a page due
 // again when it is written on: a stroke marks its ready page stale on the timed flush, once; a page
-// template sets a failed page due; a rename marks no page; attrsOf carries the derived attrs.
+// template sets a failed page due; a rename marks no page; notebookOf carries the derived attrs.
 // Opening the replica marks nothing but the pages of records past note_synced_seq.
 func TestReplica_MarksWrittenPagesDueAndKeepsWhatWasDerived(t *testing.T) {
 	all := logOf(header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), pageAdd(page(2), 1, nil, link.BoundsFixed),
@@ -971,8 +1034,8 @@ func TestReplica_MarksWrittenPagesDueAndKeepsWhatWasDerived(t *testing.T) {
 		AttrPageImage: "sieve://x/page.png"})
 	rig.setPage(page(2), map[string]interface{}{AttrTranscriptStatus: "failed", AttrTranscriptError: "no"})
 
-	if attrs, ok := rig.replicas.attrsOf(r.UUID()); !ok || NewDigitalNoteKind().Children(&domain.SieveBlock{Attrs: attrs})[0].Attrs[AttrTranscriptKey] != "k1" {
-		t.Errorf("attrsOf while following lacks the derived attrs: %v", attrs)
+	if nb, ok := rig.replicas.notebookOf(r.UUID()); !ok || nb.Pages()[0].Attrs[AttrTranscriptKey] != "k1" {
+		t.Errorf("notebookOf while following lacks the derived attrs: %v, %t", nb, ok)
 	}
 
 	appendRecord(all[3])
@@ -982,13 +1045,13 @@ func TestReplica_MarksWrittenPagesDueAndKeepsWhatWasDerived(t *testing.T) {
 	if err := r.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	version := rig.container().Version()
+	version := rig.notebook().Version()
 	appendRecord(all[4])
 	if err := r.Flush(); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(20 * time.Millisecond)
-	if v := rig.container().Version(); v != version {
+	if v := rig.notebook().Version(); v != version {
 		t.Errorf("a second stroke on a stale page wrote the block: version %d → %d", version, v)
 	}
 	if p2 := rig.pageAttrs(page(2)); p2[AttrTranscriptStatus] != "failed" {
@@ -1026,7 +1089,7 @@ func TestReplica_MarksWrittenPagesDueAndKeepsWhatWasDerived(t *testing.T) {
 	}
 
 	rig.setPage(page(2), map[string]interface{}{AttrTranscriptStatus: "ready"})
-	rig.writeLog(rig.container(), jsonlOf(t, all))
+	rig.writeLog(rig.notebook(), jsonlOf(t, all))
 	rig.restart()
 	if _, err := rig.replicas.Open(noteID); err != nil {
 		t.Fatal(err)
@@ -1092,7 +1155,7 @@ func TestReplica_MarksOnlyThePagesWhoseKeyMoved(t *testing.T) {
 			}
 		}},
 		{"resumed", func(t *testing.T, rig *replicaRig, all []link.Record) {
-			if err := rig.staging.Append(rig.container().UUID(), jsonlOf(t, all[len(all)-1:])); err != nil {
+			if err := rig.staging.Append(rig.notebook().UUID(), jsonlOf(t, all[len(all)-1:])); err != nil {
 				t.Fatal(err)
 			}
 			rig.restart()
@@ -1102,7 +1165,7 @@ func TestReplica_MarksOnlyThePagesWhoseKeyMoved(t *testing.T) {
 			}
 		}},
 		{"past note_synced_seq", func(t *testing.T, rig *replicaRig, all []link.Record) {
-			rig.writeLog(rig.container(), jsonlOf(t, all))
+			rig.writeLog(rig.notebook(), jsonlOf(t, all))
 			rig.restart()
 			if _, err := rig.replicas.Open(noteID); err != nil {
 				t.Fatal(err)

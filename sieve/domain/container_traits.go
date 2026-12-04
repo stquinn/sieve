@@ -7,7 +7,7 @@ package domain
 const AbilityReplace = "replace"
 
 // AbilityTranscribe and AbilityDescribe are what an AI can do with a container
-// of a kind that offers them (block.AIAbilities): transcribe its pages, and
+// that offers them (Notebook.AIAbilities): transcribe its pages, and
 // name and summarise it. They are offered only while an AI is configured.
 const (
 	AbilityTranscribe = "transcribe"

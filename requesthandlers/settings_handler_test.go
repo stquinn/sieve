@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -627,6 +628,42 @@ func (holdingRadio) Dial(ctx context.Context) (radio.Link, error) {
 	return nil, ctx.Err()
 }
 
+// newStoredNotebook creates through notebooks a notebook as an empty log of no companion's note
+// gives one, with facts laid over its facts key by key. The entries under facts' note.pages, when
+// it has any, are its page entries, in order.
+func newStoredNotebook(t *testing.T, notebooks *services.NotebookService, facts map[string]interface{}) *domain.Notebook {
+	t.Helper()
+	var pages []domain.SieveBlock
+	if note, ok := facts["note"].(map[string]interface{}); ok {
+		list, _ := note["pages"].([]interface{})
+		for _, item := range list {
+			entry, _ := item.(map[string]interface{})
+			id, _ := entry["id"].(string)
+			pages = append(pages, domain.SieveBlock{ID: id, Kind: domain.PageKind, Attrs: entry})
+		}
+		note = maps.Clone(note)
+		delete(note, "pages")
+		facts = maps.Clone(facts)
+		facts["note"] = note
+	}
+	nb, err := notebooks.Create(func(uuid string) map[string]interface{} {
+		born := ink.NewLoggedNotebook(ink.NewHeaderFold(uuid), ink.Provenance{}).Born(uuid)
+		born["note_source_id"] = ""
+		maps.Copy(born, facts)
+		return born
+	})
+	if err != nil {
+		t.Fatalf("Create notebook: %v", err)
+	}
+	if len(pages) == 0 {
+		return nb
+	}
+	if nb, err = notebooks.Update(nb.UUID(), func(n *domain.Notebook) { n.Rebuild(n.Facts(), pages) }); err != nil {
+		t.Fatalf("Update notebook: %v", err)
+	}
+	return nb
+}
+
 // inkServerToday is the time now by the clock of newInkServer's Ink handler.
 var inkServerToday = time.Date(2026, 11, 20, 12, 0, 0, 0, time.Local)
 
@@ -636,20 +673,18 @@ func newInkServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 	t.Helper()
 	h, _ := newTestSettingsHandler(t)
 	sp := h.ServiceProvider
-	block.RegisterProcessor(ink.NewDigitalNoteKind())
 	block.RegisterProcessor(ink.NewInkPageKind())
-	containers, err := services.NewBlockContainerService(sp.Store, block.GlobalRegistry())
-	if err != nil {
+	var err error
+	if sp.Notebooks, err = services.NewNotebookService(sp.Store, block.NewNotebookCodec()); err != nil {
 		t.Fatal(err)
 	}
-	sp.Containers = containers
 	if sp.Documents, err = services.NewDocumentService(sp.Store); err != nil {
 		t.Fatal(err)
 	}
 	if sp.Chats, err = services.NewChatService(sp.Store, block.NewChatCodec(block.GlobalRegistry())); err != nil {
 		t.Fatal(err)
 	}
-	sp.Ink = ink.NewInkService(sp.State, containers, ink.NewNoteStaging(t.TempDir()), nil, holdingRadio{}, nil)
+	sp.Ink = ink.NewInkService(sp.State, sp.Notebooks, ink.NewNoteStaging(t.TempDir()), nil, holdingRadio{}, nil)
 	t.Cleanup(sp.Ink.Stop)
 	sp.Nodes = editor.NewRouter()
 	sp.RegisterNodeSources()
@@ -1080,14 +1115,11 @@ func TestDiarySidebar_FollowsNotebooksWhileADiaryIsHeld(t *testing.T) {
 		t.Errorf("today with no diary: %d, want 404", status)
 	}
 
-	chunk, err := sp.Containers.Create(ink.KindDigitalNote, map[string]interface{}{"title": "November",
+	chunk := newStoredNotebook(t, sp.Notebooks, map[string]interface{}{"title": "November",
 		"note_device": map[string]interface{}{"id": "air", "name": "Note Air"},
 		"note": map[string]interface{}{"pages": []interface{}{map[string]interface{}{"id": "p1", "name": "2026-11-20"},
 			map[string]interface{}{"id": "p2", "name": "2026-11-21"}},
 			"properties": map[string]interface{}{"type": []interface{}{"diary"}, "period": []interface{}{"2026-11"}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := sp.Documents.NewFolder("Work"); err != nil {
 		t.Fatal(err)
 	}
@@ -1137,10 +1169,7 @@ func TestDiarySidebar_FollowsNotebooksWhileADiaryIsHeld(t *testing.T) {
 // no Digital Note is 404.
 func TestInkDelete_RemovesSievesCopyAndItsTab(t *testing.T) {
 	srv, sp := newInkServer(t)
-	c, err := sp.Containers.Create(ink.KindDigitalNote, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := newStoredNotebook(t, sp.Notebooks, nil)
 	session := sp.State.LoadSession()
 	session.Tabs = append(session.Tabs, domain.Tab{ID: c.UUID(), Kind: ink.KindDigitalNote})
 	session.ActiveIdx = len(session.Tabs) - 1
@@ -1155,8 +1184,8 @@ func TestInkDelete_RemovesSievesCopyAndItsTab(t *testing.T) {
 	if status != http.StatusOK || strings.Contains(body, c.UUID()) {
 		t.Fatalf("delete: %d\n%s", status, body)
 	}
-	if _, err := sp.Containers.Load(c.UUID()); err == nil {
-		t.Error("the container is still held")
+	if _, err := sp.Notebooks.Load(c.UUID()); err == nil {
+		t.Error("the notebook is still held")
 	}
 	for _, tab := range sp.State.LoadSession().Tabs {
 		if tab.ID == c.UUID() {
@@ -1179,10 +1208,7 @@ func TestInkRename_NamesTheNotebookEverywhereItIsShown(t *testing.T) {
 	if err := sp.State.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	c, err := sp.Containers.Create(ink.KindDigitalNote, map[string]interface{}{"title": "Ideas"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := newStoredNotebook(t, sp.Notebooks, map[string]interface{}{"title": "Ideas"})
 	session := sp.State.LoadSession()
 	session.Tabs, session.OpenFolders = []domain.Tab{{ID: c.UUID(), Kind: ink.KindDigitalNote, DisplayName: "Ideas"}}, []string{inkTreeID}
 	if err := sp.State.SaveSession(session); err != nil {
@@ -1223,11 +1249,8 @@ func TestInkRename_NamesTheNotebookEverywhereItIsShown(t *testing.T) {
 	if status, _ := do(t, http.MethodPost, srv.URL+"/api/ink/notes/"+ident.New()+"/rename", "application/x-www-form-urlencoded", "name=x"); status != http.StatusNotFound {
 		t.Errorf("renaming what is no notebook: %d, want 404", status)
 	}
-	diary, err := sp.Containers.Create(ink.KindDigitalNote, map[string]interface{}{"title": "November",
+	diary := newStoredNotebook(t, sp.Notebooks, map[string]interface{}{"title": "November",
 		"note": map[string]interface{}{"properties": map[string]interface{}{"type": []interface{}{"diary"}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
 	if status, body := do(t, http.MethodPost, srv.URL+"/api/ink/notes/"+diary.UUID()+"/rename", "application/x-www-form-urlencoded", "name=x"); status != http.StatusConflict || !strings.Contains(body, inkNameFixed) {
 		t.Errorf("renaming a diary: %d %q, want 409", status, body)
 	}

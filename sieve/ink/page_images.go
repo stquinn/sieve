@@ -55,7 +55,7 @@ type PageImage struct {
 // per page: the image of page P drawn at key K is the asset page-{P}-{K}.png, and saving it
 // removes the page's images of other keys once K is the page's key at that moment. The image
 // answered for a page is named by its page's image attr. Saving an image
-// moves neither the block's version nor the log. It is safe for concurrent use.
+// moves neither the notebook's version nor the log. It is safe for concurrent use.
 type PageImages struct {
 	notes  *InkService
 	drawer PageDrawer
@@ -177,20 +177,20 @@ func (p *PageImages) draw(ctx context.Context, d *pageDraw, page PageDrawing, as
 func (p *PageImages) save(page PageDrawing, asset string, png []byte) (PageImage, error) {
 	p.saving.Lock()
 	defer p.saving.Unlock()
-	containers := p.notes.containers
-	c, err := containers.Load(page.Container)
+	notebooks := p.notes.notebooks
+	nb, err := notebooks.Load(page.Container)
 	if err != nil {
 		return PageImage{}, err
 	}
-	saved, err := containers.SaveAsset(c, asset, png)
+	saved, err := notebooks.SaveAsset(nb, asset, png)
 	if err != nil {
 		return PageImage{}, fmt.Errorf("ink: keeping the image of page %s of %s: %w", page.Page, page.Container, err)
 	}
 	if p.isCurrent(page) {
 		prefix := p.assetKey(page.Page, "")
-		for _, a := range c.Assets() {
+		for _, a := range nb.Assets() {
 			if strings.HasPrefix(a.Key(), prefix) && a.Key() != asset {
-				if err := containers.DeleteAsset(c, a.Key()); err != nil {
+				if err := notebooks.DeleteAsset(nb, a.Key()); err != nil {
 					logger.Warn("ink: removing a superseded page image", "container", page.Container, "asset", a.Key(), "err", err.Error())
 				}
 			}
@@ -217,11 +217,11 @@ func (p *PageImages) isCurrent(page PageDrawing) bool {
 
 // kept is the image already kept in uuid as asset, drawn at key.
 func (p *PageImages) kept(uuid, asset, key string) (PageImage, bool) {
-	c, err := p.notes.containers.Load(uuid)
+	nb, err := p.notes.notebooks.Load(uuid)
 	if err != nil {
 		return PageImage{}, false
 	}
-	a, err := p.notes.containers.LoadAsset(c, asset)
+	a, err := p.notes.notebooks.LoadAsset(nb, asset)
 	if err != nil {
 		return PageImage{}, false
 	}

@@ -260,9 +260,9 @@ because §4.1 floats are shortest round-tripping binary32.
 
 ## 5. On-disk form
 
-A Digital Note is a `BlockContainer` (`.meta` `type: block`): one block written as YAML to
-`{uuid}.block`, whose first line is `kind: digital-note`, beside its **source** asset in the same
-directory. The block never carries ink.
+A Digital Note is a notebook, a container of page blocks (`.meta` `type: block`): its facts and
+its pages written as YAML to `{uuid}.block`, whose first line is `kind: digital-note`, beside its
+**source** asset in the same directory. The file never carries ink.
 
 A Digital Note is held in the Digital Ink category, `{root}/digitalink/{uuid}/`, which
 keeps no version history: a save writes no snapshot, the note has no versions, and an address pinned
@@ -297,7 +297,7 @@ the tablet removes loses them:
 | `transcript_error` | `PageTranscripts` | what the last failure said |
 
 The log's attrs are replication's to write, the page attrs Sieve's; every writer goes through
-`BlockContainerService.Update`, so none loses what another wrote.
+`NotebookService.Update`, so none loses what another wrote.
 
 - **StrokeBasedNote:** `source` is `strokes.jsonl` (§4.1).
 - **FileBasedNote:** `source` is the PDF or PNG a producer delivered.

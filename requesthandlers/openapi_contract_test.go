@@ -421,11 +421,8 @@ func TestOpenAPI_InkPageExportAnswersWhatItPublishes(t *testing.T) {
 		}
 		jsonl = append(jsonl, line...)
 	}
-	c, err := sp.Containers.Create(ink.KindDigitalNote, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sp.Containers.SaveAsset(c, ink.StrokesKey, jsonl); err != nil {
+	c := newStoredNotebook(t, sp.Notebooks, nil)
+	if _, err := sp.Notebooks.SaveAsset(c, ink.StrokesKey, jsonl); err != nil {
 		t.Fatal(err)
 	}
 

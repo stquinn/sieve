@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -68,7 +69,7 @@ type imagesRig struct {
 func newImagesRig(t *testing.T, records ...link.Record) *imagesRig {
 	t.Helper()
 	rig := &imagesRig{replicaRig: newReplicaRig(t, nil), drawer: &fakeDrawer{}}
-	rig.svc = NewInkService(nil, rig.containers, rig.staging, nil, nil, nil)
+	rig.svc = NewInkService(nil, rig.notebooks, rig.staging, nil, nil, nil)
 	rig.svc.run = &sessionRun{replicas: rig.replicas, link: namedLink{identity: companionID}}
 	opened, err := rig.replicas.Open(noteID)
 	if err != nil {
@@ -140,8 +141,8 @@ func (rig *imagesRig) owned() []string {
 	rig.t.Helper()
 	var lists [2][]string
 	for i, containers := range [...]interface {
-		Load(string) (*domain.BlockContainer, error)
-	}{rig.containers, reopen(rig.t, rig.st)} {
+		Load(string) (*domain.Notebook, error)
+	}{rig.notebooks, reopen(rig.t, rig.st)} {
 		c, err := containers.Load(rig.uuid())
 		if err != nil {
 			rig.t.Fatal(err)
@@ -171,7 +172,7 @@ func TestPageImages_DrawsAPageOnceAndKeepsItBesideTheLog(t *testing.T) {
 	if err := rig.replica.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	before := rig.container()
+	before := rig.notebook()
 	log := rig.asset(before, StrokesKey)
 
 	first := rig.image(0)
@@ -201,14 +202,35 @@ func TestPageImages_DrawsAPageOnceAndKeepsItBesideTheLog(t *testing.T) {
 		t.Errorf("page 2: %s, %+v", second.Key, rig.drawer.drawings())
 	}
 
-	after := rig.container()
+	after := rig.notebook()
 	if !bytes.Equal(rig.asset(after, StrokesKey), log) || after.Version() != before.Version()+2 {
 		t.Errorf("version %d → %d, log changed: %v", before.Version(), after.Version(), !bytes.Equal(rig.asset(after, StrokesKey), log))
 	}
-	blk := after.Block()
-	pages := NewDigitalNoteKind().Children(&blk)
+	pages := after.Pages()
 	if pages[0].StringAttr(AttrPageImage) != rig.image(0).Address.String() || pages[1].StringAttr(AttrPageImage) != rig.image(1).Address.String() {
 		t.Errorf("the pages name images %q and %q", pages[0].StringAttr(AttrPageImage), pages[1].StringAttr(AttrPageImage))
+	}
+}
+
+// An image kept for a page of an open notebook reaches it as that page updated, naming the image,
+// and nothing else; asking again for an image already kept raises nothing.
+func TestPageImages_AKeptImageReachesAnOpenNotebookAsItsPageUpdated(t *testing.T) {
+	rig := newImagesRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed),
+		pageAdd(page(2), 1, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+	_, heard := openInEditor(t, rig.store, rig.notebooks, rig.uuid())
+	for _, step := range []struct {
+		name string
+		page int
+		want []string
+	}{
+		{"page 1 drawn", 0, []string{"updated " + page(1).String() + " status= image=true name="}},
+		{"page 1 asked again", 0, nil},
+		{"page 2 drawn", 1, []string{"updated " + page(2).String() + " status= image=true name="}},
+	} {
+		rig.image(step.page)
+		if got := heard.take(); !slices.Equal(got, step.want) {
+			t.Errorf("%s: heard %q, want %q", step.name, got, step.want)
+		}
 	}
 }
 
@@ -260,7 +282,7 @@ func TestPageImages_ANewKeyReplacesThePagesImageBesideAnAppendingReplica(t *test
 		t.Fatal(err)
 	}
 	rig.expectHeld(rig.appended)
-	if a, err := rig.containers.LoadAsset(rig.container(), imageName(page(1), latest.Key)); err != nil || !bytes.HasPrefix(a.Body(), pngSignature) {
+	if a, err := rig.notebooks.LoadAsset(rig.notebook(), imageName(page(1), latest.Key)); err != nil || !bytes.HasPrefix(a.Body(), pngSignature) {
 		t.Errorf("the image after the session: %v", err)
 	}
 }

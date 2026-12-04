@@ -77,13 +77,13 @@ func TestCloseTabs_closeAllEmptiesAndFilesDocs(t *testing.T) {
 	}
 }
 
-// Only document tabs are filed: a prompt or a block container is removed and
+// Only document tabs are filed: a prompt or a notebook is removed and
 // handed back to nobody, whether its tab names its kind or predates kinds.
 func TestCloseTabs_onlyDocumentTabsAreFiled(t *testing.T) {
 	s := Session{Tabs: []Tab{
 		{ID: "prompt:file"},
 		{ID: "A"},
-		{ID: "C", Kind: "code"},
+		{ID: "C", Kind: NotebookKind},
 		{ID: "N", Kind: string(KindNote)},
 		{ID: "P", Kind: TabKindPrompt},
 	}}

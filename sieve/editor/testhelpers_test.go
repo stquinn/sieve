@@ -38,32 +38,30 @@ func newTestDocumentService(t *testing.T) (*services.DocumentService, *filestore
 	return ds, fs
 }
 
-// containerKind is the block kind the editor's tests put in a container.
-const containerKind = "code"
-
-// newTestContainers builds the container service beside the document service over
-// one temporary store, with containerKind registered.
-func newTestContainers(t *testing.T) (*services.BlockContainerService, *services.DocumentService, *filestore.FileStore) {
+// newTestNotebooks builds the notebook service beside the document service over
+// one temporary store, on the production registry baseline.
+func newTestNotebooks(t *testing.T) (*services.NotebookService, *services.DocumentService, *filestore.FileStore) {
 	t.Helper()
-	withCodeProcessor(t)
+	resetRegistry()
+	t.Cleanup(resetRegistry)
 	ds, st := newTestDocumentService(t)
-	containers, err := services.NewBlockContainerService(st, block.GlobalRegistry())
+	notebooks, err := services.NewNotebookService(st, block.NewNotebookCodec())
 	if err != nil {
-		t.Fatalf("NewBlockContainerService: %v", err)
+		t.Fatalf("NewNotebookService: %v", err)
 	}
-	return containers, ds, st
+	return notebooks, ds, st
 }
 
-// newTestChats builds the chat service over the store the container and document
+// newTestChats builds the chat service over the store the notebook and document
 // services share.
-func newTestChats(t *testing.T) (*services.ChatService, *services.BlockContainerService, *services.DocumentService, *filestore.FileStore) {
+func newTestChats(t *testing.T) (*services.ChatService, *services.NotebookService, *services.DocumentService, *filestore.FileStore) {
 	t.Helper()
-	containers, ds, st := newTestContainers(t)
+	notebooks, ds, st := newTestNotebooks(t)
 	chats, err := services.NewChatService(st, block.NewChatCodec(block.GlobalRegistry()))
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
-	return chats, containers, ds, st
+	return chats, notebooks, ds, st
 }
 
 // answeredExchange is a completed ai-block whose question and answer are each one
@@ -139,10 +137,10 @@ func newChatEditor(t *testing.T, answer func(ex domain.Exchange, input string) (
 	t.Helper()
 	resetRegistry()
 	t.Cleanup(resetRegistry)
-	chats, containers, ds, fs := newTestChats(t)
+	chats, notebooks, ds, fs := newTestChats(t)
 	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
 	es.SetChats(chats)
-	es.SetContainers(containers)
+	es.SetNotebooks(notebooks)
 	t.Cleanup(es.CloseAll)
 
 	state, err := services.NewStateService(fs, "", nil)

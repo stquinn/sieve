@@ -112,13 +112,11 @@ func TestServiceProvider_TheSearchFindsDocumentsThenNotebooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := s.Containers.Create(ink.KindDigitalNote, map[string]interface{}{"title": "Untitled 05/11"})
+	c, err := s.Notebooks.Create(func(string) map[string]interface{} { return map[string]interface{}{"title": "Untitled 05/11"} })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Containers.SaveMeta(c.UUID(), func(m domain.DocumentMeta) {
-		ink.NewDigitalNoteKind().Describe(m, domain.NoteMetadata{Title: "Kitchen plans", Summary: "A rough budget."}, 3)
-	}); err != nil {
+	if _, err := s.Notebooks.Describe(c.UUID(), domain.NoteMetadata{Title: "Kitchen plans", Summary: "A rough budget."}, 3); err != nil {
 		t.Fatal(err)
 	}
 	name := domain.SearchFields{domain.SearchName}
@@ -192,12 +190,7 @@ func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *tes
 		t.Fatal(err)
 	}
 
-	codeContainer, err := s.Containers.Create("code", map[string]interface{}{"source": "package main\n\nfunc main() {}"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	digitalNote, err := s.Containers.Create(ink.KindDigitalNote, map[string]interface{}{"title": "Kitchen Plans"})
+	digitalNote, err := s.Notebooks.Create(func(string) map[string]interface{} { return map[string]interface{}{"title": "Kitchen Plans"} })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,26 +262,6 @@ func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *tes
 				"file":          works,
 				"metadata":      works,
 				"keep-and-file": works,
-			},
-		},
-		{
-			name: "a block container",
-			uuid: codeContainer.UUID(),
-			want: map[string]string{
-				"btw":           works,
-				"now":           works,
-				"stats":         works,
-				"uuid":          works,
-				"migrate-ids":   works,
-				"hash":          works,
-				"base64":        works,
-				"env":           works,
-				"jwt":           "/jwt: provide a token",
-				"summary":       works,
-				"todo":          works,
-				"file":          "/file files a document, and this is not one",
-				"metadata":      "/metadata: this has nothing to name",
-				"keep-and-file": "/keep-and-file files a document, and this is not one",
 			},
 		},
 		{

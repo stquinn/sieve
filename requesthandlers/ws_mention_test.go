@@ -111,20 +111,14 @@ func TestWS_MentionQuery_RoundTripsCandidates(t *testing.T) {
 // container of its own kind.
 func TestWS_MentionQuery_OffersANotebookThatOpensAsItself(t *testing.T) {
 	srv, sp, _, _ := newWsTestServer(t)
-	block.RegisterProcessor(ink.NewDigitalNoteKind())
 	block.RegisterProcessor(ink.NewInkPageKind())
-	sp.Ink = ink.NewInkService(sp.State, sp.Containers, ink.NewNoteStaging(t.TempDir()), nil, holdingRadio{}, nil)
+	sp.Ink = ink.NewInkService(sp.State, sp.Notebooks, ink.NewNoteStaging(t.TempDir()), nil, holdingRadio{}, nil)
 	t.Cleanup(sp.Ink.Stop)
 	sp.Nodes = editor.NewRouter()
 	sp.RegisterNodeSources()
 	sp.Search = sp.Nodes
-	c, err := sp.Containers.Create(ink.KindDigitalNote, map[string]interface{}{"title": "Untitled 05/11"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sp.Containers.SaveMeta(c.UUID(), func(m domain.DocumentMeta) {
-		ink.NewDigitalNoteKind().Describe(m, domain.NoteMetadata{Title: "Kitchen plans", Summary: "A rough budget."}, 3)
-	}); err != nil {
+	c := newStoredNotebook(t, sp.Notebooks, map[string]interface{}{"title": "Untitled 05/11"})
+	if _, err := sp.Notebooks.Describe(c.UUID(), domain.NoteMetadata{Title: "Kitchen plans", Summary: "A rough budget."}, 3); err != nil {
 		t.Fatal(err)
 	}
 	conn := dialWorkspaceWS(t, srv)

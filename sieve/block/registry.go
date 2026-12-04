@@ -1,11 +1,8 @@
 package block
 
 import (
-	"strings"
-
 	"sieve/logger"
 	"sieve/sieve/domain"
-	"sieve/store"
 )
 
 // Registry is the package-global processor registry as a value: the
@@ -102,34 +99,6 @@ func (r Registry) InitialAttrs(kind, id string, overrides map[string]interface{}
 		return nil, false
 	}
 	return processor.InitAttrs(id, overrides), true
-}
-
-// Face returns the fields blk's kind shows in a container's .meta (FaceBearer);
-// nil for a kind that shows none.
-func (r Registry) Face(blk domain.SieveBlock) map[string]string {
-	if bearer, ok := r.Get(blk.Kind).(FaceBearer); ok {
-		return bearer.Face(blk)
-	}
-	return nil
-}
-
-// ContainerName is what a container holding blk, whose .meta is meta, is called:
-// its kind's ContainerName (ContainerNamer), otherwise blk's title.
-func (r Registry) ContainerName(blk domain.SieveBlock, meta map[string]string) string {
-	if namer, ok := r.Get(blk.Kind).(ContainerNamer); ok {
-		return namer.ContainerName(blk, meta)
-	}
-	return strings.TrimSpace(blk.StringAttr("title"))
-}
-
-// ContainerCategory is the category a container of kind is born in: its kind's
-// ContainerCategory (CategoryNamer), otherwise domain.Blocks, an unregistered
-// kind included.
-func (r Registry) ContainerCategory(kind string) store.Category {
-	if namer, ok := r.Get(kind).(CategoryNamer); ok {
-		return namer.ContainerCategory()
-	}
-	return domain.Blocks
 }
 
 // WriteMap renders blk as the YAML map a fenced block holds.
@@ -241,30 +210,6 @@ func (r Registry) KindHoldsText(kind string) bool {
 	return bears || parent
 }
 
-// ContainerBlocks are the blocks a stored block container whose root block is
-// root is held open as: copies of root's children when its kind is a
-// BlockParent, each with its kind's SteadyAttrs filled in where it lacks them,
-// none included; otherwise a copy of root alone.
-func (r Registry) ContainerBlocks(root domain.SieveBlock) []domain.SieveBlock {
-	parent, ok := r.Get(root.Kind).(BlockParent)
-	if !ok {
-		return []domain.SieveBlock{root.Clone()}
-	}
-	children := parent.Children(&root)
-	out := make([]domain.SieveBlock, 0, len(children))
-	for _, child := range children {
-		out = append(out, r.Steady(*child))
-	}
-	return out
-}
-
-// IsContainerOfChildren reports whether a stored block container whose root is
-// of kind is held open as that root's children (ContainerBlocks).
-func (r Registry) IsContainerOfChildren(kind string) bool {
-	_, ok := r.Get(kind).(BlockParent)
-	return ok
-}
-
 // Steady is a copy of b with each of its kind's SteadyAttrs it lacks set to
 // the value the kind gives.
 func (r Registry) Steady(b domain.SieveBlock) domain.SieveBlock {
@@ -277,15 +222,6 @@ func (r Registry) Steady(b domain.SieveBlock) domain.SieveBlock {
 		}
 	}
 	return cp
-}
-
-// ContainerAttrs are the own attrs of a block container whose root block is
-// root (OwnAttrsHolder); nil when its kind declares none.
-func (r Registry) ContainerAttrs(root domain.SieveBlock) map[string]interface{} {
-	if holder, ok := r.Get(root.Kind).(OwnAttrsHolder); ok {
-		return holder.OwnAttrs(root)
-	}
-	return nil
 }
 
 // Holds reports whether top is the block id or holds it as a child, at any

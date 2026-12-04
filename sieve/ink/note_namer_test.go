@@ -98,7 +98,7 @@ func newNamerRig(t *testing.T, records ...link.Record) *namerRig {
 // changedAt makes the note's face say its block was last saved at at.
 func (rig *namerRig) changedAt(at time.Time) {
 	rig.t.Helper()
-	if _, err := rig.containers.SaveMeta(rig.uuid(), func(m domain.DocumentMeta) {
+	if _, err := rig.notebooks.SaveMeta(rig.uuid(), func(m domain.DocumentMeta) {
 		m.All()["modified"] = at.Local().Format("2006-01-02T15:04:05")
 	}); err != nil {
 		rig.t.Fatal(err)
@@ -147,14 +147,14 @@ func (rig *namerRig) settled(d time.Duration) {
 	})
 }
 
-// meta is the note's .meta as a fresh store reads it.
-func (rig *namerRig) meta() map[string]string {
+// meta is the notebook's .meta as a fresh store reads it.
+func (rig *namerRig) meta() domain.NotebookMeta {
 	rig.t.Helper()
 	c, err := reopen(rig.t, rig.st).Load(rig.uuid())
 	if err != nil {
 		rig.t.Fatal(err)
 	}
-	return c.Storable().Meta()
+	return c.Meta()
 }
 
 // A note is named once it has gone the settle time without a record, counted from its face's last
@@ -169,7 +169,7 @@ func TestNoteNamer_NamesANoteOnceItHasSettled(t *testing.T) {
 	if err := rig.state.SaveSession(session); err != nil {
 		t.Fatal(err)
 	}
-	version := rig.container().Version()
+	version := rig.notebook().Version()
 
 	rig.settled(0)
 	rig.settled(9 * time.Second)
@@ -201,8 +201,8 @@ func TestNoteNamer_NamesANoteOnceItHasSettled(t *testing.T) {
 	if got := domain.NewDocumentMeta(meta, nil).Tags(); !slices.Equal(got, []string{"extension", "budget; rough"}) {
 		t.Errorf("tags read back as %q", got)
 	}
-	if c := rig.container(); c.Block().StringAttr("title") != "Ideas" {
-		t.Errorf("the block's title is %q at version %d, want the tablet's at %d", c.Block().StringAttr("title"), c.Version(), version)
+	if c := rig.notebook(); c.Title() != "Ideas" {
+		t.Errorf("the notebook's title is %q at version %d, want the tablet's at %d", c.Title(), c.Version(), version)
 	}
 	tabs := rig.state.LoadSession().Tabs
 	if tabs[0].DisplayName != kitchen.Title || tabs[1].DisplayName != "Other" {
@@ -316,10 +316,10 @@ func TestNoteNamer_KeepsANameGivenByHandUntilItIsCleared(t *testing.T) {
 	}
 	named := func(name, summary, seq string) {
 		t.Helper()
-		kind, meta := NewDigitalNoteKind(), rig.meta()
-		d, _, _ := kind.Description(meta)
-		if kind.Name(meta, "Ideas") != name || d.Summary != summary || meta["note_meta_seq"] != seq {
-			t.Errorf("named %q, summary %q, of seq %q; want %q, %q, %q", kind.Name(meta, "Ideas"), d.Summary, meta["note_meta_seq"], name, summary, seq)
+		meta := rig.meta()
+		d, _, _ := meta.Description()
+		if meta.Titled("Ideas").Name() != name || d.Summary != summary || meta["note_meta_seq"] != seq {
+			t.Errorf("named %q, summary %q, of seq %q; want %q, %q, %q", meta.Titled("Ideas").Name(), d.Summary, meta["note_meta_seq"], name, summary, seq)
 		}
 	}
 	named("My kitchen", "", "")
@@ -349,10 +349,10 @@ func TestNoteNamer_KeepsADiarysTabletTitle(t *testing.T) {
 	rig := newNamerRig(t, logOf(header("November"), noteProperty("type", "diary"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))...)
 	named := func(summary string) {
 		t.Helper()
-		kind, meta := NewDigitalNoteKind(), rig.meta()
-		d, _, _ := kind.Description(meta)
-		if kind.Name(meta, "November") != "November" || (meta["display_name"] != "" && meta["display_name"] != "null") || d.Summary != summary || kind.NamedBy(meta) != NamedByTablet {
-			t.Errorf("named %q (display_name %q, by %q), summary %q; want the tablet's, %q", kind.Name(meta, "November"), meta["display_name"], kind.NamedBy(meta), d.Summary, summary)
+		meta := rig.meta()
+		d, _, _ := meta.Description()
+		if meta.Titled("November").Name() != "November" || (meta["display_name"] != "" && meta["display_name"] != "null") || d.Summary != summary || meta.NamedBy() != NamedByTablet {
+			t.Errorf("named %q (display_name %q, by %q), summary %q; want the tablet's, %q", meta.Titled("November").Name(), meta["display_name"], meta.NamedBy(), d.Summary, summary)
 		}
 	}
 	rig.settled(testSettle)

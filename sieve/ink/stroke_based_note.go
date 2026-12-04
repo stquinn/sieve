@@ -1,5 +1,6 @@
-// Package ink holds the Digital Note: its block kind, the replay of its log, and this Sieve's
-// replica of a companion's notes over block containers.
+// Package ink holds the Digital Note: the replay of its log, the notebook it gives
+// (LoggedNotebook), and this Sieve's replica of a companion's notes over the notebooks the notebook
+// service keeps.
 package ink
 
 import (

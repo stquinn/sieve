@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -101,7 +102,17 @@ func newTranscriptsRig(t *testing.T, records ...link.Record) *transcriptsRig {
 	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
 	rig.transcripts = NewPageTranscripts(rig.svc, rig.images, rig.transcriber, rig.plantuml, block.NewDocumentCodec(block.GlobalRegistry()),
 		services.NewJobEngine(nil, 2, rig.tracker))
+	t.Cleanup(rig.settle)
 	return rig
+}
+
+// settle waits until no transcript job is running, so none writes into the store after its test.
+func (rig *transcriptsRig) settle() {
+	waitFor(rig.t, func() bool {
+		rig.transcripts.mu.Lock()
+		defer rig.transcripts.mu.Unlock()
+		return len(rig.transcripts.running) == 0
+	})
 }
 
 // transcript is what is known of the transcript of p as the page stands now, failing on an error.
@@ -134,7 +145,7 @@ func (rig *transcriptsRig) key(p link.ID) string {
 func (rig *transcriptsRig) transcriptAssets() []string {
 	rig.t.Helper()
 	var out []string
-	for _, a := range rig.container().Assets() {
+	for _, a := range rig.notebook().Assets() {
 		if strings.HasPrefix(a.Key(), "transcript-") {
 			out = append(out, a.Key())
 		}
@@ -188,7 +199,7 @@ func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 	if assets := rig.transcriptAssets(); strings.Join(assets, " ") != svg {
 		t.Errorf("assets %v", assets)
 	}
-	if ready.Blocks[2].StringAttr("svgAsset") != "sieve://"+rig.uuid()+"/"+svg || string(rig.asset(rig.container(), svg)) != "<svg>drawn</svg>" {
+	if ready.Blocks[2].StringAttr("svgAsset") != "sieve://"+rig.uuid()+"/"+svg || string(rig.asset(rig.notebook(), svg)) != "<svg>drawn</svg>" {
 		t.Errorf("the PlantUML diagram's SVG is at %q", ready.Blocks[2].StringAttr("svgAsset"))
 	}
 
@@ -206,6 +217,28 @@ func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 	}
 	if _, err := rig.transcripts.Transcribe(rig.uuid(), page(9)); !errors.Is(err, ErrNoSuchPage) {
 		t.Errorf("a page the note does not have: %v", err)
+	}
+}
+
+// A transcript kept for a page of an open notebook reaches it as that page updated at each status it
+// passes through, and nothing else; asking again for a page transcribed at its key raises nothing.
+func TestPageTranscripts_AKeptTranscriptReachesAnOpenNotebookAsItsPageUpdated(t *testing.T) {
+	rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed),
+		pageAdd(page(2), 1, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+	_, heard := openInEditor(t, rig.store, rig.notebooks, rig.uuid())
+	p1 := "updated " + page(1).String()
+	for _, step := range []struct {
+		name string
+		want []string
+	}{
+		{"page 1 transcribed", []string{p1 + " status=running image=false name=", p1 + " status=running image=true name=", p1 + " status=ready image=true name="}},
+		{"page 1 asked again", nil},
+	} {
+		rig.transcribeAndWait(page(1))
+		waitFor(t, func() bool { return heard.count() >= len(step.want) })
+		if got := heard.take(); !slices.Equal(got, step.want) {
+			t.Errorf("%s: heard %q, want %q", step.name, got, step.want)
+		}
 	}
 }
 
@@ -521,7 +554,7 @@ func TestPageTranscripts_ReplicaSavesAndTranscriptsRunTogether(t *testing.T) {
 		}
 	})
 	repeat(10, func(int) { rig.transcripts.Reconcile() })
-	repeat(40, func(i int) { rig.svc.noteAttrs(rig.uuid()) })
+	repeat(40, func(i int) { rig.svc.notebookNow(rig.uuid()) })
 	done := make(chan struct{})
 	go func() { wg.Wait(); close(done) }()
 	select {
@@ -554,10 +587,10 @@ func TestPageTranscripts_ReconcileMovesKeptTranscriptsIntoTheirPages(t *testing.
 			key, p.String()[34:], text)
 		return "transcript-" + p.String() + "-" + key + ".json", []byte(body)
 	}
-	c := rig.container()
+	c := rig.notebook()
 	save := func(name string, body []byte) {
 		t.Helper()
-		if _, err := rig.containers.SaveAsset(c, name, body); err != nil {
+		if _, err := rig.notebooks.SaveAsset(c, name, body); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -625,9 +658,9 @@ func TestPageTranscripts_ReconcileMovesKeptTranscriptsIntoTheirPages(t *testing.
 		t.Errorf("assets left %v, want %v", got, want)
 	}
 
-	version := rig.container().Version()
+	version := rig.notebook().Version()
 	rig.transcripts.Reconcile()
-	if v := rig.container().Version(); v != version {
+	if v := rig.notebook().Version(); v != version {
 		t.Errorf("a second pass wrote the block: version %d → %d", version, v)
 	}
 }
@@ -892,10 +925,9 @@ func TestPageTranscripts_ASettledNoteLeavesTheRestOfAnOldNotebook(t *testing.T) 
 
 	last := uint32(len(rig.appended))
 	rig.append(strokeAdd(page(2), stroke(52)))
-	if _, err := rig.containers.Update(rig.uuid(), func(b *domain.SieveBlock) {
-		note := b.Attrs["note"].(map[string]interface{})
-		pages := note["pages"].([]interface{})
-		note["pages"] = append([]interface{}{pages[0]}, pages[2:]...)
+	if _, err := rig.notebooks.Update(rig.uuid(), func(nb *domain.Notebook) {
+		pages := nb.Entries()
+		nb.Rebuild(nb.Facts(), append([]domain.SieveBlock{pages[0]}, pages[2:]...))
 	}); err != nil {
 		t.Fatal(err)
 	}

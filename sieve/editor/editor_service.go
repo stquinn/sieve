@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -65,14 +66,14 @@ type FocusListener interface {
 }
 
 // EditorService is the Go-side editor model. It holds one session per open
-// container — a ShadowDocument for a document, a ShadowChat for a chat, the
-// container itself for a block container — and coordinates all save operations.
-// DocumentService, ChatService and BlockContainerService own disk.
+// container — a ShadowDocument for a document, a ShadowChat for a chat, a
+// ShadowNotebook for a notebook — and coordinates all save operations.
+// DocumentService, ChatService and NotebookService own disk.
 type EditorService struct {
 	documents  *services.DocumentService
-	chats      *services.ChatService           // nil leaves chats unopenable
-	containers *services.BlockContainerService // nil leaves block containers unopenable
-	nodes      domain.NodeResolver             // nil leaves every other node unopenable
+	chats      *services.ChatService     // nil leaves chats unopenable
+	notebooks  *services.NotebookService // nil leaves notebooks unopenable
+	nodes      domain.NodeResolver       // nil leaves every other node unopenable
 	codec      *block.DocumentCodec
 	services   block.BlockServices
 	jobs       *services.JobTracker // not a processor concern; EditorService tracks job spinners directly
@@ -160,16 +161,16 @@ func (es *EditorService) SetChats(c *services.ChatService) {
 	es.chats = c
 }
 
-// SetContainers registers the service block containers open through. Without
-// one, a uuid that names no document does not open.
-func (es *EditorService) SetContainers(c *services.BlockContainerService) {
+// SetNotebooks registers the service notebooks open through. Without one, a
+// uuid that names a notebook opens only as the node the resolver gives.
+func (es *EditorService) SetNotebooks(n *services.NotebookService) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
-	es.containers = c
+	es.notebooks = n
 }
 
-// SetNodes registers the resolver a uuid that names neither a document nor a
-// block container opens through: the node it resolves to opens as a read-only
+// SetNodes registers the resolver a uuid that names no document, chat or
+// notebook opens through: the node it resolves to opens as a read-only
 // session holding the node's one block.
 func (es *EditorService) SetNodes(n domain.NodeResolver) {
 	es.mu.Lock()
@@ -351,7 +352,7 @@ func (es *EditorService) notifyBlockRemoved(uuid, blockID string) {
 }
 
 // ContainerNameListener is the optional interface a lifecycle listener implements
-// to hear that an open block container is now called something else.
+// to hear that an open notebook is now called something else.
 type ContainerNameListener interface {
 	OnContainerNamed(uuid, name string)
 }
@@ -367,15 +368,15 @@ func (es *EditorService) notifyNamed(uuid, name string) {
 	}
 }
 
-// ContainerName is what the block container open under uuid is called
-// (block.Registry.ContainerName), and false when what is open there is no stored
-// block container, or nothing is.
+// ContainerName is what the notebook open under uuid is called
+// (block.ShadowNotebook.Name), and false when what is open there is no notebook,
+// or nothing is.
 func (es *EditorService) ContainerName(uuid string) (string, bool) {
-	c, ok := es.sessionFor(uuid).(*containerSession)
+	n, ok := es.sessionFor(uuid).(notebookSession)
 	if !ok {
 		return "", false
 	}
-	return c.name(), true
+	return n.shadow.Name(), true
 }
 
 // notifyOrderChanged announces a reorder. order is read back from the shadow
@@ -395,8 +396,8 @@ func (es *EditorService) notifyOrderChanged(uuid string, order []string) {
 const dispatchedStuckThreshold = 10 * time.Minute
 
 // Open ensures a session for uuid (idempotent): a shadow for a document, whose
-// stuck DISPATCHED blocks it recovers, or a read-only session for a block
-// container — the user-open path. Background callers that must not trigger recovery
+// stuck DISPATCHED blocks it recovers, or a session for a chat, a notebook or
+// another node — the user-open path. Background callers that must not trigger recovery
 // (a transient open to apply a job result) use open() with recoverStuck=false.
 func (es *EditorService) Open(uuid string) error {
 	return es.open(uuid, true)
@@ -461,19 +462,18 @@ func (es *EditorService) open(uuid string, recoverStuck bool) error {
 	return nil
 }
 
-// openChat opens uuid as a chat, and failing that as a block container or a
-// node. recoverStuck is open's: a user open recovers the chat's stuck jobs.
+// openChat opens uuid as a chat, and failing that as a notebook or a node. recoverStuck is open's: a user open recovers the chat's stuck jobs.
 // notDocument is why uuid did not open as a document.
 func (es *EditorService) openChat(uuid string, notDocument error, recoverStuck bool) error {
 	es.mu.RLock()
 	chats := es.chats
 	es.mu.RUnlock()
 	if chats == nil {
-		return es.openContainer(uuid, notDocument)
+		return es.openNotebook(uuid, notDocument)
 	}
 	chat, err := chats.Load(uuid)
 	if errors.Is(err, domain.ErrNotChat) {
-		return es.openContainer(uuid, notDocument)
+		return es.openNotebook(uuid, notDocument)
 	}
 	if err != nil {
 		return err
@@ -498,18 +498,18 @@ func (es *EditorService) openChat(uuid string, notDocument error, recoverStuck b
 	return nil
 }
 
-// openContainer opens uuid as a block container, and failing that as a node:
-// no shadow, no identity migration, no job recovery. notDocument is why uuid did
-// not open as a document, and is what a uuid naming neither answers.
-func (es *EditorService) openContainer(uuid string, notDocument error) error {
+// openNotebook opens uuid as a notebook, and failing that as a node: no
+// identity migration, no job recovery. notDocument is why uuid did not open as
+// a document, and is what a uuid naming neither answers.
+func (es *EditorService) openNotebook(uuid string, notDocument error) error {
 	es.mu.RLock()
-	containers := es.containers
+	notebooks := es.notebooks
 	es.mu.RUnlock()
-	if containers == nil {
+	if notebooks == nil {
 		return es.openNode(uuid, notDocument)
 	}
-	c, err := containers.Load(uuid)
-	if errors.Is(err, domain.ErrNotBlockContainer) {
+	nb, err := notebooks.Load(uuid)
+	if errors.Is(err, domain.ErrNotNotebook) {
 		return es.openNode(uuid, notDocument)
 	}
 	if err != nil {
@@ -517,10 +517,10 @@ func (es *EditorService) openContainer(uuid string, notDocument error) error {
 	}
 	es.mu.Lock()
 	if _, ok := es.sessions[uuid]; !ok {
-		es.sessions[uuid] = &containerSession{container: c, abilities: es.aiAbilities(c.Block().Kind)}
+		es.sessions[uuid] = notebookSession{shadow: block.NewShadowNotebook(nb), abilities: es.aiAbilities(nb.AIAbilities()), reloading: &sync.Mutex{}}
 	}
 	es.mu.Unlock()
-	logger.Info("editor: open block container", "uuid", uuid, "kind", c.Kind())
+	logger.Info("editor: open notebook", "uuid", uuid, "pages", len(nb.Pages()))
 	return nil
 }
 
@@ -571,8 +571,8 @@ func (es *EditorService) sessionFor(uuid string) session {
 	return es.sessions[uuid]
 }
 
-// documentOf returns uuid's open document. Nothing open is ErrNotOpen; a block
-// container is ErrNotDocument.
+// documentOf returns uuid's open document. Nothing open is ErrNotOpen; any
+// other container is ErrNotDocument.
 func (es *EditorService) documentOf(uuid string) (*block.ShadowDocument, error) {
 	s := es.sessionFor(uuid)
 	if s == nil {
@@ -595,7 +595,7 @@ func (es *EditorService) jobsOf(uuid string) (session, block.JobHolder, error) {
 	return s, jobs, nil
 }
 
-// shadowFor returns uuid's open document's shadow, or nil — also for a block
+// shadowFor returns uuid's open document's shadow, or nil — also for any other
 // container. It is the read a same-package collaborator (the spell checker)
 // takes instead of touching es.sessions, so the map and its lock stay this
 // type's alone.
@@ -604,8 +604,8 @@ func (es *EditorService) shadowFor(uuid string) *block.ShadowDocument {
 	return shadow
 }
 
-// openUUIDs returns the documents currently open, in no order; an open block
-// container is not one. It is the same same-package read as shadowFor, for a
+// openUUIDs returns the documents currently open, in no order; an open chat,
+// notebook or node is not one. It is the same same-package read as shadowFor, for a
 // collaborator that must act on ALL of them — the spell checker answering a
 // workspace-wide change of mind about a word. A uuid closed between this read
 // and the act on it is a no-op there.
@@ -623,8 +623,8 @@ func (es *EditorService) openUUIDs() []string {
 
 // FrontendBlocks projects the OPEN session's blocks into the wire shape the
 // WYSIWYG load renders from — the load-through-shadow path, so the client sees
-// the shadow's minted handles (real data-id) and identity is shared. A block
-// container's are the blocks its session holds it as. Returns false when the uuid has no open session.
+// the shadow's minted handles (real data-id) and identity is shared. A
+// notebook's are its pages. Returns false when the uuid has no open session.
 func (es *EditorService) FrontendBlocks(uuid string) ([]block.FrontendBlock, bool) {
 	s := es.sessionFor(uuid)
 	if s == nil {
@@ -637,13 +637,13 @@ func (es *EditorService) FrontendBlocks(uuid string) ([]block.FrontendBlock, boo
 	return blocks, true
 }
 
-// ContainerKind is the kind of the root block of the block container or other
-// node open under uuid, and false when what is open there is neither, or
-// nothing is.
+// ContainerKind is the kind of the notebook or other node open under uuid:
+// domain.NotebookKind, or the node's kind; false when what is open there is
+// neither, or nothing is.
 func (es *EditorService) ContainerKind(uuid string) (string, bool) {
 	switch s := es.sessionFor(uuid).(type) {
-	case *containerSession:
-		return s.root().Kind, true
+	case notebookSession:
+		return domain.NotebookKind, true
 	case *nodeSession:
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -652,24 +652,23 @@ func (es *EditorService) ContainerKind(uuid string) (string, bool) {
 	return "", false
 }
 
-// ContainerAttrs are the own attrs of the stored block container open under uuid
-// (block.Registry.ContainerAttrs); nil when what is open there has none, or is
-// no stored block container.
+// ContainerAttrs are the own facts of the notebook open under uuid
+// (block.ShadowNotebook.Facts); nil when what is open there is no notebook.
 func (es *EditorService) ContainerAttrs(uuid string) map[string]interface{} {
-	if c, ok := es.sessionFor(uuid).(*containerSession); ok {
-		return block.GlobalRegistry().ContainerAttrs(c.root())
+	if n, ok := es.sessionFor(uuid).(notebookSession); ok {
+		return n.shadow.Facts()
 	}
 	return nil
 }
 
-// ContainerVersion is the version of the stored block container open under uuid,
-// and false when what is open there is no stored block container, or nothing is.
+// ContainerVersion is the version of the notebook open under uuid, and false
+// when what is open there is no notebook, or nothing is.
 func (es *EditorService) ContainerVersion(uuid string) (int, bool) {
-	c, ok := es.sessionFor(uuid).(*containerSession)
+	n, ok := es.sessionFor(uuid).(notebookSession)
 	if !ok {
 		return 0, false
 	}
-	return c.version(), true
+	return n.shadow.Version(), true
 }
 
 // Traits returns what the session holding container uuid open declares it is;
@@ -683,14 +682,9 @@ func (es *EditorService) Traits(uuid string) (traits domain.ContainerTraits, ok 
 
 // Blocks returns container uuid's current blocks: the open session's when it is
 // open, else a document's stored body parsed, a chat's stored exchanges or a
-// block container's root block. A stored block container answers its root,
-// open or closed, whatever the session holds it as, since its root holds what
-// its children do not. The blocks are copies; a uuid naming none of them
+// notebook's stored pages. The blocks are copies; a uuid naming none of them
 // answers why it is not a document.
 func (es *EditorService) Blocks(uuid string) ([]domain.SieveBlock, error) {
-	if c, ok := es.sessionFor(uuid).(*containerSession); ok {
-		return []domain.SieveBlock{c.root()}, nil
-	}
 	if s := es.sessionFor(uuid); s != nil {
 		return s.blocks(), nil
 	}
@@ -699,24 +693,47 @@ func (es *EditorService) Blocks(uuid string) ([]domain.SieveBlock, error) {
 		return es.codec.Deserialize(string(doc.Body()))
 	}
 	es.mu.RLock()
-	chats, containers := es.chats, es.containers
+	chats, notebooks := es.chats, es.notebooks
 	es.mu.RUnlock()
 	if chats != nil {
 		if chat, cerr := chats.Load(uuid); cerr == nil {
 			return chat.Exchanges(), nil
 		}
 	}
-	if containers != nil {
-		if c, cerr := containers.Load(uuid); cerr == nil {
-			return []domain.SieveBlock{c.Block()}, nil
+	if notebooks != nil {
+		if nb, nerr := notebooks.Load(uuid); nerr == nil {
+			return nb.Pages(), nil
 		}
 	}
 	return nil, err
 }
 
-// AssetHolder returns the id of a block of container uuid that holds asset key,
-// and whether any does. It answers from Blocks, so an open container is judged
-// by what the editor holds now rather than by its last save.
+// OwnHeldAssets are the keys of the assets container uuid holds itself rather
+// than through one of its blocks: a notebook's own (domain.Notebook.HeldAssets),
+// as the open session holds them when it is open and else as stored; none for
+// any other container.
+func (es *EditorService) OwnHeldAssets(uuid string) []string {
+	if n, ok := es.sessionFor(uuid).(notebookSession); ok {
+		return n.shadow.HeldAssets()
+	}
+	es.mu.RLock()
+	notebooks := es.notebooks
+	es.mu.RUnlock()
+	if notebooks == nil {
+		return nil
+	}
+	nb, err := notebooks.Load(uuid)
+	if err != nil {
+		return nil
+	}
+	return nb.HeldAssets()
+}
+
+// AssetHolder returns the id of what in container uuid holds asset key, and
+// whether anything does: a block of it (Blocks), holding it itself or through
+// its elements, else the container itself, answered as uuid, for an asset
+// it holds itself (OwnHeldAssets). An open container is judged by what the
+// editor holds now rather than by its last save.
 func (es *EditorService) AssetHolder(uuid, key string) (string, bool, error) {
 	blocks, err := es.Blocks(uuid)
 	if err != nil {
@@ -730,6 +747,9 @@ func (es *EditorService) AssetHolder(uuid, key string) (string, bool, error) {
 				return blk.ID, true, nil
 			}
 		}
+	}
+	if slices.Contains(es.OwnHeldAssets(uuid), key) {
+		return uuid, true, nil
 	}
 	return "", false, nil
 }
@@ -746,7 +766,7 @@ func (es *EditorService) resetStuckDispatched(uuid string, jobs block.JobHolder,
 }
 
 // Close atomically removes the session and ends it: a document's shadow is
-// flushed, a block container writes nothing. Capturing the session before
+// flushed, a chat is saved, a notebook or node writes nothing. Capturing the session before
 // deleting prevents a concurrent Open() from being deleted by mistake.
 func (es *EditorService) Close(uuid string) {
 	es.mu.Lock()
@@ -1022,7 +1042,7 @@ func (es *EditorService) EnterWysiwyg(uuid string) error {
 }
 
 // Flush writes the shadow's ContentForSave to disk via DocumentService. Nothing
-// open is a no-op; a block container is refused.
+// open is a no-op; any container but a document is refused.
 func (es *EditorService) Flush(uuid string) error {
 	shadow, err := es.documentOf(uuid)
 	if errors.Is(err, ErrNotOpen) {
@@ -1159,16 +1179,16 @@ func (es *EditorService) chatListener() (ChatListener, bool) {
 
 // Refresh is "this container changed behind its open session": the session adopts
 // what the container's owner now holds. Used after an OUT-OF-BAND change such as a
-// version restore, a block container's own service saving it, or a node's owner
+// version restore, a notebook's own service saving it, or a node's owner
 // changing it.
 //
 // A document's shadow is reparsed from disk through the codec (so marker ids
 // survive — the frontend can't recover them); without this the stale shadow is
 // both served to the editor AND overwrites the restored file on the next flush.
-// The client is not told: whoever wrote decides how it reloads. A block
-// container's block is read again, and a node resolved again, and its attrs
-// pushed to the client as a block attr update; a node that no longer resolves
-// closes its session.
+// The client is not told: whoever wrote decides how it reloads. A notebook's
+// session adopts the stored notebook and tells the client what changed. A node
+// is resolved again and its attrs pushed to the client as a block attr update;
+// one that no longer resolves closes its session.
 //
 // No-op when nothing is open. It does NOT flush — the owner is already
 // authoritative.
@@ -1244,26 +1264,26 @@ func (es *EditorService) SetTier(tier func() domain.Tier) {
 	es.tier = tier
 }
 
-// aiAbilities are kind's AI ability words (block.AIAbilities), each true, while
-// an AI is configured; nil otherwise. es.mu is held.
-func (es *EditorService) aiAbilities(kind string) map[string]bool {
-	words, ok := block.GlobalRegistry().Get(kind).(block.AIAbilities)
-	if !ok || es.tier == nil || es.tier() == domain.TierDumb {
+// aiAbilities are words, ability words, each true, while an AI is configured;
+// nil otherwise. es.mu is held.
+func (es *EditorService) aiAbilities(words []string) map[string]bool {
+	if es.tier == nil || es.tier() == domain.TierDumb {
 		return nil
 	}
 	out := map[string]bool{}
-	for _, word := range words.AIAbilities() {
+	for _, word := range words {
 		out[word] = true
 	}
 	return out
 }
 
-// AIAbilities are what an AI can do with the block container open under uuid,
-// fixed when it opened: its kind's ability words while an AI was configured then;
-// nil otherwise, and for anything else open there.
+// AIAbilities are what an AI can do with the notebook open under uuid, fixed
+// when it opened: the notebook's ability words (domain.Notebook.AIAbilities)
+// while an AI was configured then; nil otherwise, and for anything else open
+// there.
 func (es *EditorService) AIAbilities(uuid string) map[string]bool {
-	if c, ok := es.sessionFor(uuid).(*containerSession); ok {
-		return c.abilities
+	if n, ok := es.sessionFor(uuid).(notebookSession); ok {
+		return n.abilities
 	}
 	return nil
 }
@@ -1291,11 +1311,11 @@ func (es *EditorService) closeFilingAllowed() bool {
 // submitDocFiling builds and submits one document filing JobDescriptor. label
 // must be non-empty. Filing failure is non-fatal — it is logged, never surfaced.
 //
-// A block container is never filed: it is refused here, so every filing verb
-// refuses it.
+// A container that is never filed (neverFiled) is refused here, so every filing
+// verb refuses it.
 func (es *EditorService) submitDocFiling(id, jobPrefix, label string, fileAfter, allowDiscard, spinTab bool) {
-	if es.isBlockContainer(id) {
-		logger.Info("editor: filing refused for a block container", "uuid", id, "job", jobPrefix+id)
+	if es.neverFiled(id) {
+		logger.Info("editor: filing refused for a container that is not a document", "uuid", id, "job", jobPrefix+id)
 		return
 	}
 	es.engine.Submit(services.JobDescriptor{
@@ -1308,19 +1328,20 @@ func (es *EditorService) submitDocFiling(id, jobPrefix, label string, fileAfter,
 	})
 }
 
-// isBlockContainer reports whether id names a block container, open or not.
-func (es *EditorService) isBlockContainer(id string) bool {
+// neverFiled reports whether id names a container that is never filed: one open as
+// anything but a document, or a notebook, open or not.
+func (es *EditorService) neverFiled(id string) bool {
 	if s := es.sessionFor(id); s != nil {
 		_, err := s.document()
 		return errors.Is(err, ErrNotDocument)
 	}
 	es.mu.RLock()
-	containers := es.containers
+	notebooks := es.notebooks
 	es.mu.RUnlock()
-	if containers == nil {
+	if notebooks == nil {
 		return false
 	}
-	_, err := containers.Load(id)
+	_, err := notebooks.Load(id)
 	return err == nil
 }
 
@@ -1363,7 +1384,7 @@ func (es *EditorService) CloseAllAndFile(ids []string) {
 // submits one close-time filing job. Replaces AIService.EvaluateOnClose(id) for
 // the single-tab HTTP close path. Flush no-ops when the doc is not open. An
 // already-filed note is flushed but NOT re-filed — smart filing on close is only
-// for unfiled buffers. A block container is neither flushed nor filed.
+// for unfiled buffers. A notebook is neither flushed nor filed.
 func (es *EditorService) CloseDocument(id string) {
 	if !es.closeFilingAllowed() {
 		return
@@ -1639,7 +1660,7 @@ func (es *EditorService) HandlePlacement(uuid string, entries []block.ContentEnt
 // paste creates the block entries match under action at index. Only an
 // ActionPaste detection match is recorded on the block as a smart paste.
 //
-// A block container is refused before anything is matched: it takes no paste,
+// Any container but a document is refused before anything is matched: it takes no paste,
 // and a matcher's Transform may do real work.
 func (es *EditorService) paste(uuid string, entries []block.ContentEntry, index int, action block.Action) block.PasteResult {
 	if _, err := es.documentOf(uuid); errors.Is(err, ErrNotDocument) {
@@ -1936,7 +1957,7 @@ func (es *EditorService) applyJobUpdate(uuid, blockID, kind string, updates map[
 
 		s, jobs, err = es.jobsOf(uuid)
 		if err != nil {
-			// A block container or a node opens holding no jobs: no job writes into one.
+			// A notebook or a node opens holding no jobs: no job writes into one.
 			logger.Warn("editor: job update shadow missing after transient open", "uuid", uuid)
 			es.Close(uuid)
 			return

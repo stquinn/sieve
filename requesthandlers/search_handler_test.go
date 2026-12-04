@@ -192,13 +192,8 @@ func TestSearchHandler_QuickSwitcherMarksWhatIsOpen(t *testing.T) {
 // found otherwise opens the notebook as a whole.
 func TestSearchHandler_FindsANotebook(t *testing.T) {
 	srv, sp := newInkServer(t)
-	c, err := sp.Containers.Create(ink.KindDigitalNote, map[string]interface{}{"title": "Untitled 05/11"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sp.Containers.SaveMeta(c.UUID(), func(m domain.DocumentMeta) {
-		ink.NewDigitalNoteKind().Describe(m, domain.NoteMetadata{Title: "Kitchen plans", Summary: "A rough budget.", Keywords: []string{"extension"}}, 3)
-	}); err != nil {
+	c := newStoredNotebook(t, sp.Notebooks, map[string]interface{}{"title": "Untitled 05/11"})
+	if _, err := sp.Notebooks.Describe(c.UUID(), domain.NoteMetadata{Title: "Kitchen plans", Summary: "A rough budget.", Keywords: []string{"extension"}}, 3); err != nil {
 		t.Fatal(err)
 	}
 	opens := `data-container="` + c.UUID() + `">`
@@ -217,9 +212,11 @@ func TestSearchHandler_FindsANotebook(t *testing.T) {
 	}
 
 	const page = "019a0000-0000-7000-8000-000000000031"
-	if _, err := sp.Containers.Update(c.UUID(), func(b *domain.SieveBlock) {
-		b.Attrs["note"] = map[string]interface{}{"pages": []interface{}{map[string]interface{}{"id": page,
-			ink.AttrTranscript: []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"content": "the joiner's a < b rule"}}}}}}
+	if _, err := sp.Notebooks.Update(c.UUID(), func(nb *domain.Notebook) {
+		facts := nb.Facts()
+		facts["note"] = map[string]interface{}{}
+		nb.Rebuild(facts, []domain.SieveBlock{{ID: page, Kind: domain.PageKind, Attrs: map[string]interface{}{"id": page,
+			ink.AttrTranscript: []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"content": "the joiner's a < b rule"}}}}}})
 	}); err != nil {
 		t.Fatal(err)
 	}

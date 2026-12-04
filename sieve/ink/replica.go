@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strconv"
 	"sync"
 	"time"
 
@@ -21,36 +20,35 @@ const (
 	flushAfter = 250 * time.Millisecond
 )
 
-// NoteReplicas is this Sieve's replicas of one companion's notes, each a digital-note block
-// container found by (note_companion, note_source_id) in its face. It implements link.Replicas.
-// A replica's saves write its block and face over the container's .meta as stored, so a
-// description written meanwhile, through writeMeta or not, is kept.
+// NoteReplicas is this Sieve's replicas of one companion's notes, each a notebook found by
+// (note_companion, note_source_id) in its face, and written through the notebook service. It
+// implements link.Replicas. A replica's saves write the notebook's facts, pages and face over its
+// .meta as stored, so a description written meanwhile, through writeMeta or not, is kept.
 //
-// A container is created on the first record appended to its replica, never on Open, with that
+// A notebook is created on the first record appended to its replica, never on Open, with that
 // record folded in; until its first catch-up is published it holds no strokes.jsonl. The
-// container's strokes.jsonl asset is the published log and the truth; its block is a copy of the
-// replica's fold and cursor, saved only after the queue has reached the asset, and so its
-// note_synced_seq is never ahead of the asset. A catch-up — the records from a HEAD past the
-// replica's cursor to its DONE — is staged outside the library and published at the DONE (Settle)
-// in one write. The block is saved when the note settles, when a note-header or page record is
-// appended while it follows, and by End when anything published changed since the last save; a
-// stroke record alone never saves it. A log found damaged — on open, after a write, or by a reader
+// notebook's strokes.jsonl asset is the published log and the truth; its facts and pages are a
+// copy of the replica's fold and cursor (LoggedNotebook), saved only after the queue has reached
+// the asset, and so its note_synced_seq is never ahead of the asset. A catch-up — the records from
+// a HEAD past the replica's cursor to its DONE — is staged outside the library and published at the
+// DONE (Settle) in one write. The notebook is saved when the note settles, when a note-header or
+// page record is appended while it follows, and by End when anything published changed since the
+// last save; a stroke record alone never saves it. A log found damaged — on open, after a write, or by a reader
 // — is rewound (NoteReplica.Rewind) to its last good record. Call End after every session.
 type NoteReplicas struct {
-	containers *services.BlockContainerService
+	notebooks  *services.NotebookService
 	staging    *NoteStaging
-	kind       DigitalNoteKind
 	companion  string
 	flushBytes int
 	flushAfter time.Duration
 
 	mu sync.Mutex
-	// held is each found container's uuid and face seq, nil until the next Have or Open looks.
+	// held is each found notebook's uuid and face seq, nil until the next Have or Open looks.
 	held map[link.ID]heldNote
 	open map[link.ID]*NoteReplica
 }
 
-// heldNote is a container found for a note: its uuid, and the note_synced_seq of its face.
+// heldNote is a notebook found for a note: its uuid, and the note_synced_seq of its face.
 type heldNote struct {
 	uuid   string
 	synced uint32
@@ -58,18 +56,17 @@ type heldNote struct {
 
 var _ link.Replicas = (*NoteReplicas)(nil)
 
-// NewNoteReplicas holds the replicas of the companion of identity companion in containers,
-// staging their catch-ups in staging. The digital-note kind must be registered in the registry
-// containers was built over.
-func NewNoteReplicas(containers *services.BlockContainerService, staging *NoteStaging, companion string) *NoteReplicas {
+// NewNoteReplicas holds the replicas of the companion of identity companion in notebooks, staging
+// their catch-ups in staging.
+func NewNoteReplicas(notebooks *services.NotebookService, staging *NoteStaging, companion string) *NoteReplicas {
 	return &NoteReplicas{
-		containers: containers, staging: staging, kind: NewDigitalNoteKind(), companion: companion,
+		notebooks: notebooks, staging: staging, companion: companion,
 		flushBytes: flushBytes, flushAfter: flushAfter, open: map[link.ID]*NoteReplica{},
 	}
 }
 
-// Have is the open replica's cursor seq, otherwise the note_synced_seq of the note's container,
-// read from .meta without opening the asset; 0 when no container is held.
+// Have is the open replica's cursor seq, otherwise the note_synced_seq of the note's notebook,
+// read from .meta without opening the asset; 0 when no notebook is held.
 func (rs *NoteReplicas) Have(note link.ID) (uint32, error) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
@@ -106,8 +103,8 @@ func (rs *NoteReplicas) Open(note link.ID) (link.Replica, error) {
 	return r, nil
 }
 
-// UUID is the container uuid of the note's open replica, otherwise of its held container; "" when
-// neither holds one.
+// UUID is the uuid of the notebook of the note's open replica, otherwise of its held notebook; ""
+// when neither holds one.
 func (rs *NoteReplicas) UUID(note link.ID) (string, error) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
@@ -122,9 +119,9 @@ func (rs *NoteReplicas) UUID(note link.ID) (string, error) {
 	return rs.held[note].uuid, nil
 }
 
-// Rewind rewinds the replica of the note held in container uuid, opening it if it is not open, as
+// Rewind rewinds the replica of the note held in notebook uuid, opening it if it is not open, as
 // NoteReplica.Rewind does to seq, and returns the note and the seq the replica then stands at. A
-// container that holds none of this companion's notes is ErrNoSuchNote.
+// notebook that holds none of this companion's notes is ErrNoSuchNote.
 func (rs *NoteReplicas) Rewind(uuid string, seq uint32) (link.ID, uint32, error) {
 	note, ok, err := rs.noteOf(uuid)
 	if err != nil {
@@ -144,7 +141,7 @@ func (rs *NoteReplicas) Rewind(uuid string, seq uint32) (link.ID, uint32, error)
 	return note, r.Cursor().Seq, nil
 }
 
-// noteOf is the note whose open replica or held container is uuid; false when none is.
+// noteOf is the note whose open replica or held notebook is uuid; false when none is.
 func (rs *NoteReplicas) noteOf(uuid string) (link.ID, bool, error) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
@@ -164,9 +161,9 @@ func (rs *NoteReplicas) noteOf(uuid string) (link.ID, bool, error) {
 	return link.ID{}, false, nil
 }
 
-// publishedSeq is the seq the published log of the open replica whose container is uuid stands
-// at: its cursor, except while it catches up, when it is the cursor the catch-up began at. False
-// when no open replica holds that container.
+// publishedSeq is the seq the published log of the open replica whose notebook is uuid stands at:
+// its cursor, except while it catches up, when it is the cursor the catch-up began at. False when
+// no open replica holds that notebook.
 func (rs *NoteReplicas) publishedSeq(uuid string) (uint32, bool) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
@@ -205,8 +202,8 @@ func (rs *NoteReplicas) takePublished(note link.ID) (Publication, bool) {
 	return r.takePublished()
 }
 
-// Notes are the open replicas that hold a container, as their folds and cursors stand, which may
-// be ahead of what their blocks show.
+// Notes are the open replicas that hold a notebook, as their folds and cursors stand, which may be
+// ahead of what their notebooks hold.
 func (rs *NoteReplicas) Notes() []SyncedNote {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
@@ -219,10 +216,10 @@ func (rs *NoteReplicas) Notes() []SyncedNote {
 	return notes
 }
 
-// log is the published log of the open replica whose container is uuid, as it stands now: its
+// log is the published log of the open replica whose notebook is uuid, as it stands now: its
 // asset, followed by its queue while it follows, so it holds every record published or about to
 // be; a catch-up's records are not in it until they are published. False when no open replica
-// holds that container.
+// holds that notebook.
 func (rs *NoteReplicas) log(uuid string) ([]byte, bool) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
@@ -234,38 +231,42 @@ func (rs *NoteReplicas) log(uuid string) ([]byte, bool) {
 	return nil, false
 }
 
-// attrsOf are the block attrs of the open replica whose container is uuid, as its fold and cursor
-// stand now while it follows, and as they stood at its published log while it catches up, each
-// page carrying the attrs Sieve derived for it in the block as stored. False
-// when no open replica holds that container, and while the one that does has no published log: the
-// note is then what its block was last saved as.
-func (rs *NoteReplicas) attrsOf(uuid string) (map[string]interface{}, bool) {
+// notebookOf is the notebook of the open replica whose notebook is uuid, never saved as such: as
+// stored, with its facts and pages as its fold and cursor stand now while it follows, and as they
+// stood at its published log while it catches up, each page carrying the attrs Sieve derived for
+// it as stored (LoggedNotebook.Rebuild). False when no open replica holds that notebook, and while
+// the one that does has no published log: the notebook is then what it was last saved as.
+func (rs *NoteReplicas) notebookOf(uuid string) (*domain.Notebook, bool) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	for _, r := range rs.open {
 		if r.UUID() == uuid {
 			r.mu.Lock()
 			defer r.mu.Unlock()
-			var stored domain.SieveBlock
-			if c, err := rs.containers.Load(uuid); err == nil {
-				stored = c.Block()
-			}
+			var logged LoggedNotebook
 			switch {
 			case r.state == stateCatchingUp && r.published.Seq == 0, r.state == stateRewound && r.cursor.Seq == 0:
 				return nil, false
 			case r.state == stateCatchingUp:
-				return rs.kind.Carried(r.publishedAttrs, stored), true
+				logged = *r.publishedAs
+			default:
+				logged = r.logged()
 			}
-			return r.attrs(stored), true
+			stored, err := rs.notebooks.Load(uuid)
+			if err != nil {
+				return logged.Notebook(), true
+			}
+			logged.Rebuild(stored)
+			return stored, true
 		}
 	}
 	return nil, false
 }
 
-// writeMeta applies edit to the .meta of the container uuid under the lock of the open replica
-// holding it, whose handle then holds what was written. False, with nothing written, when no open
-// replica holds that container.
-func (rs *NoteReplicas) writeMeta(uuid string, edit func(domain.DocumentMeta)) (bool, error) {
+// writeMeta makes write, a write of the .meta of notebook uuid alone through the notebook
+// service, under the lock of the open replica holding it, whose handle then holds what was
+// written. False, with nothing written, when no open replica holds that notebook.
+func (rs *NoteReplicas) writeMeta(uuid string, write func(*services.NotebookService) (*domain.Notebook, error)) (bool, error) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	for _, r := range rs.open {
@@ -274,21 +275,21 @@ func (rs *NoteReplicas) writeMeta(uuid string, edit func(domain.DocumentMeta)) (
 		}
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		saved, err := rs.containers.SaveMeta(uuid, edit)
+		saved, err := write(rs.notebooks)
 		if err == nil {
-			r.container = saved
+			r.notebook = saved
 		}
 		return true, err
 	}
 	return false, nil
 }
 
-// errForgotten is the write of a replica whose container was deleted.
-var errForgotten = errors.New("ink: the note's container was deleted")
+// errForgotten is the write of a replica whose notebook was deleted.
+var errForgotten = errors.New("ink: the note's notebook was deleted")
 
-// forget drops the open replica whose container is uuid, its queue unwritten, so that nothing it
-// is given reaches a container again, and looks for containers afresh at the next Have or Open.
-// restore puts back what forget dropped, as it stood, for a container whose delete failed.
+// forget drops the open replica whose notebook is uuid, its queue unwritten, so that nothing it is
+// given reaches a notebook again, and looks for notebooks afresh at the next Have or Open. restore
+// puts back what forget dropped, as it stood, for a notebook whose delete failed.
 func (rs *NoteReplicas) forget(uuid string) (restore func()) {
 	type dropped struct {
 		note  link.ID
@@ -330,11 +331,11 @@ func (rs *NoteReplicas) forget(uuid string) (restore func()) {
 	}
 }
 
-// End writes every open replica's queue, then saves the block of each that follows and changed
+// End writes every open replica's queue, then saves the notebook of each that follows and changed
 // since its last save, and releases them all. A replica catching up writes its queue to staging
 // and publishes nothing, so the next Open resumes it. A replica whose write failed is released
-// unsaved, so its block stays behind its asset; one whose write found its log damaged is rewound,
-// which is no error. The next Have or Open looks for containers again.
+// unsaved, so its notebook stays behind its asset; one whose write found its log damaged is
+// rewound, which is no error. The next Have or Open looks for notebooks again.
 func (rs *NoteReplicas) End() error {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
@@ -349,13 +350,13 @@ func (rs *NoteReplicas) End() error {
 	return errors.Join(errs...)
 }
 
-// find fills held from the face of this companion's containers, once until End. Of two
-// containers for one note, the later uuid is held. rs.mu is held.
+// find fills held from the face of this companion's notebooks, once until End. Of two notebooks
+// for one note, the later uuid is held. rs.mu is held.
 func (rs *NoteReplicas) find() error {
 	if rs.held != nil {
 		return nil
 	}
-	found, err := rs.containers.Find(KindDigitalNote, map[string]string{"note_companion": rs.companion})
+	found, err := rs.notebooks.Find(map[string]string{"note_companion": rs.companion})
 	if err != nil {
 		return err
 	}
@@ -366,21 +367,20 @@ func (rs *NoteReplicas) find() error {
 			continue
 		}
 		if prior, twice := held[note]; twice {
-			logger.Warn("ink: two containers hold one note", "note", note.String(), "uuids", prior.uuid+" "+uuid)
+			logger.Warn("ink: two notebooks hold one note", "note", note.String(), "uuids", prior.uuid+" "+uuid)
 			if prior.uuid > uuid {
 				continue
 			}
 		}
-		synced, _ := strconv.ParseUint(meta["note_synced_seq"], 10, 32)
-		held[note] = heldNote{uuid: uuid, synced: uint32(synced)}
+		held[note] = heldNote{uuid: uuid, synced: meta.SyncedSeq()}
 	}
 	rs.held = held
 	return nil
 }
 
-// NoteReplica is one note's replica: a digital-note container's strokes.jsonl, read once on
-// open and then only appended to, except by a rewind. Appended lines are queued and are written
-// when the queue passes its size, on a short timer, before every save of its block, and on Flush,
+// NoteReplica is one note's replica: a notebook's strokes.jsonl, read once on open and then only
+// appended to, except by a rewind. Appended lines are queued and are written when the queue passes
+// its size, on a short timer, before every save of its notebook, and on Flush,
 // Settle or End: while the replica follows, to the asset, which must then be the length it was
 // left at plus what was written, or the replica is rewound to its last good record and the write
 // is link.ErrRewound; while it catches up, to staging. A failed write is reported by every later
@@ -389,24 +389,24 @@ type NoteReplica struct {
 	owner *NoteReplicas
 	note  link.ID
 
-	mu        sync.Mutex
-	state     replicaState
-	container *domain.BlockContainer
-	cursor    link.Cursor
-	fold      *StrokeBasedNote
-	queue     []byte
-	timer     *time.Timer
-	err       error
-	// changed is the fold or cursor having moved since the block was last saved.
+	mu       sync.Mutex
+	state    replicaState
+	notebook *domain.Notebook
+	cursor   link.Cursor
+	fold     *StrokeBasedNote
+	queue    []byte
+	timer    *time.Timer
+	err      error
+	// changed is the fold or cursor having moved since the notebook was last saved.
 	changed bool
-	// touched are the pages whose key records moved since the block was last saved (apply).
+	// touched are the pages whose key records moved since the notebook was last saved (apply).
 	touched map[link.ID]bool
 	// length is how many bytes the published log was left at.
 	length int64
-	// published is the cursor the published log stands at, and publishedAttrs the block's attrs
-	// at it; both are kept only while the replica catches up.
-	published      link.Cursor
-	publishedAttrs map[string]interface{}
+	// published is the cursor the published log stands at, and publishedAs the notebook the log
+	// gives at it; both are kept only while the replica catches up.
+	published   link.Cursor
+	publishedAs *LoggedNotebook
 	// publication is what the last Settle published, until it is taken.
 	publication *Publication
 }
@@ -438,20 +438,17 @@ func (r *NoteReplica) Cursor() link.Cursor {
 	return r.cursor
 }
 
-// UUID is the note's container uuid, "" before its first record.
+// UUID is the uuid of the note's notebook, "" before its first record.
 func (r *NoteReplica) UUID() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.container == nil {
-		return ""
-	}
-	return r.container.UUID()
+	return r.uuid()
 }
 
 // Append takes rec if Cursor.Accept does, folds it into the header and queues its line; the
-// first record taken creates the note's container with it folded in. While the replica follows, a
-// note-header, page-add, page-remove or page-template record also writes the queue and saves the
-// block; a failure of that save is logged and left to the next save. A rewound replica takes
+// first record taken creates the note's notebook with it folded in, its facts as the log then
+// gives them. While the replica follows, a note-header, page-add, page-remove or page-template
+// record also writes the queue and saves the notebook; a failure of that save is logged and left to the next save. A rewound replica takes
 // nothing and is link.ErrRewound, as is a write that finds the log damaged, which leaves the cursor
 // where the rewind put it; any other error leaves the cursor as it was.
 func (r *NoteReplica) Append(rec link.Record, body []byte) error {
@@ -477,13 +474,13 @@ func (r *NoteReplica) Append(rec link.Record, body []byte) error {
 		}
 	}
 	r.apply(rec)
-	if r.container == nil {
-		c, err := r.owner.containers.Create(KindDigitalNote, r.attrs(domain.SieveBlock{}))
+	if r.notebook == nil {
+		nb, err := r.owner.notebooks.Create(r.logged().Born)
 		if err != nil {
 			r.fold, r.touched = NewHeaderFold(""), nil
 			return err
 		}
-		r.container, r.fold.id = c, c.UUID()
+		r.notebook, r.fold.id = nb, nb.UUID()
 	}
 	r.cursor = next
 	r.queue = append(r.queue, line...)
@@ -492,7 +489,7 @@ func (r *NoteReplica) Append(rec link.Record, body []byte) error {
 		if err := r.save(); errors.Is(err, link.ErrRewound) {
 			return err
 		} else if err != nil {
-			logger.Error("ink: saving a note's block", "note", r.note.String(), "err", err.Error())
+			logger.Error("ink: saving a note's notebook", "note", r.note.String(), "err", err.Error())
 		}
 		return nil
 	}
@@ -511,7 +508,7 @@ func (r *NoteReplica) Flush() error {
 
 // Rewind starts the replica again from the cursor at seq, or the nearest one below it that the
 // published log still replays to. The queue and any catch-up under way, staged records and all,
-// are dropped. The block is saved at that cursor when its face stands elsewhere; then, when the
+// are dropped. The notebook is saved at that cursor when its face stands elsewhere; then, when the
 // published log holds more than the records kept, the whole of it is kept as the next free
 // strokes.aside-N.jsonl asset and the records kept are published in its place, none at all as no
 // strokes.jsonl. The replica takes no append until its next Begin.
@@ -542,16 +539,17 @@ func (r *NoteReplica) Begin(head uint32) error {
 	if err := r.flush(); err != nil {
 		return err
 	}
-	r.state, r.published, r.publishedAttrs = stateCatchingUp, r.cursor, r.attrs(domain.SieveBlock{})
+	logged := r.logged()
+	r.state, r.published, r.publishedAs = stateCatchingUp, r.cursor, &logged
 	return nil
 }
 
 // Settle is the note's DONE. A replica catching up writes its queue to staging, reads the staged
 // records back and replays them from the published cursor; they must reach the cursor the
 // replica holds, or the replica is rewound to its published log and Settle is link.ErrRewound.
-// They are then published into the container in one write — the whole log when there was none,
-// otherwise one append — the block is saved and the staged file dropped, and the replica follows.
-// A replica that follows saves its block if it changed. A rewound replica settles nothing and is
+// They are then published into the notebook in one write — the whole log when there was none,
+// otherwise one append — the notebook is saved and the staged file dropped, and the replica
+// follows. A replica that follows saves its notebook if it changed. A rewound replica settles nothing and is
 // link.ErrRewound.
 func (r *NoteReplica) Settle() error {
 	r.mu.Lock()
@@ -569,11 +567,11 @@ func (r *NoteReplica) Settle() error {
 	if err := r.flush(); err != nil {
 		return err
 	}
-	if r.container == nil {
-		r.state, r.publishedAttrs = stateFollowing, nil
+	if r.notebook == nil {
+		r.state, r.publishedAs = stateFollowing, nil
 		return nil
 	}
-	uuid := r.container.UUID()
+	uuid := r.notebook.UUID()
 	staged, err := r.owner.staging.Resume(uuid, r.published)
 	if err != nil {
 		r.err = err
@@ -583,7 +581,7 @@ func (r *NoteReplica) Settle() error {
 		staged.Cursor = r.published
 	}
 	if staged.Cursor != r.cursor {
-		logger.Warn("ink: a note's staged catch-up does not reach its cursor", "note", r.note.String(), "container", uuid,
+		logger.Warn("ink: a note's staged catch-up does not reach its cursor", "note", r.note.String(), "notebook", uuid,
 			"reached", staged.Cursor.Seq, "cursor", r.cursor.Seq)
 		if err := r.rewind(r.published.Seq); err != nil {
 			return err
@@ -598,22 +596,22 @@ func (r *NoteReplica) Settle() error {
 		r.publication = &Publication{Records: staged.Records, First: first}
 		r.changed = true
 	}
-	r.state, r.publishedAttrs = stateFollowing, nil
+	r.state, r.publishedAs = stateFollowing, nil
 	if err := r.saveSettled(); err != nil {
 		return err
 	}
 	return r.owner.staging.Drop(uuid)
 }
 
-// saveSettled saves a settled replica's block. A failed write of the log, or one that found it
-// damaged, is returned; a failed save of the block alone is logged and left to the next save. r.mu
-// is held.
+// saveSettled saves a settled replica's notebook. A failed write of the log, or one that found it
+// damaged, is returned; a failed save of the notebook alone is logged and left to the next save.
+// r.mu is held.
 func (r *NoteReplica) saveSettled() error {
 	if err := r.save(); err != nil {
 		if r.err != nil || errors.Is(err, link.ErrRewound) {
 			return err
 		}
-		logger.Error("ink: saving a settled note's block", "note", r.note.String(), "err", err.Error())
+		logger.Error("ink: saving a settled note's notebook", "note", r.note.String(), "err", err.Error())
 	}
 	return nil
 }
@@ -622,19 +620,19 @@ func (r *NoteReplica) saveSettled() error {
 func (r *NoteReplica) rewind(seq uint32) error {
 	r.stopTimer()
 	r.queue = r.queue[:0]
-	r.state, r.published, r.publishedAttrs, r.publication = stateRewound, link.Cursor{}, nil, nil
+	r.state, r.published, r.publishedAs, r.publication = stateRewound, link.Cursor{}, nil, nil
 	r.touched = nil
-	if r.container == nil {
+	if r.notebook == nil {
 		r.cursor, r.fold, r.length, r.changed = link.Cursor{}, NewHeaderFold(""), 0, false
 		return nil
 	}
-	uuid := r.container.UUID()
+	uuid := r.notebook.UUID()
 	if err := r.owner.staging.Drop(uuid); err != nil {
 		r.err = err
 		return err
 	}
 	var log []byte
-	if asset, err := r.owner.containers.LoadAsset(r.container, StrokesKey); err == nil {
+	if asset, err := r.owner.notebooks.LoadAsset(r.notebook, StrokesKey); err == nil {
 		log = asset.Body()
 	}
 	r.fold = NewHeaderFold(uuid)
@@ -644,59 +642,61 @@ func (r *NoteReplica) rewind(seq uint32) error {
 		r.err = fmt.Errorf("ink: rewinding note %s: %w", r.note, err)
 		return r.err
 	}
-	logger.Warn("ink: a note's log rewound", "note", r.note.String(), "container", uuid, "seq", cursor.Seq, "cut", len(log)-read)
+	logger.Warn("ink: a note's log rewound", "note", r.note.String(), "notebook", uuid, "seq", cursor.Seq, "cut", len(log)-read)
 	return nil
 }
 
-// cut saves the block at the cursor when its face stands elsewhere, changing nothing of it but
+// cut saves the notebook at the cursor when its face stands elsewhere, changing nothing of it but
 // note_synced_seq when the cursor is at zero, so a note synced again keeps what it was until its
-// log is published, and, when log, the published
-// log, holds more than its first read bytes, keeps the whole of it aside and publishes those bytes
-// in its place. r.mu is held.
+// log is published, and, when log, the published log, holds more than its first read bytes, keeps
+// the whole of it aside and publishes those bytes in its place. r.mu is held.
 func (r *NoteReplica) cut(log []byte, read int) error {
-	svc := r.owner.containers
-	if synced, _ := strconv.ParseUint(r.container.Storable().Meta()["note_synced_seq"], 10, 32); uint32(synced) != r.cursor.Seq {
-		saved, err := svc.Update(r.container.UUID(), func(b *domain.SieveBlock) {
-			if r.cursor.Seq == 0 {
-				b.Merge(domain.SieveBlock{Attrs: map[string]interface{}{"note_synced_seq": 0}})
+	svc := r.owner.notebooks
+	if r.notebook.Meta().SyncedSeq() != r.cursor.Seq {
+		atZero, logged := r.cursor.Seq == 0, r.logged()
+		saved, err := svc.Update(r.notebook.UUID(), func(nb *domain.Notebook) {
+			if atZero {
+				facts := nb.Facts()
+				facts["note_synced_seq"] = 0
+				nb.Rebuild(facts, nb.Entries())
 				return
 			}
-			b.Merge(domain.SieveBlock{Attrs: r.attrs(*b)})
+			logged.Rebuild(nb)
 		})
 		if err != nil {
 			return err
 		}
-		r.container = saved
+		r.notebook = saved
 	}
 	r.changed = false
 	if read == len(log) {
 		return nil
 	}
-	if _, err := svc.SaveAsset(r.container, r.asideKey(), log); err != nil {
+	if _, err := svc.SaveAsset(r.notebook, r.asideKey(), log); err != nil {
 		return err
 	}
 	var err error
 	if read == 0 {
-		err = svc.DeleteAsset(r.container, StrokesKey)
+		err = svc.DeleteAsset(r.notebook, StrokesKey)
 	} else {
-		_, err = svc.SaveAsset(r.container, StrokesKey, log[:read])
+		_, err = svc.SaveAsset(r.notebook, StrokesKey, log[:read])
 	}
 	if err != nil {
 		return err
 	}
-	reloaded, err := svc.Load(r.container.UUID())
+	reloaded, err := svc.Load(r.notebook.UUID())
 	if err != nil {
 		return err
 	}
-	r.container = reloaded
+	r.notebook = reloaded
 	return nil
 }
 
-// asideKey is the first strokes.aside-N.jsonl, N from 1, the container does not hold. r.mu is
+// asideKey is the first strokes.aside-N.jsonl, N from 1, the notebook does not hold. r.mu is
 // held.
 func (r *NoteReplica) asideKey() string {
 	held := map[string]bool{}
-	for _, a := range r.container.Assets() {
+	for _, a := range r.notebook.Assets() {
 		held[a.Key()] = true
 	}
 	for n := 1; ; n++ {
@@ -706,38 +706,39 @@ func (r *NoteReplica) asideKey() string {
 	}
 }
 
-// load opens the container uuid: its asset is replayed to the cursor, and a log that does not
+// load opens notebook uuid: its asset is replayed to the cursor, and a log that does not
 // replay whole, or replays short of its face's note_synced_seq, is rewound to its last good record.
 // Otherwise a staged catch-up that follows the asset is then replayed on from it, and the replica
 // catches up from where it reaches; one that cannot be read is logged and left to the next Settle.
 func (r *NoteReplica) load(uuid string) error {
-	svc := r.owner.containers
-	c, err := svc.Load(uuid)
+	svc := r.owner.notebooks
+	nb, err := svc.Load(uuid)
 	if err != nil {
 		return err
 	}
-	r.container, r.fold = c, NewHeaderFold(uuid)
+	r.notebook, r.fold = nb, NewHeaderFold(uuid)
 	var log []byte
-	if asset, err := svc.LoadAsset(c, StrokesKey); err == nil {
+	if asset, err := svc.LoadAsset(nb, StrokesKey); err == nil {
 		log = asset.Body()
 	}
-	synced, _ := strconv.ParseUint(c.Storable().Meta()["note_synced_seq"], 10, 32)
-	cursor, read := r.fold.ReadTo(log, uint32(synced))
+	synced := nb.Meta().SyncedSeq()
+	cursor, read := r.fold.ReadTo(log, synced)
 	cursor, read = r.fold.ReadOn(log, cursor, read, r.apply)
 	r.cursor, r.length = cursor, int64(read)
-	if read < len(log) || uint32(synced) > cursor.Seq {
-		logger.Warn("ink: a note's log is damaged", "container", uuid, "seq", cursor.Seq, "synced", synced, "unread", len(log)-read)
+	if read < len(log) || synced > cursor.Seq {
+		logger.Warn("ink: a note's log is damaged", "notebook", uuid, "seq", cursor.Seq, "synced", synced, "unread", len(log)-read)
 		return r.rewind(math.MaxUint32)
 	}
 	staged, err := r.owner.staging.Resume(uuid, cursor)
 	if err != nil {
-		logger.Warn("ink: a staged catch-up could not be resumed", "container", uuid, "err", err.Error())
+		logger.Warn("ink: a staged catch-up could not be resumed", "notebook", uuid, "err", err.Error())
 		return nil
 	}
 	if len(staged.Records) == 0 {
 		return nil
 	}
-	r.state, r.published, r.publishedAttrs = stateCatchingUp, cursor, r.attrs(domain.SieveBlock{})
+	logged := r.logged()
+	r.state, r.published, r.publishedAs = stateCatchingUp, cursor, &logged
 	for _, rec := range staged.Records {
 		r.apply(rec)
 	}
@@ -764,7 +765,7 @@ func (r *NoteReplica) takePublished() (Publication, bool) {
 	return *p, true
 }
 
-// end writes the queue and, unless the replica catches up, saves the block. r.mu is not held.
+// end writes the queue and, unless the replica catches up, saves the notebook. r.mu is not held.
 func (r *NoteReplica) end() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -783,50 +784,61 @@ func (r *NoteReplica) stopTimer() {
 	}
 }
 
-// save writes the queue and, when the replica changed since its last save, saves its block, in
-// the same Update marking the pages touched since then due again; otherwise it marks them alone.
-// It is called only while the replica follows. r.mu is held.
+// save writes the queue and, when the replica changed since its last save, saves its notebook as
+// the log gives it (LoggedNotebook.Rebuild), in the same Update marking the pages touched since
+// then due again; otherwise it marks them alone. It is called only while the replica follows.
+// r.mu is held.
 func (r *NoteReplica) save() error {
 	r.stopTimer()
 	if err := r.flush(); err != nil {
 		return err
 	}
-	if r.container == nil {
+	if r.notebook == nil {
 		return nil
 	}
 	if !r.changed {
 		return r.markDue()
 	}
-	touched := r.touched
-	saved, err := r.owner.containers.Update(r.container.UUID(), func(b *domain.SieveBlock) {
-		b.Merge(domain.SieveBlock{Attrs: r.attrs(*b)})
-		r.owner.kind.MarkDue(b, touched)
+	logged, touched := r.logged(), r.touched
+	saved, err := r.owner.notebooks.Update(r.notebook.UUID(), func(nb *domain.Notebook) {
+		logged.Rebuild(nb)
+		r.markDueIn(nb, touched)
 	})
 	if err != nil {
 		return err
 	}
-	r.container, r.changed = saved, false
+	r.notebook, r.changed = saved, false
 	r.touched = nil
 	return nil
 }
 
-// markDue sets each page touched since the block was last saved due to be transcribed again
+// markDue sets each page touched since the notebook was last saved due to be transcribed again
 // (InkPageKind.MarkDue), and forgets them. It does nothing while the replica catches up. r.mu is
 // held.
 func (r *NoteReplica) markDue() error {
-	if r.state != stateFollowing || r.container == nil || len(r.touched) == 0 {
+	if r.state != stateFollowing || r.notebook == nil || len(r.touched) == 0 {
 		return nil
 	}
 	touched := r.touched
-	saved, err := r.owner.containers.Update(r.container.UUID(), func(b *domain.SieveBlock) {
-		r.owner.kind.MarkDue(b, touched)
+	saved, err := r.owner.notebooks.Update(r.notebook.UUID(), func(nb *domain.Notebook) {
+		r.markDueIn(nb, touched)
 	})
 	if err != nil {
 		return err
 	}
-	r.container = saved
+	r.notebook = saved
 	r.touched = nil
 	return nil
+}
+
+// markDueIn sets each page of nb that touched names due to be transcribed again
+// (InkPageKind.MarkDue); a page nb does not hold is left alone. It reads nothing of r, so it may
+// run inside an Update.
+func (r *NoteReplica) markDueIn(nb *domain.Notebook, touched map[link.ID]bool) {
+	pages := NewInkPageKind()
+	for page := range touched {
+		nb.EditPage(page.String(), pages.MarkDue)
+	}
 }
 
 // apply folds rec in and touches the pages whose PageKey it moved: a stroke's page, and for any
@@ -860,7 +872,7 @@ func (r *NoteReplica) pageKeys() map[link.ID]string {
 	return keys
 }
 
-// touch records page as touched since the block was last saved. r.mu is held.
+// touch records page as touched since the notebook was last saved. r.mu is held.
 func (r *NoteReplica) touch(page link.ID) {
 	if r.touched == nil {
 		r.touched = map[link.ID]bool{}
@@ -868,23 +880,18 @@ func (r *NoteReplica) touch(page link.ID) {
 	r.touched[page] = true
 }
 
-// synced is the replica as Settings shows a note, false before it has a container. r.mu is not
-// held.
+// synced is the replica as Settings shows a note, read from the face of the notebook its fold and
+// cursor give; false before it has a notebook. r.mu is not held.
 func (r *NoteReplica) synced() (SyncedNote, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.container == nil {
+	if r.notebook == nil {
 		return SyncedNote{}, false
 	}
-	whiteboard := false
-	for _, p := range r.fold.Pages() {
-		whiteboard = whiteboard || p.Bounds == link.BoundsUnbounded
-	}
-	kind, props := NewDigitalNoteKind(), r.fold.Properties()
-	device := r.fold.Header().Device
-	return SyncedNote{UUID: r.container.UUID(), Title: r.fold.Title(), Pages: r.fold.PageCount(), Seq: r.cursor.Seq,
-		Companion: r.owner.companion, Device: device.Name, Whiteboard: whiteboard,
-		Type: props.One("type"), Period: kind.period(props), DeviceID: device.ID, Created: kind.created(r.fold.Created())}, true
+	face := domain.NotebookMeta(r.logged().Notebook().Face())
+	return SyncedNote{UUID: r.notebook.UUID(), Title: r.fold.Title(), Pages: r.fold.PageCount(), Seq: r.cursor.Seq,
+		Companion: r.owner.companion, Device: face["note_device"], Whiteboard: face["note_whiteboard"] == "true",
+		Type: face["note_type"], Period: face["note_period"], DeviceID: face["note_device_id"], Created: face.Created()}, true
 }
 
 // log is the asset followed, while the replica follows, by the queue, read under r.mu so no
@@ -893,7 +900,7 @@ func (r *NoteReplica) log() []byte {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []byte
-	if asset, err := r.owner.containers.LoadAsset(r.container, StrokesKey); err == nil {
+	if asset, err := r.owner.notebooks.LoadAsset(r.notebook, StrokesKey); err == nil {
 		out = append(out, asset.Body()...)
 	}
 	if r.state == stateCatchingUp {
@@ -912,7 +919,7 @@ func (r *NoteReplica) flush() error {
 		return nil
 	}
 	if r.state == stateCatchingUp {
-		if err := r.owner.staging.Append(r.container.UUID(), r.queue); err != nil {
+		if err := r.owner.staging.Append(r.notebook.UUID(), r.queue); err != nil {
 			r.err = fmt.Errorf("ink: writing note %s: %w", r.note, err)
 			return r.err
 		}
@@ -928,18 +935,18 @@ func (r *NoteReplica) flush() error {
 // when replace; anything else is the log damaged under the replica, which is rewound to its last
 // good record, and is link.ErrRewound. A failed write sticks. r.mu is held.
 func (r *NoteReplica) writeLog(data []byte, replace bool) error {
-	svc := r.owner.containers
+	svc := r.owner.notebooks
 	write, want := svc.AppendAsset, r.length+int64(len(data))
 	if replace {
 		write, want = svc.SaveAsset, int64(len(data))
 	}
-	asset, err := write(r.container, StrokesKey, data)
+	asset, err := write(r.notebook, StrokesKey, data)
 	if err != nil {
 		r.err = fmt.Errorf("ink: writing note %s: %w", r.note, err)
 		return r.err
 	}
 	if got := asset.Size(); got != want {
-		logger.Warn("ink: a note's log is not the length it was left at", "note", r.note.String(), "container", r.uuid(),
+		logger.Warn("ink: a note's log is not the length it was left at", "note", r.note.String(), "notebook", r.uuid(),
 			"bytes", got, "want", want)
 		if err := r.rewind(math.MaxUint32); err != nil {
 			return err
@@ -970,16 +977,15 @@ func (r *NoteReplica) broken() bool {
 	return r.err != nil
 }
 
-// attrs are the block's attrs for the replica as it stands, each page keeping what Sieve derived
-// for it in stored. r.mu is held.
-func (r *NoteReplica) attrs(stored domain.SieveBlock) map[string]interface{} {
-	return r.owner.kind.Attrs(r.fold, Provenance{Companion: r.owner.companion, SourceID: r.note, SyncedSeq: r.cursor.Seq}, stored)
+// logged is the notebook the replica's fold and cursor give. r.mu is held.
+func (r *NoteReplica) logged() LoggedNotebook {
+	return NewLoggedNotebook(r.fold, Provenance{Companion: r.owner.companion, SourceID: r.note, SyncedSeq: r.cursor.Seq})
 }
 
-// uuid is the container's uuid, "" before it exists. r.mu is held.
+// uuid is the notebook's uuid, "" before it exists. r.mu is held.
 func (r *NoteReplica) uuid() string {
-	if r.container == nil {
+	if r.notebook == nil {
 		return ""
 	}
-	return r.container.UUID()
+	return r.notebook.UUID()
 }

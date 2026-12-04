@@ -1377,7 +1377,7 @@ func TestInspectionEngine_AbilitiesOfDerivesFromTheSessionsTraits(t *testing.T) 
 // matches in page order; a transcript kept while find is on is searched, and a
 // removed page takes its matches with it.
 func TestInspectionEngine_FindReadsANotebooksTranscripts(t *testing.T) {
-	es, containers, uuid := newNotebookEditor(t)
+	es, notebooks, uuid, _ := newNotebookEditor(t)
 	if err := es.Open(uuid); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -1396,25 +1396,20 @@ func TestInspectionEngine_FindReadsANotebooksTranscripts(t *testing.T) {
 	}
 
 	const kept = "019a0000-0000-7000-8000-000000000021"
-	setPages := func(edit func(pages []interface{}) []interface{}) {
+	setPages := func(edit func(pages []domain.SieveBlock) []domain.SieveBlock) {
 		t.Helper()
-		if _, err := containers.Update(uuid, func(b *domain.SieveBlock) {
-			note, _ := b.Attrs["note"].(map[string]interface{})
-			note["pages"] = edit(note["pages"].([]interface{}))
-		}); err != nil {
-			t.Fatalf("Update: %v", err)
-		}
+		editNotebook(t, notebooks, uuid, func(_ map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock { return edit(pages) })
 		clock.fire()
 	}
-	setPages(func(pages []interface{}) []interface{} {
-		pages[1].(map[string]interface{})[ink.AttrTranscript] = []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"id": kept, "content": "read it, read it again"}}}
+	setPages(func(pages []domain.SieveBlock) []domain.SieveBlock {
+		pages[1].Attrs[ink.AttrTranscript] = []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"id": kept, "content": "read it, read it again"}}}
 		return pages
 	})
 	if ids, count := lastWhole(t, notifier); strings.Join(ids, ",") != transcribed+","+kept || count != 3 {
 		t.Errorf("after a transcript was kept, result = %v (%d marks), want both pages in order, 3 marks", ids, count)
 	}
 
-	setPages(func(pages []interface{}) []interface{} { return pages[:1] })
+	setPages(func(pages []domain.SieveBlock) []domain.SieveBlock { return pages[:1] })
 	if ids, count := lastWhole(t, notifier); strings.Join(ids, ",") != transcribed || count != 1 {
 		t.Errorf("after page 2 was removed, result = %v (%d marks), want page 1's alone", ids, count)
 	}

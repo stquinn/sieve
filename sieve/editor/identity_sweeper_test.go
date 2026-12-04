@@ -145,20 +145,20 @@ func TestSweepLibrary_EmptyLibraryIsClean(t *testing.T) {
 	}
 }
 
-// The sweep walks documents only: a block container is neither scanned nor
-// rewritten, even one moved into the library.
-func TestSweepLibrary_NeverTouchesABlockContainer(t *testing.T) {
-	containers, ds, fs := newTestContainers(t)
+// The sweep walks documents only: a notebook is neither scanned nor rewritten,
+// even one moved into the library.
+func TestSweepLibrary_NeverTouchesANotebook(t *testing.T) {
+	notebooks, ds, fs := newTestNotebooks(t)
 	sweeper := NewIdentitySweeper(ds, block.NewDocumentCodec(block.GlobalRegistry()))
-	stayed, err := containers.Create(containerKind, map[string]interface{}{"title": "stayed"})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
+	var made []*domain.Notebook
+	for _, title := range []string{"stayed", "filed"} {
+		nb, err := notebooks.Create(func(string) map[string]interface{} { return map[string]interface{}{"title": title} })
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		made = append(made, nb)
 	}
-	filed, err := containers.Create(containerKind, map[string]interface{}{"title": "filed"})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	if _, err := fs.Move(filed.Storable(), domain.LibraryCategory); err != nil {
+	if _, err := fs.Move(made[1].Storable(), domain.LibraryCategory); err != nil {
 		t.Fatalf("Move: %v", err)
 	}
 	saveDoc(t, ds, "plain prose")
@@ -167,13 +167,13 @@ func TestSweepLibrary_NeverTouchesABlockContainer(t *testing.T) {
 	if got.Scanned != 1 || len(got.Failures) != 0 {
 		t.Fatalf("result = %+v, want only the document scanned", got)
 	}
-	for _, uuid := range []string{stayed.UUID(), filed.UUID()} {
-		c, err := containers.Load(uuid)
+	for _, nb := range made {
+		stored, err := notebooks.Load(nb.UUID())
 		if err != nil {
 			t.Fatalf("Load: %v", err)
 		}
-		if len(c.Versions()) != 0 {
-			t.Errorf("%s was rewritten by the sweep", uuid)
+		if stored.Version() != nb.Version() {
+			t.Errorf("%s was rewritten by the sweep", nb.UUID())
 		}
 	}
 }

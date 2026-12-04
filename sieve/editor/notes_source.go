@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"sieve/logger"
+	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/services"
 	"sieve/store"
@@ -59,11 +60,11 @@ func (s *NotesSource) Resolve(addr domain.Address) (domain.NodeDescriptor, error
 	if addr.IsContainer() {
 		return s.nodeOf(addr, doc, body), nil
 	}
-	leaves, err := newContainerLeaves(addr, doc, body)
+	blocks, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(body)
 	if err != nil {
-		return domain.NodeDescriptor{}, err
+		return domain.NodeDescriptor{}, fmt.Errorf("container %s: parse body: %w", addr.Container, err)
 	}
-	return leaves.resolve()
+	return block.NewContainerLeaves(addr, doc.Storable(), blocks).Resolve()
 }
 
 // nodeOf projects a loaded document into the kind-agnostic NodeDescriptor shape over
@@ -85,7 +86,7 @@ func (s *NotesSource) nodeOf(addr domain.Address, doc domain.Document, body stri
 		Summary: summary,
 		Body:    body,
 		Root:    doc.Storable().Root(),
-		Assets:  (&containerLeaves{addr: addr, owner: doc.Storable()}).assetList(),
+		Assets:  block.NewContainerLeaves(addr, doc.Storable(), nil).AssetList(),
 	}
 }
 

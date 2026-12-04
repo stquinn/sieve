@@ -26,7 +26,7 @@ const untitledChat = "Untitled chat"
 
 // Chat is a conversation with a model: its exchanges, each an ai-block, in the
 // order they were asked. The order is authoritative and the list only grows. A
-// chat is not a Document: it is a sibling of Document and BlockContainer over
+// chat is not a Document: it is a sibling of Document and Notebook over
 // store.MetaStorable, and its content file is a chat's own YAML (block.ChatCodec).
 //
 // Every store mutation returns a new Chat: a Chat is stale once it has been passed

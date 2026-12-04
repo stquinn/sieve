@@ -601,12 +601,13 @@ func TestRouter_ResolvesAnAssetAPasteJustSaved(t *testing.T) {
 	}
 }
 
-// A whole container's node lists every asset it owns, ordered by key, each at
-// its absolute unpinned address, whatever kind of container it is; a leaf lists
+// A whole document's node lists every asset it owns, ordered by key, each at its
+// absolute unpinned address, whether it is filed or a buffer; a leaf lists
 // nothing.
 func TestRouter_ContainerNodeListsItsAssets(t *testing.T) {
-	containers, ds, fs := newTestContainers(t)
-	router := NewRouter(NewNotesSource(ds), NewBlockSource(containers))
+	withCodeProcessor(t)
+	ds, fs := newTestDocumentService(t)
+	router := NewRouter(NewNotesSource(ds))
 	owned := store.OwnedAssets{Store: fs}
 
 	note := seedNoteWithBlocks(t, ds, codeFence(testLowerBlockUUID, "source: backoff()"))
@@ -615,15 +616,6 @@ func TestRouter_ContainerNodeListsItsAssets(t *testing.T) {
 		t.Fatalf("New buffer: %v", err)
 	}
 	bare := seedFiledNote(t, ds, "Bare", "", nil, "No files.", "Nothing attached.")
-	c, err := containers.Create(containerKind, map[string]interface{}{"source": "x"})
-	if err != nil {
-		t.Fatalf("Create container: %v", err)
-	}
-	c.Merge(map[string]interface{}{"source": "y"})
-	if c, err = containers.Save(c); err != nil {
-		t.Fatalf("Save container: %v", err)
-	}
-	pinned := c.Versions()[0].ID
 
 	seed := map[string]map[string]string{
 		note.UUID():   {"zeta.png": "12345", "alpha.png": "12"},
@@ -640,11 +632,6 @@ func TestRouter_ContainerNodeListsItsAssets(t *testing.T) {
 			}
 		}
 	}
-	for key, data := range map[string]string{"transcript-1-k.json": "{}", "page-1-k.png": "png!"} {
-		if _, err := containers.SaveAsset(c, key, []byte(data)); err != nil {
-			t.Fatalf("SaveAsset %q: %v", key, err)
-		}
-	}
 
 	type want struct {
 		key   string
@@ -657,12 +644,8 @@ func TestRouter_ContainerNodeListsItsAssets(t *testing.T) {
 		{"filed note", note.UUID(), "sieve://" + note.UUID(), []want{{"alpha.png", 2}, {"zeta.png", 5}}},
 		{"buffer", buffer.UUID(), "sieve://" + buffer.UUID(), []want{{"clip.txt", 3}}},
 		{"document with none", bare.UUID(), "sieve://" + bare.UUID(), nil},
-		{"block container", c.UUID(), "sieve://" + c.UUID(), []want{{"page-1-k.png", 4}, {"transcript-1-k.json", 2}}},
-		{"pinned block container", c.UUID(), "sieve://" + c.UUID() + "?version=" + pinned, []want{{"page-1-k.png", 4}, {"transcript-1-k.json", 2}}},
 		{"block leaf", note.UUID(), leafURI(note.UUID(), testLowerBlockUUID), nil},
 		{"asset leaf", note.UUID(), leafURI(note.UUID(), "zeta.png"), nil},
-		{"container's own block leaf", c.UUID(), leafURI(c.UUID(), c.UUID()), nil},
-		{"container asset leaf", c.UUID(), leafURI(c.UUID(), "page-1-k.png"), nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			node, err := router.Resolve(mustAddress(t, tc.uri))

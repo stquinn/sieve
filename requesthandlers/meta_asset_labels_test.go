@@ -13,6 +13,7 @@ import (
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
+	"sieve/sieve/ink"
 	"sieve/sieve/services"
 	"sieve/store"
 	"sieve/store/filestore"
@@ -319,5 +320,74 @@ func TestDeleteAsset_refusesHeldRemovesUnused(t *testing.T) {
 				t.Errorf("announced = %v, want %v", announced > before, wantAnnounce)
 			}
 		})
+	}
+}
+
+// A notebook's assets are held by what names them: its strokes log by the notebook itself, its
+// facts naming it, and a page's image by that page, open or closed. The Assets tab shows both in
+// use with no holder to scroll to, and the delete endpoint refuses both and removes what nothing
+// holds.
+func TestNotebookAssets_AreHeldByTheNotebookOrItsPage(t *testing.T) {
+	fs, err := filestore.NewFileStore(t.TempDir(), "testhost")
+	if err != nil {
+		t.Fatalf("NewFileStore: %v", err)
+	}
+	ds, err := services.NewDocumentService(fs)
+	if err != nil {
+		t.Fatalf("NewDocumentService: %v", err)
+	}
+	notebooks, err := services.NewNotebookService(fs, block.NewNotebookCodec())
+	if err != nil {
+		t.Fatalf("NewNotebookService: %v", err)
+	}
+	block.RegisterProcessor(ink.NewInkPageKind())
+	assets := services.NewAssetService(fs, "")
+	es := editor.NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	es.SetNotebooks(notebooks)
+	t.Cleanup(es.CloseAll)
+	h := &MetaHandler{ServiceProvider: &sieve.ServiceProvider{Documents: ds, Assets: assets, Editor: es}, EmitNotesChanged: func() {}}
+	r := chi.NewRouter()
+	h.RegisterPaths(r)
+	srv := httptest.NewServer(r)
+	t.Cleanup(srv.Close)
+
+	const page = "019a0000-0000-7000-8000-000000000011"
+	nb := newStoredNotebook(t, notebooks, nil)
+	uuid := nb.UUID()
+	image := domain.NewLeafAddress(uuid, "page-1.png").String()
+	if _, err := notebooks.Update(uuid, func(n *domain.Notebook) {
+		n.Rebuild(n.Facts(), []domain.SieveBlock{{ID: page, Kind: domain.PageKind, Attrs: map[string]interface{}{"id": page, ink.AttrPageImage: image}}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{ink.StrokesKey, "page-1.png", "unused.png"} {
+		if _, err := assets.Save(uuid, key, []byte{0x89, 0x50, 0x4E, 0x47}); err != nil {
+			t.Fatalf("seed %s: %v", key, err)
+		}
+	}
+
+	for _, state := range []string{"closed", "open"} {
+		if state == "open" {
+			if err := es.Open(uuid); err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+		}
+		owned, err := assets.Owned(uuid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range toAssetViews(uuid, owned, h.indexAssets(uuid)) {
+			if want := v.FileName != "unused.png"; v.InUse != want || v.HolderID != "" {
+				t.Errorf("the %s notebook's %s in use %v, holder %q; want in use %v and no holder", state, v.FileName, v.InUse, v.HolderID, want)
+			}
+		}
+		for _, key := range []string{ink.StrokesKey, "page-1.png"} {
+			if status, body := do(t, http.MethodDelete, srv.URL+"/api/document/"+uuid+"/asset/"+key, "", ""); status != http.StatusConflict {
+				t.Errorf("deleting the %s notebook's %s: %d %s, want 409", state, key, status, body)
+			}
+		}
+	}
+	if status, body := do(t, http.MethodDelete, srv.URL+"/api/document/"+uuid+"/asset/unused.png", "", ""); status != http.StatusNoContent {
+		t.Errorf("deleting what nothing holds: %d %s, want 204", status, body)
 	}
 }

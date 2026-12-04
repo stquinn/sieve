@@ -11,7 +11,7 @@ import (
 )
 
 func TestChatSource_SearchAndResolve(t *testing.T) {
-	chats, containers, ds, _ := newTestChats(t)
+	chats, notebooks, ds, _ := newTestChats(t)
 	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
 	source := NewChatSource(chats)
 
@@ -85,16 +85,16 @@ func TestChatSource_SearchAndResolve(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	container, err := containers.Create(containerKind, nil)
+	notebook, err := notebooks.Create(func(string) map[string]interface{} { return nil })
 	if err != nil {
-		t.Fatalf("Create container: %v", err)
+		t.Fatalf("Create notebook: %v", err)
 	}
 	for name, uri := range map[string]string{
-		"a document":        "sieve://" + doc.UUID(),
-		"a block container": "sieve://" + container.UUID(),
-		"nothing":           "sieve://" + testMissingUUID,
-		"a pinned chat":     "sieve://" + uuid + "?version=1",
-		"unknown leaf":      "sieve://" + uuid + "/no-such-leaf",
+		"a document":    "sieve://" + doc.UUID(),
+		"a notebook":    "sieve://" + notebook.UUID(),
+		"nothing":       "sieve://" + testMissingUUID,
+		"a pinned chat": "sieve://" + uuid + "?version=1",
+		"unknown leaf":  "sieve://" + uuid + "/no-such-leaf",
 	} {
 		if _, err := source.Resolve(mustAddress(t, uri)); !errors.Is(err, domain.ErrNodeNotFound) {
 			t.Errorf("%s: err = %v, want ErrNodeNotFound", name, err)

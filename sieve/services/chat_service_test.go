@@ -19,15 +19,18 @@ import (
 // newTestChats builds the chat service over a temporary store and the real codec.
 func newTestChats(t *testing.T) (*services.ChatService, *filestore.FileStore) {
 	t.Helper()
-	st, err := filestore.NewFileStore(t.TempDir(), "testhost")
-	if err != nil {
-		t.Fatalf("NewFileStore: %v", err)
-	}
+	st := newTestStore(t)
+	return chatsOver(t, st), st
+}
+
+// chatsOver is the chat service over st and the real codec.
+func chatsOver(t *testing.T, st *filestore.FileStore) *services.ChatService {
+	t.Helper()
 	chats, err := services.NewChatService(st, block.NewChatCodec(block.GlobalRegistry()))
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
-	return chats, st
+	return chats
 }
 
 // askedChat is an ai-block whose question is one prose element holding question.
@@ -75,14 +78,7 @@ func TestChatService_CreateSaveLoadDelete(t *testing.T) {
 		t.Errorf("chat lives at %s, want under %s", rel, domain.Chats.Key)
 	}
 
-	fresh, err := filestore.NewFileStore(st.Root(), "testhost")
-	if err != nil {
-		t.Fatalf("NewFileStore: %v", err)
-	}
-	reopened, err := services.NewChatService(fresh, block.NewChatCodec(block.GlobalRegistry()))
-	if err != nil {
-		t.Fatalf("NewChatService: %v", err)
-	}
+	reopened := chatsOver(t, reopenedStore(t, st))
 	loaded, err := reopened.Load(uuid)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -144,18 +140,11 @@ func TestChatService_SaveRefusesAnExchangeThatIsNotAnAIBlock(t *testing.T) {
 
 func TestChatService_LoadNamesOnlyChats(t *testing.T) {
 	chats, st := newTestChats(t)
-	containers, err := services.NewBlockContainerService(st, block.GlobalRegistry())
+	notebook, err := notebooksOver(t, st).Create(notebookFacts("Ideas", "", nil))
 	if err != nil {
-		t.Fatalf("NewBlockContainerService: %v", err)
+		t.Fatalf("Create notebook: %v", err)
 	}
-	block.ResetRegistry()
-	block.RegisterProcessor(stickyProc{FencedDeserializer: block.FencedDeserializer{Kind: stickyKind}})
-	t.Cleanup(block.ResetRegistry)
-	container, err := containers.Create(stickyKind, nil)
-	if err != nil {
-		t.Fatalf("Create container: %v", err)
-	}
-	for name, uuid := range map[string]string{"nothing": missingUUID, "a block container": container.UUID()} {
+	for name, uuid := range map[string]string{"nothing": missingUUID, "a notebook": notebook.UUID()} {
 		if _, err := chats.Load(uuid); !errors.Is(err, domain.ErrNotChat) {
 			t.Errorf("%s: err = %v, want ErrNotChat", name, err)
 		}
@@ -169,14 +158,7 @@ func TestChatService_LoadNamesOnlyChats(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, broken.UUID()+".chat"), []byte("kind: block\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fresh, err := filestore.NewFileStore(st.Root(), "testhost")
-	if err != nil {
-		t.Fatalf("NewFileStore: %v", err)
-	}
-	reopened, err := services.NewChatService(fresh, block.NewChatCodec(block.GlobalRegistry()))
-	if err != nil {
-		t.Fatalf("NewChatService: %v", err)
-	}
+	reopened := chatsOver(t, reopenedStore(t, st))
 	if _, err := reopened.Load(broken.UUID()); err == nil || errors.Is(err, domain.ErrNotChat) {
 		t.Errorf("a broken body: err = %v, want a parse error and not ErrNotChat", err)
 	}

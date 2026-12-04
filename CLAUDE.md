@@ -21,10 +21,10 @@ This file is in every session's context. **Budget: under 20 KB** (`wc -c CLAUDE.
 `domain ← services ← ai ← block ← block/processors`, with the root (`sieve`, the composition root) wiring everything.
 
 - `services/` imports nothing from `block/`, and it **cannot**: `block/` holds a concrete `*ai.AIService` (`processor_registry.go`) and `ai/` imports `services/`, so a `services → block` edge closes a cycle. **Put a type shared by a service and a block in `domain/`**, never in `block/`.
-- The block type is a domain type: `domain.SieveBlock` (with its `Elements`) and `domain.BlockContainer`, beside `Document`, hold a block's own data and every operation on it. `block/` holds what specialises around it: kinds, processors, the registry (`block.Registry`, which owns any reading of a block that depends on what its kind can do), codecs and the shadow document.
+- The block type is a domain type: `domain.SieveBlock` (with its `Elements`) holds a block's own data and every operation on it. The containers are domain types too: `domain.Document`, `domain.Chat` and `domain.Notebook`, and `domain.Container` is the contract a container answers (id, kind, name, summary, blocks, assets, version). A container has no processor: a processor is for a block. `block/` holds what specialises around a block and holds a container open: kinds, processors, the registry (`block.Registry`, which owns any reading of a block that depends on what its kind can do), codecs and the shadows (`ShadowDocument`, `ShadowChat`, `ShadowNotebook`).
 - `editor/` and `ink/` sit above `block/` and `services/`; nothing but the root imports them. `ink/link/` imports no Sieve package and `ink/radio/` is the only Bluetooth importer.
 - **Ports owned by `block/`** (`DocumentsPort`/`AssetsPort`/`StatePort`/`LinkPreviewPort`/`PlantumlPort`, `ports.go`) keep *processors* off concrete services and make them stubbable in tests. `BlockServices.AI` is concrete, not a port.
-- **One port is owned by `services/`**: `ContainableKinds`, what `BlockContainerService` needs of the kinds a container can hold, expressed in `domain` types and implemented by `block.Registry`. This is how a service uses kinds without importing `block/`.
+- **A container's file format is a port owned by `services/`**: `ChatFormat` and `NotebookFormat`, expressed in `domain` types and implemented by `block.ChatCodec` and `block.NotebookCodec`. This is how a service reads and writes its container's file without importing `block/`.
 
 ## Key File Locations
 
@@ -32,9 +32,9 @@ This file is in every session's context. **Budget: under 20 KB** (`wc -c CLAUDE.
 |------|-------|
 | Wails App struct + lifecycle | `app.go`; `main.go` constructs `JobTracker`, `WorkspaceBroadcast`, `App` |
 | Composition root (DI: wires ports, registers processors) | `sieve/service_provider.go` (package `sieve`) |
-| Domain types (persistent) | `sieve/domain/` — SieveBlock, BlockContainer, Document, Address, Buffer, Note, Session, Settings |
-| Services (persistence) | `sieve/services/` — DocumentService, AssetService, StateService, JobTracker, JobEngine, LibraryService, BlockContainerService, … |
-| Block containers (one block written to a file: a `kind:` line, then its YAML map) | `sieve/services/block_container_service.go` |
+| Domain types (persistent) | `sieve/domain/` — SieveBlock, Container, Document, Chat, Notebook, Address, Buffer, Note, Session, Settings |
+| Services (persistence) | `sieve/services/` — DocumentService, AssetService, StateService, JobTracker, JobEngine, LibraryService, ChatService, NotebookService, … |
+| Notebooks (a container of `ink-page` blocks: a `kind:` line, then its YAML map, pages under `note.pages`) | `sieve/domain/notebook.go`, `sieve/services/notebook_service.go`, `sieve/block/notebook_codec.go`, `shadow_notebook.go` |
 | Block model: codec, registry, ports, shadow document | `sieve/block/` (DocumentCodec, RegionScanner, ShadowDocument, Registry) |
 | Block processors, one per kind | `sieve/block/processors/` |
 | AI subsystem | `sieve/ai/` (AIService; `cli.go` = the CLI runner and per-backend args; prompts) |

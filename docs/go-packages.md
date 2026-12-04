@@ -47,30 +47,24 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
   stubbable in tests; they are not breaking a cycle. `BlockServices.AI` is concrete while its
   siblings are ports, because the `block → ai` edge never needed inverting (see the note in
   `processor_registry.go`).
-- **Owned by `services/`**: `ContainableKinds` — what `BlockContainerService` needs of the kinds a
-  container can hold, expressed in `domain` types and implemented by `block.Registry`. This is what
-  lets a service use kinds without importing `block/`. Among its questions is `ContainerCategory`,
-  the category a kind's containers are born in: a kind declares one by implementing the optional
-  `block.CategoryNamer` capability (as `ink.DigitalNoteKind` names `domain.DigitalInk`), and any
-  other kind is born in `domain.Blocks`. The categories a container can be born in are the
-  service's `containerCategories`, each prepared when the service is built; `Create` refuses a kind
-  naming any other.
+- **Owned by `services/`**: `ChatFormat` and `NotebookFormat` — what `ChatService` and
+  `NotebookService` need of the format their container's content file is written in, expressed in
+  `domain` types and implemented by `block.ChatCodec` and `block.NotebookCodec`. This is what lets
+  a service read and write its container without importing `block/`. A service asks no kind for
+  anything about its container: a container has no processor.
 - **Optional kind capabilities read by the editor** (`block/processor_registry.go`, asked through
-  `block.Registry`): a container whose root kind is a `BlockParent` is held open as the root's
-  children (`Registry.ContainerBlocks`); `SteadyAttrs` names the keys a child always carries on
-  the wire; `OwnAttrsHolder` the root's attrs that are the container's own (the load answer's
-  `attrs`); `OwnJobRunner` a kind that runs its own job on a retry; `AIAbilities` the ability words
-  a kind's containers gain while an AI is configured. `ink.DigitalNoteKind` and `ink.InkPageKind`
-  are the kinds that implement them (`docs/how-ink-works.md` §9).
-- **Owned by `ink/`**: `ContainerNodes`, behind which `Notebooks` resolves a note through
-  `editor.BlockSource`.
+  `block.Registry`): `SteadyAttrs` names the keys a block always carries on the wire, and
+  `OwnJobRunner` is a kind that runs its own job on a retry in a session that holds no jobs.
+  `ink.InkPageKind` implements both (`docs/how-ink-works.md` §9).
 
 ## 2. What each package holds
 
 ### `sieve/domain/` — persistent leaf types
 
-`SieveBlock` (with its `Elements`) and `BlockContainer`, beside `Document`, hold a block's own data
-and every operation on it. Also `Address`, `Buffer`, `Note`, `Session`, `Settings`, `Categories`,
+`SieveBlock` (with its `Elements`) holds a block's own data and every operation on it. `Document`,
+`Chat` and `Notebook` are the containers, and `Container` is the contract a container answers: its
+id, kind, name, summary, blocks in order, assets and version. `Notebook` satisfies it; `NotebookMeta`
+is a notebook as its `.meta` alone shows it, for listings that parse no body. Also `Address`, `Buffer`, `Note`, `Session`, `Settings`, `Categories`,
 `ImageAsset`, `AssetName` (the name-only half of minting an asset key: what survives of a name and which suffix is its extension), `FilingRecommendation`, `ImageDesc`, `LinkPreviewResult`, `Candidate`.
 
 `AssetName.MediaType` is Sieve's one rule for what a file is: its own extension table first (the same
@@ -88,15 +82,17 @@ those traits, and `ContainerTraits.Offers` decides it. `BlockMarks` is one featu
 ### `sieve/services/` — persistence
 
 `DocumentService`, `AssetService`, `StateService`, `JobTracker`, `JobEngine`, `LinkPreviewService`,
-`LibraryService`, `PlantumlService`, `BlockContainerService`.
+`LibraryService`, `PlantumlService`, `ChatService`, `NotebookService`.
 
 `AssetService.Mint` is the one place a new asset's key is chosen: the name cleaned by `domain.AssetName`,
 made unique in its container with a `-2`, `-3` suffix, and always given an extension (the store sniffs one,
 `.bin` at worst), so an asset leaf never looks like a block id. `block.AssetsPort.Mint` exposes it to the
 processors.
 
-A **block container** is one block written directly to a file: a `kind:` line, then its YAML map;
-a sibling of `Document`. `BlockContainerService` parses and renders a `domain.BlockContainer`.
+A **notebook** is a container of `ink-page` blocks, a sibling of `Document` and `Chat`: its content
+file is a `kind: digital-note` line, then a YAML map holding the notebook's own facts and, under
+`note.pages`, its pages. `NotebookService` is its one writer and reads and writes a `domain.Notebook`
+through `block.NotebookCodec`; it tells a `ContainerChangeListener` (the editor) after each write.
 
 ### `sieve/block/` — the kinds and machinery around `domain.SieveBlock`
 
@@ -149,7 +145,7 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
 ### `sieve/editor/`
 
 - `EditorService`.
-- `Router` + `NotesSource` + `ChatSource` + `BlockSource` = address → Node. Every node carries its container's `Root`.
+- `Router` + `NotesSource` + `ChatSource` (+ `ink.Notebooks`, registered by the root) = address → Node. A leaf is answered by `block.ContainerLeaves`, the one lookup of a block id, alias or asset key inside a container. Every node carries its container's `Root`.
 - `ChatNamer`: names and describes chats (`docs/how-the-sidebar-works.md`, "Naming a chat"). It is
   here, not in `services/`, because it asks `AIService`; it stores through `ChatService`.
 - `IdentitySweeper`.

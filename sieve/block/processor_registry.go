@@ -12,7 +12,6 @@ import (
 	"sieve/sieve/ai"
 	"sieve/sieve/domain"
 	"sieve/sieve/fencedblock"
-	"sieve/store"
 )
 
 // RegionShape is the kind-qualified delimiter pair a processor relies on — the
@@ -520,8 +519,8 @@ func (f FencedSerializer) Serialize(block domain.SieveBlock) (string, error) {
 	return "```" + block.Kind + "\n" + body + "\n```", nil
 }
 
-// SerializeAttrs renders the block's YAML map: the interior of its fence, and the
-// whole body of a block container. It does not name the kind.
+// SerializeAttrs renders the block's YAML map: the interior of its fence. It does
+// not name the kind.
 func (FencedSerializer) SerializeAttrs(block domain.SieveBlock) (string, error) {
 	attrs := block.Attrs
 	// Aliases live on the STRUCT, not in Attrs — unlike id: Merge replaces
@@ -888,14 +887,6 @@ type BlockParent interface {
 	Children(blk *domain.SieveBlock) []*domain.SieveBlock
 }
 
-// OwnAttrsHolder is the optional capability of a BlockParent kind that roots a
-// block container: OwnAttrs are the root's attrs that are the container's own,
-// without its children, as a copy. A container whose root kind is a
-// BlockParent is held open as that root's children; these are what is left.
-type OwnAttrsHolder interface {
-	OwnAttrs(root domain.SieveBlock) map[string]interface{}
-}
-
 // SteadyAttrs is the optional capability of a kind whose blocks the client is
 // always told certain attrs of: SteadyAttrs is each such key with the value a
 // block that lacks it is sent with. The client merges an attrs update into what
@@ -910,13 +901,6 @@ type SteadyAttrs interface {
 // container uuid again, or says why it cannot.
 type OwnJobRunner interface {
 	RetryOwnJob(uuid string, blk domain.SieveBlock) error
-}
-
-// AIAbilities is the optional capability of a kind that roots a block container
-// an AI can do things with: AIAbilities are their ability words, offered while
-// an AI is configured.
-type AIAbilities interface {
-	AIAbilities() []string
 }
 
 // TextBearer is the optional capability a processor implements when its block's
@@ -1018,34 +1002,6 @@ type TextUpdater interface {
 func TextUpdaterFor(kind string) (TextUpdater, bool) {
 	updater, ok := GetProcessor(kind).(TextUpdater)
 	return updater, ok
-}
-
-// FaceBearer is the optional capability a processor implements when a block of
-// its kind, held as a block container, shows fields in the container's .meta, so
-// a listing reads them without parsing the body. A kind that does not implement
-// it shows none.
-//
-// Face is computed from the block alone. Its keys must not be ones the store
-// itself writes to .meta (uuid, type, kind, version, created, modified and the
-// other fields the store names).
-type FaceBearer interface {
-	Face(blk domain.SieveBlock) map[string]string
-}
-
-// ContainerNamer is the optional capability a processor implements when a
-// container of its kind is called something other than its block's title.
-// ContainerName is that name, read from the block and the container's .meta; a
-// kind that does not implement it is called by its block's title.
-type ContainerNamer interface {
-	ContainerName(blk domain.SieveBlock, meta map[string]string) string
-}
-
-// CategoryNamer is the optional capability a processor implements when a
-// container of its kind is born in a category other than domain.Blocks.
-// ContainerCategory is that category; a kind that does not implement it is born
-// in domain.Blocks.
-type CategoryNamer interface {
-	ContainerCategory() store.Category
 }
 
 // MarkdownContenter is the optional interface a processor implements when a given

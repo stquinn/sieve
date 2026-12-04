@@ -17,7 +17,7 @@ var drawingStamp = regexp.MustCompile(`^<svg\b[^>]*\sdata-ink-key="([0-9a-f-]+)"
 // page's drawing replaces the one before it. A drawing says what it was made at on its root
 // element, data-ink-key (an OpenNote key) before data-ink-renderer (the version of the renderer
 // that drew it), and is only ever handed back to that renderer, with that key. Keeping a drawing
-// moves neither the block's version nor the log. It is safe for concurrent use.
+// moves neither the notebook's version nor the log. It is safe for concurrent use.
 type PageDrawings struct {
 	notes *InkService
 	// keeping is held while a drawing is saved.
@@ -35,11 +35,11 @@ func (d *PageDrawings) Kept(uuid string, page link.ID, renderer string) (svg []b
 	if renderer == "" {
 		return nil, ""
 	}
-	c, err := d.notes.digitalNote(uuid)
+	nb, err := d.notes.digitalNote(uuid)
 	if err != nil {
 		return nil, ""
 	}
-	asset, err := d.notes.containers.LoadAsset(c, d.assetKey(page))
+	asset, err := d.notes.notebooks.LoadAsset(nb, d.assetKey(page))
 	if err != nil {
 		return nil, ""
 	}
@@ -58,11 +58,11 @@ func (d *PageDrawings) Keep(uuid string, page link.ID, key string, svg []byte) e
 	}
 	d.keeping.Lock()
 	defer d.keeping.Unlock()
-	c, err := d.notes.digitalNote(uuid)
+	nb, err := d.notes.digitalNote(uuid)
 	if err != nil {
 		return err
 	}
-	if _, err := d.notes.containers.SaveAsset(c, d.assetKey(page), svg); err != nil {
+	if _, err := d.notes.notebooks.SaveAsset(nb, d.assetKey(page), svg); err != nil {
 		return fmt.Errorf("ink: keeping the drawing of page %s of %s: %w", page, uuid, err)
 	}
 	return nil

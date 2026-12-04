@@ -7,7 +7,7 @@ import (
 	"sieve/sieve/domain"
 )
 
-func TestDevCommands_StatsHashBase64_ChatAndBlockContainer(t *testing.T) {
+func TestDevCommands_StatsHashBase64_ChatAndNotebook(t *testing.T) {
 	resolver := &stubNodeResolver{
 		nodes: map[string]domain.NodeDescriptor{
 			"sieve://chat-1": {
@@ -17,12 +17,12 @@ func TestDevCommands_StatsHashBase64_ChatAndBlockContainer(t *testing.T) {
 				Title: "My Chat",
 				Body:  "Exchange question\n\nExchange answer",
 			},
-			"sieve://block-1": {
-				URI:   "sieve://block-1",
-				ID:    "block-1",
-				Kind:  "code",
-				Title: "Code Block",
-				Body:  "package main\n\nfunc main() {}",
+			"sieve://notebook-1": {
+				URI:   "sieve://notebook-1",
+				ID:    "notebook-1",
+				Kind:  domain.NotebookKind,
+				Title: "Kitchen plans",
+				Body:  "A line read\n\nAnother page",
 			},
 		},
 	}
@@ -37,7 +37,7 @@ func TestDevCommands_StatsHashBase64_ChatAndBlockContainer(t *testing.T) {
 		body string
 	}{
 		{"chat container", "chat-1", "Exchange question\n\nExchange answer"},
-		{"block container", "block-1", "package main\n\nfunc main() {}"},
+		{"notebook", "notebook-1", "A line read\n\nAnother page"},
 	} {
 		t.Run(container.name, func(t *testing.T) {
 			ctx := Context{DocUUID: container.uuid}
