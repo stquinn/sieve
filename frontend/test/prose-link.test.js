@@ -21,7 +21,7 @@
 //   • the consuming deletes are ordinary TRACKED prose edits (undo sanctity).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { Editor } from '@tiptap/core'
+import { Editor, Extension, Node } from '@tiptap/core'
 import { StarterKit } from '@tiptap/starter-kit'
 import { Markdown } from 'tiptap-markdown'
 
@@ -61,34 +61,109 @@ function makePane(markdown) {
   })
 }
 
-/** The fake surface: a REAL TipTap pane plus a flush recorder. */
+/**
+ * A real TipTap editor holding ONE multi-node prose block, as Go loads a whole
+ * markdown document: a `proseGroup` carrying the block id, its children bare.
+ * The group node and the `id` attribute stand in for prose-group.js and the
+ * mocked identity extension.
+ * @param {object[]} children ProseMirror JSON of the group's children
+ */
+function makeGroupPane(children) {
+  const Group = Node.create({
+    name: 'proseGroup', group: 'block', content: 'block+',
+    addAttributes() { return { id: { default: '' } } },
+    parseHTML() { return [{ tag: 'div.prose-group' }] },
+    renderHTML() { return ['div', { class: 'prose-group' }, 0] },
+  })
+  const Id = Extension.create({
+    name: 'testBlockId',
+    addGlobalAttributes() { return [{ types: ['paragraph', 'codeBlock'], attributes: { id: { default: '' } } }] },
+  })
+  return new Editor({
+    element: document.createElement('div'),
+    extensions: [StarterKit.configure({ link: LINK_OPTIONS, trailingNode: false }), Group, Id],
+    content: { type: 'doc', content: [{ type: 'proseGroup', attrs: { id: 'group-1' }, content: children }] },
+  })
+}
+
+/** Group-child JSON builders. */
+const para = (text) => ({ type: 'paragraph', content: [{ type: 'text', text }] })
+const fence = (text) => ({ type: 'codeBlock', attrs: { language: 'mermaid' }, content: [{ type: 'text', text }] })
+
+/** The doc position just before the first node of `typeName`: the menu's `targetPos`. */
+function nodePos(pane, typeName) {
+  let found = -1
+  pane.state.doc.descendants((node, pos) => {
+    if (found < 0 && node.type.name === typeName) found = pos
+  })
+  return found
+}
+
+/** The top-level nodes as `[type, text, id]`. */
+function topLevel(pane) {
+  const out = []
+  pane.state.doc.forEach((node) => out.push([node.type.name, node.textContent, node.attrs.id]))
+  return out
+}
+
+/** The fake surface: a REAL TipTap pane plus a flush recorder. A flush hands
+ *  the pane's top-level ids to `onFlush`, as the block-sync hands Go its adds. */
 class PaneSurface extends AbstractSurface {
-  constructor(pane) { super(); this.pane = pane; this.flushCount = 0 }
+  constructor(pane, onFlush) { super(); this.pane = pane; this.onFlush = onFlush; this.flushCount = 0 }
   get mode() { return 'wysiwyg' }
   get editorPane() { return this.pane }
   mount() {}
   unmount() {}
   applyContainerChange() {}
   paintContainer() {}
-  flushPending() { this.flushCount++ }
+  flushPending() {
+    this.flushCount++
+    const ids = []
+    this.pane.state.doc.forEach((node) => { if (node.attrs.id) ids.push(node.attrs.id) })
+    this.onFlush(ids)
+  }
 }
 
-/** An editor whose surface hands over `pane`, with a recording provider. */
-function makeEditor(pane) {
+/** The ids the stub container holds before anything is flushed. */
+const HELD = Object.freeze(['prose-1', 'blk-1', 'fence-1', 'group-1'])
+
+/**
+ * An editor whose surface hands over `pane`, with a recording provider that
+ * behaves like BlockProviderAdapter where it matters: it holds a set of block
+ * ids, a verb naming any other id is dropped, and a flushed new block becomes
+ * held only when Go's echo arrives, a round trip later, as an `onChanged`.
+ * `echo: false` is a Go that never answers.
+ * @param {any} pane @param {{echo?: boolean}} [opts]
+ */
+function makeEditor(pane, { echo = true } = {}) {
   const sent = []
+  const dropped = []
+  const held = new Set(HELD)
+  const listeners = new Set()
+  let surface = null
+  const arrive = (ids) => {
+    const fresh = ids.filter((id) => !held.has(id))
+    if (!fresh.length) return
+    fresh.forEach((id) => held.add(id))
+    listeners.forEach((l) => l.onChanged({ blockIds: fresh, orderChanged: true, replaced: [] }))
+  }
   const provider = {
     requestAddBlock() {},
-    requestTransform: (blockId, targetKind, operation, entries) =>
-      sent.push({ blockId, targetKind, operation, entries }),
-    subscribe() {}, unsubscribe() {},
-    getUuid: () => 'doc-1', getKind: () => 'note', getOrder: () => [], getBlock: () => null,
+    requestTransform: (blockId, targetKind, operation, entries) => {
+      if (!held.has(blockId)) return dropped.push(blockId)
+      sent.push({ blockId, targetKind, operation, entries, flushedBefore: surface.flushCount })
+    },
+    subscribe(l) { listeners.add(l); l.onChanged({ blockIds: [...held], orderChanged: true, replaced: [] }) },
+    unsubscribe(l) { listeners.delete(l) },
+    getUuid: () => 'doc-1', getKind: () => 'note', getOrder: () => [...held],
+    getBlock: (id) => (held.has(id) ? { id } : null),
   }
   class TestEditor extends NoteEditor {
-    _createSurface() { return new PaneSurface(pane) }
+    _createSurface() { return new PaneSurface(pane, (ids) => { if (echo) setTimeout(() => arrive(ids), 0) }) }
   }
   const ed = new TestEditor('doc-1', { provider })
-  const surface = ed.presentSurface('wysiwyg', document.createElement('div'), null)
-  return { ed, sent, surface }
+  surface = ed.presentSurface('wysiwyg', document.createElement('div'), null)
+  return { ed, sent, dropped, surface, listeners }
 }
 
 /** Caret at a document position. */
@@ -286,9 +361,9 @@ describe('LinkEditDialog — ONE dialog, every consumer', () => {
   })
 })
 
-// ── The Convert playback: consume the range, create after the paragraph ──────
+// ── The Convert playback: a source that is not a block of its own ────────────
 
-describe('converting a prose link (#67 playback)', () => {
+describe('converting a source inside a block (link #67, nested fence #336)', () => {
   const ENTRIES = [{ mimeType: 'text/html', content: '<a href="https://example.com/x">T</a>' }]
 
   /** Fires the menu's dispatch for a link at `label`, exactly as the menu does. */
@@ -390,5 +465,116 @@ describe('converting a prose link (#67 playback)', () => {
     await ed.extract({ blockId: 'blk-1', targetKind: 'smart-card', operation: 'transform', entries: ENTRIES })
     expect(sent[0].operation).toBe('transform')
     expect(sent[0].blockId).toBe('blk-1')
+  })
+
+  // A fence inside a multi-node prose block has no id of its own: the menu names
+  // the enclosing block, and transforming that would replace all of it. The fence
+  // is lifted to a top-level block first, and the transform names the fence.
+  const FENCE_ENTRIES = [{ mimeType: 'text/plain', content: '```mermaid\ngraph TD\n```' }]
+
+  /** Fires the menu's dispatch for the first fence, exactly as the menu does. */
+  function convertFence(ed, pane) {
+    return ed.extract({
+      blockId: 'group-1',
+      targetKind: 'diagram',
+      operation: 'transform',
+      sourceNode: pane.state.doc.nodeAt(nodePos(pane, 'codeBlock')),
+      sourcePos: nodePos(pane, 'codeBlock'),
+      entries: FENCE_ENTRIES,
+      context: {},
+    })
+  }
+
+  it('a fence MID-GROUP: split into before, fence, after; the transform names the fence', async () => {
+    pane = makeGroupPane([para('before one'), para('before two'), fence('graph TD'), para('after')])
+    const { ed, sent } = makeEditor(pane)
+    await convertFence(ed, pane)
+
+    const top = topLevel(pane)
+    expect(top.map(([type, text]) => [type, text])).toEqual([
+      ['proseGroup', 'before onebefore two'],
+      ['codeBlock', 'graph TD'],
+      ['proseGroup', 'after'],
+    ])
+    const [[, , beforeId], [, , fenceId], [, , afterId]] = top
+    expect(beforeId).toBe('group-1')
+    expect(fenceId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(afterId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(new Set([beforeId, fenceId, afterId]).size).toBe(3)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({ blockId: fenceId, operation: 'transform', targetKind: 'diagram' })
+  })
+
+  it.each([
+    ['first', [fence('graph TD'), para('after')], [['codeBlock', 'graph TD'], ['proseGroup', 'after']]],
+    ['last', [para('before'), fence('graph TD')], [['proseGroup', 'before'], ['codeBlock', 'graph TD']]],
+  ])('a fence %s in the group leaves no empty block', async (_name, children, expected) => {
+    pane = makeGroupPane(children)
+    const { ed, sent } = makeEditor(pane)
+    await convertFence(ed, pane)
+    expect(topLevel(pane).map(([type, text]) => [type, text])).toEqual(expected)
+    const fenceTop = topLevel(pane).find(([type]) => type === 'codeBlock')
+    expect(sent[0].blockId).toBe(fenceTop[2])
+  })
+
+  it('the lift is flushed to Go BEFORE the transform is sent', async () => {
+    pane = makeGroupPane([para('before'), fence('graph TD'), para('after')])
+    const { ed, sent } = makeEditor(pane)
+    await convertFence(ed, pane)
+    expect(sent[0].flushedBefore).toBe(1)
+  })
+
+  it('the transform waits for the container to hold the lifted fence, then names it', async () => {
+    pane = makeGroupPane([para('before'), fence('graph TD'), para('after')])
+    const { ed, sent, dropped, listeners } = makeEditor(pane)
+    const subscribed = listeners.size
+    const done = convertFence(ed, pane)
+    expect(sent).toHaveLength(0)
+    await done
+    expect(dropped).toEqual([])
+    expect(sent).toHaveLength(1)
+    expect(listeners.size).toBe(subscribed)
+  })
+
+  it('a lifted fence Go never echoes is NOT transformed: no verb at an unknown id', async () => {
+    vi.useFakeTimers()
+    try {
+      pane = makeGroupPane([para('before'), fence('graph TD'), para('after')])
+      const { ed, sent, dropped, listeners } = makeEditor(pane, { echo: false })
+      const subscribed = listeners.size
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const done = convertFence(ed, pane)
+      await vi.runAllTimersAsync()
+      await done
+      expect(sent).toEqual([])
+      expect(dropped).toEqual([])
+      expect(listeners.size).toBe(subscribed)
+      expect(warn).toHaveBeenCalled()
+      warn.mockRestore()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('the lift is UNDOABLE (a tracked prose edit)', async () => {
+    pane = makeGroupPane([para('before'), fence('graph TD'), para('after')])
+    const original = pane.state.doc.toJSON()
+    const { ed } = makeEditor(pane)
+    await convertFence(ed, pane)
+    pane.commands.undo()
+    expect(pane.state.doc.toJSON()).toEqual(original)
+  })
+
+  it('a fence that is already a top-level block keeps its own id and is not split', async () => {
+    pane = makePane('before\n\n```mermaid\ngraph TD\n```\n\nafter')
+    const { ed, sent, surface } = makeEditor(pane)
+    const before = pane.state.doc
+    await ed.extract({
+      blockId: 'fence-1', targetKind: 'diagram', operation: 'transform',
+      sourcePos: nodePos(pane, 'paragraph') + before.child(0).nodeSize, entries: FENCE_ENTRIES,
+    })
+    expect(pane.state.doc).toBe(before)
+    expect(surface.flushCount).toBe(0)
+    expect(sent[0].blockId).toBe('fence-1')
   })
 })
