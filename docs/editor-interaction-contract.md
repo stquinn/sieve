@@ -1821,7 +1821,7 @@ all. The argument is read off the TOKEN at accept time, not off the candidate
 that matched it, so it survives a partial-head match undamaged. `{fence` with
 no `=` at all carries no argument (`undefined`); `{fence=` with nothing after
 the separator carries an empty one — an entry that ignores the argument (every
-entry but Fence, today) is unaffected either way.
+entry but Fence and Now, today) is unaffected either way.
 
 **THE SEPARATOR MAY NEVER BE A TRIGGER CHARACTER** (revised 2026-09-22, #157 —
 it was `:` until `:` became the emoji trigger). The scan stops at the trigger
@@ -1848,6 +1848,7 @@ The picker offers three kinds of entry, each declared where its capability lives
 | Table, Quote, Divider | the WYSIWYG surface, as class-level presets — the toolbar's native insert group, offered through a second door | the token is deleted, then the surface runs the toolbar's own command (`insertTable`, `toggleBlockquote`, `setHorizontalRule`) |
 | Slide marker | the WYSIWYG surface, a class-level preset (`{slide`) | the token is deleted, then the surface inserts a `slideMarker` node at the caret |
 | Fence | the WYSIWYG surface, as a class-level preset — a NATIVE code block, distinct from the Sieve Code block above it | the token is deleted, then the surface runs `setCodeBlock`, tagged with the token's argument as `language` when one was typed (`{fence=go`), untagged otherwise |
+| Now | the workspace, as a `TextMacro` formatted by `NowStamp`; requires `markdown`, so it is offered wherever Table is | the token is replaced by the current moment as text, local time, caret directly after: the locale's short date for `{now`, `{now=d` or an unknown argument (`04/12/2026` in `en-IE`), `HH:MM` for `{now=t`, `HH:MM on <date>` for `{now=dt`. The clock is read on acceptance |
 
 The BLOCK KINDS offered are the ones a keystroke can make out of nothing. Every
 other kind is born another way — prose is typed, `ai-block` comes from Ask,
