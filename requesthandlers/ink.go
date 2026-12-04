@@ -54,10 +54,10 @@ type inkView struct {
 type inkSessionView struct {
 	// Companion is the tablet the session was with: its device name, or its identity when it has none.
 	Companion string
-	Connect  string
-	Records  int
-	Received string
-	CatchUp  string
+	Connect   string
+	Records   int
+	Received  string
+	CatchUp   string
 	// Throughput is "" when the catch-up was too short for a rate to mean anything.
 	Throughput string
 }
