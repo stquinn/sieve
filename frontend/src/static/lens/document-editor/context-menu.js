@@ -523,7 +523,7 @@ import { selectNextScope } from './interaction-policy.js'
     var scanFrom = (from === to) ? Math.max(0, from - 1) : from
     var scanTo   = (from === to) ? Math.min(doc.content.size, to + 1) : to
     doc.nodesBetween(scanFrom, scanTo, function (node, pos) {
-      if (!targetNode && (node.type.name === 'sieve-smart-image' || node.type.name === 'codeBlock' || node.type.name === 'image' || node.type.name === 'table')) {
+      if (!targetNode && (node.type.name === 'sieve-smart-image' || node.type.name === 'sieve-ink-page' || node.type.name === 'codeBlock' || node.type.name === 'image' || node.type.name === 'table')) {
         targetNode = node
         targetPos = pos
         return false

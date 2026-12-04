@@ -148,25 +148,31 @@ func TestInvocationContext_NoTabOpen(t *testing.T) {
 	}
 }
 
+// An empty body is refused by both readings, saying there is nothing to read yet
+// and then what the read node's summary says it is, or nothing more when it has
+// none.
 func TestInvocationContext_EmptyBodyRefused(t *testing.T) {
-	resolver := &stubNodeResolver{
-		nodes: map[string]domain.NodeDescriptor{
-			"sieve://c1": {
-				URI:  "sieve://c1",
-				ID:   "c1",
-				Body: "   \n  \t  ",
-			},
-		},
-	}
-
-	ctx := Context{DocUUID: "c1"}
-	inv := NewInvocationContext("", ctx, resolver)
-	_, _, err := inv.Operand("summary")
-	if err == nil {
-		t.Fatal("expected error for empty body, got nil")
-	}
-	if !strings.Contains(err.Error(), "/summary: this has nothing to read yet") {
-		t.Errorf("got error %q, want '/summary: this has nothing to read yet'", err.Error())
+	const page = `Handwritten page 6 of the notebook "Audit log". Not transcribed yet: the page as written is the image in its assets.`
+	for _, tc := range []struct {
+		name, summary, want string
+	}{
+		{"with no summary", "", "this has nothing to read yet"},
+		{"with a summary", " " + page + " ", "this has nothing to read yet: " + page},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolver := &stubNodeResolver{
+				nodes: map[string]domain.NodeDescriptor{
+					"sieve://c1": {URI: "sieve://c1", ID: "c1", Summary: tc.summary, Body: "   \n  \t  "},
+				},
+			}
+			inv := NewInvocationContext("", Context{DocUUID: "c1"}, resolver)
+			if _, _, err := inv.Operand("stats"); err == nil || err.Error() != "/stats: "+tc.want {
+				t.Errorf("Operand refused with %v, want %q", err, "/stats: "+tc.want)
+			}
+			if _, err := inv.PromptContent("summary"); err == nil || err.Error() != "/summary: "+tc.want {
+				t.Errorf("PromptContent refused with %v, want %q", err, "/summary: "+tc.want)
+			}
+		})
 	}
 }
 

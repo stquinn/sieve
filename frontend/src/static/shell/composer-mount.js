@@ -125,7 +125,7 @@ class DraftPlace {
 
 export class ComposerMount {
   /** The kinds a question element is written back into a draft as, unchanged. */
-  static #HELD_AS_IS = Object.freeze(['reference', 'smart-image'])
+  static #HELD_AS_IS = Object.freeze(['reference', 'smart-image', 'ink-page'])
 
   /** @type {HTMLElement|null} the fixture the lens goes in (null → headless) */ #el
   /** @type {ComposerDependencies} what every draft's lens is built with */ #deps
@@ -328,9 +328,9 @@ export class ComposerMount {
   /**
    * THE WALK'S INVERSE: a question's elements as the draft blocks they are
    * written as, in order and without ids. A code element is the prose block
-   * wholly fenced that it is harvested from; a reference or a smart-image is the
-   * block it is, its attrs as the element holds them. An element of any other
-   * kind is one a draft cannot hold, and it is left out.
+   * wholly fenced that it is harvested from; a reference, a smart-image or a
+   * notebook's page is the block it is, its attrs as the element holds them. An
+   * element of any other kind is one a draft cannot hold, and it is left out.
    * @param {ReadonlyArray<QuestionElement>} elements
    * @returns {Array<{kind: string, attrs: Record<string, any>}>}
    */

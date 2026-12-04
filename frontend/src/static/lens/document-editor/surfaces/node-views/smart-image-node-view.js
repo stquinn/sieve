@@ -10,46 +10,13 @@ import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.j
 import { DiagramRenderer } from '../../../../renderers/diagram-renderer.js'
 import { SmartImageRenderer } from '../../../../renderers/smart-image-renderer.js'
 import { ImageClipboard } from '../../../../renderers/copy-image.js'
-
-// The SmartImageRenderers alive in any editor, by block id. One id can be drawn
-// by more than one editor at once, so each id holds a set, and find() prefers
-// the renderer inside the editor that asked.
-class LiveSmartImages {
-  /** @type {Map<string, Set<SmartImageRenderer>>} */ #byId = new Map()
-
-  /** @param {string} id @param {SmartImageRenderer} r */
-  track(id, r) {
-    if (!id) return
-    let set = this.#byId.get(id)
-    if (!set) this.#byId.set(id, set = new Set())
-    set.add(r)
-  }
-
-  /** @param {string} id @param {SmartImageRenderer} r */
-  untrack(id, r) {
-    const set = id ? this.#byId.get(id) : undefined
-    if (!set) return
-    set.delete(r)
-    if (set.size === 0) this.#byId.delete(id)
-  }
-
-  /** @param {string} id @param {HTMLElement} [scope] @returns {SmartImageRenderer|null} */
-  find(id, scope) {
-    const set = id ? this.#byId.get(id) : undefined
-    if (!set) return null
-    let any = null
-    for (const r of set) {
-      if (scope && r.root && scope.contains(r.root)) return r
-      any = any || r
-    }
-    return any
-  }
-}
+import { LiveRenderers } from './live-renderers.js'
 
 ;(function () {
   'use strict'
 
-  var liveRenderers = new LiveSmartImages()
+  /** @type {LiveRenderers<SmartImageRenderer>} */
+  var liveRenderers = new LiveRenderers()
 
   function makeNodeView(node, editorPane, getPos, ctx) {
     var nodeTypeName = 'sieve-smart-image'

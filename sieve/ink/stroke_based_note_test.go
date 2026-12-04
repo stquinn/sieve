@@ -298,22 +298,29 @@ func TestReplayKeepsTheNoteAndPageProperties(t *testing.T) {
 	}
 }
 
+// Read stops at the first line that does not follow the one before it: one that does not parse,
+// is torn, or is not the next seq. ReadPageLog reads on over a gap in the seqs and stops only where
+// a seq does not rise.
 func TestReadStopsAtTheFirstLineThatDoesNotFollow(t *testing.T) {
 	good := strokesLog(3)
 	whole := jsonlOf(t, good)
 	gapped := jsonlOf(t, append(append([]link.Record(nil), good[:3]...), good[4]))
+	repeated := append(jsonlOf(t, good[:4]), jsonlOf(t, good[3:])...)
 	for _, tc := range []struct {
 		name     string
 		asset    []byte
 		seq      uint32
 		readUpTo int
+		// rising is how many strokes ReadPageLog replays.
+		rising int
 	}{
-		{"a whole log", whole, 5, len(whole)},
-		{"an empty asset", nil, 0, 0},
-		{"a line that does not parse", append(append([]byte(nil), jsonlOf(t, good[:2])...), "{\"seq\":3,\"op\":\"nope\"}\n"+string(jsonlOf(t, good[2:]))...), 2, len(jsonlOf(t, good[:2]))},
-		{"a gap", gapped, 3, len(jsonlOf(t, good[:3]))},
-		{"a last line without its newline", whole[:len(whole)-1], 4, len(jsonlOf(t, good[:4]))},
-		{"a torn last line", whole[:len(whole)-10], 4, len(jsonlOf(t, good[:4]))},
+		{"a whole log", whole, 5, len(whole), 3},
+		{"an empty asset", nil, 0, 0, 0},
+		{"a line that does not parse", append(append([]byte(nil), jsonlOf(t, good[:2])...), "{\"seq\":3,\"op\":\"nope\"}\n"+string(jsonlOf(t, good[2:]))...), 2, len(jsonlOf(t, good[:2])), 0},
+		{"a gap", gapped, 3, len(jsonlOf(t, good[:3])), 2},
+		{"a seq that does not rise", repeated, 4, len(jsonlOf(t, good[:4])), 2},
+		{"a last line without its newline", whole[:len(whole)-1], 4, len(jsonlOf(t, good[:4])), 2},
+		{"a torn last line", whole[:len(whole)-10], 4, len(jsonlOf(t, good[:4])), 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n := NewStrokeBasedNote("c")
@@ -326,6 +333,9 @@ func TestReadStopsAtTheFirstLineThatDoesNotFollow(t *testing.T) {
 			}
 			if strokes := max(0, int(tc.seq)-2); len(n.Strokes(0)) != strokes {
 				t.Errorf("%d strokes replayed, want %d", len(n.Strokes(0)), strokes)
+			}
+			if got := len(ReadPageLog("c", tc.asset).Strokes(0)); got != tc.rising {
+				t.Errorf("ReadPageLog replayed %d strokes, want %d", got, tc.rising)
 			}
 		})
 	}

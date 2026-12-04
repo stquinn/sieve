@@ -6,6 +6,8 @@ note:
     pages:
         - bounds: unbounded
           id: 019a0000-0000-7000-8000-000000000011
+          origin: sieve://019a0000-0000-7000-8000-0000000000f0/019a0000-0000-7000-8000-000000000011
+          strokes: sieve://019a0000-0000-7000-8000-0000000000f0/strokes-019a0000-0000-7000-8000-000000000011.jsonl
           template: null
     template:
         id: ruled

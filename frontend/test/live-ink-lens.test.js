@@ -85,6 +85,14 @@ describe('LiveInkLens', () => {
     expect(readout(lens)).toEqual(['Live', 'Ideas', 'Page 2 of 2', '1 stroke', 'Note Air 2'])
   })
 
+  it.each([
+    ['the page shown, in the note the view mirrors', { container: 'note-x', page: 'p2' }, 'sieve://note-x/p2'],
+    ['nothing before a note holds what is written', { container: '', page: 'p2' }, null],
+  ])('gives a command the address of %s', async (_label, opts, address) => {
+    const { lens } = await presented(liveAttrs(opts))
+    expect(lens.getSelectionContext().address).toBe(address)
+  })
+
   it('reads out the name of the page the tablet is on', async () => {
     const attrs = liveAttrs({ page: 'p2' })
     attrs.note.pages = attrs.note.pages.map((p) => ({ ...p, name: 'Kitchen' }))

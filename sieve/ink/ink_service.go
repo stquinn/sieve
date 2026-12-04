@@ -247,6 +247,7 @@ type InkService struct {
 	settings    *services.StateService
 	notebooks   *services.NotebookService
 	staging     *NoteStaging
+	pageLogs    *PageLogs
 	jobs        *services.JobTracker
 	radio       radio.Radio
 	invalidator Invalidator
@@ -291,11 +292,12 @@ type InkService struct {
 }
 
 // NewInkService is the service over this machine's settings and session, the notebooks and r,
-// staging its catch-ups in staging and showing each sync as a job on jobs, which may be nil.
-// inv, which may be nil, hears every change the views of ink show. It does nothing until Start.
-func NewInkService(settings *services.StateService, notebooks *services.NotebookService, staging *NoteStaging, jobs *services.JobTracker, r radio.Radio, inv Invalidator) *InkService {
+// staging its catch-ups in staging, keeping its notebooks' page logs in pageLogs and showing each
+// sync as a job on jobs, which may be nil. inv, which may be nil, hears every change the views of
+// ink show. It does nothing until Start.
+func NewInkService(settings *services.StateService, notebooks *services.NotebookService, staging *NoteStaging, pageLogs *PageLogs, jobs *services.JobTracker, r radio.Radio, inv Invalidator) *InkService {
 	s := &InkService{
-		settings: settings, notebooks: notebooks, staging: staging, jobs: jobs, radio: r, invalidator: inv,
+		settings: settings, notebooks: notebooks, staging: staging, pageLogs: pageLogs, jobs: jobs, radio: r, invalidator: inv,
 		throttle: time.Second, after: time.After, answerWait: time.After, wake: make(chan struct{}, 1), state: LinkState{Phase: LinkOff},
 		redial: redialPause{base: time.Second, max: 30 * time.Second}, unreadable: map[string]bool{},
 	}
@@ -629,6 +631,32 @@ func (s *InkService) noteLog(uuid string) ([]byte, error) {
 	return nil, nil
 }
 
+// pageLog is the log of page of notebook uuid as the published log stands now, and the key of that
+// whole log, as noteLog would read it: from the open session's replica of it (NoteReplica.pageLog)
+// when it has one, otherwise from the page logs (PageLogs.read) with nothing unwritten. False when
+// either is false, or uuid names no notebook.
+func (s *InkService) pageLog(uuid string, page link.ID) (pageLogRead, bool) {
+	nb, err := s.digitalNote(uuid)
+	if err != nil {
+		return pageLogRead{}, false
+	}
+	s.mu.Lock()
+	run := s.run
+	s.mu.Unlock()
+	if run != nil {
+		if read, held, ok := run.replicas.pageLog(uuid, page); held {
+			return read, ok
+		}
+	}
+	return s.pageLogs.read(nb, page, nil)
+}
+
+// exists is nil when uuid names a notebook, and ErrNoSuchPage, as noteLog is, when it does not.
+func (s *InkService) exists(uuid string) error {
+	_, err := s.digitalNote(uuid)
+	return err
+}
+
 // stands is the seq the published log of notebook uuid is known to reach: its open replica's, as
 // NoteReplicas.publishedSeq reads it, otherwise its .meta's note_synced_seq; false when no notebook
 // is held there.
@@ -692,7 +720,7 @@ func (s *InkService) rewindTo(uuid string, seq uint32, kind syncKind) error {
 	run := s.run
 	s.mu.Unlock()
 	if run == nil || run.link.Identity() != companion {
-		replicas := NewNoteReplicas(s.notebooks, s.staging, companion)
+		replicas := NewNoteReplicas(s.notebooks, s.staging, s.pageLogs, companion)
 		note, _, err := replicas.Rewind(uuid, seq)
 		if endErr := replicas.End(); err == nil {
 			err = endErr
@@ -1051,7 +1079,7 @@ func (s *InkService) session(ctx context.Context) bool {
 	}
 	s.setRadioProblem("")
 	run := &sessionRun{svc: s, link: l, received: &countedReader{r: l},
-		replicas: NewNoteReplicas(s.notebooks, s.staging, l.Identity())}
+		replicas: NewNoteReplicas(s.notebooks, s.staging, s.pageLogs, l.Identity())}
 	run.jobs = newSyncJobs(s.jobs, run.describe)
 	s.mu.Lock()
 	run.session = link.NewSession(run, s.key, run.replicas, run, link.Plan{CatchUp: true, Follow: true})

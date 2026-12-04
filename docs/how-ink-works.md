@@ -5,7 +5,9 @@ which views draw a Digital Note. The wire, the records and the rendering rules a
 `docs/ink-contract.md`; this file names the Go and JS that implement them.
 
 Related: the sidebar's Notebooks and Diary items are in `docs/how-the-sidebar-works.md`; the ink
-lens and the ink renderers are in `docs/frontend-packages.md` (§ `lens/ink/`, § `renderers/`).
+lens and the ink renderers are in `docs/frontend-packages.md` (§ `lens/ink/`, § `renderers/`). A
+notebook's page is drawn by the `ink-page` kind's renderer, which owns the page's sheet: it asks
+for the page, hears the notebook's feed for its strokes and the pen, and pans and zooms it.
 
 ## 1. Packages
 
@@ -39,6 +41,26 @@ following, catching up or rewound.
   stands (`link.ErrRewound`, `Session.Reopen`).
 - **Resync** is `POST /api/ink/notes/{uuid}/resync` and Resync on the notebook menus. It answers
   `ErrNotOffered` unless the note's tablet is connected and lists it.
+- **Page logs** (`PageLogs`, `page_logs.go`, wired at the root as `InkLogs`). Each page present
+  in a notebook's log has its own log beside it, the asset `strokes-{page}.jsonl`: the notebook's
+  log with every record about another page left out, so its `note-header` and `note-property`
+  records and the page's own, in order, each line byte for byte, `seq` included.
+  `ReadPageLog` reads one (it reads over the gaps in its seqs) to a note of that one page,
+  whose export and `PageKey` are the ones the whole log gives. `PageLogs.Bring` runs after every
+  write of the published log (`NoteReplica.writeLog`, and the cut of a rewind) under the replica's
+  lock: a write that appends to where the page logs stand appends each new line to the logs of
+  the pages present it is about, begins a new page's log with the note-level lines before it, and
+  deletes a removed page's log, reading nothing else; anything else (a first publish, a rewind, a
+  page added back, a log written behind its back) reads the published log whole and brings every
+  page log to it, writing only those that differ. `PageLogs.Reconcile` runs that whole pass for
+  every notebook at startup (`app.go`), which fills in a notebook from before. Writing a page log
+  tells nobody; only the log of the notebook is replicated, and SieveInk knows nothing of page logs.
+  `PageLogs` also keeps the cursor and running SHA-256 of the log the page logs stand at, so
+  `PageLogs.read` gives a page's log, followed by the open replica's unwritten queue lines about
+  that page or no page (`NoteReplica.pageLog`), with the key of the whole log, without reading the
+  notebook's log. It refuses (and the caller replays the whole log) unless the page logs were
+  brought to a log as long as the one stored, the page is present there with its log held, the
+  replica (if any) follows with no failed write, and every queued line is the next record.
 
 ### Sync jobs
 
@@ -81,6 +103,11 @@ its sidebar row shows it as needing a newer Sieve, with a count in Settings → 
   `NotebookService` owns the type alone and asks no `.meta` kind. Its own sweep
   (`MigrateStored`) then reads the retyped notes, those still holding their facts beside their pages
   among them.
+- **The page's place.** Every page of a notebook names its own address in it, `origin`
+  (`AttrPageOrigin`, `sieve://{note}/{page}`, a block's address and never an asset), and its log,
+  `strokes` (`AttrPageStrokes`, `sieve://{note}/strokes-{page}.jsonl`, held as an asset of the
+  page). `InkPageKind.Place` writes both, from the ids alone, wherever a page's attrs are built
+  (`LoggedNotebook.Pages`) and in `PageLogs`' whole pass; neither changes for the life of the page.
 - **`StrokeBasedNote`** — the replay of a `strokes.jsonl` log: the note's and each page's
   `Properties` (contract §3: last record wins, unknown keys kept, a page's `name` among them) and
   its §4.2 export page.
@@ -90,16 +117,31 @@ its sidebar row shows it as needing a newer Sieve, with a count in Settings → 
 
 - **`OpenNotes` / `OpenNote`** — the notes held open for views, each held by the destinations
   (sockets) that asked its pages. An open note answers pages and hands out stroke changes at the
-  seq it reflects, and is restarted when its log is rewound or first published.
+  seq it reflects, and is restarted when its log is rewound or first published. Opening one reads
+  no log. A page is answered from its own log (`InkService.pageLog`) when that log stands at the
+  note's key, or the note stands at none and the key reaches the seq the log is known to reach;
+  the answer is the one the whole log gives. The note then stands at that key unreplayed, as after
+  a kept drawing, and is replayed up to it when a record is committed, a drawing is kept of a page
+  not answered so, or a page's log no longer stands there. A kept drawing the log has moved past
+  (strokes after it handed out as changes) is still answered from the whole log.
 - **A page of a note with no published log** is refused as `syncing` (`ErrSyncing`,
   `protocol.InkPageSyncing`). The socket is kept as a holder so the restart reaches it. The page,
   transcript and live views show this as a `SyncingPanel` (`renderers/syncing-panel.js`) until
   that restart.
-- **`PageDrawings`** — the SVG a view drew of a fixed page, kept as the asset
-  `notebook-{page}.svg` beside the log and rewritten in place. It is handed back in place of the
-  page while the note's key and the asking renderer's version are the ones it was made at. The key
-  is the SHA-256 of the log's bytes, with their length and last seq; `OpenNote` checks it without
-  replaying the log.
+- **`PageDrawings`** — the SVG a view drew of a fixed page (`ink-keep-drawing`), kept beside the
+  log as the asset `drawing-{page}-{key}.svg` and named in the page's `drawing` attr
+  (`AttrPageDrawing`) as its absolute address, `sieve://{note}/drawing-{page}-{key}.svg`, as `image`
+  names the page's PNG. Keeping one writes the page through `NotebookService.Update`, so every view
+  hears the page's ordinary `block-attrs-updated`, and then deletes the page's other drawings, a
+  `notebook-{page}.svg` among them; keeping again the drawing the page names, by the renderer that
+  made it, writes nothing. A drawing of a new key is a new address. The drawing the page names is
+  handed back in place of the page while the note's key and the asking renderer's version are the
+  ones it was made at. The key is the SHA-256 of the log's bytes, with their length and last seq;
+  `OpenNote` checks it without replaying the log. Only a view that draws a page keeps its drawing,
+  and nothing asks a view to draw one, so a page changed on the tablet since it was last opened
+  names the drawing it had. An unbounded page (a whiteboard) keeps no drawing, since its sheet is a
+  moving window: away from its notebook it is shown by its `image`. `image` stays what a model is
+  given (`InkPageKind.BuildContext`).
 
 ## 6. The Live view
 
@@ -114,13 +156,22 @@ durable-only.
 `Notebooks` is the Router's source for Digital Notes, registered after the documents. Notes are found by name, summary and keywords/categories, read from `.meta`
 (`InkService.searchNotebooks`), and, when a search asks for content and has terms, by the text of each
 page's transcript, read from the block through `block.Registry.TextBearers` one page at a time; a content
-hit's `Detail` is `Page n[, name] · {text around the match}`, cut by `SearchCriteria.Snippet` as a
+hit's `Detail` is the page's place, `Page n` or `Page n - name` (`domain.Notebook.PageName`), then ` · ` and the text around the match, cut by `SearchCriteria.Snippet` as a
 document's is, and its `At` is that page's address, `sieve://{note}/{page}`, while its `URI` stays the
 note's. The sidebar opens such a hit with `openAddress(At, query)`, and the lens shows that page in its
 transcript at the first block holding the query. Each search parses every notebook's block (`BenchmarkNotebooks_SearchContent`). A note
 is resolved from the notebook itself: `sieve://{note}` answers its name, summary and assets, and `sieve://{note}/{leaf}` a page or an asset of it, looked up by `block.ContainerLeaves`
 over its pages. A notebook has no root block, so its own uuid is no leaf of it, and a pinned address
-is not found. Both grains read as their transcripts' markdown. An open note offers find over every
+is not found. Both grains read as their transcripts' markdown. A page is titled what its notebook
+calls it (`domain.Notebook.PageName`) and summarised from where it is, made at each resolve and
+stored nowhere: `Handwritten page n of the notebook "name".` (`domain.Notebook.PageOrigin`), then the
+words for its transcript's state (`InkPageKind.TranscriptState`): `Not transcribed yet` for a page holding no transcript and `Its transcript is out of date` for a
+`PENDING` page holding one, each followed by `: the page as written is the image in its assets.`
+when the page has an image and by a full stop when it has none. Its
+`assets` are what it holds, as every block's are (`block.ContainerLeaves.BlockNode`): its image, its
+log, its kept drawing, and the SVG of any diagram in its transcript; its body stays its transcript, empty until it is
+transcribed. A command run on a page with nothing to read refuses quoting that summary, so
+`/summary` on a page awaiting its transcript says it is not transcribed yet. An open note offers find over every
 page's transcript (its session holds text), and neither replace nor spelling, since it is read-only; the result is in page
 order, and a page's changes raised by the session re-inspect it.
 
@@ -157,21 +208,35 @@ its content file's `pages`, and `InkPageKind` (`ink_page_kind.go`) is a `BlockPa
 a `TextUpdater`: its text is its transcript's, which nobody edits. Its markdown, and a note's, is its
 transcripts'.
 
+**What a page says to a model** (`InkPageKind.BuildContext`), headed by its own address as every
+block's is: its `name` when the tablet gave it one; for a copy of a notebook's page held elsewhere
+(`InkPageKind.Copied`), its `origin` and its `notebook`, the two addresses a model reads to see the
+page where it lives and the pages beside it; its image as `image: { path: …, uri: … }`, the
+`path` (the asset's key) given only when the image is in the container being asked, as from its own
+notebook through a `NotebookView`, since a run executes in that container's directory; the words for
+its transcript's state (`TranscriptState`, the same words its resolved summary carries); and then its
+transcript, each element as its kind reads (`block.Registry.ElementContexts`), their tags kept. Its
+place in its notebook is not the page's to say: the notebook says that, at its address. A page with
+none of these says nothing. Nothing here assumes the page is in a notebook: a page held in a
+question, an answer or a document is read the same way against that container.
+
 **An open notebook is its pages.** The editor holds it as a notebook session over a
 `block.ShadowNotebook`, as a chat is a chat session over a `ShadowChat`: the client gets
 one `ink-page` block per page and hears of each by the standard block events. A page's wire shape is
-its attrs with every `SteadyAttrs` key present, empty when the page has none (`name`, `image`,
-`transcript`, `transcript_key`, `error`), and its `status` `COMPLETE` when it has none, because the
+its attrs with every `SteadyAttrs` key present, empty when the page has none (`name`, `origin`,
+`strokes`, `image`, `drawing`, `transcript`, `transcript_key`, `error`), and its `status` `COMPLETE` when it has none, because the
 client merges an attrs update and never drops a key. A notebook is written only by its service; on each write the session's `reload` has the shadow
-`Adopt` the stored notebook and raises an insert, remove, order or attrs event only for what
-changed. The notebook's `.meta`, its facts among it, is the load answer's `meta`, as every
-container's is, and its name the answer's `name`. When either changes (`ShadowNotebook.Adopt`
-leaves out the keys a write of its pages moves: `version`, `modified`, `note_pages`,
-`note_whiteboard`), the reload first tells the workspace, which sends every workspace socket one
+`Adopt` the stored notebook, which returns only what changed of its pages, and raises an insert,
+remove, order or attrs event for each. The notebook's `.meta`, its facts among it, is the load
+answer's `meta`, as every container's is, and its name the answer's `name`. Neither the shadow nor
+the reload announces a change of them: `NotebookService` does, as it writes. A content write whose
+`.meta` changed beyond the keys the store stamps on it (`NotebookService.metaChanged` leaves out
+`version` and `modified`), and every write of the `.meta` alone, is announced through
+`services.ContainerEvents.ContainerUpdated`, which the workspace sends every workspace socket as one
 `container-updated` read from the store, carrying both whole, which the client takes in place of
 what it held. A write of its facts alone writes its `.meta` alone and is told this way alone. It
 rides the workspace channel, not the notebook's own, so it is not ordered with the page events:
-the lens reads the facts (`lens/ink/notebook-facts.js`) and the pages afresh on every change. A rename or a description kept (`InkService`'s
+the lens and the page's renderer read the facts (`renderers/notebook-facts.js`) and the pages afresh on every change. A rename or a description kept (`InkService`'s
 `metaChanged`) sends it too, whether the notebook is open or not.
 `EditorService.Blocks`
 answers the pages; the strokes log is held by the notebook itself, through its `note_source_asset`
@@ -189,7 +254,23 @@ lands `transcript` and `transcript_key`, the page `COMPLETE`. A failure is the f
 `TIMEOUT`) with `error` saying why, in words the transcriber can act on, the transcript the page had
 kept. Once the settle is written the job's `Settled` deletes the SVGs the page held and holds no longer,
 and sets the page due again when its key moved while it ran. A page whose `transcript_key` is its key
-transcribes nothing.
+transcribes nothing. A page in a container that holds no notebook (a page in a document, as an
+`ink-page` fence among its blocks) naming no `origin` has a job named "Transcribing a page" that
+touches nothing and fails, `error` saying `This page is not in a notebook, and only a notebook's
+pages can be transcribed.` (`TranscriptNotInNotebook`).
+
+**A notebook's page in a note is a copy.** It is a block of the note that names its `origin`, a
+container other than the one holding it (`InkPageKind.Copied`). Its job is its notebook's, so it has
+none in the note: `InkPageKind.AdmitJob` refuses it there (`ErrCopiedPage`), which the job framework
+asks before it claims anything, so nothing is dispatched for a copy loaded or pasted `PENDING`,
+recovered from `DISPATCHED`, or retried, and nothing of a job (no `DISPATCHED`, no `ERROR`) is
+written into it. In the client its ink, its job's state and its transcript come from the source, the
+notebook's page, through its link while the notebook can be reached; its transcript, name, image and
+drawing are cached in the note's block and written there when out of date (the transcript by its
+`transcript_key`), a stale `status` or `error` cleared by the same write; with no source it shows
+what it has cached (`frontend-packages.md`, the ink-page renderer). A page is pasted as itself from
+its own `sieve/ink-page` view, every attr kept but its id and its transcript's element ids, which
+are minted afresh (`InkPageKind.IsSupportedContent`, `Transform`); nothing else makes a page.
 
 The page's job status is the state of its transcription (`InkPageKind`): `COMPLETE` with no job, a page
 with no `status` included, whether or not it has a transcript; `PENDING` waiting to be transcribed,
@@ -218,8 +299,8 @@ touches its page. A rename, a note property or a page name moves no key. `Reconc
 `COMPLETE` a `PENDING` page whose `transcript_key` is its key now.
 
 Replication writes the notebook only through `Update` too, rebuilding it from the log
-(`LoggedNotebook.Rebuild`), which carries each page's derived attrs, its job status, error and stamps
-among them, across. It keeps the pages records touched since its last save and, on each save and timed
+(`LoggedNotebook.Rebuild`), which carries each page's derived attrs (`pageDerivedAttrs`: its `image`, `drawing` and
+transcript, its job status, error and stamps) across while the log still holds the page. It keeps the pages records touched since its last save and, on each save and timed
 flush, sets each whose job has ended due (`InkPageKind.MarkDue`: `PENDING` with a transcript, no job
 without one); a page waiting or being transcribed is left. Replaying the log on open touches only
 records past `note_synced_seq`. An edit passed to `Update` is pure: a page's key is worked out before

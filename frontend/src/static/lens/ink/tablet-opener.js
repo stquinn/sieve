@@ -5,7 +5,7 @@
 // came from a tablet, which the container's .meta says (NotebookFacts).
 
 import { InkOpening, InkRefusal } from '../../contract/ink-container-provider.js'
-import { NotebookFacts } from './notebook-facts.js'
+import { NotebookFacts } from '../../renderers/notebook-facts.js'
 
 /** @typedef {import('../../contract/ink-container-provider.js').InkContainerProvider} InkContainerProvider */
 /** @typedef {import('../../contract/ink-container-provider.js').InkOpeningResult} InkOpeningResult */

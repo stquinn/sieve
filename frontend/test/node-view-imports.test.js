@@ -21,6 +21,7 @@ const KINDS = [
   'ai-block',
   'code',
   'diagram',
+  'ink-page',
   'log',
   'reference',
   'smart-card',

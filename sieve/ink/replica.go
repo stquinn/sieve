@@ -34,10 +34,12 @@ const (
 // DONE (Settle) in one write. The notebook is saved when the note settles, when a note-header or
 // page record is appended while it follows, and by End when anything published changed since the
 // last save; a stroke record alone never saves it. A log found damaged — on open, after a write, or by a reader
-// — is rewound (NoteReplica.Rewind) to its last good record. Call End after every session.
+// — is rewound (NoteReplica.Rewind) to its last good record. Every write of a published log brings
+// its pages' logs up to it (PageLogs.Bring) in the same step. Call End after every session.
 type NoteReplicas struct {
 	notebooks  *services.NotebookService
 	staging    *NoteStaging
+	logs       *PageLogs
 	companion  string
 	flushBytes int
 	flushAfter time.Duration
@@ -57,10 +59,10 @@ type heldNote struct {
 var _ link.Replicas = (*NoteReplicas)(nil)
 
 // NewNoteReplicas holds the replicas of the companion of identity companion in notebooks, staging
-// their catch-ups in staging.
-func NewNoteReplicas(notebooks *services.NotebookService, staging *NoteStaging, companion string) *NoteReplicas {
+// their catch-ups in staging and keeping their pages' logs in logs.
+func NewNoteReplicas(notebooks *services.NotebookService, staging *NoteStaging, logs *PageLogs, companion string) *NoteReplicas {
 	return &NoteReplicas{
-		notebooks: notebooks, staging: staging, companion: companion,
+		notebooks: notebooks, staging: staging, logs: logs, companion: companion,
 		flushBytes: flushBytes, flushAfter: flushAfter, open: map[link.ID]*NoteReplica{},
 	}
 }
@@ -229,6 +231,21 @@ func (rs *NoteReplicas) log(uuid string) ([]byte, bool) {
 		}
 	}
 	return nil, false
+}
+
+// pageLog is the log of page as the published log of the open replica whose notebook is uuid
+// stands now, as NoteReplica.pageLog reads it. held is false when no open replica holds that
+// notebook; ok is false when one does and the page's log cannot be read so.
+func (rs *NoteReplicas) pageLog(uuid string, page link.ID) (read pageLogRead, held, ok bool) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	for _, r := range rs.open {
+		if r.UUID() == uuid {
+			read, ok := r.pageLog(page)
+			return read, true, ok
+		}
+	}
+	return pageLogRead{}, false, false
 }
 
 // notebookOf is the notebook of the open replica whose notebook is uuid, never saved as such: as
@@ -687,6 +704,7 @@ func (r *NoteReplica) cut(log []byte, read int) error {
 		return err
 	}
 	r.notebook = reloaded
+	r.bringPageLogs(0, log[:read])
 	return nil
 }
 
@@ -907,6 +925,19 @@ func (r *NoteReplica) log() []byte {
 	return append(out, r.queue...)
 }
 
+// pageLog is the log of page as the published log stands now, as log has it: the page's log
+// followed by what of the queue is about page or about no page (PageLogs.read), read under r.mu so
+// no write falls between the two. False while the replica does not follow, after a failed write,
+// and whenever PageLogs.read is. r.mu is not held.
+func (r *NoteReplica) pageLog(page link.ID) (pageLogRead, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.state != stateFollowing || r.err != nil || r.notebook == nil {
+		return pageLogRead{}, false
+	}
+	return r.owner.logs.read(r.notebook, page, r.queue)
+}
+
 // flush writes the queue: to the asset while the replica follows, to staging while it catches
 // up; a failure sticks. r.mu is held.
 func (r *NoteReplica) flush() error {
@@ -929,14 +960,15 @@ func (r *NoteReplica) flush() error {
 }
 
 // writeLog writes data into the published log, as the whole log when replace and otherwise
-// appended to it. The asset must then be the length the log was left at plus data, or data alone
-// when replace; anything else is the log damaged under the replica, which is rewound to its last
-// good record, and is link.ErrRewound. A failed write sticks. r.mu is held.
+// appended to it, and then brings the pages' logs up to it. The asset must then be the length the
+// log was left at plus data, or data alone when replace; anything else is the log damaged under the
+// replica, which is rewound to its last good record, and is link.ErrRewound. A failed write of the
+// log sticks. r.mu is held.
 func (r *NoteReplica) writeLog(data []byte, replace bool) error {
 	svc := r.owner.notebooks
-	write, want := svc.AppendAsset, r.length+int64(len(data))
+	at, write, want := r.length, svc.AppendAsset, r.length+int64(len(data))
 	if replace {
-		write, want = svc.SaveAsset, int64(len(data))
+		at, write, want = 0, svc.SaveAsset, int64(len(data))
 	}
 	asset, err := write(r.notebook, StrokesKey, data)
 	if err != nil {
@@ -952,7 +984,17 @@ func (r *NoteReplica) writeLog(data []byte, replace bool) error {
 		return link.ErrRewound
 	}
 	r.length = want
+	r.bringPageLogs(at, data)
 	return nil
+}
+
+// bringPageLogs brings the pages' logs up to the published log, which is now at bytes followed by
+// tail (PageLogs.Bring). A failure is logged and left to the next write: the published log is the
+// truth, and the pages' logs are made from it. r.mu is held.
+func (r *NoteReplica) bringPageLogs(at int64, tail []byte) {
+	if err := r.owner.logs.Bring(r.notebook, at, tail); err != nil {
+		logger.Error("ink: bringing a note's page logs", "note", r.note.String(), "notebook", r.uuid(), "err", err.Error())
+	}
 }
 
 // flushLater is the timer's flush.

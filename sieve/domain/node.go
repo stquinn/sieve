@@ -37,12 +37,13 @@ type NodeDescriptor struct {
 	// it.
 	Attrs map[string]interface{}
 	// Assets is every asset the container owns now, ordered by key, when the
-	// address names a whole container; nil at leaf grain. A pin does not narrow
-	// it: assets are immutable.
+	// address names a whole container; when it names a block, those of them the
+	// block holds, its children's included; nil for an asset and for a block
+	// holding none. A pin does not narrow it: assets are immutable.
 	Assets []NodeAsset
 }
 
-// NodeAsset is one asset a container owns, as a container's node lists it. URI
+// NodeAsset is one asset a container owns, as a node lists it. URI
 // resolves to the asset itself.
 type NodeAsset struct {
 	URI   string `json:"uri"`   // sieve://{container}/{key}

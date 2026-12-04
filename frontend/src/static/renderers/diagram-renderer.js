@@ -23,8 +23,7 @@ import { BlockRenderer } from './block-renderer.js'
 import { MODE } from '../contract/sieve-block.js'
 import { DiagramTheme } from './diagram-renderer.styles.js'
 import { StatusBadge } from './status-badge.js'
-import { AdvancedHeaderProvider, HeaderBar, badgeEl, expandButton } from './header-bar.js'
-import { expandBlock } from '../ui/media-lightbox.js'
+import { AdvancedHeaderProvider, HeaderBar, badgeEl, expandButton, segmentedToggle } from './header-bar.js'
 import { registerBlockRenderer } from './block-kinds.js'
 import { TextHighlights } from './text-highlights.js'
 import { resolveImageSrc, isContainerRelativeAssetRef } from './asset-urls.js'
@@ -48,15 +47,6 @@ const EDIT_SVG = '<svg width="9" height="9" viewBox="0 0 10 10" fill="none" stro
   '<path d="M1 7.5 L6 2 L8 4 L3 9 L1 9 Z"/><line x1="5" y1="3" x2="7" y2="5"/></svg>'
 const RENDER_SVG = '<svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5">' +
   '<ellipse cx="5" cy="5" rx="4" ry="2.5"/><circle cx="5" cy="5" r="1.2" fill="currentColor" stroke="none"/></svg>'
-
-/** @param {string} label @param {string} icon @param {boolean} active @param {string} activeCls @param {() => void} onClick @returns {HTMLButtonElement} */
-function toggleBtn(label, icon, active, activeCls, onClick) {
-  const b = document.createElement('button')
-  b.className = 'diagram-block__toggle-btn' + (active ? ' ' + activeCls : '')
-  b.innerHTML = icon + ' ' + label
-  b.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); onClick() })
-  return b
-}
 
 class DiagramHeader extends AdvancedHeaderProvider {
   /** The header depends on the mode. Edit: the `diagram` chip, the engine
@@ -110,16 +100,10 @@ class DiagramHeader extends AdvancedHeaderProvider {
   /** @param {DiagramAttrs} attrs @param {DiagramRenderer} r — the renderer (semantic verbs) */
   right(attrs, r) {
     if (r.readOnly) return []
-    const mode = attrs.mode || 'render'
-    const toggle = document.createElement('div')
-    toggle.className = 'diagram-block__toggle'
-    toggle.appendChild(toggleBtn('Edit', EDIT_SVG, mode === 'edit', 'diagram-block__toggle-btn--active-edit', () => {
-      r.setMode(MODE.EDIT)
-    }))
-    toggle.appendChild(toggleBtn('Render', RENDER_SVG, mode === 'render', 'diagram-block__toggle-btn--active-render', () => {
-      r.setMode(MODE.RENDER)
-    }))
-    return [toggle]
+    return [segmentedToggle([
+      { value: MODE.EDIT, label: 'Edit', icon: EDIT_SVG },
+      { value: MODE.RENDER, label: 'Render', icon: RENDER_SVG, tone: 'green' },
+    ], attrs.mode === 'edit' ? MODE.EDIT : MODE.RENDER, (mode) => r.setMode(mode))]
   }
 }
 
@@ -435,12 +419,6 @@ export class DiagramRenderer extends BlockRenderer {
     if (attrs.mode === 'edit') return null
     const svg = this.root ? this.root.querySelector('.diagram-block__render svg') : null
     return { element: svg, title: attrs.title || ((attrs.diagramType || 'mermaid') + ' diagram'), mode: 'media' }
-  }
-
-  /** Expand the rendered SVG into the lightbox. */
-  expand() {
-    const spec = this.expandContent()
-    if (spec && spec.element) expandBlock({ element: spec.element, title: spec.title, mode: spec.mode })
   }
 
   destroy() {

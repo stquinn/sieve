@@ -112,7 +112,7 @@ func TestNotebookSession_ANotebookIsItsPages(t *testing.T) {
 	if !ok || len(blocks) != 2 || blocks[0].ID != notebookPage1 || blocks[1].ID != notebookPage2 || blocks[1].Kind != ink.KindInkPage {
 		t.Fatalf("FrontendBlocks = %+v, %v; want the two pages", blocks, ok)
 	}
-	for key, want := range map[string]string{"name": "", ink.AttrTranscriptKey: "", "status": block.BlockStatusComplete, "error": ""} {
+	for key, want := range map[string]string{"name": "", ink.AttrPageOrigin: "", ink.AttrPageStrokes: "", ink.AttrPageDrawing: "", ink.AttrTranscriptKey: "", "status": block.BlockStatusComplete, "error": ""} {
 		if v, has := blocks[1].Attrs[key]; !has || v != want {
 			t.Errorf("an untranscribed page's %s = %v, %v; want %q", key, v, has, want)
 		}
@@ -276,7 +276,7 @@ func (f *fakeTranscription) set(change func(*fakeTranscription)) {
 	change(f)
 }
 
-func (f *fakeTranscription) AdmitJob(domain.SieveBlock) error {
+func (f *fakeTranscription) AdmitJob(string, domain.SieveBlock) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.refuse

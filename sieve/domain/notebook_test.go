@@ -226,21 +226,25 @@ func TestNotebookFacts_MetaReadsBack(t *testing.T) {
 }
 
 // A page is called by its place among the notebook's pages, then what its tablet
-// named it when it did; what is not one of its pages has no name.
-func TestNotebook_PageName(t *testing.T) {
-	nb := storedNotebook(t, nil,
+// named it when it did, and its origin says it is that page of the notebook
+// called what the notebook is called; what is not one of its pages has neither.
+func TestNotebook_PageNameAndOrigin(t *testing.T) {
+	nb := storedNotebook(t, map[string]string{"note_title": "Audit log"},
 		notebookPage(notebookTestPage1, nil),
 		notebookPage(notebookTestPage2, map[string]interface{}{"name": " 2026-11-20 "}))
 	for _, tc := range []struct {
-		id, name string
-		held     bool
+		id, name, origin string
+		held             bool
 	}{
-		{notebookTestPage1, "Page 1", true},
-		{notebookTestPage2, "Page 2 - 2026-11-20", true},
-		{"list.txt", "", false},
+		{notebookTestPage1, "Page 1", `Handwritten page 1 of the notebook "Audit log".`, true},
+		{notebookTestPage2, "Page 2 - 2026-11-20", `Handwritten page 2 of the notebook "Audit log".`, true},
+		{"list.txt", "", "", false},
 	} {
 		if name, held := nb.PageName(tc.id); name != tc.name || held != tc.held {
 			t.Errorf("PageName(%s) = %q, %t; want %q, %t", tc.id, name, held, tc.name, tc.held)
+		}
+		if origin, held := nb.PageOrigin(tc.id); origin != tc.origin || held != tc.held {
+			t.Errorf("PageOrigin(%s) = %q, %t; want %q, %t", tc.id, origin, held, tc.origin, tc.held)
 		}
 	}
 }

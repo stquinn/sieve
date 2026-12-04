@@ -10,7 +10,7 @@
 // placed, panned or zoomed, the window is `fitting`, and follow() frames the ink
 // again whenever what it should frame has changed.
 
-/** @typedef {import('../../renderers/ink-renderer.js').InkWindow} InkWindow */
+/** @typedef {import('./ink-renderer.js').InkWindow} InkWindow */
 
 /** Which edge of the window a stretch of the plane lies beyond. */
 export const WindowEdge = Object.freeze({ LEFT: 'left', RIGHT: 'right', TOP: 'top', BOTTOM: 'bottom' })

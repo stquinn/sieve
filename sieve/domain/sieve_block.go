@@ -121,8 +121,9 @@ var assetAttrs = [...]string{"src", "svgAsset", "page", "asset", "uri", "image",
 
 // absoluteAssetAttrs are the attrs a block names a stored asset under only as an
 // absolute sieve:// address: a code or log block keeps verbatim text in source,
-// which must never read as an asset key.
-var absoluteAssetAttrs = [...]string{"source"}
+// which must never read as an asset key, and a notebook page's drawing and log
+// are only ever written absolute.
+var absoluteAssetAttrs = [...]string{"source", "drawing", "strokes"}
 
 // OwnHeldAssets returns the keys of the assets of document self this block's
 // own attrs hold: every asset attr, read from the attrs or else the face, in any

@@ -897,10 +897,11 @@ type SteadyAttrs interface {
 }
 
 // JobAdmitter is the optional capability of a kind whose blocks' jobs cannot
-// always run: AdmitJob reports why the job of blk may not be run now, or nil. A
-// block whose job is refused is neither queued nor claimed.
+// always run: AdmitJob reports why the job of blk, held in the container whose
+// uuid is container, may not be run now, or nil. A block whose job is refused
+// is neither queued nor claimed.
 type JobAdmitter interface {
-	AdmitJob(blk domain.SieveBlock) error
+	AdmitJob(container string, blk domain.SieveBlock) error
 }
 
 // TextBearer is the optional capability a processor implements when its block's

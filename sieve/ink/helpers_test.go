@@ -124,6 +124,9 @@ func waitFor(t *testing.T, ok func() bool) {
 	clocktest.WaitFor(t, ok)
 }
 
+// pageLogName is the asset a page's log is kept as.
+func pageLogName(p link.ID) string { return "strokes-" + p.String() + ".jsonl" }
+
 // pageEntry is a page of id holding attrs beside its id.
 func pageEntry(id string, attrs map[string]interface{}) domain.SieveBlock {
 	entry := map[string]interface{}{"id": id}
@@ -195,7 +198,8 @@ func runTranscripts(t *testing.T, st *filestore.FileStore, notebooks *services.N
 // heardLifecycle records the lifecycle events an editor raises for an open notebook, and the
 // notebook updated as its service tells it, in order, one line each: "own name={name}
 // title={title} seq={note_synced_seq}" for the notebook itself, as stored when heard; "updated {page}
-// status={job status} image={whether it names an image} name={name}" for a page; "created
+// status={job status} origin={whether it names its origin} strokes={whether it names its log}
+// image={whether it names an image} drawing={whether it names a drawing} name={name}" for a page; "created
 // {kind} {id} {index}", "removed {id}", "replaced {old} {new}" and "order {ids}".
 type heardLifecycle struct {
 	notebooks *services.NotebookService
@@ -243,8 +247,12 @@ func (h *heardLifecycle) ContainerUpdated(uuid string, _ bool) {
 }
 
 func (h *heardLifecycle) OnBlockUpdated(_, blockID string, attrs map[string]interface{}) {
-	image, _ := attrs[AttrPageImage].(string)
-	h.add(fmt.Sprint("updated ", blockID, " status=", attrs["status"], " image=", image != "", " name=", attrs["name"]))
+	named := func(attr string) bool {
+		v, _ := attrs[attr].(string)
+		return v != ""
+	}
+	h.add(fmt.Sprint("updated ", blockID, " status=", attrs["status"], " origin=", named(AttrPageOrigin), " strokes=", named(AttrPageStrokes),
+		" image=", named(AttrPageImage), " drawing=", named(AttrPageDrawing), " name=", attrs["name"]))
 }
 
 func (h *heardLifecycle) OnBlockReplaced(_, oldID, _, newID string, _ map[string]interface{}, _ string) {

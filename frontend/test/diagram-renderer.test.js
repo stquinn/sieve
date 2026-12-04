@@ -256,6 +256,28 @@ describe('DiagramRenderer (Phase 2 pilot — bare-page DoD)', () => {
     expect(untitled.querySelector('.diagram-block__title')).toBeNull()
   })
 
+  it('the header\'s Edit / Render toggle is the shared one: it acts on mousedown without taking focus, pushes the mode, and is absent from a record', () => {
+    installMermaidStub()
+    /** @type {{id: string, patch: object}[]} */
+    const pushes = []
+    const provider = { requestSetBlock: (id, patch) => { pushes.push({ id, patch }) }, getBlock: () => null }
+    const renderer = new DiagramRenderer(blk({ id: 'di-m', source: 'A->B', diagramType: 'mermaid', mode: 'render' }), provider)
+    const dom = renderer.render()
+    const buttons = Array.from(dom.querySelectorAll('.sieve-block__toggle .sieve-block__toggle-btn'))
+    expect(buttons.map((b) => b.textContent?.trim())).toEqual(['Edit', 'Render'])
+    const active = /** @type {HTMLElement} */ (dom.querySelector('.sieve-block__toggle-btn--active'))
+    expect([active.textContent?.trim(), active.dataset.tone]).toEqual(['Render', 'green'])
+    const down = new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true })
+    buttons[0].dispatchEvent(down)
+    expect(down.defaultPrevented).toBe(true)
+    expect(pushes).toEqual([{ id: 'di-m', patch: { mode: 'edit' } }])
+    buttons[1].dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }))
+    expect(pushes.length).toBe(1)
+
+    const record = new DiagramRenderer(blk({ source: 'A->B', mode: 'render' }), null, undefined, { readOnly: true }).render()
+    expect(record.querySelector('.sieve-block__toggle')).toBeNull()
+  })
+
   it('the title field pushes a trimmed title once on change, and an unchanged title pushes nothing', () => {
     /** @type {{id: string, patch: object}[]} */
     const pushes = []

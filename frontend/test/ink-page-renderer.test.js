@@ -1,12 +1,21 @@
 // @ts-check
 // InkPageRenderer: one page of a Digital Note, as its ink or its transcript.
 
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { getStroke } from 'perfect-freehand'
 import { InkPageRenderer } from '../src/static/renderers/ink-page-renderer.js'
+import { InkFeed } from '../src/static/contract/ink-container-provider.js'
 import { getBlockRenderer } from '../src/static/renderers/block-renderers.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
 import { DrawnBlocks } from '../src/static/renderers/drawn-blocks.js'
 import { documentAssetUrl } from '../src/static/renderers/asset-urls.js'
+import { closeLightbox } from '../src/static/ui/media-lightbox.js'
+import { FakeHighlights } from './helpers/fake-highlights.js'
+import { FakeSocket } from './helpers/service-rig.js'
+import { DocumentFrame } from '../src/static/generated/protocol.js'
+import {
+  FakeInkProvider, Frames, NotebookWire, Resizes, begin, drag, expectWindow, exportPage, inkPagesOver, layOut, layer, noteAttrs, originOf, pen, points, settle, shownWindow, strokeEls, svgOf, wheel,
+} from './helpers/ink-lens-rig.js'
 
 const DOC = '0198a1b2-0000-7000-8000-000000000001'
 const PAGE = '0198a1b2-0000-7000-8000-0000000000aa'
@@ -22,15 +31,23 @@ function page(over = {}) {
 }
 
 const TRANSCRIBED = { transcript: [{ kind: 'prose', attrs: { id: 't1', content: 'Buy milk' } }], transcript_key: 'k1', status: 'COMPLETE' }
+const M = InkPageRenderer.MODE
 
-/** @param {SieveBlock} block @param {{readOnly?: boolean, drawnBlocks?: DrawnBlocks}} [options] */
+/** The provider of the note a page is drawn in. */
+const noteProvider = () => ({ getUuid: () => DOC, requestRetry: vi.fn(), requestSetBlock: vi.fn(), flush: vi.fn(), subscribeFeed: vi.fn(), unsubscribeFeed: vi.fn() })
+
+/** @param {SieveBlock} block @param {import('../src/static/renderers/ink-page-renderer.js').InkPageOptions} [options] */
 function mount(block, options = {}) {
-  const provider = { getUuid: () => DOC, requestRetry: vi.fn(), requestSetBlock: vi.fn(), flush: vi.fn() }
+  const provider = noteProvider()
   const renderer = new InkPageRenderer(block, /** @type {any} */ (provider), undefined, options)
   const dom = renderer.render()
+  return { renderer, provider, dom, ...parts(dom) }
+}
+
+/** The parts of a page drawn as `dom`. @param {HTMLElement} dom */
+function parts(dom) {
   const q = (/** @type {string} */ sel) => /** @type {HTMLElement} */ (dom.querySelector(sel))
   return {
-    renderer, provider, dom,
     ink: () => q('.ink-page-block__ink'),
     image: () => /** @type {HTMLImageElement} */ (q('.ink-page-block__image')),
     transcript: () => q('.ink-transcript'),
@@ -38,7 +55,17 @@ function mount(block, options = {}) {
     transcribe: () => /** @type {HTMLButtonElement} */ (q('[data-ink-action="transcribe"]')),
     newDocument: () => /** @type {HTMLButtonElement} */ (q('[data-ink-action="new-document"]')),
     status: () => q('.action-status'),
+    title: () => q('.ink-page-block__title'),
+    toggle: (/** @type {string} */ mode) => q(`.sieve-block__toggle-btn[data-value="${mode}"]`),
+    active: () => q('.sieve-block__toggle-btn--active').dataset.value,
+    expandButton: () => q('.sieve-block__expand-btn'),
+    undrawn: () => q('.ink-page-block__undrawn'),
   }
+}
+
+/** Presses `button` as a pointer does. @param {HTMLElement} button */
+function press(button) {
+  button.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }))
 }
 
 describe('InkPageRenderer', () => {
@@ -46,9 +73,30 @@ describe('InkPageRenderer', () => {
     expect(getBlockRenderer('ink-page')).toBe(InkPageRenderer)
   })
 
+  /** Presses the toggle's `mode`, as a reader chooses. @param {string} mode */
+  const reader = (mode) => (/** @type {ReturnType<typeof mount>} */ m) => press(m.toggle(mode))
+  /** Sets `mode`, as a host chooses. @param {string} mode */
+  const host = (mode) => (/** @type {ReturnType<typeof mount>} */ m) => m.renderer.setMode(mode)
+
+  it.each([
+    ['with a transcript, unchosen, opens on it', TRANSCRIBED, null, null, M.TRANSCRIPT, M.TRANSCRIPT],
+    ['with none, unchosen, opens on the page', {}, null, null, M.INK, M.INK],
+    ['unchosen, turns to its first transcript', {}, null, TRANSCRIBED, M.INK, M.TRANSCRIPT],
+    ['unchosen, turns back to the page when its transcript goes', TRANSCRIBED, null, {}, M.TRANSCRIPT, M.INK],
+    ['chosen by a reader, keeps the page through its first transcript', {}, reader(M.INK), TRANSCRIBED, M.INK, M.INK],
+    ['chosen by a host, keeps the page through its first transcript', {}, host(M.INK), TRANSCRIBED, M.INK, M.INK],
+    ['chosen by a reader, keeps its transcript through an update', TRANSCRIBED, reader(M.TRANSCRIPT), { ...TRANSCRIBED, name: 'Plans' }, M.TRANSCRIPT, M.TRANSCRIPT],
+  ])('a page %s', (_name, attrs, choose, updated, before, after) => {
+    const m = mount(page(attrs))
+    if (choose) choose(m)
+    expect([m.renderer.mode, m.active(), m.transcript().hidden]).toEqual([before, before, before !== M.TRANSCRIPT])
+    if (updated) m.renderer.update(page(updated))
+    expect([m.renderer.mode, m.active(), m.transcript().hidden]).toEqual([after, after, after !== M.TRANSCRIPT])
+  })
+
   it('shows one mode and hides the other', () => {
     const m = mount(page(TRANSCRIBED))
-    expect(m.renderer.mode).toBe(InkPageRenderer.MODE.INK)
+    m.renderer.setMode(InkPageRenderer.MODE.INK)
     expect([m.ink().hidden, m.transcript().hidden]).toEqual([false, true])
     m.renderer.setMode(InkPageRenderer.MODE.TRANSCRIPT)
     expect([m.ink().hidden, m.transcript().hidden]).toEqual([true, false])
@@ -57,17 +105,18 @@ describe('InkPageRenderer', () => {
     expect([m.ink().hidden, m.transcript().hidden]).toEqual([false, true])
   })
 
-  it('shows the page\'s image while nothing is hosted, and the hosted element through an update', () => {
-    const m = mount(page())
+  it.each([
+    ['with no origin, handed the port, asks it for nothing', {}, true],
+    ['with an origin, handed no port', { origin: originOf(DOC, PAGE) }, false],
+  ])('a page %s shows its image through an update', (_name, attrs, handed) => {
+    const inkPages = { page: vi.fn() }
+    const m = mount(page(attrs), { mode: M.INK, inkPages: handed ? inkPages : null })
     expect(m.image().hidden).toBe(false)
     expect(m.image().getAttribute('src')).toBe(documentAssetUrl(DOC, `sieve://${DOC}/page-${PAGE}.png`))
-    const sheet = document.createElement('div')
-    m.renderer.hostInk(sheet)
-    expect(sheet.parentElement).toBe(m.ink())
-    expect(m.image().hidden).toBe(true)
-    m.renderer.update(page(TRANSCRIBED))
-    expect(sheet.parentElement).toBe(m.ink())
-    expect(m.image().hidden).toBe(true)
+    m.renderer.update(page({ ...attrs, ...TRANSCRIBED }))
+    expect([m.image().hidden, m.dom.querySelector('.ink-page__surround')]).toEqual([false, null])
+    expect(inkPages.page).not.toHaveBeenCalled()
+    expect(m.provider.subscribeFeed).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -133,5 +182,545 @@ describe('InkPageRenderer', () => {
     expect(drawnBlocks.of(PAGE)).toBe(m.renderer)
     m.renderer.destroy()
     expect(drawnBlocks.of('t1')).toBeNull()
+  })
+
+  it.each([
+    ['live, remembers each mode chosen in its view', {}, [[PAGE, { view: { mode: M.INK } }], [PAGE, { view: { mode: M.TRANSCRIPT } }]]],
+    ['read-only, keeps the mode chosen and writes nothing', { readOnly: true }, []],
+    ['given the whole surface, writes nothing', { wholeSurface: true }, []],
+  ])('%s, changes its mode by its header\'s toggle, which reads Page and Transcript', (_name, options, written) => {
+    const m = mount(page(TRANSCRIBED), options)
+    expect([m.toggle(M.INK).textContent, m.toggle(M.TRANSCRIPT).textContent]).toEqual([W.PAGE, W.TRANSCRIPT])
+    press(m.toggle(M.INK))
+    expect([m.renderer.mode, m.active(), m.ink().hidden, m.transcript().hidden]).toEqual([M.INK, M.INK, false, true])
+    press(m.toggle(M.TRANSCRIPT))
+    press(m.toggle(M.TRANSCRIPT))
+    expect([m.renderer.mode, m.active(), m.ink().hidden, m.transcript().hidden]).toEqual([M.TRANSCRIPT, M.TRANSCRIPT, true, false])
+    expect(m.provider.requestSetBlock.mock.calls).toEqual(written)
+  })
+
+  it.each([
+    ['a mode, chosen, holds through its first transcript', { mode: M.INK }, {}, TRANSCRIBED, M.INK],
+    ['no mode leaves the default, which turns to its first transcript', { scale: 150 }, {}, TRANSCRIBED, M.TRANSCRIPT],
+    ['a mode is not read with the whole surface', { mode: M.INK }, { wholeSurface: true }, TRANSCRIBED, M.TRANSCRIPT],
+    ['nothing it can use is no view', { mode: 'sideways', scale: 33, window: { x0: 'a' } }, {}, {}, M.INK],
+  ])('opens from a view in its block: %s', (_name, view, options, updated, after) => {
+    const m = mount(page({ view }), options)
+    m.renderer.update(page({ view, ...updated }))
+    expect(m.renderer.mode).toBe(after)
+    expect(m.provider.requestSetBlock).not.toHaveBeenCalled()
+  })
+
+  it('moves its toggle when a host sets its mode', () => {
+    const m = mount(page(TRANSCRIBED))
+    m.renderer.setMode(M.INK)
+    expect(m.active()).toBe(M.INK)
+    m.renderer.setMode(M.TRANSCRIPT)
+    expect(m.active()).toBe(M.TRANSCRIPT)
+  })
+
+  it.each([
+    ['named, with no origin, by its name', { name: ' Plans ' }, 'Plans'],
+    ['unnamed, with no origin, by nothing', {}, null],
+    ['named, with an origin and no port, by its name', { name: 'Plans', origin: `sieve://${DOC}/${PAGE}` }, 'Plans'],
+  ])('is titled, %s', (_name, over, title) => {
+    expect(mount(page(over)).title()?.textContent ?? null).toBe(title)
+  })
+
+  it('offers Open in notebook while it names its origin and a host hears its open, and hands the host its origin', () => {
+    const origin = `sieve://${DOC}/${PAGE}`
+    const opened = vi.fn()
+    const open = (/** @type {HTMLElement} */ dom) => /** @type {HTMLElement|null} */ (dom.querySelector(`.ink-page-block__control[title="${W.OPEN_IN_NOTEBOOK}"]`))
+    const m = mount(page({ origin }))
+    expect([open(m.dom), m.renderer.control(InkPageRenderer.Control.OPEN).offered]).toEqual([null, false])
+    const off = m.renderer.onOpen(opened)
+    const header = [...m.dom.querySelectorAll('.sieve-block__header > *')].map((el) => el.getAttribute('title') ?? el.className)
+    expect(header.slice(-2)).toEqual([W.OPEN_IN_NOTEBOOK, 'sieve-block__expand-btn'])
+    press(/** @type {HTMLElement} */ (open(m.dom)))
+    expect(opened.mock.calls).toEqual([[{ uri: origin, file: false }]])
+    off()
+    expect(open(m.dom)).toBeNull()
+    const bare = mount(page())
+    bare.renderer.onOpen(opened)
+    bare.renderer.openInNotebook()
+    expect([open(bare.dom), opened.mock.calls.length]).toEqual([null, 1])
+  })
+
+  it('expands to its image, and offers no expand without one', () => {
+    const m = mount(page({ name: 'Plans' }))
+    press(m.expandButton())
+    const shown = /** @type {HTMLImageElement} */ (document.querySelector('.media-lightbox__content img'))
+    expect(shown.getAttribute('src')).toBe(documentAssetUrl(DOC, `sieve://${DOC}/page-${PAGE}.png`))
+    expect(document.querySelector('.media-lightbox__title')?.textContent).toBe('Plans')
+    closeLightbox()
+    const bare = mount(page({ image: '' }))
+    expect(bare.expandButton()).toBeNull()
+    expect(bare.renderer.expandContent()).toBeNull()
+  })
+
+  it('says a page with no image and no ink has not been drawn', () => {
+    const m = mount(page({ image: '' }))
+    expect([m.undrawn().hidden, m.undrawn().textContent, m.image().hidden]).toEqual([false, W.UNDRAWN, true])
+    expect(mount(page()).undrawn().hidden).toBe(true)
+  })
+
+  it.each([
+    ['its transcript, each element as its kind reads', { ...TRANSCRIBED, transcript: [...TRANSCRIBED.transcript, { kind: 'diagram', attrs: { id: 't2', source: 'A -> B', diagramType: 'plantuml' } }] },
+      'Buy milk\n\n```plantuml\nA -> B\n```'],
+    ['nothing without a transcript', {}, ''],
+  ])('copies %s', (_name, attrs, text) => {
+    expect(mount(page(attrs)).renderer.copyText()).toBe(text)
+  })
+
+  it('shows its transcript for a match revealed in it while showing its ink, and its ink again when the reader moves on', () => {
+    const drawnBlocks = new DrawnBlocks()
+    const m = mount(page(TRANSCRIBED), { drawnBlocks, readOnly: true })
+    press(m.toggle(M.INK))
+    const block = /** @type {any} */ (drawnBlocks.of('t1'))
+    expect(block.markedText).toBe('Buy milk')
+    block.setTextMarks('find', [FakeHighlights.mark('milk', 0, 'prose')])
+    block.showCurrentMark('find', 0, false)
+    expect([m.renderer.mode, m.transcript().hidden]).toEqual([M.INK, true])
+    block.showCurrentMark('find', 0, true)
+    expect([m.renderer.mode, m.active(), m.transcript().hidden]).toEqual([M.TRANSCRIPT, M.TRANSCRIPT, false])
+    block.showCurrentMark('find', 0, false)
+    expect(m.renderer.mode).toBe(M.TRANSCRIPT)
+    block.showCurrentMark('find', null, false)
+    expect([m.renderer.mode, m.active(), m.ink().hidden]).toEqual([M.INK, M.INK, false])
+
+    block.showCurrentMark('find', 0, true)
+    block.setTextMarks('find', [])
+    expect(m.renderer.mode).toBe(M.INK)
+
+    m.renderer.setMode(M.TRANSCRIPT)
+    block.showCurrentMark('find', 0, true)
+    block.showCurrentMark('find', null, false)
+    expect(m.renderer.mode).toBe(M.TRANSCRIPT)
+  })
+
+  describe('through the host\'s port, in a note', () => {
+    /** @type {Frames} */ let frames
+    /** @type {Resizes} */ let resizes
+    beforeEach(() => {
+      Object.assign(/** @type {any} */ (globalThis).TipTap, { getStroke })
+      frames = new Frames()
+      frames.install()
+      resizes = new Resizes()
+      resizes.install()
+      resizes.size = [1000, 500]
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+      closeLightbox()
+      document.body.innerHTML = ''
+    })
+
+    /**
+     * The page PAGE of a notebook, as the notebook holds it with `over`, drawn among a note's blocks
+     * over the note's provider, through a port answering it from its notebook with a stroke at seq
+     * 10; a whiteboard when `bounds` says so.
+     * @param {import('../src/static/renderers/ink-page-renderer.js').InkPageOptions} [options] @param {string} [bounds]
+     * @param {Record<string, any>} [over]
+     * @param {(provider: FakeInkProvider, note: ReturnType<typeof noteProvider>) => void} [arrange] what the notebook and
+     *   the note's provider are made before the page is drawn
+     */
+    const inked = async (options = {}, bounds = 'fixed', over = {}, arrange = () => {}) => {
+      const provider = new FakeInkProvider(noteAttrs([PAGE], bounds))
+      provider.answers.set(PAGE, { page: exportPage([pen('s1')]), seq: 10 })
+      const note = noteProvider()
+      arrange(provider, note)
+      const data = /** @type {any} */ (provider.getBlock(PAGE))
+      const inkPages = inkPagesOver(provider)
+      const renderer = new InkPageRenderer(new SieveBlock('ink-page', { ...data.attrs, ...over, id: PAGE }), /** @type {any} */ (note), undefined,
+        { mode: M.INK, inkPages, ...options })
+      const dom = renderer.render()
+      document.body.appendChild(dom)
+      await settle()
+      if (bounds === 'unbounded') layOut(dom, { width: 1000, height: 500 })
+      return { provider, note, renderer, dom, inkPages }
+    }
+
+    /** What a note's copy of a page says once it was asked to transcribe it in the note. */
+    const STALE_COPY = Object.freeze({ transcript: [], transcript_key: '', status: 'ERROR', error: 'This page is not in a notebook.' })
+
+    /** What a copy's block caches of `attrs`, a page as its notebook holds it. @param {Record<string, any>} attrs */
+    const cachedOf = (attrs) => ({
+      transcript: attrs.transcript || [], transcript_key: attrs.transcript_key || '', name: attrs.name || '', image: attrs.image || '', drawing: attrs.drawing || '',
+    })
+
+    /** The page's block as its note's host hands it back once it took the writes `note` was asked for since this was
+     *  made; each call hands back those not handed back yet. @param {InkPageRenderer} renderer @param {any} note */
+    const echoes = (renderer, note) => {
+      let echoed = 0
+      return () => {
+        const calls = note.requestSetBlock.mock.calls
+        for (; echoed < calls.length; echoed++) renderer.update(new SieveBlock('ink-page', { ...renderer.block.payload, ...calls[echoed][1] }))
+      }
+    }
+
+    /** What a page says of its transcription: its status, its notice, its Transcribe button, the mode it shows and the text it copies.
+     *  @param {InkPageRenderer} renderer @param {HTMLElement} dom */
+    const says = (renderer, dom) => {
+      const p = parts(dom)
+      return [renderer.status, p.notice().hidden ? '' : p.notice().textContent, p.transcribe().hidden ? '' : p.transcribe().textContent, renderer.mode, renderer.copyText()]
+    }
+
+    it.each([
+      ['transcribed', TRANSCRIBED, true, ['ready', '', '', M.TRANSCRIPT, 'Buy milk']],
+      ['waiting, never transcribed', { status: 'PENDING' }, true, ['', W.INVITE, W.TRANSCRIBE, M.INK, '']],
+      ['changed since', { ...TRANSCRIBED, status: 'PENDING' }, true, ['stale', W.STALE, W.TRANSCRIBE_AGAIN, M.TRANSCRIPT, 'Buy milk']],
+      ['being transcribed', { status: 'DISPATCHED' }, true, ['running', '', '', M.INK, '']],
+      ['failed', { status: 'ERROR', error: 'The model failed.' }, true, ['failed', 'The model failed.', W.TRY_AGAIN, M.INK, '']],
+      ['failed, its notebook unable to transcribe', { status: 'ERROR', error: 'The model failed.' }, false, ['failed', 'The model failed.', '', M.INK, '']],
+      ['never transcribed, its notebook unable to transcribe', {}, false, ['', W.NONE, '', M.INK, '']],
+    ])('with a ready link, says what its notebook holds of a page %s, in place of its own copy', async (_name, source, transcribes, said) => {
+      const { provider, note, renderer, dom } = await inked({ mode: undefined }, 'fixed', STALE_COPY, (p) => {
+        p.abilities.transcribe = transcribes
+        p.setPage(PAGE, source)
+      })
+      expect(says(renderer, dom)).toEqual(said)
+      if (said[2]) parts(dom).transcribe().click()
+      if (!transcribes) renderer.retry()
+      const cached = { ...cachedOf(/** @type {any} */ (provider.getBlock(PAGE)).attrs), status: '', error: '' }
+      expect([provider.calls.filter((c) => c.startsWith('requestRetry')), note.requestRetry.mock.calls, note.requestSetBlock.mock.calls])
+        .toEqual([said[2] ? [`requestRetry ${PAGE}`] : [], [], [[PAGE, cached]]])
+    })
+
+    const OLDER = Object.freeze({ transcript: [{ kind: 'prose', attrs: { id: 't0', content: 'Buy bread' } }], transcript_key: 'k0' })
+    it.each([
+      ['holding the key its notebook holds', {}, TRANSCRIBED, {}, false, null],
+      ['holding another transcript at the key its notebook holds', { transcript: OLDER.transcript }, TRANSCRIBED, {}, false, null],
+      ['holding an older key', OLDER, TRANSCRIBED, {}, false, (/** @type {any} */ source) => cachedOf(source)],
+      ['holding a transcript its notebook no longer holds', TRANSCRIBED, {}, {}, false, (/** @type {any} */ source) => cachedOf(source)],
+      ['holding a transcript of no key, its notebook none', { transcript: OLDER.transcript }, {}, {}, false, (/** @type {any} */ source) => cachedOf(source)],
+      ['holding a stale ERROR', STALE_COPY, TRANSCRIBED, {}, false, (/** @type {any} */ source) => ({ ...cachedOf(source), status: '', error: '' })],
+      ['holding an older key, read-only', OLDER, TRANSCRIBED, { readOnly: true }, false, null],
+      ['holding an older key, in its own notebook', OLDER, TRANSCRIBED, {}, true, null],
+    ])('a copy %s is written its notebook\'s transcript, name, image and drawing once, when out of date, and its echo writes and redraws nothing', async (_name, over, source, options, own, written) => {
+      const { provider, note, renderer, dom } = await inked({ mode: M.TRANSCRIPT, ...options }, 'fixed', over, (p, n) => {
+        p.setPage(PAGE, { ...source, name: 'Plans', drawing: `sieve://${p.getUuid()}/drawing-${PAGE}.svg` })
+        if (own) n.getUuid = () => p.getUuid()
+      })
+      const attrs = /** @type {any} */ (provider.getBlock(PAGE)).attrs
+      expect(note.requestSetBlock.mock.calls).toEqual(written ? [[PAGE, written(attrs)]] : [])
+      const drawn = Array.from(parts(dom).transcript().querySelectorAll('.ink-transcript__blocks > *'))
+      const said = says(renderer, dom)
+      echoes(renderer, note)()
+      expect([note.requestSetBlock.mock.calls.length, says(renderer, dom)]).toEqual([written ? 1 : 0, said])
+      expect(Array.from(parts(dom).transcript().querySelectorAll('.ink-transcript__blocks > *'))).toEqual(drawn)
+    })
+
+    it('follows what its notebook holds of the page as it changes, caching it in its block when it changed, and keeps what it last held once its link is lost', async () => {
+      const { provider, note, renderer, dom, inkPages } = await inked({ mode: undefined }, 'fixed', STALE_COPY)
+      const echo = echoes(renderer, note)
+      echo()
+      const seen = [says(renderer, dom)]
+      for (const attrs of [{ status: 'DISPATCHED' }, { status: 'ERROR', error: 'The model failed.' }, TRANSCRIBED, { status: 'PENDING' }]) {
+        provider.setPage(PAGE, attrs)
+        echo()
+        seen.push(says(renderer, dom))
+      }
+      inkPages.drop(provider)
+      await settle()
+      provider.setPage(PAGE, { status: 'DISPATCHED' })
+      seen.push(says(renderer, dom))
+      renderer.retry()
+      expect(seen).toEqual([
+        ['', W.INVITE, W.TRANSCRIBE, M.INK, ''],
+        ['running', '', '', M.INK, ''],
+        ['failed', 'The model failed.', W.TRY_AGAIN, M.INK, ''],
+        ['ready', '', '', M.TRANSCRIPT, 'Buy milk'],
+        ['stale', W.STALE, W.TRANSCRIBE_AGAIN, M.TRANSCRIPT, 'Buy milk'],
+        ['stale', W.STALE, '', M.TRANSCRIPT, 'Buy milk'],
+      ])
+      expect(parts(dom).transcript().textContent).toContain('Buy milk')
+      expect([provider.calls.filter((c) => c.startsWith('requestRetry')), note.requestRetry.mock.calls, note.requestSetBlock.mock.calls]).toEqual([[], [], [
+        [PAGE, { ...cachedOf({}), status: '', error: '' }],
+        [PAGE, cachedOf(TRANSCRIBED)],
+      ]])
+      expect(renderer.block.payload).toEqual(expect.objectContaining({ ...cachedOf(TRANSCRIBED), status: '', error: '' }))
+    })
+
+    it('draws its page on its own sheet, hearing its notebook\'s feed before asking for it, and takes a stroke and a live batch', async () => {
+      const { provider, note, renderer, dom } = await inked()
+      expect(provider.calls).toEqual(['subscribeFeed', 'subscribe', `loadPage ${PAGE}`])
+      expect(note.subscribeFeed).not.toHaveBeenCalled()
+      expect([strokeEls(dom, 's1').length, renderer.inkDrawn, renderer.strokeCount, dom.querySelector('.ink-page-block__image')]).toEqual([1, true, 1, null])
+      provider.emit({ type: InkFeed.STROKE_ADDED, pageId: PAGE, seq: 11, stroke: pen('s2', 0.5, 0.5) })
+      expect([strokeEls(dom, 's2').length, renderer.strokeCount]).toEqual([1, 2])
+      provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: PAGE, view: null })
+      provider.emit({ type: InkFeed.LIVE, records: [begin(7), ...points(7, 0, 4)] })
+      frames.run()
+      expect(layer(dom, 'live').children).toHaveLength(1)
+    })
+
+    it('asks for no page while its transcript is shown, and for its page when its ink first is', async () => {
+      const { provider, renderer } = await inked({ mode: M.TRANSCRIPT })
+      expect(provider.calls).toEqual(['subscribeFeed', 'subscribe'])
+      renderer.setMode(M.INK)
+      await settle()
+      expect([provider.loads, renderer.inkDrawn]).toEqual([1, true])
+    })
+
+    it.each([
+      ['in a block, a plain wheel leaves a whiteboard', false, 'unbounded', (/** @type {HTMLElement} */ d) => wheel(d, { deltaY: 120 }), false],
+      ['in a block, a plain drag leaves a whiteboard', false, 'unbounded', (/** @type {HTMLElement} */ d) => drag(d, [[400, 400], [300, 350]]), false],
+      ['in a block, a plain wheel leaves a fixed page', false, 'fixed', (/** @type {HTMLElement} */ d) => wheel(d, { deltaY: -100 }), false],
+      ['in a block, Ctrl and the wheel zoom a whiteboard', false, 'unbounded', (/** @type {HTMLElement} */ d) => wheel(d, { deltaY: -200, ctrlKey: true, clientX: 250, clientY: 300 }), true],
+      ['in a block, Ctrl and a drag move a whiteboard', false, 'unbounded', (/** @type {HTMLElement} */ d) => drag(d, [[400, 400], [300, 350]], { ctrlKey: true }), true],
+      ['in a block, Ctrl and the wheel step a fixed page', false, 'fixed', (/** @type {HTMLElement} */ d) => wheel(d, { deltaY: -100, ctrlKey: true }), true],
+      ['with the whole surface, a plain wheel moves a whiteboard', true, 'unbounded', (/** @type {HTMLElement} */ d) => wheel(d, { deltaX: 30, deltaY: 120 }), true],
+      ['with the whole surface, a plain drag moves a whiteboard', true, 'unbounded', (/** @type {HTMLElement} */ d) => drag(d, [[400, 400], [300, 350]]), true],
+    ])('%s', async (_name, wholeSurface, bounds, gesture, moves) => {
+      const { renderer, dom } = await inked({ wholeSurface }, bounds)
+      const at = () => [bounds === 'unbounded' ? shownWindow(dom) : null, renderer.scale]
+      const before = at()
+      gesture(dom)
+      frames.run()
+      if (moves) expect(at()).not.toEqual(before)
+      else expect(at()).toEqual(before)
+    })
+
+    it('with nothing remembered, shows a fixed page whole, in a block and with the whole surface, and a whiteboard framing its ink', async () => {
+      const [block, whole, board] = [await inked(), await inked({ wholeSurface: true }), await inked({}, 'unbounded')]
+      expect([block.renderer.scale, whole.renderer.scale, board.renderer.fitting]).toEqual(['fit', 'page', true])
+      expect([block.dom.hasAttribute('data-whole-surface'), whole.dom.hasAttribute('data-whole-surface')]).toEqual([false, true])
+    })
+
+    /** The header's zoom controls, each as what it says, whether it is pressed and whether it is disabled.
+     *  @param {HTMLElement} dom */
+    const zoomControls = (dom) => [...dom.querySelectorAll('.ink-page-block__control')]
+      .map((b) => [b.textContent, b.getAttribute('aria-pressed') === 'true', /** @type {HTMLButtonElement} */ (b).disabled])
+    /** Presses the header's control titled `title`. @param {HTMLElement} dom @param {string} title */
+    const pressControl = (dom, title) => press(/** @type {HTMLElement} */ (dom.querySelector(`.ink-page-block__control[title="${title}"]`)))
+    /** What the page shows of its size: a fixed page's scale, a whiteboard's percentage and whether it fits.
+     *  @param {InkPageRenderer} r */
+    const sized = (r) => (r.window ? [r.zoomPercent, r.fitting] : [r.scale])
+
+    it.each([
+      ['a fixed page', 'fixed', [['−', false, false], ['100%', false, false], ['+', false, false], ['Fit', true, false]], [
+        [W.ZOOM_IN, [150], ['150%', false]],
+        [W.FULL_SIZE, [100], ['100%', true]],
+        [W.ZOOM_OUT, [75], ['75%', false]],
+        [W.FIT_TITLE, ['fit'], ['100%', false]],
+      ]],
+      ['a whiteboard', 'unbounded', [['−', false, false], [expect.stringMatching(/^\d+%$/), false, false], ['+', false, false], ['Fit all', true, false]], [
+        [W.ZOOM_IN, [285, false], ['285%', false]],
+        [W.ACTUAL_SIZE, [100, false], ['100%', true]],
+        [W.ZOOM_OUT, [80, false], ['80%', false]],
+        [W.FIT_ALL_TITLE, [247, true], ['247%', false]],
+      ]],
+    ])('draws %s\'s zoom controls in its header beside its title while its ink is shown, each doing what it says', async (_name, bounds, first, steps) => {
+      const { renderer, dom } = await inked({}, bounds)
+      frames.run()
+      const header = /** @type {HTMLElement} */ (dom.querySelector('.sieve-block__header'))
+      expect([header.querySelector('.ink-page-block__title')?.textContent, zoomControls(dom)]).toEqual(['Page 1 of 1', first])
+      for (const [title, size, readout] of steps) {
+        pressControl(dom, /** @type {string} */ (title))
+        frames.run()
+        expect([sized(renderer), zoomControls(dom)[1].slice(0, 2)]).toEqual([size, readout])
+      }
+      renderer.setMode(M.TRANSCRIPT)
+      expect(zoomControls(dom)).toEqual([])
+    })
+
+    /** @param {HTMLElement} dom @returns {string|null} what the header's title says; null for none */
+    const titleOf = (dom) => dom.querySelector('.sieve-block__header .ink-page-block__title')?.textContent ?? null
+    /** A page put first in the notebook. */
+    const FIRST = Object.freeze({ id: 'p0', template: null, bounds: 'fixed' })
+
+    it.each([
+      ['an unnamed page of a named notebook, by the notebook and its place', 'Untitled 04/12', {}, false, 'Untitled 04/12 · Page 2 of 2'],
+      ['a named page, by the notebook and its place in its run', 'Untitled 04/12', { name: 'Kitchen' }, true, 'Untitled 04/12 · Kitchen · 2 / 2'],
+      ['a page of a notebook with no name, by its place', '', {}, false, 'Page 2 of 2'],
+    ])('with a ready link, is titled as its notebook places it: %s', async (_name, notebook, named, both, title) => {
+      const { dom } = await inked({}, 'fixed', { name: 'Plans' }, (p) => {
+        p.name = notebook
+        p.insertPage(both ? { ...FIRST, ...named } : FIRST, 0)
+        if (Object.keys(named).length) p.setPage(PAGE, named)
+      })
+      expect(titleOf(dom)).toBe(title)
+    })
+
+    it('follows its notebook\'s name and its pages as they change', async () => {
+      const { provider, dom } = await inked({}, 'fixed', {}, (p) => { p.name = 'Ideas' })
+      const seen = [titleOf(dom)]
+      provider.rename('Kitchen notes')
+      seen.push(titleOf(dom))
+      provider.insertPage(FIRST, 0)
+      seen.push(titleOf(dom))
+      provider.setPage(PAGE, { name: 'Tiles' })
+      seen.push(titleOf(dom))
+      provider.removePage('p0')
+      seen.push(titleOf(dom))
+      expect(seen).toEqual(['Ideas · Page 1 of 1', 'Kitchen notes · Page 1 of 1', 'Kitchen notes · Page 2 of 2', 'Kitchen notes · Tiles · 1 / 1', 'Kitchen notes · Tiles · 1 / 1'])
+    })
+
+    it('offers no zoom on a page with only its image, and expands that', async () => {
+      const m = mount(page(), { mode: M.INK })
+      expect([zoomControls(m.dom), !!m.expandButton()]).toEqual([[], true])
+    })
+
+    it('expands to a copy of its drawing while its ink is drawn, leaving the sheet as it is', async () => {
+      const { dom } = await inked({ readOnly: true }, 'fixed', { name: 'Plans' })
+      const svg = svgOf(dom)
+      press(/** @type {HTMLElement} */ (dom.querySelector('.sieve-block__expand-btn')))
+      const shown = /** @type {SVGSVGElement} */ (document.querySelector('.media-lightbox__content svg'))
+      expect([strokeEls(shown, 's1').length, shown === svg, svgOf(dom), document.querySelector('.media-lightbox__title')?.textContent])
+        .toEqual([1, false, svg, 'Page 1 of 1'])
+    })
+
+    it.each([
+      ['live, writes it once each time it changed', {}, 2],
+      ['read-only, keeps it and writes nothing', { readOnly: true }, 0],
+    ])('remembers a fixed page\'s scale when a control is pressed and when a run of the wheel settles: %s', async (_name, options, writes) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const { note, renderer, dom } = await inked(options)
+      pressControl(dom, W.ZOOM_IN)
+      pressControl(dom, W.FIT_TITLE)
+      pressControl(dom, W.FIT_TITLE)
+      expect(renderer.view).toEqual({ mode: M.INK, scale: 'fit' })
+      for (let i = 0; i < 3; i++) wheel(dom, { deltaY: -50, ctrlKey: true })
+      expect(note.requestSetBlock.mock.calls.length).toBe(writes)
+      vi.advanceTimersByTime(400)
+      expect(renderer.view).toEqual({ mode: M.INK, scale: 200 })
+      expect(note.requestSetBlock.mock.calls.map(([id, patch]) => [id, patch.view.scale])).toEqual(
+        writes ? [[PAGE, 150], [PAGE, 'fit'], [PAGE, 200]] : [])
+    })
+
+    it('remembers a whiteboard\'s window once when a run of the wheel settles, once when a drag that moved it is released, and never per tick or move', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const { note, renderer, dom } = await inked({}, 'unbounded')
+      for (let i = 0; i < 4; i++) wheel(dom, { deltaY: -40, ctrlKey: true, clientX: 250, clientY: 300 })
+      frames.run()
+      expect(note.requestSetBlock).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(400)
+      const zoomed = renderer.placement
+      drag(dom, [[400, 400], [380, 390], [300, 350]], { ctrlKey: true })
+      drag(dom, [[300, 350]], { ctrlKey: true })
+      expect(note.requestSetBlock.mock.calls).toEqual([
+        [PAGE, { view: { mode: M.INK, window: { ...zoomed, fitting: false } } }],
+        [PAGE, { view: { mode: M.INK, window: renderer.placement } }],
+      ])
+    })
+
+    it.each([
+      ['a whiteboard placed by hand opens where it was put, and stays there as ink lands', 'unbounded', false],
+      ['a whiteboard left on Fit opens framing its ink, and goes on following it', 'unbounded', true],
+    ])('%s', async (_name, bounds, fitting) => {
+      const first = await inked({}, bounds)
+      first.renderer.zoomBy(2)
+      if (fitting) first.renderer.fitAll()
+      frames.run()
+      const left = /** @type {any} */ (first.renderer.placement)
+      const again = await inked({}, bounds, { view: { window: left } })
+      frames.run()
+      expectWindow(shownWindow(again.dom), shownWindow(first.dom))
+      again.provider.emit({ type: InkFeed.STROKE_ADDED, pageId: PAGE, seq: 11, stroke: pen('far', 4, 4) })
+      frames.run()
+      expect([again.renderer.fitting, shownWindow(again.dom).x1 > 4]).toEqual([fitting, fitting])
+      expect(again.note.requestSetBlock).not.toHaveBeenCalled()
+    })
+
+    it('opens a fixed page at the scale its view left it at', async () => {
+      const { renderer, dom } = await inked({}, 'fixed', { view: { scale: 150 } })
+      expect([renderer.scale, /** @type {HTMLElement} */ (dom.querySelector('.ink-page__surround')).dataset.scale]).toEqual([150, '150'])
+    })
+
+    it('leaves no subscription, listener, frame or observer when destroyed', async () => {
+      const { provider, renderer, dom } = await inked({ wholeSurface: true }, 'unbounded')
+      provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: PAGE, view: null })
+      provider.emit({ type: InkFeed.LIVE, records: [begin(7), ...points(7, 0, 4)] })
+      const svg = svgOf(dom)
+      renderer.destroy()
+      expect([provider.feedListeners.size, frames.queued.size, resizes.observing]).toEqual([0, 0, 0])
+      expect(wheel(dom, { deltaY: 120 }).defaultPrevented).toBe(false)
+      provider.emit({ type: InkFeed.STROKE_ADDED, pageId: PAGE, seq: 11, stroke: pen('s2') })
+      expect([svgOf(dom), strokeEls(dom, 's2').length]).toEqual([svg, 0])
+    })
+
+    describe('over its notebook\'s own channel', () => {
+      beforeEach(() => FakeSocket.reset())
+
+      /** A page of `wire`'s notebook drawn in a note through the wire's port, its ink shown.
+       *  @param {NotebookWire} wire @param {string} id @param {Record<string, any>} [over] */
+      const drawnIn = (wire, id, over = {}) => {
+        const data = /** @type {any} */ (wire.notebook.getBlock(id))
+        const renderer = new InkPageRenderer(new SieveBlock('ink-page', { ...data.attrs, image: `sieve://${DOC}/page-${id}.png`, id, ...over }),
+          /** @type {any} */ (noteProvider()), undefined, { mode: M.INK, inkPages: wire.port })
+        const dom = renderer.render()
+        document.body.appendChild(dom)
+        return { renderer, dom }
+      }
+
+      it('draws two pages of one notebook over one connection, follows it for each, and closes it when the last lets go', async () => {
+        const wire = new NotebookWire(['p1', 'p2'])
+        const [one, two] = [drawnIn(wire, 'p1'), drawnIn(wire, 'p2')]
+        await wire.connect()
+        expect(wire.sockets).toHaveLength(1)
+        expect([one.renderer.inkDrawn, two.renderer.inkDrawn, strokeEls(one.dom, 's-p1').length, strokeEls(two.dom, 's-p2').length]).toEqual([true, true, 1, 1])
+        wire.push({ type: DocumentFrame.INK_STROKE_ADDED, pageId: 'p2', seq: 11, stroke: pen('n2') })
+        expect([strokeEls(one.dom, 'n2').length, strokeEls(two.dom, 'n2').length]).toEqual([0, 1])
+        one.renderer.destroy()
+        expect([wire.open, wire.sockets[0].closed]).toEqual([true, false])
+        two.renderer.destroy()
+        expect([wire.open, wire.sockets[0].closed, wire.feed.get(wire.uuid)]).toEqual([false, true, null])
+      })
+
+      it('shows a fixed page whole in its block at its notebook\'s aspect, titled as its notebook places it', async () => {
+        const wire = new NotebookWire(['p1', 'p2'])
+        wire.notebook.name = 'Untitled 04/12'
+        const { renderer, dom } = drawnIn(wire, 'p2')
+        expect(titleOf(dom)).toBeNull()
+        await wire.connect()
+        const surround = /** @type {HTMLElement} */ (dom.querySelector('.ink-page__surround'))
+        const sheet = /** @type {HTMLElement} */ (dom.querySelector('.ink-page__sheet'))
+        expect([renderer.inkDrawn, surround.dataset.scale, sheet.style.getPropertyValue('--ink-aspect'), titleOf(dom)])
+          .toEqual([true, 'fit', '0.75', 'Untitled 04/12 · Page 2 of 2'])
+      })
+
+      it.each([
+        ['its address resolves to nothing', (/** @type {NotebookWire} */ w) => { w.targets.clear() }, 0],
+        ['its notebook does not hold it', (/** @type {NotebookWire} */ w) => { w.notebook.removePage('p1') }, 1],
+      ])('shows its image, titled by its name, and keeps nothing open, when %s', async (_name, arrange, dialled) => {
+        const wire = new NotebookWire(['p1'])
+        wire.notebook.name = 'Ideas'
+        const { dom } = drawnIn(wire, 'p1', { name: 'Plans' })
+        arrange(wire)
+        if (dialled) await wire.connect()
+        else await settle()
+        const image = /** @type {HTMLImageElement} */ (dom.querySelector('.ink-page-block__image'))
+        expect([image?.hidden, dom.querySelector('.ink-page__surround'), wire.sockets.length, wire.open, titleOf(dom)]).toEqual([false, null, dialled, false, 'Plans'])
+      })
+
+      it('shows its image when its notebook cannot be reached, and closes the channel it tried', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const wire = new NotebookWire(['p1'])
+        const { dom } = drawnIn(wire, 'p1')
+        await settle()
+        vi.advanceTimersByTime(5000)
+        await settle()
+        warn.mockRestore()
+        expect([dom.querySelector('.ink-page-block__image')?.hasAttribute('hidden'), dom.querySelector('.ink-page__surround'), wire.open]).toEqual([false, null, false])
+      })
+
+      it('keeps what it drew, and follows no more, when its notebook is deleted while it is shown', async () => {
+        const wire = new NotebookWire(['p1'])
+        const { renderer, dom } = drawnIn(wire, 'p1')
+        await wire.connect()
+        const svg = svgOf(dom)
+        const heard = vi.fn()
+        wire.documents.observeInk(wire.uuid, heard)
+        wire.port.deleted(wire.uuid)
+        expect([svgOf(dom), strokeEls(dom, 's-p1').length, renderer.inkDrawn, wire.open]).toEqual([svg, 1, true, false])
+        renderer.update(new SieveBlock('ink-page', { ...renderer.block.payload, name: 'Renamed' }))
+        renderer.setMode(M.TRANSCRIPT)
+        renderer.setMode(M.INK)
+        expect([svgOf(dom), dom.querySelector('.ink-page__empty')]).toEqual([svg, null])
+        expect(() => renderer.destroy()).not.toThrow()
+      })
+    })
   })
 })

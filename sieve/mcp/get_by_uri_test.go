@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"sieve/sieve/block"
+	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
 	"sieve/sieve/services"
@@ -143,23 +145,26 @@ func TestGetByURI_DereferencesABlockAddress(t *testing.T) {
 // so the answer carries the library-root-relative path and the size instead —
 // whether the asset's document is a filed note or an unfiled buffer. The
 // container's own answer lists that asset under "assets" by the uri that
-// reaches it; the leaf's answer lists nothing.
+// reaches it, and so does the answer for the block holding it; the asset leaf's
+// answer lists nothing.
 func TestGetByURI_AnAssetIsListedByItsContainerAndStatesWhereItsBytesAre(t *testing.T) {
 	const pdf = "%PDF-1.4 not really a pdf"
+	const holder = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c09"
+	held := "\n```smart-image\nid: " + holder + "\nsrc: /spec.pdf\n```\n"
 	cases := []struct {
 		name     string
 		category store.Category
 		seed     func(t *testing.T, ds *services.DocumentService) string
 	}{
 		{"in a filed note", domain.LibraryCategory, func(t *testing.T, ds *services.DocumentService) string {
-			return seedNote(t, ds, "Auth Design", "design", "auth-design", nil, "", "# Auth Design\n")
+			return seedNote(t, ds, "Auth Design", "design", "auth-design", nil, "", "# Auth Design\n"+held)
 		}},
 		{"in an unfiled buffer", domain.WorkingCopy, func(t *testing.T, ds *services.DocumentService) string {
 			buf, err := ds.New()
 			if err != nil {
 				t.Fatalf("New buffer: %v", err)
 			}
-			buf.SetBody([]byte("Scratch thoughts.\n"))
+			buf.SetBody([]byte("Scratch thoughts.\n" + held))
 			if _, err := ds.Save(buf); err != nil {
 				t.Fatalf("Save buffer: %v", err)
 			}
@@ -169,6 +174,7 @@ func TestGetByURI_AnAssetIsListedByItsContainerAndStatesWhereItsBytesAre(t *test
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			s, ds, fs := newTestServerWithStore(t)
+			block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{}))
 			uuid := tc.seed(t, ds)
 			if _, err := fs.CreateAsset(tc.category, uuid, "spec.pdf", []byte(pdf)); err != nil {
 				t.Fatalf("CreateAsset: %v", err)
@@ -200,12 +206,20 @@ func TestGetByURI_AnAssetIsListedByItsContainerAndStatesWhereItsBytesAre(t *test
 				t.Errorf("wire = %s, want the asset listed under \"assets\"", wire)
 			}
 
+			_, holding, err := s.getByURI(context.Background(), nil, URIInput{URI: domain.NewLeafAddress(uuid, holder).String()})
+			if err != nil {
+				t.Fatalf("get_by_uri on the block holding the asset: %v", err)
+			}
+			if !reflect.DeepEqual(holding.Assets, want) {
+				t.Errorf("block assets = %+v, want %+v", holding.Assets, want)
+			}
+
 			_, node, err := s.getByURI(context.Background(), nil, URIInput{URI: assetURI})
 			if err != nil {
 				t.Fatalf("get_by_uri on an asset leaf must succeed: %v", err)
 			}
 			if node.Assets != nil {
-				t.Errorf("leaf assets = %+v, want none: only a whole container lists them", node.Assets)
+				t.Errorf("asset leaf assets = %+v, want none", node.Assets)
 			}
 			if node.Kind != "asset" || node.URI != assetURI || node.Path != wantPath || node.Bytes != len(pdf) {
 				t.Errorf("node = %+v, want kind asset, uri %s, path %q, %d bytes", node, assetURI, wantPath, len(pdf))

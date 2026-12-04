@@ -14,6 +14,7 @@ import { ProviderAdapter } from '../container/provider-adapter.js'
 import { WholeContentAdapter } from '../container/whole-content-adapter.js'
 import { BlockProviderAdapter } from '../container/block-provider-adapter.js'
 import { InkProviderAdapter } from '../container/ink-provider-adapter.js'
+import { InkConnections } from '../container/ink-connections.js'
 import { ChatProviderAdapter } from '../container/chat-provider-adapter.js'
 import { NoteEditor } from '../lens/document-editor/note-editor.js'
 import { PromptEditor } from '../lens/prompt/prompt-editor.js'
@@ -128,6 +129,10 @@ export class SieveWorkspace {
 
   /** @type {MentionService} the plane's `@`-picker tenant. */
   #mentionService
+
+  /** @type {InkConnections} the InkPagePort every lens hands its renderers: one
+   *  connection per notebook, a mounted notebook's being its tab's. */
+  #inkConnections
   /** @type {DraftPaste} the peer a paste into a draft asks for its blocks */
   #draftPaste
 
@@ -166,6 +171,7 @@ export class SieveWorkspace {
       commands: typeof window !== 'undefined' ? /** @type {any} */ (window).__sieveCommands || [] : [],
     })
     this.#mentionService = new MentionService(this.#workspaceService)
+    this.#inkConnections = new InkConnections(this.#documentService, this.#feed, this.#mentionService)
     this.#draftPaste = new DraftPaste(this.#workspaceService)
     this.#codeFormattingService = new CodeFormattingService([new PrettierFormatter()])
     // Constructed with its siblings, and before anything can open the socket
@@ -509,7 +515,7 @@ export class SieveWorkspace {
       }
       // The MOUNT goes with the editor: closing it closes the container's channel
       // and discards its follower model.
-      prev.detachMount()
+      this.#detachMount(prev)
       if (!uuid) this.closeTab(prev.uuid)
     }
     if (!uuid) {
@@ -522,7 +528,7 @@ export class SieveWorkspace {
     if (!tab.editor) {
     // Close-before-open on ONE uuid is the whole rule: two live claims on a
     // container's channel is a takeover, and the loser is a silently dead UI.
-      tab.detachMount()
+      this.#detachMount(tab)
     // THE MOUNT SEQUENCE. The host resolves the container, opens its channel, and
     // hands the lens ONE dependency: the provider. Which lens and which provider
     // depend on what the container IS, and that decision is the LensTable's.
@@ -532,12 +538,14 @@ export class SieveWorkspace {
     // subscription, and what is left is nobody's document truth.
       if (mounting.channel) mount.openChannel({ onMessage: (msg) => this.routeServerMessage(msg) })
       tab.attachMount(mount)
+      this.#inkConnections.adopt(mount.provider)
       tab.attachEditor(new mounting.lens(uuid, Object.assign({
         provider: mount.provider,
         loadContainer: () => mount.load(),
         mentionService: this.#mentionService,
         macroCatalog: this.#macroCatalog,
         codeFormattingService: this.#codeFormattingService,
+        inkPages: this.#inkConnections,
         viewState: tab.viewState,
         focusComposer: () => this.#askPanel?.focusComposer(),
       }, options)))
@@ -545,6 +553,13 @@ export class SieveWorkspace {
     if (reveal && reveal.uuid === uuid && tab.editor) tab.editor.reveal(reveal.leaf, reveal.seek)
     this.#toolbar.show(tab.editor)
     return tab
+  }
+
+  /** Closes `tab`'s mount, the InkPagePort letting go of it first.
+   *  @param {SieveTab} tab */
+  #detachMount(tab) {
+    if (tab.mount) this.#inkConnections.drop(tab.mount.provider)
+    tab.detachMount()
   }
 
   /** The live editor for the active tab, or null. Call sites speak the editor's
@@ -809,14 +824,16 @@ export class SieveWorkspace {
       const uuid = /** @type {CustomEvent} */ (e).detail?.uuid
       if (!uuid) return
       const tab = this.getTab(uuid)
-      if (!tab) return
-      if (this.#activeTab === tab) this.#reopenAfterDeletion = true
-      if (tab.editor) {
-        tab.editor.destroy()
-        tab.detachEditor()
+      if (tab) {
+        if (this.#activeTab === tab) this.#reopenAfterDeletion = true
+        if (tab.editor) {
+          tab.editor.destroy()
+          tab.detachEditor()
+        }
+        this.#detachMount(tab)
+        this.closeTab(uuid)
       }
-      tab.detachMount()
-      this.closeTab(uuid)
+      this.#inkConnections.deleted(uuid)
     })
 
     const tabLabels = new TabLabels(document)

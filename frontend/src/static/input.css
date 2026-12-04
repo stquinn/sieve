@@ -48,3 +48,19 @@
 .sieve-block__expand-btn { font-size: 12px; line-height: 1; color: var(--theme-fg3);
   background: transparent; border: none; cursor: pointer; padding: 2px 6px; }
 .sieve-block__expand-btn:hover { color: var(--theme-text); }
+
+/* Block header mode toggle (segmentedToggle in renderers/header-bar.js): a pill
+   of buttons, the active one raised in its tone. */
+.sieve-block__toggle { display: flex; align-items: center; height: 22px;
+  background: var(--theme-bgLight); border: 1px solid var(--theme-border2);
+  border-radius: 4px; overflow: hidden; }
+.sieve-block__toggle-btn { display: flex; align-items: center; gap: 4px;
+  height: 100%; padding: 0 9px; font-size: calc(var(--doc-size) * 0.7);
+  letter-spacing: 0.02em; color: var(--theme-fg3); background: transparent;
+  border: none; cursor: pointer; transition: color 0.1s; }
+.sieve-block__toggle-btn svg { width: 9px; height: 9px; flex-shrink: 0; }
+.sieve-block__toggle-btn--active { height: calc(100% - 2px); margin: 1px;
+  padding: 0 8px; border-radius: 3px; background: var(--theme-bgDark);
+  color: var(--sieve-focus-accent, var(--theme-accent)); }
+.sieve-block__toggle-btn--active[data-tone="green"] {
+  color: var(--sieve-focus-accent, var(--theme-accentGreen)); }

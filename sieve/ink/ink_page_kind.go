@@ -2,9 +2,12 @@ package ink
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/sieve/ink/link"
 )
 
 // KindInkPage is the block kind of one page of a Digital Note: an entry of its content file's pages.
@@ -16,6 +19,9 @@ const KindInkPage = domain.PageKind
 const (
 	// AttrPageImage is the absolute address of the page's image.
 	AttrPageImage = "image"
+	// AttrPageDrawing is the absolute address of the page's drawing, the SVG a view drew of it
+	// (PageDrawings).
+	AttrPageDrawing = "drawing"
 	// AttrTranscript is the page's transcript, its elements in the page's order.
 	AttrTranscript = "transcript"
 	// AttrTranscriptKey is the page key the transcript is of. A page that has it has been transcribed,
@@ -23,14 +29,27 @@ const (
 	AttrTranscriptKey = "transcript_key"
 )
 
+// The attrs that place a page of a notebook (InkPageKind.Place). Each is written from the page's
+// id and its notebook's uuid alone, so it never changes for the life of the page.
+const (
+	// AttrPageOrigin is the page's own address in its notebook, sieve://{notebook}/{page id}: the
+	// address of a block, never of an asset.
+	AttrPageOrigin = "origin"
+	// AttrPageStrokes is the absolute address of the page's log (PageLogs), an asset of its notebook.
+	AttrPageStrokes = "strokes"
+)
+
 // pageDerivedAttrs are the attrs a rebuild of a page keeps from the page as stored: what Sieve
 // worked out, and the status of the page's job with its error and stamp.
-var pageDerivedAttrs = [...]string{AttrPageImage, AttrTranscript, AttrTranscriptKey, "status", "error", "createdAt"}
+var pageDerivedAttrs = [...]string{AttrPageImage, AttrPageDrawing, AttrTranscript, AttrTranscriptKey, "status", "error", "createdAt"}
 
-// InkPageKind is the BlockProcessor of kind ink-page: a page of a Digital Note, held only inside
-// one, whose children are the elements of its transcript. It reads nothing from disk, is never
-// built from pasted content, and neither bears nor updates text of its own: its text is its
+// InkPageKind is the BlockProcessor of kind ink-page: a page of a Digital Note, whose children are
+// the elements of its transcript. It reads nothing from disk, is built from pasted content only when
+// that is a page's own view, and neither bears nor updates text of its own: its text is its
 // transcript's, which nobody edits.
+//
+// A page held anywhere but its notebook that names its origin is a copy of that page (Copied): its
+// job is its notebook's, and it has none where it is held (AdmitJob).
 //
 // Its one job is its transcription (DescribeJob), and the page's job status is the state of it: a
 // page with no job, never transcribed or transcribed at the key it has, is COMPLETE, which a page
@@ -68,12 +87,33 @@ func (k InkPageKind) TranscribedBy(transcripts *PageTranscripts) InkPageKind {
 	return k
 }
 
-// AdmitJob refuses to transcribe a page while nothing can: it is ErrNoTranscriber.
-func (k InkPageKind) AdmitJob(domain.SieveBlock) error {
+// ErrCopiedPage is the job of a copy of a notebook's page asked of the container holding the copy: the
+// page is transcribed in its notebook, and only there.
+var ErrCopiedPage = errors.New("ink: a copy of a notebook's page is transcribed in its notebook")
+
+// AdmitJob refuses the job of page, held in container: a copy of a notebook's page (Copied) has
+// none there, ErrCopiedPage; any other page is refused while nothing can transcribe it,
+// ErrNoTranscriber.
+func (k InkPageKind) AdmitJob(container string, page domain.SieveBlock) error {
+	if k.Copied(container, page) {
+		return ErrCopiedPage
+	}
 	if k.transcripts == nil {
 		return ErrNoTranscriber
 	}
 	return k.transcripts.admit()
+}
+
+// Copied reports whether page, held in container, is a copy of a notebook's page: its origin
+// (AttrPageOrigin) names a container other than container. A page naming no origin, or one that does
+// not read as an address, is no copy.
+func (k InkPageKind) Copied(container string, page domain.SieveBlock) bool {
+	origin := strings.TrimSpace(page.StringAttr(AttrPageOrigin))
+	if origin == "" {
+		return false
+	}
+	addr, err := domain.ParseAddress(origin)
+	return err == nil && addr.Container != container
 }
 
 // DescribeJob is the transcription of the page (PageTranscripts.job); none in a kind given no
@@ -95,15 +135,42 @@ func (k InkPageKind) InitAttrs(id string, overrides map[string]interface{}) map[
 	return attrs
 }
 
-// SteadyAttrs are the page's name, image and transcript attrs, each empty for a page without it, so
-// an error or transcript a page no longer has is cleared on the client, and its status, COMPLETE for
-// a page with none: a page with no status has no job.
+// SteadyAttrs are the page's name, origin, strokes, image, drawing and transcript attrs, each empty
+// for a page without it, so an error or transcript a page no longer has is cleared on the client,
+// and its status, COMPLETE for a page with none: a page with no status has no job.
 func (k InkPageKind) SteadyAttrs() map[string]interface{} {
 	return map[string]interface{}{
-		"name": "", AttrPageImage: "", AttrTranscript: []interface{}{}, AttrTranscriptKey: "",
-		"status": block.BlockStatusComplete, "error": "",
+		"name": "", AttrPageOrigin: "", AttrPageStrokes: "", AttrPageImage: "", AttrPageDrawing: "",
+		AttrTranscript: []interface{}{}, AttrTranscriptKey: "", "status": block.BlockStatusComplete, "error": "",
 	}
 }
+
+// Place writes on page, a page of notebook, its origin (AttrPageOrigin) and the address of its log
+// (AttrPageStrokes).
+func (k InkPageKind) Place(page *domain.SieveBlock, notebook string) {
+	page.Attrs[AttrPageOrigin] = domain.NewLeafAddress(notebook, page.ID).String()
+	page.Attrs[AttrPageStrokes] = domain.NewLeafAddress(notebook, k.LogKey(page.ID)).String()
+}
+
+// LogKey is the asset key of the log of the page whose id is page: strokes-{page}.jsonl.
+func (k InkPageKind) LogKey(page string) string {
+	return pageLogPrefix + page + pageLogSuffix
+}
+
+// LogOf is the page whose log is the asset key; false for a key that names no page's log.
+func (k InkPageKind) LogOf(key string) (link.ID, bool) {
+	if !strings.HasPrefix(key, pageLogPrefix) || !strings.HasSuffix(key, pageLogSuffix) {
+		return link.ID{}, false
+	}
+	page, err := link.ParseID(strings.TrimSuffix(strings.TrimPrefix(key, pageLogPrefix), pageLogSuffix))
+	return page, err == nil
+}
+
+// The asset key of a page's log is pageLogPrefix, the page's id, then pageLogSuffix.
+const (
+	pageLogPrefix = "strokes-"
+	pageLogSuffix = ".jsonl"
+)
 
 // Children are the elements of the page's transcript, in order, each sharing its attrs with the
 // page; none when it has no transcript.
@@ -122,19 +189,97 @@ func (k InkPageKind) MarkdownRepresentation(b domain.SieveBlock, uuid string) st
 	return block.GlobalRegistry().Markdown(uuid, transcript, nil, nil)
 }
 
-func (k InkPageKind) IsSupportedContent([]block.ContentEntry) block.SupportedActions {
+// IsSupportedContent offers a paste of a page's own view (sieve/ink-page), and nothing else: a page is
+// made by its notebook, never from other content.
+func (k InkPageKind) IsSupportedContent(entries []block.ContentEntry) block.SupportedActions {
+	for _, e := range entries {
+		if e.IsSieveType(k) {
+			return block.SupportedActions{Kind: KindInkPage, Actions: []block.Action{block.ActionPaste}}
+		}
+	}
 	return block.SupportedActions{Kind: KindInkPage}
 }
 
-func (k InkPageKind) Transform([]block.ContentEntry, string, string, block.Action) map[string]interface{} {
+// Transform is the page a page's own view holds, every attr of it kept but its id and its
+// transcript's element ids, which are minted afresh (ContentEntry.AsAttrsForNewBlock); nil for
+// entries holding no page's view.
+func (k InkPageKind) Transform(entries []block.ContentEntry, _ string, _ string, _ block.Action) map[string]interface{} {
+	for _, e := range entries {
+		if e.IsSieveType(k) {
+			return e.AsAttrsForNewBlock(k)
+		}
+	}
 	return nil
 }
 
 func (k InkPageKind) OnChange(*domain.SieveBlock) {}
 func (k InkPageKind) Mode() block.BlockMode       { return block.BlockModeBlock }
 
-func (k InkPageKind) BuildContext(domain.SieveBlock, block.ContainerView, map[string]bool) block.AIContext {
-	return block.AIContext{}
+// BuildContext is what the page says of itself to a model, headed by its address in doc: its name
+// when it has one; for a copy of a notebook's page (Copied), its origin, the page's address in its
+// notebook, and that notebook's address, so a model can read the page where it lives and the pages
+// beside it; its image, when it has one, as `image: { path: …, uri: … }`, the path being the
+// image's asset key and given only when the image is doc's own, as a run executes in doc's
+// container; the state of its transcript in words (TranscriptState); and then its transcript, each
+// element as its kind reads it (block.Registry.ElementContexts), their tags kept. Where the page is
+// held, and what its place there is, are not the page's to say.
+func (k InkPageKind) BuildContext(blk domain.SieveBlock, doc block.ContainerView, _ map[string]bool) block.AIContext {
+	var sb strings.Builder
+	if name := strings.TrimSpace(blk.StringAttr("name")); name != "" {
+		fmt.Fprintf(&sb, "name: %s\n", name)
+	}
+	if k.Copied(doc.Container(), blk) {
+		if origin, err := domain.ParseAddress(strings.TrimSpace(blk.StringAttr(AttrPageOrigin))); err == nil {
+			fmt.Fprintf(&sb, "origin: %s\nnotebook: %s\n", origin, domain.NewContainerAddress(origin.Container))
+		}
+	}
+	if image := strings.TrimSpace(blk.StringAttr(AttrPageImage)); image != "" {
+		addr, err := domain.ResolveAssetReference(image, domain.NewContainerAddress(doc.Container()))
+		if err == nil && addr.Container != "" {
+			sb.WriteString("image: {\n")
+			if addr.Container == doc.Container() {
+				fmt.Fprintf(&sb, "  path: %s\n", addr.Leaf)
+			}
+			fmt.Fprintf(&sb, "  uri: %s\n}\n", addr)
+		}
+	}
+	if state := k.TranscriptState(&blk); state != "" {
+		fmt.Fprintf(&sb, "%s\n", state)
+	}
+	transcript := block.MergeContexts(block.GlobalRegistry().ElementContexts(k.Children(&blk), doc))
+	if transcript.Content != "" {
+		if sb.Len() > 0 {
+			sb.WriteString("\n")
+		}
+		sb.WriteString(transcript.Content)
+	}
+	if sb.Len() == 0 && len(transcript.Tags) == 0 {
+		return block.AIContext{}
+	}
+	ctx := doc.NodeContext(blk.ID, strings.TrimRight(sb.String(), "\n"))
+	ctx.Tags = transcript.Tags
+	return ctx
+}
+
+// TranscriptState is what is to be said of page's transcript, in words, from the page alone: that
+// it is out of date while the page waits to be transcribed again holding one, or that the page has
+// not been transcribed while it holds none, each saying where the page as written is when the page
+// has an image; "" for a page whose transcript is current.
+func (k InkPageKind) TranscriptState(page *domain.SieveBlock) string {
+	held := k.Transcribed(page) || len(k.Children(page)) > 0
+	state := ""
+	switch {
+	case held && k.Status(page) == block.BlockStatusPending:
+		state = "Its transcript is out of date"
+	case !held:
+		state = "Not transcribed yet"
+	default:
+		return ""
+	}
+	if strings.TrimSpace(page.StringAttr(AttrPageImage)) == "" {
+		return state + "."
+	}
+	return state + ": the page as written is the image in its assets."
 }
 
 // Transcribed reports whether page has a transcript, one with nothing in it included: a page

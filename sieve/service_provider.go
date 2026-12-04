@@ -57,6 +57,8 @@ type ServiceProvider struct {
 	// InkDrawer draws a note's page as a PNG. Set by the composition root before Init, for the
 	// reason ContainerEvents is; nil is nothing that can draw.
 	InkDrawer ink.PageDrawer
+	// InkLogs keeps the log of each synced note's page.
+	InkLogs *ink.PageLogs
 	// InkImages keeps the images of synced notes' pages.
 	InkImages *ink.PageImages
 	// InkTranscripts keeps the transcripts of synced notes' pages.
@@ -284,7 +286,8 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	s.Plantuml = services.NewPlantumlService(s.State)
 	settings := s.State.LoadSettings()
 	s.MCP.SweepScratch(settings.LongestCLITimeout())
-	s.Ink = ink.NewInkService(s.State, s.Notebooks, ink.NewNoteStaging(filepath.Join(os.TempDir(), "sieve-ink")), s.Jobs, s.InkRadio(settings.Ink), s.InkInvalidator)
+	s.InkLogs = ink.NewPageLogs(s.Notebooks)
+	s.Ink = ink.NewInkService(s.State, s.Notebooks, ink.NewNoteStaging(filepath.Join(os.TempDir(), "sieve-ink")), s.InkLogs, s.Jobs, s.InkRadio(settings.Ink), s.InkInvalidator)
 	s.RegisterNodeSources()
 	s.InkImages = ink.NewPageImages(s.Ink, s.InkDrawer)
 	// A Live view's uuid is minted per run, so a tab of one saved by an earlier run names nothing.

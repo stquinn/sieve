@@ -157,7 +157,7 @@ describe('the ai-block question — the showcase note, drawn', () => {
   it('a diagram element is the RENDERED diagram, with no edit toggle to leave it', () => {
     const { rows } = draw(blocks[0].question)
     const diagram = rows[4]
-    expect(diagram.querySelector('.diagram-block__toggle')).toBeNull()
+    expect(diagram.querySelector('.sieve-block__toggle')).toBeNull()
     expect(diagram.querySelector('.diagram-block__engine')).toBeNull()   // the picker rewrites the block
     expect(diagram.querySelector('.diagram-block__engine-wrap')).toBeNull()
     expect(diagram.querySelector('input.diagram-block__title-input')).toBeNull()

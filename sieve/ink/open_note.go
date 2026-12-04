@@ -16,10 +16,15 @@ import (
 	"sieve/sieve/ink/link"
 )
 
-// noteLogs reads the whole published log of the Digital Note in a container as it stands now,
-// says what seq that log is known to reach, and rewinds a log found short of it.
+// noteLogs reads the whole published log of the Digital Note in a container as it stands now, or
+// one page's log, says what seq that log is known to reach, and rewinds a log found short of it.
 type noteLogs interface {
 	noteLog(uuid string) ([]byte, error)
+	// pageLog is the log of one page of the note as the published log stands now, and the key of
+	// that whole log; false when it cannot be shown to stand where the whole log does.
+	pageLog(uuid string, page link.ID) (pageLogRead, bool)
+	// exists is nil when the container is a notebook, and the error noteLog gives otherwise.
+	exists(uuid string) error
 	// stands is the seq the note's published log is known to reach; false when nothing knows.
 	stands(uuid string) (uint32, bool)
 	// rewind cuts the note's log to its last good record and has what it lost synced again; the
@@ -108,6 +113,11 @@ func (k logKey) heads(log []byte) bool {
 // the log grew by strokes alone is still the answer: it is sent first, and the note is then
 // replayed and the strokes after the drawing handed out as changes.
 //
+// A page is answered from its own log (noteLogs.pageLog), with no replay, when that log stands at
+// the key a replay would stand at: the note's, or any while the note stands at none. The note then
+// stands at that key as a replayed one does, and is replayed up to it when a record is committed,
+// a drawing is kept of a page it was not answered from, or a page's log no longer stands there.
+//
 // A whole replay that ends short of the seq the log is known to reach (noteLogs.stands) finds the
 // log damaged: it is reported once and rewound, and the note takes no record until it is
 // restarted. A kept drawing whose key is short of that seq is no answer. It is safe for concurrent
@@ -123,6 +133,9 @@ type OpenNote struct {
 	at logKey
 	// sum is the running SHA-256 of the log up to at; nil while there is no replay.
 	sum hash.Hash
+	// pages, while the note is not replayed and stands at a key a page's log was answered at, are
+	// the pages answered there, each present at that key; nil otherwise.
+	pages map[link.ID]bool
 	// holders are the destinations holding the note, in the order they first held it.
 	holders []string
 	// damaged is a replay found short of where the log is known to stand, until the next Restart.
@@ -131,24 +144,26 @@ type OpenNote struct {
 
 // load replays the note's log: up to the key the note stands at when it stands at one and the log
 // still starts with what that key names, otherwise whole as it stands now, and then checked
-// against the seq the log is known to reach. o.mu is held.
+// against the seq the log is known to reach, unless it was checked when a page's log was answered
+// at that key. o.mu is held.
 func (o *OpenNote) load() error {
 	stands, known := o.logs.stands(o.uuid)
 	log, err := o.logs.noteLog(o.uuid)
 	if err != nil {
 		return err
 	}
-	whole := true
+	whole, cut := true, false
 	if o.at.length > 0 && o.at.length <= len(log) && o.at.names(log[:o.at.length]) {
-		log, whole = log[:o.at.length], o.at.length == len(log)
+		log, whole, cut = log[:o.at.length], o.at.length == len(log), true
 	}
+	checked := cut && o.pages != nil
 	note := NewStrokeBasedNote(o.uuid)
 	cursor, read := note.Read(log)
-	o.note, o.sum = note, sha256.New()
+	o.note, o.sum, o.pages = note, sha256.New(), nil
 	o.sum.Write(log[:read])
 	o.at = logKey{length: read, seq: cursor.Seq}
 	o.sum.Sum(o.at.sum[:0])
-	if whole && known && cursor.Seq < stands && !o.damaged {
+	if whole && !checked && known && cursor.Seq < stands && !o.damaged {
 		logger.Warn("ink: an open note's log ends short", "container", o.uuid, "seq", cursor.Seq, "stands", stands)
 		o.damaged = true
 		if err := o.logs.rewind(o.uuid); err != nil {
@@ -177,9 +192,13 @@ func (o *OpenNote) AnswerPage(page link.ID, kept func() (drawing []byte, key str
 	if kept != nil {
 		drawing, madeAt = kept()
 	}
-	if o.note == nil && drawing != nil {
+	if !o.standing() && drawing != nil {
 		if key, ok := parseLogKey(madeAt); ok && (o.at == key || o.at == logKey{}) {
 			stands, known := o.logs.stands(o.uuid)
+			if read, ok := o.logs.pageLog(o.uuid, page); ok && read.at == key && (!known || key.seq >= stands) {
+				o.at = key
+				return send(PageAnswer{Seq: key.seq, Key: madeAt, Drawing: drawing})
+			}
 			log, err := o.logs.noteLog(o.uuid)
 			if err != nil {
 				return err
@@ -204,6 +223,9 @@ func (o *OpenNote) AnswerPage(page link.ID, kept func() (drawing []byte, key str
 		}
 	}
 	if o.note == nil {
+		if answered, err := o.answerFromPageLog(page, drawing, madeAt, send); answered {
+			return err
+		}
 		if err := o.load(); err != nil {
 			return err
 		}
@@ -211,7 +233,39 @@ func (o *OpenNote) AnswerPage(page link.ID, kept func() (drawing []byte, key str
 	if o.at.length == 0 {
 		return fmt.Errorf("%w: %s", ErrSyncing, o.uuid)
 	}
-	i := o.note.present(page)
+	return o.answer(o.note, page, drawing, madeAt, send)
+}
+
+// answerFromPageLog is AnswerPage answering page from its own log, when that log stands at the key
+// the note stands at, or the note stands at none; it reports false, having sent and changed
+// nothing, when it cannot. A note standing at no key is answered so only when the key reaches the
+// seq the log is known to reach, as a whole replay checks. o.mu is held and the note is not
+// replayed.
+func (o *OpenNote) answerFromPageLog(page link.ID, drawing []byte, madeAt string, send func(PageAnswer) error) (bool, error) {
+	stands, known := o.logs.stands(o.uuid)
+	read, ok := o.logs.pageLog(o.uuid, page)
+	if !ok || (o.at != logKey{} && o.at != read.at) {
+		return false, nil
+	}
+	if o.pages == nil {
+		if known && read.at.seq < stands {
+			return false, nil
+		}
+		o.pages = map[link.ID]bool{}
+	}
+	o.at = read.at
+	note := ReadPageLog(o.uuid, read.log)
+	if note.present(page) >= 0 {
+		o.pages[page] = true
+	}
+	return true, o.answer(note, page, drawing, madeAt, send)
+}
+
+// answer calls send with page as note, which stands at the key the note stands at, gives it: the
+// drawing when it was made at that key, otherwise the page's export. An absent page is
+// ErrNoSuchPage and send is not called. o.mu is held.
+func (o *OpenNote) answer(note *StrokeBasedNote, page link.ID, drawing []byte, madeAt string, send func(PageAnswer) error) error {
+	i := note.present(page)
 	if i < 0 {
 		return fmt.Errorf("%w: %s has no page %s", ErrNoSuchPage, o.uuid, page)
 	}
@@ -220,7 +274,7 @@ func (o *OpenNote) AnswerPage(page link.ID, kept func() (drawing []byte, key str
 		answer.Drawing = drawing
 		return send(answer)
 	}
-	export, err := o.note.ExportPage(i)
+	export, err := note.ExportPage(i)
 	if err != nil {
 		return err
 	}
@@ -228,16 +282,29 @@ func (o *OpenNote) AnswerPage(page link.ID, kept func() (drawing []byte, key str
 	return send(answer)
 }
 
-// WhileAt calls keep while the note is held, and only when the note is replayed, still stands at
-// key and has page; it reports whether it called it. keep must not call back into the note.
+// standing reports whether the note stands at its key as a replayed one does: replayed, or
+// answered from a page's log there. o.mu is held.
+func (o *OpenNote) standing() bool {
+	return o.note != nil || o.pages != nil
+}
+
+// WhileAt calls keep while the note is held, and only when it stands as a replayed one does, still
+// at key, and has page; it reports whether it called it. A page not answered from its log at key is
+// found by replaying the note up to key. keep must not call back into the note.
 func (o *OpenNote) WhileAt(key string, page link.ID, keep func()) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.note == nil || o.at.String() != key || o.note.present(page) < 0 {
-		return false
+	if o.note == nil && o.pages != nil && !o.pages[page] && o.at.String() == key {
+		o.replay(false)
 	}
-	keep()
-	return true
+	switch {
+	case o.at.String() != key:
+		return false
+	case o.note != nil && o.note.present(page) >= 0, o.note == nil && o.pages[page]:
+		keep()
+		return true
+	}
+	return false
 }
 
 // Commit applies rec, the record committed after the last one the note holds, and calls send with
@@ -249,7 +316,7 @@ func (o *OpenNote) WhileAt(key string, page link.ID, keep func()) bool {
 func (o *OpenNote) Commit(rec link.Record, send func(StrokeChange)) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.damaged || (o.note != nil && rec.Seq <= o.at.seq) {
+	if o.damaged || (o.standing() && rec.Seq <= o.at.seq) {
 		return
 	}
 	if o.note == nil && !o.replay(false) {
@@ -328,8 +395,8 @@ func (o *OpenNote) take(rec link.Record, send func(StrokeChange)) {
 func (o *OpenNote) Restart(send func()) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	replayed := o.note != nil
-	o.note, o.sum, o.at, o.damaged = nil, nil, logKey{}, false
+	replayed := o.standing()
+	o.note, o.sum, o.pages, o.at, o.damaged = nil, nil, nil, logKey{}, false
 	if replayed {
 		if err := o.load(); err != nil {
 			logger.Error("ink: replaying a restarted note", "container", o.uuid, "err", err.Error())
@@ -370,10 +437,11 @@ func NewOpenNotes(svc *InkService) *OpenNotes {
 	return &OpenNotes{logs: svc, notes: map[string]*OpenNote{}}
 }
 
-// Open is the note of container uuid, held by holder from now until it releases it. Opening
-// replays nothing: the log is only read, to find that the container holds a note. The note is
-// registered before that read, so a record committed during it reaches the note through Commit; a
-// failed read leaves nothing registered. A container that is not a Digital Note is ErrNoSuchPage.
+// Open is the note of container uuid, held by holder from now until it releases it. Opening reads
+// and replays nothing: it finds only that the container is a notebook (noteLogs.exists). The note
+// is registered before that is found, so a record committed meanwhile reaches the note through
+// Commit; a container found to be none leaves nothing registered. A container that is not a
+// Digital Note is ErrNoSuchPage.
 func (ns *OpenNotes) Open(uuid, holder string) (*OpenNote, error) {
 	ns.mu.Lock()
 	if o, ok := ns.notes[uuid]; ok {
@@ -388,7 +456,7 @@ func (ns *OpenNotes) Open(uuid, holder string) (*OpenNote, error) {
 	defer o.mu.Unlock()
 	ns.notes[uuid] = o
 	ns.mu.Unlock()
-	if _, err := ns.logs.noteLog(uuid); err != nil {
+	if err := ns.logs.exists(uuid); err != nil {
 		ns.mu.Lock()
 		if ns.notes[uuid] == o {
 			delete(ns.notes, uuid)

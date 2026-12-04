@@ -45,6 +45,10 @@
 // @property {Partial<import('../interaction-policy.js').InteractionPolicy>} [interactionPolicy]
 //   the behaviours this kind opts into, by name.
 // @property {(node: any, dom: HTMLElement) => any} [getExpandContent]  lightbox/expand spec, or null.
+// @property {(node: any, dom: HTMLElement) => ({label: string, act: () => void}|null)} [retryItem]
+//   the block menu's item that runs the block's job again, as the kind offers it
+//   now, or null for none; a kind without it gets the framework's Retry / Replay,
+//   offered by the block's status.
 // @property {(node?: any) => string} [getFriendlyName]      display name for menus/labels.
 // @property {(data: object) => string} [getInitialContentHTML]  initial inner HTML for a non-atom kind.
 // @property {(sourceNode: any, entries: any[], dispatch: Function, opts: {operation: string}) => any[]} [getExtractionMenuItems]
@@ -301,12 +305,13 @@ class NodeViewRegistry {
     var cfg = Object.assign({}, DEFAULT_NODE_CONFIG, renderer.nodeConfig || {})
     var dataType = 'sieve-' + kind
 
+    // A block with no status carries none, and each kind's status attr says what that reads as.
     var htmlAttrs = [
       'data-type="'     + dataType + '"',
       'data-kind="'     + esc(kind) + '"',
       'data-id="'       + esc(data.id) + '"',
-      'data-status="'   + esc(data.status || 'PENDING') + '"',
     ]
+    if (data.status) htmlAttrs.push('data-status="' + esc(data.status) + '"')
     if (renderer.parseAttrs) {
       var extra = renderer.parseAttrs(data)
       Object.keys(extra).forEach(function (k) {
@@ -695,7 +700,7 @@ class NodeViewRegistry {
           // provider (its outbound verbs go inert), no identity in its DOM, no
           // chrome, and none of the framework's block verbs.
           var elementMode = NodeViewRegistry.isElementPosition(editorPane, getPos)
-          var renderOptions = Object.freeze({ readOnly: elementMode, drawnBlocks: editorPane.drawnBlocks || null })
+          var renderOptions = Object.freeze({ readOnly: elementMode, drawnBlocks: editorPane.drawnBlocks || null, inkPages: editorPane.inkPages || null })
 
           var blockCtx = {
             id: node.attrs.id,
@@ -843,19 +848,23 @@ class NodeViewRegistry {
                 }},
               ])
 
-              // Retry / Replay — automatic for all sieve blocks with a job lifecycle.
+              // Retry / Replay — the kind's own (retryItem) when it supplies one,
+              // else automatic for all sieve blocks with a job lifecycle.
               // PENDING/DISPATCHED = stale if job no longer active and createdAt > 15s ago.
-              var status = n.attrs.status || 'PENDING'
-              var isStale = (status === 'PENDING' || status === 'DISPATCHED') && isJobStale(n.attrs.createdAt, n.attrs.id)
-              var isError = status === 'ERROR' || status === 'TIMEOUT'
-              if (isStale || isError || status === 'COMPLETE') {
-                items = items.concat([
-                  { type: 'divider' },
-                  { icon: IC.refresh, label: (isStale || isError) ? 'Retry' : 'Replay',
-                    action: function () { blockCtx.retry() }
-                  },
-                ])
+              var retryItem = null
+              if (typeof renderer.retryItem === 'function') {
+                var own = renderer.retryItem(n, view.dom)
+                if (own) retryItem = { icon: IC.refresh, label: own.label, action: own.act }
+              } else {
+                var status = n.attrs.status || 'PENDING'
+                var isStale = (status === 'PENDING' || status === 'DISPATCHED') && isJobStale(n.attrs.createdAt, n.attrs.id)
+                var isError = status === 'ERROR' || status === 'TIMEOUT'
+                if (isStale || isError || status === 'COMPLETE') {
+                  retryItem = { icon: IC.refresh, label: (isStale || isError) ? 'Retry' : 'Replay',
+                    action: function () { blockCtx.retry() } }
+                }
               }
+              if (retryItem) items = items.concat([{ type: 'divider' }, retryItem])
 
               var x = e.clientX, y = e.clientY
               var openMenu = function (/** @type {any[]} */ menuItems) {

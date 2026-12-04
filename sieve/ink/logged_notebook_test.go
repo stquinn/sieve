@@ -127,7 +127,8 @@ func TestLoggedNotebook_FactsAndPagesThroughTheService(t *testing.T) {
 }
 
 // A rebuild keeps what Sieve derived for a page that stays, wherever it now stands, drops it for
-// one removed, and gives none of it to another page; a page added back is the log's.
+// one removed, and gives none of it to another page; a page added back is the log's. Nothing else a
+// stored page holds is kept: a notebook's page has no remembered view.
 func TestLoggedNotebook_ARebuildKeepsWhatSieveDerived(t *testing.T) {
 	note := NewHeaderFold("")
 	for _, r := range logOf(header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), pageAdd(page(2), 1, nil, link.BoundsFixed)) {
@@ -137,13 +138,15 @@ func TestLoggedNotebook_ARebuildKeepsWhatSieveDerived(t *testing.T) {
 	nb.EditPage(page(2).String(), func(pg *domain.SieveBlock) {
 		pg.Attrs["status"] = block.BlockStatusComplete
 		pg.Attrs[AttrPageImage] = "sieve://n/page.png"
+		pg.Attrs[AttrPageDrawing] = "sieve://n/drawing.svg"
+		pg.Attrs["view"] = map[string]interface{}{"mode": "ink"}
 	})
 	stored := domain.NewNotebook(nil, nb.NotebookMeta(), nb.Pages())
 
 	note.Apply(pageRemove(page(2)))
 	note.Apply(pageAdd(page(3), 1, nil, link.BoundsFixed))
 	NewLoggedNotebook(note, Provenance{}).Rebuild(nb)
-	if pages := nb.Pages(); len(pages) != 2 || pages[1].Attrs["status"] != nil {
+	if pages := nb.Pages(); len(pages) != 2 || pages[1].Attrs["status"] != nil || pages[1].Attrs[AttrPageDrawing] != nil {
 		t.Errorf("a removed page's derived attrs outlived it: %v", pages)
 	}
 
@@ -152,8 +155,12 @@ func TestLoggedNotebook_ARebuildKeepsWhatSieveDerived(t *testing.T) {
 	logged := NewLoggedNotebook(note, Provenance{})
 	logged.Rebuild(nb)
 	pages := nb.Pages()
-	if len(pages) != 3 || pages[2].ID != page(2).String() || pages[2].Attrs["status"] != block.BlockStatusComplete || pages[2].Attrs[AttrPageImage] != "sieve://n/page.png" {
+	if len(pages) != 3 || pages[2].ID != page(2).String() || pages[2].Attrs["status"] != block.BlockStatusComplete || pages[2].Attrs[AttrPageImage] != "sieve://n/page.png" ||
+		pages[2].Attrs[AttrPageDrawing] != "sieve://n/drawing.svg" {
 		t.Errorf("a kept page lost its derived attrs: %v", pages)
+	}
+	if _, kept := pages[2].Attrs["view"]; kept {
+		t.Errorf("a kept page kept a view: %v", pages[2].Attrs)
 	}
 	if pages[0].Attrs["status"] != nil || pages[1].Attrs["status"] != nil {
 		t.Errorf("another page took them: %v", pages)

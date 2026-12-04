@@ -667,7 +667,7 @@ func newInkServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 	if sp.Chats, err = services.NewChatService(sp.Store, block.NewChatCodec(block.GlobalRegistry())); err != nil {
 		t.Fatal(err)
 	}
-	sp.Ink = ink.NewInkService(sp.State, sp.Notebooks, ink.NewNoteStaging(t.TempDir()), nil, holdingRadio{}, nil)
+	sp.Ink = ink.NewInkService(sp.State, sp.Notebooks, ink.NewNoteStaging(t.TempDir()), ink.NewPageLogs(sp.Notebooks), nil, holdingRadio{}, nil)
 	t.Cleanup(sp.Ink.Stop)
 	sp.Nodes = editor.NewRouter()
 	sp.RegisterNodeSources()

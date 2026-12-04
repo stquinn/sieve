@@ -112,6 +112,32 @@ func ReadStrokeBasedNote(id string, jsonl []byte) *StrokeBasedNote {
 	return n
 }
 
+// ReadPageLog replays a page's log (PageLogs) of container id, keeping strokes. A page's log holds
+// the notebook's records with those about other pages left out, so its seqs rise with gaps: it is
+// read up to the first line that has no "\n", does not parse, or whose seq is not past the seq of
+// the line before it. It gives a note of that one page, whose ExportPage and PageKey are the ones
+// the notebook's log gives for that page.
+func ReadPageLog(id string, jsonl []byte) *StrokeBasedNote {
+	n := NewStrokeBasedNote(id)
+	var last uint32
+	for read := 0; read < len(jsonl); {
+		end := bytes.IndexByte(jsonl[read:], '\n')
+		if end < 0 {
+			break
+		}
+		r, err := link.ParseJSONLine(jsonl[read : read+end+1])
+		if err != nil || r.Seq <= last {
+			break
+		}
+		if _, err := r.Body(); err != nil {
+			break
+		}
+		n.Apply(r)
+		last, read = r.Seq, read+end+1
+	}
+	return n
+}
+
 func (n *StrokeBasedNote) ID() string     { return n.id }
 func (n *StrokeBasedNote) Title() string  { return n.header.Title }
 func (n *StrokeBasedNote) PageCount() int { return len(n.pages) }

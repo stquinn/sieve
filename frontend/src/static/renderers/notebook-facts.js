@@ -1,11 +1,12 @@
 // @ts-check
 // A notebook's facts as its container's .meta holds them: each a string, a
 // number in decimal and a nested value as its JSON (contract §5). What the
-// notebook's lens reads of the note it shows is read here, and nowhere else.
+// notebook's lens and its pages' renderer read of the note is read here, and
+// nowhere else.
 
-import { PageHeading } from '../../renderers/page-heading.js'
+import { PageHeading } from './page-heading.js'
 
-/** @typedef {import('../../renderers/page-heading.js').InkProperties} InkProperties */
+/** @typedef {import('./page-heading.js').InkProperties} InkProperties */
 
 /**
  * The note's header as the sheet takes it (InkSheet.setNote), without its pages.

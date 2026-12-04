@@ -19,10 +19,11 @@ import { ImageClipboard } from '../src/static/renderers/copy-image.js'
 import { InkRenderer } from '../src/static/renderers/ink-renderer.js'
 import { InkFeed, InkOpening, InkRefusal } from '../src/static/contract/ink-container-provider.js'
 import { VerticalScroll } from '../src/static/renderers/vertical-scroll.js'
+import { closeLightbox } from '../src/static/ui/media-lightbox.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
 import {
   ASPECT, DOTS, asDiary, bandData, FakeInkProvider, headingOf, Frames, GRID, Resizes, UUID, begin, drag, expectWindow, exportPage, key, layOut, layer, mark, noteAttrs, pen, pencil, points, press, renderer, settle, shownWindow, strokeEls, svgOf, tabletWindow, view, viewBoxOf, wheel,
-  copiedImages, transcribed, TRANSCRIPT_BLOCKS, item, tap, toolbarFor, toolbarIds, placesOf, faceOf, optionsOf, choose, rightClick, menuOf,
+  copiedImages, transcribed, TRANSCRIPT_BLOCKS, item, tap, toolbarFor, toolbarIds, placesOf, faceOf, optionsOf, choose, rightClick, menuOf, inkPagesOver,
 } from './helpers/ink-lens-rig.js'
 
 /**
@@ -42,14 +43,15 @@ async function presented(opts = {}) {
   ids.forEach((id, i) => provider.answers.set(id, {
     page: exportPage(opts.strokes || [pen('s1')], opts.template, days ? days[i] ?? '' : undefined), seq: 10, key: opts.key, drawing: opts.drawing,
   }))
-  const lens = new DigitalNoteLens(UUID, { provider, viewState: opts.viewState })
+  const inkPages = inkPagesOver(provider)
+  const lens = new DigitalNoteLens(UUID, { provider, inkPages, viewState: opts.viewState })
   if (opts.reveal) lens.reveal(opts.reveal, opts.seek)
   const root = document.createElement('div')
   document.body.appendChild(root)
   const { bar, toolbar } = toolbarFor(lens)
   await lens.presentMode('wysiwyg', root)
   await settle()
-  return { provider, lens, root, bar, toolbar, surface: /** @type {NotebookSurface} */ (lens.surface) }
+  return { provider, inkPages, lens, root, bar, toolbar, surface: /** @type {NotebookSurface} */ (lens.surface) }
 }
 
 /** @param {HTMLElement} bar @returns {string|undefined} the page drop-down's closed face */
@@ -96,7 +98,7 @@ describe('DigitalNoteLens', () => {
   it("shows the block's first page as it is answered, hearing the feed before asking for it, with no bar of its own", async () => {
     const { provider, root, bar, lens } = await presented()
     expect(lens.mode).toBe(NotebookSurface.Mode.PAGE)
-    expect(provider.calls.slice(0, 3)).toEqual(['subscribeFeed', 'subscribe', 'loadPage p1'])
+    expect(provider.calls.slice(0, 4)).toEqual(['subscribeFeed', 'subscribe', 'subscribeFeed', 'loadPage p1'])
     expect(position(bar)).toBe('1 / 2')
     expect([...root.querySelectorAll('button, header')].filter((el) => !el.closest('[hidden]'))).toHaveLength(0)
     expect(strokeEls(root, 's1')).toHaveLength(1)
@@ -114,16 +116,16 @@ describe('DigitalNoteLens', () => {
   }
   it.each([
     ['a fixed page of a note from a tablet', {}, null,
-      { start: PAGER, middle: ['tb-scale'], end: ['tb-open-on-tablet', 'tb-copy-page', ...TOGGLE] }],
+      { start: PAGER, middle: ['tb-scale', 'tb-expand'], end: ['tb-open-on-tablet', 'tb-copy-page', ...TOGGLE] }],
     ['a whiteboard of one page', { ids: ['w1'], bounds: 'unbounded' }, null,
-      { start: [], middle: ['tb-zoom-out', 'tb-zoom-in', 'tb-zoom-actual', 'tb-zoom-fit'], end: ['tb-open-on-tablet', 'tb-copy-page', ...TOGGLE] }],
+      { start: [], middle: ['tb-zoom-out', 'tb-zoom-in', 'tb-zoom-actual', 'tb-zoom-fit', 'tb-expand'], end: ['tb-open-on-tablet', 'tb-copy-page', ...TOGGLE] }],
     ['a page being written on the tablet, another page holding unseen ink, after an action said what came of it', {},
       async (/** @type {Awaited<ReturnType<typeof presented>>} */ shown) => {
         shown.provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: 'p1', view: 'live-view' })
         shown.provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p2', seq: 11, stroke: pen('s2') })
         await unableToOpen(shown)
       },
-      { start: [...PAGER, 'tb-page-unseen'], middle: ['tb-scale'], end: ['tb-ink-status', 'tb-open-on-tablet', 'tb-copy-page', 'tb-open-live', ...TOGGLE] }],
+      { start: [...PAGER, 'tb-page-unseen'], middle: ['tb-scale', 'tb-expand'], end: ['tb-ink-status', 'tb-open-on-tablet', 'tb-copy-page', 'tb-open-live', ...TOGGLE] }],
     ['the transcript', {}, (/** @type {Awaited<ReturnType<typeof presented>>} */ shown) => shown.lens.setMode(NotebookSurface.Mode.TRANSCRIPT),
       { start: PAGER, middle: [], end: ['tb-open-on-tablet', ...TOGGLE] }],
     ['the transcript, after an action said what came of it', {},
@@ -275,7 +277,7 @@ describe('DigitalNoteLens', () => {
   it('applies the stroke events heard while a page loads above the seq it is answered at', async () => {
     const provider = new FakeInkProvider(noteAttrs(['p1']))
     provider.defer = true
-    const lens = new DigitalNoteLens(UUID, { provider })
+    const lens = new DigitalNoteLens(UUID, { provider, inkPages: inkPagesOver(provider) })
     const root = document.createElement('div')
     await lens.presentMode('page', root)
     provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p1', seq: 3, stroke: pen('early') })
@@ -284,6 +286,19 @@ describe('DigitalNoteLens', () => {
     await settle()
     expect(strokeEls(root, 'early')).toHaveLength(0)
     expect(strokeEls(root, 'late')).toHaveLength(1)
+  })
+
+  it('keeps the page turned from on screen until the page turned to is drawn', async () => {
+    const { provider, root, surface } = await presented()
+    provider.answers.set('p2', { page: exportPage([pen('s2')]), seq: 10 })
+    provider.defer = true
+    surface.turn(1)
+    await settle()
+    const blocks = () => [...root.querySelectorAll('.ink-page-block')].map((el) => [el.getAttribute('data-id'), el.hasAttribute('data-leaving')])
+    expect([blocks(), strokeEls(root, 's1').length]).toEqual([[['p1', true], ['p2', false]], 1])
+    provider.waiting[0].resolve({ page: exportPage([pen('s2')]), seq: 10 })
+    await settle()
+    expect([blocks(), strokeEls(root, 's1').length, strokeEls(root, 's2').length]).toEqual([[['p2', false]], 0, 1])
   })
 
   it('marks a page with ink not seen, and showing it clears the mark', async () => {
@@ -714,7 +729,7 @@ describe('DigitalNoteLens', () => {
       const viewState = shown.lens.viewState
       shown.lens.destroy()
       shown.provider.answers.set('w1', { page: exportPage([pen('a', 0.2, 0.2), pen('b', 2.4, 1.6), pen('away', 6, 3)], DOTS), seq: 12 })
-      const lens = new DigitalNoteLens(UUID, { provider: shown.provider, viewState })
+      const lens = new DigitalNoteLens(UUID, { provider: shown.provider, inkPages: shown.inkPages, viewState })
       shown.toolbar.show(lens)
       await lens.presentMode('page', shown.root)
       await settle()
@@ -844,7 +859,7 @@ describe('DigitalNoteLens', () => {
     const remount = async (shown) => {
       const viewState = shown.lens.viewState
       shown.lens.destroy()
-      const lens = new DigitalNoteLens(UUID, { provider: shown.provider, viewState })
+      const lens = new DigitalNoteLens(UUID, { provider: shown.provider, inkPages: shown.inkPages, viewState })
       shown.toolbar.show(lens)
       await lens.presentMode('wysiwyg', shown.root)
       await settle()
@@ -872,7 +887,7 @@ describe('DigitalNoteLens', () => {
       const reopened = async (shown, leaf) => {
         const viewState = shown.lens.viewState
         shown.lens.destroy()
-        const lens = new DigitalNoteLens(UUID, { provider: shown.provider, viewState })
+        const lens = new DigitalNoteLens(UUID, { provider: shown.provider, inkPages: shown.inkPages, viewState })
         lens.reveal(leaf)
         shown.toolbar.show(lens)
         const asked = shown.provider.calls.length
@@ -1059,7 +1074,7 @@ describe('DigitalNoteLens', () => {
     expect([scaleOf(shown.root), svgOf(shown.root).style.width, shown.surface.scale, faceOf(shown.bar, 'tb-scale')]).toEqual([String(scale), width, scale, label])
     const viewState = shown.lens.viewState
     shown.lens.destroy()
-    const lens = new DigitalNoteLens(UUID, { provider: shown.provider, viewState })
+    const lens = new DigitalNoteLens(UUID, { provider: shown.provider, inkPages: shown.inkPages, viewState })
     shown.toolbar.show(lens)
     await lens.presentMode('page', shown.root)
     await settle()
@@ -1488,6 +1503,39 @@ describe('DigitalNoteLens', () => {
     })
   })
 
+  it.each([
+    ['a fixed page', () => presented()],
+    ['a whiteboard, its window as it is shown', () => whiteboard()],
+  ])('expands %s from the toolbar into the lightbox, a copy of its drawing, and writes nothing to the note', async (_name, open) => {
+    const { root, bar } = await open()
+    const svg = svgOf(root)
+    try {
+      tap(bar, 'tb-expand')
+      const shown = /** @type {SVGSVGElement} */ (document.querySelector('.media-lightbox__content svg'))
+      expect([strokeEls(shown, 'a').length + strokeEls(shown, 's1').length > 0, shown === svg, svgOf(root)]).toEqual([true, false, svg])
+      expect(shown.getAttribute('viewBox')).toBe(svg.getAttribute('viewBox'))
+      expect(/** @type {HTMLButtonElement} */ (item(bar, 'tb-expand')).title).toBe(InkPageRenderer.Words.EXPAND)
+    } finally {
+      closeLightbox()
+    }
+  })
+
+  it('writes no view into the note for a gesture, a button or a mode switch, and sets no timer to: the lens carries the view', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { provider, root, bar, lens } = await whiteboard()
+    const written = vi.fn()
+    Object.assign(provider, { requestSetBlock: written })
+    const timers = vi.getTimerCount()
+    wheel(root, { deltaY: -120, ctrlKey: true, clientX: 300, clientY: 300 })
+    drag(root, [[400, 400], [300, 350]])
+    tap(bar, 'tb-zoom-in')
+    tap(bar, 'tb-zoom-fit')
+    expect(vi.getTimerCount()).toBe(timers)
+    await lens.setMode(NotebookSurface.Mode.TRANSCRIPT)
+    vi.runAllTimers()
+    expect(written).not.toHaveBeenCalled()
+  })
+
   it('is read-only by construction', async () => {
     const { lens } = await presented()
     expect(lens.getCapabilities()).toEqual({ markdown: false, mentions: false, commands: false, blocks: false, ask: false })
@@ -1541,7 +1589,7 @@ describe('DigitalNoteLens', () => {
 
     it('Mod+Enter and the toolbar toggle switch between the page and its transcript on the one surface, the keyboard and the toolbar going with them', async () => {
       const { lens, root, bar, surface } = await presented()
-      const sheet = surface.sheet
+      const page = surface.pageRenderer
       const svg = svgOf(root)
       expect([toggle(bar).textContent, toggle(bar).title]).toEqual(['Transcript', 'Show the transcript of the page as text and diagrams'])
       /** @type {string[]} */ const modes = []
@@ -1554,7 +1602,7 @@ describe('DigitalNoteLens', () => {
       expect(toolbarIds(bar)).toEqual(['tb-page-prev', 'tb-page-select', 'tb-page-next', 'tb-open-on-tablet', 'tb-toggle-mode-btn'])
       toggle(bar).click()
       await settle()
-      expect([lens.mode, lens.surface, surface.sheet, svgOf(root)]).toEqual([NotebookSurface.Mode.PAGE, surface, sheet, svg])
+      expect([lens.mode, lens.surface, surface.pageRenderer, svgOf(root)]).toEqual([NotebookSurface.Mode.PAGE, surface, page, svg])
       expect(document.activeElement).toBe(root.querySelector('.ink-page'))
       expect(item(bar, 'tb-scale')).not.toBeNull()
       expect(modes).toEqual([NotebookSurface.Mode.TRANSCRIPT, NotebookSurface.Mode.PAGE])
@@ -1688,6 +1736,24 @@ describe('DigitalNoteLens', () => {
         expect(shown.lens.currentFindMark()).toMatchObject({ blockId: 'c3', quote: 'kitchen' })
       })
 
+      it('shows no page header, in either mode, after turning the page, and after a find step that turns the page', async () => {
+        new FakeHighlights().install()
+        const shown = await notebook()
+        const header = () => {
+          const block = shown.root.querySelector('.ink-page-block')
+          return [!!block && /** @type {HTMLElement} */ (block.firstElementChild).hidden, shown.root.querySelectorAll('.sieve-block__header, .sieve-block__toggle').length]
+        }
+        expect([where(shown), header()]).toEqual([[NotebookSurface.Mode.PAGE, 'p1'], [true, 0]])
+        shown.surface.turn(1)
+        await settle()
+        expect([where(shown), header()]).toEqual([[NotebookSurface.Mode.PAGE, 'p2'], [true, 0]])
+        shown.lens.onMarkResult('find', RESULT)
+        shown.lens.findStep(1)
+        shown.lens.findStep(1)
+        await settle()
+        expect([where(shown), header()]).toEqual([[NotebookSurface.Mode.TRANSCRIPT, 'p3'], [true, 0]])
+      })
+
       it('steps past a mark in a block no page\'s transcript holds', async () => {
         new FakeHighlights().install()
         const shown = await transcript_({ ids: ['p1', 'p2', 'p3'], transcribed: PAGES })
@@ -1769,7 +1835,7 @@ describe('DigitalNoteLens', () => {
         shown.lens.onMarkResult('find', { count: 1, blocks: [{ blockId: 'c2', marks: kitchen() }] })
         shown.lens.findStep(1)
         await settle()
-        expect([where(shown), shown.surface.sheet.shown]).toEqual([[NotebookSurface.Mode.TRANSCRIPT, 'p3'], 'p1'])
+        expect([where(shown), shown.surface.pageRenderer?.inkDrawn]).toEqual([[NotebookSurface.Mode.TRANSCRIPT, 'p3'], false])
         expect(shown.provider.calls.filter((c) => c.startsWith('loadPage'))).toEqual(['loadPage p1'])
       })
 
@@ -1786,7 +1852,7 @@ describe('DigitalNoteLens', () => {
       await settle()
       const viewState = shown.lens.viewState
       shown.lens.destroy()
-      const lens = new DigitalNoteLens(UUID, { provider: shown.provider, viewState })
+      const lens = new DigitalNoteLens(UUID, { provider: shown.provider, inkPages: shown.inkPages, viewState })
       shown.toolbar.show(lens)
       await lens.presentMode('wysiwyg', shown.root)
       await settle()
@@ -1814,7 +1880,7 @@ describe('DigitalNoteLens', () => {
       expect(shown.provider.calls.filter((c) => c.startsWith('loadPage'))).toEqual(['loadPage p1'])
       key(shown.root, 'Enter', { ctrlKey: true })
       await settle()
-      expect([shown.surface.shownPage, shown.surface.sheet.shown, position(shown.bar)]).toEqual(['p2', 'p2', '2 / 2'])
+      expect([shown.surface.shownPage, shown.surface.pageRenderer?.inkDrawn, position(shown.bar)]).toEqual(['p2', true, '2 / 2'])
       expect(shown.provider.calls.filter((c) => c.startsWith('loadPage'))).toEqual(['loadPage p1', 'loadPage p2'])
     })
 

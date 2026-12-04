@@ -79,7 +79,7 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	es.SetJobs(jobs)
 	engine := services.NewJobEngine(map[string]int{block.CategoryAI: 1}, 1, jobs)
 	es.SetEngine(engine)
-	inkSvc := ink.NewInkService(state, notebooks, ink.NewNoteStaging(t.TempDir()), nil, holdingRadio{}, nil)
+	inkSvc := ink.NewInkService(state, notebooks, ink.NewNoteStaging(t.TempDir()), ink.NewPageLogs(notebooks), nil, holdingRadio{}, nil)
 	t.Cleanup(inkSvc.Stop)
 	nodes := editor.NewRouter(editor.NewNotesSource(ds), editor.NewChatSource(chats), ink.NewNotebooks(inkSvc))
 	sp := &sieve.ServiceProvider{

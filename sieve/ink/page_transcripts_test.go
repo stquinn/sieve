@@ -233,7 +233,8 @@ func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 		again.Attrs["createdAt"] != ready.Attrs["createdAt"] {
 		t.Errorf("transcribe again: %v, %d transcripts", again.Attrs, len(rig.transcriber.calls()))
 	}
-	restarted := NewPageTranscripts(NewInkService(nil, reopen(t, rig.st), rig.staging, nil, nil, nil), rig.images, rig.transcriber, rig.plantuml,
+	reopened := reopen(t, rig.st)
+	restarted := NewPageTranscripts(NewInkService(nil, reopened, rig.staging, NewPageLogs(reopened), nil, nil, nil), rig.images, rig.transcriber, rig.plantuml,
 		block.NewDocumentCodec(block.GlobalRegistry()), nil)
 	if err := restarted.ask(rig.uuid(), page(1)); err != nil || len(rig.transcriber.calls()) != 1 {
 		t.Errorf("after a restart: %v, %d transcripts", err, len(rig.transcriber.calls()))
@@ -259,7 +260,7 @@ func TestPageTranscripts_AKeptTranscriptReachesAnOpenNotebookAsItsPageUpdated(t 
 		name string
 		want []string
 	}{
-		{"page 1 transcribed", []string{p1 + " status=DISPATCHED image=false name=", p1 + " status=DISPATCHED image=true name=", p1 + " status=COMPLETE image=true name="}},
+		{"page 1 transcribed", []string{p1 + " status=DISPATCHED origin=true strokes=true image=false drawing=false name=", p1 + " status=DISPATCHED origin=true strokes=true image=true drawing=false name=", p1 + " status=COMPLETE origin=true strokes=true image=true drawing=false name="}},
 		{"page 1 asked again", nil},
 	} {
 		rig.transcribeAndWait(page(1))
@@ -409,6 +410,101 @@ func TestPageTranscripts_AFailedTranscriptKeepsNothingAndSaysWhy(t *testing.T) {
 	}
 }
 
+// A page in a document is transcribed nowhere but its notebook. A copy of a notebook's page, naming its
+// origin, has no job in the document: nothing is run for it held PENDING, left DISPATCHED and recovered,
+// pasted PENDING or retried, a retry is refused, and nothing is written of a job to it. A page naming no
+// origin, asked to be transcribed, fails in words a reader can act on and names no notebook. Either way
+// nothing is drawn or transcribed, and the page keeps what it has.
+func TestPageTranscripts_APageInADocumentIsTranscribedOnlyInItsNotebook(t *testing.T) {
+	const id = "0198c1a0-0001-7000-8000-0000000000d1"
+	for _, tc := range []struct {
+		name   string
+		origin bool
+		status string
+		// run does to the document uuid what the case is about, and answers the id of the page it holds.
+		run       func(t *testing.T, rig *transcriptsRig, uuid string) string
+		want      string
+		wantError string
+	}{
+		{"no origin, retried", false, block.BlockStatusComplete, func(t *testing.T, rig *transcriptsRig, uuid string) string {
+			if err := rig.editor.RetryBlockJob(uuid, id); err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}, block.BlockStatusError, TranscriptNotInNotebook},
+		{"a copy, retried", true, block.BlockStatusComplete, func(t *testing.T, rig *transcriptsRig, uuid string) string {
+			if err := rig.editor.RetryBlockJob(uuid, id); !errors.Is(err, ErrCopiedPage) {
+				t.Errorf("retry = %v, want %v", err, ErrCopiedPage)
+			}
+			return id
+		}, block.BlockStatusComplete, ""},
+		{"a copy, held PENDING", true, block.BlockStatusPending, func(t *testing.T, rig *transcriptsRig, uuid string) string {
+			rig.editor.DispatchJobIfNeeded(uuid, id)
+			return id
+		}, block.BlockStatusPending, ""},
+		{"a copy, left DISPATCHED and recovered", true, block.BlockStatusDispatched, func(t *testing.T, rig *transcriptsRig, uuid string) string {
+			rig.editor.RecoverJobs(uuid)
+			return id
+		}, block.BlockStatusPending, ""},
+		{"a copy, pasted PENDING", true, block.BlockStatusComplete, func(t *testing.T, rig *transcriptsRig, uuid string) string {
+			view := fmt.Sprintf(`{"id":%q,"origin":%q,"image":"sieve://%s/photo.png","status":"PENDING"}`,
+				id, domain.NewLeafAddress(rig.uuid(), page(1).String()).String(), uuid)
+			res := rig.editor.HandlePaste(uuid, []block.ContentEntry{{MIMEType: "sieve/" + KindInkPage, Content: view}}, block.AppendIndex)
+			if !res.IsBlock() || res.Kind != KindInkPage || res.ID == id {
+				t.Fatalf("pasted %+v", res)
+			}
+			return res.ID
+		}, block.BlockStatusPending, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+			uuid, err := rig.editor.NewDocument("Kitchen", "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			origin := ""
+			if tc.origin {
+				origin = "origin: " + domain.NewLeafAddress(rig.uuid(), page(1).String()).String() + "\n"
+			}
+			if err := rig.editor.UpdateMarkdown(uuid, "```ink-page\nid: "+id+"\nimage: sieve://"+uuid+"/photo.png\n"+origin+
+				"status: "+tc.status+"\n```"); err != nil {
+				t.Fatal(err)
+			}
+			stored := func(id string) domain.SieveBlock {
+				blocks, err := rig.editor.Blocks(uuid)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, b := range blocks {
+					if b.ID == id {
+						return b
+					}
+				}
+				t.Fatalf("the document holds no page %s", id)
+				return domain.SieveBlock{}
+			}
+			if !tc.origin {
+				if job := rig.transcripts.job(uuid, stored(id)); job == nil || job.Label != "Transcribing a page" {
+					t.Errorf("the job is %+v", job)
+				}
+			}
+			held := tc.run(t, rig, uuid)
+			rig.drained()
+			got := stored(held)
+			if got.Status() != tc.want || got.StringAttr("error") != tc.wantError ||
+				got.StringAttr(AttrPageImage) != "sieve://"+uuid+"/photo.png" || NewInkPageKind().Transcribed(&got) {
+				t.Errorf("the page is %v", got.Attrs)
+			}
+			if calls := rig.transcriber.calls(); len(calls) != 0 {
+				t.Errorf("transcribed %v", calls)
+			}
+			if active := rig.tracker.Active(); len(active) != 0 {
+				t.Errorf("jobs running %v", active)
+			}
+		})
+	}
+}
+
 // One transcript of a page runs at a time: asking again while it runs starts nothing. The job is the
 // page's, named for the note and the page, in the AI pool.
 func TestPageTranscripts_OneTranscriptOfAPageAtATime(t *testing.T) {
@@ -469,9 +565,6 @@ func TestPageTranscripts_APageIsTranscribedWhenAskedWhileAnAIIsConfigured(t *tes
 				}
 			})
 		}
-	}
-	if err := NewInkPageKind().AdmitJob(domain.SieveBlock{ID: page(1).String()}); !errors.Is(err, ErrNoTranscriber) {
-		t.Errorf("a kind with no transcripts: %v", err)
 	}
 }
 

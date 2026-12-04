@@ -53,8 +53,7 @@ const QUARANTINE = Object.freeze([
   'lens/document-editor/surfaces/wysiwyg-surface.js → ../../../shell/trigger-popover.js',
   'lens/document-editor/surfaces/wysiwyg-surface.js → ../../../shell/trigger-providers.js',
   'renderers/asset-urls.js → ../generated/protocol.js',
-  'renderers/diagram-renderer.js → ../ui/media-lightbox.js',
-  'renderers/smart-image-renderer.js → ../ui/media-lightbox.js',
+  'renderers/block-renderer.js → ../ui/media-lightbox.js',
 ])
 
 // The modules those edges drag in, transitively — the closure's forbidden half.
@@ -198,6 +197,8 @@ describe('lens/ is reachable-from nothing but contract/, renderers/ and the libr
       path.join('lens', 'document-editor', 'surfaces', 'node-views', 'ai-block-node-view.js'),
       path.join('lens', 'document-editor', 'surfaces', 'node-views', 'code-node-view.js'),
       path.join('lens', 'document-editor', 'surfaces', 'node-views', 'diagram-node-view.js'),
+      path.join('lens', 'document-editor', 'surfaces', 'node-views', 'ink-page-node-view.js'),
+      path.join('lens', 'document-editor', 'surfaces', 'node-views', 'live-renderers.js'),
       path.join('lens', 'document-editor', 'surfaces', 'node-views', 'log-node-view.js'),
       path.join('lens', 'document-editor', 'surfaces', 'node-views', 'reference-node-view.js'),
       path.join('lens', 'document-editor', 'surfaces', 'node-views', 'smart-card-node-view.js'),
@@ -222,14 +223,11 @@ describe('lens/ is reachable-from nothing but contract/, renderers/ and the libr
       path.join('lens', 'ink', 'digital-note-lens.js'),
       path.join('lens', 'ink', 'ink-lens.js'),
       path.join('lens', 'ink', 'ink-place.js'),
-      path.join('lens', 'ink', 'ink-sheet.js'),
       path.join('lens', 'ink', 'kept-in-view.js'),
       path.join('lens', 'ink', 'live-ink-lens.js'),
       path.join('lens', 'ink', 'live-surface.js'),
       path.join('lens', 'ink', 'note-pager.js'),
-      path.join('lens', 'ink', 'notebook-facts.js'),
       path.join('lens', 'ink', 'notebook-surface.js'),
-      path.join('lens', 'ink', 'plane-window.js'),
       path.join('lens', 'ink', 'tablet-opener.js'),
       path.join('lens', 'lens.js'),
       path.join('lens', 'mark-cursor.js'),

@@ -21,27 +21,37 @@ import { getBlockRenderer } from './block-renderers.js'
 import { documentAssetUrl } from './asset-urls.js'
 import { getLowlight, hastToHtml } from './highlighting.js'
 
+/**
+ * What a record view is told: where a block's open intents go, the DrawnBlocks
+ * and the InkPagePort every renderer it draws with is handed.
+ * @typedef {{open?: (uri: string, seek?: string) => void, openFile?: (uri: string) => void,
+ *   drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null,
+ *   inkPages?: import('../contract/ink-container-provider.js').InkPagePort|null}} RecordOptions
+ */
+
 export class BlockRecordView {
   /** @type {string} */ #container
   /** @type {((uri: string, seek?: string) => void)|null} */ #open
   /** @type {((uri: string) => void)|null} */ #openFile
   /** @type {import('./drawn-blocks.js').DrawnBlocks|null} */ #drawnBlocks
+  /** @type {import('../contract/ink-container-provider.js').InkPagePort|null} */ #inkPages
   /** @type {import('./block-renderer.js').BlockRenderer|null} */ #renderer = null
 
   /**
    * @param {string} [container] the uuid of the container the block lives in
-   * @param {{open?: (uri: string, seek?: string) => void, openFile?: (uri: string) => void, drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null}} [options]
+   * @param {RecordOptions} [options]
    *   `open` is told the address a drawn block asks to open, and the text it
    *   seeks there when it names one; `openFile` is told the address of a file
    *   a drawn block asks to open. Without the one a target needs, that
-   *   open is not heard. `drawnBlocks` is handed to every renderer this view
-   *   draws with.
+   *   open is not heard. `drawnBlocks` and `inkPages` are handed to every
+   *   renderer this view draws with.
    */
   constructor(container, options = {}) {
     this.#container = String(container || '')
     this.#open = typeof options.open === 'function' ? options.open : null
     this.#openFile = typeof options.openFile === 'function' ? options.openFile : null
     this.#drawnBlocks = options.drawnBlocks || null
+    this.#inkPages = options.inkPages || null
   }
 
   /**
@@ -54,7 +64,7 @@ export class BlockRecordView {
     this.destroy()
     const Renderer = getBlockRenderer(kind)
     if (!Renderer) return null
-    const renderer = new Renderer(new SieveBlock(kind, this.#resolved(attrs || {})), null, undefined, { readOnly: true, drawnBlocks: this.#drawnBlocks, container: this.#container })
+    const renderer = new Renderer(new SieveBlock(kind, this.#resolved(attrs || {})), null, undefined, { readOnly: true, drawnBlocks: this.#drawnBlocks, container: this.#container, inkPages: this.#inkPages })
     const dom = renderer.render()
     if (BlockRecordView.#writeOwnText(renderer, attrs || {})) renderer.update(renderer.block)
     this.#forwardOpen(renderer)

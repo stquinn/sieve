@@ -40,5 +40,5 @@ export class BlockLens extends AbstractEditor {
    * @param {string} _mode
    * @returns {BlockRecordSurface}
    */
-  _createSurface(_mode) { return new BlockRecordSurface(this.uuid) }
+  _createSurface(_mode) { return new BlockRecordSurface(this.uuid, this.inkPages) }
 }

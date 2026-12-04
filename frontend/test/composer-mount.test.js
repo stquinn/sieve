@@ -442,11 +442,17 @@ describe('ComposerMount — drafts by place, and Up recalling what was asked', (
 //
 // `blocksOf` is the walk's inverse: what it writes into a draft is what the
 // harvest reads back out of it, each element as it was asked, a quote, an
-// attachment and an image included; a kind a draft cannot hold is left out.
+// attachment, an image and a page included; a kind a draft cannot hold is left out.
 describe('ComposerMount.blocksOf — a question written back as a draft', () => {
   const CHAT = '0198c1a0-0000-7000-8000-0000000000c1'
   const quote = /** @type {any} */ (QuestionList.quotation(CHAT, '0198c1a0-0000-7000-8000-0000000000e1', 'the scanner trims'))
   const attachment = /** @type {any} */ (QuestionList.attachment('sieve://0198c1a0-0002-7000-8000-0000000000f1', 'Auth Design'))
+  /** A notebook's page as a question holds it, a whiteboard with its transcript. */
+  const PAGE = Object.freeze({
+    id: 'x', origin: 'sieve://0198c1a0-0003-7000-8000-0000000000a1/0198c1a0-0003-7000-8000-0000000000b1', name: 'Plans',
+    image: 'sieve://0198c1a0-0003-7000-8000-0000000000a1/page-1.png', bounds: 'unbounded', transcript_key: 'k1',
+    transcript: [{ kind: 'prose', attrs: { id: 'pt1', content: 'a handwritten line' } }],
+  })
 
   /** @param {any[]} elements @returns {any[]} the harvest of a draft holding them, ids aside */
   const roundTrip = (elements) => ComposerMount.elementsOf(new InMemoryContainerProvider({
@@ -460,6 +466,7 @@ describe('ComposerMount.blocksOf — a question written back as a draft', () => 
       [quote, { kind: 'prose', attrs: { content: 'why @Auth Design?' } }, attachment]],
     ['a smart-image, as the block it is', [{ kind: 'smart-image', attrs: { id: 'x', src: 'sieve://' + CHAT + '/image.png', status: 'COMPLETE' } }],
       [{ kind: 'smart-image', attrs: { src: 'sieve://' + CHAT + '/image.png', status: 'COMPLETE' } }]],
+    ['a notebook\'s page, as the block it is', [{ kind: 'ink-page', attrs: PAGE }], [{ kind: 'ink-page', attrs: (({ id: _id, ...attrs }) => attrs)(PAGE) }]],
     ['a kind a draft cannot hold, left out', [{ kind: 'prose', attrs: { content: 'see' } }, { kind: 'diagram', attrs: { source: 'a -> b' } }],
       [{ kind: 'prose', attrs: { content: 'see' } }]],
   ])('%s', (_name, elements, harvested) => {

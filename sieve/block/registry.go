@@ -77,11 +77,31 @@ func (r Registry) Markdown(container string, blocks []domain.SieveBlock, filter 
 	return strings.Join(parts, "\n\n")
 }
 
-// AdmitJob reports why the job of b may not be run now (JobAdmitter), or nil;
-// a kind that is no JobAdmitter refuses none.
-func (r Registry) AdmitJob(b domain.SieveBlock) error {
+// ElementContexts is each of els as its kind's ContextProvider reads it to a
+// model, in order, against doc, with its address dropped: an element is not in
+// doc's tree, so nothing resolves an address inside it, and doc is only the
+// snapshot a provider reads against. An element whose kind has no provider is
+// left out.
+func (r Registry) ElementContexts(els []*domain.SieveBlock, doc ContainerView) []AIContext {
+	out := make([]AIContext, 0, len(els))
+	for _, el := range els {
+		cp := GetContextProvider(el.Kind)
+		if cp == nil {
+			logger.Warn("block: no context provider registered for element kind", "kind", el.Kind)
+			continue
+		}
+		ctx := cp.BuildContext(*el, doc, map[string]bool{})
+		ctx.Addresses = nil
+		out = append(out, ctx.OfKind(el.Kind))
+	}
+	return out
+}
+
+// AdmitJob reports why the job of b, held in container, may not be run now
+// (JobAdmitter), or nil; a kind that is no JobAdmitter refuses none.
+func (r Registry) AdmitJob(container string, b domain.SieveBlock) error {
 	if admitter, ok := r.Get(b.Kind).(JobAdmitter); ok {
-		return admitter.AdmitJob(b)
+		return admitter.AdmitJob(container, b)
 	}
 	return nil
 }

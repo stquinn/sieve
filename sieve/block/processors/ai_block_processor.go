@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"sieve/ident"
-	"sieve/logger"
 	"sieve/sieve/ai"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
@@ -179,7 +178,7 @@ func (p *AIBlockProcessor) proseElements(spans ...string) domain.Elements {
 // through the same per-kind AI seam the question body renders through — so an
 // answer composed of any kind reads to a model the way that kind reads.
 func (p *AIBlockProcessor) answerText(blk domain.SieveBlock, doc block.ContainerView) string {
-	return strings.TrimSpace(block.MergeContexts(p.elementContexts(p.answerElements(blk), doc)).Content)
+	return strings.TrimSpace(block.MergeContexts(block.GlobalRegistry().ElementContexts(p.answerElements(blk), doc)).Content)
 }
 
 // aiBlockLabel is the in-flight status label for an ai-block job.
@@ -243,7 +242,7 @@ func (p *AIBlockProcessor) localFocus(t questionTargets, doc block.ContainerView
 		}
 	}
 	var focus []block.Tag
-	for _, tag := range block.MergeContexts(p.elementContexts(local, doc)).Tags {
+	for _, tag := range block.MergeContexts(block.GlobalRegistry().ElementContexts(local, doc)).Tags {
 		if tag.Label == block.FocusTag {
 			focus = append(focus, tag)
 		}
@@ -401,37 +400,11 @@ func (t questionTargets) shown(doc block.ContainerView) questionTargets {
 	return out
 }
 
-// elementContexts renders elements through the registered per-kind AI seam, in
-// list order — the ONE way an element becomes prompt text, so a question or a
-// target composed of any kind reads the way that kind reads to a model.
-//
-// THE ADDRESS HEADER IS DROPPED. A provider names the block it renders, and an
-// element is not in the document tree: nothing resolves its address, so
-// publishing one would hand the model a coordinate that names nothing. What a reference element IS reachable
-// by — its address — the reference kind already renders as a trailer.
-//
-// doc is forwarded to each provider as the snapshot it renders against; an
-// element is not in that tree, so a provider resolving ids finds nothing there.
-func (p *AIBlockProcessor) elementContexts(els []*domain.SieveBlock, doc block.ContainerView) []block.AIContext {
-	out := make([]block.AIContext, 0, len(els))
-	for _, el := range els {
-		cp := block.GetContextProvider(el.Kind)
-		if cp == nil {
-			logger.Warn("ai-block: no provider registered for element kind", "kind", el.Kind)
-			continue
-		}
-		ctx := cp.BuildContext(*el, doc, map[string]bool{})
-		ctx.Addresses = nil
-		out = append(out, ctx.OfKind(el.Kind))
-	}
-	return out
-}
-
 // questionText renders the body slot: the merged CONTENT of its elements. A
 // trailer is dropped with it — it belongs to the block it was extracted from,
 // not to the question asking about that block.
 func (p *AIBlockProcessor) questionText(body []*domain.SieveBlock, doc block.ContainerView) string {
-	return block.MergeContexts(p.elementContexts(body, doc)).Content
+	return block.MergeContexts(block.GlobalRegistry().ElementContexts(body, doc)).Content
 }
 
 // BuildContext returns a Q&A summary for when this block appears in another block's
@@ -556,7 +529,7 @@ func (p *AIBlockProcessor) buildTargets(w chainWalk, doc block.ContainerView) st
 	for _, id := range w.local {
 		ctxs = append(ctxs, block.BuildContextForID(id, doc, map[string]bool{}, noSelfKind))
 	}
-	ctxs = append(ctxs, p.elementContexts(w.foreign, doc)...)
+	ctxs = append(ctxs, block.GlobalRegistry().ElementContexts(w.foreign, doc)...)
 	return ctxs.Blocks()
 }
 

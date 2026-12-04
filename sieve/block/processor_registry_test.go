@@ -572,6 +572,10 @@ func TestRegistry_HeldAssets(t *testing.T) {
 		{"remote URL", domain.SieveBlock{Kind: "smart-card", Attrs: map[string]interface{}{"image": "https://example.com/x.png"}}, nil},
 		{"a notebook's source, absolute", domain.SieveBlock{Kind: "digital-note", Attrs: map[string]interface{}{"source": own + "strokes.jsonl"}}, []string{"strokes.jsonl"}},
 		{"a code block's source, a bare word", domain.SieveBlock{Kind: "code", Attrs: map[string]interface{}{"source": "strokes.jsonl"}}, nil},
+		{"an ink page's drawing, absolute", domain.SieveBlock{Kind: "ink-page", Attrs: map[string]interface{}{"drawing": own + "drawing-p-k.svg"}}, []string{"drawing-p-k.svg"}},
+		{"a drawing that is no address", domain.SieveBlock{Kind: "ink-page", Attrs: map[string]interface{}{"drawing": "/drawing-p-k.svg"}}, nil},
+		{"an ink page's log, absolute", domain.SieveBlock{Kind: "ink-page", Attrs: map[string]interface{}{"strokes": own + "strokes-p.jsonl"}}, []string{"strokes-p.jsonl"}},
+		{"an ink page's origin, a block's address", domain.SieveBlock{Kind: "ink-page", Attrs: map[string]interface{}{"origin": own + "019a0000-0000-7000-8000-000000000011"}}, nil},
 		{"a code block's source, a relative path", domain.SieveBlock{Kind: "code", Attrs: map[string]interface{}{"source": "/etc/hosts"}}, nil},
 		{"an element's image", parentBlock("fk-parent", element("smart-image", map[string]interface{}{"src": own + "answer.png"})), []string{"answer.png"}},
 	}
@@ -581,6 +585,37 @@ func TestRegistry_HeldAssets(t *testing.T) {
 				t.Errorf("HeldAssets = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// fakeSayingProc is a kind whose context is its `content` attr, headed by its
+// address and carrying it again as its focus.
+type fakeSayingProc struct{ fakeProc }
+
+func (fakeSayingProc) BuildContext(blk domain.SieveBlock, doc ContainerView, _ map[string]bool) AIContext {
+	ctx := doc.NodeContext(blk.ID, blk.StringAttr("content"))
+	ctx.Tags = []Tag{{Label: FocusTag, Values: []string{blk.StringAttr("content")}}}
+	return ctx
+}
+
+// ElementContexts reads each element as its kind reads it, in order, without the
+// address its provider heads it with and with its tags, of its own kind; an
+// element of a kind with no provider is left out.
+func TestRegistry_ElementContexts(t *testing.T) {
+	RegisterProcessor(&fakeSayingProc{fakeProc{FencedDeserializer: FencedDeserializer{Kind: "fk-saying"}}})
+	t.Cleanup(func() { UnregisterProcessor("fk-saying") })
+	els := []*domain.SieveBlock{
+		{ID: "e1", Kind: "fk-saying", Attrs: map[string]interface{}{"content": "first"}},
+		{ID: "e2", Kind: "fk-unregistered", Attrs: map[string]interface{}{"content": "lost"}},
+		{ID: "e3", Kind: "fk-saying", Attrs: map[string]interface{}{"content": "second"}},
+	}
+	got := GlobalRegistry().ElementContexts(els, DocView{ContainerAddressing: ContainerAddressing{UUID: elemDocUUID}})
+	want := []AIContext{
+		{Kind: "fk-saying", Content: "first", Tags: []Tag{{Label: FocusTag, Values: []string{"first"}}}},
+		{Kind: "fk-saying", Content: "second", Tags: []Tag{{Label: FocusTag, Values: []string{"second"}}}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ElementContexts = %+v, want %+v", got, want)
 	}
 }
 

@@ -13,7 +13,6 @@ import { BlockRenderer } from './block-renderer.js'
 import { smartImageStyles } from './smart-image-renderer.styles.js'
 import { StatusBadge } from './status-badge.js'
 import { expandButton } from './header-bar.js'
-import { expandBlock } from '../ui/media-lightbox.js'
 import { resolveImageSrc } from './asset-urls.js'
 import { registerBlockRenderer } from './block-kinds.js'
 import { TextHighlights } from './text-highlights.js'
@@ -154,11 +153,6 @@ export class SmartImageRenderer extends BlockRenderer {
   }
 
   /** @override */
-  expand() {
-    const spec = this.expandContent()
-    if (spec) expandBlock(spec)
-  }
-
   /** @param {SmartImagePayload} payload @returns {string} */
   #resolvedSrc(payload) {
     const raw = (payload.src || '').trim()

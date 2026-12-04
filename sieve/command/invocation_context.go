@@ -123,12 +123,12 @@ func (inv *InvocationContext) Operand(cmd string) (content string, scope Scope, 
 	desc, err := inv.Resolve()
 	if err != nil {
 		if errors.Is(err, domain.ErrNodeNotFound) {
-			return "", "", fmt.Errorf("/%s: this has nothing to read yet", cmd)
+			return "", "", inv.nothingToRead(cmd, nil)
 		}
 		return "", "", fmt.Errorf("/%s: %w", cmd, err)
 	}
 	if strings.TrimSpace(desc.Body) == "" {
-		return "", "", fmt.Errorf("/%s: this has nothing to read yet", cmd)
+		return "", "", inv.nothingToRead(cmd, desc)
 	}
 	return desc.Body, ScopeContainer, nil
 }
@@ -147,14 +147,26 @@ func (inv *InvocationContext) PromptContent(cmd string) (string, error) {
 	desc, err := inv.Resolve()
 	if err != nil {
 		if errors.Is(err, domain.ErrNodeNotFound) {
-			return "", fmt.Errorf("/%s: this has nothing to read yet", cmd)
+			return "", inv.nothingToRead(cmd, nil)
 		}
 		return "", fmt.Errorf("/%s: %w", cmd, err)
 	}
 	if strings.TrimSpace(desc.Body) == "" {
-		return "", fmt.Errorf("/%s: this has nothing to read yet", cmd)
+		return "", inv.nothingToRead(cmd, desc)
 	}
 	return desc.Body, nil
+}
+
+// nothingToRead is cmd's refusal of read, which has nothing to read: "this has
+// nothing to read yet", followed by read's summary when it has one, so the
+// refusal says what read is; read is nil when nothing was resolved.
+func (inv *InvocationContext) nothingToRead(cmd string, read *domain.NodeDescriptor) error {
+	if read != nil {
+		if summary := strings.TrimSpace(read.Summary); summary != "" {
+			return fmt.Errorf("/%s: this has nothing to read yet: %s", cmd, summary)
+		}
+	}
+	return fmt.Errorf("/%s: this has nothing to read yet", cmd)
 }
 
 // ScopeNote returns a parenthetical byte and word count for scope formatting.

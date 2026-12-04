@@ -57,9 +57,9 @@ func (n *Notebooks) Search(c domain.SearchCriteria) []domain.Candidate {
 // notebook's (block.ContainerLeaves.ContainerNode), carrying, as its body, its pages read as one
 // markdown text (block.Registry.Markdown), each page as its transcript. A leaf names a page, by its
 // id, or a file kept beside the notebook, as block.ContainerLeaves looks it up; a page is titled
-// what its notebook calls it (domain.Notebook.PageName). The notebook's own
-// uuid is no leaf of it. A notebook keeps no version a reader can name. A notebook whose content file will not parse is an error other than
-// domain.ErrNodeNotFound.
+// what its notebook calls it (domain.Notebook.PageName) and summarised by pageSummary. The
+// notebook's own uuid is no leaf of it. A notebook keeps no version a reader can name. A notebook
+// whose content file will not parse is an error other than domain.ErrNodeNotFound.
 func (n *Notebooks) Resolve(addr domain.Address) (domain.NodeDescriptor, error) {
 	nb, err := n.svc.notebooks.Load(addr.Container)
 	if errors.Is(err, domain.ErrNotNotebook) {
@@ -75,14 +75,29 @@ func (n *Notebooks) Resolve(addr domain.Address) (domain.NodeDescriptor, error) 
 	leaves := block.NewContainerLeaves(addr, nb.Storable(), pages)
 	if !addr.IsContainer() {
 		node, err := leaves.Resolve()
-		if name, ok := nb.PageName(node.ID); ok && err == nil {
-			node.Title = name
+		if err != nil {
+			return node, err
 		}
-		return node, err
+		if page, ok := nb.Page(node.ID); ok && node.Kind == KindInkPage {
+			node.Title, _ = nb.PageName(page.ID)
+			node.Summary = n.pageSummary(nb, page)
+		}
+		return node, nil
 	}
 	node := leaves.ContainerNode(nb)
 	node.Body = block.GlobalRegistry().Markdown(nb.UUID(), pages, nil, nil)
 	return node, nil
+}
+
+// pageSummary is what page of nb is and where it is from (domain.Notebook.PageOrigin), then what
+// is to be said of its transcript (InkPageKind.TranscriptState). It is made at each resolve and
+// stored nowhere.
+func (n *Notebooks) pageSummary(nb *domain.Notebook, page domain.SieveBlock) string {
+	origin, _ := nb.PageOrigin(page.ID)
+	if state := NewInkPageKind().TranscriptState(&page); state != "" {
+		return origin + " " + state
+	}
+	return origin
 }
 
 // searchNotebooks is every notebook held that c asks for, ordered by name: matched on its name

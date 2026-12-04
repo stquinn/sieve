@@ -153,7 +153,7 @@ func newInkWireOver(t *testing.T, records []link.Record, st store.Store) *inkWir
 	if err := sp.State.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	sp.Ink = ink.NewInkService(sp.State, sp.Notebooks, ink.NewNoteStaging(t.TempDir()), nil, radio.NewTCP(listener.Addr().String(), "companion"), nil)
+	sp.Ink = ink.NewInkService(sp.State, sp.Notebooks, ink.NewNoteStaging(t.TempDir()), ink.NewPageLogs(sp.Notebooks), nil, radio.NewTCP(listener.Addr().String(), "companion"), nil)
 	t.Cleanup(sp.Ink.Stop)
 	sp.Nodes = editor.NewRouter(ink.NewNotebooks(sp.Ink), sp.Ink.LiveView())
 	sp.Editor.SetNodes(sp.Nodes)
@@ -1025,7 +1025,7 @@ func TestWS_InkOpenOnTablet_AnswersWithWhatCameOfIt(t *testing.T) {
 			w.companion.SetOpenNoteAnswer(c.answer)
 			w.sp.Ink = ours
 			if c.connect != "" && c.connect != "companion" {
-				w.sp.Ink = ink.NewInkService(w.sp.State, w.sp.Notebooks, ink.NewNoteStaging(t.TempDir()), nil, radio.NewTCP(w.addr, c.connect), nil)
+				w.sp.Ink = ink.NewInkService(w.sp.State, w.sp.Notebooks, ink.NewNoteStaging(t.TempDir()), ink.NewPageLogs(w.sp.Notebooks), nil, radio.NewTCP(w.addr, c.connect), nil)
 			}
 			if c.connect != "" {
 				if err := w.sp.Ink.Start(); err != nil {
@@ -1552,7 +1552,8 @@ func TestInkDelete_IsRefusedWhileTheTabletOffersTheNotebook(t *testing.T) {
 }
 
 // A page asked by a view that names its renderer is answered with the drawing that renderer kept
-// of it while the note stands as it did when the drawing was made, and with the page otherwise.
+// of it while the note stands as it did when the drawing was made, and with the page otherwise. A
+// drawing kept is named in its page as drawing-{page}-{key}.svg.
 func TestWS_InkPage_AnswersWithTheDrawingKeptWhileTheNoteStands(t *testing.T) {
 	records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
 	w := newInkWire(t, records)
@@ -1587,6 +1588,17 @@ func TestWS_InkPage_AnswersWithTheDrawingKeptWhileTheNoteStands(t *testing.T) {
 	}
 
 	keep(key, drawing(key, "2"))
+	named := func(key string) {
+		t.Helper()
+		nb, err := w.sp.Notebooks.Load(w.container())
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := domain.NewLeafAddress(w.container(), "drawing-"+inkPage1.String()+"-"+key+".svg").String()
+		if pg, _ := nb.Page(inkPage1.String()); pg.StringAttr(ink.AttrPageDrawing) != want {
+			t.Errorf("the page names the drawing %q, want %q", pg.StringAttr(ink.AttrPageDrawing), want)
+		}
+	}
 	for _, tc := range []struct {
 		name, renderer string
 		kept           bool
@@ -1606,6 +1618,7 @@ func TestWS_InkPage_AnswersWithTheDrawingKeptWhileTheNoteStands(t *testing.T) {
 			t.Errorf("%s: drawing %v, page %v", tc.name, a["drawing"], a["page"] != nil)
 		}
 	}
+	named(key)
 
 	all := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)), inkStrokeAdd(inkPage1, inkStroke(2)))
 	w.session(all)
@@ -1621,6 +1634,7 @@ func TestWS_InkPage_AnswersWithTheDrawingKeptWhileTheNoteStands(t *testing.T) {
 	if a := ask("2"); a["drawing"] != drawing(movedKey, "2") {
 		t.Fatalf("the drawing kept after the note changed: %v", a["drawing"])
 	}
+	named(movedKey)
 	c.Close()
 	waitFor(t, func() bool { return !w.holds(w.container()) }, "the note to be released")
 	c = dialWS(t, w.srv, w.container())
@@ -1662,7 +1676,8 @@ func TestWS_InkPage_AnswersWithTheDrawingKeptWhileTheNoteStands(t *testing.T) {
 }
 
 // A notebook opens as its pages in its order, any number of them, none included: the load answer names the
-// notebook's own kind and carries its .meta, its facts among it.
+// notebook's own kind and carries its .meta, its facts among it; each page names its origin in the
+// notebook and its own log, which the session kept.
 func TestWS_Load_ANotebookOpensAsItsPages(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -1691,6 +1706,17 @@ func TestWS_Load_ANotebookOpensAsItsPages(t *testing.T) {
 					t.Errorf("a block of kind %v", blk["kind"])
 				}
 				pages = append(pages, fmt.Sprint(blk["id"]))
+				attrs, _ := blk["attrs"].(map[string]interface{})
+				log := "strokes-" + fmt.Sprint(blk["id"]) + ".jsonl"
+				if attrs[ink.AttrPageOrigin] != domain.NewLeafAddress(w.container(), fmt.Sprint(blk["id"])).String() ||
+					attrs[ink.AttrPageStrokes] != domain.NewLeafAddress(w.container(), log).String() {
+					t.Errorf("page %v names origin %v and log %v", blk["id"], attrs[ink.AttrPageOrigin], attrs[ink.AttrPageStrokes])
+				}
+				if nb, err := w.sp.Notebooks.Load(w.container()); err != nil {
+					t.Fatal(err)
+				} else if _, err := w.sp.Notebooks.LoadAsset(nb, log); err != nil {
+					t.Errorf("page %v has no log: %v", blk["id"], err)
+				}
 			}
 			meta, _ := reply["meta"].(map[string]interface{})
 			if reply["kind"] != string(ink.KindDigitalNote) || reply["uuid"] != w.container() || !slices.Equal(pages, tc.pages) ||

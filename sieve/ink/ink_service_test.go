@@ -25,6 +25,7 @@ import (
 	"sieve/sieve/ink/radio"
 	"sieve/sieve/protocol"
 	"sieve/sieve/services"
+	"sieve/store"
 	"sieve/store/filestore"
 )
 
@@ -161,7 +162,7 @@ func (rig *inkRig) newService() *InkService {
 	rig.svcStore = reopenStore(rig.t, rig.st)
 	notebooks := notebooksOver(rig.t, rig.svcStore)
 	notebooks.SetEvents(rig)
-	svc := NewInkService(rig.state, notebooks, rig.staging, rig.jobs.tracker, rig.radio, rig)
+	svc := NewInkService(rig.state, notebooks, rig.staging, NewPageLogs(notebooks), rig.jobs.tracker, rig.radio, rig)
 	svc.redial.base = 10 * time.Millisecond
 	rig.t.Cleanup(svc.Stop)
 	return svc
@@ -313,7 +314,7 @@ func TestInkService_ASessionLandsNotesAndStatusListsThem(t *testing.T) {
 func TestInkService_MarksWhatTheTabletNoLongerOffersAndDeletesSievesCopyOnlyWhereItStays(t *testing.T) {
 	records := inkLog()
 	rig := newInkRig(t, records)
-	board := NewNoteReplicas(rig.notebooks, rig.staging, companionID)
+	board := NewNoteReplicas(rig.notebooks, rig.staging, NewPageLogs(rig.notebooks), companionID)
 	opened, err := board.Open(testID(0xb0))
 	if err != nil {
 		t.Fatal(err)
@@ -429,7 +430,7 @@ func TestInkService_AListingDuringStatusIsNoRace(t *testing.T) {
 func TestInkService_StatusShowsAnOpenNoteAsItsReplicaStands(t *testing.T) {
 	rig := newInkRig(t, nil)
 	records := strokesLog(3)
-	replicas := NewNoteReplicas(rig.notebooks, rig.staging, companionID)
+	replicas := NewNoteReplicas(rig.notebooks, rig.staging, NewPageLogs(rig.notebooks), companionID)
 	opened, err := replicas.Open(noteID)
 	if err != nil {
 		t.Fatal(err)
@@ -1175,13 +1176,110 @@ func TestInkService_ExportsAHeldPageInTheExportShape(t *testing.T) {
 	}
 }
 
-// logsFunc is a noteLogs that answers with a function, knows no seq a log stands at, and rewinds
-// nothing.
+// logsFunc is a noteLogs that answers with a function, which it also calls to find that a
+// container is a note, keeps no page's log, knows no seq a log stands at, and rewinds nothing.
 type logsFunc func(uuid string) ([]byte, error)
 
-func (f logsFunc) noteLog(uuid string) ([]byte, error) { return f(uuid) }
-func (f logsFunc) stands(string) (uint32, bool)        { return 0, false }
-func (f logsFunc) rewind(string) error                 { return nil }
+func (f logsFunc) noteLog(uuid string) ([]byte, error)         { return f(uuid) }
+func (f logsFunc) pageLog(string, link.ID) (pageLogRead, bool) { return pageLogRead{}, false }
+func (f logsFunc) stands(string) (uint32, bool)                { return 0, false }
+func (f logsFunc) rewind(string) error                         { return nil }
+func (f logsFunc) exists(uuid string) error                    { _, err := f(uuid); return err }
+
+// wholeLogs is the noteLogs of an InkService that keeps no page's log, so every page is answered
+// from the whole log.
+type wholeLogs struct{ *InkService }
+
+func (wholeLogs) pageLog(string, link.ID) (pageLogRead, bool) { return pageLogRead{}, false }
+
+// logReadsStore is a store that counts the reads of every notebook's log.
+type logReadsStore struct {
+	store.Store
+	reads atomic.Int32
+}
+
+func (s *logReadsStore) LoadAsset(category store.Category, uuid, key string) (store.AssetStorable, error) {
+	asset, err := s.Store.LoadAsset(category, uuid, key)
+	if err != nil || key != StrokesKey {
+		return asset, err
+	}
+	return logReadsAsset{AssetStorable: asset, reads: &s.reads}, nil
+}
+
+// logReadsAsset is a notebook's log whose every read is counted.
+type logReadsAsset struct {
+	store.AssetStorable
+	reads *atomic.Int32
+}
+
+func (a logReadsAsset) Body() []byte {
+	a.reads.Add(1)
+	return a.AssetStorable.Body()
+}
+
+// pageLogRig is a note synced from records, as a Sieve started again over its disk holds it: a
+// service over a store counting the reads of the note's log, with its page logs brought to that
+// log when brought, and replicas of the companion's notes that keep every append in their queue
+// until they end.
+type pageLogRig struct {
+	*inkRig
+	reads   *logReadsStore
+	counted *InkService
+	session *NoteReplicas
+	uuid    string
+}
+
+func newPageLogRig(t *testing.T, records []link.Record, brought bool) *pageLogRig {
+	t.Helper()
+	rig := &pageLogRig{inkRig: newInkRig(t, records)}
+	if err := rig.sync(); err != nil {
+		t.Fatal(err)
+	}
+	rig.uuid = rig.notebook().UUID()
+	rig.reads = &logReadsStore{Store: reopenStore(t, rig.st)}
+	notebooks, err := services.NewNotebookService(rig.reads, block.NewNotebookCodec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := NewPageLogs(notebooks)
+	if brought {
+		logs.Reconcile()
+	}
+	rig.counted = NewInkService(rig.state, notebooks, rig.staging, logs, nil, nil, nil)
+	rig.session = NewNoteReplicas(notebooks, rig.staging, logs, companionID)
+	rig.session.flushBytes, rig.session.flushAfter = 1<<30, time.Hour
+	t.Cleanup(func() { _ = rig.session.End() })
+	return rig
+}
+
+// replica is the note's replica, open in a session of the counted service.
+func (rig *pageLogRig) replica() *NoteReplica {
+	rig.t.Helper()
+	opened, err := rig.session.Open(noteID)
+	if err != nil {
+		rig.t.Fatal(err)
+	}
+	rig.counted.mu.Lock()
+	rig.counted.run = &sessionRun{replicas: rig.session, link: namedLink{identity: companionID}}
+	rig.counted.mu.Unlock()
+	return opened.(*NoteReplica)
+}
+
+// follow appends records to the note's replica, numbered on from its cursor.
+func (rig *pageLogRig) follow(records ...link.Record) {
+	rig.t.Helper()
+	r := rig.replica()
+	for _, rec := range records {
+		rec.Seq = r.Cursor().Seq + 1
+		body, err := rec.Body()
+		if err == nil {
+			err = r.Append(rec, body)
+		}
+		if err != nil {
+			rig.t.Fatalf("Append seq %d: %v", rec.Seq, err)
+		}
+	}
+}
 
 // standingLogs is a noteLogs over one log known to stand at at, counting the rewinds asked of it.
 type standingLogs struct {
@@ -1196,6 +1294,9 @@ func (l *standingLogs) noteLog(string) ([]byte, error) {
 	defer l.mu.Unlock()
 	return l.log, nil
 }
+
+func (l *standingLogs) pageLog(string, link.ID) (pageLogRead, bool) { return pageLogRead{}, false }
+func (l *standingLogs) exists(string) error                         { return nil }
 
 func (l *standingLogs) stands(string) (uint32, bool) {
 	l.mu.Lock()
@@ -1665,6 +1766,162 @@ func TestOpenNotes_EveryHolderTakesEachChangeOnceAtItsOwnSeq(t *testing.T) {
 	}
 }
 
+// A page answered from its own log is answered exactly as the whole log answers it — the same seq,
+// key, export or drawing, and error — after which the note keeps a drawing of any page it holds and
+// takes the next record as a replayed one does; and it reads nothing of the notebook's log. Where
+// the page's log cannot be shown to stand where the whole log does, the page is answered from the
+// whole log.
+func TestOpenNotes_AnswerAPageFromItsOwnLogAsTheWholeLogDoes(t *testing.T) {
+	stored := logOf(header("Ideas"), pageAdd(page(1), 0, ruled, link.BoundsFixed), strokeAdd(page(1), stroke(1)),
+		pageAdd(page(2), 1, nil, link.BoundsFixed), strokeAdd(page(2), stroke(2), offSheet), noteProperty("x.later", "a"),
+		pageRemove(page(2)), strokeAdd(page(1), stroke(3)), pageAdd(page(2), 1, nil, link.BoundsFixed), strokeAdd(page(2), stroke(4)))
+	rewind := func(seq uint32, follow bool) func(*testing.T, *pageLogRig) {
+		return func(t *testing.T, rig *pageLogRig) {
+			r := rig.replica()
+			if err := r.Rewind(seq); err != nil {
+				t.Fatal(err)
+			}
+			if follow {
+				if err := r.Begin(seq); err != nil {
+					t.Fatal(err)
+				}
+				rig.follow(strokeAdd(page(1), stroke(5)))
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name      string
+		unbrought bool
+		setup     func(*testing.T, *pageLogRig)
+		// drawn is how many records of the log a drawing of page(1) was kept at; 0 keeps none.
+		drawn       int
+		fromPageLog bool
+	}{
+		{name: "from the stored log", fromPageLog: true},
+		{name: "with a stroke on the page unwritten", fromPageLog: true,
+			setup: func(_ *testing.T, rig *pageLogRig) { rig.follow(strokeAdd(page(1), stroke(5))) }},
+		{name: "with a stroke on another page unwritten", fromPageLog: true,
+			setup: func(_ *testing.T, rig *pageLogRig) { rig.follow(strokeAdd(page(2), stroke(5))) }},
+		{name: "with strokes unwritten after a note-level record", fromPageLog: true, setup: func(_ *testing.T, rig *pageLogRig) {
+			rig.follow(noteProperty("x.later", "b"), strokeAdd(page(1), stroke(5)), strokeRemove(page(2), stroke(4)))
+		}},
+		{name: "with the page removed and added back", fromPageLog: true, setup: func(_ *testing.T, rig *pageLogRig) {
+			rig.follow(pageRemove(page(1)), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(5)))
+		}},
+		{name: "after a rewind", fromPageLog: true, setup: rewind(8, true)},
+		{name: "with a drawing kept at the key the log stands at", drawn: len(stored), fromPageLog: true},
+		{name: "before the page logs are brought", unbrought: true},
+		{name: "with the page's log missing", setup: func(t *testing.T, rig *pageLogRig) {
+			nb, err := rig.counted.notebooks.Load(rig.uuid)
+			if err == nil {
+				err = rig.counted.notebooks.DeleteAsset(nb, pageLogName(page(1)))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "with the stored log written past the page logs", setup: func(t *testing.T, rig *pageLogRig) {
+			nb, err := rig.counted.notebooks.Load(rig.uuid)
+			if err == nil {
+				added := strokeAdd(page(1), stroke(5))
+				added.Seq = uint32(len(stored) + 1)
+				_, err = rig.counted.notebooks.AppendAsset(nb, StrokesKey, jsonlOf(t, []link.Record{added}))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "while a rewind is in progress", setup: rewind(8, false)},
+		{name: "while the note catches up", setup: func(t *testing.T, rig *pageLogRig) {
+			if err := rig.replica().Begin(uint32(len(stored) + 2)); err != nil {
+				t.Fatal(err)
+			}
+			rig.follow(strokeAdd(page(1), stroke(5)))
+		}},
+		{name: "with a drawing kept before the strokes that follow", drawn: len(stored),
+			setup: func(_ *testing.T, rig *pageLogRig) { rig.follow(strokeAdd(page(1), stroke(5))) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newPageLogRig(t, stored, !tc.unbrought)
+			if tc.setup != nil {
+				tc.setup(t, rig)
+			}
+			log, err := rig.counted.noteLog(rig.uuid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var kept func() ([]byte, string)
+			if tc.drawn > 0 {
+				drawnAt := bytes.SplitAfterN(log, []byte("\n"), tc.drawn+1)
+				length := len(log) - len(drawnAt[tc.drawn])
+				key := logKey{sum: sha256.Sum256(log[:length]), length: length, seq: uint32(tc.drawn)}.String()
+				kept = func() ([]byte, string) { return []byte("<svg/>"), key }
+			}
+			type answered struct {
+				Answer  PageAnswer
+				Changes []string
+				Err     string
+			}
+			ask := func(notes *OpenNotes, p link.ID, kept func() ([]byte, string)) answered {
+				var got answered
+				note, err := notes.Open(rig.uuid, "socket")
+				if err == nil {
+					err = note.AnswerPage(p, kept, func(a PageAnswer) error { got.Answer = a; return nil }, func(c StrokeChange) {
+						got.Changes = append(got.Changes, fmt.Sprint(c.Seq, c.Page))
+					})
+				}
+				if err != nil {
+					got.Err = err.Error()
+				}
+				return got
+			}
+			byPage, whole := NewOpenNotes(rig.counted), &OpenNotes{logs: wholeLogs{rig.counted}, notes: map[string]*OpenNote{}}
+			var present []link.ID
+			for _, p := range ReadStrokeBasedNote(rig.uuid, log).Pages() {
+				present = append(present, p.ID)
+			}
+			var at PageAnswer
+			for i, p := range append(slices.Clone(present), page(9)) {
+				drawing := kept
+				if p != page(1) {
+					drawing = nil
+				}
+				rig.reads.reads.Store(0)
+				got := ask(byPage, p, drawing)
+				reads := rig.reads.reads.Load()
+				want := ask(whole, p, drawing)
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("page %s answered %+v, the whole log answers %+v", p, got, want)
+				}
+				if tc.fromPageLog && p != page(9) && reads != 0 {
+					t.Errorf("page %s read the notebook's log %d times", p, reads)
+				}
+				if i == 0 && !tc.fromPageLog && reads == 0 {
+					t.Errorf("page %s was answered without the notebook's log", p)
+				}
+				if want.Err == "" {
+					at = want.Answer
+				}
+			}
+			for _, p := range present {
+				rig.reads.reads.Store(0)
+				if got, want := byPage.WhileAt(rig.uuid, at.Key, p, func() {}), whole.WhileAt(rig.uuid, at.Key, p, func() {}); got != want {
+					t.Errorf("a drawing of page %s at %s: kept %t, the whole log keeps %t", p, at.Key, got, want)
+				}
+			}
+			next := strokeAdd(page(1), stroke(9))
+			next.Seq = at.Seq + 1
+			var changes [2][]string
+			for i, notes := range []*OpenNotes{byPage, whole} {
+				notes.Commit(rig.uuid, next, func(_ []string, c StrokeChange) { changes[i] = append(changes[i], fmt.Sprint(c.Seq, c.Page)) })
+			}
+			if !slices.Equal(changes[0], changes[1]) || len(changes[0]) != 1 {
+				t.Errorf("the next record handed out %v, the whole log hands out %v", changes[0], changes[1])
+			}
+		})
+	}
+}
+
 // graceTimer is the Live view's clock, moved by the test: every grace asked for waits until the
 // test lets the time pass, and passing calls even a grace stopped since, as a timer whose stop
 // raced its firing does.
@@ -2122,16 +2379,23 @@ func notebookRouter(t *testing.T) (*editor.Router, *imagesRig) {
 // notebookRouterPages are the attrs of each page of the notebookRouter rig's notebook uuid, the
 // first naming its image by the asset key image.
 func notebookRouterPages(uuid, image string) []map[string]interface{} {
+	placed := func(p link.ID, attrs map[string]interface{}) map[string]interface{} {
+		attrs[AttrPageOrigin] = domain.NewLeafAddress(uuid, p.String()).String()
+		attrs[AttrPageStrokes] = domain.NewLeafAddress(uuid, pageLogName(p)).String()
+		return attrs
+	}
 	return []map[string]interface{}{
-		{"bounds": "fixed", "id": page(1).String(), "image": domain.NewLeafAddress(uuid, image).String(), "name": "Plans", "template": nil},
-		{"bounds": "fixed", "id": page(2).String(), "template": nil},
+		placed(page(1), map[string]interface{}{"bounds": "fixed", "id": page(1).String(), "image": domain.NewLeafAddress(uuid, image).String(), "name": "Plans", "template": nil}),
+		placed(page(2), map[string]interface{}{"bounds": "fixed", "id": page(2).String(), "template": nil}),
 	}
 }
 
 // Through the Router a whole notebook is the notebook: of its kind, called by its tablet's title,
 // with no Attrs, as a chat has none, its Assets every asset it owns in key order. A page
-// is its block, titled what its notebook calls it, its Attrs the page's own; the strokes log is an asset, its Path and Bytes
-// its file's. A leaf it holds nothing by, a leaf naming the notebook itself, which has no root block,
+// is its block, titled what its notebook calls it, summarised by its place in the notebook and the
+// notebook's name and then by the state of its transcript, its Attrs the page's own and its Assets
+// its image, its own log and, once one is kept, its drawing, but never its origin, which names the
+// page itself; the strokes log is an asset, its Path and Bytes its file's. A leaf it holds nothing by, a leaf naming the notebook itself, which has no root block,
 // and any pinned version, is domain.ErrNodeNotFound.
 func TestNotebooks_ResolveThroughTheRouter(t *testing.T) {
 	router, rig := notebookRouter(t)
@@ -2148,11 +2412,12 @@ func TestNotebooks_ResolveThroughTheRouter(t *testing.T) {
 		want domain.NodeDescriptor
 	}{
 		{"the notebook", domain.NewContainerAddress(uuid), domain.NodeDescriptor{ID: uuid, Kind: string(KindDigitalNote), Title: "Ideas", Root: root,
-			Assets: []domain.NodeAsset{asset(image), asset(StrokesKey)}}},
-		{"a named page", domain.NewLeafAddress(uuid, page(1).String()), domain.NodeDescriptor{ID: page(1).String(), Kind: KindInkPage, Title: "Page 1 - Plans", Root: root,
-			Attrs: pages[0]}},
-		{"a page", domain.NewLeafAddress(uuid, page(2).String()), domain.NodeDescriptor{ID: page(2).String(), Kind: KindInkPage, Title: "Page 2", Root: root,
-			Attrs: pages[1]}},
+			Assets: []domain.NodeAsset{asset(image), asset(pageLogName(page(1))), asset(pageLogName(page(2))), asset(StrokesKey)}}},
+		{"a named page not transcribed", domain.NewLeafAddress(uuid, page(1).String()), domain.NodeDescriptor{ID: page(1).String(), Kind: KindInkPage, Title: "Page 1 - Plans",
+			Summary: `Handwritten page 1 of the notebook "Ideas". Not transcribed yet: the page as written is the image in its assets.`, Root: root,
+			Attrs: pages[0], Assets: []domain.NodeAsset{asset(image), asset(pageLogName(page(1)))}}},
+		{"a page with nothing on it", domain.NewLeafAddress(uuid, page(2).String()), domain.NodeDescriptor{ID: page(2).String(), Kind: KindInkPage, Title: "Page 2",
+			Summary: `Handwritten page 2 of the notebook "Ideas". Not transcribed yet.`, Root: root, Attrs: pages[1], Assets: []domain.NodeAsset{asset(pageLogName(page(2)))}}},
 		{"the strokes log", domain.NewLeafAddress(uuid, StrokesKey), domain.NodeDescriptor{ID: StrokesKey, Kind: "asset", Title: StrokesKey,
 			Summary: "A file.", Path: root + "/" + StrokesKey, Root: root, Bytes: len(rig.asset(c, StrokesKey))}},
 	} {
@@ -2162,6 +2427,21 @@ func TestNotebooks_ResolveThroughTheRouter(t *testing.T) {
 				t.Errorf("Resolve(%s) = %+v, %v\nwant %+v", tc.addr.String(), got, err, tc.want)
 			}
 		})
+	}
+	drawing := drawingName(page(1), "00ff-1-1")
+	if err := NewPageDrawings(rig.svc).Keep(uuid, page(1), "00ff-1-1", drawingSVG("00ff-1-1", "2")); err != nil {
+		t.Fatal(err)
+	}
+	if err := rig.svc.updatePage(uuid, page(1), func(p *domain.SieveBlock) {
+		p.SetElements(AttrTranscript, domain.Elements{domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "Plans"})})
+		p.Attrs[AttrTranscriptKey], p.Attrs["status"] = "1111111111111111", block.BlockStatusPending
+	}); err != nil {
+		t.Fatal(err)
+	}
+	outOfDate := `Handwritten page 1 of the notebook "Ideas". Its transcript is out of date: the page as written is the image in its assets.`
+	if got, err := router.Resolve(domain.NewLeafAddress(uuid, page(1).String())); err != nil || got.Summary != outOfDate ||
+		!reflect.DeepEqual(got.Assets, []domain.NodeAsset{asset(drawing), asset(image), asset(pageLogName(page(1)))}) {
+		t.Errorf("a page written on since its transcript resolves to %+v, %v; want summary %q, its drawing, its image and its log", got, err, outOfDate)
 	}
 	for _, addr := range []string{
 		"sieve://" + uuid + "/no-such-leaf",
@@ -2655,7 +2935,7 @@ func TestInkService_ANoteNamedOnlyByLiveIsOffered(t *testing.T) {
 // about 2 KB each, the cost every keystroke in the sidebar search and the @ picker now pays.
 func BenchmarkNotebooks_SearchContent(b *testing.B) {
 	notebooks, _ := newTestNotebooks(b)
-	svc := NewInkService(nil, notebooks, NewNoteStaging(b.TempDir()), nil, nil, nil)
+	svc := NewInkService(nil, notebooks, NewNoteStaging(b.TempDir()), NewPageLogs(notebooks), nil, nil, nil)
 	paragraph := strings.Repeat("The worktop runs the length of the east wall and the sink sits under the window. ", 25)
 	for n := range 50 {
 		pages := make([]domain.SieveBlock, 50)

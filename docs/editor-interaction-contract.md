@@ -22,6 +22,7 @@ regression pass. Source spec:
 | ai-block | consume ∅ | consume ∅ | insert ¶ after (caret stop) | **escape: insert ¶ after block** | native ∅ | pass | pass | n/a | selected characters, per covered ELEMENT — it is a container (see Copy and cut matrix) | selected characters; removes them |
 | web-clip | consume ∅ | consume ∅ | insert ¶ after (caret stop) | **escape: insert ¶ after block** | native ∅ | pass | pass | n/a | selected characters | selected characters; removes them |
 | smart-image | consume ∅ | consume ∅ | insert ¶ after (caret stop) | **escape: insert ¶ after block** | native ∅ | pass | pass | n/a | whole block (the bitmap is the context menu's **Copy Image**) | whole block; removes the block |
+| ink-page (a page in a document) | consume ∅ | consume ∅ | insert ¶ after (caret stop) | **escape: insert ¶ after block** | **toggle Page ↔ Transcript** (block selected; remembered in its `view`) | pass | pass | n/a | whole block (its text view is its transcript as markdown; the context menu's **Copy transcript** copies that alone) | whole block; removes the block |
 | attachment | consume ∅ | consume ∅ | insert ¶ after (caret stop) | **escape: insert ¶ after block** | native ∅ | pass | pass | n/a | whole block | whole block; removes the block |
 
 **THE WHOLE MATRIX IS OVERRIDDEN WHILE A TRIGGER PICKER IS OPEN (#38).** ↑, ↓,
@@ -39,7 +40,7 @@ for why the mechanism is precedence rather than a policy flag.
 - **Mod+Enter = mode toggle**, a policy mechanism, not a special case: any
   kind with two view modes declares `modEnterTogglesMode: true` and provides
   an `onModEnter` hook. Current users: diagram (edit↔render, preserving the
-  long-standing Ctrl+Enter habit), log (raw↔explore).
+  long-standing Ctrl+Enter habit), log (raw↔explore), a page (Page↔Transcript).
 - **Mod+A = select the caret's SCOPE, escalating** (decided 2026-10-08, #171,
   #153) — not a jump straight to the document. The rungs:
 
@@ -110,7 +111,8 @@ for why the mechanism is precedence rather than a policy flag.
   policy handler cannot see the key — the same rationale as the existing
   Ctrl/Mod+Enter render-toggle listener. **Esc** closes the lightbox
   overlay and restores focus to the editor. Current adopters: diagram
-  (render mode only — `getExpandContent` returns `null` in edit mode) and
+  (render mode only — `getExpandContent` returns `null` in edit mode), a
+  page (while it has ink drawn or an image) and
   smart-image (as soon as `src` resolves and the image has not failed to
   load, independent of whether the async description job is `PENDING`,
   `COMPLETE`, `ERROR` or `TIMEOUT`).
@@ -122,9 +124,10 @@ for why the mechanism is precedence rather than a policy flag.
   kind also has a `headerProvider`), a gated context-menu "Expand" item, and
   the Mod+Alt+E chord above. `getExpandContent` returning `null` (diagram in
   edit mode; image with no resolvable `src`) suppresses all three — the
-  renderer writes zero conditional wiring. Both `DiagramRenderer` and
-  `SmartImageRenderer` also own their `⤢` button (`expandButton()` →
-  `renderer.expand()`) directly — diagram in its header bar, smart-image as a
+  renderer writes zero conditional wiring. `DiagramRenderer`,
+  `InkPageRenderer` and `SmartImageRenderer` also own their `⤢` button
+  (`expandButton()` → `renderer.expand()`) directly — diagram and page in
+  their header bars, smart-image as a
   hover/focus/selection-revealed overlay at the top-right of
   `.smart-image-frame` (since images have no header bar) — so expanding works
   identically across notes, Chats, read-only answers, `BlockLens`, and ink
@@ -136,7 +139,9 @@ for why the mechanism is precedence rather than a policy flag.
   while Ctrl is held. A per-renderer mouse gesture (NOT a key chord — the
   policy extension owns keys, not pointer/wheel), scoped to a static render
   surface. The pane uses `contain: layout paint` so the zoom transform does
-  not repaint the surrounding contentEditable document in WebKit.
+  not repaint the surrounding contentEditable document in WebKit. A page's ink
+  among other blocks moves by the same Ctrl-gated gestures (the page section
+  below).
 - **Drag a handle = resize, double-click the corner = natural size**
   (smart-image, #186) — three hover-revealed handles on the image frame, and
   the handle grabbed is the intent: the **corner** scales proportionally, the
@@ -336,7 +341,7 @@ lens of its own and the Live view have one mode and offer no toggle.
 | Note / document (`NoteEditor`) | the WYSIWYG surface's formatting groups (none in Markdown), then the mode toggle and Spell check; insert code, diagram, web clip, attach; Explain, Ask; Help | | |
 | Prompt (`PromptEditor`) | nothing | | |
 | Block container whose kind has no lens (`BlockLens`) | nothing | | |
-| Digital Note, page | the pager (`‹`, the page drop-down, `›`, `n unseen`) and, for a template it cannot draw, its notice | the scale drop-down on a fixed page, or `−` `+` `100%` `Fit all` on a whiteboard | what came of the last action, `Open on device`, `Copy page`, `Live ↗`; then the mode toggle, last |
+| Digital Note, page | the pager (`‹`, the page drop-down, `›`, `n unseen`) and, for a template it cannot draw, its notice | the scale drop-down on a fixed page, or `−` `+` `100%` `Fit all` on a whiteboard; then `⤢` (Expand) while the page is drawn or has an image | what came of the last action, `Open on device`, `Copy page`, `Live ↗`; then the mode toggle, last |
 | Digital Note, transcript | the pager | | what came of the last action, `Open on device`, `New document` (once there is a transcript of the page as it is); then the mode toggle, last |
 | Live view (`LiveInkLens`) | `Open this note` | | what came of the last action, `Copy page` |
 
@@ -390,7 +395,11 @@ it.
   and `+` (zoom about the centre), `100%` (one grid unit to one CSS pixel, about the centre; drawn
   pressed while the reader's window is at it) and
   `Fit all` (frame all the ink with a margin, and keep framing it — below; the sheet at the origin
-  when there is none), and no scale drop-down. A template the lens cannot draw is said in the toolbar (`Unknown template, drawn
+  when there is none), and no scale drop-down. In Page view `⤢` follows them while the page is
+  drawn or has an image: it opens the page in the lightbox as it is drawn (a copy of the sheet's
+  drawing, a whiteboard's window as shown; else its image), where it pans and zooms without moving
+  the sheet. The whiteboard's buttons and `⤢` are the page renderer's own controls, the ones a page
+  drawn as a block has in its header. A template the lens cannot draw is said in the toolbar (`Unknown template, drawn
   blank`). The device the note was written on is the last cell of the status bar's readout, after
   the page and its strokes.
 - **Moving and zooming a fixed page.** The wheel scrolls it, and while it is larger than the
@@ -490,6 +499,103 @@ another page marks that page unseen. **New document** makes an ordinary untitled
 `{note} — page {n}` holding a copy of the transcript, linked to nothing, and opens it in its own tab,
 focused; while it is made the row says `Making a document…`, and `Could not make a document` if it
 fails. No key reads a page or makes a document.
+
+### A page drawn as a block
+
+A page drawn anywhere but its notebook's own lens (in a question, in an answer, among other blocks)
+has a header like a diagram's: its title, then its controls. While the page's notebook answers for
+it, the title is the notebook's name and the page's place in it, worded as the notebook's pager
+words a place and joined by ` · ` (`Untitled 04/12 · Page 2 of 2`; a named page
+`Untitled 04/12 · Kitchen · 2 / 2`; a notebook with no name gives the place alone), and it follows
+a rename of the notebook or the page and pages added, removed or moved as they arrive. A page with
+no `origin`, or whose notebook could not answer, is titled by its block's `name` when it has one,
+and has no title otherwise. While its ink is shown and drawn: `−` and `+` (on a whiteboard, zoom about the centre by
+1.25; on a fixed page, the next smaller or larger of `25%` to `200%`, about the centre, disabled at
+either end), between them the percentage it is drawn at (pressing it shows a whiteboard one grid
+unit to one CSS pixel, a fixed page at `100%`; drawn pressed while it is so), and `Fit all` on a
+whiteboard (frame all its ink and keep framing it, drawn pressed while it does) or `Fit` on a fixed
+page (the whole page in its frame, drawn pressed while it is). Then the toggle reading `Page` and
+`Transcript`; `↗` (**Open in notebook**) on a page naming its `origin` whose host can open an
+address, which opens the page's notebook at that page (the host's open-container intent with the
+page's `origin` as its address); and, while it has ink drawn or an image, the `⤢` expand button,
+which opens the page in the lightbox as it is drawn: a copy of its drawing (a whiteboard's window
+as shown), else its image. Every control acts on the pointer's press and takes no focus, so the caret stays where it
+was; the toggle is the one header toggle a diagram's `Edit` / `Render` is too. They change how the
+page is read and nothing of the page, so they stay live on a read-only page. Until a reader (the
+toggle, `Mod+Enter`, the menu) or a host (`setMode`) chooses, a page shows its transcript while it
+has one and its ink while it has none, so a page transcribed while it is on screen turns to its
+transcript; once chosen, the mode holds through every update. A host that sets the mode moves the
+toggle. `Page` shows the page's ink, its image, or `This page has not been drawn yet.` when it has
+neither; `Transcript` shows its transcript and the row above it. Copying the page copies its
+transcript as markdown, and nothing for a page with none. A notebook shows no such header: the
+lens draws the same controls in the workspace toolbar, as above, and holds the mode toggle itself.
+
+**A page drawn as a block remembers its view.** The mode chosen, and a fixed page's scale (and its
+scroll, when it was scrolled) or a whiteboard's window (fitting, or where the reader put it) are kept
+in one attr of the block that holds the page, `view`, written as a diagram's mode is, through the
+block's provider, when a gesture ends: a run of the wheel settling (0.4 s after its last event), a
+drag or a pinch released, a control pressed, the mode chosen; never for a wheel tick or a pointer
+move, and only when the view changed. A page opens as its `view` left it; with none, a fixed page is
+shown whole within its frame, a whiteboard framing its ink, and the mode is the default above. A
+remembered mode is a chosen one, so a first transcript does not turn a page left on `Page`. A
+whiteboard left fitting goes on following its ink; one placed by hand stays where it was put. A
+read-only page, or one drawn with no provider, keeps its view while it is drawn and writes nothing.
+The `view` is read when the page is drawn, not on each update. A notebook's page has no `view`: the
+notebook takes no writes, and the lens carries the scale and the window across a page turn.
+
+A page's ink is drawn by its renderer, which pans and zooms it, when its block names its `origin`
+and the host can reach that page's notebook; otherwise `Page` shows its image, and offers no zoom. Who owns a bare wheel and a bare drag is the host's
+to say. A host that gives the page its whole surface — a notebook's Page view — has them move the
+page, as the notebook's gestures below describe. As one block among others a page moves only with
+Ctrl or Cmd held: Ctrl or Cmd with the wheel zooms a whiteboard about the pointer and steps a fixed
+page's scale, Ctrl or Cmd with a drag pans it, and a trackpad pinch zooms as in a notebook; a bare
+wheel and a bare drag pass through to what holds the page. Its sheet is fitted to the block's width
+and capped in height at `60vh`, as a diagram's drawing is.
+
+In a document a page is an atom block (`ink-page`, a caret stop) whose transcript is read and never
+edited there. `Mod+Enter` with the page selected shows it the other way, as its toggle does
+(`modEnterTogglesMode`; the matrix's ink-page row). Its block menu leads with its own items, under
+its name or `Page`: `Show page` or `Show transcript`, `Open in notebook` while its header offers
+it, and `Copy transcript` while it has one; then
+`Expand` while it has ink drawn or an image, and every block's `Ask AI…`, `Explain` and `Delete`; then,
+in place of a block's `Retry` / `Replay`, the page's own Transcribe item, worded, offered and done as
+its **Transcribe this page**, **Transcribe again** or **Try again** is (none while it offers none), so
+a page whose notebook answers for it asks the notebook. A kind supplies that item through its
+adapter's `retryItem(node, dom)` (`{label, act}`, or `null` for none); a kind without one gets the
+framework's `Retry` / `Replay`, offered by the block's `status`. It is moved by the gutter handle as
+any block is. Find reaches its transcript and opens it for a match as below. Transcribing a page
+naming no `origin` that is in no notebook fails, the page saying
+`This page is not in a notebook, and only a notebook's pages can be transcribed.`
+
+A page block copied out of a note carries every attr a page has on its node (`name`, `origin`,
+`strokes`, `image`, `drawing`, `bounds`, `template`, `transcript`, `transcript_key`, `status`, `error`,
+`view`), a page with no `status` copied with none, so its `sieve/ink-page` view pasted back is the page
+it was, a whiteboard included; Go makes the pasted page from that view, its id and its transcript's
+element ids minted afresh. A recalled question (Up in the composer) puts a page it held back in the
+draft as the page it was.
+
+**A page whose notebook answers for it speaks for that page.** A page drawn anywhere but its own
+notebook, naming its `origin`, is a copy of the notebook's page. Once its notebook answers for it,
+it shows what the notebook holds of the page: its transcript, the state of its transcribing (under
+way, failed and why, changed since), its name, its image and drawing, each followed as it changes
+there, so a transcript landing in the notebook appears in the page and turns a page whose mode was
+not chosen to it. Its **Transcribe this page**, **Transcribe again** and **Try again** ask the
+notebook to transcribe that page, and are offered while the page is not read-only and the notebook
+can transcribe (an AI is configured), as the notebook's own view offers them; copying the page
+copies the transcript shown. A copy has no job of its own: nothing transcribes it where it is held.
+
+**The copy caches what its notebook says.** Each time the notebook answers or says the page changed,
+the page compares the transcript, name, image and drawing its block holds with the notebook's (the
+transcript by its `transcript_key`; a block holding a transcript the notebook no longer holds is out
+of date too). Out of date, or holding a job's `status` or `error`, the block is written once, through
+its provider as its `view` is: the notebook's transcript, `transcript_key`, name, image and drawing,
+and its `status` and `error` cleared. The state of the page's transcribing is never written: it is the
+notebook's, and shown live. The notebook's answer is taken, the block written, and only then is the
+page drawn, from the notebook's answer, so once the notebook answers the stale copy is never shown;
+the block's echo of that write already says what is shown, and neither writes again nor redraws the
+transcript. A read-only page, one drawn with no provider, and a page in its own notebook write
+nothing. A page whose notebook stops answering keeps what it last showed and offers no Transcribe;
+a page whose notebook never answered shows what its block caches, as above.
 
 ### The Live view lens
 
@@ -1330,10 +1436,13 @@ it, as soon as that container has loaded.
 script, a web clip's address, title and content, a link card's site, title,
 description and address, an image's description, and a reference's title and
 summary or its quote. Text that is not showing (an image description that is off,
-a closed reference summary, the script of a diagram showing its picture) opens
+a closed reference summary, the script of a diagram showing its picture, the
+transcript of a page showing its ink) opens
 while a match that `next`, `prev` or a followed search result brought the reader
 to is in it, and closes when they move on. Nothing is saved and no mode changes,
-and neither takes focus. Writing in a script opened that way puts the diagram in
+and neither takes focus. A page's toggle follows: it reads `Transcript` while the
+transcript is open for a match and `Page` again once the ink is back. In a notebook
+the surface has already turned to the transcript, so nothing changes there. Writing in a script opened that way puts the diagram in
 edit mode, the caret where it is, so it stays open; `Render` closes it.
 
 **Replace writes prose, code and a diagram's script in a note**, a script that is

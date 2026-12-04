@@ -112,7 +112,7 @@ func TestWS_MentionQuery_RoundTripsCandidates(t *testing.T) {
 func TestWS_MentionQuery_OffersANotebookThatOpensAsItself(t *testing.T) {
 	srv, sp, _, _ := newWsTestServer(t)
 	block.RegisterProcessor(ink.NewInkPageKind())
-	sp.Ink = ink.NewInkService(sp.State, sp.Notebooks, ink.NewNoteStaging(t.TempDir()), nil, holdingRadio{}, nil)
+	sp.Ink = ink.NewInkService(sp.State, sp.Notebooks, ink.NewNoteStaging(t.TempDir()), ink.NewPageLogs(sp.Notebooks), nil, holdingRadio{}, nil)
 	t.Cleanup(sp.Ink.Stop)
 	sp.Nodes = editor.NewRouter()
 	sp.RegisterNodeSources()

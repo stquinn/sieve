@@ -63,6 +63,9 @@ const EVERY_CAPABILITY = Object.freeze({
  * @property {object|null} [codeFormattingService]
  *   what a code menu asks to pretty-print source. Optional: without it no Format
  *   is offered.
+ * @property {import('../contract/ink-container-provider.js').InkPagePort|null} [inkPages]
+ *   the host's InkPagePort, handed to every renderer this editor's surface
+ *   builds. Optional: without it a notebook's page shows its image.
  * @property {unknown} [viewState]
  *   what `viewState` answered on an earlier editor of the same lens over the
  *   same container, for the surface this editor creates to open where that one
@@ -111,6 +114,9 @@ export class AbstractEditor extends Lens {
 
   /** @type {object|null} what a code menu asks to pretty-print source. */
   #codeFormattingService = null
+
+  /** @type {import('../contract/ink-container-provider.js').InkPagePort|null} */
+  #inkPages = null
 
   /** @type {unknown} the view state the next surface is handed: the one this editor was
    *  handed, until a surface it replaced answered one */
@@ -162,6 +168,7 @@ export class AbstractEditor extends Lens {
     this.#commandService = options.commandService || null
     this.#triggerPlacement = options.triggerPlacement || null
     this.#codeFormattingService = options.codeFormattingService || null
+    this.#inkPages = options.inkPages || null
     this.#viewState = options.viewState ?? null
     this.#capabilities = this.#deriveCapabilities()
 
@@ -335,6 +342,11 @@ export class AbstractEditor extends Lens {
   /** What a code menu in this editor asks to pretty-print source, or null.
    *  @returns {object|null} */
   get codeFormattingService() { return this.#codeFormattingService }
+
+  /** The host's InkPagePort, which this editor's surface hands every renderer it
+   *  builds, or null.
+   *  @returns {import('../contract/ink-container-provider.js').InkPagePort|null} */
+  get inkPages() { return this.#inkPages }
 
   /** What this editor has learned about whether the coordinates its blocks render
    *  still resolve; null in bare constructions. Owned HERE, not by the workspace,

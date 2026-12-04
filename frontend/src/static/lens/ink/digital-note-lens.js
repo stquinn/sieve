@@ -344,7 +344,7 @@ export class DigitalNoteLens extends InkLens {
    */
   _createSurface(mode) {
     const view = /** @type {import('./notebook-surface.js').ReaderView|null} */ (this._handedViewState)
-    const surface = new NotebookSurface(this.provider, this, { mode, view, transcribes: this.provider.canTranscribe() })
+    const surface = new NotebookSurface(this.provider, this, { mode, view, transcribes: this.provider.canTranscribe(), inkPages: this.inkPages })
     const revealing = this.#owed
     if (revealing !== null) surface.reveal(revealing.leaf, mode === TRANSCRIPT ? revealing.seek : '')
     this.#revealing = null

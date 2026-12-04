@@ -82,7 +82,7 @@ export class AiBlockRenderer extends BlockRenderer {
   buildTitle() {
     this.#titleEl = document.createElement('div')
     this.#titleEl.className = 'ai-block__question'
-    this.#questionView = new QuestionListView(this._container, { drawnBlocks: this._drawnBlocks })
+    this.#questionView = new QuestionListView(this._container, { drawnBlocks: this._drawnBlocks, inkPages: this._inkPages })
     this.#fillQuestion(/** @type {AiBlockAttrs} */ (this.block.payload))
     return this.#titleEl
   }
@@ -243,8 +243,9 @@ export class AiBlockRenderer extends BlockRenderer {
 
   /**
    * One answer element as markdown, by kind: prose is its content, a kind whose
-   * content is literal source text is that text fenced, and a reference is a
-   * link to what it addresses. A kind with no mapping of its own renders
+   * content is literal source text is that text fenced, a reference is a link
+   * to what it addresses, and a page is its transcript read the same way. A
+   * kind with no mapping of its own renders
    * whatever text it carries, so an answer composed of a kind this does not know
    * still reads.
    * @param {import('./question-list.js').QuestionElement} el
@@ -257,6 +258,7 @@ export class AiBlockRenderer extends BlockRenderer {
       case 'code':
       case 'log':       return AiBlockRenderer.#fence(attrs.source, attrs.language)
       case 'diagram':   return AiBlockRenderer.#fence(attrs.source, attrs.diagramType)
+      case 'ink-page':  return AiBlockRenderer.answerMarkdown(attrs.transcript)
       default:          return String(attrs.content || attrs.source || '')
     }
   }

@@ -13,6 +13,9 @@ import { ContractViolation } from '../src/static/contract/sieve-block.js'
 import { ChatShowcase } from './helpers/chat-showcase.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
 import { DrawnBlocks } from '../src/static/renderers/drawn-blocks.js'
+import { closeLightbox } from '../src/static/ui/media-lightbox.js'
+import { getStroke } from 'perfect-freehand'
+import { FakeInkProvider, exportPage, inkPagesOver, noteAttrs, pen, settle, strokeEls } from './helpers/ink-lens-rig.js'
 
 const CHAT = '0198c1a0-0000-7000-8000-0000000000c1'
 const EXCHANGE = '0198c1a0-0000-7000-8000-0000000000e1'
@@ -28,6 +31,10 @@ const QUESTION = [
 ]
 const ANSWER = [prose('TrimSpace erases the signal.'), code('if col == 0 { return false }')]
 const image = () => ({ kind: 'smart-image', attrs: { src: 'sieve://' + CHAT + '/chart.png', status: 'COMPLETE', width: '1600', height: '900' } })
+const inkPage = () => ({ kind: 'ink-page', attrs: {
+  id: '0198c1a0-0000-7000-8000-0000000000f1', name: 'Plans', image: 'sieve://' + CHAT + '/page.png',
+  transcript: [prose('Buy milk')], transcript_key: 'k', status: 'COMPLETE',
+} })
 const TABLE = '| Series 1 | Series 2 |\n|---|---|\n| 10 | 20 |\n| 40 | 50 |'
 const SKELETON = '<table>\n<tr><td>\n\none\n\ntwo\n\n</td><td>\n\nb\n\n</td></tr>\n</table>'
 const CITED = 'sieve://0198c1a0-0000-7000-8000-00000000d0c2/0198c1a0-0000-7000-8000-00000000b001'
@@ -40,10 +47,10 @@ function intents() {
 
 /** Draws one side of one exchange, placed in the page.
  *  @param {'question'|'answer'} side @param {Record<string, any>} attrs
- *  @param {DrawnBlocks|null} [drawnBlocks] */
-function drawn(side, attrs, drawnBlocks = null) {
+ *  @param {{drawnBlocks?: DrawnBlocks|null, inkPages?: any}} [options] */
+function drawn(side, attrs, options = {}) {
   const spies = intents()
-  const message = new ChatMessage(side, CHAT, spies, drawnBlocks)
+  const message = new ChatMessage(side, CHAT, spies, options)
   message.draw({ id: EXCHANGE, attrs: Object.assign({ question: QUESTION, createdAt: ASKED }, attrs) })
   document.body.appendChild(message.element)
   return { message, spies, el: message.element }
@@ -210,6 +217,52 @@ describe('ChatMessage — the two sides', () => {
     expect(body.querySelector('.sieve-block--code pre')?.getAttribute('contenteditable')).toBe('false')
     expect(body.querySelector('.ai-block')).toBeNull()
     expect(el.querySelector('.pending-slot')).toBeNull()
+  })
+
+  it.each([
+    [Q, { question: [prose('What does it say?'), inkPage()], status: 'COMPLETE', answer: ANSWER }, 'What does it say?\n\nBuy milk', false],
+    [A, { status: 'COMPLETE', answer: [prose('Here it is.'), inkPage()] }, 'Here it is.\n\nBuy milk', true],
+  ])('a %s message draws a page open on its transcript, whose toggle shows it the other way and back, which expands, and copies its transcript', (side, attrs, copied, blockCopy) => {
+    const { el, spies } = drawn(side, attrs)
+    const page = /** @type {HTMLElement} */ (el.querySelector('.ink-page-block'))
+    const transcript = /** @type {HTMLElement} */ (page.querySelector('.ink-transcript'))
+    expect([page.querySelector('.ink-page-block__title')?.textContent, transcript.hidden]).toEqual(['Plans', false])
+    const down = () => new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true })
+    page.querySelector('.sieve-block__toggle-btn[data-value="ink"]')?.dispatchEvent(down())
+    expect(transcript.hidden).toBe(true)
+    page.querySelector('.sieve-block__toggle-btn[data-value="transcript"]')?.dispatchEvent(down())
+    expect([transcript.hidden, transcript.textContent]).toEqual([false, expect.stringContaining('Buy milk')])
+    page.querySelector('.sieve-block__expand-btn')?.dispatchEvent(down())
+    expect(document.querySelector('.media-lightbox__content img')).not.toBeNull()
+    closeLightbox()
+    control(el, 'copy').click()
+    expect(spies.copy.mock.calls[0][0]).toBe(copied)
+    if (!blockCopy) return
+    const row = /** @type {HTMLElement} */ (page.closest('.ai-block__element'))
+    const blockCopyButton = /** @type {HTMLButtonElement} */ (row.querySelector('[data-intent="block-copy"]'))
+    blockCopyButton.click()
+    expect(spies.copy.mock.calls[1][0]).toBe('Buy milk')
+  })
+
+  it.each([[Q], [A]])('a %s message draws a page naming its origin with its notebook\'s ink, through the port it was handed, its zoom and expand in its header working', async (side) => {
+    Object.assign(/** @type {any} */ (globalThis).TipTap, { getStroke })
+    const notebook = new FakeInkProvider(noteAttrs(['np1']))
+    notebook.answers.set('np1', { page: exportPage([pen('s1')]), seq: 10 })
+    const page = { kind: 'ink-page', attrs: { ...inkPage().attrs, origin: /** @type {any} */ (notebook.getBlock('np1')).attrs.origin } }
+    const attrs = side === Q ? { question: [page], status: 'COMPLETE', answer: ANSWER } : { status: 'COMPLETE', answer: [page] }
+    const { message, el } = drawn(side, attrs, { inkPages: inkPagesOver(notebook) })
+    const press = (/** @type {string} */ sel) => el.querySelector(`.ink-page-block ${sel}`)
+      ?.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }))
+    press('.sieve-block__toggle-btn[data-value="ink"]')
+    await settle()
+    expect([strokeEls(el, 's1').length, notebook.calls]).toEqual([1, ['subscribeFeed', 'subscribe', 'loadPage np1']])
+    press('.ink-page-block__control[title="Zoom in"]')
+    expect(/** @type {HTMLElement} */ (el.querySelector('.ink-page__surround')).dataset.scale).toBe('150')
+    press('.sieve-block__expand-btn')
+    expect(strokeEls(/** @type {HTMLElement} */ (document.querySelector('.media-lightbox__content')), 's1')).toHaveLength(1)
+    closeLightbox()
+    message.destroy()
+    expect(notebook.feedListeners.size).toBe(0)
   })
 
   it.each([[Q], [A]])('a %s message presents the exchange as the block a gesture inside it resolves to, and no block of it', (side) => {
@@ -628,7 +681,7 @@ describe('ChatMessage — its blocks in DrawnBlocks', () => {
   ])('a %s puts each of its blocks there under its own id while its DOM carries no element id', (_name, side, attrs) => {
     const fake = new FakeHighlights().install()
     const drawnBlocks = new DrawnBlocks()
-    const { message, el } = drawn(side, attrs, drawnBlocks)
+    const { message, el } = drawn(side, attrs, { drawnBlocks })
     const prose = /** @type {any} */ (drawnBlocks.of(P1))
     const code = /** @type {any} */ (drawnBlocks.of(C1))
     prose.setTextMarks('find', [FakeHighlights.mark('one', 0, 'prose')])
@@ -644,7 +697,7 @@ describe('ChatMessage — its blocks in DrawnBlocks', () => {
     const fake = new FakeHighlights().install()
     const drawnBlocks = new DrawnBlocks()
     drawnBlocks.watch((id, drawer) => { if (id === C1) drawer.setTextMarks('find', [FakeHighlights.mark('signal', 0, 'code')]) })
-    drawn(A, { status: 'COMPLETE', answer: blocks }, drawnBlocks)
+    drawn(A, { status: 'COMPLETE', answer: blocks }, { drawnBlocks })
     expect(fake.find().all).toEqual(['signal'])
   })
 })

@@ -69,7 +69,7 @@ type imagesRig struct {
 func newImagesRig(t *testing.T, records ...link.Record) *imagesRig {
 	t.Helper()
 	rig := &imagesRig{replicaRig: newReplicaRig(t, nil), drawer: &fakeDrawer{}}
-	rig.svc = NewInkService(nil, rig.notebooks, rig.staging, nil, nil, nil)
+	rig.svc = NewInkService(nil, rig.notebooks, rig.staging, NewPageLogs(rig.notebooks), nil, nil, nil)
 	rig.svc.run = &sessionRun{replicas: rig.replicas, link: namedLink{identity: companionID}}
 	opened, err := rig.replicas.Open(noteID)
 	if err != nil {
@@ -194,7 +194,8 @@ func TestPageImages_DrawsAPageOnceAndKeepsItBesideTheLog(t *testing.T) {
 	if again := rig.image(0); again.Key != key || len(rig.drawer.drawings()) != 1 {
 		t.Errorf("asked again: %s, %d drawings", again.Key, len(rig.drawer.drawings()))
 	}
-	restarted := NewPageImages(NewInkService(nil, reopen(t, rig.st), rig.staging, nil, nil, nil), rig.drawer)
+	reopened := reopen(t, rig.st)
+	restarted := NewPageImages(NewInkService(nil, reopened, rig.staging, NewPageLogs(reopened), nil, nil, nil), rig.drawer)
 	if img, err := restarted.Image(context.Background(), rig.uuid(), 0); err != nil || img.Key != key || len(rig.drawer.drawings()) != 1 {
 		t.Errorf("after a restart: %v, %v, %d drawings", img.Key, err, len(rig.drawer.drawings()))
 	}
@@ -223,9 +224,9 @@ func TestPageImages_AKeptImageReachesAnOpenNotebookAsItsPageUpdated(t *testing.T
 		page int
 		want []string
 	}{
-		{"page 1 drawn", 0, []string{"updated " + page(1).String() + " status=COMPLETE image=true name="}},
+		{"page 1 drawn", 0, []string{"updated " + page(1).String() + " status=COMPLETE origin=true strokes=true image=true drawing=false name="}},
 		{"page 1 asked again", 0, nil},
-		{"page 2 drawn", 1, []string{"updated " + page(2).String() + " status=COMPLETE image=true name="}},
+		{"page 2 drawn", 1, []string{"updated " + page(2).String() + " status=COMPLETE origin=true strokes=true image=true drawing=false name="}},
 	} {
 		rig.image(step.page)
 		if got := heard.take(); !slices.Equal(got, step.want) {

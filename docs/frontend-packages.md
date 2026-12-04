@@ -31,7 +31,13 @@ that own protocol traffic.
 
 - The provider hierarchy: `ContainerProvider` → `BlockContainerProvider` / `WholeContentProvider` /
   `InkContainerProvider` (`ink-container-provider.js`: `loadPage` and the ink feed's event
-  typedefs) / `ChatContainerProvider` (`chat-container-provider.js`: `getExchanges`, `requestAsk`,
+  typedefs; beside it `InkPageSource`, what a sheet asks of the ink it draws, and `InkPagePort`,
+  what a host hands a renderer to reach one page's ink by the page's `origin` as an `InkPageLink`,
+  which also gives the notebook's uuid, facts, name and pages and the page's attrs there, tells a
+  holder that read them (`InkPageListener.onNotebookChanged`) when the name, the pages or the
+  page's attrs change, says whether the notebook can transcribe (`canTranscribe`) and asks it to
+  transcribe the page (`transcribe`))
+  / `ChatContainerProvider` (`chat-container-provider.js`: `getExchanges`, `requestAsk`,
   `requestRetry`).
 - `ContainerUpdateListener`.
 - `ContainerFeedListener` (`container-feed-listener.js`): host → lens, what happens to a container
@@ -51,11 +57,24 @@ It is a LEAF: it imports nothing, pinned by `frontend/test/contract-purity.test.
   answer's `abilities` (the generated `Ability` words; absent is false), passed on by every
   provider adapter. A `text-marks` frame is folded by its own word: a complete one replaces the
   feature's whole result in the order it came, any other only the blocks it names; a listener gets
-  `onMarksChanged` per block touched, then `onMarkResult(feature, {count, blocks})`.
+  `onMarksChanged` per block touched, then `onMarkResult(feature, {count, blocks})`. Its `.meta`
+  is the load answer's, replaced whole by a `container-updated`; an answer that carries none (an
+  enter-WYSIWYG reparse) leaves it, as it leaves the name.
 - `ContainerModelFeed` / `ProviderAdapter` / `BlockProviderAdapter` / `WholeContentAdapter` /
   `InkProviderAdapter` / `ChatProviderAdapter` are the wall: guards and ack settling over (model, `DocumentService`),
   computing nothing. `ProviderAdapter` delivers every container's feed, and a kind's adapter
   decides which of its frames become events.
+- `InkConnections` (`ink-connections.js`) is the host's `InkPagePort`: one connection per notebook
+  in the window, shared by every page shown of it. A notebook mounted in a tab is `adopt`ed and its
+  pages are answered at once over that mount's provider and channel, found by the page whose
+  `origin` is the address asked; no release closes them, and `drop` (the mount closing) loses the
+  links on it. Any other address is resolved by the host's resolver (`mention-resolve`), and a
+  connection is opened (follower model, channel, load) and closed when its last link is released or
+  lost. A link is lost when its address resolves to nothing, its notebook cannot be loaded or does
+  not hold the page, or the notebook is `deleted`. A connection follows its notebook's model (its
+  name and its `ink-page` blocks' ids and names) from the first time a link on it is asked for
+  either, until it is closed, and tells each link whose holder has read them when either changed;
+  a holder that never asks (a notebook's own page, whose header is claimed) adds nothing.
 
 ## 4. `lens/` — a container's views
 
@@ -134,7 +153,20 @@ A new lens lands beside the editor, not inside it.
 - `lens/document-editor/surfaces/tiptap-vendor.js` is the TipTap/PM vendor seam: the ONLY PM read
   point. The pre-built core bundle it reads is `vendor/tiptap.js`.
 - `lens/document-editor/surfaces/node-views/*-node-view.js` are the NodeView PM adapters: thin,
-  composition over a renderer.
+  composition over a renderer. `live-renderers.js` (`LiveRenderers`) is the renderers one kind has
+  alive, by block id, preferring the one inside the asking editor, for the entry points that name a
+  block by its node (Mod+Enter, expand, the menu): the smart image's and the page's.
+- `ink-page-node-view.js` draws a page in a document: an atom whose `InkPageRenderer` owns all of
+  its chrome; it adds Mod+Enter (the mode toggle), expand while it has ink drawn or an image, its
+  menu items (`Show page` / `Show transcript`, `Open in notebook`, `Copy transcript`), and the
+  answer to the renderer's `onOpen`: an `open-container` intent with the page's `origin`, raised to
+  the editor's host. Its Transcribe item in the block menu is its renderer's (`retryItem`: the
+  renderer's `transcribeLabel` and `retry()`), in place of the framework's `Retry` / `Replay`, which
+  a kind without `retryItem` gets by its `status`. Its node declares every attr a page block has, a
+  page with no `status` reading `''`, so the block read off the node (`sieve/ink-page` on the
+  clipboard) is the page whole; the `transcript`, `template` and `view` attrs ride the data-* costume
+  as JSON. The framework writes `data-status` only for a block that has a status
+  (`NodeViewRegistry.buildBlockHTML`); every other kind's `status` still reads `PENDING` without one.
 - `base/` holds only `icons.js` and `globals.js` (quarantined debt, TECH-DEBT X-C).
 
 ### `lens/ink/`
@@ -143,18 +175,29 @@ A new lens lands beside the editor, not inside it.
 `NotebookSurface`, which answers `AbstractSurface.showMode`, so a switch changes its mode without
 replacing it (`AbstractEditor` presents another surface only when `showMode` answers false). It
 reads the note's facts from the container's `.meta` (`getMeta`, read by `NotebookFacts`,
-`lens/ink/notebook-facts.js`) and its pages from the block list,
-and holds once the page the reader is on, the pager, the unseen marks and the seq heard.
+`renderers/notebook-facts.js`) and its pages from the block list,
+and holds once the page the reader is on, the pager, the unseen marks, the seq heard, the scale
+and the page the tablet is writing. It keeps no sheet.
 
 - The page shown is drawn by the `ink-page` kind's renderer, `renderers/ink-page-renderer.js`
-  (`InkPageRenderer`), a new one per page. Its `ink` mode is a slot the surface puts its one
-  `InkSheet` in (`hostInk`; the page's `image` while nothing is hosted); its `transcript` mode
-  draws the page's `transcript` elements through `QuestionListView` and says what state its
-  transcription is in, read from the page's job `status` and `transcript_key` (`InkPageRenderer.status`),
-  with Transcribe (`retry()`) and New document.
-- The sheet stays attached for the surface's life and hears the feed while the transcript is shown,
-  so a whiteboard's window, the size and a stroke under the pen survive a switch. It is asked for no
-  page until Page view is first shown. The surface keeps each side's scroll.
+  (`InkPageRenderer`, §5), a new one per page, built over the note's provider (for its block verbs)
+  and handed the lens's `inkPages` with `wholeSurface` and the mode, the scale and the page being
+  written that the surface carries from page to page. The renderer finds the page's ink through the
+  port by its own `origin`, as it does anywhere else, draws it on its own `InkSheet`, hears the feed
+  for it, and pans and zooms it; the surface asks the renderer for what the toolbar and the status bar show (scale, window,
+  zoom, stroke count, the unknown-template notice), for Copy page, and to zoom, pan and step the
+  scale for the lens's keys. A whiteboard's `−` `+` `100%` `Fit all` and the `⤢` after the sizing
+  are the renderer's own controls (`InkPageRenderer.control`) drawn as toolbar buttons; the scale
+  drop-down sets the renderer's `scale`. Given the whole surface, the renderer keeps no `view`. The surface hears the feed too, for what it
+  says of the note: unseen marks, the seq heard, the page being written and its Live view, a
+  restarted log. It claims the renderer's `HEADER` region through `handleBuild` and hides it, since
+  the workspace toolbar holds the toggle, and the padding and measure around the transcript are the
+  surface's styles, not the renderer's.
+- A mode switch keeps the renderer, so its sheet stays attached and hearing the feed while the
+  transcript is shown: a whiteboard's window, the size and a stroke under the pen survive a switch.
+  A renderer asks for its page no sooner than its ink is shown. In Page view the page turned from
+  stays over the page turned to (`data-leaving`) until that is drawn. The surface keeps each side's
+  scroll.
 - Transcribing and Refresh name and summary are offered only while the provider's `canTranscribe`
   and `canDescribe` say so (the load answer's `transcribe` and `describe` abilities); without
   `transcribe` each page renderer is built read-only and the Transcript toggle shows only when some
@@ -162,7 +205,7 @@ and holds once the page the reader is on, the pager, the unseen marks and the se
 - Find: the surface holds one `MarkDelivery` over the `DrawnBlocks` it hands each page's renderer,
   so the count covers every page and a page drawn later is handed its marks. Its `bring` turns to the
   page whose `transcript` holds the block and shows the transcript through the lens's `setMode`
-  (`NotebookSurfaceHost`), the transcript first so the sheet keeps the page it last drew.
+  (`NotebookSurfaceHost`), the transcript first so the page turned to asks for no ink.
 - `reveal(leaf, seek)`: with `seek` on a page with a transcript, the lens shows the transcript and the
   surface scrolls to the first block whose `markedText` (the text find marks, so a diagram's
   script) holds it, ignoring case (the top when none does). The surface presented next is
@@ -180,8 +223,10 @@ page shown).
 `LiveInkLens` + `LiveSurface` is the Live view: a strict mirror of the tablet's note, page and
 window, with Open this note.
 
-Both lenses draw through `InkSheet`: one page on a sheet — the SVG, committed strokes, the pen
-live, a whiteboard's `PlaneWindow`. Its `SheetPolicy` says whether the view follows the tablet.
+Both lenses draw through `InkSheet` (`renderers/ink-sheet.js`): one page on a sheet — the SVG,
+committed strokes, the pen live, a whiteboard's `PlaneWindow` (`renderers/plane-window.js`). Its
+`SheetPolicy` says whether the view follows the tablet. The notebook's sheet is its page renderer's
+(`READER`); `LiveSurface` builds its own (`MIRROR`).
 
 The Go side of all of this is `docs/how-ink-works.md`.
 
@@ -275,7 +320,8 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
   marks)` draws one feature's complete mark set over what it drew, and draws it again when it
   redraws its body; `showCurrentMark(feature, index, reveal)` shows one as current, and scrolls only
   with `reveal`. Handed a `DrawnBlocks` in its options, it adds itself under its block's id when it
-  renders and removes itself in `destroy()`.
+  renders and removes itself in `destroy()`. Its `inkPages` option is the host's `InkPagePort`; a
+  renderer drawing child blocks (`QuestionListView`, `BlockRecordView`, `ChatMessage`) hands it on.
 - The renderer root wears `BlockRenderer.TYPESET_CLASS` (`sieve-typeset`) beside its `rootClass`: the
   document typography scope (`editor.css`). The editor root wears it too; `.tiptap` is the editor
   root alone, so a host drawing blocks outside ProseMirror adds no class to get the typography.
@@ -319,8 +365,71 @@ question's answer, which its `answeredBy` names) is not drawn, so the question's
   seconds ago", "N minutes ago" up to five, then the time of day), `ofDay` ("Today", "Yesterday",
   else the weekday and date), `dayOf` (the calendar-day key), in the platform's locale. It keeps no
   timer.
-- One concrete renderer + sibling `*.styles.js` per kind, prose included (`prose-renderer.js`).
-- `block-renderers.js`: the manifest that imports all ten so the registry answers for every kind.
+- `InkPageRenderer` (`ink-page-renderer.js`): one page, under a header of its `title` and its
+  controls. The title, while the page's link answers, is the link's `notebookName` and the page's
+  place among the link's `pages` (`PageNames.place`), joined by ` · `, drawn again each time the
+  link says they changed (`onNotebookChanged`); otherwise the block's `name`. The controls are the
+  renderer's own functions, described once: `control(id)` answers a `PageControl` (label, title,
+  offered, pressed, disabled, `act`, and for the mode its choices) for each of
+  `InkPageRenderer.Control` — zoom out, the zoom readout, zoom in, Fit, the mode (`ink` /
+  `transcript`), Open in notebook and expand. Open in notebook is offered while the page names its
+  `origin` and a host hears its open (`onOpen`, as `ReferenceRenderer`'s, handed `{uri, file:
+  false}` with the `origin` as `uri`; `BlockRecordView` forwards it to its `open`), and the
+  renderer opens nothing itself. Its own header draws them (zoom and Fit while the ink is shown and
+  drawn, Open in notebook while offered, expand while `expandable`), redrawn only when what they
+  say changed; a host that claims the
+  header draws them itself from the same descriptions. `expand()` opens the page as drawn: a copy of
+  the sheet's drawing (`InkSheet.pageDrawing`) while its ink is drawn, else its image. The controls
+  and the toggle stay live on a read-only page; `setMode` from a host moves the toggle. Until the
+  toggle or a host chooses, a page shows its transcript while it has one and its ink otherwise, so
+  a page transcribed on screen turns to it; a chosen mode holds through every update. A page not
+  given the whole surface keeps its view in its block's `view` attr (`PageView`: the chosen mode,
+  a fixed page's scale and scroll or a whiteboard's window, read through `InkPageRenderer.viewOf`),
+  opens as it says, and writes it through `_pushAttrs` when a gesture ends (the wheel settling, a
+  drag or pinch released, a control pressed, the mode chosen) and it changed. Its `ink` side
+  depends on the page's own block and its options, never on its provider. A page naming its
+  `origin`, handed the host's `InkPagePort` (`inkPages`), is drawn on the renderer's own `InkSheet`
+  through the `InkPageLink` the port gives for that address: the notebook's feed is heard from the
+  link's `ready` to `destroy()`, the page is asked for the first time its ink is shown once the link
+  is ready, under the id the link names, with the note's header read from the link's `facts`
+  (`NotebookFacts`), and `showInk()` draws it again when what it is drawn with changed. A link lost
+  before the ink is drawn gives the sheet up for the image; one lost after leaves the ink drawn and
+  no longer followed. A page with no `origin`, or no port, shows its `image`, else
+  `This page has not been drawn yet.`, and asks for nothing. Who owns plain scrolling is the
+  host's (`wholeSurface`): with the whole surface a plain wheel and drag move the page; without it
+  only Ctrl or Cmd with the wheel or a drag do, and the sheet is fitted to the block's width and
+  capped at `60vh`. Its `transcript` side draws the `transcript` elements through `QuestionListView` and says
+  what state its transcription is in (`InkPageRenderer.status`), with Transcribe (`retry()`) and New
+  document. A page drawn from a container other than its notebook is a copy, and takes its link as
+  its source once the link is ready: its `transcript`, `transcript_key`, `name`, `image` and
+  `drawing` (what the copy caches) and its `status` and `error` (the notebook's job, never kept in a
+  copy) are the link's `attrs`, taken again each time the link says they changed, and everything
+  reading them (the mode, `copyText()`, expand's title and image, the find reveal, the row's words)
+  reads those; Transcribe goes to the link's `transcribe`, offered while the page is not read-only
+  and the link's `canTranscribe`. Each time it takes the source and its block's cached attrs differ
+  (the transcript by `transcript_key`, or the block holding a transcript the source does not), or the
+  block holds a `status` other than `COMPLETE` or an `error`, it writes the source's five cached attrs
+  to its block in one `_pushAttrs`, with `status` and `error` cleared when the block held either; it
+  takes the source, writes, and then draws from the source, so the echo of its write matches what
+  is drawn and the transcript side, which redraws only when what it draws changed, is not drawn
+  again. A read-only page and one with no provider write nothing. A link lost after it was ready
+  leaves what it last said, with no Transcribe. A page in its own notebook (the link's `notebook` is
+  the container it is drawn from), with no ready link, or with a link lost before it was ready,
+  reads its block and asks its provider. Each transcript block is in the lens's `DrawnBlocks` under its own id through a stand-in
+  that tells the page of its marks: a find match revealed in the transcript of a page showing its
+  ink shows the transcript, and its ink is back once the reader moves on. `copyText()` is
+  `AiBlockRenderer.answerMarkdown` of the transcript, the one client reading of elements as
+  markdown, which reads an `ink-page` element as its transcript. It assumes nothing of where the page
+  is held.
+- `header-bar.js`: `HeaderBar` and its providers, `HeaderBar.button` (a header button acting on
+  mousedown without taking focus, drawn pressed or disabled), `expandButton`, and
+  `segmentedToggle`, the one header toggle between a block's modes (the diagram's Edit / Render,
+  the page's Page / Transcript), acting on mousedown without taking focus; its look is
+  `input.css`'s `.sieve-block__toggle`.
+- One concrete renderer per kind, prose included (`prose-renderer.js`), with a sibling
+  `*.styles.js` where the kind keeps its CSS apart; the page keeps its in its renderer's
+  `static styles`, and prose has none.
+- `block-renderers.js`: the manifest that imports all eleven so the registry answers for every kind.
 
 ### The block vocabulary
 
@@ -361,6 +470,10 @@ that classifies them); `action-label.js`; `address-status.js`.
   perfect-freehand is read through the vendor seam. Pinned by the four fixtures' committed `.svg`
   snapshots under `docs/design/specs/assets/`.
 - `syncing-panel.js` = `SyncingPanel`: what a view shows for a note with no published log.
+- `ink-sheet.js` = `InkSheet`: one page drawn on a sheet in a scrolling surround, through an ink
+  `InkPageSource` (a provider, or a page's link), taking the feed's strokes and live records; `plane-window.js` =
+  `PlaneWindow`, the window a whiteboard is seen through.
+- `notebook-facts.js` = `NotebookFacts`: a notebook's facts read from its `.meta`.
 
 ### Code formatting
 
@@ -388,7 +501,11 @@ lenses and the chat lens draw it in the toolbar.
 
 `shell/` is the composition root and the only package that constructs lenses.
 
-- `Workspace` / `Tab` / `MountBinding`.
+- `Workspace` / `Tab` / `MountBinding`. `Workspace` builds the one `InkConnections` and hands it as
+  `inkPages` to each lens it mounts for a tab, whose surface hands it every renderer it builds (the
+  WYSIWYG surface through the pane's render options); the Ask panel's composer and the command popup
+  are not given it, and a page drawn there shows its image; it `adopt`s each mount's provider, `drop`s it before
+  the mount closes, and tells it of a deleted container.
 - `LensTable` (`shell/lens-table.js`): which lens and provider a container gets, keyed by the kind
   the server states (`data-kind`), never read off a uuid. A `Mounting` with `pinsAskPanel` pins
   the Ask panel open, not dismissible, while its tab is active.
@@ -413,7 +530,8 @@ lenses and the chat lens draw it in the toolbar.
   private to the module, each holding a draft and where a recall stands in it. It is the
   composer's `recall` host: in an empty draft a bare Up presents the last question its source
   answers in a fresh container and lens (`blocksOf`, the walk's inverse, writes a question's
-  elements as draft blocks and leaves out a kind a draft cannot hold), Up again the one before,
+  elements as draft blocks, a reference, a smart-image and a page as the blocks they are, and leaves
+  out a kind a draft cannot hold), Up again the one before,
   Down forward and past the newest an empty draft; emptiness and an edit are read from the
   container, not the surface.
 - `WorkspaceService` owns the WORKSPACE wire, `GET /api/ws/workspace` — one socket, many tenants.

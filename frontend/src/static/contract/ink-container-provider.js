@@ -4,7 +4,8 @@
 // read and changed as any block's are — and the ink drawn on each page. A page's
 // ink is asked for whole; every later change to it arrives on the container's
 // feed as one stroke added or one removed, each naming the seq of the log record
-// that made it.
+// that made it. And what a host hands a renderer to draw one page's ink from the
+// page's address alone, wherever the page is shown (InkPagePort).
 
 /**
  * One sampled pen point, in page units.
@@ -210,4 +211,85 @@ export const InkRefusal = Object.freeze({
  *   newDocumentFromTranscript: (pageId: string) => Promise<string>,
  *   refreshDescription: () => Promise<void>,
  * }} InkContainerProvider
+ */
+
+/**
+ * What a sheet asks of the ink it draws: a page, whether its note is syncing,
+ * and the drawing kept of a page. Each is as InkContainerProvider says.
+ * @typedef {Pick<InkContainerProvider, 'loadPage'|'noteSyncing'|'keepDrawing'>} InkPageSource
+ */
+
+/**
+ * One page's ink as the host follows it for one holder, from InkPagePort.page
+ * until `release`.
+ *
+ * - `pageId` is the page's id in its notebook, the id its feed's events and
+ *   `loadPage` name it by; null until `ready` has resolved.
+ * - `facts` is the notebook's `.meta` as it now stands; null until `ready` has
+ *   resolved, and when the notebook has none.
+ * - `notebookName` is what the notebook is called now; '' when it has no name,
+ *   until `ready` has resolved and once the link ended.
+ * - `pages` is the notebook's pages in its order now, each its id and its name
+ *   ('' unnamed); empty until `ready` has resolved and once the link ended.
+ * - `attrs` is the page's attrs as its notebook holds them now, its
+ *   transcript and the state of its job among them; null until `ready` has
+ *   resolved and once the link ended.
+ * - `notebook` is the uuid of the page's notebook; null until `ready` has
+ *   resolved and once the link ended.
+ * - The holder's `onNotebookChanged`, when it has one, is called from the
+ *   first read of `notebookName`, `pages` or `attrs` after `ready` to `release`
+ *   or `lost`, each time one it has read changed and at no other time; it reads
+ *   them again from the link. A holder that reads none is told nothing.
+ * - `canTranscribe` says whether the page's notebook can transcribe it
+ *   (InkContainerProvider.canTranscribe); false until `ready` and once the link
+ *   ended.
+ * - `transcribe` asks the page's notebook to run the page's job again, which
+ *   is its transcript (InkContainerProvider.requestRetry); the outcome arrives
+ *   as `attrs` changing. Before `ready` and once the link ended it is dropped.
+ * - `ready` resolves once the host knows the page and the holder hears its
+ *   notebook's feed; it is already resolved, and `pageId` already set, when the
+ *   host knew the page at once. It never rejects.
+ * - `lost` resolves when the host can no longer answer for the page: its
+ *   address resolves to nothing, its notebook cannot be reached or does not
+ *   hold it, or the notebook was deleted or let go while the page was followed.
+ *   The holder hears nothing more, and every ask after it rejects. A release by
+ *   the holder never resolves it.
+ * - The InkPageSource asks REJECT until `ready` and after `lost`.
+ * - `release` stops the holder hearing the feed and lets the host close what it
+ *   opened for the page. Idempotent.
+ *
+ * @typedef {InkPageSource & {
+ *   readonly pageId: string|null,
+ *   readonly facts: Readonly<Record<string, string>>|null,
+ *   readonly notebookName: string,
+ *   readonly pages: ReadonlyArray<NotebookPage>,
+ *   readonly attrs: Readonly<Record<string, any>>|null,
+ *   readonly notebook: string|null,
+ *   readonly ready: Promise<void>,
+ *   readonly lost: Promise<void>,
+ *   canTranscribe: () => boolean,
+ *   transcribe: () => void,
+ *   release: () => void,
+ * }} InkPageLink
+ */
+
+/**
+ * One page of a notebook as a link lists it: its id and its name, '' unnamed.
+ * @typedef {Readonly<{id: string, name: string}>} NotebookPage
+ */
+
+/**
+ * The holder of an InkPageLink: it hears the notebook's feed, and, when it
+ * implements `onNotebookChanged`, that the notebook's name, its pages or the
+ * page's attrs changed.
+ * @typedef {import('./container-feed-listener.js').ContainerFeedListener & {onNotebookChanged?: () => void}} InkPageListener
+ */
+
+/**
+ * What a host hands a renderer so a page of a notebook draws wherever it is
+ * shown: given the page's own address in its notebook (its block's `origin`,
+ * opaque to the asker), a link to that page's ink whose notebook `listener`
+ * hears from `ready` to `release` or `lost`.
+ * @typedef {object} InkPagePort
+ * @property {(origin: string, listener: InkPageListener) => InkPageLink} page
  */

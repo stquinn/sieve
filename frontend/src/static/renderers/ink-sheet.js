@@ -1,7 +1,7 @@
 // @ts-check
 // One page of a Digital Note drawn on a white sheet in a scrolling surround: the
 // renderer's SVG, the committed strokes arriving into it and the stroke under the
-// pen drawn live. It asks the provider for the page it is told to show and holds
+// pen drawn live. It asks its source for the page it is told to show and holds
 // the stroke events for it that arrive meanwhile; it chooses no page and draws no
 // chrome.
 //
@@ -33,20 +33,20 @@
 // or is taken away, and, while the pen is outside it, at each frame, so the pen
 // stays in view; a live point inside it moves nothing.
 
-import { InkRenderer, INK_LAYERS, INK_RULES } from '../../renderers/ink-renderer.js'
-import { PageHeading } from '../../renderers/page-heading.js'
-import { InkFeed, InkNoteSyncing } from '../../contract/ink-container-provider.js'
-import { rendererStyles } from '../../renderers/renderer-style-registry.js'
-import { ImageClipboard } from '../../renderers/copy-image.js'
-import { SyncingPanel } from '../../renderers/syncing-panel.js'
+import { InkRenderer, INK_LAYERS, INK_RULES } from './ink-renderer.js'
+import { PageHeading } from './page-heading.js'
+import { InkFeed, InkNoteSyncing } from '../contract/ink-container-provider.js'
+import { rendererStyles } from './renderer-style-registry.js'
+import { ImageClipboard } from './copy-image.js'
+import { SyncingPanel } from './syncing-panel.js'
 import { PlaneWindow, WindowEdge } from './plane-window.js'
 
-/** @typedef {import('../../contract/ink-container-provider.js').InkContainerProvider} InkContainerProvider */
-/** @typedef {import('../../contract/ink-container-provider.js').InkFeedEvent} InkFeedEvent */
-/** @typedef {import('../../contract/ink-container-provider.js').InkLiveRecord} InkLiveRecord */
-/** @typedef {import('../../contract/ink-container-provider.js').InkPage} InkPage */
-/** @typedef {import('../../contract/ink-container-provider.js').InkPageStroke} InkPageStroke */
-/** @typedef {import('../../renderers/ink-renderer.js').InkWindow} InkWindow */
+/** @typedef {import('../contract/ink-container-provider.js').InkPageSource} InkPageSource */
+/** @typedef {import('../contract/ink-container-provider.js').InkFeedEvent} InkFeedEvent */
+/** @typedef {import('../contract/ink-container-provider.js').InkLiveRecord} InkLiveRecord */
+/** @typedef {import('../contract/ink-container-provider.js').InkPage} InkPage */
+/** @typedef {import('../contract/ink-container-provider.js').InkPageStroke} InkPageStroke */
+/** @typedef {import('./ink-renderer.js').InkWindow} InkWindow */
 
 /**
  * A page as the note's header lists it.
@@ -60,7 +60,7 @@ import { PlaneWindow, WindowEdge } from './plane-window.js'
  * @typedef {object} InkSheetHost
  * @property {() => void} onSheetChanged
  * @property {() => void} [onZoomChanged]
- * @property {(answer: import('../../contract/ink-container-provider.js').InkPageAnswer) => void} [onAnswered]
+ * @property {(answer: import('../contract/ink-container-provider.js').InkPageAnswer) => void} [onAnswered]
  */
 
 /**
@@ -208,7 +208,7 @@ export class InkSheet {
   }
 `
 
-  /** @type {InkContainerProvider} */ #provider
+  /** @type {InkPageSource} */ #provider
   /** @type {InkSheetHost} */ #host
   /** @type {SheetPolicy} */ #policy
   /** @type {InkRenderer} */ #renderer = new InkRenderer()
@@ -258,7 +258,7 @@ export class InkSheet {
   /** @type {number} Date.now() of the sheet's last scroll of the surround */ #ownScrollAt = -Infinity
 
   /**
-   * @param {InkContainerProvider} provider what pages are asked of
+   * @param {InkPageSource} provider what pages are asked of
    * @param {InkSheetHost} host
    * @param {SheetPolicy} policy
    * @param {SheetScale} scale how a fixed page is sized at first
@@ -632,6 +632,14 @@ export class InkSheet {
     return units ? Math.round(100 / (units * INK_RULES.grid)) : 0
   }
 
+  /** @returns {number} the percentage the page is drawn at, rounded: a whiteboard's zoomPercent, a fixed
+   *  page's level, or at a fit its laid-out width over its natural width (100 while it is not laid
+   *  out); 0 while no page is drawn */
+  get percent() {
+    if (this.#plane) return this.zoomPercent
+    return this.#svg ? Math.round(this.#percent(this.#svg)) : 0
+  }
+
   #tellZoom() {
     const zoom = this.zoomPercent
     if (!zoom || zoom === this.#toldZoom) return
@@ -653,6 +661,16 @@ export class InkSheet {
    * @returns {{svg: string, width: number, height: number}|null}
    */
   pageImage() {
+    const drawing = this.pageDrawing()
+    return drawing ? { svg: new XMLSerializer().serializeToString(drawing.element), width: drawing.width, height: drawing.height } : null
+  }
+
+  /**
+   * The page as pageImage draws it, as an SVG element of its own, apart from the
+   * sheet. Null while the page shown is not drawn.
+   * @returns {{element: SVGSVGElement, width: number, height: number}|null}
+   */
+  pageDrawing() {
     if (!this.#svg || !this.#layers || this.#drawn !== this.#shown) return null
     if (this.#windowStale) {
       this.#windowStale = false
@@ -665,7 +683,7 @@ export class InkSheet {
     const height = Math.max(1, Math.round(width * h / w))
     copy.setAttribute('width', String(width))
     copy.setAttribute('height', String(height))
-    return { svg: new XMLSerializer().serializeToString(copy), width, height }
+    return { element: copy, width, height }
   }
 
   /** @returns {SVGSVGElement} a copy of the SVG on the sheet without the stroke under the pen or the sheet's styling */
@@ -1072,7 +1090,7 @@ export class InkSheet {
    * last drawn to the path of each one's band, and swaps its tail: a settled
    * chunk is computed once.
    * @param {LiveStroke} stroke
-   * @param {import('../../renderers/ink-renderer.js').InkStroke} drawn
+   * @param {import('./ink-renderer.js').InkStroke} drawn
    * @param {Element} group the `live` layer
    */
   #redrawLivePencil(stroke, drawn, group) {

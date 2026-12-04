@@ -4,7 +4,8 @@
 // stored notebook, or one block for the Live view — whose pages the test answers, animation frames run when the test
 // says, the strokes, pages and live records they feed, the transcribes of what the
 // mounted SVG shows, the workspace toolbar a lens fills, and the images copied
-// from it.
+// from it. And the host's InkPagePort: over such a provider mounted in its tab
+// (inkPagesOver), or over a notebook's wire, which the test answers (NotebookWire).
 
 import { vi, expect } from 'vitest'
 import { getStroke } from 'perfect-freehand'
@@ -12,6 +13,10 @@ import { InkRenderer } from '../../src/static/renderers/ink-renderer.js'
 import { InkNoteSyncing } from '../../src/static/contract/ink-container-provider.js'
 import { ImageClipboard } from '../../src/static/renderers/copy-image.js'
 import { WorkspaceToolbar } from '../../src/static/shell/workspace-toolbar.js'
+import { InkConnections } from '../../src/static/container/ink-connections.js'
+import { ContainerModelFeed } from '../../src/static/container/container-model-feed.js'
+import { DocumentFrame } from '../../src/static/generated/protocol.js'
+import { FakeSocket, serviceRig } from './service-rig.js'
 
 export const UUID = '019a0000-0000-7000-8000-0000000000aa'
 export const RULED = Object.freeze({ id: 'ruled', params: { spacing: 0.05, margin: 0.12 } })
@@ -152,8 +157,11 @@ export class FakeInkProvider {
     }
   }
 
-  /** @param {Record<string, any>} entry @returns {any} */
-  #page(entry) { return deepFrozen({ id: entry.id, kind: 'ink-page', attrs: { ...STEADY_PAGE, ...structuredClone(entry) } }) }
+  /** A page as the host holds it, naming its own address in its notebook as its `origin`.
+   *  @param {Record<string, any>} entry @returns {any} */
+  #page(entry) {
+    return deepFrozen({ id: entry.id, kind: 'ink-page', attrs: { ...STEADY_PAGE, origin: originOf(this.#uuid, entry.id), ...structuredClone(entry) } })
+  }
 
   getUuid() { return this.#uuid }
   getKind() { return this.#kind }
@@ -261,6 +269,12 @@ export class FakeInkProvider {
     this.#cue([entry.id], true)
   }
 
+  /** The note is called `name`, as a container-updated is taken: the cue names no block. @param {string} name */
+  rename(name) {
+    this.name = name
+    this.#cue([], false)
+  }
+
   /** A page is removed. @param {string} pageId */
   removePage(pageId) {
     this.#pages = this.#pages.filter((p) => p.id !== pageId)
@@ -332,6 +346,105 @@ export class Resizes {
     for (const o of [...this.#observers]) {
       if (o.targets.has(el)) o.cb([{ target: el, contentRect: { width, height } }], o)
     }
+  }
+}
+
+/** A page's own address in its notebook, as Go writes its `origin`. @param {string} notebook @param {string} pageId */
+export const originOf = (notebook, pageId) => `sieve://${notebook}/${pageId}`
+
+/**
+ * The host's InkPagePort with `provider`'s notebook mounted in its tab, as the
+ * workspace adopts it; it opens nothing of its own, and `opened` says if it did.
+ * @param {any} provider
+ */
+export const inkPagesOver = (provider) => {
+  const documents = { open: vi.fn(), close: vi.fn(), load: vi.fn(() => Promise.reject(new Error('nothing is opened in a mounted notebook'))) }
+  const feed = { open: vi.fn(), close: vi.fn() }
+  const port = new InkConnections(/** @type {any} */ (documents), /** @type {any} */ (feed), { resolve: vi.fn(() => Promise.resolve(null)) })
+  port.adopt(provider)
+  return Object.assign(port, { opened: () => documents.open.mock.calls.length })
+}
+
+/**
+ * A notebook reached over its own document channel, on the real host stack
+ * (transport, DocumentService, follower models) over FakeSockets, and the
+ * host's InkPagePort over it: the test resolves each page's `origin` to the
+ * notebook and answers its load and its pages as Go does.
+ */
+export class NotebookWire {
+  /** @type {string} */ uuid
+  /** @type {FakeInkProvider} what the notebook holds: its .meta, its pages and their answers */ notebook
+  /** @type {import('../../src/static/container/document-service.js').DocumentService} */ documents
+  /** @type {import('../../src/static/container/container-transport.js').ContainerTransport} */ transport
+  /** @type {ContainerModelFeed} */ feed
+  /** @type {Map<string, {found: boolean, uuid: string, blockId: string}>} what each address resolves to */ targets = new Map()
+  /** @type {any} */ resolver
+  /** @type {InkConnections} */ port
+
+  /** @param {string[]} ids the notebook's pages @param {string} [uuid] */
+  constructor(ids, uuid = UUID) {
+    this.uuid = uuid
+    this.notebook = new FakeInkProvider(noteAttrs(ids), uuid)
+    for (const id of ids) {
+      this.notebook.answers.set(id, { page: exportPage([pen('s-' + id)]), seq: 10 })
+      this.targets.set(originOf(uuid, id), { found: true, uuid, blockId: id })
+    }
+    const { service, documentService } = serviceRig({ uuid: '' })
+    this.transport = service
+    this.documents = documentService
+    this.feed = new ContainerModelFeed(documentService)
+    this.resolver = { resolve: vi.fn((/** @type {string} */ uri) => Promise.resolve().then(() => this.targets.get(uri) ?? { found: false, uuid: '', blockId: '' })) }
+    this.port = new InkConnections(documentService, this.feed, this.resolver)
+  }
+
+  /** @param {string} pageId @returns {string} */
+  origin(pageId) { return originOf(this.uuid, pageId) }
+
+  /** @returns {FakeSocket[]} every socket dialled to the notebook */
+  get sockets() { return FakeSocket.instances.filter((s) => s.url.endsWith('/' + this.uuid)) }
+
+  /** @returns {boolean} whether the notebook's channel is open */
+  get open() { return this.transport._hasChannel(this.uuid) }
+
+  /** Opens the notebook's socket and answers its load with what it holds, then its pages' asks. */
+  async connect() {
+    await settle()
+    const sock = this.#socket()
+    if (sock.readyState !== 1) sock.driveOpen()
+    for (const ask of sock.sentOfType(DocumentFrame.LOAD)) {
+      sock.driveMessage({
+        type: DocumentFrame.LOAD_CONTENT, opId: ask.opId, uuid: this.uuid, name: this.notebook.getName(), meta: this.notebook.getMeta(),
+        abilities: this.notebook.getAbilities(), blocks: this.notebook.getOrder().map((id) => this.notebook.getBlock(id)),
+      })
+    }
+    await this.answerPages()
+  }
+
+  /** Answers every page asked for over the open socket and not yet answered, as Go does. */
+  async answerPages() {
+    await settle()
+    const sock = this.sockets.find((s) => !s.closed)
+    if (!sock) return
+    for (const ask of sock.sentOfType(DocumentFrame.INK_PAGE).slice(this.#answered)) {
+      const answer = this.notebook.answers.get(ask.pageId)
+      sock.driveMessage(answer
+        ? { type: DocumentFrame.INK_PAGE_CONTENT, opId: ask.opId, pageId: ask.pageId, seq: answer.seq, key: '', page: answer.page }
+        : { type: DocumentFrame.INK_PAGE_CONTENT, opId: ask.opId, pageId: ask.pageId, seq: 0, page: null, error: 'no page ' + ask.pageId })
+      this.#answered++
+    }
+    await settle()
+  }
+
+  /** @type {number} the page asks answered */ #answered = 0
+
+  /** Pushes an ink frame down the notebook's socket. @param {Record<string, any>} frame */
+  push(frame) { this.#socket().driveMessage(frame) }
+
+  /** @returns {FakeSocket} the notebook's socket in use */
+  #socket() {
+    const sockets = this.sockets.filter((s) => !s.closed)
+    expect(sockets).toHaveLength(1)
+    return sockets[0]
   }
 }
 
@@ -456,11 +569,12 @@ export const wheel = (root, init) => {
   surround.dispatchEvent(event)
   return event
 }
-/** Drags the sheet with the primary button. @param {HTMLElement} root @param {number[][]} path client points */
-export const drag = (root, path) => {
+/** Drags the sheet with the primary button, the modifier keys `mods` held.
+ *  @param {HTMLElement} root @param {number[][]} path client points @param {PointerEventInit} [mods] */
+export const drag = (root, path, mods = {}) => {
   const sheet = /** @type {HTMLElement} */ (root.querySelector('.ink-page__sheet'))
   const at = (/** @type {string} */ type, /** @type {number[]} */ [clientX, clientY]) =>
-    sheet.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, pointerId: 1, clientX, clientY }))
+    sheet.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, pointerId: 1, clientX, clientY, ...mods }))
   at('pointerdown', path[0])
   for (const p of path.slice(1)) at('pointermove', p)
   at('pointerup', path[path.length - 1])

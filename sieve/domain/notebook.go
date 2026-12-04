@@ -393,18 +393,38 @@ func (n *Notebook) Page(id string) (SieveBlock, bool) {
 // among Pages counted from one, then " - " and the name its tablet gave it when
 // it has one; false when the notebook holds no such page.
 func (n *Notebook) PageName(id string) (string, bool) {
-	for i, at := range n.pages {
-		page := n.entries[at]
-		if page.ID != id {
-			continue
-		}
-		called := fmt.Sprintf("Page %d", i+1)
-		if name := strings.TrimSpace(page.StringAttr("name")); name != "" {
-			called += " - " + name
-		}
-		return called, true
+	place, page, ok := n.pagePlace(id)
+	if !ok {
+		return "", false
 	}
-	return "", false
+	called := fmt.Sprintf("Page %d", place)
+	if name := strings.TrimSpace(page.StringAttr("name")); name != "" {
+		called += " - " + name
+	}
+	return called, true
+}
+
+// PageOrigin is the sentence saying what the page whose id is id is and where
+// it is from: `Handwritten page n of the notebook "name".`, n its place as
+// PageName counts it and name what the notebook is called (Name); false when
+// the notebook holds no such page.
+func (n *Notebook) PageOrigin(id string) (string, bool) {
+	place, _, ok := n.pagePlace(id)
+	if !ok {
+		return "", false
+	}
+	return fmt.Sprintf("Handwritten page %d of the notebook %q.", place, n.Name()), true
+}
+
+// pagePlace is the page whose id is id and its place among Pages, counted from
+// one.
+func (n *Notebook) pagePlace(id string) (int, SieveBlock, bool) {
+	for i, at := range n.pages {
+		if n.entries[at].ID == id {
+			return i + 1, n.entries[at], true
+		}
+	}
+	return 0, SieveBlock{}, false
 }
 
 // Entries are every page entry the notebook holds, in order, those Pages leaves

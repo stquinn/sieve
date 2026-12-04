@@ -33,5 +33,5 @@ Object.assign(window, {
 })
 
 /** The structured kinds, each registered by its node-view module. */
-export const SIEVE_KINDS = Object.freeze(['code', 'diagram', 'log', 'smart-image', 'smart-card', 'web-clip', 'ai-block', 'reference'])
+export const SIEVE_KINDS = Object.freeze(['code', 'diagram', 'log', 'smart-image', 'smart-card', 'web-clip', 'ai-block', 'reference', 'ink-page'])
 for (const kind of SIEVE_KINDS) await import(`../../src/static/lens/document-editor/surfaces/node-views/${kind}-node-view.js`)

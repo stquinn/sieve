@@ -65,8 +65,8 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
   hand.
 - **Optional kind capabilities read by the editor** (`block/processor_registry.go`, asked through
   `block.Registry`): `SteadyAttrs` names the keys a block always carries on the wire, and
-  `JobAdmitter` is a kind that may refuse to run a block's job now (`Registry.AdmitJob`), so the
-  block is neither queued nor claimed. `ink.InkPageKind` implements both (`docs/how-ink-works.md` §9).
+  `JobAdmitter` is a kind that may refuse to run a block's job now, given the block and the
+  container holding it (`Registry.AdmitJob`), so the block is neither queued nor claimed. `ink.InkPageKind` implements both (`docs/how-ink-works.md` §9).
   A `ProcessorJob`'s optional `Settled` runs once its settle is written to the container.
 
 ## 2. What each package holds
@@ -133,6 +133,13 @@ a top-level block is or holds an id.
 `MarkdownRepresentation`, in order, the blank ones left out, joined by a blank line; with an
 `ExportGenerator`, asset routes become addresses and the generator renders each block. A document's
 export, a chat's and a notebook's resolved body, and a page's own markdown are all it.
+`Registry.ElementContexts` is the one reading of a block's elements to a model: each element as its
+kind's `ContextProvider` reads it, in order, its address dropped since nothing resolves an address
+inside a block; the ai-block reads a question's and an answer's elements through it (taking their
+content), and a page its transcript (taking their tags too).
+`ContainerLeaves` answers a block read by its address (`BlockNode`) with the assets it holds, its
+children's included (`Registry.HeldAssets`), in the shape a whole container lists its own
+(`ContainerNode`); what each asset is for is the kind's to say, in `BuildContext`.
 `ShadowChat` answers one run at a time: an exchange asked while another is DISPATCHED waits PENDING,
 and when the run settles (`EditorService.applyJobUpdate`, or a reopen) every exchange waiting goes as
 one batch (`TryDispatch`): all but the last settle `FOLDED` with `answeredBy` holding the last's

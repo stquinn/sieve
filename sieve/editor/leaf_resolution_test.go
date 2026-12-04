@@ -602,15 +602,25 @@ func TestRouter_ResolvesAnAssetAPasteJustSaved(t *testing.T) {
 }
 
 // A whole document's node lists every asset it owns, ordered by key, each at its
-// absolute unpinned address, whether it is filed or a buffer; a leaf lists
-// nothing.
-func TestRouter_ContainerNodeListsItsAssets(t *testing.T) {
+// absolute unpinned address, whether it is filed or a buffer. A block's node
+// lists, in the same shape, those of them the block holds, what its children hold
+// included, and nothing when it holds none; an asset's node lists nothing.
+func TestRouter_NodeListsItsAssets(t *testing.T) {
 	withCodeProcessor(t)
+	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
 	ds, fs := newTestDocumentService(t)
 	router := NewRouter(NewNotesSource(ds))
 	owned := store.OwnedAssets{Store: fs}
 
-	note := seedNoteWithBlocks(t, ds, codeFence(testLowerBlockUUID, "source: backoff()"))
+	asked := domain.NewSieveBlock("ai-block", testOtherBlockUUID, map[string]interface{}{"id": testOtherBlockUUID})
+	asked.SetElements(block.AnswerAttr, domain.Elements{
+		domain.NewSieveBlock("smart-image", "", map[string]interface{}{"src": "/alpha.png"}),
+	})
+	asking, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize([]domain.SieveBlock{asked})
+	if err != nil {
+		t.Fatalf("Serialize: %v", err)
+	}
+	note := seedNoteWithBlocks(t, ds, codeFence(testLowerBlockUUID, "source: backoff()")+"\n\n"+asking)
 	buffer, err := ds.New()
 	if err != nil {
 		t.Fatalf("New buffer: %v", err)
@@ -644,7 +654,8 @@ func TestRouter_ContainerNodeListsItsAssets(t *testing.T) {
 		{"filed note", note.UUID(), "sieve://" + note.UUID(), []want{{"alpha.png", 2}, {"zeta.png", 5}}},
 		{"buffer", buffer.UUID(), "sieve://" + buffer.UUID(), []want{{"clip.txt", 3}}},
 		{"document with none", bare.UUID(), "sieve://" + bare.UUID(), nil},
-		{"block leaf", note.UUID(), leafURI(note.UUID(), testLowerBlockUUID), nil},
+		{"block holding none", note.UUID(), leafURI(note.UUID(), testLowerBlockUUID), nil},
+		{"block whose child holds one", note.UUID(), leafURI(note.UUID(), testOtherBlockUUID), []want{{"alpha.png", 2}}},
 		{"asset leaf", note.UUID(), leafURI(note.UUID(), "zeta.png"), nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -323,7 +323,10 @@ the tablet removes loses them:
 
 | page attr | written by | |
 |---|---|---|
+| `origin` | `InkPageKind.Place` | the page's own address in its notebook, `sieve://{note}/{pageId}`; written from the ids alone, it never changes |
+| `strokes` | `InkPageKind.Place` | the absolute address of the page's own log, `strokes-{pageId}.jsonl` (`PageLogs`) |
 | `image` | `PageImages` | the absolute address of the page's image, `page-{pageId}-{key}.png` |
+| `drawing` | `PageDrawings` | the absolute address of the SVG a view drew of the page, `drawing-{pageId}-{key}.svg` |
 | `transcript` | `PageTranscripts` | the transcript: `prose` and `diagram` blocks as elements, in the page's order, ids minted by `ident.New` |
 | `transcript_key` | `PageTranscripts` | the page key the transcript is of; a page that has it is transcribed, even when nothing was found on it |
 | `status` | the page's job (its transcription); replication sets it due | `PENDING` waiting to be transcribed, `DISPATCHED` being transcribed, `COMPLETE` with no job, `ERROR` or `TIMEOUT` failed; absent is `COMPLETE` |
@@ -370,7 +373,9 @@ The log's attrs are replication's to write, the page attrs Sieve's; every writer
   renamed. Absent, the describer names it. Either way the describer still writes the rest.
   `note_title` stays what the tablet wrote. A note is shown by `display_name` when it has one and is
   not named by its tablet, otherwise by `note_title`.
-- **Transcript.** A page is transcribed only when the reader asks, and its transcript is kept in its
+- **Transcript.** A page is transcribed when the reader asks and, while `ink.auto_transcribe` is on
+  (the default) and an AI is configured, without being asked when it is due: when its note settles, a page written on since
+  and one waiting to be transcribed again, and a page the reader stays on. Its transcript is kept in its
   page (the table above), with the page key it is of: 16 hex digits of a SHA-256 of what is on the page
   — its ink, template, bounds and heading (§6) — `StrokeBasedNote.PageKey`, as for its image. A
   PlantUML diagram's SVG is the asset `transcript-{pageId}-{key}-{blockId}.svg`, and the block's

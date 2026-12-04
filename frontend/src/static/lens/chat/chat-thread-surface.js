@@ -49,6 +49,8 @@ import { FIND_FEATURE } from '../../contract/container-update-listener.js'
  * What the surface asks of the lens it is presented by.
  * @typedef {object} ChatThreadHost
  * @property {string} uuid the chat
+ * @property {import('../../contract/ink-container-provider.js').InkPagePort|null} inkPages the
+ *   host's InkPagePort, handed to every message's blocks
  * @property {(exchangeId: string) => void} retry
  * @property {(text: string, blocks: ReadonlyArray<import('../../renderers/question-list.js').QuestionElement>) => unknown} copy
  * @property {(event: import('../abstract-surface.js').SurfaceEventMsg) => void} onSurfaceEvent
@@ -640,8 +642,8 @@ export class ChatThreadSurface extends AbstractSurface {
       openFile: (/** @type {string} */ uri) => this.#host.onSurfaceEvent({ type: SurfaceIntent.OPEN_FILE, uri: uri }),
     }
     return {
-      question: new ChatMessage(ChatMessage.Side.QUESTION, this.#host.uuid, intents, this.#drawn),
-      answer: new ChatMessage(ChatMessage.Side.ANSWER, this.#host.uuid, intents, this.#drawn),
+      question: new ChatMessage(ChatMessage.Side.QUESTION, this.#host.uuid, intents, { drawnBlocks: this.#drawn, inkPages: this.#host.inkPages }),
+      answer: new ChatMessage(ChatMessage.Side.ANSWER, this.#host.uuid, intents, { drawnBlocks: this.#drawn, inkPages: this.#host.inkPages }),
     }
   }
 }

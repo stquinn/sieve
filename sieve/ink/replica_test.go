@@ -69,7 +69,7 @@ func newReplicaRig(t *testing.T, records []link.Record) *replicaRig {
 func (rig *replicaRig) restart() {
 	rig.store = reopenStore(rig.t, rig.st)
 	rig.notebooks = notebooksOver(rig.t, rig.store)
-	rig.replicas = NewNoteReplicas(rig.notebooks, rig.staging, companionID)
+	rig.replicas = NewNoteReplicas(rig.notebooks, rig.staging, NewPageLogs(rig.notebooks), companionID)
 }
 
 // sync runs one catch-up session to its end, then ends the replicas' session.
@@ -313,6 +313,7 @@ func TestReplica_FullCatchUpCreatesTheNoteAndHoldsTheCompanionsLog(t *testing.T)
 	if note.PageCount() != 2 || len(note.Strokes(0)) != 0 || len(note.Strokes(1)) != 1 {
 		t.Errorf("replayed %s", shape(note))
 	}
+	rig.expectPageLogs(c, records)
 }
 
 func TestReplica_ResumesFromWhatTheAssetHolds(t *testing.T) {
@@ -355,7 +356,7 @@ func TestReplica_ResumesFromWhatTheAssetHolds(t *testing.T) {
 			if got := rig.opens(); len(got) != len(tc.want) || got[0] != tc.want[0] || got[1] != tc.want[1] {
 				t.Errorf("OPENs asked from %v, want %v", got, tc.want)
 			}
-			rig.expectHeld(records)
+			rig.expectPageLogs(rig.expectHeld(records), records)
 		})
 	}
 }
@@ -426,6 +427,7 @@ func TestReplica_ADamagedLogIsRewoundToItsLastGoodRecordAndRefilled(t *testing.T
 					t.Errorf("OPENs asked from %v, want %d", got, d.good)
 				}
 				rig.expectAside(rig.expectHeld(records), aside)
+				rig.expectPageLogs(rig.notebook(), records)
 				if p1 := rig.pageAttrs(page(1)); p1[AttrTranscriptKey] != "k1" || len(NewInkPageKind().Children(&domain.SieveBlock{Attrs: p1})) != 1 {
 					t.Errorf("a rewind that keeps page 1 lost its transcript: %v", p1)
 				}
@@ -969,6 +971,120 @@ func TestReplica_ForgetStopsWritesAndRestorePutsThemBack(t *testing.T) {
 	}
 }
 
+// expectPageLogs checks that c's pages' logs are the ones records, its whole log, give: exactly
+// each page present in their replay has one, holding the records about no page and the records
+// about it, in order, byte for byte, whose replay gives that page with the export and the key the
+// whole log gives it; and the page names its origin and its log.
+func (rig *replicaRig) expectPageLogs(c *domain.Notebook, records []link.Record) {
+	rig.t.Helper()
+	whole := ReadStrokeBasedNote(c.UUID(), jsonlOf(rig.t, records))
+	logs := map[string]bool{}
+	for i, p := range whole.Pages() {
+		key := pageLogName(p.ID)
+		logs[key] = true
+		var own []link.Record
+		for _, r := range records {
+			if r.Op == link.OpNoteHeader || r.Op == link.OpNoteProperty || r.Page == p.ID {
+				own = append(own, r)
+			}
+		}
+		held := rig.assetOrNil(c, key)
+		if !bytes.Equal(held, jsonlOf(rig.t, own)) {
+			rig.t.Errorf("the log of page %s holds\n%s\nwant\n%s", p.ID, held, jsonlOf(rig.t, own))
+		}
+		one := ReadPageLog(c.UUID(), held)
+		export, _ := one.ExportPage(0)
+		wantExport, _ := whole.ExportPage(i)
+		key0, _ := one.PageKey(0)
+		wantKey, _ := whole.PageKey(i)
+		if one.PageCount() != 1 || !bytes.Equal(export, wantExport) || key0 != wantKey {
+			rig.t.Errorf("the log of page %s replays to %d pages, key %s, export\n%s\nwant key %s, export\n%s", p.ID, one.PageCount(), key0, export, wantKey, wantExport)
+		}
+		pg, _ := c.Page(p.ID.String())
+		if pg.StringAttr(AttrPageOrigin) != domain.NewLeafAddress(c.UUID(), p.ID.String()).String() ||
+			pg.StringAttr(AttrPageStrokes) != domain.NewLeafAddress(c.UUID(), key).String() {
+			rig.t.Errorf("page %s names origin %q and log %q", p.ID, pg.StringAttr(AttrPageOrigin), pg.StringAttr(AttrPageStrokes))
+		}
+	}
+	entries, err := os.ReadDir(rig.dir(c))
+	if err != nil {
+		rig.t.Fatal(err)
+	}
+	for _, e := range entries {
+		if _, isLog := NewInkPageKind().LogOf(e.Name()); isLog && !logs[e.Name()] {
+			rig.t.Errorf("%s is the log of no page present", e.Name())
+		}
+	}
+}
+
+// pageLogsWritten are the pages' logs of c written since the last call, which marks every page
+// log as written long ago.
+func (rig *replicaRig) pageLogsWritten(c *domain.Notebook) []string {
+	rig.t.Helper()
+	longAgo := time.Unix(1, 0)
+	entries, err := os.ReadDir(rig.dir(c))
+	if err != nil {
+		rig.t.Fatal(err)
+	}
+	var written []string
+	for _, e := range entries {
+		if _, isLog := NewInkPageKind().LogOf(e.Name()); !isLog {
+			continue
+		}
+		path := filepath.Join(rig.dir(c), e.Name())
+		if info, err := os.Stat(path); err != nil || !info.ModTime().Equal(longAgo) {
+			written = append(written, e.Name())
+		}
+		if err := os.Chtimes(path, longAgo, longAgo); err != nil {
+			rig.t.Fatal(err)
+		}
+	}
+	return written
+}
+
+// Each page present in a followed note keeps its own log as each record is written: a stroke
+// reaches its own page's log and no other's, a whiteboard's page as any other's; a record about no
+// page reaches every page's log; a page added has a log begun with the records about no page, a
+// page removed loses its log, a record about it while removed reaches none, and the page added back
+// has its log again, whole; a settle that brings nothing writes no log. A rewind brings every log
+// back to the published log it leaves, a page it removes losing its log.
+func TestReplica_EachPageKeepsItsOwnLog(t *testing.T) {
+	rig := newImagesRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), pageAdd(page(2), 1, nil, link.BoundsUnbounded),
+		strokeAdd(page(1), stroke(1)))
+	c := rig.notebook()
+	rig.expectPageLogs(c, rig.appended)
+	rig.pageLogsWritten(c)
+	p1, p2, p3 := pageLogName(page(1)), pageLogName(page(2)), pageLogName(page(3))
+	for _, step := range []struct {
+		name    string
+		records []link.Record
+		written []string
+	}{
+		{"a stroke on page 1", []link.Record{strokeAdd(page(1), stroke(2))}, []string{p1}},
+		{"a stroke on the whiteboard's page", []link.Record{strokeAdd(page(2), stroke(3), offSheet)}, []string{p2}},
+		{"a note property", []link.Record{noteProperty("x.later", "a")}, []string{p1, p2}},
+		{"a page added and drawn on", []link.Record{pageAdd(page(3), 2, nil, link.BoundsFixed), strokeAdd(page(3), stroke(4))}, []string{p3}},
+		{"a page removed", []link.Record{pageRemove(page(1))}, nil},
+		{"a stroke on the removed page and a new header", []link.Record{strokeAdd(page(1), stroke(5)), header("Renamed")}, []string{p2, p3}},
+		{"the page added back", []link.Record{pageAdd(page(1), 0, nil, link.BoundsFixed)}, []string{p1}},
+		{"nothing new", nil, nil},
+	} {
+		rig.append(step.records...)
+		if err := rig.replica.Settle(); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		c := rig.notebook()
+		rig.expectPageLogs(c, rig.appended)
+		if got := rig.pageLogsWritten(c); !slices.Equal(got, step.written) {
+			t.Errorf("%s: wrote %q, want %q", step.name, got, step.written)
+		}
+	}
+	if err := rig.replica.Rewind(9); err != nil {
+		t.Fatal(err)
+	}
+	rig.expectPageLogs(rig.notebook(), rig.appended[:9])
+}
+
 // pageAttrs are the attrs of page p of the notebook as stored now.
 func (rig *replicaRig) pageAttrs(p link.ID) map[string]interface{} {
 	rig.t.Helper()
@@ -1003,16 +1119,16 @@ func TestReplica_ASaveReachesAnOpenNotebookAsItsEvents(t *testing.T) {
 		{"nothing new", nil, nil},
 		{"a stroke on an untranscribed page", []link.Record{strokeAdd(page(2), stroke(2))}, []string{own("Ideas")}},
 		{"a stroke on a transcribed page", []link.Record{strokeAdd(page(1), stroke(2))},
-			[]string{own("Ideas"), "updated " + p1 + " status=PENDING image=false name="}},
+			[]string{own("Ideas"), "updated " + p1 + " status=PENDING origin=true strokes=true image=false drawing=false name="}},
 		{"a stroke removed", []link.Record{strokeRemove(page(1), stroke(1))},
-			[]string{own("Ideas"), "updated " + p1 + " status=PENDING image=false name="}},
+			[]string{own("Ideas"), "updated " + p1 + " status=PENDING origin=true strokes=true image=false drawing=false name="}},
 		{"a page added", []link.Record{pageAdd(page(3), 2, nil, link.BoundsFixed)}, []string{own("Ideas"), "created " + KindInkPage + " " + p3 + " 2"}},
 		{"a page added where one is", []link.Record{pageAdd(page(2), 0, nil, link.BoundsFixed)}, []string{own("Ideas")}},
 		{"a page removed", []link.Record{pageRemove(page(2))}, []string{own("Ideas"), "removed " + p2}},
 		{"a page's template", []link.Record{pageTemplate(page(1), dots)},
-			[]string{own("Ideas"), "updated " + p1 + " status=PENDING image=false name="}},
+			[]string{own("Ideas"), "updated " + p1 + " status=PENDING origin=true strokes=true image=false drawing=false name="}},
 		{"a page named", []link.Record{pageProperty(page(2), "name", "Plans")},
-			[]string{own("Ideas"), "updated " + p2 + " status=COMPLETE image=false name=Plans"}},
+			[]string{own("Ideas"), "updated " + p2 + " status=COMPLETE origin=true strokes=true image=false drawing=false name=Plans"}},
 		{"a note property", []link.Record{noteProperty("x.later", "a")}, []string{own("Ideas")}},
 		{"a new header", []link.Record{header("Renamed")}, []string{own("Renamed")}},
 	} {
@@ -1063,7 +1179,7 @@ func TestReplica_MarksWrittenPagesDueAndKeepsWhatWasDerived(t *testing.T) {
 	}
 	transcript := domain.Elements{domain.NewSieveBlock("prose", "", map[string]interface{}{"content": "kept"})}
 	rig.setPage(page(1), map[string]interface{}{AttrTranscript: transcript, AttrTranscriptKey: "k1", "status": block.BlockStatusComplete,
-		AttrPageImage: "sieve://x/page.png"})
+		AttrPageImage: "sieve://x/page.png", AttrPageDrawing: "sieve://x/drawing.svg"})
 	rig.setPage(page(2), map[string]interface{}{"status": block.BlockStatusError, "error": "no"})
 
 	if nb, ok := rig.replicas.notebookOf(r.UUID()); !ok || nb.Pages()[0].Attrs[AttrTranscriptKey] != "k1" {
@@ -1092,7 +1208,7 @@ func TestReplica_MarksWrittenPagesDueAndKeepsWhatWasDerived(t *testing.T) {
 
 	appendRecord(all[5])
 	p1, p2 := rig.pageAttrs(page(1)), rig.pageAttrs(page(2))
-	if p1[AttrTranscriptKey] != "k1" || p1[AttrPageImage] != "sieve://x/page.png" || len(NewInkPageKind().Children(&domain.SieveBlock{Attrs: p1})) != 1 {
+	if p1[AttrTranscriptKey] != "k1" || p1[AttrPageImage] != "sieve://x/page.png" || p1[AttrPageDrawing] != "sieve://x/drawing.svg" || len(NewInkPageKind().Children(&domain.SieveBlock{Attrs: p1})) != 1 {
 		t.Errorf("a save lost page 1's derived attrs: %v", p1)
 	}
 	if _, has := p2["status"]; has || p2["error"] != nil {

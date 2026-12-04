@@ -156,56 +156,6 @@ export class DiagramTheme {
     background: var(--theme-bgLight);
   }
 
-  /* Pill mode toggle */
-  .diagram-block__toggle {
-    display: flex;
-    align-items: center;
-    background: var(--theme-bgLight);
-    border: 1px solid var(--theme-border2);
-    border-radius: 4px;
-    overflow: hidden;
-    height: 22px;
-  }
-
-  .diagram-block__toggle-btn {
-    font-size: calc(var(--doc-size) * 0.7);
-    padding: 0 9px;
-    height: 100%;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    color: var(--theme-fg3);
-    cursor: pointer;
-    border: none;
-    background: transparent;
-    letter-spacing: 0.02em;
-    transition: color 0.1s;
-  }
-
-  .diagram-block__toggle-btn svg {
-    width: 9px;
-    height: 9px;
-    flex-shrink: 0;
-  }
-
-  .diagram-block__toggle-btn--active-edit {
-    background: var(--theme-bgDark);
-    color: var(--sieve-focus-accent, var(--theme-accent));
-    border-radius: 3px;
-    margin: 1px;
-    height: calc(100% - 2px);
-    padding: 0 8px;
-  }
-
-  .diagram-block__toggle-btn--active-render {
-    background: var(--theme-bgDark);
-    color: var(--sieve-focus-accent, var(--theme-accentGreen));
-    border-radius: 3px;
-    margin: 1px;
-    height: calc(100% - 2px);
-    padding: 0 8px;
-  }
-
   /* The mode switch is the \`hidden\` property on two ALWAYS-ATTACHED surfaces
      (see diagram-renderer.js's header). \`!important\` is load-bearing: both
      surfaces carry an explicit \`display\` below, which beats the UA

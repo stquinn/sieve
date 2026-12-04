@@ -4,7 +4,7 @@
 // value from its JSON, and what is absent or unreadable as none.
 
 import { describe, it, expect } from 'vitest'
-import { NotebookFacts } from '../src/static/lens/ink/notebook-facts.js'
+import { NotebookFacts } from '../src/static/renderers/notebook-facts.js'
 
 const RULED = { id: 'ruled', params: { margin: 0.12, spacing: 0.05 } }
 

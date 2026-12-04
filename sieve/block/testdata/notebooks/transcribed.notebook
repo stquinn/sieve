@@ -4,7 +4,9 @@ pages:
       createdAt: "2026-01-01T00:00:00Z"
       id: 019a0000-0000-7000-8000-000000000011
       image: sieve://019a0000-0000-7000-8000-0000000000f0/page-019a0000-0000-7000-8000-000000000011-f5ebbae77fa15fef.png
+      origin: sieve://019a0000-0000-7000-8000-0000000000f0/019a0000-0000-7000-8000-000000000011
       status: COMPLETE
+      strokes: sieve://019a0000-0000-7000-8000-0000000000f0/strokes-019a0000-0000-7000-8000-000000000011.jsonl
       template: null
       transcript:
         - attrs:
@@ -48,4 +50,6 @@ pages:
       transcript_key: f5ebbae77fa15fef
     - bounds: fixed
       id: 019a0000-0000-7000-8000-000000000012
+      origin: sieve://019a0000-0000-7000-8000-0000000000f0/019a0000-0000-7000-8000-000000000012
+      strokes: sieve://019a0000-0000-7000-8000-0000000000f0/strokes-019a0000-0000-7000-8000-000000000012.jsonl
       template: null

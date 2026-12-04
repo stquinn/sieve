@@ -20,7 +20,7 @@ import (
 type ContainerLeaves struct {
 	addr     domain.Address
 	owner    store.MetaStorable
-	registry ProcessorRegistry
+	registry Registry
 	blocks   []domain.SieveBlock
 }
 
@@ -138,7 +138,28 @@ func (c *ContainerLeaves) ContainerNode(container domain.Container) domain.NodeD
 // AssetList lists the container's assets for its container-grain node, ordered
 // by key. Each URI is the asset's absolute, unpinned address.
 func (c *ContainerLeaves) AssetList() []domain.NodeAsset {
-	assets := c.ownedAssets()
+	return c.assetList(c.ownedAssets())
+}
+
+// heldAssetList lists, as AssetList does, the assets of the container b holds,
+// its children's included (Registry.HeldAssets): only those the container owns
+// now, each once.
+func (c *ContainerLeaves) heldAssetList(b domain.SieveBlock) []domain.NodeAsset {
+	held := map[string]bool{}
+	for _, key := range c.registry.HeldAssets(b, c.addr.ContainerAddress()) {
+		held[key] = true
+	}
+	var assets []store.AssetStorable
+	for _, a := range c.ownedAssets() {
+		if held[a.Key()] {
+			assets = append(assets, a)
+		}
+	}
+	return c.assetList(assets)
+}
+
+// assetList is assets as a node lists them, ordered by key; nil for none.
+func (c *ContainerLeaves) assetList(assets []store.AssetStorable) []domain.NodeAsset {
 	if len(assets) == 0 {
 		return nil
 	}
@@ -158,7 +179,9 @@ func (c *ContainerLeaves) AssetList() []domain.NodeAsset {
 // BlockNode projects a block into the kind-agnostic descriptor shape, at the
 // leaf of its id. Body is the block's markdown representation, not its on-disk
 // Serialize form, which wraps every kind in fenced YAML. A kind with no
-// registered processor contributes an empty body.
+// registered processor contributes an empty body. Assets are the container's
+// assets the block holds, its children's included, listed as AssetList lists
+// them; what each is for is the kind's to say, not the list's.
 func (c *ContainerLeaves) BlockNode(b domain.SieveBlock) domain.NodeDescriptor {
 	body := ""
 	if p := c.registry.Get(b.Kind); p != nil {
@@ -173,6 +196,7 @@ func (c *ContainerLeaves) BlockNode(b domain.SieveBlock) domain.NodeDescriptor {
 		Body:    body,
 		Root:    c.owner.Root(),
 		Attrs:   b.Attrs,
+		Assets:  c.heldAssetList(b),
 	}
 }
 

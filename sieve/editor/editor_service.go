@@ -1874,7 +1874,7 @@ func (es *EditorService) claimJob(uuid, blockID string) (string, bool) {
 		return "", false
 	}
 	if blk, ok := jobs.SnapshotBlock(blockID); ok {
-		if err := block.GlobalRegistry().AdmitJob(blk); err != nil {
+		if err := block.GlobalRegistry().AdmitJob(uuid, blk); err != nil {
 			logger.Info("editor: a job its kind will not run now", "uuid", uuid, "block", blockID, "err", err)
 			return "", false
 		}
@@ -2062,7 +2062,7 @@ func (es *EditorService) RetryBlockJob(uuid, id string) error {
 			refused = fmt.Errorf("container %s holds no such block", uuid)
 			return
 		}
-		if refused = block.GlobalRegistry().AdmitJob(blk); refused != nil {
+		if refused = block.GlobalRegistry().AdmitJob(uuid, blk); refused != nil {
 			return
 		}
 		if refused = jobs.Requeue(id); refused != nil {

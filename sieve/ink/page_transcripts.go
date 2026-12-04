@@ -47,6 +47,10 @@ type PageJobs interface {
 // connected could draw it.
 const TranscriptNoDrawer = "Nothing is open that can draw this page. Open Sieve's window and transcribe it again."
 
+// TranscriptNotInNotebook is what the transcriber is told when a page that is in no notebook is asked to be
+// transcribed: only a notebook's pages can be.
+const TranscriptNotInNotebook = "This page is not in a notebook, and only a notebook's pages can be transcribed."
+
 // PageTranscripts is the transcription of synced notes' pages. A page's transcription is the
 // page's job: job describes it for InkPageKind, and the job framework claims, runs, applies and
 // reports it, writing the page through NotebookService, so a page's status is its job status
@@ -287,8 +291,16 @@ type pageTranscript struct {
 // transcribe, failing in words the transcriber can act on (failure); its Apply lands the transcript
 // on the page at the key it was drawn at, COMPLETE; once that, or the failure, is written, its
 // Settled deletes the SVGs the page held before and holds no longer and sets the page due again
-// (InkPageKind.MarkDue) when it was written on while it was transcribed.
+// (InkPageKind.MarkDue) when it was written on while it was transcribed. A page in a container that
+// holds no notebook has a job that changes nothing and fails with TranscriptNotInNotebook.
 func (r *PageTranscripts) job(uuid string, page domain.SieveBlock) *block.ProcessorJob {
+	if _, err := r.notes.notebooks.Load(uuid); errors.Is(err, domain.ErrNotNotebook) {
+		return &block.ProcessorJob{
+			Category: block.CategoryAI,
+			Label:    "Transcribing a page",
+			Work:     func() (any, error) { return nil, errors.New(TranscriptNotInNotebook) },
+		}
+	}
 	id, err := link.ParseID(page.ID)
 	if err != nil {
 		return nil

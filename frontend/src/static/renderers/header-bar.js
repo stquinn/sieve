@@ -34,8 +34,15 @@ function resolveBadge(badge, attrs) {
 }
 
 /**
- * Shared segmented toggle; onChange(value) is the durable action.
- * @param {{value: string, label: string, icon?: string}[]} options
+ * The block header's segmented toggle between a block's modes: one button per
+ * option, the one for `activeValue` drawn active in its option's tone (`accent`
+ * by default, or `green`). A button acts on the primary button's mousedown and
+ * takes no focus, so the caret stays where it was; a keyboard click on a button
+ * that has focus acts too. Acting calls onChange(value) for the button's
+ * option, the active one's included; drawing the new active value is the
+ * caller's, which builds the toggle again.
+ * @param {{value: string, label: string, icon?: string, tone?: 'accent'|'green'}[]} options
+ *   `icon` is trusted SVG markup; `label` is text
  * @param {string} activeValue
  * @param {(value: string) => void} onChange
  * @returns {HTMLElement}
@@ -44,9 +51,23 @@ export function segmentedToggle(options, activeValue, onChange) {
   const wrap = hdrEl('sieve-block__toggle')
   ;(options || []).forEach((opt) => {
     const btn = document.createElement('button')
-    btn.className = 'sieve-block__toggle-btn' + (opt.value === activeValue ? ' sieve-block__toggle-btn--active' : '')
-    btn.innerHTML = (opt.icon ? opt.icon + ' ' : '') + opt.label
-    btn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); onChange(opt.value) }
+    btn.type = 'button'
+    const active = opt.value === activeValue
+    btn.className = 'sieve-block__toggle-btn' + (active ? ' sieve-block__toggle-btn--active' : '')
+    btn.dataset.value = opt.value
+    btn.dataset.tone = opt.tone || 'accent'
+    btn.setAttribute('aria-pressed', String(active))
+    btn.innerHTML = opt.icon ? opt.icon + ' ' : ''
+    btn.appendChild(document.createTextNode(opt.label))
+    btn.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return
+      e.preventDefault(); e.stopPropagation()
+      onChange(opt.value)
+    })
+    btn.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation()
+      if (e.detail === 0) onChange(opt.value)
+    })
     wrap.appendChild(btn)
   })
   return wrap
@@ -198,6 +219,37 @@ export class HeaderBar {
       onCommit(trimmed)
     })
     return input
+  }
+
+  /**
+   * A button of a block header. It acts on the primary button's mousedown and
+   * takes no focus, so the caret stays where it was; a keyboard click on it
+   * while it has focus acts too. A pressed button is drawn as the toggle's
+   * active button is, and says so (`aria-pressed`); a disabled one does
+   * nothing.
+   * @param {{label: string, title: string, className: string, pressed?: boolean, disabled?: boolean, onPress: () => void}} spec
+   *   `label` is text
+   * @returns {HTMLButtonElement}
+   */
+  static button({ label, title, className, pressed = false, disabled = false, onPress }) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = className + (pressed ? ' ' + className + '--pressed' : '')
+    btn.textContent = label
+    btn.title = title
+    btn.setAttribute('aria-label', title)
+    btn.setAttribute('aria-pressed', String(pressed))
+    btn.disabled = disabled
+    btn.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return
+      e.preventDefault(); e.stopPropagation()
+      if (!btn.disabled) onPress()
+    })
+    btn.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation()
+      if (e.detail === 0 && !btn.disabled) onPress()
+    })
+    return btn
   }
 
   /** The current bar element. */

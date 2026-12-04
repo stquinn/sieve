@@ -298,6 +298,9 @@ func (a *App) startup(ctx context.Context) {
 			logger.Warn("could not start ink", "err", err)
 		}
 	}
+	if a.ServiceProvider.InkLogs != nil {
+		go a.ServiceProvider.InkLogs.Reconcile()
+	}
 	if a.ServiceProvider.InkTranscripts != nil {
 		go a.ServiceProvider.InkTranscripts.Reconcile()
 	}

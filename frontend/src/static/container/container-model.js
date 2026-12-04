@@ -67,7 +67,7 @@ import { DocumentFrame } from '../generated/protocol.js'
  * @property {string} [name]  what the container is called; absent from an answer that does not say, which leaves the name held
  * @property {Array<{id?: string, kind?: string, attrs?: Record<string, any>}>} [blocks]
  * @property {Record<string, boolean>} [abilities]  what can be done with the container's text, by ability word; absent leaves what is held
- * @property {Record<string, string>} [meta]  the container's whole .meta, as strings; absent when nothing stored was found
+ * @property {Record<string, string>} [meta]  the container's whole .meta, as strings; absent from an answer that does not say, which leaves the .meta held
  */
 
 /**
@@ -132,9 +132,9 @@ export class ContainerModel {
   /** @returns {string} what the container is called; '' when it has no name */
   getName() { return this.#name }
 
-  /** The container's .meta, what it is apart from its blocks, as the load answer
-   *  or the last `applyContainerUpdate` gave it; null when the load answer carried
-   *  none.
+  /** The container's .meta, what it is apart from its blocks, as the last load
+   *  answer carrying one or the last `applyContainerUpdate` gave it; null before
+   *  either did.
    *  @returns {Readonly<Record<string, string>>|null} */
   getMeta() { return this.#meta ? Object.freeze({ ...this.#meta }) : null }
 
@@ -221,7 +221,7 @@ export class ContainerModel {
     this.#nodes = nodes
     if (typeof c.name === 'string') this.#name = c.name
     if (c.abilities && typeof c.abilities === 'object') this.#abilities = Object.freeze({ ...c.abilities })
-    this.#meta = this.#metaOf(c.meta)
+    if (c.meta && typeof c.meta === 'object') this.#meta = this.#metaOf(c.meta)
     this.#emit(order, true)
   }
 

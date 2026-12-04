@@ -26,17 +26,20 @@ type Provenance struct {
 // fold of the log and its provenance make, taken when it is built. Its facts are a
 // domain.NotebookFacts (contract §5), written as .meta values; its pages are one block of
 // domain.PageKind per page of the fold, in order, holding id, template and bounds, and its name
-// when it has one. It carries no ink, and nothing Sieve derived for a page: what a stored notebook
-// holds of that is kept by Pages and Rebuild.
+// when it has one, and, once the notebook has a uuid, its origin and the address of its log
+// (InkPageKind.Place). It carries no ink, and nothing Sieve derived for a page: what a stored
+// notebook holds of that is kept by Pages and Rebuild.
 type LoggedNotebook struct {
-	facts domain.NotebookFacts
-	pages []domain.SieveBlock
+	// container is the uuid of the fold's notebook, "" before it has one.
+	container string
+	facts     domain.NotebookFacts
+	pages     []domain.SieveBlock
 }
 
 // NewLoggedNotebook is note, as replayed, from p.
 func NewLoggedNotebook(note *StrokeBasedNote, p Provenance) LoggedNotebook {
 	h := note.Header()
-	l := LoggedNotebook{pages: make([]domain.SieveBlock, 0, note.PageCount())}
+	l := LoggedNotebook{container: note.ID(), pages: make([]domain.SieveBlock, 0, note.PageCount())}
 	for _, page := range note.Pages() {
 		entry := map[string]interface{}{
 			"id": page.ID.String(), "template": l.template(page.Template), "bounds": page.Bounds.String(),
@@ -74,11 +77,20 @@ func (l LoggedNotebook) Born(uuid string) map[string]string {
 
 // Pages are the notebook's pages as the log gives them, in order, each carrying the attrs Sieve
 // derived (pageDerivedAttrs) for the page of the same id held, which may be nil; a page held does
-// not hold carries nothing. Each page's attrs are a copy of its own.
+// not hold carries nothing. Each page is placed in held's uuid, otherwise in the fold's, and in
+// neither while both are "". Each page's attrs are a copy of its own.
 func (l LoggedNotebook) Pages(held *domain.Notebook) []domain.SieveBlock {
+	container := l.container
+	if held != nil && held.UUID() != "" {
+		container = held.UUID()
+	}
+	kind := NewInkPageKind()
 	pages := make([]domain.SieveBlock, len(l.pages))
 	for i, page := range l.pages {
 		page.Attrs = maps.Clone(page.Attrs)
+		if container != "" {
+			kind.Place(&page, container)
+		}
 		if held != nil {
 			if was, ok := held.Page(page.ID); ok {
 				for _, key := range pageDerivedAttrs {

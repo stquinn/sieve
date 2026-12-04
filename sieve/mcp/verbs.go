@@ -130,8 +130,9 @@ type NodeContent struct {
 	Body    string `json:"body"`            // empty for an asset
 	Path    string `json:"path,omitempty"`  // an asset's bytes, relative to the library root
 	Bytes   int    `json:"bytes,omitempty"` // an asset's size
-	// Assets lists what a whole container owns, each fetchable by its uri;
-	// absent at leaf grain and for a container that owns none.
+	// Assets lists what a whole container owns, or what a block holds, its
+	// children's included, each fetchable by its uri; absent for an asset and
+	// for a container or block holding none.
 	Assets []domain.NodeAsset `json:"assets,omitempty"`
 }
 

@@ -49,15 +49,20 @@ export class BlockRecordSurface extends AbstractSurface {
 `
 
   /** @type {string} */ #container
+  /** @type {import('../../contract/ink-container-provider.js').InkPagePort|null} */ #inkPages
   /** @type {HTMLElement|null} */ #root = null
   /** @type {BlockRecordView[]} */ #views = []
   /** @type {DrawnBlocks} the blocks every view drew, by id */ #drawn = new DrawnBlocks()
   /** @type {MarkDelivery} the find result, delivered to #drawn, and the reader's place in it */ #find = new MarkDelivery(this.#drawn, FIND_FEATURE)
 
-  /** @param {string} container the uuid of the container drawn */
-  constructor(container) {
+  /**
+   * @param {string} container the uuid of the container drawn
+   * @param {import('../../contract/ink-container-provider.js').InkPagePort|null} [inkPages] handed to every block's renderer
+   */
+  constructor(container, inkPages = null) {
     super()
     this.#container = container
+    this.#inkPages = inkPages
     rendererStyles.register(BlockRecordSurface)
   }
 
@@ -124,7 +129,7 @@ export class BlockRecordSurface extends AbstractSurface {
     for (const id of provider.getOrder()) {
       const node = provider.getBlock(id)
       if (!node) continue
-      const view = new BlockRecordView(this.#container, { drawnBlocks: this.#drawn })
+      const view = new BlockRecordView(this.#container, { drawnBlocks: this.#drawn, inkPages: this.#inkPages })
       this.#views.push(view)
       root.appendChild(view.draw(node.kind, node.attrs) || this.#card(node.kind, node.attrs))
     }

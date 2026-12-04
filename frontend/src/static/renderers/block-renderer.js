@@ -13,13 +13,16 @@
 //                        false → EXTERNALLY MANAGED: the base places `container`,
 //                        records the claim, skips the hook, and update() skips
 //                        the region permanently.
-//       - options      : { readOnly, drawnBlocks, container } — see below. A
-//                        renderer handed a DrawnBlocks (drawn-blocks.js) adds
-//                        itself under its block's id when it renders and
+//       - options      : { readOnly, drawnBlocks, container, inkPages } — see
+//                        below. A renderer handed a DrawnBlocks (drawn-blocks.js)
+//                        adds itself under its block's id when it renders and
 //                        removes itself in destroy(); an override of destroy()
 //                        calls super.destroy(). `container` is the uuid of the
 //                        container the block is drawn from, for a renderer with
 //                        no provider to name it; a provider's uuid wins.
+//                        `inkPages` is the host's InkPagePort, through which a
+//                        notebook's page is drawn from its address; a renderer
+//                        that draws child blocks hands it on to theirs.
 //
 //   READ-ONLY is a FRAMEWORK CONCEPT, not a lens's private arrangement. A block
 //   is drawn read-only when it is a RECORD of something rather than a live thing
@@ -62,11 +65,18 @@ import { rendererStyles } from './renderer-style-registry.js'
 import { renderSanctionedMarkdown } from './sanctioned-markdown.js'
 import { applyHighlighting } from './highlighting.js'
 import { SieveBlock, ContractViolation } from '../contract/sieve-block.js'
+import { expandBlock } from '../ui/media-lightbox.js'
 
 export { ContractViolation }
 
 /** The block anatomy's region tokens (frozen, string-valued — DOM/debug legible). */
 export const REGION = Object.freeze({ HEADER: 'header', TITLE: 'title', BODY: 'body', FOOTER: 'footer' })
+
+/**
+ * What a host says of how a block is drawn (see the head of this file).
+ * @typedef {{readOnly?: boolean, drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null, container?: string,
+ *   inkPages?: import('../contract/ink-container-provider.js').InkPagePort|null}} RenderOptions
+ */
 
 export class BlockRenderer {
   /** CSS text using ONLY --theme-* vars for colour. Subclasses override. */
@@ -96,6 +106,7 @@ export class BlockRenderer {
   /** @type {boolean} */ #readOnly = false
   /** @type {import('./drawn-blocks.js').DrawnBlocks|null} */ #drawnBlocks = null
   /** @type {string} */ #container = ''
+  /** @type {import('../contract/ink-container-provider.js').InkPagePort|null} */ #inkPages = null
   /** @type {Set<string>} */ #external = new Set()
   /** @type {HTMLElement|null} */ #root = null
   /** @type {HTMLElement|null} */ #header = null
@@ -107,7 +118,7 @@ export class BlockRenderer {
    * @param {SieveBlock} block  the typed block
    * @param {import('../contract/container-provider.js').BlockContainerProvider|null} [provider]  omitted for scratch instances
    * @param {(renderer: BlockRenderer, region: string, container: HTMLElement, block: SieveBlock) => boolean} [handleBuild]
-   * @param {{readOnly?: boolean, drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null, container?: string}} [options]
+   * @param {RenderOptions} [options]
    */
   constructor(block, provider, handleBuild, options) {
     if (new.target === BlockRenderer) {
@@ -126,6 +137,7 @@ export class BlockRenderer {
     this.#readOnly = !!(options && options.readOnly)
     this.#drawnBlocks = (options && options.drawnBlocks) || null
     this.#container = String((options && options.container) || '')
+    this.#inkPages = (options && options.inkPages) || null
   }
 
   get block() { return this.#block }
@@ -140,6 +152,10 @@ export class BlockRenderer {
    *  blocks to hand on to theirs; null when it was handed none.
    *  @returns {import('./drawn-blocks.js').DrawnBlocks|null} */
   get _drawnBlocks() { return this.#drawnBlocks }
+  /** The host's InkPagePort this renderer was handed, for a renderer that draws a
+   *  notebook's page or child blocks; null when it was handed none.
+   *  @returns {import('../contract/ink-container-provider.js').InkPagePort|null} */
+  get _inkPages() { return this.#inkPages }
   get id() { return this.#block.id }
   /** The block root element (available after render()). */
   get root() { return this.#root }
@@ -293,9 +309,19 @@ export class BlockRenderer {
     if (this.#provider && !this.#readOnly) this.#provider.requestRetry(this.id)
   }
 
-  /** Expand into the lightbox. Expandable kinds override. */
+  /**
+   * What the lightbox shows of this block, or null while it has nothing to
+   * show. Expandable kinds override; any other kind is not expandable.
+   * @returns {import('../ui/media-lightbox.js').ExpandSpec|null}
+   */
+  expandContent() {
+    throw new ContractViolation(`${this.constructor.name} is not expandable (expandContent)`)
+  }
+
+  /** Opens expandContent() in the lightbox; nothing while it is null. */
   expand() {
-    throw new ContractViolation(`${this.constructor.name} is not expandable (expand)`)
+    const spec = this.expandContent()
+    if (spec) expandBlock(spec)
   }
 
   /**

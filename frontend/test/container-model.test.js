@@ -338,11 +338,13 @@ describe('ContainerModel abilities', () => {
 })
 
 describe('ContainerModel container meta', () => {
-  it('holds the load answer\'s .meta, frozen, each value a string, and none when the answer carries none', () => {
+  it('holds the load answer\'s .meta, frozen, each value a string; none before an answer carries one, and the held one kept by an answer that carries none', () => {
     const model = new ContainerModel('nb-1', 'digital-note')
     model.applyLoad({ uuid: 'nb-1', blocks: [], meta: { uuid: 'nb-1', note_title: 'Ideas', note_page_aspect: '0.75' } })
     expect(model.getMeta()).toEqual({ uuid: 'nb-1', note_title: 'Ideas', note_page_aspect: '0.75' })
     expect(Object.isFrozen(model.getMeta())).toBe(true)
+    model.applyLoad({ uuid: 'nb-1', blocks: [] })
+    expect(model.getMeta()).toEqual({ uuid: 'nb-1', note_title: 'Ideas', note_page_aspect: '0.75' })
     expect(seeded().getMeta()).toBeNull()
   })
 
