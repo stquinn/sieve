@@ -180,10 +180,10 @@ func outboundWireCases() []wireCase {
 			golden:  `{"type":"load-content","body":"raw","mode":"markdown","uuid":"prompt:default","scroll":0,"version":0}`,
 		},
 		{
-			// A block container is served as its one block, and says what kind of
-			// container it is so the host mounts it with that kind's lens, and what
+			// A node is served as its one block, whose id is the node's, and says
+			// what kind it is so the host mounts it with that kind's lens, and what
 			// it is called.
-			name:    "load-content of a block container",
+			name:    "load-content of a node",
 			channel: ChannelDocument,
 			frame: NewLoadContentFrame(DocumentContent{
 				Mode: "wysiwyg", UUID: "c-1", Kind: "code", Name: "a snippet", Version: 3,
@@ -192,10 +192,19 @@ func outboundWireCases() []wireCase {
 			golden: `{"type":"load-content","body":"","mode":"wysiwyg","uuid":"c-1","kind":"code","name":"a snippet","scroll":0,"version":3,"blocks":[{"id":"c-1","kind":"code","attrs":{"source":"x"}}]}`,
 		},
 		{
-			name:    "container-named",
+			// A container is told whole: its name and its own attrs.
+			name:    "container-updated",
 			channel: ChannelDocument,
-			frame:   NewContainerNamedFrame("Kitchen extension planning"),
-			golden:  `{"type":"container-named","name":"Kitchen extension planning"}`,
+			frame:   NewContainerUpdatedFrame("Kitchen extension planning", map[string]interface{}{"title": "Kitchen", "note_synced_seq": 5}),
+			golden:  `{"type":"container-updated","name":"Kitchen extension planning","attrs":{"note_synced_seq":5,"title":"Kitchen"}}`,
+		},
+		{
+			// A container that has no own attrs says none, and one with no name an
+			// empty name.
+			name:    "container-updated of a container with no attrs and no name",
+			channel: ChannelDocument,
+			frame:   NewContainerUpdatedFrame("", nil),
+			golden:  `{"type":"container-updated","name":""}`,
 		},
 		{
 			// A chat says what can be done with its text: found in, never rewritten.

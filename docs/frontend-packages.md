@@ -125,7 +125,7 @@ A new lens lands beside the editor, not inside it.
 | `lens/document-editor/composer/` | `ComposerEditor` |
 | `lens/prompt/` | `PromptEditor` |
 | `lens/outline/` | `OutlineLens` |
-| `lens/block/` | `BlockLens`: the read-only fallback a block container gets when its kind has no lens of its own |
+| `lens/block/` | `BlockLens`: the read-only fallback for a container whose kind has no lens of its own |
 | `lens/ink/` | `DigitalNoteLens`, `LiveInkLens` (below) |
 | `lens/chat/` | `ChatLens` + `ChatThreadSurface`: a chat's exchanges as a conversation, two `ChatMessage`s per exchange, read-only (below) |
 

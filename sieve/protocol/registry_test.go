@@ -30,7 +30,7 @@ func TestRegistry_HoldsTheWholeVocabulary(t *testing.T) {
 			"text-marks", "text-replace-ack",
 			"ink-page-content", "ink-stroke-added", "ink-stroke-removed", "ink-live", "ink-live-page", "ink-log-restarted",
 			"ink-open-on-tablet-result", "ink-transcript-document-result", "ink-describe-result",
-			"container-named",
+			"container-updated",
 		}},
 		{ChannelWorkspace, Inbound, []string{
 			"ping", "command", "command-cancel", "mention-query", "mention-resolve",

@@ -1212,6 +1212,14 @@ type mockLifecycleListener struct {
 	onOrder    func(uuid string, order []string)
 	// onCreatedAt hears a created block with the index it was placed at.
 	onCreatedAt func(uuid, blockID string, index int)
+	// onContainer hears what an open container is itself, whole.
+	onContainer func(uuid, name string, attrs map[string]interface{})
+}
+
+func (l *mockLifecycleListener) OnContainerUpdated(uuid, name string, attrs map[string]interface{}) {
+	if l.onContainer != nil {
+		l.onContainer(uuid, name, attrs)
+	}
 }
 
 func (l *mockLifecycleListener) OnBlockReplaced(uuid, oldID, newKind, newID string, attrs map[string]interface{}, markdown string) {

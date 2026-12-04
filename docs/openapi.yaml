@@ -235,9 +235,9 @@ paths:
   /api/ink/notes/{uuid}/describe:
     post:
       operationId: postApiInkNotesUuidDescribe
-      summary: 'InkDescribeRequest names a synced Digital Note now: {uuid} is the note''s block container, and its name, summary, keywords and categories are described again from its pages, whether or not they are of the note as it stands.'
+      summary: 'InkDescribeRequest names a synced Digital Note now: {uuid} is the note''s uuid, and its name, summary, keywords and categories are described again from its pages, whether or not they are of the note as it stands.'
       description: |-
-        InkDescribeRequest names a synced Digital Note now: {uuid} is the note's block container, and
+        InkDescribeRequest names a synced Digital Note now: {uuid} is the note's uuid, and
         its name, summary, keywords and categories are described again from its pages, whether or not
         they are of the note as it stands. 204 is the job submitted, or one already naming the note.
         Otherwise the body is plain text a person can be shown: 404 for a container that is not a held
@@ -255,10 +255,10 @@ paths:
   /api/ink/notes/{uuid}/open-on-tablet:
     post:
       operationId: postApiInkNotesUuidOpenOnTablet
-      summary: 'InkOpenOnTabletRequest asks the tablet a synced Digital Note came from to open it, leaving the page to the tablet: {uuid} is the note''s block container.'
+      summary: 'InkOpenOnTabletRequest asks the tablet a synced Digital Note came from to open it, leaving the page to the tablet: {uuid} is the note''s uuid.'
       description: |-
         InkOpenOnTabletRequest asks the tablet a synced Digital Note came from to open it, leaving the
-        page to the tablet: {uuid} is the note's block container. It waits a few seconds at most for
+        page to the tablet: {uuid} is the note's uuid. It waits a few seconds at most for
         the tablet. A container that is not a Digital Note from a tablet is 404, with a plain-text body,
         and ink being unavailable 503. The request has no body.
       parameters:
@@ -277,10 +277,10 @@ paths:
   /api/ink/notes/{uuid}/pages/{page}/export:
     get:
       operationId: getApiInkNotesUuidPagesPageExport
-      summary: 'InkPageExportRequest reads one page of a synced Digital Note in the export shape of docs/ink-contract.md §4.2: {uuid} is the note''s block container and {page} the page''s index among the pages present, from 0.'
+      summary: 'InkPageExportRequest reads one page of a synced Digital Note in the export shape of docs/ink-contract.md §4.2: {uuid} is the note''s uuid and {page} the page''s index among the pages present, from 0.'
       description: |-
         InkPageExportRequest reads one page of a synced Digital Note in the export shape of
-        docs/ink-contract.md §4.2: {uuid} is the note's block container and {page} the page's index
+        docs/ink-contract.md §4.2: {uuid} is the note's uuid and {page} the page's index
         among the pages present, from 0. An unknown container, a container that is not a Digital Note
         and a page out of range are 404. The request has no body.
       parameters:
@@ -304,10 +304,10 @@ paths:
   /api/ink/notes/{uuid}/pages/{page}/image:
     get:
       operationId: getApiInkNotesUuidPagesPageImage
-      summary: 'InkPageImageRequest reads one page of a synced Digital Note as a PNG, drawn by the app''s window when no image of the page as it stands is kept: {uuid} is the note''s block container and {page} the page''s index among the pages present, from 0.'
+      summary: 'InkPageImageRequest reads one page of a synced Digital Note as a PNG, drawn by the app''s window when no image of the page as it stands is kept: {uuid} is the note''s uuid and {page} the page''s index among the pages present, from 0.'
       description: |-
         InkPageImageRequest reads one page of a synced Digital Note as a PNG, drawn by the app's window
-        when no image of the page as it stands is kept: {uuid} is the note's block container and {page}
+        when no image of the page as it stands is kept: {uuid} is the note's uuid and {page}
         the page's index among the pages present, from 0. The page key the image was drawn at is the
         X-Sieve-Ink-Page-Key header. An unknown container, a container that is not a Digital Note and
         a page out of range are 404; no window connected to draw it is 503, and a window that does not
@@ -334,10 +334,10 @@ paths:
   /api/ink/notes/{uuid}/resync:
     post:
       operationId: postApiInkNotesUuidResync
-      summary: 'InkResyncRequest syncs a synced Digital Note again from its first record: {uuid} is the note''s block container, whose log is kept aside and pulled again from the tablet it came from.'
+      summary: 'InkResyncRequest syncs a synced Digital Note again from its first record: {uuid} is the note''s uuid, whose log is kept aside and pulled again from the tablet it came from.'
       description: |-
         InkResyncRequest syncs a synced Digital Note again from its first record: {uuid} is the note's
-        block container, whose log is kept aside and pulled again from the tablet it came from. 204 is
+        uuid, whose log is kept aside and pulled again from the tablet it came from. 204 is
         the resync begun, the sync then a job of its own. Otherwise the body is plain text a person can
         be shown: 404 for a container that is not a held Digital Note, 409 when the note's tablet is not
         connected or does not list it, 503 when ink is unavailable. The request has no body.
@@ -459,11 +459,11 @@ components:
       description: |-
         DocumentContent is a container as the editor mounts it: for a document the
         buffer, the mode it was last in, and — in WYSIWYG — the block list it renders
-        from; for a block container its blocks and its own attrs.
+        from; for any other container its blocks, its name and its own attrs.
       properties:
         body:
           type: string
-          description: raw markdown, frontmatter already stripped
+          description: raw markdown
         mode:
           type: string
           description: wysiwyg | markdown — the mode this document was last in
@@ -472,7 +472,7 @@ components:
           description: empty when nothing was found, which the client treats as an empty document
         kind:
           type: string
-          description: 'the container''s own noun: note | buffer | prompt | a block kind; absent when nothing was found'
+          description: 'the container''s own noun: note | buffer | prompt | chat | digital-note, or for a node served as its one block that block''s kind; absent when nothing was found'
         name:
           type: string
           description: what the container is called; absent when it has no name
@@ -492,7 +492,7 @@ components:
             $ref: '#/components/schemas/BlockFrontendBlock'
         attrs:
           type: object
-          description: a block container's own attrs, without its blocks; absent for a container that has none
+          description: the container's own attrs, without its blocks; absent for a container that has none
         abilities:
           type: object
           description: 'what can be done with this container, by ability word: find | replace | spell-check | transcribe | describe; an absent word is false'
@@ -541,7 +541,7 @@ components:
     ProtocolInkDescribeRequest:
       type: object
       description: |-
-        InkDescribeRequest names a synced Digital Note now: {uuid} is the note's block container, and
+        InkDescribeRequest names a synced Digital Note now: {uuid} is the note's uuid, and
         its name, summary, keywords and categories are described again from its pages, whether or not
         they are of the note as it stands. 204 is the job submitted, or one already naming the note.
         Otherwise the body is plain text a person can be shown: 404 for a container that is not a held
@@ -696,14 +696,14 @@ components:
       properties:
         note:
           type: string
-          description: the uuid of the block container holding the mirrored note; empty when there is no Live view or no container holds its note yet
+          description: the uuid of the mirrored note; empty when there is no Live view or its note is not held yet
       required:
         - note
     ProtocolInkOpenOnTabletRequest:
       type: object
       description: |-
         InkOpenOnTabletRequest asks the tablet a synced Digital Note came from to open it, leaving the
-        page to the tablet: {uuid} is the note's block container. It waits a few seconds at most for
+        page to the tablet: {uuid} is the note's uuid. It waits a few seconds at most for
         the tablet. A container that is not a Digital Note from a tablet is 404, with a plain-text body,
         and ink being unavailable 503. The request has no body.
     ProtocolInkOpenOnTabletResponse:
@@ -744,14 +744,14 @@ components:
       type: object
       description: |-
         InkPageExportRequest reads one page of a synced Digital Note in the export shape of
-        docs/ink-contract.md §4.2: {uuid} is the note's block container and {page} the page's index
+        docs/ink-contract.md §4.2: {uuid} is the note's uuid and {page} the page's index
         among the pages present, from 0. An unknown container, a container that is not a Digital Note
         and a page out of range are 404. The request has no body.
     ProtocolInkPageImageRequest:
       type: object
       description: |-
         InkPageImageRequest reads one page of a synced Digital Note as a PNG, drawn by the app's window
-        when no image of the page as it stands is kept: {uuid} is the note's block container and {page}
+        when no image of the page as it stands is kept: {uuid} is the note's uuid and {page}
         the page's index among the pages present, from 0. The page key the image was drawn at is the
         X-Sieve-Ink-Page-Key header. An unknown container, a container that is not a Digital Note and
         a page out of range are 404; no window connected to draw it is 503, and a window that does not
@@ -760,7 +760,7 @@ components:
       type: object
       description: |-
         InkResyncRequest syncs a synced Digital Note again from its first record: {uuid} is the note's
-        block container, whose log is kept aside and pulled again from the tablet it came from. 204 is
+        uuid, whose log is kept aside and pulled again from the tablet it came from. 204 is
         the resync begun, the sync then a job of its own. Otherwise the body is plain text a person can
         be shown: 404 for a container that is not a held Digital Note, 409 when the note's tablet is not
         connected or does not list it, 503 when ink is unavailable. The request has no body.

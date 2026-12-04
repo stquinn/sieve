@@ -2,16 +2,17 @@ package protocol
 
 import "encoding/json"
 
-// The ink frames ride the document channel of a Digital Note's block container. The page list,
-// the title and every other page-level fact are the block's attrs and arrive as the block's attrs
-// frame; these carry what is drawn on a page. Every frame but the page answer is pushed, never
-// replayed and never part of a load: a client that missed one asks for the page again.
+// The ink frames ride the document channel of a Digital Note. The note's title and every other
+// fact it holds of itself are its own attrs and arrive as container-updated; each page is a block,
+// whose facts arrive as that block's attrs frame; these carry what is drawn on a page. Every frame
+// but the page answer is pushed, never replayed and never part of a load: a client that missed one
+// asks for the page again.
 
 // InkPageFrame asks for one page of this channel's Digital Note as it is drawn now.
 type InkPageFrame struct {
 	Type     string `json:"type"`
 	OpID     string `json:"opId,omitempty" doc:"echoed on the ink-page-content reply"`
-	PageID   string `json:"pageId" doc:"the page's id, as the block's note.pages lists it; empty asks of the note alone, which has no page to answer with and is refused, syncing while the note has no published log"`
+	PageID   string `json:"pageId" doc:"the page's id, the id of its block; empty asks of the note alone, which has no page to answer with and is refused, syncing while the note has no published log"`
 	Renderer string `json:"renderer,omitempty" doc:"the version of the asker's ink renderer; present when the asker takes, in place of the page, a drawing of it that renderer kept"`
 }
 
@@ -243,7 +244,7 @@ func NewInkTranscriptDocumentFailedFrame(opID string, err error) InkTranscriptDo
 // InkDescribeFrame asks for this channel's Digital Note to be named now: its name, summary,
 // keywords and categories described again from its pages, whether or not they are of the note as
 // it stands. It is answered once the job is submitted, or with why it was not; the new name
-// arrives as the note's container-named and the ink invalidation.
+// arrives as the note's container-updated and the ink invalidation.
 type InkDescribeFrame struct {
 	Type string `json:"type"`
 	OpID string `json:"opId,omitempty" doc:"echoed on the ink-describe-result reply"`

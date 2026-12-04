@@ -351,20 +351,24 @@ func (es *EditorService) notifyBlockRemoved(uuid, blockID string) {
 	}
 }
 
-// ContainerNameListener is the optional interface a lifecycle listener implements
-// to hear that an open notebook is now called something else.
-type ContainerNameListener interface {
-	OnContainerNamed(uuid, name string)
+// ContainerUpdateListener is the optional interface a lifecycle listener
+// implements to hear that what an open container is itself changed.
+// OnContainerUpdated carries the container whole as it now stands: name is what
+// it is called, empty when it has none, and attrs are its own attrs, without its
+// blocks, nil for a container that has none. Each call replaces what the last
+// one said.
+type ContainerUpdateListener interface {
+	OnContainerUpdated(uuid, name string, attrs map[string]interface{})
 }
 
-// notifyNamed tells the lifecycle listener, when it hears names, that container
-// uuid is now called name.
-func (es *EditorService) notifyNamed(uuid, name string) {
+// notifyContainerUpdated tells the lifecycle listener, when it hears containers,
+// that container uuid is now called name and its own attrs are attrs.
+func (es *EditorService) notifyContainerUpdated(uuid, name string, attrs map[string]interface{}) {
 	es.mu.RLock()
-	l, ok := es.listener.(ContainerNameListener)
+	l, ok := es.listener.(ContainerUpdateListener)
 	es.mu.RUnlock()
 	if ok {
-		l.OnContainerNamed(uuid, name)
+		l.OnContainerUpdated(uuid, name, attrs)
 	}
 }
 
@@ -1134,10 +1138,10 @@ func (es *EditorService) saveChat(shadow *block.ShadowChat, reason string) error
 }
 
 // ChatNamed is "chat uuid is now called name", from whatever named it: a client
-// holding the chat open is told as it is of any container's name, and the saved
-// notifier, when it hears chats, is told too.
+// holding the chat open is told the chat as it now is, a chat having no own
+// attrs, and the saved notifier, when it hears chats, is told too.
 func (es *EditorService) ChatNamed(uuid, name string) {
-	es.notifyNamed(uuid, name)
+	es.notifyContainerUpdated(uuid, name, nil)
 	if n, ok := es.chatListener(); ok {
 		n.ChatNamed(uuid, name)
 	}

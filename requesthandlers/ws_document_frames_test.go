@@ -659,8 +659,8 @@ func TestWS_Notebook_LoadsItsPagesAndRefusesEdits(t *testing.T) {
 	}
 }
 
-// A notebook saved by its own service while a tab has it open reaches that tab as the attrs frame
-// of its own facts, under its uuid.
+// A notebook saved by its own service while a tab has it open reaches that tab as the container
+// updated: its name and its own facts, naming no block.
 func TestWS_Notebook_ASaveReachesTheOpenSocket(t *testing.T) {
 	srv, sp, _, _ := newWsTestServer(t)
 	nb := newNotebookOnWire(t, sp)
@@ -675,10 +675,10 @@ func TestWS_Notebook_ASaveReachesTheOpenSocket(t *testing.T) {
 	if _, err := sp.Notebooks.Save(nb); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	frame := readUntil(t, conn, protocol.TypeBlockAttrsUpdated, 2*time.Second)
+	frame := readUntil(t, conn, protocol.TypeContainerUpdated, 2*time.Second)
 	attrs, _ := frame["attrs"].(map[string]interface{})
-	if frame["id"] != nb.UUID() || attrs["title"] != "Kitchen" {
-		t.Errorf("attrs frame = %v, want the saved title on the notebook's own facts", frame)
+	if _, named := frame["id"]; named || frame["name"] != "Kitchen" || attrs["title"] != "Kitchen" {
+		t.Errorf("container-updated = %v, want the notebook named by its saved title, with it among its own facts", frame)
 	}
 	closeAndSettle(conn)
 }

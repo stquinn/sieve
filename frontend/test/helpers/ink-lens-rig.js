@@ -114,7 +114,7 @@ export class FakeInkProvider {
   /** @type {string} */ #uuid
   /** @type {string} */ #kind
 
-  /** @param {Record<string, any>} attrs the note's root attrs, its pages in note.pages @param {string} [uuid] @param {string} [kind] */
+  /** @param {Record<string, any>} attrs the note's attrs, its pages in note.pages @param {string} [uuid] @param {string} [kind] */
   constructor(attrs, uuid = UUID, kind = 'digital-note') {
     this.#uuid = uuid
     this.#kind = kind
@@ -151,8 +151,8 @@ export class FakeInkProvider {
     return this.#pages.find((p) => p.id === id) || null
   }
 
-  /** @returns {string[]} every id a whole-container cue names */
-  #all() { return [this.#uuid, ...this.#pages.map((p) => p.id)] }
+  /** @returns {string[]} every id a whole-container cue names: a notebook's pages, or the Live view's one block */
+  #all() { return this.#notebook ? this.#pages.map((p) => p.id) : [this.#uuid] }
 
   /** @param {any} listener */
   subscribe(listener) {
@@ -225,7 +225,7 @@ export class FakeInkProvider {
   /** The whole note changes, and every follower is cued. @param {Record<string, any>} attrs */
   setAttrs(attrs) {
     this.#hold(attrs)
-    this.#cue(this.#notebook ? this.#all() : [this.#uuid], true)
+    this.#cue(this.#all(), true)
   }
 
   /**

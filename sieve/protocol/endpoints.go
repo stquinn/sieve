@@ -87,12 +87,12 @@ type ChatRenameRequest struct {
 type ChatDescribeRequest struct{}
 
 // InkPageExportRequest reads one page of a synced Digital Note in the export shape of
-// docs/ink-contract.md §4.2: {uuid} is the note's block container and {page} the page's index
+// docs/ink-contract.md §4.2: {uuid} is the note's uuid and {page} the page's index
 // among the pages present, from 0. An unknown container, a container that is not a Digital Note
 // and a page out of range are 404. The request has no body.
 type InkPageExportRequest struct{}
 
-// InkDescribeRequest names a synced Digital Note now: {uuid} is the note's block container, and
+// InkDescribeRequest names a synced Digital Note now: {uuid} is the note's uuid, and
 // its name, summary, keywords and categories are described again from its pages, whether or not
 // they are of the note as it stands. 204 is the job submitted, or one already naming the note.
 // Otherwise the body is plain text a person can be shown: 404 for a container that is not a held
@@ -101,14 +101,14 @@ type InkPageExportRequest struct{}
 type InkDescribeRequest struct{}
 
 // InkResyncRequest syncs a synced Digital Note again from its first record: {uuid} is the note's
-// block container, whose log is kept aside and pulled again from the tablet it came from. 204 is
+// uuid, whose log is kept aside and pulled again from the tablet it came from. 204 is
 // the resync begun, the sync then a job of its own. Otherwise the body is plain text a person can
 // be shown: 404 for a container that is not a held Digital Note, 409 when the note's tablet is not
 // connected or does not list it, 503 when ink is unavailable. The request has no body.
 type InkResyncRequest struct{}
 
 // InkOpenOnTabletRequest asks the tablet a synced Digital Note came from to open it, leaving the
-// page to the tablet: {uuid} is the note's block container. It waits a few seconds at most for
+// page to the tablet: {uuid} is the note's uuid. It waits a few seconds at most for
 // the tablet. A container that is not a Digital Note from a tablet is 404, with a plain-text body,
 // and ink being unavailable 503. The request has no body.
 type InkOpenOnTabletRequest struct{}
@@ -126,7 +126,7 @@ type InkLiveNoteRequest struct{}
 
 // InkLiveNoteResponse names the note the Live view mirrors.
 type InkLiveNoteResponse struct {
-	Note string `json:"note" doc:"the uuid of the block container holding the mirrored note; empty when there is no Live view or no container holds its note yet"`
+	Note string `json:"note" doc:"the uuid of the mirrored note; empty when there is no Live view or its note is not held yet"`
 }
 
 // InkDiaryTodayRequest asks where a device's diary opens today: the chunk whose month holds

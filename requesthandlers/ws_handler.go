@@ -872,9 +872,9 @@ func (h *WsHandler) OnOrderChanged(uuid string, order []string) {
 	h.sendTo(uuid, protocol.NewOrderChangedFrame(order))
 }
 
-// OnContainerNamed implements editor.ContainerNameListener.
-func (h *WsHandler) OnContainerNamed(uuid, name string) {
-	h.sendTo(uuid, protocol.NewContainerNamedFrame(name))
+// OnContainerUpdated implements editor.ContainerUpdateListener.
+func (h *WsHandler) OnContainerUpdated(uuid, name string, attrs map[string]interface{}) {
+	h.sendTo(uuid, protocol.NewContainerUpdatedFrame(name, attrs))
 }
 
 // TextMarks implements editor.TextMarksNotifier. Marks are a render-back, not an

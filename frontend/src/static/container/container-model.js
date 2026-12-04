@@ -96,7 +96,7 @@ export class ContainerModel {
 
   /**
    * @param {string} uuid
-   * @param {string} [kind]  the container's kind as a DATA word, the noun the server states ('note', 'chat', a block's kind, …);
+   * @param {string} [kind]  the container's kind as a DATA word, the noun the server states ('note', 'chat', 'digital-note', or for a node served as its one block that block's kind, …);
    *   affordances read it, nothing subclasses on it
    */
   constructor(uuid, kind = 'note') {
@@ -120,9 +120,9 @@ export class ContainerModel {
   /** @returns {string} what the container is called; '' when it has no name */
   getName() { return this.#name }
 
-  /** The container's own attrs, those of its root that are not its blocks, as
-   *  the load answer gave them and updates naming the container's uuid merged
-   *  into them; null for a container that has none.
+  /** The container's own attrs, the facts it holds of itself apart from its
+   *  blocks, as the load answer or the last `container-updated` gave them; null
+   *  for a container that has none.
    *  @returns {Readonly<Record<string, any>>|null} */
   getAttrs() { return this.#attrs ? this.#deepFreeze(structuredClone(this.#attrs)) : null }
 
@@ -227,15 +227,19 @@ export class ContainerModel {
     else if (f.type === DocumentFrame.REMOVE_BLOCK) this.#applyRemove(f)
     else if (f.type === DocumentFrame.ORDER_CHANGED) this.#applyOrderChanged(f)
     else if (f.type === DocumentFrame.TEXT_MARKS) this.#applyMarks(f)
-    else if (f.type === DocumentFrame.CONTAINER_NAMED) this.#applyName(f)
+    else if (f.type === DocumentFrame.CONTAINER_UPDATED) this.#applyContainer(f)
   }
 
-  /** Takes the container's new name; a name it already has changes nothing.
+  /** Takes what the container is itself, whole: its name and its own attrs
+   *  replace those held, absent attrs leaving it none. The cue names no block,
+   *  and nothing is cued when neither differs from what is held.
    *  @param {Record<string, any>} f */
-  #applyName(f) {
+  #applyContainer(f) {
     const name = String(f.name || '')
-    if (name === this.#name) return
+    const attrs = f.attrs && typeof f.attrs === 'object' ? f.attrs : null
+    if (name === this.#name && this.#sameValue(attrs, this.#attrs)) return
     this.#name = name
+    this.#attrs = attrs ? this.#deepFreeze(structuredClone(attrs)) : null
     this.#emit([], false)
   }
 
@@ -342,16 +346,10 @@ export class ContainerModel {
   }
 
   /** An update of a block this container holds merges into its node; one naming
-   *  the container's own uuid, when no block has that id, merges into the
-   *  container's own attrs and cues the listeners with that uuid.
+   *  any other id, the container's own uuid included, changes nothing.
    *  @param {Record<string, any>} f */
   #applyAttrs(f) {
     const prior = f.id ? this.#nodes.get(f.id) : undefined
-    if (!prior && f.id === this.#uuid && this.#attrs) {
-      this.#attrs = this.#deepFreeze(structuredClone(Object.assign({}, this.#attrs, f.attrs)))
-      this.#emit([f.id], false)
-      return
-    }
     if (!prior) return // an id this container never held has no kind to author under
     // MERGE, though Go documents this frame's attrs as the full bag: a partial bag
     // must not silently erase the keys it omits, and a full one makes the merge an
@@ -449,6 +447,17 @@ export class ContainerModel {
   #deliverResult(listener, feature, result) {
     if (typeof listener.onMarkResult !== 'function') return
     try { listener.onMarkResult(feature, result) } catch (e) { console.error('[container-model] listener threw', e) }
+  }
+
+  /** Whether two JSON-shaped values hold the same data, keys in any order.
+   *  @param {any} a @param {any} b @returns {boolean} */
+  #sameValue(a, b) {
+    if (a === b) return true
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+    if (Array.isArray(a) !== Array.isArray(b)) return false
+    const keys = Object.keys(a)
+    if (keys.length !== Object.keys(b).length) return false
+    return keys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && this.#sameValue(a[key], b[key]))
   }
 
   /**

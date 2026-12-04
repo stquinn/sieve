@@ -12,8 +12,8 @@ const InkPageKeyHeader = "X-Sieve-Ink-Page-Key"
 type InkDrawPageFrame struct {
 	Type          string        `json:"type"`
 	CorrelationID string        `json:"correlationId" doc:"echoed on the ink-page-drawn answer"`
-	Container     string        `json:"container" doc:"the uuid of the note's block container"`
-	PageID        string        `json:"pageId" doc:"the page's id, as the block's note.pages lists it"`
+	Container     string        `json:"container" doc:"the note's uuid"`
+	PageID        string        `json:"pageId" doc:"the page's id, the id of its block"`
 	PageKey       string        `json:"pageKey" doc:"the hash of what is on the page, which the image is kept under"`
 	Bounds        string        `json:"bounds" doc:"fixed | unbounded"`
 	Page          InkPageExport `json:"page" doc:"the page in the export shape"`
@@ -36,7 +36,7 @@ type InkPageDrawnFrame struct {
 }
 
 // InkPageImageRequest reads one page of a synced Digital Note as a PNG, drawn by the app's window
-// when no image of the page as it stands is kept: {uuid} is the note's block container and {page}
+// when no image of the page as it stands is kept: {uuid} is the note's uuid and {page}
 // the page's index among the pages present, from 0. The page key the image was drawn at is the
 // X-Sieve-Ink-Page-Key header. An unknown container, a container that is not a Digital Note and
 // a page out of range are 404; no window connected to draw it is 503, and a window that does not

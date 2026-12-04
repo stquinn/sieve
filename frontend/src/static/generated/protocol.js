@@ -50,7 +50,7 @@ export const DocumentFrame = Object.freeze({
   // server → client
   BLOCK_ATTRS_UPDATED: 'block-attrs-updated',
   BLOCK_OP_ACK: 'block-op-ack',
-  CONTAINER_NAMED: 'container-named',
+  CONTAINER_UPDATED: 'container-updated',
   DETECT_EXTRACTIONS_RESULT: 'detect-extractions-result',
   ERROR: 'error',
   EXPORT_CONTENT: 'export-content',

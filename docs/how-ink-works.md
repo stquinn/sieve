@@ -152,7 +152,9 @@ its attrs with every `SteadyAttrs` key present, empty when the page has none (`n
 merges an attrs update and never drops a key. A notebook is written only by its service; on each write the session's `reload` has the shadow
 `Adopt` the stored notebook and raises an insert, remove, order or attrs event only for what
 changed. The notebook's own facts, everything but `note.pages` (`Notebook.Facts`), are the load
-answer's `attrs` and change by a `block-attrs-updated` naming the container. `EditorService.Blocks`
+answer's `attrs`, and its name the answer's `name`. When either changes, the reload first raises
+one `container-updated`, carrying both whole, which the client takes in place of what it held.
+`EditorService.Blocks`
 answers the pages; the strokes log is held by the notebook itself, through its `source` fact
 (`EditorService.OwnHeldAssets`), which is what the Meta panel reads.
 

@@ -62,7 +62,7 @@ alone, so the token appears in no response header.
 |---|---|---|---|
 | `block-attrs-updated` | `protocol.BlockAttrsUpdatedFrame` | — | BlockAttrsUpdatedFrame is the render-back for a block whose attrs the server changed — a finished job's result, a status transition. |
 | `block-op-ack` | `protocol.AckFrame` | `opId` | AckFrame is the request-correlated outcome of a block-op or an extract. |
-| `container-named` | `protocol.ContainerNamedFrame` | — | ContainerNamedFrame is this channel's block container called something else now. |
+| `container-updated` | `protocol.ContainerUpdatedFrame` | — | ContainerUpdatedFrame is what this channel's container is itself, whole, as it now stands: what it is called and its own attrs. |
 | `detect-extractions-result` | `protocol.DetectExtractionsResultFrame` | `opId` | DetectExtractionsResultFrame is one offer per kind that would accept the selection. |
 | `error` | `protocol.ErrorFrame` | — | ErrorFrame reports that an operation failed, in words meant for the user. |
 | `export-content` | `protocol.ExportContentFrame` | `opId` | ExportContentFrame carries the exported document. |
@@ -285,7 +285,7 @@ InkPageFrame asks for one page of this channel's Digital Note as it is drawn now
 |---|---|---|---|
 | `type` | `string` | yes |  |
 | `opId` | `string` | no | echoed on the ink-page-content reply |
-| `pageId` | `string` | yes | the page's id, as the block's note.pages lists it; empty asks of the note alone, which has no page to answer with and is refused, syncing while the note has no published log |
+| `pageId` | `string` | yes | the page's id, the id of its block; empty asks of the note alone, which has no page to answer with and is refused, syncing while the note has no published log |
 | `renderer` | `string` | no | the version of the asker's ink renderer; present when the asker takes, in place of the page, a drawing of it that renderer kept |
 
 #### `ink-page-viewed` — client → server
@@ -394,14 +394,15 @@ AckFrame is the request-correlated outcome of a block-op or an extract.
 | `ok` | `bool` | yes |  |
 | `error` | `string` | no | present only when ok is false |
 
-#### `container-named` — server → client
+#### `container-updated` — server → client
 
-ContainerNamedFrame is this channel's block container called something else now.
+ContainerUpdatedFrame is what this channel's container is itself, whole, as it now stands: what it is called and its own attrs.
 
 | Field | Go type | Required | Description |
 |---|---|---|---|
 | `type` | `string` | yes |  |
 | `name` | `string` | yes | what the container is called now; empty when it has no name |
+| `attrs` | `map[string]interface {}` | no | the container's own attrs, without its blocks; absent for a container that has none |
 
 #### `detect-extractions-result` — server → client
 
@@ -563,16 +564,16 @@ LoadContentFrame answers a load.
 | Field | Go type | Required | Description |
 |---|---|---|---|
 | `type` | `string` | yes |  |
-| `body` | `string` | yes | raw markdown, frontmatter already stripped |
+| `body` | `string` | yes | raw markdown |
 | `mode` | `string` | yes | wysiwyg \| markdown — the mode this document was last in |
 | `uuid` | `string` | yes | empty when nothing was found, which the client treats as an empty document |
-| `kind` | `string` | no | the container's own noun: note \| buffer \| prompt \| a block kind; absent when nothing was found |
+| `kind` | `string` | no | the container's own noun: note \| buffer \| prompt \| chat \| digital-note, or for a node served as its one block that block's kind; absent when nothing was found |
 | `name` | `string` | no | what the container is called; absent when it has no name |
 | `scroll` | `int` | yes | the tab's saved scroll position, in its surface's own pixels; 0 is where the surface opens a container never seen (a document's top, a chat's newest message) |
 | `version` | `int` | yes | the version of the content served here; 0 when the container keeps no version history |
 | `presenting` | `bool` | no | the tab was last left in Presentation Mode; absent when it was not |
 | `blocks` | `[]block.FrontendBlock` | no | WYSIWYG only: the block list, already through the shadow so ids are stable |
-| `attrs` | `map[string]interface {}` | no | a block container's own attrs, without its blocks; absent for a container that has none |
+| `attrs` | `map[string]interface {}` | no | the container's own attrs, without its blocks; absent for a container that has none |
 | `abilities` | `map[string]bool` | no | what can be done with this container, by ability word: find \| replace \| spell-check \| transcribe \| describe; an absent word is false |
 | `opId` | `string` | no |  |
 
@@ -842,8 +843,8 @@ InkDrawPageFrame asks one workspace client to draw a page of a Digital Note as a
 |---|---|---|---|
 | `type` | `string` | yes |  |
 | `correlationId` | `string` | yes | echoed on the ink-page-drawn answer |
-| `container` | `string` | yes | the uuid of the note's block container |
-| `pageId` | `string` | yes | the page's id, as the block's note.pages lists it |
+| `container` | `string` | yes | the note's uuid |
+| `pageId` | `string` | yes | the page's id, the id of its block |
 | `pageKey` | `string` | yes | the hash of what is on the page, which the image is kept under |
 | `bounds` | `string` | yes | fixed \| unbounded |
 | `page` | `protocol.InkPageExport` | yes | the page in the export shape |
@@ -918,11 +919,11 @@ inventory below instead.
 | `PATCH /api/folder/{id}` | fragment | FolderPatchRequest changes a folder's properties. |
 | `GET /api/ink/diary/today` | json | InkDiaryTodayRequest asks where a device's diary opens today: the chunk whose month holds today, at its last page named today's date, else at its last page; the newest chunk, at its last page, when no chunk holds today. |
 | `GET /api/ink/live/note` | json | InkLiveNoteRequest asks which synced Digital Note the Live view mirrors. |
-| `POST /api/ink/notes/{uuid}/describe` | none | InkDescribeRequest names a synced Digital Note now: {uuid} is the note's block container, and its name, summary, keywords and categories are described again from its pages, whether or not they are of the note as it stands. |
-| `POST /api/ink/notes/{uuid}/open-on-tablet` | json | InkOpenOnTabletRequest asks the tablet a synced Digital Note came from to open it, leaving the page to the tablet: {uuid} is the note's block container. |
-| `GET /api/ink/notes/{uuid}/pages/{page}/export` | json | InkPageExportRequest reads one page of a synced Digital Note in the export shape of docs/ink-contract.md §4.2: {uuid} is the note's block container and {page} the page's index among the pages present, from 0. |
-| `GET /api/ink/notes/{uuid}/pages/{page}/image` | image | InkPageImageRequest reads one page of a synced Digital Note as a PNG, drawn by the app's window when no image of the page as it stands is kept: {uuid} is the note's block container and {page} the page's index among the pages present, from 0. |
-| `POST /api/ink/notes/{uuid}/resync` | none | InkResyncRequest syncs a synced Digital Note again from its first record: {uuid} is the note's block container, whose log is kept aside and pulled again from the tablet it came from. |
+| `POST /api/ink/notes/{uuid}/describe` | none | InkDescribeRequest names a synced Digital Note now: {uuid} is the note's uuid, and its name, summary, keywords and categories are described again from its pages, whether or not they are of the note as it stands. |
+| `POST /api/ink/notes/{uuid}/open-on-tablet` | json | InkOpenOnTabletRequest asks the tablet a synced Digital Note came from to open it, leaving the page to the tablet: {uuid} is the note's uuid. |
+| `GET /api/ink/notes/{uuid}/pages/{page}/export` | json | InkPageExportRequest reads one page of a synced Digital Note in the export shape of docs/ink-contract.md §4.2: {uuid} is the note's uuid and {page} the page's index among the pages present, from 0. |
+| `GET /api/ink/notes/{uuid}/pages/{page}/image` | image | InkPageImageRequest reads one page of a synced Digital Note as a PNG, drawn by the app's window when no image of the page as it stands is kept: {uuid} is the note's uuid and {page} the page's index among the pages present, from 0. |
+| `POST /api/ink/notes/{uuid}/resync` | none | InkResyncRequest syncs a synced Digital Note again from its first record: {uuid} is the note's uuid, whose log is kept aside and pulled again from the tablet it came from. |
 | `PATCH /api/note/{id}` | fragment | NotePatchRequest changes a note's properties. |
 | `POST /api/tabs/close` | fragment | TabsCloseRequest closes every listed tab — the ONE close mechanism. |
 
@@ -964,20 +965,20 @@ DocumentLoadRequest reads a channel-less pseudo-document's content.
 
 **Response** — `protocol.DocumentContent`
 
-DocumentContent is a container as the editor mounts it: for a document the buffer, the mode it was last in, and — in WYSIWYG — the block list it renders from; for a block container its blocks and its own attrs.
+DocumentContent is a container as the editor mounts it: for a document the buffer, the mode it was last in, and — in WYSIWYG — the block list it renders from; for any other container its blocks, its name and its own attrs.
 
 | Field | Go type | Required | Description |
 |---|---|---|---|
-| `body` | `string` | yes | raw markdown, frontmatter already stripped |
+| `body` | `string` | yes | raw markdown |
 | `mode` | `string` | yes | wysiwyg \| markdown — the mode this document was last in |
 | `uuid` | `string` | yes | empty when nothing was found, which the client treats as an empty document |
-| `kind` | `string` | no | the container's own noun: note \| buffer \| prompt \| a block kind; absent when nothing was found |
+| `kind` | `string` | no | the container's own noun: note \| buffer \| prompt \| chat \| digital-note, or for a node served as its one block that block's kind; absent when nothing was found |
 | `name` | `string` | no | what the container is called; absent when it has no name |
 | `scroll` | `int` | yes | the tab's saved scroll position, in its surface's own pixels; 0 is where the surface opens a container never seen (a document's top, a chat's newest message) |
 | `version` | `int` | yes | the version of the content served here; 0 when the container keeps no version history |
 | `presenting` | `bool` | no | the tab was last left in Presentation Mode; absent when it was not |
 | `blocks` | `[]block.FrontendBlock` | no | WYSIWYG only: the block list, already through the shadow so ids are stable |
-| `attrs` | `map[string]interface {}` | no | a block container's own attrs, without its blocks; absent for a container that has none |
+| `attrs` | `map[string]interface {}` | no | the container's own attrs, without its blocks; absent for a container that has none |
 | `abilities` | `map[string]bool` | no | what can be done with this container, by ability word: find \| replace \| spell-check \| transcribe \| describe; an absent word is false |
 
 ### `POST /api/document/save`
@@ -1071,7 +1072,7 @@ InkLiveNoteResponse names the note the Live view mirrors.
 
 | Field | Go type | Required | Description |
 |---|---|---|---|
-| `note` | `string` | yes | the uuid of the block container holding the mirrored note; empty when there is no Live view or no container holds its note yet |
+| `note` | `string` | yes | the uuid of the mirrored note; empty when there is no Live view or its note is not held yet |
 
 ### `POST /api/ink/notes/{uuid}/describe`
 
@@ -1079,7 +1080,7 @@ Path parameters: `uuid`
 
 **Request** — `protocol.InkDescribeRequest`
 
-InkDescribeRequest names a synced Digital Note now: {uuid} is the note's block container, and its name, summary, keywords and categories are described again from its pages, whether or not they are of the note as it stands.
+InkDescribeRequest names a synced Digital Note now: {uuid} is the note's uuid, and its name, summary, keywords and categories are described again from its pages, whether or not they are of the note as it stands.
 
 **Response** — 204, or a body no caller reads.
 
@@ -1089,7 +1090,7 @@ Path parameters: `uuid`
 
 **Request** — `protocol.InkOpenOnTabletRequest`
 
-InkOpenOnTabletRequest asks the tablet a synced Digital Note came from to open it, leaving the page to the tablet: {uuid} is the note's block container.
+InkOpenOnTabletRequest asks the tablet a synced Digital Note came from to open it, leaving the page to the tablet: {uuid} is the note's uuid.
 
 **Response** — `protocol.InkOpenOnTabletResponse`
 
@@ -1107,7 +1108,7 @@ Path parameters: `uuid`, `page`
 
 **Request** — `protocol.InkPageExportRequest`
 
-InkPageExportRequest reads one page of a synced Digital Note in the export shape of docs/ink-contract.md §4.2: {uuid} is the note's block container and {page} the page's index among the pages present, from 0.
+InkPageExportRequest reads one page of a synced Digital Note in the export shape of docs/ink-contract.md §4.2: {uuid} is the note's uuid and {page} the page's index among the pages present, from 0.
 
 **Response** — `protocol.InkPageExport`
 
@@ -1125,7 +1126,7 @@ Path parameters: `uuid`, `page`
 
 **Request** — `protocol.InkPageImageRequest`
 
-InkPageImageRequest reads one page of a synced Digital Note as a PNG, drawn by the app's window when no image of the page as it stands is kept: {uuid} is the note's block container and {page} the page's index among the pages present, from 0.
+InkPageImageRequest reads one page of a synced Digital Note as a PNG, drawn by the app's window when no image of the page as it stands is kept: {uuid} is the note's uuid and {page} the page's index among the pages present, from 0.
 
 **Response** — a PNG, image/png.
 
@@ -1135,7 +1136,7 @@ Path parameters: `uuid`
 
 **Request** — `protocol.InkResyncRequest`
 
-InkResyncRequest syncs a synced Digital Note again from its first record: {uuid} is the note's block container, whose log is kept aside and pulled again from the tablet it came from.
+InkResyncRequest syncs a synced Digital Note again from its first record: {uuid} is the note's uuid, whose log is kept aside and pulled again from the tablet it came from.
 
 **Response** — 204, or a body no caller reads.
 

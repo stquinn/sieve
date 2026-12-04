@@ -187,11 +187,10 @@ func (n notebookSession) traits() domain.ContainerTraits {
 func (n notebookSession) close(*EditorService, string) {}
 
 // reload loads the notebook through its service, has the shadow adopt it, and
-// tells the client each change Adopt returns, in its order, through the
-// lifecycle events a document's blocks take: a change to the notebook's own
-// facts as an attrs update under the notebook's uuid, a page as the block it is,
-// and a new name as the container named. Reloads of one session run one at a
-// time, each loading after the last one told its changes.
+// tells the client each change Adopt returns, in its order: the notebook itself
+// as the container updated, with its name and its own facts, and a page through
+// the lifecycle events a document's blocks take. Reloads of one session run one
+// at a time, each loading after the last one told its changes.
 func (n notebookSession) reload(es *EditorService) error {
 	n.reloading.Lock()
 	defer n.reloading.Unlock()
@@ -207,8 +206,8 @@ func (n notebookSession) reload(es *EditorService) error {
 	}
 	for _, change := range changes {
 		switch change.Kind {
-		case block.NotebookFactsChanged:
-			es.pushBlockAttrs(uuid, domain.SieveBlock{ID: uuid, Attrs: change.Facts})
+		case block.NotebookItselfChanged:
+			es.notifyContainerUpdated(uuid, change.Name, change.Facts)
 		case block.NotebookPageRemoved:
 			es.notifyBlockRemoved(uuid, change.PageID)
 		case block.NotebookPageCreated:
@@ -217,8 +216,6 @@ func (n notebookSession) reload(es *EditorService) error {
 			es.notifyOrderChanged(uuid, change.Order)
 		case block.NotebookPageUpdated:
 			es.notifyBlockUpdated(uuid, change.Page)
-		case block.NotebookRenamed:
-			es.notifyNamed(uuid, change.Name)
 		}
 	}
 	return nil

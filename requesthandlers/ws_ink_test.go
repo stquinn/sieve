@@ -1163,8 +1163,9 @@ func TestWS_Ink_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 		notes := w.sp.Ink.Status().Notes
 		return len(notes) == 1 && notes[0].Name == "Kitchen extension planning"
 	}, "the note to be named")
-	if named := readUntil(t, c, protocol.TypeContainerNamed, 2*time.Second); named["name"] != "Kitchen extension planning" {
-		t.Errorf("the open note was told it is called %v", named["name"])
+	deadline := time.Now().Add(2 * time.Second)
+	for named := ""; named != "Kitchen extension planning"; {
+		named, _ = readUntil(t, c, protocol.TypeContainerUpdated, time.Until(deadline))["name"].(string)
 	}
 	for _, path := range []string{"/ui/views/sidebar/ink", "/ui/views/settings/ink", "/ui/views/tabs"} {
 		if body := shown(path); !strings.Contains(body, "Kitchen extension planning") || strings.Contains(body, ">Ideas<") {

@@ -291,16 +291,16 @@ type LoadFrame struct {
 
 // DocumentContent is a container as the editor mounts it: for a document the
 // buffer, the mode it was last in, and — in WYSIWYG — the block list it renders
-// from; for a block container its blocks and its own attrs.
+// from; for any other container its blocks, its name and its own attrs.
 type DocumentContent struct {
-	Body string `json:"body" doc:"raw markdown, frontmatter already stripped"`
+	Body string `json:"body" doc:"raw markdown"`
 	Mode string `json:"mode" doc:"wysiwyg | markdown — the mode this document was last in"`
 	UUID string `json:"uuid" doc:"empty when nothing was found, which the client treats as an empty document"`
-	// Kind is what the host mounts the content with: a block container is drawn
-	// from its one block and edited by nobody.
-	Kind string `json:"kind,omitempty" doc:"the container's own noun: note | buffer | prompt | a block kind; absent when nothing was found"`
-	// Name is what the container is called. A block container's changes while it is
-	// open arrive as a container-named frame.
+	// Kind is what the host mounts the content with: a container that is not a
+	// document is drawn by its kind's lens, from its blocks, and edited by nobody.
+	Kind string `json:"kind,omitempty" doc:"the container's own noun: note | buffer | prompt | chat | digital-note, or for a node served as its one block that block's kind; absent when nothing was found"`
+	// Name is what the container is called. A change to it while the container
+	// is open arrives as a container-updated frame.
 	Name string `json:"name,omitempty" doc:"what the container is called; absent when it has no name"`
 	// Scroll is a per-user VIEW property, not document metadata, so it rides the
 	// session's tab list. It is in the measure of the surface that reported it,
@@ -319,24 +319,28 @@ type DocumentContent struct {
 	// Blocks is what WYSIWYG renders from; markdown mode serves Body only and the
 	// client never builds blocks there.
 	Blocks []block.FrontendBlock `json:"blocks,omitempty" doc:"WYSIWYG only: the block list, already through the shadow so ids are stable"`
-	// Attrs are a block container's own attrs: those of its root that are not its
-	// blocks. A block-attrs-updated frame naming the container's own uuid merges
-	// into them.
-	Attrs map[string]interface{} `json:"attrs,omitempty" doc:"a block container's own attrs, without its blocks; absent for a container that has none"`
+	// Attrs are the container's own attrs: the facts it holds of itself, apart
+	// from its blocks. A container-updated frame replaces them whole.
+	Attrs map[string]interface{} `json:"attrs,omitempty" doc:"the container's own attrs, without its blocks; absent for a container that has none"`
 	// Abilities are derived in Go from the open session and fixed while it stays
 	// open; the chrome reads them and nothing else to decide what it offers.
 	Abilities map[string]bool `json:"abilities,omitempty" doc:"what can be done with this container, by ability word: find | replace | spell-check | transcribe | describe; an absent word is false"`
 }
 
-// ContainerNamedFrame is this channel's block container called something else now.
-type ContainerNamedFrame struct {
-	Type string `json:"type"`
-	Name string `json:"name" doc:"what the container is called now; empty when it has no name"`
+// ContainerUpdatedFrame is what this channel's container is itself, whole, as it
+// now stands: what it is called and its own attrs. It names no block. A client
+// replaces the name and the own attrs it holds with these, so a fact this frame
+// leaves out is a fact the container no longer has.
+type ContainerUpdatedFrame struct {
+	Type  string                 `json:"type"`
+	Name  string                 `json:"name" doc:"what the container is called now; empty when it has no name"`
+	Attrs map[string]interface{} `json:"attrs,omitempty" doc:"the container's own attrs, without its blocks; absent for a container that has none"`
 }
 
-// NewContainerNamedFrame builds the push that the container is now called name.
-func NewContainerNamedFrame(name string) ContainerNamedFrame {
-	return ContainerNamedFrame{Type: TypeContainerNamed, Name: name}
+// NewContainerUpdatedFrame builds the push that the container is now called name
+// and its own attrs are attrs, nil for a container that has none.
+func NewContainerUpdatedFrame(name string, attrs map[string]interface{}) ContainerUpdatedFrame {
+	return ContainerUpdatedFrame{Type: TypeContainerUpdated, Name: name, Attrs: attrs}
 }
 
 // LoadContentFrame answers a load. The content is EMBEDDED so its fields sit at

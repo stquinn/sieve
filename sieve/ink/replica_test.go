@@ -958,10 +958,10 @@ func (rig *replicaRig) setPage(p link.ID, attrs map[string]interface{}) {
 	}
 }
 
-// Each save a following replica makes reaches an open notebook as its own attrs updated, then one
+// Each save a following replica makes reaches an open notebook as the notebook itself updated, then one
 // event for each page it added, removed or changed; a settle that brings nothing raises nothing.
 func TestReplica_ASaveReachesAnOpenNotebookAsItsEvents(t *testing.T) {
-	own := func(title string) string { return "own title=" + title + " seq=5" }
+	own := func(title string) string { return "own name=" + title + " title=" + title + " seq=5" }
 	p1, p2, p3 := page(1).String(), page(2).String(), page(3).String()
 	for _, tc := range []struct {
 		name    string

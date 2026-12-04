@@ -76,8 +76,8 @@ type notebookEdit = func(r notebookRig, facts map[string]interface{}, pages []do
 // told is change as one line.
 func (r notebookRig) told(change NotebookChange) string {
 	switch change.Kind {
-	case NotebookFactsChanged:
-		return fmt.Sprint("facts ", change.Facts["title"])
+	case NotebookItselfChanged:
+		return fmt.Sprint("itself ", change.Name, " titled ", change.Facts["title"])
 	case NotebookPageRemoved:
 		return "removed " + change.PageID
 	case NotebookPageCreated:
@@ -86,8 +86,6 @@ func (r notebookRig) told(change NotebookChange) string {
 		return fmt.Sprint("order ", change.Order)
 	case NotebookPageUpdated:
 		return fmt.Sprint("updated ", change.Page.ID, " ", change.Page.Attrs["transcript_status"])
-	case NotebookRenamed:
-		return "renamed " + change.Name
 	}
 	return "unknown " + string(change.Kind)
 }
@@ -115,8 +113,12 @@ func TestShadowNotebook_AdoptTellsWhatChanged(t *testing.T) {
 		{"the notebook's title", func(_ notebookRig, facts map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock {
 			facts["title"] = "Renamed"
 			return pages
-		}, nil, []string{"facts Renamed", "renamed Renamed"}},
-		{"a name given", nil, map[string]string{"display_name": "Kitchen"}, []string{"renamed Kitchen"}},
+		}, nil, []string{"itself Renamed titled Renamed"}},
+		{"a fact of its own", func(_ notebookRig, facts map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock {
+			facts["note_synced_seq"] = 5
+			return pages
+		}, nil, []string{"itself Ideas titled Ideas"}},
+		{"a name given", nil, map[string]string{"display_name": "Kitchen"}, []string{"itself Kitchen titled Ideas"}},
 		{"a page added", func(r notebookRig, _ map[string]interface{}, pages []domain.SieveBlock) []domain.SieveBlock {
 			return []domain.SieveBlock{pages[0], r.page(shadowPage3), pages[1]}
 		}, nil, []string{"created " + shadowPage3 + " 1"}},
@@ -130,8 +132,8 @@ func TestShadowNotebook_AdoptTellsWhatChanged(t *testing.T) {
 			facts["title"] = "Renamed"
 			pages[1].Attrs["transcript_status"] = "running"
 			return []domain.SieveBlock{r.page(shadowPage3), pages[1]}
-		}, nil, []string{"facts Renamed", "removed " + shadowPage1, "created " + shadowPage3 + " 0",
-			"updated " + shadowPage2 + " running", "renamed Renamed"}},
+		}, nil, []string{"itself Renamed titled Renamed", "removed " + shadowPage1, "created " + shadowPage3 + " 0",
+			"updated " + shadowPage2 + " running"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := newNotebookRig(t)

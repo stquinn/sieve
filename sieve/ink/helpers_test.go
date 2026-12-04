@@ -150,7 +150,7 @@ func openInEditor(t *testing.T, st *filestore.FileStore, notebooks *services.Not
 	es := editor.NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
 	es.SetNotebooks(notebooks)
 	notebooks.SetChangeListener(es)
-	heard := &heardLifecycle{notebook: uuid}
+	heard := &heardLifecycle{}
 	es.SetLifecycleListener(heard)
 	t.Cleanup(es.CloseAll)
 	if err := es.Open(uuid); err != nil {
@@ -160,12 +160,10 @@ func openInEditor(t *testing.T, st *filestore.FileStore, notebooks *services.Not
 }
 
 // heardLifecycle records the lifecycle events an editor raises for an open notebook, in order, one
-// line each: "own title={title} seq={note_synced_seq}" for the notebook's own attrs; "updated {page}
+// line each: "own name={name} title={title} seq={note_synced_seq}" for the notebook itself; "updated {page}
 // status={transcript status} image={whether it names an image} name={name}" for a page; "created
 // {kind} {id} {index}", "removed {id}", "replaced {old} {new}" and "order {ids}".
 type heardLifecycle struct {
-	notebook string
-
 	mu    sync.Mutex
 	lines []string
 }
@@ -196,11 +194,11 @@ func (h *heardLifecycle) OnBlockCreated(_, kind, blockID string, _ map[string]in
 	h.add(fmt.Sprint("created ", kind, " ", blockID, " ", index))
 }
 
+func (h *heardLifecycle) OnContainerUpdated(_, name string, attrs map[string]interface{}) {
+	h.add(fmt.Sprint("own name=", name, " title=", attrs["title"], " seq=", attrs["note_synced_seq"]))
+}
+
 func (h *heardLifecycle) OnBlockUpdated(_, blockID string, attrs map[string]interface{}) {
-	if blockID == h.notebook {
-		h.add(fmt.Sprint("own title=", attrs["title"], " seq=", attrs["note_synced_seq"]))
-		return
-	}
 	image, _ := attrs[AttrPageImage].(string)
 	h.add(fmt.Sprint("updated ", blockID, " status=", attrs[AttrTranscriptStatus], " image=", image != "", " name=", attrs["name"]))
 }

@@ -81,8 +81,10 @@ func (s *ShadowNotebook) Version() int {
 type NotebookChangeKind string
 
 const (
-	// NotebookFactsChanged is the notebook's own facts, which changed: Facts.
-	NotebookFactsChanged NotebookChangeKind = "facts-changed"
+	// NotebookItselfChanged is what the notebook is itself, when its own facts
+	// or its name changed: Name, as ShadowNotebook.Name answers it, and Facts,
+	// both whole as they now stand.
+	NotebookItselfChanged NotebookChangeKind = "itself-changed"
 	// NotebookPageRemoved is a page the notebook no longer holds: PageID.
 	NotebookPageRemoved NotebookChangeKind = "page-removed"
 	// NotebookPageCreated is a page the notebook now holds and did not: Page,
@@ -94,9 +96,6 @@ const (
 	// NotebookPageUpdated is a page held before and after whose attrs changed:
 	// Page, as it is now.
 	NotebookPageUpdated NotebookChangeKind = "page-updated"
-	// NotebookRenamed is what the notebook is now called, which changed: Name,
-	// as ShadowNotebook.Name answers it.
-	NotebookRenamed NotebookChangeKind = "renamed"
 )
 
 // NotebookChange is one thing that changed when a ShadowNotebook adopted a
@@ -113,11 +112,11 @@ type NotebookChange struct {
 
 // Adopt makes nb, the same notebook loaded afresh, what the shadow holds, and
 // returns what changed, computed under the lock, in the order it is to be told:
-// the own facts when they changed; then each page removed, in the old order;
-// then each page created, in the new order, with its index; then the new order
-// when the pages held before and after stand in another order; then each page
-// held before and after whose attrs changed, in the new order; then the name
-// when it changed. Nothing is told of what did not change. A page's attrs are
+// the notebook itself, once, when its own facts or its name changed; then each
+// page removed, in the old order; then each page created, in the new order,
+// with its index; then the new order when the pages held before and after stand
+// in another order; then each page held before and after whose attrs changed,
+// in the new order. Nothing is told of what did not change. A page's attrs are
 // compared as the client is told them, its SteadyAttrs filled. A notebook of
 // another uuid is refused and nothing is changed.
 func (s *ShadowNotebook) Adopt(nb *domain.Notebook) ([]NotebookChange, error) {
@@ -129,13 +128,10 @@ func (s *ShadowNotebook) Adopt(nb *domain.Notebook) ([]NotebookChange, error) {
 	wasFacts, wasName, was := s.facts, s.name, s.Blocks
 	s.hold(nb)
 	var changes []NotebookChange
-	if !reflect.DeepEqual(wasFacts, s.facts) {
-		changes = append(changes, NotebookChange{Kind: NotebookFactsChanged, Facts: maps.Clone(s.facts)})
+	if s.name != wasName || !reflect.DeepEqual(wasFacts, s.facts) {
+		changes = append(changes, NotebookChange{Kind: NotebookItselfChanged, Name: s.name, Facts: maps.Clone(s.facts)})
 	}
 	changes = append(changes, s.pageChanges(was, s.Blocks)...)
-	if s.name != wasName {
-		changes = append(changes, NotebookChange{Kind: NotebookRenamed, Name: s.name})
-	}
 	return changes, nil
 }
 
