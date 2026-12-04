@@ -22,6 +22,11 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   collapsed. It has no menu of its own.
 - Expanded: the Live row (`data-ctx-type="inkLive"`), then the synced notebooks
   (`data-ctx-type="notebook"`). Their menus — and their tabs' — are built by `context-menu.js`.
+- A notebook row (`ink_note_row`, shared with Diary) carries its state as badges: `data-ink-absent`
+  with "not on tablet" (`.ink-tree__absent`) when its tablet no longer lists it, and
+  `data-ink-unreadable` with "needs a newer Sieve" (`.ink-tree__unreadable`) when it holds records
+  this Sieve does not understand. The row is the only place that names such a notebook; Settings →
+  Notebooks counts them.
 - Data: `inkSidebarView.show` in `requesthandlers/ink.go`; the fragment is served by
   `InkHandler.handleSidebar`.
 - It refetches ONLY itself, so ink changes never re-render the tree; the tree's own triggers
@@ -134,7 +139,7 @@ topic is declared stale and `sieve:containers-resync` is published, for a view o
 | View | Shows | Refetches on |
 |---|---|---|
 | The tree (`#htmx-sidebar`, `index.html`) | folders, notes and buffers by name, filed or not | `sieve:invalidate-folders`; `sieve:container-updated` and `sieve:container-deleted` filtered `[detail.kind=='note'\|\|detail.kind=='buffer']` |
-| Notebooks, Diary, Settings → Ink | the link; each notebook's name, pages, seq | `sieve:invalidate-ink`; the three container events filtered `[detail.kind=='digital-note']` |
+| Notebooks, Diary, Settings → Ink | the link, the last session, companions, the unreadable count; each notebook's name, pages, badges | `sieve:invalidate-ink`; the three container events filtered `[detail.kind=='digital-note']` |
 | Chats | each chat's name, newest saved first | `sieve:containers-resync`; the three container events filtered `[detail.kind=='chat']` |
 | The Meta panel (`#htmx-meta-panel`) | the active tab's container | `sieve:invalidate-session`, `sieve:invalidate-assets`, `sieve:container-membership-changed` |
 | The Meta panel's container (`meta_panel.html`, `[data-meta-refresh]`) | what it shows of the uuid shown | `sieve:container-updated[detail.uuid==…]`; and `sieve:container-saved[detail.uuid==…]` for a chat or a notebook, whose panel shows what its content says |
