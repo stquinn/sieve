@@ -712,18 +712,22 @@ func TestInkFragment_RendersEachState(t *testing.T) {
 		absent []string
 	}{
 		{"off", ink.Status{Supported: true, Link: ink.LinkState{Phase: ink.LinkOff}, Notes: notes, Companions: companions},
-			[]string{`id="ink-enabled"`, "Sync notebooks from SieveInk", "Ideas", "2 pages · seq 9", "Note Air 2", "1 notebook", "Synced Notebooks"},
-			[]string{"checked", key, "New key", `id="ink-link"`, "Untitled 05/11", "ink-note-unreadable"}},
+			[]string{`id="ink-enabled"`, "Sync notebooks from SieveInk", "Note Air 2", "1 notebook"},
+			[]string{"checked", key, "New key", `id="ink-link"`, `id="ink-session"`, "Untitled 05/11", "Ideas", "seq 9", "Synced Notebooks", `id="ink-unreadable"`}},
 		{"looking", ink.Status{Enabled: true, Supported: true, Key: key, SieveID: "0123abcd",
 			Link: ink.LinkState{Phase: ink.LinkLooking}},
 			[]string{"checked", key, "Type this key into SieveInk under Pair new", "0123abcd", "New key",
-				"every tablet", "Looking for a companion", "No session yet", "No synced notebooks"},
-			[]string{`id="ink-problem"`}},
+				"every tablet", "Looking for a companion", "No session yet"},
+			[]string{`id="ink-problem"`, "No synced notebooks"}},
 		{"connected", ink.Status{Enabled: true, Supported: true, Key: key,
-			Link: ink.LinkState{Phase: ink.LinkConnected, Companion: "boox-1"}, HasSession: true,
-			Session: ink.SessionNumbers{Connect: 1500 * time.Millisecond, Records: 300, Bytes: 64000, CatchUp: time.Second}},
-			[]string{"Connected to boox-1", "1.5 s", "300", "64.0 kB", "64.0 kB/s"},
+			Link: ink.LinkState{Phase: ink.LinkConnected, Companion: "boox-1"}, HasSession: true, Companions: companions,
+			Session: ink.SessionNumbers{Companion: "c", Connect: 1500 * time.Millisecond, Records: 300, Bytes: 64000, CatchUp: time.Second}},
+			[]string{"Connected to boox-1", `Companion</span><span>Note Air 2</span>`, "1.5 s", "300", "64.0 kB", "64.0 kB/s"},
 			[]string{"No session yet"}},
+		{"a session with a companion that has no device name", ink.Status{Enabled: true, Supported: true, Key: key,
+			Link: ink.LinkState{Phase: ink.LinkLooking}, HasSession: true, Companions: []ink.Companion{{Identity: "c", Notes: 1}},
+			Session: ink.SessionNumbers{Companion: "c"}},
+			[]string{`Companion</span><span>c</span>`}, nil},
 		{"key rejected", ink.Status{Enabled: true, Supported: true, Key: key,
 			Link: ink.LinkState{Phase: ink.LinkLooking, Problem: ink.ProblemKeyRejected}},
 			[]string{"Looking for a companion", `id="ink-problem"`, "re-enter the key on the Boox"}, nil},
@@ -732,7 +736,11 @@ func TestInkFragment_RendersEachState(t *testing.T) {
 			[]string{"Looking for a companion"}},
 		{"a note this Sieve cannot read", ink.Status{Supported: true, Link: ink.LinkState{Phase: ink.LinkOff},
 			Notes: []ink.SyncedNote{{UUID: "u", Name: "Ideas", Pages: 2, Seq: 9, Unreadable: true}, {UUID: "v", Name: "Board", Pages: 1, Seq: 2}}},
-			[]string{"Ideas", "holds records this Sieve does not understand: a newer Sieve is needed to sync it"}, nil},
+			[]string{`id="ink-unreadable"`, "1 notebook holds records this Sieve does not understand: a newer Sieve is needed to sync it. It is marked in the sidebar."},
+			[]string{"Ideas", "Board"}},
+		{"several notes this Sieve cannot read, a diary chunk among them", ink.Status{Supported: true, Link: ink.LinkState{Phase: ink.LinkOff},
+			Notes: []ink.SyncedNote{{UUID: "u", Name: "Ideas", Unreadable: true}, {UUID: "d", Name: "November", Type: "diary", Period: "2026-11", Unreadable: true}}},
+			[]string{"2 notebooks hold records this Sieve does not understand: a newer Sieve is needed to sync them. They are marked in the sidebar."}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out strings.Builder
@@ -825,6 +833,12 @@ func TestInkSidebar_RendersEachState(t *testing.T) {
 		}, []string{"waiting", "data-ink-live-dot"}},
 		{"waiting", ink.Status{Enabled: true, Notes: notes, Live: waiting}, expanded,
 			[]string{`data-ink-live="waiting"`, ">Live<", "Waiting for the tablet"}, []string{"data-ink-live-dot"}},
+		{"a note this Sieve cannot read", ink.Status{Enabled: true, Notes: []ink.SyncedNote{{UUID: "n-new", Name: "Newer", Pages: 1, Unreadable: true}, notes[0]}}, expanded,
+			[]string{`data-ink-note="n-new"
+  data-ink-unreadable`, `title="Newer (holds records this Sieve does not understand: a newer Sieve is needed to sync it)"`,
+				`<span class="ink-tree__unreadable">needs a newer Sieve</span>`},
+			[]string{`data-ink-note="n-ideas"
+  data-ink-unreadable`, `title="Ideas (holds`}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var v inkSidebarView
@@ -864,6 +878,8 @@ func TestDiarySidebar_RendersEachState(t *testing.T) {
 	}
 	nov, oct, nameless := chunk("d-nov", "air", "2026-11"), chunk("d-oct", "air", "2026-10"), chunk("d-bad", "air", "")
 	sep := chunk("d-sep", "tab", "2026-09")
+	unreadable := nov
+	unreadable.Unreadable = true
 	notebook := ink.SyncedNote{UUID: "n-ideas", Name: "Ideas"}
 	collapsed := domain.Session{Tabs: []domain.Tab{{ID: "d-oct", Kind: string(ink.KindDigitalNote)}}}
 	expanded := collapsed
@@ -894,6 +910,12 @@ func TestDiarySidebar_RendersEachState(t *testing.T) {
 				`data-ctx-name="October 2026"
   data-active`, `ink-tree__label">Diary d-bad<`, "3 pages"}, row...),
 			[]string{"n-ideas", "data-ink-facts", "data-diary-device", "Device air"}},
+		{"a chunk this Sieve cannot read", ink.Status{Enabled: true, Notes: []ink.SyncedNote{oct, nameless, unreadable}}, expanded,
+			[]string{`data-ink-note="d-nov"
+  data-ink-unreadable`, `title="November 2026 (holds records this Sieve does not understand: a newer Sieve is needed to sync it)"`,
+				`<span class="ink-tree__unreadable">needs a newer Sieve</span>`},
+			[]string{`data-ink-note="d-oct"
+  data-ink-unreadable`}},
 		{"two devices", ink.Status{Enabled: true, Notes: []ink.SyncedNote{sep, oct, nov}}, expanded,
 			append([]string{`encodeURIComponent(&#34;&#34;)`,
 				`data-diary-device="air"
@@ -1260,7 +1282,7 @@ func TestInkSessionView_ShowsDurationsInFittingUnitsAndRatesOnlyWhenMeaningful(t
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var v inkSessionView
-			v.show(tc.numbers)
+			v.show(tc.numbers, nil)
 			if v.Connect != tc.connect || v.CatchUp != tc.catchUp || v.Throughput != tc.throughput {
 				t.Errorf("connect %q catch-up %q throughput %q, want %q %q %q",
 					v.Connect, v.CatchUp, v.Throughput, tc.connect, tc.catchUp, tc.throughput)

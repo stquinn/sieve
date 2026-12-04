@@ -18,7 +18,8 @@ lens and the ink renderers are in `docs/frontend-packages.md` (§ `lens/ink/`, �
 ## 2. InkService
 
 `InkService` = dial → replicate → follow. It holds the link state and its listeners, the
-Settings → Notebooks status, and page export.
+Settings → Notebooks status (the link, the last session and its companion, the companions, and how
+many notebooks are unreadable), and page export. Settings lists no notebooks: the sidebar does.
 
 ## 3. Replication: NoteReplicas
 
@@ -50,7 +51,7 @@ its HEAD, and finished at publish, at a `REFUSE` not ahead, and at the session's
 
 A record of an op this Sieve does not know parks its note for the session (`link.ErrUnknownOp`,
 `Observer.Parked`): nothing more of it is taken, the link and every other note carry on, and
-Settings shows it as needing a newer Sieve.
+its sidebar row shows it as needing a newer Sieve, with a count in Settings → Notebooks.
 
 ## 4. The kind and the log
 
