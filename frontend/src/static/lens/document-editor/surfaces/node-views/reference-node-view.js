@@ -27,6 +27,7 @@
 
 import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.js'
 import { ReferenceRenderer } from '../../../../renderers/reference-renderer.js'
+import { SummaryEditDialog } from '../../../../ui/summary-edit-dialog.js'
 
 ;(function () {
   'use strict'
@@ -180,6 +181,25 @@ import { ReferenceRenderer } from '../../../../renderers/reference-renderer.js'
           if (text) navigator.clipboard.writeText(text).catch(function () {})
         },
       })
+      // A held file only: a pointer's summary is rewritten by every resolve. Go
+      // keeps the line and refills the excerpt when it is cleared; its echo
+      // redraws the chevron.
+      var provider = opts.provider
+      if (target.held && provider && typeof provider.requestSetBlock === 'function') {
+        items.push({
+          icon: IC.edit,
+          label: 'Set Summary…',
+          action: function () {
+            var face = node.attrs.cache || {}
+            SummaryEditDialog.shared().open({
+              summary: face.summary || '',
+              onSave: function (summary) {
+                provider.requestSetBlock(node.attrs.id, { cache: Object.assign({}, face, { summary: summary }) })
+              },
+            })
+          },
+        })
+      }
       return items
     },
   }
