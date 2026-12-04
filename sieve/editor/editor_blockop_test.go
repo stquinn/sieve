@@ -76,6 +76,7 @@ func blockIDOfKind(t *testing.T, es *EditorService, uuid, kind string) string {
 // block: MERGE the partial patch (keep existing keys, not replace), run
 // processor.OnChange, and notify the client with the merged result — the behaviour
 // the retired block-update message had, now reached through the single block-op path.
+// A map-valued attr (a reference's cache) merges like any other.
 func TestHandleBlockOp_structuredUpdateMergesRunsOnChangeAndNotifies(t *testing.T) {
 	resetRegistry()
 	block.RegisterProcessor(&onChangeProbeProcessor{
@@ -107,10 +108,10 @@ func TestHandleBlockOp_structuredUpdateMergesRunsOnChangeAndNotifies(t *testing.
 
 	probeID := blockIDOfKind(t, es, uuid, "probe")
 
-	// Partial patch — only `add`. `keep` must survive (merge, not replace).
+	// Partial patch — only `add` and `face`. `keep` must survive (merge, not replace).
 	if err := es.HandleBlockOp(uuid, block.BlockOp{
 		Type: "update-block", BlockID: probeID, Kind: "probe",
-		Attrs: map[string]interface{}{"add": "new"},
+		Attrs: map[string]interface{}{"add": "new", "face": map[string]interface{}{"summary": "x"}},
 	}); err != nil {
 		t.Fatalf("HandleBlockOp update: %v", err)
 	}
@@ -127,6 +128,9 @@ func TestHandleBlockOp_structuredUpdateMergesRunsOnChangeAndNotifies(t *testing.
 	}
 	if got, _ := blk.Attrs["add"].(string); got != "new" {
 		t.Errorf("patch not applied: add=%q (want \"new\")", got)
+	}
+	if face, _ := blk.Attrs["face"].(map[string]interface{}); face["summary"] != "x" {
+		t.Errorf("map attr not merged: face=%v", blk.Attrs["face"])
 	}
 	if got, _ := blk.Attrs["onChangeRan"].(string); got != "yes" {
 		t.Errorf("processor.OnChange did not run: onChangeRan=%q", got)
