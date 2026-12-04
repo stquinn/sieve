@@ -37,7 +37,7 @@
   <label style="display: block; font-size: 0.75rem; font-weight: bold; color: var(--theme-muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.5rem;">Last Session</label>
   {{with .Session}}
   <div id="ink-session" style="display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 1rem; font-size: 0.875rem; color: var(--theme-text);">
-    <span style="color: var(--theme-textDim);">Companion</span><span>{{.Companion}}</span>
+    {{if .Companion}}<span style="color: var(--theme-textDim);">Companion</span><span>{{.Companion}}</span>{{end}}
     <span style="color: var(--theme-textDim);">Time to connect</span><span>{{.Connect}}</span>
     <span style="color: var(--theme-textDim);">Records caught up</span><span>{{.Records}}</span>
     <span style="color: var(--theme-textDim);">Received</span><span>{{.Received}}</span>
