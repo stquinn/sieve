@@ -225,6 +225,26 @@ func TestNotebookFacts_MetaReadsBack(t *testing.T) {
 	}
 }
 
+// A page is called by its place among the notebook's pages, then what its tablet
+// named it when it did; what is not one of its pages has no name.
+func TestNotebook_PageName(t *testing.T) {
+	nb := storedNotebook(t, nil,
+		notebookPage(notebookTestPage1, nil),
+		notebookPage(notebookTestPage2, map[string]interface{}{"name": " 2026-11-20 "}))
+	for _, tc := range []struct {
+		id, name string
+		held     bool
+	}{
+		{notebookTestPage1, "Page 1", true},
+		{notebookTestPage2, "Page 2 - 2026-11-20", true},
+		{"list.txt", "", false},
+	} {
+		if name, held := nb.PageName(tc.id); name != tc.name || held != tc.held {
+			t.Errorf("PageName(%s) = %q, %t; want %q, %t", tc.id, name, held, tc.name, tc.held)
+		}
+	}
+}
+
 // A notebook's page counts are read off every page entry it holds, those that
 // are not its pages included.
 func TestNotebook_PageCounts(t *testing.T) {

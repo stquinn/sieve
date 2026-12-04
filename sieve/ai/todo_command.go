@@ -35,6 +35,7 @@ func (c *TodoCommand) Build(text string, ctx command.Context) (command.Job, erro
 	if strings.TrimSpace(text) != "" {
 		prompt += "\n\nUser request filter: " + text
 	}
+	heading := c.heading("Action Items", "in", "/todo", content, ctx, inv)
 	ctx.SelectedText = ""
-	return c.job("/todo", "TODO", "Extracted Action Items (/todo)", prompt, content, ctx, inv), nil
+	return c.job("/todo", "TODO", heading, prompt, content, ctx, inv), nil
 }

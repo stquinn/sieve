@@ -110,7 +110,7 @@ func TestNotebookService_CreateSaveLoadDelete(t *testing.T) {
 		t.Fatalf("created %s: meta %v, pages %v, called %q", uuid, nb.NotebookMeta(), nb.Pages(), nb.Name())
 	}
 	meta := nb.Storable().Meta()
-	if meta[store.MetaKeyKind] != string(domain.NotebookKind) || meta["note_title"] != "Ideas" || meta["note_pages"] != "0" || meta["note_synced_seq"] != "0" ||
+	if _, kind := meta[store.MetaKeyKind]; kind || meta["type"] != store.TypeNotebook || meta["note_title"] != "Ideas" || meta["note_pages"] != "0" || meta["note_synced_seq"] != "0" ||
 		meta["note_page_aspect"] != "0.75" || meta["note_device"] != "Note Air 2" {
 		t.Errorf("created with .meta %v", meta)
 	}
@@ -281,7 +281,7 @@ func TestNotebookService_SaveMetaWritesTheMetaAloneAndSaveKeepsIt(t *testing.T) 
 		t.Fatal(err)
 	}
 	kept := found[saved.UUID()]
-	if kept["display_name"] != "Kitchen extension" || kept["foreign"] != "kept" || kept["note_title"] != "Retitled" || kept[store.MetaKeyKind] != string(domain.NotebookKind) {
+	if kept["display_name"] != "Kitchen extension" || kept["foreign"] != "kept" || kept["note_title"] != "Retitled" {
 		t.Errorf("after a Save of a notebook loaded before SaveMeta, .meta is %v", kept)
 	}
 

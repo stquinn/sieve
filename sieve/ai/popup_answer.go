@@ -2,6 +2,7 @@ package ai
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"sieve/sieve/command"
@@ -40,6 +41,25 @@ func (p popupAnswer) available() error {
 		return fmt.Errorf("AI commands are unavailable — configure an AI CLI in Settings")
 	}
 	return nil
+}
+
+// heading is what an answer is headed: what it is, what it was made of, and the
+// command that made it ("Summary of Page 2 (/summary)"). What it was made of is
+// the selection, or the title of what the invocation read when content, the
+// text worked on, is its body; content that is neither (attachments alone), or
+// has no title, is left unnamed.
+func (p popupAnswer) heading(what, joiner, cmd, content string, ctx command.Context, inv *command.InvocationContext) string {
+	subject := ""
+	switch {
+	case strings.TrimSpace(ctx.SelectedText) != "":
+		subject = "the selection"
+	case content != "":
+		subject = inv.Title()
+	}
+	if subject != "" {
+		what += " " + joiner + " " + subject
+	}
+	return what + " (" + cmd + ")"
 }
 
 // job is the command's job: the PENDING ai-block of type typ asking question

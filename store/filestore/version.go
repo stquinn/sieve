@@ -43,7 +43,7 @@ func (fs *FileStore) historyDir(cat store.Category, key string) string {
 // snapshotPath returns the path for a specific version snapshot.
 // Format: {docDir}/.history/{uuid}.{version}{extension of contentType}
 func (fs *FileStore) snapshotPath(cat store.Category, key, uuid, contentType string, version int) string {
-	name := fmt.Sprintf("%s.%d%s", uuid, version, contentExtensions[contentType])
+	name := fmt.Sprintf("%s.%d%s", uuid, version, fs.contentExtension(contentType))
 	return filepath.Join(fs.historyDir(cat, key), name)
 }
 
@@ -68,7 +68,7 @@ func (fs *FileStore) loadVersions(uuid, contentType string, cat store.Category, 
 		return []store.VersionRef{}
 	}
 	dir := fs.historyDir(cat, key)
-	pattern := filepath.Join(dir, uuid+".*"+contentExtensions[contentType])
+	pattern := filepath.Join(dir, uuid+".*"+fs.contentExtension(contentType))
 	matches, err := filepath.Glob(pattern)
 	if err != nil || len(matches) == 0 {
 		return []store.VersionRef{}
@@ -120,7 +120,7 @@ func (fs *FileStore) pruneVersions(cat store.Category, key, uuid, contentType st
 		return
 	}
 	dir := fs.historyDir(cat, key)
-	pattern := filepath.Join(dir, uuid+".*"+contentExtensions[contentType])
+	pattern := filepath.Join(dir, uuid+".*"+fs.contentExtension(contentType))
 	matches, err := filepath.Glob(pattern)
 	if err != nil || len(matches) <= maxVersions {
 		return

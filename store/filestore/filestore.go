@@ -57,6 +57,7 @@ import (
 	slashpath "path"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -68,15 +69,15 @@ import (
 	"sieve/store"
 )
 
-// contentExtensions maps each content-bearing .meta type to its content file's
-// extension, which its snapshots share. A type absent from this table holds no
-// content: it does not load as a MetaStorable and scans skip it.
+// contentExtensions maps a content-bearing .meta type whose content file is not
+// named for it to that file's extension, which its snapshots share.
 var contentExtensions = map[string]string{
 	store.TypeDocument: ".md",
-	store.TypeBlock:    ".block",
-	store.TypeChat:     ".chat",
-	store.TypeNotebook: ".notebook",
 }
+
+// contentTypeLabel is the form of a .meta type that can name a content file's
+// extension: lower-case letters, digits and hyphens, a letter first.
+var contentTypeLabel = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 // FileStore is a filesystem-backed implementation of store.Store.
 // Create one with NewFileStore — do not construct directly.
@@ -608,7 +609,7 @@ func (fs *FileStore) contentPath(cat store.Category, key, uuid, contentType stri
 
 // contentFileName returns the content file's name inside its directory.
 func (fs *FileStore) contentFileName(uuid, contentType string) string {
-	return uuid + contentExtensions[contentType]
+	return uuid + fs.contentExtension(contentType)
 }
 
 // shelvedCategoryKey is the Key of the one category whose blocks are shelved by
@@ -643,10 +644,26 @@ func (fs *FileStore) isDirName(name string) bool {
 	return name != "" && !strings.HasPrefix(name, ".") && !strings.ContainsAny(name, `/\`)
 }
 
-// holdsContent reports whether contentType has a row in contentExtensions.
+// holdsContent reports whether a storable of contentType has a content file
+// (contentExtension).
 func (fs *FileStore) holdsContent(contentType string) bool {
-	_, ok := contentExtensions[contentType]
-	return ok
+	return fs.contentExtension(contentType) != ""
+}
+
+// contentExtension is the extension of the content file of a storable of
+// contentType, which its snapshots share: its row in contentExtensions, else a
+// dot and the type itself, so a type the store has never heard of is stored
+// under its own name. It is "" for a folder and for a type that is no
+// contentTypeLabel, which have no content file: neither loads as a MetaStorable
+// and scans skip both.
+func (fs *FileStore) contentExtension(contentType string) string {
+	if ext, ok := contentExtensions[contentType]; ok {
+		return ext
+	}
+	if contentType == store.TypeFolder || !contentTypeLabel.MatchString(contentType) {
+		return ""
+	}
+	return "." + contentType
 }
 
 // externalRef returns the ExternalRef for a Storable — store-root relative.

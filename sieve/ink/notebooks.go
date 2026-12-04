@@ -56,7 +56,8 @@ func (n *Notebooks) Search(c domain.SearchCriteria) []domain.Candidate {
 // Resolve dereferences an address in a notebook. At container grain the descriptor is the
 // notebook's (block.ContainerLeaves.ContainerNode), carrying, as its body, its pages read as one
 // markdown text (block.Registry.Markdown), each page as its transcript. A leaf names a page, by its
-// id, or a file kept beside the notebook, as block.ContainerLeaves looks it up; the notebook's own
+// id, or a file kept beside the notebook, as block.ContainerLeaves looks it up; a page is titled
+// what its notebook calls it (domain.Notebook.PageName). The notebook's own
 // uuid is no leaf of it. A notebook keeps no version a reader can name. A notebook whose content file will not parse is an error other than
 // domain.ErrNodeNotFound.
 func (n *Notebooks) Resolve(addr domain.Address) (domain.NodeDescriptor, error) {
@@ -73,7 +74,11 @@ func (n *Notebooks) Resolve(addr domain.Address) (domain.NodeDescriptor, error) 
 	pages := nb.Pages()
 	leaves := block.NewContainerLeaves(addr, nb.Storable(), pages)
 	if !addr.IsContainer() {
-		return leaves.Resolve()
+		node, err := leaves.Resolve()
+		if name, ok := nb.PageName(node.ID); ok && err == nil {
+			node.Title = name
+		}
+		return node, err
 	}
 	node := leaves.ContainerNode(nb)
 	node.Body = block.GlobalRegistry().Markdown(nb.UUID(), pages, nil, nil)
@@ -143,13 +148,12 @@ func (s *InkService) searchNotebooks(c domain.SearchCriteria) []domain.Candidate
 	return out
 }
 
-// searchedPage is one page of a notebook as a search reads it: its id, its number from 1, its
-// name, and the text of its transcript.
+// searchedPage is one page of a notebook as a search reads it: its id, what the notebook calls it
+// (domain.Notebook.PageName), and the text of its transcript.
 type searchedPage struct {
-	id     string
-	number int
-	name   string
-	text   string
+	id   string
+	name string
+	text string
 }
 
 // holds reports whether c's terms are in the page's text, ignoring case.
@@ -157,14 +161,10 @@ func (p searchedPage) holds(c domain.SearchCriteria) bool {
 	return strings.Contains(strings.ToLower(p.text), strings.ToLower(strings.TrimSpace(c.Terms)))
 }
 
-// detail is a content hit's Detail for the page c's terms were found in: "Page n" or "Page n,
-// name", then the text around the match.
+// detail is a content hit's Detail for the page c's terms were found in: what the notebook calls
+// the page, then the text around the match.
 func (p searchedPage) detail(c domain.SearchCriteria) string {
-	where := fmt.Sprintf("Page %d", p.number)
-	if p.name != "" {
-		where += ", " + p.name
-	}
-	return where + " · " + c.Snippet(p.text)
+	return p.name + " · " + c.Snippet(p.text)
 }
 
 // searchedPages are the pages of notebook uuid as it is stored, each with the text the registry
@@ -176,14 +176,15 @@ func (s *InkService) searchedPages(uuid string) []searchedPage {
 	}
 	registry := block.GlobalRegistry()
 	var out []searchedPage
-	for i, pg := range nb.Pages() {
+	for _, pg := range nb.Pages() {
 		var text []string
 		for _, bearing := range registry.TextBearers([]domain.SieveBlock{pg}) {
 			for _, seg := range bearing.Segments {
 				text = append(text, seg.Text)
 			}
 		}
-		out = append(out, searchedPage{id: pg.ID, number: i + 1, name: pg.StringAttr("name"), text: strings.Join(text, "\n")})
+		name, _ := nb.PageName(pg.ID)
+		out = append(out, searchedPage{id: pg.ID, name: name, text: strings.Join(text, "\n")})
 	}
 	return out
 }

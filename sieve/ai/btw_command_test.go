@@ -183,6 +183,40 @@ func TestSummary_PromptCarriesBodyUnderOwnLabelNotSelectedText(t *testing.T) {
 	}
 }
 
+// An answer is headed by what it was made of: the selection, the title of what
+// was read, or nothing more when it has neither.
+func TestPopupAnswer_IsHeadedByWhatItWasMadeOf(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		cmd       func(*AIService, domain.NodeResolver) command.Command
+		title     string
+		selection string
+		want      string
+	}{
+		{"a summary of what was read whole", func(s *AIService, r domain.NodeResolver) command.Command { return NewSummaryCommand(s, r) },
+			"Page 2", "", "Summary of Page 2 (/summary)"},
+		{"a summary of a selection", func(s *AIService, r domain.NodeResolver) command.Command { return NewSummaryCommand(s, r) },
+			"Page 2", "the island", "Summary of the selection (/summary)"},
+		{"a summary of something untitled", func(s *AIService, r domain.NodeResolver) command.Command { return NewSummaryCommand(s, r) },
+			"", "", "Summary (/summary)"},
+		{"action items in what was read whole", func(s *AIService, r domain.NodeResolver) command.Command { return NewTodoCommand(s, r) },
+			"Kitchen plans", "", "Action Items in Kitchen plans (/todo)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolver := &stubResolver{desc: domain.NodeDescriptor{URI: "sieve://doc-1", ID: "doc-1", Title: tc.title, Body: "body"}}
+			ctx := command.NewContext([]byte(`{"docUuid":"doc-1"}`), nil, nil)
+			ctx.SelectedText = tc.selection
+			job, err := tc.cmd(newSmartTestService(t, &captureRunner{ret: "answer"}), resolver).Build("", ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := job.Pending.Attrs["question"]; got != tc.want {
+				t.Errorf("headed %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestBtwBuild_TierDumbFailsFast(t *testing.T) {
 	aiSvc := newSmartTestService(t, &captureRunner{})
 	settings := domain.DefaultSettings()

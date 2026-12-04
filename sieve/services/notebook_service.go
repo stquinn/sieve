@@ -86,7 +86,7 @@ func (s *NotebookService) SetChangeListener(l ContainerChangeListener) {
 
 // Create makes a new notebook with no pages, in domain.DigitalInk. Its uuid is
 // minted here and handed to facts, which returns the notebook's facts as .meta
-// values (domain.NotebookFacts.Meta). Its .meta holds its uuid, its kind, those
+// values (domain.NotebookFacts.Meta). Its .meta holds its uuid, those
 // facts and the counts of its pages (domain.Notebook.PageCounts).
 func (s *NotebookService) Create(facts func(uuid string) map[string]string) (*domain.Notebook, error) {
 	id := ident.New()
@@ -97,7 +97,7 @@ func (s *NotebookService) Create(facts func(uuid string) map[string]string) (*do
 	meta := map[string]string{}
 	maps.Copy(meta, facts(id))
 	maps.Copy(meta, domain.NewNotebook(nil, nil, nil).PageCounts())
-	meta["uuid"], meta[store.MetaKeyKind] = id, string(domain.NotebookKind)
+	meta["uuid"] = id
 	ms, err := s.store.CreateTyped(domain.DigitalInk, id, store.TypeNotebook, meta, body)
 	if err != nil {
 		return nil, fmt.Errorf("notebook: create: %w", err)

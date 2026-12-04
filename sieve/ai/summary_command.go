@@ -35,6 +35,7 @@ func (c *SummaryCommand) Build(text string, ctx command.Context) (command.Job, e
 	if strings.TrimSpace(text) != "" {
 		prompt += "\n\nSpecific focus from user: " + text
 	}
+	heading := c.heading("Summary", "of", "/summary", content, ctx, inv)
 	ctx.SelectedText = ""
-	return c.job("/summary", "SUMMARY", "Document Summary (/summary)", prompt, content, ctx, inv), nil
+	return c.job("/summary", "SUMMARY", heading, prompt, content, ctx, inv), nil
 }

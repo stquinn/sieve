@@ -397,9 +397,9 @@ func (fs *FileStore) retype(cat store.Category, key, to string) error {
 	case !os.IsNotExist(wasErr):
 		return wasErr
 	}
-	snapshots, _ := filepath.Glob(filepath.Join(fs.historyDir(cat, key), dm.UUID+".*"+contentExtensions[dm.Type]))
+	snapshots, _ := filepath.Glob(filepath.Join(fs.historyDir(cat, key), dm.UUID+".*"+fs.contentExtension(dm.Type)))
 	for _, snapshot := range snapshots {
-		if err := os.Rename(snapshot, strings.TrimSuffix(snapshot, contentExtensions[dm.Type])+contentExtensions[to]); err != nil {
+		if err := os.Rename(snapshot, strings.TrimSuffix(snapshot, fs.contentExtension(dm.Type))+fs.contentExtension(to)); err != nil {
 			return err
 		}
 	}

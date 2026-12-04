@@ -2073,7 +2073,7 @@ func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
 		detail   string
 		at       byte
 	}{
-		{"a word in page 2", domain.SearchCriteria{Terms: "2400", Fields: content}, "Page 2, Measurements · The worktop is 2400 by 600", 2},
+		{"a word in page 2", domain.SearchCriteria{Terms: "2400", Fields: content}, "Page 2 - Measurements · The worktop is 2400 by 600", 2},
 		{"a stale transcript", domain.SearchCriteria{Terms: "older reading", Fields: content}, "Page 3 · an older reading", 3},
 		{"content not asked for", domain.SearchCriteria{Terms: "2400", Fields: domain.SearchFields{domain.SearchName}}, "", 0},
 		{"an attr name", domain.SearchCriteria{Terms: AttrTranscriptKey, Fields: content}, "", 0},
@@ -2130,7 +2130,7 @@ func notebookRouterPages(uuid, image string) []map[string]interface{} {
 
 // Through the Router a whole notebook is the notebook: of its kind, called by its tablet's title,
 // with no Attrs, as a chat has none, its Assets every asset it owns in key order. A page
-// is its block, untitled, its Attrs the page's own; the strokes log is an asset, its Path and Bytes
+// is its block, titled what its notebook calls it, its Attrs the page's own; the strokes log is an asset, its Path and Bytes
 // its file's. A leaf it holds nothing by, a leaf naming the notebook itself, which has no root block,
 // and any pinned version, is domain.ErrNodeNotFound.
 func TestNotebooks_ResolveThroughTheRouter(t *testing.T) {
@@ -2149,9 +2149,9 @@ func TestNotebooks_ResolveThroughTheRouter(t *testing.T) {
 	}{
 		{"the notebook", domain.NewContainerAddress(uuid), domain.NodeDescriptor{ID: uuid, Kind: string(KindDigitalNote), Title: "Ideas", Root: root,
 			Assets: []domain.NodeAsset{asset(image), asset(StrokesKey)}}},
-		{"a named page", domain.NewLeafAddress(uuid, page(1).String()), domain.NodeDescriptor{ID: page(1).String(), Kind: KindInkPage, Root: root,
+		{"a named page", domain.NewLeafAddress(uuid, page(1).String()), domain.NodeDescriptor{ID: page(1).String(), Kind: KindInkPage, Title: "Page 1 - Plans", Root: root,
 			Attrs: pages[0]}},
-		{"a page", domain.NewLeafAddress(uuid, page(2).String()), domain.NodeDescriptor{ID: page(2).String(), Kind: KindInkPage, Root: root,
+		{"a page", domain.NewLeafAddress(uuid, page(2).String()), domain.NodeDescriptor{ID: page(2).String(), Kind: KindInkPage, Title: "Page 2", Root: root,
 			Attrs: pages[1]}},
 		{"the strokes log", domain.NewLeafAddress(uuid, StrokesKey), domain.NodeDescriptor{ID: StrokesKey, Kind: "asset", Title: StrokesKey,
 			Summary: "A file.", Path: root + "/" + StrokesKey, Root: root, Bytes: len(rig.asset(c, StrokesKey))}},

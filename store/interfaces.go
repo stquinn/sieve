@@ -1,8 +1,9 @@
 package store
 
 // The .meta type values. A type is what a directory in the store holds; it says
-// nothing about where that directory lives. TypeDocument, TypeBlock, TypeChat
-// and TypeNotebook carry a content file, TypeFolder does not.
+// nothing about where that directory lives. It is a label of its owner's
+// choosing, in lower-case letters, digits and hyphens: these are the ones in
+// use. Every type carries a content file but TypeFolder, which carries none.
 const (
 	TypeDocument = "document"
 	TypeBlock    = "block"

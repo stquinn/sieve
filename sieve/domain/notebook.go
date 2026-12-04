@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"strconv"
 	"strings"
@@ -386,6 +387,24 @@ func (n *Notebook) Page(id string) (SieveBlock, bool) {
 		return n.entries[at], true
 	}
 	return SieveBlock{}, false
+}
+
+// PageName is what the page whose id is id is called: "Page n", n its place
+// among Pages counted from one, then " - " and the name its tablet gave it when
+// it has one; false when the notebook holds no such page.
+func (n *Notebook) PageName(id string) (string, bool) {
+	for i, at := range n.pages {
+		page := n.entries[at]
+		if page.ID != id {
+			continue
+		}
+		called := fmt.Sprintf("Page %d", i+1)
+		if name := strings.TrimSpace(page.StringAttr("name")); name != "" {
+			called += " - " + name
+		}
+		return called, true
+	}
+	return "", false
 }
 
 // Entries are every page entry the notebook holds, in order, those Pages leaves

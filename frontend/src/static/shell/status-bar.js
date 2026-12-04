@@ -9,7 +9,8 @@
 // sieve:status-message, which it says in its __message slot for
 // StatusBar.MESSAGE_MS.
 //
-// The META panel (#htmx-meta-panel) stays HTMX-owned and untouched here.
+// The META panel (#htmx-meta-panel) stays HTMX-owned: the server renders its dot
+// clean, so the bar paints the dot again each time the panel settles.
 
 export class StatusBar {
   /** How long a status message stays, in ms. */
@@ -43,6 +44,7 @@ export class StatusBar {
     this.#messageSlot = document.querySelector('.status-bar__message')
     document.addEventListener('sieve:status-message', (e) => this.#say(/** @type {CustomEvent} */ (e).detail))
     document.addEventListener('sieve:meta-dirty', (e) => this.#onDirty(/** @type {CustomEvent} */ (e).detail))
+    document.addEventListener('htmx:afterSettle', (e) => this.#onSettled(/** @type {CustomEvent} */ (e).detail))
     document.addEventListener('editor:blockhover', (e) => this.#onBlockHover(/** @type {CustomEvent} */ (e).detail))
     if (this.#blockIdSlot) this.#blockIdSlot.addEventListener('click', () => this.#copyBlockId())
     this.#ws.onActiveTabChanged((tab) => this.#pointAt(tab))
@@ -133,6 +135,28 @@ export class StatusBar {
   }
 
   /**
+   * The Meta panel was swapped in from the server, which knows nothing of an
+   * unsaved edit: its dot is painted from the active tab's save state.
+   * @param {{ target?: Element }|null} detail
+   */
+  #onSettled(detail) {
+    if (!detail || !detail.target || detail.target.id !== 'htmx-meta-panel') return
+    const tab = this.#ws.activeTab
+    this.#paintDot(!!(tab && this.#dirtyBy.get(tab.uuid)))
+  }
+
+  /**
+   * Paints the #meta-dirty-dot.
+   * @param {boolean} dirty
+   */
+  #paintDot(dirty) {
+    const dot = document.getElementById('meta-dirty-dot')
+    if (!dot) return
+    dot.classList.toggle('bg-tn-red', dirty)
+    dot.classList.toggle('bg-tn-green', !dirty)
+  }
+
+  /**
    * Paints the save indicator and the #meta-dirty-dot, or clears the indicator
    * when there is no save state to show.
    * @param {boolean|undefined} dirty
@@ -142,11 +166,7 @@ export class StatusBar {
       if (this.#saveSlot) this.#saveSlot.replaceChildren()
       return
     }
-    const dot = document.getElementById('meta-dirty-dot')
-    if (dot) {
-      dot.classList.toggle('bg-tn-red', dirty)
-      dot.classList.toggle('bg-tn-green', !dirty)
-    }
+    this.#paintDot(dirty)
     if (!this.#saveSlot) return
     this.#saveSlot.style.opacity = '1'
     const dotColor = dirty ? 'bg-tn-red' : 'bg-tn-green'

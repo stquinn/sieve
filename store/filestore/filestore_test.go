@@ -58,12 +58,15 @@ func mustCreate(t *testing.T, fs *filestore.FileStore, cat store.Category, key s
 	return s
 }
 
-// contentTypes is every content-bearing .meta type with the extension its content
-// file and snapshots must carry on disk.
+// contentTypes is content-bearing .meta types with the extension the content file
+// and snapshots of each must carry on disk: markdown for a document, and its own
+// name for any other, one the store has never heard of included.
 var contentTypes = []struct{ contentType, ext string }{
 	{store.TypeDocument, ".md"},
 	{store.TypeBlock, ".block"},
 	{store.TypeChat, ".chat"},
+	{store.TypeNotebook, ".notebook"},
+	{"whiteboard", ".whiteboard"},
 }
 
 // mustCreateTyped creates a storable of contentType with body held verbatim.
@@ -1077,7 +1080,8 @@ func TestContentTypesAreFoundByAFreshStore(t *testing.T) {
 }
 
 // CreateTyped stores the body verbatim, so a block whose text opens like
-// frontmatter is not split, and it refuses a type with no content file.
+// frontmatter is not split, and it refuses a folder and a type that cannot name
+// a content file.
 func TestCreateTypedStoresBytesAndRefusesContentlessTypes(t *testing.T) {
 	fs := newTestStore(t)
 	body := []byte("---\ntitle: not frontmatter\n---\nrest")
@@ -1089,7 +1093,7 @@ func TestCreateTypedStoresBytesAndRefusesContentlessTypes(t *testing.T) {
 		t.Error("the body was parsed as frontmatter")
 	}
 
-	for _, contentType := range []string{store.TypeFolder, "", "whiteboard"} {
+	for _, contentType := range []string{store.TypeFolder, "", "White Board", "../etc", ".hidden", "a.b"} {
 		if _, err := fs.CreateTyped(testWorkingCopy, "x", contentType, nil, nil); err == nil {
 			t.Errorf("CreateTyped(type %q) succeeded, want a refusal", contentType)
 		}
