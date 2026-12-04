@@ -2,7 +2,7 @@
 // The one-line summary dialog: it owns the rule a held file's summary keeps
 // (Go's referenceSummaryChars, one line), and refuses to save anything else.
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { SummaryEditDialog } from '../src/static/ui/summary-edit-dialog.js'
+import { SummaryEditDialog } from '../src/static/lens/document-editor/summary-edit-dialog.js'
 
 describe('SummaryEditDialog — accepts', () => {
   const dialog = new SummaryEditDialog()

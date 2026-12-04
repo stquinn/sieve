@@ -179,6 +179,7 @@ describe('lens/ is reachable-from nothing but contract/, renderers/ and the libr
       path.join('lens', 'document-editor', 'paste-context.js'),
       path.join('lens', 'document-editor', 'prosemirror-editor.js'),
       path.join('lens', 'document-editor', 'selection-model.js'),
+      path.join('lens', 'document-editor', 'summary-edit-dialog.js'),
       path.join('lens', 'document-editor', 'surfaces', 'ai-target-decoration.js'),
       path.join('lens', 'document-editor', 'surfaces', 'ai-target.js'),
       path.join('lens', 'document-editor', 'surfaces', 'block-drop-target.js'),

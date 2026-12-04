@@ -27,7 +27,7 @@
 
 import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.js'
 import { ReferenceRenderer } from '../../../../renderers/reference-renderer.js'
-import { SummaryEditDialog } from '../../../../ui/summary-edit-dialog.js'
+import { SummaryEditDialog } from '../../summary-edit-dialog.js'
 
 ;(function () {
   'use strict'

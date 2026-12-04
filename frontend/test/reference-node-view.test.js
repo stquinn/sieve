@@ -16,7 +16,7 @@
 // out of the shared block-kind registry.
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
 import { getBlockKind } from '../src/static/renderers/block-kinds.js'
-import { SummaryEditDialog } from '../src/static/ui/summary-edit-dialog.js'
+import { SummaryEditDialog } from '../src/static/lens/document-editor/summary-edit-dialog.js'
 
 const VENDOR = /** @type {any} */ (globalThis).TipTap
 const W = /** @type {any} */ (globalThis)
