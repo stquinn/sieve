@@ -407,7 +407,7 @@ func (p *ReferenceProcessor) adoptStored(addr domain.Address, uuid, blockID stri
 		logger.Warn("reference: placed asset is an image", "block", blockID, "uri", addr.String())
 		return nil
 	}
-	return p.heldAttrs(addr.String(), addr.Leaf, addr.Leaf, data)
+	return p.heldAttrs(addr.String(), addr.Leaf, addr.Leaf, data, "")
 }
 
 // readHeld reads the bytes a held file's address names, refusing a file over the
@@ -455,12 +455,13 @@ func (p *ReferenceProcessor) holdDroppedFile(e block.ContentEntry, filename, uui
 	}
 	// title is the file the user dropped; the address names the key it was
 	// minted under, which may differ (sanitised, uniquified).
-	return p.heldAttrs(ref, key, filename, data)
+	return p.heldAttrs(ref, key, filename, data, "")
 }
 
 // heldAttrs is the attrs of a block holding data at address ref under key: the
-// whole face — title, the mime the key and bytes name, size and excerpt.
-func (p *ReferenceProcessor) heldAttrs(ref, key, title string, data []byte) map[string]interface{} {
+// whole face — title, the mime the key and bytes name, size and summary. The
+// summary is the one given, or the file's excerpt when none is.
+func (p *ReferenceProcessor) heldAttrs(ref, key, title string, data []byte, summary string) map[string]interface{} {
 	mimeType := domain.AssetName(key).MediaType(data)
 	face := map[string]interface{}{
 		"title": title,
@@ -471,8 +472,11 @@ func (p *ReferenceProcessor) heldAttrs(ref, key, title string, data []byte) map[
 		// second save.
 		"bytes": strconv.Itoa(len(data)),
 	}
-	if s := p.excerpt(mimeType, data); s != "" {
-		face["summary"] = s
+	if summary == "" {
+		summary = p.excerpt(mimeType, data)
+	}
+	if summary != "" {
+		face["summary"] = summary
 	}
 	p.stampFace(face)
 	return map[string]interface{}{
@@ -481,7 +485,45 @@ func (p *ReferenceProcessor) heldAttrs(ref, key, title string, data []byte) map[
 	}
 }
 
-func (p *ReferenceProcessor) OnChange(_ *domain.SieveBlock) {}
+// OnChange keeps a held file's summary one line: a summary written over the wire
+// is cut to its first line and clipped, and an empty or missing one is refilled
+// with the file's excerpt, which a binary file has none of. The block is given a
+// NEW cache map, never the one it was handed mutated in place, because the merge
+// that calls this finds a change by comparing against a copy of the attrs taken
+// before it. A pointer's face is its resolve's to write, so it is left alone.
+func (p *ReferenceProcessor) OnChange(b *domain.SieveBlock) {
+	if b == nil || !p.held(b.Attrs) {
+		return
+	}
+	face := make(map[string]interface{}, len(p.face(b.Attrs))+1)
+	for k, v := range p.face(b.Attrs) {
+		face[k] = v
+	}
+	summary := strings.TrimSpace(strings.SplitN(p.faceStr(b.Attrs, "summary"), "\n", 2)[0])
+	if summary == "" {
+		summary = p.heldExcerpt(b.Attrs, b.ID)
+	}
+	if summary == "" {
+		delete(face, "summary")
+	} else {
+		face["summary"] = p.clip(summary, referenceSummaryChars)
+	}
+	b.Attrs["cache"] = face
+}
+
+// heldExcerpt is the excerpt of the bytes a held block's address names; "" when
+// they cannot be read or carry none.
+func (p *ReferenceProcessor) heldExcerpt(attrs map[string]interface{}, blockID string) string {
+	addr, ok := p.heldAddress(attrs)
+	if !ok {
+		return ""
+	}
+	data, ok := p.readHeld(addr, blockID)
+	if !ok {
+		return ""
+	}
+	return p.excerpt(domain.MediaType(p.faceStr(attrs, "mime")), data)
+}
 
 // DescribeJob describes the one piece of work this kind has: dereferencing an
 // address it has no face for. What the address names is not asked here — the
@@ -572,7 +614,11 @@ func (p *ReferenceProcessor) AnswerCard() domain.AnswerCard {
 	return domain.AnswerCard{
 		Use: "a citation of something you actually read in Sieve — a note, a block or an asset — by the sieve:// address you read it at; " +
 			"the reader sees its title and opens it",
-		Attrs:   map[string]string{"uri": "the absolute sieve:// address you read it at, exactly as a tool gave it"},
+		Attrs: map[string]string{
+			"uri": "the absolute sieve:// address you read it at, exactly as a tool gave it",
+			"cache": "optional, for a file only (an asset address): {\"summary\": \"one line of at most " +
+				strconv.Itoa(referenceSummaryChars) + " characters saying what the file is\"}",
+		},
 		Example: map[string]any{"uri": "sieve://0198c1a0-0001-7000-8000-000000000001"},
 	}
 }
@@ -582,7 +628,18 @@ func (p *ReferenceProcessor) AnswerCard() domain.AnswerCard {
 // job; an address that is malformed, relative or answered by nothing is
 // refused (block.AnswerKind).
 func (p *ReferenceProcessor) AnswerSource(attrs block.AnswerAttrs) (block.AnswerSource, error) {
-	s, err := attrs.Strings("uri")
+	cache, given := attrs["cache"]
+	rest := block.AnswerAttrs{}
+	for k, v := range attrs {
+		if k != "cache" {
+			rest[k] = v
+		}
+	}
+	s, err := rest.Strings("uri")
+	if err != nil {
+		return block.AnswerSource{}, err
+	}
+	summary, err := p.answerSummary(cache, given)
 	if err != nil {
 		return block.AnswerSource{}, err
 	}
@@ -601,18 +658,55 @@ func (p *ReferenceProcessor) AnswerSource(attrs block.AnswerAttrs) (block.Answer
 		return block.AnswerSource{}, err
 	}
 	if node.Kind == domain.NodeKindAsset {
-		return p.answerHeld(addr)
+		return p.answerHeld(addr, summary)
+	}
+	if given {
+		return block.AnswerSource{}, fmt.Errorf("attr \"cache\" is taken only for a file; %s is not one, and its resolve writes its face", addr)
 	}
 	face := map[string]interface{}{}
 	p.pointAt(face, node)
 	return block.AnswerSource{Overrides: map[string]any{"uri": addr.String(), "cache": face}}, nil
 }
 
+// answerSummary reads the optional cache an answer's reference carries: a map
+// whose only key is summary, one line as userSummary takes it. "" when no cache
+// is given.
+func (p *ReferenceProcessor) answerSummary(cache any, given bool) (string, error) {
+	if !given {
+		return "", nil
+	}
+	m, ok := cache.(map[string]any)
+	if !ok {
+		return "", fmt.Errorf("attr \"cache\" must be a map such as {\"summary\": \"…\"}")
+	}
+	for k := range m {
+		if k != "summary" {
+			return "", fmt.Errorf("cache key %q is not one this content type takes; only summary is", k)
+		}
+	}
+	s, _ := m["summary"].(string)
+	return p.userSummary(s)
+}
+
+// userSummary checks a summary a user or a model gives a held file: trimmed, it
+// must be one line of at most referenceSummaryChars characters. "" is allowed
+// and means none.
+func (p *ReferenceProcessor) userSummary(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if strings.ContainsAny(s, "\r\n") {
+		return "", fmt.Errorf("a summary must be one line")
+	}
+	if n := utf8.RuneCountInString(s); n > referenceSummaryChars {
+		return "", fmt.Errorf("a summary is at most %d characters; this one is %d", referenceSummaryChars, n)
+	}
+	return s, nil
+}
+
 // answerHeld is the element an answer's reference to asset addr is born as: it
 // holds the file, its face built from the stored bytes and titled by the key, as
-// a placed asset's is. An image is refused, since smart-image is the kind that
+// a placed asset's is, and summarised by summary when one is given. An image is refused, since smart-image is the kind that
 // shows one, and so is a file that cannot be read or is over the size limit.
-func (p *ReferenceProcessor) answerHeld(addr domain.Address) (block.AnswerSource, error) {
+func (p *ReferenceProcessor) answerHeld(addr domain.Address, summary string) (block.AnswerSource, error) {
 	data, ok := p.readHeld(addr, "answer")
 	if !ok {
 		return block.AnswerSource{}, fmt.Errorf("uri %q names a file Sieve cannot read or one over the size limit", addr.String())
@@ -620,7 +714,7 @@ func (p *ReferenceProcessor) answerHeld(addr domain.Address) (block.AnswerSource
 	if domain.AssetName(addr.Leaf).MediaType(data).IsImage() {
 		return block.AnswerSource{}, fmt.Errorf("uri %q is an image; place it as a sieve/smart-image instead", addr.String())
 	}
-	return block.AnswerSource{Overrides: p.heldAttrs(addr.String(), addr.Leaf, addr.Leaf, data)}, nil
+	return block.AnswerSource{Overrides: p.heldAttrs(addr.String(), addr.Leaf, addr.Leaf, data, summary)}, nil
 }
 
 // excerpt is the whole of a held file's summary: the first line that carries
