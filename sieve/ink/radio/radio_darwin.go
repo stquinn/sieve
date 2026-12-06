@@ -334,7 +334,8 @@ type peripheralDelegate struct {
 	streamsChanged  chan struct{}
 
 	mu      sync.Mutex
-	channel coreBluetoothChannel
+	native  coreBluetoothChannel
+	channel *endableChannel
 	stream  *blockingStream
 }
 
@@ -386,24 +387,29 @@ func (p *peripheralDelegate) DidOpenL2CAPChannel(_ cbgo.Peripheral, ch cbgo.L2CA
 		p.opened.offer(nil, errors.New("CoreBluetooth reported no channel and no error"))
 		return
 	}
-	channel := coreBluetoothChannel{ch}
+	native := coreBluetoothChannel{ch}
+	channel := newEndableChannel(native)
 	stream := newBlockingStream(channel, silenceLimit)
-	ch.SetEventHandler(p.streamEvents(stream))
+	ch.SetEventHandler(p.streamEvents(channel, stream))
 	p.mu.Lock()
-	p.channel, p.stream = channel, stream
+	p.native, p.channel, p.stream = native, channel, stream
 	p.mu.Unlock()
 	p.opened.offer(stream, nil)
 }
 
 // streamEvents is the channel's event handler: it wakes the stream and
-// whoever waits for the streams to open, and never blocks.
-func (p *peripheralDelegate) streamEvents(stream *blockingStream) func(cbgo.StreamEvent, bool) {
+// whoever waits for the streams to open, and never blocks. A stream that ends
+// or fails ends the channel before the stream is woken, so the woken Read or
+// Write does not enter the dying stream.
+func (p *peripheralDelegate) streamEvents(channel *endableChannel, stream *blockingStream) func(cbgo.StreamEvent, bool) {
 	return func(event cbgo.StreamEvent, input bool) {
-		stream.notify(input)
 		if ended := event & (cbgo.StreamEventErrorOccurred | cbgo.StreamEventEndEncountered); ended != 0 {
+			failed := ended&cbgo.StreamEventErrorOccurred != 0
+			logger.Info("ink channel stream ended", "input", input, "error", failed)
+			channel.end(streamEnded{input: input, failed: failed})
 			stream.notify(!input)
-			logger.Info("ink channel stream ended", "input", input, "error", ended&cbgo.StreamEventErrorOccurred != 0)
 		}
+		stream.notify(input)
 		select {
 		case p.streamsChanged <- struct{}{}:
 		default:
@@ -420,9 +426,10 @@ func (p *peripheralDelegate) disconnected(cause error) {
 	}
 	p.opened.offer(nil, cause)
 	p.mu.Lock()
-	stream := p.stream
+	channel, stream := p.channel, p.stream
 	p.mu.Unlock()
-	if stream != nil {
+	if channel != nil {
+		channel.end(cause)
 		stream.fail(cause)
 	}
 }
@@ -497,12 +504,15 @@ func (p *peripheralDelegate) openChannel(ctx context.Context, psm uint16) (*bloc
 
 func (p *peripheralDelegate) awaitStreams(ctx context.Context) error {
 	p.mu.Lock()
-	channel := p.channel
+	native, channel := p.native, p.channel
 	p.mu.Unlock()
 	timer := time.NewTimer(channelLimit)
 	defer timer.Stop()
 	for {
-		in, out := channel.statuses()
+		if err := channel.enter("statuses"); err != nil {
+			return err
+		}
+		in, out := native.statuses()
 		if in.failed() || out.failed() {
 			return fmt.Errorf("input stream %s, output stream %s", in, out)
 		}
@@ -534,18 +544,20 @@ func (l *coreBluetoothLink) Write(p []byte) (int, error) { return l.stream.Write
 func (l *coreBluetoothLink) Identity() string            { return l.identity }
 func (l *coreBluetoothLink) Elapsed() time.Duration      { return l.elapsed }
 
-// Close closes the channel, which unblocks any Read or Write, then drops the
-// peripheral's delegate and cancels its connection. It is idempotent.
+// Close ends the channel, which unblocks any Read or Write, then drops the
+// peripheral's delegate and cancels its connection. It never closes the
+// channel's streams: CoreBluetooth ends them on its queue when the connection
+// goes. It is idempotent.
 func (l *coreBluetoothLink) Close() error {
 	l.closeOnce.Do(func() {
 		_ = l.stream.Close()
 		l.radio.release(l.session)
-		logger.Debug("ink link closed", "peripheral", l.session.id)
+		logger.Info("ink link closed", "peripheral", l.session.id)
 	})
 	return nil
 }
 
-// coreBluetoothChannel is a cbgo L2CAP channel as a pollable. cbgo's Read and
+// coreBluetoothChannel is a cbgo L2CAP channel as a nativeChannel. cbgo's Read and
 // Write never block: they return 0 and nil when the stream has nothing or no
 // room, including when the stream has failed, so a zero count is checked
 // against the stream's status.
@@ -588,10 +600,34 @@ func (c coreBluetoothChannel) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-func (c coreBluetoothChannel) Close() { c.ch.Close() }
-
 func (c coreBluetoothChannel) statuses() (input, output streamStatus) {
 	return streamStatus(c.ch.InputStreamStatus()), streamStatus(c.ch.OutputStreamStatus())
+}
+
+// streamEnded is the cause a channel ends with when CoreBluetooth reports one
+// of its streams ended or failed.
+type streamEnded struct {
+	input  bool
+	failed bool
+}
+
+func (e streamEnded) Error() string {
+	dir, how := "output", "ended"
+	if e.input {
+		dir = "input"
+	}
+	if e.failed {
+		how = "failed"
+	}
+	return fmt.Sprintf("l2cap %s stream %s", dir, how)
+}
+
+// Unwrap makes an input stream that ended cleanly read as io.EOF.
+func (e streamEnded) Unwrap() error {
+	if e.input && !e.failed {
+		return io.EOF
+	}
+	return nil
 }
 
 // streamStatus is the state of one of a channel's streams.
