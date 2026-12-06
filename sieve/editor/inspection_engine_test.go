@@ -1345,8 +1345,8 @@ func TestInspectionEngine_AbilitiesOfDerivesFromTheSessionsTraits(t *testing.T) 
 	doc := openInspected(t, false, "lead", "tail")
 	const textNode, otherNode = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4b10", "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4b11"
 	c.es.mu.Lock()
-	c.es.sessions[textNode] = &nodeSession{blk: domain.SieveBlock{ID: textNode, Kind: block.KindProse}}
-	c.es.sessions[otherNode] = &nodeSession{blk: domain.SieveBlock{ID: otherNode, Kind: "no-such-kind"}}
+	c.es.sessions[textNode] = &heldSession{uuid: textNode, s: &nodeSession{blk: domain.SieveBlock{ID: textNode, Kind: block.KindProse}}, person: true}
+	c.es.sessions[otherNode] = &heldSession{uuid: otherNode, s: &nodeSession{blk: domain.SieveBlock{ID: otherNode, Kind: "no-such-kind"}}, person: true}
 	c.es.mu.Unlock()
 
 	all := func(find, replace, spell bool) map[string]bool {

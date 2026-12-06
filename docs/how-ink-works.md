@@ -245,8 +245,9 @@ answers the pages; the strokes log is held by the notebook itself, through its `
 **A page's transcription is its job.** `InkPageKind.DescribeJob` describes it
 (`PageTranscripts.job`), and the job framework claims, runs, applies and reports it as it does a code
 block's language or an ai-block's answer, open or closed: the notebook's session holds jobs
-(`notebookSession.jobs` is its `ShadowNotebook`), and a closed notebook is held open for the job's
-claim and for its write and closed again (`EditorService.holding`), as a closed chat is for its answer.
+(`notebookSession.jobs` is its `ShadowNotebook`), and the job's run holds a closed notebook open from
+its claim until its write has landed, then lets it close (`EditorService`'s holds, `docs/go-packages.md`),
+as a closed chat is for its answer.
 The job, in the AI pool, named "Transcribing {note}, page {n}", draws the page, transcribes it through
 `AIService.TranscribePage` (prompt `page-transcript`) and makes its parts prose and diagram blocks
 (PlantUML drawn through `PlantumlService`, each SVG saved before the write that names it); its `Apply`

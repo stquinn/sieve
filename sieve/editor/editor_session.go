@@ -34,6 +34,17 @@ type session interface {
 	// admitRetry reports why the job of block id may not be run again, or nil.
 	admitRetry(id string) error
 
+	// claimed is the ids of the top-level blocks a claim of the run of block id
+	// changed: id alone, but for what a chat folded into the run.
+	claimed(id string) []string
+
+	// settled follows a run in the session settling, its settle saved.
+	settled(es *EditorService)
+
+	// recoverJobs resets to PENDING the session's blocks a person's open takes as
+	// stuck, DISPATCHED with no run behind them, and runs their jobs again.
+	recoverJobs(es *EditorService)
+
 	// save writes what the session holds to its store; reason names the write in
 	// the log. A session that holds no jobs writes nothing; a notebook's writes
 	// only what its pages' jobs changed.
@@ -89,6 +100,16 @@ func (d documentSession) document() (*block.ShadowDocument, error) { return d.sh
 func (d documentSession) jobs() (block.JobHolder, error) { return d.shadow, nil }
 
 func (d documentSession) admitRetry(string) error { return nil }
+
+func (d documentSession) claimed(id string) []string { return []string{id} }
+
+func (d documentSession) settled(*EditorService) {}
+
+// recoverJobs takes a block as stuck once it has been DISPATCHED for
+// dispatchedStuckThreshold.
+func (d documentSession) recoverJobs(es *EditorService) {
+	es.resetStuckDispatched(d.shadow.UUID, d.shadow, dispatchedStuckThreshold)
+}
 
 func (d documentSession) save(es *EditorService, reason string) error {
 	return es.flushShadow(d.shadow, reason)
@@ -175,6 +196,36 @@ func (c chatSession) document() (*block.ShadowDocument, error) {
 func (c chatSession) jobs() (block.JobHolder, error) { return c.shadow, nil }
 
 func (c chatSession) admitRetry(id string) error { return c.shadow.AdmitRetry(id) }
+
+// claimed is the exchanges the run of id answers (ShadowChat.Batch).
+func (c chatSession) claimed(id string) []string {
+	if batch := c.shadow.Batch(id); len(batch) > 0 {
+		return batch
+	}
+	return []string{id}
+}
+
+// settled tells who hears a chat answered, and dispatches what was asked while
+// the run went, as one run: the settled run has freed the chat.
+func (c chatSession) settled(es *EditorService) {
+	es.notifyChatAnswered(c.shadow.UUID)
+	c.dispatchNext(es)
+}
+
+// recoverJobs takes an exchange left DISPATCHED with no run behind it as stuck,
+// whatever its age: a chat runs one answer at a time, so it would hold every
+// later question. Then the exchange next in line is dispatched.
+func (c chatSession) recoverJobs(es *EditorService) {
+	es.resetStuckDispatched(c.shadow.UUID, c.shadow, 0)
+	c.dispatchNext(es)
+}
+
+// dispatchNext dispatches the exchange next in line (ShadowChat.NextQueued).
+func (c chatSession) dispatchNext(es *EditorService) {
+	if next, ok := c.shadow.NextQueued(); ok {
+		es.DispatchJobIfNeeded(c.shadow.UUID, next)
+	}
+}
 
 func (c chatSession) save(es *EditorService, reason string) error {
 	return es.saveChat(c.shadow, reason)
@@ -263,6 +314,16 @@ func (n notebookSession) admitRetry(id string) error {
 		return fmt.Errorf("notebook %s: %q is held by page %s, and only a page's job runs", n.shadow.UUID(), id, page.ID)
 	}
 	return nil
+}
+
+func (n notebookSession) claimed(id string) []string { return []string{id} }
+
+func (n notebookSession) settled(*EditorService) {}
+
+// recoverJobs takes a page left DISPATCHED with no run behind it as stuck,
+// whatever its age.
+func (n notebookSession) recoverJobs(es *EditorService) {
+	es.resetStuckDispatched(n.shadow.UUID(), n.shadow, 0)
 }
 
 // save stores the job protocol's writes to the pages not yet stored, in one
@@ -368,6 +429,12 @@ func (n *nodeSession) admitRetry(string) error {
 	return err
 }
 
+func (n *nodeSession) claimed(id string) []string { return []string{id} }
+
+func (n *nodeSession) settled(*EditorService) {}
+
+func (n *nodeSession) recoverJobs(*EditorService) {}
+
 func (n *nodeSession) save(*EditorService, string) error { return nil }
 
 func (n *nodeSession) blocks() []domain.SieveBlock {
@@ -413,7 +480,8 @@ func (n *nodeSession) meta(*EditorService) map[string]string { return nil }
 func (n *nodeSession) close(*EditorService, string) {}
 
 // reload resolves the node again and pushes its block's attrs to the client as a
-// block attr update. A node that no longer resolves closes the session.
+// block attr update. A node that no longer resolves ends the session, whoever
+// holds it, and the client's view of it.
 func (n *nodeSession) reload(es *EditorService) error {
 	n.mu.Lock()
 	uuid := n.blk.ID
@@ -421,7 +489,8 @@ func (n *nodeSession) reload(es *EditorService) error {
 	node, err := es.resolveNode(uuid)
 	if errors.Is(err, domain.ErrNodeNotFound) {
 		logger.Info("editor: an open node no longer resolves", "uuid", uuid)
-		es.Close(uuid)
+		es.end(uuid, "close")
+		es.forget(uuid)
 		return nil
 	}
 	if err != nil {

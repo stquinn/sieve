@@ -40,9 +40,8 @@ func notebookPage(id string, attrs map[string]interface{}) domain.SieveBlock {
 }
 
 // newNotebookEditor builds an editor that opens notebooks, wired the way the composition root wires
-// it, over a notebook titled Ideas whose source is its strokes log, of two pages: the first
-// transcribed and failed since, the second naming the image pageImage. The ink-page kind is registered as the
-// composition root registers it. Filing goes to a counting filer on a real engine.
+// it, over the notebook storeIdeas stores. The ink-page kind is registered as the composition root
+// registers it. Filing goes to a counting filer on a real engine.
 func newNotebookEditor(t *testing.T) (*EditorService, *services.NotebookService, string, *countingFiler) {
 	t.Helper()
 	chats, notebooks, ds, st := newTestChats(t)
@@ -53,7 +52,14 @@ func newNotebookEditor(t *testing.T) (*EditorService, *services.NotebookService,
 	filer := &countingFiler{seen: map[string]int{}}
 	es.ai = filer
 	t.Cleanup(es.CloseAll)
+	return es, notebooks, storeIdeas(t, notebooks), filer
+}
 
+// storeIdeas stores, through notebooks, a notebook titled Ideas whose source is its strokes log, of
+// two pages: the first transcribed and failed since, the second naming the image pageImage. It
+// answers the notebook's uuid.
+func storeIdeas(t *testing.T, notebooks *services.NotebookService) string {
+	t.Helper()
 	nb, err := notebooks.Create(func(uuid string) map[string]string {
 		return domain.NotebookFacts{Title: "Ideas", PageAspect: 0.75, Source: domain.NewLeafAddress(uuid, ink.StrokesKey).String()}.Meta()
 	})
@@ -68,7 +74,7 @@ func newNotebookEditor(t *testing.T) (*EditorService, *services.NotebookService,
 			notebookPage(notebookPage2, map[string]interface{}{ink.AttrPageImage: domain.NewLeafAddress(nb.UUID(), pageImage).String()}),
 		}
 	})
-	return es, notebooks, nb.UUID(), filer
+	return nb.UUID()
 }
 
 // loadNotebook is notebook uuid as stored now.
@@ -249,13 +255,13 @@ func TestNotebookSession_ASaveReachesTheOpenSession(t *testing.T) {
 }
 
 // fakeTranscription is the ink-page kind with its transcription stood in for: the job of a page
-// reads "a line read" as its transcript at key k2, waiting on hold while it is set, or fails with
-// err; while refuse is set the kind refuses the job. It counts the jobs it ran and the settles that
-// followed them.
+// reads "a line read" as its transcript at key k2, first handing the page's id to hold while it is
+// set, or fails with err; while refuse is set the kind refuses the job. It counts the jobs it ran and
+// the settles that followed them.
 type fakeTranscription struct {
 	ink.InkPageKind
 	mu      sync.Mutex
-	hold    chan struct{}
+	hold    func(page string)
 	err     error
 	refuse  error
 	runs    atomic.Int32
@@ -282,7 +288,8 @@ func (f *fakeTranscription) AdmitJob(string, domain.SieveBlock) error {
 	return f.refuse
 }
 
-func (f *fakeTranscription) DescribeJob(block.JobContext) *block.ProcessorJob {
+func (f *fakeTranscription) DescribeJob(jctx block.JobContext) *block.ProcessorJob {
+	page := jctx.Block.ID
 	return &block.ProcessorJob{
 		Category: block.CategoryAI,
 		Label:    "Transcribing",
@@ -292,7 +299,7 @@ func (f *fakeTranscription) DescribeJob(block.JobContext) *block.ProcessorJob {
 			hold, err := f.hold, f.err
 			f.mu.Unlock()
 			if hold != nil {
-				<-hold
+				hold(page)
 			}
 			return "a line read", err
 		},
@@ -321,15 +328,15 @@ func storedPage(t *testing.T, notebooks *services.NotebookService, uuid, id stri
 // asked for, it is claimed, run once and applied, its result written through the notebook's service
 // onto the notebook as stored, so a page written meanwhile, as replication writes, keeps what was
 // written; and then its Settled runs. An open notebook tells the client the page DISPATCHED and then
-// COMPLETE, and stays open; a closed one is held open for the job's claim and its write and closed
-// again.
+// COMPLETE, and stays open; a closed one is held open by the job's run from its claim until its write
+// has landed, and closed then.
 func TestNotebookSession_APagesJobRunsOpenOrClosed(t *testing.T) {
 	for _, open := range []bool{true, false} {
 		t.Run(fmt.Sprint("open=", open), func(t *testing.T) {
 			es, notebooks, uuid, _ := newNotebookEditor(t)
 			kind := transcribing(t)
 			hold := make(chan struct{})
-			kind.set(func(f *fakeTranscription) { f.hold = hold })
+			kind.set(func(f *fakeTranscription) { f.hold = func(string) { <-hold } })
 			var mu sync.Mutex
 			var heard []string
 			es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, attrs map[string]interface{}) {
@@ -384,7 +391,7 @@ func TestNotebookSession_APagesJobIsClaimedOnce(t *testing.T) {
 	es, notebooks, uuid, _ := newNotebookEditor(t)
 	kind := transcribing(t)
 	hold := make(chan struct{})
-	kind.set(func(f *fakeTranscription) { f.hold = hold })
+	kind.set(func(f *fakeTranscription) { f.hold = func(string) { <-hold } })
 	if err := es.Open(uuid); err != nil {
 		t.Fatal(err)
 	}
@@ -453,7 +460,7 @@ func TestNotebookSession_APagesJobFailsSaysWhyAndRunsAgain(t *testing.T) {
 		t.Errorf("a refused job wrote the notebook: version %d → %d", before, after)
 	}
 	hold := make(chan struct{})
-	kind.set(func(f *fakeTranscription) { f.hold = hold })
+	kind.set(func(f *fakeTranscription) { f.hold = func(string) { <-hold } })
 	if err := es.RetryBlockJob(uuid, notebookPage2); err != nil {
 		t.Fatal(err)
 	}
@@ -843,8 +850,8 @@ func answerTexts(exchange domain.SieveBlock) []string {
 // blocks verbatim, is saved, announced as a created block and answered: with
 // blocks written through add_to_answer, its final message discarded, or with its
 // final message. It is answered alike when the chat is closed before the answer
-// settles: what was written while it was open is kept, and the settle opens the
-// chat for the write and closes it again. The saves that follow the first
+// settles, before or after the model writes: the run holds the chat open from its
+// claim until its settle has landed, and the chat ends then. The saves that follow the first
 // question name the untitled chat once, by that question's opening words: the
 // workspace is told the chat as it is then called, and that the views of chats
 // are stale. The end of the exchange's job is heard once, after the save that
@@ -853,28 +860,33 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		written []string // blocks the model writes with add_to_answer
-		closes  bool     // the chat is closed before the answer settles
+		closes  string   // when, if at all, the chat is closed: "before writing" or "after writing"
 		want    []string
 	}{
-		{"written with add_to_answer, in an open chat", []string{"First block.", "Second block."}, false, []string{"First block.", "Second block."}},
-		{"written with add_to_answer, in a chat closed before it settles", []string{"First block.", "Second block."}, true, []string{"First block.", "Second block."}},
-		{"a final message, in an open chat", nil, false, []string{"the final message"}},
-		{"a final message, in a chat closed before it settles", nil, true, []string{"the final message"}},
+		{"written with add_to_answer, in an open chat", []string{"First block.", "Second block."}, "", []string{"First block.", "Second block."}},
+		{"written with add_to_answer, in a chat closed before it settles", []string{"First block.", "Second block."}, "after writing", []string{"First block.", "Second block."}},
+		{"written with add_to_answer, in a chat closed before it is written", []string{"First block.", "Second block."}, "before writing", []string{"First block.", "Second block."}},
+		{"a final message, in an open chat", nil, "", []string{"the final message"}},
+		{"a final message, in a chat closed before it settles", nil, "after writing", []string{"the final message"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wrote, release := make(chan struct{}), make(chan struct{})
 			var es *EditorService
 			var endpoint *answerEndpoint
+			closing := func(when string) {
+				if tc.closes == when {
+					close(wrote)
+					<-release
+				}
+			}
 			es, chats, endpoint, uuid := newChatEditor(t, func(domain.Exchange, string) (string, error) {
+				closing("before writing")
 				for _, text := range tc.written {
 					if err := endpoint.write(es, text); err != nil {
 						return "", err
 					}
 				}
-				if tc.closes {
-					close(wrote)
-					<-release
-				}
+				closing("after writing")
 				return "the final message", nil
 			})
 			saves := newRecordingSaves().namingChats(chats)
@@ -898,15 +910,16 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 			if fmt.Sprint(created) != fmt.Sprint([]string{block.KindAIBlock + " " + id}) {
 				t.Errorf("created = %v, want the exchange", created)
 			}
-			if tc.closes {
+			closes := tc.closes != ""
+			if closes {
 				<-wrote
 				es.Close(uuid)
 				close(release)
 			}
 			es.WaitForJobs()
 
-			if open := es.sessionFor(uuid) != nil; open == tc.closes {
-				t.Errorf("the chat is open: %v, want %v", open, !tc.closes)
+			if open := es.sessionFor(uuid) != nil; open == closes {
+				t.Errorf("the chat is open: %v, want %v", open, !closes)
 			}
 			if got, want := saves.namings(), []string{uuid + " What is a chat? And a turn?"}; fmt.Sprint(got) != fmt.Sprint(want) {
 				t.Errorf("the chat was told as %v, want %v", got, want)
@@ -941,7 +954,7 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 
 // A chat only grows. An exchange with no answer is kept across a close and a
 // reopen, and may be asked again, open or closed: its job runs and answers it,
-// a closed chat held open for it and closed again. An answered exchange, or one
+// a closed chat held open by the run until it settles and closed again. An answered exchange, or one
 // being answered, is not asked again, nothing that is not an exchange is
 // retried, and nothing is asked of a closed chat. A job a restart stranded is
 // run again when the chat is opened, however lately it was claimed, and what
@@ -1045,8 +1058,9 @@ func TestChatSession_TheListOnlyGrows(t *testing.T) {
 // last question: the earlier ones settle FOLDED, pointing at it, and the client
 // is told so; the run's QUESTION holds them all with the settled turn in its
 // THREAD. It is the same when the chat is closed before the answer settles: the
-// settle opens the chat, runs the batch and closes it again. A chat reopened
-// before the answer settles does not run that answer again: it is still running.
+// runs hold the chat open, the settle runs the batch, and the chat closes once
+// the batch settles. A chat reopened before the answer settles joins the session
+// the run holds and does not run that answer again: it is still running.
 // Exchanges left waiting on disk go the same way when the chat is next opened.
 func TestChatSession_AsksWhileAnsweringGoAsOneRun(t *testing.T) {
 	for _, before := range []string{"stays open", "closes", "closes and reopens"} {
@@ -1178,6 +1192,246 @@ func TestSessions_StateTheirTraits(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := tc.session.traits(); got != tc.want {
 				t.Errorf("traits = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A person who opens a container while a job's settle is being saved in it, the container closed
+// when the job was asked for, joins the session the job's run holds: the job runs once and lands,
+// and when the run lets go the person's session stays open, and the next job's update lands in it.
+func TestSessions_APersonJoinsTheSessionAJobHolds(t *testing.T) {
+	for _, kind := range heldJobKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			hj := kind.build(t)
+			es, uuid, first, second := hj.es, hj.uuid, hj.ids[0], hj.ids[1]
+			if err := es.RetryBlockJob(uuid, first); err != nil {
+				t.Fatalf("RetryBlockJob: %v", err)
+			}
+			gate := hj.saves.arm(uuid)
+			hj.open(first)
+			<-gate.reached
+			if err := es.Open(uuid); err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			close(gate.proceed)
+			es.WaitForJobs()
+
+			if runs := hj.ran(first); runs != 1 || !hj.landed(hj.stored(t, first)) {
+				t.Errorf("the job ran %d times and is stored %v; want once, landed", runs, hj.stored(t, first).Attrs)
+			}
+			es.mu.RLock()
+			held := es.sessions[uuid]
+			es.mu.RUnlock()
+			if held == nil {
+				t.Fatal("the job's end closed the session the person opened")
+			}
+
+			hj.open(second)
+			if err := es.RetryBlockJob(uuid, second); err != nil {
+				t.Fatalf("RetryBlockJob: %v", err)
+			}
+			es.WaitForJobs()
+			es.mu.RLock()
+			still := es.sessions[uuid]
+			es.mu.RUnlock()
+			if still != held || !hj.landed(hj.block(t, second)) {
+				t.Errorf("the later job's update did not land in the person's session: same session %v, block %v", still == held, hj.block(t, second).Attrs)
+			}
+		})
+	}
+}
+
+// Two jobs asked for in a closed container each run once and both land in what is stored; the
+// container closes once both have settled.
+func TestSessions_TwoJobsInAClosedContainerBothLand(t *testing.T) {
+	for _, kind := range heldJobKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			hj := kind.build(t)
+			for _, id := range hj.ids {
+				if err := hj.es.RetryBlockJob(hj.uuid, id); err != nil {
+					t.Fatalf("RetryBlockJob %s: %v", id, err)
+				}
+			}
+			for _, id := range hj.ids {
+				hj.open(id)
+			}
+			hj.es.WaitForJobs()
+			for _, id := range hj.ids {
+				if runs, blk := hj.ran(id), hj.stored(t, id); runs != 1 || !hj.landed(blk) {
+					t.Errorf("block %s: its job ran %d times and it is stored %v; want once, landed", id, runs, blk.Attrs)
+				}
+			}
+			if hj.es.sessionFor(hj.uuid) != nil {
+				t.Error("the container is still open after both jobs settled")
+			}
+		})
+	}
+}
+
+// An open that arrives while a session is ending, its last holder gone, waits until the end's save
+// has written before it loads, and so holds what the end saved.
+func TestSessions_AnOpenWhileOneEndsLoadsWhatTheEndSaved(t *testing.T) {
+	for _, kind := range heldJobKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			hj := kind.build(t)
+			es, uuid, id := hj.es, hj.uuid, hj.ids[0]
+			if err := es.Open(uuid); err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			_, jobs, err := es.jobsOf(uuid)
+			if err != nil {
+				t.Fatalf("jobsOf: %v", err)
+			}
+			jobs.PatchBlock(domain.SieveBlock{ID: id, Attrs: map[string]interface{}{"note": "edited"}})
+			gate := hj.saves.arm(uuid)
+			closed := make(chan struct{})
+			go func() {
+				es.Close(uuid)
+				close(closed)
+			}()
+			<-gate.reached
+
+			opened := make(chan struct{})
+			go func() {
+				err = es.Open(uuid)
+				close(opened)
+			}()
+			waitingOrDone(es, uuid, opened)
+			close(gate.proceed)
+			<-closed
+			<-opened
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			if overlapped := hj.saves.loadsOverlapped(); overlapped != 0 {
+				t.Errorf("%d loads were made before the end's save had written", overlapped)
+			}
+			if got := hj.block(t, id).StringAttr("note"); got != "edited" || es.sessionFor(uuid) == nil {
+				t.Errorf("the open holds note %q, open %v; want what the end saved", got, es.sessionFor(uuid) != nil)
+			}
+		})
+	}
+}
+
+// pausedClaim is a session whose next claim of a run marks the block DISPATCHED (JobHolder.TryDispatch)
+// and then waits, before its run is recorded, until the test closes proceed; claimed is closed once
+// it waits.
+type pausedClaim struct {
+	session
+	paused *pausingHolder
+}
+
+func (p pausedClaim) jobs() (block.JobHolder, error) { return p.paused, nil }
+
+type pausingHolder struct {
+	block.JobHolder
+	once    sync.Once
+	claimed chan struct{}
+	proceed chan struct{}
+}
+
+func (p *pausingHolder) TryDispatch(id string) (domain.SieveBlock, bool) {
+	blk, ok := p.JobHolder.TryDispatch(id)
+	p.once.Do(func() {
+		close(p.claimed)
+		<-p.proceed
+	})
+	return blk, ok
+}
+
+// A person's open that joins a session work holds recovers a block left DISPATCHED with no run
+// behind it, and leaves one whose run is live alone, including one a claim has marked DISPATCHED and
+// whose run it has yet to record: each job runs once.
+func TestSessions_APersonsOpenRecoversOnlyWhatNoRunHolds(t *testing.T) {
+	stale := map[string]interface{}{"createdAt": "", block.DispatchedAtAttr: ""}
+	for _, kind := range heldJobKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			hj := kind.build(t)
+			es, uuid, claiming, stranded := hj.es, hj.uuid, hj.ids[0], hj.ids[1]
+			work, _, err := es.hold(uuid, false)
+			if err != nil {
+				t.Fatalf("hold: %v", err)
+			}
+			jobs, _ := work.s.jobs()
+			if err := jobs.Requeue(claiming); err != nil {
+				t.Fatalf("Requeue: %v", err)
+			}
+			jobs.PatchBlock(domain.SieveBlock{ID: claiming, Attrs: stale})
+			holder := &pausingHolder{JobHolder: jobs, claimed: make(chan struct{}), proceed: make(chan struct{})}
+			es.mu.Lock()
+			work.s = pausedClaim{session: work.s, paused: holder}
+			es.mu.Unlock()
+
+			dispatched := make(chan struct{})
+			go func() {
+				es.DispatchJobIfNeeded(uuid, claiming)
+				close(dispatched)
+			}()
+			<-holder.claimed
+			strand := map[string]interface{}{"status": block.BlockStatusDispatched}
+			for k, v := range stale {
+				strand[k] = v
+			}
+			jobs.PatchBlock(domain.SieveBlock{ID: stranded, Attrs: strand})
+
+			opened := make(chan struct{})
+			go func() {
+				err = es.Open(uuid)
+				close(opened)
+			}()
+			waitingOrDone(es, uuid, opened)
+			close(holder.proceed)
+			<-dispatched
+			<-opened
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			for _, id := range hj.ids {
+				hj.open(id)
+			}
+			es.WaitForJobs()
+			es.release(work, false)
+
+			for _, id := range hj.ids {
+				if runs, blk := hj.ran(id), hj.block(t, id); runs != 1 || !hj.landed(blk) {
+					t.Errorf("block %s: its job ran %d times and it holds %v; want once, landed", id, runs, blk.Attrs)
+				}
+			}
+		})
+	}
+}
+
+// CloseAll ends every session whoever holds it: a hold let go after it ends nothing, and leaves a
+// session opened since open and unsaved.
+func TestSessions_CloseAllEndsEveryHold(t *testing.T) {
+	for _, kind := range heldJobKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			hj := kind.build(t)
+			es, uuid := hj.es, hj.uuid
+			work, _, err := es.hold(uuid, false)
+			if err != nil {
+				t.Fatalf("hold: %v", err)
+			}
+			es.CloseAll()
+			if es.sessionFor(uuid) != nil {
+				t.Fatal("CloseAll left a session work holds open")
+			}
+			if err := es.Open(uuid); err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			before, err := es.stored(uuid)
+			if err != nil {
+				t.Fatalf("stored: %v", err)
+			}
+			es.release(work, false)
+			after, err := es.stored(uuid)
+			if err != nil {
+				t.Fatalf("stored: %v", err)
+			}
+			if es.sessionFor(uuid) == nil || after.Version() != before.Version() {
+				t.Errorf("a late release: open %v, version %d → %d; want the session opened since open and unsaved",
+					es.sessionFor(uuid) != nil, before.Version(), after.Version())
 			}
 		})
 	}

@@ -719,38 +719,3 @@ func TestEditorService_HandleBlockOp_NoShadowErrors(t *testing.T) {
 		t.Fatal("expected error when no document is open")
 	}
 }
-
-// C.1 — the disk-direct job-update path (no open shadow) must also go through
-// the serialization spine, not InjectBlocks. Characterization test: behavior is
-// preserved across the refactor.
-func TestApplyJobUpdate_NoShadow_WritesViaSpine(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "ai-block"}})
-
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
-	doc, _ := ds.New()
-	// A real ai-block id is a UUID (#75). It matters here specifically: this path
-	// transiently REOPENS the document, and a job carries the block id it was
-	// dispatched with — so the id on disk must be the one the job holds.
-	const abID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a11"
-	doc.SetBody([]byte("```ai-block\nid: " + abID + "\nresponse: old\nstatus: PENDING\n```"))
-	doc, _ = ds.Save(doc)
-	uuid := doc.UUID()
-
-	// No Open → no shadow → disk-direct branch.
-	es.applyJobUpdate(uuid, abID, "ai-block",
-		map[string]interface{}{"response": "new", "status": "COMPLETE"}, nil, true)
-
-	reloaded, err := ds.LoadByUUID(uuid)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
-	body := string(reloaded.Body())
-	if !strings.Contains(body, "response: new") {
-		t.Fatalf("expected updated response on disk, got:\n%s", body)
-	}
-	if strings.Contains(body, "response: old") {
-		t.Fatalf("stale response still on disk:\n%s", body)
-	}
-}
