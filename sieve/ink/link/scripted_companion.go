@@ -166,7 +166,10 @@ func (c *ScriptedCompanion) Serve(link io.ReadWriter) error {
 			in.id()
 			c.Acks <- in.u32()
 		case frameMeta:
-			c.receiveMeta(Meta{in.id(), in.string(), in.strings(), in.strings(), in.string(), in.u32()})
+			m := Meta{in.id(), in.string(), in.strings(), in.strings(), in.string(), in.u32(), Namer(in.string())}
+			if err = in.finish(); err == nil && m.Valid() == nil {
+				c.receiveMeta(m)
+			}
 		case frameOpenNote:
 			asked := OpenNoteRequest{in.id(), in.id()}
 			if err = in.finish(); err == nil {
@@ -179,6 +182,7 @@ func (c *ScriptedCompanion) Serve(link io.ReadWriter) error {
 	}
 }
 
+// receiveMeta records m; a META that breaks the namedBy rule is dropped before it gets here.
 func (c *ScriptedCompanion) receiveMeta(m Meta) {
 	c.mu.Lock()
 	c.metas = append(c.metas, m)

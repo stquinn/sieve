@@ -227,6 +227,12 @@ func inkLog() []link.Record {
 		pageAdd(page(2), 1, nil, link.BoundsFixed), strokeAdd(page(2), stroke(2), offSheet), strokeAdd(page(1), stroke(3)))
 }
 
+// userTitledLog is inkLog for a notebook whose tablet marks its title as one a person typed.
+func userTitledLog() []link.Record {
+	records := inkLog()
+	return logOf(append([]link.Record{records[0], noteProperty("named-by", "user")}, records[1:]...)...)
+}
+
 func TestInkService_DisabledNeverDials(t *testing.T) {
 	rig := newInkRig(t, inkLog())
 	rig.start()
@@ -2776,7 +2782,7 @@ func TestInkService_ADescriptionGoesToTheTabletItsNoteCameFrom(t *testing.T) {
 	}
 	got := rig.awaitMetas(1)[0]
 	want := link.Meta{Note: noteID, Title: kitchen.Title, Keywords: kitchen.Keywords, Categories: kitchen.Categories,
-		Summary: kitchen.Summary, AsOfSeq: uint32(len(records))}
+		Summary: kitchen.Summary, AsOfSeq: uint32(len(records)), NamedBy: link.NamedByAI}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("META %+v, want %+v", got, want)
 	}
@@ -2832,7 +2838,7 @@ func TestInkService_ADescriptionGoesToTheTabletItsNoteCameFrom(t *testing.T) {
 		t.Fatal(err)
 	}
 	got = rig.awaitMetas(3)[2]
-	if got.Title != "Mine" || got.Summary != renamed.Summary || got.AsOfSeq != uint32(len(next)) {
+	if got.Title != "Mine" || got.Summary != renamed.Summary || got.AsOfSeq != uint32(len(next)) || got.NamedBy != link.NamedByUser {
 		t.Errorf("META of a name given by hand %+v", got)
 	}
 	listed := ""
@@ -2859,6 +2865,187 @@ func TestInkService_ADescriptionGoesToTheTabletItsNoteCameFrom(t *testing.T) {
 	}
 }
 
+// META names who gave its title: a person for a name given in Sieve, and for as long as it stands
+// there, the describer for the namer's, and nobody, with an empty title, for a notebook its tablet
+// names, a diary included, and for one the namer has given no title yet.
+func TestInkService_MetaSaysWhoNamedItsTitle(t *testing.T) {
+	diary := logOf(header("November"), noteProperty("type", "diary"), noteProperty("period", "2026-11"),
+		pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+	untitled := domain.NoteMetadata{Keywords: kitchen.Keywords, Summary: kitchen.Summary}
+	for _, tc := range []struct {
+		name        string
+		records     []link.Record
+		described   domain.NoteMetadata
+		renameTo    string
+		wantTitle   string
+		wantNamedBy link.Namer
+	}{
+		{"the namer's title", inkLog(), kitchen, "", kitchen.Title, link.NamedByAI},
+		{"a name given by hand", inkLog(), kitchen, "Mine", "Mine", link.NamedByUser},
+		{"a notebook its tablet names", userTitledLog(), kitchen, "", "", ""},
+		{"a diary", diary, kitchen, "", "", ""},
+		{"a notebook the namer has not titled", inkLog(), untitled, "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newInkRig(t, tc.records)
+			rig.enable(linkKey)
+			rig.start()
+			st := rig.await("caught up", func(st Status) bool {
+				return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(tc.records))
+			})
+			uuid, seq := st.Notes[0].UUID, uint32(len(tc.records))
+			if err := rig.svc.keepDescription(uuid, seq, tc.described); err != nil {
+				t.Fatal(err)
+			}
+			sent := 1
+			if tc.renameTo != "" {
+				rig.awaitMetas(sent)
+				if err := rig.svc.Rename(uuid, tc.renameTo); err != nil {
+					t.Fatal(err)
+				}
+				sent++
+			}
+			got := rig.awaitMetas(sent)[sent-1]
+			if got.Title != tc.wantTitle || got.NamedBy != tc.wantNamedBy {
+				t.Errorf("META title %q namedBy %q, want %q %q", got.Title, got.NamedBy, tc.wantTitle, tc.wantNamedBy)
+			}
+			if tc.renameTo == "" {
+				return
+			}
+			rig.stopPromptly()
+			next := append(append([]link.Record(nil), tc.records...), strokeAdd(page(1), stroke(9)))
+			next[len(next)-1].Seq = uint32(len(next))
+			rig.companion.SetRecords(next)
+			again := domain.NoteMetadata{Title: "The namer, again", Keywords: kitchen.Keywords, Summary: "Revised."}
+			if err := rig.svc.keepDescription(uuid, uint32(len(next)), again); err != nil {
+				t.Fatal(err)
+			}
+			rig.start()
+			if got := rig.awaitMetas(sent + 1)[sent]; got.Title != tc.renameTo || got.NamedBy != link.NamedByUser || got.Summary != again.Summary {
+				t.Errorf("META after the namer described again: %+v, want the name %q kept as a person's", got, tc.renameTo)
+			}
+		})
+	}
+}
+
+// A notebook whose tablet marks its title as a person's is called by that title: its description
+// goes as META with an empty title and the summary and keywords beside it, a person may name it,
+// and handing naming back returns it to the title.
+func TestInkService_ATitledNoteIsNamedByItsTabletUntilAPersonNamesIt(t *testing.T) {
+	records := userTitledLog()
+	rig := newInkRig(t, records)
+	rig.enable(linkKey)
+	rig.start()
+	st := rig.await("caught up", func(st Status) bool {
+		return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
+	})
+	uuid := st.Notes[0].UUID
+	listed := func() SyncedNote { return rig.svc.Status().Notes[0] }
+	if err := rig.svc.keepDescription(uuid, uint32(len(records)), kitchen); err != nil {
+		t.Fatal(err)
+	}
+	got := rig.awaitMetas(1)[0]
+	want := link.Meta{Note: noteID, Keywords: kitchen.Keywords, Categories: kitchen.Categories, Summary: kitchen.Summary, AsOfSeq: uint32(len(records))}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("META %+v, want %+v", got, want)
+	}
+	if n := listed(); n.Name != "Ideas" || n.NamedBy != NamedByTablet || n.NameFixed {
+		t.Errorf("listed as %q, named by %q, name fixed %t", n.Name, n.NamedBy, n.NameFixed)
+	}
+	if err := rig.svc.Rename(uuid, "Mine"); err != nil {
+		t.Fatalf("renaming a titled note: %v", err)
+	}
+	if got := rig.awaitMetas(2)[1]; got.Title != "Mine" {
+		t.Errorf("META of a name given by hand %+v", got)
+	}
+	if n := listed(); n.Name != "Mine" || n.NamedBy != NamedByHand {
+		t.Errorf("listed as %q, named by %q", n.Name, n.NamedBy)
+	}
+	if err := rig.svc.Rename(uuid, ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := listed(); n.Name != "Ideas" || n.NamedBy != NamedByTablet {
+		t.Errorf("naming handed back: listed as %q, named by %q", n.Name, n.NamedBy)
+	}
+}
+
+// A title the tablet sends in a later header names the note when the tablet marks it a person's
+// and it is not blank and differs from the one held, whoever named the note, and shows at once
+// wherever the name shows: its open tab and its listing. An unmarked title leaves the namer's name
+// and a name by hand; the same title sent again, a template change, leaves a name by hand as it
+// is. Naming handed back on the tablet, its offered title then its mark removed, takes the name
+// from a person too, and the namer names the note.
+func TestInkService_ATitleSyncedFromTheTabletNamesTheNote(t *testing.T) {
+	hand := []string{"user"}
+	for _, tc := range []struct {
+		name string
+		// first and later are the tablet's titles in its first header and in the header it sends next;
+		// firstMarked marks the first as a person's, and laterMark, when not nil, is the titled property sent after the later header.
+		first, later string
+		firstMarked  bool
+		laterMark    []string
+		// given is the name a person gives before the later header; "" gives none and has the namer describe the note.
+		given    string
+		wantName string
+		wantBy   NamedBy
+	}{
+		{"over the namer's name", "", "Garden", false, hand, "", "Garden", NamedByTablet},
+		{"over a name by hand", "Ideas", "Garden", true, hand, "Mine", "Garden", NamedByTablet},
+		{"an unmarked title over the namer's name", "Ideas", "Garden", false, nil, "", kitchen.Title, NamedByNamer},
+		{"an unmarked title over a name by hand", "Ideas", "Garden", false, nil, "Mine", "Mine", NamedByHand},
+		{"the same title again", "Ideas", "Ideas", true, hand, "Mine", "Mine", NamedByHand},
+		{"naming handed back", "Ideas", "Untitled 06/12", true, []string{}, "Mine", "Untitled 06/12", NamedByNamer},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			records := inkLog()
+			if tc.firstMarked {
+				records = userTitledLog()
+			}
+			records[0].Title = tc.first
+			rig := newInkRig(t, records)
+			rig.enable(linkKey)
+			rig.start()
+			st := rig.await("caught up", func(st Status) bool {
+				return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
+			})
+			uuid := st.Notes[0].UUID
+			if tc.given != "" {
+				if err := rig.svc.Rename(uuid, tc.given); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := rig.svc.keepDescription(uuid, uint32(len(records)), kitchen); err != nil {
+				t.Fatal(err)
+			}
+			session := rig.state.LoadSession()
+			session.Tabs = []domain.Tab{{ID: uuid, Kind: string(KindDigitalNote), DisplayName: rig.svc.noteName(uuid)}}
+			if err := rig.state.SaveSession(session); err != nil {
+				t.Fatal(err)
+			}
+
+			rig.stopPromptly()
+			later := header(tc.later)
+			later.Template = nil
+			later.Seq = uint32(len(records) + 1)
+			sent := append(append([]link.Record(nil), records...), later)
+			if tc.laterMark != nil {
+				mark := noteProperty("named-by", tc.laterMark...)
+				mark.Seq = later.Seq + 1
+				sent = append(sent, mark)
+			}
+			rig.companion.SetRecords(sent)
+			rig.start()
+			rig.await("caught up", func(st Status) bool {
+				return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == sent[len(sent)-1].Seq
+			})
+			waitFor(t, func() bool { return rig.state.LoadSession().Tabs[0].DisplayName == tc.wantName })
+			if n := rig.svc.Status().Notes[0]; n.Name != tc.wantName || n.NamedBy != tc.wantBy {
+				t.Errorf("listed as %q, named by %q; want %q, %q", n.Name, n.NamedBy, tc.wantName, tc.wantBy)
+			}
+		})
+	}
+}
+
 // A diary chunk is named by its tablet: its description goes as META with an empty title, it is
 // listed by the tablet's title and as NamedByTablet, and Rename refuses it. It is listed as a chunk
 // of its device's diary for its month with its header's created time, alike while its replica is
@@ -2881,8 +3068,8 @@ func TestInkService_ADiaryKeepsItsTabletsTitle(t *testing.T) {
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("META %+v, want %+v", got, want)
 	}
-	if n := rig.svc.Status().Notes[0]; n.Name != "November" || n.NamedBy != NamedByTablet {
-		t.Errorf("listed as %q, named by %q", n.Name, n.NamedBy)
+	if n := rig.svc.Status().Notes[0]; n.Name != "November" || n.NamedBy != NamedByTablet || !n.NameFixed {
+		t.Errorf("listed as %q, named by %q, name fixed %t", n.Name, n.NamedBy, n.NameFixed)
 	}
 	if err := rig.svc.Rename(uuid, "Mine"); !errors.Is(err, ErrNamedByTablet) {
 		t.Errorf("renaming a diary: %v", err)
@@ -3026,6 +3213,36 @@ func TestInk_ImportsNothingAboveIt(t *testing.T) {
 		switch path {
 		case "sieve/sieve/editor", "sieve/sieve/ai", "sieve/requesthandlers":
 			t.Errorf("imports %s", path)
+		}
+	}
+}
+
+// A session knows how far its tablet holds a note it offered on this connection from whichever
+// said most: the head it listed, the head it answered an OPEN with, the last record it sent. A
+// note LIVE named is offered though nothing of it is known yet, and one the tablet has said
+// nothing of is not offered.
+func TestSessionRun_KnowsTheHeadOfEachNoteItsTabletOffered(t *testing.T) {
+	listed, live, sent, both, unheard := testID(0xa1), testID(0xa2), testID(0xa3), testID(0xa4), testID(0xa5)
+	r := &sessionRun{listed: map[link.ID]uint32{listed: 4, both: 4}}
+	r.named = map[link.ID]bool{live: true}
+	r.hear(sent, 3)
+	r.hear(sent, 7)
+	r.hear(sent, 5)
+	r.hear(both, 9)
+	for _, tc := range []struct {
+		name    string
+		note    link.ID
+		head    uint32
+		offered bool
+	}{
+		{"listed", listed, 4, true},
+		{"named by LIVE and nothing sent", live, 0, true},
+		{"sent, never listed", sent, 7, true},
+		{"listed, then sent past its listing", both, 9, true},
+		{"nothing said of it", unheard, 0, false},
+	} {
+		if head, offered := r.knownHead(tc.note); head != tc.head || offered != tc.offered {
+			t.Errorf("%s: head %d offered %v, want %d %v", tc.name, head, offered, tc.head, tc.offered)
 		}
 	}
 }

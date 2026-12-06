@@ -212,10 +212,18 @@ order, and a page's changes raised by the session re-inspect it.
   rename or a template moves nothing.
 - **`InkService.Rename`** is a name given by hand (Rename… on the notebook menus,
   `POST /api/ink/notes/{uuid}/rename`, `.meta` `note_named_by: hand`). The namer and `NameNow` keep
-  it while describing the rest; it is sent as `META` as the AI's is. A blank one hands naming back.
-- **A note whose `type` is `diary`** is named by its tablet (`note_named_by: tablet`, `NamedBy`):
-  described as the rest are, its `META` title empty, Rename refused (`ErrNamedByTablet`) and not
-  offered.
+  it while describing the rest; it is sent as `META` as the AI's is, its `namedBy` `user` where the AI's is `ai`, every time. A blank one hands naming back.
+- **Who names a note** is read from what its `.meta` holds (`NotebookMeta.NamedBy`): a person when
+  `note_named_by` is `hand`; otherwise its tablet when its `type` is `diary`, or its `named-by`
+  property is `user` (`NotebookMeta.TitledByUser`) and its `note_title` is not blank; otherwise the
+  namer. A title with no mark does not name a note: the tablet writes `Untitled dd/MM` for every new
+  one. A tablet-named note is described as the rest are, its `META` title and `namedBy` empty, and its name is
+  `note_title`. What a person does to the name on the tablet takes it back from a person who
+  named the note in Sieve (`NotebookMeta.Laid`, applied wherever facts are laid over a `.meta`,
+  reading the mark from the facts): a marked title new to the note, and the mark removed, which
+  hands naming back to the namer. Only a diary refuses Rename (`ErrNamedByTablet`) and is not offered it. A sync
+  that moves a name shows it as `metaChanged` does: open tabs (`showName`), the Live view and the
+  listing.
 
 ## 9. Transcripts
 
@@ -262,8 +270,9 @@ answers the pages; the strokes log is held by the notebook itself, through its `
 **A page's transcription is its job.** `InkPageKind.DescribeJob` describes it
 (`PageTranscripts.job`), and the job framework claims, runs, applies and reports it as it does a code
 block's language or an ai-block's answer, open or closed: the notebook's session holds jobs
-(`notebookSession.jobs` is its `ShadowNotebook`), and a closed notebook is held open for the job's
-claim and for its write and closed again (`EditorService.holding`), as a closed chat is for its answer.
+(`notebookSession.jobs` is its `ShadowNotebook`), and the job's run holds a closed notebook open from
+its claim until its write has landed, then lets it close (`EditorService`'s holds, `docs/go-packages.md`),
+as a closed chat is for its answer.
 The job, in the AI pool, named "Transcribing {note}, page {n}", draws the page, transcribes it through
 `AIService.TranscribePage` (prompt `page-transcript`) and makes its parts prose and diagram blocks
 (PlantUML drawn through `PlantumlService`, each SVG saved before the write that names it); its `Apply`

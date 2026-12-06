@@ -180,7 +180,16 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
 
 ### `sieve/editor/`
 
-- `EditorService`.
+- `EditorService`. It holds one session per open container, **held** by whoever needs it live: a
+  person from `Open` to `Close` (once, however often opened), and work for as long as it runs
+  (`holding`, and a claimed run from its claim until its settle has landed, so a job on a closed
+  container runs, writes and settles in the session it was claimed in). Every holder of a uuid shares
+  that one session, and the last to let go ends it, saving as its kind saves on close. A uuid's load,
+  end, run claims and stuck-job surveys take turns (`lifecycles`): a hold arriving mid-load shares the
+  session, one arriving mid-end loads what the end saved, and no survey sees a block a claim has marked
+  DISPATCHED before its run is recorded. A person's `Open` recovers stuck jobs whether it loaded the
+  session or joined one work holds. `CloseAll` ends every session whoever holds it; a hold let go
+  after ends nothing.
 - `Router` + `NotesSource` + `ChatSource` (+ `ink.Notebooks`, registered by the root) = address → Node. A leaf is answered by `block.ContainerLeaves`, the one lookup of a block id, alias or asset key inside a container. Every node carries its container's `Root`.
 - `ChatNamer`: names and describes chats (`docs/how-the-sidebar-works.md`, "Naming a chat"). It is
   here, not in `services/`, because it asks `AIService`; it stores through `ChatService`.
@@ -221,7 +230,7 @@ facts and its name. Every container has the same parts:
 - a **format port** owned by `services/` and the **codec** in `block/` that implements it;
 - a **service**, its one writer, which tells `ContainerEvents` of every write;
 - a **shadow** in `block/` that holds it open and a **session** in `editor/` over the shadow;
-  `EditorService.open` asks `services.Containers` which container a uuid names and opens it as its
+  `EditorService.load` asks `services.Containers` which container a uuid names and opens it as its
   kind;
 - a **Router source** in `editor/` (or `ink/`) that answers its addresses, its body
   `Registry.Markdown` of its blocks (a document's, its stored markdown, which is the same reading).

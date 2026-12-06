@@ -97,9 +97,7 @@ type NotebookFacts struct {
 
 // Meta is f as .meta values: every key of a notebook's facts, written for every
 // notebook so a property removed leaves no stale value, but note_source_asset,
-// written only when f has a Source. A diary's also says its tablet names it
-// (MetaKeyNamedBy NamedByTablet); no other notebook's names who named it, so
-// its facts never replace that.
+// written only when f has a Source. It never writes who names the notebook.
 func (f NotebookFacts) Meta() map[string]string {
 	template, _ := json.Marshal(f.Template)
 	props := f.Properties
@@ -125,9 +123,6 @@ func (f NotebookFacts) Meta() map[string]string {
 	}
 	if f.Source != "" {
 		meta[metaKeyNoteSourceAsset] = f.Source
-	}
-	if f.property("type") == notebookDiaryType {
-		meta[MetaKeyNamedBy] = string(NamedByTablet)
 	}
 	return meta
 }

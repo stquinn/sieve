@@ -50,6 +50,11 @@ type FocusListener interface {
 // container — a ShadowDocument for a document, a ShadowChat for a chat, a
 // ShadowNotebook for a notebook — and coordinates all save operations.
 // DocumentService, ChatService and NotebookService own disk.
+//
+// A session is held open, and lives while anyone holds it (heldSession): a
+// person from Open to Close, and work for as long as it runs (holding, and a
+// claimed run from its claim until its settle has landed). Every holder of a
+// uuid shares the one session; the last to let go ends it.
 type EditorService struct {
 	documents  *services.DocumentService
 	chats      *services.ChatService     // nil leaves chats unopenable
@@ -64,7 +69,10 @@ type EditorService struct {
 	tier       func() domain.Tier
 	debounce   time.Duration
 	mu         sync.RWMutex
-	sessions   map[string]session
+	sessions   map[string]*heldSession
+	// lifecycles takes one step at a time of a uuid's session: its load, its
+	// end, the claim of one of its blocks' runs and a survey of its stuck jobs.
+	lifecycles uuidLocks
 	listener   block.BlockLifecycleListener
 	inspection *InspectionEngine // observed after every op lands on a shadow; nil is a no-op (most tests never wire inspection)
 	// focused is the document the user is reading right now, and focusListener
@@ -87,37 +95,132 @@ type EditorService struct {
 	runs runningJobs
 }
 
-// runningJobs is the ids of the blocks whose runs this process claimed
-// (claimJob) and has not seen settle (applyJobUpdate). A block persisted
-// DISPATCHED that is not among them has no run behind it: a quit or a crash
-// stranded it, or its kind described no job.
-type runningJobs struct {
-	mu  sync.Mutex
-	ids map[string]bool
+// heldSession is a container's open session and who holds it open: a person,
+// from Open to Close, and work, once for each holding call and each claimed run
+// that has not settled. The session ends when the last holder lets go
+// (EditorService.release). Its holders are guarded by EditorService.mu.
+type heldSession struct {
+	uuid   string
+	s      session
+	person bool
+	work   int
 }
 
-// start records that the run of block id is claimed.
-func (r *runningJobs) start(id string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.ids == nil {
-		r.ids = map[string]bool{}
+// take adds a holder, the person or one more piece of work, and reports whether
+// it is a new hold: false for a person who holds it already.
+func (h *heldSession) take(person bool) bool {
+	if !person {
+		h.work++
+		return true
 	}
-	r.ids[id] = true
+	if h.person {
+		return false
+	}
+	h.person = true
+	return true
 }
 
-// end records that the run of block id has settled, or will never run.
-func (r *runningJobs) end(id string) {
+// let gives up a hold, the person's or one piece of work's, and reports whether
+// that leaves the session held by nobody. A person who holds none gives up
+// nothing, and ends nothing.
+func (h *heldSession) let(person bool) bool {
+	switch {
+	case !person:
+		h.work--
+	case h.person:
+		h.person = false
+	default:
+		return false
+	}
+	return !h.person && h.work == 0
+}
+
+// uuidLocks is one mutex per uuid, made when first asked for and dropped once
+// nobody holds it or waits on it.
+type uuidLocks struct {
+	mu    sync.Mutex
+	locks map[string]*uuidLock
+}
+
+// uuidLock is the mutex of one uuid, and how many goroutines hold it or wait on it.
+type uuidLock struct {
+	sync.Mutex
+	users int
+}
+
+// lock locks uuid's mutex, waiting while another goroutine holds it, and
+// returns what unlocks it.
+func (l *uuidLocks) lock(uuid string) (unlock func()) {
+	l.mu.Lock()
+	if l.locks == nil {
+		l.locks = map[string]*uuidLock{}
+	}
+	m := l.locks[uuid]
+	if m == nil {
+		m = &uuidLock{}
+		l.locks[uuid] = m
+	}
+	m.users++
+	l.mu.Unlock()
+
+	m.Lock()
+	return func() {
+		m.Unlock()
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if m.users--; m.users == 0 {
+			delete(l.locks, uuid)
+		}
+	}
+}
+
+// runningJobs is the runs this process claimed (claimJob) and has not seen
+// settle (RunJob). A block persisted DISPATCHED that is not among them has no
+// run behind it: a quit or a crash stranded it, or its kind described no job.
+type runningJobs struct {
+	mu   sync.Mutex
+	runs map[string]*jobRun
+}
+
+// jobRun is one claimed run of the job of block id, and the hold on its
+// container it keeps from its claim until its settle has landed.
+type jobRun struct {
+	id   string
+	hold *heldSession
+}
+
+// start records that run is claimed.
+func (r *runningJobs) start(run *jobRun) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.ids, id)
+	if r.runs == nil {
+		r.runs = map[string]*jobRun{}
+	}
+	r.runs[run.id] = run
+}
+
+// of is the claimed run of block id, or nil when none is.
+func (r *runningJobs) of(id string) *jobRun {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.runs[id]
+}
+
+// end records that run has settled, or will never run. A later claim of the
+// same block is not ended by it.
+func (r *runningJobs) end(run *jobRun) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.runs[run.id] == run {
+		delete(r.runs, run.id)
+	}
 }
 
 // has reports whether the run of block id is claimed and not yet settled.
 func (r *runningJobs) has(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.ids[id]
+	return r.runs[id] != nil
 }
 
 // NewEditorService creates an EditorService backed by the given DocumentService.
@@ -133,7 +236,7 @@ func NewEditorService(documents *services.DocumentService, codec *block.Document
 		documents: documents,
 		codec:     codec,
 		debounce:  d,
-		sessions:  make(map[string]session),
+		sessions:  make(map[string]*heldSession),
 	}
 }
 
@@ -360,27 +463,98 @@ func (es *EditorService) notifyOrderChanged(uuid string, order []string) {
 // assumed stuck (server crash, OOM) and reset to PENDING on reconnect.
 const dispatchedStuckThreshold = 10 * time.Minute
 
-// Open ensures a session for uuid (idempotent): a shadow for a document, whose
-// stuck DISPATCHED blocks it recovers, or a session for a chat, a notebook or
-// another node — the user-open path. Background callers that must not trigger recovery
-// (a transient open to apply a job result) use open() with recoverStuck=false.
+// Open takes a person's hold on the session of uuid (hold), loading it when
+// nobody holds it: a shadow for a document, a session for a chat, a notebook or
+// another node. It is idempotent: a person who holds the session already takes
+// no second hold. Whenever the person's hold is new, whether the session was
+// loaded for it or is one work holds, the session's stuck jobs are recovered
+// (session.recoverJobs).
 func (es *EditorService) Open(uuid string) error {
-	return es.open(uuid, true)
+	h, took, err := es.hold(uuid, true)
+	if err != nil {
+		return err
+	}
+	if took {
+		h.s.recoverJobs(es)
+	}
+	return nil
 }
 
-// open ensures a session for uuid: the container services.Containers says uuid
-// names, opened as its kind, and failing that the node the resolver resolves it
-// to; a uuid the resolver claims opens as its node without a store being asked.
-// recoverStuck gates stuck-job recovery: a transient background open passes
-// false so it does NOT spawn recovery jobs — that would both churn (the doc would
-// reopen ~10s later) and RACE the immediate Close. Recovery is a user-open
-// concern.
-func (es *EditorService) open(uuid string, recoverStuck bool) error {
-	// Idempotent: reuse an already-open session, so every caller for a uuid shares
-	// ONE identity and minted ids stay stable.
-	if es.sessionFor(uuid) != nil {
-		return nil
+// hold takes a hold on the session of container uuid, a person's or work's, and
+// reports whether it is a new one: false only for a person who holds it
+// already. When nobody holds the session it is loaded (load). Loading and
+// ending a uuid take turns (lifecycles): a hold that arrives while the session
+// loads waits and shares it, and one that arrives while it ends waits until its
+// save has landed and loads what was saved.
+func (es *EditorService) hold(uuid string, person bool) (*heldSession, bool, error) {
+	if h, took := es.join(uuid, person); h != nil {
+		return h, took, nil
 	}
+	defer es.lifecycles.lock(uuid)()
+	if h, took := es.join(uuid, person); h != nil {
+		return h, took, nil
+	}
+	s, err := es.load(uuid)
+	if err != nil {
+		return nil, false, err
+	}
+	h := &heldSession{uuid: uuid, s: s}
+	es.mu.Lock()
+	h.take(person)
+	es.sessions[uuid] = h
+	es.mu.Unlock()
+	return h, true, nil
+}
+
+// join takes a hold on the open session of uuid, as hold does, and is nil when
+// none is open.
+func (es *EditorService) join(uuid string, person bool) (*heldSession, bool) {
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	h := es.sessions[uuid]
+	if h == nil {
+		return nil, false
+	}
+	return h, h.take(person)
+}
+
+// release gives up a hold on h that hold took. The last holder to let go ends
+// the session: it is removed and closed, saving as its kind saves on close
+// (session.close). A hold let go on a session that has ended since, by
+// CloseAll or end, ends nothing, nor a session opened under its uuid since.
+func (es *EditorService) release(h *heldSession, person bool) {
+	defer es.lifecycles.lock(h.uuid)()
+	es.mu.Lock()
+	ends := h.let(person) && es.sessions[h.uuid] == h
+	if ends {
+		delete(es.sessions, h.uuid)
+	}
+	es.mu.Unlock()
+	if ends {
+		logger.Info("editor: close", "uuid", h.uuid)
+		h.s.close(es, "close")
+	}
+}
+
+// end ends the session of uuid whoever holds it: it is removed and closed,
+// reason naming the save in the log. A hold on it let go later ends nothing.
+func (es *EditorService) end(uuid, reason string) {
+	defer es.lifecycles.lock(uuid)()
+	es.mu.Lock()
+	h := es.sessions[uuid]
+	delete(es.sessions, uuid)
+	es.mu.Unlock()
+	if h != nil {
+		logger.Info("editor: close", "uuid", uuid, "source", reason)
+		h.s.close(es, reason)
+	}
+}
+
+// load is the session uuid opens as: the container services.Containers says
+// uuid names, opened as its kind, and failing that the node the resolver
+// resolves it to; a uuid the resolver claims opens as its node without a store
+// being asked. The caller holds uuid's lifecycles lock.
+func (es *EditorService) load(uuid string) (session, error) {
 	if es.claimed(uuid) {
 		return es.openNode(uuid, fmt.Errorf("%w: %s", domain.ErrNodeNotFound, uuid))
 	}
@@ -389,136 +563,80 @@ func (es *EditorService) open(uuid string, recoverStuck bool) error {
 		return es.openNode(uuid, err)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	switch c := container.(type) {
 	case domain.Document:
-		return es.openDocument(uuid, c, recoverStuck)
+		return es.openDocument(uuid, c)
 	case *domain.Chat:
-		return es.openChat(uuid, c, recoverStuck)
+		return es.openChat(uuid, c)
 	case *domain.Notebook:
-		return es.openNotebook(uuid, c, recoverStuck)
+		return es.openNotebook(uuid, c)
 	}
 	return es.openNode(uuid, fmt.Errorf("%w: %s is a %s", domain.ErrNotContainer, uuid, container.Kind()))
 }
 
-// openDocument opens doc under uuid for editing: a shadow over its body, whose
-// block ids an identity migration upgraded on load are written at once.
-// recoverStuck is open's: a user open recovers the document's stuck jobs.
-func (es *EditorService) openDocument(uuid string, doc domain.Document, recoverStuck bool) error {
+// openDocument is the session doc opens as under uuid for editing: a shadow over
+// its body, whose block ids an identity migration upgraded on load are written
+// at once.
+func (es *EditorService) openDocument(uuid string, doc domain.Document) (session, error) {
 	// Declare shadow before the closure so the closure can capture the variable.
 	var shadow *block.ShadowDocument
 	shadow = block.NewShadow(uuid, string(doc.Body()), es.codec, es.debounce, func() {
 		_ = es.flushShadow(shadow, "debounce")
 	})
-	// Handle minting now happens in NewShadow (the constructor invariant: no block
-	// without an id) and on every reparse — no separate mint pass needed here.
 
-	es.mu.Lock()
-	// Another goroutine may have opened the same uuid between the check above and
-	// here; if so, discard ours and reuse theirs.
-	if _, ok := es.sessions[uuid]; ok {
-		es.mu.Unlock()
-		shadow.StopDebounce()
-		return nil
-	}
-	es.sessions[uuid] = documentSession{shadow: shadow}
-	es.mu.Unlock()
-
-	// A document whose block ids were just upgraded (#75) owes disk a rewrite NOW,
-	// not whenever the autosave next fires: until it lands, a reopen would mint
-	// different ids, so any address taken from this document — including a block id
-	// captured by a dispatched job — would stop resolving.
+	// A document whose block ids were just upgraded owes disk a rewrite NOW, not
+	// whenever the autosave next fires: until it lands, a reopen would mint
+	// different ids, so any address taken from this document — including a block
+	// id captured by a dispatched job — would stop resolving.
 	if shadow.MigratedOnLoad() {
 		if err := es.flushShadow(shadow, "identity-migration"); err != nil {
 			logger.Warn("editor: identity migration failed to persist", "uuid", uuid, "err", err)
 		}
 	}
 
-	// Reset any DISPATCHED blocks that pre-date this session — they are stuck
-	// (server crash or restart). Re-queue them so they run again on reconnect.
-	// Skipped for transient background opens (recoverStuck=false): they must not
-	// spawn jobs that race the immediate Close.
-	if recoverStuck {
-		es.resetStuckDispatched(uuid, shadow, dispatchedStuckThreshold, false)
-	}
-
 	logger.Info("editor: open", "uuid", uuid, "body_bytes", len(doc.Body()))
-	return nil
+	return documentSession{shadow: shadow}, nil
 }
 
-// openChat opens chat under uuid for asking. recoverStuck is open's: a user
-// open recovers the chat's stuck jobs, whatever their age, and dispatches the
-// exchange next in line.
-func (es *EditorService) openChat(uuid string, chat *domain.Chat, recoverStuck bool) error {
+// openChat is the session chat opens as under uuid for asking.
+func (es *EditorService) openChat(uuid string, chat *domain.Chat) (session, error) {
 	es.mu.RLock()
 	chats := es.chats
 	es.mu.RUnlock()
 	if chats == nil {
-		return fmt.Errorf("editor: %s is a chat and no chat service is registered", uuid)
-	}
-	shadow := block.NewShadowChat(uuid, chat.Exchanges())
-	es.mu.Lock()
-	if _, ok := es.sessions[uuid]; ok {
-		es.mu.Unlock()
-		return nil
-	}
-	es.sessions[uuid] = chatSession{shadow: shadow}
-	es.mu.Unlock()
-	if recoverStuck {
-		// A chat runs one answer at a time, so an exchange left DISPATCHED with no
-		// run behind it would hold every later question: it is reset whatever its age.
-		es.resetStuckDispatched(uuid, shadow, 0, false)
-		if next, ok := shadow.NextQueued(); ok {
-			es.DispatchJobIfNeeded(uuid, next)
-		}
+		return nil, fmt.Errorf("editor: %s is a chat and no chat service is registered", uuid)
 	}
 	logger.Info("editor: open chat", "uuid", uuid, "exchanges", len(chat.Exchanges()))
-	return nil
+	return chatSession{shadow: block.NewShadowChat(uuid, chat.Exchanges())}, nil
 }
 
-// openNotebook opens nb under uuid for reading. recoverStuck is open's: a user
-// open recovers the jobs of the notebook's pages left DISPATCHED with no run
-// behind them, whatever their age.
-func (es *EditorService) openNotebook(uuid string, nb *domain.Notebook, recoverStuck bool) error {
+// openNotebook is the session nb opens as under uuid for reading.
+func (es *EditorService) openNotebook(uuid string, nb *domain.Notebook) (session, error) {
 	es.mu.RLock()
 	notebooks := es.notebooks
+	abilities := es.aiAbilities(nb.AIAbilities())
 	es.mu.RUnlock()
 	if notebooks == nil {
-		return fmt.Errorf("editor: %s is a notebook and no notebook service is registered", uuid)
-	}
-	shadow := block.NewShadowNotebook(nb)
-	es.mu.Lock()
-	if _, ok := es.sessions[uuid]; ok {
-		es.mu.Unlock()
-		return nil
-	}
-	es.sessions[uuid] = notebookSession{shadow: shadow, abilities: es.aiAbilities(nb.AIAbilities()), reloading: &sync.Mutex{}}
-	es.mu.Unlock()
-	if recoverStuck {
-		es.resetStuckDispatched(uuid, shadow, 0, false)
+		return nil, fmt.Errorf("editor: %s is a notebook and no notebook service is registered", uuid)
 	}
 	logger.Info("editor: open notebook", "uuid", uuid, "pages", len(nb.Pages()))
-	return nil
+	return notebookSession{shadow: block.NewShadowNotebook(nb), abilities: abilities, reloading: &sync.Mutex{}}, nil
 }
 
-// openNode opens uuid as the node the resolver resolves it to. notDocument is
-// what a uuid that resolves to nothing answers.
-func (es *EditorService) openNode(uuid string, notDocument error) error {
+// openNode is the session uuid opens as when it names the node the resolver
+// resolves it to. notDocument is what a uuid that resolves to nothing answers.
+func (es *EditorService) openNode(uuid string, notDocument error) (session, error) {
 	node, err := es.resolveNode(uuid)
 	if errors.Is(err, domain.ErrNodeNotFound) {
-		return notDocument
+		return nil, notDocument
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	es.mu.Lock()
-	if _, ok := es.sessions[uuid]; !ok {
-		es.sessions[uuid] = &nodeSession{blk: node.Block()}
-	}
-	es.mu.Unlock()
 	logger.Info("editor: open node", "uuid", uuid, "kind", node.Kind)
-	return nil
+	return &nodeSession{blk: node.Block()}, nil
 }
 
 // claimed reports whether the resolver claims uuid (domain.NodeClaimer): a node no
@@ -546,7 +664,10 @@ func (es *EditorService) resolveNode(uuid string) (domain.NodeDescriptor, error)
 func (es *EditorService) sessionFor(uuid string) session {
 	es.mu.RLock()
 	defer es.mu.RUnlock()
-	return es.sessions[uuid]
+	if h := es.sessions[uuid]; h != nil {
+		return h.s
+	}
+	return nil
 }
 
 // documentOf returns uuid's open document. Nothing open is ErrNotOpen; any
@@ -591,8 +712,8 @@ func (es *EditorService) openUUIDs() []string {
 	es.mu.RLock()
 	defer es.mu.RUnlock()
 	uuids := make([]string, 0, len(es.sessions))
-	for uuid, s := range es.sessions {
-		if _, err := s.document(); err == nil {
+	for uuid, h := range es.sessions {
+		if _, err := h.s.document(); err == nil {
 			uuids = append(uuids, uuid)
 		}
 	}
@@ -721,80 +842,72 @@ func (es *EditorService) AssetHolder(uuid, key string) (string, bool, error) {
 	return "", false, nil
 }
 
-// resetStuckDispatched resets to PENDING every DISPATCHED block dispatched longer
-// ago than threshold whose run this process is not running, and re-runs their
-// jobs (dispatch; transient is holding's).
-func (es *EditorService) resetStuckDispatched(uuid string, jobs block.JobHolder, threshold time.Duration, transient bool) {
+// resetStuckDispatched resets to PENDING every DISPATCHED block of container uuid
+// dispatched longer ago than threshold whose run this process is not running,
+// and runs their jobs again (DispatchJobIfNeeded). The survey takes its turn
+// with the claims of uuid's runs (lifecycles), so a block a claim has marked
+// DISPATCHED is never seen before its run is recorded.
+func (es *EditorService) resetStuckDispatched(uuid string, jobs block.JobHolder, threshold time.Duration) {
+	unlock := es.lifecycles.lock(uuid)
 	stuck := jobs.ResetStuckDispatched(threshold, es.runs.has)
+	unlock()
 	for _, id := range stuck {
 		logger.Info("editor: resetting stuck DISPATCHED block", "uuid", uuid, "block", id)
-		es.dispatch(uuid, id, transient)
+		es.DispatchJobIfNeeded(uuid, id)
 	}
 }
 
 // RecoverJobs recovers the stuck jobs of container uuid, open or not: every
 // block DISPATCHED whose run this process is not running is made PENDING and
-// its job run again. A closed container is held open while its jobs are
-// claimed and described (holding). A container that holds no jobs recovers
-// none.
+// its job run again. The container is held while its jobs are claimed
+// (holding). A container that holds no jobs recovers none.
 func (es *EditorService) RecoverJobs(uuid string) {
-	if err := es.holding(uuid, func(_ session, jobs block.JobHolder, transient bool) {
-		es.resetStuckDispatched(uuid, jobs, 0, transient)
+	if err := es.holding(uuid, func(_ session, jobs block.JobHolder) {
+		es.resetStuckDispatched(uuid, jobs, 0)
 	}); err != nil {
 		logger.Warn("editor: recovering a container's jobs", "uuid", uuid, "err", err)
 	}
 }
 
 // holding runs fn with the session of container uuid and what its jobs run
-// against: the open session when there is one, else a session opened for fn
-// alone, without stuck-job recovery, and closed once fn returns, which
-// transient tells fn. A container that will not open, or whose session holds
+// against, holding the session as work while fn runs (hold): the open session,
+// or one loaded for it. A container that will not open, or whose session holds
 // no jobs, is the error, and fn does not run.
-func (es *EditorService) holding(uuid string, fn func(s session, jobs block.JobHolder, transient bool)) error {
-	s, jobs, err := es.jobsOf(uuid)
-	if err == nil {
-		fn(s, jobs, false)
-		return nil
-	}
-	if !errors.Is(err, ErrNotOpen) {
+func (es *EditorService) holding(uuid string, fn func(s session, jobs block.JobHolder)) error {
+	h, _, err := es.hold(uuid, false)
+	if err != nil {
 		return err
 	}
-	if err := es.open(uuid, false); err != nil {
+	defer es.release(h, false)
+	jobs, err := h.s.jobs()
+	if err != nil {
 		return err
 	}
-	defer es.Close(uuid)
-	if s, jobs, err = es.jobsOf(uuid); err != nil {
-		return err
-	}
-	fn(s, jobs, true)
+	fn(h.s, jobs)
 	return nil
 }
 
-// dispatch runs the job of block id of container uuid when it is PENDING: in its
-// own goroutine (DispatchJobIfNeeded), or, in a session held open for its
-// caller alone (holding's transient), claimed and described now, before the
-// session closes.
-func (es *EditorService) dispatch(uuid, id string, transient bool) {
-	if !transient {
-		es.DispatchJobIfNeeded(uuid, id)
-		return
+// Close gives up the person's hold on the session of uuid (release), and with
+// it the client's view: its inspection queue is dropped and it is no longer the
+// focused document. The session ends when no work holds it either: a
+// document's shadow is flushed, a chat is saved, a notebook stores what its
+// pages' jobs wrote, a node writes nothing.
+func (es *EditorService) Close(uuid string) {
+	es.mu.RLock()
+	h := es.sessions[uuid]
+	es.mu.RUnlock()
+	if h != nil {
+		es.release(h, true)
 	}
-	if claimed, ok := es.claimJob(uuid, id); ok {
-		es.RunJob(context.Background(), uuid, claimed)
-	}
+	es.forget(uuid)
 }
 
-// Close atomically removes the session and ends it: a document's shadow is
-// flushed, a chat is saved, a notebook stores what its pages' jobs wrote, a node
-// writes nothing. Capturing the session before
-// deleting prevents a concurrent Open() from being deleted by mistake.
-func (es *EditorService) Close(uuid string) {
-	es.mu.Lock()
-	s, ok := es.sessions[uuid]
-	delete(es.sessions, uuid)
+// forget drops what the client's view of uuid left behind: its inspection
+// queue, and the focus when uuid is the focused document.
+func (es *EditorService) forget(uuid string) {
+	es.mu.RLock()
 	inspection := es.inspection
-	es.mu.Unlock()
-
+	es.mu.RUnlock()
 	// Dropping the inspection queue is unconditional: a seed runs off the WS
 	// read loop in its own goroutine and can still be mid-walk when a fast
 	// open+close races it — this must not leave a queue behind for a shadow
@@ -806,12 +919,6 @@ func (es *EditorService) Close(uuid string) {
 	// than on a frame is what makes the teardown the single truth: the channel
 	// going away IS the focus ending.
 	es.clearFocus(uuid)
-
-	if !ok {
-		return
-	}
-	logger.Info("editor: close", "uuid", uuid)
-	s.close(es, "close")
 }
 
 // UpdateMarkdown stores the latest full markdown from TipTap and resets the debounce.
@@ -1184,27 +1291,24 @@ func (es *EditorService) FlushAll() {
 	}
 }
 
-// CloseAll ends every session — a document's autosave timer is stopped and its
-// shadow flushed to disk — and drops them all. Use this (not FlushAll) when the EditorService itself is being
+// CloseAll ends every session, whoever holds it (end) — a document's autosave
+// timer is stopped and its shadow flushed to disk — and drops the client's view
+// of each (forget). A hold let go after it ends nothing. Use this (not FlushAll) when the EditorService itself is being
 // retired — e.g. a library switch replaces it via ServiceProvider.Init. FlushAll
 // leaves the armed time.AfterFunc timers running; they capture the old
 // DocumentService/FileStore and would fire a delayed write against the previous
 // library after the switch, leaking the old store handle until they do.
 func (es *EditorService) CloseAll() {
-	es.mu.Lock()
-	sessions := es.sessions
-	es.sessions = make(map[string]session)
-	inspection := es.inspection
-	es.mu.Unlock()
-	logger.Info("editor: close-all", "count", len(sessions))
-	for uuid, s := range sessions {
-		// Dropping the inspection queue is unconditional for the same reason
-		// Close's is: nil only when the field is unwired (tests).
-		if inspection != nil {
-			inspection.closeDocument(uuid)
-		}
-		es.clearFocus(uuid)
-		s.close(es, "close-all")
+	es.mu.RLock()
+	uuids := make([]string, 0, len(es.sessions))
+	for uuid := range es.sessions {
+		uuids = append(uuids, uuid)
+	}
+	es.mu.RUnlock()
+	logger.Info("editor: close-all", "count", len(uuids))
+	for _, uuid := range uuids {
+		es.end(uuid, "close-all")
+		es.forget(uuid)
 	}
 	// Drain in-flight job goroutines. Retiring the service (e.g. a library switch)
 	// must not leave a completing job writing a flush against the store we are
@@ -1860,47 +1964,71 @@ func (es *EditorService) DispatchJobIfNeeded(uuid, blockID string) {
 	}()
 }
 
-// claimJob atomically claims the run of the block blockID (JobHolder.TryDispatch),
-// notifies the listener of every block the claim changed (as the top-level block
-// that is it or holds it), saves, and returns the id of the block whose job is
-// to run. That is blockID, except in a chat, where the claim may fold the
-// exchanges queued after it into its run and the run is the batch's last. It
-// returns false when there is nothing to run: the block is not PENDING, its
-// kind refuses its job now (block.Registry.AdmitJob), which leaves it PENDING,
-// or a chat refuses it while another exchange is being answered.
+// claimJob atomically claims the run of the block blockID (JobHolder.TryDispatch)
+// of container uuid, holding the container from the claim until the run's
+// settle has landed (jobRun), loaded for it when nobody holds it. It notifies
+// the listener of every block the claim changed (session.claimed), as the
+// top-level block that is it or holds it, saves, and returns the id of the
+// block whose job is to run. That is blockID, except in a chat, where the claim
+// may fold the exchanges queued after it into its run and the run is the
+// batch's last. It returns false when there is nothing to run: the container
+// holds no jobs, the block is not PENDING, its kind refuses its job now
+// (block.Registry.AdmitJob), which leaves it PENDING, or a chat refuses it
+// while another exchange is being answered.
 func (es *EditorService) claimJob(uuid, blockID string) (string, bool) {
-	s, jobs, err := es.jobsOf(uuid)
+	h, _, err := es.hold(uuid, false)
 	if err != nil {
 		return "", false
 	}
-	if blk, ok := jobs.SnapshotBlock(blockID); ok {
-		if err := block.GlobalRegistry().AdmitJob(uuid, blk); err != nil {
-			logger.Info("editor: a job its kind will not run now", "uuid", uuid, "block", blockID, "err", err)
-			return "", false
-		}
-	}
-	claimed, ok := jobs.TryDispatch(blockID)
-	if !ok {
+	run := es.claimRun(h, blockID)
+	if run == nil {
+		es.release(h, false)
 		return "", false
 	}
-	es.runs.start(claimed.ID)
-	changed := []string{claimed.ID}
-	if c, chat := s.(chatSession); chat {
-		if batch := c.shadow.Batch(claimed.ID); len(batch) > 0 {
-			changed = batch
-		}
-	}
-	for _, id := range changed {
+	jobs, _ := h.s.jobs()
+	for _, id := range h.s.claimed(run.id) {
 		if holder, ok := jobs.SnapshotHolder(id); ok {
 			es.notifyBlockUpdated(uuid, holder)
 		}
 	}
-	// Save what the session still holds open; a session closed since the claim
-	// was saved by its close.
-	if s := es.sessionFor(uuid); s != nil {
-		_ = s.save(es, "explicit")
+	_ = h.s.save(es, "explicit")
+	return run.id, true
+}
+
+// claimRun marks block blockID of h's session DISPATCHED and records its run,
+// which keeps the hold h, as one step of the container's turns (lifecycles), so
+// no survey of stuck jobs sees the block between the two. It is nil when there
+// is nothing to run.
+func (es *EditorService) claimRun(h *heldSession, blockID string) *jobRun {
+	jobs, err := h.s.jobs()
+	if err != nil {
+		return nil
 	}
-	return claimed.ID, true
+	if blk, ok := jobs.SnapshotBlock(blockID); ok {
+		if err := block.GlobalRegistry().AdmitJob(h.uuid, blk); err != nil {
+			logger.Info("editor: a job its kind will not run now", "uuid", h.uuid, "block", blockID, "err", err)
+			return nil
+		}
+	}
+	defer es.lifecycles.lock(h.uuid)()
+	claimed, ok := jobs.TryDispatch(blockID)
+	if !ok {
+		return nil
+	}
+	run := &jobRun{id: claimed.ID, hold: h}
+	es.runs.start(run)
+	return run
+}
+
+// endRun records that run has settled, or will never run, and gives up the hold
+// it kept on its container. A nil run, the run of a job nothing claimed, ends
+// nothing.
+func (es *EditorService) endRun(run *jobRun) {
+	if run == nil {
+		return
+	}
+	es.runs.end(run)
+	es.release(run.hold, false)
 }
 
 // WaitForJobs blocks until every dispatched block job has settled — its result
@@ -1917,16 +2045,12 @@ func (es *EditorService) WaitForJobs() {
 // reports whether they were written to the container. ALL mutations flow
 // through the session's JobHolder — the single update path. settles says
 // whether the job has ended, rather than reported progress; either way the
-// session is saved after the update. A closed container is held open for the
-// update and closed again (holding), its close saving with reason "close".
+// session is saved after the update, and a settle is then followed as its
+// session follows one (session.settled). The container is held while the update
+// lands (holding).
 func (es *EditorService) applyJobUpdate(uuid, blockID, kind string, updates map[string]interface{}, deletes []string, settles bool) bool {
-	// The run ends once its settle has landed, so stuck-job recovery never takes
-	// a block whose result is being written for one left with no run.
-	if settles {
-		defer es.runs.end(blockID)
-	}
 	stored := false
-	err := es.holding(uuid, func(s session, jobs block.JobHolder, transient bool) {
+	err := es.holding(uuid, func(s session, jobs block.JobHolder) {
 		if len(updates) > 0 {
 			jobs.PatchBlock(domain.SieveBlock{ID: blockID, Kind: kind, Attrs: updates})
 		}
@@ -1943,13 +2067,8 @@ func (es *EditorService) applyJobUpdate(uuid, blockID, kind string, updates map[
 		if holder, ok := jobs.SnapshotHolder(blockID); ok {
 			es.notifyBlockUpdated(uuid, holder)
 		}
-		if c, chat := s.(chatSession); chat && settles {
-			es.notifyChatAnswered(uuid)
-			// The settled run frees the chat: what was asked meanwhile goes now, as
-			// one run.
-			if next, ok := c.shadow.NextQueued(); ok {
-				es.dispatch(uuid, next, transient)
-			}
+		if settles {
+			s.settled(es)
 		}
 	})
 	if err != nil {
@@ -1966,7 +2085,8 @@ func (es *EditorService) AnswerHolding() domain.AnswerHolding {
 }
 
 // AppendToAnswer adds el to the answer of the exchange being answered, in its
-// open container, and tells the client; startOver makes el the whole answer,
+// container, which the exchange's run holds open whether or not a person has
+// it open, and tells the client; startOver makes el the whole answer,
 // replacing whatever an earlier run left there. An element born PENDING has its
 // kind's job dispatched as any block's is, its result merged into the element;
 // otherwise nothing is saved, and the exchange's job's end saves the answer. An
@@ -2044,8 +2164,9 @@ func (es *EditorService) AppendExchange(uuid string, question []domain.SieveBloc
 
 // RetryBlockJob runs the job of block id in container uuid again: the block, a
 // top-level block or an element of one, is made PENDING, stamped now with its
-// error cleared (JobHolder.Requeue), and its job dispatched. A closed container
-// is held open while its job is claimed and described (holding). A container
+// error cleared (JobHolder.Requeue), and its job dispatched. The container is
+// held while the job is claimed (holding), and its run holds it from then until
+// its settle has landed, whether or not a person has it open. A container
 // that holds no jobs, an id it does not hold, a block the container's own rule
 // refuses (a chat's exchange that has an answer, is being answered, or was
 // folded into a later one's run; a notebook's page being transcribed), and a
@@ -2053,7 +2174,7 @@ func (es *EditorService) AppendExchange(uuid string, question []domain.SieveBloc
 // and nothing changes.
 func (es *EditorService) RetryBlockJob(uuid, id string) error {
 	var refused error
-	err := es.holding(uuid, func(s session, jobs block.JobHolder, transient bool) {
+	err := es.holding(uuid, func(s session, jobs block.JobHolder) {
 		if refused = s.admitRetry(id); refused != nil {
 			return
 		}
@@ -2068,7 +2189,7 @@ func (es *EditorService) RetryBlockJob(uuid, id string) error {
 		if refused = jobs.Requeue(id); refused != nil {
 			return
 		}
-		es.dispatch(uuid, id, transient)
+		es.DispatchJobIfNeeded(uuid, id)
 	})
 	if err == nil {
 		err = refused
@@ -2086,24 +2207,26 @@ func (es *EditorService) RetryBlockJob(uuid, id string) error {
 // the finish closure diffs blkCopy vs the pre-job snapshot and merges the delta into
 // the shadow (applyJobUpdate). On error the finish closure sets status=ERROR — the
 // framework's uniform error handling, so no processor writes tracking/finish code.
-// Once the settle is written, the job's Settled runs. A container closed since
-// the block was claimed is held open while the job is described (holding).
+// Once the settle is written, the block's run ends (endRun), giving up the hold
+// on its container that its claim took, and then the job's Settled runs. The
+// container is held while the job is described (holding).
 func (es *EditorService) RunJob(ctx context.Context, uuid, blockID string) {
+	run := es.runs.of(blockID)
 	// A run that ends before its job is handed on never settles: it is not running.
 	handedOn := false
 	defer func() {
 		if !handedOn {
-			es.runs.end(blockID)
+			es.endRun(run)
 		}
 	}()
-	_ = es.holding(uuid, func(_ session, jobs block.JobHolder, _ bool) {
-		handedOn = es.runJob(ctx, uuid, blockID, jobs)
+	_ = es.holding(uuid, func(_ session, jobs block.JobHolder) {
+		handedOn = es.runJob(ctx, uuid, blockID, jobs, run)
 	})
 }
 
-// runJob is RunJob against jobs, and reports whether the job was handed on to
-// run.
-func (es *EditorService) runJob(ctx context.Context, uuid, blockID string, jobs block.JobHolder) bool {
+// runJob is RunJob against jobs for run, the block's claimed run or nil, and
+// reports whether the job was handed on to run.
+func (es *EditorService) runJob(ctx context.Context, uuid, blockID string, jobs block.JobHolder, run *jobRun) bool {
 	// One lock: a deep copy of the target block (for Apply to mutate) plus an
 	// immutable ContainerView the job uses to resolve any block by id.
 	snap, doc, ok := jobs.SnapshotForJob(blockID)
@@ -2145,7 +2268,9 @@ func (es *EditorService) runJob(ctx context.Context, uuid, blockID string, jobs 
 	// finish runs after Work (+Apply on success). It merges the attr delta the
 	// job produced into the shadow through the single update path, or on error sets
 	// the UNIFORM framework error state ({status, error}) — TIMEOUT vs ERROR — so no
-	// processor writes error-rendering code. A settle that is written runs the
+	// processor writes error-rendering code. The run ends once its settle has
+	// landed, so stuck-job recovery never takes a block whose result is being
+	// written for one left with no run. A settle that is written then runs the
 	// job's Settled.
 	finish := func(err error) {
 		var stored bool
@@ -2170,6 +2295,7 @@ func (es *EditorService) runJob(ctx context.Context, uuid, blockID string, jobs 
 			}
 			stored = es.applyJobUpdate(uuid, blockID, kind, updates, deletes, true)
 		}
+		es.endRun(run)
 		if stored && job.Settled != nil {
 			job.Settled()
 		}

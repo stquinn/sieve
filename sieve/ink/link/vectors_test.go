@@ -164,7 +164,11 @@ func TestSharedVectors(t *testing.T) {
 		hash[i] = byte(i)
 	}
 	pageAdd, _ := vectorRecords[1].Body()
-	meta, err := Meta{vectorNote, "Título", []string{"k1", "k2"}, []string{"Work"}, "A line.", 6}.encode()
+	meta, err := Meta{vectorNote, "Título", []string{"k1", "k2"}, []string{"Work"}, "A line.", 6, NamedByAI}.encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	untitled, err := Meta{Note: vectorNote, AsOfSeq: 6}.encode()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,6 +188,7 @@ func TestSharedVectors(t *testing.T) {
 		{"ack", ackFrame{vectorNote, 6}.encode()},
 		{"done", newFrame(frameDone).id(vectorNote).b},
 		{"meta", meta},
+		{"meta-untitled", untitled},
 		{"open-note", openNoteFrame{vectorNote, vectorPage}.encode()},
 		{"live", newFrame(frameLive).id(vectorNote).id(vectorPage).b},
 		{"ink", newFrame(frameInk).raw(liveGolden).b},

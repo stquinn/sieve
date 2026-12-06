@@ -1081,7 +1081,7 @@ func TestPageTranscripts_APageBeingWrittenOnWaitsForItsNoteToSettle(t *testing.T
 	transcriber := &fakeTranscriber{tier: domain.TierSmart, transcript: theTranscript}
 	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
 	transcripts := NewPageTranscripts(rig.svc, rig.images, transcriber, &fakePlantuml{}, block.NewDocumentCodec(block.GlobalRegistry()), nil)
-	runTranscripts(t, rig.store, rig.notebooks, rig.engine, transcripts)
+	es, _ := runTranscripts(t, rig.store, rig.notebooks, rig.engine, transcripts)
 	rig.settled(testSettle)
 	rig.namer.stop()
 	rig.namer = rig.newNamer()
@@ -1092,6 +1092,7 @@ func TestPageTranscripts_APageBeingWrittenOnWaitsForItsNoteToSettle(t *testing.T
 		if err := transcripts.PageViewed(rig.uuid(), p); err != nil {
 			t.Fatal(err)
 		}
+		es.WaitForJobs()
 		rig.settled(0)
 		if got := len(transcriber.calls()); got != want {
 			t.Errorf("after looking at page %s: %d transcribed, want %d", p, got, want)

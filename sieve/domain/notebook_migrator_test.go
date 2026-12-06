@@ -55,8 +55,6 @@ func TestNotebookMigrator_EachFact(t *testing.T) {
 			"note_properties", `{"x.later":["a","b"]}`},
 		{"type", map[string]interface{}{"note": map[string]interface{}{"properties": map[string]interface{}{"type": []interface{}{"diary"}}}}, "note_type", "diary"},
 		{"period", map[string]interface{}{"note": map[string]interface{}{"properties": map[string]interface{}{"period": []interface{}{"2026-11"}}}}, "note_period", "2026-11"},
-		{"a diary named by its tablet", map[string]interface{}{"note": map[string]interface{}{"properties": map[string]interface{}{"type": []interface{}{"diary"}}}},
-			MetaKeyNamedBy, "tablet"},
 		{"device name", map[string]interface{}{"note_device": map[string]interface{}{"name": "Note Air 2"}}, "note_device", "Note Air 2"},
 		{"device id", map[string]interface{}{"note_device": map[string]interface{}{"id": "device-id"}}, "note_device_id", "device-id"},
 		{"device model", map[string]interface{}{"note_device": map[string]interface{}{"model": "ONYX NoteAir2"}}, "note_device_model", "ONYX NoteAir2"},
@@ -85,7 +83,7 @@ func TestNotebookMigrator_Meta(t *testing.T) {
 	replicated := diaryFacts().Meta()
 	face := map[string]string{}
 	for _, key := range []string{"note_title", "note_created", "note_device", "note_device_id", "note_source", "note_source_id", "note_companion",
-		"note_synced_seq", "note_type", "note_period", "note_properties", MetaKeyNamedBy} {
+		"note_synced_seq", "note_type", "note_period", "note_properties"} {
 		face[key] = replicated[key]
 	}
 	withFacts := func(meta map[string]string) map[string]string {

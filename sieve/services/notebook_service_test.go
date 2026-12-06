@@ -407,55 +407,92 @@ func TestNotebookService_UpdateWritesWhatChanged(t *testing.T) {
 
 // A description is kept in .meta of the seq it is of, and is unsent until marked
 // sent; a name given by hand is kept by a later description and unsent again,
-// and a blank one hands naming back; a notebook its tablet names is never given
-// a display_name by a description.
+// and a blank one hands naming back, to the tablet's title when it marks it a
+// person's; a notebook its tablet names, by a marked title or as a diary, is
+// never given a display_name by a description, and a person may name it but a
+// diary's. A title with no mark does not name the notebook.
 func TestNotebookService_DescribeRenameAndMarkSent(t *testing.T) {
 	notebooks, _ := newTestNotebooks(t)
 	kitchen := domain.NoteMetadata{Title: "Kitchen extension planning", Summary: "Tiles.", Keywords: []string{"tiles"}}
-	nb, err := notebooks.Create(notebookFacts("Ideas", "companion-identity", nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	uuid := nb.UUID()
-	type step struct {
-		name  string
-		write func() (*domain.Notebook, error)
-		// called, title, seq, ok and unsent are what the notebook then answers.
+	// outcome is what the notebook then answers: its name, the description's title,
+	// seq, whether there is one, whether it is unsent and who names it.
+	type outcome struct {
 		called, title string
 		seq           uint32
 		ok, unsent    bool
 		by            domain.NamedBy
 	}
-	for _, s := range []step{
-		{"described", func() (*domain.Notebook, error) { return notebooks.Describe(uuid, kitchen, 7) },
-			kitchen.Title, kitchen.Title, 7, true, true, domain.NamedByNamer},
-		{"sent", func() (*domain.Notebook, error) { return notebooks.MarkSent(uuid, 7) },
-			kitchen.Title, kitchen.Title, 7, true, false, domain.NamedByNamer},
-		{"named by hand", func() (*domain.Notebook, error) { return notebooks.Rename(uuid, " Mine ") },
-			"Mine", "Mine", 7, true, true, domain.NamedByHand},
-		{"described over the name", func() (*domain.Notebook, error) {
-			return notebooks.Describe(uuid, domain.NoteMetadata{Title: "The AI's", Summary: "Revised."}, 9)
-		}, "Mine", "Mine", 9, true, true, domain.NamedByHand},
-		{"naming handed back", func() (*domain.Notebook, error) { return notebooks.Rename(uuid, "") },
-			"Ideas", "", 0, false, false, domain.NamedByNamer},
-		{"described again", func() (*domain.Notebook, error) { return notebooks.Describe(uuid, kitchen, 9) },
-			kitchen.Title, kitchen.Title, 9, true, true, domain.NamedByNamer},
+	// step is a write and what the notebook then answers.
+	type step struct {
+		name  string
+		write func(notebooks *services.NotebookService, uuid string) (*domain.Notebook, error)
+		want  outcome
+	}
+	for _, tc := range []struct {
+		name  string
+		title string
+		props map[string][]string
+		steps []step
+	}{
+		{"named by the namer over a title with no mark", "Ideas", nil, []step{
+			{"described", func(n *services.NotebookService, u string) (*domain.Notebook, error) {
+				return n.Describe(u, kitchen, 7)
+			},
+				outcome{kitchen.Title, kitchen.Title, 7, true, true, domain.NamedByNamer}},
+			{"sent", func(n *services.NotebookService, u string) (*domain.Notebook, error) { return n.MarkSent(u, 7) },
+				outcome{kitchen.Title, kitchen.Title, 7, true, false, domain.NamedByNamer}},
+			{"named by hand", func(n *services.NotebookService, u string) (*domain.Notebook, error) { return n.Rename(u, " Mine ") },
+				outcome{"Mine", "Mine", 7, true, true, domain.NamedByHand}},
+			{"described over the name", func(n *services.NotebookService, u string) (*domain.Notebook, error) {
+				return n.Describe(u, domain.NoteMetadata{Title: "The AI's", Summary: "Revised."}, 9)
+			}, outcome{"Mine", "Mine", 9, true, true, domain.NamedByHand}},
+			{"naming handed back", func(n *services.NotebookService, u string) (*domain.Notebook, error) { return n.Rename(u, "") },
+				outcome{"Ideas", "", 0, false, false, domain.NamedByNamer}},
+			{"described again", func(n *services.NotebookService, u string) (*domain.Notebook, error) {
+				return n.Describe(u, kitchen, 9)
+			},
+				outcome{kitchen.Title, kitchen.Title, 9, true, true, domain.NamedByNamer}},
+		}},
+		{"named by its tablet's title", "Ideas", map[string][]string{"named-by": {"user"}}, []step{
+			{"described", func(n *services.NotebookService, u string) (*domain.Notebook, error) {
+				return n.Describe(u, kitchen, 7)
+			},
+				outcome{"Ideas", "", 7, true, true, domain.NamedByTablet}},
+			{"sent", func(n *services.NotebookService, u string) (*domain.Notebook, error) { return n.MarkSent(u, 7) },
+				outcome{"Ideas", "", 7, true, false, domain.NamedByTablet}},
+			{"named by hand", func(n *services.NotebookService, u string) (*domain.Notebook, error) { return n.Rename(u, " Mine ") },
+				outcome{"Mine", "Mine", 7, true, true, domain.NamedByHand}},
+			{"naming handed back", func(n *services.NotebookService, u string) (*domain.Notebook, error) { return n.Rename(u, "") },
+				outcome{"Ideas", "", 0, false, false, domain.NamedByTablet}},
+			{"described again", func(n *services.NotebookService, u string) (*domain.Notebook, error) {
+				return n.Describe(u, kitchen, 9)
+			},
+				outcome{"Ideas", "", 9, true, true, domain.NamedByTablet}},
+		}},
 	} {
-		got, err := s.write()
-		if err != nil {
-			t.Fatalf("%s: %v", s.name, err)
-		}
-		d, seq, ok := got.Description()
-		if got.Name() != s.called || d.Title != s.title || seq != s.seq || ok != s.ok || got.Unsent() != s.unsent || got.NamedBy() != s.by {
-			t.Errorf("%s: called %q, %+v at %d (%t), unsent %t, by %q", s.name, got.Name(), d, seq, ok, got.Unsent(), got.NamedBy())
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			nb, err := notebooks.Create(notebookFacts(tc.title, "companion-identity", tc.props))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, s := range tc.steps {
+				got, err := s.write(notebooks, nb.UUID())
+				if err != nil {
+					t.Fatalf("%s: %v", s.name, err)
+				}
+				d, seq, ok := got.Description()
+				if have := (outcome{got.Name(), d.Title, seq, ok, got.Unsent(), got.NamedBy()}); have != s.want {
+					t.Errorf("%s: %+v, want %+v", s.name, have, s.want)
+				}
+			}
+		})
 	}
 
 	diary, err := notebooks.Create(notebookFacts("November", "companion-identity", map[string][]string{"type": {"diary"}}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if diary.NamedBy() != domain.NamedByTablet || diary.NamedBy().Renamable() {
+	if diary.NamedBy() != domain.NamedByTablet || diary.Renamable() {
 		t.Errorf("a diary is named by %q", diary.NamedBy())
 	}
 	described, err := notebooks.Describe(diary.UUID(), kitchen, 7)
@@ -467,6 +504,76 @@ func TestNotebookService_DescribeRenameAndMarkSent(t *testing.T) {
 	}
 	if given := described.Storable().Meta()["display_name"]; given != "" && given != "null" {
 		t.Errorf("a description gave a diary a display_name: %v", described.Storable().Meta())
+	}
+}
+
+// A title from the tablet that is not blank, differs from the one stored and is
+// marked a person's takes the name back from a person, whether the facts arrive
+// through Save or Update; the same title again, a blank one, a cleared one and a
+// title with no mark leave the name by hand.
+func TestNotebookService_AChangedTabletTitleTakesTheNameBack(t *testing.T) {
+	notebooks, _ := newTestNotebooks(t)
+	for _, tc := range []struct {
+		name     string
+		was      bool // the stored title is marked a person's
+		title    string
+		marked   bool
+		wantBy   domain.NamedBy
+		wantName string
+	}{
+		{"a changed marked title", false, "Garden", true, domain.NamedByTablet, "Garden"},
+		{"a changed title with no mark", false, "Garden", false, domain.NamedByHand, "Mine"},
+		{"the mark of a title that came before it", false, "Ideas", true, domain.NamedByTablet, "Ideas"},
+		{"the same marked title", true, "Ideas", true, domain.NamedByHand, "Mine"},
+		{"a cleared title", false, "", true, domain.NamedByHand, "Mine"},
+		{"a blank marked title", false, "  ", true, domain.NamedByHand, "Mine"},
+	} {
+		for _, route := range []string{"Save", "Update"} {
+			t.Run(tc.name+" through "+route, func(t *testing.T) {
+				titled := map[string][]string{"named-by": {"user"}}
+				var held map[string][]string
+				if tc.was {
+					held = titled
+				}
+				nb, err := notebooks.Create(notebookFacts("Ideas", "companion-identity", held))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := notebooks.Rename(nb.UUID(), "Mine"); err != nil {
+					t.Fatal(err)
+				}
+				var props map[string][]string
+				if tc.marked {
+					props = titled
+				}
+				facts := domain.NotebookFacts{Title: tc.title, Properties: props}.Meta()
+				if route == "Save" {
+					loaded, err := notebooks.Load(nb.UUID())
+					if err != nil {
+						t.Fatal(err)
+					}
+					loaded.SetFacts(facts)
+					_, err = notebooks.Save(loaded)
+					if err != nil {
+						t.Fatal(err)
+					}
+				} else if _, err := notebooks.Update(nb.UUID(), func(n *domain.Notebook) { n.SetFacts(facts) }); err != nil {
+					t.Fatal(err)
+				}
+				got, err := notebooks.Load(nb.UUID())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.NamedBy() != tc.wantBy || got.Name() != tc.wantName || got.Title() != tc.title {
+					t.Errorf("named by %q as %q, title %q; want %q as %q, title %q", got.NamedBy(), got.Name(), got.Title(), tc.wantBy, tc.wantName, tc.title)
+				}
+				if tc.wantBy == domain.NamedByTablet {
+					if meta := got.Storable().Meta(); meta[domain.MetaKeyNamedBy] != "" || (meta["display_name"] != "" && meta["display_name"] != "null") {
+						t.Errorf("the name by hand was left in .meta: %v", meta)
+					}
+				}
+			})
+		}
 	}
 }
 

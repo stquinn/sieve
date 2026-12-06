@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"testing"
 	"time"
@@ -62,6 +63,8 @@ func TestNotebookMeta_NamingAndDescription(t *testing.T) {
 		}
 		return out
 	}
+	// marked is the note_properties of a notebook whose tablet says a person typed its title.
+	const marked = `{"named-by":["user"]}`
 	for _, tc := range []struct {
 		name       string
 		meta       map[string]string
@@ -77,18 +80,32 @@ func TestNotebookMeta_NamingAndDescription(t *testing.T) {
 	}{
 		{"no .meta", nil, "", UntitledNotebook, NamedByNamer, "", 0, false, false, ""},
 		{"a blank tablet title", map[string]string{"note_title": "  "}, "  ", UntitledNotebook, NamedByNamer, "", 0, false, false, ""},
-		{"never named", map[string]string{"display_name": "null", "note_title": "Ideas"}, "Ideas", "Ideas", NamedByNamer, "", 0, false, false, ""},
-		{"named by the namer and never sent", described(map[string]string{"note_title": "Ideas"}),
+		{"a blank tablet title marked as a person's", map[string]string{"note_title": "  ", "note_properties": marked}, "  ", UntitledNotebook, NamedByNamer, "", 0, false, false, ""},
+		{"a tablet title with no mark and no name", map[string]string{"display_name": "null", "note_title": "Ideas"}, "Ideas", "Ideas", NamedByNamer, "", 0, false, false, ""},
+		{"a tablet title marked as a person's and no name", map[string]string{"display_name": "null", "note_title": "Ideas", "note_properties": marked}, "Ideas", "Ideas", NamedByTablet, "", 0, false, false, ""},
+		{"named by the namer and never sent", described(nil),
 			"Kitchen extension", "Kitchen extension", NamedByNamer, "Kitchen extension", 7, true, true, "Tiles and grout."},
-		{"sent as described", described(map[string]string{"note_title": "Ideas", MetaKeySentSeq: "7"}),
+		{"sent as described", described(map[string]string{MetaKeySentSeq: "7"}),
 			"Kitchen extension", "Kitchen extension", NamedByNamer, "Kitchen extension", 7, true, false, "Tiles and grout."},
-		{"described past what was sent", described(map[string]string{"note_title": "Ideas", MetaKeySentSeq: "5"}),
+		{"described past what was sent", described(map[string]string{MetaKeySentSeq: "5"}),
 			"Kitchen extension", "Kitchen extension", NamedByNamer, "Kitchen extension", 7, true, true, "Tiles and grout."},
-		{"named by hand and undescribed", map[string]string{"display_name": "Mine", MetaKeyNamedBy: "hand", "note_title": "Ideas"},
+		{"named by hand and undescribed", map[string]string{"display_name": "Mine", MetaKeyNamedBy: "hand"},
 			"Mine", "Mine", NamedByHand, "Mine", 0, true, true, ""},
-		{"named by its tablet", map[string]string{"display_name": "Kitchen extension", MetaKeyNamedBy: "tablet", "note_title": "November"},
-			"November", "November", NamedByTablet, "", 0, false, false, ""},
-		{"named by its tablet and described", described(map[string]string{MetaKeyNamedBy: "tablet", "note_title": "November"}),
+		{"named by hand over a tablet title", map[string]string{"display_name": "Mine", MetaKeyNamedBy: "hand", "note_title": "Ideas"},
+			"Mine", "Mine", NamedByHand, "Mine", 0, true, true, ""},
+		{"a tablet title with no mark under a name the namer gave", described(map[string]string{"note_title": "November"}),
+			"Kitchen extension", "Kitchen extension", NamedByNamer, "Kitchen extension", 7, true, true, "Tiles and grout."},
+		{"a tablet title marked by something else", described(map[string]string{"note_title": "November", "note_properties": `{"named-by":["typed"]}`}),
+			"Kitchen extension", "Kitchen extension", NamedByNamer, "Kitchen extension", 7, true, true, "Tiles and grout."},
+		{"a tablet title marked among other values", described(map[string]string{"note_title": "November", "note_properties": `{"named-by":["user","typed"]}`}),
+			"Kitchen extension", "Kitchen extension", NamedByNamer, "Kitchen extension", 7, true, true, "Tiles and grout."},
+		{"a tablet title marked as a person's over a name the namer gave", described(map[string]string{"note_title": "November", "note_properties": marked}),
+			"November", "November", NamedByTablet, "", 7, true, true, "Tiles and grout."},
+		{"a tablet title and a name by hand, described", described(map[string]string{MetaKeyNamedBy: "hand", "display_name": "Mine", "note_title": "November", "note_properties": marked}),
+			"Mine", "Mine", NamedByHand, "Mine", 7, true, true, "Tiles and grout."},
+		{"a diary with no title", described(map[string]string{"note_type": "diary"}),
+			"", UntitledNotebook, NamedByTablet, "", 7, true, true, "Tiles and grout."},
+		{"a diary with a title", described(map[string]string{"note_type": "diary", "note_title": "November"}),
 			"November", "November", NamedByTablet, "", 7, true, true, "Tiles and grout."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -109,16 +126,93 @@ func TestNotebookMeta_NamingAndDescription(t *testing.T) {
 		})
 	}
 	for _, tc := range []struct {
-		by              NamedBy
-		kept, renamable bool
+		by   NamedBy
+		kept bool
 	}{
-		{NamedByNamer, false, true},
-		{NamedByHand, true, true},
-		{NamedByTablet, true, false},
+		{NamedByNamer, false},
+		{NamedByHand, true},
+		{NamedByTablet, true},
 	} {
-		if tc.by.Kept() != tc.kept || tc.by.Renamable() != tc.renamable {
-			t.Errorf("%q: kept %t, renamable %t", tc.by, tc.by.Kept(), tc.by.Renamable())
+		if tc.by.Kept() != tc.kept {
+			t.Errorf("%q: kept %t", tc.by, tc.by.Kept())
 		}
+	}
+}
+
+// Only a diary refuses a person's name.
+func TestNotebookMeta_Renamable(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		meta NotebookMeta
+		want bool
+	}{
+		{"no .meta", nil, true},
+		{"named by the namer", NotebookMeta{"display_name": "Kitchen"}, true},
+		{"a tablet title", NotebookMeta{"note_title": "November"}, true},
+		{"named by hand", NotebookMeta{MetaKeyNamedBy: "hand"}, true},
+		{"a diary", NotebookMeta{"note_type": "diary"}, false},
+		{"a diary with a title", NotebookMeta{"note_type": "diary", "note_title": "November"}, false},
+	} {
+		if got := tc.meta.Renamable(); got != tc.want || NewNotebook(nil, tc.meta, nil).Renamable() != tc.want {
+			t.Errorf("%s: renamable %t, want %t", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A title from the tablet that is not blank, differs from the one held and which the facts mark
+// as a person's takes the name back from a person; the same title again, a blank one, one not
+// marked in the facts and facts of no title do not. The facts are laid over the .meta in every
+// case, and the .meta given is not changed.
+func TestNotebookMeta_Laid(t *testing.T) {
+	const marked = `{"named-by":["user"]}`
+	hand := func() NotebookMeta {
+		return NotebookMeta{MetaKeyNamedBy: "hand", "display_name": "Mine", "note_title": "Ideas", "note_pages": "1", "note_properties": marked}
+	}
+	for _, tc := range []struct {
+		name     string
+		meta     NotebookMeta
+		facts    map[string]string
+		wantBy   NamedBy
+		wantName string
+	}{
+		{"a changed marked title", hand(), map[string]string{"note_title": "Garden", "note_properties": marked}, NamedByTablet, "Garden"},
+		{"naming handed back", hand(), map[string]string{"note_title": "Untitled 06/12", "note_properties": `{}`}, NamedByNamer, "Untitled 06/12"},
+		{"the mark removed after its title changed", NotebookMeta{"note_title": "Untitled 06/12", "note_pages": "1", "note_properties": `{"named-by":["user"]}`},
+			map[string]string{"note_title": "Untitled 06/12", "note_properties": `{}`}, NamedByNamer, "Untitled 06/12"},
+		{"a changed title with no mark over one never marked", NotebookMeta{MetaKeyNamedBy: "hand", "display_name": "Mine", "note_title": "Ideas", "note_properties": `{}`},
+			map[string]string{"note_title": "Garden", "note_properties": `{}`}, NamedByHand, "Mine"},
+		{"a changed title with the mark only in the .meta", hand(), map[string]string{"note_title": "Garden"}, NamedByHand, "Mine"},
+		{"a changed title marked by something else", hand(), map[string]string{"note_title": "Garden", "note_properties": `{"named-by":["typed"]}`}, NamedByNamer, "Garden"},
+		{"the mark of a title that came before it", NotebookMeta{MetaKeyNamedBy: "hand", "display_name": "Mine", "note_title": "Garden", "note_properties": `{}`},
+			map[string]string{"note_title": "Garden", "note_properties": marked}, NamedByTablet, "Garden"},
+		{"the same marked title", hand(), map[string]string{"note_title": "Ideas", "note_pages": "2", "note_properties": marked}, NamedByHand, "Mine"},
+		{"a cleared title", hand(), map[string]string{"note_title": "", "note_properties": marked}, NamedByHand, "Mine"},
+		{"a blank marked title", hand(), map[string]string{"note_title": "  ", "note_properties": marked}, NamedByHand, "Mine"},
+		{"facts of no title", hand(), map[string]string{"note_pages": "2"}, NamedByHand, "Mine"},
+		{"a first marked title over a name by hand", NotebookMeta{MetaKeyNamedBy: "hand", "display_name": "Mine"},
+			map[string]string{"note_title": "Garden", "note_properties": marked}, NamedByTablet, "Garden"},
+		{"a changed marked title the namer's name was over", NotebookMeta{"display_name": "Kitchen", "note_title": "Ideas"},
+			map[string]string{"note_title": "Garden", "note_properties": marked}, NamedByTablet, "Garden"},
+		{"a changed title with no mark the namer's name is over", NotebookMeta{"display_name": "Kitchen", "note_title": "Ideas"},
+			map[string]string{"note_title": "Garden", "note_properties": `{}`}, NamedByNamer, "Kitchen"},
+		{"a cleared title the namer's name was under", NotebookMeta{"display_name": "Kitchen", "note_title": "Ideas", "note_properties": marked},
+			map[string]string{"note_title": "", "note_properties": `{}`}, NamedByNamer, "Kitchen"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			held := maps.Clone(tc.meta)
+			laid := tc.meta.Laid(tc.facts)
+			if laid.NamedBy() != tc.wantBy || laid.Name() != tc.wantName {
+				t.Errorf("named by %q as %q, want %q as %q", laid.NamedBy(), laid.Name(), tc.wantBy, tc.wantName)
+			}
+			for k, v := range tc.facts {
+				if laid[k] != v {
+					t.Errorf("%s = %q, want the fact %q", k, laid[k], v)
+				}
+			}
+			if !maps.Equal(held, tc.meta) {
+				t.Error("Laid changed the .meta it was given")
+			}
+		})
 	}
 }
 
@@ -142,8 +236,8 @@ func TestNotebookMeta_Lifted(t *testing.T) {
 	}
 }
 
-// A face read under another tablet title is called by that title unless Sieve
-// gave the notebook a name; its created time and synced seq read as its face
+// A face read under another tablet title is called by that title unless a person
+// named the notebook; its created time and synced seq read as its face
 // writes them, zero when it writes nothing readable.
 func TestNotebookMeta_TitledCreatedAndSynced(t *testing.T) {
 	for _, tc := range []struct {
@@ -156,7 +250,7 @@ func TestNotebookMeta_TitledCreatedAndSynced(t *testing.T) {
 		{"no .meta", nil, "Board", time.Time{}, 0},
 		{"never named", NotebookMeta{"note_title": "Ideas", "note_created": "2023-11-14T22:13:20Z", "note_synced_seq": "4"},
 			"Board", time.Date(2023, 11, 14, 22, 13, 20, 0, time.UTC), 4},
-		{"named", NotebookMeta{"display_name": "Mine", "note_title": "Ideas", "note_created": "", "note_synced_seq": "x"}, "Mine", time.Time{}, 0},
+		{"named by hand", NotebookMeta{"display_name": "Mine", MetaKeyNamedBy: "hand", "note_title": "Ideas", "note_created": "", "note_synced_seq": "x"}, "Mine", time.Time{}, 0},
 	} {
 		titled := tc.meta.Titled("Board")
 		if titled.Name() != tc.wantName || titled.Created() != tc.wantCreated || titled.SyncedSeq() != tc.wantSynced {
@@ -169,8 +263,8 @@ func TestNotebookMeta_TitledCreatedAndSynced(t *testing.T) {
 }
 
 // A notebook's facts are written as .meta values, every key for every notebook
-// but its source asset, written only when it has one; a diary's say its tablet
-// names it; and each reads back from its .meta as it was written.
+// but its source asset, written only when it has one, none saying who names
+// the notebook; and each reads back from its .meta as it was written.
 func TestNotebookFacts_MetaReadsBack(t *testing.T) {
 	ruled := &NotebookTemplate{ID: "ruled", Params: map[string]float64{"margin": 0.12, "spacing": 0.05}}
 	device := NotebookDevice{ID: "device-id", Name: "Note Air 2", Model: "ONYX NoteAir2"}
@@ -196,7 +290,7 @@ func TestNotebookFacts_MetaReadsBack(t *testing.T) {
 	}{
 		{"the diary golden", diary,
 			common(map[string]string{"note_title": "November", "note_synced_seq": "7", "note_type": "diary", "note_period": "2026-11",
-				"note_properties": `{"period":["2026-11"],"type":["diary"]}`, "note_named_by": "tablet",
+				"note_properties":   `{"period":["2026-11"],"type":["diary"]}`,
 				"note_source_asset": "sieve://" + notebookTestUUID + "/strokes.jsonl"})},
 		{"a period that is not a month", facts("Q4", 2, map[string][]string{"period": {"2026-Q4"}}),
 			common(map[string]string{"note_title": "Q4", "note_synced_seq": "2", "note_type": "", "note_period": "", "note_properties": `{"period":["2026-Q4"]}`})},
@@ -329,8 +423,8 @@ func TestNotebook_PagesAndFacts(t *testing.T) {
 	}
 }
 
-// A notebook's name is the one Sieve gave it over its tablet's title, a title
-// set since it was read included, and its summary is its description's.
+// A notebook's name is the one a person gave it, otherwise its tablet's title when
+// the tablet says a person typed it, otherwise the namer's, a title set since it was read included, and its summary is its description's.
 func TestNotebook_NameAndSummaryFromItsMeta(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -340,7 +434,10 @@ func TestNotebook_NameAndSummaryFromItsMeta(t *testing.T) {
 	}{
 		{"titled by its tablet", nil, "Ideas", "Ideas"},
 		{"untitled", nil, "", UntitledNotebook},
-		{"named", map[string]string{"display_name": "Kitchen"}, "Ideas", "Kitchen"},
+		{"named by hand over its tablet's title", map[string]string{"display_name": "Kitchen", "note_named_by": "hand", "note_title": "Ideas"}, "Ideas", "Kitchen"},
+		{"named by the namer and untitled", map[string]string{"display_name": "Kitchen"}, "", "Kitchen"},
+		{"a tablet title with no mark over the namer's name", map[string]string{"display_name": "Kitchen"}, "Ideas", "Kitchen"},
+		{"a tablet title marked as a person's over the namer's name", map[string]string{"display_name": "Kitchen", "note_properties": `{"named-by":["user"]}`}, "Ideas", "Ideas"},
 		{"its tablet's title as set over the one read", map[string]string{"note_title": "Old"}, "New", "New"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
