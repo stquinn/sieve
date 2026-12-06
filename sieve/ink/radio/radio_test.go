@@ -376,7 +376,7 @@ func TestEndableChannel(t *testing.T) {
 		name string
 		run  func(t *testing.T, fake *fakeChannel, ch *endableChannel)
 	}{
-		{"a live channel passes reads and writes through", func(t *testing.T, fake *fakeChannel, ch *endableChannel) {
+		{"a live channel passes reads, writes and calls through", func(t *testing.T, fake *fakeChannel, ch *endableChannel) {
 			fake.in, fake.room = []byte("ink"), 3
 			buf := make([]byte, 8)
 			if n, err := ch.Read(buf); n != 3 || err != nil {
@@ -385,14 +385,15 @@ func TestEndableChannel(t *testing.T) {
 			if n, err := ch.Write([]byte("abc")); n != 3 || err != nil {
 				t.Errorf("wrote %d, %v", n, err)
 			}
-			if err := ch.enter("statuses"); err != nil {
-				t.Errorf("enter: %v", err)
+			ran := false
+			if err := ch.do("statuses", func() { ran = true }); err != nil || !ran {
+				t.Errorf("do: ran %v, err %v", ran, err)
 			}
-			if fake.calls != 2 {
-				t.Errorf("native calls %d, want 2", fake.calls)
+			if fake.calls != 2 || fake.closes != 0 || ch.closed() {
+				t.Errorf("native calls %d, closes %d, want 2 and none", fake.calls, fake.closes)
 			}
 		}},
-		{"after an end nothing reaches the native channel", func(t *testing.T, fake *fakeChannel, ch *endableChannel) {
+		{"an end on the queue closes the native channel and nothing reaches it after", func(t *testing.T, fake *fakeChannel, ch *endableChannel) {
 			fake.in, fake.room = []byte("ink"), 3
 			ch.end(gone)
 			if _, err := ch.Read(make([]byte, 8)); !errors.Is(err, gone) {
@@ -401,30 +402,41 @@ func TestEndableChannel(t *testing.T) {
 			if _, err := ch.Write([]byte("x")); !errors.Is(err, gone) {
 				t.Errorf("write err %v", err)
 			}
-			if err := ch.enter("statuses"); !errors.Is(err, gone) {
-				t.Errorf("enter err %v", err)
+			ran := false
+			if err := ch.do("statuses", func() { ran = true }); !errors.Is(err, gone) || ran {
+				t.Errorf("do: ran %v, err %v", ran, err)
 			}
 			ch.Close()
-			if fake.calls != 0 || fake.closes != 0 {
-				t.Errorf("native calls %d, closes %d, want none", fake.calls, fake.closes)
+			if fake.calls != 0 || fake.closes != 1 || !ch.closed() {
+				t.Errorf("native calls %d, closes %d, want none and 1", fake.calls, fake.closes)
 			}
 		}},
-		{"the first end wins", func(t *testing.T, fake *fakeChannel, ch *endableChannel) {
+		{"a double report closes once and the first cause wins", func(t *testing.T, fake *fakeChannel, ch *endableChannel) {
 			ch.end(gone)
 			ch.end(io.EOF)
-			ch.Close()
 			if _, err := ch.Read(make([]byte, 1)); !errors.Is(err, gone) {
 				t.Errorf("read err %v", err)
 			}
+			if fake.closes != 1 {
+				t.Errorf("native closes %d, want 1", fake.closes)
+			}
 		}},
-		{"close ends the channel without closing the native one", func(t *testing.T, fake *fakeChannel, ch *endableChannel) {
+		{"a caller's close never closes the native channel; the queue's end does", func(t *testing.T, fake *fakeChannel, ch *endableChannel) {
 			ch.Close()
 			ch.Close()
 			if _, err := ch.Write([]byte("x")); !errors.Is(err, net.ErrClosed) {
 				t.Errorf("write err %v", err)
 			}
-			if fake.calls != 0 || fake.closes != 0 {
-				t.Errorf("native calls %d, closes %d, want none", fake.calls, fake.closes)
+			if fake.calls != 0 || fake.closes != 0 || ch.closed() {
+				t.Fatalf("native calls %d, closes %d, want none", fake.calls, fake.closes)
+			}
+			ch.end(gone)
+			ch.end(gone)
+			if _, err := ch.Read(make([]byte, 1)); !errors.Is(err, net.ErrClosed) {
+				t.Errorf("read err %v", err)
+			}
+			if fake.closes != 1 {
+				t.Errorf("native closes %d, want 1", fake.closes)
 			}
 		}},
 		{"an end on the queue fails a waiting read through the stream", func(t *testing.T, fake *fakeChannel, ch *endableChannel) {
@@ -437,8 +449,8 @@ func TestEndableChannel(t *testing.T) {
 				t.Errorf("err %v", got.err)
 			}
 			_ = r.stream.Close()
-			if fake.closes != 0 {
-				t.Errorf("native closes %d, want none", fake.closes)
+			if fake.closes != 1 {
+				t.Errorf("native closes %d, want 1", fake.closes)
 			}
 		}},
 	}
