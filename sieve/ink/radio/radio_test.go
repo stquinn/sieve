@@ -137,11 +137,13 @@ type fakeChannel struct {
 	out      []byte
 	writeErr error
 	closes   int
+	calls    int // Reads and Writes that reached it
 }
 
 func (f *fakeChannel) Read(p []byte) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls++
 	if len(f.in) > 0 {
 		n := copy(p, f.in)
 		f.in = f.in[n:]
@@ -153,6 +155,7 @@ func (f *fakeChannel) Read(p []byte) (int, error) {
 func (f *fakeChannel) Write(p []byte) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls++
 	if f.writeErr != nil {
 		return 0, f.writeErr
 	}
@@ -363,6 +366,98 @@ func TestBlockingStream(t *testing.T) {
 			rig := streamRig{t: t, fake: fake, stream: newBlockingStream(fake, tt.silence)}
 			defer rig.stream.Close()
 			tt.run(rig)
+		})
+	}
+}
+
+func TestEndableChannel(t *testing.T) {
+	gone := errors.New("companion disconnected")
+	tests := []struct {
+		name string
+		run  func(t *testing.T, fake *fakeChannel, ch *endableChannel)
+	}{
+		{"a live channel passes reads, writes and calls through", func(t *testing.T, fake *fakeChannel, ch *endableChannel) {
+			fake.in, fake.room = []byte("ink"), 3
+			buf := make([]byte, 8)
+			if n, err := ch.Read(buf); n != 3 || err != nil {
+				t.Errorf("read %d, %v", n, err)
+			}
+			if n, err := ch.Write([]byte("abc")); n != 3 || err != nil {
+				t.Errorf("wrote %d, %v", n, err)
+			}
+			ran := false
+			if err := ch.do("statuses", func() { ran = true }); err != nil || !ran {
+				t.Errorf("do: ran %v, err %v", ran, err)
+			}
+			if fake.calls != 2 || fake.closes != 0 || ch.closed() {
+				t.Errorf("native calls %d, closes %d, want 2 and none", fake.calls, fake.closes)
+			}
+		}},
+		{"an end on the queue closes the native channel and nothing reaches it after", func(t *testing.T, fake *fakeChannel, ch *endableChannel) {
+			fake.in, fake.room = []byte("ink"), 3
+			ch.end(gone)
+			if _, err := ch.Read(make([]byte, 8)); !errors.Is(err, gone) {
+				t.Errorf("read err %v", err)
+			}
+			if _, err := ch.Write([]byte("x")); !errors.Is(err, gone) {
+				t.Errorf("write err %v", err)
+			}
+			ran := false
+			if err := ch.do("statuses", func() { ran = true }); !errors.Is(err, gone) || ran {
+				t.Errorf("do: ran %v, err %v", ran, err)
+			}
+			ch.Close()
+			if fake.calls != 0 || fake.closes != 1 || !ch.closed() {
+				t.Errorf("native calls %d, closes %d, want none and 1", fake.calls, fake.closes)
+			}
+		}},
+		{"a double report closes once and the first cause wins", func(t *testing.T, fake *fakeChannel, ch *endableChannel) {
+			ch.end(gone)
+			ch.end(io.EOF)
+			if _, err := ch.Read(make([]byte, 1)); !errors.Is(err, gone) {
+				t.Errorf("read err %v", err)
+			}
+			if fake.closes != 1 {
+				t.Errorf("native closes %d, want 1", fake.closes)
+			}
+		}},
+		{"a caller's close never closes the native channel; the queue's end does", func(t *testing.T, fake *fakeChannel, ch *endableChannel) {
+			ch.Close()
+			ch.Close()
+			if _, err := ch.Write([]byte("x")); !errors.Is(err, net.ErrClosed) {
+				t.Errorf("write err %v", err)
+			}
+			if fake.calls != 0 || fake.closes != 0 || ch.closed() {
+				t.Fatalf("native calls %d, closes %d, want none", fake.calls, fake.closes)
+			}
+			ch.end(gone)
+			ch.end(gone)
+			if _, err := ch.Read(make([]byte, 1)); !errors.Is(err, net.ErrClosed) {
+				t.Errorf("read err %v", err)
+			}
+			if fake.closes != 1 {
+				t.Errorf("native closes %d, want 1", fake.closes)
+			}
+		}},
+		{"an end on the queue fails a waiting read through the stream", func(t *testing.T, fake *fakeChannel, ch *endableChannel) {
+			r := streamRig{t: t, fake: fake, stream: newBlockingStream(ch, 0)}
+			defer r.stream.Close()
+			done := r.background(30*time.Millisecond, func() (int, error) { return r.stream.Read(make([]byte, 8)) })
+			ch.end(gone)
+			r.stream.notify(true)
+			if got := r.outcome(done); !errors.Is(got.err, gone) {
+				t.Errorf("err %v", got.err)
+			}
+			_ = r.stream.Close()
+			if fake.closes != 1 {
+				t.Errorf("native closes %d, want 1", fake.closes)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &fakeChannel{}
+			tt.run(t, fake, newEndableChannel(fake))
 		})
 	}
 }

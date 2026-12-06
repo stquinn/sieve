@@ -6,6 +6,8 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"sieve/logger"
 )
 
 // errSilent is a Read that waited the whole silence limit and received nothing.
@@ -157,4 +159,105 @@ func (s *blockingStream) call(op func([]byte) (int, error), p []byte) (int, erro
 	s.calls.Lock()
 	defer s.calls.Unlock()
 	return op(p)
+}
+
+// nativeChannel is the platform's own byte channel under an endableChannel:
+// non-blocking Read and Write, with the same contract as pollable's, and a
+// Close that closes its streams.
+type nativeChannel interface {
+	Read(p []byte) (int, error)
+	Write(p []byte) (int, error)
+	Close()
+}
+
+// endableChannel is a pollable over a native channel whose streams are
+// serviced on a queue of their own, the queue that reports their end.
+//
+// The native channel's streams are closed on that queue, by the callback that
+// reports their end: end records the cause and closes the native channel, the
+// first time only. A caller's Close ends the channel and never reaches the
+// native close; whoever closes a live link locally has the platform drop the
+// connection, and the queue's report of that closes the streams.
+//
+// Once ended, no call reaches the native channel again: Read, Write and do
+// answer with the cause. A call into the native channel and the native close
+// exclude each other, so the queue never closes a stream a caller is inside;
+// the native calls never block, so end waits for at most one of them.
+//
+// Every call made into the native channel is logged at debug level before it
+// is made, and every one answered from the cause is logged as skipped, so
+// after a fault in native code the log's last line names the call in flight.
+type endableChannel struct {
+	native nativeChannel
+
+	mu       sync.Mutex
+	cause    error
+	isClosed bool // the native channel has been closed
+}
+
+func newEndableChannel(native nativeChannel) *endableChannel {
+	return &endableChannel{native: native}
+}
+
+// end is called on the queue that services the native channel, when it
+// reports the channel's end: it records cause, the first cause winning, and
+// closes the native channel if it is not already closed.
+func (c *endableChannel) end(cause error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cause == nil {
+		c.cause = cause
+	}
+	if c.isClosed {
+		return
+	}
+	c.isClosed = true
+	logger.Info("ink channel native close", "cause", cause)
+	c.native.Close()
+}
+
+// do runs call, which enters the native channel as op, unless the channel has
+// ended, when it returns the cause and call is not run.
+func (c *endableChannel) do(op string, call func()) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cause != nil {
+		logger.Debug("ink channel call skipped", "op", op, "cause", c.cause)
+		return c.cause
+	}
+	logger.Debug("ink channel call", "op", op)
+	call()
+	return nil
+}
+
+// closed reports whether the native channel has been closed.
+func (c *endableChannel) closed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.isClosed
+}
+
+func (c *endableChannel) Read(p []byte) (n int, err error) {
+	if cause := c.do("read", func() { n, err = c.native.Read(p) }); cause != nil {
+		return 0, cause
+	}
+	return n, err
+}
+
+func (c *endableChannel) Write(p []byte) (n int, err error) {
+	if cause := c.do("write", func() { n, err = c.native.Write(p) }); cause != nil {
+		return 0, cause
+	}
+	return n, err
+}
+
+// Close ends the channel with net.ErrClosed unless it had already ended. It
+// does not close the native channel.
+func (c *endableChannel) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cause == nil {
+		c.cause = net.ErrClosed
+	}
+	logger.Info("ink channel closed by sieve", "native_closed", c.isClosed)
 }
