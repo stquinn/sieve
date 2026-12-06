@@ -24,6 +24,9 @@ const (
 	connectPause    = 500 * time.Millisecond
 	gattLimit       = 10 * time.Second
 	channelLimit    = 15 * time.Second
+	// A peripheral Sieve released is reported disconnected within this, or its
+	// channel's streams are left open.
+	releaseLimit = 10 * time.Second
 
 	// A live companion sends something every 2 s, so this much silence is a dead link.
 	silenceLimit = 10 * time.Second
@@ -180,12 +183,20 @@ func (r *coreBluetoothRadio) connectOnce(ctx context.Context, d discovery) error
 	return err
 }
 
-// release drops the peripheral's delegate and its connection. It is safe to
-// call more than once.
+// release drops the peripheral's delegate and its connection. The session
+// stays known to the central delegate until CoreBluetooth reports the
+// peripheral disconnected, which closes its channel's streams on the queue;
+// if no report comes within releaseLimit, that is logged as a warning and the
+// streams are left open. It is safe to call more than once.
 func (r *coreBluetoothRadio) release(session *peripheralDelegate) {
 	session.peripheral.SetDelegate(nil)
+	r.central.release(session)
 	r.manager.CancelConnect(session.peripheral)
-	r.central.forget(session)
+	time.AfterFunc(releaseLimit, func() {
+		if session.streamsOpen() {
+			logger.Warn("ink channel streams left open: no disconnect after release", "peripheral", session.id, "after", releaseLimit)
+		}
+	})
 }
 
 // discovery is one advertisement of the ink service.
@@ -209,10 +220,16 @@ type centralDelegate struct {
 	connecting string             // the peripheral a connect attempt waits for
 	connected  mailbox[struct{}]  // non-nil while a connect attempt waits
 	session    *peripheralDelegate
+	// released are sessions Sieve has let go of whose disconnect has not yet
+	// been reported.
+	released map[*peripheralDelegate]struct{}
 }
 
 func newCentralDelegate() *centralDelegate {
-	return &centralDelegate{stateChanged: make(chan struct{}, 1)}
+	return &centralDelegate{
+		stateChanged: make(chan struct{}, 1),
+		released:     map[*peripheralDelegate]struct{}{},
+	}
 }
 
 func (c *centralDelegate) CentralManagerDidUpdateState(cmgr cbgo.CentralManager) {
@@ -250,12 +267,27 @@ func (c *centralDelegate) DidDisconnectPeripheral(_ cbgo.CentralManager, prph cb
 		cause = fmt.Errorf("companion disconnected: %w", newCoreBluetoothError(err))
 	}
 	c.answerConnect(prph, cause)
-	c.mu.Lock()
-	session := c.session
-	c.mu.Unlock()
-	if session != nil && session.id == id {
+	for _, session := range c.disconnect(id) {
 		session.disconnected(cause)
 	}
+}
+
+// disconnect returns the held and released sessions on the peripheral id, and
+// forgets the released ones.
+func (c *centralDelegate) disconnect(id string) []*peripheralDelegate {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var gone []*peripheralDelegate
+	if c.session != nil && c.session.id == id {
+		gone = append(gone, c.session)
+	}
+	for session := range c.released {
+		if session.id == id {
+			gone = append(gone, session)
+			delete(c.released, session)
+		}
+	}
+	return gone
 }
 
 func (c *centralDelegate) answerConnect(prph cbgo.Peripheral, err error) {
@@ -299,12 +331,15 @@ func (c *centralDelegate) hold(session *peripheralDelegate) {
 	c.session = session
 }
 
-func (c *centralDelegate) forget(session *peripheralDelegate) {
+// release stops holding session, and keeps it until its disconnect is
+// reported.
+func (c *centralDelegate) release(session *peripheralDelegate) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.session == session {
 		c.session = nil
 	}
+	c.released[session] = struct{}{}
 }
 
 func (c *centralDelegate) holding() bool {
@@ -399,8 +434,8 @@ func (p *peripheralDelegate) DidOpenL2CAPChannel(_ cbgo.Peripheral, ch cbgo.L2CA
 
 // streamEvents is the channel's event handler: it wakes the stream and
 // whoever waits for the streams to open, and never blocks. A stream that ends
-// or fails ends the channel before the stream is woken, so the woken Read or
-// Write does not enter the dying stream.
+// or fails ends the channel, closing both its streams, before the stream is
+// woken, so the woken Read or Write does not enter a closed stream.
 func (p *peripheralDelegate) streamEvents(channel *endableChannel, stream *blockingStream) func(cbgo.StreamEvent, bool) {
 	return func(event cbgo.StreamEvent, input bool) {
 		if ended := event & (cbgo.StreamEventErrorOccurred | cbgo.StreamEventEndEncountered); ended != 0 {
@@ -417,7 +452,8 @@ func (p *peripheralDelegate) streamEvents(channel *endableChannel, stream *block
 	}
 }
 
-// disconnected ends whatever waits on this peripheral with cause.
+// disconnected ends whatever waits on this peripheral with cause, and closes
+// its channel's streams. It is called on the queue.
 func (p *peripheralDelegate) disconnected(cause error) {
 	p.services.offer(struct{}{}, cause)
 	p.characteristics.offer(struct{}{}, cause)
@@ -502,6 +538,15 @@ func (p *peripheralDelegate) openChannel(ctx context.Context, psm uint16) (*bloc
 	return stream, nil
 }
 
+// streamsOpen reports whether the session opened a channel whose streams
+// have not been closed.
+func (p *peripheralDelegate) streamsOpen() bool {
+	p.mu.Lock()
+	channel := p.channel
+	p.mu.Unlock()
+	return channel != nil && !channel.closed()
+}
+
 func (p *peripheralDelegate) awaitStreams(ctx context.Context) error {
 	p.mu.Lock()
 	native, channel := p.native, p.channel
@@ -509,10 +554,10 @@ func (p *peripheralDelegate) awaitStreams(ctx context.Context) error {
 	timer := time.NewTimer(channelLimit)
 	defer timer.Stop()
 	for {
-		if err := channel.enter("statuses"); err != nil {
+		var in, out streamStatus
+		if err := channel.do("statuses", func() { in, out = native.statuses() }); err != nil {
 			return err
 		}
-		in, out := native.statuses()
 		if in.failed() || out.failed() {
 			return fmt.Errorf("input stream %s, output stream %s", in, out)
 		}
@@ -546,8 +591,8 @@ func (l *coreBluetoothLink) Elapsed() time.Duration      { return l.elapsed }
 
 // Close ends the channel, which unblocks any Read or Write, then drops the
 // peripheral's delegate and cancels its connection. It never closes the
-// channel's streams: CoreBluetooth ends them on its queue when the connection
-// goes. It is idempotent.
+// channel's streams: the disconnect CoreBluetooth reports on its queue does.
+// It is idempotent.
 func (l *coreBluetoothLink) Close() error {
 	l.closeOnce.Do(func() {
 		_ = l.stream.Close()
@@ -598,6 +643,12 @@ func (c coreBluetoothChannel) Write(p []byte) (int, error) {
 		}
 	}
 	return n, nil
+}
+
+// Close closes both streams, takes them off the queue and drops the event
+// handler. It is called only on the queue, by endableChannel.end.
+func (c coreBluetoothChannel) Close() {
+	c.ch.Close()
 }
 
 func (c coreBluetoothChannel) statuses() (input, output streamStatus) {
