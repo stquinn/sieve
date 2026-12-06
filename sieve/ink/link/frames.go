@@ -27,7 +27,7 @@ const (
 	frameLive      = 45
 	frameInk       = 46
 
-	protocolVersion = 1
+	protocolVersion = 2
 	nonceBytes      = 16
 	proofBytes      = 32
 )
@@ -207,10 +207,24 @@ const (
 	metaTermBytes    = 128
 )
 
+// Namer is who gave a META title, as META's namedBy carries it.
+type Namer string
+
+const (
+	// NamedByAI is a title the describer gave.
+	NamedByAI Namer = "ai"
+	// NamedByUser is a title a person gave in Sieve.
+	NamedByUser Namer = "user"
+)
+
+// ErrNamedByPairing is a Meta whose NamedBy is not empty exactly when its Title is, or is neither
+// NamedByAI nor NamedByUser. The companion drops such a META.
+var ErrNamedByPairing = errors.New("link: META namedBy must be ai or user exactly when the title is not empty")
+
 // Meta is META: this Sieve's description of a note the companion offered. The companion drops
 // it unless the note was offered on this connection, AsOfSeq is not past the note's head, and
 // Title is at most 512 bytes, Summary 4 KiB, and Keywords and Categories at most 64 terms of
-// 128 bytes.
+// 128 bytes, and NamedBy is NamedByAI or NamedByUser exactly when Title is not empty (Valid).
 type Meta struct {
 	Note       ID
 	Title      string
@@ -218,13 +232,29 @@ type Meta struct {
 	Categories []string
 	Summary    string
 	AsOfSeq    uint32
+	NamedBy    Namer
+}
+
+// Valid is nil when NamedBy is NamedByAI or NamedByUser and Title is not empty, or NamedBy and
+// Title are both empty, and ErrNamedByPairing otherwise.
+func (m Meta) Valid() error {
+	switch {
+	case m.Title == "" && m.NamedBy == "", m.Title != "" && (m.NamedBy == NamedByAI || m.NamedBy == NamedByUser):
+		return nil
+	}
+	return ErrNamedByPairing
 }
 
 // Truncated is m cut to fit the companion's limits: Title to 512 bytes and Summary to 4 KiB,
 // Keywords and Categories to their first 64 terms and each term to 128 bytes, every cut on a rune
-// boundary. What fits is unchanged.
+// boundary. What fits is unchanged. A Title cut to nothing takes its NamedBy with it, so the
+// pairing Valid asks for holds of the result when it held of m.
 func (m Meta) Truncated() Meta {
-	m.Title, m.Summary = m.cut(m.Title, metaTitleBytes), m.cut(m.Summary, metaSummaryBytes)
+	title := m.cut(m.Title, metaTitleBytes)
+	if title == "" && m.Title != "" {
+		m.NamedBy = ""
+	}
+	m.Title, m.Summary = title, m.cut(m.Summary, metaSummaryBytes)
 	m.Keywords, m.Categories = m.terms(m.Keywords), m.terms(m.Categories)
 	return m
 }
@@ -252,8 +282,12 @@ func (m Meta) cut(s string, n int) string {
 	return s[:n]
 }
 
+// encode is META's frame, ErrNamedByPairing when m is not Valid.
 func (m Meta) encode() ([]byte, error) {
-	return newFrame(frameMeta).id(m.Note).string(m.Title).strings(m.Keywords).strings(m.Categories).string(m.Summary).u32(m.AsOfSeq).finish()
+	if err := m.Valid(); err != nil {
+		return nil, err
+	}
+	return newFrame(frameMeta).id(m.Note).string(m.Title).strings(m.Keywords).strings(m.Categories).string(m.Summary).u32(m.AsOfSeq).string(string(m.NamedBy)).finish()
 }
 
 // helloFrame is HELLO: this Sieve's name, its nonce and its proof.

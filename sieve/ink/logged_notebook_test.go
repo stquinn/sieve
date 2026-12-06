@@ -49,7 +49,7 @@ func TestLoggedNotebook_FactsAndPagesThroughTheService(t *testing.T) {
 			logOf(header("November"), noteProperty("type", "diary"), noteProperty("period", "2026-11"), noteProperty("x.later", "a", "b"),
 				pageAdd(page(1), 0, nil, link.BoundsFixed), pageProperty(page(1), "name", "2026-11-20"), pageAdd(page(2), 1, nil, link.BoundsFixed)),
 			map[string]string{"note_title": "November", "note_created": "2023-11-14T22:13:20Z", "note_pages": "2", "note_whiteboard": "false", "note_device_id": aDevice.ID, "note_synced_seq": "7", "note_type": "diary",
-				"note_period": "2026-11", "note_named_by": "tablet", "note_properties": `{"period":["2026-11"],"type":["diary"],"x.later":["a","b"]}`}, 2, []string{"2026-11-20", ""},
+				"note_period": "2026-11", "note_properties": `{"period":["2026-11"],"type":["diary"],"x.later":["a","b"]}`}, 2, []string{"2026-11-20", ""},
 			map[string][]string{"type": {"diary"}, "period": {"2026-11"}, "x.later": {"a", "b"}}},
 		{"a period that is not a month", logOf(header("Q4"), noteProperty("period", "2026-Q4")),
 			map[string]string{"note_title": "Q4", "note_whiteboard": "false", "note_type": "", "note_period": "", "note_properties": `{"period":["2026-Q4"]}`}, 0, nil,
@@ -185,7 +185,7 @@ var (
 // goldenFaceKeys are the .meta keys a notebook was stored with while its content file held its
 // facts beside its pages.
 var goldenFaceKeys = []string{"note_title", "note_created", "note_pages", "note_device", "note_device_id", "note_source", "note_source_id",
-	"note_companion", "note_synced_seq", "note_whiteboard", "note_type", "note_period", "note_properties", domain.MetaKeyNamedBy}
+	"note_companion", "note_synced_seq", "note_whiteboard", "note_type", "note_period", "note_properties"}
 
 // notebookGolden is one shape of notebook, replicated from log with the pages of transcribe
 // transcribed in turn: the file under sieve/block/testdata/notebooks holding its content file, the
@@ -271,7 +271,7 @@ func TestLoggedNotebook_StoredAsItsGolden(t *testing.T) {
 			pageAdd(page(1), 0, nil, link.BoundsFixed), pageProperty(page(1), "name", "2026-11-20"), pageAdd(page(2), 1, nil, link.BoundsFixed),
 			pageProperty(page(2), "name", "2026-11-21")),
 			meta: goldenMeta("November", "7", "2", "false", map[string]string{"note_type": "diary", "note_period": "2026-11",
-				"note_properties": `{"period":["2026-11"],"type":["diary"]}`, "note_named_by": "tablet"})},
+				"note_properties": `{"period":["2026-11"],"type":["diary"]}`})},
 		{name: "whiteboard", log: logOf(header("Board"), pageAdd(page(1), 0, nil, link.BoundsUnbounded), strokeAdd(page(1), stroke(1), offSheet)),
 			meta: goldenMeta("Board", "3", "1", "true", nil)},
 		{name: "named-page", log: logOf(header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), pageProperty(page(1), "name", "Measurements"),

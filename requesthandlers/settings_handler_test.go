@@ -771,7 +771,7 @@ func TestInkFragment_RendersEachState(t *testing.T) {
 // every synced note, diary chunks too, are there however the item is shown.
 func TestInkSidebar_RendersEachState(t *testing.T) {
 	h, _ := newTestSettingsHandler(t)
-	diaryChunk := ink.SyncedNote{UUID: "n-diary", Name: "November", Pages: 2, Deletion: ink.DeleteReturns, NamedBy: ink.NamedByTablet, Type: "diary", Period: "2026-11"}
+	diaryChunk := ink.SyncedNote{UUID: "n-diary", Name: "November", Pages: 2, Deletion: ink.DeleteReturns, NamedBy: ink.NamedByTablet, NameFixed: true, Type: "diary", Period: "2026-11"}
 	notes := []ink.SyncedNote{{UUID: "n-ideas", Name: "Ideas", Title: "Untitled 05/11", Pages: 2, Deletion: ink.DeleteReturns}, {UUID: "n-board", Pages: 1, Whiteboard: true, Absent: true, Deletion: ink.DeleteLast}}
 	live := ink.LiveStatus{Present: true, UUID: "v-live", Device: "Note Air 2", Note: "n-ideas", NoteTitle: "Ideas"}
 	waiting := ink.LiveStatus{Present: true, UUID: "v-live", Waiting: true}
@@ -801,8 +801,7 @@ func TestInkSidebar_RendersEachState(t *testing.T) {
 			[]string{`data-ink-note="n-diary"`, "November", "No synced notebooks yet"}},
 		{"a name its tablet gives", ink.Status{Enabled: true, Notes: []ink.SyncedNote{{UUID: "n-named", Name: "Named", Pages: 2, Deletion: ink.DeleteReturns, NamedBy: ink.NamedByTablet}}}, expanded,
 			[]string{`data-ink-note="n-named"
-  data-ctx-name-fixed="true"
-  data-ctx-id="n-named"`}, nil},
+  data-ctx-id="n-named"`}, []string{"data-ctx-name-fixed"}},
 		{"collapsed while live", ink.Status{Enabled: true, Notes: notes, Live: live}, collapsed,
 			append([]string{"data-ink-live-dot"}, row...), []string{`data-ink-live="live"`, "data-ink-note"}},
 		{"collapsed while waiting", ink.Status{Enabled: true, Notes: notes, Live: waiting}, collapsed,
@@ -874,7 +873,7 @@ func TestDiarySidebar_RendersEachState(t *testing.T) {
 	h, _ := newTestSettingsHandler(t)
 	chunk := func(uuid, device, period string) ink.SyncedNote {
 		return ink.SyncedNote{UUID: uuid, Name: "Diary " + uuid, Pages: 3, Type: "diary", Period: period, DeviceID: device,
-			Device: "Device " + device, NamedBy: ink.NamedByTablet, Deletion: ink.DeleteRefused}
+			Device: "Device " + device, NamedBy: ink.NamedByTablet, NameFixed: true, Deletion: ink.DeleteRefused}
 	}
 	nov, oct, nameless := chunk("d-nov", "air", "2026-11"), chunk("d-oct", "air", "2026-10"), chunk("d-bad", "air", "")
 	sep := chunk("d-sep", "tab", "2026-09")

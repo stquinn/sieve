@@ -307,40 +307,59 @@ func TestNoteNamer_NameNowNamesANoteAtOnce(t *testing.T) {
 }
 
 // A name given by hand is kept, by the namer and by NameNow alike, while they keep the summary and
-// keywords current; cleared, the note is called by its tablet's title until the namer, finding it
-// undescribed, names it again once it has settled.
+// keywords current; cleared, the note is called by its tablet's title, which the namer then keeps
+// when the tablet marks it a person's, and otherwise the namer, finding it undescribed, names it
+// again once it has settled.
 func TestNoteNamer_KeepsANameGivenByHandUntilItIsCleared(t *testing.T) {
-	rig := newNamerRig(t, inkLog()...)
-	if err := rig.svc.Rename(rig.uuid(), "  My kitchen  "); err != nil {
-		t.Fatal(err)
-	}
-	named := func(name, summary, seq string) {
-		t.Helper()
-		meta := rig.meta()
-		d, _, _ := meta.Description()
-		if meta.Titled("Ideas").Name() != name || d.Summary != summary || meta["note_meta_seq"] != seq {
-			t.Errorf("named %q, summary %q, of seq %q; want %q, %q, %q", meta.Titled("Ideas").Name(), d.Summary, meta["note_meta_seq"], name, summary, seq)
-		}
-	}
-	named("My kitchen", "", "")
-	rig.settled(testSettle)
-	named("My kitchen", kitchen.Summary, "6")
+	for _, tc := range []struct {
+		name      string
+		log       []link.Record
+		cleared   string
+		renamed   string
+		clearedBy NamedBy
+		// seq is the seq of the log's last record, the one a description is of.
+		seq string
+	}{
+		{"a title with no mark", inkLog(), "Ideas", "Kitchen, again", NamedByNamer, "6"},
+		{"a title marked as a person's", userTitledLog(), "Ideas", "Ideas", NamedByTablet, "7"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newNamerRig(t, tc.log...)
+			if err := rig.svc.Rename(rig.uuid(), "  My kitchen  "); err != nil {
+				t.Fatal(err)
+			}
+			named := func(name, summary, seq string) {
+				t.Helper()
+				meta := rig.meta()
+				d, _, _ := meta.Description()
+				if meta.Name() != name || d.Summary != summary || meta["note_meta_seq"] != seq {
+					t.Errorf("named %q, summary %q, of seq %q; want %q, %q, %q", meta.Name(), d.Summary, meta["note_meta_seq"], name, summary, seq)
+				}
+			}
+			named("My kitchen", "", "")
+			rig.settled(testSettle)
+			named("My kitchen", kitchen.Summary, tc.seq)
 
-	rig.describer.set(func(d *fakeDescriber) { d.answer = domain.NoteMetadata{Title: "Kitchen, again", Summary: "Revised."} })
-	if err := rig.nameNow(); err != nil {
-		t.Fatal(err)
-	}
-	named("My kitchen", "Revised.", "6")
+			rig.describer.set(func(d *fakeDescriber) { d.answer = domain.NoteMetadata{Title: "Kitchen, again", Summary: "Revised."} })
+			if err := rig.nameNow(); err != nil {
+				t.Fatal(err)
+			}
+			named("My kitchen", "Revised.", tc.seq)
 
-	if err := rig.svc.Rename(rig.uuid(), ""); err != nil {
-		t.Fatal(err)
+			if err := rig.svc.Rename(rig.uuid(), ""); err != nil {
+				t.Fatal(err)
+			}
+			if by := rig.meta().NamedBy(); by != tc.clearedBy {
+				t.Errorf("cleared, named by %q, want %q", by, tc.clearedBy)
+			}
+			named(tc.cleared, "Revised.", "")
+			rig.settled(0)
+			if calls := rig.describer.calls(); len(calls) != 3 {
+				t.Errorf("described %d times, want 3", len(calls))
+			}
+			named(tc.renamed, "Revised.", tc.seq)
+		})
 	}
-	named("Ideas", "Revised.", "")
-	rig.settled(0)
-	if calls := rig.describer.calls(); len(calls) != 3 {
-		t.Errorf("described %d times, want 3", len(calls))
-	}
-	named("Kitchen, again", "Revised.", "6")
 }
 
 // A diary keeps its tablet's title, by the namer and by NameNow alike, while they keep its summary

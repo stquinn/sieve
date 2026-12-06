@@ -565,7 +565,7 @@ func TestFollowOpensTheLiveNote(t *testing.T) {
 // and after Run has returned it is ErrNotRunning and nothing is written.
 func TestSendMetaReachesTheCompanionOnlyWhileTheSessionRuns(t *testing.T) {
 	h := newHarness(t, vectorRecords)
-	meta := Meta{vectorNote, strings.Repeat("t", 600), []string{"k", "budget, rough"}, []string{"Work"}, "A line.", 6}
+	meta := Meta{vectorNote, strings.Repeat("t", 600), []string{"k", "budget, rough"}, []string{"Work"}, "A line.", 6, NamedByUser}
 	unstarted := NewSession(&bytes.Buffer{}, testKey, NewMemoryReplicas(), newRecorder(), Plan{})
 	if err := unstarted.SendMeta(meta); !errors.Is(err, ErrNotRunning) {
 		t.Errorf("before the handshake: %v", err)
@@ -581,7 +581,7 @@ func TestSendMetaReachesTheCompanionOnlyWhileTheSessionRuns(t *testing.T) {
 	case got := <-h.companion.Metas:
 		want := meta.Truncated()
 		if got.Note != vectorNote || got.Title != want.Title || len(got.Title) != 512 || !slices.Equal(got.Keywords, meta.Keywords) ||
-			!slices.Equal(got.Categories, meta.Categories) || got.Summary != meta.Summary || got.AsOfSeq != 6 {
+			!slices.Equal(got.Categories, meta.Categories) || got.Summary != meta.Summary || got.AsOfSeq != 6 || got.NamedBy != NamedByUser {
 			t.Errorf("the companion received %+v", got)
 		}
 	case <-time.After(5 * time.Second):
@@ -618,9 +618,12 @@ func TestMetaTruncatedFitsTheCompanionsLimits(t *testing.T) {
 			Meta{Keywords: []string{strings.Repeat("k", 127), "short"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.in.Title != "" {
+				tc.in.NamedBy, tc.want.NamedBy = NamedByAI, NamedByAI
+			}
 			got := tc.in.Truncated()
 			if got.Title != tc.want.Title || got.Summary != tc.want.Summary || !slices.Equal(got.Keywords, tc.want.Keywords) ||
-				!slices.Equal(got.Categories, tc.want.Categories) {
+				!slices.Equal(got.Categories, tc.want.Categories) || got.NamedBy != tc.want.NamedBy {
 				t.Errorf("Truncated = %+v", got)
 			}
 			if _, err := got.encode(); err != nil {
@@ -628,6 +631,66 @@ func TestMetaTruncatedFitsTheCompanionsLimits(t *testing.T) {
 			}
 		})
 	}
+}
+
+// META is valid when namedBy is ai or user exactly when the title is not empty; Sieve sends no other,
+// and a companion drops one it receives without dropping the link.
+func TestMetaNamedByPairsWithTheTitle(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   Meta
+		ok   bool
+	}{
+		{"ai title", Meta{Title: "T", NamedBy: NamedByAI}, true},
+		{"user title", Meta{Title: "T", NamedBy: NamedByUser}, true},
+		{"untitled", Meta{}, true},
+		{"title with none", Meta{Title: "T"}, false},
+		{"none with a title", Meta{Title: "T", NamedBy: ""}, false},
+		{"a mark on no title", Meta{NamedBy: NamedByAI}, false},
+		{"another word", Meta{Title: "T", NamedBy: "AI"}, false},
+		{"hand", Meta{Title: "T", NamedBy: "hand"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.in.Valid(); (err == nil) != tc.ok {
+				t.Errorf("Valid = %v, want ok %t", err, tc.ok)
+			}
+			if _, err := tc.in.encode(); (err == nil) != tc.ok {
+				t.Errorf("encode = %v, want ok %t", err, tc.ok)
+			}
+			if err := tc.in.Truncated().Valid(); (err == nil) != tc.ok {
+				t.Errorf("Truncated().Valid = %v, want ok %t", err, tc.ok)
+			}
+		})
+	}
+}
+
+// A META in the version 1 layout is a malformed frame and a META that breaks the namedBy rule is
+// dropped; the link stays up in the second case, and the next valid META is received.
+func TestScriptedCompanionDropsAMetaBreakingTheNamedByRule(t *testing.T) {
+	h := newHarness(t, vectorRecords)
+	obs := newRecorder()
+	s, ended, link := h.start(testKey, Plan{List: true, Follow: true}, obs)
+	<-obs.notes
+	bad := newFrame(frameMeta).id(vectorNote).string("Title").strings(nil).strings(nil).string("").u32(6).string("hand").b
+	if err := s.stream.writeIf(func() bool { return true }, bad); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SendMeta(Meta{Note: vectorNote, Title: "T", AsOfSeq: 6, NamedBy: NamedByUser}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-h.companion.Metas:
+		if got.Title != "T" || got.NamedBy != NamedByUser {
+			t.Errorf("the companion received %+v", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the link did not survive a META that broke the namedBy rule")
+	}
+	if got := h.companion.ReceivedMetas(); len(got) != 1 {
+		t.Errorf("the companion kept %d METAs, want 1", len(got))
+	}
+	link.Close()
+	_ = h.end(ended)
 }
 
 // An OPEN-NOTE sent while the session runs carries the page asked for and is answered by the LIVE

@@ -124,8 +124,9 @@ func (s *NotebookService) Load(uuid string) (*domain.Notebook, error) {
 // Save writes nb's pages as its content file and its .meta, bumping the version
 // and writing a snapshot where the notebook's category keeps history
 // (domain.DigitalInk keeps none). The .meta written is the notebook's .meta as
-// stored now, migrated, with the facts nb set (domain.Notebook.SetFacts) and the
-// counts of its pages laid over it: what a SaveMeta wrote after nb was loaded is
+// stored now, migrated, with the facts nb set (domain.Notebook.SetFacts, as
+// domain.NotebookMeta.Laid lays them: a changed title takes the name back for the
+// tablet) and the counts of its pages laid over it: what a SaveMeta wrote after nb was loaded is
 // kept, and nb's own .meta gives only the version it was loaded at. It returns
 // the new notebook; nb is stale. store.ErrStaleStorable is surfaced. The
 // listener hears it unless it wrote nothing.
@@ -157,7 +158,7 @@ func (s *NotebookService) save(nb *domain.Notebook) (*domain.Notebook, notebookW
 		}
 		meta["version"] = ms.Meta()["version"]
 	}
-	maps.Copy(meta, nb.FactsSet())
+	meta = domain.NotebookMeta(meta).Laid(nb.FactsSet())
 	maps.Copy(meta, nb.PageCounts())
 	ms.SetMeta(meta)
 	ms.SetBody(body)
@@ -349,7 +350,7 @@ func (s *NotebookService) saveMeta(uuid string, edit func(domain.DocumentMeta)) 
 
 // Describe keeps d as the description of notebook uuid as its tablet's log stood
 // at seq, in its .meta alone, as SaveMeta writes, keeping its name when who
-// names it is Kept (domain.NamedBy.Kept). It returns the notebook as stored after
+// names it is Kept (domain.NamedBy.Kept: a person or its tablet). It returns the notebook as stored after
 // the write.
 func (s *NotebookService) Describe(uuid string, d domain.NoteMetadata, seq uint32) (*domain.Notebook, error) {
 	return s.SaveMeta(uuid, func(m domain.DocumentMeta) {
@@ -359,8 +360,8 @@ func (s *NotebookService) Describe(uuid string, d domain.NoteMetadata, seq uint3
 
 // Rename gives notebook uuid name, trimmed, by hand, in its .meta alone, as SaveMeta
 // writes: a description then keeps it, and it is sent to the tablet again. A
-// blank name hands naming back: the notebook is called by its tablet's title and
-// holds a description of no seq, so it is described when next due, and what is
+// blank name hands naming back: the notebook is called by its tablet's title, when
+// that is marked a person's, and holds a description of no seq, so it is described when next due, and what is
 // next described is sent. It returns the notebook as stored after the write.
 func (s *NotebookService) Rename(uuid, name string) (*domain.Notebook, error) {
 	name = strings.TrimSpace(name)

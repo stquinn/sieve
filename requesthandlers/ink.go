@@ -105,7 +105,7 @@ type inkNoteItem struct {
 	Unreadable bool
 	// DeleteRefused is why Delete is refused now, "" when it is allowed.
 	DeleteRefused string
-	// NameFixed is the note not Renamable: its tablet names it.
+	// NameFixed is the note a person may not rename (ink.SyncedNote.NameFixed).
 	NameFixed bool
 	// Diary is the note being a diary chunk.
 	Diary bool
@@ -360,7 +360,7 @@ func (it *inkNoteItem) show(n ink.SyncedNote, active string, depth int) {
 		refused = inkDeleteRefused
 	}
 	*it = inkNoteItem{UUID: n.UUID, Title: title, Pages: n.Pages, Active: n.UUID == active, Whiteboard: n.Whiteboard,
-		Absent: n.Absent, Unreadable: n.Unreadable, DeleteRefused: refused, NameFixed: !n.NamedBy.Renamable(), Diary: n.DiaryChunk(), Depth: depth}
+		Absent: n.Absent, Unreadable: n.Unreadable, DeleteRefused: refused, NameFixed: n.NameFixed, Diary: n.DiaryChunk(), Depth: depth}
 }
 
 // showChunk fills the item with the diary chunk n as a row at depth shows it: named by its period

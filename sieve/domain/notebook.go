@@ -39,9 +39,8 @@ const notebookNilPage = "00000000-0000-0000-0000-000000000000"
 // notebookDiaryType is the type property of a diary chunk, which its tablet names.
 const notebookDiaryType = "diary"
 
-// NamedBy is who gives a notebook the name it is called by, as its .meta
-// MetaKeyNamedBy holds it: the namer, from its pages, unless a person or its
-// tablet does.
+// NamedBy is who gives a notebook the name it is called by: the namer, from its
+// pages, unless a person or its tablet does (NotebookMeta.NamedBy).
 type NamedBy string
 
 const (
@@ -51,15 +50,19 @@ const (
 	// NamedByHand is a notebook a person named, its name their display_name.
 	NamedByHand NamedBy = MetaNamedByHand
 	// NamedByTablet is a notebook called by the title its tablet wrote, which has
-	// no display_name.
+	// no display_name used; a diary is always one.
 	NamedByTablet NamedBy = "tablet"
 )
 
 // Kept is whether the namer keeps the notebook's name and describes only the rest.
 func (n NamedBy) Kept() bool { return n != NamedByNamer }
 
-// Renamable is whether a person may name the notebook.
-func (n NamedBy) Renamable() bool { return n != NamedByTablet }
+// notebookTitledProperty is the note property by which a tablet says who chose
+// its title, and notebookTitledByUser its value when a person did.
+const (
+	notebookTitledProperty = "named-by"
+	notebookTitledByUser   = "user"
+)
 
 // NotebookMeta is a notebook as its .meta alone shows it, read without parsing
 // its content file: its facts (NotebookFacts), what it is called, who named it,
@@ -67,15 +70,57 @@ func (n NamedBy) Renamable() bool { return n != NamedByTablet }
 // the map is the .meta it was given.
 type NotebookMeta map[string]string
 
-// Name is what the notebook is called wherever it is shown: the name Sieve gave
-// it, when there is one, otherwise the title its tablet wrote.
+// Name is what the notebook is called wherever it is shown: its display_name when
+// a person or the namer names it, otherwise the title its tablet wrote.
 func (m NotebookMeta) Name() string { return m.name(m[metaKeyNoteTitle]) }
 
 // Called is Name, or UntitledNotebook when that is blank.
 func (m NotebookMeta) Called() string { return m.called(m[metaKeyNoteTitle]) }
 
-// NamedBy is who gives the notebook its name.
-func (m NotebookMeta) NamedBy() NamedBy { return NamedBy(m[MetaKeyNamedBy]) }
+// NamedBy is who gives the notebook its name, read from what it holds: a person
+// when its note_named_by is MetaNamedByHand; otherwise its tablet when it is a
+// diary or has a title a person typed (TitledByUser); otherwise the namer.
+func (m NotebookMeta) NamedBy() NamedBy {
+	switch {
+	case m[MetaKeyNamedBy] == MetaNamedByHand:
+		return NamedByHand
+	case m.Diary() || m.TitledByUser() && strings.TrimSpace(m[metaKeyNoteTitle]) != "":
+		return NamedByTablet
+	}
+	return NamedByNamer
+}
+
+// Diary is whether the notebook is a chunk of a diary, its type property.
+func (m NotebookMeta) Diary() bool { return m.Type() == notebookDiaryType }
+
+// Renamable is whether a person may name the notebook: it is not a diary.
+func (m NotebookMeta) Renamable() bool { return !m.Diary() }
+
+// Laid is m with facts, .meta values such as NotebookFacts.Meta writes, laid
+// over it, as a copy. What a person does to the notebook's name on its tablet
+// takes the name back from a person who named it in Sieve, removing the hand mark
+// and display_name: a title that is not blank, is marked a person's in the facts
+// and is new to m (it differs from m's, or m's is not marked), and the mark
+// removed from a title m holds marked, which hands naming back. A title and its
+// mark may so arrive in either order, in one save or two. Facts of no
+// properties say nothing of the mark.
+func (m NotebookMeta) Laid(facts map[string]string) NotebookMeta {
+	laid := maps.Clone(m)
+	if laid == nil {
+		laid = NotebookMeta{}
+	}
+	title, set := facts[metaKeyNoteTitle]
+	marked := NotebookMeta(facts).TitledByUser()
+	_, told := facts[metaKeyNoteProperties]
+	typed := set && marked && strings.TrimSpace(title) != "" && (title != m[metaKeyNoteTitle] || !m.TitledByUser())
+	handedBack := told && !marked && m.TitledByUser()
+	if (typed || handedBack) && m[MetaKeyNamedBy] == MetaNamedByHand {
+		delete(laid, MetaKeyNamedBy)
+		delete(laid, "display_name")
+	}
+	maps.Copy(laid, facts)
+	return laid
+}
 
 // Description is the description the .meta holds and the seq of the tablet's log
 // it is of, its Title the name Sieve gave the notebook; false when it is of no
@@ -170,6 +215,13 @@ func (m NotebookMeta) Properties() map[string][]string {
 // Type is its type property, note_type; "" when it has not exactly one.
 func (m NotebookMeta) Type() string { return m[metaKeyNoteType] }
 
+// TitledByUser is whether its tablet says a person chose its title: the named-by
+// property holds exactly the one value "hand".
+func (m NotebookMeta) TitledByUser() bool {
+	values := m.Properties()[notebookTitledProperty]
+	return len(values) == 1 && values[0] == notebookTitledByUser
+}
+
 // Period is its period property when that is a YYYY-MM month, note_period;
 // "" otherwise.
 func (m NotebookMeta) Period() string { return m[metaKeyNotePeriod] }
@@ -243,7 +295,7 @@ func (m NotebookMeta) called(tablet string) string {
 }
 
 // given is the name Sieve gave the notebook, its display_name; "" when there is
-// none or the notebook is NamedByTablet.
+// none or its tablet names the notebook.
 func (m NotebookMeta) given() string {
 	if given := m["display_name"]; given != "null" && m.NamedBy() != NamedByTablet {
 		return given
@@ -323,10 +375,10 @@ func (n *Notebook) Meta() DocumentMeta {
 }
 
 // SetFacts lays facts, .meta values such as NotebookFacts.Meta writes, over the
-// notebook's .meta, key by key. The change is local until
+// notebook's .meta (NotebookMeta.Laid). The change is local until
 // NotebookService.Update or Save writes the .meta.
 func (n *Notebook) SetFacts(facts map[string]string) {
-	maps.Copy(n.meta, facts)
+	n.meta = NotebookMeta(n.meta).Laid(facts)
 	maps.Copy(n.set, facts)
 }
 
@@ -352,6 +404,9 @@ func (n *Notebook) Summary() string { return NotebookMeta(n.meta).Summary() }
 
 // NamedBy is who gives the notebook its name (NotebookMeta.NamedBy).
 func (n *Notebook) NamedBy() NamedBy { return NotebookMeta(n.meta).NamedBy() }
+
+// Renamable is whether a person may name the notebook (NotebookMeta.Renamable).
+func (n *Notebook) Renamable() bool { return NotebookMeta(n.meta).Renamable() }
 
 // Description is the description its .meta holds (NotebookMeta.Description).
 func (n *Notebook) Description() (NoteMetadata, uint32, bool) {

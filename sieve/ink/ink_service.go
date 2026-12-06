@@ -176,6 +176,8 @@ type SyncedNote struct {
 	Unreadable bool
 	// NamedBy is who gives the note its name.
 	NamedBy NamedBy
+	// NameFixed is the note a person may not rename: a diary chunk, which its tablet names.
+	NameFixed bool
 	// Type is the note's type property, diary for a chunk of a diary; "" when it has none.
 	Type string
 	// Period is the note's period property when it is a YYYY-MM month, otherwise "".
@@ -810,7 +812,7 @@ func (s *InkService) keepDescription(uuid string, seq uint32, d domain.NoteMetad
 // current and never its name, and the name is sent to the tablet as a description is. A blank name
 // hands naming back to the namer, which names the note when it is next due; meanwhile it is called
 // by its tablet's title. A name longer than MaxNameBytes is ErrNameTooLong; a note that is not
-// Renamable is ErrNamedByTablet; a uuid that names no notebook is ErrNoSuchPage.
+// Renamable (a diary) is ErrNamedByTablet; a uuid that names no notebook is ErrNoSuchPage.
 func (s *InkService) Rename(uuid, name string) error {
 	name = strings.TrimSpace(name)
 	if len(name) > MaxNameBytes {
@@ -820,7 +822,7 @@ func (s *InkService) Rename(uuid, name string) error {
 	if err != nil {
 		return err
 	}
-	if !nb.NamedBy().Renamable() {
+	if !nb.Renamable() {
 		return fmt.Errorf("%w: %s", ErrNamedByTablet, uuid)
 	}
 	if err := s.writeNoteMeta(uuid, func(nbs *services.NotebookService) (*domain.Notebook, error) {
@@ -842,11 +844,17 @@ func (s *InkService) Rename(uuid, name string) error {
 // takes its name, the Live view is told when it mirrors the note, and its description is sent to
 // the tablet as sendDescription sends it.
 func (s *InkService) metaChanged(uuid string) {
+	s.showName(uuid)
+	s.view.noteChanged(uuid)
+	s.sendDescription(uuid)
+}
+
+// showName gives every session tab of notebook uuid the name it is called by now, which a sync
+// of its tablet's title may have changed.
+func (s *InkService) showName(uuid string) {
 	if _, err := s.settings.RenameTabs(uuid, s.noteName(uuid)); err != nil {
 		logger.Error("ink: renaming a named note's tabs", "container", uuid, "err", err.Error())
 	}
-	s.view.noteChanged(uuid)
-	s.sendDescription(uuid)
 }
 
 // writeNoteMeta makes write, a write of the .meta of notebook uuid alone through the notebook
@@ -866,10 +874,11 @@ func (s *InkService) writeNoteMeta(uuid string, write func(*services.NotebookSer
 }
 
 // sendDescription sends META of notebook uuid, and records the seq sent, when the session running
-// now is with the tablet the note came from, that tablet listed the note on this connection, and
+// now is with the tablet the note came from, that tablet offered the note on this connection, and
 // the note's stored description is unsent (domain.NotebookMeta.Unsent) and not
-// past the head the tablet listed. META carries the description's fields, its title the name Sieve
-// gave the note, empty for one NamedByTablet, and its seq, and nothing else.
+// past the head the tablet is known to hold (sessionRun.knownHead). META carries the description's fields, its title the name Sieve
+// gave the note, empty for one NamedByTablet, its namedBy (link.NamedByUser for a name a person
+// gave, link.NamedByAI for the describer's, empty with an empty title), and its seq, and nothing else.
 func (s *InkService) sendDescription(uuid string) {
 	s.sending.Lock()
 	defer s.sending.Unlock()
@@ -892,10 +901,16 @@ func (s *InkService) sendDescription(uuid string) {
 	if run == nil || run.session == nil || run.link.Identity() != meta.Companion() {
 		return
 	}
-	if head, listed := run.listedHead(note); !listed || seq > head {
+	if head, offered := run.knownHead(note); !offered || seq > head {
 		return
 	}
 	m := link.Meta{Note: note, Title: d.Title, Keywords: d.Keywords, Categories: d.Categories, Summary: d.Summary, AsOfSeq: seq}
+	if m.Title != "" {
+		m.NamedBy = link.NamedByAI
+		if meta.NamedBy() == domain.NamedByHand {
+			m.NamedBy = link.NamedByUser
+		}
+	}
 	if err := run.session.SendMeta(m); err != nil {
 		logger.Info("ink: a note's description was not sent", "container", uuid, "err", err.Error())
 		return
@@ -1196,7 +1211,7 @@ func (s *InkService) synced(open []SyncedNote) ([]SyncedNote, []Companion) {
 	s.mu.Unlock()
 	notes := make([]SyncedNote, 0, len(byUUID))
 	for uuid, n := range byUUID {
-		n.Name, n.NamedBy = found[uuid].Titled(n.Title).Name(), found[uuid].NamedBy()
+		n.Name, n.NamedBy, n.NameFixed = found[uuid].Titled(n.Title).Name(), found[uuid].Titled(n.Title).NamedBy(), !found[uuid].Renamable()
 		n.Deletion = run.deletion(found[uuid])
 		n.Unreadable = unreadable[uuid]
 		if listed, ok := offered[n.Companion]; ok {
@@ -1250,6 +1265,9 @@ type sessionRun struct {
 	// named are the notes LIVE named on this connection, which the companion offers as it offers
 	// what it listed.
 	named map[link.ID]bool
+	// heard is the highest seq of each note the companion answered an OPEN at or sent a record
+	// of on this connection.
+	heard map[link.ID]uint32
 
 	connected bool
 	// pending are the notes the catch-up has still to bring to their heads.
@@ -1346,6 +1364,29 @@ func (r *sessionRun) name(note link.ID) {
 	}
 }
 
+// knownHead is the highest seq the companion is known, on this connection, to hold of note: the
+// head it listed it at, the head it answered an OPEN with or the last record it sent, whichever
+// is highest. It is false when the companion has not offered the note on this connection: it
+// neither listed it, nor named it by LIVE, nor sent anything of it. It may be called from any
+// goroutine.
+func (r *sessionRun) knownHead(note link.ID) (uint32, bool) {
+	r.listedMu.Lock()
+	defer r.listedMu.Unlock()
+	listed, isListed := r.listed[note]
+	heard, isHeard := r.heard[note]
+	return max(listed, heard), isListed || isHeard || r.named[note]
+}
+
+// hear records that the companion holds note to seq at least.
+func (r *sessionRun) hear(note link.ID, seq uint32) {
+	r.listedMu.Lock()
+	defer r.listedMu.Unlock()
+	if r.heard == nil {
+		r.heard = map[link.ID]uint32{}
+	}
+	r.heard[note] = max(r.heard[note], seq)
+}
+
 // listedHead is the head the companion listed note at on this connection; false when it did not
 // list the note. It may be called from any goroutine.
 func (r *sessionRun) listedHead(note link.ID) (uint32, bool) {
@@ -1374,6 +1415,7 @@ func (r *sessionRun) describe(note link.ID) (string, string) {
 
 // Opened is a HEAD: a note behind what the companion holds is being synced.
 func (r *sessionRun) Opened(note link.ID, head, have uint32) {
+	r.hear(note, head)
 	r.jobs.begin(note, head, have)
 	if r.pending[note] && r.started.IsZero() {
 		r.started, r.from = time.Now(), r.received.n.Load()
@@ -1383,6 +1425,7 @@ func (r *sessionRun) Opened(note link.ID, head, have uint32) {
 // Committed is a record appended to the note's replica: while the replica follows it is heard as
 // committed at once; while it catches up it is heard when the catch-up is published (Done).
 func (r *sessionRun) Committed(note link.ID, rec link.Record) {
+	r.hear(note, rec.Seq)
 	uuid, err := r.replicas.UUID(note)
 	if err != nil {
 		logger.Warn("ink: finding a committed note's container", "note", note.String(), "err", err.Error())
@@ -1403,6 +1446,7 @@ func (r *sessionRun) Committed(note link.ID, rec link.Record) {
 	r.svc.publish(func(l Listener) { l.RecordCommitted(uuid, note, rec) })
 	structural := rec.Op != link.OpStrokeAdd && rec.Op != link.OpStrokeRemove
 	if structural {
+		r.svc.showName(uuid)
 		r.svc.view.noteChanged(uuid)
 	}
 	if len(r.pending) > 0 || structural {
@@ -1446,6 +1490,7 @@ func (r *sessionRun) published(note link.ID) {
 		}
 	}
 	if structural {
+		r.svc.showName(uuid)
 		r.svc.view.noteChanged(uuid)
 		r.svc.invalidateSoon()
 	}

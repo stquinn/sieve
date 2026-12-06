@@ -195,10 +195,18 @@ order, and a page's changes raised by the session re-inspect it.
   rename or a template moves nothing.
 - **`InkService.Rename`** is a name given by hand (Rename… on the notebook menus,
   `POST /api/ink/notes/{uuid}/rename`, `.meta` `note_named_by: hand`). The namer and `NameNow` keep
-  it while describing the rest; it is sent as `META` as the AI's is. A blank one hands naming back.
-- **A note whose `type` is `diary`** is named by its tablet (`note_named_by: tablet`, `NamedBy`):
-  described as the rest are, its `META` title empty, Rename refused (`ErrNamedByTablet`) and not
-  offered.
+  it while describing the rest; it is sent as `META` as the AI's is, its `namedBy` `user` where the AI's is `ai`, every time. A blank one hands naming back.
+- **Who names a note** is read from what its `.meta` holds (`NotebookMeta.NamedBy`): a person when
+  `note_named_by` is `hand`; otherwise its tablet when its `type` is `diary`, or its `named-by`
+  property is `user` (`NotebookMeta.TitledByUser`) and its `note_title` is not blank; otherwise the
+  namer. A title with no mark does not name a note: the tablet writes `Untitled dd/MM` for every new
+  one. A tablet-named note is described as the rest are, its `META` title and `namedBy` empty, and its name is
+  `note_title`. What a person does to the name on the tablet takes it back from a person who
+  named the note in Sieve (`NotebookMeta.Laid`, applied wherever facts are laid over a `.meta`,
+  reading the mark from the facts): a marked title new to the note, and the mark removed, which
+  hands naming back to the namer. Only a diary refuses Rename (`ErrNamedByTablet`) and is not offered it. A sync
+  that moves a name shows it as `metaChanged` does: open tabs (`showName`), the Live view and the
+  listing.
 
 ## 9. Transcripts
 

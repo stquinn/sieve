@@ -121,6 +121,7 @@ Properties:
 |---|---|---|
 | note | `type` | one value. `diary`. Absent: a notebook or a whiteboard, told apart by its page bounds as before. Set, if at all, before the note's first stroke, and never changed. |
 | note | `period` | one value, the calendar period the chunk covers, as an ISO 8601 year and month: `2026-11`. No other form is written; a reader treats any other value as a key it does not know. Periods order as text. |
+| note | `named-by` | one value. `user`: a person chose the note's title on the companion. The companion writes it when a person types over the offered name of a new note, and before the `note-header` of a rename. A rename to a blank name hands naming back: the companion writes a `note-header` titled `Untitled dd/MM` of the day the note began, then this property with no values. Absent: the title is the one the note was offered. A diary chunk never has it. Sieve names a note by its title only when this is `user`. |
 | page | `name` | one value: the page's name. Absent: the page is shown by its 1-based number. Names need not be unique within a note. |
 
 - A device has one diary: the set of notes with `type` = `diary` whose `note-header` carries the same
@@ -367,12 +368,21 @@ The log's attrs are replication's to write, the page attrs Sieve's; every writer
   (its name), `summary`, `tags` (its keywords, a comma within one written as `;`), `note_keywords`
   and `note_categories` (JSON arrays of strings, as described), `note_meta_seq` (the `seq` the
   description is of), `note_meta_sent_seq` (the `seq` of the description last sent as `META`) and
-  `note_named_by`, who names the note when Sieve's describer does not: `hand` for a name a person
-  gave, kept as `display_name` and sent as `META` `title`; `tablet` for a diary chunk, which its
-  facts write on every save of one, has no `display_name`, is sent with an empty `title` and is not
-  renamed. Absent, the describer names it. Either way the describer still writes the rest.
-  `note_title` stays what the tablet wrote. A note is shown by `display_name` when it has one and is
-  not named by its tablet, otherwise by `note_title`.
+  `note_named_by`, whose only written value is `hand`, for a name a person gave, kept as
+  `display_name` and sent as `META` `title`. Who names a note is read from what its `.meta` holds,
+  in this order: a person when `note_named_by` is `hand`; otherwise its tablet when it is a diary
+  chunk (`note_type` `diary`), or its `named-by` property is `user` and its `note_title` is not blank;
+  otherwise the describer. A title with no `named-by` mark, such as the `Untitled dd/MM` the tablet
+  writes for a new note, does not name the note: the describer does, as for a note written before
+  the tablet marked titles. A note named by its tablet is shown by `note_title`, has no
+  `display_name` read, and is sent with an empty `title`. Either way the describer still writes the
+  rest. `note_title` stays what the tablet wrote. What a person does to the name on the companion takes it back from
+  a person who named the note in Sieve, removing `note_named_by` and `display_name`: a title that
+  is not blank, is marked `named-by` `user` and is new (it differs from the one held, or the one
+  held was not marked), and the mark removed, which hands naming back to the describer. The title
+  and its mark may arrive in either order. The same marked title again, as a template change sends
+  it, and an unmarked title over one never marked do not. Only a diary chunk is not renamed in Sieve; any other note is renamed by hand, and a
+  blank rename hands naming back to the tablet's title when it is marked, otherwise to the describer.
 - **Transcript.** A page is transcribed when the reader asks and, while `ink.auto_transcribe` is on
   (the default) and an AI is configured, without being asked when it is due: when its note settles, a page written on since
   and one waiting to be transcribed again, and a page the reader stays on. Its transcript is kept in its
@@ -498,7 +508,7 @@ count + strings; a seq is u32, at most 2³¹−1. Everything after `OK` is seale
 
 | type | name | direction | fields |
 |---|---|---|---|
-| 32 | CHALLENGE | C→S, clear | `version` u8 (1), `cNonce` 16 |
+| 32 | CHALLENGE | C→S, clear | `version` u8 (2), `cNonce` 16 |
 | 33 | HELLO | S→C, clear | `sieveId` string, `sNonce` 16, `proof` 32 |
 | 34 | OK | C→S, clear | `proof` 32 |
 | 35 | REFUSE | C→S | note id (nil if none), `reason` string; clear only answering HELLO |
@@ -509,7 +519,7 @@ count + strings; a seq is u32, at most 2³¹−1. Everything after `OK` is seale
 | 40 | OP | C→S | note id, the record's log frame (§4.4) |
 | 41 | ACK | S→C | note id, `seq` u32 |
 | 42 | DONE | C→S | note id |
-| 43 | META | S→C | note id, `title` string, `keywords` list, `categories` list, `summary` string, `asOfSeq` u32 |
+| 43 | META | S→C | note id, `title` string, `keywords` list, `categories` list, `summary` string, `asOfSeq` u32, `namedBy` string |
 | 44 | OPEN-NOTE | S→C | note id, page id; a nil page id = the companion's own choice of page |
 | 45 | LIVE | C→S | note id, page id; both nil = no note live |
 | 46 | INK | C→S | one or more whole §4.3 records |
@@ -538,9 +548,19 @@ length: `OPEN-NOTE` is always 1 + 16 + 16 bytes, and one carrying a note id alon
 - A Sieve ignores `OP` and `DONE` of a note between sending `OPEN` and receiving its `HEAD` or
   `REFUSE`.
 - `NOTES.title` is the log header's title. A title one Sieve gave is never sent to another.
+- A companion may send `NOTES` unasked when a note changes outside the live one, as when it is
+  renamed or moved. A Sieve takes it as it takes the answer to `LIST`.
 - `META`: title at most 512 bytes, summary 4 KiB, at most 64 terms of 128 bytes. It is dropped if
   the note was not offered on this connection, over limit, past the known head, or the Sieve's
-  tick is off. An older `asOfSeq` does not replace a newer one.
+  tick is off, or if it breaks the `namedBy` rule. An older `asOfSeq` does not replace a newer one.
+- `META.namedBy` is `ai` (the describer's name) or `user` (a name a person gave in Sieve), exactly
+  and case-sensitively, and is empty exactly when `title` is empty. `user` is the same word as the
+  note property `named-by`'s value: it means a person, on whichever side. A `META` that breaks the
+  rule (another word, a title with none, none with a title) is dropped and the link stays up, as one
+  over its limits is; a frame of the wrong length drops the link, as any malformed frame does. The
+  companion keeps one description per Sieve, the latest, so a Sieve sends `user` for as long as a
+  person's name stands there. A note its companion names, and a diary, is described with an empty
+  title and an empty `namedBy`.
 
 ## 8. Rendering
 
