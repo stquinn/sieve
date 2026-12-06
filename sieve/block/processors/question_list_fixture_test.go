@@ -247,7 +247,7 @@ func TestShowcase_EmbedsAsWellFormedMarkdown(t *testing.T) {
 
 	const want = "### Compare these accounts of the retry policy.\n" +
 		"\n" +
-		"```go\n" +
+		"````go\n" +
 		"func retry() {\n" +
 		"    // the RFC writes it as:\n" +
 		"    // ```go\n" +
@@ -255,7 +255,7 @@ func TestShowcase_EmbedsAsWellFormedMarkdown(t *testing.T) {
 		"    // ```\n" +
 		"    backoff(2)\n" +
 		"}\n" +
-		"```\n" +
+		"````\n" +
 		"\n" +
 		"```log\n" +
 		"2026-08-27 11:04:02 WARN  retry attempt 3 after 4000ms\n" +

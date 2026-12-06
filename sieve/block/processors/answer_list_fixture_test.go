@@ -40,6 +40,17 @@ const answerShowcaseBody = "The third attempt never ran — the connection pool 
 	"Reference: Retry RFC §4\n\n\n" +
 	"Raise the pool ceiling before touching the backoff policy."
 
+// answerShowcaseEmbed is the answer slot as document markdown: every element
+// through its own kind's MarkdownRepresentation. It differs from
+// answerShowcaseBody where a kind's markdown is not what a model is told of it:
+// the code element, which holds a fence, is fenced one backtick longer, and the
+// reference is a link to what it names.
+var answerShowcaseEmbed = strings.NewReplacer(
+	"```go\nfunc backoff", "````go\nfunc backoff",
+	"ceiling)\n}\n```\n\n", "ceiling)\n}\n````\n\n",
+	"Reference: Retry RFC §4\n\n\n", "[Retry RFC §4](sieve://0198c1a0-ffff-7000-8000-0000000000ff/0198c1a0-ffff-7000-8000-000000000010)\n\n",
+).Replace(answerShowcaseBody)
+
 // loadAnswerShowcase returns the note's markdown and the shadow the load path
 // builds from it — deserialize plus the whole migrator pipeline, exactly as
 // opening the note in the app does.
@@ -117,7 +128,8 @@ func TestAnswerShowcase_RendersEveryKindIntoTheThreadEntry(t *testing.T) {
 
 // "Embed in Document" and the markdown export are ONE function, and a
 // multi-block answer goes through it whole: the question titles the exchange,
-// every answer element renders under it in list order.
+// every answer element renders under it in list order, each as its own kind's
+// markdown.
 func TestAnswerShowcase_EmbedsTheWholeAnswer(t *testing.T) {
 	registerShowcaseKinds(t)
 	_, shadow := loadAnswerShowcase(t)
@@ -130,7 +142,7 @@ func TestAnswerShowcase_EmbedsTheWholeAnswer(t *testing.T) {
 		}
 	}
 
-	want := "### Why did the retry loop give up before the ceiling?\n\n" + answerShowcaseBody
+	want := "### Why did the retry loop give up before the ceiling?\n\n" + answerShowcaseEmbed
 	if got := p.MarkdownRepresentation(ask, answerShowcaseUUID); got != want {
 		t.Errorf("embed moved:\n got: %q\nwant: %q", got, want)
 	}

@@ -711,7 +711,7 @@ func (p *AIBlockProcessor) settle(result any, b *domain.SieveBlock) {
 func (p *AIBlockProcessor) MarkdownRepresentation(blk domain.SieveBlock, uuid string) string {
 	status, _ := blk.Attrs["status"].(string)
 	doc := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: uuid}}
-	answer := p.answerText(blk, doc)
+	answer := p.elementsMarkdown(p.answerElements(blk), uuid)
 	if status != block.BlockStatusComplete || answer == "" {
 		return ""
 	}
@@ -722,11 +722,23 @@ func (p *AIBlockProcessor) MarkdownRepresentation(blk domain.SieveBlock, uuid st
 	if heading != "" {
 		parts = append(parts, "### "+heading)
 	}
-	if body := strings.TrimSpace(p.questionText(rest, doc)); body != "" {
+	if body := p.elementsMarkdown(rest, uuid); body != "" {
 		parts = append(parts, body)
 	}
 	parts = append(parts, p.embedAttachments(q.attachments)...)
 	return strings.Join(append(parts, answer), "\n\n")
+}
+
+// elementsMarkdown is els as document markdown: each as its own kind's
+// MarkdownRepresentation (block.Registry.Markdown), in order. It is what a
+// reader is given; what a model is told of the same elements is their contexts
+// (questionText, answerText).
+func (p *AIBlockProcessor) elementsMarkdown(els []*domain.SieveBlock, uuid string) string {
+	blocks := make([]domain.SieveBlock, len(els))
+	for i, el := range els {
+		blocks[i] = *el
+	}
+	return block.GlobalRegistry().Markdown(uuid, blocks, nil, nil)
 }
 
 // embedAttachments renders each attached document as one markdown link, in list
