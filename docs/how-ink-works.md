@@ -20,13 +20,19 @@ for the page, hears the notebook's feed for its strokes and the pen, and pans an
 ### The macOS channel and its threads
 
 On macOS the L2CAP channel's streams live on cbgo's one serial queue, which also delivers every
-CoreBluetooth callback. A disconnect, or a stream that ends or fails, is reported on that queue and
-ends the channel (`endableChannel.end`) before any waiting `Read` or `Write` is woken; from then on
-no Go thread calls into the channel's streams, and a `Close` from Go ends the channel and cancels
-the connection but never closes the streams, which CoreBluetooth ends on its queue. Each queue event
-is logged at info; each call a Go thread makes into the streams (`read`, `write`, `statuses`) is
-logged at debug before it is made, so with debug on the log's last lines name the call in flight
-when a native fault ends the process.
+CoreBluetooth callback. **The channel's streams are closed on the queue that services them, by the
+callback that reports their end**: a disconnect (`DidDisconnectPeripheral`), or a stream that ends
+or fails, ends the channel (`endableChannel.end`) and closes its streams (`cb_l2cap_close`) in that
+callback, once, however many reports come, before any waiting `Read` or `Write` is woken. From then
+on no Go thread calls into the streams. A `Close` from Go never closes them: it ends the channel
+and cancels the connection, and the session stays known to the central delegate until the
+disconnect that cancel causes is reported, which closes the streams as above. If no disconnect
+comes within ten seconds, `ink channel streams left open` is logged at warn with the peripheral.
+A Go call into the streams and the close on the queue exclude each other, so the queue never closes
+a stream a Go thread is inside. Each queue event is logged at info, the close as `ink channel
+native close`; each call a Go thread makes into the streams (`read`, `write`, `statuses`) is logged
+at debug before it is made, and one answered from the ended cause as `ink channel call skipped`,
+so with debug on the log's last lines name the call in flight when a native fault ends the process.
 
 ## 2. InkService
 
