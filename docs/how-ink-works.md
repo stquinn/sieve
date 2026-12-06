@@ -17,6 +17,17 @@ for the page, hears the notebook's feed for its strokes and the pen, and pans an
 | `sieve/ink/link/` | The replication protocol of `docs/ink-contract.md` over any `io.ReadWriter`: pairing key and proofs, sealed frames, records and their codecs, live feed, `Session`, `ScriptedCompanion` for tests. Imports no Sieve or Bluetooth package; pins SieveInk's vectors file (`vectors_test.go`). |
 | `sieve/ink/radio/` | `Radio.Dial` → `Link`: Bluetooth per platform, a TCP radio for development and tests. The only package that imports Bluetooth, pinned by its import-walk test (`imports_test.go`). |
 
+### The macOS channel and its threads
+
+On macOS the L2CAP channel's streams live on cbgo's one serial queue, which also delivers every
+CoreBluetooth callback. A disconnect, or a stream that ends or fails, is reported on that queue and
+ends the channel (`endableChannel.end`) before any waiting `Read` or `Write` is woken; from then on
+no Go thread calls into the channel's streams, and a `Close` from Go ends the channel and cancels
+the connection but never closes the streams, which CoreBluetooth ends on its queue. Each queue event
+is logged at info; each call a Go thread makes into the streams (`read`, `write`, `statuses`) is
+logged at debug before it is made, so with debug on the log's last lines name the call in flight
+when a native fault ends the process.
+
 ## 2. InkService
 
 `InkService` = dial → replicate → follow. It holds the link state and its listeners, the
