@@ -137,11 +137,13 @@ type fakeChannel struct {
 	out      []byte
 	writeErr error
 	closes   int
+	calls    int // Reads and Writes that reached it
 }
 
 func (f *fakeChannel) Read(p []byte) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls++
 	if len(f.in) > 0 {
 		n := copy(p, f.in)
 		f.in = f.in[n:]
@@ -153,6 +155,7 @@ func (f *fakeChannel) Read(p []byte) (int, error) {
 func (f *fakeChannel) Write(p []byte) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls++
 	if f.writeErr != nil {
 		return 0, f.writeErr
 	}
@@ -363,6 +366,86 @@ func TestBlockingStream(t *testing.T) {
 			rig := streamRig{t: t, fake: fake, stream: newBlockingStream(fake, tt.silence)}
 			defer rig.stream.Close()
 			tt.run(rig)
+		})
+	}
+}
+
+func TestEndableChannel(t *testing.T) {
+	gone := errors.New("companion disconnected")
+	tests := []struct {
+		name string
+		run  func(t *testing.T, fake *fakeChannel, ch *endableChannel)
+	}{
+		{"a live channel passes reads and writes through", func(t *testing.T, fake *fakeChannel, ch *endableChannel) {
+			fake.in, fake.room = []byte("ink"), 3
+			buf := make([]byte, 8)
+			if n, err := ch.Read(buf); n != 3 || err != nil {
+				t.Errorf("read %d, %v", n, err)
+			}
+			if n, err := ch.Write([]byte("abc")); n != 3 || err != nil {
+				t.Errorf("wrote %d, %v", n, err)
+			}
+			if err := ch.enter("statuses"); err != nil {
+				t.Errorf("enter: %v", err)
+			}
+			if fake.calls != 2 {
+				t.Errorf("native calls %d, want 2", fake.calls)
+			}
+		}},
+		{"after an end nothing reaches the native channel", func(t *testing.T, fake *fakeChannel, ch *endableChannel) {
+			fake.in, fake.room = []byte("ink"), 3
+			ch.end(gone)
+			if _, err := ch.Read(make([]byte, 8)); !errors.Is(err, gone) {
+				t.Errorf("read err %v", err)
+			}
+			if _, err := ch.Write([]byte("x")); !errors.Is(err, gone) {
+				t.Errorf("write err %v", err)
+			}
+			if err := ch.enter("statuses"); !errors.Is(err, gone) {
+				t.Errorf("enter err %v", err)
+			}
+			ch.Close()
+			if fake.calls != 0 || fake.closes != 0 {
+				t.Errorf("native calls %d, closes %d, want none", fake.calls, fake.closes)
+			}
+		}},
+		{"the first end wins", func(t *testing.T, fake *fakeChannel, ch *endableChannel) {
+			ch.end(gone)
+			ch.end(io.EOF)
+			ch.Close()
+			if _, err := ch.Read(make([]byte, 1)); !errors.Is(err, gone) {
+				t.Errorf("read err %v", err)
+			}
+		}},
+		{"close ends the channel without closing the native one", func(t *testing.T, fake *fakeChannel, ch *endableChannel) {
+			ch.Close()
+			ch.Close()
+			if _, err := ch.Write([]byte("x")); !errors.Is(err, net.ErrClosed) {
+				t.Errorf("write err %v", err)
+			}
+			if fake.calls != 0 || fake.closes != 0 {
+				t.Errorf("native calls %d, closes %d, want none", fake.calls, fake.closes)
+			}
+		}},
+		{"an end on the queue fails a waiting read through the stream", func(t *testing.T, fake *fakeChannel, ch *endableChannel) {
+			r := streamRig{t: t, fake: fake, stream: newBlockingStream(ch, 0)}
+			defer r.stream.Close()
+			done := r.background(30*time.Millisecond, func() (int, error) { return r.stream.Read(make([]byte, 8)) })
+			ch.end(gone)
+			r.stream.notify(true)
+			if got := r.outcome(done); !errors.Is(got.err, gone) {
+				t.Errorf("err %v", got.err)
+			}
+			_ = r.stream.Close()
+			if fake.closes != 0 {
+				t.Errorf("native closes %d, want none", fake.closes)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &fakeChannel{}
+			tt.run(t, fake, newEndableChannel(fake))
 		})
 	}
 }
