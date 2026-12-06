@@ -63,12 +63,14 @@ func (ss *StateService) loadThemeOverride(name string) []byte {
 }
 
 // LoadSession returns the current session. If no session exists in the Store
-// yet, sensible defaults are returned.
+// yet, sensible defaults are returned. The session returned is the caller's own
+// (domain.Session.Clone): changing its tabs changes nothing held here until it
+// is saved.
 func (ss *StateService) LoadSession() domain.Session {
 	ss.mu.RLock()
 	if ss.cachedSession != nil {
 		defer ss.mu.RUnlock()
-		return *ss.cachedSession
+		return ss.cachedSession.Clone()
 	}
 	ss.mu.RUnlock()
 
@@ -76,24 +78,22 @@ func (ss *StateService) LoadSession() domain.Session {
 	defer ss.mu.Unlock()
 
 	if ss.cachedSession != nil {
-		return *ss.cachedSession
+		return ss.cachedSession.Clone()
 	}
 
-	s, err := ss.st.Load(domain.State, "session.json")
-	if err != nil {
-		parsed := domain.ParseSession(nil)
-		ss.cachedSession = &parsed
-		return parsed
+	parsed := domain.ParseSession(nil)
+	if s, err := ss.st.Load(domain.State, "session.json"); err == nil {
+		parsed = domain.ParseSession(s.Body())
 	}
-	parsed := domain.ParseSession(s.Body())
 	ss.cachedSession = &parsed
-	return parsed
+	return parsed.Clone()
 }
 
 // SaveSession persists session to the Store, replacing any existing session.
 func (ss *StateService) SaveSession(session domain.Session) error {
+	held := session.Clone()
 	ss.mu.Lock()
-	ss.cachedSession = &session
+	ss.cachedSession = &held
 	ss.mu.Unlock()
 
 	data, err := session.Marshal()

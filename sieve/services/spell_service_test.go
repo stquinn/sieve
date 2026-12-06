@@ -167,6 +167,9 @@ func TestSpellService_Suggest(t *testing.T) {
 // scheduled it, and a change that makes it a per-word second fails here rather
 // than in a document that goes quiet.
 func TestSpellService_SuggestIsFastEnoughToRunPerMisspelling(t *testing.T) {
+	if raceDetector {
+		t.Skip("the budget is for a production build; the race detector slows Suggest several times over")
+	}
 	const budget = 50 * time.Millisecond
 	for _, word := range []string{"helllo", "recomend", "teh", "occurrance", "xqzjvwk"} {
 		start := time.Now()

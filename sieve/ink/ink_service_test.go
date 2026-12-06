@@ -498,7 +498,7 @@ func TestInkService_ADroppedLinkIsRedialledAndResumesFromTheCursor(t *testing.T)
 	rig.stopPromptly()
 	c := rig.expectHeld(records)
 	if !rig.jobs.seenLine("queued Syncing ") || !rig.jobs.seenLine("active Syncing ", "in "+c.UUID(), fmt.Sprintf("/%d", len(records))) {
-		t.Errorf("no sync job queued and then active with its progress: %q", rig.jobs.shown)
+		t.Errorf("no sync job queued and then active with its progress: %q", rig.jobs.all())
 	}
 	if open := rig.jobs.open(); len(open) != 0 {
 		t.Errorf("jobs open after the sessions: %q", open)
@@ -515,7 +515,7 @@ func TestInkService_ALinkEndingMidCatchUpFinishesEveryJob(t *testing.T) {
 	rig.start()
 	waitFor(t, func() bool { return rig.radio.dials.Load() >= 2 })
 	if !rig.jobs.seenLine("active Syncing ", "in ", fmt.Sprintf("/%d", len(records))) {
-		t.Errorf("no sync job active with its progress: %q", rig.jobs.shown)
+		t.Errorf("no sync job active with its progress: %q", rig.jobs.all())
 	}
 	if open := rig.jobs.open(); len(open) != 0 {
 		t.Errorf("jobs open after the link ended: %q", open)
@@ -930,7 +930,7 @@ func TestInkService_ARewoundReplicaIsHeardAsARestartedLog(t *testing.T) {
 		t.Errorf("heard %v, want the set-aside and the new log each heard as a restart", heard.heard())
 	}
 	if !rig.jobs.seenLine("active Repairing ") || len(rig.jobs.open()) != 0 {
-		t.Errorf("the refill was not a repair job that ended: %q", rig.jobs.shown)
+		t.Errorf("the refill was not a repair job that ended: %q", rig.jobs.all())
 	}
 }
 
@@ -1003,7 +1003,7 @@ func TestInkService_AnOpenNoteFindingItsLogShortHasItRewoundAndRefilled(t *testi
 			}
 			rig.expectAside(rig.expectHeld(records), damaged)
 			if !rig.jobs.seenLine("active Repairing ", fmt.Sprintf("%d/%d", d.good, len(records))) {
-				t.Errorf("the refill was no repair job from %d: %q", d.good, rig.jobs.shown)
+				t.Errorf("the refill was no repair job from %d: %q", d.good, rig.jobs.all())
 			}
 		})
 	}
@@ -1049,10 +1049,10 @@ func TestInkService_ResyncSyncsANoteAgainFromItsFirstRecord(t *testing.T) {
 	}
 	rig.expectAside(rig.expectHeld(records), jsonlOf(t, records))
 	if !rig.jobs.seenLine("queued Resyncing ") || !rig.jobs.seenLine("active Resyncing ", "in "+c.UUID()) || len(rig.jobs.open()) != 0 {
-		t.Errorf("the Resync was not a job that ended: %q", rig.jobs.shown)
+		t.Errorf("the Resync was not a job that ended: %q", rig.jobs.all())
 	}
 	if rig.jobs.seenLine("Resyncing a notebook") {
-		t.Errorf("the note lost its name while it was synced again: %q", rig.jobs.shown)
+		t.Errorf("the note lost its name while it was synced again: %q", rig.jobs.all())
 	}
 }
 

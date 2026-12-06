@@ -142,3 +142,25 @@ func TestStateService_SettingsCacheIsSafeAcrossConcurrentSavesAndLoads(t *testin
 	}
 	wg.Wait()
 }
+
+// A session loaded is the caller's own: changing its tabs or its open folders
+// changes nothing the service holds until it is saved, and what was saved is
+// not changed by the caller changing it afterwards.
+func TestStateService_ALoadedSessionIsTheCallersOwn(t *testing.T) {
+	ss, _ := newTestStateService(t, "", nil)
+	if err := ss.SaveSession(domain.Session{Tabs: []domain.Tab{{ID: "a", Scroll: 1}}, OpenFolders: []string{"one"}}); err != nil {
+		t.Fatal(err)
+	}
+	loaded := ss.LoadSession()
+	loaded.Tabs[0].Scroll, loaded.OpenFolders[0] = 420, "other"
+	if held := ss.LoadSession(); held.Tabs[0].Scroll != 1 || held.OpenFolders[0] != "one" {
+		t.Errorf("a change to a loaded session reached the one held: %+v", held)
+	}
+	if err := ss.SaveSession(loaded); err != nil {
+		t.Fatal(err)
+	}
+	loaded.Tabs[0].Scroll = 7
+	if held := ss.LoadSession(); held.Tabs[0].Scroll != 420 || held.OpenFolders[0] != "other" {
+		t.Errorf("after the save the service holds %+v, want what was saved", held)
+	}
+}

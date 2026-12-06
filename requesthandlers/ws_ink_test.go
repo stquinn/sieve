@@ -127,7 +127,7 @@ func newInkWire(t *testing.T, records []link.Record) *inkWire {
 // newInkWireOver is newInkWire over the store st.
 func newInkWireOver(t *testing.T, records []link.Record, st store.Store) *inkWire {
 	t.Helper()
-	srv, sp, h, doc := newWsTestServerOver(t, 0, nil, st)
+	srv, sp, h, doc := newWsTestServerOver(t, 0, nil, st, testSpellService())
 	block.RegisterProcessor(ink.NewInkPageKind())
 	w := &inkWire{t: t, srv: srv, sp: sp, h: h, companion: link.NewScriptedCompanion(inkKey, inkNoteID, inkPage1, records), doc: doc}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

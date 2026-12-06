@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 )
@@ -106,6 +107,14 @@ type Session struct {
 	// No omitempty: false must serialise so an explicit "off" survives reload.
 	// Defaults to true in ParseSession; sessions predating the field keep numbers on.
 	ShowLineNumbers bool `json:"showLineNumbers"`
+}
+
+// Clone is s with tabs and open folders of its own, so a change to either is
+// not a change to s.
+func (s Session) Clone() Session {
+	s.Tabs = slices.Clone(s.Tabs)
+	s.OpenFolders = slices.Clone(s.OpenFolders)
+	return s
 }
 
 // ParseSession decodes session JSON bytes into a Session.

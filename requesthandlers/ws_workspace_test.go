@@ -14,6 +14,7 @@ import (
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
 	"sieve/sieve/protocol"
+	"sieve/sieve/services"
 )
 
 // dialWorkspaceWS dials the workspace wire and consumes the connect-time jobs
@@ -205,7 +206,9 @@ func TestWS_SpellingVerbsClearMarksOnTheDocumentWire(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			block.RegisterProcessor(&processors.ProseProcessor{})
-			srv, sp, _, uuid := newWsTestServer(t)
+			// An ignored word stays ignored for the life of its service, so these verbs
+			// act on one no other test shares.
+			srv, sp, _, uuid := newWsTestServerOver(t, 0, nil, newTestFileStore(t), services.NewSpellService(nil))
 			seedBody(t, sp, uuid, "a "+tc.word+" here")
 
 			doc := dialWS(t, srv, uuid)

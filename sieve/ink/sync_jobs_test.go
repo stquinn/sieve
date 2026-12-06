@@ -49,6 +49,13 @@ func (r *jobRecorder) line(j domain.JobInfo) string {
 	return line
 }
 
+// all is every notification so far, each as the jobs then stood.
+func (r *jobRecorder) all() [][]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.shown)
+}
+
 // seen reports whether the jobs ever stood as want, in some order.
 func (r *jobRecorder) seen(want ...string) bool {
 	r.mu.Lock()
@@ -166,7 +173,7 @@ func TestSyncJobs_FollowANotesSyncFromQueueToEnd(t *testing.T) {
 			}
 			for _, want := range tc.seen {
 				if !rec.seen(want...) {
-					t.Errorf("jobs never stood as %q; shown %q", want, rec.shown)
+					t.Errorf("jobs never stood as %q; shown %q", want, rec.all())
 				}
 			}
 			if got := rec.open(); !slices.Equal(got, tc.open) {
@@ -193,12 +200,12 @@ func TestSyncJobs_AJobToldItsContainerIsNeverShownQueuedAgain(t *testing.T) {
 	jobs.begin(a, 10, 0)
 	jobs.progress(a, 1, "box-a")
 	if !rec.seen("active Syncing Alpha in box-a 1/10") {
-		t.Fatalf("the job never showed its container: %q", rec.shown)
+		t.Fatalf("the job never showed its container: %q", rec.all())
 	}
-	for _, lines := range rec.shown {
+	for _, lines := range rec.all() {
 		for _, line := range lines {
 			if strings.HasPrefix(line, "queued ") && strings.Contains(line, "box-a") {
-				t.Errorf("an active job was shown queued when its container became known: %q", rec.shown)
+				t.Errorf("an active job was shown queued when its container became known: %q", rec.all())
 			}
 		}
 	}

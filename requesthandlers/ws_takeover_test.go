@@ -55,7 +55,7 @@ var testSpellService = sync.OnceValue(func() *services.SpellService {
 // h.broadcast after the fact.
 func newWsTestServerWithJobs(t *testing.T, debounce time.Duration, jobs JobsSource) (*httptest.Server, *sieve.ServiceProvider, *WsHandler, string) {
 	t.Helper()
-	return newWsTestServerOver(t, debounce, jobs, newTestFileStore(t))
+	return newWsTestServerOver(t, debounce, jobs, newTestFileStore(t), testSpellService())
 }
 
 // newTestFileStore is a FileStore over a temp dir.
@@ -105,8 +105,10 @@ func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration) conta
 	return containerRig{ds: ds, chats: chats, notebooks: notebooks, containers: containers, es: es}
 }
 
-// newWsTestServerOver is newWsTestServerWithJobs over the store fs.
-func newWsTestServerOver(t *testing.T, debounce time.Duration, jobs JobsSource, fs store.Store) (*httptest.Server, *sieve.ServiceProvider, *WsHandler, string) {
+// newWsTestServerOver is newWsTestServerWithJobs over the store fs, checking
+// spelling with spell: testSpellService, or a service of its own for a test
+// that changes what the checker accepts.
+func newWsTestServerOver(t *testing.T, debounce time.Duration, jobs JobsSource, fs store.Store, spell *services.SpellService) (*httptest.Server, *sieve.ServiceProvider, *WsHandler, string) {
 	t.Helper()
 	rig := newContainerRig(t, fs, debounce)
 	es, ds := rig.es, rig.ds
@@ -120,7 +122,7 @@ func newWsTestServerOver(t *testing.T, debounce time.Duration, jobs JobsSource, 
 	// back. Registration goes through the root's own method so a producer added
 	// there is a producer this harness serves.
 	sp.Inspection = editor.NewInspectionEngine(es)
-	sp.RegisterInspectors(testSpellService())
+	sp.RegisterInspectors(spell)
 	if err := sp.Inspection.SetWorkspaceFeature(sp.Spell.Feature(), true, nil); err != nil {
 		t.Fatalf("enable spelling: %v", err)
 	}
