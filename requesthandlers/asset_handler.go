@@ -106,11 +106,6 @@ func (h *AssetHandler) serveThemeCSS(w http.ResponseWriter, _ *http.Request) {
 	var vars domain.ThemeVars
 	if state := h.ServiceProvider.State; state != nil {
 		vars = state.ActiveThemeVars()
-		// User overrides win over the theme's own values — see LookAndFeel doc
-		// comment for the three-layer precedence model (CSS default < theme < user).
-		for k, v := range state.LoadSettings().LookAndFeel.Overrides() {
-			vars[k] = v
-		}
 	} else {
 		vars = domain.LoadTheme("tokyo-night", nil, h.Themes)
 	}

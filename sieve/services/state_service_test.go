@@ -83,6 +83,33 @@ func TestStateService_ActiveThemeVars_embeddedFallback(t *testing.T) {
 	}
 }
 
+// Valid LookAndFeel overrides win over the theme's own values, invalid ones are
+// ignored so the theme value survives, and un-overridden keys stay intact.
+func TestStateService_ActiveThemeVars_lookAndFeelOverrides(t *testing.T) {
+	ss, _ := newTestStateService(t, "", fstest.MapFS{
+		"themes/tokyonight.json": {Data: []byte(`{"bg":"#1a1b26","monoFont":"JetBrains Mono","editorFont":"Inter"}`)},
+	})
+
+	settings := domain.DefaultSettings()
+	settings.Theme = "tokyonight"
+	settings.LookAndFeel.MonoFont = `"Cascadia Code", monospace`
+	settings.LookAndFeel.EditorFont = `bad; font: injection`
+	if err := ss.SaveSettings(settings); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+
+	vars := ss.ActiveThemeVars()
+	if vars["monoFont"] != `"Cascadia Code", monospace` {
+		t.Errorf("monoFont: got %q, want LookAndFeel override", vars["monoFont"])
+	}
+	if vars["editorFont"] != "Inter" {
+		t.Errorf("editorFont: got %q, want theme value Inter (invalid override dropped)", vars["editorFont"])
+	}
+	if vars["bg"] != "#1a1b26" {
+		t.Errorf("bg: got %q, want #1a1b26", vars["bg"])
+	}
+}
+
 // The user dictionary is a line-per-word file the StateService owns. It reads
 // back what it wrote, an unwritten one is empty rather than an error, and blank
 // lines a hand edit leaves behind are skipped.
