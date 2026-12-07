@@ -361,13 +361,13 @@ func seedNotesInFolder(t *testing.T, srv *httptest.Server, sp *sieve.ServiceProv
 		// notion, so file it before moving it under the folder. Rename comes
 		// after: a document's directory is named for its display name, and two
 		// same-minute notes would otherwise collide on the move.
-		if doc, err = sp.Documents.File(doc); err != nil {
+		if doc, err = sp.Documents.File(doc.UUID()); err != nil {
 			t.Fatalf("File: %v", err)
 		}
-		if doc, err = sp.Documents.Rename(doc, name); err != nil {
+		if doc, err = sp.Documents.Rename(doc.UUID(), name); err != nil {
 			t.Fatalf("Rename: %v", err)
 		}
-		if _, err := sp.Documents.Move(doc, folderName); err != nil {
+		if _, err := sp.Documents.Move(doc.UUID(), folderName); err != nil {
 			t.Fatalf("Move: %v", err)
 		}
 		held[doc.UUID()] = true

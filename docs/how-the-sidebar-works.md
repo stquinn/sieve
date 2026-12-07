@@ -87,8 +87,8 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   opening words of its first question. Its description is kept under the keys a notebook's is
   (`domain.NoteMetadata.WriteTo`): `display_name`, `summary`, `tags`, `note_keywords`,
   `note_categories`, `note_meta_seq` (for a chat, how many answered exchanges it was of) and
-  `note_named_by` (`hand`). `ChatService.Describe` and `ChatService.Rename` write them through
-  `ChatService.SaveMeta`, the `.meta` alone: the version does not move and no snapshot is written.
+  `note_named_by` (`hand`). `ChatService.Describe` and `ChatService.Rename` write them in the
+  `.meta` alone: the version does not move and no snapshot is written.
 - The workspace Meta panel shows a chat's meta (`MetaHandler.chatView`) in a note's words: Display name, Name you gave (a name given by hand), CLI and AI described (the `cli` and `ai_last_evaluated` keys a note's filing writes, which a description records through `DocumentMeta.RecordAiRun` and `AIService.DescribeChat` reports), Summary, Tags and Categories, then Modified and the uuid; what is not known is a dash.
 - **`ChatNamer`** (`sieve/editor/chat_namer.go`) describes a chat after its first answer, and again
   each time it settles having grown: no question asked and no job of it running for

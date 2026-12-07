@@ -79,7 +79,7 @@ func TestCloseDocument_skipsAlreadyFiledNote(t *testing.T) {
 	if _, err = ds.Save(buf); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	filed, err := ds.File(buf)
+	filed, err := ds.File(buf.UUID())
 	if err != nil {
 		t.Fatalf("File: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestCloseAllAndFile_skipsAlreadyFiledNotes(t *testing.T) {
 	buf, _ := ds.New()
 	buf.SetBody([]byte("content"))
 	_, _ = ds.Save(buf)
-	filed, err := ds.File(buf)
+	filed, err := ds.File(buf.UUID())
 	if err != nil {
 		t.Fatalf("File: %v", err)
 	}

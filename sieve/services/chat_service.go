@@ -36,8 +36,8 @@ type ChatService struct {
 	store  store.Store
 	format ChatFormat
 	events ContainerEvents
-	// writes is held while Save, SaveMeta or a write built on it reads a chat's stored .meta and
-	// writes it.
+	// writes is held while Save or editMeta reads a chat's stored .meta and writes
+	// it.
 	writes sync.Mutex
 }
 
@@ -133,7 +133,7 @@ func (s *ChatService) stored(uuid string) (store.MetaStorable, error) {
 
 // Save writes c's exchanges and bumps the version, which is the optimistic lock
 // alone: domain.Chats keeps no history, so no snapshot is written. The .meta
-// written is the chat's .meta as stored now, so what a SaveMeta wrote after c
+// written is the chat's .meta as stored now, so what a .meta verb wrote after c
 // was loaded is kept, and c's own .meta gives only the version it was loaded at.
 // It returns the new chat; c is stale. store.ErrStaleStorable is surfaced.
 // Nothing is written when an exchange is refused by the format.
@@ -185,23 +185,14 @@ func (s *ChatService) save(c *domain.Chat) (chat *domain.Chat, saved, renamed bo
 	return chat, chat.Version() != was, chat.Name() != calledBefore, nil
 }
 
-// SaveMeta applies edit to the .meta of chat uuid as it is stored now and writes
+// editMeta applies edit to the .meta of chat uuid as it is stored now and writes
 // the .meta alone: the exchanges are not encoded, the version does not move and
-// no snapshot is written. Save and SaveMeta run one at a time and each starts
+// no snapshot is written. Save and editMeta run one at a time and each starts
 // from the stored .meta, so neither loses what the other wrote. edit must not
-// set the keys the store writes. It returns the chat as stored after the write;
-// a uuid naming no chat is domain.ErrNotChat. It is told as updated.
-func (s *ChatService) SaveMeta(uuid string, edit func(domain.DocumentMeta)) (*domain.Chat, error) {
-	chat, err := s.saveMeta(uuid, edit)
-	if err != nil {
-		return nil, err
-	}
-	s.events.ContainerUpdated(uuid, false)
-	return chat, nil
-}
-
-// saveMeta is SaveMeta without telling anyone.
-func (s *ChatService) saveMeta(uuid string, edit func(domain.DocumentMeta)) (*domain.Chat, error) {
+// set the keys the store writes. Every .meta verb is built on it. It returns the
+// chat as stored after the write; a uuid naming no chat is domain.ErrNotChat. It
+// is told as updated.
+func (s *ChatService) editMeta(uuid string, edit func(domain.DocumentMeta)) (*domain.Chat, error) {
 	s.writes.Lock()
 	defer s.writes.Unlock()
 	ms, err := s.stored(uuid)
@@ -215,27 +206,32 @@ func (s *ChatService) saveMeta(uuid string, edit func(domain.DocumentMeta)) (*do
 	if err != nil {
 		return nil, fmt.Errorf("chat %s: save meta: %w", uuid, err)
 	}
-	return s.open(saved)
+	chat, err := s.open(saved)
+	if err != nil {
+		return nil, err
+	}
+	s.events.ContainerUpdated(uuid, false)
+	return chat, nil
 }
 
 // Describe keeps d as the description of chat uuid as it stood with answered
-// exchanges answered, in its .meta alone, as SaveMeta writes: its name, unless a
+// exchanges answered, in its .meta alone, as editMeta writes: its name, unless a
 // person named it, its summary, its keywords and its categories. It returns the
 // chat as stored after the write.
 func (s *ChatService) Describe(uuid string, d domain.NoteMetadata, answered int) (*domain.Chat, error) {
-	return s.SaveMeta(uuid, func(m domain.DocumentMeta) {
+	return s.editMeta(uuid, func(m domain.DocumentMeta) {
 		d.WriteTo(m, m.All()[domain.MetaKeyNamedBy] == domain.MetaNamedByHand, uint64(max(answered, 0)))
 	})
 }
 
-// Rename gives chat uuid name, trimmed, by hand, in its .meta alone, as SaveMeta
+// Rename gives chat uuid name, trimmed, by hand, in its .meta alone, as editMeta
 // writes: a description then keeps it and describes the rest. A blank name hands
 // naming back: the chat is called by the opening words of its first question and
 // counts as never described, so it is described when next due. It returns the
 // chat as stored after the write.
 func (s *ChatService) Rename(uuid, name string) (*domain.Chat, error) {
 	name = strings.TrimSpace(name)
-	return s.SaveMeta(uuid, func(m domain.DocumentMeta) {
+	return s.editMeta(uuid, func(m domain.DocumentMeta) {
 		m.SetDisplayName(name)
 		all := m.All()
 		if name != "" {

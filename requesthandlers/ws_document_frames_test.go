@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -24,6 +25,7 @@ import (
 	"sieve/sieve/ink"
 	"sieve/sieve/protocol"
 	"sieve/sieve/services"
+	"sieve/store"
 )
 
 // fakePreview stands in for the network on the paste path — a committed test
@@ -45,6 +47,34 @@ func seedBody(t *testing.T, sp *sieve.ServiceProvider, uuid, body string) {
 	doc.SetBody([]byte(body))
 	if _, err := sp.Documents.Save(doc); err != nil {
 		t.Fatalf("Save: %v", err)
+	}
+}
+
+// seedStoredMeta writes value under key in the .meta stored for container uuid,
+// as an edit of the file by hand would: through the store, past every service,
+// then reads it back so the store's index holds it whole.
+func seedStoredMeta(t *testing.T, sp *sieve.ServiceProvider, uuid, key, value string) {
+	t.Helper()
+	cached, err := sp.Store.LoadByUUID(uuid)
+	if err != nil {
+		t.Fatalf("LoadByUUID: %v", err)
+	}
+	loaded, err := sp.Store.Load(cached.Category(), uuid)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	ms, ok := loaded.(store.MetaStorable)
+	if !ok {
+		t.Fatalf("%s holds no .meta", uuid)
+	}
+	meta := maps.Clone(ms.Meta())
+	meta[key] = value
+	ms.SetMeta(meta)
+	if _, err := sp.Store.SaveMeta(ms); err != nil {
+		t.Fatalf("SaveMeta: %v", err)
+	}
+	if _, err := sp.Store.Load(ms.Category(), uuid); err != nil {
+		t.Fatalf("Load: %v", err)
 	}
 }
 
@@ -859,8 +889,11 @@ func TestDocumentContent_OneAnswerForEveryContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw.SetBody([]byte("# Raw\n"))
-	raw.Meta().SetMode("markdown")
 	if raw, err = sp.Documents.Save(raw); err != nil {
+		t.Fatal(err)
+	}
+	seedStoredMeta(t, sp, raw.UUID(), "mode", "markdown")
+	if raw, err = sp.Documents.LoadByUUID(raw.UUID()); err != nil {
 		t.Fatal(err)
 	}
 

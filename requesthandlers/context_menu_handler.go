@@ -1,11 +1,13 @@
 package requesthandlers
 
 import (
+	"errors"
 	"fmt"
 	"html/template"
 	"net/http"
 	"sieve/logger"
 	"sieve/sieve"
+	"sieve/sieve/domain"
 	"sieve/sieve/ink"
 	"sieve/sieve/services"
 	"strings"
@@ -44,16 +46,12 @@ func (h *ContextMenuHandler) handleIntent(w http.ResponseWriter, r *http.Request
 	id := r.URL.Query().Get("id")
 	value := r.URL.Query().Get("value")
 
-	// A failed load used to fall THROUGH: the intent was silently not written, and
-	// the tab loop below then dereferenced the nil document — so a request naming
-	// an unknown uuid that also matched an open tab id crashed the handler (#92).
-	// Nothing was ever accomplished down that path, so say so instead.
-	doc, err := h.ServiceProvider.Documents.LoadByUUID(id)
-	if err != nil {
+	doc, err := h.ServiceProvider.Documents.SetUserIntent(id, value)
+	if errors.Is(err, domain.ErrNotContainer) || errors.Is(err, domain.ErrNotADocument) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
-	if _, err := h.ServiceProvider.Documents.SetUserIntent(doc, value); err != nil {
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -241,12 +239,10 @@ func (h *ContextMenuHandler) handleMoveItem(w http.ResponseWriter, r *http.Reque
 	id := r.URL.Query().Get("id")
 	targetFolder := r.URL.Query().Get("target")
 
-	doc, err := h.ServiceProvider.Documents.LoadByUUID(id)
-	if err == nil {
-		if _, err := h.ServiceProvider.Documents.Move(doc, targetFolder); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
+	_, err := h.ServiceProvider.Documents.Move(id, targetFolder)
+	if err != nil && !errors.Is(err, domain.ErrNotContainer) && !errors.Is(err, domain.ErrNotADocument) {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 
 	w.Header().Set("HX-Trigger", "notes:changed")

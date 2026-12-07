@@ -70,11 +70,8 @@ func (r wsWriteRig) buffer() []string { return []string{newSavedNote(r.t, r.sp)}
 // note is a new buffer, saved once and filed into a note.
 func (r wsWriteRig) note() []string {
 	r.t.Helper()
-	doc, err := r.sp.Documents.LoadByUUID(newSavedNote(r.t, r.sp))
+	doc, err := r.sp.Documents.File(newSavedNote(r.t, r.sp))
 	if err != nil {
-		r.t.Fatal(err)
-	}
-	if doc, err = r.sp.Documents.File(doc); err != nil {
 		r.t.Fatal(err)
 	}
 	return []string{doc.UUID()}
@@ -209,11 +206,7 @@ func TestWorkspaceBroadcast_EveryContainerWriteIsToldByItsFrames(t *testing.T) {
 			return nil
 		}, want: []string{"updated buffer"}},
 		{name: "a document filed", made: wsWriteRig.buffer, write: func(r wsWriteRig, uuids []string) []string {
-			doc, err := r.sp.Documents.LoadByUUID(uuids[0])
-			if err != nil {
-				r.t.Fatal(err)
-			}
-			if _, err := r.sp.Documents.File(doc); err != nil {
+			if _, err := r.sp.Documents.File(uuids[0]); err != nil {
 				r.t.Fatal(err)
 			}
 			return nil

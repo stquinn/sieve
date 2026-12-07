@@ -83,30 +83,23 @@ func newTestServerWithStore(t *testing.T) (*Server, *services.DocumentService, *
 	return s, ds, fs
 }
 
-// seedNote creates a buffer, stamps metadata, and files it into folder.
+// seedNote creates a buffer, records an AI recommendation of its metadata, and
+// files it into folder.
 func seedNote(t *testing.T, ds *services.DocumentService, title, folder, filename string, tags []string, summary, body string) string {
 	t.Helper()
 	doc, err := ds.New()
 	if err != nil {
 		t.Fatalf("New buffer: %v", err)
 	}
-	m := doc.Meta()
-	m.SetDisplayName(title)
-	s := summary
-	m.SetSummary(&s)
-	m.SetTags(tags)
-	fn := filename
-	m.SetFilename(&fn)
-	if folder != "" {
-		f := folder
-		m.SetAiFolderSuggestion(&f)
-	}
 	doc.SetBody([]byte(body))
-	doc, err = ds.Save(doc)
-	if err != nil {
+	if doc, err = ds.Save(doc); err != nil {
 		t.Fatalf("Save buffer: %v", err)
 	}
-	filed, err := ds.File(doc)
+	rec := &domain.FilingRecommendation{Keep: true, Title: title, Filename: filename, Folder: folder, Summary: summary, Tags: tags}
+	if _, err := ds.UpdateAiMetadata(doc.UUID(), rec, ""); err != nil {
+		t.Fatalf("UpdateAiMetadata: %v", err)
+	}
+	filed, err := ds.File(doc.UUID())
 	if err != nil {
 		t.Fatalf("File note %q: %v", title, err)
 	}
@@ -130,10 +123,12 @@ func TestSearch_FindsByNameSummaryAndTagsInAFolderUnderALimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New buffer: %v", err)
 	}
-	buf.Meta().SetDisplayName("Scratch Channels")
 	buf.SetBody([]byte("unfiled thoughts about coordination"))
 	if _, err := ds.Save(buf); err != nil {
 		t.Fatalf("Save buffer: %v", err)
+	}
+	if _, err := ds.Rename(buf.UUID(), "Scratch Channels"); err != nil {
+		t.Fatalf("Rename buffer: %v", err)
 	}
 
 	for _, tc := range []struct {
@@ -179,9 +174,8 @@ func TestSearch_AHitIsTheTargetsMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New buffer: %v", err)
 	}
-	buf.Meta().SetDisplayName("Go scratch")
-	if _, err := ds.Save(buf); err != nil {
-		t.Fatalf("Save buffer: %v", err)
+	if _, err := ds.Rename(buf.UUID(), "Go scratch"); err != nil {
+		t.Fatalf("Rename buffer: %v", err)
 	}
 
 	_, res, err := s.search(context.Background(), nil, SearchInput{Query: "go"})

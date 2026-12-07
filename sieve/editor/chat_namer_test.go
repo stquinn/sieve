@@ -3,6 +3,7 @@ package editor
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"sieve/sieve/clocktest"
 	"sieve/sieve/domain"
 	"sieve/sieve/services"
+	"sieve/store"
 	"sieve/store/filestore"
 )
 
@@ -140,12 +142,23 @@ func (rig *chatNamerRig) answered(exchanges ...domain.SieveBlock) {
 	rig.namer.ChatAnswered(rig.uuid)
 }
 
-// changedAt makes the chat's .meta say it was last changed at at.
+// changedAt makes the chat's .meta say it was last changed at at, writing the
+// store-stamped modified time into its stored .meta through the store, then
+// reading it back so the store's index holds it whole.
 func (rig *chatNamerRig) changedAt(at time.Time) {
 	rig.t.Helper()
-	if _, err := rig.chats.SaveMeta(rig.uuid, func(m domain.DocumentMeta) {
-		m.All()["modified"] = at.Local().Format("2006-01-02T15:04:05")
-	}); err != nil {
+	stored, err := rig.st.Load(domain.Chats, rig.uuid)
+	if err != nil {
+		rig.t.Fatal(err)
+	}
+	ms := stored.(store.MetaStorable)
+	meta := maps.Clone(ms.Meta())
+	meta["modified"] = at.Local().Format("2006-01-02T15:04:05")
+	ms.SetMeta(meta)
+	if _, err := rig.st.SaveMeta(ms); err != nil {
+		rig.t.Fatal(err)
+	}
+	if _, err := rig.st.Load(ms.Category(), ms.Key()); err != nil {
 		rig.t.Fatal(err)
 	}
 }

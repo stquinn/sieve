@@ -278,7 +278,6 @@ func TestChatService_DescribeAndRenameWriteTheMetaAlone(t *testing.T) {
 	}
 
 	for name, write := range map[string]func() error{
-		"SaveMeta": func() error { _, err := chats.SaveMeta(missingUUID, func(domain.DocumentMeta) {}); return err },
 		"Describe": func() error { _, err := chats.Describe(missingUUID, parser, 1); return err },
 		"Rename":   func() error { _, err := chats.Rename(missingUUID, "x"); return err },
 	} {

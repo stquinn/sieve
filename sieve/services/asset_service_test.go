@@ -158,7 +158,7 @@ func TestAssetService_KeepsAFileForAnOwnerNamedByUUID(t *testing.T) {
 	}{
 		{"a buffer", func(t *testing.T) string { return newBuffer(t).UUID() }},
 		{"a note", func(t *testing.T) string {
-			d, err := documents.File(newBuffer(t))
+			d, err := documents.File(newBuffer(t).UUID())
 			if err != nil {
 				t.Fatalf("File: %v", err)
 			}

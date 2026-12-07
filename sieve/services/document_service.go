@@ -2,6 +2,7 @@ package services
 
 import (
 	"fmt"
+	"maps"
 	"path"
 	"path/filepath"
 	"sieve/ident"
@@ -10,6 +11,7 @@ import (
 	"sieve/store"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -25,10 +27,18 @@ type DocumentFormat interface {
 // WorkingCopy and the notes of the Library. It is their one writer, and tells
 // its ContainerEvents of each write: a content Save as saved; a .meta write, a
 // create, a filing and a move as updated; a delete as deleted.
+//
+// A document's .meta is written only by the service's own verbs, each naming
+// the document by uuid: each starts from the .meta stored now, so no verb loses
+// what another wrote, and a content Save keeps the .meta stored now rather than
+// the one its document was loaded with.
 type DocumentService struct {
 	store  store.Store
 	format DocumentFormat
 	events ContainerEvents
+	// writes is held while Save, New, File, Move, Rename or editMeta reads a
+	// document's stored .meta and writes it.
+	writes sync.Mutex
 }
 
 // NewDocumentService prepares the Library and the WorkingCopy and builds the
@@ -77,6 +87,17 @@ func (ds *DocumentService) open(item store.MetaStorable) (domain.Document, error
 // under, or nothing with a .meta, is domain.ErrNotContainer; a storable of
 // another type is domain.ErrNotADocument.
 func (ds *DocumentService) LoadByUUID(uuid string) (domain.Document, error) {
+	ms, err := ds.stored(uuid)
+	if err != nil {
+		return nil, err
+	}
+	return ds.open(ms)
+}
+
+// stored is the storable uuid names as the store holds it now, of any type; a
+// uuid the store holds nothing under, or nothing with a .meta, is
+// domain.ErrNotContainer.
+func (ds *DocumentService) stored(uuid string) (store.MetaStorable, error) {
 	storable, err := ds.store.LoadByUUID(uuid)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %v", domain.ErrNotContainer, uuid, err)
@@ -85,16 +106,26 @@ func (ds *DocumentService) LoadByUUID(uuid string) (domain.Document, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: %s: not MetaStorable", domain.ErrNotContainer, uuid)
 	}
-	return ds.open(ms)
+	return ms, nil
 }
 
-// Save persists the current state of n. The Store bumps the version and
-// modified timestamp and writes a snapshot. Returns a new Note — n is stale
-// after this call. A save the store finds changes nothing moves no version and
-// is told to nobody.
+// Save writes n's body. The Store bumps the version and modified timestamp and
+// writes a snapshot. The .meta written is the document's .meta as stored now, so
+// what a .meta verb wrote after n was loaded is kept, and n's own .meta gives
+// only the version it was loaded at, the optimistic lock: store.ErrStaleStorable
+// is surfaced. It returns the new document; n is stale. A save the store finds
+// changes nothing moves no version and is told to nobody.
 func (ds *DocumentService) Save(n domain.Document) (domain.Document, error) {
-	was := storedContainer{}.version(n.Storable())
-	saved, err := ds.store.Save(n.Storable())
+	ds.writes.Lock()
+	defer ds.writes.Unlock()
+	ms := n.Storable()
+	was := storedContainer{}.version(ms)
+	if stored, err := ds.stored(n.UUID()); err == nil {
+		meta := maps.Clone(stored.Meta())
+		meta["version"] = ms.Meta()["version"]
+		ms.SetMeta(meta)
+	}
+	saved, err := ds.store.Save(ms)
 	if err != nil {
 		return nil, fmt.Errorf("document: save: %w", err)
 	}
@@ -217,32 +248,61 @@ func (ns *DocumentService) RenameFolder(id string, newName string) error {
 	return err
 }
 
-// SetUserIntent writes user_intent to the buffer's metadata and saves it.
-// intent must be "keep", "trash", or "" (clears the field).
-func (ds *DocumentService) SetUserIntent(d domain.Document, intent string) (domain.Document, error) {
-	meta := d.Storable().Meta()
-	if intent == "" {
-		delete(meta, "user_intent")
-	} else {
-		meta["user_intent"] = intent
-	}
-	d.Storable().SetMeta(meta)
-	return ds.SaveMeta(d)
+// SetUserIntent writes intent as the user_intent of document uuid, in its .meta
+// alone; it is the only writer of that field, which only a person's explicit act
+// sets. intent must be "keep", "trash", or "" (clears the field). It returns the
+// document as stored after the write.
+func (ds *DocumentService) SetUserIntent(uuid, intent string) (domain.Document, error) {
+	return ds.editMeta(uuid, func(m domain.DocumentMeta) {
+		if intent == "" {
+			delete(m.All(), "user_intent")
+			return
+		}
+		m.All()["user_intent"] = intent
+	})
 }
 
-// SaveMeta persists only the metadata of the document, avoiding a version bump.
-// It is told as updated.
-func (ds *DocumentService) SaveMeta(n domain.Document) (domain.Document, error) {
-	ms, err := ds.store.SaveMeta(n.Storable())
-	if err != nil {
-		return nil, err
-	}
-	doc, err := ds.open(ms)
+// editMeta applies edit to the .meta of document uuid as it is stored now and
+// writes the .meta alone: the version does not move and no snapshot is written.
+// Every .meta verb is built on it. It returns the document as stored after the
+// write; uuid naming no document is the error LoadByUUID gives. It is told as
+// updated.
+func (ds *DocumentService) editMeta(uuid string, edit func(domain.DocumentMeta)) (domain.Document, error) {
+	ds.writes.Lock()
+	defer ds.writes.Unlock()
+	doc, err := ds.writeMeta(uuid, edit)
 	if err != nil {
 		return nil, err
 	}
 	ds.events.ContainerUpdated(doc.UUID(), false)
 	return doc, nil
+}
+
+// writeMeta is editMeta without the lock and without telling anyone. The caller
+// holds writes. edit is applied to a copy of the stored .meta and must not set
+// the keys the store writes. The document is read back from the store after the
+// write, so what it answers, the files kept beside it included, is as stored.
+func (ds *DocumentService) writeMeta(uuid string, edit func(domain.DocumentMeta)) (domain.Document, error) {
+	doc, err := ds.LoadByUUID(uuid)
+	if err != nil {
+		return nil, err
+	}
+	ms := doc.Storable()
+	meta := maps.Clone(ms.Meta())
+	edit(domain.NewDocumentMeta(meta, func(map[string]string) {}))
+	ms.SetMeta(meta)
+	if _, err := ds.store.SaveMeta(ms); err != nil {
+		return nil, fmt.Errorf("document %s: save meta: %w", uuid, err)
+	}
+	reloaded, err := ds.store.Load(ms.Category(), uuid)
+	if err != nil {
+		return nil, fmt.Errorf("document %s: save meta: %w", uuid, err)
+	}
+	reloadedMS, ok := reloaded.(store.MetaStorable)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s: not MetaStorable", domain.ErrNotContainer, uuid)
+	}
+	return ds.open(reloadedMS)
 }
 
 // AttachAsset attaches an asset Storable to the note and saves it.
@@ -252,46 +312,51 @@ func (ds *DocumentService) AttachAsset(n domain.Document, a store.AssetStorable)
 	return err
 }
 
-// IncrementFocusCount increments the focus_count in metadata and saves it.
-func (ds *DocumentService) IncrementFocusCount(n domain.Document) (domain.Document, error) {
-	meta := n.Meta()
-	meta.SetFocusCount(meta.FocusCount() + 1)
-	return ds.SaveMeta(n)
+// IncrementFocusCount counts one more focus on document uuid, in its .meta
+// alone. It returns the document as stored after the write.
+func (ds *DocumentService) IncrementFocusCount(uuid string) (domain.Document, error) {
+	return ds.editMeta(uuid, func(m domain.DocumentMeta) {
+		m.SetFocusCount(m.FocusCount() + 1)
+	})
 }
 
-// UpdateAiMetadata applies an AI filing recommendation to the document metadata and saves it.
-func (ds *DocumentService) UpdateAiMetadata(d domain.Document, rec *domain.FilingRecommendation, cli string) (domain.Document, error) {
-	meta := d.Meta()
-	meta.SetAiEval("complete")
-	meta.RecordAiRun(cli, time.Now())
-	keep := rec.Keep
-	meta.SetAiKeep(&keep)
-	if rec.Title != "" {
-		meta.SetDisplayName(rec.Title)
-	}
-	if rec.Filename != "" {
-		fn := rec.Filename
-		meta.SetFilename(&fn)
-	}
-	if rec.Folder != "" {
-		folder := rec.Folder
-		meta.SetAiFolderSuggestion(&folder)
-	}
-	if rec.Summary != "" {
-		s2 := rec.Summary
-		meta.SetSummary(&s2)
-	}
-	if len(rec.Tags) > 0 {
-		meta.SetTags(rec.Tags)
-	}
-	if rec.AiJustification != "" {
-		j := rec.AiJustification
-		meta.SetAiJustification(&j)
-	}
-	if len(rec.DensitySignals) > 0 {
-		meta.SetDensitySignals(rec.DensitySignals)
-	}
-	return ds.SaveMeta(d)
+// UpdateAiMetadata records rec, the AI's filing recommendation for document
+// uuid made by the CLI named cli, in its .meta alone: the evaluation as
+// complete, the run, the keep verdict, and each of rec's title, filename,
+// folder, summary, tags, justification and density signals that rec gives. It
+// never writes user_intent. It returns the document as stored after the write.
+func (ds *DocumentService) UpdateAiMetadata(uuid string, rec *domain.FilingRecommendation, cli string) (domain.Document, error) {
+	return ds.editMeta(uuid, func(meta domain.DocumentMeta) {
+		meta.SetAiEval("complete")
+		meta.RecordAiRun(cli, time.Now())
+		keep := rec.Keep
+		meta.SetAiKeep(&keep)
+		if rec.Title != "" {
+			meta.SetDisplayName(rec.Title)
+		}
+		if rec.Filename != "" {
+			fn := rec.Filename
+			meta.SetFilename(&fn)
+		}
+		if rec.Folder != "" {
+			folder := rec.Folder
+			meta.SetAiFolderSuggestion(&folder)
+		}
+		if rec.Summary != "" {
+			s2 := rec.Summary
+			meta.SetSummary(&s2)
+		}
+		if len(rec.Tags) > 0 {
+			meta.SetTags(rec.Tags)
+		}
+		if rec.AiJustification != "" {
+			j := rec.AiJustification
+			meta.SetAiJustification(&j)
+		}
+		if len(rec.DensitySignals) > 0 {
+			meta.SetDensitySignals(rec.DensitySignals)
+		}
+	})
 }
 
 // RetrieveVersion fetches a historical snapshot of n identified by ref.
@@ -317,33 +382,35 @@ func (ds *DocumentService) ReplaceWithVersion(doc domain.Document, ref store.Ver
 	return newDoc, nil
 }
 
-// Rename changes the display name of a document. For notes the directory is
-// also renamed to its kebab form; the display_name is then written back via
-// SaveMeta because store.Rename reloads from disk, discarding any in-memory
-// meta changes. Buffers are purely cosmetic — only meta is updated.
-func (ds *DocumentService) Rename(d domain.Document, name string) (domain.Document, error) {
-	n, ok := d.(*domain.Note)
-	if ok {
-		renamed, err := ds.store.Rename(n.Storable(), domain.ToKebab(name))
-		if err != nil {
+// Rename gives document uuid name as its display name, in its .meta. A note's
+// directory is also renamed to the name's kebab form; a buffer's is not. It
+// returns the document as stored after the write, and is told as updated.
+func (ds *DocumentService) Rename(uuid, name string) (domain.Document, error) {
+	ds.writes.Lock()
+	defer ds.writes.Unlock()
+	doc, err := ds.LoadByUUID(uuid)
+	if err != nil {
+		return nil, err
+	}
+	if doc.Kind() == domain.KindNote {
+		if _, err := ds.store.Rename(doc.Storable(), domain.ToKebab(name)); err != nil {
 			return nil, fmt.Errorf("document: rename to %q: %w", name, err)
 		}
-		ms, ok := renamed.(store.MetaStorable)
-		if !ok {
-			return nil, fmt.Errorf("note: document: renamed storable is not MetaStorable")
-		}
-		renamedNote := domain.NewNote(ms, ds.format.Deserialize)
-		renamedNote.Meta().SetDisplayName(name)
-		return ds.SaveMeta(renamedNote)
 	}
-	d.Meta().SetDisplayName(name)
-	return ds.SaveMeta(d)
+	renamed, err := ds.writeMeta(uuid, func(m domain.DocumentMeta) { m.SetDisplayName(name) })
+	if err != nil {
+		return nil, err
+	}
+	ds.events.ContainerUpdated(renamed.UUID(), false)
+	return renamed, nil
 }
 
 // New creates a new empty buffer in the WorkingCopy category with an
 // "Untitled N" display name. The Store generates a timestamped key and stamps
 // uuid, version, created, and modified. It is told as updated, created.
 func (ds *DocumentService) New() (domain.Document, error) {
+	ds.writes.Lock()
+	defer ds.writes.Unlock()
 	n := ds.nextUntitledNumber()
 	body := ds.defaultMetaBody(n)
 
@@ -364,18 +431,19 @@ func (ds *DocumentService) NewFolder(folderName string) error {
 	return nil
 }
 
-// File files b: a buffer becomes a note in the Library, in the folder and under
-// the name its .meta derives. It is told as updated.
-func (ds *DocumentService) File(b domain.Document) (domain.Document, error) {
-	// Update meta before renaming.
-	raw := b.Storable().Meta()
-	raw["status"] = "filed"
-	b.Storable().SetMeta(raw)
-	// Derive target path (may include folder prefix).
+// File files document uuid: its .meta is marked filed, and a buffer becomes a
+// note in the Library; either way it is placed in the folder and under the name
+// its stored .meta derives. It is told as updated.
+func (ds *DocumentService) File(uuid string) (domain.Document, error) {
+	ds.writes.Lock()
+	defer ds.writes.Unlock()
+	b, err := ds.writeMeta(uuid, func(m domain.DocumentMeta) { m.All()["status"] = "filed" })
+	if err != nil {
+		return nil, fmt.Errorf("document: file: %w", err)
+	}
 	folderName := deriveFolderFromMeta(b.Meta())
 	kebab := deriveKebabNameFromMeta(b.Meta(), b.Body())
 	var moved store.Storable
-	var err error
 	// If Buffer - Move to LibraryCategory category (FileStore migrates version history automatically).
 	if b.Kind() == domain.KindBuffer {
 		moved, err = ds.store.Move(b.Storable(), domain.LibraryCategory)
@@ -451,16 +519,25 @@ func (ds *DocumentService) AllUUIDs() ([]string, error) {
 	return out, nil
 }
 
-// Move relocates a note to a different folder within the LibraryCategory. folder is
+// Move relocates note uuid to a different folder within the LibraryCategory. folder is
 // the target folder path (e.g. "ai-stuff" or "projects/go"). An empty folder
 // moves the note to the LibraryCategory root. The filename is preserved. It is
 // told as updated.
-func (ds *DocumentService) Move(n domain.Document, folderName string) (domain.Document, error) {
+func (ds *DocumentService) Move(uuid string, folderName string) (domain.Document, error) {
+	ds.writes.Lock()
+	defer ds.writes.Unlock()
+	n, err := ds.LoadByUUID(uuid)
+	if err != nil {
+		return nil, err
+	}
 	folder, err := ds.store.CreateOrLoadFolder(n.Storable().Category(), folderName)
 	if err != nil {
 		return nil, fmt.Errorf("document: file: couldnt create folder %q: %w", folderName, err)
 	}
 	moved, err := ds.store.Reparent(n.Storable(), folder)
+	if err != nil {
+		return nil, fmt.Errorf("document: move to %q: %w", folderName, err)
+	}
 	ms, ok := moved.(store.MetaStorable)
 	if !ok {
 		return nil, fmt.Errorf("buffer: file: moved storable is not MetaStorable")

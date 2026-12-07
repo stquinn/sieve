@@ -55,7 +55,7 @@ type NotebookService struct {
 	format   NotebookFormat
 	listener ContainerChangeListener
 	events   ContainerEvents
-	// writes is held while Save, Update, SaveMeta, MigrateStored or a write built
+	// writes is held while Save, Update, editMeta, MigrateStored or a write built
 	// on them reads a notebook's stored files and writes them.
 	writes sync.Mutex
 }
@@ -78,7 +78,7 @@ func (s *NotebookService) SetEvents(events ContainerEvents) {
 }
 
 // SetChangeListener registers who hears each successful Save, each Update that
-// writes and each SaveMeta. It must be called before the service is shared: the
+// writes and each .meta verb. It must be called before the service is shared: the
 // field is read without a lock.
 func (s *NotebookService) SetChangeListener(l ContainerChangeListener) {
 	s.listener = l
@@ -126,7 +126,7 @@ func (s *NotebookService) Load(uuid string) (*domain.Notebook, error) {
 // (domain.DigitalInk keeps none). The .meta written is the notebook's .meta as
 // stored now, migrated, with the facts nb set (domain.Notebook.SetFacts, as
 // domain.NotebookMeta.Laid lays them: a changed title takes the name back for the
-// tablet) and the counts of its pages laid over it: what a SaveMeta wrote after nb was loaded is
+// tablet) and the counts of its pages laid over it: what a .meta verb wrote after nb was loaded is
 // kept, and nb's own .meta gives only the version it was loaded at. It returns
 // the new notebook; nb is stale. store.ErrStaleStorable is surfaced. The
 // listener hears it unless it wrote nothing.
@@ -215,7 +215,7 @@ func (s *NotebookService) metaChanged(before, after map[string]string) bool {
 }
 
 // Update applies edit to notebook uuid as it is stored now, migrated, and writes
-// what edit changed. Update, Save, SaveMeta and MigrateStored run one at a time
+// what edit changed. Update, Save, editMeta and MigrateStored run one at a time
 // and each starts from what is stored, so no caller loses what another wrote.
 //
 // edit may change the notebook's pages and set its facts
@@ -223,7 +223,7 @@ func (s *NotebookService) metaChanged(before, after map[string]string) bool {
 // moves no version and tells nobody. Otherwise the content file is written,
 // with the .meta, bumping the version, when the pages it encodes differ from
 // the file stored, as they do for a notebook still stored with its facts beside
-// its pages; and the .meta alone is written, as SaveMeta writes, moving no
+// its pages; and the .meta alone is written, as editMeta writes, moving no
 // version, when they do not. The listener hears either as it hears a Save.
 //
 // edit must be pure: it reads and writes the notebook it is given, calls no
@@ -314,24 +314,15 @@ func (s *NotebookService) writeMeta(ms store.MetaStorable, uuid string) (*domain
 	return s.open(reloadedMS)
 }
 
-// SaveMeta applies edit to the .meta of notebook uuid as it is stored now,
+// editMeta applies edit to the .meta of notebook uuid as it is stored now,
 // migrated, and writes the .meta alone: the content file is not encoded, the
-// version does not move and no snapshot is written. Save, Update and SaveMeta run
+// version does not move and no snapshot is written. Save, Update and editMeta run
 // one at a time and each starts from the stored .meta, so none loses what
 // another wrote. edit must not set the keys the store writes or the notebook's
-// facts. It returns the notebook as stored after the write; a uuid naming no
-// notebook is domain.ErrNotNotebook. The listener hears it as it hears a Save.
-func (s *NotebookService) SaveMeta(uuid string, edit func(domain.DocumentMeta)) (*domain.Notebook, error) {
-	saved, err := s.saveMeta(uuid, edit)
-	if err != nil {
-		return nil, err
-	}
-	s.told(saved, notebookWrite{meta: true})
-	return saved, nil
-}
-
-// saveMeta is SaveMeta without telling anyone.
-func (s *NotebookService) saveMeta(uuid string, edit func(domain.DocumentMeta)) (*domain.Notebook, error) {
+// facts. Every .meta verb is built on it. It returns the notebook as stored
+// after the write; a uuid naming no notebook is domain.ErrNotNotebook. The
+// listener hears it as it hears a Save.
+func (s *NotebookService) editMeta(uuid string, edit func(domain.DocumentMeta)) (*domain.Notebook, error) {
 	s.writes.Lock()
 	defer s.writes.Unlock()
 	ms, err := s.stored(uuid)
@@ -345,27 +336,32 @@ func (s *NotebookService) saveMeta(uuid string, edit func(domain.DocumentMeta)) 
 	meta := current.NotebookMeta()
 	edit(domain.NewDocumentMeta(meta, func(map[string]string) {}))
 	ms.SetMeta(meta)
-	return s.writeMeta(ms, uuid)
+	saved, err := s.writeMeta(ms, uuid)
+	if err != nil {
+		return nil, err
+	}
+	s.told(saved, notebookWrite{meta: true})
+	return saved, nil
 }
 
 // Describe keeps d as the description of notebook uuid as its tablet's log stood
-// at seq, in its .meta alone, as SaveMeta writes, keeping its name when who
+// at seq, in its .meta alone, as editMeta writes, keeping its name when who
 // names it is Kept (domain.NamedBy.Kept: a person or its tablet). It returns the notebook as stored after
 // the write.
 func (s *NotebookService) Describe(uuid string, d domain.NoteMetadata, seq uint32) (*domain.Notebook, error) {
-	return s.SaveMeta(uuid, func(m domain.DocumentMeta) {
+	return s.editMeta(uuid, func(m domain.DocumentMeta) {
 		d.WriteTo(m, domain.NotebookMeta(m.All()).NamedBy().Kept(), uint64(seq))
 	})
 }
 
-// Rename gives notebook uuid name, trimmed, by hand, in its .meta alone, as SaveMeta
+// Rename gives notebook uuid name, trimmed, by hand, in its .meta alone, as editMeta
 // writes: a description then keeps it, and it is sent to the tablet again. A
 // blank name hands naming back: the notebook is called by its tablet's title, when
 // that is marked a person's, and holds a description of no seq, so it is described when next due, and what is
 // next described is sent. It returns the notebook as stored after the write.
 func (s *NotebookService) Rename(uuid, name string) (*domain.Notebook, error) {
 	name = strings.TrimSpace(name)
-	return s.SaveMeta(uuid, func(m domain.DocumentMeta) {
+	return s.editMeta(uuid, func(m domain.DocumentMeta) {
 		m.SetDisplayName(name)
 		all := m.All()
 		delete(all, domain.MetaKeySentSeq)
@@ -378,11 +374,11 @@ func (s *NotebookService) Rename(uuid, name string) (*domain.Notebook, error) {
 	})
 }
 
-// MarkSent records in the .meta of notebook uuid alone, as SaveMeta writes, that
+// MarkSent records in the .meta of notebook uuid alone, as editMeta writes, that
 // the description of its tablet's log to seq was sent to the tablet. It returns
 // the notebook as stored after the write.
 func (s *NotebookService) MarkSent(uuid string, seq uint32) (*domain.Notebook, error) {
-	return s.SaveMeta(uuid, func(m domain.DocumentMeta) {
+	return s.editMeta(uuid, func(m domain.DocumentMeta) {
 		m.All()[domain.MetaKeySentSeq] = strconv.FormatUint(uint64(seq), 10)
 	})
 }

@@ -809,7 +809,7 @@ func TestNotebookSession_ANewNameReachesTheOpenSession(t *testing.T) {
 	}{
 		{"opened", func() {}, "Ideas"},
 		{"a key of its .meta", func() {
-			if _, err := notebooks.SaveMeta(uuid, func(m domain.DocumentMeta) { m.All()["foreign"] = "x" }); err != nil {
+			if _, err := notebooks.MarkSent(uuid, 1); err != nil {
 				t.Fatal(err)
 			}
 		}, "Ideas"},

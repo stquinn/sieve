@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"maps"
 	"sieve/logger"
 	"sieve/store"
 )
@@ -49,11 +50,10 @@ func (n *Note) Body() []byte { return n.s.Body() }
 // is called.
 func (n *Note) SetBody(v []byte) { n.s.SetBody(v) }
 
-// Meta returns a typed view over the underlying meta map. Mutations through
-// the returned DocumentMeta are visible immediately and persist on the next
-// NoteService.Save call.
+// Meta is the document's .meta, over a copy: setting it changes nothing the
+// document holds. A document's .meta is written only by DocumentService's verbs.
 func (n *Note) Meta() DocumentMeta {
-	return NewDocumentMeta(n.s.Meta(), n.s.SetMeta)
+	return NewDocumentMeta(maps.Clone(n.s.Meta()), func(map[string]string) {})
 }
 
 // Versions returns lightweight history refs ordered newest-first. Fetch a

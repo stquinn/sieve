@@ -391,12 +391,13 @@ func TestAIService_EvaluateAndFileDoc_HonoursKeepVerdict(t *testing.T) {
 				t.Fatalf("New doc: %v", err)
 			}
 			doc.SetBody([]byte("asdf jkl; qwer uiop"))
-			if tc.userIntent != "" {
-				ui := tc.userIntent
-				doc.Meta().SetUserIntent(&ui)
-			}
 			if doc, err = ds.Save(doc); err != nil {
 				t.Fatalf("Save doc: %v", err)
+			}
+			if tc.userIntent != "" {
+				if doc, err = ds.SetUserIntent(doc.UUID(), tc.userIntent); err != nil {
+					t.Fatalf("SetUserIntent: %v", err)
+				}
 			}
 			version := doc.Meta().Version()
 

@@ -256,17 +256,15 @@ func (s *AIService) EvaluateAndFileDoc(id string, fileAfter bool, allowDiscard b
 	}
 
 	settings := s.state.LoadSettings()
-	evaluated := false
 	if settings.Tier() != domain.TierDumb {
 		rec, err := s.runEvaluateBuffer(id, meta, body, settings)
 		if err != nil {
 			return FilingOutcome{}, fmt.Errorf("filing: eval %s: %w", doc.Storable().ExternalRef(), err)
 		}
-		doc, err = s.documents.UpdateAiMetadata(doc, rec, settings.CLI)
+		doc, err = s.documents.UpdateAiMetadata(id, rec, settings.CLI)
 		if err != nil {
-			return FilingOutcome{}, fmt.Errorf("filing: update meta %s: %w", doc.Storable().ExternalRef(), err)
+			return FilingOutcome{}, fmt.Errorf("filing: update meta %s: %w", id, err)
 		}
-		evaluated = true
 		if fileAfter && !rec.Keep && userIntent != "keep" {
 			if allowDiscard {
 				logger.Info("filing: discarded: AI verdict", "uuid", id)
@@ -277,7 +275,7 @@ func (s *AIService) EvaluateAndFileDoc(id string, fileAfter bool, allowDiscard b
 		}
 	}
 
-	return s.filingCommitDocument(doc, evaluated || userIntent == "keep", fileAfter)
+	return s.filingCommitDocument(doc, fileAfter)
 }
 
 // EvaluateBuffer runs the AI evaluation over a loaded document and returns the
@@ -684,27 +682,11 @@ type FilingOutcome struct {
 	Document  domain.Document
 }
 
-func (s *AIService) filingCommitDocument(n domain.Document, save bool, fileAfter bool) (FilingOutcome, error) {
-	if save {
-		var err error
-		if fileAfter {
-			// Refresh the body from disk before a full save so that concurrent
-			// body writes (e.g. an in-flight explain inserting a PENDING block)
-			// are not overwritten by stale body data read at evaluation start.
-			if fresh, loadErr := s.documents.LoadByUUID(n.UUID()); loadErr == nil {
-				n.SetBody(fresh.Body())
-			}
-			n, err = s.documents.Save(n)
-		} else {
-			// If just saving metadata (e.g. evaluation results), don't bump version
-			n, err = s.documents.SaveMeta(n)
-		}
-		if err != nil {
-			return FilingOutcome{}, fmt.Errorf("filing: save note: %w", err)
-		}
-	}
+// filingCommitDocument ends the pipeline for n, whose evaluation, if any, is
+// already written: with fileAfter it is filed, and otherwise left as it is.
+func (s *AIService) filingCommitDocument(n domain.Document, fileAfter bool) (FilingOutcome, error) {
 	if fileAfter {
-		refiled, err := s.documents.File(n)
+		refiled, err := s.documents.File(n.UUID())
 		if err != nil {
 			return FilingOutcome{}, fmt.Errorf("filing: refile: %w", err)
 		}

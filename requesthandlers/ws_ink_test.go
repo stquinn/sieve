@@ -1379,11 +1379,7 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 		Keywords: []string{"extension", "budget"}, Categories: []string{"Home"}, CLI: "claude"}, 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.sp.Notebooks.SaveMeta(note, func(m domain.DocumentMeta) {
-		m.RecordAiRun("claude", time.Date(2026, 12, 3, 9, 42, 0, 0, time.Local))
-	}); err != nil {
-		t.Fatal(err)
-	}
+	seedStoredMeta(t, w.sp, note, "ai_last_evaluated", time.Date(2026, 12, 3, 9, 42, 0, 0, time.Local).Format(domain.MetaAiTimeLayout))
 	named := panel(note, "meta")
 	for _, want := range []string{row("Name", "Kitchen extension planning"), row("Tablet title", "Ideas"), "Plans.",
 		">extension<", ">budget<", "data-meta-categories", ">Home<", row("Described as of", "seq 1"),

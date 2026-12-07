@@ -123,7 +123,7 @@ func (c *Chat) SetExchanges(exchanges []SieveBlock) {
 }
 
 // Meta is the chat's .meta, over a copy: setting it changes nothing the chat
-// holds, which ChatService.SaveMeta writes.
+// holds, which ChatService's .meta verbs write.
 func (c *Chat) Meta() DocumentMeta {
 	return NewDocumentMeta(maps.Clone(c.storable.Meta()), func(map[string]string) {})
 }

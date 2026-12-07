@@ -1041,12 +1041,9 @@ func (h *WsHandler) handleFocus(f inboundFrame) {
 	if h.ServiceProvider.State != nil && h.ServiceProvider.State.LoadSession().ShowsNonDocument(f.uuid) {
 		return
 	}
-	doc, err := h.ServiceProvider.Documents.LoadByUUID(f.uuid)
-	if err != nil {
+	if _, err := h.ServiceProvider.Documents.IncrementFocusCount(f.uuid); err != nil {
 		logger.Debug("ws: focus for an unknown document", "uuid", f.uuid, "err", err)
-		return
 	}
-	h.ServiceProvider.Documents.IncrementFocusCount(doc)
 }
 
 // handleSessionScroll persists one tab's scroll offset. It lives on the

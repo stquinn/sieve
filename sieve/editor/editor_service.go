@@ -1691,7 +1691,7 @@ func (es *EditorService) NewDocument(name, source string, blocks []domain.SieveB
 		return "", fmt.Errorf("new document: %w", err)
 	}
 	if strings.TrimSpace(name) != "" {
-		if doc, err = es.documents.Rename(doc, strings.TrimSpace(name)); err != nil {
+		if doc, err = es.documents.Rename(doc.UUID(), strings.TrimSpace(name)); err != nil {
 			return "", fmt.Errorf("new document: %w", err)
 		}
 	}

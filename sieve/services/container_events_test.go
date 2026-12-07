@@ -17,7 +17,7 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 	buffer := func(t *testing.T, r containersRig) string { return r.buffer(t, "Draft").UUID() }
 	note := func(t *testing.T, r containersRig) string {
 		t.Helper()
-		filed, err := r.documents.File(r.buffer(t, "Draft"))
+		filed, err := r.documents.File(r.buffer(t, "Draft").UUID())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -98,27 +98,27 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 			}
 		}, nil},
 		{"a document's intent set", buffer, func(t *testing.T, r containersRig, uuid string) {
-			if _, err := r.documents.SetUserIntent(document(t, r, uuid), "keep"); err != nil {
+			if _, err := r.documents.SetUserIntent(uuid, "keep"); err != nil {
 				t.Fatal(err)
 			}
 		}, []string{"updated"}},
 		{"a buffer renamed", buffer, func(t *testing.T, r containersRig, uuid string) {
-			if _, err := r.documents.Rename(document(t, r, uuid), "Plans"); err != nil {
+			if _, err := r.documents.Rename(uuid, "Plans"); err != nil {
 				t.Fatal(err)
 			}
 		}, []string{"updated"}},
 		{"a note renamed", note, func(t *testing.T, r containersRig, uuid string) {
-			if _, err := r.documents.Rename(document(t, r, uuid), "Plans"); err != nil {
+			if _, err := r.documents.Rename(uuid, "Plans"); err != nil {
 				t.Fatal(err)
 			}
 		}, []string{"updated"}},
 		{"a buffer filed", buffer, func(t *testing.T, r containersRig, uuid string) {
-			if _, err := r.documents.File(document(t, r, uuid)); err != nil {
+			if _, err := r.documents.File(uuid); err != nil {
 				t.Fatal(err)
 			}
 		}, []string{"updated"}},
 		{"a note moved", note, func(t *testing.T, r containersRig, uuid string) {
-			if _, err := r.documents.Move(document(t, r, uuid), "Projects"); err != nil {
+			if _, err := r.documents.Move(uuid, "Projects"); err != nil {
 				t.Fatal(err)
 			}
 		}, []string{"updated"}},
@@ -128,7 +128,7 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 			}
 		}, []string{"deleted buffer"}},
 		{"a folder deleted with a note in it", note, func(t *testing.T, r containersRig, uuid string) {
-			if _, err := r.documents.Move(document(t, r, uuid), "Doomed"); err != nil {
+			if _, err := r.documents.Move(uuid, "Doomed"); err != nil {
 				t.Fatal(err)
 			}
 			r.heard.take()

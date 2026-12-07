@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"maps"
 	"path/filepath"
 	"strings"
 	"unicode"
@@ -54,11 +55,10 @@ func (b *Buffer) Body() []byte { return b.s.Body() }
 // BufferService.Save is called.
 func (b *Buffer) SetBody(v []byte) { b.s.SetBody(v) }
 
-// Meta returns a typed view over the underlying meta map. Mutations through
-// the returned DocumentMeta are visible immediately and persist on the next
-// BufferService.Save call.
+// Meta is the document's .meta, over a copy: setting it changes nothing the
+// document holds. A document's .meta is written only by DocumentService's verbs.
 func (b *Buffer) Meta() DocumentMeta {
-	return NewDocumentMeta(b.s.Meta(), b.s.SetMeta)
+	return NewDocumentMeta(maps.Clone(b.s.Meta()), func(map[string]string) {})
 }
 
 // Versions returns lightweight history refs ordered newest-first. Fetch a

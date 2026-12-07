@@ -10,7 +10,8 @@ import (
 	"sieve/sieve/services"
 )
 
-// seedFiledNote creates a buffer, stamps metadata, and files it into the library.
+// seedFiledNote creates a buffer, records an AI recommendation of its metadata,
+// and files it into the library.
 // It is a deliberate second copy of the services-package fixture: an unexported
 // test helper cannot cross a package boundary.
 func seedFiledNote(t *testing.T, ds *services.DocumentService, title, folder string, tags []string, summary, body string) domain.Document {
@@ -19,23 +20,16 @@ func seedFiledNote(t *testing.T, ds *services.DocumentService, title, folder str
 	if err != nil {
 		t.Fatalf("New buffer: %v", err)
 	}
-	m := doc.Meta()
-	m.SetDisplayName(title)
-	s := summary
-	m.SetSummary(&s)
-	m.SetTags(tags)
-	fn := domain.ToKebab(title) // distinct filenames; the fallback is a shared timestamp
-	m.SetFilename(&fn)
-	if folder != "" {
-		f := folder
-		m.SetAiFolderSuggestion(&f)
-	}
 	doc.SetBody([]byte(body))
-	doc, err = ds.Save(doc)
-	if err != nil {
+	if doc, err = ds.Save(doc); err != nil {
 		t.Fatalf("Save buffer: %v", err)
 	}
-	filed, err := ds.File(doc)
+	// distinct filenames; the fallback is a shared timestamp
+	rec := &domain.FilingRecommendation{Keep: true, Title: title, Filename: domain.ToKebab(title), Folder: folder, Summary: summary, Tags: tags}
+	if _, err := ds.UpdateAiMetadata(doc.UUID(), rec, ""); err != nil {
+		t.Fatalf("UpdateAiMetadata: %v", err)
+	}
+	filed, err := ds.File(doc.UUID())
 	if err != nil {
 		t.Fatalf("File note %q: %v", title, err)
 	}
@@ -225,9 +219,8 @@ func TestNotesSource_OffersWhatItResolves(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New buffer: %v", err)
 	}
-	buf.Meta().SetDisplayName("Scratch Auth Notes")
-	if buf, err = ds.SaveMeta(buf); err != nil {
-		t.Fatalf("SaveMeta: %v", err)
+	if buf, err = ds.Rename(buf.UUID(), "Scratch Auth Notes"); err != nil {
+		t.Fatalf("Rename: %v", err)
 	}
 
 	names := domain.SearchFields{domain.SearchName}

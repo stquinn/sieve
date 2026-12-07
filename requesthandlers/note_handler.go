@@ -305,12 +305,11 @@ func (h *NoteHandler) handleNotePatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	note, err := h.ServiceProvider.Documents.LoadByUUID(id)
-	if err != nil {
+	renamed, err := h.ServiceProvider.Documents.Rename(id, req.Name)
+	if errors.Is(err, domain.ErrNotContainer) || errors.Is(err, domain.ErrNotADocument) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
-	renamed, err := h.ServiceProvider.Documents.Rename(note, req.Name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

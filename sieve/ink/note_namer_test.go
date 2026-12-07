@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"sieve/sieve/domain"
 	"sieve/sieve/ink/link"
 	"sieve/sieve/services"
+	"sieve/store"
 )
 
 // fakeDescriber answers every description with answer, or err, at tier, and keeps the pages it
@@ -95,12 +97,23 @@ func newNamerRig(t *testing.T, records ...link.Record) *namerRig {
 	return rig
 }
 
-// changedAt makes the note's face say its block was last saved at at.
+// changedAt makes the note's face say its block was last saved at at, writing
+// the store-stamped modified time into its stored .meta through the store, then
+// reading it back so the store's index holds it whole.
 func (rig *namerRig) changedAt(at time.Time) {
 	rig.t.Helper()
-	if _, err := rig.notebooks.SaveMeta(rig.uuid(), func(m domain.DocumentMeta) {
-		m.All()["modified"] = at.Local().Format("2006-01-02T15:04:05")
-	}); err != nil {
+	stored, err := rig.store.Load(domain.DigitalInk, rig.uuid())
+	if err != nil {
+		rig.t.Fatal(err)
+	}
+	ms := stored.(store.MetaStorable)
+	meta := maps.Clone(ms.Meta())
+	meta["modified"] = at.Local().Format("2006-01-02T15:04:05")
+	ms.SetMeta(meta)
+	if _, err := rig.store.SaveMeta(ms); err != nil {
+		rig.t.Fatal(err)
+	}
+	if _, err := rig.store.Load(ms.Category(), ms.Key()); err != nil {
 		rig.t.Fatal(err)
 	}
 }

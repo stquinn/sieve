@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -198,7 +199,6 @@ func TestNotebookService_RefusesWhatItDoesNotOwn(t *testing.T) {
 		for door, call := range map[string]func() error{
 			"Load":     func() error { _, err := notebooks.Load(uuid); return err },
 			"Update":   func() error { _, err := notebooks.Update(uuid, func(*domain.Notebook) {}); return err },
-			"SaveMeta": func() error { _, err := notebooks.SaveMeta(uuid, func(domain.DocumentMeta) {}); return err },
 			"Describe": func() error { _, err := notebooks.Describe(uuid, domain.NoteMetadata{}, 1); return err },
 			"Rename":   func() error { _, err := notebooks.Rename(uuid, "x"); return err },
 			"MarkSent": func() error { _, err := notebooks.MarkSent(uuid, 1); return err },
@@ -231,13 +231,12 @@ func TestNotebookService_RefusesWhatItDoesNotOwn(t *testing.T) {
 	}
 }
 
-// SaveMeta writes .meta alone: the version, the body and the files kept beside
-// the notebook stay as they were, and the facts and keys it was not asked to
-// change are kept; a Save of a notebook loaded before it keeps what it wrote
-// while laying the facts it set over. The
-// listener hears each Save and SaveMeta, and a SaveMeta that fails tells it
-// nothing.
-func TestNotebookService_SaveMetaWritesTheMetaAloneAndSaveKeepsIt(t *testing.T) {
+// A .meta verb writes .meta alone: the version, the body and the files kept
+// beside the notebook stay as they were, and the facts and keys it was not asked
+// to change are kept; a Save of a notebook loaded before it keeps what it wrote
+// while laying the facts it set over. The listener hears each Save and each
+// .meta verb, and a .meta verb that fails tells it nothing.
+func TestNotebookService_MetaVerbsWriteTheMetaAloneAndSaveKeepsIt(t *testing.T) {
 	notebooks, st := newTestNotebooks(t)
 	heard := &refreshes{}
 	notebooks.SetChangeListener(heard)
@@ -253,21 +252,21 @@ func TestNotebookService_SaveMetaWritesTheMetaAloneAndSaveKeepsIt(t *testing.T) 
 		t.Fatal(err)
 	}
 	before := contentFile(t, st, nb.UUID())
-	named, err := notebooks.SaveMeta(nb.UUID(), func(m domain.DocumentMeta) {
-		m.SetDisplayName("Kitchen extension")
-		m.All()["foreign"] = "kept"
-	})
-	if err != nil {
-		t.Fatalf("SaveMeta: %v", err)
+	if _, err := notebooks.Rename(nb.UUID(), "Kitchen extension"); err != nil {
+		t.Fatalf("Rename: %v", err)
 	}
-	if strings.Join(heard.uuids, " ") != nb.UUID()+" "+nb.UUID() {
-		t.Errorf("the listener heard %v after a Save and a SaveMeta", heard.uuids)
+	named, err := notebooks.MarkSent(nb.UUID(), 7)
+	if err != nil {
+		t.Fatalf("MarkSent: %v", err)
+	}
+	if strings.Join(heard.uuids, " ") != strings.Repeat(nb.UUID()+" ", 2)+nb.UUID() {
+		t.Errorf("the listener heard %v after a Save, a Rename and a MarkSent", heard.uuids)
 	}
 	if named.Version() != nb.Version() || contentFile(t, st, nb.UUID()) != before || named.Name() != "Kitchen extension" {
-		t.Errorf("SaveMeta moved the version %d → %d or the body, or named it %q", nb.Version(), named.Version(), named.Name())
+		t.Errorf("the .meta verbs moved the version %d → %d or the body, or named it %q", nb.Version(), named.Version(), named.Name())
 	}
 	if _, err := notebooks.LoadAsset(named, "strokes.jsonl"); err != nil || len(named.Assets()) != 1 {
-		t.Errorf("after SaveMeta the notebook keeps %d files, and its log reads %v", len(named.Assets()), err)
+		t.Errorf("after the .meta verbs the notebook keeps %d files, and its log reads %v", len(named.Assets()), err)
 	}
 
 	stale := nb
@@ -281,18 +280,19 @@ func TestNotebookService_SaveMetaWritesTheMetaAloneAndSaveKeepsIt(t *testing.T) 
 		t.Fatal(err)
 	}
 	kept := found[saved.UUID()]
-	if kept["display_name"] != "Kitchen extension" || kept["foreign"] != "kept" || kept["note_title"] != "Retitled" {
-		t.Errorf("after a Save of a notebook loaded before SaveMeta, .meta is %v", kept)
+	if kept["display_name"] != "Kitchen extension" || kept[domain.MetaKeySentSeq] != "7" || kept["note_title"] != "Retitled" {
+		t.Errorf("after a Save of a notebook loaded before the .meta verbs, .meta is %v", kept)
 	}
 
 	heard.uuids = nil
-	if _, err := notebooks.SaveMeta(missingUUID, func(domain.DocumentMeta) {}); !errors.Is(err, domain.ErrNotNotebook) || len(heard.uuids) != 0 {
-		t.Errorf("SaveMeta of no notebook: %v, told %v", err, heard.uuids)
+	if _, err := notebooks.MarkSent(missingUUID, 1); !errors.Is(err, domain.ErrNotNotebook) || len(heard.uuids) != 0 {
+		t.Errorf("MarkSent of no notebook: %v, told %v", err, heard.uuids)
 	}
 }
 
-// Update starts from what is stored, so concurrent Updates and SaveMetas lose
-// nothing.
+// Update starts from what is stored, so concurrent Updates and .meta verbs lose
+// nothing: every Update's fact is kept, and so is the last of the MarkSents run
+// one after another beside them.
 func TestNotebookService_UpdateStartsFromWhatIsStored(t *testing.T) {
 	notebooks, st := newTestNotebooks(t)
 	nb, err := notebooks.Create(notebookFacts("Ideas", "companion-identity", nil))
@@ -301,8 +301,17 @@ func TestNotebookService_UpdateStartsFromWhatIsStored(t *testing.T) {
 	}
 	const n = 8
 	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range n {
+			if _, err := notebooks.MarkSent(nb.UUID(), uint32(i+1)); err != nil {
+				t.Errorf("MarkSent %d: %v", i, err)
+			}
+		}
+	}()
 	for i := range n {
-		wg.Add(2)
+		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			if _, err := notebooks.Update(nb.UUID(), func(nb *domain.Notebook) {
@@ -312,22 +321,20 @@ func TestNotebookService_UpdateStartsFromWhatIsStored(t *testing.T) {
 				t.Errorf("Update %d: %v", i, err)
 			}
 		}()
-		go func() {
-			defer wg.Done()
-			if _, err := notebooks.SaveMeta(nb.UUID(), func(m domain.DocumentMeta) { m.All()[fmt.Sprintf("m%d", i)] = "set" }); err != nil {
-				t.Errorf("SaveMeta %d: %v", i, err)
-			}
-		}()
 	}
 	wg.Wait()
 	reloaded, err := notebooksOver(t, reopenedStore(t, st)).Load(nb.UUID())
 	if err != nil {
 		t.Fatal(err)
 	}
+	meta := reloaded.Storable().Meta()
 	for i := range n {
-		if meta := reloaded.Storable().Meta(); meta[fmt.Sprintf("u%d", i)] != "set" || meta[fmt.Sprintf("m%d", i)] != "set" {
-			t.Fatalf("Update or SaveMeta %d was lost: meta %v", i, meta)
+		if meta[fmt.Sprintf("u%d", i)] != "set" {
+			t.Fatalf("Update %d was lost: meta %v", i, meta)
 		}
+	}
+	if meta[domain.MetaKeySentSeq] != strconv.Itoa(n) {
+		t.Errorf("the last MarkSent was lost: meta %v", meta)
 	}
 	if reloaded.Version() != nb.Version()+n || len(reloaded.Pages()) != n || reloaded.NotebookMeta().PageCount() != n {
 		t.Errorf("%d Updates moved the version %d → %d and left %d pages", n, nb.Version(), reloaded.Version(), len(reloaded.Pages()))

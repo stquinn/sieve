@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"sieve/sieve/domain"
@@ -48,30 +49,24 @@ func seedBlockIn(t *testing.T, fs *filestore.FileStore, cat store.Category, key 
 	return ms
 }
 
-// seedFiledNote creates a buffer, stamps metadata, and files it into the library.
+// seedFiledNote creates a buffer, records an AI recommendation of its metadata,
+// and files it into the library.
 func seedFiledNote(t *testing.T, ds *DocumentService, title, folder string, tags []string, summary, body string) domain.Document {
 	t.Helper()
 	doc, err := ds.New()
 	if err != nil {
 		t.Fatalf("New buffer: %v", err)
 	}
-	m := doc.Meta()
-	m.SetDisplayName(title)
-	s := summary
-	m.SetSummary(&s)
-	m.SetTags(tags)
-	fn := domain.ToKebab(title) // distinct filenames; the fallback is a shared timestamp
-	m.SetFilename(&fn)
-	if folder != "" {
-		f := folder
-		m.SetAiFolderSuggestion(&f)
-	}
 	doc.SetBody([]byte(body))
-	doc, err = ds.Save(doc)
-	if err != nil {
+	if doc, err = ds.Save(doc); err != nil {
 		t.Fatalf("Save buffer: %v", err)
 	}
-	filed, err := ds.File(doc)
+	// distinct filenames; the fallback is a shared timestamp
+	rec := &domain.FilingRecommendation{Keep: true, Title: title, Filename: domain.ToKebab(title), Folder: folder, Summary: summary, Tags: tags}
+	if _, err := ds.UpdateAiMetadata(doc.UUID(), rec, ""); err != nil {
+		t.Fatalf("UpdateAiMetadata: %v", err)
+	}
+	filed, err := ds.File(doc.UUID())
 	if err != nil {
 		t.Fatalf("File note %q: %v", title, err)
 	}
@@ -109,15 +104,13 @@ func TestDocumentService_FilePromotesBufferAndAssets(t *testing.T) {
 	}
 
 	// Set display name and folder so that filing moves, reparents and renames it.
-	meta := doc.Storable().Meta()
-	meta["display_name"] = "My Test Note"
-	doc.Storable().SetMeta(meta)
-	folder := "projects"
-	doc.Meta().SetAiFolderSuggestion(&folder)
 	uuid := doc.UUID()
+	if _, err := ds.UpdateAiMetadata(uuid, &domain.FilingRecommendation{Title: "My Test Note", Folder: "projects"}, ""); err != nil {
+		t.Fatalf("UpdateAiMetadata: %v", err)
+	}
 
 	// 4. File the document (promotes to Library)
-	filedDoc, err := ds.File(doc)
+	filedDoc, err := ds.File(uuid)
 	if err != nil {
 		t.Fatalf("Failed to file document: %v", err)
 	}
@@ -153,6 +146,54 @@ func TestDocumentService_FilePromotesBufferAndAssets(t *testing.T) {
 	}
 }
 
+// Concurrent .meta verbs on one document, and a content Save of the document as
+// loaded before them, each keep what they wrote: none starts from a .meta another
+// is about to replace.
+func TestDocumentService_ConcurrentWritesKeepEachField(t *testing.T) {
+	ds, _ := newTestDocumentService(t)
+	for i := range 50 {
+		doc, err := ds.New()
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		uuid, name, body := doc.UUID(), fmt.Sprintf("Named %d", i), fmt.Sprintf("body %d", i)
+		loaded, err := ds.LoadByUUID(uuid)
+		if err != nil {
+			t.Fatalf("LoadByUUID: %v", err)
+		}
+		loaded.SetBody([]byte(body))
+		var wg sync.WaitGroup
+		for verb, write := range map[string]func() error{
+			"IncrementFocusCount": func() error { _, err := ds.IncrementFocusCount(uuid); return err },
+			"SetUserIntent":       func() error { _, err := ds.SetUserIntent(uuid, "keep"); return err },
+			"Rename":              func() error { _, err := ds.Rename(uuid, name); return err },
+			"UpdateAiMetadata": func() error {
+				_, err := ds.UpdateAiMetadata(uuid, &domain.FilingRecommendation{Keep: true, Summary: "kept"}, "")
+				return err
+			},
+			"Save": func() error { _, err := ds.Save(loaded); return err },
+		} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := write(); err != nil {
+					t.Errorf("%s: %v", verb, err)
+				}
+			}()
+		}
+		wg.Wait()
+		got, err := ds.LoadByUUID(uuid)
+		if err != nil {
+			t.Fatalf("LoadByUUID: %v", err)
+		}
+		m := got.Meta()
+		if intent := m.UserIntent(); m.FocusCount() != 1 || intent == nil || *intent != "keep" || m.DisplayName() != name ||
+			m.Summary() == nil || *m.Summary() != "kept" || string(got.Body()) != body {
+			t.Fatalf("run %d lost a write: meta %v, body %q", i, m.All(), got.Body())
+		}
+	}
+}
+
 // seedBuffer creates an unfiled buffer with a name and a body, and a summary and
 // tags a buffer is not searched on.
 func seedBuffer(t *testing.T, ds *DocumentService, title, summary string, tags []string, body string) domain.Document {
@@ -161,14 +202,13 @@ func seedBuffer(t *testing.T, ds *DocumentService, title, summary string, tags [
 	if err != nil {
 		t.Fatalf("New buffer: %v", err)
 	}
-	m := doc.Meta()
-	m.SetDisplayName(title)
-	m.SetSummary(&summary)
-	m.SetTags(tags)
 	doc.SetBody([]byte(body))
-	doc, err = ds.Save(doc)
-	if err != nil {
+	if doc, err = ds.Save(doc); err != nil {
 		t.Fatalf("Save buffer: %v", err)
+	}
+	rec := &domain.FilingRecommendation{Keep: true, Title: title, Summary: summary, Tags: tags}
+	if doc, err = ds.UpdateAiMetadata(doc.UUID(), rec, ""); err != nil {
+		t.Fatalf("UpdateAiMetadata: %v", err)
 	}
 	return doc
 }

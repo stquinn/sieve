@@ -53,7 +53,7 @@ func (r containersRig) buffer(t *testing.T, name string) domain.Document {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if doc, err = r.documents.Rename(doc, name); err != nil {
+	if doc, err = r.documents.Rename(doc.UUID(), name); err != nil {
 		t.Fatalf("Rename: %v", err)
 	}
 	return doc
@@ -66,7 +66,7 @@ func (r containersRig) buffer(t *testing.T, name string) domain.Document {
 func TestContainers_Load(t *testing.T) {
 	r := newContainersRig(t)
 	buffer := r.buffer(t, "Groceries")
-	note, err := r.documents.File(r.buffer(t, "Recipes"))
+	note, err := r.documents.File(r.buffer(t, "Recipes").UUID())
 	if err != nil {
 		t.Fatalf("File: %v", err)
 	}
@@ -142,14 +142,14 @@ func TestContainers_RefreshTabs(t *testing.T) {
 	r := newContainersRig(t)
 
 	filed := r.buffer(t, "Untitled 1")
-	filed, err := r.documents.SetUserIntent(filed, "keep")
+	filed, err := r.documents.SetUserIntent(filed.UUID(), "keep")
 	if err != nil {
 		t.Fatalf("SetUserIntent: %v", err)
 	}
-	if filed, err = r.documents.File(filed); err != nil {
+	if filed, err = r.documents.File(filed.UUID()); err != nil {
 		t.Fatalf("File: %v", err)
 	}
-	if _, err := r.documents.Rename(filed, "Recipes"); err != nil {
+	if _, err := r.documents.Rename(filed.UUID(), "Recipes"); err != nil {
 		t.Fatalf("Rename: %v", err)
 	}
 	undecided := r.buffer(t, "Draft")

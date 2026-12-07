@@ -65,11 +65,7 @@ func NewKeepAndFileCommand(filer DocumentFiler, docs *services.DocumentService) 
 		description: "Mark this document as kept, then file it",
 		docs:        docs,
 		act: func(id string) error {
-			doc, err := docs.LoadByUUID(id)
-			if err != nil {
-				return err
-			}
-			if _, err := docs.SetUserIntent(doc, "keep"); err != nil {
+			if _, err := docs.SetUserIntent(id, "keep"); err != nil {
 				return err
 			}
 			filer.KeepAndFile(id)
