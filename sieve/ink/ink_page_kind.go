@@ -200,13 +200,13 @@ func (k InkPageKind) IsSupportedContent(entries []block.ContentEntry) block.Supp
 	return block.SupportedActions{Kind: KindInkPage}
 }
 
-// Transform is the page a page's own view holds, every attr of it kept but its id and its
-// transcript's element ids, which are minted afresh (ContentEntry.AsAttrsForNewBlock); nil for
-// entries holding no page's view.
-func (k InkPageKind) Transform(entries []block.ContentEntry, _ string, _ string, _ block.Action) map[string]interface{} {
+// Transform is the page a page's own view holds, every attr of it kept but its id, its
+// transcript's elements each built as a copy of itself in container uuid
+// (ContentEntry.AsAttrsForNewBlock); nil for entries holding no page's view.
+func (k InkPageKind) Transform(entries []block.ContentEntry, uuid string, _ string, _ block.Action) map[string]interface{} {
 	for _, e := range entries {
 		if e.IsSieveType(k) {
-			return e.AsAttrsForNewBlock(k)
+			return e.AsAttrsForNewBlock(k, uuid)
 		}
 	}
 	return nil

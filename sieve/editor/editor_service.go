@@ -1636,12 +1636,14 @@ func (es *EditorService) createBlockWithID(uuid, kind, blockID string, overrides
 // positionally as a tracked PM transaction, preserving undo). aliases carries the
 // block's lineage when a create op brings it (usually nil — lineage normally accrues
 // via gc/merge). A block the document kept under blockID and kind is put back as
-// Go stored it instead of one built from overrides (see ShadowDocument's kept),
-// and its job dispatches only if it was left PENDING.
+// Go stored it instead of one built from overrides (see ShadowDocument's kept).
+// The block's job, and the job of every block it holds, dispatch when it is
+// left PENDING (dispatchHeld).
 func (es *EditorService) createBlock(uuid, kind, blockID string, overrides map[string]interface{}, aliases []string, index int, notify bool) (id string, rawYaml string, err error) {
+	var created domain.SieveBlock
 	defer func() {
 		if err == nil {
-			es.DispatchJobIfNeeded(uuid, id)
+			es.dispatchHeld(uuid, created)
 		}
 	}()
 
@@ -1661,8 +1663,8 @@ func (es *EditorService) createBlock(uuid, kind, blockID string, overrides map[s
 	if err = shadow.ApplyOp(block.BlockOp{Type: "create-block", BlockID: id, Kind: kind, Attrs: attrs, Aliases: aliases, Index: index}); err != nil {
 		return "", "", err
 	}
-	sieveBlock, _ := shadow.SnapshotBlock(id)
-	rawYaml, err = fencedblock.SerializeYaml[map[string]interface{}](sieveBlock.Attrs)
+	created, _ = shadow.SnapshotBlock(id)
+	rawYaml, err = fencedblock.SerializeYaml[map[string]interface{}](created.Attrs)
 	if err != nil {
 		return "", "", err
 	}
@@ -1671,7 +1673,7 @@ func (es *EditorService) createBlock(uuid, kind, blockID string, overrides map[s
 		// The render-back states where the block ACTUALLY landed, which an append does
 		// not know going in: the client places the server's node at the index coming
 		// back, so it must be a real position and never a sentinel.
-		es.notifyBlockCreated(uuid, sieveBlock, shadow.IndexOfBlock(id))
+		es.notifyBlockCreated(uuid, created, shadow.IndexOfBlock(id))
 	}
 
 	return id, rawYaml, nil
@@ -1871,7 +1873,7 @@ func (es *EditorService) transformInPlace(uuid, kind string, processor block.Blo
 		return "", "", err
 	}
 	es.notifyBlockReplaced(uuid, sourceID, newBlock)
-	es.DispatchJobIfNeeded(uuid, sourceID)
+	es.dispatchHeld(uuid, newBlock)
 	return sourceID, rawYaml, nil
 }
 
@@ -1930,7 +1932,7 @@ func (es *EditorService) replaceBlock(uuid string, op block.BlockOp) error {
 	}
 	blk, _ := shadow.SnapshotBlock(op.BlockID)
 	es.notifyBlockCreated(uuid, blk, shadow.IndexOfBlock(op.BlockID))
-	es.DispatchJobIfNeeded(uuid, op.BlockID)
+	es.dispatchHeld(uuid, blk)
 	return nil
 }
 
@@ -2003,6 +2005,17 @@ func (es *EditorService) DispatchJobIfNeeded(uuid, blockID string) {
 		defer es.outstanding.Done()
 		es.RunJob(context.Background(), uuid, claimed)
 	}()
+}
+
+// dispatchHeld dispatches the job (DispatchJobIfNeeded) of blk, a block just
+// put whole into container uuid, and of every block it holds at any depth, each
+// that blk shows PENDING, in Walk's order: blk before its children.
+func (es *EditorService) dispatchHeld(uuid string, blk domain.SieveBlock) {
+	for b := range block.GlobalRegistry().Walk([]domain.SieveBlock{blk}) {
+		if b.Status() == block.BlockStatusPending {
+			es.DispatchJobIfNeeded(uuid, b.ID)
+		}
+	}
 }
 
 // claimJob atomically claims the run of the block blockID (JobHolder.TryDispatch)
@@ -2128,9 +2141,10 @@ func (es *EditorService) AnswerHolding() domain.AnswerHolding {
 // AppendToAnswer adds el to the answer of the exchange being answered, in its
 // container, which the exchange's run holds open whether or not a person has
 // it open, and tells the client; startOver makes el the whole answer,
-// replacing whatever an earlier run left there. An element born PENDING has its
-// kind's job dispatched as any block's is, its result merged into the element;
-// otherwise nothing is saved, and the exchange's job's end saves the answer. An
+// replacing whatever an earlier run left there. An element born PENDING, and
+// any block it holds born PENDING, has its kind's job dispatched as any block's
+// is (dispatchHeld), its result merged into that block; otherwise nothing is
+// saved, and the exchange's job's end saves the answer. An
 // exchange whose container is not open or holds no jobs, that is gone, or whose
 // job is not running is refused.
 func (es *EditorService) AppendToAnswer(ex domain.Exchange, el domain.SieveBlock, startOver bool) error {
@@ -2143,7 +2157,7 @@ func (es *EditorService) AppendToAnswer(ex domain.Exchange, el domain.SieveBlock
 		return err
 	}
 	es.notifyBlockUpdated(ex.Container, blk)
-	es.DispatchJobIfNeeded(ex.Container, el.ID)
+	es.dispatchHeld(ex.Container, el)
 	return nil
 }
 
@@ -2169,8 +2183,9 @@ func (es *EditorService) chatOf(uuid string) (*block.ShadowChat, error) {
 // the chat was asked (ChatListener) and the client told of a created block. Its
 // job is dispatched now when the chat is idle; while another exchange is being
 // answered it waits PENDING, and goes, folded with whatever else was asked
-// meanwhile, as the next run (ShadowChat.TryDispatch). A chat that is not open, and a question
-// with no blocks, are refused.
+// meanwhile, as the next run (ShadowChat.TryDispatch). A question element born
+// PENDING, at any depth, has its job dispatched then too (dispatchHeld). A chat
+// that is not open, and a question with no blocks, are refused.
 func (es *EditorService) AppendExchange(uuid string, question []domain.SieveBlock) (string, error) {
 	shadow, err := es.chatOf(uuid)
 	if err != nil {
@@ -2198,8 +2213,8 @@ func (es *EditorService) AppendExchange(uuid string, question []domain.SieveBloc
 	}
 	if created, ok := shadow.SnapshotBlock(id); ok {
 		es.notifyBlockCreated(uuid, created, shadow.IndexOfBlock(id))
+		es.dispatchHeld(uuid, created)
 	}
-	es.DispatchJobIfNeeded(uuid, id)
 	return id, nil
 }
 

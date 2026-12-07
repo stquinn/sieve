@@ -107,7 +107,7 @@ func (p *SmartCardProcessor) IsSupportedContent(entries []block.ContentEntry) bl
 func (p *SmartCardProcessor) Transform(entries []block.ContentEntry, uuid, blockID string, action block.Action) map[string]interface{} {
 	for _, e := range entries {
 		if e.IsSieveType(p) {
-			return p.stripFetchState(e.AsAttrsForNewBlock(p))
+			return p.stripFetchState(e.AsAttrsForNewBlock(p, uuid))
 		}
 		l := e.Link()
 		if l.IsZero() || isImageURL(l.Href) {

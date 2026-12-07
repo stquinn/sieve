@@ -145,7 +145,7 @@ func (p *LogProcessor) Transform(entries []block.ContentEntry, uuid string, bloc
 	custom := p.customParsers()
 	for _, e := range entries {
 		if e.IsSieveType(p) {
-			return e.AsAttrsForNewBlock(p)
+			return e.AsAttrsForNewBlock(p, uuid)
 		}
 		if kind, attrs, ok := e.SieveAttrs(); ok && kind == "code" {
 			source, _ := attrs["source"].(string)

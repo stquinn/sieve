@@ -65,6 +65,24 @@ func TestOutgoingRefs_HarvestsLocalBlockGrainElements(t *testing.T) {
 	}
 }
 
+// A reference held by a child of the block, or deeper, is an edge of the
+// top-level block as one it holds directly is.
+func TestOutgoingRefs_HarvestsAReferenceAtAnyDepth(t *testing.T) {
+	registerParentKind(t, "fk-parent")
+
+	b := parentBlock("fk-parent",
+		element("fk-parent", map[string]interface{}{QuestionAttr: []interface{}{
+			element("reference", map[string]interface{}{"uri": "sieve://" + elemDocUUID + "/" + elemTargetBlock}),
+		}}),
+		element("reference", map[string]interface{}{"uri": "sieve://" + elemDocUUID + "/" + elemSecondBlock}),
+	)
+
+	got := GlobalRegistry().outgoingRefs(b, elemDocUUID)
+	if want := elemTargetBlock + "," + elemSecondBlock; strings.Join(got, ",") != want {
+		t.Fatalf("outgoingRefs = %v, want %q in walk order", got, want)
+	}
+}
+
 // Everything a leaf address in THIS container is not: the whole container, a
 // leaf somewhere else, a frozen snapshot, a non-reference element, and an
 // address that is not one.

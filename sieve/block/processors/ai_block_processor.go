@@ -4,7 +4,6 @@ import (
 	"strings"
 	"time"
 
-	"sieve/ident"
 	"sieve/sieve/ai"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
@@ -81,25 +80,28 @@ func (p *AIBlockProcessor) IsSupportedContent(entries []block.ContentEntry) bloc
 func (p *AIBlockProcessor) Transform(entries []block.ContentEntry, uuid, blockID string, action block.Action) map[string]interface{} {
 	for _, e := range entries {
 		if e.IsSieveType(p) {
-			return e.AsAttrsForNewBlock(p)
+			return e.AsAttrsForNewBlock(p, uuid)
 		}
-		if attrs := p.attrsFromFence(e.Content); attrs != nil {
+		if attrs := p.attrsFromFence(e, uuid); attrs != nil {
 			return attrs
 		}
 	}
 	return nil
 }
 
-// attrsFromFence reads a pasted ```ai-block fence through the deserializer this
-// processor already embeds — the same one the document load path uses — so the
-// paste never grows a second parser for bytes that already have one.
+// attrsFromFence reads e, a pasted ```ai-block fence, as the attrs of a new
+// block in container uuid, through the deserializer this processor already
+// embeds — the same one the document load path uses — so the paste never grows
+// a second parser for bytes that already have one.
 //
-// The id goes, because this is a new block, and every element gets a new one for
-// the same reason. So do the aliases, which Deserialize lifts off the attrs for
-// us: an alias is a name inside ONE document, given by a deliberate act, and a
-// copy inherits neither the name nor the act.
-func (p *AIBlockProcessor) attrsFromFence(content string) map[string]interface{} {
-	span := strings.TrimSpace(content)
+// The id goes, because this is a new block. So do the aliases, which
+// Deserialize lifts off the attrs for us: an alias is a name inside ONE
+// document, given by a deliberate act, and a copy inherits neither the name nor
+// the act. Every element is built as a copy of itself
+// (block.Registry.CopyChildren), copied out of e's SourceContainer, or out of
+// uuid when e does not say.
+func (p *AIBlockProcessor) attrsFromFence(e block.ContentEntry, uuid string) map[string]interface{} {
+	span := strings.TrimSpace(e.Content)
 	if !p.WrapsAnyShape(span) {
 		return nil
 	}
@@ -107,9 +109,11 @@ func (p *AIBlockProcessor) attrsFromFence(content string) map[string]interface{}
 	if err != nil || len(blocks) == 0 {
 		return nil
 	}
-	for _, el := range p.Children(&blocks[0]) {
-		el.Reidentify(ident.New())
+	source, stamped := e.SourceContainer()
+	if !stamped {
+		source = uuid
 	}
+	block.GlobalRegistry().CopyChildren(p.Children(&blocks[0]), source, uuid)
 	attrs := blocks[0].Attrs
 	delete(attrs, "id")
 	return attrs

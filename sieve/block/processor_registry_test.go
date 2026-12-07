@@ -1,7 +1,9 @@
 package block
 
 import (
+	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -799,5 +801,59 @@ func TestRegistry_Find(t *testing.T) {
 				t.Error("a write through the found block did not land in the list")
 			}
 		})
+	}
+}
+
+// fakeCopyingProc is a parent kind whose copy of a block, built from its own
+// view, records the containers it was copied out of and into.
+type fakeCopyingProc struct{ fakeParentProc }
+
+func (p *fakeCopyingProc) Transform(entries []ContentEntry, container, _ string, _ Action) map[string]interface{} {
+	for _, e := range entries {
+		if attrs := e.AsAttrsForNewBlock(p, container); attrs != nil {
+			from, _ := e.SourceContainer()
+			attrs["copiedFrom"], attrs["copiedInto"] = from, container
+			return attrs
+		}
+	}
+	return nil
+}
+
+// A parent copied from its own view is a new block, and so is every block below
+// it, at any depth: each child, grandchild included, is built by its own kind's
+// copy, from the source into the target, under a new id on both sides; a child
+// no kind copies keeps its attrs under a new id.
+func TestContentEntry_AsAttrsForNewBlockCopiesEveryChild(t *testing.T) {
+	RegisterProcessor(&fakeCopyingProc{*newFakeParentProc("fk-copying")})
+	t.Cleanup(func() { UnregisterProcessor("fk-copying") })
+	const source, target = "0197b1f4-5555-7000-8000-00000000eeee", "0197b1f4-6666-7000-8000-00000000ffff"
+
+	el := func(kind, id string, attrs map[string]interface{}) map[string]interface{} {
+		attrs["id"] = id
+		return element(kind, attrs)
+	}
+	grandchild := el("fk-copying", "g1", map[string]interface{}{"label": "grandchild"})
+	child := el("fk-copying", "c1", map[string]interface{}{"label": "child", QuestionAttr: []interface{}{grandchild, el("fk-leaf", "g2", map[string]interface{}{"label": "uncopied grandchild"})}})
+	view, err := json.Marshal(map[string]interface{}{"id": "parent-1", QuestionAttr: []interface{}{child, el("fk-leaf", "c2", map[string]interface{}{"label": "uncopied child"})}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := ContentEntry{MIMEType: "sieve/fk-copying", Content: string(view), Context: map[string]interface{}{"container": source}}
+	copied := domain.NewSieveBlock("fk-copying", ident.New(), entry.AsAttrsForNewBlock(GetProcessor("fk-copying"), target))
+
+	type seen struct{ label, from, into string }
+	var got []seen
+	for b, holders := range GlobalRegistry().Walk([]domain.SieveBlock{copied}) {
+		if len(holders) == 0 {
+			continue
+		}
+		if slices.Contains([]string{"c1", "c2", "g1", "g2"}, b.ID) || !ident.Valid(b.ID) || b.Attrs["id"] != b.ID {
+			t.Errorf("%s: ID %q, attrs id %v; want a new id on both sides", b.StringAttr("label"), b.ID, b.Attrs["id"])
+		}
+		got = append(got, seen{b.StringAttr("label"), b.StringAttr("copiedFrom"), b.StringAttr("copiedInto")})
+	}
+	want := []seen{{"child", source, target}, {"grandchild", source, target}, {"uncopied grandchild", "", ""}, {"uncopied child", "", ""}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("below the copy: %v, want %v", got, want)
 	}
 }

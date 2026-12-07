@@ -199,6 +199,32 @@ func TestConfluenceGenerator_FenceIsOneMacroEverywhere(t *testing.T) {
 	}
 }
 
+// A parent's children reach the generator as the parent's markdown, each child
+// read as its kind's markdown representation (as an ink page's transcript is),
+// and render as the same macros the same blocks render as at the top level, in
+// either edition.
+func TestConfluenceGenerator_ChildrenRenderAsTheSameBlocksAtTheTopLevel(t *testing.T) {
+	code := domain.SieveBlock{Kind: "code", Attrs: map[string]interface{}{"language": "golang", "source": "x := 1"}}
+	diagram := domain.SieveBlock{Kind: "diagram", Attrs: map[string]interface{}{"diagramType": "plantuml", "source": "@startuml\nA -> B\n@enduml"}}
+	parent := parentBlock("fk-parent", element(code.Kind, code.Attrs), element(diagram.Kind, diagram.Attrs))
+	children := "```golang\nx := 1\n```\n\n```plantuml\n@startuml\nA -> B\n@enduml\n```"
+	for _, ed := range []struct {
+		name string
+		new  func() *ConfluenceGenerator
+	}{
+		{"server", NewConfluenceGenerator},
+		{"cloud", newCountingCloudGenerator},
+	} {
+		t.Run(ed.name, func(t *testing.T) {
+			top := ed.new()
+			want := top.RenderBlock(code, "x") + "\n" + top.RenderBlock(diagram, "x")
+			if got := ed.new().RenderBlock(parent, children); got != want {
+				t.Errorf("the parent renders\n%s\nthe blocks at the top level render\n%s", got, want)
+			}
+		})
+	}
+}
+
 // The Cloud edition writes a PlantUML diagram as the PlantUML app's ADF
 // extension: one fresh local id per diagram, the same id in both of its slots,
 // and the source as escaped text that parses back to itself.

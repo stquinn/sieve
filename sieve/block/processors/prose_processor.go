@@ -332,7 +332,7 @@ func (p *ProseProcessor) Transform(entries []block.ContentEntry, uuid string, bl
 	}
 	for _, e := range entries {
 		if e.IsSieveType(p) {
-			return e.AsAttrsForNewBlock(p)
+			return e.AsAttrsForNewBlock(p, uuid)
 		}
 		// A foreign sieve source. Two prose-targeted transforms share this entry:
 		//   ActionUndoSmartPaste → the source's raw text as plain prose (escape hatch).

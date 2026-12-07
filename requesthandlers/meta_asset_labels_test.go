@@ -164,8 +164,11 @@ func labelled(labels map[string]assetLabel) assetIndex {
 
 // One walk of the blocks answers both questions: what each asset is called, and
 // which block holds it. Only a holder whose kind places its held assets (a
-// smart-image, a reference) is named for a placement to carry its view.
+// smart-image, a reference) is named for a placement to carry its view. An asset
+// a child holds is the child's: labelled from it and held by it, not by the
+// block holding the child.
 func TestIndexBlocks_labelsAndHoldersFromOneWalk(t *testing.T) {
+	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
 	block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{}))
 	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
 	block.RegisterProcessor(processors.NewReferenceProcessor(block.BlockServices{}))
@@ -178,7 +181,9 @@ func TestIndexBlocks_labelsAndHoldersFromOneWalk(t *testing.T) {
 		"```web-clip\nid: clip-blk-1\npage: sieve://" + doc + "/page-suzuka.html\ntitle: Suzuka Report\n```\n\n" +
 		"```reference\nid: ref-blk-1\nuri: sieve://" + doc + "/日本.pdf\ncache:\n  title: Plan.pdf\n```\n\n" +
 		"```reference\nid: ref-blk-3\nuri: sieve://" + doc + "/caf%C3%A9.pdf\ncache:\n  title: Menu.pdf\n```\n\n" +
-		"```reference\nid: ref-blk-2\nuri: sieve://" + other + "/foreign.pdf\ncache:\n  title: Foreign\n```\n"
+		"```reference\nid: ref-blk-2\nuri: sieve://" + other + "/foreign.pdf\ncache:\n  title: Foreign\n```\n\n" +
+		"```ai-block\nid: ab-blk-1\nstatus: COMPLETE\nsummary: The exchange\nanswer:\n  - kind: smart-image\n    attrs:\n" +
+		"      id: img-child-1\n      src: sieve://" + doc + "/child.png\n      title: Child Chart\n```\n"
 	blocks, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(docBody)
 	if err != nil {
 		t.Fatalf("Deserialize: %v", err)
@@ -197,6 +202,9 @@ func TestIndexBlocks_labelsAndHoldersFromOneWalk(t *testing.T) {
 		{"日本.pdf", "Plan.pdf", ""},
 		{"café.pdf", "Menu.pdf", ""},
 		{"foreign.pdf", "", ""},
+		{"img-child-1", "Child Chart", ""},
+		{"child.png", "Child Chart", ""},
+		{"child", "Child Chart", ""},
 	} {
 		if got := idx.labels[tc.key]; got.Name != tc.name || got.Detail != tc.detail {
 			t.Errorf("labels[%q] = %+v, want Name %q Detail %q", tc.key, got, tc.name, tc.detail)
@@ -206,6 +214,7 @@ func TestIndexBlocks_labelsAndHoldersFromOneWalk(t *testing.T) {
 	file := func(name string) store.Storable { return fakeAsset{key: name, blkID: name} }
 	views := toAssetViews(doc, []store.Storable{
 		file("0194820a-81c2-7d34.png"), file("0194820a-9999-7d34.svg"), file("page-suzuka.html"), file("café.pdf"), file("foreign.pdf"), file("loose.png"),
+		file("child.png"),
 	}, idx)
 	for i, want := range []struct {
 		inUse  bool
@@ -217,6 +226,7 @@ func TestIndexBlocks_labelsAndHoldersFromOneWalk(t *testing.T) {
 		{true, "ref-blk-3"},
 		{false, ""},
 		{false, ""},
+		{true, "img-child-1"},
 	} {
 		v := views[i]
 		if v.InUse != want.inUse || v.HolderID != want.holder {
@@ -225,6 +235,9 @@ func TestIndexBlocks_labelsAndHoldersFromOneWalk(t *testing.T) {
 		if wantAddr := domain.NewLeafAddress(doc, v.FileName).String(); v.Address != wantAddr {
 			t.Errorf("%s: Address %q, want %q", v.FileName, v.Address, wantAddr)
 		}
+	}
+	if child := views[6]; child.Name != "Child Chart" {
+		t.Errorf("child.png is listed as %q, want its holder's title", child.Name)
 	}
 }
 

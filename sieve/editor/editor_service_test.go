@@ -929,8 +929,9 @@ func (drawnPlantuml) Render(string) ([]byte, error) {
 // A new document made from blocks is an ordinary untitled note, named as asked, holding a copy of
 // each block in order under fresh ids, element ids included, as a paste of it copied out of the
 // source would: an image it holds of the source is the new document's own copy, and a PlantUML
-// diagram drawn for the source is drawn again by the copy's own job. The source is untouched, and
-// the new document opens, takes an edit and saves like any other.
+// diagram drawn for the source is drawn again by the copy's own job, whether it is a block or an
+// element of one. The source is untouched, and the new document opens, takes an edit and saves
+// like any other.
 func TestEditorService_NewDocument_HoldsACopyOfTheBlocks(t *testing.T) {
 	var pngBuf bytes.Buffer
 	_ = png.Encode(&pngBuf, image.NewRGBA(image.Rect(0, 0, 4, 3)))
@@ -962,7 +963,13 @@ func TestEditorService_NewDocument_HoldsACopyOfTheBlocks(t *testing.T) {
 			"title": "Holiday", "alt": "holiday.png", "summary": "A beach", "width": "4", "height": "3"}),
 		domain.NewSieveBlock("ai-block", "a-1", map[string]interface{}{"status": "COMPLETE", "type": "ASK",
 			"question": []interface{}{el("prose", "q-1", map[string]interface{}{"content": "why?"})},
-			"answer":   []interface{}{el("prose", "an-1", map[string]interface{}{"content": "because."})}}),
+			"answer": []interface{}{
+				el("prose", "an-1", map[string]interface{}{"content": "because."}),
+				el("smart-image", "an-2", map[string]interface{}{"src": "sieve://" + src + "/holiday.png", "status": "COMPLETE",
+					"title": "Holiday", "alt": "holiday.png", "summary": "A beach", "width": "4", "height": "3"}),
+				el("diagram", "an-3", map[string]interface{}{"source": "Alice -> Bob: hi", "diagramType": "plantuml", "mode": "render",
+					"status": "COMPLETE", "svgAsset": "sieve://" + src + "/drawn.svg", "renderedHash": "x"}),
+			}}),
 	}
 
 	uuid, err := es.NewDocument("Ideas — page 1", src, blocks)
@@ -1004,9 +1011,19 @@ func TestEditorService_NewDocument_HoldsACopyOfTheBlocks(t *testing.T) {
 	}
 	for _, slot := range []string{block.QuestionAttr, block.AnswerAttr} {
 		for _, e := range got[4].Elements(slot) {
-			if e.ID == "q-1" || e.ID == "an-1" || !ident.Valid(e.ID) || e.Attrs["id"] != e.ID {
+			if slices.Contains([]string{"q-1", "an-1", "an-2", "an-3"}, e.ID) || !ident.Valid(e.ID) || e.Attrs["id"] != e.ID {
 				t.Errorf("%s element ID %q, attrs id %v", slot, e.ID, e.Attrs["id"])
 			}
+		}
+	}
+	if answer := got[4].Elements(block.AnswerAttr); len(answer) != 3 {
+		t.Errorf("the answer copy holds %d elements, want 3", len(answer))
+	} else {
+		if img := answer[1].StringAttr("src"); !strings.HasPrefix(img, own) {
+			t.Errorf("the image element's copy names %q", img)
+		}
+		if svg := answer[2].StringAttr("svgAsset"); !strings.HasPrefix(svg, own) || answer[2].Status() != block.BlockStatusComplete {
+			t.Errorf("the PlantUML element's copy is %v", answer[2].Attrs)
 		}
 	}
 	if srcDoc, _ := es.documents.LoadByUUID(src); string(srcDoc.Body()) != before {
@@ -1968,6 +1985,82 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 				}
 			})
 		}
+	}
+}
+
+// A child born PENDING has its kind's job dispatched when the block holding it
+// is made, in a note and in a chat alike, without the container being opened
+// again: its job runs and its result lands in the child.
+func TestEditorService_AChildBornPendingIsDispatchedWithItsParent(t *testing.T) {
+	childID := ident.New()
+	pending := func() domain.SieveBlock {
+		return domain.NewSieveBlock("tally", childID, map[string]interface{}{"status": block.BlockStatusPending, "source": "a\nb"})
+	}
+	for _, tc := range []struct {
+		name   string
+		create func(t *testing.T, es *EditorService, ds *services.DocumentService, chats *services.ChatService) (string, string)
+	}{
+		{"in a note", func(t *testing.T, es *EditorService, ds *services.DocumentService, _ *services.ChatService) (string, string) {
+			doc, _ := ds.New()
+			doc, _ = ds.Save(doc)
+			if err := es.Open(doc.UUID()); err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			block.RegisterProcessor(answeringHost{&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"}}})
+			host, _, err := es.CreateBlock(doc.UUID(), "mock-ask", map[string]interface{}{
+				"status": block.BlockStatusComplete, block.AnswerAttr: domain.Elements{pending()}}, block.AppendIndex)
+			if err != nil {
+				t.Fatalf("CreateBlock: %v", err)
+			}
+			return doc.UUID(), host
+		}},
+		{"in a chat", func(t *testing.T, es *EditorService, ds *services.DocumentService, chats *services.ChatService) (string, string) {
+			c, err := chats.Create("")
+			if err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			if err := es.Open(c.UUID()); err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			exchange, err := es.AppendExchange(c.UUID(), []domain.SieveBlock{prose("Count these."), pending()})
+			if err != nil {
+				t.Fatalf("AppendExchange: %v", err)
+			}
+			return c.UUID(), exchange
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chats, notebooks, ds, fs := newTestChats(t)
+			es := newTestEditorOver(fs, ds, chats, notebooks, 0)
+			t.Cleanup(es.CloseAll)
+			answeredBy(t, fs, ds, func(domain.Exchange, string) (string, error) { return "Counted.", nil })
+			block.RegisterProcessor(&testRunJobProcessor{
+				FencedDeserializer: block.FencedDeserializer{Kind: "tally"},
+				describe: func(jctx block.JobContext) *block.ProcessorJob {
+					lines := strings.Count(jctx.Block.StringAttr("source"), "\n") + 1
+					return &block.ProcessorJob{Category: block.CategoryDefault, Label: "Counting…",
+						Work: func() (any, error) { return lines, nil },
+						Apply: func(n any, b *domain.SieveBlock) {
+							b.Attrs["lines"], b.Attrs["status"] = fmt.Sprint(n), block.BlockStatusComplete
+						}}
+				},
+			})
+
+			uuid, parent := tc.create(t, es, ds, chats)
+			es.WaitForJobs()
+
+			blocks, err := es.Blocks(uuid)
+			if err != nil {
+				t.Fatalf("Blocks: %v", err)
+			}
+			child, holders := block.GlobalRegistry().Find(blocks, childID)
+			if child == nil || len(holders) != 1 || holders[0].ID != parent {
+				t.Fatalf("the child %s is not held by %s: %v, %v", childID, parent, child, holders)
+			}
+			if child.Status() != block.BlockStatusComplete || child.StringAttr("lines") != "2" {
+				t.Errorf("the child is %v, want its job run at its parent's making", child.Attrs)
+			}
+		})
 	}
 }
 

@@ -151,10 +151,10 @@ func (p *DiagramProcessor) IsSupportedContent(entries []block.ContentEntry) bloc
 	return block.SupportedActions{Kind: p.Kind()}
 }
 
-func (p *DiagramProcessor) Transform(entries []block.ContentEntry, _ string, _ string, action block.Action) map[string]interface{} {
+func (p *DiagramProcessor) Transform(entries []block.ContentEntry, uuid string, _ string, action block.Action) map[string]interface{} {
 	for _, e := range entries {
 		if e.IsSieveType(p) {
-			return p.stripRenderState(e.AsAttrsForNewBlock(p))
+			return p.stripRenderState(e.AsAttrsForNewBlock(p, uuid))
 		}
 		if m := mermaidFenceRe.FindStringSubmatch(e.Content); m != nil {
 			return map[string]interface{}{"source": strings.TrimSpace(m[1]), "diagramType": "mermaid"}

@@ -150,9 +150,11 @@ type assetViewData struct {
 	HolderID string
 }
 
-// assetIndex is what a container's blocks say about its assets, from one walk:
-// the label each is known by, and the block holding each, the container itself
-// (a block of its uuid alone) holding one it holds rather than a block of it.
+// assetIndex is what a container's blocks say about its assets, from one walk
+// over every block at any depth: the label each is known by, and the block
+// holding each, which is the block that holds it itself (an element of a block,
+// when that element holds it), or the container itself (a block of its uuid
+// alone) holding one it holds rather than a block of it.
 // known is false when the blocks could not be read, and nothing can then be
 // said to be unused.
 type assetIndex struct {
@@ -538,8 +540,10 @@ func toVersionViews(refs []store.VersionRef, uuidEnc string) []versionViewData {
 // key alone may not say what the asset is. A label attr is read from the block's
 // attrs, else from its cached face (where a reference keeps its title).
 //
-// Kind-agnostic: every block is asked the same questions, so a future kind that
-// names or holds an asset is covered without touching this.
+// Kind-agnostic: every block, at any depth, is asked the same questions, so a
+// future kind that names or holds an asset is covered without touching this. An
+// asset is labelled by, and held by, the block that holds it itself, never by a
+// block holding that one.
 func (h *MetaHandler) indexAssets(uuid string) assetIndex {
 	if h.ServiceProvider == nil || h.ServiceProvider.Editor == nil {
 		return assetIndex{}
@@ -566,11 +570,11 @@ func (h *MetaHandler) indexBlocks(uuid string, blocks []domain.SieveBlock) asset
 		known:   true,
 	}
 	registry := block.GlobalRegistry()
-	for _, blk := range blocks {
-		held := registry.HeldAssets(blk, self)
+	for blk := range registry.Walk(blocks) {
+		held := blk.OwnHeldAssets(self)
 		for _, key := range held {
-			if prev, ok := idx.holders[key]; !ok || (!registry.PlacesHeldAssets(prev) && registry.PlacesHeldAssets(blk)) {
-				idx.holders[key] = blk
+			if prev, ok := idx.holders[key]; !ok || (!registry.PlacesHeldAssets(prev) && registry.PlacesHeldAssets(*blk)) {
+				idx.holders[key] = *blk
 			}
 		}
 		str := func(key string) string {

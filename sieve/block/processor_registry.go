@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 
-	"sieve/ident"
 	"sieve/sieve/ai"
 	"sieve/sieve/domain"
 	"sieve/sieve/fencedblock"
@@ -212,7 +211,13 @@ func (e ContentEntry) IsSieveType(p BlockProcessor) bool {
 	return ok && kind == p.Kind()
 }
 
-func (e ContentEntry) AsAttrsForNewBlock(p BlockProcessor) map[string]interface{} {
+// AsAttrsForNewBlock returns the attrs of a new block of p's kind, made in
+// container from this entry's sieve/<kind> view of p's kind: the view's attrs
+// without its id. When p is a BlockParent, each child the view holds is built
+// as a copy of itself (Registry.CopyChildren), copied out of the entry's
+// SourceContainer, or out of container when the entry does not say. nil when
+// the entry is no sieve view of p's kind.
+func (e ContentEntry) AsAttrsForNewBlock(p BlockProcessor, container string) map[string]interface{} {
 	if !e.IsSieveType(p) {
 		return nil
 	}
@@ -226,13 +231,13 @@ func (e ContentEntry) AsAttrsForNewBlock(p BlockProcessor) map[string]interface{
 			dst[k] = v
 		}
 	}
-	// A pasted container is a new block, and so is every element inside it: an
-	// id is never copied.
 	if parent, isParent := p.(BlockParent); isParent {
-		blk := domain.NewSieveBlock(p.Kind(), "", dst)
-		for _, el := range parent.Children(&blk) {
-			el.Reidentify(ident.New())
+		source, stamped := e.SourceContainer()
+		if !stamped {
+			source = container
 		}
+		blk := domain.NewSieveBlock(p.Kind(), "", dst)
+		GlobalRegistry().CopyChildren(parent.Children(&blk), source, container)
 	}
 	return dst
 }

@@ -112,7 +112,7 @@ func (p *WebClipBlockProcessor) AllowSelfExtraction() bool {
 func (p *WebClipBlockProcessor) Transform(entries []block.ContentEntry, uuid, blockID string, action block.Action) map[string]interface{} {
 	for _, e := range entries {
 		if e.IsSieveType(p) {
-			return e.AsAttrsForNewBlock(p)
+			return e.AsAttrsForNewBlock(p, uuid)
 		}
 		l := e.Link()
 		if l.IsZero() {

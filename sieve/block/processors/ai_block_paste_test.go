@@ -161,19 +161,29 @@ func TestAIBlockPaste_declinesAnotherKindsClipboardView(t *testing.T) {
 
 // C12: a pasted ai-block is a new block, and so is every element inside it.
 // Both forms a copy arrives in hand Transform elements carrying the source's
-// ids; each comes out under a fresh one, on both sides of the id invariant.
+// ids; each comes out under a fresh one, on both sides of the id invariant, and
+// built as its own kind builds a copy of itself: a PlantUML diagram drawn for
+// the source names no drawing of the source's and waits to be drawn again.
 func TestAIBlockPaste_elementsGetFreshIDs(t *testing.T) {
+	block.RegisterProcessor(NewDiagramProcessor(block.BlockServices{}))
+	t.Cleanup(func() { block.UnregisterProcessor(block.KindDiagram) })
+	const source = "0197b1f4-7777-7000-8000-000000000123"
+	drawn := "sieve://" + source + "/drawn.svg"
 	question := []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"id": "q-1", "content": "why?"}}}
 	answer := []interface{}{
 		map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"id": "a-1", "content": "because"}},
 		map[string]interface{}{"kind": "code", "attrs": map[string]interface{}{"id": "a-2", "source": "x := 1", "language": "go"}},
+		map[string]interface{}{"kind": "diagram", "attrs": map[string]interface{}{"id": "a-3", "source": "A -> B", "diagramType": "plantuml",
+			"mode": "render", "status": "COMPLETE", "svgAsset": drawn, "renderedHash": "x"}},
 	}
 	for name, entries := range map[string][]block.ContentEntry{
 		"clipboard view": copiedAIBlock(map[string]interface{}{
 			"id": "ab-1", "kind": "ai-block", "status": "COMPLETE", "question": question, "answer": answer,
 		}, "because"),
 		"fenced form": fencedAIBlock("id: ab-1\nstatus: COMPLETE\nquestion:\n  - kind: prose\n    attrs:\n      id: q-1\n      content: why?\n" +
-			"answer:\n  - kind: prose\n    attrs:\n      id: a-1\n      content: because\n  - kind: code\n    attrs:\n      id: a-2\n      source: x := 1\n      language: go"),
+			"answer:\n  - kind: prose\n    attrs:\n      id: a-1\n      content: because\n  - kind: code\n    attrs:\n      id: a-2\n      source: x := 1\n      language: go\n" +
+			"  - kind: diagram\n    attrs:\n      id: a-3\n      source: A -> B\n      diagramType: plantuml\n      mode: render\n      status: COMPLETE\n" +
+			"      svgAsset: " + drawn + "\n      renderedHash: x"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := aiBlockPaster()
@@ -181,12 +191,15 @@ func TestAIBlockPaste_elementsGetFreshIDs(t *testing.T) {
 			var kinds string
 			for _, el := range p.Children(&blk) {
 				kinds += el.Kind + " "
-				if el.ID == "q-1" || el.ID == "a-1" || el.ID == "a-2" || el.ID == "" || el.Attrs["id"] != el.ID {
+				if el.ID == "q-1" || el.ID == "a-1" || el.ID == "a-2" || el.ID == "a-3" || el.ID == "" || el.Attrs["id"] != el.ID {
 					t.Errorf("%s element kept or broke its id: ID=%q attrs[id]=%v", el.Kind, el.ID, el.Attrs["id"])
 				}
+				if el.Kind == block.KindDiagram && (el.StringAttr("svgAsset") != "" || el.StringAttr("renderedHash") != "" || el.Status() != block.BlockStatusPending) {
+					t.Errorf("the diagram copy is %v, want no drawing and PENDING", el.Attrs)
+				}
 			}
-			if kinds != "prose prose code " {
-				t.Errorf("elements = %q, want the question's prose then the answer's prose and code", kinds)
+			if kinds != "prose prose code diagram " {
+				t.Errorf("elements = %q, want the question's prose then the answer's prose, code and diagram", kinds)
 			}
 		})
 	}

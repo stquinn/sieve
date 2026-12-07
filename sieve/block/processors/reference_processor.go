@@ -308,7 +308,7 @@ func (p *ReferenceProcessor) placedAsset(e block.ContentEntry) (domain.Address, 
 func (p *ReferenceProcessor) Transform(entries []block.ContentEntry, uuid, blockID string, action block.Action) map[string]interface{} {
 	for _, e := range entries {
 		if e.IsSieveType(p) {
-			attrs := e.AsAttrsForNewBlock(p)
+			attrs := e.AsAttrsForNewBlock(p, uuid)
 			if attrs == nil || !p.held(attrs) {
 				return attrs
 			}

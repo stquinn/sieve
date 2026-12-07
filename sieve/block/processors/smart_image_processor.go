@@ -300,7 +300,7 @@ var copiedAttrs = [...]string{"width", "height", "title", "alt", "summary", "det
 // storedSource reads a smart-image's own sieve view: its attrs, and the address
 // of the asset its src names, resolved against the document it came from.
 func (p *SmartImageProcessor) storedSource(e block.ContentEntry, uuid, blockID string) (map[string]interface{}, domain.Address, bool) {
-	source := e.AsAttrsForNewBlock(p)
+	source := e.AsAttrsForNewBlock(p, uuid)
 	from, ok := e.SourceContainer()
 	if !ok {
 		from = uuid
