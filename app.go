@@ -52,6 +52,11 @@ type App struct {
 	closeAcked bool // the page answered app:closing — the close watchdog stands down
 	mu         sync.Mutex
 
+	// started is closed when the first startup has returned, whatever it
+	// decided. See awaitStartup.
+	started     chan struct{}
+	startedOnce sync.Once
+
 	DevServerPort int
 	// WSToken authenticates an upgrade on either WebSocket wire (#83). It is
 	// minted per run, handed to the page in the app shell, and presented back as
@@ -98,7 +103,24 @@ func NewApp(storePath string, themesFS fs.FS, broadcast *requesthandlers.Workspa
 		broadcast:       broadcast,
 		ServiceProvider: serviceProvider,
 		library:         library,
+		started:         make(chan struct{}),
 	}
+}
+
+// awaitStartup blocks until the first startup has returned, or ctx ends. Wails
+// runs startup on its own goroutine while the webview is already asking for the
+// app shell, so whatever reads storePath or the services to answer that first
+// request waits here: read earlier, an open library looks like no library.
+func (a *App) awaitStartup(ctx context.Context) {
+	select {
+	case <-a.started:
+	case <-ctx.Done():
+	}
+}
+
+// markStarted releases every awaitStartup. Only the first call does anything.
+func (a *App) markStarted() {
+	a.startedOnce.Do(func() { close(a.started) })
 }
 
 // ── Path helpers ──────────────────────────────────────────────────────────────
@@ -129,6 +151,7 @@ func (a *App) getStorePath() string { return a.storePath }
 func (a *App) startup(ctx context.Context) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	defer a.markStarted()
 
 	isFirstStartup := a.ctx == nil
 	a.ctx = ctx

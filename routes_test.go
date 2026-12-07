@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"sieve/requesthandlers"
 	"sieve/sieve"
@@ -225,5 +226,41 @@ func TestViews_AreNeverCached(t *testing.T) {
 	}
 	if views == 0 {
 		t.Fatal("no /ui/views routes were walked")
+	}
+}
+
+// The app shell is the first thing the webview asks for, and Wails opens the
+// library on another goroutine: the shell is not answered until that is done,
+// or it is drawn for an app with no library.
+func TestIndex_WaitsForStartup(t *testing.T) {
+	broadcast := requesthandlers.NewWorkspaceBroadcast(nil, nil)
+	sp := &sieve.ServiceProvider{}
+	app := NewApp(t.TempDir(), themes, broadcast, sp, nil)
+	api, err := newAPIHandler(app, broadcast, sp)
+	if err != nil {
+		t.Fatalf("newAPIHandler: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	answered := make(chan struct{})
+	go func() {
+		api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		close(answered)
+	}()
+
+	select {
+	case <-answered:
+		t.Fatal("the shell was answered before startup returned")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	app.markStarted()
+	select {
+	case <-answered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the shell was not answered once startup returned")
+	}
+	if rec.Code != http.StatusOK {
+		t.Errorf("got %d, want 200", rec.Code)
 	}
 }

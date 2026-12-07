@@ -104,6 +104,7 @@ func (h *apiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
+	h.app.awaitStartup(r.Context())
 	info := h.app.getStoreInfo()
 
 	var session domain.Session
