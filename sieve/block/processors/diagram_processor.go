@@ -329,89 +329,278 @@ func (p *DiagramProcessor) NotDrawn(blk *domain.SieveBlock, err error) {
 	blk.Attrs["error"] = err.Error()
 }
 
-// effectiveSource is the actual render input: the theme preamble, then the user
-// source. Prepending gives correct precedence for free — user directives later in
-// the file override ours. Because the preamble is part of this string, it is part
-// of renderHash, so a theme switch makes rendered blocks honestly stale.
-func (p *DiagramProcessor) effectiveSource(source string) string {
-	return p.themePreamble() + "\n" + source
+// styleableStartTags is the allowlist of @start<tag> diagram types verified to
+// accept the injected <style> preamble cleanly. Any other @start<tag> (such as
+// salt, ditaa, dot, math, latex, jcckit, def, or unverified diagram families)
+// passes through untouched so stock black-on-white beats broken legibility.
+var styleableStartTags = map[string]bool{
+	"uml":     true,
+	"mindmap": true,
+	"wbs":     true,
+	"gantt":   true,
+	"json":    true,
+	"yaml":    true,
+	"nwdiag":  true,
+	"chen":    true,
+	"ebnf":    true,
+	"regex":   true,
 }
 
-// themePreamble maps the app's active theme onto a per-variable skinparam
-// block, so class/sequence/state/activity diagrams read as native to the app
-// rather than in PlantUML's stock black-on-white palette. "backgroundColor
-// transparent" stays a literal in both families — the SVG canvas itself has no
-// backing fill either way, so there is no theme var to source it from.
-//
-// Completeness policy: DefaultFontColor recolours the label of EVERY element,
-// including ones this list does not map, and PlantUML's stock fill for an
-// unmapped element is light. So any element PlantUML gives a fill to must have
-// its BackgroundColor mapped here, or its label is drawn light-on-light. An
-// element that is only ever drawn on the bare canvas (a title, a delay, a
-// message label) needs no row — DefaultFontColor already covers it.
-//
-// Fallback policy: every value below is sourced from ActiveThemeVars(); a key
-// absent from the map falls back to a generic dark/light constant selected by
-// isDarkTheme. Every theme this app ships populates all four source keys, so
-// the fallback path is a defensive floor, not the common case — it exists so a
-// malformed or partial theme file degrades to *a* legible palette instead of
-// PlantUML's raw defaults.
+// plantumlStyleTemplate is the verbatim PlantUML <style> preamble populated by
+// DiagramProcessor.themePreamble. Ordering invariants:
+//   - BackgroundColor transparent lives on document, never root (root clears
+//     fills on description entities such as component and database).
+//   - arrow appears after element because arrow inherits from element.
+//   - title, header, footer, caption set LineColor transparent to suppress boxes.
+const plantumlStyleTemplate = `<style>
+document {
+  BackgroundColor transparent
+}
+root {
+  FontColor <text>
+  FontName "<mono>"
+  LineColor <textDim>
+  HyperLinkColor <accentCyan>
+}
+title, header, footer, caption {
+  BackgroundColor transparent
+  LineColor transparent
+  FontColor <text>
+}
+element {
+  BackgroundColor <bgAlt>
+  LineColor <accentPrimary>
+  FontColor <text>
+  LineThickness 1.5
+}
+group {
+  BackgroundColor transparent
+  LineColor <textDim>
+  FontColor <text>
+  LineThickness 1
+  LineStyle 4
+}
+arrow {
+  LineColor <textDim>
+  FontColor <text>
+  LineThickness 1
+}
+note, legend {
+  BackgroundColor <bgAlt>
+  LineColor <accentYellow>
+  FontColor <text>
+  LineThickness 1
+}
+sequenceDiagram {
+  lifeline {
+    LineColor <textDim>
+    BackgroundColor <bgAlt>
+  }
+  box, group {
+    BackgroundColor transparent
+    LineColor <textDim>
+    FontColor <text>
+    LineThickness 1
+    LineStyle 4
+  }
+  groupHeader, separator, reference, referenceHeader {
+    BackgroundColor <bgAlt>
+    LineColor <textDim>
+    FontColor <text>
+  }
+}
+activityDiagram {
+  diamond {
+    BackgroundColor <bgAlt>
+    LineColor <accentCyan>
+    FontColor <text>
+  }
+  circle {
+    start { BackgroundColor <accentGreen>; LineColor <accentGreen> }
+    stop { BackgroundColor <accentRed>; LineColor <accentRed> }
+    end { BackgroundColor <accentRed>; LineColor <accentRed> }
+  }
+  bar { BackgroundColor <textDim>; LineColor <textDim> }
+  swimlane { LineColor <textDim>; FontColor <text> }
+  partition { BackgroundColor transparent; LineColor <textDim>; FontColor <text>; LineThickness 1; LineStyle 4 }
+}
+stateDiagram {
+  circle {
+    start { BackgroundColor <accentGreen>; LineColor <accentGreen> }
+    end { BackgroundColor <accentRed>; LineColor <accentRed> }
+  }
+  diamond { BackgroundColor <bgAlt>; LineColor <accentCyan> }
+}
+timingDiagram {
+  BackgroundColor transparent
+  LineColor <textDim>
+  FontColor <text>
+  robust, concise, clock, binary, analog {
+    BackgroundColor <bgAlt>
+    LineColor <accentPrimary>
+    FontColor <text>
+  }
+  highlight { BackgroundColor <bgAlt>; LineColor <accentYellow>; FontColor <text> }
+}
+mindmapDiagram, wbsDiagram {
+  node {
+    BackgroundColor <bgAlt>
+    LineColor <accentPrimary>
+    FontColor <text>
+    LineThickness 1.5
+  }
+  :depth(0) { LineColor <accentPurple> }
+  :depth(1) { LineColor <accentPrimary> }
+  :depth(2) { LineColor <accentCyan> }
+  :depth(3) { LineColor <accentGreen> }
+}
+ganttDiagram {
+  task { BackgroundColor <bgAlt>; LineColor <accentPrimary>; FontColor <text> }
+  milestone { BackgroundColor <accentPurple>; LineColor <accentPurple>; FontColor <text> }
+  separator { BackgroundColor <bgAlt>; LineColor <textDim>; FontColor <text> }
+  timeline { BackgroundColor transparent; LineColor <textDim>; FontColor <text> }
+  closed { BackgroundColor <bg>; LineColor <textDim> }
+}
+jsonDiagram, yamlDiagram {
+  node { BackgroundColor <bgAlt>; LineColor <accentPrimary>; FontColor <text> }
+  highlight { BackgroundColor <bg>; FontColor <accentYellow> }
+}
+nwdiagDiagram {
+  network { BackgroundColor <bgAlt>; LineColor <accentPrimary>; FontColor <text> }
+  server { BackgroundColor <bgAlt>; LineColor <accentPrimary>; FontColor <text> }
+  group { BackgroundColor transparent; LineColor <textDim>; FontColor <text>; LineThickness 1; LineStyle 4 }
+}
+</style>`
+
+// effectiveSource is the actual render input sent to PlantUML: the active
+// theme's <style> preamble injected into allowlisted diagram types so user
+// directives later in the source override ours. Diagrams that declare !theme or
+// use a non-allowlisted @start<tag> pass through untouched. Because the
+// preamble is part of this string, it participates in renderHash, so a theme or
+// font change invalidates cached renders.
+func (p *DiagramProcessor) effectiveSource(source string) string {
+	if p.hasThemeDirective(source) {
+		return source
+	}
+	return p.injectPreamble(source, p.themePreamble())
+}
+
+// hasThemeDirective reports whether source contains an active (uncommented)
+// !theme directive on any line, skipping single-line ' comments and /' ... '/
+// block comments.
+func (p *DiagramProcessor) hasThemeDirective(source string) bool {
+	inBlock := false
+	for _, rawLine := range strings.Split(source, "\n") {
+		line := strings.TrimSuffix(rawLine, "\r")
+		if !inBlock && strings.HasPrefix(strings.TrimLeft(line, " \t"), "'") {
+			continue
+		}
+		var clean strings.Builder
+		i := 0
+		for i < len(line) {
+			if inBlock {
+				end := strings.Index(line[i:], "'/")
+				if end < 0 {
+					break
+				}
+				i += end + 2
+				inBlock = false
+				continue
+			}
+			start := strings.Index(line[i:], "/'")
+			if start < 0 {
+				clean.WriteString(line[i:])
+				break
+			}
+			clean.WriteString(line[i : i+start])
+			i += start + 2
+			inBlock = true
+		}
+		trimmed := strings.TrimSpace(clean.String())
+		if trimmed == "" || strings.HasPrefix(trimmed, "'") {
+			continue
+		}
+		if len(trimmed) >= len("!theme") && strings.EqualFold(trimmed[:len("!theme")], "!theme") {
+			if len(trimmed) == len("!theme") || trimmed[len("!theme")] == ' ' || trimmed[len("!theme")] == '\t' {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// injectPreamble inserts preamble immediately after an allowlisted @start<tag>
+// line (scanning past leading blank lines and ' comments), prepends it to bare
+// UML sources with no @start directive, and returns non-allowlisted @start<tag>
+// sources untouched.
+func (p *DiagramProcessor) injectPreamble(source, preamble string) string {
+	pos := 0
+	for pos < len(source) {
+		nl := strings.IndexByte(source[pos:], '\n')
+		var lineEnd, nextPos int
+		if nl < 0 {
+			lineEnd = len(source)
+			nextPos = len(source)
+		} else {
+			lineEnd = pos + nl
+			nextPos = lineEnd + 1
+		}
+		line := strings.TrimSuffix(source[pos:lineEnd], "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "'") {
+			pos = nextPos
+			continue
+		}
+		if len(trimmed) >= len("@start") && strings.EqualFold(trimmed[:len("@start")], "@start") {
+			rest := trimmed[len("@start"):]
+			tagEnd := 0
+			for tagEnd < len(rest) {
+				c := rest[tagEnd]
+				if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+					tagEnd++
+				} else {
+					break
+				}
+			}
+			tag := strings.ToLower(rest[:tagEnd])
+			if !styleableStartTags[tag] {
+				return source
+			}
+			if nl < 0 {
+				return source + "\n" + preamble
+			}
+			eol := "\n"
+			if lineEnd > pos && source[lineEnd-1] == '\r' {
+				eol = "\r\n"
+			}
+			return source[:nextPos] + preamble + eol + source[nextPos:]
+		}
+		return preamble + "\n" + source
+	}
+	return preamble + "\n" + source
+}
+
+// themePreamble maps the active theme's 11 tokens onto plantumlStyleTemplate.
+// Every shipped theme populates all 11 keys; absent or blank keys fall back to
+// dark or light defaults selected by isDarkTheme.
 func (p *DiagramProcessor) themePreamble() string {
 	vars := p.activeThemeVars()
 	dark := p.isDarkTheme(vars)
 
-	text := p.themeVar(vars, "text", dark, "#e0e0e0", "#1a1a1a")
-	mono := p.singleFontName(p.themeVar(vars, "monoFont", dark, "monospace", "monospace"))
-	border := p.themeVar(vars, "border2", dark, "#555555", "#bbbbbb")
-	bgAlt := p.themeVar(vars, "bgAlt", dark, "#2a2a2a", "#f2f2f2")
-
-	lines := []string{
-		"skinparam backgroundColor transparent",
-		"skinparam DefaultFontColor " + text,
-		"skinparam DefaultFontName " + mono,
-		"skinparam ArrowColor " + border,
-		"skinparam ArrowFontColor " + text,
-		"skinparam SequenceLifeLineBorderColor " + border,
-		"skinparam SequenceLifeLineBackgroundColor " + bgAlt,
-		"skinparam SequenceGroupBackgroundColor " + bgAlt,
-		"skinparam SequenceGroupBorderColor " + border,
-		"skinparam SequenceGroupFontColor " + text,
-		"skinparam SequenceGroupHeaderFontColor " + text,
-		"skinparam SequenceBoxBorderColor " + border,
-		"skinparam SequenceBoxFontColor " + text,
-		"skinparam SequenceReferenceHeaderBackgroundColor " + bgAlt,
-		// A group's body and a box are REGIONS drawn around other elements, so
-		// they stay canvas-coloured: given a fill they would be the same colour
-		// as the participants inside them, leaving only their border to read by.
-		"skinparam SequenceGroupBodyBackgroundColor transparent",
-		"skinparam SequenceBoxBackgroundColor transparent",
-	}
-	// Every element PlantUML draws as a filled, labelled shape, each taking the
-	// same three rows. This list is the completeness policy in practice: an
-	// element that gets a fill and is missing here renders its label
-	// light-on-light. Irregular ones are spelled out above instead.
-	for _, element := range []string{
-		"Class", "Activity", "ActivityDiamond", "State", "Partition",
-		"Participant", "Actor", "Database", "Queue", "Collections",
-		"Entity", "Boundary", "Control",
-		"SequenceDivider", "SequenceReference",
-		"Node", "Component", "Interface", "Artifact", "Storage", "File",
-		"Rectangle", "Package", "Folder", "Frame", "Card", "Cloud", "Agent",
-		"Usecase", "Object", "Note", "Legend",
-	} {
-		lines = append(lines, p.elementRows(element, bgAlt, border, text)...)
-	}
-	return strings.Join(lines, "\n")
-}
-
-// elementRows is the standard three-row mapping for one element: the app's
-// alternate surface as fill, its secondary border, its body text.
-func (p *DiagramProcessor) elementRows(element, bgAlt, border, text string) []string {
-	return []string{
-		"skinparam " + element + "BackgroundColor " + bgAlt,
-		"skinparam " + element + "BorderColor " + border,
-		"skinparam " + element + "FontColor " + text,
-	}
+	replacer := strings.NewReplacer(
+		"<bg>", p.themeVar(vars, "bg", dark, "#1a1b26", "#ffffff"),
+		"<bgAlt>", p.themeVar(vars, "bgAlt", dark, "#1e2030", "#f0f0f2"),
+		"<text>", p.themeVar(vars, "text", dark, "#c0caf5", "#1a1b26"),
+		"<textDim>", p.themeVar(vars, "textDim", dark, "#a9b1d6", "#4c566a"),
+		"<mono>", p.singleFontName(p.themeVar(vars, "monoFont", dark, "monospace", "monospace")),
+		"<accentPrimary>", p.themeVar(vars, "accentPrimary", dark, "#7aa2f7", "#2563eb"),
+		"<accentCyan>", p.themeVar(vars, "accentCyan", dark, "#7dcfff", "#0891b2"),
+		"<accentGreen>", p.themeVar(vars, "accentGreen", dark, "#9ece6a", "#16a34a"),
+		"<accentYellow>", p.themeVar(vars, "accentYellow", dark, "#e0af68", "#ca8a04"),
+		"<accentRed>", p.themeVar(vars, "accentRed", dark, "#f7768e", "#dc2626"),
+		"<accentPurple>", p.themeVar(vars, "accentPurple", dark, "#bb9af7", "#7c3aed"),
+	)
+	return replacer.Replace(plantumlStyleTemplate)
 }
 
 // activeThemeVars fetches the current theme map, tolerating a nil State port
