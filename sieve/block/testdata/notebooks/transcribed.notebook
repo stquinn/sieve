@@ -40,7 +40,7 @@ pages:
             error: ""
             id: 019a0000-0000-7000-8000-000000000102
             mode: render
-            renderedHash: d8d7e5f3d8724530f13ed25ae4938016658d20ebb1a9f2814a94340421164ff4
+            renderedHash: 7eba0aef4ff515fb06a701f088dfd59fadb3a81568dd1da1a8eecc4ea964dc09
             source: 'Alice -> Bob: hi'
             status: COMPLETE
             supportsEmbedding: true
