@@ -73,6 +73,13 @@ func (s *fileMetaStorable) Meta() map[string]string {
 	return s.meta
 }
 
+// held is the body and the meta as they are now, read together under the lock.
+func (s *fileMetaStorable) held() (body []byte, meta map[string]string) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.body, s.meta
+}
+
 func (s *fileMetaStorable) SetBody(body []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

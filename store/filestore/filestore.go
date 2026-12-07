@@ -322,11 +322,12 @@ func (fs *FileStore) SaveMeta(s store.MetaStorable) (store.MetaStorable, error) 
 		return nil, fmt.Errorf("filestore: SaveMeta: unsupported type %T", s)
 	}
 	path := ms.path
+	body, held := ms.held()
 
 	// Read current .meta to preserve names and other non-map fields.
 	existingDM, _ := readMetaJSONFromPath(fs.metaPath(ms.category, path))
 
-	newDM := mapToDocMeta(ms.meta)
+	newDM := mapToDocMeta(held)
 	newDM.Type = ms.contentType
 	if existingDM != nil {
 		newDM.Names = existingDM.Names
@@ -341,13 +342,14 @@ func (fs *FileStore) SaveMeta(s store.MetaStorable) (store.MetaStorable, error) 
 			key:      ms.Key(),
 			path:     ms.path,
 			category: ms.Category(),
-			body:     ms.Body(),
+			body:     body,
 			extRef:   ms.ExternalRef(),
 			root:     ms.root,
 			versions: ms.Versions(),
 		},
 		contentType: ms.contentType,
 		meta:        docMetaToMap(newDM),
+		owns:        fs.scanDocAssets(ms.category, path, ms.Key(), ms.contentType),
 	}
 	fs.indexSet(ms.Key(), saved)
 	return saved, nil
@@ -947,11 +949,12 @@ func (fs *FileStore) createPlain(cat store.Category, key, absPath string, body [
 func (fs *FileStore) saveContent(s *fileMetaStorable) (store.Storable, error) {
 	path := s.path
 	key := s.key
+	body, held := s.held()
 
 	onDisk, err := fs.Load(s.category, path)
 	if err == nil && onDisk != nil {
 		onDiskSaved, ok := onDisk.(*fileMetaStorable)
-		if ok && bytes.Equal(s.body, onDiskSaved.body) && reflect.DeepEqual(s.meta, onDiskSaved.meta) {
+		if ok && bytes.Equal(body, onDiskSaved.body) && reflect.DeepEqual(held, onDiskSaved.meta) {
 			logger.Info("No change", "key", key)
 			return s, nil
 		}
@@ -959,13 +962,13 @@ func (fs *FileStore) saveContent(s *fileMetaStorable) (store.Storable, error) {
 
 	// Optimistic lock: compare version against on-disk .meta.
 	if existingDM, err := readMetaJSONFromPath(fs.metaPath(s.category, path)); err == nil {
-		incoming := metaVersionInt(s.meta)
+		incoming := metaVersionInt(held)
 		if existingDM.Version > incoming {
 			return nil, fmt.Errorf("%w (disk=%d incoming=%d)", store.ErrStaleStorable, existingDM.Version, incoming)
 		}
 	}
 
-	meta := cloneMeta(s.meta)
+	meta := cloneMeta(held)
 	nextVer := metaVersionInt(meta) + 1
 	meta["version"] = strconv.Itoa(nextVer)
 	meta["modified"] = time.Now().Format("2006-01-02T15:04:05")
@@ -973,7 +976,7 @@ func (fs *FileStore) saveContent(s *fileMetaStorable) (store.Storable, error) {
 	uuid := meta["uuid"]
 
 	// Write content file.
-	if err := writeAtomic(fs.contentPath(s.category, path, uuid, s.contentType), s.body); err != nil {
+	if err := writeAtomic(fs.contentPath(s.category, path, uuid, s.contentType), body); err != nil {
 		return nil, fmt.Errorf("filestore: save content %s: %w", path, err)
 	}
 
@@ -989,7 +992,7 @@ func (fs *FileStore) saveContent(s *fileMetaStorable) (store.Storable, error) {
 
 	// Write body-only snapshot.
 	if uuid != "" && fs.keepsHistory(s.category) {
-		_ = fs.writeSnapshot(s.category, path, uuid, s.contentType, nextVer, s.body)
+		_ = fs.writeSnapshot(s.category, path, uuid, s.contentType, nextVer, body)
 		fs.pruneVersions(s.category, path, uuid, s.contentType, fs.maxVersions)
 	}
 
@@ -1002,7 +1005,7 @@ func (fs *FileStore) saveContent(s *fileMetaStorable) (store.Storable, error) {
 			key:      uuid,
 			path:     path,
 			category: s.category,
-			body:     s.body,
+			body:     body,
 			extRef:   s.extRef,
 			root:     s.root,
 			versions: versions,

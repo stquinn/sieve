@@ -540,6 +540,34 @@ func TestSavePrunesOldestSnapshots(t *testing.T) {
 
 // ── SaveMeta ──────────────────────────────────────────────────────────────────
 
+// A meta-only save answers, and leaves indexed, a storable that still owns its assets.
+func TestSaveMetaKeepsOwnedAssets(t *testing.T) {
+	fs := newTestStore(t)
+	s := mustCreate(t, fs, testLibrary, "my-note", nil)
+	if _, err := fs.CreateAsset(testLibrary, s.Key(), "blk-img", []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}); err != nil {
+		t.Fatalf("CreateAsset: %v", err)
+	}
+	loaded, err := fs.LoadByUUID(s.Key())
+	if err != nil {
+		t.Fatalf("LoadByUUID: %v", err)
+	}
+
+	saved, err := fs.SaveMeta(loaded.(store.MetaStorable))
+	if err != nil {
+		t.Fatalf("SaveMeta: %v", err)
+	}
+	if n := len(saved.Owns()); n != 1 {
+		t.Errorf("the saved storable owns %d assets, want 1", n)
+	}
+	indexed, err := fs.LoadByUUID(s.Key())
+	if err != nil {
+		t.Fatalf("LoadByUUID after SaveMeta: %v", err)
+	}
+	if n := len(indexed.(store.MetaStorable).Owns()); n != 1 {
+		t.Errorf("the indexed storable owns %d assets, want 1", n)
+	}
+}
+
 func TestSaveMetaDoesNotBumpVersion(t *testing.T) {
 	fs := newTestStore(t)
 	s := mustCreate(t, fs, testWorkingCopy, "buf", nil)

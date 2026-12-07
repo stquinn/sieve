@@ -280,8 +280,7 @@ func (ds *DocumentService) editMeta(uuid string, edit func(domain.DocumentMeta))
 
 // writeMeta is editMeta without the lock and without telling anyone. The caller
 // holds writes. edit is applied to a copy of the stored .meta and must not set
-// the keys the store writes. The document is read back from the store after the
-// write, so what it answers, the files kept beside it included, is as stored.
+// the keys the store writes. It answers the document as stored after the write.
 func (ds *DocumentService) writeMeta(uuid string, edit func(domain.DocumentMeta)) (domain.Document, error) {
 	doc, err := ds.LoadByUUID(uuid)
 	if err != nil {
@@ -291,18 +290,11 @@ func (ds *DocumentService) writeMeta(uuid string, edit func(domain.DocumentMeta)
 	meta := maps.Clone(ms.Meta())
 	edit(domain.NewDocumentMeta(meta, func(map[string]string) {}))
 	ms.SetMeta(meta)
-	if _, err := ds.store.SaveMeta(ms); err != nil {
-		return nil, fmt.Errorf("document %s: save meta: %w", uuid, err)
-	}
-	reloaded, err := ds.store.Load(ms.Category(), uuid)
+	saved, err := ds.store.SaveMeta(ms)
 	if err != nil {
 		return nil, fmt.Errorf("document %s: save meta: %w", uuid, err)
 	}
-	reloadedMS, ok := reloaded.(store.MetaStorable)
-	if !ok {
-		return nil, fmt.Errorf("%w: %s: not MetaStorable", domain.ErrNotContainer, uuid)
-	}
-	return ds.open(reloadedMS)
+	return ds.open(saved)
 }
 
 // AttachAsset attaches an asset Storable to the note and saves it.
