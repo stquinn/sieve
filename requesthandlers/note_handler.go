@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"sieve/logger"
 	"sieve/sieve"
 	"sieve/sieve/domain"
 	"strconv"
@@ -54,23 +55,22 @@ func (h *NoteHandler) handleContainerOpen(w http.ResponseWriter, r *http.Request
 		http.Error(w, "nothing to open: "+err.Error(), http.StatusNotFound)
 		return
 	}
-	session := h.ServiceProvider.State.LoadSession()
-
-	exists := false
-	for i, t := range session.Tabs {
-		if t.ID == id {
-			session.Activate(i, time.Now())
-			exists = true
-			break
+	now := time.Now()
+	session, err := h.ServiceProvider.State.UpdateSession(func(session *domain.Session) {
+		for i, t := range session.Tabs {
+			if t.ID == id {
+				session.Activate(i, now)
+				return
+			}
 		}
-	}
-
-	if !exists {
 		session.Tabs = append(session.Tabs, opened)
-		session.Activate(len(session.Tabs)-1, time.Now())
+		session.Activate(len(session.Tabs)-1, now)
+	})
+	if err != nil {
+		logger.Error("note: could not open a tab", "id", id, "err", err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
-
-	_ = h.ServiceProvider.State.SaveSession(session)
 	if h.EmitSessionChanged != nil {
 		h.EmitSessionChanged()
 	}
@@ -150,16 +150,23 @@ func (h *NoteHandler) handleNoteCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	session := h.ServiceProvider.State.LoadSession()
-	session.Tabs = append(session.Tabs, domain.Tab{
+	tab := domain.Tab{
 		ID:          newNote.UUID(),
 		Kind:        string(newNote.Kind()),
 		Mode:        "wysiwyg",
 		DisplayName: newNote.Meta().DisplayName(),
 		Status:      "unfiled",
+	}
+	now := time.Now()
+	session, err := h.ServiceProvider.State.UpdateSession(func(session *domain.Session) {
+		session.Tabs = append(session.Tabs, tab)
+		session.Activate(len(session.Tabs)-1, now)
 	})
-	session.Activate(len(session.Tabs)-1, time.Now())
-	_ = h.ServiceProvider.State.SaveSession(session)
+	if err != nil {
+		logger.Error("note: could not open the new note's tab", "id", newNote.UUID(), "err", err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	if h.EmitSessionChanged != nil {
 		h.EmitSessionChanged()
 	}
@@ -195,35 +202,35 @@ func (h *NoteHandler) handleTabsClose(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid body", http.StatusBadRequest)
 		return
 	}
-	session := h.ServiceProvider.State.LoadSession()
-	wasActive := session.ActiveID()
+	var closed []string
+	now := time.Now()
+	session, err := h.ServiceProvider.State.UpdateSession(func(session *domain.Session) {
+		wasActive := session.ActiveID()
+		closed = session.CloseTabs(payload.IDs)
+		if len(session.Tabs) > 0 && session.ActiveID() != wasActive {
+			session.Activate(session.ActiveIdx, now)
+		}
+	})
+	if err != nil {
+		logger.Error("tabs: could not close tabs", "err", err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 
 	// Smart Close background filing for every closed document — the SAME per-doc
 	// path a single close used.
-	for _, docID := range session.CloseTabs(payload.IDs) {
+	for _, docID := range closed {
 		h.ServiceProvider.Editor.CloseDocument(docID)
-	}
-	if session.ActiveID() != wasActive {
-		session.Activate(session.ActiveIdx, time.Now())
 	}
 
 	if len(session.Tabs) == 0 {
-		newNote, err := h.ServiceProvider.Documents.New()
-		if err != nil {
+		if session, err = h.ServiceProvider.FillEmptySession(); err != nil {
+			logger.Error("tabs: could not give the emptied session a note", "err", err)
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		session.Tabs = []domain.Tab{{
-			ID:          newNote.UUID(),
-			Kind:        string(newNote.Kind()),
-			Mode:        "wysiwyg",
-			DisplayName: newNote.Meta().DisplayName(),
-			Status:      "unfiled",
-		}}
-		session.Activate(0, time.Now())
 	}
 
-	_ = h.ServiceProvider.State.SaveSession(session)
 	if h.EmitSessionChanged != nil {
 		h.EmitSessionChanged()
 	}
@@ -250,35 +257,45 @@ func (h *NoteHandler) handleTabsReorder(w http.ResponseWriter, r *http.Request) 
 	fromIdx, _ := strconv.Atoi(fromStr)
 	toIdx, _ := strconv.Atoi(toStr)
 
-	session := h.ServiceProvider.State.LoadSession()
-	if fromIdx < 0 || fromIdx >= len(session.Tabs) || toIdx < 0 || toIdx > len(session.Tabs) {
+	valid := false
+	session, err := h.ServiceProvider.State.UpdateSession(func(session *domain.Session) {
+		if fromIdx < 0 || fromIdx >= len(session.Tabs) || toIdx < 0 || toIdx > len(session.Tabs) {
+			return
+		}
+		valid = true
+		to := toIdx
+
+		tabs := session.Tabs
+		moved := tabs[fromIdx]
+
+		tabs = append(tabs[:fromIdx], tabs[fromIdx+1:]...)
+
+		if to > fromIdx {
+			to--
+		}
+
+		tabs = append(tabs[:to], append([]domain.Tab{moved}, tabs[to:]...)...)
+		session.Tabs = tabs
+
+		activeIdx := session.ActiveIdx
+		if activeIdx == fromIdx {
+			activeIdx = to
+		} else if activeIdx > fromIdx && activeIdx <= to {
+			activeIdx--
+		} else if activeIdx < fromIdx && activeIdx >= to {
+			activeIdx++
+		}
+		session.ActiveIdx = activeIdx
+	})
+	if err != nil {
+		logger.Error("tabs: could not reorder tabs", "err", err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if !valid {
 		http.Error(w, "invalid indices", http.StatusBadRequest)
 		return
 	}
-
-	tabs := session.Tabs
-	moved := tabs[fromIdx]
-
-	tabs = append(tabs[:fromIdx], tabs[fromIdx+1:]...)
-
-	if toIdx > fromIdx {
-		toIdx--
-	}
-
-	tabs = append(tabs[:toIdx], append([]domain.Tab{moved}, tabs[toIdx:]...)...)
-	session.Tabs = tabs
-
-	activeIdx := session.ActiveIdx
-	if activeIdx == fromIdx {
-		activeIdx = toIdx
-	} else if activeIdx > fromIdx && activeIdx <= toIdx {
-		activeIdx--
-	} else if activeIdx < fromIdx && activeIdx >= toIdx {
-		activeIdx++
-	}
-	session.ActiveIdx = activeIdx
-
-	_ = h.ServiceProvider.State.SaveSession(session)
 	if h.EmitSessionChanged != nil {
 		h.EmitSessionChanged()
 	}
@@ -315,14 +332,9 @@ func (h *NoteHandler) handleNotePatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session := h.ServiceProvider.State.LoadSession()
-	for i := range session.Tabs {
-		if session.Tabs[i].ID == id {
-			session.Tabs[i].DisplayName = renamed.Meta().DisplayName()
-			break
-		}
+	if _, err := h.ServiceProvider.State.RenameTabs(id, renamed.Meta().DisplayName()); err != nil {
+		logger.Error("note: could not rename the note's tab", "id", id, "err", err)
 	}
-	_ = h.ServiceProvider.State.SaveSession(session)
 
 	w.Header().Set("HX-Trigger", "notes:changed")
 	SideBarHandler{h.ServiceProvider, h.Tmpl}.Render(w)

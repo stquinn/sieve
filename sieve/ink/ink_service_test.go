@@ -171,9 +171,9 @@ func (rig *inkRig) newService() *InkService {
 // enable writes Ink as enabled under key, as a person who paired earlier left it.
 func (rig *inkRig) enable(key link.Key) {
 	rig.t.Helper()
-	settings := rig.state.LoadSettings()
-	settings.Ink = domain.InkSettings{Enabled: true, Key: key.Text()}
-	if err := rig.state.SaveSettings(settings); err != nil {
+	if _, err := rig.state.UpdateSettings(func(settings *domain.Settings) {
+		settings.Ink = domain.InkSettings{Enabled: true, Key: key.Text()}
+	}); err != nil {
 		rig.t.Fatal(err)
 	}
 }
@@ -2010,9 +2010,9 @@ func TestInkService_TheLiveViewLastsFromTheFirstLiveNoteToTheGraceAfterTheLast(t
 	if _, err := view.Resolve(addr); !errors.Is(err, domain.ErrNodeNotFound) {
 		t.Fatalf("before anything is live: %v", err)
 	}
-	session := rig.state.LoadSession()
-	session.Tabs, session.ActiveIdx = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: view.UUID(), Kind: string(KindLive)}}, 1
-	if err := rig.state.SaveSession(session); err != nil {
+	if _, err := rig.state.UpdateSession(func(session *domain.Session) {
+		session.Tabs, session.ActiveIdx = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: view.UUID(), Kind: string(KindLive)}}, 1
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -2821,9 +2821,9 @@ func TestInkService_ADescriptionGoesToTheTabletItsNoteCameFrom(t *testing.T) {
 		t.Errorf("recorded as sent at %q after the next session", s)
 	}
 
-	session := rig.state.LoadSession()
-	session.Tabs = []domain.Tab{{ID: uuid, Kind: string(KindDigitalNote), DisplayName: renamed.Title}}
-	if err := rig.state.SaveSession(session); err != nil {
+	if _, err := rig.state.UpdateSession(func(session *domain.Session) {
+		session.Tabs = []domain.Tab{{ID: uuid, Kind: string(KindDigitalNote), DisplayName: renamed.Title}}
+	}); err != nil {
 		t.Fatal(err)
 	}
 	rig.mu.Lock()
@@ -3018,9 +3018,10 @@ func TestInkService_ATitleSyncedFromTheTabletNamesTheNote(t *testing.T) {
 			if err := rig.svc.keepDescription(uuid, uint32(len(records)), kitchen); err != nil {
 				t.Fatal(err)
 			}
-			session := rig.state.LoadSession()
-			session.Tabs = []domain.Tab{{ID: uuid, Kind: string(KindDigitalNote), DisplayName: rig.svc.noteName(uuid)}}
-			if err := rig.state.SaveSession(session); err != nil {
+			name := rig.svc.noteName(uuid)
+			if _, err := rig.state.UpdateSession(func(session *domain.Session) {
+				session.Tabs = []domain.Tab{{ID: uuid, Kind: string(KindDigitalNote), DisplayName: name}}
+			}); err != nil {
 				t.Fatal(err)
 			}
 

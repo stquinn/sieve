@@ -3,6 +3,7 @@ package requesthandlers
 import (
 	"html/template"
 	"net/http"
+	"sieve/logger"
 	"sieve/sieve"
 	"sieve/sieve/domain"
 	"strconv"
@@ -52,29 +53,36 @@ func (h *SessionHandler) RegisterPaths(r chi.Router) {
 // broadcasts the session invalidation and answers 204. The page learns the new
 // state by refetching the layout view on that broadcast.
 func (h *SessionHandler) handlePanelToggle(w http.ResponseWriter, r *http.Request) {
-	session := h.ServiceProvider.State.LoadSession()
-
-	switch panel := chi.URLParam(r, "panel"); panel {
+	panel := chi.URLParam(r, "panel")
+	var flag func(*domain.Session) *bool
+	switch panel {
 	case "sidebar":
-		session.ShowSidebar = !session.ShowSidebar
+		flag = func(s *domain.Session) *bool { return &s.ShowSidebar }
 	case "meta":
-		session.ShowMeta = !session.ShowMeta
+		flag = func(s *domain.Session) *bool { return &s.ShowMeta }
 	case "prompts":
-		session.ShowPrompts = !session.ShowPrompts
-		if h.EmitPromptsChanged != nil {
-			h.EmitPromptsChanged()
-		}
+		flag = func(s *domain.Session) *bool { return &s.ShowPrompts }
 	case "toolbar":
-		session.ShowToolbar = !session.ShowToolbar
+		flag = func(s *domain.Session) *bool { return &s.ShowToolbar }
 	case "linenumbers":
-		session.ShowLineNumbers = !session.ShowLineNumbers
+		flag = func(s *domain.Session) *bool { return &s.ShowLineNumbers }
 	case "askpanel":
-		session.ShowAskPanel = !session.ShowAskPanel
+		flag = func(s *domain.Session) *bool { return &s.ShowAskPanel }
 	default:
 		http.Error(w, "unknown panel: "+panel, http.StatusNotFound)
 		return
 	}
-	_ = h.ServiceProvider.State.SaveSession(session)
+	if _, err := h.ServiceProvider.State.UpdateSession(func(session *domain.Session) {
+		shown := flag(session)
+		*shown = !*shown
+	}); err != nil {
+		logger.Error("session: could not toggle a panel", "panel", panel, "err", err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if panel == "prompts" && h.EmitPromptsChanged != nil {
+		h.EmitPromptsChanged()
+	}
 	h.emitSessionChanged()
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -86,30 +94,28 @@ func (h *SessionHandler) emitSessionChanged() {
 }
 
 func (h *SessionHandler) handleSessionLayout(w http.ResponseWriter, r *http.Request) {
-	session := h.ServiceProvider.State.LoadSession()
-
-	if wStr := r.FormValue("sidebarWidth"); wStr != "" {
-		if wInt, err := strconv.Atoi(wStr); err == nil {
-			session.SidebarWidth = wInt
-		}
+	var sizes []func(*domain.Session)
+	if v, err := strconv.Atoi(r.FormValue("sidebarWidth")); err == nil {
+		sizes = append(sizes, func(s *domain.Session) { s.SidebarWidth = v })
 	}
-	if wStr := r.FormValue("metaWidth"); wStr != "" {
-		if wInt, err := strconv.Atoi(wStr); err == nil {
-			session.MetaWidth = wInt
-		}
+	if v, err := strconv.Atoi(r.FormValue("metaWidth")); err == nil {
+		sizes = append(sizes, func(s *domain.Session) { s.MetaWidth = v })
 	}
-	if hStr := r.FormValue("promptsHeight"); hStr != "" {
-		if hInt, err := strconv.Atoi(hStr); err == nil {
-			session.PromptsHeight = hInt
-		}
+	if v, err := strconv.Atoi(r.FormValue("promptsHeight")); err == nil {
+		sizes = append(sizes, func(s *domain.Session) { s.PromptsHeight = v })
 	}
-	if hStr := r.FormValue("askPanelHeight"); hStr != "" {
-		if hInt, err := strconv.Atoi(hStr); err == nil {
-			session.AskPanelHeight = hInt
-		}
+	if v, err := strconv.Atoi(r.FormValue("askPanelHeight")); err == nil {
+		sizes = append(sizes, func(s *domain.Session) { s.AskPanelHeight = v })
 	}
-
-	_ = h.ServiceProvider.State.SaveSession(session)
+	if _, err := h.ServiceProvider.State.UpdateSession(func(session *domain.Session) {
+		for _, size := range sizes {
+			size(session)
+		}
+	}); err != nil {
+		logger.Error("session: could not save the layout", "err", err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	h.emitSessionChanged()
 	w.WriteHeader(http.StatusNoContent)
 }

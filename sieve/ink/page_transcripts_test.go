@@ -880,9 +880,9 @@ func newAutoRig(t *testing.T, auto bool, tier domain.Tier, records ...link.Recor
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings := state.LoadSettings()
-	settings.Ink = settings.Ink.WithAutoTranscribe(auto)
-	if err := state.SaveSettings(settings); err != nil {
+	if _, err := state.UpdateSettings(func(settings *domain.Settings) {
+		settings.Ink = settings.Ink.WithAutoTranscribe(auto)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	rig.svc.settings = state

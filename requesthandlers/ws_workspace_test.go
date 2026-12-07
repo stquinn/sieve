@@ -136,10 +136,10 @@ func TestWS_DialAtBarePrefixIsNotAWire(t *testing.T) {
 // bound to no document.
 func TestWS_SessionScroll_PersistsTheTabsOffset(t *testing.T) {
 	srv, sp, _, uuid := newWsTestServer(t)
-	session := sp.State.LoadSession()
-	session.Tabs = []domain.Tab{{ID: uuid, Mode: "wysiwyg"}}
-	if err := sp.State.SaveSession(session); err != nil {
-		t.Fatalf("SaveSession: %v", err)
+	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
+		session.Tabs = []domain.Tab{{ID: uuid, Mode: "wysiwyg"}}
+	}); err != nil {
+		t.Fatalf("UpdateSession: %v", err)
 	}
 
 	c := dialWorkspaceWS(t, srv)

@@ -52,17 +52,17 @@ func TestProfile_RendersSavedUserAdditions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
-	settings := domain.DefaultSettings()
-	settings.CLI = "claude"
-	settings.AI.Containment = domain.LoadContainmentProfile(domain.ContainmentProfile{
-		// A user-added write grant: claude's write-family permission rule is Edit
-		// (verified live — a Write(...) rule is inert), so the claude name is Edit.
-		Tools:       []domain.ToolGrant{{Type: "file", Label: "Write", Names: map[string]string{"claude": "Edit"}}},
-		Directories: []domain.DirGrant{{Path: "/scratch"}},
-		McpServers:  []domain.McpGrant{{Name: "myserver", Command: "npx", Args: []string{"-y", "pkg"}}},
-	})
-	if err := state.SaveSettings(settings); err != nil {
-		t.Fatalf("SaveSettings: %v", err)
+	if _, err := state.UpdateSettings(func(settings *domain.Settings) {
+		settings.CLI = "claude"
+		settings.AI.Containment = domain.LoadContainmentProfile(domain.ContainmentProfile{
+			// A user-added write grant: claude's write-family permission rule is Edit
+			// (verified live — a Write(...) rule is inert), so the claude name is Edit.
+			Tools:       []domain.ToolGrant{{Type: "file", Label: "Write", Names: map[string]string{"claude": "Edit"}}},
+			Directories: []domain.DirGrant{{Path: "/scratch"}},
+			McpServers:  []domain.McpGrant{{Name: "myserver", Command: "npx", Args: []string{"-y", "pkg"}}},
+		})
+	}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
 	}
 
 	svc := &AIService{state: state, storePath: root}
@@ -109,10 +109,10 @@ func TestProfile_DoesNotLeakBearerIntoCachedSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
-	settings := domain.DefaultSettings()
-	settings.CLI = "claude"
-	if err := state.SaveSettings(settings); err != nil {
-		t.Fatalf("SaveSettings: %v", err)
+	if _, err := state.UpdateSettings(func(settings *domain.Settings) {
+		settings.CLI = "claude"
+	}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
 	}
 
 	svc := &AIService{state: state, storePath: root, mcp: fakeMCPEndpoint{url: "http://127.0.0.1:9/mcp", token: "SEKRIT-TOKEN"}}
@@ -150,9 +150,6 @@ func TestProfile_GrantsTheRunsScratchDirectoryAlone(t *testing.T) {
 	state, err := services.NewStateService(fs, "", nil)
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
-	}
-	if err := state.SaveSettings(domain.DefaultSettings()); err != nil {
-		t.Fatalf("SaveSettings: %v", err)
 	}
 	const scratch = "/tmp/sieve/0198c1a0-0001-7000-8000-000000000001/0198c1a0-0001-7000-8000-0000000000aa"
 	saved := state.LoadSettings().AI.Containment
@@ -281,10 +278,10 @@ func TestRefineLanguage_ThreadsProfileAndLibraryDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPromptService: %v", err)
 	}
-	settings := domain.DefaultSettings()
-	settings.CLI = "claude"
-	if err := state.SaveSettings(settings); err != nil {
-		t.Fatalf("SaveSettings: %v", err)
+	if _, err := state.UpdateSettings(func(settings *domain.Settings) {
+		settings.CLI = "claude"
+	}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
 	}
 
 	cap := &captureRunner{ret: "go"}
@@ -339,11 +336,11 @@ func TestRefineLanguage_CLIPathOverridesBinaryNotDialect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPromptService: %v", err)
 	}
-	settings := domain.DefaultSettings()
-	settings.CLI = "claude"
-	settings.CLIPath = "/opt/bin/claude-query.sh"
-	if err := state.SaveSettings(settings); err != nil {
-		t.Fatalf("SaveSettings: %v", err)
+	if _, err := state.UpdateSettings(func(settings *domain.Settings) {
+		settings.CLI = "claude"
+		settings.CLIPath = "/opt/bin/claude-query.sh"
+	}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
 	}
 
 	cap := &captureRunner{ret: "go"}

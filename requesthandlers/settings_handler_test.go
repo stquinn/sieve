@@ -3,6 +3,7 @@ package requesthandlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -427,6 +429,56 @@ func postSettings(t *testing.T, h *SettingsHandler, form url.Values) string {
 	return string(body)
 }
 
+// The settings Save sets only the fields the panel owns: what another writer sets meanwhile, the
+// spellcheck toggle, the worker pools and Ink's flag, key and dial address, survives every save.
+func TestSettingsSaveRoute_LeavesFieldsThePanelDoesNotOwn(t *testing.T) {
+	h, _ := newTestSettingsHandler(t)
+	r := chi.NewRouter()
+	h.RegisterPaths(r)
+	srv := httptest.NewServer(r)
+	t.Cleanup(srv.Close)
+	const rounds = 10
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for range rounds {
+			resp, err := http.PostForm(srv.URL+"/api/settings", url.Values{"cli": {"claude"}, "theme": {"nord"}})
+			if err != nil {
+				t.Errorf("POST /api/settings: %v", err)
+				return
+			}
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for round := 1; round <= rounds; round++ {
+			if _, err := h.ServiceProvider.State.UpdateSettings(func(s *domain.Settings) {
+				*s = s.WithSpellcheck(round%2 == 0)
+				s.WorkerPools = map[string]int{"ai": round}
+				s.Ink.Enabled, s.Ink.Key, s.Ink.TCP = true, fmt.Sprintf("key-%d", round), "localhost:1"
+			}); err != nil {
+				t.Errorf("UpdateSettings: %v", err)
+				return
+			}
+		}
+	}()
+	wg.Wait()
+
+	got := h.ServiceProvider.State.LoadSettings()
+	if got.SpellcheckEnabled() != (rounds%2 == 0) || got.WorkerPools["ai"] != rounds ||
+		!got.Ink.Enabled || got.Ink.Key != fmt.Sprintf("key-%d", rounds) || got.Ink.TCP != "localhost:1" {
+		t.Errorf("a settings save undid another writer's change: spellcheck %v, pools %v, ink %+v",
+			got.SpellcheckEnabled(), got.WorkerPools, got.Ink)
+	}
+	if got.Theme != "nord" {
+		t.Errorf("theme = %q, want the panel's", got.Theme)
+	}
+}
+
 // End-to-end over the REAL /api/settings save route and the settings view: the settle times of the
 // Chats and Notebooks tabs are saved in seconds, a blank one as the default, one that is not a
 // positive number leaves the setting as it was, a form without the field leaves it alone, the view
@@ -454,9 +506,9 @@ func TestSettingsSaveRoute_PersistsTheSettleTimesAndShowsThemBack(t *testing.T) 
 		} {
 			t.Run(tab.panel+"/"+tc.name, func(t *testing.T) {
 				h, _ := newTestSettingsHandler(t)
-				settings := h.ServiceProvider.State.LoadSettings()
-				*tab.this(&settings) = 45
-				if err := h.ServiceProvider.State.SaveSettings(settings); err != nil {
+				if _, err := h.ServiceProvider.State.UpdateSettings(func(settings *domain.Settings) {
+					*tab.this(settings) = 45
+				}); err != nil {
 					t.Fatal(err)
 				}
 				form := url.Values{"last_settings_panel": {tab.panel}}
@@ -607,9 +659,9 @@ func TestSettingsSaveRoute_PersistsAutoTranscribe(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _ := newTestSettingsHandler(t)
-			settings := h.ServiceProvider.State.LoadSettings()
-			settings.Ink.AutoTranscribe = tc.before
-			if err := h.ServiceProvider.State.SaveSettings(settings); err != nil {
+			if _, err := h.ServiceProvider.State.UpdateSettings(func(settings *domain.Settings) {
+				settings.Ink.AutoTranscribe = tc.before
+			}); err != nil {
 				t.Fatal(err)
 			}
 			form := url.Values{"last_settings_panel": {"ink"}}
@@ -1165,9 +1217,9 @@ func TestInkSidebar_IsTheFirstItemOfTheTreeWhileInkIsEnabled(t *testing.T) {
 		t.Errorf("Ink off: the tree is\n%s", tree)
 	}
 
-	settings := sp.State.LoadSettings()
-	settings.Ink.Enabled = true
-	if err := sp.State.SaveSettings(settings); err != nil {
+	if _, err := sp.State.UpdateSettings(func(settings *domain.Settings) {
+		settings.Ink.Enabled = true
+	}); err != nil {
 		t.Fatal(err)
 	}
 	tree = get("/ui/views/sidebar")
@@ -1216,9 +1268,9 @@ func TestDiarySidebar_FollowsNotebooksWhileADiaryIsHeld(t *testing.T) {
 		}
 		return body
 	}
-	settings := sp.State.LoadSettings()
-	settings.Ink.Enabled = true
-	if err := sp.State.SaveSettings(settings); err != nil {
+	if _, err := sp.State.UpdateSettings(func(settings *domain.Settings) {
+		settings.Ink.Enabled = true
+	}); err != nil {
 		t.Fatal(err)
 	}
 	mount := `<div id="sidebar-diary" class="ink-tree" hx-get="/ui/views/sidebar/diary" hx-trigger="` + notebooksRefresh + `" hx-swap="innerHTML">`
@@ -1284,10 +1336,10 @@ func TestDiarySidebar_FollowsNotebooksWhileADiaryIsHeld(t *testing.T) {
 func TestInkDelete_RemovesSievesCopyAndItsTab(t *testing.T) {
 	srv, sp := newInkServer(t)
 	c := newStoredNotebook(t, sp.Notebooks, nil)
-	session := sp.State.LoadSession()
-	session.Tabs = append(session.Tabs, domain.Tab{ID: c.UUID(), Kind: string(ink.KindDigitalNote)})
-	session.ActiveIdx = len(session.Tabs) - 1
-	if err := sp.State.SaveSession(session); err != nil {
+	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
+		session.Tabs = append(session.Tabs, domain.Tab{ID: c.UUID(), Kind: string(ink.KindDigitalNote)})
+		session.ActiveIdx = len(session.Tabs) - 1
+	}); err != nil {
 		t.Fatal(err)
 	}
 	status, body := do(t, http.MethodGet, srv.URL+"/ui/views/sidebar/dialog/delete?id="+c.UUID()+"&name=Ideas&type=notebook", "", "")
@@ -1317,15 +1369,15 @@ func TestInkDelete_RemovesSievesCopyAndItsTab(t *testing.T) {
 // Digital Note 404.
 func TestInkRename_NamesTheNotebookEverywhereItIsShown(t *testing.T) {
 	srv, sp := newInkServer(t)
-	settings := sp.State.LoadSettings()
-	settings.Ink.Enabled = true
-	if err := sp.State.SaveSettings(settings); err != nil {
+	if _, err := sp.State.UpdateSettings(func(settings *domain.Settings) {
+		settings.Ink.Enabled = true
+	}); err != nil {
 		t.Fatal(err)
 	}
 	c := newStoredNotebook(t, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Ideas" })
-	session := sp.State.LoadSession()
-	session.Tabs, session.OpenFolders = []domain.Tab{{ID: c.UUID(), Kind: string(ink.KindDigitalNote), DisplayName: "Ideas"}}, []string{inkTreeID}
-	if err := sp.State.SaveSession(session); err != nil {
+	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
+		session.Tabs, session.OpenFolders = []domain.Tab{{ID: c.UUID(), Kind: string(ink.KindDigitalNote), DisplayName: "Ideas"}}, []string{inkTreeID}
+	}); err != nil {
 		t.Fatal(err)
 	}
 	status, body := do(t, http.MethodGet, srv.URL+"/ui/views/sidebar/dialog/rename?id="+c.UUID()+"&name=Ideas&type=notebook", "", "")

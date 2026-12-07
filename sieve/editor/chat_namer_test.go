@@ -108,9 +108,9 @@ func (rig *chatNamerRig) newNamer() *ChatNamer {
 	if err != nil {
 		rig.t.Fatal(err)
 	}
-	settings := state.LoadSettings()
-	settings.Chat.SettleSeconds = int(chatSettle / time.Second)
-	if err := state.SaveSettings(settings); err != nil {
+	if _, err := state.UpdateSettings(func(settings *domain.Settings) {
+		settings.Chat.SettleSeconds = int(chatSettle / time.Second)
+	}); err != nil {
 		rig.t.Fatal(err)
 	}
 	n := NewChatNamer(rig.chats, rig.describer, rig.engine, rig.tracker, state)

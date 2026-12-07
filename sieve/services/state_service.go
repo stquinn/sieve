@@ -1,28 +1,23 @@
 package services
 
 import (
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sieve/logger"
 	"sieve/sieve/domain"
 	"sieve/store"
-	"slices"
 	"strings"
-	"sync"
 )
 
 // StateService manages application state (session and settings) through the
 // Store interface. State items live in the State category (store/{hostname}/config/).
 // Create one with NewStateService — do not construct directly.
 type StateService struct {
-	st             store.Store
-	storePath      string // library root; where store-local theme overrides live
-	themes         fs.FS  // embedded builtin themes (themes/*.json)
-	mu             sync.RWMutex
-	cachedSession  *domain.Session
-	cachedSettings *domain.Settings
+	st        store.Store
+	storePath string // library root; where store-local theme overrides live
+	themes    fs.FS  // embedded builtin themes (themes/*.json)
+	session   *stateFile[domain.Session]
+	settings  *stateFile[domain.Settings]
 }
 
 // NewStateService creates a StateService backed by st.
@@ -39,7 +34,13 @@ func NewStateService(st store.Store, storePath string, themes fs.FS) (*StateServ
 	if err := st.PrepareCategory(domain.State); err != nil {
 		return nil, err
 	}
-	return &StateService{st: st, storePath: storePath, themes: themes}, nil
+	return &StateService{
+		st:        st,
+		storePath: storePath,
+		themes:    themes,
+		session:   &stateFile[domain.Session]{st: st, key: "session.json", parse: domain.ParseSession},
+		settings:  &stateFile[domain.Settings]{st: st, key: "settings.json", parse: domain.ParseSettings, seed: true},
+	}, nil
 }
 
 // ActiveThemeVars resolves the currently configured theme's effective variables:
@@ -67,118 +68,77 @@ func (ss *StateService) loadThemeOverride(name string) []byte {
 	return data
 }
 
-// LoadSession returns the current session. If no session exists in the Store
-// yet, sensible defaults are returned. The session returned is the caller's own
-// (domain.Session.Clone): changing its tabs changes nothing held here until it
-// is saved.
+// LoadSession is the session as stored, or the defaults when none is. It is the
+// caller's own: changing it changes nothing held here.
 func (ss *StateService) LoadSession() domain.Session {
-	ss.mu.RLock()
-	if ss.cachedSession != nil {
-		defer ss.mu.RUnlock()
-		return ss.cachedSession.Clone()
-	}
-	ss.mu.RUnlock()
-
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-
-	if ss.cachedSession != nil {
-		return ss.cachedSession.Clone()
-	}
-
-	parsed := domain.ParseSession(nil)
-	if s, err := ss.st.Load(domain.State, "session.json"); err == nil {
-		parsed = domain.ParseSession(s.Body())
-	}
-	ss.cachedSession = &parsed
-	return parsed.Clone()
+	return ss.session.load()
 }
 
-// SaveSession persists session to the Store, replacing any existing session.
-func (ss *StateService) SaveSession(session domain.Session) error {
-	held := session.Clone()
-	ss.mu.Lock()
-	ss.cachedSession = &held
-	ss.mu.Unlock()
-
-	data, err := session.Marshal()
-	if err != nil {
-		return err
-	}
-	_, err = ss.st.CreateText(domain.State, "session.json", data)
-	return err
+// UpdateSession changes the session: under the session's lock it runs edit on
+// the session as stored, writes the file when edit changed it, and only then
+// holds what it wrote, so no other change is lost between the read and the
+// write. It answers the session as stored afterwards, the caller's own. An edit
+// that changes nothing writes nothing. A failed write holds nothing new and
+// answers the error.
+//
+// edit runs inside the lock, on the stored session. It must be pure: it reads
+// and writes the session it is given, calls no service, takes no lock and does
+// no I/O. Whatever it needs is worked out before the call; a decision that
+// depends on the session as it is now (which tab is active, where a tab sits)
+// is made inside it, on the session it is given.
+func (ss *StateService) UpdateSession(edit func(*domain.Session)) (domain.Session, error) {
+	return ss.session.update(edit)
 }
 
 // CloseTabs closes every session tab that close matches, as domain.Session.CloseTabs closes them,
-// and saves the session when any was. It reports whether any was.
+// and saves the session when any was. It reports whether any was. close runs inside
+// UpdateSession's edit and is bound as edit is.
 func (ss *StateService) CloseTabs(close func(domain.Tab) bool) (bool, error) {
-	session := ss.LoadSession()
-	var ids []string
-	for _, t := range session.Tabs {
-		if close(t) {
-			ids = append(ids, t.ID)
+	closed := false
+	_, err := ss.UpdateSession(func(session *domain.Session) {
+		var ids []string
+		for _, t := range session.Tabs {
+			if close(t) {
+				ids = append(ids, t.ID)
+			}
 		}
-	}
-	if len(ids) == 0 {
-		return false, nil
-	}
-	session.CloseTabs(ids)
-	return true, ss.SaveSession(session)
+		if len(ids) > 0 {
+			session.CloseTabs(ids)
+			closed = true
+		}
+	})
+	return closed && err == nil, err
 }
 
 // RenameTabs gives every session tab of id the display name name and saves the session when any
 // tab's name changed. It reports whether any did.
 func (ss *StateService) RenameTabs(id, name string) (bool, error) {
-	session := ss.LoadSession()
-	session.Tabs = slices.Clone(session.Tabs)
 	renamed := false
-	for i := range session.Tabs {
-		if session.Tabs[i].ID == id && session.Tabs[i].DisplayName != name {
-			session.Tabs[i].DisplayName, renamed = name, true
+	_, err := ss.UpdateSession(func(session *domain.Session) {
+		for i := range session.Tabs {
+			if session.Tabs[i].ID == id && session.Tabs[i].DisplayName != name {
+				session.Tabs[i].DisplayName, renamed = name, true
+			}
 		}
-	}
-	if !renamed {
-		return false, nil
-	}
-	return true, ss.SaveSession(session)
+	})
+	return renamed && err == nil, err
 }
 
-// LoadSettings returns the current settings merged with defaults. If no
-// settings file exists yet, defaults are written to the Store so the user can
-// inspect and edit them.
+// LoadSettings is the settings as stored, merged with the defaults. It is the
+// caller's own and shares no map or slice with what is held here or with what
+// another caller holds. The first read with no settings file writes the
+// defaults, once, so the user can inspect and edit them.
 func (ss *StateService) LoadSettings() domain.Settings {
-	ss.mu.RLock()
-	if ss.cachedSettings != nil {
-		defer ss.mu.RUnlock()
-		return *ss.cachedSettings
-	}
-	ss.mu.RUnlock()
+	return ss.settings.load()
+}
 
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-
-	if ss.cachedSettings != nil {
-		return *ss.cachedSettings
-	}
-
-	s, err := ss.st.Load(domain.State, "settings.json")
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) || strings.Contains(err.Error(), "not found") {
-			// First run — write defaults so the user can see all available options.
-			defaults := domain.DefaultSettings()
-			if data, e := defaults.Marshal(); e == nil {
-				if _, e2 := ss.st.CreateText(domain.State, "settings.json", data); e2 != nil {
-					logger.Warn("StateService: could not write default settings", "err", e2)
-				}
-			}
-			return defaults
-		}
-		logger.Error("StateService: failed to load settings", "err", err)
-		return domain.DefaultSettings()
-	}
-	temp := domain.ParseSettings(s.Body())
-	ss.cachedSettings = &temp
-	return *ss.cachedSettings
+// UpdateSettings changes the settings as UpdateSession changes the session,
+// under the settings' own lock and with the same contract for edit: it runs
+// inside the lock on the settings as stored, must be pure, and is handed
+// everything it needs. What is held afterwards is the written file parsed
+// and merged with the defaults, which is what LoadSettings answers.
+func (ss *StateService) UpdateSettings(edit func(*domain.Settings)) (domain.Settings, error) {
+	return ss.settings.update(edit)
 }
 
 // userDictionaryFile is where the words the user taught the spell checker live.
@@ -212,20 +172,5 @@ func (ss *StateService) SaveUserDictionary(words []string) error {
 		body = strings.Join(words, "\n") + "\n"
 	}
 	_, err := ss.st.CreateText(domain.State, userDictionaryFile, []byte(body))
-	return err
-}
-
-// SaveSettings persists settings to the Store, replacing any existing file. The
-// cache is invalidated rather than filled: what a load answers is the PARSED
-// file merged with the defaults, and settings handed in here need be neither.
-func (ss *StateService) SaveSettings(settings domain.Settings) error {
-	data, err := settings.Marshal()
-	if err != nil {
-		return err
-	}
-	_, err = ss.st.CreateText(domain.State, "settings.json", data)
-	ss.mu.Lock()
-	ss.cachedSettings = nil
-	ss.mu.Unlock()
 	return err
 }

@@ -110,17 +110,16 @@ func (h *SettingsHandler) RegisterPaths(r chi.Router) {
 
 // handleEditorScaleStep backs the "Increase/Decrease/Reset Editor Font" native
 // menu accelerators (main.go buildMenu, View menu). It persists through the
-// normal settings path (LookAndFeel.StepEditorScale + SaveSettings) so the
+// normal settings path (LookAndFeel.StepEditorScale + UpdateSettings) so the
 // change survives a restart — it is not a transient client-side zoom — and
 // reuses the same HX-Trigger:settings:changed the settings-panel save uses to
 // bust the /theme.css cache, so the new scale is visible immediately.
 func (h *SettingsHandler) handleEditorScaleStep(w http.ResponseWriter, r *http.Request) {
 	dir := r.URL.Query().Get("dir")
 
-	settings := h.ServiceProvider.State.LoadSettings()
-	settings.LookAndFeel = settings.LookAndFeel.StepEditorScale(dir)
-
-	if err := h.ServiceProvider.SaveSettings(settings); err != nil {
+	if _, err := h.ServiceProvider.UpdateSettings(func(settings *domain.Settings) {
+		settings.LookAndFeel = settings.LookAndFeel.StepEditorScale(dir)
+	}); err != nil {
 		logger.Error("handleEditorScaleStep: save failed", "err", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -158,19 +157,111 @@ func (h *SettingsHandler) handleSettingsSave(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	settings := h.ServiceProvider.State.LoadSettings()
-	settings.CLI = r.FormValue("cli")
-	settings.CLIPath = strings.TrimSpace(r.FormValue("cli_path"))
-	settings.Model = r.FormValue("model")
-	settings.Diagram.PlantumlServer = r.FormValue("diagram_plantuml_server")
-	settings.Diagram.DefaultType = r.FormValue("diagram_default_type")
+	form := h.readSettingsForm(r)
+	logger.Info("handleSettingsSave: saving settings", "cli", form.cli, "theme", form.theme, "debug", form.debug)
 
-	if debounceStr := r.FormValue("autosave_debounce"); debounceStr != "" {
-		if val, err := strconv.Atoi(debounceStr); err == nil {
-			settings.AutosaveDebounce = val
-		}
+	settings, err := h.ServiceProvider.UpdateSettings(form.apply)
+	if err != nil {
+		logger.Error("handleSettingsSave: save failed", "err", err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
-	settings.Theme = r.FormValue("theme")
+	// Apply the debug flag to the logger live, so toggling it takes effect without
+	// an app restart (mirrors the startup application in app.go).
+	logger.SetDebug(settings.Debug)
+	h.unlearnRemovedWords(r.PostForm)
+
+	w.Header().Set("HX-Trigger", "settings:changed")
+
+	lastPanel := h.ServiceProvider.State.LoadSession().LastSettingsPanel
+	if posted := r.FormValue("last_settings_panel"); posted != "" {
+		h.rememberPanel(posted)
+		lastPanel = posted
+	}
+
+	data := h.buildView(settings, lastPanel)
+
+	if err := h.Tmpl.ExecuteTemplate(w, "settings.html", data); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+// settingsForm is what a post of the settings panel says, read out of the
+// request: the settings fields the panel owns. A pointer left nil is a field
+// the post did not carry, or carried as nothing usable, and leaves the setting
+// as stored.
+type settingsForm struct {
+	cli, cliPath, model, theme string
+	debug                      bool
+	diagram                    domain.DiagramSettings
+	lookAndFeel                domain.LookAndFeel
+	autosaveDebounce           *int
+	maxHistoryVersions         *int
+	maxAttachmentBytes         *int
+	cliTimeoutLong             *int
+	chatSettleSeconds          *int
+	inkSettleSeconds           *int
+	inkAutoTranscribe          *bool
+	promptTimeouts             map[string]int
+	customLogParsers           []domain.CustomLogParser
+	containment                domain.ContainmentProfile
+}
+
+// apply sets the fields the panel owns onto settings and leaves every other
+// field as it is: the spellcheck toggle, the worker pools, and Ink's enabled
+// flag, key and dial address are written elsewhere. It is pure, so it may run
+// as an UpdateSettings edit.
+func (f settingsForm) apply(settings *domain.Settings) {
+	settings.CLI = f.cli
+	settings.CLIPath = f.cliPath
+	settings.Model = f.model
+	settings.Theme = f.theme
+	settings.Debug = f.debug
+	settings.Diagram = f.diagram
+	settings.LookAndFeel = f.lookAndFeel
+	if f.autosaveDebounce != nil {
+		settings.AutosaveDebounce = *f.autosaveDebounce
+	}
+	if f.maxHistoryVersions != nil {
+		settings.MaxHistoryVersions = *f.maxHistoryVersions
+	}
+	if f.maxAttachmentBytes != nil {
+		settings.MaxAttachmentBytes = *f.maxAttachmentBytes
+	}
+	if f.cliTimeoutLong != nil {
+		settings.CLITimeoutLong = *f.cliTimeoutLong
+	}
+	if f.chatSettleSeconds != nil {
+		settings.Chat.SettleSeconds = *f.chatSettleSeconds
+	}
+	if f.inkSettleSeconds != nil {
+		settings.Ink.SettleSeconds = *f.inkSettleSeconds
+	}
+	if f.inkAutoTranscribe != nil {
+		settings.Ink = settings.Ink.WithAutoTranscribe(*f.inkAutoTranscribe)
+	}
+	settings.PromptTimeouts = f.promptTimeouts
+	settings.CustomLogParsers = f.customLogParsers
+	settings.AI.Containment = f.containment
+}
+
+// readSettingsForm reads the settings panel's post out of r, whose form is parsed.
+func (h *SettingsHandler) readSettingsForm(r *http.Request) settingsForm {
+	f := settingsForm{
+		cli:     r.FormValue("cli"),
+		cliPath: strings.TrimSpace(r.FormValue("cli_path")),
+		model:   r.FormValue("model"),
+		theme:   r.FormValue("theme"),
+		debug:   r.FormValue("debug") == "on",
+		diagram: domain.DiagramSettings{
+			PlantumlServer: r.FormValue("diagram_plantuml_server"),
+			DefaultType:    r.FormValue("diagram_default_type"),
+		},
+	}
+
+	if val, err := strconv.Atoi(r.FormValue("autosave_debounce")); err == nil {
+		f.autosaveDebounce = &val
+	}
 
 	// LookAndFeel: every field is three-state (empty = follow theme), so an
 	// empty form value must persist as empty, never a copied theme value.
@@ -178,98 +269,94 @@ func (h *SettingsHandler) handleSettingsSave(w http.ResponseWriter, r *http.Requ
 	// line-height is stored unitless. Overrides() (domain/settings.go)
 	// re-validates on the way OUT of settings.json, so a value that fails
 	// validation here is merely inert rather than a security boundary.
-	settings.LookAndFeel.EditorFont = r.FormValue("look_and_feel_editor_font")
-	settings.LookAndFeel.MonoFont = r.FormValue("look_and_feel_mono_font")
-	settings.LookAndFeel.UIFont = r.FormValue("look_and_feel_ui_font")
+	f.lookAndFeel.EditorFont = r.FormValue("look_and_feel_editor_font")
+	f.lookAndFeel.MonoFont = r.FormValue("look_and_feel_mono_font")
+	f.lookAndFeel.UIFont = r.FormValue("look_and_feel_ui_font")
 	// Select of a closed step set (see LookAndFeel.EditorScaleSteps) — the
 	// value is the unitless multiplier itself, stored verbatim.
-	settings.LookAndFeel.EditorScale = r.FormValue("look_and_feel_editor_scale")
-	settings.LookAndFeel.EditorLineHeight = strings.TrimSpace(r.FormValue("look_and_feel_editor_line_height"))
-	settings.LookAndFeel.EditorMeasure = ""
+	f.lookAndFeel.EditorScale = r.FormValue("look_and_feel_editor_scale")
+	f.lookAndFeel.EditorLineHeight = strings.TrimSpace(r.FormValue("look_and_feel_editor_line_height"))
 	if v := strings.TrimSpace(r.FormValue("look_and_feel_editor_measure")); v != "" {
-		settings.LookAndFeel.EditorMeasure = v + "ch"
+		f.lookAndFeel.EditorMeasure = v + "ch"
 	}
-	settings.LookAndFeel.PresentationMeasure = ""
 	if v := strings.TrimSpace(r.FormValue("look_and_feel_presentation_measure")); v != "" {
-		settings.LookAndFeel.PresentationMeasure = v + "ch"
+		f.lookAndFeel.PresentationMeasure = v + "ch"
 	}
-	settings.LookAndFeel.ChatMeasure = ""
 	if v := strings.TrimSpace(r.FormValue("look_and_feel_chat_measure")); v != "" {
-		settings.LookAndFeel.ChatMeasure = v + "ch"
+		f.lookAndFeel.ChatMeasure = v + "ch"
 	}
-	if maxHistStr := r.FormValue("max_history_versions"); maxHistStr != "" {
-		if val, err := strconv.Atoi(maxHistStr); err == nil {
-			settings.MaxHistoryVersions = val
-		}
+	if val, err := strconv.Atoi(r.FormValue("max_history_versions")); err == nil {
+		f.maxHistoryVersions = &val
 	}
 	// The panel speaks megabytes; the setting is stored in bytes so nothing
 	// downstream has to convert. A blank or nonsense field leaves the ceiling
 	// alone — a zero would read as the default, silently undoing a raise.
-	if mbStr := r.FormValue("max_attachment_mb"); mbStr != "" {
-		if val, err := strconv.Atoi(mbStr); err == nil && val > 0 {
-			settings.MaxAttachmentBytes = val * 1024 * 1024
-		}
+	if val, err := strconv.Atoi(r.FormValue("max_attachment_mb")); err == nil && val > 0 {
+		bytes := val * 1024 * 1024
+		f.maxAttachmentBytes = &bytes
 	}
 	// A blank settle time is the default; one that is not a positive number leaves the setting as
 	// it was.
-	if settle, ok := r.PostForm["chat_settle_seconds"]; ok {
-		if v := strings.TrimSpace(settle[0]); v == "" {
-			settings.Chat.SettleSeconds = 0
-		} else if val, err := strconv.Atoi(v); err == nil && val > 0 {
-			settings.Chat.SettleSeconds = val
-		}
-	}
-	if settle, ok := r.PostForm["ink_settle_seconds"]; ok {
-		if v := strings.TrimSpace(settle[0]); v == "" {
-			settings.Ink.SettleSeconds = 0
-		} else if val, err := strconv.Atoi(v); err == nil && val > 0 {
-			settings.Ink.SettleSeconds = val
-		}
-	}
+	f.chatSettleSeconds = h.settleSeconds(r, "chat_settle_seconds")
+	f.inkSettleSeconds = h.settleSeconds(r, "ink_settle_seconds")
 	// The Notebooks tab posts ink_auto_transcribe as "off" from a hidden field and then "on" from
 	// the checkbox when it is ticked; a form without the field leaves the setting alone.
 	if auto, ok := r.PostForm["ink_auto_transcribe"]; ok {
-		settings.Ink = settings.Ink.WithAutoTranscribe(auto[len(auto)-1] == "on")
+		on := auto[len(auto)-1] == "on"
+		f.inkAutoTranscribe = &on
 	}
-	if longStr := r.FormValue("cli_timeout_long"); longStr != "" {
-		if val, err := strconv.Atoi(longStr); err == nil && val > 0 {
-			settings.CLITimeoutLong = val
-		}
+	if val, err := strconv.Atoi(r.FormValue("cli_timeout_long")); err == nil && val > 0 {
+		f.cliTimeoutLong = &val
 	}
 
 	// Per-prompt timeout overrides. Blank/0/invalid ⇒ absent from the map, which
 	// falls back to CLITimeoutLong. Rebuild the map from the form each save so a
 	// cleared field removes its override.
-	promptTimeouts := map[string]int{}
+	f.promptTimeouts = map[string]int{}
 	if h.ServiceProvider.Prompts != nil {
 		for _, p := range h.ServiceProvider.Prompts.ListPrompts() {
-			if v := r.FormValue("prompt_timeout_" + p.Name); v != "" {
-				if val, err := strconv.Atoi(v); err == nil && val > 0 {
-					promptTimeouts[p.Name] = val
-				}
+			if val, err := strconv.Atoi(r.FormValue("prompt_timeout_" + p.Name)); err == nil && val > 0 {
+				f.promptTimeouts[p.Name] = val
 			}
 		}
 	}
-	settings.PromptTimeouts = promptTimeouts
 
-	settings.Debug = r.FormValue("debug") == "on"
-	// Apply the debug flag to the logger live, so toggling it takes effect without
-	// an app restart (mirrors the startup application in app.go).
-	logger.SetDebug(settings.Debug)
-
-	var customParsers []domain.CustomLogParser
 	names := r.PostForm["parser_name"]
 	patterns := r.PostForm["parser_pattern"]
 	for i := 0; i < len(names); i++ {
 		if i < len(patterns) && names[i] != "" && patterns[i] != "" {
-			customParsers = append(customParsers, domain.CustomLogParser{
+			f.customLogParsers = append(f.customLogParsers, domain.CustomLogParser{
 				Name:    names[i],
 				Pattern: patterns[i],
 			})
 		}
 	}
-	settings.CustomLogParsers = customParsers
 
+	f.containment = h.containmentForm(r, f.cli)
+	return f
+}
+
+// settleSeconds is the settle time the form field name carries: 0 when it is
+// blank, nil when the form lacks it or it is not a positive number.
+func (h *SettingsHandler) settleSeconds(r *http.Request, name string) *int {
+	settle, ok := r.PostForm[name]
+	if !ok {
+		return nil
+	}
+	v := strings.TrimSpace(settle[0])
+	if v == "" {
+		zero := 0
+		return &zero
+	}
+	if val, err := strconv.Atoi(v); err == nil && val > 0 {
+		return &val
+	}
+	return nil
+}
+
+// containmentForm is the containment profile the settings panel's post grants
+// under cli: the baseline with the post's additions laid over it.
+func (h *SettingsHandler) containmentForm(r *http.Request, cli string) domain.ContainmentProfile {
 	// Containment additions (user-granted tools/dirs/MCP servers on top of the
 	// baseline). Rebuild from the form each save — like custom parsers — so a
 	// removed row disappears; LoadContainmentProfile overlays these onto the
@@ -302,7 +389,7 @@ func (h *SettingsHandler) handleSettingsSave(w http.ResponseWriter, r *http.Requ
 		adds.Tools = append(adds.Tools, domain.ToolGrant{
 			Type:       typ,
 			Label:      name,
-			Names:      map[string]string{settings.CLI: name},
+			Names:      map[string]string{cli: name},
 			Constraint: constraint,
 		})
 	}
@@ -344,38 +431,21 @@ func (h *SettingsHandler) handleSettingsSave(w http.ResponseWriter, r *http.Requ
 		}
 		adds.McpServers = append(adds.McpServers, grant)
 	}
-	settings.AI.Containment = domain.LoadContainmentProfile(adds)
-
-	logger.Info("handleSettingsSave: saving settings", "cli", settings.CLI, "theme", settings.Theme, "debug", settings.Debug)
-
-	if err := h.ServiceProvider.SaveSettings(settings); err != nil {
-		logger.Error("handleSettingsSave: save failed", "err", err)
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	h.unlearnRemovedWords(r.PostForm)
-
-	w.Header().Set("HX-Trigger", "settings:changed")
-
-	session := h.ServiceProvider.State.LoadSession()
-	if lastPanel := r.FormValue("last_settings_panel"); lastPanel != "" {
-		session.LastSettingsPanel = lastPanel
-		_ = h.ServiceProvider.State.SaveSession(session)
-	}
-
-	data := h.buildView(settings, session.LastSettingsPanel)
-
-	if err := h.Tmpl.ExecuteTemplate(w, "settings.html", data); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
+	return domain.LoadContainmentProfile(adds)
 }
 
 func (h *SettingsHandler) handleSettingsPanel(w http.ResponseWriter, r *http.Request) {
-	tab := r.URL.Query().Get("tab")
-	if tab != "" {
-		session := h.ServiceProvider.State.LoadSession()
-		session.LastSettingsPanel = tab
-		_ = h.ServiceProvider.State.SaveSession(session)
+	if tab := r.URL.Query().Get("tab"); tab != "" {
+		h.rememberPanel(tab)
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// rememberPanel records tab as the settings panel last shown; a failure is logged.
+func (h *SettingsHandler) rememberPanel(tab string) {
+	if _, err := h.ServiceProvider.State.UpdateSession(func(session *domain.Session) {
+		session.LastSettingsPanel = tab
+	}); err != nil {
+		logger.Error("settings: could not remember the panel", "panel", tab, "err", err)
+	}
 }

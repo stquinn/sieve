@@ -796,19 +796,22 @@ func (h *WsHandler) persistTabPresenting(uuid string, presenting bool) {
 }
 
 // updateSessionTab applies change to uuid's session tab and saves the session.
-// A uuid with no tab changes nothing.
+// A uuid with no tab changes nothing. change runs inside StateService.UpdateSession's
+// edit and is bound as edit is.
 func (h *WsHandler) updateSessionTab(uuid string, change func(*domain.Tab)) {
 	if h.ServiceProvider.State == nil {
 		return
 	}
-	session := h.ServiceProvider.State.LoadSession()
-	for i := range session.Tabs {
-		if session.Tabs[i].ID == uuid {
-			change(&session.Tabs[i])
-			break
+	if _, err := h.ServiceProvider.State.UpdateSession(func(session *domain.Session) {
+		for i := range session.Tabs {
+			if session.Tabs[i].ID == uuid {
+				change(&session.Tabs[i])
+				return
+			}
 		}
+	}); err != nil {
+		logger.Error("ws: could not update the session tab", "uuid", uuid, "err", err)
 	}
-	_ = h.ServiceProvider.State.SaveSession(session)
 }
 
 // handleRetryBlockJob runs one block's job again, in whatever container this channel is bound to.
@@ -1062,17 +1065,7 @@ func (h *WsHandler) handleSessionScroll(f inboundFrame) {
 		h.refuse(f, protocol.TypeSessionScroll, errors.New("no tab id"))
 		return
 	}
-	if h.ServiceProvider.State == nil {
-		return
-	}
-	session := h.ServiceProvider.State.LoadSession()
-	for i, t := range session.Tabs {
-		if t.ID == msg.ID {
-			session.Tabs[i].Scroll = msg.Scroll
-			_ = h.ServiceProvider.State.SaveSession(session)
-			return
-		}
-	}
+	h.updateSessionTab(msg.ID, func(t *domain.Tab) { t.Scroll = msg.Scroll })
 }
 
 // handleSpellIgnore and handleSpellLearn accept one word — for this run, or for
@@ -1116,7 +1109,9 @@ func (h *WsHandler) handleWorkspaceFeatureControl(f inboundFrame) {
 	}
 	if msg.Feature == domain.FeatureSpellCheck {
 		if state := h.ServiceProvider.State; state != nil {
-			if err := state.SaveSettings(state.LoadSettings().WithSpellcheck(msg.Enabled)); err != nil {
+			if _, err := state.UpdateSettings(func(settings *domain.Settings) {
+				*settings = settings.WithSpellcheck(msg.Enabled)
+			}); err != nil {
 				logger.Error("ws: could not persist the spellcheck setting", "err", err)
 			}
 		}

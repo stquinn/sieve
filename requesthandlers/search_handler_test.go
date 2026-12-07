@@ -39,8 +39,10 @@ func newSearchServer(t *testing.T, search *recordingSearch, open ...string) *htt
 	for _, id := range open {
 		tabs = append(tabs, domain.Tab{ID: id})
 	}
-	if err := sp.State.SaveSession(domain.Session{Tabs: tabs}); err != nil {
-		t.Fatalf("SaveSession: %v", err)
+	if _, err := sp.State.UpdateSession(func(s *domain.Session) {
+		*s = domain.Session{Tabs: tabs}
+	}); err != nil {
+		t.Fatalf("UpdateSession: %v", err)
 	}
 	r := chi.NewRouter()
 	(&SearchHandler{ServiceProvider: sp, Tmpl: h.Tmpl}).RegisterPaths(r)

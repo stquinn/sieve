@@ -216,7 +216,7 @@ func buildMenu(app *App) *menu.Menu {
 		js("htmx.ajax('POST','/api/session/toggle/toolbar',{swap:'none'})"))
 	view.AddSeparator()
 	// Editor-scale stepping (LookAndFeel.EditorScaleSteps). This is a settings
-	// mutation, not a transient zoom: the endpoint persists via SaveSettings so
+	// mutation, not a transient zoom: the endpoint persists via UpdateSettings so
 	// the size survives a restart, then fires the same HX-Trigger:settings:changed
 	// the settings-panel save uses, which busts the /ui/theme.css cache-buster link
 	// (see index.html's settings:changed listener) so the change is visible

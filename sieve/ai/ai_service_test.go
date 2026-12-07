@@ -548,9 +548,9 @@ func TestAIService_DescribeNote_ShowsThePagesAndReadsTheAnswer(t *testing.T) {
 				}
 			}
 			if tc.dumb {
-				settings := svc.state.LoadSettings()
-				settings.CLI, settings.CLIPath = "", ""
-				if err := svc.state.SaveSettings(settings); err != nil {
+				if _, err := svc.state.UpdateSettings(func(settings *domain.Settings) {
+					settings.CLI, settings.CLIPath = "", ""
+				}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -614,9 +614,9 @@ func TestAIService_DescribeChat_ShowsTheThreadAndReadsTheAnswer(t *testing.T) {
 				}
 			}
 			if tc.dumb {
-				settings := svc.state.LoadSettings()
-				settings.CLI, settings.CLIPath = "", ""
-				if err := svc.state.SaveSettings(settings); err != nil {
+				if _, err := svc.state.UpdateSettings(func(settings *domain.Settings) {
+					settings.CLI, settings.CLIPath = "", ""
+				}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -679,9 +679,9 @@ func TestAIService_TranscribePage_ShowsThePageAndParsesItsParts(t *testing.T) {
 			svc := newSmartTestService(t, cap)
 			svc.nodes = resolver
 			if tc.dumb {
-				settings := svc.state.LoadSettings()
-				settings.CLI, settings.CLIPath = "", ""
-				if err := svc.state.SaveSettings(settings); err != nil {
+				if _, err := svc.state.UpdateSettings(func(settings *domain.Settings) {
+					settings.CLI, settings.CLIPath = "", ""
+				}); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -55,19 +55,22 @@ func (h *ContextMenuHandler) handleIntent(w http.ResponseWriter, r *http.Request
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	session := h.ServiceProvider.State.LoadSession()
-	for i := range session.Tabs {
-		if session.Tabs[i].ID == id {
-			session.Tabs[i].Status = doc.Kind().FiledStatus()
-			session.Tabs[i].DisplayName = doc.Meta().DisplayName()
-			session.Tabs[i].UserIntent = ""
-			if doc.Meta().UserIntent() != nil {
-				session.Tabs[i].UserIntent = *doc.Meta().UserIntent()
-			}
-			break
-		}
+	status, name, intent := doc.Kind().FiledStatus(), doc.Meta().DisplayName(), ""
+	if doc.Meta().UserIntent() != nil {
+		intent = *doc.Meta().UserIntent()
 	}
-	_ = h.ServiceProvider.State.SaveSession(session)
+	if _, err := h.ServiceProvider.State.UpdateSession(func(session *domain.Session) {
+		for i := range session.Tabs {
+			if session.Tabs[i].ID == id {
+				session.Tabs[i].Status = status
+				session.Tabs[i].DisplayName = name
+				session.Tabs[i].UserIntent = intent
+				break
+			}
+		}
+	}); err != nil {
+		logger.Error("intent: could not update the tab", "id", id, "err", err)
+	}
 
 	w.Header().Set("HX-Trigger", fmt.Sprintf(`{"intent:changed": {"uuid": "%s"}, "notes:changed": true}`, id))
 	SideBarHandler{h.ServiceProvider, h.Tmpl}.Render(w)
@@ -106,9 +109,12 @@ func (h *ContextMenuHandler) handleFolderPatch(w http.ResponseWriter, r *http.Re
 		h.foldersChanged(w)
 	}
 	if req.Open != nil {
-		session := h.ServiceProvider.State.LoadSession()
-		session.SetFolderOpen(id, *req.Open)
-		_ = h.ServiceProvider.State.SaveSession(session)
+		open := *req.Open
+		if _, err := h.ServiceProvider.State.UpdateSession(func(session *domain.Session) {
+			session.SetFolderOpen(id, open)
+		}); err != nil {
+			logger.Error("folder: could not save whether it is open", "id", id, "err", err)
+		}
 	}
 	SideBarHandler{h.ServiceProvider, h.Tmpl}.Render(w)
 }

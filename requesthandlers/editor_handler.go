@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"sieve/logger"
 	"sieve/sieve"
 	"sieve/sieve/domain"
 	"sieve/sieve/protocol"
@@ -126,12 +127,14 @@ func (h *EditorHandler) recordTabMode(uuid, mode string) {
 	if mode == "" || h.ServiceProvider.State == nil {
 		return
 	}
-	session := h.ServiceProvider.State.LoadSession()
-	for i, t := range session.Tabs {
-		if t.ID == uuid {
-			session.Tabs[i].Mode = mode
-			_ = h.ServiceProvider.State.SaveSession(session)
-			return
+	if _, err := h.ServiceProvider.State.UpdateSession(func(session *domain.Session) {
+		for i, t := range session.Tabs {
+			if t.ID == uuid {
+				session.Tabs[i].Mode = mode
+				return
+			}
 		}
+	}); err != nil {
+		logger.Error("editor: could not record the tab's mode", "uuid", uuid, "err", err)
 	}
 }

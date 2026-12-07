@@ -2,6 +2,8 @@ package domain
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -176,6 +178,25 @@ func (p ContainmentProfile) ToolNames() []string {
 		}
 	}
 	return names
+}
+
+// Clone is p sharing no map or slice with p, so a change to either is not a
+// change to the other.
+func (p ContainmentProfile) Clone() ContainmentProfile {
+	p.Tools = slices.Clone(p.Tools)
+	for i := range p.Tools {
+		p.Tools[i].Names = maps.Clone(p.Tools[i].Names)
+	}
+	p.Directories = slices.Clone(p.Directories)
+	p.McpServers = slices.Clone(p.McpServers)
+	for i := range p.McpServers {
+		m := &p.McpServers[i]
+		m.Args = slices.Clone(m.Args)
+		m.Env = maps.Clone(m.Env)
+		m.Headers = maps.Clone(m.Headers)
+		m.Verbs = slices.Clone(m.Verbs)
+	}
+	return p
 }
 
 // WithoutBaseline returns a copy of the profile with all Baseline:true entries

@@ -2,9 +2,11 @@ package domain
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -163,6 +165,24 @@ func (s Settings) AttachmentCeilingBytes() int {
 // absent setting as "off".
 func (s Settings) SpellcheckEnabled() bool {
 	return s.Spellcheck == nil || *s.Spellcheck
+}
+
+// Clone is s sharing no map, slice or pointer with s, so a change to either is
+// not a change to the other.
+func (s Settings) Clone() Settings {
+	if s.Spellcheck != nil {
+		on := *s.Spellcheck
+		s.Spellcheck = &on
+	}
+	if s.Ink.AutoTranscribe != nil {
+		on := *s.Ink.AutoTranscribe
+		s.Ink.AutoTranscribe = &on
+	}
+	s.CustomLogParsers = slices.Clone(s.CustomLogParsers)
+	s.WorkerPools = maps.Clone(s.WorkerPools)
+	s.PromptTimeouts = maps.Clone(s.PromptTimeouts)
+	s.AI.Containment = s.AI.Containment.Clone()
+	return s
 }
 
 // WithSpellcheck returns a copy of s with the toggle set explicitly, which is

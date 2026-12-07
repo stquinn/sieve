@@ -290,10 +290,10 @@ func TestCodeBlockProcessor_RunJob_ai(t *testing.T) {
 	}
 
 	// Set CLI path in settings
-	settings := domain.DefaultSettings()
-	settings.CLI = cliPath
-	if err := state.SaveSettings(settings); err != nil {
-		t.Fatalf("SaveSettings: %v", err)
+	if _, err := state.UpdateSettings(func(settings *domain.Settings) {
+		settings.CLI = cliPath
+	}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
 	}
 
 	// Write the "refine" prompt content (needed by RefineLanguage)
@@ -363,10 +363,10 @@ func TestCodeBlockProcessor_RunJob_aiNonAnswerKeepsHeuristic(t *testing.T) {
 		t.Fatalf("WriteFile mock CLI: %v", err)
 	}
 
-	settings := domain.DefaultSettings()
-	settings.CLI = cliPath
-	if err := state.SaveSettings(settings); err != nil {
-		t.Fatalf("SaveSettings: %v", err)
+	if _, err := state.UpdateSettings(func(settings *domain.Settings) {
+		settings.CLI = cliPath
+	}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
 	}
 	_, _ = fs.CreateText(domain.Prompts, "refine.txt", []byte("Refine this: {content}"))
 
@@ -423,10 +423,10 @@ func TestCodeBlockProcessor_RunJob_aiFallback(t *testing.T) {
 		t.Fatalf("WriteFile mock CLI: %v", err)
 	}
 
-	settings := domain.DefaultSettings()
-	settings.CLI = cliPath
-	if err := state.SaveSettings(settings); err != nil {
-		t.Fatalf("SaveSettings: %v", err)
+	if _, err := state.UpdateSettings(func(settings *domain.Settings) {
+		settings.CLI = cliPath
+	}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
 	}
 
 	ai := ai.NewAIService(state, prompts, ds, nil, tmpDir)

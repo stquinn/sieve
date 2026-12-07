@@ -112,6 +112,13 @@ made unique in its container with a `-2`, `-3` suffix, and always given an exten
 `.bin` at worst), so an asset leaf never looks like a block id. `block.AssetsPort.Mint` exposes it to the
 processors.
 
+`StateService` holds the session and the settings, each a file in the State category read through a
+`stateFile` (`state_file.go`). Each is changed only by its verb, `UpdateSession` or `UpdateSettings`,
+which runs the caller's pure edit on the value as stored under that file's lock, writes the file, and
+only then holds what it wrote; there is no whole-value save. A load hands out a copy sharing nothing
+with what is held (`Session.Clone`, `Settings.Clone`). `ServiceProvider.UpdateSettings` is the settings
+verb that also puts the result in force (retention, open containers' jobs).
+
 A **notebook** is a container of `ink-page` blocks, a sibling of `Document` and `Chat`: a storable of
 type `notebook` whose content file, `{uuid}.notebook`, is one YAML map, `kind: digital-note` then
 `pages`, and whose facts are its `.meta`.
@@ -208,7 +215,7 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
   session, one arriving mid-end loads what the end saved, and no survey sees a block a claim has marked
   DISPATCHED before its run is recorded. A person's `Open` brings the session's jobs up to date
   whether it loaded the session or joined one work holds, and so does every save of settings for each
-  session open then (`ServiceProvider.SaveSettings` → `EditorService.UpdateOpenJobs`): one walk over
+  session open then (`ServiceProvider.UpdateSettings` → `EditorService.UpdateOpenJobs`): one walk over
   every block, children at any depth (`JobHolder.UpdateJobs`), makes a stuck block PENDING again,
   arms a block its kind reports out of date (`OutOfDate`) unless it is PENDING or DISPATCHED, and
   dispatches every block then PENDING, each run told as the top-level block that holds it. A

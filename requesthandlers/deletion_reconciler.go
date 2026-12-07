@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"sieve/logger"
 	"sieve/sieve"
 	"sieve/sieve/domain"
 	"time"
@@ -35,7 +36,12 @@ type deletionReconciler struct {
 // It is terminal: the response is written here, so a template failure is
 // reported and nothing follows.
 func (d deletionReconciler) reconcile(w http.ResponseWriter, deleted ...string) {
-	session := d.pruneSession(deleted)
+	session, err := d.pruneSession(deleted)
+	if err != nil {
+		logger.Error("deletion: could not prune the session", "err", err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 
 	if d.emitSessionChanged != nil {
 		d.emitSessionChanged()
@@ -70,9 +76,10 @@ func (d deletionReconciler) reconcile(w http.ResponseWriter, deleted ...string) 
 }
 
 // pruneSession drops every deleted uuid from the tab strip, saves, and returns
-// the session the response renders. It always returns at least one tab: a
-// workspace with none has no editor to mount, so an emptied strip is given a
-// fresh note rather than a blank window.
+// the session the response renders. Unless it answers an error, the session has
+// at least one tab: a workspace with none has no editor to mount, so an emptied
+// strip is given a fresh note (ServiceProvider.FillEmptySession) rather than a
+// blank window.
 //
 // The active tab is re-pointed by counting the survivors BEFORE it rather than
 // by clamping its index. A deletion can take any number of tabs from anywhere
@@ -80,51 +87,43 @@ func (d deletionReconciler) reconcile(w http.ResponseWriter, deleted ...string) 
 // slot: the count is what keeps the tab the user was reading active, and when
 // that tab is itself one of the dead the same count lands on the one the strip
 // closes up onto.
-func (d deletionReconciler) pruneSession(deleted []string) domain.Session {
-	session := d.sp.State.LoadSession()
-	wasActive := session.ActiveID()
-
+func (d deletionReconciler) pruneSession(deleted []string) (domain.Session, error) {
 	gone := make(map[string]bool, len(deleted))
 	for _, uuid := range deleted {
 		gone[uuid] = true
 	}
-
-	kept := []domain.Tab{}
-	slot := 0
-	for i, t := range session.Tabs {
-		if gone[t.ID] {
-			continue
+	now := time.Now()
+	session, err := d.sp.State.UpdateSession(func(session *domain.Session) {
+		wasActive := session.ActiveID()
+		kept := []domain.Tab{}
+		slot := 0
+		for i, t := range session.Tabs {
+			if gone[t.ID] {
+				continue
+			}
+			if i < session.ActiveIdx {
+				slot++
+			}
+			kept = append(kept, t)
 		}
-		if i < session.ActiveIdx {
-			slot++
+		session.Tabs = kept
+
+		session.ActiveIdx = slot
+		if session.ActiveIdx > len(kept)-1 {
+			session.ActiveIdx = len(kept) - 1
 		}
-		kept = append(kept, t)
+		if session.ActiveIdx < 0 {
+			session.ActiveIdx = 0
+		}
+		if len(kept) > 0 && session.ActiveID() != wasActive {
+			session.Activate(session.ActiveIdx, now)
+		}
+	})
+	if err != nil {
+		return session, err
 	}
-	session.Tabs = kept
-
-	session.ActiveIdx = slot
-	if session.ActiveIdx > len(kept)-1 {
-		session.ActiveIdx = len(kept) - 1
-	}
-	if session.ActiveIdx < 0 {
-		session.ActiveIdx = 0
-	}
-
 	if len(session.Tabs) == 0 {
-		newNote, _ := d.sp.Documents.New()
-		session.Tabs = []domain.Tab{{
-			ID:          newNote.UUID(),
-			Kind:        string(newNote.Kind()),
-			Mode:        "wysiwyg",
-			DisplayName: newNote.Meta().DisplayName(),
-			Status:      "unfiled",
-		}}
-		session.ActiveIdx = 0
+		return d.sp.FillEmptySession()
 	}
-	if session.ActiveID() != wasActive {
-		session.Activate(session.ActiveIdx, time.Now())
-	}
-
-	_ = d.sp.State.SaveSession(session)
-	return session
+	return session, nil
 }

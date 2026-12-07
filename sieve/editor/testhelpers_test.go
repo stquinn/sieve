@@ -217,10 +217,10 @@ func answeredBy(t *testing.T, st store.Store, ds *services.DocumentService, answ
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatalf("write stub CLI: %v", err)
 	}
-	settings := domain.DefaultSettings()
-	settings.CLI, settings.CLIPath = "claude", stub
-	if err := state.SaveSettings(settings); err != nil {
-		t.Fatalf("SaveSettings: %v", err)
+	if _, err := state.UpdateSettings(func(settings *domain.Settings) {
+		settings.CLI, settings.CLIPath = "claude", stub
+	}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
 	}
 	prompts, err := ai.NewPromptService(st)
 	if err != nil {

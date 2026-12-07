@@ -219,9 +219,10 @@ func TestPopupAnswer_IsHeadedByWhatItWasMadeOf(t *testing.T) {
 
 func TestBtwBuild_TierDumbFailsFast(t *testing.T) {
 	aiSvc := newSmartTestService(t, &captureRunner{})
-	settings := domain.DefaultSettings()
-	settings.CLI = "" // Dumb mode
-	if err := aiSvc.state.SaveSettings(settings); err != nil {
+	if _, err := aiSvc.state.UpdateSettings(func(settings *domain.Settings) {
+		*settings = domain.DefaultSettings()
+		settings.CLI = "" // Dumb mode
+	}); err != nil {
 		t.Fatal(err)
 	}
 

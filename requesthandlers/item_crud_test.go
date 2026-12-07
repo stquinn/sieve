@@ -711,13 +711,13 @@ func TestSessionLayoutView_RendersTheSessionFlags(t *testing.T) {
 	for _, flag := range flags {
 		for _, on := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s=%v", flag.attr, on), func(t *testing.T) {
-				session := sp.State.LoadSession()
-				for _, other := range flags {
-					other.set(&session, !on)
-				}
-				flag.set(&session, on)
-				if err := sp.State.SaveSession(session); err != nil {
-					t.Fatalf("SaveSession: %v", err)
+				if _, err := sp.State.UpdateSession(func(session *domain.Session) {
+					for _, other := range flags {
+						other.set(session, !on)
+					}
+					flag.set(session, on)
+				}); err != nil {
+					t.Fatalf("UpdateSession: %v", err)
 				}
 				status, body := do(t, http.MethodGet, srv.URL+"/ui/views/session/layout", "", "")
 				if status != http.StatusOK {
@@ -794,10 +794,10 @@ func TestSidebarIntent_UnknownUUIDIs404NotACrash(t *testing.T) {
 	// Park the unknown uuid in the session as an open tab — the arrangement that
 	// used to reach the nil dereference rather than merely doing nothing.
 	ghost := "019ff000-0000-7000-8000-00000000dead"
-	session := sp.State.LoadSession()
-	session.Tabs = append(session.Tabs, domain.Tab{ID: ghost, DisplayName: "Ghost"})
-	if err := sp.State.SaveSession(session); err != nil {
-		t.Fatalf("SaveSession: %v", err)
+	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
+		session.Tabs = append(session.Tabs, domain.Tab{ID: ghost, DisplayName: "Ghost"})
+	}); err != nil {
+		t.Fatalf("UpdateSession: %v", err)
 	}
 
 	status, body := do(t, http.MethodPost, srv.URL+"/api/sidebar/intent?id="+ghost+"&value=keep", "", "")
@@ -948,12 +948,14 @@ func TestTabStrip_ASessionWithoutKindsRendersAsBefore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if err := sp.State.SaveSession(domain.Session{Tabs: []domain.Tab{
-		{ID: buf.UUID(), Mode: "wysiwyg", Status: "unfiled"},
-		{ID: "01a1adb4-6ba7-752e-888e-a38846df8200", Mode: "wysiwyg", Status: "filed"},
-		{ID: "prompt:file", Mode: "markdown", Status: "filed"},
-	}}); err != nil {
-		t.Fatalf("SaveSession: %v", err)
+	if _, err := sp.State.UpdateSession(func(s *domain.Session) {
+		*s = domain.Session{Tabs: []domain.Tab{
+			{ID: buf.UUID(), Mode: "wysiwyg", Status: "unfiled"},
+			{ID: "01a1adb4-6ba7-752e-888e-a38846df8200", Mode: "wysiwyg", Status: "filed"},
+			{ID: "prompt:file", Mode: "markdown", Status: "filed"},
+		}}
+	}); err != nil {
+		t.Fatalf("UpdateSession: %v", err)
 	}
 	_, body := do(t, http.MethodGet, srv.URL+"/ui/views/tabs", "", "")
 	for _, want := range []string{
@@ -1061,9 +1063,9 @@ func TestTabStrip_NotebookTabsCarryTheirOwnMenus(t *testing.T) {
 	if tab := sp.State.LoadSession().Tabs[0]; tab.DisplayName != "Untitled notebook" {
 		t.Errorf("an untitled notebook's tab reads %q", tab.DisplayName)
 	}
-	session := sp.State.LoadSession()
-	session.Tabs = append(session.Tabs, domain.Tab{ID: "v-live", Kind: string(ink.KindLive), DisplayName: "Live"})
-	if err := sp.State.SaveSession(session); err != nil {
+	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
+		session.Tabs = append(session.Tabs, domain.Tab{ID: "v-live", Kind: string(ink.KindLive), DisplayName: "Live"})
+	}); err != nil {
 		t.Fatal(err)
 	}
 	_, body = do(t, http.MethodGet, srv.URL+"/ui/views/tabs", "", "")
@@ -1282,9 +1284,9 @@ func TestChatRenameAndDescribe_NameTheChatWhereverItIsShown(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := chat.UUID()
-	session := sp.State.LoadSession()
-	session.Tabs = append(session.Tabs, domain.Tab{ID: id, Kind: string(domain.ChatKind), DisplayName: chat.Name()})
-	if err := sp.State.SaveSession(session); err != nil {
+	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
+		session.Tabs = append(session.Tabs, domain.Tab{ID: id, Kind: string(domain.ChatKind), DisplayName: chat.Name()})
+	}); err != nil {
 		t.Fatal(err)
 	}
 	named := func(want string) {
@@ -1529,7 +1531,9 @@ func TestMetaPanel_ShowsAChatsMeta(t *testing.T) {
 			}
 			id := chat.UUID()
 			tc.shape(t, id)
-			if err := sp.State.SaveSession(domain.Session{Tabs: []domain.Tab{{ID: id, Kind: string(domain.ChatKind), DisplayName: "x"}}}); err != nil {
+			if _, err := sp.State.UpdateSession(func(s *domain.Session) {
+				*s = domain.Session{Tabs: []domain.Tab{{ID: id, Kind: string(domain.ChatKind), DisplayName: "x"}}}
+			}); err != nil {
 				t.Fatal(err)
 			}
 			wants := append([]string{
@@ -1579,7 +1583,9 @@ func TestMetaPanel_ListsAChatsAssetsReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := sp.State.SaveSession(domain.Session{Tabs: []domain.Tab{{ID: id, Kind: string(domain.ChatKind), DisplayName: "x"}}}); err != nil {
+	if _, err := sp.State.UpdateSession(func(s *domain.Session) {
+		*s = domain.Session{Tabs: []domain.Tab{{ID: id, Kind: string(domain.ChatKind), DisplayName: "x"}}}
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := sp.Editor.Open(id); err != nil {

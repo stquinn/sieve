@@ -94,10 +94,17 @@ func (h *ChatHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	session := h.ServiceProvider.State.LoadSession()
-	session.Tabs = append(session.Tabs, domain.Tab{ID: chat.UUID(), Kind: string(domain.ChatKind), DisplayName: chat.Name()})
-	session.Activate(len(session.Tabs)-1, time.Now())
-	_ = h.ServiceProvider.State.SaveSession(session)
+	tab := domain.Tab{ID: chat.UUID(), Kind: string(domain.ChatKind), DisplayName: chat.Name()}
+	now := time.Now()
+	session, err := h.ServiceProvider.State.UpdateSession(func(session *domain.Session) {
+		session.Tabs = append(session.Tabs, tab)
+		session.Activate(len(session.Tabs)-1, now)
+	})
+	if err != nil {
+		logger.Error("chat: opening its tab", "err", err.Error())
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	if h.EmitSessionChanged != nil {
 		h.EmitSessionChanged()
 	}

@@ -1,14 +1,18 @@
 package services
 
 import (
+	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
 	"testing/fstest"
 
 	"sieve/sieve/domain"
+	"sieve/store"
 	"sieve/store/filestore"
 )
 
@@ -48,10 +52,8 @@ func TestStateService_ActiveThemeVars_storeOverrideWins(t *testing.T) {
 		t.Fatalf("write override: %v", err)
 	}
 
-	settings := domain.DefaultSettings()
-	settings.Theme = "custom"
-	if err := ss.SaveSettings(settings); err != nil {
-		t.Fatalf("SaveSettings: %v", err)
+	if _, err := ss.UpdateSettings(func(settings *domain.Settings) { settings.Theme = "custom" }); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
 	}
 
 	vars := ss.ActiveThemeVars()
@@ -72,10 +74,8 @@ func TestStateService_ActiveThemeVars_embeddedFallback(t *testing.T) {
 		"themes/tokyonight.json": {Data: []byte(`{"bg":"#1a1b26"}`)},
 	})
 
-	settings := domain.DefaultSettings()
-	settings.Theme = "tokyonight"
-	if err := ss.SaveSettings(settings); err != nil {
-		t.Fatalf("SaveSettings: %v", err)
+	if _, err := ss.UpdateSettings(func(settings *domain.Settings) { settings.Theme = "tokyonight" }); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
 	}
 
 	if got := ss.ActiveThemeVars()["bg"]; got != "#1a1b26" {
@@ -90,12 +90,12 @@ func TestStateService_ActiveThemeVars_lookAndFeelOverrides(t *testing.T) {
 		"themes/tokyonight.json": {Data: []byte(`{"bg":"#1a1b26","monoFont":"JetBrains Mono","editorFont":"Inter"}`)},
 	})
 
-	settings := domain.DefaultSettings()
-	settings.Theme = "tokyonight"
-	settings.LookAndFeel.MonoFont = `"Cascadia Code", monospace`
-	settings.LookAndFeel.EditorFont = `bad; font: injection`
-	if err := ss.SaveSettings(settings); err != nil {
-		t.Fatalf("SaveSettings: %v", err)
+	if _, err := ss.UpdateSettings(func(settings *domain.Settings) {
+		settings.Theme = "tokyonight"
+		settings.LookAndFeel.MonoFont = `"Cascadia Code", monospace`
+		settings.LookAndFeel.EditorFont = `bad; font: injection`
+	}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
 	}
 
 	vars := ss.ActiveThemeVars()
@@ -141,53 +141,304 @@ func TestStateService_UserDictionaryRoundTrip(t *testing.T) {
 	}
 }
 
-// The settings cache is shared state, and a save invalidates it while readers
-// are reading it: a workspace-scoped feature is switched on from the wire while
-// every other caller is asking what the settings say. Run under -race, this
-// fails on an unsynchronised invalidation.
-func TestStateService_SettingsCacheIsSafeAcrossConcurrentSavesAndLoads(t *testing.T) {
-	ss, _ := newTestStateService(t, "", nil)
+// countedStore is a store whose writes to the State category are counted and,
+// while failing is set, refused.
+type countedStore struct {
+	store.Store
+	mu      sync.Mutex
+	writes  int
+	failing bool
+}
+
+func (c *countedStore) CreateText(cat store.Category, key string, body []byte) (store.Storable, error) {
+	if cat == domain.State {
+		c.mu.Lock()
+		failing := c.failing
+		if !failing {
+			c.writes++
+		}
+		c.mu.Unlock()
+		if failing {
+			return nil, errors.New("disk full")
+		}
+	}
+	return c.Store.CreateText(cat, key, body)
+}
+
+func (c *countedStore) written() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.writes
+}
+
+func (c *countedStore) fail(on bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.failing = on
+}
+
+// newCountedStateService is a StateService over a fresh store whose state
+// writes are counted, and a second StateService over the same files.
+func newCountedStateService(t *testing.T) (*StateService, *countedStore, func() *StateService) {
+	t.Helper()
+	ss, root := newTestStateService(t, "", nil)
+	counted := &countedStore{Store: ss.Store()}
+	ss, err := NewStateService(counted, root, nil)
+	if err != nil {
+		t.Fatalf("NewStateService: %v", err)
+	}
+	reopened := func() *StateService {
+		fresh, _ := newTestStateService(t, root, nil)
+		return fresh
+	}
+	return ss, counted, reopened
+}
+
+// stateRounds is how many times each writer changes its field in the
+// concurrency tests.
+func stateRounds() int {
+	if raceDetector {
+		return 20
+	}
+	return 50
+}
+
+// Many writers each changing a different field of the session, while others
+// read it, all keep their change: every field ends at its writer's last value,
+// and the file holds what the service answers.
+func TestStateService_ConcurrentSessionChangesAllKeepTheirField(t *testing.T) {
+	fields := []struct {
+		name string
+		set  func(*domain.Session, int)
+		get  func(domain.Session) int
+	}{
+		{"sidebar width", func(s *domain.Session, v int) { s.SidebarWidth = v }, func(s domain.Session) int { return s.SidebarWidth }},
+		{"meta width", func(s *domain.Session, v int) { s.MetaWidth = v }, func(s domain.Session) int { return s.MetaWidth }},
+		{"prompts height", func(s *domain.Session, v int) { s.PromptsHeight = v }, func(s domain.Session) int { return s.PromptsHeight }},
+		{"ask panel height", func(s *domain.Session, v int) { s.AskPanelHeight = v }, func(s domain.Session) int { return s.AskPanelHeight }},
+		{"window x", func(s *domain.Session, v int) { s.Window.X = v }, func(s domain.Session) int { return s.Window.X }},
+		{"window y", func(s *domain.Session, v int) { s.Window.Y = v }, func(s domain.Session) int { return s.Window.Y }},
+		{"window width", func(s *domain.Session, v int) { s.Window.Width = v }, func(s domain.Session) int { return s.Window.Width }},
+		{"window height", func(s *domain.Session, v int) { s.Window.Height = v }, func(s domain.Session) int { return s.Window.Height }},
+	}
+	ss, _, reopened := newCountedStateService(t)
+	rounds := stateRounds()
 
 	var wg sync.WaitGroup
-	for range 8 {
+	for _, field := range fields {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			for range 20 {
-				ss.LoadSettings()
-			}
-		}()
-		go func() {
-			defer wg.Done()
-			for range 20 {
-				if err := ss.SaveSettings(domain.DefaultSettings()); err != nil {
-					t.Errorf("SaveSettings: %v", err)
+			for round := 1; round <= rounds; round++ {
+				if _, err := ss.UpdateSession(func(s *domain.Session) { field.set(s, round) }); err != nil {
+					t.Errorf("%s: %v", field.name, err)
 					return
 				}
 			}
 		}()
+		go func() {
+			defer wg.Done()
+			for range rounds {
+				ss.LoadSession()
+			}
+		}()
 	}
 	wg.Wait()
+
+	held := ss.LoadSession()
+	for _, field := range fields {
+		if got := field.get(held); got != rounds {
+			t.Errorf("%s = %d, want %d: a change was lost", field.name, got, rounds)
+		}
+	}
+	if stored := reopened().LoadSession(); !reflect.DeepEqual(stored, held) {
+		t.Errorf("the file holds %+v, the service answers %+v", stored, held)
+	}
+}
+
+// The same for the settings: no writer's field is lost, and the file holds
+// what the service answers.
+func TestStateService_ConcurrentSettingsChangesAllKeepTheirField(t *testing.T) {
+	fields := []struct {
+		name string
+		set  func(*domain.Settings, int)
+		get  func(domain.Settings) int
+	}{
+		{"cli timeout", func(s *domain.Settings, v int) { s.CLITimeoutLong = v }, func(s domain.Settings) int { return s.CLITimeoutLong }},
+		{"autosave debounce", func(s *domain.Settings, v int) { s.AutosaveDebounce = v }, func(s domain.Settings) int { return s.AutosaveDebounce }},
+		{"history versions", func(s *domain.Settings, v int) { s.MaxHistoryVersions = v }, func(s domain.Settings) int { return s.MaxHistoryVersions }},
+		{"attachment bytes", func(s *domain.Settings, v int) { s.MaxAttachmentBytes = v }, func(s domain.Settings) int { return s.MaxAttachmentBytes }},
+		{"ink settle", func(s *domain.Settings, v int) { s.Ink.SettleSeconds = v }, func(s domain.Settings) int { return s.Ink.SettleSeconds }},
+		{"chat settle", func(s *domain.Settings, v int) { s.Chat.SettleSeconds = v }, func(s domain.Settings) int { return s.Chat.SettleSeconds }},
+		{"worker pool", func(s *domain.Settings, v int) {
+			s.WorkerPools = maps.Clone(s.WorkerPools)
+			if s.WorkerPools == nil {
+				s.WorkerPools = map[string]int{}
+			}
+			s.WorkerPools["ai"] = v
+		}, func(s domain.Settings) int { return s.WorkerPools["ai"] }},
+		{"prompt timeout", func(s *domain.Settings, v int) {
+			s.PromptTimeouts = map[string]int{"note-meta": v}
+		}, func(s domain.Settings) int { return s.PromptTimeouts["note-meta"] }},
+	}
+	ss, _, reopened := newCountedStateService(t)
+	rounds := stateRounds()
+
+	var wg sync.WaitGroup
+	for _, field := range fields {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for round := 1; round <= rounds; round++ {
+				if _, err := ss.UpdateSettings(func(s *domain.Settings) { field.set(s, round) }); err != nil {
+					t.Errorf("%s: %v", field.name, err)
+					return
+				}
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for range rounds {
+				ss.ActiveThemeVars()
+			}
+		}()
+	}
+	wg.Wait()
+
+	held := ss.LoadSettings()
+	for _, field := range fields {
+		if got := field.get(held); got != rounds {
+			t.Errorf("%s = %d, want %d: a change was lost", field.name, got, rounds)
+		}
+	}
+	if stored := reopened().LoadSettings(); !reflect.DeepEqual(stored, held) {
+		t.Errorf("the file holds %+v, the service answers %+v", stored, held)
+	}
+}
+
+// A change whose write fails answers the error and leaves what the service
+// holds as it was; an edit that changes nothing writes nothing.
+func TestStateService_UpdateWritesOnlyAChangeAndHoldsOnlyWhatWasWritten(t *testing.T) {
+	ss, counted, _ := newCountedStateService(t)
+	for _, tc := range []struct {
+		name      string
+		set       func(v int) error
+		get       func() int
+		unchanged func() error
+	}{
+		{
+			"session",
+			func(v int) error {
+				_, err := ss.UpdateSession(func(s *domain.Session) { s.SidebarWidth = v })
+				return err
+			},
+			func() int { return ss.LoadSession().SidebarWidth },
+			func() error {
+				_, err := ss.UpdateSession(func(s *domain.Session) { s.Tabs = slices.Clone(s.Tabs) })
+				return err
+			},
+		},
+		{
+			"settings",
+			func(v int) error {
+				_, err := ss.UpdateSettings(func(s *domain.Settings) { s.CLITimeoutLong = v })
+				return err
+			},
+			func() int { return ss.LoadSettings().CLITimeoutLong },
+			func() error {
+				_, err := ss.UpdateSettings(func(s *domain.Settings) { s.WorkerPools = maps.Clone(s.WorkerPools) })
+				return err
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.set(400); err != nil {
+				t.Fatal(err)
+			}
+			before := counted.written()
+			if err := tc.unchanged(); err != nil {
+				t.Fatal(err)
+			}
+			if got := counted.written(); got != before {
+				t.Errorf("an edit that changed nothing wrote %d times", got-before)
+			}
+
+			counted.fail(true)
+			err := tc.set(500)
+			counted.fail(false)
+			if err == nil {
+				t.Fatal("a failed write answered no error")
+			}
+			if got := tc.get(); got != 400 {
+				t.Errorf("after a failed write the service holds %d, want 400 as stored", got)
+			}
+		})
+	}
 }
 
 // A session loaded is the caller's own: changing its tabs or its open folders
-// changes nothing the service holds until it is saved, and what was saved is
-// not changed by the caller changing it afterwards.
+// changes nothing the service holds, and the session an update answers is the
+// caller's own too.
 func TestStateService_ALoadedSessionIsTheCallersOwn(t *testing.T) {
 	ss, _ := newTestStateService(t, "", nil)
-	if err := ss.SaveSession(domain.Session{Tabs: []domain.Tab{{ID: "a", Scroll: 1}}, OpenFolders: []string{"one"}}); err != nil {
+	answered, err := ss.UpdateSession(func(s *domain.Session) {
+		s.Tabs, s.OpenFolders = []domain.Tab{{ID: "a", Scroll: 1}}, []string{"one"}
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
+	answered.Tabs[0].Scroll, answered.OpenFolders[0] = 7, "seven"
 	loaded := ss.LoadSession()
 	loaded.Tabs[0].Scroll, loaded.OpenFolders[0] = 420, "other"
 	if held := ss.LoadSession(); held.Tabs[0].Scroll != 1 || held.OpenFolders[0] != "one" {
-		t.Errorf("a change to a loaded session reached the one held: %+v", held)
+		t.Errorf("a change to a session handed out reached the one held: %+v", held)
 	}
-	if err := ss.SaveSession(loaded); err != nil {
+}
+
+// Loaded settings are the caller's own: changing any map or slice in them
+// changes nothing the service holds, and the settings an update answers are
+// the caller's own too.
+func TestStateService_LoadedSettingsShareNothingWithTheService(t *testing.T) {
+	ss, _ := newTestStateService(t, "", nil)
+	answered, err := ss.UpdateSettings(func(s *domain.Settings) {
+		s.WorkerPools = map[string]int{"ai": 2}
+		s.PromptTimeouts = map[string]int{"note-meta": 120}
+		s.CustomLogParsers = []domain.CustomLogParser{{Name: "app", Pattern: "x"}}
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	loaded.Tabs[0].Scroll = 7
-	if held := ss.LoadSession(); held.Tabs[0].Scroll != 420 || held.OpenFolders[0] != "other" {
-		t.Errorf("after the save the service holds %+v, want what was saved", held)
+	for _, settings := range []domain.Settings{answered, ss.LoadSettings()} {
+		settings.WorkerPools["ai"] = 9
+		settings.PromptTimeouts["note-meta"] = 9
+		settings.CustomLogParsers[0].Pattern = "changed"
+		settings.AI.Containment.Tools[0].Names["claude"] = "changed"
+		*settings.Spellcheck = false
+	}
+	held := ss.LoadSettings()
+	if held.WorkerPools["ai"] != 2 || held.PromptTimeouts["note-meta"] != 120 || held.CustomLogParsers[0].Pattern != "x" ||
+		held.AI.Containment.Tools[0].Names["claude"] != "Read" || !held.SpellcheckEnabled() {
+		t.Errorf("a change to settings handed out reached the ones held: %+v", held)
+	}
+}
+
+// The first reads of a store with no settings file, however many at once,
+// write the defaults once.
+func TestStateService_FirstRunWritesTheDefaultSettingsOnce(t *testing.T) {
+	ss, counted, reopened := newCountedStateService(t)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ss.LoadSettings()
+		}()
+	}
+	wg.Wait()
+	if got := counted.written(); got != 1 {
+		t.Errorf("the defaults were written %d times, want once", got)
+	}
+	if stored := reopened().LoadSettings(); !reflect.DeepEqual(stored, ss.LoadSettings()) {
+		t.Errorf("the file holds %+v, the service answers %+v", stored, ss.LoadSettings())
 	}
 }

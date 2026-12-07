@@ -342,9 +342,10 @@ func (a *App) beforeClose(ctx context.Context) bool {
 	if a.State != nil {
 		x, y := runtime.WindowGetPosition(ctx)
 		w, h := runtime.WindowGetSize(ctx)
-		session := a.State.LoadSession()
-		session.Window = domain.Window{X: x, Y: y, Width: w, Height: h}
-		_ = a.State.SaveSession(session)
+		window := domain.Window{X: x, Y: y, Width: w, Height: h}
+		if _, err := a.State.UpdateSession(func(session *domain.Session) { session.Window = window }); err != nil {
+			logger.Error("beforeClose: could not save the window", "err", err)
+		}
 	}
 	logger.Info("beforeClose: vetoing and requesting flush")
 	runtime.EventsEmit(ctx, "app:closing")

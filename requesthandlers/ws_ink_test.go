@@ -148,9 +148,9 @@ func newInkWireOver(t *testing.T, records []link.Record, st store.Store) *inkWir
 			}()
 		}
 	}()
-	settings := sp.State.LoadSettings()
-	settings.Ink = domain.InkSettings{Enabled: true, Key: inkKey.Text()}
-	if err := sp.State.SaveSettings(settings); err != nil {
+	if _, err := sp.State.UpdateSettings(func(settings *domain.Settings) {
+		settings.Ink = domain.InkSettings{Enabled: true, Key: inkKey.Text()}
+	}); err != nil {
 		t.Fatal(err)
 	}
 	sp.Ink = ink.NewInkService(sp.State, sp.Notebooks, ink.NewNoteStaging(t.TempDir()), ink.NewPageLogs(sp.Notebooks), nil, radio.NewTCP(listener.Addr().String(), "companion"), nil)
@@ -1131,9 +1131,9 @@ func TestWS_Ink_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 	if tab := open(); tab.DisplayName != "Ideas" {
 		t.Errorf("an unnamed note's tab is %q", tab.DisplayName)
 	}
-	expanded := w.sp.State.LoadSession()
-	expanded.SetFolderOpen(inkTreeID, true)
-	if err := w.sp.State.SaveSession(expanded); err != nil {
+	if _, err := w.sp.State.UpdateSession(func(expanded *domain.Session) {
+		expanded.SetFolderOpen(inkTreeID, true)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	c := dialWS(t, w.srv, note)
@@ -1150,9 +1150,9 @@ func TestWS_Ink_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 		}
 	}
 
-	settings := w.sp.State.LoadSettings()
-	settings.Ink.SettleSeconds = 1
-	if err := w.sp.State.SaveSettings(settings); err != nil {
+	if _, err := w.sp.State.UpdateSettings(func(settings *domain.Settings) {
+		settings.Ink.SettleSeconds = 1
+	}); err != nil {
 		t.Fatal(err)
 	}
 	ink.NewNoteNamer(w.sp.Ink, namingImages{}, namingDescriber{}, services.NewJobEngine(nil, 1, nil))
@@ -1180,7 +1180,9 @@ func TestWS_Ink_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 	if tab := open(); tab.DisplayName != "Kitchen extension planning" {
 		t.Errorf("a named note's tab is %q", tab.DisplayName)
 	}
-	if err := w.sp.State.SaveSession(domain.Session{}); err != nil {
+	if _, err := w.sp.State.UpdateSession(func(s *domain.Session) {
+		*s = domain.Session{}
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if tab := open(); tab.DisplayName != "Kitchen extension planning" {
@@ -1339,9 +1341,11 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 	(&MetaHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
 	views := httptest.NewServer(r)
 	defer views.Close()
-	if err := w.sp.State.SaveSession(domain.Session{Tabs: []domain.Tab{
-		{ID: note, Kind: string(ink.KindDigitalNote), DisplayName: "Ideas"}, {ID: view, Kind: string(ink.KindLive), DisplayName: "Live"},
-	}}); err != nil {
+	if _, err := w.sp.State.UpdateSession(func(s *domain.Session) {
+		*s = domain.Session{Tabs: []domain.Tab{
+			{ID: note, Kind: string(ink.KindDigitalNote), DisplayName: "Ideas"}, {ID: view, Kind: string(ink.KindLive), DisplayName: "Live"},
+		}}
+	}); err != nil {
 		t.Fatal(err)
 	}
 	panel := func(uuid, tab string) string {
@@ -1524,9 +1528,9 @@ func TestInkDelete_IsRefusedWhileTheTabletOffersTheNotebook(t *testing.T) {
 		return st.Link.Phase == ink.LinkConnected && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
 	}, "the session to catch up")
 	uuid := w.container()
-	session := w.sp.State.LoadSession()
-	session.OpenFolders = append(session.OpenFolders, inkTreeID)
-	if err := w.sp.State.SaveSession(session); err != nil {
+	if _, err := w.sp.State.UpdateSession(func(session *domain.Session) {
+		session.OpenFolders = append(session.OpenFolders, inkTreeID)
+	}); err != nil {
 		t.Fatal(err)
 	}
 

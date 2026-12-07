@@ -85,9 +85,9 @@ func newNamerRig(t *testing.T, records ...link.Record) *namerRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings := state.LoadSettings()
-	settings.Ink.SettleSeconds = int(testSettle / time.Second)
-	if err := state.SaveSettings(settings); err != nil {
+	if _, err := state.UpdateSettings(func(settings *domain.Settings) {
+		settings.Ink.SettleSeconds = int(testSettle / time.Second)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	rig.state, rig.svc.settings = state, state
@@ -177,9 +177,9 @@ func (rig *namerRig) meta() domain.NotebookMeta {
 // by this namer or the next.
 func TestNoteNamer_NamesANoteOnceItHasSettled(t *testing.T) {
 	rig := newNamerRig(t, inkLog()...)
-	session := rig.state.LoadSession()
-	session.Tabs = []domain.Tab{{ID: rig.uuid(), Kind: string(KindDigitalNote), DisplayName: "Ideas"}, {ID: "other", DisplayName: "Other"}}
-	if err := rig.state.SaveSession(session); err != nil {
+	if _, err := rig.state.UpdateSession(func(session *domain.Session) {
+		session.Tabs = []domain.Tab{{ID: rig.uuid(), Kind: string(KindDigitalNote), DisplayName: "Ideas"}, {ID: "other", DisplayName: "Other"}}
+	}); err != nil {
 		t.Fatal(err)
 	}
 	version := rig.notebook().Version()

@@ -75,10 +75,10 @@ func TestServiceProvider_InitClosesAnEarlierRunsLiveTabs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session := state.LoadSession()
-	session.Tabs = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: "an-old-live-view", Kind: string(ink.KindLive)}, {ID: "code", Kind: "code"}}
-	session.ActiveIdx = 1
-	if err := state.SaveSession(session); err != nil {
+	if _, err := state.UpdateSession(func(session *domain.Session) {
+		session.Tabs = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: "an-old-live-view", Kind: string(ink.KindLive)}, {ID: "code", Kind: "code"}}
+		session.ActiveIdx = 1
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -156,9 +156,9 @@ func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *tes
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	settings := s.State.LoadSettings()
-	settings.CLI, settings.CLIPath = "claude", stub
-	if err := s.State.SaveSettings(settings); err != nil {
+	if _, err := s.State.UpdateSettings(func(settings *domain.Settings) {
+		settings.CLI, settings.CLIPath = "claude", stub
+	}); err != nil {
 		t.Fatal(err)
 	}
 

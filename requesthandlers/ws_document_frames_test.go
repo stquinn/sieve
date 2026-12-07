@@ -583,10 +583,10 @@ func TestWS_Focus_RaisesTheDocumentsFocusCount(t *testing.T) {
 func TestWS_SetPresenting_RecordsOnTheTabAndLoadHandsItBack(t *testing.T) {
 	block.RegisterProcessor(&processors.ProseProcessor{})
 	srv, sp, h, uuid := newWsTestServer(t)
-	session := sp.State.LoadSession()
-	session.Tabs = []domain.Tab{{ID: uuid, Mode: "wysiwyg"}}
-	if err := sp.State.SaveSession(session); err != nil {
-		t.Fatalf("SaveSession: %v", err)
+	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
+		session.Tabs = []domain.Tab{{ID: uuid, Mode: "wysiwyg"}}
+	}); err != nil {
+		t.Fatalf("UpdateSession: %v", err)
 	}
 	if h.isMutating(protocol.TypeSetPresenting) {
 		t.Error("set-presenting must not claim listener ownership")
@@ -710,10 +710,11 @@ func newChatOnWire(t *testing.T, sp *sieve.ServiceProvider, answer func(run int)
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatalf("write stub CLI: %v", err)
 	}
-	settings := domain.DefaultSettings()
-	settings.CLI, settings.CLIPath = "claude", stub
-	if err := sp.State.SaveSettings(settings); err != nil {
-		t.Fatalf("SaveSettings: %v", err)
+	if _, err := sp.State.UpdateSettings(func(settings *domain.Settings) {
+		*settings = domain.DefaultSettings()
+		settings.CLI, settings.CLIPath = "claude", stub
+	}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
 	}
 	prompts, err := ai.NewPromptService(sp.Store)
 	if err != nil {

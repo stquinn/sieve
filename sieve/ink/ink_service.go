@@ -338,11 +338,10 @@ func (s *InkService) SetChangeListener(l services.ContainerChangeListener) { s.v
 // Start begins looking for a companion when Ink is enabled, minting the key if there is none; it
 // does nothing when Ink is disabled or the service is already running.
 func (s *InkService) Start() error {
-	settings := s.settings.LoadSettings()
-	if !settings.Ink.Enabled {
+	if !s.settings.LoadSettings().Ink.Enabled {
 		return nil
 	}
-	key, err := s.ensureKey(settings)
+	key, err := s.ensureKey()
 	if err != nil {
 		return err
 	}
@@ -383,9 +382,7 @@ func (s *InkService) Stop() {
 // SetEnabled persists the setting and starts or stops the service to match. Enabling mints the
 // key the first time.
 func (s *InkService) SetEnabled(on bool) error {
-	settings := s.settings.LoadSettings()
-	settings.Ink.Enabled = on
-	if err := s.settings.SaveSettings(settings); err != nil {
+	if _, err := s.settings.UpdateSettings(func(settings *domain.Settings) { settings.Ink.Enabled = on }); err != nil {
 		return err
 	}
 	if !on {
@@ -402,9 +399,7 @@ func (s *InkService) NewKey() error {
 	if err != nil {
 		return err
 	}
-	settings := s.settings.LoadSettings()
-	settings.Ink.Key = key.Text()
-	if err := s.settings.SaveSettings(settings); err != nil {
+	if _, err := s.settings.UpdateSettings(func(settings *domain.Settings) { settings.Ink.Key = key.Text() }); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -1015,17 +1010,26 @@ func (s *InkService) digitalNote(uuid string) (*domain.Notebook, error) {
 	return nb, nil
 }
 
-// ensureKey is the key in settings, minted and saved when there is none.
-func (s *InkService) ensureKey(settings domain.Settings) (link.Key, error) {
-	if key, err := link.ParseKey(settings.Ink.Key); err == nil {
+// ensureKey is the key in settings, minted and saved when there is none. A key
+// saved meanwhile by another caller is kept and answered instead of the one
+// minted here.
+func (s *InkService) ensureKey() (link.Key, error) {
+	if key, err := link.ParseKey(s.settings.LoadSettings().Ink.Key); err == nil {
 		return key, nil
 	}
-	key, err := link.NewKey()
+	minted, err := link.NewKey()
 	if err != nil {
-		return key, err
+		return minted, err
 	}
-	settings.Ink.Key = key.Text()
-	return key, s.settings.SaveSettings(settings)
+	settings, err := s.settings.UpdateSettings(func(settings *domain.Settings) {
+		if _, err := link.ParseKey(settings.Ink.Key); err != nil {
+			settings.Ink.Key = minted.Text()
+		}
+	})
+	if err != nil {
+		return link.Key{}, err
+	}
+	return link.ParseKey(settings.Ink.Key)
 }
 
 // loop runs sessions until ctx ends, pausing between them as redial says; a radio this platform

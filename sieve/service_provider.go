@@ -369,20 +369,48 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	})
 }
 
-// SaveSettings saves settings and puts them in force: the history-retention
-// limit is applied (ApplyRetention) and the jobs of every container open now are
-// brought up to date (EditorService.UpdateOpenJobs), so a block whose result
-// depended on a setting that changed, such as the theme, is run again. A
-// refused save puts nothing in force.
-func (s *ServiceProvider) SaveSettings(settings domain.Settings) error {
-	if err := s.State.SaveSettings(settings); err != nil {
-		return err
+// UpdateSettings changes the settings as StateService.UpdateSettings does, with
+// its contract for edit, and puts what is stored afterwards in force: the
+// history-retention limit is applied (ApplyRetention) and the jobs of every
+// container open now are brought up to date (EditorService.UpdateOpenJobs), so
+// a block whose result depended on a setting that changed, such as the theme,
+// is run again. A refused change puts nothing in force.
+func (s *ServiceProvider) UpdateSettings(edit func(*domain.Settings)) (domain.Settings, error) {
+	settings, err := s.State.UpdateSettings(edit)
+	if err != nil {
+		return settings, err
 	}
 	s.ApplyRetention(settings.MaxHistoryVersions)
 	if s.Editor != nil {
 		s.Editor.UpdateOpenJobs()
 	}
-	return nil
+	return settings, nil
+}
+
+// FillEmptySession gives a session left with no tabs a fresh buffer as its one,
+// active tab, and answers the session as stored. The buffer is made before the
+// session is changed, so a session that gained a tab meanwhile is left as it is
+// and the buffer is not opened.
+func (s *ServiceProvider) FillEmptySession() (domain.Session, error) {
+	note, err := s.Documents.New()
+	if err != nil {
+		return domain.Session{}, err
+	}
+	tab := domain.Tab{
+		ID:          note.UUID(),
+		Kind:        string(note.Kind()),
+		Mode:        "wysiwyg",
+		DisplayName: note.Meta().DisplayName(),
+		Status:      "unfiled",
+	}
+	now := time.Now()
+	return s.State.UpdateSession(func(session *domain.Session) {
+		if len(session.Tabs) > 0 {
+			return
+		}
+		session.Tabs = []domain.Tab{tab}
+		session.Activate(0, now)
+	})
 }
 
 // ApplyRetention pushes the history-retention limit into the concrete store so

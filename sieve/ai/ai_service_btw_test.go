@@ -26,22 +26,22 @@ func newSmartTestService(t *testing.T, cap *captureRunner) *AIService {
 	if err != nil {
 		t.Fatalf("NewPromptService: %v", err)
 	}
-	settings := domain.DefaultSettings()
-	settings.CLI = "claude" // dialect only — arg rendering is unaffected by CLIPath
-	// Tier() probes the RESOLVED binary with exec.LookPath, so a bare "claude"
-	// makes the tier depend on the machine having an AI CLI installed: smart
-	// locally, dumb in CI, and every test below fails there with "not available
-	// in dumb mode". Point the probe at a stub inside the test's temp dir. The
-	// path is absolute, so LookPath never consults PATH — which matters because
-	// Tier() overwrites PATH with the login shell's. The runner is stubbed, so
-	// this file is never executed; it only has to exist and be executable.
 	stub := filepath.Join(t.TempDir(), "stub-ai-cli")
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatalf("write stub CLI: %v", err)
 	}
-	settings.CLIPath = stub
-	if err := state.SaveSettings(settings); err != nil {
-		t.Fatalf("SaveSettings: %v", err)
+	if _, err := state.UpdateSettings(func(settings *domain.Settings) {
+		settings.CLI = "claude" // dialect only — arg rendering is unaffected by CLIPath
+		// Tier() probes the RESOLVED binary with exec.LookPath, so a bare "claude"
+		// makes the tier depend on the machine having an AI CLI installed: smart
+		// locally, dumb in CI, and every test below fails there with "not available
+		// in dumb mode". Point the probe at a stub inside the test's temp dir. The
+		// path is absolute, so LookPath never consults PATH — which matters because
+		// Tier() overwrites PATH with the login shell's. The runner is stubbed, so
+		// this file is never executed; it only has to exist and be executable.
+		settings.CLIPath = stub
+	}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
 	}
 	return &AIService{state: state, prompts: prompts, storePath: root, runner: cap}
 }
@@ -77,9 +77,10 @@ func TestRunBtw_PromptAssemblyAndOp(t *testing.T) {
 func TestRunBtw_TierDumbFails(t *testing.T) {
 	cap := &captureRunner{ret: "answer"}
 	svc := newSmartTestService(t, cap)
-	settings := domain.DefaultSettings()
-	settings.CLI = "" // dumb mode
-	if err := svc.state.SaveSettings(settings); err != nil {
+	if _, err := svc.state.UpdateSettings(func(settings *domain.Settings) {
+		*settings = domain.DefaultSettings()
+		settings.CLI = "" // dumb mode
+	}); err != nil {
 		t.Fatal(err)
 	}
 	_, err := svc.RunBtw("question", "", "", "", "", domain.Exchange{})
