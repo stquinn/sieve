@@ -1,0 +1,9 @@
+@startjson
+#highlight "theme"
+{
+  "theme": "tokyonight",
+  "diagram": {
+    "default_type": "plantuml"
+  }
+}
+@endjson

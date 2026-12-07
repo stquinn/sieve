@@ -1,0 +1,14 @@
+@startchen
+entity DOCUMENT {
+  id <<key>>
+  title
+}
+entity BLOCK {
+  id <<key>>
+  kind
+}
+relationship CONTAINS {
+}
+DOCUMENT -1- CONTAINS
+CONTAINS -N- BLOCK
+@endchen

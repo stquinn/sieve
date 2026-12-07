@@ -1,0 +1,19 @@
+@startuml
+title Class, Map and ER Elements
+class Document {
+  +ID: string
+  +Title: string
+  +Save(): error
+}
+entity Block {
+  * id : uuid
+  --
+  kind : text
+}
+map Config {
+  theme => tokyonight
+  engine => plantuml
+}
+Document "1" *-- "many" Block
+Document ..> Config
+@enduml

@@ -1,0 +1,5 @@
+@startuml
+rectangle "Alert" #ff0000
+component "Healthy" #00ff00
+Alert --> Healthy
+@enduml

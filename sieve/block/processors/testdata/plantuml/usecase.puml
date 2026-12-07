@@ -1,0 +1,11 @@
+@startuml
+title Use Case Overview
+left to right direction
+actor User
+rectangle "Sieve" {
+  usecase "Edit Note" as UC1
+  usecase "Render Diagram" as UC2
+}
+User --> UC1
+UC1 ..> UC2 : <<include>>
+@enduml

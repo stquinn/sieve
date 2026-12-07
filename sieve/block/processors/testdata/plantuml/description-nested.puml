@@ -1,0 +1,19 @@
+@startuml
+title Nested Containers and Standalone Leaf
+rectangle "Outer System" {
+  package "Core" {
+    component "API" as api
+    database "Store" as db
+  }
+  cloud "External" {
+    node "Worker" as worker
+  }
+}
+rectangle "Standalone" as solo
+api --> db : reads
+api --> worker : enqueues
+solo --> api : calls
+note right of solo
+  Standalone leaf keeps fill
+end note
+@enduml

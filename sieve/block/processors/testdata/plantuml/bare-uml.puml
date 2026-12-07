@@ -1,0 +1,5 @@
+rectangle "Outer" {
+  component "Inner"
+}
+component "Peer"
+Inner --> Peer : sends

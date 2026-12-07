@@ -1,0 +1,19 @@
+@startuml
+title Timing Diagram
+robust "Web" as W
+concise "Worker" as K
+
+@0
+W is Idle
+K is Waiting
+
+@50
+W is Busy
+K is Running
+
+@100
+W is Idle
+K is Done
+
+highlight 50 to 100
+@enduml
