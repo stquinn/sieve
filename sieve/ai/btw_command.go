@@ -21,10 +21,12 @@ func NewBtwCommand(aiSvc *AIService, nodes domain.NodeResolver) *BtwCommand {
 	return &BtwCommand{popupAnswer: newPopupAnswer(aiSvc, nodes)}
 }
 
-func (c *BtwCommand) Name() string        { return "btw" }
-func (c *BtwCommand) Description() string { return "Quick answer in a popup — nothing is added to the document" }
-func (c *BtwCommand) Family() string      { return command.FamilyAI }
-func (c *BtwCommand) ResultKind() string  { return "ai-block" }
+func (c *BtwCommand) Name() string { return "btw" }
+func (c *BtwCommand) Description() string {
+	return "Quick answer in a popup — nothing is added to the document"
+}
+func (c *BtwCommand) Family() string     { return command.FamilyAI }
+func (c *BtwCommand) ResultKind() string { return "ai-block" }
 
 func (c *BtwCommand) Build(text string, ctx command.Context) (command.Job, error) {
 	if err := c.available(); err != nil {

@@ -143,7 +143,7 @@ Currently `focus_count` increments whenever a tab holds focus for more than 2 mi
 - Track a `lastActivity` timestamp in session state, updated on any input event
 - When the focus timer would fire, check `now - lastActivity` against the idle threshold
 - Tab switches reset the idle timer on the newly focused tab — switching to a note is itself an activity signal
-- With the `.meta` separation (`spec-document-as-directory.md`), incrementing focus count is a `SaveMeta` call — cheap, no snapshot, no version bump. This makes the change low-risk to implement.
+- With the `.meta` separation (`spec-document-as-directory.md`), incrementing focus count is a meta-only write — cheap, no snapshot, no version bump. This makes the change low-risk to implement.
 
 **Why it matters:** `focus_count` combined with `version` are the two importance signals passed to the filing prompt. If focus count is inflated by idle time, the signal is misleading and the AI filing decision degrades.
 

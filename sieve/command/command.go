@@ -214,11 +214,11 @@ type Job struct {
 }
 
 type Registry struct {
-	engine   *services.JobEngine
-	mu       sync.RWMutex
-	cmds     map[string]Command
-	order    []string
-	running  map[string]*runningCommand // correlation id → the command whose Work has not ended
+	engine  *services.JobEngine
+	mu      sync.RWMutex
+	cmds    map[string]Command
+	order   []string
+	running map[string]*runningCommand // correlation id → the command whose Work has not ended
 }
 
 func NewRegistry() *Registry {

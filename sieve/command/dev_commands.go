@@ -74,10 +74,12 @@ func NewHashCommand(resolver domain.NodeResolver) *HashCommand {
 	return &HashCommand{resolver: resolver}
 }
 
-func (c *HashCommand) Name() string        { return "hash" }
-func (c *HashCommand) Description() string { return "SHA-256 hash of inline text, selection, or document" }
-func (c *HashCommand) Family() string      { return FamilyUtil }
-func (c *HashCommand) ResultKind() string  { return "command-result" }
+func (c *HashCommand) Name() string { return "hash" }
+func (c *HashCommand) Description() string {
+	return "SHA-256 hash of inline text, selection, or document"
+}
+func (c *HashCommand) Family() string     { return FamilyUtil }
+func (c *HashCommand) ResultKind() string { return "command-result" }
 
 func (c *HashCommand) Build(text string, ctx Context) (Job, error) {
 	createdAt := time.Now().UTC().Format(time.RFC3339)
@@ -134,10 +136,12 @@ func NewBase64Command(resolver domain.NodeResolver) *Base64Command {
 	return &Base64Command{resolver: resolver}
 }
 
-func (c *Base64Command) Name() string        { return "base64" }
-func (c *Base64Command) Description() string { return "Base64 encode/decode inline text, selection, or document" }
-func (c *Base64Command) Family() string      { return FamilyUtil }
-func (c *Base64Command) ResultKind() string  { return "command-result" }
+func (c *Base64Command) Name() string { return "base64" }
+func (c *Base64Command) Description() string {
+	return "Base64 encode/decode inline text, selection, or document"
+}
+func (c *Base64Command) Family() string     { return FamilyUtil }
+func (c *Base64Command) ResultKind() string { return "command-result" }
 
 func (c *Base64Command) Build(text string, ctx Context) (Job, error) {
 	createdAt := time.Now().UTC().Format(time.RFC3339)
@@ -218,10 +222,12 @@ type EnvCommand struct{}
 
 func NewEnvCommand() *EnvCommand { return &EnvCommand{} }
 
-func (c *EnvCommand) Name() string        { return "env" }
-func (c *EnvCommand) Description() string { return "Go runtime info: OS, arch, CPUs, goroutines, memory" }
-func (c *EnvCommand) Family() string      { return FamilyUtil }
-func (c *EnvCommand) ResultKind() string  { return "command-result" }
+func (c *EnvCommand) Name() string { return "env" }
+func (c *EnvCommand) Description() string {
+	return "Go runtime info: OS, arch, CPUs, goroutines, memory"
+}
+func (c *EnvCommand) Family() string     { return FamilyUtil }
+func (c *EnvCommand) ResultKind() string { return "command-result" }
 
 func (c *EnvCommand) Build(text string, ctx Context) (Job, error) {
 	createdAt := time.Now().UTC().Format(time.RFC3339)
@@ -280,10 +286,12 @@ type JWTCommand struct{}
 
 func NewJWTCommand() *JWTCommand { return &JWTCommand{} }
 
-func (c *JWTCommand) Name() string        { return "jwt" }
-func (c *JWTCommand) Description() string { return "Decode & inspect a JWT header + payload (no signature verification)" }
-func (c *JWTCommand) Family() string      { return FamilyUtil }
-func (c *JWTCommand) ResultKind() string  { return "command-result" }
+func (c *JWTCommand) Name() string { return "jwt" }
+func (c *JWTCommand) Description() string {
+	return "Decode & inspect a JWT header + payload (no signature verification)"
+}
+func (c *JWTCommand) Family() string     { return FamilyUtil }
+func (c *JWTCommand) ResultKind() string { return "command-result" }
 
 func (c *JWTCommand) Build(text string, ctx Context) (Job, error) {
 	createdAt := time.Now().UTC().Format(time.RFC3339)

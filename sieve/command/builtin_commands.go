@@ -15,10 +15,12 @@ func NewNowCommand() *NowCommand {
 	return &NowCommand{}
 }
 
-func (c *NowCommand) Name() string        { return "now" }
-func (c *NowCommand) Description() string { return "Display current timestamp & date in all standard formats" }
-func (c *NowCommand) Family() string      { return FamilyUtil }
-func (c *NowCommand) ResultKind() string  { return "command-result" }
+func (c *NowCommand) Name() string { return "now" }
+func (c *NowCommand) Description() string {
+	return "Display current timestamp & date in all standard formats"
+}
+func (c *NowCommand) Family() string     { return FamilyUtil }
+func (c *NowCommand) ResultKind() string { return "command-result" }
 
 func (c *NowCommand) Build(text string, ctx Context) (Job, error) {
 	now := time.Now()

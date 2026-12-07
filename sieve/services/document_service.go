@@ -6,7 +6,6 @@ import (
 	"path"
 	"path/filepath"
 	"sieve/ident"
-	"sieve/logger"
 	"sieve/sieve/domain"
 	"sieve/store"
 	"strconv"
@@ -362,15 +361,11 @@ func (ds *DocumentService) ReplaceWithVersion(doc domain.Document, ref store.Ver
 	if err != nil {
 		return nil, err
 	}
-	logger.Info("version found", "version", version)
-	logger.Info("old body found", "body", string(version.Body))
-	logger.Info("existing body found", "body", string(doc.Body()))
 	doc.SetBody(version.Body)
 	newDoc, err := ds.Save(doc)
 	if err != nil {
 		return nil, err
 	}
-	logger.Info("new body found", "body", string(newDoc.Body()))
 	return newDoc, nil
 }
 
