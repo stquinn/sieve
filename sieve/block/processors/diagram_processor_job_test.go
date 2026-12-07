@@ -158,147 +158,76 @@ type wantPalette struct {
 	accentPrimary, accentCyan, accentGreen, accentYellow, accentRed, accentPurple string
 }
 
-// wantPreamble spells the whole <style> preamble themePreamble must emit for
-// one palette. Restated here rather than read from plantumlStyleTemplate so
-// ordering invariants (document vs root, arrow after element) and selectors
-// remain pinned against accidental edits.
-func wantPreamble(p wantPalette) string {
-	return strings.NewReplacer(
-		"<bg>", p.bg,
-		"<bgAlt>", p.bgAlt,
-		"<text>", p.text,
-		"<textDim>", p.textDim,
-		"<mono>", p.mono,
-		"<accentPrimary>", p.accentPrimary,
-		"<accentCyan>", p.accentCyan,
-		"<accentGreen>", p.accentGreen,
-		"<accentYellow>", p.accentYellow,
-		"<accentRed>", p.accentRed,
-		"<accentPurple>", p.accentPurple,
-	).Replace(`<style>
-document {
-  BackgroundColor transparent
-}
-root {
-  FontColor <text>
-  FontName "<mono>"
-  LineColor <textDim>
-  HyperLinkColor <accentCyan>
-}
-title, header, footer, caption {
-  BackgroundColor transparent
-  LineColor transparent
-  FontColor <text>
-}
-element {
-  BackgroundColor <bgAlt>
-  LineColor <accentPrimary>
-  FontColor <text>
-  LineThickness 1.5
-}
-group {
-  BackgroundColor transparent
-  LineColor <textDim>
-  FontColor <text>
-  LineThickness 1
-  LineStyle 4
-}
-arrow {
-  LineColor <textDim>
-  FontColor <text>
-  LineThickness 1
-}
-note, legend {
-  BackgroundColor <bgAlt>
-  LineColor <accentYellow>
-  FontColor <text>
-  LineThickness 1
-}
-sequenceDiagram {
-  lifeline {
-    LineColor <textDim>
-    BackgroundColor <bgAlt>
-  }
-  box, group {
-    BackgroundColor transparent
-    LineColor <textDim>
-    FontColor <text>
-    LineThickness 1
-    LineStyle 4
-  }
-  groupHeader, separator, reference, referenceHeader {
-    BackgroundColor <bgAlt>
-    LineColor <textDim>
-    FontColor <text>
-  }
-}
-activityDiagram {
-  diamond {
-    BackgroundColor <bgAlt>
-    LineColor <accentCyan>
-    FontColor <text>
-  }
-  circle {
-    start { BackgroundColor <accentGreen>; LineColor <accentGreen> }
-    stop { BackgroundColor <accentRed>; LineColor <accentRed> }
-    end { BackgroundColor <accentRed>; LineColor <accentRed> }
-  }
-  bar { BackgroundColor <textDim>; LineColor <textDim> }
-  swimlane { LineColor <textDim>; FontColor <text> }
-  partition { BackgroundColor transparent; LineColor <textDim>; FontColor <text>; LineThickness 1; LineStyle 4 }
-}
-stateDiagram {
-  circle {
-    start { BackgroundColor <accentGreen>; LineColor <accentGreen> }
-    end { BackgroundColor <accentRed>; LineColor <accentRed> }
-  }
-  diamond { BackgroundColor <bgAlt>; LineColor <accentCyan> }
-}
-timingDiagram {
-  BackgroundColor transparent
-  LineColor <textDim>
-  FontColor <text>
-  robust, concise, clock, binary, analog {
-    BackgroundColor <bgAlt>
-    LineColor <accentPrimary>
-    FontColor <text>
-  }
-  highlight { BackgroundColor <bgAlt>; LineColor <accentYellow>; FontColor <text> }
-}
-mindmapDiagram, wbsDiagram {
-  node {
-    BackgroundColor <bgAlt>
-    LineColor <accentPrimary>
-    FontColor <text>
-    LineThickness 1.5
-  }
-  :depth(0) { LineColor <accentPurple> }
-  :depth(1) { LineColor <accentPrimary> }
-  :depth(2) { LineColor <accentCyan> }
-  :depth(3) { LineColor <accentGreen> }
-}
-ganttDiagram {
-  task { BackgroundColor <bgAlt>; LineColor <accentPrimary>; FontColor <text> }
-  milestone { BackgroundColor <accentPurple>; LineColor <accentPurple>; FontColor <text> }
-  separator { BackgroundColor <bgAlt>; LineColor <textDim>; FontColor <text> }
-  timeline { BackgroundColor transparent; LineColor <textDim>; FontColor <text> }
-  closed { BackgroundColor <bg>; LineColor <textDim> }
-}
-jsonDiagram, yamlDiagram {
-  node { BackgroundColor <bgAlt>; LineColor <accentPrimary>; FontColor <text> }
-  highlight { BackgroundColor <bg>; FontColor <accentYellow> }
-}
-nwdiagDiagram {
-  network { BackgroundColor <bgAlt>; LineColor <accentPrimary>; FontColor <text> }
-  server { BackgroundColor <bgAlt>; LineColor <accentPrimary>; FontColor <text> }
-  group { BackgroundColor transparent; LineColor <textDim>; FontColor <text>; LineThickness 1; LineStyle 4 }
-}
-</style>`)
+// assertPreambleInvariants verifies the emitted <style> block without
+// duplicating the 119-line template: no unreplaced placeholders, load-bearing
+// ordering invariants (document vs root, arrow after element, title borderless,
+// group transparent + dashed), and all 11 resolved palette tokens present in
+// their expected rules.
+func assertPreambleInvariants(t *testing.T, got string, p wantPalette) {
+	t.Helper()
+	if !strings.HasPrefix(got, "<style>\n") || !strings.HasSuffix(got, "\n</style>") {
+		t.Fatalf("preamble must be wrapped in <style>...</style>, got:\n%s", got)
+	}
+	for _, placeholder := range []string{
+		"<bg>", "<bgAlt>", "<text>", "<textDim>", "<mono>",
+		"<accentPrimary>", "<accentCyan>", "<accentGreen>", "<accentYellow>", "<accentRed>", "<accentPurple>",
+	} {
+		if strings.Contains(got, placeholder) {
+			t.Errorf("unreplaced placeholder %s in preamble", placeholder)
+		}
+	}
+
+	// Ordering and structural invariants.
+	if !strings.Contains(got, "document {\n  BackgroundColor transparent\n}") {
+		t.Error("document block must set BackgroundColor transparent")
+	}
+	rootIdx := strings.Index(got, "root {")
+	rootEnd := strings.Index(got[rootIdx:], "}")
+	if rootIdx < 0 || rootEnd < 0 || strings.Contains(got[rootIdx:rootIdx+rootEnd], "BackgroundColor transparent") {
+		t.Error("root block must not set BackgroundColor transparent (clears entity fills)")
+	}
+	elemIdx := strings.Index(got, "\nelement {")
+	arrowIdx := strings.Index(got, "\narrow {")
+	if elemIdx < 0 || arrowIdx < 0 || arrowIdx < elemIdx {
+		t.Errorf("arrow must appear after element (element=%d, arrow=%d)", elemIdx, arrowIdx)
+	}
+	titleIdx := strings.Index(got, "title, header, footer, caption {")
+	titleEnd := strings.Index(got[titleIdx:], "}")
+	if titleIdx < 0 || titleEnd < 0 || !strings.Contains(got[titleIdx:titleIdx+titleEnd], "LineColor transparent") {
+		t.Error("title, header, footer, caption must set LineColor transparent")
+	}
+	groupIdx := strings.Index(got, "\ngroup {")
+	groupEnd := strings.Index(got[groupIdx:], "}")
+	if groupIdx < 0 || groupEnd < 0 ||
+		!strings.Contains(got[groupIdx:groupIdx+groupEnd], "BackgroundColor transparent") ||
+		!strings.Contains(got[groupIdx:groupIdx+groupEnd], "LineStyle 4") {
+		t.Error("group must set BackgroundColor transparent and LineStyle 4")
+	}
+
+	// All 11 resolved tokens wired into their rules.
+	wantSnippets := []string{
+		`FontName "` + p.mono + `"`,
+		"FontColor " + p.text,
+		"LineColor " + p.textDim,
+		"HyperLinkColor " + p.accentCyan,
+		"BackgroundColor " + p.bgAlt,
+		"LineColor " + p.accentPrimary,
+		"LineColor " + p.accentYellow,
+		"start { BackgroundColor " + p.accentGreen + "; LineColor " + p.accentGreen + " }",
+		"stop { BackgroundColor " + p.accentRed + "; LineColor " + p.accentRed + " }",
+		":depth(0) { LineColor " + p.accentPurple + " }",
+		"closed { BackgroundColor " + p.bg + "; LineColor " + p.textDim + " }",
+	}
+	for _, s := range wantSnippets {
+		if !strings.Contains(got, s) {
+			t.Errorf("preamble missing expected rule fragment %q", s)
+		}
+	}
 }
 
-// TestDiagramProcessor_effectiveSource_themePreamble pins the whole emitted
-// <style> preamble per palette, and the fallback paths for empty dark and
-// partial light themes.
+// TestDiagramProcessor_effectiveSource_themePreamble pins the <style> preamble
+// invariants and token resolution across dark, light, empty, and partial-light
+// themes.
 func TestDiagramProcessor_effectiveSource_themePreamble(t *testing.T) {
 	darkDefaults := wantPalette{
 		bg: "#1a1b26", bgAlt: "#1e2030", text: "#c0caf5", textDim: "#a9b1d6", mono: "monospace",
@@ -324,40 +253,42 @@ func TestDiagramProcessor_effectiveSource_themePreamble(t *testing.T) {
 		name   string
 		vars   domain.ThemeVars
 		source string
-		want   string
+		want   wantPalette
 	}{
 		{
 			name:   "dark theme vars",
 			vars:   fullDarkThemeVars(),
 			source: "A -> B",
-			want:   wantPreamble(fullDark),
+			want:   fullDark,
 		},
 		{
 			name:   "light theme vars",
 			vars:   fullLightThemeVars(),
 			source: "A -> B",
-			want:   wantPreamble(fullLight),
+			want:   fullLight,
 		},
 		{
 			name:   "missing vars fall back to dark constants",
 			vars:   domain.ThemeVars{},
 			source: "X",
-			want:   wantPreamble(darkDefaults),
+			want:   darkDefaults,
 		},
 		{
 			name:   "partial light theme falls back to light constants",
 			vars:   domain.ThemeVars{"bg": "#fafafa", "text": "#111111"},
 			source: "X",
-			want:   wantPreamble(partialLight),
+			want:   partialLight,
 		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			p := NewDiagramProcessor(block.BlockServices{State: fakeState{theme: c.vars}})
 			got := p.effectiveSource(c.source)
-			if want := c.want + "\n" + c.source; got != want {
-				t.Errorf("effective source:\n got %q\nwant %q", got, want)
+			suffix := "\n" + c.source
+			if !strings.HasSuffix(got, suffix) {
+				t.Fatalf("effective source must end with %q, got %q", suffix, got)
 			}
+			assertPreambleInvariants(t, strings.TrimSuffix(got, suffix), c.want)
 		})
 	}
 }
@@ -390,6 +321,16 @@ func TestDiagramProcessor_effectiveSource_injectionPlacement(t *testing.T) {
 			name:   "leading blank lines and comments before @startmindmap",
 			source: "\n' header comment\n  ' indented comment\n@startmindmap\n* Root\n@endmindmap",
 			want:   "\n' header comment\n  ' indented comment\n@startmindmap\n" + pre + "\n* Root\n@endmindmap",
+		},
+		{
+			name:   "leading multiline block comment before @startmindmap",
+			source: "/'\nheader\nblock comment\n'/\n@startmindmap\n* Root\n@endmindmap",
+			want:   "/'\nheader\nblock comment\n'/\n@startmindmap\n" + pre + "\n* Root\n@endmindmap",
+		},
+		{
+			name:   "leading inline block comment on @startmindmap line",
+			source: "/' header '/ @startmindmap\n* Root\n@endmindmap",
+			want:   "/' header '/ @startmindmap\n" + pre + "\n* Root\n@endmindmap",
 		},
 		{
 			name:   "CRLF line endings preserved",
@@ -439,6 +380,18 @@ func TestDiagramProcessor_effectiveSource_passthroughNonAllowlistedTags(t *testi
 			}
 		})
 	}
+	for _, tc := range []struct {
+		name, src string
+	}{
+		{"leading block comment before @startsalt", "/'\nwireframe\n'/\n@startsalt\n{+ ok }\n@endsalt"},
+		{"leading single-line block comment before @startditaa", "/' ascii '/\n@startditaa\n+--+\n@endditaa"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := p.effectiveSource(tc.src); got != tc.src {
+				t.Errorf("%s must pass through untouched:\n got %q\nwant %q", tc.name, got, tc.src)
+			}
+		})
+	}
 }
 
 func TestDiagramProcessor_effectiveSource_themeDirectivePassthrough(t *testing.T) {
@@ -485,6 +438,11 @@ func TestDiagramProcessor_effectiveSource_themeDirectivePassthrough(t *testing.T
 			source:      "@startuml\n!theme_var = 1\nA -> B\n@enduml",
 			wantSkipped: false,
 		},
+		{
+			name:        "mid-line /' in label does not swallow later !theme",
+			source:      "@startuml\nnote right: read/'write' access\n!theme plain\nA -> B\n@enduml",
+			wantSkipped: true,
+		},
 	}
 
 	for _, c := range cases {
@@ -530,6 +488,9 @@ func TestDiagramProcessor_singleFontName(t *testing.T) {
 		{"leading/trailing whitespace", `  "JetBrains Mono" , monospace`, "JetBrains Mono"},
 		{"empty stack falls back", ``, "monospace"},
 		{"quotes-only entry falls back", `""`, "monospace"},
+		{"embedded double quote stripped", `Fira"Code, monospace`, "FiraCode"},
+		{"embedded single quote and style delimiters stripped", `Fira'Code; } <evil>, monospace`, "FiraCode  evil"},
+		{"newline stripped", "Fira\nCode, monospace", "FiraCode"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -329,21 +329,18 @@ func (p *DiagramProcessor) NotDrawn(blk *domain.SieveBlock, err error) {
 	blk.Attrs["error"] = err.Error()
 }
 
-// styleableStartTags is the allowlist of @start<tag> diagram types verified to
-// accept the injected <style> preamble cleanly. Any other @start<tag> (such as
-// salt, ditaa, dot, math, latex, jcckit, def, or unverified diagram families)
-// passes through untouched so stock black-on-white beats broken legibility.
-var styleableStartTags = map[string]bool{
-	"uml":     true,
-	"mindmap": true,
-	"wbs":     true,
-	"gantt":   true,
-	"json":    true,
-	"yaml":    true,
-	"nwdiag":  true,
-	"chen":    true,
-	"ebnf":    true,
-	"regex":   true,
+// isStyleableStartTag reports whether a lowercase @start<tag> diagram type is
+// on the allowlist verified to accept the injected <style> preamble cleanly.
+// Any other @start<tag> (such as salt, ditaa, dot, math, latex, jcckit, def, or
+// unverified diagram families) passes through untouched so stock black-on-white
+// beats broken legibility.
+func (p *DiagramProcessor) isStyleableStartTag(tag string) bool {
+	switch tag {
+	case "uml", "mindmap", "wbs", "gantt", "json", "yaml", "nwdiag", "chen", "ebnf", "regex":
+		return true
+	default:
+		return false
+	}
 }
 
 // plantumlStyleTemplate is the verbatim PlantUML <style> preamble populated by
@@ -485,74 +482,103 @@ func (p *DiagramProcessor) effectiveSource(source string) string {
 	return p.injectPreamble(source, p.themePreamble())
 }
 
-// hasThemeDirective reports whether source contains an active (uncommented)
-// !theme directive on any line, skipping single-line ' comments and /' ... '/
-// block comments.
-func (p *DiagramProcessor) hasThemeDirective(source string) bool {
-	inBlock := false
-	for _, rawLine := range strings.Split(source, "\n") {
-		line := strings.TrimSuffix(rawLine, "\r")
-		if !inBlock && strings.HasPrefix(strings.TrimLeft(line, " \t"), "'") {
-			continue
-		}
-		var clean strings.Builder
-		i := 0
-		for i < len(line) {
-			if inBlock {
-				end := strings.Index(line[i:], "'/")
-				if end < 0 {
-					break
-				}
-				i += end + 2
-				inBlock = false
-				continue
-			}
-			start := strings.Index(line[i:], "/'")
-			if start < 0 {
-				clean.WriteString(line[i:])
-				break
-			}
-			clean.WriteString(line[i : i+start])
-			i += start + 2
-			inBlock = true
-		}
-		trimmed := strings.TrimSpace(clean.String())
-		if trimmed == "" || strings.HasPrefix(trimmed, "'") {
-			continue
-		}
-		if len(trimmed) >= len("!theme") && strings.EqualFold(trimmed[:len("!theme")], "!theme") {
-			if len(trimmed) == len("!theme") || trimmed[len("!theme")] == ' ' || trimmed[len("!theme")] == '\t' {
-				return true
-			}
-		}
-	}
-	return false
+type sourceLine struct {
+	text    string
+	lineEnd int
+	nextPos int
+	hasNL   bool
+	hasCR   bool
 }
 
-// injectPreamble inserts preamble immediately after an allowlisted @start<tag>
-// line (scanning past leading blank lines and ' comments), prepends it to bare
-// UML sources with no @start directive, and returns non-allowlisted @start<tag>
-// sources untouched.
-func (p *DiagramProcessor) injectPreamble(source, preamble string) string {
+// scanActiveLines walks source line by line, skipping blank lines, single-line
+// ' comments, and /' ... '/ block comments opened at line start (or after a
+// closing '/ on the same line), invoking fn for each remaining non-empty line.
+// Iteration stops when fn returns false. Mid-line /' sequences (such as labels
+// like "read/'write' access") do not enter block-comment state.
+func (p *DiagramProcessor) scanActiveLines(source string, fn func(sourceLine) bool) {
+	inBlock := false
 	pos := 0
 	for pos < len(source) {
 		nl := strings.IndexByte(source[pos:], '\n')
 		var lineEnd, nextPos int
-		if nl < 0 {
+		hasNL := nl >= 0
+		if !hasNL {
 			lineEnd = len(source)
 			nextPos = len(source)
 		} else {
 			lineEnd = pos + nl
 			nextPos = lineEnd + 1
 		}
-		line := strings.TrimSuffix(source[pos:lineEnd], "\r")
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "'") {
-			pos = nextPos
+		hasCR := lineEnd > pos && source[lineEnd-1] == '\r'
+		raw := source[pos:lineEnd]
+		if hasCR {
+			raw = raw[:len(raw)-1]
+		}
+		pos = nextPos
+
+		rest := raw
+		for {
+			if inBlock {
+				end := strings.Index(rest, "'/")
+				if end < 0 {
+					rest = ""
+					break
+				}
+				rest = rest[end+2:]
+				inBlock = false
+				continue
+			}
+			trimmed := strings.TrimLeft(rest, " \t")
+			if strings.HasPrefix(trimmed, "/'") {
+				rest = trimmed[2:]
+				inBlock = true
+				continue
+			}
+			rest = strings.TrimSpace(trimmed)
+			break
+		}
+
+		if rest == "" || strings.HasPrefix(rest, "'") {
 			continue
 		}
-		if len(trimmed) >= len("@start") && strings.EqualFold(trimmed[:len("@start")], "@start") {
-			rest := trimmed[len("@start"):]
+		if !fn(sourceLine{
+			text:    rest,
+			lineEnd: lineEnd,
+			nextPos: nextPos,
+			hasNL:   hasNL,
+			hasCR:   hasCR,
+		}) {
+			return
+		}
+	}
+}
+
+// hasThemeDirective reports whether source contains an active (uncommented)
+// !theme directive on any line, skipping single-line ' comments and /' ... '/
+// block comments.
+func (p *DiagramProcessor) hasThemeDirective(source string) bool {
+	found := false
+	p.scanActiveLines(source, func(line sourceLine) bool {
+		if len(line.text) >= len("!theme") && strings.EqualFold(line.text[:len("!theme")], "!theme") {
+			if len(line.text) == len("!theme") || line.text[len("!theme")] == ' ' || line.text[len("!theme")] == '\t' {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
+}
+
+// injectPreamble inserts preamble immediately after an allowlisted @start<tag>
+// line (scanning past leading blank lines, ' comments, and /' ... '/ block
+// comments), prepends it to bare UML sources with no @start directive, and
+// returns non-allowlisted @start<tag> sources untouched.
+func (p *DiagramProcessor) injectPreamble(source, preamble string) string {
+	result := preamble + "\n" + source
+	p.scanActiveLines(source, func(line sourceLine) bool {
+		if len(line.text) >= len("@start") && strings.EqualFold(line.text[:len("@start")], "@start") {
+			rest := line.text[len("@start"):]
 			tagEnd := 0
 			for tagEnd < len(rest) {
 				c := rest[tagEnd]
@@ -563,21 +589,23 @@ func (p *DiagramProcessor) injectPreamble(source, preamble string) string {
 				}
 			}
 			tag := strings.ToLower(rest[:tagEnd])
-			if !styleableStartTags[tag] {
-				return source
+			if !p.isStyleableStartTag(tag) {
+				result = source
+				return false
 			}
-			if nl < 0 {
-				return source + "\n" + preamble
+			if !line.hasNL {
+				result = source + "\n" + preamble
+				return false
 			}
 			eol := "\n"
-			if lineEnd > pos && source[lineEnd-1] == '\r' {
+			if line.hasCR {
 				eol = "\r\n"
 			}
-			return source[:nextPos] + preamble + eol + source[nextPos:]
+			result = source[:line.nextPos] + preamble + eol + source[line.nextPos:]
 		}
-		return preamble + "\n" + source
-	}
-	return preamble + "\n" + source
+		return false
+	})
+	return result
 }
 
 // themePreamble maps the active theme's 11 tokens onto plantumlStyleTemplate.
@@ -637,13 +665,23 @@ func (p *DiagramProcessor) themeVar(vars domain.ThemeVars, key string, dark bool
 }
 
 // singleFontName reduces a CSS font-family stack (e.g. `"Cascadia Code",
-// "JetBrains Mono", monospace`) to the one name PlantUML's DefaultFontName
-// accepts — it has no fallback-list concept, so every entry after the first
-// would otherwise render as literal, malformed skinparam text. An empty
-// first entry (blank stack) falls back to "monospace".
+// "JetBrains Mono", monospace`) to the one sanitised name PlantUML's FontName
+// accepts — it has no fallback-list concept, and embedded quotes or <style>
+// delimiters would otherwise break the emitted FontName "<mono>" line. An empty
+// result falls back to "monospace".
 func (p *DiagramProcessor) singleFontName(stack string) string {
-	first := strings.TrimSpace(strings.SplitN(stack, ",", 2)[0])
-	first = strings.Trim(first, `"'`)
+	first := strings.SplitN(stack, ",", 2)[0]
+	first = strings.Map(func(r rune) rune {
+		switch r {
+		case '"', '\'', '\r', '\n', ';', '{', '}', '<', '>':
+			return -1
+		}
+		if r < 0x20 {
+			return -1
+		}
+		return r
+	}, first)
+	first = strings.TrimSpace(first)
 	if first == "" {
 		return "monospace"
 	}
