@@ -182,8 +182,9 @@ func assertPreambleInvariants(t *testing.T, got string, p wantPalette) {
 		t.Error("document block must set BackgroundColor transparent")
 	}
 	rootIdx := strings.Index(got, "root {")
-	rootEnd := strings.Index(got[rootIdx:], "}")
-	if rootIdx < 0 || rootEnd < 0 || strings.Contains(got[rootIdx:rootIdx+rootEnd], "BackgroundColor transparent") {
+	if rootIdx < 0 {
+		t.Error("preamble missing root block")
+	} else if rootEnd := strings.Index(got[rootIdx:], "}"); rootEnd < 0 || strings.Contains(got[rootIdx:rootIdx+rootEnd], "BackgroundColor transparent") {
 		t.Error("root block must not set BackgroundColor transparent (clears entity fills)")
 	}
 	elemIdx := strings.Index(got, "\nelement {")
@@ -192,13 +193,15 @@ func assertPreambleInvariants(t *testing.T, got string, p wantPalette) {
 		t.Errorf("arrow must appear after element (element=%d, arrow=%d)", elemIdx, arrowIdx)
 	}
 	titleIdx := strings.Index(got, "title, header, footer, caption {")
-	titleEnd := strings.Index(got[titleIdx:], "}")
-	if titleIdx < 0 || titleEnd < 0 || !strings.Contains(got[titleIdx:titleIdx+titleEnd], "LineColor transparent") {
+	if titleIdx < 0 {
+		t.Error("preamble missing title, header, footer, caption block")
+	} else if titleEnd := strings.Index(got[titleIdx:], "}"); titleEnd < 0 || !strings.Contains(got[titleIdx:titleIdx+titleEnd], "LineColor transparent") {
 		t.Error("title, header, footer, caption must set LineColor transparent")
 	}
 	groupIdx := strings.Index(got, "\ngroup {")
-	groupEnd := strings.Index(got[groupIdx:], "}")
-	if groupIdx < 0 || groupEnd < 0 ||
+	if groupIdx < 0 {
+		t.Error("preamble missing group block")
+	} else if groupEnd := strings.Index(got[groupIdx:], "}"); groupEnd < 0 ||
 		!strings.Contains(got[groupIdx:groupIdx+groupEnd], "BackgroundColor transparent") ||
 		!strings.Contains(got[groupIdx:groupIdx+groupEnd], "LineStyle 4") {
 		t.Error("group must set BackgroundColor transparent and LineStyle 4")
@@ -291,6 +294,14 @@ func TestDiagramProcessor_effectiveSource_themePreamble(t *testing.T) {
 			assertPreambleInvariants(t, strings.TrimSuffix(got, suffix), c.want)
 		})
 	}
+
+	t.Run("embedded style stays byte-identical to transcribed golden hash", func(t *testing.T) {
+		p := NewDiagramProcessor(block.BlockServices{State: fakeState{theme: domain.ThemeVars{}}})
+		const wantHash = "7eba0aef4ff515fb06a701f088dfd59fadb3a81568dd1da1a8eecc4ea964dc09"
+		if got := p.renderHash(p.effectiveSource("Alice -> Bob: hi")); got != wantHash {
+			t.Errorf("effectiveSource hash drifted: got %s, want %s", got, wantHash)
+		}
+	})
 }
 
 func TestDiagramProcessor_effectiveSource_injectionPlacement(t *testing.T) {

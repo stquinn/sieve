@@ -2,6 +2,7 @@ package processors
 
 import (
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"fmt"
 	"strconv"
@@ -343,131 +344,37 @@ func (p *DiagramProcessor) isStyleableStartTag(tag string) bool {
 	}
 }
 
-// plantumlStyleTemplate is the verbatim PlantUML <style> preamble populated by
-// DiagramProcessor.themePreamble. Ordering invariants:
-//   - BackgroundColor transparent lives on document, never root (root clears
-//     fills on description entities such as component and database).
-//   - arrow appears after element because arrow inherits from element.
-//   - title, header, footer, caption set LineColor transparent to suppress boxes.
-const plantumlStyleTemplate = `<style>
-document {
-  BackgroundColor transparent
+// plantumlStyleFile is the embedded PlantUML <style> preamble template. Leading
+// comment and blank lines are stripped by styleTemplate before token
+// substitution so the emitted block starts directly at <style>.
+//
+//go:embed plantuml_theme.style
+var plantumlStyleFile string
+
+// styleTemplate returns the embedded PlantUML <style> block with leading
+// single-line ' comments, blank lines, and trailing newlines removed so the
+// emitted preamble starts at <style> and ends at </style>.
+func (p *DiagramProcessor) styleTemplate() string {
+	s := strings.ReplaceAll(plantumlStyleFile, "\r\n", "\n")
+	for {
+		nl := strings.IndexByte(s, '\n')
+		var line string
+		if nl < 0 {
+			line = s
+		} else {
+			line = s[:nl]
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" && !strings.HasPrefix(trimmed, "'") {
+			break
+		}
+		if nl < 0 {
+			return ""
+		}
+		s = s[nl+1:]
+	}
+	return strings.TrimRight(s, "\n")
 }
-root {
-  FontColor <text>
-  FontName "<mono>"
-  LineColor <textDim>
-  HyperLinkColor <accentCyan>
-}
-title, header, footer, caption {
-  BackgroundColor transparent
-  LineColor transparent
-  FontColor <text>
-}
-element {
-  BackgroundColor <bgAlt>
-  LineColor <accentPrimary>
-  FontColor <text>
-  LineThickness 1.5
-}
-group {
-  BackgroundColor transparent
-  LineColor <textDim>
-  FontColor <text>
-  LineThickness 1
-  LineStyle 4
-}
-arrow {
-  LineColor <textDim>
-  FontColor <text>
-  LineThickness 1
-}
-note, legend {
-  BackgroundColor <bgAlt>
-  LineColor <accentYellow>
-  FontColor <text>
-  LineThickness 1
-}
-sequenceDiagram {
-  lifeline {
-    LineColor <textDim>
-    BackgroundColor <bgAlt>
-  }
-  box, group {
-    BackgroundColor transparent
-    LineColor <textDim>
-    FontColor <text>
-    LineThickness 1
-    LineStyle 4
-  }
-  groupHeader, separator, reference, referenceHeader {
-    BackgroundColor <bgAlt>
-    LineColor <textDim>
-    FontColor <text>
-  }
-}
-activityDiagram {
-  diamond {
-    BackgroundColor <bgAlt>
-    LineColor <accentCyan>
-    FontColor <text>
-  }
-  circle {
-    start { BackgroundColor <accentGreen>; LineColor <accentGreen> }
-    stop { BackgroundColor <accentRed>; LineColor <accentRed> }
-    end { BackgroundColor <accentRed>; LineColor <accentRed> }
-  }
-  bar { BackgroundColor <textDim>; LineColor <textDim> }
-  swimlane { LineColor <textDim>; FontColor <text> }
-  partition { BackgroundColor transparent; LineColor <textDim>; FontColor <text>; LineThickness 1; LineStyle 4 }
-}
-stateDiagram {
-  circle {
-    start { BackgroundColor <accentGreen>; LineColor <accentGreen> }
-    end { BackgroundColor <accentRed>; LineColor <accentRed> }
-  }
-  diamond { BackgroundColor <bgAlt>; LineColor <accentCyan> }
-}
-timingDiagram {
-  BackgroundColor transparent
-  LineColor <textDim>
-  FontColor <text>
-  robust, concise, clock, binary, analog {
-    BackgroundColor <bgAlt>
-    LineColor <accentPrimary>
-    FontColor <text>
-  }
-  highlight { BackgroundColor <bgAlt>; LineColor <accentYellow>; FontColor <text> }
-}
-mindmapDiagram, wbsDiagram {
-  node {
-    BackgroundColor <bgAlt>
-    LineColor <accentPrimary>
-    FontColor <text>
-    LineThickness 1.5
-  }
-  :depth(0) { LineColor <accentPurple> }
-  :depth(1) { LineColor <accentPrimary> }
-  :depth(2) { LineColor <accentCyan> }
-  :depth(3) { LineColor <accentGreen> }
-}
-ganttDiagram {
-  task { BackgroundColor <bgAlt>; LineColor <accentPrimary>; FontColor <text> }
-  milestone { BackgroundColor <accentPurple>; LineColor <accentPurple>; FontColor <text> }
-  separator { BackgroundColor <bgAlt>; LineColor <textDim>; FontColor <text> }
-  timeline { BackgroundColor transparent; LineColor <textDim>; FontColor <text> }
-  closed { BackgroundColor <bg>; LineColor <textDim> }
-}
-jsonDiagram, yamlDiagram {
-  node { BackgroundColor <bgAlt>; LineColor <accentPrimary>; FontColor <text> }
-  highlight { BackgroundColor <bg>; FontColor <accentYellow> }
-}
-nwdiagDiagram {
-  network { BackgroundColor <bgAlt>; LineColor <accentPrimary>; FontColor <text> }
-  server { BackgroundColor <bgAlt>; LineColor <accentPrimary>; FontColor <text> }
-  group { BackgroundColor transparent; LineColor <textDim>; FontColor <text>; LineThickness 1; LineStyle 4 }
-}
-</style>`
 
 // effectiveSource is the actual render input sent to PlantUML: the active
 // theme's <style> preamble injected into allowlisted diagram types so user
@@ -482,9 +389,11 @@ func (p *DiagramProcessor) effectiveSource(source string) string {
 	return p.injectPreamble(source, p.themePreamble())
 }
 
+// sourceLine describes one active (uncommented, non-blank) line emitted by
+// scanActiveLines, along with the byte offset and line-ending metadata needed
+// to splice a preamble immediately after an @start<tag> line.
 type sourceLine struct {
 	text    string
-	lineEnd int
 	nextPos int
 	hasNL   bool
 	hasCR   bool
@@ -543,7 +452,6 @@ func (p *DiagramProcessor) scanActiveLines(source string, fn func(sourceLine) bo
 		}
 		if !fn(sourceLine{
 			text:    rest,
-			lineEnd: lineEnd,
 			nextPos: nextPos,
 			hasNL:   hasNL,
 			hasCR:   hasCR,
@@ -608,7 +516,7 @@ func (p *DiagramProcessor) injectPreamble(source, preamble string) string {
 	return result
 }
 
-// themePreamble maps the active theme's 11 tokens onto plantumlStyleTemplate.
+// themePreamble maps the active theme's 11 tokens onto plantuml_theme.style.
 // Every shipped theme populates all 11 keys; absent or blank keys fall back to
 // dark or light defaults selected by isDarkTheme.
 func (p *DiagramProcessor) themePreamble() string {
@@ -628,7 +536,7 @@ func (p *DiagramProcessor) themePreamble() string {
 		"<accentRed>", p.themeVar(vars, "accentRed", dark, "#f7768e", "#dc2626"),
 		"<accentPurple>", p.themeVar(vars, "accentPurple", dark, "#bb9af7", "#7c3aed"),
 	)
-	return replacer.Replace(plantumlStyleTemplate)
+	return replacer.Replace(p.styleTemplate())
 }
 
 // activeThemeVars fetches the current theme map, tolerating a nil State port

@@ -155,7 +155,7 @@ still waits `dispatchedStuckThreshold`.
 
 code, diagram, log, prose, smart-image, smart-card, web-clip, ai-block, reference.
 
-`DiagramProcessor` themes PlantUML diagrams by injecting a `<style>` preamble driven by `StatePort.ActiveThemeVars()` into allowlisted `@start<tag>` families (skipping `!theme` and non-allowlisted tags). To allowlist a new `@start<tag>`: add a fixture under `sieve/block/processors/testdata/plantuml/`, verify it live with `nix develop -c env CGO_ENABLED=0 go run ./tools/plantumlcheck`, and then add the tag to `DiagramProcessor.isStyleableStartTag`.
+`DiagramProcessor` themes PlantUML diagrams by injecting the `<style>` preamble from `sieve/block/processors/plantuml_theme.style` (populated from `StatePort.ActiveThemeVars()`) into allowlisted `@start<tag>` families (skipping `!theme` and non-allowlisted tags). To allowlist a new `@start<tag>`: add a fixture under `sieve/block/processors/testdata/plantuml/`, verify it live with `nix develop -c env CGO_ENABLED=0 go run ./tools/plantumlcheck`, and then add the tag to `DiagramProcessor.isStyleableStartTag`.
 
 ### `sieve/ai/`
 
