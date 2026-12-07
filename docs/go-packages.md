@@ -137,12 +137,26 @@ a top-level block is or holds an id.
 `ExportGenerator`, asset routes become addresses and the generator renders each block. A document's
 export, a chat's and a notebook's resolved body, and a page's own markdown are all it.
 `Registry.ElementContexts` is the one reading of a block's elements to a model: each element as its
-kind's `ContextProvider` reads it, in order, its address dropped since nothing resolves an address
-inside a block; the ai-block reads a question's and an answer's elements through it (taking their
+kind's `ContextProvider` reads it, in order, its address dropped since it is read as part of the block
+holding it; the ai-block reads a question's and an answer's elements through it (taking their
 content), and a page its transcript (taking their tags too).
+A child block is a block: it is addressed `sieve://{container}/{id}` wherever it sits, its id unique
+across the container at every depth. `Registry.Walk` is the one traversal of every block of a list
+with each block's holders, `Registry.Find` the lookup by id on it, and `Registry.Rewrite` the
+copy-on-write rewrite of every block on it. Every lookup by id (`ContainerView.Block`,
+`ContainerLeaves`, the handle index) reaches every depth; what is about ORDER (`IndexOfBlock`,
+`BlockIDs`, and `ShadowDocument.ApplyOp`'s create, replace, delete, move and set-order) acts on the
+top-level blocks alone.
 `ContainerLeaves` answers a block read by its address (`BlockNode`) with the assets it holds, its
 children's included (`Registry.HeldAssets`), in the shape a whole container lists its own
-(`ContainerNode`); what each asset is for is the kind's to say, in `BuildContext`.
+(`ContainerNode`); what each asset is for is the kind's to say, in `BuildContext`. A child's node
+names the block holding it (`NodeDescriptor.HeldBy`, `held_by` from `get_by_uri`).
+`DocumentMigrator` is the one load-time migration pipeline, run over every block at every depth on
+each container's load path (`NewShadow`, `NewShadowChat`, `NewShadowNotebook`) and by the
+`/migrate-ids` sweep; `BlockIdentityMigrator` makes every id a uuid unique across the container,
+re-identifying a child (`SieveBlock.Reidentify`) rather than a top-level block, and never a notebook
+page, whose id is the tablet's (`KeepTopLevel`). A notebook stores what its migration changed as it
+stores a job's writes.
 `ShadowChat` answers one run at a time: an exchange asked while another is DISPATCHED waits PENDING,
 and when the run settles (`EditorService.applyJobUpdate`, or a reopen) every exchange waiting goes as
 one batch (`TryDispatch`): all but the last settle `FOLDED` with `answeredBy` holding the last's
@@ -204,7 +218,8 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
 - `Router` + `NotesSource` + `ChatSource` (+ `ink.Notebooks`, registered by the root) = address → Node. A leaf is answered by `block.ContainerLeaves`, the one lookup of a block id, alias or asset key inside a container. Every node carries its container's `Root`.
 - `ChatNamer`: names and describes chats (`docs/how-the-sidebar-works.md`, "Naming a chat"). It is
   here, not in `services/`, because it asks `AIService`; it stores through `ChatService`.
-- `IdentitySweeper`.
+- `IdentitySweeper`: `/migrate-ids`, `DocumentMigrator` over every stored document, counting every
+  block re-identified at any depth. Chats and notebooks are migrated when opened.
 - `InspectionEngine` + the `Inspector` registry = the text-service lifecycle. `SpellInspector` is
   its first producer; `FindInspector` is find-and-replace, the producer that also writes.
 

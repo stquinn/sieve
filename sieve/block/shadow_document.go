@@ -155,8 +155,9 @@ func (s *ShadowDocument) SetMarkdown(md string) {
 	s.resetDebounce()
 }
 
-// ReplaceBlock swaps the block with id for newBlock AT THE SAME INDEX, preserving
-// its document position. It is the primitive promote-to-prose needs: update-block
+// ReplaceBlock swaps the top-level block with id for newBlock AT THE SAME INDEX,
+// preserving its document position; a child is replaced only by the block
+// holding it. It is the primitive promote-to-prose needs: update-block
 // cannot change a block's Kind, and delete+insert would lose position. Returns
 // false if no block with id exists. Caller must NOT hold s.mu.
 func (s *ShadowDocument) ReplaceBlock(id string, newBlock domain.SieveBlock) bool {
@@ -321,10 +322,14 @@ type BlockOp struct {
 // applyOpTo mutates the ordered block slice in place according to op. It returns
 // an error (never silently no-ops) so callers can surface failures. Pure slice
 // logic — no locks, no debounce. Use ShadowDocument.ApplyOp for the live tree.
+//
+// update-block names any block, a child at any depth included. The structural
+// ops — create, replace, delete, move, set-order — act on the top-level order
+// alone: a child is placed, replaced or removed only by the block holding it.
 func (s *ShadowDocument) applyOpTo(op BlockOp) error {
 	switch op.Type {
 	case "update-block":
-		b := s.findBlockIn(op.BlockID)
+		b := s.findBlock(op.BlockID)
 		if b == nil {
 			return fmt.Errorf("update-block: block %q not found", op.BlockID)
 		}
@@ -357,7 +362,7 @@ func (s *ShadowDocument) applyOpTo(op BlockOp) error {
 		// The payload (incl. prose's content) rides in op.Attrs; a kept block is
 		// put back instead, with its own aliases.
 		if op.ParentID != "" {
-			return fmt.Errorf("create-block: nesting into parent %q is Stage E (no Children yet)", op.ParentID)
+			return fmt.Errorf("create-block: a block is created in the top-level order, not into parent %q", op.ParentID)
 		}
 		nb, restored := s.stated(op)
 		if !restored {
@@ -379,7 +384,7 @@ func (s *ShadowDocument) applyOpTo(op BlockOp) error {
 
 	case "move", "reorder":
 		if op.ParentID != "" {
-			return fmt.Errorf("move: nesting into parent %q is Stage E (no Children yet)", op.ParentID)
+			return fmt.Errorf("move: a block is moved in the top-level order, not into parent %q", op.ParentID)
 		}
 		removed, ok := s.removeBlock(op.BlockID)
 		if !ok {
@@ -423,8 +428,8 @@ func (s *ShadowDocument) setOrder(order []string) error {
 	return nil
 }
 
-// removeBlock deletes the block with id from the tree rooted at *blocks,
-// returning the removed block and whether it was found.
+// removeBlock deletes the top-level block with id, returning the removed block
+// and whether it was found.
 func (s *ShadowDocument) removeBlock(id string) (domain.SieveBlock, bool) {
 	for i := range s.Blocks {
 		if (s.Blocks)[i].ID == id {
@@ -436,7 +441,7 @@ func (s *ShadowDocument) removeBlock(id string) (domain.SieveBlock, bool) {
 	return domain.SieveBlock{}, false
 }
 
-// insertBlockAt inserts b at index in *blocks. AppendIndex — and any other
+// insertBlockAt inserts b at index in the top-level order. AppendIndex — and any other
 // negative index — appends, matching what an unresolved Anchor means; an index
 // past the end clamps there (a robustness choice — the wire layer may send a
 // stale index).

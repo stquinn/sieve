@@ -192,6 +192,39 @@ func TestAIBlockBuildContext_questionAboutUsesFullDirectRef(t *testing.T) {
 	}
 }
 
+// An ask can target a child: a block an answer holds is found by its own id in
+// every container's view, so it is a TARGET, its own words under its own
+// address, as a top-level block would be.
+func TestResolveChain_AChildIsATarget(t *testing.T) {
+	resetRegistry()
+	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
+	t.Cleanup(resetRegistry)
+
+	answered := chainAsk("ai-1", "q1")
+	child := domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "the answer's words"})
+	answered.SetElements(block.AnswerAttr, domain.Elements{child})
+	held := []domain.SieveBlock{answered}
+	ask := chainAsk("ai-2", "q2", child.ID)
+	p := NewAIBlockProcessor(block.BlockServices{})
+
+	for _, view := range []block.ContainerView{
+		block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: chainUUID}, Blocks: held},
+		block.NewChatView(chainUUID, held),
+		block.NewNotebookView(chainUUID, "", "", held),
+	} {
+		t.Run(fmt.Sprintf("%T", view), func(t *testing.T) {
+			w := p.resolveChain(ask, view)
+			if strings.Join(w.local, ",") != child.ID || len(w.thread) != 0 {
+				t.Fatalf("targets = %v, thread = %v; want the child alone as a target", w.local, w.thread)
+			}
+			target := p.buildTargets(w, view)
+			if !strings.Contains(target, "the answer's words") || !strings.Contains(target, "ADDRESS: "+leafAddress(chainUUID, child.ID)) {
+				t.Errorf("TARGET = %q, want the child's words under its own address", target)
+			}
+		})
+	}
+}
+
 // A local target is named by the very address that heads the entry it points
 // at, so a model matches the two by plain equality; a context built against no
 // container prints no header at all.

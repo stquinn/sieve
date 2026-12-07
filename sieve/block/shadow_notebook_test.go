@@ -211,8 +211,9 @@ func TestShadowNotebook_HoldsItsPagesSteady(t *testing.T) {
 
 // A transcript's block is found in the page that holds it, as text a client
 // cannot write, and a job on it is shown the notebook as a NotebookView: its
-// pages, its name and summary, nothing as a whole, no conversation and no batch
-// but itself, as a copy a later change does not reach.
+// pages, and every block they hold by id, its name and summary, nothing as a
+// whole, no conversation and no batch but itself, as a copy a later change does
+// not reach.
 func TestShadowNotebook_ATranscriptsBlockAndItsJob(t *testing.T) {
 	rig := newNotebookRig(t)
 	shadow := NewShadowNotebook(rig.notebook(nil))
@@ -238,10 +239,11 @@ func TestShadowNotebook_ATranscriptsBlockAndItsJob(t *testing.T) {
 	if page, ok := view.Block(shadowPage2); !ok || page.Attrs["status"] != BlockStatusComplete {
 		t.Errorf("the view's page 2 is %v, %v: it saw a later change", page.Attrs, ok)
 	}
-	for _, id := range []string{"", shadowWords} {
-		if _, ok := view.Block(id); ok {
-			t.Errorf("Block(%q) was found among the pages", id)
-		}
+	if words, ok := view.Block(shadowWords); !ok || words.Content() != "tiles" {
+		t.Errorf("Block(%q) = %+v, %v; want the transcript's block", shadowWords, words, ok)
+	}
+	if _, ok := view.Block(""); ok {
+		t.Error(`Block("") was found`)
 	}
 	if earlier, conversation := view.ConversationBefore(shadowPage2); earlier != nil || conversation {
 		t.Errorf("ConversationBefore = %v, %v", earlier, conversation)
@@ -323,6 +325,51 @@ func TestShadowNotebook_KeepsItsJobsWritesUntilStored(t *testing.T) {
 	edit(reset)
 	if page, _ := reset.Page(shadowPage2); page.Status() != BlockStatusPending {
 		t.Errorf("a stuck page's reset stored as %v", page.Attrs)
+	}
+}
+
+// A notebook's pages are migrated as it is held, every page keeping the id the
+// tablet gave it: a block a page holds whose id a page holds is re-identified, and the change is kept to be stored as a job's write
+// is; a notebook with nothing to migrate keeps nothing to store.
+func TestShadowNotebook_MigratesItsPagesOnLoad(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		edit    notebookEdit
+		pages   []string
+		renewed bool // whether page 1's transcript block is re-identified
+	}{
+		{"nothing to migrate", nil, []string{shadowPage1, shadowPage2}, false},
+		{"a page's block holds another page's id", func(_ notebookRig, _ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
+			pages[0].Elements(fakePageTranscript)[0].Reidentify(shadowPage2)
+			return pages
+		}, []string{shadowPage1, shadowPage2}, true},
+		{"a page's block holds its own page's id", func(_ notebookRig, _ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
+			pages[0].Elements(fakePageTranscript)[0].Reidentify(shadowPage1)
+			return pages
+		}, []string{shadowPage1, shadowPage2}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newNotebookRig(t)
+			shadow := NewShadowNotebook(rig.notebook(tc.edit))
+
+			if got := shadow.BlockIDs(); !slices.Equal(got, tc.pages) {
+				t.Errorf("pages = %v, want %v", got, tc.pages)
+			}
+			page1, _ := shadow.SnapshotBlock(shadowPage1)
+			words := page1.Elements(fakePageTranscript)[0]
+			if renewed := words.ID != shadowWords && words.ID != shadowPage1 && words.ID != shadowPage2; renewed != tc.renewed || words.Attrs["id"] != words.ID {
+				t.Errorf("page 1's transcript block is %q (attrs %v), want renewed %v", words.ID, words.Attrs["id"], tc.renewed)
+			}
+			edit, writes := shadow.Unstored()
+			if (writes > 0) != tc.renewed {
+				t.Fatalf("%d writes kept to store", writes)
+			}
+			stored := rig.notebook(tc.edit)
+			edit(stored)
+			if page, _ := stored.Page(shadowPage1); page.Elements(fakePageTranscript)[0].ID != words.ID {
+				t.Errorf("page 1 stored as %v, want its transcript block %s", page.Attrs, words.ID)
+			}
+		})
 	}
 }
 

@@ -119,17 +119,16 @@ func (c *DocumentCodec) serializeBlock(b domain.SieveBlock) (string, error) {
 }
 
 // findBlockByID parses markdown and returns the SieveBlock whose ID matches id,
-// or (SieveBlock{}, false) if not found. Used as a fallback in BuildContextForID
-// when the document is in markdown mode and its blocks tree is not populated.
+// at any depth (Registry.Find), or (SieveBlock{}, false) if not found. Used as a
+// fallback in BuildContextForID when the document is in markdown mode and its
+// blocks tree is not populated.
 func (c *DocumentCodec) findBlockByID(markdown string, id string) (domain.SieveBlock, bool) {
 	blocks, err := c.Deserialize(markdown)
 	if err != nil {
 		return domain.SieveBlock{}, false
 	}
-	for _, b := range blocks {
-		if b.ID == id {
-			return b, true
-		}
+	if found, _ := GlobalRegistry().Find(blocks, id); found != nil {
+		return *found, true
 	}
 	return domain.SieveBlock{}, false
 }

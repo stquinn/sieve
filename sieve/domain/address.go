@@ -34,7 +34,10 @@ const versionParam = "version"
 //
 // {leaf} names a block uuid, a local alias, or an asset key (a filename,
 // extension included). Which of the three it is is decided container-side at
-// lookup and must never be inferred from the address.
+// lookup and must never be inferred from the address. A leaf is the last
+// segment of the address, not a block that holds nothing: a block it names may
+// hold children, and a child is named by its own id, as a top-level block is,
+// with no segment naming the block that holds it.
 //
 // A version belongs to the container, not to the leaf: the pin is a query on
 // the whole coordinate and reads "this leaf, as of container version n".
@@ -47,10 +50,11 @@ type Address struct {
 	// it exactly and String never emits a spelling that misses the
 	// lowercase-named document directory.
 	Container string
-	// Leaf is a block uuid, a local alias, or an asset key; "" names the
-	// container itself. Stored verbatim: an asset key is a filename on a
-	// case-sensitive filesystem, so folding here names a file that does not
-	// exist. Case never distinguishes two coordinates — Equal folds instead.
+	// Leaf is the uuid or local alias of a block at any depth, or an asset key;
+	// "" names the container itself. Stored verbatim: an asset key is a
+	// filename on a case-sensitive filesystem, so folding here names a file
+	// that does not exist. Case never distinguishes two coordinates — Equal
+	// folds instead.
 	Leaf    string
 	Version int // 0 = live (unpinned); >0 pins the container version
 }

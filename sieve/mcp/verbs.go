@@ -123,7 +123,10 @@ type NoteContent struct {
 // wire projection of domain.NodeDescriptor. It is kind-AGNOSTIC — it says what
 // the thing calls itself rather than assuming a note.
 type NodeContent struct {
-	URI     string `json:"uri"`  // the address it was resolved from
+	URI string `json:"uri"` // the address it was resolved from
+	// HeldBy is the address of the block holding this one, when the address
+	// names a block held by another; absent for anything else.
+	HeldBy  string `json:"held_by,omitempty"`
 	Kind    string `json:"kind"` // the source's own noun, e.g. "note"
 	Title   string `json:"title"`
 	Summary string `json:"summary"`
@@ -308,6 +311,7 @@ func (s *Server) getByURI(_ context.Context, _ *mcpsdk.CallToolRequest, in URIIn
 	})
 	return nil, NodeContent{
 		URI:     node.URI,
+		HeldBy:  node.HeldBy,
 		Kind:    node.Kind,
 		Title:   node.Title,
 		Summary: node.Summary,

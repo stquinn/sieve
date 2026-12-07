@@ -2274,8 +2274,8 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 }
 
 // A page's address resolves through the Router to the page, its Body its transcript's markdown, empty
-// without one, and the note's to its pages' transcripts in order; a transcript block is no leaf of the
-// notebook. A search that asks for content finds a notebook by a word in a page's transcript, ready or
+// without one, and the note's to its pages' transcripts in order; a transcript block resolves to itself,
+// naming the page that holds it. A search that asks for content finds a notebook by a word in a page's transcript, ready or
 // stale, its Detail the page and the text around the match; not when content is not asked for, and
 // never by an attr name or a block id the stored transcript holds. A notebook holds its log, and each
 // page its image and its transcript's SVGs.
@@ -2307,8 +2307,9 @@ func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
 			t.Errorf("Resolve(%s) = %s %q, %v", tc.addr.String(), node.Kind, node.Body, err)
 		}
 	}
-	if node, err := router.Resolve(domain.NewLeafAddress(uuid, measured.ID)); !errors.Is(err, domain.ErrNodeNotFound) {
-		t.Errorf("a transcript block resolved as a leaf of the notebook: %+v, %v", node, err)
+	if node, err := router.Resolve(domain.NewLeafAddress(uuid, measured.ID)); err != nil || node.ID != measured.ID ||
+		node.Body != "The worktop is 2400 by 600" || node.HeldBy != domain.NewLeafAddress(uuid, page(2).String()).String() {
+		t.Errorf("a transcript block resolved as %+v, %v; want itself, held by page 2", node, err)
 	}
 	c, err := svc.notebooks.Load(uuid)
 	if err != nil {

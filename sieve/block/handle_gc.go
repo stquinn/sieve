@@ -33,11 +33,12 @@ const WholeDocumentRef = "doc"
 // document rather than one block.
 const WholeDocumentKind = "document"
 
-// collectHandles builds the resolution index over this document's blocks: every
-// block's primary ID plus its aliases. A ref resolves iff its target is here.
+// collectHandles builds the resolution index over this document's blocks, every
+// block at every depth (Registry.Walk): each one's primary ID plus its aliases.
+// A ref resolves iff its target is here.
 func (s *ShadowDocument) collectHandles() map[string]bool {
 	out := map[string]bool{}
-	for _, b := range s.Blocks {
+	for b := range GlobalRegistry().Walk(s.Blocks) {
 		for _, h := range b.AnswersTo() {
 			out[h] = true
 		}

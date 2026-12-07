@@ -7,10 +7,11 @@ import (
 )
 
 // AssetURIMigrator rewrites every asset spelling in smart-image (src),
-// diagram (svgAsset) and web-clip (page) blocks — a served route, a legacy
-// route, a bare or `.assets/` filename, a relative `/{key}` — to the absolute
-// sieve address `sieve://{container}/{key}` it names, resolving container-less
-// spellings against the document. An attr already in that form is left untouched.
+// diagram (svgAsset) and web-clip (page) blocks, at every depth
+// (Registry.Rewrite) — a served route, a legacy route, a bare or `.assets/`
+// filename, a relative `/{key}` — to the absolute sieve address
+// `sieve://{container}/{key}` it names, resolving container-less spellings
+// against the document. An attr already in that form is left untouched.
 //
 // It MUST stay gated to Kind == "smart-image", Kind == "diagram" and
 // Kind == "web-clip" so it never collides with ReferenceMigrator or alters
@@ -21,53 +22,32 @@ type AssetURIMigrator struct{}
 // rewritten to absolute sieve addresses, plus whether anything changed. The input is never
 // mutated.
 func (m AssetURIMigrator) Migrate(blocks []domain.SieveBlock, documentUUID string) ([]domain.SieveBlock, bool) {
-	if len(blocks) == 0 {
-		return blocks, false
-	}
-	changed := false
-	out := make([]domain.SieveBlock, len(blocks))
-	for i, b := range blocks {
+	return GlobalRegistry().Rewrite(blocks, func(b *domain.SieveBlock, _ []*domain.SieveBlock) bool {
 		switch b.Kind {
 		case "smart-image":
-			if rewritten, dirty := m.migrateAttr(b.Attrs, "src", documentUUID); dirty {
-				b.Attrs = rewritten
-				changed = true
-			}
+			return m.migrateAttr(b.Attrs, "src", documentUUID)
 		case "diagram":
-			if rewritten, dirty := m.migrateAttr(b.Attrs, "svgAsset", documentUUID); dirty {
-				b.Attrs = rewritten
-				changed = true
-			}
+			return m.migrateAttr(b.Attrs, "svgAsset", documentUUID)
 		case "web-clip":
-			if rewritten, dirty := m.migrateAttr(b.Attrs, "page", documentUUID); dirty {
-				b.Attrs = rewritten
-				changed = true
-			}
+			return m.migrateAttr(b.Attrs, "page", documentUUID)
 		}
-		out[i] = b
-	}
-	return out, changed
+		return false
+	})
 }
 
-// migrateAttr inspects attrs[attrKey] and rewrites it if needed, cloning only
-// when dirty so an already-migrated tree allocates nothing.
-func (m AssetURIMigrator) migrateAttr(attrs map[string]interface{}, attrKey, documentUUID string) (map[string]interface{}, bool) {
+// migrateAttr rewrites attrs[attrKey] in place when it is not yet the absolute
+// address it names, and reports whether it did.
+func (m AssetURIMigrator) migrateAttr(attrs map[string]interface{}, attrKey, documentUUID string) bool {
 	raw, ok := attrs[attrKey].(string)
 	if !ok || strings.TrimSpace(raw) == "" {
-		return attrs, false
+		return false
 	}
-
 	newRef, dirty := m.rewriteRef(strings.TrimSpace(raw), documentUUID)
 	if !dirty || newRef == raw {
-		return attrs, false
+		return false
 	}
-
-	cloned := make(map[string]interface{}, len(attrs))
-	for k, v := range attrs {
-		cloned[k] = v
-	}
-	cloned[attrKey] = newRef
-	return cloned, true
+	attrs[attrKey] = newRef
+	return true
 }
 
 // rewriteRef answers the absolute sieve address ref names, resolved against

@@ -63,6 +63,46 @@ func TestSweepLibrary_UpgradesLegacyDocument(t *testing.T) {
 	}
 }
 
+// The sweep reaches every block at every depth: a child holding a legacy handle,
+// or an id another block holds, is re-identified and counted, and a block a later
+// step adds (an answer folded from a legacy response) is not.
+func TestSweepLibrary_ReidentifiesAndCountsChildren(t *testing.T) {
+	resetRegistry()
+	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
+	const top = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4f01"
+	sweeper, ds := newSweeper(t)
+	host := domain.NewSieveBlock(block.KindAIBlock, "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4f02", map[string]interface{}{
+		"status": block.BlockStatusComplete, "response": "Folded on load."})
+	host.SetElements(block.QuestionAttr, domain.Elements{
+		domain.NewSieveBlock(block.KindProse, top, map[string]interface{}{"content": "dup"}),
+		domain.NewSieveBlock(block.KindProse, "pr-old", map[string]interface{}{"content": "legacy"}),
+	})
+	body, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize([]domain.SieveBlock{
+		domain.NewSieveBlock(block.KindProse, top, map[string]interface{}{"content": "top"}),
+		host,
+	})
+	if err != nil {
+		t.Fatalf("Serialize: %v", err)
+	}
+	uuid := saveDoc(t, ds, body)
+
+	if got := sweeper.SweepLibrary(); got.Migrated != 1 || got.BlocksReidentified != 2 || len(got.Failures) != 0 {
+		t.Fatalf("result = %+v, want 1 migrated, 2 blocks re-identified", got)
+	}
+	doc, _ := ds.LoadByUUID(uuid)
+	blocks, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(string(doc.Body()))
+	if err != nil {
+		t.Fatalf("reparse: %v", err)
+	}
+	seen := map[string]bool{}
+	for b := range block.GlobalRegistry().Walk(blocks) {
+		if !ident.Valid(b.ID) || seen[b.ID] {
+			t.Errorf("block %q holds %q, want a uuid no other block holds", b.Content(), b.ID)
+		}
+		seen[b.ID] = true
+	}
+}
+
 // The sweep reaches documents lazy migration never would, because nobody opened
 // them — that is the entire reason it exists.
 func TestSweepLibrary_CoversEveryDocument(t *testing.T) {

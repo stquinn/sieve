@@ -30,12 +30,22 @@ type ShadowChat struct {
 	// saveMu serializes the saves of this chat (WithSaveLock). It is separate from
 	// mu so the store I/O of a save never blocks a job writing into an exchange.
 	saveMu sync.Mutex
+	// migratedOnLoad records that the load-time migration changed the exchanges
+	// it was made with. Set by the constructor and never after.
+	migratedOnLoad bool
 }
 
-// NewShadowChat holds exchanges, in order, as the live state of the chat uuid.
+// NewShadowChat holds exchanges, in order, as the live state of the chat uuid,
+// migrated as every container's blocks are on load (DocumentMigrator). The
+// exchanges given are not written.
 func NewShadowChat(uuid string, exchanges []domain.SieveBlock) *ShadowChat {
-	return &ShadowChat{LiveBlocks: LiveBlocks{Blocks: exchanges}, UUID: uuid}
+	migrated, changed := DocumentMigrator{}.Migrate(exchanges, uuid)
+	return &ShadowChat{LiveBlocks: LiveBlocks{Blocks: migrated}, UUID: uuid, migratedOnLoad: changed}
 }
+
+// MigratedOnLoad reports that the load-time migration changed the chat, which
+// then owes the store a save before anything is read from it by id.
+func (s *ShadowChat) MigratedOnLoad() bool { return s.migratedOnLoad }
 
 // AppendExchange adds exchange after the last. It refuses a block that is not an
 // ai-block, and one whose id the chat already holds.
@@ -190,18 +200,27 @@ type ChatView struct {
 	Exchanges []domain.SieveBlock
 }
 
-// Block returns the exchange the chat holds under id. An empty id is never
-// found.
+// Block returns the block the chat holds under id: an exchange, or a block an
+// exchange holds, at any depth. An empty id is never found.
 func (v ChatView) Block(id string) (domain.SieveBlock, bool) {
 	if id == "" {
 		return domain.SieveBlock{}, false
 	}
-	for _, exchange := range v.Exchanges {
-		if exchange.ID == id {
-			return exchange, true
-		}
+	if found, _ := GlobalRegistry().Find(v.Exchanges, id); found != nil {
+		return *found, true
 	}
 	return domain.SieveBlock{}, false
+}
+
+// holdsExchange reports whether id names one of the chat's exchanges, which are
+// its top-level blocks: the only blocks a chat orders.
+func (v ChatView) holdsExchange(id string) bool {
+	for _, exchange := range v.Exchanges {
+		if exchange.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // WholeContext is the empty context: a chat's whole is its thread, which every
@@ -232,7 +251,7 @@ func (v ChatView) ConversationBefore(id string) ([]string, bool) {
 // nothing was folded into is a batch of one; an id the chat does not hold as an
 // exchange is none.
 func (v ChatView) Batch(id string) []string {
-	if _, ok := v.Block(id); !ok {
+	if !v.holdsExchange(id) {
 		return nil
 	}
 	address := v.AddressOf(id).String()

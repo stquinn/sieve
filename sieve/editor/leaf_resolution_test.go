@@ -332,6 +332,46 @@ func TestNotesSource_LeafMissesDangle(t *testing.T) {
 	}
 }
 
+// A block held by another is named by its own id, as a top-level block is, with
+// no segment naming its holder, and its node names the block holding it by that
+// block's address, pin and all. A top-level block's node names no holder.
+func TestNotesSource_ResolvesAChildByItsOwnID(t *testing.T) {
+	withCodeProcessor(t)
+	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
+	src, ds := newTestNotesSource(t)
+	host := domain.NewSieveBlock(block.KindAIBlock, testLowerBlockUUID, map[string]interface{}{"status": block.BlockStatusComplete})
+	host.SetElements(block.AnswerAttr, domain.Elements{
+		domain.NewSieveBlock(block.KindProse, testOtherBlockUUID, map[string]interface{}{"content": "Back off exponentially."}),
+	})
+	body, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize([]domain.SieveBlock{host})
+	if err != nil {
+		t.Fatalf("Serialize: %v", err)
+	}
+	note := seedNoteWithBlocks(t, ds, body)
+
+	for _, tc := range []struct {
+		name, uri, wantID, wantHeldBy string
+	}{
+		{"the child", leafURI(note.UUID(), testOtherBlockUUID), testOtherBlockUUID, leafURI(note.UUID(), testLowerBlockUUID)},
+		{"the child, pinned", leafURI(note.UUID(), testOtherBlockUUID) + "?version=" + strconv.Itoa(latestVersion(t, note)),
+			testOtherBlockUUID, leafURI(note.UUID(), testLowerBlockUUID) + "?version=" + strconv.Itoa(latestVersion(t, note))},
+		{"its holder", leafURI(note.UUID(), testLowerBlockUUID), testLowerBlockUUID, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			node, err := src.Resolve(mustAddress(t, tc.uri))
+			if err != nil {
+				t.Fatalf("Resolve: %v", err)
+			}
+			if node.URI != tc.uri || node.ID != tc.wantID || node.HeldBy != tc.wantHeldBy {
+				t.Errorf("node = %+v, want %s held by %q", node, tc.wantID, tc.wantHeldBy)
+			}
+		})
+	}
+	if node, err := src.Resolve(mustAddress(t, leafURI(note.UUID(), testOtherBlockUUID))); err != nil || node.Kind != block.KindProse || node.Body != "Back off exponentially." {
+		t.Errorf("the child resolves as %+v, %v; want its own kind and words", node, err)
+	}
+}
+
 // A leaf resolves inside an unfiled buffer exactly as inside a filed note.
 func TestNotesSource_ResolvesALeafInsideABuffer(t *testing.T) {
 	withCodeProcessor(t)

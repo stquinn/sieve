@@ -154,6 +154,38 @@ func TestBlockDoc_ApplyOp_UpdateAttrsAndAliases(t *testing.T) {
 	}
 }
 
+// update-block names any block, a child of another included, and merges into
+// the child where its holder stores it. The structural ops act on the top-level
+// order: a child is neither replaced, deleted nor moved by one.
+func TestBlockDoc_ApplyOp_AChildIsUpdatedNotRestructured(t *testing.T) {
+	resetRegistry()
+	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
+	t.Cleanup(resetRegistry)
+	host := domain.NewSieveBlock(block.KindAIBlock, "ai-1", map[string]interface{}{"status": block.BlockStatusComplete})
+	child := domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "old"})
+	host.SetElements(block.AnswerAttr, domain.Elements{child})
+	s := &block.ShadowDocument{LiveBlocks: block.LiveBlocks{Blocks: []domain.SieveBlock{host}}}
+
+	if err := s.ApplyOp(block.BlockOp{Type: "update-block", BlockID: child.ID, Attrs: map[string]interface{}{"content": "new"}}); err != nil {
+		t.Fatalf("update-block of a child: %v", err)
+	}
+	if got := s.Blocks[0].Elements(block.AnswerAttr)[0].Content(); got != "new" {
+		t.Errorf("the child holds %q, want the update", got)
+	}
+	for _, op := range []block.BlockOp{
+		{Type: "replace-block", BlockID: child.ID, Kind: block.KindProse},
+		{Type: "delete-block", BlockID: child.ID},
+		{Type: "move", BlockID: child.ID, Index: 0},
+	} {
+		if err := s.ApplyOp(op); err == nil {
+			t.Errorf("%s of a child was applied", op.Type)
+		}
+	}
+	if len(s.Blocks) != 1 || len(s.Blocks[0].Elements(block.AnswerAttr)) != 1 {
+		t.Errorf("a refused op changed the tree: %+v", s.Blocks)
+	}
+}
+
 func TestBlockDoc_ApplyOp_UnknownBlockErrors(t *testing.T) {
 	s := &block.ShadowDocument{LiveBlocks: block.LiveBlocks{Blocks: []domain.SieveBlock{{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "x"}}}}}
 	if err := s.ApplyOp(block.BlockOp{Type: "update-block", BlockID: "nope", Attrs: map[string]interface{}{"content": "y"}}); err == nil {
@@ -212,7 +244,8 @@ func TestBlockDoc_ApplyOp_CreateTopLevelAtIndex(t *testing.T) {
 	}
 }
 
-// Nesting into a parent is rejected until Stage E re-introduces containers.
+// A block is created in the top-level order: creating one into a parent is
+// refused.
 func TestBlockDoc_ApplyOp_CreateIntoParentRejected(t *testing.T) {
 	s := &block.ShadowDocument{LiveBlocks: block.LiveBlocks{Blocks: []domain.SieveBlock{
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "a"}},
@@ -222,7 +255,7 @@ func TestBlockDoc_ApplyOp_CreateIntoParentRejected(t *testing.T) {
 		Attrs: map[string]interface{}{"source": "x = 1"}, Index: 0, ParentID: "pr-1",
 	}
 	if err := s.ApplyOp(op); err == nil {
-		t.Fatal("expected create-block with ParentID to be rejected (no Children until Stage E)")
+		t.Fatal("expected create-block with ParentID to be rejected")
 	}
 	doc := s.Blocks
 	if len(doc) != 1 {

@@ -9,9 +9,10 @@ import (
 // Elements is an ordered list of child blocks held inside one parent block's
 // attrs. An element IS a SieveBlock — the same kind vocabulary, the same attrs
 // bag, the same two-sided id invariant (the ID field AND Attrs["id"]) — and
-// differs only in where it lives: inside its parent's payload and nowhere else.
-// The document tree never contains one, so no document-level id, alias or ref
-// resolves to it; an element id is unique within its parent.
+// differs only in where it is stored: inside its parent's payload, not in the
+// container's top-level order. It is addressed as any block is, by its own id,
+// sieve://{container}/{id}, and that id is unique across its container at every
+// depth.
 //
 // ONE ENCODING FOR EVERY KIND. An element persists as a kind/attrs pair,
 // whatever its kind carries:

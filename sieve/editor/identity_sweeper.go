@@ -10,7 +10,7 @@ import (
 )
 
 // IdentitySweeper runs the load-time migration pipeline (block.DocumentMigrator)
-// over every document in the attached library.
+// over every document in the attached library, every block at every depth.
 //
 // Migration is otherwise LAZY — a document is upgraded when it is opened — which
 // leaves documents nobody has opened carrying legacy short handles, unaddressable
@@ -86,12 +86,22 @@ func (s *IdentitySweeper) sweepOne(uuid string) (bool, int, error) {
 	return true, s.countReidentified(before, after), nil
 }
 
-// countReidentified counts positions whose id moved. The migrator preserves
-// order, so a positional comparison is exact.
+// countReidentified counts the blocks, at every depth, whose id moved: for each
+// id, how many more blocks of before hold it than blocks of after. A
+// re-identified block's old id is gone from after, or held there only by the
+// block that kept it; a block a later step added holds an id before never held,
+// and is not counted.
 func (s *IdentitySweeper) countReidentified(before, after []domain.SieveBlock) int {
+	registry := block.GlobalRegistry()
+	held := map[string]int{}
+	for b := range registry.Walk(after) {
+		held[b.ID]++
+	}
 	n := 0
-	for i := range after {
-		if i < len(before) && before[i].ID != after[i].ID {
+	for b := range registry.Walk(before) {
+		if held[b.ID] > 0 {
+			held[b.ID]--
+		} else {
 			n++
 		}
 	}

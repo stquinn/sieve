@@ -138,9 +138,10 @@ func TestGCRefs_PrunesDanglingElementEdges(t *testing.T) {
 	}
 }
 
-// Elements are not addressable: they live inside their parent and nowhere else,
-// so no document-level handle resolves to one.
-func TestAnswersTo_ElementIDsAreNotHandles(t *testing.T) {
+// An element is a block: its id is a handle of the document, as a top-level
+// block's is. A block answers to its own handles alone; the document's index
+// holds every block's, at every depth.
+func TestCollectHandles_ElementIDsAreHandles(t *testing.T) {
 	registerParentKind(t, "fk-parent")
 
 	b := parentBlock("fk-parent",
@@ -149,16 +150,15 @@ func TestAnswersTo_ElementIDsAreNotHandles(t *testing.T) {
 	)
 	b.Aliases = []string{"named"}
 
-	got := b.AnswersTo()
-	if strings.Join(got, ",") != "parent-1,named" {
+	if got := b.AnswersTo(); strings.Join(got, ",") != "parent-1,named" {
 		t.Fatalf("AnswersTo = %v, want the block's own handles only", got)
 	}
 
 	sd := ShadowDocument{LiveBlocks: LiveBlocks{Blocks: []domain.SieveBlock{b}}}
 	handles := sd.collectHandles()
-	for _, id := range []string{"element-prose", "element-ref"} {
-		if handles[id] {
-			t.Fatalf("collectHandles indexed element id %q — an element is not addressable", id)
+	for _, id := range []string{"parent-1", "named", "element-prose", "element-ref"} {
+		if !handles[id] {
+			t.Errorf("collectHandles = %v, missing %q", handles, id)
 		}
 	}
 }

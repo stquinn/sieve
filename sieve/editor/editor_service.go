@@ -601,7 +601,8 @@ func (es *EditorService) openDocument(uuid string, doc domain.Document) (session
 	return documentSession{shadow: shadow}, nil
 }
 
-// openChat is the session chat opens as under uuid for asking.
+// openChat is the session chat opens as under uuid for asking: a shadow over its
+// exchanges, which a load-time migration that changed them saves at once.
 func (es *EditorService) openChat(uuid string, chat *domain.Chat) (session, error) {
 	es.mu.RLock()
 	chats := es.chats
@@ -609,11 +610,18 @@ func (es *EditorService) openChat(uuid string, chat *domain.Chat) (session, erro
 	if chats == nil {
 		return nil, fmt.Errorf("editor: %s is a chat and no chat service is registered", uuid)
 	}
+	shadow := block.NewShadowChat(uuid, chat.Exchanges())
+	if shadow.MigratedOnLoad() {
+		if err := es.saveChat(shadow, "load-migration"); err != nil {
+			logger.Warn("editor: chat migration failed to persist", "uuid", uuid, "err", err)
+		}
+	}
 	logger.Info("editor: open chat", "uuid", uuid, "exchanges", len(chat.Exchanges()))
-	return chatSession{shadow: block.NewShadowChat(uuid, chat.Exchanges())}, nil
+	return chatSession{shadow: shadow}, nil
 }
 
-// openNotebook is the session nb opens as under uuid for reading.
+// openNotebook is the session nb opens as under uuid for reading: a shadow over
+// its pages, which stores at once what a load-time migration changed in them.
 func (es *EditorService) openNotebook(uuid string, nb *domain.Notebook) (session, error) {
 	es.mu.RLock()
 	notebooks := es.notebooks
@@ -622,8 +630,12 @@ func (es *EditorService) openNotebook(uuid string, nb *domain.Notebook) (session
 	if notebooks == nil {
 		return nil, fmt.Errorf("editor: %s is a notebook and no notebook service is registered", uuid)
 	}
+	s := notebookSession{shadow: block.NewShadowNotebook(nb), abilities: abilities, reloading: &sync.Mutex{}}
+	if err := s.save(es, "load-migration"); err != nil {
+		logger.Warn("editor: notebook migration failed to persist", "uuid", uuid, "err", err)
+	}
 	logger.Info("editor: open notebook", "uuid", uuid, "pages", len(nb.Pages()))
-	return notebookSession{shadow: block.NewShadowNotebook(nb), abilities: abilities, reloading: &sync.Mutex{}}, nil
+	return s, nil
 }
 
 // openNode is the session uuid opens as when it names the node the resolver
@@ -1873,13 +1885,21 @@ func (es *EditorService) transformInPlace(uuid, kind string, processor block.Blo
 //
 // It renders back as an ATTRS MERGE, the render-back for a change the client is
 // already holding the result of: it sent the op. A mutation Go itself executed
-// renders back by replacement instead — see ReplaceText.
+// renders back by replacement instead — see ReplaceText. An update naming a
+// child is told as the top-level block holding it, whole, as every change to a
+// child is told.
 func (es *EditorService) applyBlockUpdate(uuid string, op block.BlockOp) error {
-	blk, present, err := es.mergeAndReact(uuid, op)
+	_, present, err := es.mergeAndReact(uuid, op)
 	if err != nil || !present {
 		return err
 	}
-	es.notifyBlockUpdated(uuid, blk)
+	shadow, err := es.documentOf(uuid)
+	if err != nil {
+		return fmt.Errorf("update-block: %w", err)
+	}
+	if holder, ok := shadow.SnapshotHolder(op.BlockID); ok {
+		es.notifyBlockUpdated(uuid, holder)
+	}
 	es.DispatchJobIfNeeded(uuid, op.BlockID)
 	return nil
 }

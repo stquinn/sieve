@@ -141,6 +141,41 @@ func TestGetByURI_DereferencesABlockAddress(t *testing.T) {
 	}
 }
 
+// A block held by another is named by its own id, as any block is, and its
+// answer names the block holding it by that block's address; a top-level block
+// names none.
+func TestGetByURI_AChildIsNamedByItsOwnIDAndNamesItsHolder(t *testing.T) {
+	s, ds := newTestServerWithDocs(t)
+	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
+	const (
+		hostID  = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c11"
+		childID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c12"
+	)
+	host := domain.NewSieveBlock(block.KindAIBlock, hostID, map[string]interface{}{"status": block.BlockStatusComplete})
+	host.SetElements(block.AnswerAttr, domain.Elements{
+		domain.NewSieveBlock(block.KindProse, childID, map[string]interface{}{"content": "Rotation is hourly."}),
+	})
+	body, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize([]domain.SieveBlock{host})
+	if err != nil {
+		t.Fatalf("Serialize: %v", err)
+	}
+	uuid := seedNote(t, ds, "Auth Design", "design", "auth-design", nil, "how tokens rotate", body)
+
+	_, node, err := s.getByURI(context.Background(), nil, URIInput{URI: domain.NewLeafAddress(uuid, childID).String()})
+	if err != nil {
+		t.Fatalf("get_by_uri: %v", err)
+	}
+	if node.Kind != block.KindProse || node.Body != "Rotation is hourly." || node.HeldBy != domain.NewLeafAddress(uuid, hostID).String() {
+		t.Errorf("the child answers %+v, want its own words, held by %s", node, hostID)
+	}
+	if wire, _ := json.Marshal(node); !strings.Contains(string(wire), `"held_by":"`+node.HeldBy+`"`) {
+		t.Errorf("the answer reads %s, without held_by", wire)
+	}
+	if _, top, err := s.getByURI(context.Background(), nil, URIInput{URI: domain.NewLeafAddress(uuid, hostID).String()}); err != nil || top.HeldBy != "" {
+		t.Errorf("the top-level block answers %+v, %v; want no holder", top, err)
+	}
+}
+
 // An asset leaf is a SUCCESS that says where the file is. No verb reads bytes,
 // so the answer carries the library-root-relative path and the size instead —
 // whether the asset's document is a filed note or an unfiled buffer. The

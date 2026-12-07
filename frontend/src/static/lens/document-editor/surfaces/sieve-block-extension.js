@@ -691,14 +691,15 @@ class NodeViewRegistry {
           var renderHeaderBar   // assigned by the header seam below
 
           // ELEMENT MODE — is this node an element of another block's payload,
-          // projected into that block's content, rather than a member of the
-          // document tree? Decided ONCE, HERE, structurally: a sieve node whose
-          // PM parent is another sieve node is not addressable, whatever kind it
-          // is. No kind detects this for itself, and none may.
+          // projected into that block's content, rather than a block of the
+          // container's top-level order? Decided ONCE, HERE, structurally: a
+          // sieve node whose PM parent is another sieve node is an element,
+          // whatever kind it is. No kind detects this for itself, and none may.
           //
-          // An element resolves to no block in the container, so it gets no
-          // provider (its outbound verbs go inert), no identity in its DOM, no
-          // chrome, and none of the framework's block verbs.
+          // An element has no controls of its own: what is done to it is done
+          // through the block hosting it. It gets no provider (its outbound
+          // verbs go inert), no identity in its DOM, no chrome, and none of the
+          // framework's block verbs, so a gesture on it resolves to its host.
           var elementMode = NodeViewRegistry.isElementPosition(editorPane, getPos)
           var renderOptions = Object.freeze({ readOnly: elementMode, drawnBlocks: editorPane.drawnBlocks || null, inkPages: editorPane.inkPages || null })
 
@@ -721,8 +722,8 @@ class NodeViewRegistry {
             // The mounted container's provider, stamped on the pane by the
             // surface as sieveHost is. Renderers receive it at construction and
             // speak facade verbs through it; no transport is reachable from here.
-            // An ELEMENT has none: it names no block the container holds, so a
-            // verb aimed at its id would address a block that does not exist.
+            // An ELEMENT has none: a verb on it is a verb on the block hosting
+            // it, which that block's own provider speaks.
             get provider() { return elementMode ? null : (editorPane.blockProvider || null) },
             // The framework flags a kind honours at construction. A kind FORWARDS
             // these to its renderer exactly as it forwards the provider; it never

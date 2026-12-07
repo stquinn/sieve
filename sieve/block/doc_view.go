@@ -34,9 +34,10 @@ type DocView struct {
 	codec            *DocumentCodec
 }
 
-// Block resolves a block by id, regardless of kind: "everything is a block", so
-// lookup never discriminates on kind; only context/serialisation does. It looks
-// in the snapshot tree first and then in the blocks parsed from the document's
+// Block resolves a block by id, regardless of kind, at any depth: "everything is
+// a block", so lookup never discriminates on kind or on whether a block is held
+// by another; only context/serialisation does. It looks in the snapshot tree
+// first (Registry.Find) and then in the blocks parsed from the document's
 // markdown, which finds a structured block that only the markdown-mode buffer
 // holds. A WYSIWYG view with no codec has no markdown to derive and looks in its
 // tree alone.
@@ -44,10 +45,8 @@ func (d DocView) Block(id string) (domain.SieveBlock, bool) {
 	if id == "" {
 		return domain.SieveBlock{}, false
 	}
-	for i := range d.Blocks {
-		if d.Blocks[i].ID == id {
-			return d.Blocks[i], true
-		}
+	if found, _ := GlobalRegistry().Find(d.Blocks, id); found != nil {
+		return *found, true
 	}
 	if d.codec == nil && !d.rawAuthoritative {
 		return domain.SieveBlock{}, false

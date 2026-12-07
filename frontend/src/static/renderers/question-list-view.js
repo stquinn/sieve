@@ -29,9 +29,9 @@
 // element's reference to something processed server-side is only fetchable
 // relative to the document holding it.
 //
-// AN ELEMENT IS NOT ADDRESSABLE. It lives inside its parent's payload, so no
-// composed DOM presents a document-block identity — see BlockIdentity, which is
-// what keeps a gesture inside a question resolving to the block hosting it.
+// AN ELEMENT HAS NO CONTROLS OF ITS OWN. No composed DOM presents a block
+// identity — see BlockIdentity, which is what keeps a gesture inside a question
+// resolving to the block hosting it.
 
 import { BlockIdentity } from './block-identity.js'
 import { BlockRecordView } from './block-record-view.js'

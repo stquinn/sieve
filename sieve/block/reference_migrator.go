@@ -32,39 +32,30 @@ import (
 // An ai-block's attachments carry the same dropped scheme spellings one attr
 // deeper (`attachments[].uri`), so a second, ai-block-scoped arm rewrites those
 // too — the uri rewrite only, never the src fold or the face fold.
+//
+// Both arms reach every block at every depth (Registry.Rewrite): a reference
+// held as an element is migrated as one at the top level is.
 type ReferenceMigrator struct{}
 
 // Migrate returns the tree with every reference's uri rewritten to its current
 // spelling, plus whether anything changed. The input is never mutated.
 func (m ReferenceMigrator) Migrate(blocks []domain.SieveBlock, documentUUID string) ([]domain.SieveBlock, bool) {
-	if len(blocks) == 0 {
-		return blocks, false
-	}
-	changed := false
-	out := make([]domain.SieveBlock, len(blocks))
-	for i, b := range blocks {
+	return GlobalRegistry().Rewrite(blocks, func(b *domain.SieveBlock, _ []*domain.SieveBlock) bool {
 		switch b.Kind {
 		case "reference":
-			if rewritten, dirty := m.migrateAttrs(b.Attrs, documentUUID); dirty {
-				b.Attrs = rewritten
-				changed = true
-			}
+			return m.migrateAttrs(b.Attrs, documentUUID)
 		case "ai-block":
-			if rewritten, dirty := m.migrateAttachments(b.Attrs, documentUUID); dirty {
-				b.Attrs = rewritten
-				changed = true
-			}
+			return m.migrateAttachments(b.Attrs, documentUUID)
 		}
-		out[i] = b
-	}
-	return out, changed
+		return false
+	})
 }
 
 // migrateAttachments rewrites the legacy scheme spellings inside an ai-block's
-// attachments list. Current spellings and unrecognised legacy forms leave the
-// block untouched (the latter dangle, as they always did); a rewrite clones the
-// attrs, never mutating the input.
-func (m ReferenceMigrator) migrateAttachments(attrs map[string]interface{}, documentUUID string) (map[string]interface{}, bool) {
+// attachments list, in place, and reports whether it did. Current spellings and
+// unrecognised legacy forms leave the block untouched (the latter dangle, as
+// they always did).
+func (m ReferenceMigrator) migrateAttachments(attrs map[string]interface{}, documentUUID string) bool {
 	list := domain.DecodeAttachments(attrs[domain.AttachmentsAttr])
 	changed := false
 	for i, a := range list {
@@ -73,20 +64,16 @@ func (m ReferenceMigrator) migrateAttachments(attrs map[string]interface{}, docu
 			changed = true
 		}
 	}
-	if !changed {
-		return attrs, false
+	if changed {
+		attrs[domain.AttachmentsAttr] = list.AttrValue()
 	}
-	cloned := make(map[string]interface{}, len(attrs))
-	for k, v := range attrs {
-		cloned[k] = v
-	}
-	cloned[domain.AttachmentsAttr] = list.AttrValue()
-	return cloned, true
+	return changed
 }
 
-// migrateAttrs folds src onto uri and rewrites uri to its current spelling,
-// cloning only when a rewrite is needed, so a clean tree allocates nothing.
-func (m ReferenceMigrator) migrateAttrs(attrs map[string]interface{}, documentUUID string) (map[string]interface{}, bool) {
+// migrateAttrs folds src onto uri, rewrites uri to its current spelling and
+// folds a root face under `cache` (FoldFace), in place, and reports whether
+// anything changed.
+func (m ReferenceMigrator) migrateAttrs(attrs map[string]interface{}, documentUUID string) bool {
 	uri, _ := attrs["uri"].(string)
 	src, hasSrc := attrs["src"].(string)
 
@@ -108,30 +95,16 @@ func (m ReferenceMigrator) migrateAttrs(attrs map[string]interface{}, documentUU
 	}
 
 	if newURI == uri && !dropSrc && !m.hasRootFace(attrs) {
-		return attrs, false
-	}
-
-	cloned := make(map[string]interface{}, len(attrs))
-	for k, v := range attrs {
-		cloned[k] = v
-	}
-	// The fold may write into the cache map, and a shallow clone would alias the
-	// input's — copy it before FoldFace touches it.
-	if face, ok := cloned["cache"].(map[string]interface{}); ok {
-		fc := make(map[string]interface{}, len(face))
-		for k, v := range face {
-			fc[k] = v
-		}
-		cloned["cache"] = fc
+		return false
 	}
 	if newURI != uri {
-		cloned["uri"] = newURI
+		attrs["uri"] = newURI
 	}
 	if dropSrc {
-		delete(cloned, "src")
+		delete(attrs, "src")
 	}
-	m.FoldFace(cloned)
-	return cloned, true
+	m.FoldFace(attrs)
+	return true
 }
 
 // hasRootFace reports a face attr still sitting at root — the pre-cache shape.

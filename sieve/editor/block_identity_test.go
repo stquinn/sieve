@@ -1,6 +1,8 @@
 package editor
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +10,9 @@ import (
 	"sieve/ident"
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
+	"sieve/sieve/domain"
+	"sieve/sieve/ink"
+	"sieve/sieve/services"
 )
 
 // Open mints handles for handle-less prose into the shadow's Doc, so the shadow
@@ -126,6 +131,123 @@ func TestOpen_MigrationPersistsImmediately(t *testing.T) {
 	}
 	if !strings.Contains(body, inMemory) {
 		t.Fatalf("migrated id %q not persisted; disk body:\n%s", inMemory, body)
+	}
+}
+
+// Opening any container migrates every block it holds, children included, and
+// stores the migration at once: a child whose id another block of the container
+// holds is re-identified, a child with a valid unique id keeps it, and no
+// top-level id moves, a notebook page's least of all. Each case stores a
+// container whose top-level blocks are tops, one of which holds a child "dup",
+// whose id is tops[0], and a child "unique".
+func TestOpen_MigratesTheChildrenOfEveryContainer(t *testing.T) {
+	const (
+		topA   = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4e01"
+		topB   = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4e02"
+		unique = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4e03"
+	)
+	children := func(dup string) domain.Elements {
+		return domain.Elements{
+			domain.NewSieveBlock(block.KindProse, dup, map[string]interface{}{"content": "dup"}),
+			domain.NewSieveBlock(block.KindProse, unique, map[string]interface{}{"content": "unique"}),
+		}
+	}
+	answering := func(id string, answer domain.Elements) domain.SieveBlock {
+		b := domain.NewSieveBlock(block.KindAIBlock, id, map[string]interface{}{"status": block.BlockStatusComplete})
+		b.SetElements(block.AnswerAttr, answer)
+		return b
+	}
+	// walked is the top-level ids of blocks, in order, and the id of every child
+	// by its content.
+	walked := func(blocks []domain.SieveBlock) ([]string, map[string]string) {
+		var tops []string
+		ids := map[string]string{}
+		for b, holders := range block.GlobalRegistry().Walk(blocks) {
+			if len(holders) == 0 {
+				tops = append(tops, b.ID)
+			} else {
+				ids[b.Content()] = b.ID
+			}
+		}
+		return tops, ids
+	}
+	for _, tc := range []struct {
+		name  string
+		store func(t *testing.T, ds *services.DocumentService, chats *services.ChatService, notebooks *services.NotebookService) (uuid string, tops []string)
+	}{
+		{"a document", func(t *testing.T, ds *services.DocumentService, _ *services.ChatService, _ *services.NotebookService) (string, []string) {
+			body, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize([]domain.SieveBlock{
+				domain.NewSieveBlock(block.KindProse, topA, map[string]interface{}{"content": "top"}),
+				answering(topB, children(topA)),
+			})
+			if err != nil {
+				t.Fatalf("Serialize: %v", err)
+			}
+			doc, _ := ds.New()
+			doc.SetBody([]byte(body))
+			if doc, err = ds.Save(doc); err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+			return doc.UUID(), []string{topA, topB}
+		}},
+		{"a chat", func(t *testing.T, _ *services.DocumentService, chats *services.ChatService, _ *services.NotebookService) (string, []string) {
+			c, err := chats.Create("")
+			if err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			c.SetExchanges([]domain.SieveBlock{answering(topA, nil), answering(topB, children(topA))})
+			if _, err := chats.Save(c); err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+			return c.UUID(), []string{topA, topB}
+		}},
+		{"a notebook", func(t *testing.T, _ *services.DocumentService, _ *services.ChatService, notebooks *services.NotebookService) (string, []string) {
+			uuid := storeIdeas(t, notebooks)
+			editNotebook(t, notebooks, uuid, func(_ map[string]string, _ []domain.SieveBlock) []domain.SieveBlock {
+				return []domain.SieveBlock{
+					notebookPage(notebookPage1, nil),
+					notebookPage(notebookPage2, map[string]interface{}{ink.AttrTranscript: children(notebookPage1), ink.AttrTranscriptKey: "k1",
+						"status": block.BlockStatusComplete}),
+				}
+			})
+			return uuid, []string{notebookPage1, notebookPage2}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chats, notebooks, ds, st := newTestChats(t)
+			block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
+			block.RegisterProcessor(ink.NewInkPageKind())
+			es := newTestEditorOver(st, ds, chats, notebooks, time.Hour)
+			notebooks.SetChangeListener(es)
+			t.Cleanup(es.CloseAll)
+			uuid, tops := tc.store(t, ds, chats, notebooks)
+
+			if err := es.Open(uuid); err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			held, err := es.Blocks(uuid)
+			if err != nil {
+				t.Fatalf("Blocks: %v", err)
+			}
+			stored, err := es.stored(uuid)
+			if err != nil {
+				t.Fatalf("stored: %v", err)
+			}
+			heldTops, heldIDs := walked(held)
+			storedTops, storedIDs := walked(stored.Blocks())
+			if !slices.Equal(heldTops, tops) || !slices.Equal(storedTops, tops) {
+				t.Errorf("top-level ids held %v, stored %v; want %v", heldTops, storedTops, tops)
+			}
+			if dup := heldIDs["dup"]; !ident.Valid(dup) || dup == tops[0] {
+				t.Errorf("the duplicate child holds %q, want a new uuid", dup)
+			}
+			if heldIDs["unique"] != unique {
+				t.Errorf("the unique child holds %q, want %q", heldIDs["unique"], unique)
+			}
+			if !maps.Equal(heldIDs, storedIDs) {
+				t.Errorf("the children are held as %v and stored as %v", heldIDs, storedIDs)
+			}
+		})
 	}
 }
 

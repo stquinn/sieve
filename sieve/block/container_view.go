@@ -11,8 +11,9 @@ type ContainerView interface {
 	// none.
 	Container() string
 
-	// Block returns a copy of the top-level block the container holds under id,
-	// or false when it holds none. An empty id is never found.
+	// Block returns the block the container holds under id, at any depth — a
+	// top-level block or a child of one (Registry.Find) — or false when it holds
+	// none. An empty id is never found.
 	Block(id string) (domain.SieveBlock, bool)
 
 	// AddressOf is the absolute address of the block id in this container,

@@ -119,8 +119,8 @@ func (p *AIBlockProcessor) OnChange(blk *domain.SieveBlock) {}
 
 // Children returns the ordered blocks this exchange is composed of — the
 // BlockParent capability. The question's elements come first, then the answer's:
-// both slots hold elements, which live in this block's payload and nowhere else,
-// so nothing in the document tree addresses them.
+// both slots hold elements, stored in this block's payload and each addressed
+// by its own id.
 func (p *AIBlockProcessor) Children(blk *domain.SieveBlock) []*domain.SieveBlock {
 	return append(blk.Elements(block.QuestionAttr), p.answerElements(*blk)...)
 }

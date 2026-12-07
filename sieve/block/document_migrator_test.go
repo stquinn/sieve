@@ -123,3 +123,67 @@ func TestDocumentMigrator_CleanTreeIsUnchanged(t *testing.T) {
 		t.Fatal("a fully migrated tree reported changed = true")
 	}
 }
+
+// Every load-time migrator reaches a child as it reaches a top-level block: each
+// rewrites the legacy value a child of a parent holds, in the parent's payload,
+// and leaves the input as it was.
+func TestMigrators_RewriteInsideAChild(t *testing.T) {
+	registerParentKind(t, "fk-parent")
+	const childID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4d01"
+	for _, tc := range []struct {
+		name    string
+		kind    string
+		attrs   map[string]interface{}
+		migrate func([]domain.SieveBlock) ([]domain.SieveBlock, bool)
+		key     string
+		want    string // the child's value under key after; "" for absent
+	}{
+		{"asset url", KindProse, map[string]interface{}{"content": "![a](/sieve/" + testAssetUUID + "/im.png)"},
+			func(b []domain.SieveBlock) ([]domain.SieveBlock, bool) { return AssetURLMigrator{}.Migrate(b) },
+			"content", "![a](/ui/assets/" + testAssetUUID + "/im.png)"},
+		{"asset uri", "smart-image", map[string]interface{}{"src": "photo.png"},
+			func(b []domain.SieveBlock) ([]domain.SieveBlock, bool) {
+				return AssetURIMigrator{}.Migrate(b, testDocumentUUID)
+			},
+			"src", "sieve://" + testDocumentUUID + "/photo.png"},
+		{"reference src", KindReference, map[string]interface{}{"src": "notes.txt"},
+			func(b []domain.SieveBlock) ([]domain.SieveBlock, bool) {
+				return ReferenceMigrator{}.Migrate(b, testDocumentUUID)
+			},
+			"uri", "sieve://" + testDocumentUUID + "/notes.txt"},
+		{"reference legacy scheme", KindReference, map[string]interface{}{"uri": "container:" + testAssetUUID},
+			func(b []domain.SieveBlock) ([]domain.SieveBlock, bool) {
+				return ReferenceMigrator{}.Migrate(b, testDocumentUUID)
+			},
+			"uri", "sieve://" + testAssetUUID},
+		{"ai-block response", "ai-block", map[string]interface{}{"response": "Because."},
+			func(b []domain.SieveBlock) ([]domain.SieveBlock, bool) {
+				return AIBlockMigrator{}.Migrate(b, testDocumentUUID)
+			},
+			"response", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			attrs := map[string]interface{}{"id": childID}
+			for k, v := range tc.attrs {
+				attrs[k] = v
+			}
+			in := []domain.SieveBlock{parentBlock("fk-parent", element(tc.kind, attrs))}
+
+			out, changed := tc.migrate(in)
+
+			if !changed {
+				t.Fatal("changed = false for a legacy value inside a child")
+			}
+			child, _ := GlobalRegistry().Find(out, childID)
+			if child == nil {
+				t.Fatalf("the child is gone: %+v", out[0].Attrs)
+			}
+			if got, _ := child.Attrs[tc.key].(string); got != tc.want {
+				t.Errorf("child %s = %q, want %q", tc.key, got, tc.want)
+			}
+			if stored, _ := GlobalRegistry().Find(in, childID); stored.Attrs[tc.key] != tc.attrs[tc.key] {
+				t.Errorf("the input's child %s became %v", tc.key, stored.Attrs[tc.key])
+			}
+		})
+	}
+}

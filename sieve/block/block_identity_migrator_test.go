@@ -1,6 +1,7 @@
 package block
 
 import (
+	"slices"
 	"testing"
 
 	"sieve/ident"
@@ -159,5 +160,122 @@ func TestMigrate_EmptyAndNil(t *testing.T) {
 	}
 	if out, changed := m.Migrate([]domain.SieveBlock{}); len(out) != 0 || changed {
 		t.Fatalf("empty input: got %v, %v", out, changed)
+	}
+}
+
+// An id is unique across the container at every depth. A child whose id is a
+// legacy handle, or is held by any block before it, is re-identified on both
+// sides of the id invariant, in its holder's payload; a `ref` attr naming a
+// legacy child follows it; a valid unique child is left alone. The top-level
+// blocks claim their ids first, so a child never takes one from a top-level
+// block; with KeepTopLevel no top-level id is changed, whatever it is.
+func TestMigrate_IdentifiesChildrenAcrossTheContainer(t *testing.T) {
+	const (
+		top   = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c01"
+		other = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c02"
+		child = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c03"
+	)
+	registerParentKind(t, "fk-parent")
+	held := func(id, content string) map[string]interface{} {
+		return element(KindProse, map[string]interface{}{"id": id, "content": content})
+	}
+	parent := func(id string, children ...interface{}) domain.SieveBlock {
+		b := parentBlock("fk-parent", children...)
+		b.Reidentify(id)
+		return b
+	}
+	prose := func(id string) domain.SieveBlock {
+		return domain.SieveBlock{ID: id, Kind: KindProse, Attrs: map[string]interface{}{"id": id, "content": "top"}}
+	}
+
+	for _, tc := range []struct {
+		name     string
+		migrator BlockIdentityMigrator
+		in       []domain.SieveBlock
+		renewed  []string // contents of the children whose id must change
+		kept     []string // contents of the children whose id must not
+		topLevel []string // the top-level ids after
+	}{
+		{"a valid unique child is left alone", BlockIdentityMigrator{},
+			[]domain.SieveBlock{prose(top), parent(other, held(child, "unique"))},
+			nil, []string{"unique"}, []string{top, other}},
+		{"a child duplicating a top-level block's id", BlockIdentityMigrator{},
+			[]domain.SieveBlock{parent(other, held(top, "dup")), prose(top)},
+			[]string{"dup"}, nil, []string{other, top}},
+		{"a child duplicating another child's id", BlockIdentityMigrator{},
+			[]domain.SieveBlock{parent(top, held(child, "first")), parent(other, held(child, "second"))},
+			[]string{"second"}, []string{"first"}, []string{top, other}},
+		{"a child with a legacy handle", BlockIdentityMigrator{},
+			[]domain.SieveBlock{parent(top, held("pr-old", "legacy"), held(child, "unique"))},
+			[]string{"legacy"}, []string{"unique"}, []string{top}},
+		{"top-level ids kept: a child duplicating a page's", BlockIdentityMigrator{KeepTopLevel: true},
+			[]domain.SieveBlock{parent("page-1", held("page-2", "dup")), prose("page-2"), prose("page-2")},
+			[]string{"dup"}, nil, []string{"page-1", "page-2", "page-2"}},
+		{"top-level ids kept: a valid unique child", BlockIdentityMigrator{KeepTopLevel: true},
+			[]domain.SieveBlock{parent("page-1", held(child, "unique"))},
+			nil, []string{"unique"}, []string{"page-1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := map[string]string{}
+			for b, holders := range GlobalRegistry().Walk(tc.in) {
+				if len(holders) > 0 {
+					before[b.Content()] = b.ID
+				}
+			}
+			out, changed := tc.migrator.Migrate(tc.in)
+			if changed != (len(tc.renewed) > 0) {
+				t.Errorf("changed = %v", changed)
+			}
+			for i, b := range out {
+				if b.ID != tc.topLevel[i] || b.Attrs["id"] != tc.topLevel[i] {
+					t.Errorf("top-level block %d is %q (attrs %v), want %q", i, b.ID, b.Attrs["id"], tc.topLevel[i])
+				}
+			}
+			seen := map[string]bool{}
+			after := map[string]domain.SieveBlock{}
+			for b, holders := range GlobalRegistry().Walk(out) {
+				if len(holders) == 0 {
+					continue
+				}
+				if seen[b.ID] || slices.Contains(tc.topLevel, b.ID) {
+					t.Errorf("child %q holds an id held elsewhere: %q", b.Content(), b.ID)
+				}
+				seen[b.ID] = true
+				after[b.Content()] = *b
+			}
+			for _, content := range tc.renewed {
+				b := after[content]
+				if b.ID == before[content] || !ident.Valid(b.ID) || b.Attrs["id"] != b.ID || len(b.Aliases) != 0 {
+					t.Errorf("child %q is %q (attrs %v, aliases %v), want a new uuid on both sides and no alias", content, b.ID, b.Attrs["id"], b.Aliases)
+				}
+			}
+			for _, content := range tc.kept {
+				if b := after[content]; b.ID != before[content] {
+					t.Errorf("child %q moved from %q to %q", content, before[content], b.ID)
+				}
+			}
+			for b, holders := range GlobalRegistry().Walk(tc.in) {
+				if len(holders) > 0 && b.ID != before[b.Content()] {
+					t.Errorf("Migrate wrote its input: child %q is now %q", b.Content(), b.ID)
+				}
+			}
+		})
+	}
+}
+
+// A `ref` attr naming a child's legacy handle follows the child to its uuid.
+func TestMigrate_RefToALegacyChildFollowsIt(t *testing.T) {
+	registerParentKind(t, "fk-parent")
+	const top = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c01"
+	parent := parentBlock("fk-parent", element(KindProse, map[string]interface{}{"id": "pr-old", "content": "legacy"}))
+	parent.Reidentify(top)
+	referrer := domain.SieveBlock{ID: "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c02", Kind: "code",
+		Attrs: map[string]interface{}{"id": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4c02", "ref": "pr-old"}}
+
+	out, _ := BlockIdentityMigrator{}.Migrate([]domain.SieveBlock{parent, referrer})
+
+	renewed := out[0].Elements(QuestionAttr)[0].ID
+	if got := out[1].Ref(); got != renewed || !ident.Valid(renewed) {
+		t.Fatalf("ref = %q, want the child's new id %q", got, renewed)
 	}
 }

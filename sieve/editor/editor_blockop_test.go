@@ -140,6 +140,48 @@ func TestHandleBlockOp_structuredUpdateMergesRunsOnChangeAndNotifies(t *testing.
 	}
 }
 
+// An update naming a child runs the same pipeline on the child, and is told to
+// the client as the top-level block holding it, whole, as every change to a child
+// is told: the client holds blocks by their top-level id.
+func TestHandleBlockOp_childUpdateIsToldAsItsHolder(t *testing.T) {
+	resetRegistry()
+	block.RegisterProcessor(&onChangeProbeProcessor{
+		testRunJobProcessor: testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "probe"}},
+	})
+	block.RegisterProcessor(answeringHost{&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"}}})
+	t.Cleanup(resetRegistry)
+	ds, st := newTestDocumentService(t)
+	es := newTestEditor(t, ds, st, 0)
+	uuid := openNewDocument(t, es, ds)
+	child := domain.NewSieveBlock("probe", "", map[string]interface{}{"status": block.BlockStatusComplete, "keep": "original"})
+	host := domain.NewSieveBlock("mock-ask", "", map[string]interface{}{"status": block.BlockStatusComplete})
+	host.SetElements(block.AnswerAttr, domain.Elements{child})
+	hostID, _, err := es.CreateBlock(uuid, host.Kind, host.Attrs, block.AppendIndex)
+	if err != nil {
+		t.Fatalf("CreateBlock: %v", err)
+	}
+
+	var told []string
+	var toldAttrs map[string]interface{}
+	es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, attrs map[string]interface{}) {
+		told, toldAttrs = append(told, id), attrs
+	}})
+	if err := es.HandleBlockOp(uuid, block.BlockOp{
+		Type: "update-block", BlockID: child.ID, Kind: "probe", Attrs: map[string]interface{}{"add": "new"},
+	}); err != nil {
+		t.Fatalf("HandleBlockOp update: %v", err)
+	}
+
+	if len(told) != 1 || told[0] != hostID {
+		t.Fatalf("told %v, want the holder %s once", told, hostID)
+	}
+	held := (domain.SieveBlock{Attrs: toldAttrs}).Elements(block.AnswerAttr)
+	if len(held) != 1 || held[0].ID != child.ID || held[0].Attrs["keep"] != "original" ||
+		held[0].Attrs["add"] != "new" || held[0].Attrs["onChangeRan"] != "yes" {
+		t.Errorf("the holder was told holding %+v, want the child merged and reacted", held)
+	}
+}
+
 // Prose is NOT special on the op path: its body rides in attrs.content like every
 // other kind, and an update MERGES it. Aliases (a real block field, optional on the
 // op) are preserved when the patch omits them and replaced when it carries them.

@@ -1482,10 +1482,11 @@ shell shows them through the supplied-items path — no second menu exists.
 
 **An ELEMENT raises no menu of its own.** A sieve node living inside another
 sieve block's content — the blocks an ai-block's answer is composed of, projected
-into its body — is not addressable: it names no block the container holds, so
-every block verb aimed at it would name a block that does not exist. A right-click
-on one is left to bubble, and the block HOSTING it raises the menu. The same
-suppression covers the click that makes a block the selection owner. This is a
+into its body — has no controls of its own. It is a block, addressed by its own
+id, but the editor's block verbs act on the blocks of the container's top-level
+order, and what a person does to an element is done through the block hosting it.
+A right-click on one is left to bubble, and the block HOSTING it raises the menu.
+The same suppression covers the click that makes a block the selection owner. This is a
 framework decision taken once, at the NodeView factory, from the node's position;
 no kind opts in or out of it.
 

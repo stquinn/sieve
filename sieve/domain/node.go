@@ -13,7 +13,11 @@ const NodeKindAsset = "asset"
 // storable itself: every source flattens its own storage into this one shape, so
 // a consumer never learns which service answered.
 type NodeDescriptor struct {
-	URI     string // the address it was resolved from
+	URI string // the address it was resolved from
+	// HeldBy is the address of the block that holds this one, in URI's
+	// container and at URI's pin, when the target is a block held by another
+	// (a child); empty for a top-level block and for anything that is no block.
+	HeldBy  string
 	ID      string // the target's identity: a document uuid, a block id or an asset key
 	Kind    string // the source's own noun: "note", "buffer", a block kind, "asset"
 	Title   string

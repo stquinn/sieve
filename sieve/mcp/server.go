@@ -166,7 +166,8 @@ func NewServer(documents *services.DocumentService, assets *services.AssetServic
 			"Takes an address: sieve://{container} for a note or other container, sieve://{container}/{leaf} for a block or file inside one. " +
 			"An address naming a file answers with kind \"asset\", no body, its size in bytes, and a path relative to the library root (a directory you are granted): read that path from disk, as no tool returns a file's bytes. " +
 			"An address naming a whole container also lists, under \"assets\", every file it holds — images, attachments, a notebook's page images — each with its own uri to pass back here, its key, its size in bytes and its path. " +
-			"An address naming a block lists there the files that block holds, those of the blocks inside it included, in the same shape.",
+			"An address naming a block lists there the files that block holds, those of the blocks inside it included, in the same shape. " +
+			"A block inside another block (a part of an answer, say) is named by its own id like any block, and answers with held_by, the address of the block holding it.",
 	}, s.getByURI)
 	mcpsdk.AddTool(sdk, &mcpsdk.Tool{
 		Name:        s.readVerb("list_facets"),

@@ -4,11 +4,11 @@
 //
 // Every id resolver in the tree is an ANCESTOR walk (`closest('[data-id]')`), so
 // a piece of DOM that presents one answers as the block that was gestured at. An
-// ELEMENT — a block living inside another block's payload, drawn in a question
-// or projected into an answer — has no coordinate in the document, so an
-// extract, transform or delete aimed at it would name a block that does not
-// exist. With no marker on it the nearest one is the block HOSTING it, which is
-// the interactable unit.
+// ELEMENT — a block stored inside another block's payload, drawn in a question
+// or projected into an answer — has no controls of its own: an extract,
+// transform or delete is a verb on a block of the container's top-level order.
+// With no marker on it the nearest one is the block HOSTING it, which is the
+// interactable unit.
 //
 // Stripping once is not enough: a kind may inject content long after it was
 // drawn, and that content is not always Sieve's — a rendered mermaid diagram

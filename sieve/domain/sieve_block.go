@@ -13,7 +13,9 @@ import (
 // field: prose's body is Attrs["content"], code's is Attrs["source"], an
 // ai-block's is the element lists under Attrs["question"] and Attrs["answer"].
 //
-// A block is a LEAF: there is no Children field and nothing nests.
+// There is no Children field: a block holds child blocks only inside its attrs,
+// as Elements its kind reads (block.BlockParent), and each child is a block in
+// its own right, addressed by its own id.
 type SieveBlock struct {
 	ID    string
 	Kind  string

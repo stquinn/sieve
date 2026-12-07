@@ -86,6 +86,38 @@ func (r Registry) Find(blocks []domain.SieveBlock, id string) (found *domain.Sie
 	return nil, nil
 }
 
+// Rewrite returns blocks with rewrite run over every block they hold, each
+// top-level block and its children at any depth, in Walk's order, and whether
+// rewrite changed any. rewrite is handed a block and its holders (as Walk hands
+// them), writes any change into the block's own Attrs map in place, and reports
+// whether it changed it.
+//
+// blocks is never written: rewrite runs over a deep copy of each top-level block
+// (domain.SieveBlock.Clone), so a write into a child's attrs lands in the copy's
+// payload. A top-level block rewrite left alone is returned as it was given.
+func (r Registry) Rewrite(blocks []domain.SieveBlock, rewrite func(b *domain.SieveBlock, holders []*domain.SieveBlock) bool) ([]domain.SieveBlock, bool) {
+	if len(blocks) == 0 {
+		return blocks, false
+	}
+	out := make([]domain.SieveBlock, len(blocks))
+	changed := false
+	for i := range blocks {
+		copied := []domain.SieveBlock{blocks[i].Clone()}
+		dirty := false
+		for b, holders := range r.Walk(copied) {
+			if rewrite(b, holders) {
+				dirty = true
+			}
+		}
+		if dirty {
+			out[i], changed = copied[0], true
+		} else {
+			out[i] = blocks[i]
+		}
+	}
+	return out, changed
+}
+
 // HeldAssets returns the keys of the assets of document self that b holds:
 // b's own (domain.SieveBlock.OwnHeldAssets), plus whatever its elements hold
 // when its kind is a BlockParent. An asset of another document is not held.
@@ -132,10 +164,9 @@ func (r Registry) Markdown(container string, blocks []domain.SieveBlock, filter 
 }
 
 // ElementContexts is each of els as its kind's ContextProvider reads it to a
-// model, in order, against doc, with its address dropped: an element is not in
-// doc's tree, so nothing resolves an address inside it, and doc is only the
-// snapshot a provider reads against. An element whose kind has no provider is
-// left out.
+// model, in order, against doc, with its address dropped: each is read as part
+// of the block holding it, whose own address heads what it says. An element
+// whose kind has no provider is left out.
 func (r Registry) ElementContexts(els []*domain.SieveBlock, doc ContainerView) []AIContext {
 	out := make([]AIContext, 0, len(els))
 	for _, el := range els {

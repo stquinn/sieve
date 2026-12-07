@@ -34,20 +34,22 @@ func TestChatSource_SearchAndResolve(t *testing.T) {
 		t.Errorf("Search = %+v, want the chat", hits)
 	}
 
+	answer := second.Elements(block.AnswerAttr)[0]
 	for _, tc := range []struct {
-		name, uri, wantID, wantKind, wantTitle, wantBody string
-		wantAttrs                                        bool
+		name, uri, wantID, wantKind, wantTitle, wantBody, wantHeldBy string
+		wantAttrs                                                    bool
 	}{
-		{"chat", "sieve://" + uuid, uuid, string(domain.ChatKind), "What is a chat?", "And an exchange?", false},
-		{"exchange", "sieve://" + uuid + "/" + second.ID, second.ID, block.KindAIBlock, "", "And an exchange?", true},
-		{"file", "sieve://" + uuid + "/page.html", "page.html", domain.NodeKindAsset, "page.html", "", false},
+		{"chat", "sieve://" + uuid, uuid, string(domain.ChatKind), "What is a chat?", "And an exchange?", "", false},
+		{"exchange", "sieve://" + uuid + "/" + second.ID, second.ID, block.KindAIBlock, "", "And an exchange?", "", true},
+		{"a block of an answer", "sieve://" + uuid + "/" + answer.ID, answer.ID, block.KindProse, "", "One turn.", "sieve://" + uuid + "/" + second.ID, true},
+		{"file", "sieve://" + uuid + "/page.html", "page.html", domain.NodeKindAsset, "page.html", "", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			node, err := source.Resolve(mustAddress(t, tc.uri))
 			if err != nil {
 				t.Fatalf("Resolve: %v", err)
 			}
-			if node.ID != tc.wantID || node.Kind != tc.wantKind || node.Title != tc.wantTitle || !strings.Contains(node.Body, tc.wantBody) {
+			if node.ID != tc.wantID || node.Kind != tc.wantKind || node.Title != tc.wantTitle || !strings.Contains(node.Body, tc.wantBody) || node.HeldBy != tc.wantHeldBy {
 				t.Errorf("node = %+v", node)
 			}
 			if tc.wantAttrs != (node.Attrs != nil) {

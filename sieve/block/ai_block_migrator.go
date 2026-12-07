@@ -46,56 +46,37 @@ import (
 // from) is left exactly as stored: the two cannot be reconciled without guessing
 // which one the author meant. So is a slot showing NEITHER — a question or an
 // answer that is not there is never invented.
+//
+// Every ai-block at every depth is converted (Registry.Rewrite).
 type AIBlockMigrator struct{}
 
 // Migrate returns the tree with every ai-block's legacy exchange folded into its
 // element lists, plus whether anything changed. The input is never mutated.
 func (m AIBlockMigrator) Migrate(blocks []domain.SieveBlock, documentUUID string) ([]domain.SieveBlock, bool) {
-	if len(blocks) == 0 {
-		return blocks, false
-	}
-	changed := false
-	out := make([]domain.SieveBlock, len(blocks))
-	for i, b := range blocks {
-		if b.Kind == "ai-block" {
-			if rewritten, dirty := m.migrateAttrs(b.Attrs, documentUUID); dirty {
-				b.Attrs = rewritten
-				changed = true
-			}
-		}
-		out[i] = b
-	}
-	return out, changed
+	return GlobalRegistry().Rewrite(blocks, func(b *domain.SieveBlock, _ []*domain.SieveBlock) bool {
+		return b.Kind == "ai-block" && m.migrateAttrs(b.Attrs, documentUUID)
+	})
 }
 
-// migrateAttrs folds one ai-block's legacy record into its element lists,
-// cloning only when there is something to convert, so a current-form tree
-// allocates nothing.
+// migrateAttrs folds one ai-block's legacy record into its element lists, in
+// place, and reports whether there was anything to convert.
 //
 // The two slots convert INDEPENDENTLY: a record may have been half-converted by
 // an earlier load, and a question already in its current form says nothing about
 // what shape the answer is in.
-func (m AIBlockMigrator) migrateAttrs(attrs map[string]interface{}, documentUUID string) (map[string]interface{}, bool) {
+func (m AIBlockMigrator) migrateAttrs(attrs map[string]interface{}, documentUUID string) bool {
 	question := m.convertedQuestion(attrs, documentUUID)
 	answer := m.convertedAnswer(attrs)
-	if len(question) == 0 && len(answer) == 0 {
-		return attrs, false
-	}
-
-	cloned := make(map[string]interface{}, len(attrs))
-	for k, v := range attrs {
-		cloned[k] = v
-	}
 	if len(question) > 0 {
-		delete(cloned, "ref")
-		delete(cloned, domain.AttachmentsAttr)
-		cloned[QuestionAttr] = question
+		delete(attrs, "ref")
+		delete(attrs, domain.AttachmentsAttr)
+		attrs[QuestionAttr] = question
 	}
 	if len(answer) > 0 {
-		delete(cloned, legacyResponseAttr)
-		cloned[AnswerAttr] = answer
+		delete(attrs, legacyResponseAttr)
+		attrs[AnswerAttr] = answer
 	}
-	return cloned, true
+	return len(question) > 0 || len(answer) > 0
 }
 
 // legacyResponseAttr is the attrs-bag key an answer was one string under, before

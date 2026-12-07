@@ -346,16 +346,44 @@ func (s *ShadowNotebook) pageChanges(was, now []domain.SieveBlock) []NotebookCha
 	return changes
 }
 
-// hold makes nb what the shadow holds. Caller holds s.mu, or is the constructor.
+// hold makes nb what the shadow holds, its pages migrated as every container's
+// blocks are on load (DocumentMigrator), each page keeping the id the tablet
+// gave it (BlockIdentityMigrator.KeepTopLevel). What the migration changed in a
+// page is kept to be stored, as a write the job protocol made is. Caller holds
+// s.mu, or is the constructor.
 func (s *ShadowNotebook) hold(nb *domain.Notebook) {
 	registry := GlobalRegistry()
-	pages := nb.Pages()
+	stored := nb.Pages()
+	pages, _ := DocumentMigrator{Identity: BlockIdentityMigrator{KeepTopLevel: true}}.Migrate(stored, nb.UUID())
 	s.Blocks = make([]domain.SieveBlock, len(pages))
 	for i, page := range pages {
+		if w, changed := s.migrationOf(stored[i], page); changed {
+			s.unstored = append(s.unstored, w)
+		}
 		s.Blocks[i] = registry.Steady(page)
 	}
 	s.name, s.summary, s.meta, s.version = nb.Name(), nb.Summary(), nb.NotebookMeta(), nb.Version()
 	s.held = nb.HeldAssets()
+}
+
+// migrationOf is the write that makes stored, a page as its notebook stores it,
+// into migrated, the same page migrated: every attr migrated holds that stored
+// does not hold alike, and every key stored holds that migrated does not; false
+// when the migration left the page as it was. The values set share nothing with
+// migrated.
+func (s *ShadowNotebook) migrationOf(stored, migrated domain.SieveBlock) (pageWrite, bool) {
+	w := pageWrite{page: migrated.ID, block: migrated.ID, set: map[string]interface{}{}}
+	for k, v := range migrated.Clone().Attrs {
+		if was, held := stored.Attrs[k]; !held || !reflect.DeepEqual(was, v) {
+			w.set[k] = v
+		}
+	}
+	for k := range stored.Attrs {
+		if _, held := migrated.Attrs[k]; !held {
+			w.del = append(w.del, k)
+		}
+	}
+	return w, len(w.set) > 0 || len(w.del) > 0
 }
 
 // SnapshotForJob returns, under one lock, a deep copy of the block blockID (a
@@ -390,16 +418,14 @@ type NotebookView struct {
 	Pages   []domain.SieveBlock
 }
 
-// Block returns the page the notebook holds under id. An empty id is never
-// found.
+// Block returns the block the notebook holds under id: a page, or a block a page
+// holds, at any depth. An empty id is never found.
 func (v NotebookView) Block(id string) (domain.SieveBlock, bool) {
 	if id == "" {
 		return domain.SieveBlock{}, false
 	}
-	for _, page := range v.Pages {
-		if page.ID == id {
-			return page, true
-		}
+	if found, _ := GlobalRegistry().Find(v.Pages, id); found != nil {
+		return *found, true
 	}
 	return domain.SieveBlock{}, false
 }

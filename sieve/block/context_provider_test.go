@@ -1,6 +1,7 @@
 package block
 
 import (
+	"fmt"
 	"testing"
 
 	"sieve/sieve/domain"
@@ -89,5 +90,53 @@ func TestBuildContextForID_WholeOfAChatOrNotebookAddsNothing(t *testing.T) {
 		if got, want := MergeContexts([]AIContext{whole, own}).String(), own.String(); got != want {
 			t.Errorf("%T: merged %q, want the block's own %q", view, got, want)
 		}
+	}
+}
+
+// A child is found by its id in every container's view, as a top-level block
+// is, and its context is the child's own. An id the
+// container holds nowhere is not found and gives no context. A chat's batch is
+// of exchanges alone: a child is no exchange.
+func TestBuildContextForID_AChildIsFoundInEveryView(t *testing.T) {
+	registerParentKind(t, "fk-parent")
+	RegisterProcessor(&mockContextProcessor{FencedDeserializer: FencedDeserializer{Kind: "test-child-kind"},
+		buildFn: func(b domain.SieveBlock) string { return "child says " + b.StringAttr("words") }})
+	defer UnregisterProcessor("test-child-kind")
+	const (
+		container = "0195f3a0-0000-7000-8000-000000000003"
+		childID   = "0195f3a0-0000-7000-8000-0000000000c1"
+		nowhere   = "0195f3a0-0000-7000-8000-0000000000c2"
+	)
+	held := func() []domain.SieveBlock {
+		return []domain.SieveBlock{parentBlock("fk-parent",
+			element("test-child-kind", map[string]interface{}{"id": childID, "words": "hello"}))}
+	}
+
+	for _, view := range []ContainerView{
+		DocView{ContainerAddressing: ContainerAddressing{UUID: container}, Blocks: held()},
+		NewChatView(container, held()),
+		NewNotebookView(container, "", "", held()),
+	} {
+		t.Run(fmt.Sprintf("%T", view), func(t *testing.T) {
+			if b, ok := view.Block(childID); !ok || b.ID != childID || b.StringAttr("words") != "hello" {
+				t.Errorf("Block(child) = %+v, %v", b, ok)
+			}
+			ctx := BuildContextForID(childID, view, map[string]bool{}, nil)
+			if ctx.Content != "child says hello" || ctx.Kind != "test-child-kind" {
+				t.Errorf("context = %+v, want the child's own", ctx)
+			}
+			if _, ok := view.Block(nowhere); ok {
+				t.Error("an id held nowhere was found")
+			}
+			if ctx := BuildContextForID(nowhere, view, map[string]bool{}, nil); !ctx.IsEmpty() {
+				t.Errorf("an id held nowhere gave %+v", ctx)
+			}
+			if batch := view.Batch(childID); len(batch) > 1 {
+				t.Errorf("Batch(child) = %v", batch)
+			}
+		})
+	}
+	if batch := NewChatView(container, held()).Batch(childID); batch != nil {
+		t.Errorf("a chat batched a child: %v", batch)
 	}
 }

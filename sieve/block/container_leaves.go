@@ -12,7 +12,9 @@ import (
 
 // ContainerLeaves answers what inside one container is named {leaf}, for every
 // leaf the grammar admits: a block uuid, a block's declared alias, or an asset
-// key; and it describes the container itself (ContainerNode).
+// key; and it describes the container itself (ContainerNode). A block is any
+// block the container holds, at any depth: a child is named by its own id, with
+// no segment naming the block that holds it.
 //
 // The answer is always a LOOKUP, never an inference from the leaf string — the
 // three vocabularies are not distinguishable by shape, so each index is offered
@@ -25,8 +27,9 @@ type ContainerLeaves struct {
 }
 
 // NewContainerLeaves indexes the container addr names for leaf lookup: owner is
-// its storable, whose assets are its asset leaves, and blocks are the blocks a
-// leaf may name, in the container's order. blocks must be the content the
+// its storable, whose assets are its asset leaves, and blocks are the container's
+// top-level blocks, in its order, which with their children at any depth are the
+// blocks a leaf may name. blocks must be the content the
 // ADDRESS names — live, or the snapshot it pins — so a pinned leaf reads out of
 // the frozen content. A block is described through the global registry.
 func NewContainerLeaves(addr domain.Address, owner store.MetaStorable, blocks []domain.SieveBlock) *ContainerLeaves {
@@ -41,8 +44,8 @@ func NewContainerLeaves(addr domain.Address, owner store.MetaStorable, blocks []
 // folded id hit outranks an exact alias hit, and either outranks an asset key.
 // Case-forgiveness rescues a miss; it must never re-rank the vocabularies.
 func (c *ContainerLeaves) Resolve() (domain.NodeDescriptor, error) {
-	if blk, ok := c.blockNamed(c.addr.Leaf); ok {
-		return c.BlockNode(blk), nil
+	if blk, holder, ok := c.blockNamed(c.addr.Leaf); ok {
+		return c.BlockNode(blk, holder), nil
 	}
 	if asset, ok := c.assetNamed(c.addr.Leaf); ok {
 		return c.assetNode(asset), nil
@@ -50,37 +53,47 @@ func (c *ContainerLeaves) Resolve() (domain.NodeDescriptor, error) {
 	return domain.NodeDescriptor{}, fmt.Errorf("%w: %s", domain.ErrNodeNotFound, c.addr.String())
 }
 
-// blockNamed finds the block a leaf names — by primary id first, by declared
-// alias second. Both lookups fold case (ids through ident.Canonical), with an
-// exact match beating a folded one within each. The two lookups are ordered,
-// not merged: an exact alias hit does not outrank a folded id hit.
-func (c *ContainerLeaves) blockNamed(leaf string) (domain.SieveBlock, bool) {
-	var foldedID, exactAlias, foldedAlias *domain.SieveBlock
+// blockNamed finds the block a leaf names, among every block the container
+// holds at any depth (Registry.Walk) — by primary id first, by declared alias
+// second — and the id of the block that holds it, "" for a top-level block. Both
+// lookups fold case (ids through ident.Canonical), with an exact match beating a
+// folded one within each, and the first in Walk's order winning a tie. The two
+// lookups are ordered, not merged: an exact alias hit does not outrank a folded
+// id hit.
+func (c *ContainerLeaves) blockNamed(leaf string) (blk domain.SieveBlock, holder string, ok bool) {
+	type hit struct {
+		blk    domain.SieveBlock
+		holder string
+	}
+	var foldedID, exactAlias, foldedAlias *hit
 	canonical := ident.Canonical(leaf)
-	for i := range c.blocks {
-		b := &c.blocks[i]
+	for b, holders := range c.registry.Walk(c.blocks) {
+		heldBy := ""
+		if len(holders) > 0 {
+			heldBy = holders[len(holders)-1].ID
+		}
 		if b.ID == leaf {
-			return *b, true
+			return *b, heldBy, true
 		}
 		if foldedID == nil && ident.Canonical(b.ID) == canonical {
-			foldedID = b
+			foldedID = &hit{*b, heldBy}
 		}
 		for _, alias := range b.Aliases {
 			if alias == leaf {
 				if exactAlias == nil {
-					exactAlias = b
+					exactAlias = &hit{*b, heldBy}
 				}
 			} else if foldedAlias == nil && strings.EqualFold(alias, leaf) {
-				foldedAlias = b
+				foldedAlias = &hit{*b, heldBy}
 			}
 		}
 	}
-	for _, hit := range []*domain.SieveBlock{foldedID, exactAlias, foldedAlias} {
-		if hit != nil {
-			return *hit, true
+	for _, h := range []*hit{foldedID, exactAlias, foldedAlias} {
+		if h != nil {
+			return h.blk, h.holder, true
 		}
 	}
-	return domain.SieveBlock{}, false
+	return domain.SieveBlock{}, "", false
 }
 
 // assetNamed finds the asset a leaf names by its full key — the filename,
@@ -177,18 +190,25 @@ func (c *ContainerLeaves) assetList(assets []store.AssetStorable) []domain.NodeA
 }
 
 // BlockNode projects a block into the kind-agnostic descriptor shape, at the
-// leaf of its id. Body is the block's markdown representation, not its on-disk
+// leaf of its id. holder is the id of the block that holds b, "" when b is a
+// top-level block; a held block's node names its holder by its address, pin and
+// all (HeldBy). Body is the block's markdown representation, not its on-disk
 // Serialize form, which wraps every kind in fenced YAML. A kind with no
 // registered processor contributes an empty body. Assets are the container's
 // assets the block holds, its children's included, listed as AssetList lists
 // them; what each is for is the kind's to say, not the list's.
-func (c *ContainerLeaves) BlockNode(b domain.SieveBlock) domain.NodeDescriptor {
+func (c *ContainerLeaves) BlockNode(b domain.SieveBlock, holder string) domain.NodeDescriptor {
 	body := ""
 	if p := c.registry.Get(b.Kind); p != nil {
 		body = p.MarkdownRepresentation(b, c.addr.Container)
 	}
+	heldBy := ""
+	if holder != "" {
+		heldBy = c.leafURI(holder)
+	}
 	return domain.NodeDescriptor{
 		URI:     c.leafURI(b.ID),
+		HeldBy:  heldBy,
 		ID:      b.ID,
 		Kind:    b.Kind,
 		Title:   strings.TrimSpace(b.StringAttr("title")),

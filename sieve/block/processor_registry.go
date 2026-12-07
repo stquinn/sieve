@@ -93,8 +93,8 @@ func (e ContentEntry) SieveAttrs() (kind string, attrs map[string]interface{}, o
 // NestedParentID reports the id of the composite block this source was rendered
 // inside, when the entry came from a sub-element nested in another sieve block (the
 // frontend stamps Context["parentId"]). ok is false for a top-level source. A nested
-// source has no addressable id of its own — only the parent's — so it can never be
-// replaced in place; see SupportedActions.asAdditive.
+// source is never replaced in place: what a person does to a child is done
+// through the block hosting it; see SupportedActions.asAdditive.
 func (e ContentEntry) NestedParentID() (string, bool) {
 	if e.Context == nil {
 		return "", false
@@ -876,9 +876,10 @@ func MaterialiseEntries(uuid string, entries []ContentEntry) []ContentEntry {
 }
 
 // BlockParent is the optional capability a processor implements when its block's
-// payload holds child blocks — elements, which live inside the parent and
-// nowhere else. Implementing it IS the has-children predicate: a caller asks
-// GetProcessor(kind).(BlockParent) rather than naming the kinds that nest.
+// payload holds child blocks — elements, stored inside the parent and not in the
+// container's top-level order, each a block addressed by its own id. Implementing
+// it IS the has-children predicate: a caller asks GetProcessor(kind).(BlockParent)
+// rather than naming the kinds that nest.
 //
 // Children returns the parent's elements in order. Each carries ITS OWN attrs
 // map — the one stored inside the parent's payload — so an attr written through
