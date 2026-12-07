@@ -281,7 +281,7 @@ describe('DiagramRenderer (Phase 2 pilot — bare-page DoD)', () => {
   it('the title field pushes a trimmed title once on change, and an unchanged title pushes nothing', () => {
     /** @type {{id: string, patch: object}[]} */
     const pushes = []
-    const provider = { requestSetBlock: (id, patch) => { pushes.push({ id, patch }) }, getBlock: () => null }
+    const provider = { requestSetBlock: (id, patch) => { pushes.push({ id, patch }) }, getBlock: () => null, getUuid: () => 'doc-uuid' }
     const renderer = new DiagramRenderer(blk({ id: 'di-t', source: 'A->B', diagramType: 'mermaid', mode: 'edit', title: 'Old' }), provider)
     const dom = renderer.render()
     const input = /** @type {HTMLInputElement} */ (dom.querySelector('input.diagram-block__title-input'))
@@ -522,6 +522,19 @@ describe('DiagramRenderer — plantuml passive display branch', () => {
     vi.stubGlobal('fetch', () => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(text) }))
   }
   const NOW = () => new Date().toISOString()
+
+  // A plantuml render is the backend's: it re-renders what a theme change puts
+  // out of date, so the client sends nothing back.
+  it('a theme change pushes nothing for a rendered plantuml block', () => {
+    stubFetch('<svg></svg>')
+    /** @type {{id: string, patch: object}[]} */
+    const pushes = []
+    const provider = { requestSetBlock: (id, patch) => { pushes.push({ id, patch }) }, getBlock: () => null, getUuid: () => 'doc-uuid' }
+    const renderer = new DiagramRenderer(blk({ id: 'di-t', source: '@startuml\nA->B\n@enduml', diagramType: 'plantuml', mode: 'render', status: 'COMPLETE', svgAsset: 'sieve://doc-uuid/di-t.svg', createdAt: NOW() }), provider)
+    document.body.appendChild(renderer.render())
+    document.dispatchEvent(new Event('settings:changed'))
+    expect(pushes).toEqual([])
+  })
 
   it('PENDING shows the job-status spinner (no fetch, no error card)', () => {
     const { dom } = mount({ id: 'di-p', source: '@startuml\nA->B\n@enduml', diagramType: 'plantuml', mode: 'render', status: 'PENDING', createdAt: NOW() })

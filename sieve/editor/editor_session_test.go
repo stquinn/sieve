@@ -1436,3 +1436,169 @@ func TestSessions_CloseAllEndsEveryHold(t *testing.T) {
 		})
 	}
 }
+
+// datedHolders are the places a block whose result can fall out of date is held: at the top of a
+// document, in the answer of a document's ai-block, and in the answer of a chat's exchange. Each
+// stores, closed, a container holding el there, and answers the container's uuid and the id of the
+// top-level block el's changes are told to the client as.
+var datedHolders = []struct {
+	name  string
+	store func(t *testing.T, es *EditorService, ds *services.DocumentService, chats *services.ChatService, el domain.SieveBlock) (uuid, holder string)
+}{
+	{"at the top of a document", func(t *testing.T, es *EditorService, ds *services.DocumentService, _ *services.ChatService, el domain.SieveBlock) (string, string) {
+		uuid := openNewDocument(t, es, ds)
+		if _, _, err := es.createBlockWithID(uuid, el.Kind, el.ID, map[string]interface{}{"status": block.BlockStatusComplete}, nil, block.AppendIndex); err != nil {
+			t.Fatalf("createBlockWithID: %v", err)
+		}
+		closeWith(t, es, uuid, el)
+		return uuid, el.ID
+	}},
+	{"in the answer of a document's ai-block", func(t *testing.T, es *EditorService, ds *services.DocumentService, _ *services.ChatService, el domain.SieveBlock) (string, string) {
+		block.RegisterProcessor(answeringHost{&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"}}})
+		uuid := openNewDocument(t, es, ds)
+		host := domain.NewSieveBlock("mock-ask", "", map[string]interface{}{"status": block.BlockStatusComplete})
+		host.SetElements(block.AnswerAttr, domain.Elements{el})
+		id, _, err := es.CreateBlock(uuid, host.Kind, host.Attrs, block.AppendIndex)
+		if err != nil {
+			t.Fatalf("CreateBlock: %v", err)
+		}
+		closeWith(t, es, uuid, el)
+		return uuid, id
+	}},
+	{"in the answer of a chat's exchange", func(t *testing.T, _ *EditorService, _ *services.DocumentService, chats *services.ChatService, el domain.SieveBlock) (string, string) {
+		block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
+		exchange := answeredExchange("Draw it.", "")
+		exchange.SetElements(block.AnswerAttr, domain.Elements{el})
+		c, err := chats.Create("")
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		c.SetExchanges([]domain.SieveBlock{exchange})
+		if _, err := chats.Save(c); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+		return c.UUID(), exchange.ID
+	}},
+}
+
+// openNewDocument stores a new document and opens it.
+func openNewDocument(t *testing.T, es *EditorService, ds *services.DocumentService) string {
+	t.Helper()
+	doc, err := ds.New()
+	if err == nil {
+		doc, err = ds.Save(doc)
+	}
+	if err != nil {
+		t.Fatalf("storing a document: %v", err)
+	}
+	if err := es.Open(doc.UUID()); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	return doc.UUID()
+}
+
+// closeWith writes el's attrs over the block of open document uuid it names, with no job
+// dispatched, and closes the document.
+func closeWith(t *testing.T, es *EditorService, uuid string, el domain.SieveBlock) {
+	t.Helper()
+	_, jobs, err := es.jobsOf(uuid)
+	if err != nil {
+		t.Fatalf("jobsOf: %v", err)
+	}
+	if !jobs.PatchBlock(el) {
+		t.Fatalf("the document holds no block %s", el.ID)
+	}
+	es.Close(uuid)
+}
+
+// A container's jobs are brought up to date when it is opened and, while it is open, when settings
+// are saved, wherever the block is held: a block whose kind reports it out of date is run again,
+// and one left PENDING is run, once; one up to date is not. Its run is told to the client as the
+// top-level block that is it or holds it. A container closed when settings are saved is brought up
+// to date when it is next opened.
+func TestSessions_BringTheirJobsUpToDate(t *testing.T) {
+	open := func(t *testing.T, es *EditorService, _ *datedKind, uuid string) {
+		if err := es.Open(uuid); err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+	}
+	for _, holder := range datedHolders {
+		for _, tc := range []struct {
+			name    string
+			status  string // the block's status as stored
+			madeFor string // what its result was made for, as stored
+			then    func(t *testing.T, es *EditorService, k *datedKind, uuid string)
+			runs    int
+			madeNow string // what its result is made for at the end
+		}{
+			{"up to date, opened", block.BlockStatusComplete, "one", open, 0, "one"},
+			{"out of date, opened", block.BlockStatusComplete, "old", open, 1, "one"},
+			{"left PENDING, opened", block.BlockStatusPending, "one", open, 1, "one"},
+			{"out of date and PENDING, opened", block.BlockStatusPending, "old", open, 1, "one"},
+			{"put out of date while open, settings saved", block.BlockStatusComplete, "one",
+				func(t *testing.T, es *EditorService, k *datedKind, uuid string) {
+					open(t, es, k, uuid)
+					es.WaitForJobs()
+					k.publish("two")
+					es.UpdateOpenJobs()
+				}, 1, "two"},
+			{"put out of date while closed, settings saved, then opened", block.BlockStatusComplete, "one",
+				func(t *testing.T, es *EditorService, k *datedKind, uuid string) {
+					k.publish("two")
+					es.UpdateOpenJobs()
+					es.WaitForJobs()
+					if runs := k.ran(); runs != 0 {
+						t.Errorf("a closed container's job ran %d times when settings were saved", runs)
+					}
+					open(t, es, k, uuid)
+				}, 1, "two"},
+		} {
+			t.Run(holder.name+", "+tc.name, func(t *testing.T) {
+				resetRegistry()
+				t.Cleanup(resetRegistry)
+				chats, notebooks, ds, fs := newTestChats(t)
+				es := newTestEditorOver(fs, ds, chats, notebooks, 0)
+				t.Cleanup(es.CloseAll)
+				k := registerDatedKind()
+				el := domain.NewSieveBlock("dated", "", map[string]interface{}{
+					"status": tc.status, "madeFor": tc.madeFor, "createdAt": time.Now().UTC().Format(time.RFC3339)})
+				uuid, holderID := holder.store(t, es, ds, chats, el)
+
+				var toldMu sync.Mutex
+				var told []string
+				es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, _ map[string]interface{}) {
+					toldMu.Lock()
+					defer toldMu.Unlock()
+					told = append(told, id)
+				}})
+				tc.then(t, es, k, uuid)
+				es.WaitForJobs()
+
+				if runs := k.ran(); runs != tc.runs {
+					t.Errorf("its job ran %d times, want %d", runs, tc.runs)
+				}
+				blocks, err := es.Blocks(uuid)
+				if err != nil {
+					t.Fatalf("Blocks: %v", err)
+				}
+				blk, _ := block.GlobalRegistry().Find(blocks, el.ID)
+				if blk == nil {
+					t.Fatalf("the container holds no block %s", el.ID)
+				}
+				if blk.StringAttr("madeFor") != tc.madeNow || blk.Status() != block.BlockStatusComplete {
+					t.Errorf("the block holds %v, want made for %q, COMPLETE", blk.Attrs, tc.madeNow)
+				}
+				toldMu.Lock()
+				defer toldMu.Unlock()
+				if (len(told) > 0) != (tc.runs > 0) {
+					t.Errorf("the client was told %v; want told of a run, and only of one", told)
+				}
+				for _, id := range told {
+					if id != holderID {
+						t.Errorf("the client was told of %s, want only %s", id, holderID)
+					}
+				}
+			})
+		}
+	}
+}

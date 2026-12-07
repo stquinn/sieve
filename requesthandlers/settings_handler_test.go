@@ -478,6 +478,116 @@ func TestSettingsSaveRoute_PersistsTheSettleTimesAndShowsThemBack(t *testing.T) 
 	}
 }
 
+// settingsReader is a kind whose result is made for a reading of the settings in force
+// (block.OutOfDate): a block is out of date when its madeFor attr is not the reading, and its job
+// makes it for the reading.
+type settingsReader struct {
+	block.FencedSerializer
+	block.FencedDeserializer
+	state *services.StateService
+}
+
+// reading is what a settingsReader block's result is made for under settings.
+func (settingsReader) reading(settings domain.Settings) string {
+	return settings.Theme + " at " + settings.LookAndFeel.EditorScale
+}
+
+func (k settingsReader) OutOfDate(b domain.SieveBlock) bool {
+	return b.StringAttr("madeFor") != k.reading(k.state.LoadSettings())
+}
+
+func (k settingsReader) DescribeJob(block.JobContext) *block.ProcessorJob {
+	made := k.reading(k.state.LoadSettings())
+	return &block.ProcessorJob{Label: "Reading the settings…", Apply: func(_ any, b *domain.SieveBlock) {
+		b.Attrs["madeFor"], b.Attrs["status"] = made, block.BlockStatusComplete
+	}}
+}
+
+func (k settingsReader) Kind() string { return k.FencedDeserializer.Kind }
+func (settingsReader) InitAttrs(id string, o map[string]interface{}) map[string]interface{} {
+	o["id"] = id
+	return o
+}
+func (settingsReader) IsSupportedContent([]block.ContentEntry) block.SupportedActions {
+	return block.SupportedActions{}
+}
+func (settingsReader) Transform([]block.ContentEntry, string, string, block.Action) map[string]any {
+	return nil
+}
+func (settingsReader) OnChange(*domain.SieveBlock) {}
+func (settingsReader) Mode() block.BlockMode       { return block.BlockModeBlock }
+func (settingsReader) BuildContext(domain.SieveBlock, block.ContainerView, map[string]bool) block.AIContext {
+	return block.AIContext{}
+}
+func (settingsReader) MarkdownRepresentation(domain.SieveBlock, string) string { return "" }
+
+// Each route that saves settings brings the jobs of every open container up to date, so a block
+// whose result the save put out of date is run again under the settings saved.
+func TestSettingsSaveRoutes_BringOpenJobsUpToDate(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		save func(t *testing.T, h *SettingsHandler)
+	}{
+		{"the settings panel", func(t *testing.T, h *SettingsHandler) {
+			postSettings(t, h, url.Values{"theme": {"another-theme"}})
+		}},
+		{"the editor font step", func(t *testing.T, h *SettingsHandler) {
+			r := chi.NewRouter()
+			h.RegisterPaths(r)
+			srv := httptest.NewServer(r)
+			t.Cleanup(srv.Close)
+			resp, err := http.Post(srv.URL+"/api/settings/editor-scale/step?dir=up", "", nil)
+			if err != nil {
+				t.Fatalf("POST editor-scale/step: %v", err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusNoContent {
+				t.Fatalf("status = %d, want 204", resp.StatusCode)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := newTestSettingsHandler(t)
+			sp := h.ServiceProvider
+			reader := settingsReader{FencedDeserializer: block.FencedDeserializer{Kind: "settings-reader"}, state: sp.State}
+			block.RegisterProcessor(reader)
+			t.Cleanup(func() { block.UnregisterProcessor(reader.Kind()) })
+			rig := newContainerRig(t, sp.Store, time.Hour)
+			sp.Editor = rig.es
+			doc, err := rig.ds.New()
+			if err == nil {
+				doc, err = rig.ds.Save(doc)
+			}
+			if err != nil {
+				t.Fatalf("storing a document: %v", err)
+			}
+			if err := sp.Editor.Open(doc.UUID()); err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			before := reader.reading(sp.State.LoadSettings())
+			id, _, err := sp.Editor.CreateBlock(doc.UUID(), reader.Kind(), map[string]interface{}{"status": block.BlockStatusComplete, "madeFor": before}, block.AppendIndex)
+			if err != nil {
+				t.Fatalf("CreateBlock: %v", err)
+			}
+
+			tc.save(t, h)
+			sp.Editor.WaitForJobs()
+
+			after := reader.reading(sp.State.LoadSettings())
+			if after == before {
+				t.Fatalf("the save left the reading %q as it was", after)
+			}
+			blocks, err := sp.Editor.Blocks(doc.UUID())
+			if err != nil {
+				t.Fatalf("Blocks: %v", err)
+			}
+			if blk, _ := block.GlobalRegistry().Find(blocks, id); blk == nil || blk.StringAttr("madeFor") != after {
+				t.Errorf("the block holds %v, want it made for %q", blk, after)
+			}
+		})
+	}
+}
+
 // The Notebooks tab's auto-transcribe checkbox: its hidden "off" alone turns the setting off, with
 // the checkbox's "on" after it turns it on, a form without the field leaves it as it was, and the
 // view shows the checkbox ticked exactly when the setting is on. A settings file without the key

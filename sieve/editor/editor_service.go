@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -467,15 +468,15 @@ const dispatchedStuckThreshold = 10 * time.Minute
 // nobody holds it: a shadow for a document, a session for a chat, a notebook or
 // another node. It is idempotent: a person who holds the session already takes
 // no second hold. Whenever the person's hold is new, whether the session was
-// loaded for it or is one work holds, the session's stuck jobs are recovered
-// (session.recoverJobs).
+// loaded for it or is one work holds, the session's jobs are brought up to date
+// (session.updateJobs).
 func (es *EditorService) Open(uuid string) error {
 	h, took, err := es.hold(uuid, true)
 	if err != nil {
 		return err
 	}
 	if took {
-		h.s.recoverJobs(es)
+		h.s.updateJobs(es)
 	}
 	return nil
 }
@@ -842,30 +843,52 @@ func (es *EditorService) AssetHolder(uuid, key string) (string, bool, error) {
 	return "", false, nil
 }
 
-// resetStuckDispatched resets to PENDING every DISPATCHED block of container uuid
-// dispatched longer ago than threshold whose run this process is not running,
-// and runs their jobs again (DispatchJobIfNeeded). The survey takes its turn
-// with the claims of uuid's runs (lifecycles), so a block a claim has marked
+// updateJobs brings the jobs of container uuid up to date (JobHolder.UpdateJobs:
+// stuck blocks made PENDING again, blocks out of date armed, each as uuid's
+// container allows) and dispatches every block it finds due, in order
+// (DispatchJobIfNeeded), which tells the client of each as the top-level block
+// that is it or holds it. A block is stuck once DISPATCHED longer ago than
+// threshold with no run this process is running. The survey takes its turn with
+// the claims of uuid's runs (lifecycles), so a block a claim has marked
 // DISPATCHED is never seen before its run is recorded.
-func (es *EditorService) resetStuckDispatched(uuid string, jobs block.JobHolder, threshold time.Duration) {
+func (es *EditorService) updateJobs(uuid string, jobs block.JobHolder, threshold time.Duration) {
 	unlock := es.lifecycles.lock(uuid)
-	stuck := jobs.ResetStuckDispatched(threshold, es.runs.has)
+	due := jobs.UpdateJobs(threshold, es.runs.has)
 	unlock()
-	for _, id := range stuck {
-		logger.Info("editor: resetting stuck DISPATCHED block", "uuid", uuid, "block", id)
+	for _, id := range due {
+		logger.Info("editor: dispatching a job found due", "uuid", uuid, "block", id)
 		es.DispatchJobIfNeeded(uuid, id)
 	}
 }
 
-// RecoverJobs recovers the stuck jobs of container uuid, open or not: every
-// block DISPATCHED whose run this process is not running is made PENDING and
-// its job run again. The container is held while its jobs are claimed
-// (holding). A container that holds no jobs recovers none.
+// RecoverJobs brings the jobs of container uuid up to date, open or not
+// (session.updateJobs): a block left DISPATCHED with no run behind it runs
+// again. The container is held while its jobs are claimed (holding). A
+// container that holds no jobs has none to bring up to date.
 func (es *EditorService) RecoverJobs(uuid string) {
-	if err := es.holding(uuid, func(_ session, jobs block.JobHolder) {
-		es.resetStuckDispatched(uuid, jobs, 0)
+	if err := es.holding(uuid, func(s session, _ block.JobHolder) {
+		s.updateJobs(es)
 	}); err != nil {
 		logger.Warn("editor: recovering a container's jobs", "uuid", uuid, "err", err)
+	}
+}
+
+// UpdateOpenJobs brings the jobs of every container open now up to date
+// (session.updateJobs), for a change outside any block that a kind's result
+// depends on, such as the theme: a block whose result it has put out of date
+// is run again. A container not open now is brought up to date when it is next
+// opened.
+func (es *EditorService) UpdateOpenJobs() {
+	es.mu.RLock()
+	uuids := slices.Collect(maps.Keys(es.sessions))
+	es.mu.RUnlock()
+	for _, uuid := range uuids {
+		h, _ := es.join(uuid, false)
+		if h == nil {
+			continue
+		}
+		h.s.updateJobs(es)
+		es.release(h, false)
 	}
 }
 

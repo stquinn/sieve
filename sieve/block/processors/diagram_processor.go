@@ -190,19 +190,12 @@ func (p *DiagramProcessor) stripRenderState(attrs map[string]interface{}) map[st
 	return attrs
 }
 
-// OnChange re-arms a block that just became stale outside creation — the engine
-// switch mermaid→plantuml, an edit-mode source edit followed by a flip back to
-// render, or a theme change invalidating the renderedHash — none of which pass
-// through InitAttrs. DescribeJob only ever runs once a job is already dispatched
-// (BlockStatusPending -> DISPATCHED in DispatchJobIfNeeded), so without this hook
-// a post-creation transition into "needs a render" never gets the PENDING status
-// that makes DispatchJobIfNeeded claim it, and the block sits COMPLETE with a
-// stale asset forever. This is the ONLY place the renderedHash cache gates
-// anything — see needsRender and DescribeJob's doc comments. Never clobbers a
-// job already PENDING or in flight (DISPATCHED) — this only arms an idle stale
-// block.
+// OnChange arms a block whose attrs were just written and whose render does not
+// match them (unrendered) — an engine switch to plantuml, or a source edited in edit
+// mode and flipped back to render — by making it PENDING, so that its render job
+// is claimed. A block already PENDING or DISPATCHED is left as it is.
 func (p *DiagramProcessor) OnChange(blk *domain.SieveBlock) {
-	if !p.needsRender(*blk) {
+	if !p.unrendered(*blk) {
 		return
 	}
 	switch blk.Status() {
@@ -216,8 +209,8 @@ func (p *DiagramProcessor) OnChange(blk *domain.SieveBlock) {
 
 // isRenderable is the shared eligibility predicate for a plantuml render: the
 // engine is plantuml, there is a non-empty source, and the block is showing the
-// render surface (not mid-edit). It says nothing about staleness — that is
-// needsRender's job, layered on top for the ARMING decision only.
+// render surface (not mid-edit). It says nothing about staleness; that is
+// unrendered's.
 func (p *DiagramProcessor) isRenderable(blk domain.SieveBlock) bool {
 	if dt, _ := blk.Attrs["diagramType"].(string); dt != "plantuml" {
 		return false // mermaid renders client-side
@@ -230,12 +223,24 @@ func (p *DiagramProcessor) isRenderable(blk domain.SieveBlock) bool {
 	return mode == "render" // editing syncs source but must not dispatch
 }
 
-// needsRender is the ARMING predicate used exclusively by OnChange: true when a
-// renderable plantuml block's effective-source hash no longer matches its last
-// render. This is where the no-redundant-render guarantee lives — nothing arms
-// PENDING for an unchanged hash, so DescribeJob never needs to re-check it (see
-// DescribeJob's doc comment).
-func (p *DiagramProcessor) needsRender(blk domain.SieveBlock) bool {
+// OutOfDate reports whether blk's finished render is no longer what a render
+// would make of it now (unrendered). A block whose last render failed has no
+// finished render and is never out of date: it is rendered again when its source
+// is written (OnChange) or a person asks (retry), not each time its container is
+// brought up to date.
+func (p *DiagramProcessor) OutOfDate(blk domain.SieveBlock) bool {
+	switch blk.Status() {
+	case block.BlockStatusError, block.BlockStatusTimeout:
+		return false
+	}
+	return p.unrendered(blk)
+}
+
+// unrendered reports whether blk is a renderable plantuml block (isRenderable)
+// whose source, under the theme in force now (effectiveSource), does not hash to
+// its renderedHash. Nothing arms a render for an unchanged hash, so DescribeJob
+// never checks it.
+func (p *DiagramProcessor) unrendered(blk domain.SieveBlock) bool {
 	if !p.isRenderable(blk) {
 		return false
 	}
@@ -257,9 +262,9 @@ func (p *DiagramProcessor) BuildContext(blk domain.SieveBlock, doc block.Contain
 // renderable (mode == "render" AND non-empty source) — deliberately WITHOUT
 // re-checking the renderedHash cache. DescribeJob only ever runs after an
 // explicit claim (PENDING -> DISPATCHED in DispatchJobIfNeeded), and a claim is
-// always intentional: either OnChange armed a genuinely stale block, or the user
-// hit replay, which means "re-render regardless of the cache". The
-// no-redundant-render guarantee lives entirely in OnChange (nothing arms PENDING
+// always intentional: either a block whose render did not match (unrendered) was armed, or the
+// user hit replay, which means "re-render regardless of the cache". The
+// no-redundant-render guarantee lives entirely in unrendered (nothing arms PENDING
 // when the hash already matches) — if DescribeJob repeated that check here, a
 // claimed hash-matching block (the replay case) would return nil and RunJob's
 // nil-job early-return would leave the block wedged in DISPATCHED forever, since

@@ -160,6 +160,13 @@ func (r Registry) AdmitJob(container string, b domain.SieveBlock) error {
 	return nil
 }
 
+// OutOfDate reports whether b's result is out of date now (OutOfDate); a block
+// of a kind that is no OutOfDate never is.
+func (r Registry) OutOfDate(b domain.SieveBlock) bool {
+	dated, ok := r.Get(b.Kind).(OutOfDate)
+	return ok && dated.OutOfDate(b)
+}
+
 // PlacesHeldAssets reports whether a placement of an asset b holds is built
 // from b's own sieve view (see HeldAssetPlacer).
 func (r Registry) PlacesHeldAssets(b domain.SieveBlock) bool {

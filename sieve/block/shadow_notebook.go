@@ -218,9 +218,12 @@ func (s *ShadowNotebook) AppendElement(id, key string, el domain.SieveBlock, sta
 	return blk, nil
 }
 
-// ResetStuckDispatched resets stuck blocks as LiveBlocks.ResetStuckDispatched
-// does, each reset kept to be stored.
-func (s *ShadowNotebook) ResetStuckDispatched(threshold time.Duration, running func(id string) bool) []string {
+// UpdateJobs makes every stuck block PENDING again (LiveBlocks.stuck), each
+// reset kept to be stored, and returns their ids. It does no more than that:
+// only a page's job runs in a notebook, never an element's, and a page's
+// transcription is run when PageTranscripts asks for it, so neither an
+// out-of-date element nor a page left PENDING is due here.
+func (s *ShadowNotebook) UpdateJobs(threshold time.Duration, running func(id string) bool) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	stuck := s.resetStuck(threshold, running)

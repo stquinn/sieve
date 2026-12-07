@@ -257,42 +257,70 @@ func (l *LiveBlocks) appendElement(id, key string, el domain.SieveBlock, startOv
 	return b.Clone(), nil
 }
 
-// ResetStuckDispatched flips every DISPATCHED block — top-level or an element of
-// one — dispatched longer ago than threshold back to PENDING, unless running
-// (which may be nil) reports its job still runs in this process. A block is
-// measured from its dispatchedAt when it has one, so time spent queued does not
-// count, otherwise from its createdAt; a block with neither is stuck. It returns
-// their ids, so the caller can re-queue their jobs. Used on (re)open to recover
-// jobs stranded by a crash/restart.
-func (l *LiveBlocks) ResetStuckDispatched(threshold time.Duration, running func(id string) bool) []string {
+// UpdateJobs brings the job of every block of the list up to date, top-level
+// blocks and their elements at any depth, in one walk under the lock
+// (Registry.Walk), and returns the ids of the blocks whose jobs are now due, in
+// the walk's order:
+//
+//   - a stuck block (stuck) is made PENDING again;
+//   - a block neither PENDING nor DISPATCHED whose kind reports it out of date
+//     (Registry.OutOfDate) is made PENDING as Requeue makes it;
+//   - every block PENDING after that is due, whether it was made so here or was
+//     left PENDING with no run.
+//
+// Nothing is claimed: the caller claims each due block's run. Used when a
+// container is opened, and when something outside its blocks that a kind's
+// result depends on has changed.
+func (l *LiveBlocks) UpdateJobs(threshold time.Duration, running func(id string) bool) []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.resetStuck(threshold, running)
-}
-
-// resetStuck is ResetStuckDispatched. Caller holds l.mu.
-func (l *LiveBlocks) resetStuck(threshold time.Duration, running func(id string) bool) []string {
-	var stuck []string
-	for blk := range GlobalRegistry().Walk(l.Blocks) {
-		if blk.Status() != BlockStatusDispatched || (running != nil && running(blk.ID)) {
-			continue
-		}
-		since := blk.StringAttr(DispatchedAtAttr)
-		if since == "" {
-			since = blk.StringAttr("createdAt")
-		}
-		stale := since == ""
-		if !stale {
-			if t, err := time.Parse(time.RFC3339, since); err == nil && time.Since(t) > threshold {
-				stale = true
-			}
-		}
-		if stale {
+	registry := GlobalRegistry()
+	var due []string
+	for blk := range registry.Walk(l.Blocks) {
+		switch status := blk.Status(); {
+		case l.stuck(blk, threshold, running):
 			blk.Attrs["status"] = BlockStatusPending
-			stuck = append(stuck, blk.ID)
+		case status != BlockStatusPending && status != BlockStatusDispatched && registry.OutOfDate(*blk):
+			blk.Merge(l.requeued(blk.ID))
+		}
+		if blk.Status() == BlockStatusPending {
+			due = append(due, blk.ID)
 		}
 	}
-	return stuck
+	return due
+}
+
+// resetStuck makes every stuck block of the list (stuck), top-level or an
+// element at any depth, PENDING again, and returns their ids. Caller holds l.mu.
+func (l *LiveBlocks) resetStuck(threshold time.Duration, running func(id string) bool) []string {
+	var reset []string
+	for blk := range GlobalRegistry().Walk(l.Blocks) {
+		if l.stuck(blk, threshold, running) {
+			blk.Attrs["status"] = BlockStatusPending
+			reset = append(reset, blk.ID)
+		}
+	}
+	return reset
+}
+
+// stuck reports whether blk is DISPATCHED with no run behind it: dispatched
+// longer ago than threshold, and not reported still running in this process by
+// running (which may be nil). A block is measured from its dispatchedAt when it
+// has one, so time spent queued does not count, otherwise from its createdAt; a
+// block with neither is stuck. Caller holds l.mu.
+func (l *LiveBlocks) stuck(blk *domain.SieveBlock, threshold time.Duration, running func(id string) bool) bool {
+	if blk.Status() != BlockStatusDispatched || (running != nil && running(blk.ID)) {
+		return false
+	}
+	since := blk.StringAttr(DispatchedAtAttr)
+	if since == "" {
+		since = blk.StringAttr("createdAt")
+	}
+	if since == "" {
+		return true
+	}
+	t, err := time.Parse(time.RFC3339, since)
+	return err == nil && time.Since(t) > threshold
 }
 
 // JobHolder is what a block's job runs against: the live blocks of one open
@@ -306,7 +334,10 @@ type JobHolder interface {
 	PatchBlock(patch domain.SieveBlock) bool
 	DeleteBlockAttr(blockID, key string)
 	AppendElement(id, key string, el domain.SieveBlock, startOver bool) (domain.SieveBlock, error)
-	ResetStuckDispatched(threshold time.Duration, running func(id string) bool) []string
+	// UpdateJobs brings the jobs of the holder's blocks up to date, as the
+	// holder's container allows, and returns the ids of the blocks whose jobs
+	// are now due, for the caller to claim (LiveBlocks.UpdateJobs).
+	UpdateJobs(threshold time.Duration, running func(id string) bool) []string
 	// SnapshotForJob returns, under one lock, a deep copy of the block blockID —
 	// a top-level block or an element of one — and an immutable view of the
 	// whole container, or false if the block is absent.

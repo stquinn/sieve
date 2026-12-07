@@ -67,6 +67,9 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
   `block.Registry`): `SteadyAttrs` names the keys a block always carries on the wire, and
   `JobAdmitter` is a kind that may refuse to run a block's job now, given the block and the
   container holding it (`Registry.AdmitJob`), so the block is neither queued nor claimed. `ink.InkPageKind` implements both (`docs/how-ink-works.md` §9).
+  `OutOfDate` is a kind whose finished result depends on something outside the block, such as the
+  theme, and reports whether a block's result is out of date now (`Registry.OutOfDate`);
+  `DiagramProcessor` implements it for a PlantUML render, and its `OnChange` arms from the same answer.
   A `ProcessorJob`'s optional `Settled` runs once its settle is written to the container.
 
 ## 2. What each package holds
@@ -147,9 +150,9 @@ absolute address, and the last runs, stamped `dispatchedAt`. `ChatView.Batch` re
 those pointers; the ai-block prompt puts the batch's questions in QUESTION and a settled batch in
 THREAD as one turn, and retrying the last re-runs the batch. A batch that folds an exchange other
 exchanges were folded into takes those too. Because one stranded DISPATCHED exchange would hold the
-whole queue, a chat's user open resets every DISPATCHED block this process is not running
-(`EditorService` keeps the runs it claimed and has not seen settle), whatever its age; a document
-still waits `dispatchedStuckThreshold`.
+whole queue, a chat takes every DISPATCHED block this process is not running as stuck when its jobs
+are brought up to date (`EditorService` keeps the runs it claimed and has not seen settle), whatever
+its age; a document still waits `dispatchedStuckThreshold`.
 
 ### `sieve/block/processors/` — one processor per kind
 
@@ -189,8 +192,14 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
   that one session, and the last to let go ends it, saving as its kind saves on close. A uuid's load,
   end, run claims and stuck-job surveys take turns (`lifecycles`): a hold arriving mid-load shares the
   session, one arriving mid-end loads what the end saved, and no survey sees a block a claim has marked
-  DISPATCHED before its run is recorded. A person's `Open` recovers stuck jobs whether it loaded the
-  session or joined one work holds. `CloseAll` ends every session whoever holds it; a hold let go
+  DISPATCHED before its run is recorded. A person's `Open` brings the session's jobs up to date
+  whether it loaded the session or joined one work holds, and so does every save of settings for each
+  session open then (`ServiceProvider.SaveSettings` → `EditorService.UpdateOpenJobs`): one walk over
+  every block, children at any depth (`JobHolder.UpdateJobs`), makes a stuck block PENDING again,
+  arms a block its kind reports out of date (`OutOfDate`) unless it is PENDING or DISPATCHED, and
+  dispatches every block then PENDING, each run told as the top-level block that holds it. A
+  notebook resets only its stuck pages: only a page's job runs there, and a page's transcription is
+  asked for by `PageTranscripts`. `CloseAll` ends every session whoever holds it; a hold let go
   after ends nothing.
 - `Router` + `NotesSource` + `ChatSource` (+ `ink.Notebooks`, registered by the root) = address → Node. A leaf is answered by `block.ContainerLeaves`, the one lookup of a block id, alias or asset key inside a container. Every node carries its container's `Root`.
 - `ChatNamer`: names and describes chats (`docs/how-the-sidebar-works.md`, "Naming a chat"). It is

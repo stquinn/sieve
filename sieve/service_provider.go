@@ -369,6 +369,22 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	})
 }
 
+// SaveSettings saves settings and puts them in force: the history-retention
+// limit is applied (ApplyRetention) and the jobs of every container open now are
+// brought up to date (EditorService.UpdateOpenJobs), so a block whose result
+// depended on a setting that changed, such as the theme, is run again. A
+// refused save puts nothing in force.
+func (s *ServiceProvider) SaveSettings(settings domain.Settings) error {
+	if err := s.State.SaveSettings(settings); err != nil {
+		return err
+	}
+	s.ApplyRetention(settings.MaxHistoryVersions)
+	if s.Editor != nil {
+		s.Editor.UpdateOpenJobs()
+	}
+	return nil
+}
+
 // ApplyRetention pushes the history-retention limit into the concrete store so
 // snapshot pruning honours the user's max_history_versions setting. n <= 0 is
 // ignored (keeps the current limit). The type assertion lives here — the

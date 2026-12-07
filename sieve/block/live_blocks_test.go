@@ -2,6 +2,7 @@ package block
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -58,7 +59,7 @@ func TestLiveBlocks_mergeBlockMergesAttrs(t *testing.T) {
 
 // The owner hears a change through its hook from PatchBlock and MergeBlock, the
 // mutations a document arms its autosave for, and from nothing else: claiming,
-// writing an answer element, dropping an attr and recovering a stuck job leave
+// writing an answer element, dropping an attr and bringing jobs up to date leave
 // the hook alone.
 func TestLiveBlocks_hookFiresOnlyForPatchAndMerge(t *testing.T) {
 	for _, tc := range []struct {
@@ -85,9 +86,9 @@ func TestLiveBlocks_hookFiresOnlyForPatchAndMerge(t *testing.T) {
 			}
 		}, 0},
 		{"DeleteBlockAttr", func(l *LiveBlocks) { l.DeleteBlockAttr("plain", "k") }, 0},
-		{"ResetStuckDispatched", func(l *LiveBlocks) {
-			if stuck := l.ResetStuckDispatched(time.Hour, nil); len(stuck) != 1 {
-				t.Fatalf("ResetStuckDispatched = %v, want the one dispatched block", stuck)
+		{"UpdateJobs", func(l *LiveBlocks) {
+			if due := l.UpdateJobs(time.Hour, nil); len(due) != 2 {
+				t.Fatalf("UpdateJobs = %v, want the pending block and the stuck one", due)
 			}
 		}, 0},
 	} {
@@ -162,7 +163,7 @@ func TestLiveBlocks_SnapshotSharesNothingWithTheLiveList(t *testing.T) {
 
 // A dispatched block is measured from when it was claimed, not when it was
 // asked: one that waited in a queue is not stuck the moment it starts.
-func TestLiveBlocks_ResetStuckDispatchedMeasuresFromDispatch(t *testing.T) {
+func TestLiveBlocks_UpdateJobsMeasuresStuckFromDispatch(t *testing.T) {
 	old := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
 	fresh := time.Now().UTC().Format(time.RFC3339)
 	for _, tc := range []struct {
@@ -178,8 +179,69 @@ func TestLiveBlocks_ResetStuckDispatchedMeasuresFromDispatch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.attrs["status"] = BlockStatusDispatched
 			live := &LiveBlocks{Blocks: []domain.SieveBlock{{ID: "b", Kind: "code", Attrs: tc.attrs}}}
-			if stuck := live.ResetStuckDispatched(time.Hour, nil); (len(stuck) == 1) != tc.stuck {
-				t.Errorf("ResetStuckDispatched = %v, want stuck %v", stuck, tc.stuck)
+			if due := live.UpdateJobs(time.Hour, nil); (len(due) == 1) != tc.stuck {
+				t.Errorf("UpdateJobs = %v, want stuck %v", due, tc.stuck)
+			}
+		})
+	}
+}
+
+// Bringing jobs up to date walks every block, children at any depth: a block
+// its kind reports out of date is armed PENDING, stamped now with its error
+// cleared, unless it is PENDING or DISPATCHED already; a stuck block is made
+// PENDING; and every block then PENDING is due, in the walk's order, including
+// one left PENDING with no run. An up-to-date block and one whose run is live
+// are left as they are.
+func TestLiveBlocks_UpdateJobs(t *testing.T) {
+	registerParentKind(t, "fk-parent")
+	registerDatedKind(t)
+	const stamp = "2020-01-01T00:00:00Z"
+	dated := func(id, status, madeFor string) map[string]interface{} {
+		return map[string]interface{}{"id": id, "status": status, fakeDatedAttr: madeFor, "createdAt": stamp, "error": "it failed"}
+	}
+	top := func(attrs map[string]interface{}) domain.SieveBlock {
+		return domain.SieveBlock{ID: attrs["id"].(string), Kind: fakeDatedKind, Attrs: attrs}
+	}
+	held := func(kind string, attrs map[string]interface{}) domain.SieveBlock {
+		return parentBlock("fk-parent", element(kind, attrs))
+	}
+	for _, tc := range []struct {
+		name    string
+		block   domain.SieveBlock
+		running bool
+		id      string
+		status  string
+		armed   bool // stamped anew, its error cleared
+	}{
+		{"an out-of-date block that failed", top(dated("b", BlockStatusError, "then")), false, "b", BlockStatusPending, true},
+		{"an out-of-date block", top(dated("b", BlockStatusComplete, "then")), false, "b", BlockStatusPending, true},
+		{"an up-to-date block", top(dated("b", BlockStatusComplete, fakeDatedNow)), false, "b", BlockStatusComplete, false},
+		{"an out-of-date child", held(fakeDatedKind, dated("child-1", BlockStatusComplete, "then")), false, "child-1", BlockStatusPending, true},
+		{"an up-to-date child", held(fakeDatedKind, dated("child-1", BlockStatusComplete, fakeDatedNow)), false, "child-1", BlockStatusComplete, false},
+		{"an out-of-date block already PENDING", top(dated("b", BlockStatusPending, "then")), false, "b", BlockStatusPending, false},
+		{"an out-of-date block whose run is live", top(dated("b", BlockStatusDispatched, "then")), true, "b", BlockStatusDispatched, false},
+		{"a child left PENDING", held("fk-child", map[string]interface{}{"id": "child-1", "status": BlockStatusPending, "createdAt": stamp}), false, "child-1", BlockStatusPending, false},
+		{"a stuck child", held("fk-child", map[string]interface{}{"id": "child-1", "status": BlockStatusDispatched, "createdAt": stamp}), false, "child-1", BlockStatusPending, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			live := &LiveBlocks{Blocks: []domain.SieveBlock{tc.block}}
+			running := func(id string) bool { return tc.running && id == tc.id }
+			due := live.UpdateJobs(time.Hour, running)
+
+			blk := live.findBlock(tc.id)
+			if blk.Status() != tc.status {
+				t.Errorf("status = %s, want %s", blk.Status(), tc.status)
+			}
+			var want []string
+			if tc.status == BlockStatusPending {
+				want = []string{tc.id}
+			}
+			if !slices.Equal(due, want) {
+				t.Errorf("due = %v, want %v", due, want)
+			}
+			stamped := blk.StringAttr("createdAt") != stamp
+			if cleared := blk.Attrs["error"] == ""; stamped != tc.armed || (tc.armed && !cleared) {
+				t.Errorf("createdAt %q, error %q; want armed %v", blk.StringAttr("createdAt"), blk.Attrs["error"], tc.armed)
 			}
 		})
 	}

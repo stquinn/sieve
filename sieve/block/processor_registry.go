@@ -904,6 +904,15 @@ type JobAdmitter interface {
 	AdmitJob(container string, blk domain.SieveBlock) error
 }
 
+// OutOfDate is the optional capability of a kind whose blocks' finished result
+// depends on something outside the block, such as the theme: OutOfDate reports
+// whether blk's result is no longer what its job would make of it now, so that
+// its job is due to run again. It reads blk and writes nothing; a block that has
+// no result to make is never out of date, whatever its status.
+type OutOfDate interface {
+	OutOfDate(blk domain.SieveBlock) bool
+}
+
 // TextBearer is the optional capability a processor implements when its block's
 // payload holds human-readable text a text service may read. Implementing it IS
 // the participation predicate: nothing enumerates the kinds that bear text — a

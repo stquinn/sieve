@@ -1594,6 +1594,61 @@ func (answeringHost) Children(b *domain.SieveBlock) []*domain.SieveBlock {
 	return b.Elements(block.AnswerAttr)
 }
 
+// datedKind is a kind whose result is made for the edition in force, a stand-in
+// for a setting such as the theme (block.OutOfDate): a block is out of date when
+// its madeFor attr is not the edition, and its job makes it for the edition,
+// counting each run.
+type datedKind struct {
+	*testRunJobProcessor
+	mu      sync.Mutex
+	edition string
+	runs    int
+}
+
+// registerDatedKind registers a datedKind under kind "dated", its edition "one".
+func registerDatedKind() *datedKind {
+	k := &datedKind{edition: "one"}
+	k.testRunJobProcessor = &testRunJobProcessor{
+		FencedDeserializer: block.FencedDeserializer{Kind: "dated"},
+		describe: func(block.JobContext) *block.ProcessorJob {
+			return &block.ProcessorJob{
+				Label: "Making…",
+				Work: func() (any, error) {
+					k.mu.Lock()
+					defer k.mu.Unlock()
+					k.runs++
+					return k.edition, nil
+				},
+				Apply: func(made any, b *domain.SieveBlock) {
+					b.Attrs["madeFor"], b.Attrs["status"] = made, block.BlockStatusComplete
+				},
+			}
+		},
+	}
+	block.RegisterProcessor(k)
+	return k
+}
+
+func (k *datedKind) OutOfDate(b domain.SieveBlock) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return b.StringAttr("madeFor") != k.edition
+}
+
+// publish makes edition the one in force.
+func (k *datedKind) publish(edition string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.edition = edition
+}
+
+// ran is how many times a dated block's job has run.
+func (k *datedKind) ran() int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.runs
+}
+
 // describedImage is the smart-image kind with its describe job's AI run
 // stubbed: the job, on the AI pool, describes every image alike.
 type describedImage struct {
@@ -1895,8 +1950,8 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 				}
 				jobs.PatchBlock(domain.SieveBlock{ID: host, Attrs: map[string]interface{}{"createdAt": ""}})
 				jobs.PatchBlock(domain.SieveBlock{ID: el.ID, Attrs: map[string]interface{}{"status": block.BlockStatusDispatched, "createdAt": ""}})
-				if stuck := jobs.ResetStuckDispatched(time.Minute, nil); fmt.Sprint(stuck) != fmt.Sprint([]string{host, el.ID}) {
-					t.Errorf("stuck = %v, want the stale host and its stale element", stuck)
+				if due := jobs.UpdateJobs(time.Minute, nil); fmt.Sprint(due) != fmt.Sprint([]string{host, el.ID}) {
+					t.Errorf("due = %v, want the stale host and its stale element", due)
 				}
 
 				if tc.file == "" {
@@ -1930,7 +1985,7 @@ func TestEditorService_RunJob_shadowRecreatedMidJob(t *testing.T) {
 	initialAttrs := map[string]interface{}{
 		"status": block.BlockStatusDispatched,
 		// A realistic recent createdAt: a freshly-created block is not "stuck", so
-		// resetStuckDispatched on the mid-job reopen must not re-dispatch it. (Now
+		// updateJobs on the mid-job reopen must not re-dispatch it. (Now
 		// that created blocks persist through Close, this keeps the test focused on
 		// the recreate-mid-job behaviour it is actually exercising.)
 		"createdAt": time.Now().Format(time.RFC3339),

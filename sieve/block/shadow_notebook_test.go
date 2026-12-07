@@ -313,7 +313,7 @@ func TestShadowNotebook_KeepsItsJobsWritesUntilStored(t *testing.T) {
 		t.Errorf("a page no write named was written: %v", page3.Attrs)
 	}
 
-	shadow.ResetStuckDispatched(0, nil)
+	shadow.UpdateJobs(0, nil)
 	shadow.Stored(writes)
 	if _, left := shadow.Unstored(); left != 1 {
 		t.Errorf("%d writes kept after storing 4 of 5, want 1", left)
@@ -323,5 +323,28 @@ func TestShadowNotebook_KeepsItsJobsWritesUntilStored(t *testing.T) {
 	edit(reset)
 	if page, _ := reset.Page(shadowPage2); page.Status() != BlockStatusPending {
 		t.Errorf("a stuck page's reset stored as %v", page.Attrs)
+	}
+}
+
+// A notebook's jobs are brought up to date by resetting its stuck pages alone:
+// an element of a page out of date is not armed, since only a page's job runs,
+// and a page left PENDING is not due, since its transcription runs when it is
+// asked for.
+func TestShadowNotebook_UpdateJobsResetsOnlyItsStuckPages(t *testing.T) {
+	rig := newNotebookRig(t)
+	registerDatedKind(t)
+	const drawn = "0197b1f4-5555-7000-8000-00000000eeee"
+	shadow := NewShadowNotebook(rig.notebook(func(_ notebookRig, _ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
+		pages[0].Attrs["status"] = BlockStatusPending
+		pages[0].Attrs[fakePageTranscript] = []interface{}{map[string]interface{}{"kind": fakeDatedKind,
+			"attrs": map[string]interface{}{"id": drawn, "status": BlockStatusComplete, fakeDatedAttr: "then"}}}
+		pages[1].Attrs["status"] = BlockStatusDispatched
+		return pages
+	}))
+	if due := shadow.UpdateJobs(0, nil); !slices.Equal(due, []string{shadowPage2}) {
+		t.Errorf("due = %v, want only the stuck page", due)
+	}
+	if el, _ := shadow.SnapshotBlock(drawn); el.Status() != BlockStatusComplete {
+		t.Errorf("an out-of-date element of a page was armed: %v", el.Attrs)
 	}
 }

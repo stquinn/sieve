@@ -182,8 +182,7 @@ export class DiagramRenderer extends BlockRenderer {
       DiagramRenderer.#themeEpoch++
       DiagramRenderer.#svgCache.clear()
       // Re-init mermaid's theme variables (if it is loaded) so mermaid
-      // instances re-render under the new theme. Plantuml instances nudge a
-      // backend re-dispatch, which must happen even in a mermaid-free doc.
+      // instances re-render under the new theme.
       if (DiagramRenderer.#mermaidGlobal()) DiagramRenderer.#initMermaid()
       DiagramRenderer.#liveInstances.forEach((instance) => instance.rerenderForThemeChange())
     })
@@ -435,17 +434,14 @@ export class DiagramRenderer extends BlockRenderer {
     if (this.#gutter) DiagramRenderer.#updateGutter(this.#gutter, source)
   }
 
-  // React to a theme change on a live RENDER-mode block — a no-op otherwise.
-  // mermaid re-renders locally; plantuml's theme preamble is part of the backend
-  // render hash, so a benign source re-sync nudges the backend to re-dispatch and
-  // the new asset arrives as an attrs render-back.
+  // React to a theme change on a live RENDER-mode mermaid block — a no-op
+  // otherwise. mermaid re-renders locally; a plantuml render is the backend's,
+  // which runs it again when the theme puts it out of date and sends the new
+  // asset as an attrs render-back.
   rerenderForThemeChange() {
     const attrs = /** @type {DiagramAttrs} */ (this.block.payload)
     if (this.#destroyed || !this.#renderBody || attrs.mode !== 'render') return
-    if ((attrs.diagramType || 'mermaid') === 'plantuml') {
-      if ((attrs.source || '').trim()) this._pushAttrs({ source: attrs.source })
-      return
-    }
+    if ((attrs.diagramType || 'mermaid') === 'plantuml') return
     if (!this.#foundInScript) this.#renderInto(attrs)
   }
 

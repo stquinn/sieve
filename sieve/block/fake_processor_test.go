@@ -67,3 +67,28 @@ func registerPageKind(t *testing.T) {
 
 // fakePageText is the kind of a text element a fakePageProc page's transcript holds.
 const fakePageText = "fk-page-text"
+
+// fakeDatedProc is a fake of a kind whose result depends on something outside
+// the block (OutOfDate): a block is out of date when its fakeDatedAttr is not
+// fakeDatedNow.
+type fakeDatedProc struct{ fakeProc }
+
+func (fakeDatedProc) OutOfDate(blk domain.SieveBlock) bool {
+	return blk.StringAttr(fakeDatedAttr) != fakeDatedNow
+}
+
+const (
+	// fakeDatedKind is the kind registerDatedKind installs fakeDatedProc under.
+	fakeDatedKind = "fk-dated"
+	// fakeDatedAttr is what a fakeDatedProc block's result was made for.
+	fakeDatedAttr = "madeFor"
+	// fakeDatedNow is what a fakeDatedProc block's result is made for now.
+	fakeDatedNow = "now"
+)
+
+// registerDatedKind installs fakeDatedProc under fakeDatedKind for one test.
+func registerDatedKind(t *testing.T) {
+	t.Helper()
+	RegisterProcessor(&fakeDatedProc{fakeProc{FencedDeserializer: FencedDeserializer{Kind: fakeDatedKind}}})
+	t.Cleanup(func() { UnregisterProcessor(fakeDatedKind) })
+}

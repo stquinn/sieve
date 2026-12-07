@@ -120,7 +120,7 @@ func (h *SettingsHandler) handleEditorScaleStep(w http.ResponseWriter, r *http.R
 	settings := h.ServiceProvider.State.LoadSettings()
 	settings.LookAndFeel = settings.LookAndFeel.StepEditorScale(dir)
 
-	if err := h.ServiceProvider.State.SaveSettings(settings); err != nil {
+	if err := h.ServiceProvider.SaveSettings(settings); err != nil {
 		logger.Error("handleEditorScaleStep: save failed", "err", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -348,15 +348,11 @@ func (h *SettingsHandler) handleSettingsSave(w http.ResponseWriter, r *http.Requ
 
 	logger.Info("handleSettingsSave: saving settings", "cli", settings.CLI, "theme", settings.Theme, "debug", settings.Debug)
 
-	if err := h.ServiceProvider.State.SaveSettings(settings); err != nil {
+	if err := h.ServiceProvider.SaveSettings(settings); err != nil {
 		logger.Error("handleSettingsSave: save failed", "err", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-
-	// Apply history retention live so a changed max_history_versions takes effect
-	// without an app restart.
-	h.ServiceProvider.ApplyRetention(settings.MaxHistoryVersions)
 	h.unlearnRemovedWords(r.PostForm)
 
 	w.Header().Set("HX-Trigger", "settings:changed")

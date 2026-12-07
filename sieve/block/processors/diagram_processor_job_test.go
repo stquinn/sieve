@@ -154,7 +154,7 @@ func fullLightThemeVars() domain.ThemeVars {
 }
 
 type wantPalette struct {
-	bg, bgAlt, text, textDim, mono                                               string
+	bg, bgAlt, text, textDim, mono                                                string
 	accentPrimary, accentCyan, accentGreen, accentYellow, accentRed, accentPurple string
 }
 
@@ -885,14 +885,14 @@ func TestDiagramProcessor_BuildContext_plantumlFence(t *testing.T) {
 	}
 }
 
-// ── OnChange: re-arming a stale render outside creation ─────────────────────
+// ── Out of date: re-arming a stale render outside creation ──────────────────
 //
-// InitAttrs only sets PENDING at birth. DispatchJobIfNeeded (editor_service.go)
-// only claims PENDING blocks. Every post-creation transition into "needs a
-// render" — engine switch mermaid→plantuml, edit-mode source change flipped
-// back to render, a theme change invalidating renderedHash — must therefore
-// re-arm PENDING itself via OnChange, or the block sits COMPLETE with a stale
-// asset and the frontend spins forever waiting for a job that never dispatches.
+// InitAttrs only sets PENDING at birth, and DispatchJobIfNeeded only claims
+// PENDING blocks. A render put out of date after creation — by an engine switch
+// mermaid→plantuml or an edit-mode source change flipped back to render, both
+// through OnChange, or by a theme change, through the editor's job sweep — is
+// armed PENDING by OutOfDate's answer, or the block sits COMPLETE with a stale
+// asset.
 
 func TestDiagramProcessor_OnChange_engineSwitchToPlantumlArmsPending(t *testing.T) {
 	p := NewDiagramProcessor(block.BlockServices{State: darkState()})
@@ -922,45 +922,6 @@ func TestDiagramProcessor_OnChange_engineSwitchToPlantumlArmsPending(t *testing.
 	}
 }
 
-func TestDiagramProcessor_OnChange_editModeNoOp(t *testing.T) {
-	p := NewDiagramProcessor(block.BlockServices{State: darkState()})
-	blk := &domain.SieveBlock{
-		ID:   "di-0001",
-		Kind: "diagram",
-		Attrs: map[string]interface{}{
-			"diagramType":  "plantuml",
-			"source":       "A -> B",
-			"mode":         "edit",
-			"status":       block.BlockStatusComplete,
-			"renderedHash": "",
-		},
-	}
-	p.OnChange(blk)
-	if blk.Status() != block.BlockStatusComplete {
-		t.Errorf("edit-mode source change must not re-arm a job; got status=%v", blk.Attrs["status"])
-	}
-}
-
-func TestDiagramProcessor_OnChange_unchangedHashNoOp(t *testing.T) {
-	p := NewDiagramProcessor(block.BlockServices{State: darkState()})
-	hash := p.renderHash(p.effectiveSource("A -> B"))
-	blk := &domain.SieveBlock{
-		ID:   "di-0001",
-		Kind: "diagram",
-		Attrs: map[string]interface{}{
-			"diagramType":  "plantuml",
-			"source":       "A -> B",
-			"mode":         "render",
-			"status":       block.BlockStatusComplete,
-			"renderedHash": hash,
-		},
-	}
-	p.OnChange(blk)
-	if blk.Status() != block.BlockStatusComplete {
-		t.Errorf("unchanged renderedHash must not re-arm a job; got status=%v", blk.Attrs["status"])
-	}
-}
-
 func TestDiagramProcessor_OnChange_dispatchedNotClobbered(t *testing.T) {
 	p := NewDiagramProcessor(block.BlockServices{State: darkState()})
 	blk := &domain.SieveBlock{
@@ -984,21 +945,45 @@ func TestDiagramProcessor_OnChange_dispatchedNotClobbered(t *testing.T) {
 	}
 }
 
-func TestDiagramProcessor_OnChange_mermaidNoOp(t *testing.T) {
-	p := NewDiagramProcessor(block.BlockServices{State: darkState()})
-	blk := &domain.SieveBlock{
-		ID:   "di-m",
-		Kind: "diagram",
-		Attrs: map[string]interface{}{
-			"diagramType": "mermaid",
-			"source":      "graph TD\nA-->B",
-			"mode":        "render",
-			"status":      block.BlockStatusComplete,
-		},
-	}
-	p.OnChange(blk)
-	if blk.Status() != block.BlockStatusComplete {
-		t.Errorf("mermaid must never be re-armed by OnChange; got status=%v", blk.Attrs["status"])
+// A render is out of date when a renderable plantuml block's source, under the
+// theme in force now, no longer hashes to its renderedHash: a theme change puts
+// one rendered under the old theme out of date. A mermaid block, one in edit
+// mode and one with no source never are. OnChange arms exactly these.
+func TestDiagramProcessor_OutOfDate(t *testing.T) {
+	dark := NewDiagramProcessor(block.BlockServices{State: darkState()})
+	light := NewDiagramProcessor(block.BlockServices{State: lightState()})
+	var _ block.OutOfDate = dark
+	renderedDark := dark.renderHash(dark.effectiveSource("A -> B"))
+	for _, tc := range []struct {
+		name  string
+		p     *DiagramProcessor
+		attrs map[string]interface{}
+		out   bool
+		armed bool
+	}{
+		{"rendered under the theme in force", dark, map[string]interface{}{"diagramType": "plantuml", "source": "A -> B", "mode": "render", "renderedHash": renderedDark}, false, false},
+		{"rendered under another theme", light, map[string]interface{}{"diagramType": "plantuml", "source": "A -> B", "mode": "render", "renderedHash": renderedDark}, true, true},
+		{"its source changed", dark, map[string]interface{}{"diagramType": "plantuml", "source": "A -> C", "mode": "render", "renderedHash": renderedDark}, true, true},
+		{"never rendered", dark, map[string]interface{}{"diagramType": "plantuml", "source": "A -> B", "mode": "render", "renderedHash": ""}, true, true},
+		{"in edit mode", dark, map[string]interface{}{"diagramType": "plantuml", "source": "A -> B", "mode": "edit", "renderedHash": ""}, false, false},
+		{"with no source", dark, map[string]interface{}{"diagramType": "plantuml", "source": "  ", "mode": "render", "renderedHash": ""}, false, false},
+		{"mermaid", dark, map[string]interface{}{"diagramType": "mermaid", "source": "graph TD\nA-->B", "mode": "render"}, false, false},
+		{"its last render failed", dark, map[string]interface{}{"diagramType": "plantuml", "source": "A -> B", "mode": "render", "renderedHash": "", "status": block.BlockStatusError}, false, true},
+		{"its last render timed out", dark, map[string]interface{}{"diagramType": "plantuml", "source": "A -> B", "mode": "render", "renderedHash": "", "status": block.BlockStatusTimeout}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, given := tc.attrs["status"]; !given {
+				tc.attrs["status"] = block.BlockStatusComplete
+			}
+			blk := &domain.SieveBlock{ID: "di-0001", Kind: "diagram", Attrs: tc.attrs}
+			if got := tc.p.OutOfDate(*blk); got != tc.out {
+				t.Errorf("OutOfDate = %v, want %v", got, tc.out)
+			}
+			tc.p.OnChange(blk)
+			if armed := blk.Status() == block.BlockStatusPending; armed != tc.armed {
+				t.Errorf("OnChange armed %v, want %v", armed, tc.armed)
+			}
+		})
 	}
 }
 

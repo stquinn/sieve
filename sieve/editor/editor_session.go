@@ -41,9 +41,10 @@ type session interface {
 	// settled follows a run in the session settling, its settle saved.
 	settled(es *EditorService)
 
-	// recoverJobs resets to PENDING the session's blocks a person's open takes as
-	// stuck, DISPATCHED with no run behind them, and runs their jobs again.
-	recoverJobs(es *EditorService)
+	// updateJobs brings the jobs of the session's blocks up to date
+	// (EditorService.updateJobs), taking a block as stuck by the session's own
+	// rule.
+	updateJobs(es *EditorService)
 
 	// save writes what the session holds to its store; reason names the write in
 	// the log. A session that holds no jobs writes nothing; a notebook's writes
@@ -105,10 +106,10 @@ func (d documentSession) claimed(id string) []string { return []string{id} }
 
 func (d documentSession) settled(*EditorService) {}
 
-// recoverJobs takes a block as stuck once it has been DISPATCHED for
+// updateJobs takes a block as stuck once it has been DISPATCHED for
 // dispatchedStuckThreshold.
-func (d documentSession) recoverJobs(es *EditorService) {
-	es.resetStuckDispatched(d.shadow.UUID, d.shadow, dispatchedStuckThreshold)
+func (d documentSession) updateJobs(es *EditorService) {
+	es.updateJobs(d.shadow.UUID, d.shadow, dispatchedStuckThreshold)
 }
 
 func (d documentSession) save(es *EditorService, reason string) error {
@@ -212,12 +213,12 @@ func (c chatSession) settled(es *EditorService) {
 	c.dispatchNext(es)
 }
 
-// recoverJobs takes an exchange left DISPATCHED with no run behind it as stuck,
-// whatever its age: a chat runs one answer at a time, so it would hold every
-// later question. Then the exchange next in line is dispatched.
-func (c chatSession) recoverJobs(es *EditorService) {
-	es.resetStuckDispatched(c.shadow.UUID, c.shadow, 0)
-	c.dispatchNext(es)
+// updateJobs takes a block left DISPATCHED with no run behind it as stuck,
+// whatever its age: a chat runs one answer at a time, so a stuck exchange would
+// hold every later question. Of the exchanges then PENDING, the first is
+// dispatched with those queued after it (ShadowChat.TryDispatch).
+func (c chatSession) updateJobs(es *EditorService) {
+	es.updateJobs(c.shadow.UUID, c.shadow, 0)
 }
 
 // dispatchNext dispatches the exchange next in line (ShadowChat.NextQueued).
@@ -320,10 +321,10 @@ func (n notebookSession) claimed(id string) []string { return []string{id} }
 
 func (n notebookSession) settled(*EditorService) {}
 
-// recoverJobs takes a page left DISPATCHED with no run behind it as stuck,
-// whatever its age.
-func (n notebookSession) recoverJobs(es *EditorService) {
-	es.resetStuckDispatched(n.shadow.UUID(), n.shadow, 0)
+// updateJobs takes a page left DISPATCHED with no run behind it as stuck,
+// whatever its age (ShadowNotebook.UpdateJobs).
+func (n notebookSession) updateJobs(es *EditorService) {
+	es.updateJobs(n.shadow.UUID(), n.shadow, 0)
 }
 
 // save stores the job protocol's writes to the pages not yet stored, in one
@@ -433,7 +434,7 @@ func (n *nodeSession) claimed(id string) []string { return []string{id} }
 
 func (n *nodeSession) settled(*EditorService) {}
 
-func (n *nodeSession) recoverJobs(*EditorService) {}
+func (n *nodeSession) updateJobs(*EditorService) {}
 
 func (n *nodeSession) save(*EditorService, string) error { return nil }
 
