@@ -42,13 +42,18 @@ func NewStateService(st store.Store, storePath string, themes fs.FS) (*StateServ
 	return &StateService{st: st, storePath: storePath, themes: themes}, nil
 }
 
-// ActiveThemeVars resolves the currently configured theme's variables: a
-// store-local override file wins, then the embedded builtins. Mirrors the
-// resolution the App does for the frontend, so the backend (diagram render job)
-// sees the same theme the user sees.
+// ActiveThemeVars resolves the currently configured theme's effective variables:
+// a store-local override file wins over the embedded builtins, and validated
+// LookAndFeel overrides win over the theme's own values. Both the frontend
+// stylesheet and backend diagram rendering read through this method so they see
+// the same effective palette and font settings.
 func (ss *StateService) ActiveThemeVars() domain.ThemeVars {
-	name := ss.LoadSettings().Theme
-	return domain.LoadTheme(name, ss.loadThemeOverride(name), ss.themes)
+	settings := ss.LoadSettings()
+	vars := domain.LoadTheme(settings.Theme, ss.loadThemeOverride(settings.Theme), ss.themes)
+	for k, v := range settings.LookAndFeel.Overrides() {
+		vars[k] = v
+	}
+	return vars
 }
 
 // loadThemeOverride reads the store-local theme override file for name, if any.

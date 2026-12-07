@@ -1,0 +1,6 @@
+@startuml
+!theme plain
+rectangle "Outer" {
+  component "Inner"
+}
+@enduml

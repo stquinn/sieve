@@ -115,112 +115,372 @@ func describe(p *DiagramProcessor, blk *domain.SieveBlock) *block.ProcessorJob {
 	return p.DescribeJob(block.JobContext{Ctx: context.Background(), UUID: describeDocUUID, Block: blk})
 }
 
-// ── Theme preamble (Tier 1: per-variable skinparam fidelity) ────────────────
+// ── Theme preamble (PlantUML <style> block) ─────────────────────────────────
 
-// fullDarkThemeVars/fullLightThemeVars carry every key themePreamble reads
+// fullDarkThemeVars/fullLightThemeVars carry all 11 keys themePreamble reads
 // (mirrors Tokyo Night for the dark case; a synthetic light palette for the
 // light case — no shipped theme is light, see themes/*.json), so the golden
 // tests below pin real values rather than the fallback constants.
 func fullDarkThemeVars() domain.ThemeVars {
 	return domain.ThemeVars{
-		"bg":       "#1a1b26",
-		"bgAlt":    "#1e2030",
-		"border2":  "#3b4261",
-		"text":     "#c0caf5",
-		"monoFont": `"JetBrains Mono", "Fira Code", monospace`,
+		"bg":            "#1a1b26",
+		"bgAlt":         "#1e2030",
+		"text":          "#c0caf5",
+		"textDim":       "#a9b1d6",
+		"monoFont":      `"JetBrains Mono", "Fira Code", monospace`,
+		"accentPrimary": "#7aa2f7",
+		"accentCyan":    "#7dcfff",
+		"accentGreen":   "#9ece6a",
+		"accentYellow":  "#e0af68",
+		"accentRed":     "#f7768e",
+		"accentPurple":  "#bb9af7",
 	}
 }
 
 func fullLightThemeVars() domain.ThemeVars {
 	return domain.ThemeVars{
-		"bg":       "#ffffff",
-		"bgAlt":    "#f0f0f2",
-		"border2":  "#cbd0d8",
-		"text":     "#1a1b26",
-		"monoFont": `"JetBrains Mono", "Fira Code", monospace`,
+		"bg":            "#ffffff",
+		"bgAlt":         "#f0f0f2",
+		"text":          "#1a1b26",
+		"textDim":       "#4c566a",
+		"monoFont":      `"JetBrains Mono", "Fira Code", monospace`,
+		"accentPrimary": "#2563eb",
+		"accentCyan":    "#0891b2",
+		"accentGreen":   "#16a34a",
+		"accentYellow":  "#ca8a04",
+		"accentRed":     "#dc2626",
+		"accentPurple":  "#7c3aed",
 	}
 }
 
-// wantPreamble spells the whole preamble themePreamble must emit for one
-// palette: every irregular row, then the standard triple for each themed
-// element. The element list is restated here rather than read from the
-// implementation, so a family dropped or misspelled in production still fails.
-func wantPreamble(text, mono, border, bgAlt string) string {
-	lines := []string{
-		"skinparam backgroundColor transparent",
-		"skinparam DefaultFontColor " + text,
-		"skinparam DefaultFontName " + mono,
-		"skinparam ArrowColor " + border,
-		"skinparam ArrowFontColor " + text,
-		"skinparam SequenceLifeLineBorderColor " + border,
-		"skinparam SequenceLifeLineBackgroundColor " + bgAlt,
-		"skinparam SequenceGroupBackgroundColor " + bgAlt,
-		"skinparam SequenceGroupBorderColor " + border,
-		"skinparam SequenceGroupFontColor " + text,
-		"skinparam SequenceGroupHeaderFontColor " + text,
-		"skinparam SequenceBoxBorderColor " + border,
-		"skinparam SequenceBoxFontColor " + text,
-		"skinparam SequenceReferenceHeaderBackgroundColor " + bgAlt,
-		"skinparam SequenceGroupBodyBackgroundColor transparent",
-		"skinparam SequenceBoxBackgroundColor transparent",
+type wantPalette struct {
+	bg, bgAlt, text, textDim, mono                                               string
+	accentPrimary, accentCyan, accentGreen, accentYellow, accentRed, accentPurple string
+}
+
+// assertPreambleInvariants verifies the emitted <style> block without
+// duplicating the 119-line template: no unreplaced placeholders, load-bearing
+// ordering invariants (document vs root, arrow after element, title borderless,
+// group transparent + dashed), and all 11 resolved palette tokens present in
+// their expected rules.
+func assertPreambleInvariants(t *testing.T, got string, p wantPalette) {
+	t.Helper()
+	if !strings.HasPrefix(got, "<style>\n") || !strings.HasSuffix(got, "\n</style>") {
+		t.Fatalf("preamble must be wrapped in <style>...</style>, got:\n%s", got)
 	}
-	for _, element := range []string{
-		"Class", "Activity", "ActivityDiamond", "State", "Partition",
-		"Participant", "Actor", "Database", "Queue", "Collections",
-		"Entity", "Boundary", "Control",
-		"SequenceDivider", "SequenceReference",
-		"Node", "Component", "Interface", "Artifact", "Storage", "File",
-		"Rectangle", "Package", "Folder", "Frame", "Card", "Cloud", "Agent",
-		"Usecase", "Object", "Note", "Legend",
+	for _, placeholder := range []string{
+		"<bg>", "<bgAlt>", "<text>", "<textDim>", "<mono>",
+		"<accentPrimary>", "<accentCyan>", "<accentGreen>", "<accentYellow>", "<accentRed>", "<accentPurple>",
 	} {
-		lines = append(lines,
-			"skinparam "+element+"BackgroundColor "+bgAlt,
-			"skinparam "+element+"BorderColor "+border,
-			"skinparam "+element+"FontColor "+text,
-		)
+		if strings.Contains(got, placeholder) {
+			t.Errorf("unreplaced placeholder %s in preamble", placeholder)
+		}
 	}
-	return strings.Join(lines, "\n")
+
+	// Ordering and structural invariants.
+	if !strings.Contains(got, "document {\n  BackgroundColor transparent\n}") {
+		t.Error("document block must set BackgroundColor transparent")
+	}
+	rootIdx := strings.Index(got, "root {")
+	if rootIdx < 0 {
+		t.Error("preamble missing root block")
+	} else if rootEnd := strings.Index(got[rootIdx:], "}"); rootEnd < 0 || strings.Contains(got[rootIdx:rootIdx+rootEnd], "BackgroundColor transparent") {
+		t.Error("root block must not set BackgroundColor transparent (clears entity fills)")
+	}
+	elemIdx := strings.Index(got, "\nelement {")
+	arrowIdx := strings.Index(got, "\narrow {")
+	if elemIdx < 0 || arrowIdx < 0 || arrowIdx < elemIdx {
+		t.Errorf("arrow must appear after element (element=%d, arrow=%d)", elemIdx, arrowIdx)
+	}
+	titleIdx := strings.Index(got, "title, header, footer, caption {")
+	if titleIdx < 0 {
+		t.Error("preamble missing title, header, footer, caption block")
+	} else if titleEnd := strings.Index(got[titleIdx:], "}"); titleEnd < 0 || !strings.Contains(got[titleIdx:titleIdx+titleEnd], "LineColor transparent") {
+		t.Error("title, header, footer, caption must set LineColor transparent")
+	}
+	groupIdx := strings.Index(got, "\ngroup {")
+	if groupIdx < 0 {
+		t.Error("preamble missing group block")
+	} else if groupEnd := strings.Index(got[groupIdx:], "}"); groupEnd < 0 ||
+		!strings.Contains(got[groupIdx:groupIdx+groupEnd], "BackgroundColor transparent") ||
+		!strings.Contains(got[groupIdx:groupIdx+groupEnd], "LineStyle 4") {
+		t.Error("group must set BackgroundColor transparent and LineStyle 4")
+	}
+
+	// All 11 resolved tokens wired into their rules.
+	wantSnippets := []string{
+		`FontName "` + p.mono + `"`,
+		"FontColor " + p.text,
+		"LineColor " + p.textDim,
+		"HyperLinkColor " + p.accentCyan,
+		"BackgroundColor " + p.bgAlt,
+		"LineColor " + p.accentPrimary,
+		"LineColor " + p.accentYellow,
+		"start { BackgroundColor " + p.accentGreen + "; LineColor " + p.accentGreen + " }",
+		"stop { BackgroundColor " + p.accentRed + "; LineColor " + p.accentRed + " }",
+		":depth(0) { LineColor " + p.accentPurple + " }",
+		"closed { BackgroundColor " + p.bg + "; LineColor " + p.textDim + " }",
+	}
+	for _, s := range wantSnippets {
+		if !strings.Contains(got, s) {
+			t.Errorf("preamble missing expected rule fragment %q", s)
+		}
+	}
 }
 
-// TestDiagramProcessor_effectiveSource_themePreamble pins the whole emitted
-// preamble per palette, and the composition around it: the preamble, a newline,
-// then the user source untouched. The empty-vars case is the defensive floor —
-// no "bg" to classify, so isDarkTheme treats it as dark and every key falls back
-// to the generic dark constants.
+// TestDiagramProcessor_effectiveSource_themePreamble pins the <style> preamble
+// invariants and token resolution across dark, light, empty, and partial-light
+// themes.
 func TestDiagramProcessor_effectiveSource_themePreamble(t *testing.T) {
+	darkDefaults := wantPalette{
+		bg: "#1a1b26", bgAlt: "#1e2030", text: "#c0caf5", textDim: "#a9b1d6", mono: "monospace",
+		accentPrimary: "#7aa2f7", accentCyan: "#7dcfff", accentGreen: "#9ece6a",
+		accentYellow: "#e0af68", accentRed: "#f7768e", accentPurple: "#bb9af7",
+	}
+	lightDefaults := wantPalette{
+		bg: "#ffffff", bgAlt: "#f0f0f2", text: "#1a1b26", textDim: "#4c566a", mono: "monospace",
+		accentPrimary: "#2563eb", accentCyan: "#0891b2", accentGreen: "#16a34a",
+		accentYellow: "#ca8a04", accentRed: "#dc2626", accentPurple: "#7c3aed",
+	}
+
+	fullDark := darkDefaults
+	fullDark.mono = "JetBrains Mono"
+	fullLight := lightDefaults
+	fullLight.mono = "JetBrains Mono"
+
+	partialLight := lightDefaults
+	partialLight.bg = "#fafafa"
+	partialLight.text = "#111111"
+
 	cases := []struct {
 		name   string
 		vars   domain.ThemeVars
 		source string
-		want   string
+		want   wantPalette
 	}{
 		{
 			name:   "dark theme vars",
 			vars:   fullDarkThemeVars(),
 			source: "A -> B",
-			want:   wantPreamble("#c0caf5", "JetBrains Mono", "#3b4261", "#1e2030"),
+			want:   fullDark,
 		},
 		{
 			name:   "light theme vars",
 			vars:   fullLightThemeVars(),
 			source: "A -> B",
-			want:   wantPreamble("#1a1b26", "JetBrains Mono", "#cbd0d8", "#f0f0f2"),
+			want:   fullLight,
 		},
 		{
-			name:   "missing vars fall back to the dark constants",
+			name:   "missing vars fall back to dark constants",
 			vars:   domain.ThemeVars{},
 			source: "X",
-			want:   wantPreamble("#e0e0e0", "monospace", "#555555", "#2a2a2a"),
+			want:   darkDefaults,
+		},
+		{
+			name:   "partial light theme falls back to light constants",
+			vars:   domain.ThemeVars{"bg": "#fafafa", "text": "#111111"},
+			source: "X",
+			want:   partialLight,
 		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			p := NewDiagramProcessor(block.BlockServices{State: fakeState{theme: c.vars}})
 			got := p.effectiveSource(c.source)
-			if want := c.want + "\n" + c.source; got != want {
-				t.Errorf("effective source:\n got %q\nwant %q", got, want)
+			suffix := "\n" + c.source
+			if !strings.HasSuffix(got, suffix) {
+				t.Fatalf("effective source must end with %q, got %q", suffix, got)
+			}
+			assertPreambleInvariants(t, strings.TrimSuffix(got, suffix), c.want)
+		})
+	}
+
+	t.Run("embedded style stays byte-identical to transcribed golden hash", func(t *testing.T) {
+		p := NewDiagramProcessor(block.BlockServices{State: fakeState{theme: domain.ThemeVars{}}})
+		const wantHash = "7eba0aef4ff515fb06a701f088dfd59fadb3a81568dd1da1a8eecc4ea964dc09"
+		if got := p.renderHash(p.effectiveSource("Alice -> Bob: hi")); got != wantHash {
+			t.Errorf("effectiveSource hash drifted: got %s, want %s", got, wantHash)
+		}
+	})
+}
+
+func TestDiagramProcessor_effectiveSource_injectionPlacement(t *testing.T) {
+	p := NewDiagramProcessor(block.BlockServices{State: fakeState{theme: fullDarkThemeVars()}})
+	pre := p.themePreamble()
+
+	cases := []struct {
+		name   string
+		source string
+		want   string
+	}{
+		{
+			name:   "bare UML prepends preamble",
+			source: "rectangle Outer {\n  component Inner\n}",
+			want:   pre + "\nrectangle Outer {\n  component Inner\n}",
+		},
+		{
+			name:   "@startuml injects after @startuml line",
+			source: "@startuml\nA -> B\n@enduml",
+			want:   "@startuml\n" + pre + "\nA -> B\n@enduml",
+		},
+		{
+			name:   "@startuml with diagram name",
+			source: "@startuml my_diagram\nA -> B\n@enduml",
+			want:   "@startuml my_diagram\n" + pre + "\nA -> B\n@enduml",
+		},
+		{
+			name:   "leading blank lines and comments before @startmindmap",
+			source: "\n' header comment\n  ' indented comment\n@startmindmap\n* Root\n@endmindmap",
+			want:   "\n' header comment\n  ' indented comment\n@startmindmap\n" + pre + "\n* Root\n@endmindmap",
+		},
+		{
+			name:   "leading multiline block comment before @startmindmap",
+			source: "/'\nheader\nblock comment\n'/\n@startmindmap\n* Root\n@endmindmap",
+			want:   "/'\nheader\nblock comment\n'/\n@startmindmap\n" + pre + "\n* Root\n@endmindmap",
+		},
+		{
+			name:   "leading inline block comment on @startmindmap line",
+			source: "/' header '/ @startmindmap\n* Root\n@endmindmap",
+			want:   "/' header '/ @startmindmap\n" + pre + "\n* Root\n@endmindmap",
+		},
+		{
+			name:   "CRLF line endings preserved",
+			source: "@startuml\r\nA -> B\r\n@enduml",
+			want:   "@startuml\r\n" + pre + "\r\nA -> B\r\n@enduml",
+		},
+		{
+			name:   "case-insensitive @STARTUML",
+			source: "@STARTUML\nA -> B\n@ENDUML",
+			want:   "@STARTUML\n" + pre + "\nA -> B\n@ENDUML",
+		},
+		{
+			name:   "@startuml with no trailing newline",
+			source: "@startuml",
+			want:   "@startuml\n" + pre,
+		},
+	}
+
+	for _, tag := range []string{"uml", "mindmap", "wbs", "gantt", "json", "yaml", "nwdiag", "chen", "ebnf", "regex"} {
+		cases = append(cases, struct {
+			name   string
+			source string
+			want   string
+		}{
+			name:   "allowlisted @start" + tag,
+			source: "@start" + tag + "\nbody\n@end" + tag,
+			want:   "@start" + tag + "\n" + pre + "\nbody\n@end" + tag,
+		})
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := p.effectiveSource(c.source); got != c.want {
+				t.Errorf("effectiveSource:\n got %q\nwant %q", got, c.want)
 			}
 		})
+	}
+}
+
+func TestDiagramProcessor_effectiveSource_passthroughNonAllowlistedTags(t *testing.T) {
+	p := NewDiagramProcessor(block.BlockServices{State: fakeState{theme: fullDarkThemeVars()}})
+	for _, tag := range []string{"salt", "ditaa", "dot", "math", "latex", "chronology", "board"} {
+		t.Run("@start"+tag, func(t *testing.T) {
+			src := "@start" + tag + "\nbody\n@end" + tag
+			if got := p.effectiveSource(src); got != src {
+				t.Errorf("@start%s must pass through untouched:\n got %q\nwant %q", tag, got, src)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name, src string
+	}{
+		{"leading block comment before @startsalt", "/'\nwireframe\n'/\n@startsalt\n{+ ok }\n@endsalt"},
+		{"leading single-line block comment before @startditaa", "/' ascii '/\n@startditaa\n+--+\n@endditaa"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := p.effectiveSource(tc.src); got != tc.src {
+				t.Errorf("%s must pass through untouched:\n got %q\nwant %q", tc.name, got, tc.src)
+			}
+		})
+	}
+}
+
+func TestDiagramProcessor_effectiveSource_themeDirectivePassthrough(t *testing.T) {
+	p := NewDiagramProcessor(block.BlockServices{State: fakeState{theme: fullDarkThemeVars()}})
+	pre := p.themePreamble()
+
+	cases := []struct {
+		name        string
+		source      string
+		wantSkipped bool
+	}{
+		{
+			name:        "plain !theme cerulean",
+			source:      "@startuml\n!theme cerulean\nA -> B\n@enduml",
+			wantSkipped: true,
+		},
+		{
+			name:        "case-insensitive !THEME plain",
+			source:      "@startuml\n!THEME plain\nA -> B\n@enduml",
+			wantSkipped: true,
+		},
+		{
+			name:        "indented !theme with tab",
+			source:      "@startuml\n  \t!theme\tsketchy\nA -> B\n@enduml",
+			wantSkipped: true,
+		},
+		{
+			name:        "single-line commented !theme still injects",
+			source:      "@startuml\n'!theme cerulean\nA -> B\n@enduml",
+			wantSkipped: false,
+		},
+		{
+			name:        "inline block-commented !theme still injects",
+			source:      "@startuml\n/' !theme cerulean '/\nA -> B\n@enduml",
+			wantSkipped: false,
+		},
+		{
+			name:        "multiline block-commented !theme still injects",
+			source:      "@startuml\n/'\n!theme cerulean\n'/\nA -> B\n@enduml",
+			wantSkipped: false,
+		},
+		{
+			name:        "prefix collision !theme_var still injects",
+			source:      "@startuml\n!theme_var = 1\nA -> B\n@enduml",
+			wantSkipped: false,
+		},
+		{
+			name:        "mid-line /' in label does not swallow later !theme",
+			source:      "@startuml\nnote right: read/'write' access\n!theme plain\nA -> B\n@enduml",
+			wantSkipped: true,
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := p.effectiveSource(c.source)
+			if c.wantSkipped {
+				if got != c.source {
+					t.Errorf("expected pass-through untouched, got %q", got)
+				}
+				return
+			}
+			if !strings.Contains(got, pre) {
+				t.Errorf("expected preamble injected, got %q", got)
+			}
+		})
+	}
+}
+
+func TestDiagramProcessor_hash_participatesInMonoFont(t *testing.T) {
+	v1 := fullDarkThemeVars()
+	v2 := fullDarkThemeVars()
+	v2["monoFont"] = `"Cascadia Code", monospace`
+
+	p1 := NewDiagramProcessor(block.BlockServices{State: fakeState{theme: v1}})
+	p2 := NewDiagramProcessor(block.BlockServices{State: fakeState{theme: v2}})
+	if p1.renderHash(p1.effectiveSource("A -> B")) == p2.renderHash(p2.effectiveSource("A -> B")) {
+		t.Error("changing monoFont must change renderHash so diagrams re-render")
 	}
 }
 
@@ -239,6 +499,9 @@ func TestDiagramProcessor_singleFontName(t *testing.T) {
 		{"leading/trailing whitespace", `  "JetBrains Mono" , monospace`, "JetBrains Mono"},
 		{"empty stack falls back", ``, "monospace"},
 		{"quotes-only entry falls back", `""`, "monospace"},
+		{"embedded double quote stripped", `Fira"Code, monospace`, "FiraCode"},
+		{"embedded single quote and style delimiters stripped", `Fira'Code; } <evil>, monospace`, "FiraCode  evil"},
+		{"newline stripped", "Fira\nCode, monospace", "FiraCode"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

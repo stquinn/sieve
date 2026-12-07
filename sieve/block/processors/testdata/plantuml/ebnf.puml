@@ -1,0 +1,3 @@
+@startebnf
+address = "sieve://", container, [ "/", leaf ];
+@endebnf

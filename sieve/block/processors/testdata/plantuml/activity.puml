@@ -1,0 +1,21 @@
+@startuml
+title Build Pipeline
+|Author|
+start
+:Write change;
+|CI|
+partition "Verification" {
+  fork
+    :Run go vet;
+  fork again
+    :Run go test;
+  end fork
+  if (All green?) then (yes)
+    :Publish artifact;
+    stop
+  else (no)
+    :Report failure;
+    end
+  endif
+}
+@enduml

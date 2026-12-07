@@ -1,0 +1,129 @@
+' PlantUML <style> preamble template populated by DiagramProcessor.themePreamble.
+' Leading comment and blank lines are stripped before injection so the emitted
+' block starts directly at <style>.
+'
+' Ordering invariants (pinned by assertPreambleInvariants):
+'   - BackgroundColor transparent lives on document, never root (root clears
+'     fills on description entities such as component and database).
+'   - arrow appears after element because arrow inherits from element.
+'   - title, header, footer, caption set LineColor transparent to suppress boxes.
+
+<style>
+document {
+  BackgroundColor transparent
+}
+root {
+  FontColor <text>
+  FontName "<mono>"
+  LineColor <textDim>
+  HyperLinkColor <accentCyan>
+}
+title, header, footer, caption {
+  BackgroundColor transparent
+  LineColor transparent
+  FontColor <text>
+}
+element {
+  BackgroundColor <bgAlt>
+  LineColor <accentPrimary>
+  FontColor <text>
+  LineThickness 1.5
+}
+group {
+  BackgroundColor transparent
+  LineColor <textDim>
+  FontColor <text>
+  LineThickness 1
+  LineStyle 4
+}
+arrow {
+  LineColor <textDim>
+  FontColor <text>
+  LineThickness 1
+}
+note, legend {
+  BackgroundColor <bgAlt>
+  LineColor <accentYellow>
+  FontColor <text>
+  LineThickness 1
+}
+sequenceDiagram {
+  lifeline {
+    LineColor <textDim>
+    BackgroundColor <bgAlt>
+  }
+  box, group {
+    BackgroundColor transparent
+    LineColor <textDim>
+    FontColor <text>
+    LineThickness 1
+    LineStyle 4
+  }
+  groupHeader, separator, reference, referenceHeader {
+    BackgroundColor <bgAlt>
+    LineColor <textDim>
+    FontColor <text>
+  }
+}
+activityDiagram {
+  diamond {
+    BackgroundColor <bgAlt>
+    LineColor <accentCyan>
+    FontColor <text>
+  }
+  circle {
+    start { BackgroundColor <accentGreen>; LineColor <accentGreen> }
+    stop { BackgroundColor <accentRed>; LineColor <accentRed> }
+    end { BackgroundColor <accentRed>; LineColor <accentRed> }
+  }
+  bar { BackgroundColor <textDim>; LineColor <textDim> }
+  swimlane { LineColor <textDim>; FontColor <text> }
+  partition { BackgroundColor transparent; LineColor <textDim>; FontColor <text>; LineThickness 1; LineStyle 4 }
+}
+stateDiagram {
+  circle {
+    start { BackgroundColor <accentGreen>; LineColor <accentGreen> }
+    end { BackgroundColor <accentRed>; LineColor <accentRed> }
+  }
+  diamond { BackgroundColor <bgAlt>; LineColor <accentCyan> }
+}
+timingDiagram {
+  BackgroundColor transparent
+  LineColor <textDim>
+  FontColor <text>
+  robust, concise, clock, binary, analog {
+    BackgroundColor <bgAlt>
+    LineColor <accentPrimary>
+    FontColor <text>
+  }
+  highlight { BackgroundColor <bgAlt>; LineColor <accentYellow>; FontColor <text> }
+}
+mindmapDiagram, wbsDiagram {
+  node {
+    BackgroundColor <bgAlt>
+    LineColor <accentPrimary>
+    FontColor <text>
+    LineThickness 1.5
+  }
+  :depth(0) { LineColor <accentPurple> }
+  :depth(1) { LineColor <accentPrimary> }
+  :depth(2) { LineColor <accentCyan> }
+  :depth(3) { LineColor <accentGreen> }
+}
+ganttDiagram {
+  task { BackgroundColor <bgAlt>; LineColor <accentPrimary>; FontColor <text> }
+  milestone { BackgroundColor <accentPurple>; LineColor <accentPurple>; FontColor <text> }
+  separator { BackgroundColor <bgAlt>; LineColor <textDim>; FontColor <text> }
+  timeline { BackgroundColor transparent; LineColor <textDim>; FontColor <text> }
+  closed { BackgroundColor <bg>; LineColor <textDim> }
+}
+jsonDiagram, yamlDiagram {
+  node { BackgroundColor <bgAlt>; LineColor <accentPrimary>; FontColor <text> }
+  highlight { BackgroundColor <bg>; FontColor <accentYellow> }
+}
+nwdiagDiagram {
+  network { BackgroundColor <bgAlt>; LineColor <accentPrimary>; FontColor <text> }
+  server { BackgroundColor <bgAlt>; LineColor <accentPrimary>; FontColor <text> }
+  group { BackgroundColor transparent; LineColor <textDim>; FontColor <text>; LineThickness 1; LineStyle 4 }
+}
+</style>

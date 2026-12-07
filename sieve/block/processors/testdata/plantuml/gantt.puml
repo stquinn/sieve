@@ -1,0 +1,10 @@
+@startgantt
+Project starts 2026-12-07
+saturday are closed
+sunday are closed
+-- Phase 1 --
+[Design] lasts 3 days
+[Build] lasts 4 days
+[Build] starts at [Design]'s end
+[Release] happens at [Build]'s end
+@endgantt

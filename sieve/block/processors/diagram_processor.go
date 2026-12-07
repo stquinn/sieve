@@ -2,6 +2,7 @@ package processors
 
 import (
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"fmt"
 	"strconv"
@@ -329,89 +330,213 @@ func (p *DiagramProcessor) NotDrawn(blk *domain.SieveBlock, err error) {
 	blk.Attrs["error"] = err.Error()
 }
 
-// effectiveSource is the actual render input: the theme preamble, then the user
-// source. Prepending gives correct precedence for free — user directives later in
-// the file override ours. Because the preamble is part of this string, it is part
-// of renderHash, so a theme switch makes rendered blocks honestly stale.
-func (p *DiagramProcessor) effectiveSource(source string) string {
-	return p.themePreamble() + "\n" + source
+// isStyleableStartTag reports whether a lowercase @start<tag> diagram type is
+// on the allowlist verified to accept the injected <style> preamble cleanly.
+// Any other @start<tag> (such as salt, ditaa, dot, math, latex, jcckit, def, or
+// unverified diagram families) passes through untouched so stock black-on-white
+// beats broken legibility.
+func (p *DiagramProcessor) isStyleableStartTag(tag string) bool {
+	switch tag {
+	case "uml", "mindmap", "wbs", "gantt", "json", "yaml", "nwdiag", "chen", "ebnf", "regex":
+		return true
+	default:
+		return false
+	}
 }
 
-// themePreamble maps the app's active theme onto a per-variable skinparam
-// block, so class/sequence/state/activity diagrams read as native to the app
-// rather than in PlantUML's stock black-on-white palette. "backgroundColor
-// transparent" stays a literal in both families — the SVG canvas itself has no
-// backing fill either way, so there is no theme var to source it from.
+// plantumlStyleFile is the embedded PlantUML <style> preamble template. Leading
+// comment and blank lines are stripped by styleTemplate before token
+// substitution so the emitted block starts directly at <style>.
 //
-// Completeness policy: DefaultFontColor recolours the label of EVERY element,
-// including ones this list does not map, and PlantUML's stock fill for an
-// unmapped element is light. So any element PlantUML gives a fill to must have
-// its BackgroundColor mapped here, or its label is drawn light-on-light. An
-// element that is only ever drawn on the bare canvas (a title, a delay, a
-// message label) needs no row — DefaultFontColor already covers it.
-//
-// Fallback policy: every value below is sourced from ActiveThemeVars(); a key
-// absent from the map falls back to a generic dark/light constant selected by
-// isDarkTheme. Every theme this app ships populates all four source keys, so
-// the fallback path is a defensive floor, not the common case — it exists so a
-// malformed or partial theme file degrades to *a* legible palette instead of
-// PlantUML's raw defaults.
+//go:embed plantuml_theme.style
+var plantumlStyleFile string
+
+// styleTemplate returns the embedded PlantUML <style> block with leading
+// single-line ' comments, blank lines, and trailing newlines removed so the
+// emitted preamble starts at <style> and ends at </style>.
+func (p *DiagramProcessor) styleTemplate() string {
+	s := strings.ReplaceAll(plantumlStyleFile, "\r\n", "\n")
+	for {
+		nl := strings.IndexByte(s, '\n')
+		var line string
+		if nl < 0 {
+			line = s
+		} else {
+			line = s[:nl]
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" && !strings.HasPrefix(trimmed, "'") {
+			break
+		}
+		if nl < 0 {
+			return ""
+		}
+		s = s[nl+1:]
+	}
+	return strings.TrimRight(s, "\n")
+}
+
+// effectiveSource is the actual render input sent to PlantUML: the active
+// theme's <style> preamble injected into allowlisted diagram types so user
+// directives later in the source override ours. Diagrams that declare !theme or
+// use a non-allowlisted @start<tag> pass through untouched. Because the
+// preamble is part of this string, it participates in renderHash, so a theme or
+// font change invalidates cached renders.
+func (p *DiagramProcessor) effectiveSource(source string) string {
+	if p.hasThemeDirective(source) {
+		return source
+	}
+	return p.injectPreamble(source, p.themePreamble())
+}
+
+// sourceLine describes one active (uncommented, non-blank) line emitted by
+// scanActiveLines, along with the byte offset and line-ending metadata needed
+// to splice a preamble immediately after an @start<tag> line.
+type sourceLine struct {
+	text    string
+	nextPos int
+	hasNL   bool
+	hasCR   bool
+}
+
+// scanActiveLines walks source line by line, skipping blank lines, single-line
+// ' comments, and /' ... '/ block comments opened at line start (or after a
+// closing '/ on the same line), invoking fn for each remaining non-empty line.
+// Iteration stops when fn returns false. Mid-line /' sequences (such as labels
+// like "read/'write' access") do not enter block-comment state.
+func (p *DiagramProcessor) scanActiveLines(source string, fn func(sourceLine) bool) {
+	inBlock := false
+	pos := 0
+	for pos < len(source) {
+		nl := strings.IndexByte(source[pos:], '\n')
+		var lineEnd, nextPos int
+		hasNL := nl >= 0
+		if !hasNL {
+			lineEnd = len(source)
+			nextPos = len(source)
+		} else {
+			lineEnd = pos + nl
+			nextPos = lineEnd + 1
+		}
+		hasCR := lineEnd > pos && source[lineEnd-1] == '\r'
+		raw := source[pos:lineEnd]
+		if hasCR {
+			raw = raw[:len(raw)-1]
+		}
+		pos = nextPos
+
+		rest := raw
+		for {
+			if inBlock {
+				end := strings.Index(rest, "'/")
+				if end < 0 {
+					rest = ""
+					break
+				}
+				rest = rest[end+2:]
+				inBlock = false
+				continue
+			}
+			trimmed := strings.TrimLeft(rest, " \t")
+			if strings.HasPrefix(trimmed, "/'") {
+				rest = trimmed[2:]
+				inBlock = true
+				continue
+			}
+			rest = strings.TrimSpace(trimmed)
+			break
+		}
+
+		if rest == "" || strings.HasPrefix(rest, "'") {
+			continue
+		}
+		if !fn(sourceLine{
+			text:    rest,
+			nextPos: nextPos,
+			hasNL:   hasNL,
+			hasCR:   hasCR,
+		}) {
+			return
+		}
+	}
+}
+
+// hasThemeDirective reports whether source contains an active (uncommented)
+// !theme directive on any line, skipping single-line ' comments and /' ... '/
+// block comments.
+func (p *DiagramProcessor) hasThemeDirective(source string) bool {
+	found := false
+	p.scanActiveLines(source, func(line sourceLine) bool {
+		if len(line.text) >= len("!theme") && strings.EqualFold(line.text[:len("!theme")], "!theme") {
+			if len(line.text) == len("!theme") || line.text[len("!theme")] == ' ' || line.text[len("!theme")] == '\t' {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
+}
+
+// injectPreamble inserts preamble immediately after an allowlisted @start<tag>
+// line (scanning past leading blank lines, ' comments, and /' ... '/ block
+// comments), prepends it to bare UML sources with no @start directive, and
+// returns non-allowlisted @start<tag> sources untouched.
+func (p *DiagramProcessor) injectPreamble(source, preamble string) string {
+	result := preamble + "\n" + source
+	p.scanActiveLines(source, func(line sourceLine) bool {
+		if len(line.text) >= len("@start") && strings.EqualFold(line.text[:len("@start")], "@start") {
+			rest := line.text[len("@start"):]
+			tagEnd := 0
+			for tagEnd < len(rest) {
+				c := rest[tagEnd]
+				if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+					tagEnd++
+				} else {
+					break
+				}
+			}
+			tag := strings.ToLower(rest[:tagEnd])
+			if !p.isStyleableStartTag(tag) {
+				result = source
+				return false
+			}
+			if !line.hasNL {
+				result = source + "\n" + preamble
+				return false
+			}
+			eol := "\n"
+			if line.hasCR {
+				eol = "\r\n"
+			}
+			result = source[:line.nextPos] + preamble + eol + source[line.nextPos:]
+		}
+		return false
+	})
+	return result
+}
+
+// themePreamble maps the active theme's 11 tokens onto plantuml_theme.style.
+// Every shipped theme populates all 11 keys; absent or blank keys fall back to
+// dark or light defaults selected by isDarkTheme.
 func (p *DiagramProcessor) themePreamble() string {
 	vars := p.activeThemeVars()
 	dark := p.isDarkTheme(vars)
 
-	text := p.themeVar(vars, "text", dark, "#e0e0e0", "#1a1a1a")
-	mono := p.singleFontName(p.themeVar(vars, "monoFont", dark, "monospace", "monospace"))
-	border := p.themeVar(vars, "border2", dark, "#555555", "#bbbbbb")
-	bgAlt := p.themeVar(vars, "bgAlt", dark, "#2a2a2a", "#f2f2f2")
-
-	lines := []string{
-		"skinparam backgroundColor transparent",
-		"skinparam DefaultFontColor " + text,
-		"skinparam DefaultFontName " + mono,
-		"skinparam ArrowColor " + border,
-		"skinparam ArrowFontColor " + text,
-		"skinparam SequenceLifeLineBorderColor " + border,
-		"skinparam SequenceLifeLineBackgroundColor " + bgAlt,
-		"skinparam SequenceGroupBackgroundColor " + bgAlt,
-		"skinparam SequenceGroupBorderColor " + border,
-		"skinparam SequenceGroupFontColor " + text,
-		"skinparam SequenceGroupHeaderFontColor " + text,
-		"skinparam SequenceBoxBorderColor " + border,
-		"skinparam SequenceBoxFontColor " + text,
-		"skinparam SequenceReferenceHeaderBackgroundColor " + bgAlt,
-		// A group's body and a box are REGIONS drawn around other elements, so
-		// they stay canvas-coloured: given a fill they would be the same colour
-		// as the participants inside them, leaving only their border to read by.
-		"skinparam SequenceGroupBodyBackgroundColor transparent",
-		"skinparam SequenceBoxBackgroundColor transparent",
-	}
-	// Every element PlantUML draws as a filled, labelled shape, each taking the
-	// same three rows. This list is the completeness policy in practice: an
-	// element that gets a fill and is missing here renders its label
-	// light-on-light. Irregular ones are spelled out above instead.
-	for _, element := range []string{
-		"Class", "Activity", "ActivityDiamond", "State", "Partition",
-		"Participant", "Actor", "Database", "Queue", "Collections",
-		"Entity", "Boundary", "Control",
-		"SequenceDivider", "SequenceReference",
-		"Node", "Component", "Interface", "Artifact", "Storage", "File",
-		"Rectangle", "Package", "Folder", "Frame", "Card", "Cloud", "Agent",
-		"Usecase", "Object", "Note", "Legend",
-	} {
-		lines = append(lines, p.elementRows(element, bgAlt, border, text)...)
-	}
-	return strings.Join(lines, "\n")
-}
-
-// elementRows is the standard three-row mapping for one element: the app's
-// alternate surface as fill, its secondary border, its body text.
-func (p *DiagramProcessor) elementRows(element, bgAlt, border, text string) []string {
-	return []string{
-		"skinparam " + element + "BackgroundColor " + bgAlt,
-		"skinparam " + element + "BorderColor " + border,
-		"skinparam " + element + "FontColor " + text,
-	}
+	replacer := strings.NewReplacer(
+		"<bg>", p.themeVar(vars, "bg", dark, "#1a1b26", "#ffffff"),
+		"<bgAlt>", p.themeVar(vars, "bgAlt", dark, "#1e2030", "#f0f0f2"),
+		"<text>", p.themeVar(vars, "text", dark, "#c0caf5", "#1a1b26"),
+		"<textDim>", p.themeVar(vars, "textDim", dark, "#a9b1d6", "#4c566a"),
+		"<mono>", p.singleFontName(p.themeVar(vars, "monoFont", dark, "monospace", "monospace")),
+		"<accentPrimary>", p.themeVar(vars, "accentPrimary", dark, "#7aa2f7", "#2563eb"),
+		"<accentCyan>", p.themeVar(vars, "accentCyan", dark, "#7dcfff", "#0891b2"),
+		"<accentGreen>", p.themeVar(vars, "accentGreen", dark, "#9ece6a", "#16a34a"),
+		"<accentYellow>", p.themeVar(vars, "accentYellow", dark, "#e0af68", "#ca8a04"),
+		"<accentRed>", p.themeVar(vars, "accentRed", dark, "#f7768e", "#dc2626"),
+		"<accentPurple>", p.themeVar(vars, "accentPurple", dark, "#bb9af7", "#7c3aed"),
+	)
+	return replacer.Replace(p.styleTemplate())
 }
 
 // activeThemeVars fetches the current theme map, tolerating a nil State port
@@ -448,13 +573,23 @@ func (p *DiagramProcessor) themeVar(vars domain.ThemeVars, key string, dark bool
 }
 
 // singleFontName reduces a CSS font-family stack (e.g. `"Cascadia Code",
-// "JetBrains Mono", monospace`) to the one name PlantUML's DefaultFontName
-// accepts — it has no fallback-list concept, so every entry after the first
-// would otherwise render as literal, malformed skinparam text. An empty
-// first entry (blank stack) falls back to "monospace".
+// "JetBrains Mono", monospace`) to the one sanitised name PlantUML's FontName
+// accepts — it has no fallback-list concept, and embedded quotes or <style>
+// delimiters would otherwise break the emitted FontName "<mono>" line. An empty
+// result falls back to "monospace".
 func (p *DiagramProcessor) singleFontName(stack string) string {
-	first := strings.TrimSpace(strings.SplitN(stack, ",", 2)[0])
-	first = strings.Trim(first, `"'`)
+	first := strings.SplitN(stack, ",", 2)[0]
+	first = strings.Map(func(r rune) rune {
+		switch r {
+		case '"', '\'', '\r', '\n', ';', '{', '}', '<', '>':
+			return -1
+		}
+		if r < 0x20 {
+			return -1
+		}
+		return r
+	}, first)
+	first = strings.TrimSpace(first)
 	if first == "" {
 		return "monospace"
 	}

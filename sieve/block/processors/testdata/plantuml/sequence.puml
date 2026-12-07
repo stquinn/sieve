@@ -1,0 +1,23 @@
+@startuml
+title Request Flow
+box "Internal"
+  participant "Gateway" as gw
+  participant "Service" as svc
+end box
+actor "Client" as cli
+
+== Authentication ==
+cli -> gw : POST /items
+activate gw
+alt valid token
+  gw -> svc : CreateItem
+  activate svc
+  ref over svc : Audit Log
+  svc --> gw : 201 Created
+  deactivate svc
+else invalid
+  gw --> cli : 401 Unauthorized
+end
+note right of gw : Rate limited
+deactivate gw
+@enduml

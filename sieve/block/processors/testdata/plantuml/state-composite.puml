@@ -1,0 +1,13 @@
+@startuml
+title Composite State Machine
+[*] --> Outer
+state Outer {
+  [*] --> Ready
+  state check <<choice>>
+  Ready --> check : submit
+  check --> Running : valid
+  check --> Failed : invalid
+  Running --> [*]
+}
+Failed --> [*]
+@enduml

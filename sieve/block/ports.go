@@ -54,9 +54,10 @@ type NodesPort = domain.NodeResolver
 // StatePort is the settings-read surface processors use.
 type StatePort interface {
 	LoadSettings() domain.Settings
-	// ActiveThemeVars returns the resolved variables of the currently configured
-	// theme (store-local override first, then embedded builtins). Processors that
-	// theme their output (e.g. the diagram render job's PlantUML preamble) read it.
+	// ActiveThemeVars returns the effective variables of the currently configured
+	// theme (store-local override first, then embedded builtins, with
+	// LookAndFeel.Overrides() applied on top). Processors that theme their output
+	// (e.g. the diagram render job's PlantUML preamble) read it.
 	ActiveThemeVars() domain.ThemeVars
 }
 
