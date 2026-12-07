@@ -2,18 +2,27 @@
 title Timing Diagram
 robust "Web" as W
 concise "Worker" as K
+clock "Clk" as C with period 50
+binary "Enable" as E
+analog "Load" as L
 
 @0
 W is Idle
 K is Waiting
+E is low
+L is 0
 
 @50
 W is Busy
 K is Running
+E is high
+L is 3
 
 @100
 W is Idle
 K is Done
+E is low
+L is 1
 
 highlight 50 to 100
 @enduml

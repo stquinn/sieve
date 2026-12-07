@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
@@ -87,9 +88,9 @@ func NewChecker(repoRoot, server, theme, outDir string, emitURLs bool, auditDir 
 		commentRe:  regexp.MustCompile(`(?s)<!--.*?-->`),
 		piRe:       regexp.MustCompile(`(?s)<\?.*?\?>`),
 		tagRe:      regexp.MustCompile(`<[^>]+>`),
-		fillOpRe:   regexp.MustCompile(`(?i)\bfill-opacity\s*[:=]\s*["']?0+(?:\.0+)?["']?`),
-		strokeOpRe: regexp.MustCompile(`(?i)\bstroke-opacity\s*[:=]\s*["']?0+(?:\.0+)?["']?`),
-		opZeroRe:   regexp.MustCompile(`(?i)(?:^|[\s;"])opacity\s*[:=]\s*["']?0+(?:\.0+)?["']?`),
+		fillOpRe:   regexp.MustCompile(`(?i)\bfill-opacity\s*[:=]\s*["']?0+(?:\.0+)?(?:["';\s/>]|$)`),
+		strokeOpRe: regexp.MustCompile(`(?i)\bstroke-opacity\s*[:=]\s*["']?0+(?:\.0+)?(?:["';\s/>]|$)`),
+		opZeroRe:   regexp.MustCompile(`(?i)(?:^|[\s;"])opacity\s*[:=]\s*["']?0+(?:\.0+)?(?:["';\s/>]|$)`),
 		fillAttrRe: regexp.MustCompile(`(?i)\bfill\s*[:=]\s*["']?#[0-9a-f]{3,8}["']?`),
 		strkAttrRe: regexp.MustCompile(`(?i)\bstroke\s*[:=]\s*["']?#[0-9a-f]{3,8}["']?`),
 		hexTokenRe: regexp.MustCompile(`(?i)(#[0-9a-f]{3,8})\b`),
@@ -105,23 +106,23 @@ func main() {
 	auditDir := flag.String("audit-dir", "", "audit pre-fetched <stem>.svg files in DIR offline")
 	flag.Parse()
 
+	fail := func(err error) {
+		fmt.Fprintln(os.Stderr, "plantumlcheck:", err)
+		os.Exit(1)
+	}
+
 	root, err := os.Getwd()
 	if err != nil {
-		fatal(err)
+		fail(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
-		fatal(fmt.Errorf("run from the repo root (go.mod not found in %s)", root))
+		fail(fmt.Errorf("run from the repo root (go.mod not found in %s)", root))
 	}
 
 	c := NewChecker(root, *server, *theme, *outDir, *emitURLs, *auditDir, os.Stdout, os.Stderr)
 	if err := c.Run(); err != nil {
-		fatal(err)
+		fail(err)
 	}
-}
-
-func fatal(err error) {
-	fmt.Fprintln(os.Stderr, "plantumlcheck:", err)
-	os.Exit(1)
 }
 
 // Run executes the configured mode (emit-urls, audit-dir, or live render+audit)
@@ -231,9 +232,14 @@ func (c *Checker) Run() error {
 // services.PlantumlService through a loopback httptest server and prints
 // "<name>\t<server>/svg/<encoded>" for each fixture.
 func (c *Checker) runEmitURLs(proc *processors.DiagramProcessor, fixtures []string) error {
-	var capturedPath string
+	var (
+		mu           sync.Mutex
+		capturedPath string
+	)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		capturedPath = r.URL.Path
+		mu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer ts.Close()
@@ -253,11 +259,16 @@ func (c *Checker) runEmitURLs(proc *processors.DiagramProcessor, fixtures []stri
 		if !ok {
 			return fmt.Errorf("%s: DrawingSource returned ok=false", name)
 		}
+		mu.Lock()
 		capturedPath = ""
+		mu.Unlock()
 		if _, err := puml.Render(effective); err != nil {
 			return fmt.Errorf("%s: encode via PlantumlService: %w", name, err)
 		}
-		fmt.Fprintf(c.stdout, "%s\t%s%s\n", name, base, capturedPath)
+		mu.Lock()
+		gotPath := capturedPath
+		mu.Unlock()
+		fmt.Fprintf(c.stdout, "%s\t%s%s\n", name, base, gotPath)
 	}
 	return nil
 }

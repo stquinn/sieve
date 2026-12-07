@@ -54,6 +54,21 @@ func TestChecker_AuditSVG(t *testing.T) {
 			svg:  `<svg><rect fill="#000000" fill-opacity="0.00000" stroke="#7AA2F7"/><rect fill="#1E2030" opacity="0"/></svg>`,
 		},
 		{
+			name:    "partial fill-opacity 0.5 is NOT treated as invisible",
+			svg:     `<svg><rect fill="#F1F1F1" fill-opacity="0.5" stroke="#7AA2F7"/></svg>`,
+			wantErr: "leaked non-theme colours: #f1f1f1",
+		},
+		{
+			name:    "partial stroke-opacity 0.05 is NOT treated as invisible",
+			svg:     `<svg><rect fill="#1E2030" stroke="#181818" stroke-opacity="0.05"/></svg>`,
+			wantErr: "leaked non-theme colours: #181818",
+		},
+		{
+			name:    "partial CSS opacity:0.5 is NOT treated as invisible",
+			svg:     `<svg><rect style="opacity:0.5;fill:#F1F1F1"/></svg>`,
+			wantErr: "leaked non-theme colours: #f1f1f1",
+		},
+		{
 			name: "transparent 8-digit hex #00000000 is ignored",
 			svg:  `<svg><rect fill="#00000000" stroke="#7AA2F7"/></svg>`,
 		},
