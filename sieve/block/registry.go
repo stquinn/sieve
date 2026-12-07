@@ -1,6 +1,8 @@
 package block
 
 import (
+	"iter"
+	"slices"
 	"strings"
 
 	"sieve/logger"
@@ -30,15 +32,67 @@ func (Registry) Ordered() []BlockProcessor {
 // GlobalRegistry returns the package-global registry.
 func GlobalRegistry() Registry { return Registry{} }
 
+// Walk visits every block of blocks, each top-level block and the children it
+// holds at any depth (BlockParent), in document order: a block, then its
+// children, before its next sibling. Each visit is the block and its holders,
+// the blocks that hold it, outermost first; a top-level block has none. Breaking
+// out of the loop stops the walk.
+//
+// A top-level block is the element of blocks itself, and a child carries the
+// attrs map stored in its holder's payload, so a write through a visited block
+// lands in blocks. holders is valid until the next visit; a caller keeping it
+// copies it.
+//
+// It takes no lock: the caller holds whatever guards blocks, for the whole
+// loop.
+func (r Registry) Walk(blocks []domain.SieveBlock) iter.Seq2[*domain.SieveBlock, []*domain.SieveBlock] {
+	return func(yield func(*domain.SieveBlock, []*domain.SieveBlock) bool) {
+		for i := range blocks {
+			if !r.walk(&blocks[i], nil, yield) {
+				return
+			}
+		}
+	}
+}
+
+// walk visits b, held by holders, and then its children, and reports whether the
+// walk goes on.
+func (r Registry) walk(b *domain.SieveBlock, holders []*domain.SieveBlock, yield func(*domain.SieveBlock, []*domain.SieveBlock) bool) bool {
+	if !yield(b, slices.Clip(holders)) {
+		return false
+	}
+	parent, ok := r.Get(b.Kind).(BlockParent)
+	if !ok {
+		return true
+	}
+	holders = append(holders, b)
+	for _, child := range parent.Children(b) {
+		if !r.walk(child, holders, yield) {
+			return false
+		}
+	}
+	return true
+}
+
+// Find returns the first block of blocks, in Walk's order, whose id is id, and
+// its holders outermost first (a copy the caller owns); nil when blocks holds no
+// such block at any depth. It takes no lock, as Walk takes none.
+func (r Registry) Find(blocks []domain.SieveBlock, id string) (found *domain.SieveBlock, holders []*domain.SieveBlock) {
+	for b, held := range r.Walk(blocks) {
+		if b.ID == id {
+			return b, slices.Clone(held)
+		}
+	}
+	return nil, nil
+}
+
 // HeldAssets returns the keys of the assets of document self that b holds:
 // b's own (domain.SieveBlock.OwnHeldAssets), plus whatever its elements hold
 // when its kind is a BlockParent. An asset of another document is not held.
 func (r Registry) HeldAssets(b domain.SieveBlock, self domain.Address) []string {
-	out := b.OwnHeldAssets(self)
-	if parent, ok := r.Get(b.Kind).(BlockParent); ok {
-		for _, el := range parent.Children(&b) {
-			out = append(out, r.HeldAssets(*el, self)...)
-		}
+	var out []string
+	for held := range r.Walk([]domain.SieveBlock{b}) {
+		out = append(out, held.OwnHeldAssets(self)...)
 	}
 	return out
 }
@@ -121,9 +175,9 @@ func (r Registry) outgoingRefs(b domain.SieveBlock, container string) []string {
 	return append(b.RefTokens(), r.elementRefs(b, container)...)
 }
 
-// elementRefs returns the handles b's elements point at. A kind whose processor
-// is not a BlockParent holds no elements and answers nothing, so every other
-// kind's edges are exactly its `ref` attr.
+// elementRefs returns the handles b's own elements point at: its children, and
+// none of theirs. A kind whose processor is not a BlockParent holds no elements
+// and answers nothing, so every other kind's edges are exactly its `ref` attr.
 //
 // KIND AND ADDRESS DECIDE, never `rel`. A document edge is ROLE-INDEPENDENT —
 // what the question was about and what it was handed are equally edges of the
@@ -136,14 +190,13 @@ func (r Registry) outgoingRefs(b domain.SieveBlock, container string) []string {
 // now. None of those is a handle the document resolves, and `ref` is the
 // document-local chain and nothing else.
 func (r Registry) elementRefs(b domain.SieveBlock, container string) []string {
-	parent, ok := r.Get(b.Kind).(BlockParent)
-	if !ok || container == "" {
+	if container == "" {
 		return nil
 	}
 	own := domain.NewContainerAddress(container)
 	var out []string
-	for _, el := range parent.Children(&b) {
-		if el.Kind != KindReference {
+	for el, holders := range r.Walk([]domain.SieveBlock{b}) {
+		if len(holders) != 1 || el.Kind != KindReference {
 			continue
 		}
 		addr, err := domain.ParseAddress(el.StringAttr("uri"))
@@ -192,27 +245,34 @@ type TextBearing struct {
 // so is the kind of every parent above it. A parent comes before its children.
 func (r Registry) TextBearers(blocks []domain.SieveBlock) []TextBearing {
 	var out []TextBearing
-	for _, b := range blocks {
-		out = r.appendTextBearers(out, b, b.ID, true)
+	for b, holders := range r.Walk(blocks) {
+		if bearer, ok := r.Get(b.Kind).(TextBearer); ok {
+			out = append(out, TextBearing{Block: *b, Segments: r.readingOf(bearer, *b), Writable: r.textWritable(b, holders), Root: r.root(b, holders)})
+		}
 	}
 	return out
 }
 
-// appendTextBearers appends b and its children to out. writable is whether every
-// parent above b accepts text edits.
-func (r Registry) appendTextBearers(out []TextBearing, b domain.SieveBlock, root string, writable bool) []TextBearing {
-	processor := r.Get(b.Kind)
-	_, updates := processor.(TextUpdater)
-	writable = writable && updates
-	if bearer, ok := processor.(TextBearer); ok {
-		out = append(out, TextBearing{Block: b, Segments: r.readingOf(bearer, b), Writable: writable, Root: root})
+// textWritable reports whether the text of b, held by holders, can be written:
+// its kind and the kind of every one of holders are TextUpdaters.
+func (r Registry) textWritable(b *domain.SieveBlock, holders []*domain.SieveBlock) bool {
+	if _, ok := r.Get(b.Kind).(TextUpdater); !ok {
+		return false
 	}
-	if parent, ok := processor.(BlockParent); ok {
-		for _, child := range parent.Children(&b) {
-			out = r.appendTextBearers(out, *child, root, writable)
+	for _, h := range holders {
+		if _, ok := r.Get(h.Kind).(TextUpdater); !ok {
+			return false
 		}
 	}
-	return out
+	return true
+}
+
+// root is the id of the top-level block that is b or holds it.
+func (Registry) root(b *domain.SieveBlock, holders []*domain.SieveBlock) string {
+	if len(holders) > 0 {
+		return holders[0].ID
+	}
+	return b.ID
 }
 
 // TextPlace is where one block that bears text sits, without its text: its id,
@@ -229,24 +289,9 @@ type TextPlace struct {
 // alone: no kind is asked for its text. It reads blocks in place and copies none.
 func (r Registry) TextPlaces(blocks []domain.SieveBlock) []TextPlace {
 	var out []TextPlace
-	for i := range blocks {
-		out = r.appendTextPlaces(out, &blocks[i], blocks[i].ID, true)
-	}
-	return out
-}
-
-// appendTextPlaces appends b's place and its children's to out. writable is
-// whether every parent above b accepts text edits.
-func (r Registry) appendTextPlaces(out []TextPlace, b *domain.SieveBlock, root string, writable bool) []TextPlace {
-	processor := r.Get(b.Kind)
-	_, updates := processor.(TextUpdater)
-	writable = writable && updates
-	if _, ok := processor.(TextBearer); ok {
-		out = append(out, TextPlace{ID: b.ID, Root: root, Writable: writable})
-	}
-	if parent, ok := processor.(BlockParent); ok {
-		for _, child := range parent.Children(b) {
-			out = r.appendTextPlaces(out, child, root, writable)
+	for b, holders := range r.Walk(blocks) {
+		if _, ok := r.Get(b.Kind).(TextBearer); ok {
+			out = append(out, TextPlace{ID: b.ID, Root: r.root(b, holders), Writable: r.textWritable(b, holders)})
 		}
 	}
 	return out
@@ -292,15 +337,6 @@ func (r Registry) Steady(b domain.SieveBlock) domain.SieveBlock {
 // Holds reports whether top is the block id or holds it as a child, at any
 // depth.
 func (r Registry) Holds(top domain.SieveBlock, id string) bool {
-	if top.ID == id {
-		return true
-	}
-	if parent, ok := r.Get(top.Kind).(BlockParent); ok {
-		for _, child := range parent.Children(&top) {
-			if r.Holds(*child, id) {
-				return true
-			}
-		}
-	}
-	return false
+	found, _ := r.Find([]domain.SieveBlock{top}, id)
+	return found != nil
 }

@@ -711,3 +711,93 @@ func TestRegistry_TextBearers(t *testing.T) {
 		})
 	}
 }
+
+// walkTree is a list whose second block holds a parent holding two children, and
+// then a child of its own: depth two below the top level.
+func walkTree() []domain.SieveBlock {
+	leaf := func(id string) map[string]interface{} { return element("fk-leaf", map[string]interface{}{"id": id}) }
+	inner := element("fk-parent", map[string]interface{}{"id": "c1", QuestionAttr: []interface{}{leaf("g1"), leaf("g2")}})
+	outer := parentBlock("fk-parent", inner, leaf("c2"))
+	return []domain.SieveBlock{{ID: "a", Kind: "fk-leaf"}, outer, {ID: "b", Kind: "fk-leaf"}}
+}
+
+// Walk visits every block in document order, each child after its holder and
+// before the holder's next sibling, with the blocks holding it outermost first;
+// breaking out stops it.
+func TestRegistry_Walk(t *testing.T) {
+	registerParentKind(t, "fk-parent")
+	type visit struct {
+		id      string
+		holders string
+	}
+	all := []visit{{"a", ""}, {"parent-1", ""}, {"c1", "parent-1"}, {"g1", "parent-1/c1"}, {"g2", "parent-1/c1"}, {"c2", "parent-1"}, {"b", ""}}
+	for _, tc := range []struct {
+		name   string
+		stopAt string
+		want   []visit
+	}{
+		{"every block, at any depth", "", all},
+		{"stopped at a grandchild", "g1", all[:4]},
+		{"stopped at the first block", "a", all[:1]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []visit
+			for b, holders := range GlobalRegistry().Walk(walkTree()) {
+				ids := make([]string, len(holders))
+				for i, h := range holders {
+					ids[i] = h.ID
+				}
+				got = append(got, visit{b.ID, strings.Join(ids, "/")})
+				if b.ID == tc.stopAt {
+					break
+				}
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("Walk = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// Find answers the block with an id, at any depth, and the blocks holding it;
+// what it answers is the block in the list, so a write through it lands there.
+func TestRegistry_Find(t *testing.T) {
+	registerParentKind(t, "fk-parent")
+	for _, tc := range []struct {
+		name, id string
+		holders  []string
+	}{
+		{"a top-level block", "b", nil},
+		{"a child", "c2", []string{"parent-1"}},
+		{"a grandchild", "g2", []string{"parent-1", "c1"}},
+		{"an absent id", "nowhere", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			blocks := walkTree()
+			found, holders := GlobalRegistry().Find(blocks, tc.id)
+			if tc.id == "nowhere" {
+				if found != nil || holders != nil {
+					t.Fatalf("Find = %v, %v, want nothing", found, holders)
+				}
+				return
+			}
+			if found == nil || found.ID != tc.id {
+				t.Fatalf("Find = %v, want %s", found, tc.id)
+			}
+			var ids []string
+			for _, h := range holders {
+				ids = append(ids, h.ID)
+			}
+			if !reflect.DeepEqual(ids, tc.holders) {
+				t.Errorf("holders = %v, want %v", ids, tc.holders)
+			}
+			if found.Attrs == nil {
+				found.Attrs = map[string]interface{}{}
+			}
+			found.Attrs["written"] = true
+			if again, _ := GlobalRegistry().Find(blocks, tc.id); again.Attrs["written"] != true {
+				t.Error("a write through the found block did not land in the list")
+			}
+		})
+	}
+}

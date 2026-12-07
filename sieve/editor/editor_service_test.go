@@ -1419,6 +1419,7 @@ func TestEditorService_RunJob_dynamicMerging(t *testing.T) {
 		"language": "python",
 		"hint":     "some-hint",
 		"status":   block.BlockStatusDispatched,
+		"cache":    map[string]interface{}{"title": "old title"},
 	}
 
 	var blockID string
@@ -1438,7 +1439,8 @@ func TestEditorService_RunJob_dynamicMerging(t *testing.T) {
 					blk.Attrs["language"] = "go"         // modified
 					blk.Attrs["added_key"] = "new value" // added
 					blk.Attrs["status"] = block.BlockStatusComplete
-					delete(blk.Attrs, "hint") // deleted
+					delete(blk.Attrs, "hint")                                          // deleted
+					blk.Attrs["cache"].(map[string]interface{})["title"] = "new title" // modified in place
 				},
 			}
 		},
@@ -1472,6 +1474,10 @@ func TestEditorService_RunJob_dynamicMerging(t *testing.T) {
 	}
 	if blk.Attrs["status"] != block.BlockStatusComplete {
 		t.Errorf("expected status to be COMPLETE, got %v", blk.Attrs["status"])
+	}
+
+	if title := blk.FaceString("title"); title != "new title" {
+		t.Errorf("expected the face written in place to land, got title %q", title)
 	}
 
 	// Check deleted keys

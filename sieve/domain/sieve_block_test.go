@@ -1,6 +1,9 @@
 package domain
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 // The identity invariant is TWO-SIDED: a block's minted/given id must live on the
 // ID field AND be mirrored into Attrs["id"]. Both the WYSIWYG wire
@@ -91,5 +94,60 @@ func TestSieveBlock_TypedAccessors_SafeOnMissing(t *testing.T) {
 	}
 	if got := b2.StringAttr("nope"); got != "" {
 		t.Errorf("StringAttr(missing) = %q, want empty", got)
+	}
+}
+
+// Clone shares no map or slice with the block at any depth, whatever shape the
+// attrs take: a write anywhere in the copy leaves the block as it was.
+func TestSieveBlock_CloneSharesNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value func() any
+		write func(v any)
+	}{
+		{"a nested map", func() any {
+			return map[string]interface{}{"face": map[string]interface{}{"title": "t"}}
+		}, func(v any) {
+			v.(map[string]interface{})["face"].(map[string]interface{})["title"] = "changed"
+		}},
+		{"stored elements", func() any {
+			return []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"id": "e", "content": "c"}}}
+		}, func(v any) {
+			v.([]interface{})[0].(map[string]interface{})["attrs"].(map[string]interface{})["content"] = "changed"
+		}},
+		{"typed elements", func() any {
+			return Elements{{ID: "e", Kind: "prose", Attrs: map[string]interface{}{"id": "e", "tags": []string{"a"}}}}
+		}, func(v any) {
+			v.(Elements)[0].Attrs["tags"].([]string)[0] = "changed"
+		}},
+		{"a typed map", func() any { return map[string]string{"k": "v"} }, func(v any) {
+			v.(map[string]string)["k"] = "changed"
+		}},
+		{"a slice of maps", func() any { return []map[string]interface{}{{"k": "v"}} }, func(v any) {
+			v.([]map[string]interface{})[0]["k"] = "changed"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			orig := SieveBlock{ID: "b", Kind: "k", Attrs: map[string]interface{}{"v": tc.value()}, Aliases: []string{"a"}}
+			want := SieveBlock{ID: "b", Kind: "k", Attrs: map[string]interface{}{"v": tc.value()}, Aliases: []string{"a"}}
+
+			cp := orig.Clone()
+			if !reflect.DeepEqual(cp, want) {
+				t.Fatalf("Clone = %#v, want %#v", cp, want)
+			}
+			tc.write(cp.Attrs["v"])
+			cp.Aliases[0] = "changed"
+			if !reflect.DeepEqual(orig, want) {
+				t.Errorf("a write to the copy reached the block: %#v", orig)
+			}
+		})
+	}
+}
+
+// Clone keeps a nil map or slice nil and shares a scalar.
+func TestSieveBlock_CloneKeepsNilAndScalars(t *testing.T) {
+	attrs := map[string]interface{}{"nilMap": map[string]interface{}(nil), "nilList": []interface{}(nil), "nil": nil, "n": 3, "s": "x"}
+	if got := (SieveBlock{Attrs: attrs}).Clone().Attrs; !reflect.DeepEqual(got, attrs) {
+		t.Errorf("Clone attrs = %#v, want %#v", got, attrs)
 	}
 }

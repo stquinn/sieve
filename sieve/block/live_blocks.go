@@ -152,37 +152,20 @@ func (l *LiveBlocks) findBlock(id string) *domain.SieveBlock {
 
 // locate finds the block id among blocks — at the top level, or as an element
 // of one, at any depth — and returns it with the top-level block that is it or
-// holds it, or nil. Caller holds l.mu when blocks is the live list.
+// holds it, or nil. A top-level block is preferred to an element of the same id,
+// and is found without reading any block's elements. Caller holds l.mu when
+// blocks is the live list.
 func (l *LiveBlocks) locate(blocks []domain.SieveBlock, id string) (found, top *domain.SieveBlock) {
 	for i := range blocks {
 		if blocks[i].ID == id {
 			return &blocks[i], &blocks[i]
 		}
 	}
-	for i := range blocks {
-		if el := l.elementOf(&blocks[i], id); el != nil {
-			return el, &blocks[i]
-		}
+	found, holders := GlobalRegistry().Find(blocks, id)
+	if found == nil {
+		return nil, nil
 	}
-	return nil, nil
-}
-
-// elementOf finds the element id among the elements parent holds, at any
-// depth, or nil.
-func (l *LiveBlocks) elementOf(parent *domain.SieveBlock, id string) *domain.SieveBlock {
-	holder, ok := GetProcessor(parent.Kind).(BlockParent)
-	if !ok {
-		return nil
-	}
-	for _, el := range holder.Children(parent) {
-		if el.ID == id {
-			return el
-		}
-		if deeper := l.elementOf(el, id); deeper != nil {
-			return deeper
-		}
-	}
-	return nil
+	return found, holders[0]
 }
 
 // SnapshotHolder returns a deep copy of the top-level block that is id or holds
@@ -197,26 +180,10 @@ func (l *LiveBlocks) SnapshotHolder(id string) (domain.SieveBlock, bool) {
 	return domain.SieveBlock{}, false
 }
 
-// eachBlock calls fn for every block of the live list, top-level blocks and
-// their elements at any depth. Caller holds l.mu.
-func (l *LiveBlocks) eachBlock(fn func(b *domain.SieveBlock)) {
-	var walk func(b *domain.SieveBlock)
-	walk = func(b *domain.SieveBlock) {
-		fn(b)
-		if holder, ok := GetProcessor(b.Kind).(BlockParent); ok {
-			for _, el := range holder.Children(b) {
-				walk(el)
-			}
-		}
-	}
-	for i := range l.Blocks {
-		walk(&l.Blocks[i])
-	}
-}
-
 // SnapshotBlock returns a deep copy of the block with id — a top-level block or
-// an element of one — (fresh Attrs map), or false if absent. The copy is safe to
-// read/mutate outside the lock.
+// an element of one — sharing no map or slice with the live list
+// (domain.SieveBlock.Clone), or false if absent. The copy is safe to read and
+// mutate outside the lock.
 func (l *LiveBlocks) SnapshotBlock(id string) (domain.SieveBlock, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -227,10 +194,11 @@ func (l *LiveBlocks) SnapshotBlock(id string) (domain.SieveBlock, bool) {
 	return b.Clone(), true
 }
 
-// SnapshotBlocks returns a DEEP copy of the live list (each block's Attrs is a
-// fresh map). The copy is therefore safe to read after the lock is released, even
-// while a concurrent job mutates the live list — callers (FrontendBlocks, status
-// polls) must not race the live Attrs maps, which an aliased copy would.
+// SnapshotBlocks returns a DEEP copy of the live list, sharing no map or slice
+// with it (domain.SieveBlock.Clone). The copy is therefore safe to read after
+// the lock is released, even while a concurrent job mutates the live list —
+// callers (FrontendBlocks, status polls) must not race the live Attrs maps,
+// which an aliased copy would.
 func (l *LiveBlocks) SnapshotBlocks() []domain.SieveBlock {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -305,9 +273,9 @@ func (l *LiveBlocks) ResetStuckDispatched(threshold time.Duration, running func(
 // resetStuck is ResetStuckDispatched. Caller holds l.mu.
 func (l *LiveBlocks) resetStuck(threshold time.Duration, running func(id string) bool) []string {
 	var stuck []string
-	l.eachBlock(func(blk *domain.SieveBlock) {
+	for blk := range GlobalRegistry().Walk(l.Blocks) {
 		if blk.Status() != BlockStatusDispatched || (running != nil && running(blk.ID)) {
-			return
+			continue
 		}
 		since := blk.StringAttr(DispatchedAtAttr)
 		if since == "" {
@@ -323,7 +291,7 @@ func (l *LiveBlocks) resetStuck(threshold time.Duration, running func(id string)
 			blk.Attrs["status"] = BlockStatusPending
 			stuck = append(stuck, blk.ID)
 		}
-	})
+	}
 	return stuck
 }
 

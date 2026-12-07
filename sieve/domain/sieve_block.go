@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"reflect"
 	"strings"
 
 	"sieve/ident"
@@ -181,18 +182,106 @@ func (b SieveBlock) RefTokens() []string {
 	return out
 }
 
-// Clone returns a value copy of b with a freshly-allocated Attrs map and
-// Aliases slice, so a caller can hand it to a background job that mutates Attrs
-// without racing the live tree.
+// Clone returns a copy of b that shares no map or slice with b, at any depth:
+// its Attrs and Aliases are fresh, and so is every map and slice nested in its
+// attrs, its elements' attrs included. A copy can be read, marshalled or mutated
+// outside the lock that guards b while b is written under it.
 func (b SieveBlock) Clone() SieveBlock {
 	cp := SieveBlock{ID: b.ID, Kind: b.Kind, Attrs: make(map[string]interface{}, len(b.Attrs))}
 	for k, v := range b.Attrs {
-		cp.Attrs[k] = v
+		cp.Attrs[k] = attrCopy{}.of(v)
 	}
 	if len(b.Aliases) > 0 {
 		cp.Aliases = append([]string(nil), b.Aliases...)
 	}
 	return cp
+}
+
+// attrCopy is the deep copy Clone makes of one attrs value, decided by the
+// value's shape and never by a block's kind: a block or a list of blocks is
+// cloned; any map or slice is copied with each of its values copied in turn, a
+// nil one staying nil; any other value is shared.
+type attrCopy struct{}
+
+// of returns the copy of v.
+func (c attrCopy) of(v any) any {
+	switch val := v.(type) {
+	case nil:
+		return nil
+	case SieveBlock:
+		return val.Clone()
+	case Elements:
+		return Elements(c.blocks(val))
+	case []SieveBlock:
+		return c.blocks(val)
+	case map[string]interface{}:
+		if val == nil {
+			return val
+		}
+		out := make(map[string]interface{}, len(val))
+		for k, e := range val {
+			out[k] = c.of(e)
+		}
+		return out
+	case []interface{}:
+		if val == nil {
+			return val
+		}
+		out := make([]interface{}, len(val))
+		for i, e := range val {
+			out[i] = c.of(e)
+		}
+		return out
+	}
+	return c.reflected(reflect.ValueOf(v)).Interface()
+}
+
+// blocks clones each of blocks, keeping a nil list nil.
+func (attrCopy) blocks(blocks []SieveBlock) []SieveBlock {
+	if blocks == nil {
+		return nil
+	}
+	out := make([]SieveBlock, len(blocks))
+	for i, b := range blocks {
+		out[i] = b.Clone()
+	}
+	return out
+}
+
+// reflected copies a map or slice of any other type; any other value it returns
+// as it is.
+func (c attrCopy) reflected(v reflect.Value) reflect.Value {
+	switch v.Kind() {
+	case reflect.Map:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.MakeMapWithSize(v.Type(), v.Len())
+		for it := v.MapRange(); it.Next(); {
+			out.SetMapIndex(it.Key(), c.element(it.Value(), v.Type().Elem()))
+		}
+		return out
+	case reflect.Slice:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+		for i := 0; i < v.Len(); i++ {
+			out.Index(i).Set(c.element(v.Index(i), v.Type().Elem()))
+		}
+		return out
+	}
+	return v
+}
+
+// element is the copy of e, one value of a map or slice whose values are of
+// type of, as a value assignable to it.
+func (c attrCopy) element(e reflect.Value, of reflect.Type) reflect.Value {
+	copied := c.of(e.Interface())
+	if copied == nil {
+		return reflect.Zero(of)
+	}
+	return reflect.ValueOf(copied)
 }
 
 // Reidentify gives b newID on BOTH sides of the id invariant — the ID field AND

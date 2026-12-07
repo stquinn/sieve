@@ -1921,10 +1921,8 @@ func (es *EditorService) mergeAndReact(uuid string, op block.BlockOp) (blk domai
 		return domain.SieveBlock{}, false, nil
 	}
 	blkCopy := &domain.SieveBlock{ID: snap.ID, Kind: snap.Kind, Attrs: snap.Attrs}
-	attrsBefore := make(map[string]interface{}, len(snap.Attrs))
-	for k, v := range snap.Attrs {
-		attrsBefore[k] = v
-	}
+	// A deep copy, so a write the processor makes inside a nested value is a change.
+	attrsBefore := snap.Clone().Attrs
 
 	processor.OnChange(blkCopy)
 
@@ -2235,10 +2233,8 @@ func (es *EditorService) runJob(ctx context.Context, uuid, blockID string, jobs 
 	}
 	kind := snap.Kind
 	blkCopy := &domain.SieveBlock{ID: snap.ID, Kind: snap.Kind, Attrs: snap.Attrs}
-	attrsBefore := make(map[string]interface{}, len(snap.Attrs))
-	for k, v := range snap.Attrs {
-		attrsBefore[k] = v
-	}
+	// A deep copy, so a write the processor makes inside a nested value is a change.
+	attrsBefore := snap.Clone().Attrs
 
 	processor := block.GetProcessor(kind)
 	if processor == nil {

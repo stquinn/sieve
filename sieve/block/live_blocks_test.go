@@ -1,6 +1,7 @@
 package block
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -9,7 +10,8 @@ import (
 )
 
 // LiveBlocks unit tests (white-box: same package). They exercise list mechanics
-// that serialize nothing, so they need no processor registry.
+// that serialize nothing; a test that needs a block holding children registers a
+// parent kind.
 
 func TestLiveBlocks_mergeBlockCreatesEntry(t *testing.T) {
 	live := &LiveBlocks{}
@@ -113,6 +115,49 @@ func TestLiveBlocks_nilHookIsANoOp(t *testing.T) {
 		t.Fatal("PatchBlock did not land on a held block")
 	}
 	live.MergeBlock(domain.SieveBlock{ID: "c", Kind: "code"})
+}
+
+// A snapshot shares no map with the live list: a child's job writing the child
+// through the list, under its lock, while the parent's snapshot is read outside
+// it, reaches neither the snapshot nor the race detector.
+func TestLiveBlocks_SnapshotSharesNothingWithTheLiveList(t *testing.T) {
+	registerParentKind(t, "fk-parent")
+	for _, tc := range []struct {
+		name string
+		take func(l *LiveBlocks) (domain.SieveBlock, bool)
+	}{
+		{"SnapshotHolder of the child", func(l *LiveBlocks) (domain.SieveBlock, bool) { return l.SnapshotHolder("child-1") }},
+		{"SnapshotBlock of the parent", func(l *LiveBlocks) (domain.SieveBlock, bool) { return l.SnapshotBlock("parent-1") }},
+		{"SnapshotBlocks", func(l *LiveBlocks) (domain.SieveBlock, bool) { return l.SnapshotBlocks()[0], true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			live := &LiveBlocks{Blocks: []domain.SieveBlock{parentBlock("fk-parent",
+				element("fk-child", map[string]interface{}{"id": "child-1", "status": BlockStatusDispatched}))}}
+			snap, ok := tc.take(live)
+			if !ok {
+				t.Fatal("no snapshot")
+			}
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				for i := 0; i < 200; i++ {
+					live.PatchBlock(domain.SieveBlock{ID: "child-1", Attrs: map[string]interface{}{"progress": i}})
+				}
+			}()
+			for i := 0; i < 200; i++ {
+				if _, err := json.Marshal(snap); err != nil {
+					t.Fatalf("Marshal: %v", err)
+				}
+			}
+			<-done
+
+			child := snap.Elements(QuestionAttr)[0]
+			if _, leaked := child.Attrs["progress"]; leaked {
+				t.Errorf("a write to the live child reached the snapshot: %v", child.Attrs)
+			}
+		})
+	}
 }
 
 // A dispatched block is measured from when it was claimed, not when it was

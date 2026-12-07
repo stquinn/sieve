@@ -259,7 +259,7 @@ func (s *ShadowNotebook) lay(w pageWrite) {
 func (s *ShadowNotebook) write(page *domain.SieveBlock, w pageWrite) {
 	target := page
 	if w.block != page.ID {
-		if target = s.elementOf(page, w.block); target == nil {
+		if target, _ = GlobalRegistry().Find([]domain.SieveBlock{*page}, w.block); target == nil {
 			return
 		}
 	}
