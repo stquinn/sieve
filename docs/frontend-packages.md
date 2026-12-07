@@ -38,7 +38,12 @@ that own protocol traffic.
   page's attrs change, says whether the notebook can transcribe (`canTranscribe`) and asks it to
   transcribe the page (`transcribe`))
   / `ChatContainerProvider` (`chat-container-provider.js`: `getExchanges`, `requestAsk`,
-  `requestRetry`).
+  `requestRetry`, `requestRetryHeld`).
+- `BlockRetryPort` (`container-provider.js`): what a host hands the view drawing a block's child
+  blocks, bound to the block holding them; its one verb, `retry(blockId)`, runs a child's job again.
+  A host builds it over the provider's `requestRetryHeld(holderId, blockId)`, which every block and
+  chat provider has: it drops a holder the container does not hold and sends the child's id on the
+  ordinary retry call, and the ink provider refuses it (a notebook runs only a page's job).
 - `ContainerUpdateListener`.
 - `ContainerFeedListener` (`container-feed-listener.js`): host → lens, what happens to a container
   that is not its state.
@@ -63,7 +68,8 @@ It is a LEAF: it imports nothing, pinned by `frontend/test/contract-purity.test.
 - `ContainerModelFeed` / `ProviderAdapter` / `BlockProviderAdapter` / `WholeContentAdapter` /
   `InkProviderAdapter` / `ChatProviderAdapter` are the wall: guards and ack settling over (model, `DocumentService`),
   computing nothing. `ProviderAdapter` delivers every container's feed, and a kind's adapter
-  decides which of its frames become events.
+  decides which of its frames become events. `InMemoryContainerProvider`'s `requestRetry` and
+  `requestRetryHeld` do nothing: a draft runs no job.
 - `InkConnections` (`ink-connections.js`) is the host's `InkPagePort`: one connection per notebook
   in the window, shared by every page shown of it. A notebook mounted in a tab is `adopt`ed and its
   pages are answered at once over that mount's provider and channel, found by the page whose
@@ -247,7 +253,9 @@ unmount) rewrites them without redrawing a message. While any answer is being wr
 (`ChatMessage.answering`) a second timer, `PENDING_TICK_MS` (one second), tells each such answer
 the time (`showElapsed(now)`) so its pending slot counts; it runs only while one is (`ticking`), is
 started and stopped as a repaint finds one or none, and stops on unmount. It tells the last exchange's answer it is the
-latest. A message's Retry reaches `requestRetry`; its Copy is written to the clipboard by the lens,
+latest. A message's Retry reaches `requestRetry`; the answer of each exchange is handed a
+`BlockRetryPort` bound to that exchange, so a failed block's Retry reaches `requestRetryHeld`
+through the lens's `retryHeld`; its Copy is written to the clipboard by the lens,
 blocks through `BlockClipboard` (`renderers/copy-block.js`), which a note's copy writes through too
 (`ClipboardSlice` works out what a selection covers; `BlockClipboard` is what a copied block is).
 Its scroll joins the session scroll every tab keeps, through the surface's `feedScroll` /
@@ -303,7 +311,7 @@ It takes part in the Ask panel as every lens does, and knows no panel:
   editor mount, which no provider verb can swap without the lens reaching the workspace. What acts
   on one message (Copy, Quote, Retry) stays on the message.
 - **Provider verbs.** `ChatContainerProvider` (`contract/chat-container-provider.js`) is
-  `getExchanges`, `requestAsk`, `requestRetry`, `nameNow` and `rename`. `ChatProviderAdapter`
+  `getExchanges`, `requestAsk`, `requestRetry`, `requestRetryHeld`, `nameNow` and `rename`. `ChatProviderAdapter`
   implements the last two over `DocumentService.chatDescribe` and `chatRename`, the HTTP calls to
   `POST /api/chat/{id}/describe` and `POST /api/chat/{id}/rename`; a chat's new name reaches the
   model as the workspace's `container-updated`, its tab through `TabLabels`, and the Chats item on
@@ -322,6 +330,10 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
   with `reveal`. Handed a `DrawnBlocks` in its options, it adds itself under its block's id when it
   renders and removes itself in `destroy()`. Its `inkPages` option is the host's `InkPagePort`; a
   renderer drawing child blocks (`QuestionListView`, `BlockRecordView`, `ChatMessage`) hands it on.
+  Its `blockRetry` option is a `BlockRetryPort`: a renderer with no writable provider retries
+  through it, and one with neither is inert (`canRetry` says which). A kind that draws its own Retry
+  says so as data (`static drawsOwnRetry`, true for `WebClipRenderer`, which draws its button
+  whenever it `canRetry`).
 - The renderer root wears `BlockRenderer.TYPESET_CLASS` (`sieve-typeset`) beside its `rootClass`: the
   document typography scope (`editor.css`). The editor root wears it too; `.tiptap` is the editor
   root alone, so a host drawing blocks outside ProseMirror adds no class to get the typography.
@@ -331,7 +343,17 @@ The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (
 - `RendererStyleRegistry`, `StatusBadge`, `LineGutter`.
 - `QuestionListView`: lens-agnostic drawing of a question's body slot — every element a whole
   block, read-only. A host hands it `QuestionList.drawn(question, container)`: the body slot and
-  every reference that declares `displayAs` (a quote), in authored order.
+  every reference that declares `displayAs` (a quote), in authored order. It draws an answer's
+  blocks too (a chat's answer, a popup's), each through a `BlockRecordView`. Only a view drawing a
+  chat's ANSWER is handed a `blockRetry` port; a question's view (the ai-block's title, a chat's
+  question), a transcript's and a popup answer's are handed none, so their blocks show no Retry.
+- `BlockRecordView`: one whole block drawn read-only by its kind's renderer, handed the
+  `drawnBlocks`, `inkPages` and `blockRetry` it was given. Given a port, it places one
+  `RetryControl` (`retry-control.js`: "This block failed." / "This block timed out." and Retry,
+  `block-retry`) under a block whose status is `ERROR` or `TIMEOUT` and whose kind does not
+  `drawsOwnRetry`; it is drawn again from attrs on each change, so the control goes with the
+  failure. The document lens places the same control on a failed element of an answer, kind-blind,
+  at the NodeView factory, over a port bound to the top-level block holding it.
 - `ReferenceRenderer` draws a reference as its chip, or, when `displayAs` is
   `ReferenceRenderer.DisplayAs.QUOTE`, as a blockquote of its cached quote text
   (`cache[ReferenceRenderer.QUOTE_KEY]`, plain text) whose rule is doubled; where it is from is its

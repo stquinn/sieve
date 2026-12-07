@@ -24,14 +24,18 @@
 // intercepts no gesture on its way to one.
 //
 // PM-free, host-blind, transport-blind: no ProseMirror, no nested editor, no
-// window.*. No composed renderer is given a provider, so its outbound verbs are
-// inert twice over. The one thing it is told is the CONTAINER, because an
-// element's reference to something processed server-side is only fetchable
-// relative to the document holding it.
+// window.*. No composed renderer is given a provider, so every outbound verb but
+// retry is inert twice over, and retry reaches only the BlockRetryPort the view
+// was handed. It is told the CONTAINER, because an element's reference to
+// something processed server-side is only fetchable relative to the document
+// holding it.
 //
-// AN ELEMENT HAS NO CONTROLS OF ITS OWN. No composed DOM presents a block
-// identity — see BlockIdentity, which is what keeps a gesture inside a question
-// resolving to the block hosting it.
+// AN ELEMENT HAS NO CONTROLS OF ITS OWN but one: drawing an ANSWER, the view is
+// handed a BlockRetryPort, and a failed element shows Retry (BlockRecordView). A
+// QUESTION is a record of what was asked and is not run again, so a view drawing
+// one is handed none. No composed DOM presents a block identity — see
+// BlockIdentity, which is what keeps a gesture inside a question resolving to
+// the block hosting it.
 
 import { BlockIdentity } from './block-identity.js'
 import { BlockRecordView } from './block-record-view.js'
@@ -53,11 +57,13 @@ export class QuestionListView {
    *   there, if any, and `openFile` the address of a file an element asks to
    *   open (BlockRecordView). Each element is in `drawnBlocks` under
    *   its own id while it is drawn; its DOM still carries no id. `inkPages` is
-   *   handed to each element's renderer.
+   *   handed to each element's renderer, and so is `blockRetry`, which only a
+   *   view drawing an answer is given.
    */
   constructor(container, options = {}) {
     this.#container = String(container || '')
-    this.#options = Object.freeze({ open: options.open, openFile: options.openFile, drawnBlocks: options.drawnBlocks || null, inkPages: options.inkPages || null })
+    this.#options = Object.freeze({ open: options.open, openFile: options.openFile, drawnBlocks: options.drawnBlocks || null,
+      inkPages: options.inkPages || null, blockRetry: options.blockRetry || null })
   }
 
   /**
@@ -95,13 +101,10 @@ export class QuestionListView {
     const row = document.createElement('div')
     row.className = 'ai-block__element'
     row.setAttribute('data-kind', element.kind)
-    // NOTHING IS INTERCEPTED HERE. A row once swallowed gestures at its boundary
-    // as a second line of defence, and that is exactly what a read affordance
-    // needs to receive: a capture-phase stopPropagation still lets a keystroke
-    // reach the input, so the box filled while the filter never fired. The two
-    // guarantees that matter carry themselves — an element presents no identity
-    // (#anonymise) and a read-only renderer's outbound verbs are inert
-    // (BlockRenderer) — and each is pinned by its own test.
+    // NOTHING IS INTERCEPTED HERE: a read affordance inside an element must
+    // receive its gestures. An element presents no identity (#keepAnonymous),
+    // and a read-only renderer has no outbound verb but a retry through the
+    // port it was handed (BlockRenderer).
     row.appendChild(this.#content(element))
     return row
   }

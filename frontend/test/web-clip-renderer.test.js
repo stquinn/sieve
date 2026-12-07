@@ -46,11 +46,14 @@ function isVisible(el) {
 }
 
 /** render() ALONE = the complete block. */
-function mount(attrs, provider) {
-  const renderer = new WebClipRenderer(blk(attrs), provider || null)
+function mount(attrs, provider, options) {
+  const renderer = new WebClipRenderer(blk(attrs), provider || null, undefined, options)
   const dom = renderer.render()
   return { renderer, dom }
 }
+
+/** A provider a clip can retry through, which records nothing. */
+const WRITABLE = /** @type {any} */ ({ getUuid: () => 'c', requestRetry() {} })
 
 describe('WebClipRenderer (Phase 4 — bare-page DoD)', () => {
   /** @type {HTMLStyleElement} */
@@ -101,7 +104,7 @@ describe('WebClipRenderer (Phase 4 — bare-page DoD)', () => {
 
   it('status chrome: a stale PENDING job shows "interrupted" + a VISIBLE retry button', () => {
     const stale = new Date(Date.now() - 10 * 60 * 1000).toISOString()
-    const { dom } = mount({ id: 'wc-c3d4', source: 'example.com', mode: 'summarise', status: 'PENDING', createdAt: stale })
+    const { dom } = mount({ id: 'wc-c3d4', source: 'example.com', mode: 'summarise', status: 'PENDING', createdAt: stale }, WRITABLE)
     document.body.appendChild(dom)
     expect(dom.querySelector('.web-clip-block__label')?.textContent).toContain('interrupted')
     expect(isVisible(dom.querySelector('.web-clip-block__retry'))).toBe(true)
@@ -117,17 +120,27 @@ describe('WebClipRenderer (Phase 4 — bare-page DoD)', () => {
   })
 
   it('status chrome: TIMEOUT shows "Timed out" + a VISIBLE retry button', () => {
-    const { dom } = mount({ id: 'wc-e5f6', source: 'example.com', mode: 'fetch', status: 'TIMEOUT' })
+    const { dom } = mount({ id: 'wc-e5f6', source: 'example.com', mode: 'fetch', status: 'TIMEOUT' }, WRITABLE)
     document.body.appendChild(dom)
     expect(dom.querySelector('.web-clip-block__label')?.textContent).toContain('Timed out')
     expect(isVisible(dom.querySelector('.web-clip-block__retry'))).toBe(true)
   })
 
   it('status chrome: ERROR shows the error message + a VISIBLE retry button', () => {
-    const { dom } = mount({ id: 'wc-f6a7', source: 'example.com', mode: 'fetch', status: 'ERROR', error: 'DNS lookup failed' })
+    const { dom } = mount({ id: 'wc-f6a7', source: 'example.com', mode: 'fetch', status: 'ERROR', error: 'DNS lookup failed' }, WRITABLE)
     document.body.appendChild(dom)
     expect(dom.querySelector('.web-clip-block__label')?.textContent).toBe('DNS lookup failed')
     expect(isVisible(dom.querySelector('.web-clip-block__retry'))).toBe(true)
+  })
+
+  it.each([
+    ['a writable provider', WRITABLE, {}, true],
+    ['a port and no provider, drawn read-only', null, { readOnly: true, blockRetry: { retry() {} } }, true],
+    ['a provider, drawn read-only', WRITABLE, { readOnly: true }, false],
+    ['neither', null, {}, false],
+  ])('a failed clip draws its own Retry only when it can retry: with %s', (_name, provider, options, drawn) => {
+    const { renderer, dom } = mount({ id: 'wc-r1', source: 'example.com', status: 'ERROR', error: 'boom' }, provider, options)
+    expect([renderer.canRetry, !!dom.querySelector('.web-clip-block__retry')]).toEqual([drawn, drawn])
   })
 
   it('retry button frames the FROZEN retry-block-job through a real ContainerTransport (semantic verb)', () => {

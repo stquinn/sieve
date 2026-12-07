@@ -118,6 +118,7 @@ function fakeProvider(overrides = {}) {
     requestSetOrder: vi.fn(),
     requestTransform: vi.fn(),
     requestRetry: vi.fn(),
+    requestRetryHeld: vi.fn(),
     requestPersist: vi.fn(),
     paste: vi.fn(() => Promise.resolve({ outcome: 'none' })),
     detectExtractions: vi.fn(() => Promise.resolve([])),
@@ -2001,7 +2002,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
       const chat = new ChatLens('chat-x', {
         provider: /** @type {any} */ ({
           getOrder: () => [], subscribe: () => {}, unsubscribe: () => {}, getUuid: () => 'chat-x',
-          getExchanges: () => [], requestRetry: () => {}, nameNow: () => {}, rename: () => {},
+          getExchanges: () => [], requestRetry: () => {}, requestRetryHeld: () => {}, nameNow: () => {}, rename: () => {},
         }),
         focusComposer: focusComposerSpy,
       })

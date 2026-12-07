@@ -52,6 +52,8 @@ import { FIND_FEATURE } from '../../contract/container-update-listener.js'
  * @property {import('../../contract/ink-container-provider.js').InkPagePort|null} inkPages the
  *   host's InkPagePort, handed to every message's blocks
  * @property {(exchangeId: string) => void} retry
+ * @property {(exchangeId: string, blockId: string) => void} retryHeld runs again
+ *   the job of a block of the exchange's answer
  * @property {(text: string, blocks: ReadonlyArray<import('../../renderers/question-list.js').QuestionElement>) => unknown} copy
  * @property {(event: import('../abstract-surface.js').SurfaceEventMsg) => void} onSurfaceEvent
  *   told when the thread holds a different number of exchanges, when the
@@ -450,7 +452,7 @@ export class ChatThreadSurface extends AbstractSurface {
     for (const exchange of exchanges) {
       const known = this.#turns.get(exchange.id)
       if (known && named && !named.has(exchange.id)) continue
-      const turn = known || this.#turnFor()
+      const turn = known || this.#turnFor(exchange.id)
       turn.question.draw(exchange)
       turn.answer.draw(exchange)
       this.#turns.set(exchange.id, turn)
@@ -631,8 +633,12 @@ export class ChatThreadSurface extends AbstractSurface {
     jump.setAttribute('aria-label', label)
   }
 
-  /** @returns {Turn} */
-  #turnFor() {
+  /**
+   * The two messages of the exchange `exchangeId`; its answer is handed the
+   * BlockRetryPort bound to the exchange.
+   * @param {string} exchangeId @returns {Turn}
+   */
+  #turnFor(exchangeId) {
     const intents = {
       copy: (/** @type {string} */ text, /** @type {ReadonlyArray<import('../../renderers/question-list.js').QuestionElement>} */ blocks) => { this.#host.copy(text, blocks) },
       quote: (/** @type {MessageQuote} */ quote) => this.#host.onSurfaceEvent({ type: SurfaceIntent.QUOTE, blockId: quote.exchangeId, text: quote.text }),
@@ -643,7 +649,8 @@ export class ChatThreadSurface extends AbstractSurface {
     }
     return {
       question: new ChatMessage(ChatMessage.Side.QUESTION, this.#host.uuid, intents, { drawnBlocks: this.#drawn, inkPages: this.#host.inkPages }),
-      answer: new ChatMessage(ChatMessage.Side.ANSWER, this.#host.uuid, intents, { drawnBlocks: this.#drawn, inkPages: this.#host.inkPages }),
+      answer: new ChatMessage(ChatMessage.Side.ANSWER, this.#host.uuid, intents, { drawnBlocks: this.#drawn, inkPages: this.#host.inkPages,
+        blockRetry: Object.freeze({ retry: (/** @type {string} */ blockId) => this.#host.retryHeld(exchangeId, blockId) }) }),
     }
   }
 }

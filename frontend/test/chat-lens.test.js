@@ -173,6 +173,19 @@ describe('ChatLens', () => {
     expect(retry.mock.calls).toEqual([[X2]])
   })
 
+  it('Retry on a failed block of an answer asks the chat to run that block again, through its exchange', async () => {
+    const CHILD = '0198c1a0-0000-7000-8000-0000000000d1'
+    const failed = { kind: 'code', attrs: { id: CHILD, language: 'go', source: 'x := 1', status: 'ERROR' } }
+    const { root, chat, sock } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one'), failed])])
+    const held = vi.spyOn(chat, 'requestRetryHeld')
+    const retries = message(root, X1, 'answer').querySelectorAll('.block-retry__button')
+    expect([retries.length, message(root, X1, 'question').querySelectorAll('.block-retry').length]).toEqual([1, 0])
+    const retry = /** @type {HTMLButtonElement} */ (retries[0])
+    retry.click()
+    expect(held.mock.calls).toEqual([[X1, CHILD]])
+    expect(sock.sentOfType(DocumentFrame.RETRY_BLOCK_JOB)).toEqual([{ type: 'retry-block-job', uuid: CHAT, id: CHILD }])
+  })
+
   it.each([
     ['the question\'s Copy', 'question', 'copy', 'first?'],
     ['the answer\'s Copy', 'answer', 'copy', 'one\n\ntwo'],

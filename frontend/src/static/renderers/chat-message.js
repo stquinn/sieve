@@ -11,7 +11,9 @@
 // question is queued behind another being answered (PENDING), then counting
 // from when its run began (dispatchedAt, else when it was asked) as its host
 // tells it the time (`showElapsed`); once its job failed or timed out it says
-// so there and offers Retry. The answer of a FOLDED exchange, one answered
+// so there and offers Retry. A block of the answer whose own job failed offers
+// Retry under it when the message was handed a BlockRetryPort for the answer;
+// a block of a question never does. The answer of a FOLDED exchange, one answered
 // together with a later question under that question's answer, draws nothing:
 // the question's bubble is all of that exchange on screen.
 //
@@ -24,8 +26,8 @@
 // whatever the message is doing. A question draws its blocks and the quotes it
 // was asked with in the order they were written.
 //
-// It reports every intent through the callback it was handed and does nothing
-// else about it: no clipboard, no navigation, no provider. Quote reports the
+// It reports every intent through the callback it was handed, or the port, and
+// does nothing else about it: no clipboard, no navigation, no provider. Quote reports the
 // text selected inside the message when the selection lies within it, else the
 // message's opening, on every press. Open is reported from an attachment chip
 // and from any block whose renderer offers an open intent, with the address it
@@ -158,9 +160,12 @@ export class ChatMessage {
    *   block's asset reference is resolved against
    * @param {MessageIntents} intents
    * @param {{drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null,
-   *   inkPages?: import('../contract/ink-container-provider.js').InkPagePort|null}} [options]
+   *   inkPages?: import('../contract/ink-container-provider.js').InkPagePort|null,
+   *   blockRetry?: import('../contract/container-provider.js').BlockRetryPort|null}} [options]
    *   `drawnBlocks` is where each of the message's blocks is, under its own id,
-   *   while it is drawn; `inkPages` is handed to each block's renderer
+   *   while it is drawn; `inkPages` is handed to each block's renderer;
+   *   `blockRetry`, bound to the exchange, is handed to each block of an
+   *   answer, and a question ignores it
    */
   constructor(side, container, intents, options = {}) {
     if (side !== ChatMessage.Side.QUESTION && side !== ChatMessage.Side.ANSWER) {
@@ -183,7 +188,8 @@ export class ChatMessage {
     this.#intents = intents
     const drawnBlocks = options.drawnBlocks || null
     const inkPages = options.inkPages || null
-    this.#view = new QuestionListView(this.#container, { open: intents.open, openFile: intents.openFile, drawnBlocks, inkPages })
+    const blockRetry = side === ChatMessage.Side.ANSWER ? (options.blockRetry || null) : null
+    this.#view = new QuestionListView(this.#container, { open: intents.open, openFile: intents.openFile, drawnBlocks, inkPages, blockRetry })
 
     const root = document.createElement('article')
     root.className = ChatMessage.ROOT_CLASS + ' ' + ChatMessage.ROOT_CLASS + '--' + side

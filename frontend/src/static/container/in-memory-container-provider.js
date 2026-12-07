@@ -163,6 +163,10 @@ export class InMemoryContainerProvider {
    *  @param {string} _blockId */
   requestRetry(_blockId) {}
 
+  /** Nothing here runs async work on a held block's behalf either.
+   *  @param {string} _holderId @param {string} _blockId */
+  requestRetryHeld(_holderId, _blockId) {}
+
   /**
    * The container position a child anchored after `afterBlockId` takes. Omitted
    * and an id the draft does not hold both APPEND; `null` is the front, which is

@@ -81,6 +81,7 @@ import { HeaderBar } from '../../../renderers/header-bar.js'
 import { BlockClipboard } from '../../../renderers/copy-block.js'
 import { SieveBlock } from '../../../contract/sieve-block.js'
 import { BlockSelection } from '../block-selection.js'
+import { RetryControl } from '../../../renderers/retry-control.js'
 
 // The SEAM's block constructor for adapters. MODEL-FIRST: the node's id resolves
 // the mounted container's follower model — what Go holds — and on a hit that
@@ -581,6 +582,87 @@ class NodeViewRegistry {
     }
   }
 
+  // The BlockRetryPort an ELEMENT is handed: bound to the top-level block
+  // holding it, which is read when Retry is pressed, and spoken through the
+  // mounted container's provider. Null when that provider has no
+  // requestRetryHeld.
+  /** @param {any} editorPane @param {any} getPos
+   *  @returns {import('../../../contract/container-provider.js').BlockRetryPort|null} */
+  static #heldRetryPort(editorPane, getPos) {
+    var provider = editorPane && editorPane.blockProvider
+    if (!provider || typeof provider.requestRetryHeld !== 'function') return null
+    return Object.freeze({
+      retry: function (/** @type {string} */ blockId) {
+        var holder = NodeViewRegistry.#holderAt(editorPane, getPos)
+        if (holder) provider.requestRetryHeld(holder, blockId)
+      },
+    })
+  }
+
+  // The id of the top-level block holding the node at getPos(); '' when the
+  // position no longer resolves.
+  /** @param {any} editorPane @param {any} getPos @returns {string} */
+  static #holderAt(editorPane, getPos) {
+    try {
+      var $pos = editorPane.state.doc.resolve(getPos())
+      return $pos.depth >= 1 ? String($pos.node(1).attrs.id || '') : ''
+    } catch (err) {
+      return ''
+    }
+  }
+
+  // Keeps one RetryControl at the end of an element's view while its node is
+  // failed and its kind draws no Retry of its own, through every update the
+  // view takes; a view without update is rebuilt by ProseMirror on a change.
+  // The control's own DOM changes are no mutation of the document.
+  /** @param {any} view @param {any} node
+   *  @param {import('../../../contract/container-provider.js').BlockRetryPort} port */
+  static #offerRetry(view, node, port) {
+    if (view.renderer && view.renderer.drawsOwnRetry) return
+    /** @type {HTMLElement|null} */
+    var control = null
+    var shown = ''
+    var sync = function (/** @type {any} */ n) {
+      var status = RetryControl.failed(n.attrs.status) ? String(n.attrs.status) : ''
+      if (status === shown) return
+      shown = status
+      if (control) { control.remove(); control = null }
+      if (!status) return
+      var id = n.attrs.id
+      control = new RetryControl(status, function () { port.retry(id) }).element
+      view.dom.appendChild(control)
+    }
+    sync(node)
+    if (typeof view.update === 'function') {
+      var ownUpdate = view.update.bind(view)
+      view.update = function (/** @type {any} */ updated) {
+        var ok = ownUpdate(updated)
+        if (ok) sync(updated)
+        return ok
+      }
+    }
+    var ownIgnore = (typeof view.ignoreMutation === 'function') ? view.ignoreMutation.bind(view) : null
+    view.ignoreMutation = function (/** @type {any} */ m) {
+      if (NodeViewRegistry.#isRetryMutation(m)) return true
+      if (ownIgnore) return ownIgnore(m)
+      return !view.contentDOM && m.type !== 'selection'
+    }
+  }
+
+  // Is this mutation inside a RetryControl, or the placing or removing of one?
+  /** @param {MutationRecord} m @returns {boolean} */
+  static #isRetryMutation(m) {
+    var selector = '.' + RetryControl.ROOT_CLASS
+    var target = /** @type {any} */ (m.target)
+    var el = target && (target.nodeType === 1 ? target : target.parentElement)
+    if (el && el.closest && el.closest(selector)) return true
+    if (m.type !== 'childList') return false
+    var nodes = Array.from(m.addedNodes).concat(Array.from(m.removedNodes))
+    return nodes.length > 0 && nodes.every(function (n) {
+      return n.nodeType === 1 && /** @type {Element} */ (n).classList.contains(RetryControl.ROOT_CLASS)
+    })
+  }
+
   // Inspects whatever DOM element was clicked and, if it sits on something
   // extractable, returns the ContentEntry array detection needs. Static: it needs no
   // registry state. Shared by the NodeView (a real DOM event) and the editor context
@@ -696,12 +778,17 @@ class NodeViewRegistry {
           // sieve node whose PM parent is another sieve node is an element,
           // whatever kind it is. No kind detects this for itself, and none may.
           //
-          // An element has no controls of its own: what is done to it is done
-          // through the block hosting it. It gets no provider (its outbound
-          // verbs go inert), no identity in its DOM, no chrome, and none of the
-          // framework's block verbs, so a gesture on it resolves to its host.
+          // An element has no controls of its own but Retry: what is done to it
+          // is done through the block hosting it. It gets no provider, no
+          // identity in its DOM, no chrome, and none of the framework's block
+          // verbs, so a gesture on it resolves to its host. It is handed the
+          // BlockRetryPort bound to the top-level block holding it, and while
+          // it is failed and its kind draws no Retry of its own, the framework
+          // places one RetryControl in it.
           var elementMode = NodeViewRegistry.isElementPosition(editorPane, getPos)
-          var renderOptions = Object.freeze({ readOnly: elementMode, drawnBlocks: editorPane.drawnBlocks || null, inkPages: editorPane.inkPages || null })
+          var blockRetry = elementMode ? NodeViewRegistry.#heldRetryPort(editorPane, getPos) : null
+          var renderOptions = Object.freeze({ readOnly: elementMode, drawnBlocks: editorPane.drawnBlocks || null,
+            inkPages: editorPane.inkPages || null, blockRetry: blockRetry })
 
           var blockCtx = {
             id: node.attrs.id,
@@ -953,6 +1040,8 @@ class NodeViewRegistry {
               } catch (e) {}
             })
           }
+
+          if (blockRetry && view.dom) NodeViewRegistry.#offerRetry(view, node, blockRetry)
 
           // The anonymiser outlives the build, so it is released with the view.
           if (anonymiser) {

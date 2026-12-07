@@ -249,7 +249,7 @@ flushSave().then(function () {
 })
 ```
 
-Apply to: initial Ask / Explain (`runAiJob`), retry (`sieve:ai-retry` handler), and web-clip fetch / summarise (`doInternalize`). Any future handler that calls `InsertAfterRef` or otherwise mutates the document body must follow the same pattern.
+Apply to: initial Ask / Explain (`runAiJob`) and web-clip fetch / summarise (`doInternalize`). Any future handler that calls `InsertAfterRef` or otherwise mutates the document body must follow the same pattern.
 
 ---
 

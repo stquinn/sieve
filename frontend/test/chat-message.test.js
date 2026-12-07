@@ -47,7 +47,7 @@ function intents() {
 
 /** Draws one side of one exchange, placed in the page.
  *  @param {'question'|'answer'} side @param {Record<string, any>} attrs
- *  @param {{drawnBlocks?: DrawnBlocks|null, inkPages?: any}} [options] */
+ *  @param {{drawnBlocks?: DrawnBlocks|null, inkPages?: any, blockRetry?: any}} [options] */
 function drawn(side, attrs, options = {}) {
   const spies = intents()
   const message = new ChatMessage(side, CHAT, spies, options)
@@ -389,6 +389,38 @@ describe('ChatMessage — while the answer is written, and once it ended unfinis
     const { el } = drawn(Q, { status: 'ERROR' })
     expect(control(el, 'retry')).toBeNull()
     expect(el.querySelector('.pending-slot')).toBeNull()
+  })
+
+  describe('a block of the message whose own job failed', () => {
+    const CHILD = '0198c1a0-0000-7000-8000-0000000000d1'
+    /** A code block of `status`. @param {string} status */
+    const listing = (status) => ({ kind: 'code', attrs: { id: CHILD, language: 'go', source: 'x := 1', status } })
+    /** @param {Element} el */
+    const blockRetries = (el) => el.querySelectorAll('.chat-message__body .block-retry__button')
+
+    it('in an answer shows one Retry, and pressing it hands the port the block\'s own id, not the exchange\'s', () => {
+      const port = { retry: vi.fn() }
+      const { el, spies } = drawn(A, { status: 'COMPLETE', answer: [prose('first'), listing('ERROR')] }, { blockRetry: port })
+      expect(blockRetries(el).length).toBe(1)
+      expect(control(el, 'retry')).toBeNull()
+      const retry = /** @type {HTMLButtonElement} */ (blockRetries(el)[0])
+      retry.click()
+      expect(port.retry.mock.calls).toEqual([[CHILD]])
+      expect(spies.retry).not.toHaveBeenCalled()
+    })
+
+    it('in an answer shows none once it is no longer failed', () => {
+      const port = { retry: vi.fn() }
+      const { message, el } = drawn(A, { status: 'COMPLETE', answer: [listing('TIMEOUT')] }, { blockRetry: port })
+      expect(blockRetries(el).length).toBe(1)
+      message.draw({ id: EXCHANGE, attrs: { question: QUESTION, status: 'COMPLETE', answer: [listing('PENDING')] } })
+      expect(blockRetries(el).length).toBe(0)
+    })
+
+    it('in a question shows none, even handed a port', () => {
+      const { el } = drawn(Q, { question: [prose('look'), listing('ERROR')] }, { blockRetry: { retry: vi.fn() } })
+      expect(el.querySelectorAll('.block-retry').length).toBe(0)
+    })
   })
 
   it.each([

@@ -201,6 +201,23 @@ describe('BlockProviderAdapter', () => {
     })
   })
 
+  describe('requestRetryHeld', () => {
+    it('names the held block, which the flat model need not hold, once the holder is one it holds', () => {
+      provider.requestRetryHeld('c1', 'child-of-c1')
+      expect(documents.retry.mock.calls).toEqual([[UUID, 'child-of-c1']])
+    })
+
+    it.each([
+      ['a holder this container does not hold', 'ghost', 'child'],
+      ['no held block', 'c1', ''],
+    ])('drops %s', (_name, holder, child) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      provider.requestRetryHeld(holder, child)
+      expect(documents.retry).not.toHaveBeenCalled()
+      warn.mockRestore()
+    })
+  })
+
   describe('requestReplaceText', () => {
     const anchor = { locator: 'content', quote: 'teh', occurrence: 1, grain: 'word', start: 12, end: 15, class: 'prose', suggestions: ['the'] }
 
@@ -310,6 +327,7 @@ describe('BlockProviderAdapter', () => {
     provider.requestSetOrder(['p2', 'p1', 'c1'])
     provider.requestTransform('c1', 'diagram', 'transform', [])
     provider.requestRetry('c1')
+    provider.requestRetryHeld('c1', 'child')
     provider.requestPersist()
     provider.flush('p1', 'typed')
     provider.flushContents('# raw')
@@ -327,6 +345,7 @@ describe('BlockProviderAdapter', () => {
     expect(provider.requestSetOrder(['p2', 'p1', 'c1'])).toBeUndefined()
     expect(provider.requestTransform('c1', 'code', 'extract', [])).toBeUndefined()
     expect(provider.requestRetry('c1')).toBeUndefined()
+    expect(provider.requestRetryHeld('c1', 'child')).toBeUndefined()
     expect(provider.requestPersist()).toBeUndefined()
     expect(provider.flush('p1', 'x')).toBeUndefined()
     expect(provider.flushContents('x')).toBeUndefined()

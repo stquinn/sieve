@@ -653,7 +653,9 @@ Nothing in it edits, removes, reorders, extracts or files an exchange, and nothi
   into a note makes the same blocks with everything they hold (a diagram's title and engine
   included), and pasting it anywhere else gives their markdown; a copy of prose alone is its
   markdown. Retry is offered on the answer of an exchange whose job
-  failed or timed out, and asks it again.
+  failed or timed out, and asks it again. A block of an answer whose own job
+  failed or timed out shows its own Retry, which runs that block's job again
+  (*An ELEMENT raises no menu of its own*, below); a block of a question shows none.
 - **Quote.** Quote on a message is an action, and every press is a quote: it quotes the text
   selected inside that message when the selection lies within it, otherwise its opening (about
   200 characters, cut on a word boundary). The lens raises the `quote` surface intent carrying the
@@ -1482,13 +1484,24 @@ shell shows them through the supplied-items path — no second menu exists.
 
 **An ELEMENT raises no menu of its own.** A sieve node living inside another
 sieve block's content — the blocks an ai-block's answer is composed of, projected
-into its body — has no controls of its own. It is a block, addressed by its own
+into its body — has no controls of its own but one. It is a block, addressed by its own
 id, but the editor's block verbs act on the blocks of the container's top-level
 order, and what a person does to an element is done through the block hosting it.
 A right-click on one is left to bubble, and the block HOSTING it raises the menu.
 The same suppression covers the click that makes a block the selection owner. This is a
 framework decision taken once, at the NodeView factory, from the node's position;
 no kind opts in or out of it.
+
+**A failed element of an answer shows one Retry.** While an element's own job has
+failed or timed out (`ERROR`, `TIMEOUT`), the view composing it places one small
+Retry control with it ("This block failed." / "This block timed out.", then
+**Retry**), and takes it away once the element is no longer failed. Pressing it
+runs that element's job again, through the block holding it. It is placed
+kind-blind, by the composer (the NodeView factory here, `BlockRecordView` in the
+chat), except that a kind drawing a Retry of its own (a web clip) keeps its own
+and gets no second one. A question's elements are a record of what was asked and
+show none, and a transcript's in a notebook show none. Nothing else changes: an
+element still has no menu, no chrome, no identity and no other verb.
 
 **The host's menu over an element leads with that element.** When the right-click
 lands on what an element of a block that hosts blocks draws — a sieve node of the

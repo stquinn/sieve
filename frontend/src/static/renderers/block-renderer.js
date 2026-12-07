@@ -13,8 +13,8 @@
 //                        false → EXTERNALLY MANAGED: the base places `container`,
 //                        records the claim, skips the hook, and update() skips
 //                        the region permanently.
-//       - options      : { readOnly, drawnBlocks, container, inkPages } — see
-//                        below. A renderer handed a DrawnBlocks (drawn-blocks.js)
+//       - options      : { readOnly, drawnBlocks, container, inkPages,
+//                        blockRetry } — see below. A renderer handed a DrawnBlocks (drawn-blocks.js)
 //                        adds itself under its block's id when it renders and
 //                        removes itself in destroy(); an override of destroy()
 //                        calls super.destroy(). `container` is the uuid of the
@@ -23,6 +23,9 @@
 //                        `inkPages` is the host's InkPagePort, through which a
 //                        notebook's page is drawn from its address; a renderer
 //                        that draws child blocks hands it on to theirs.
+//                        `blockRetry` is the BlockRetryPort a child block is
+//                        handed by the view composing it: the one outbound
+//                        verb of a block drawn without a provider.
 //
 //   READ-ONLY is a FRAMEWORK CONCEPT, not a lens's private arrangement. A block
 //   is drawn read-only when it is a RECORD of something rather than a live thing
@@ -39,8 +42,10 @@
 //   record has no block of its own to write to.
 //
 //   The base does the general half: every outbound verb (_pushAttrs,
-//   _pushContent, retry) is inert. A kind does the visible half by consulting
-//   `this.readOnly` where it builds an affordance that edits or mutates.
+//   _pushContent, retry) is inert, except that retry reaches a `blockRetry` port
+//   when one was handed. A kind does the visible half by consulting
+//   `this.readOnly` where it builds an affordance that edits or mutates, and
+//   `this.canRetry` where it builds a Retry of its own.
 //
 //   render()  — base TEMPLATE (subclasses NEVER override): the shell, then per
 //               region [consult handler → else invoke the build hook] in canonical
@@ -75,7 +80,8 @@ export const REGION = Object.freeze({ HEADER: 'header', TITLE: 'title', BODY: 'b
 /**
  * What a host says of how a block is drawn (see the head of this file).
  * @typedef {{readOnly?: boolean, drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null, container?: string,
- *   inkPages?: import('../contract/ink-container-provider.js').InkPagePort|null}} RenderOptions
+ *   inkPages?: import('../contract/ink-container-provider.js').InkPagePort|null,
+ *   blockRetry?: import('../contract/container-provider.js').BlockRetryPort|null}} RenderOptions
  */
 
 export class BlockRenderer {
@@ -100,6 +106,14 @@ export class BlockRenderer {
    */
   static get TYPESET_CLASS() { return 'sieve-typeset' }
 
+  /**
+   * Whether this kind draws its own Retry for a failed block when it can retry,
+   * declared as DATA. A view composing the block places no Retry of its own
+   * beside a kind that does.
+   * @type {boolean}
+   */
+  static drawsOwnRetry = false
+
   /** @type {SieveBlock} */ #block
   /** @type {import('../contract/container-provider.js').BlockContainerProvider|null} */ #provider
   /** @type {((renderer: BlockRenderer, region: string, container: HTMLElement, block: SieveBlock) => boolean)|null} */ #handleBuild
@@ -107,6 +121,7 @@ export class BlockRenderer {
   /** @type {import('./drawn-blocks.js').DrawnBlocks|null} */ #drawnBlocks = null
   /** @type {string} */ #container = ''
   /** @type {import('../contract/ink-container-provider.js').InkPagePort|null} */ #inkPages = null
+  /** @type {import('../contract/container-provider.js').BlockRetryPort|null} */ #blockRetry = null
   /** @type {Set<string>} */ #external = new Set()
   /** @type {HTMLElement|null} */ #root = null
   /** @type {HTMLElement|null} */ #header = null
@@ -138,6 +153,7 @@ export class BlockRenderer {
     this.#drawnBlocks = (options && options.drawnBlocks) || null
     this.#container = String((options && options.container) || '')
     this.#inkPages = (options && options.inkPages) || null
+    this.#blockRetry = (options && options.blockRetry) || null
   }
 
   get block() { return this.#block }
@@ -148,6 +164,15 @@ export class BlockRenderer {
    * that affordance only when it is false. @returns {boolean}
    */
   get readOnly() { return this.#readOnly }
+
+  /**
+   * Can retry() reach anything: a writable provider, or a BlockRetryPort?
+   * @returns {boolean}
+   */
+  get canRetry() { return (!!this.#provider && !this.#readOnly) || !!this.#blockRetry }
+
+  /** Whether this renderer's kind draws its own Retry (`drawsOwnRetry`). @returns {boolean} */
+  get drawsOwnRetry() { return /** @type {typeof BlockRenderer} */ (this.constructor).drawsOwnRetry }
   /** The DrawnBlocks this renderer was handed, for a renderer that draws child
    *  blocks to hand on to theirs; null when it was handed none.
    *  @returns {import('./drawn-blocks.js').DrawnBlocks|null} */
@@ -304,9 +329,11 @@ export class BlockRenderer {
   setContent(text) { this._pushContent(text) }
 
   /** Re-run the block's backend job. Kind-blind — Go knows what retry means.
-   *  A record is not re-run: read-only makes it inert. */
+   *  Through a writable provider, else through the `blockRetry` port; with
+   *  neither it is inert. */
   retry() {
     if (this.#provider && !this.#readOnly) this.#provider.requestRetry(this.id)
+    else if (this.#blockRetry) this.#blockRetry.retry(this.id)
   }
 
   /**

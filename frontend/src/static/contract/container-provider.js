@@ -102,6 +102,12 @@
  * `requestPersist` commits what the container already holds; `flush` hands over
  * one block's in-flight text. Neither implies the other.
  *
+ * `requestRetryHeld` runs again the job of `blockId`, a block held inside the
+ * top-level block `holderId` (an element of its answer, at any depth). A holder
+ * the container does not hold is dropped; whether the held block exists and may
+ * run again is the host's to judge, and the outcome arrives as the holder
+ * changing.
+ *
  * `requestReplaceText` writes one anchored run of a block's text — the write the
  * host's marks made possible, where a lens points at text it was shown and says
  * what belongs there instead. The anchor is the MARK, not a range: the host
@@ -118,12 +124,23 @@
  *   requestSetOrder: (order: ReadonlyArray<string>) => void,
  *   requestTransform: (blockId: string, targetKind: string, operation: string, entries: ContentEntry[]) => void,
  *   requestRetry: (blockId: string) => void,
+ *   requestRetryHeld: (holderId: string, blockId: string) => void,
  *   requestReplaceText: (blockId: string, anchor: Readonly<import('./container-update-listener.js').SieveTextMark>, replacement: string) => void,
  *   requestPersist: () => void,
  *   paste: (payload: PastePayload, afterBlockId: string|null) => Promise<PasteDecision>,
  *   detectExtractions: (sourceKind: string, entries: ContentEntry[]) => Promise<ExtractionOffer[]>,
  *   flush: (blockId: string, text: string) => void,
  * }} BlockContainerProvider
+ */
+
+/**
+ * What a host hands the view drawing a block's child blocks so that a child whose
+ * job failed can be run again, and nothing else of it can be done: `retry` asks
+ * for the job of the child block `blockId` to run again. The port is bound to the
+ * block holding the children, so a child names only itself. Void, like every
+ * request: the outcome arrives as the holder changing.
+ * @typedef {object} BlockRetryPort
+ * @property {(blockId: string) => void} retry
  */
 
 /**

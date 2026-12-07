@@ -141,6 +141,18 @@ export class BlockProviderAdapter extends WholeContentAdapter {
   }
 
   /**
+   * Re-runs the job of a block held inside `holderId`. Only the holder is checked
+   * here: a child is not in the follower's flat model, and Go resolves it at any
+   * depth.
+   * @param {string} holderId @param {string} blockId
+   */
+  requestRetryHeld(holderId, blockId) {
+    if (!this.#model.getBlock(holderId)) return this.#drop('requestRetryHeld', holderId)
+    if (!blockId) return this.#drop('requestRetryHeld: no held block', holderId)
+    this._documents.retry(this.getUuid(), blockId)
+  }
+
+  /**
    * Writes what belongs in a marked run's place. The anchor is the mark exactly
    * as the host handed it over, its grain included — Go resolves it at that
    * grain in the block's current text — so a run the user has since typed over

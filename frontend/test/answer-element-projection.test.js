@@ -675,9 +675,9 @@ describe('a web clip element draws its own body inside the answer', () => {
   const clip = (attrs) => ({ kind: 'web-clip', attrs: Object.assign({ id: 'w-el', source: SOURCE, mode: 'summarise' }, attrs) })
 
   /** A pane whose ai-block holds `el` projected, the clip's position, and its view
-   *  built where ProseMirror builds it. @param {any} el */
-  function clipIn(el) {
-    const pane = fakePane(EditorState.create({ schema, doc: docOf([aiBlock([el], parseNodes(registry.elementsHTML([el])))]) }))
+   *  built where ProseMirror builds it. @param {any} el @param {any} [provider] */
+  function clipIn(el, provider) {
+    const pane = fakePane(EditorState.create({ schema, doc: docOf([aiBlock([el], parseNodes(registry.elementsHTML([el])))]) }), provider)
     const pos = posOf(pane.state.doc, (n) => n.type.name === 'sieve-web-clip')
     return { pane, pos, view: nodeViewAt('sieve-web-clip', pane, pos) }
   }
@@ -723,10 +723,71 @@ describe('a web clip element draws its own body inside the answer', () => {
     expect(pane.dispatched.length).toBe(written)
   })
 
-  it('its job failed, it says so and offers no Retry: an element has no block to retry', () => {
-    const { view } = clipIn(clip({ status: 'ERROR', error: 'the page did not load' }))
+  it('its job failed, it says so and offers its own Retry alone, which runs it through the block holding it', () => {
+    const provider = { getBlock: () => null, requestRetryHeld: vi.fn() }
+    const { view } = clipIn(clip({ status: 'ERROR', error: 'the page did not load' }), provider)
     expect(part(view, '.web-clip-block__label').textContent).toBe('the page did not load')
-    expect(view.dom.querySelector('.web-clip-block__retry')).toBeNull()
+    expect(view.dom.querySelectorAll('.web-clip-block__retry, .block-retry').length).toBe(1)
+    part(view, '.web-clip-block__retry').click()
+    expect(provider.requestRetryHeld.mock.calls).toEqual([[AI_ID, 'w-el']])
+  })
+
+  it('its job failed in a mount whose provider retries no held block, it offers no Retry', () => {
+    const { view } = clipIn(clip({ status: 'ERROR', error: 'the page did not load' }), { getBlock: () => null })
+    expect(view.dom.querySelectorAll('.web-clip-block__retry, .block-retry').length).toBe(0)
+  })
+})
+
+// ── The one control an element has ───────────────────────────────────────────
+
+describe('element mode: a failed element of an answer shows one Retry', () => {
+  const probe = (/** @type {string} */ id, /** @type {string} */ status) => schema.nodes['sieve-probe'].create({ id, kind: 'probe', status })
+  const retrying = () => ({ getBlock: () => null, requestRetryHeld: vi.fn() })
+
+  /** The view of the element `id` in a pane holding `nodes`. @param {any[]} nodes @param {string} id @param {any} provider */
+  function viewOf(nodes, id, provider) {
+    const pane = fakePane(EditorState.create({ schema, doc: docOf(nodes) }), provider)
+    return nodeViewAt('sieve-probe', pane, posOf(pane.state.doc, (n) => n.attrs.id === id))
+  }
+
+  it.each([
+    ['ERROR', 1, 'This block failed.'],
+    ['TIMEOUT', 1, 'This block timed out.'],
+    ['COMPLETE', 0, undefined],
+    ['PENDING', 0, undefined],
+  ])('a %s element shows %i, whatever its kind', (status, count, said) => {
+    const view = viewOf([aiBlock([], [probe('nested-element', status)])], 'nested-element', retrying())
+    expect(view.dom.querySelectorAll('.block-retry').length).toBe(count)
+    expect(view.dom.querySelector('.block-retry__text')?.textContent).toBe(said)
+  })
+
+  it('pressing it sends the element\'s own id through the verb bound to the block holding it, and presents no identity', () => {
+    const provider = retrying()
+    const view = viewOf([aiBlock([], [probe('nested-element', 'ERROR')])], 'nested-element', provider)
+    const retry = /** @type {HTMLButtonElement} */ (view.dom.querySelector('.block-retry__button'))
+    retry.click()
+    expect(provider.requestRetryHeld.mock.calls).toEqual([[AI_ID, 'nested-element']])
+    expect(view.dom.querySelectorAll('[data-id], [data-block-id]').length).toBe(0)
+  })
+
+  it('a failed document block is no element and is given no such control: its Retry is its menu\'s', () => {
+    const view = viewOf([probe('top-level-block', 'ERROR')], 'top-level-block', retrying())
+    expect(view.dom.querySelector('.block-retry')).toBeNull()
+  })
+
+  it('comes and goes with the element\'s status as its view is updated, and its own DOM is no mutation of the document', () => {
+    const failed = { kind: 'diagram', attrs: { id: 'd-el', diagramType: 'mermaid', mode: 'render', source: 'graph TD; a-->b', status: 'ERROR' } }
+    const pane = fakePane(EditorState.create({ schema, doc: docOf([aiBlock([failed], parseNodes(registry.elementsHTML([failed])))]) }), retrying())
+    const pos = posOf(pane.state.doc, (n) => n.type.name === 'sieve-diagram')
+    const node = pane.state.doc.nodeAt(pos)
+    const view = nodeViewAt('sieve-diagram', pane, pos)
+    const control = view.dom.querySelector('.block-retry')
+    expect(control).not.toBeNull()
+    expect(view.ignoreMutation({ type: 'childList', target: view.dom, addedNodes: [control], removedNodes: [] })).toBe(true)
+    expect(view.update(node.type.create(Object.assign({}, node.attrs, { status: 'COMPLETE' }), node.content))).toBe(true)
+    expect(view.dom.querySelector('.block-retry')).toBeNull()
+    view.update(node)
+    expect(view.dom.querySelectorAll('.block-retry').length).toBe(1)
   })
 })
 

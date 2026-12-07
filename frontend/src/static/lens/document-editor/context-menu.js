@@ -1,6 +1,7 @@
 // Single source of truth for all context menus. Components fire 'sieve:contextmenu'
 // with { x, y, context } in the detail; context.type must be one of
-// 'editor' | 'sieveBlock' | 'aiBlock' | 'note' | 'folder' | 'prompt' | 'tab'.
+// 'editor' | 'sieveBlock' | 'note' | 'folder' | 'prompt' | 'tab' | 'notebook' |
+// 'inkLive' | 'chats' | 'chat'.
 import { applyTargetHighlight } from '../extensions.js'
 import { NodeViewRegistry, detectAndAppendExtractions } from './surfaces/sieve-block-extension.js'
 import { enclosingBlockId } from './surfaces/block-position.js'
@@ -819,51 +820,6 @@ import { selectNextScope } from './interaction-policy.js'
     return items
   }
 
-  function buildAiBlockItems(ctx) {
-    var editor = ctx.editor, getPos = ctx.getPos, n = ctx.node
-
-    /** Copy and Cut of the whole block are Mod+C / Mod+X over its NodeSelection.
-     *  @param {'copy'|'cut'} command */
-    function clipboardBlock(command) {
-      if (typeof getPos !== 'function') return
-      editor.chain().focus().setNodeSelection(getPos()).run()
-      clipboardCommand(editor, command)
-    }
-
-    function del() {
-      if (typeof getPos === 'function') {
-        var pos = getPos()
-        editor.view.dispatch(editor.state.tr.delete(pos, pos + n.nodeSize))
-      }
-    }
-
-    var isError = n.attrs.status === 'TIMEOUT' || n.attrs.status === 'PENDING'
-
-    return [
-      { icon: IC.copy, label: 'Copy', action: function () { clipboardBlock('copy') } },
-      { icon: IC.cut, label: 'Cut', action: function () { clipboardBlock('cut') } },
-      { icon: IC.trash, label: 'Delete', action: del },
-      { type: 'divider' },
-      { icon: IC.sparkle, label: 'Ask AI...', action: function () {
-        // Re-assert node selection so buildAiContext sees this AI block as context.
-        if (typeof getPos === 'function') editor.chain().focus().setNodeSelection(getPos()).run()
-        else editor.commands.focus()
-        document.dispatchEvent(new CustomEvent('sieve:ai-ask'))
-      }},
-      { icon: IC.info, label: 'Explain', action: function () {
-        if (typeof getPos === 'function') editor.chain().focus().setNodeSelection(getPos()).run()
-        else editor.commands.focus()
-        document.dispatchEvent(new CustomEvent('sieve:ai-explain'))
-      }},
-      { type: 'divider' },
-      { icon: IC.refresh, label: isError ? 'Retry' : 'Replay', action: function () {
-        document.dispatchEvent(new CustomEvent('sieve:ai-retry', {
-          detail: { id: n.attrs.id, question: n.attrs.question, ref: n.attrs.ref, type: n.attrs.type }
-        }))
-      }},
-    ]
-  }
-
   function buildNoteItems(ctx) {
     var id = ctx.id, name = ctx.name, intent = ctx.intent, isTab = ctx.isTab
     var items = []
@@ -1103,7 +1059,6 @@ import { selectNextScope } from './interaction-policy.js'
     var d = e.detail, ctx = d.context, items
     switch (ctx.type) {
       case 'editor':    items = buildEditorItems(ctx, d.x, d.y); break
-      case 'aiBlock':   items = buildAiBlockItems(ctx); break
       case 'note':      items = buildNoteItems(ctx); break
       case 'folder':    items = buildFolderItems(ctx); break
       case 'prompt':    items = buildPromptItems(ctx); break

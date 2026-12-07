@@ -49,6 +49,14 @@ describe('InkProviderAdapter', () => {
     expect(sock.sentOfType(DocumentFrame.RETRY_BLOCK_JOB)).toEqual([{ type: DocumentFrame.RETRY_BLOCK_JOB, uuid: UUID, id: 'p1' }])
   })
 
+  it('requestRetryHeld is refused, even for a page it holds: a notebook runs only a page\'s job', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { provider, sock } = rig()
+    provider.requestRetryHeld('p1', 't1')
+    expect(sock.sentOfType(DocumentFrame.RETRY_BLOCK_JOB)).toEqual([])
+    warn.mockRestore()
+  })
+
   it('loadPage resolves the page the wire carried and the seq it reflects, frozen where it is', async () => {
     const { provider, sock } = rig()
     const page = { note: { pageAspect: 0.75 }, strokes: [STROKE] }

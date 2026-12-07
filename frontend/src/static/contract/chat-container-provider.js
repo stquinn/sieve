@@ -26,6 +26,10 @@
  * - `requestRetry` runs the job of an exchange that has no answer again. Void:
  *   the exchange arrives again PENDING. The host declines, silently, an exchange
  *   that has an answer, one being answered, and an id the chat does not hold.
+ * - `requestRetryHeld` runs again the job of `blockId`, a block of the answer of
+ *   the exchange `exchangeId`. Void: the block arrives again PENDING inside the
+ *   exchange. An exchange the chat does not hold is dropped, and the host
+ *   declines, silently, a block the exchange does not hold.
  * - `nameNow` asks for the chat to be named now — its name, unless a person
  *   named it, and its summary, keywords and categories described again from its
  *   answered exchanges — and resolves once the host has accepted the request (one
@@ -42,6 +46,7 @@
  *   getExchanges: () => ReadonlyArray<Readonly<import('./container-provider.js').BlockData>>,
  *   requestAsk: (question: ReadonlyArray<ChatQuestionBlock>) => void,
  *   requestRetry: (exchangeId: string) => void,
+ *   requestRetryHeld: (exchangeId: string, blockId: string) => void,
  *   nameNow: () => Promise<void>,
  *   rename: (name: string) => Promise<void>,
  * }} ChatContainerProvider

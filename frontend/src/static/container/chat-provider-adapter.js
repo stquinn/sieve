@@ -1,7 +1,7 @@
 // @ts-check
 // The host's ChatContainerProvider over (model, DocumentService): a chat's
-// exchanges read as the model holds them, a question asked and an unanswered
-// exchange retried over the chat's channel, and the chat named now or by hand
+// exchanges read as the model holds them, a question asked, and an unanswered
+// exchange or a block of an answer retried over the chat's channel, and the chat named now or by hand
 // over its HTTP routes. Semantics are
 // contract/chat-container-provider.js's. Like every adapter it writes nothing to
 // the model: an exchange reaches the lens as the frames Go sends back.
@@ -54,6 +54,15 @@ export class ChatProviderAdapter extends ProviderAdapter {
       return
     }
     this.#documents.retry(this.getUuid(), exchangeId)
+  }
+
+  /** @param {string} exchangeId @param {string} blockId */
+  requestRetryHeld(exchangeId, blockId) {
+    if (!this.getBlock(exchangeId) || !blockId) {
+      console.warn('[chat-provider] requestRetryHeld: unknown exchange id or no block, dropped', exchangeId, blockId)
+      return
+    }
+    this.#documents.retry(this.getUuid(), blockId)
   }
 
   /** @returns {Promise<void>} */

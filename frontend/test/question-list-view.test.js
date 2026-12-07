@@ -316,6 +316,17 @@ describe('the ai-block question — what it draws and what it leaves alone', () 
     expect(rows[0].textContent).toContain('A1,B1')
   })
 
+  it('a failed element of a question shows no Retry, even in an ai-block that was handed a port: a question is not run again', () => {
+    const port = { retry: vi.fn() }
+    const renderer = new AiBlockRenderer(new SieveBlock('ai-block', {
+      id: '0198c1a0-0000-7000-8000-000000000020', type: 'ASK', status: 'COMPLETE',
+      question: [{ kind: 'code', attrs: { id: 'q-code', language: 'go', source: 'x := 1', status: 'ERROR' } }],
+    }), /** @type {any} */ ({ getUuid: () => SELF }), undefined, { blockRetry: port })
+    const dom = renderer.render()
+    expect(dom.querySelectorAll('.ai-block__question .ai-block__element').length).toBe(1)
+    expect(dom.querySelectorAll('.block-retry').length).toBe(0)
+  })
+
   it('a redraw replaces the list rather than appending to it', () => {
     const view = new QuestionListView()
     const el = document.createElement('div')

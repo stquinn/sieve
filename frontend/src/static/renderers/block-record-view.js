@@ -1,8 +1,14 @@
 // @ts-check
 // BlockRecordView — one whole block drawn as a RECORD: its kind's own renderer,
 // with its normal chrome, marked READ-ONLY, so each kind drops its own editing
-// and mutating affordances. No renderer is given a provider, so its outbound
-// verbs are inert twice over.
+// and mutating affordances. No renderer is given a provider, so every outbound
+// verb but retry is inert twice over.
+//
+// Handed a BlockRetryPort, the view hands it to the renderer, and, while the
+// block it drew is failed (ERROR or TIMEOUT) and its kind draws no Retry of its
+// own, places one RetryControl under the block. The view is drawn again from
+// attrs when the block changes, so the control goes once the block is no longer
+// failed.
 //
 // It is told the CONTAINER the block lives in, because a reference to something
 // processed server-side is only fetchable relative to the container holding it.
@@ -20,13 +26,15 @@ import { SieveBlock } from '../contract/sieve-block.js'
 import { getBlockRenderer } from './block-renderers.js'
 import { documentAssetUrl } from './asset-urls.js'
 import { getLowlight, hastToHtml } from './highlighting.js'
+import { RetryControl } from './retry-control.js'
 
 /**
- * What a record view is told: where a block's open intents go, the DrawnBlocks
- * and the InkPagePort every renderer it draws with is handed.
+ * What a record view is told: where a block's open intents go, the DrawnBlocks,
+ * the InkPagePort and the BlockRetryPort every renderer it draws with is handed.
  * @typedef {{open?: (uri: string, seek?: string) => void, openFile?: (uri: string) => void,
  *   drawnBlocks?: import('./drawn-blocks.js').DrawnBlocks|null,
- *   inkPages?: import('../contract/ink-container-provider.js').InkPagePort|null}} RecordOptions
+ *   inkPages?: import('../contract/ink-container-provider.js').InkPagePort|null,
+ *   blockRetry?: import('../contract/container-provider.js').BlockRetryPort|null}} RecordOptions
  */
 
 export class BlockRecordView {
@@ -35,6 +43,7 @@ export class BlockRecordView {
   /** @type {((uri: string) => void)|null} */ #openFile
   /** @type {import('./drawn-blocks.js').DrawnBlocks|null} */ #drawnBlocks
   /** @type {import('../contract/ink-container-provider.js').InkPagePort|null} */ #inkPages
+  /** @type {import('../contract/container-provider.js').BlockRetryPort|null} */ #blockRetry
   /** @type {import('./block-renderer.js').BlockRenderer|null} */ #renderer = null
 
   /**
@@ -43,8 +52,9 @@ export class BlockRecordView {
    *   `open` is told the address a drawn block asks to open, and the text it
    *   seeks there when it names one; `openFile` is told the address of a file
    *   a drawn block asks to open. Without the one a target needs, that
-   *   open is not heard. `drawnBlocks` and `inkPages` are handed to every
-   *   renderer this view draws with.
+   *   open is not heard. `drawnBlocks`, `inkPages` and `blockRetry` are handed
+   *   to every renderer this view draws with; without `blockRetry` no Retry is
+   *   placed.
    */
   constructor(container, options = {}) {
     this.#container = String(container || '')
@@ -52,6 +62,7 @@ export class BlockRecordView {
     this.#openFile = typeof options.openFile === 'function' ? options.openFile : null
     this.#drawnBlocks = options.drawnBlocks || null
     this.#inkPages = options.inkPages || null
+    this.#blockRetry = options.blockRetry || null
   }
 
   /**
@@ -64,12 +75,25 @@ export class BlockRecordView {
     this.destroy()
     const Renderer = getBlockRenderer(kind)
     if (!Renderer) return null
-    const renderer = new Renderer(new SieveBlock(kind, this.#resolved(attrs || {})), null, undefined, { readOnly: true, drawnBlocks: this.#drawnBlocks, container: this.#container, inkPages: this.#inkPages })
+    const renderer = new Renderer(new SieveBlock(kind, this.#resolved(attrs || {})), null, undefined,
+      { readOnly: true, drawnBlocks: this.#drawnBlocks, container: this.#container, inkPages: this.#inkPages, blockRetry: this.#blockRetry })
     const dom = renderer.render()
     if (BlockRecordView.#writeOwnText(renderer, attrs || {})) renderer.update(renderer.block)
     this.#forwardOpen(renderer)
+    this.#offerRetry(renderer, dom, attrs || {})
     this.#renderer = renderer
     return dom
+  }
+
+  /**
+   * Places a RetryControl under a failed block, when this view was handed a
+   * port and the block's kind draws no Retry of its own.
+   * @param {import('./block-renderer.js').BlockRenderer} renderer @param {HTMLElement} dom
+   * @param {Record<string, any>} attrs
+   */
+  #offerRetry(renderer, dom, attrs) {
+    if (!this.#blockRetry || renderer.drawsOwnRetry || !RetryControl.failed(attrs.status)) return
+    dom.appendChild(new RetryControl(attrs.status, () => renderer.retry()).element)
   }
 
   /** @param {any} renderer */

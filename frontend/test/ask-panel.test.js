@@ -1226,7 +1226,7 @@ describe('AskPanel — pinned open for the active container, and over a chat as 
     const provider = {
       getUuid: () => CHAT, getKind: () => 'chat', getOrder: () => [], getBlock: () => null,
       subscribe: vi.fn(), unsubscribe: vi.fn(),
-      getExchanges: () => [], requestRetry: vi.fn(), requestAsk: vi.fn(), nameNow: vi.fn(), rename: vi.fn(),
+      getExchanges: () => [], requestRetry: vi.fn(), requestRetryHeld: vi.fn(), requestAsk: vi.fn(), nameNow: vi.fn(), rename: vi.fn(),
     }
     return { lens: new ChatLens(CHAT, { provider }), provider }
   }
@@ -1542,7 +1542,7 @@ describe('AskPanel — Up recalls what the current editor says was asked of it (
     const provider = {
       getUuid: () => uuid, getKind: () => 'chat', getOrder: () => exchanges.map((x) => x.id), getBlock: () => null,
       subscribe: vi.fn(), unsubscribe: vi.fn(),
-      getExchanges: () => exchanges.slice(), requestRetry: vi.fn(), requestAsk: vi.fn(), nameNow: vi.fn(), rename: vi.fn(),
+      getExchanges: () => exchanges.slice(), requestRetry: vi.fn(), requestRetryHeld: vi.fn(), requestAsk: vi.fn(), nameNow: vi.fn(), rename: vi.fn(),
     }
     return { lens: new ChatLens(uuid, { provider }), exchanges }
   }

@@ -11,6 +11,8 @@
 // what the registry lists and nothing else.
 
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, afterEach } from 'vitest'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import path from 'node:path'
 import { Schema } from '@tiptap/pm/model'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
 import { CellSelection } from '@tiptap/pm/tables'
@@ -970,5 +972,25 @@ describe('the notebook and Live menus', () => {
     await settle()
     expect(ws.open).toHaveBeenCalledTimes(1)
     expect(said.at(-1)?.detail.error).toBe(true)
+  })
+})
+
+describe('the context types', () => {
+  /** Every .js and .html file under `dir`, the vendored bundles left out. @param {string} dir @returns {string[]} */
+  const sources = (dir) => readdirSync(dir).flatMap((name) => {
+    const full = path.join(dir, name)
+    if (statSync(full).isDirectory()) return name === 'vendor' ? [] : sources(full)
+    return /\.(js|html)$/.test(name) ? [full] : []
+  })
+
+  it('nothing in the app raises an ai-block context: the ai-block menu is the sieve block\'s', () => {
+    const raising = sources(path.resolve(process.cwd(), 'src'))
+      .filter((file) => /type:\s*['"]aiBlock['"]|data-ctx-type="aiBlock"/.test(readFileSync(file, 'utf8')))
+    expect(raising).toEqual([])
+  })
+
+  it('a context of a type the menu does not know opens no menu', () => {
+    document.dispatchEvent(new CustomEvent('sieve:contextmenu', { detail: { x: 10, y: 10, context: { type: 'aiBlock' } } }))
+    expect(document.getElementById('sieve-context-menu')).toBeNull()
   })
 })

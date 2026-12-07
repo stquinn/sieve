@@ -11,7 +11,7 @@
 //
 // Status chrome is mount-once/patch: buildHeader() builds the ENTIRE chrome DOM
 // once (badge, [spinner|icon][label], the COMPLETE-only [status][link] pair, the
-// retry button, which a read-only clip does not draw) and caches refs; update() only toggles hidden/class and writes
+// retry button, drawn only when the renderer can retry) and caches refs; update() only toggles hidden/class and writes
 // attrs-derived text via textContent (href via property assignment) — keeping a
 // hostile fetched title/URL/error string inert.
 
@@ -48,6 +48,7 @@ const STATE_CHROME = {
 export class WebClipRenderer extends BlockRenderer {
   static styles = webClipStyles
   static rootClass = 'web-clip-block'
+  static drawsOwnRetry = true
 
   /** @type {HTMLElement|null} */ #spinnerEl = null
   /** @type {HTMLElement|null} */ #iconEl = null
@@ -115,7 +116,7 @@ export class WebClipRenderer extends BlockRenderer {
 
     /** @type {HTMLButtonElement|null} */
     let retryBtn = null
-    if (!this.readOnly) {
+    if (this.canRetry) {
       retryBtn = document.createElement('button')
       retryBtn.className = 'web-clip-block__retry'
       retryBtn.textContent = 'Retry'

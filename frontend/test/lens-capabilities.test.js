@@ -52,7 +52,7 @@ function blockProvider() {
     getUuid: () => 'doc-1', getKind: () => 'note', getOrder: () => [], getBlock: () => null,
     subscribe: vi.fn(), unsubscribe: vi.fn(),
     requestAddBlock: vi.fn(), requestSetBlock: vi.fn(), requestRemoveBlock: vi.fn(),
-    requestSetOrder: vi.fn(), requestTransform: vi.fn(), requestRetry: vi.fn(), requestPersist: vi.fn(),
+    requestSetOrder: vi.fn(), requestTransform: vi.fn(), requestRetry: vi.fn(), requestRetryHeld: vi.fn(), requestPersist: vi.fn(),
     paste: vi.fn(), detectExtractions: vi.fn(), flush: vi.fn(),
     getContents: vi.fn(), setContents: vi.fn(), flushContents: vi.fn(),
   }
@@ -72,7 +72,7 @@ function chatProvider() {
   return {
     getUuid: () => 'chat-1', getKind: () => 'chat', getOrder: () => [], getBlock: () => null,
     subscribe: vi.fn(), unsubscribe: vi.fn(),
-    getExchanges: () => [], requestAsk: vi.fn(), requestRetry: vi.fn(), nameNow: vi.fn(), rename: vi.fn(),
+    getExchanges: () => [], requestAsk: vi.fn(), requestRetry: vi.fn(), requestRetryHeld: vi.fn(), nameNow: vi.fn(), rename: vi.fn(),
   }
 }
 

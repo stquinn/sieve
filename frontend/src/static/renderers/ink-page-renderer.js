@@ -77,7 +77,8 @@
 // of this page redraws the header and the image, the transcript side only when
 // what it draws changed, and the ink only when what the drawing depends on
 // changed or it is not drawn. Without the right to change the page the host builds it read-only,
-// which leaves no Transcribe button and makes retry() inert. The renderer knows
+// which leaves no Transcribe button and leaves retry() only the port it may be
+// handed (BlockRenderer.retry). The renderer knows
 // the page alone, never where it is held.
 //
 // Who owns plain scrolling is the host's to say. A host that gives the page its

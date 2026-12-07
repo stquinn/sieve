@@ -67,6 +67,7 @@ export class ChatLens extends AbstractEditor {
   constructor(uuid, options = {}) {
     super(uuid, options)
     if (typeof this.provider.getExchanges !== 'function' || typeof this.provider.requestRetry !== 'function' ||
+      typeof this.provider.requestRetryHeld !== 'function' ||
       typeof this.provider.nameNow !== 'function' || typeof this.provider.rename !== 'function') {
       throw new ContractViolation('ChatLens: construct with a ChatContainerProvider')
     }
@@ -259,6 +260,13 @@ export class ChatLens extends AbstractEditor {
    * @param {string} exchangeId
    */
   retry(exchangeId) { this.provider.requestRetry(exchangeId) }
+
+  /**
+   * Asks the chat to run again the job of `blockId`, a block of the answer of
+   * the exchange `exchangeId`.
+   * @param {string} exchangeId @param {string} blockId
+   */
+  retryHeld(exchangeId, blockId) { this.provider.requestRetryHeld(exchangeId, blockId) }
 
   /**
    * Puts `text` on the clipboard, and with it the blocks it is the text of: a

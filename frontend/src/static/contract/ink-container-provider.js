@@ -187,6 +187,8 @@ export const InkRefusal = Object.freeze({
  * - `requestRetry` runs the job of a page the note holds again, which is its
  *   transcript; the outcome arrives as the page's attrs changing. A page it does
  *   not hold is dropped, and while no AI is configured the host refuses it.
+ * - `requestRetryHeld` is refused, always: a notebook runs only a page's job,
+ *   never the job of a block a page holds.
  * - `newDocumentFromTranscript` makes an ordinary new document holding a copy of
  *   the page's transcript, linked to nothing, and resolves its uuid; it REJECTS when
  *   the page has no transcript, and when the host cannot answer. Nothing of the
@@ -208,6 +210,7 @@ export const InkRefusal = Object.freeze({
  *   canTranscribe: () => boolean,
  *   canDescribe: () => boolean,
  *   requestRetry: (blockId: string) => void,
+ *   requestRetryHeld: (holderId: string, blockId: string) => void,
  *   newDocumentFromTranscript: (pageId: string) => Promise<string>,
  *   refreshDescription: () => Promise<void>,
  * }} InkContainerProvider

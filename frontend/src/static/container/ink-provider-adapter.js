@@ -92,6 +92,12 @@ export class InkProviderAdapter extends ProviderAdapter {
     this.#documents.retry(this.getUuid(), blockId)
   }
 
+  /** Refused: a notebook runs only a page's job, never one of a block a page holds.
+   *  @param {string} holderId @param {string} blockId */
+  requestRetryHeld(holderId, blockId) {
+    console.warn('[ink-provider] requestRetryHeld: a notebook runs only a page\'s job, dropped', holderId, blockId)
+  }
+
   /** @param {string} pageId @returns {Promise<string>} */
   newDocumentFromTranscript(pageId) {
     return this.#documents.inkTranscriptDocument(this.getUuid(), pageId)

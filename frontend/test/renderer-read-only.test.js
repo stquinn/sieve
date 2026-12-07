@@ -1,8 +1,9 @@
 // @ts-check
 // READ-ONLY — the framework flag a renderer honours when it is drawing a RECORD
 // rather than a live block: full anatomy, normal chrome, no editing or mutating
-// affordance. The base makes every outbound verb inert; each kind below disables
-// the affordance that would have fired one.
+// affordance. The base makes every outbound verb inert but a retry through a
+// BlockRetryPort; each kind below disables the affordance that would have fired
+// one. A record view handed a port offers Retry on a failed block.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
 import MarkdownIt from 'markdown-it'
@@ -66,6 +67,72 @@ describe('BlockRenderer — the read-only flag', () => {
     recordR.toggleNoise(); recordR.setFilter('x'); recordR.retry(); recordR.setContent('y')
     expect(record.calls).toEqual([])
   })
+
+  it('a renderer with neither a provider nor a port cannot retry, and its retry reaches nothing', () => {
+    const bare = new LogRenderer(new SieveBlock('log', { id: 'b1', source: 'a', status: 'ERROR' }))
+    expect(bare.canRetry).toBe(false)
+    expect(() => bare.retry()).not.toThrow()
+  })
+
+  it('a read-only renderer handed a port retries through it, naming its own block, and nothing else goes out', () => {
+    const record = spyProvider()
+    const port = { retry: vi.fn() }
+    const r = new LogRenderer(new SieveBlock('log', { id: 'child-1', source: 'a' }), /** @type {any} */ (record), undefined, { readOnly: true, blockRetry: port })
+    r.render()
+    r.toggleNoise(); r.setFilter('x'); r.setContent('y'); r.retry()
+    expect([r.canRetry, port.retry.mock.calls, record.calls]).toEqual([true, [['child-1']], []])
+  })
+})
+
+describe('BlockRecordView — Retry on a failed block, given a port', () => {
+  beforeAll(() => { Object.assign(/** @type {any} */ (globalThis).TipTap, { MarkdownIt }); installMermaidStub() })
+  afterAll(() => { delete /** @type {any} */ (globalThis).TipTap.MarkdownIt })
+  afterEach(() => { document.body.innerHTML = '' })
+
+  /** Draws `kind` of `attrs`, placed in the page. @param {string} kind @param {Record<string, any>} attrs @param {any} [port] */
+  function drawn(kind, attrs, port) {
+    const view = new BlockRecordView('c', port ? { blockRetry: port } : {})
+    const dom = /** @type {HTMLElement} */ (view.draw(kind, attrs))
+    document.body.appendChild(dom)
+    return dom
+  }
+
+  /** @param {Element} dom @returns {Element[]} every Retry the block shows */
+  const retries = (dom) => Array.from(dom.querySelectorAll('.block-retry__button, .web-clip-block__retry'))
+
+  it.each([
+    ['ERROR', 1, 'This block failed.'],
+    ['TIMEOUT', 1, 'This block timed out.'],
+    ['COMPLETE', 0, undefined],
+    ['PENDING', 0, undefined],
+  ])('a %s block shows %i Retry', (status, count, said) => {
+    const dom = drawn('code', { id: 'child-1', language: 'go', source: 'x := 1', status }, { retry: vi.fn() })
+    expect(retries(dom).length).toBe(count)
+    expect(dom.querySelector('.block-retry__text')?.textContent).toBe(said)
+  })
+
+  it('pressing Retry hands the port the block\'s own id, and the control carries no identity', () => {
+    const port = { retry: vi.fn() }
+    const dom = drawn('code', { id: 'child-1', language: 'go', source: 'x := 1', status: 'ERROR' }, port)
+    const control = /** @type {HTMLElement} */ (dom.querySelector('.block-retry'))
+    const button = /** @type {HTMLButtonElement} */ (control.querySelector('button'))
+    button.click()
+    expect(port.retry.mock.calls).toEqual([['child-1']])
+    expect(control.querySelectorAll('[data-id], [data-block-id]').length + (control.hasAttribute('data-id') ? 1 : 0)).toBe(0)
+  })
+
+  it('a view handed no port offers no Retry, however the block failed', () => {
+    expect(retries(drawn('code', { id: 'child-1', language: 'go', source: 'x := 1', status: 'ERROR' })).length).toBe(0)
+  })
+
+  it('a failed web clip shows its own Retry and no second one, which reaches the port', () => {
+    const port = { retry: vi.fn() }
+    const dom = drawn('web-clip', { id: 'clip-1', source: 'https://go.dev', status: 'ERROR', error: 'boom' }, port)
+    expect(retries(dom).map((b) => b.className)).toEqual(['web-clip-block__retry'])
+    const own = /** @type {HTMLButtonElement} */ (dom.querySelector('.web-clip-block__retry'))
+    own.click()
+    expect(port.retry.mock.calls).toEqual([['clip-1']])
+  })
 })
 
 describe('the kinds that honour it', () => {
@@ -122,7 +189,7 @@ describe('the kinds that honour it', () => {
     expect(record.querySelector('.log-block__toggle')).toBeNull()
   })
 
-  it('web clip: a failed, timed-out or interrupted clip says so, and offers no Retry', () => {
+  it('web clip: a failed, timed-out or interrupted clip says so, and offers no Retry without a port', () => {
     const stale = new Date(Date.now() - 10 * 60 * 1000).toISOString()
     for (const attrs of [
       { status: 'ERROR', error: 'the page did not load' },
@@ -130,7 +197,7 @@ describe('the kinds that honour it', () => {
       { status: 'DISPATCHED', createdAt: stale },
     ]) {
       const block = new SieveBlock('web-clip', Object.assign({ id: 'w1', source: 'https://go.dev' }, attrs))
-      expect(new WebClipRenderer(block).render().querySelector('.web-clip-block__retry')).toBeTruthy()
+      expect(new WebClipRenderer(block, /** @type {any} */ (spyProvider())).render().querySelector('.web-clip-block__retry')).toBeTruthy()
       const record = new WebClipRenderer(block, null, undefined, READ_ONLY).render()
       expect(record.querySelector('.web-clip-block__label')?.textContent).toBeTruthy()
       expect(record.querySelector('.web-clip-block__retry')).toBeNull()

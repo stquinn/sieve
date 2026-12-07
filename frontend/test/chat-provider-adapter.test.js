@@ -131,4 +131,15 @@ describe('ChatProviderAdapter', () => {
     expect(warn).toHaveBeenCalledTimes(1)
     warn.mockRestore()
   })
+
+  it('requestRetryHeld sends retry-block-job naming the held block, and drops it when the chat does not hold the exchange', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { chat, sock } = rig()
+    chat.requestRetryHeld(X1, CODE)
+    chat.requestRetryHeld('0198c1a0-0000-7000-8000-0000000000ff', CODE)
+    chat.requestRetryHeld(X1, '')
+    expect(sock.sentOfType(DocumentFrame.RETRY_BLOCK_JOB)).toEqual([{ type: 'retry-block-job', uuid: CHAT, id: CODE }])
+    expect(warn).toHaveBeenCalledTimes(2)
+    warn.mockRestore()
+  })
 })
