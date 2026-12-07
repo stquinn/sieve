@@ -196,7 +196,7 @@ func TestWS_Find_SearchesAndReplacesFromTheControlFrame(t *testing.T) {
 // about one of them must not be answered by another's.
 func readUntilFeature(t *testing.T, c *websocket.Conn, feature string, within time.Duration) map[string]interface{} {
 	t.Helper()
-	deadline := time.Now().Add(within)
+	deadline := time.Now().Add(max(within, frameWait))
 	for time.Now().Before(deadline) {
 		frame := readUntil(t, c, protocol.TypeTextMarks, time.Until(deadline))
 		if frame["feature"] == feature {

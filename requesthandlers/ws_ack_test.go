@@ -30,11 +30,17 @@ func readFrame(t *testing.T, c *websocket.Conn, timeout time.Duration) map[strin
 	return m
 }
 
+// frameWait is the least a test waits for a frame it expects: long enough that a
+// loaded machine, or the race detector, does not fail a test whose frame is on
+// its way. A frame that never comes still fails the test, after this long.
+const frameWait = 15 * time.Second
+
 // readUntil reads frames until one of type wantType arrives (draining unrelated
-// frames), or fails after timeout. Returns the matching frame.
+// frames), or fails after timeout, or after frameWait when that is longer.
+// Returns the matching frame.
 func readUntil(t *testing.T, c *websocket.Conn, wantType string, timeout time.Duration) map[string]interface{} {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
+	deadline := time.Now().Add(max(timeout, frameWait))
 	for {
 		_ = c.SetReadDeadline(deadline)
 		_, raw, err := c.ReadMessage()
