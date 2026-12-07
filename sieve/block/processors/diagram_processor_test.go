@@ -293,13 +293,13 @@ func diagramSpend(t *testing.T, source, title string, edits ...domain.TextEdit) 
 // those same bytes.
 func TestDiagramProcessor_UpdateTextSplicesTheNamedSlot(t *testing.T) {
 	cases := []struct {
-		name                  string
-		slot                  string
-		source, title         string
-		quote                 string
-		occurrence            int
-		grain, replacement    string
-		wantSource               string
+		name               string
+		slot               string
+		source, title      string
+		quote              string
+		occurrence         int
+		grain, replacement string
+		wantSource         string
 	}{
 		{
 			name: "word grain replaces a whole word run in the script",
