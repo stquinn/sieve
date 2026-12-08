@@ -562,7 +562,11 @@ in place of a block's `Retry` / `Replay`, the page's own Transcribe item, worded
 its **Transcribe this page**, **Transcribe again** or **Try again** is (none while it offers none), so
 a page whose notebook answers for it asks the notebook. A kind supplies that item through its
 adapter's `retryItem(node, dom)` (`{label, act}`, or `null` for none); a kind without one gets the
-framework's `Retry` / `Replay`, offered by the block's `status`. It is moved by the gutter handle as
+framework's `Retry` while its job failed (`ERROR`, `TIMEOUT`) or is stale (`PENDING` or
+`DISPATCHED`, and no longer running) and `Replay` once it is `COMPLETE`. One rule
+(`NodeViewRegistry`'s run-again item) offers it to a block and to an element in its host's menu
+(*The host's menu over an element*, below). A page drawn as an element is read-only, offers no
+Transcribe, and so gets no item there. It is moved by the gutter handle as
 any block is. Find reaches its transcript and opens it for a match as below. Transcribing a page
 naming no `origin` that is in no notebook fails, the page saying
 `This page is not in a notebook, and only a notebook's pages can be transcribed.`
@@ -1500,8 +1504,9 @@ runs that element's job again, through the block holding it. It is placed
 kind-blind, by the composer (the NodeView factory here, `BlockRecordView` in the
 chat), except that a kind drawing a Retry of its own (a web clip) keeps its own
 and gets no second one. A question's elements are a record of what was asked and
-show none, and a transcript's in a notebook show none. Nothing else changes: an
-element still has no menu, no chrome, no identity and no other verb.
+show none, and a transcript's in a notebook show none. Beyond this and the
+run-again item its section of its host's menu ends with (below), an element has
+no menu, no chrome, no identity and no other verb.
 
 **The host's menu over an element leads with that element.** When the right-click
 lands on what an element of a block that hosts blocks draws — a sieve node of the
@@ -1517,6 +1522,18 @@ diagram's source and engine, drawn again) — created by Go and placed as an
 ordinary top-level block directly after the host; the answer is untouched, undo
 removes the copy and redo puts it back. The menu opens once both sections' offers have arrived,
 so nothing moves under the pointer.
+
+The element section ends with the element's **run-again item**, by the one rule a
+block's own menu follows, whatever its kind: the kind's own `retryItem` when it has
+one, else **Retry** while the element's job failed or is stale and **Replay** once
+it is `COMPLETE`; nothing while it runs. Retry and Replay run that element's job
+again through the block holding it (`requestRetryHeld(host, element)`); Go runs a
+finished element again as it does a finished block. A mount whose provider has no
+`requestRetryHeld` offers none. An element with no extraction offer but a run-again
+item still gets its section, headed and holding that item alone; one with neither
+gets none. Only an element of the ANSWER is named this way: a question's elements
+are drawn in the host's title, outside its content, so a right-click there names the
+host. The host's own `Retry` / `Replay` stays in its items and runs the host.
 
 What the right-click landed on is decided structurally, for every kind alike. A
 fence, image or link is a sub-source of its own — the unchanged FROM IMAGE / FROM

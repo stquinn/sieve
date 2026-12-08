@@ -168,7 +168,8 @@ A new lens lands beside the editor, not inside it.
   answer to the renderer's `onOpen`: an `open-container` intent with the page's `origin`, raised to
   the editor's host. Its Transcribe item in the block menu is its renderer's (`retryItem`: the
   renderer's `transcribeLabel` and `retry()`), in place of the framework's `Retry` / `Replay`, which
-  a kind without `retryItem` gets by its `status`. Its node declares every attr a page block has, a
+  a kind without `retryItem` gets by its `status`; drawn as an element, the page is read-only and
+  offers none. Its node declares every attr a page block has, a
   page with no `status` reading `''`, so the block read off the node (`sieve/ink-page` on the
   clipboard) is the page whole; the `transcript`, `template` and `view` attrs ride the data-* costume
   as JSON. The framework writes `data-status` only for a block that has a status

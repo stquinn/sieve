@@ -48,7 +48,8 @@
 // @property {(node: any, dom: HTMLElement) => ({label: string, act: () => void}|null)} [retryItem]
 //   the block menu's item that runs the block's job again, as the kind offers it
 //   now, or null for none; a kind without it gets the framework's Retry / Replay,
-//   offered by the block's status.
+//   offered by the block's status. Asked of an ELEMENT too, for its section of
+//   its host's menu, with the element's node and view.
 // @property {(node?: any) => string} [getFriendlyName]      display name for menus/labels.
 // @property {(data: object) => string} [getInitialContentHTML]  initial inner HTML for a non-atom kind.
 // @property {(sourceNode: any, entries: any[], dispatch: Function, opts: {operation: string}) => any[]} [getExtractionMenuItems]
@@ -420,8 +421,7 @@ class NodeViewRegistry {
       if (!offers || offers.length === 0) return []
 
       var IC = window.SieveIcons || {}
-      var headerLabel = 'FROM ' + (extractSourceLabel || sourceKind).toUpperCase().replace('-', ' ')
-      var extraItems = [{ type: 'header', label: headerLabel }]
+      var extraItems = [{ type: 'header', label: NodeViewRegistry.#sectionLabel(extractSourceLabel, sourceKind) }]
 
       var FRIENDLY = { prose: 'Text' }
       offers.forEach(function (offer) {
@@ -474,6 +474,34 @@ class NodeViewRegistry {
     })
   }
 
+  // The header of the menu section one source names: FROM and its label, else
+  // its kind.
+  /** @param {string|undefined} label @param {string} kind @returns {string} */
+  static #sectionLabel(label, kind) {
+    return 'FROM ' + (label || kind).toUpperCase().replace('-', ' ')
+  }
+
+  // The block menu's item that runs the job of `node` again, by one rule for
+  // every kind and wherever the block sits: the kind's own, when its adapter
+  // has retryItem (asked with the node and `dom`, the view drawing it); else
+  // Retry while the job failed (ERROR, TIMEOUT) or is stale (PENDING or
+  // DISPATCHED, and no longer running), and Replay once it is COMPLETE, either
+  // of which calls `rerun`. Null when none is offered.
+  /** @param {any} node @param {SieveBlockAdapter|null|undefined} adapter @param {HTMLElement} dom
+   *  @param {() => void} rerun @returns {{icon: any, label: string, action: () => void}|null} */
+  static #runAgainItem(node, adapter, dom, rerun) {
+    var IC = /** @type {any} */ (window).SieveIcons || {}
+    if (adapter && typeof adapter.retryItem === 'function') {
+      var own = adapter.retryItem(node, dom)
+      return own ? { icon: IC.refresh, label: own.label, action: own.act } : null
+    }
+    var status = node.attrs.status || 'PENDING'
+    var isStale = (status === 'PENDING' || status === 'DISPATCHED') && isJobStale(node.attrs.createdAt, node.attrs.id)
+    var isError = status === 'ERROR' || status === 'TIMEOUT'
+    if (!isStale && !isError && status !== 'COMPLETE') return null
+    return { icon: IC.refresh, label: (isStale || isError) ? 'Retry' : 'Replay', action: rerun }
+  }
+
   // What a right-click on `target` names when it lands on an ELEMENT of the
   // block-hosting node `host` at getPos(). `source` is that element as a block of
   // its own kind — a native prose node being prose — with every entry stamped
@@ -484,9 +512,9 @@ class NodeViewRegistry {
   //
   // Null when the target is on no element, or on a structured element's root
   // where that root draws nothing (see drawsAt): the gap beside a narrow block
-  // is the host's.
+  // is the host's. `dom` is the element's view.
   /** @param {any} editorPane @param {any} host @param {any} getPos @param {any} target
-   *  @returns {{source: any, onProse: boolean}|null} */
+   *  @returns {{source: any, onProse: boolean, dom: any}|null} */
   nestedSourceAt(editorPane, host, getPos, target) {
     if (!hostsBlocks(host) || !host.attrs.id || typeof getPos !== 'function' || !target) return null
     var view = editorPane && editorPane.view
@@ -513,7 +541,7 @@ class NodeViewRegistry {
     }
     if (sieve && !onProse && !NodeViewRegistry.drawsAt(hit.dom, target)) return null
 
-    return { source: this.#elementSource(editorPane, host, element, sieve), onProse: onProse }
+    return { source: this.#elementSource(editorPane, host, element, sieve), onProse: onProse, dom: hit.dom }
   }
 
   // Does `target` land on something the block rooted at `root` draws? Anything
@@ -936,22 +964,7 @@ class NodeViewRegistry {
                 }},
               ])
 
-              // Retry / Replay — the kind's own (retryItem) when it supplies one,
-              // else automatic for all sieve blocks with a job lifecycle.
-              // PENDING/DISPATCHED = stale if job no longer active and createdAt > 15s ago.
-              var retryItem = null
-              if (typeof renderer.retryItem === 'function') {
-                var own = renderer.retryItem(n, view.dom)
-                if (own) retryItem = { icon: IC.refresh, label: own.label, action: own.act }
-              } else {
-                var status = n.attrs.status || 'PENDING'
-                var isStale = (status === 'PENDING' || status === 'DISPATCHED') && isJobStale(n.attrs.createdAt, n.attrs.id)
-                var isError = status === 'ERROR' || status === 'TIMEOUT'
-                if (isStale || isError || status === 'COMPLETE') {
-                  retryItem = { icon: IC.refresh, label: (isStale || isError) ? 'Retry' : 'Replay',
-                    action: function () { blockCtx.retry() } }
-                }
-              }
+              var retryItem = NodeViewRegistry.#runAgainItem(n, renderer, view.dom, function () { blockCtx.retry() })
               if (retryItem) items = items.concat([{ type: 'divider' }, retryItem])
 
               var x = e.clientX, y = e.clientY
@@ -1012,11 +1025,29 @@ class NodeViewRegistry {
                 self.detectAndAppendExtractions(hostSource)
                 return
               }
+              // The element's section ends with its own run-again item, by the
+              // rule this block's follows, run through the block holding it.
+              // Only a structured element has a job.
+              nested.editor = hostSource.editor
+              var heldProvider = editorPane.blockProvider
+              var element = nested.sourceNode
+              var elementRetry = (heldProvider && typeof heldProvider.requestRetryHeld === 'function' &&
+                  String(element.type.name).indexOf('sieve-') === 0)
+                ? NodeViewRegistry.#runAgainItem(element, self.adapterFor(element.attrs.kind), hit.dom, function () {
+                    heldProvider.requestRetryHeld(n.attrs.id, element.attrs.id)
+                  })
+                : null
               // Both sections are awaited, so the menu opens whole and nothing
               // moves under the pointer once it is shown.
-              nested.editor = hostSource.editor
               Promise.all([self.extractionItems(nested), self.extractionItems(hostSource)]).then(function (sections) {
-                var all = sections[0].length ? sections[0].concat([{ type: 'divider' }], items) : items
+                var own = sections[0]
+                if (elementRetry) {
+                  own = (own.length
+                    ? own.concat([{ type: 'divider' }])
+                    : [{ type: 'header', label: NodeViewRegistry.#sectionLabel(nested.extractSourceLabel, nested.sourceKind) }]
+                  ).concat([elementRetry])
+                }
+                var all = own.length ? own.concat([{ type: 'divider' }], items) : items
                 if (sections[1].length) all = all.concat([{ type: 'divider' }], sections[1])
                 openMenu(all)
               })

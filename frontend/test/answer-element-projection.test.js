@@ -65,6 +65,8 @@ const AI_ID = '0198c1a0-0001-7000-8000-000000000020'
 /** @type {import('@tiptap/pm/model').Schema} */ let schema
 /** @type {any} */ let sieveBlockAttrs
 /** @type {any[]} */ let probeContexts
+/** @type {{node: any, dom: HTMLElement}[]} what the probe-own kind's retryItem was asked with */ let ownRetryAsked = []
+/** @type {{label: string, act: () => void}|null} what the probe-own kind's retryItem answers */ let ownRetryAnswer = null
 
 /** A doc built from top-level nodes. @param {any[]} nodes */
 const docOf = (nodes) => schema.nodes.doc.create(null, nodes)
@@ -162,7 +164,7 @@ beforeAll(async () => {
   // stamps the identity a real renderer stamps, so what the seam does to an
   // element is observable without any one kind's rendering in the way.
   probeContexts = []
-  registry.register('probe', {
+  const probeView = {
     nodeConfig: { atom: true },
     makeNodeView(/** @type {any} */ node, /** @type {any} */ _pane, /** @type {any} */ _getPos, /** @type {any} */ ctx) {
       probeContexts.push(ctx)
@@ -174,7 +176,16 @@ beforeAll(async () => {
       dom.appendChild(inner)
       return { dom }
     },
-  })
+  }
+  registry.register('probe', probeView)
+  // The same probe, offering its own run-again item (retryItem): what it is
+  // asked with is recorded, and what it answers is set per test.
+  registry.register('probe-own', Object.assign({}, probeView, {
+    retryItem(/** @type {any} */ node, /** @type {HTMLElement} */ dom) {
+      ownRetryAsked.push({ node, dom })
+      return ownRetryAnswer
+    },
+  }))
 
   schema = buildSieveSchema(registry.nodes())
 })
@@ -492,14 +503,18 @@ describe('element mode: what the seam takes away, and from whom', () => {
      * kind's NodeView (a prose node as the <p> ProseMirror draws), on the target
      * `pick` chooses. A structured element hosting prose draws its first child as
      * a <p> in its contentDOM. Resolves the whole menu, appended sections included.
+     * `provider` is the mounted container's provider, `detect` the offers in
+     * place of detectExtractions, and `question` the exchange's question.
      * @param {any} element
      * @param {(parts: {host: HTMLElement, element: HTMLElement, inner: HTMLElement|null}) => Element} pick
+     * @param {{provider?: any, detect?: typeof detectExtractions, question?: any[]}} [opts]
      */
-    async function rightClick(element, pick) {
-      const doc = docOf([schema.nodes['sieve-ai-block'].create({ id: AI_ID, kind: 'ai-block', status: 'COMPLETE', answer: [] }, [element])])
-      const pane = fakePane(EditorState.create({ schema, doc }))
+    async function rightClick(element, pick, opts = {}) {
+      const doc = docOf([schema.nodes['sieve-ai-block'].create(
+        { id: AI_ID, kind: 'ai-block', status: 'COMPLETE', answer: [], question: opts.question || [] }, [element])])
+      const pane = fakePane(EditorState.create({ schema, doc }), opts.provider)
       const extract = vi.fn()
-      pane.sieveHost = { provider: { detectExtractions }, extract }
+      pane.sieveHost = { provider: { detectExtractions: opts.detect || detectExtractions }, extract }
       const host = nodeViewAt('sieve-ai-block', pane, 0)
       pane.view.dom.appendChild(host.dom)
       const sieve = element.type.name.indexOf('sieve-') === 0
@@ -575,6 +590,116 @@ describe('element mode: what the seam takes away, and from whom', () => {
     ])('%s gives the exchange\'s menu alone', async (_where, make, pick) => {
       const { labels } = await rightClick(make(), pick)
       expect(labels).toEqual(EXCHANGE)
+    })
+
+    // An element's section ends with the item that runs its job again, by the
+    // rule a document block's menu follows, whatever its kind: the same table
+    // drives both. Running it names the element through the block holding it;
+    // the exchange's own Replay stays and still names the exchange.
+    describe('its run-again item', () => {
+      const OLD = '2020-01-01T00:00:00Z'
+      const NOW = () => new Date().toISOString()
+      /** [status row, the item it is offered ('' for none), its attrs] */
+      const BY_STATUS = /** @type {[string, string, () => Record<string, any>][]} */ ([
+        ['failed', 'Retry', () => ({ status: 'ERROR' })],
+        ['timed out', 'Retry', () => ({ status: 'TIMEOUT' })],
+        ['stale pending', 'Retry', () => ({ status: 'PENDING', createdAt: OLD })],
+        ['stale dispatched', 'Retry', () => ({ status: 'DISPATCHED', createdAt: OLD })],
+        ['complete', 'Replay', () => ({ status: 'COMPLETE' })],
+        ['running', '', () => ({ status: 'DISPATCHED', createdAt: NOW() })],
+        ['queued, not yet stale', '', () => ({ status: 'PENDING', createdAt: NOW() })],
+      ])
+      const retrying = () => ({ getUuid: () => '', getBlock: () => null, requestRetry: vi.fn(), requestRetryHeld: vi.fn() })
+      const probe = (/** @type {Record<string, any>} */ attrs, kind = 'probe') =>
+        schema.nodes['sieve-' + kind].create(Object.assign({ id: 'p-el', kind }, attrs))
+      const onProbe = (/** @type {any} */ p) => p.element.querySelector('span')
+      const HOST = EXCHANGE.slice(0, EXCHANGE.indexOf('# FROM THE WHOLE ASK AI') - 1)
+      /** The element's section: what precedes the exchange's own menu. @param {string[]} labels */
+      const sectionOf = (labels) => labels.slice(0, labels.indexOf('# Ask AI'))
+
+      it.each(BY_STATUS)("a %s element of an answer ends its section with '%s', and its host keeps its own", async (_row, offered, attrs) => {
+        const provider = retrying()
+        const { items, labels } = await rightClick(probe(attrs()), onProbe, { provider })
+        expect(sectionOf(labels)).toEqual(offered
+          ? ['# FROM PROBE', 'Add to Document', '—', offered, '—']
+          : ['# FROM PROBE', 'Add to Document', '—'])
+        expect(labels.slice(labels.indexOf('# Ask AI'), labels.indexOf('# Ask AI') + HOST.length)).toEqual(HOST)
+
+        if (offered) {
+          items[3].action()
+          expect(provider.requestRetryHeld.mock.calls).toEqual([[AI_ID, 'p-el']])
+        }
+        items[labels.lastIndexOf('Replay')].action()
+        expect(provider.requestRetry.mock.calls).toEqual([[AI_ID]])
+        expect(provider.requestRetryHeld.mock.calls.length).toBe(offered ? 1 : 0)
+      })
+
+      it.each(BY_STATUS)("a %s document block ends its menu with '%s', by the same rule", (_row, offered, attrs) => {
+        const provider = retrying()
+        const pane = fakePane(EditorState.create({ schema, doc: docOf([probe(Object.assign({}, attrs(), { id: 'top-level-block' }))]) }), provider)
+        const view = nodeViewAt('sieve-probe', pane, 0)
+        /** @type {any[]} */
+        let items = []
+        const listen = (/** @type {any} */ e) => { items = e.detail.context.items }
+        document.addEventListener('sieve:contextmenu', listen)
+        try {
+          view.dom.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+        } finally {
+          document.removeEventListener('sieve:contextmenu', listen)
+        }
+        const last = items[items.length - 1]
+        expect(last.label).toBe(offered || 'Delete')
+        if (offered) {
+          last.action()
+          expect(provider.requestRetry.mock.calls).toEqual([['top-level-block']])
+        }
+      })
+
+      it('an element with no extraction offer still gets its section, holding its run-again item alone', async () => {
+        const none = () => Promise.resolve([])
+        const failed = await rightClick(probe({ status: 'ERROR' }), onProbe, { provider: retrying(), detect: none })
+        expect(sectionOf(failed.labels)).toEqual(['# FROM PROBE', 'Retry', '—'])
+        const running = await rightClick(probe({ status: 'DISPATCHED', createdAt: NOW() }), onProbe, { provider: retrying(), detect: none })
+        expect(running.labels).toEqual(HOST)
+      })
+
+      it('a mount whose provider runs no held block again offers an element none, and its host keeps its own', async () => {
+        const provider = { getUuid: () => '', getBlock: () => null, requestRetry: vi.fn() }
+        const { labels } = await rightClick(probe({ status: 'ERROR' }), onProbe, { provider })
+        expect(sectionOf(labels)).toEqual(['# FROM PROBE', 'Add to Document', '—'])
+        expect(labels.filter((l) => l === 'Retry' || l === 'Replay')).toEqual(['Replay'])
+      })
+
+      it('a block of the question is a record of what was asked: a right-click on it names the exchange alone', async () => {
+        const provider = retrying()
+        const question = [{ kind: 'code', attrs: { id: 'q-el', language: 'go', source: 'x := 1', status: 'ERROR' } }]
+        const { labels } = await rightClick(paragraph('An answer.'), (p) => {
+          const drawn = p.host.querySelector('.ai-block__question [data-kind="code"] code')
+          if (!drawn) throw new Error('the question drew no code block')
+          return drawn
+        }, { provider, question })
+        expect(labels).toEqual(EXCHANGE)
+      })
+
+      it("a kind's own retryItem is asked with the element's node and view, and is what its section ends with", async () => {
+        ownRetryAsked = []
+        const act = vi.fn()
+        ownRetryAnswer = { label: 'Again, its way', act }
+        try {
+          const provider = retrying()
+          const { items, labels } = await rightClick(probe({ status: 'ERROR' }, 'probe-own'), onProbe, { provider })
+          expect(sectionOf(labels)).toEqual(['# FROM PROBE OWN', 'Add to Document', '—', 'Again, its way', '—'])
+          expect(ownRetryAsked.map((a) => [a.node.attrs.id, a.dom.getAttribute('data-kind')])).toEqual([['p-el', 'probe-own']])
+          items[3].action()
+          expect([act.mock.calls.length, provider.requestRetryHeld.mock.calls.length]).toEqual([1, 0])
+
+          ownRetryAnswer = null
+          const declined = await rightClick(probe({ status: 'ERROR' }, 'probe-own'), onProbe, { provider })
+          expect(sectionOf(declined.labels)).toEqual(['# FROM PROBE OWN', 'Add to Document', '—'])
+        } finally {
+          ownRetryAnswer = null
+        }
+      })
     })
 
     // A raw image, link or fence is sub-content of its own only inside PROSE.

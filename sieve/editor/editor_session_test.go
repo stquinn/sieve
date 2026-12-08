@@ -1602,3 +1602,60 @@ func TestSessions_BringTheirJobsUpToDate(t *testing.T) {
 		}
 	}
 }
+
+// A block whose job has finished is run again when asked, wherever it is held: at the top of a
+// document, and in the answer of a document's ai-block or a chat's exchange. Its job runs once and
+// it is COMPLETE again, and its run is told to the client as the top-level block that is it or
+// holds it.
+func TestSessions_AFinishedBlockIsRunAgainWhereverItIsHeld(t *testing.T) {
+	for _, holder := range datedHolders {
+		t.Run(holder.name, func(t *testing.T) {
+			resetRegistry()
+			t.Cleanup(resetRegistry)
+			chats, notebooks, ds, fs := newTestChats(t)
+			es := newTestEditorOver(fs, ds, chats, notebooks, 0)
+			t.Cleanup(es.CloseAll)
+			k := registerDatedKind()
+			el := domain.NewSieveBlock("dated", "", map[string]interface{}{
+				"status": block.BlockStatusComplete, "madeFor": "one", "createdAt": time.Now().UTC().Format(time.RFC3339)})
+			uuid, holderID := holder.store(t, es, ds, chats, el)
+			if err := es.Open(uuid); err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			es.WaitForJobs()
+
+			var toldMu sync.Mutex
+			var told []string
+			es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, _ map[string]interface{}) {
+				toldMu.Lock()
+				defer toldMu.Unlock()
+				told = append(told, id)
+			}})
+			if err := es.RetryBlockJob(uuid, el.ID); err != nil {
+				t.Fatalf("RetryBlockJob of a finished block: %v", err)
+			}
+			es.WaitForJobs()
+
+			if runs := k.ran(); runs != 1 {
+				t.Errorf("its job ran %d times, want 1", runs)
+			}
+			blocks, err := es.Blocks(uuid)
+			if err != nil {
+				t.Fatalf("Blocks: %v", err)
+			}
+			if blk, _ := block.GlobalRegistry().Find(blocks, el.ID); blk == nil || blk.Status() != block.BlockStatusComplete {
+				t.Errorf("the block after its run is %v, want COMPLETE", blk)
+			}
+			toldMu.Lock()
+			defer toldMu.Unlock()
+			if len(told) == 0 {
+				t.Error("the client was told nothing of the run")
+			}
+			for _, id := range told {
+				if id != holderID {
+					t.Errorf("the client was told of %s, want only %s", id, holderID)
+				}
+			}
+		})
+	}
+}
