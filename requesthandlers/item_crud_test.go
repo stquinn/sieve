@@ -517,7 +517,8 @@ func newSavedNote(t *testing.T, sp *sieve.ServiceProvider) string {
 }
 
 // A folder's whole lifecycle over its own path: created, renamed, expanded,
-// collapsed, deleted.
+// collapsed, a note moved into it, deleted. A move is told as the note's location changing and
+// raises no folders invalidate.
 func TestFolderCRUD_LifecycleOverOnePath(t *testing.T) {
 	srv, sp := newItemServer(t)
 
@@ -543,6 +544,25 @@ func TestFolderCRUD_LifecycleOverOnePath(t *testing.T) {
 	}
 	if open := sp.State.LoadSession().OpenFolders; len(open) != 0 {
 		t.Errorf("OpenFolders after close = %v, want empty", open)
+	}
+
+	note, err := sp.Documents.File(newSavedNote(t, sp))
+	if err != nil {
+		t.Fatalf("File: %v", err)
+	}
+	workspace := dialWorkspaceWS(t, srv)
+	defer workspace.Close()
+	if status, body := do(t, http.MethodPost, srv.URL+"/api/sidebar/move?id="+note.UUID()+"&target=Ideas", "", ""); status != http.StatusOK {
+		t.Fatalf("move status %d: %s", status, body)
+	}
+	heard := readThrough(t, workspace, protocol.TypeContainerUpdated)
+	if moved := heard[len(heard)-1]; moved["uuid"] != note.UUID() || moved["change"] != string(domain.ChangeLocation) {
+		t.Errorf("container-updated = %v, want the note's location", moved)
+	}
+	for _, frame := range append(heard, pingBarrier(t, workspace)...) {
+		if frame["type"] == protocol.TypeInvalidate && frame["topic"] == string(protocol.TopicFolders) {
+			t.Errorf("a move raised a folders invalidate: %v", frame)
+		}
 	}
 
 	if status, body := do(t, http.MethodDelete, srv.URL+"/api/folder/"+id, "", ""); status != http.StatusOK {
@@ -1322,16 +1342,30 @@ func TestChatRenameAndDescribe_NameTheChatWhereverItIsShown(t *testing.T) {
 		t.Errorf("the tab is not named Mine:\n%s", tabs)
 	}
 
-	for _, tc := range []struct {
-		name, path, contentType, body string
-	}{
-		{"describe", "/api/chat/" + id + "/describe", "", ""},
-		{"rename to blank", "/api/chat/" + id + "/rename", "application/json", `{"name":""}`},
-	} {
-		if status, body := do(t, http.MethodPost, srv.URL+tc.path, tc.contentType, tc.body); status != http.StatusNoContent {
-			t.Errorf("%s: %d %s", tc.name, status, body)
+	// Describe submits the namer's job, which keeps the description beside the name given by hand.
+	if status, body := do(t, http.MethodPost, srv.URL+"/api/chat/"+id+"/describe", "", ""); status != http.StatusNoContent {
+		t.Fatalf("describe: %d %s", status, body)
+	}
+	drainAIJobs(t, sp.Engine)
+	described, err := sp.Chats.Load(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if of, _ := described.Description(); described.Name() != "Mine" || of.Summary != "A summary." {
+		t.Errorf("after describe the chat is %q described as %q, want Mine, described", described.Name(), of.Summary)
+	}
+
+	// A blank name hands naming back to a running namer, which reads the chat again at once and
+	// describes it: a rename that reached ChatService alone would leave it called by its question.
+	sp.ChatNamer.Start()
+	t.Cleanup(sp.ChatNamer.Stop)
+	if status, body := do(t, http.MethodPost, srv.URL+"/api/chat/"+id+"/rename", "application/json", `{"name":""}`); status != http.StatusNoContent {
+		t.Fatalf("rename to blank: %d %s", status, body)
+	}
+	for named := ""; named != "Described from 1 turns"; {
+		if updated := readUntil(t, ws, protocol.TypeContainerUpdated, frameWait); updated["uuid"] == id {
+			named, _ = updated["name"].(string)
 		}
-		drainAIJobs(t, sp.Engine)
 	}
 
 	empty, err := sp.Chats.Create("")

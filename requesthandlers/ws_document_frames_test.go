@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -415,6 +416,23 @@ func TestWS_Export_DropsAIBlocksAndServesCleanMarkdown(t *testing.T) {
 	closeAndSettle(c)
 }
 
+// An export of a container that is no document is answered with an error frame, never silence.
+func TestWS_Export_RefusesAContainerThatIsNoDocument(t *testing.T) {
+	srv, sp, _, _ := newWsTestServer(t)
+	conn := dialWS(t, srv, newNotebookOnWire(t, sp).UUID())
+	defer closeAndSettle(conn)
+
+	send(t, conn, `{"type":"export","opId":"op-x","format":"markdown"}`)
+	frames := pingBarrier(t, conn)
+	errs := ofType(frames, protocol.TypeError)
+	if len(errs) != 1 || len(ofType(frames, protocol.TypeExportContent)) != 0 {
+		t.Fatalf("frames = %v, want one error frame and no export-content", frames)
+	}
+	if msg, _ := errs[0]["message"].(string); !strings.Contains(msg, "export failed") {
+		t.Errorf("error = %q, want it to say the export failed", msg)
+	}
+}
+
 // The focus frame is the dwell ping: it raises the document's focus count and
 // answers nothing at all.
 func TestWS_Focus_RaisesTheDocumentsFocusCount(t *testing.T) {
@@ -602,6 +620,63 @@ func TestWS_Chat_RefusesWhatItDoesNotTake(t *testing.T) {
 	}
 }
 
+// A retry-block-job frame on a chat's channel reaches the editor with the frame's block id and the
+// channel's uuid: a block it can run again runs, which the channel hears as that block's update,
+// and a retry the editor refuses is answered with an error frame, never silence.
+func TestWS_RetryBlockJob_RoutesToTheEditorWithTheChannelsContainer(t *testing.T) {
+	failed := func() domain.SieveBlock {
+		b := answeredChatExchange("Will this run again?", "")
+		b.Attrs["status"] = block.BlockStatusError
+		return b
+	}()
+	answered := answeredChatExchange("Is this answered?", "Yes.")
+	for _, tc := range []struct {
+		name   string
+		id     string // the block the frame names
+		refuse string // what the error frame says; empty when the retry runs
+	}{
+		{"a block that can be retried", failed.ID, ""},
+		{"a block that has an answer", answered.ID, "has an answer"},
+		{"an id naming no block", "nothing", "no such block"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, sp, _, _ := newWsTestServer(t)
+			uuid := newChatOnWire(t, sp, "Second time lucky.")
+			chat, err := sp.Chats.Load(uuid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			chat.SetExchanges([]domain.SieveBlock{failed, answered})
+			if _, err := sp.Chats.Save(chat); err != nil {
+				t.Fatal(err)
+			}
+			conn := dialWS(t, srv, uuid)
+			defer closeAndSettle(conn)
+
+			send(t, conn, `{"type":"retry-block-job","id":"`+tc.id+`"}`)
+			if tc.refuse != "" {
+				errs := ofType(pingBarrier(t, conn), protocol.TypeError)
+				if len(errs) != 1 {
+					t.Fatalf("a refused retry drew %d error frames, want 1: %v", len(errs), errs)
+				}
+				if msg, _ := errs[0]["message"].(string); !strings.Contains(msg, tc.refuse) {
+					t.Errorf("error = %q, want it to say %q", msg, tc.refuse)
+				}
+				return
+			}
+			// The run is answered before the test ends, so none of it outlives the store.
+			for status := ""; status != block.BlockStatusComplete; {
+				update := readUntil(t, conn, protocol.TypeBlockAttrsUpdated, frameWait)
+				if update["id"] != tc.id {
+					t.Fatalf("block-attrs-updated names %v, want the retried block %s", update["id"], tc.id)
+				}
+				attrs, _ := update["attrs"].(map[string]interface{})
+				status, _ = attrs["status"].(string)
+			}
+		})
+	}
+}
+
 // One assembly answers the load of every container: a document, in either mode, from what it holds
 // as stored; a chat, a notebook and a node from the session the editor opens. Each answer carries
 // what its container has and nothing it lacks — a chat no version, a node no name and no meta, only
@@ -654,25 +729,28 @@ func TestDocumentContent_OneAnswerForEveryContainer(t *testing.T) {
 		// metaKey is a key of the answer's meta beside the container's uuid, and metaValue its
 		// value; "" for an answer that carries no meta.
 		metaKey, metaValue string
+		// blockIDs are the ids of the answer's blocks, in order; nil for an answer whose ids are
+		// not asserted.
+		blockIDs []string
 	}{
 		{"a buffer in wysiwyg", buffer, map[string]interface{}{
 			"body": "hello from disk", "mode": "wysiwyg", "uuid": buffer, "kind": "buffer", "name": stored.Name(),
-			"scroll": 0.0, "version": float64(stored.Version()), "blocks": 1, "abilities": document}, "display_name", stored.Name()},
+			"scroll": 0.0, "version": float64(stored.Version()), "blocks": 1, "abilities": document}, "display_name", stored.Name(), nil},
 		{"a buffer in markdown", raw.UUID(), map[string]interface{}{
 			"body": "# Raw\n", "mode": "markdown", "uuid": raw.UUID(), "kind": "buffer", "name": raw.Name(),
-			"scroll": 0.0, "version": float64(raw.Version())}, "mode", "markdown"},
+			"scroll": 0.0, "version": float64(raw.Version())}, "mode", "markdown", nil},
 		{"a chat", chat.UUID(), map[string]interface{}{
 			"body": "", "mode": "wysiwyg", "uuid": chat.UUID(), "kind": string(domain.ChatKind), "name": "Planning",
-			"scroll": 0.0, "version": 0.0, "abilities": readOnly}, "display_name", "Planning"},
+			"scroll": 0.0, "version": 0.0, "abilities": readOnly}, "display_name", "Planning", nil},
 		{"a notebook", nb.UUID(), map[string]interface{}{
 			"body": "", "mode": "wysiwyg", "uuid": nb.UUID(), "kind": string(domain.NotebookKind), "name": "Ideas",
-			"scroll": 0.0, "version": float64(nb.Version()), "blocks": 1, "abilities": readOnly}, "note_title", "Ideas"},
+			"scroll": 0.0, "version": float64(nb.Version()), "blocks": 1, "abilities": readOnly}, "note_title", "Ideas", []string{notebookPageOnWire}},
 		{"a notebook with neither a name nor a title", untitled.UUID(), map[string]interface{}{
 			"body": "", "mode": "wysiwyg", "uuid": untitled.UUID(), "kind": string(domain.NotebookKind), "name": domain.UntitledNotebook,
-			"scroll": 0.0, "version": float64(untitled.Version()), "abilities": readOnly}, "note_title", ""},
+			"scroll": 0.0, "version": float64(untitled.Version()), "abilities": readOnly}, "note_title", "", nil},
 		{"a node", node, map[string]interface{}{
 			"body": "", "mode": "wysiwyg", "uuid": node, "kind": "test-node",
-			"scroll": 0.0, "version": 0.0, "blocks": 1, "abilities": map[string]interface{}{"find": false, "replace": false, "spell-check": false}}, "", ""},
+			"scroll": 0.0, "version": 0.0, "blocks": 1, "abilities": map[string]interface{}{"find": false, "replace": false, "spell-check": false}}, "", "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			content, ok := documentContent{sp: sp}.read(tc.uuid)
@@ -688,6 +766,14 @@ func TestDocumentContent_OneAnswerForEveryContainer(t *testing.T) {
 				t.Fatal(err)
 			}
 			if blocks, ok := got["blocks"].([]interface{}); ok {
+				var ids []string
+				for _, b := range blocks {
+					id, _ := b.(map[string]interface{})["id"].(string)
+					ids = append(ids, id)
+				}
+				if tc.blockIDs != nil && !slices.Equal(ids, tc.blockIDs) {
+					t.Errorf("block ids = %v, want %v", ids, tc.blockIDs)
+				}
 				got["blocks"] = len(blocks)
 			}
 			meta, carried := got["meta"].(map[string]interface{})

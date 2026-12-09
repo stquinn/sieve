@@ -57,6 +57,28 @@ func readUntil(t *testing.T, c *websocket.Conn, wantType string, timeout time.Du
 	}
 }
 
+// readThrough reads frames until one of type wantType arrives, as readUntil does, and returns
+// every frame read, the match last.
+func readThrough(t *testing.T, c *websocket.Conn, wantType string) []map[string]interface{} {
+	t.Helper()
+	var read []map[string]interface{}
+	_ = c.SetReadDeadline(time.Now().Add(frameWait))
+	for {
+		_, raw, err := c.ReadMessage()
+		if err != nil {
+			t.Fatalf("read through %q: %v", wantType, err)
+		}
+		var frame map[string]interface{}
+		if err := json.Unmarshal(raw, &frame); err != nil {
+			t.Fatalf("decode frame %q: %v", string(raw), err)
+		}
+		read = append(read, frame)
+		if frame["type"] == wantType {
+			return read
+		}
+	}
+}
+
 // pingBarrier sends a ping on c and reads c until the pong that answers it, and answers the
 // frames read ahead of the pong. The server handles a connection's frames one at a time, in
 // order, so every frame a server goroutine wrote to c before it wrote the pong is among them:
@@ -270,6 +292,31 @@ func TestWS_ExtractAck_TransformRendersBackThenAcks(t *testing.T) {
 	closeAndSettle(c)
 }
 
+// An extract the editor cannot make is told twice: an error frame, then an extract-ack that is not
+// ok and carries the error, in that order.
+func TestWS_ExtractAck_FailureIsToldThenAcked(t *testing.T) {
+	srv, _, _, uuid := newWsTestServer(t)
+	c := dialWS(t, srv, uuid)
+	defer closeAndSettle(c)
+
+	send(t, c, `{"type":"extract","opId":"op-fail","targetKind":"no-such-kind","entries":[{"mimeType":"text/plain","content":"probe"}]}`)
+	frames := pingBarrier(t, c)
+	var types []string
+	for _, frame := range frames {
+		types = append(types, frame["type"].(string))
+	}
+	if len(frames) != 2 || types[0] != protocol.TypeError || types[1] != protocol.TypeExtractAck {
+		t.Fatalf("frames = %v, want an error frame then an extract-ack", types)
+	}
+	if msg, _ := frames[0]["message"].(string); !strings.Contains(msg, "Failed to extract block") {
+		t.Errorf("error = %q, want it to say the extract failed", msg)
+	}
+	ack := frames[1]
+	if ack["opId"] != "op-fail" || ack["ok"] == true || ack["error"] == nil || ack["error"] == "" {
+		t.Errorf("extract-ack = %v, want op-fail, not ok, carrying the error", ack)
+	}
+}
+
 // spellProseBlockID is the seeded prose block the text-replace cases write to.
 // A real uuid: the loader upgrades any other handle it parses, and a test that
 // names its target must seed one it will leave alone.
@@ -355,7 +402,8 @@ func TestWS_TextReplaceAck_ReportsAppliedOrStale(t *testing.T) {
 				}
 			}
 
-			ack := readUntil(t, c, protocol.TypeTextReplaceAck, 2*time.Second)
+			through := readThrough(t, c, protocol.TypeTextReplaceAck)
+			ack := through[len(through)-1]
 			if ack["opId"] != "op-tr" {
 				t.Errorf("ack opId = %v, want op-tr", ack["opId"])
 			}
@@ -366,15 +414,19 @@ func TestWS_TextReplaceAck_ReportsAppliedOrStale(t *testing.T) {
 			if hasErr != tc.wantError {
 				t.Errorf("a %s ack carried error=%v, want an error field: %v", tc.wantOutcome, ack["error"], tc.wantError)
 			}
+			// Only a failed replace is a fault worth an error frame, sent before its ack; an
+			// applied one or a stale one draws none.
+			wantErrors := 0
+			if tc.wantOutcome == protocol.TextReplaceFailed {
+				wantErrors = 1
+			}
+			if errs := ofType(through, protocol.TypeError); len(errs) != wantErrors {
+				t.Errorf("a %s replace drew error frames %v, want %d", tc.wantOutcome, errs, wantErrors)
+			}
 			if tc.wantOutcome != protocol.TextReplaceOK {
-				// Nothing changed, so nothing is echoed and nothing is reported on
-				// the error frame — the outcome IS the report.
-				ahead := pingBarrier(t, c)
-				if echoed := ofType(ahead, protocol.TypeReplaceBlock); len(echoed) != 0 {
+				// Nothing changed, so nothing is echoed.
+				if echoed := ofType(append(through, pingBarrier(t, c)...), protocol.TypeReplaceBlock); len(echoed) != 0 {
 					t.Errorf("a %s replace echoed %v", tc.wantOutcome, echoed)
-				}
-				if errs := ofType(ahead, protocol.TypeError); len(errs) != 0 {
-					t.Errorf("a %s replace drew an error frame: %v", tc.wantOutcome, errs)
 				}
 			}
 			closeAndSettle(c)
