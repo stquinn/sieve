@@ -162,11 +162,31 @@ func closeAndSettle(c *websocket.Conn) {
 	_ = c.Close()
 }
 
-func dialWS(t *testing.T, srv *httptest.Server, uuid string) *websocket.Conn {
+// dialWSRaw is a document socket for uuid as the dial leaves it: the server may
+// not yet have registered it. It is for a test of what the server pushes on
+// opening, which dialWS would refuse.
+func dialWSRaw(t *testing.T, srv *httptest.Server, uuid string) *websocket.Conn {
 	t.Helper()
 	c, _, err := wsDialer().Dial(wsAddr(srv, "/api/ws/document/"+uuid), nil)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
+	}
+	return c
+}
+
+// dialWS is a document socket for uuid that the server is reading: the handler
+// registers the socket's channel and opens its container before it reads a
+// frame, so the pong this waits for says both are done and a frame pushed to
+// uuid from here on reaches the socket. A frame that arrives ahead of the pong
+// is a failure, since it would be lost to the test.
+func dialWS(t *testing.T, srv *httptest.Server, uuid string) *websocket.Conn {
+	t.Helper()
+	c := dialWSRaw(t, srv, uuid)
+	if err := c.WriteMessage(websocket.TextMessage, []byte(`{"type":"`+protocol.TypePing+`"}`)); err != nil {
+		t.Fatalf("dial: ping: %v", err)
+	}
+	if first := readFrame(t, c, frameWait); first["type"] != protocol.TypePong {
+		t.Fatalf("dial: the first frame on a document socket is %v, want the pong", first)
 	}
 	return c
 }

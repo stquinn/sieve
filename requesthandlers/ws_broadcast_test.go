@@ -85,6 +85,15 @@ func (r wsWriteRig) dial() *websocket.Conn {
 	return c
 }
 
+// connecting is one more workspace socket as its dial leaves it, closed with the test: what the
+// server tells a socket as it connects is still to be read from it.
+func (r wsWriteRig) connecting() *websocket.Conn {
+	r.t.Helper()
+	c := dialWorkspaceWSRaw(r.t, r.srv)
+	r.t.Cleanup(func() { c.Close() })
+	return c
+}
+
 // buffer is a new buffer, saved once.
 func (r wsWriteRig) buffer() []string { return []string{newSavedNote(r.t, r.sp)} }
 
@@ -218,7 +227,7 @@ func TestWorkspaceBroadcast_EveryContainerWriteIsToldByItsFrames(t *testing.T) {
 		}, want: []string{"content buffer edited"}},
 		{name: "a document saved", made: wsWriteRig.buffer, write: func(r wsWriteRig, uuids []string) []string {
 			r.edit(uuids[0], "kitchen units")
-			r.heard(r.dial(), uuids, 1)
+			r.heard(r.connecting(), uuids, 1)
 			if err := r.sp.Editor.Flush(uuids[0]); err != nil {
 				r.t.Fatal(err)
 			}
@@ -231,7 +240,7 @@ func TestWorkspaceBroadcast_EveryContainerWriteIsToldByItsFrames(t *testing.T) {
 				r.t.Fatal(err)
 			}
 			r.edit(uuids[0], "kitchen units")
-			r.heard(r.dial(), uuids, 1)
+			r.heard(r.connecting(), uuids, 1)
 			// The frame says what holds when it is sent: let the edit be told
 			// before it is taken back.
 			time.Sleep(100 * time.Millisecond)
@@ -392,7 +401,7 @@ func TestWorkspaceBroadcast_ASocketThatConnectsIsToldWhatIsEdited(t *testing.T) 
 	}
 	r.heard(first, edited, 1)
 
-	frames, _ := r.heard(r.dial(), append(edited, clean...), 1)
+	frames, _ := r.heard(r.connecting(), append(edited, clean...), 1)
 	if want := []string{"content buffer edited"}; !slices.Equal(frames, want) {
 		t.Errorf("a socket that connected heard %q, want %q", frames, want)
 	}

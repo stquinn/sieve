@@ -17,16 +17,30 @@ import (
 	"sieve/sieve/services"
 )
 
-// dialWorkspaceWS dials the workspace wire and consumes the connect-time jobs
-// snapshot, so a test sees only the traffic it asked for. That the snapshot
-// arrives FIRST on every workspace socket is asserted here for all of them.
+// dialWorkspaceWS is a workspace socket the server has finished connecting: it
+// has sent the jobs snapshot and told which containers owe a save, and is
+// reading. The pong this waits for says so, since the handler reads nothing
+// before both are sent; a frame told from here on is told once. Whatever the
+// server told of containers owing a save arrives ahead of the pong and is
+// dropped: a test of that telling dials with dialWorkspaceWSRaw.
 func dialWorkspaceWS(t *testing.T, srv *httptest.Server) *websocket.Conn {
 	t.Helper()
 	c := dialWorkspaceWSRaw(t, srv)
-	if first := readFrame(t, c, 2*time.Second); first["type"] != protocol.TypeJobsChanged {
+	if first := readFrame(t, c, frameWait); first["type"] != protocol.TypeJobsChanged {
 		t.Fatalf("first frame on a workspace socket = %v, want the jobs snapshot", first["type"])
 	}
-	return c
+	if err := c.WriteMessage(websocket.TextMessage, []byte(`{"type":"`+protocol.TypePing+`"}`)); err != nil {
+		t.Fatalf("dial workspace ws: ping: %v", err)
+	}
+	for {
+		frame := readFrame(t, c, frameWait)
+		if frame["type"] == protocol.TypePong {
+			return c
+		}
+		if frame["type"] != protocol.TypeContainerUpdated {
+			t.Fatalf("a workspace socket heard %v before it was connected", frame)
+		}
+	}
 }
 
 // readInvalidations reads the workspace socket until an invalidate frame has
