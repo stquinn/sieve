@@ -147,6 +147,8 @@ func TestShadowDocument_OwesASaveUntilOneIsWritten(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			shadow := NewShadow("test-uuid", "", NewDocumentCodec(GlobalRegistry()), time.Hour, func() {})
 			t.Cleanup(shadow.StopDebounce)
+			// Markdown mode: what the document holds is the text it was last given.
+			shadow.rawAuthoritative = true
 			heard := 0
 			shadow.SetOnOwed(func() { heard++ })
 			if shadow.OwesSave() {
@@ -161,6 +163,9 @@ func TestShadowDocument_OwesASaveUntilOneIsWritten(t *testing.T) {
 			ticket := shadow.BeginSave()
 			if shadow.OwesSave() {
 				t.Error("the document owes a save while the one that took its changes is being written")
+			}
+			if shadow.SetMarkdown(ticket.Content); shadow.OwesSave() || heard != 1 {
+				t.Errorf("stating what the document holds: owes %v, heard %d; want false, 1", shadow.OwesSave(), heard)
 			}
 			if tc.during != nil {
 				tc.during(shadow)

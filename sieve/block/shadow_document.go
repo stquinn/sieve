@@ -152,10 +152,14 @@ func (s *ShadowDocument) Export(filter BlockFilter, generator ExportGenerator) s
 func (s *ShadowDocument) SetMarkdown(md string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	saved := s.savedContent()
 	if s.rawAuthoritative {
 		s.mdModeBuffer = md
 	} else {
 		s.reparseDoc(md)
+	}
+	if saved.unchangedBy(s) {
+		return
 	}
 	s.resetDebounce()
 }
@@ -294,6 +298,32 @@ func (s *ShadowDocument) EndSave(ticket SaveTicket, written bool) (settled, reop
 	return false, s.debt.changed == ticket.at && s.debt.owed()
 }
 
+// savedContent is what a document that owes no save would write, taken before
+// a statement of its content is applied, so that a statement of what it
+// already holds is told apart from a change. A lens states a block again
+// whenever it draws it, which a document just opened is.
+type savedContent struct {
+	// known is false for a document that owes a save already: one more change
+	// to it is a change whatever it says.
+	known   bool
+	content string
+}
+
+// savedContent takes the document's content if it owes no save and has a codec
+// to write it with. The caller holds s.mu.
+func (s *ShadowDocument) savedContent() savedContent {
+	if s.OwesSave() || (s.codec == nil && !s.rawAuthoritative) {
+		return savedContent{}
+	}
+	return savedContent{known: true, content: s.deriveMarkdown()}
+}
+
+// unchangedBy reports whether s would still write what it would have when c was
+// taken. The caller holds s.mu.
+func (c savedContent) unchangedBy(s *ShadowDocument) bool {
+	return c.known && s.deriveMarkdown() == c.content
+}
+
 // resetDebounce is every change to the document: it moves the save debt on,
 // tells onOwed when that is the document starting to owe a save, and arms the
 // autosave. The caller holds s.mu.
@@ -355,8 +385,15 @@ func (s *ShadowDocument) WithFlushLock(fn func() error) error {
 func (s *ShadowDocument) ApplyOp(op BlockOp) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	saved := s.savedContent()
 	if err := s.applyOpTo(op); err != nil {
 		return err
+	}
+	if saved.unchangedBy(s) {
+		return nil
+	}
+	if saved.known {
+		logger.Debug("editor: document owes a save", "uuid", s.UUID, "op", op.Type, "block", op.BlockID, "kind", op.Kind)
 	}
 	s.resetDebounce()
 	return nil
