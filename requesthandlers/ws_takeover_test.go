@@ -1,6 +1,7 @@
 package requesthandlers
 
 import (
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -149,11 +150,16 @@ func newWsTestServerOver(t *testing.T, debounce time.Duration, jobs JobsSource, 
 	return srv, sp, h, doc.UUID()
 }
 
-// closeAndSettle closes a conn and waits for its server-side teardown
-// (owner flush) to finish, so later store reads/removals don't race it.
+// closeAndSettle closes a conn and waits for its server-side teardown (owner
+// flush) to finish, so later store reads/removals don't race it. The handler
+// closes its end of the connection only after that teardown, so the wait is for
+// the connection to end, however long the flush takes, up to frameWait.
 func closeAndSettle(c *websocket.Conn) {
+	_ = c.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second))
+	raw := c.NetConn()
+	_ = raw.SetReadDeadline(time.Now().Add(frameWait))
+	_, _ = io.Copy(io.Discard, raw)
 	_ = c.Close()
-	time.Sleep(300 * time.Millisecond)
 }
 
 func dialWS(t *testing.T, srv *httptest.Server, uuid string) *websocket.Conn {
