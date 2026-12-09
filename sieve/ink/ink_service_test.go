@@ -635,6 +635,42 @@ func TestSessionRun_ALiveNoteSaidAgainIsNoChange(t *testing.T) {
 	})
 }
 
+// A description is of the note at a seq, and who names the note is read from what its tablet
+// wrote. While a catch-up to that seq is held but not stored, that is not known, so there is no
+// description to send; once it is stored, a note its tablet's user titled is sent no title of
+// Sieve's.
+func TestInkService_ADescriptionIsSentOnceTheNoteItIsOfIsStored(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rig := newNamerRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed))
+		head := uint32(len(rig.appended) + 1)
+		if err := rig.replica.Begin(head); err != nil {
+			t.Fatal(err)
+		}
+		rig.append(noteProperty("named-by", "user"))
+		if stored, err := rig.svc.digitalNote(rig.uuid()); err != nil || stored.NotebookMeta().SyncedSeq() >= head {
+			t.Fatalf("the catch-up is already stored: %v", err)
+		}
+
+		if err := rig.svc.keepDescription(rig.uuid(), head, kitchen); err != nil {
+			t.Fatal(err)
+		}
+		if m, _, ready := rig.svc.descriptionToSend(rig.uuid()); ready {
+			t.Errorf("before the catch-up is stored there is a description to send: %+v", m)
+		}
+
+		if err := rig.replica.Settle(); err != nil {
+			t.Fatal(err)
+		}
+		m, _, ready := rig.svc.descriptionToSend(rig.uuid())
+		if !ready || m.Summary != kitchen.Summary || m.AsOfSeq != head {
+			t.Fatalf("once it is stored, the description to send is %+v, ready %v", m, ready)
+		}
+		if m.Title != "" || m.NamedBy != "" {
+			t.Errorf("a note its tablet names is sent title %q named by %q, want neither", m.Title, m.NamedBy)
+		}
+	})
+}
+
 func TestInkService_StopIsPrompt(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
