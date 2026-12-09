@@ -12,7 +12,6 @@ import (
 
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
-	"sieve/sieve/clocktest"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
 	"sieve/sieve/ink/link"
@@ -118,12 +117,6 @@ func dropWhiteboard(t *testing.T, st *filestore.FileStore, uuid string) {
 	}
 }
 
-// waitFor polls until ok holds, failing after five seconds.
-func waitFor(t *testing.T, ok func() bool) {
-	t.Helper()
-	clocktest.WaitFor(t, ok)
-}
-
 // pageLogName is the asset a page's log is kept as.
 func pageLogName(p link.ID) string { return "strokes-" + p.String() + ".jsonl" }
 
@@ -180,6 +173,15 @@ func editorOver(t *testing.T, st *filestore.FileStore, notebooks *services.Noteb
 		es.CloseAll()
 	})
 	return es, heard
+}
+
+// newTestEngine is a job engine whose pools have two workers each, reporting to tracker, stopped
+// when the test ends.
+func newTestEngine(t testing.TB, tracker *services.JobTracker) *services.JobEngine {
+	t.Helper()
+	engine := services.NewJobEngine(nil, 2, tracker)
+	t.Cleanup(engine.Stop)
+	return engine
 }
 
 // runTranscripts has transcripts' pages transcribed as their jobs, on engine, by an editor over st,

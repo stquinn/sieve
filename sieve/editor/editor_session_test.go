@@ -49,7 +49,7 @@ func newNotebookEditor(t *testing.T) (*EditorService, *services.NotebookService,
 	block.RegisterProcessor(ink.NewInkPageKind())
 	es := newTestEditorOver(st, ds, chats, notebooks, 0)
 	notebooks.SetChangeListener(es)
-	es.SetEngine(services.NewJobEngine(map[string]int{"ai": 1}, 1, services.NewJobTracker()))
+	es.SetEngine(newTestEngine(t, map[string]int{"ai": 1}, 1, services.NewJobTracker()))
 	filer := &countingFiler{seen: map[string]int{}}
 	es.ai = filer
 	t.Cleanup(es.CloseAll)
@@ -334,55 +334,60 @@ func storedPage(t *testing.T, notebooks *services.NotebookService, uuid, id stri
 func TestNotebookSession_APagesJobRunsOpenOrClosed(t *testing.T) {
 	for _, open := range []bool{true, false} {
 		t.Run(fmt.Sprint("open=", open), func(t *testing.T) {
-			es, notebooks, uuid, _ := newNotebookEditor(t)
-			kind := transcribing(t)
-			hold := make(chan struct{})
-			kind.set(func(f *fakeTranscription) { f.hold = func(string) { <-hold } })
-			var mu sync.Mutex
-			var heard []string
-			es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, attrs map[string]interface{}) {
-				mu.Lock()
-				defer mu.Unlock()
-				heard = append(heard, fmt.Sprint(id, " ", attrs["status"], " name=", attrs["name"]))
-			}})
-			if open {
-				if err := es.Open(uuid); err != nil {
-					t.Fatal(err)
+			synctest.Test(t, func(t *testing.T) {
+				es, notebooks, uuid, _ := newNotebookEditor(t)
+				kind := transcribing(t)
+				hold := make(chan struct{})
+				kind.set(func(f *fakeTranscription) { f.hold = func(string) { <-hold } })
+				var mu sync.Mutex
+				var heard []string
+				es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, attrs map[string]interface{}) {
+					mu.Lock()
+					defer mu.Unlock()
+					heard = append(heard, fmt.Sprint(id, " ", attrs["status"], " name=", attrs["name"]))
+				}})
+				if open {
+					if err := es.Open(uuid); err != nil {
+						t.Fatal(err)
+					}
 				}
-			}
-			if err := es.RetryBlockJob(uuid, notebookPage2); err != nil {
-				t.Fatalf("RetryBlockJob: %v", err)
-			}
-			waitFiling(t, func() bool { return kind.runs.Load() == 1 })
-			if page := storedPage(t, notebooks, uuid, notebookPage2); page.Status() != block.BlockStatusDispatched {
-				t.Errorf("the page is stored %v while its job runs", page.Attrs)
-			}
-			editNotebook(t, notebooks, uuid, func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
-				pages[1].Attrs["name"] = "Tiles"
-				return pages
-			})
-			close(hold)
-			es.WaitForJobs()
+				if err := es.RetryBlockJob(uuid, notebookPage2); err != nil {
+					t.Fatalf("RetryBlockJob: %v", err)
+				}
+				synctest.Wait()
+				if runs := kind.runs.Load(); runs != 1 {
+					t.Fatalf("the page's job ran %d times, want once and held", runs)
+				}
+				if page := storedPage(t, notebooks, uuid, notebookPage2); page.Status() != block.BlockStatusDispatched {
+					t.Errorf("the page is stored %v while its job runs", page.Attrs)
+				}
+				editNotebook(t, notebooks, uuid, func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
+					pages[1].Attrs["name"] = "Tiles"
+					return pages
+				})
+				close(hold)
+				es.WaitForJobs()
 
-			page := storedPage(t, notebooks, uuid, notebookPage2)
-			if words := page.Elements(ink.AttrTranscript); page.Status() != block.BlockStatusComplete || page.StringAttr(ink.AttrTranscriptKey) != "k2" ||
-				len(words) != 1 || words[0].Content() != "a line read" || page.Attrs["name"] != "Tiles" || page.Attrs["error"] != nil {
-				t.Errorf("the page is stored %v", page.Attrs)
-			}
-			if runs, settled := kind.runs.Load(), kind.settled.Load(); runs != 1 || settled != 1 {
-				t.Errorf("%d runs, %d settles; want one of each", runs, settled)
-			}
-			if held := es.sessionFor(uuid) != nil; held != open {
-				t.Errorf("the notebook is open: %v, want %v", held, open)
-			}
-			if open {
-				mu.Lock()
-				defer mu.Unlock()
-				want := []string{notebookPage2 + " DISPATCHED name=", notebookPage2 + " DISPATCHED name=Tiles", notebookPage2 + " COMPLETE name=Tiles"}
-				if !slices.Equal(heard, want) {
-					t.Errorf("heard %q, want %q", heard, want)
+				page := storedPage(t, notebooks, uuid, notebookPage2)
+				if words := page.Elements(ink.AttrTranscript); page.Status() != block.BlockStatusComplete || page.StringAttr(ink.AttrTranscriptKey) != "k2" ||
+					len(words) != 1 || words[0].Content() != "a line read" || page.Attrs["name"] != "Tiles" || page.Attrs["error"] != nil {
+					t.Errorf("the page is stored %v", page.Attrs)
 				}
-			}
+				if runs, settled := kind.runs.Load(), kind.settled.Load(); runs != 1 || settled != 1 {
+					t.Errorf("%d runs, %d settles; want one of each", runs, settled)
+				}
+				if held := es.sessionFor(uuid) != nil; held != open {
+					t.Errorf("the notebook is open: %v, want %v", held, open)
+				}
+				if open {
+					mu.Lock()
+					defer mu.Unlock()
+					want := []string{notebookPage2 + " DISPATCHED name=", notebookPage2 + " DISPATCHED name=Tiles", notebookPage2 + " COMPLETE name=Tiles"}
+					if !slices.Equal(heard, want) {
+						t.Errorf("heard %q, want %q", heard, want)
+					}
+				}
+			})
 		})
 	}
 }
@@ -767,29 +772,31 @@ func TestReadOnlySessions_RefuseEveryDocumentVerb(t *testing.T) {
 
 // Closing a notebook, and every filing verb asked of it, files nothing and writes nothing.
 func TestNotebookSession_CloseFilesNothing(t *testing.T) {
-	es, notebooks, uuid, filer := newNotebookEditor(t)
-	before, err := notebooks.Load(uuid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := es.Open(uuid); err != nil {
-		t.Fatalf("Open: %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		es, notebooks, uuid, filer := newNotebookEditor(t)
+		before, err := notebooks.Load(uuid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := es.Open(uuid); err != nil {
+			t.Fatalf("Open: %v", err)
+		}
 
-	es.CloseDocument(uuid)
-	es.Close(uuid)
-	es.CloseDocument(uuid)
-	es.CloseAllAndFile([]string{uuid})
-	es.FileDocument(uuid)
-	es.WaitForJobs()
-	waitFiling(t, func() bool { return filer.count(uuid) > 0 })
+		es.CloseDocument(uuid)
+		es.Close(uuid)
+		es.CloseDocument(uuid)
+		es.CloseAllAndFile([]string{uuid})
+		es.FileDocument(uuid)
+		es.WaitForJobs()
+		synctest.Wait()
 
-	if got := filer.count(uuid); got != 0 {
-		t.Errorf("a notebook was filed %d time(s)", got)
-	}
-	if stored, err := notebooks.Load(uuid); err != nil || stored.Version() != before.Version() {
-		t.Errorf("closing wrote the notebook: version %d → %v (%v)", before.Version(), stored, err)
-	}
+		if got := filer.count(uuid); got != 0 {
+			t.Errorf("a notebook was filed %d time(s)", got)
+		}
+		if stored, err := notebooks.Load(uuid); err != nil || stored.Version() != before.Version() {
+			t.Errorf("closing wrote the notebook: version %d → %v (%v)", before.Version(), stored, err)
+		}
+	})
 }
 
 // An open notebook answers what it is called: the name it was given, else its tablet's title, else

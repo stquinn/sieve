@@ -2,6 +2,7 @@ package nativedrop
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -24,24 +25,28 @@ func TestBucket_SingleUse(t *testing.T) {
 }
 
 func TestBucket_TakeWaitsForPut(t *testing.T) {
-	b := NewBucket()
-	go func() {
-		time.Sleep(20 * time.Millisecond)
-		b.Put([]string{"/late.png"})
-	}()
-	got := b.TakeDrop(500 * time.Millisecond)
-	if len(got) != 1 || got[0] != "/late.png" {
-		t.Fatalf("TakeDrop = %v, want the late drop", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		b := NewBucket()
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			b.Put([]string{"/late.png"})
+		}()
+		got := b.TakeDrop(500 * time.Millisecond)
+		if len(got) != 1 || got[0] != "/late.png" {
+			t.Fatalf("TakeDrop = %v, want the late drop", got)
+		}
+	})
 }
 
 func TestBucket_EmptyTimesOut(t *testing.T) {
-	b := NewBucket()
-	start := time.Now()
-	if got := b.TakeDrop(30 * time.Millisecond); got != nil {
-		t.Fatalf("TakeDrop = %v, want nil", got)
-	}
-	if time.Since(start) < 25*time.Millisecond {
-		t.Fatal("must have waited out maxWait")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		b := NewBucket()
+		start := time.Now()
+		if got := b.TakeDrop(30 * time.Millisecond); got != nil {
+			t.Fatalf("TakeDrop = %v, want nil", got)
+		}
+		if waited := time.Since(start); waited != 30*time.Millisecond {
+			t.Fatalf("waited %v, want maxWait", waited)
+		}
+	})
 }

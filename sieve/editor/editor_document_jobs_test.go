@@ -1,29 +1,23 @@
 package editor
 
 import (
-	"errors"
 	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"sieve/sieve/ai"
 	"sieve/sieve/services"
 )
 
 // recordingFiler is a fake docFiler: it records how many times each id is filed
-// and tracks peak concurrency (holding a slot with a sleep so overlap is
-// observable). It replaces the CLI so no real AI runs. This ports the two
-// assertions the retired sieve/ai/close_filing_test.go pinned onto the new
-// engine path (EditorService.CloseAllAndFile → JobEngine ai pool).
+// and how many filings ran at once, each holding its slot until release is
+// closed. It stands in for the CLI so no real AI runs.
 type recordingFiler struct {
-	mu     sync.Mutex
-	seen   map[string]int
-	active int
-	peak   int
-	hold   time.Duration
-	wg     *sync.WaitGroup
-	// fail is the ids whose filing fails.
-	fail map[string]bool
+	mu      sync.Mutex
+	seen    map[string]int
+	active  int
+	peak    int
+	release chan struct{}
 }
 
 func (r *recordingFiler) EvaluateAndFileDoc(id string, fileAfter, allowDiscard bool) (ai.FilingOutcome, error) {
@@ -35,66 +29,48 @@ func (r *recordingFiler) EvaluateAndFileDoc(id string, fileAfter, allowDiscard b
 	}
 	r.mu.Unlock()
 
-	time.Sleep(r.hold) // hold the slot so concurrent overlap is measurable
+	<-r.release
 
 	r.mu.Lock()
 	r.active--
-	failed := r.fail[id]
 	r.mu.Unlock()
-	r.wg.Done()
-	if failed {
-		return ai.FilingOutcome{}, errors.New("filing failed")
-	}
 	return ai.FilingOutcome{}, nil
 }
 
-// TestEditorService_CloseAllAndFile_filesEveryDocOnceBoundedByPool proves that
-// CloseAllAndFile evaluates EVERY closing doc exactly once (the close-all-files-
-// nothing regression stays fixed) AND that concurrency is bounded by the engine's
-// ai worker pool (what the retired local semaphore used to guarantee).
+// CloseAllAndFile files every closing document exactly once, as many at once as the engine's ai
+// pool runs and no more.
 func TestEditorService_CloseAllAndFile_filesEveryDocOnceBoundedByPool(t *testing.T) {
-	const poolSize = 2
+	synctest.Test(t, func(t *testing.T) {
+		const poolSize = 2
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+		ds, st := newTestDocumentService(t)
+		es := newTestEditor(t, ds, st, 0)
+		es.SetEngine(newTestEngine(t, map[string]int{"ai": poolSize}, poolSize, services.NewJobTracker()))
 
-	tracker := services.NewJobTracker()
-	engine := services.NewJobEngine(map[string]int{"ai": poolSize}, poolSize, tracker)
-	es.SetEngine(engine)
+		ids := []string{"a", "b", "c", "d", "e"}
+		filer := &recordingFiler{seen: map[string]int{}, release: make(chan struct{})}
+		// White-box injection: SetAI takes the concrete *ai.AIService, but the field is
+		// the docFiler seam, so a same-package test substitutes the fake directly.
+		es.ai = filer
 
-	ids := []string{"a", "b", "c", "d", "e"}
-	var wg sync.WaitGroup
-	wg.Add(len(ids))
-	filer := &recordingFiler{seen: map[string]int{}, hold: 40 * time.Millisecond, wg: &wg}
-	// White-box injection: SetAI takes the concrete *ai.AIService, but the field is
-	// the docFiler seam, so a same-package test substitutes the fake directly.
-	es.ai = filer
+		es.CloseAllAndFile(ids)
+		synctest.Wait()
+		close(filer.release)
+		synctest.Wait()
 
-	es.CloseAllAndFile(ids)
+		filer.mu.Lock()
+		defer filer.mu.Unlock()
 
-	done := make(chan struct{})
-	go func() { wg.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for close-all filing jobs to finish")
-	}
-
-	filer.mu.Lock()
-	defer filer.mu.Unlock()
-
-	if len(filer.seen) != len(ids) {
-		t.Fatalf("expected every closing doc filed, got %d of %d: %v", len(filer.seen), len(ids), filer.seen)
-	}
-	for _, id := range ids {
-		if filer.seen[id] != 1 {
-			t.Fatalf("doc %q filed %d times, want exactly 1", id, filer.seen[id])
+		if len(filer.seen) != len(ids) {
+			t.Fatalf("expected every closing doc filed, got %d of %d: %v", len(filer.seen), len(ids), filer.seen)
 		}
-	}
-	if filer.peak > poolSize {
-		t.Fatalf("concurrency exceeded ai pool: peak %d > pool %d", filer.peak, poolSize)
-	}
-	if filer.peak < 2 {
-		t.Fatalf("expected real parallelism (peak >= 2 with pool %d), got peak %d", poolSize, filer.peak)
-	}
+		for _, id := range ids {
+			if filer.seen[id] != 1 {
+				t.Fatalf("doc %q filed %d times, want exactly 1", id, filer.seen[id])
+			}
+		}
+		if filer.peak != poolSize {
+			t.Fatalf("peak %d filings at once, want the ai pool's %d", filer.peak, poolSize)
+		}
+	})
 }

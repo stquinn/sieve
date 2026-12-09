@@ -314,7 +314,10 @@ func TestPageImages_ConcurrentRequestsShareOneDrawing(t *testing.T) {
 				keys <- img.Key
 			}()
 		}
-		waitFor(t, func() bool { return len(rig.drawer.drawings()) == 1 })
+		synctest.Wait()
+		if n := len(rig.drawer.drawings()); n != 1 {
+			t.Fatalf("%d drawings begun, want the held one", n)
+		}
 		giveUp()
 		if err := <-quit; !errors.Is(err, context.Canceled) {
 			t.Errorf("the request that gave up: %v", err)

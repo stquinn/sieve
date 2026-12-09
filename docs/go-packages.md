@@ -237,7 +237,10 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
 ### `sieve/clocktest/`
 
 A clock a test moves by hand (`Clock`: `Now`, `AfterFunc`, `Advance`) and `WaitFor`, for the types
-that take a `now` and an `afterFunc` (the namers). Imported by tests alone.
+that take a `now` and an `afterFunc` (the namers), and `ModuleTree`, the walk over the module's
+source files that a repo-wide test rule reads. Imported by tests alone. Its own test holds the rule
+that a test waits on the wall clock (`time.Sleep`, `WaitFor`) only inside a `testing/synctest`
+bubble, unless its allowlist names the function with the reason it cannot be bubbled.
 
 ### `sieve/ink/`
 

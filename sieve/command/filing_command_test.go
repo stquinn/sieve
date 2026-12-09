@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"sieve/sieve/domain"
 	"sieve/sieve/services"
@@ -25,12 +24,15 @@ func (f *recordingFiler) FileDocument(id string)   { f.calls <- "file:" + id }
 func (f *recordingFiler) UpdateMetadata(id string) { f.calls <- "metadata:" + id }
 func (f *recordingFiler) KeepAndFile(uuid string)  { f.calls <- "keep:" + uuid }
 
+// awaited is the call the filer was asked once everything in the bubble has
+// settled, failing t when there is none.
 func (f *recordingFiler) awaited(t *testing.T) string {
 	t.Helper()
+	synctest.Wait()
 	select {
 	case call := <-f.calls:
 		return call
-	case <-time.After(2 * time.Second):
+	default:
 		t.Fatal("the filer was never asked to do anything")
 		return ""
 	}
@@ -68,33 +70,36 @@ func TestFilingCommands_EachVerbAsksItsOwnFilingCall(t *testing.T) {
 	doc, _ = docs.Save(doc)
 
 	for _, verb := range []struct {
+		name  string
 		build func(DocumentFiler, *services.DocumentService) *FilingCommand
 		want  string
 	}{
-		{NewFileCommand, "file:"},
-		{NewKeepAndFileCommand, "keep:"},
+		{"file", NewFileCommand, "file:"},
+		{"keep-and-file", NewKeepAndFileCommand, "keep:"},
 	} {
-		filer := newRecordingFiler()
-		cmd := verb.build(filer, docs)
-		t.Run(cmd.Name(), func(t *testing.T) {
-			r := testRegistry(t)
-			r.Register(cmd)
+		t.Run(verb.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				filer := newRecordingFiler()
+				cmd := verb.build(filer, docs)
+				r := testRegistry(t)
+				r.Register(cmd)
 
-			emit, ch := collector()
-			r.Dispatch(cmd.Name(), FamilyAI, "", contextFor(doc.UUID()), "c-"+cmd.Name(), emit)
+				emit, ch := collector()
+				r.Dispatch(cmd.Name(), FamilyAI, "", contextFor(doc.UUID()), "c-"+cmd.Name(), emit)
 
-			if first := <-ch; first.Status != StatusPending {
-				t.Fatalf("first outcome = %v, want PENDING", first)
-			}
-			if got := filer.awaited(t); got != verb.want+doc.UUID() {
-				t.Errorf("filer call = %q, want %q", got, verb.want+doc.UUID())
-			}
-			// No result block: filing shows up as the moved document and the job,
-			// never as something inserted where the user is reading.
-			last := <-ch
-			if last.Status != StatusComplete || last.Block != nil {
-				t.Errorf("terminal outcome = %+v, want COMPLETE with no block", last)
-			}
+				if first := <-ch; first.Status != StatusPending {
+					t.Fatalf("first outcome = %v, want PENDING", first)
+				}
+				if got := filer.awaited(t); got != verb.want+doc.UUID() {
+					t.Errorf("filer call = %q, want %q", got, verb.want+doc.UUID())
+				}
+				// No result block: filing shows up as the moved document and the job,
+				// never as something inserted where the user is reading.
+				last := <-ch
+				if last.Status != StatusComplete || last.Block != nil {
+					t.Errorf("terminal outcome = %+v, want COMPLETE with no block", last)
+				}
+			})
 		})
 	}
 }
@@ -102,28 +107,30 @@ func TestFilingCommands_EachVerbAsksItsOwnFilingCall(t *testing.T) {
 // /keep-and-file writes user_intent BEFORE it files: the intent is user-owned,
 // and this command is the explicit user action that means "keep".
 func TestKeepAndFile_WritesTheUserOwnedIntent(t *testing.T) {
-	docs := filingDocs(t)
-	doc, _ := docs.New()
-	doc, _ = docs.Save(doc)
+	synctest.Test(t, func(t *testing.T) {
+		docs := filingDocs(t)
+		doc, _ := docs.New()
+		doc, _ = docs.Save(doc)
 
-	filer := newRecordingFiler()
-	r := testRegistry(t)
-	r.Register(NewKeepAndFileCommand(filer, docs))
+		filer := newRecordingFiler()
+		r := testRegistry(t)
+		r.Register(NewKeepAndFileCommand(filer, docs))
 
-	emit, ch := collector()
-	r.Dispatch("keep-and-file", FamilyAI, "", contextFor(doc.UUID()), "c-keep", emit)
-	<-ch // PENDING
-	filer.awaited(t)
-	<-ch // COMPLETE
+		emit, ch := collector()
+		r.Dispatch("keep-and-file", FamilyAI, "", contextFor(doc.UUID()), "c-keep", emit)
+		<-ch // PENDING
+		filer.awaited(t)
+		<-ch // COMPLETE
 
-	kept, err := docs.LoadByUUID(doc.UUID())
-	if err != nil {
-		t.Fatalf("LoadByUUID: %v", err)
-	}
-	intent := kept.Meta().UserIntent()
-	if intent == nil || *intent != "keep" {
-		t.Errorf("user_intent = %v, want keep", intent)
-	}
+		kept, err := docs.LoadByUUID(doc.UUID())
+		if err != nil {
+			t.Fatalf("LoadByUUID: %v", err)
+		}
+		intent := kept.Meta().UserIntent()
+		if intent == nil || *intent != "keep" {
+			t.Errorf("user_intent = %v, want keep", intent)
+		}
+	})
 }
 
 // Build refuses what the retired endpoints refused with a 404: an invocation
@@ -152,10 +159,11 @@ func TestFilingCommands_RefuseAnInvocationWithNoLivingDocument(t *testing.T) {
 				if out.Status != StatusError || !strings.Contains(out.Err, refusal.want) {
 					t.Fatalf("outcome = %+v, want ERROR mentioning %q", out, refusal.want)
 				}
+				synctest.Wait()
 				select {
 				case call := <-filer.calls:
 					t.Errorf("a refused invocation still filed: %q", call)
-				case <-time.After(200 * time.Millisecond):
+				default:
 				}
 			})
 		})

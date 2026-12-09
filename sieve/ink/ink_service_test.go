@@ -20,6 +20,7 @@ import (
 
 	"sieve/ident"
 	"sieve/sieve/block"
+	"sieve/sieve/clocktest"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
 	"sieve/sieve/ink/link"
@@ -515,7 +516,7 @@ func TestInkService_ALinkEndingMidCatchUpFinishesEveryJob(t *testing.T) {
 	rig.radio.holdFrom.Store(2)
 	rig.enable(linkKey)
 	rig.start()
-	waitFor(t, func() bool { return rig.radio.dials.Load() >= 2 })
+	clocktest.WaitFor(t, func() bool { return rig.radio.dials.Load() >= 2 })
 	if !rig.jobs.seenLine("active Syncing ", "in ", fmt.Sprintf("/%d", len(records))) {
 		t.Errorf("no sync job active with its progress: %q", rig.jobs.all())
 	}
@@ -558,7 +559,7 @@ func TestInkService_ANoteHoldingAnUnknownOpIsParkedAndTheNextReplicates(t *testi
 	if !connected(st) || rig.radio.dials.Load() != 1 {
 		t.Errorf("the link was dropped: %+v after %d dials", st.Link, rig.radio.dials.Load())
 	}
-	waitFor(t, func() bool { return len(rig.jobs.open()) == 0 })
+	clocktest.WaitFor(t, func() bool { return len(rig.jobs.open()) == 0 })
 	rig.stopPromptly()
 
 	if got := rig.asset(ideas, StrokesKey); !bytes.Equal(got, jsonlOf(t, records[:2])) {
@@ -2744,7 +2745,7 @@ func TestInkService_OpenOnTabletWaitsABoundedTimeAndHoldsNothingUp(t *testing.T)
 // seconds; a moment's wait shows none arrive beyond them.
 func (rig *inkRig) awaitMetas(n int) []link.Meta {
 	rig.t.Helper()
-	waitFor(rig.t, func() bool { return len(rig.companion.ReceivedMetas()) >= n })
+	clocktest.WaitFor(rig.t, func() bool { return len(rig.companion.ReceivedMetas()) >= n })
 	time.Sleep(50 * time.Millisecond)
 	got := rig.companion.ReceivedMetas()
 	if len(got) != n {
@@ -3046,7 +3047,7 @@ func TestInkService_ATitleSyncedFromTheTabletNamesTheNote(t *testing.T) {
 			rig.await("caught up", func(st Status) bool {
 				return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == sent[len(sent)-1].Seq
 			})
-			waitFor(t, func() bool { return rig.state.LoadSession().Tabs[0].DisplayName == tc.wantName })
+			clocktest.WaitFor(t, func() bool { return rig.state.LoadSession().Tabs[0].DisplayName == tc.wantName })
 			if n := rig.svc.Status().Notes[0]; n.Name != tc.wantName || n.NamedBy != tc.wantBy {
 				t.Errorf("listed as %q, named by %q; want %q, %q", n.Name, n.NamedBy, tc.wantName, tc.wantBy)
 			}

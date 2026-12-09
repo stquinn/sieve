@@ -3,6 +3,7 @@ package ident
 import (
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -35,15 +36,17 @@ func TestNew_IsUnique(t *testing.T) {
 }
 
 func TestNew_SortsChronologically(t *testing.T) {
-	// UUIDv7 leads with a millisecond timestamp, so lexical order is time order.
-	// Same-millisecond mints are ordered by the random tail, so compare across a
-	// deliberate tick rather than asserting on two back-to-back calls.
-	first := New()
-	time.Sleep(2 * time.Millisecond)
-	second := New()
-	if !(first < second) {
-		t.Fatalf("v7 ids not chronologically sortable: %q >= %q", first, second)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		// UUIDv7 leads with a millisecond timestamp, so lexical order is time order.
+		// Same-millisecond mints are ordered by the random tail, so compare across a
+		// deliberate tick rather than asserting on two back-to-back calls.
+		first := New()
+		time.Sleep(2 * time.Millisecond)
+		second := New()
+		if !(first < second) {
+			t.Fatalf("v7 ids not chronologically sortable: %q >= %q", first, second)
+		}
+	})
 }
 
 func TestValid(t *testing.T) {
