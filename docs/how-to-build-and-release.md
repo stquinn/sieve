@@ -98,7 +98,7 @@ It bumps `sieveVersion` in `flake.nix` (the number a Nix install reports and sta
 
 | File | What it does |
 |---|---|
-| `.forgejo/workflows/ci.yml` | The 4 test jobs, all inside the `sieve-ci` image |
+| `.forgejo/workflows/ci.yml` | The 5 test jobs, all inside the `sieve-ci` image |
 | `.forgejo/workflows/publish-ci-image.yml` | Builds and publishes that image |
 | `.forgejo/workflows/release.yml` | The Linux release |
 | `.github/workflows/release.yml` | The macOS build only (Forgejo has no Mac build agent) |

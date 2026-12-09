@@ -93,6 +93,7 @@ nix run nixpkgs#forgejo-runner -- exec -W .forgejo/workflows/ci.yml --list
 | Job | Local cost | Worth running? |
 |---|---|---|
 | `test-go` | moderate | **Yes** — the usual first check. |
+| `test-go-race` | moderate | When you touched anything shared between goroutines: a service, the store, a socket handler. The same suites under the race detector, which needs cgo. |
 | `frontend` | low | **Yes** — fastest signal on the npm/vitest path. |
 | `build-go` | moderate | When you touched the build. The GTK/WebKit headers come from the image's devShell, so it is a compile and nothing else. |
 | `credits` | moderate | Rarely. Gated on dependency changes in CI; locally it does `npm ci` and a `go-licenses` run, both over the network. |
@@ -127,8 +128,8 @@ none.
 - **Secrets.** None of the CI jobs use `${{ secrets.* }}` today. If that
   changes, pass them explicitly with `-s NAME=value`; they are not read from the
   Forgejo instance.
-- **Runner concurrency.** CI has three replicas at `capacity: 1`, so four jobs
-  means one queues. Locally you run one job at a time (§6).
+- **Runner concurrency.** CI has three replicas at `capacity: 1`, so five jobs
+  means two queue. Locally you run one job at a time (§6).
 
 ---
 
