@@ -21,10 +21,15 @@ type JobsSource interface {
 	Queued() []domain.JobInfo
 }
 
-// ContainerSource answers the container a uuid names, in the library open now.
-// sieve.ServiceProvider implements it.
+// ContainerSource answers the container a uuid names, in the library open now,
+// and whether a save is owed it. sieve.ServiceProvider implements it.
 type ContainerSource interface {
 	Container(uuid string) (domain.Container, error)
+	// OwesSave reports whether the session holding container uuid open has
+	// content no save has written; false when nothing holds it open.
+	OwesSave(uuid string) bool
+	// Owing is the uuid of every container OwesSave is true of.
+	Owing() []string
 }
 
 // The ports WorkspaceBroadcast is handed for. An optional one is found by a type
@@ -36,7 +41,7 @@ var (
 
 // WorkspaceBroadcast is the push side of the workspace wire: a frame handed to
 // it reaches EVERY connected workspace socket, which is what a UI-wide signal
-// like "this container was saved" means. It is deliberately not the reply side — a
+// like "this container changed" means. It is deliberately not the reply side — a
 // correlated reply is requester-affine and goes back through WsHandler.replyTo.
 //
 // It keeps its own set of connections rather than reading WsHandler's channels
@@ -55,10 +60,8 @@ type WorkspaceBroadcast struct {
 	// requests asks one of these sockets' clients for something and waits for its answer.
 	requests *WorkspaceRequests
 
-	savedMu sync.Mutex
-	// saved is the newest version of each container a container-saved has been
-	// sent for.
-	saved map[string]int
+	// updatedMu is held while a container-updated frame is composed and sent.
+	updatedMu sync.Mutex
 
 	mu sync.RWMutex
 	// conns is every connected socket and the order it joined in, from 1.
@@ -76,7 +79,7 @@ type WorkspaceBroadcast struct {
 // before any socket can dial in — a mutable exported field would let a caller
 // reassign it after sockets are already reading it.
 func NewWorkspaceBroadcast(jobs JobsSource, containers ContainerSource) *WorkspaceBroadcast {
-	b := &WorkspaceBroadcast{jobs: jobs, containers: containers, conns: make(map[*wsConn]uint64), saved: make(map[string]int)}
+	b := &WorkspaceBroadcast{jobs: jobs, containers: containers, conns: make(map[*wsConn]uint64)}
 	b.requests = newWorkspaceRequests(b)
 	return b
 }
@@ -187,42 +190,54 @@ func (b *WorkspaceBroadcast) ContainerDeleted(uuid string, kind domain.Container
 	b.Send(protocol.NewContainerDeletedFrame(uuid, kind))
 }
 
-// ContainerSaved tells every workspace socket that the content of container
-// uuid, of kind, reached disk at version — see protocol.ContainerSavedFrame. It
-// satisfies services.ContainerEvents. A version is sent once and in order: a
-// version no newer than one already sent for uuid sends nothing. Version 0, a
-// container that keeps no version, is always sent.
-func (b *WorkspaceBroadcast) ContainerSaved(uuid string, kind domain.ContainerKind, version int) {
-	if version > 0 {
-		b.savedMu.Lock()
-		sent := b.saved[uuid]
-		if version > sent {
-			b.saved[uuid] = version
-		}
-		b.savedMu.Unlock()
-		if version <= sent {
-			return
-		}
+// ContainerUpdated tells every workspace socket what container uuid now is —
+// see protocol.ContainerUpdatedFrame: read from the store, with whether a save
+// is owed it read from the session holding it open; change is what changed about
+// it and created is true on the write that made it. A uuid that names no stored
+// container sends nothing. It satisfies services.ContainerEvents.
+//
+// One frame is composed and sent at a time, so of two frames for a container
+// the one sent last says what it is now.
+func (b *WorkspaceBroadcast) ContainerUpdated(uuid string, change domain.ContainerChange, created bool) {
+	b.updatedMu.Lock()
+	defer b.updatedMu.Unlock()
+	if frame, ok := b.updatedFrame(uuid, change, created); ok {
+		b.Send(frame)
 	}
-	b.Send(protocol.NewContainerSavedFrame(uuid, kind, version))
 }
 
-// ContainerUpdated tells every workspace socket what container uuid now is, read
-// from the store — see protocol.ContainerUpdatedFrame; created is true on the
-// write that made it. A uuid that names no stored container sends nothing. It
-// satisfies services.ContainerEvents.
-func (b *WorkspaceBroadcast) ContainerUpdated(uuid string, created bool) {
+// updatedFrame composes the container-updated frame for uuid; false when uuid
+// names no stored container, or nothing reads containers.
+func (b *WorkspaceBroadcast) updatedFrame(uuid string, change domain.ContainerChange, created bool) (protocol.ContainerUpdatedFrame, bool) {
 	if b.containers == nil {
-		return
+		return protocol.ContainerUpdatedFrame{}, false
 	}
 	c, err := b.containers.Container(uuid)
 	if err != nil {
 		if !errors.Is(err, domain.ErrNotContainer) {
 			logger.Warn("workspace: container-updated not sent", "uuid", uuid, "err", err.Error())
 		}
+		return protocol.ContainerUpdatedFrame{}, false
+	}
+	return protocol.NewContainerUpdatedFrame(c, change, b.containers.OwesSave(uuid), created), true
+}
+
+// tellEdited writes a container-updated frame for every container a save is
+// owed now: what a socket that has just connected is told, since it heard none
+// of the frames that said so. The frames are written as they are composed, in
+// turn with ContainerUpdated, so none of them follows a newer frame for its
+// container.
+func (b *WorkspaceBroadcast) tellEdited(write func(v any)) {
+	if b.containers == nil {
 		return
 	}
-	b.Send(protocol.NewContainerUpdatedFrame(c, created))
+	b.updatedMu.Lock()
+	defer b.updatedMu.Unlock()
+	for _, uuid := range b.containers.Owing() {
+		if frame, ok := b.updatedFrame(uuid, domain.ChangeContent, false); ok {
+			write(frame)
+		}
+	}
 }
 
 // jobsFrame composes the current snapshot. It is the ONE composition, so the

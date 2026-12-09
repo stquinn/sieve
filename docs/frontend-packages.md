@@ -564,11 +564,13 @@ lenses and the chat lens draw it in the toolbar.
 - `MentionService`, another tenant: the `@` picker's `mention-query` / `mention-result` typeahead.
 - `DraftPaste`, another tenant: `draft-paste` / `draft-pasted`. A paste the draft's container cannot place (an image, or a clipboard the page cannot read) is built by Go into blocks, any bytes kept as assets of the container being asked; `AskPanel` places them in the draft at the caret through `ComposerMount.insert`.
 - `InvalidationService`, the push tenant: claims `invalidate` / `jobs-changed` /
-  `container-deleted` / `container-saved` / `container-updated` and re-dispatches them as DOM
+  `container-deleted` / `container-updated` and re-dispatches them as DOM
   events on `document`: a topic as `sieve:invalidate-{topic}`, a container frame as
-  `sieve:container-{saved,updated,deleted}` with its fields as the detail (`uuid`, `kind`, and
-  `version`, or the container whole with `created`), which an `hx-trigger` filters on
-  (`[detail.kind=='chat']`). On every connect it declares each topic stale and publishes
+  `sieve:container-{updated,deleted}` with its fields as the detail (`uuid`, `kind`, and for an
+  update the container whole with `change`, `edited` and `created`), which an `hx-trigger`
+  filters on (`[detail.kind=='chat'&&detail.change!='content']`). `SaveStates` holds the
+  `edited` each update last said, which the status bar, the Meta dot and the tab strip's
+  edited marks paint from. On every connect it declares each topic stale and publishes
   `InvalidationService.CONTAINERS_RESYNC` (`sieve:containers-resync`) for a view that refetches on
   container events and no topic. `Workspace` hands a `sieve:container-updated` to the model mounted
   for its uuid (`ContainerModel.applyContainerUpdate`), to `TabLabels` (`shell/tab-labels.js`),

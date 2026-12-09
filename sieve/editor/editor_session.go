@@ -51,6 +51,10 @@ type session interface {
 	// only what its pages' jobs changed.
 	save(es *EditorService, reason string) error
 
+	// owesSave reports whether the session holds content of its container that
+	// no save has written.
+	owesSave() bool
+
 	// blocks is what the session holds, as copies.
 	blocks() []domain.SieveBlock
 
@@ -116,6 +120,8 @@ func (d documentSession) save(es *EditorService, reason string) error {
 	return es.flushShadow(d.shadow, reason)
 }
 
+func (d documentSession) owesSave() bool { return d.shadow.OwesSave() }
+
 func (d documentSession) blocks() []domain.SieveBlock { return d.shadow.SnapshotBlocks() }
 
 func (d documentSession) holder(id string) (domain.SieveBlock, bool) {
@@ -178,6 +184,7 @@ func (d documentSession) reload(es *EditorService) error {
 		logger.Warn("editor: reload load failed", "uuid", d.shadow.UUID, "err", err)
 		return err
 	}
+	d.shadow.StoredAs(doc.Meta().ContentHash())
 	d.shadow.SetMarkdown(string(doc.Body()))
 	logger.Info("editor: reloaded shadow from disk", "uuid", d.shadow.UUID, "bytes", len(doc.Body()))
 	return nil
@@ -231,6 +238,9 @@ func (c chatSession) dispatchNext(es *EditorService) {
 func (c chatSession) save(es *EditorService, reason string) error {
 	return es.saveChat(c.shadow, reason)
 }
+
+// owesSave is false: the session writes each change as it is made.
+func (c chatSession) owesSave() bool { return false }
 
 func (c chatSession) blocks() []domain.SieveBlock { return c.shadow.SnapshotBlocks() }
 
@@ -346,6 +356,9 @@ func (n notebookSession) save(es *EditorService, reason string) error {
 	})
 }
 
+// owesSave is false: the session writes each change as it is made.
+func (n notebookSession) owesSave() bool { return false }
+
 func (n notebookSession) blocks() []domain.SieveBlock { return n.shadow.SnapshotBlocks() }
 
 func (n notebookSession) holder(id string) (domain.SieveBlock, bool) {
@@ -437,6 +450,8 @@ func (n *nodeSession) settled(*EditorService) {}
 func (n *nodeSession) updateJobs(*EditorService) {}
 
 func (n *nodeSession) save(*EditorService, string) error { return nil }
+
+func (n *nodeSession) owesSave() bool { return false }
 
 func (n *nodeSession) blocks() []domain.SieveBlock {
 	n.mu.Lock()

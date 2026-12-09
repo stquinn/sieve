@@ -475,15 +475,6 @@ describe('AbstractEditor (P2.A base, P2.B surfaces)', () => {
     expect(ed.surface).toBeNull()
   })
 
-  it('tracks dirty state', () => {
-    const ed = new AbstractEditor('u', { provider: fakeProvider() })
-    expect(ed.isDirty).toBe(false)
-    ed.markDirty()
-    expect(ed.isDirty).toBe(true)
-    ed.clearDirty()
-    expect(ed.isDirty).toBe(false)
-  })
-
   it('a whole-content container has no mode to flip to — setMode resolves false', async () => {
     // Not a PromptEditor override: the base reads its CAPABILITY off the provider
     // it was handed. A container with no block extension is its text and nothing
@@ -507,9 +498,9 @@ describe('AbstractEditor surface events + domain API (P2.B / P4.F)', () => {
   it('forwards surface notifications to registered listeners; unsubscribe stops them', () => {
     const { ed } = rig()
     const seen = []
-    // P4.D: a doc-changed ALSO produces a follow-up `stats` event on the same
-    // stream — filter it out; this test is about the forward/unsubscribe mechanism.
-    const unsub = ed.onEvent((ev) => { if (ev.type !== 'stats') seen.push(ev.type) })
+    // A doc-changed ALSO produces a follow-up `stats` and `held-edits` on the same
+    // stream — filter them out; this test is about the forward/unsubscribe mechanism.
+    const unsub = ed.onEvent((ev) => { if (ev.type !== 'stats' && ev.type !== 'held-edits') seen.push(ev.type) })
     ed.onSurfaceEvent({ type: 'doc-changed' })
     expect(seen).toEqual(['doc-changed'])
     unsub()
@@ -517,55 +508,65 @@ describe('AbstractEditor surface events + domain API (P2.B / P4.F)', () => {
     expect(seen).toEqual(['doc-changed']) // unsubscribed
   })
 
-  it('a doc-changed marks the editor dirty and dispatches sieve:meta-dirty{dirty:true} FOR ITS OWN uuid', () => {
-    // P4.D regression guard: the retired legacyChromeFanout dispatched the
-    // dirty:true signal on doc-changed (the saved fact dispatches dirty:false). Its
-    // consumers are the StatusBar save slot + the meta-dirty-dot; without this the
-    // save indicators are "always green".
-    //
-    // The uuid is load-bearing (#118): more than one editing lens is live on the
-    // page, so the fact has to say WHICH container it is about or a keystroke in
-    // the Ask composer flips the note's status bar to "Unsaved".
-    const { ed } = rig()
-    expect(ed.isDirty).toBe(false)
-    let dirtyDetail = null
-    const handler = (e) => { dirtyDetail = e.detail }
-    document.addEventListener('sieve:meta-dirty', handler)
+  it('holds an edit from a doc-changed until its surface has handed it over and the host is heard on it, and says so once each way', () => {
+    // Whether the container is SAVED is not this lens's to say: the workspace's
+    // container-updated carries that. The lens says only that it holds an edit
+    // the container has not been handed, which is what the chrome shows before
+    // the wire has heard of it.
+    vi.useFakeTimers()
     try {
+      const ed = new FakeSurfaceEditor('held-edits-own-uuid', { provider: fakeProvider() })
+      ed.presentSurface('markdown', document.createElement('div'), 'x')
+      const held = []
+      ed.onEvent((ev) => { if (ev.type === 'held-edits') held.push(ev.held) })
+      const heard = (uuid) => document.dispatchEvent(new CustomEvent('sieve:container-updated', {
+        detail: { uuid, kind: 'note', name: '', change: 'content', edited: true },
+      }))
+      expect(ed.holdsEdits).toBe(false)
+
       ed.onSurfaceEvent({ type: 'doc-changed' })
-      expect(ed.isDirty).toBe(true)
-      expect(dirtyDetail).toEqual({ dirty: true, uuid: 'u' })
-    } finally {
-      document.removeEventListener('sieve:meta-dirty', handler)
-    }
+      ed.onSurfaceEvent({ type: 'doc-changed' })
+      expect(held).toEqual([true])
+
+      // Handed over, the edit is in flight: the wire has not said it yet, and
+      // answering "no edit" now would show a saved document for that gap.
+      heard('held-edits-own-uuid') // a word heard BEFORE the handover is not about it
+      ed.onSurfaceEvent({ type: 'edits-handed' })
+      heard('someone-else')
+      expect(ed.holdsEdits).toBe(true)
+      heard('held-edits-own-uuid')
+      expect(held).toEqual([true, false])
+
+      // An edit the host says nothing of is let go.
+      ed.onSurfaceEvent({ type: 'doc-changed' })
+      ed.onSurfaceEvent({ type: 'edits-handed' })
+      vi.advanceTimersByTime(AbstractEditor.HANDED_GRACE_MS)
+      expect(held).toEqual([true, false, true, false])
+
+      // Handing over with nothing held is not news.
+      ed.onSurfaceEvent({ type: 'edits-handed' })
+      expect(held).toEqual([true, false, true, false])
+      ed.destroy()
+    } finally { vi.useRealTimers() }
   })
 
-  it('a doc-projected refreshes stats but leaves the editor CLEAN (#90)', () => {
+  it('a doc-projected refreshes stats but is no edit the lens holds (#90)', () => {
     // The NodeView body projection materialises the server's own body markdown into
     // the doc after the mount's suppression window closes. It grows the document —
-    // so the word count must follow it — but the user has authored nothing, and
-    // dirtying here is what made every freshly opened note show the dirty dot.
+    // so the word count must follow it — but the user has authored nothing.
     const { ed } = rig()
     const seen = []
     ed.onEvent((ev) => seen.push(ev.type))
-    let metaFired = false
-    const handler = () => { metaFired = true }
-    document.addEventListener('sieve:meta-dirty', handler)
-    try {
-      ed.onSurfaceEvent({ type: 'doc-projected' })
-      expect(ed.isDirty).toBe(false)
-      expect(metaFired).toBe(false)
-      expect(seen).toEqual(['doc-projected', 'stats'])
-    } finally {
-      document.removeEventListener('sieve:meta-dirty', handler)
-    }
+    ed.onSurfaceEvent({ type: 'doc-projected' })
+    expect(ed.holdsEdits).toBe(false)
+    expect(seen).toEqual(['doc-projected', 'stats'])
   })
 
   it('a throwing listener does not break the other registrants', () => {
     const { ed } = rig()
     const seen = []
     ed.onEvent(() => { throw new Error('boom') })
-    ed.onEvent((ev) => { if (ev.type !== 'stats') seen.push(ev.type) })
+    ed.onEvent((ev) => { if (ev.type !== 'stats' && ev.type !== 'held-edits') seen.push(ev.type) })
     expect(() => ed.onSurfaceEvent({ type: 'doc-changed' })).not.toThrow()
     expect(seen).toEqual(['doc-changed'])
   })
@@ -576,23 +577,13 @@ describe('AbstractEditor surface events + domain API (P2.B / P4.F)', () => {
     expect(() => ed.createBlock('code', {})).not.toThrow()
   })
 
-  it('onSurfaceEvent for a NON doc-changed event feeds + emits only (no dirty, no meta-dirty)', () => {
-    // The doc-changed branch (dirty + meta-dirty{dirty:true}) is exclusive; a
-    // selection-changed is forwarded to registrants but must NOT dirty the doc.
+  it('onSurfaceEvent for a NON doc-changed event feeds + emits only: the lens holds no edit', () => {
     const { ed } = rig()
     const seen = []
     ed.onEvent((ev) => { if (ev.type !== 'stats') seen.push(ev.type) })
-    let metaFired = false
-    const handler = () => { metaFired = true }
-    document.addEventListener('sieve:meta-dirty', handler)
-    try {
-      ed.onSurfaceEvent({ type: 'selection-changed' })
-      expect(seen).toEqual(['selection-changed']) // emitted
-      expect(ed.isDirty).toBe(false)              // NOT marked dirty
-      expect(metaFired).toBe(false)               // NO meta-dirty dispatch
-    } finally {
-      document.removeEventListener('sieve:meta-dirty', handler)
-    }
+    ed.onSurfaceEvent({ type: 'selection-changed' })
+    expect(seen).toEqual(['selection-changed'])
+    expect(ed.holdsEdits).toBe(false)
   })
 })
 
@@ -1358,7 +1349,7 @@ describe('flushSave routing — in-flight text down, then persist', () => {
     const ed = new (withFakeSurfaces(PromptEditor))('prompt:p', { provider })
     const surface = ed.presentSurface('markdown', document.createElement('div'), 'seed')
     surface.bodyValue = 'prompt body'
-    ed.markDirty()
+    ed.onSurfaceEvent({ type: 'doc-changed' })
     await ed.flushSave()
     expect(provider.setContents).toHaveBeenCalledWith('prompt body')
   })
@@ -1373,15 +1364,24 @@ describe('flushSave routing — in-flight text down, then persist', () => {
     expect(provider.setContents).not.toHaveBeenCalled()
   })
 
-  it('a prompt does NOT clear its own dirty state — the saved fact does, for every type alike', async () => {
+  it('a prompt holds its edit until the save is ANSWERED: handing the buffer over stores nothing, and a failed save keeps it', async () => {
+    // No workspace frame tells a prompt's save: it is no stored container. The
+    // answer to the save is the only word that it landed.
     const provider = wholeContentProvider()
     const ed = new (withFakeSurfaces(PromptEditor))('prompt:p', { provider })
     ed.presentSurface('markdown', document.createElement('div'), 'seed')
-    ed.markDirty()
+    ed.onSurfaceEvent({ type: 'doc-changed' })
+    ed.onSurfaceEvent({ type: 'edits-handed' })
+    expect(ed.holdsEdits).toBe(true)
+
+    provider.setContents.mockRejectedValueOnce(new Error('disk full'))
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     await ed.flushSave()
-    expect(ed.isDirty).toBe(true)
-    document.dispatchEvent(new CustomEvent('sieve:container-saved', { detail: { uuid: 'prompt:p' } }))
-    expect(ed.isDirty).toBe(false)
+    logged.mockRestore()
+    expect(ed.holdsEdits).toBe(true)
+
+    await ed.saveAndSettle()
+    expect(ed.holdsEdits).toBe(false)
     ed.destroy()
   })
 
@@ -2235,15 +2235,72 @@ describe('SieveWorkspace tab strip refresh (shell/workspace.js startTabbar)', ()
     load.mockClear()
     const fire = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail }))
 
-    fire('sieve:container-updated', { uuid: 'doc-a', kind: 'buffer', name: 'Plans' })
+    fire('sieve:container-updated', { uuid: 'doc-a', kind: 'buffer', name: 'Plans', change: 'meta', edited: false })
     expect(load).toHaveBeenCalledTimes(1)
-    fire('sieve:container-updated', { uuid: 'doc-elsewhere', kind: 'note', name: 'x' })
+    fire('sieve:container-updated', { uuid: 'doc-a', kind: 'note', name: 'Plans', change: 'location', edited: false })
+    expect(load).toHaveBeenCalledTimes(2)
+    load.mockClear()
+    fire('sieve:container-updated', { uuid: 'doc-elsewhere', kind: 'note', name: 'x', change: 'meta', edited: false })
     fire('sieve:container-updated', {})
-    fire('sieve:container-saved', { uuid: 'doc-a', kind: 'buffer', version: 3 })
+    // An edit and a save change nothing the strip draws: the edited mark is set in place.
+    fire('sieve:container-updated', { uuid: 'doc-a', kind: 'buffer', name: 'Plans', change: 'content', edited: true })
+    fire('sieve:container-updated', { uuid: 'doc-a', kind: 'buffer', name: 'Plans', change: 'state', edited: false })
     fire('sieve:invalidate-notes')
+    expect(load).toHaveBeenCalledTimes(0)
+    fire('sieve:invalidate-session')
     expect(load).toHaveBeenCalledTimes(1)
     fire('sieve:invalidate-session')
     expect(load).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('SieveWorkspace edited marks on the tab strip (shell/workspace.js bootEditorLifecycle)', () => {
+  /** The strip as the server draws it: no tab marked. */
+  const STRIP = '<div id="tabs-area">' + ['doc-a', 'doc-b'].map((uuid) =>
+    `<div data-tab-id="${uuid}"><span data-tab-label>x</span><span data-tab-edited hidden></span></div>`).join('') + '</div>'
+  const drawStrip = () => {
+    document.body.innerHTML = STRIP
+    document.dispatchEvent(new CustomEvent('htmx:afterSettle', { detail: { target: document.body } }))
+  }
+  const marked = () => [...document.querySelectorAll('#tabs-area [data-tab-id]')]
+    .filter((el) => !el.querySelector('[data-tab-edited]').hidden).map((el) => el.dataset.tabId)
+  const tell = (uuid, edited, change) => document.dispatchEvent(new CustomEvent('sieve:container-updated', {
+    detail: { uuid, kind: 'note', name: 'x', change, edited },
+  }))
+
+  it('marks a tab from what the wire last said of its container, and again each time the strip is drawn', () => {
+    const w = new SieveWorkspace()
+    w.bootEditorLifecycle()
+    w.openTab('doc-a')
+    w.openTab('doc-b')
+    drawStrip()
+    expect(marked()).toEqual([])
+
+    tell('doc-b', true, 'content')
+    expect(marked()).toEqual(['doc-b'])
+    drawStrip()
+    expect(marked()).toEqual(['doc-b'])
+
+    tell('doc-b', false, 'state')
+    expect(marked()).toEqual([])
+  })
+
+  it('marks the active tab while its lens holds an edit the wire has not heard of', () => {
+    const w = new SieveWorkspace()
+    w.bootEditorLifecycle()
+    const tab = w.openTab('doc-a')
+    const editor = new FakeSurfaceNoteEditor('doc-a', { provider: fakeProvider() })
+    tab.attachEditor(editor)
+    drawStrip()
+
+    editor.onSurfaceEvent({ type: 'doc-changed' })
+    expect(marked()).toEqual(['doc-a'])
+    // Handed over and heard of: the mark is now the wire's to say.
+    editor.onSurfaceEvent({ type: 'edits-handed' })
+    tell('doc-a', true, 'content')
+    expect(marked()).toEqual(['doc-a'])
+    tell('doc-a', false, 'state')
+    expect(marked()).toEqual([])
   })
 })
 
@@ -2499,84 +2556,29 @@ describe('a WHOLE-CONTENT lens (the prompt pseudo-document)', () => {
   })
 })
 
-describe('dirty-state transitions (P2.A)', () => {
-
-  it('an editor clears dirty on ITS OWN uuid\'s container-saved fact, and ignores another\'s', () => {
-    const events = []
-    const details = []
-    const handler = (e) => { events.push(e.detail.dirty); details.push(e.detail) }
-    document.addEventListener('sieve:meta-dirty', handler)
-    try {
-      // A uuid no other test built an editor for: editors leak across cases in
-      // this file, and one holding the same uuid would answer the same fact.
-      const uuid = 'dirty-transitions-own-uuid'
-      const ed = makeNote(uuid)
-      ed.markDirty()
-      expect(ed.isDirty).toBe(true)
-
-      // Another document saving is not this document saving.
-      document.dispatchEvent(new CustomEvent('sieve:container-saved', { detail: { uuid: 'someone-else' } }))
-      expect(ed.isDirty).toBe(true)
-      expect(events).not.toContain(false)
-
-      const saved = []
-      const onSaved = (e) => saved.push(e.detail.uuid)
-      document.addEventListener('editor:saved', onSaved)
-      try {
-        document.dispatchEvent(new CustomEvent('sieve:container-saved', { detail: { uuid: uuid } }))
-        expect(ed.isDirty).toBe(false)
-        expect(events).toContain(false)
-        expect(saved).toEqual([uuid])
-        // The clear names its container too, so the bar knows whose it is.
-        expect(details).toContainEqual({ dirty: false, uuid: uuid })
-      } finally { document.removeEventListener('editor:saved', onSaved) }
-
-      // A torn-down editor stops listening: it no longer presents that uuid.
-      ed.markDirty()
-      ed.destroy()
-      document.dispatchEvent(new CustomEvent('sieve:container-saved', { detail: { uuid: uuid } }))
-      expect(ed.isDirty).toBe(true)
-    } finally {
-      document.removeEventListener('sieve:meta-dirty', handler)
-    }
-  })
-
-  it('a prompt states itself and clears dirty on the FACT, not on the answer', () => {
-    const provider = wholeContentProvider()
-    const ed = new (withFakeSurfaces(PromptEditor))('prompt:p', { provider })
-    ed.presentSurface('markdown', document.createElement('div'), 'b')
-    ed.markDirty()
-    ed.flushSave()
-    expect(provider.setContents).toHaveBeenCalled()
-    // Go taking the buffer is not the saved-signal — a prompt hears the same
-    // workspace fact a note does, and that is the only thing that clears it.
-    expect(ed.isDirty).toBe(true)
-    document.dispatchEvent(new CustomEvent('sieve:container-saved', { detail: { uuid: 'prompt:p' } }))
-    expect(ed.isDirty).toBe(false)
-    ed.destroy()
-  })
-})
-
 describe('saveAndSettle — the wait for the save to LAND', () => {
-  /** Live `sieve:container-saved` listeners, so a wait that leaks one is visible. */
+  /** Live `sieve:container-updated` listeners, so a wait that leaks one is visible. */
   let live
   beforeEach(() => {
     live = new Set()
     const add = document.addEventListener.bind(document)
     const remove = document.removeEventListener.bind(document)
     vi.spyOn(document, 'addEventListener').mockImplementation((t, f, o) => {
-      if (t === 'sieve:container-saved') live.add(f)
+      if (t === 'sieve:container-updated') live.add(f)
       return add(t, f, o)
     })
     vi.spyOn(document, 'removeEventListener').mockImplementation((t, f, o) => {
-      if (t === 'sieve:container-saved') live.delete(f)
+      if (t === 'sieve:container-updated') live.delete(f)
       return remove(t, f, o)
     })
   })
   afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
-  const fire = (uuid, version) =>
-    document.dispatchEvent(new CustomEvent('sieve:container-saved', { detail: { uuid, version } }))
+  /** The wire says container uuid is stored at version, and why it says so. */
+  const fire = (uuid, version, change = 'state', edited = false) =>
+    document.dispatchEvent(new CustomEvent('sieve:container-updated', {
+      detail: { uuid, kind: 'note', name: '', meta: { version: String(version) }, change, edited },
+    }))
 
   it('settles on a NEWER version of its own uuid — not another uuid, not a version it already knew', async () => {
     const ed = makeNote('settle-newer')
@@ -2587,9 +2589,11 @@ describe('saveAndSettle — the wait for the save to LAND', () => {
     const landed = ed.saveAndSettle(60000).then(() => { settled = true })
     expect(live.size).toBe(waiting + 1)
 
-    fire('someone-else', 99)  // another document's save is not this one's
-    fire('settle-newer', 4)   // the version this editor already had
-    fire('settle-newer', 3)   // a debounce write that was in flight when it asked
+    fire('someone-else', 99)                 // another document's save is not this one's
+    fire('settle-newer', 4, 'content', true) // its own edit reaching the server is no save
+    fire('settle-newer', 4, 'meta', true)    // nor a rename while a save is still owed
+    fire('settle-newer', 3, 'state', true)   // nor a write the document changed under
+    fire('settle-newer', 4, 'meta', false)   // nor word that nothing is owed: a save now being written reads so
     await Promise.resolve()
     expect(settled).toBe(false)
 
@@ -2621,16 +2625,6 @@ describe('saveAndSettle — the wait for the save to LAND', () => {
     // No timer is advanced, so only the listener can have settled this: had it
     // been registered after the ask, the fact would have been gone by then.
     await ed.saveAndSettle(60000)
-  })
-
-  it('settles an UNVERSIONED container on its uuid alone — a prompt reports no version to compare', async () => {
-    const ed = makeNote('settle-unversioned')
-    const waiting = live.size
-
-    const landed = ed.saveAndSettle(60000)
-    fire('settle-unversioned', 0)
-    await landed
-    expect(live.size).toBe(waiting)
   })
 })
 

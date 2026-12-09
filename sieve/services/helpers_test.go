@@ -40,12 +40,11 @@ func (r *refreshes) Refresh(uuid string) error {
 }
 
 // heardEvents records what a container's service tells its ContainerEvents, one line each, in
-// order: "saved {kind}", "updated" or "updated created", "deleted {kind}"; and the version of
-// every save.
+// order: what changed ("content", "state", "meta", "location"), with " created" on the write
+// that made the container; "deleted {kind}".
 type heardEvents struct {
-	mu       sync.Mutex
-	lines    []string
-	versions []int
+	mu    sync.Mutex
+	lines []string
 }
 
 func (h *heardEvents) add(line string) {
@@ -54,19 +53,12 @@ func (h *heardEvents) add(line string) {
 	h.lines = append(h.lines, line)
 }
 
-func (h *heardEvents) ContainerSaved(_ string, kind domain.ContainerKind, version int) {
-	h.mu.Lock()
-	h.versions = append(h.versions, version)
-	h.mu.Unlock()
-	h.add("saved " + string(kind))
-}
-
-func (h *heardEvents) ContainerUpdated(_ string, created bool) {
+func (h *heardEvents) ContainerUpdated(_ string, change domain.ContainerChange, created bool) {
 	if created {
-		h.add("updated created")
+		h.add(string(change) + " created")
 		return
 	}
-	h.add("updated")
+	h.add(string(change))
 }
 
 func (h *heardEvents) ContainerDeleted(_ string, kind domain.ContainerKind) {

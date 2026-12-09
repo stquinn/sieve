@@ -52,6 +52,12 @@ type ShadowDocument struct {
 	flushMu sync.Mutex
 	timer   *time.Timer
 	onFlush func()
+	// debt is whether the document holds content the store does not.
+	debt saveDebt
+	// onOwedChanged hears whether a save is owed change because the document
+	// did. It is called with the document locked: it must not call back into
+	// the document, nor block.
+	onOwedChanged func()
 	// kept holds every block that has left Blocks — deleted, or replaced under
 	// its id by a transform (ReplaceBlock) or a replace-block op — by its id and
 	// kind, the last one to leave under each. A create-block or replace-block
@@ -89,6 +95,8 @@ func NewShadow(uuid, body string, codec *DocumentCodec, debounce time.Duration, 
 		onFlush:    onFlush,
 	}
 	s.changed = s.resetDebounce
+	s.debt.stored = domain.HashContent([]byte(body))
+	s.debt.told = s.debt.owes(s.contentHash())
 	if migrated {
 		// The upgrade MUST reach disk, or a legacy document would mint different
 		// ids on every open (or keep serving a dead asset route) and any address
@@ -99,7 +107,7 @@ func NewShadow(uuid, body string, codec *DocumentCodec, debounce time.Duration, 
 		// shadow directly. Safe unlocked: nothing else holds s yet.
 		logger.Info("migrate: document upgraded on load", "uuid", uuid, "blocks", len(blocks))
 		s.migratedOnLoad = true
-		s.resetDebounce()
+		s.armAutosave()
 	}
 	return s
 }
@@ -214,7 +222,158 @@ func (s *ShadowDocument) ResolveAnchor(a Anchor) int {
 	return AppendIndex
 }
 
+// saveDebt is what a document's content is compared with to say whether a save
+// is owed: the hash of what the store holds. A save is owed exactly while the
+// hash of what the document would write now is another, and that hash is taken
+// when the question is asked, never kept. It has its own lock, taken last.
+type saveDebt struct {
+	mu sync.Mutex
+	// stored is the store's hash of the content it holds (DocumentMeta's
+	// ContentHash).
+	stored string
+	// writing is the hash of the content a save now being written took, while
+	// saving is true.
+	writing string
+	saving  bool
+	// told is what the document's owner was last told of whether a save is owed.
+	// It decides only whether there is a change to tell, and answers nothing.
+	told bool
+}
+
+// SaveTicket is the content a save is to write and what the document owed when
+// it was taken.
+type SaveTicket struct {
+	// Content is what the save writes.
+	Content string
+	hash    string
+	owed    bool
+}
+
+// owes reports whether a save is owed a document that would now write content
+// of hash held; "" is a document that writes nothing. Content a save is now
+// writing counts as stored, until that save fails or the document changes.
+func (d *saveDebt) owes(held string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return held != "" && held != d.stored && !(d.saving && held == d.writing)
+}
+
+// tell records owed as told, and reports whether that is a change to tell.
+func (d *saveDebt) tell(owed bool) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	changed := d.told != owed
+	d.told = owed
+	return changed
+}
+
+// contentHash is the store's hash of what the document would write now, and ""
+// for a document with no codec, which writes nothing. The caller holds s.mu.
+func (s *ShadowDocument) contentHash() string {
+	if s.codec == nil && !s.rawAuthoritative {
+		return ""
+	}
+	return domain.HashContent([]byte(s.deriveMarkdown()))
+}
+
+// OwesSave reports whether the document holds content the store does not: it
+// serialises the document as a save would and compares its hash with the
+// stored one.
+func (s *ShadowDocument) OwesSave() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.debt.owes(s.contentHash())
+}
+
+// StoredAs states the hash of the content the store holds for this document:
+// its DocumentMeta's ContentHash, as loaded.
+func (s *ShadowDocument) StoredAs(hash string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.debt.mu.Lock()
+	s.debt.stored = hash
+	s.debt.mu.Unlock()
+	s.tellOwed()
+}
+
+// SetOnOwedChanged registers who hears the answer of OwesSave change because
+// the document did: when it comes to hold content the store does not, and when
+// it comes to hold what is stored again. A save ending is told by its caller.
+// It is called with the document locked, so it must not call back into the
+// document, nor block.
+func (s *ShadowDocument) SetOnOwedChanged(onOwedChanged func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onOwedChanged = onOwedChanged
+}
+
+// tellOwed tells onOwedChanged when whether a save is owed is not what was
+// last told. The caller holds s.mu.
+func (s *ShadowDocument) tellOwed() {
+	if s.debt.tell(s.debt.owes(s.contentHash())) && s.onOwedChanged != nil {
+		s.onOwedChanged()
+	}
+}
+
+// BeginSave is ContentForSave for a save that is about to be written, and the
+// ticket that save is ended with. The caller holds the flush lock
+// (WithFlushLock) from here to SaveWritten or SaveNotWritten.
+func (s *ShadowDocument) BeginSave() SaveTicket {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	content := s.deriveMarkdown()
+	ticket := SaveTicket{Content: content, hash: domain.HashContent([]byte(content))}
+	ticket.owed = s.debt.owes(s.contentHash())
+	s.debt.mu.Lock()
+	s.debt.writing, s.debt.saving = ticket.hash, true
+	s.debt.mu.Unlock()
+	// The save's caller tells how it ends: until then only a change to the
+	// document is one to tell.
+	s.debt.tell(false)
+	return ticket
+}
+
+// SaveWritten ends the save ticket was begun for, whose content the store now
+// holds under the hash stored: the saved document's ContentHash, never one
+// worked out here. It reports settled: that a save which was owed is owed no
+// longer, for the caller to tell.
+func (s *ShadowDocument) SaveWritten(ticket SaveTicket, stored string) (settled bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.debt.mu.Lock()
+	s.debt.saving, s.debt.stored = false, stored
+	s.debt.mu.Unlock()
+	owed := s.debt.owes(s.contentHash())
+	s.debt.tell(owed)
+	return ticket.owed && !owed
+}
+
+// SaveNotWritten ends the save ticket was begun for, which wrote nothing. It
+// reports reopened: that the content the save took is owed a save again, for
+// the caller to tell, since whoever asked while it was being written was
+// answered that it was not.
+func (s *ShadowDocument) SaveNotWritten(ticket SaveTicket) (reopened bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.debt.mu.Lock()
+	s.debt.saving = false
+	s.debt.mu.Unlock()
+	held := s.contentHash()
+	owed := s.debt.owes(held)
+	s.debt.tell(owed)
+	return owed && held == ticket.hash
+}
+
+// resetDebounce is a change to the document: it tells onOwedChanged when the
+// change is one to whether a save is owed, and arms the autosave. The caller
+// holds s.mu.
 func (s *ShadowDocument) resetDebounce() {
+	s.tellOwed()
+	s.armAutosave()
+}
+
+// armAutosave starts the debounce over. The caller holds s.mu.
+func (s *ShadowDocument) armAutosave() {
 	if s.onFlush == nil || s.closed {
 		return
 	}

@@ -327,10 +327,14 @@ func (fs *FileStore) SaveMeta(s store.MetaStorable) (store.MetaStorable, error) 
 	// Read current .meta to preserve names and other non-map fields.
 	existingDM, _ := readMetaJSONFromPath(fs.metaPath(ms.category, path))
 
+	// The content hash is stamped by a write of the body and by nothing else:
+	// what the .meta holds of it stays as it is.
 	newDM := mapToDocMeta(held)
 	newDM.Type = ms.contentType
+	newDM.ContentHash = ""
 	if existingDM != nil {
 		newDM.Names = existingDM.Names
+		newDM.ContentHash = existingDM.ContentHash
 	}
 
 	if err := writeMetaJSONToPath(fs.metaPath(ms.Category(), path), newDM); err != nil {
@@ -351,6 +355,8 @@ func (fs *FileStore) SaveMeta(s store.MetaStorable) (store.MetaStorable, error) 
 		meta:        docMetaToMap(newDM),
 		owns:        fs.scanDocAssets(ms.category, path, ms.Key(), ms.contentType),
 	}
+	// What is handed back answers the hash of the body, as a load does.
+	saved.meta[store.MetaKeyContentHash] = store.HashContent(body)
 	fs.indexSet(ms.Key(), saved)
 	return saved, nil
 }
@@ -421,6 +427,7 @@ func (fs *FileStore) loadAt(cat store.Category, key string) (store.Storable, err
 	}
 
 	body, _ := os.ReadFile(fs.contentPath(cat, key, dm.UUID, dm.Type))
+	dm.ContentHash = store.HashContent(body)
 	versions := fs.loadVersions(dm.UUID, dm.Type, cat, key)
 	owns := fs.scanDocAssets(cat, key, dm.UUID, dm.Type)
 
@@ -872,6 +879,7 @@ func (fs *FileStore) createContent(cat store.Category, key, contentType string, 
 
 	dm := mapToDocMeta(meta)
 	dm.Type = contentType
+	dm.ContentHash = store.HashContent(body)
 	dm.Names = []nameEntry{{Name: filepath.Base(key), From: meta["created"]}}
 
 	dir := fs.docDir(cat, key)
@@ -951,12 +959,20 @@ func (fs *FileStore) saveContent(s *fileMetaStorable) (store.Storable, error) {
 	key := s.key
 	body, held := s.held()
 
+	// The hash is of the body being saved, whatever the storable was handed.
+	held = cloneMeta(held)
+	held[store.MetaKeyContentHash] = store.HashContent(body)
+
 	onDisk, err := fs.Load(s.category, path)
 	if err == nil && onDisk != nil {
-		onDiskSaved, ok := onDisk.(*fileMetaStorable)
-		if ok && bytes.Equal(body, onDiskSaved.body) && reflect.DeepEqual(held, onDiskSaved.meta) {
-			logger.Info("No change", "key", key)
-			return s, nil
+		// A load answers the hash of the body it read, so equal bodies compare
+		// with equal hashes. What is handed back is what is stored, which
+		// carries that hash; s may carry none.
+		if onDiskSaved, ok := onDisk.(*fileMetaStorable); ok {
+			if diskBody, diskMeta := onDiskSaved.held(); bytes.Equal(body, diskBody) && reflect.DeepEqual(held, diskMeta) {
+				logger.Info("No change", "key", key)
+				return onDiskSaved, nil
+			}
 		}
 	}
 

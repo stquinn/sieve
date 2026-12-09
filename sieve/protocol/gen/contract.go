@@ -39,6 +39,8 @@ type Contract struct {
 	Frames    []protocol.FrameEntry
 	Endpoints []protocol.EndpointEntry
 	Topics    []protocol.Topic
+	// Changes is every word a container-updated frame's change may be.
+	Changes   []string
 	Features  []string
 	Abilities []string
 	Routes    []Route
@@ -58,6 +60,16 @@ type Contract struct {
 	DeclaredIn string
 }
 
+// containerChanges is the registry's container changes as the words the wire
+// carries.
+func containerChanges(registry *protocol.Registry) []string {
+	var words []string
+	for _, change := range registry.ContainerChanges() {
+		words = append(words, string(change))
+	}
+	return words
+}
+
 // NewContract gathers the live contract: the target registry, the real route
 // table, and the filing family's verbs.
 func NewContract() (Contract, error) {
@@ -66,6 +78,7 @@ func NewContract() (Contract, error) {
 		Frames:         registry.Frames(),
 		Endpoints:      registry.Endpoints(),
 		Topics:         registry.Topics(),
+		Changes:        containerChanges(registry),
 		Features:       registry.Features(),
 		Abilities:      registry.Abilities(),
 		AssetURLPrefix: protocol.AssetURLPrefix,

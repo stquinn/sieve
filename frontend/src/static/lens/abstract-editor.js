@@ -76,8 +76,11 @@ export class AbstractEditor extends Lens {
   /** @type {string} */
   #uuid
 
-  /** @type {boolean} */
-  #dirty = false
+  /** @type {boolean} whether the surface holds an edit it has not handed to the container */
+  #holdsEdits = false
+
+  /** @type {ReturnType<typeof setTimeout>|null} set from the surface handing its edits over until the host is heard on them */
+  #handedTimer = null
 
   /** @type {AbstractSurface|null} */
   #surface = null
@@ -139,8 +142,8 @@ export class AbstractEditor extends Lens {
    *  through being reset; the repaint at the end answers both. */
   #reloadInProgress = false
 
-  /** @type {(e: Event) => void} the `sieve:container-saved` subscription, kept so destroy() can drop it. */
-  #onContainerSaved
+  /** @type {(e: Event) => void} the `sieve:container-updated` subscription, kept so destroy() can drop it. */
+  #onContainerUpdated
 
   /** @type {number} the newest document version this editor has evidence of, and
    *  the baseline saveAndSettle compares against. Only ever rises. 0 means "no
@@ -173,13 +176,14 @@ export class AbstractEditor extends Lens {
     this.#capabilities = this.#deriveCapabilities()
 
     // Subscribed before any surface mounts, so a save landing during the initial
-    // load is not missed. A prompt has no channel and still gets this: the fact
-    // rides the workspace wire.
-    this.#onContainerSaved = (e) => {
+    // load is not missed.
+    this.#onContainerUpdated = (e) => {
       const detail = /** @type {CustomEvent} */ (e).detail
-      if (detail && detail.uuid === this.#uuid) this.#markSaved(Number(detail.version) || 0)
+      if (!detail || detail.uuid !== this.#uuid) return
+      this.#followVersion(this.#versionOf(detail))
+      if (this.#handedTimer) this._setHoldsEdits(false)
     }
-    document.addEventListener('sieve:container-saved', this.#onContainerSaved)
+    document.addEventListener('sieve:container-updated', this.#onContainerUpdated)
   }
 
   /**
@@ -413,12 +417,42 @@ export class AbstractEditor extends Lens {
    *  this class; null when no surface is mounted or the surface exposes none. */
   get editorPane() { return this.#surface ? this.#surface.editorPane : null }
 
-  /** @returns {boolean} */
-  get isDirty() { return this.#dirty }
+  /**
+   * Whether the lens holds an edit it has not handed to the container. It says
+   * nothing of whether the container has been saved: that is the host's to say,
+   * and the workspace's `container-updated` carries it.
+   * @returns {boolean}
+   */
+  get holdsEdits() { return this.#holdsEdits }
 
-  markDirty() { this.#dirty = true }
+  /**
+   * Records whether the lens holds an edit it has not handed over, and tells the
+   * event stream when that changes, as `{type: 'held-edits', held}`.
+   * @protected
+   * @param {boolean} held
+   */
+  _setHoldsEdits(held) {
+    if (this.#handedTimer) { clearTimeout(this.#handedTimer); this.#handedTimer = null }
+    if (this.#holdsEdits === held) return
+    this.#holdsEdits = held
+    this.#emitEvent(/** @type {any} */ ({ type: 'held-edits', held: held }))
+  }
 
-  clearDirty() { this.#dirty = false }
+  /**
+   * The surface handed over what it held. The lens goes on answering that it
+   * holds the edit until the host is heard on this container, so that nothing
+   * reads "no edit anywhere" in the gap between the two; an edit the host says
+   * nothing of is let go after HANDED_GRACE_MS. A lens whose container is not
+   * saved by being handed the edit overrides this to keep holding it.
+   * @protected
+   */
+  _editsHanded() {
+    if (!this.#holdsEdits || this.#handedTimer) return
+    this.#handedTimer = setTimeout(() => { this._setHoldsEdits(false) }, AbstractEditor.HANDED_GRACE_MS)
+  }
+
+  /** How long a handed-over edit is still answered as held with no word from the host. */
+  static HANDED_GRACE_MS = 1000
 
   /**
    * Registers a listener for the editor-domain event stream: the mounted
@@ -451,12 +485,10 @@ export class AbstractEditor extends Lens {
     this.#emitEvent(event)
     const type = event && event.type
     // Both kinds of content change refresh what MEASURES the document; only an
-    // authored one dirties it.
+    // authored one is an edit the surface holds.
     if (type === 'doc-changed' || type === 'doc-projected') this.#emitStats()
-    if (type === 'doc-changed') {
-      this.markDirty()
-      document.dispatchEvent(new CustomEvent('sieve:meta-dirty', { detail: { dirty: true, uuid: this.#uuid } }))
-    }
+    if (type === 'doc-changed') this._setHoldsEdits(true)
+    else if (type === 'edits-handed') this._editsHanded()
   }
 
   /** The current frozen SelectionContext — the pull path for actions needing the
@@ -713,17 +745,23 @@ export class AbstractEditor extends Lens {
   currentFindMark() { return this.#surface ? this.#surface.currentFindMark() : null }
 
   /**
-   * This document's content reached disk: drop the dirty state and tell the
-   * chrome. Runs for EVERY save, and the editor never learns which kind it was.
-   * The version only ever rises — facts from two writers can arrive out of order,
-   * and adopting the lower would hand saveAndSettle a baseline older than disk.
-   * @param {number} version the version this save produced, 0 if unversioned
+   * The version a `container-updated` says the container is stored at; 0 when
+   * its .meta carries none.
+   * @param {Readonly<import('../container/container-model.js').ContainerUpdate>} update
+   * @returns {number}
    */
-  #markSaved(version) {
+  #versionOf(update) {
+    return Number(update.meta && update.meta.version) || 0
+  }
+
+  /**
+   * Adopts a version this container was heard stored at. It only ever rises:
+   * frames from two writers can arrive out of order, and adopting the lower
+   * would hand saveAndSettle a baseline older than disk.
+   * @param {number} version 0 if unversioned
+   */
+  #followVersion(version) {
     if (version > this.#version) this.#version = version
-    this.clearDirty()
-    document.dispatchEvent(new CustomEvent('sieve:meta-dirty', { detail: { dirty: false, uuid: this.#uuid } }))
-    document.dispatchEvent(new CustomEvent('editor:saved', { detail: { uuid: this.#uuid } }))
   }
 
   /**
@@ -1110,7 +1148,7 @@ export class AbstractEditor extends Lens {
 
   /**
    * Flushes any pending debounced edit, then asks Go to persist. Both halves are
-   * FIRE-AND-FORGET: the save announces itself as `container-saved`. The returned
+   * FIRE-AND-FORGET: the save announces itself as a `container-updated`. The returned
    * promise is already settled and exists only so a caller can chain work after
    * the frames are on the wire — Go serves one socket's frames in order.
    * PromptEditor overrides this with the awaited HTTP save path.
@@ -1136,16 +1174,15 @@ export class AbstractEditor extends Lens {
   }
 
   /**
-   * Saves, and resolves when the save LANDS — this uuid's `container-saved` fact,
-   * not the request that provoked it. Needed by work performed ELSEWHERE on what
+   * Saves, and resolves when the save LANDS — a `container-updated` saying this
+   * uuid is stored at a newer version, not the request that provoked it. Needed by work performed ELSEWHERE on what
    * is on disk: frames on two sockets have no order between them, so "I sent a
    * flush" is not "the bytes are down".
    *
    * "Lands" means a version NEWER than the one this editor already knew. A uuid
    * match alone is not enough: a debounce write already in flight would settle the
-   * wait against bytes that exclude these edits. An unversioned container reports
-   * version 0 and so has only the uuid to go on; that window is empty in practice,
-   * since a prompt has no shadow and therefore no debounce timer.
+   * wait against bytes that exclude these edits. A save that found nothing to
+   * write moves no version, and the wait for it runs out at graceMs.
    *
    * Always RESOLVES, never rejects.
    * @param {number} [graceMs] how long to wait for the fact before giving up on it
@@ -1157,17 +1194,16 @@ export class AbstractEditor extends Lens {
       /** @type {ReturnType<typeof setTimeout>} */ let timer
       const finish = () => {
         clearTimeout(timer)
-        document.removeEventListener('sieve:container-saved', heard)
+        document.removeEventListener('sieve:container-updated', heard)
         resolve()
       }
       const heard = (e) => {
         const detail = /** @type {CustomEvent} */ (e).detail
         if (!detail || detail.uuid !== this.#uuid) return
-        if (detail.version && detail.version <= knownVersion) return
-        finish()
+        if (this.#versionOf(detail) > knownVersion) finish()
       }
       timer = setTimeout(finish, graceMs)
-      document.addEventListener('sieve:container-saved', heard)
+      document.addEventListener('sieve:container-updated', heard)
     })
     // Listen BEFORE asking: a loopback save can land inside the same tick.
     this.flushSave()
@@ -1182,7 +1218,8 @@ export class AbstractEditor extends Lens {
     // A lens hands back only what it took: the surface, the subscription, the
     // element.
     this.unmount()
-    document.removeEventListener('sieve:container-saved', this.#onContainerSaved)
+    document.removeEventListener('sieve:container-updated', this.#onContainerUpdated)
+    if (this.#handedTimer) { clearTimeout(this.#handedTimer); this.#handedTimer = null }
     this.setSelectionListener(null)
   }
 }

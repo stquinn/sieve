@@ -78,6 +78,8 @@ import { DocumentFrame } from '../generated/protocol.js'
  * @property {string} kind  its own noun: note | buffer | chat | digital-note
  * @property {string} name  what it is called now; '' when it has no name
  * @property {Record<string, string>} [meta]  its whole .meta, as strings; absent from a frame that carries none
+ * @property {string} change  what changed about it, a `ContainerChange` word: what a listener filters on, never where its state is read
+ * @property {boolean} edited  true while the session holding it open has content no save has written
  * @property {boolean} [created]  true on the write that made the container; absent otherwise
  */
 

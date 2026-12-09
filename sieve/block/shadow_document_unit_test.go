@@ -123,3 +123,98 @@ func TestShadowDocument_liveBlocksHookArmsTheDebounce(t *testing.T) {
 		})
 	}
 }
+
+// A document owes a save from a change until a save that took the change is
+// written. A save being written counts as written unless the document changes
+// under it or it fails; SaveWritten and SaveNotWritten say what their caller
+// has to tell, and onOwedChanged is heard each time a change to the document
+// changes whether a save is owed.
+func TestShadowDocument_OwesASaveUntilOneIsWritten(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// during is what happens between BeginSave and the save ending.
+		during       func(s *ShadowDocument)
+		written      bool
+		wantSettled  bool
+		wantReopened bool
+		wantOwing    bool
+		wantHeard    int
+	}{
+		{"the save is written", nil, true, true, false, false, 1},
+		{"the document changes while the save is written", func(s *ShadowDocument) { s.SetMarkdown("later") }, true, false, false, true, 2},
+		{"the save is not written", nil, false, false, true, true, 1},
+		{"the document changes while a save that fails is written", func(s *ShadowDocument) { s.SetMarkdown("later") }, false, false, false, true, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			shadow := NewShadow("test-uuid", "", NewDocumentCodec(GlobalRegistry()), time.Hour, func() {})
+			t.Cleanup(shadow.StopDebounce)
+			// Markdown mode: what the document holds is the text it was last given.
+			shadow.rawAuthoritative = true
+			heard := 0
+			shadow.SetOnOwedChanged(func() { heard++ })
+			if shadow.OwesSave() {
+				t.Fatal("a document nobody changed owes a save")
+			}
+			shadow.SetMarkdown("first")
+			shadow.SetMarkdown("second")
+			if !shadow.OwesSave() || heard != 1 {
+				t.Fatalf("after two changes the document owes a save: %v, heard %d times; want true, once", shadow.OwesSave(), heard)
+			}
+
+			ticket := shadow.BeginSave()
+			if shadow.OwesSave() {
+				t.Error("the document owes a save while the one that took its changes is being written")
+			}
+			if shadow.SetMarkdown(ticket.Content); shadow.OwesSave() || heard != 1 {
+				t.Errorf("stating what the document holds: owes %v, heard %d; want false, 1", shadow.OwesSave(), heard)
+			}
+			if tc.during != nil {
+				tc.during(shadow)
+			}
+			var settled, reopened bool
+			if tc.written {
+				settled = shadow.SaveWritten(ticket, domain.HashContent([]byte(ticket.Content)))
+			} else {
+				reopened = shadow.SaveNotWritten(ticket)
+			}
+			if settled != tc.wantSettled || reopened != tc.wantReopened {
+				t.Errorf("the save ended settled %v, reopened %v; want %v, %v", settled, reopened, tc.wantSettled, tc.wantReopened)
+			}
+			if got := shadow.OwesSave(); got != tc.wantOwing {
+				t.Errorf("after the save the document owes one: %v, want %v", got, tc.wantOwing)
+			}
+			if heard != tc.wantHeard {
+				t.Errorf("heard whether the document owes a save change %d times, want %d", heard, tc.wantHeard)
+			}
+		})
+	}
+}
+
+// Whether a save is owed is the hash of what the document would write against
+// the hash of what is stored, and nothing of how the document came to hold it.
+func TestShadowDocument_OwesASaveExactlyWhileItsContentIsNotWhatIsStored(t *testing.T) {
+	shadow := NewShadow("test-uuid", "", NewDocumentCodec(GlobalRegistry()), time.Hour, func() {})
+	t.Cleanup(shadow.StopDebounce)
+	shadow.rawAuthoritative = true
+	heard := 0
+	shadow.SetOnOwedChanged(func() { heard++ })
+
+	for _, step := range []struct {
+		name      string
+		act       func()
+		wantOwing bool
+		wantHeard int
+	}{
+		{"the store is said to hold other content", func() { shadow.StoredAs(domain.HashContent([]byte("stored"))) }, true, 1},
+		{"the document is given what is stored", func() { shadow.SetMarkdown("stored") }, false, 2},
+		{"it is given what it holds again", func() { shadow.SetMarkdown("stored") }, false, 2},
+		{"it is edited", func() { shadow.SetMarkdown("stored, and more") }, true, 3},
+		{"it is edited again", func() { shadow.SetMarkdown("stored, and more still") }, true, 3},
+		{"the edits are taken back", func() { shadow.SetMarkdown("stored") }, false, 4},
+	} {
+		step.act()
+		if got := shadow.OwesSave(); got != step.wantOwing || heard != step.wantHeard {
+			t.Errorf("%s: owes a save %v, heard %d times; want %v, %d", step.name, got, heard, step.wantOwing, step.wantHeard)
+		}
+	}
+}

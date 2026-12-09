@@ -123,13 +123,17 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
 ## How each view refreshes
 
 A stored container (a document, a chat, a notebook) is announced to every workspace socket by the
-service that writes it (`services.ContainerEvents`, implemented by `WorkspaceBroadcast`), in three
-frames and nothing else: `container-saved` (its content reached disk; `uuid`, `kind`, `version`),
-`container-updated` (its `.meta` changed, or it was made, filed or moved; the container whole, with
-`created` on the write that made it) and `container-deleted` (`uuid`, `kind`). A write the file
-watcher sees in the Library behind the app's back is read by the store (`FileStore.Changes`) and
-told as updated, created or deleted (`Containers.Changed`); it is never told as saved, which is a
-service's own write reaching disk and what an editor clears its dirty state on. `InvalidationService` publishes each as a DOM event on
+service that writes it (`services.ContainerEvents`, implemented by `WorkspaceBroadcast`), and by
+the editor session that holds it open, in two frames and nothing else: `container-updated` (the
+container whole, with `created` on the write that made it) and `container-deleted` (`uuid`,
+`kind`). An update carries two things a listener reads apart. `change` says what changed, so a
+listener can tell whether it cares: `content` (the open session holds an edit no save has written),
+`state` (what is stored moved, or a save settled what was owed), `meta` (its `.meta` changed, or it
+was made) and `location` (it was filed or moved). `edited` says whether a save is owed it now (for a document: the hash of what its open session would write is not the `content_hash` the store stamped in its `.meta` beside the version; nothing is counted or remembered), on
+every frame whatever its `change`, so the last frame heard is current; a socket that connects is
+told each edited container. A write to a container nobody holds open, and one the file watcher sees
+in the Library behind the app's back (`FileStore.Changes`, `Containers.Changed`), is told as
+`state`, `meta` or deleted. `InvalidationService` publishes each as a DOM event on
 `document`, the frame's fields its detail, and a view that lists one kind filters on it. What is
 not a container's write stays an `invalidate` topic: `session`, `prompts`, `library`, `folders`
 (a folder made, renamed or deleted), `assets` (a file kept beside a container) and `ink` (the
@@ -138,15 +142,16 @@ topic is declared stale and `sieve:containers-resync` is published, for a view o
 
 | View | Shows | Refetches on |
 |---|---|---|
-| The tree (`#htmx-sidebar`, `index.html`) | folders, notes and buffers by name, filed or not | `sieve:invalidate-folders`; `sieve:container-updated` and `sieve:container-deleted` filtered `[detail.kind=='note'\|\|detail.kind=='buffer']` |
-| Notebooks, Diary, Settings → Ink | the link, the last session, companions, the unreadable count; each notebook's name, pages, badges | `sieve:invalidate-ink`; the three container events filtered `[detail.kind=='digital-note']` |
-| Chats | each chat's name, newest saved first | `sieve:containers-resync`; the three container events filtered `[detail.kind=='chat']` |
+| The tree (`#htmx-sidebar`, `index.html`) | folders, notes and buffers by name, filed or not | `sieve:invalidate-folders`; `sieve:container-updated` (a `meta` or `location` change) and `sieve:container-deleted`, filtered `[detail.kind=='note'\|\|detail.kind=='buffer']` |
+| Notebooks, Diary, Settings → Ink | the link, the last session, companions, the unreadable count; each notebook's name, pages, badges | `sieve:invalidate-ink`; both container events filtered `[detail.kind=='digital-note']`, an update on every `change` but `content` |
+| Chats | each chat's name, newest saved first | `sieve:containers-resync`; both container events filtered `[detail.kind=='chat']`, an update on every `change` but `content` |
 | The Meta panel (`#htmx-meta-panel`) | the active tab's container | `sieve:invalidate-session`, `sieve:invalidate-assets`, `sieve:container-membership-changed` |
-| The Meta panel's container (`meta_panel.html`, `[data-meta-refresh]`) | what it shows of the uuid shown | `sieve:container-updated[detail.uuid==…]`; and `sieve:container-saved[detail.uuid==…]` for a chat or a notebook, whose panel shows what its content says |
+| The Meta panel's container (`meta_panel.html`, `[data-meta-refresh]`) | what it shows of the uuid shown | `sieve:container-updated[detail.uuid==…]` on every `change` but `content` |
 | The prompts (`#prompts-panel`) | the prompt library | `sieve:invalidate-prompts` |
-| The tab strip (`Workspace.startTabbar`) | the open tabs, each container's name, kind, filed state, intent | `sieve:invalidate-session`; `sieve:container-updated` of a uuid a tab shows |
+| The tab strip (`Workspace.startTabbar`) | the open tabs, each container's name, kind, filed state, intent | `sieve:invalidate-session`; a `meta` or `location` `sieve:container-updated` of a uuid a tab shows. Its edited marks and the status bar's save state are painted in place from `SaveStates` |
 
-Every trigger also names `from:document`, and the local `*:changed from:body` events a response's
+Every `sieve:container-updated` trigger names a `detail.change`: one that names none refetches on
+every burst of typing. Every trigger also names `from:document`, and the local `*:changed from:body` events a response's
 `HX-Trigger` raises stay as they are.
 
 ## How a new name reaches a tab

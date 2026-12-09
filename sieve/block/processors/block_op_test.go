@@ -6,6 +6,7 @@ import (
 	"sieve/sieve/domain"
 	"strings"
 	"testing"
+	"time"
 )
 
 // C.2c — the WS envelope {type:"block-op", op:{...}} must decode into BlockOp
@@ -376,6 +377,71 @@ func TestBlockDoc_ApplyOp_SetOrderRejectsIncompleteOrUnknown(t *testing.T) {
 			t.Errorf("%s: expected an error, got nil (blocks now %d)", name, len(s.Blocks))
 		} else if len(s.Blocks) != 2 {
 			t.Errorf("%s: refused op still mutated the document: %d blocks", name, len(s.Blocks))
+		}
+	}
+}
+
+// A lens states a block again whenever it draws it, a document just opened
+// included: a statement of what the document already holds owes no save.
+func TestShadowDocument_AStatementOfWhatItHoldsOwesNoSave(t *testing.T) {
+	shadow := block.NewShadow("test-uuid", "A paragraph.\n", block.NewDocumentCodec(block.GlobalRegistry()), time.Hour, func() {})
+	t.Cleanup(shadow.StopDebounce)
+	ticket := shadow.BeginSave()
+	shadow.SaveWritten(ticket, domain.HashContent([]byte(ticket.Content)))
+	heard := 0
+	shadow.SetOnOwedChanged(func() { heard++ })
+	held := shadow.SnapshotBlocks()[0]
+
+	for _, tc := range []struct {
+		name      string
+		content   interface{}
+		wantOwing bool
+	}{
+		{"the block as it is held", held.Attrs["content"], false},
+		{"the block with other content", "Another paragraph.", true},
+	} {
+		op := block.BlockOp{Type: "update-block", BlockID: held.ID, Attrs: map[string]interface{}{"content": tc.content}}
+		if err := shadow.ApplyOp(op); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := shadow.OwesSave(); got != tc.wantOwing {
+			t.Errorf("%s: the document owes a save: %v, want %v", tc.name, got, tc.wantOwing)
+		}
+	}
+	if heard != 1 {
+		t.Errorf("heard whether the document owes a save change %d times, want once", heard)
+	}
+}
+
+// Whether a save is owed is asked of the document as it is, so a change made
+// by a job, which no lens states, is owed a save, and the save of it leaves
+// nothing owed.
+func TestShadowDocument_AChangeNoLensStatedIsOwedASaveUntilItIsWritten(t *testing.T) {
+	shadow := block.NewShadow("test-uuid", "A paragraph.\n", block.NewDocumentCodec(block.GlobalRegistry()), time.Hour, func() {})
+	t.Cleanup(shadow.StopDebounce)
+	save := func() {
+		ticket := shadow.BeginSave()
+		shadow.SaveWritten(ticket, domain.HashContent([]byte(ticket.Content)))
+	}
+	save()
+	held := shadow.SnapshotBlocks()[0]
+
+	for _, tc := range []struct {
+		name   string
+		change func()
+	}{
+		{"an attr patched", func() {
+			shadow.PatchBlock(domain.SieveBlock{ID: held.ID, Kind: held.Kind, Attrs: map[string]interface{}{"content": "Another paragraph."}})
+		}},
+		{"an attr deleted", func() { shadow.DeleteBlockAttr(held.ID, "content") }},
+	} {
+		tc.change()
+		if !shadow.OwesSave() {
+			t.Errorf("%s: the document owes no save for %q", tc.name, shadow.ContentForSave())
+		}
+		save()
+		if shadow.OwesSave() {
+			t.Errorf("%s: the document owes a save after the save that wrote it", tc.name)
 		}
 	}
 }

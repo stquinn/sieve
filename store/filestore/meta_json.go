@@ -23,6 +23,7 @@ type docMeta struct {
 	Kind               string            `json:"kind,omitempty"`
 	Status             string            `json:"status,omitempty"`
 	Version            int               `json:"version"`
+	ContentHash        string            `json:"content_hash,omitempty"`
 	FocusCount         int               `json:"focus_count,omitempty"`
 	UserIntent         string            `json:"user_intent,omitempty"`
 	AIEval             string            `json:"ai_eval,omitempty"`
@@ -111,7 +112,8 @@ func readMetaType(path string) (string, error) {
 // Any key not in this set is stored in docMeta.Extra for round-trip fidelity.
 var knownMetaFields = map[string]bool{
 	"uuid": true, "type": true, "kind": true, "version": true, "created": true, "modified": true,
-	"status": true, "focus_count": true,
+	store.MetaKeyContentHash: true,
+	"status":                 true, "focus_count": true,
 	"user_intent": true, "ai_eval": true, "ai_last_evaluated": true,
 	"ai_folder_suggestion": true, "user_suggested_name": true,
 	"display_name": true, "filename": true, "summary": true,
@@ -134,6 +136,9 @@ func docMetaToMap(dm *docMeta) map[string]string {
 	}
 	if dm.Kind != "" {
 		m[store.MetaKeyKind] = dm.Kind
+	}
+	if dm.ContentHash != "" {
+		m[store.MetaKeyContentHash] = dm.ContentHash
 	}
 	if dm.Status != "" {
 		m["status"] = dm.Status
@@ -194,6 +199,7 @@ func mapToDocMeta(m map[string]string) *docMeta {
 		UUID:               m["uuid"],
 		Type:               m["type"],
 		Kind:               m[store.MetaKeyKind],
+		ContentHash:        m[store.MetaKeyContentHash],
 		Created:            m["created"],
 		Modified:           m["modified"],
 		Status:             m["status"],

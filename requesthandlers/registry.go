@@ -60,7 +60,6 @@ func (reg Registry) Mount(r chi.Router) {
 		&EditorHandler{
 			ServiceProvider:    sp,
 			Tmpl:               tmpl,
-			EmitContainerSaved: broadcast.ContainerSaved,
 			EmitPromptsChanged: broadcast.invalidator(protocol.TopicPrompts),
 		},
 		&SettingsHandler{ServiceProvider: sp, Tmpl: tmpl},

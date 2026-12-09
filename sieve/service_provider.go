@@ -79,6 +79,22 @@ func (s *ServiceProvider) Container(uuid string) (domain.Container, error) {
 	return containers.Load(uuid)
 }
 
+// OwesSave reports whether the session holding container uuid open has content
+// no save has written (editor.EditorService.OwesSave); false while no library
+// is open.
+func (s *ServiceProvider) OwesSave(uuid string) bool {
+	return s.Editor != nil && s.Editor.OwesSave(uuid)
+}
+
+// Owing is the uuid of every open container a save is owed
+// (editor.EditorService.Owing).
+func (s *ServiceProvider) Owing() []string {
+	if s.Editor == nil {
+		return nil
+	}
+	return s.Editor.Owing()
+}
+
 // InkRadio is the radio Ink dials: the TCP companion at settings.TCP when one is set, otherwise
 // this platform's Bluetooth.
 func (s *ServiceProvider) InkRadio(settings domain.InkSettings) radio.Radio {
@@ -309,6 +325,7 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	// than failing.
 	s.Editor.SetNativeClipboard(clipboard.New())
 	s.Editor.SetPendingDrops(nativedrop.Default)
+	s.Editor.SetContainerEvents(s.ContainerEvents)
 	s.Editor.SetJobs(s.Jobs) // s.Jobs is the tracker main() builds and wires into the broadcast before startup — no hub exists
 	// Inspection reads the open documents the Editor owns, so it is built with it
 	// and after it. The dictionary parse happens here, once.

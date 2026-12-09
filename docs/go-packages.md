@@ -53,12 +53,16 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
   `block.ChatCodec` and `block.NotebookCodec`. This is what lets
   a service read and write its container without importing `block/`. A service asks no kind for
   anything about its container: a container has no processor.
-- **Owned by `services/`**: `ContainerEvents` (`container_events.go`) — `ContainerSaved(uuid, kind,
-  version)`, `ContainerUpdated(uuid, created)`, `ContainerDeleted(uuid, kind)`. Each container's
-  service is its one writer and tells it at the write: a content write as saved (and as updated
-  too when it changed the `.meta` beyond the store's stamps, or what a chat is called); a `.meta`
-  write, a create, a filing and a move as updated; a delete as deleted; a write that changes
-  nothing as nothing. `Containers.Changed` tells it what the file watcher saw, read by the store
+- **Owned by `services/`**: `ContainerEvents` (`container_events.go`) — `ContainerUpdated(uuid, change,
+  created)`, `ContainerDeleted(uuid, kind)`. Each container's service is its one writer and tells
+  it at the write, `change` saying what changed: a content write as `state` (and as `meta` too
+  when it changed the `.meta` beyond the store's stamps, or what a chat is called); a `.meta`
+  write and a create as `meta`; a filing and a move as `location`; a delete as deleted; a write
+  that changes nothing as nothing. The editor session holding a document open tells, as
+  `content`, each change to whether a save is owed it that an edit makes, and as `state` a save
+  that settled what was owed and moved no version. Whether a save is owed is
+  `ShadowDocument.OwesSave`: the hash of what the document would write against
+  `DocumentMeta.ContentHash`, which the store stamps on every write of the body. `Containers.Changed` tells it what the file watcher saw, read by the store
   (`FileStore.Changes`, a list of `store.Change`). `requesthandlers.WorkspaceBroadcast` implements
   it, registered at the composition root (`ServiceProvider.ContainerEvents`), and is the only
   thing that announces a stored container's change: nothing above the services raises one by

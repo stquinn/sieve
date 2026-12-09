@@ -149,9 +149,10 @@ func (rig *inkRig) SessionChanged() {
 	rig.sessionChanges++
 }
 
-func (rig *inkRig) ContainerSaved(string, domain.ContainerKind, int) {}
-
-func (rig *inkRig) ContainerUpdated(uuid string, _ bool) {
+func (rig *inkRig) ContainerUpdated(uuid string, change domain.ContainerChange, _ bool) {
+	if change == domain.ChangeState {
+		return
+	}
 	rig.mu.Lock()
 	defer rig.mu.Unlock()
 	rig.updated = append(rig.updated, uuid)

@@ -2,24 +2,50 @@
 // status-bar.test.js — the save state the bar and the Meta panel's dot show.
 import { describe, it, expect, beforeEach } from 'vitest'
 import { StatusBar } from '../src/static/shell/status-bar.js'
+import { SaveStates } from '../src/static/shell/save-states.js'
+import { InvalidationService } from '../src/static/shell/invalidation-service.js'
+import { ContainerChange } from '../src/static/generated/protocol.js'
 
 /** The Meta panel as the server renders it: its dot always clean. */
 const PANEL = '<span id="meta-dirty-dot" class="bg-tn-green"></span>'
 
 describe('StatusBar save state', () => {
-  /** @type {{ uuid: string, onStats: () => () => void }} */ let active
+  /** The active tab: whether its lens holds an edit, and who hears that change. */
+  let held = false
+  /** @type {Array<() => void>} */ let heldListeners = []
+  const active = {
+    uuid: 'note-1',
+    onStats: () => () => {},
+    get holdsEdits() { return held },
+    /** @param {() => void} fn */
+    onHeldEdits: (fn) => { heldListeners.push(fn); return () => {} },
+  }
 
   beforeEach(() => {
     document.body.innerHTML =
       `<div class="status-bar__save"></div><div id="htmx-meta-panel">${PANEL}</div>`
-    active = { uuid: 'note-1', onStats: () => () => {} }
+    held = false
+    heldListeners = []
     const ws = { get activeTab() { return active }, onActiveTabChanged: () => {} }
-    new StatusBar(/** @type {any} */ (ws))
+    // A target of its own: `document` outlives a test, and so would a listener on it.
+    const wire = new EventTarget()
+    tell = (uuid, edited, change = ContainerChange.STATE) =>
+      wire.dispatchEvent(new CustomEvent('sieve:container-updated', { detail: { uuid, kind: 'note', name: '', change, edited } }))
+    resync = () => wire.dispatchEvent(new CustomEvent(InvalidationService.CONTAINERS_RESYNC))
+    new StatusBar(/** @type {any} */ (ws), new SaveStates(wire))
   })
 
-  /** @param {boolean} dirty @param {string} uuid */
-  const report = (dirty, uuid) =>
-    document.dispatchEvent(new CustomEvent('sieve:meta-dirty', { detail: { dirty, uuid } }))
+  /** The workspace wire says whether container uuid is edited.
+   *  @type {(uuid: string, edited: boolean, change?: string) => void} */
+  let tell
+  /** The workspace socket connected again. @type {() => void} */
+  let resync
+
+  /** The active tab's lens takes or hands over an edit. @param {boolean} holds */
+  const hold = (holds) => {
+    held = holds
+    for (const fn of heldListeners) fn()
+  }
 
   /** The server swaps a fresh panel in, as any refetch of it does. */
   const swapPanel = () => {
@@ -38,9 +64,36 @@ describe('StatusBar save state', () => {
     ['an unsaved edit of the active tab stays unsaved', true, 'note-1', { dot: 'unsaved', bar: 'unsaved' }],
     ['a saved one stays saved', false, 'note-1', { dot: 'saved', bar: 'saved' }],
     ['an unsaved edit of another container is not this panel\'s', true, 'note-2', { dot: 'saved', bar: '' }],
-  ])('a refetched Meta panel: %s', (_, dirty, uuid, want) => {
-    report(dirty, uuid)
+  ])('a refetched Meta panel: %s', (_, edited, uuid, want) => {
+    tell(uuid, edited)
     swapPanel()
     expect(shown()).toEqual(want)
+  })
+
+  it('shows what the last frame said, whatever the frame was sent for', () => {
+    tell('note-1', true, ContainerChange.CONTENT)
+    expect(shown()).toEqual({ dot: 'unsaved', bar: 'unsaved' })
+    // A rename while edited says edited still; a rename after the save says saved.
+    tell('note-1', true, ContainerChange.META)
+    expect(shown()).toEqual({ dot: 'unsaved', bar: 'unsaved' })
+    tell('note-1', false, ContainerChange.META)
+    expect(shown()).toEqual({ dot: 'saved', bar: 'saved' })
+  })
+
+  it('shows unsaved while the lens holds an edit the wire has not heard of, and the wire\'s word once it is handed over', () => {
+    tell('note-1', false)
+    hold(true)
+    expect(shown()).toEqual({ dot: 'unsaved', bar: 'unsaved' })
+    // The edit came to nothing: nothing reached the container, so no frame follows.
+    hold(false)
+    expect(shown()).toEqual({ dot: 'saved', bar: 'saved' })
+  })
+
+  it('forgets what the wire said when the socket connects again, and takes the word that follows', () => {
+    tell('note-1', true)
+    resync()
+    expect(shown().bar).toBe('')
+    tell('note-1', true, ContainerChange.CONTENT)
+    expect(shown()).toEqual({ dot: 'unsaved', bar: 'unsaved' })
   })
 })

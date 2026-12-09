@@ -516,7 +516,7 @@ if (x &lt;= y) return "ok";</code>
 
     <div class="settings-tab-content" id="settings-tab-ink" style="display: {{if eq .LastSettingsPanel "ink"}}block{{else}}none{{end}};">
       <h3 style="font-size: 1.125rem; font-weight: 600; color: var(--theme-text); margin-bottom: 1.5rem;">Notebooks</h3>
-      <div id="ink-status" hx-get="/ui/views/settings/ink" hx-trigger="load, sieve:invalidate-ink from:document, sieve:container-saved[detail.kind=='digital-note'] from:document, sieve:container-updated[detail.kind=='digital-note'] from:document, sieve:container-deleted[detail.kind=='digital-note'] from:document" hx-target="this" hx-swap="innerHTML" hx-params="none"></div>
+      <div id="ink-status" hx-get="/ui/views/settings/ink" hx-trigger="load, sieve:invalidate-ink from:document, sieve:container-updated[detail.kind=='digital-note'&&detail.change!='content'] from:document, sieve:container-deleted[detail.kind=='digital-note'] from:document" hx-target="this" hx-swap="innerHTML" hx-params="none"></div>
 
       <h4 id="ink-options" style="margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid var(--theme-border); font-size: 0.875rem; font-weight: 600; color: var(--theme-text);">Options</h4>
 

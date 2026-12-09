@@ -112,8 +112,9 @@ func (ds *DocumentService) stored(uuid string) (store.MetaStorable, error) {
 // writes a snapshot. The .meta written is the document's .meta as stored now, so
 // what a .meta verb wrote after n was loaded is kept, and n's own .meta gives
 // only the version it was loaded at, the optimistic lock: store.ErrStaleStorable
-// is surfaced. It returns the new document; n is stale. A save the store finds
-// changes nothing moves no version and is told to nobody.
+// is surfaced. It returns the new document; n is stale. It is told as its saved
+// state changed; a save the store finds changes nothing moves no version and is
+// told to nobody.
 func (ds *DocumentService) Save(n domain.Document) (domain.Document, error) {
 	ds.writes.Lock()
 	defer ds.writes.Unlock()
@@ -137,7 +138,7 @@ func (ds *DocumentService) Save(n domain.Document) (domain.Document, error) {
 		return nil, err
 	}
 	if version := doc.Meta().Version(); version != was {
-		ds.events.ContainerSaved(doc.UUID(), doc.Kind(), version)
+		ds.events.ContainerUpdated(doc.UUID(), domain.ChangeState, false)
 	}
 	return doc, nil
 }
@@ -273,7 +274,7 @@ func (ds *DocumentService) editMeta(uuid string, edit func(domain.DocumentMeta))
 	if err != nil {
 		return nil, err
 	}
-	ds.events.ContainerUpdated(doc.UUID(), false)
+	ds.events.ContainerUpdated(doc.UUID(), domain.ChangeMeta, false)
 	return doc, nil
 }
 
@@ -388,7 +389,7 @@ func (ds *DocumentService) Rename(uuid, name string) (domain.Document, error) {
 	if err != nil {
 		return nil, err
 	}
-	ds.events.ContainerUpdated(renamed.UUID(), false)
+	ds.events.ContainerUpdated(renamed.UUID(), domain.ChangeMeta, false)
 	return renamed, nil
 }
 
@@ -406,7 +407,7 @@ func (ds *DocumentService) New() (domain.Document, error) {
 		return nil, fmt.Errorf("document: new: %w", err)
 	}
 	buffer := domain.NewBuffer(s, ds.format.Deserialize)
-	ds.events.ContainerUpdated(buffer.UUID(), true)
+	ds.events.ContainerUpdated(buffer.UUID(), domain.ChangeMeta, true)
 	return buffer, nil
 }
 
@@ -465,7 +466,7 @@ func (ds *DocumentService) File(uuid string) (domain.Document, error) {
 		return nil, fmt.Errorf("buffer: file: moved storable is not MetaStorable")
 	}
 	filed := domain.NewNote(ms, ds.format.Deserialize)
-	ds.events.ContainerUpdated(filed.UUID(), false)
+	ds.events.ContainerUpdated(filed.UUID(), domain.ChangeLocation, false)
 	return filed, nil
 }
 
@@ -530,7 +531,7 @@ func (ds *DocumentService) Move(uuid string, folderName string) (domain.Document
 		return nil, fmt.Errorf("buffer: file: moved storable is not MetaStorable")
 	}
 	note := domain.NewNote(ms, ds.format.Deserialize)
-	ds.events.ContainerUpdated(note.UUID(), false)
+	ds.events.ContainerUpdated(note.UUID(), domain.ChangeLocation, false)
 	return note, nil
 }
 

@@ -176,7 +176,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
    * Asks the container to reach disk NOW rather than on its own debounce. It is not
    * `flush`: flush hands over one block's in-flight text, this commits whatever the
    * container already holds. Void and unanswered — a save announces itself to the
-   * whole workspace as `container-saved`.
+   * whole workspace as a `container-updated`.
    */
   requestPersist() { this._documents.persist(this.getUuid()) }
 

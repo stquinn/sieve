@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -64,6 +65,26 @@ func (r wsWriteRig) do(method, path, contentType, body string, want int) {
 	}
 }
 
+// edit opens document uuid and sets its content to each of bodies in turn, as a person's
+// edits do, saving none.
+func (r wsWriteRig) edit(uuid string, bodies ...string) {
+	r.t.Helper()
+	if err := r.sp.Editor.Open(uuid); err != nil {
+		r.t.Fatal(err)
+	}
+	for _, body := range bodies {
+		r.sp.Editor.UpdateMarkdown(uuid, body)
+	}
+}
+
+// dial is one more workspace socket, closed with the test.
+func (r wsWriteRig) dial() *websocket.Conn {
+	r.t.Helper()
+	c := dialWorkspaceWS(r.t, r.srv)
+	r.t.Cleanup(func() { c.Close() })
+	return c
+}
+
 // buffer is a new buffer, saved once.
 func (r wsWriteRig) buffer() []string { return []string{newSavedNote(r.t, r.sp)} }
 
@@ -112,15 +133,16 @@ func (r wsWriteRig) updateNotebook(uuid string, edit func(*domain.Notebook)) {
 }
 
 // heard reads workspace until want frames naming one of uuids have arrived and it has then been
-// quiet a while, and answers each such frame as one line, "saved|updated|deleted {kind}", with
-// " created" after an update that made its container; and the topic of every invalidate heard.
+// quiet a while, and answers each such frame as one line: "deleted {kind}", or for an update
+// what changed and the kind, "content|state|meta|location {kind}", with " edited" while a save
+// is owed the container and " created" after an update that made it; and the topic of every
+// invalidate heard.
 func (r wsWriteRig) heard(workspace *websocket.Conn, uuids []string, want int) (frames, topics []string) {
 	r.t.Helper()
 	of := map[string]bool{}
 	for _, uuid := range uuids {
 		of[uuid] = true
 	}
-	verbs := map[string]string{protocol.TypeContainerSaved: "saved", protocol.TypeContainerUpdated: "updated", protocol.TypeContainerDeleted: "deleted"}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		if len(frames) >= want {
@@ -139,26 +161,39 @@ func (r wsWriteRig) heard(workspace *websocket.Conn, uuids []string, want int) (
 			topics = append(topics, fmt.Sprint(frame["topic"]))
 			continue
 		}
-		verb, ok := verbs[fmt.Sprint(frame["type"])]
-		if !ok || !of[fmt.Sprint(frame["uuid"])] {
+		if !of[fmt.Sprint(frame["uuid"])] {
 			continue
 		}
-		line := verb + " " + fmt.Sprint(frame["kind"])
-		if frame["created"] == true {
-			line += " created"
+		switch frame["type"] {
+		case protocol.TypeContainerDeleted:
+			frames = append(frames, "deleted "+fmt.Sprint(frame["kind"]))
+		case protocol.TypeContainerUpdated:
+			line := fmt.Sprint(frame["change"], " ", frame["kind"])
+			edited, told := frame["edited"].(bool)
+			if !told {
+				r.t.Errorf("container-updated %v does not say whether the container is edited", frame)
+			}
+			if edited {
+				line += " edited"
+			}
+			if frame["created"] == true {
+				line += " created"
+			}
+			if meta, _ := frame["meta"].(map[string]interface{}); meta["uuid"] != frame["uuid"] {
+				r.t.Errorf("container-updated carries meta %v, want the container's whole .meta", meta)
+			}
+			frames = append(frames, line)
 		}
-		if meta, _ := frame["meta"].(map[string]interface{}); verb == "updated" && meta["uuid"] != frame["uuid"] {
-			r.t.Errorf("container-updated carries meta %v, want the container's whole .meta", meta)
-		}
-		frames = append(frames, line)
 	}
 }
 
-// Every write to a stored container, of every kind, reaches every workspace socket as the frames
-// its service tells at the write and as nothing else: content reaching disk is saved, a .meta
-// written or a container made, filed or moved is updated, a container gone is deleted, and a
-// write that changes nothing is nothing. No write raises an invalidate of a topic but the ones it
-// names; no container's write raises notes, chats, ink or intent.
+// Every change to a stored container, of every kind, reaches every workspace socket as the
+// frames told at the change and as nothing else: an edit not yet saved is its content, edited;
+// content reaching disk, or a save owed that found nothing to write, is its state; a .meta
+// written or a container made is its meta; one filed or moved is its location; a container gone
+// is deleted; and a write that changes nothing of a container that owed none is nothing. No
+// write raises an invalidate of a topic but the ones it names; no container's write raises
+// notes, chats, ink or intent.
 func TestWorkspaceBroadcast_EveryContainerWriteIsToldByItsFrames(t *testing.T) {
 	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
 	block.RegisterProcessor(ink.NewInkPageKind())
@@ -176,17 +211,45 @@ func TestWorkspaceBroadcast_EveryContainerWriteIsToldByItsFrames(t *testing.T) {
 			r.do(http.MethodPost, "/api/note", "", "", http.StatusOK)
 			tabs := r.sp.State.LoadSession().Tabs
 			return []string{tabs[len(tabs)-1].ID}
-		}, want: []string{"updated buffer created"}},
+		}, want: []string{"meta buffer created"}},
+		{name: "a document edited", made: wsWriteRig.buffer, write: func(r wsWriteRig, uuids []string) []string {
+			r.edit(uuids[0], "kitchen units", "kitchen units and worktops")
+			return nil
+		}, want: []string{"content buffer edited"}},
 		{name: "a document saved", made: wsWriteRig.buffer, write: func(r wsWriteRig, uuids []string) []string {
-			if err := r.sp.Editor.Open(uuids[0]); err != nil {
-				r.t.Fatal(err)
-			}
-			r.sp.Editor.UpdateMarkdown(uuids[0], "kitchen units")
+			r.edit(uuids[0], "kitchen units")
+			r.heard(r.dial(), uuids, 1)
 			if err := r.sp.Editor.Flush(uuids[0]); err != nil {
 				r.t.Fatal(err)
 			}
 			return nil
-		}, want: []string{"saved buffer"}},
+		}, want: []string{"content buffer edited", "state buffer"}},
+		{name: "a document edited back to what is stored, and saved", made: wsWriteRig.buffer, write: func(r wsWriteRig, uuids []string) []string {
+			r.edit(uuids[0])
+			doc, err := r.sp.Documents.LoadByUUID(uuids[0])
+			if err != nil {
+				r.t.Fatal(err)
+			}
+			r.edit(uuids[0], "kitchen units")
+			r.heard(r.dial(), uuids, 1)
+			// The frame says what holds when it is sent: let the edit be told
+			// before it is taken back.
+			time.Sleep(100 * time.Millisecond)
+			r.edit(uuids[0], string(doc.Body()))
+			if err := r.sp.Editor.Flush(uuids[0]); err != nil {
+				r.t.Fatal(err)
+			}
+			return nil
+		}, want: []string{"content buffer edited", "content buffer"}},
+		{name: "a document flushed that owes no save", made: wsWriteRig.buffer, write: func(r wsWriteRig, uuids []string) []string {
+			if err := r.sp.Editor.Open(uuids[0]); err != nil {
+				r.t.Fatal(err)
+			}
+			if err := r.sp.Editor.Flush(uuids[0]); err != nil {
+				r.t.Fatal(err)
+			}
+			return nil
+		}},
 		{name: "a document saved that changed nothing", made: wsWriteRig.buffer, write: func(r wsWriteRig, uuids []string) []string {
 			doc, err := r.sp.Documents.LoadByUUID(uuids[0])
 			if err != nil {
@@ -200,21 +263,21 @@ func TestWorkspaceBroadcast_EveryContainerWriteIsToldByItsFrames(t *testing.T) {
 		{name: "a document renamed", made: wsWriteRig.buffer, write: func(r wsWriteRig, uuids []string) []string {
 			r.do(http.MethodPatch, "/api/note/"+uuids[0], "application/json", `{"name":"Plans"}`, http.StatusOK)
 			return nil
-		}, want: []string{"updated buffer"}},
+		}, want: []string{"meta buffer"}},
 		{name: "its intent set", made: wsWriteRig.buffer, write: func(r wsWriteRig, uuids []string) []string {
 			r.do(http.MethodPost, "/api/sidebar/intent?id="+uuids[0]+"&value=keep", "", "", http.StatusOK)
 			return nil
-		}, want: []string{"updated buffer"}},
+		}, want: []string{"meta buffer"}},
 		{name: "a document filed", made: wsWriteRig.buffer, write: func(r wsWriteRig, uuids []string) []string {
 			if _, err := r.sp.Documents.File(uuids[0]); err != nil {
 				r.t.Fatal(err)
 			}
 			return nil
-		}, want: []string{"updated note"}},
+		}, want: []string{"location note"}},
 		{name: "a note moved", made: wsWriteRig.note, write: func(r wsWriteRig, uuids []string) []string {
 			r.do(http.MethodPost, "/api/sidebar/move?id="+uuids[0]+"&target=Projects", "", "", http.StatusOK)
 			return nil
-		}, want: []string{"updated note"}},
+		}, want: []string{"location note"}},
 		{name: "a document deleted", made: wsWriteRig.buffer, write: func(r wsWriteRig, uuids []string) []string {
 			r.do(http.MethodDelete, "/api/note/"+uuids[0], "", "", http.StatusOK)
 			return nil
@@ -234,35 +297,35 @@ func TestWorkspaceBroadcast_EveryContainerWriteIsToldByItsFrames(t *testing.T) {
 			r.do(http.MethodPost, "/api/chat", "", "", http.StatusOK)
 			tabs := r.sp.State.LoadSession().Tabs
 			return []string{tabs[len(tabs)-1].ID}
-		}, want: []string{"updated chat created"}, topics: []string{"session"}},
+		}, want: []string{"meta chat created"}, topics: []string{"session"}},
 		{name: "a chat asked first", made: func(r wsWriteRig) []string { return r.chat() }, write: func(r wsWriteRig, uuids []string) []string {
 			r.chatAsked(uuids[0])
 			return nil
-		}, want: []string{"saved chat", "updated chat"}},
+		}, want: []string{"state chat", "meta chat"}},
 		{name: "a chat asked again", made: func(r wsWriteRig) []string {
 			return r.chat(answeredChatExchange("What errors can a parser raise?", "Three kinds."))
 		}, write: func(r wsWriteRig, uuids []string) []string {
 			r.chatAsked(uuids[0])
 			return nil
-		}, want: []string{"saved chat"}},
+		}, want: []string{"state chat"}},
 		{name: "a chat named", made: func(r wsWriteRig) []string { return r.chat() }, write: func(r wsWriteRig, uuids []string) []string {
 			r.do(http.MethodPost, "/api/chat/"+uuids[0]+"/rename", "application/x-www-form-urlencoded", "name=Mine", http.StatusNoContent)
 			return nil
-		}, want: []string{"updated chat"}},
+		}, want: []string{"meta chat"}},
 		{name: "a chat deleted", made: func(r wsWriteRig) []string { return r.chat() }, write: func(r wsWriteRig, uuids []string) []string {
 			r.do(http.MethodDelete, "/api/chat/"+uuids[0], "", "", http.StatusOK)
 			return nil
 		}, want: []string{"deleted chat"}, topics: []string{"session"}},
 		{name: "a notebook created by replication", write: func(r wsWriteRig, _ []string) []string { return r.notebook() },
-			want: []string{"updated digital-note created"}},
+			want: []string{"meta digital-note created"}},
 		{name: "a page synced in", made: wsWriteRig.notebook, write: func(r wsWriteRig, uuids []string) []string {
 			r.updateNotebook(uuids[0], func(nb *domain.Notebook) { nb.Rebuild([]domain.SieveBlock{page}) })
 			return nil
-		}, want: []string{"saved digital-note", "updated digital-note"}},
+		}, want: []string{"state digital-note", "meta digital-note"}},
 		{name: "a notebook's facts alone", made: wsWriteRig.notebook, write: func(r wsWriteRig, uuids []string) []string {
 			r.updateNotebook(uuids[0], func(nb *domain.Notebook) { nb.SetSyncedSeq(5) })
 			return nil
-		}, want: []string{"updated digital-note"}},
+		}, want: []string{"meta digital-note"}},
 		{name: "a notebook update that changes nothing", made: wsWriteRig.notebook, write: func(r wsWriteRig, uuids []string) []string {
 			r.updateNotebook(uuids[0], func(*domain.Notebook) {})
 			return nil
@@ -272,13 +335,13 @@ func TestWorkspaceBroadcast_EveryContainerWriteIsToldByItsFrames(t *testing.T) {
 				r.t.Fatal(err)
 			}
 			return nil
-		}, want: []string{"updated digital-note"}},
+		}, want: []string{"meta digital-note"}},
 		{name: "a notebook described", made: wsWriteRig.notebook, write: func(r wsWriteRig, uuids []string) []string {
 			if _, err := r.sp.Notebooks.Describe(uuids[0], domain.NoteMetadata{Title: "Kitchen", Summary: "Where the units go."}, 3); err != nil {
 				r.t.Fatal(err)
 			}
 			return nil
-		}, want: []string{"updated digital-note"}},
+		}, want: []string{"meta digital-note"}},
 		{name: "a notebook deleted", made: wsWriteRig.notebook, write: func(r wsWriteRig, uuids []string) []string {
 			nb, err := r.sp.Notebooks.Load(uuids[0])
 			if err != nil {
@@ -316,31 +379,62 @@ func TestWorkspaceBroadcast_EveryContainerWriteIsToldByItsFrames(t *testing.T) {
 	}
 }
 
-// A version of a container is told saved once and in order: a sighting of a version already told,
-// or older, sends nothing, as the file watcher's sighting of the app's own write is; a container
-// that keeps no version is told every time.
-func TestWorkspaceBroadcast_AVersionIsToldSavedOnce(t *testing.T) {
-	srv, _, h, _ := newWsTestServer(t)
-	c := dialWorkspaceWS(t, srv)
-	defer c.Close()
-	note, prompt := ident.New(), "prompt:file"
-	for _, save := range []struct {
-		uuid    string
-		kind    domain.ContainerKind
-		version int
-	}{{note, "note", 2}, {note, "note", 2}, {note, "note", 1}, {prompt, domain.TabKindPrompt, 0}, {prompt, domain.TabKindPrompt, 0}, {note, "note", 3}} {
-		h.broadcast.ContainerSaved(save.uuid, save.kind, save.version)
+// A socket that connects is told which containers are edited, since it heard none of the frames
+// that said so: one container-updated for each container a save is owed, and none for the rest.
+func TestWorkspaceBroadcast_ASocketThatConnectsIsToldWhatIsEdited(t *testing.T) {
+	srv, sp := newItemServer(t)
+	r := wsWriteRig{t: t, srv: srv, sp: sp}
+	edited, clean := r.buffer(), r.buffer()
+	first := r.dial()
+	r.edit(edited[0], "kitchen units")
+	if err := sp.Editor.Open(clean[0]); err != nil {
+		t.Fatal(err)
 	}
-	var heard []string
-	for range 4 {
-		frame := readUntil(t, c, protocol.TypeContainerSaved, 2*time.Second)
-		heard = append(heard, fmt.Sprint(frame["uuid"], " ", frame["kind"], " ", frame["version"]))
+	r.heard(first, edited, 1)
+
+	frames, _ := r.heard(r.dial(), append(edited, clean...), 1)
+	if want := []string{"content buffer edited"}; !slices.Equal(frames, want) {
+		t.Errorf("a socket that connected heard %q, want %q", frames, want)
 	}
-	want := []string{note + " note 2", prompt + " prompt 0", prompt + " prompt 0", note + " note 3"}
-	if !slices.Equal(heard, want) {
-		t.Errorf("heard %q, want %q", heard, want)
+}
+
+// A save is told at the version it wrote, as owing nothing: what a client waiting for its save to
+// land compares with the version it knew.
+func TestWorkspaceBroadcast_ASaveIsToldAtTheVersionItWrote(t *testing.T) {
+	srv, sp := newItemServer(t)
+	r := wsWriteRig{t: t, srv: srv, sp: sp}
+	uuid := r.buffer()[0]
+	r.edit(uuid)
+	before, err := sp.Documents.LoadByUUID(uuid)
+	if err != nil {
+		t.Fatal(err)
 	}
-	expectNoMessage(t, c, protocol.TypeContainerSaved, 300*time.Millisecond)
+	workspace := r.dial()
+	r.edit(uuid, "kitchen units")
+	if err := sp.Editor.Flush(uuid); err != nil {
+		t.Fatal(err)
+	}
+	after, err := sp.Documents.LoadByUUID(uuid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Version() <= before.Version() {
+		t.Fatalf("the save moved the version from %d to %d", before.Version(), after.Version())
+	}
+
+	_ = workspace.SetReadDeadline(time.Now().Add(2 * time.Second))
+	for {
+		var frame protocol.ContainerUpdatedFrame
+		if _, raw, err := workspace.ReadMessage(); err != nil {
+			t.Fatal("no state frame was heard for the save")
+		} else if json.Unmarshal(raw, &frame) != nil || frame.Type != protocol.TypeContainerUpdated || frame.UUID != uuid || frame.Change != string(domain.ChangeState) {
+			continue
+		}
+		if got, want := frame.Meta["version"], strconv.Itoa(after.Version()); got != want || frame.Edited {
+			t.Errorf("the save was told at version %q, edited %v; want %q, false", got, frame.Edited, want)
+		}
+		return
+	}
 }
 
 // What the store read off the disk that is no container's write is told as its topic, once a

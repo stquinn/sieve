@@ -29,7 +29,8 @@ type DocumentSaveRequest struct {
 // DocumentSaveResponse reports the version the save produced. Its one caller
 // saves a PROMPT, which the store writes as a plain file with no metadata, so
 // the answer is always 0: this endpoint has no versioned container to describe.
-// The saved-signal a client acts on is the container-saved fact, not this body.
+// A prompt is no stored container and no frame tells its save: this answer is
+// how its one client learns the save landed.
 type DocumentSaveResponse struct {
 	Version int `json:"version" doc:"the saved document's new version number; 0 for a container that keeps no version history"`
 }

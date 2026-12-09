@@ -7,21 +7,19 @@ import (
 	"sieve/store"
 )
 
-// ContainerEvents hears every write to a stored container (a document, a chat,
-// a notebook), from the service that is that container's one writer, after the
-// write has reached disk. A write that changes nothing is told nothing. The
+// ContainerEvents hears every change to a stored container (a document, a chat,
+// a notebook): a write, from the service that is that container's one writer,
+// after it has reached disk; and a change to its save state, from the session
+// that holds it open. A write that changes nothing is told nothing. The
 // workspace broadcast implements it; it is registered on DocumentService,
-// ChatService, NotebookService and Containers at the composition root.
+// ChatService, NotebookService, Containers and the editor at the composition
+// root.
 type ContainerEvents interface {
-	// ContainerSaved is the content of container uuid, of kind, written at
-	// version: 0 for a container that keeps no version. A write of the .meta
-	// alone is never a save.
-	ContainerSaved(uuid string, kind domain.ContainerKind, version int)
-	// ContainerUpdated is what container uuid is having changed: its .meta was
-	// written, or it was filed or moved. created is true on the write that made
-	// it. It is told the uuid alone and reads what the container now is from
-	// the store.
-	ContainerUpdated(uuid string, created bool)
+	// ContainerUpdated is container uuid having changed, and change is what
+	// changed about it. created is true on the write that made it. It is told
+	// the uuid alone: what the container now is, is read from the store and
+	// from the session that holds it open.
+	ContainerUpdated(uuid string, change domain.ContainerChange, created bool)
 	// ContainerDeleted is container uuid, of kind, gone.
 	ContainerDeleted(uuid string, kind domain.ContainerKind)
 }
@@ -30,9 +28,8 @@ type ContainerEvents interface {
 // and after nil is: it hears nothing.
 type silentEvents struct{}
 
-func (silentEvents) ContainerSaved(string, domain.ContainerKind, int) {}
-func (silentEvents) ContainerUpdated(string, bool)                    {}
-func (silentEvents) ContainerDeleted(string, domain.ContainerKind)    {}
+func (silentEvents) ContainerUpdated(string, domain.ContainerChange, bool) {}
+func (silentEvents) ContainerDeleted(string, domain.ContainerKind)         {}
 
 // storedContainer reads what an event says of a stored container off its
 // storable, without parsing its body.

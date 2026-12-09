@@ -148,8 +148,8 @@ func TestWS_Command_DocChannelCloseDoesNotOrphan(t *testing.T) {
 	close(gate)
 
 	// Complete should still arrive on workspace socket. readUntil, not readFrame:
-	// the doc socket's close flushed its shadow, and that save is now a
-	// container-saved broadcast this very socket also hears.
+	// the doc socket's close flushed its shadow, and that save is a
+	// container-updated broadcast this very socket also hears.
 	complete := readUntil(t, workspaceConn, protocol.TypeCommandResult, 2*time.Second)
 	if complete["correlationId"] != "c-99" || complete["status"] != "COMPLETE" {
 		t.Fatalf("workspace socket failed to receive complete after doc socket close: %+v", complete)

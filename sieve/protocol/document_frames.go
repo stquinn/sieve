@@ -18,8 +18,8 @@ type DocUpdateFrame struct {
 // FlushFrame asks the shadow document to persist now rather than on its
 // debounce. It is fire-and-forget and deliberately unanswered: a save is a FACT
 // about a container, not the outcome of one client's request, so it is published
-// to the whole workspace as a container-saved broadcast rather than replied to
-// here. A failed save answers nothing — the document stays dirty, which is the
+// to the whole workspace as a container-updated broadcast rather than replied to
+// here. A failed save answers nothing — the container stays edited, which is the
 // honest signal — and the server logs why.
 type FlushFrame struct {
 	Type string `json:"type"`
@@ -311,11 +311,11 @@ type DocumentContent struct {
 	// container it has never shown — the same answer for a tab never scrolled and
 	// a tab never opened, which need no distinction.
 	Scroll int `json:"scroll" doc:"the tab's saved scroll position, in its surface's own pixels; 0 is where the surface opens a container never seen (a document's top, a chat's newest message)"`
-	// Version is the BASELINE for the container-saved fact: without it a client
-	// that waits for its own save to land has nothing to compare the first fact
-	// against, and would settle on a debounce write that predates the ask. Same
-	// convention as the fact carries — 0 means the container keeps no version
-	// history, which is every prompt.
+	// Version is the BASELINE for a container-updated frame's version: without
+	// it a client that waits for its own save to land has nothing to compare the
+	// first frame against, and would settle on a debounce write that predates
+	// the ask. 0 means the container keeps no version history, which is every
+	// prompt.
 	Version int `json:"version" doc:"the version of the content served here; 0 when the container keeps no version history"`
 	// Presenting is, like Scroll, a per-user view property read from the session's tab.
 	Presenting bool `json:"presenting,omitempty" doc:"the tab was last left in Presentation Mode; absent when it was not"`

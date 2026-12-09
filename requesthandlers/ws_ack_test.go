@@ -57,6 +57,19 @@ func readUntil(t *testing.T, c *websocket.Conn, wantType string, timeout time.Du
 	}
 }
 
+// readUntilSaved reads c until a container-updated frame says the saved state
+// of container uuid changed, and answers it.
+func readUntilSaved(t *testing.T, c *websocket.Conn, uuid string, timeout time.Duration) map[string]interface{} {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		frame := readUntil(t, c, protocol.TypeContainerUpdated, time.Until(deadline))
+		if frame["uuid"] == uuid && frame["change"] == string(domain.ChangeState) {
+			return frame
+		}
+	}
+}
+
 // createProseOpWithOpID mints a create-block frame carrying the outer-envelope opId.
 func createProseOpWithOpID(uuid, token, opID string) string {
 	return `{"type":"block-op","opId":"` + opID + `","uuid":"` + uuid +

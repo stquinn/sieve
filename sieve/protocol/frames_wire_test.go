@@ -547,31 +547,33 @@ func outboundWireCases() []wireCase {
 			golden:  `{"type":"container-deleted","uuid":"0198f3c1-1b2a-7000-8000-000000000001","kind":"note"}`,
 		},
 		{
-			// The saved fact is near its deleted sibling's shape: a uuid, no opId —
-			// it answers no request, because every writer publishes it — plus the
-			// version that makes it orderable against what a listener already knew.
-			name:    "container-saved",
-			channel: ChannelWorkspace,
-			frame:   NewContainerSavedFrame("0198f3c1-1b2a-7000-8000-000000000001", "chat", 7),
-			golden:  `{"type":"container-saved","uuid":"0198f3c1-1b2a-7000-8000-000000000001","kind":"chat","version":7}`,
-		},
-		{
-			// A container is told whole, by its uuid: its kind, its name and its whole .meta, as strings.
+			// A container is told whole, by its uuid: its kind, its name and its whole .meta, as strings,
+			// what changed about it, and whether a save is owed it. edited is sent when false: a
+			// holder replaces what it has, so a missing word would leave it as it was.
 			name:    "container-updated",
 			channel: ChannelWorkspace,
 			frame: NewContainerUpdatedFrame(wireContainer{"0198f3c1-1b2a-7000-8000-000000000001", domain.NotebookKind, "Kitchen extension planning", "Where the units go.",
-				map[string]string{"uuid": "0198f3c1-1b2a-7000-8000-000000000001", "summary": "Where the units go.", "note_title": "Kitchen", "note_synced_seq": "5"}}, false),
+				map[string]string{"uuid": "0198f3c1-1b2a-7000-8000-000000000001", "summary": "Where the units go.", "note_title": "Kitchen", "note_synced_seq": "5"}}, domain.ChangeMeta, false, false),
 			golden: `{"type":"container-updated","uuid":"0198f3c1-1b2a-7000-8000-000000000001","kind":"digital-note",` +
 				`"name":"Kitchen extension planning","meta":{"note_synced_seq":"5","note_title":"Kitchen","summary":"Where the units go.",` +
-				`"uuid":"0198f3c1-1b2a-7000-8000-000000000001"}}`,
+				`"uuid":"0198f3c1-1b2a-7000-8000-000000000001"},"change":"meta","edited":false}`,
+		},
+		{
+			// A container edited and not yet saved says so, and why the frame was sent.
+			name:    "container-updated of a container edited",
+			channel: ChannelWorkspace,
+			frame: NewContainerUpdatedFrame(wireContainer{"0198f3c1-1b2a-7000-8000-000000000003", domain.KindNote, "Plans", "",
+				map[string]string{"uuid": "0198f3c1-1b2a-7000-8000-000000000003", "version": "7"}}, domain.ChangeContent, true, false),
+			golden: `{"type":"container-updated","uuid":"0198f3c1-1b2a-7000-8000-000000000003","kind":"note","name":"Plans",` +
+				`"meta":{"uuid":"0198f3c1-1b2a-7000-8000-000000000003","version":"7"},"change":"content","edited":true}`,
 		},
 		{
 			// A container just made, with no name, is told with an empty name and created.
 			name:    "container-updated of a container just made",
 			channel: ChannelWorkspace,
 			frame: NewContainerUpdatedFrame(wireContainer{"0198f3c1-1b2a-7000-8000-000000000002", domain.ChatKind, "", "",
-				map[string]string{"uuid": "0198f3c1-1b2a-7000-8000-000000000002"}}, true),
-			golden: `{"type":"container-updated","uuid":"0198f3c1-1b2a-7000-8000-000000000002","kind":"chat","name":"","meta":{"uuid":"0198f3c1-1b2a-7000-8000-000000000002"},"created":true}`,
+				map[string]string{"uuid": "0198f3c1-1b2a-7000-8000-000000000002"}}, domain.ChangeMeta, false, true),
+			golden: `{"type":"container-updated","uuid":"0198f3c1-1b2a-7000-8000-000000000002","kind":"chat","name":"","meta":{"uuid":"0198f3c1-1b2a-7000-8000-000000000002"},"change":"meta","edited":false,"created":true}`,
 		},
 		{
 			name:    "ink-draw-page",

@@ -156,7 +156,6 @@ func (r *Registry) registerWorkspaceFrames() {
 	r.addFrame(ChannelWorkspace, Outbound, TypeInvalidate, InvalidateFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeJobsChanged, JobsChangedFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeContainerDeleted, ContainerDeletedFrame{})
-	r.addFrame(ChannelWorkspace, Outbound, TypeContainerSaved, ContainerSavedFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeContainerUpdated, ContainerUpdatedFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeInkDrawPage, InkDrawPageFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeDraftPasted, DraftPastedFrame{})
@@ -326,6 +325,12 @@ func (r *Registry) Features() []string {
 // The feature words are abilities too, each governing its own producer's run.
 func (r *Registry) Abilities() []string {
 	return []string{domain.FeatureFind, domain.AbilityReplace, domain.FeatureSpellCheck, domain.AbilityTranscribe, domain.AbilityDescribe}
+}
+
+// ContainerChanges returns every word a container-updated frame's change may
+// be.
+func (r *Registry) ContainerChanges() []domain.ContainerChange {
+	return []domain.ContainerChange{domain.ChangeContent, domain.ChangeState, domain.ChangeMeta, domain.ChangeLocation}
 }
 
 // Topics returns every invalidation topic. The registry owns the list because it

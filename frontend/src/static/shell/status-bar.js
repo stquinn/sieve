@@ -4,10 +4,13 @@
 // editor. It owns the three JS-written slots of the static .status-bar DOM:
 // __save (+ the #meta-dirty-dot), __blockid, __stats, and REFLECTS the active
 // editor by subscribing to its `stats` stream, re-pointing on
-// ws.onActiveTabChanged. It is also the sole consumer of three DOM CustomEvents
-// whose producers are not migrated: sieve:meta-dirty, editor:blockhover and
-// sieve:status-message, which it says in its __message slot for
-// StatusBar.MESSAGE_MS.
+// ws.onActiveTabChanged. It is also the sole consumer of two DOM CustomEvents
+// whose producers are not migrated: editor:blockhover and sieve:status-message,
+// which it says in its __message slot for StatusBar.MESSAGE_MS.
+//
+// The save indicator says whether the active tab's container is edited: what
+// the workspace wire last said of it (SaveStates), and before the wire has
+// heard of an edit, that the tab's lens still holds one.
 //
 // The META panel (#htmx-meta-panel) stays HTMX-owned: the server renders its dot
 // clean, so the bar paints the dot again each time the panel settles.
@@ -30,20 +33,26 @@ export class StatusBar {
   #statsSlot = null
   /** @type {(() => void)|null} unsubscribe from the ACTIVE editor's onEvent stream */
   #unsubEditor = null
+  /** @type {(() => void)|null} unsubscribe from the ACTIVE tab's held-edits stream */
+  #unsubHeld = null
   /** @type {string} full id of the last hovered block — what click-to-copy yields */
   #hoveredBlockId = ''
-  /** @type {Map<string, boolean>} whether each container that has reported a save state is dirty, by uuid */
-  #dirtyBy = new Map()
+  /** @type {import('./save-states.js').SaveStates} */
+  #saveStates
 
-  /** @param {import('./workspace.js').SieveWorkspace} ws */
-  constructor(ws) {
+  /**
+   * @param {import('./workspace.js').SieveWorkspace} ws
+   * @param {import('./save-states.js').SaveStates} saveStates
+   */
+  constructor(ws, saveStates) {
     this.#ws = ws
+    this.#saveStates = saveStates
     this.#saveSlot = document.querySelector('.status-bar__save')
     this.#blockIdSlot = document.querySelector('.status-bar__blockid')
     this.#statsSlot = document.querySelector('.status-bar__stats')
     this.#messageSlot = document.querySelector('.status-bar__message')
     document.addEventListener('sieve:status-message', (e) => this.#say(/** @type {CustomEvent} */ (e).detail))
-    document.addEventListener('sieve:meta-dirty', (e) => this.#onDirty(/** @type {CustomEvent} */ (e).detail))
+    this.#saveStates.onChanged((uuid) => { if (this.#isActive(uuid)) this.#paintSave(this.#edited(this.#ws.activeTab)) })
     document.addEventListener('htmx:afterSettle', (e) => this.#onSettled(/** @type {CustomEvent} */ (e).detail))
     document.addEventListener('editor:blockhover', (e) => this.#onBlockHover(/** @type {CustomEvent} */ (e).detail))
     if (this.#blockIdSlot) this.#blockIdSlot.addEventListener('click', () => this.#copyBlockId())
@@ -59,8 +68,10 @@ export class StatusBar {
    */
   #pointAt(tab) {
     if (this.#unsubEditor) { this.#unsubEditor(); this.#unsubEditor = null }
+    if (this.#unsubHeld) { this.#unsubHeld(); this.#unsubHeld = null }
     if (!tab) return
-    this.#paintSave(this.#dirtyBy.get(tab.uuid))
+    this.#paintSave(this.#edited(tab))
+    this.#unsubHeld = tab.onHeldEdits(() => this.#paintSave(this.#edited(tab)))
     // Subscribe at the TAB level, not the editor: the tab-identity forward
     // survives an editor that attaches AFTER the tab is active. On COLD BOOT
     // openTab makes the tab active before activateDocument attaches the editor,
@@ -117,21 +128,15 @@ export class StatusBar {
   }
 
   /**
-   * Records a container's save state and paints it when the container is the
-   * active tab's. detail.dirty true → red "Unsaved"; false → green "Saved".
-   *
-   * THE BAR SPEAKS FOR THE ACTIVE TAB, AND ONLY IT. Several editing lenses are
-   * live at once — a note and the Ask composer's draft, say — and each announces
-   * its own dirty state, so a fact naming another container is not this bar's to
-   * paint. A fact naming NO container is addressed to whatever is active. A tab
-   * whose lens has reported no save state, having nothing to save, shows none.
-   * @param {{ dirty?: boolean, uuid?: string }|null} detail
+   * Whether tab's container is edited: true while its lens holds an edit it has
+   * not handed over, else what the workspace wire last said, and undefined when
+   * it has said nothing — a container nobody saves, or one not yet heard of.
+   * @param {import('./tab.js').SieveTab|null} tab
+   * @returns {boolean|undefined}
    */
-  #onDirty(detail) {
-    const dirty = !!(detail && detail.dirty)
-    const uuid = (detail && detail.uuid) || (this.#ws.activeTab ? this.#ws.activeTab.uuid : '')
-    if (uuid) this.#dirtyBy.set(uuid, dirty)
-    if (this.#isActive(detail && detail.uuid)) this.#paintSave(dirty)
+  #edited(tab) {
+    if (!tab) return undefined
+    return tab.holdsEdits ? true : this.#saveStates.edited(tab.uuid)
   }
 
   /**
@@ -141,8 +146,7 @@ export class StatusBar {
    */
   #onSettled(detail) {
     if (!detail || !detail.target || detail.target.id !== 'htmx-meta-panel') return
-    const tab = this.#ws.activeTab
-    this.#paintDot(!!(tab && this.#dirtyBy.get(tab.uuid)))
+    this.#paintDot(!!this.#edited(this.#ws.activeTab))
   }
 
   /**

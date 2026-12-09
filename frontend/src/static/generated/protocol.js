@@ -94,7 +94,6 @@ export const WorkspaceFrame = Object.freeze({
   // server → client
   COMMAND_RESULT: 'command-result',
   CONTAINER_DELETED: 'container-deleted',
-  CONTAINER_SAVED: 'container-saved',
   CONTAINER_UPDATED: 'container-updated',
   DRAFT_PASTED: 'draft-pasted',
   INK_DRAW_PAGE: 'ink-draw-page',
@@ -125,6 +124,15 @@ export const Topic = Object.freeze({
 
 /** Every topic, for the blanket resync a client runs when its workspace socket reconnects. */
 export const AllTopics = Object.freeze(Object.values(Topic))
+
+/** What a `container-updated` frame says changed about its container. A listener filters on it; the container's state is read from the frame. */
+export const ContainerChange = Object.freeze({
+  CONTENT: 'content',
+  STATE: 'state',
+  META: 'meta',
+  LOCATION: 'location',
+})
+/** @typedef {typeof ContainerChange[keyof typeof ContainerChange]} ContainerChangeWord */
 
 /** Text-service producers. A `feature-control` frame names one; a `text-marks` push carries the one that found them. */
 export const Feature = Object.freeze({

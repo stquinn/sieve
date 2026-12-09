@@ -70,6 +70,9 @@ export class SieveTab {
   /** @type {Array<(ev: import('../lens/abstract-surface.js').SurfaceStats) => void>} */
   #statsListeners = []
 
+  /** @type {Array<(held: boolean) => void>} */
+  #heldEditsListeners = []
+
   /**
    * @param {string} uuid — the container's uuid
    * @param {string} [kind] — the container's kind, as the server stated it
@@ -171,7 +174,32 @@ export class SieveTab {
       if (e.type === 'mode-changed') this.#mode = e.mode
       else if (e.type === 'presenting-changed') this.#presenting = e.presenting
       else if (e.type === 'stats') this.#notifyStatsListeners(e)
+      else if (/** @type {any} */ (e).type === 'held-edits') this.#notifyHeldEdits()
     })
+  }
+
+  /**
+   * Whether the attached editor holds an edit it has not handed to the
+   * container; false with no editor attached.
+   * @returns {boolean}
+   */
+  get holdsEdits() { return !!this.#editor && this.#editor.holdsEdits }
+
+  /**
+   * Registers a listener called with holdsEdits each time it may have changed.
+   * @param {(held: boolean) => void} fn
+   * @returns {() => void} unsubscribe
+   */
+  onHeldEdits(fn) {
+    this.#heldEditsListeners.push(fn)
+    return () => { this.#heldEditsListeners = this.#heldEditsListeners.filter((l) => l !== fn) }
+  }
+
+  #notifyHeldEdits() {
+    const held = this.holdsEdits
+    for (const fn of this.#heldEditsListeners) {
+      try { fn(held) } catch (e) { console.error('[tab] held-edits listener threw', e) }
+    }
   }
 
   /**
@@ -216,7 +244,9 @@ export class SieveTab {
    */
   detachEditor() {
     if (this.#unsubEditor) { this.#unsubEditor(); this.#unsubEditor = null }
+    const held = this.holdsEdits
     this.#editor = null
+    if (held) this.#notifyHeldEdits()
   }
 }
 

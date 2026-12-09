@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"sieve/store"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,9 @@ type DocumentMeta interface {
 
 	// Version is read-only — the Store stamps it on every Save.
 	Version() int
+	// ContentHash is read-only: the Store's hash of the body it holds, which
+	// HashContent of the same bytes equals.
+	ContentHash() string
 
 	FocusCount() int
 	SetFocusCount(v int)
@@ -112,6 +116,7 @@ func (d *documentMeta) set(key, value string) {
 
 func (d *documentMeta) Status() string         { return d.m["status"] }
 func (d *documentMeta) Version() int           { return metaInt(d.m, "version") }
+func (d *documentMeta) ContentHash() string    { return d.m[store.MetaKeyContentHash] }
 func (d *documentMeta) Created() time.Time     { return metaTime(d.m, "created") }
 func (d *documentMeta) Modified() time.Time    { return metaTime(d.m, "modified") }
 func (d *documentMeta) All() map[string]string { return d.m }
@@ -286,3 +291,7 @@ func metaTime(m map[string]string, key string) time.Time {
 	t, _ := time.ParseInLocation("2006-01-02T15:04:05", m[key], time.Local)
 	return t
 }
+
+// HashContent is the hash the Store stamps for a body of these bytes: what a
+// DocumentMeta's ContentHash is compared with.
+func HashContent(body []byte) string { return store.HashContent(body) }

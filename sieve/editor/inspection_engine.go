@@ -112,9 +112,8 @@ var ErrUnknownFeature = errors.New("no inspector is registered for that feature"
 var ErrFeatureScope = errors.New("that feature is not controlled from this channel")
 
 // TextMarksNotifier hears one feature's marks for a container. It is an
-// interface here for the reason ContainerSavedNotifier is: the thing that pushes
-// lives in requesthandlers, far above this package in the DAG, so this package
-// may only name the port.
+// interface here because the thing that pushes lives in requesthandlers, far
+// above this package in the DAG, so this package may only name the port.
 //
 // complete says the blocks are the feature's whole result for the container, in
 // reading order, replacing everything the listener holds for the feature. When

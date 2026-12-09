@@ -164,6 +164,9 @@ func (fs *FileStore) scanFolderNode(cat store.Category, dirKey string) (*fileFol
 // goes through the cache, so the cost is paid once per List call.
 func (fs *FileStore) buildDocStorable(cat store.Category, key string, dm *docMeta) store.Storable {
 	body, _ := os.ReadFile(fs.contentPath(cat, key, dm.UUID, dm.Type))
+	// The body read is what is stored, whoever wrote it: a file changed behind
+	// the store's back leaves the hash its .meta was stamped with stale.
+	dm.ContentHash = store.HashContent(body)
 	versions := fs.loadVersions(dm.UUID, dm.Type, cat, key)
 	owns := fs.scanDocAssets(cat, key, dm.UUID, dm.Type)
 

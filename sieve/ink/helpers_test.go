@@ -233,10 +233,12 @@ func (h *heardLifecycle) OnBlockCreated(_, kind, blockID string, _ map[string]in
 	h.add(fmt.Sprint("created ", kind, " ", blockID, " ", index))
 }
 
-func (h *heardLifecycle) ContainerSaved(string, domain.ContainerKind, int) {}
-func (h *heardLifecycle) ContainerDeleted(string, domain.ContainerKind)    {}
+func (h *heardLifecycle) ContainerDeleted(string, domain.ContainerKind) {}
 
-func (h *heardLifecycle) ContainerUpdated(uuid string, _ bool) {
+func (h *heardLifecycle) ContainerUpdated(uuid string, change domain.ContainerChange, _ bool) {
+	if change == domain.ChangeState {
+		return
+	}
 	nb, err := h.notebooks.Load(uuid)
 	if err != nil {
 		h.add("own " + err.Error())

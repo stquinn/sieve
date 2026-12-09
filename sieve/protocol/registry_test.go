@@ -37,7 +37,7 @@ func TestRegistry_HoldsTheWholeVocabulary(t *testing.T) {
 		}},
 		{ChannelWorkspace, Outbound, []string{
 			"pong", "command-result", "mention-result", "mention-resolved",
-			"invalidate", "jobs-changed", "container-deleted", "container-saved", "container-updated", "ink-draw-page", "draft-pasted",
+			"invalidate", "jobs-changed", "container-deleted", "container-updated", "ink-draw-page", "draft-pasted",
 		}},
 	}
 

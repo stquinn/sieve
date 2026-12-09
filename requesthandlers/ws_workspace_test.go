@@ -257,4 +257,5 @@ func (b *WorkspaceBroadcast) hearContainers(sp *sieve.ServiceProvider) {
 	sp.Chats.SetEvents(b)
 	sp.Notebooks.SetEvents(b)
 	sp.Containers.SetEvents(b)
+	sp.Editor.SetContainerEvents(b)
 }
