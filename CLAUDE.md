@@ -70,11 +70,11 @@ Prefer the `language-server` MCP tools (`references`, `definition`, `diagnostics
 The dev env is a nix flake: run everything as `nix develop -c <cmd>`. The flake's `wails` wrapper adds `-tags webkit2_41`.
 
 ```bash
-wails dev        # hot-reload
-wails build      # production binary
-go build ./...   # compile check — no npm step required
-nix develop -c env CGO_ENABLED=0 go test ./...            # CGO_ENABLED=0 must be set INSIDE the shell
-nix develop -c env CGO_ENABLED=0 go generate ./sieve/protocol   # after any wire change
+wails dev    # hot-reload
+wails build  # production binary
+go build ./...  # compile check, no npm step
+nix develop -c env CGO_ENABLED=0 go test ./...  # CGO_ENABLED=0 must be set INSIDE the shell
+nix develop -c env CGO_ENABLED=0 go generate ./sieve/protocol  # after a wire change
 ```
 
 - `frontend/src/static/tailwind.css` is committed and Tailwind scans the JS too: commit the regenerated file with the change that caused it.
@@ -92,7 +92,8 @@ nix develop -c env CGO_ENABLED=0 go generate ./sieve/protocol   # after any wire
 
 - **JS is written with the same OOP discipline as Go.** "Vanilla JS" is a LANGUAGE choice — plain JavaScript, no React/JSX/TypeScript; build steps (esbuild, tailwind) and libraries are fine. It is never an excuse for loose function bags: new JS is real ES classes with constructors and `#private` fields; shared values are `Object.freeze`d; public contracts carry JSDoc types checkable via `// @ts-check`. No new IIFE namespace bags, no state as module-scope `var`s, no `window.*` buses — the existing ones are quarantined debt (TECH-DEBT X-C), not precedent. Idioms + enforcement: `docs/how-to-idiomatic-js.md`.
 - **No loose/free functions (OOP cohesion).** Behaviour belongs as a **method on the type or service that owns its data**, not a package-level `func` — in Go and in JS. A function being pure or easier to test is not a licence to float it. If it genuinely has no owning type, attach it to a Utilities service. Data mutations live with the data (block ops + snapshots are `ShadowDocument` methods; serialize/deserialize are `BlockProcessor`/`DocumentCodec` methods). Known backlog: `block/`'s codec/parser free funcs and the `ai/eval` helpers — attach them to their owning type as opportunity allows.
-- **Test code is production code.** DRY, refactored, DELETED when superseded. An implementing agent only ever ADDS tests, so: EXTEND the suite file that already covers the area — a parallel file cloning its scaffolding is the failure mode; table-drive per-kind/per-case variants; a NEW test file only for a genuinely new unit; shared scaffolding goes in the area's test helper, never copied; a contract change that deletes no tests is suspect. Briefs to implementing agents must carry these rules and require reporting which existing tests were leveraged or updated and why any new file exists.
+- **Test code is production code.** DRY, refactored, DELETED when superseded. An implementing agent only ever ADDS tests, so: EXTEND the suite file that covers the area (a parallel file cloning its scaffolding is the failure mode); table-drive per-kind/per-case; a NEW test file only for a new unit; shared scaffolding goes in the area's test helper, never copied; a contract change that deletes no tests is suspect. Agent briefs carry these rules and require a report of which tests changed and why any new file exists.
+- **Tests are deterministic.** Timers and goroutines are tested in a `synctest` bubble, never on the wall clock; behaviour on its owning service, not a socket. `docs/how-to-test-concurrent-code.md`.
 - **Tests live with the type they exercise.** A test that touches a type's internals (`Attrs`, unexported methods, the mutex) is white-box and belongs **in that type's package**. Cross-package tests use the public method API only — never add a construction seam to poke across a package boundary. Editor-mechanic tests use a **FakeBlock**; only prose-*specific* tests need the real `ProseProcessor`.
 - **Comments: source code is source code.** A doc comment is a straight **definition and explanation of what you are looking at**: what it is, what it does, what it requires of a caller, what it guarantees.
   - **The line is DEFINING versus NARRATING, not long versus short.** Prose that DEFINES is valid at any length (`sieve/domain/address.go`'s type godoc runs to twenty lines). Prose that NARRATES — how we got here, what was rejected, what it used to be called, which issue moved it — is invalid at any length.
