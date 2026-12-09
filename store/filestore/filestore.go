@@ -88,6 +88,12 @@ type FileStore struct {
 
 	indexMu   sync.RWMutex
 	uuidIndex map[string]store.Storable // uuid → cached Storable
+	// indexClock counts the store's own writes to uuidIndex, and writtenAt is
+	// the count at its last write of each uuid, a removal included. Together
+	// they let a read from disk tell that a write of its uuid was indexed after
+	// the read began (indexRead).
+	indexClock readMark
+	writtenAt  map[string]readMark
 
 	categoryMu sync.RWMutex
 	categories map[string]store.Category // Category.Key → the category as PrepareCategory declared it
@@ -106,6 +112,7 @@ func NewFileStore(root, hostname string) (*FileStore, error) {
 		hostname:    hostname,
 		maxVersions: 200,
 		uuidIndex:   make(map[string]store.Storable),
+		writtenAt:   make(map[string]readMark),
 		categories:  make(map[string]store.Category),
 	}
 	if err := fs.ensureStoreMarker(); err != nil {
@@ -381,6 +388,7 @@ func (fs *FileStore) Load(cat store.Category, key string) (store.Storable, error
 // Unlike Load it never resolves key as a uuid, so it reads the new location of a
 // directory named by its uuid while the index still holds the old one.
 func (fs *FileStore) loadAt(cat store.Category, key string) (store.Storable, error) {
+	since := fs.reading()
 	if cat.MetaEnabled {
 		key = strings.TrimSuffix(key, ".md")
 	}
@@ -445,8 +453,7 @@ func (fs *FileStore) loadAt(cat store.Category, key string) (store.Storable, err
 		meta:        docMetaToMap(dm),
 		owns:        owns,
 	}
-	fs.indexSet(dm.UUID, s)
-	return s, nil
+	return fs.indexRead(dm.UUID, s, since), nil
 }
 
 func (fs *FileStore) LoadAsset(cat store.Category, uuid string, assetKey string) (store.AssetStorable, error) {
@@ -495,7 +502,7 @@ func (fs *FileStore) DeleteAsset(cat store.Category, uuid string, assetKey strin
 	if err := os.Remove(filepath.Join(fs.docDir(cat, key), assetKey)); err != nil {
 		return fmt.Errorf("filestore: delete asset %s: %w", assetKey, err)
 	}
-	if _, err := fs.Load(cat, key); err != nil {
+	if _, err := fs.loadWritten(cat, key); err != nil {
 		return fmt.Errorf("filestore: DeleteAsset: reload %s: %w", uuid, err)
 	}
 	return nil
@@ -548,7 +555,7 @@ func (fs *FileStore) Move(s store.Storable, to store.Category) (store.Storable, 
 		return nil, fmt.Errorf("filestore: Move %s: %w", s.Key(), err)
 	}
 
-	return fs.loadAt(to, path) // loadAt updates the cache with the new location.
+	return fs.loadWritten(to, path)
 }
 
 // Reparent moves s under folder by directory rename.
@@ -713,20 +720,71 @@ func (fs *FileStore) rootRelative(abs string) string {
 
 // ── UUID index ────────────────────────────────────────────────────────────────
 
-// indexSet stores s under its UUID. Overwrites any existing entry so the cache
-// always reflects the most recently written Storable (newest version, updated
-// meta). No-op when uuid is empty or s is nil.
+// readMark is a point in the store's own writes to the index, taken by a read
+// from disk before it reads anything (reading) and handed back when it indexes
+// what it read (indexRead).
+type readMark uint64
+
+// indexSet stores s under its UUID as what the store itself has just written,
+// replacing any entry. A read from disk that began before this call does not
+// replace it (indexRead). No-op when uuid is empty or s is nil.
 func (fs *FileStore) indexSet(uuid string, s store.Storable) {
 	if uuid == "" || s == nil {
 		return
 	}
 	fs.indexMu.Lock()
+	fs.indexClock++
+	fs.writtenAt[uuid] = fs.indexClock
 	fs.uuidIndex[uuid] = s
 	fs.indexMu.Unlock()
 }
 
+// reading is the mark a read from disk takes before it reads anything of what
+// it will index.
+func (fs *FileStore) reading() readMark {
+	fs.indexMu.RLock()
+	defer fs.indexMu.RUnlock()
+	return fs.indexClock
+}
+
+// indexRead stores s, read from disk since the mark was taken, under its UUID,
+// and returns what the index then holds for it. When the store wrote that uuid
+// after the mark, the read may be of the files as they stood before the write:
+// the index keeps what was written and that is returned in place of s, or s
+// itself when the write was a removal.
+func (fs *FileStore) indexRead(uuid string, s store.Storable, since readMark) store.Storable {
+	if uuid == "" || s == nil {
+		return s
+	}
+	fs.indexMu.Lock()
+	defer fs.indexMu.Unlock()
+	if fs.writtenAt[uuid] > since {
+		if held, ok := fs.uuidIndex[uuid]; ok {
+			return held
+		}
+		return s
+	}
+	fs.uuidIndex[uuid] = s
+	return s
+}
+
+// loadWritten loads the storable at key after the store itself changed its
+// files, and indexes it as that write.
+func (fs *FileStore) loadWritten(cat store.Category, key string) (store.Storable, error) {
+	s, err := fs.loadAt(cat, key)
+	if err != nil {
+		return nil, err
+	}
+	if ms, ok := s.(*fileMetaStorable); ok {
+		fs.indexSet(ms.Key(), ms)
+	}
+	return s, nil
+}
+
 func (fs *FileStore) indexDel(uuid string) {
 	fs.indexMu.Lock()
+	fs.indexClock++
+	fs.writtenAt[uuid] = fs.indexClock
 	delete(fs.uuidIndex, uuid)
 	fs.indexMu.Unlock()
 }
@@ -741,7 +799,9 @@ func (fs *FileStore) ForgetUUIDs(uuids []string) {
 		return
 	}
 	fs.indexMu.Lock()
+	fs.indexClock++
 	for _, uuid := range uuids {
+		fs.writtenAt[uuid] = fs.indexClock
 		delete(fs.uuidIndex, uuid)
 	}
 	fs.indexMu.Unlock()
@@ -833,6 +893,7 @@ func (fs *FileStore) walkIndexDir(dir string) {
 		}
 		subDir := filepath.Join(dir, e.Name())
 		metaPath := filepath.Join(subDir, ".meta")
+		since := fs.reading()
 		dm, err := readMetaJSONFromPath(metaPath)
 		if err != nil {
 			// No .meta or unparseable — recurse in case it's a category or
@@ -844,7 +905,7 @@ func (fs *FileStore) walkIndexDir(dir string) {
 			if cat, dk, ok := fs.locate(subDir); ok {
 				switch {
 				case fs.holdsContent(dm.Type):
-					fs.buildDocStorable(cat, dk, dm) // registers in index
+					fs.buildDocStorable(cat, dk, dm, since)
 				case dm.Type == store.TypeFolder:
 					if folder, err := fs.scanFolder(cat, dk); err == nil {
 						fs.indexSet(dm.UUID, folder)
@@ -1119,7 +1180,7 @@ func (fs *FileStore) renameKey(s store.Storable, newKey string) (store.Storable,
 
 	}
 
-	return fs.Load(s.Category(), newKey) // Load updates the cache with the new key.
+	return fs.loadWritten(s.Category(), newKey)
 }
 
 // ── Key generation ─────────────────────────────────────────────────────────────

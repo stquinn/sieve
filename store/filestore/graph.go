@@ -55,11 +55,12 @@ func (fs *FileStore) scanCategory(cat store.Category, prefix string) ([]store.St
 			}
 			results = append(results, folder)
 		case fs.holdsContent(metaType):
+			since := fs.reading()
 			dm, err := readMetaJSONFromPath(metaPath)
 			if err != nil {
 				continue
 			}
-			s := fs.buildDocStorable(cat, name, dm)
+			s := fs.buildDocStorable(cat, name, dm, since)
 			if s != nil {
 				results = append(results, s)
 			}
@@ -87,11 +88,12 @@ func (fs *FileStore) scanShelf(cat store.Category, shelf, prefix string) []store
 			continue
 		}
 		key := shelf + "/" + name
+		since := fs.reading()
 		dm, err := readMetaJSONFromPath(fs.metaPath(cat, key))
 		if err != nil || dm.Type != store.TypeBlock {
 			continue
 		}
-		if s := fs.buildDocStorable(cat, key, dm); s != nil {
+		if s := fs.buildDocStorable(cat, key, dm, since); s != nil {
 			blocks = append(blocks, s)
 		}
 	}
@@ -131,11 +133,12 @@ func (fs *FileStore) scanFolderNode(cat store.Category, dirKey string) (*fileFol
 
 		switch {
 		case fs.holdsContent(metaType):
+			since := fs.reading()
 			dm, err := readMetaJSONFromPath(childMetaPath)
 			if err != nil {
 				continue
 			}
-			s := fs.buildDocStorable(cat, childKey, dm)
+			s := fs.buildDocStorable(cat, childKey, dm, since)
 			if s != nil {
 				owns = append(owns, s)
 			}
@@ -161,8 +164,10 @@ func (fs *FileStore) scanFolderNode(cat store.Category, dirKey string) (*fileFol
 
 // buildDocStorable constructs a fileMetaStorable from a pre-read docMeta and
 // registers it in the UUID index. Versions are always loaded — every access
-// goes through the cache, so the cost is paid once per List call.
-func (fs *FileStore) buildDocStorable(cat store.Category, key string, dm *docMeta) store.Storable {
+// goes through the cache, so the cost is paid once per List call. since is the
+// mark the caller took before it read dm, and what is returned is what the
+// index then holds (indexRead).
+func (fs *FileStore) buildDocStorable(cat store.Category, key string, dm *docMeta, since readMark) store.Storable {
 	body, _ := os.ReadFile(fs.contentPath(cat, key, dm.UUID, dm.Type))
 	// The body read is what is stored, whoever wrote it: a file changed behind
 	// the store's back leaves the hash its .meta was stamped with stale.
@@ -184,8 +189,7 @@ func (fs *FileStore) buildDocStorable(cat store.Category, key string, dm *docMet
 		meta:        docMetaToMap(dm),
 		owns:        owns,
 	}
-	fs.indexSet(dm.UUID, s)
-	return s
+	return fs.indexRead(dm.UUID, s, since)
 }
 
 // scanDocAssets scans a document directory for co-located asset files and

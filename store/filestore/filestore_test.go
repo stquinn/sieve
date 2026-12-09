@@ -568,6 +568,75 @@ func TestSaveMetaKeepsOwnedAssets(t *testing.T) {
 	}
 }
 
+// A read from disk that overlaps a write never leaves the index holding the
+// storable as it stood before that write: what LoadByUUID answers after a write
+// is that write, whichever read was running.
+func TestAReadDuringAWriteNeverPutsBackTheOlderStorable(t *testing.T) {
+	readers := map[string]func(fs *filestore.FileStore, uuid string){
+		"Load": func(fs *filestore.FileStore, uuid string) { _, _ = fs.Load(testChats, uuid) },
+		"List": func(fs *filestore.FileStore, _ string) { _, _ = fs.List(testChats, "") },
+	}
+	writers := map[string]func(fs *filestore.FileStore, ms store.MetaStorable, i int) error{
+		"Save": func(fs *filestore.FileStore, ms store.MetaStorable, i int) error {
+			ms.SetBody([]byte(strconv.Itoa(i)))
+			_, err := fs.Save(ms)
+			return err
+		},
+		"SaveMeta": func(fs *filestore.FileStore, ms store.MetaStorable, i int) error {
+			m := cloneMeta(ms.Meta())
+			m["focus_count"] = strconv.Itoa(i)
+			ms.SetMeta(m)
+			_, err := fs.SaveMeta(ms)
+			return err
+		},
+	}
+	wrote := func(ms store.MetaStorable) string { return string(ms.Body()) + "/" + ms.Meta()["focus_count"] }
+	for readerName, read := range readers {
+		for writerName, write := range writers {
+			t.Run(readerName+" during "+writerName, func(t *testing.T) {
+				fs := newTestStore(t)
+				uuid := mustCreateTyped(t, fs, testChats, "busy", store.TypeChat, []byte("0")).Key()
+				stop := make(chan struct{})
+				var wg sync.WaitGroup
+				for range 4 {
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						for {
+							select {
+							case <-stop:
+								return
+							default:
+								read(fs, uuid)
+							}
+						}
+					}()
+				}
+				defer func() { close(stop); wg.Wait() }()
+				last := ""
+				for i := 1; i <= 1000; i++ {
+					held, err := fs.LoadByUUID(uuid)
+					if err != nil {
+						t.Fatalf("LoadByUUID before write %d: %v", i, err)
+					}
+					ms := held.(store.MetaStorable)
+					if last != "" && wrote(ms) != last {
+						t.Fatalf("before write %d the store answers %q, and the last write was %q", i, wrote(ms), last)
+					}
+					if err := write(fs, ms, i); err != nil {
+						t.Fatalf("write %d: %v", i, err)
+					}
+					after, err := fs.LoadByUUID(uuid)
+					if err != nil {
+						t.Fatalf("LoadByUUID after write %d: %v", i, err)
+					}
+					last = wrote(after.(store.MetaStorable))
+				}
+			})
+		}
+	}
+}
+
 func TestSaveMetaDoesNotBumpVersion(t *testing.T) {
 	fs := newTestStore(t)
 	s := mustCreate(t, fs, testWorkingCopy, "buf", nil)

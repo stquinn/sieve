@@ -57,6 +57,7 @@ func (fs *FileStore) changeIn(dir, name string) []store.Change {
 		return nil
 	}
 	for d, rel := dir, name; fs.inside(d); d, rel = filepath.Dir(d), filepath.Join(filepath.Base(d), rel) {
+		since := fs.reading()
 		dm, err := readMetaJSONFromPath(filepath.Join(d, ".meta"))
 		if err != nil {
 			continue
@@ -70,14 +71,15 @@ func (fs *FileStore) changeIn(dir, name string) []store.Change {
 		if !fs.holdsContent(dm.Type) || dm.UUID == "" {
 			return nil
 		}
-		return fs.changeOf(d, dm, rel)
+		return fs.changeOf(d, dm, rel, since)
 	}
 	return nil
 }
 
 // changeOf is what rel, a path relative to the directory d of the container dm
-// describes ("" for d itself), changing is.
-func (fs *FileStore) changeOf(d string, dm *docMeta, rel string) []store.Change {
+// describes ("" for d itself), changing is. since is the mark taken before dm
+// was read.
+func (fs *FileStore) changeOf(d string, dm *docMeta, rel string, since readMark) []store.Change {
 	if strings.HasPrefix(rel, ".") && rel != ".meta" {
 		return nil
 	}
@@ -86,7 +88,7 @@ func (fs *FileStore) changeOf(d string, dm *docMeta, rel string) []store.Change 
 		if !ok {
 			return nil
 		}
-		fs.buildDocStorable(cat, dk, dm)
+		fs.buildDocStorable(cat, dk, dm, since)
 		return []store.Change{{UUID: dm.UUID, Part: store.ChangedCreated}}
 	}
 	switch rel {
