@@ -546,6 +546,11 @@ func (es *EditorService) hold(uuid string, person bool) (*heldSession, bool, err
 	h.take(person)
 	es.sessions[uuid] = h
 	es.mu.Unlock()
+	// A session that opens owing a save, its write on opening having failed,
+	// says so now that asking finds it.
+	if s.owesSave() {
+		es.tellChanged(uuid, domain.ChangeContent)
+	}
 	return h, true, nil
 }
 

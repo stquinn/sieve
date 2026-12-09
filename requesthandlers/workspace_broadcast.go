@@ -222,22 +222,22 @@ func (b *WorkspaceBroadcast) updatedFrame(uuid string, change domain.ContainerCh
 	return protocol.NewContainerUpdatedFrame(c, change, b.containers.OwesSave(uuid), created), true
 }
 
-// editedFrames is a container-updated frame for every container a save is owed
-// now: what a socket that has just connected is told, since it heard none of the
-// frames that said so.
-func (b *WorkspaceBroadcast) editedFrames() []protocol.ContainerUpdatedFrame {
+// tellEdited writes a container-updated frame for every container a save is
+// owed now: what a socket that has just connected is told, since it heard none
+// of the frames that said so. The frames are written as they are composed, in
+// turn with ContainerUpdated, so none of them follows a newer frame for its
+// container.
+func (b *WorkspaceBroadcast) tellEdited(write func(v any)) {
 	if b.containers == nil {
-		return nil
+		return
 	}
 	b.updatedMu.Lock()
 	defer b.updatedMu.Unlock()
-	var frames []protocol.ContainerUpdatedFrame
 	for _, uuid := range b.containers.Owing() {
 		if frame, ok := b.updatedFrame(uuid, domain.ChangeContent, false); ok {
-			frames = append(frames, frame)
+			write(frame)
 		}
 	}
-	return frames
 }
 
 // jobsFrame composes the current snapshot. It is the ONE composition, so the

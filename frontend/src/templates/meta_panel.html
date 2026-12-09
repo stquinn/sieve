@@ -1,6 +1,6 @@
 {{define "meta_panel.html"}}
 <div class="flex flex-col h-full overflow-hidden" data-active-tab="{{.Tab}}">
-  {{/* The container shown refetches the panel when its .meta changes, and, when it is no document, when its content is saved. */}}
+  {{/* The container shown refetches the panel on every change to it but an edit not yet saved. */}}
   {{if and .UUID (not .IsPrompt)}}<div hidden data-meta-refresh hx-get="/ui/views/meta?uuid={{.UUID | urlenc}}&tab={{.Tab}}" hx-trigger="sieve:container-updated[detail.uuid=='{{.UUID}}'&&detail.change!='content'] from:document" hx-target="#htmx-meta-panel" hx-swap="innerHTML"></div>{{end}}
 
   {{/* Tab header */}}

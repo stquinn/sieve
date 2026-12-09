@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -401,6 +402,45 @@ func TestWorkspaceBroadcast_ASocketThatConnectsIsToldWhatIsEdited(t *testing.T) 
 	frames, _ := r.heard(r.dial(), append(edited, clean...), 1)
 	if want := []string{"content buffer edited"}; !slices.Equal(frames, want) {
 		t.Errorf("a socket that connected heard %q, want %q", frames, want)
+	}
+}
+
+// A save is told at the version it wrote, as owing nothing: what a client waiting for its save to
+// land compares with the version it knew.
+func TestWorkspaceBroadcast_ASaveIsToldAtTheVersionItWrote(t *testing.T) {
+	srv, sp := newItemServer(t)
+	r := wsWriteRig{t: t, srv: srv, sp: sp}
+	uuid := r.buffer()[0]
+	r.edit(uuid)
+	before, err := sp.Documents.LoadByUUID(uuid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := r.dial()
+	r.edit(uuid, "kitchen units")
+	if err := sp.Editor.Flush(uuid); err != nil {
+		t.Fatal(err)
+	}
+	after, err := sp.Documents.LoadByUUID(uuid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Version() <= before.Version() {
+		t.Fatalf("the save moved the version from %d to %d", before.Version(), after.Version())
+	}
+
+	_ = workspace.SetReadDeadline(time.Now().Add(2 * time.Second))
+	for {
+		var frame protocol.ContainerUpdatedFrame
+		if _, raw, err := workspace.ReadMessage(); err != nil {
+			t.Fatal("no state frame was heard for the save")
+		} else if json.Unmarshal(raw, &frame) != nil || frame.Type != protocol.TypeContainerUpdated || frame.UUID != uuid || frame.Change != string(domain.ChangeState) {
+			continue
+		}
+		if got, want := frame.Meta["version"], strconv.Itoa(after.Version()); got != want || frame.Edited {
+			t.Errorf("the save was told at version %q, edited %v; want %q, false", got, frame.Edited, want)
+		}
+		return
 	}
 }
 

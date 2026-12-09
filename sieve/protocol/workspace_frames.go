@@ -275,8 +275,9 @@ func NewContainerDeletedFrame(uuid string, kind domain.ContainerKind) ContainerD
 // whether the frame concerns it: a view listing containers refetches on the
 // changes it shows. It is never where the container's state is read from.
 //
-//   - content: the session holding the container open has content no save has
-//     written. Sent when that begins, not for every edit that follows.
+//   - content: an edit in the session holding the container open changed
+//     whether a save is owed it. Sent when one comes to be owed and when edits
+//     are taken back to what is stored, not for every edit between.
 //   - state: the container's content was written, at the version its .meta now
 //     carries, or a save it was owed found nothing to write.
 //   - meta: its .meta alone was written — it was made or renamed, or what it is

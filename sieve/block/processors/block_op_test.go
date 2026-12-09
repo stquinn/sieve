@@ -379,3 +379,36 @@ func TestShadowDocument_AStatementOfWhatItHoldsOwesNoSave(t *testing.T) {
 		t.Errorf("heard whether the document owes a save change %d times, want once", heard)
 	}
 }
+
+// Whether a save is owed is asked of the document as it is, so a change made
+// by a job, which no lens states, is owed a save, and the save of it leaves
+// nothing owed.
+func TestShadowDocument_AChangeNoLensStatedIsOwedASaveUntilItIsWritten(t *testing.T) {
+	shadow := block.NewShadow("test-uuid", "A paragraph.\n", block.NewDocumentCodec(block.GlobalRegistry()), time.Hour, func() {})
+	t.Cleanup(shadow.StopDebounce)
+	save := func() {
+		ticket := shadow.BeginSave()
+		shadow.SaveWritten(ticket, domain.HashContent([]byte(ticket.Content)))
+	}
+	save()
+	held := shadow.SnapshotBlocks()[0]
+
+	for _, tc := range []struct {
+		name   string
+		change func()
+	}{
+		{"an attr patched", func() {
+			shadow.PatchBlock(domain.SieveBlock{ID: held.ID, Kind: held.Kind, Attrs: map[string]interface{}{"content": "Another paragraph."}})
+		}},
+		{"an attr deleted", func() { shadow.DeleteBlockAttr(held.ID, "content") }},
+	} {
+		tc.change()
+		if !shadow.OwesSave() {
+			t.Errorf("%s: the document owes no save for %q", tc.name, shadow.ContentForSave())
+		}
+		save()
+		if shadow.OwesSave() {
+			t.Errorf("%s: the document owes a save after the save that wrote it", tc.name)
+		}
+	}
+}

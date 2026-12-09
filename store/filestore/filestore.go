@@ -353,6 +353,8 @@ func (fs *FileStore) SaveMeta(s store.MetaStorable) (store.MetaStorable, error) 
 		contentType: ms.contentType,
 		meta:        docMetaToMap(newDM),
 	}
+	// What is handed back answers the hash of the body, as a load does.
+	saved.meta[store.MetaKeyContentHash] = store.HashContent(ms.Body())
 	fs.indexSet(ms.Key(), saved)
 	return saved, nil
 }

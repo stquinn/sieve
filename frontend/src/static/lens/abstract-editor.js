@@ -1175,15 +1175,14 @@ export class AbstractEditor extends Lens {
 
   /**
    * Saves, and resolves when the save LANDS — a `container-updated` saying this
-   * uuid is stored at a newer version or is owed no save, not the request that
-   * provoked it. Needed by work performed ELSEWHERE on what
+   * uuid is stored at a newer version, not the request that provoked it. Needed by work performed ELSEWHERE on what
    * is on disk: frames on two sockets have no order between them, so "I sent a
    * flush" is not "the bytes are down".
    *
    * "Lands" means a version NEWER than the one this editor already knew. A uuid
    * match alone is not enough: a debounce write already in flight would settle the
    * wait against bytes that exclude these edits. A save that found nothing to
-   * write moves no version, and says only that nothing is owed.
+   * write moves no version, and the wait for it runs out at graceMs.
    *
    * Always RESOLVES, never rejects.
    * @param {number} [graceMs] how long to wait for the fact before giving up on it
@@ -1201,7 +1200,7 @@ export class AbstractEditor extends Lens {
       const heard = (e) => {
         const detail = /** @type {CustomEvent} */ (e).detail
         if (!detail || detail.uuid !== this.#uuid) return
-        if (this.#versionOf(detail) > knownVersion || detail.edited === false) finish()
+        if (this.#versionOf(detail) > knownVersion) finish()
       }
       timer = setTimeout(finish, graceMs)
       document.addEventListener('sieve:container-updated', heard)

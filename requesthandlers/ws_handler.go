@@ -529,9 +529,7 @@ func (h *WsHandler) handleWorkspaceWS(w http.ResponseWriter, r *http.Request) {
 	// last transition would otherwise show an empty status bar until the next.
 	ch.write(h.broadcast.jobsFrame())
 	// Which containers are edited is pushed the same way, for the same reason.
-	for _, frame := range h.broadcast.editedFrames() {
-		ch.write(frame)
-	}
+	h.broadcast.tellEdited(ch.write)
 
 	h.readLoop(conn, protocol.ChannelWorkspace, h.workspaceFrames, ch, "")
 }

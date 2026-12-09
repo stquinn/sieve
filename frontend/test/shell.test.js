@@ -2592,6 +2592,7 @@ describe('saveAndSettle — the wait for the save to LAND', () => {
     fire('settle-newer', 4, 'content', true) // its own edit reaching the server is no save
     fire('settle-newer', 4, 'meta', true)    // nor a rename while a save is still owed
     fire('settle-newer', 3, 'state', true)   // nor a write the document changed under
+    fire('settle-newer', 4, 'meta', false)   // nor word that nothing is owed: a save now being written reads so
     await Promise.resolve()
     expect(settled).toBe(false)
 
@@ -2623,17 +2624,6 @@ describe('saveAndSettle — the wait for the save to LAND', () => {
     // No timer is advanced, so only the listener can have settled this: had it
     // been registered after the ask, the fact would have been gone by then.
     await ed.saveAndSettle(60000)
-  })
-
-  it('settles on a save that found nothing to write: no version moves, and nothing is owed', async () => {
-    const ed = makeNote('settle-unchanged')
-    ed.seedVersion(4)
-    const waiting = live.size
-
-    const landed = ed.saveAndSettle(60000)
-    fire('settle-unchanged', 4, 'state', false)
-    await landed
-    expect(live.size).toBe(waiting)
   })
 })
 

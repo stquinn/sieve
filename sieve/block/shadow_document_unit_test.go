@@ -126,12 +126,13 @@ func TestShadowDocument_liveBlocksHookArmsTheDebounce(t *testing.T) {
 
 // A document owes a save from a change until a save that took the change is
 // written. A save being written counts as written unless the document changes
-// under it or it fails; EndSave says which of those its caller has to tell, and
-// onOwed is heard once each time the document starts owing.
+// under it or it fails; SaveWritten and SaveNotWritten say what their caller
+// has to tell, and onOwedChanged is heard each time a change to the document
+// changes whether a save is owed.
 func TestShadowDocument_OwesASaveUntilOneIsWritten(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		// during is what happens between BeginSave and EndSave.
+		// during is what happens between BeginSave and the save ending.
 		during       func(s *ShadowDocument)
 		written      bool
 		wantSettled  bool

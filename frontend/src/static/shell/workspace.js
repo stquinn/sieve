@@ -220,6 +220,7 @@ export class SieveWorkspace {
     if (!tab) {
       tab = new SieveTab(uuid, kind)
       this.#tabs.set(uuid, tab)
+      tab.onHeldEdits(() => this.#markEdited(uuid))
     }
     this.#setActiveTab(tab)
     return tab
@@ -855,14 +856,10 @@ export class SieveWorkspace {
     })
 
     // A tab is marked edited from the same two words the status bar reads: what
-    // the wire last said of its container, and for the active tab, that its lens
-    // still holds an edit. The strip is drawn again by the server, which marks
+    // the wire last said of its container, and that its lens still holds an edit
+    // (openTab hears each tab say so). The strip is drawn again by the server, which marks
     // nothing, so every settle marks it again.
     this.#saveStates.onChanged((uuid) => this.#markEdited(uuid))
-    this.onActiveTabChanged((tab) => {
-      if (this.#unsubHeldEdits) { this.#unsubHeldEdits(); this.#unsubHeldEdits = null }
-      if (tab) this.#unsubHeldEdits = tab.onHeldEdits(() => this.#markEdited(tab.uuid))
-    })
     const markAll = () => { for (const uuid of this.#tabLabels.shown()) this.#markEdited(uuid) }
     document.addEventListener('htmx:afterSettle', markAll)
     document.addEventListener('htmx:oobAfterSwap', markAll)
@@ -1128,9 +1125,6 @@ export class SieveWorkspace {
 
   /** @type {TabLabels} what each tab of the strip shows of its container */
   #tabLabels = new TabLabels(document)
-
-  /** @type {(() => void)|null} unsubscribe from the active tab's held-edits stream */
-  #unsubHeldEdits = null
 
   /** @type {SidebarView|null} keeps the sidebar's tree/search mode across invalidations */
   #sidebarView = null
