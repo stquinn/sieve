@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sieve/sieve/domain"
@@ -129,9 +130,6 @@ func TestKeepAndFile_WritesTheUserOwnedIntent(t *testing.T) {
 // with no document, and one naming a document that is gone. The refusal is the
 // command's own ERROR outcome — no job is ever submitted.
 func TestFilingCommands_RefuseAnInvocationWithNoLivingDocument(t *testing.T) {
-	docs := filingDocs(t)
-	filer := newRecordingFiler()
-
 	for _, refusal := range []struct {
 		name string
 		ctx  Context
@@ -141,21 +139,25 @@ func TestFilingCommands_RefuseAnInvocationWithNoLivingDocument(t *testing.T) {
 		{"unknown document", contextFor("not-a-uuid"), "not found"},
 	} {
 		t.Run(refusal.name, func(t *testing.T) {
-			r := testRegistry(t)
-			r.Register(NewFileCommand(filer, docs))
+			synctest.Test(t, func(t *testing.T) {
+				docs := filingDocs(t)
+				filer := newRecordingFiler()
+				r := testRegistry(t)
+				r.Register(NewFileCommand(filer, docs))
 
-			emit, ch := collector()
-			r.Dispatch("file", FamilyAI, "", refusal.ctx, "c-x", emit)
+				emit, ch := collector()
+				r.Dispatch("file", FamilyAI, "", refusal.ctx, "c-x", emit)
 
-			out := <-ch
-			if out.Status != StatusError || !strings.Contains(out.Err, refusal.want) {
-				t.Fatalf("outcome = %+v, want ERROR mentioning %q", out, refusal.want)
-			}
-			select {
-			case call := <-filer.calls:
-				t.Errorf("a refused invocation still filed: %q", call)
-			case <-time.After(200 * time.Millisecond):
-			}
+				out := <-ch
+				if out.Status != StatusError || !strings.Contains(out.Err, refusal.want) {
+					t.Fatalf("outcome = %+v, want ERROR mentioning %q", out, refusal.want)
+				}
+				select {
+				case call := <-filer.calls:
+					t.Errorf("a refused invocation still filed: %q", call)
+				case <-time.After(200 * time.Millisecond):
+				}
+			})
 		})
 	}
 }

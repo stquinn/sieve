@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"sieve/sieve/domain"
 	"sieve/sieve/ink/link"
@@ -291,43 +292,45 @@ func TestPageImages_ANewKeyReplacesThePagesImageBesideAnAppendingReplica(t *test
 // Requests for one page at one key wait on one drawing; one that gives up leaves the drawing to
 // the others.
 func TestPageImages_ConcurrentRequestsShareOneDrawing(t *testing.T) {
-	rig := newImagesRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
-	rig.drawer.hold = make(chan struct{})
-	gaveUp, giveUp := context.WithCancel(context.Background())
-	quit := make(chan error, 1)
-	go func() {
-		_, err := rig.images.Image(gaveUp, rig.uuid(), 0)
-		quit <- err
-	}()
-	keys := make(chan string, 6)
-	var wg sync.WaitGroup
-	for range 6 {
-		wg.Add(1)
+	synctest.Test(t, func(t *testing.T) {
+		rig := newImagesRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+		rig.drawer.hold = make(chan struct{})
+		gaveUp, giveUp := context.WithCancel(context.Background())
+		quit := make(chan error, 1)
 		go func() {
-			defer wg.Done()
-			img, err := rig.images.Image(context.Background(), rig.uuid(), 0)
-			if err != nil {
-				t.Error(err)
-			}
-			keys <- img.Key
+			_, err := rig.images.Image(gaveUp, rig.uuid(), 0)
+			quit <- err
 		}()
-	}
-	waitFor(t, func() bool { return len(rig.drawer.drawings()) == 1 })
-	giveUp()
-	if err := <-quit; !errors.Is(err, context.Canceled) {
-		t.Errorf("the request that gave up: %v", err)
-	}
-	close(rig.drawer.hold)
-	wg.Wait()
-	close(keys)
-	for key := range keys {
-		if key != rig.drawer.drawings()[0].Key {
-			t.Errorf("key %s", key)
+		keys := make(chan string, 6)
+		var wg sync.WaitGroup
+		for range 6 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				img, err := rig.images.Image(context.Background(), rig.uuid(), 0)
+				if err != nil {
+					t.Error(err)
+				}
+				keys <- img.Key
+			}()
 		}
-	}
-	if n := len(rig.drawer.drawings()); n != 1 {
-		t.Errorf("%d drawings", n)
-	}
+		waitFor(t, func() bool { return len(rig.drawer.drawings()) == 1 })
+		giveUp()
+		if err := <-quit; !errors.Is(err, context.Canceled) {
+			t.Errorf("the request that gave up: %v", err)
+		}
+		close(rig.drawer.hold)
+		wg.Wait()
+		close(keys)
+		for key := range keys {
+			if key != rig.drawer.drawings()[0].Key {
+				t.Errorf("key %s", key)
+			}
+		}
+		if n := len(rig.drawer.drawings()); n != 1 {
+			t.Errorf("%d drawings", n)
+		}
+	})
 }
 
 // What stops a page being drawn reaches the caller, and nothing is kept.

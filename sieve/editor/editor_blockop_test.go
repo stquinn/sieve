@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sieve/sieve/block"
@@ -78,66 +79,68 @@ func blockIDOfKind(t *testing.T, es *EditorService, uuid, kind string) string {
 // the retired block-update message had, now reached through the single block-op path.
 // A map-valued attr (a reference's cache) merges like any other.
 func TestHandleBlockOp_structuredUpdateMergesRunsOnChangeAndNotifies(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(&onChangeProbeProcessor{
-		testRunJobProcessor: testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "probe"}},
+	synctest.Test(t, func(t *testing.T) {
+		resetRegistry()
+		block.RegisterProcessor(&onChangeProbeProcessor{
+			testRunJobProcessor: testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "probe"}},
+		})
+
+		ds, st := newTestDocumentService(t)
+		es := newTestEditor(t, ds, st, 0)
+
+		var notified map[string]interface{}
+		notifyCalled := make(chan struct{}, 1)
+		es.SetLifecycleListener(&mockLifecycleListener{
+			onUpdated: func(_, _ string, attrs map[string]interface{}) {
+				notified = attrs
+				select {
+				case notifyCalled <- struct{}{}:
+				default:
+				}
+			},
+		})
+
+		doc, _ := ds.New()
+		doc.SetBody([]byte("```probe\nid: pb-1\nkeep: original\nstatus: COMPLETE\n```"))
+		doc, _ = ds.Save(doc)
+		uuid := doc.UUID()
+		if err := es.Open(uuid); err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+
+		probeID := blockIDOfKind(t, es, uuid, "probe")
+
+		// Partial patch — only `add` and `face`. `keep` must survive (merge, not replace).
+		if err := es.HandleBlockOp(uuid, block.BlockOp{
+			Type: "update-block", BlockID: probeID, Kind: "probe",
+			Attrs: map[string]interface{}{"add": "new", "face": map[string]interface{}{"summary": "x"}},
+		}); err != nil {
+			t.Fatalf("HandleBlockOp update: %v", err)
+		}
+
+		select {
+		case <-notifyCalled:
+		case <-time.After(2 * time.Second):
+			t.Fatal("update-block did not notify the client")
+		}
+
+		blk := frontendBlockByID(t, es, uuid, probeID)
+		if got, _ := blk.Attrs["keep"].(string); got != "original" {
+			t.Errorf("merge dropped existing attr: keep=%q (want \"original\")", got)
+		}
+		if got, _ := blk.Attrs["add"].(string); got != "new" {
+			t.Errorf("patch not applied: add=%q (want \"new\")", got)
+		}
+		if face, _ := blk.Attrs["face"].(map[string]interface{}); face["summary"] != "x" {
+			t.Errorf("map attr not merged: face=%v", blk.Attrs["face"])
+		}
+		if got, _ := blk.Attrs["onChangeRan"].(string); got != "yes" {
+			t.Errorf("processor.OnChange did not run: onChangeRan=%q", got)
+		}
+		if notified["add"] != "new" || notified["onChangeRan"] != "yes" {
+			t.Errorf("notify did not carry merged+OnChanged attrs: %v", notified)
+		}
 	})
-
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
-
-	var notified map[string]interface{}
-	notifyCalled := make(chan struct{}, 1)
-	es.SetLifecycleListener(&mockLifecycleListener{
-		onUpdated: func(_, _ string, attrs map[string]interface{}) {
-			notified = attrs
-			select {
-			case notifyCalled <- struct{}{}:
-			default:
-			}
-		},
-	})
-
-	doc, _ := ds.New()
-	doc.SetBody([]byte("```probe\nid: pb-1\nkeep: original\nstatus: COMPLETE\n```"))
-	doc, _ = ds.Save(doc)
-	uuid := doc.UUID()
-	if err := es.Open(uuid); err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-
-	probeID := blockIDOfKind(t, es, uuid, "probe")
-
-	// Partial patch — only `add` and `face`. `keep` must survive (merge, not replace).
-	if err := es.HandleBlockOp(uuid, block.BlockOp{
-		Type: "update-block", BlockID: probeID, Kind: "probe",
-		Attrs: map[string]interface{}{"add": "new", "face": map[string]interface{}{"summary": "x"}},
-	}); err != nil {
-		t.Fatalf("HandleBlockOp update: %v", err)
-	}
-
-	select {
-	case <-notifyCalled:
-	case <-time.After(2 * time.Second):
-		t.Fatal("update-block did not notify the client")
-	}
-
-	blk := frontendBlockByID(t, es, uuid, probeID)
-	if got, _ := blk.Attrs["keep"].(string); got != "original" {
-		t.Errorf("merge dropped existing attr: keep=%q (want \"original\")", got)
-	}
-	if got, _ := blk.Attrs["add"].(string); got != "new" {
-		t.Errorf("patch not applied: add=%q (want \"new\")", got)
-	}
-	if face, _ := blk.Attrs["face"].(map[string]interface{}); face["summary"] != "x" {
-		t.Errorf("map attr not merged: face=%v", blk.Attrs["face"])
-	}
-	if got, _ := blk.Attrs["onChangeRan"].(string); got != "yes" {
-		t.Errorf("processor.OnChange did not run: onChangeRan=%q", got)
-	}
-	if notified["add"] != "new" || notified["onChangeRan"] != "yes" {
-		t.Errorf("notify did not carry merged+OnChanged attrs: %v", notified)
-	}
 }
 
 // An update naming a child runs the same pipeline on the child, and is told to
@@ -241,50 +244,52 @@ func TestHandleBlockOp_proseUpdateUsesAttrsContentAndKeepsAliases(t *testing.T) 
 // (it suppresses the redundant insert: insert-if-absent), not the backend's.
 // Guards the removal of the KindProse fork in HandleBlockOp.
 func TestHandleBlockOp_proseCreateNotifiesLikeEveryKind(t *testing.T) {
-	resetRegistry() // registers the prose terminal
+	synctest.Test(t, func(t *testing.T) {
+		resetRegistry() // registers the prose terminal
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+		ds, st := newTestDocumentService(t)
+		es := newTestEditor(t, ds, st, 0)
 
-	created := make(chan string, 1)
-	es.SetLifecycleListener(&mockLifecycleListener{
-		onCreated: func(_, _, blockID, _ string) {
-			select {
-			case created <- blockID:
-			default:
-			}
-		},
-	})
+		created := make(chan string, 1)
+		es.SetLifecycleListener(&mockLifecycleListener{
+			onCreated: func(_, _, blockID, _ string) {
+				select {
+				case created <- blockID:
+				default:
+				}
+			},
+		})
 
-	doc, _ := ds.New()
-	doc.SetBody([]byte("seed"))
-	doc, _ = ds.Save(doc)
-	uuid := doc.UUID()
-	if err := es.Open(uuid); err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-
-	if err := es.HandleBlockOp(uuid, block.BlockOp{
-		Type: "create-block", Kind: "prose", BlockID: fixtureID("pr-1"),
-		Attrs: map[string]interface{}{"content": "hello"}, Index: 0,
-	}); err != nil {
-		t.Fatalf("create-block: %v", err)
-	}
-
-	select {
-	case id := <-created:
-		if id != fixtureID("pr-1") {
-			t.Errorf("notified for wrong block: %q (want pr-1)", id)
+		doc, _ := ds.New()
+		doc.SetBody([]byte("seed"))
+		doc, _ = ds.Save(doc)
+		uuid := doc.UUID()
+		if err := es.Open(uuid); err != nil {
+			t.Fatalf("Open: %v", err)
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("prose create-block did not notify the client — still on the forked path")
-	}
 
-	// The block still lands in the tree with its content (existing behavior preserved).
-	blk := frontendBlockByID(t, es, uuid, fixtureID("pr-1"))
-	if got, _ := blk.Attrs["content"].(string); got != "hello" {
-		t.Errorf("prose content missing after create: %q (want \"hello\")", got)
-	}
+		if err := es.HandleBlockOp(uuid, block.BlockOp{
+			Type: "create-block", Kind: "prose", BlockID: fixtureID("pr-1"),
+			Attrs: map[string]interface{}{"content": "hello"}, Index: 0,
+		}); err != nil {
+			t.Fatalf("create-block: %v", err)
+		}
+
+		select {
+		case id := <-created:
+			if id != fixtureID("pr-1") {
+				t.Errorf("notified for wrong block: %q (want pr-1)", id)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("prose create-block did not notify the client — still on the forked path")
+		}
+
+		// The block still lands in the tree with its content (existing behavior preserved).
+		blk := frontendBlockByID(t, es, uuid, fixtureID("pr-1"))
+		if got, _ := blk.Attrs["content"].(string); got != "hello" {
+			t.Errorf("prose content missing after create: %q (want \"hello\")", got)
+		}
+	})
 }
 
 // seedProse opens an EMPTY document and creates one prose block per id, in

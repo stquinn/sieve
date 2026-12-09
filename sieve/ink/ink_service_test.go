@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sieve/ident"
@@ -1608,46 +1609,48 @@ func TestOpenNote_AShortLogIsRewoundOnceAndTakesNothingUntilRestarted(t *testing
 // whole log, whichever side of the answer each record is committed on: before the log is read but
 // heard after, while the answer is being sent, or after.
 func TestOpenNote_AStrokeCommittedAroundAnAnswerIsNeitherLostNorDoubled(t *testing.T) {
-	records := strokesLog(3)
-	inLog := records[:4]
-	notes := &OpenNotes{logs: logsFunc(func(string) ([]byte, error) { return jsonlOf(t, inLog), nil }), notes: map[string]*OpenNote{}}
-	note, err := notes.Open("c", "socket")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var view pageView
-	var mu sync.Mutex
-	take := func(_ []string, c StrokeChange) {
-		mu.Lock()
-		defer mu.Unlock()
-		view.take(c)
-	}
-	sent := make(chan struct{})
-	err = note.AnswerPage(page(1), nil, func(a PageAnswer) error {
-		mu.Lock()
-		view.answer(t, a.Export, a.Seq)
-		mu.Unlock()
-		// The record before the answer is heard only now; the next is committed while it is sent.
-		go func() {
-			notes.Commit("c", records[3], take)
-			notes.Commit("c", records[4], take)
-			close(sent)
-		}()
-		return nil
-	}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-sent:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the commits never ran")
-	}
-	notes.Commit("c", records[4], take)
-	want := strokeIDs(ReadStrokeBasedNote("c", jsonlOf(t, records)), 0)
-	if fmt.Sprint(view.strokes) != fmt.Sprint(want) {
-		t.Errorf("the consumer holds %v, want %v", view.strokes, want)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		records := strokesLog(3)
+		inLog := records[:4]
+		notes := &OpenNotes{logs: logsFunc(func(string) ([]byte, error) { return jsonlOf(t, inLog), nil }), notes: map[string]*OpenNote{}}
+		note, err := notes.Open("c", "socket")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var view pageView
+		var mu sync.Mutex
+		take := func(_ []string, c StrokeChange) {
+			mu.Lock()
+			defer mu.Unlock()
+			view.take(c)
+		}
+		sent := make(chan struct{})
+		err = note.AnswerPage(page(1), nil, func(a PageAnswer) error {
+			mu.Lock()
+			view.answer(t, a.Export, a.Seq)
+			mu.Unlock()
+			// The record before the answer is heard only now; the next is committed while it is sent.
+			go func() {
+				notes.Commit("c", records[3], take)
+				notes.Commit("c", records[4], take)
+				close(sent)
+			}()
+			return nil
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-sent:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the commits never ran")
+		}
+		notes.Commit("c", records[4], take)
+		want := strokeIDs(ReadStrokeBasedNote("c", jsonlOf(t, records)), 0)
+		if fmt.Sprint(view.strokes) != fmt.Sprint(want) {
+			t.Errorf("the consumer holds %v, want %v", view.strokes, want)
+		}
+	})
 }
 
 // A restarted note replays its log as it now stands, answers from it, and takes the new log's
@@ -1677,24 +1680,26 @@ func TestOpenNote_ARestartedNoteAnswersFromTheNewLog(t *testing.T) {
 
 // A note is registered before its log is read, so a record committed during the read reaches it.
 func TestOpenNotes_ARecordCommittedWhileTheLogIsReadReachesTheNote(t *testing.T) {
-	records := strokesLog(3)
-	changes := make(chan StrokeChange, 1)
-	var notes *OpenNotes
-	notes = &OpenNotes{logs: logsFunc(func(uuid string) ([]byte, error) {
-		go notes.Commit(uuid, records[4], func(_ []string, c StrokeChange) { changes <- c })
-		return jsonlOf(t, records[:4]), nil
-	}), notes: map[string]*OpenNote{}}
-	if _, err := notes.Open("c", "socket"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case c := <-changes:
-		if c.Seq != 5 || c.Added == nil {
-			t.Errorf("change %+v", c)
+	synctest.Test(t, func(t *testing.T) {
+		records := strokesLog(3)
+		changes := make(chan StrokeChange, 1)
+		var notes *OpenNotes
+		notes = &OpenNotes{logs: logsFunc(func(uuid string) ([]byte, error) {
+			go notes.Commit(uuid, records[4], func(_ []string, c StrokeChange) { changes <- c })
+			return jsonlOf(t, records[:4]), nil
+		}), notes: map[string]*OpenNote{}}
+		if _, err := notes.Open("c", "socket"); err != nil {
+			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the record committed during the read was lost")
-	}
+		select {
+		case c := <-changes:
+			if c.Seq != 5 || c.Added == nil {
+				t.Errorf("change %+v", c)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the record committed during the read was lost")
+		}
+	})
 }
 
 // Records for a container whose note is not held, or no longer is, reach nothing.

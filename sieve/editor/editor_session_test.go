@@ -871,84 +871,86 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 		{"a final message, in a chat closed before it settles", nil, "after writing", []string{"the final message"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			wrote, release := make(chan struct{}), make(chan struct{})
-			var es *EditorService
-			var endpoint *answerEndpoint
-			closing := func(when string) {
-				if tc.closes == when {
-					close(wrote)
-					<-release
-				}
-			}
-			es, chats, endpoint, uuid := newChatEditor(t, func(domain.Exchange, string) (string, error) {
-				closing("before writing")
-				for _, text := range tc.written {
-					if err := endpoint.write(es, text); err != nil {
-						return "", err
+			synctest.Test(t, func(t *testing.T) {
+				wrote, release := make(chan struct{}), make(chan struct{})
+				var es *EditorService
+				var endpoint *answerEndpoint
+				closing := func(when string) {
+					if tc.closes == when {
+						close(wrote)
+						<-release
 					}
 				}
-				closing("after writing")
-				return "the final message", nil
-			})
-			saves := newRecordingSaves().namingChats(chats)
-			chats.SetEvents(saves)
-			es.SetChatAnsweredListener(saves)
-			var created []string
-			es.SetLifecycleListener(&mockLifecycleListener{
-				onCreated: func(_, kind, id, _ string) { created = append(created, kind+" "+id) },
-			})
-			if err := es.Open(uuid); err != nil {
-				t.Fatalf("Open: %v", err)
-			}
-
-			id, err := es.AppendExchange(uuid, []domain.SieveBlock{prose("What is a chat?"), prose("And a turn?")})
-			if err != nil {
-				t.Fatalf("AppendExchange: %v", err)
-			}
-			if fact := saves.await(t, time.Second); fact.uuid != uuid {
-				t.Errorf("the save announced %q, want the chat %q", fact.uuid, uuid)
-			}
-			if fmt.Sprint(created) != fmt.Sprint([]string{block.KindAIBlock + " " + id}) {
-				t.Errorf("created = %v, want the exchange", created)
-			}
-			closes := tc.closes != ""
-			if closes {
-				<-wrote
-				es.Close(uuid)
-				close(release)
-			}
-			es.WaitForJobs()
-
-			if open := es.sessionFor(uuid) != nil; open == closes {
-				t.Errorf("the chat is open: %v, want %v", open, !closes)
-			}
-			if got, want := saves.namings(), []string{uuid + " What is a chat? And a turn?"}; fmt.Sprint(got) != fmt.Sprint(want) {
-				t.Errorf("the chat was told as %v, want %v", got, want)
-			}
-			if got, want := saves.answers(), []string{uuid}; fmt.Sprint(got) != fmt.Sprint(want) {
-				t.Errorf("the end of the exchange's job was heard %v, want %v", got, want)
-			}
-			stored, err := chats.Load(uuid)
-			if err != nil {
-				t.Fatalf("Load: %v", err)
-			}
-			exchanges := stored.Exchanges()
-			if len(exchanges) != 1 || exchanges[0].ID != id || exchanges[0].Kind != block.KindAIBlock {
-				t.Fatalf("the chat holds %+v, want the one exchange", exchanges)
-			}
-			var question []string
-			for _, el := range exchanges[0].Elements(block.QuestionAttr) {
-				if el.ID == "" {
-					t.Errorf("a question element has no id: %+v", el)
+				es, chats, endpoint, uuid := newChatEditor(t, func(domain.Exchange, string) (string, error) {
+					closing("before writing")
+					for _, text := range tc.written {
+						if err := endpoint.write(es, text); err != nil {
+							return "", err
+						}
+					}
+					closing("after writing")
+					return "the final message", nil
+				})
+				saves := newRecordingSaves().namingChats(chats)
+				chats.SetEvents(saves)
+				es.SetChatAnsweredListener(saves)
+				var created []string
+				es.SetLifecycleListener(&mockLifecycleListener{
+					onCreated: func(_, kind, id, _ string) { created = append(created, kind+" "+id) },
+				})
+				if err := es.Open(uuid); err != nil {
+					t.Fatalf("Open: %v", err)
 				}
-				question = append(question, el.Kind+": "+el.Content())
-			}
-			if fmt.Sprint(question) != fmt.Sprint([]string{"prose: What is a chat?", "prose: And a turn?"}) {
-				t.Errorf("question = %v, want the asked blocks in order", question)
-			}
-			if got := answerTexts(exchanges[0]); exchanges[0].Status() != block.BlockStatusComplete || fmt.Sprint(got) != fmt.Sprint(tc.want) {
-				t.Errorf("answer = %v (status %s), want %v, COMPLETE", got, exchanges[0].Status(), tc.want)
-			}
+
+				id, err := es.AppendExchange(uuid, []domain.SieveBlock{prose("What is a chat?"), prose("And a turn?")})
+				if err != nil {
+					t.Fatalf("AppendExchange: %v", err)
+				}
+				if fact := saves.await(t, time.Second); fact.uuid != uuid {
+					t.Errorf("the save announced %q, want the chat %q", fact.uuid, uuid)
+				}
+				if fmt.Sprint(created) != fmt.Sprint([]string{block.KindAIBlock + " " + id}) {
+					t.Errorf("created = %v, want the exchange", created)
+				}
+				closes := tc.closes != ""
+				if closes {
+					<-wrote
+					es.Close(uuid)
+					close(release)
+				}
+				es.WaitForJobs()
+
+				if open := es.sessionFor(uuid) != nil; open == closes {
+					t.Errorf("the chat is open: %v, want %v", open, !closes)
+				}
+				if got, want := saves.namings(), []string{uuid + " What is a chat? And a turn?"}; fmt.Sprint(got) != fmt.Sprint(want) {
+					t.Errorf("the chat was told as %v, want %v", got, want)
+				}
+				if got, want := saves.answers(), []string{uuid}; fmt.Sprint(got) != fmt.Sprint(want) {
+					t.Errorf("the end of the exchange's job was heard %v, want %v", got, want)
+				}
+				stored, err := chats.Load(uuid)
+				if err != nil {
+					t.Fatalf("Load: %v", err)
+				}
+				exchanges := stored.Exchanges()
+				if len(exchanges) != 1 || exchanges[0].ID != id || exchanges[0].Kind != block.KindAIBlock {
+					t.Fatalf("the chat holds %+v, want the one exchange", exchanges)
+				}
+				var question []string
+				for _, el := range exchanges[0].Elements(block.QuestionAttr) {
+					if el.ID == "" {
+						t.Errorf("a question element has no id: %+v", el)
+					}
+					question = append(question, el.Kind+": "+el.Content())
+				}
+				if fmt.Sprint(question) != fmt.Sprint([]string{"prose: What is a chat?", "prose: And a turn?"}) {
+					t.Errorf("question = %v, want the asked blocks in order", question)
+				}
+				if got := answerTexts(exchanges[0]); exchanges[0].Status() != block.BlockStatusComplete || fmt.Sprint(got) != fmt.Sprint(tc.want) {
+					t.Errorf("answer = %v (status %s), want %v, COMPLETE", got, exchanges[0].Status(), tc.want)
+				}
+			})
 		})
 	}
 }

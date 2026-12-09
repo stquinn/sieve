@@ -47,11 +47,10 @@ func findModuleTree(t *testing.T) moduleTree {
 	}
 }
 
-// imports maps each package's import path to the paths its Go files import,
-// whatever their build tags.
-func (m moduleTree) imports(t *testing.T) map[string][]string {
+// goFiles calls visit with the path of every Go file in the tree, test files
+// included, skipping hidden directories, node_modules, vendor and frontend.
+func (m moduleTree) goFiles(t *testing.T, visit func(path string)) {
 	t.Helper()
-	found := map[string][]string{}
 	err := filepath.WalkDir(m.root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -63,13 +62,26 @@ func (m moduleTree) imports(t *testing.T) map[string][]string {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(name, ".go") {
-			return nil
+		if strings.HasSuffix(name, ".go") {
+			visit(path)
 		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// imports maps each package's import path to the paths its Go files import,
+// whatever their build tags.
+func (m moduleTree) imports(t *testing.T) map[string][]string {
+	t.Helper()
+	found := map[string][]string{}
+	m.goFiles(t, func(path string) {
 		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
 		if err != nil {
 			t.Errorf("parse %s: %v", path, err)
-			return nil
+			return
 		}
 		rel, _ := filepath.Rel(m.root, filepath.Dir(path))
 		pkg := m.path
@@ -82,11 +94,7 @@ func (m moduleTree) imports(t *testing.T) map[string][]string {
 				found[pkg] = append(found[pkg], imported)
 			}
 		}
-		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	return found
 }
 
