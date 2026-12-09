@@ -28,7 +28,7 @@ var waitAllowances = []waitAllowance{
 	{"requesthandlers/item_crud_test.go", "TestTabStrip_ATabIsStampedViewedWhenItBecomesActive", socketsReason},
 	{"requesthandlers/ws_broadcast_test.go", "TestWorkspaceBroadcast_EveryContainerWriteIsToldByItsFrames", socketsReason},
 	{"requesthandlers/ws_document_frames_test.go", "TestWS_Focus_RaisesTheDocumentsFocusCount", socketsReason},
-	{"requesthandlers/ws_takeover_test.go", "dialWS", "waits for the server to register a real socket"},
+	{"requesthandlers/ws_takeover_test.go", "awaitReading", "waits for the server to finish connecting a real socket"},
 	{"requesthandlers/ws_workspace_test.go", "waitFor", socketsReason},
 	{"sieve/editor/inspection_engine_test.go", "TestInspectionEngine_ADisableDuringADrainStillEndsCleared", "the disable waits on a mutex held across the parked push"},
 	{"sieve/ink/ink_service_test.go", "awaitHeard", netReason},

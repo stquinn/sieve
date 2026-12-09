@@ -58,6 +58,10 @@ type wsConn struct {
 	// without it, a co-claimant workspace socket (dev-server tab + app window)
 	// that re-registers the sentinel mid-job silently swallows the reply.
 	closed atomic.Bool
+	// reading is set once the connection's handler has finished connecting it
+	// and reads its frames: whatever the handler sends a socket as it connects
+	// has been sent.
+	reading atomic.Bool
 }
 
 // inboundFrame is one frame as it arrived: the bytes to decode, the connection
@@ -261,6 +265,7 @@ func (h *WsHandler) writerFor(conn *websocket.Conn, channel protocol.Channel, uu
 
 // readLoop pumps one connection until it dies, dispatching every frame it reads.
 func (h *WsHandler) readLoop(conn *websocket.Conn, channel protocol.Channel, handlers map[string]frameHandler, c *wsConn, uuid string) {
+	c.reading.Store(true)
 	for {
 		_, raw, err := conn.ReadMessage()
 		if err != nil {

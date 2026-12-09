@@ -169,17 +169,37 @@ var servedSockets sync.Map
 // serveSockets records h as the socket handler behind srv, for dialWS.
 func serveSockets(srv *httptest.Server, h *WsHandler) { servedSockets.Store(srv, h) }
 
-// dialWS is a document socket for uuid that the server has registered: a frame
-// pushed to uuid from here on reaches it. The handshake ends before the handler
-// registers the socket, so this waits for the handler's channel for uuid to
-// become another, reading nothing from the socket.
-func dialWS(t *testing.T, srv *httptest.Server, uuid string) *websocket.Conn {
+// socketsOf is the socket handler recorded behind srv (serveSockets).
+func socketsOf(t *testing.T, srv *httptest.Server) *WsHandler {
 	t.Helper()
 	served, ok := servedSockets.Load(srv)
 	if !ok {
 		t.Fatal("dial: no socket handler is recorded for this server (serveSockets)")
 	}
-	h := served.(*WsHandler)
+	return served.(*WsHandler)
+}
+
+// awaitReading waits until latest answers a connection other than before whose
+// handler is reading: the socket just dialled, connected. It reads nothing from
+// the socket, so whatever the server sent it as it connected is still to read.
+func awaitReading(t *testing.T, before *wsConn, latest func() *wsConn) {
+	t.Helper()
+	for deadline := time.Now().Add(frameWait); ; time.Sleep(time.Millisecond) {
+		if c := latest(); c != nil && c != before && c.reading.Load() {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("dial: the server did not finish connecting the socket")
+		}
+	}
+}
+
+// dialWS is a document socket for uuid that the server has finished connecting:
+// its channel is registered, its container is open, and a frame pushed to uuid
+// from here on reaches it.
+func dialWS(t *testing.T, srv *httptest.Server, uuid string) *websocket.Conn {
+	t.Helper()
+	h := socketsOf(t, srv)
 	channel := func() *wsConn {
 		h.channelsMu.RLock()
 		defer h.channelsMu.RUnlock()
@@ -190,11 +210,7 @@ func dialWS(t *testing.T, srv *httptest.Server, uuid string) *websocket.Conn {
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	for deadline := time.Now().Add(frameWait); channel() == before; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("dial: the server did not register the socket for %s", uuid)
-		}
-	}
+	awaitReading(t, before, channel)
 	return c
 }
 
