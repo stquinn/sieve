@@ -7,6 +7,7 @@ import (
 	"net"
 	"slices"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -116,23 +117,23 @@ func TestTCPDialFailures(t *testing.T) {
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	tests := []struct {
-		name string
-		ctx  context.Context
-		addr string
+		name    string
+		ctx     context.Context
+		addr    string
+		wantErr error
 	}{
-		{"nothing listening", context.Background(), addr},
-		{"context cancelled before dialling", cancelled, "10.255.255.1:9"},
+		{"nothing listening", context.Background(), addr, syscall.ECONNREFUSED},
+		{"context cancelled before dialling", cancelled, "10.255.255.1:9", context.Canceled},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			started := time.Now()
 			link, err := NewTCP(tt.addr, "x").Dial(tt.ctx)
 			if err == nil {
 				link.Close()
 				t.Fatal("dial succeeded")
 			}
-			if elapsed := time.Since(started); elapsed > 2*time.Second {
-				t.Errorf("took %v", elapsed)
+			if !errors.Is(err, tt.wantErr) {
+				t.Errorf("dial failed with %v, want %v", err, tt.wantErr)
 			}
 		})
 	}

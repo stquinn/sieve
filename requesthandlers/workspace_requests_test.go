@@ -295,13 +295,9 @@ func TestWorkspaceRequests_APageNobodyDrawsIsAnError(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newPageDrawing(t)
 			tc.client(p)
-			started := time.Now()
 			resp, body := p.image()
 			if resp.StatusCode != tc.status || !strings.Contains(string(body), tc.says) {
 				t.Errorf("%d %s, want %d saying %q", resp.StatusCode, body, tc.status, tc.says)
-			}
-			if elapsed := time.Since(started); elapsed > frameWait {
-				t.Errorf("answered after %s", elapsed)
 			}
 			if kept := p.pageImages(); len(kept) != 0 {
 				t.Errorf("kept %v", kept)

@@ -16,12 +16,26 @@ runner guesses differently.
 2. **Behaviour is tested on the service that owns it**, with a recording fake for
    whatever it announces through. A socket test checks that a frame is encoded
    and routed, and nothing else.
-3. **A test never sleeps or polls on the wall clock** outside the functions named
-   in `sieve/clocktest/waits_test.go`, each with its reason.
-   `TestTestsWaitOnTheWallClockOnlyWhereAllowed` fails the build otherwise.
+3. **A test never sleeps or polls on the wall clock, and never reads an elapsed
+   time from it,** outside the functions named in `sieve/clocktest/waits_test.go`,
+   each with its reason. `TestTestsUseTheWallClockOnlyWhereAllowed` fails the
+   build otherwise.
 4. **A test's setup starts nothing it does not wait for.** A block created
    PENDING has its job dispatched; create it COMPLETE and write the case's state
    afterwards.
+
+## Elapsed time is not asserted
+
+How long something took is a fact about the machine, and a test does not assert
+it. A test takes an action, observes its effect, and weighs the effect against an
+expectation; where a duration was standing in for a property, the property is
+asserted. A suggestion is cheap because it allocates nothing for a word it
+passes, so `spell_service_test.go` counts allocations (5 to 14 over 82,638 words,
+the same on any machine and under the race detector) rather than timing the
+call. How long it takes is a benchmark, which is read and never fails. A wait
+that must end is asserted by its ending: a deadline by the outcome it gives, a
+byte cap by the bytes consumed. Inside a bubble an elapsed time is virtual and
+exact, and may be asserted as the exact value the code under test produces.
 
 ## Writing a bubbled test
 

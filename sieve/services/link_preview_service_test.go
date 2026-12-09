@@ -9,7 +9,6 @@ import (
 	"sieve/sieve/domain"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -88,8 +87,7 @@ func TestFetchTitle(t *testing.T) {
 		{
 			name: "slower than the deadline",
 			handler: func(w http.ResponseWriter, r *http.Request) {
-				time.Sleep(300 * time.Millisecond)
-				w.Write([]byte(`<html><head><title>Too Late</title></head></html>`))
+				<-r.Context().Done() // answers only once the client has given up
 			},
 			timeout: 20 * time.Millisecond,
 			want:    "",
@@ -101,14 +99,10 @@ func TestFetchTitle(t *testing.T) {
 			srv := httptest.NewServer(tt.handler)
 			defer srv.Close()
 
-			start := time.Now()
 			got := NewLinkPreviewService().FetchTitle(srv.URL, tt.timeout)
 
 			if got != tt.want {
 				t.Errorf("FetchTitle: got %q, want %q", got, tt.want)
-			}
-			if elapsed := time.Since(start); elapsed > tt.timeout+2*time.Second {
-				t.Errorf("FetchTitle took %v — the caller's deadline was %v", elapsed, tt.timeout)
 			}
 		})
 	}
@@ -280,43 +274,27 @@ func TestFetchTitle_PlainTitleOnlyPage(t *testing.T) {
 	}
 }
 
-// The scan must stop at the <body> start tag. The handler here emits the head and
-// then stops writing entirely, holding the response open: a scan that waited for
-// EOF (or even for the byte cap) would block until the deadline and return "".
-// Returning promptly with the right title, having consumed exactly the bytes the
-// handler produced, is only possible if <body> ended the read.
-func TestFetchTitle_StopsAtBodyStartTag(t *testing.T) {
+// The scan must stop at the <body> start tag: given the head followed by an
+// endless body, it consumes exactly the head and still answers with the head's
+// best title.
+func TestHeadScan_StopsAtBodyStartTag(t *testing.T) {
 	const head = `<!DOCTYPE html><html><head>` +
 		`<title>Raw Title</title>` +
 		`<meta property="og:title" content="Head Title"/>` +
 		`</head><body>`
+	src := &countingReader{r: io.MultiReader(
+		strings.NewReader(head),
+		bytes.NewReader(bytes.Repeat([]byte("x"), 1<<20)),
+	)}
 
-	var written int64
-	release := make(chan struct{})
+	var meta headMeta
+	meta.scan(src)
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html")
-		n, _ := w.Write([]byte(head))
-		atomic.AddInt64(&written, int64(n))
-		w.(http.Flusher).Flush()
-		<-release // the body never arrives
-	}))
-	defer srv.Close()    // runs second
-	defer close(release) // runs first, so the handler can finish
-
-	start := time.Now()
-	got := NewLinkPreviewService().FetchTitle(srv.URL, 30*time.Second)
-	elapsed := time.Since(start)
-	sawBytes := atomic.LoadInt64(&written)
-
-	if got != "Head Title" {
-		t.Errorf("FetchTitle: got %q, want %q", got, "Head Title")
+	if got := meta.bestTitle(); got != "Head Title" {
+		t.Errorf("bestTitle: got %q, want %q", got, "Head Title")
 	}
-	if elapsed > 5*time.Second {
-		t.Errorf("scan did not stop at <body>: took %v with a 30s deadline and an unfinished body", elapsed)
-	}
-	if sawBytes != int64(len(head)) {
-		t.Errorf("handler produced %d bytes, head is %d — the scan read past the head", sawBytes, len(head))
+	if src.read != int64(len(head)) {
+		t.Errorf("scan consumed %d bytes, the head is %d: it read past <body>", src.read, len(head))
 	}
 }
 
@@ -330,36 +308,6 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	c.read += int64(n)
 	return n, err
-}
-
-// Same stop, measured the other way: an enormous body must not be pulled down to
-// read a title that was already in hand.
-//
-// This asserts on scan() directly rather than through an httptest server. The
-// earlier version counted bytes the HANDLER managed to write, which is a function
-// of kernel socket buffers and net/http's write buffering — it passed locally and
-// failed in CI at 2.69 MiB against a 2 MiB ceiling. Nothing about the bound under
-// test is network-shaped: scan reads from an io.Reader, so the reader is where the
-// truth is, and the count is exact everywhere.
-func TestHeadScan_DoesNotReadEnormousBody(t *testing.T) {
-	head := `<!DOCTYPE html><html><head><title>Cheap Title</title></head><body>`
-	src := &countingReader{r: io.MultiReader(
-		strings.NewReader(head),
-		bytes.NewReader(bytes.Repeat([]byte("x"), 8<<20)), // 8 MiB of body
-	)}
-
-	var meta headMeta
-	meta.scan(src)
-
-	if got := meta.bestTitle(); got != "Cheap Title" {
-		t.Errorf("bestTitle: got %q, want %q", got, "Cheap Title")
-	}
-	// The tokeniser reads in chunks, so it will pull a little past <body> — but
-	// "a little" is bounded and deterministic, unlike a socket. 64 KiB is ~1000x
-	// under the 8 MiB body and still far above any plausible chunk.
-	if limit := int64(64 << 10); src.read > limit {
-		t.Errorf("scan pulled %d bytes (ceiling %d) — it is reading the body", src.read, limit)
-	}
 }
 
 // The same bound, end to end over HTTP: correctness only, no byte counting.
@@ -388,30 +336,22 @@ func TestFetchTitle_EnormousBodyStillReturnsTheTitle(t *testing.T) {
 }
 
 // A page that never emits <body> and never ends must still terminate, on the byte
-// cap. The handler writes past the cap and then holds the response open forever:
-// only maxHeadBytes can end this read.
+// cap. The handler writes past the cap and then holds the response open until the
+// client leaves, and the deadline is an hour: only maxHeadBytes can end this read,
+// so a fetch that does not terminate is a failed test.
 func TestFetchTitle_ByteCapTerminatesEndlessHead(t *testing.T) {
-	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		w.Write([]byte(`<html><head><title>Capped</title>`))
 		padding := strings.Repeat("<span></span>", (maxHeadBytes+(8<<10))/len("<span></span>"))
 		w.Write([]byte(padding))
 		w.(http.Flusher).Flush()
-		<-release
+		<-r.Context().Done()
 	}))
 	defer srv.Close()
-	defer close(release)
 
-	start := time.Now()
-	got := NewLinkPreviewService().FetchTitle(srv.URL, 30*time.Second)
-	elapsed := time.Since(start)
-
-	if got != "Capped" {
+	if got := NewLinkPreviewService().FetchTitle(srv.URL, time.Hour); got != "Capped" {
 		t.Errorf("FetchTitle: got %q, want %q", got, "Capped")
-	}
-	if elapsed > 5*time.Second {
-		t.Errorf("byte cap did not bound the read: took %v on a never-ending head", elapsed)
 	}
 }
 
