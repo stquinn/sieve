@@ -17,7 +17,6 @@ type waitAllowance struct {
 
 // Reasons shared by several allowances.
 const (
-	netReason     = "the ink rig's testRadio serves the companion over a loopback TCP socket"
 	httpReason    = "an httptest server answers over a real socket"
 	socketsReason = "socket suite, #357 step 3"
 )
@@ -28,18 +27,6 @@ var waitAllowances = []waitAllowance{
 	{"requesthandlers/ws_takeover_test.go", "awaitReading", "waits for the server to finish connecting a real socket"},
 	{"requesthandlers/ws_workspace_test.go", "waitFor", socketsReason},
 	{"sieve/editor/inspection_engine_test.go", "TestInspectionEngine_ADisableDuringADrainStillEndsCleared", "the disable waits on a mutex held across the parked push"},
-	{"sieve/ink/ink_service_test.go", "awaitHeard", netReason},
-	{"sieve/ink/ink_service_test.go", "inkRig.await", netReason},
-	{"sieve/ink/ink_service_test.go", "inkRig.awaitLog", netReason},
-	{"sieve/ink/ink_service_test.go", "inkRig.awaitMetas", netReason},
-	{"sieve/ink/ink_service_test.go", "TestInkService_ACatchUpIsHeardWhenItIsPublished", netReason},
-	{"sieve/ink/ink_service_test.go", "TestInkService_ALinkEndingMidCatchUpFinishesEveryJob", netReason},
-	{"sieve/ink/ink_service_test.go", "TestInkService_ANoteHoldingAnUnknownOpIsParkedAndTheNextReplicates", netReason},
-	{"sieve/ink/ink_service_test.go", "TestInkService_ARadioThatCannotDialIsQuietOrUnsupported", netReason},
-	{"sieve/ink/ink_service_test.go", "TestInkService_ATitleSyncedFromTheTabletNamesTheNote", netReason},
-	{"sieve/ink/ink_service_test.go", "TestInkService_DisabledNeverDials", netReason},
-	{"sieve/ink/ink_service_test.go", "TestInkService_InvalidatesOnChangesAndThrottlesTheCatchUp", netReason},
-	{"sieve/ink/ink_service_test.go", "TestInkService_ListenersHearEventsInOrderAndASlowOneStallsNothing", netReason},
 	{"sieve/mcp/verbs_test.go", "TestFetchPage_RefusesOn403TimeoutNonHTMLAndEmpty", httpReason},
 	{"sieve/services/link_preview_service_test.go", "TestFetchReadable_RefusesNonHTMLStatusTimeoutAndEmpty", httpReason},
 	{"sieve/services/link_preview_service_test.go", "TestFetchTitle", httpReason},

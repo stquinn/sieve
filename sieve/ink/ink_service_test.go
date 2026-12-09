@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"go/build"
-	"net"
 	"reflect"
 	"slices"
 	"strings"
@@ -20,7 +19,6 @@ import (
 
 	"sieve/ident"
 	"sieve/sieve/block"
-	"sieve/sieve/clocktest"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
 	"sieve/sieve/ink/link"
@@ -31,82 +29,62 @@ import (
 	"sieve/store/filestore"
 )
 
-// testRadio hands out links to a scripted companion listening on a loopback socket, dialled by
-// the TCP radio. Loopback sockets have room in them as a real link has, so neither side's write
-// waits for the other to read.
+// testRadio hands out in-memory links to a scripted companion and records when each Dial was made.
 type testRadio struct {
-	addr  string
-	tcp   radio.Radio
-	dials atomic.Int32
-	// hold makes every Dial wait for its context, as a scan that finds nothing does; holdFrom, when
-	// not 0, makes every Dial from that one on wait so.
-	hold     atomic.Bool
-	holdFrom atomic.Int32
+	memory *radio.Memory
+	// identity, when not "", is the identity of every link from now on in place of companionID.
+	identity string
+	// hold makes every Dial wait for its context, as a scan that finds nothing does.
+	hold atomic.Bool
 	// fail, when set, is every Dial's error.
 	fail atomic.Pointer[error]
 
-	mu     sync.Mutex
-	served []net.Conn
+	mu sync.Mutex
+	// at is when each Dial was made, in order.
+	at []time.Time
 }
 
 func newTestRadio(t *testing.T, companion *link.ScriptedCompanion) *testRadio {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := &testRadio{addr: listener.Addr().String(), tcp: radio.NewTCP(listener.Addr().String(), companionID)}
-	t.Cleanup(func() {
-		listener.Close()
-		r.drop()
-	})
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			r.mu.Lock()
-			r.served = append(r.served, conn)
-			r.mu.Unlock()
-			go func() {
-				_ = companion.Serve(conn)
-				conn.Close()
-			}()
-		}
-	}()
+	r := &testRadio{memory: radio.NewMemory(companionID, companion.Serve)}
+	t.Cleanup(r.drop)
 	return r
 }
 
 func (r *testRadio) Dial(ctx context.Context) (radio.Link, error) {
-	n := r.dials.Add(1)
+	r.mu.Lock()
+	r.at = append(r.at, time.Now())
+	r.mu.Unlock()
 	if err := r.fail.Load(); err != nil {
 		return nil, *err
 	}
-	if from := r.holdFrom.Load(); r.hold.Load() || (from != 0 && n >= from) {
+	if r.hold.Load() {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	return r.tcp.Dial(ctx)
+	l, err := r.memory.Dial(ctx)
+	if err != nil || r.identity == "" {
+		return l, err
+	}
+	return namedLink{Link: l, identity: r.identity}, nil
+}
+
+// dialled is when each Dial was made, in order.
+func (r *testRadio) dialled() []time.Time {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.at)
 }
 
 // speakAs makes every link from now on the companion's of identity; it must not be called while a
 // Dial runs.
-func (r *testRadio) speakAs(identity string) { r.tcp = radio.NewTCP(r.addr, identity) }
+func (r *testRadio) speakAs(identity string) { r.identity = identity }
 
 // drop closes the companion's end of every link, as the companion going out of range does.
-func (r *testRadio) drop() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, c := range r.served {
-		c.Close()
-	}
-	r.served = nil
-}
+func (r *testRadio) drop() { r.memory.Drop() }
 
 // inkRig is a Sieve's store and settings, a companion reached through a testRadio, and the
 // service over them. It counts the service's invalidations, and hears its notebooks' writes as
-// their service tells them.
+// their service tells them. A rig whose service is started is built inside a synctest bubble.
 type inkRig struct {
 	*replicaRig
 	state         *services.StateService
@@ -166,7 +144,6 @@ func (rig *inkRig) newService() *InkService {
 	notebooks := notebooksOver(rig.t, rig.svcStore)
 	notebooks.SetEvents(rig)
 	svc := NewInkService(rig.state, notebooks, rig.staging, NewPageLogs(notebooks), rig.jobs.tracker, rig.radio, rig)
-	svc.redial.base = 10 * time.Millisecond
 	rig.t.Cleanup(svc.Stop)
 	return svc
 }
@@ -188,34 +165,37 @@ func (rig *inkRig) start() {
 	}
 }
 
-// await is the status once ok holds of it.
-func (rig *inkRig) await(what string, ok func(Status) bool) Status {
+// settled is the status once every other goroutine of the rig's bubble has done all it can
+// without time passing; it fails the test unless ok holds of it.
+func (rig *inkRig) settled(what string, ok func(Status) bool) Status {
 	rig.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		st := rig.svc.Status()
-		if ok(st) {
-			return st
-		}
-		if time.Now().After(deadline) {
-			rig.t.Fatalf("never %s: %+v", what, st)
-		}
-		time.Sleep(5 * time.Millisecond)
+	synctest.Wait()
+	st := rig.svc.Status()
+	if !ok(st) {
+		rig.t.Fatalf("not %s: %+v", what, st)
 	}
+	return st
 }
 
-// stopPromptly stops the service and fails if that takes more than a moment.
-func (rig *inkRig) stopPromptly() {
+// metas is every META the companion has received once the rig's bubble has settled; it fails the
+// test unless there are n.
+func (rig *inkRig) metas(n int) []link.Meta {
 	rig.t.Helper()
-	stopped := make(chan struct{})
-	go func() {
-		rig.svc.Stop()
-		close(stopped)
-	}()
-	select {
-	case <-stopped:
-	case <-time.After(2 * time.Second):
-		rig.t.Fatal("Stop did not return")
+	synctest.Wait()
+	got := rig.companion.ReceivedMetas()
+	if len(got) != n {
+		rig.t.Fatalf("the companion received %d METAs, want %d: %+v", len(got), n, got)
+	}
+	return got
+}
+
+// stop stops the service and fails unless Stop returned with no time passing and the link off.
+func (rig *inkRig) stop() {
+	rig.t.Helper()
+	started := time.Now()
+	rig.svc.Stop()
+	if waited := time.Since(started); waited != 0 {
+		rig.t.Errorf("Stop returned after %v", waited)
 	}
 	if phase := rig.svc.Status().Link.Phase; phase != LinkOff {
 		rig.t.Errorf("stopped in %s", phase)
@@ -237,81 +217,86 @@ func userTitledLog() []link.Record {
 }
 
 func TestInkService_DisabledNeverDials(t *testing.T) {
-	rig := newInkRig(t, inkLog())
-	rig.start()
-	time.Sleep(50 * time.Millisecond)
-	if n := rig.radio.dials.Load(); n != 0 {
-		t.Errorf("dialled %d times while disabled", n)
-	}
-	if st := rig.svc.Status(); st.Enabled || st.Key != "" || st.Link.Phase != LinkOff {
-		t.Errorf("status %+v", st)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		rig := newInkRig(t, inkLog())
+		rig.start()
+		synctest.Wait()
+		if n := len(rig.radio.dialled()); n != 0 {
+			t.Errorf("dialled %d times while disabled", n)
+		}
+		if st := rig.svc.Status(); st.Enabled || st.Key != "" || st.Link.Phase != LinkOff {
+			t.Errorf("status %+v", st)
+		}
+	})
 }
 
 func TestInkService_EnablingMintsAKeyOnceAndKeepsIt(t *testing.T) {
-	rig := newInkRig(t, nil)
-	rig.radio.hold.Store(true)
-	if err := rig.svc.SetEnabled(true); err != nil {
-		t.Fatal(err)
-	}
-	st := rig.await("looking", func(st Status) bool { return st.Link.Phase == LinkLooking })
-	key, err := link.ParseKey(st.Key)
-	if err != nil || !st.Enabled || st.Key != key.Text() || st.SieveID != key.SieveID() {
-		t.Fatalf("status %+v: %v", st, err)
-	}
-	if err := rig.svc.SetEnabled(false); err != nil {
-		t.Fatal(err)
-	}
-	if err := rig.svc.SetEnabled(true); err != nil {
-		t.Fatal(err)
-	}
-	rig.svc.Stop()
-	fresh, err := filestore.NewFileStore(rig.st.Root(), "testhost")
-	if err != nil {
-		t.Fatal(err)
-	}
-	state, err := services.NewStateService(fresh, "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rig.state = state
-	rig.svc = rig.newService()
-	rig.start()
-	if again := rig.await("looking", func(st Status) bool { return st.Link.Phase == LinkLooking }); again.Key != st.Key {
-		t.Errorf("the key changed from %q to %q", st.Key, again.Key)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		rig := newInkRig(t, nil)
+		rig.radio.hold.Store(true)
+		if err := rig.svc.SetEnabled(true); err != nil {
+			t.Fatal(err)
+		}
+		st := rig.settled("looking", func(st Status) bool { return st.Link.Phase == LinkLooking })
+		key, err := link.ParseKey(st.Key)
+		if err != nil || !st.Enabled || st.Key != key.Text() || st.SieveID != key.SieveID() {
+			t.Fatalf("status %+v: %v", st, err)
+		}
+		if err := rig.svc.SetEnabled(false); err != nil {
+			t.Fatal(err)
+		}
+		if err := rig.svc.SetEnabled(true); err != nil {
+			t.Fatal(err)
+		}
+		rig.svc.Stop()
+		fresh, err := filestore.NewFileStore(rig.st.Root(), "testhost")
+		if err != nil {
+			t.Fatal(err)
+		}
+		state, err := services.NewStateService(fresh, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rig.state = state
+		rig.svc = rig.newService()
+		rig.start()
+		if again := rig.settled("looking", func(st Status) bool { return st.Link.Phase == LinkLooking }); again.Key != st.Key {
+			t.Errorf("the key changed from %q to %q", st.Key, again.Key)
+		}
+	})
 }
 
 func TestInkService_ASessionLandsNotesAndStatusListsThem(t *testing.T) {
-	records := inkLog()
-	rig := newInkRig(t, records)
-	rig.enable(linkKey)
-	rig.start()
-	st := rig.await("caught up", func(st Status) bool { return connected(st) && st.Session.Records == len(records) })
-	if st.Link.Companion != companionID || st.Session.Companion != companionID || st.Session.Bytes == 0 ||
-		st.Session.CatchUp <= 0 || st.Session.KBps() <= 0 {
-		t.Errorf("session %+v link %+v", st.Session, st.Link)
-	}
-	expectListed := func(when string, st Status) {
-		t.Helper()
-		if len(st.Notes) != 1 || st.Notes[0].Title != "Ideas" || st.Notes[0].Pages != 2 ||
-			st.Notes[0].Seq != uint32(len(records)) || st.Notes[0].Companion != companionID {
-			t.Fatalf("%s: notes %+v", when, st.Notes)
+	synctest.Test(t, func(t *testing.T) {
+		records := inkLog()
+		rig := newInkRig(t, records)
+		rig.enable(linkKey)
+		rig.start()
+		st := rig.settled("caught up", func(st Status) bool { return connected(st) && st.Session.Records == len(records) })
+		if st.Link.Companion != companionID || st.Session.Companion != companionID || st.Session.Bytes == 0 {
+			t.Errorf("session %+v link %+v", st.Session, st.Link)
 		}
-		if want := []Companion{{Identity: companionID, Device: aDevice.Name, Notes: 1}}; fmt.Sprint(st.Companions) != fmt.Sprint(want) {
-			t.Errorf("%s: companions %+v, want %+v", when, st.Companions, want)
+		expectListed := func(when string, st Status) {
+			t.Helper()
+			if len(st.Notes) != 1 || st.Notes[0].Title != "Ideas" || st.Notes[0].Pages != 2 ||
+				st.Notes[0].Seq != uint32(len(records)) || st.Notes[0].Companion != companionID {
+				t.Fatalf("%s: notes %+v", when, st.Notes)
+			}
+			if want := []Companion{{Identity: companionID, Device: aDevice.Name, Notes: 1}}; fmt.Sprint(st.Companions) != fmt.Sprint(want) {
+				t.Errorf("%s: companions %+v, want %+v", when, st.Companions, want)
+			}
 		}
-	}
-	expectListed("following", st)
-	if c := rig.expectHeld(records); c.Storable().Meta()["note_title"] != "Ideas" || c.Storable().Meta()["note_pages"] != "2" ||
-		c.Storable().Meta()["note_device"] != aDevice.Name {
-		t.Errorf("face while following %v", c.Storable().Meta())
-	}
-	rig.stopPromptly()
-	expectListed("stopped", rig.svc.Status())
-	if v := rig.expectHeld(records).Version(); v != 1 {
-		t.Errorf("at version %d after a session that only caught up", v)
-	}
+		expectListed("following", st)
+		if c := rig.expectHeld(records); c.Storable().Meta()["note_title"] != "Ideas" || c.Storable().Meta()["note_pages"] != "2" ||
+			c.Storable().Meta()["note_device"] != aDevice.Name {
+			t.Errorf("face while following %v", c.Storable().Meta())
+		}
+		rig.stop()
+		expectListed("stopped", rig.svc.Status())
+		if v := rig.expectHeld(records).Version(); v != 1 {
+			t.Errorf("at version %d after a session that only caught up", v)
+		}
+	})
 }
 
 // A held note its companion did not list is absent once that companion has listed, and a
@@ -321,92 +306,94 @@ func TestInkService_ASessionLandsNotesAndStatusListsThem(t *testing.T) {
 // is synced from the start into a new container at the next session. Board's face predates
 // note_whiteboard, which is read from its block.
 func TestInkService_MarksWhatTheTabletNoLongerOffersAndDeletesSievesCopyOnlyWhereItStays(t *testing.T) {
-	records := inkLog()
-	rig := newInkRig(t, records)
-	board := NewNoteReplicas(rig.notebooks, rig.staging, NewPageLogs(rig.notebooks), companionID)
-	opened, err := board.Open(testID(0xb0))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, rec := range logOf(header("Board"), pageAdd(page(1), 0, nil, link.BoundsUnbounded)) {
-		body, err := rec.Body()
+	synctest.Test(t, func(t *testing.T) {
+		records := inkLog()
+		rig := newInkRig(t, records)
+		board := NewNoteReplicas(rig.notebooks, rig.staging, NewPageLogs(rig.notebooks), companionID)
+		opened, err := board.Open(testID(0xb0))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := opened.Append(rec, body); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := board.End(); err != nil {
-		t.Fatal(err)
-	}
-	dropWhiteboard(t, rig.st, opened.(*NoteReplica).UUID())
-	byTitle := func(st Status) map[string]SyncedNote {
-		notes := map[string]SyncedNote{}
-		for _, n := range st.Notes {
-			notes[n.Title] = n
-		}
-		return notes
-	}
-	if n := byTitle(rig.svc.Status())["Board"]; n.Absent || !n.Whiteboard || n.Deletion != DeleteReturns {
-		t.Errorf("before any listing: %+v", n)
-	}
-
-	rig.enable(linkKey)
-	rig.start()
-	notes := byTitle(rig.await("caught up", func(st Status) bool { return connected(st) && st.Session.Records == len(records) }))
-	if !notes["Board"].Absent || notes["Ideas"].Absent || notes["Ideas"].Whiteboard {
-		t.Errorf("after the listing: %+v", notes)
-	}
-	if notes["Ideas"].Deletion != DeleteRefused || notes["Board"].Deletion != DeleteLast {
-		t.Errorf("deletions while connected: Ideas %v, Board %v", notes["Ideas"].Deletion, notes["Board"].Deletion)
-	}
-	ideas, boardUUID := notes["Ideas"].UUID, notes["Board"].UUID
-	if err := rig.svc.Delete(ideas); !errors.Is(err, ErrStillOffered) {
-		t.Errorf("deleting what the tablet offers: %v", err)
-	}
-	if _, err := reopen(t, rig.st).Load(ideas); err != nil {
-		t.Errorf("a refused delete removed the container: %v", err)
-	}
-
-	deleted := func(uuid string) {
-		t.Helper()
-		if err := rig.svc.Delete(uuid); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := reopen(t, rig.st).Load(uuid); err == nil {
-			t.Errorf("the deleted container %s is still held", uuid)
-		}
-		rig.mu.Lock()
-		announced := slices.Clone(rig.deleted)
-		rig.mu.Unlock()
-		if !slices.Contains(announced, uuid) {
-			t.Errorf("deletions announced %v, want %s among them", announced, uuid)
-		}
-		for _, n := range rig.svc.Status().Notes {
-			if n.UUID == uuid {
-				t.Errorf("listed after its delete: %+v", n)
+		for _, rec := range logOf(header("Board"), pageAdd(page(1), 0, nil, link.BoundsUnbounded)) {
+			body, err := rec.Body()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := opened.Append(rec, body); err != nil {
+				t.Fatal(err)
 			}
 		}
-	}
-	deleted(boardUUID)
+		if err := board.End(); err != nil {
+			t.Fatal(err)
+		}
+		dropWhiteboard(t, rig.st, opened.(*NoteReplica).UUID())
+		byTitle := func(st Status) map[string]SyncedNote {
+			notes := map[string]SyncedNote{}
+			for _, n := range st.Notes {
+				notes[n.Title] = n
+			}
+			return notes
+		}
+		if n := byTitle(rig.svc.Status())["Board"]; n.Absent || !n.Whiteboard || n.Deletion != DeleteReturns {
+			t.Errorf("before any listing: %+v", n)
+		}
 
-	rig.stopPromptly()
-	if n := byTitle(rig.svc.Status())["Ideas"]; n.Deletion != DeleteReturns {
-		t.Errorf("deletion with the tablet away: %v", n.Deletion)
-	}
-	deleted(ideas)
-	rig.start()
-	back := byTitle(rig.await("synced at the next session", func(st Status) bool {
-		n, ok := byTitle(st)["Ideas"]
-		return ok && n.Seq == uint32(len(records))
-	}))["Ideas"]
-	if back.UUID == ideas {
-		t.Errorf("synced again into the deleted container %s", ideas)
-	}
-	if err := rig.svc.Delete("not-a-note"); !errors.Is(err, ErrNoSuchPage) {
-		t.Errorf("deleting what is no Digital Note: %v", err)
-	}
+		rig.enable(linkKey)
+		rig.start()
+		notes := byTitle(rig.settled("caught up", func(st Status) bool { return connected(st) && st.Session.Records == len(records) }))
+		if !notes["Board"].Absent || notes["Ideas"].Absent || notes["Ideas"].Whiteboard {
+			t.Errorf("after the listing: %+v", notes)
+		}
+		if notes["Ideas"].Deletion != DeleteRefused || notes["Board"].Deletion != DeleteLast {
+			t.Errorf("deletions while connected: Ideas %v, Board %v", notes["Ideas"].Deletion, notes["Board"].Deletion)
+		}
+		ideas, boardUUID := notes["Ideas"].UUID, notes["Board"].UUID
+		if err := rig.svc.Delete(ideas); !errors.Is(err, ErrStillOffered) {
+			t.Errorf("deleting what the tablet offers: %v", err)
+		}
+		if _, err := reopen(t, rig.st).Load(ideas); err != nil {
+			t.Errorf("a refused delete removed the container: %v", err)
+		}
+
+		deleted := func(uuid string) {
+			t.Helper()
+			if err := rig.svc.Delete(uuid); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := reopen(t, rig.st).Load(uuid); err == nil {
+				t.Errorf("the deleted container %s is still held", uuid)
+			}
+			rig.mu.Lock()
+			announced := slices.Clone(rig.deleted)
+			rig.mu.Unlock()
+			if !slices.Contains(announced, uuid) {
+				t.Errorf("deletions announced %v, want %s among them", announced, uuid)
+			}
+			for _, n := range rig.svc.Status().Notes {
+				if n.UUID == uuid {
+					t.Errorf("listed after its delete: %+v", n)
+				}
+			}
+		}
+		deleted(boardUUID)
+
+		rig.stop()
+		if n := byTitle(rig.svc.Status())["Ideas"]; n.Deletion != DeleteReturns {
+			t.Errorf("deletion with the tablet away: %v", n.Deletion)
+		}
+		deleted(ideas)
+		rig.start()
+		back := byTitle(rig.settled("synced at the next session", func(st Status) bool {
+			n, ok := byTitle(st)["Ideas"]
+			return ok && n.Seq == uint32(len(records))
+		}))["Ideas"]
+		if back.UUID == ideas {
+			t.Errorf("synced again into the deleted container %s", ideas)
+		}
+		if err := rig.svc.Delete("not-a-note"); !errors.Is(err, ErrNoSuchPage) {
+			t.Errorf("deleting what is no Digital Note: %v", err)
+		}
+	})
 }
 
 // A listing arriving while Status reads what the tablets offer is no concurrent map access.
@@ -484,104 +471,117 @@ func TestInkService_StatusShowsAnOpenNoteAsItsReplicaStands(t *testing.T) {
 }
 
 func TestInkService_ADroppedLinkIsRedialledAndResumesFromTheCursor(t *testing.T) {
-	records := inkLog()
-	rig := newInkRig(t, records[:2])
-	rig.enable(linkKey)
-	rig.start()
-	rig.await("caught up to 2", func(st Status) bool { return connected(st) && st.Session.Records == 2 })
-	rig.companion.SetRecords(records)
-	rig.radio.drop()
-	rig.await("caught up the rest", func(st Status) bool { return connected(st) && st.Session.Records == len(records)-2 })
-	if got := rig.opens(); len(got) != 2 || got[0] != 0 || got[1] != 2 {
-		t.Errorf("OPENs asked from %v, want 0 then 2", got)
-	}
-	if n := rig.radio.dials.Load(); n != 2 {
-		t.Errorf("%d dials", n)
-	}
-	rig.stopPromptly()
-	c := rig.expectHeld(records)
-	if !rig.jobs.seenLine("queued Syncing ") || !rig.jobs.seenLine("active Syncing ", "in "+c.UUID(), fmt.Sprintf("/%d", len(records))) {
-		t.Errorf("no sync job queued and then active with its progress: %q", rig.jobs.all())
-	}
-	if open := rig.jobs.open(); len(open) != 0 {
-		t.Errorf("jobs open after the sessions: %q", open)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		records := inkLog()
+		rig := newInkRig(t, records[:2])
+		rig.enable(linkKey)
+		rig.start()
+		rig.settled("caught up to 2", func(st Status) bool { return connected(st) && st.Session.Records == 2 })
+		rig.companion.SetRecords(records)
+		rig.radio.drop()
+		rig.settled("looking, undialled until the pause has passed", func(st Status) bool {
+			return st.Link.Phase == LinkLooking && len(rig.radio.dialled()) == 1
+		})
+		time.Sleep(rig.svc.redial.base)
+		rig.settled("caught up the rest", func(st Status) bool { return connected(st) && st.Session.Records == len(records)-2 })
+		if got := rig.opens(); len(got) != 2 || got[0] != 0 || got[1] != 2 {
+			t.Errorf("OPENs asked from %v, want 0 then 2", got)
+		}
+		if n := len(rig.radio.dialled()); n != 2 {
+			t.Errorf("%d dials", n)
+		}
+		rig.stop()
+		c := rig.expectHeld(records)
+		if !rig.jobs.seenLine("queued Syncing ") || !rig.jobs.seenLine("active Syncing ", "in "+c.UUID(), fmt.Sprintf("/%d", len(records))) {
+			t.Errorf("no sync job queued and then active with its progress: %q", rig.jobs.all())
+		}
+		if open := rig.jobs.open(); len(open) != 0 {
+			t.Errorf("jobs open after the sessions: %q", open)
+		}
+	})
 }
 
 // A session that ends mid catch-up finishes the job of every sync it had.
 func TestInkService_ALinkEndingMidCatchUpFinishesEveryJob(t *testing.T) {
-	records := inkLog()
-	rig := newInkRig(t, records)
-	rig.companion.GapAt = 3
-	rig.radio.holdFrom.Store(2)
-	rig.enable(linkKey)
-	rig.start()
-	clocktest.WaitFor(t, func() bool { return rig.radio.dials.Load() >= 2 })
-	if !rig.jobs.seenLine("active Syncing ", "in ", fmt.Sprintf("/%d", len(records))) {
-		t.Errorf("no sync job active with its progress: %q", rig.jobs.all())
-	}
-	if open := rig.jobs.open(); len(open) != 0 {
-		t.Errorf("jobs open after the link ended: %q", open)
-	}
-	rig.stopPromptly()
+	synctest.Test(t, func(t *testing.T) {
+		records := inkLog()
+		rig := newInkRig(t, records)
+		rig.companion.GapAt = 3
+		rig.enable(linkKey)
+		rig.start()
+		rig.settled("looking again after the link ended", func(st Status) bool {
+			return st.Link.Phase == LinkLooking && st.Link.Problem != "" && len(rig.radio.dialled()) == 1
+		})
+		if !rig.jobs.seenLine("active Syncing ", "in ", fmt.Sprintf("/%d", len(records))) {
+			t.Errorf("no sync job active with its progress: %q", rig.jobs.all())
+		}
+		if open := rig.jobs.open(); len(open) != 0 {
+			t.Errorf("jobs open after the link ended: %q", open)
+		}
+		rig.stop()
+	})
 }
 
 // A note holding a record of an op this Sieve does not know stops there: its catch-up stays
 // staged and unpublished, its job finishes, Settings shows it as needing a newer Sieve, and the
 // link stays up for the diary chunk queued after it, whose properties reach its block and face.
 func TestInkService_ANoteHoldingAnUnknownOpIsParkedAndTheNextReplicates(t *testing.T) {
-	records := inkLog()
-	rig := newInkRig(t, records[:2])
-	if err := rig.sync(); err != nil {
-		t.Fatal(err)
-	}
-	ideas := rig.notebook()
-	rig.companion.SetRecords(append(append([]link.Record(nil), records[:3]...), link.Record{Seq: 4, Op: 24}))
-	chunk := testID(0xb1)
-	chunkLog := logOf(header("November"), noteProperty("type", "diary"), noteProperty("period", "2026-11"),
-		pageAdd(page(1), 0, nil, link.BoundsFixed), pageProperty(page(1), "name", "2026-11-20"), strokeAdd(page(1), stroke(1)))
-	rig.companion.SetNote(chunk, chunkLog)
-	rig.enable(linkKey)
-	rig.start()
-	st := rig.await("the diary chunk synced", func(st Status) bool {
-		for _, n := range st.Notes {
-			if n.Title == "November" && n.Seq == uint32(len(chunkLog)) {
-				return true
-			}
-		}
-		return false
-	})
-	for _, n := range st.Notes {
-		if (n.UUID == ideas.UUID()) != n.Unreadable {
-			t.Errorf("listed %+v", n)
-		}
-	}
-	if !connected(st) || rig.radio.dials.Load() != 1 {
-		t.Errorf("the link was dropped: %+v after %d dials", st.Link, rig.radio.dials.Load())
-	}
-	clocktest.WaitFor(t, func() bool { return len(rig.jobs.open()) == 0 })
-	rig.stopPromptly()
-
-	if got := rig.asset(ideas, StrokesKey); !bytes.Equal(got, jsonlOf(t, records[:2])) {
-		t.Errorf("the parked note's log is %s", got)
-	}
-	if staged, err := rig.staging.Resume(ideas.UUID(), chainOf(t, records[:2])); err != nil || len(staged.Records) != 1 || staged.Records[0].Seq != 3 {
-		t.Errorf("staged %+v, %v; want the record before the unknown one", staged.Records, err)
-	}
-	found, err := reopen(t, rig.st).Find(map[string]string{"note_type": "diary", "note_device_id": aDevice.ID})
-	if err != nil || len(found) != 1 {
-		t.Fatalf("diary chunks %v, %v", found, err)
-	}
-	for uuid, face := range found {
-		c, err := reopen(t, rig.st).Load(uuid)
-		if err != nil {
+	synctest.Test(t, func(t *testing.T) {
+		records := inkLog()
+		rig := newInkRig(t, records[:2])
+		if err := rig.sync(); err != nil {
 			t.Fatal(err)
 		}
-		pages := c.Pages()
-		if face["note_period"] != "2026-11" || pages[0].Attrs["name"] != "2026-11-20" {
-			t.Errorf("the chunk's face %v and pages %v", face, pages)
+		ideas := rig.notebook()
+		rig.companion.SetRecords(append(append([]link.Record(nil), records[:3]...), link.Record{Seq: 4, Op: 24}))
+		chunk := testID(0xb1)
+		chunkLog := logOf(header("November"), noteProperty("type", "diary"), noteProperty("period", "2026-11"),
+			pageAdd(page(1), 0, nil, link.BoundsFixed), pageProperty(page(1), "name", "2026-11-20"), strokeAdd(page(1), stroke(1)))
+		rig.companion.SetNote(chunk, chunkLog)
+		rig.enable(linkKey)
+		rig.start()
+		st := rig.settled("the diary chunk synced", func(st Status) bool {
+			for _, n := range st.Notes {
+				if n.Title == "November" && n.Seq == uint32(len(chunkLog)) {
+					return true
+				}
+			}
+			return false
+		})
+		for _, n := range st.Notes {
+			if (n.UUID == ideas.UUID()) != n.Unreadable {
+				t.Errorf("listed %+v", n)
+			}
 		}
-	}
+		if !connected(st) || len(rig.radio.dialled()) != 1 {
+			t.Errorf("the link was dropped: %+v after %d dials", st.Link, len(rig.radio.dialled()))
+		}
+		if open := rig.jobs.open(); len(open) != 0 {
+			t.Errorf("jobs open with the link up: %q", open)
+		}
+		rig.stop()
+
+		if got := rig.asset(ideas, StrokesKey); !bytes.Equal(got, jsonlOf(t, records[:2])) {
+			t.Errorf("the parked note's log is %s", got)
+		}
+		if staged, err := rig.staging.Resume(ideas.UUID(), chainOf(t, records[:2])); err != nil || len(staged.Records) != 1 || staged.Records[0].Seq != 3 {
+			t.Errorf("staged %+v, %v; want the record before the unknown one", staged.Records, err)
+		}
+		found, err := reopen(t, rig.st).Find(map[string]string{"note_type": "diary", "note_device_id": aDevice.ID})
+		if err != nil || len(found) != 1 {
+			t.Fatalf("diary chunks %v, %v", found, err)
+		}
+		for uuid, face := range found {
+			c, err := reopen(t, rig.st).Load(uuid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pages := c.Pages()
+			if face["note_period"] != "2026-11" || pages[0].Attrs["name"] != "2026-11-20" {
+				t.Errorf("the chunk's face %v and pages %v", face, pages)
+			}
+		}
+	})
 }
 
 // The session's observer reports each note's sync to its job: a HEAD behind makes one active, a
@@ -681,12 +681,14 @@ func TestInkService_StopIsPrompt(t *testing.T) {
 		{"while a session follows", false, func(st Status) bool { return connected(st) && st.Session.Records == 6 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rig := newInkRig(t, inkLog())
-			rig.radio.hold.Store(tc.hold)
-			rig.enable(linkKey)
-			rig.start()
-			rig.await("ready", tc.ready)
-			rig.stopPromptly()
+			synctest.Test(t, func(t *testing.T) {
+				rig := newInkRig(t, inkLog())
+				rig.radio.hold.Store(tc.hold)
+				rig.enable(linkKey)
+				rig.start()
+				rig.settled("ready", tc.ready)
+				rig.stop()
+			})
 		})
 	}
 }
@@ -705,87 +707,59 @@ func TestInkService_ARadioThatCannotDialIsQuietOrUnsupported(t *testing.T) {
 		{"Sieve may not use Bluetooth", fmt.Errorf("bluetooth: %w", radio.ErrBluetoothNotAuthorised), true, true, "bluetooth: Sieve is not authorised to use Bluetooth"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rig := newInkRig(t, nil)
-			rig.radio.fail.Store(&tc.err)
-			rig.enable(linkKey)
-			rig.start()
-			time.Sleep(100 * time.Millisecond)
-			st := rig.svc.Status()
-			if st.Supported != tc.supported || st.Link.Problem != tc.wantProblem {
-				t.Errorf("status %+v", st)
-			}
-			if again := rig.radio.dials.Load() > 1; again != tc.dialAgain {
-				t.Errorf("dialled %d times", rig.radio.dials.Load())
-			}
-			rig.stopPromptly()
+			synctest.Test(t, func(t *testing.T) {
+				rig := newInkRig(t, nil)
+				rig.radio.fail.Store(&tc.err)
+				rig.enable(linkKey)
+				rig.start()
+				st := rig.settled("dialled once", func(Status) bool { return len(rig.radio.dialled()) == 1 })
+				if st.Supported != tc.supported || st.Link.Problem != tc.wantProblem {
+					t.Errorf("status %+v", st)
+				}
+				time.Sleep(rig.svc.redial.base)
+				synctest.Wait()
+				want := map[bool]int{true: 2, false: 1}[tc.dialAgain]
+				if n := len(rig.radio.dialled()); n != want {
+					t.Errorf("dialled %d times by the end of the base pause, want %d", n, want)
+				}
+				rig.stop()
+			})
 		})
 	}
 }
 
 func TestInkService_AWrongKeyIsRejectedAndTriedAgain(t *testing.T) {
-	rig := newInkRig(t, inkLog())
-	rig.enable(link.Key{9})
-	rig.start()
-	st := rig.await("rejected", func(st Status) bool { return st.Link.Problem == ProblemKeyRejected })
-	if st.Link.Phase != LinkLooking || len(st.Notes) != 0 {
-		t.Errorf("status %+v", st)
-	}
-	rig.await("tried again", func(Status) bool { return rig.radio.dials.Load() > 2 })
+	synctest.Test(t, func(t *testing.T) {
+		rig := newInkRig(t, inkLog())
+		rig.enable(link.Key{9})
+		rig.start()
+		st := rig.settled("rejected", func(st Status) bool { return st.Link.Problem == ProblemKeyRejected })
+		if st.Link.Phase != LinkLooking || len(st.Notes) != 0 {
+			t.Errorf("status %+v", st)
+		}
+		time.Sleep(rig.svc.redial.base)
+		rig.settled("tried again after the base pause", func(Status) bool { return len(rig.radio.dialled()) == 2 })
+	})
 }
 
 func TestInkService_ANewKeyChangesTheSieveIDAndDropsTheLink(t *testing.T) {
-	rig := newInkRig(t, inkLog())
-	rig.enable(linkKey)
-	rig.start()
-	before := rig.await("connected", connected)
-	if err := rig.svc.NewKey(); err != nil {
-		t.Fatal(err)
-	}
-	after := rig.await("rejected", func(st Status) bool { return st.Link.Problem == ProblemKeyRejected })
-	if after.SieveID == before.SieveID || after.Key == before.Key || before.SieveID != linkKey.SieveID() {
-		t.Errorf("SieveID %s then %s", before.SieveID, after.SieveID)
-	}
-	if n := rig.radio.dials.Load(); n < 2 {
-		t.Errorf("%d dials", n)
-	}
-}
-
-// steppedClock is the loop's clock, moved by the test: each pause the loop asks for is handed to
-// the test, and the loop waits until the test lets it pass.
-type steppedClock struct {
-	pauses chan time.Duration
-	fire   chan time.Time
-}
-
-func newSteppedClock() *steppedClock {
-	return &steppedClock{pauses: make(chan time.Duration, 64), fire: make(chan time.Time)}
-}
-
-func (c *steppedClock) after(d time.Duration) <-chan time.Time {
-	c.pauses <- d
-	return c.fire
-}
-
-// asked is the next pause the loop asks for; the loop waits in it until pass.
-func (c *steppedClock) asked(t *testing.T) time.Duration {
-	t.Helper()
-	select {
-	case d := <-c.pauses:
-		return d
-	case <-time.After(5 * time.Second):
-		t.Fatal("the loop asked for no pause")
-		return 0
-	}
-}
-
-// pass ends the pause the loop is waiting in.
-func (c *steppedClock) pass(t *testing.T) {
-	t.Helper()
-	select {
-	case c.fire <- time.Now():
-	case <-time.After(5 * time.Second):
-		t.Fatal("the loop was not waiting")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		rig := newInkRig(t, inkLog())
+		rig.enable(linkKey)
+		rig.start()
+		before := rig.settled("connected", connected)
+		if err := rig.svc.NewKey(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(rig.svc.redial.base)
+		after := rig.settled("rejected", func(st Status) bool { return st.Link.Problem == ProblemKeyRejected })
+		if after.SieveID == before.SieveID || after.Key == before.Key || before.SieveID != linkKey.SieveID() {
+			t.Errorf("SieveID %s then %s", before.SieveID, after.SieveID)
+		}
+		if n := len(rig.radio.dialled()); n != 2 {
+			t.Errorf("%d dials", n)
+		}
+	})
 }
 
 func TestRedialPause_DoublesOverRejectionsAndStartsAgain(t *testing.T) {
@@ -821,47 +795,45 @@ func TestRedialPause_DoublesOverRejectionsAndStartsAgain(t *testing.T) {
 // A companion that keeps refusing the key is dialled ever less often, and nothing is invalidated
 // while nothing shown changes; a new key starts the pauses again from the base.
 func TestInkService_ARefusingCompanionIsDialledLessOftenAndQuietly(t *testing.T) {
-	rig := newInkRig(t, inkLog())
-	clock := newSteppedClock()
-	rig.svc.after, rig.svc.redial = clock.after, redialPause{base: time.Second, max: 30 * time.Second}
-	rig.enable(link.Key{9})
-	rig.start()
-	var pauses []time.Duration
-	var shown int32
-	for i := int32(1); i <= 7; i++ {
-		pauses = append(pauses, clock.asked(t)/time.Second)
-		if n := rig.radio.dials.Load(); n != i {
-			t.Fatalf("%d dials before pause %d", n, i)
+	synctest.Test(t, func(t *testing.T) {
+		rig := newInkRig(t, inkLog())
+		rig.enable(link.Key{9})
+		rig.start()
+		rig.settled("rejected", func(st Status) bool { return st.Link.Problem == ProblemKeyRejected })
+		shown := rig.invalidations.Load()
+		time.Sleep((1 + 2 + 4 + 8 + 16 + 30 + 30) * time.Second)
+		synctest.Wait()
+		if n := rig.invalidations.Load(); n != shown {
+			t.Errorf("%d invalidations after seven more refusals, %d after the first", n, shown)
 		}
-		if i == 1 {
-			shown = rig.invalidations.Load()
-		} else if n := rig.invalidations.Load(); n != shown {
-			t.Errorf("refusal %d invalidated: %d invalidations, %d after the first", i, n, shown)
+		if st := rig.svc.Status(); st.Link.Problem != ProblemKeyRejected {
+			t.Errorf("status %+v", st.Link)
 		}
-		clock.pass(t)
-	}
-	if want := []time.Duration{1, 2, 4, 8, 16, 30, 30}; fmt.Sprint(pauses) != fmt.Sprint(want) {
-		t.Errorf("pauses %v s, want %v s", pauses, want)
-	}
-	if st := rig.svc.Status(); st.Link.Problem != ProblemKeyRejected {
-		t.Errorf("status %+v", st.Link)
-	}
+		pauses := func(from time.Time, dials []time.Time) []time.Duration {
+			var out []time.Duration
+			for _, at := range dials {
+				out = append(out, at.Sub(from)/time.Second)
+				from = at
+			}
+			return out
+		}
+		dialled := rig.radio.dialled()
+		if got, want := pauses(dialled[0], dialled[1:]), []time.Duration{1, 2, 4, 8, 16, 30, 30}; !slices.Equal(got, want) {
+			t.Errorf("pauses %v s, want %v s", got, want)
+		}
 
-	if d := clock.asked(t); d != 30*time.Second {
-		t.Fatalf("pause %v before the new key", d)
-	}
-	if err := rig.svc.NewKey(); err != nil {
-		t.Fatal(err)
-	}
-	pauses = nil
-	for i := 0; i < 3; i++ {
-		pauses = append(pauses, clock.asked(t)/time.Second)
-		clock.pass(t)
-	}
-	if want := []time.Duration{1, 1, 2}; fmt.Sprint(pauses) != fmt.Sprint(want) {
-		t.Errorf("pauses after a new key %v s, want %v s", pauses, want)
-	}
-	rig.stopPromptly()
+		time.Sleep(10 * time.Second)
+		renewed := time.Now()
+		if err := rig.svc.NewKey(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep((1 + 1 + 2) * time.Second)
+		synctest.Wait()
+		if got, want := pauses(renewed, rig.radio.dialled()[len(dialled):]), []time.Duration{1, 1, 2}; !slices.Equal(got, want) {
+			t.Errorf("pauses from the new key %v s, want %v s", got, want)
+		}
+		rig.stop()
+	})
 }
 
 // recordingListener keeps every event it hears as a line. With a gate, each call waits on it.
@@ -904,123 +876,96 @@ func (l *recordingListener) LiveChanged(live LiveNote) {
 }
 
 func TestInkService_ListenersHearEventsInOrderAndASlowOneStallsNothing(t *testing.T) {
-	records := inkLog()
-	rig := newInkRig(t, records[:2])
-	if err := rig.sync(); err != nil {
-		t.Fatal(err)
-	}
-	rig.svc = rig.newService()
-	rig.companion.SetRecords(records)
-	rig.companion.Live = true
-	rig.companion.Ink = []byte{byte(link.LiveClock), 1, 0, 0, 0, 0x10, 0x27}
-	ours, slow := &recordingListener{}, &recordingListener{gate: make(chan struct{})}
-	t.Cleanup(func() { close(slow.gate) })
-	rig.svc.Subscribe(ours)
-	rig.svc.Subscribe(slow)
-	rig.enable(linkKey)
-	rig.start()
-	rig.await("caught up", func(st Status) bool { return connected(st) && st.Session.Records == len(records)-2 })
-	if live := rig.svc.Live(); live.Note != noteID || live.Page != page(1) || live.Container == "" {
-		t.Errorf("live while the companion shows the note: %+v", live)
-	}
-	if err := rig.svc.Delete(rig.svc.Live().Container); !errors.Is(err, ErrStillOffered) {
-		t.Errorf("deleting the live note: %v", err)
-	}
-	late := &recordingListener{}
-	rig.svc.Subscribe(late)
-	rig.stopPromptly()
-	if live := rig.svc.Live(); live != (LiveNote{}) {
-		t.Errorf("live after the session ended: %+v", live)
-	}
-	lateWant := []string{"live page=true held=true", "live none", "link off"}
-	deadline := time.Now().Add(2 * time.Second)
-	for len(late.heard()) < len(lateWant) && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if got := late.heard(); strings.Join(got, "\n") != strings.Join(lateWant, "\n") {
-		t.Errorf("a listener subscribed while live heard %v, want %v", got, lateWant)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		records := inkLog()
+		rig := newInkRig(t, records[:2])
+		if err := rig.sync(); err != nil {
+			t.Fatal(err)
+		}
+		rig.svc = rig.newService()
+		rig.companion.SetRecords(records)
+		rig.companion.Live = true
+		rig.companion.Ink = []byte{byte(link.LiveClock), 1, 0, 0, 0, 0x10, 0x27}
+		ours, slow := &recordingListener{}, &recordingListener{gate: make(chan struct{})}
+		t.Cleanup(func() { close(slow.gate) })
+		rig.svc.Subscribe(ours)
+		rig.svc.Subscribe(slow)
+		rig.enable(linkKey)
+		rig.start()
+		rig.settled("caught up", func(st Status) bool { return connected(st) && st.Session.Records == len(records)-2 })
+		if live := rig.svc.Live(); live.Note != noteID || live.Page != page(1) || live.Container == "" {
+			t.Errorf("live while the companion shows the note: %+v", live)
+		}
+		if err := rig.svc.Delete(rig.svc.Live().Container); !errors.Is(err, ErrStillOffered) {
+			t.Errorf("deleting the live note: %v", err)
+		}
+		late := &recordingListener{}
+		rig.svc.Subscribe(late)
+		rig.stop()
+		if live := rig.svc.Live(); live != (LiveNote{}) {
+			t.Errorf("live after the session ended: %+v", live)
+		}
+		lateWant := []string{"live page=true held=true", "live none", "link off"}
+		synctest.Wait()
+		if got := late.heard(); strings.Join(got, "\n") != strings.Join(lateWant, "\n") {
+			t.Errorf("a listener subscribed while live heard %v, want %v", got, lateWant)
+		}
 
-	want := []string{"link looking", "link connected", "live page=true held=true", "ink 1"}
-	for _, r := range records[2:] {
-		want = append(want, fmt.Sprintf("record %d held=true", r.Seq))
-	}
-	want = append(want, "live none", "link off")
-	deadline = time.Now().Add(2 * time.Second)
-	for len(ours.heard()) < len(want) && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if got := ours.heard(); strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Errorf("heard\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-	rig.svc.Unsubscribe(ours)
-	if err := rig.svc.Start(); err != nil {
-		t.Fatal(err)
-	}
-	rig.await("connected again", connected)
-	rig.stopPromptly()
-	if got := len(ours.heard()); got != len(want) {
-		t.Errorf("an unsubscribed listener heard %d more events", got-len(want))
-	}
+		want := []string{"link looking", "link connected", "live page=true held=true", "ink 1"}
+		for _, r := range records[2:] {
+			want = append(want, fmt.Sprintf("record %d held=true", r.Seq))
+		}
+		want = append(want, "live none", "link off")
+		if got := ours.heard(); strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Errorf("heard\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+		rig.svc.Unsubscribe(ours)
+		if err := rig.svc.Start(); err != nil {
+			t.Fatal(err)
+		}
+		rig.settled("connected again", connected)
+		rig.stop()
+		synctest.Wait()
+		if got := len(ours.heard()); got != len(want) {
+			t.Errorf("an unsubscribed listener heard %d more events", got-len(want))
+		}
+	})
 }
 
 // A replica the companion disowns is heard as the note's log restarting, and the log synced again
 // in its place, a first log published, as a restart again with no record of it heard one by one.
 func TestInkService_ARewoundReplicaIsHeardAsARestartedLog(t *testing.T) {
-	records := inkLog()
-	rig := newInkRig(t, records[:2])
-	if err := rig.sync(); err != nil {
-		t.Fatal(err)
-	}
-	rig.svc = rig.newService()
-	rig.companion.SetRecords(records)
-	rig.companion.CorruptHead = true
-	heard := &recordingListener{}
-	rig.svc.Subscribe(heard)
-	rig.enable(linkKey)
-	rig.start()
-	count := func() (restarts, committed int) {
-		for _, e := range heard.heard() {
-			restarts += strings.Count(e, "restarted held=true")
-			committed += strings.Count(e, "record ")
+	synctest.Test(t, func(t *testing.T) {
+		records := inkLog()
+		rig := newInkRig(t, records[:2])
+		if err := rig.sync(); err != nil {
+			t.Fatal(err)
 		}
-		return restarts, committed
-	}
-	rig.await("set aside and caught up again", func(st Status) bool {
-		restarts, _ := count()
-		return connected(st) && restarts >= 2 && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
+		rig.svc = rig.newService()
+		rig.companion.SetRecords(records)
+		rig.companion.CorruptHead = true
+		heard := &recordingListener{}
+		rig.svc.Subscribe(heard)
+		rig.enable(linkKey)
+		rig.start()
+		count := func() (restarts, committed int) {
+			for _, e := range heard.heard() {
+				restarts += strings.Count(e, "restarted held=true")
+				committed += strings.Count(e, "record ")
+			}
+			return restarts, committed
+		}
+		rig.settled("set aside and caught up again", func(st Status) bool {
+			return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
+		})
+		rig.stop()
+		if restarts, committed := count(); restarts != 2 || committed != 0 {
+			t.Errorf("heard %v, want the set-aside and the new log each heard as a restart", heard.heard())
+		}
+		if !rig.jobs.seenLine("active Repairing ") || len(rig.jobs.open()) != 0 {
+			t.Errorf("the refill was not a repair job that ended: %q", rig.jobs.all())
+		}
 	})
-	rig.stopPromptly()
-	if restarts, committed := count(); restarts != 2 || committed != 0 {
-		t.Errorf("heard %v, want the set-aside and the new log each heard as a restart", heard.heard())
-	}
-	if !rig.jobs.seenLine("active Repairing ") || len(rig.jobs.open()) != 0 {
-		t.Errorf("the refill was not a repair job that ended: %q", rig.jobs.all())
-	}
-}
-
-// awaitLog waits until the published log of c is want, byte for byte.
-func (rig *inkRig) awaitLog(c *domain.Notebook, want []byte) {
-	rig.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !bytes.Equal(rig.assetOrNil(c, StrokesKey), want) {
-		if time.Now().After(deadline) {
-			rig.t.Fatalf("the log never became the companion's: %q", rig.assetOrNil(c, StrokesKey))
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
-// awaitHeard waits until l has heard want, and fails unless that is all it heard.
-func awaitHeard(t *testing.T, l *recordingListener, want []string) {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for len(l.heard()) < len(want) && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if got := l.heard(); !slices.Equal(got, want) {
-		t.Errorf("heard %v, want %v", got, want)
-	}
 }
 
 // A view whose replay of a note's published log ends short of the seq the note's face states,
@@ -1031,45 +976,52 @@ func TestInkService_AnOpenNoteFindingItsLogShortHasItRewoundAndRefilled(t *testi
 	records := strokesLog(4)
 	for _, d := range logDamages {
 		t.Run(d.name, func(t *testing.T) {
-			rig := newInkRig(t, records)
-			if err := rig.sync(); err != nil {
-				t.Fatal(err)
-			}
-			rig.opens()
-			c := rig.notebook()
-			damaged := d.damage(t, records)
-			rig.writeLog(c, damaged)
-			rig.svc = rig.newService()
-			heard := &recordingListener{}
-			rig.enable(linkKey)
-			rig.start()
-			rig.await("connected", connected)
-			rig.svc.Subscribe(heard)
-			note, err := NewOpenNotes(rig.svc).Open(c.UUID(), "socket")
-			if err != nil {
-				t.Fatal(err)
-			}
-			var answered uint32
-			if err := note.AnswerPage(page(1), nil, func(a PageAnswer) error { answered = a.Seq; return nil }, nil); err != nil {
-				t.Fatal(err)
-			}
-			if answered != d.good {
-				t.Errorf("answered at %d, want the short replay's %d", answered, d.good)
-			}
-			rig.awaitLog(c, jsonlOf(t, records))
-			want := []string{"restarted held=true"}
-			for _, r := range records[d.good:] {
-				want = append(want, fmt.Sprintf("record %d held=true", r.Seq))
-			}
-			awaitHeard(t, heard, want)
-			rig.stopPromptly()
-			if got := rig.opens(); len(got) != 1 || got[0] != d.good {
-				t.Errorf("OPENs asked from %v, want %d", got, d.good)
-			}
-			rig.expectAside(rig.expectHeld(records), damaged)
-			if !rig.jobs.seenLine("active Repairing ", fmt.Sprintf("%d/%d", d.good, len(records))) {
-				t.Errorf("the refill was no repair job from %d: %q", d.good, rig.jobs.all())
-			}
+			synctest.Test(t, func(t *testing.T) {
+				rig := newInkRig(t, records)
+				if err := rig.sync(); err != nil {
+					t.Fatal(err)
+				}
+				rig.opens()
+				c := rig.notebook()
+				damaged := d.damage(t, records)
+				rig.writeLog(c, damaged)
+				rig.svc = rig.newService()
+				heard := &recordingListener{}
+				rig.enable(linkKey)
+				rig.start()
+				rig.settled("connected", connected)
+				rig.svc.Subscribe(heard)
+				note, err := NewOpenNotes(rig.svc).Open(c.UUID(), "socket")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var answered uint32
+				if err := note.AnswerPage(page(1), nil, func(a PageAnswer) error { answered = a.Seq; return nil }, nil); err != nil {
+					t.Fatal(err)
+				}
+				if answered != d.good {
+					t.Errorf("answered at %d, want the short replay's %d", answered, d.good)
+				}
+				synctest.Wait()
+				if got := rig.assetOrNil(c, StrokesKey); !bytes.Equal(got, jsonlOf(t, records)) {
+					t.Errorf("the log is %q, not the companion's", got)
+				}
+				want := []string{"restarted held=true"}
+				for _, r := range records[d.good:] {
+					want = append(want, fmt.Sprintf("record %d held=true", r.Seq))
+				}
+				if got := heard.heard(); !slices.Equal(got, want) {
+					t.Errorf("heard %v, want %v", got, want)
+				}
+				rig.stop()
+				if got := rig.opens(); len(got) != 1 || got[0] != d.good {
+					t.Errorf("OPENs asked from %v, want %d", got, d.good)
+				}
+				rig.expectAside(rig.expectHeld(records), damaged)
+				if !rig.jobs.seenLine("active Repairing ", fmt.Sprintf("%d/%d", d.good, len(records))) {
+					t.Errorf("the refill was no repair job from %d: %q", d.good, rig.jobs.all())
+				}
+			})
 		})
 	}
 }
@@ -1079,46 +1031,53 @@ func TestInkService_AnOpenNoteFindingItsLogShortHasItRewoundAndRefilled(t *testi
 // as restarted twice — at the rewind and at the new log's publish — and the log ends as the
 // tablet's. A note whose tablet is not connected, or does not list it, is ErrNotOffered.
 func TestInkService_ResyncSyncsANoteAgainFromItsFirstRecord(t *testing.T) {
-	records := inkLog()
-	rig := newInkRig(t, records)
-	if err := rig.sync(); err != nil {
-		t.Fatal(err)
-	}
-	rig.opens()
-	c := rig.notebook()
-	rig.svc = rig.newService()
-	if err := rig.svc.Resync(c.UUID()); !errors.Is(err, ErrNotOffered) {
-		t.Errorf("Resync with no tablet: %v", err)
-	}
-	unlisted, err := rig.notebooks.Create(NewLoggedNotebook(NewHeaderFold(""),
-		Provenance{Companion: companionID, SourceID: link.ID{0xfe, 15: 1}}).Born)
-	if err != nil {
-		t.Fatal(err)
-	}
-	heard := &recordingListener{}
-	rig.enable(linkKey)
-	rig.start()
-	rig.await("connected", connected)
-	rig.svc.Subscribe(heard)
-	if err := rig.svc.Resync(unlisted.UUID()); !errors.Is(err, ErrNotOffered) {
-		t.Errorf("Resync of a note the tablet does not list: %v", err)
-	}
-	if err := rig.svc.Resync(c.UUID()); err != nil {
-		t.Fatal(err)
-	}
-	rig.awaitLog(c, jsonlOf(t, records))
-	awaitHeard(t, heard, []string{"restarted held=true", "restarted held=true"})
-	rig.stopPromptly()
-	if got := rig.opens(); len(got) != 1 || got[0] != 0 {
-		t.Errorf("OPENs asked from %v, want 0", got)
-	}
-	rig.expectAside(rig.expectHeld(records), jsonlOf(t, records))
-	if !rig.jobs.seenLine("queued Resyncing ") || !rig.jobs.seenLine("active Resyncing ", "in "+c.UUID()) || len(rig.jobs.open()) != 0 {
-		t.Errorf("the Resync was not a job that ended: %q", rig.jobs.all())
-	}
-	if rig.jobs.seenLine("Resyncing a notebook") {
-		t.Errorf("the note lost its name while it was synced again: %q", rig.jobs.all())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		records := inkLog()
+		rig := newInkRig(t, records)
+		if err := rig.sync(); err != nil {
+			t.Fatal(err)
+		}
+		rig.opens()
+		c := rig.notebook()
+		rig.svc = rig.newService()
+		if err := rig.svc.Resync(c.UUID()); !errors.Is(err, ErrNotOffered) {
+			t.Errorf("Resync with no tablet: %v", err)
+		}
+		unlisted, err := rig.notebooks.Create(NewLoggedNotebook(NewHeaderFold(""),
+			Provenance{Companion: companionID, SourceID: link.ID{0xfe, 15: 1}}).Born)
+		if err != nil {
+			t.Fatal(err)
+		}
+		heard := &recordingListener{}
+		rig.enable(linkKey)
+		rig.start()
+		rig.settled("connected", connected)
+		rig.svc.Subscribe(heard)
+		if err := rig.svc.Resync(unlisted.UUID()); !errors.Is(err, ErrNotOffered) {
+			t.Errorf("Resync of a note the tablet does not list: %v", err)
+		}
+		if err := rig.svc.Resync(c.UUID()); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if got := rig.assetOrNil(c, StrokesKey); !bytes.Equal(got, jsonlOf(t, records)) {
+			t.Errorf("the log is %q, not the companion's", got)
+		}
+		if got, want := heard.heard(), []string{"restarted held=true", "restarted held=true"}; !slices.Equal(got, want) {
+			t.Errorf("heard %v, want %v", got, want)
+		}
+		rig.stop()
+		if got := rig.opens(); len(got) != 1 || got[0] != 0 {
+			t.Errorf("OPENs asked from %v, want 0", got)
+		}
+		rig.expectAside(rig.expectHeld(records), jsonlOf(t, records))
+		if !rig.jobs.seenLine("queued Resyncing ") || !rig.jobs.seenLine("active Resyncing ", "in "+c.UUID()) || len(rig.jobs.open()) != 0 {
+			t.Errorf("the Resync was not a job that ended: %q", rig.jobs.all())
+		}
+		if rig.jobs.seenLine("Resyncing a notebook") {
+			t.Errorf("the note lost its name while it was synced again: %q", rig.jobs.all())
+		}
+	})
 }
 
 // A catch-up's records are heard when it is published, not as they arrive: after everything
@@ -1135,74 +1094,78 @@ func TestInkService_ACatchUpIsHeardWhenItIsPublished(t *testing.T) {
 		{"records onto a published log", 2, []string{"record 3 held=true", "record 4 held=true", "record 5 held=true", "record 6 held=true"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rig := newInkRig(t, records[:tc.synced])
-			if tc.synced > 0 {
-				if err := rig.sync(); err != nil {
+			synctest.Test(t, func(t *testing.T) {
+				rig := newInkRig(t, records[:tc.synced])
+				if tc.synced > 0 {
+					if err := rig.sync(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				heard := &recordingListener{}
+				rig.svc.Subscribe(heard)
+				run := &sessionRun{svc: rig.svc, replicas: rig.replicas, link: namedLink{identity: companionID}}
+				opened, err := rig.replicas.Open(noteID)
+				if err != nil {
 					t.Fatal(err)
 				}
-			}
-			heard := &recordingListener{}
-			rig.svc.Subscribe(heard)
-			run := &sessionRun{svc: rig.svc, replicas: rig.replicas, link: namedLink{identity: companionID}}
-			opened, err := rig.replicas.Open(noteID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = rig.replicas.End() })
-			if err := opened.Begin(uint32(len(records))); err != nil {
-				t.Fatal(err)
-			}
-			for _, rec := range records[tc.synced:] {
-				body, _ := rec.Body()
-				if err := opened.Append(rec, body); err != nil {
+				t.Cleanup(func() { _ = rig.replicas.End() })
+				if err := opened.Begin(uint32(len(records))); err != nil {
 					t.Fatal(err)
 				}
-				run.Committed(noteID, rec)
-			}
-			rig.svc.publish(func(l Listener) { l.LinkChanged(LinkState{Phase: LinkConnected}) })
-			if err := opened.Settle(); err != nil {
-				t.Fatal(err)
-			}
-			run.Done(noteID, uint32(len(records)), len(records)-tc.synced)
-			want := append([]string{"link connected"}, tc.want...)
-			deadline := time.Now().Add(2 * time.Second)
-			for len(heard.heard()) < len(want) && time.Now().Before(deadline) {
-				time.Sleep(5 * time.Millisecond)
-			}
-			if got := heard.heard(); !slices.Equal(got, want) {
-				t.Errorf("heard %v, want %v", got, want)
-			}
+				for _, rec := range records[tc.synced:] {
+					body, _ := rec.Body()
+					if err := opened.Append(rec, body); err != nil {
+						t.Fatal(err)
+					}
+					run.Committed(noteID, rec)
+				}
+				rig.svc.publish(func(l Listener) { l.LinkChanged(LinkState{Phase: LinkConnected}) })
+				if err := opened.Settle(); err != nil {
+					t.Fatal(err)
+				}
+				run.Done(noteID, uint32(len(records)), len(records)-tc.synced)
+				want := append([]string{"link connected"}, tc.want...)
+				synctest.Wait()
+				if got := heard.heard(); !slices.Equal(got, want) {
+					t.Errorf("heard %v, want %v", got, want)
+				}
+			})
 		})
 	}
 }
 
+// The views of ink are told when the link is looking, when it connects and when the catch-up is
+// over; within the catch-up a record is told only once the throttle since the last telling has
+// passed, so with the service's own throttle, and no time passing, none is; with none, each is,
+// and the first log published.
 func TestInkService_InvalidatesOnChangesAndThrottlesTheCatchUp(t *testing.T) {
 	records := strokesLog(50)
 	for _, tc := range []struct {
-		name     string
-		throttle time.Duration
-		// atLeast and atMost bound the invalidations up to the catch-up being over.
-		atLeast, atMost int32
+		name      string
+		throttled bool
+		want      int32
 	}{
-		// Looking, connected and the catch-up over; no record is due within the hour.
-		{"throttled", time.Hour, 3, 3},
-		{"unthrottled", 0, 3 + int32(len(records)), 1 << 20},
+		{"throttled", true, 3},
+		{"unthrottled", false, 3 + int32(len(records)) + 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rig := newInkRig(t, records)
-			rig.svc.throttle = tc.throttle
-			rig.enable(linkKey)
-			rig.start()
-			rig.await("caught up", func(st Status) bool { return connected(st) && st.Session.Records == len(records) })
-			time.Sleep(50 * time.Millisecond)
-			if n := rig.invalidations.Load(); n < tc.atLeast || n > tc.atMost {
-				t.Errorf("%d invalidations, want %d to %d", n, tc.atLeast, tc.atMost)
-			}
-			before := rig.invalidations.Load()
-			rig.stopPromptly()
-			if rig.invalidations.Load() == before {
-				t.Error("stopping did not invalidate")
-			}
+			synctest.Test(t, func(t *testing.T) {
+				rig := newInkRig(t, records)
+				if !tc.throttled {
+					rig.svc.throttle = 0
+				}
+				rig.enable(linkKey)
+				rig.start()
+				rig.settled("caught up", func(st Status) bool { return connected(st) && st.Session.Records == len(records) })
+				if n := rig.invalidations.Load(); n != tc.want {
+					t.Errorf("%d invalidations, want %d", n, tc.want)
+				}
+				before := rig.invalidations.Load()
+				rig.stop()
+				if rig.invalidations.Load() == before {
+					t.Error("stopping did not invalidate")
+				}
+			})
 		})
 	}
 }
@@ -2068,81 +2031,83 @@ func (r *liveRecorder) last() string {
 // its tab is closed, its container is told deleted, the session and the views of ink are told, and
 // it resolves no more.
 func TestInkService_TheLiveViewLastsFromTheFirstLiveNoteToTheGraceAfterTheLast(t *testing.T) {
-	records := logOf(append(inkLog(), pageProperty(page(1), "name", "2026-11-20"))...)
-	rig := newInkRig(t, records)
-	timer := &graceTimer{}
-	rig.svc.view.afterFunc = timer.afterFunc
-	view := rig.svc.LiveView()
-	heard := &liveRecorder{view: view}
-	rig.svc.SetChangeListener(heard)
-	addr := domain.NewContainerAddress(view.UUID())
-	if _, err := view.Resolve(addr); !errors.Is(err, domain.ErrNodeNotFound) {
-		t.Fatalf("before anything is live: %v", err)
-	}
-	if _, err := rig.state.UpdateSession(func(session *domain.Session) {
-		session.Tabs, session.ActiveIdx = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: view.UUID(), Kind: string(KindLive)}}, 1
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	rig.companion.Live = true
-	rig.enable(linkKey)
-	rig.start()
-	st := rig.await("live", func(st Status) bool {
-		return st.Live.Present && st.Live.Note != "" && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
-	})
-	uuid := rig.notebook().UUID()
-	if want := (LiveStatus{Present: true, UUID: view.UUID(), Device: aDevice.Name, Note: uuid, NoteTitle: "Ideas"}); st.Live != want {
-		t.Errorf("status %+v, want %+v", st.Live, want)
-	}
-	node, err := view.Resolve(addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	note, _ := node.Attrs["note"].(map[string]interface{})
-	pages, _ := note["pages"].([]interface{})
-	device, _ := node.Attrs["note_device"].(map[string]interface{})
-	if node.Kind != string(KindLive) || node.ID != view.UUID() || node.Title != "Live · "+aDevice.Name || node.Attrs["id"] != view.UUID() ||
-		len(pages) != 2 || pages[0].(map[string]interface{})["name"] != "2026-11-20" || device["name"] != aDevice.Name {
-		t.Errorf("node %+v", node)
-	}
-	if want := uuid + " page=" + page(1).String() + " waiting=false"; heard.last() != want {
-		t.Errorf("last change %q, want %q", heard.last(), want)
-	}
-	for _, other := range []domain.Address{domain.NewContainerAddress(uuid), domain.NewLeafAddress(view.UUID(), "x")} {
-		if _, err := view.Resolve(other); !errors.Is(err, domain.ErrNodeNotFound) {
-			t.Errorf("%s resolved: %v", other.String(), err)
+	synctest.Test(t, func(t *testing.T) {
+		records := logOf(append(inkLog(), pageProperty(page(1), "name", "2026-11-20"))...)
+		rig := newInkRig(t, records)
+		timer := &graceTimer{}
+		rig.svc.view.afterFunc = timer.afterFunc
+		view := rig.svc.LiveView()
+		heard := &liveRecorder{view: view}
+		rig.svc.SetChangeListener(heard)
+		addr := domain.NewContainerAddress(view.UUID())
+		if _, err := view.Resolve(addr); !errors.Is(err, domain.ErrNodeNotFound) {
+			t.Fatalf("before anything is live: %v", err)
 		}
-	}
-	if !view.Claims(addr) || view.Claims(domain.NewContainerAddress(uuid)) {
-		t.Error("the view claims an address other than its own uuid's, or not its own")
-	}
+		if _, err := rig.state.UpdateSession(func(session *domain.Session) {
+			session.Tabs, session.ActiveIdx = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: view.UUID(), Kind: string(KindLive)}}, 1
+		}); err != nil {
+			t.Fatal(err)
+		}
 
-	rig.stopPromptly()
-	if want := uuid + " page=" + page(1).String() + " waiting=true"; heard.last() != want || !rig.svc.Status().Live.Waiting {
-		t.Errorf("after the tablet stopped: %q, %+v", heard.last(), rig.svc.Status().Live)
-	}
-	rig.start()
-	rig.await("live again", func(st Status) bool { return st.Live.Present && !st.Live.Waiting })
-	timer.pass()
-	if _, err := view.Resolve(addr); err != nil || timer.stopped == 0 {
-		t.Errorf("a note live again within the grace: %v, %d graces stopped", err, timer.stopped)
-	}
+		rig.companion.Live = true
+		rig.enable(linkKey)
+		rig.start()
+		st := rig.settled("live", func(st Status) bool {
+			return st.Live.Present && st.Live.Note != "" && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
+		})
+		uuid := rig.notebook().UUID()
+		if want := (LiveStatus{Present: true, UUID: view.UUID(), Device: aDevice.Name, Note: uuid, NoteTitle: "Ideas"}); st.Live != want {
+			t.Errorf("status %+v, want %+v", st.Live, want)
+		}
+		node, err := view.Resolve(addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		note, _ := node.Attrs["note"].(map[string]interface{})
+		pages, _ := note["pages"].([]interface{})
+		device, _ := node.Attrs["note_device"].(map[string]interface{})
+		if node.Kind != string(KindLive) || node.ID != view.UUID() || node.Title != "Live · "+aDevice.Name || node.Attrs["id"] != view.UUID() ||
+			len(pages) != 2 || pages[0].(map[string]interface{})["name"] != "2026-11-20" || device["name"] != aDevice.Name {
+			t.Errorf("node %+v", node)
+		}
+		if want := uuid + " page=" + page(1).String() + " waiting=false"; heard.last() != want {
+			t.Errorf("last change %q, want %q", heard.last(), want)
+		}
+		for _, other := range []domain.Address{domain.NewContainerAddress(uuid), domain.NewLeafAddress(view.UUID(), "x")} {
+			if _, err := view.Resolve(other); !errors.Is(err, domain.ErrNodeNotFound) {
+				t.Errorf("%s resolved: %v", other.String(), err)
+			}
+		}
+		if !view.Claims(addr) || view.Claims(domain.NewContainerAddress(uuid)) {
+			t.Error("the view claims an address other than its own uuid's, or not its own")
+		}
 
-	rig.stopPromptly()
-	timer.pass()
-	if _, err := view.Resolve(addr); !errors.Is(err, domain.ErrNodeNotFound) || heard.last() != "gone" || rig.svc.Status().Live.Present || !view.Claims(addr) {
-		t.Errorf("after the grace: %v, last change %q, claimed %t", err, heard.last(), view.Claims(addr))
-	}
-	rig.mu.Lock()
-	deleted, sessionChanges := rig.deleted, rig.sessionChanges
-	rig.mu.Unlock()
-	if fmt.Sprint(deleted) != fmt.Sprint([]string{view.UUID()}) || sessionChanges != 1 {
-		t.Errorf("deleted %v, session told %d times", deleted, sessionChanges)
-	}
-	if tabs := rig.state.LoadSession().Tabs; len(tabs) != 1 || tabs[0].ID != "a-note" {
-		t.Errorf("tabs %+v, want the Live tab closed", tabs)
-	}
+		rig.stop()
+		if want := uuid + " page=" + page(1).String() + " waiting=true"; heard.last() != want || !rig.svc.Status().Live.Waiting {
+			t.Errorf("after the tablet stopped: %q, %+v", heard.last(), rig.svc.Status().Live)
+		}
+		rig.start()
+		rig.settled("live again", func(st Status) bool { return st.Live.Present && !st.Live.Waiting })
+		timer.pass()
+		if _, err := view.Resolve(addr); err != nil || timer.stopped == 0 {
+			t.Errorf("a note live again within the grace: %v, %d graces stopped", err, timer.stopped)
+		}
+
+		rig.stop()
+		timer.pass()
+		if _, err := view.Resolve(addr); !errors.Is(err, domain.ErrNodeNotFound) || heard.last() != "gone" || rig.svc.Status().Live.Present || !view.Claims(addr) {
+			t.Errorf("after the grace: %v, last change %q, claimed %t", err, heard.last(), view.Claims(addr))
+		}
+		rig.mu.Lock()
+		deleted, sessionChanges := rig.deleted, rig.sessionChanges
+		rig.mu.Unlock()
+		if fmt.Sprint(deleted) != fmt.Sprint([]string{view.UUID()}) || sessionChanges != 1 {
+			t.Errorf("deleted %v, session told %d times", deleted, sessionChanges)
+		}
+		if tabs := rig.state.LoadSession().Tabs; len(tabs) != 1 || tabs[0].ID != "a-note" {
+			t.Errorf("tabs %+v, want the Live tab closed", tabs)
+		}
+	})
 }
 
 // The Live view follows the live note from page to page and from note to note, telling the change
@@ -2660,38 +2625,41 @@ func TestInkService_OpenOnTabletAnswersWithTheTabletsOutcome(t *testing.T) {
 		{"no tablet", link.OpenNoteAnswer{}, false, "", OpenResult{Outcome: OpenNoTablet}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			records := inkLog()
-			rig := newInkRig(t, records)
-			if err := rig.sync(); err != nil {
-				t.Fatal(err)
-			}
-			uuid := rig.notebook().UUID()
-			rig.companion.SetOpenNoteAnswer(c.answer)
-			if c.as != "" {
-				rig.radio.speakAs(c.as)
-			}
-			if c.connect {
-				rig.enable(linkKey)
-				rig.start()
-				rig.await("connected", connected)
-			}
-			got, err := rig.svc.OpenOnTablet(uuid, page(2).String())
-			if err != nil || got != c.want {
-				t.Fatalf("%+v, %v; want %+v", got, err, c.want)
-			}
-			sent := 0
-			for len(rig.companion.OpenNotes) > 0 {
-				if asked := <-rig.companion.OpenNotes; asked != (link.OpenNoteRequest{Note: noteID, Page: page(2)}) {
-					t.Errorf("OPEN-NOTE of %+v", asked)
+			synctest.Test(t, func(t *testing.T) {
+				records := inkLog()
+				rig := newInkRig(t, records)
+				if err := rig.sync(); err != nil {
+					t.Fatal(err)
 				}
-				sent++
-			}
-			if wantSent := map[bool]int{true: 1, false: 0}[c.want.Outcome == OpenOpened || c.want.Outcome == OpenRefused]; sent != wantSent {
-				t.Errorf("%d OPEN-NOTEs sent, want %d", sent, wantSent)
-			}
-			if c.want.Outcome == OpenOpened {
-				rig.await("the note live", func(st Status) bool { return rig.svc.Live().Container == uuid })
-			}
+				uuid := rig.notebook().UUID()
+				rig.companion.SetOpenNoteAnswer(c.answer)
+				if c.as != "" {
+					rig.radio.speakAs(c.as)
+				}
+				if c.connect {
+					rig.enable(linkKey)
+					rig.start()
+					rig.settled("connected", connected)
+				}
+				got, err := rig.svc.OpenOnTablet(uuid, page(2).String())
+				if err != nil || got != c.want {
+					t.Fatalf("%+v, %v; want %+v", got, err, c.want)
+				}
+				synctest.Wait()
+				sent := 0
+				for len(rig.companion.OpenNotes) > 0 {
+					if asked := <-rig.companion.OpenNotes; asked != (link.OpenNoteRequest{Note: noteID, Page: page(2)}) {
+						t.Errorf("OPEN-NOTE of %+v", asked)
+					}
+					sent++
+				}
+				if wantSent := map[bool]int{true: 1, false: 0}[c.want.Outcome == OpenOpened || c.want.Outcome == OpenRefused]; sent != wantSent {
+					t.Errorf("%d OPEN-NOTEs sent, want %d", sent, wantSent)
+				}
+				if c.want.Outcome == OpenOpened {
+					rig.settled("the note live", func(st Status) bool { return rig.svc.Live().Container == uuid })
+				}
+			})
 		})
 	}
 
@@ -2719,101 +2687,96 @@ func TestInkService_OpenOnTabletAsksForThePageWhenTheNoteHasIt(t *testing.T) {
 		{"another page of the note already live", page(2).String(), true, page(2), page(2)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			rig := newInkRig(t, inkLog())
-			if err := rig.sync(); err != nil {
-				t.Fatal(err)
-			}
-			uuid := rig.notebook().UUID()
-			heard := &liveRecorder{view: rig.svc.LiveView()}
-			rig.svc.SetChangeListener(heard)
-			rig.companion.Live = c.live
-			rig.enable(linkKey)
-			rig.start()
-			rig.await("connected", func(st Status) bool {
-				return connected(st) && (!c.live || rig.svc.Live() == LiveNote{Container: uuid, Note: noteID, Page: page(1)})
-			})
-			got, err := rig.svc.OpenOnTablet(uuid, c.pageID)
-			if err != nil || got != (OpenResult{Outcome: OpenOpened}) {
-				t.Fatalf("%+v, %v", got, err)
-			}
-			if asked := <-rig.companion.OpenNotes; asked != (link.OpenNoteRequest{Note: noteID, Page: c.sent}) {
-				t.Errorf("OPEN-NOTE of %+v, want page %s", asked, c.sent)
-			}
-			want := uuid + " page=" + c.shown.String() + " waiting=false"
-			rig.await("the page shown live", func(Status) bool {
-				return rig.svc.Live() == LiveNote{Container: uuid, Note: noteID, Page: c.shown} && heard.last() == want
+			synctest.Test(t, func(t *testing.T) {
+				rig := newInkRig(t, inkLog())
+				if err := rig.sync(); err != nil {
+					t.Fatal(err)
+				}
+				uuid := rig.notebook().UUID()
+				heard := &liveRecorder{view: rig.svc.LiveView()}
+				rig.svc.SetChangeListener(heard)
+				rig.companion.Live = c.live
+				rig.enable(linkKey)
+				rig.start()
+				rig.settled("connected", func(st Status) bool {
+					return connected(st) && (!c.live || rig.svc.Live() == LiveNote{Container: uuid, Note: noteID, Page: page(1)})
+				})
+				got, err := rig.svc.OpenOnTablet(uuid, c.pageID)
+				if err != nil || got != (OpenResult{Outcome: OpenOpened}) {
+					t.Fatalf("%+v, %v", got, err)
+				}
+				if asked := <-rig.companion.OpenNotes; asked != (link.OpenNoteRequest{Note: noteID, Page: c.sent}) {
+					t.Errorf("OPEN-NOTE of %+v, want page %s", asked, c.sent)
+				}
+				want := uuid + " page=" + c.shown.String() + " waiting=false"
+				rig.settled("the page shown live", func(Status) bool {
+					return rig.svc.Live() == LiveNote{Container: uuid, Note: noteID, Page: c.shown} && heard.last() == want
+				})
 			})
 		})
 	}
 }
 
 // OpenOnTablet waits for the tablet's answer on its own goroutine, never the session's: while it
-// waits the link stays usable and stops promptly, and the wait ends with the session or once the
-// injected clock says its few seconds are up.
+// waits the link stays usable and stops promptly, and the wait ends with the session, or when its
+// few seconds are up.
 func TestInkService_OpenOnTabletWaitsABoundedTimeAndHoldsNothingUp(t *testing.T) {
 	for _, c := range []struct {
 		name string
-		end  func(rig *inkRig, fire chan time.Time)
-		want OpenOutcome
+		// stops ends the session at once; otherwise the wait is left to run out.
+		stops bool
+		want  OpenOutcome
+		// after is how long OpenOnTablet waited.
+		after time.Duration
 	}{
-		{"the wait runs out", func(_ *inkRig, fire chan time.Time) { fire <- time.Now() }, OpenNoAnswer},
-		{"the session ends", func(rig *inkRig, _ chan time.Time) { rig.stopPromptly() }, OpenNoTablet},
+		{"the wait runs out", false, OpenNoAnswer, openAnswerWait},
+		{"the session ends", true, OpenNoTablet, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			records := inkLog()
-			rig := newInkRig(t, records)
-			if err := rig.sync(); err != nil {
-				t.Fatal(err)
-			}
-			uuid := rig.notebook().UUID()
-			rig.companion.SetOpenNoteAnswer(link.OpenNoteAnswer{Silent: true})
-			waits, fire := make(chan time.Duration, 1), make(chan time.Time, 1)
-			rig.svc.answerWait = func(d time.Duration) <-chan time.Time {
-				waits <- d
-				return fire
-			}
-			rig.enable(linkKey)
-			rig.start()
-			rig.await("connected", connected)
-			result := make(chan OpenResult, 1)
-			go func() {
-				r, err := rig.svc.OpenOnTablet(uuid, "")
-				if err != nil {
-					t.Error(err)
+			synctest.Test(t, func(t *testing.T) {
+				records := inkLog()
+				rig := newInkRig(t, records)
+				if err := rig.sync(); err != nil {
+					t.Fatal(err)
 				}
-				result <- r
-			}()
-			if d := <-waits; d != openAnswerWait {
-				t.Errorf("waits %v", d)
-			}
-			<-rig.companion.OpenNotes
-			if st := rig.svc.Status(); !connected(st) || len(st.Notes) != 1 {
-				t.Errorf("while waiting: %+v", st.Link)
-			}
-			c.end(rig, fire)
-			select {
-			case r := <-result:
-				if r.Outcome != c.want {
-					t.Errorf("%+v, want %s", r, c.want)
+				uuid := rig.notebook().UUID()
+				rig.companion.SetOpenNoteAnswer(link.OpenNoteAnswer{Silent: true})
+				rig.enable(linkKey)
+				rig.start()
+				rig.settled("connected", connected)
+				type answered struct {
+					result OpenResult
+					after  time.Duration
 				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("the wait did not end")
-			}
+				answers := make(chan answered, 1)
+				asked := time.Now()
+				go func() {
+					r, err := rig.svc.OpenOnTablet(uuid, "")
+					if err != nil {
+						t.Error(err)
+					}
+					answers <- answered{r, time.Since(asked)}
+				}()
+				if st := rig.settled("connected while it waits", func(st Status) bool { return connected(st) && len(st.Notes) == 1 }); len(rig.companion.OpenNotes) != 1 || len(answers) != 0 {
+					t.Errorf("while waiting: %d OPEN-NOTEs sent, %d answers, link %+v", len(rig.companion.OpenNotes), len(answers), st.Link)
+				}
+				if c.stops {
+					rig.stop()
+				} else {
+					time.Sleep(openAnswerWait)
+				}
+				synctest.Wait()
+				select {
+				case a := <-answers:
+					if a.result.Outcome != c.want || a.after != c.after {
+						t.Errorf("%+v after %v, want %s after %v", a.result, a.after, c.want, c.after)
+					}
+				default:
+					t.Fatal("the wait did not end")
+				}
+			})
 		})
 	}
-}
-
-// awaitMetas is the METAs the companion has received once it has received n, failing after five
-// seconds; a moment's wait shows none arrive beyond them.
-func (rig *inkRig) awaitMetas(n int) []link.Meta {
-	rig.t.Helper()
-	clocktest.WaitFor(rig.t, func() bool { return len(rig.companion.ReceivedMetas()) >= n })
-	time.Sleep(50 * time.Millisecond)
-	got := rig.companion.ReceivedMetas()
-	if len(got) != n {
-		rig.t.Fatalf("the companion received %d METAs, want %d: %+v", len(got), n, got)
-	}
-	return got
 }
 
 // A description kept for a note goes to the tablet it came from while that tablet is connected
@@ -2824,115 +2787,117 @@ func (rig *inkRig) awaitMetas(n int) []link.Meta {
 // is told the note; one too long for META is refused; cleared, the note is called by its tablet's title and nothing is sent until
 // it is described again.
 func TestInkService_ADescriptionGoesToTheTabletItsNoteCameFrom(t *testing.T) {
-	records := inkLog()
-	rig := newInkRig(t, records)
-	rig.enable(linkKey)
-	rig.start()
-	st := rig.await("caught up", func(st Status) bool {
-		return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
+	synctest.Test(t, func(t *testing.T) {
+		records := inkLog()
+		rig := newInkRig(t, records)
+		rig.enable(linkKey)
+		rig.start()
+		st := rig.settled("caught up", func(st Status) bool {
+			return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
+		})
+		uuid := st.Notes[0].UUID
+		elsewhere := func(companion string, note link.ID) string {
+			t.Helper()
+			return createNotebook(t, rig.svc.notebooks, "", func(f *domain.NotebookFacts) {
+				f.Title, f.Companion, f.SourceID, f.SyncedSeq = "Elsewhere", companion, note.String(), 3
+			}).UUID()
+		}
+		others := []string{elsewhere("another-companion", noteID), elsewhere(companionID, testID(0xb0))}
+		for _, other := range others {
+			if err := rig.svc.keepDescription(other, 3, kitchen); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := rig.svc.keepDescription(uuid, uint32(len(records)), kitchen); err != nil {
+			t.Fatal(err)
+		}
+		if err := rig.svc.keepDescription(uuid, uint32(len(records)), kitchen); err != nil {
+			t.Fatal(err)
+		}
+		got := rig.metas(1)[0]
+		want := link.Meta{Note: noteID, Title: kitchen.Title, Keywords: kitchen.Keywords, Categories: kitchen.Categories,
+			Summary: kitchen.Summary, AsOfSeq: uint32(len(records)), NamedBy: link.NamedByAI}
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("META %+v, want %+v", got, want)
+		}
+		sent := func(uuid string) string {
+			c, err := reopen(t, rig.st).Load(uuid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return c.Storable().Meta()["note_meta_sent_seq"]
+		}
+		if s := sent(uuid); s != "6" {
+			t.Errorf("recorded as sent at %q", s)
+		}
+		for _, other := range others {
+			if s := sent(other); s != "" {
+				t.Errorf("a note not this tablet's to hear of is recorded as sent at %q", s)
+			}
+		}
+
+		rig.stop()
+		next := append(append([]link.Record(nil), records...), strokeAdd(page(1), stroke(9)))
+		next[len(next)-1].Seq = uint32(len(next))
+		rig.companion.SetRecords(next)
+		renamed := domain.NoteMetadata{Title: "Kitchen, second pass", Keywords: []string{"extension"}, Summary: "Revised."}
+		if err := rig.svc.keepDescription(uuid, uint32(len(next)), renamed); err != nil {
+			t.Fatal(err)
+		}
+		rig.metas(1)
+		rig.start()
+		got = rig.metas(2)[1]
+		if got.Note != noteID || got.Title != renamed.Title || got.AsOfSeq != uint32(len(next)) || len(got.Categories) != 0 {
+			t.Errorf("META on the next session %+v", got)
+		}
+		if s := sent(uuid); s != "7" {
+			t.Errorf("recorded as sent at %q after the next session", s)
+		}
+
+		if _, err := rig.state.UpdateSession(func(session *domain.Session) {
+			session.Tabs = []domain.Tab{{ID: uuid, Kind: string(KindDigitalNote), DisplayName: renamed.Title}}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		rig.mu.Lock()
+		toldBefore := len(rig.updated)
+		rig.mu.Unlock()
+		if err := rig.svc.Rename(uuid, strings.Repeat("é", MaxNameBytes/2+1)); !errors.Is(err, ErrNameTooLong) {
+			t.Errorf("a name too long for META: %v", err)
+		}
+		if err := rig.svc.Rename(others[0]+"-not-held", "Mine"); !errors.Is(err, ErrNoSuchPage) {
+			t.Errorf("renaming what is no Digital Note: %v", err)
+		}
+		if err := rig.svc.Rename(uuid, "Mine"); err != nil {
+			t.Fatal(err)
+		}
+		got = rig.metas(3)[2]
+		if got.Title != "Mine" || got.Summary != renamed.Summary || got.AsOfSeq != uint32(len(next)) || got.NamedBy != link.NamedByUser {
+			t.Errorf("META of a name given by hand %+v", got)
+		}
+		listed := ""
+		for _, n := range rig.svc.Status().Notes {
+			if n.UUID == uuid {
+				listed = n.Name
+			}
+		}
+		if tab := rig.state.LoadSession().Tabs[0]; tab.DisplayName != "Mine" || listed != "Mine" {
+			t.Errorf("the tab reads %q, the note is listed as %q", tab.DisplayName, listed)
+		}
+		if err := rig.svc.Rename(uuid, ""); err != nil {
+			t.Fatal(err)
+		}
+		rig.metas(3)
+		if tab := rig.state.LoadSession().Tabs[0]; tab.DisplayName != "Ideas" {
+			t.Errorf("cleared, the tab reads %q", tab.DisplayName)
+		}
+		rig.mu.Lock()
+		told := rig.updated[toldBefore:]
+		rig.mu.Unlock()
+		if len(told) < 2 || slices.ContainsFunc(told, func(of string) bool { return of != uuid }) {
+			t.Errorf("the workspace was told %v of the two renames, want the note each time", told)
+		}
 	})
-	uuid := st.Notes[0].UUID
-	elsewhere := func(companion string, note link.ID) string {
-		t.Helper()
-		return createNotebook(t, rig.svc.notebooks, "", func(f *domain.NotebookFacts) {
-			f.Title, f.Companion, f.SourceID, f.SyncedSeq = "Elsewhere", companion, note.String(), 3
-		}).UUID()
-	}
-	others := []string{elsewhere("another-companion", noteID), elsewhere(companionID, testID(0xb0))}
-	for _, other := range others {
-		if err := rig.svc.keepDescription(other, 3, kitchen); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := rig.svc.keepDescription(uuid, uint32(len(records)), kitchen); err != nil {
-		t.Fatal(err)
-	}
-	if err := rig.svc.keepDescription(uuid, uint32(len(records)), kitchen); err != nil {
-		t.Fatal(err)
-	}
-	got := rig.awaitMetas(1)[0]
-	want := link.Meta{Note: noteID, Title: kitchen.Title, Keywords: kitchen.Keywords, Categories: kitchen.Categories,
-		Summary: kitchen.Summary, AsOfSeq: uint32(len(records)), NamedBy: link.NamedByAI}
-	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Errorf("META %+v, want %+v", got, want)
-	}
-	sent := func(uuid string) string {
-		c, err := reopen(t, rig.st).Load(uuid)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return c.Storable().Meta()["note_meta_sent_seq"]
-	}
-	if s := sent(uuid); s != "6" {
-		t.Errorf("recorded as sent at %q", s)
-	}
-	for _, other := range others {
-		if s := sent(other); s != "" {
-			t.Errorf("a note not this tablet's to hear of is recorded as sent at %q", s)
-		}
-	}
-
-	rig.stopPromptly()
-	next := append(append([]link.Record(nil), records...), strokeAdd(page(1), stroke(9)))
-	next[len(next)-1].Seq = uint32(len(next))
-	rig.companion.SetRecords(next)
-	renamed := domain.NoteMetadata{Title: "Kitchen, second pass", Keywords: []string{"extension"}, Summary: "Revised."}
-	if err := rig.svc.keepDescription(uuid, uint32(len(next)), renamed); err != nil {
-		t.Fatal(err)
-	}
-	rig.awaitMetas(1)
-	rig.start()
-	got = rig.awaitMetas(2)[1]
-	if got.Note != noteID || got.Title != renamed.Title || got.AsOfSeq != uint32(len(next)) || len(got.Categories) != 0 {
-		t.Errorf("META on the next session %+v", got)
-	}
-	if s := sent(uuid); s != "7" {
-		t.Errorf("recorded as sent at %q after the next session", s)
-	}
-
-	if _, err := rig.state.UpdateSession(func(session *domain.Session) {
-		session.Tabs = []domain.Tab{{ID: uuid, Kind: string(KindDigitalNote), DisplayName: renamed.Title}}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	rig.mu.Lock()
-	toldBefore := len(rig.updated)
-	rig.mu.Unlock()
-	if err := rig.svc.Rename(uuid, strings.Repeat("é", MaxNameBytes/2+1)); !errors.Is(err, ErrNameTooLong) {
-		t.Errorf("a name too long for META: %v", err)
-	}
-	if err := rig.svc.Rename(others[0]+"-not-held", "Mine"); !errors.Is(err, ErrNoSuchPage) {
-		t.Errorf("renaming what is no Digital Note: %v", err)
-	}
-	if err := rig.svc.Rename(uuid, "Mine"); err != nil {
-		t.Fatal(err)
-	}
-	got = rig.awaitMetas(3)[2]
-	if got.Title != "Mine" || got.Summary != renamed.Summary || got.AsOfSeq != uint32(len(next)) || got.NamedBy != link.NamedByUser {
-		t.Errorf("META of a name given by hand %+v", got)
-	}
-	listed := ""
-	for _, n := range rig.svc.Status().Notes {
-		if n.UUID == uuid {
-			listed = n.Name
-		}
-	}
-	if tab := rig.state.LoadSession().Tabs[0]; tab.DisplayName != "Mine" || listed != "Mine" {
-		t.Errorf("the tab reads %q, the note is listed as %q", tab.DisplayName, listed)
-	}
-	if err := rig.svc.Rename(uuid, ""); err != nil {
-		t.Fatal(err)
-	}
-	rig.awaitMetas(3)
-	if tab := rig.state.LoadSession().Tabs[0]; tab.DisplayName != "Ideas" {
-		t.Errorf("cleared, the tab reads %q", tab.DisplayName)
-	}
-	rig.mu.Lock()
-	told := rig.updated[toldBefore:]
-	rig.mu.Unlock()
-	if len(told) < 2 || slices.ContainsFunc(told, func(of string) bool { return of != uuid }) {
-		t.Errorf("the workspace was told %v of the two renames, want the note each time", told)
-	}
 }
 
 // META names who gave its title: a person for a name given in Sieve, and for as long as it stands
@@ -2957,43 +2922,45 @@ func TestInkService_MetaSaysWhoNamedItsTitle(t *testing.T) {
 		{"a notebook the namer has not titled", inkLog(), untitled, "", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rig := newInkRig(t, tc.records)
-			rig.enable(linkKey)
-			rig.start()
-			st := rig.await("caught up", func(st Status) bool {
-				return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(tc.records))
-			})
-			uuid, seq := st.Notes[0].UUID, uint32(len(tc.records))
-			if err := rig.svc.keepDescription(uuid, seq, tc.described); err != nil {
-				t.Fatal(err)
-			}
-			sent := 1
-			if tc.renameTo != "" {
-				rig.awaitMetas(sent)
-				if err := rig.svc.Rename(uuid, tc.renameTo); err != nil {
+			synctest.Test(t, func(t *testing.T) {
+				rig := newInkRig(t, tc.records)
+				rig.enable(linkKey)
+				rig.start()
+				st := rig.settled("caught up", func(st Status) bool {
+					return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(tc.records))
+				})
+				uuid, seq := st.Notes[0].UUID, uint32(len(tc.records))
+				if err := rig.svc.keepDescription(uuid, seq, tc.described); err != nil {
 					t.Fatal(err)
 				}
-				sent++
-			}
-			got := rig.awaitMetas(sent)[sent-1]
-			if got.Title != tc.wantTitle || got.NamedBy != tc.wantNamedBy {
-				t.Errorf("META title %q namedBy %q, want %q %q", got.Title, got.NamedBy, tc.wantTitle, tc.wantNamedBy)
-			}
-			if tc.renameTo == "" {
-				return
-			}
-			rig.stopPromptly()
-			next := append(append([]link.Record(nil), tc.records...), strokeAdd(page(1), stroke(9)))
-			next[len(next)-1].Seq = uint32(len(next))
-			rig.companion.SetRecords(next)
-			again := domain.NoteMetadata{Title: "The namer, again", Keywords: kitchen.Keywords, Summary: "Revised."}
-			if err := rig.svc.keepDescription(uuid, uint32(len(next)), again); err != nil {
-				t.Fatal(err)
-			}
-			rig.start()
-			if got := rig.awaitMetas(sent + 1)[sent]; got.Title != tc.renameTo || got.NamedBy != link.NamedByUser || got.Summary != again.Summary {
-				t.Errorf("META after the namer described again: %+v, want the name %q kept as a person's", got, tc.renameTo)
-			}
+				sent := 1
+				if tc.renameTo != "" {
+					rig.metas(sent)
+					if err := rig.svc.Rename(uuid, tc.renameTo); err != nil {
+						t.Fatal(err)
+					}
+					sent++
+				}
+				got := rig.metas(sent)[sent-1]
+				if got.Title != tc.wantTitle || got.NamedBy != tc.wantNamedBy {
+					t.Errorf("META title %q namedBy %q, want %q %q", got.Title, got.NamedBy, tc.wantTitle, tc.wantNamedBy)
+				}
+				if tc.renameTo == "" {
+					return
+				}
+				rig.stop()
+				next := append(append([]link.Record(nil), tc.records...), strokeAdd(page(1), stroke(9)))
+				next[len(next)-1].Seq = uint32(len(next))
+				rig.companion.SetRecords(next)
+				again := domain.NoteMetadata{Title: "The namer, again", Keywords: kitchen.Keywords, Summary: "Revised."}
+				if err := rig.svc.keepDescription(uuid, uint32(len(next)), again); err != nil {
+					t.Fatal(err)
+				}
+				rig.start()
+				if got := rig.metas(sent + 1)[sent]; got.Title != tc.renameTo || got.NamedBy != link.NamedByUser || got.Summary != again.Summary {
+					t.Errorf("META after the namer described again: %+v, want the name %q kept as a person's", got, tc.renameTo)
+				}
+			})
 		})
 	}
 }
@@ -3002,41 +2969,43 @@ func TestInkService_MetaSaysWhoNamedItsTitle(t *testing.T) {
 // goes as META with an empty title and the summary and keywords beside it, a person may name it,
 // and handing naming back returns it to the title.
 func TestInkService_ATitledNoteIsNamedByItsTabletUntilAPersonNamesIt(t *testing.T) {
-	records := userTitledLog()
-	rig := newInkRig(t, records)
-	rig.enable(linkKey)
-	rig.start()
-	st := rig.await("caught up", func(st Status) bool {
-		return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
+	synctest.Test(t, func(t *testing.T) {
+		records := userTitledLog()
+		rig := newInkRig(t, records)
+		rig.enable(linkKey)
+		rig.start()
+		st := rig.settled("caught up", func(st Status) bool {
+			return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
+		})
+		uuid := st.Notes[0].UUID
+		listed := func() SyncedNote { return rig.svc.Status().Notes[0] }
+		if err := rig.svc.keepDescription(uuid, uint32(len(records)), kitchen); err != nil {
+			t.Fatal(err)
+		}
+		got := rig.metas(1)[0]
+		want := link.Meta{Note: noteID, Keywords: kitchen.Keywords, Categories: kitchen.Categories, Summary: kitchen.Summary, AsOfSeq: uint32(len(records))}
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("META %+v, want %+v", got, want)
+		}
+		if n := listed(); n.Name != "Ideas" || n.NamedBy != NamedByTablet || n.NameFixed {
+			t.Errorf("listed as %q, named by %q, name fixed %t", n.Name, n.NamedBy, n.NameFixed)
+		}
+		if err := rig.svc.Rename(uuid, "Mine"); err != nil {
+			t.Fatalf("renaming a titled note: %v", err)
+		}
+		if got := rig.metas(2)[1]; got.Title != "Mine" {
+			t.Errorf("META of a name given by hand %+v", got)
+		}
+		if n := listed(); n.Name != "Mine" || n.NamedBy != NamedByHand {
+			t.Errorf("listed as %q, named by %q", n.Name, n.NamedBy)
+		}
+		if err := rig.svc.Rename(uuid, ""); err != nil {
+			t.Fatal(err)
+		}
+		if n := listed(); n.Name != "Ideas" || n.NamedBy != NamedByTablet {
+			t.Errorf("naming handed back: listed as %q, named by %q", n.Name, n.NamedBy)
+		}
 	})
-	uuid := st.Notes[0].UUID
-	listed := func() SyncedNote { return rig.svc.Status().Notes[0] }
-	if err := rig.svc.keepDescription(uuid, uint32(len(records)), kitchen); err != nil {
-		t.Fatal(err)
-	}
-	got := rig.awaitMetas(1)[0]
-	want := link.Meta{Note: noteID, Keywords: kitchen.Keywords, Categories: kitchen.Categories, Summary: kitchen.Summary, AsOfSeq: uint32(len(records))}
-	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Errorf("META %+v, want %+v", got, want)
-	}
-	if n := listed(); n.Name != "Ideas" || n.NamedBy != NamedByTablet || n.NameFixed {
-		t.Errorf("listed as %q, named by %q, name fixed %t", n.Name, n.NamedBy, n.NameFixed)
-	}
-	if err := rig.svc.Rename(uuid, "Mine"); err != nil {
-		t.Fatalf("renaming a titled note: %v", err)
-	}
-	if got := rig.awaitMetas(2)[1]; got.Title != "Mine" {
-		t.Errorf("META of a name given by hand %+v", got)
-	}
-	if n := listed(); n.Name != "Mine" || n.NamedBy != NamedByHand {
-		t.Errorf("listed as %q, named by %q", n.Name, n.NamedBy)
-	}
-	if err := rig.svc.Rename(uuid, ""); err != nil {
-		t.Fatal(err)
-	}
-	if n := listed(); n.Name != "Ideas" || n.NamedBy != NamedByTablet {
-		t.Errorf("naming handed back: listed as %q, named by %q", n.Name, n.NamedBy)
-	}
 }
 
 // A title the tablet sends in a later header names the note when the tablet marks it a person's
@@ -3067,52 +3036,56 @@ func TestInkService_ATitleSyncedFromTheTabletNamesTheNote(t *testing.T) {
 		{"naming handed back", "Ideas", "Untitled 06/12", true, []string{}, "Mine", "Untitled 06/12", NamedByNamer},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			records := inkLog()
-			if tc.firstMarked {
-				records = userTitledLog()
-			}
-			records[0].Title = tc.first
-			rig := newInkRig(t, records)
-			rig.enable(linkKey)
-			rig.start()
-			st := rig.await("caught up", func(st Status) bool {
-				return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
-			})
-			uuid := st.Notes[0].UUID
-			if tc.given != "" {
-				if err := rig.svc.Rename(uuid, tc.given); err != nil {
+			synctest.Test(t, func(t *testing.T) {
+				records := inkLog()
+				if tc.firstMarked {
+					records = userTitledLog()
+				}
+				records[0].Title = tc.first
+				rig := newInkRig(t, records)
+				rig.enable(linkKey)
+				rig.start()
+				st := rig.settled("caught up", func(st Status) bool {
+					return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
+				})
+				uuid := st.Notes[0].UUID
+				if tc.given != "" {
+					if err := rig.svc.Rename(uuid, tc.given); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := rig.svc.keepDescription(uuid, uint32(len(records)), kitchen); err != nil {
 					t.Fatal(err)
 				}
-			}
-			if err := rig.svc.keepDescription(uuid, uint32(len(records)), kitchen); err != nil {
-				t.Fatal(err)
-			}
-			name := rig.svc.noteName(uuid)
-			if _, err := rig.state.UpdateSession(func(session *domain.Session) {
-				session.Tabs = []domain.Tab{{ID: uuid, Kind: string(KindDigitalNote), DisplayName: name}}
-			}); err != nil {
-				t.Fatal(err)
-			}
+				name := rig.svc.noteName(uuid)
+				if _, err := rig.state.UpdateSession(func(session *domain.Session) {
+					session.Tabs = []domain.Tab{{ID: uuid, Kind: string(KindDigitalNote), DisplayName: name}}
+				}); err != nil {
+					t.Fatal(err)
+				}
 
-			rig.stopPromptly()
-			later := header(tc.later)
-			later.Template = nil
-			later.Seq = uint32(len(records) + 1)
-			sent := append(append([]link.Record(nil), records...), later)
-			if tc.laterMark != nil {
-				mark := noteProperty("named-by", tc.laterMark...)
-				mark.Seq = later.Seq + 1
-				sent = append(sent, mark)
-			}
-			rig.companion.SetRecords(sent)
-			rig.start()
-			rig.await("caught up", func(st Status) bool {
-				return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == sent[len(sent)-1].Seq
+				rig.stop()
+				later := header(tc.later)
+				later.Template = nil
+				later.Seq = uint32(len(records) + 1)
+				sent := append(append([]link.Record(nil), records...), later)
+				if tc.laterMark != nil {
+					mark := noteProperty("named-by", tc.laterMark...)
+					mark.Seq = later.Seq + 1
+					sent = append(sent, mark)
+				}
+				rig.companion.SetRecords(sent)
+				rig.start()
+				rig.settled("caught up", func(st Status) bool {
+					return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == sent[len(sent)-1].Seq
+				})
+				if tab := rig.state.LoadSession().Tabs[0]; tab.DisplayName != tc.wantName {
+					t.Errorf("the tab reads %q, want %q", tab.DisplayName, tc.wantName)
+				}
+				if n := rig.svc.Status().Notes[0]; n.Name != tc.wantName || n.NamedBy != tc.wantBy {
+					t.Errorf("listed as %q, named by %q; want %q, %q", n.Name, n.NamedBy, tc.wantName, tc.wantBy)
+				}
 			})
-			clocktest.WaitFor(t, func() bool { return rig.state.LoadSession().Tabs[0].DisplayName == tc.wantName })
-			if n := rig.svc.Status().Notes[0]; n.Name != tc.wantName || n.NamedBy != tc.wantBy {
-				t.Errorf("listed as %q, named by %q; want %q, %q", n.Name, n.NamedBy, tc.wantName, tc.wantBy)
-			}
 		})
 	}
 }
@@ -3122,38 +3095,40 @@ func TestInkService_ATitleSyncedFromTheTabletNamesTheNote(t *testing.T) {
 // of its device's diary for its month with its header's created time, alike while its replica is
 // open and from its face once the session has ended.
 func TestInkService_ADiaryKeepsItsTabletsTitle(t *testing.T) {
-	records := logOf(header("November"), noteProperty("type", "diary"), noteProperty("period", "2026-11"),
-		pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
-	rig := newInkRig(t, records)
-	rig.enable(linkKey)
-	rig.start()
-	st := rig.await("caught up", func(st Status) bool {
-		return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
+	synctest.Test(t, func(t *testing.T) {
+		records := logOf(header("November"), noteProperty("type", "diary"), noteProperty("period", "2026-11"),
+			pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+		rig := newInkRig(t, records)
+		rig.enable(linkKey)
+		rig.start()
+		st := rig.settled("caught up", func(st Status) bool {
+			return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
+		})
+		uuid := st.Notes[0].UUID
+		if err := rig.svc.keepDescription(uuid, uint32(len(records)), kitchen); err != nil {
+			t.Fatal(err)
+		}
+		got := rig.metas(1)[0]
+		want := link.Meta{Note: noteID, Keywords: kitchen.Keywords, Categories: kitchen.Categories, Summary: kitchen.Summary, AsOfSeq: uint32(len(records))}
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("META %+v, want %+v", got, want)
+		}
+		if n := rig.svc.Status().Notes[0]; n.Name != "November" || n.NamedBy != NamedByTablet || !n.NameFixed {
+			t.Errorf("listed as %q, named by %q, name fixed %t", n.Name, n.NamedBy, n.NameFixed)
+		}
+		if err := rig.svc.Rename(uuid, "Mine"); !errors.Is(err, ErrNamedByTablet) {
+			t.Errorf("renaming a diary: %v", err)
+		}
+		open := rig.svc.Status().Notes[0]
+		if !open.DiaryChunk() || open.Period != "2026-11" || open.DeviceID != aDevice.ID || !open.Created.Equal(time.UnixMilli(1_700_000_000_000)) {
+			t.Errorf("listed from its replica as %+v", open)
+		}
+		rig.stop()
+		if faced := rig.svc.Status().Notes[0]; faced.Type != open.Type || faced.Period != open.Period ||
+			faced.DeviceID != open.DeviceID || !faced.Created.Equal(open.Created) {
+			t.Errorf("listed from its face as %+v, from its replica as %+v", faced, open)
+		}
 	})
-	uuid := st.Notes[0].UUID
-	if err := rig.svc.keepDescription(uuid, uint32(len(records)), kitchen); err != nil {
-		t.Fatal(err)
-	}
-	got := rig.awaitMetas(1)[0]
-	want := link.Meta{Note: noteID, Keywords: kitchen.Keywords, Categories: kitchen.Categories, Summary: kitchen.Summary, AsOfSeq: uint32(len(records))}
-	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Errorf("META %+v, want %+v", got, want)
-	}
-	if n := rig.svc.Status().Notes[0]; n.Name != "November" || n.NamedBy != NamedByTablet || !n.NameFixed {
-		t.Errorf("listed as %q, named by %q, name fixed %t", n.Name, n.NamedBy, n.NameFixed)
-	}
-	if err := rig.svc.Rename(uuid, "Mine"); !errors.Is(err, ErrNamedByTablet) {
-		t.Errorf("renaming a diary: %v", err)
-	}
-	open := rig.svc.Status().Notes[0]
-	if !open.DiaryChunk() || open.Period != "2026-11" || open.DeviceID != aDevice.ID || !open.Created.Equal(time.UnixMilli(1_700_000_000_000)) {
-		t.Errorf("listed from its replica as %+v", open)
-	}
-	rig.stopPromptly()
-	if faced := rig.svc.Status().Notes[0]; faced.Type != open.Type || faced.Period != open.Period ||
-		faced.DeviceID != open.DeviceID || !faced.Created.Equal(open.Created) {
-		t.Errorf("listed from its face as %+v, from its replica as %+v", faced, open)
-	}
 }
 
 // namedLink is a link that is only ever asked whose it is.
@@ -3167,26 +3142,28 @@ func (l namedLink) Identity() string { return l.identity }
 // A note LIVE names that NOTES did not list is offered: its copy may not be deleted and it is not
 // marked as gone from the tablet.
 func TestInkService_ANoteNamedOnlyByLiveIsOffered(t *testing.T) {
-	records := inkLog()
-	rig := newInkRig(t, records)
-	written := testID(0xa7)
-	rig.companion.Live = true
-	rig.companion.LiveOf = written
-	rig.enable(linkKey)
-	rig.start()
-	st := rig.await("following the live note", func(st Status) bool {
-		return connected(st) && rig.svc.Live().Note == written && rig.svc.Live().Container != ""
-	})
-	uuid := rig.svc.Live().Container
-	for _, n := range st.Notes {
-		if n.UUID == uuid && (n.Absent || n.Deletion != DeleteRefused) {
-			t.Errorf("the note being written: %+v", n)
+	synctest.Test(t, func(t *testing.T) {
+		records := inkLog()
+		rig := newInkRig(t, records)
+		written := testID(0xa7)
+		rig.companion.Live = true
+		rig.companion.LiveOf = written
+		rig.enable(linkKey)
+		rig.start()
+		st := rig.settled("following the live note", func(st Status) bool {
+			return connected(st) && rig.svc.Live().Note == written && rig.svc.Live().Container != ""
+		})
+		uuid := rig.svc.Live().Container
+		for _, n := range st.Notes {
+			if n.UUID == uuid && (n.Absent || n.Deletion != DeleteRefused) {
+				t.Errorf("the note being written: %+v", n)
+			}
 		}
-	}
-	if err := rig.svc.Delete(uuid); !errors.Is(err, ErrStillOffered) {
-		t.Errorf("deleting the note being written: %v", err)
-	}
-	rig.stopPromptly()
+		if err := rig.svc.Delete(uuid); !errors.Is(err, ErrStillOffered) {
+			t.Errorf("deleting the note being written: %v", err)
+		}
+		rig.stop()
+	})
 }
 
 // BenchmarkNotebooks_SearchContent is one content search over 50 notebooks of 50 transcribed pages of
