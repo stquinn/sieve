@@ -1359,7 +1359,7 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 	button := `hx-post="/api/ink/notes/` + note + `/describe"
       hx-target="this"
       hx-swap="none"`
-	refresh := metaRefresh(note, true)
+	refresh := metaRefresh(note)
 	unnamed := panel(note, "history")
 	for _, want := range []string{row("Name", "Ideas"), row("Keywords", "—"), row("Categories", "—"), row("Pages", "1"),
 		row("Synced to", fmt.Sprintf("seq %d", len(records))), row("Described as of", "not yet named"), note, button,

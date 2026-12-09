@@ -133,7 +133,7 @@ export class DocumentService {
    *   body: the raw serialized form (markdown-mode surface seed);
    *   meta.mode: the frontmatter mode the workspace boot path reads;
    *   scroll: the session's saved offset (0 for a never-scrolled tab);
-   *   version: the baseline for the container-saved fact (0 when unversioned);
+   *   version: the baseline a later `container-updated` is newer than (0 when unversioned);
    *   presenting: whether the session's tab was left in Presentation Mode.
    */
   load(uuid) {
@@ -167,7 +167,7 @@ export class DocumentService {
   /**
    * Asks Go to write the document to disk now rather than on its debounce.
    * FIRE-AND-FORGET, and it returns nothing: the save answers no request, it
-   * announces itself to the whole workspace as `container-saved`. Ordering still
+   * announces itself to the whole workspace as a `container-updated`. Ordering still
    * holds for a caller that must write before it does something else on this
    * document — frames leave on one socket and Go's read loop serves them in order.
    * @param {string} uuid

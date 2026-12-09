@@ -29,6 +29,25 @@ const (
 	NotebookKind ContainerKind = "digital-note"
 )
 
+// ContainerChange is what changed about a container that a change to it is
+// announced for. It is how a listener decides whether the announcement concerns
+// it; what the container now is, is read from the container, never from this.
+type ContainerChange string
+
+const (
+	// ChangeContent is the content a session holds of the container moving
+	// ahead of what is stored: an edit not yet saved.
+	ChangeContent ContainerChange = "content"
+	// ChangeState is the container's saved state: its content was written, or a
+	// save it was owed found nothing to write.
+	ChangeState ContainerChange = "state"
+	// ChangeMeta is the container's .meta alone: it was made or renamed, or what
+	// it is about or its facts were written.
+	ChangeMeta ContainerChange = "meta"
+	// ChangeLocation is where the container is kept: it was filed or moved.
+	ChangeLocation ContainerChange = "location"
+)
+
 // IsDocument reports whether k names a document kind.
 func (k ContainerKind) IsDocument() bool { return k == KindNote || k == KindBuffer }
 

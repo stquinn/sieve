@@ -32,6 +32,7 @@ func (g *Generator) ProtocolJS() ([]byte, error) {
 		}
 	}
 	g.writeTopicConstants(&b)
+	g.writeChangeConstants(&b)
 	g.writeFeatureConstants(&b)
 	g.writeAbilityConstants(&b)
 	g.writeCommandConstants(&b)
@@ -106,6 +107,22 @@ func (g *Generator) writeTopicConstants(b *strings.Builder) {
 	b.WriteString("/** @typedef {typeof Topic[keyof typeof Topic]} TopicName */\n\n")
 	b.WriteString("/** Every topic, for the blanket resync a client runs when its workspace socket reconnects. */\n")
 	b.WriteString("export const AllTopics = Object.freeze(Object.values(Topic))\n\n")
+}
+
+// writeChangeConstants publishes what a container-updated frame's change may
+// be. A change rides the frame as DATA, so this is the only place the browser
+// half learns the words a listener filters on.
+func (g *Generator) writeChangeConstants(b *strings.Builder) {
+	if len(g.contract.Changes) == 0 {
+		return
+	}
+	b.WriteString("/** What a `container-updated` frame says changed about its container. A listener filters on it; the container's state is read from the frame. */\n")
+	b.WriteString("export const ContainerChange = Object.freeze({\n")
+	for _, c := range g.contract.Changes {
+		b.WriteString(fmt.Sprintf("  %s: '%s',\n", g.jsConstantName(c), c))
+	}
+	b.WriteString("})\n")
+	b.WriteString("/** @typedef {typeof ContainerChange[keyof typeof ContainerChange]} ContainerChangeWord */\n\n")
 }
 
 // writeFeatureConstants publishes the text-service vocabulary: the word each

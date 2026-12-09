@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -178,9 +179,9 @@ func readUntilFeature(t *testing.T, c *websocket.Conn, feature string, within ti
 }
 
 // The DEBOUNCE autosave — a save nobody asked for — announces itself on the
-// workspace wire like every other save. This is the editor's only saved-signal
-// for a document the user is simply typing in, so its absence is a permanently
-// dirty document.
+// workspace wire like every other save. This is the only word that a document
+// the user is simply typing in was saved, so its absence is a document shown as
+// edited for good.
 func TestWS_DebounceAutosaveAnnouncesTheSaveToTheWorkspace(t *testing.T) {
 	block.RegisterProcessor(&processors.ProseProcessor{})
 	srv, _, _, uuid := newWsTestServerWithDebounce(t, 50*time.Millisecond)
@@ -195,14 +196,15 @@ func TestWS_DebounceAutosaveAnnouncesTheSaveToTheWorkspace(t *testing.T) {
 	// An edit arms the autosave. Nothing here ASKS for anything.
 	send(t, c, `{"type":"doc-update","uuid":"`+uuid+`","markdown":"edited after the load frame"}`)
 
-	saved := readUntil(t, workspace, protocol.TypeContainerSaved, 2*time.Second)
-	if saved["uuid"] != uuid {
-		t.Errorf("container-saved uuid = %v, want %s", saved["uuid"], uuid)
+	saved := readUntilSaved(t, workspace, uuid, 2*time.Second)
+	// The version reaches the client: it is what lets a client waiting on its OWN
+	// save tell this unasked-for write apart from it.
+	meta, _ := saved["meta"].(map[string]interface{})
+	if version, _ := strconv.Atoi(fmt.Sprint(meta["version"])); version <= 0 {
+		t.Errorf("the saved container's version = %v, want the version this write produced", meta["version"])
 	}
-	// The version reaches the client, not just the notifier: it is what lets a
-	// client waiting on its OWN save tell this unasked-for write apart from it.
-	if version, _ := saved["version"].(float64); version <= 0 {
-		t.Errorf("container-saved version = %v, want the version this write produced", saved["version"])
+	if saved["edited"] != false {
+		t.Errorf("the saved container is told edited: %v", saved["edited"])
 	}
 	closeAndSettle(c)
 }
@@ -221,10 +223,7 @@ func TestWS_ExplicitFlushAnnouncesTheSaveAndAnswersNothing(t *testing.T) {
 	send(t, c, `{"type":"doc-update","uuid":"`+uuid+`","markdown":"flushed on request"}`)
 	send(t, c, `{"type":"flush","uuid":"`+uuid+`"}`)
 
-	saved := readUntil(t, workspace, protocol.TypeContainerSaved, 2*time.Second)
-	if saved["uuid"] != uuid {
-		t.Errorf("container-saved uuid = %v, want %s", saved["uuid"], uuid)
-	}
+	readUntilSaved(t, workspace, uuid, 2*time.Second)
 	// Nothing came back on the document wire ANSWERING the flush: the fact travels
 	// on the other one. The only frames tolerated here are the ones the server
 	// pushes of its own accord — text marks, which a channel emits on open —

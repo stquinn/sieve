@@ -271,7 +271,7 @@ func TestWS_StaleTeardownMustNotCloseSuccessorShadow(t *testing.T) {
 	if err := b.WriteMessage(websocket.TextMessage, []byte(flush)); err != nil {
 		t.Fatalf("write flush: %v", err)
 	}
-	expectMessage(t, workspace, `"`+protocol.TypeContainerSaved+`"`, 2*time.Second)
+	readUntilSaved(t, workspace, uuid, 2*time.Second)
 
 	// Sequence teardown BEFORE reading the store: close the shadow explicitly
 	// so the disk flush finishes synchronously and the read below doesn't race it.
@@ -428,7 +428,7 @@ func TestWS_ClaimComposesWithStaleTeardownGuard(t *testing.T) {
 	if err := b.WriteMessage(websocket.TextMessage, []byte(`{"type":"flush","uuid":"`+uuid+`"}`)); err != nil {
 		t.Fatalf("write flush: %v", err)
 	}
-	expectMessage(t, workspace, `"`+protocol.TypeContainerSaved+`"`, 2*time.Second)
+	readUntilSaved(t, workspace, uuid, 2*time.Second)
 
 	sp.Editor.Close(uuid)
 

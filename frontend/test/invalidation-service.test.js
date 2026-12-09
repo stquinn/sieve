@@ -61,8 +61,6 @@ describe('InvalidationService — the push tenant', () => {
       (e) => seen.push({ name: 'sieve:jobs-changed', detail: /** @type {CustomEvent} */ (e).detail }))
     target.addEventListener('sieve:container-deleted',
       (e) => seen.push({ name: 'sieve:container-deleted', detail: /** @type {CustomEvent} */ (e).detail }))
-    target.addEventListener('sieve:container-saved',
-      (e) => seen.push({ name: 'sieve:container-saved', detail: /** @type {CustomEvent} */ (e).detail }))
     target.addEventListener('sieve:container-updated',
       (e) => seen.push({ name: 'sieve:container-updated', detail: /** @type {CustomEvent} */ (e).detail }))
   })
@@ -75,9 +73,9 @@ describe('InvalidationService — the push tenant', () => {
     expect(() => new InvalidationService(/** @type {any} */ ({}))).toThrow(ContractViolation)
   })
 
-  it('claims the five server-initiated words, and nothing else', () => {
+  it('claims the four server-initiated words, and nothing else', () => {
     const t = tenant()
-    expect(t.frameTypes).toEqual(['invalidate', 'jobs-changed', 'container-deleted', 'container-saved', 'container-updated'])
+    expect(t.frameTypes).toEqual(['invalidate', 'jobs-changed', 'container-deleted', 'container-updated'])
     // The claim is exclusive: a second tenant on either word is refused.
     expect(() => workspace.registerTenant({ frameTypes: ['invalidate'], onFrame: () => {} }))
       .toThrow(ContractViolation)
@@ -122,43 +120,27 @@ describe('InvalidationService — the push tenant', () => {
     expect(seen).toEqual([])
   })
 
-  it('re-dispatches container-saved with the uuid, the kind AND the version as its detail', () => {
-    tenant()
-    workspace.open()
-    sockets[0].receive({ type: 'container-saved', uuid: 'doc-a', kind: 'chat', version: 12 })
-    expect(seen).toEqual([{ name: 'sieve:container-saved', detail: { uuid: 'doc-a', kind: 'chat', version: 12 } }])
-  })
-
-  // An unversioned container (a prompt is a plain file) carries no version at
-  // all. 0 is the value that tells a listener the fact cannot be ordered, so it
-  // must be published rather than left undefined.
-  it('publishes version 0 for a container that reports none', () => {
-    tenant()
-    workspace.open()
-    sockets[0].receive({ type: 'container-saved', uuid: 'prompt:ask', kind: 'prompt' })
-    expect(seen).toEqual([{ name: 'sieve:container-saved', detail: { uuid: 'prompt:ask', kind: 'prompt', version: 0 } }])
-  })
-
-  it('ignores a container-saved that names no uuid — no editor could match it', () => {
-    tenant()
-    workspace.open()
-    expect(() => sockets[0].receive({ type: 'container-saved' })).not.toThrow()
-    expect(seen).toEqual([])
-  })
-
   it.each([
     ['a notebook, whole',
-      { uuid: 'nb-1', kind: 'digital-note', name: 'Kitchen', meta: { summary: 'Units.', note_title: 'Ideas' } },
-      { uuid: 'nb-1', kind: 'digital-note', name: 'Kitchen', meta: { summary: 'Units.', note_title: 'Ideas' } }],
-    ['a chat with no meta',
+      { uuid: 'nb-1', kind: 'digital-note', name: 'Kitchen', meta: { summary: 'Units.', note_title: 'Ideas' }, change: 'meta', edited: false },
+      { uuid: 'nb-1', kind: 'digital-note', name: 'Kitchen', meta: { summary: 'Units.', note_title: 'Ideas' }, change: 'meta', edited: false }],
+    ['a document edited and not yet saved',
+      { uuid: 'doc-b', kind: 'note', name: 'Plans', meta: { uuid: 'doc-b', version: '7' }, change: 'content', edited: true },
+      { uuid: 'doc-b', kind: 'note', name: 'Plans', meta: { uuid: 'doc-b', version: '7' }, change: 'content', edited: true }],
+    ['a document saved',
+      { uuid: 'doc-b', kind: 'note', name: 'Plans', meta: { uuid: 'doc-b', version: '8' }, change: 'state', edited: false },
+      { uuid: 'doc-b', kind: 'note', name: 'Plans', meta: { uuid: 'doc-b', version: '8' }, change: 'state', edited: false }],
+    // A frame that says nothing of whether the container is edited says it is not:
+    // a holder replaces what it has, and has no other word to keep.
+    ['a chat with no meta, and no word of its save state',
       { uuid: 'chat-1', kind: 'chat', name: 'Parser errors' },
-      { uuid: 'chat-1', kind: 'chat', name: 'Parser errors' }],
+      { uuid: 'chat-1', kind: 'chat', name: 'Parser errors', change: '', edited: false }],
     ['a container with no name',
-      { uuid: 'doc-a', kind: 'buffer', name: '', meta: { uuid: 'doc-a' } },
-      { uuid: 'doc-a', kind: 'buffer', name: '', meta: { uuid: 'doc-a' } }],
+      { uuid: 'doc-a', kind: 'buffer', name: '', meta: { uuid: 'doc-a' }, change: 'meta', edited: false },
+      { uuid: 'doc-a', kind: 'buffer', name: '', meta: { uuid: 'doc-a' }, change: 'meta', edited: false }],
     ['a container just made',
-      { uuid: 'chat-2', kind: 'chat', name: '', meta: { uuid: 'chat-2' }, created: true },
-      { uuid: 'chat-2', kind: 'chat', name: '', meta: { uuid: 'chat-2' }, created: true }],
+      { uuid: 'chat-2', kind: 'chat', name: '', meta: { uuid: 'chat-2' }, change: 'meta', edited: false, created: true },
+      { uuid: 'chat-2', kind: 'chat', name: '', meta: { uuid: 'chat-2' }, change: 'meta', edited: false, created: true }],
   ])('re-dispatches container-updated with the frame\'s fields as its detail: %s', (_, frame, detail) => {
     tenant()
     workspace.open()

@@ -111,8 +111,7 @@ alone, so the token appears in no response header.
 |---|---|---|---|
 | `command-result` | `protocol.CommandResultFrame` | `correlationId` | CommandResultFrame reports one step of a command's lifecycle. |
 | `container-deleted` | `protocol.ContainerDeletedFrame` | — | ContainerDeletedFrame is NEWS, not an instruction: the container it names is already gone from the store, and every workspace socket hears so. |
-| `container-saved` | `protocol.ContainerSavedFrame` | — | ContainerSavedFrame is NEWS: the CONTENT of the container it names has just reached disk, and every workspace socket hears so. |
-| `container-updated` | `protocol.ContainerUpdatedFrame` | — | ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it now stands — its kind, what it is called and its .meta, which holds what it is about and, for a notebook, its facts. |
+| `container-updated` | `protocol.ContainerUpdatedFrame` | — | ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it now stands — its kind, what it is called, its .meta, which holds what it is about, the version its content is stored at and, for a notebook, its facts, and whether the session holding it open has content no save has written. |
 | `draft-pasted` | `protocol.DraftPastedFrame` | `correlationId` | DraftPastedFrame answers a draft-paste. |
 | `ink-draw-page` | `protocol.InkDrawPageFrame` | `correlationId` | InkDrawPageFrame asks one workspace client to draw a page of a Digital Note as a PNG, and is answered by an ink-page-drawn carrying the same correlation id. |
 | `invalidate` | `protocol.InvalidateFrame` | — | InvalidateFrame tells every connected workspace socket that a subject changed and the views showing it are stale. |
@@ -805,20 +804,9 @@ ContainerDeletedFrame is NEWS, not an instruction: the container it names is alr
 | `uuid` | `string` | yes | the container that no longer exists |
 | `kind` | `string` | yes | the kind the container was: note \| buffer \| chat \| digital-note \| ink-live |
 
-#### `container-saved` — server → client
-
-ContainerSavedFrame is NEWS: the CONTENT of the container it names has just reached disk, and every workspace socket hears so.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `uuid` | `string` | yes | the container whose content just reached disk |
-| `kind` | `string` | yes | the container's kind: note \| buffer \| chat \| digital-note \| prompt |
-| `version` | `int` | yes | the document version this save produced; 0 when the container keeps no version history |
-
 #### `container-updated` — server → client
 
-ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it now stands — its kind, what it is called and its .meta, which holds what it is about and, for a notebook, its facts.
+ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it now stands — its kind, what it is called, its .meta, which holds what it is about, the version its content is stored at and, for a notebook, its facts, and whether the session holding it open has content no save has written.
 
 | Field | Go type | Required | Description |
 |---|---|---|---|
@@ -827,6 +815,8 @@ ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it now 
 | `kind` | `string` | yes | the container's own noun: note \| buffer \| chat \| digital-note |
 | `name` | `string` | yes | what the container is called now; empty when it has no name |
 | `meta` | `map[string]string` | yes | the container's whole .meta, the store's own keys (uuid, version, modified, type) included, as strings |
+| `change` | `string` | yes | what changed about the container: content \| state \| meta \| location |
+| `edited` | `bool` | yes | true while the session holding the container open has content no save has written |
 | `created` | `bool` | no | true on the write that made the container; omitted otherwise |
 
 #### `draft-pasted` — server → client

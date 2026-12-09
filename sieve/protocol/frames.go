@@ -115,7 +115,6 @@ const (
 	TypeInvalidate       = "invalidate"
 	TypeJobsChanged      = "jobs-changed"
 	TypeContainerDeleted = "container-deleted"
-	TypeContainerSaved   = "container-saved"
 	TypeContainerUpdated = "container-updated"
 	TypeInkDrawPage      = "ink-draw-page"
 	TypeDraftPasted      = "draft-pasted"
@@ -126,7 +125,7 @@ const (
 // subject to invalidate is a new constant here, never a new frame type, so the
 // vocabulary the two sides must agree on stays fixed. A change to a stored
 // container (a document, a chat, a notebook) is never a topic: it is a
-// container-saved, container-updated or container-deleted frame.
+// container-updated or container-deleted frame.
 type Topic string
 
 const (

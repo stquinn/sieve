@@ -1536,7 +1536,7 @@ func TestMetaPanel_ShowsAChatsMeta(t *testing.T) {
 				id,
 				`hx-post="/api/chat/` + id + `/describe"`, ">Name now<", "data-meta-name-now-status",
 				`hx-get="/ui/views/sidebar/dialog/rename?id=` + id, ">Rename…<",
-				metaRefresh(id, true),
+				metaRefresh(id),
 				`data-active-tab="meta"`,
 				`hx-get="/ui/views/meta?uuid=` + id + `&tab=assets"`, ">Assets</button>",
 			}, tc.wants...)

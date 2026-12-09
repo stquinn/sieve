@@ -106,7 +106,7 @@ func (s *NotebookService) Create(facts func(uuid string) map[string]string) (*do
 	if err != nil {
 		return nil, err
 	}
-	s.events.ContainerUpdated(id, true)
+	s.events.ContainerUpdated(id, domain.ChangeMeta, true)
 	return nb, nil
 }
 
@@ -174,10 +174,10 @@ type notebookWrite struct {
 // told tells the events of what was written of nb.
 func (s *NotebookService) told(nb *domain.Notebook, wrote notebookWrite) {
 	if wrote.content {
-		s.events.ContainerSaved(nb.UUID(), domain.NotebookKind, nb.Version())
+		s.events.ContainerUpdated(nb.UUID(), domain.ChangeState, false)
 	}
 	if wrote.meta {
-		s.events.ContainerUpdated(nb.UUID(), false)
+		s.events.ContainerUpdated(nb.UUID(), domain.ChangeMeta, false)
 	}
 	if wrote.content || wrote.meta {
 		s.tell(nb.UUID())

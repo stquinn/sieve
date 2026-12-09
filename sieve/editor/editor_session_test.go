@@ -904,8 +904,8 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 			if err != nil {
 				t.Fatalf("AppendExchange: %v", err)
 			}
-			if fact := saves.await(t, time.Second); fact.uuid != uuid || fact.kind != string(domain.ChatKind) {
-				t.Errorf("the save announced %q, a %q, want the chat %q", fact.uuid, fact.kind, uuid)
+			if fact := saves.await(t, time.Second); fact.uuid != uuid {
+				t.Errorf("the save announced %q, want the chat %q", fact.uuid, uuid)
 			}
 			if fmt.Sprint(created) != fmt.Sprint([]string{block.KindAIBlock + " " + id}) {
 				t.Errorf("created = %v, want the exchange", created)

@@ -1,13 +1,13 @@
 // @ts-check
 // invalidation-service.js — InvalidationService: the workspace channel's push
 // tenant. It claims the server-INITIATED frames `invalidate`, `jobs-changed`,
-// `container-deleted`, `container-saved` and `container-updated`, and re-publishes each as a
+// `container-deleted` and `container-updated`, and re-publishes each as a
 // page-global DOM event on `document`, a container frame with its fields as the
 // event's detail. DOM events rather than registered listeners because htmx views
 // subscribe to these through `hx-trigger`, and htmx listens for real DOM events
 // and nothing else; a view that lists one kind of container filters on the
-// detail (`sieve:container-saved[detail.kind=='chat'] from:document`). It
-// re-dispatches; it never acts, and nothing here knows what a topic MEANS.
+// detail (`sieve:container-updated[detail.kind=='chat'&&detail.change!='content'] from:document`).
+// It re-dispatches; it never acts, and nothing here knows what a topic MEANS.
 
 import { ContractViolation } from '../contract/sieve-block.js'
 import { WorkspaceFrame, AllTopics } from '../generated/protocol.js'
@@ -16,7 +16,6 @@ const PUSH_FRAMES = Object.freeze([
   WorkspaceFrame.INVALIDATE,
   WorkspaceFrame.JOBS_CHANGED,
   WorkspaceFrame.CONTAINER_DELETED,
-  WorkspaceFrame.CONTAINER_SAVED,
   WorkspaceFrame.CONTAINER_UPDATED,
 ])
 
@@ -43,11 +42,6 @@ const TOPICS = AllTopics
 
 /**
  * What a container frame carries as the detail of its event.
- * @typedef {object} ContainerSaved
- * @property {string} uuid
- * @property {string} kind
- * @property {number} version 0 for a container that keeps no version
- *
  * @typedef {object} ContainerDeleted
  * @property {string} uuid
  * @property {string} kind
@@ -90,12 +84,6 @@ export class InvalidationService {
     }
     if (msg.type === WorkspaceFrame.CONTAINER_DELETED) {
       if (msg.uuid) this.#publishContainerDeleted({ uuid: String(msg.uuid), kind: String(msg.kind || '') })
-      return
-    }
-    if (msg.type === WorkspaceFrame.CONTAINER_SAVED) {
-      if (msg.uuid) {
-        this.#publishContainerSaved({ uuid: String(msg.uuid), kind: String(msg.kind || ''), version: Number(msg.version) || 0 })
-      }
       return
     }
     if (msg.type === WorkspaceFrame.CONTAINER_UPDATED) {
@@ -147,16 +135,6 @@ export class InvalidationService {
   }
 
   /**
-   * Publishes an accomplished save of a container's content as
-   * `sieve:container-saved`. A version of 0 means the container keeps no version
-   * history and cannot answer "is this newer than what I hold".
-   * @param {ContainerSaved} detail
-   */
-  #publishContainerSaved(detail) {
-    this.#target.dispatchEvent(new CustomEvent('sieve:container-saved', { detail: detail, bubbles: true }))
-  }
-
-  /**
    * Publishes what a container now is as `sieve:container-updated`, detail = the
    * frame's fields.
    * @param {Record<string, any>} msg
@@ -167,6 +145,8 @@ export class InvalidationService {
       uuid: String(msg.uuid),
       kind: String(msg.kind || ''),
       name: String(msg.name || ''),
+      change: String(msg.change || ''),
+      edited: msg.edited === true,
     }
     if (msg.meta && typeof msg.meta === 'object') detail.meta = msg.meta
     if (msg.created === true) detail.created = true

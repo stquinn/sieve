@@ -7,19 +7,14 @@ import (
 	"strings"
 
 	"sieve/sieve"
-	"sieve/sieve/domain"
 	"sieve/sieve/protocol"
 
 	"github.com/go-chi/chi/v5"
 )
 
 type EditorHandler struct {
-	ServiceProvider *sieve.ServiceProvider
-	Tmpl            *template.Template
-	// EmitContainerSaved announces that a container's content reached disk. A
-	// prompt is the ONE container no service tells of its writes — it is no
-	// stored container — so its save is announced here.
-	EmitContainerSaved func(uuid string, kind domain.ContainerKind, version int)
+	ServiceProvider    *sieve.ServiceProvider
+	Tmpl               *template.Template
 	EmitPromptsChanged func()
 }
 
@@ -105,13 +100,9 @@ func (h *EditorHandler) handleDocumentSave(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "save failed", http.StatusInternalServerError)
 		return
 	}
-	// Version 0, here and in the response below, is the truth and not a placeholder:
-	// a prompt addendum is a plain file the store writes with no metadata and no
-	// version history, so there is no number to report. The saved-fact's listeners
-	// read 0 as "this container cannot order its saves".
-	if h.EmitContainerSaved != nil {
-		h.EmitContainerSaved(req.UUID, domain.TabKindPrompt, 0)
-	}
+	// Version 0 is the truth and not a placeholder: a prompt addendum is a plain
+	// file the store writes with no metadata and no version history, so there is
+	// no number to report.
 	if h.EmitPromptsChanged != nil {
 		h.EmitPromptsChanged()
 	}

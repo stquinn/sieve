@@ -27,8 +27,13 @@
  */
 
 export const SurfaceEvent = Object.freeze({
-  /** The document content changed (a user edit settled into the surface). */
+  /** The document content changed (a user edit settled into the surface). The
+   *  surface holds the edit until it hands it to the container, which it
+   *  reports as EDITS_HANDED. */
   DOC_CHANGED: Object.freeze({ type: 'doc-changed' }),
+  /** The surface has handed the container every edit it was holding, or found
+   *  it held none to hand. */
+  EDITS_HANDED: Object.freeze({ type: 'edits-handed' }),
   /**
    * The document content changed WITHOUT the user authoring anything: the
    * framework projected the server's own truth into the doc. It grows the
@@ -253,7 +258,7 @@ export class AbstractSurface {
   mentionTitleAt(pos) { return null }
 
   /** Flushes any pending debounced edit so Go's shadow is current before a save or
-   *  a mode flip. Idempotent. @abstract */
+   *  a mode flip, and reports EDITS_HANDED when there was one. Idempotent. @abstract */
   flushPending() {
     throw new Error(this.constructor.name + ' must implement flushPending()')
   }

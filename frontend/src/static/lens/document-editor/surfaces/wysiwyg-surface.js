@@ -693,6 +693,7 @@ export class WysiwygSurface extends AbstractSurface {
         self.#syncTimer = setTimeout(function () {
           self.#syncTimer = null
           self.#syncDocument(editorPane)
+          self.#host.onSurfaceEvent(SurfaceEvent.EDITS_HANDED)
         }, 500)
       },
     })
@@ -928,6 +929,7 @@ export class WysiwygSurface extends AbstractSurface {
     this.#syncTimer = null
     const ed = this.editorPane
     if (ed) this.#syncDocument(ed)
+    this.#host.onSurfaceEvent(SurfaceEvent.EDITS_HANDED)
   }
 
   /**

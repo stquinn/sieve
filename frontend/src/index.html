@@ -21,7 +21,7 @@
     <div id="app-root" class="theme-{{.ThemeName}}" style="--sidebar-w: {{.SidebarWidth}}px; --meta-w: {{.MetaWidth}}px; --prompts-h: {{.PromptsHeight}}px; --ask-panel-h: {{.AskPanelHeight}}px; --wails-drop-target: drop;">
         {{template "session_layout.html" .}}
         <div id="sidebar-wrapper">
-            <div id="htmx-sidebar" class="sidebar" hx-get="/ui/views/sidebar" hx-trigger="load, sieve:invalidate-folders from:document, sieve:container-updated[detail.kind=='note'||detail.kind=='buffer'] from:document, sieve:container-deleted[detail.kind=='note'||detail.kind=='buffer'] from:document, notes:changed from:body"></div>
+            <div id="htmx-sidebar" class="sidebar" hx-get="/ui/views/sidebar" hx-trigger="load, sieve:invalidate-folders from:document, sieve:container-updated[(detail.kind=='note'||detail.kind=='buffer')&&(detail.change=='meta'||detail.change=='location')] from:document, sieve:container-deleted[detail.kind=='note'||detail.kind=='buffer'] from:document, notes:changed from:body"></div>
             <div class="prompts-handle"></div>
             <div id="prompts-panel" hx-get="/ui/views/prompts" hx-trigger="load, sieve:invalidate-prompts from:document, prompts:changed from:body, notes:changed from:body"></div>
         </div>
@@ -132,7 +132,7 @@
                        __lib     — library chip       (GET /ui/views/library/current)
                        __jobs    — AI job spinner      (ai-actions.js updateStatusBar)
                        __message — what a menu action came to (sieve:status-message handler)
-                       __save    — save indicator      (editor:saved handler)
+                       __save    — save indicator      (shell/status-bar.js)
                        __blockid — hovered block kind·id (editor:blockhover handler)
                        __stats   — document stats       (editor:stats handler) -->
                 <div class="status-bar__left">
@@ -284,9 +284,8 @@
         if (link) link.href = '/ui/theme.css?t=' + new Date().getTime();
     });
 
-    // The sieve:meta-dirty consumer (save dot + status-bar save slot) lives in the
-    // Workspace's StatusBar child (shell/status-bar.js); its producer is the
-    // editor's own reaction to the container-saved fact.
+    // The save dot and the status bar's save slot are painted by the Workspace's
+    // StatusBar child (shell/status-bar.js), from what container-updated says.
 
     // Measure real tabbar height and expose as --tabbar-h for the gutter separator.
     // The active-tab -mb-[2px] trick makes the visual bottom slightly lower than
@@ -387,10 +386,6 @@
         if (!metaPanel || !window.htmx || window.getComputedStyle(metaPanel).display === 'none') return;
         window.htmx.ajax('GET', metaPanelUrl(activeUuid), { target: '#htmx-meta-panel', swap: 'innerHTML' });
     }
-
-    document.addEventListener('editor:saved', function(e) {
-        refreshMetaPanelFor(e.detail && e.detail.uuid);
-    });
 
     // intent:changed is the HX-Trigger on the response, so the client that
     // clicked sees its own change immediately; every window hears the document's

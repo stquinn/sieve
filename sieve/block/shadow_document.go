@@ -52,6 +52,11 @@ type ShadowDocument struct {
 	flushMu sync.Mutex
 	timer   *time.Timer
 	onFlush func()
+	// debt is whether the document holds content no save has written.
+	debt saveDebt
+	// onOwed hears the document start owing a save. It is called with the
+	// document locked: it must not call back into the document, nor block.
+	onOwed func()
 	// kept holds every block that has left Blocks — deleted, or replaced under
 	// its id by a transform (ReplaceBlock) or a replace-block op — by its id and
 	// kind, the last one to leave under each. A create-block or replace-block
@@ -213,7 +218,93 @@ func (s *ShadowDocument) ResolveAnchor(a Anchor) int {
 	return AppendIndex
 }
 
+// saveDebt is whether a document holds content no save has written: every
+// change moves it on, and a save settles the change it took. It has its own
+// lock, held while nothing else is taken, so that who asks whether a save is
+// owed need not hold the document.
+type saveDebt struct {
+	mu sync.Mutex
+	// changed counts the document's changes; settled is the count the last save
+	// that wrote took.
+	changed, settled uint64
+	// writing is the count a save now being written took, while saving is true.
+	writing uint64
+	saving  bool
+}
+
+// SaveTicket is the content a save is to write and the change it took.
+type SaveTicket struct {
+	// Content is what the save writes.
+	Content string
+	at      uint64
+	owed    bool
+}
+
+// owed reports whether a save is owed. The caller holds d.mu.
+func (d *saveDebt) owed() bool {
+	return d.changed > d.settled && !(d.saving && d.changed == d.writing)
+}
+
+// OwesSave reports whether the document holds content no save has written. A
+// save that is being written counts as written, until it fails or the document
+// changes again.
+func (s *ShadowDocument) OwesSave() bool {
+	s.debt.mu.Lock()
+	defer s.debt.mu.Unlock()
+	return s.debt.owed()
+}
+
+// SetOnOwed registers who hears the document start owing a save: once when it
+// first changes after a save, not for every change. It is called with the
+// document locked, so it must not call back into the document, nor block.
+func (s *ShadowDocument) SetOnOwed(onOwed func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onOwed = onOwed
+}
+
+// BeginSave is ContentForSave for a save that is about to be written, and the
+// ticket that save is ended with. The caller holds the flush lock
+// (WithFlushLock) from here to EndSave.
+func (s *ShadowDocument) BeginSave() SaveTicket {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.debt.mu.Lock()
+	defer s.debt.mu.Unlock()
+	ticket := SaveTicket{Content: s.deriveMarkdown(), at: s.debt.changed, owed: s.debt.owed()}
+	s.debt.writing, s.debt.saving = ticket.at, true
+	return ticket
+}
+
+// EndSave ends the save ticket was begun for; written is whether disk now holds
+// its content. It reports what the save left for its caller to tell: settled,
+// that a save which was owed is owed no longer; reopened, that a save which was
+// not written is owed again and the document has not said so since (onOwed has
+// not been called since BeginSave).
+func (s *ShadowDocument) EndSave(ticket SaveTicket, written bool) (settled, reopened bool) {
+	s.debt.mu.Lock()
+	defer s.debt.mu.Unlock()
+	s.debt.saving = false
+	if written {
+		if ticket.at > s.debt.settled {
+			s.debt.settled = ticket.at
+		}
+		return ticket.owed && !s.debt.owed(), false
+	}
+	return false, s.debt.changed == ticket.at && s.debt.owed()
+}
+
+// resetDebounce is every change to the document: it moves the save debt on,
+// tells onOwed when that is the document starting to owe a save, and arms the
+// autosave. The caller holds s.mu.
 func (s *ShadowDocument) resetDebounce() {
+	s.debt.mu.Lock()
+	owed := s.debt.owed()
+	s.debt.changed++
+	s.debt.mu.Unlock()
+	if !owed && s.onOwed != nil {
+		s.onOwed()
+	}
 	if s.onFlush == nil || s.closed {
 		return
 	}

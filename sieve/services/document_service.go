@@ -90,8 +90,8 @@ func (ds *DocumentService) LoadByUUID(uuid string) (domain.Document, error) {
 
 // Save persists the current state of n. The Store bumps the version and
 // modified timestamp and writes a snapshot. Returns a new Note — n is stale
-// after this call. A save the store finds changes nothing moves no version and
-// is told to nobody.
+// after this call. It is told as its saved state changed; a save the store
+// finds changes nothing moves no version and is told to nobody.
 func (ds *DocumentService) Save(n domain.Document) (domain.Document, error) {
 	was := storedContainer{}.version(n.Storable())
 	saved, err := ds.store.Save(n.Storable())
@@ -107,7 +107,7 @@ func (ds *DocumentService) Save(n domain.Document) (domain.Document, error) {
 		return nil, err
 	}
 	if version := doc.Meta().Version(); version != was {
-		ds.events.ContainerSaved(doc.UUID(), doc.Kind(), version)
+		ds.events.ContainerUpdated(doc.UUID(), domain.ChangeState, false)
 	}
 	return doc, nil
 }
@@ -241,7 +241,7 @@ func (ds *DocumentService) SaveMeta(n domain.Document) (domain.Document, error) 
 	if err != nil {
 		return nil, err
 	}
-	ds.events.ContainerUpdated(doc.UUID(), false)
+	ds.events.ContainerUpdated(doc.UUID(), domain.ChangeMeta, false)
 	return doc, nil
 }
 
@@ -352,7 +352,7 @@ func (ds *DocumentService) New() (domain.Document, error) {
 		return nil, fmt.Errorf("document: new: %w", err)
 	}
 	buffer := domain.NewBuffer(s, ds.format.Deserialize)
-	ds.events.ContainerUpdated(buffer.UUID(), true)
+	ds.events.ContainerUpdated(buffer.UUID(), domain.ChangeMeta, true)
 	return buffer, nil
 }
 
@@ -410,7 +410,7 @@ func (ds *DocumentService) File(b domain.Document) (domain.Document, error) {
 		return nil, fmt.Errorf("buffer: file: moved storable is not MetaStorable")
 	}
 	filed := domain.NewNote(ms, ds.format.Deserialize)
-	ds.events.ContainerUpdated(filed.UUID(), false)
+	ds.events.ContainerUpdated(filed.UUID(), domain.ChangeLocation, false)
 	return filed, nil
 }
 
@@ -466,7 +466,7 @@ func (ds *DocumentService) Move(n domain.Document, folderName string) (domain.Do
 		return nil, fmt.Errorf("buffer: file: moved storable is not MetaStorable")
 	}
 	note := domain.NewNote(ms, ds.format.Deserialize)
-	ds.events.ContainerUpdated(note.UUID(), false)
+	ds.events.ContainerUpdated(note.UUID(), domain.ChangeLocation, false)
 	return note, nil
 }
 

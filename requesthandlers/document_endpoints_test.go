@@ -10,24 +10,16 @@ import (
 
 	"sieve/sieve"
 	"sieve/sieve/ai"
-	"sieve/sieve/domain"
 	"sieve/sieve/services"
 	"sieve/store/filestore"
 )
 
-// savedFact is one container-saved announcement, as the workspace would
-// broadcast it.
-type savedFact struct {
-	uuid, kind string
-	version    int
-}
-
 // newDocumentEndpointServer boots the CHANNEL-LESS document pair over a real
 // store, and returns a real note's uuid alongside it — the pair's contract is
 // that a note is refused, so a test needs a genuine one to be refused with.
-// saved receives every container-saved announcement the handler makes, so the
-// prompt's brand-new saved-signal is observable without a socket.
-func newDocumentEndpointServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider, string, chan savedFact) {
+// told receives each time the handler says the prompt library changed, which is
+// the one thing a prompt's save tells the workspace.
+func newDocumentEndpointServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider, string, chan struct{}) {
 	t.Helper()
 	fs, err := filestore.NewFileStore(t.TempDir(), "testhost")
 	if err != nil {
@@ -45,13 +37,11 @@ func newDocumentEndpointServer(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	}
 	sp := &sieve.ServiceProvider{Store: fs, Documents: ds, State: state, Prompts: prompts, Editor: es}
 
-	saved := make(chan savedFact, 4)
+	told := make(chan struct{}, 4)
 	r := chi.NewRouter()
 	(&EditorHandler{
-		ServiceProvider: sp,
-		EmitContainerSaved: func(uuid string, kind domain.ContainerKind, version int) {
-			saved <- savedFact{uuid, string(kind), version}
-		},
+		ServiceProvider:    sp,
+		EmitPromptsChanged: func() { told <- struct{}{} },
 	}).RegisterPaths(r)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
@@ -65,7 +55,7 @@ func newDocumentEndpointServer(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	if err != nil {
 		t.Fatalf("Save doc: %v", err)
 	}
-	return srv, sp, doc.UUID(), saved
+	return srv, sp, doc.UUID(), told
 }
 
 // A prompt loads over HTTP because it opens no document channel to load along.
@@ -186,47 +176,40 @@ func TestDocumentSave_WritesAPromptTheLoadHalfReadsBack(t *testing.T) {
 	}
 }
 
-// A PROMPT's save announces the same container-saved fact a note's does, of
-// its kind. It is the only save no container's service tells: a prompt is no
-// stored container.
-func TestDocumentSave_AnnouncesAPromptSaveAsAContainerFact(t *testing.T) {
-	srv, _, _, saved := newDocumentEndpointServer(t)
+// A PROMPT's save is answered to the client that asked and tells the workspace
+// the prompt library changed. No container frame follows it: a prompt is no
+// stored container. The version it answers is 0, which is what a container that
+// keeps no version history has.
+func TestDocumentSave_APromptSaveIsAnsweredAndTellsThePromptLibrary(t *testing.T) {
+	srv, _, _, told := newDocumentEndpointServer(t)
 
 	status, body := do(t, "POST", srv.URL+"/api/document/save?uuid=prompt:ask",
 		"application/json", `{"body":"a new instruction","mode":"markdown"}`)
 	if status != 200 {
 		t.Fatalf("save status = %d (%s), want 200", status, body)
 	}
-
+	if !strings.Contains(body, `"version":0`) {
+		t.Errorf("answered %q, want version 0", body)
+	}
 	select {
-	case got := <-saved:
-		if got.uuid != "prompt:ask" || got.kind != string(domain.TabKindPrompt) {
-			t.Errorf("announced %q, a %q; want prompt:ask — the uuid the editor holds — a prompt", got.uuid, got.kind)
-		}
-		// A prompt addendum is a plain file with no metadata, so there is no
-		// version to report and 0 is the honest answer. It is asserted rather than
-		// ignored because 0 is what tells a waiting client this container cannot
-		// order its saves — a fabricated number would silently claim it can.
-		if got.version != 0 {
-			t.Errorf("announced version = %d, want 0 — a prompt keeps no version history", got.version)
-		}
+	case <-told:
 	default:
-		t.Fatal("a successful prompt save announced nothing")
+		t.Fatal("a successful prompt save told nobody the prompt library changed")
 	}
 }
 
-// A REFUSED save announces nothing, for the reason every failed write does: the
-// document is not on disk, so the editor must stay dirty.
-func TestDocumentSave_ARefusedNoteAnnouncesNothing(t *testing.T) {
-	srv, _, uuid, saved := newDocumentEndpointServer(t)
+// A REFUSED save tells nothing, for the reason every failed write does: nothing
+// is on disk that was not there before.
+func TestDocumentSave_ARefusedNoteTellsNothing(t *testing.T) {
+	srv, _, uuid, told := newDocumentEndpointServer(t)
 
 	if status, _ := do(t, "POST", srv.URL+"/api/document/save?uuid="+uuid,
 		"application/json", `{"body":"nope","mode":"markdown"}`); status == 200 {
 		t.Fatalf("a note must not save here, got 200")
 	}
 	select {
-	case got := <-saved:
-		t.Fatalf("a refused save announced %q", got.uuid)
+	case <-told:
+		t.Fatal("a refused save told the workspace something changed")
 	default:
 	}
 }

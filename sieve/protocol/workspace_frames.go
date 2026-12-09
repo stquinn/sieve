@@ -258,62 +258,50 @@ func NewContainerDeletedFrame(uuid string, kind domain.ContainerKind) ContainerD
 	return ContainerDeletedFrame{Type: TypeContainerDeleted, UUID: uuid, Kind: string(kind)}
 }
 
-// ContainerSavedFrame is NEWS: the CONTENT of the container it names has just
-// reached disk, and every workspace socket hears so. A client holding an editor
-// for that uuid clears its dirty state; a view listing containers of its kind
-// refetches; anything else does nothing. A write of the container's .meta alone
-// is never a save: it is a ContainerUpdatedFrame.
-//
-// The container's service raises it at its write, whoever asked for the write;
-// the prompt pseudo-document's HTTP save raises it too. A write the file
-// watcher sees behind the app's back raises it for the container whose content
-// file changed. A version is announced once: a second sighting of a version
-// already announced is not sent.
-//
-// Version makes the fact ORDERABLE: the store stamps a strictly increasing
-// version on every content write, so a listener can tell a save newer than the
-// state it knew from a debounce write already in flight. A container with no
-// version history reports 0, and a real document's first save is version 1.
-//
-// A FAILED save emits nothing — the document simply stays dirty, and the server
-// logs the reason.
-type ContainerSavedFrame struct {
-	Type    string `json:"type"`
-	UUID    string `json:"uuid" doc:"the container whose content just reached disk"`
-	Kind    string `json:"kind" doc:"the container's kind: note | buffer | chat | digital-note | prompt"`
-	Version int    `json:"version" doc:"the document version this save produced; 0 when the container keeps no version history"`
-}
-
-// NewContainerSavedFrame builds the saved broadcast for one container.
-func NewContainerSavedFrame(uuid string, kind domain.ContainerKind, version int) ContainerSavedFrame {
-	return ContainerSavedFrame{Type: TypeContainerSaved, UUID: uuid, Kind: string(kind), Version: version}
-}
-
 // ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it
-// now stands — its kind, what it is called and its .meta, which holds what it is
-// about and, for a notebook, its facts. It names no block and carries none of
-// the container's content. Every workspace socket hears it whenever any of
-// those changes, and when the container is made: a create, a rename, a buffer
-// filed into a note, a note moved to another folder, a new summary, a
-// notebook's facts. A view listing containers of its kind refetches on it.
+// now stands — its kind, what it is called, its .meta, which holds what it is
+// about, the version its content is stored at and, for a notebook, its facts,
+// and whether the session holding it open has content no save has written. It
+// names no block and carries none of the container's content. Every workspace
+// socket hears it whenever any of those changes, and when the container is
+// made.
 //
 // A holder REPLACES what it has with it, so a key this frame leaves out is a
-// key the container's .meta no longer holds. A client that shows nothing of the
-// uuid does nothing. It is not ordered with any document channel's frames.
+// key the container's .meta no longer holds, and Edited is the container's
+// save state whatever the frame was sent for. A client that shows nothing of
+// the uuid does nothing. It is not ordered with any document channel's frames.
+//
+// Change is what changed about the container, and is how a listener decides
+// whether the frame concerns it: a view listing containers refetches on the
+// changes it shows. It is never where the container's state is read from.
+//
+//   - content: the session holding the container open has content no save has
+//     written. Sent when that begins, not for every edit that follows.
+//   - state: the container's content was written, at the version its .meta now
+//     carries, or a save it was owed found nothing to write.
+//   - meta: its .meta alone was written — it was made or renamed, or what it is
+//     about or its facts changed.
+//   - location: it was filed or moved.
+//
+// A save that FAILS sends nothing: the container stays edited, and the server
+// logs the reason.
 type ContainerUpdatedFrame struct {
 	Type    string            `json:"type"`
 	UUID    string            `json:"uuid" doc:"the container"`
 	Kind    string            `json:"kind" doc:"the container's own noun: note | buffer | chat | digital-note"`
 	Name    string            `json:"name" doc:"what the container is called now; empty when it has no name"`
 	Meta    map[string]string `json:"meta" doc:"the container's whole .meta, the store's own keys (uuid, version, modified, type) included, as strings"`
+	Change  string            `json:"change" doc:"what changed about the container: content | state | meta | location"`
+	Edited  bool              `json:"edited" doc:"true while the session holding the container open has content no save has written"`
 	Created bool              `json:"created,omitempty" doc:"true on the write that made the container; omitted otherwise"`
 }
 
-// NewContainerUpdatedFrame builds the broadcast of what c now is; created is
+// NewContainerUpdatedFrame builds the broadcast of what c now is: change is
+// what changed about it, edited is whether a save is owed it, and created is
 // true when the write it follows made c.
-func NewContainerUpdatedFrame(c domain.Container, created bool) ContainerUpdatedFrame {
+func NewContainerUpdatedFrame(c domain.Container, change domain.ContainerChange, edited, created bool) ContainerUpdatedFrame {
 	return ContainerUpdatedFrame{Type: TypeContainerUpdated, UUID: c.UUID(), Kind: string(c.Kind()),
-		Name: c.Name(), Meta: maps.Clone(c.Meta().All()), Created: created}
+		Name: c.Name(), Meta: maps.Clone(c.Meta().All()), Change: string(change), Edited: edited, Created: created}
 }
 
 // JobsSnapshot is every job the UI can see, in insertion order.

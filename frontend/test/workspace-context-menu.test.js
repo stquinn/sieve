@@ -21,6 +21,7 @@ vi.mock('../src/static/shell/tab.js', () => ({
     constructor(uuid) { this.uuid = uuid; this.editor = null; this.mount = null }
     // Activating a tab points the host's selection stream at it.
     onSelectionUpdate() { return () => {} }
+    onHeldEdits() { return () => {} }
     getSelectionContext() { return null }
   },
 }))

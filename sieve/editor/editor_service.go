@@ -74,7 +74,8 @@ type EditorService struct {
 	// end, the claim of one of its blocks' runs and a survey of its stuck jobs.
 	lifecycles uuidLocks
 	listener   block.BlockLifecycleListener
-	inspection *InspectionEngine // observed after every op lands on a shadow; nil is a no-op (most tests never wire inspection)
+	events     services.ContainerEvents // hears an open container's save state change; nil hears nothing
+	inspection *InspectionEngine        // observed after every op lands on a shadow; nil is a no-op (most tests never wire inspection)
 	// focused is the document the user is reading right now, and focusListener
 	// hears it change. Both are volatile run state, guarded by mu like the rest.
 	focused       string
@@ -292,6 +293,48 @@ func (es *EditorService) SetLifecycleListener(l block.BlockLifecycleListener) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.listener = l
+}
+
+// SetContainerEvents registers who hears an open container's save state
+// change: its content moving ahead of what is stored (domain.ChangeContent), and
+// a save it was owed that wrote nothing (domain.ChangeState). Nil leaves both
+// unheard.
+func (es *EditorService) SetContainerEvents(events services.ContainerEvents) {
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	es.events = events
+}
+
+// tellChanged tells the container events that change is what changed about the
+// open container uuid.
+func (es *EditorService) tellChanged(uuid string, change domain.ContainerChange) {
+	es.mu.RLock()
+	events := es.events
+	es.mu.RUnlock()
+	if events != nil {
+		events.ContainerUpdated(uuid, change, false)
+	}
+}
+
+// OwesSave reports whether the session open on uuid holds content of its
+// container that no save has written; false when nothing is open there.
+func (es *EditorService) OwesSave(uuid string) bool {
+	s := es.sessionFor(uuid)
+	return s != nil && s.owesSave()
+}
+
+// Owing is the uuid of every open container whose session holds content no
+// save has written.
+func (es *EditorService) Owing() []string {
+	es.mu.RLock()
+	defer es.mu.RUnlock()
+	var uuids []string
+	for uuid, h := range es.sessions {
+		if h.s.owesSave() {
+			uuids = append(uuids, uuid)
+		}
+	}
+	return uuids
 }
 
 // SetChatAnsweredListener registers who hears that a job in a chat ended. Nil
@@ -585,6 +628,9 @@ func (es *EditorService) openDocument(uuid string, doc domain.Document) (session
 	shadow = block.NewShadow(uuid, string(doc.Body()), es.codec, es.debounce, func() {
 		_ = es.flushShadow(shadow, "debounce")
 	})
+	// The shadow calls this locked, and whoever hears it asks the shadow whether
+	// a save is owed: the telling leaves the lock first.
+	shadow.SetOnOwed(func() { go es.tellChanged(uuid, domain.ChangeContent) })
 
 	// A document whose block ids were just upgraded owes disk a rewrite NOW, not
 	// whenever the autosave next fires: until it lands, a reopen would mint
@@ -1188,9 +1234,18 @@ func (es *EditorService) flushShadow(shadow *block.ShadowDocument, source string
 	// The slow disk I/O runs under flushMu only — the brief tree snapshot
 	// (ContentForSave) takes the shadow's mu, so editing is not blocked by saves.
 	return shadow.WithFlushLock(func() error {
-		merged := shadow.ContentForSave()
+		ticket := shadow.BeginSave()
+		merged := ticket.Content
+		// A save that writes nothing leaves the shadow owing what it owed. Nobody
+		// was told otherwise unless they asked while it was being written.
+		unwritten := func() {
+			if _, reopened := shadow.EndSave(ticket, false); reopened {
+				es.tellChanged(shadow.UUID, domain.ChangeContent)
+			}
+		}
 		doc, err := es.documents.LoadByUUID(shadow.UUID)
 		if err != nil {
+			unwritten()
 			logger.Warn("editor: flush load failed", "uuid", shadow.UUID, "source", source, "err", err)
 			return err
 		}
@@ -1200,14 +1255,22 @@ func (es *EditorService) flushShadow(shadow *block.ShadowDocument, source string
 		// clearing the doc through the tree. Refuse the save so the on-disk content
 		// survives; the next good flush persists normally.
 		if strings.TrimSpace(merged) == "" && strings.TrimSpace(string(doc.Body())) != "" {
+			unwritten()
 			logger.Warn("editor: REFUSED empty overwrite of non-empty doc (failed serialize/roundtrip)", "uuid", shadow.UUID, "source", source)
 			return nil
 		}
+		was := doc.Meta().Version()
 		doc.SetBody([]byte(merged))
 		saved, err := es.documents.Save(doc)
 		if err != nil {
+			unwritten()
 			logger.Warn("editor: flush save failed", "uuid", shadow.UUID, "source", source, "err", err)
 			return err
+		}
+		// DocumentService tells a save that moved the version. One the store
+		// found nothing to write for is told here, when it settles what was owed.
+		if settled, _ := shadow.EndSave(ticket, true); settled && saved.Meta().Version() == was {
+			es.tellChanged(shadow.UUID, domain.ChangeState)
 		}
 		logger.Info("editor: saved", "uuid", shadow.UUID, "source", source, "bytes", len(merged), "version", saved.Meta().Version())
 		return nil

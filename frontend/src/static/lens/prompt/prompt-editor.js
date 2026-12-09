@@ -51,17 +51,34 @@ export class PromptEditor extends AbstractEditor {
     if (this.isSaveSuppressed()) return Promise.resolve()
     // An untouched prompt has nothing to state; saving one is a write for a
     // prompt the user only READ.
-    if (!this.isDirty) return Promise.resolve()
+    if (!this.holdsEdits) return Promise.resolve()
 
     const s = this.surface
     const body = (s && s.body) || ''
     const provider = this.provider
     // A prompt persists by STATING ITSELF: the buffer is the container, so the only
     // way to save it is to hand the whole thing over. A bare construction (no
-    // provider) resolves quietly. The dirty-clear is deliberately NOT chained here —
-    // a successful save announces itself as `container-saved` on the workspace wire,
-    // and AbstractEditor reacts to that for every editor type alike.
+    // provider) resolves quietly. Its answer is the only word that the save
+    // landed: a prompt is no stored container, and no workspace frame tells it.
     const saved = provider ? provider.setContents(body) : Promise.resolve()
-    return Promise.resolve(saved).catch((err) => { console.error('[editor] save failed', err) })
+    return Promise.resolve(saved)
+      .then(() => { if (this.surface && this.surface.body === body) this._setHoldsEdits(false) })
+      .catch((err) => { console.error('[editor] save failed', err) })
+  }
+
+  /**
+   * @override — a prompt is held by this lens until it is SAVED: the surface
+   * handing its buffer over stores nothing.
+   * @protected
+   */
+  _editsHanded() {}
+
+  /**
+   * @override — the save is awaited where it is asked, so it has landed when
+   * flushSave settles.
+   * @returns {Promise<void>}
+   */
+  saveAndSettle() {
+    return Promise.resolve(this.flushSave()).then(() => undefined)
   }
 }

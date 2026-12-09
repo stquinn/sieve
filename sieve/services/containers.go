@@ -35,19 +35,21 @@ func (c *Containers) SetEvents(events ContainerEvents) {
 }
 
 // Changed tells the events what each of changes, read off the disk by the
-// store, is to the container it names: content or .meta written, or the
-// container moved, is updated; a container the store did not hold is updated,
-// created; one gone is deleted. Content written behind the app is never told as
-// saved: saved is a service's own write reaching disk, which an editor holding
-// the container takes as its own edits being stored. A
-// change to a folder or to a container's assets, or naming no container, is
-// not a container's write and is told nothing.
+// store, is to the container it names: content written is its saved state
+// changed; .meta written, or the container moved, is its .meta changed; a
+// container the store did not hold is its .meta changed, created; one gone is
+// deleted. A change to a folder or to a container's assets, or naming no
+// container, is not a container's write and is told nothing.
 func (c *Containers) Changed(changes []store.Change) {
 	for _, change := range changes {
 		switch change.Part {
 		case store.ChangedContent, store.ChangedMeta, store.ChangedCreated:
 			if _, kind := c.stored(change.UUID); kind != "" {
-				c.events.ContainerUpdated(change.UUID, change.Part == store.ChangedCreated)
+				what := domain.ChangeMeta
+				if change.Part == store.ChangedContent {
+					what = domain.ChangeState
+				}
+				c.events.ContainerUpdated(change.UUID, what, change.Part == store.ChangedCreated)
 			}
 		case store.ChangedRemoved:
 			if change.Was != nil {

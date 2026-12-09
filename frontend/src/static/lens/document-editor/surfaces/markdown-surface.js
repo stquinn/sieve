@@ -143,12 +143,12 @@ export class MarkdownSurface extends AbstractSurface {
       if (val === this.#body) return
       this.#body = val
       this.#updateGutter(val)
-      // Producer-named outbound event; the editor forwards it and marks dirty.
       this.#host.onSurfaceEvent(SurfaceEvent.DOC_CHANGED)
       if (this.#timer) clearTimeout(this.#timer)
       this.#timer = setTimeout(() => {
         this.#timer = null
         this.#host.setRawContent(val)
+        this.#host.onSurfaceEvent(SurfaceEvent.EDITS_HANDED)
       }, 500)
     })
     // NO app-level chords here: Mod+S / Mod+Alt+J bubble to the document listener.
@@ -217,6 +217,7 @@ export class MarkdownSurface extends AbstractSurface {
     clearTimeout(this.#timer)
     this.#timer = null
     this.#host.setRawContent(this.#body)
+    this.#host.onSurfaceEvent(SurfaceEvent.EDITS_HANDED)
   }
 
   /**

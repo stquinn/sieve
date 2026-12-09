@@ -80,7 +80,7 @@ func (s *ChatService) Create(title string) (*domain.Chat, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.events.ContainerUpdated(id, true)
+	s.events.ContainerUpdated(id, domain.ChangeMeta, true)
 	return chat, nil
 }
 
@@ -143,10 +143,10 @@ func (s *ChatService) Save(c *domain.Chat) (*domain.Chat, error) {
 		return nil, err
 	}
 	if saved {
-		s.events.ContainerSaved(chat.UUID(), domain.ChatKind, chat.Version())
+		s.events.ContainerUpdated(chat.UUID(), domain.ChangeState, false)
 	}
 	if renamed {
-		s.events.ContainerUpdated(chat.UUID(), false)
+		s.events.ContainerUpdated(chat.UUID(), domain.ChangeMeta, false)
 	}
 	return chat, nil
 }
@@ -196,7 +196,7 @@ func (s *ChatService) SaveMeta(uuid string, edit func(domain.DocumentMeta)) (*do
 	if err != nil {
 		return nil, err
 	}
-	s.events.ContainerUpdated(uuid, false)
+	s.events.ContainerUpdated(uuid, domain.ChangeMeta, false)
 	return chat, nil
 }
 

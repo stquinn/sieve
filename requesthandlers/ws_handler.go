@@ -528,6 +528,10 @@ func (h *WsHandler) handleWorkspaceWS(w http.ResponseWriter, r *http.Request) {
 	// the current one before it reads anything: a client that connected after the
 	// last transition would otherwise show an empty status bar until the next.
 	ch.write(h.broadcast.jobsFrame())
+	// Which containers are edited is pushed the same way, for the same reason.
+	for _, frame := range h.broadcast.editedFrames() {
+		ch.write(frame)
+	}
 
 	h.readLoop(conn, protocol.ChannelWorkspace, h.workspaceFrames, ch, "")
 }
@@ -592,8 +596,8 @@ func (h *WsHandler) handleDocUpdate(f inboundFrame) {
 // there is nothing under the type word to read, so a malformed one still
 // flushes, which is the whole point: persistence must not depend on the shape of
 // the request asking for it. A successful write announces itself to the whole
-// workspace as container-saved (EditorService's save chokepoint), so the
-// requester hears the news the same way every other client does.
+// workspace as container-updated, so the requester hears the news the same way
+// every other client does.
 func (h *WsHandler) handleFlush(f inboundFrame) {
 	_ = h.ServiceProvider.Editor.Flush(f.uuid)
 }
@@ -931,7 +935,7 @@ func (h *WsHandler) handleLoad(f inboundFrame) {
 	}
 	f.reply(reply)
 	if content.Meta != nil {
-		h.broadcast.ContainerUpdated(f.uuid, false)
+		h.broadcast.ContainerUpdated(f.uuid, domain.ChangeMeta, false)
 	}
 }
 

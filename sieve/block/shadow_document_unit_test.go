@@ -123,3 +123,58 @@ func TestShadowDocument_liveBlocksHookArmsTheDebounce(t *testing.T) {
 		})
 	}
 }
+
+// A document owes a save from a change until a save that took the change is
+// written. A save being written counts as written unless the document changes
+// under it or it fails; EndSave says which of those its caller has to tell, and
+// onOwed is heard once each time the document starts owing.
+func TestShadowDocument_OwesASaveUntilOneIsWritten(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// during is what happens between BeginSave and EndSave.
+		during       func(s *ShadowDocument)
+		written      bool
+		wantSettled  bool
+		wantReopened bool
+		wantOwing    bool
+		wantHeard    int
+	}{
+		{"the save is written", nil, true, true, false, false, 1},
+		{"the document changes while the save is written", func(s *ShadowDocument) { s.SetMarkdown("later") }, true, false, false, true, 2},
+		{"the save is not written", nil, false, false, true, true, 1},
+		{"the document changes while a save that fails is written", func(s *ShadowDocument) { s.SetMarkdown("later") }, false, false, false, true, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			shadow := NewShadow("test-uuid", "", NewDocumentCodec(GlobalRegistry()), time.Hour, func() {})
+			t.Cleanup(shadow.StopDebounce)
+			heard := 0
+			shadow.SetOnOwed(func() { heard++ })
+			if shadow.OwesSave() {
+				t.Fatal("a document nobody changed owes a save")
+			}
+			shadow.SetMarkdown("first")
+			shadow.SetMarkdown("second")
+			if !shadow.OwesSave() || heard != 1 {
+				t.Fatalf("after two changes the document owes a save: %v, heard %d times; want true, once", shadow.OwesSave(), heard)
+			}
+
+			ticket := shadow.BeginSave()
+			if shadow.OwesSave() {
+				t.Error("the document owes a save while the one that took its changes is being written")
+			}
+			if tc.during != nil {
+				tc.during(shadow)
+			}
+			settled, reopened := shadow.EndSave(ticket, tc.written)
+			if settled != tc.wantSettled || reopened != tc.wantReopened {
+				t.Errorf("EndSave = settled %v, reopened %v; want %v, %v", settled, reopened, tc.wantSettled, tc.wantReopened)
+			}
+			if got := shadow.OwesSave(); got != tc.wantOwing {
+				t.Errorf("after the save the document owes one: %v, want %v", got, tc.wantOwing)
+			}
+			if heard != tc.wantHeard {
+				t.Errorf("heard the document start owing %d times, want %d", heard, tc.wantHeard)
+			}
+		})
+	}
+}

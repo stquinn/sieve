@@ -29,6 +29,7 @@ import { CommandService } from './command-service.js'
 import { MentionService } from './mention-service.js'
 import { DraftPaste } from './draft-paste.js'
 import { InvalidationService } from './invalidation-service.js'
+import { ContainerChange } from '../generated/protocol.js'
 import { InkPageDrawer } from './ink-page-drawer.js'
 import { CommandBadges } from './command-badges.js'
 import { AskPanel } from './ask-panel.js'
@@ -38,6 +39,7 @@ import { CodeFormattingService } from '../renderers/code-formatting-service.js'
 import { PrettierFormatter } from '../renderers/prettier-formatter.js'
 import { FindDialog } from './find-dialog.js'
 import { StatusBar } from './status-bar.js'
+import { SaveStates } from './save-states.js'
 import { SidebarView } from './sidebar-view.js'
 import { AssetPlacement } from './asset-placement.js'
 import { WorkspaceToolbar } from './workspace-toolbar.js'
@@ -446,6 +448,15 @@ export class SieveWorkspace {
       }))
   }
 
+  /**
+   * Marks the tab of container uuid edited or not on the strip.
+   * @param {string} uuid
+   */
+  #markEdited(uuid) {
+    const tab = this.getTab(uuid)
+    this.#tabLabels.markEdited(uuid, !!(tab && tab.holdsEdits) || this.#saveStates.edited(uuid) === true)
+  }
+
   /** Fetches and renders the tab strip. The boot and invalidation refetch entry
    *  point — #htmx-tabbar carries no hx-get/hx-trigger of its own. After a
    *  deletion took the active tab away, the strip's active tab is opened once it
@@ -836,13 +847,25 @@ export class SieveWorkspace {
       this.#inkConnections.deleted(uuid)
     })
 
-    const tabLabels = new TabLabels(document)
     document.addEventListener('sieve:container-updated', (e) => {
       const update = /** @type {CustomEvent<import('../container/container-model.js').ContainerUpdate>} */ (e).detail
       if (!update?.uuid) return
       this.#feed.get(update.uuid)?.applyContainerUpdate(update)
-      tabLabels.rename(update.uuid, update.name)
+      this.#tabLabels.rename(update.uuid, update.name)
     })
+
+    // A tab is marked edited from the same two words the status bar reads: what
+    // the wire last said of its container, and for the active tab, that its lens
+    // still holds an edit. The strip is drawn again by the server, which marks
+    // nothing, so every settle marks it again.
+    this.#saveStates.onChanged((uuid) => this.#markEdited(uuid))
+    this.onActiveTabChanged((tab) => {
+      if (this.#unsubHeldEdits) { this.#unsubHeldEdits(); this.#unsubHeldEdits = null }
+      if (tab) this.#unsubHeldEdits = tab.onHeldEdits(() => this.#markEdited(tab.uuid))
+    })
+    const markAll = () => { for (const uuid of this.#tabLabels.shown()) this.#markEdited(uuid) }
+    document.addEventListener('htmx:afterSettle', markAll)
+    document.addEventListener('htmx:oobAfterSwap', markAll)
 
     // Capture phase is load-bearing: it must win before link handlers.
     document.addEventListener('click', (e) => {
@@ -1097,8 +1120,17 @@ export class SieveWorkspace {
   /** @type {CommandBadges|null} the command badges child */
   #commandBadges = null
 
-  /** @type {StatusBar|null} the status-bar child (stats/dirty/blockid slots) */
+  /** @type {StatusBar|null} the status-bar child (stats/save/blockid slots) */
   #statusBar = null
+
+  /** @type {SaveStates} whether each container is edited, as the workspace wire last said */
+  #saveStates = new SaveStates()
+
+  /** @type {TabLabels} what each tab of the strip shows of its container */
+  #tabLabels = new TabLabels(document)
+
+  /** @type {(() => void)|null} unsubscribe from the active tab's held-edits stream */
+  #unsubHeldEdits = null
 
   /** @type {SidebarView|null} keeps the sidebar's tree/search mode across invalidations */
   #sidebarView = null
@@ -1113,7 +1145,7 @@ export class SieveWorkspace {
     if (!this.#askPanel) this.#askPanel = new AskPanel(this, this.#commandService, this.#commandBadges, this.#mentionService)
     if (!this.#insertDialogs) this.#insertDialogs = new InsertDialogs(this)
     if (!this.#findDialog) this.#findDialog = new FindDialog(this)
-    if (!this.#statusBar) this.#statusBar = new StatusBar(this)
+    if (!this.#statusBar) this.#statusBar = new StatusBar(this, this.#saveStates)
     if (!this.#sidebarView) this.#sidebarView = new SidebarView(document, this).attach()
     if (!this.#assetPlacement) this.#assetPlacement = new AssetPlacement(this).attach()
   }
@@ -1163,7 +1195,8 @@ export class SieveWorkspace {
    * has no attributes of its own to carry them. The strip shows which tabs are
    * open (the session) and what each container is (its name, kind, filed state
    * and intent), so it refetches on the session topic and on a container-updated
-   * of a container one of its tabs shows.
+   * that says the .meta or the location of a container one of its tabs shows
+   * changed. Whether a container is edited is marked in place (#markEdited).
    *
    * TWO SIGNALS, ONE SUBJECT: the push (reaching every client) and the
    * HX-Trigger response event (reaching only the client that made the request).
@@ -1180,8 +1213,9 @@ export class SieveWorkspace {
     const refresh = () => this.loadTabs()
     document.addEventListener('sieve:invalidate-session', refresh)
     document.addEventListener('sieve:container-updated', (e) => {
-      const uuid = /** @type {CustomEvent} */ (e).detail?.uuid
-      if (uuid && this.getTab(uuid)) this.loadTabs()
+      const detail = /** @type {CustomEvent} */ (e).detail
+      const shown = detail?.change === ContainerChange.META || detail?.change === ContainerChange.LOCATION
+      if (shown && detail.uuid && this.getTab(detail.uuid)) this.loadTabs()
     })
     document.addEventListener('session:changed', refresh)
     document.addEventListener('notes:changed', refresh)
