@@ -321,22 +321,32 @@ type savedFact struct {
 // recordingSaves is the services.ContainerEvents a test registers on a
 // container's service and on the editor: it hands each save (domain.ChangeState)
 // to whoever is waiting, keeps every container heard changed in its .meta or its
-// location in order, and counts each container heard edited
-// (domain.ChangeContent). Its channel is buffered and a save past what it holds
-// is dropped, because a save fires from the debounce timer's own goroutine and
-// must never block on a reader. It is also a ChatAnsweredListener. nameOf, when
-// set, is what a container is called as stored when it is heard of.
+// location in order, and keeps, for each container heard edited
+// (domain.ChangeContent), what owesSave answered of it each time. Its channel is
+// buffered and a save past what it holds is dropped, because a save fires from
+// the debounce timer's own goroutine and must never block on a reader. It is
+// also a ChatAnsweredListener. nameOf, when set, is what a container is called
+// as stored when it is heard of; owesSave, when set, is asked whether a
+// container heard edited owes a save, and false is kept when it is not set.
 type recordingSaves struct {
 	facts    chan savedFact
 	nameOf   func(uuid string) string
+	owesSave func(uuid string) bool
 	mu       sync.Mutex
 	named    []string
-	edited   map[string]int
+	edited   map[string][]bool
 	answered []string
 }
 
 func newRecordingSaves() *recordingSaves {
-	return &recordingSaves{facts: make(chan savedFact, 32), edited: map[string]int{}}
+	return &recordingSaves{facts: make(chan savedFact, 32), edited: map[string][]bool{}}
+}
+
+// askingEditor is r, asking es whether each container it hears edited owes a
+// save.
+func (r *recordingSaves) askingEditor(es *EditorService) *recordingSaves {
+	r.owesSave = es.OwesSave
+	return r
 }
 
 // namingChats is r, calling each container it hears of what chats has it called.
@@ -362,9 +372,10 @@ func (r *recordingSaves) ContainerUpdated(uuid string, change domain.ContainerCh
 		}
 		return
 	case domain.ChangeContent:
+		owed := r.owesSave != nil && r.owesSave(uuid)
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		r.edited[uuid]++
+		r.edited[uuid] = append(r.edited[uuid], owed)
 		return
 	}
 	line := uuid
@@ -376,11 +387,12 @@ func (r *recordingSaves) ContainerUpdated(uuid string, change domain.ContainerCh
 	r.named = append(r.named, line)
 }
 
-// edits is how many times uuid has been heard edited.
-func (r *recordingSaves) edits(uuid string) int {
+// edits is what owesSave answered of uuid each time it has been heard edited,
+// in order.
+func (r *recordingSaves) edits(uuid string) []bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.edited[uuid]
+	return slices.Clone(r.edited[uuid])
 }
 
 func (r *recordingSaves) ContainerDeleted(string, domain.ContainerKind) {}
@@ -557,96 +569,84 @@ func TestEditorService_AnnouncesTheSaveAfterDirectFlush(t *testing.T) {
 
 // A document owes a save exactly while it holds content the store does not,
 // and says so each time that changes: when an edit makes it so, however many
-// edits follow, when edits are taken back, and when a save lands. A save that
-// is not written leaves it owing, and a flush of a document that owes nothing
-// tells nobody.
+// edits follow, when edits are taken back, and when a save lands. It has said
+// so by the time the edit returns, and whoever hears it, asking the editor
+// whether a save is owed, is answered with the edit in it. A save that is not
+// written leaves it owing, and a flush of a document that owes nothing tells
+// nobody.
 func TestEditorService_ADocumentSaysWhenItOwesASave(t *testing.T) {
 	// stored stands in an edit for the document's body as the store holds it.
 	const stored = "\x00stored"
 	for _, tc := range []struct {
 		name  string
 		edits []string
-		// wantEdited is whether the edits leave a save owed, and wantTold how
-		// often the document said that changed.
+		// wantEdited is whether the edits leave a save owed, and wantTold what
+		// the editor answered of whether a save is owed each time the document
+		// said that changed.
 		wantEdited bool
-		wantTold   int
+		wantTold   []bool
 		wantOwing  bool
 		wantSaved  bool
 	}{
-		{"edits that are written", []string{"first", "second"}, true, 1, false, true},
-		{"an edit taken back", []string{"first", stored}, false, 2, false, false},
-		{"an edit whose save is refused", []string{"   "}, true, 1, true, false},
-		{"no edit at all", nil, false, 0, false, false},
+		{"edits that are written", []string{"first", "second"}, true, []bool{true}, false, true},
+		{"an edit taken back", []string{"first", stored}, false, []bool{true, false}, false, false},
+		{"an edit whose save is refused", []string{"   "}, true, []bool{true}, true, false},
+		{"no edit at all", nil, false, nil, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				ds, st := newTestDocumentService(t)
-				es := newTestEditor(t, ds, st, time.Hour)
-				doc, _ := ds.New()
-				doc.SetBody([]byte("original"))
-				doc, _ = ds.Save(doc)
-				uuid := doc.UUID()
-				// Opening writes the document as the shadow serialises it, its blocks'
-				// ids with it: what follows starts from what the store then holds.
-				_ = es.Open(uuid)
-				doc, _ = ds.LoadByUUID(uuid)
-				saves := newRecordingSaves()
-				ds.SetEvents(saves)
-				es.SetContainerEvents(saves)
-				if es.OwesSave(uuid) {
-					t.Fatal("a document just opened owes a save")
-				}
+			ds, st := newTestDocumentService(t)
+			es := newTestEditor(t, ds, st, time.Hour)
+			doc, _ := ds.New()
+			doc.SetBody([]byte("original"))
+			doc, _ = ds.Save(doc)
+			uuid := doc.UUID()
+			// Opening writes the document as the shadow serialises it, its blocks'
+			// ids with it: what follows starts from what the store then holds.
+			_ = es.Open(uuid)
+			doc, _ = ds.LoadByUUID(uuid)
+			saves := newRecordingSaves().askingEditor(es)
+			ds.SetEvents(saves)
+			es.SetContainerEvents(saves)
+			if es.OwesSave(uuid) {
+				t.Fatal("a document just opened owes a save")
+			}
 
-				for _, edit := range tc.edits {
-					if edit == stored {
-						edit = string(doc.Body())
-					}
-					es.UpdateMarkdown(uuid, edit)
+			for _, edit := range tc.edits {
+				if edit == stored {
+					edit = string(doc.Body())
 				}
-				if got := es.OwesSave(uuid); got != tc.wantEdited {
-					t.Errorf("after its edits the document owes a save: %v, want %v", got, tc.wantEdited)
-				}
-				if got := slices.Contains(es.Owing(), uuid); got != tc.wantEdited {
-					t.Errorf("the document is among those owing: %v, want %v", got, tc.wantEdited)
-				}
-				deadline := time.Now().Add(time.Second)
-				for saves.edits(uuid) < tc.wantTold && time.Now().Before(deadline) {
-					time.Sleep(time.Millisecond)
-				}
-				time.Sleep(20 * time.Millisecond)
-				if got := saves.edits(uuid); got != tc.wantTold {
-					t.Errorf("heard whether a save is owed change %d times, want %d", got, tc.wantTold)
-				}
+				es.UpdateMarkdown(uuid, edit)
+			}
+			if got := es.OwesSave(uuid); got != tc.wantEdited {
+				t.Errorf("after its edits the document owes a save: %v, want %v", got, tc.wantEdited)
+			}
+			if got := slices.Contains(es.Owing(), uuid); got != tc.wantEdited {
+				t.Errorf("the document is among those owing: %v, want %v", got, tc.wantEdited)
+			}
+			if got := saves.edits(uuid); !slices.Equal(got, tc.wantTold) {
+				t.Errorf("when the edits returned, whoever heard the document change was answered %v, want %v", got, tc.wantTold)
+			}
 
-				if err := es.Flush(uuid); err != nil {
-					t.Fatalf("Flush: %v", err)
-				}
-				if got := es.OwesSave(uuid); got != tc.wantOwing {
-					t.Errorf("after the flush the document owes a save: %v, want %v", got, tc.wantOwing)
-				}
-				// The hash the store stamped is of the very bytes it holds: the ones
-				// the shadow handed it, which is what the shadow's own hash is of.
-				if flushed, err := ds.LoadByUUID(uuid); err != nil {
-					t.Fatal(err)
-				} else if got, want := flushed.Meta().ContentHash(), domain.HashContent(flushed.Body()); got != want {
-					t.Errorf("the stored content hash is %q, the hash of the stored body %q", got, want)
-				}
-				select {
-				case <-saves.facts:
-					if !tc.wantSaved {
-						t.Error("a save was announced")
-					}
-				case <-time.After(100 * time.Millisecond):
-					if tc.wantSaved {
-						t.Error("no save was announced")
-					}
-				}
-				select {
-				case <-saves.facts:
-					t.Error("one flush announced two saves")
-				case <-time.After(50 * time.Millisecond):
-				}
-			})
+			if err := es.Flush(uuid); err != nil {
+				t.Fatalf("Flush: %v", err)
+			}
+			if got := es.OwesSave(uuid); got != tc.wantOwing {
+				t.Errorf("after the flush the document owes a save: %v, want %v", got, tc.wantOwing)
+			}
+			// The hash the store stamped is of the very bytes it holds: the ones
+			// the shadow handed it, which is what the shadow's own hash is of.
+			if flushed, err := ds.LoadByUUID(uuid); err != nil {
+				t.Fatal(err)
+			} else if got, want := flushed.Meta().ContentHash(), domain.HashContent(flushed.Body()); got != want {
+				t.Errorf("the stored content hash is %q, the hash of the stored body %q", got, want)
+			}
+			wantSaves := 0
+			if tc.wantSaved {
+				wantSaves = 1
+			}
+			if got := len(saves.facts); got != wantSaves {
+				t.Errorf("the flush announced %d saves, want %d", got, wantSaves)
+			}
 		})
 	}
 }

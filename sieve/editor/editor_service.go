@@ -635,10 +635,8 @@ func (es *EditorService) openDocument(uuid string, doc domain.Document) (session
 	shadow = block.NewShadow(uuid, string(doc.Body()), es.codec, es.debounce, func() {
 		_ = es.flushShadow(shadow, "debounce")
 	})
-	// The shadow calls this locked, and whoever hears it asks the shadow whether
-	// a save is owed: the telling leaves the lock first.
 	shadow.StoredAs(doc.Meta().ContentHash())
-	shadow.SetOnOwedChanged(func() { go es.tellChanged(uuid, domain.ChangeContent) })
+	shadow.SetOnOwedChanged(func() { es.tellChanged(uuid, domain.ChangeContent) })
 
 	// A document whose block ids were just upgraded owes disk a rewrite NOW, not
 	// whenever the autosave next fires: until it lands, a reopen would mint
