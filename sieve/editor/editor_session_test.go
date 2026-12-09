@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sieve/ident"
@@ -1554,50 +1555,52 @@ func TestSessions_BringTheirJobsUpToDate(t *testing.T) {
 				}, 1, "two"},
 		} {
 			t.Run(holder.name+", "+tc.name, func(t *testing.T) {
-				resetRegistry()
-				t.Cleanup(resetRegistry)
-				chats, notebooks, ds, fs := newTestChats(t)
-				es := newTestEditorOver(fs, ds, chats, notebooks, 0)
-				t.Cleanup(es.CloseAll)
-				k := registerDatedKind()
-				el := domain.NewSieveBlock("dated", "", map[string]interface{}{
-					"status": tc.status, "madeFor": tc.madeFor, "createdAt": time.Now().UTC().Format(time.RFC3339)})
-				uuid, holderID := holder.store(t, es, ds, chats, el)
+				synctest.Test(t, func(t *testing.T) {
+					resetRegistry()
+					t.Cleanup(resetRegistry)
+					chats, notebooks, ds, fs := newTestChats(t)
+					es := newTestEditorOver(fs, ds, chats, notebooks, 0)
+					t.Cleanup(es.CloseAll)
+					k := registerDatedKind()
+					el := domain.NewSieveBlock("dated", "", map[string]interface{}{
+						"status": tc.status, "madeFor": tc.madeFor, "createdAt": time.Now().UTC().Format(time.RFC3339)})
+					uuid, holderID := holder.store(t, es, ds, chats, el)
 
-				var toldMu sync.Mutex
-				var told []string
-				es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, _ map[string]interface{}) {
+					var toldMu sync.Mutex
+					var told []string
+					es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, _ map[string]interface{}) {
+						toldMu.Lock()
+						defer toldMu.Unlock()
+						told = append(told, id)
+					}})
+					tc.then(t, es, k, uuid)
+					es.WaitForJobs()
+
+					if runs := k.ran(); runs != tc.runs {
+						t.Errorf("its job ran %d times, want %d", runs, tc.runs)
+					}
+					blocks, err := es.Blocks(uuid)
+					if err != nil {
+						t.Fatalf("Blocks: %v", err)
+					}
+					blk, _ := block.GlobalRegistry().Find(blocks, el.ID)
+					if blk == nil {
+						t.Fatalf("the container holds no block %s", el.ID)
+					}
+					if blk.StringAttr("madeFor") != tc.madeNow || blk.Status() != block.BlockStatusComplete {
+						t.Errorf("the block holds %v, want made for %q, COMPLETE", blk.Attrs, tc.madeNow)
+					}
 					toldMu.Lock()
 					defer toldMu.Unlock()
-					told = append(told, id)
-				}})
-				tc.then(t, es, k, uuid)
-				es.WaitForJobs()
-
-				if runs := k.ran(); runs != tc.runs {
-					t.Errorf("its job ran %d times, want %d", runs, tc.runs)
-				}
-				blocks, err := es.Blocks(uuid)
-				if err != nil {
-					t.Fatalf("Blocks: %v", err)
-				}
-				blk, _ := block.GlobalRegistry().Find(blocks, el.ID)
-				if blk == nil {
-					t.Fatalf("the container holds no block %s", el.ID)
-				}
-				if blk.StringAttr("madeFor") != tc.madeNow || blk.Status() != block.BlockStatusComplete {
-					t.Errorf("the block holds %v, want made for %q, COMPLETE", blk.Attrs, tc.madeNow)
-				}
-				toldMu.Lock()
-				defer toldMu.Unlock()
-				if (len(told) > 0) != (tc.runs > 0) {
-					t.Errorf("the client was told %v; want told of a run, and only of one", told)
-				}
-				for _, id := range told {
-					if id != holderID {
-						t.Errorf("the client was told of %s, want only %s", id, holderID)
+					if (len(told) > 0) != (tc.runs > 0) {
+						t.Errorf("the client was told %v; want told of a run, and only of one", told)
 					}
-				}
+					for _, id := range told {
+						if id != holderID {
+							t.Errorf("the client was told of %s, want only %s", id, holderID)
+						}
+					}
+				})
 			})
 		}
 	}
