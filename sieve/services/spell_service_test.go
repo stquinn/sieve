@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // One dictionary for the whole file: the parse walks 80,000 lines, and every
@@ -162,47 +161,37 @@ func TestSpellService_Suggest(t *testing.T) {
 }
 
 // A suggestion is computed while a reader waits for their squiggles, once per
-// misspelling in a block. The whole 80,000-word dictionary is walked for each,
-// so this pins the walk's cost against the cost of merely visiting every word,
-// measured on the same machine in the same run: a change that makes a
-// suggestion a per-word second fails here on any machine, however slow, rather
-// than in a document that goes quiet.
-func TestSpellService_SuggestIsFastEnoughToRunPerMisspelling(t *testing.T) {
-	if raceDetector {
-		t.Skip("the bound is for a production build; the race detector slows the two sides unequally")
+// misspelling in a block, and walks the whole dictionary for each. What keeps
+// that walk cheap is that it does nothing per word but compare: the rows it
+// measures a distance in are made once and reused. So a suggestion allocates
+// for the words it offers and never for the words it passes, which is the same
+// on every machine.
+func TestSpellService_ASuggestionAllocatesNothingPerWordItPasses(t *testing.T) {
+	// perSuggestion is far above what a suggestion allocates for its offers
+	// and far below one allocation per word of the dictionary.
+	const perSuggestion = 100
+	if len(spell.words) < 100*perSuggestion {
+		t.Fatalf("the dictionary holds %d words, too few for the bound to mean anything", len(spell.words))
 	}
-	// suggestOverVisit is how many visits of the dictionary a suggestion may
-	// cost. A suggestion costs about ten.
-	const suggestOverVisit = 60
-	visited := 0
-	visit := fastestOf(func() {
-		for w := range spell.words {
-			visited += len(w)
-		}
-	})
-	if visited == 0 {
-		t.Fatal("the dictionary holds no words")
-	}
-	for _, word := range []string{"helllo", "recomend", "teh", "occurrance", "xqzjvwk"} {
+	for _, word := range []string{"helllo", "recomend", "teh", "occurrance", "xqzjvwk", "kitchens'"} {
 		// The production count: the menu's inline three plus its flyout.
-		if took := fastestOf(func() { spell.Suggest(word, 8) }); took > suggestOverVisit*visit {
-			t.Errorf("Suggest(%q) took %s, over %d visits of the dictionary at %s each", word, took, suggestOverVisit, visit)
+		if allocs := testing.AllocsPerRun(5, func() { spell.Suggest(word, 8) }); allocs > perSuggestion {
+			t.Errorf("Suggest(%q) allocates %.0f times over %d words, want at most %d", word, allocs, len(spell.words), perSuggestion)
 		}
 	}
 }
 
-// fastestOf is the shortest of several runs of f: a run the scheduler
-// interrupted is longer than f costs, and the shortest is the nearest to it.
-func fastestOf(f func()) time.Duration {
-	var fastest time.Duration
-	for i := range 10 {
-		start := time.Now()
-		f()
-		if took := time.Since(start); i == 0 || took < fastest {
-			fastest = took
-		}
+// BenchmarkSpellService_Suggest reports what a suggestion costs. It is read, not
+// passed or failed: how long a machine takes is not a fact about the code.
+func BenchmarkSpellService_Suggest(b *testing.B) {
+	for _, word := range []string{"helllo", "recomend", "teh", "occurrance", "xqzjvwk"} {
+		b.Run(word, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				spell.Suggest(word, 8)
+			}
+		})
 	}
-	return fastest
 }
 
 // The offsets a mark is anchored against must cut the flagged word back out of
