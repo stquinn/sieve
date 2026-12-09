@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sieve/ident"
@@ -48,7 +49,7 @@ func newNotebookEditor(t *testing.T) (*EditorService, *services.NotebookService,
 	block.RegisterProcessor(ink.NewInkPageKind())
 	es := newTestEditorOver(st, ds, chats, notebooks, 0)
 	notebooks.SetChangeListener(es)
-	es.SetEngine(services.NewJobEngine(map[string]int{"ai": 1}, 1, services.NewJobTracker()))
+	es.SetEngine(newTestEngine(t, map[string]int{"ai": 1}, 1, services.NewJobTracker()))
 	filer := &countingFiler{seen: map[string]int{}}
 	es.ai = filer
 	t.Cleanup(es.CloseAll)
@@ -333,55 +334,60 @@ func storedPage(t *testing.T, notebooks *services.NotebookService, uuid, id stri
 func TestNotebookSession_APagesJobRunsOpenOrClosed(t *testing.T) {
 	for _, open := range []bool{true, false} {
 		t.Run(fmt.Sprint("open=", open), func(t *testing.T) {
-			es, notebooks, uuid, _ := newNotebookEditor(t)
-			kind := transcribing(t)
-			hold := make(chan struct{})
-			kind.set(func(f *fakeTranscription) { f.hold = func(string) { <-hold } })
-			var mu sync.Mutex
-			var heard []string
-			es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, attrs map[string]interface{}) {
-				mu.Lock()
-				defer mu.Unlock()
-				heard = append(heard, fmt.Sprint(id, " ", attrs["status"], " name=", attrs["name"]))
-			}})
-			if open {
-				if err := es.Open(uuid); err != nil {
-					t.Fatal(err)
+			synctest.Test(t, func(t *testing.T) {
+				es, notebooks, uuid, _ := newNotebookEditor(t)
+				kind := transcribing(t)
+				hold := make(chan struct{})
+				kind.set(func(f *fakeTranscription) { f.hold = func(string) { <-hold } })
+				var mu sync.Mutex
+				var heard []string
+				es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, attrs map[string]interface{}) {
+					mu.Lock()
+					defer mu.Unlock()
+					heard = append(heard, fmt.Sprint(id, " ", attrs["status"], " name=", attrs["name"]))
+				}})
+				if open {
+					if err := es.Open(uuid); err != nil {
+						t.Fatal(err)
+					}
 				}
-			}
-			if err := es.RetryBlockJob(uuid, notebookPage2); err != nil {
-				t.Fatalf("RetryBlockJob: %v", err)
-			}
-			waitFiling(t, func() bool { return kind.runs.Load() == 1 })
-			if page := storedPage(t, notebooks, uuid, notebookPage2); page.Status() != block.BlockStatusDispatched {
-				t.Errorf("the page is stored %v while its job runs", page.Attrs)
-			}
-			editNotebook(t, notebooks, uuid, func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
-				pages[1].Attrs["name"] = "Tiles"
-				return pages
-			})
-			close(hold)
-			es.WaitForJobs()
+				if err := es.RetryBlockJob(uuid, notebookPage2); err != nil {
+					t.Fatalf("RetryBlockJob: %v", err)
+				}
+				synctest.Wait()
+				if runs := kind.runs.Load(); runs != 1 {
+					t.Fatalf("the page's job ran %d times, want once and held", runs)
+				}
+				if page := storedPage(t, notebooks, uuid, notebookPage2); page.Status() != block.BlockStatusDispatched {
+					t.Errorf("the page is stored %v while its job runs", page.Attrs)
+				}
+				editNotebook(t, notebooks, uuid, func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
+					pages[1].Attrs["name"] = "Tiles"
+					return pages
+				})
+				close(hold)
+				es.WaitForJobs()
 
-			page := storedPage(t, notebooks, uuid, notebookPage2)
-			if words := page.Elements(ink.AttrTranscript); page.Status() != block.BlockStatusComplete || page.StringAttr(ink.AttrTranscriptKey) != "k2" ||
-				len(words) != 1 || words[0].Content() != "a line read" || page.Attrs["name"] != "Tiles" || page.Attrs["error"] != nil {
-				t.Errorf("the page is stored %v", page.Attrs)
-			}
-			if runs, settled := kind.runs.Load(), kind.settled.Load(); runs != 1 || settled != 1 {
-				t.Errorf("%d runs, %d settles; want one of each", runs, settled)
-			}
-			if held := es.sessionFor(uuid) != nil; held != open {
-				t.Errorf("the notebook is open: %v, want %v", held, open)
-			}
-			if open {
-				mu.Lock()
-				defer mu.Unlock()
-				want := []string{notebookPage2 + " DISPATCHED name=", notebookPage2 + " DISPATCHED name=Tiles", notebookPage2 + " COMPLETE name=Tiles"}
-				if !slices.Equal(heard, want) {
-					t.Errorf("heard %q, want %q", heard, want)
+				page := storedPage(t, notebooks, uuid, notebookPage2)
+				if words := page.Elements(ink.AttrTranscript); page.Status() != block.BlockStatusComplete || page.StringAttr(ink.AttrTranscriptKey) != "k2" ||
+					len(words) != 1 || words[0].Content() != "a line read" || page.Attrs["name"] != "Tiles" || page.Attrs["error"] != nil {
+					t.Errorf("the page is stored %v", page.Attrs)
 				}
-			}
+				if runs, settled := kind.runs.Load(), kind.settled.Load(); runs != 1 || settled != 1 {
+					t.Errorf("%d runs, %d settles; want one of each", runs, settled)
+				}
+				if held := es.sessionFor(uuid) != nil; held != open {
+					t.Errorf("the notebook is open: %v, want %v", held, open)
+				}
+				if open {
+					mu.Lock()
+					defer mu.Unlock()
+					want := []string{notebookPage2 + " DISPATCHED name=", notebookPage2 + " DISPATCHED name=Tiles", notebookPage2 + " COMPLETE name=Tiles"}
+					if !slices.Equal(heard, want) {
+						t.Errorf("heard %q, want %q", heard, want)
+					}
+				}
+			})
 		})
 	}
 }
@@ -766,29 +772,31 @@ func TestReadOnlySessions_RefuseEveryDocumentVerb(t *testing.T) {
 
 // Closing a notebook, and every filing verb asked of it, files nothing and writes nothing.
 func TestNotebookSession_CloseFilesNothing(t *testing.T) {
-	es, notebooks, uuid, filer := newNotebookEditor(t)
-	before, err := notebooks.Load(uuid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := es.Open(uuid); err != nil {
-		t.Fatalf("Open: %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		es, notebooks, uuid, filer := newNotebookEditor(t)
+		before, err := notebooks.Load(uuid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := es.Open(uuid); err != nil {
+			t.Fatalf("Open: %v", err)
+		}
 
-	es.CloseDocument(uuid)
-	es.Close(uuid)
-	es.CloseDocument(uuid)
-	es.CloseAllAndFile([]string{uuid})
-	es.FileDocument(uuid)
-	es.WaitForJobs()
-	waitFiling(t, func() bool { return filer.count(uuid) > 0 })
+		es.CloseDocument(uuid)
+		es.Close(uuid)
+		es.CloseDocument(uuid)
+		es.CloseAllAndFile([]string{uuid})
+		es.FileDocument(uuid)
+		es.WaitForJobs()
+		synctest.Wait()
 
-	if got := filer.count(uuid); got != 0 {
-		t.Errorf("a notebook was filed %d time(s)", got)
-	}
-	if stored, err := notebooks.Load(uuid); err != nil || stored.Version() != before.Version() {
-		t.Errorf("closing wrote the notebook: version %d → %v (%v)", before.Version(), stored, err)
-	}
+		if got := filer.count(uuid); got != 0 {
+			t.Errorf("a notebook was filed %d time(s)", got)
+		}
+		if stored, err := notebooks.Load(uuid); err != nil || stored.Version() != before.Version() {
+			t.Errorf("closing wrote the notebook: version %d → %v (%v)", before.Version(), stored, err)
+		}
+	})
 }
 
 // An open notebook answers what it is called: the name it was given, else its tablet's title, else
@@ -870,84 +878,86 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 		{"a final message, in a chat closed before it settles", nil, "after writing", []string{"the final message"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			wrote, release := make(chan struct{}), make(chan struct{})
-			var es *EditorService
-			var endpoint *answerEndpoint
-			closing := func(when string) {
-				if tc.closes == when {
-					close(wrote)
-					<-release
-				}
-			}
-			es, chats, endpoint, uuid := newChatEditor(t, func(domain.Exchange, string) (string, error) {
-				closing("before writing")
-				for _, text := range tc.written {
-					if err := endpoint.write(es, text); err != nil {
-						return "", err
+			synctest.Test(t, func(t *testing.T) {
+				wrote, release := make(chan struct{}), make(chan struct{})
+				var es *EditorService
+				var endpoint *answerEndpoint
+				closing := func(when string) {
+					if tc.closes == when {
+						close(wrote)
+						<-release
 					}
 				}
-				closing("after writing")
-				return "the final message", nil
-			})
-			saves := newRecordingSaves().namingChats(chats)
-			chats.SetEvents(saves)
-			es.SetChatAnsweredListener(saves)
-			var created []string
-			es.SetLifecycleListener(&mockLifecycleListener{
-				onCreated: func(_, kind, id, _ string) { created = append(created, kind+" "+id) },
-			})
-			if err := es.Open(uuid); err != nil {
-				t.Fatalf("Open: %v", err)
-			}
-
-			id, err := es.AppendExchange(uuid, []domain.SieveBlock{prose("What is a chat?"), prose("And a turn?")})
-			if err != nil {
-				t.Fatalf("AppendExchange: %v", err)
-			}
-			if fact := saves.await(t, time.Second); fact.uuid != uuid {
-				t.Errorf("the save announced %q, want the chat %q", fact.uuid, uuid)
-			}
-			if fmt.Sprint(created) != fmt.Sprint([]string{block.KindAIBlock + " " + id}) {
-				t.Errorf("created = %v, want the exchange", created)
-			}
-			closes := tc.closes != ""
-			if closes {
-				<-wrote
-				es.Close(uuid)
-				close(release)
-			}
-			es.WaitForJobs()
-
-			if open := es.sessionFor(uuid) != nil; open == closes {
-				t.Errorf("the chat is open: %v, want %v", open, !closes)
-			}
-			if got, want := saves.namings(), []string{uuid + " What is a chat? And a turn?"}; fmt.Sprint(got) != fmt.Sprint(want) {
-				t.Errorf("the chat was told as %v, want %v", got, want)
-			}
-			if got, want := saves.answers(), []string{uuid}; fmt.Sprint(got) != fmt.Sprint(want) {
-				t.Errorf("the end of the exchange's job was heard %v, want %v", got, want)
-			}
-			stored, err := chats.Load(uuid)
-			if err != nil {
-				t.Fatalf("Load: %v", err)
-			}
-			exchanges := stored.Exchanges()
-			if len(exchanges) != 1 || exchanges[0].ID != id || exchanges[0].Kind != block.KindAIBlock {
-				t.Fatalf("the chat holds %+v, want the one exchange", exchanges)
-			}
-			var question []string
-			for _, el := range exchanges[0].Elements(block.QuestionAttr) {
-				if el.ID == "" {
-					t.Errorf("a question element has no id: %+v", el)
+				es, chats, endpoint, uuid := newChatEditor(t, func(domain.Exchange, string) (string, error) {
+					closing("before writing")
+					for _, text := range tc.written {
+						if err := endpoint.write(es, text); err != nil {
+							return "", err
+						}
+					}
+					closing("after writing")
+					return "the final message", nil
+				})
+				saves := newRecordingSaves().namingChats(chats)
+				chats.SetEvents(saves)
+				es.SetChatAnsweredListener(saves)
+				var created []string
+				es.SetLifecycleListener(&mockLifecycleListener{
+					onCreated: func(_, kind, id, _ string) { created = append(created, kind+" "+id) },
+				})
+				if err := es.Open(uuid); err != nil {
+					t.Fatalf("Open: %v", err)
 				}
-				question = append(question, el.Kind+": "+el.Content())
-			}
-			if fmt.Sprint(question) != fmt.Sprint([]string{"prose: What is a chat?", "prose: And a turn?"}) {
-				t.Errorf("question = %v, want the asked blocks in order", question)
-			}
-			if got := answerTexts(exchanges[0]); exchanges[0].Status() != block.BlockStatusComplete || fmt.Sprint(got) != fmt.Sprint(tc.want) {
-				t.Errorf("answer = %v (status %s), want %v, COMPLETE", got, exchanges[0].Status(), tc.want)
-			}
+
+				id, err := es.AppendExchange(uuid, []domain.SieveBlock{prose("What is a chat?"), prose("And a turn?")})
+				if err != nil {
+					t.Fatalf("AppendExchange: %v", err)
+				}
+				if fact := saves.await(t, time.Second); fact.uuid != uuid {
+					t.Errorf("the save announced %q, want the chat %q", fact.uuid, uuid)
+				}
+				if fmt.Sprint(created) != fmt.Sprint([]string{block.KindAIBlock + " " + id}) {
+					t.Errorf("created = %v, want the exchange", created)
+				}
+				closes := tc.closes != ""
+				if closes {
+					<-wrote
+					es.Close(uuid)
+					close(release)
+				}
+				es.WaitForJobs()
+
+				if open := es.sessionFor(uuid) != nil; open == closes {
+					t.Errorf("the chat is open: %v, want %v", open, !closes)
+				}
+				if got, want := saves.namings(), []string{uuid + " What is a chat? And a turn?"}; fmt.Sprint(got) != fmt.Sprint(want) {
+					t.Errorf("the chat was told as %v, want %v", got, want)
+				}
+				if got, want := saves.answers(), []string{uuid}; fmt.Sprint(got) != fmt.Sprint(want) {
+					t.Errorf("the end of the exchange's job was heard %v, want %v", got, want)
+				}
+				stored, err := chats.Load(uuid)
+				if err != nil {
+					t.Fatalf("Load: %v", err)
+				}
+				exchanges := stored.Exchanges()
+				if len(exchanges) != 1 || exchanges[0].ID != id || exchanges[0].Kind != block.KindAIBlock {
+					t.Fatalf("the chat holds %+v, want the one exchange", exchanges)
+				}
+				var question []string
+				for _, el := range exchanges[0].Elements(block.QuestionAttr) {
+					if el.ID == "" {
+						t.Errorf("a question element has no id: %+v", el)
+					}
+					question = append(question, el.Kind+": "+el.Content())
+				}
+				if fmt.Sprint(question) != fmt.Sprint([]string{"prose: What is a chat?", "prose: And a turn?"}) {
+					t.Errorf("question = %v, want the asked blocks in order", question)
+				}
+				if got := answerTexts(exchanges[0]); exchanges[0].Status() != block.BlockStatusComplete || fmt.Sprint(got) != fmt.Sprint(tc.want) {
+					t.Errorf("answer = %v (status %s), want %v, COMPLETE", got, exchanges[0].Status(), tc.want)
+				}
+			})
 		})
 	}
 }
@@ -1457,7 +1467,11 @@ var datedHolders = []struct {
 		block.RegisterProcessor(answeringHost{&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"}}})
 		uuid := openNewDocument(t, es, ds)
 		host := domain.NewSieveBlock("mock-ask", "", map[string]interface{}{"status": block.BlockStatusComplete})
-		host.SetElements(block.AnswerAttr, domain.Elements{el})
+		// Created COMPLETE, as the block at the top of a document is: a block created PENDING has its
+		// job dispatched, and that run would race the state closeWith leaves.
+		settled := el.Clone()
+		settled.Attrs["status"] = block.BlockStatusComplete
+		host.SetElements(block.AnswerAttr, domain.Elements{settled})
 		id, _, err := es.CreateBlock(uuid, host.Kind, host.Attrs, block.AppendIndex)
 		if err != nil {
 			t.Fatalf("CreateBlock: %v", err)
@@ -1554,50 +1568,52 @@ func TestSessions_BringTheirJobsUpToDate(t *testing.T) {
 				}, 1, "two"},
 		} {
 			t.Run(holder.name+", "+tc.name, func(t *testing.T) {
-				resetRegistry()
-				t.Cleanup(resetRegistry)
-				chats, notebooks, ds, fs := newTestChats(t)
-				es := newTestEditorOver(fs, ds, chats, notebooks, 0)
-				t.Cleanup(es.CloseAll)
-				k := registerDatedKind()
-				el := domain.NewSieveBlock("dated", "", map[string]interface{}{
-					"status": tc.status, "madeFor": tc.madeFor, "createdAt": time.Now().UTC().Format(time.RFC3339)})
-				uuid, holderID := holder.store(t, es, ds, chats, el)
+				synctest.Test(t, func(t *testing.T) {
+					resetRegistry()
+					t.Cleanup(resetRegistry)
+					chats, notebooks, ds, fs := newTestChats(t)
+					es := newTestEditorOver(fs, ds, chats, notebooks, 0)
+					t.Cleanup(es.CloseAll)
+					k := registerDatedKind()
+					el := domain.NewSieveBlock("dated", "", map[string]interface{}{
+						"status": tc.status, "madeFor": tc.madeFor, "createdAt": time.Now().UTC().Format(time.RFC3339)})
+					uuid, holderID := holder.store(t, es, ds, chats, el)
 
-				var toldMu sync.Mutex
-				var told []string
-				es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, _ map[string]interface{}) {
+					var toldMu sync.Mutex
+					var told []string
+					es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, _ map[string]interface{}) {
+						toldMu.Lock()
+						defer toldMu.Unlock()
+						told = append(told, id)
+					}})
+					tc.then(t, es, k, uuid)
+					es.WaitForJobs()
+
+					if runs := k.ran(); runs != tc.runs {
+						t.Errorf("its job ran %d times, want %d", runs, tc.runs)
+					}
+					blocks, err := es.Blocks(uuid)
+					if err != nil {
+						t.Fatalf("Blocks: %v", err)
+					}
+					blk, _ := block.GlobalRegistry().Find(blocks, el.ID)
+					if blk == nil {
+						t.Fatalf("the container holds no block %s", el.ID)
+					}
+					if blk.StringAttr("madeFor") != tc.madeNow || blk.Status() != block.BlockStatusComplete {
+						t.Errorf("the block holds %v, want made for %q, COMPLETE", blk.Attrs, tc.madeNow)
+					}
 					toldMu.Lock()
 					defer toldMu.Unlock()
-					told = append(told, id)
-				}})
-				tc.then(t, es, k, uuid)
-				es.WaitForJobs()
-
-				if runs := k.ran(); runs != tc.runs {
-					t.Errorf("its job ran %d times, want %d", runs, tc.runs)
-				}
-				blocks, err := es.Blocks(uuid)
-				if err != nil {
-					t.Fatalf("Blocks: %v", err)
-				}
-				blk, _ := block.GlobalRegistry().Find(blocks, el.ID)
-				if blk == nil {
-					t.Fatalf("the container holds no block %s", el.ID)
-				}
-				if blk.StringAttr("madeFor") != tc.madeNow || blk.Status() != block.BlockStatusComplete {
-					t.Errorf("the block holds %v, want made for %q, COMPLETE", blk.Attrs, tc.madeNow)
-				}
-				toldMu.Lock()
-				defer toldMu.Unlock()
-				if (len(told) > 0) != (tc.runs > 0) {
-					t.Errorf("the client was told %v; want told of a run, and only of one", told)
-				}
-				for _, id := range told {
-					if id != holderID {
-						t.Errorf("the client was told of %s, want only %s", id, holderID)
+					if (len(told) > 0) != (tc.runs > 0) {
+						t.Errorf("the client was told %v; want told of a run, and only of one", told)
 					}
-				}
+					for _, id := range told {
+						if id != holderID {
+							t.Errorf("the client was told of %s, want only %s", id, holderID)
+						}
+					}
+				})
 			})
 		}
 	}

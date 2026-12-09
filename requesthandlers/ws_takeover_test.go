@@ -134,6 +134,7 @@ func newWsTestServerOver(t *testing.T, debounce time.Duration, jobs JobsSource, 
 	r := chi.NewRouter()
 	h.RegisterPaths(r)
 	srv := httptest.NewServer(r)
+	serveSockets(srv, h)
 	t.Cleanup(srv.Close)
 	// LIFO: runs BEFORE srv.Close — flush every shadow while the store dir is
 	// alive, so no handler-teardown write races the TempDir removal.
@@ -162,12 +163,54 @@ func closeAndSettle(c *websocket.Conn) {
 	_ = c.Close()
 }
 
+// servedSockets is the socket handler behind each test server, by server.
+var servedSockets sync.Map
+
+// serveSockets records h as the socket handler behind srv, for dialWS.
+func serveSockets(srv *httptest.Server, h *WsHandler) { servedSockets.Store(srv, h) }
+
+// socketsOf is the socket handler recorded behind srv (serveSockets).
+func socketsOf(t *testing.T, srv *httptest.Server) *WsHandler {
+	t.Helper()
+	served, ok := servedSockets.Load(srv)
+	if !ok {
+		t.Fatal("dial: no socket handler is recorded for this server (serveSockets)")
+	}
+	return served.(*WsHandler)
+}
+
+// awaitReading waits until latest answers a connection other than before whose
+// handler is reading: the socket just dialled, connected. It reads nothing from
+// the socket, so whatever the server sent it as it connected is still to read.
+func awaitReading(t *testing.T, before *wsConn, latest func() *wsConn) {
+	t.Helper()
+	for deadline := time.Now().Add(frameWait); ; time.Sleep(time.Millisecond) {
+		if c := latest(); c != nil && c != before && c.reading.Load() {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("dial: the server did not finish connecting the socket")
+		}
+	}
+}
+
+// dialWS is a document socket for uuid that the server has finished connecting:
+// its channel is registered, its container is open, and a frame pushed to uuid
+// from here on reaches it.
 func dialWS(t *testing.T, srv *httptest.Server, uuid string) *websocket.Conn {
 	t.Helper()
+	h := socketsOf(t, srv)
+	channel := func() *wsConn {
+		h.channelsMu.RLock()
+		defer h.channelsMu.RUnlock()
+		return h.channels[uuid]
+	}
+	before := channel()
 	c, _, err := wsDialer().Dial(wsAddr(srv, "/api/ws/document/"+uuid), nil)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
+	awaitReading(t, before, channel)
 	return c
 }
 

@@ -17,13 +17,17 @@ import (
 	"sieve/sieve/services"
 )
 
-// dialWorkspaceWS dials the workspace wire and consumes the connect-time jobs
-// snapshot, so a test sees only the traffic it asked for. That the snapshot
-// arrives FIRST on every workspace socket is asserted here for all of them.
+// dialWorkspaceWS is a workspace socket the server has finished connecting,
+// with the jobs snapshot it was sent first read from it. What the server told it
+// of containers owing a save is still to read, and a frame told from here on is
+// told once.
 func dialWorkspaceWS(t *testing.T, srv *httptest.Server) *websocket.Conn {
 	t.Helper()
+	h := socketsOf(t, srv)
+	before := h.broadcast.newest()
 	c := dialWorkspaceWSRaw(t, srv)
-	if first := readFrame(t, c, 2*time.Second); first["type"] != protocol.TypeJobsChanged {
+	awaitReading(t, before, h.broadcast.newest)
+	if first := readFrame(t, c, frameWait); first["type"] != protocol.TypeJobsChanged {
 		t.Fatalf("first frame on a workspace socket = %v, want the jobs snapshot", first["type"])
 	}
 	return c

@@ -2,6 +2,7 @@ package command
 
 import (
 	"testing"
+	"testing/synctest"
 
 	"sieve/sieve/domain"
 )
@@ -57,47 +58,51 @@ func TestContext_DropsAddresslessAttachments(t *testing.T) {
 // and a command that ignores attachments behaves exactly as it did before the
 // field existed.
 func TestDispatch_ThreadsAttachmentsToBuild(t *testing.T) {
-	r := testRegistry(t)
-	var seen []domain.Attachment
-	r.Register(&fakeCommand{name: "reader", build: func(text string, ctx Context) (Job, error) {
-		seen = ctx.Attachments
-		return Job{Label: "/reader", Pending: &Block{Kind: "ai-block"}, Work: func() (Block, error) {
-			return Block{Kind: "ai-block"}, nil
-		}}, nil
-	}})
+	synctest.Test(t, func(t *testing.T) {
+		r := testRegistry(t)
+		var seen []domain.Attachment
+		r.Register(&fakeCommand{name: "reader", build: func(text string, ctx Context) (Job, error) {
+			seen = ctx.Attachments
+			return Job{Label: "/reader", Pending: &Block{Kind: "ai-block"}, Work: func() (Block, error) {
+				return Block{Kind: "ai-block"}, nil
+			}}, nil
+		}})
 
-	emit, ch := collector()
-	r.Dispatch("reader", "", "hi", NewContext(nil, []domain.Attachment{
-		{URI: "sieve://9f2b", Title: "Auth Design"},
-	}, nil), "c-att", emit)
-	<-ch // PENDING
-	<-ch // COMPLETE
+		emit, ch := collector()
+		r.Dispatch("reader", "", "hi", NewContext(nil, []domain.Attachment{
+			{URI: "sieve://9f2b", Title: "Auth Design"},
+		}, nil), "c-att", emit)
+		<-ch // PENDING
+		<-ch // COMPLETE
 
-	if len(seen) != 1 || seen[0].URI != "sieve://9f2b" {
-		t.Fatalf("Build saw attachments = %+v", seen)
-	}
+		if len(seen) != 1 || seen[0].URI != "sieve://9f2b" {
+			t.Fatalf("Build saw attachments = %+v", seen)
+		}
+	})
 }
 
 func TestDispatch_CommandIgnoringAttachmentsIsUnchanged(t *testing.T) {
-	r := testRegistry(t)
-	r.Register(&fakeCommand{name: "echo", build: func(text string, _ Context) (Job, error) {
-		return Job{
-			Label:   "/echo",
-			Pending: &Block{Kind: "ai-block", Attrs: map[string]interface{}{"status": "PENDING"}},
-			Work: func() (Block, error) {
-				return Block{Kind: "ai-block", Attrs: map[string]interface{}{"response": text}}, nil
-			},
-		}, nil
-	}})
+	synctest.Test(t, func(t *testing.T) {
+		r := testRegistry(t)
+		r.Register(&fakeCommand{name: "echo", build: func(text string, _ Context) (Job, error) {
+			return Job{
+				Label:   "/echo",
+				Pending: &Block{Kind: "ai-block", Attrs: map[string]interface{}{"status": "PENDING"}},
+				Work: func() (Block, error) {
+					return Block{Kind: "ai-block", Attrs: map[string]interface{}{"response": text}}, nil
+				},
+			}, nil
+		}})
 
-	emit, ch := collector()
-	r.Dispatch("echo", "", "hi", NewContext(nil, []domain.Attachment{{URI: "sieve://9f2b"}}, nil), "c-1", emit)
+		emit, ch := collector()
+		r.Dispatch("echo", "", "hi", NewContext(nil, []domain.Attachment{{URI: "sieve://9f2b"}}, nil), "c-1", emit)
 
-	if first := <-ch; first.Status != StatusPending {
-		t.Fatalf("want PENDING, got %+v", first)
-	}
-	second := <-ch
-	if second.Status != StatusComplete || second.Block.Attrs["response"] != "hi" {
-		t.Fatalf("attachments changed an indifferent command's outcome: %+v", second)
-	}
+		if first := <-ch; first.Status != StatusPending {
+			t.Fatalf("want PENDING, got %+v", first)
+		}
+		second := <-ch
+		if second.Status != StatusComplete || second.Block.Attrs["response"] != "hi" {
+			t.Fatalf("attachments changed an indifferent command's outcome: %+v", second)
+		}
+	})
 }

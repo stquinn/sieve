@@ -4,7 +4,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
@@ -14,74 +14,81 @@ import (
 func newEngineEditor(t *testing.T) *EditorService {
 	t.Helper()
 	es, _ := newTestEditorServiceWithProseBlock(t)
-	es.SetEngine(services.NewJobEngine(map[string]int{"ai": 2}, 2, services.NewJobTracker()))
+	es.SetEngine(newTestEngine(t, map[string]int{"ai": 2}, 2, services.NewJobTracker()))
 	return es
 }
 
-func TestSubmitBlockJob_AppliesThenFinishesOnSuccess(t *testing.T) {
-	es := newEngineEditor(t)
-	blk := &domain.SieveBlock{ID: "b1", Kind: "code", Attrs: map[string]interface{}{}}
-	var order []string
-	var mu sync.Mutex
-	done := make(chan struct{})
-	job := block.ProcessorJob{
-		Category: block.CategoryAI, Label: "Refining…",
-		Work: func() (any, error) { mu.Lock(); order = append(order, "work"); mu.Unlock(); return "go", nil },
-		Apply: func(result any, b *domain.SieveBlock) {
-			mu.Lock()
-			order = append(order, "apply")
-			mu.Unlock()
-			b.Attrs["language"] = result.(string)
-		},
+// settledWith is the error onDone was given, failing t when onDone was never called.
+func settledWith(t *testing.T, done chan error) error {
+	t.Helper()
+	synctest.Wait()
+	select {
+	case err := <-done:
+		return err
+	default:
+		t.Fatal("onDone never called")
+		return nil
 	}
-	es.submitBlockJob(job, domain.JobInfo{JobID: "b1", Label: "Refining…"}, blk, func(err error) {
-		mu.Lock()
-		order = append(order, "finish")
-		mu.Unlock()
-		if err != nil {
+}
+
+func TestSubmitBlockJob_AppliesThenFinishesOnSuccess(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		es := newEngineEditor(t)
+		blk := &domain.SieveBlock{ID: "b1", Kind: "code", Attrs: map[string]interface{}{}}
+		var order []string
+		var mu sync.Mutex
+		done := make(chan error, 1)
+		job := block.ProcessorJob{
+			Category: block.CategoryAI, Label: "Refining…",
+			Work: func() (any, error) { mu.Lock(); order = append(order, "work"); mu.Unlock(); return "go", nil },
+			Apply: func(result any, b *domain.SieveBlock) {
+				mu.Lock()
+				order = append(order, "apply")
+				mu.Unlock()
+				b.Attrs["language"] = result.(string)
+			},
+		}
+		es.submitBlockJob(job, domain.JobInfo{JobID: "b1", Label: "Refining…"}, blk, func(err error) {
+			mu.Lock()
+			order = append(order, "finish")
+			mu.Unlock()
+			done <- err
+		})
+		if err := settledWith(t, done); err != nil {
 			t.Errorf("unexpected err: %v", err)
 		}
-		close(done)
+		if blk.Attrs["language"] != "go" {
+			t.Fatalf("Apply did not mutate blk: %+v", blk.Attrs)
+		}
+		if len(order) != 3 || order[0] != "work" || order[1] != "apply" || order[2] != "finish" {
+			t.Fatalf("order wrong: %v (want work,apply,finish)", order)
+		}
 	})
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("onDone never called")
-	}
-	if blk.Attrs["language"] != "go" {
-		t.Fatalf("Apply did not mutate blk: %+v", blk.Attrs)
-	}
-	if len(order) != 3 || order[0] != "work" || order[1] != "apply" || order[2] != "finish" {
-		t.Fatalf("order wrong: %v (want work,apply,finish)", order)
-	}
 }
 
 func TestSubmitBlockJob_ErrorSkipsApply(t *testing.T) {
-	es := newEngineEditor(t)
-	blk := &domain.SieveBlock{ID: "b1", Attrs: map[string]interface{}{}}
-	applied := false
-	done := make(chan error, 1)
-	job := block.ProcessorJob{
-		Category: block.CategoryAI,
-		Work:     func() (any, error) { return nil, errors.New("boom") },
-		Apply:    func(any, *domain.SieveBlock) { applied = true },
-	}
-	es.submitBlockJob(job, domain.JobInfo{JobID: "b1", Label: "Boom…"}, blk, func(err error) { done <- err })
-	select {
-	case err := <-done:
-		if err == nil {
+	synctest.Test(t, func(t *testing.T) {
+		es := newEngineEditor(t)
+		blk := &domain.SieveBlock{ID: "b1", Attrs: map[string]interface{}{}}
+		applied := false
+		done := make(chan error, 1)
+		job := block.ProcessorJob{
+			Category: block.CategoryAI,
+			Work:     func() (any, error) { return nil, errors.New("boom") },
+			Apply:    func(any, *domain.SieveBlock) { applied = true },
+		}
+		es.submitBlockJob(job, domain.JobInfo{JobID: "b1", Label: "Boom…"}, blk, func(err error) { done <- err })
+		if err := settledWith(t, done); err == nil {
 			t.Fatal("expected error to reach onDone")
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("onDone never called")
-	}
-	if applied {
-		t.Fatal("Apply must NOT run on error")
-	}
+		if applied {
+			t.Fatal("Apply must NOT run on error")
+		}
+	})
 }
 
 func TestSubmitBlockJob_panicsOnEmptyLabel(t *testing.T) {
-	es := newEngineEditor(t)
+	es, _ := newTestEditorServiceWithProseBlock(t)
 	blk := &domain.SieveBlock{ID: "b1", Attrs: map[string]interface{}{}}
 	job := block.ProcessorJob{Category: block.CategoryAI, Label: "Refining…", Work: func() (any, error) { return nil, nil }}
 	defer func() {
@@ -94,22 +101,17 @@ func TestSubmitBlockJob_panicsOnEmptyLabel(t *testing.T) {
 }
 
 func TestSubmitBlockJob_NilWorkStillApplies(t *testing.T) {
-	es := newEngineEditor(t)
-	blk := &domain.SieveBlock{ID: "b1", Attrs: map[string]interface{}{}}
-	done := make(chan struct{})
-	job := block.ProcessorJob{Category: block.CategoryAI, Label: "Settling…", Apply: func(_ any, b *domain.SieveBlock) { b.Attrs["applied"] = true }}
-	es.submitBlockJob(job, domain.JobInfo{JobID: "b1", Label: "Settling…"}, blk, func(err error) {
-		if err != nil {
+	synctest.Test(t, func(t *testing.T) {
+		es := newEngineEditor(t)
+		blk := &domain.SieveBlock{ID: "b1", Attrs: map[string]interface{}{}}
+		done := make(chan error, 1)
+		job := block.ProcessorJob{Category: block.CategoryAI, Label: "Settling…", Apply: func(_ any, b *domain.SieveBlock) { b.Attrs["applied"] = true }}
+		es.submitBlockJob(job, domain.JobInfo{JobID: "b1", Label: "Settling…"}, blk, func(err error) { done <- err })
+		if err := settledWith(t, done); err != nil {
 			t.Errorf("nil Work should be success, got %v", err)
 		}
-		close(done)
+		if blk.Attrs["applied"] != true {
+			t.Fatalf("Apply should run for nil Work")
+		}
 	})
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("onDone never called")
-	}
-	if blk.Attrs["applied"] != true {
-		t.Fatalf("Apply should run for nil Work")
-	}
 }

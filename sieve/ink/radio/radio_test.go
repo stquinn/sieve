@@ -7,40 +7,49 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 func TestBoundedRun(t *testing.T) {
 	failed := errors.New("failed")
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
-	release := make(chan struct{})
-	defer close(release)
-	hang := func() (int, error) { <-release; return 1, nil }
-
 	tests := []struct {
-		name    string
-		ctx     context.Context
-		limit   time.Duration
-		call    func() (int, error)
-		want    int
-		wantErr error
+		name      string
+		cancelled bool
+		limit     time.Duration
+		hangs     bool
+		call      func() (int, error)
+		want      int
+		wantErr   error
 	}{
-		{"passes the value through", context.Background(), time.Second, func() (int, error) { return 7, nil }, 7, nil},
-		{"passes the error through", context.Background(), time.Second, func() (int, error) { return 0, failed }, 0, failed},
-		{"times out a call that never returns", context.Background(), 20 * time.Millisecond, hang, 0, errTimedOut},
-		{"ends when the context ends", cancelled, 0, hang, 0, context.Canceled},
+		{"passes the value through", false, time.Second, false, func() (int, error) { return 7, nil }, 7, nil},
+		{"passes the error through", false, time.Second, false, func() (int, error) { return 0, failed }, 0, failed},
+		{"times out a call that never returns", false, time.Second, true, nil, 0, errTimedOut},
+		{"ends when the context ends", true, 0, true, nil, 0, context.Canceled},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			started := time.Now()
-			got, err := bounded[int]{limit: tt.limit}.run(tt.ctx, tt.call)
-			if got != tt.want || !errors.Is(err, tt.wantErr) {
-				t.Errorf("got %d, %v; want %d, %v", got, err, tt.want, tt.wantErr)
-			}
-			if elapsed := time.Since(started); elapsed > 2*time.Second {
-				t.Errorf("took %v", elapsed)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				if tt.cancelled {
+					cancel()
+				}
+				call := tt.call
+				if tt.hangs {
+					release := make(chan struct{})
+					defer close(release)
+					call = func() (int, error) { <-release; return 1, nil }
+				}
+				started := time.Now()
+				got, err := bounded[int]{limit: tt.limit}.run(ctx, call)
+				if got != tt.want || !errors.Is(err, tt.wantErr) {
+					t.Errorf("got %d, %v; want %d, %v", got, err, tt.want, tt.wantErr)
+				}
+				if elapsed := time.Since(started); elapsed > tt.limit {
+					t.Errorf("took %v, over the limit %v", elapsed, tt.limit)
+				}
+			})
 		})
 	}
 }
@@ -247,7 +256,7 @@ func TestBlockingStream(t *testing.T) {
 	}{
 		{"reads bytes in order across partial reads", 0, func(r streamRig) {
 			r.arrive("hello ")
-			go func() { time.Sleep(blocked); r.arrive("world") }()
+			time.AfterFunc(blocked, func() { r.arrive("world") })
 			got := make([]byte, 11)
 			buf := make([]byte, 4)
 			for read := 0; read < len(got); {
@@ -362,10 +371,12 @@ func TestBlockingStream(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			fake := &fakeChannel{}
-			rig := streamRig{t: t, fake: fake, stream: newBlockingStream(fake, tt.silence)}
-			defer rig.stream.Close()
-			tt.run(rig)
+			synctest.Test(t, func(t *testing.T) {
+				fake := &fakeChannel{}
+				rig := streamRig{t: t, fake: fake, stream: newBlockingStream(fake, tt.silence)}
+				defer rig.stream.Close()
+				tt.run(rig)
+			})
 		})
 	}
 }
@@ -456,8 +467,10 @@ func TestEndableChannel(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			fake := &fakeChannel{}
-			tt.run(t, fake, newEndableChannel(fake))
+			synctest.Test(t, func(t *testing.T) {
+				fake := &fakeChannel{}
+				tt.run(t, fake, newEndableChannel(fake))
+			})
 		})
 	}
 }

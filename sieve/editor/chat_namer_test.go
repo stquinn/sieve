@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sieve/ident"
@@ -91,7 +92,7 @@ func newChatNamerRig(t *testing.T, exchanges ...domain.SieveBlock) *chatNamerRig
 	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
 	rig := &chatNamerRig{t: t, chats: chats, st: st, clock: clocktest.New(),
 		describer: &fakeChatDescriber{tier: domain.TierSmart, answer: parserChat}, tracker: services.NewJobTracker()}
-	rig.engine = services.NewJobEngine(nil, 2, rig.tracker)
+	rig.engine = newTestEngine(t, nil, 2, rig.tracker)
 	c, err := chats.Create("")
 	if err != nil {
 		t.Fatal(err)
@@ -163,15 +164,18 @@ func (rig *chatNamerRig) changedAt(at time.Time) {
 	}
 }
 
-// settled advances the clock by d and waits until no naming job is queued or running.
+// settled advances the clock by d, waits for what that sets going, and fails the test if a naming
+// job is then still queued or running.
 func (rig *chatNamerRig) settled(d time.Duration) {
 	rig.t.Helper()
 	rig.clock.Advance(d)
-	clocktest.WaitFor(rig.t, func() bool {
-		rig.namer.mu.Lock()
-		defer rig.namer.mu.Unlock()
-		return len(rig.namer.naming) == 0 && len(rig.tracker.Active())+len(rig.tracker.Queued()) == 0
-	})
+	synctest.Wait()
+	rig.namer.mu.Lock()
+	naming := len(rig.namer.naming)
+	rig.namer.mu.Unlock()
+	if jobs := len(rig.tracker.Active()) + len(rig.tracker.Queued()); naming+jobs != 0 {
+		rig.t.Fatalf("settled with %d chats naming and %d jobs queued or running", naming, jobs)
+	}
 }
 
 // chat is the chat as the store holds it now.
@@ -200,97 +204,103 @@ func (rig *chatNamerRig) named(name, summary string, answered int) {
 // in the chat's .meta, its version unmoved, and whose new name is announced. An
 // unanswered exchange is not shown, and a chat that has not grown is not described again.
 func TestChatNamer_DescribesAChatOnceItsFirstExchangeIsAnswered(t *testing.T) {
-	rig := newChatNamerRig(t)
-	rig.settled(time.Hour)
-	if calls := rig.describer.calls(); len(calls) != 0 {
-		t.Fatalf("an empty chat was described %d times", len(calls))
-	}
-	pending := domain.NewSieveBlock(block.KindAIBlock, "", map[string]interface{}{"status": block.BlockStatusPending})
-	rig.answered(answeredExchange("What errors can a parser raise?", "Three kinds."), pending)
-	version := rig.chat().Version()
-	rig.settled(0)
+	synctest.Test(t, func(t *testing.T) {
+		rig := newChatNamerRig(t)
+		rig.settled(time.Hour)
+		if calls := rig.describer.calls(); len(calls) != 0 {
+			t.Fatalf("an empty chat was described %d times", len(calls))
+		}
+		pending := domain.NewSieveBlock(block.KindAIBlock, "", map[string]interface{}{"status": block.BlockStatusPending})
+		rig.answered(answeredExchange("What errors can a parser raise?", "Three kinds."), pending)
+		version := rig.chat().Version()
+		rig.settled(0)
 
-	calls := rig.describer.calls()
-	if len(calls) != 1 || len(calls[0]) != 1 {
-		t.Fatalf("described %v, want once, shown the one answered exchange", calls)
-	}
-	if turn := calls[0][0]; !strings.Contains(turn, "What errors can a parser raise?") || !strings.Contains(turn, "Three kinds.") || strings.Contains(turn, "ADDRESS") || strings.Contains(turn, "sieve://") {
-		t.Errorf("shown the turn %q", turn)
-	}
-	rig.named(parserChat.Title, parserChat.Summary, 1)
-	if c := rig.chat(); c.Version() != version {
-		t.Errorf("the description moved the chat to version %d, from %d", c.Version(), version)
-	}
-	if cli, at := rig.chat().DescribedBy(); cli != parserChat.CLI {
-		t.Errorf("described by CLI %q, want %q", cli, parserChat.CLI)
-	} else if _, err := time.Parse(domain.MetaAiTimeLayout, at); err != nil {
-		t.Errorf("described at %q: %v", at, err)
-	}
+		calls := rig.describer.calls()
+		if len(calls) != 1 || len(calls[0]) != 1 {
+			t.Fatalf("described %v, want once, shown the one answered exchange", calls)
+		}
+		if turn := calls[0][0]; !strings.Contains(turn, "What errors can a parser raise?") || !strings.Contains(turn, "Three kinds.") || strings.Contains(turn, "ADDRESS") || strings.Contains(turn, "sieve://") {
+			t.Errorf("shown the turn %q", turn)
+		}
+		rig.named(parserChat.Title, parserChat.Summary, 1)
+		if c := rig.chat(); c.Version() != version {
+			t.Errorf("the description moved the chat to version %d, from %d", c.Version(), version)
+		}
+		if cli, at := rig.chat().DescribedBy(); cli != parserChat.CLI {
+			t.Errorf("described by CLI %q, want %q", cli, parserChat.CLI)
+		} else if _, err := time.Parse(domain.MetaAiTimeLayout, at); err != nil {
+			t.Errorf("described at %q: %v", at, err)
+		}
 
-	rig.namer.ChatAnswered(rig.uuid)
-	rig.settled(time.Hour)
-	if calls := rig.describer.calls(); len(calls) != 1 {
-		t.Errorf("a chat that has not grown was described %d times", len(calls))
-	}
+		rig.namer.ChatAnswered(rig.uuid)
+		rig.settled(time.Hour)
+		if calls := rig.describer.calls(); len(calls) != 1 {
+			t.Errorf("a chat that has not grown was described %d times", len(calls))
+		}
+	})
 }
 
 // A described chat that grows is described again once it settles: no question asked and no job of
 // it running for the settle time since it last changed. One that settles without having grown is
 // not.
 func TestChatNamer_AChatThatGrowsIsDescribedAgainOnceItSettles(t *testing.T) {
-	rig := newChatNamerRig(t, answeredExchange("What errors can a parser raise?", "Three kinds."))
-	rig.settled(0)
-	if calls := rig.describer.calls(); len(calls) != 1 {
-		t.Fatalf("described %d times at start, want once", len(calls))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		rig := newChatNamerRig(t, answeredExchange("What errors can a parser raise?", "Three kinds."))
+		rig.settled(0)
+		if calls := rig.describer.calls(); len(calls) != 1 {
+			t.Fatalf("described %d times at start, want once", len(calls))
+		}
 
-	rig.describer.set(func(d *fakeChatDescriber) {
-		d.answer = domain.NoteMetadata{Title: "Parser errors, ranked", Summary: "Ranked."}
+		rig.describer.set(func(d *fakeChatDescriber) {
+			d.answer = domain.NoteMetadata{Title: "Parser errors, ranked", Summary: "Ranked."}
+		})
+		rig.answered(answeredExchange("Which is worst?", "The silent one."))
+		rig.settled(chatSettle - time.Second)
+		if calls := rig.describer.calls(); len(calls) != 1 {
+			t.Fatalf("described %d times before the chat settled", len(calls))
+		}
+		rig.settled(time.Second)
+		if calls := rig.describer.calls(); len(calls) != 2 || len(calls[1]) != 2 {
+			t.Fatalf("described %v once the chat settled, want again, shown both exchanges", calls)
+		}
+		rig.named("Parser errors, ranked", "Ranked.", 2)
+
+		rig.namer.ChatAnswered(rig.uuid)
+		rig.settled(time.Hour)
+		if calls := rig.describer.calls(); len(calls) != 2 {
+			t.Errorf("a chat that settled without growing was described %d times, want 2", len(calls))
+		}
 	})
-	rig.answered(answeredExchange("Which is worst?", "The silent one."))
-	rig.settled(chatSettle - time.Second)
-	if calls := rig.describer.calls(); len(calls) != 1 {
-		t.Fatalf("described %d times before the chat settled", len(calls))
-	}
-	rig.settled(time.Second)
-	if calls := rig.describer.calls(); len(calls) != 2 || len(calls[1]) != 2 {
-		t.Fatalf("described %v once the chat settled, want again, shown both exchanges", calls)
-	}
-	rig.named("Parser errors, ranked", "Ranked.", 2)
-
-	rig.namer.ChatAnswered(rig.uuid)
-	rig.settled(time.Hour)
-	if calls := rig.describer.calls(); len(calls) != 2 {
-		t.Errorf("a chat that settled without growing was described %d times, want 2", len(calls))
-	}
 }
 
 // A question asked, or a job of the chat running, keeps it from settling: it settles the settle
 // time after it last changed, and not while a job of it is queued or running, the namer's own
 // aside.
 func TestChatNamer_AnAskOrARunningJobKeepsAChatFromSettling(t *testing.T) {
-	rig := newChatNamerRig(t, answeredExchange("One?", "One."))
-	rig.settled(0)
-	rig.answered(answeredExchange("Two?", "Two."))
-	rig.settled(chatSettle / 2)
-	rig.changedAt(rig.clock.Now())
-	rig.settled(chatSettle - time.Second)
-	if calls := rig.describer.calls(); len(calls) != 1 {
-		t.Fatalf("described %d times before the chat settled from its last change", len(calls))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		rig := newChatNamerRig(t, answeredExchange("One?", "One."))
+		rig.settled(0)
+		rig.answered(answeredExchange("Two?", "Two."))
+		rig.settled(chatSettle / 2)
+		rig.changedAt(rig.clock.Now())
+		rig.settled(chatSettle - time.Second)
+		if calls := rig.describer.calls(); len(calls) != 1 {
+			t.Fatalf("described %d times before the chat settled from its last change", len(calls))
+		}
 
-	job := domain.JobInfo{JobID: ident.New(), DocID: rig.uuid}
-	rig.tracker.Enqueue(job)
-	rig.clock.Advance(time.Hour)
-	if calls := rig.describer.calls(); len(calls) != 1 {
-		t.Fatalf("described %d times while a job of the chat was queued", len(calls))
-	}
-	rig.tracker.Finish(job.JobID)
-	rig.namer.ChatAnswered(rig.uuid)
-	rig.settled(0)
-	if calls := rig.describer.calls(); len(calls) != 2 {
-		t.Errorf("described %d times once the job ended, want 2", len(calls))
-	}
+		job := domain.JobInfo{JobID: ident.New(), DocID: rig.uuid}
+		rig.tracker.Enqueue(job)
+		rig.clock.Advance(time.Hour)
+		if calls := rig.describer.calls(); len(calls) != 1 {
+			t.Fatalf("described %d times while a job of the chat was queued", len(calls))
+		}
+		rig.tracker.Finish(job.JobID)
+		rig.namer.ChatAnswered(rig.uuid)
+		rig.settled(0)
+		if calls := rig.describer.calls(); len(calls) != 2 {
+			t.Errorf("described %d times once the job ended, want 2", len(calls))
+		}
+	})
 }
 
 // A grown chat found when the namer starts settles the settle time after it last changed, so one
@@ -306,24 +316,26 @@ func TestChatNamer_SettlesFromWhenTheChatLastChangedAcrossARestart(t *testing.T)
 		{"changed four seconds before", -4 * time.Second, chatSettle - 4*time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rig := newChatNamerRig(t, answeredExchange("One?", "One."))
-			rig.settled(0)
-			rig.namer.Stop()
-			rig.grow(answeredExchange("Two?", "Two."))
-			rig.changedAt(rig.clock.Now().Add(tc.changed))
-			rig.namer = rig.newNamer()
-			if tc.wait > 0 {
-				rig.settled(tc.wait - time.Second)
-				if calls := rig.describer.calls(); len(calls) != 1 {
-					t.Fatalf("described %d times before the chat settled", len(calls))
-				}
-				rig.settled(time.Second)
-			} else {
+			synctest.Test(t, func(t *testing.T) {
+				rig := newChatNamerRig(t, answeredExchange("One?", "One."))
 				rig.settled(0)
-			}
-			if calls := rig.describer.calls(); len(calls) != 2 {
-				t.Errorf("described %d times once settled, want 2", len(calls))
-			}
+				rig.namer.Stop()
+				rig.grow(answeredExchange("Two?", "Two."))
+				rig.changedAt(rig.clock.Now().Add(tc.changed))
+				rig.namer = rig.newNamer()
+				if tc.wait > 0 {
+					rig.settled(tc.wait - time.Second)
+					if calls := rig.describer.calls(); len(calls) != 1 {
+						t.Fatalf("described %d times before the chat settled", len(calls))
+					}
+					rig.settled(time.Second)
+				} else {
+					rig.settled(0)
+				}
+				if calls := rig.describer.calls(); len(calls) != 2 {
+					t.Errorf("described %d times once settled, want 2", len(calls))
+				}
+			})
 		})
 	}
 }
@@ -331,61 +343,68 @@ func TestChatNamer_SettlesFromWhenTheChatLastChangedAcrossARestart(t *testing.T)
 // A name given by hand is kept by every later description, which describes the rest; a blank one
 // hands naming back, and the chat is described at once and named by its description.
 func TestChatNamer_KeepsANameGivenByHandUntilItIsCleared(t *testing.T) {
-	rig := newChatNamerRig(t, answeredExchange("What errors can a parser raise?", "Three kinds."))
-	rig.settled(0)
-	if err := rig.namer.Rename(rig.uuid, "  Mine  "); err != nil {
-		t.Fatal(err)
-	}
-	rig.named("Mine", parserChat.Summary, 1)
+	synctest.Test(t, func(t *testing.T) {
+		rig := newChatNamerRig(t, answeredExchange("What errors can a parser raise?", "Three kinds."))
+		rig.settled(0)
+		if err := rig.namer.Rename(rig.uuid, "  Mine  "); err != nil {
+			t.Fatal(err)
+		}
+		rig.named("Mine", parserChat.Summary, 1)
 
-	rig.describer.set(func(d *fakeChatDescriber) {
-		d.answer = domain.NoteMetadata{Title: "Parser errors, ranked", Summary: "Ranked."}
+		rig.describer.set(func(d *fakeChatDescriber) {
+			d.answer = domain.NoteMetadata{Title: "Parser errors, ranked", Summary: "Ranked."}
+		})
+		rig.answered(answeredExchange("Which is worst?", "The silent one."))
+		rig.settled(chatSettle)
+		rig.named("Mine", "Ranked.", 2)
+
+		if err := rig.namer.Rename(rig.uuid, ""); err != nil {
+			t.Fatal(err)
+		}
+		rig.settled(0)
+		if calls := rig.describer.calls(); len(calls) != 3 {
+			t.Errorf("described %d times, want again once the name was cleared", len(calls))
+		}
+		rig.named("Parser errors, ranked", "Ranked.", 2)
+		if err := rig.namer.Rename(ident.New(), "x"); !errors.Is(err, domain.ErrNotChat) {
+			t.Errorf("renaming no chat: %v, want ErrNotChat", err)
+		}
 	})
-	rig.answered(answeredExchange("Which is worst?", "The silent one."))
-	rig.settled(chatSettle)
-	rig.named("Mine", "Ranked.", 2)
-
-	if err := rig.namer.Rename(rig.uuid, ""); err != nil {
-		t.Fatal(err)
-	}
-	rig.settled(0)
-	if calls := rig.describer.calls(); len(calls) != 3 {
-		t.Errorf("described %d times, want again once the name was cleared", len(calls))
-	}
-	rig.named("Parser errors, ranked", "Ranked.", 2)
-	if err := rig.namer.Rename(ident.New(), "x"); !errors.Is(err, domain.ErrNotChat) {
-		t.Errorf("renaming no chat: %v, want ErrNotChat", err)
-	}
 }
 
 // NameNow describes a chat at once, grown or not, and does nothing while its job runs.
 func TestChatNamer_NameNowDescribesAChatAtOnce(t *testing.T) {
-	rig := newChatNamerRig(t, answeredExchange("One?", "One."))
-	rig.settled(0)
-	rig.describer.set(func(d *fakeChatDescriber) { d.answer = domain.NoteMetadata{Title: "Asked again", Summary: "Again."} })
-	if err := rig.namer.NameNow(context.Background(), rig.uuid); err != nil {
-		t.Fatal(err)
-	}
-	rig.settled(0)
-	if calls := rig.describer.calls(); len(calls) != 2 {
-		t.Fatalf("described %d times, want again at once", len(calls))
-	}
-	rig.named("Asked again", "Again.", 1)
+	synctest.Test(t, func(t *testing.T) {
+		rig := newChatNamerRig(t, answeredExchange("One?", "One."))
+		rig.settled(0)
+		rig.describer.set(func(d *fakeChatDescriber) { d.answer = domain.NoteMetadata{Title: "Asked again", Summary: "Again."} })
+		if err := rig.namer.NameNow(context.Background(), rig.uuid); err != nil {
+			t.Fatal(err)
+		}
+		rig.settled(0)
+		if calls := rig.describer.calls(); len(calls) != 2 {
+			t.Fatalf("described %d times, want again at once", len(calls))
+		}
+		rig.named("Asked again", "Again.", 1)
 
-	hold := make(chan struct{})
-	rig.describer.set(func(d *fakeChatDescriber) { d.hold = hold })
-	if err := rig.namer.NameNow(context.Background(), rig.uuid); err != nil {
-		t.Fatal(err)
-	}
-	clocktest.WaitFor(t, func() bool { return len(rig.describer.calls()) == 3 })
-	if err := rig.namer.NameNow(context.Background(), rig.uuid); err != nil {
-		t.Fatal(err)
-	}
-	close(hold)
-	rig.settled(0)
-	if calls := rig.describer.calls(); len(calls) != 3 {
-		t.Errorf("asked again while its job ran: %d descriptions, want 3", len(calls))
-	}
+		hold := make(chan struct{})
+		rig.describer.set(func(d *fakeChatDescriber) { d.hold = hold })
+		if err := rig.namer.NameNow(context.Background(), rig.uuid); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if calls := rig.describer.calls(); len(calls) != 3 {
+			t.Fatalf("described %d times, want the held job's third", len(calls))
+		}
+		if err := rig.namer.NameNow(context.Background(), rig.uuid); err != nil {
+			t.Fatal(err)
+		}
+		close(hold)
+		rig.settled(0)
+		if calls := rig.describer.calls(); len(calls) != 3 {
+			t.Errorf("asked again while its job ran: %d descriptions, want 3", len(calls))
+		}
+	})
 }
 
 // NameNow refuses a chat it cannot name now, submitting nothing, and Refusal says why in words.
@@ -404,24 +423,26 @@ func TestChatNamer_NameNowRefusesWhatItCannotName(t *testing.T) {
 		{"not a chat", nil, func(*chatNamerRig) {}, ident.New(), domain.ErrNotChat, "not a chat"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rig := newChatNamerRig(t)
-			tc.block(rig)
-			rig.grow(tc.exchanges...)
-			uuid := rig.uuid
-			if tc.uuid != "" {
-				uuid = tc.uuid
-			}
-			err := rig.namer.NameNow(context.Background(), uuid)
-			if !errors.Is(err, tc.want) {
-				t.Fatalf("NameNow = %v, want %v", err, tc.want)
-			}
-			if says := rig.namer.Refusal(err); !strings.Contains(says, tc.says) {
-				t.Errorf("Refusal = %q, want it to say %q", says, tc.says)
-			}
-			rig.settled(time.Hour)
-			if calls := rig.describer.calls(); len(calls) != 0 {
-				t.Errorf("described %d times", len(calls))
-			}
+			synctest.Test(t, func(t *testing.T) {
+				rig := newChatNamerRig(t)
+				tc.block(rig)
+				rig.grow(tc.exchanges...)
+				uuid := rig.uuid
+				if tc.uuid != "" {
+					uuid = tc.uuid
+				}
+				err := rig.namer.NameNow(context.Background(), uuid)
+				if !errors.Is(err, tc.want) {
+					t.Fatalf("NameNow = %v, want %v", err, tc.want)
+				}
+				if says := rig.namer.Refusal(err); !strings.Contains(says, tc.says) {
+					t.Errorf("Refusal = %q, want it to say %q", says, tc.says)
+				}
+				rig.settled(time.Hour)
+				if calls := rig.describer.calls(); len(calls) != 0 {
+					t.Errorf("described %d times", len(calls))
+				}
+			})
 		})
 	}
 }
@@ -429,38 +450,46 @@ func TestChatNamer_NameNowRefusesWhatItCannotName(t *testing.T) {
 // A description that fails leaves the chat undescribed, and it is not asked for again until the
 // chat grows.
 func TestChatNamer_AFailedDescriptionWaitsForTheChatToGrow(t *testing.T) {
-	rig := newChatNamerRig(t)
-	rig.describer.set(func(d *fakeChatDescriber) { d.err = errors.New("the model said nothing") })
-	rig.answered(answeredExchange("One?", "One."))
-	rig.settled(0)
-	rig.namer.ChatAnswered(rig.uuid)
-	rig.settled(time.Hour)
-	if calls := rig.describer.calls(); len(calls) != 1 {
-		t.Fatalf("a failed description was asked for %d times", len(calls))
-	}
-	rig.named("One?", "", 0)
+	synctest.Test(t, func(t *testing.T) {
+		rig := newChatNamerRig(t)
+		rig.describer.set(func(d *fakeChatDescriber) { d.err = errors.New("the model said nothing") })
+		rig.answered(answeredExchange("One?", "One."))
+		rig.settled(0)
+		rig.namer.ChatAnswered(rig.uuid)
+		rig.settled(time.Hour)
+		if calls := rig.describer.calls(); len(calls) != 1 {
+			t.Fatalf("a failed description was asked for %d times", len(calls))
+		}
+		rig.named("One?", "", 0)
 
-	rig.describer.set(func(d *fakeChatDescriber) { d.err = nil })
-	rig.answered(answeredExchange("Two?", "Two."))
-	rig.settled(0)
-	if calls := rig.describer.calls(); len(calls) != 2 {
-		t.Errorf("described %d times after the chat grew, want 2", len(calls))
-	}
-	rig.named(parserChat.Title, parserChat.Summary, 2)
+		rig.describer.set(func(d *fakeChatDescriber) { d.err = nil })
+		rig.answered(answeredExchange("Two?", "Two."))
+		rig.settled(0)
+		if calls := rig.describer.calls(); len(calls) != 2 {
+			t.Errorf("described %d times after the chat grew, want 2", len(calls))
+		}
+		rig.named(parserChat.Title, parserChat.Summary, 2)
+	})
 }
 
 // The job is named for the chat and shown where jobs are while it runs.
 func TestChatNamer_TheJobIsLabelledWithTheChat(t *testing.T) {
-	rig := newChatNamerRig(t)
-	hold := make(chan struct{})
-	rig.describer.set(func(d *fakeChatDescriber) { d.hold = hold })
-	rig.answered(answeredExchange("What errors can a parser raise?", "Three kinds."))
-	rig.clock.Advance(0)
-	clocktest.WaitFor(t, func() bool { return len(rig.tracker.Active()) == 1 })
-	job := rig.tracker.Active()[0]
-	if job.JobID != chatNamingJob+rig.uuid || job.Label != "Naming What errors can a parser raise?" || job.DocID != rig.uuid || job.Category != block.CategoryAI {
-		t.Errorf("the job is %+v", job)
-	}
-	close(hold)
-	rig.settled(0)
+	synctest.Test(t, func(t *testing.T) {
+		rig := newChatNamerRig(t)
+		hold := make(chan struct{})
+		rig.describer.set(func(d *fakeChatDescriber) { d.hold = hold })
+		rig.answered(answeredExchange("What errors can a parser raise?", "Three kinds."))
+		rig.clock.Advance(0)
+		synctest.Wait()
+		active := rig.tracker.Active()
+		if len(active) != 1 {
+			t.Fatalf("%d jobs running, want the held one", len(active))
+		}
+		job := active[0]
+		if job.JobID != chatNamingJob+rig.uuid || job.Label != "Naming What errors can a parser raise?" || job.DocID != rig.uuid || job.Category != block.CategoryAI {
+			t.Errorf("the job is %+v", job)
+		}
+		close(hold)
+		rig.settled(0)
+	})
 }

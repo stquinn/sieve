@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -417,31 +418,32 @@ func (r *recordingSaves) await(t *testing.T, within time.Duration) savedFact {
 }
 
 func TestEditorService_AnnouncesTheSaveAfterDebounce(t *testing.T) {
-	ds, st := newTestDocumentService(t)
-	// Use a very short debounce so the test doesn't take long.
-	es := newTestEditor(t, ds, st, 50*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		ds, st := newTestDocumentService(t)
+		es := newTestEditor(t, ds, st, block.DefaultAutosaveDebounce)
 
-	doc, _ := ds.New()
-	doc.SetBody([]byte("original"))
-	doc, _ = ds.Save(doc)
-	uuid := doc.UUID()
-	// Opening writes the document as the shadow serialises it: what is heard
-	// from here is what follows the open.
-	_ = es.Open(uuid)
-	saves := newRecordingSaves()
-	ds.SetEvents(saves)
+		doc, _ := ds.New()
+		doc.SetBody([]byte("original"))
+		doc, _ = ds.Save(doc)
+		uuid := doc.UUID()
+		// Opening writes the document as the shadow serialises it: what is heard
+		// from here is what follows the open.
+		_ = es.Open(uuid)
+		saves := newRecordingSaves()
+		ds.SetEvents(saves)
 
-	es.UpdateMarkdown(uuid, "updated content")
+		es.UpdateMarkdown(uuid, "updated content")
 
-	got := saves.await(t, 2*time.Second)
-	if got.uuid != uuid {
-		t.Errorf("announced uuid = %q, want %q", got.uuid, uuid)
-	}
+		got := saves.await(t, 2*block.DefaultAutosaveDebounce)
+		if got.uuid != uuid {
+			t.Errorf("announced uuid = %q, want %q", got.uuid, uuid)
+		}
 
-	reloaded, _ := ds.LoadByUUID(uuid)
-	if !strings.Contains(string(reloaded.Body()), "updated content") {
-		t.Errorf("expected debounce to save content, got:\n%s", reloaded.Body())
-	}
+		reloaded, _ := ds.LoadByUUID(uuid)
+		if !strings.Contains(string(reloaded.Body()), "updated content") {
+			t.Errorf("expected debounce to save content, got:\n%s", reloaded.Body())
+		}
+	})
 }
 
 // A save that never reached disk announces NOTHING: the absence is the signal,
@@ -449,33 +451,35 @@ func TestEditorService_AnnouncesTheSaveAfterDebounce(t *testing.T) {
 // for content that is not there. The data-loss guard (empty content over a
 // non-empty document) is the refusal that is easiest to provoke.
 func TestEditorService_ARefusedSaveAnnouncesNothing(t *testing.T) {
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, time.Hour)
+	synctest.Test(t, func(t *testing.T) {
+		ds, st := newTestDocumentService(t)
+		es := newTestEditor(t, ds, st, time.Hour)
 
-	doc, _ := ds.New()
-	doc.SetBody([]byte("content worth keeping"))
-	doc, _ = ds.Save(doc)
-	uuid := doc.UUID()
-	// Opening writes the document as the shadow serialises it: what is heard
-	// from here is what follows the open.
-	_ = es.Open(uuid)
-	saves := newRecordingSaves()
-	ds.SetEvents(saves)
+		doc, _ := ds.New()
+		doc.SetBody([]byte("content worth keeping"))
+		doc, _ = ds.Save(doc)
+		uuid := doc.UUID()
+		// Opening writes the document as the shadow serialises it: what is heard
+		// from here is what follows the open.
+		_ = es.Open(uuid)
+		saves := newRecordingSaves()
+		ds.SetEvents(saves)
 
-	es.UpdateMarkdown(uuid, "   ")
-	if err := es.Flush(uuid); err != nil {
-		t.Fatalf("Flush: %v", err)
-	}
+		es.UpdateMarkdown(uuid, "   ")
+		if err := es.Flush(uuid); err != nil {
+			t.Fatalf("Flush: %v", err)
+		}
 
-	select {
-	case got := <-saves.facts:
-		t.Fatalf("a refused save announced %q; the document must stay dirty", got.uuid)
-	case <-time.After(200 * time.Millisecond):
-	}
-	reloaded, _ := ds.LoadByUUID(uuid)
-	if !strings.Contains(string(reloaded.Body()), "content worth keeping") {
-		t.Errorf("the guard let the empty overwrite through: %q", reloaded.Body())
-	}
+		select {
+		case got := <-saves.facts:
+			t.Fatalf("a refused save announced %q; the document must stay dirty", got.uuid)
+		case <-time.After(200 * time.Millisecond):
+		}
+		reloaded, _ := ds.LoadByUUID(uuid)
+		if !strings.Contains(string(reloaded.Body()), "content worth keeping") {
+			t.Errorf("the guard let the empty overwrite through: %q", reloaded.Body())
+		}
+	})
 }
 
 // Version restore writes the good document straight to disk (ReplaceWithVersion),
@@ -523,30 +527,32 @@ func TestEditorService_Refresh_replacesStaleShadowAndPreservesIDs(t *testing.T) 
 // only after a debounce flush. The announcement is a property of the save
 // (flushShadow), not of the debounce timer.
 func TestEditorService_AnnouncesTheSaveAfterDirectFlush(t *testing.T) {
-	ds, st := newTestDocumentService(t)
-	// A long debounce so ONLY the direct Flush can fire the announcement here.
-	es := newTestEditor(t, ds, st, time.Hour)
+	synctest.Test(t, func(t *testing.T) {
+		ds, st := newTestDocumentService(t)
+		// A long debounce so ONLY the direct Flush can fire the announcement here.
+		es := newTestEditor(t, ds, st, time.Hour)
 
-	doc, _ := ds.New()
-	doc.SetBody([]byte("original"))
-	doc, _ = ds.Save(doc)
-	uuid := doc.UUID()
-	// Opening writes the document as the shadow serialises it: what is heard
-	// from here is what follows the open.
-	_ = es.Open(uuid)
-	saves := newRecordingSaves()
-	ds.SetEvents(saves)
+		doc, _ := ds.New()
+		doc.SetBody([]byte("original"))
+		doc, _ = ds.Save(doc)
+		uuid := doc.UUID()
+		// Opening writes the document as the shadow serialises it: what is heard
+		// from here is what follows the open.
+		_ = es.Open(uuid)
+		saves := newRecordingSaves()
+		ds.SetEvents(saves)
 
-	es.UpdateMarkdown(uuid, "updated content")
+		es.UpdateMarkdown(uuid, "updated content")
 
-	if err := es.Flush(uuid); err != nil {
-		t.Fatalf("Flush failed: %v", err)
-	}
+		if err := es.Flush(uuid); err != nil {
+			t.Fatalf("Flush failed: %v", err)
+		}
 
-	got := saves.await(t, time.Second)
-	if got.uuid != uuid {
-		t.Errorf("announced uuid = %q, want %q", got.uuid, uuid)
-	}
+		got := saves.await(t, time.Second)
+		if got.uuid != uuid {
+			t.Errorf("announced uuid = %q, want %q", got.uuid, uuid)
+		}
+	})
 }
 
 // A document owes a save exactly while it holds content the store does not,
@@ -573,72 +579,74 @@ func TestEditorService_ADocumentSaysWhenItOwesASave(t *testing.T) {
 		{"no edit at all", nil, false, 0, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ds, st := newTestDocumentService(t)
-			es := newTestEditor(t, ds, st, time.Hour)
-			doc, _ := ds.New()
-			doc.SetBody([]byte("original"))
-			doc, _ = ds.Save(doc)
-			uuid := doc.UUID()
-			// Opening writes the document as the shadow serialises it, its blocks'
-			// ids with it: what follows starts from what the store then holds.
-			_ = es.Open(uuid)
-			doc, _ = ds.LoadByUUID(uuid)
-			saves := newRecordingSaves()
-			ds.SetEvents(saves)
-			es.SetContainerEvents(saves)
-			if es.OwesSave(uuid) {
-				t.Fatal("a document just opened owes a save")
-			}
+			synctest.Test(t, func(t *testing.T) {
+				ds, st := newTestDocumentService(t)
+				es := newTestEditor(t, ds, st, time.Hour)
+				doc, _ := ds.New()
+				doc.SetBody([]byte("original"))
+				doc, _ = ds.Save(doc)
+				uuid := doc.UUID()
+				// Opening writes the document as the shadow serialises it, its blocks'
+				// ids with it: what follows starts from what the store then holds.
+				_ = es.Open(uuid)
+				doc, _ = ds.LoadByUUID(uuid)
+				saves := newRecordingSaves()
+				ds.SetEvents(saves)
+				es.SetContainerEvents(saves)
+				if es.OwesSave(uuid) {
+					t.Fatal("a document just opened owes a save")
+				}
 
-			for _, edit := range tc.edits {
-				if edit == stored {
-					edit = string(doc.Body())
+				for _, edit := range tc.edits {
+					if edit == stored {
+						edit = string(doc.Body())
+					}
+					es.UpdateMarkdown(uuid, edit)
 				}
-				es.UpdateMarkdown(uuid, edit)
-			}
-			if got := es.OwesSave(uuid); got != tc.wantEdited {
-				t.Errorf("after its edits the document owes a save: %v, want %v", got, tc.wantEdited)
-			}
-			if got := slices.Contains(es.Owing(), uuid); got != tc.wantEdited {
-				t.Errorf("the document is among those owing: %v, want %v", got, tc.wantEdited)
-			}
-			deadline := time.Now().Add(time.Second)
-			for saves.edits(uuid) < tc.wantTold && time.Now().Before(deadline) {
-				time.Sleep(time.Millisecond)
-			}
-			time.Sleep(20 * time.Millisecond)
-			if got := saves.edits(uuid); got != tc.wantTold {
-				t.Errorf("heard whether a save is owed change %d times, want %d", got, tc.wantTold)
-			}
+				if got := es.OwesSave(uuid); got != tc.wantEdited {
+					t.Errorf("after its edits the document owes a save: %v, want %v", got, tc.wantEdited)
+				}
+				if got := slices.Contains(es.Owing(), uuid); got != tc.wantEdited {
+					t.Errorf("the document is among those owing: %v, want %v", got, tc.wantEdited)
+				}
+				deadline := time.Now().Add(time.Second)
+				for saves.edits(uuid) < tc.wantTold && time.Now().Before(deadline) {
+					time.Sleep(time.Millisecond)
+				}
+				time.Sleep(20 * time.Millisecond)
+				if got := saves.edits(uuid); got != tc.wantTold {
+					t.Errorf("heard whether a save is owed change %d times, want %d", got, tc.wantTold)
+				}
 
-			if err := es.Flush(uuid); err != nil {
-				t.Fatalf("Flush: %v", err)
-			}
-			if got := es.OwesSave(uuid); got != tc.wantOwing {
-				t.Errorf("after the flush the document owes a save: %v, want %v", got, tc.wantOwing)
-			}
-			// The hash the store stamped is of the very bytes it holds: the ones
-			// the shadow handed it, which is what the shadow's own hash is of.
-			if flushed, err := ds.LoadByUUID(uuid); err != nil {
-				t.Fatal(err)
-			} else if got, want := flushed.Meta().ContentHash(), domain.HashContent(flushed.Body()); got != want {
-				t.Errorf("the stored content hash is %q, the hash of the stored body %q", got, want)
-			}
-			select {
-			case <-saves.facts:
-				if !tc.wantSaved {
-					t.Error("a save was announced")
+				if err := es.Flush(uuid); err != nil {
+					t.Fatalf("Flush: %v", err)
 				}
-			case <-time.After(100 * time.Millisecond):
-				if tc.wantSaved {
-					t.Error("no save was announced")
+				if got := es.OwesSave(uuid); got != tc.wantOwing {
+					t.Errorf("after the flush the document owes a save: %v, want %v", got, tc.wantOwing)
 				}
-			}
-			select {
-			case <-saves.facts:
-				t.Error("one flush announced two saves")
-			case <-time.After(50 * time.Millisecond):
-			}
+				// The hash the store stamped is of the very bytes it holds: the ones
+				// the shadow handed it, which is what the shadow's own hash is of.
+				if flushed, err := ds.LoadByUUID(uuid); err != nil {
+					t.Fatal(err)
+				} else if got, want := flushed.Meta().ContentHash(), domain.HashContent(flushed.Body()); got != want {
+					t.Errorf("the stored content hash is %q, the hash of the stored body %q", got, want)
+				}
+				select {
+				case <-saves.facts:
+					if !tc.wantSaved {
+						t.Error("a save was announced")
+					}
+				case <-time.After(100 * time.Millisecond):
+					if tc.wantSaved {
+						t.Error("no save was announced")
+					}
+				}
+				select {
+				case <-saves.facts:
+					t.Error("one flush announced two saves")
+				case <-time.After(50 * time.Millisecond):
+				}
+			})
 		})
 	}
 }
@@ -1429,66 +1437,68 @@ func TestHandleBlockOp_proseCreateMintsDurableID(t *testing.T) {
 }
 
 func TestHandleBlockOp_updateNotifySendsMergedSnapshotUnderLock(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	synctest.Test(t, func(t *testing.T) {
+		resetRegistry()
+		block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, st := newTestDocumentService(t)
-	// Use a large debounce so the AfterFunc never fires during the test body.
-	// The assertion comes from the synchronous OnChange notify; Close's explicit
-	// flushShadow("close") persists the doc before TempDir cleanup runs.
-	es := newTestEditor(t, ds, st, time.Hour)
+		ds, st := newTestDocumentService(t)
+		// Use a large debounce so the AfterFunc never fires during the test body.
+		// The assertion comes from the synchronous OnChange notify; Close's explicit
+		// flushShadow("close") persists the doc before TempDir cleanup runs.
+		es := newTestEditor(t, ds, st, time.Hour)
 
-	const goMarker = "package main"
-	type notifyEvent struct{ id, source string }
-	notifies := make(chan notifyEvent, 8)
-	es.SetLifecycleListener(&mockLifecycleListener{
-		onUpdated: func(_, blockID string, attrs map[string]interface{}) {
-			if src, _ := attrs["source"].(string); strings.Contains(src, goMarker) {
-				select {
-				case notifies <- notifyEvent{blockID, src}:
-				default:
+		const goMarker = "package main"
+		type notifyEvent struct{ id, source string }
+		notifies := make(chan notifyEvent, 8)
+		es.SetLifecycleListener(&mockLifecycleListener{
+			onUpdated: func(_, blockID string, attrs map[string]interface{}) {
+				if src, _ := attrs["source"].(string); strings.Contains(src, goMarker) {
+					select {
+					case notifies <- notifyEvent{blockID, src}:
+					default:
+					}
 				}
+			},
+		})
+
+		// Seed an already-COMPLETE code block so the update under test is the ONLY
+		// mutation — no create-job, hence no background flusher. (The old test created a
+		// PENDING block, whose async job flushed concurrently with the test's own flush:
+		// that exposed a genuine — but PRE-EXISTING and separate — concurrent-flushShadow
+		// race, and made this test flaky. A unit test of the update path must not depend
+		// on an incidental job; isolating it is the fix.)
+		doc, _ := ds.New()
+		doc.SetBody([]byte("```code\nid: co-1\nsource: x\nlanguage: go\nstatus: COMPLETE\n```"))
+		doc, _ = ds.Save(doc)
+		uuid := doc.UUID()
+		if err := es.Open(uuid); err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		defer es.Close(uuid)
+
+		// Update the source through the SINGLE mutation path (block-op update-block). The
+		// notify must carry the merged snapshot captured under the shadow lock — the new
+		// source — proving notify never reads a torn/partial block state.
+		goSource := "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"hello\") }"
+		if err := es.HandleBlockOp(uuid, block.BlockOp{
+			Type: "update-block", BlockID: "co-1", Kind: "code",
+			Attrs: map[string]interface{}{"source": goSource},
+		}); err != nil {
+			t.Fatalf("HandleBlockOp update: %v", err)
+		}
+
+		select {
+		case ev := <-notifies:
+			if ev.id != "co-1" {
+				t.Errorf("notify block id = %q, want co-1", ev.id)
 			}
-		},
+			if !strings.Contains(ev.source, goMarker) {
+				t.Errorf("notify did not carry the merged source: %q", ev.source)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("update did not notify within 2s")
+		}
 	})
-
-	// Seed an already-COMPLETE code block so the update under test is the ONLY
-	// mutation — no create-job, hence no background flusher. (The old test created a
-	// PENDING block, whose async job flushed concurrently with the test's own flush:
-	// that exposed a genuine — but PRE-EXISTING and separate — concurrent-flushShadow
-	// race, and made this test flaky. A unit test of the update path must not depend
-	// on an incidental job; isolating it is the fix.)
-	doc, _ := ds.New()
-	doc.SetBody([]byte("```code\nid: co-1\nsource: x\nlanguage: go\nstatus: COMPLETE\n```"))
-	doc, _ = ds.Save(doc)
-	uuid := doc.UUID()
-	if err := es.Open(uuid); err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer es.Close(uuid)
-
-	// Update the source through the SINGLE mutation path (block-op update-block). The
-	// notify must carry the merged snapshot captured under the shadow lock — the new
-	// source — proving notify never reads a torn/partial block state.
-	goSource := "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"hello\") }"
-	if err := es.HandleBlockOp(uuid, block.BlockOp{
-		Type: "update-block", BlockID: "co-1", Kind: "code",
-		Attrs: map[string]interface{}{"source": goSource},
-	}); err != nil {
-		t.Fatalf("HandleBlockOp update: %v", err)
-	}
-
-	select {
-	case ev := <-notifies:
-		if ev.id != "co-1" {
-			t.Errorf("notify block id = %q, want co-1", ev.id)
-		}
-		if !strings.Contains(ev.source, goMarker) {
-			t.Errorf("notify did not carry the merged source: %q", ev.source)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("update did not notify within 2s")
-	}
 }
 
 type testRunJobProcessor struct {
@@ -2497,24 +2507,26 @@ func TestEditorService_ReplaceTextRefusesAClosedDocument(t *testing.T) {
 // the ordinary one: nothing asks for a flush, and the corrected text reaches
 // disk on the debounce the merge reset.
 func TestEditorService_AReplacementIsAutosavedLikeAnyOtherEdit(t *testing.T) {
-	resetRegistry()
-	_, inspector, es, uuids := openInspectedDocs(t, testSpell, 20*time.Millisecond, proseRegion(proseA, "a helllo here"))
-	uuid := uuids[0]
-	saves := newRecordingSaves()
-	es.documents.SetEvents(saves)
+	synctest.Test(t, func(t *testing.T) {
+		resetRegistry()
+		_, inspector, es, uuids := openInspectedDocs(t, testSpell, block.DefaultAutosaveDebounce, proseRegion(proseA, "a helllo here"))
+		uuid := uuids[0]
+		saves := newRecordingSaves()
+		es.documents.SetEvents(saves)
 
-	if err := es.ReplaceText(uuid, editFor(theMarkOn(t, es, inspector, uuid, proseA), "hello")); err != nil {
-		t.Fatalf("ReplaceText: %v", err)
-	}
+		if err := es.ReplaceText(uuid, editFor(theMarkOn(t, es, inspector, uuid, proseA), "hello")); err != nil {
+			t.Fatalf("ReplaceText: %v", err)
+		}
 
-	saves.await(t, 2*time.Second)
-	doc, err := es.documents.LoadByUUID(uuid)
-	if err != nil {
-		t.Fatalf("LoadByUUID: %v", err)
-	}
-	if !strings.Contains(string(doc.Body()), "a hello here") {
-		t.Errorf("on-disk body = %q, want the corrected text", string(doc.Body()))
-	}
+		saves.await(t, 2*block.DefaultAutosaveDebounce)
+		doc, err := es.documents.LoadByUUID(uuid)
+		if err != nil {
+			t.Fatalf("LoadByUUID: %v", err)
+		}
+		if !strings.Contains(string(doc.Body()), "a hello here") {
+			t.Errorf("on-disk body = %q, want the corrected text", string(doc.Body()))
+		}
+	})
 }
 
 // Without a notebook service a notebook does not open, and leaves no session

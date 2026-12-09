@@ -1,6 +1,6 @@
 // Package clocktest is a clock a test moves by hand, for a type that reads the time through a
-// now func and waits through an afterFunc func, as the namers do, and a wait on the wall clock for
-// what such a type does on goroutines of its own.
+// now func and waits through an afterFunc func, as the namers do; a poll for what such a type does
+// on goroutines of its own; and the module's source tree, for a test that holds a rule over it.
 package clocktest
 
 import (
@@ -9,8 +9,9 @@ import (
 	"time"
 )
 
-// WaitFor returns once ok does, polling it on the wall clock, and fails t when it has not within
-// five seconds.
+// WaitFor returns once ok does, polling it every millisecond, and fails t when it has not within
+// five seconds, both measured on the caller's clock: a synctest bubble's inside one, the wall clock
+// outside.
 func WaitFor(t testing.TB, ok func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

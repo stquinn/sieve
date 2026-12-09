@@ -94,6 +94,15 @@ func newTestEditorOver(st store.Store, ds *services.DocumentService, chats *serv
 	return es
 }
 
+// newTestEngine is a job engine reporting to tracker, its pools sized as NewJobEngine sizes them,
+// stopped when the test ends.
+func newTestEngine(t *testing.T, sizes map[string]int, defaultN int, tracker *services.JobTracker) *services.JobEngine {
+	t.Helper()
+	engine := services.NewJobEngine(sizes, defaultN, tracker)
+	t.Cleanup(engine.Stop)
+	return engine
+}
+
 // newTestNotebooks builds the notebook service beside the document service over
 // one temporary store, on the production registry baseline.
 func newTestNotebooks(t *testing.T) (*services.NotebookService, *services.DocumentService, *filestore.FileStore) {
