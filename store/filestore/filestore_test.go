@@ -1213,6 +1213,10 @@ func TestExistingMarkdownStoreIsUntouched(t *testing.T) {
 	if vs := ms.Versions(); len(vs) != 2 || vs[0].ID != "3" || vs[1].ID != "2" {
 		t.Errorf("versions = %+v", vs)
 	}
+	// A .meta stamped with no hash still answers the hash of the body read.
+	if got := ms.Meta()[store.MetaKeyContentHash]; got != store.HashContent(body) {
+		t.Errorf("loaded content hash = %q, want the hash of the body", got)
+	}
 	if owned := ms.Owns(); len(owned) != 1 || owned[0].Key() != "image.png" {
 		t.Errorf("assets = %v, want only image.png", owned)
 	}
@@ -1237,6 +1241,28 @@ func TestExistingMarkdownStoreIsUntouched(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(filepath.Join(dir, ".history", uuid+".4.md")); string(got) != "edited" {
 		t.Errorf("snapshot 4 = %q", got)
+	}
+	// The save stamps the hash of the bytes it wrote beside the version, in the
+	// .meta file and in what it hands back.
+	wantHash := store.HashContent([]byte("edited"))
+	if got := saved.(store.MetaStorable).Meta()[store.MetaKeyContentHash]; got != wantHash {
+		t.Errorf("saved content hash = %q, want %q", got, wantHash)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, ".meta")); !strings.Contains(string(got), `"version": 4,`+"\n"+`  "content_hash": "`+wantHash+`"`) {
+		t.Errorf(".meta holds no content hash beside its version:\n%s", got)
+	}
+	// A body changed behind the store's back is what is stored: its hash is
+	// answered, whatever the .meta was stamped with.
+	if err := os.WriteFile(filepath.Join(dir, uuid+".md"), []byte("edited elsewhere"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := fs.Load(testLibrary, "legacy-note"); err != nil {
+		t.Fatalf("Load: %v", err)
+	} else if got := again.(store.MetaStorable).Meta()[store.MetaKeyContentHash]; got != store.HashContent([]byte("edited elsewhere")) {
+		t.Errorf("content hash after an outside edit = %q, want the hash of the body read", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, uuid+".md"), []byte("edited"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 	if len(saved.Versions()) != 3 {
 		t.Errorf("versions after save = %d, want 3", len(saved.Versions()))

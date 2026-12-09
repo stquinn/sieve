@@ -129,7 +129,7 @@ container whole, with `created` on the write that made it) and `container-delete
 `kind`). An update carries two things a listener reads apart. `change` says what changed, so a
 listener can tell whether it cares: `content` (the open session holds an edit no save has written),
 `state` (what is stored moved, or a save settled what was owed), `meta` (its `.meta` changed, or it
-was made) and `location` (it was filed or moved). `edited` says whether a save is owed it now, on
+was made) and `location` (it was filed or moved). `edited` says whether a save is owed it now (for a document: the hash of what its open session would write is not the `content_hash` the store stamped in its `.meta` beside the version; nothing is counted or remembered), on
 every frame whatever its `change`, so the last frame heard is current; a socket that connects is
 told each edited container. A write to a container nobody holds open, and one the file watcher sees
 in the Library behind the app's back (`FileStore.Changes`, `Containers.Changed`), is told as

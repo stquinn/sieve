@@ -183,6 +183,7 @@ func (d documentSession) reload(es *EditorService) error {
 		logger.Warn("editor: reload load failed", "uuid", d.shadow.UUID, "err", err)
 		return err
 	}
+	d.shadow.StoredAs(doc.Meta().ContentHash())
 	d.shadow.SetMarkdown(string(doc.Body()))
 	logger.Info("editor: reloaded shadow from disk", "uuid", d.shadow.UUID, "bytes", len(doc.Body()))
 	return nil

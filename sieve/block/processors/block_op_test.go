@@ -353,9 +353,10 @@ func TestBlockDoc_ApplyOp_SetOrderRejectsIncompleteOrUnknown(t *testing.T) {
 func TestShadowDocument_AStatementOfWhatItHoldsOwesNoSave(t *testing.T) {
 	shadow := block.NewShadow("test-uuid", "A paragraph.\n", block.NewDocumentCodec(block.GlobalRegistry()), time.Hour, func() {})
 	t.Cleanup(shadow.StopDebounce)
-	shadow.EndSave(shadow.BeginSave(), true)
+	ticket := shadow.BeginSave()
+	shadow.SaveWritten(ticket, domain.HashContent([]byte(ticket.Content)))
 	heard := 0
-	shadow.SetOnOwed(func() { heard++ })
+	shadow.SetOnOwedChanged(func() { heard++ })
 	held := shadow.SnapshotBlocks()[0]
 
 	for _, tc := range []struct {
@@ -375,6 +376,6 @@ func TestShadowDocument_AStatementOfWhatItHoldsOwesNoSave(t *testing.T) {
 		}
 	}
 	if heard != 1 {
-		t.Errorf("heard the document start owing %d times, want once", heard)
+		t.Errorf("heard whether the document owes a save change %d times, want once", heard)
 	}
 }

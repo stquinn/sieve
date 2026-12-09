@@ -227,17 +227,22 @@ func TestWorkspaceBroadcast_EveryContainerWriteIsToldByItsFrames(t *testing.T) {
 			return nil
 		}, want: []string{"content buffer edited", "state buffer"}},
 		{name: "a document edited back to what is stored, and saved", made: wsWriteRig.buffer, write: func(r wsWriteRig, uuids []string) []string {
+			r.edit(uuids[0])
 			doc, err := r.sp.Documents.LoadByUUID(uuids[0])
 			if err != nil {
 				r.t.Fatal(err)
 			}
-			r.edit(uuids[0], "kitchen units", string(doc.Body()))
+			r.edit(uuids[0], "kitchen units")
 			r.heard(r.dial(), uuids, 1)
+			// The frame says what holds when it is sent: let the edit be told
+			// before it is taken back.
+			time.Sleep(100 * time.Millisecond)
+			r.edit(uuids[0], string(doc.Body()))
 			if err := r.sp.Editor.Flush(uuids[0]); err != nil {
 				r.t.Fatal(err)
 			}
 			return nil
-		}, want: []string{"content buffer edited", "state buffer"}},
+		}, want: []string{"content buffer edited", "content buffer"}},
 		{name: "a document flushed that owes no save", made: wsWriteRig.buffer, write: func(r wsWriteRig, uuids []string) []string {
 			if err := r.sp.Editor.Open(uuids[0]); err != nil {
 				r.t.Fatal(err)

@@ -200,7 +200,7 @@ func (s *NotebookService) written(ms store.MetaStorable, uuid string, storedMeta
 // metaChanged reports whether after differs from before beyond the keys the
 // store stamps on a content write.
 func (s *NotebookService) metaChanged(before, after map[string]string) bool {
-	stamped := func(k string) bool { return k == "version" || k == "modified" }
+	stamped := func(k string) bool { return k == "version" || k == "modified" || k == store.MetaKeyContentHash }
 	for k, v := range after {
 		if !stamped(k) && before[k] != v {
 			return true

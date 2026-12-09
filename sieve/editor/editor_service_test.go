@@ -425,10 +425,12 @@ func TestEditorService_AnnouncesTheSaveAfterDebounce(t *testing.T) {
 	doc.SetBody([]byte("original"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
+	// Opening writes the document as the shadow serialises it: what is heard
+	// from here is what follows the open.
+	_ = es.Open(uuid)
 	saves := newRecordingSaves()
 	ds.SetEvents(saves)
 
-	_ = es.Open(uuid)
 	es.UpdateMarkdown(uuid, "updated content")
 
 	got := saves.await(t, 2*time.Second)
@@ -454,10 +456,12 @@ func TestEditorService_ARefusedSaveAnnouncesNothing(t *testing.T) {
 	doc.SetBody([]byte("content worth keeping"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
+	// Opening writes the document as the shadow serialises it: what is heard
+	// from here is what follows the open.
+	_ = es.Open(uuid)
 	saves := newRecordingSaves()
 	ds.SetEvents(saves)
 
-	_ = es.Open(uuid)
 	es.UpdateMarkdown(uuid, "   ")
 	if err := es.Flush(uuid); err != nil {
 		t.Fatalf("Flush: %v", err)
@@ -527,10 +531,12 @@ func TestEditorService_AnnouncesTheSaveAfterDirectFlush(t *testing.T) {
 	doc.SetBody([]byte("original"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
+	// Opening writes the document as the shadow serialises it: what is heard
+	// from here is what follows the open.
+	_ = es.Open(uuid)
 	saves := newRecordingSaves()
 	ds.SetEvents(saves)
 
-	_ = es.Open(uuid)
 	es.UpdateMarkdown(uuid, "updated content")
 
 	if err := es.Flush(uuid); err != nil {
@@ -543,24 +549,28 @@ func TestEditorService_AnnouncesTheSaveAfterDirectFlush(t *testing.T) {
 	}
 }
 
-// A document owes a save from its first edit until a save writes what it holds,
-// and says so: edited once when it starts owing, however many edits follow, and
-// saved when the save lands, also when the store found nothing to write. A save
-// that is not written leaves it owing, and a flush of a document that owes
-// nothing tells nobody.
+// A document owes a save exactly while it holds content the store does not,
+// and says so each time that changes: when an edit makes it so, however many
+// edits follow, when edits are taken back, and when a save lands. A save that
+// is not written leaves it owing, and a flush of a document that owes nothing
+// tells nobody.
 func TestEditorService_ADocumentSaysWhenItOwesASave(t *testing.T) {
 	// stored stands in an edit for the document's body as the store holds it.
 	const stored = "\x00stored"
 	for _, tc := range []struct {
-		name      string
-		edits     []string
-		wantOwing bool
-		wantSaved bool
+		name  string
+		edits []string
+		// wantEdited is whether the edits leave a save owed, and wantTold how
+		// often the document said that changed.
+		wantEdited bool
+		wantTold   int
+		wantOwing  bool
+		wantSaved  bool
 	}{
-		{"edits that are written", []string{"first", "second"}, false, true},
-		{"an edit the store finds nothing to write for", []string{"first", stored}, false, true},
-		{"an edit whose save is refused", []string{"   "}, true, false},
-		{"no edit at all", nil, false, false},
+		{"edits that are written", []string{"first", "second"}, true, 1, false, true},
+		{"an edit taken back", []string{"first", stored}, false, 2, false, false},
+		{"an edit whose save is refused", []string{"   "}, true, 1, true, false},
+		{"no edit at all", nil, false, 0, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ds, st := newTestDocumentService(t)
@@ -569,18 +579,15 @@ func TestEditorService_ADocumentSaysWhenItOwesASave(t *testing.T) {
 			doc.SetBody([]byte("original"))
 			doc, _ = ds.Save(doc)
 			uuid := doc.UUID()
+			// Opening writes the document as the shadow serialises it, its blocks'
+			// ids with it: what follows starts from what the store then holds.
 			_ = es.Open(uuid)
-			// The shadow writes its blocks' ids on its first save: what follows starts
-			// from a document the store holds as the shadow serialises it.
-			if err := es.Flush(uuid); err != nil {
-				t.Fatalf("Flush: %v", err)
-			}
 			doc, _ = ds.LoadByUUID(uuid)
 			saves := newRecordingSaves()
 			ds.SetEvents(saves)
 			es.SetContainerEvents(saves)
 			if es.OwesSave(uuid) {
-				t.Fatal("a document just opened and saved owes a save")
+				t.Fatal("a document just opened owes a save")
 			}
 
 			for _, edit := range tc.edits {
@@ -589,20 +596,19 @@ func TestEditorService_ADocumentSaysWhenItOwesASave(t *testing.T) {
 				}
 				es.UpdateMarkdown(uuid, edit)
 			}
-			if got, want := es.OwesSave(uuid), len(tc.edits) > 0; got != want {
-				t.Errorf("after its edits the document owes a save: %v, want %v", got, want)
+			if got := es.OwesSave(uuid); got != tc.wantEdited {
+				t.Errorf("after its edits the document owes a save: %v, want %v", got, tc.wantEdited)
 			}
-			if got, want := slices.Contains(es.Owing(), uuid), len(tc.edits) > 0; got != want {
-				t.Errorf("the document is among those owing: %v, want %v", got, want)
+			if got := slices.Contains(es.Owing(), uuid); got != tc.wantEdited {
+				t.Errorf("the document is among those owing: %v, want %v", got, tc.wantEdited)
 			}
-			if len(tc.edits) > 0 {
-				deadline := time.Now().Add(time.Second)
-				for saves.edits(uuid) == 0 && time.Now().Before(deadline) {
-					time.Sleep(time.Millisecond)
-				}
+			deadline := time.Now().Add(time.Second)
+			for saves.edits(uuid) < tc.wantTold && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
 			}
-			if got, want := saves.edits(uuid), min(len(tc.edits), 1); got != want {
-				t.Errorf("heard edited %d times, want %d", got, want)
+			time.Sleep(20 * time.Millisecond)
+			if got := saves.edits(uuid); got != tc.wantTold {
+				t.Errorf("heard whether a save is owed change %d times, want %d", got, tc.wantTold)
 			}
 
 			if err := es.Flush(uuid); err != nil {
@@ -610,6 +616,13 @@ func TestEditorService_ADocumentSaysWhenItOwesASave(t *testing.T) {
 			}
 			if got := es.OwesSave(uuid); got != tc.wantOwing {
 				t.Errorf("after the flush the document owes a save: %v, want %v", got, tc.wantOwing)
+			}
+			// The hash the store stamped is of the very bytes it holds: the ones
+			// the shadow handed it, which is what the shadow's own hash is of.
+			if flushed, err := ds.LoadByUUID(uuid); err != nil {
+				t.Fatal(err)
+			} else if got, want := flushed.Meta().ContentHash(), domain.HashContent(flushed.Body()); got != want {
+				t.Errorf("the stored content hash is %q, the hash of the stored body %q", got, want)
 			}
 			select {
 			case <-saves.facts:

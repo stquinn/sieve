@@ -150,7 +150,7 @@ func TestShadowDocument_OwesASaveUntilOneIsWritten(t *testing.T) {
 			// Markdown mode: what the document holds is the text it was last given.
 			shadow.rawAuthoritative = true
 			heard := 0
-			shadow.SetOnOwed(func() { heard++ })
+			shadow.SetOnOwedChanged(func() { heard++ })
 			if shadow.OwesSave() {
 				t.Fatal("a document nobody changed owes a save")
 			}
@@ -170,16 +170,50 @@ func TestShadowDocument_OwesASaveUntilOneIsWritten(t *testing.T) {
 			if tc.during != nil {
 				tc.during(shadow)
 			}
-			settled, reopened := shadow.EndSave(ticket, tc.written)
+			var settled, reopened bool
+			if tc.written {
+				settled = shadow.SaveWritten(ticket, domain.HashContent([]byte(ticket.Content)))
+			} else {
+				reopened = shadow.SaveNotWritten(ticket)
+			}
 			if settled != tc.wantSettled || reopened != tc.wantReopened {
-				t.Errorf("EndSave = settled %v, reopened %v; want %v, %v", settled, reopened, tc.wantSettled, tc.wantReopened)
+				t.Errorf("the save ended settled %v, reopened %v; want %v, %v", settled, reopened, tc.wantSettled, tc.wantReopened)
 			}
 			if got := shadow.OwesSave(); got != tc.wantOwing {
 				t.Errorf("after the save the document owes one: %v, want %v", got, tc.wantOwing)
 			}
 			if heard != tc.wantHeard {
-				t.Errorf("heard the document start owing %d times, want %d", heard, tc.wantHeard)
+				t.Errorf("heard whether the document owes a save change %d times, want %d", heard, tc.wantHeard)
 			}
 		})
+	}
+}
+
+// Whether a save is owed is the hash of what the document would write against
+// the hash of what is stored, and nothing of how the document came to hold it.
+func TestShadowDocument_OwesASaveExactlyWhileItsContentIsNotWhatIsStored(t *testing.T) {
+	shadow := NewShadow("test-uuid", "", NewDocumentCodec(GlobalRegistry()), time.Hour, func() {})
+	t.Cleanup(shadow.StopDebounce)
+	shadow.rawAuthoritative = true
+	heard := 0
+	shadow.SetOnOwedChanged(func() { heard++ })
+
+	for _, step := range []struct {
+		name      string
+		act       func()
+		wantOwing bool
+		wantHeard int
+	}{
+		{"the store is said to hold other content", func() { shadow.StoredAs(domain.HashContent([]byte("stored"))) }, true, 1},
+		{"the document is given what is stored", func() { shadow.SetMarkdown("stored") }, false, 2},
+		{"it is given what it holds again", func() { shadow.SetMarkdown("stored") }, false, 2},
+		{"it is edited", func() { shadow.SetMarkdown("stored, and more") }, true, 3},
+		{"it is edited again", func() { shadow.SetMarkdown("stored, and more still") }, true, 3},
+		{"the edits are taken back", func() { shadow.SetMarkdown("stored") }, false, 4},
+	} {
+		step.act()
+		if got := shadow.OwesSave(); got != step.wantOwing || heard != step.wantHeard {
+			t.Errorf("%s: owes a save %v, heard %d times; want %v, %d", step.name, got, heard, step.wantOwing, step.wantHeard)
+		}
 	}
 }

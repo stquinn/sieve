@@ -1,5 +1,10 @@
 package store
 
+import (
+	"crypto/sha256"
+	"encoding/hex"
+)
+
 // The .meta type values. A type is what a directory in the store holds; it says
 // nothing about where that directory lives. It is a label of its owner's
 // choosing, in lower-case letters, digits and hyphens: these are the ones in
@@ -17,6 +22,19 @@ const (
 // The Store persists it. A store may lay a TypeBlock storable out by it; no
 // caller depends on where.
 const MetaKeyKind = "kind"
+
+// MetaKeyContentHash is the metadata key of a MetaStorable's content hash:
+// HashContent of the body the Store holds for it. The Store stamps it beside
+// the version on every write of the body and answers it on every load, so a
+// caller holding content can ask whether it is what is stored without reading
+// the body. A caller never sets it.
+const MetaKeyContentHash = "content_hash"
+
+// HashContent is the content hash of body: the hex SHA-256 of its bytes.
+func HashContent(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
 
 // Storable is the base contract for anything the Store can persist. It is a
 // pure value object — no logic, no path awareness, no knowledge of how or

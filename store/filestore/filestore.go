@@ -326,10 +326,14 @@ func (fs *FileStore) SaveMeta(s store.MetaStorable) (store.MetaStorable, error) 
 	// Read current .meta to preserve names and other non-map fields.
 	existingDM, _ := readMetaJSONFromPath(fs.metaPath(ms.category, path))
 
+	// The content hash is stamped by a write of the body and by nothing else:
+	// what the .meta holds of it stays as it is.
 	newDM := mapToDocMeta(ms.meta)
 	newDM.Type = ms.contentType
+	newDM.ContentHash = ""
 	if existingDM != nil {
 		newDM.Names = existingDM.Names
+		newDM.ContentHash = existingDM.ContentHash
 	}
 
 	if err := writeMetaJSONToPath(fs.metaPath(ms.Category(), path), newDM); err != nil {
@@ -419,6 +423,7 @@ func (fs *FileStore) loadAt(cat store.Category, key string) (store.Storable, err
 	}
 
 	body, _ := os.ReadFile(fs.contentPath(cat, key, dm.UUID, dm.Type))
+	dm.ContentHash = store.HashContent(body)
 	versions := fs.loadVersions(dm.UUID, dm.Type, cat, key)
 	owns := fs.scanDocAssets(cat, key, dm.UUID, dm.Type)
 
@@ -870,6 +875,7 @@ func (fs *FileStore) createContent(cat store.Category, key, contentType string, 
 
 	dm := mapToDocMeta(meta)
 	dm.Type = contentType
+	dm.ContentHash = store.HashContent(body)
 	dm.Names = []nameEntry{{Name: filepath.Base(key), From: meta["created"]}}
 
 	dir := fs.docDir(cat, key)
@@ -948,9 +954,18 @@ func (fs *FileStore) saveContent(s *fileMetaStorable) (store.Storable, error) {
 	path := s.path
 	key := s.key
 
+	// The hash is of the body being saved, whatever the storable was handed.
+	s.meta = cloneMeta(s.meta)
+	s.meta[store.MetaKeyContentHash] = store.HashContent(s.body)
+
 	onDisk, err := fs.Load(s.category, path)
 	if err == nil && onDisk != nil {
 		onDiskSaved, ok := onDisk.(*fileMetaStorable)
+		// Equal bodies have equal hashes, whatever either .meta was stamped with.
+		if ok && bytes.Equal(s.body, onDiskSaved.body) {
+			onDiskSaved.meta = cloneMeta(onDiskSaved.meta)
+			onDiskSaved.meta[store.MetaKeyContentHash] = s.meta[store.MetaKeyContentHash]
+		}
 		if ok && bytes.Equal(s.body, onDiskSaved.body) && reflect.DeepEqual(s.meta, onDiskSaved.meta) {
 			logger.Info("No change", "key", key)
 			return s, nil

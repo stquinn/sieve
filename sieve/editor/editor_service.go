@@ -620,8 +620,9 @@ func (es *EditorService) load(uuid string) (session, error) {
 }
 
 // openDocument is the session doc opens as under uuid for editing: a shadow over
-// its body, whose block ids an identity migration upgraded on load are written
-// at once.
+// its body. A shadow that would write other bytes than the store holds, because
+// an identity migration upgraded its block ids on load or because the body does
+// not read back as it was written, is written at once.
 func (es *EditorService) openDocument(uuid string, doc domain.Document) (session, error) {
 	// Declare shadow before the closure so the closure can capture the variable.
 	var shadow *block.ShadowDocument
@@ -630,15 +631,18 @@ func (es *EditorService) openDocument(uuid string, doc domain.Document) (session
 	})
 	// The shadow calls this locked, and whoever hears it asks the shadow whether
 	// a save is owed: the telling leaves the lock first.
-	shadow.SetOnOwed(func() { go es.tellChanged(uuid, domain.ChangeContent) })
+	shadow.StoredAs(doc.Meta().ContentHash())
+	shadow.SetOnOwedChanged(func() { go es.tellChanged(uuid, domain.ChangeContent) })
 
 	// A document whose block ids were just upgraded owes disk a rewrite NOW, not
 	// whenever the autosave next fires: until it lands, a reopen would mint
 	// different ids, so any address taken from this document — including a block
-	// id captured by a dispatched job — would stop resolving.
-	if shadow.MigratedOnLoad() {
-		if err := es.flushShadow(shadow, "identity-migration"); err != nil {
-			logger.Warn("editor: identity migration failed to persist", "uuid", uuid, "err", err)
+	// id captured by a dispatched job — would stop resolving. Any other
+	// difference from the stored bytes is written with it, so that a document
+	// nobody has edited opens owing nothing.
+	if shadow.MigratedOnLoad() || shadow.OwesSave() {
+		if err := es.flushShadow(shadow, "open"); err != nil {
+			logger.Warn("editor: a document read differently from how it is stored failed to persist", "uuid", uuid, "err", err)
 		}
 	}
 
@@ -1239,7 +1243,7 @@ func (es *EditorService) flushShadow(shadow *block.ShadowDocument, source string
 		// A save that writes nothing leaves the shadow owing what it owed. Nobody
 		// was told otherwise unless they asked while it was being written.
 		unwritten := func() {
-			if _, reopened := shadow.EndSave(ticket, false); reopened {
+			if shadow.SaveNotWritten(ticket) {
 				es.tellChanged(shadow.UUID, domain.ChangeContent)
 			}
 		}
@@ -1269,7 +1273,7 @@ func (es *EditorService) flushShadow(shadow *block.ShadowDocument, source string
 		}
 		// DocumentService tells a save that moved the version. One the store
 		// found nothing to write for is told here, when it settles what was owed.
-		if settled, _ := shadow.EndSave(ticket, true); settled && saved.Meta().Version() == was {
+		if shadow.SaveWritten(ticket, saved.Meta().ContentHash()) && saved.Meta().Version() == was {
 			es.tellChanged(shadow.UUID, domain.ChangeState)
 		}
 		logger.Info("editor: saved", "uuid", shadow.UUID, "source", source, "bytes", len(merged), "version", saved.Meta().Version())
