@@ -1467,7 +1467,11 @@ var datedHolders = []struct {
 		block.RegisterProcessor(answeringHost{&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"}}})
 		uuid := openNewDocument(t, es, ds)
 		host := domain.NewSieveBlock("mock-ask", "", map[string]interface{}{"status": block.BlockStatusComplete})
-		host.SetElements(block.AnswerAttr, domain.Elements{el})
+		// Created COMPLETE, as the block at the top of a document is: a block created PENDING has its
+		// job dispatched, and that run would race the state closeWith leaves.
+		settled := el.Clone()
+		settled.Attrs["status"] = block.BlockStatusComplete
+		host.SetElements(block.AnswerAttr, domain.Elements{settled})
 		id, _, err := es.CreateBlock(uuid, host.Kind, host.Attrs, block.AppendIndex)
 		if err != nil {
 			t.Fatalf("CreateBlock: %v", err)
