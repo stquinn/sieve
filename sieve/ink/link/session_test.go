@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 )
 
 var testKey = Key{'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'}
@@ -88,8 +88,8 @@ func (r *recorder) Live(note, page ID) {
 	r.livePages = append(r.livePages, page)
 }
 
-// harness runs sessions against one companion over loopback sockets, which have a little room in
-// them as a real link has, so neither side's write waits for the other to read.
+// harness runs sessions against one companion over in-memory links. A harness is built inside a
+// synctest bubble.
 type harness struct {
 	t         *testing.T
 	companion *ScriptedCompanion
@@ -191,22 +191,79 @@ func newHarness(t *testing.T, records []Record) *harness {
 		replicas: &countingReplicas{MemoryReplicas: NewMemoryReplicas()}}
 }
 
-func (h *harness) pair() (ours, theirs net.Conn) {
-	h.t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		h.t.Fatal(err)
+// memoryLink is one end of an in-memory byte stream. Each direction holds what is written to it
+// until it is read, as a radio link's buffers do, so a write never waits for the other end to read;
+// everything that waits in it waits on a sync.Cond, so it runs inside a synctest bubble. Closing an
+// end fails its own reads and writes, and the other end reads what was written before, then io.EOF.
+type memoryLink struct{ in, out *memoryStream }
+
+// newMemoryLinks are the two ends of a new in-memory link.
+func newMemoryLinks() (ours, theirs *memoryLink) {
+	toCompanion, toSieve := newMemoryStream(), newMemoryStream()
+	return &memoryLink{in: toSieve, out: toCompanion}, &memoryLink{in: toCompanion, out: toSieve}
+}
+
+func (l *memoryLink) Read(p []byte) (int, error)  { return l.in.read(p) }
+func (l *memoryLink) Write(p []byte) (int, error) { return l.out.write(p) }
+
+func (l *memoryLink) Close() error {
+	l.in.end(true)
+	l.out.end(false)
+	return nil
+}
+
+// memoryStream is one direction of a memoryLink: the bytes written and not yet read.
+type memoryStream struct {
+	mu                     sync.Mutex
+	ready                  *sync.Cond
+	buf                    []byte
+	readerGone, writerGone bool
+}
+
+func newMemoryStream() *memoryStream {
+	s := &memoryStream{}
+	s.ready = sync.NewCond(&s.mu)
+	return s
+}
+
+func (s *memoryStream) write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readerGone || s.writerGone {
+		return 0, io.ErrClosedPipe
 	}
-	defer listener.Close()
-	ours, err = net.Dial("tcp", listener.Addr().String())
-	if err != nil {
-		h.t.Fatal(err)
+	s.buf = append(s.buf, p...)
+	s.ready.Broadcast()
+	return len(p), nil
+}
+
+func (s *memoryStream) read(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for len(s.buf) == 0 && !s.readerGone && !s.writerGone {
+		s.ready.Wait()
 	}
-	theirs, err = listener.Accept()
-	if err != nil {
-		h.t.Fatal(err)
+	switch {
+	case s.readerGone:
+		return 0, io.ErrClosedPipe
+	case len(s.buf) == 0:
+		return 0, io.EOF
 	}
-	return ours, theirs
+	n := copy(p, s.buf)
+	s.buf = s.buf[n:]
+	return n, nil
+}
+
+// end closes the reading end of the stream when reader, otherwise its writing end.
+func (s *memoryStream) end(reader bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if reader {
+		s.readerGone, s.buf = true, nil
+	} else {
+		s.writerGone = true
+	}
+	s.ready.Broadcast()
 }
 
 // run runs one session with key and p to its end and returns its error.
@@ -220,8 +277,8 @@ func (h *harness) run(key Key, p Plan) error {
 
 // start runs a session with key and p, heard by obs, until it ends on the error sent on ended or
 // link is closed.
-func (h *harness) start(key Key, p Plan, obs *recorder) (s *Session, ended <-chan error, link net.Conn) {
-	ours, theirs := h.pair()
+func (h *harness) start(key Key, p Plan, obs *recorder) (s *Session, ended <-chan error, link io.Closer) {
+	ours, theirs := newMemoryLinks()
 	go func() {
 		_ = h.companion.Serve(theirs)
 		theirs.Close()
@@ -232,25 +289,27 @@ func (h *harness) start(key Key, p Plan, obs *recorder) (s *Session, ended <-cha
 	return s, done, ours
 }
 
-// end is the error the session ended on.
+// end is the error the session ended on, once the bubble has settled.
 func (h *harness) end(ended <-chan error) error {
 	h.t.Helper()
+	synctest.Wait()
 	select {
 	case err := <-ended:
 		return err
-	case <-time.After(5 * time.Second):
+	default:
 		h.t.Fatal("the session did not finish")
 		return nil
 	}
 }
 
-// answer is the answer that came on answer.
+// answer is the answer that came on answer, once the bubble has settled.
 func (h *harness) answer(answer <-chan error) error {
 	h.t.Helper()
+	synctest.Wait()
 	select {
 	case err := <-answer:
 		return err
-	case <-time.After(5 * time.Second):
+	default:
 		h.t.Fatal("no answer came")
 		return nil
 	}
@@ -258,87 +317,91 @@ func (h *harness) answer(answer <-chan error) error {
 
 func (h *harness) held() *MemoryReplica { return h.replicas.Replica(vectorNote) }
 
+// opens is every OPEN's haveSeq since it was last asked, once the bubble has settled; it fails the
+// test unless there are n.
 func (h *harness) opens(n int) []uint32 {
 	h.t.Helper()
-	out := make([]uint32, n)
-	for i := range out {
-		select {
-		case out[i] = <-h.companion.Opens:
-		case <-time.After(time.Second):
-			h.t.Fatalf("OPEN %d did not come", i+1)
-		}
+	synctest.Wait()
+	var out []uint32
+	for len(h.companion.Opens) > 0 {
+		out = append(out, <-h.companion.Opens)
 	}
-	select {
-	case extra := <-h.companion.Opens:
-		h.t.Errorf("an OPEN beyond %v, from %d", out, extra)
-	default:
+	if len(out) != n {
+		h.t.Fatalf("OPENs asked from %v, want %d of them", out, n)
 	}
 	return out
 }
 
 func TestCatchUpResumesFromTheCursor(t *testing.T) {
-	h := newHarness(t, vectorRecords[:2])
-	if err := h.run(testKey, Plan{CatchUp: true}); err != nil {
-		t.Fatalf("first session: %v", err)
-	}
-	h.companion.SetRecords(vectorRecords)
-	if err := h.run(testKey, Plan{CatchUp: true}); err != nil {
-		t.Fatalf("second session: %v", err)
-	}
-	if have := h.opens(2); have[0] != 0 || have[1] != 2 {
-		t.Errorf("OPENs asked from %v, want 0 then 2", have)
-	}
-	if got := h.held().Cursor().Seq; got != uint32(len(vectorRecords)) {
-		t.Errorf("held %d", got)
-	}
-	h.replicas.takeOpened()
-	if err := h.run(testKey, Plan{CatchUp: true}); err != nil {
-		t.Fatalf("third session: %v", err)
-	}
-	h.opens(0)
-	if n := h.replicas.takeOpened(); n != 0 {
-		t.Errorf("a note known to be held to its head opened %d replicas", n)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, vectorRecords[:2])
+		if err := h.run(testKey, Plan{CatchUp: true}); err != nil {
+			t.Fatalf("first session: %v", err)
+		}
+		h.companion.SetRecords(vectorRecords)
+		if err := h.run(testKey, Plan{CatchUp: true}); err != nil {
+			t.Fatalf("second session: %v", err)
+		}
+		if have := h.opens(2); have[0] != 0 || have[1] != 2 {
+			t.Errorf("OPENs asked from %v, want 0 then 2", have)
+		}
+		if got := h.held().Cursor().Seq; got != uint32(len(vectorRecords)) {
+			t.Errorf("held %d", got)
+		}
+		h.replicas.takeOpened()
+		if err := h.run(testKey, Plan{CatchUp: true}); err != nil {
+			t.Fatalf("third session: %v", err)
+		}
+		h.opens(0)
+		if n := h.replicas.takeOpened(); n != 0 {
+			t.Errorf("a note known to be held to its head opened %d replicas", n)
+		}
+	})
 }
 
 // Each HEAD begins its note's catch-up at the head it names, and its DONE settles the replica
 // holding every record before the observer hears it done.
 func TestAHeadBeginsTheCatchUpThatItsDoneSettles(t *testing.T) {
-	h := newHarness(t, vectorRecords[:2])
-	if err := h.run(testKey, Plan{CatchUp: true}); err != nil {
-		t.Fatal(err)
-	}
-	h.companion.SetRecords(vectorRecords)
-	h.obs = newRecorder()
-	_, ended, link := h.start(testKey, Plan{CatchUp: true}, h.obs)
-	defer link.Close()
-	all := uint32(len(vectorRecords))
-	if seq := <-h.obs.done; seq != all {
-		t.Errorf("done at %d", seq)
-	}
-	settled := h.replicas.takeTrace()
-	if err := h.end(ended); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"begin 2 at 0", "settle at 2", fmt.Sprintf("begin %d at 2", all), fmt.Sprintf("settle at %d", all)}
-	if !slices.Equal(settled, want) {
-		t.Errorf("traced %v by the second DONE, want %v", settled, want)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, vectorRecords[:2])
+		if err := h.run(testKey, Plan{CatchUp: true}); err != nil {
+			t.Fatal(err)
+		}
+		h.companion.SetRecords(vectorRecords)
+		h.obs = newRecorder()
+		_, ended, link := h.start(testKey, Plan{CatchUp: true}, h.obs)
+		defer link.Close()
+		all := uint32(len(vectorRecords))
+		if seq := <-h.obs.done; seq != all {
+			t.Errorf("done at %d", seq)
+		}
+		settled := h.replicas.takeTrace()
+		if err := h.end(ended); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"begin 2 at 0", "settle at 2", fmt.Sprintf("begin %d at 2", all), fmt.Sprintf("settle at %d", all)}
+		if !slices.Equal(settled, want) {
+			t.Errorf("traced %v by the second DONE, want %v", settled, want)
+		}
+	})
 }
 
 func TestAcksAreSentForWhatIsHeld(t *testing.T) {
-	h := newHarness(t, vectorRecords)
-	if err := h.run(testKey, Plan{CatchUp: true}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case seq := <-h.companion.Acks:
-		if seq != uint32(len(vectorRecords)) {
-			t.Errorf("acked %d", seq)
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, vectorRecords)
+		if err := h.run(testKey, Plan{CatchUp: true}); err != nil {
+			t.Fatal(err)
 		}
-	case <-time.After(time.Second):
-		t.Error("no ACK")
-	}
+		synctest.Wait()
+		select {
+		case seq := <-h.companion.Acks:
+			if seq != uint32(len(vectorRecords)) {
+				t.Errorf("acked %d", seq)
+			}
+		default:
+			t.Error("no ACK")
+		}
+	})
 }
 
 func TestAReplicaTheCompanionDisownsIsRewoundToNothingAndAskedForAgain(t *testing.T) {
@@ -351,28 +414,30 @@ func TestAReplicaTheCompanionDisownsIsRewoundToNothingAndAskedForAgain(t *testin
 		{"REFUSE ahead", func(c *ScriptedCompanion) { c.RefuseAhead = true }, 2},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			h := newHarness(t, vectorRecords[:2])
-			if err := h.run(testKey, Plan{CatchUp: true}); err != nil {
-				t.Fatal(err)
-			}
-			h.opens(1)
-			h.companion.SetRecords(vectorRecords)
-			c.setup(h.companion)
-			if err := h.run(testKey, Plan{CatchUp: true}); err != nil {
-				t.Fatal(err)
-			}
-			if have := h.opens(2); have[0] != 2 || have[1] != 0 {
-				t.Errorf("OPENs asked from %v, want 2 then 0", have)
-			}
-			if aside := h.held().Aside(); len(aside) != 1 || len(aside[0]) != c.aside {
-				t.Errorf("set aside %v", aside)
-			}
-			if heard := h.obs.heardRewound(); !slices.Equal(heard, []string{fmt.Sprintf("%x to 0", vectorNote[0])}) {
-				t.Errorf("the observer heard %v rewound, want the note to 0 once", heard)
-			}
-			if got := h.held().Cursor().Seq; got != uint32(len(vectorRecords)) {
-				t.Errorf("held %d", got)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				h := newHarness(t, vectorRecords[:2])
+				if err := h.run(testKey, Plan{CatchUp: true}); err != nil {
+					t.Fatal(err)
+				}
+				h.opens(1)
+				h.companion.SetRecords(vectorRecords)
+				c.setup(h.companion)
+				if err := h.run(testKey, Plan{CatchUp: true}); err != nil {
+					t.Fatal(err)
+				}
+				if have := h.opens(2); have[0] != 2 || have[1] != 0 {
+					t.Errorf("OPENs asked from %v, want 2 then 0", have)
+				}
+				if aside := h.held().Aside(); len(aside) != 1 || len(aside[0]) != c.aside {
+					t.Errorf("set aside %v", aside)
+				}
+				if heard := h.obs.heardRewound(); !slices.Equal(heard, []string{fmt.Sprintf("%x to 0", vectorNote[0])}) {
+					t.Errorf("the observer heard %v rewound, want the note to 0 once", heard)
+				}
+				if got := h.held().Cursor().Seq; got != uint32(len(vectorRecords)) {
+					t.Errorf("held %d", got)
+				}
+			})
 		})
 	}
 }
@@ -399,71 +464,77 @@ func TestARewoundReplicaIsOpenedAgainFromItsCursorAndTheLinkKept(t *testing.T) {
 		{"a rewind and an OPEN elsewhere with records in flight", 0, 3, true, 1, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			h := newHarness(t, vectorRecords)
-			h.replicas.damageAt, h.replicas.rewindTo = c.damageAt, c.rewindTo
-			obs := newRecorder()
-			sessions := make(chan *Session, 1)
-			elsewhere := c.elsewhere
-			obs.onCommit = func(rec Record) {
-				if elsewhere == 0 || rec.Seq != elsewhere {
-					return
-				}
-				elsewhere = 0
-				s := <-sessions
-				done := make(chan error, 1)
-				go func() {
-					err := h.held().Rewind(c.rewindTo)
-					if err == nil && c.reopen {
-						err = s.Reopen(vectorNote)
+			synctest.Test(t, func(t *testing.T) {
+				h := newHarness(t, vectorRecords)
+				h.replicas.damageAt, h.replicas.rewindTo = c.damageAt, c.rewindTo
+				obs := newRecorder()
+				sessions := make(chan *Session, 1)
+				elsewhere := c.elsewhere
+				obs.onCommit = func(rec Record) {
+					if elsewhere == 0 || rec.Seq != elsewhere {
+						return
 					}
-					done <- err
-				}()
-				if err := <-done; err != nil {
-					t.Error(err)
+					elsewhere = 0
+					s := <-sessions
+					done := make(chan error, 1)
+					go func() {
+						err := h.held().Rewind(c.rewindTo)
+						if err == nil && c.reopen {
+							err = s.Reopen(vectorNote)
+						}
+						done <- err
+					}()
+					if err := <-done; err != nil {
+						t.Error(err)
+					}
 				}
-			}
-			started, ended, link := h.start(testKey, Plan{CatchUp: true}, obs)
-			sessions <- started
-			defer link.Close()
-			if err := h.end(ended); err != nil {
-				t.Fatalf("the link was dropped: %v", err)
-			}
-			if have := h.opens(2); have[0] != 0 || have[1] != c.rewindTo {
-				t.Errorf("OPENs asked from %v, want 0 then %d", have, c.rewindTo)
-			}
-			if got := h.held().Records(); uint32(len(got)) != all || h.held().Cursor().Seq != all {
-				t.Errorf("held %d records at %d", len(got), h.held().Cursor().Seq)
-			}
-			if aside := h.held().Aside(); len(aside) != 1 {
-				t.Errorf("kept %d logs aside", len(aside))
-			}
-			if heard := obs.heardRewound(); !slices.Equal(heard, c.heard) {
-				t.Errorf("the observer heard %v rewound, want %v", heard, c.heard)
-			}
+				started, ended, link := h.start(testKey, Plan{CatchUp: true}, obs)
+				sessions <- started
+				defer link.Close()
+				if err := h.end(ended); err != nil {
+					t.Fatalf("the link was dropped: %v", err)
+				}
+				if have := h.opens(2); have[0] != 0 || have[1] != c.rewindTo {
+					t.Errorf("OPENs asked from %v, want 0 then %d", have, c.rewindTo)
+				}
+				if got := h.held().Records(); uint32(len(got)) != all || h.held().Cursor().Seq != all {
+					t.Errorf("held %d records at %d", len(got), h.held().Cursor().Seq)
+				}
+				if aside := h.held().Aside(); len(aside) != 1 {
+					t.Errorf("kept %d logs aside", len(aside))
+				}
+				if heard := obs.heardRewound(); !slices.Equal(heard, c.heard) {
+					t.Errorf("the observer heard %v rewound, want %v", heard, c.heard)
+				}
+			})
 		})
 	}
 }
 
 func TestOpAndDoneBeforeTheHeadAreIgnored(t *testing.T) {
-	h := newHarness(t, vectorRecords)
-	h.companion.StaleBeforeHead = true
-	if err := h.run(testKey, Plan{CatchUp: true}); err != nil {
-		t.Fatal(err)
-	}
-	if got := h.held().Cursor().Seq; got != uint32(len(vectorRecords)) {
-		t.Errorf("held %d", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, vectorRecords)
+		h.companion.StaleBeforeHead = true
+		if err := h.run(testKey, Plan{CatchUp: true}); err != nil {
+			t.Fatal(err)
+		}
+		if got := h.held().Cursor().Seq; got != uint32(len(vectorRecords)) {
+			t.Errorf("held %d", got)
+		}
+	})
 }
 
 func TestAGapDropsTheLinkAndKeepsTheContiguousRecords(t *testing.T) {
-	h := newHarness(t, vectorRecords)
-	h.companion.GapAt = 3
-	if err := h.run(testKey, Plan{CatchUp: true}); err == nil {
-		t.Fatal("a gap was accepted")
-	}
-	if got := h.held().Cursor().Seq; got != 2 {
-		t.Errorf("held %d", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, vectorRecords)
+		h.companion.GapAt = 3
+		if err := h.run(testKey, Plan{CatchUp: true}); err == nil {
+			t.Fatal("a gap was accepted")
+		}
+		if got := h.held().Cursor().Seq; got != 2 {
+			t.Errorf("held %d", got)
+		}
+	})
 }
 
 // A record of an op this Sieve does not know parks its note: nothing of it from there is taken or
@@ -480,39 +551,41 @@ func TestARecordOfAnUnknownOpParksItsNoteAndKeepsTheLink(t *testing.T) {
 		{"the last note queued", ID{0xff, 15: 1}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			h := newHarness(t, vectorRecords)
-			other := ID{0xff, 15: 1}
-			h.companion.SetNote(other, vectorRecords)
-			if c.parked == vectorNote {
-				h.companion.SetRecords(later)
-			} else {
-				h.companion.SetNote(other, later)
-			}
-			if err := h.run(testKey, Plan{CatchUp: true}); err != nil {
-				t.Fatalf("the link was dropped: %v", err)
-			}
-			good := vectorNote
-			if c.parked == vectorNote {
-				good = other
-			}
-			if parked, held := h.replicas.Replica(c.parked).Cursor().Seq, h.replicas.Replica(good).Cursor(); parked != 2 || held != chainOf(t, vectorRecords) {
-				t.Errorf("held the parked note to %d and the other to %d", parked, held.Seq)
-			}
-			want := []string{fmt.Sprintf("%x at 3, op(24)", c.parked[0])}
-			h.obs.mu.Lock()
-			parked, rewound := h.obs.parked, h.obs.rewound
-			h.obs.mu.Unlock()
-			if !slices.Equal(parked, want) || len(rewound) != 0 {
-				t.Errorf("heard %v parked and %v rewound, want %v parked", parked, rewound, want)
-			}
-			if len(h.obs.done) != 1 {
-				t.Errorf("heard %d notes done, want the other one", len(h.obs.done))
-			}
-			for len(h.companion.Acks) > 0 {
-				if seq := <-h.companion.Acks; seq != 2 && seq != uint32(len(vectorRecords)) {
-					t.Errorf("acked %d", seq)
+			synctest.Test(t, func(t *testing.T) {
+				h := newHarness(t, vectorRecords)
+				other := ID{0xff, 15: 1}
+				h.companion.SetNote(other, vectorRecords)
+				if c.parked == vectorNote {
+					h.companion.SetRecords(later)
+				} else {
+					h.companion.SetNote(other, later)
 				}
-			}
+				if err := h.run(testKey, Plan{CatchUp: true}); err != nil {
+					t.Fatalf("the link was dropped: %v", err)
+				}
+				good := vectorNote
+				if c.parked == vectorNote {
+					good = other
+				}
+				if parked, held := h.replicas.Replica(c.parked).Cursor().Seq, h.replicas.Replica(good).Cursor(); parked != 2 || held != chainOf(t, vectorRecords) {
+					t.Errorf("held the parked note to %d and the other to %d", parked, held.Seq)
+				}
+				want := []string{fmt.Sprintf("%x at 3, op(24)", c.parked[0])}
+				h.obs.mu.Lock()
+				parked, rewound := h.obs.parked, h.obs.rewound
+				h.obs.mu.Unlock()
+				if !slices.Equal(parked, want) || len(rewound) != 0 {
+					t.Errorf("heard %v parked and %v rewound, want %v parked", parked, rewound, want)
+				}
+				if len(h.obs.done) != 1 {
+					t.Errorf("heard %d notes done, want the other one", len(h.obs.done))
+				}
+				for len(h.companion.Acks) > 0 {
+					if seq := <-h.companion.Acks; seq != 2 && seq != uint32(len(vectorRecords)) {
+						t.Errorf("acked %d", seq)
+					}
+				}
+			})
 		})
 	}
 }
@@ -534,67 +607,69 @@ func chainOf(t *testing.T, records []Record) Cursor {
 }
 
 func TestFollowOpensTheLiveNote(t *testing.T) {
-	h := newHarness(t, vectorRecords)
-	h.companion.Live = true
-	ours, theirs := h.pair()
-	go func() { _ = h.companion.Serve(theirs) }()
-	obs := newRecorder()
-	ended := make(chan error, 1)
-	go func() { ended <- NewSession(ours, testKey, h.replicas, obs, Plan{List: true, Follow: true}).Run() }()
-	select {
-	case seq := <-obs.done:
-		if seq != uint32(len(vectorRecords)) {
-			t.Errorf("done at %d", seq)
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, vectorRecords)
+		h.companion.Live = true
+		obs := newRecorder()
+		_, ended, link := h.start(testKey, Plan{List: true, Follow: true}, obs)
+		synctest.Wait()
+		select {
+		case seq := <-obs.done:
+			if seq != uint32(len(vectorRecords)) {
+				t.Errorf("done at %d", seq)
+			}
+		default:
+			t.Fatal("the live note was not caught up")
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the live note was not caught up")
-	}
-	ours.Close()
-	theirs.Close()
-	if err := <-ended; err == nil {
-		t.Error("a following session ended without its link closing")
-	}
-	obs.mu.Lock()
-	defer obs.mu.Unlock()
-	if len(obs.live) != 1 || obs.live[0] != vectorNote || len(obs.committed) != len(vectorRecords) {
-		t.Errorf("live %v, committed %v", obs.live, obs.committed)
-	}
+		link.Close()
+		if err := h.end(ended); err == nil {
+			t.Error("a following session ended without its link closing")
+		}
+		obs.mu.Lock()
+		defer obs.mu.Unlock()
+		if len(obs.live) != 1 || obs.live[0] != vectorNote || len(obs.committed) != len(vectorRecords) {
+			t.Errorf("live %v, committed %v", obs.live, obs.committed)
+		}
+	})
 }
 
 // META sent while the session runs reaches the companion, cut to its limits; before the handshake
 // and after Run has returned it is ErrNotRunning and nothing is written.
 func TestSendMetaReachesTheCompanionOnlyWhileTheSessionRuns(t *testing.T) {
-	h := newHarness(t, vectorRecords)
-	meta := Meta{vectorNote, strings.Repeat("t", 600), []string{"k", "budget, rough"}, []string{"Work"}, "A line.", 6, NamedByUser}
-	unstarted := NewSession(&bytes.Buffer{}, testKey, NewMemoryReplicas(), newRecorder(), Plan{})
-	if err := unstarted.SendMeta(meta); !errors.Is(err, ErrNotRunning) {
-		t.Errorf("before the handshake: %v", err)
-	}
-
-	obs := newRecorder()
-	s, ended, link := h.start(testKey, Plan{List: true, Follow: true}, obs)
-	<-obs.notes
-	if err := s.SendMeta(meta); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case got := <-h.companion.Metas:
-		want := meta.Truncated()
-		if got.Note != vectorNote || got.Title != want.Title || len(got.Title) != 512 || !slices.Equal(got.Keywords, meta.Keywords) ||
-			!slices.Equal(got.Categories, meta.Categories) || got.Summary != meta.Summary || got.AsOfSeq != 6 || got.NamedBy != NamedByUser {
-			t.Errorf("the companion received %+v", got)
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, vectorRecords)
+		meta := Meta{vectorNote, strings.Repeat("t", 600), []string{"k", "budget, rough"}, []string{"Work"}, "A line.", 6, NamedByUser}
+		unstarted := NewSession(&bytes.Buffer{}, testKey, NewMemoryReplicas(), newRecorder(), Plan{})
+		if err := unstarted.SendMeta(meta); !errors.Is(err, ErrNotRunning) {
+			t.Errorf("before the handshake: %v", err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("no META reached the companion")
-	}
-	link.Close()
-	_ = h.end(ended)
-	if err := s.SendMeta(meta); !errors.Is(err, ErrNotRunning) {
-		t.Errorf("after Run returned: %v", err)
-	}
-	if got := h.companion.ReceivedMetas(); len(got) != 1 {
-		t.Errorf("the companion received %d METAs, want 1", len(got))
-	}
+
+		obs := newRecorder()
+		s, ended, link := h.start(testKey, Plan{List: true, Follow: true}, obs)
+		<-obs.notes
+		if err := s.SendMeta(meta); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		select {
+		case got := <-h.companion.Metas:
+			want := meta.Truncated()
+			if got.Note != vectorNote || got.Title != want.Title || len(got.Title) != 512 || !slices.Equal(got.Keywords, meta.Keywords) ||
+				!slices.Equal(got.Categories, meta.Categories) || got.Summary != meta.Summary || got.AsOfSeq != 6 || got.NamedBy != NamedByUser {
+				t.Errorf("the companion received %+v", got)
+			}
+		default:
+			t.Fatal("no META reached the companion")
+		}
+		link.Close()
+		_ = h.end(ended)
+		if err := s.SendMeta(meta); !errors.Is(err, ErrNotRunning) {
+			t.Errorf("after Run returned: %v", err)
+		}
+		if got := h.companion.ReceivedMetas(); len(got) != 1 {
+			t.Errorf("the companion received %d METAs, want 1", len(got))
+		}
+	})
 }
 
 // Truncated cuts each field to the companion's limit on a rune boundary and leaves what fits as it
@@ -667,30 +742,33 @@ func TestMetaNamedByPairsWithTheTitle(t *testing.T) {
 // A META in the version 1 layout is a malformed frame and a META that breaks the namedBy rule is
 // dropped; the link stays up in the second case, and the next valid META is received.
 func TestScriptedCompanionDropsAMetaBreakingTheNamedByRule(t *testing.T) {
-	h := newHarness(t, vectorRecords)
-	obs := newRecorder()
-	s, ended, link := h.start(testKey, Plan{List: true, Follow: true}, obs)
-	<-obs.notes
-	bad := newFrame(frameMeta).id(vectorNote).string("Title").strings(nil).strings(nil).string("").u32(6).string("hand").b
-	if err := s.stream.writeIf(func() bool { return true }, bad); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SendMeta(Meta{Note: vectorNote, Title: "T", AsOfSeq: 6, NamedBy: NamedByUser}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case got := <-h.companion.Metas:
-		if got.Title != "T" || got.NamedBy != NamedByUser {
-			t.Errorf("the companion received %+v", got)
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, vectorRecords)
+		obs := newRecorder()
+		s, ended, link := h.start(testKey, Plan{List: true, Follow: true}, obs)
+		<-obs.notes
+		bad := newFrame(frameMeta).id(vectorNote).string("Title").strings(nil).strings(nil).string("").u32(6).string("hand").b
+		if err := s.stream.writeIf(func() bool { return true }, bad); err != nil {
+			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the link did not survive a META that broke the namedBy rule")
-	}
-	if got := h.companion.ReceivedMetas(); len(got) != 1 {
-		t.Errorf("the companion kept %d METAs, want 1", len(got))
-	}
-	link.Close()
-	_ = h.end(ended)
+		if err := s.SendMeta(Meta{Note: vectorNote, Title: "T", AsOfSeq: 6, NamedBy: NamedByUser}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		select {
+		case got := <-h.companion.Metas:
+			if got.Title != "T" || got.NamedBy != NamedByUser {
+				t.Errorf("the companion received %+v", got)
+			}
+		default:
+			t.Fatal("the link did not survive a META that broke the namedBy rule")
+		}
+		if got := h.companion.ReceivedMetas(); len(got) != 1 {
+			t.Errorf("the companion kept %d METAs, want 1", len(got))
+		}
+		link.Close()
+		_ = h.end(ended)
+	})
 }
 
 // An OPEN-NOTE sent while the session runs carries the page asked for and is answered by the LIVE
@@ -713,41 +791,43 @@ func TestOpenNoteMidSessionIsAnsweredByLiveOrARefusal(t *testing.T) {
 		{"not offered", OpenNoteAnswer{Refuse: RefuseNotOffered}, second, RefuseNotOffered, ID{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			h := newHarness(t, records)
-			h.companion.SetOpenNoteAnswer(c.answer)
-			obs := newRecorder()
-			s, ended, link := h.start(testKey, Plan{List: true, Follow: true}, obs)
-			<-obs.notes
-			answer, err := s.OpenNote(vectorNote, c.page)
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := h.answer(answer)
-			var refused *RefusedError
-			switch {
-			case c.want == "" && got != nil:
-				t.Errorf("answered %v, want the note live", got)
-			case c.want != "" && (!errors.As(got, &refused) || refused.Reason != c.want):
-				t.Errorf("answered %v, want refused %s", got, c.want)
-			}
-			if c.want == "" {
-				if seq := <-obs.done; seq != uint32(len(records)) {
-					t.Errorf("the note opened was caught up to %d", seq)
+			synctest.Test(t, func(t *testing.T) {
+				h := newHarness(t, records)
+				h.companion.SetOpenNoteAnswer(c.answer)
+				obs := newRecorder()
+				s, ended, link := h.start(testKey, Plan{List: true, Follow: true}, obs)
+				<-obs.notes
+				answer, err := s.OpenNote(vectorNote, c.page)
+				if err != nil {
+					t.Fatal(err)
 				}
-			}
-			if asked := <-h.companion.OpenNotes; asked != (OpenNoteRequest{vectorNote, c.page}) {
-				t.Errorf("OPEN-NOTE asked for %+v", asked)
-			}
-			link.Close()
-			_ = h.end(ended)
-			obs.mu.Lock()
-			defer obs.mu.Unlock()
-			if len(obs.refused) != 0 {
-				t.Errorf("the observer heard %v refused", obs.refused)
-			}
-			if c.want == "" && (len(obs.livePages) != 1 || obs.livePages[0] != c.livePage) {
-				t.Errorf("LIVE named pages %v, want %s", obs.livePages, c.livePage)
-			}
+				got := h.answer(answer)
+				var refused *RefusedError
+				switch {
+				case c.want == "" && got != nil:
+					t.Errorf("answered %v, want the note live", got)
+				case c.want != "" && (!errors.As(got, &refused) || refused.Reason != c.want):
+					t.Errorf("answered %v, want refused %s", got, c.want)
+				}
+				if c.want == "" {
+					if seq := <-obs.done; seq != uint32(len(records)) {
+						t.Errorf("the note opened was caught up to %d", seq)
+					}
+				}
+				if asked := <-h.companion.OpenNotes; asked != (OpenNoteRequest{vectorNote, c.page}) {
+					t.Errorf("OPEN-NOTE asked for %+v", asked)
+				}
+				link.Close()
+				_ = h.end(ended)
+				obs.mu.Lock()
+				defer obs.mu.Unlock()
+				if len(obs.refused) != 0 {
+					t.Errorf("the observer heard %v refused", obs.refused)
+				}
+				if c.want == "" && (len(obs.livePages) != 1 || obs.livePages[0] != c.livePage) {
+					t.Errorf("LIVE named pages %v, want %s", obs.livePages, c.livePage)
+				}
+			})
 		})
 	}
 }
@@ -764,38 +844,40 @@ func TestARefusedOpenNoteDoesNotDisturbTheCatchUp(t *testing.T) {
 		{"a note queued for the catch-up", other},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			h := newHarness(t, vectorRecords)
-			h.companion.SetNote(other, vectorRecords[:3])
-			h.companion.SetOpenNoteAnswer(OpenNoteAnswer{Refuse: RefuseNotOffered})
-			obs := newRecorder()
-			answers := make(chan (<-chan error), 1)
-			sessions := make(chan *Session, 1)
-			obs.opened = func(note ID) {
-				if note != vectorNote {
-					return
+			synctest.Test(t, func(t *testing.T) {
+				h := newHarness(t, vectorRecords)
+				h.companion.SetNote(other, vectorRecords[:3])
+				h.companion.SetOpenNoteAnswer(OpenNoteAnswer{Refuse: RefuseNotOffered})
+				obs := newRecorder()
+				answers := make(chan (<-chan error), 1)
+				sessions := make(chan *Session, 1)
+				obs.opened = func(note ID) {
+					if note != vectorNote {
+						return
+					}
+					answer, err := (<-sessions).OpenNote(c.target, ID{})
+					if err != nil {
+						t.Error(err)
+					}
+					answers <- answer
 				}
-				answer, err := (<-sessions).OpenNote(c.target, ID{})
-				if err != nil {
-					t.Error(err)
+				s, ended, link := h.start(testKey, Plan{CatchUp: true}, obs)
+				sessions <- s
+				defer link.Close()
+				if err := h.end(ended); err != nil {
+					t.Fatal(err)
 				}
-				answers <- answer
-			}
-			s, ended, link := h.start(testKey, Plan{CatchUp: true}, obs)
-			sessions <- s
-			defer link.Close()
-			if err := h.end(ended); err != nil {
-				t.Fatal(err)
-			}
-			var refused *RefusedError
-			if got := h.answer(<-answers); !errors.As(got, &refused) || refused.Reason != RefuseNotOffered {
-				t.Errorf("answered %v", got)
-			}
-			if a, b := h.replicas.Replica(vectorNote).Cursor().Seq, h.replicas.Replica(other).Cursor().Seq; a != uint32(len(vectorRecords)) || b != 3 {
-				t.Errorf("caught up to %d and %d", a, b)
-			}
-			if len(obs.refused) != 0 {
-				t.Errorf("the observer heard %v refused", obs.refused)
-			}
+				var refused *RefusedError
+				if got := h.answer(<-answers); !errors.As(got, &refused) || refused.Reason != RefuseNotOffered {
+					t.Errorf("answered %v", got)
+				}
+				if a, b := h.replicas.Replica(vectorNote).Cursor().Seq, h.replicas.Replica(other).Cursor().Seq; a != uint32(len(vectorRecords)) || b != 3 {
+					t.Errorf("caught up to %d and %d", a, b)
+				}
+				if len(obs.refused) != 0 {
+					t.Errorf("the observer heard %v refused", obs.refused)
+				}
+			})
 		})
 	}
 }
@@ -803,61 +885,65 @@ func TestARefusedOpenNoteDoesNotDisturbTheCatchUp(t *testing.T) {
 // OPEN-NOTE and Reopen are ErrNotRunning before the handshake and after Run has returned, and an
 // OPEN-NOTE still awaited when the session ends is answered ErrNotRunning.
 func TestOpenNoteOutsideARunningSessionIsErrNotRunning(t *testing.T) {
-	h := newHarness(t, vectorRecords)
-	unstarted := NewSession(&bytes.Buffer{}, testKey, NewMemoryReplicas(), newRecorder(), Plan{})
-	if _, err := unstarted.OpenNote(vectorNote, vectorPage); !errors.Is(err, ErrNotRunning) {
-		t.Errorf("before the handshake: %v", err)
-	}
-	if err := unstarted.Reopen(vectorNote); !errors.Is(err, ErrNotRunning) {
-		t.Errorf("Reopen before the handshake: %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, vectorRecords)
+		unstarted := NewSession(&bytes.Buffer{}, testKey, NewMemoryReplicas(), newRecorder(), Plan{})
+		if _, err := unstarted.OpenNote(vectorNote, vectorPage); !errors.Is(err, ErrNotRunning) {
+			t.Errorf("before the handshake: %v", err)
+		}
+		if err := unstarted.Reopen(vectorNote); !errors.Is(err, ErrNotRunning) {
+			t.Errorf("Reopen before the handshake: %v", err)
+		}
 
-	obs := newRecorder()
-	s, ended, link := h.start(testKey, Plan{List: true}, obs)
-	if err := h.end(ended); err != nil {
-		t.Fatal(err)
-	}
-	link.Close()
-	if _, err := s.OpenNote(vectorNote, vectorPage); !errors.Is(err, ErrNotRunning) {
-		t.Errorf("after Run returned: %v", err)
-	}
-	if err := s.Reopen(vectorNote); !errors.Is(err, ErrNotRunning) {
-		t.Errorf("Reopen after Run returned: %v", err)
-	}
+		obs := newRecorder()
+		s, ended, link := h.start(testKey, Plan{List: true}, obs)
+		if err := h.end(ended); err != nil {
+			t.Fatal(err)
+		}
+		link.Close()
+		if _, err := s.OpenNote(vectorNote, vectorPage); !errors.Is(err, ErrNotRunning) {
+			t.Errorf("after Run returned: %v", err)
+		}
+		if err := s.Reopen(vectorNote); !errors.Is(err, ErrNotRunning) {
+			t.Errorf("Reopen after Run returned: %v", err)
+		}
 
-	h.companion.SetOpenNoteAnswer(OpenNoteAnswer{Silent: true})
-	obs = newRecorder()
-	s, ended, link = h.start(testKey, Plan{List: true, Follow: true}, obs)
-	<-obs.notes
-	answer, err := s.OpenNote(vectorNote, ID{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	link.Close()
-	_ = h.end(ended)
-	if got := h.answer(answer); !errors.Is(got, ErrNotRunning) {
-		t.Errorf("awaited as the session ended: %v", got)
-	}
+		h.companion.SetOpenNoteAnswer(OpenNoteAnswer{Silent: true})
+		obs = newRecorder()
+		s, ended, link = h.start(testKey, Plan{List: true, Follow: true}, obs)
+		<-obs.notes
+		answer, err := s.OpenNote(vectorNote, ID{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		link.Close()
+		_ = h.end(ended)
+		if got := h.answer(answer); !errors.Is(got, ErrNotRunning) {
+			t.Errorf("awaited as the session ended: %v", got)
+		}
+	})
 }
 
 func TestHandshakeFailsClosed(t *testing.T) {
-	wrong := Key{}
-	if err := newHarness(t, nil).run(wrong, Plan{List: true}); !errors.Is(err, ErrRefused) {
-		t.Errorf("a wrong key: %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		wrong := Key{}
+		if err := newHarness(t, nil).run(wrong, Plan{List: true}); !errors.Is(err, ErrRefused) {
+			t.Errorf("a wrong key: %v", err)
+		}
 
-	ours, theirs := net.Pipe()
-	defer ours.Close()
-	defer theirs.Close()
-	go func() {
-		rogue := newFrameStream(theirs)
-		_ = rogue.write(newFrame(frameChallenge).u8(protocolVersion).raw(make([]byte, nonceBytes)).b)
-		_, _ = rogue.read(limitBeforeProof)
-		_ = rogue.write(newFrame(frameOK).raw(make([]byte, proofBytes)).b)
-	}()
-	if err := NewSession(ours, testKey, NewMemoryReplicas(), newRecorder(), Plan{List: true}).Run(); !errors.Is(err, ErrBadCompanion) {
-		t.Errorf("a rogue companion: %v", err)
-	}
+		ours, theirs := net.Pipe()
+		defer ours.Close()
+		defer theirs.Close()
+		go func() {
+			rogue := newFrameStream(theirs)
+			_ = rogue.write(newFrame(frameChallenge).u8(protocolVersion).raw(make([]byte, nonceBytes)).b)
+			_, _ = rogue.read(limitBeforeProof)
+			_ = rogue.write(newFrame(frameOK).raw(make([]byte, proofBytes)).b)
+		}()
+		if err := NewSession(ours, testKey, NewMemoryReplicas(), newRecorder(), Plan{List: true}).Run(); !errors.Is(err, ErrBadCompanion) {
+			t.Errorf("a rogue companion: %v", err)
+		}
+	})
 }
 
 // TestSealedStreamFailsClosed runs a real handshake, then hands the session sealed frames damaged per case.

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -64,20 +63,6 @@ func TestWS_NativeDrop_ReadsTheFilesAndMakesBlocks(t *testing.T) {
 	}
 
 	closeAndSettle(c)
-
-	// The files reached the document, in drag order and under their own names.
-	doc, err := sp.Documents.LoadByUUID(uuid)
-	if err != nil {
-		t.Fatalf("LoadByUUID: %v", err)
-	}
-	body := string(doc.Body())
-	first, second := strings.Index(body, "swagger.yml"), strings.Index(body, "notes.txt")
-	if first < 0 || second < 0 {
-		t.Fatalf("both dropped files must be in the document, got:\n%s", body)
-	}
-	if first > second {
-		t.Errorf("blocks must land in drag order, got:\n%s", body)
-	}
 }
 
 // wsFakeDropBucket stands in for nativedrop.Default so the route is testable

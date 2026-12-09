@@ -106,18 +106,26 @@ func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration) conta
 	return containerRig{ds: ds, chats: chats, notebooks: notebooks, containers: containers, es: es}
 }
 
+// newTestProvider is the services of a Sieve over fs as the composition root wires them, without
+// the inspection engine: every kind of container, an editor over them whose autosave is debounce
+// (0 the default), and the state. It starts nothing, so it can be built inside a synctest bubble.
+func newTestProvider(t *testing.T, fs store.Store, debounce time.Duration) *sieve.ServiceProvider {
+	t.Helper()
+	rig := newContainerRig(t, fs, debounce)
+	st, err := services.NewStateService(fs, "", nil)
+	if err != nil {
+		t.Fatalf("NewStateService: %v", err)
+	}
+	return &sieve.ServiceProvider{Store: fs, Documents: rig.ds, Notebooks: rig.notebooks, Chats: rig.chats, Containers: rig.containers, Editor: rig.es, State: st}
+}
+
 // newWsTestServerOver is newWsTestServerWithJobs over the store fs, checking
 // spelling with spell: testSpellService, or a service of its own for a test
 // that changes what the checker accepts.
 func newWsTestServerOver(t *testing.T, debounce time.Duration, jobs JobsSource, fs store.Store, spell *services.SpellService) (*httptest.Server, *sieve.ServiceProvider, *WsHandler, string) {
 	t.Helper()
-	rig := newContainerRig(t, fs, debounce)
-	es, ds := rig.es, rig.ds
-	st, err := services.NewStateService(fs, "", nil)
-	if err != nil {
-		t.Fatalf("NewStateService: %v", err)
-	}
-	sp := &sieve.ServiceProvider{Store: fs, Documents: rig.ds, Notebooks: rig.notebooks, Chats: rig.chats, Containers: rig.containers, Editor: es, State: st}
+	sp := newTestProvider(t, fs, debounce)
+	es, ds := sp.Editor, sp.Documents
 	// The composition root's own wiring, minus the settings read: every producer
 	// the app registers, spelling switched on, and the editor observing the engine
 	// back. Registration goes through the root's own method so a producer added
@@ -392,12 +400,15 @@ func TestWS_MutatingFrameClaimsListener(t *testing.T) {
 			}
 			// B must receive its own render-back (proves the claim); A must not.
 			expectMessage(t, b, `"`+tc.echo+`"`, 2*time.Second)
-			expectNoMessage(t, a, `"`+tc.echo+`"`, 500*time.Millisecond)
 
 			// And subsequent unsolicited sendTo(uuid) render-backs now route to B.
 			h.sendTo(uuid, map[string]string{"type": "probe-owner-b"})
 			expectMessage(t, b, "probe-owner-b", 2*time.Second)
-			expectNoMessage(t, a, "probe-owner-b", 500*time.Millisecond)
+			pingBarrier(t, b) // B's frame has been handled whole
+			ahead := pingBarrier(t, a)
+			if heard := append(ofType(ahead, tc.echo), ofType(ahead, "probe-owner-b")...); len(heard) != 0 {
+				t.Errorf("the deposed socket heard %v", heard)
+			}
 
 			closeAndSettle(a)
 		})
@@ -430,7 +441,9 @@ func TestWS_NonMutatingFrameDoesNotClaim(t *testing.T) {
 	// Ownership unchanged: an unsolicited render-back still routes to A.
 	h.sendTo(uuid, map[string]string{"type": "probe-owner-a"})
 	expectMessage(t, a, "probe-owner-a", 5*time.Second)
-	expectNoMessage(t, b, "probe-owner-a", 500*time.Millisecond)
+	if heard := ofType(pingBarrier(t, b), "probe-owner-a"); len(heard) != 0 {
+		t.Errorf("the socket that only pinged heard %v", heard)
+	}
 
 	closeAndSettle(a)
 }

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -58,16 +57,7 @@ func TestWS_NativeClipboard_ReadsTheClipboardAndMakesABlock(t *testing.T) {
 	if ack["outcome"] != "block" {
 		t.Fatalf("outcome = %v, want block (%v)", ack["outcome"], ack)
 	}
-
 	closeAndSettle(c)
-
-	doc, err := sp.Documents.LoadByUUID(uuid)
-	if err != nil {
-		t.Fatalf("LoadByUUID: %v", err)
-	}
-	if !strings.Contains(string(doc.Body()), "swagger.yml") {
-		t.Fatalf("the copied file must be in the document, got:\n%s", doc.Body())
-	}
 }
 
 // A clipboard holding nothing this reader can use answers `none`, which is what

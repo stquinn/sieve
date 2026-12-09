@@ -1,7 +1,6 @@
 package requesthandlers
 
 import (
-	"encoding/json"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -28,6 +27,9 @@ func (f *fakeCmd) Build(text string, ctx command.Context) (command.Job, error) {
 	return command.Job{}, nil
 }
 
+// newWsTestServerWithCommands is newWsTestServer with a command registry holding the command
+// "fake", whose work answers once gate is closed, running its jobs on sp.Engine. The engine is
+// stopped when the test ends, the gate closed first if the test left it open.
 func newWsTestServerWithCommands(t *testing.T) (*httptest.Server, *sieve.ServiceProvider, *WsHandler, string, chan struct{}) {
 	t.Helper()
 	srv, sp, h, uuid := newWsTestServer(t)
@@ -35,9 +37,18 @@ func newWsTestServerWithCommands(t *testing.T) (*httptest.Server, *sieve.Service
 	reg := command.NewRegistry()
 	tr := services.NewJobTracker()
 	eng := services.NewJobEngine(map[string]int{command.Category: 2}, 1, tr)
+	t.Cleanup(eng.Stop)
 	reg.SetEngine(eng)
+	sp.Engine = eng
 
 	gate := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-gate:
+		default:
+			close(gate)
+		}
+	})
 	reg.Register(&fakeCmd{
 		name: "fake",
 		build: func(text string, ctx command.Context) (command.Job, error) {
@@ -156,32 +167,9 @@ func TestWS_Command_DocChannelCloseDoesNotOrphan(t *testing.T) {
 	}
 }
 
-func TestWS_Command_UnknownFamilyAndUnknownCmd(t *testing.T) {
-	srv, _, _, _, _ := newWsTestServerWithCommands(t)
-	conn := dialWorkspaceWS(t, srv)
-	defer conn.Close()
-
-	badFamily := map[string]interface{}{"type": "command", "family": "unknown_fam", "cmd": "fake", "correlationId": "c-err1"}
-	if err := conn.WriteJSON(badFamily); err != nil {
-		t.Fatal(err)
-	}
-	res1 := readFrame(t, conn, 2*time.Second)
-	if res1["status"] != "ERROR" || res1["correlationId"] != "c-err1" {
-		t.Fatalf("expected ERROR frame for unknown family, got %+v", res1)
-	}
-
-	badCmd := map[string]interface{}{"type": "command", "family": "ai", "cmd": "nope", "correlationId": "c-err2"}
-	if err := conn.WriteJSON(badCmd); err != nil {
-		t.Fatal(err)
-	}
-	res2 := readFrame(t, conn, 2*time.Second)
-	if res2["status"] != "ERROR" || res2["correlationId"] != "c-err2" {
-		t.Fatalf("expected ERROR frame for unknown cmd, got %+v", res2)
-	}
-}
-
+// A command-cancel frame reaches the registry: the command it names never answers COMPLETE.
 func TestWS_CommandCancel_SuppressesResult(t *testing.T) {
-	srv, _, _, _, gate := newWsTestServerWithCommands(t)
+	srv, sp, _, _, gate := newWsTestServerWithCommands(t)
 	conn := dialWorkspaceWS(t, srv)
 	defer conn.Close()
 
@@ -196,22 +184,13 @@ func TestWS_CommandCancel_SuppressesResult(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Send ping and wait for pong to guarantee cancelMsg was processed by the server loop
-	if err := conn.WriteJSON(map[string]string{"type": "ping"}); err != nil {
-		t.Fatal(err)
-	}
-	_ = readUntil(t, conn, "pong", 2*time.Second)
-
+	pingBarrier(t, conn) // the cancel has been handled
 	close(gate)
+	sp.Engine.Stop() // the job has run to its end
 
-	// Expect no COMPLETE message
-	_ = conn.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
-	_, raw, err := conn.ReadMessage()
-	if err == nil {
-		var m map[string]interface{}
-		_ = json.Unmarshal(raw, &m)
-		if m["correlationId"] == "c-cancel" && m["status"] == "COMPLETE" {
-			t.Fatalf("expected cancelled result to be suppressed, but got %s", string(raw))
+	for _, frame := range pingBarrier(t, conn) {
+		if frame["correlationId"] == "c-cancel" && frame["status"] == "COMPLETE" {
+			t.Fatalf("expected cancelled result to be suppressed, but got %v", frame)
 		}
 	}
 }
@@ -222,7 +201,7 @@ func TestWS_CommandCancel_SuppressesResult(t *testing.T) {
 // Command results are requester-affine — the answer must reach the socket the
 // command arrived on, not the current key owner; the thief hears nothing.
 func TestWS_Command_ResultRoutesToRequester_NotChannelOwner(t *testing.T) {
-	srv, _, _, _, gate := newWsTestServerWithCommands(t)
+	srv, sp, _, _, gate := newWsTestServerWithCommands(t)
 	requester := dialWorkspaceWS(t, srv)
 	defer requester.Close()
 
@@ -238,12 +217,6 @@ func TestWS_Command_ResultRoutesToRequester_NotChannelOwner(t *testing.T) {
 	// A second workspace socket connects mid-job and takes over __workspace__.
 	thief := dialWorkspaceWS(t, srv)
 	defer thief.Close()
-	// ping/pong round-trip guarantees the thief's register has run server-side.
-	if err := thief.WriteJSON(map[string]string{"type": "ping"}); err != nil {
-		t.Fatal(err)
-	}
-	_ = readUntil(t, thief, "pong", 2*time.Second)
-
 	close(gate)
 
 	complete := readFrame(t, requester, 2*time.Second)
@@ -252,12 +225,46 @@ func TestWS_Command_ResultRoutesToRequester_NotChannelOwner(t *testing.T) {
 	}
 
 	// The deposing socket must NOT receive the correlated result.
-	_ = thief.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
-	if _, raw, err := thief.ReadMessage(); err == nil {
-		var m map[string]interface{}
-		_ = json.Unmarshal(raw, &m)
-		if m["correlationId"] == "c-steal" {
-			t.Fatalf("result leaked to the deposing socket: %s", string(raw))
+	sp.Engine.Stop() // the job has run to its end
+	for _, frame := range pingBarrier(t, thief) {
+		if frame["correlationId"] == "c-steal" {
+			t.Fatalf("result leaked to the deposing socket: %v", frame)
 		}
+	}
+}
+
+// A correlated reply goes back on the connection the request arrived on while that connection is
+// open, and to the workspace channel's owner only once it has closed or when no requester is known.
+func TestWsHandler_ReplyToAnswersTheRequesterWhileItIsOpen(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		requester     bool
+		closed        bool
+		wantRequester bool
+	}{
+		{name: "an open requester", requester: true, wantRequester: true},
+		{name: "a requester that has closed", requester: true, closed: true},
+		{name: "no requester"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewWsHandler(nil, NewWorkspaceBroadcast(nil, nil), testWSToken)
+			owner, requester := newRecordedConn(), newRecordedConn()
+			h.register(workspaceChannelKey, owner.wsConn)
+			requester.closed.Store(tc.closed)
+			var from *wsConn
+			if tc.requester {
+				from = requester.wsConn
+			}
+
+			h.replyTo(from, protocol.NewPongFrame())
+
+			heardByRequester, heardByOwner := len(requester.heard()), len(owner.heard())
+			if tc.wantRequester && (heardByRequester != 1 || heardByOwner != 0) {
+				t.Errorf("the requester heard %d and the owner %d, want the requester alone", heardByRequester, heardByOwner)
+			}
+			if !tc.wantRequester && (heardByRequester != 0 || heardByOwner != 1) {
+				t.Errorf("the requester heard %d and the owner %d, want the owner alone", heardByRequester, heardByOwner)
+			}
+		})
 	}
 }

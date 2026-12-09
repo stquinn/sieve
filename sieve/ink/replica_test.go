@@ -2,10 +2,10 @@ package ink
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"maps"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +20,7 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/ink/link"
+	"sieve/sieve/ink/radio"
 	"sieve/sieve/services"
 	"sieve/store"
 	"sieve/store/filestore"
@@ -79,36 +80,15 @@ func (rig *replicaRig) sync() error {
 	return rig.syncHeard(catchUpObserver{})
 }
 
-// syncHeard is sync heard by obs.
+// syncHeard is sync heard by obs, over an in-memory link.
 func (rig *replicaRig) syncHeard(obs catchUpObserver) error {
 	rig.t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	ours, err := radio.NewMemory(companionID, rig.companion.Serve).Dial(context.Background())
 	if err != nil {
 		rig.t.Fatal(err)
 	}
-	defer listener.Close()
-	ours, err := net.Dial("tcp", listener.Addr().String())
-	if err != nil {
-		rig.t.Fatal(err)
-	}
-	defer ours.Close()
-	theirs, err := listener.Accept()
-	if err != nil {
-		rig.t.Fatal(err)
-	}
-	go func() {
-		_ = rig.companion.Serve(theirs)
-		theirs.Close()
-	}()
-	done := make(chan error, 1)
-	go func() {
-		done <- link.NewSession(ours, linkKey, rig.replicas, obs, link.Plan{CatchUp: true}).Run()
-	}()
-	select {
-	case err = <-done:
-	case <-time.After(5 * time.Second):
-		rig.t.Fatal("the session did not finish")
-	}
+	err = link.NewSession(ours, linkKey, rig.replicas, obs, link.Plan{CatchUp: true}).Run()
+	ours.Close()
 	if endErr := rig.replicas.End(); endErr != nil {
 		rig.t.Fatalf("End: %v", endErr)
 	}

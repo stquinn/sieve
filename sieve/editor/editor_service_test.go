@@ -2338,55 +2338,77 @@ func editFor(m domain.TextMark, replacement string) domain.TextEdit {
 // the block. The edit went through the ordinary update path, whose post-apply
 // hook queues the block like any other op, and the next drain finds it corrected.
 func TestEditorService_ReplaceTextRewritesTheBlockAndClearsTheMark(t *testing.T) {
-	resetRegistry()
-	engine, _, es, uuids := openInspectedDocs(t, testSpell, 0, proseRegion(proseA, "a helllo here"))
-	uuid := uuids[0]
-	clock, notifier := staged(engine)
-	updates := &renderBackRecorder{}
-	es.SetLifecycleListener(updates.listener())
+	cases := []struct {
+		name string
+		edit func(domain.TextMark) domain.TextEdit
+	}{
+		{
+			// The edit IS the mark: quote, occurrence, grain and locator travel
+			// back unread.
+			name: "the mark's own anchor",
+			edit: func(m domain.TextMark) domain.TextEdit { return editFor(m, m.Suggestions[0]) },
+		},
+		{
+			// A literal anchor counts runs of the quote wherever they fall, so it
+			// writes inside a word that a word grain cannot reach.
+			name: "a literal anchor inside a word",
+			edit: func(m domain.TextMark) domain.TextEdit {
+				m.Quote, m.Grain = "elll", domain.GrainLiteral
+				return editFor(m, "ell")
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resetRegistry()
+			engine, _, es, uuids := openInspectedDocs(t, testSpell, 0, proseRegion(proseA, "a helllo here"))
+			uuid := uuids[0]
+			clock, notifier := staged(engine)
+			updates := &renderBackRecorder{}
+			es.SetLifecycleListener(updates.listener())
 
-	engine.CheckAndPush(uuid)
-	if ran := clock.fire(); ran != 1 {
-		t.Fatalf("seed: fire ran %d drains, want 1", ran)
-	}
-	marks, pushed := notifier.forBlock(proseA)
-	if !pushed || len(marks) != 1 {
-		t.Fatalf("seed pushed %+v (pushed=%v), want one mark", marks, pushed)
-	}
-	mark := marks[0]
-	if len(mark.Suggestions) == 0 || mark.Suggestions[0] != "hello" {
-		t.Fatalf("mark suggestions = %v, want hello offered first", mark.Suggestions)
-	}
+			engine.CheckAndPush(uuid)
+			if ran := clock.fire(); ran != 1 {
+				t.Fatalf("seed: fire ran %d drains, want 1", ran)
+			}
+			marks, pushed := notifier.forBlock(proseA)
+			if !pushed || len(marks) != 1 {
+				t.Fatalf("seed pushed %+v (pushed=%v), want one mark", marks, pushed)
+			}
+			mark := marks[0]
+			if len(mark.Suggestions) == 0 || mark.Suggestions[0] != "hello" {
+				t.Fatalf("mark suggestions = %v, want hello offered first", mark.Suggestions)
+			}
 
-	// The edit IS the mark: quote, occurrence, grain and locator travel back
-	// unread.
-	if err := es.ReplaceText(uuid, editFor(mark, mark.Suggestions[0])); err != nil {
-		t.Fatalf("ReplaceText: %v", err)
-	}
+			if err := es.ReplaceText(uuid, tc.edit(mark)); err != nil {
+				t.Fatalf("ReplaceText: %v", err)
+			}
 
-	blk, found := es.shadowFor(uuid).SnapshotBlock(proseA)
-	if !found || blk.Content() != "a hello here" {
-		t.Errorf("content = %q (found=%v), want %q", blk.Content(), found, "a hello here")
-	}
-	if updates.count() != 1 {
-		t.Fatalf("%d render-backs fired, want exactly 1 — the edited block is echoed like any other Go-side mutation", updates.count())
-	}
-	if content, _ := updates.last()["content"].(string); content != "a hello here" {
-		t.Errorf("render-back carried content %q, want the authoritative %q", content, "a hello here")
-	}
-	if want := []string{proseA + "→" + proseA}; !reflect.DeepEqual(updates.replacements(), want) {
-		t.Errorf("replacements = %v, want %v — a text rewrite is placed by id, never merged as attrs", updates.replacements(), want)
-	}
+			blk, found := es.shadowFor(uuid).SnapshotBlock(proseA)
+			if !found || blk.Content() != "a hello here" {
+				t.Errorf("content = %q (found=%v), want %q", blk.Content(), found, "a hello here")
+			}
+			if updates.count() != 1 {
+				t.Fatalf("%d render-backs fired, want exactly 1 — the edited block is echoed like any other Go-side mutation", updates.count())
+			}
+			if content, _ := updates.last()["content"].(string); content != "a hello here" {
+				t.Errorf("render-back carried content %q, want the authoritative %q", content, "a hello here")
+			}
+			if want := []string{proseA + "→" + proseA}; !reflect.DeepEqual(updates.replacements(), want) {
+				t.Errorf("replacements = %v, want %v — a text rewrite is placed by id, never merged as attrs", updates.replacements(), want)
+			}
 
-	if ran := clock.fire(); ran != 1 {
-		t.Fatalf("after the replace, fire ran %d drains, want 1 — the op-observer must have queued the block", ran)
-	}
-	pushes := notifier.forBlockAll(proseA)
-	if len(pushes) != 2 {
-		t.Fatalf("proseA pushed %d times, want 2 (flag, then clear)", len(pushes))
-	}
-	if len(pushes[1]) != 0 {
-		t.Errorf("post-replace push = %+v, want an EMPTY set clearing the mark", pushes[1])
+			if ran := clock.fire(); ran != 1 {
+				t.Fatalf("after the replace, fire ran %d drains, want 1 — the op-observer must have queued the block", ran)
+			}
+			pushes := notifier.forBlockAll(proseA)
+			if len(pushes) != 2 {
+				t.Fatalf("proseA pushed %d times, want 2 (flag, then clear)", len(pushes))
+			}
+			if len(pushes[1]) != 0 {
+				t.Errorf("post-replace push = %+v, want an EMPTY set clearing the mark", pushes[1])
+			}
+		})
 	}
 }
 

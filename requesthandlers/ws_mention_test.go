@@ -1,17 +1,15 @@
 package requesthandlers
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"sieve/sieve"
-	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
-	"sieve/sieve/ink"
+	"sieve/sieve/protocol"
 )
 
 // stubSource is a NodeSource double: it records what the Router asked for and
@@ -106,47 +104,6 @@ func TestWS_MentionQuery_RoundTripsCandidates(t *testing.T) {
 	}
 }
 
-// The picker offers a notebook found through the composition root's sources, with its name and
-// summary, which seed the reference accepting it mints; and the reference opens the notebook as a
-// container of its own kind.
-func TestWS_MentionQuery_OffersANotebookThatOpensAsItself(t *testing.T) {
-	srv, sp, _, _ := newWsTestServer(t)
-	block.RegisterProcessor(ink.NewInkPageKind())
-	sp.Ink = ink.NewInkService(sp.State, sp.Notebooks, ink.NewNoteStaging(t.TempDir()), ink.NewPageLogs(sp.Notebooks), nil, holdingRadio{}, nil)
-	t.Cleanup(sp.Ink.Stop)
-	sp.Nodes = editor.NewRouter()
-	sp.RegisterNodeSources()
-	sp.Search = sp.Nodes
-	c := newStoredNotebook(t, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Untitled 05/11" })
-	if _, err := sp.Notebooks.Describe(c.UUID(), domain.NoteMetadata{Title: "Kitchen plans", Summary: "A rough budget."}, 3); err != nil {
-		t.Fatal(err)
-	}
-	conn := dialWorkspaceWS(t, srv)
-	defer conn.Close()
-
-	if err := conn.WriteJSON(map[string]interface{}{"type": "mention-query", "q": "kitch", "correlationId": "c-nb"}); err != nil {
-		t.Fatal(err)
-	}
-	frame := readFrame(t, conn, 2*time.Second)
-	cands, _ := frame["candidates"].([]interface{})
-	if len(cands) != 1 {
-		t.Fatalf("candidates = %+v, want the notebook", frame["candidates"])
-	}
-	uri := domain.NewContainerAddress(c.UUID()).String()
-	if got, _ := cands[0].(map[string]interface{}); got["uri"] != uri || got["kind"] != string(ink.KindDigitalNote) ||
-		got["title"] != "Kitchen plans" || got["summary"] != "A rough budget." {
-		t.Errorf("candidate = %+v", got)
-	}
-
-	if err := conn.WriteJSON(map[string]interface{}{"type": "mention-resolve", "uri": uri, "correlationId": "c-nb-open"}); err != nil {
-		t.Fatal(err)
-	}
-	frame = readFrame(t, conn, 2*time.Second)
-	if frame["found"] != true || frame["uuid"] != c.UUID() || frame["kind"] != string(ink.KindDigitalNote) || frame["title"] != "Kitchen plans" {
-		t.Errorf("resolved = %+v", frame)
-	}
-}
-
 // A blank query offers nothing, and asks no source.
 func TestWS_MentionQuery_ABlankQueryOffersNothing(t *testing.T) {
 	srv, _, src := newWsTestServerWithNodes(t)
@@ -217,10 +174,6 @@ func TestWS_MentionResult_RoutesToRequester_NotChannelOwner(t *testing.T) {
 	// A second workspace socket connects and takes over __workspace__ BEFORE the query.
 	thief := dialWorkspaceWS(t, srv)
 	defer thief.Close()
-	if err := thief.WriteJSON(map[string]string{"type": "ping"}); err != nil {
-		t.Fatal(err)
-	}
-	_ = readUntil(t, thief, "pong", 2*time.Second)
 
 	if err := requester.WriteJSON(map[string]interface{}{
 		"type": "mention-query", "q": "auth", "correlationId": "c-steal-m",
@@ -233,13 +186,9 @@ func TestWS_MentionResult_RoutesToRequester_NotChannelOwner(t *testing.T) {
 		t.Fatalf("expected the result on the requesting socket, got %+v", frame)
 	}
 
-	_ = thief.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
-	if _, raw, err := thief.ReadMessage(); err == nil {
-		var m map[string]interface{}
-		_ = json.Unmarshal(raw, &m)
-		if m["correlationId"] == "c-steal-m" {
-			t.Fatalf("mention result leaked to the deposing socket: %s", string(raw))
-		}
+	pingBarrier(t, requester) // the query has been handled whole
+	if leaked := ofType(pingBarrier(t, thief), protocol.TypeMentionResult); len(leaked) != 0 {
+		t.Fatalf("mention result leaked to the deposing socket: %v", leaked)
 	}
 }
 

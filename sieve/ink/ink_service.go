@@ -877,34 +877,19 @@ func (s *InkService) writeNoteMeta(uuid string, write func(*services.NotebookSer
 func (s *InkService) sendDescription(uuid string) {
 	s.sending.Lock()
 	defer s.sending.Unlock()
-	nb, err := s.digitalNote(uuid)
-	if err != nil {
+	m, companion, ready := s.descriptionToSend(uuid)
+	if !ready {
 		return
 	}
-	meta := nb.NotebookMeta()
-	if !meta.Unsent() {
-		return
-	}
-	d, seq, _ := meta.Description()
-	note, err := link.ParseID(meta.SourceID())
-	if err != nil {
-		return
-	}
+	note, seq := m.Note, m.AsOfSeq
 	s.mu.Lock()
 	run := s.run
 	s.mu.Unlock()
-	if run == nil || run.session == nil || run.link.Identity() != meta.Companion() {
+	if run == nil || run.session == nil || run.link.Identity() != companion {
 		return
 	}
 	if head, offered := run.knownHead(note); !offered || seq > head {
 		return
-	}
-	m := link.Meta{Note: note, Title: d.Title, Keywords: d.Keywords, Categories: d.Categories, Summary: d.Summary, AsOfSeq: seq}
-	if m.Title != "" {
-		m.NamedBy = link.NamedByAI
-		if meta.NamedBy() == domain.NamedByHand {
-			m.NamedBy = link.NamedByUser
-		}
 	}
 	if err := run.session.SendMeta(m); err != nil {
 		logger.Info("ink: a note's description was not sent", "container", uuid, "err", err.Error())
@@ -915,6 +900,38 @@ func (s *InkService) sendDescription(uuid string) {
 	}); err != nil {
 		logger.Error("ink: recording a sent description", "container", uuid, "err", err.Error())
 	}
+}
+
+// descriptionToSend is the META of the description of notebook uuid that its tablet has not been
+// sent, and the companion the notebook came from. It is ready only once the notebook as stored has
+// reached the seq the description is of: who names the note is read from what its tablet wrote, and
+// until a catch-up to that seq is stored that is not known. False as well when no notebook is held
+// there, its description has been sent, or its tablet's id of it cannot be read.
+func (s *InkService) descriptionToSend(uuid string) (m link.Meta, companion string, ready bool) {
+	nb, err := s.digitalNote(uuid)
+	if err != nil {
+		return link.Meta{}, "", false
+	}
+	meta := nb.NotebookMeta()
+	if !meta.Unsent() {
+		return link.Meta{}, "", false
+	}
+	d, seq, _ := meta.Description()
+	if seq > meta.SyncedSeq() {
+		return link.Meta{}, "", false
+	}
+	note, err := link.ParseID(meta.SourceID())
+	if err != nil {
+		return link.Meta{}, "", false
+	}
+	m = link.Meta{Note: note, Title: d.Title, Keywords: d.Keywords, Categories: d.Categories, Summary: d.Summary, AsOfSeq: seq}
+	if m.Title != "" {
+		m.NamedBy = link.NamedByAI
+		if meta.NamedBy() == domain.NamedByHand {
+			m.NamedBy = link.NamedByUser
+		}
+	}
+	return m, meta.Companion(), true
 }
 
 // sendDescriptions sends, as sendDescription does, the description of every note of run's tablet
@@ -1498,6 +1515,8 @@ func (r *sessionRun) published(note link.ID) {
 		r.svc.view.noteChanged(uuid)
 		r.svc.invalidateSoon()
 	}
+	// A description kept while these records were held and not yet stored can be sent now.
+	r.svc.sendDescription(uuid)
 }
 
 func (r *sessionRun) Live(note, page link.ID) {
@@ -1512,8 +1531,12 @@ func (r *sessionRun) Live(note, page link.ID) {
 	}
 	r.live = note != (link.ID{})
 	r.svc.mu.Lock()
+	same := r.svc.live == live
 	r.svc.live = live
 	r.svc.mu.Unlock()
+	if same {
+		return
+	}
 	r.svc.view.follow(live)
 	r.svc.publish(func(l Listener) { l.LiveChanged(live) })
 }

@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // One dictionary for the whole file: the parse walks 80,000 lines, and every
@@ -162,21 +161,36 @@ func TestSpellService_Suggest(t *testing.T) {
 }
 
 // A suggestion is computed while a reader waits for their squiggles, once per
-// misspelling in a block. The whole 80,000-word dictionary is walked for each,
-// so this pins the walk's cost: it stays a fraction of the debounce that
-// scheduled it, and a change that makes it a per-word second fails here rather
-// than in a document that goes quiet.
-func TestSpellService_SuggestIsFastEnoughToRunPerMisspelling(t *testing.T) {
-	if raceDetector {
-		t.Skip("the budget is for a production build; the race detector slows Suggest several times over")
+// misspelling in a block, and walks the whole dictionary for each. What keeps
+// that walk cheap is that it does nothing per word but compare: the rows it
+// measures a distance in are made once and reused. So a suggestion allocates
+// for the words it offers and never for the words it passes, which is the same
+// on every machine.
+func TestSpellService_ASuggestionAllocatesNothingPerWordItPasses(t *testing.T) {
+	// perSuggestion is far above what a suggestion allocates for its offers
+	// and far below one allocation per word of the dictionary.
+	const perSuggestion = 100
+	if len(spell.words) < 100*perSuggestion {
+		t.Fatalf("the dictionary holds %d words, too few for the bound to mean anything", len(spell.words))
 	}
-	const budget = 50 * time.Millisecond
-	for _, word := range []string{"helllo", "recomend", "teh", "occurrance", "xqzjvwk"} {
-		start := time.Now()
-		spell.Suggest(word, 8) // the production count — the menu's inline three plus its flyout
-		if elapsed := time.Since(start); elapsed > budget {
-			t.Errorf("Suggest(%q) took %s, over the %s budget", word, elapsed, budget)
+	for _, word := range []string{"helllo", "recomend", "teh", "occurrance", "xqzjvwk", "kitchens'"} {
+		// The production count: the menu's inline three plus its flyout.
+		if allocs := testing.AllocsPerRun(5, func() { spell.Suggest(word, 8) }); allocs > perSuggestion {
+			t.Errorf("Suggest(%q) allocates %.0f times over %d words, want at most %d", word, allocs, len(spell.words), perSuggestion)
 		}
+	}
+}
+
+// BenchmarkSpellService_Suggest reports what a suggestion costs. It is read, not
+// passed or failed: how long a machine takes is not a fact about the code.
+func BenchmarkSpellService_Suggest(b *testing.B) {
+	for _, word := range []string{"helllo", "recomend", "teh", "occurrance", "xqzjvwk"} {
+		b.Run(word, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				spell.Suggest(word, 8)
+			}
+		})
 	}
 }
 

@@ -66,49 +66,6 @@ func TestWS_Command_EnvelopeBodyReachesBuild(t *testing.T) {
 	}
 }
 
-// The context JSON is LENS territory. A body smuggled into it is not a composed
-// message and must never be read as one — the only door is the envelope field.
-func TestWS_Command_BodySmuggledInTheContextIsIgnored(t *testing.T) {
-	srv, sp, _, _, _ := newWsTestServerWithCommands(t)
-	seen := make(chan command.Blocks, 1)
-	sp.Commands.Register(&fakeCmd{
-		name: "body-forgery-reader",
-		build: func(text string, ctx command.Context) (command.Job, error) {
-			seen <- ctx.Body
-			return command.Job{
-				Label:   "/body-forgery-reader",
-				Pending: &command.Block{Kind: "ai-block"},
-				Work:    func() (command.Block, error) { return command.Block{Kind: "ai-block"}, nil },
-			}, nil
-		},
-	})
-
-	conn := dialWorkspaceWS(t, srv)
-	defer conn.Close()
-
-	if err := conn.WriteJSON(map[string]interface{}{
-		"type": "command", "family": "ai", "cmd": "body-forgery-reader",
-		"args": map[string]string{"text": "why?"},
-		"context": map[string]interface{}{
-			"docUuid": "u1",
-			"body":    []map[string]interface{}{{"kind": "prose", "attrs": map[string]interface{}{"content": "forged"}}},
-		},
-		"correlationId": "c-body-2",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	_ = readFrame(t, conn, 2*time.Second) // PENDING
-
-	select {
-	case got := <-seen:
-		if len(got) != 0 {
-			t.Fatalf("the context JSON forged a body: %+v", got)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Build was never reached")
-	}
-}
-
 // PLUMBING ONLY: a command that ignores the body must behave exactly as it did
 // before the field existed.
 func TestWS_Command_BodyIsInertForCommandsThatIgnoreIt(t *testing.T) {

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -115,26 +117,93 @@ func TestTCPDialFailures(t *testing.T) {
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	tests := []struct {
-		name string
-		ctx  context.Context
-		addr string
+		name    string
+		ctx     context.Context
+		addr    string
+		wantErr error
 	}{
-		{"nothing listening", context.Background(), addr},
-		{"context cancelled before dialling", cancelled, "10.255.255.1:9"},
+		{"nothing listening", context.Background(), addr, syscall.ECONNREFUSED},
+		{"context cancelled before dialling", cancelled, "10.255.255.1:9", context.Canceled},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			started := time.Now()
 			link, err := NewTCP(tt.addr, "x").Dial(tt.ctx)
 			if err == nil {
 				link.Close()
 				t.Fatal("dial succeeded")
 			}
-			if elapsed := time.Since(started); elapsed > 2*time.Second {
-				t.Errorf("took %v", elapsed)
+			if !errors.Is(err, tt.wantErr) {
+				t.Errorf("dial failed with %v, want %v", err, tt.wantErr)
 			}
 		})
 	}
+}
+
+// A Memory link carries bytes both ways without either write waiting for the other end to read.
+// Closing the link ends the companion's serve on io.EOF and fails the link's writes; a Drop leaves
+// the link to read what the companion wrote, then io.EOF. A Dial on an ended context serves nothing.
+func TestMemoryDial(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		served := make(chan error, 2)
+		var heard []string
+		m := NewMemory("companion-1", func(rw io.ReadWriter) error {
+			if _, err := rw.Write([]byte("world")); err != nil {
+				return err
+			}
+			buf := make([]byte, 5)
+			if _, err := io.ReadFull(rw, buf); err != nil {
+				served <- err
+				return err
+			}
+			heard = append(heard, string(buf))
+			_, err := io.ReadFull(rw, buf[:1])
+			served <- err
+			return err
+		})
+
+		link, err := m.Dial(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if link.Identity() != "companion-1" || link.Elapsed() != 0 {
+			t.Errorf("identity %q, elapsed %v", link.Identity(), link.Elapsed())
+		}
+		if _, err := link.Write([]byte("hello")); err != nil {
+			t.Fatal(err)
+		}
+		reply := make([]byte, 5)
+		if _, err := io.ReadFull(link, reply); err != nil || string(reply) != "world" {
+			t.Errorf("read %q, %v", reply, err)
+		}
+		if err := link.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-served; !errors.Is(err, io.EOF) || !slices.Equal(heard, []string{"hello"}) {
+			t.Errorf("the companion heard %q and ended on %v, want hello then EOF", heard, err)
+		}
+		if _, err := link.Write([]byte("x")); !errors.Is(err, io.ErrClosedPipe) {
+			t.Errorf("a write after Close: %v", err)
+		}
+
+		dropped, err := m.Dial(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		m.Drop()
+		got, err := io.ReadAll(dropped)
+		if string(got) != "world" || err != nil {
+			t.Errorf("after a Drop the link read %q, %v; want what was written, then EOF", got, err)
+		}
+		dropped.Close()
+		<-served
+
+		cancelled, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := m.Dial(cancelled); !errors.Is(err, context.Canceled) {
+			t.Errorf("a Dial on an ended context: %v", err)
+		}
+	})
 }
 
 // fakeChannel is a pollable whose bytes, room and end the test sets.
