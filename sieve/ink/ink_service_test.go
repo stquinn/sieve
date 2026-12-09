@@ -609,6 +609,32 @@ func TestSessionRun_ReportsEachSyncToItsJob(t *testing.T) {
 	}
 }
 
+// The companion says which note and page are live after every listing it sends, changed or not.
+// A listener hears that the live note changed when the note or its page is another, or none is
+// live any more, and hears nothing when the companion says again what already holds.
+func TestSessionRun_ALiveNoteSaidAgainIsNoChange(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rig := newImagesRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), pageAdd(page(2), 1, nil, link.BoundsFixed))
+		run := rig.svc.run
+		run.svc = rig.svc
+		heard := &recordingListener{}
+		rig.svc.Subscribe(heard)
+
+		none := link.ID{}
+		for _, said := range []struct{ note, page link.ID }{
+			{noteID, page(1)}, {noteID, page(1)}, {noteID, page(2)}, {noteID, page(2)}, {none, none}, {none, none},
+		} {
+			run.Live(said.note, said.page)
+		}
+		synctest.Wait()
+
+		want := []string{"live page=true held=true", "live page=false held=true", "live none"}
+		if got := heard.heard(); !slices.Equal(got, want) {
+			t.Errorf("heard %q, want %q", got, want)
+		}
+	})
+}
+
 func TestInkService_StopIsPrompt(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

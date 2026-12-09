@@ -1512,8 +1512,12 @@ func (r *sessionRun) Live(note, page link.ID) {
 	}
 	r.live = note != (link.ID{})
 	r.svc.mu.Lock()
+	same := r.svc.live == live
 	r.svc.live = live
 	r.svc.mu.Unlock()
+	if same {
+		return
+	}
 	r.svc.view.follow(live)
 	r.svc.publish(func(l Listener) { l.LiveChanged(live) })
 }
