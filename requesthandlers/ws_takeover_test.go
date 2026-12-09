@@ -106,18 +106,26 @@ func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration) conta
 	return containerRig{ds: ds, chats: chats, notebooks: notebooks, containers: containers, es: es}
 }
 
+// newTestProvider is the services of a Sieve over fs as the composition root wires them, without
+// the inspection engine: every kind of container, an editor over them whose autosave is debounce
+// (0 the default), and the state. It starts nothing, so it can be built inside a synctest bubble.
+func newTestProvider(t *testing.T, fs store.Store, debounce time.Duration) *sieve.ServiceProvider {
+	t.Helper()
+	rig := newContainerRig(t, fs, debounce)
+	st, err := services.NewStateService(fs, "", nil)
+	if err != nil {
+		t.Fatalf("NewStateService: %v", err)
+	}
+	return &sieve.ServiceProvider{Store: fs, Documents: rig.ds, Notebooks: rig.notebooks, Chats: rig.chats, Containers: rig.containers, Editor: rig.es, State: st}
+}
+
 // newWsTestServerOver is newWsTestServerWithJobs over the store fs, checking
 // spelling with spell: testSpellService, or a service of its own for a test
 // that changes what the checker accepts.
 func newWsTestServerOver(t *testing.T, debounce time.Duration, jobs JobsSource, fs store.Store, spell *services.SpellService) (*httptest.Server, *sieve.ServiceProvider, *WsHandler, string) {
 	t.Helper()
-	rig := newContainerRig(t, fs, debounce)
-	es, ds := rig.es, rig.ds
-	st, err := services.NewStateService(fs, "", nil)
-	if err != nil {
-		t.Fatalf("NewStateService: %v", err)
-	}
-	sp := &sieve.ServiceProvider{Store: fs, Documents: rig.ds, Notebooks: rig.notebooks, Chats: rig.chats, Containers: rig.containers, Editor: es, State: st}
+	sp := newTestProvider(t, fs, debounce)
+	es, ds := sp.Editor, sp.Documents
 	// The composition root's own wiring, minus the settings read: every producer
 	// the app registers, spelling switched on, and the editor observing the engine
 	// back. Registration goes through the root's own method so a producer added
