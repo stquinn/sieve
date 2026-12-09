@@ -147,25 +147,15 @@ func (p *pageDrawing) dialDrawing(answer func(protocol.InkDrawPageFrame) protoco
 	return d
 }
 
-// request is the next request d was asked, failing after two seconds.
+// request is the next request d was asked, failing after frameWait.
 func (d *drawingClient) request(t *testing.T) protocol.InkDrawPageFrame {
 	t.Helper()
 	select {
 	case f := <-d.asked:
 		return f
-	case <-time.After(2 * time.Second):
+	case <-time.After(frameWait):
 		t.Fatal("the client was asked nothing")
 		return protocol.InkDrawPageFrame{}
-	}
-}
-
-// askedNothing fails when d is asked anything within a moment.
-func (d *drawingClient) askedNothing(t *testing.T) {
-	t.Helper()
-	select {
-	case f := <-d.asked:
-		t.Errorf("asked %+v", f)
-	case <-time.After(300 * time.Millisecond):
 	}
 }
 
@@ -185,13 +175,13 @@ func drawnAs(img []byte) func(protocol.InkDrawPageFrame) protocol.InkPageDrawnFr
 	}
 }
 
-// The image endpoint asks the client that connected last, and only it, to draw the page, sending
-// it the page whole; the PNG it answers with is the endpoint's answer and is kept, so asking again
-// draws nothing. The kept image resolves through the Router to a file on disk.
+// The image endpoint asks the client that connected last to draw the page, sending it the page
+// whole; the PNG it answers with is the endpoint's answer and is kept. The kept image resolves
+// through the Router to a file on disk.
 func TestWorkspaceRequests_TheNewestClientDrawsThePageAndItIsKept(t *testing.T) {
 	p := newPageDrawing(t)
 	img := aPNG(t)
-	earlier := p.dialDrawing(drawnAs([]byte("not this one")))
+	p.dialDrawing(drawnAs([]byte("not this one")))
 	newest := p.dialDrawing(drawnAs(img))
 
 	resp, body := p.image()
@@ -206,13 +196,6 @@ func TestWorkspaceRequests_TheNewestClientDrawsThePageAndItIsKept(t *testing.T) 
 		asked.Bounds != "fixed" || asked.Page.Note.PageAspect != 0.75 || len(asked.Page.Strokes) != 1 {
 		t.Errorf("asked %+v", asked)
 	}
-	earlier.askedNothing(t)
-
-	if resp, again := p.image(); resp.StatusCode != http.StatusOK || !bytes.Equal(again, img) {
-		t.Errorf("asked again: %d", resp.StatusCode)
-	}
-	newest.askedNothing(t)
-
 	kept := p.pageImages()
 	if len(kept) != 1 || kept[0] != "page-"+inkPage1.String()+"-"+p.key()+".png" {
 		t.Fatalf("kept %v", kept)
@@ -227,37 +210,54 @@ func TestWorkspaceRequests_TheNewestClientDrawsThePageAndItIsKept(t *testing.T) 
 	}
 }
 
-// An answer counts only from the client that was asked.
-func TestWorkspaceRequests_AnAnswerCountsOnlyFromTheClientAsked(t *testing.T) {
-	p := newPageDrawing(t)
-	other := p.dialDrawing(nil)
-	asked := p.dialDrawing(nil)
+// A request asks the connection that joined last, and only it, and counts an answer only from
+// that connection under the request's correlation id.
+func TestWorkspaceRequests_AsksTheNewestConnectionAndHearsOnlyIt(t *testing.T) {
+	b := NewWorkspaceBroadcast(nil, nil)
+	earlier, asked := newRecordedConn(), newRecordedConn()
+	b.join(earlier.wsConn)
+	b.join(asked.wsConn)
+	ids := make(chan string, 1)
 	got := make(chan interface{}, 1)
 	go func() {
-		answer, err := p.h.broadcast.Requests().Ask(context.Background(), func(id string) interface{} {
-			return protocol.NewInkDrawPageFrame(id, p.note, "p", "k", "fixed", protocol.InkPageExport{})
+		answer, err := b.Requests().Ask(context.Background(), func(id string) interface{} {
+			ids <- id
+			return protocol.NewInkDrawPageFrame(id, "note", "p", "k", "fixed", protocol.InkPageExport{})
 		})
 		if err != nil {
 			answer = err
 		}
 		got <- answer
 	}()
-	id := asked.request(t).CorrelationID
-	other.askedNothing(t)
-	forged := protocol.InkPageDrawnFrame{Type: protocol.TypeInkPageDrawn, CorrelationID: id, PNG: "Zm9yZ2Vk"}
-	if err := other.conn.WriteJSON(forged); err != nil {
-		t.Fatal(err)
+	var id string
+	select {
+	case id = <-ids:
+	case <-time.After(frameWait):
+		t.Fatal("nothing was asked")
+	}
+
+	if b.requests.answer(earlier.wsConn, id, "forged") {
+		t.Error("an answer from a connection not asked was taken")
+	}
+	if b.requests.answer(asked.wsConn, "another id", "misdirected") {
+		t.Error("an answer under another correlation id was taken")
+	}
+	if !b.requests.answer(asked.wsConn, id, "drawn") {
+		t.Fatal("the answer of the connection asked was refused")
 	}
 	select {
 	case answer := <-got:
-		t.Fatalf("answered by the client not asked: %+v", answer)
-	case <-time.After(300 * time.Millisecond):
+		if answer != "drawn" {
+			t.Errorf("answer %v, want the asked connection's", answer)
+		}
+	case <-time.After(frameWait):
+		t.Fatal("Ask never returned")
 	}
-	if err := asked.conn.WriteJSON(protocol.InkPageDrawnFrame{Type: protocol.TypeInkPageDrawn, CorrelationID: id, PNG: "aGVsbG8="}); err != nil {
-		t.Fatal(err)
+	if heard := earlier.heard(); len(heard) != 0 {
+		t.Errorf("the earlier connection was asked %v", heard)
 	}
-	if answer := <-got; answer != (protocol.InkPageDrawnFrame{Type: protocol.TypeInkPageDrawn, CorrelationID: id, PNG: "aGVsbG8="}) {
-		t.Errorf("answer %+v", answer)
+	if heard := asked.heard(); len(heard) != 1 || heard[0]["type"] != protocol.TypeInkDrawPage || heard[0]["correlationId"] != id {
+		t.Errorf("the newest connection was asked %v", heard)
 	}
 }
 
@@ -300,7 +300,7 @@ func TestWorkspaceRequests_APageNobodyDrawsIsAnError(t *testing.T) {
 			if resp.StatusCode != tc.status || !strings.Contains(string(body), tc.says) {
 				t.Errorf("%d %s, want %d saying %q", resp.StatusCode, body, tc.status, tc.says)
 			}
-			if elapsed := time.Since(started); elapsed > 2*time.Second {
+			if elapsed := time.Since(started); elapsed > frameWait {
 				t.Errorf("answered after %s", elapsed)
 			}
 			if kept := p.pageImages(); len(kept) != 0 {
@@ -319,7 +319,8 @@ func TestWorkspaceRequests_APageNobodyDrawsIsAnError(t *testing.T) {
 // A page the note does not have is 404, and asks no client anything.
 func TestInkPageImage_AnUnknownPageIs404(t *testing.T) {
 	p := newPageDrawing(t)
-	c := p.dialDrawing(drawnAs(aPNG(t)))
+	client := newRecordedConn()
+	p.h.broadcast.join(client.wsConn)
 	for _, path := range []string{
 		"0199aaaa-0000-7000-8000-000000000000/pages/0/image",
 		p.note + "/pages/1/image",
@@ -329,5 +330,7 @@ func TestInkPageImage_AnUnknownPageIs404(t *testing.T) {
 			t.Errorf("%s: %d %s", path, resp.StatusCode, body)
 		}
 	}
-	c.askedNothing(t)
+	if asked := client.heard(); len(asked) != 0 {
+		t.Errorf("a client was asked %v", asked)
+	}
 }

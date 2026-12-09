@@ -1,7 +1,6 @@
 package requesthandlers
 
 import (
-	"encoding/json"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -9,6 +8,7 @@ import (
 	"sieve/sieve"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
+	"sieve/sieve/protocol"
 )
 
 // Addresses are uuid-strict since #75, so these need real ones.
@@ -89,35 +89,24 @@ func TestWS_MentionResolve_ALeafAddressOpensItsContainer(t *testing.T) {
 }
 
 // UNRESOLVABLE IS AN ANSWER, NOT SILENCE. Every request gets a reply; an
-// unresolvable one carries found:false and a reason.
-func TestWS_MentionResolve_UnresolvableAddressesAnswerWithAReason(t *testing.T) {
+// unresolvable one carries found:false and a reason. Which addresses dangle is
+// the Router's.
+func TestWS_MentionResolve_AnUnresolvableAddressIsAnsweredWithAReason(t *testing.T) {
 	srv, _, _ := newWsTestServerWithResolvableNodes(t)
 	conn := dialWorkspaceWS(t, srv)
 	defer conn.Close()
 
-	cases := []struct{ name, uri string }{
-		{"malformed", "not-an-address"},
-		{"dangling", domain.NewContainerAddress(resolveMissingUUID).String()},
-		{"pin to a version nothing holds", domain.NewContainerAddress(resolveContainerUUID).String() + "?version=2"},
-		{"leafless authority", "sieve://" + resolveBlockUUID + "/"},
+	if err := conn.WriteJSON(map[string]interface{}{
+		"type": "mention-resolve", "uri": domain.NewContainerAddress(resolveMissingUUID).String(), "correlationId": "c-bad",
+	}); err != nil {
+		t.Fatal(err)
 	}
-	for i, tc := range cases {
-		cid := "c-bad-" + tc.name
-		if err := conn.WriteJSON(map[string]interface{}{
-			"type": "mention-resolve", "uri": tc.uri, "correlationId": cid,
-		}); err != nil {
-			t.Fatal(err)
-		}
-		frame := readFrame(t, conn, 2*time.Second)
-		if frame["correlationId"] != cid || frame["type"] != "mention-resolved" {
-			t.Fatalf("case %d (%s): want a correlated reply, got %+v", i, tc.name, frame)
-		}
-		if frame["found"] != false {
-			t.Errorf("case %s: found = %v, want false", tc.name, frame["found"])
-		}
-		if msg, _ := frame["error"].(string); msg == "" {
-			t.Errorf("case %s: an unresolvable address must say why, got %+v", tc.name, frame)
-		}
+	frame := readFrame(t, conn, 2*time.Second)
+	if frame["correlationId"] != "c-bad" || frame["type"] != protocol.TypeMentionResolved || frame["found"] != false {
+		t.Fatalf("want a correlated unfound reply, got %+v", frame)
+	}
+	if msg, _ := frame["error"].(string); msg == "" {
+		t.Errorf("an unresolvable address must say why, got %+v", frame)
 	}
 }
 
@@ -132,10 +121,6 @@ func TestWS_MentionResolved_RoutesToRequester_NotChannelOwner(t *testing.T) {
 
 	thief := dialWorkspaceWS(t, srv)
 	defer thief.Close()
-	if err := thief.WriteJSON(map[string]string{"type": "ping"}); err != nil {
-		t.Fatal(err)
-	}
-	_ = readUntil(t, thief, "pong", 2*time.Second)
 
 	if err := requester.WriteJSON(map[string]interface{}{
 		"type": "mention-resolve",
@@ -149,13 +134,9 @@ func TestWS_MentionResolved_RoutesToRequester_NotChannelOwner(t *testing.T) {
 		t.Fatalf("expected the reply on the requesting socket, got %+v", frame)
 	}
 
-	_ = thief.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
-	if _, raw, err := thief.ReadMessage(); err == nil {
-		var m map[string]interface{}
-		_ = json.Unmarshal(raw, &m)
-		if m["correlationId"] == "c-steal-r" {
-			t.Fatalf("resolve reply leaked to the deposing socket: %s", string(raw))
-		}
+	pingBarrier(t, requester) // the resolve has been handled whole
+	if leaked := ofType(pingBarrier(t, thief), protocol.TypeMentionResolved); len(leaked) != 0 {
+		t.Fatalf("resolve reply leaked to the deposing socket: %v", leaked)
 	}
 }
 

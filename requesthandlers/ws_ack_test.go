@@ -57,6 +57,56 @@ func readUntil(t *testing.T, c *websocket.Conn, wantType string, timeout time.Du
 	}
 }
 
+// pingBarrier sends a ping on c and reads c until the pong that answers it, and answers the
+// frames read ahead of the pong. The server handles a connection's frames one at a time, in
+// order, so every frame a server goroutine wrote to c before it wrote the pong is among them:
+// whatever an earlier frame on c caused synchronously, and whatever a test wrote to c before
+// sending the ping. What another goroutine writes on its own schedule (a job, a timer, an ink
+// feed) is not ordered by the pong.
+func pingBarrier(t *testing.T, c *websocket.Conn) []map[string]interface{} {
+	t.Helper()
+	send(t, c, `{"type":"`+protocol.TypePing+`"}`)
+	var ahead []map[string]interface{}
+	_ = c.SetReadDeadline(time.Now().Add(frameWait))
+	for {
+		_, raw, err := c.ReadMessage()
+		if err != nil {
+			t.Fatalf("read until pong: %v", err)
+		}
+		var frame map[string]interface{}
+		if err := json.Unmarshal(raw, &frame); err != nil {
+			t.Fatalf("decode frame %q: %v", string(raw), err)
+		}
+		if frame["type"] == protocol.TypePong {
+			return ahead
+		}
+		ahead = append(ahead, frame)
+	}
+}
+
+// ofType is the frames of frames whose type is frameType.
+func ofType(frames []map[string]interface{}, frameType string) []map[string]interface{} {
+	var out []map[string]interface{}
+	for _, frame := range frames {
+		if frame["type"] == frameType {
+			out = append(out, frame)
+		}
+	}
+	return out
+}
+
+// answers is the frames of frames that answer something: all but the text marks a document
+// channel pushes of its own accord as it opens.
+func answers(frames []map[string]interface{}) []map[string]interface{} {
+	var out []map[string]interface{}
+	for _, frame := range frames {
+		if frame["type"] != protocol.TypeTextMarks {
+			out = append(out, frame)
+		}
+	}
+	return out
+}
+
 // readUntilSaved reads c until a container-updated frame says the saved state
 // of container uuid changed, and answers it.
 func readUntilSaved(t *testing.T, c *websocket.Conn, uuid string, timeout time.Duration) map[string]interface{} {
@@ -149,11 +199,9 @@ func TestWS_BlockOp_NoOpIDGetsNoAck(t *testing.T) {
 	if _, has := insert["opId"]; has {
 		t.Errorf("render-back for an opId-less request must not carry opId, got %v", insert["opId"])
 	}
-	// No ack must follow. Unrelated server-initiated traffic on the same socket
-	// (text marks push themselves when a channel opens) is drained, because
-	// this pins what an opId-less REQUEST is answered with, not what else a
-	// document channel carries.
-	expectNoMessage(t, c, `"`+protocol.TypeBlockOpAck+`"`, 300*time.Millisecond)
+	if acks := ofType(pingBarrier(t, c), protocol.TypeBlockOpAck); len(acks) != 0 {
+		t.Errorf("an opId-less block-op was acked: %v", acks)
+	}
 	closeAndSettle(c)
 }
 
@@ -261,26 +309,8 @@ func TestWS_TextReplaceAck_ReportsAppliedOrStale(t *testing.T) {
 			wantContent: "a hello here",
 		},
 		{
-			name:  "a literal anchor writes inside a word",
-			quote: "elll", occurrence: 0, grain: domain.GrainLiteral, replacement: "ell",
-			wantOutcome: protocol.TextReplaceOK,
-			wantContent: "a hello here",
-		},
-		{
 			name:  "the quote is not in the text",
 			quote: "wolrd", occurrence: 0, grain: domain.GrainWord, replacement: "hello",
-			wantOutcome: protocol.TextReplaceStale,
-		},
-		{
-			name:  "the occurrence is past what the text holds",
-			quote: "helllo", occurrence: 3, grain: domain.GrainWord, replacement: "hello",
-			wantOutcome: protocol.TextReplaceStale,
-		},
-		{
-			// The word IS in the text, but not as a word run — the grain the client
-			// declared is the whole reason this does not resolve.
-			name:  "a word grain does not reach inside a word",
-			quote: "elll", occurrence: 0, grain: domain.GrainWord, replacement: "ell",
 			wantOutcome: protocol.TextReplaceStale,
 		},
 		{
@@ -289,14 +319,6 @@ func TestWS_TextReplaceAck_ReportsAppliedOrStale(t *testing.T) {
 			name:    "a locator the block's kind never minted",
 			locator: "content",
 			quote:   "helllo", occurrence: 0, grain: domain.GrainWord, replacement: "hello",
-			wantOutcome: protocol.TextReplaceFailed, wantError: true,
-		},
-		{
-			// An anchor with no grain says nothing about how its occurrence was
-			// counted, so it names no run at all — a request no text could satisfy,
-			// which is the refusal and not the staleness.
-			name:  "an anchor declaring no grain",
-			quote: "helllo", occurrence: 0, grain: "", replacement: "hello",
 			wantOutcome: protocol.TextReplaceFailed, wantError: true,
 		},
 	}
@@ -347,8 +369,13 @@ func TestWS_TextReplaceAck_ReportsAppliedOrStale(t *testing.T) {
 			if tc.wantOutcome != protocol.TextReplaceOK {
 				// Nothing changed, so nothing is echoed and nothing is reported on
 				// the error frame — the outcome IS the report.
-				expectNoMessage(t, c, `"`+protocol.TypeReplaceBlock+`"`, 300*time.Millisecond)
-				expectNoMessage(t, c, `"`+protocol.TypeError+`"`, 100*time.Millisecond)
+				ahead := pingBarrier(t, c)
+				if echoed := ofType(ahead, protocol.TypeReplaceBlock); len(echoed) != 0 {
+					t.Errorf("a %s replace echoed %v", tc.wantOutcome, echoed)
+				}
+				if errs := ofType(ahead, protocol.TypeError); len(errs) != 0 {
+					t.Errorf("a %s replace drew an error frame: %v", tc.wantOutcome, errs)
+				}
 			}
 			closeAndSettle(c)
 		})

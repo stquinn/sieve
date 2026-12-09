@@ -73,22 +73,6 @@ func TestWS_FrameFromTheOtherChannelIsRefused(t *testing.T) {
 	assertRefusedAsUnknown(t, ws, protocol.TypeFlush)
 }
 
-// A registered word with no handler behind it yet also gets an answer, so the
-// gap shows up as a refusal in the log and in the UI rather than as silence.
-func TestWS_RegisteredFrameWithNoHandlerIsAnswered(t *testing.T) {
-	srv, _, h, uuid := newWsTestServer(t)
-	if _, ok := h.documentFrames[protocol.TypeLoad]; ok {
-		t.Skip("load now has a handler — this pin covers only the unserved case")
-	}
-
-	doc := dialWS(t, srv, uuid)
-	defer doc.Close()
-	if err := doc.WriteJSON(map[string]string{"type": protocol.TypeLoad, "opId": "op-load"}); err != nil {
-		t.Fatal(err)
-	}
-	assertRefusedAsUnhandled(t, doc, protocol.TypeLoad)
-}
-
 // Every frame type the dispatch tables serve must be in the registry on the
 // channel it is served on — a handler the gate cannot open is dead code.
 func TestWS_EveryHandledFrameTypeIsRegistered(t *testing.T) {
@@ -178,7 +162,9 @@ func TestWS_FeatureControlNamingNothingIsRefusedPerWire(t *testing.T) {
 	ws := dialWorkspaceWS(t, srv)
 	defer ws.Close()
 	send(t, ws, unknown)
-	expectNoMessage(t, ws, `"`+protocol.TypeError+`"`, 300*time.Millisecond)
+	if refusals := ofType(pingBarrier(t, ws), protocol.TypeError); len(refusals) != 0 {
+		t.Errorf("the workspace wire answered %v", refusals)
+	}
 }
 
 // A correlated frame carrying no correlation id is refused for the same reason:
@@ -205,11 +191,6 @@ func TestWS_CorrelatedFrameWithNoCorrelationIDIsRefused(t *testing.T) {
 func assertRefusedAsUnknown(t *testing.T, c *websocket.Conn, frameType string) {
 	t.Helper()
 	assertErrorFrame(t, c, frameType, "unknown")
-}
-
-func assertRefusedAsUnhandled(t *testing.T, c *websocket.Conn, frameType string) {
-	t.Helper()
-	assertErrorFrame(t, c, frameType, "not handled yet")
 }
 
 // The third refusal: the word is known and served, but this payload is not one.

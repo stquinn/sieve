@@ -1,8 +1,8 @@
 package requesthandlers
 
 import (
-	"encoding/json"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -31,32 +31,6 @@ func dialWorkspaceWS(t *testing.T, srv *httptest.Server) *websocket.Conn {
 		t.Fatalf("first frame on a workspace socket = %v, want the jobs snapshot", first["type"])
 	}
 	return c
-}
-
-// readInvalidations reads the workspace socket until an invalidate frame has
-// arrived for every one of topics, in whatever order, skipping every other frame,
-// and fails after two seconds. It returns the topics heard, in order.
-func readInvalidations(t *testing.T, c *websocket.Conn, topics ...protocol.Topic) []string {
-	t.Helper()
-	want := map[string]bool{}
-	for _, topic := range topics {
-		want[string(topic)] = true
-	}
-	var heard []string
-	deadline := time.Now().Add(2 * time.Second)
-	for len(want) > 0 {
-		_ = c.SetReadDeadline(deadline)
-		_, raw, err := c.ReadMessage()
-		if err != nil {
-			t.Fatalf("waiting for invalidations of %v, heard %v: %v", topics, heard, err)
-		}
-		var frame struct{ Type, Topic string }
-		if json.Unmarshal(raw, &frame) == nil && frame.Type == protocol.TypeInvalidate {
-			heard = append(heard, frame.Topic)
-			delete(want, frame.Topic)
-		}
-	}
-	return heard
 }
 
 // waitFor polls until settled, failing with why after two seconds. An
@@ -152,15 +126,11 @@ func TestWS_SessionScroll_PersistsTheTabsOffset(t *testing.T) {
 		t.Fatalf("write session-scroll: %v", err)
 	}
 
-	waitFor(t, func() bool {
-		tabs := sp.State.LoadSession().Tabs
-		return len(tabs) == 1 && tabs[0].Scroll == 420
-	}, "scroll never persisted")
-
-	// Unanswered: a short read yields nothing rather than an ack.
-	_ = c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
-	if _, raw, err := c.ReadMessage(); err == nil {
-		t.Errorf("session-scroll must be unanswered, got %q", string(raw))
+	if answered := pingBarrier(t, c); len(answered) != 0 {
+		t.Errorf("session-scroll must be unanswered, got %v", answered)
+	}
+	if tabs := sp.State.LoadSession().Tabs; len(tabs) != 1 || tabs[0].Scroll != 420 {
+		t.Errorf("tabs = %+v, want the one tab scrolled to 420", tabs)
 	}
 }
 
@@ -244,13 +214,13 @@ func TestWS_FeatureControl_PersistsTheSpellcheckSetting(t *testing.T) {
 	if !sp.State.LoadSettings().SpellcheckEnabled() {
 		t.Fatal("spelling starts off; the default is on")
 	}
-	send(t, c, `{"type":"feature-control","feature":"spell-check","enabled":false,"parameters":{}}`)
-	waitFor(t, func() bool { return !sp.State.LoadSettings().SpellcheckEnabled() },
-		"the spellcheck setting was never persisted as off")
-
-	send(t, c, `{"type":"feature-control","feature":"spell-check","enabled":true,"parameters":{}}`)
-	waitFor(t, func() bool { return sp.State.LoadSettings().SpellcheckEnabled() },
-		"the spellcheck setting was never persisted back on")
+	for _, enabled := range []bool{false, true} {
+		send(t, c, `{"type":"feature-control","feature":"spell-check","enabled":`+strconv.FormatBool(enabled)+`,"parameters":{}}`)
+		pingBarrier(t, c)
+		if got := sp.State.LoadSettings().SpellcheckEnabled(); got != enabled {
+			t.Errorf("after a control frame enabling spelling %v the setting is %v", enabled, got)
+		}
+	}
 }
 
 // hearContainers registers b on every container service of sp, as the

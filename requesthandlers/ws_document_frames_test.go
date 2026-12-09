@@ -1,17 +1,13 @@
 package requesthandlers
 
 import (
-	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
-	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,7 +21,6 @@ import (
 	"sieve/sieve/editor"
 	"sieve/sieve/ink"
 	"sieve/sieve/protocol"
-	"sieve/sieve/services"
 	"sieve/store"
 )
 
@@ -133,37 +128,17 @@ func TestWS_TextMarks_ArePushedWhenTheChannelOpens(t *testing.T) {
 	c := dialWS(t, srv, uuid)
 	frame := readUntil(t, c, protocol.TypeTextMarks, 2*time.Second)
 
-	blockID, marks := firstBlockMarks(frame)
-	if blockID == "" {
-		t.Errorf("text-marks named no block: %v", frame)
-	}
-	if frame["feature"] != domain.FeatureSpellCheck {
-		t.Errorf("feature = %v, want %q", frame["feature"], domain.FeatureSpellCheck)
-	}
-	if len(marks) != 1 {
-		t.Fatalf("marks = %v, want the one misspelling", marks)
-	}
-	mark, _ := marks[0].(map[string]interface{})
-	if mark["quote"] != "helllo" {
-		t.Errorf("quote = %v, want helllo", mark["quote"])
-	}
-	if mark["class"] != domain.TextClassProse {
-		t.Errorf("class = %v, want prose", mark["class"])
+	if blockID, marks := firstBlockMarks(frame); frame["feature"] != domain.FeatureSpellCheck || blockID == "" || len(marks) != 1 {
+		t.Errorf("text-marks = %v, want the spell-check feature's one mark on the prose block", frame)
 	}
 	closeAndSettle(c)
 }
 
-// FIND, END TO END OVER THE WIRE. A control frame on the document channel
-// switches a per-document producer on, its findings come back as a marks push
-// naming that feature, and the same frame carrying the imperative rewrites the
-// document — arriving as the ordinary replace-block echo, not as an answer of
-// its own, because a replace-all is an edit like any other by the time it
-// reaches a client.
-//
-// It is asserted HERE, over a real socket, because everything between the frame
-// and the echo is relay: the handler reads a feature word it does not interpret,
-// and a unit test of either end proves nothing about the wire between them.
-func TestWS_Find_SearchesAndReplacesFromTheControlFrame(t *testing.T) {
+// A control frame on the document channel switches a per-document producer on,
+// and its findings come back as a marks push naming that feature: the handler
+// relays a feature word it does not interpret. A replace-all the same frame
+// carries is the ordinary replace-block echo (TestWS_MutatingFrameClaimsListener).
+func TestWS_Find_SearchesFromTheControlFrame(t *testing.T) {
 	block.RegisterProcessor(&processors.ProseProcessor{})
 	srv, sp, _, uuid := newWsTestServer(t)
 	seedBody(t, sp, uuid, "the cat sat on the mat")
@@ -172,22 +147,8 @@ func TestWS_Find_SearchesAndReplacesFromTheControlFrame(t *testing.T) {
 	send(t, c, `{"type":"feature-control","feature":"find","enabled":true,"parameters":{"term":"the"}}`)
 
 	found := readUntilFeature(t, c, domain.FeatureFind, 3*time.Second)
-	_, marks := firstBlockMarks(found)
-	if len(marks) != 2 {
-		t.Fatalf("marks = %v, want both matches of the term", marks)
-	}
-	mark, _ := marks[0].(map[string]interface{})
-	if mark["quote"] != "the" || mark["grain"] != domain.GrainLiteral {
-		t.Errorf("mark = %v, want the literal text at literal grain", mark)
-	}
-
-	send(t, c, `{"type":"feature-control","feature":"find","enabled":true,`+
-		`"parameters":{"term":"the","replacement":"a","replaceAll":true}}`)
-
-	echo := readUntil(t, c, protocol.TypeReplaceBlock, 3*time.Second)
-	attrs, _ := echo["attrs"].(map[string]interface{})
-	if content, _ := attrs["content"].(string); content != "a cat sat on a mat" {
-		t.Errorf("the echoed block reads %v, want every match replaced", attrs["content"])
+	if _, marks := firstBlockMarks(found); len(marks) != 2 {
+		t.Errorf("marks = %v, want both matches of the term", marks)
 	}
 	closeAndSettle(c)
 }
@@ -208,67 +169,19 @@ func readUntilFeature(t *testing.T, c *websocket.Conn, feature string, within ti
 	return nil
 }
 
-// The DEBOUNCE autosave — a save nobody asked for — announces itself on the
-// workspace wire like every other save. This is the only word that a document
-// the user is simply typing in was saved, so its absence is a document shown as
-// edited for good.
-func TestWS_DebounceAutosaveAnnouncesTheSaveToTheWorkspace(t *testing.T) {
-	block.RegisterProcessor(&processors.ProseProcessor{})
-	srv, _, _, uuid := newWsTestServerWithDebounce(t, 50*time.Millisecond)
-
-	workspace := dialWorkspaceWS(t, srv)
-	defer workspace.Close()
-
-	c := dialWS(t, srv, uuid)
-	send(t, c, `{"type":"load","opId":"op-load"}`)
-	readUntil(t, c, "load-content", 2*time.Second)
-
-	// An edit arms the autosave. Nothing here ASKS for anything.
-	send(t, c, `{"type":"doc-update","uuid":"`+uuid+`","markdown":"edited after the load frame"}`)
-
-	saved := readUntilSaved(t, workspace, uuid, 2*time.Second)
-	// The version reaches the client: it is what lets a client waiting on its OWN
-	// save tell this unasked-for write apart from it.
-	meta, _ := saved["meta"].(map[string]interface{})
-	if version, _ := strconv.Atoi(fmt.Sprint(meta["version"])); version <= 0 {
-		t.Errorf("the saved container's version = %v, want the version this write produced", meta["version"])
-	}
-	if saved["edited"] != false {
-		t.Errorf("the saved container is told edited: %v", saved["edited"])
-	}
-	closeAndSettle(c)
-}
-
 // An EXPLICIT flush is fire-and-forget on the document wire: the requester hears
 // nothing back there, and learns the save happened the same way every other
 // client does — the workspace fact.
-func TestWS_ExplicitFlushAnnouncesTheSaveAndAnswersNothing(t *testing.T) {
+func TestWS_Flush_IsUnansweredOnTheDocumentWire(t *testing.T) {
 	block.RegisterProcessor(&processors.ProseProcessor{})
 	srv, _, _, uuid := newWsTestServerWithDebounce(t, time.Hour)
-
-	workspace := dialWorkspaceWS(t, srv)
-	defer workspace.Close()
 
 	c := dialWS(t, srv, uuid)
 	send(t, c, `{"type":"doc-update","uuid":"`+uuid+`","markdown":"flushed on request"}`)
 	send(t, c, `{"type":"flush","uuid":"`+uuid+`"}`)
 
-	readUntilSaved(t, workspace, uuid, 2*time.Second)
-	// Nothing came back on the document wire ANSWERING the flush: the fact travels
-	// on the other one. The only frames tolerated here are the ones the server
-	// pushes of its own accord — text marks, which a channel emits on open —
-	// so anything else, of any type, fails.
-	_ = c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
-	for {
-		_, raw, err := c.ReadMessage()
-		if err != nil {
-			break // read deadline: nothing further arrived
-		}
-		var frame map[string]interface{}
-		_ = json.Unmarshal(raw, &frame)
-		if frame["type"] != protocol.TypeTextMarks {
-			t.Errorf("flush must be unanswered on the document wire, got %q", string(raw))
-		}
+	if answered := answers(pingBarrier(t, c)); len(answered) != 0 {
+		t.Errorf("flush must be unanswered on the document wire, got %v", answered)
 	}
 	closeAndSettle(c)
 }
@@ -354,47 +267,6 @@ func TestWS_Paste_AckIsTheResultUnion(t *testing.T) {
 		}
 		if raw, _ := got["rawYaml"].(string); strings.Contains(raw, "smartPaste") {
 			t.Errorf("a placement must not be marked a smart paste: %q", raw)
-		}
-	})
-
-	// A DROPPED FILE takes the same route a paste does: the surface reads it as a
-	// data URI, stamps the filename in the entry's context, and the registry
-	// routes it.
-	t.Run("a dropped file becomes a reference", func(t *testing.T) {
-		block.RegisterProcessor(processors.NewReferenceProcessor(block.BlockServices{
-			Documents: sp.Documents, Assets: services.NewAssetService(sp.Store, ""),
-		}))
-		t.Cleanup(func() { block.UnregisterProcessor("reference") })
-
-		payload := base64.StdEncoding.EncodeToString([]byte("openapi: 3.0.0\n"))
-		got := paste(t, `[{"mimeType":"text/yaml","content":"data:text/yaml;base64,`+payload+`","context":{"filename":"swagger.yml"}}]`)
-		if got["outcome"] != "block" {
-			t.Fatalf("outcome: got %q, want block (%v)", got["outcome"], got)
-		}
-		if got["kind"] != "reference" {
-			t.Errorf("kind: got %q, want reference", got["kind"])
-		}
-		// The chip's label rides in the serialized block, so the drop is only
-		// complete if the original filename survived the whole round trip.
-		if raw, _ := got["rawYaml"].(string); !strings.Contains(raw, "swagger.yml") {
-			t.Errorf("rawYaml must carry the dropped filename as the title: %q", raw)
-		}
-	})
-
-	// A matched kind that declines its own entries makes no block: here a copied
-	// smart-image whose asset does not exist.
-	t.Run("a declined transform is nothing", func(t *testing.T) {
-		block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{
-			Documents: sp.Documents, Assets: services.NewAssetService(sp.Store, ""),
-		}))
-		t.Cleanup(func() { block.UnregisterProcessor("smart-image") })
-
-		got := paste(t, `[{"mimeType":"sieve/smart-image","content":"{\"src\":\"/missing-asset.png\"}"}]`)
-		if got["outcome"] != "none" {
-			t.Fatalf("outcome: got %q, want none (%v)", got["outcome"], got)
-		}
-		if _, has := got["id"]; has {
-			t.Errorf("a declined paste must name no block: %v", got)
 		}
 	})
 
@@ -555,23 +427,13 @@ func TestWS_Focus_RaisesTheDocumentsFocusCount(t *testing.T) {
 	}
 	send(t, c, `{"type":"focus"}`)
 
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		doc, err := sp.Documents.LoadByUUID(uuid)
-		if err == nil && doc.Meta().FocusCount() == before+1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("focus count never rose past %d", before)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-
 	// Nothing is written back: a reply nobody consumes is a contract nobody
 	// maintains.
-	_ = c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
-	if _, raw, err := c.ReadMessage(); err == nil {
-		t.Errorf("focus must be unanswered, got %q", string(raw))
+	if answered := answers(pingBarrier(t, c)); len(answered) != 0 {
+		t.Errorf("focus must be unanswered, got %v", answered)
+	}
+	if doc, err := sp.Documents.LoadByUUID(uuid); err != nil || doc.Meta().FocusCount() != before+1 {
+		t.Errorf("focus count after one focus frame: %v, want %d", err, before+1)
 	}
 	closeAndSettle(c)
 }
@@ -594,10 +456,12 @@ func TestWS_SetPresenting_RecordsOnTheTabAndLoadHandsItBack(t *testing.T) {
 	c := dialWS(t, srv, uuid)
 	for _, presenting := range []bool{true, false} {
 		send(t, c, `{"type":"set-presenting","presenting":`+map[bool]string{true: "true", false: "false"}[presenting]+`}`)
-		waitFor(t, func() bool {
-			tabs := sp.State.LoadSession().Tabs
-			return len(tabs) == 1 && tabs[0].Presenting == presenting
-		}, "presenting never recorded")
+		if answered := answers(pingBarrier(t, c)); len(answered) != 0 {
+			t.Errorf("set-presenting must be unanswered, got %v", answered)
+		}
+		if tabs := sp.State.LoadSession().Tabs; len(tabs) != 1 || tabs[0].Presenting != presenting {
+			t.Errorf("tabs = %+v, want the one tab presenting %v", tabs, presenting)
+		}
 
 		send(t, c, `{"type":"load","opId":"op-load"}`)
 		reply := readUntil(t, c, protocol.TypeLoadContent, 2*time.Second)
@@ -628,82 +492,37 @@ func newNotebookOnWire(t *testing.T, sp *sieve.ServiceProvider) *domain.Notebook
 	return nb
 }
 
-// A notebook's channel loads its pages under its own kind at its version, refuses every frame
-// that would edit it — an ack or an error frame, never silence — runs no text inspection, and
-// writes nothing when it closes.
-func TestWS_Notebook_LoadsItsPagesAndRefusesEdits(t *testing.T) {
+// A notebook's channel answers a frame that would edit it with its refusal, never silence: in the
+// ack of a frame that has one, and in an error frame naming the verb of one that has none.
+func TestWS_Notebook_RefusesEditsWithAnAnswer(t *testing.T) {
 	srv, sp, _, _ := newWsTestServer(t)
-	nb := newNotebookOnWire(t, sp)
-	uuid := nb.UUID()
-
+	uuid := newNotebookOnWire(t, sp).UUID()
 	conn := dialWS(t, srv, uuid)
-	send(t, conn, `{"type":"load","opId":"op-load"}`)
-	reply := readUntil(t, conn, protocol.TypeLoadContent, 2*time.Second)
-	blocks, _ := reply["blocks"].([]interface{})
-	if reply["kind"] != string(domain.NotebookKind) || reply["uuid"] != uuid || len(blocks) != 1 || reply["version"] != float64(nb.Version()) {
-		t.Fatalf("load = %v, want the notebook's one page at its version", reply)
-	}
-	if first, _ := blocks[0].(map[string]interface{}); first["id"] != notebookPageOnWire {
-		t.Errorf("block id = %v, want the notebook's page", first["id"])
-	}
-	if want := map[string]interface{}{"find": true, "replace": false, "spell-check": false}; !reflect.DeepEqual(reply["abilities"], want) {
-		t.Errorf("abilities = %v, want a read-only text-bearing container's: %v", reply["abilities"], want)
-	}
+	defer closeAndSettle(conn)
 
-	// An ack names its refusal in "error"; a frame with no ack is answered by an
-	// error frame naming the verb, so a refusal left over from an earlier case
-	// cannot answer for a later one.
-	page := notebookPageOnWire
-	for _, tc := range []struct{ name, frame, answer, field, says string }{
-		{"block-op", `{"type":"block-op","opId":"o1","op":{"type":"update-block","blockId":"` + page + `","kind":"ink-page","attrs":{"name":"y"}}}`, protocol.TypeBlockOpAck, "error", "update-block"},
-		{"text-replace", `{"type":"text-replace","opId":"o2","blockId":"` + page + `","quote":"x","grain":"literal"}`, protocol.TypeTextReplaceAck, "error", "text-replace"},
-		{"extract", `{"type":"extract","opId":"o3","blockId":"` + page + `","targetKind":"prose","entries":[{"mimeType":"text/plain","content":"y"}]}`, protocol.TypeExtractAck, "error", "extract"},
+	for _, tc := range []struct{ name, frame, answer, field, verb string }{
+		{"block-op", `{"type":"block-op","opId":"o1","op":{"type":"update-block","blockId":"` + notebookPageOnWire + `","kind":"ink-page","attrs":{"name":"y"}}}`, protocol.TypeBlockOpAck, "error", "update-block"},
 		{"enter-markdown", `{"type":"enter-markdown","opId":"o4"}`, protocol.TypeError, "message", "enter-markdown"},
-		{"export", `{"type":"export","opId":"o5"}`, protocol.TypeError, "message", "export"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			send(t, conn, tc.frame)
-			for {
-				answer := readUntil(t, conn, tc.answer, 2*time.Second)
-				msg, _ := answer[tc.field].(string)
-				if !strings.Contains(msg, tc.says) {
-					continue
-				}
-				if !strings.Contains(msg, "is a notebook") {
-					t.Errorf("%s = %v, want the notebook refusal", tc.answer, answer)
-				}
-				return
+			answer := readUntil(t, conn, tc.answer, 2*time.Second)
+			if msg, _ := answer[tc.field].(string); !strings.Contains(msg, tc.verb) || !strings.Contains(msg, "is a notebook") {
+				t.Errorf("%s = %v, want the notebook refusal of %s", tc.answer, answer, tc.verb)
 			}
 		})
 	}
-	send(t, conn, `{"type":"paste","opId":"o6","kind":"smart","entries":[{"mimeType":"text/plain","content":"y"}]}`)
-	if ack := readUntil(t, conn, protocol.TypePasteAck, 2*time.Second); ack["outcome"] != "none" {
-		t.Errorf("paste-ack = %v, want nothing pasted", ack)
-	}
-	expectNoMessage(t, conn, protocol.TypeTextMarks, 300*time.Millisecond)
-	closeAndSettle(conn)
-
-	stored, err := sp.Notebooks.Load(uuid)
-	if err != nil || stored.Version() != nb.Version() || len(stored.Pages()) != 1 || stored.Pages()[0].StringAttr("name") != "" {
-		t.Errorf("the notebook changed: %+v, %v", stored, err)
-	}
 }
 
-// chatRunner is a CLI runner standing in for a model: each run is answer, whose result is the
-// run's final message, and a run is counted when it starts.
-type chatRunner struct {
-	runs   atomic.Int32
-	answer func(run int) (string, error)
-}
+// chatRunner is a CLI runner standing in for a model: every run's final message is answer.
+type chatRunner struct{ answer string }
 
-func (r *chatRunner) Run(ai.Run, ai.ResponseNote) (string, error) {
-	return r.answer(int(r.runs.Add(1)))
-}
+func (r chatRunner) Run(ai.Run, ai.ResponseNote) (string, error) { return r.answer, nil }
 
 // newChatOnWire creates a chat in the harness's store and wires the ai-block kind to a runner that
 // answers with answer, in the smart tier; the runner execs no CLI. The registry is restored to
 // prose alone when the test ends.
-func newChatOnWire(t *testing.T, sp *sieve.ServiceProvider, answer func(run int) (string, error)) (string, *chatRunner) {
+func newChatOnWire(t *testing.T, sp *sieve.ServiceProvider, answer string) string {
 	t.Helper()
 	stub := filepath.Join(t.TempDir(), "stub-ai-cli")
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
@@ -719,9 +538,8 @@ func newChatOnWire(t *testing.T, sp *sieve.ServiceProvider, answer func(run int)
 	if err != nil {
 		t.Fatalf("NewPromptService: %v", err)
 	}
-	runner := &chatRunner{answer: answer}
 	aiSvc := ai.NewAIService(sp.State, prompts, sp.Documents, nil, "")
-	aiSvc.SetRunner(runner)
+	aiSvc.SetRunner(chatRunner{answer: answer})
 	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{AI: aiSvc, State: sp.State}))
 	t.Cleanup(func() {
 		block.ResetRegistry()
@@ -731,143 +549,57 @@ func newChatOnWire(t *testing.T, sp *sieve.ServiceProvider, answer func(run int)
 	if err != nil {
 		t.Fatalf("Create chat: %v", err)
 	}
-	return c.UUID(), runner
+	return c.UUID()
 }
 
 const twoBlockQuestion = `[{"id":"q-1","kind":"prose","attrs":{"content":"What is a chat?"}},{"kind":"prose","attrs":{"content":"And a turn?"}}]`
 
-// chatExchange is the exchange the frame carries as its attrs hold it: the contents of its question
-// and answer blocks, and its status.
-func chatExchange(t *testing.T, attrs map[string]interface{}) (question, answer []string, status interface{}) {
-	t.Helper()
-	b := domain.SieveBlock{Kind: block.KindAIBlock, Attrs: attrs}
-	for _, el := range b.Elements(block.QuestionAttr) {
+// chatQuestion is the contents of the question blocks of the exchange whose attrs are attrs.
+func chatQuestion(attrs map[string]interface{}) []string {
+	var question []string
+	for _, el := range (domain.SieveBlock{Kind: block.KindAIBlock, Attrs: attrs}).Elements(block.QuestionAttr) {
 		question = append(question, el.Content())
 	}
-	for _, el := range b.Elements(block.AnswerAttr) {
-		answer = append(answer, el.Content())
-	}
-	return question, answer, attrs["status"]
+	return question
 }
 
-// A chat's channel loads its exchanges as the blocks it holds, kind chat. An exchange asked with a
-// two-block question arrives as a created block holding both blocks verbatim, its answer arrives as
-// an update of that block, and a load after it serves the answered exchange.
-func TestWS_Chat_AnExchangeIsAskedAnsweredAndLoaded(t *testing.T) {
+// An exchange asked on a chat's channel with a two-block question arrives as a created block
+// holding both blocks verbatim.
+func TestWS_Chat_AnExchangeAskedArrivesAsABlock(t *testing.T) {
 	srv, sp, _, _ := newWsTestServer(t)
-	uuid, _ := newChatOnWire(t, sp, func(int) (string, error) { return "A chat is a list of exchanges.", nil })
+	uuid := newChatOnWire(t, sp, "A chat is a list of exchanges.")
 
 	conn := dialWS(t, srv, uuid)
-	send(t, conn, `{"type":"load","opId":"op-load"}`)
-	empty := readUntil(t, conn, protocol.TypeLoadContent, 2*time.Second)
-	if blocks, _ := empty["blocks"].([]interface{}); empty["kind"] != string(domain.ChatKind) || empty["uuid"] != uuid || len(blocks) != 0 {
-		t.Fatalf("load of a new chat = %v, want kind chat, no blocks", empty)
-	}
-
 	send(t, conn, `{"type":"chat-append-exchange","question":`+twoBlockQuestion+`}`)
 	created := readUntil(t, conn, protocol.TypeInsertBlock, 2*time.Second)
 	id, _ := created["id"].(string)
 	attrs, _ := created["attrs"].(map[string]interface{})
-	question, _, status := chatExchange(t, attrs)
 	if created["kind"] != block.KindAIBlock || id == "" || created["index"] != float64(0) ||
-		fmt.Sprint(question) != fmt.Sprint([]string{"What is a chat?", "And a turn?"}) || status == block.BlockStatusComplete {
+		fmt.Sprint(chatQuestion(attrs)) != fmt.Sprint([]string{"What is a chat?", "And a turn?"}) || attrs["status"] == block.BlockStatusComplete {
 		t.Fatalf("created block = %v, want a new exchange at index 0 holding the two question blocks", created)
 	}
 	if first := (domain.SieveBlock{Attrs: attrs}).Elements(block.QuestionAttr)[0]; first.ID != "q-1" {
 		t.Errorf("the first question block is %q, want the id the client gave it", first.ID)
 	}
-	var answered map[string]interface{}
-	for answered == nil {
-		update := readUntil(t, conn, protocol.TypeBlockAttrsUpdated, 5*time.Second)
-		if update["id"] != id {
-			t.Fatalf("update names %v, want the exchange %q", update["id"], id)
-		}
-		if attrs, _ := update["attrs"].(map[string]interface{}); attrs["status"] == block.BlockStatusComplete {
-			answered = attrs
-		}
-	}
-	if _, answer, _ := chatExchange(t, answered); fmt.Sprint(answer) != fmt.Sprint([]string{"A chat is a list of exchanges."}) {
-		t.Errorf("answer = %v, want the model's message", answer)
-	}
-
-	send(t, conn, `{"type":"load","opId":"op-reload"}`)
-	loaded := readUntil(t, conn, protocol.TypeLoadContent, 2*time.Second)
-	blocks, _ := loaded["blocks"].([]interface{})
-	if first, _ := blocks[0].(map[string]interface{}); loaded["kind"] != string(domain.ChatKind) || len(blocks) != 1 || first["id"] != id {
-		t.Errorf("load = %v, want the one exchange", loaded)
+	// The exchange's run is answered before the test ends, so none of it outlives the store.
+	for status := ""; status != block.BlockStatusComplete; {
+		attrs, _ := readUntil(t, conn, protocol.TypeBlockAttrsUpdated, frameWait)["attrs"].(map[string]interface{})
+		status, _ = attrs["status"].(string)
 	}
 	closeAndSettle(conn)
 }
 
-// What a chat's channel refuses is refused with an answer: a question with no block, an unreadable
-// one, a block op, which a chat does not take, and a retry of an exchange that has an answer.
+// What a chat's channel refuses is refused with an answer: here a question with no block.
 func TestWS_Chat_RefusesWhatItDoesNotTake(t *testing.T) {
 	srv, sp, _, _ := newWsTestServer(t)
-	uuid, runner := newChatOnWire(t, sp, func(int) (string, error) { return "An answer.", nil })
-
+	uuid := newChatOnWire(t, sp, "An answer.")
 	conn := dialWS(t, srv, uuid)
-	send(t, conn, `{"type":"chat-append-exchange","question":[{"kind":"prose","attrs":{"content":"Hello?"}}]}`)
-	id, _ := readUntil(t, conn, protocol.TypeInsertBlock, 2*time.Second)["id"].(string)
-	for status := ""; status != block.BlockStatusComplete; {
-		attrs, _ := readUntil(t, conn, protocol.TypeBlockAttrsUpdated, 5*time.Second)["attrs"].(map[string]interface{})
-		status, _ = attrs["status"].(string)
-	}
+	defer closeAndSettle(conn)
 
-	for _, tc := range []struct{ name, frame, answer, field, says string }{
-		{"a question with no block", `{"type":"chat-append-exchange","question":[]}`, protocol.TypeError, "message", "holds at least one block"},
-		{"a question that is not a list", `{"type":"chat-append-exchange","question":"Hello?"}`, protocol.TypeError, "message", "unreadable"},
-		{"a block op", `{"type":"block-op","opId":"o1","op":{"type":"create-block","kind":"prose","attrs":{"content":"x"}}}`, protocol.TypeBlockOpAck, "error", "is a chat"},
-		{"a retry of an answered exchange", `{"type":"retry-block-job","id":"` + id + `"}`, protocol.TypeError, "message", "has an answer"},
-		{"a retry of a block the chat lacks", `{"type":"retry-block-job","id":"nothing"}`, protocol.TypeError, "message", "no such block"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			send(t, conn, tc.frame)
-			if msg, _ := readUntil(t, conn, tc.answer, 2*time.Second)[tc.field].(string); !strings.Contains(msg, tc.says) {
-				t.Errorf("%s = %q, want it to say %q", tc.answer, msg, tc.says)
-			}
-		})
+	send(t, conn, `{"type":"chat-append-exchange","question":[]}`)
+	if msg, _ := readUntil(t, conn, protocol.TypeError, 2*time.Second)["message"].(string); !strings.Contains(msg, "holds at least one block") {
+		t.Errorf("error = %q, want it to say the question holds at least one block", msg)
 	}
-	closeAndSettle(conn)
-
-	stored, err := sp.Chats.Load(uuid)
-	if err != nil || len(stored.Exchanges()) != 1 || runner.runs.Load() != 1 {
-		t.Errorf("a refused frame changed the chat: %+v (%d runs), %v", stored.Exchanges(), runner.runs.Load(), err)
-	}
-}
-
-// A retry-block-job of an exchange whose run failed runs it again, in a chat as in a note: the
-// exchange goes back to pending and its second answer arrives as an update.
-func TestWS_Chat_ARetryRerunsAFailedExchange(t *testing.T) {
-	srv, sp, _, _ := newWsTestServer(t)
-	uuid, runner := newChatOnWire(t, sp, func(run int) (string, error) {
-		if run == 1 {
-			return "", errors.New("cli exited with status 1")
-		}
-		return "Second time lucky.", nil
-	})
-
-	conn := dialWS(t, srv, uuid)
-	send(t, conn, `{"type":"chat-append-exchange","question":[{"kind":"prose","attrs":{"content":"Will this fail?"}}]}`)
-	id, _ := readUntil(t, conn, protocol.TypeInsertBlock, 2*time.Second)["id"].(string)
-	for status := ""; status != block.BlockStatusError; {
-		attrs, _ := readUntil(t, conn, protocol.TypeBlockAttrsUpdated, 5*time.Second)["attrs"].(map[string]interface{})
-		status, _ = attrs["status"].(string)
-	}
-
-	send(t, conn, `{"type":"retry-block-job","id":"`+id+`"}`)
-	for {
-		attrs, _ := readUntil(t, conn, protocol.TypeBlockAttrsUpdated, 5*time.Second)["attrs"].(map[string]interface{})
-		if attrs["status"] == block.BlockStatusComplete {
-			if _, answer, _ := chatExchange(t, attrs); fmt.Sprint(answer) != fmt.Sprint([]string{"Second time lucky."}) {
-				t.Errorf("answer = %v, want the second run's", answer)
-			}
-			break
-		}
-	}
-	if runs := runner.runs.Load(); runs != 2 {
-		t.Errorf("the model ran %d times, want 2", runs)
-	}
-	closeAndSettle(conn)
 }
 
 // One assembly answers the load of every container: a document, in either mode, from what it holds

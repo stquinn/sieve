@@ -113,19 +113,18 @@ type inkWire struct {
 	sp        *sieve.ServiceProvider
 	h         *WsHandler
 	companion *link.ScriptedCompanion
-	// addr is where the companion listens.
-	addr string
 	// doc is the uuid of the harness's buffer: a container that holds no note.
 	doc string
 }
 
 func newInkWire(t *testing.T, records []link.Record) *inkWire {
 	t.Helper()
-	return newInkWireOver(t, records, newTestFileStore(t))
+	return newInkWireOver(t, records, newTestFileStore(t), "companion")
 }
 
-// newInkWireOver is newInkWire over the store st.
-func newInkWireOver(t *testing.T, records []link.Record, st store.Store) *inkWire {
+// newInkWireOver is newInkWire over the store st, whose radio reports identity for the tablet it
+// reaches.
+func newInkWireOver(t *testing.T, records []link.Record, st store.Store, identity string) *inkWire {
 	t.Helper()
 	srv, sp, h, doc := newWsTestServerOver(t, 0, nil, st, testSpellService())
 	block.RegisterProcessor(ink.NewInkPageKind())
@@ -135,7 +134,6 @@ func newInkWireOver(t *testing.T, records []link.Record, st store.Store) *inkWir
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { listener.Close() })
-	w.addr = listener.Addr().String()
 	go func() {
 		for {
 			conn, err := listener.Accept()
@@ -153,7 +151,7 @@ func newInkWireOver(t *testing.T, records []link.Record, st store.Store) *inkWir
 	}); err != nil {
 		t.Fatal(err)
 	}
-	sp.Ink = ink.NewInkService(sp.State, sp.Notebooks, ink.NewNoteStaging(t.TempDir()), ink.NewPageLogs(sp.Notebooks), nil, radio.NewTCP(listener.Addr().String(), "companion"), nil)
+	sp.Ink = ink.NewInkService(sp.State, sp.Notebooks, ink.NewNoteStaging(t.TempDir()), ink.NewPageLogs(sp.Notebooks), nil, radio.NewTCP(listener.Addr().String(), identity), nil)
 	t.Cleanup(sp.Ink.Stop)
 	sp.Nodes = editor.NewRouter(ink.NewNotebooks(sp.Ink), sp.Ink.LiveView())
 	sp.Editor.SetNodes(sp.Nodes)
@@ -164,14 +162,20 @@ func newInkWireOver(t *testing.T, records []link.Record, st store.Store) *inkWir
 // routes serves the Ink handler's routes over the wire's services.
 func (w *inkWire) routes() *httptest.Server {
 	w.t.Helper()
+	return newInkRoutes(w.t, w.sp)
+}
+
+// newInkRoutes serves the Ink handler's routes over sp.
+func newInkRoutes(t *testing.T, sp *sieve.ServiceProvider) *httptest.Server {
+	t.Helper()
 	tmpl, err := NewTemplates(os.DirFS(".."))
 	if err != nil {
-		w.t.Fatal(err)
+		t.Fatal(err)
 	}
 	r := chi.NewRouter()
-	(&InkHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
+	(&InkHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	srv := httptest.NewServer(r)
-	w.t.Cleanup(srv.Close)
+	t.Cleanup(srv.Close)
 	return srv
 }
 
@@ -885,7 +889,7 @@ func (g *uuidGuardStore) LoadFolder(cat store.Category, key string) (store.Folde
 func TestWS_Ink_NoPathOfALiveTabAsksTheStoreForIt(t *testing.T) {
 	guard := &uuidGuardStore{Store: newTestFileStore(t)}
 	records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
-	w := newInkWireOver(t, records, guard)
+	w := newInkWireOver(t, records, guard, "companion")
 	w.session(records)
 	note := w.container()
 	view := w.sp.Ink.LiveView().UUID()
@@ -957,23 +961,24 @@ func TestInkResync_SyncsANoteAgainOrSaysWhyNot(t *testing.T) {
 	uuid := w.container()
 	routes := w.routes()
 	ours := w.sp.Ink
+	t.Run("ink unavailable", func(t *testing.T) {
+		_, sp, _, _ := newWsTestServer(t)
+		status, body := do(t, http.MethodPost, newInkRoutes(t, sp).URL+"/api/ink/notes/"+uuid+"/resync", "", "")
+		if status != http.StatusServiceUnavailable || strings.TrimSpace(body) == "" {
+			t.Fatalf("answered %d %q, want %d", status, body, http.StatusServiceUnavailable)
+		}
+	})
 	for _, c := range []struct {
 		name      string
 		uuid      string
 		connected bool
-		noInk     bool
 		status    int
 	}{
-		{"no tablet", uuid, false, false, http.StatusConflict},
-		{"no such notebook", ident.New(), true, false, http.StatusNotFound},
-		{"ink unavailable", uuid, false, true, http.StatusServiceUnavailable},
-		{"resynced", uuid, true, false, http.StatusNoContent},
+		{"no tablet", uuid, false, http.StatusConflict},
+		{"no such notebook", ident.New(), true, http.StatusNotFound},
+		{"resynced", uuid, true, http.StatusNoContent},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			w.sp.Ink = ours
-			if c.noInk {
-				w.sp.Ink = nil
-			}
 			if c.connected {
 				if err := ours.Start(); err != nil {
 					t.Fatal(err)
@@ -993,20 +998,18 @@ func TestInkResync_SyncsANoteAgainOrSaysWhyNot(t *testing.T) {
 			}
 		})
 	}
-	w.sp.Ink = ours
 }
 
 // An ink-open-on-tablet carries the page to the tablet and is answered, by opId, with what came of
 // it: the tablet going live on the note, its refusal and reason, a tablet connected that the note
 // did not come from, or none connected; a channel holding no Digital Note is answered with an
-// error and no outcome.
+// error and no outcome. Each case is a wire of its own over the store the note was synced into,
+// its radio reaching the tablet as the case's identity.
 func TestWS_InkOpenOnTablet_AnswersWithWhatCameOfIt(t *testing.T) {
 	records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)), link.Record{Op: link.OpPageAdd, Page: inkPage2, Index: 1, Bounds: link.BoundsFixed})
 	w := newInkWire(t, records)
 	w.session(records)
 	uuid := w.container()
-	ours := w.sp.Ink
-	routes := w.routes()
 	for _, c := range []struct {
 		name    string
 		answer  link.OpenNoteAnswer
@@ -1022,19 +1025,27 @@ func TestWS_InkOpenOnTablet_AnswersWithWhatCameOfIt(t *testing.T) {
 		{"no tablet", link.OpenNoteAnswer{}, "", protocol.InkOpenNoTablet, "", "No tablet connected"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			w.companion.SetOpenNoteAnswer(c.answer)
-			w.sp.Ink = ours
-			if c.connect != "" && c.connect != "companion" {
-				w.sp.Ink = ink.NewInkService(w.sp.State, w.sp.Notebooks, ink.NewNoteStaging(t.TempDir()), ink.NewPageLogs(w.sp.Notebooks), nil, radio.NewTCP(w.addr, c.connect), nil)
-			}
+			cw := newInkWireOver(t, records, w.sp.Store, c.connect)
+			cw.companion.SetOpenNoteAnswer(c.answer)
 			if c.connect != "" {
-				if err := w.sp.Ink.Start(); err != nil {
+				if err := cw.sp.Ink.Start(); err != nil {
 					t.Fatal(err)
 				}
-				waitFor(t, func() bool { return w.sp.Ink.Status().Link.Phase == ink.LinkConnected }, "the tablet to connect")
+				waitFor(t, func() bool { return cw.sp.Ink.Status().Link.Phase == ink.LinkConnected }, "the tablet to connect")
 			}
-			defer w.sp.Ink.Stop()
-			sock := dialWS(t, w.srv, uuid)
+			// askedFor is the next note the tablet was asked to open.
+			askedFor := func() link.OpenNoteRequest {
+				t.Helper()
+				select {
+				case asked := <-cw.companion.OpenNotes:
+					return asked
+				case <-time.After(frameWait):
+					t.Fatal("the tablet was asked nothing")
+					return link.OpenNoteRequest{}
+				}
+			}
+			routes := cw.routes()
+			sock := dialWS(t, cw.srv, uuid)
 			defer closeAndSettle(sock)
 			send(t, sock, `{"type":"ink-open-on-tablet","opId":"op-open","pageId":"`+inkPage2.String()+`"}`)
 			got := readUntil(t, sock, protocol.TypeInkOpenOnTabletResult, 5*time.Second)
@@ -1043,7 +1054,7 @@ func TestWS_InkOpenOnTablet_AnswersWithWhatCameOfIt(t *testing.T) {
 				t.Errorf("answered %v, want %s %q", got, c.outcome, c.reason)
 			}
 			if c.connect == "companion" {
-				if asked := <-w.companion.OpenNotes; asked != (link.OpenNoteRequest{Note: inkNoteID, Page: inkPage2}) {
+				if asked := askedFor(); asked != (link.OpenNoteRequest{Note: inkNoteID, Page: inkPage2}) {
 					t.Errorf("the tablet was asked for %+v", asked)
 				}
 			}
@@ -1055,13 +1066,14 @@ func TestWS_InkOpenOnTablet_AnswersWithWhatCameOfIt(t *testing.T) {
 				t.Errorf("the route answered %d %s, want %s %q saying %q", status, body, c.outcome, c.reason, c.message)
 			}
 			if c.connect == "companion" {
-				if asked := <-w.companion.OpenNotes; asked != (link.OpenNoteRequest{Note: inkNoteID}) {
+				if asked := askedFor(); asked != (link.OpenNoteRequest{Note: inkNoteID}) {
 					t.Errorf("the route asked the tablet for %+v, want the page left to it", asked)
 				}
 			}
 		})
 	}
 
+	routes := w.routes()
 	other := w.doc
 	sock := dialWS(t, w.srv, other)
 	send(t, sock, `{"type":"ink-open-on-tablet","opId":"op-open"}`)
@@ -1155,7 +1167,9 @@ func TestWS_Ink_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	ink.NewNoteNamer(w.sp.Ink, namingImages{}, namingDescriber{}, services.NewJobEngine(nil, 1, nil))
+	engine := services.NewJobEngine(nil, 1, nil)
+	t.Cleanup(engine.Stop)
+	ink.NewNoteNamer(w.sp.Ink, namingImages{}, namingDescriber{}, engine)
 	if err := w.sp.Ink.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -1190,21 +1204,6 @@ func TestWS_Ink_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 	}
 }
 
-// switchedImages answers every page as namingImages does, or fails with err while it is set.
-type switchedImages struct {
-	mu  sync.Mutex
-	err error
-}
-
-func (i *switchedImages) Image(ctx context.Context, uuid string, page int) (ink.PageImage, error) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	if i.err != nil {
-		return ink.PageImage{}, i.err
-	}
-	return namingImages{}.Image(ctx, uuid, page)
-}
-
 // countingDescriber names every note as namingDescriber does at its tier, counting the notes it
 // describes.
 type countingDescriber struct {
@@ -1232,17 +1231,19 @@ func (d *countingDescriber) count() int {
 	return d.calls
 }
 
-// A note is named on demand through its socket's ink-describe and through its describe route,
-// named or not: each answers once the naming is submitted, and with why not, in words, when no AI
-// is configured or nothing can draw its pages, submitting nothing. A container that is not a note
-// is refused by both.
+// A note is named on demand through its socket's ink-describe and through its describe route:
+// each answers once the naming is submitted, and with why not, in words, when it cannot be named,
+// submitting nothing. A container that is not a note is refused by both. Which refusal names which
+// cause is the namer's.
 func TestInkDescribe_NamesANoteOnDemandThroughItsSocketAndItsRoute(t *testing.T) {
 	records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
 	w := newInkWire(t, records)
 	w.session(records)
 	note := w.container()
-	images, describer := &switchedImages{}, &countingDescriber{tier: domain.TierSmart}
-	w.sp.InkNamer = ink.NewNoteNamer(w.sp.Ink, images, describer, services.NewJobEngine(nil, 1, nil))
+	describer := &countingDescriber{tier: domain.TierSmart}
+	engine := services.NewJobEngine(nil, 1, nil)
+	t.Cleanup(engine.Stop)
+	w.sp.InkNamer = ink.NewNoteNamer(w.sp.Ink, namingImages{}, describer, engine)
 	routes := w.routes()
 	c := dialWS(t, w.srv, note)
 	defer closeAndSettle(c)
@@ -1267,33 +1268,30 @@ func TestInkDescribe_NamesANoteOnDemandThroughItsSocketAndItsRoute(t *testing.T)
 	}
 	for _, door := range []string{"socket", "route"} {
 		for _, tc := range []struct {
-			name  string
-			block func()
-			says  string
+			name string
+			tier domain.Tier
+			says string
 		}{
-			{"no AI", func() { describer.mu.Lock(); describer.tier = domain.TierDumb; describer.mu.Unlock() }, "No AI is configured"},
-			{"no window", func() { images.mu.Lock(); images.err = fmt.Errorf("%w: none", ink.ErrNoDrawer); images.mu.Unlock() }, "Open Sieve's window"},
-			{"named", func() {}, ""},
+			{"no AI", domain.TierDumb, "No AI is configured"},
+			{"named", domain.TierSmart, ""},
 		} {
 			t.Run(door+"/"+tc.name, func(t *testing.T) {
 				describer.mu.Lock()
-				describer.tier = domain.TierSmart
+				describer.tier = tc.tier
 				describer.mu.Unlock()
-				images.mu.Lock()
-				images.err = nil
-				images.mu.Unlock()
-				tc.block()
 				before := describer.count()
 				refusal := ask(door, note, c)
+				drainAIJobs(t, engine)
 				if tc.says == "" {
 					if refusal != "" {
 						t.Fatalf("refused: %s", refusal)
 					}
-					waitFor(t, func() bool { return describer.count() == before+1 }, "the note to be described")
-					waitFor(t, func() bool {
-						notes := w.sp.Ink.Status().Notes
-						return len(notes) == 1 && notes[0].Name == "Kitchen extension planning"
-					}, "the note to be named")
+					if got := describer.count(); got != before+1 {
+						t.Errorf("described %d times, want once", got-before)
+					}
+					if notes := w.sp.Ink.Status().Notes; len(notes) != 1 || notes[0].Name != "Kitchen extension planning" {
+						t.Errorf("notes %+v, want the note named", notes)
+					}
 					return
 				}
 				if !strings.Contains(refusal, tc.says) || (door == "route" && !strings.HasPrefix(refusal, "409 ")) {

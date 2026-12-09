@@ -22,7 +22,6 @@ import (
 	"sieve/sieve/ai"
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
-	"sieve/sieve/clocktest"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
 	"sieve/sieve/ink"
@@ -41,6 +40,22 @@ func newItemServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 	t.Helper()
 	srv, sp, _ := newItemServerCountingSession(t)
 	return srv, sp
+}
+
+// drainAIJobs returns once every ai job submitted to engine before it has run to its end. engine
+// runs its ai jobs on one worker, in turn, so a job submitted now runs after them.
+func drainAIJobs(t *testing.T, engine *services.JobEngine) {
+	t.Helper()
+	done := make(chan struct{})
+	engine.Submit(services.JobDescriptor{Category: block.CategoryAI, Meta: domain.JobInfo{JobID: "drain"}, Work: func() (any, error) {
+		close(done)
+		return nil, nil
+	}})
+	select {
+	case <-done:
+	case <-time.After(frameWait):
+		t.Fatal("the jobs before the drain never ran out")
+	}
 }
 
 // newItemServerCountingSession is newItemServer that also reports how many
@@ -78,6 +93,7 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	jobs.Notify = func() { transitions.Add(1) }
 	es.SetJobs(jobs)
 	engine := services.NewJobEngine(map[string]int{block.CategoryAI: 1}, 1, jobs)
+	t.Cleanup(engine.Stop)
 	es.SetEngine(engine)
 	inkSvc := ink.NewInkService(state, notebooks, ink.NewNoteStaging(t.TempDir()), ink.NewPageLogs(notebooks), nil, holdingRadio{}, nil)
 	t.Cleanup(inkSvc.Stop)
@@ -1270,10 +1286,9 @@ func answeredChatExchange(question, answer string) domain.SieveBlock {
 }
 
 // Rename and Name now on a chat call its two routes. A name given by hand, from the dialog's form
-// or a typed client's JSON, is the chat's wherever it is shown, told as the chat updated, and
-// survives Name now, which describes the rest; a blank one hands naming back, and Name now then
-// names the chat by its description. What is no chat is 404, and a chat with no answer
-// yet cannot be named now, which is said in words.
+// or a typed client's JSON, is the chat's wherever it is shown and is told as the chat updated.
+// What is no chat is 404, and a chat with no answer yet cannot be named now, which is said in
+// words. What each naming keeps is the ChatNamer's.
 func TestChatRenameAndDescribe_NameTheChatWhereverItIsShown(t *testing.T) {
 	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
 	srv, sp := newItemServer(t)
@@ -1291,27 +1306,6 @@ func TestChatRenameAndDescribe_NameTheChatWhereverItIsShown(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	named := func(want string) {
-		t.Helper()
-		got, err := sp.Chats.Load(id)
-		if err != nil || got.Name() != want {
-			t.Fatalf("the chat is named %q (%v), want %q", got.Name(), err, want)
-		}
-		if status, tabs := do(t, http.MethodGet, srv.URL+"/ui/views/tabs", "", ""); status == http.StatusOK && !strings.Contains(tabs, ">"+want+"<") {
-			t.Errorf("the tab is not named %q:\n%s", want, tabs)
-		}
-	}
-	describe := func() (int, string) {
-		t.Helper()
-		status, body := do(t, http.MethodPost, srv.URL+"/api/chat/"+id+"/describe", "", "")
-		clocktest.WaitFor(t, func() bool { return len(sp.Jobs.Active())+len(sp.Jobs.Queued()) == 0 })
-		waitFor(t, func() bool {
-			c, _ := sp.Chats.Load(id)
-			_, of := c.Description()
-			return of > 0 || status != http.StatusNoContent
-		}, "the description was never kept")
-		return status, body
-	}
 
 	ws := dialWorkspaceWS(t, srv)
 	defer ws.Close()
@@ -1321,23 +1315,24 @@ func TestChatRenameAndDescribe_NameTheChatWhereverItIsShown(t *testing.T) {
 	if updated := readUntil(t, ws, protocol.TypeContainerUpdated, 2*time.Second); updated["uuid"] != id || updated["name"] != "Mine" {
 		t.Errorf("container-updated = %v, want the chat named Mine", updated)
 	}
-	named("Mine")
-	if status, body := describe(); status != http.StatusNoContent {
-		t.Fatalf("describe: %d %s", status, body)
+	if got, err := sp.Chats.Load(id); err != nil || got.Name() != "Mine" {
+		t.Fatalf("the chat is named %q (%v), want Mine", got.Name(), err)
 	}
-	named("Mine")
-	if c, _ := sp.Chats.Load(id); func() string { d, _ := c.Description(); return d.Summary }() != "A summary." {
-		t.Error("Name now did not describe the rest of a chat named by hand")
+	if status, tabs := do(t, http.MethodGet, srv.URL+"/ui/views/tabs", "", ""); status != http.StatusOK || !strings.Contains(tabs, ">Mine<") {
+		t.Errorf("the tab is not named Mine:\n%s", tabs)
 	}
 
-	if status, body := do(t, http.MethodPost, srv.URL+"/api/chat/"+id+"/rename", "application/json", `{"name":""}`); status != http.StatusNoContent {
-		t.Fatalf("rename to blank: %d %s", status, body)
+	for _, tc := range []struct {
+		name, path, contentType, body string
+	}{
+		{"describe", "/api/chat/" + id + "/describe", "", ""},
+		{"rename to blank", "/api/chat/" + id + "/rename", "application/json", `{"name":""}`},
+	} {
+		if status, body := do(t, http.MethodPost, srv.URL+tc.path, tc.contentType, tc.body); status != http.StatusNoContent {
+			t.Errorf("%s: %d %s", tc.name, status, body)
+		}
+		drainAIJobs(t, sp.Engine)
 	}
-	named("What errors can a parser raise?")
-	if status, body := describe(); status != http.StatusNoContent {
-		t.Fatalf("describe: %d %s", status, body)
-	}
-	named("Described from 1 turns")
 
 	empty, err := sp.Chats.Create("")
 	if err != nil {

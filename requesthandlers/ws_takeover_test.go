@@ -392,12 +392,15 @@ func TestWS_MutatingFrameClaimsListener(t *testing.T) {
 			}
 			// B must receive its own render-back (proves the claim); A must not.
 			expectMessage(t, b, `"`+tc.echo+`"`, 2*time.Second)
-			expectNoMessage(t, a, `"`+tc.echo+`"`, 500*time.Millisecond)
 
 			// And subsequent unsolicited sendTo(uuid) render-backs now route to B.
 			h.sendTo(uuid, map[string]string{"type": "probe-owner-b"})
 			expectMessage(t, b, "probe-owner-b", 2*time.Second)
-			expectNoMessage(t, a, "probe-owner-b", 500*time.Millisecond)
+			pingBarrier(t, b) // B's frame has been handled whole
+			ahead := pingBarrier(t, a)
+			if heard := append(ofType(ahead, tc.echo), ofType(ahead, "probe-owner-b")...); len(heard) != 0 {
+				t.Errorf("the deposed socket heard %v", heard)
+			}
 
 			closeAndSettle(a)
 		})
@@ -430,7 +433,9 @@ func TestWS_NonMutatingFrameDoesNotClaim(t *testing.T) {
 	// Ownership unchanged: an unsolicited render-back still routes to A.
 	h.sendTo(uuid, map[string]string{"type": "probe-owner-a"})
 	expectMessage(t, a, "probe-owner-a", 5*time.Second)
-	expectNoMessage(t, b, "probe-owner-a", 500*time.Millisecond)
+	if heard := ofType(pingBarrier(t, b), "probe-owner-a"); len(heard) != 0 {
+		t.Errorf("the socket that only pinged heard %v", heard)
+	}
 
 	closeAndSettle(a)
 }
