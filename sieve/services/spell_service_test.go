@@ -163,21 +163,46 @@ func TestSpellService_Suggest(t *testing.T) {
 
 // A suggestion is computed while a reader waits for their squiggles, once per
 // misspelling in a block. The whole 80,000-word dictionary is walked for each,
-// so this pins the walk's cost: it stays a fraction of the debounce that
-// scheduled it, and a change that makes it a per-word second fails here rather
+// so this pins the walk's cost against the cost of merely visiting every word,
+// measured on the same machine in the same run: a change that makes a
+// suggestion a per-word second fails here on any machine, however slow, rather
 // than in a document that goes quiet.
 func TestSpellService_SuggestIsFastEnoughToRunPerMisspelling(t *testing.T) {
 	if raceDetector {
-		t.Skip("the budget is for a production build; the race detector slows Suggest several times over")
+		t.Skip("the bound is for a production build; the race detector slows the two sides unequally")
 	}
-	const budget = 50 * time.Millisecond
+	// suggestOverVisit is how many visits of the dictionary a suggestion may
+	// cost. A suggestion costs about ten.
+	const suggestOverVisit = 60
+	visited := 0
+	visit := fastestOf(func() {
+		for w := range spell.words {
+			visited += len(w)
+		}
+	})
+	if visited == 0 {
+		t.Fatal("the dictionary holds no words")
+	}
 	for _, word := range []string{"helllo", "recomend", "teh", "occurrance", "xqzjvwk"} {
-		start := time.Now()
-		spell.Suggest(word, 8) // the production count — the menu's inline three plus its flyout
-		if elapsed := time.Since(start); elapsed > budget {
-			t.Errorf("Suggest(%q) took %s, over the %s budget", word, elapsed, budget)
+		// The production count: the menu's inline three plus its flyout.
+		if took := fastestOf(func() { spell.Suggest(word, 8) }); took > suggestOverVisit*visit {
+			t.Errorf("Suggest(%q) took %s, over %d visits of the dictionary at %s each", word, took, suggestOverVisit, visit)
 		}
 	}
+}
+
+// fastestOf is the shortest of several runs of f: a run the scheduler
+// interrupted is longer than f costs, and the shortest is the nearest to it.
+func fastestOf(f func()) time.Duration {
+	var fastest time.Duration
+	for i := range 10 {
+		start := time.Now()
+		f()
+		if took := time.Since(start); i == 0 || took < fastest {
+			fastest = took
+		}
+	}
+	return fastest
 }
 
 // The offsets a mark is anchored against must cut the flagged word back out of
