@@ -190,6 +190,11 @@ export class WysiwygSurface extends AbstractSurface {
    *  the document goes dirty on open and syncs back what it was given. */
   #suppressUpdate = false
 
+  /** @type {boolean} true while applyContainerChange writes the container's own
+   *  change into the doc. What the observer sees then is the host's, reported
+   *  as a projection: nothing here was authored, so nothing here is held. */
+  #applyingContainerChange = false
+
   /** @type {(() => void)|null} the document-level `selectionchange` handler.
    *  Read-only-region highlights do NOT fire PM's onSelectionUpdate, so the model
    *  would never hear them. Stored so unmount removes it. */
@@ -681,11 +686,12 @@ export class WysiwygSurface extends AbstractSurface {
       },
       onUpdate: function (p) {
         if (!initialized || self.#suppressUpdate) return
-        // A body projection IS a real doc change, but it is the framework
-        // writing the server's own markdown into contentDOM, so it reports as
-        // DOC_PROJECTED and refreshes measurements without dirtying.
+        // A body projection and a container's own change ARE real doc changes,
+        // but they are the framework writing what the server holds into the
+        // doc, so they report as DOC_PROJECTED: measurements refresh, and
+        // nothing is an edit this surface holds.
         var tr = p && p.transaction
-        var projected = !!(tr && tr.getMeta && tr.getMeta('sieve-md-sync'))
+        var projected = self.#applyingContainerChange || !!(tr && tr.getMeta && tr.getMeta('sieve-md-sync'))
         // The thin observer only reports the change and (re)arms a debounce; the
         // diff and wire send happen once typing settles, in syncDocument.
         self.#host.onSurfaceEvent(projected ? SurfaceEvent.DOC_PROJECTED : SurfaceEvent.DOC_CHANGED)
@@ -2129,7 +2135,20 @@ export class WysiwygSurface extends AbstractSurface {
     // The first cue after a mount IS the bootstrap: it names the whole container
     // and there is no undo history to lose, so it paints everything.
     if (!this.#painted) { this.paintContainer(provider); return }
+    this.#applyingContainerChange = true
+    try {
+      this.#applyChange(change, provider)
+    } finally {
+      this.#applyingContainerChange = false
+    }
+  }
 
+  /**
+   * @param {{blockIds: ReadonlyArray<string>, orderChanged: boolean, replaced?: ReadonlyArray<string>}} change
+   * @param {any} provider
+   */
+  #applyChange(change, provider) {
+    const ed = /** @type {any} */ (this.editorPane)
     const replaced = new Set((change && change.replaced) || [])
     for (const id of (change && change.blockIds) || []) {
       const node = provider.getBlock(id)

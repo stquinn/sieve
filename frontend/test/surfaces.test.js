@@ -1099,6 +1099,25 @@ describe('WysiwygSurface mount lifecycle (P2.B, recording bundle)', () => {
     expect(host.onSurfaceEvent).not.toHaveBeenCalledWith(SurfaceEvent.DOC_CHANGED)
   })
 
+  it('a change the CONTAINER makes to the doc reports doc-projected: the host wrote it, and nobody here holds it', () => {
+    // A job's result, an AI block placed, a block removed elsewhere: Go holds
+    // these already. Reported as doc-changed, each read as an edit the lens
+    // holds, and the document showed unsaved until the surface's sync ran out.
+    const { s, host, ed } = mountWy()
+    const userTr = { getMeta: () => undefined }
+    s.applyContainerChange({ blockIds: [], orderChanged: false }, containerOf([], {}))
+    host.onSurfaceEvent.mockClear()
+    // The transaction the change dispatches reaches the observer while it is applied.
+    const during = { getOrder: () => ['b1'], getBlock: () => { ed.options.onUpdate({ editor: ed, transaction: userTr }); return null } }
+    s.applyContainerChange({ blockIds: ['gone'], orderChanged: false }, during)
+    expect(host.onSurfaceEvent).toHaveBeenCalledWith(SurfaceEvent.DOC_PROJECTED)
+    expect(host.onSurfaceEvent).not.toHaveBeenCalledWith(SurfaceEvent.DOC_CHANGED)
+
+    // And only while it is applied: the user's next transaction is an edit.
+    ed.options.onUpdate({ editor: ed, transaction: userTr })
+    expect(host.onSurfaceEvent).toHaveBeenCalledWith(SurfaceEvent.DOC_CHANGED)
+  })
+
   it('a user transaction still reports doc-changed even though both carry a transaction', () => {
     const { host, ed } = mountWy()
     const userTr = { getMeta: () => undefined }
