@@ -49,6 +49,27 @@ jobs:
       - name: go test
         run: nix develop -c env CGO_ENABLED=0 go test ./...
 
+  test-go-race:
+    name: Go Tests (race detector)
+    runs-on: docker
+    container:
+      image: registry-mirror.image-repository.svc.cluster.local:5002/stephen/sieve-ci:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-go-race-${{ hashFiles('go.sum') }}
+          restore-keys: ${{ runner.os }}-go-race-
+
+      # The detector needs cgo, which the devShell enables; the packages that
+      # need GTK are not among these.
+      - name: go test -race
+        run: nix develop -c go test -race ./sieve/... ./requesthandlers/... ./store/...
+
   build-go:
     name: Go Build (Wails / GTK)
     runs-on: docker
