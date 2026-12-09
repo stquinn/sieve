@@ -112,8 +112,10 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	(&TabHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&MetaHandler{ServiceProvider: sp, Tmpl: tmpl, EmitAssetsChanged: broadcast.invalidator(protocol.TopicAssets)}).RegisterPaths(r)
 	NewAssetHandler(sp, nil).RegisterPaths(r)
-	NewWsHandler(sp, broadcast, testWSToken).RegisterPaths(r)
+	sockets := NewWsHandler(sp, broadcast, testWSToken)
+	sockets.RegisterPaths(r)
 	srv := httptest.NewServer(r)
+	serveSockets(srv, sockets)
 	t.Cleanup(srv.Close)
 	return srv, sp, &sessionChanges, transitions
 }

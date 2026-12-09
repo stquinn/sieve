@@ -451,7 +451,7 @@ func TestWS_Ink_ANoteOpenedWhileLiveIsToldItsLivePage(t *testing.T) {
 	}
 	waitFor(t, func() bool { return w.sp.Ink.Live().Container == uuid }, "the note to be live")
 
-	c := dialWSRaw(t, w.srv, uuid)
+	c := dialWS(t, w.srv, uuid)
 	if answer := w.askPage(c, inkPage1.String()); answer["seq"] != float64(len(records)) {
 		t.Fatalf("answer %v", answer)
 	}
@@ -536,7 +536,7 @@ func TestWS_Ink_TheLiveViewMirrorsTheLiveNoteBesideItsOwnSocket(t *testing.T) {
 		t.Errorf("the Live view's note is answered %d %s", status, body)
 	}
 
-	own, live := dialWSRaw(t, w.srv, uuid), dialWSRaw(t, w.srv, view)
+	own, live := dialWS(t, w.srv, uuid), dialWS(t, w.srv, view)
 	send(t, live, `{"type":"load","opId":"op-load"}`)
 	reply := readUntil(t, live, protocol.TypeLoadContent, 2*time.Second)
 	blocks, _ := reply["blocks"].([]interface{})
@@ -648,7 +648,7 @@ func TestWS_Ink_TheLiveViewFollowsTheTabletFromNoteToNote(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { mirrored, _ := view.Mirrors(); return mirrored == ideasUUID }, "the Live view to mirror Ideas")
-	live := dialWSRaw(t, w.srv, view.UUID())
+	live := dialWS(t, w.srv, view.UUID())
 	if answer := w.askPage(live, inkPage1.String()); answer["error"] != nil {
 		t.Fatalf("answer %v", answer)
 	}
@@ -924,7 +924,7 @@ func TestWS_Ink_NoPathOfALiveTabAsksTheStoreForIt(t *testing.T) {
 
 	for i := 0; i < 3; i++ {
 		open(view)
-		c := dialWSRaw(t, w.srv, view)
+		c := dialWS(t, w.srv, view)
 		send(t, c, `{"type":"load","opId":"op-load"}`)
 		if loaded := readUntil(t, c, protocol.TypeLoadContent, 2*time.Second); loaded["kind"] != string(ink.KindLive) {
 			t.Fatalf("the Live view loads %v", loaded)

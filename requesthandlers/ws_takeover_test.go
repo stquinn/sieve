@@ -134,6 +134,7 @@ func newWsTestServerOver(t *testing.T, debounce time.Duration, jobs JobsSource, 
 	r := chi.NewRouter()
 	h.RegisterPaths(r)
 	srv := httptest.NewServer(r)
+	serveSockets(srv, h)
 	t.Cleanup(srv.Close)
 	// LIFO: runs BEFORE srv.Close — flush every shadow while the store dir is
 	// alive, so no handler-teardown write races the TempDir removal.
@@ -162,31 +163,37 @@ func closeAndSettle(c *websocket.Conn) {
 	_ = c.Close()
 }
 
-// dialWSRaw is a document socket for uuid as the dial leaves it: the server may
-// not yet have registered it. It is for a test of what the server pushes on
-// opening, which dialWS would refuse.
-func dialWSRaw(t *testing.T, srv *httptest.Server, uuid string) *websocket.Conn {
+// servedSockets is the socket handler behind each test server, by server.
+var servedSockets sync.Map
+
+// serveSockets records h as the socket handler behind srv, for dialWS.
+func serveSockets(srv *httptest.Server, h *WsHandler) { servedSockets.Store(srv, h) }
+
+// dialWS is a document socket for uuid that the server has registered: a frame
+// pushed to uuid from here on reaches it. The handshake ends before the handler
+// registers the socket, so this waits for the handler's channel for uuid to
+// become another, reading nothing from the socket.
+func dialWS(t *testing.T, srv *httptest.Server, uuid string) *websocket.Conn {
 	t.Helper()
+	served, ok := servedSockets.Load(srv)
+	if !ok {
+		t.Fatal("dial: no socket handler is recorded for this server (serveSockets)")
+	}
+	h := served.(*WsHandler)
+	channel := func() *wsConn {
+		h.channelsMu.RLock()
+		defer h.channelsMu.RUnlock()
+		return h.channels[uuid]
+	}
+	before := channel()
 	c, _, err := wsDialer().Dial(wsAddr(srv, "/api/ws/document/"+uuid), nil)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	return c
-}
-
-// dialWS is a document socket for uuid that the server is reading: the handler
-// registers the socket's channel and opens its container before it reads a
-// frame, so the pong this waits for says both are done and a frame pushed to
-// uuid from here on reaches the socket. A frame that arrives ahead of the pong
-// is a failure, since it would be lost to the test.
-func dialWS(t *testing.T, srv *httptest.Server, uuid string) *websocket.Conn {
-	t.Helper()
-	c := dialWSRaw(t, srv, uuid)
-	if err := c.WriteMessage(websocket.TextMessage, []byte(`{"type":"`+protocol.TypePing+`"}`)); err != nil {
-		t.Fatalf("dial: ping: %v", err)
-	}
-	if first := readFrame(t, c, frameWait); first["type"] != protocol.TypePong {
-		t.Fatalf("dial: the first frame on a document socket is %v, want the pong", first)
+	for deadline := time.Now().Add(frameWait); channel() == before; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("dial: the server did not register the socket for %s", uuid)
+		}
 	}
 	return c
 }
