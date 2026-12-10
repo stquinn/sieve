@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -106,23 +107,67 @@ func TestJobEngine_RunsEachJobOnceAndDrivesTracker(t *testing.T) {
 	})
 }
 
-func TestJobEngine_PanicInWorkIsIsolated(t *testing.T) {
+// A panic in a job's Work, OnFinished or OnError is contained to that job: its owner hears of the
+// job what it heard before the panic, Work's panic as the job's error and nothing after a callback's,
+// the tracker no longer shows it, and the next job on its pool runs.
+func TestJobEngine_APanicIsContainedToItsJob(t *testing.T) {
+	failed := errors.New("failed")
+	for _, tc := range []struct {
+		name string
+		// job is the panicking job, telling what it hears through heard.
+		job  func(heard func(string)) JobDescriptor
+		want []string
+	}{
+		{"in Work", func(heard func(string)) JobDescriptor {
+			return JobDescriptor{Work: func() (any, error) { panic("kaboom") },
+				OnFinished: func(any) { heard("finished") }, OnError: func(err error) { heard(err.Error()) }}
+		}, []string{"job panicked: kaboom"}},
+		{"in OnFinished", func(heard func(string)) JobDescriptor {
+			return JobDescriptor{Work: func() (any, error) { return nil, nil },
+				OnFinished: func(any) { heard("finished"); panic("kaboom") }, OnError: func(err error) { heard(err.Error()) }}
+		}, []string{"finished"}},
+		{"in OnError", func(heard func(string)) JobDescriptor {
+			return JobDescriptor{Work: func() (any, error) { return nil, failed },
+				OnFinished: func(any) { heard("finished") }, OnError: func(err error) { heard(err.Error()); panic("kaboom") }}
+		}, []string{"failed"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				tr := NewJobTracker()
+				eng := newTestEngine(t, map[string]int{"ai": 1}, 1, tr)
+				var heard []string
+				boom := tc.job(func(what string) { heard = append(heard, what) })
+				boom.Category, boom.Meta = "ai", domain.JobInfo{JobID: "boom", Label: "Panicking"}
+				eng.Submit(boom)
+				next := false
+				eng.Submit(JobDescriptor{Category: "ai", Meta: domain.JobInfo{JobID: "next", Label: "Next"},
+					OnFinished: func(any) { next = true }})
+				synctest.Wait()
+				if !slices.Equal(heard, tc.want) || !next {
+					t.Errorf("the job's owner heard %q, want %q; the next job finished: %v", heard, tc.want, next)
+				}
+				if q, a := tr.Queued(), tr.Active(); len(q)+len(a) != 0 {
+					t.Errorf("left in the tracker: queued %v, active %v", q, a)
+				}
+			})
+		})
+	}
+}
+
+// A job that holds its pool's only worker delays no job of another category.
+func TestJobEngine_AJobHeldInOneCategoryDelaysNoOther(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		eng := newTestEngine(t, map[string]int{"ai": 1}, 1, NewJobTracker())
-		var failed, finished bool
-		eng.Submit(JobDescriptor{
-			Category: "ai", Meta: domain.JobInfo{JobID: "boom"},
-			Work:    func() (any, error) { panic("kaboom") },
-			OnError: func(error) { failed = true },
-		})
-		eng.Submit(JobDescriptor{
-			Category: "ai", Meta: domain.JobInfo{JobID: "after"},
-			Work:       func() (any, error) { return nil, nil },
-			OnFinished: func(any) { finished = true },
-		})
+		eng := newTestEngine(t, map[string]int{"held": 1, "free": 1}, 1, NewJobTracker())
+		release := make(chan struct{})
+		defer close(release)
+		eng.Submit(JobDescriptor{Category: "held", Meta: domain.JobInfo{JobID: "held", Label: "Held"},
+			Work: func() (any, error) { <-release; return nil, nil }})
+		finished := false
+		eng.Submit(JobDescriptor{Category: "free", Meta: domain.JobInfo{JobID: "free", Label: "Free"},
+			OnFinished: func(any) { finished = true }})
 		synctest.Wait()
-		if !failed || !finished {
-			t.Fatalf("the panicking job failed: %v; the job after it finished: %v", failed, finished)
+		if !finished {
+			t.Error("a job of another category did not finish while one was held")
 		}
 	})
 }

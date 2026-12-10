@@ -996,9 +996,12 @@ func TestInkStream_OpenOnTabletAnswersWithWhatCameOfIt(t *testing.T) {
 					asks = []link.OpenNoteRequest{{Note: inkNoteID, Page: inkPage2}}
 				}
 
+				engine := services.NewJobEngine(nil, 1, nil)
+				t.Cleanup(engine.Stop)
 				var got []interface{}
-				rig.stream.openOnTablet(uuid, protocol.InkOpenOnTabletFrame{Type: protocol.TypeInkOpenOnTablet, OpID: "op-open", PageID: inkPage2.String()},
+				rig.stream.openOnTablet(engine, uuid, protocol.InkOpenOnTabletFrame{Type: protocol.TypeInkOpenOnTablet, OpID: "op-open", PageID: inkPage2.String()},
 					func(frame interface{}) { got = append(got, frame) })
+				synctest.Wait()
 				if want := protocol.NewInkOpenOnTabletResultFrame("op-open", c.outcome, c.reason); len(got) != 1 || got[0] != want {
 					t.Errorf("answered %v, want %+v", got, want)
 				}
@@ -1023,15 +1026,58 @@ func TestInkStream_OpenOnTabletAnswersWithWhatCameOfIt(t *testing.T) {
 	}
 }
 
+// An ink-open-on-tablet is a job on ink's sync pool: asked of a tablet that never answers, it is
+// answered no-answer once the wait for the tablet has passed, and only then does the pool run the
+// job after it.
+func TestInkStream_OpenOnTabletOfASilentTabletEndsAsNoAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
+		rig := newInkStreamRig(t, records)
+		rig.session(records)
+		rig.companion.SetOpenNoteAnswer(link.OpenNoteAnswer{Silent: true})
+		rig.start()
+		rig.settled("connected", func(st ink.Status) bool { return st.Link.Phase == ink.LinkConnected })
+		engine := services.NewJobEngine(map[string]int{ink.SyncJobCategory: 1}, 1, nil)
+		t.Cleanup(engine.Stop)
+		// mu guards got and next, written by the pool's worker once virtual time has passed.
+		var mu sync.Mutex
+		var got []interface{}
+		next := false
+		seen := func() ([]interface{}, bool) {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Clone(got), next
+		}
+		rig.stream.openOnTablet(engine, rig.container(), protocol.InkOpenOnTabletFrame{Type: protocol.TypeInkOpenOnTablet, OpID: "op-open"},
+			func(frame interface{}) { mu.Lock(); got = append(got, frame); mu.Unlock() })
+		engine.Submit(services.JobDescriptor{Category: ink.SyncJobCategory, Meta: domain.JobInfo{JobID: "next", Label: "Next"},
+			OnFinished: func(any) { mu.Lock(); next = true; mu.Unlock() }})
+		synctest.Wait()
+		if answered, ran := seen(); len(answered) != 0 || ran {
+			t.Fatalf("before the tablet's time was up: answered %v, the next job finished %v", answered, ran)
+		}
+
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		answered, ran := seen()
+		if want := protocol.NewInkOpenOnTabletResultFrame("op-open", protocol.InkOpenNoAnswer, ""); len(answered) != 1 || answered[0] != want || !ran {
+			t.Errorf("once the tablet's time was up: answered %v, the next job finished %v; want %+v and the next job run", answered, ran, want)
+		}
+	})
+}
+
 // An ink-open-on-tablet of a container holding no Digital Note is answered with an error and no
 // outcome, and the route answers it 404.
 func TestInkStream_OpenOnTabletRefusesWhatIsNoNote(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rig := newInkStreamRig(t, inkLog())
 		doc := rig.newDocument()
+		engine := services.NewJobEngine(nil, 1, nil)
+		t.Cleanup(engine.Stop)
 		var got []interface{}
-		rig.stream.openOnTablet(doc, protocol.InkOpenOnTabletFrame{Type: protocol.TypeInkOpenOnTablet, OpID: "op-open"},
+		rig.stream.openOnTablet(engine, doc, protocol.InkOpenOnTabletFrame{Type: protocol.TypeInkOpenOnTablet, OpID: "op-open"},
 			func(frame interface{}) { got = append(got, frame) })
+		synctest.Wait()
 		if answer, _ := got[0].(protocol.InkOpenOnTabletResultFrame); len(got) != 1 || answer.Error == "" || answer.Outcome != "" || answer.OpID != "op-open" {
 			t.Errorf("a document answered %v", got)
 		}
@@ -1215,6 +1261,7 @@ func TestInkStream_DescribeNamesANoteOnDemandThroughItsSocketAndItsRoute(t *test
 						var got []interface{}
 						rig.stream.describe(namer, uuid, protocol.InkDescribeFrame{Type: protocol.TypeInkDescribe, OpID: "op-describe"},
 							func(frame interface{}) { got = append(got, frame) })
+						synctest.Wait()
 						answer, _ := got[0].(protocol.InkDescribeResultFrame)
 						if len(got) != 1 || answer.OpID != "op-describe" {
 							t.Errorf("answered %v", got)
@@ -1247,6 +1294,42 @@ func TestInkStream_DescribeNamesANoteOnDemandThroughItsSocketAndItsRoute(t *test
 			})
 		}
 	}
+}
+
+// heldImages answers as namingImages does once release is closed.
+type heldImages struct{ release chan struct{} }
+
+func (h heldImages) Image(ctx context.Context, uuid string, page int) (ink.PageImage, error) {
+	<-h.release
+	return namingImages{}.Image(ctx, uuid, page)
+}
+
+// An ink-describe returns at once: the asking is one job in the AI pool, labelled as the note's
+// naming, and its one answer is made when that job ends.
+func TestInkStream_DescribeAnswersWhenItsJobEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
+		rig := newInkStreamRig(t, records)
+		rig.session(records)
+		tracker := services.NewJobTracker()
+		engine := services.NewJobEngine(nil, 1, tracker)
+		t.Cleanup(engine.Stop)
+		images := heldImages{release: make(chan struct{})}
+		namer := ink.NewNoteNamer(rig.sp.Ink, images, &countingDescriber{tier: domain.TierSmart}, engine)
+
+		var got []interface{}
+		rig.stream.describe(namer, rig.container(), protocol.InkDescribeFrame{Type: protocol.TypeInkDescribe, OpID: "op-describe"},
+			func(frame interface{}) { got = append(got, frame) })
+		synctest.Wait()
+		if active := tracker.Active(); len(got) != 0 || len(active) != 1 || active[0].Category != ink.SyncJobCategory || active[0].Label != "Naming Ideas" {
+			t.Errorf("while the asking runs: answered %v, jobs active %+v; want no answer and one ink job naming Ideas", got, active)
+		}
+		close(images.release)
+		synctest.Wait()
+		if want := protocol.NewInkDescribeResultFrame("op-describe"); len(got) != 1 || got[0] != want {
+			t.Errorf("once the asking ended: answered %v, want %+v", got, want)
+		}
+	})
 }
 
 // POST /api/ink/notes/{uuid}/resync syncs a note again while its tablet is connected and lists it,
@@ -1606,6 +1689,8 @@ func TestWS_Ink_ARequestIsAnsweredOnTheSocketOfItsNote(t *testing.T) {
 	})
 	t.Run(protocol.TypeInkOpenOnTablet, func(t *testing.T) {
 		w := newInkWire(t, inkLog(inkStrokeAdd(inkPage1, inkStroke(1))))
+		w.sp.Engine = services.NewJobEngine(nil, 1, nil)
+		t.Cleanup(w.sp.Engine.Stop)
 		sock := dialWS(t, w.srv, w.container())
 		defer closeAndSettle(sock)
 		send(t, sock, `{"type":"ink-open-on-tablet","opId":"op-open","pageId":"`+p1+`"}`)

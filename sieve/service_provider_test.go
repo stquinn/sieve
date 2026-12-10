@@ -8,7 +8,9 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
@@ -61,6 +63,36 @@ func registrationReady(t *testing.T) *ServiceProvider {
 	t.Cleanup(s.Editor.CloseAll)
 	s.Inspection = editor.NewInspectionEngine(s.Editor)
 	return s
+}
+
+// The notebooks' two reconciles never run at the same time: the engine the provider sizes runs one
+// job of their category at a time.
+func TestServiceProvider_TheReconcilesNeverRunAtTheSameTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &ServiceProvider{}
+		engine := services.NewJobEngine(s.workerPools(domain.Settings{}), defaultWorkers, nil)
+		t.Cleanup(engine.Stop)
+		release := make(chan struct{})
+		var running, most atomic.Int32
+		for _, label := range []string{"page logs", "transcripts"} {
+			engine.Submit(services.JobDescriptor{Category: ink.ReconcileJobCategory, Meta: domain.JobInfo{JobID: label, Label: label},
+				Work: func() (any, error) {
+					now := running.Add(1)
+					if now > most.Load() {
+						most.Store(now)
+					}
+					<-release
+					running.Add(-1)
+					return nil, nil
+				}})
+		}
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		if got := most.Load(); got != 1 {
+			t.Errorf("%d reconciles ran at once, want 1", got)
+		}
+	})
 }
 
 // A Live view lasts one run, so a tab of one saved by an earlier run is gone once a provider is

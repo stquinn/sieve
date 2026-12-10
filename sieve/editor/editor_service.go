@@ -996,10 +996,9 @@ func (es *EditorService) forget(uuid string) {
 	es.mu.RLock()
 	inspection := es.inspection
 	es.mu.RUnlock()
-	// Dropping the inspection queue is unconditional: a seed runs off the WS
-	// read loop in its own goroutine and can still be mid-walk when a fast
-	// open+close races it — this must not leave a queue behind for a shadow
-	// that no longer exists.
+	// Dropping the inspection queue is unconditional: a recheck from another
+	// goroutine may have queued uuid as its session ended, and no queue is left
+	// behind for a session that no longer exists.
 	if inspection != nil {
 		inspection.closeDocument(uuid)
 	}

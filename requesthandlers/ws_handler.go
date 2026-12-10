@@ -495,11 +495,11 @@ func (h *WsHandler) handleDocumentWS(w http.ResponseWriter, r *http.Request) {
 
 	// Marks are a server-initiated render-back, so the engine registers the same
 	// way the block lifecycle does and pushes through the same owner path. The
-	// seed runs off the read loop: a document opens and paints without waiting on
-	// a whole-document inspection, and marks arrive when they arrive.
+	// seed only queues the document's blocks: the engine's debounced drain inspects
+	// them and pushes the marks, as it does for a live op.
 	if h.ServiceProvider.Inspection != nil {
 		h.ServiceProvider.Inspection.SetNotifier(h)
-		go h.ServiceProvider.Inspection.CheckAndPush(uuid)
+		h.ServiceProvider.Inspection.CheckAndPush(uuid)
 	}
 
 	h.readLoop(conn, protocol.ChannelDocument, h.documentFrames, ch, uuid)
@@ -716,8 +716,8 @@ func (h *WsHandler) handleInkPageViewed(f inboundFrame) {
 }
 
 // handleInkOpenOnTablet asks the tablet this channel's Digital Note came from to open it, and
-// answers with what came of that once the tablet has answered or the wait has run out; the
-// channel goes on reading meanwhile.
+// answers with what came of that once the tablet has answered or the wait has run out; the asking
+// is a job, so the channel goes on reading meanwhile.
 func (h *WsHandler) handleInkOpenOnTablet(f inboundFrame) {
 	var msg protocol.InkOpenOnTabletFrame
 	if err := json.Unmarshal(f.raw, &msg); err != nil {
@@ -725,15 +725,15 @@ func (h *WsHandler) handleInkOpenOnTablet(f inboundFrame) {
 		return
 	}
 	stream := h.inkStream()
-	if stream == nil {
+	if stream == nil || h.ServiceProvider.Engine == nil {
 		f.reply(protocol.NewInkOpenOnTabletFailedFrame(msg.OpID, errors.New("ink is unavailable")))
 		return
 	}
-	go stream.openOnTablet(f.uuid, msg, f.reply)
+	stream.openOnTablet(h.ServiceProvider.Engine, f.uuid, msg, f.reply)
 }
 
 // handleInkDescribe names this channel's Digital Note now, and answers once its job is submitted
-// or with why not; the channel goes on reading meanwhile.
+// or with why not; the asking is a job, so the channel goes on reading meanwhile.
 func (h *WsHandler) handleInkDescribe(f inboundFrame) {
 	var msg protocol.InkDescribeFrame
 	if err := json.Unmarshal(f.raw, &msg); err != nil {
@@ -745,7 +745,7 @@ func (h *WsHandler) handleInkDescribe(f inboundFrame) {
 		f.reply(protocol.NewInkDescribeRefusedFrame(msg.OpID, "Notebooks are unavailable."))
 		return
 	}
-	go stream.describe(h.ServiceProvider.InkNamer, f.uuid, msg, f.reply)
+	stream.describe(h.ServiceProvider.InkNamer, f.uuid, msg, f.reply)
 }
 
 // handleInkTranscriptDocument makes a new document from the transcript of a page of this channel's

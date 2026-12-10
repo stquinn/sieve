@@ -529,6 +529,15 @@ func (r *PageTranscripts) assetKey(page link.ID, key string) string {
 	return "transcript-" + page.String() + "-" + key
 }
 
+// ReconcileJob is Reconcile, as a job of ReconcileJobCategory.
+func (r *PageTranscripts) ReconcileJob() services.JobDescriptor {
+	return services.JobDescriptor{
+		Category: ReconcileJobCategory,
+		Meta:     domain.JobInfo{JobID: ident.New(), Label: "Checking notebooks' transcripts"},
+		Work:     func() (any, error) { r.Reconcile(); return nil, nil },
+	}
+}
+
 // Reconcile is the pass made when a library opens, over every Digital Note in it: a page with a
 // transcript-{page}-{key}.json file of an older Sieve and no transcript of its own takes the file's
 // blocks, ids and all, and its key, COMPLETE when that key is the page's now and otherwise PENDING, the

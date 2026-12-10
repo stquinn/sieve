@@ -3294,3 +3294,77 @@ func TestSessionRun_KnowsTheHeadOfEachNoteItsTabletOffered(t *testing.T) {
 		}
 	}
 }
+
+// heldPasses is the pass of a descriptionSender under test: each waits for release, and it counts
+// the passes begun and the most that ran at once.
+type heldPasses struct {
+	release chan struct{}
+
+	mu                   sync.Mutex
+	running, begun, most int
+}
+
+func (h *heldPasses) pass() {
+	h.mu.Lock()
+	h.begun++
+	h.running++
+	h.most = max(h.most, h.running)
+	h.mu.Unlock()
+	<-h.release
+	h.mu.Lock()
+	h.running--
+	h.mu.Unlock()
+}
+
+// counts is the passes begun and the most that ran at once.
+func (h *heldPasses) counts() (begun, most int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.begun, h.most
+}
+
+// The listings a session hears while a pass over its descriptions runs are served by one more pass,
+// after it and never beside it, however many there are.
+func TestDescriptionSender_ListingsDuringAPassMakeOneMoreAfterIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		held := &heldPasses{release: make(chan struct{})}
+		sender := newDescriptionSender(held.pass)
+		sender.ask()
+		synctest.Wait()
+		sender.ask()
+		sender.ask()
+		sender.ask()
+		synctest.Wait()
+		close(held.release)
+		synctest.Wait()
+		sender.end()
+		if begun, most := held.counts(); begun != 2 || most != 1 {
+			t.Errorf("%d passes, at most %d at once; want 2, one at a time", begun, most)
+		}
+	})
+}
+
+// A session's end waits for the pass over its descriptions under way, and no pass begins after it.
+func TestDescriptionSender_EndWaitsForThePassUnderWay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		held := &heldPasses{release: make(chan struct{})}
+		sender := newDescriptionSender(held.pass)
+		sender.ask()
+		synctest.Wait()
+		ended := make(chan struct{})
+		go func() { sender.end(); close(ended) }()
+		synctest.Wait()
+		select {
+		case <-ended:
+			t.Fatal("the end returned while a pass was under way")
+		default:
+		}
+		close(held.release)
+		<-ended
+		sender.ask()
+		synctest.Wait()
+		if begun, _ := held.counts(); begun != 1 {
+			t.Errorf("%d passes, want the one under way at the end and none after", begun)
+		}
+	})
+}

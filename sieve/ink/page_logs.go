@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync"
 
+	"sieve/ident"
 	"sieve/logger"
 	"sieve/sieve/domain"
 	"sieve/sieve/ink/link"
@@ -91,6 +92,20 @@ func (l *PageLogs) Bring(nb *domain.Notebook, at int64, tail []byte) error {
 		}
 	}
 	return l.rebuild(nb.UUID(), b)
+}
+
+// ReconcileJobCategory is the category of the jobs that bring every notebook up to what is stored
+// as a library opens: PageLogs.ReconcileJob and PageTranscripts.ReconcileJob. Its pool is to have
+// one worker: both write the notebooks, and they must not run beside each other.
+const ReconcileJobCategory = "ink-reconcile"
+
+// ReconcileJob is Reconcile, as a job of ReconcileJobCategory.
+func (l *PageLogs) ReconcileJob() services.JobDescriptor {
+	return services.JobDescriptor{
+		Category: ReconcileJobCategory,
+		Meta:     domain.JobInfo{JobID: ident.New(), Label: "Checking notebooks' page logs"},
+		Work:     func() (any, error) { l.Reconcile(); return nil, nil },
+	}
 }
 
 // Reconcile brings the page logs of every notebook up to its log as stored (Bring); a notebook

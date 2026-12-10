@@ -343,18 +343,8 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	s.Editor.SetInspectionEngine(s.Inspection)
 	s.Editor.SetFocusListener(s.Inspection)
 	// Communal JobEngine + Editor wiring. Built HERE (not in newAPIHandler) because
-	// it needs settings (State) and the Editor, which only exist after Init. The
-	// "ai" pool defaults to 3 (spec Global Constraint); explicit worker_pools config
-	// wins; other unconfigured categories fall to defaultWorkers.
-	const defaultWorkers = 4
-	poolSizes := map[string]int{
-		block.CategoryAI: 3,
-		command.Category: 2,
-	}
-	for k, v := range settings.WorkerPools {
-		poolSizes[k] = v
-	}
-	s.Engine = services.NewJobEngine(poolSizes, defaultWorkers, s.Jobs)
+	// it needs settings (State) and the Editor, which only exist after Init.
+	s.Engine = services.NewJobEngine(s.workerPools(settings), defaultWorkers, s.Jobs)
 	s.Editor.SetEngine(s.Engine)
 	s.Editor.SetAI(s.AI)
 	s.Editor.SetTier(s.AI.Tier)
@@ -384,6 +374,39 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 		domain.HeldInContainer: s.Editor,
 		domain.HeldByCommand:   s.Commands,
 	})
+}
+
+// defaultWorkers is the size of the pool of a job category workerPools does not size.
+const defaultWorkers = 4
+
+// workerPools is how many workers the pool of each job category has; a category settings'
+// WorkerPools names takes the size it gives. The notebooks' reconciles have one, which keeps them
+// from running beside each other.
+func (s *ServiceProvider) workerPools(settings domain.Settings) map[string]int {
+	sizes := map[string]int{
+		block.CategoryAI:         3,
+		command.Category:         2,
+		ink.ReconcileJobCategory: 1,
+	}
+	for k, v := range settings.WorkerPools {
+		sizes[k] = v
+	}
+	return sizes
+}
+
+// ReconcileNotebooks submits the jobs that bring every notebook of the library open now up to what
+// is stored: its page logs' (ink.PageLogs.ReconcileJob), then its transcripts'
+// (ink.PageTranscripts.ReconcileJob), one after the other.
+func (s *ServiceProvider) ReconcileNotebooks() {
+	if s.Engine == nil {
+		return
+	}
+	if s.InkLogs != nil {
+		s.Engine.Submit(s.InkLogs.ReconcileJob())
+	}
+	if s.InkTranscripts != nil {
+		s.Engine.Submit(s.InkTranscripts.ReconcileJob())
+	}
 }
 
 // UpdateSettings changes the settings as StateService.UpdateSettings does, with
