@@ -3,9 +3,11 @@ package services
 import (
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 
+	"sieve/logger"
 	"sieve/sieve/domain"
 )
 
@@ -16,6 +18,18 @@ const queueBacklog = 1024
 
 // JobDescriptor is the unit of work the engine runs. Category is opaque data the
 // engine routes on — it never switches on its meaning.
+//
+// A submitter guarantees that Work returns. The engine cannot stop a Work that
+// does not: it holds its worker for good, and a pool whose workers are all held
+// runs nothing more. Work that waits on a device, a network or a person carries
+// its own deadline and returns an error once it has passed.
+//
+// Exactly one of OnFinished and OnError is called when Work returns, unless the
+// job was cancelled. A panic in Work is the job's error, given to OnError. A
+// panic in OnFinished or OnError ends that call and is logged; the job's owner
+// hears nothing more of the job, and OnError is never called after OnFinished.
+// Whatever panics, the tracker no longer shows the job and its worker goes on to
+// the next.
 type JobDescriptor struct {
 	Category   string
 	Meta       domain.JobInfo
@@ -120,6 +134,7 @@ func (e *JobEngine) poolFor(category string) *workerPool {
 // settleUnrun ends a job the engine will never run: the tracker forgets it and,
 // unless it was cancelled, its OnError is given ErrJobEngineStopped.
 func (e *JobEngine) settleUnrun(d JobDescriptor) {
+	defer e.contain(d, "settling")
 	if e.tracker != nil {
 		e.tracker.Finish(d.Meta.JobID)
 	}
@@ -131,7 +146,10 @@ func (e *JobEngine) settleUnrun(d JobDescriptor) {
 	}
 }
 
+// run runs d on its worker. A panic in Work is d's error; a panic anywhere else
+// in it, OnFinished and OnError included, is contained to d.
 func (e *JobEngine) run(d JobDescriptor) {
+	defer e.contain(d, "running")
 	if e.takeCancelled(d.Meta.JobID) { // cancelled while queued: never run
 		if e.tracker != nil {
 			e.tracker.Finish(d.Meta.JobID)
@@ -141,7 +159,7 @@ func (e *JobEngine) run(d JobDescriptor) {
 	if e.tracker != nil {
 		e.tracker.Activate(d.Meta.JobID)
 	}
-	result, err := e.safeWork(d.Work)
+	result, err := e.safeWork(d)
 	if e.tracker != nil {
 		e.tracker.Finish(d.Meta.JobID)
 	}
@@ -159,18 +177,40 @@ func (e *JobEngine) run(d JobDescriptor) {
 	}
 }
 
-// safeWork runs a descriptor's Work closure, converting a panic into an error
-// so one bad job never kills its worker. A nil Work is an immediate success.
-func (e *JobEngine) safeWork(work func() (any, error)) (result any, err error) {
+// contain is deferred around what the engine does with d, its running or its
+// settling: a panic is recovered, logged with d's id, label and category, and d
+// is taken off the tracker.
+func (e *JobEngine) contain(d JobDescriptor, during string) {
+	r := recover()
+	if r == nil {
+		return
+	}
+	e.logPanic(d, during, r)
+	if e.tracker != nil {
+		e.tracker.Finish(d.Meta.JobID)
+	}
+}
+
+// safeWork runs d's Work, a panic in it logged and made its error. A nil Work is
+// an immediate success.
+func (e *JobEngine) safeWork(d JobDescriptor) (result any, err error) {
 	defer func() {
 		if r := recover(); r != nil {
+			e.logPanic(d, "Work", r)
 			err = fmt.Errorf("job panicked: %v", r)
 		}
 	}()
-	if work == nil {
+	if d.Work == nil {
 		return nil, nil
 	}
-	return work()
+	return d.Work()
+}
+
+// logPanic logs r, a panic in what d's during names, with d's id, label and
+// category and the stack it was raised on.
+func (e *JobEngine) logPanic(d JobDescriptor, during string, r any) {
+	logger.Error("job engine: a job panicked", "during", during, "job", d.Meta.JobID, "label", d.Meta.Label,
+		"category", d.Category, "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
 }
 
 // workerPool is N goroutines draining one buffered channel. All categories use

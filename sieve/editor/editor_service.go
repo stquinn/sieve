@@ -635,10 +635,8 @@ func (es *EditorService) openDocument(uuid string, doc domain.Document) (session
 	shadow = block.NewShadow(uuid, string(doc.Body()), es.codec, es.debounce, func() {
 		_ = es.flushShadow(shadow, "debounce")
 	})
-	// The shadow calls this locked, and whoever hears it asks the shadow whether
-	// a save is owed: the telling leaves the lock first.
 	shadow.StoredAs(doc.Meta().ContentHash())
-	shadow.SetOnOwedChanged(func() { go es.tellChanged(uuid, domain.ChangeContent) })
+	shadow.SetOnOwedChanged(func() { es.tellChanged(uuid, domain.ChangeContent) })
 
 	// A document whose block ids were just upgraded owes disk a rewrite NOW, not
 	// whenever the autosave next fires: until it lands, a reopen would mint
@@ -998,10 +996,9 @@ func (es *EditorService) forget(uuid string) {
 	es.mu.RLock()
 	inspection := es.inspection
 	es.mu.RUnlock()
-	// Dropping the inspection queue is unconditional: a seed runs off the WS
-	// read loop in its own goroutine and can still be mid-walk when a fast
-	// open+close races it — this must not leave a queue behind for a shadow
-	// that no longer exists.
+	// Dropping the inspection queue is unconditional: a recheck from another
+	// goroutine may have queued uuid as its session ended, and no queue is left
+	// behind for a session that no longer exists.
 	if inspection != nil {
 		inspection.closeDocument(uuid)
 	}

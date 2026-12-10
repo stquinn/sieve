@@ -368,6 +368,13 @@ func TestBlockingStream(t *testing.T) {
 				r.t.Errorf("gave up after %v", elapsed)
 			}
 		}},
+		{"silence ends a write the channel takes nothing of", blocked, func(r streamRig) {
+			r.makeRoom(2)
+			n, err := r.stream.Write([]byte("hello"))
+			if n != 2 || !errors.Is(err, errStalled) {
+				r.t.Errorf("wrote %d, %v; want the 2 bytes there was room for, then stalled", n, err)
+			}
+		}},
 		{"end of stream is EOF after the bytes before it", 0, func(r streamRig) {
 			r.arrive("x")
 			r.endInput(io.EOF)

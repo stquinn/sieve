@@ -381,8 +381,8 @@ func (e *InspectionEngine) AbilitiesOf(uuid string) map[string]bool {
 // op takes. It does not push synchronously: the debounced drain that follows is
 // the sole place a marks frame is sent, so an open and a burst of typing produce
 // marks the same way, and a container that opens clean produces no traffic at
-// all. A uuid with no open session is a no-op: this runs off the WS read loop in
-// its own goroutine, so it routinely arrives after the container closed.
+// all. It only queues, so it is cheap enough to call on the goroutine that opens
+// the container. A uuid with no open session is a no-op.
 func (e *InspectionEngine) CheckAndPush(uuid string) {
 	s := e.documents.sessionFor(uuid)
 	if s == nil {

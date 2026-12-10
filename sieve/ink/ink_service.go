@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"sieve/ident"
 	"sieve/logger"
 	"sieve/sieve/domain"
 	"sieve/sieve/ink/link"
@@ -538,6 +539,24 @@ func (s *InkService) ExportPage(uuid string, page int) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %s has %d pages, not page %d", ErrNoSuchPage, uuid, note.PageCount(), page)
 	}
 	return note.ExportPage(page)
+}
+
+// OpenOnTabletJob is a job of SyncJobCategory, labelled as the opening of notebook uuid on its
+// tablet, that runs OpenOnTablet(uuid, pageID) and, when it ends, calls answered once with what
+// that returned. Its wait for the tablet is OpenOnTablet's own, bounded: a tablet that does not
+// answer, drops the link or refuses is an ordinary result.
+func (s *InkService) OpenOnTabletJob(uuid, pageID string, answered func(OpenResult, error)) services.JobDescriptor {
+	name := s.noteName(uuid)
+	if name == "" {
+		name = "a notebook"
+	}
+	return services.JobDescriptor{
+		Category:   SyncJobCategory,
+		Meta:       domain.JobInfo{JobID: ident.New(), Label: "Opening " + name + " on the tablet", DocID: uuid},
+		Work:       func() (any, error) { return s.OpenOnTablet(uuid, pageID) },
+		OnFinished: func(result any) { answered(result.(OpenResult), nil) },
+		OnError:    func(err error) { answered(OpenResult{}, err) },
+	}
 }
 
 // OpenOnTablet asks the tablet notebook uuid came from to open it at the page
@@ -1117,6 +1136,7 @@ func (s *InkService) session(ctx context.Context) bool {
 	run := &sessionRun{svc: s, link: l, received: &countedReader{r: l},
 		replicas: NewNoteReplicas(s.notebooks, s.staging, s.pageLogs, l.Identity())}
 	run.jobs = newSyncJobs(s.jobs, run.describe)
+	run.descriptions = newDescriptionSender(func() { s.sendDescriptions(run) })
 	s.mu.Lock()
 	run.session = link.NewSession(run, s.key, run.replicas, run, link.Plan{CatchUp: true, Follow: true})
 	s.run = run
@@ -1130,6 +1150,7 @@ func (s *InkService) session(ctx context.Context) bool {
 	run.jobs.finishAll()
 	stop()
 	l.Close()
+	run.descriptions.end()
 	if endErr := run.replicas.End(); endErr != nil {
 		logger.Error("ink: ending a session's replicas", "err", endErr.Error())
 	}
@@ -1275,6 +1296,8 @@ type sessionRun struct {
 	received *countedReader
 	replicas *NoteReplicas
 	jobs     *syncJobs
+	// descriptions sends the descriptions the companion's listings make due.
+	descriptions *descriptionSender
 	// dropped marks a link the service closed on purpose, whose error is no failure.
 	dropped atomic.Bool
 
@@ -1320,7 +1343,7 @@ func (r *sessionRun) Notes(notes []link.NoteEntry) {
 	offered := r.offeredLocked()
 	r.listedMu.Unlock()
 	r.svc.offer(r.link.Identity(), offered)
-	go r.svc.sendDescriptions(r)
+	r.descriptions.ask()
 	if r.connected {
 		return
 	}
@@ -1333,6 +1356,62 @@ func (r *sessionRun) Notes(notes []link.NoteEntry) {
 		}
 	}
 	r.svc.connected(r.link.Identity(), r.link.Elapsed())
+}
+
+// descriptionSender runs a session's passes over the descriptions to send off the session's
+// goroutine, which must not wait on the store, one pass at a time: a pass asked for while one runs
+// is run once after it, however many times it is asked for, and one asked for after end is never
+// run. It is started with its session and ended with it. A nil descriptionSender does nothing.
+type descriptionSender struct {
+	pass func()
+	// due holds a pass asked for and not yet begun; stop is closed by end, and ended once the
+	// sender's goroutine has returned.
+	due, stop, ended chan struct{}
+}
+
+// newDescriptionSender starts a sender whose pass is pass.
+func newDescriptionSender(pass func()) *descriptionSender {
+	d := &descriptionSender{pass: pass, due: make(chan struct{}, 1), stop: make(chan struct{}), ended: make(chan struct{})}
+	go d.run()
+	return d
+}
+
+// ask has a pass run, and returns at once.
+func (d *descriptionSender) ask() {
+	if d == nil {
+		return
+	}
+	select {
+	case d.due <- struct{}{}:
+	default:
+	}
+}
+
+// end begins no further pass, and returns once a pass under way has finished.
+func (d *descriptionSender) end() {
+	if d == nil {
+		return
+	}
+	close(d.stop)
+	<-d.ended
+}
+
+// run is the sender's goroutine: it runs each pass asked for until end.
+func (d *descriptionSender) run() {
+	defer close(d.ended)
+	for {
+		select {
+		case <-d.stop:
+			return
+		case <-d.due:
+			select {
+			case <-d.stop:
+				return
+			default:
+			}
+			d.pass()
+		}
+	}
 }
 
 // deletion is what deleting the notebook whose .meta is meta means while r runs; r may be nil,

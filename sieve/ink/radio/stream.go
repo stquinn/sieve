@@ -13,6 +13,9 @@ import (
 // errSilent is a Read that waited the whole silence limit and received nothing.
 var errSilent = errors.New("l2cap read: nothing received")
 
+// errStalled is a Write that waited the whole silence limit with nothing taken.
+var errStalled = errors.New("l2cap write: nothing taken")
+
 // pollable is a byte channel whose Read and Write never block. Each returns 0
 // and a nil error when the channel has nothing to give or no room to take; Read
 // returns io.EOF at the end of the stream. Close is idempotent, and Read and
@@ -28,7 +31,8 @@ type pollable interface {
 // blocks, so it is safe on a callback queue that must not stall.
 type blockingStream struct {
 	ch pollable
-	// silence is the longest one Read waits with nothing received; zero waits for ever.
+	// silence is the longest one Read waits with nothing received, and one Write
+	// with nothing taken; zero waits for ever.
 	silence time.Duration
 
 	// calls serialises every call into ch.
@@ -108,8 +112,9 @@ func (s *blockingStream) Read(p []byte) (int, error) {
 	}
 }
 
-// Write blocks until all of p is written, the channel fails, or the stream is
-// closed or failed. It returns how many bytes the channel took.
+// Write blocks until all of p is written, the channel fails, the stream is
+// closed or failed, or silence passes with the channel taking nothing. It
+// returns how many bytes the channel took.
 func (s *blockingStream) Write(p []byte) (int, error) {
 	s.writers.Lock()
 	defer s.writers.Unlock()
@@ -126,12 +131,29 @@ func (s *blockingStream) Write(p []byte) (int, error) {
 		if n > 0 {
 			continue
 		}
-		select {
-		case <-s.writable:
-		case <-s.ended:
+		if stalled := s.awaitRoom(); stalled {
+			return sent, fmt.Errorf("%w for %v", errStalled, s.silence)
 		}
 	}
 	return sent, nil
+}
+
+// awaitRoom waits until the channel may have room or the stream has ended, and
+// reports stalled when silence passed first.
+func (s *blockingStream) awaitRoom() (stalled bool) {
+	var silent <-chan time.Time
+	if s.silence > 0 {
+		timer := time.NewTimer(s.silence)
+		defer timer.Stop()
+		silent = timer.C
+	}
+	select {
+	case <-s.writable:
+	case <-s.ended:
+	case <-silent:
+		return true
+	}
+	return false
 }
 
 // Close closes the channel and unblocks any Read or Write, which return

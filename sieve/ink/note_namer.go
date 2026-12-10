@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"sieve/ident"
 	"sieve/logger"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
@@ -262,6 +263,35 @@ func (n *NoteNamer) NameNow(ctx context.Context, uuid string) error {
 	return nil
 }
 
+// AskToName submits a job of SyncJobCategory, labelled as the naming of the note in container
+// uuid, that runs NameNow on that note with the drawing of its first page bounded by drawWait,
+// and calls answered once with what NameNow returned when the job ends: nil when the naming is
+// submitted or already under way, and otherwise why not, as NameNow says it. It returns at once.
+// The job draws a page and submits the naming; the naming itself is the AI pool's, so an asking
+// is answered however busy that pool is.
+func (n *NoteNamer) AskToName(uuid string, drawWait time.Duration, answered func(err error)) {
+	n.engine.Submit(services.JobDescriptor{
+		Category: SyncJobCategory,
+		Meta:     domain.JobInfo{JobID: ident.New(), Label: n.label(uuid), DocID: uuid},
+		Work: func() (any, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), drawWait)
+			defer cancel()
+			return nil, n.NameNow(ctx, uuid)
+		},
+		OnFinished: func(any) { answered(nil) },
+		OnError:    answered,
+	})
+}
+
+// label is what a job naming the note in uuid is shown as.
+func (n *NoteNamer) label(uuid string) string {
+	name := n.notes.noteName(uuid)
+	if name == "" {
+		name = "a notebook"
+	}
+	return "Naming " + name
+}
+
 // undescribed is the note in uuid holding no description now: the namer reads it from its .meta
 // again at once, and names it when it is due.
 func (n *NoteNamer) undescribed(uuid string) {
@@ -410,7 +440,7 @@ func (n *NoteNamer) name(uuid string) {
 func (n *NoteNamer) submit(uuid string, seq uint32, pages int) {
 	n.engine.Submit(services.JobDescriptor{
 		Category: block.CategoryAI,
-		Meta:     domain.JobInfo{JobID: "name-note:" + uuid, Label: "Naming " + n.notes.noteName(uuid), DocID: uuid},
+		Meta:     domain.JobInfo{JobID: "name-note:" + uuid, Label: n.label(uuid), DocID: uuid},
 		Work:     func() (any, error) { return n.describe(uuid, pages) },
 		OnFinished: func(result any) {
 			d := result.(domain.NoteMetadata)

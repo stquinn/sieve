@@ -19,11 +19,41 @@ import (
 type LiveBlocks struct {
 	// Blocks is the authoritative ordered block list, held directly.
 	Blocks []domain.SieveBlock
-	mu     sync.Mutex
+	mu     tellingMutex
 	// changed is the owner's hook, set at construction, called under mu after
 	// PatchBlock and MergeBlock change the list and after no other method. Nil
-	// is a no-op.
+	// is a no-op. What it leaves with mu.tellOnUnlock is told once mu is
+	// released.
 	changed func()
+}
+
+// tellingMutex is a mutex whose holder can leave something to be told once it is
+// released. Every release goes through Unlock, so nothing left to tell is told
+// late or by another holder.
+type tellingMutex struct {
+	mu sync.Mutex
+	// toTell is what Unlock calls once the mutex is released, nil when there is
+	// nothing to tell. Guarded by mu.
+	toTell func()
+}
+
+// Lock takes the mutex.
+func (m *tellingMutex) Lock() { m.mu.Lock() }
+
+// tellOnUnlock has Unlock call tell once it has released the mutex, in place of
+// whatever was to be told before. The caller holds the mutex.
+func (m *tellingMutex) tellOnUnlock(tell func()) { m.toTell = tell }
+
+// Unlock releases the mutex, then calls what tellOnUnlock left while it was
+// held, on the calling goroutine, before it returns: what is told may take the
+// mutex again.
+func (m *tellingMutex) Unlock() {
+	tell := m.toTell
+	m.toTell = nil
+	m.mu.Unlock()
+	if tell != nil {
+		tell()
+	}
 }
 
 // notifyChanged calls the owner's hook. Caller holds l.mu.

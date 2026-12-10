@@ -70,7 +70,9 @@ following, catching up or rewound.
   deletes a removed page's log, reading nothing else; anything else (a first publish, a rewind, a
   page added back, a log written behind its back) reads the published log whole and brings every
   page log to it, writing only those that differ. `PageLogs.Reconcile` runs that whole pass for
-  every notebook at startup (`app.go`), which fills in a notebook from before. Writing a page log
+  every notebook as a library opens (`ServiceProvider.ReconcileNotebooks`), as a job of category
+  `ink-reconcile`, whose pool has one worker so it never runs beside `PageTranscripts.Reconcile`;
+  it fills in a notebook from before. Writing a page log
   tells nobody; only the log of the notebook is replicated, and SieveInk knows nothing of page logs.
   `PageLogs` also keeps the cursor and running SHA-256 of the log the page logs stand at, so
   `PageLogs.read` gives a page's log, followed by the open replica's unwritten queue lines about
@@ -205,7 +207,9 @@ order, and a page's changes raised by the session re-inspect it.
   hand-off answered `false` is tried again after its own retry pause. A note first found at start
   counts as handed on up to the seq its stored description is of.
 - **`NameNow`** names one at once: `POST /api/ink/notes/{uuid}/describe`, the `ink-describe` frame,
-  the notebook menus and the Meta panel's button.
+  the notebook menus and the Meta panel's button. The frame asks through `NoteNamer.AskToName`, an
+  AI-pool job that runs `NameNow` and whose end makes the reply; `ink-open-on-tablet` is likewise a
+  job of category `ink-sync` (`InkService.OpenOnTabletJob`).
 - **The Meta panel's times** (`InkService.Notebook`). *AI described* and the CLI are the run the
   description recorded. *Last written* is the note's created time plus the newest `startMillis` in its
   log (`link.NewestStart`), the tablet's clock; no record but a stroke carries a time, so an erasure, a

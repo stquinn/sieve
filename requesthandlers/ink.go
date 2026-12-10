@@ -18,6 +18,7 @@ import (
 	"sieve/sieve/ink"
 	"sieve/sieve/ink/link"
 	"sieve/sieve/protocol"
+	"sieve/sieve/services"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -772,27 +773,28 @@ func (s *inkStream) pageViewed(container string, msg protocol.InkPageViewedFrame
 }
 
 // openOnTablet asks the tablet to open the Digital Note in container at the page msg names, and
-// answers through reply with what came of it. It waits for the tablet, so it runs on a goroutine
-// of its own.
-func (s *inkStream) openOnTablet(container string, msg protocol.InkOpenOnTabletFrame, reply func(interface{})) {
-	result, err := s.svc.OpenOnTablet(container, msg.PageID)
-	if err != nil {
-		reply(protocol.NewInkOpenOnTabletFailedFrame(msg.OpID, err))
-		return
-	}
-	reply(protocol.NewInkOpenOnTabletResultFrame(msg.OpID, inkOpening(result).word(), result.Reason))
+// returns at once: the asking is a job on engine, and it answers through reply when it ends, with
+// what came of it.
+func (s *inkStream) openOnTablet(engine *services.JobEngine, container string, msg protocol.InkOpenOnTabletFrame, reply func(interface{})) {
+	engine.Submit(s.svc.OpenOnTabletJob(container, msg.PageID, func(result ink.OpenResult, err error) {
+		if err != nil {
+			reply(protocol.NewInkOpenOnTabletFailedFrame(msg.OpID, err))
+			return
+		}
+		reply(protocol.NewInkOpenOnTabletResultFrame(msg.OpID, inkOpening(result).word(), result.Reason))
+	}))
 }
 
-// describe names the Digital Note in container now, and answers through reply once its job is
-// submitted, or with why not. It may draw a page first, so it runs on a goroutine of its own.
+// describe asks namer to name the Digital Note in container now, and returns at once: the asking
+// is a job, and it answers through reply when it ends, with the naming submitted or why not.
 func (s *inkStream) describe(namer *ink.NoteNamer, container string, msg protocol.InkDescribeFrame, reply func(interface{})) {
-	ctx, cancel := context.WithTimeout(context.Background(), inkDescribeDrawWait)
-	defer cancel()
-	if err := namer.NameNow(ctx, container); err != nil {
-		reply(protocol.NewInkDescribeRefusedFrame(msg.OpID, namer.Refusal(err)))
-		return
-	}
-	reply(protocol.NewInkDescribeResultFrame(msg.OpID))
+	namer.AskToName(container, inkDescribeDrawWait, func(err error) {
+		if err != nil {
+			reply(protocol.NewInkDescribeRefusedFrame(msg.OpID, namer.Refusal(err)))
+			return
+		}
+		reply(protocol.NewInkDescribeResultFrame(msg.OpID))
+	})
 }
 
 // inkOpening is what came of asking the tablet to open a note, as the host says it.

@@ -1,6 +1,7 @@
 package block
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -185,6 +186,49 @@ func TestShadowDocument_OwesASaveUntilOneIsWritten(t *testing.T) {
 			}
 			if heard != tc.wantHeard {
 				t.Errorf("heard whether the document owes a save change %d times, want %d", heard, tc.wantHeard)
+			}
+		})
+	}
+}
+
+// Every change to a document that changes whether a save is owed has told the
+// listener by the time the call making it returns, and has told it with the
+// document's lock released: a listener asking the document whether a save is
+// owed is answered with the change in it.
+func TestShadowDocument_TellsWhetherASaveIsOwedBeforeAChangeReturns(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(s *ShadowDocument)
+	}{
+		{"SetMarkdown", func(s *ShadowDocument) { s.SetMarkdown("```fk\nid: fk-2\nkeep: me\n```") }},
+		{"ApplyOp", func(s *ShadowDocument) {
+			_ = s.ApplyOp(BlockOp{Type: "update-block", BlockID: "fk-1", Attrs: map[string]interface{}{"response": "changed"}})
+		}},
+		{"ReplaceBlock", func(s *ShadowDocument) {
+			s.ReplaceBlock("fk-1", domain.SieveBlock{ID: "fk-1", Kind: "fk", Attrs: map[string]interface{}{"id": "fk-1", "response": "replaced"}})
+		}},
+		{"MergeBlock", func(s *ShadowDocument) {
+			s.MergeBlock(domain.SieveBlock{ID: "fk-2", Kind: "fk", Attrs: map[string]interface{}{"id": "fk-2"}})
+		}},
+		{"PatchBlock", func(s *ShadowDocument) {
+			s.PatchBlock(domain.SieveBlock{ID: "fk-1", Attrs: map[string]interface{}{"response": "patched"}})
+		}},
+		{"StoredAs", func(s *ShadowDocument) { s.StoredAs(domain.HashContent([]byte("other"))) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ResetRegistry()
+			RegisterProcessor(newFakeProc("fk"))
+			t.Cleanup(ResetRegistry)
+			shadow := NewShadow("test-uuid", "", NewDocumentCodec(GlobalRegistry()), time.Hour, func() {})
+			t.Cleanup(shadow.StopDebounce)
+			shadow.Blocks = []domain.SieveBlock{{ID: "fk-1", Kind: "fk", Attrs: map[string]interface{}{"id": "fk-1", "response": "first"}}}
+			var heard []bool
+			shadow.SetOnOwedChanged(func() { heard = append(heard, shadow.OwesSave()) })
+
+			tc.change(shadow)
+
+			if !slices.Equal(heard, []bool{true}) {
+				t.Errorf("when the change returned the listener had read %v, want [true]", heard)
 			}
 		})
 	}

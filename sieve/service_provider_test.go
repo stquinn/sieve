@@ -8,7 +8,9 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
@@ -63,6 +65,36 @@ func registrationReady(t *testing.T) *ServiceProvider {
 	return s
 }
 
+// The notebooks' two reconciles never run at the same time: the engine the provider sizes runs one
+// job of their category at a time.
+func TestServiceProvider_TheReconcilesNeverRunAtTheSameTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &ServiceProvider{}
+		engine := services.NewJobEngine(s.workerPools(domain.Settings{}), defaultWorkers, nil)
+		t.Cleanup(engine.Stop)
+		release := make(chan struct{})
+		var running, most atomic.Int32
+		for _, label := range []string{"page logs", "transcripts"} {
+			engine.Submit(services.JobDescriptor{Category: ink.ReconcileJobCategory, Meta: domain.JobInfo{JobID: label, Label: label},
+				Work: func() (any, error) {
+					now := running.Add(1)
+					if now > most.Load() {
+						most.Store(now)
+					}
+					<-release
+					running.Add(-1)
+					return nil, nil
+				}})
+		}
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		if got := most.Load(); got != 1 {
+			t.Errorf("%d reconciles ran at once, want 1", got)
+		}
+	})
+}
+
 // A Live view lasts one run, so a tab of one saved by an earlier run is gone once a provider is
 // built over the store again, and every other tab stays as it was.
 func TestServiceProvider_InitClosesAnEarlierRunsLiveTabs(t *testing.T) {
@@ -92,6 +124,40 @@ func TestServiceProvider_InitClosesAnEarlierRunsLiveTabs(t *testing.T) {
 	}
 	if node, err := s.Nodes.Resolve(domain.NewContainerAddress(s.Ink.LiveView().UUID())); !errors.Is(err, domain.ErrNodeNotFound) {
 		t.Errorf("a Live view nothing is live in resolved: %+v, %v", node, err)
+	}
+}
+
+// A provider built over another store ends the engine it had: that engine runs nothing more, and
+// the provider's engine is a new one.
+func TestServiceProvider_InitEndsTheEngineItHad(t *testing.T) {
+	open := func(s *ServiceProvider) {
+		dir := t.TempDir()
+		fs, err := filestore.NewFileStore(dir, "testhost")
+		if err != nil {
+			t.Fatalf("NewFileStore: %v", err)
+		}
+		s.Init(fs, dir, nil)
+	}
+	s := &ServiceProvider{Jobs: services.NewJobTracker()}
+	open(s)
+	had := s.Engine
+	open(s)
+	t.Cleanup(s.Engine.Stop)
+	t.Cleanup(s.Editor.CloseAll)
+	resetRegistryWithProse(t)
+	if s.Engine == had {
+		t.Fatal("the provider kept the engine it had")
+	}
+
+	ran, settled := false, error(nil)
+	had.Submit(services.JobDescriptor{
+		Category: ink.ReconcileJobCategory,
+		Meta:     domain.JobInfo{JobID: "after-the-switch", Label: "A job for the engine left behind"},
+		Work:     func() (any, error) { ran = true; return nil, nil },
+		OnError:  func(err error) { settled = err },
+	})
+	if ran || !errors.Is(settled, services.ErrJobEngineStopped) {
+		t.Errorf("the engine left behind: ran %v, settled with %v; want it stopped", ran, settled)
 	}
 }
 

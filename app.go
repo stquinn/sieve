@@ -15,6 +15,7 @@ import (
 	"sieve/nativedrop"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"sieve/config"
@@ -48,8 +49,8 @@ type App struct {
 	themesFS   fs.FS
 	broadcast  *requesthandlers.WorkspaceBroadcast
 	watcher    *watcher.NotesWatcher
-	closing    bool
-	closeAcked bool // the page answered app:closing — the close watchdog stands down
+	closing    atomic.Bool
+	closeAcked atomic.Bool // the page answered app:closing — the close watchdog stands down
 	mu         sync.Mutex
 
 	// started is closed when the first startup has returned, whatever it
@@ -321,19 +322,14 @@ func (a *App) startup(ctx context.Context) {
 			logger.Warn("could not start ink", "err", err)
 		}
 	}
-	if a.ServiceProvider.InkLogs != nil {
-		go a.ServiceProvider.InkLogs.Reconcile()
-	}
-	if a.ServiceProvider.InkTranscripts != nil {
-		go a.ServiceProvider.InkTranscripts.Reconcile()
-	}
+	a.ServiceProvider.ReconcileNotebooks()
 	if a.ServiceProvider.ChatNamer != nil {
 		a.ServiceProvider.ChatNamer.Start()
 	}
 }
 
 func (a *App) beforeClose(ctx context.Context) bool {
-	if a.closing {
+	if a.closing.Load() {
 		if a.ServiceProvider.Editor != nil {
 			a.ServiceProvider.Editor.FlushAll()
 		}
@@ -357,7 +353,7 @@ func (a *App) beforeClose(ctx context.Context) bool {
 	// FlushAll, so nothing Go holds is lost on that route.
 	go func() {
 		time.Sleep(3 * time.Second)
-		if !a.closing && !a.closeAcked {
+		if !a.closing.Load() && !a.closeAcked.Load() {
 			logger.Warn("beforeClose: page never acknowledged app:closing — forcing quit")
 			a.Quit()
 		}
@@ -369,14 +365,13 @@ func (a *App) beforeClose(ctx context.Context) bool {
 // here" — called from the app:closing handler BEFORE any waiting it chooses to
 // do, so the beforeClose watchdog stands down.
 func (a *App) ClosingAck() {
-	a.closeAcked = true
+	a.closeAcked.Store(true)
 }
 
 func (a *App) Quit() {
-	if a.closing {
+	if a.closing.Swap(true) {
 		return
 	}
-	a.closing = true
 	logger.Info("App.Quit: exiting")
 	if a.watcher != nil {
 		a.watcher.Close()

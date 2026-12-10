@@ -55,8 +55,7 @@ type ShadowDocument struct {
 	// debt is whether the document holds content the store does not.
 	debt saveDebt
 	// onOwedChanged hears whether a save is owed change because the document
-	// did. It is called with the document locked: it must not call back into
-	// the document, nor block.
+	// did (SetOnOwedChanged).
 	onOwedChanged func()
 	// kept holds every block that has left Blocks — deleted, or replaced under
 	// its id by a transform (ReplaceBlock) or a replace-block op — by its id and
@@ -299,19 +298,21 @@ func (s *ShadowDocument) StoredAs(hash string) {
 // SetOnOwedChanged registers who hears the answer of OwesSave change because
 // the document did: when it comes to hold content the store does not, and when
 // it comes to hold what is stored again. A save ending is told by its caller.
-// It is called with the document locked, so it must not call back into the
-// document, nor block.
+// It is called on the goroutine of the call that changed the document, after
+// that call has released the document's lock and before it returns, so it may
+// call back into the document. Of two calls changing the document at once, each
+// tells after its own release, so what it reads is the document as it then is.
 func (s *ShadowDocument) SetOnOwedChanged(onOwedChanged func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.onOwedChanged = onOwedChanged
 }
 
-// tellOwed tells onOwedChanged when whether a save is owed is not what was
-// last told. The caller holds s.mu.
+// tellOwed has onOwedChanged told, once s.mu is released, when whether a save
+// is owed is not what was last told. The caller holds s.mu.
 func (s *ShadowDocument) tellOwed() {
 	if s.debt.tell(s.debt.owes(s.contentHash())) && s.onOwedChanged != nil {
-		s.onOwedChanged()
+		s.mu.tellOnUnlock(s.onOwedChanged)
 	}
 }
 
