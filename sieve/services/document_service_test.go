@@ -324,14 +324,15 @@ func TestDocumentService_SearchAnswersTheCriteria(t *testing.T) {
 // matched, the folder and snippet that disambiguate it, its own summary, tags
 // and when it changed.
 func TestDocumentService_SearchHitsCarryWhatConsumersShow(t *testing.T) {
-	const authFlow, scribbles = "01a25dc5-0000-7000-8000-000000000001", "01a25dc5-0000-7000-8000-000000000002"
-	noteBody := "# Heading\n\n<!--s:{id: p, uri: x}-->The auth flow is here."
+	const authFlow, scribbles, minted = "01a25dc5-0000-7000-8000-000000000001", "01a25dc5-0000-7000-8000-000000000002", "01a25dc5-0000-7000-8000-000000000003"
+	noteBody := "# Heading\n\n<!--s:{id: " + authFlow + ", uri: x}-->The auth flow is here.\n\nUnmarked zebras."
+	bufBody := "<!--s:{id: " + scribbles + "}-->auth scribbles"
 	ds, _, _ := newSearchedDocumentService(t, givenTexts{
-		noteBody:         {{Block: "h", Text: "Heading"}, {Block: authFlow, Text: "The auth flow is here."}},
-		"auth scribbles": {{Block: scribbles, Text: "auth scribbles"}},
+		noteBody: {{Block: "h", Text: "Heading"}, {Block: authFlow, Text: "The auth flow is here."}, {Block: minted, Text: "Unmarked zebras."}},
+		bufBody:  {{Block: scribbles, Text: "auth scribbles"}},
 	})
 	note := seedFiledNote(t, ds, "Auth Design", "design", []string{"security"}, "Token exchange rules.", noteBody)
-	buf := seedBuffer(t, ds, "Scratch", "", nil, "auth scribbles")
+	buf := seedBuffer(t, ds, "Scratch", "", nil, bufBody)
 
 	hits, err := ds.Search(domain.SearchCriteria{Terms: "auth", Fields: domain.SearchFields{
 		domain.SearchContent, domain.SearchName, domain.SearchSummary, domain.SearchTags}})
@@ -366,6 +367,13 @@ func TestDocumentService_SearchHitsCarryWhatConsumersShow(t *testing.T) {
 	legacy, err := ds.Search(domain.SearchCriteria{Terms: "heading", Fields: domain.SearchFields{domain.SearchContent}})
 	if err != nil || len(legacy) != 1 || legacy[0].At != "" || !strings.Contains(legacy[0].Detail, "Heading") {
 		t.Errorf("legacy-handle hit = %+v, %v; want the note with its snippet and no At", legacy, err)
+	}
+
+	// A block the file gives no id is not addressed: the id the parse minted for
+	// it is in no file.
+	unmarked, err := ds.Search(domain.SearchCriteria{Terms: "zebras", Fields: domain.SearchFields{domain.SearchContent}})
+	if err != nil || len(unmarked) != 1 || unmarked[0].At != "" || !strings.Contains(unmarked[0].Detail, "zebras") {
+		t.Errorf("unmarked-block hit = %+v, %v; want the note with its snippet and no At", unmarked, err)
 	}
 }
 
@@ -447,6 +455,9 @@ func TestDocumentService_DeleteDropsHeldTexts(t *testing.T) {
 			doc := seedFiledNote(t, ds, "Doomed", "doomed", nil, "", "held words")
 			if _, err := ds.Search(domain.SearchCriteria{Terms: "words", Fields: domain.SearchFields{domain.SearchContent}}); err != nil {
 				t.Fatalf("Search: %v", err)
+			}
+			if _, held := ds.texts.entries[doc.UUID()]; !held {
+				t.Fatalf("texts not held for %s after a search reached it", doc.UUID())
 			}
 			if err := tc.delete(ds, doc); err != nil {
 				t.Fatalf("delete: %v", err)

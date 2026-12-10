@@ -256,7 +256,7 @@ func TestNotesSource_OffersWhatItResolves(t *testing.T) {
 
 // A note is found by the text its blocks bear, a reference chip's summary
 // among them, and never by the YAML its file stores them in; the hit names the
-// block that holds the terms.
+// block that holds the terms when the file holds that block's id.
 func TestNotesSource_SearchesWhatTheBlocksSay(t *testing.T) {
 	resetRegistry()
 	t.Cleanup(resetRegistry)
@@ -271,20 +271,22 @@ func TestNotesSource_SearchesWhatTheBlocksSay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Serialize: %v", err)
 	}
-	note := seedFiledNote(t, ds, "Trip", "", nil, "", body)
+	note := seedFiledNote(t, ds, "Trip", "", nil, "", body+"\n\nJust some plain prose about zebras.\n")
 
 	content := domain.SearchFields{domain.SearchContent}
 	for _, tc := range []struct {
 		terms, wantAt, wantDetail string
+		hit                       bool
 	}{
-		{"alpine", domain.NewLeafAddress(note.UUID(), ref.ID).String(), "Itinerary for the alpine crossing."},
-		{"trip", domain.NewLeafAddress(note.UUID(), prose.ID).String(), "Notes on the trip."},
-		{"cache", "", ""},
-		{"uri", "", ""},
+		{"alpine", domain.NewLeafAddress(note.UUID(), ref.ID).String(), "Itinerary for the alpine crossing.", true},
+		{"trip", domain.NewLeafAddress(note.UUID(), prose.ID).String(), "Notes on the trip.", true},
+		{"zebras", "", "plain prose about zebras", true},
+		{"cache", "", "", false},
+		{"uri", "", "", false},
 	} {
 		t.Run(tc.terms, func(t *testing.T) {
 			hits := src.Search(domain.SearchCriteria{Terms: tc.terms, Fields: content})
-			if tc.wantAt == "" {
+			if !tc.hit {
 				if len(hits) != 0 {
 					t.Errorf("Search(%q) = %+v, want no hit", tc.terms, hits)
 				}
