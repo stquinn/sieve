@@ -575,7 +575,8 @@ var searchShelves = [...]struct {
 // (DocumentFormat.Texts), one value per top-level block, never the stored file:
 // no attr, id or fence line is matched. A body that does not parse has no
 // content. A content hit's At is the leaf address of the first block whose text
-// holds the terms, and its snippet is cut from that text. The texts are read
+// holds the terms, when that block has a uuid (a document never opened since its
+// ids were upgraded has none, and its handles name nothing once it opens), and its snippet is cut from that text. The texts are read
 // once per document content hash and held until the content changes or the
 // document is deleted.
 func (ds *DocumentService) Search(c domain.SearchCriteria) ([]domain.Candidate, error) {
@@ -640,7 +641,10 @@ func (ds *DocumentService) searchHit(c domain.SearchCriteria, kind domain.Contai
 	}
 	snippet, at := ds.searchSnippet(c, matched, faces), ""
 	if text, ok := c.FirstHolding(texts); ok && matched.Has(domain.SearchContent) {
-		snippet, at = c.Snippet(text.Text), domain.NewLeafAddress(uuid, text.Block).String()
+		snippet = c.Snippet(text.Text)
+		if ident.Valid(text.Block) {
+			at = domain.NewLeafAddress(uuid, text.Block).String()
+		}
 	}
 	return domain.Candidate{
 		URI:      domain.NewContainerAddress(uuid).String(),

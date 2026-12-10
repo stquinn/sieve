@@ -324,10 +324,11 @@ func TestDocumentService_SearchAnswersTheCriteria(t *testing.T) {
 // matched, the folder and snippet that disambiguate it, its own summary, tags
 // and when it changed.
 func TestDocumentService_SearchHitsCarryWhatConsumersShow(t *testing.T) {
+	const authFlow, scribbles = "01a25dc5-0000-7000-8000-000000000001", "01a25dc5-0000-7000-8000-000000000002"
 	noteBody := "# Heading\n\n<!--s:{id: p, uri: x}-->The auth flow is here."
 	ds, _, _ := newSearchedDocumentService(t, givenTexts{
-		noteBody:         {{Block: "h", Text: "Heading"}, {Block: "p", Text: "The auth flow is here."}},
-		"auth scribbles": {{Block: "s", Text: "auth scribbles"}},
+		noteBody:         {{Block: "h", Text: "Heading"}, {Block: authFlow, Text: "The auth flow is here."}},
+		"auth scribbles": {{Block: scribbles, Text: "auth scribbles"}},
 	})
 	note := seedFiledNote(t, ds, "Auth Design", "design", []string{"security"}, "Token exchange rules.", noteBody)
 	buf := seedBuffer(t, ds, "Scratch", "", nil, "auth scribbles")
@@ -350,14 +351,21 @@ func TestDocumentService_SearchHitsCarryWhatConsumersShow(t *testing.T) {
 	if n.Folder != "design" || n.Detail != "design · The auth flow is here." {
 		t.Errorf("folder %q detail %q, want the folder then the matching block's text", n.Folder, n.Detail)
 	}
-	if want := domain.NewLeafAddress(note.UUID(), "p").String(); n.At != want {
+	if want := domain.NewLeafAddress(note.UUID(), authFlow).String(); n.At != want {
 		t.Errorf("note At = %q, want the matching block %q", n.At, want)
 	}
 	if n.Summary != "Token exchange rules." || fmt.Sprint(n.Tags) != "[security]" || n.Modified == "" {
 		t.Errorf("note hit = %+v, want its summary, tags and modified time", n)
 	}
-	if b.Container() != buf.UUID() || b.At != domain.NewLeafAddress(buf.UUID(), "s").String() || b.Kind != "buffer" || b.Folder != "" || len(b.Tags) != 0 || fmt.Sprint(b.Matched) != "[CONTENT]" {
+	if b.Container() != buf.UUID() || b.At != domain.NewLeafAddress(buf.UUID(), scribbles).String() || b.Kind != "buffer" || b.Folder != "" || len(b.Tags) != 0 || fmt.Sprint(b.Matched) != "[CONTENT]" {
 		t.Errorf("buffer hit = %+v", b)
+	}
+
+	// A block still holding a legacy handle is not addressed: the handle names
+	// nothing once the document opens.
+	legacy, err := ds.Search(domain.SearchCriteria{Terms: "heading", Fields: domain.SearchFields{domain.SearchContent}})
+	if err != nil || len(legacy) != 1 || legacy[0].At != "" || !strings.Contains(legacy[0].Detail, "Heading") {
+		t.Errorf("legacy-handle hit = %+v, %v; want the note with its snippet and no At", legacy, err)
 	}
 }
 
