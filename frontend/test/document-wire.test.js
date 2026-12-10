@@ -12,6 +12,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { serviceRig, fakeDelegate, FakeSocket } from './helpers/service-rig.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
+import { BlockChannel } from '../src/static/container/block-channel.js'
 
 describe('DocumentService.load — the host facts, and the container to the model', () => {
   beforeEach(() => FakeSocket.reset())
@@ -594,20 +595,83 @@ describe('BlockChannel lifecycle — one socket per open container', () => {
     expect(FakeSocket.instances.length).toBe(2)
   })
 
-  it('the watchdog closes a socket that has not ponged inside 45s', () => {
+  it('a frame sent while the socket is down is sent when the next one opens', () => {
     vi.useFakeTimers()
-    const { sock } = serviceRig({ uuid: 'doc-1' })
-    vi.advanceTimersByTime(61000)
-    expect(sock.closed).toBe(true)
+    const { documentService, sock } = serviceRig({ uuid: 'doc-1' })
+    sock.close()
+    documentService.createBlock('doc-1', 'code', {})
+    vi.advanceTimersByTime(1000)
+    const next = FakeSocket.instances[1]
+    expect(next.sent).toEqual([])
+    next.driveOpen()
+    expect(next.sentTypes()).toEqual(['block-op'])
+    expect(sock.sentTypes()).toEqual([])
   })
 
-  it('a pong resets the watchdog clock', () => {
+  it('what was queued across a reconnect is sent in the order it was made, before onOpen', () => {
+    vi.useFakeTimers()
+    /** @type {string[]} */
+    const atOpen = []
+    /** @type {FakeSocket[]} */
+    const sockets = []
+    const channel = new BlockChannel(
+      (url) => { const s = new FakeSocket(url); sockets.push(s); return /** @type {any} */ (s) },
+      () => 'ws://test/doc-1',
+      { onMessage() {}, onOpen() { atOpen.push(sockets[sockets.length - 1].sentTypes().join(',')) } },
+      () => {},
+    )
+    sockets[0].driveOpen()
+    sockets[0].close()
+    channel.send({ type: 'first' })
+    channel.send({ type: 'second' })
+    vi.advanceTimersByTime(1000)
+    sockets[1].driveOpen()
+    expect(sockets[1].sentTypes()).toEqual(['first', 'second'])
+    expect(atOpen).toEqual(['', 'first,second'])
+  })
+
+  it('closeChannel discards what was queued, and nothing is sent or opened after it', () => {
+    vi.useFakeTimers()
+    const { service, documentService, sock } = serviceRig({ uuid: 'doc-1', open: false })
+    documentService.createBlock('doc-1', 'code', {})
+    service.closeChannel('doc-1')
+    sock.driveOpen()
+    vi.advanceTimersByTime(60000)
+    expect(sock.sent).toEqual([])
+    expect(FakeSocket.instances.length).toBe(1)
+  })
+
+  it('a socket that answers its ping stays open, whatever the clock says', () => {
     vi.useFakeTimers()
     const { sock } = serviceRig({ uuid: 'doc-1' })
-    vi.advanceTimersByTime(30000)
+    vi.setSystemTime(Date.now() + 60 * 60 * 1000) // the clock after a suspend
+    vi.advanceTimersByTime(BlockChannel.PING_EVERY_MS)
+    expect(sock.sentTypes()).toEqual(['ping'])
     sock.driveMessage({ type: 'pong' })
-    vi.advanceTimersByTime(30000) // 60s total, but only 30s since the pong
+    vi.advanceTimersByTime(BlockChannel.PONG_WITHIN_MS * 2)
     expect(sock.closed).toBe(false)
+    expect(FakeSocket.instances.length).toBe(1)
+  })
+
+  it('a ping that draws no pong is sent once more before anything is closed', () => {
+    vi.useFakeTimers()
+    const { sock } = serviceRig({ uuid: 'doc-1' })
+    vi.advanceTimersByTime(BlockChannel.PING_EVERY_MS + BlockChannel.PONG_WITHIN_MS)
+    expect(sock.sentTypes()).toEqual(['ping', 'ping'])
+    expect(sock.closed).toBe(false)
+    sock.driveMessage({ type: 'pong' })
+    vi.advanceTimersByTime(BlockChannel.PONG_WITHIN_MS)
+    expect(sock.closed).toBe(false)
+  })
+
+  it('a socket that answers neither ping is closed and replaced', () => {
+    vi.useFakeTimers()
+    const { sock } = serviceRig({ uuid: 'doc-1' })
+    vi.advanceTimersByTime(BlockChannel.PING_EVERY_MS + 2 * BlockChannel.PONG_WITHIN_MS)
+    expect(sock.closed).toBe(true)
+    expect(FakeSocket.instances.length).toBe(1)
+    vi.advanceTimersByTime(1000)
+    expect(FakeSocket.instances.length).toBe(2)
   })
 })
 
