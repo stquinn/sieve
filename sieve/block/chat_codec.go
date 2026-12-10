@@ -117,6 +117,12 @@ func (c *ChatCodec) Decode(body []byte) ([]domain.SieveBlock, error) {
 	return exchanges, nil
 }
 
+// Texts is the searchable text of each of exchanges, as the codec's registry
+// reads it (Registry.SearchTexts).
+func (c *ChatCodec) Texts(exchanges []domain.SieveBlock) []domain.BlockText {
+	return c.registry.SearchTexts(exchanges)
+}
+
 // decodeExchange reads one entry of the exchanges list as an ai-block.
 func (c *ChatCodec) decodeExchange(item *yaml.Node) (domain.SieveBlock, error) {
 	if item.Kind != yaml.MappingNode {

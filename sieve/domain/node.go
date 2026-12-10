@@ -219,6 +219,21 @@ func (c SearchCriteria) InFolder(folder string) bool {
 	return have == want || strings.HasPrefix(have, want+"/")
 }
 
+// FirstHolding returns the first of texts whose text holds Terms, compared
+// case-insensitively; false when none does or Terms are blank.
+func (c SearchCriteria) FirstHolding(texts []BlockText) (BlockText, bool) {
+	terms := strings.ToLower(strings.TrimSpace(c.Terms))
+	if terms == "" {
+		return BlockText{}, false
+	}
+	for _, text := range texts {
+		if strings.Contains(strings.ToLower(text.Text), terms) {
+			return text, true
+		}
+	}
+	return BlockText{}, false
+}
+
 // Full reports whether n hits reach the limit.
 func (c SearchCriteria) Full(n int) bool {
 	return c.Limit > 0 && n >= c.Limit

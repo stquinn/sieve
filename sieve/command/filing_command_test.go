@@ -338,3 +338,5 @@ type unparsedFormat struct{}
 func (unparsedFormat) Deserialize(string) ([]domain.SieveBlock, error) {
 	return nil, errors.New("unparsedFormat: this test reads no document's blocks")
 }
+
+func (unparsedFormat) Texts([]domain.SieveBlock) []domain.BlockText { return nil }

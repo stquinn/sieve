@@ -182,24 +182,17 @@ func (p searchedPage) detail(c domain.SearchCriteria) string {
 	return p.name + " · " + c.Snippet(p.text)
 }
 
-// searchedPages are the pages of notebook uuid as it is stored, each with the text the registry
-// reads from it alone; none when it cannot be loaded.
+// searchedPages are the pages of notebook uuid as it is stored that bear text, each with the
+// text the registry reads from it alone; none when it cannot be loaded.
 func (s *InkService) searchedPages(uuid string) []searchedPage {
 	nb, err := s.notebooks.Load(uuid)
 	if err != nil {
 		return nil
 	}
-	registry := block.GlobalRegistry()
 	var out []searchedPage
-	for _, pg := range nb.Pages() {
-		var text []string
-		for _, bearing := range registry.TextBearers([]domain.SieveBlock{pg}) {
-			for _, seg := range bearing.Segments {
-				text = append(text, seg.Text)
-			}
-		}
-		name, _ := nb.PageName(pg.ID)
-		out = append(out, searchedPage{id: pg.ID, name: name, text: strings.Join(text, "\n")})
+	for _, text := range block.GlobalRegistry().SearchTexts(nb.Pages()) {
+		name, _ := nb.PageName(text.Block)
+		out = append(out, searchedPage{id: text.Block, name: name, text: text.Text})
 	}
 	return out
 }

@@ -61,6 +61,12 @@ func (c *DocumentCodec) Deserialize(markdown string) ([]domain.SieveBlock, error
 	return out, nil
 }
 
+// Texts is the searchable text of each of blocks, as the codec's registry
+// reads it (Registry.SearchTexts).
+func (c *DocumentCodec) Texts(blocks []domain.SieveBlock) []domain.BlockText {
+	return c.registry.SearchTexts(blocks)
+}
+
 // Serialize renders the block slice to markdown by asking each block's flavour to
 // serialize ITSELF — the mirror of Deserialize. The spine never decides format by
 // kind. A block must carry an id (persistence-boundary invariant).
@@ -139,4 +145,5 @@ func (c *DocumentCodec) findBlockByID(markdown string, id string) (domain.SieveB
 type ProcessorRegistry interface {
 	Get(kind string) BlockProcessor
 	Ordered() []BlockProcessor // registry priority order, for the Accepts loop
+	SearchTexts(blocks []domain.SieveBlock) []domain.BlockText
 }

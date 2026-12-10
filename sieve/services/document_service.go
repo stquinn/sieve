@@ -20,6 +20,11 @@ type DocumentFormat interface {
 	// Deserialize reads a document's body into its blocks, in order. It is a
 	// pure parse: it mints no id and migrates nothing.
 	Deserialize(markdown string) ([]domain.SieveBlock, error)
+
+	// Texts is the searchable text of each of blocks: one per top-level block
+	// that bears any, in order, read through each kind's own reading of its
+	// text and of the children it holds.
+	Texts(blocks []domain.SieveBlock) []domain.BlockText
 }
 
 // DocumentService owns every store.TypeDocument storable: the buffers of the
@@ -38,6 +43,8 @@ type DocumentService struct {
 	// writes is held while Save, New, File, Move, Rename or editMeta reads a
 	// document's stored .meta and writes it.
 	writes sync.Mutex
+	// texts holds each document's searchable block texts for Search.
+	texts searchTexts
 }
 
 // NewDocumentService prepares the Library and the WorkingCopy and builds the
@@ -148,6 +155,7 @@ func (ns *DocumentService) Delete(n domain.Document) error {
 	if err := ns.store.Delete(n.Storable()); err != nil {
 		return err
 	}
+	ns.texts.Drop(n.UUID())
 	ns.events.ContainerDeleted(n.UUID(), n.Kind())
 	return nil
 }
@@ -176,6 +184,7 @@ func (ns *DocumentService) DeleteFolder(id string) ([]string, error) {
 	// resolve to a storable whose directory no longer exists. Same list, second
 	// use: the uuids collected above are exactly what has to stop resolving.
 	ns.store.ForgetUUIDs(deleted)
+	ns.texts.Drop(deleted...)
 	for _, ms := range beneath {
 		ns.events.ContainerDeleted(ms.Key(), storedContainer{}.kind(ms))
 	}
@@ -561,6 +570,14 @@ var searchShelves = [...]struct {
 // tags and content, a buffer on its name and content only, since it has no
 // summary or tags yet. A document with no uuid has no address and is never a
 // hit.
+//
+// A document's content is the text of its blocks as each kind reads it
+// (DocumentFormat.Texts), one value per top-level block, never the stored file:
+// no attr, id or fence line is matched. A body that does not parse has no
+// content. A content hit's At is the leaf address of the first block whose text
+// holds the terms, and its snippet is cut from that text. The texts are read
+// once per document content hash and held until the content changes or the
+// document is deleted.
 func (ds *DocumentService) Search(c domain.SearchCriteria) ([]domain.Candidate, error) {
 	var out []domain.Candidate
 	for _, shelf := range searchShelves {
@@ -600,8 +617,12 @@ func (ds *DocumentService) searchHit(c domain.SearchCriteria, kind domain.Contai
 	meta := domain.NewDocumentMeta(ms.Meta(), ms.SetMeta)
 	summary := strings.TrimSpace(metaString(ms.Meta(), "summary"))
 	faces := map[domain.SearchField][]string{domain.SearchName: {meta.DisplayName()}}
-	if c.Fields.Has(domain.SearchContent) {
-		faces[domain.SearchContent] = []string{string(ms.Body())}
+	var texts []domain.BlockText
+	if c.Fields.Has(domain.SearchContent) && strings.TrimSpace(c.Terms) != "" {
+		texts = ds.searchTexts(uuid, meta.ContentHash(), ms.Body())
+		for _, text := range texts {
+			faces[domain.SearchContent] = append(faces[domain.SearchContent], text.Text)
+		}
 	}
 	var tags []string
 	if kind == domain.KindNote {
@@ -617,11 +638,16 @@ func (ds *DocumentService) searchHit(c domain.SearchCriteria, kind domain.Contai
 	if t := meta.Modified(); !t.IsZero() {
 		modified = t.Format(time.RFC3339)
 	}
+	snippet, at := ds.searchSnippet(c, matched, faces), ""
+	if text, ok := c.FirstHolding(texts); ok && matched.Has(domain.SearchContent) {
+		snippet, at = c.Snippet(text.Text), domain.NewLeafAddress(uuid, text.Block).String()
+	}
 	return domain.Candidate{
 		URI:      domain.NewContainerAddress(uuid).String(),
+		At:       at,
 		Title:    meta.DisplayName(),
 		Kind:     string(kind),
-		Detail:   ds.searchDetail(folder, ds.searchSnippet(c, matched, faces)),
+		Detail:   ds.searchDetail(folder, snippet),
 		Summary:  summary,
 		Folder:   folder,
 		Tags:     tags,
@@ -630,12 +656,26 @@ func (ds *DocumentService) searchHit(c domain.SearchCriteria, kind domain.Contai
 	}, true
 }
 
-// searchSnippet is where the terms were found: the content around them, or else
-// the summary, shortened.
+// searchTexts is the searchable text of each block of document uuid, whose
+// content hash is hash and body is body: held from an earlier search of the
+// same content, or else parsed now and held. A body that does not parse has
+// none.
+func (ds *DocumentService) searchTexts(uuid, hash string, body []byte) []domain.BlockText {
+	if texts, ok := ds.texts.For(uuid, hash); ok {
+		return texts
+	}
+	var texts []domain.BlockText
+	if blocks, err := ds.format.Deserialize(string(body)); err == nil {
+		texts = ds.format.Texts(blocks)
+	}
+	ds.texts.Store(uuid, hash, texts)
+	return texts
+}
+
+// searchSnippet is the summary, shortened, when the terms were found there.
+// A content hit's snippet is cut from the block that holds the terms.
 func (ds *DocumentService) searchSnippet(c domain.SearchCriteria, matched domain.SearchFields, faces map[domain.SearchField][]string) string {
 	switch {
-	case matched.Has(domain.SearchContent):
-		return c.Snippet(faces[domain.SearchContent][0])
 	case matched.Has(domain.SearchSummary):
 		summary := faces[domain.SearchSummary][0]
 		if len(summary) > 60 {
