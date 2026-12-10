@@ -280,6 +280,24 @@ export class SieveWorkspace {
   }
 
   /**
+   * Opens the container `uuid` at `at`, the address of the place `text` was
+   * found in it, as openAddress opens it with `text` sought there, and, once it
+   * is presented, finds `text` in it as openSought does. When `at` opens
+   * nothing the container itself is opened, with `text` still found.
+   * @param {string} uuid @param {string} at @param {string} text @returns {Promise<any>}
+   */
+  async openSoughtAt(uuid, at, text) {
+    const pending = { uuid: uuid, text: text }
+    this.#pendingSought = pending
+    try {
+      return (await this.openAddress(at, text)) || (await this.open(uuid))
+    } catch (err) {
+      if (this.#pendingSought === pending) this.#pendingSought = null
+      throw err
+    }
+  }
+
+  /**
    * Opens what a Sieve COORDINATE points at — the verb behind clicking a mention —
    * and has the container's lens reveal the leaf the address names, if it names
    * one. `uri` is OPAQUE to every line of this file: Go owns the address grammar,

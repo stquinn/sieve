@@ -2024,7 +2024,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     if (cls === 'presenting') expect(tab.presenting).toBe(true)
   })
 
-  it('an open find bar searches a container once its load answer says it can be, and is handed the text it was opened for, once', async () => {
+  it('an open find bar searches a container once its load answer says it can be, and is handed the text it was opened for or found at, once', async () => {
     const { w, tab, ed, el } = loadRig({})
     /** @type {Record<string, boolean>} */ let abilities = {}
     Object.defineProperty(ed.provider, 'getAbilities', { value: () => abilities })
@@ -2060,6 +2060,16 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     w.initEditor(el, 'doc-b')
     await settle()
     expect(presented.mock.calls).toEqual([[''], ['ledger'], ['']])
+
+    // Opened at the place it was found, the text is handed over the same way, and an
+    // address that opens nothing falls back to the container.
+    const opened = vi.mocked(w.open)
+    opened.mockClear()
+    const addressed = vi.spyOn(w, 'openAddress').mockResolvedValue(false)
+    await w.openSoughtAt('doc-b', 'sieve://doc-b/p2', 'ledger')
+    w.initEditor(el, 'doc-b')
+    await settle()
+    expect([addressed.mock.calls, opened.mock.calls, presented.mock.calls.slice(3)]).toEqual([[['sieve://doc-b/p2', 'ledger']], [['doc-b']], [['ledger']]])
     bar.close()
     document.querySelector('.editor-find-bar')?.remove()
   })

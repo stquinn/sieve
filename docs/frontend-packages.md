@@ -117,7 +117,10 @@ open causes, before the lens is presented again. `seek`, optional, is the text t
 for at the leaf (a quote's text), passed from the opener to the lens unread; a lens may use it to
 choose what at the leaf to bring into view, and may ignore it. `DigitalNoteLens` reveals a page in
 either mode, asked before its pages are known or after, and with `seek` its transcript at the text.
-`ChatLens` reveals an exchange (below).
+`ChatLens` reveals an exchange (below). A sidebar search result found at a place opens through
+`Workspace.openSoughtAt(uuid, at, text)`: `openAddress(at, text)`, with the find bar handed `text` once
+the container is presented, as `openSought` does, so a lens that reveals no leaf (a document) still
+shows the first match; the container itself when `at` opens nothing.
 
 ### The editor hierarchy
 

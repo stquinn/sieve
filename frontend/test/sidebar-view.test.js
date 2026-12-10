@@ -166,34 +166,30 @@ describe('SidebarView — mode survives the invalidation refetch', () => {
 describe('SidebarView — a search result clicked', () => {
   afterEach(() => { document.body.innerHTML = '' })
 
-  /** @param {string} attrs the result row's data attributes @param {boolean} [addressOpens] */
-  async function clicked(attrs, addressOpens = true) {
+  /** @param {string} attrs the result row's data attributes */
+  async function clicked(attrs) {
     document.body.innerHTML = '<div id="htmx-sidebar"><div class="store-search__item" ' + attrs + '><span class="store-search__item-name">x</span></div></div>'
-    const opener = { open: vi.fn(async () => {}), openSought: vi.fn(async () => {}), openAddress: vi.fn(async () => addressOpens) }
+    const opener = { open: vi.fn(async () => {}), openSought: vi.fn(async () => {}), openSoughtAt: vi.fn(async () => {}) }
     const view = new SidebarView(document, opener).attach()
     const name = /** @type {HTMLElement} */ (document.querySelector('.store-search__item-name'))
     name.click()
     await Promise.resolve()
     await Promise.resolve()
     view.detach()
-    return [opener.openAddress.mock.calls, opener.openSought.mock.calls, opener.open.mock.calls]
+    return [opener.openSoughtAt.mock.calls, opener.openSought.mock.calls, opener.open.mock.calls]
   }
 
   it.each([
     ['found by its name, as it was left', 'data-container="n1"', [[], [], [['n1']]]],
     ['found by its content, with the query sought', 'data-container="n1" data-sought="a &quot;b&quot; &lt; c"', [[], [['n1', 'a "b" < c']], []]],
-    ['found at a place, at that address with the query', 'data-container="n1" data-at="sieve://n1/p2" data-sought="ledger"', [[['sieve://n1/p2', 'ledger']], [], []]],
+    ['found at a place, at that address with the query sought', 'data-container="n1" data-at="sieve://n1/p2" data-sought="ledger"', [[['n1', 'sieve://n1/p2', 'ledger']], [], []]],
   ])('opens one %s', async (_name, attrs, calls) => {
     expect(await clicked(attrs)).toEqual(calls)
   })
 
-  it('opens the container when the address of the place opens nothing', async () => {
-    expect(await clicked('data-container="n1" data-at="sieve://n1/gone" data-sought="ledger"', false)).toEqual([[['sieve://n1/gone', 'ledger']], [], [['n1']]])
-  })
-
   it('opens nothing for a click outside a result, or once detached', async () => {
     document.body.innerHTML = '<div id="htmx-sidebar"><input class="store-search__input"></div><div class="store-search__item" data-container="n1"></div>'
-    const opener = { open: vi.fn(async () => {}), openSought: vi.fn(async () => {}), openAddress: vi.fn(async () => true) }
+    const opener = { open: vi.fn(async () => {}), openSought: vi.fn(async () => {}), openSoughtAt: vi.fn(async () => {}) }
     const view = new SidebarView(document, opener).attach()
     for (const el of document.querySelectorAll('input, .store-search__item')) /** @type {HTMLElement} */ (el).click()
     view.detach()
