@@ -127,6 +127,40 @@ func TestServiceProvider_InitClosesAnEarlierRunsLiveTabs(t *testing.T) {
 	}
 }
 
+// A provider built over another store ends the engine it had: that engine runs nothing more, and
+// the provider's engine is a new one.
+func TestServiceProvider_InitEndsTheEngineItHad(t *testing.T) {
+	open := func(s *ServiceProvider) {
+		dir := t.TempDir()
+		fs, err := filestore.NewFileStore(dir, "testhost")
+		if err != nil {
+			t.Fatalf("NewFileStore: %v", err)
+		}
+		s.Init(fs, dir, nil)
+	}
+	s := &ServiceProvider{Jobs: services.NewJobTracker()}
+	open(s)
+	had := s.Engine
+	open(s)
+	t.Cleanup(s.Engine.Stop)
+	t.Cleanup(s.Editor.CloseAll)
+	resetRegistryWithProse(t)
+	if s.Engine == had {
+		t.Fatal("the provider kept the engine it had")
+	}
+
+	ran, settled := false, error(nil)
+	had.Submit(services.JobDescriptor{
+		Category: ink.ReconcileJobCategory,
+		Meta:     domain.JobInfo{JobID: "after-the-switch", Label: "A job for the engine left behind"},
+		Work:     func() (any, error) { ran = true; return nil, nil },
+		OnError:  func(err error) { settled = err },
+	})
+	if ran || !errors.Is(settled, services.ErrJobEngineStopped) {
+		t.Errorf("the engine left behind: ran %v, settled with %v; want it stopped", ran, settled)
+	}
+}
+
 // The Router the composition root builds finds documents first and then notebooks, offers a
 // notebook to a durable-only search and never a buffer, and opens a notebook as a container of its
 // own kind with its name.

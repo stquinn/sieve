@@ -243,6 +243,12 @@ var (
 )
 
 func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.FS) {
+	// The engine built over the store being left ends before its services are
+	// replaced: a job it is running finishes against them, one not yet begun is
+	// settled unrun, and its workers exit.
+	if s.Engine != nil {
+		s.Engine.Stop()
+	}
 	s.Store = store
 	var err error
 

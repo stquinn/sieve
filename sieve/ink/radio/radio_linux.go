@@ -39,6 +39,8 @@ const (
 
 	// A live companion sends something every 2 s, so this much silence is a dead link.
 	readTimeoutSeconds = 10
+	// A companion that takes nothing for this long is as dead as one that says nothing.
+	writeTimeoutSeconds = 10
 )
 
 // uuidText is a UUID in its written form.
@@ -289,10 +291,9 @@ func dialL2CAP(peer bluetooth.Address, psm uint16) (*l2capSocket, error) {
 	if err := unix.SetsockoptString(fd, solBluetooth, btRcvMTU, string([]byte{byte(wantRcvMTU & 0xff), byte(wantRcvMTU >> 8)})); err != nil {
 		logger.Debug("ink BT_RCVMTU not set, keeping default", "want", wantRcvMTU, "err", err)
 	}
-	tv := unix.Timeval{Sec: readTimeoutSeconds}
-	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &tv); err != nil {
+	if err := s.bound(readTimeoutSeconds*time.Second, writeTimeoutSeconds*time.Second); err != nil {
 		s.close()
-		return nil, fmt.Errorf("SO_RCVTIMEO: %w", err)
+		return nil, err
 	}
 	addrType := uint8(bdaddrLEPublic)
 	if peer.IsRandom() {
@@ -317,6 +318,22 @@ func (s *l2capSocket) mtu(opt int) int {
 	return v & 0xffff
 }
 
+// bound makes a Read with nothing received fail after read, and a Write the peer
+// takes nothing of fail after write.
+func (s *l2capSocket) bound(read, write time.Duration) error {
+	for _, limit := range []struct {
+		name   string
+		option int
+		after  time.Duration
+	}{{"SO_RCVTIMEO", unix.SO_RCVTIMEO, read}, {"SO_SNDTIMEO", unix.SO_SNDTIMEO, write}} {
+		tv := unix.NsecToTimeval(limit.after.Nanoseconds())
+		if err := unix.SetsockoptTimeval(s.fd, unix.SOL_SOCKET, limit.option, &tv); err != nil {
+			return fmt.Errorf("%s: %w", limit.name, err)
+		}
+	}
+	return nil
+}
+
 // Read is one SDU; p must hold the largest one.
 func (s *l2capSocket) Read(p []byte) (int, error) {
 	n, err := unix.Read(s.fd, p)
@@ -329,7 +346,8 @@ func (s *l2capSocket) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// Write sends p in SDUs of at most the peer's MTU.
+// Write sends p in SDUs of at most the peer's MTU. A peer that takes nothing for
+// the socket's write limit fails it.
 func (s *l2capSocket) Write(p []byte) (int, error) {
 	if s.sndMTU <= 0 {
 		return 0, errors.New("l2cap: no send MTU")
