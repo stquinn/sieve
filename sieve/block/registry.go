@@ -350,11 +350,15 @@ func (r Registry) TextBearers(blocks []domain.SieveBlock) []TextBearing {
 
 // SearchTexts is the searchable text of each of blocks: the segments of every
 // block TextBearers finds under it, joined by newlines, in the order of blocks.
-// A block that bears no text, itself or through its children, is left out.
+// An empty segment is skipped, and a block that bears no text, itself or
+// through its children, is left out.
 func (r Registry) SearchTexts(blocks []domain.SieveBlock) []domain.BlockText {
 	byRoot := map[string][]string{}
 	for _, bearing := range r.TextBearers(blocks) {
 		for _, seg := range bearing.Segments {
+			if seg.Text == "" {
+				continue
+			}
 			byRoot[bearing.Root] = append(byRoot[bearing.Root], seg.Text)
 		}
 	}

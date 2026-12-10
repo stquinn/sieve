@@ -177,7 +177,7 @@ durable-only.
 page's transcript, read from the pages through `block.Registry.SearchTexts`; a content
 hit's `Detail` is the page's place, `Page n` or `Page n - name` (`domain.Notebook.PageName`), then ` · ` and the text around the match, cut by `SearchCriteria.Snippet` as a
 document's is, and its `At` is that page's address, `sieve://{note}/{page}`, while its `URI` stays the
-note's. The sidebar opens such a hit with `openAddress(At, query)`, and the lens shows that page in its
+note's. The sidebar opens such a hit with `openSoughtAt(uuid, At, query)`, and the lens shows that page in its
 transcript at the first block holding the query. Each search parses every notebook's block (`BenchmarkNotebooks_SearchContent`). A note
 is resolved from the notebook itself: `sieve://{note}` answers its name, summary and assets, and `sieve://{note}/{leaf}` a page or an asset of it, looked up by `block.ContainerLeaves`
 over its pages. A notebook has no root block, so its own uuid is no leaf of it, and a pinned address

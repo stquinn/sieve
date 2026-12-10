@@ -301,7 +301,7 @@ func (s *ChatService) Search(c domain.SearchCriteria) ([]domain.Candidate, error
 		tags := append(append([]string(nil), d.Keywords...), d.Categories...)
 		faces := map[domain.SearchField][]string{domain.SearchName: {chat.Name()}, domain.SearchSummary: {summary}, domain.SearchTags: tags}
 		var texts []domain.BlockText
-		if c.Fields.Has(domain.SearchContent) {
+		if c.Fields.Has(domain.SearchContent) && strings.TrimSpace(c.Terms) != "" {
 			texts = s.format.Texts(chat.Exchanges())
 			for _, text := range texts {
 				faces[domain.SearchContent] = append(faces[domain.SearchContent], text.Text)

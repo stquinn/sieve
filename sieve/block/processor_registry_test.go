@@ -682,6 +682,9 @@ func TestRegistry_TextBearers(t *testing.T) {
 		{"a block whose text is empty", []domain.SieveBlock{text("e", "fk-text", ""), text("f", "fk-text", "kept")},
 			[]bearing{{"e", "e", "", false}, {"f", "f", "kept", false}},
 			[]domain.BlockText{{Block: "f", Text: "kept"}}},
+		{"a parent whose children's texts are empty", []domain.SieveBlock{parentBlock("fk-parent", child("q", "fk-text", ""), child("r", "fk-text", ""))},
+			[]bearing{{"q", "parent-1", "", false}, {"r", "parent-1", "", false}},
+			nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
