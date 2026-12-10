@@ -142,7 +142,9 @@ reading and whether it can be written (its kind and every parent above it are `T
 inspection engine reads the blocks it inspects through it. `Registry.TextPlaces` is the same walk
 from the kinds alone (id, root, writability, no text read and no block copied): reading order for a
 whole result, and the lookup `ReplaceTextBatch` and replace-all make. `Registry.Holds` says whether
-a top-level block is or holds an id.
+a top-level block is or holds an id. `Registry.SearchTexts` is what a container's search matches as
+content: the `TextBearers` reading grouped by root, one `domain.BlockText` per top-level block that
+bears any (a document's block, a chat's exchange, a notebook's page).
 `Registry.Markdown` is the one reading of blocks as markdown text: each block its kind's
 `MarkdownRepresentation`, in order, the blank ones left out, joined by a blank line; with an
 `ExportGenerator`, asset routes become addresses and the generator renders each block. A document's
@@ -297,7 +299,10 @@ Where they differ, and only there:
 - **Naming.** A document is named by the person or by filing (`EditorService`); a chat by its title
   or its first question (`ChatNamer`); a notebook by its tablet's title, a person or its namer.
 - **Search.** Each kind's service or source searches its own: `DocumentService`, `ChatService`,
-  `InkService.searchNotebooks`.
+  `InkService.searchNotebooks`. Content is each top-level block's text from `Registry.SearchTexts`
+  (reached by a service through its format's `Texts`), never the stored file, and a content hit's
+  `At` is the first block that holds the terms. `DocumentService` holds each document's texts per
+  content hash (`searchTexts`, `search_texts.go`) until its content changes or it is deleted.
 
 ## 4. Outside `sieve/`
 

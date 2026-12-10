@@ -24,6 +24,10 @@ type ChatFormat interface {
 	// Decode reads a chat's content file into its exchanges, in order. A body
 	// that does not open `kind: chat` is refused.
 	Decode(body []byte) ([]domain.SieveBlock, error)
+
+	// Texts is the searchable text of each of exchanges: one per exchange that
+	// bears any, in order, read through the exchange's own reading of its text.
+	Texts(exchanges []domain.SieveBlock) []domain.BlockText
 }
 
 // ChatService owns every store.TypeChat storable: it is to a domain.Chat what
@@ -271,8 +275,13 @@ func (s *ChatService) DeleteAsset(c *domain.Chat, assetKey string) error {
 
 // Search answers a search over every chat, newest first. A chat is matched on
 // its name (domain.Chat.Name), its summary, its keywords and categories as its
-// tags, and its content file; it is durable and has no folder, so none is
-// offered when c gives a folder. A chat whose body will not parse is not a hit.
+// tags, and its content; it is durable and has no folder, so none is offered
+// when c gives a folder. A chat whose body will not parse is not a hit.
+//
+// A chat's content is the text of its exchanges as each reads it
+// (ChatFormat.Texts), one value per exchange, never the stored file: no YAML
+// key or attr is matched. A content hit's At is the leaf address of the first
+// exchange whose text holds the terms, and its Detail is cut from that text.
 func (s *ChatService) Search(c domain.SearchCriteria) ([]domain.Candidate, error) {
 	if !c.Includes(string(domain.ChatKind), true) || !c.InFolder("") {
 		return nil, nil
@@ -291,8 +300,12 @@ func (s *ChatService) Search(c domain.SearchCriteria) ([]domain.Candidate, error
 		summary := strings.TrimSpace(d.Summary)
 		tags := append(append([]string(nil), d.Keywords...), d.Categories...)
 		faces := map[domain.SearchField][]string{domain.SearchName: {chat.Name()}, domain.SearchSummary: {summary}, domain.SearchTags: tags}
-		if c.Fields.Has(domain.SearchContent) {
-			faces[domain.SearchContent] = []string{string(chat.Storable().Body())}
+		var texts []domain.BlockText
+		if c.Fields.Has(domain.SearchContent) && strings.TrimSpace(c.Terms) != "" {
+			texts = s.format.Texts(chat.Exchanges())
+			for _, text := range texts {
+				faces[domain.SearchContent] = append(faces[domain.SearchContent], text.Text)
+			}
 		}
 		matched, ok := c.Match(faces)
 		if !ok {
@@ -305,6 +318,10 @@ func (s *ChatService) Search(c domain.SearchCriteria) ([]domain.Candidate, error
 			Summary: summary,
 			Tags:    tags,
 			Matched: matched,
+		}
+		if text, ok := c.FirstHolding(texts); ok && matched.Has(domain.SearchContent) {
+			candidate.Detail = c.Snippet(text.Text)
+			candidate.At = domain.NewLeafAddress(chat.UUID(), text.Block).String()
 		}
 		if t := chat.Modified(); !t.IsZero() {
 			candidate.Modified = t.Format(time.RFC3339)

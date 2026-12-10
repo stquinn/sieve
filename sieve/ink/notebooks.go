@@ -122,11 +122,12 @@ func (s *InkService) searchNotebooks(c domain.SearchCriteria) []domain.Candidate
 		faces := map[domain.SearchField][]string{
 			domain.SearchName: {name}, domain.SearchSummary: {summary}, domain.SearchTags: tags,
 		}
-		var pages []searchedPage
+		var nb *domain.Notebook
+		var texts []domain.BlockText
 		if content {
-			pages = s.searchedPages(uuid)
-			for _, p := range pages {
-				faces[domain.SearchContent] = append(faces[domain.SearchContent], p.text)
+			nb, texts = s.searchedPages(uuid)
+			for _, text := range texts {
+				faces[domain.SearchContent] = append(faces[domain.SearchContent], text.Text)
 			}
 		}
 		matched, ok := c.Match(faces)
@@ -134,13 +135,9 @@ func (s *InkService) searchNotebooks(c domain.SearchCriteria) []domain.Candidate
 			continue
 		}
 		detail, at := meta.Device().Name, ""
-		if matched.Has(domain.SearchContent) {
-			for _, p := range pages {
-				if p.holds(c) {
-					detail, at = p.detail(c), domain.NewLeafAddress(uuid, p.id).String()
-					break
-				}
-			}
+		if text, ok := c.FirstHolding(texts); ok && matched.Has(domain.SearchContent) {
+			name, _ := nb.PageName(text.Block)
+			detail, at = name+" · "+c.Snippet(text.Text), domain.NewLeafAddress(uuid, text.Block).String()
 		}
 		modified := ""
 		if t := meta.Modified(); !t.IsZero() {
@@ -163,43 +160,12 @@ func (s *InkService) searchNotebooks(c domain.SearchCriteria) []domain.Candidate
 	return out
 }
 
-// searchedPage is one page of a notebook as a search reads it: its id, what the notebook calls it
-// (domain.Notebook.PageName), and the text of its transcript.
-type searchedPage struct {
-	id   string
-	name string
-	text string
-}
-
-// holds reports whether c's terms are in the page's text, ignoring case.
-func (p searchedPage) holds(c domain.SearchCriteria) bool {
-	return strings.Contains(strings.ToLower(p.text), strings.ToLower(strings.TrimSpace(c.Terms)))
-}
-
-// detail is a content hit's Detail for the page c's terms were found in: what the notebook calls
-// the page, then the text around the match.
-func (p searchedPage) detail(c domain.SearchCriteria) string {
-	return p.name + " · " + c.Snippet(p.text)
-}
-
-// searchedPages are the pages of notebook uuid as it is stored, each with the text the registry
-// reads from it alone; none when it cannot be loaded.
-func (s *InkService) searchedPages(uuid string) []searchedPage {
+// searchedPages is notebook uuid as it is stored, and the text of each of its pages that bears
+// any, read by the registry, keyed by the page's id; none when it cannot be loaded.
+func (s *InkService) searchedPages(uuid string) (*domain.Notebook, []domain.BlockText) {
 	nb, err := s.notebooks.Load(uuid)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	registry := block.GlobalRegistry()
-	var out []searchedPage
-	for _, pg := range nb.Pages() {
-		var text []string
-		for _, bearing := range registry.TextBearers([]domain.SieveBlock{pg}) {
-			for _, seg := range bearing.Segments {
-				text = append(text, seg.Text)
-			}
-		}
-		name, _ := nb.PageName(pg.ID)
-		out = append(out, searchedPage{id: pg.ID, name: name, text: strings.Join(text, "\n")})
-	}
-	return out
+	return nb, block.GlobalRegistry().SearchTexts(nb.Pages())
 }

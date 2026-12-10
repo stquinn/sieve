@@ -13,8 +13,9 @@ type fakeRegistry struct {
 	ordered []block.BlockProcessor
 }
 
-func (f fakeRegistry) Get(kind string) block.BlockProcessor { return f.byKind[kind] }
-func (f fakeRegistry) Ordered() []block.BlockProcessor      { return f.ordered }
+func (f fakeRegistry) Get(kind string) block.BlockProcessor             { return f.byKind[kind] }
+func (f fakeRegistry) Ordered() []block.BlockProcessor                  { return f.ordered }
+func (fakeRegistry) SearchTexts([]domain.SieveBlock) []domain.BlockText { return nil }
 
 func newFakeRegistry() fakeRegistry {
 	prose := &ProseProcessor{}

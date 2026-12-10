@@ -12,28 +12,78 @@ import (
 	"sieve/store/filestore"
 )
 
+// newTestDocumentService builds a service over a fresh store whose documents
+// parse into nothing (givenTexts with none given).
 func newTestDocumentService(t *testing.T) (*DocumentService, *filestore.FileStore) {
 	t.Helper()
-	dir := t.TempDir()
-	fs, err := filestore.NewFileStore(dir, "testhost")
-	if err != nil {
-		t.Fatalf("NewFileStore: %v", err)
-	}
-
-	ds, err := NewDocumentService(fs, unparsedFormat{})
-	if err != nil {
-		t.Fatalf("NewDocumentService: %v", err)
-	}
-
+	ds, fs, _ := newSearchedDocumentService(t, nil)
 	return ds, fs
 }
 
-// unparsedFormat is the document format of a test that reads no document's
-// blocks: it parses nothing, so a document read for its blocks holds none.
-type unparsedFormat struct{}
+// newSearchedDocumentService builds a service over a fresh store whose format
+// answers given, counted.
+func newSearchedDocumentService(t *testing.T, given givenTexts) (*DocumentService, *filestore.FileStore, *countingFormat) {
+	t.Helper()
+	fs, err := filestore.NewFileStore(t.TempDir(), "testhost")
+	if err != nil {
+		t.Fatalf("NewFileStore: %v", err)
+	}
+	format := &countingFormat{DocumentFormat: given}
+	ds, err := NewDocumentService(fs, format)
+	if err != nil {
+		t.Fatalf("NewDocumentService: %v", err)
+	}
+	return ds, fs, format
+}
 
-func (unparsedFormat) Deserialize(string) ([]domain.SieveBlock, error) {
-	return nil, errors.New("unparsedFormat: this test reads no document's blocks")
+// givenTexts is the document format of a test: for each body it holds, the
+// texts the test gives that body's blocks, one block per text. A body it does
+// not hold does not parse.
+type givenTexts map[string][]domain.BlockText
+
+func (g givenTexts) Deserialize(body string) ([]domain.SieveBlock, error) {
+	texts, ok := g[body]
+	if !ok {
+		return nil, errors.New("givenTexts: no texts given for this body")
+	}
+	blocks := make([]domain.SieveBlock, len(texts))
+	for i, text := range texts {
+		blocks[i] = domain.SieveBlock{ID: text.Block, Kind: "given", Attrs: map[string]interface{}{"text": text.Text}}
+	}
+	return blocks, nil
+}
+
+func (givenTexts) Texts(blocks []domain.SieveBlock) []domain.BlockText {
+	out := make([]domain.BlockText, len(blocks))
+	for i, b := range blocks {
+		out[i] = domain.BlockText{Block: b.ID, Text: b.StringAttr("text")}
+	}
+	return out
+}
+
+// countingFormat counts the bodies its DocumentFormat is asked to parse.
+type countingFormat struct {
+	DocumentFormat
+	mu     sync.Mutex
+	parses int
+}
+
+func (c *countingFormat) Deserialize(body string) ([]domain.SieveBlock, error) {
+	c.mu.Lock()
+	c.parses++
+	c.mu.Unlock()
+	return c.DocumentFormat.Deserialize(body)
+}
+
+// parsesDuring is how many bodies act parsed.
+func (c *countingFormat) parsesDuring(act func()) int {
+	c.mu.Lock()
+	before := c.parses
+	c.mu.Unlock()
+	act()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.parses - before
 }
 
 // seedBlockIn creates a type: block storable whose name and body carry the word
@@ -217,9 +267,13 @@ func seedBuffer(t *testing.T, ds *DocumentService, title, summary string, tags [
 // and content only, notes first, under the criteria's kinds, durable-only,
 // folder and limit.
 func TestDocumentService_SearchAnswersTheCriteria(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
-	seedFiledNote(t, ds, "Auth Design", "design/api", []string{"security"},
-		"Token exchange rules.", "# Heading\n\nA sentence about goroutines.")
+	authBody := "# Heading\n\nA sentence about goroutines.\n\n```ai-block\nstatus: COMPLETE\n```"
+	ds, _, _ := newSearchedDocumentService(t, givenTexts{
+		authBody:             {{Block: "h", Text: "Heading"}, {Block: "p", Text: "A sentence about goroutines."}, {Block: "ai", Text: "An answer."}},
+		"milk, eggs":         {{Block: "g", Text: "milk, eggs"}},
+		"scratch goroutines": {{Block: "s", Text: "scratch goroutines"}},
+	})
+	seedFiledNote(t, ds, "Auth Design", "design/api", []string{"security"}, "Token exchange rules.", authBody)
 	seedFiledNote(t, ds, "Grocery List", "", []string{"personal"}, "weekly shop", "milk, eggs")
 	seedBuffer(t, ds, "Scratch Auth", "buffer summary words", []string{"buffertag"}, "scratch goroutines")
 
@@ -233,6 +287,7 @@ func TestDocumentService_SearchAnswersTheCriteria(t *testing.T) {
 		{"summary", domain.SearchCriteria{Terms: "token exchange", Fields: domain.SearchFields{domain.SearchSummary}}, []string{"Auth Design"}},
 		{"tags", domain.SearchCriteria{Terms: "personal", Fields: domain.SearchFields{domain.SearchTags}}, []string{"Grocery List"}},
 		{"content", domain.SearchCriteria{Terms: "goroutines", Fields: domain.SearchFields{domain.SearchContent}}, []string{"Auth Design", "Scratch Auth"}},
+		{"content is the blocks' text, not the file", domain.SearchCriteria{Terms: "complete", Fields: domain.SearchFields{domain.SearchContent}}, nil},
 		{"name is not content", domain.SearchCriteria{Terms: "milk", Fields: domain.SearchFields{domain.SearchName}}, nil},
 		{"name and content", domain.SearchCriteria{Terms: "milk", Fields: domain.SearchFields{domain.SearchName, domain.SearchContent}}, []string{"Grocery List"}},
 		{"terms with no field", domain.SearchCriteria{Terms: "auth"}, nil},
@@ -269,10 +324,15 @@ func TestDocumentService_SearchAnswersTheCriteria(t *testing.T) {
 // matched, the folder and snippet that disambiguate it, its own summary, tags
 // and when it changed.
 func TestDocumentService_SearchHitsCarryWhatConsumersShow(t *testing.T) {
-	ds, _ := newTestDocumentService(t)
-	note := seedFiledNote(t, ds, "Auth Design", "design", []string{"security"},
-		"Token exchange rules.", "# Heading\n\nThe auth flow is here.")
-	buf := seedBuffer(t, ds, "Scratch", "", nil, "auth scribbles")
+	const authFlow, scribbles, minted = "01a25dc5-0000-7000-8000-000000000001", "01a25dc5-0000-7000-8000-000000000002", "01a25dc5-0000-7000-8000-000000000003"
+	noteBody := "# Heading\n\n<!--s:{id: " + authFlow + ", uri: x}-->The auth flow is here.\n\nUnmarked zebras."
+	bufBody := "<!--s:{id: " + scribbles + "}-->auth scribbles"
+	ds, _, _ := newSearchedDocumentService(t, givenTexts{
+		noteBody: {{Block: "h", Text: "Heading"}, {Block: authFlow, Text: "The auth flow is here."}, {Block: minted, Text: "Unmarked zebras."}},
+		bufBody:  {{Block: scribbles, Text: "auth scribbles"}},
+	})
+	note := seedFiledNote(t, ds, "Auth Design", "design", []string{"security"}, "Token exchange rules.", noteBody)
+	buf := seedBuffer(t, ds, "Scratch", "", nil, bufBody)
 
 	hits, err := ds.Search(domain.SearchCriteria{Terms: "auth", Fields: domain.SearchFields{
 		domain.SearchContent, domain.SearchName, domain.SearchSummary, domain.SearchTags}})
@@ -289,14 +349,123 @@ func TestDocumentService_SearchHitsCarryWhatConsumersShow(t *testing.T) {
 	if fmt.Sprint(n.Matched) != "[NAME CONTENT]" {
 		t.Errorf("note matched %v, want NAME then CONTENT", n.Matched)
 	}
-	if n.Folder != "design" || !strings.HasPrefix(n.Detail, "design · ") || !strings.Contains(n.Detail, "auth flow") {
-		t.Errorf("folder %q detail %q, want the folder then the content snippet", n.Folder, n.Detail)
+	if n.Folder != "design" || n.Detail != "design · The auth flow is here." {
+		t.Errorf("folder %q detail %q, want the folder then the matching block's text", n.Folder, n.Detail)
+	}
+	if want := domain.NewLeafAddress(note.UUID(), authFlow).String(); n.At != want {
+		t.Errorf("note At = %q, want the matching block %q", n.At, want)
 	}
 	if n.Summary != "Token exchange rules." || fmt.Sprint(n.Tags) != "[security]" || n.Modified == "" {
 		t.Errorf("note hit = %+v, want its summary, tags and modified time", n)
 	}
-	if b.Container() != buf.UUID() || b.Kind != "buffer" || b.Folder != "" || len(b.Tags) != 0 || fmt.Sprint(b.Matched) != "[CONTENT]" {
+	if b.Container() != buf.UUID() || b.At != domain.NewLeafAddress(buf.UUID(), scribbles).String() || b.Kind != "buffer" || b.Folder != "" || len(b.Tags) != 0 || fmt.Sprint(b.Matched) != "[CONTENT]" {
 		t.Errorf("buffer hit = %+v", b)
+	}
+
+	// A block still holding a legacy handle is not addressed: the handle names
+	// nothing once the document opens.
+	legacy, err := ds.Search(domain.SearchCriteria{Terms: "heading", Fields: domain.SearchFields{domain.SearchContent}})
+	if err != nil || len(legacy) != 1 || legacy[0].At != "" || !strings.Contains(legacy[0].Detail, "Heading") {
+		t.Errorf("legacy-handle hit = %+v, %v; want the note with its snippet and no At", legacy, err)
+	}
+
+	// A block the file gives no id is not addressed: the id the parse minted for
+	// it is in no file.
+	unmarked, err := ds.Search(domain.SearchCriteria{Terms: "zebras", Fields: domain.SearchFields{domain.SearchContent}})
+	if err != nil || len(unmarked) != 1 || unmarked[0].At != "" || !strings.Contains(unmarked[0].Detail, "zebras") {
+		t.Errorf("unmarked-block hit = %+v, %v; want the note with its snippet and no At", unmarked, err)
+	}
+}
+
+// A document's block texts are parsed once per content and held until its
+// content changes or it is deleted: no search evicts what it did not reach.
+// Each case seeds, searches once to fill the cache, then counts the bodies
+// parsed by its act.
+func TestDocumentService_SearchHoldsEachDocumentsTexts(t *testing.T) {
+	const body, other = "held words", "other words"
+	given := givenTexts{body: {{Block: "b", Text: body}}, other: {{Block: "o", Text: other}}}
+	words := domain.SearchCriteria{Terms: "words", Fields: domain.SearchFields{domain.SearchContent}}
+	search := func(t *testing.T, ds *DocumentService, c domain.SearchCriteria) {
+		t.Helper()
+		if _, err := ds.Search(c); err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+	}
+	resave := func(t *testing.T, ds *DocumentService, doc domain.Document, content string) {
+		t.Helper()
+		loaded, err := ds.LoadByUUID(doc.UUID())
+		if err != nil {
+			t.Fatalf("LoadByUUID: %v", err)
+		}
+		loaded.SetBody([]byte(content))
+		if _, err := ds.Save(loaded); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		// act runs between the filling search and the counted one.
+		act  func(t *testing.T, ds *DocumentService, docs []domain.Document)
+		want int
+	}{
+		{"a search that stops at its limit keeps what it did not reach", func(t *testing.T, ds *DocumentService, _ []domain.Document) {
+			search(t, ds, domain.SearchCriteria{Terms: "words", Fields: words.Fields, Limit: 1})
+		}, 0},
+		{"a durable-only search keeps a buffer's texts", func(t *testing.T, ds *DocumentService, _ []domain.Document) {
+			search(t, ds, domain.SearchCriteria{Terms: "words", Fields: words.Fields, DurableOnly: true})
+		}, 0},
+		{"each of two documents with one body is held under its own uuid", func(*testing.T, *DocumentService, []domain.Document) {}, 0},
+		{"a document saved with the same content is not parsed again", func(t *testing.T, ds *DocumentService, docs []domain.Document) {
+			resave(t, ds, docs[0], body)
+		}, 0},
+		{"a document saved with other content is parsed again", func(t *testing.T, ds *DocumentService, docs []domain.Document) {
+			resave(t, ds, docs[0], other)
+		}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ds, _, format := newSearchedDocumentService(t, given)
+			docs := []domain.Document{seedBuffer(t, ds, "First", "", nil, body), seedBuffer(t, ds, "Second", "", nil, body)}
+			if got := format.parsesDuring(func() { search(t, ds, words) }); got != 2 {
+				t.Fatalf("filling search parsed %d bodies, want 2", got)
+			}
+			tc.act(t, ds, docs)
+			if got := format.parsesDuring(func() { search(t, ds, words) }); got != tc.want {
+				t.Errorf("search parsed %d bodies, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// A deleted document's texts are not held, whether it went alone or with its
+// folder.
+func TestDocumentService_DeleteDropsHeldTexts(t *testing.T) {
+	given := givenTexts{"held words": {{Block: "b", Text: "held words"}}}
+	for _, tc := range []struct {
+		name   string
+		delete func(ds *DocumentService, doc domain.Document) error
+	}{
+		{"Delete", func(ds *DocumentService, doc domain.Document) error { return ds.Delete(doc) }},
+		{"DeleteFolder", func(ds *DocumentService, _ domain.Document) error {
+			_, err := ds.DeleteFolder("doomed")
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ds, _, _ := newSearchedDocumentService(t, given)
+			doc := seedFiledNote(t, ds, "Doomed", "doomed", nil, "", "held words")
+			if _, err := ds.Search(domain.SearchCriteria{Terms: "words", Fields: domain.SearchFields{domain.SearchContent}}); err != nil {
+				t.Fatalf("Search: %v", err)
+			}
+			if _, held := ds.texts.entries[doc.UUID()]; !held {
+				t.Fatalf("texts not held for %s after a search reached it", doc.UUID())
+			}
+			if err := tc.delete(ds, doc); err != nil {
+				t.Fatalf("delete: %v", err)
+			}
+			if _, held := ds.texts.entries[doc.UUID()]; held {
+				t.Errorf("texts still held for %s after %s", doc.UUID(), tc.name)
+			}
+		})
 	}
 }
 
@@ -460,7 +629,7 @@ func TestDocumentService_RefusesABlockInEveryCategory(t *testing.T) {
 	}
 	for _, tc := range placements {
 		t.Run(tc.name, func(t *testing.T) {
-			ds, fs := newTestDocumentService(t)
+			ds, fs, _ := newSearchedDocumentService(t, givenTexts{"body mentioning quarantined": {{Block: "b", Text: "body mentioning quarantined"}}})
 			note := seedFiledNote(t, ds, "Real Note", "", nil, "", "body mentioning quarantined")
 			uuid := tc.seed(t, fs)
 

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"sieve/sieve/block"
+	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
 	"sieve/sieve/services"
 	"sieve/store"
@@ -288,18 +289,25 @@ func TestChatService_DescribeAndRenameWriteTheMetaAlone(t *testing.T) {
 }
 
 func TestChatService_Search(t *testing.T) {
+	for _, p := range []block.BlockProcessor{processors.NewAIBlockProcessor(block.BlockServices{}), &processors.ProseProcessor{}} {
+		block.RegisterProcessor(p)
+		t.Cleanup(func() { block.UnregisterProcessor(p.Kind()) })
+	}
 	chats, _ := newTestChats(t)
+	var exchanges []string
 	var uuids []string
 	for _, q := range []string{"Alpha question", "Beta question"} {
 		c, err := chats.Create("")
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
-		c.SetExchanges([]domain.SieveBlock{askedChat(q)})
+		exchange := askedChat(q)
+		c.SetExchanges([]domain.SieveBlock{exchange})
 		if c, err = chats.Save(c); err != nil {
 			t.Fatalf("Save: %v", err)
 		}
 		uuids = append(uuids, c.UUID())
+		exchanges = append(exchanges, exchange.ID)
 	}
 	if _, err := chats.Describe(uuids[0], domain.NoteMetadata{Title: "Alpha question", Keywords: []string{"tokenizer"},
 		Categories: []string{"Work"}, Summary: "How a lexer splits its input."}, 1); err != nil {
@@ -315,6 +323,7 @@ func TestChatService_Search(t *testing.T) {
 		{"by name", domain.SearchCriteria{Terms: "alpha", Fields: domain.SearchFields{domain.SearchName}}, []string{uuids[0]}},
 		{"not by content unless asked", domain.SearchCriteria{Terms: "status", Fields: domain.SearchFields{domain.SearchName}}, nil},
 		{"by content", domain.SearchCriteria{Terms: "beta", Fields: domain.SearchFields{domain.SearchContent}}, []string{uuids[1]}},
+		{"not by a key of its file", domain.SearchCriteria{Terms: "status", Fields: domain.SearchFields{domain.SearchContent}}, nil},
 		{"by a keyword", domain.SearchCriteria{Terms: "tokenizer", Fields: domain.SearchFields{domain.SearchTags}}, []string{uuids[0]}},
 		{"by a category", domain.SearchCriteria{Terms: "work", Fields: domain.SearchFields{domain.SearchTags}}, []string{uuids[0]}},
 		{"by a word of its summary", domain.SearchCriteria{Terms: "lexer", Fields: domain.SearchFields{domain.SearchSummary}}, []string{uuids[0]}},
@@ -340,5 +349,13 @@ func TestChatService_Search(t *testing.T) {
 				t.Errorf("hits = %v, want %v", got, tc.want)
 			}
 		})
+	}
+
+	hits, err := chats.Search(domain.SearchCriteria{Terms: "beta", Fields: domain.SearchFields{domain.SearchContent}})
+	if err != nil || len(hits) != 1 {
+		t.Fatalf("Search = %+v, %v", hits, err)
+	}
+	if want := domain.NewLeafAddress(uuids[1], exchanges[1]).String(); hits[0].At != want || hits[0].Detail != "Beta question" {
+		t.Errorf("content hit At %q Detail %q, want At %q and the exchange's text", hits[0].At, hits[0].Detail, want)
 	}
 }

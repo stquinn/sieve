@@ -26,7 +26,7 @@
  * @typedef {object} HitOpener
  * @property {(uuid: string) => Promise<any>} open
  * @property {(uuid: string, text: string) => Promise<any>} openSought
- * @property {(uri: string, seek?: string) => Promise<boolean>} openAddress
+ * @property {(uuid: string, at: string, text: string) => Promise<any>} openSoughtAt
  */
 
 export class SidebarView {
@@ -126,8 +126,7 @@ export class SidebarView {
 
   /**
    * Opens the search result a click landed in: at the place its terms were found
-   * when the row names one, falling back to the container when that address
-   * opens nothing; with its first match in view when it was found by its
+   * when the row names one; with its first match found when it was found by its
    * content; otherwise as it was left.
    * @param {Event} e
    */
@@ -137,7 +136,7 @@ export class SidebarView {
     const opener = this.#opener
     if (!row || !opener) return
     const { container = '', at, sought = '' } = row.dataset
-    if (at) opener.openAddress(at, sought).then((opened) => opened || opener.open(container))
+    if (at) opener.openSoughtAt(container, at, sought)
     else if (sought) opener.openSought(container, sought)
     else opener.open(container)
   }

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"sieve/sieve/block"
+	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
 	"sieve/sieve/services"
 )
@@ -247,6 +249,51 @@ func TestNotesSource_OffersWhatItResolves(t *testing.T) {
 			}
 			if strings.Join(got, " ") != strings.Join(tc.want, " ") {
 				t.Errorf("Search = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A note is found by the text its blocks bear, a reference chip's summary
+// among them, and never by the YAML its file stores them in; the hit names the
+// block that holds the terms when the file holds that block's id.
+func TestNotesSource_SearchesWhatTheBlocksSay(t *testing.T) {
+	resetRegistry()
+	t.Cleanup(resetRegistry)
+	block.RegisterProcessor(processors.NewReferenceProcessor(block.BlockServices{}))
+	src, ds := newTestNotesSource(t)
+	prose := domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "Notes on the trip."})
+	ref := domain.NewSieveBlock(block.KindReference, "", map[string]interface{}{
+		"uri":   domain.NewLeafAddress(testContainerUUID, "plan.pdf").String(),
+		"cache": map[string]interface{}{"summary": "Itinerary for the alpine crossing."},
+	})
+	body, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize([]domain.SieveBlock{prose, ref})
+	if err != nil {
+		t.Fatalf("Serialize: %v", err)
+	}
+	note := seedFiledNote(t, ds, "Trip", "", nil, "", body+"\n\nJust some plain prose about zebras.\n")
+
+	content := domain.SearchFields{domain.SearchContent}
+	for _, tc := range []struct {
+		terms, wantAt, wantDetail string
+		hit                       bool
+	}{
+		{"alpine", domain.NewLeafAddress(note.UUID(), ref.ID).String(), "Itinerary for the alpine crossing.", true},
+		{"trip", domain.NewLeafAddress(note.UUID(), prose.ID).String(), "Notes on the trip.", true},
+		{"zebras", "", "plain prose about zebras", true},
+		{"cache", "", "", false},
+		{"uri", "", "", false},
+	} {
+		t.Run(tc.terms, func(t *testing.T) {
+			hits := src.Search(domain.SearchCriteria{Terms: tc.terms, Fields: content})
+			if !tc.hit {
+				if len(hits) != 0 {
+					t.Errorf("Search(%q) = %+v, want no hit", tc.terms, hits)
+				}
+				return
+			}
+			if len(hits) != 1 || hits[0].Container() != note.UUID() || hits[0].At != tc.wantAt || !strings.Contains(hits[0].Detail, tc.wantDetail) {
+				t.Errorf("Search(%q) = %+v, want the note at %s", tc.terms, hits, tc.wantAt)
 			}
 		})
 	}

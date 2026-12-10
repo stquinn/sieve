@@ -34,6 +34,14 @@ func TestChatSource_SearchAndResolve(t *testing.T) {
 		t.Errorf("Search = %+v, want the chat", hits)
 	}
 
+	content := domain.SearchFields{domain.SearchContent}
+	if hits := source.Search(domain.SearchCriteria{Terms: "prose", Fields: content}); len(hits) != 0 {
+		t.Errorf("Search(prose) = %+v, want no hit: a key of the file is not the chat's text", hits)
+	}
+	if hits := source.Search(domain.SearchCriteria{Terms: "one turn", Fields: content}); len(hits) != 1 || hits[0].At != "sieve://"+uuid+"/"+second.ID {
+		t.Errorf("Search(one turn) = %+v, want the chat at its second exchange", hits)
+	}
+
 	answer := second.Elements(block.AnswerAttr)[0]
 	for _, tc := range []struct {
 		name, uri, wantID, wantKind, wantTitle, wantBody, wantHeldBy string

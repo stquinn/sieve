@@ -161,6 +161,14 @@ func (f SearchFields) Has(field SearchField) bool {
 	return false
 }
 
+// BlockText is the searchable text of one top-level block of a container: a
+// document's block, a chat's exchange or a notebook's page. Block is its id;
+// Text is the reading of every block it is or holds, joined by newlines.
+type BlockText struct {
+	Block string
+	Text  string
+}
+
 // SearchCriteria is what one search asks for. A source answers for the fields
 // its kind has and ignores the rest.
 type SearchCriteria struct {
@@ -209,6 +217,21 @@ func (c SearchCriteria) InFolder(folder string) bool {
 	}
 	have := strings.ToLower(strings.Trim(folder, "/"))
 	return have == want || strings.HasPrefix(have, want+"/")
+}
+
+// FirstHolding returns the first of texts whose text holds Terms, compared
+// case-insensitively; false when none does or Terms are blank.
+func (c SearchCriteria) FirstHolding(texts []BlockText) (BlockText, bool) {
+	terms := strings.ToLower(strings.TrimSpace(c.Terms))
+	if terms == "" {
+		return BlockText{}, false
+	}
+	for _, text := range texts {
+		if strings.Contains(strings.ToLower(text.Text), terms) {
+			return text, true
+		}
+	}
+	return BlockText{}, false
 }
 
 // Full reports whether n hits reach the limit.
