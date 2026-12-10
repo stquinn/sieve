@@ -1178,6 +1178,9 @@ func TestWS_Ink_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 		}
 		named, _ = updated["name"].(string)
 	}
+	// The workspace is told the name when the notebook is written, inside the naming job; the
+	// job goes on to give the name to the note's open tabs, and has done so once it has ended.
+	drainAIJobs(t, engine)
 	for _, path := range []string{"/ui/views/sidebar/ink", "/ui/views/tabs"} {
 		if body := shown(path); !strings.Contains(body, "Kitchen extension planning") || strings.Contains(body, ">Ideas<") {
 			t.Errorf("%s does not show the note's name:\n%s", path, body)
