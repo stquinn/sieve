@@ -161,6 +161,14 @@ func (f SearchFields) Has(field SearchField) bool {
 	return false
 }
 
+// BlockText is the searchable text of one top-level block of a container: a
+// document's block, a chat's exchange or a notebook's page. Block is its id;
+// Text is the reading of every block it is or holds, joined by newlines.
+type BlockText struct {
+	Block string
+	Text  string
+}
+
 // SearchCriteria is what one search asks for. A source answers for the fields
 // its kind has and ignores the rest.
 type SearchCriteria struct {

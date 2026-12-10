@@ -668,13 +668,20 @@ func TestRegistry_TextBearers(t *testing.T) {
 		name   string
 		blocks []domain.SieveBlock
 		want   []bearing
+		texts  []domain.BlockText
 	}{
 		{"a block", []domain.SieveBlock{text("a", "fk-writable", "one"), text("b", "fk-text", "two"), {ID: "c", Kind: "fk-none"}},
-			[]bearing{{"a", "a", "one", true}, {"b", "b", "two", false}}},
+			[]bearing{{"a", "a", "one", true}, {"b", "b", "two", false}},
+			[]domain.BlockText{{Block: "a", Text: "one"}, {Block: "b", Text: "two"}}},
 		{"a parent with children", []domain.SieveBlock{parentBlock("fk-writable-parent", child("q", "fk-writable", "asked"), child("r", "fk-text", "read"))},
-			[]bearing{{"q", "parent-1", "asked", true}, {"r", "parent-1", "read", false}}},
+			[]bearing{{"q", "parent-1", "asked", true}, {"r", "parent-1", "read", false}},
+			[]domain.BlockText{{Block: "parent-1", Text: "asked\nread"}}},
 		{"a child whose parent is no TextUpdater", []domain.SieveBlock{parentBlock("fk-parent", child("q", "fk-writable", "asked"))},
-			[]bearing{{"q", "parent-1", "asked", false}}},
+			[]bearing{{"q", "parent-1", "asked", false}},
+			[]domain.BlockText{{Block: "parent-1", Text: "asked"}}},
+		{"a block whose text is empty", []domain.SieveBlock{text("e", "fk-text", ""), text("f", "fk-text", "kept")},
+			[]bearing{{"e", "e", "", false}, {"f", "f", "kept", false}},
+			[]domain.BlockText{{Block: "f", Text: "kept"}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -684,6 +691,9 @@ func TestRegistry_TextBearers(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("TextBearers = %+v, want %+v", got, tc.want)
+			}
+			if texts := GlobalRegistry().SearchTexts(tc.blocks); !reflect.DeepEqual(texts, tc.texts) {
+				t.Errorf("SearchTexts = %+v, want %+v", texts, tc.texts)
 			}
 			var places []bearing
 			for _, p := range GlobalRegistry().TextPlaces(tc.blocks) {

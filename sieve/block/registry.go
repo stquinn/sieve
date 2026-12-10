@@ -348,6 +348,25 @@ func (r Registry) TextBearers(blocks []domain.SieveBlock) []TextBearing {
 	return out
 }
 
+// SearchTexts is the searchable text of each of blocks: the segments of every
+// block TextBearers finds under it, joined by newlines, in the order of blocks.
+// A block that bears no text, itself or through its children, is left out.
+func (r Registry) SearchTexts(blocks []domain.SieveBlock) []domain.BlockText {
+	byRoot := map[string][]string{}
+	for _, bearing := range r.TextBearers(blocks) {
+		for _, seg := range bearing.Segments {
+			byRoot[bearing.Root] = append(byRoot[bearing.Root], seg.Text)
+		}
+	}
+	var out []domain.BlockText
+	for _, b := range blocks {
+		if text := strings.Join(byRoot[b.ID], "\n"); text != "" {
+			out = append(out, domain.BlockText{Block: b.ID, Text: text})
+		}
+	}
+	return out
+}
+
 // textWritable reports whether the text of b, held by holders, can be written:
 // its kind and the kind of every one of holders are TextUpdaters.
 func (r Registry) textWritable(b *domain.SieveBlock, holders []*domain.SieveBlock) bool {
