@@ -599,7 +599,8 @@ func TestWS_Chat_AnExchangeAskedArrivesAsABlock(t *testing.T) {
 	if first := (domain.SieveBlock{Attrs: attrs}).Elements(block.QuestionAttr)[0]; first.ID != "q-1" {
 		t.Errorf("the first question block is %q, want the id the client gave it", first.ID)
 	}
-	// The exchange's run is answered before the test ends, so none of it outlives the store.
+	// The block is told COMPLETE on this socket. The run ends after that frame; the test's
+	// cleanup closes the editor, which waits for it, before the store is removed.
 	for status := ""; status != block.BlockStatusComplete; {
 		attrs, _ := readUntil(t, conn, protocol.TypeBlockAttrsUpdated, frameWait)["attrs"].(map[string]interface{})
 		status, _ = attrs["status"].(string)
@@ -664,7 +665,8 @@ func TestWS_RetryBlockJob_RoutesToTheEditorWithTheChannelsContainer(t *testing.T
 				}
 				return
 			}
-			// The run is answered before the test ends, so none of it outlives the store.
+			// The retried block is told COMPLETE on this socket. The run ends after that frame;
+			// the test's cleanup closes the editor, which waits for it, before the store is removed.
 			for status := ""; status != block.BlockStatusComplete; {
 				update := readUntil(t, conn, protocol.TypeBlockAttrsUpdated, frameWait)
 				if update["id"] != tc.id {
