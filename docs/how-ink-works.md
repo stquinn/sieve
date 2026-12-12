@@ -283,8 +283,11 @@ The job, in the AI pool, named "Transcribing {note}, page {n}", draws the page, 
 lands `transcript` and `transcript_key`, the page `COMPLETE`. A failure is the framework's: `ERROR` (or
 `TIMEOUT`) with `error` saying why, in words the transcriber can act on, the transcript the page had
 kept. Once the settle is written the job's `Settled` deletes the SVGs the page held and holds no longer,
-and sets the page due again when its key moved while it ran. A page whose `transcript_key` is its key
-transcribes nothing. A page in a container that holds no notebook naming no `origin` is a page made
+and sets the page due again when its key moved while it ran. The job transcribes whatever the page
+holds, because a job runs only when asked for: a person's ask (Transcribe, or **Replay** in the block
+menu once the transcript is current, through `retry-block-job`) always transcribes, and what asks
+unasked (`NoteSettled`, `PageViewed`, through `PageTranscripts.ask`) asks for nothing while
+`transcript_key` is the page's key. A page in a container that holds no notebook naming no `origin` is a page made
 from an image, transcribed where it is held (below).
 
 **A notebook's page in a note is a copy.** It is a block of the note that names its `origin`, a
@@ -301,7 +304,7 @@ its own `sieve/ink-page` view, every attr kept but its id and its transcript's e
 are minted afresh (`InkPageKind.IsSupportedContent`, `Transform`); besides its notebook, only a smart
 image turned into a page makes one (below).
 
-**A page made from an image.** A smart image in a document is turned into a page by **Turn into page**
+**A page made from an image.** A smart image in a document is turned into a page by **Convert to Page**
 on its menu: `InkPageKind.IsSupportedContent` offers `ActionTransform` for a `sieve/smart-image` view
 naming a `src`, and `Transform` gives `{image: <the src as an absolute sieve:// address>, status:
 PENDING}`. The ordinary in-place transform (`EditorService.transformInPlace`) keeps the block's id and
@@ -309,18 +312,23 @@ index. The page has an `image` and nothing else of a notebook: no `origin`, no `
 `drawing`, no log, no `PageKey`, no replication; nothing of it reaches the tablet, the Diary or the
 Notebooks list. Its key is its image's absolute address. Its job (`PageTranscripts.imageJob`, named
 "Transcribing an image") transcribes the image through the same `TranscribePage` and the same parts-to-blocks
-step unless `transcript_key` is the image's address already, and lands the transcript as a notebook
+step, and lands the transcript as a notebook
 page's job does. Its PlantUML SVGs are kept in the document's assets through `services.AssetService`
 (`PageTranscripts`' `DocumentAssets`), keyed `transcript-{block id}-{8 hex of sha256 of the image
 address}-{diagram id}.svg`; its `Settled` deletes the ones the page held and holds no longer. It never
 touches `NotebookService`, `PageLogs` or the `PageImager`. A page in a document with no `image` has a
 job that changes nothing and fails with `This page has no image, so there is nothing to transcribe it
 from.` (`TranscriptNothingToRead`). Nothing transcribes an image unless someone turns it into a page,
-and there is no Transcribe again: its image does not change.
+and nothing transcribes it again unasked, since its image does not change; **Replay** transcribes it
+again, which is how a poor transcript of a photograph is redone.
+
+In the editor the page draws its image on an `InkSheet` of its own (`InkSheet.showImage`), with no
+link and nothing asked of a notebook, as a fixed page at the image's aspect: the same header, zoom and
+Fit, Ctrl-wheel and Ctrl-drag, the `60vh` height cap and the remembered `view` as a page of ink.
 
 **The way back.** `SmartImageProcessor.IsSupportedContent` offers `ActionTransform` for a
 `sieve/ink-page` view naming an `image` and no `origin`, and `Transform` gives `{src: image}`
-(**Turn into image**). The transcript is dropped, and the new smart image's own describe job runs as for
+(**Convert to Image**). The transcript is dropped, and the new smart image's own describe job runs as for
 any image. A copy of a notebook's page is not offered it: its image is its notebook's.
 
 The page's job status is the state of its transcription (`InkPageKind`): `COMPLETE` with no job, a page

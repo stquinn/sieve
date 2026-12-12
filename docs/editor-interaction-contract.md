@@ -544,7 +544,10 @@ The `view` is read when the page is drawn, not on each update. A notebook's page
 notebook takes no writes, and the lens carries the scale and the window across a page turn.
 
 A page's ink is drawn by its renderer, which pans and zooms it, when its block names its `origin`
-and the host can reach that page's notebook; otherwise `Page` shows its image, and offers no zoom. Who owns a bare wheel and a bare drag is the host's
+and the host can reach that page's notebook. A page naming no `origin` (a page made from an image)
+draws its image on its sheet as a fixed page at the image's aspect, and zooms, pans, caps and
+remembers its view as a fixed page of ink does. A page naming an `origin` whose notebook cannot be
+reached shows its image plainly, and offers no zoom. Who owns a bare wheel and a bare drag is the host's
 to say. A host that gives the page its whole surface — a notebook's Page view — has them move the
 page, as the notebook's gestures below describe. As one block among others a page moves only with
 Ctrl or Cmd held: Ctrl or Cmd with the wheel zooms a whiteboard about the pointer and steps a fixed
@@ -559,17 +562,19 @@ its name or `Page`: `Show page` or `Show transcript`, `Open in notebook` while i
 it, and `Copy transcript` while it has one; then
 `Expand` while it has ink drawn or an image, and every block's `Ask AI…`, `Explain` and `Delete`; then,
 in place of a block's `Retry` / `Replay`, the page's own Transcribe item, worded, offered and done as
-its **Transcribe this page**, **Transcribe again** or **Try again** is (none while it offers none), so
-a page whose notebook answers for it asks the notebook. A kind supplies that item through its
+its **Transcribe this page**, **Transcribe again** or **Try again** is, and **Replay** once its
+transcript is current and it can be asked (none while it is being transcribed or cannot be asked), so
+a page whose notebook answers for it asks the notebook. A replay transcribes the page again whatever
+it holds. A kind supplies that item through its
 adapter's `retryItem(node, dom)` (`{label, act}`, or `null` for none); a kind without one gets the
 framework's `Retry` while its job failed (`ERROR`, `TIMEOUT`) or is stale (`PENDING` or
 `DISPATCHED`, and no longer running) and `Replay` once it is `COMPLETE`. One rule
 (`NodeViewRegistry`'s run-again item) offers it to a block and to an element in its host's menu
 (*The host's menu over an element*, below). A page drawn as an element is read-only, offers no
 Transcribe, and so gets no item there. It is moved by the gutter handle as
-any block is. Find reaches its transcript and opens it for a match as below. Transcribing a page
-naming no `origin` that is in no notebook fails, the page saying
-`This page is not in a notebook, and only a notebook's pages can be transcribed.`
+any block is. Find reaches its transcript and opens it for a match as below. A page naming no
+`origin` that is in no notebook is transcribed from its `image`; with no image it fails, the page
+saying `This page has no image, so there is nothing to transcribe it from.`
 
 A page block copied out of a note carries every attr a page has on its node (`name`, `origin`,
 `strokes`, `image`, `drawing`, `bounds`, `template`, `transcript`, `transcript_key`, `status`, `error`,
