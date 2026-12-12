@@ -433,7 +433,7 @@ func TestShadowDocument_AChangeNoLensStatedIsOwedASaveUntilItIsWritten(t *testin
 		{"an attr patched", func() {
 			shadow.PatchBlock(domain.SieveBlock{ID: held.ID, Kind: held.Kind, Attrs: map[string]interface{}{"content": "Another paragraph."}})
 		}},
-		{"an attr deleted", func() { shadow.DeleteBlockAttr(held.ID, "content") }},
+		{"an attr deleted", func() { shadow.PatchBlock(domain.SieveBlock{ID: held.ID}, "content") }},
 	} {
 		tc.change()
 		if !shadow.OwesSave() {

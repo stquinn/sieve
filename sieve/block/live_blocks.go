@@ -82,15 +82,16 @@ func (l *LiveBlocks) MergeBlock(patch domain.SieveBlock) {
 }
 
 // PatchBlock merges patch into the block it names — a top-level block or an
-// element of one — when the list still holds it and, when patch names a kind,
-// the block is still of that kind, and reports whether it did. Unlike
-// MergeBlock it never creates one: a job's result for a block that has since
-// gone, or has since been turned into a block of another kind, has nowhere to
-// land.
-func (l *LiveBlocks) PatchBlock(patch domain.SieveBlock) bool {
+// element of one — and drops from it the attrs named in deletes, when the list
+// still holds it and, when patch names a kind, the block is still of that kind,
+// and reports whether it did; the check and both writes are one taking of the
+// lock. Unlike MergeBlock it never creates one: a job's result for a block that
+// has since gone, or has since been turned into a block of another kind, has
+// nowhere to land.
+func (l *LiveBlocks) PatchBlock(patch domain.SieveBlock, deletes ...string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !l.patch(patch) {
+	if !l.patch(patch, deletes...) {
 		return false
 	}
 	l.notifyChanged()
@@ -98,12 +99,15 @@ func (l *LiveBlocks) PatchBlock(patch domain.SieveBlock) bool {
 }
 
 // patch is PatchBlock without the owner's hook. Caller holds l.mu.
-func (l *LiveBlocks) patch(patch domain.SieveBlock) bool {
+func (l *LiveBlocks) patch(patch domain.SieveBlock, deletes ...string) bool {
 	b := l.findBlock(patch.ID)
 	if b == nil || (patch.Kind != "" && patch.Kind != b.Kind) {
 		return false
 	}
 	b.Merge(patch)
+	for _, k := range deletes {
+		delete(b.Attrs, k)
+	}
 	return true
 }
 
@@ -139,25 +143,6 @@ func (l *LiveBlocks) IndexOfBlock(id string) int {
 		}
 	}
 	return -1
-}
-
-// DeleteBlockAttr removes a single key from an existing block's attrs.
-// Used to expunge transient fields (e.g. hint) that a job has consumed.
-func (l *LiveBlocks) DeleteBlockAttr(blockID, key string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.deleteAttr(blockID, key)
-}
-
-// deleteAttr is DeleteBlockAttr, and reports whether the list holds the block.
-// Caller holds l.mu.
-func (l *LiveBlocks) deleteAttr(blockID, key string) bool {
-	b := l.findBlock(blockID)
-	if b == nil {
-		return false
-	}
-	delete(b.Attrs, key)
-	return true
 }
 
 // BlockIDs returns the top-level child ids in order — the container's order as
@@ -387,8 +372,7 @@ type JobHolder interface {
 	// PendingHeld returns the ids of the PENDING blocks among id and the blocks
 	// it holds, read under the holder's lock (LiveBlocks.PendingHeld).
 	PendingHeld(id string) []string
-	PatchBlock(patch domain.SieveBlock) bool
-	DeleteBlockAttr(blockID, key string)
+	PatchBlock(patch domain.SieveBlock, deletes ...string) bool
 	AppendElement(id, key string, el domain.SieveBlock, startOver bool) (domain.SieveBlock, error)
 	// UpdateJobs brings the jobs of the holder's blocks up to date, as the
 	// holder's container allows, and returns the ids of the blocks whose jobs

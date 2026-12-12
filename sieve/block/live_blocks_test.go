@@ -59,7 +59,7 @@ func TestLiveBlocks_mergeBlockMergesAttrs(t *testing.T) {
 
 // The owner hears a change through its hook from PatchBlock and MergeBlock, the
 // mutations a document arms its autosave for, and from nothing else: claiming,
-// writing an answer element, dropping an attr and bringing jobs up to date leave
+// writing an answer element and bringing jobs up to date leave
 // the hook alone.
 func TestLiveBlocks_hookFiresOnlyForPatchAndMerge(t *testing.T) {
 	for _, tc := range []struct {
@@ -85,7 +85,7 @@ func TestLiveBlocks_hookFiresOnlyForPatchAndMerge(t *testing.T) {
 				t.Fatalf("AppendElement: %v", err)
 			}
 		}, 0},
-		{"DeleteBlockAttr", func(l *LiveBlocks) { l.DeleteBlockAttr("plain", "k") }, 0},
+		{"PatchBlock dropping an attr", func(l *LiveBlocks) { l.PatchBlock(domain.SieveBlock{ID: "plain"}, "k") }, 1},
 		{"UpdateJobs", func(l *LiveBlocks) {
 			if due := l.UpdateJobs(time.Hour, nil); len(due) != 2 {
 				t.Fatalf("UpdateJobs = %v, want the pending block and the stuck one", due)
@@ -112,31 +112,39 @@ func TestLiveBlocks_hookFiresOnlyForPatchAndMerge(t *testing.T) {
 
 // A patch lands on the block it names only while that block is of the kind the
 // patch names, when it names one: a job's result for a block since turned into
-// another kind is refused and leaves the block as it is.
+// another kind is refused and leaves the block as it is. The attrs it drops are
+// dropped with it or not at all, a result that only drops included.
 func TestLiveBlocks_PatchBlockLandsOnlyOnTheKindItWasMadeFor(t *testing.T) {
 	registerParentKind(t, "fk-parent")
 	for _, tc := range []struct {
 		name  string
 		patch domain.SieveBlock
 		lands bool
+		// drops says the result only drops attrs and sets none.
+		drops bool
 	}{
-		{"naming no kind", domain.SieveBlock{ID: "plain"}, true},
-		{"naming the block's kind", domain.SieveBlock{ID: "plain", Kind: "code"}, true},
-		{"naming another kind", domain.SieveBlock{ID: "plain", Kind: "smart-image"}, false},
-		{"naming an element's kind", domain.SieveBlock{ID: "child-1", Kind: "fk-child"}, true},
-		{"naming another kind for an element", domain.SieveBlock{ID: "child-1", Kind: "code"}, false},
+		{"naming no kind", domain.SieveBlock{ID: "plain"}, true, false},
+		{"naming the block's kind", domain.SieveBlock{ID: "plain", Kind: "code"}, true, false},
+		{"naming another kind", domain.SieveBlock{ID: "plain", Kind: "smart-image"}, false, false},
+		{"naming an element's kind", domain.SieveBlock{ID: "child-1", Kind: "fk-child"}, true, false},
+		{"naming another kind for an element", domain.SieveBlock{ID: "child-1", Kind: "code"}, false, false},
+		{"only dropping, naming the block's kind", domain.SieveBlock{ID: "plain", Kind: "code"}, true, true},
+		{"only dropping, naming another kind", domain.SieveBlock{ID: "plain", Kind: "smart-image"}, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			live := &LiveBlocks{Blocks: []domain.SieveBlock{
-				{ID: "plain", Kind: "code", Attrs: map[string]interface{}{"status": BlockStatusDispatched}},
-				parentBlock("fk-parent", element("fk-child", map[string]interface{}{"id": "child-1", "status": BlockStatusDispatched})),
+				{ID: "plain", Kind: "code", Attrs: map[string]interface{}{"status": BlockStatusDispatched, "hint": "a hint"}},
+				parentBlock("fk-parent", element("fk-child", map[string]interface{}{"id": "child-1", "status": BlockStatusDispatched, "hint": "a hint"})),
 			}}
-			tc.patch.Attrs = map[string]interface{}{"status": BlockStatusComplete, "summary": "a result"}
-			if landed := live.PatchBlock(tc.patch); landed != tc.lands {
+			if !tc.drops {
+				tc.patch.Attrs = map[string]interface{}{"status": BlockStatusComplete, "summary": "a result"}
+			}
+			if landed := live.PatchBlock(tc.patch, "hint"); landed != tc.lands {
 				t.Errorf("PatchBlock = %v, want %v", landed, tc.lands)
 			}
 			got, _ := live.SnapshotBlock(tc.patch.ID)
-			if (got.StringAttr("summary") == "a result") != tc.lands {
+			_, hinted := got.Attrs["hint"]
+			if (!tc.drops && (got.StringAttr("summary") == "a result") != tc.lands) || hinted == tc.lands {
 				t.Errorf("the block is %v", got.Attrs)
 			}
 		})

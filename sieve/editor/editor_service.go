@@ -1943,11 +1943,17 @@ func (es *EditorService) transformInPlace(uuid, kind string, processor block.Blo
 	if !shadow.ReplaceBlock(sourceID, newBlock) {
 		return "", "", fmt.Errorf("transform: source block %q not found", sourceID)
 	}
-	rawYaml, err = fencedblock.SerializeYaml[map[string]interface{}](attrs)
+	// The list holds newBlock's attrs map from here, open to any other writer: what is
+	// told and returned is the list's snapshot of it.
+	blk, ok := shadow.SnapshotBlock(sourceID)
+	if !ok {
+		return "", "", fmt.Errorf("transform: block %q went before it was told", sourceID)
+	}
+	rawYaml, err = fencedblock.SerializeYaml[map[string]interface{}](blk.Attrs)
 	if err != nil {
 		return "", "", err
 	}
-	es.notifyBlockReplaced(uuid, sourceID, newBlock)
+	es.notifyBlockReplaced(uuid, sourceID, blk)
 	es.dispatchHeld(uuid, sourceID)
 	return sourceID, rawYaml, nil
 }
@@ -2188,17 +2194,7 @@ func (es *EditorService) WaitForJobs() {
 func (es *EditorService) applyJobUpdate(uuid, blockID, kind string, updates map[string]interface{}, deletes []string, settles bool) bool {
 	stored := false
 	err := es.holding(uuid, func(s session, jobs block.JobHolder) {
-		landed := true
-		if len(updates) > 0 {
-			landed = jobs.PatchBlock(domain.SieveBlock{ID: blockID, Kind: kind, Attrs: updates})
-		} else if now, ok := jobs.SnapshotBlock(blockID); !ok || now.Kind != kind {
-			landed = false
-		}
-		if landed {
-			for _, k := range deletes {
-				jobs.DeleteBlockAttr(blockID, k)
-			}
-		}
+		landed := jobs.PatchBlock(domain.SieveBlock{ID: blockID, Kind: kind, Attrs: updates}, deletes...)
 		reason := "job-progress"
 		if settles {
 			reason = "job-complete"
