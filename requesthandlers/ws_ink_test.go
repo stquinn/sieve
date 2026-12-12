@@ -1236,17 +1236,24 @@ func TestInkStream_DescribeNamesANoteOnDemandThroughItsSocketAndItsRoute(t *test
 			name     string
 			tier     domain.Tier
 			document bool
+			diary    bool
 			// says is what the refusal says through each door, the route's status first; nil when the
 			// naming is submitted.
 			says map[string]string
 		}{
-			{"no AI", domain.TierDumb, false, map[string]string{"socket": "No AI is configured", "route": "409 No AI is configured"}},
-			{"named", domain.TierSmart, false, nil},
-			{"not a note", domain.TierSmart, true, map[string]string{"socket": "not a notebook", "route": "404 "}},
+			{"no AI", domain.TierDumb, false, false, map[string]string{"socket": "No AI is configured", "route": "409 No AI is configured"}},
+			{"named", domain.TierSmart, false, false, nil},
+			{"a diary", domain.TierSmart, false, true, map[string]string{"socket": "diary", "route": "409 A diary"}},
+			{"not a note", domain.TierSmart, true, false, map[string]string{"socket": "not a notebook", "route": "404 "}},
 		} {
 			t.Run(door+"/"+tc.name, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
-					records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
+					var extra []link.Record
+					if tc.diary {
+						extra = append(extra, link.Record{Op: link.OpNoteProperty, Key: "type", Values: []string{"diary"}})
+					}
+					extra = append(extra, inkStrokeAdd(inkPage1, inkStroke(1)))
+					records := inkLog(extra...)
 					rig := newInkStreamRig(t, records)
 					rig.session(records)
 					uuid := rig.container()
@@ -1469,6 +1476,27 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 		}
 		if live := panel(view, "meta"); !strings.Contains(live, "No meta") || strings.Contains(live, "Refresh name and summary") {
 			t.Errorf("the Live view's panel is\n%s", live)
+		}
+
+		// A diary chunk's Meta tab offers no "Refresh name and summary".
+		diaryFacts := domain.NotebookFacts{Title: "November", Properties: map[string][]string{"type": {"diary"}, "period": {"2026-11"}}}
+		diary, err := rig.sp.Notebooks.Create(func(string) map[string]string { return diaryFacts.Meta() })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rig.sp.State.UpdateSession(func(s *domain.Session) {
+			s.Tabs = append(s.Tabs, domain.Tab{ID: diary.UUID(), Kind: string(ink.KindDigitalNote), DisplayName: "November"})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		diaryPanel := panel(diary.UUID(), "meta")
+		if !strings.Contains(diaryPanel, row("Name", "November")) {
+			t.Errorf("a diary chunk's panel lacks its name:\n%s", diaryPanel)
+		}
+		for _, absent := range []string{"Refresh name and summary", "data-meta-name-now", "/describe"} {
+			if strings.Contains(diaryPanel, absent) {
+				t.Errorf("a diary chunk's panel offers %q:\n%s", absent, diaryPanel)
+			}
 		}
 	})
 }

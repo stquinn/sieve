@@ -238,7 +238,7 @@ func (h *InkHandler) handleDescribe(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, ink.ErrNoSuchPage):
 		http.Error(w, namer.Refusal(err), http.StatusNotFound)
-	case errors.Is(err, ink.ErrNamingUnavailable), errors.Is(err, ink.ErrNoInk), errors.Is(err, ink.ErrNoDrawer):
+	case errors.Is(err, ink.ErrNamingUnavailable), errors.Is(err, ink.ErrDiaryNotDescribed), errors.Is(err, ink.ErrNoInk), errors.Is(err, ink.ErrNoDrawer):
 		http.Error(w, namer.Refusal(err), http.StatusConflict)
 	default:
 		logger.Error("ink: naming a note now", "err", err.Error())

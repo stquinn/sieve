@@ -199,7 +199,9 @@
     <span class="font-mono text-[11px] text-tn-muted break-all select-all flex-1">{{.UUID}}</span>
   </div>
 
+  {{if or .NameNow.URL .RenameType}}
   <div class="flex items-center gap-[0.6rem] px-[0.9rem] py-[0.6rem]">
+    {{if .NameNow.URL}}
     <button type="button" data-meta-name-now
       class="bg-tn-bg-alt border border-solid border-tn-border-2 text-tn-text text-[13px] px-[0.6rem] py-[0.25rem] rounded-[4px] cursor-pointer hover:bg-tn-blue hover:border-tn-blue hover:text-white transition-colors"
       hx-post="{{.NameNow.URL}}"
@@ -207,6 +209,7 @@
       hx-swap="none"
       hx-on::after-request="this.nextElementSibling.textContent = event.detail.successful ? 'Naming…' : (event.detail.xhr.responseText || '{{.NameNow.Failure}}')">{{.NameNow.Label}}</button>
     <span class="text-[12px] text-tn-text-dim" data-meta-name-now-status role="status"></span>
+    {{end}}
     {{if .RenameType}}
     <button type="button" data-meta-rename
       class="bg-tn-bg-alt border border-solid border-tn-border-2 text-tn-text text-[13px] px-[0.6rem] py-[0.25rem] rounded-[4px] cursor-pointer hover:bg-tn-blue hover:border-tn-blue hover:text-white transition-colors"
@@ -216,6 +219,7 @@
       hx-on::after-request="if (event.detail.successful) document.getElementById('rename-dialog').showModal()">Rename…</button>
     {{end}}
   </div>
+  {{end}}
 </div>
 {{end}}
 
