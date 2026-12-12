@@ -35,6 +35,10 @@
 // @property {(type: any) => any[]} [buildPlugins]           per-kind ProseMirror plugins.
 // @property {(node: any) => ({mimeType: string, content: string, context?: object}[]|null)} [asContentEntry]
 //   the kind's own clipboard/text views (code → source, diagram → mermaid, …).
+// @property {boolean} [convertsWhole]
+//   true when the block converts only as a whole: a right-click anywhere in it
+//   names the block, and its conversion offers are read from its sieve/<kind>
+//   view alone, never from what it draws or its text views.
 // @property {(element: any) => string} [elementText]
 //   a container's: the text/plain of one of its ELEMENTS covered whole, as the
 //   container shows that element ('' to leave it to the element's own views).
@@ -980,7 +984,8 @@ class NodeViewRegistry {
               // only inside prose; elsewhere it is the element's own drawing.
               var hostsElements = hostsBlocks(n)
               var hit = hostsElements ? self.nestedSourceAt(editorPane, n, getPos, e.target) : null
-              var { entries, extractSourceLabel } = (!hostsElements || (hit && hit.onProse))
+              var whole = renderer.convertsWhole === true
+              var { entries, extractSourceLabel } = (!whole && (!hostsElements || (hit && hit.onProse)))
                 ? NodeViewRegistry.extractContentEntryFromEditor(e, editorPane)
                 : { entries: null, extractSourceLabel: '' }
               var sub = !!entries
@@ -990,7 +995,7 @@ class NodeViewRegistry {
                 extractSourceLabel = renderer.getFriendlyName ? renderer.getFriendlyName(n) : n.attrs.kind || 'block';
                 // The block's own views PLUS the framework's universal
                 // sieve/<kind> JSON view — the same array the clipboard emits.
-                entries = sieveBlockEntries(n, renderer);
+                entries = whole ? [sieveFrameworkEntry(n)] : sieveBlockEntries(n, renderer);
               } else {
                 // Specific sub-content was clicked. Stamp parentId ONLY when n is a
                 // true CONTAINER — a block holding child blocks. Then the clicked

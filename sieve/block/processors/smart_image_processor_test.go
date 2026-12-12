@@ -625,6 +625,8 @@ func TestSmartImageProcessor_APageTurnsBackIntoAnImage(t *testing.T) {
 	}{
 		{"a page made from an image", map[string]interface{}{"image": image, "transcript_key": image,
 			"transcript": []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"content": "Agenda"}}}}, true},
+		{"a page showing its transcript of a diagram", map[string]interface{}{"image": image, "transcript_key": image, "view": map[string]interface{}{"mode": "transcript"},
+			"transcript": []interface{}{map[string]interface{}{"kind": "diagram", "attrs": map[string]interface{}{"diagramType": "mermaid", "source": "graph TD\n  A[\"TDS<br/>MOCK\"] --> B"}}}}, true},
 		{"a page whose image is a legacy relative key", map[string]interface{}{"image": "/whiteboard.jpg"}, true},
 		{"a copy of a notebook's page", map[string]interface{}{"image": image,
 			"origin": "sieve://0198c1a0-0001-7000-8000-0000000000a1/0198c1a0-0001-7000-8000-0000000000a2"}, false},

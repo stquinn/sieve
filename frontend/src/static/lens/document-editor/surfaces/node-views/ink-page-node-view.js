@@ -90,6 +90,10 @@ class InkPageNodeView {
 
   nodeConfig = Object.freeze({ atom: true, selectable: true, draggable: false })
 
+  /** A page's transcript is not edited in place, so nothing drawn in it converts on its own: the page
+   *  converts whole, from its sieve/ink-page view. */
+  convertsWhole = true
+
   /** Every attr a page block holds, so the block read off the node alone (its sieve/ink-page view on the
    *  clipboard) is the page whole. Each default means none: a page with no status has no job. The
    *  transcript is a list of elements, the template and the view maps (InkPageRenderer.PageView), so each

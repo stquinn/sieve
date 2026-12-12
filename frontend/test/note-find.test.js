@@ -507,13 +507,14 @@ describe('a page in a note', () => {
     })
   })
 
-  /** The items of the page's block menu, as the app's context menu is handed them. @returns {any[]} */
-  function menuItems() {
+  /** The items of the page's block menu, as the app's context menu is handed them, right-clicked on `at`, the page
+   *  itself unless given. @param {Element|null} [at] @returns {any[]} */
+  function menuItems(at = null) {
     /** @type {any[]} */ let items = []
     const listen = (/** @type {any} */ e) => { items = e.detail.context.items }
     document.addEventListener('sieve:contextmenu', listen)
     try {
-      /** @type {HTMLElement} */ (document.querySelector('.ink-page-block'))
+      /** @type {HTMLElement} */ (at || document.querySelector('.ink-page-block'))
         .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     } finally {
       document.removeEventListener('sieve:contextmenu', listen)
@@ -534,24 +535,38 @@ describe('a page in a note', () => {
     expect(shownMode()).toBe('ink')
   })
 
-  it('made from an image, draws its image on its sheet, and its block menu offers to convert it back to an image as the server offers', async () => {
+  /** A page made from an image, transcribed or not, and where in it the menu is asked for. */
+  const IMAGE_PAGES = Object.freeze([
+    { name: 'showing its photo, right-clicked on the photo', mode: 'ink', attrs: { status: 'PENDING', transcript: [], transcript_key: '' },
+      at: (/** @type {HTMLElement} */ page) => page.querySelector('.ink-page__photo') },
+    { name: 'showing its transcript, right-clicked on a diagram of it', mode: 'transcript',
+      attrs: { status: 'COMPLETE', transcript_key: 'sieve://doc-1/photo.png',
+        transcript: [{ kind: 'diagram', attrs: { id: 'pd1', diagramType: 'mermaid', source: 'graph TD\n  TDS<br/>MOCK --> B' } }] },
+      at: (/** @type {HTMLElement} */ page) => page.querySelector(TRANSCRIPT_SHOWN + ' .sieve-block--diagram') },
+  ])
+
+  it.each(IMAGE_PAGES)('made from an image, draws its image on its sheet, and $name, offers Convert to Image once, from the page whole', async ({ mode, attrs, at }) => {
     const image = 'sieve://doc-1/photo.png'
-    blocks = { ...BLOCKS, p1: held('p1', 'ink-page', { status: 'PENDING', name: '', image, transcript: [], transcript_key: '', error: '' }) }
+    blocks = { ...BLOCKS, p1: held('p1', 'ink-page', { name: '', image, error: '', ...attrs }) }
     offered.mockImplementation((kind) => Promise.resolve(kind === 'ink-page' ? [{ kind: 'smart-image', actions: ['transform'] }] : []))
     await mounted()
     const page = /** @type {HTMLElement} */ (document.querySelector('.ink-page-block'))
     expect([page.querySelector('.ink-page__photo')?.getAttribute('src'), page.querySelector('.ink-page-block__image'), shownMode()])
-      .toEqual([documentAssetUrl('doc-1', image), null, 'ink'])
+      .toEqual([documentAssetUrl('doc-1', image), null, mode])
+    const target = at(page)
+    expect(target).not.toBeNull()
     const menu = /** @type {any} */ (window)
     /** @type {any[]} */ let more = []
     menu.SieveContextMenu = { appendItems: (/** @type {any[]} */ items) => { more = more.concat(items) } }
     try {
-      menuItems()
+      menuItems(target)
       await settle()
     } finally {
       delete menu.SieveContextMenu
     }
-    expect([offered.mock.calls.map(([kind]) => kind), labels(more)]).toEqual([['ink-page'], ['—', '# FROM PAGE', 'Convert to Image']])
+    const asked = offered.mock.calls.map(([kind, entries]) => [kind, entries.map((/** @type {any} */ e) => e.mimeType)])
+    expect([asked, labels(more)]).toEqual([[['ink-page', ['sieve/ink-page']]], ['—', '# FROM PAGE', 'Convert to Image']])
+    expect(JSON.parse(offered.mock.calls[0][1][0].content)).toEqual(expect.objectContaining({ id: 'p1', image }))
   })
 
   it('naming its origin, is titled as its notebook places it, and offers Open in notebook in its header and its menu, each asking the host to open its address', async () => {
