@@ -606,10 +606,11 @@ export class InkPageRenderer extends BlockRenderer {
   get #shown() { return this.#source || this.block.payload }
 
   /** @returns {boolean} whether the page can be asked to be transcribed: not read-only and, while its source
-   *  speaks for it, while its link answers and its notebook can transcribe */
+   *  speaks for it, while its link answers and its notebook can transcribe; else while the container it is
+   *  drawn from can (ContainerProvider.canTranscribe) */
   get #transcribes() {
     if (this.readOnly) return false
-    if (this.#source === null) return true
+    if (this.#source === null) return this._canTranscribe
     return this.#hearing && !!this.#link && this.#link.canTranscribe()
   }
 
@@ -778,12 +779,12 @@ export class InkPageRenderer extends BlockRenderer {
 
   /**
    * Asks for the page to be transcribed: of its notebook, through its link, while its source speaks for
-   * it, and else of its provider (BlockRenderer.retry). Nothing is asked while no Transcribe is offered
-   * for a page whose source speaks for it.
+   * it, and else of its provider (BlockRenderer.retry) while the container it is drawn from can transcribe.
+   * Nothing is asked while no Transcribe is offered for a page whose source speaks for it.
    */
   retry() {
     if (this.#source === null) {
-      super.retry()
+      if (this._canTranscribe) super.retry()
       return
     }
     if (this.#transcribes && this.#link) this.#link.transcribe()

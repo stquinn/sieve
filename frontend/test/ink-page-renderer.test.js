@@ -33,12 +33,16 @@ function page(over = {}) {
 const TRANSCRIBED = { transcript: [{ kind: 'prose', attrs: { id: 't1', content: 'Buy milk' } }], transcript_key: 'k1', status: 'COMPLETE' }
 const M = InkPageRenderer.MODE
 
-/** The provider of the note a page is drawn in. */
-const noteProvider = () => ({ getUuid: () => DOC, requestRetry: vi.fn(), requestSetBlock: vi.fn(), flush: vi.fn(), subscribeFeed: vi.fn(), unsubscribeFeed: vi.fn() })
+/** The provider of the note a page is drawn in, which can transcribe its pages unless `transcribes` is false.
+ *  @param {boolean} [transcribes] */
+const noteProvider = (transcribes = true) => ({
+  getUuid: () => DOC, canTranscribe: () => transcribes,
+  requestRetry: vi.fn(), requestSetBlock: vi.fn(), flush: vi.fn(), subscribeFeed: vi.fn(), unsubscribeFeed: vi.fn(),
+})
 
-/** @param {SieveBlock} block @param {import('../src/static/renderers/ink-page-renderer.js').InkPageOptions} [options] */
+/** @param {SieveBlock} block @param {import('../src/static/renderers/ink-page-renderer.js').InkPageOptions & {transcribes?: boolean}} [options] */
 function mount(block, options = {}) {
-  const provider = noteProvider()
+  const provider = noteProvider(options.transcribes)
   const renderer = new InkPageRenderer(block, /** @type {any} */ (provider), undefined, options)
   const dom = renderer.render()
   return { renderer, provider, dom, ...parts(dom) }
@@ -154,8 +158,11 @@ describe('InkPageRenderer', () => {
     expect(m.provider.requestRetry).toHaveBeenCalledWith(PAGE)
   })
 
-  it('read-only, offers no Transcribe, asks nothing, and says only that a page has no transcript', () => {
-    const m = mount(page(), { readOnly: true })
+  it.each([
+    ['read-only', { readOnly: true }],
+    ['in a container that cannot transcribe', { transcribes: false }],
+  ])('%s, offers no Transcribe, asks nothing, and says only that a page has no transcript', (_name, options) => {
+    const m = mount(page(), options)
     expect(m.transcribe().hidden).toBe(true)
     expect(m.notice().textContent).toBe(W.NONE)
     m.renderer.retry()

@@ -15,7 +15,7 @@
 
 import { ContainerModel } from './container-model.js'
 import { CONTENT_ATTR } from './block-provider-adapter.js'
-import { DocumentFrame } from '../generated/protocol.js'
+import { Ability, DocumentFrame } from '../generated/protocol.js'
 import { ContractViolation } from '../contract/sieve-block.js'
 import { Ident } from '../ident/ident.js'
 
@@ -51,6 +51,9 @@ export class InMemoryContainerProvider {
 
   /** @returns {Readonly<Record<string, boolean>>} */
   getAbilities() { return this.#model.getAbilities() }
+
+  /** @returns {boolean} whether the container's abilities say `transcribe` */
+  canTranscribe() { return this.getAbilities()[Ability.TRANSCRIBE] === true }
 
   /** @returns {Readonly<Record<string, string>>|null} */
   getMeta() { return this.#model.getMeta() }

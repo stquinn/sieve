@@ -651,7 +651,10 @@ func (es *EditorService) openDocument(uuid string, doc domain.Document) (session
 	}
 
 	logger.Info("editor: open", "uuid", uuid, "body_bytes", len(doc.Body()))
-	return documentSession{shadow: shadow}, nil
+	es.mu.RLock()
+	abilities := es.aiAbilities(doc.AIAbilities())
+	es.mu.RUnlock()
+	return documentSession{shadow: shadow, abilities: abilities}, nil
 }
 
 // openChat is the session chat opens as under uuid for asking: a shadow over its
@@ -1460,13 +1463,16 @@ func (es *EditorService) aiAbilities(words []string) map[string]bool {
 	return out
 }
 
-// AIAbilities are what an AI can do with the notebook open under uuid, fixed
-// when it opened: the notebook's ability words (domain.Notebook.AIAbilities)
-// while an AI was configured then; nil otherwise, and for anything else open
-// there.
+// AIAbilities are what an AI can do with the notebook or document open under
+// uuid, fixed when it opened: its ability words (domain.Notebook.AIAbilities,
+// domain.Document.AIAbilities) while an AI was configured then; nil otherwise,
+// and for anything else open there.
 func (es *EditorService) AIAbilities(uuid string) map[string]bool {
-	if n, ok := es.sessionFor(uuid).(notebookSession); ok {
-		return n.abilities
+	switch s := es.sessionFor(uuid).(type) {
+	case notebookSession:
+		return s.abilities
+	case documentSession:
+		return s.abilities
 	}
 	return nil
 }
