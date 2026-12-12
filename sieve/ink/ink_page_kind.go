@@ -108,6 +108,12 @@ func (k InkPageKind) AdmitJob(container string, page domain.SieveBlock) error {
 	return k.transcripts.admit()
 }
 
+// transcribes reports whether the kind's pages can be transcribed now: it was given transcripts and
+// an AI is configured.
+func (k InkPageKind) transcribes() bool {
+	return k.transcripts != nil && k.transcripts.admit() == nil
+}
+
 // Copied reports whether page, held in container, is a copy of a notebook's page: its origin
 // (AttrPageOrigin) names a container other than container. A page naming no origin, or one that does
 // not read as an address, is no copy.
@@ -193,17 +199,17 @@ func (k InkPageKind) MarkdownRepresentation(b domain.SieveBlock, uuid string) st
 	return block.GlobalRegistry().Markdown(uuid, transcript, nil, nil)
 }
 
-// IsSupportedContent offers a paste of a page's own view (sieve/ink-page), and a transform of a smart
-// image's view that names its image (imageOf) and may be converted (block.ContentEntries.Convertible),
-// which turns the image into a page made from it. Nothing
-// else is offered: a notebook's page is made by its notebook.
+// IsSupportedContent offers a paste of a page's own view (sieve/ink-page), and, while something can
+// transcribe a page (transcribes), a transform of a smart image's view that names its image (imageOf)
+// and may be converted (block.ContentEntries.Convertible), which turns the image into a page made from
+// it. Nothing else is offered: a notebook's page is made by its notebook.
 func (k InkPageKind) IsSupportedContent(entries []block.ContentEntry) block.SupportedActions {
 	for _, e := range entries {
 		if e.IsSieveType(k) {
 			return block.SupportedActions{Kind: KindInkPage, Actions: []block.Action{block.ActionPaste}}
 		}
 	}
-	if !block.ContentEntries(entries).Convertible() {
+	if !k.transcribes() || !block.ContentEntries(entries).Convertible() {
 		return block.SupportedActions{Kind: KindInkPage}
 	}
 	for _, e := range entries {

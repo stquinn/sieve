@@ -370,11 +370,13 @@ func TestInkPageKind_APageInADocument(t *testing.T) {
 }
 
 // A smart image naming its image is offered a transform into a page made from it, whose image is the
-// smart image's src as an absolute address and which is PENDING with no transcript; nothing else is
-// offered a transform into a page.
+// smart image's src as an absolute address and which is PENDING with no transcript, while an AI is
+// configured; nothing else is offered a transform into a page, and nothing is with no AI.
 func TestInkPageKind_AnImageIsTurnedIntoAPage(t *testing.T) {
 	const doc = "0198c1a0-0001-7000-8000-0000000000b1"
-	kind := NewInkPageKind()
+	transcribing := func(tier domain.Tier) InkPageKind {
+		return NewInkPageKind().TranscribedBy(NewPageTranscripts(nil, nil, &fakeTranscriber{tier: tier}, nil, nil, nil, nil))
+	}
 	view := func(kind string, attrs map[string]interface{}) block.ContentEntry {
 		raw, err := json.Marshal(attrs)
 		if err != nil {
@@ -386,22 +388,34 @@ func TestInkPageKind_AnImageIsTurnedIntoAPage(t *testing.T) {
 		name  string
 		entry block.ContentEntry
 		want  string
+		noAI  bool
 	}{
 		{"an image of the document", view(block.KindSmartImage, map[string]interface{}{"src": "sieve://" + doc + "/whiteboard.jpg"}),
-			"sieve://" + doc + "/whiteboard.jpg"},
+			"sieve://" + doc + "/whiteboard.jpg", false},
 		{"an image of another document", view(block.KindSmartImage, map[string]interface{}{"src": "sieve://0198c1a0-0001-7000-8000-0000000000b2/a.png"}),
-			"sieve://0198c1a0-0001-7000-8000-0000000000b2/a.png"},
-		{"a legacy relative src", view(block.KindSmartImage, map[string]interface{}{"src": "/whiteboard.jpg"}), "sieve://" + doc + "/whiteboard.jpg"},
+			"sieve://0198c1a0-0001-7000-8000-0000000000b2/a.png", false},
+		{"a legacy relative src", view(block.KindSmartImage, map[string]interface{}{"src": "/whiteboard.jpg"}), "sieve://" + doc + "/whiteboard.jpg", false},
 		{"a read-only image", block.ContentEntry{MIMEType: "sieve/" + block.KindSmartImage,
-			Content: `{"src":"sieve://` + doc + `/whiteboard.jpg"}`, Context: map[string]interface{}{"readOnly": true}}, ""},
-		{"an image with no src", view(block.KindSmartImage, map[string]interface{}{"src": " "}), ""},
-		{"a diagram", view(block.KindDiagram, map[string]interface{}{"src": "sieve://" + doc + "/d.svg"}), ""},
-		{"text", block.ContentEntry{MIMEType: "text/plain", Content: "sieve://" + doc + "/whiteboard.jpg"}, ""},
+			Content: `{"src":"sieve://` + doc + `/whiteboard.jpg"}`, Context: map[string]interface{}{"readOnly": true}}, "", false},
+		{"an image with no src", view(block.KindSmartImage, map[string]interface{}{"src": " "}), "", false},
+		{"no AI configured", view(block.KindSmartImage, map[string]interface{}{"src": "sieve://" + doc + "/whiteboard.jpg"}), "", true},
+		{"a diagram", view(block.KindDiagram, map[string]interface{}{"src": "sieve://" + doc + "/d.svg"}), "", false},
+		{"text", block.ContentEntry{MIMEType: "text/plain", Content: "sieve://" + doc + "/whiteboard.jpg"}, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			entries := []block.ContentEntry{tc.entry}
+			kind := transcribing(domain.TierSmart)
+			if tc.noAI {
+				kind = transcribing(domain.TierDumb)
+			}
 			offer := kind.IsSupportedContent(entries)
 			got := kind.Transform(entries, doc, "", block.ActionTransform)
+			if tc.noAI {
+				if len(offer.Actions) != 0 {
+					t.Errorf("offered %v with no AI", offer.Actions)
+				}
+				return
+			}
 			if tc.want == "" {
 				if len(offer.Actions) != 0 || got != nil {
 					t.Errorf("offered %v, transformed to %v", offer.Actions, got)

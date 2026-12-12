@@ -82,9 +82,11 @@ func (l *LiveBlocks) MergeBlock(patch domain.SieveBlock) {
 }
 
 // PatchBlock merges patch into the block it names — a top-level block or an
-// element of one — when the list still holds it, and reports whether it did.
-// Unlike MergeBlock it never creates one: a job's result for a block that has
-// since gone has nowhere to land.
+// element of one — when the list still holds it and, when patch names a kind,
+// the block is still of that kind, and reports whether it did. Unlike
+// MergeBlock it never creates one: a job's result for a block that has since
+// gone, or has since been turned into a block of another kind, has nowhere to
+// land.
 func (l *LiveBlocks) PatchBlock(patch domain.SieveBlock) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -98,7 +100,7 @@ func (l *LiveBlocks) PatchBlock(patch domain.SieveBlock) bool {
 // patch is PatchBlock without the owner's hook. Caller holds l.mu.
 func (l *LiveBlocks) patch(patch domain.SieveBlock) bool {
 	b := l.findBlock(patch.ID)
-	if b == nil {
+	if b == nil || (patch.Kind != "" && patch.Kind != b.Kind) {
 		return false
 	}
 	b.Merge(patch)
@@ -239,6 +241,27 @@ func (l *LiveBlocks) SnapshotBlocks() []domain.SieveBlock {
 	return out
 }
 
+// PendingHeld returns the ids of the block id — a top-level block or an element
+// of one — and of every block it holds at any depth, each that is PENDING, in
+// Walk's order: the block before its children. It is read under the lock, so a
+// job patching any of them meanwhile is not raced; none if the list does not
+// hold id.
+func (l *LiveBlocks) PendingHeld(id string) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := l.findBlock(id)
+	if b == nil {
+		return nil
+	}
+	var pending []string
+	for held := range GlobalRegistry().Walk([]domain.SieveBlock{*b}) {
+		if held.Status() == BlockStatusPending {
+			pending = append(pending, held.ID)
+		}
+	}
+	return pending
+}
+
 // TryDispatch atomically transitions the block from PENDING to DISPATCHED and
 // returns a deep copy of the now-DISPATCHED block. Returns false (no change) if
 // the block is absent or not PENDING — so the caller dispatches a job exactly
@@ -361,6 +384,9 @@ type JobHolder interface {
 	Requeue(id string) error
 	SnapshotBlock(id string) (domain.SieveBlock, bool)
 	SnapshotHolder(id string) (domain.SieveBlock, bool)
+	// PendingHeld returns the ids of the PENDING blocks among id and the blocks
+	// it holds, read under the holder's lock (LiveBlocks.PendingHeld).
+	PendingHeld(id string) []string
 	PatchBlock(patch domain.SieveBlock) bool
 	DeleteBlockAttr(blockID, key string)
 	AppendElement(id, key string, el domain.SieveBlock, startOver bool) (domain.SieveBlock, error)

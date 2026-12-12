@@ -613,7 +613,8 @@ func TestSmartImageProcessor_InitAttrs_showSummaryOverrideSurvives(t *testing.T)
 }
 
 // A page made from an image (an ink-page naming an image and no origin) is offered a transform back
-// into a smart image of that image; a copy of a notebook's page, and a page with no image, are not.
+// into a smart image of that image, its src the image as an absolute address; a copy of a notebook's
+// page, and a page with no image, are not.
 func TestSmartImageProcessor_APageTurnsBackIntoAnImage(t *testing.T) {
 	const image = "sieve://0198c1a0-0001-7000-8000-0000000000b1/whiteboard.jpg"
 	p := NewSmartImageProcessor(block.BlockServices{})
@@ -624,6 +625,7 @@ func TestSmartImageProcessor_APageTurnsBackIntoAnImage(t *testing.T) {
 	}{
 		{"a page made from an image", map[string]interface{}{"image": image, "transcript_key": image,
 			"transcript": []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"content": "Agenda"}}}}, true},
+		{"a page whose image is a legacy relative key", map[string]interface{}{"image": "/whiteboard.jpg"}, true},
 		{"a copy of a notebook's page", map[string]interface{}{"image": image,
 			"origin": "sieve://0198c1a0-0001-7000-8000-0000000000a1/0198c1a0-0001-7000-8000-0000000000a2"}, false},
 		{"a page with no image", map[string]interface{}{"image": ""}, false},

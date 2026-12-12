@@ -189,12 +189,17 @@ func (p *SmartImageProcessor) heldImage(raw string) error {
 	return nil
 }
 
-// Transform is a smart image of the image of a page made from an image (pageImage), and otherwise
+// Transform is a smart image of the image of a page made from an image (pageImage), its src the image as
+// an absolute address read against uuid, and otherwise
 // Acquire with its failure logged (block.EntryAcquirer).
 func (p *SmartImageProcessor) Transform(entries []block.ContentEntry, uuid string, blockID string, action block.Action) map[string]interface{} {
 	for _, e := range entries {
 		if image, ok := p.pageImage(e); ok {
-			return map[string]interface{}{"src": image}
+			addr, err := domain.ResolveAssetReference(image, domain.NewContainerAddress(uuid))
+			if err != nil || addr.Container == "" {
+				return nil
+			}
+			return map[string]interface{}{"src": addr.String()}
 		}
 	}
 	attrs, err := p.Acquire(entries, uuid, blockID, action)
