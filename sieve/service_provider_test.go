@@ -161,10 +161,10 @@ func TestServiceProvider_InitEndsTheEngineItHad(t *testing.T) {
 	}
 }
 
-// The Router the composition root builds finds documents first and then notebooks, offers a
+// The Router the composition root builds finds documents and notebooks ranked together, offers a
 // notebook to a durable-only search and never a buffer, and opens a notebook as a container of its
 // own kind with its name.
-func TestServiceProvider_TheSearchFindsDocumentsThenNotebooks(t *testing.T) {
+func TestServiceProvider_TheSearchFindsDocumentsAndNotebooksNewestFirst(t *testing.T) {
 	dir := t.TempDir()
 	fs, err := filestore.NewFileStore(dir, "testhost")
 	if err != nil {
@@ -190,7 +190,7 @@ func TestServiceProvider_TheSearchFindsDocumentsThenNotebooks(t *testing.T) {
 	for _, hit := range s.Search.Search(domain.SearchCriteria{Fields: name}) {
 		found = append(found, hit.Kind+" "+hit.Container())
 	}
-	if want := []string{"buffer " + buffer.UUID(), string(ink.KindDigitalNote) + " " + c.UUID()}; !reflect.DeepEqual(found, want) {
+	if want := []string{string(ink.KindDigitalNote) + " " + c.UUID(), "buffer " + buffer.UUID()}; !reflect.DeepEqual(found, want) {
 		t.Errorf("everything by name: %v, want %v", found, want)
 	}
 	durable := s.Search.Search(domain.SearchCriteria{Terms: "budget", Fields: domain.SearchFields{domain.SearchSummary}, DurableOnly: true})
