@@ -110,6 +110,83 @@ func TestLiveBlocks_hookFiresOnlyForPatchAndMerge(t *testing.T) {
 	}
 }
 
+// A patch lands on the block it names only while that block is of the kind the
+// patch names, when it names one: a job's result for a block since turned into
+// another kind is refused and leaves the block as it is.
+func TestLiveBlocks_PatchBlockLandsOnlyOnTheKindItWasMadeFor(t *testing.T) {
+	registerParentKind(t, "fk-parent")
+	for _, tc := range []struct {
+		name  string
+		patch domain.SieveBlock
+		lands bool
+	}{
+		{"naming no kind", domain.SieveBlock{ID: "plain"}, true},
+		{"naming the block's kind", domain.SieveBlock{ID: "plain", Kind: "code"}, true},
+		{"naming another kind", domain.SieveBlock{ID: "plain", Kind: "smart-image"}, false},
+		{"naming an element's kind", domain.SieveBlock{ID: "child-1", Kind: "fk-child"}, true},
+		{"naming another kind for an element", domain.SieveBlock{ID: "child-1", Kind: "code"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			live := &LiveBlocks{Blocks: []domain.SieveBlock{
+				{ID: "plain", Kind: "code", Attrs: map[string]interface{}{"status": BlockStatusDispatched}},
+				parentBlock("fk-parent", element("fk-child", map[string]interface{}{"id": "child-1", "status": BlockStatusDispatched})),
+			}}
+			tc.patch.Attrs = map[string]interface{}{"status": BlockStatusComplete, "summary": "a result"}
+			if landed := live.PatchBlock(tc.patch); landed != tc.lands {
+				t.Errorf("PatchBlock = %v, want %v", landed, tc.lands)
+			}
+			got, _ := live.SnapshotBlock(tc.patch.ID)
+			if (got.StringAttr("summary") == "a result") != tc.lands {
+				t.Errorf("the block is %v", got.Attrs)
+			}
+		})
+	}
+}
+
+// The PENDING blocks among a block and those it holds are read in Walk's order,
+// the block before its children, under the lock: a job patching a child
+// meanwhile races nothing.
+func TestLiveBlocks_PendingHeld(t *testing.T) {
+	registerParentKind(t, "fk-parent")
+	fresh := func() *LiveBlocks {
+		parent := parentBlock("fk-parent",
+			element("fk-child", map[string]interface{}{"id": "child-1", "status": BlockStatusPending}),
+			element("fk-child", map[string]interface{}{"id": "child-2", "status": BlockStatusComplete}))
+		parent.Attrs["status"] = BlockStatusPending
+		return &LiveBlocks{Blocks: []domain.SieveBlock{parent, {ID: "plain", Kind: "code", Attrs: map[string]interface{}{}}}}
+	}
+	for _, tc := range []struct {
+		id   string
+		want []string
+	}{
+		{"parent-1", []string{"parent-1", "child-1"}},
+		{"child-1", []string{"child-1"}},
+		{"child-2", nil},
+		{"plain", nil},
+		{"gone", nil},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			if got := fresh().PendingHeld(tc.id); !slices.Equal(got, tc.want) {
+				t.Errorf("PendingHeld(%s) = %v, want %v", tc.id, got, tc.want)
+			}
+		})
+	}
+	t.Run("while a job patches a child", func(t *testing.T) {
+		live := fresh()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for i := 0; i < 200; i++ {
+				live.PatchBlock(domain.SieveBlock{ID: "child-2", Attrs: map[string]interface{}{"progress": i}})
+			}
+		}()
+		for i := 0; i < 200; i++ {
+			live.PendingHeld("parent-1")
+		}
+		<-done
+	})
+}
+
 func TestLiveBlocks_nilHookIsANoOp(t *testing.T) {
 	live := &LiveBlocks{Blocks: []domain.SieveBlock{{ID: "b", Kind: "code", Attrs: map[string]interface{}{}}}}
 	if !live.PatchBlock(domain.SieveBlock{ID: "b", Attrs: map[string]interface{}{"k": "v"}}) {

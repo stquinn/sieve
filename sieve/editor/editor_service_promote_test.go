@@ -2,6 +2,8 @@ package editor
 
 import (
 	"encoding/json"
+	"errors"
+	"sync/atomic"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"strings"
@@ -117,5 +119,92 @@ func TestEditorService_TransformToProse(t *testing.T) {
 	}
 	if !found2 {
 		t.Errorf("no block with preserved id tm-0001 after reopen:\n%#v", blocks)
+	}
+}
+
+// transformTarget is a kind a block of any kind is offered a transform into, made COMPLETE with
+// the attr turned, so that it runs no job of its own.
+type transformTarget struct {
+	testRunJobProcessor
+}
+
+func (p *transformTarget) InitAttrs(id string, overrides map[string]interface{}) map[string]interface{} {
+	attrs := map[string]interface{}{"id": id, "status": block.BlockStatusComplete}
+	for k, v := range overrides {
+		attrs[k] = v
+	}
+	return attrs
+}
+func (p *transformTarget) IsSupportedContent([]block.ContentEntry) block.SupportedActions {
+	return block.SupportedActions{Kind: p.Kind(), Actions: []block.Action{block.ActionTransform}}
+}
+func (p *transformTarget) Transform([]block.ContentEntry, string, string, block.Action) map[string]interface{} {
+	return map[string]interface{}{"turned": "yes"}
+}
+
+// A block turned into another kind in place while its job runs keeps its id and its place, and the
+// job's result, success or failure, lands on nothing: the block after the transform keeps what the
+// transform made, and the job's Settled is not run.
+func TestEditorService_AJobClaimedBeforeATransformLandsOnNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"the job succeeds", nil},
+		{"the job fails", errors.New("the model failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetRegistry()
+			t.Cleanup(resetRegistry)
+			started, release := make(chan struct{}), make(chan struct{})
+			var settled atomic.Bool
+			block.RegisterProcessor(&testRunJobProcessor{
+				FencedDeserializer: block.FencedDeserializer{Kind: "mock-src"},
+				describe: func(block.JobContext) *block.ProcessorJob {
+					return &block.ProcessorJob{
+						Work: func() (any, error) {
+							close(started)
+							<-release
+							return nil, tc.err
+						},
+						Apply: func(_ any, blk *domain.SieveBlock) {
+							blk.Attrs["summary"], blk.Attrs["status"] = "described", block.BlockStatusComplete
+						},
+						Settled: func() { settled.Store(true) },
+					}
+				},
+			})
+			block.RegisterProcessor(&transformTarget{testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-dst"}}})
+
+			ds, st := newTestDocumentService(t)
+			es := newTestEditor(t, ds, st, 0)
+			doc, _ := ds.New()
+			doc.SetBody([]byte("Before"))
+			doc, _ = ds.Save(doc)
+			uuid := doc.UUID()
+			if err := es.Open(uuid); err != nil {
+				t.Fatal(err)
+			}
+			id, _, err := es.CreateBlock(uuid, "mock-src", nil, -1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			<-started
+			entries := []block.ContentEntry{{MIMEType: "sieve/mock-src", Content: `{}`}}
+			if _, _, err := es.CreateBlockFromEntries(uuid, "mock-dst", entries, block.ActionTransform, id); err != nil {
+				t.Fatal(err)
+			}
+			close(release)
+			es.WaitForJobs()
+
+			got, ok := es.shadowFor(uuid).SnapshotBlock(id)
+			if !ok || got.Kind != "mock-dst" || got.StringAttr("turned") != "yes" || got.Status() != block.BlockStatusComplete ||
+				got.StringAttr("summary") != "" || got.StringAttr("error") != "" {
+				t.Errorf("the block after the transform is %+v", got)
+			}
+			if settled.Load() {
+				t.Error("the job's Settled ran for a result that landed on nothing")
+			}
+		})
 	}
 }
