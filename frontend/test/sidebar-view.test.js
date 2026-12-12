@@ -195,4 +195,260 @@ describe('SidebarView — a search result clicked', () => {
     view.detach()
     expect(opener.open).not.toHaveBeenCalled()
   })
+
+  it('highlights the clicked row and clears any previous highlight', () => {
+    document.body.innerHTML =
+      '<div id="htmx-sidebar">' +
+      '<div id="search-results-list">' +
+      '<div class="store-search__item" data-container="n1"><span class="store-search__item-name">One</span></div>' +
+      '<div class="store-search__item" data-container="n2"><span class="store-search__item-name">Two</span></div>' +
+      '</div></div>'
+    const opener = { open: vi.fn(async () => {}), openSought: vi.fn(async () => {}), openSoughtAt: vi.fn(async () => {}) }
+    const view = new SidebarView(document, opener).attach()
+    const rows = /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.store-search__item'))
+
+    rows[0].click()
+    expect(rows[0].classList.contains('store-search__item--active')).toBe(true)
+    expect(rows[0].getAttribute('aria-selected')).toBe('true')
+    expect(rows[1].classList.contains('store-search__item--active')).toBe(false)
+
+    rows[1].click()
+    expect(rows[0].classList.contains('store-search__item--active')).toBe(false)
+    expect(rows[0].hasAttribute('aria-selected')).toBe(false)
+    expect(rows[1].classList.contains('store-search__item--active')).toBe(true)
+    expect(rows[1].getAttribute('aria-selected')).toBe('true')
+    view.detach()
+  })
+})
+
+describe('SidebarView — keyboard navigation in Library Search', () => {
+  /** @type {SidebarView} */ let view
+  /** @type {HTMLElement} */ let sidebar
+  /** @type {{ open: ReturnType<typeof vi.fn>, openSought: ReturnType<typeof vi.fn>, openSoughtAt: ReturnType<typeof vi.fn> }} */ let opener
+
+  /**
+   * Mounts a search panel with the given result rows into #htmx-sidebar.
+   * @param {string} query
+   * @param {Array<{container: string, at?: string, sought?: string, name?: string}>} items
+   */
+  function mountSearchWithResults(query, items) {
+    const rowsHtml = items.map((item, i) =>
+      '<div class="store-search__item" data-container="' + item.container + '"' +
+      (item.at ? ' data-at="' + item.at + '"' : '') +
+      (item.sought ? ' data-sought="' + item.sought + '"' : '') +
+      '><span class="store-search__item-name">' + (item.name || ('Hit ' + (i + 1))) + '</span></div>'
+    ).join('')
+    sidebar.innerHTML =
+      '<div class="store-search">' +
+      '<button class="store-search__close" type="button"></button>' +
+      '<input id="sidebar-search-input" class="store-search__input" value="' + query + '">' +
+      '<div id="search-results-list" class="store-search__results">' + rowsHtml + '</div>' +
+      '</div>'
+    const input = /** @type {HTMLInputElement} */ (sidebar.querySelector('#sidebar-search-input'))
+    input.value = query
+    const rows = /** @type {HTMLElement[]} */ (Array.from(sidebar.querySelectorAll('.store-search__item')))
+    for (const r of rows) r.scrollIntoView = vi.fn()
+    return { input, rows }
+  }
+
+  /** @param {HTMLElement} target @param {string} key @param {KeyboardEventInit} [init] */
+  function press(target, key, init = {}) {
+    const ev = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
+    target.dispatchEvent(ev)
+    return ev
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = '<div id="htmx-sidebar"></div>'
+    sidebar = /** @type {HTMLElement} */ (document.getElementById('htmx-sidebar'))
+    opener = {
+      open: vi.fn(async () => {}),
+      openSought: vi.fn(async () => {}),
+      openSoughtAt: vi.fn(async () => {}),
+    }
+    view = new SidebarView(document, opener).attach()
+  })
+
+  afterEach(() => { view.detach(); document.body.innerHTML = '' })
+
+  it('ArrowDown highlights first hit, advances, wraps to first, and scrolls into view', () => {
+    const { input, rows } = mountSearchWithResults('q', [
+      { container: 'n1' },
+      { container: 'n2' },
+      { container: 'n3' },
+    ])
+
+    const e1 = press(input, 'ArrowDown')
+    expect(e1.defaultPrevented).toBe(true)
+    expect(rows[0].classList.contains('store-search__item--active')).toBe(true)
+    expect(rows[0].getAttribute('aria-selected')).toBe('true')
+    expect(rows[0].scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+
+    press(input, 'ArrowDown')
+    expect(rows[0].classList.contains('store-search__item--active')).toBe(false)
+    expect(rows[0].hasAttribute('aria-selected')).toBe(false)
+    expect(rows[1].classList.contains('store-search__item--active')).toBe(true)
+    expect(rows[1].scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+
+    press(input, 'ArrowDown')
+    expect(rows[2].classList.contains('store-search__item--active')).toBe(true)
+
+    // Wrap last -> first
+    press(input, 'ArrowDown')
+    expect(rows[2].classList.contains('store-search__item--active')).toBe(false)
+    expect(rows[0].classList.contains('store-search__item--active')).toBe(true)
+  })
+
+  it('ArrowUp from unselected highlights last hit, steps backward, and wraps to last', () => {
+    const { input, rows } = mountSearchWithResults('q', [
+      { container: 'n1' },
+      { container: 'n2' },
+    ])
+
+    const e1 = press(input, 'ArrowUp')
+    expect(e1.defaultPrevented).toBe(true)
+    expect(rows[1].classList.contains('store-search__item--active')).toBe(true)
+    expect(rows[1].getAttribute('aria-selected')).toBe('true')
+    expect(rows[1].scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+
+    press(input, 'ArrowUp')
+    expect(rows[1].classList.contains('store-search__item--active')).toBe(false)
+    expect(rows[0].classList.contains('store-search__item--active')).toBe(true)
+
+    // Wrap first -> last
+    press(input, 'ArrowUp')
+    expect(rows[0].classList.contains('store-search__item--active')).toBe(false)
+    expect(rows[1].classList.contains('store-search__item--active')).toBe(true)
+  })
+
+  it.each([
+    ['title hit via open', { container: 'n1' }, [[], [], [['n1']]]],
+    ['content hit via openSought', { container: 'n2', sought: 'plan' }, [[], [['n2', 'plan']], []]],
+    ['addressed hit via openSoughtAt', { container: 'n3', at: 'sieve://n3/p2', sought: 'ledger' }, [[['n3', 'sieve://n3/p2', 'ledger']], [], []]],
+  ])('Enter opens the highlighted %s', (_label, item, expected) => {
+    const { input } = mountSearchWithResults('plan', [item])
+    press(input, 'ArrowDown')
+    const ev = press(input, 'Enter')
+    expect(ev.defaultPrevented).toBe(true)
+    expect([opener.openSoughtAt.mock.calls, opener.openSought.mock.calls, opener.open.mock.calls]).toEqual(expected)
+  })
+
+  it('Enter does nothing when no row is highlighted or results are empty', () => {
+    const { input } = mountSearchWithResults('plan', [{ container: 'n1' }])
+    const e1 = press(input, 'Enter')
+    expect(e1.defaultPrevented).toBe(false)
+    expect(opener.open).not.toHaveBeenCalled()
+
+    const { input: emptyInput } = mountSearchWithResults('none', [])
+    const e2 = press(emptyInput, 'Enter')
+    expect(e2.defaultPrevented).toBe(false)
+    expect(opener.open).not.toHaveBeenCalled()
+  })
+
+  it('typing (input event) clears the active highlight so Enter does not open a stale row', () => {
+    const { input, rows } = mountSearchWithResults('plan', [{ container: 'n1' }])
+    press(input, 'ArrowDown')
+    expect(rows[0].classList.contains('store-search__item--active')).toBe(true)
+
+    input.value = 'plans'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(rows[0].classList.contains('store-search__item--active')).toBe(false)
+    expect(rows[0].hasAttribute('aria-selected')).toBe(false)
+
+    const ev = press(input, 'Enter')
+    expect(ev.defaultPrevented).toBe(false)
+    expect(opener.open).not.toHaveBeenCalled()
+  })
+
+  it('Escape prevents default and clicks .store-search__close', () => {
+    const { input } = mountSearchWithResults('plan', [{ container: 'n1' }])
+    const closeBtn = /** @type {HTMLElement} */ (sidebar.querySelector('.store-search__close'))
+    const clicked = vi.fn()
+    closeBtn.addEventListener('click', clicked)
+
+    const ev = press(input, 'Escape')
+    expect(ev.defaultPrevented).toBe(true)
+    expect(clicked).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['ctrlKey', { ctrlKey: true }],
+    ['metaKey', { metaKey: true }],
+    ['altKey', { altKey: true }],
+    ['shiftKey', { shiftKey: true }],
+    ['IME isComposing', { isComposing: true }],
+    ['IME keyCode 229', { keyCode: 229 }],
+  ])('ignores keydowns with %s', (_label, init) => {
+    const { input, rows } = mountSearchWithResults('plan', [{ container: 'n1' }])
+    const ev = press(input, 'ArrowDown', init)
+    expect(ev.defaultPrevented).toBe(false)
+    expect(rows[0].classList.contains('store-search__item--active')).toBe(false)
+  })
+
+  it('ignores keydowns outside #htmx-sidebar .store-search__input and once detached', () => {
+    const { input, rows } = mountSearchWithResults('plan', [{ container: 'n1' }])
+    const outside = document.createElement('input')
+    outside.className = 'store-search__input'
+    document.body.appendChild(outside)
+
+    press(outside, 'ArrowDown')
+    expect(rows[0].classList.contains('store-search__item--active')).toBe(false)
+
+    view.detach()
+    press(input, 'ArrowDown')
+    expect(rows[0].classList.contains('store-search__item--active')).toBe(false)
+  })
+
+  it('preserves the highlighted hit across a full #htmx-sidebar invalidation swap by (container, at)', () => {
+    const items = [
+      { container: 'n1', at: 'sieve://n1/p1', sought: 'plan' },
+      { container: 'n1', at: 'sieve://n1/p2', sought: 'plan' },
+    ]
+    const { input } = mountSearchWithResults('plan', items)
+    press(input, 'ArrowDown')
+    press(input, 'ArrowDown')
+
+    document.dispatchEvent(new CustomEvent('htmx:beforeSwap', {
+      bubbles: true,
+      detail: { target: sidebar },
+    }))
+
+    const { rows: nextRows } = mountSearchWithResults('plan', items)
+
+    document.dispatchEvent(new CustomEvent('htmx:afterSettle', {
+      bubbles: true,
+      detail: { target: sidebar },
+    }))
+
+    expect(nextRows[0].classList.contains('store-search__item--active')).toBe(false)
+    expect(nextRows[1].classList.contains('store-search__item--active')).toBe(true)
+    expect(nextRows[1].getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('resets the highlight on a #search-results-list query swap', () => {
+    const { input } = mountSearchWithResults('plan', [
+      { container: 'n1' },
+      { container: 'n2' },
+    ])
+    press(input, 'ArrowDown')
+    const list = /** @type {HTMLElement} */ (sidebar.querySelector('#search-results-list'))
+
+    document.dispatchEvent(new CustomEvent('htmx:beforeSwap', {
+      bubbles: true,
+      detail: { target: list },
+    }))
+
+    list.innerHTML =
+      '<div class="store-search__item" data-container="n1"><span class="store-search__item-name">Hit 1</span></div>' +
+      '<div class="store-search__item" data-container="n2"><span class="store-search__item-name">Hit 2</span></div>'
+
+    document.dispatchEvent(new CustomEvent('htmx:afterSettle', {
+      bubbles: true,
+      detail: { target: list },
+    }))
+
+    const nextRows = sidebar.querySelectorAll('.store-search__item')
+    expect(nextRows[0].classList.contains('store-search__item--active')).toBe(false)
+    expect(nextRows[1].classList.contains('store-search__item--active')).toBe(false)
+  })
 })
