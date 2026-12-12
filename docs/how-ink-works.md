@@ -199,7 +199,10 @@ order, and a page's changes raised by the session re-inspect it.
 - **`NoteNamer`** names a settled note: no record for `ink.settle_seconds` (default 5 min), live or
   not, counted across a restart from its `.meta`'s `modified`, which a write of its pages moves. It runs ONE AI-pool job showing the
   model the note's first eight page images through `AIService.DescribeNote` (prompt `note-meta`),
-  keeps the answer in `.meta` and sends it to the tablet as `META`.
+  keeps the answer in `.meta` and sends it to the tablet as `META`. Diary chunks are never
+  described: when the namer meets a diary chunk holding a summary, keywords or categories in its
+  `.meta`, it clears them (`NotebookService.ClearDescription`), sending one empty `META` if a
+  description had been sent to the tablet and nothing otherwise.
 - **The settle clock is shared.** The namer hands each settled note to the `SettledNoteListener`
   given to `OnSettled` (`PageTranscripts`, §9), with the seq it was last handed on at, once per seq the
   log moves to, on a watermark of its
@@ -221,11 +224,13 @@ order, and a page's changes raised by the session re-inspect it.
   `note_named_by` is `hand`; otherwise its tablet when its `type` is `diary`, or its `named-by`
   property is `user` (`NotebookMeta.TitledByUser`) and its `note_title` is not blank; otherwise the
   namer. A title with no mark does not name a note: the tablet writes `Untitled dd/MM` for every new
-  one. A tablet-named note is described as the rest are, its `META` title and `namedBy` empty, and its name is
-  `note_title`. What a person does to the name on the tablet takes it back from a person who
+  one. A tablet-named note that is not a diary is described as the rest are, its `META` title and
+  `namedBy` empty, and its name is `note_title`. A diary chunk is never described: it refuses both
+  Rename (`ErrNamedByTablet`) and `NameNow` (`ErrDiaryNotDescribed`), and its Meta tab offers no
+  refresh. What a person does to the name on the tablet takes it back from a person who
   named the note in Sieve (`NotebookMeta.Laid`, applied wherever facts are laid over a `.meta`,
   reading the mark from the facts): a marked title new to the note, and the mark removed, which
-  hands naming back to the namer. Only a diary refuses Rename (`ErrNamedByTablet`) and is not offered it. A sync
+  hands naming back to the namer. A sync
   that moves a name shows it as `metaChanged` does: open tabs (`showName`), the Live view and the
   listing.
 
@@ -366,7 +371,9 @@ transcript and its state reach the client as the page's attrs. `EditorService.Ne
 The Diary is derived, never stored. `ink.Status.Diaries` groups the synced notes whose
 `SyncedNote.Type` is `diary` by `DeviceID` into `ink.Diary` values, chunks ordered by `Period`
 then `Created` (the note-header's `created`, the `.meta`'s `note_created`), read from the `.meta` or
-the open replica alike.
+the open replica alike. Diary chunks are named by their tablet and never described by `NoteNamer`,
+though they still settle for `PageTranscripts` so search finds individual days through their pages'
+transcripts (§7).
 
 `InkService.DiaryOn(diary, day)` answers where one opens on a day: the chunk whose month holds the
 day, at its last page named the day's date, else its last page; the newest chunk when none holds
