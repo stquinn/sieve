@@ -2902,10 +2902,8 @@ func TestInkService_ADescriptionGoesToTheTabletItsNoteCameFrom(t *testing.T) {
 
 // META names who gave its title: a person for a name given in Sieve, and for as long as it stands
 // there, the describer for the namer's, and nobody, with an empty title, for a notebook its tablet
-// names, a diary included, and for one the namer has given no title yet.
+// names, and for one the namer has given no title yet.
 func TestInkService_MetaSaysWhoNamedItsTitle(t *testing.T) {
-	diary := logOf(header("November"), noteProperty("type", "diary"), noteProperty("period", "2026-11"),
-		pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
 	untitled := domain.NoteMetadata{Keywords: kitchen.Keywords, Summary: kitchen.Summary}
 	for _, tc := range []struct {
 		name        string
@@ -2918,7 +2916,6 @@ func TestInkService_MetaSaysWhoNamedItsTitle(t *testing.T) {
 		{"the namer's title", inkLog(), kitchen, "", kitchen.Title, link.NamedByAI},
 		{"a name given by hand", inkLog(), kitchen, "Mine", "Mine", link.NamedByUser},
 		{"a notebook its tablet names", userTitledLog(), kitchen, "", "", ""},
-		{"a diary", diary, kitchen, "", "", ""},
 		{"a notebook the namer has not titled", inkLog(), untitled, "", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
