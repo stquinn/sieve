@@ -10,7 +10,8 @@ import (
 	"sieve/sieve/ink/link"
 )
 
-// KindInkPage is the block kind of one page of a Digital Note: an entry of its content file's pages.
+// KindInkPage is the block kind of a page: an entry of a Digital Note's content file's pages, or a page
+// held in a document.
 const KindInkPage = domain.PageKind
 
 // The attrs of a page that Sieve works out from the page rather than reads from the log. The
@@ -43,13 +44,16 @@ const (
 // worked out, and the status of the page's job with its error and stamp.
 var pageDerivedAttrs = [...]string{AttrPageImage, AttrPageDrawing, AttrTranscript, AttrTranscriptKey, "status", "error", "createdAt"}
 
-// InkPageKind is the BlockProcessor of kind ink-page: a page of a Digital Note, whose children are
-// the elements of its transcript. It reads nothing from disk, is built from pasted content only when
-// that is a page's own view, and neither bears nor updates text of its own: its text is its
-// transcript's, which nobody edits.
+// InkPageKind is the BlockProcessor of kind ink-page: a page, whose children are the elements of its
+// transcript. A page is held in its notebook, or in a document as a copy of a notebook's page or as a
+// page made from an image. It reads nothing from disk, is built from pasted content only when that is
+// a page's own view or a smart image's (which makes a page made from that image), and neither bears
+// nor updates text of its own: its text is its transcript's, which nobody edits.
 //
 // A page held anywhere but its notebook that names its origin is a copy of that page (Copied): its
-// job is its notebook's, and it has none where it is held (AdmitJob).
+// job is its notebook's, and it has none where it is held (AdmitJob). A page held in a document that
+// names an image and no origin is a page made from an image: it is transcribed from its image where
+// it is held (PageTranscripts).
 //
 // Its one job is its transcription (DescribeJob), and the page's job status is the state of it: a
 // page with no job, never transcribed or transcribed at the key it has, is COMPLETE, which a page
