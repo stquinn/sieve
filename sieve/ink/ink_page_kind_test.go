@@ -368,3 +368,48 @@ func TestInkPageKind_APageInADocument(t *testing.T) {
 		t.Errorf("the document's file holds the page as %v, want %v", got, want)
 	}
 }
+
+// A smart image naming its image is offered a transform into a page made from it, whose image is the
+// smart image's src as an absolute address and which is PENDING with no transcript; nothing else is
+// offered a transform into a page.
+func TestInkPageKind_AnImageIsTurnedIntoAPage(t *testing.T) {
+	const doc = "0198c1a0-0001-7000-8000-0000000000b1"
+	kind := NewInkPageKind()
+	view := func(kind string, attrs map[string]interface{}) block.ContentEntry {
+		raw, err := json.Marshal(attrs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return block.ContentEntry{MIMEType: "sieve/" + kind, Content: string(raw)}
+	}
+	for _, tc := range []struct {
+		name  string
+		entry block.ContentEntry
+		want  string
+	}{
+		{"an image of the document", view(block.KindSmartImage, map[string]interface{}{"src": "sieve://" + doc + "/whiteboard.jpg"}),
+			"sieve://" + doc + "/whiteboard.jpg"},
+		{"an image of another document", view(block.KindSmartImage, map[string]interface{}{"src": "sieve://0198c1a0-0001-7000-8000-0000000000b2/a.png"}),
+			"sieve://0198c1a0-0001-7000-8000-0000000000b2/a.png"},
+		{"a legacy relative src", view(block.KindSmartImage, map[string]interface{}{"src": "/whiteboard.jpg"}), "sieve://" + doc + "/whiteboard.jpg"},
+		{"an image with no src", view(block.KindSmartImage, map[string]interface{}{"src": " "}), ""},
+		{"a diagram", view(block.KindDiagram, map[string]interface{}{"src": "sieve://" + doc + "/d.svg"}), ""},
+		{"text", block.ContentEntry{MIMEType: "text/plain", Content: "sieve://" + doc + "/whiteboard.jpg"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entries := []block.ContentEntry{tc.entry}
+			offer := kind.IsSupportedContent(entries)
+			got := kind.Transform(entries, doc, "", block.ActionTransform)
+			if tc.want == "" {
+				if len(offer.Actions) != 0 || got != nil {
+					t.Errorf("offered %v, transformed to %v", offer.Actions, got)
+				}
+				return
+			}
+			want := map[string]interface{}{AttrPageImage: tc.want, "status": block.BlockStatusPending}
+			if !offer.Has(block.ActionTransform) || offer.Has(block.ActionPaste) || !reflect.DeepEqual(got, want) {
+				t.Errorf("offered %v, transformed to %v, want %v", offer.Actions, got, want)
+			}
+		})
+	}
+}

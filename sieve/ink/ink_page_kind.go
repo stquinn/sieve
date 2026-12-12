@@ -189,12 +189,18 @@ func (k InkPageKind) MarkdownRepresentation(b domain.SieveBlock, uuid string) st
 	return block.GlobalRegistry().Markdown(uuid, transcript, nil, nil)
 }
 
-// IsSupportedContent offers a paste of a page's own view (sieve/ink-page), and nothing else: a page is
-// made by its notebook, never from other content.
+// IsSupportedContent offers a paste of a page's own view (sieve/ink-page), and a transform of a smart
+// image's view that names its image (imageOf), which turns the image into a page made from it. Nothing
+// else is offered: a notebook's page is made by its notebook.
 func (k InkPageKind) IsSupportedContent(entries []block.ContentEntry) block.SupportedActions {
 	for _, e := range entries {
 		if e.IsSieveType(k) {
 			return block.SupportedActions{Kind: KindInkPage, Actions: []block.Action{block.ActionPaste}}
+		}
+	}
+	for _, e := range entries {
+		if _, ok := k.imageOf(e); ok {
+			return block.SupportedActions{Kind: KindInkPage, Actions: []block.Action{block.ActionTransform}}
 		}
 	}
 	return block.SupportedActions{Kind: KindInkPage}
@@ -202,14 +208,38 @@ func (k InkPageKind) IsSupportedContent(entries []block.ContentEntry) block.Supp
 
 // Transform is the page a page's own view holds, every attr of it kept but its id, its
 // transcript's elements each built as a copy of itself in container uuid
-// (ContentEntry.AsAttrsForNewBlock); nil for entries holding no page's view.
+// (ContentEntry.AsAttrsForNewBlock); or, for a smart image's view, a page made from its image, its
+// image the smart image's src as an absolute address read against uuid, with no transcript and no
+// transcript key, PENDING so that its job transcribes it. Nil for entries holding neither.
 func (k InkPageKind) Transform(entries []block.ContentEntry, uuid string, _ string, _ block.Action) map[string]interface{} {
 	for _, e := range entries {
 		if e.IsSieveType(k) {
 			return e.AsAttrsForNewBlock(k, uuid)
 		}
 	}
+	for _, e := range entries {
+		src, ok := k.imageOf(e)
+		if !ok {
+			continue
+		}
+		addr, err := domain.ResolveAssetReference(src, domain.NewContainerAddress(uuid))
+		if err != nil || addr.Container == "" {
+			continue
+		}
+		return map[string]interface{}{AttrPageImage: addr.String(), "status": block.BlockStatusPending}
+	}
 	return nil
+}
+
+// imageOf is the src of e when e is the view of a smart image (sieve/smart-image) naming one.
+func (k InkPageKind) imageOf(e block.ContentEntry) (string, bool) {
+	kind, attrs, ok := e.SieveAttrs()
+	if !ok || kind != block.KindSmartImage {
+		return "", false
+	}
+	src, _ := attrs["src"].(string)
+	src = strings.TrimSpace(src)
+	return src, src != ""
 }
 
 func (k InkPageKind) OnChange(*domain.SieveBlock) {}

@@ -2,6 +2,7 @@ package ink
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -1192,5 +1193,48 @@ func TestPageTranscripts_APageBeingWrittenOnWaitsForItsNoteToSettle(t *testing.T
 		synctest.Wait()
 		rig.settled(0)
 		look(page(1), 2)
+	})
+}
+
+// A smart image turned into a page keeps its id and its place, and the page is transcribed from the
+// image where it is held.
+func TestPageTranscripts_AnImageTurnedIntoAPageIsTranscribed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const id = "0198c1a0-0001-7000-8000-0000000000d3"
+		rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+		block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{}))
+		uuid, err := rig.editor.NewDocument("Whiteboard", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		image := "sieve://" + uuid + "/whiteboard.jpg"
+		if err := rig.editor.UpdateMarkdown(uuid, "Before\n\n```smart-image\nid: "+id+"\nsrc: "+image+"\nsummary: A whiteboard\n```\n\nAfter"); err != nil {
+			t.Fatal(err)
+		}
+		view, err := json.Marshal(map[string]interface{}{"id": id, "src": image, "summary": "A whiteboard"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries := []block.ContentEntry{{MIMEType: "sieve/" + block.KindSmartImage, Content: string(view)}}
+		if _, _, err := rig.editor.CreateBlockFromEntries(uuid, KindInkPage, entries, block.ActionTransform, id); err != nil {
+			t.Fatal(err)
+		}
+		rig.drained()
+		blocks, err := rig.editor.Blocks(uuid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := slices.IndexFunc(blocks, func(b domain.SieveBlock) bool { return b.ID == id })
+		if at != 1 || len(blocks) != 3 || blocks[at].Kind != KindInkPage {
+			t.Fatalf("the document holds %+v", blocks)
+		}
+		got := blocks[at]
+		if got.StringAttr(AttrPageImage) != image || got.StringAttr(AttrTranscriptKey) != image || got.Status() != block.BlockStatusComplete ||
+			got.StringAttr(AttrPageOrigin) != "" {
+			t.Errorf("the page is %v", got.Attrs)
+		}
+		if calls := rig.transcriber.calls(); len(calls) != 1 || calls[0].String() != image {
+			t.Errorf("transcribed %v", calls)
+		}
 	})
 }

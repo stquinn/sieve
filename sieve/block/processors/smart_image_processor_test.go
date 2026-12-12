@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -608,5 +609,41 @@ func TestSmartImageProcessor_InitAttrs_showSummaryOverrideSurvives(t *testing.T)
 	attrs := p.InitAttrs("im-1", map[string]interface{}{"showSummary": true})
 	if attrs["showSummary"] != true {
 		t.Errorf("InitAttrs: showSummary = %v with override true, want true (the user's choice must persist)", attrs["showSummary"])
+	}
+}
+
+// A page made from an image (an ink-page naming an image and no origin) is offered a transform back
+// into a smart image of that image; a copy of a notebook's page, and a page with no image, are not.
+func TestSmartImageProcessor_APageTurnsBackIntoAnImage(t *testing.T) {
+	const image = "sieve://0198c1a0-0001-7000-8000-0000000000b1/whiteboard.jpg"
+	p := NewSmartImageProcessor(block.BlockServices{})
+	for _, tc := range []struct {
+		name  string
+		attrs map[string]interface{}
+		want  bool
+	}{
+		{"a page made from an image", map[string]interface{}{"image": image, "transcript_key": image,
+			"transcript": []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"content": "Agenda"}}}}, true},
+		{"a copy of a notebook's page", map[string]interface{}{"image": image,
+			"origin": "sieve://0198c1a0-0001-7000-8000-0000000000a1/0198c1a0-0001-7000-8000-0000000000a2"}, false},
+		{"a page with no image", map[string]interface{}{"image": ""}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := json.Marshal(tc.attrs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entries := []block.ContentEntry{{MIMEType: "sieve/" + domain.PageKind, Content: string(raw)}}
+			offer := p.IsSupportedContent(entries)
+			if offer.Has(block.ActionTransform) != tc.want || offer.Has(block.ActionPaste) {
+				t.Errorf("offered %v", offer.Actions)
+			}
+			if !tc.want {
+				return
+			}
+			if got := p.Transform(entries, "0198c1a0-0001-7000-8000-0000000000b1", "", block.ActionTransform); !reflect.DeepEqual(got, map[string]interface{}{"src": image}) {
+				t.Errorf("transformed to %v", got)
+			}
+		})
 	}
 }
