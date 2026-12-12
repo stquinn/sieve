@@ -104,9 +104,13 @@ func TestNotebookMeta_NamingAndDescription(t *testing.T) {
 		{"a tablet title and a name by hand, described", described(map[string]string{MetaKeyNamedBy: "hand", "display_name": "Mine", "note_title": "November", "note_properties": marked}),
 			"Mine", "Mine", NamedByHand, "Mine", 7, true, true, "Tiles and grout."},
 		{"a diary with no title", described(map[string]string{"note_type": "diary"}),
-			"", UntitledNotebook, NamedByTablet, "", 7, true, true, "Tiles and grout."},
+			"", UntitledNotebook, NamedByTablet, "", 7, true, false, "Tiles and grout."},
 		{"a diary with a title", described(map[string]string{"note_type": "diary", "note_title": "November"}),
-			"November", "November", NamedByTablet, "", 7, true, true, "Tiles and grout."},
+			"November", "November", NamedByTablet, "", 7, true, false, "Tiles and grout."},
+		{"a diary cleared after being sent", map[string]string{"note_type": "diary", "note_title": "November", MetaKeyDescribed: "7"},
+			"November", "November", NamedByTablet, "", 7, true, true, ""},
+		{"a diary whose empty clearing was sent", map[string]string{"note_type": "diary", "note_title": "November", MetaKeyDescribed: "7", MetaKeySentSeq: "7"},
+			"November", "November", NamedByTablet, "", 7, true, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := NotebookMeta(tc.meta)
@@ -120,7 +124,7 @@ func TestNotebookMeta_NamingAndDescription(t *testing.T) {
 			if m.Unsent() != tc.unsent || m.Summary() != tc.summary {
 				t.Errorf("unsent %t, summary %q", m.Unsent(), m.Summary())
 			}
-			if tc.wantSeq > 0 && fmt.Sprint(m.Tags()) != "[tiles home]" {
+			if tc.summary != "" && fmt.Sprint(m.Tags()) != "[tiles home]" {
 				t.Errorf("tags %v", m.Tags())
 			}
 		})

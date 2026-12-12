@@ -140,11 +140,18 @@ func (m NotebookMeta) SentSeq() uint32 { return m.seq(MetaKeySentSeq) }
 
 // Unsent is whether the .meta holds a description the tablet has not been sent:
 // one of a later seq than the one last sent, or any since a person named the
-// notebook or handed naming back.
+// notebook or handed naming back. For a diary chunk, only an empty description
+// — clearing one previously sent — is ever unsent.
 func (m NotebookMeta) Unsent() bool {
-	_, seq, ok := m.Description()
+	d, seq, ok := m.Description()
+	if !ok {
+		return false
+	}
+	if m.Diary() && !d.Empty() {
+		return false
+	}
 	_, sent := m[MetaKeySentSeq]
-	return ok && (!sent || seq > m.SentSeq())
+	return !sent || seq > m.SentSeq()
 }
 
 // Summary is the description's summary, trimmed; "" when there is none.

@@ -354,6 +354,36 @@ func (s *NotebookService) Describe(uuid string, d domain.NoteMetadata, seq uint3
 	})
 }
 
+// ClearDescription removes the stored summary, keywords, categories and AI run
+// provenance from the .meta of notebook uuid alone, as editMeta writes, leaving
+// its name untouched. When a description had been sent to the tablet,
+// note_meta_sent_seq is cleared while note_meta_seq stays at least as high as
+// what was sent so one empty META replaces it; otherwise note_meta_seq is
+// removed as well and nothing is sent. It returns the notebook as stored after
+// the write.
+func (s *NotebookService) ClearDescription(uuid string) (*domain.Notebook, error) {
+	return s.editMeta(uuid, func(m domain.DocumentMeta) {
+		m.SetSummary(nil)
+		m.SetTags(nil)
+		m.SetCLI(nil)
+		m.SetAiLastEvaluated(nil)
+		all := m.All()
+		delete(all, domain.MetaKeyKeywords)
+		delete(all, domain.MetaKeyCategories)
+		nm := domain.NotebookMeta(all)
+		if _, sent := all[domain.MetaKeySentSeq]; sent {
+			seq := nm.DescribedSeq()
+			if s := nm.SentSeq(); s > seq {
+				seq = s
+			}
+			all[domain.MetaKeyDescribed] = strconv.FormatUint(uint64(seq), 10)
+			delete(all, domain.MetaKeySentSeq)
+			return
+		}
+		delete(all, domain.MetaKeyDescribed)
+	})
+}
+
 // Rename gives notebook uuid name, trimmed, by hand, in its .meta alone, as editMeta
 // writes: a description then keeps it, and it is sent to the tablet again. A
 // blank name hands naming back: the notebook is called by its tablet's title, when
