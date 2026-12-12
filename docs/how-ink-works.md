@@ -342,7 +342,9 @@ A page's retry (`retry-block-job`) is the framework's (`EditorService.RetryBlock
 with nothing stored while no AI is configured (`InkPageKind.AdmitJob`: `ErrNoTranscriber`), for a page
 being transcribed (`block.ErrJobRunning`), and for a block of a page's transcript. The load answer's
 abilities carry `transcribe` and `describe` for a notebook while an AI is configured
-(`Notebook.AIAbilities`), fixed while it is open.
+(`Notebook.AIAbilities`), and `transcribe` for a document (`Document.AIAbilities`), fixed while it is
+open. A page whose source does not speak for it offers Transcribe, and asks for it, only while the
+provider it is drawn from says `canTranscribe`, so a document with no AI shows no way to ask.
 
 **A page is due again only when its key moves.** For a record that is not a stroke the replica takes
 each page's `PageKey` before and after applying it and touches the pages whose key moved; a stroke
