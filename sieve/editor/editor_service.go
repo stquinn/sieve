@@ -2084,12 +2084,18 @@ func (es *EditorService) DispatchJobIfNeeded(uuid, blockID string) {
 
 // dispatchHeld dispatches the job (DispatchJobIfNeeded) of blk, a block just
 // put whole into container uuid, and of every block it holds at any depth, each
-// that blk shows PENDING, in Walk's order: blk before its children.
+// that blk shows PENDING, in Walk's order: blk before its children. The walk
+// completes before the first dispatch, because blk shares its attrs with the live
+// block a dispatched job patches.
 func (es *EditorService) dispatchHeld(uuid string, blk domain.SieveBlock) {
+	var pending []string
 	for b := range block.GlobalRegistry().Walk([]domain.SieveBlock{blk}) {
 		if b.Status() == block.BlockStatusPending {
-			es.DispatchJobIfNeeded(uuid, b.ID)
+			pending = append(pending, b.ID)
 		}
+	}
+	for _, id := range pending {
+		es.DispatchJobIfNeeded(uuid, id)
 	}
 }
 
