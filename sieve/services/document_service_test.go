@@ -3,6 +3,8 @@ package services
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -244,8 +246,8 @@ func TestDocumentService_ConcurrentWritesKeepEachField(t *testing.T) {
 	}
 }
 
-// seedBuffer creates an unfiled buffer with a name and a body, and a summary and
-// tags a buffer is not searched on.
+// seedBuffer creates an unfiled buffer with a name, a body, and the summary and
+// tags Smart Metadata gives it.
 func seedBuffer(t *testing.T, ds *DocumentService, title, summary string, tags []string, body string) domain.Document {
 	t.Helper()
 	doc, err := ds.New()
@@ -263,9 +265,9 @@ func seedBuffer(t *testing.T, ds *DocumentService, title, summary string, tags [
 	return doc
 }
 
-// Search answers every document: filed notes on all four fields, buffers on name
-// and content only, notes first, under the criteria's kinds, durable-only,
-// folder and limit.
+// Search answers every document, note or buffer, on all four fields, under the
+// criteria's kinds, durable-only and folder, in no order of its own; the limit
+// is the Router's to apply, so a source offers every hit.
 func TestDocumentService_SearchAnswersTheCriteria(t *testing.T) {
 	authBody := "# Heading\n\nA sentence about goroutines.\n\n```ai-block\nstatus: COMPLETE\n```"
 	ds, _, _ := newSearchedDocumentService(t, givenTexts{
@@ -291,8 +293,8 @@ func TestDocumentService_SearchAnswersTheCriteria(t *testing.T) {
 		{"name is not content", domain.SearchCriteria{Terms: "milk", Fields: domain.SearchFields{domain.SearchName}}, nil},
 		{"name and content", domain.SearchCriteria{Terms: "milk", Fields: domain.SearchFields{domain.SearchName, domain.SearchContent}}, []string{"Grocery List"}},
 		{"terms with no field", domain.SearchCriteria{Terms: "auth"}, nil},
-		{"a buffer has no summary", domain.SearchCriteria{Terms: "buffer summary", Fields: all}, nil},
-		{"a buffer has no tags", domain.SearchCriteria{Terms: "buffertag", Fields: all}, nil},
+		{"a buffer is matched on its summary", domain.SearchCriteria{Terms: "buffer summary", Fields: all}, []string{"Scratch Auth"}},
+		{"a buffer is matched on its tags", domain.SearchCriteria{Terms: "buffertag", Fields: all}, []string{"Scratch Auth"}},
 		{"no terms is everything", domain.SearchCriteria{Fields: all}, []string{"Auth Design", "Grocery List", "Scratch Auth"}},
 		{"kinds: notes", domain.SearchCriteria{Kinds: []string{"note"}}, []string{"Auth Design", "Grocery List"}},
 		{"kinds: buffers", domain.SearchCriteria{Kinds: []string{"buffer"}}, []string{"Scratch Auth"}},
@@ -302,7 +304,7 @@ func TestDocumentService_SearchAnswersTheCriteria(t *testing.T) {
 		{"folder nested and cased", domain.SearchCriteria{Folder: "/Design/API/"}, []string{"Auth Design"}},
 		{"folder is not a name prefix", domain.SearchCriteria{Folder: "des"}, nil},
 		{"folder leaves out buffers", domain.SearchCriteria{Terms: "scratch", Fields: all, Folder: "design"}, nil},
-		{"limit", domain.SearchCriteria{Limit: 2}, []string{"Auth Design", "Grocery List"}},
+		{"a source ignores the limit", domain.SearchCriteria{Limit: 2}, []string{"Auth Design", "Grocery List", "Scratch Auth"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hits, err := ds.Search(tc.criteria)
@@ -313,6 +315,7 @@ func TestDocumentService_SearchAnswersTheCriteria(t *testing.T) {
 			for _, h := range hits {
 				got = append(got, h.Title)
 			}
+			slices.Sort(got)
 			if strings.Join(got, "|") != strings.Join(tc.want, "|") {
 				t.Errorf("Search = %q, want %q", got, tc.want)
 			}
@@ -408,9 +411,6 @@ func TestDocumentService_SearchHoldsEachDocumentsTexts(t *testing.T) {
 		act  func(t *testing.T, ds *DocumentService, docs []domain.Document)
 		want int
 	}{
-		{"a search that stops at its limit keeps what it did not reach", func(t *testing.T, ds *DocumentService, _ []domain.Document) {
-			search(t, ds, domain.SearchCriteria{Terms: "words", Fields: words.Fields, Limit: 1})
-		}, 0},
 		{"a durable-only search keeps a buffer's texts", func(t *testing.T, ds *DocumentService, _ []domain.Document) {
 			search(t, ds, domain.SearchCriteria{Terms: "words", Fields: words.Fields, DurableOnly: true})
 		}, 0},
@@ -678,6 +678,67 @@ func TestDocumentService_RefusesABlockInEveryCategory(t *testing.T) {
 			}
 			if got := buffer.Meta().DisplayName(); got != "Untitled 1" {
 				t.Errorf("new buffer named %q; a block's name must not advance the counter", got)
+			}
+		})
+	}
+}
+
+// Buffers lists every buffer oldest created first, whatever order their uuids
+// were minted in: a tie on the created time falls to the lesser uuid, a buffer
+// with no created time is last, and one with no uuid is left out.
+func TestDocumentService_BuffersAreOldestCreatedFirst(t *testing.T) {
+	const early, mid, late = "2026-01-01T09:00:00", "2026-01-01T10:00:00", "2026-01-01T11:00:00"
+	for _, tc := range []struct {
+		name    string
+		created []string // the created time given to each buffer, in the order their uuids were minted
+		noUUID  int      // the buffer whose uuid is taken from its .meta; -1 for none
+		want    []int
+	}{
+		{"created disagrees with minted", []string{late, mid, early}, -1, []int{2, 1, 0}},
+		{"a tie falls to the lesser uuid", []string{mid, early, mid}, -1, []int{1, 0, 2}},
+		{"no created time is last", []string{"", late, early}, -1, []int{2, 1, 0}},
+		{"no uuid is left out", []string{late, mid, early}, 1, []int{2, 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ds, fs := newTestDocumentService(t)
+			var uuids []string
+			for i, created := range tc.created {
+				doc, err := ds.New()
+				if err != nil {
+					t.Fatalf("New: %v", err)
+				}
+				uuids = append(uuids, doc.UUID())
+				s, err := fs.Load(domain.WorkingCopy, doc.UUID())
+				if err != nil {
+					t.Fatalf("Load: %v", err)
+				}
+				ms := s.(store.MetaStorable)
+				meta := maps.Clone(ms.Meta())
+				meta["created"] = created
+				if i == tc.noUUID {
+					delete(meta, "uuid")
+				}
+				ms.SetMeta(meta)
+				if _, err := fs.SaveMeta(ms); err != nil {
+					t.Fatalf("SaveMeta: %v", err)
+				}
+			}
+			if !slices.IsSorted(uuids) {
+				t.Fatalf("uuids minted out of order: %v", uuids)
+			}
+			buffers, err := ds.Buffers()
+			if err != nil {
+				t.Fatalf("Buffers: %v", err)
+			}
+			var got, want []string
+			for _, b := range buffers {
+				got = append(got, b.UUID())
+			}
+			for _, i := range tc.want {
+				want = append(want, uuids[i])
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("Buffers = %v, want %v", got, want)
 			}
 		})
 	}

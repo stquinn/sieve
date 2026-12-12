@@ -731,8 +731,7 @@ MentionQueryFrame is the `@`-picker's typeahead question.
 | Field | Go type | Required | Description |
 |---|---|---|---|
 | `type` | `string` | yes |  |
-| `q` | `string` | yes | the partial the user has typed |
-| `limit` | `int` | no | how many candidates to return; the server floors and caps it |
+| `q` | `string` | yes | the partial the user has typed; every durable thing whose name holds it is answered, ranked |
 | `correlationId` | `string` | yes |  |
 
 #### `mention-resolve` — client → server

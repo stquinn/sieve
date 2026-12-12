@@ -9,6 +9,7 @@ import (
 	"sieve/ident"
 	"sieve/sieve/domain"
 	"sieve/store"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -491,6 +492,41 @@ func (ds *DocumentService) List() ([]NoteEntry, error) {
 	return buildNoteTree(storables), nil
 }
 
+// Buffers is every buffer the working copy holds, oldest created first; a tie
+// on the created time, which the store keeps to the second, falls to the
+// lesser uuid, minted earlier. A buffer with no created time is last, after
+// every buffer that has one. A buffer with no uuid is left out. No body is
+// parsed.
+func (ds *DocumentService) Buffers() ([]domain.Document, error) {
+	storables, err := ds.store.List(domain.WorkingCopy, "")
+	if err != nil {
+		return nil, fmt.Errorf("document: list buffers: %w", err)
+	}
+	var out []domain.Document
+	for _, ms := range flattenDocs(storables) {
+		if !ident.Valid(metaString(ms.Meta(), "uuid")) {
+			continue
+		}
+		if doc, err := ds.open(ms); err == nil {
+			out = append(out, doc)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b domain.Document) int {
+		ac, bc := a.Meta().Created(), b.Meta().Created()
+		if ac.IsZero() != bc.IsZero() {
+			if ac.IsZero() {
+				return 1
+			}
+			return -1
+		}
+		if c := ac.Compare(bc); c != 0 {
+			return c
+		}
+		return strings.Compare(a.UUID(), b.UUID())
+	})
+	return out, nil
+}
+
 // AllUUIDs returns the uuid of every document the store holds — WorkingCopy
 // buffers as well as filed Library notes, folders flattened away.
 //
@@ -567,11 +603,11 @@ var searchShelves = [...]struct {
 	{domain.KindBuffer, domain.WorkingCopy, false},
 }
 
-// Search answers a search over every document the store holds, in store scan
-// order, not relevance order: a filed note is matched on its name, summary,
-// tags and content, a buffer on its name and content only, since it has no
-// summary or tags yet. A document with no uuid has no address and is never a
-// hit.
+// Search answers a search over every document the store holds, in no order of
+// its own: the caller ranks. Every document, note or buffer, is matched on its
+// name, summary, tags and content; one with no summary or tags offers empty
+// faces there, which match nothing. A document with no uuid has no address and
+// is never a hit.
 //
 // A document's content is the text of its blocks as each kind reads it
 // (DocumentFormat.Texts), one value per top-level block, never the stored file:
@@ -593,9 +629,6 @@ func (ds *DocumentService) Search(c domain.SearchCriteria) ([]domain.Candidate, 
 			return nil, fmt.Errorf("document: search %s: %w", shelf.category.Key, err)
 		}
 		for _, ms := range flattenDocs(storables) {
-			if c.Full(len(out)) {
-				return out, nil
-			}
 			if hit, ok := ds.searchHit(c, shelf.kind, ms); ok {
 				out = append(out, hit)
 			}
@@ -628,12 +661,9 @@ func (ds *DocumentService) searchHit(c domain.SearchCriteria, kind domain.Contai
 			faces[domain.SearchContent] = append(faces[domain.SearchContent], text.Text)
 		}
 	}
-	var tags []string
-	if kind == domain.KindNote {
-		tags = meta.Tags()
-		faces[domain.SearchSummary] = []string{summary}
-		faces[domain.SearchTags] = tags
-	}
+	tags := meta.Tags()
+	faces[domain.SearchSummary] = []string{summary}
+	faces[domain.SearchTags] = tags
 	matched, ok := c.Match(faces)
 	if !ok {
 		return domain.Candidate{}, false

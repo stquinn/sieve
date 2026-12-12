@@ -106,9 +106,9 @@ func seedNote(t *testing.T, ds *services.DocumentService, title, folder, filenam
 	return filed.UUID()
 }
 
-// search finds filed notes and buffers by name, summary and tags — never by body
-// — in its folder and under its limit.
-func TestSearch_FindsByNameSummaryAndTagsInAFolderUnderALimit(t *testing.T) {
+// search finds filed notes and buffers by name, summary, tags and content, best
+// first, in its folder and under its limit.
+func TestSearch_FindsByEveryFieldBestFirstInAFolderUnderALimit(t *testing.T) {
 	s, ds := newTestServerWithDocs(t)
 	seedNote(t, ds, "Go Concurrency", "programming", "go-concurrency",
 		[]string{"go", "concurrency"}, "goroutines and channels",
@@ -140,13 +140,13 @@ func TestSearch_FindsByNameSummaryAndTagsInAFolderUnderALimit(t *testing.T) {
 		{"name", SearchInput{Query: "concurrency"}, []string{"Go Concurrency"}, false},
 		{"summary", SearchInput{Query: "comprehensions"}, []string{"Python Tips"}, false},
 		{"tags", SearchInput{Query: "personal"}, []string{"Grocery List"}, false},
-		{"never a body", SearchInput{Query: "coordination"}, nil, false},
-		{"a buffer by its name", SearchInput{Query: "channels"}, []string{"Go Concurrency", "Scratch Channels"}, false},
-		{"empty lists everything", SearchInput{}, []string{"Go Concurrency", "Python Tips", "Grocery List", "Scratch Channels"}, false},
-		{"folder", SearchInput{Folder: "programming"}, []string{"Go Concurrency", "Python Tips"}, false},
+		{"content, newest first", SearchInput{Query: "coordination"}, []string{"Scratch Channels", "Go Concurrency"}, false},
+		{"a name above a mention in the text", SearchInput{Query: "channels"}, []string{"Scratch Channels", "Go Concurrency"}, false},
+		{"empty lists everything, newest first", SearchInput{}, []string{"Scratch Channels", "Grocery List", "Python Tips", "Go Concurrency"}, false},
+		{"folder", SearchInput{Folder: "programming"}, []string{"Python Tips", "Go Concurrency"}, false},
 		{"folder leaves out buffers", SearchInput{Query: "channels", Folder: "programming"}, []string{"Go Concurrency"}, false},
-		{"limit truncates", SearchInput{Limit: 1}, []string{"Go Concurrency"}, true},
-		{"an exact fit is not truncated", SearchInput{Limit: 4}, []string{"Go Concurrency", "Python Tips", "Grocery List", "Scratch Channels"}, false},
+		{"limit truncates", SearchInput{Limit: 1}, []string{"Scratch Channels"}, true},
+		{"an exact fit is not truncated", SearchInput{Limit: 4}, []string{"Scratch Channels", "Grocery List", "Python Tips", "Go Concurrency"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, res, err := s.search(context.Background(), nil, tc.in)
@@ -182,11 +182,16 @@ func TestSearch_AHitIsTheTargetsMetadata(t *testing.T) {
 	if err != nil || len(res.Results) != 2 {
 		t.Fatalf("search = %+v, %v; want the note and the buffer", res, err)
 	}
-	note, scratch := res.Results[0], res.Results[1]
+	var note, scratch NoteSummary
 	for _, hit := range res.Results {
 		requireNoIdentityField(t, hit)
+		if hit.Kind == "note" {
+			note = hit
+		} else {
+			scratch = hit
+		}
 	}
-	if note.URI != uriOf(uuid) || res.Results[1].URI != uriOf(buf.UUID()) {
+	if note.URI != uriOf(uuid) || scratch.URI != uriOf(buf.UUID()) {
 		t.Errorf("hits carry no address: %+v", res.Results)
 	}
 	if note.Kind != "note" || note.Folder != "programming" ||
@@ -195,6 +200,42 @@ func TestSearch_AHitIsTheTargetsMetadata(t *testing.T) {
 	}
 	if scratch.Kind != "buffer" || scratch.Folder != "" || scratch.Tags == nil || len(scratch.Tags) != 0 {
 		t.Errorf("buffer hit = %+v, want kind buffer, no folder and an empty tag list", scratch)
+	}
+}
+
+// A content hit says where it matched, once: the fields, the first block that
+// holds the query and the text around it, and that block reads alone through
+// get_by_uri. The cap keeps the best hits, not the newest.
+func TestSearch_AContentHitSaysWhereAndTheCapKeepsTheBest(t *testing.T) {
+	s, ds := newTestServerWithDocs(t)
+	named := seedNote(t, ds, "Plum", "orchard", "plum", nil, "", "# Plum")
+	seedNote(t, ds, "Fruit trees", "orchard", "fruit-trees", []string{"plum"}, "", "Orchard notes.")
+	prose := domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "Cut the damson back in winter."})
+	body, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize([]domain.SieveBlock{prose})
+	if err != nil {
+		t.Fatalf("Serialize: %v", err)
+	}
+	text := seedNote(t, ds, "Pruning", "orchard", "pruning", nil, "", "# Pruning\n\n"+body)
+
+	_, capped, err := s.search(context.Background(), nil, SearchInput{Query: "plum", Limit: 1})
+	if err != nil || len(capped.Results) != 1 || capped.Results[0].URI != uriOf(named) || !capped.Truncated {
+		t.Fatalf("capped search = %+v, %v; want the note named plum, truncated", capped, err)
+	}
+
+	_, res, err := s.search(context.Background(), nil, SearchInput{Query: "damson"})
+	if err != nil || len(res.Results) != 1 {
+		t.Fatalf("search = %+v, %v; want the note that mentions damson", res, err)
+	}
+	hit := res.Results[0]
+	if hit.URI != uriOf(text) || fmt.Sprint(hit.Matched) != "[CONTENT]" || !strings.Contains(hit.Snippet, "Cut the damson back") || hit.At != domain.NewLeafAddress(text, prose.ID).String() {
+		t.Fatalf("content hit = %+v, want matched CONTENT, a snippet and an at", hit)
+	}
+	_, node, err := s.getByURI(context.Background(), nil, URIInput{URI: hit.At})
+	if err != nil || !strings.Contains(node.Body, "damson") || strings.Contains(node.Body, "# Pruning") {
+		t.Errorf("get_by_uri(at) = %+v, %v; want the matching block alone", node, err)
+	}
+	if _, named, _ := s.search(context.Background(), nil, SearchInput{Query: "fruit"}); len(named.Results) != 1 || named.Results[0].At != "" || named.Results[0].Snippet != "" {
+		t.Errorf("a name hit = %+v, want no at and no snippet", named.Results)
 	}
 }
 

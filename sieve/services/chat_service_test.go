@@ -3,8 +3,10 @@ package services_test
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -319,7 +321,7 @@ func TestChatService_Search(t *testing.T) {
 		criteria domain.SearchCriteria
 		want     []string
 	}{
-		{"everything, newest first", domain.SearchCriteria{}, []string{uuids[1], uuids[0]}},
+		{"everything", domain.SearchCriteria{}, []string{uuids[0], uuids[1]}},
 		{"by name", domain.SearchCriteria{Terms: "alpha", Fields: domain.SearchFields{domain.SearchName}}, []string{uuids[0]}},
 		{"not by content unless asked", domain.SearchCriteria{Terms: "status", Fields: domain.SearchFields{domain.SearchName}}, nil},
 		{"by content", domain.SearchCriteria{Terms: "beta", Fields: domain.SearchFields{domain.SearchContent}}, []string{uuids[1]}},
@@ -328,10 +330,10 @@ func TestChatService_Search(t *testing.T) {
 		{"by a category", domain.SearchCriteria{Terms: "work", Fields: domain.SearchFields{domain.SearchTags}}, []string{uuids[0]}},
 		{"by a word of its summary", domain.SearchCriteria{Terms: "lexer", Fields: domain.SearchFields{domain.SearchSummary}}, []string{uuids[0]}},
 		{"not by its summary unless asked", domain.SearchCriteria{Terms: "lexer", Fields: domain.SearchFields{domain.SearchName}}, nil},
-		{"the chat kind", domain.SearchCriteria{Kinds: []string{string(domain.ChatKind)}, DurableOnly: true}, []string{uuids[1], uuids[0]}},
+		{"the chat kind", domain.SearchCriteria{Kinds: []string{string(domain.ChatKind)}, DurableOnly: true}, []string{uuids[0], uuids[1]}},
 		{"another kind", domain.SearchCriteria{Kinds: []string{string(domain.KindNote)}}, nil},
 		{"a folder", domain.SearchCriteria{Folder: "work"}, nil},
-		{"a limit", domain.SearchCriteria{Limit: 1}, []string{uuids[1]}},
+		{"a source ignores the limit", domain.SearchCriteria{Limit: 1}, []string{uuids[0], uuids[1]}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hits, err := chats.Search(tc.criteria)
@@ -345,8 +347,11 @@ func TestChatService_Search(t *testing.T) {
 					t.Errorf("hit = %+v", h)
 				}
 			}
-			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
-				t.Errorf("hits = %v, want %v", got, tc.want)
+			want := slices.Clone(tc.want)
+			slices.Sort(got)
+			slices.Sort(want)
+			if strings.Join(got, ",") != strings.Join(want, ",") {
+				t.Errorf("hits = %v, want %v", got, want)
 			}
 		})
 	}
@@ -357,5 +362,126 @@ func TestChatService_Search(t *testing.T) {
 	}
 	if want := domain.NewLeafAddress(uuids[1], exchanges[1]).String(); hits[0].At != want || hits[0].Detail != "Beta question" {
 		t.Errorf("content hit At %q Detail %q, want At %q and the exchange's text", hits[0].At, hits[0].Detail, want)
+	}
+}
+
+// decodeCounter is the real chat codec, counting the chat bodies it is asked to
+// read.
+type decodeCounter struct {
+	services.ChatFormat
+	decoded int
+}
+
+func (d *decodeCounter) Decode(body []byte) ([]domain.SieveBlock, error) {
+	d.decoded++
+	return d.ChatFormat.Decode(body)
+}
+
+// A chat with a title is matched from its .meta: its body is opened only when
+// the search asks for content and has terms. A chat with no title opens its
+// body for the opening words it is named by.
+func TestChatService_SearchOpensABodyOnlyForContent(t *testing.T) {
+	for _, p := range []block.BlockProcessor{processors.NewAIBlockProcessor(block.BlockServices{}), &processors.ProseProcessor{}} {
+		block.RegisterProcessor(p)
+		t.Cleanup(func() { block.UnregisterProcessor(p.Kind()) })
+	}
+	format := &decodeCounter{ChatFormat: block.NewChatCodec(block.GlobalRegistry())}
+	chats, err := services.NewChatService(newTestStore(t), format)
+	if err != nil {
+		t.Fatalf("NewChatService: %v", err)
+	}
+	titled, err := chats.Create("Plum harvest")
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	titled.SetExchanges([]domain.SieveBlock{askedChat("When do plums ripen?")})
+	if _, err := chats.Save(titled); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if _, err := chats.Describe(titled.UUID(), domain.NoteMetadata{Title: "Plum harvest", Keywords: []string{"orchard"}, Summary: "Ripening times."}, 1); err != nil {
+		t.Fatalf("Describe: %v", err)
+	}
+	untitled, err := chats.Create("")
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	untitled.SetExchanges([]domain.SieveBlock{askedChat("Pruning plum trees")})
+	if _, err := chats.Save(untitled); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	metaOnly := domain.SearchFields{domain.SearchName, domain.SearchSummary, domain.SearchTags}
+	for _, tc := range []struct {
+		name     string
+		criteria domain.SearchCriteria
+		hits     int
+		decoded  int
+	}{
+		{"name, summary and tags open only the untitled chat", domain.SearchCriteria{Terms: "plum", Fields: metaOnly}, 2, 1},
+		{"content without terms opens only the untitled chat", domain.SearchCriteria{Fields: domain.SearchFields{domain.SearchContent}}, 2, 1},
+		{"content with terms opens every chat", domain.SearchCriteria{Terms: "ripen", Fields: domain.SearchFields{domain.SearchContent}}, 1, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			format.decoded = 0
+			hits, err := chats.Search(tc.criteria)
+			if err != nil {
+				t.Fatalf("Search: %v", err)
+			}
+			if len(hits) != tc.hits || format.decoded != tc.decoded {
+				t.Errorf("Search gave %d hits and read %d bodies, want %d hits and %d bodies", len(hits), format.decoded, tc.hits, tc.decoded)
+			}
+		})
+	}
+}
+
+// Recent lists every chat most recently modified first, whatever order their
+// uuids were minted in: a tie on the modified time falls to the greater uuid,
+// and a chat with no modified time is last.
+func TestChatService_RecentIsNewestModifiedFirst(t *testing.T) {
+	const early, mid, late = "2026-01-01T09:00:00", "2026-01-01T10:00:00", "2026-01-01T11:00:00"
+	for _, tc := range []struct {
+		name     string
+		modified []string // the modified time given to each chat, in the order their uuids were minted
+		want     []int
+	}{
+		{"modified disagrees with minted", []string{late, mid, early}, []int{0, 1, 2}},
+		{"a tie falls to the greater uuid", []string{mid, late, mid}, []int{1, 2, 0}},
+		{"no modified time is last", []string{early, "", late}, []int{2, 0, 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chats, st := newTestChats(t)
+			var uuids []string
+			for i, modified := range tc.modified {
+				c, err := chats.Create(fmt.Sprintf("Chat %d", i))
+				if err != nil {
+					t.Fatalf("Create: %v", err)
+				}
+				uuids = append(uuids, c.UUID())
+				ms := c.Storable()
+				meta := maps.Clone(ms.Meta())
+				meta["modified"] = modified
+				ms.SetMeta(meta)
+				if _, err := st.SaveMeta(ms); err != nil {
+					t.Fatalf("SaveMeta: %v", err)
+				}
+			}
+			if !slices.IsSorted(uuids) {
+				t.Fatalf("uuids minted out of order: %v", uuids)
+			}
+			recent, err := chats.Recent()
+			if err != nil {
+				t.Fatalf("Recent: %v", err)
+			}
+			var got, want []string
+			for _, c := range recent {
+				got = append(got, c.UUID())
+			}
+			for _, i := range tc.want {
+				want = append(want, uuids[i])
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("Recent = %v, want %v", got, want)
+			}
+		})
 	}
 }

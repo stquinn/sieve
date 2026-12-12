@@ -1134,17 +1134,14 @@ func TestDiarySidebar_RendersEachState(t *testing.T) {
 func TestBuffersSidebar_RendersEachState(t *testing.T) {
 	h, _ := newTestSettingsHandler(t)
 	scratch, later := ident.New(), ident.New()
-	hits := []domain.Candidate{
-		{URI: domain.NewContainerAddress(scratch).String(), Title: "Untitled 3", Kind: "buffer"},
-		{URI: domain.NewContainerAddress(later).String(), Title: "Auth sketch", Kind: "buffer"},
-	}
+	hits := []listedBuffer{{UUID: scratch, Title: "Untitled 3"}, {UUID: later, Title: "Auth sketch"}}
 	collapsed := domain.Session{Tabs: []domain.Tab{{ID: later, UserIntent: "trash"}, {ID: "other"}}, ActiveIdx: 0}
 	expanded := collapsed
 	expanded.OpenFolders = []string{"a-folder", buffersTreeID}
 	row := []string{">Buffers<", `hx-patch="/api/folder/buffers"`, `hx-target="#htmx-sidebar"`}
 	for _, tc := range []struct {
 		name    string
-		hits    []domain.Candidate
+		hits    []listedBuffer
 		session domain.Session
 		want    []string
 		absent  []string
@@ -1190,7 +1187,7 @@ func TestBuffersSidebar_RendersEachState(t *testing.T) {
 				}
 			}
 			if tc.name == "buffers" && strings.Index(out.String(), scratch) > strings.Index(out.String(), later) {
-				t.Error("the rows are not in the search's order")
+				t.Error("the rows are not in the order they were given")
 			}
 		})
 	}

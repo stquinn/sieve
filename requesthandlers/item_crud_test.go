@@ -601,7 +601,7 @@ func TestFolderPatch_NameOnlyLeavesTheOpenStateAlone(t *testing.T) {
 // The Buffers item is the tree's last, below the library's folders and below an empty library's
 // line, and there also when no buffer is. The tree holds it in a mount of its own that refreshes
 // on the session and notes invalidations, which is also where the item is served. It lists every
-// buffer by its display name, open in a tab or not, and nothing filed; expanding it is remembered
+// buffer by its display name, oldest made first, open in a tab or not, and nothing filed; expanding it is remembered
 // as a folder's expansion is.
 func TestBuffersSidebar_IsTheLastItemOfTheTreeAndListsEveryBuffer(t *testing.T) {
 	srv, sp := newItemServer(t)
@@ -650,6 +650,9 @@ func TestBuffersSidebar_IsTheLastItemOfTheTreeAndListsEveryBuffer(t *testing.T) 
 		if !strings.Contains(item, want) {
 			t.Errorf("no %q in\n%s", want, item)
 		}
+	}
+	if at, later := strings.Index(item, `data-ctx-id="`+open+`"`), strings.Index(item, `data-ctx-id="`+closed+`"`); at < 0 || later < at {
+		t.Errorf("the buffers are not oldest made first, though the later one was saved last:\n%s", item)
 	}
 	if strings.Contains(item, "Filed plan") || !strings.HasPrefix(names[0], "Untitled ") {
 		t.Errorf("the item lists %v as\n%s", names, item)
@@ -1125,8 +1128,8 @@ func TestTabStrip_NotebookTabsCarryTheirOwnMenus(t *testing.T) {
 
 // The Chats item is the tree's, in a mount of its own that refreshes on the chats invalidation,
 // which is also where the item is served, and is there while no chat is. It is a row that expands
-// as a folder does, remembered; expanded it lists every chat by its name, newest first, from the
-// one search, marks the open tab's, and says at each row's right when its chat last changed.
+// as a folder does, remembered; expanded it lists every chat by its name, newest first, through
+// ChatService.Recent, marks the open tab's, and says at each row's right when its chat last changed.
 func TestChatsSidebar_IsAnItemOfTheTreeAndListsEveryChatNewestFirst(t *testing.T) {
 	srv, sp := newItemServer(t)
 	get := func(path string) string {
@@ -1215,9 +1218,9 @@ func TestChatsSidebar_SaysWhenEachChatLastChanged(t *testing.T) {
 	h, _ := newTestSettingsHandler(t)
 	id := ident.New()
 	var v chatsSidebarView
-	v.show([]domain.Candidate{
-		{URI: domain.NewContainerAddress(id).String(), Title: "Parser error taxonomy", Kind: string(domain.ChatKind), Modified: "2026-11-24T08:00:00+02:00"},
-		{URI: domain.NewContainerAddress(ident.New()).String(), Title: "Undated", Kind: string(domain.ChatKind)},
+	v.show([]listedChat{
+		{UUID: id, Title: "Parser error taxonomy", Modified: "2026-11-24T08:00:00+02:00"},
+		{UUID: ident.New(), Title: "Undated"},
 	}, domain.Session{OpenFolders: []string{chatsTreeID}}, now)
 	var out strings.Builder
 	if err := h.Tmpl.ExecuteTemplate(&out, "chats_sidebar.html", v); err != nil {
@@ -1238,21 +1241,21 @@ func TestChatsSidebar_SaysWhenEachChatLastChanged(t *testing.T) {
 func TestChatsSidebar_GroupsTheChatsByTheDayTheyLastChanged(t *testing.T) {
 	zone := time.FixedZone("reader", 2*60*60)
 	now := time.Date(2026, time.November, 27, 9, 30, 0, 0, zone)
-	hit := func(title, modified string) domain.Candidate {
-		return domain.Candidate{URI: domain.NewContainerAddress(ident.New()).String(), Title: title, Kind: string(domain.ChatKind), Modified: modified}
+	hit := func(title, modified string) listedChat {
+		return listedChat{UUID: ident.New(), Title: title, Modified: modified}
 	}
 	today, todayEarlier := hit("This morning", "2026-11-27T07:05:00Z"), hit("Just after midnight", "2026-11-26T22:30:00Z")
 	yesterday := hit("From yesterday", "2026-11-26T12:00:00+02:00")
 	lastWeek, undated := hit("Last week", "2026-11-20T10:00:00+02:00"), hit("Undated", "")
 	for _, tc := range []struct {
 		name string
-		hits []domain.Candidate
+		hits []listedChat
 		want map[string][]string
 	}{
-		{"every group", []domain.Candidate{today, todayEarlier, yesterday, lastWeek, undated}, map[string][]string{
+		{"every group", []listedChat{today, todayEarlier, yesterday, lastWeek, undated}, map[string][]string{
 			"Today": {"This morning", "Just after midnight"}, "Yesterday": {"From yesterday"}, "Earlier": {"Last week", "Undated"}}},
-		{"no chat today", []domain.Candidate{yesterday, lastWeek}, map[string][]string{"Yesterday": {"From yesterday"}, "Earlier": {"Last week"}}},
-		{"only today", []domain.Candidate{today}, map[string][]string{"Today": {"This morning"}}},
+		{"no chat today", []listedChat{yesterday, lastWeek}, map[string][]string{"Yesterday": {"From yesterday"}, "Earlier": {"Last week"}}},
+		{"only today", []listedChat{today}, map[string][]string{"Today": {"This morning"}}},
 		{"no chats", nil, map[string][]string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1280,7 +1283,7 @@ func TestChatsSidebar_GroupsTheChatsByTheDayTheyLastChanged(t *testing.T) {
 
 	h, _ := newTestSettingsHandler(t)
 	var v chatsSidebarView
-	v.show([]domain.Candidate{today, lastWeek}, domain.Session{OpenFolders: []string{chatsTreeID}}, now)
+	v.show([]listedChat{today, lastWeek}, domain.Session{OpenFolders: []string{chatsTreeID}}, now)
 	var out strings.Builder
 	if err := h.Tmpl.ExecuteTemplate(&out, "chats_sidebar.html", v); err != nil {
 		t.Fatal(err)

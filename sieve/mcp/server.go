@@ -144,10 +144,11 @@ func NewServer(documents *services.DocumentService, assets *services.AssetServic
 
 	mcpsdk.AddTool(sdk, &mcpsdk.Tool{
 		Name: s.readVerb("search"),
-		Description: "Search the knowledge base by a case-insensitive substring matched against names, summaries and tags — never bodies. " +
-			"Finds filed notes (kind \"note\"), unfiled buffers (kind \"buffer\"), notebooks written on a SieveInk device (kind \"digital-note\"; found by name, summary and keywords), chats (kind \"chat\"; found by name, summary and keywords, its name being its title or else the opening words of its first question) and the Live view while it exists (kind \"ink-live\"; found by name). " +
-			"A buffer has no summary or tags, so it is found by its name alone. " +
-			"An empty query lists everything. Returns metadata only (never bodies); each hit is named by its address (uri), which get_meta, get_note and get_by_uri take as given. " +
+		Description: "Search the knowledge base by a case-insensitive substring matched against names, summaries, tags and the text of what each thing holds. " +
+			"Finds filed notes (kind \"note\"), unfiled buffers (kind \"buffer\"), notebooks written on a SieveInk device (kind \"digital-note\"; their text is their pages' transcripts), chats (kind \"chat\"; keywords count as tags, and its name is its title or else the opening words of its first question) and the Live view while it exists (kind \"ink-live\"; found by name). " +
+			"Results come best first: a name that is the query, then one that starts with it, then one that holds it, then a match in the text, then the summary, then the tags; newest first within each. " +
+			"An empty query lists everything, newest first. Each hit is named by its address (uri), which get_meta, get_note and get_by_uri take as given, and says which fields matched (matched). " +
+			"A hit matched in its text also carries snippet, the words around the match, and at, the address of the first block that holds it: pass at to get_by_uri to read that block alone rather than the whole body. " +
 			"Optionally restrict to a folder, which leaves out everything but filed notes, as nothing else has one.",
 	}, s.search)
 	mcpsdk.AddTool(sdk, &mcpsdk.Tool{

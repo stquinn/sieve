@@ -2241,7 +2241,7 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 		{"its kind", domain.SearchCriteria{Terms: "kitchen", Fields: all, Kinds: []string{"note", string(KindDigitalNote)}}, []string{named}, domain.SearchFields{domain.SearchName, domain.SearchSummary}},
 		{"other kinds", domain.SearchCriteria{Terms: "kitchen", Fields: all, Kinds: []string{"note", "buffer"}}, nil, nil},
 		{"a folder", domain.SearchCriteria{Terms: "kitchen", Fields: all, Folder: "home"}, nil, nil},
-		{"a limit", domain.SearchCriteria{Fields: all, Limit: 2}, []string{titled, named}, nil},
+		{"a source ignores the limit", domain.SearchCriteria{Fields: all, Limit: 2}, []string{titled, named, untitled}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hits := source.Search(tc.criteria)
@@ -2252,8 +2252,11 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 					t.Errorf("hit %+v", hit)
 				}
 			}
-			if fmt.Sprint(got) != fmt.Sprint(tc.want) {
-				t.Errorf("found %v, want %v", got, tc.want)
+			want := slices.Clone(tc.want)
+			slices.Sort(got)
+			slices.Sort(want)
+			if fmt.Sprint(got) != fmt.Sprint(want) {
+				t.Errorf("found %v, want %v", got, want)
 			}
 		})
 	}

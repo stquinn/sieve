@@ -139,24 +139,16 @@ func (r *Router) Target(uri string) (domain.OpenTarget, error) {
 	}, nil
 }
 
-// Search fans the criteria out over every registered source, in registration
-// order, each answering in its own order. The criteria's limit is a TOTAL across
-// sources: each is asked only for the remaining budget.
+// Search asks every registered source for all its hits, orders the lot with
+// SearchCriteria.Rank, and only then applies the criteria's limit, so the hits
+// kept are the best across every kind.
 func (r *Router) Search(criteria domain.SearchCriteria) []domain.Candidate {
+	asked := criteria
+	asked.Limit = 0
 	var out []domain.Candidate
 	for _, source := range r.sources {
-		if criteria.Full(len(out)) {
-			break
-		}
-		asked := criteria
-		if criteria.Limit > 0 {
-			asked.Limit = criteria.Limit - len(out)
-		}
-		offered := source.Search(asked)
-		if asked.Limit > 0 && len(offered) > asked.Limit {
-			offered = offered[:asked.Limit] // a source that ignores its budget
-		}
-		out = append(out, offered...)
+		out = append(out, source.Search(asked)...)
 	}
-	return out
+	criteria.Rank(out)
+	return criteria.Cut(out)
 }

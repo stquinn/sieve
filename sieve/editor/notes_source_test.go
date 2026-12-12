@@ -233,7 +233,6 @@ func TestNotesSource_OffersWhatItResolves(t *testing.T) {
 	}{
 		{"everything", domain.SearchCriteria{Terms: "auth", Fields: names}, []string{note.UUID(), buf.UUID()}},
 		{"durable only", domain.SearchCriteria{Terms: "auth", Fields: names, DurableOnly: true}, []string{note.UUID()}},
-		{"limit", domain.SearchCriteria{Terms: "auth", Fields: names, Limit: 1}, []string{note.UUID()}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got []string

@@ -57,14 +57,14 @@ describe('MentionService — the mention tenant of the session plane', () => {
     expect(() => new CommandService(plane, { commands: [] })).not.toThrow()
     expect(mentions.frameTypes).toEqual(['mention-result', 'mention-resolved'])
 
-    const answer = mentions.search('auth', 5)
+    const answer = mentions.search('auth')
     await new Promise((r) => setTimeout(r, 10))
     expect(sockets.length).toBe(1)
 
     const frame = sockets[0].sent[0]
     expect(frame.type).toBe('mention-query')
     expect(frame.q).toBe('auth')
-    expect(frame.limit).toBe(5)
+    expect(frame).not.toHaveProperty('limit')
     expect(typeof frame.correlationId).toBe('string')
 
     sockets[0].receive({
@@ -76,13 +76,6 @@ describe('MentionService — the mention tenant of the session plane', () => {
     expect(candidates).toEqual([
       { uri: 'container:9f2b', title: 'Auth Design', kind: 'note', detail: 'design/ · #auth' },
     ])
-  })
-
-  it('defaults the limit to 8 (Go floors an absent one; we send the same number)', async () => {
-    const mentions = new MentionService(plane)
-    mentions.search('a')
-    await new Promise((r) => setTimeout(r, 10))
-    expect(sockets[0].sent[0].limit).toBe(8)
   })
 
   it('correlates concurrent queries — a reply resolves only its own promise', async () => {

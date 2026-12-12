@@ -3,6 +3,7 @@ package editor
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,7 +33,7 @@ func mustAddress(t *testing.T, uri string) domain.Address {
 }
 
 // fakeSource is a NodeSource stand-in: the Router's own behaviour (leaf
-// refusal, federation order, dangling classification, limit) is what these tests
+// refusal, federation, dangling classification, ranking and limit) is what these tests
 // exercise, so the source behind it is deliberately inert.
 type fakeSource struct {
 	name       string
@@ -41,16 +42,12 @@ type fakeSource struct {
 	resolved   []string                // every uri this source was asked to resolve
 	searched   []domain.SearchCriteria // every criteria this source was asked for
 	failWith   error                   // non-nil: Resolve returns this instead of looking up
-	overrun    bool                    // true: Search ignores its budget
 }
 
 func (f *fakeSource) Name() string { return f.name }
 
 func (f *fakeSource) Search(criteria domain.SearchCriteria) []domain.Candidate {
 	f.searched = append(f.searched, criteria)
-	if !f.overrun && criteria.Limit > 0 && criteria.Limit < len(f.candidates) {
-		return f.candidates[:criteria.Limit]
-	}
 	return f.candidates
 }
 
@@ -223,35 +220,36 @@ func TestRouter_SourceFailureIsNotSilentlyDangling(t *testing.T) {
 	}
 }
 
-// The Router fans the criteria out in registration order and matches nothing
-// itself: every source is handed the criteria whole, the limit a total across
-// them, so each is asked only for the remaining budget.
-func TestRouter_SearchFansTheCriteriaOutUnderATotalLimit(t *testing.T) {
+// The Router matches nothing itself: every source is handed the criteria whole
+// with no limit, the lot is ranked across kinds, and only then is the limit
+// applied, so it keeps the best hits rather than the first source's.
+func TestRouter_SearchRanksEverySourceThenCuts(t *testing.T) {
 	criteria := domain.SearchCriteria{
-		Terms:       "o",
-		Fields:      domain.SearchFields{domain.SearchName},
-		Kinds:       []string{"note"},
+		Terms:       "plum",
+		Fields:      domain.SearchFields{domain.SearchName, domain.SearchContent},
+		Kinds:       []string{"note", "chat"},
 		DurableOnly: true,
 		Folder:      "design",
 	}
+	notes := &fakeSource{name: "notes", candidates: []domain.Candidate{
+		{URI: "sieve://mentions", Title: "Fruit", Kind: "note", Matched: domain.SearchFields{domain.SearchContent}},
+		{URI: "sieve://jam", Title: "Plum jam", Kind: "note", Modified: "2026-12-01T00:00:00Z", Matched: domain.SearchFields{domain.SearchName}},
+	}}
+	chats := &fakeSource{name: "chats", candidates: []domain.Candidate{
+		{URI: "sieve://chat", Title: "Plum jam", Kind: "chat", Modified: "2026-12-02T00:00:00Z", Matched: domain.SearchFields{domain.SearchName}},
+	}}
 	for _, tc := range []struct {
-		name     string
-		limit    int
-		overrun  bool
-		want     []string
-		askedOfA int
-		askedOfB []int // nil: b is never asked
+		name  string
+		limit int
+		want  []string
 	}{
-		{"total limit spans sources", 3, false, []string{"sieve://1", "sieve://2", "sieve://3"}, 3, []int{1}},
-		{"a source filling the budget ends the fan-out", 2, false, []string{"sieve://1", "sieve://2"}, 2, nil},
-		{"a source ignoring its budget is cut", 1, true, []string{"sieve://1"}, 1, nil},
-		{"no limit asks every source for everything", 0, false, []string{"sieve://1", "sieve://2", "sieve://3", "sieve://4"}, 0, []int{0}},
+		{"kinds mix in one order", 0, []string{"sieve://chat", "sieve://jam", "sieve://mentions"}},
+		{"a limit keeps the best, not the first source's", 2, []string{"sieve://chat", "sieve://jam"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a := &fakeSource{name: "a", overrun: tc.overrun, candidates: []domain.Candidate{{URI: "sieve://1"}, {URI: "sieve://2"}}}
-			b := &fakeSource{name: "b", candidates: []domain.Candidate{{URI: "sieve://3"}, {URI: "sieve://4"}}}
-			r := NewRouter(a)
-			r.Register(b)
+			notes.searched, chats.searched = nil, nil
+			r := NewRouter(notes)
+			r.Register(chats)
 
 			asked := criteria
 			asked.Limit = tc.limit
@@ -262,20 +260,9 @@ func TestRouter_SearchFansTheCriteriaOutUnderATotalLimit(t *testing.T) {
 			if strings.Join(got, " ") != strings.Join(tc.want, " ") {
 				t.Errorf("Search = %v, want %v", got, tc.want)
 			}
-			if len(a.searched) != 1 || a.searched[0].Limit != tc.askedOfA {
-				t.Errorf("a was asked %+v, want one ask with limit %d", a.searched, tc.askedOfA)
-			}
-			var askedOfB []int
-			for _, c := range b.searched {
-				askedOfB = append(askedOfB, c.Limit)
-			}
-			if fmt.Sprint(askedOfB) != fmt.Sprint(tc.askedOfB) {
-				t.Errorf("b was asked for limits %v, want %v", askedOfB, tc.askedOfB)
-			}
-			for _, c := range append(a.searched, b.searched...) {
-				c.Limit = criteria.Limit
-				if fmt.Sprint(c) != fmt.Sprint(criteria) {
-					t.Errorf("a source was asked %+v, want the criteria whole %+v", c, criteria)
+			for _, s := range []*fakeSource{notes, chats} {
+				if len(s.searched) != 1 || fmt.Sprint(s.searched[0]) != fmt.Sprint(criteria) {
+					t.Errorf("%s was asked %+v, want one ask with the criteria whole and no limit %+v", s.name, s.searched, criteria)
 				}
 			}
 		})
@@ -407,7 +394,14 @@ func TestRouter_FederatesDocumentsAndChats(t *testing.T) {
 	if _, err := router.Target("sieve://" + testMissingUUID); !errors.Is(err, domain.ErrNodeNotFound) {
 		t.Errorf("missing uuid: err = %v, want ErrNodeNotFound", err)
 	}
-	if hits := router.Search(domain.SearchCriteria{}); len(hits) != 2 || hits[0].Container() != note.UUID() || hits[1].Container() != chat.UUID() {
-		t.Errorf("Search = %+v, want the note and the chat", hits)
+	var found []string
+	for _, h := range router.Search(domain.SearchCriteria{}) {
+		found = append(found, h.Container())
+	}
+	want := []string{note.UUID(), chat.UUID()}
+	slices.Sort(found)
+	slices.Sort(want)
+	if !slices.Equal(found, want) {
+		t.Errorf("Search found %v, want the note and the chat %v", found, want)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -76,10 +77,11 @@ func TestSearchHandler_EachViewAsksForWhatItShows(t *testing.T) {
 		{URI: domain.NewContainerAddress(chat).String(), Title: "Auth chat", Kind: "chat", Matched: domain.SearchFields{domain.SearchContent}},
 	}
 	all := domain.SearchFields{domain.SearchName, domain.SearchSummary, domain.SearchTags, domain.SearchContent}
+	switched := domain.SearchFields{domain.SearchName, domain.SearchSummary, domain.SearchTags}
 
 	var many []domain.Candidate
 	var notes, buffers []string
-	for i := range quickSwitchLimit + 5 {
+	for i := range 60 {
 		id := ident.New()
 		notes = append(notes, id)
 		many = append(many, domain.Candidate{URI: domain.NewContainerAddress(id).String(), Title: fmt.Sprintf("Note %d", i), Kind: "note"})
@@ -114,25 +116,25 @@ func TestSearchHandler_EachViewAsksForWhatItShows(t *testing.T) {
 			renders: []string{"Enter a query to search the library"},
 		},
 		{
-			name:    "quick switcher: everything by name",
+			name:    "quick switcher: everything by name, summary and tags",
 			path:    "/ui/views/search?q=Aut",
-			asked:   []domain.SearchCriteria{{Terms: "Aut", Fields: domain.SearchFields{domain.SearchName}}},
+			asked:   []domain.SearchCriteria{{Terms: "Aut", Fields: switched}},
 			renders: []string{"open('" + note + "')", "open('" + buffer + "')", `quick-switch__path">design`},
 		},
 		{
 			name:    "quick switcher: no query lists everything",
 			path:    "/ui/views/search?q=",
-			asked:   []domain.SearchCriteria{{Fields: domain.SearchFields{domain.SearchName}}},
+			asked:   []domain.SearchCriteria{{Fields: switched}},
 			renders: []string{"Auth Design", "Scratch"},
 		},
 		{
-			name:  "quick switcher: what is open leads, in the search's order, and the list is cut to the limit",
+			name:  "quick switcher: what is open leads, in the search's order, and the list is not cut",
 			path:  "/ui/views/search?q=",
 			hits:  many,
-			open:  []string{buffers[1], notes[quickSwitchLimit+2], notes[3]},
-			asked: []domain.SearchCriteria{{Fields: domain.SearchFields{domain.SearchName}}},
-			rows: append([]string{notes[3], notes[quickSwitchLimit+2], buffers[1]},
-				append(notes[:3:3], notes[4:quickSwitchLimit-2]...)...),
+			open:  []string{buffers[1], notes[57], notes[3]},
+			asked: []domain.SearchCriteria{{Fields: switched}},
+			rows: slices.Concat([]string{notes[3], notes[57], buffers[1]},
+				notes[:3], notes[4:57], notes[58:], buffers[:1], buffers[2:]),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

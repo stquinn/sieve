@@ -3,7 +3,6 @@ package ink
 import (
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -100,7 +99,7 @@ func (n *Notebooks) pageSummary(nb *domain.Notebook, page domain.SieveBlock) str
 	return origin
 }
 
-// searchNotebooks is every notebook held that c asks for, ordered by name: matched on its name
+// searchNotebooks is every notebook held that c asks for, in no order: matched on its name
 // (domain.NotebookMeta.Called), its summary, and its keywords and categories as its tags, read from
 // its .meta, and, when c asks for content and has terms, on the text of each page's transcript,
 // whatever its status, read from its content file. A content hit's Detail is the first page that
@@ -147,15 +146,6 @@ func (s *InkService) searchNotebooks(c domain.SearchCriteria) []domain.Candidate
 			URI: domain.NewContainerAddress(uuid).String(), Title: name, Kind: string(KindDigitalNote), Type: meta.Type(),
 			Detail: detail, Summary: summary, Tags: tags, Modified: modified, Matched: matched, At: at,
 		})
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Title != out[j].Title {
-			return out[i].Title < out[j].Title
-		}
-		return out[i].URI < out[j].URI
-	})
-	if c.Limit > 0 && len(out) > c.Limit {
-		out = out[:c.Limit]
 	}
 	return out
 }

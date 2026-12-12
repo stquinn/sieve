@@ -686,7 +686,7 @@ export class EmojiProvider extends TriggerProvider {
 
 /**
  * @typedef {object} CandidateSource
- * @property {(q: string, limit?: number) => Promise<import('./mention-service.js').MentionCandidate[]>} search
+ * @property {(q: string) => Promise<import('./mention-service.js').MentionCandidate[]>} search
  */
 
 /**
@@ -694,7 +694,6 @@ export class EmojiProvider extends TriggerProvider {
  * @property {number} [debounceMs]
  *   the typing-cadence window. It lives HERE and not in MentionService: the
  *   service round-trips what it is asked, the provider watches a keyboard.
- * @property {number} [limit]
  */
 
 /** Long enough to skip the middle of a word, short enough to feel live. */
@@ -712,7 +711,6 @@ export class MentionProvider extends TriggerProvider {
   /** @type {CandidateSource} */ #source
   /** @type {(c: import('./mention-service.js').MentionCandidate) => void} */ #onAccept
   /** @type {number} */ #debounceMs
-  /** @type {number|undefined} */ #limit
   /** @type {ReturnType<typeof setTimeout>|null} */ #timer = null
   /** @type {((c: any[]) => void)|null} the in-flight debounce's resolver, kept so a
    *  superseded keystroke's promise settles instead of dangling for ever */ #superseded = null
@@ -732,7 +730,6 @@ export class MentionProvider extends TriggerProvider {
     this.#source = source
     this.#onAccept = onAccept || (() => {})
     this.#debounceMs = options.debounceMs == null ? DEFAULT_DEBOUNCE_MS : options.debounceMs
-    this.#limit = options.limit
   }
 
   get trigger() { return '@' }
@@ -767,7 +764,7 @@ export class MentionProvider extends TriggerProvider {
       this.#timer = setTimeout(() => {
         this.#timer = null
         this.#superseded = null
-        this.#source.search(prefix, this.#limit).then(resolve)
+        this.#source.search(prefix).then(resolve)
       }, this.#debounceMs)
     })
   }
