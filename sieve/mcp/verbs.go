@@ -34,7 +34,7 @@ const (
 
 // SearchInput is the argument set for search.
 type SearchInput struct {
-	Query  string `json:"query" jsonschema:"the search text; matched case-insensitively against names, summaries and tags, never bodies; empty lists everything"`
+	Query  string `json:"query" jsonschema:"the search text; matched case-insensitively as one substring against names, summaries, tags and the text of what each thing holds; results come best first; empty lists everything, newest first"`
 	Folder string `json:"folder,omitempty" jsonschema:"optional folder path to restrict results to filed notes in it or beneath it (e.g. projects/go)"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"maximum results to return (default 20, max 50)"`
 }
@@ -75,7 +75,9 @@ type AnswerCatalogue struct {
 	ScratchDir string `json:"scratch_dir,omitempty"`
 }
 
-// NoteSummary is one search hit: metadata only, never a body.
+// NoteSummary is one search hit: the target's metadata, and where the query
+// was found in it. A content hit carries the text around the match and the
+// address of the first block that holds it, never the body.
 //
 // Kind is the source's own noun: "note" for a filed note, "buffer" for an
 // unfiled one, "digital-note" for a notebook written on a SieveInk device, and
@@ -90,6 +92,17 @@ type NoteSummary struct {
 	Tags     []string `json:"tags"`
 	Summary  string   `json:"summary"`
 	Modified string   `json:"modified"`
+	// Matched is the fields the query was found in: NAME, SUMMARY, TAGS,
+	// CONTENT; absent when the query was empty.
+	Matched []domain.SearchField `json:"matched,omitempty"`
+	// At is, for a content hit, the address of the first block that holds the
+	// query, to pass to get_by_uri for that block alone; absent otherwise, and
+	// for a block not yet given an address.
+	At string `json:"at,omitempty"`
+	// Snippet is, for a content hit, about sixty characters of text around the
+	// match, led by the folder or page it is in when the hit has one; absent
+	// otherwise.
+	Snippet string `json:"snippet,omitempty"`
 }
 
 // SearchResults wraps the hit list; Truncated flags that limit capped the scan.
@@ -157,10 +170,11 @@ type Facets struct {
 
 // ── Verb handlers (transport-agnostic methods over the services) ──────────────
 
-// search asks the search service for everything whose name, summary or tags
-// hold the query, in the folder given, capped at limit. Metadata only: bodies
-// come only from the two body-bearing verbs (get_note, get_by_uri), never from a
-// search.
+// search asks the search service for everything whose name, summary, tags or
+// content hold the query, in the folder given, ranked best first and capped at
+// limit. A body comes whole only from the two body-bearing verbs (get_note,
+// get_by_uri); a search gives no more of one than a content hit's snippet, the
+// text around the match in a block those verbs would hand over anyway.
 func (s *Server) search(_ context.Context, _ *mcpsdk.CallToolRequest, in SearchInput) (*mcpsdk.CallToolResult, SearchResults, error) {
 	limit := in.Limit
 	if limit <= 0 {
@@ -177,7 +191,7 @@ func (s *Server) search(_ context.Context, _ *mcpsdk.CallToolRequest, in SearchI
 	// One more than the limit is asked for, so a cut can be told from an exact fit.
 	hits := s.finder.Search(domain.SearchCriteria{
 		Terms:  in.Query,
-		Fields: domain.SearchFields{domain.SearchName, domain.SearchSummary, domain.SearchTags},
+		Fields: domain.SearchFields{domain.SearchName, domain.SearchSummary, domain.SearchTags, domain.SearchContent},
 		Folder: folder,
 		Limit:  limit + 1,
 	})
@@ -586,7 +600,7 @@ func (s *Server) collect(entries []services.NoteEntry, out *[]scannedNote) {
 }
 
 func (s *Server) summaryOf(hit domain.Candidate) NoteSummary {
-	return NoteSummary{
+	summary := NoteSummary{
 		URI:      domain.NewContainerAddress(hit.Container()).String(),
 		Kind:     hit.Kind,
 		Title:    hit.Title,
@@ -594,7 +608,12 @@ func (s *Server) summaryOf(hit domain.Candidate) NoteSummary {
 		Tags:     s.tagsOrEmpty(hit.Tags),
 		Summary:  hit.Summary,
 		Modified: hit.Modified,
+		Matched:  hit.Matched,
 	}
+	if hit.Matched.Has(domain.SearchContent) {
+		summary.At, summary.Snippet = hit.At, hit.Detail
+	}
+	return summary
 }
 
 func (s *Server) metaOf(n scannedNote) NoteMeta {
