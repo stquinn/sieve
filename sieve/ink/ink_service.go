@@ -492,7 +492,7 @@ func (s *InkService) Notebook(uuid string) (NotebookMeta, error) {
 	}
 	meta := nb.NotebookMeta()
 	note := SyncedNote{UUID: uuid, Title: meta.Title(), Pages: len(nb.Entries()), Seq: meta.SyncedSeq(),
-		Companion: meta.Companion(), Device: meta.Device().Name, Created: meta.Created()}
+		Companion: meta.Companion(), Device: meta.Device().Name, Type: meta.Type(), Created: meta.Created()}
 	s.mu.Lock()
 	run := s.run
 	s.mu.Unlock()
@@ -814,6 +814,19 @@ func (s *InkService) noteName(uuid string) string {
 func (s *InkService) keepDescription(uuid string, seq uint32, d domain.NoteMetadata) error {
 	if err := s.writeNoteMeta(uuid, func(nbs *services.NotebookService) (*domain.Notebook, error) {
 		return nbs.Describe(uuid, d, seq)
+	}); err != nil {
+		return err
+	}
+	s.metaChanged(uuid)
+	return nil
+}
+
+// clearDescription removes any stored summary, keywords and categories from notebook uuid's .meta,
+// leaving its name untouched, and shows it as metaChanged does so a tablet that had been sent a
+// description receives one empty META.
+func (s *InkService) clearDescription(uuid string) error {
+	if err := s.writeNoteMeta(uuid, func(nbs *services.NotebookService) (*domain.Notebook, error) {
+		return nbs.ClearDescription(uuid)
 	}); err != nil {
 		return err
 	}

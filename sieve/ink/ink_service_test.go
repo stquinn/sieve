@@ -3090,45 +3090,81 @@ func TestInkService_ATitleSyncedFromTheTabletNamesTheNote(t *testing.T) {
 	}
 }
 
-// A diary chunk is named by its tablet: its description goes as META with an empty title, it is
-// listed by the tablet's title and as NamedByTablet, and Rename refuses it. It is listed as a chunk
-// of its device's diary for its month with its header's created time, alike while its replica is
-// open and from its face once the session has ended.
+// A diary chunk is named by its tablet, listed as NamedByTablet and NameFixed, and Rename refuses
+// it. Clearing a description that had been sent to the tablet sends one empty META and then none;
+// clearing one never sent sends nothing. It is listed as a chunk of its device's diary for its
+// month with its header's created time, alike while its replica is open and from its face once the
+// session has ended.
 func TestInkService_ADiaryKeepsItsTabletsTitle(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		records := logOf(header("November"), noteProperty("type", "diary"), noteProperty("period", "2026-11"),
-			pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
-		rig := newInkRig(t, records)
-		rig.enable(linkKey)
-		rig.start()
-		st := rig.settled("caught up", func(st Status) bool {
-			return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
+	for _, tc := range []struct {
+		name    string
+		wasSent bool
+	}{
+		{"previously sent", true},
+		{"never sent", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				records := logOf(header("November"), noteProperty("type", "diary"), noteProperty("period", "2026-11"),
+					pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+				rig := newInkRig(t, records)
+				rig.enable(linkKey)
+				rig.start()
+				st := rig.settled("caught up", func(st Status) bool {
+					return connected(st) && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
+				})
+				uuid := st.Notes[0].UUID
+				seq := uint32(len(records))
+				if err := rig.svc.writeNoteMeta(uuid, func(nbs *services.NotebookService) (*domain.Notebook, error) {
+					return nbs.Describe(uuid, kitchen, seq)
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if tc.wasSent {
+					if err := rig.svc.writeNoteMeta(uuid, func(nbs *services.NotebookService) (*domain.Notebook, error) {
+						return nbs.MarkSent(uuid, seq)
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := rig.svc.clearDescription(uuid); err != nil {
+					t.Fatal(err)
+				}
+				if tc.wasSent {
+					got := rig.metas(1)[0]
+					want := link.Meta{Note: noteID, AsOfSeq: seq}
+					if fmt.Sprint(got) != fmt.Sprint(want) {
+						t.Errorf("META %+v, want %+v", got, want)
+					}
+				}
+				// Calling sendDescription again sends nothing further in either case.
+				rig.svc.sendDescription(uuid)
+				wantCount := 0
+				if tc.wasSent {
+					wantCount = 1
+				}
+				rig.metas(wantCount)
+				if n := rig.svc.Status().Notes[0]; n.Name != "November" || n.NamedBy != NamedByTablet || !n.NameFixed {
+					t.Errorf("listed as %q, named by %q, name fixed %t", n.Name, n.NamedBy, n.NameFixed)
+				}
+				if err := rig.svc.Rename(uuid, "Mine"); !errors.Is(err, ErrNamedByTablet) {
+					t.Errorf("renaming a diary: %v", err)
+				}
+				open := rig.svc.Status().Notes[0]
+				if !open.DiaryChunk() || open.Period != "2026-11" || open.DeviceID != aDevice.ID || !open.Created.Equal(time.UnixMilli(1_700_000_000_000)) {
+					t.Errorf("listed from its replica as %+v", open)
+				}
+				rig.stop()
+				if faced := rig.svc.Status().Notes[0]; faced.Type != open.Type || faced.Period != open.Period ||
+					faced.DeviceID != open.DeviceID || !faced.Created.Equal(open.Created) {
+					t.Errorf("listed from its face as %+v, from its replica as %+v", faced, open)
+				}
+				if nb, err := rig.svc.Notebook(uuid); err != nil || !nb.DiaryChunk() {
+					t.Errorf("Notebook(%q) after stop: err=%v diary=%t", uuid, err, nb.DiaryChunk())
+				}
+			})
 		})
-		uuid := st.Notes[0].UUID
-		if err := rig.svc.keepDescription(uuid, uint32(len(records)), kitchen); err != nil {
-			t.Fatal(err)
-		}
-		got := rig.metas(1)[0]
-		want := link.Meta{Note: noteID, Keywords: kitchen.Keywords, Categories: kitchen.Categories, Summary: kitchen.Summary, AsOfSeq: uint32(len(records))}
-		if fmt.Sprint(got) != fmt.Sprint(want) {
-			t.Errorf("META %+v, want %+v", got, want)
-		}
-		if n := rig.svc.Status().Notes[0]; n.Name != "November" || n.NamedBy != NamedByTablet || !n.NameFixed {
-			t.Errorf("listed as %q, named by %q, name fixed %t", n.Name, n.NamedBy, n.NameFixed)
-		}
-		if err := rig.svc.Rename(uuid, "Mine"); !errors.Is(err, ErrNamedByTablet) {
-			t.Errorf("renaming a diary: %v", err)
-		}
-		open := rig.svc.Status().Notes[0]
-		if !open.DiaryChunk() || open.Period != "2026-11" || open.DeviceID != aDevice.ID || !open.Created.Equal(time.UnixMilli(1_700_000_000_000)) {
-			t.Errorf("listed from its replica as %+v", open)
-		}
-		rig.stop()
-		if faced := rig.svc.Status().Notes[0]; faced.Type != open.Type || faced.Period != open.Period ||
-			faced.DeviceID != open.DeviceID || !faced.Created.Equal(open.Created) {
-			t.Errorf("listed from its face as %+v, from its replica as %+v", faced, open)
-		}
-	})
+	}
 }
 
 // namedLink is a link that is only ever asked whose it is.
