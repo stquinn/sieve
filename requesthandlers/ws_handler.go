@@ -1230,12 +1230,6 @@ func (h *WsHandler) commandBody(blocks []protocol.CommandBlock) command.Blocks {
 	return body
 }
 
-// The client-supplied mention limit is floored and capped to these.
-const (
-	mentionDefaultLimit = 8
-	mentionMaxLimit     = 25
-)
-
 // handleMentionQuery answers the `@`-picker's typeahead from the Router's
 // enumeration face.
 func (h *WsHandler) handleMentionQuery(f inboundFrame) {
@@ -1248,30 +1242,22 @@ func (h *WsHandler) handleMentionQuery(f inboundFrame) {
 		h.refuse(f, protocol.TypeMentionQuery, errCorrelationless)
 		return
 	}
-	limit := msg.Limit
-	if limit <= 0 {
-		limit = mentionDefaultLimit
-	}
-	if limit > mentionMaxLimit {
-		limit = mentionMaxLimit
-	}
-
 	var candidates []domain.Candidate
 	if h.ServiceProvider.Search != nil && strings.TrimSpace(msg.Q) != "" {
-		candidates = h.ServiceProvider.Search.Search(h.mentionCriteria(msg.Q, limit))
+		candidates = h.ServiceProvider.Search.Search(h.mentionCriteria(msg.Q))
 	}
 	h.replyTo(f.conn, protocol.NewMentionResultFrame(msg.CorrelationID, candidates))
 }
 
-// mentionCriteria is what the `@` picker asks for: anything durable whose name,
-// summary, tags or content hold the query. A reference outlives the moment it
-// was made, so it is never offered what has not proven durable.
-func (h *WsHandler) mentionCriteria(q string, limit int) domain.SearchCriteria {
+// mentionCriteria is what the `@` picker asks for: everything durable whose
+// name holds the query, with no limit, so every row holds what was typed and
+// the picker offers every match, ranked. A reference outlives the moment it was
+// made, so it is never offered what has not proven durable.
+func (h *WsHandler) mentionCriteria(q string) domain.SearchCriteria {
 	return domain.SearchCriteria{
 		Terms:       q,
-		Fields:      domain.SearchFields{domain.SearchName, domain.SearchSummary, domain.SearchTags, domain.SearchContent},
+		Fields:      domain.SearchFields{domain.SearchName},
 		DurableOnly: true,
-		Limit:       limit,
 	}
 }
 

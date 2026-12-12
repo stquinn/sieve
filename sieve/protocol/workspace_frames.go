@@ -60,12 +60,8 @@ type CommandCancelFrame struct {
 // of its own rather than a command: it is answered directly, with no job and no
 // PENDING/COMPLETE lifecycle.
 type MentionQueryFrame struct {
-	Type string `json:"type"`
-	Q    string `json:"q" doc:"the partial the user has typed"`
-	// Limit is client-supplied, so the server floors it (an absent limit is still
-	// a useful query) and caps it (an unbounded limit is an unbounded library scan
-	// on the UI's own socket).
-	Limit         int    `json:"limit,omitempty" doc:"how many candidates to return; the server floors and caps it"`
+	Type          string `json:"type"`
+	Q             string `json:"q" doc:"the partial the user has typed; every durable thing whose name holds it is answered, ranked"`
 	CorrelationID string `json:"correlationId"`
 }
 

@@ -66,6 +66,15 @@ func TestSearchCriteria_RankOrdersByBestFieldThenRecency(t *testing.T) {
 			want: []string{"dated", "timeless", "tagged"},
 		},
 		{
+			name:  "the same second keeps the greater address first",
+			terms: "plum",
+			hits: []Candidate{
+				{Title: "minted first", URI: "sieve://01a1", Modified: "2026-12-01T00:00:00Z", Matched: SearchFields{SearchContent}},
+				{Title: "minted later", URI: "sieve://01a2", Modified: "2026-12-01T00:00:00Z", Matched: SearchFields{SearchContent}},
+			},
+			want: []string{"minted later", "minted first"},
+		},
+		{
 			name:  "blank terms order newest first",
 			terms: " ",
 			hits: []Candidate{

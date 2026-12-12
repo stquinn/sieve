@@ -888,9 +888,9 @@ func TestInboundFrames_DecodeFromCurrentClientJSON(t *testing.T) {
 		},
 		{
 			name: "mention-query",
-			raw:  `{"type":"mention-query","q":"auth","limit":8,"correlationId":"c-2"}`,
+			raw:  `{"type":"mention-query","q":"auth","correlationId":"c-2"}`,
 			into: &MentionQueryFrame{},
-			want: &MentionQueryFrame{Type: TypeMentionQuery, Q: "auth", Limit: 8, CorrelationID: "c-2"},
+			want: &MentionQueryFrame{Type: TypeMentionQuery, Q: "auth", CorrelationID: "c-2"},
 		},
 		{
 			name: "draft-paste",

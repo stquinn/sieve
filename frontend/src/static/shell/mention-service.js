@@ -44,14 +44,9 @@ import { WorkspaceFrame } from '../generated/protocol.js'
  * @typedef {object} MentionServiceOptions
  * @property {number} [timeoutMs]
  *   — how long an unanswered query waits before it settles EMPTY.
- * @property {number} [defaultLimit]
- *   — mirrors Go's mentionDefaultLimit.
  */
 
 const MENTION_FRAMES = Object.freeze([WorkspaceFrame.MENTION_RESULT, WorkspaceFrame.MENTION_RESOLVED])
-
-/** Go floors an absent limit at 8 and caps it at 25; we send its floor. */
-const DEFAULT_LIMIT = 8
 
 /** An unanswered typeahead settles empty rather than hanging the picker open. */
 const DEFAULT_TIMEOUT_MS = 4000
@@ -62,7 +57,6 @@ export class MentionService {
    *  correlationId → the waiting request. One map serves BOTH verbs — an id is
    *  unique whatever asked for it. */ #pending = new Map()
   /** @type {number} */ #timeoutMs
-  /** @type {number} */ #defaultLimit
 
   /**
    * @param {import('./workspace-service.js').WorkspaceService} workspace
@@ -74,7 +68,6 @@ export class MentionService {
     }
     this.#workspace = workspace
     this.#timeoutMs = options.timeoutMs || DEFAULT_TIMEOUT_MS
-    this.#defaultLimit = options.defaultLimit || DEFAULT_LIMIT
     // Join the plane at construction: a peer that queries before it can hear the
     // answer never hears it.
     this.#workspace.registerTenant(this)
@@ -99,18 +92,14 @@ export class MentionService {
   }
 
   /**
-   * Asks Go what `query` could mention. Resolves with the candidates, or with an
-   * empty list on timeout — it NEVER rejects.
+   * Asks Go what `query` could mention: every durable thing whose name holds
+   * it, best first. Resolves with the candidates, or with an empty list on
+   * timeout — it NEVER rejects.
    * @param {string} query
-   * @param {number} [limit]
    * @returns {Promise<MentionCandidate[]>}
    */
-  search(query, limit) {
-    return this.#request({
-      type: WorkspaceFrame.MENTION_QUERY,
-      q: query || '',
-      limit: limit || this.#defaultLimit,
-    }, [])
+  search(query) {
+    return this.#request({ type: WorkspaceFrame.MENTION_QUERY, q: query || '' }, [])
   }
 
   /**

@@ -174,6 +174,33 @@ describe('TriggerPopover — the provider registry', () => {
     vi.useRealTimers()
   })
 
+  it('lists every mention match in a scrolling list that keeps the highlighted row in view', async () => {
+    vi.useFakeTimers()
+    const { textarea } = mountDom()
+    const many = Array.from({ length: 30 }, (_, i) => ({ uri: 'container:' + i, title: 'Plum ' + i, detail: '' }))
+    const popover = new TriggerPopover(new TextareaHost(textarea), [
+      new MentionProvider({ search: () => Promise.resolve(many) }, undefined, { debounceMs: 1 }),
+    ])
+    const scrolled = vi.spyOn(window.HTMLElement.prototype, 'scrollIntoView')
+
+    type(textarea, '@plum')
+    await vi.advanceTimersByTimeAsync(10)
+    const el = /** @type {HTMLElement} */ (popoverEl())
+    expect(items()).toHaveLength(30)
+    expect(el.style.overflowY).toBe('auto')
+    expect(el.style.maxHeight).toBe('320px')
+
+    scrolled.mockClear()
+    textarea.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))
+    const active = document.querySelector('.command-hint-item.is-active')
+    expect(active?.textContent).toContain('@Plum 29')
+    expect(scrolled.mock.contexts).toContain(active)
+
+    scrolled.mockRestore()
+    popover.destroy()
+    vi.useRealTimers()
+  })
+
   it('rejects two providers claiming the same trigger', () => {
     const { textarea } = mountDom()
     const a = new SlashCommandProvider({ list: () => [] })
@@ -509,7 +536,7 @@ describe('TriggerPopover — the dry stop', () => {
     search.mockClear()
     type(textarea, '@auth')                     // backspaced back into the title
     await vi.advanceTimersByTimeAsync(10)
-    expect(search).toHaveBeenCalledWith('auth', undefined)
+    expect(search).toHaveBeenCalledWith('auth')
     expect(visible()).toBe(true)
     expect(items().length).toBe(2)
     popover.destroy()
@@ -588,7 +615,7 @@ describe('TriggerPopover — the dry stop', () => {
     popover.reset()                             // the composer cleared (a send)
     type(textarea, '@zzz')
     await vi.advanceTimersByTimeAsync(10)
-    expect(search).toHaveBeenCalledWith('zzz', undefined)
+    expect(search).toHaveBeenCalledWith('zzz')
     popover.destroy()
   })
 
@@ -615,7 +642,7 @@ describe('TriggerPopover — the dry stop', () => {
     // Nothing was recorded as abandoned by it: the user typing on still queries.
     type(textarea, 'ask @author')
     await vi.advanceTimersByTimeAsync(10)
-    expect(search).toHaveBeenCalledWith('author', undefined)
+    expect(search).toHaveBeenCalledWith('author')
     popover.destroy()
   })
 })

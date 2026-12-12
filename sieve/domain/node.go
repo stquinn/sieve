@@ -242,8 +242,10 @@ func (c SearchCriteria) FirstHolding(texts []BlockText) (BlockText, bool) {
 // field its terms matched: a name that is the terms, then one that starts with
 // them, then one that holds them; then content; then summary; then tags. Within
 // a rank the most recently modified is first and a hit with no Modified is
-// last. A hit that matched nothing (blank terms) ranks by recency alone. The
-// name comparison reads Title, compared case-insensitively.
+// last. Hits modified in the same second keep a fixed order, the greater URI
+// first, which for a uuid Sieve mints (UUIDv7) is the one minted later. A hit
+// that matched nothing (blank terms) ranks by recency alone. The name
+// comparison reads Title, compared case-insensitively.
 func (c SearchCriteria) Rank(hits []Candidate) {
 	type ranked struct {
 		hit      Candidate
@@ -259,7 +261,10 @@ func (c SearchCriteria) Rank(hits []Candidate) {
 		if d := cmp.Compare(a.rank, b.rank); d != 0 {
 			return d
 		}
-		return b.modified.Compare(a.modified)
+		if d := b.modified.Compare(a.modified); d != 0 {
+			return d
+		}
+		return cmp.Compare(b.hit.URI, a.hit.URI)
 	})
 	for i, k := range keyed {
 		hits[i] = k.hit

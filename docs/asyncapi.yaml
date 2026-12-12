@@ -2699,10 +2699,7 @@ components:
           type: string
         q:
           type: string
-          description: the partial the user has typed
-        limit:
-          type: integer
-          description: how many candidates to return; the server floors and caps it
+          description: the partial the user has typed; every durable thing whose name holds it is answered, ranked
         correlationId:
           type: string
       required:

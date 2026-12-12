@@ -28,9 +28,6 @@ func (s *stubSource) Name() string { return "stub" }
 
 func (s *stubSource) Search(criteria domain.SearchCriteria) []domain.Candidate {
 	s.asked = append(s.asked, criteria)
-	if criteria.Limit < len(s.offers) {
-		return s.offers[:criteria.Limit]
-	}
 	return s.offers
 }
 
@@ -73,7 +70,7 @@ func TestWS_MentionQuery_RoundTripsCandidates(t *testing.T) {
 	defer conn.Close()
 
 	if err := conn.WriteJSON(map[string]interface{}{
-		"type": "mention-query", "q": "auth", "limit": 8, "correlationId": "c-m1",
+		"type": "mention-query", "q": "auth", "limit": 8, "correlationId": "c-m1", // a limit sent by an older client is ignored
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -91,13 +88,13 @@ func TestWS_MentionQuery_RoundTripsCandidates(t *testing.T) {
 		first["kind"] != "note" || first["detail"] != "design/ · #auth" {
 		t.Fatalf("candidate shape = %+v", first)
 	}
-	// The picker asks for durable things only, on every field: a reference must
-	// outlive the moment it was made, so a buffer is never offered.
+	// The picker asks for durable things only, by name, with no limit: a
+	// reference must outlive the moment it was made, so a buffer is never
+	// offered, and every row holds what was typed.
 	want := domain.SearchCriteria{
 		Terms:       "auth",
-		Fields:      domain.SearchFields{domain.SearchName, domain.SearchSummary, domain.SearchTags, domain.SearchContent},
+		Fields:      domain.SearchFields{domain.SearchName},
 		DurableOnly: true,
-		Limit:       8,
 	}
 	if got := src.last(t); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("router was asked %+v, want %+v", got, want)
@@ -116,31 +113,6 @@ func TestWS_MentionQuery_ABlankQueryOffersNothing(t *testing.T) {
 	frame := readFrame(t, conn, 2*time.Second)
 	if cands, ok := frame["candidates"].([]interface{}); !ok || len(cands) != 0 || len(src.asked) != 0 {
 		t.Fatalf("candidates = %#v after %d asks, want an empty list and none", frame["candidates"], len(src.asked))
-	}
-}
-
-// A query with no limit gets the default budget, and an absurd one is capped:
-// the wire is client-supplied, and an unbounded limit is an unbounded library
-// scan on the UI's socket.
-func TestWS_MentionQuery_LimitIsFlooredAndCapped(t *testing.T) {
-	srv, _, src := newWsTestServerWithNodes(t)
-	conn := dialWorkspaceWS(t, srv)
-	defer conn.Close()
-
-	if err := conn.WriteJSON(map[string]interface{}{"type": "mention-query", "q": "auth", "correlationId": "c-m2"}); err != nil {
-		t.Fatal(err)
-	}
-	_ = readFrame(t, conn, 2*time.Second)
-	if got := src.last(t).Limit; got != mentionDefaultLimit {
-		t.Errorf("absent limit = %d, want the default %d", got, mentionDefaultLimit)
-	}
-
-	if err := conn.WriteJSON(map[string]interface{}{"type": "mention-query", "q": "auth", "limit": 100000, "correlationId": "c-m3"}); err != nil {
-		t.Fatal(err)
-	}
-	_ = readFrame(t, conn, 2*time.Second)
-	if got := src.last(t).Limit; got != mentionMaxLimit {
-		t.Errorf("oversized limit = %d, want the cap %d", got, mentionMaxLimit)
 	}
 }
 

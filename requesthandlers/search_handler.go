@@ -12,9 +12,6 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// quickSwitchLimit caps the quick switcher's list.
-const quickSwitchLimit = 50
-
 type SearchHandler struct {
 	ServiceProvider *sieve.ServiceProvider
 	Tmpl            *template.Template
@@ -36,13 +33,13 @@ func (h *SearchHandler) sidebarCriteria(q string) domain.SearchCriteria {
 	}
 }
 
-// quickSwitchCriteria is what the quick switcher asks for: everything whose name
-// holds q, and with no q everything. It sets no limit: the switcher cuts its list
-// only after putting what is open first.
+// quickSwitchCriteria is what the quick switcher asks for: everything whose
+// name, summary or tags hold q, and with no q everything, with no limit. Ranking
+// puts a name match first; content is the sidebar search's to search.
 func (h *SearchHandler) quickSwitchCriteria(q string) domain.SearchCriteria {
 	return domain.SearchCriteria{
 		Terms:  q,
-		Fields: domain.SearchFields{domain.SearchName},
+		Fields: domain.SearchFields{domain.SearchName, domain.SearchSummary, domain.SearchTags},
 	}
 }
 
@@ -90,7 +87,7 @@ type switchItem struct {
 }
 
 // openFirst orders the quick switcher's rows with those open in a tab first,
-// keeping the search's order within each group, and cuts them to quickSwitchLimit.
+// keeping the search's order within each group.
 func (h *SearchHandler) openFirst(items []switchItem) []switchItem {
 	slices.SortStableFunc(items, func(a, b switchItem) int {
 		switch {
@@ -102,9 +99,6 @@ func (h *SearchHandler) openFirst(items []switchItem) []switchItem {
 			return 1
 		}
 	})
-	if len(items) > quickSwitchLimit {
-		items = items[:quickSwitchLimit]
-	}
 	return items
 }
 
