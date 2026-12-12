@@ -197,8 +197,9 @@ func (rig *transcriptsRig) shape(blocks []domain.SieveBlock) []string {
 
 // A page is transcribed once, on demand, as its job: the page, COMPLETE with no transcript, is
 // transcribed and COMPLETE again, the transcriber is shown the page's image, and the transcript is
-// kept in its page with its key, its PlantUML SVG beside the log. Asking to transcribe a page already
-// transcribed at its key, even of a Sieve started again, transcribes nothing; another page has no
+// kept in its page with its key, its PlantUML SVG beside the log. Asking unasked (ask, as NoteSettled
+// and PageViewed do) for a page already transcribed at its key, even of a Sieve started again,
+// transcribes nothing; a person's replay of its job transcribes it again. Another page has no
 // transcript of its own.
 func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -247,6 +248,14 @@ func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 		}
 		if err := rig.transcripts.ask(rig.uuid(), page(9)); !errors.Is(err, ErrNoSuchPage) {
 			t.Errorf("a page the note does not have: %v", err)
+		}
+		if err := rig.editor.RetryBlockJob(rig.uuid(), page(1).String()); err != nil {
+			t.Fatal(err)
+		}
+		rig.drained()
+		if replayed := rig.page(page(1)); rig.status(page(1)) != block.BlockStatusComplete || len(rig.transcriber.calls()) != 2 ||
+			replayed.StringAttr(AttrTranscriptKey) != key || len(rig.blocksOf(replayed)) != len(want) {
+			t.Errorf("replayed: %v, %d transcripts", replayed.Attrs, len(rig.transcriber.calls()))
 		}
 	})
 }
@@ -453,8 +462,8 @@ func TestPageTranscripts_APageInADocument(t *testing.T) {
 		transcribed bool
 	}{
 		{"no origin, retried", false, block.BlockStatusComplete, "", false, retried, block.BlockStatusComplete, "", true},
-		{"no origin, current", false, block.BlockStatusComplete, "transcript_key: sieve://{uuid}/photo.png\n", false, retried,
-			block.BlockStatusComplete, "", false},
+		{"no origin, current, replayed", false, block.BlockStatusComplete, "transcript_key: sieve://{uuid}/photo.png\n", false, retried,
+			block.BlockStatusComplete, "", true},
 		{"no origin, no image", false, block.BlockStatusComplete, "", true, retried, block.BlockStatusError, TranscriptNothingToRead, false},
 		{"a copy, retried", true, block.BlockStatusComplete, "", false, func(t *testing.T, rig *transcriptsRig, uuid string) string {
 			if err := rig.editor.RetryBlockJob(uuid, id); !errors.Is(err, ErrCopiedPage) {

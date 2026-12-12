@@ -279,6 +279,7 @@ export class InkPageRenderer extends BlockRenderer {
     TRANSCRIBE: 'Transcribe this page',
     TRANSCRIBE_AGAIN: 'Transcribe again',
     TRY_AGAIN: 'Try again',
+    REPLAY: 'Replay',
     NEW_DOCUMENT: 'New document',
     MAKING: 'Making a document…',
     NOT_MADE: 'Could not make a document',
@@ -640,6 +641,15 @@ export class InkPageRenderer extends BlockRenderer {
       case S.FAILED: return W.TRY_AGAIN
       default: return ''
     }
+  }
+
+  /** @returns {string} what the item that runs the page's job again says (retry()): its Transcribe
+   *  button's words while it has one, else Replay while its transcript is current; '' while the page
+   *  cannot be asked or is being transcribed */
+  get runAgainLabel() {
+    const label = this.transcribeLabel
+    if (label || !this.#transcribes) return label
+    return this.status === InkPageRenderer.Status.READY ? InkPageRenderer.Words.REPLAY : ''
   }
 
   /** @returns {boolean} whether a document can be made from the transcript shown */

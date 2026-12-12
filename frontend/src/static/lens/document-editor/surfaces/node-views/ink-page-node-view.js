@@ -185,13 +185,14 @@ class InkPageNodeView {
   }
 
   /**
-   * The block menu's item that transcribes the page: offered, worded and done as the page's own Transcribe
-   * (InkPageRenderer.transcribeLabel, retry()), so a page whose notebook speaks for it asks the notebook.
+   * The block menu's item that transcribes the page: offered, worded and done as the page says
+   * (InkPageRenderer.runAgainLabel, retry()), Replay once its transcript is current, so a page whose
+   * notebook speaks for it asks the notebook.
    * @param {any} node @param {Element} [scope] @returns {{label: string, act: () => void}|null}
    */
   retryItem(node, scope) {
     const r = node && node.attrs && this.#live.find(node.attrs.id, scope)
-    const label = r ? r.transcribeLabel : ''
+    const label = r ? r.runAgainLabel : ''
     return r && label ? { label, act: () => r.retry() } : null
   }
 

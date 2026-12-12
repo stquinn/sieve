@@ -374,6 +374,20 @@ describe('InkPageRenderer', () => {
     }
 
     it.each([
+      ['transcribed', TRANSCRIBED, true, W.REPLAY],
+      ['transcribed, its notebook unable to transcribe', TRANSCRIBED, false, ''],
+      ['changed since', { ...TRANSCRIBED, status: 'PENDING' }, true, W.TRANSCRIBE_AGAIN],
+      ['being transcribed', { status: 'DISPATCHED' }, true, ''],
+      ['failed', { status: 'ERROR', error: 'The model failed.' }, true, W.TRY_AGAIN],
+    ])('offers its job run again as the page says, Replay once a page %s holds a current transcript', async (_name, source, transcribes, label) => {
+      const { renderer } = await inked({ mode: undefined }, 'fixed', STALE_COPY, (p) => {
+        p.abilities.transcribe = transcribes
+        p.setPage(PAGE, source)
+      })
+      expect(renderer.runAgainLabel).toBe(label)
+    })
+
+    it.each([
       ['transcribed', TRANSCRIBED, true, ['ready', '', '', M.TRANSCRIPT, 'Buy milk']],
       ['waiting, never transcribed', { status: 'PENDING' }, true, ['', W.INVITE, W.TRANSCRIBE, M.INK, '']],
       ['changed since', { ...TRANSCRIBED, status: 'PENDING' }, true, ['stale', W.STALE, W.TRANSCRIBE_AGAIN, M.TRANSCRIPT, 'Buy milk']],
