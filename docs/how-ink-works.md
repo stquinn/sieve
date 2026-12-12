@@ -306,7 +306,8 @@ image turned into a page makes one (below).
 
 **A page made from an image.** A smart image in a document is turned into a page by **Convert to Page**
 on its menu: `InkPageKind.IsSupportedContent` offers `ActionTransform` for a `sieve/smart-image` view
-naming a `src`, and `Transform` gives `{image: <the src as an absolute sieve:// address>, status:
+naming a `src`, while an AI is configured (a page nothing can transcribe would wait with nothing to
+press), and `Transform` gives `{image: <the src as an absolute sieve:// address>, status:
 PENDING}`. The ordinary in-place transform (`EditorService.transformInPlace`) keeps the block's id and
 index. The page has an `image` and nothing else of a notebook: no `origin`, no `strokes`, no
 `drawing`, no log, no `PageKey`, no replication; nothing of it reaches the tablet, the Diary or the
@@ -315,7 +316,15 @@ Notebooks list. Its key is its image's absolute address. Its job (`PageTranscrip
 step, and lands the transcript as a notebook
 page's job does. Its PlantUML SVGs are kept in the document's assets through `services.AssetService`
 (`PageTranscripts`' `DocumentAssets`), keyed `transcript-{block id}-{8 hex of sha256 of the image
-address}-{diagram id}.svg`; its `Settled` deletes the ones the page held and holds no longer. It never
+address}-{diagram id}.svg`; its `Settled` reads the document as it is now and, only while it still holds
+the page as an `ink-page` whose `transcript_key` is the job's key, deletes the ones the page held before
+that no block of the document holds now, so a page deleted (and perhaps undone) while it was transcribed
+keeps its SVGs. A pasted copy of the page names none of them: its diagrams are copied as themselves and
+drawn again into their own assets. **Convert to Image** (`SmartImageProcessor`) gives `src` as the
+image's absolute address and drops the transcript. A job result for a block that was turned into
+another kind while the job ran lands nowhere (`LiveBlocks.PatchBlock` refuses a patch naming a kind
+the block is no longer), so a describe result never lands on the page and a transcript never on the
+image. It never
 touches `NotebookService`, `PageLogs` or the `PageImager`. A page in a document with no `image` has a
 job that changes nothing and fails with `This page has no image, so there is nothing to transcribe it
 from.` (`TranscriptNothingToRead`). Nothing transcribes an image unless someone turns it into a page,
