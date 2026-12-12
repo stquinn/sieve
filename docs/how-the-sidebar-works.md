@@ -66,7 +66,7 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   `DELETE /api/chat/{id}` removes the chat and its files through `ChatService`, ends its open
   session and closes its tab.
 - Its list is ONE search: `SideBarHandler.chatCriteria` (no terms, `NAME`, kind `chat`) through
-  `ServiceProvider.Search`, which `ChatService.Search` answers newest first. Data:
+  `ServiceProvider.Search`, whose ranking puts a search with no terms newest first. Data:
   `chatsSidebarView.show` in `requesthandlers/sidebar_handler.go`; `GET /ui/views/sidebar/chats`
   serves the item alone.
 - New Chat is `POST /api/chat` (`ChatHandler`, `requesthandlers/chat_handler.go`): it creates an
@@ -103,7 +103,8 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   which every later description keeps while describing the rest. A blank name hands naming back:
   the chat counts as never described and is described at once.
 - `ChatService.Search` matches a chat's name, summary, and keywords and categories as its tags, as a
-  notebook's search does; the `search` MCP tool says so.
+  notebook's search does, all read from its `.meta`, and its exchanges' text for a content search;
+  the `search` MCP tool says so.
 
 ## Buffers
 

@@ -565,6 +565,8 @@ lenses and the chat lens draw it in the toolbar.
 - `CommandService`, a TENANT of it: slash-command dispatch, correlation-id ack routing,
   cancellation.
 - `MentionService`, another tenant: the `@` picker's `mention-query` / `mention-result` typeahead.
+  It sends no limit: Go answers every durable thing whose name holds the query, ranked, and the
+  popover's list scrolls.
 - `DraftPaste`, another tenant: `draft-paste` / `draft-pasted`. A paste the draft's container cannot place (an image, or a clipboard the page cannot read) is built by Go into blocks, any bytes kept as assets of the container being asked; `AskPanel` places them in the draft at the caret through `ComposerMount.insert`.
 - `InvalidationService`, the push tenant: claims `invalidate` / `jobs-changed` /
   `container-deleted` / `container-updated` and re-dispatches them as DOM

@@ -303,6 +303,14 @@ Where they differ, and only there:
   (reached by a service through its format's `Texts`), never the stored file, and a content hit's
   `At` is the first block that holds the terms. `DocumentService` holds each document's texts per
   content hash (`searchTexts`, `search_texts.go`) until its content changes or it is deleted.
+  A chat and a notebook are matched from their `.meta` and open their bodies only for a content
+  search with terms (an untitled chat also opens its body for the opening words it is named by).
+  No source orders or cuts what it offers: `editor.Router.Search` asks every source for every
+  hit, orders the lot with `domain.SearchCriteria.Rank` (the best field matched: a name that is
+  the terms, starts with them, holds them; then content, summary, tags; newest first within a
+  rank), and only then applies `Limit`. The `@` picker asks for durable names with no limit, the
+  quick switcher for name, summary and tags with no limit, and MCP `search` for every field,
+  capped at 20 by default.
 
 ## 4. Outside `sieve/`
 
