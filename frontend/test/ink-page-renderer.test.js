@@ -183,6 +183,17 @@ describe('InkPageRenderer', () => {
   })
 
   it.each([
+    ['never transcribed', {}, {}, W.TRANSCRIBE],
+    ['transcribed', { ...TRANSCRIBED, transcript_key: `sieve://${DOC}/page-${PAGE}.png` }, {}, W.REPLAY],
+    ['transcribed, in a container that cannot transcribe', TRANSCRIBED, { transcribes: false }, ''],
+    ['transcribed, read-only', TRANSCRIBED, { readOnly: true }, ''],
+    ['being transcribed', { status: 'DISPATCHED' }, {}, ''],
+    ['failed', { status: 'ERROR', error: 'The model failed.' }, {}, W.TRY_AGAIN],
+  ])('a page made from an image %s offers its job run again as a notebook\'s page does', (_name, over, options, label) => {
+    expect(mount(page(over), options).renderer.runAgainLabel).toBe(label)
+  })
+
+  it.each([
     ['read-only', { readOnly: true }],
     ['in a container that cannot transcribe', { transcribes: false }],
   ])('%s, offers no Transcribe, asks nothing, and says only that a page has no transcript', (_name, options) => {
