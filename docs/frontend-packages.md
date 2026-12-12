@@ -60,7 +60,8 @@ It is a LEAF: it imports nothing, pinned by `frontend/test/contract-purity.test.
   both HTTP halves, uuid-addressed and stateless. A wire change is `sieve/protocol/` + this file.
 - `ContainerModel` is the client's ONE follower of a container. `getAbilities()` is the load
   answer's `abilities` (the generated `Ability` words; absent is false), passed on by every
-  provider adapter. A `text-marks` frame is folded by its own word: a complete one replaces the
+  provider adapter, each of which also answers `canTranscribe()` from it so a renderer, which may not
+  import the generated module, can ask. A `text-marks` frame is folded by its own word: a complete one replaces the
   feature's whole result in the order it came, any other only the blocks it names; a listener gets
   `onMarksChanged` per block touched, then `onMarkResult(feature, {count, blocks})`. Its `.meta`
   is the load answer's, replaced whole by a `container-updated`; an answer that carries none (an
