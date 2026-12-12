@@ -151,7 +151,7 @@ func (s *inkSieve) transcribeWith(transcriber ink.PageTranscriber) {
 	block.RegisterProcessor(&processors.ProseProcessor{})
 	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
 	s.sp.InkTranscripts = ink.NewPageTranscripts(s.sp.Ink, ink.NewPageImages(s.sp.Ink, pngDrawer{}), transcriber, nil,
-		block.NewDocumentCodec(block.GlobalRegistry()), s.sp.Editor)
+		block.NewDocumentCodec(block.GlobalRegistry()), s.sp.Editor, s.sp.Assets)
 	block.RegisterProcessor(ink.NewInkPageKind().TranscribedBy(s.sp.InkTranscripts))
 }
 
