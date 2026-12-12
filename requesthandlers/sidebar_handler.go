@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"sieve/logger"
 	"sieve/sieve"
 	"sieve/sieve/domain"
 	"sieve/sieve/services"
@@ -66,37 +67,46 @@ type chatItem struct {
 	Active bool
 }
 
-// chatCriteria is what the Chats item asks the search for: every chat.
-func (s SideBarHandler) chatCriteria() domain.SearchCriteria {
-	return domain.SearchCriteria{
-		Fields: domain.SearchFields{domain.SearchName},
-		Kinds:  []string{string(domain.ChatKind)},
-	}
+// listedChat is a chat as the Chats item is handed it: its uuid, its name, and
+// when it last changed (RFC 3339), empty when that is not known.
+type listedChat struct {
+	UUID, Title, Modified string
 }
 
-// chats is the Chats item as session shows it; no chats when no search is wired.
+// chats is the Chats item as session shows it: every chat ChatService.Recent
+// lists, in its order, most recently changed first. No chats when no chat
+// service is wired or the listing fails.
 func (s SideBarHandler) chats(session domain.Session) chatsSidebarView {
-	var hits []domain.Candidate
-	if s.ServiceProvider.Search != nil {
-		hits = s.ServiceProvider.Search.Search(s.chatCriteria())
+	var listed []listedChat
+	if s.ServiceProvider.Chats != nil {
+		recent, err := s.ServiceProvider.Chats.Recent()
+		if err != nil {
+			logger.Warn("sidebar: chats not listed", "err", err)
+		}
+		for _, chat := range recent {
+			row := listedChat{UUID: chat.UUID(), Title: chat.Name()}
+			if t := chat.Modified(); !t.IsZero() {
+				row.Modified = t.Format(time.RFC3339)
+			}
+			listed = append(listed, row)
+		}
 	}
 	var v chatsSidebarView
-	v.show(hits, session, time.Now())
+	v.show(listed, session, time.Now())
 	return v
 }
 
-// show fills the view with hits, newest first as the search answers them, as the
-// tree's Chats item shows them in session at now: expanded as session remembers
-// it, grouped by the day each chat last changed (dayGroup), the active tab's row
-// marked, each row saying when its chat last changed.
-func (v *chatsSidebarView) show(hits []domain.Candidate, session domain.Session, now time.Time) {
+// show fills the view with chats, in the order given, as the tree's Chats item
+// shows them in session at now: expanded as session remembers it, grouped by the
+// day each chat last changed (dayGroup), the active tab's row marked, each row
+// saying when its chat last changed.
+func (v *chatsSidebarView) show(chats []listedChat, session domain.Session, now time.Time) {
 	active := session.ActiveID()
 	*v = chatsSidebarView{ID: chatsTreeID, Open: slices.Contains(session.OpenFolders, chatsTreeID)}
 	grouped := map[string][]chatItem{}
-	for _, hit := range hits {
-		id := hit.Container()
-		heading := v.dayGroup(hit.Modified, now)
-		grouped[heading] = append(grouped[heading], chatItem{UUID: id, Title: hit.Title, When: v.changedAt(hit.Modified, now), Active: id != "" && id == active})
+	for _, chat := range chats {
+		heading := v.dayGroup(chat.Modified, now)
+		grouped[heading] = append(grouped[heading], chatItem{UUID: chat.UUID, Title: chat.Title, When: v.changedAt(chat.Modified, now), Active: chat.UUID != "" && chat.UUID == active})
 	}
 	for _, heading := range []string{chatsToday, chatsYesterday, chatsEarlier} {
 		if chats := grouped[heading]; len(chats) > 0 {
@@ -189,38 +199,45 @@ type bufferItem struct {
 	Active bool
 }
 
-// bufferCriteria is what the Buffers item asks the search for: every buffer.
-func (s SideBarHandler) bufferCriteria() domain.SearchCriteria {
-	return domain.SearchCriteria{
-		Fields: domain.SearchFields{domain.SearchName},
-		Kinds:  []string{string(domain.KindBuffer)},
-	}
+// listedBuffer is a buffer as the Buffers item is handed it: its uuid and its
+// display name.
+type listedBuffer struct {
+	UUID, Title string
 }
 
-// buffers is the Buffers item as session shows it; no buffers when no search is wired.
+// buffers is the Buffers item as session shows it: every buffer
+// DocumentService.Buffers lists, in its order, oldest created first, so a row
+// does not move when its buffer is edited. No buffers when no document service
+// is wired or the listing fails.
 func (s SideBarHandler) buffers(session domain.Session) buffersSidebarView {
-	var hits []domain.Candidate
-	if s.ServiceProvider.Search != nil {
-		hits = s.ServiceProvider.Search.Search(s.bufferCriteria())
+	var listed []listedBuffer
+	if s.ServiceProvider.Documents != nil {
+		docs, err := s.ServiceProvider.Documents.Buffers()
+		if err != nil {
+			logger.Warn("sidebar: buffers not listed", "err", err)
+		}
+		for _, doc := range docs {
+			listed = append(listed, listedBuffer{UUID: doc.UUID(), Title: doc.Meta().DisplayName()})
+		}
 	}
 	var v buffersSidebarView
-	v.show(hits, session)
+	v.show(listed, session)
 	return v
 }
 
-// show fills the view with hits as the tree's Buffers item shows them in session:
-// expanded as session remembers it, the active tab's row marked.
-func (v *buffersSidebarView) show(hits []domain.Candidate, session domain.Session) {
+// show fills the view with buffers, in the order given, as the tree's Buffers
+// item shows them in session: expanded as session remembers it, the active
+// tab's row marked.
+func (v *buffersSidebarView) show(buffers []listedBuffer, session domain.Session) {
 	intents := make(map[string]string, len(session.Tabs))
 	for _, t := range session.Tabs {
 		intents[t.ID] = t.UserIntent
 	}
 	active := session.ActiveID()
 	*v = buffersSidebarView{ID: buffersTreeID, Open: slices.Contains(session.OpenFolders, buffersTreeID)}
-	v.Buffers = make([]bufferItem, 0, len(hits))
-	for _, hit := range hits {
-		id := hit.Container()
-		v.Buffers = append(v.Buffers, bufferItem{UUID: id, Title: hit.Title, Intent: intents[id], Active: id != "" && id == active})
+	v.Buffers = make([]bufferItem, 0, len(buffers))
+	for _, b := range buffers {
+		v.Buffers = append(v.Buffers, bufferItem{UUID: b.UUID, Title: b.Title, Intent: intents[b.UUID], Active: b.UUID != "" && b.UUID == active})
 	}
 }
 

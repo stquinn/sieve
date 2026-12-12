@@ -65,8 +65,9 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   ("Naming a chat" below). Delete asks first, in the delete dialog's chat wording, then
   `DELETE /api/chat/{id}` removes the chat and its files through `ChatService`, ends its open
   session and closes its tab.
-- Its list is ONE search: `SideBarHandler.chatCriteria` (no terms, `NAME`, kind `chat`) through
-  `ServiceProvider.Search`, whose ranking puts a search with no terms newest first. Data:
+- Its list is a listing, not a search: `ChatService.Recent`, every chat by its `.meta`, most
+  recently modified first (a body is opened only for an untitled chat's name), so a change to
+  search ranking never moves it. Data:
   `chatsSidebarView.show` in `requesthandlers/sidebar_handler.go`; `GET /ui/views/sidebar/chats`
   serves the item alone.
 - New Chat is `POST /api/chat` (`ChatHandler`, `requesthandlers/chat_handler.go`): it creates an
@@ -112,8 +113,9 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   and a count.
 - Expanded: every buffer, open in a tab or not. Each row is a NOTE row to `context-menu.js`
   (`data-ctx-type="note"`) and is not draggable.
-- Its list is ONE search: `SideBarHandler.bufferCriteria` (no terms, `NAME`, kind `buffer`)
-  through `ServiceProvider.Search`. Data: `buffersSidebarView.show` in
+- Its list is a listing, not a search: `DocumentService.Buffers`, oldest created first, so a row
+  does not move when its buffer is edited and a change to search ranking never moves it. Data:
+  `buffersSidebarView.show` in
   `requesthandlers/sidebar_handler.go`; a row's intent is read from its open tab.
 - It has no trigger of its own because every change to a buffer (creation, rename, intent, filing,
   deletion) is a document's `container-updated` or `container-deleted`, on which the whole tree

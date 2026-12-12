@@ -3,6 +3,7 @@ package services
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -100,16 +101,12 @@ func (s *ChatService) Load(uuid string) (*domain.Chat, error) {
 
 // List is every chat, in no order. A chat whose body will not parse is left out.
 func (s *ChatService) List() ([]*domain.Chat, error) {
-	listed, err := s.store.List(domain.Chats, "")
+	listed, err := s.listed()
 	if err != nil {
 		return nil, fmt.Errorf("chat: list: %w", err)
 	}
 	var out []*domain.Chat
-	for _, item := range listed {
-		ms, ok := item.(store.MetaStorable)
-		if !ok || ms.Type() != store.TypeChat {
-			continue
-		}
+	for _, ms := range listed {
 		chat, err := s.open(ms)
 		if err != nil {
 			logger.Warn("chat: a chat that will not parse is not listed", "uuid", ms.Key(), "err", err)
@@ -118,6 +115,60 @@ func (s *ChatService) List() ([]*domain.Chat, error) {
 		out = append(out, chat)
 	}
 	return out, nil
+}
+
+// Recent is every chat by its .meta, most recently modified first; a chat with
+// no modified time is last, and a tie falls to the greater uuid, minted later.
+// A chat's body is opened only when it has no title in its .meta, since its
+// name is then the opening words of its first exchange, and such a chat whose
+// body will not parse is left out. Its exchanges are otherwise not read.
+func (s *ChatService) Recent() ([]*domain.Chat, error) {
+	listed, err := s.listed()
+	if err != nil {
+		return nil, fmt.Errorf("chat: recent: %w", err)
+	}
+	var out []*domain.Chat
+	for _, ms := range listed {
+		chat, err := s.named(ms)
+		if err != nil {
+			logger.Warn("chat: a chat that will not parse is not listed", "uuid", ms.Key(), "err", err)
+			continue
+		}
+		out = append(out, chat)
+	}
+	slices.SortStableFunc(out, func(a, b *domain.Chat) int {
+		if c := b.Modified().Compare(a.Modified()); c != 0 {
+			return c
+		}
+		return strings.Compare(b.UUID(), a.UUID())
+	})
+	return out, nil
+}
+
+// listed is the storable of every chat the store holds, in no order: the one
+// scan of domain.Chats that List, Recent and Search read.
+func (s *ChatService) listed() ([]store.MetaStorable, error) {
+	items, err := s.store.List(domain.Chats, "")
+	if err != nil {
+		return nil, err
+	}
+	var out []store.MetaStorable
+	for _, item := range items {
+		if ms, ok := item.(store.MetaStorable); ok && ms.Type() == store.TypeChat {
+			out = append(out, ms)
+		}
+	}
+	return out, nil
+}
+
+// named is the chat ms holds, read far enough to answer its name: from its
+// .meta alone when that gives a title, and with its exchanges parsed when it
+// does not.
+func (s *ChatService) named(ms store.MetaStorable) (*domain.Chat, error) {
+	if chat := domain.NewChat(ms, nil); chat.Title() != "" {
+		return chat, nil
+	}
+	return s.open(ms)
 }
 
 // stored is the storable of chat uuid as the store holds it now; a uuid naming
@@ -290,23 +341,21 @@ func (s *ChatService) Search(c domain.SearchCriteria) ([]domain.Candidate, error
 	if !c.Includes(string(domain.ChatKind), true) || !c.InFolder("") {
 		return nil, nil
 	}
-	listed, err := s.store.List(domain.Chats, "")
+	listed, err := s.listed()
 	if err != nil {
 		return nil, fmt.Errorf("chat: search: %w", err)
 	}
 	content := c.Fields.Has(domain.SearchContent) && strings.TrimSpace(c.Terms) != ""
 	var out []domain.Candidate
-	for _, item := range listed {
-		ms, ok := item.(store.MetaStorable)
-		if !ok || ms.Type() != store.TypeChat {
-			continue
+	for _, ms := range listed {
+		read := s.named
+		if content {
+			read = s.open
 		}
-		chat := domain.NewChat(ms, nil)
-		if content || chat.Title() == "" {
-			if chat, err = s.open(ms); err != nil {
-				logger.Warn("chat: a chat that will not parse is not searched", "uuid", ms.Key(), "err", err)
-				continue
-			}
+		chat, err := read(ms)
+		if err != nil {
+			logger.Warn("chat: a chat that will not parse is not searched", "uuid", ms.Key(), "err", err)
+			continue
 		}
 		d, _ := chat.Description()
 		summary := strings.TrimSpace(d.Summary)
