@@ -28,6 +28,7 @@ import { DocumentFrame } from '../src/static/generated/protocol.js'
 import { FakeSocket } from './helpers/service-rig.js'
 import { Frames, NotebookWire, begin, drag, expectWindow, layOut, layer, pen, points, shownWindow, strokeEls, wheel } from './helpers/ink-lens-rig.js'
 import { InkPageRenderer } from '../src/static/renderers/ink-page-renderer.js'
+import { documentAssetUrl } from '../src/static/renderers/asset-urls.js'
 import { ClipboardSlice } from '../src/static/lens/document-editor/clipboard-slice.js'
 import { SurfaceIntent } from '../src/static/lens/abstract-surface.js'
 
@@ -114,11 +115,13 @@ let order = ORDER
 const pushed = vi.fn() // every attr a renderer asked the host to set
 const retried = vi.fn() // every block whose job a renderer asked the host to run again
 const raised = vi.fn() // every event the surface raised to its host
+/** every ask of which kinds a block could become; answers none unless a test says otherwise */
+const offered = vi.fn((/** @type {string} */ _kind, /** @type {any[]} */ _entries) => Promise.resolve(/** @type {any[]} */ ([])))
 
 const provider = Object.freeze({
   getUuid: () => 'doc-1', getKind: () => 'note',
   getOrder: () => order, getBlock: (/** @type {string} */ id) => blocks[id] || null,
-  subscribe() {}, unsubscribe() {}, requestSetBlock: pushed, requestRetry: retried, flush() {},
+  subscribe() {}, unsubscribe() {}, requestSetBlock: pushed, requestRetry: retried, flush() {}, detectExtractions: offered,
 })
 
 /** @type {any} */ let surface = null
@@ -131,6 +134,7 @@ beforeEach(() => {
   pushed.mockClear()
   retried.mockClear()
   raised.mockClear()
+  offered.mockClear()
   fake = new FakeHighlights().install()
   scrolled = vi.fn()
   vi.spyOn(VerticalScroll, 'toBox').mockImplementation(scrolled)
@@ -528,6 +532,26 @@ describe('a page in a note', () => {
     ])
     items.find((it) => it.label === 'Show page').action()
     expect(shownMode()).toBe('ink')
+  })
+
+  it('made from an image, draws its image on its sheet, and its block menu offers to convert it back to an image as the server offers', async () => {
+    const image = 'sieve://doc-1/photo.png'
+    blocks = { ...BLOCKS, p1: held('p1', 'ink-page', { status: 'PENDING', name: '', image, transcript: [], transcript_key: '', error: '' }) }
+    offered.mockImplementation((kind) => Promise.resolve(kind === 'ink-page' ? [{ kind: 'smart-image', actions: ['transform'] }] : []))
+    await mounted()
+    const page = /** @type {HTMLElement} */ (document.querySelector('.ink-page-block'))
+    expect([page.querySelector('.ink-page__photo')?.getAttribute('src'), page.querySelector('.ink-page-block__image'), shownMode()])
+      .toEqual([documentAssetUrl('doc-1', image), null, 'ink'])
+    const menu = /** @type {any} */ (window)
+    /** @type {any[]} */ let more = []
+    menu.SieveContextMenu = { appendItems: (/** @type {any[]} */ items) => { more = more.concat(items) } }
+    try {
+      menuItems()
+      await settle()
+    } finally {
+      delete menu.SieveContextMenu
+    }
+    expect([offered.mock.calls.map(([kind]) => kind), labels(more)]).toEqual([['ink-page'], ['—', '# FROM PAGE', 'Convert to Image']])
   })
 
   it('naming its origin, is titled as its notebook places it, and offers Open in notebook in its header and its menu, each asking the host to open its address', async () => {
