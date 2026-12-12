@@ -32,16 +32,22 @@
 export class SidebarView {
   static SIDEBAR_ID = 'htmx-sidebar'
   static HIT_SELECTOR = '.store-search__item[data-container]'
+  static INPUT_SELECTOR = '.store-search__input'
+  static CLOSE_SELECTOR = '.store-search__close'
+  static ACTIVE_CLASS = 'store-search__item--active'
   static TREE_PATH = '/ui/views/sidebar'
   static SEARCH_PATH = '/ui/views/sidebar/search'
 
   /** @type {EventTarget} */ #root
   /** @type {HitOpener|null} */ #opener
   /** @type {(e: Event) => void} */ #onClick
+  /** @type {(e: Event) => void} */ #onKeyDown
+  /** @type {(e: Event) => void} */ #onInput
   /** @type {(e: Event) => void} */ #onConfigRequest
   /** @type {(e: Event) => void} */ #onBeforeSwap
   /** @type {(e: Event) => void} */ #onAfterSettle
   /** @type {number|null} */ #savedScrollTop = null
+  /** @type {{container: string, at: string}|null} */ #savedHitKey = null
   /** @type {string} */ #activeUuid = ''
 
   /** @param {EventTarget} [root] the event root to listen on (the document in the app; injectable for tests)
@@ -50,6 +56,8 @@ export class SidebarView {
     this.#root = root || document
     this.#opener = opener || null
     this.#onClick = (e) => this.#openHit(e)
+    this.#onKeyDown = (e) => this.#handleKeyDown(e)
+    this.#onInput = (e) => this.#handleInput(e)
     this.#onConfigRequest = (e) => this.#retarget(/** @type {CustomEvent} */ (e).detail)
     this.#onBeforeSwap = (e) => {
       const detail = /** @type {CustomEvent} */ (e).detail
@@ -59,6 +67,16 @@ export class SidebarView {
         const el = this.#scrollContainer()
         if (el) {
           this.#savedScrollTop = el.scrollTop
+        }
+      }
+      if (target.id === SidebarView.SIDEBAR_ID) {
+        const rows = this.#hitRows()
+        const idx = this.#activeHitIndex(rows)
+        if (idx >= 0) {
+          const row = rows[idx]
+          this.#savedHitKey = { container: row.dataset.container || '', at: row.dataset.at || '' }
+        } else {
+          this.#savedHitKey = null
         }
       }
     }
@@ -78,6 +96,17 @@ export class SidebarView {
           this.setActive(this.#activeUuid)
         }
       }
+      if (target.id === SidebarView.SIDEBAR_ID && this.#savedHitKey) {
+        const key = this.#savedHitKey
+        this.#savedHitKey = null
+        const rows = this.#hitRows()
+        const matchIdx = rows.findIndex(
+          (r) => (r.dataset.container || '') === key.container && (r.dataset.at || '') === key.at
+        )
+        if (matchIdx >= 0) {
+          this.#markActiveRow(rows, matchIdx)
+        }
+      }
     }
   }
 
@@ -87,6 +116,8 @@ export class SidebarView {
     this.#root.addEventListener('htmx:beforeSwap', this.#onBeforeSwap)
     this.#root.addEventListener('htmx:afterSettle', this.#onAfterSettle)
     this.#root.addEventListener('click', this.#onClick)
+    this.#root.addEventListener('keydown', this.#onKeyDown)
+    this.#root.addEventListener('input', this.#onInput)
     return this
   }
 
@@ -96,6 +127,8 @@ export class SidebarView {
     this.#root.removeEventListener('htmx:beforeSwap', this.#onBeforeSwap)
     this.#root.removeEventListener('htmx:afterSettle', this.#onAfterSettle)
     this.#root.removeEventListener('click', this.#onClick)
+    this.#root.removeEventListener('keydown', this.#onKeyDown)
+    this.#root.removeEventListener('input', this.#onInput)
     return this
   }
 
@@ -125,20 +158,118 @@ export class SidebarView {
   }
 
   /**
-   * Opens the search result a click landed in: at the place its terms were found
-   * when the row names one; with its first match found when it was found by its
-   * content; otherwise as it was left.
+   * Opens the search result a click landed in and highlights its row.
    * @param {Event} e
    */
   #openHit(e) {
     const target = /** @type {Element|null} */ (e.target)
     const row = /** @type {HTMLElement|null} */ (target && target.closest ? target.closest('#' + SidebarView.SIDEBAR_ID + ' ' + SidebarView.HIT_SELECTOR) : null)
+    if (!row) return
+    const rows = this.#hitRows()
+    const idx = rows.indexOf(row)
+    if (idx >= 0) this.#markActiveRow(rows, idx)
+    this.#activateRow(row)
+  }
+
+  /**
+   * Opens a search result row: at the place its terms were found when the row
+   * names one; with its first match found when it was found by its content;
+   * otherwise as it was left.
+   * @param {HTMLElement} row
+   */
+  #activateRow(row) {
     const opener = this.#opener
-    if (!row || !opener) return
+    if (!opener) return
     const { container = '', at, sought = '' } = row.dataset
     if (at) opener.openSoughtAt(container, at, sought)
     else if (sought) opener.openSought(container, sought)
     else opener.open(container)
+  }
+
+  /**
+   * Handles ArrowDown, ArrowUp, Enter and Escape when focus is in the Library Search input.
+   * @param {Event} e
+   */
+  #handleKeyDown(e) {
+    const ke = /** @type {KeyboardEvent} */ (e)
+    if (ke.isComposing || ke.keyCode === 229) return
+    if (ke.altKey || ke.ctrlKey || ke.metaKey || ke.shiftKey) return
+    const target = /** @type {Element|null} */ (ke.target)
+    if (!target || !target.closest || !target.closest('#' + SidebarView.SIDEBAR_ID + ' ' + SidebarView.INPUT_SELECTOR)) return
+
+    if (ke.key === 'Escape') {
+      const closeBtn = /** @type {HTMLElement|null} */ (this.#sidebar()?.querySelector(SidebarView.CLOSE_SELECTOR) || null)
+      if (closeBtn) {
+        ke.preventDefault()
+        closeBtn.click()
+      }
+      return
+    }
+
+    const rows = this.#hitRows()
+    if (!rows.length) return
+    const idx = this.#activeHitIndex(rows)
+
+    if (ke.key === 'ArrowDown') {
+      ke.preventDefault()
+      this.#selectHit(rows, (idx + 1) % rows.length)
+    } else if (ke.key === 'ArrowUp') {
+      ke.preventDefault()
+      this.#selectHit(rows, idx < 0 ? rows.length - 1 : (idx - 1 + rows.length) % rows.length)
+    } else if (ke.key === 'Enter' && idx >= 0) {
+      ke.preventDefault()
+      this.#activateRow(rows[idx])
+    }
+  }
+
+  /**
+   * Clears the highlighted search result when the query input changes so Enter
+   * cannot open a stale hit during the HTMX input debounce.
+   * @param {Event} e
+   */
+  #handleInput(e) {
+    const target = /** @type {Element|null} */ (e.target)
+    if (!target || !target.closest || !target.closest('#' + SidebarView.SIDEBAR_ID + ' ' + SidebarView.INPUT_SELECTOR)) return
+    this.#clearSelectedHit()
+  }
+
+  /** @returns {HTMLElement[]} */
+  #hitRows() {
+    const sidebar = this.#sidebar()
+    if (!sidebar) return []
+    return /** @type {HTMLElement[]} */ (Array.from(sidebar.querySelectorAll(SidebarView.HIT_SELECTOR)))
+  }
+
+  /** @param {HTMLElement[]} rows @returns {number} */
+  #activeHitIndex(rows) {
+    return rows.findIndex((r) => r.classList.contains(SidebarView.ACTIVE_CLASS))
+  }
+
+  /** @param {HTMLElement[]} rows @param {number} index */
+  #markActiveRow(rows, index) {
+    for (let i = 0; i < rows.length; i++) {
+      const active = i === index
+      rows[i].classList.toggle(SidebarView.ACTIVE_CLASS, active)
+      if (active) rows[i].setAttribute('aria-selected', 'true')
+      else rows[i].removeAttribute('aria-selected')
+    }
+  }
+
+  /** @param {HTMLElement[]} rows @param {number} index */
+  #selectHit(rows, index) {
+    this.#markActiveRow(rows, index)
+    const row = rows[index]
+    if (row && typeof row.scrollIntoView === 'function') {
+      row.scrollIntoView({ block: 'nearest' })
+    }
+  }
+
+  #clearSelectedHit() {
+    this.#savedHitKey = null
+    for (const row of this.#hitRows()) {
+      row.classList.remove(SidebarView.ACTIVE_CLASS)
+      row.removeAttribute('aria-selected')
+    }
   }
 
   /**

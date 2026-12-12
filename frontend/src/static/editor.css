@@ -1646,6 +1646,14 @@ pre.tiptap-code-block code {
   border-bottom: 1px solid var(--theme-border);
 }
 .store-search__item:hover { background: var(--theme-subtle); }
+.store-search__item--active,
+.store-search__item--active:hover {
+  background: color-mix(in srgb, var(--theme-accentPrimary) 12%, var(--theme-bgAlt));
+  box-shadow: inset 3px 0 0 var(--theme-accentPrimary);
+}
+.store-search__item--active .store-search__item-icon {
+  color: var(--theme-accentPrimary);
+}
 
 .store-search__item-top {
   display: flex;
