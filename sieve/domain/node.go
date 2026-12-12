@@ -1,8 +1,11 @@
 package domain
 
 import (
+	"cmp"
 	"errors"
+	"slices"
 	"strings"
+	"time"
 )
 
 // NodeKindAsset is the Kind of a node that is an asset, in place of the block
@@ -187,7 +190,8 @@ type SearchCriteria struct {
 	// Folder keeps only what is filed in that folder or beneath it, compared
 	// case-insensitively; anything with no folder is left out when one is given.
 	Folder string
-	// Limit caps the hits in total, across every source; zero or less is no cap.
+	// Limit caps the hits in total, across every source, applied after Rank; zero
+	// or less is no cap. A source ignores it and offers every hit.
 	Limit int
 }
 
@@ -234,9 +238,63 @@ func (c SearchCriteria) FirstHolding(texts []BlockText) (BlockText, bool) {
 	return BlockText{}, false
 }
 
-// Full reports whether n hits reach the limit.
-func (c SearchCriteria) Full(n int) bool {
-	return c.Limit > 0 && n >= c.Limit
+// Rank orders hits best first, whatever their kind. A hit ranks by the best
+// field its terms matched: a name that is the terms, then one that starts with
+// them, then one that holds them; then content; then summary; then tags. Within
+// a rank the most recently modified is first and a hit with no Modified is
+// last. A hit that matched nothing (blank terms) ranks by recency alone. The
+// name comparison reads Title, compared case-insensitively.
+func (c SearchCriteria) Rank(hits []Candidate) {
+	type ranked struct {
+		hit      Candidate
+		rank     int
+		modified time.Time // zero when unknown, which sorts last
+	}
+	keyed := make([]ranked, len(hits))
+	for i, h := range hits {
+		modified, _ := time.Parse(time.RFC3339, h.Modified)
+		keyed[i] = ranked{hit: h, rank: c.rank(h), modified: modified}
+	}
+	slices.SortStableFunc(keyed, func(a, b ranked) int {
+		if d := cmp.Compare(a.rank, b.rank); d != 0 {
+			return d
+		}
+		return b.modified.Compare(a.modified)
+	})
+	for i, k := range keyed {
+		hits[i] = k.hit
+	}
+}
+
+// rank is h's place in Rank's order of fields, lowest best.
+func (c SearchCriteria) rank(h Candidate) int {
+	switch {
+	case h.Matched.Has(SearchName):
+		terms := strings.ToLower(strings.TrimSpace(c.Terms))
+		name := strings.ToLower(strings.TrimSpace(h.Title))
+		switch {
+		case name == terms:
+			return 0
+		case strings.HasPrefix(name, terms):
+			return 1
+		}
+		return 2
+	case h.Matched.Has(SearchContent):
+		return 3
+	case h.Matched.Has(SearchSummary):
+		return 4
+	case h.Matched.Has(SearchTags):
+		return 5
+	}
+	return 6
+}
+
+// Cut is the first Limit of hits; all of them when Limit is zero or less.
+func (c SearchCriteria) Cut(hits []Candidate) []Candidate {
+	if c.Limit > 0 && len(hits) > c.Limit {
+		return hits[:c.Limit]
+	}
+	return hits
 }
 
 // Match matches Terms against a thing's faces: each field the thing has, with

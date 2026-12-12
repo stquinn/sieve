@@ -3,7 +3,6 @@ package services
 import (
 	"fmt"
 	"maps"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -273,10 +272,15 @@ func (s *ChatService) DeleteAsset(c *domain.Chat, assetKey string) error {
 	return s.store.DeleteAsset(c.Storable().Category(), c.UUID(), assetKey)
 }
 
-// Search answers a search over every chat, newest first. A chat is matched on
-// its name (domain.Chat.Name), its summary, its keywords and categories as its
-// tags, and its content; it is durable and has no folder, so none is offered
-// when c gives a folder. A chat whose body will not parse is not a hit.
+// Search answers a search over every chat, in no order of its own: the caller
+// ranks. A chat is matched on its name (domain.Chat.Name), its summary, its
+// keywords and categories as its tags, and its content; it is durable and has
+// no folder, so none is offered when c gives a folder.
+//
+// Its name, summary, tags and modified time are read from its .meta. Its body
+// is opened only when c asks for content and has terms, or when the chat has no
+// title in its .meta and its name is the opening words of its first exchange. A
+// chat whose body is opened and will not parse is not a hit.
 //
 // A chat's content is the text of its exchanges as each reads it
 // (ChatFormat.Texts), one value per exchange, never the stored file: no YAML
@@ -286,22 +290,30 @@ func (s *ChatService) Search(c domain.SearchCriteria) ([]domain.Candidate, error
 	if !c.Includes(string(domain.ChatKind), true) || !c.InFolder("") {
 		return nil, nil
 	}
-	chats, err := s.List()
+	listed, err := s.store.List(domain.Chats, "")
 	if err != nil {
 		return nil, fmt.Errorf("chat: search: %w", err)
 	}
-	type hit struct {
-		candidate domain.Candidate
-		modified  time.Time
-	}
-	var hits []hit
-	for _, chat := range chats {
+	content := c.Fields.Has(domain.SearchContent) && strings.TrimSpace(c.Terms) != ""
+	var out []domain.Candidate
+	for _, item := range listed {
+		ms, ok := item.(store.MetaStorable)
+		if !ok || ms.Type() != store.TypeChat {
+			continue
+		}
+		chat := domain.NewChat(ms, nil)
+		if content || chat.Title() == "" {
+			if chat, err = s.open(ms); err != nil {
+				logger.Warn("chat: a chat that will not parse is not searched", "uuid", ms.Key(), "err", err)
+				continue
+			}
+		}
 		d, _ := chat.Description()
 		summary := strings.TrimSpace(d.Summary)
 		tags := append(append([]string(nil), d.Keywords...), d.Categories...)
 		faces := map[domain.SearchField][]string{domain.SearchName: {chat.Name()}, domain.SearchSummary: {summary}, domain.SearchTags: tags}
 		var texts []domain.BlockText
-		if c.Fields.Has(domain.SearchContent) && strings.TrimSpace(c.Terms) != "" {
+		if content {
 			texts = s.format.Texts(chat.Exchanges())
 			for _, text := range texts {
 				faces[domain.SearchContent] = append(faces[domain.SearchContent], text.Text)
@@ -326,20 +338,7 @@ func (s *ChatService) Search(c domain.SearchCriteria) ([]domain.Candidate, error
 		if t := chat.Modified(); !t.IsZero() {
 			candidate.Modified = t.Format(time.RFC3339)
 		}
-		hits = append(hits, hit{candidate: candidate, modified: chat.Modified()})
-	}
-	sort.SliceStable(hits, func(i, j int) bool {
-		if !hits[i].modified.Equal(hits[j].modified) {
-			return hits[i].modified.After(hits[j].modified)
-		}
-		return hits[i].candidate.URI > hits[j].candidate.URI
-	})
-	out := make([]domain.Candidate, 0, len(hits))
-	for _, h := range hits {
-		if c.Full(len(out)) {
-			break
-		}
-		out = append(out, h.candidate)
+		out = append(out, candidate)
 	}
 	return out, nil
 }

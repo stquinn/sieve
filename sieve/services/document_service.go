@@ -567,11 +567,11 @@ var searchShelves = [...]struct {
 	{domain.KindBuffer, domain.WorkingCopy, false},
 }
 
-// Search answers a search over every document the store holds, in store scan
-// order, not relevance order: a filed note is matched on its name, summary,
-// tags and content, a buffer on its name and content only, since it has no
-// summary or tags yet. A document with no uuid has no address and is never a
-// hit.
+// Search answers a search over every document the store holds, in no order of
+// its own: the caller ranks. Every document, note or buffer, is matched on its
+// name, summary, tags and content; one with no summary or tags offers empty
+// faces there, which match nothing. A document with no uuid has no address and
+// is never a hit.
 //
 // A document's content is the text of its blocks as each kind reads it
 // (DocumentFormat.Texts), one value per top-level block, never the stored file:
@@ -593,9 +593,6 @@ func (ds *DocumentService) Search(c domain.SearchCriteria) ([]domain.Candidate, 
 			return nil, fmt.Errorf("document: search %s: %w", shelf.category.Key, err)
 		}
 		for _, ms := range flattenDocs(storables) {
-			if c.Full(len(out)) {
-				return out, nil
-			}
 			if hit, ok := ds.searchHit(c, shelf.kind, ms); ok {
 				out = append(out, hit)
 			}
@@ -628,12 +625,9 @@ func (ds *DocumentService) searchHit(c domain.SearchCriteria, kind domain.Contai
 			faces[domain.SearchContent] = append(faces[domain.SearchContent], text.Text)
 		}
 	}
-	var tags []string
-	if kind == domain.KindNote {
-		tags = meta.Tags()
-		faces[domain.SearchSummary] = []string{summary}
-		faces[domain.SearchTags] = tags
-	}
+	tags := meta.Tags()
+	faces[domain.SearchSummary] = []string{summary}
+	faces[domain.SearchTags] = tags
 	matched, ok := c.Match(faces)
 	if !ok {
 		return domain.Candidate{}, false
