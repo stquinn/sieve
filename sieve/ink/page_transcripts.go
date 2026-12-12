@@ -438,8 +438,7 @@ func (r *PageTranscripts) imageJob(uuid string, page domain.SieveBlock) *block.P
 // keptInDocument is every asset of container uuid that its blocks hold now, read as the container holds
 // them, when it still holds the page block page as an ink-page whose transcript is of key; false
 // otherwise: a page deleted, turned into another kind or transcribed of another image since has
-// nothing of this transcript to drop. An asset another block holds, such as a pasted copy of the
-// page, is kept.
+// nothing of this transcript to drop. An asset any block of the container holds is kept.
 func (r *PageTranscripts) keptInDocument(uuid, page, key string) ([]string, bool) {
 	blocks, err := r.jobs.Blocks(uuid)
 	if err != nil {
