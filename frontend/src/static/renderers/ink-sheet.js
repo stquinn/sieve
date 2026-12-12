@@ -32,6 +32,10 @@
 // again when a stroke is committed or removed, when a stroke under the pen ends
 // or is taken away, and, while the pen is outside it, at each frame, so the pen
 // stays in view; a live point inside it moves nothing.
+//
+// A sheet may draw an image in place of a page (showImage): a photograph of a
+// page, sized, stepped through LEVELS and capped as a fixed page is, at the
+// image's own aspect. It asks its source for nothing.
 
 import { InkRenderer, INK_LAYERS, INK_RULES } from './ink-renderer.js'
 import { PageHeading } from './page-heading.js'
@@ -184,7 +188,8 @@ export class InkSheet {
     user-select: none;
   }
 
-  .ink-page__sheet > svg { display: block; height: auto; }
+  .ink-page__sheet > svg,
+  .ink-page__sheet > img { display: block; height: auto; }
 
   .ink-page__sheet > svg [data-ink="ruling"] text { font-family: var(--theme-uiFont); }
 
@@ -231,6 +236,8 @@ export class InkSheet {
   /** @type {InkFeedEvent[]} stroke events for the shown page heard while it loads */ #held = []
   /** @type {string|null} the page the SVG on the sheet draws */ #drawn = null
   /** @type {SVGSVGElement|null} the SVG on the sheet */ #svg = null
+  /** @type {HTMLImageElement|null} the image on the sheet in place of a page (showImage) */ #photo = null
+  /** @type {number} the photo's width over its height; 0 until it has loaded */ #photoAspect = 0
   /** @type {Element|null} the SVG's white background */ #background = null
   /** @type {any} the template the drawn page is ruled with, as its answer gave it */ #template = null
   /** @type {PageHeading|null} what the drawn page is headed with, as its answer gave it */ #heading = null
@@ -342,7 +349,7 @@ export class InkSheet {
    * @returns {boolean} whether the scale changed
    */
   stepScale(direction, clientX, clientY) {
-    const svg = this.#svg
+    const svg = this.#figure
     if (this.#plane || !svg || !direction) return false
     const now = this.#percent(svg)
     const levels = InkSheet.LEVELS
@@ -358,10 +365,19 @@ export class InkSheet {
     return true
   }
 
-  /** @param {SVGSVGElement} svg @returns {number} the percentage the page is shown at; 100 while it is not laid out */
+  /** @returns {SVGSVGElement|HTMLImageElement|null} what a fixed page is sized by: the SVG on the sheet,
+   *  or the photo once it has loaded */
+  get #figure() { return this.#svg || (this.#photoAspect ? this.#photo : null) }
+
+  /** @param {SVGSVGElement|HTMLImageElement} figure @returns {number} its natural width in CSS pixels */
+  #naturalWidth(figure) {
+    return figure instanceof HTMLImageElement ? figure.naturalWidth : Number(figure.getAttribute('width'))
+  }
+
+  /** @param {SVGSVGElement|HTMLImageElement} svg @returns {number} the percentage the page is shown at; 100 while it is not laid out */
   #percent(svg) {
     if (typeof this.#scale === 'number') return this.#scale
-    const natural = Number(svg.getAttribute('width'))
+    const natural = this.#naturalWidth(svg)
     const shown = this.laidOutWidth
     return natural > 0 && shown > 0 ? shown / natural * 100 : 100
   }
@@ -470,6 +486,50 @@ export class InkSheet {
     }
     this.#loading = load
     this.#ask(pageId, load, this.#keeps(pageId))
+  }
+
+  /**
+   * Draws the image at `src` on the sheet in place of any page, as a fixed page at the image's aspect.
+   * It is shown (`shown`) at once and drawn (`drawn`, both being `src`) once it has loaded, when the
+   * host is told; one that fails to load shows `empty`, and so does an empty `src`. The image already
+   * shown is not drawn again.
+   * @param {string} src @param {string} empty
+   */
+  showImage(src, empty) {
+    if (src && src === this.#shown && this.#photo) return
+    this.#clearLive()
+    this.#placeNext = null
+    this.#shown = src || null
+    this.#held = []
+    this.#loading = 0
+    const load = ++this.#loads
+    if (!src) {
+      this.#showEmpty(empty)
+      return
+    }
+    this.#clear()
+    const photo = /** @type {HTMLImageElement} */ (this.#el('img', 'ink-page__photo'))
+    photo.alt = ''
+    photo.draggable = false
+    this.#photo = photo
+    this.#loading = load
+    photo.addEventListener('load', () => {
+      if (load !== this.#loads || this.#photo !== photo) return
+      this.#loading = 0
+      this.#photoAspect = photo.naturalWidth > 0 && photo.naturalHeight > 0 ? photo.naturalWidth / photo.naturalHeight : 1
+      this.#surround.scrollTo(0, 0)
+      this.#drawn = src
+      this.#applyScale()
+      this.#host.onSheetChanged()
+    })
+    photo.addEventListener('error', () => {
+      if (load !== this.#loads || this.#photo !== photo) return
+      this.#loading = 0
+      this.#showEmpty(empty)
+    })
+    delete this.#sheet.dataset.notice
+    this.#sheet.replaceChildren(photo)
+    photo.src = src
   }
 
   /** @param {string} pageId @returns {boolean} whether the page's drawing is kept: a fixed page, read rather than mirrored */
@@ -608,7 +668,7 @@ export class InkSheet {
   }
 
   /** @returns {number} the SVG's laid-out width in CSS pixels; 0 while it is not laid out */
-  get laidOutWidth() { return this.#svg ? this.#svg.getBoundingClientRect().width : 0 }
+  get laidOutWidth() { const figure = this.#figure; return figure ? figure.getBoundingClientRect().width : 0 }
 
   /** @param {number} x @param {number} y client pixels @returns {{x: number, y: number}|null} page units */
   planeAt(x, y) {
@@ -637,7 +697,8 @@ export class InkSheet {
    *  out); 0 while no page is drawn */
   get percent() {
     if (this.#plane) return this.zoomPercent
-    return this.#svg ? Math.round(this.#percent(this.#svg)) : 0
+    const figure = this.#figure
+    return figure ? Math.round(this.#percent(figure)) : 0
   }
 
   #tellZoom() {
@@ -744,6 +805,8 @@ export class InkSheet {
     this.#layers = null
     this.#drawn = null
     this.#svg = null
+    this.#photo = null
+    this.#photoAspect = 0
     this.#background = null
     this.#plane = null
     this.#strokes = new Map()
@@ -1180,15 +1243,15 @@ export class InkSheet {
 
   #applyScale() {
     this.#surround.dataset.scale = String(this.#scale)
-    const aspect = this.#plane ? this.#plane.shape : Number(this.#note.pageAspect)
+    const aspect = this.#plane ? this.#plane.shape : this.#photo ? this.#photoAspect : Number(this.#note.pageAspect)
     if (this.#plane) this.#surround.dataset.bounds = 'unbounded'
     else delete this.#surround.dataset.bounds
     if (aspect > 0) this.#sheet.style.setProperty('--ink-aspect', String(aspect))
     else this.#sheet.style.removeProperty('--ink-aspect')
-    const svg = this.#svg
+    const svg = this.#figure
     if (!svg) return
     const scale = this.#scale
-    svg.style.width = this.#plane || typeof scale !== 'number' ? '100%' : `${Number(svg.getAttribute('width')) * scale / 100}px`
+    svg.style.width = this.#plane || typeof scale !== 'number' ? '100%' : `${this.#naturalWidth(svg) * scale / 100}px`
   }
 
   #onScroll = () => {

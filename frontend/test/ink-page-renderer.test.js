@@ -64,7 +64,20 @@ function parts(dom) {
     active: () => q('.sieve-block__toggle-btn--active').dataset.value,
     expandButton: () => q('.sieve-block__expand-btn'),
     undrawn: () => q('.ink-page-block__undrawn'),
+    photo: () => /** @type {HTMLImageElement} */ (q('.ink-page__photo')),
+    surround: () => q('.ink-page__surround'),
   }
+}
+
+/** Loads the image a page made from an image draws on its sheet, as a browser would, at its natural
+ *  `width` by `height`, laid out at `shown` CSS pixels wide. @param {HTMLElement} dom
+ *  @param {number} width @param {number} height @param {number} [shown] */
+function loadPhoto(dom, width, height, shown = width) {
+  const photo = parts(dom).photo()
+  Object.defineProperty(photo, 'naturalWidth', { value: width, configurable: true })
+  Object.defineProperty(photo, 'naturalHeight', { value: height, configurable: true })
+  photo.getBoundingClientRect = () => /** @type {DOMRect} */ ({ left: 100, top: 50, width: shown, height: shown * height / width, right: 100 + shown, bottom: 50 + shown * height / width, x: 100, y: 50 })
+  photo.dispatchEvent(new Event('load'))
 }
 
 /** Presses `button` as a pointer does. @param {HTMLElement} button */
@@ -109,12 +122,23 @@ describe('InkPageRenderer', () => {
     expect([m.ink().hidden, m.transcript().hidden]).toEqual([false, true])
   })
 
-  it.each([
-    ['with no origin, handed the port, asks it for nothing', {}, true],
-    ['with an origin, handed no port', { origin: originOf(DOC, PAGE) }, false],
-  ])('a page %s shows its image through an update', (_name, attrs, handed) => {
+  it('a page with no origin, handed the port, draws its image on its own sheet through an update, and asks the port for nothing', () => {
     const inkPages = { page: vi.fn() }
-    const m = mount(page(attrs), { mode: M.INK, inkPages: handed ? inkPages : null })
+    const m = mount(page(), { mode: M.INK, inkPages })
+    const photo = m.photo()
+    expect([photo.getAttribute('src'), m.image(), m.renderer.inkDrawn]).toEqual([documentAssetUrl(DOC, `sieve://${DOC}/page-${PAGE}.png`), null, false])
+    loadPhoto(m.dom, 600, 800)
+    m.renderer.update(page(TRANSCRIBED))
+    m.renderer.setMode(M.INK)
+    expect([m.photo(), m.renderer.inkDrawn, m.surround().contains(photo)]).toEqual([photo, true, true])
+    expect(inkPages.page).not.toHaveBeenCalled()
+    expect(m.provider.subscribeFeed).not.toHaveBeenCalled()
+  })
+
+  it('a page with an origin, handed no port, shows its image through an update', () => {
+    const attrs = { origin: originOf(DOC, PAGE) }
+    const inkPages = { page: vi.fn() }
+    const m = mount(page(attrs), { mode: M.INK, inkPages: null })
     expect(m.image().hidden).toBe(false)
     expect(m.image().getAttribute('src')).toBe(documentAssetUrl(DOC, `sieve://${DOC}/page-${PAGE}.png`))
     m.renderer.update(page({ ...attrs, ...TRANSCRIBED }))
@@ -267,8 +291,8 @@ describe('InkPageRenderer', () => {
 
   it('says a page with no image and no ink has not been drawn', () => {
     const m = mount(page({ image: '' }))
-    expect([m.undrawn().hidden, m.undrawn().textContent, m.image().hidden]).toEqual([false, W.UNDRAWN, true])
-    expect(mount(page()).undrawn().hidden).toBe(true)
+    expect([m.dom.querySelector('.ink-page__empty')?.textContent, m.photo()]).toEqual([W.UNDRAWN, null])
+    expect(mount(page()).dom.querySelector('.ink-page__empty')).toBeNull()
   })
 
   it.each([
@@ -578,9 +602,37 @@ describe('InkPageRenderer', () => {
       expect(seen).toEqual(['Ideas · Page 1 of 1', 'Kitchen notes · Page 1 of 1', 'Kitchen notes · Page 2 of 2', 'Kitchen notes · Tiles · 1 / 1', 'Kitchen notes · Tiles · 1 / 1'])
     })
 
-    it('offers no zoom on a page with only its image, and expands that', async () => {
+    it('zooms a page made from an image as a fixed page once it has loaded, capped at its own aspect, moves it with Ctrl held, remembers its view, and expands its image', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       const m = mount(page(), { mode: M.INK })
       expect([zoomControls(m.dom), !!m.expandButton()]).toEqual([[], true])
+      loadPhoto(m.dom, 600, 800)
+      const sheet = /** @type {HTMLElement} */ (m.dom.querySelector('.ink-page__sheet'))
+      expect([zoomControls(m.dom), sheet.style.getPropertyValue('--ink-aspect'), m.surround().dataset.scale])
+        .toEqual([[['−', false, false], ['100%', false, false], ['+', false, false], ['Fit', true, false]], '0.75', 'fit'])
+      pressControl(m.dom, W.ZOOM_IN)
+      expect([m.renderer.scale, m.photo().style.width, zoomControls(m.dom)[1].slice(0, 2)]).toEqual([150, '900px', ['150%', false]])
+      for (let i = 0; i < 3; i++) wheel(m.dom, { deltaY: -50, ctrlKey: true, clientX: 400, clientY: 300 })
+      vi.advanceTimersByTime(400)
+      const surround = m.surround()
+      for (const [name, value] of Object.entries({ scrollWidth: 1200, clientWidth: 600, scrollHeight: 1600, clientHeight: 500 })) {
+        Object.defineProperty(surround, name, { value, configurable: true })
+      }
+      drag(m.dom, [[400, 400], [380, 390]])
+      expect([surround.scrollLeft, surround.scrollTop]).toEqual([0, 0])
+      drag(m.dom, [[400, 400], [380, 390]], { ctrlKey: true })
+      expect([surround.scrollLeft, surround.scrollTop]).toEqual([20, 10])
+      expect(m.provider.requestSetBlock.mock.calls.map(([id, patch]) => [id, patch.view])).toEqual([
+        [PAGE, { mode: M.INK, scale: 150 }],
+        [PAGE, { mode: M.INK, scale: 200 }],
+        [PAGE, { mode: M.INK, scale: 200, scroll: { x: 0.0333, y: 0.0091 } }],
+      ])
+      press(m.expandButton())
+      expect(/** @type {HTMLImageElement} */ (document.querySelector('.media-lightbox__content img')).getAttribute('src')).toBe(m.photo().getAttribute('src'))
+      closeLightbox()
+      const again = mount(page({ view: { scale: 150 } }), { mode: M.INK })
+      loadPhoto(again.dom, 600, 800)
+      expect([again.renderer.scale, again.photo().style.width]).toEqual([150, '900px'])
     })
 
     it('expands to a copy of its drawing while its ink is drawn, leaving the sheet as it is', async () => {

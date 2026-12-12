@@ -239,7 +239,7 @@ describe('the kinds that honour it', () => {
       const press = (/** @type {Element|null} */ el) => el?.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }))
       expect(Array.from(column.children).map((c) => c.getAttribute('data-kind'))).toEqual(['prose', 'ink-page', 'diagram'])
       expect(page.querySelector('[data-ink-action="transcribe"]')?.hasAttribute('hidden')).toBe(true)
-      expect(/** @type {HTMLImageElement} */ (page.querySelector('.ink-page-block__image')).getAttribute('src')).toBe(documentAssetUrl(container, image))
+      expect(/** @type {HTMLImageElement} */ (page.querySelector('.ink-page__photo')).getAttribute('src')).toBe(documentAssetUrl(container, image))
       expect(fetched.mock.calls.map((c) => /** @type {any[]} */ (c)[0])).toEqual([documentAssetUrl(container, svg)])
       const transcript = /** @type {HTMLElement} */ (page.querySelector('.ink-transcript'))
       expect([transcript.hidden, views[1].renderer?.copyText()]).toEqual([false, 'Buy milk\n\n```plantuml\nA -> B\n```'])
