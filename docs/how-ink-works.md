@@ -316,14 +316,16 @@ Notebooks list. Its key is its image's absolute address. Its job (`PageTranscrip
 step, and lands the transcript as a notebook
 page's job does. Its PlantUML SVGs are kept in the document's assets through `services.AssetService`
 (`PageTranscripts`' `DocumentAssets`), keyed `transcript-{block id}-{8 hex of sha256 of the image
-address}-{diagram id}.svg`; its `Settled` reads the document as it is now and, only while it still holds
-the page as an `ink-page` whose `transcript_key` is the job's key, deletes the ones the page held before
-that no block of the document holds now, so a page deleted (and perhaps undone) while it was transcribed
-keeps its SVGs. A pasted copy of the page names none of them: its diagrams are copied as themselves and
+address}-{diagram id}.svg`; its `Settled` runs only once the transcript has landed on the page, and
+deletes the ones the page held before that no block of the document holds now, read as the document is
+then, so a page deleted (and perhaps undone) while it was transcribed keeps its SVGs: its result lands
+nowhere and nothing settles. A pasted copy of the page names none of them: its diagrams are copied as themselves and
 drawn again into their own assets. **Convert to Image** (`SmartImageProcessor`) gives `src` as the
-image's absolute address and drops the transcript. A job result for a block that was turned into
+image's absolute address and drops the transcript. The page converts whole: its node view declares
+`convertsWhole`, so a right-click anywhere in it, on its photo or on a diagram of its transcript,
+offers conversions read from its `sieve/ink-page` view alone, and never one of what it draws. A job result for a block that was turned into
 another kind while the job ran lands nowhere (`LiveBlocks.PatchBlock` refuses a patch naming a kind
-the block is no longer), so a describe result never lands on the page and a transcript never on the
+the block is no longer, its check, merge and drops under one lock), so a describe result never lands on the page and a transcript never on the
 image. It never
 touches `NotebookService`, `PageLogs` or the `PageImager`. A page in a document with no `image` has a
 job that changes nothing and fails with `This page has no image, so there is nothing to transcribe it

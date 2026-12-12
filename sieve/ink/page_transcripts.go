@@ -379,9 +379,9 @@ func (r *PageTranscripts) transcribe(uuid string, page link.ID) (pageTranscript,
 // imageJob is the transcription of page, a page made from an image held in container uuid, a container
 // that is no notebook, as the page's job. The page's key is its image's absolute address. Its Work
 // transcribes the image, whatever transcript the page holds; its Apply lands the
-// transcript as the notebook page's job does; its Settled, when the container still holds the page
-// transcribed of that image (keptInDocument), deletes from the container's assets each transcript SVG
-// the page held before that no block of the container holds now. It touches nothing of a notebook. A page
+// transcript as the notebook page's job does; its Settled, which runs only once that transcript has
+// landed on the page, deletes from the container's assets each transcript SVG the page held before that
+// no block of the container holds now (heldInDocument). It touches nothing of a notebook. A page
 // with no image, or one whose image is no address, has a job that changes nothing and fails with
 // TranscriptNothingToRead.
 func (r *PageTranscripts) imageJob(uuid string, page domain.SieveBlock) *block.ProcessorJob {
@@ -422,7 +422,7 @@ func (r *PageTranscripts) imageJob(uuid string, page domain.SieveBlock) *block.P
 			delete(blk.Attrs, "error")
 		},
 		Settled: func() {
-			kept, ok := r.keptInDocument(uuid, page.ID, key)
+			kept, ok := r.heldInDocument(uuid)
 			if !ok {
 				return
 			}
@@ -435,17 +435,11 @@ func (r *PageTranscripts) imageJob(uuid string, page domain.SieveBlock) *block.P
 	}
 }
 
-// keptInDocument is every asset of container uuid that its blocks hold now, read as the container holds
-// them, when it still holds the page block page as an ink-page whose transcript is of key; false
-// otherwise: a page deleted, turned into another kind or transcribed of another image since has
-// nothing of this transcript to drop. An asset any block of the container holds is kept.
-func (r *PageTranscripts) keptInDocument(uuid, page, key string) ([]string, bool) {
+// heldInDocument is every asset of container uuid that its blocks hold now, read as the container holds
+// them, and false when the container cannot be read.
+func (r *PageTranscripts) heldInDocument(uuid string) ([]string, bool) {
 	blocks, err := r.jobs.Blocks(uuid)
 	if err != nil {
-		return nil, false
-	}
-	now, _ := block.GlobalRegistry().Find(blocks, page)
-	if now == nil || now.Kind != KindInkPage || now.StringAttr(AttrTranscriptKey) != key {
 		return nil, false
 	}
 	self := domain.NewContainerAddress(uuid)
