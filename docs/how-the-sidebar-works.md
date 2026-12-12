@@ -113,7 +113,7 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   and a count.
 - Expanded: every buffer, open in a tab or not. Each row is a NOTE row to `context-menu.js`
   (`data-ctx-type="note"`) and is not draggable.
-- Its list is a listing, not a search: `DocumentService.Buffers`, oldest created first, so a row
+- Its list is a listing, not a search: `DocumentService.Buffers`, oldest created first (one with no created time last), so a row
   does not move when its buffer is edited and a change to search ranking never moves it. Data:
   `buffersSidebarView.show` in
   `requesthandlers/sidebar_handler.go`; a row's intent is read from its open tab.

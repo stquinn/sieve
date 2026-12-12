@@ -6,10 +6,10 @@ import (
 	"maps"
 	"path"
 	"path/filepath"
-	"slices"
 	"sieve/ident"
 	"sieve/sieve/domain"
 	"sieve/store"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -494,7 +494,8 @@ func (ds *DocumentService) List() ([]NoteEntry, error) {
 
 // Buffers is every buffer the working copy holds, oldest created first; a tie
 // on the created time, which the store keeps to the second, falls to the
-// lesser uuid, minted earlier. A buffer with no uuid is left out. No body is
+// lesser uuid, minted earlier. A buffer with no created time is last, after
+// every buffer that has one. A buffer with no uuid is left out. No body is
 // parsed.
 func (ds *DocumentService) Buffers() ([]domain.Document, error) {
 	storables, err := ds.store.List(domain.WorkingCopy, "")
@@ -511,7 +512,14 @@ func (ds *DocumentService) Buffers() ([]domain.Document, error) {
 		}
 	}
 	slices.SortStableFunc(out, func(a, b domain.Document) int {
-		if c := a.Meta().Created().Compare(b.Meta().Created()); c != 0 {
+		ac, bc := a.Meta().Created(), b.Meta().Created()
+		if ac.IsZero() != bc.IsZero() {
+			if ac.IsZero() {
+				return 1
+			}
+			return -1
+		}
+		if c := ac.Compare(bc); c != 0 {
 			return c
 		}
 		return strings.Compare(a.UUID(), b.UUID())

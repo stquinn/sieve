@@ -3,6 +3,7 @@ package services_test
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -428,6 +429,58 @@ func TestChatService_SearchOpensABodyOnlyForContent(t *testing.T) {
 			}
 			if len(hits) != tc.hits || format.decoded != tc.decoded {
 				t.Errorf("Search gave %d hits and read %d bodies, want %d hits and %d bodies", len(hits), format.decoded, tc.hits, tc.decoded)
+			}
+		})
+	}
+}
+
+// Recent lists every chat most recently modified first, whatever order their
+// uuids were minted in: a tie on the modified time falls to the greater uuid,
+// and a chat with no modified time is last.
+func TestChatService_RecentIsNewestModifiedFirst(t *testing.T) {
+	const early, mid, late = "2026-01-01T09:00:00", "2026-01-01T10:00:00", "2026-01-01T11:00:00"
+	for _, tc := range []struct {
+		name     string
+		modified []string // the modified time given to each chat, in the order their uuids were minted
+		want     []int
+	}{
+		{"modified disagrees with minted", []string{late, mid, early}, []int{0, 1, 2}},
+		{"a tie falls to the greater uuid", []string{mid, late, mid}, []int{1, 2, 0}},
+		{"no modified time is last", []string{early, "", late}, []int{2, 0, 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chats, st := newTestChats(t)
+			var uuids []string
+			for i, modified := range tc.modified {
+				c, err := chats.Create(fmt.Sprintf("Chat %d", i))
+				if err != nil {
+					t.Fatalf("Create: %v", err)
+				}
+				uuids = append(uuids, c.UUID())
+				ms := c.Storable()
+				meta := maps.Clone(ms.Meta())
+				meta["modified"] = modified
+				ms.SetMeta(meta)
+				if _, err := st.SaveMeta(ms); err != nil {
+					t.Fatalf("SaveMeta: %v", err)
+				}
+			}
+			if !slices.IsSorted(uuids) {
+				t.Fatalf("uuids minted out of order: %v", uuids)
+			}
+			recent, err := chats.Recent()
+			if err != nil {
+				t.Fatalf("Recent: %v", err)
+			}
+			var got, want []string
+			for _, c := range recent {
+				got = append(got, c.UUID())
+			}
+			for _, i := range tc.want {
+				want = append(want, uuids[i])
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("Recent = %v, want %v", got, want)
 			}
 		})
 	}

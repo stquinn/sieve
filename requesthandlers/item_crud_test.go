@@ -1128,8 +1128,8 @@ func TestTabStrip_NotebookTabsCarryTheirOwnMenus(t *testing.T) {
 
 // The Chats item is the tree's, in a mount of its own that refreshes on the chats invalidation,
 // which is also where the item is served, and is there while no chat is. It is a row that expands
-// as a folder does, remembered; expanded it lists every chat by its name, newest first, from the
-// one search, marks the open tab's, and says at each row's right when its chat last changed.
+// as a folder does, remembered; expanded it lists every chat by its name, newest first, through
+// ChatService.Recent, marks the open tab's, and says at each row's right when its chat last changed.
 func TestChatsSidebar_IsAnItemOfTheTreeAndListsEveryChatNewestFirst(t *testing.T) {
 	srv, sp := newItemServer(t)
 	get := func(path string) string {

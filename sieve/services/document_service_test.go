@@ -3,6 +3,7 @@ package services
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -677,6 +678,67 @@ func TestDocumentService_RefusesABlockInEveryCategory(t *testing.T) {
 			}
 			if got := buffer.Meta().DisplayName(); got != "Untitled 1" {
 				t.Errorf("new buffer named %q; a block's name must not advance the counter", got)
+			}
+		})
+	}
+}
+
+// Buffers lists every buffer oldest created first, whatever order their uuids
+// were minted in: a tie on the created time falls to the lesser uuid, a buffer
+// with no created time is last, and one with no uuid is left out.
+func TestDocumentService_BuffersAreOldestCreatedFirst(t *testing.T) {
+	const early, mid, late = "2026-01-01T09:00:00", "2026-01-01T10:00:00", "2026-01-01T11:00:00"
+	for _, tc := range []struct {
+		name    string
+		created []string // the created time given to each buffer, in the order their uuids were minted
+		noUUID  int      // the buffer whose uuid is taken from its .meta; -1 for none
+		want    []int
+	}{
+		{"created disagrees with minted", []string{late, mid, early}, -1, []int{2, 1, 0}},
+		{"a tie falls to the lesser uuid", []string{mid, early, mid}, -1, []int{1, 0, 2}},
+		{"no created time is last", []string{"", late, early}, -1, []int{2, 1, 0}},
+		{"no uuid is left out", []string{late, mid, early}, 1, []int{2, 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ds, fs := newTestDocumentService(t)
+			var uuids []string
+			for i, created := range tc.created {
+				doc, err := ds.New()
+				if err != nil {
+					t.Fatalf("New: %v", err)
+				}
+				uuids = append(uuids, doc.UUID())
+				s, err := fs.Load(domain.WorkingCopy, doc.UUID())
+				if err != nil {
+					t.Fatalf("Load: %v", err)
+				}
+				ms := s.(store.MetaStorable)
+				meta := maps.Clone(ms.Meta())
+				meta["created"] = created
+				if i == tc.noUUID {
+					delete(meta, "uuid")
+				}
+				ms.SetMeta(meta)
+				if _, err := fs.SaveMeta(ms); err != nil {
+					t.Fatalf("SaveMeta: %v", err)
+				}
+			}
+			if !slices.IsSorted(uuids) {
+				t.Fatalf("uuids minted out of order: %v", uuids)
+			}
+			buffers, err := ds.Buffers()
+			if err != nil {
+				t.Fatalf("Buffers: %v", err)
+			}
+			var got, want []string
+			for _, b := range buffers {
+				got = append(got, b.UUID())
+			}
+			for _, i := range tc.want {
+				want = append(want, uuids[i])
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("Buffers = %v, want %v", got, want)
 			}
 		})
 	}
