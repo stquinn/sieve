@@ -392,6 +392,8 @@ func TestInkPageKind_AnImageIsTurnedIntoAPage(t *testing.T) {
 		{"an image of another document", view(block.KindSmartImage, map[string]interface{}{"src": "sieve://0198c1a0-0001-7000-8000-0000000000b2/a.png"}),
 			"sieve://0198c1a0-0001-7000-8000-0000000000b2/a.png"},
 		{"a legacy relative src", view(block.KindSmartImage, map[string]interface{}{"src": "/whiteboard.jpg"}), "sieve://" + doc + "/whiteboard.jpg"},
+		{"a read-only image", block.ContentEntry{MIMEType: "sieve/" + block.KindSmartImage,
+			Content: `{"src":"sieve://` + doc + `/whiteboard.jpg"}`, Context: map[string]interface{}{"readOnly": true}}, ""},
 		{"an image with no src", view(block.KindSmartImage, map[string]interface{}{"src": " "}), ""},
 		{"a diagram", view(block.KindDiagram, map[string]interface{}{"src": "sieve://" + doc + "/d.svg"}), ""},
 		{"text", block.ContentEntry{MIMEType: "text/plain", Content: "sieve://" + doc + "/whiteboard.jpg"}, ""},

@@ -194,13 +194,17 @@ func (k InkPageKind) MarkdownRepresentation(b domain.SieveBlock, uuid string) st
 }
 
 // IsSupportedContent offers a paste of a page's own view (sieve/ink-page), and a transform of a smart
-// image's view that names its image (imageOf), which turns the image into a page made from it. Nothing
+// image's view that names its image (imageOf) and may be converted (block.ContentEntries.Convertible),
+// which turns the image into a page made from it. Nothing
 // else is offered: a notebook's page is made by its notebook.
 func (k InkPageKind) IsSupportedContent(entries []block.ContentEntry) block.SupportedActions {
 	for _, e := range entries {
 		if e.IsSieveType(k) {
 			return block.SupportedActions{Kind: KindInkPage, Actions: []block.Action{block.ActionPaste}}
 		}
+	}
+	if !block.ContentEntries(entries).Convertible() {
+		return block.SupportedActions{Kind: KindInkPage}
 	}
 	for _, e := range entries {
 		if _, ok := k.imageOf(e); ok {
@@ -214,12 +218,16 @@ func (k InkPageKind) IsSupportedContent(entries []block.ContentEntry) block.Supp
 // transcript's elements each built as a copy of itself in container uuid
 // (ContentEntry.AsAttrsForNewBlock); or, for a smart image's view, a page made from its image, its
 // image the smart image's src as an absolute address read against uuid, with no transcript and no
-// transcript key, PENDING so that its job transcribes it. Nil for entries holding neither.
+// transcript key, PENDING so that its job transcribes it, when the view may be converted. Nil for entries
+// holding neither.
 func (k InkPageKind) Transform(entries []block.ContentEntry, uuid string, _ string, _ block.Action) map[string]interface{} {
 	for _, e := range entries {
 		if e.IsSieveType(k) {
 			return e.AsAttrsForNewBlock(k, uuid)
 		}
+	}
+	if !block.ContentEntries(entries).Convertible() {
+		return nil
 	}
 	for _, e := range entries {
 		src, ok := k.imageOf(e)

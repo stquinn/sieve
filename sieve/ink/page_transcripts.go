@@ -309,9 +309,11 @@ type pageTranscript struct {
 // on the page at the key it was drawn at, COMPLETE; once that, or the failure, is written, its
 // Settled deletes the SVGs the page held before and holds no longer and sets the page due again
 // (InkPageKind.MarkDue) when it was written on while it was transcribed. A page in a container that
-// holds no notebook is transcribed from its image (imageJob).
+// holds no notebook and names no origin is transcribed from its image (imageJob); one naming an origin is
+// a notebook's page, whatever a failed load of its notebook said.
 func (r *PageTranscripts) job(uuid string, page domain.SieveBlock) *block.ProcessorJob {
-	if _, err := r.notes.notebooks.Load(uuid); errors.Is(err, domain.ErrNotNotebook) {
+	_, err := r.notes.notebooks.Load(uuid)
+	if errors.Is(err, domain.ErrNotNotebook) && strings.TrimSpace(page.StringAttr(AttrPageOrigin)) == "" {
 		return r.imageJob(uuid, page)
 	}
 	id, err := link.ParseID(page.ID)
