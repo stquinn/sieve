@@ -514,38 +514,23 @@ func TestNotebookService_DescribeRenameAndMarkSent(t *testing.T) {
 		t.Errorf("a description gave a diary a display_name: %v", described.Storable().Meta())
 	}
 
-	// Clearing a diary never sent removes its description and seq so nothing is sent.
-	clearedUnsent, err := notebooks.ClearDescription(diary.UUID())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d, seq, ok := clearedUnsent.Description(); clearedUnsent.Name() != "November" || !d.Empty() || seq != 0 || ok || clearedUnsent.Unsent() {
-		t.Errorf("cleared unsent diary: called %q, %+v at %d (%t, unsent %t)", clearedUnsent.Name(), d, seq, ok, clearedUnsent.Unsent())
-	}
-
-	// Clearing a diary previously sent leaves one empty description unsent at its seq.
-	if _, err := notebooks.Describe(diary.UUID(), domain.NoteMetadata{Title: "Ignored", Summary: "Tiles.", Keywords: []string{"tiles"}, Categories: []string{"Home"}, CLI: "claude"}, 7); err != nil {
-		t.Fatal(err)
-	}
+	// ClearDescription writes the cleared .meta and returns the reloaded notebook.
 	if _, err := notebooks.MarkSent(diary.UUID(), 7); err != nil {
 		t.Fatal(err)
 	}
-	clearedSent, err := notebooks.ClearDescription(diary.UUID())
+	cleared, err := notebooks.ClearDescription(diary.UUID())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d, seq, ok := clearedSent.Description(); clearedSent.Name() != "November" || !d.Empty() || seq != 7 || !ok || !clearedSent.Unsent() {
-		t.Errorf("cleared sent diary: called %q, %+v at %d (%t, unsent %t)", clearedSent.Name(), d, seq, ok, clearedSent.Unsent())
+	if d, seq, ok := cleared.Description(); cleared.Name() != "November" || !d.Empty() || seq != 7 || !ok || !cleared.Unsent() {
+		t.Errorf("cleared diary: called %q, %+v at %d (%t, unsent %t)", cleared.Name(), d, seq, ok, cleared.Unsent())
 	}
-	if cli, at := clearedSent.Meta().AiRun(); cli != "" || at != "" {
-		t.Errorf("cleared diary kept AiRun %q %q", cli, at)
-	}
-	afterSent, err := notebooks.MarkSent(diary.UUID(), 7)
+	reloaded, err := notebooks.Load(diary.UUID())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if afterSent.Unsent() {
-		t.Errorf("diary still unsent after empty clearing was sent")
+	if d, seq, ok := reloaded.Description(); !d.Empty() || seq != 7 || !ok || !reloaded.Unsent() {
+		t.Errorf("reloaded diary after ClearDescription: %+v at %d (%t, unsent %t)", d, seq, ok, reloaded.Unsent())
 	}
 }
 

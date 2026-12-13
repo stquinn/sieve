@@ -66,8 +66,8 @@ const (
 
 // NotebookMeta is a notebook as its .meta alone shows it, read without parsing
 // its content file: its facts (NotebookFacts), what it is called, who named it,
-// its description and how far it has been sent to its tablet. It is read-only:
-// the map is the .meta it was given.
+// its description and how far it has been sent to its tablet. Its readers do
+// not copy the map it was given.
 type NotebookMeta map[string]string
 
 // Name is what the notebook is called wherever it is shown: its display_name when
@@ -152,6 +152,34 @@ func (m NotebookMeta) Unsent() bool {
 	}
 	_, sent := m[MetaKeySentSeq]
 	return !sent || seq > m.SentSeq()
+}
+
+// ClearDescription removes the stored summary, tags, keywords, categories and
+// AI run provenance from m in place, leaving its name untouched. When a
+// description had been sent to the tablet, note_meta_sent_seq is cleared while
+// note_meta_seq stays at least as high as what was sent so one empty META
+// replaces it; otherwise note_meta_seq is removed as well and nothing is sent.
+func (m NotebookMeta) ClearDescription() {
+	if m == nil {
+		return
+	}
+	dm := NewDocumentMeta(m, func(map[string]string) {})
+	dm.SetSummary(nil)
+	dm.SetTags(nil)
+	dm.SetCLI(nil)
+	dm.SetAiLastEvaluated(nil)
+	delete(m, MetaKeyKeywords)
+	delete(m, MetaKeyCategories)
+	if _, sent := m[MetaKeySentSeq]; sent {
+		seq := m.DescribedSeq()
+		if s := m.SentSeq(); s > seq {
+			seq = s
+		}
+		m[MetaKeyDescribed] = strconv.FormatUint(uint64(seq), 10)
+		delete(m, MetaKeySentSeq)
+		return
+	}
+	delete(m, MetaKeyDescribed)
 }
 
 // Summary is the description's summary, trimmed; "" when there is none.
