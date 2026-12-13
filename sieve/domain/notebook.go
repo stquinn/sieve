@@ -403,8 +403,14 @@ func (n *Notebook) FactsSet() map[string]string { return maps.Clone(n.set) }
 func (n *Notebook) Name() string { return NotebookMeta(n.meta).Called() }
 
 // AIAbilities are the ability words of what an AI can do with a notebook:
-// transcribe its pages, and name and summarise it.
-func (n *Notebook) AIAbilities() []string { return []string{AbilityTranscribe, AbilityDescribe} }
+// transcribe its pages, and — for a notebook that is not a diary chunk — name
+// and summarise it.
+func (n *Notebook) AIAbilities() []string {
+	if NotebookMeta(n.meta).Diary() {
+		return []string{AbilityTranscribe}
+	}
+	return []string{AbilityTranscribe, AbilityDescribe}
+}
 
 // Summary is its description's summary (NotebookMeta.Summary).
 func (n *Notebook) Summary() string { return NotebookMeta(n.meta).Summary() }

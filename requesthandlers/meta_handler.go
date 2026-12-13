@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -417,7 +418,7 @@ func (h *MetaHandler) notebookView(uuid string) *metaContainerView {
 			{"Described as of", describedAs},
 		},
 	}
-	if !note.DiaryChunk() {
+	if slices.Contains(note.Abilities, domain.AbilityDescribe) {
 		v.NameNow = metaNameNow{Label: "Refresh name and summary", URL: "/api/ink/notes/" + uuid + "/describe",
 			Failure: "Could not name this notebook"}
 	}

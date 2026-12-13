@@ -163,6 +163,26 @@ func TestNotebookMeta_Renamable(t *testing.T) {
 	}
 }
 
+// An AI can transcribe and describe an ordinary notebook, and only transcribe a diary chunk.
+func TestNotebook_AIAbilities(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		meta NotebookMeta
+		want []string
+	}{
+		{"no .meta", nil, []string{AbilityTranscribe, AbilityDescribe}},
+		{"a tablet title", NotebookMeta{"note_title": "Ideas"}, []string{AbilityTranscribe, AbilityDescribe}},
+		{"a diary chunk", NotebookMeta{"note_type": "diary"}, []string{AbilityTranscribe}},
+		{"a diary chunk with a title", NotebookMeta{"note_type": "diary", "note_title": "November"}, []string{AbilityTranscribe}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := NewNotebook(nil, tc.meta, nil).AIAbilities(); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("AIAbilities = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // A title from the tablet that is not blank, differs from the one held and which the facts mark
 // as a person's takes the name back from a person; the same title again, a blank one, one not
 // marked in the facts and facts of no title do not. The facts are laid over the .meta in every

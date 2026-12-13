@@ -481,6 +481,8 @@ type NotebookMeta struct {
 	// WrittenAt is when, by the tablet's clock, the newest stroke ever put in the note was begun, one
 	// since erased included; zero for a note never written on.
 	WrittenAt time.Time
+	// Abilities are the notebook's AI ability words (domain.Notebook.AIAbilities).
+	Abilities []string
 }
 
 // Notebook is notebook uuid as the Meta panel shows it. A uuid that names no notebook is
@@ -504,7 +506,7 @@ func (s *InkService) Notebook(uuid string) (NotebookMeta, error) {
 		}
 	}
 	note.Name = meta.Titled(note.Title).Name()
-	out := NotebookMeta{SyncedNote: note}
+	out := NotebookMeta{SyncedNote: note, Abilities: nb.AIAbilities()}
 	if log, err := s.noteLog(uuid); err == nil && !note.Created.IsZero() {
 		if start, ok := link.NewestStart(log); ok {
 			out.WrittenAt = note.Created.Add(time.Duration(start) * time.Millisecond)
