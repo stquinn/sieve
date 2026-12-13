@@ -3,6 +3,8 @@ package ink
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,17 +43,31 @@ type PageJobs interface {
 	// RecoverJobs runs again the job of every block of container uuid left DISPATCHED with no run
 	// behind it.
 	RecoverJobs(uuid string)
+	// Blocks returns container uuid's current blocks, as copies.
+	Blocks(uuid string) ([]domain.SieveBlock, error)
 }
 
 // TranscriptNoDrawer is what the transcriber is told when a page could not be transcribed because nothing
 // connected could draw it.
 const TranscriptNoDrawer = "Nothing is open that can draw this page. Open Sieve's window and transcribe it again."
 
-// TranscriptNotInNotebook is what the transcriber is told when a page that is in no notebook is asked to be
-// transcribed: only a notebook's pages can be.
-const TranscriptNotInNotebook = "This page is not in a notebook, and only a notebook's pages can be transcribed."
+// TranscriptNothingToRead is what the transcriber is told when a page held in a document with no image
+// is asked to be transcribed: it has nothing to be read from.
+const TranscriptNothingToRead = "This page has no image, so there is nothing to transcribe it from."
 
-// PageTranscripts is the transcription of synced notes' pages. A page's transcription is the
+// DocumentAssets keeps and deletes the assets of a container that is no notebook. services.AssetService
+// implements it.
+type DocumentAssets interface {
+	Save(ownerUUID, assetKey string, data []byte) (*domain.ImageAsset, error)
+	Delete(ownerUUID, filename string) error
+}
+
+// PageTranscripts is the transcription of pages: a page of a notebook, and a page made from an image held
+// in a document. A page is held in its notebook, or in a document as a copy of a notebook's page (whose job
+// is its notebook's, InkPageKind.Copied) or as a page made from an image, which names an image and no
+// origin and is transcribed from that image where it is held (imageJob).
+//
+// A notebook's page: A page's transcription is the
 // page's job: job describes it for InkPageKind, and the job framework claims, runs, applies and
 // reports it, writing the page through NotebookService, so a page's status is its job status
 // (InkPageKind). The job draws the page's image, has the transcriber transcribe it and makes its parts
@@ -72,14 +88,17 @@ type PageTranscripts struct {
 	drawer      DiagramDrawer
 	codec       *block.DocumentCodec
 	jobs        PageJobs
+	assets      DocumentAssets
 }
 
 // NewPageTranscripts transcribes notes's pages, drawn by images, transcribed by transcriber, their
-// PlantUML diagrams drawn by drawer, their text parsed by codec, each as its page's job run by jobs.
-// A nil drawer leaves every PlantUML diagram undrawn.
+// PlantUML diagrams drawn by drawer, their text parsed by codec, each as its page's job run by jobs;
+// the SVGs of a page held in a document are kept in assets. A nil drawer leaves every PlantUML diagram
+// undrawn.
 func NewPageTranscripts(notes *InkService, images PageImager, transcriber PageTranscriber, drawer DiagramDrawer,
-	codec *block.DocumentCodec, jobs PageJobs) *PageTranscripts {
-	return &PageTranscripts{notes: notes, images: images, transcriber: transcriber, drawer: drawer, codec: codec, jobs: jobs}
+	codec *block.DocumentCodec, jobs PageJobs, assets DocumentAssets) *PageTranscripts {
+	return &PageTranscripts{notes: notes, images: images, transcriber: transcriber, drawer: drawer, codec: codec, jobs: jobs,
+		assets: assets}
 }
 
 // admit is ErrNoTranscriber while no AI is configured, and otherwise nil.
@@ -90,7 +109,8 @@ func (r *PageTranscripts) admit() error {
 	return nil
 }
 
-// ask asks for page of the Digital Note in container uuid to be transcribed. A page whose
+// ask asks for page of the Digital Note in container uuid to be transcribed without a person asking
+// (NoteSettled, PageViewed); a person's ask runs the page's job (PageJobs.RetryBlockJob). A page whose
 // transcript is of the key it has now runs no job, and is COMPLETE if it is not and is not being
 // transcribed; a page being transcribed starts nothing; any other has its job run
 // (PageJobs.RetryBlockJob). While no AI is configured it is ErrNoTranscriber and nothing is stored
@@ -278,12 +298,10 @@ func (r *PageTranscripts) Copy(uuid string, page link.ID) (string, []domain.Siev
 	return fmt.Sprintf("%s — page %d", r.noteName(uuid), index+1), blocks, nil
 }
 
-// pageTranscript is what a page's job found: the transcript's blocks, of the page at key; or, with
-// current, that the page's transcript is of the key it has now and nothing was transcribed.
+// pageTranscript is what a page's job found: the transcript's blocks, of the page at key.
 type pageTranscript struct {
-	key     string
-	blocks  []domain.SieveBlock
-	current bool
+	key    string
+	blocks []domain.SieveBlock
 }
 
 // job is the transcription of page, a page of the Digital Note in container uuid, as the page's job
@@ -292,14 +310,12 @@ type pageTranscript struct {
 // on the page at the key it was drawn at, COMPLETE; once that, or the failure, is written, its
 // Settled deletes the SVGs the page held before and holds no longer and sets the page due again
 // (InkPageKind.MarkDue) when it was written on while it was transcribed. A page in a container that
-// holds no notebook has a job that changes nothing and fails with TranscriptNotInNotebook.
+// holds no notebook and names no origin is transcribed from its image (imageJob); one naming an origin is
+// a notebook's page, whatever a failed load of its notebook said.
 func (r *PageTranscripts) job(uuid string, page domain.SieveBlock) *block.ProcessorJob {
-	if _, err := r.notes.notebooks.Load(uuid); errors.Is(err, domain.ErrNotNotebook) {
-		return &block.ProcessorJob{
-			Category: block.CategoryAI,
-			Label:    "Transcribing a page",
-			Work:     func() (any, error) { return nil, errors.New(TranscriptNotInNotebook) },
-		}
+	_, err := r.notes.notebooks.Load(uuid)
+	if errors.Is(err, domain.ErrNotNotebook) && strings.TrimSpace(page.StringAttr(AttrPageOrigin)) == "" {
+		return r.imageJob(uuid, page)
 	}
 	id, err := link.ParseID(page.ID)
 	if err != nil {
@@ -326,10 +342,9 @@ func (r *PageTranscripts) job(uuid string, page domain.SieveBlock) *block.Proces
 			return found, nil
 		},
 		Apply: func(result any, blk *domain.SieveBlock) {
-			if found, _ := result.(pageTranscript); !found.current {
-				blk.SetElements(AttrTranscript, domain.Elements(found.blocks))
-				blk.Attrs[AttrTranscriptKey] = found.key
-			}
+			found, _ := result.(pageTranscript)
+			blk.SetElements(AttrTranscript, domain.Elements(found.blocks))
+			blk.Attrs[AttrTranscriptKey] = found.key
 			blk.Attrs["status"] = block.BlockStatusComplete
 			delete(blk.Attrs, "error")
 		},
@@ -337,16 +352,13 @@ func (r *PageTranscripts) job(uuid string, page domain.SieveBlock) *block.Proces
 	}
 }
 
-// transcribe is the work of the job of page of uuid: the page is drawn, transcribed and made blocks.
-// A page whose transcript is of the key it has now is not drawn or transcribed. What it found names
-// the key the page was drawn at, "" when it was not drawn.
+// transcribe is the work of the job of page of uuid: the page is drawn, transcribed and made blocks,
+// whatever transcript it holds, since a job is only run when asked for (ask holds back a page whose
+// transcript is current). What it found names the key the page was drawn at, "" when it was not drawn.
 func (r *PageTranscripts) transcribe(uuid string, page link.ID) (pageTranscript, error) {
-	index, key, err := r.page(uuid, page)
+	index, _, err := r.page(uuid, page)
 	if err != nil {
 		return pageTranscript{}, err
-	}
-	if pg, ok := r.notes.storedPage(uuid, page); ok && r.current(pg, key) {
-		return pageTranscript{key: key, current: true}, nil
 	}
 	if err := r.admit(); err != nil {
 		return pageTranscript{}, err
@@ -360,8 +372,116 @@ func (r *PageTranscripts) transcribe(uuid string, page link.ID) (pageTranscript,
 	if err != nil {
 		return found, err
 	}
-	found.blocks, err = r.blocks(uuid, page, img.Key, transcript)
+	found.blocks, err = r.blocks(uuid, transcript, r.notebookSVGs(uuid, page, img.Key))
 	return found, err
+}
+
+// imageJob is the transcription of page, a page made from an image held in container uuid, a container
+// that is no notebook, as the page's job. The page's key is its image's absolute address. Its Work
+// transcribes the image, whatever transcript the page holds; its Apply lands the
+// transcript as the notebook page's job does; its Settled, which runs only once that transcript has
+// landed on the page, deletes from the container's assets each transcript SVG the page held before that
+// no block of the container holds now (heldInDocument). It touches nothing of a notebook. A page
+// with no image, or one whose image is no address, has a job that changes nothing and fails with
+// TranscriptNothingToRead.
+func (r *PageTranscripts) imageJob(uuid string, page domain.SieveBlock) *block.ProcessorJob {
+	const label = "Transcribing an image"
+	image := strings.TrimSpace(page.StringAttr(AttrPageImage))
+	addr, err := domain.ResolveAssetReference(image, domain.NewContainerAddress(uuid))
+	if image == "" || err != nil || addr.Container == "" {
+		return &block.ProcessorJob{
+			Category: block.CategoryAI,
+			Label:    label,
+			Work:     func() (any, error) { return nil, errors.New(TranscriptNothingToRead) },
+		}
+	}
+	key := addr.String()
+	held := block.GlobalRegistry().HeldAssets(page, domain.NewContainerAddress(uuid))
+	return &block.ProcessorJob{
+		Category: block.CategoryAI,
+		Label:    label,
+		Work: func() (any, error) {
+			if err := r.admit(); err != nil {
+				return nil, err
+			}
+			transcript, err := r.transcriber.TranscribePage(uuid, addr)
+			if err == nil {
+				var blocks []domain.SieveBlock
+				if blocks, err = r.blocks(uuid, transcript, r.documentSVGs(uuid, page.ID, key)); err == nil {
+					return pageTranscript{key: key, blocks: blocks}, nil
+				}
+			}
+			logger.Warn("ink: transcribing an image failed", "container", uuid, "page", page.ID, "err", err.Error())
+			return nil, errors.New(r.failure(err))
+		},
+		Apply: func(result any, blk *domain.SieveBlock) {
+			found, _ := result.(pageTranscript)
+			blk.SetElements(AttrTranscript, domain.Elements(found.blocks))
+			blk.Attrs[AttrTranscriptKey] = found.key
+			blk.Attrs["status"] = block.BlockStatusComplete
+			delete(blk.Attrs, "error")
+		},
+		Settled: func() {
+			kept, ok := r.heldInDocument(uuid)
+			if !ok {
+				return
+			}
+			for _, asset := range r.superseded(page.ID, held, kept) {
+				if err := r.assets.Delete(uuid, asset); err != nil {
+					logger.Warn("ink: removing a superseded transcript's diagram", "container", uuid, "asset", asset, "err", err.Error())
+				}
+			}
+		},
+	}
+}
+
+// heldInDocument is every asset of container uuid that its blocks hold now, read as the container holds
+// them, and false when the container cannot be read.
+func (r *PageTranscripts) heldInDocument(uuid string) ([]string, bool) {
+	blocks, err := r.jobs.Blocks(uuid)
+	if err != nil {
+		return nil, false
+	}
+	self := domain.NewContainerAddress(uuid)
+	var kept []string
+	for _, b := range blocks {
+		kept = append(kept, block.GlobalRegistry().HeldAssets(b, self)...)
+	}
+	return kept, true
+}
+
+// svgKeeper keeps the SVG of the diagram block id of a transcript beside the page, answering the address
+// it is kept at.
+type svgKeeper func(id string, svg []byte) (string, error)
+
+// notebookSVGs keeps each SVG of the transcript of page of the notebook uuid at key in the notebook, as
+// transcript-{page}-{key}-{diagram id}.svg.
+func (r *PageTranscripts) notebookSVGs(uuid string, page link.ID, key string) svgKeeper {
+	return func(id string, svg []byte) (string, error) {
+		nb, err := r.notes.notebooks.Load(uuid)
+		if err != nil {
+			return "", err
+		}
+		asset := r.assetKey(page.String(), key) + "-" + id + ".svg"
+		if _, err := r.notes.notebooks.SaveAsset(nb, asset, svg); err != nil {
+			return "", fmt.Errorf("ink: keeping a diagram of page %s of %s: %w", page, uuid, err)
+		}
+		return domain.NewLeafAddress(uuid, asset).String(), nil
+	}
+}
+
+// documentSVGs keeps each SVG of the transcript of the page block page, held in container uuid, of the
+// image at the address image, in the container's assets, as transcript-{page}-{short hash of image}-{diagram
+// id}.svg.
+func (r *PageTranscripts) documentSVGs(uuid, page, image string) svgKeeper {
+	sum := sha256.Sum256([]byte(image))
+	return func(id string, svg []byte) (string, error) {
+		asset := r.assetKey(page, hex.EncodeToString(sum[:4])) + "-" + id + ".svg"
+		if _, err := r.assets.Save(uuid, asset, svg); err != nil {
+			return "", fmt.Errorf("ink: keeping a diagram of page %s of %s: %w", page, uuid, err)
+		}
+		return domain.NewLeafAddress(uuid, asset).String(), nil
+	}
 }
 
 // settled is what follows the written end of the job on page of uuid, which drew it at drawn and
@@ -381,15 +501,7 @@ func (r *PageTranscripts) settled(uuid string, page link.ID, drawn string, held 
 // dropSuperseded deletes each transcript SVG of page of uuid among held that stored, the page as
 // stored now, holds no longer.
 func (r *PageTranscripts) dropSuperseded(uuid string, page link.ID, held []string, stored domain.SieveBlock) {
-	gone := map[string]bool{}
-	for _, asset := range held {
-		if strings.HasPrefix(asset, r.assetKey(page, "")) {
-			gone[asset] = true
-		}
-	}
-	for _, asset := range block.GlobalRegistry().HeldAssets(stored, domain.NewContainerAddress(uuid)) {
-		delete(gone, asset)
-	}
+	gone := r.superseded(page.String(), held, block.GlobalRegistry().HeldAssets(stored, domain.NewContainerAddress(uuid)))
 	if len(gone) == 0 {
 		return
 	}
@@ -398,11 +510,22 @@ func (r *PageTranscripts) dropSuperseded(uuid string, page link.ID, held []strin
 		logger.Warn("ink: removing a superseded transcript's diagrams", "container", uuid, "err", err.Error())
 		return
 	}
-	for asset := range gone {
+	for _, asset := range gone {
 		if err := r.notes.notebooks.DeleteAsset(nb, asset); err != nil {
 			logger.Warn("ink: removing a superseded transcript's diagram", "container", uuid, "asset", asset, "err", err.Error())
 		}
 	}
+}
+
+// superseded are the transcript SVGs of the page block page among held that kept does not hold.
+func (r *PageTranscripts) superseded(page string, held, kept []string) []string {
+	var gone []string
+	for _, asset := range held {
+		if strings.HasPrefix(asset, r.assetKey(page, "")) && !slices.Contains(kept, asset) {
+			gone = append(gone, asset)
+		}
+	}
+	return gone
 }
 
 // failure is what the transcriber is told of a transcript that ended in err.
@@ -413,16 +536,16 @@ func (r *PageTranscripts) failure(err error) string {
 	return "The page could not be transcribed: " + err.Error()
 }
 
-// blocks are the blocks of transcript, a transcript of page of uuid at key, in its order. A part with
-// nothing in it is left out.
-func (r *PageTranscripts) blocks(uuid string, page link.ID, key string, transcript domain.PageTranscript) ([]domain.SieveBlock, error) {
+// blocks are the blocks of transcript, a transcript of a page of uuid, in its order, each drawn SVG kept
+// by keep. A part with nothing in it is left out.
+func (r *PageTranscripts) blocks(uuid string, transcript domain.PageTranscript, keep svgKeeper) ([]domain.SieveBlock, error) {
 	var out []domain.SieveBlock
 	for _, part := range transcript.Parts {
 		if strings.TrimSpace(part.Type) == domain.TranscriptPartDiagram {
 			if strings.TrimSpace(part.Source) == "" {
 				continue
 			}
-			blk, err := r.diagram(uuid, page, key, part)
+			blk, err := r.diagram(uuid, part, keep)
 			if err != nil {
 				return nil, err
 			}
@@ -441,10 +564,9 @@ func (r *PageTranscripts) blocks(uuid string, page link.ID, key string, transcri
 	return out, nil
 }
 
-// diagram is the diagram block of part, a part of the transcript of page of uuid at key: Mermaid
-// unless part names PlantUML, and a PlantUML diagram drawn and its SVG kept beside the transcript,
-// or marked as not drawn.
-func (r *PageTranscripts) diagram(uuid string, page link.ID, key string, part domain.TranscriptPart) (domain.SieveBlock, error) {
+// diagram is the diagram block of part, a part of the transcript of a page of uuid: Mermaid unless part
+// names PlantUML, and a PlantUML diagram drawn and its SVG kept by keep, or marked as not drawn.
+func (r *PageTranscripts) diagram(uuid string, part domain.TranscriptPart, keep svgKeeper) (domain.SieveBlock, error) {
 	engine := "mermaid"
 	if strings.EqualFold(strings.TrimSpace(part.Language), "plantuml") {
 		engine = "plantuml"
@@ -471,19 +593,15 @@ func (r *PageTranscripts) diagram(uuid string, page link.ID, key string, part do
 	}
 	svg, err := r.drawer.Render(source)
 	if err != nil {
-		logger.Info("ink: a transcript's PlantUML diagram was not drawn", "container", uuid, "page", page.String(), "err", err.Error())
+		logger.Info("ink: a transcript's PlantUML diagram was not drawn", "container", uuid, "err", err.Error())
 		drawn.NotDrawn(&blk, r.notDrawn(err))
 		return blk, nil
 	}
-	nb, err := r.notes.notebooks.Load(uuid)
+	at, err := keep(id, svg)
 	if err != nil {
 		return domain.SieveBlock{}, err
 	}
-	asset := r.assetKey(page, key) + "-" + id + ".svg"
-	if _, err := r.notes.notebooks.SaveAsset(nb, asset, svg); err != nil {
-		return domain.SieveBlock{}, fmt.Errorf("ink: keeping a diagram of page %s of %s: %w", page, uuid, err)
-	}
-	drawn.Drawn(&blk, domain.NewLeafAddress(uuid, asset).String())
+	drawn.Drawn(&blk, at)
 	return blk, nil
 }
 
@@ -519,14 +637,14 @@ func (r *PageTranscripts) noteName(uuid string) string {
 	return UntitledNotebook
 }
 
-// assetKey is the key every SVG of the transcript of page at key begins with; with key "" it is the
-// prefix every one of the page's transcript assets shares, a transcript-{page}-{key}.json of an
-// older Sieve included.
-func (r *PageTranscripts) assetKey(page link.ID, key string) string {
+// assetKey is the key every SVG of the transcript of the page block page at key begins with; with key
+// "" it is the prefix every one of the page's transcript assets shares, a transcript-{page}-{key}.json
+// of an older Sieve included.
+func (r *PageTranscripts) assetKey(page, key string) string {
 	if key == "" {
-		return "transcript-" + page.String() + "-"
+		return "transcript-" + page + "-"
 	}
-	return "transcript-" + page.String() + "-" + key
+	return "transcript-" + page + "-" + key
 }
 
 // ReconcileJob is Reconcile, as a job of ReconcileJobCategory.

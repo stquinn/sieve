@@ -90,6 +90,24 @@ class InkPageNodeView {
 
   nodeConfig = Object.freeze({ atom: true, selectable: true, draggable: false })
 
+  /** The page whole converts from its sieve/ink-page view: its text view is its transcript, which is
+   *  an element's to convert (heldElementAt), never the page's. */
+  convertsWhole = true
+
+  /**
+   * The element of the page's transcript drawn at `target`: its kind and attrs, the DOM drawing it and
+   * its text; null when `target` is on the page's own drawing.
+   * @param {any} node @param {Node|null} target @param {Element} [scope]
+   * @returns {{kind: string, attrs: Record<string, any>, dom: HTMLElement, text: string}|null}
+   */
+  heldElementAt(node, target, scope) {
+    const r = node && node.attrs && this.#live.find(node.attrs.id, scope)
+    const hit = r ? r.transcriptElementAt(target) : null
+    if (!hit) return null
+    return { kind: hit.element.kind, attrs: hit.element.attrs || {}, dom: hit.dom,
+      text: InkPageRenderer.copyTextFor({ transcript: [hit.element] }) }
+  }
+
   /** Every attr a page block holds, so the block read off the node alone (its sieve/ink-page view on the
    *  clipboard) is the page whole. Each default means none: a page with no status has no job. The
    *  transcript is a list of elements, the template and the view maps (InkPageRenderer.PageView), so each
@@ -185,13 +203,14 @@ class InkPageNodeView {
   }
 
   /**
-   * The block menu's item that transcribes the page: offered, worded and done as the page's own Transcribe
-   * (InkPageRenderer.transcribeLabel, retry()), so a page whose notebook speaks for it asks the notebook.
+   * The block menu's item that transcribes the page: offered, worded and done as the page says
+   * (InkPageRenderer.runAgainLabel, retry()), Replay once its transcript is current, so a page whose
+   * notebook speaks for it asks the notebook.
    * @param {any} node @param {Element} [scope] @returns {{label: string, act: () => void}|null}
    */
   retryItem(node, scope) {
     const r = node && node.attrs && this.#live.find(node.attrs.id, scope)
-    const label = r ? r.transcribeLabel : ''
+    const label = r ? r.runAgainLabel : ''
     return r && label ? { label, act: () => r.retry() } : null
   }
 

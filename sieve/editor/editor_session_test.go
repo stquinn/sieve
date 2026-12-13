@@ -506,16 +506,19 @@ func TestNotebookSession_AStuckPageIsRecovered(t *testing.T) {
 	}
 }
 
-// What an AI can do with a notebook is the notebook's AI ability words while an AI is configured
-// when it opens, and nothing otherwise; a document open beside it has none either way.
+// What an AI can do with a notebook, or with a document open beside it, is its AI ability words while
+// an AI is configured when it opens, and nothing otherwise: a document's is to transcribe its pages made
+// from an image.
 func TestNotebookSession_OffersItsAIAbilitiesWhileAnAIIsConfigured(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		tier domain.Tier
-		want map[string]bool
+		name    string
+		tier    domain.Tier
+		want    map[string]bool
+		wantDoc map[string]bool
 	}{
-		{"with an AI", domain.TierSmart, map[string]bool{domain.AbilityTranscribe: true, domain.AbilityDescribe: true}},
-		{"without one", domain.TierDumb, nil},
+		{"with an AI", domain.TierSmart, map[string]bool{domain.AbilityTranscribe: true, domain.AbilityDescribe: true},
+			map[string]bool{domain.AbilityTranscribe: true}},
+		{"without one", domain.TierDumb, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			es, _, uuid, _ := newNotebookEditor(t)
@@ -535,8 +538,8 @@ func TestNotebookSession_OffersItsAIAbilitiesWhileAnAIIsConfigured(t *testing.T)
 			if got := es.AIAbilities(uuid); fmt.Sprint(got) != fmt.Sprint(tc.want) {
 				t.Errorf("a notebook's AI abilities = %v, want %v", got, tc.want)
 			}
-			if got := es.AIAbilities(doc.UUID()); got != nil {
-				t.Errorf("a document's AI abilities = %v", got)
+			if got := es.AIAbilities(doc.UUID()); fmt.Sprint(got) != fmt.Sprint(tc.wantDoc) {
+				t.Errorf("a document's AI abilities = %v, want %v", got, tc.wantDoc)
 			}
 		})
 	}

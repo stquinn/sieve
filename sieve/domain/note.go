@@ -33,6 +33,9 @@ func NewNote(s store.MetaStorable, parse func(body string) ([]SieveBlock, error)
 // Derived once at construction — use for tab labels and sidebar display.
 func (n *Note) Slug() string { return n.slug }
 
+// AIAbilities are a document's (Document.AIAbilities).
+func (n *Note) AIAbilities() []string { return documentAIAbilities[:] }
+
 // UUID returns the frontmatter uuid field, which is the stable identity of
 // this document across renames, moves, and history. Falls back to the Store
 // key if the uuid field is absent (should not happen in practice).

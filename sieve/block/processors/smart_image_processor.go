@@ -97,6 +97,11 @@ func (p *SmartImageProcessor) IsSupportedContent(entries []block.ContentEntry) b
 	native := []block.Action{block.ActionPaste, block.ActionTransform}
 	sieve := []block.Action{block.ActionPaste, block.ActionExtract}
 	for _, e := range entries {
+		if _, ok := p.pageImage(e); ok {
+			return block.SupportedActions{Kind: p.Kind(), Actions: []block.Action{block.ActionTransform}}
+		}
+	}
+	for _, e := range entries {
 		if strings.HasPrefix(e.MIMEType, "image/") && strings.HasPrefix(e.Content, "data:image/") {
 			return block.SupportedActions{Kind: p.Kind(), Actions: native}
 		}
@@ -184,8 +189,19 @@ func (p *SmartImageProcessor) heldImage(raw string) error {
 	return nil
 }
 
-// Transform is Acquire with its failure logged (block.EntryAcquirer).
+// Transform is a smart image of the image of a page made from an image (pageImage), its src the image as
+// an absolute address read against uuid, and otherwise
+// Acquire with its failure logged (block.EntryAcquirer).
 func (p *SmartImageProcessor) Transform(entries []block.ContentEntry, uuid string, blockID string, action block.Action) map[string]interface{} {
+	for _, e := range entries {
+		if image, ok := p.pageImage(e); ok {
+			addr, err := domain.ResolveAssetReference(image, domain.NewContainerAddress(uuid))
+			if err != nil || addr.Container == "" {
+				return nil
+			}
+			return map[string]interface{}{"src": addr.String()}
+		}
+	}
 	attrs, err := p.Acquire(entries, uuid, blockID, action)
 	if err != nil {
 		if !errors.Is(err, errEntryNotImage) {
@@ -194,6 +210,22 @@ func (p *SmartImageProcessor) Transform(entries []block.ContentEntry, uuid strin
 		return nil
 	}
 	return attrs
+}
+
+// pageImage is the image of a page made from an image (sieve/ink-page naming an image and no origin),
+// which turns back into a smart image of that image, its transcript dropped. A copy of a notebook's
+// page names its origin, and its image is its notebook's, so it is not offered.
+func (p *SmartImageProcessor) pageImage(e block.ContentEntry) (string, bool) {
+	kind, attrs, ok := e.SieveAttrs()
+	if !ok || kind != domain.PageKind {
+		return "", false
+	}
+	if origin, _ := attrs["origin"].(string); strings.TrimSpace(origin) != "" {
+		return "", false
+	}
+	image, _ := attrs["image"].(string)
+	image = strings.TrimSpace(image)
+	return image, image != ""
 }
 
 // Acquire is ONE shape for every ingest path — clipboard paste (raster or SVG

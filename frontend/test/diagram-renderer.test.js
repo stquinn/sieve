@@ -500,11 +500,17 @@ describe('DiagramRenderer.renderDiagramSvgEntry — engine-branched acquisition'
     expect(await DiagramRenderer.renderDiagramSvgEntry(node, [])).toBeNull()
   })
 
-  it('mermaid renders locally via mermaid.render (unchanged path)', async () => {
-    installMermaidStub({ svg: '<svg id="mmd"></svg>' })
-    const node = { attrs: { kind: 'diagram', diagramType: 'mermaid', source: 'graph TD; A-->B' } }
-    const entry = await DiagramRenderer.renderDiagramSvgEntry(node, [])
-    expect(entry).toEqual({ mimeType: 'image/svg+xml', content: '<svg id="mmd"></svg>' })
+  // Mermaid draws a label's line break as HTML (`<br>`), which no XML parser reads; the entry is the SVG
+  // as a file holds it, so an `<img>` of it draws.
+  it.each([
+    ['a plain diagram', '<svg id="mmd"></svg>', '<svg id="mmd"/>'],
+    ['a label with a line break',
+      '<svg id="mmd"><style>#mmd .a>p{x:1}</style><foreignObject><div xmlns="http://www.w3.org/1999/xhtml" title="a&amp;b">TDS<br>MOCK</div></foreignObject></svg>',
+      '<svg id="mmd"><style>#mmd .a&gt;p{x:1}</style><foreignObject><div xmlns="http://www.w3.org/1999/xhtml" title="a&amp;b">TDS<br/>MOCK</div></foreignObject></svg>'],
+  ])('mermaid renders locally via mermaid.render, %s serialised as XML', async (_name, svg, xml) => {
+    installMermaidStub({ svg })
+    const node = { attrs: { kind: 'diagram', diagramType: 'mermaid', source: 'graph TD; A["TDS<br/>MOCK"]-->B' } }
+    expect(await DiagramRenderer.renderDiagramSvgEntry(node, [])).toEqual({ mimeType: 'image/svg+xml', content: xml })
   })
 })
 

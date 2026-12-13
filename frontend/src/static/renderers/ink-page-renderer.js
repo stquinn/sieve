@@ -8,11 +8,15 @@
 //                its own through the link the port gives for that address: the
 //                renderer hears the notebook's feed from the link's `ready` to
 //                destroy(), asks for the page the first time its ink is shown
-//                once it is ready, and pans and zooms the sheet. Any other page,
-//                and one whose link is lost before its ink is drawn, shows its
-//                `image`, and with no image says the page has not been drawn;
-//                nothing is asked of a page with no `origin`. A link lost once
-//                the ink is drawn leaves it drawn and no longer followed.
+//                once it is ready, and pans and zooms the sheet. A page with no
+//                `origin`, a page made from an image, draws its `image` on an
+//                InkSheet of its own with no link (InkSheet.showImage), zoomed,
+//                moved, capped and remembered as a fixed page is; nothing is
+//                asked of it. A page naming an origin with no port, and one
+//                whose link is lost before its ink is drawn, shows its `image`
+//                plainly. With no image either says the page has not been
+//                drawn. A link lost once the ink is drawn leaves it drawn and
+//                no longer followed.
 //   transcript — the page's transcript, its blocks drawn read-only through
 //                QuestionListView, under a bar that says what state its
 //                transcription is in (status) and offers Transcribe (retry(),
@@ -279,6 +283,7 @@ export class InkPageRenderer extends BlockRenderer {
     TRANSCRIBE: 'Transcribe this page',
     TRANSCRIBE_AGAIN: 'Transcribe again',
     TRY_AGAIN: 'Try again',
+    REPLAY: 'Replay',
     NEW_DOCUMENT: 'New document',
     MAKING: 'Making a document…',
     NOT_MADE: 'Could not make a document',
@@ -598,6 +603,13 @@ export class InkPageRenderer extends BlockRenderer {
   get transcript() { return InkPageRenderer.transcriptOf(this.#shown) }
 
   /**
+   * The element of the transcript drawn at `target`, with the DOM drawing it; null when `target` is on
+   * none, the page's own drawing included.
+   * @param {Node|null} target @returns {{element: QuestionElement, dom: HTMLElement}|null}
+   */
+  transcriptElementAt(target) { return this.#list ? this.#list.elementAt(target) : null }
+
+  /**
    * The attrs the page's transcript, name, image and drawing and its job's state
    * are read from: what its source last said of them, while it has said
    * anything, else its block's own.
@@ -606,10 +618,11 @@ export class InkPageRenderer extends BlockRenderer {
   get #shown() { return this.#source || this.block.payload }
 
   /** @returns {boolean} whether the page can be asked to be transcribed: not read-only and, while its source
-   *  speaks for it, while its link answers and its notebook can transcribe */
+   *  speaks for it, while its link answers and its notebook can transcribe; else while the container it is
+   *  drawn from can (ContainerProvider.canTranscribe) */
   get #transcribes() {
     if (this.readOnly) return false
-    if (this.#source === null) return true
+    if (this.#source === null) return this._canTranscribe
     return this.#hearing && !!this.#link && this.#link.canTranscribe()
   }
 
@@ -639,6 +652,15 @@ export class InkPageRenderer extends BlockRenderer {
       case S.FAILED: return W.TRY_AGAIN
       default: return ''
     }
+  }
+
+  /** @returns {string} what the item that runs the page's job again says (retry()): its Transcribe
+   *  button's words while it has one, else Replay while its transcript is current; '' while the page
+   *  cannot be asked or is being transcribed */
+  get runAgainLabel() {
+    const label = this.transcribeLabel
+    if (label || !this.#transcribes) return label
+    return this.status === InkPageRenderer.Status.READY ? InkPageRenderer.Words.REPLAY : ''
   }
 
   /** @returns {boolean} whether a document can be made from the transcript shown */
@@ -680,6 +702,7 @@ export class InkPageRenderer extends BlockRenderer {
     const origin = String(this.block.payload.origin || '')
     const port = this._inkPages
     if (port && origin) this.#follow(port.page(origin, this))
+    else if (!origin) this.#inkSlot.append(this.#buildSheet(null).element)
     else this.#buildImage()
 
     this.#transcriptEl = document.createElement('div')
@@ -778,12 +801,12 @@ export class InkPageRenderer extends BlockRenderer {
 
   /**
    * Asks for the page to be transcribed: of its notebook, through its link, while its source speaks for
-   * it, and else of its provider (BlockRenderer.retry). Nothing is asked while no Transcribe is offered
-   * for a page whose source speaks for it.
+   * it, and else of its provider (BlockRenderer.retry) while the container it is drawn from can transcribe.
+   * Nothing is asked while no Transcribe is offered for a page whose source speaks for it.
    */
   retry() {
     if (this.#source === null) {
-      super.retry()
+      if (this._canTranscribe) super.retry()
       return
     }
     if (this.#transcribes && this.#link) this.#link.transcribe()
@@ -1220,12 +1243,14 @@ export class InkPageRenderer extends BlockRenderer {
 
   /**
    * Builds the sheet over `link`, starts it hearing its surround, and starts
-   * hearing the reader's wheel, pinch and drag on it.
-   * @param {InkPageLink} link @returns {InkSheet}
+   * hearing the reader's wheel, pinch and drag on it. With no link the sheet
+   * draws the page's image (InkSheet.showImage), as for a page made from an
+   * image, which names no origin.
+   * @param {InkPageLink|null} link @returns {InkSheet}
    */
   #buildSheet(link) {
     const host = this.#inkHost
-    const sheet = new InkSheet(link, {
+    const sheet = new InkSheet(/** @type {any} */ (link), {
       onSheetChanged: () => this.#sheetChanged(),
       onZoomChanged: () => {
         if (host.onZoomChanged) host.onZoomChanged()
@@ -1249,17 +1274,17 @@ export class InkPageRenderer extends BlockRenderer {
     sheet.element.addEventListener('gesturechange', this.#onGesture)
     sheet.element.addEventListener('gestureend', this.#onGestureEnd)
     sheet.attach()
-    this.#hearing = true
+    this.#hearing = link !== null
     return sheet
   }
 
-  /** Releases the link, stops hearing the reader, and drops the sheet's every pending frame, timer and load. */
+  /** Releases the link, if any, stops hearing the reader, and drops the sheet's every pending frame, timer and load. */
   #dropSheet() {
     const sheet = this.#sheet
     const link = this.#link
-    if (!sheet || !link || !this.#hearing) return
+    if (!sheet || (link && !this.#hearing)) return
+    if (link) link.release()
     this.#hearing = false
-    link.release()
     sheet.detach()
     this.#drag = null
     const surface = sheet.sheetElement
@@ -1470,6 +1495,11 @@ export class InkPageRenderer extends BlockRenderer {
   }
 
   #drawImage() {
+    const sheet = this.#sheet
+    if (sheet && !this.#link) {
+      sheet.showImage(this.#imageSrc(), InkPageRenderer.Words.UNDRAWN)
+      return
+    }
     const image = this.#image
     if (!image) return
     const src = this.#imageSrc()

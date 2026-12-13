@@ -362,6 +362,16 @@ export class BlockRenderer {
   get _container() { return this.#provider ? this.#provider.getUuid() : this.#container }
 
   /**
+   * Whether the container this block is drawn from can transcribe what it holds
+   * (ContainerProvider.canTranscribe); false for a block drawn with no provider.
+   * @protected @returns {boolean}
+   */
+  get _canTranscribe() {
+    const provider = this.#provider
+    return !!provider && typeof provider.canTranscribe === 'function' && provider.canTranscribe()
+  }
+
+  /**
    * The ONLY place a kind's semantic verbs become wire schema. Scratch instances
    * have no provider and are inert: they author, never effect. So is a read-only
    * one, which is drawing a record of something rather than working on it.

@@ -651,7 +651,10 @@ func (es *EditorService) openDocument(uuid string, doc domain.Document) (session
 	}
 
 	logger.Info("editor: open", "uuid", uuid, "body_bytes", len(doc.Body()))
-	return documentSession{shadow: shadow}, nil
+	es.mu.RLock()
+	abilities := es.aiAbilities(doc.AIAbilities())
+	es.mu.RUnlock()
+	return documentSession{shadow: shadow, abilities: abilities}, nil
 }
 
 // openChat is the session chat opens as under uuid for asking: a shadow over its
@@ -1460,13 +1463,16 @@ func (es *EditorService) aiAbilities(words []string) map[string]bool {
 	return out
 }
 
-// AIAbilities are what an AI can do with the notebook open under uuid, fixed
-// when it opened: the notebook's ability words (domain.Notebook.AIAbilities)
-// while an AI was configured then; nil otherwise, and for anything else open
-// there.
+// AIAbilities are what an AI can do with the notebook or document open under
+// uuid, fixed when it opened: its ability words (domain.Notebook.AIAbilities,
+// domain.Document.AIAbilities) while an AI was configured then; nil otherwise,
+// and for anything else open there.
 func (es *EditorService) AIAbilities(uuid string) map[string]bool {
-	if n, ok := es.sessionFor(uuid).(notebookSession); ok {
-		return n.abilities
+	switch s := es.sessionFor(uuid).(type) {
+	case notebookSession:
+		return s.abilities
+	case documentSession:
+		return s.abilities
 	}
 	return nil
 }
@@ -1712,7 +1718,7 @@ func (es *EditorService) createBlock(uuid, kind, blockID string, overrides map[s
 	var created domain.SieveBlock
 	defer func() {
 		if err == nil {
-			es.dispatchHeld(uuid, created)
+			es.dispatchHeld(uuid, created.ID)
 		}
 	}()
 
@@ -1937,12 +1943,18 @@ func (es *EditorService) transformInPlace(uuid, kind string, processor block.Blo
 	if !shadow.ReplaceBlock(sourceID, newBlock) {
 		return "", "", fmt.Errorf("transform: source block %q not found", sourceID)
 	}
-	rawYaml, err = fencedblock.SerializeYaml[map[string]interface{}](attrs)
+	// The list holds newBlock's attrs map from here, open to any other writer: what is
+	// told and returned is the list's snapshot of it.
+	blk, ok := shadow.SnapshotBlock(sourceID)
+	if !ok {
+		return "", "", fmt.Errorf("transform: block %q went before it was told", sourceID)
+	}
+	rawYaml, err = fencedblock.SerializeYaml[map[string]interface{}](blk.Attrs)
 	if err != nil {
 		return "", "", err
 	}
-	es.notifyBlockReplaced(uuid, sourceID, newBlock)
-	es.dispatchHeld(uuid, newBlock)
+	es.notifyBlockReplaced(uuid, sourceID, blk)
+	es.dispatchHeld(uuid, sourceID)
 	return sourceID, rawYaml, nil
 }
 
@@ -2001,7 +2013,7 @@ func (es *EditorService) replaceBlock(uuid string, op block.BlockOp) error {
 	}
 	blk, _ := shadow.SnapshotBlock(op.BlockID)
 	es.notifyBlockCreated(uuid, blk, shadow.IndexOfBlock(op.BlockID))
-	es.dispatchHeld(uuid, blk)
+	es.dispatchHeld(uuid, op.BlockID)
 	return nil
 }
 
@@ -2076,14 +2088,18 @@ func (es *EditorService) DispatchJobIfNeeded(uuid, blockID string) {
 	}()
 }
 
-// dispatchHeld dispatches the job (DispatchJobIfNeeded) of blk, a block just
+// dispatchHeld dispatches the job (DispatchJobIfNeeded) of the block id, just
 // put whole into container uuid, and of every block it holds at any depth, each
-// that blk shows PENDING, in Walk's order: blk before its children.
-func (es *EditorService) dispatchHeld(uuid string, blk domain.SieveBlock) {
-	for b := range block.GlobalRegistry().Walk([]domain.SieveBlock{blk}) {
-		if b.Status() == block.BlockStatusPending {
-			es.DispatchJobIfNeeded(uuid, b.ID)
-		}
+// that is PENDING, in Walk's order: the block before its children. Which are
+// PENDING is read first, under the container's lock (block.JobHolder.PendingHeld),
+// so no dispatched job races the reading of the blocks after it.
+func (es *EditorService) dispatchHeld(uuid, id string) {
+	_, jobs, err := es.jobsOf(uuid)
+	if err != nil {
+		return
+	}
+	for _, pending := range jobs.PendingHeld(id) {
+		es.DispatchJobIfNeeded(uuid, pending)
 	}
 }
 
@@ -2164,8 +2180,12 @@ func (es *EditorService) WaitForJobs() {
 	es.outstanding.Wait()
 }
 
-// applyJobUpdate applies block updates resulting from a background job, and
-// reports whether they were written to the container. ALL mutations flow
+// applyJobUpdate applies block updates resulting from a background job of a
+// block of kind, and reports whether they were written to the container. They
+// land only on a block the container still holds and that is still of kind
+// (block.JobHolder.PatchBlock): a result for a block deleted, or turned into
+// another kind, while its job ran is not written and is reported unwritten,
+// so the job's Settled does not run. ALL mutations flow
 // through the session's JobHolder — the single update path. settles says
 // whether the job has ended, rather than reported progress; either way the
 // session is saved after the update, and a settle is then followed as its
@@ -2174,17 +2194,12 @@ func (es *EditorService) WaitForJobs() {
 func (es *EditorService) applyJobUpdate(uuid, blockID, kind string, updates map[string]interface{}, deletes []string, settles bool) bool {
 	stored := false
 	err := es.holding(uuid, func(s session, jobs block.JobHolder) {
-		if len(updates) > 0 {
-			jobs.PatchBlock(domain.SieveBlock{ID: blockID, Kind: kind, Attrs: updates})
-		}
-		for _, k := range deletes {
-			jobs.DeleteBlockAttr(blockID, k)
-		}
+		landed := jobs.PatchBlock(domain.SieveBlock{ID: blockID, Kind: kind, Attrs: updates}, deletes...)
 		reason := "job-progress"
 		if settles {
 			reason = "job-complete"
 		}
-		stored = s.save(es, reason) == nil
+		stored = s.save(es, reason) == nil && landed
 
 		// An element's change is told as the top-level block holding it.
 		if holder, ok := jobs.SnapshotHolder(blockID); ok {
@@ -2226,7 +2241,7 @@ func (es *EditorService) AppendToAnswer(ex domain.Exchange, el domain.SieveBlock
 		return err
 	}
 	es.notifyBlockUpdated(ex.Container, blk)
-	es.dispatchHeld(ex.Container, el)
+	es.dispatchHeld(ex.Container, el.ID)
 	return nil
 }
 
@@ -2282,7 +2297,7 @@ func (es *EditorService) AppendExchange(uuid string, question []domain.SieveBloc
 	}
 	if created, ok := shadow.SnapshotBlock(id); ok {
 		es.notifyBlockCreated(uuid, created, shadow.IndexOfBlock(id))
-		es.dispatchHeld(uuid, created)
+		es.dispatchHeld(uuid, id)
 	}
 	return id, nil
 }

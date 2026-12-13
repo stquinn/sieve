@@ -250,7 +250,32 @@ export class DiagramRenderer extends BlockRenderer {
     return DiagramRenderer.ensureMermaid().then(() => {
       const id = 'mermaid-render-' + Date.now() + '-' + Math.floor(Math.random() * 1000)
       return DiagramRenderer.#mermaidGlobal().render(id, src)
-    }).then((result) => ({ mimeType: 'image/svg+xml', content: result.svg }))
+    }).then((result) => ({ mimeType: 'image/svg+xml', content: DiagramRenderer.#asXml(result.svg) }))
+  }
+
+  /**
+   * An SVG mermaid drew, serialised as XML. Mermaid writes its labels as HTML in a foreignObject (a line break
+   * is `<br>`), which a browser draws inline but an `<img>` cannot parse: read as HTML and written back as
+   * XML, every element is closed and every text and attribute escaped, so the SVG draws as a file.
+   * @param {string} svg @returns {string}
+   */
+  static #asXml(svg) {
+    const el = new DOMParser().parseFromString(svg, 'text/html').body.querySelector('svg')
+    return el ? DiagramRenderer.#xmlOf(el) : svg
+  }
+
+  /** One node and everything under it as XML; a comment is left out. @param {Node} node @returns {string} */
+  static #xmlOf(node) {
+    if (node.nodeType === Node.TEXT_NODE || node.nodeType === Node.CDATA_SECTION_NODE) {
+      return String(node.nodeValue).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return ''
+    const el = /** @type {Element} */ (node)
+    const name = el.localName || el.tagName
+    const attrs = Array.from(el.attributes).map((a) =>
+      ' ' + a.name + '="' + a.value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;') + '"').join('')
+    const inner = Array.from(el.childNodes).map((c) => DiagramRenderer.#xmlOf(c)).join('')
+    return inner ? '<' + name + attrs + '>' + inner + '</' + name + '>' : '<' + name + attrs + '/>'
   }
 
   /** @type {HeaderBar|null} */ #headerBar = null

@@ -98,6 +98,8 @@ type session interface {
 // close.
 type documentSession struct {
 	shadow *block.ShadowDocument
+	// abilities are what an AI can do with the document, fixed when it opened (EditorService.AIAbilities).
+	abilities map[string]bool
 }
 
 func (d documentSession) document() (*block.ShadowDocument, error) { return d.shadow, nil }

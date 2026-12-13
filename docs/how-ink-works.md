@@ -283,11 +283,12 @@ The job, in the AI pool, named "Transcribing {note}, page {n}", draws the page, 
 lands `transcript` and `transcript_key`, the page `COMPLETE`. A failure is the framework's: `ERROR` (or
 `TIMEOUT`) with `error` saying why, in words the transcriber can act on, the transcript the page had
 kept. Once the settle is written the job's `Settled` deletes the SVGs the page held and holds no longer,
-and sets the page due again when its key moved while it ran. A page whose `transcript_key` is its key
-transcribes nothing. A page in a container that holds no notebook (a page in a document, as an
-`ink-page` fence among its blocks) naming no `origin` has a job named "Transcribing a page" that
-touches nothing and fails, `error` saying `This page is not in a notebook, and only a notebook's
-pages can be transcribed.` (`TranscriptNotInNotebook`).
+and sets the page due again when its key moved while it ran. The job transcribes whatever the page
+holds, because a job runs only when asked for: a person's ask (Transcribe, or **Replay** in the block
+menu once the transcript is current, through `retry-block-job`) always transcribes, and what asks
+unasked (`NoteSettled`, `PageViewed`, through `PageTranscripts.ask`) asks for nothing while
+`transcript_key` is the page's key. A page in a container that holds no notebook naming no `origin` is a page made
+from an image, transcribed where it is held (below).
 
 **A notebook's page in a note is a copy.** It is a block of the note that names its `origin`, a
 container other than the one holding it (`InkPageKind.Copied`). Its job is its notebook's, so it has
@@ -300,7 +301,49 @@ drawing are cached in the note's block and written there when out of date (the t
 `transcript_key`), a stale `status` or `error` cleared by the same write; with no source it shows
 what it has cached (`frontend-packages.md`, the ink-page renderer). A page is pasted as itself from
 its own `sieve/ink-page` view, every attr kept but its id and its transcript's element ids, which
-are minted afresh (`InkPageKind.IsSupportedContent`, `Transform`); nothing else makes a page.
+are minted afresh (`InkPageKind.IsSupportedContent`, `Transform`); besides its notebook, only a smart
+image turned into a page makes one (below).
+
+**A page made from an image.** A smart image in a document is turned into a page by **Convert to Page**
+on its menu: `InkPageKind.IsSupportedContent` offers `ActionTransform` for a `sieve/smart-image` view
+naming a `src`, while an AI is configured (a page nothing can transcribe would wait with nothing to
+press), and `Transform` gives `{image: <the src as an absolute sieve:// address>, status:
+PENDING}`. The ordinary in-place transform (`EditorService.transformInPlace`) keeps the block's id and
+index. The page has an `image` and nothing else of a notebook: no `origin`, no `strokes`, no
+`drawing`, no log, no `PageKey`, no replication; nothing of it reaches the tablet, the Diary or the
+Notebooks list. Its key is its image's absolute address. Its job (`PageTranscripts.imageJob`, named
+"Transcribing an image") transcribes the image through the same `TranscribePage` and the same parts-to-blocks
+step, and lands the transcript as a notebook
+page's job does. Its PlantUML SVGs are kept in the document's assets through `services.AssetService`
+(`PageTranscripts`' `DocumentAssets`), keyed `transcript-{block id}-{8 hex of sha256 of the image
+address}-{diagram id}.svg`; its `Settled` runs only once the transcript has landed on the page, and
+deletes the ones the page held before that no block of the document holds now, read as the document is
+then, so a page deleted (and perhaps undone) while it was transcribed keeps its SVGs: its result lands
+nowhere and nothing settles. A pasted copy of the page names none of them: its diagrams are copied as themselves and
+drawn again into their own assets. **Convert to Image** (`SmartImageProcessor`) gives `src` as the
+image's absolute address and drops the transcript. A page holds its transcript's elements as an AI
+block holds its answer's, though in its attrs rather than as nodes: its node view answers which element
+is drawn where (`heldElementAt`), so a right-click on a diagram or the text of its transcript names that
+element with the page as its `parentId`, and the server offers it only as a copy placed after the page
+(**Extract as Image**), the page untouched. The page whole, right-clicked anywhere, converts from its
+`sieve/ink-page` view alone (`convertsWhole`), never from its text view, which is its transcript. A job result for a block that was turned into
+another kind while the job ran lands nowhere (`LiveBlocks.PatchBlock` refuses a patch naming a kind
+the block is no longer, its check, merge and drops under one lock), so a describe result never lands on the page and a transcript never on the
+image. It never
+touches `NotebookService`, `PageLogs` or the `PageImager`. A page in a document with no `image` has a
+job that changes nothing and fails with `This page has no image, so there is nothing to transcribe it
+from.` (`TranscriptNothingToRead`). Nothing transcribes an image unless someone turns it into a page,
+and nothing transcribes it again unasked, since its image does not change; **Replay** transcribes it
+again, which is how a poor transcript of a photograph is redone.
+
+In the editor the page draws its image on an `InkSheet` of its own (`InkSheet.showImage`), with no
+link and nothing asked of a notebook, as a fixed page at the image's aspect: the same header, zoom and
+Fit, Ctrl-wheel and Ctrl-drag, the `60vh` height cap and the remembered `view` as a page of ink.
+
+**The way back.** `SmartImageProcessor.IsSupportedContent` offers `ActionTransform` for a
+`sieve/ink-page` view naming an `image` and no `origin`, and `Transform` gives `{src: image}`
+(**Convert to Image**). The transcript is dropped, and the new smart image's own describe job runs as for
+any image. A copy of a notebook's page is not offered it: its image is its notebook's.
 
 The page's job status is the state of its transcription (`InkPageKind`): `COMPLETE` with no job, a page
 with no `status` included, whether or not it has a transcript; `PENDING` waiting to be transcribed,
@@ -321,7 +364,9 @@ A page's retry (`retry-block-job`) is the framework's (`EditorService.RetryBlock
 with nothing stored while no AI is configured (`InkPageKind.AdmitJob`: `ErrNoTranscriber`), for a page
 being transcribed (`block.ErrJobRunning`), and for a block of a page's transcript. The load answer's
 abilities carry `transcribe` and `describe` for a notebook while an AI is configured
-(`Notebook.AIAbilities`), fixed while it is open.
+(`Notebook.AIAbilities`), and `transcribe` for a document (`Document.AIAbilities`), fixed while it is
+open. A page whose source does not speak for it offers Transcribe, and asks for it, only while the
+provider it is drawn from says `canTranscribe`, so a document with no AI shows no way to ask.
 
 **A page is due again only when its key moves.** For a record that is not a stroke the replica takes
 each page's `PageKey` before and after applying it and touches the pages whose key moved; a stroke

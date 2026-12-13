@@ -344,6 +344,10 @@ const KindAIBlock = "ai-block"
 // the `diagramType` attr.
 const KindDiagram = "diagram"
 
+// KindSmartImage is the smart image kind name: an image held as an asset, its
+// address the `src` attr.
+const KindSmartImage = "smart-image"
+
 // RelTarget and RelAttach are the two roles a reference can declare in its `rel`
 // attr: what the reference IS to whatever holds it. A target names material the
 // holder is about; an attachment names material the holder was handed.

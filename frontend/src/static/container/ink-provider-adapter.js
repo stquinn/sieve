@@ -75,9 +75,6 @@ export class InkProviderAdapter extends ProviderAdapter {
     return this.#documents.inkDescribe(this.getUuid())
   }
 
-  /** @returns {boolean} whether the container's abilities say `transcribe` */
-  canTranscribe() { return this.getAbilities()[Ability.TRANSCRIBE] === true }
-
   /** @returns {boolean} whether the container's abilities say `describe` */
   canDescribe() { return this.getAbilities()[Ability.DESCRIBE] === true }
 

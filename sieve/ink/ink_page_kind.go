@@ -10,7 +10,8 @@ import (
 	"sieve/sieve/ink/link"
 )
 
-// KindInkPage is the block kind of one page of a Digital Note: an entry of its content file's pages.
+// KindInkPage is the block kind of a page: an entry of a Digital Note's content file's pages, or a page
+// held in a document.
 const KindInkPage = domain.PageKind
 
 // The attrs of a page that Sieve works out from the page rather than reads from the log. The
@@ -43,13 +44,16 @@ const (
 // worked out, and the status of the page's job with its error and stamp.
 var pageDerivedAttrs = [...]string{AttrPageImage, AttrPageDrawing, AttrTranscript, AttrTranscriptKey, "status", "error", "createdAt"}
 
-// InkPageKind is the BlockProcessor of kind ink-page: a page of a Digital Note, whose children are
-// the elements of its transcript. It reads nothing from disk, is built from pasted content only when
-// that is a page's own view, and neither bears nor updates text of its own: its text is its
-// transcript's, which nobody edits.
+// InkPageKind is the BlockProcessor of kind ink-page: a page, whose children are the elements of its
+// transcript. A page is held in its notebook, or in a document as a copy of a notebook's page or as a
+// page made from an image. It reads nothing from disk, is built from pasted content only when that is
+// a page's own view or a smart image's (which makes a page made from that image), and neither bears
+// nor updates text of its own: its text is its transcript's, which nobody edits.
 //
 // A page held anywhere but its notebook that names its origin is a copy of that page (Copied): its
-// job is its notebook's, and it has none where it is held (AdmitJob).
+// job is its notebook's, and it has none where it is held (AdmitJob). A page held in a document that
+// names an image and no origin is a page made from an image: it is transcribed from its image where
+// it is held (PageTranscripts).
 //
 // Its one job is its transcription (DescribeJob), and the page's job status is the state of it: a
 // page with no job, never transcribed or transcribed at the key it has, is COMPLETE, which a page
@@ -102,6 +106,12 @@ func (k InkPageKind) AdmitJob(container string, page domain.SieveBlock) error {
 		return ErrNoTranscriber
 	}
 	return k.transcripts.admit()
+}
+
+// transcribes reports whether the kind's pages can be transcribed now: it was given transcripts and
+// an AI is configured.
+func (k InkPageKind) transcribes() bool {
+	return k.transcripts != nil && k.transcripts.admit() == nil
 }
 
 // Copied reports whether page, held in container, is a copy of a notebook's page: its origin
@@ -189,12 +199,22 @@ func (k InkPageKind) MarkdownRepresentation(b domain.SieveBlock, uuid string) st
 	return block.GlobalRegistry().Markdown(uuid, transcript, nil, nil)
 }
 
-// IsSupportedContent offers a paste of a page's own view (sieve/ink-page), and nothing else: a page is
-// made by its notebook, never from other content.
+// IsSupportedContent offers a paste of a page's own view (sieve/ink-page), and, while something can
+// transcribe a page (transcribes), a transform of a smart image's view that names its image (imageOf)
+// and may be converted (block.ContentEntries.Convertible), which turns the image into a page made from
+// it. Nothing else is offered: a notebook's page is made by its notebook.
 func (k InkPageKind) IsSupportedContent(entries []block.ContentEntry) block.SupportedActions {
 	for _, e := range entries {
 		if e.IsSieveType(k) {
 			return block.SupportedActions{Kind: KindInkPage, Actions: []block.Action{block.ActionPaste}}
+		}
+	}
+	if !k.transcribes() || !block.ContentEntries(entries).Convertible() {
+		return block.SupportedActions{Kind: KindInkPage}
+	}
+	for _, e := range entries {
+		if _, ok := k.imageOf(e); ok {
+			return block.SupportedActions{Kind: KindInkPage, Actions: []block.Action{block.ActionTransform}}
 		}
 	}
 	return block.SupportedActions{Kind: KindInkPage}
@@ -202,14 +222,42 @@ func (k InkPageKind) IsSupportedContent(entries []block.ContentEntry) block.Supp
 
 // Transform is the page a page's own view holds, every attr of it kept but its id, its
 // transcript's elements each built as a copy of itself in container uuid
-// (ContentEntry.AsAttrsForNewBlock); nil for entries holding no page's view.
+// (ContentEntry.AsAttrsForNewBlock); or, for a smart image's view, a page made from its image, its
+// image the smart image's src as an absolute address read against uuid, with no transcript and no
+// transcript key, PENDING so that its job transcribes it, when the view may be converted. Nil for entries
+// holding neither.
 func (k InkPageKind) Transform(entries []block.ContentEntry, uuid string, _ string, _ block.Action) map[string]interface{} {
 	for _, e := range entries {
 		if e.IsSieveType(k) {
 			return e.AsAttrsForNewBlock(k, uuid)
 		}
 	}
+	if !block.ContentEntries(entries).Convertible() {
+		return nil
+	}
+	for _, e := range entries {
+		src, ok := k.imageOf(e)
+		if !ok {
+			continue
+		}
+		addr, err := domain.ResolveAssetReference(src, domain.NewContainerAddress(uuid))
+		if err != nil || addr.Container == "" {
+			continue
+		}
+		return map[string]interface{}{AttrPageImage: addr.String(), "status": block.BlockStatusPending}
+	}
 	return nil
+}
+
+// imageOf is the src of e when e is the view of a smart image (sieve/smart-image) naming one.
+func (k InkPageKind) imageOf(e block.ContentEntry) (string, bool) {
+	kind, attrs, ok := e.SieveAttrs()
+	if !ok || kind != block.KindSmartImage {
+		return "", false
+	}
+	src, _ := attrs["src"].(string)
+	src = strings.TrimSpace(src)
+	return src, src != ""
 }
 
 func (k InkPageKind) OnChange(*domain.SieveBlock) {}

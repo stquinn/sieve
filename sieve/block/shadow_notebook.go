@@ -184,25 +184,17 @@ func (s *ShadowNotebook) Requeue(id string) error {
 	return nil
 }
 
-// PatchBlock merges patch into the block it names as LiveBlocks.PatchBlock
-// does, kept to be stored, and reports whether the notebook holds it.
-func (s *ShadowNotebook) PatchBlock(patch domain.SieveBlock) bool {
+// PatchBlock merges patch into the block it names and drops the attrs named in
+// deletes as LiveBlocks.PatchBlock does, kept to be stored, and reports whether
+// it did.
+func (s *ShadowNotebook) PatchBlock(patch domain.SieveBlock, deletes ...string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.patch(patch) {
+	if !s.patch(patch, deletes...) {
 		return false
 	}
-	s.record(pageWrite{block: patch.ID, set: maps.Clone(patch.Attrs)})
+	s.record(pageWrite{block: patch.ID, set: maps.Clone(patch.Attrs), del: slices.Clone(deletes)})
 	return true
-}
-
-// DeleteBlockAttr removes key from the block blockID, kept to be stored.
-func (s *ShadowNotebook) DeleteBlockAttr(blockID, key string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.deleteAttr(blockID, key) {
-		s.record(pageWrite{block: blockID, del: []string{key}})
-	}
 }
 
 // AppendElement writes el into the block id as LiveBlocks.AppendElement does,

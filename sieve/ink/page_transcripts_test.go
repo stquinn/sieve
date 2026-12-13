@@ -2,6 +2,7 @@ package ink
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -104,7 +105,8 @@ func newTranscriptsRig(t *testing.T, records ...link.Record) *transcriptsRig {
 	rig := &transcriptsRig{imagesRig: newImagesRig(t, records...), transcriber: &fakeTranscriber{tier: domain.TierSmart, transcript: theTranscript},
 		plantuml: &fakePlantuml{}, tracker: services.NewJobTracker()}
 	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
-	rig.transcripts = NewPageTranscripts(rig.svc, rig.images, rig.transcriber, rig.plantuml, block.NewDocumentCodec(block.GlobalRegistry()), nil)
+	rig.transcripts = NewPageTranscripts(rig.svc, rig.images, rig.transcriber, rig.plantuml, block.NewDocumentCodec(block.GlobalRegistry()), nil,
+		services.NewAssetService(rig.store, ""))
 	rig.editor, rig.heard = runTranscripts(t, rig.store, rig.notebooks, newTestEngine(t, rig.tracker), rig.transcripts)
 	return rig
 }
@@ -195,8 +197,9 @@ func (rig *transcriptsRig) shape(blocks []domain.SieveBlock) []string {
 
 // A page is transcribed once, on demand, as its job: the page, COMPLETE with no transcript, is
 // transcribed and COMPLETE again, the transcriber is shown the page's image, and the transcript is
-// kept in its page with its key, its PlantUML SVG beside the log. Asking to transcribe a page already
-// transcribed at its key, even of a Sieve started again, transcribes nothing; another page has no
+// kept in its page with its key, its PlantUML SVG beside the log. Asking unasked (ask, as NoteSettled
+// and PageViewed do) for a page already transcribed at its key, even of a Sieve started again,
+// transcribes nothing; a person's replay of its job transcribes it again. Another page has no
 // transcript of its own.
 func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -236,7 +239,7 @@ func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 		}
 		reopened := reopen(t, rig.st)
 		restarted := NewPageTranscripts(NewInkService(nil, reopened, rig.staging, NewPageLogs(reopened), nil, nil, nil), rig.images, rig.transcriber, rig.plantuml,
-			block.NewDocumentCodec(block.GlobalRegistry()), nil)
+			block.NewDocumentCodec(block.GlobalRegistry()), nil, nil)
 		if err := restarted.ask(rig.uuid(), page(1)); err != nil || len(rig.transcriber.calls()) != 1 {
 			t.Errorf("after a restart: %v, %d transcripts", err, len(rig.transcriber.calls()))
 		}
@@ -245,6 +248,14 @@ func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 		}
 		if err := rig.transcripts.ask(rig.uuid(), page(9)); !errors.Is(err, ErrNoSuchPage) {
 			t.Errorf("a page the note does not have: %v", err)
+		}
+		if err := rig.editor.RetryBlockJob(rig.uuid(), page(1).String()); err != nil {
+			t.Fatal(err)
+		}
+		rig.drained()
+		if replayed := rig.page(page(1)); rig.status(page(1)) != block.BlockStatusComplete || len(rig.transcriber.calls()) != 2 ||
+			replayed.StringAttr(AttrTranscriptKey) != key || len(rig.blocksOf(replayed)) != len(want) {
+			t.Errorf("replayed: %v, %d transcripts", replayed.Attrs, len(rig.transcriber.calls()))
 		}
 	})
 }
@@ -348,7 +359,7 @@ func TestPageTranscripts_PartsBecomeBlocks(t *testing.T) {
 				rig.plantuml.mu.Lock()
 				rig.plantuml.err = tc.drawFail
 				rig.plantuml.mu.Unlock()
-				blocks, err := rig.transcripts.blocks(rig.uuid(), page(1), key, domain.PageTranscript{Parts: tc.parts})
+				blocks, err := rig.transcripts.blocks(rig.uuid(), domain.PageTranscript{Parts: tc.parts}, rig.transcripts.notebookSVGs(rig.uuid(), page(1), key))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -425,38 +436,50 @@ func TestPageTranscripts_AFailedTranscriptKeepsNothingAndSaysWhy(t *testing.T) {
 // pasted PENDING or retried, a retry is refused, and nothing is written of a job to it. A page naming no
 // origin, asked to be transcribed, fails in words a reader can act on and names no notebook. Either way
 // nothing is drawn or transcribed, and the page keeps what it has.
-func TestPageTranscripts_APageInADocumentIsTranscribedOnlyInItsNotebook(t *testing.T) {
+// A page held in a document is transcribed where it is held only when it is made from an image (no
+// origin): from that image, its diagrams' SVGs kept in the document's assets. A copy of a notebook's page
+// is transcribed only in its notebook.
+func TestPageTranscripts_APageInADocument(t *testing.T) {
 	const id = "0198c1a0-0001-7000-8000-0000000000d1"
+	retried := func(t *testing.T, rig *transcriptsRig, uuid string) string {
+		if err := rig.editor.RetryBlockJob(uuid, id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
 	for _, tc := range []struct {
 		name   string
 		origin bool
 		status string
+		// extra is more of the page's fence, {uuid} standing for the document's uuid; noImage leaves out its image.
+		extra   string
+		noImage bool
 		// run does to the document uuid what the case is about, and answers the id of the page it holds.
 		run       func(t *testing.T, rig *transcriptsRig, uuid string) string
 		want      string
 		wantError string
+		// transcribed is that the page's image was transcribed and its transcript landed.
+		transcribed bool
 	}{
-		{"no origin, retried", false, block.BlockStatusComplete, func(t *testing.T, rig *transcriptsRig, uuid string) string {
-			if err := rig.editor.RetryBlockJob(uuid, id); err != nil {
-				t.Fatal(err)
-			}
-			return id
-		}, block.BlockStatusError, TranscriptNotInNotebook},
-		{"a copy, retried", true, block.BlockStatusComplete, func(t *testing.T, rig *transcriptsRig, uuid string) string {
+		{"no origin, retried", false, block.BlockStatusComplete, "", false, retried, block.BlockStatusComplete, "", true},
+		{"no origin, current, replayed", false, block.BlockStatusComplete, "transcript_key: sieve://{uuid}/photo.png\n", false, retried,
+			block.BlockStatusComplete, "", true},
+		{"no origin, no image", false, block.BlockStatusComplete, "", true, retried, block.BlockStatusError, TranscriptNothingToRead, false},
+		{"a copy, retried", true, block.BlockStatusComplete, "", false, func(t *testing.T, rig *transcriptsRig, uuid string) string {
 			if err := rig.editor.RetryBlockJob(uuid, id); !errors.Is(err, ErrCopiedPage) {
 				t.Errorf("retry = %v, want %v", err, ErrCopiedPage)
 			}
 			return id
-		}, block.BlockStatusComplete, ""},
-		{"a copy, held PENDING", true, block.BlockStatusPending, func(t *testing.T, rig *transcriptsRig, uuid string) string {
+		}, block.BlockStatusComplete, "", false},
+		{"a copy, held PENDING", true, block.BlockStatusPending, "", false, func(t *testing.T, rig *transcriptsRig, uuid string) string {
 			rig.editor.DispatchJobIfNeeded(uuid, id)
 			return id
-		}, block.BlockStatusPending, ""},
-		{"a copy, left DISPATCHED and recovered", true, block.BlockStatusDispatched, func(t *testing.T, rig *transcriptsRig, uuid string) string {
+		}, block.BlockStatusPending, "", false},
+		{"a copy, left DISPATCHED and recovered", true, block.BlockStatusDispatched, "", false, func(t *testing.T, rig *transcriptsRig, uuid string) string {
 			rig.editor.RecoverJobs(uuid)
 			return id
-		}, block.BlockStatusPending, ""},
-		{"a copy, pasted PENDING", true, block.BlockStatusComplete, func(t *testing.T, rig *transcriptsRig, uuid string) string {
+		}, block.BlockStatusPending, "", false},
+		{"a copy, pasted PENDING", true, block.BlockStatusComplete, "", false, func(t *testing.T, rig *transcriptsRig, uuid string) string {
 			view := fmt.Sprintf(`{"id":%q,"origin":%q,"image":"sieve://%s/photo.png","status":"PENDING"}`,
 				id, domain.NewLeafAddress(rig.uuid(), page(1).String()).String(), uuid)
 			res := rig.editor.HandlePaste(uuid, []block.ContentEntry{{MIMEType: "sieve/" + KindInkPage, Content: view}}, block.AppendIndex)
@@ -464,7 +487,7 @@ func TestPageTranscripts_APageInADocumentIsTranscribedOnlyInItsNotebook(t *testi
 				t.Fatalf("pasted %+v", res)
 			}
 			return res.ID
-		}, block.BlockStatusPending, ""},
+		}, block.BlockStatusPending, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -477,8 +500,12 @@ func TestPageTranscripts_APageInADocumentIsTranscribedOnlyInItsNotebook(t *testi
 				if tc.origin {
 					origin = "origin: " + domain.NewLeafAddress(rig.uuid(), page(1).String()).String() + "\n"
 				}
-				if err := rig.editor.UpdateMarkdown(uuid, "```ink-page\nid: "+id+"\nimage: sieve://"+uuid+"/photo.png\n"+origin+
-					"status: "+tc.status+"\n```"); err != nil {
+				image := "sieve://" + uuid + "/photo.png"
+				fence := "id: " + id + "\n" + origin + strings.ReplaceAll(tc.extra, "{uuid}", uuid) + "status: " + tc.status + "\n"
+				if !tc.noImage {
+					fence = "image: " + image + "\n" + fence
+				}
+				if err := rig.editor.UpdateMarkdown(uuid, "```ink-page\n"+fence+"```"); err != nil {
 					t.Fatal(err)
 				}
 				stored := func(id string) domain.SieveBlock {
@@ -495,18 +522,40 @@ func TestPageTranscripts_APageInADocumentIsTranscribedOnlyInItsNotebook(t *testi
 					return domain.SieveBlock{}
 				}
 				if !tc.origin {
-					if job := rig.transcripts.job(uuid, stored(id)); job == nil || job.Label != "Transcribing a page" {
+					if job := rig.transcripts.job(uuid, stored(id)); job == nil || job.Label != "Transcribing an image" {
 						t.Errorf("the job is %+v", job)
 					}
 				}
 				held := tc.run(t, rig, uuid)
 				rig.drained()
 				got := stored(held)
-				if got.Status() != tc.want || got.StringAttr("error") != tc.wantError ||
-					got.StringAttr(AttrPageImage) != "sieve://"+uuid+"/photo.png" || NewInkPageKind().Transcribed(&got) {
+				wantImage := image
+				if tc.noImage {
+					wantImage = ""
+				}
+				if got.Status() != tc.want || got.StringAttr("error") != tc.wantError || got.StringAttr(AttrPageImage) != wantImage {
 					t.Errorf("the page is %v", got.Attrs)
 				}
-				if calls := rig.transcriber.calls(); len(calls) != 0 {
+				transcribed := got.StringAttr(AttrTranscriptKey) == image && len(NewInkPageKind().Children(&got)) == len(theTranscript.Parts)
+				if transcribed != tc.transcribed || (tc.extra == "" && !tc.transcribed && NewInkPageKind().Transcribed(&got)) {
+					t.Errorf("transcribed = %v, want %v: %v", transcribed, tc.transcribed, got.Attrs)
+				}
+				calls := rig.transcriber.calls()
+				if tc.transcribed {
+					if len(calls) != 1 || calls[0].String() != image {
+						t.Errorf("transcribed %v, want %s", calls, image)
+					}
+					keys, err := services.NewAssetService(rig.store, "").OwnedKeys(uuid)
+					if err != nil {
+						t.Fatal(err)
+					}
+					svg := slices.IndexFunc(keys, func(k string) bool {
+						return strings.HasPrefix(k, "transcript-"+id+"-") && strings.HasSuffix(k, ".svg")
+					})
+					if svg < 0 {
+						t.Errorf("the document's assets are %v, with no transcript SVG", keys)
+					}
+				} else if len(calls) != 0 {
 					t.Errorf("transcribed %v", calls)
 				}
 				if active := rig.tracker.Active(); len(active) != 0 {
@@ -942,7 +991,8 @@ var autoTriggers = []trigger{
 
 // A page is due a transcript without being asked, by either trigger, when it has ink and it waits to be
 // transcribed: never transcribed with no job, or PENDING; a transcribed, failed or being transcribed page,
-// or one with no ink, is not. A settled note whose page written on is being transcribed stays due. The
+// or one with no ink, is not. A PENDING page whose transcript is of the key it has now is not transcribed
+// either, and is COMPLETE. A settled note whose page written on is being transcribed stays due. The
 // note's other page is transcribed, so a settled note transcribes only the page under test.
 func TestPageTranscripts_TranscribesADuePageWithoutBeingAsked(t *testing.T) {
 	for _, tc := range []struct {
@@ -950,13 +1000,18 @@ func TestPageTranscripts_TranscribesADuePageWithoutBeingAsked(t *testing.T) {
 		page      link.ID
 		status    string
 		submitted bool
+		// current is that the page's transcript is of the key it has now; after is its status then, when
+		// it is not tc.status.
+		current bool
+		after   string
 	}{
-		{"never transcribed, with ink", page(1), "", true},
-		{"waiting again, with ink", page(1), block.BlockStatusPending, true},
-		{"transcribed", page(1), block.BlockStatusComplete, false},
-		{"being transcribed", page(1), block.BlockStatusDispatched, false},
-		{"failed", page(1), block.BlockStatusError, false},
-		{"no ink", page(2), "", false},
+		{"never transcribed, with ink", page(1), "", true, false, ""},
+		{"waiting again, with ink", page(1), block.BlockStatusPending, true, false, ""},
+		{"waiting again, its transcript current", page(1), block.BlockStatusPending, false, true, block.BlockStatusComplete},
+		{"transcribed", page(1), block.BlockStatusComplete, false, false, ""},
+		{"being transcribed", page(1), block.BlockStatusDispatched, false, false, ""},
+		{"failed", page(1), block.BlockStatusError, false, false, ""},
+		{"no ink", page(2), "", false, false, ""},
 	} {
 		for _, tr := range autoTriggers {
 			t.Run(tr.name+"/"+tc.name, func(t *testing.T) {
@@ -967,13 +1022,21 @@ func TestPageTranscripts_TranscribesADuePageWithoutBeingAsked(t *testing.T) {
 					if tc.page != page(1) {
 						set[page(1)] = block.BlockStatusComplete
 					}
+					key := "earlier"
+					if tc.current {
+						_, now, err := rig.transcripts.page(rig.uuid(), tc.page)
+						if err != nil {
+							t.Fatal(err)
+						}
+						key = now
+					}
 					for p, status := range set {
 						if status == "" {
 							continue
 						}
 						if err := rig.svc.updatePage(rig.uuid(), p, func(pg *domain.SieveBlock) {
 							pg.Attrs["status"] = status
-							pg.Attrs[AttrTranscriptKey] = "earlier"
+							pg.Attrs[AttrTranscriptKey] = key
 						}); err != nil {
 							t.Fatal(err)
 						}
@@ -986,8 +1049,12 @@ func TestPageTranscripts_TranscribesADuePageWithoutBeingAsked(t *testing.T) {
 						t.Errorf("transcribed %d times, want submitted=%t", len(rig.transcriber.calls()), tc.submitted)
 					}
 					if !tc.submitted {
-						if got := rig.pageAttrs(tc.page)["status"]; got != nil && got != tc.status {
-							t.Errorf("status became %v, want %q kept", got, tc.status)
+						want := tc.status
+						if tc.after != "" {
+							want = tc.after
+						}
+						if got := rig.pageAttrs(tc.page)["status"]; got != nil && got != want {
+							t.Errorf("status became %v, want %q", got, want)
 						}
 					}
 				})
@@ -1123,7 +1190,7 @@ func TestPageTranscripts_APageBeingWrittenOnWaitsForItsNoteToSettle(t *testing.T
 			pageAdd(page(2), 1, nil, link.BoundsFixed), strokeAdd(page(2), stroke(2)))
 		transcriber := &fakeTranscriber{tier: domain.TierSmart, transcript: theTranscript}
 		block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
-		transcripts := NewPageTranscripts(rig.svc, rig.images, transcriber, &fakePlantuml{}, block.NewDocumentCodec(block.GlobalRegistry()), nil)
+		transcripts := NewPageTranscripts(rig.svc, rig.images, transcriber, &fakePlantuml{}, block.NewDocumentCodec(block.GlobalRegistry()), nil, nil)
 		es, _ := runTranscripts(t, rig.store, rig.notebooks, rig.engine, transcripts)
 		rig.settled(testSettle)
 		rig.namer.stop()
@@ -1154,4 +1221,142 @@ func TestPageTranscripts_APageBeingWrittenOnWaitsForItsNoteToSettle(t *testing.T
 		rig.settled(0)
 		look(page(1), 2)
 	})
+}
+
+// A smart image turned into a page keeps its id and its place, and the page is transcribed from the
+// image where it is held.
+func TestPageTranscripts_AnImageTurnedIntoAPageIsTranscribed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const id = "0198c1a0-0001-7000-8000-0000000000d3"
+		rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+		block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{}))
+		uuid, err := rig.editor.NewDocument("Whiteboard", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		image := "sieve://" + uuid + "/whiteboard.jpg"
+		if err := rig.editor.UpdateMarkdown(uuid, "Before\n\n```smart-image\nid: "+id+"\nsrc: "+image+"\nsummary: A whiteboard\n```\n\nAfter"); err != nil {
+			t.Fatal(err)
+		}
+		view, err := json.Marshal(map[string]interface{}{"id": id, "src": image, "summary": "A whiteboard"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries := []block.ContentEntry{{MIMEType: "sieve/" + block.KindSmartImage, Content: string(view)}}
+		if _, _, err := rig.editor.CreateBlockFromEntries(uuid, KindInkPage, entries, block.ActionTransform, id); err != nil {
+			t.Fatal(err)
+		}
+		rig.drained()
+		blocks, err := rig.editor.Blocks(uuid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := slices.IndexFunc(blocks, func(b domain.SieveBlock) bool { return b.ID == id })
+		if at != 1 || len(blocks) != 3 || blocks[at].Kind != KindInkPage {
+			t.Fatalf("the document holds %+v", blocks)
+		}
+		got := blocks[at]
+		if got.StringAttr(AttrPageImage) != image || got.StringAttr(AttrTranscriptKey) != image || got.Status() != block.BlockStatusComplete ||
+			got.StringAttr(AttrPageOrigin) != "" {
+			t.Errorf("the page is %v", got.Attrs)
+		}
+		if calls := rig.transcriber.calls(); len(calls) != 1 || calls[0].String() != image {
+			t.Errorf("transcribed %v", calls)
+		}
+	})
+}
+
+// A page made from an image, replayed, drops from the document's assets the SVGs of the transcript it
+// held before, once the new one has landed on it. They are kept when the page has gone while it was
+// transcribed, which undo may bring back. A pasted copy of the page names none of them: its diagrams are
+// copies of themselves, drawn again into their own assets.
+func TestPageTranscripts_AReplayedImagePageDropsOnlyTheSVGsNothingHolds(t *testing.T) {
+	const id = "0198c1a0-0001-7000-8000-0000000000d4"
+	for _, tc := range []struct {
+		name string
+		// during is done to the document uuid while the replay is being transcribed.
+		during func(t *testing.T, rig *transcriptsRig, uuid string)
+		kept   bool
+	}{
+		{"replayed", func(*testing.T, *transcriptsRig, string) {}, false},
+		{"deleted while it was transcribed", func(t *testing.T, rig *transcriptsRig, uuid string) {
+			if err := rig.editor.UpdateMarkdown(uuid, "Nothing here"); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"pasted as a copy, which draws its own diagrams", func(t *testing.T, rig *transcriptsRig, uuid string) {
+			blocks, err := rig.editor.Blocks(uuid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pg, _ := block.GlobalRegistry().Find(blocks, id)
+			view, err := json.Marshal(pg.Attrs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := rig.editor.HandlePaste(uuid, []block.ContentEntry{{MIMEType: "sieve/" + KindInkPage, Content: string(view)}}, block.AppendIndex)
+			if !res.IsBlock() || res.ID == id {
+				t.Fatalf("pasted %+v", res)
+			}
+			after, err := rig.editor.Blocks(uuid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cp, _ := block.GlobalRegistry().Find(after, res.ID)
+			for _, k := range block.GlobalRegistry().HeldAssets(*cp, domain.NewContainerAddress(uuid)) {
+				if strings.HasPrefix(k, "transcript-"+id+"-") {
+					t.Errorf("the copy names the page's SVG %s", k)
+				}
+			}
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
+				uuid, err := rig.editor.NewDocument("Whiteboard", "", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				fence := "id: " + id + "\nimage: sieve://" + uuid + "/whiteboard.jpg\nstatus: " + block.BlockStatusComplete + "\n"
+				if err := rig.editor.UpdateMarkdown(uuid, "```ink-page\n"+fence+"```"); err != nil {
+					t.Fatal(err)
+				}
+				svgs := func() []string {
+					keys, err := services.NewAssetService(rig.store, "").OwnedKeys(uuid)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return slices.DeleteFunc(keys, func(k string) bool { return !strings.HasPrefix(k, "transcript-"+id+"-") })
+				}
+				if err := rig.editor.RetryBlockJob(uuid, id); err != nil {
+					t.Fatal(err)
+				}
+				rig.drained()
+				first := svgs()
+				if len(first) == 0 {
+					t.Fatal("the first transcript kept no SVG")
+				}
+
+				hold := make(chan struct{})
+				rig.transcriber.set(func(f *fakeTranscriber) { f.hold = hold })
+				if err := rig.editor.RetryBlockJob(uuid, id); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				tc.during(t, rig, uuid)
+				close(hold)
+				rig.drained()
+
+				now := svgs()
+				for _, k := range first {
+					if slices.Contains(now, k) != tc.kept {
+						t.Errorf("%s kept = %v, want %v; the document's SVGs are %v", k, !tc.kept, tc.kept, now)
+					}
+				}
+				if len(rig.transcriber.calls()) != 2 {
+					t.Errorf("transcribed %d times, want 2", len(rig.transcriber.calls()))
+				}
+			})
+		})
+	}
 }

@@ -281,7 +281,7 @@ func TestShadowNotebook_KeepsItsJobsWritesUntilStored(t *testing.T) {
 		t.Error("a page the notebook does not hold was queued")
 	}
 	shadow.PatchBlock(domain.SieveBlock{ID: shadowWords, Attrs: map[string]interface{}{"content": "grout"}})
-	shadow.DeleteBlockAttr(shadowPage1, "error")
+	shadow.PatchBlock(domain.SieveBlock{ID: shadowPage1}, "error")
 	if page, _ := shadow.SnapshotBlock(shadowPage1); page.Attrs["error"] != "" {
 		t.Errorf("a page's error deleted is held as %v", page.Attrs["error"])
 	}
