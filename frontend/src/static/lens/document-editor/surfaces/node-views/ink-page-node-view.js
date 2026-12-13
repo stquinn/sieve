@@ -90,9 +90,23 @@ class InkPageNodeView {
 
   nodeConfig = Object.freeze({ atom: true, selectable: true, draggable: false })
 
-  /** A page's transcript is not edited in place, so nothing drawn in it converts on its own: the page
-   *  converts whole, from its sieve/ink-page view. */
+  /** The page whole converts from its sieve/ink-page view: its text view is its transcript, which is
+   *  an element's to convert (heldElementAt), never the page's. */
   convertsWhole = true
+
+  /**
+   * The element of the page's transcript drawn at `target`: its kind and attrs, the DOM drawing it and
+   * its text; null when `target` is on the page's own drawing.
+   * @param {any} node @param {Node|null} target @param {Element} [scope]
+   * @returns {{kind: string, attrs: Record<string, any>, dom: HTMLElement, text: string}|null}
+   */
+  heldElementAt(node, target, scope) {
+    const r = node && node.attrs && this.#live.find(node.attrs.id, scope)
+    const hit = r ? r.transcriptElementAt(target) : null
+    if (!hit) return null
+    return { kind: hit.element.kind, attrs: hit.element.attrs || {}, dom: hit.dom,
+      text: InkPageRenderer.copyTextFor({ transcript: [hit.element] }) }
+  }
 
   /** Every attr a page block holds, so the block read off the node alone (its sieve/ink-page view on the
    *  clipboard) is the page whole. Each default means none: a page with no status has no job. The

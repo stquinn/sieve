@@ -36,9 +36,13 @@
 // @property {(node: any) => ({mimeType: string, content: string, context?: object}[]|null)} [asContentEntry]
 //   the kind's own clipboard/text views (code → source, diagram → mermaid, …).
 // @property {boolean} [convertsWhole]
-//   true when the block converts only as a whole: a right-click anywhere in it
-//   names the block, and its conversion offers are read from its sieve/<kind>
-//   view alone, never from what it draws or its text views.
+//   true when the block whole converts from its sieve/<kind> view alone, never
+//   from its text views.
+// @property {(node: any, target: any, scope?: Element) => ({kind: string, attrs: Record<string, any>, dom: HTMLElement, text: string}|null)} [heldElementAt]
+//   a kind that holds its elements in its ATTRS and draws them itself: the
+//   element drawn at `target` (its kind and attrs, the DOM drawing it, its
+//   text/plain), or null on the block's own drawing. Such a block holds
+//   elements as one hosting them as nodes does (NodeViewRegistry.holdsElements).
 // @property {(element: any) => string} [elementText]
 //   a container's: the text/plain of one of its ELEMENTS covered whole, as the
 //   container shows that element ('' to leave it to the element's own views).
@@ -517,10 +521,16 @@ class NodeViewRegistry {
   // Null when the target is on no element, or on a structured element's root
   // where that root draws nothing (see drawsAt): the gap beside a narrow block
   // is the host's. `dom` is the element's view.
+  //
+  // A host holding its elements in its attrs is asked for the one drawn at the
+  // target (heldElementAt); that element is its kind and attrs alone, and no
+  // node of the document.
   /** @param {any} editorPane @param {any} host @param {any} getPos @param {any} target
    *  @returns {{source: any, onProse: boolean, dom: any}|null} */
   nestedSourceAt(editorPane, host, getPos, target) {
-    if (!hostsBlocks(host) || !host.attrs.id || typeof getPos !== 'function' || !target) return null
+    if (!this.holdsElements(host) || !host.attrs.id || !target) return null
+    if (!hostsBlocks(host)) return this.#heldSourceAt(editorPane, host, target)
+    if (typeof getPos !== 'function') return null
     var view = editorPane && editorPane.view
     if (!view || typeof view.nodeDOM !== 'function') return null
     /** @param {any} node @param {number} start @returns {{node: any, dom: any, pos: number}|null} */
@@ -545,7 +555,38 @@ class NodeViewRegistry {
     }
     if (sieve && !onProse && !NodeViewRegistry.drawsAt(hit.dom, target)) return null
 
-    return { source: this.#elementSource(editorPane, host, element, sieve), onProse: onProse, dom: hit.dom }
+    var kind = sieve ? element.attrs.kind : 'prose'
+    var prose = sieve ? null : getBlockBehaviour && getBlockBehaviour('prose')
+    var own = sieve
+      ? sieveBlockEntries(element, this.adapterFor(kind))
+      : ((prose && typeof prose.asContentEntry === 'function' && prose.asContentEntry(element, editorPane)) || [])
+    return { source: this.#elementSource(host, element, kind, own), onProse: onProse, dom: hit.dom }
+  }
+
+  // Does this sieve node hold ELEMENTS: blocks of their own kind inside it,
+  // which convert only as copies placed after it? One hosting them as nodes
+  // does (hostsBlocks), and so does one whose kind holds them in its attrs and
+  // answers for them (heldElementAt).
+  /** @param {any} node @returns {boolean} */
+  holdsElements(node) {
+    if (hostsBlocks(node)) return true
+    var adapter = node && node.attrs ? this.adapterFor(node.attrs.kind) : null
+    return !!adapter && typeof adapter.heldElementAt === 'function'
+  }
+
+  /** @param {any} editorPane @param {any} host @param {any} target
+   *  @returns {{source: any, onProse: boolean, dom: any}|null} */
+  #heldSourceAt(editorPane, host, target) {
+    var adapter = this.adapterFor(host.attrs.kind)
+    var scope = editorPane && editorPane.view && editorPane.view.dom
+    var held = adapter && typeof adapter.heldElementAt === 'function' ? adapter.heldElementAt(host, target, scope) : null
+    if (!held) return null
+    var sieve = held.kind !== 'prose'
+    var element = { attrs: Object.assign({}, held.attrs, { kind: held.kind }) }
+    var own = sieve
+      ? sieveBlockEntries(element, this.adapterFor(held.kind))
+      : (held.text ? [{ mimeType: 'text/plain', content: held.text }] : [])
+    return { source: this.#elementSource(host, element, held.kind, own), onProse: !sieve, dom: held.dom }
   }
 
   // Does `target` land on something the block rooted at `root` draws? Anything
@@ -569,14 +610,12 @@ class NodeViewRegistry {
     })
   }
 
-  /** @param {any} editorPane @param {any} host @param {any} element @param {boolean} sieve */
-  #elementSource(editorPane, host, element, sieve) {
-    var kind = sieve ? element.attrs.kind : 'prose'
+  // The source an element of `host` is: `own` are the element's entries, each
+  // stamped here with the host's id as its parentId.
+  /** @param {any} host @param {any} element @param {string} kind @param {any[]} own */
+  #elementSource(host, element, kind, own) {
+    var sieve = kind !== 'prose'
     var adapter = sieve ? this.adapterFor(kind) : null
-    var prose = sieve ? null : getBlockBehaviour && getBlockBehaviour('prose')
-    var own = sieve
-      ? sieveBlockEntries(element, adapter)
-      : ((prose && typeof prose.asContentEntry === 'function' && prose.asContentEntry(element, editorPane)) || [])
     var parentId = host.attrs.id
     return {
       sourceNode: element,
@@ -982,10 +1021,10 @@ class NodeViewRegistry {
               // its own section leads the menu and this block's follows. In a
               // block hosting elements, a raw image, link or fence is sub-content
               // only inside prose; elsewhere it is the element's own drawing.
-              var hostsElements = hostsBlocks(n)
+              var hostsElements = self.holdsElements(n)
               var hit = hostsElements ? self.nestedSourceAt(editorPane, n, getPos, e.target) : null
               var whole = renderer.convertsWhole === true
-              var { entries, extractSourceLabel } = (!whole && (!hostsElements || (hit && hit.onProse)))
+              var { entries, extractSourceLabel } = (!hostsElements || (hit && hit.onProse))
                 ? NodeViewRegistry.extractContentEntryFromEditor(e, editorPane)
                 : { entries: null, extractSourceLabel: '' }
               var sub = !!entries
@@ -1002,7 +1041,7 @@ class NodeViewRegistry {
                 // thing is a genuine nested child, and an in-place TRANSFORM would
                 // clobber the parent's other content, so the backend demotes it to
                 // EXTRACT. For a LEAF block the clicked content IS the block.
-                if (n.attrs && n.attrs.id && containsChildBlocks(n)) {
+                if (n.attrs && n.attrs.id && (containsChildBlocks(n) || hostsElements)) {
                   entries.forEach(function (en) {
                     en.context = Object.assign({}, en.context, { parentId: n.attrs.id });
                   });
@@ -1037,7 +1076,7 @@ class NodeViewRegistry {
               var heldProvider = editorPane.blockProvider
               var element = nested.sourceNode
               var elementRetry = (heldProvider && typeof heldProvider.requestRetryHeld === 'function' &&
-                  String(element.type.name).indexOf('sieve-') === 0)
+                  element.type && String(element.type.name).indexOf('sieve-') === 0)
                 ? NodeViewRegistry.#runAgainItem(element, self.adapterFor(element.attrs.kind), hit.dom, function () {
                     heldProvider.requestRetryHeld(n.attrs.id, element.attrs.id)
                   })

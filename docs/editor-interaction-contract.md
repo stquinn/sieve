@@ -1528,6 +1528,14 @@ ordinary top-level block directly after the host; the answer is untouched, undo
 removes the copy and redo puts it back. The menu opens once both sections' offers have arrived,
 so nothing moves under the pointer.
 
+**A block holding its elements in its attrs is a host by the same rule.** A page in a document draws
+its transcript's elements itself, and they are no nodes of the document; its node view answers which
+element is drawn at the pointer (`heldElementAt`), and `NodeViewRegistry.holdsElements` reads such a
+block as a host. A right-click on a diagram or the text of a page's transcript opens with that
+element's section (`FROM DIAGRAM`: Extract as Image), every entry stamped with the page's id, then the
+page's own items, then `FROM THE WHOLE PAGE` (Convert to Image, back to its photo). A right-click on
+the page's own drawing names the page alone. An element held this way offers no run-again item.
+
 The element section ends with the element's **run-again item**, by the one rule a
 block's own menu follows, whatever its kind: the kind's own `retryItem` when it has
 one, else **Retry** while the element's job failed or is stale and **Replay** once

@@ -321,9 +321,12 @@ deletes the ones the page held before that no block of the document holds now, r
 then, so a page deleted (and perhaps undone) while it was transcribed keeps its SVGs: its result lands
 nowhere and nothing settles. A pasted copy of the page names none of them: its diagrams are copied as themselves and
 drawn again into their own assets. **Convert to Image** (`SmartImageProcessor`) gives `src` as the
-image's absolute address and drops the transcript. The page converts whole: its node view declares
-`convertsWhole`, so a right-click anywhere in it, on its photo or on a diagram of its transcript,
-offers conversions read from its `sieve/ink-page` view alone, and never one of what it draws. A job result for a block that was turned into
+image's absolute address and drops the transcript. A page holds its transcript's elements as an AI
+block holds its answer's, though in its attrs rather than as nodes: its node view answers which element
+is drawn where (`heldElementAt`), so a right-click on a diagram or the text of its transcript names that
+element with the page as its `parentId`, and the server offers it only as a copy placed after the page
+(**Extract as Image**), the page untouched. The page whole, right-clicked anywhere, converts from its
+`sieve/ink-page` view alone (`convertsWhole`), never from its text view, which is its transcript. A job result for a block that was turned into
 another kind while the job ran lands nowhere (`LiveBlocks.PatchBlock` refuses a patch naming a kind
 the block is no longer, its check, merge and drops under one lock), so a describe result never lands on the page and a transcript never on the
 image. It never

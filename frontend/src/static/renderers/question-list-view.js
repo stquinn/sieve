@@ -45,6 +45,7 @@ import { badgeEl } from './header-bar.js'
 
 export class QuestionListView {
   /** @type {Array<BlockRecordView>} the record views this draw owns */ #composed = []
+  /** @type {Array<{row: HTMLElement, element: QuestionElement}>} each row drawn, with its element */ #rows = []
   /** @type {MutationObserver|null} keeps late content anonymous */ #watcher = null
   /** @type {string} the container whose assets an element's refs name */ #container
   /** @type {import('./block-record-view.js').RecordOptions} what each element's record view is handed */ #options
@@ -79,7 +80,11 @@ export class QuestionListView {
     this.destroy()
     el.innerHTML = ''
     const elements = body || []
-    for (const element of elements) el.appendChild(this.#row(element))
+    for (const element of elements) {
+      const row = this.#row(element)
+      this.#rows.push({ row, element })
+      el.appendChild(row)
+    }
     this.#keepAnonymous(el)
     return elements.length
   }
@@ -89,6 +94,17 @@ export class QuestionListView {
     if (this.#watcher) { this.#watcher.disconnect(); this.#watcher = null }
     for (const renderer of this.#composed) renderer.destroy()
     this.#composed = []
+    this.#rows = []
+  }
+
+  /**
+   * The element whose row holds `target`, with that row; null when `target` is in no row drawn.
+   * @param {Node|null} target
+   * @returns {{element: QuestionElement, dom: HTMLElement}|null}
+   */
+  elementAt(target) {
+    const hit = target ? this.#rows.find((r) => r.row.contains(target)) : null
+    return hit ? { element: hit.element, dom: hit.row } : null
   }
 
   /**

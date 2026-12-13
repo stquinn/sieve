@@ -603,6 +603,13 @@ export class InkPageRenderer extends BlockRenderer {
   get transcript() { return InkPageRenderer.transcriptOf(this.#shown) }
 
   /**
+   * The element of the transcript drawn at `target`, with the DOM drawing it; null when `target` is on
+   * none, the page's own drawing included.
+   * @param {Node|null} target @returns {{element: QuestionElement, dom: HTMLElement}|null}
+   */
+  transcriptElementAt(target) { return this.#list ? this.#list.elementAt(target) : null }
+
+  /**
    * The attrs the page's transcript, name, image and drawing and its job's state
    * are read from: what its source last said of them, while it has said
    * anything, else its block's own.
