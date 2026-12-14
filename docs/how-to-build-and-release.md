@@ -159,6 +159,11 @@ CI job enters the shell with no network.
   `latest`.
 - Every job in `ci.yml` runs in it as `nix develop -c <cmd>`, with no setup-go, no setup-node and
   no apt.
+- The app runs in it, though it has no desktop: `nix develop -c sieve-headless bin/sieve` supplies
+  a D-Bus session bus and a virtual X display, numbered `SIEVE_DISPLAY` (99 unless set). A second
+  process reaches the window as `DISPLAY=:99`: `xdotool` sends input and `import -window root
+  shot.png` takes a screenshot; both are in the devShell. Point `SIEVE_STORE`, `XDG_STATE_HOME`
+  and `XDG_CONFIG_HOME` somewhere disposable first.
 - `ci.yml` is deliberately NOT `--offline`: a commit that changes the flake runs once against the
   previous image, Nix fetches the difference, and the next run is warm once publish has moved
   `latest`. The publish probe is where `--offline` is enforced.

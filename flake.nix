@@ -70,6 +70,27 @@
           exec "$@"
         '';
 
+        # `sieve-headless <binary> [args…]` runs a Sieve binary where there is no
+        # desktop: a CI job or an agent's pod. It supplies the two things the app
+        # needs before it can open a window, and renders in software:
+        #
+        # - a D-Bus session bus, which the single-instance check connects to before
+        #   GTK starts;
+        # - an X display, a virtual one numbered SIEVE_DISPLAY (99 unless set), so a
+        #   second process can reach it as DISPLAY=:99 to send input (xdotool) or take
+        #   a screenshot (ImageMagick's import).
+        #
+        # WAYLAND_DISPLAY is unset so the window can never open on a real desktop.
+        # The store, the state and the config are the caller's to point somewhere
+        # disposable: SIEVE_STORE, XDG_STATE_HOME, XDG_CONFIG_HOME.
+        sieveHeadless = pkgs.writeShellScriptBin "sieve-headless" ''
+          unset WAYLAND_DISPLAY
+          export GDK_BACKEND=x11 GSK_RENDERER=cairo
+          export WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
+          exec ${pkgs.xvfb-run}/bin/xvfb-run -n "''${SIEVE_DISPLAY:-99}" -s "-screen 0 1600x1000x24" \
+            ${pkgs.dbus}/bin/dbus-run-session -- ${sieveRun}/bin/sieve-run "$@"
+        '';
+
         # The release number, bumped with each tag (a flake cannot read tags);
         # the commit is appended so a Nix-built binary states what it was built from.
         sieveVersion = "0.44.1";
@@ -134,6 +155,9 @@
             tea # Gitea/Forgejo CLI
             wails3
             sieveRun
+            sieveHeadless
+            xdotool # input to a headless run
+            imagemagick # `import`, a headless run's screenshots
             gcc
           ];
 
