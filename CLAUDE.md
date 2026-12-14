@@ -73,7 +73,7 @@ The dev env is a nix flake: run everything as `nix develop -c <cmd>`. The flake'
 wails dev    # hot-reload
 wails build  # production binary
 go build ./...  # compile check, no npm step
-nix develop -c env CGO_ENABLED=0 go test ./...  # CGO_ENABLED=0 must be set INSIDE the shell
+nix develop -c env CGO_ENABLED=0 go test -tags purego ./...  # CGO_ENABLED=0 must be set INSIDE the shell; purego lets Wails v3 build without cgo
 nix develop -c env CGO_ENABLED=0 go generate ./sieve/protocol  # after a wire change
 ```
 

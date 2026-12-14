@@ -44,10 +44,10 @@ jobs:
           restore-keys: ${{ runner.os }}-go-
 
       - name: go vet
-        run: nix develop -c env CGO_ENABLED=0 go vet ./...
+        run: nix develop -c env CGO_ENABLED=0 go vet -tags purego ./...
 
       - name: go test
-        run: nix develop -c env CGO_ENABLED=0 go test ./...
+        run: nix develop -c env CGO_ENABLED=0 go test -tags purego ./...
 
   test-go-race:
     name: Go Tests (race detector)
@@ -89,7 +89,7 @@ jobs:
       # The repo-root package (main.go/app.go) is a Wails app → CGO + WebKitGTK
       # at compile time. The devShell's PKG_CONFIG_PATH points at them.
       - name: go build
-        run: nix develop -c go build -tags webkit2_41 ./...
+        run: nix develop -c go build ./...
 
   frontend:
     runs-on: docker

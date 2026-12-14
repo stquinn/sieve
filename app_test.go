@@ -1,7 +1,7 @@
 package main
 
 import (
-	"context"
+	"errors"
 	goruntime "runtime"
 	"sort"
 	"strings"
@@ -9,25 +9,27 @@ import (
 
 	"sieve/sieve/services"
 
-	"github.com/wailsapp/wails/v2/pkg/menu"
-	"github.com/wailsapp/wails/v2/pkg/menu/keys"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// PickDirectory is a pure path picker (no side effects) used to fill form fields
-// like a containment directory grant. The native dialog can't run headless, so
-// the one unit-testable contract is its guard: with no app context it must error
-// rather than call into a nil Wails runtime.
-func TestPickDirectory_RequiresContext(t *testing.T) {
-	_, err := (&App{}).PickDirectory()
-	if err == nil {
-		t.Fatal("PickDirectory with nil ctx = nil error, want an error (must not dereference a nil runtime ctx)")
+// A native dialog can't run headless, so the one unit-testable contract of the
+// verbs that open one is their guard: before the App is attached to the Wails
+// application they error rather than call into a nil application.
+func TestDirectoryVerbs_RequireAttachedApp(t *testing.T) {
+	verbs := []struct {
+		name string
+		call func(*App) (string, error)
+	}{
+		{"PickDirectory", (*App).PickDirectory},
+		{"SelectVault", (*App).SelectVault},
+		{"CreateVault", (*App).CreateVault},
 	}
-}
-
-func TestExportAsset_RequiresContext(t *testing.T) {
-	err := (&App{}).ExportAsset("sieve://0198c1a0-0001-7000-8000-000000000001/report.pdf")
-	if err == nil {
-		t.Fatal("ExportAsset with nil ctx = nil error, want an error (must not dereference a nil runtime ctx)")
+	for _, v := range verbs {
+		t.Run(v.name, func(t *testing.T) {
+			if _, err := v.call(&App{}); !errors.Is(err, errNotAttached) {
+				t.Errorf("%s on an unattached App = %v, want errNotAttached", v.name, err)
+			}
+		})
 	}
 }
 
@@ -53,7 +55,7 @@ func TestOpenAsset_RefusesWhatIsNotAnAsset(t *testing.T) {
 	for _, tc := range cases {
 		for _, v := range verbs {
 			t.Run(v.name+"/"+tc.name, func(t *testing.T) {
-				app := &App{ctx: context.Background()}
+				app := &App{}
 				if err := v.call(app, tc.address); err == nil || !strings.Contains(err.Error(), tc.want) {
 					t.Errorf("%s(%q) = %v, want an error carrying %q", v.name, tc.address, err, tc.want)
 				}
@@ -134,54 +136,69 @@ func (noRecents) AddRecent(services.Library) {}
 func (noRecents) LastUsed() string           { return "" }
 func (noRecents) SetLastUsed(string)         {}
 
-// chordOf renders an accelerator in the taxonomy's notation: the modifiers in
-// Mod, Shift, Alt order, then the key — upper-cased when it is a single
-// character, and left as the source writes it ("f3", "return") when it names a
-// key instead of typing one.
-func chordOf(a *keys.Accelerator) string {
-	var parts []string
-	for _, m := range []struct {
-		mod  keys.Modifier
-		word string
-	}{
-		{keys.CmdOrCtrlKey, "Mod"},
-		{keys.ShiftKey, "Shift"},
-		{keys.OptionOrAltKey, "Alt"},
-		{keys.ControlKey, "Ctrl"},
-	} {
-		for _, have := range a.Modifiers {
-			if have == m.mod {
-				parts = append(parts, m.word)
-			}
+// chord is a bound accelerator read back from the platform spelling Wails
+// gives it ("Alt+Ctrl+S", "Cmd+Option+S", "SHIFT+F3"): which of the taxonomy's
+// modifiers it holds, and its key.
+type chord struct {
+	mod, shift, alt bool
+	key             string
+}
+
+// readChord parses an accelerator as MenuItem.GetAccelerator spells it. Ctrl
+// and Cmd both read as Mod: buildMenu binds the platform command key only
+// through CmdOrCtrl.
+func readChord(accel string) chord {
+	parts := strings.Split(accel, "+")
+	c := chord{key: parts[len(parts)-1]}
+	for _, m := range parts[:len(parts)-1] {
+		switch m {
+		case "Ctrl", "Cmd":
+			c.mod = true
+		case "Shift":
+			c.shift = true
+		case "Alt", "Option":
+			c.alt = true
 		}
 	}
-	key := a.Key
-	if len([]rune(key)) == 1 {
+	return c
+}
+
+// printable reports whether the chord's key types a character.
+func (c chord) printable() bool { return len([]rune(c.key)) == 1 }
+
+// String renders the chord in the taxonomy's notation: the modifiers in Mod,
+// Shift, Alt order, then the key — upper-cased when it is a single character,
+// and lower-cased ("f3", "return") when it names a key instead of typing one.
+func (c chord) String() string {
+	var parts []string
+	for _, m := range []struct {
+		on   bool
+		word string
+	}{{c.mod, "Mod"}, {c.shift, "Shift"}, {c.alt, "Alt"}} {
+		if m.on {
+			parts = append(parts, m.word)
+		}
+	}
+	key := strings.ToLower(c.key)
+	if c.printable() {
 		key = strings.ToUpper(key)
 	}
 	return strings.Join(append(parts, key), "+")
 }
 
-// walkMenu collects every bound accelerator in the tree, in menu order.
-func walkMenu(m *menu.Menu, into *[]*menu.MenuItem) {
+// walkMenu collects every item in the tree that binds an accelerator, in menu
+// order.
+func walkMenu(m *application.Menu, into *[]*application.MenuItem) {
 	if m == nil {
 		return
 	}
-	for _, item := range m.Items {
-		if item.Accelerator != nil {
+	for i := 0; m.ItemAt(i) != nil; i++ {
+		item := m.ItemAt(i)
+		if item.GetAccelerator() != "" {
 			*into = append(*into, item)
 		}
-		walkMenu(item.SubMenu, into)
+		walkMenu(item.GetSubmenu(), into)
 	}
-}
-
-func hasModifier(a *keys.Accelerator, want keys.Modifier) bool {
-	for _, m := range a.Modifiers {
-		if m == want {
-			return true
-		}
-	}
-	return false
 }
 
 // The native menu is the single owner of every app-level chord, so its
@@ -199,47 +216,48 @@ func hasModifier(a *keys.Accelerator, want keys.Modifier) bool {
 func TestBuildMenu_ChordTaxonomy(t *testing.T) {
 	app := &App{library: services.NewLibraryService(noRecents{}, nil)}
 
-	var bound []*menu.MenuItem
-	walkMenu(buildMenu(app), &bound)
+	var bound []*application.MenuItem
+	walkMenu(app.buildMenu(), &bound)
 	if len(bound) == 0 {
 		t.Fatal("buildMenu bound no accelerators at all — the walk is broken, not the menu")
 	}
 
 	seen := map[string]string{} // chord → the menu item that took it first
 	for _, item := range bound {
-		chord := chordOf(item.Accelerator)
+		c := readChord(item.GetAccelerator())
+		name := c.String()
 
-		if first, dup := seen[chord]; dup {
-			t.Errorf("%s is bound twice: %q and %q", chord, first, item.Label)
+		if first, dup := seen[name]; dup {
+			t.Errorf("%s is bound twice: %q and %q", name, first, item.Label())
 			continue
 		}
-		seen[chord] = item.Label
+		seen[name] = item.Label()
 
-		if len([]rune(item.Accelerator.Key)) == 1 && !hasModifier(item.Accelerator, keys.CmdOrCtrlKey) {
-			t.Errorf("%s (%q) binds a printable key without Mod — that keystroke can no longer be typed into a note", chord, item.Label)
+		if c.printable() && !c.mod {
+			t.Errorf("%s (%q) binds a printable key without Mod — that keystroke can no longer be typed into a note", name, item.Label())
 		}
 
-		row, listed := menuTaxonomy[chord]
+		row, listed := menuTaxonomy[name]
 		if !listed {
-			t.Errorf("%s (%q) is not in menuTaxonomy: place it in a tier (or justify it as inherited) before binding it", chord, item.Label)
+			t.Errorf("%s (%q) is not in menuTaxonomy: place it in a tier (or justify it as inherited) before binding it", name, item.Label())
 			continue
 		}
-		if !strings.Contains(row.item, item.Label) {
-			t.Errorf("%s is bound to %q, but menuTaxonomy assigns it to %s", chord, item.Label, row.item)
+		if !strings.Contains(row.item, item.Label()) {
+			t.Errorf("%s is bound to %q, but menuTaxonomy assigns it to %s", name, item.Label(), row.item)
 		}
 
 		switch row.tier {
 		case inherited:
 			if row.why == "" {
-				t.Errorf("%s (%s) is inherited but names no convention it conforms to", chord, row.item)
+				t.Errorf("%s (%s) is inherited but names no convention it conforms to", name, row.item)
 			}
 		case generate:
-			if !hasModifier(item.Accelerator, keys.CmdOrCtrlKey) || !hasModifier(item.Accelerator, keys.ShiftKey) || hasModifier(item.Accelerator, keys.OptionOrAltKey) {
-				t.Errorf("%s (%s) is a generate verb and must be Mod+Shift", chord, row.item)
+			if !c.mod || !c.shift || c.alt {
+				t.Errorf("%s (%s) is a generate verb and must be Mod+Shift", name, row.item)
 			}
 		case appearance:
-			if !hasModifier(item.Accelerator, keys.CmdOrCtrlKey) || !hasModifier(item.Accelerator, keys.OptionOrAltKey) || hasModifier(item.Accelerator, keys.ShiftKey) {
-				t.Errorf("%s (%s) is an appearance verb and must be Mod+Alt", chord, row.item)
+			if !c.mod || !c.alt || c.shift {
+				t.Errorf("%s (%s) is an appearance verb and must be Mod+Alt", name, row.item)
 			}
 		}
 	}
@@ -269,17 +287,13 @@ func TestBuildMenu_ChordTaxonomy(t *testing.T) {
 // New Chat is File's item directly under New Note.
 func TestBuildMenu_NewChatSitsUnderNewNote(t *testing.T) {
 	app := &App{library: services.NewLibraryService(noRecents{}, nil)}
-	for _, top := range buildMenu(app).Items {
-		if top.Label != "File" {
-			continue
-		}
-		for i, item := range top.SubMenu.Items {
-			if item.Label == "New Note" {
-				if next := top.SubMenu.Items[i+1]; next.Label != "New Chat" {
-					t.Errorf("File › New Note is followed by %q, want New Chat", next.Label)
-				}
-				return
+	file := app.buildMenu().FindByLabel("File").GetSubmenu()
+	for i := 0; file.ItemAt(i) != nil; i++ {
+		if file.ItemAt(i).Label() == "New Note" {
+			if next := file.ItemAt(i + 1); next == nil || next.Label() != "New Chat" {
+				t.Errorf("File › New Note is not followed by New Chat")
 			}
+			return
 		}
 	}
 	t.Fatal("no File › New Note in the menu")
