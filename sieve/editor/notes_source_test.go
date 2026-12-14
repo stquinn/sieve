@@ -168,7 +168,7 @@ func TestNotesSource_DeletedAddressDangles(t *testing.T) {
 	note := seedFiledNote(t, ds, "Doomed", "", nil, "", "gone soon")
 	uri := domain.NewContainerAddress(note.UUID()).String()
 
-	if err := ds.Delete(note); err != nil {
+	if err := ds.Delete(note.UUID()); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 

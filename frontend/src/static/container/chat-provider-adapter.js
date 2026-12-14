@@ -2,7 +2,7 @@
 // The host's ChatContainerProvider over (model, DocumentService, ChatServices): a
 // chat's exchanges read as the model holds them, a question asked, and an
 // unanswered exchange or a block of an answer retried over the chat's channel,
-// and the chat named now or by hand by the bound chat services. Semantics are
+// and the chat named now or by hand by the bound editor. Semantics are
 // contract/chat-container-provider.js's. Like every adapter it writes nothing to
 // the model: an exchange reaches the lens as the frames Go sends back.
 
@@ -16,8 +16,7 @@ import { ContractViolation } from '../contract/sieve-block.js'
  * The bound services a chat is named through, as the host's service context
  * offers them.
  * @typedef {object} ChatServices
- * @property {{rename: (uuid: string, name: string) => Promise<unknown>}} chats
- * @property {{nameNow: (uuid: string) => Promise<void>}} chatNaming
+ * @property {{rename: (uuid: string, name: string) => Promise<unknown>, nameNow: (uuid: string) => Promise<void>}} editor
  */
 
 export class ChatProviderAdapter extends ProviderAdapter {
@@ -34,8 +33,8 @@ export class ChatProviderAdapter extends ProviderAdapter {
     if (!documentService || typeof documentService.chatAppendExchange !== 'function' || typeof documentService.retry !== 'function') {
       throw new ContractViolation('ChatProviderAdapter: construct over the DocumentService')
     }
-    if (!services || typeof services.chats?.rename !== 'function' || typeof services.chatNaming?.nameNow !== 'function') {
-      throw new ContractViolation('ChatProviderAdapter: construct over the chat services')
+    if (!services || typeof services.editor?.rename !== 'function' || typeof services.editor?.nameNow !== 'function') {
+      throw new ContractViolation('ChatProviderAdapter: construct over the bound editor')
     }
     this.#documents = documentService
     this.#services = services
@@ -79,8 +78,8 @@ export class ChatProviderAdapter extends ProviderAdapter {
   }
 
   /** @returns {Promise<void>} */
-  nameNow() { return this.#services.chatNaming.nameNow(this.getUuid()) }
+  nameNow() { return this.#services.editor.nameNow(this.getUuid()) }
 
   /** @param {string} name @returns {Promise<void>} */
-  rename(name) { return this.#services.chats.rename(this.getUuid(), String(name == null ? '' : name)).then(() => {}) }
+  rename(name) { return this.#services.editor.rename(this.getUuid(), String(name == null ? '' : name)).then(() => {}) }
 }

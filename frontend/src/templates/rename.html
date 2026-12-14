@@ -4,7 +4,7 @@
   
   <form 
     {{if eq .Type "chat"}}
-      onsubmit="event.preventDefault(); document.getElementById('rename-dialog').close(); window.sieveWorkspace.renameChat({{.ID}}, this.elements.name.value)"
+      data-action="rename" data-uuid="{{.ID}}"
     {{else if eq .Type "folder"}}
       hx-patch="/api/folder/{{.ID}}"
       hx-target="#htmx-sidebar"

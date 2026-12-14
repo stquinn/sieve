@@ -47,10 +47,35 @@ type FocusListener interface {
 	OnFocusChanged(uuid string)
 }
 
+// SessionTabs is the session's tabs, as the editor keeps each tab's name in step
+// with a container it renames. services.StateService implements it.
+type SessionTabs interface {
+	// RenameTabs gives every session tab of id the display name name.
+	RenameTabs(id, name string) (bool, error)
+}
+
+// namingHandBack is a namer that keeps what it knows of a container's naming
+// beside the container's .meta, and is told when a blank name hands the naming of
+// container uuid back to it.
+type namingHandBack interface {
+	handedBack(uuid string)
+}
+
+// ErrNotMadeHere is a container kind NewContainer does not make.
+var ErrNotMadeHere = errors.New("this kind of container is not made here")
+
+// ErrNoNamer is a container whose kind nothing names on demand.
+var ErrNoNamer = errors.New("nothing names this kind of container")
+
 // EditorService is the Go-side editor model. It holds one session per open
 // container — a ShadowDocument for a document, a ShadowChat for a chat, a
 // ShadowNotebook for a notebook — and coordinates all save operations.
 // DocumentService, ChatService and NotebookService own disk.
+//
+// It is the service side of the workspace: the page asks it, by uuid or by
+// kind, to make, rename, delete or name a container (NewContainer, Rename,
+// Delete, NameNow), and it adds only what is about the container being open
+// before asking services.Containers or the service that owns the kind.
 //
 // A session is held open, and lives while anyone holds it (heldSession): a
 // person from Open to Close, and work for as long as it runs (holding, and a
@@ -95,6 +120,12 @@ type EditorService struct {
 	outstanding sync.WaitGroup
 	// runs is the blocks whose runs this process claimed and has not seen settle.
 	runs runningJobs
+	// namers names each container kind other than a document on demand
+	// (SetNamer); a document is named by the editor's own metadata job.
+	namers map[domain.ContainerKind]domain.ContainerNamer
+	// tabs is the session's tabs, renamed with a container; nil leaves them as
+	// they are.
+	tabs SessionTabs
 }
 
 // heldSession is a container's open session and who holds it open: a person,
@@ -239,6 +270,7 @@ func NewEditorService(documents *services.DocumentService, codec *block.Document
 		codec:     codec,
 		debounce:  d,
 		sessions:  make(map[string]*heldSession),
+		namers:    make(map[domain.ContainerKind]domain.ContainerNamer),
 	}
 }
 
@@ -271,13 +303,23 @@ func (es *EditorService) SetContainers(c *services.Containers) {
 // stored is container uuid as the store holds it now; domain.ErrNotContainer
 // when uuid names none, or nothing reads containers.
 func (es *EditorService) stored(uuid string) (domain.Container, error) {
+	containers, err := es.containersFor(uuid)
+	if err != nil {
+		return nil, err
+	}
+	return containers.Load(uuid)
+}
+
+// containersFor is what says which container uuid names; domain.ErrNotContainer
+// naming uuid when nothing is registered to.
+func (es *EditorService) containersFor(uuid string) (*services.Containers, error) {
 	es.mu.RLock()
 	containers := es.containers
 	es.mu.RUnlock()
 	if containers == nil {
 		return nil, fmt.Errorf("%w: %s", domain.ErrNotContainer, uuid)
 	}
-	return containers.Load(uuid)
+	return containers, nil
 }
 
 // SetNodes registers the resolver a uuid that names no document, chat or
@@ -336,6 +378,27 @@ func (es *EditorService) Owing() []string {
 		}
 	}
 	return uuids
+}
+
+// SetNamer registers namer as what names a container of kind on demand
+// (NameNow); nil leaves kind named by nothing. A document kind is the editor's
+// own to name and is not registered.
+func (es *EditorService) SetNamer(kind domain.ContainerKind, namer domain.ContainerNamer) {
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	if namer == nil {
+		delete(es.namers, kind)
+		return
+	}
+	es.namers[kind] = namer
+}
+
+// SetTabs registers the session's tabs, renamed with the container they show.
+// Nil leaves them as they are.
+func (es *EditorService) SetTabs(tabs SessionTabs) {
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	es.tabs = tabs
 }
 
 // SetChatAnsweredListener registers who hears that a job in a chat ended. Nil
@@ -1011,6 +1074,79 @@ func (es *EditorService) forget(uuid string) {
 	es.clearFocus(uuid)
 }
 
+// NewContainer makes a new, empty container of kind through the service that
+// owns the kind and returns it, opening nothing: a buffer (domain.KindBuffer),
+// untitled, or a chat (domain.ChatKind), named by its first question until it
+// is described. Every other kind is ErrNotMadeHere: a note is a buffer filed,
+// and a notebook is made on the tablet it is written on.
+func (es *EditorService) NewContainer(kind domain.ContainerKind) (domain.Container, error) {
+	es.mu.RLock()
+	chats := es.chats
+	es.mu.RUnlock()
+	switch {
+	case kind == domain.KindBuffer:
+		return es.documents.New()
+	case kind == domain.ChatKind && chats != nil:
+		chat, err := chats.Create("")
+		if err != nil {
+			return nil, err
+		}
+		return chat, nil
+	case kind == domain.KindNote:
+		return nil, fmt.Errorf("%w: a note is a buffer filed in the library", ErrNotMadeHere)
+	case kind == domain.NotebookKind:
+		return nil, fmt.Errorf("%w: a notebook is made on the tablet it is written in", ErrNotMadeHere)
+	}
+	return nil, fmt.Errorf("%w: %q", ErrNotMadeHere, kind)
+}
+
+// Rename gives container uuid name, by hand, as services.Containers.Rename gives
+// it, and returns the container as stored after the write. Every session tab of
+// the container then shows what it is called now. A blank name hands the
+// container's naming back to the namer of its kind, which is told when it keeps
+// what it knows of the container's naming. A uuid naming no container is
+// domain.ErrNotContainer.
+func (es *EditorService) Rename(uuid, name string) (domain.Container, error) {
+	containers, err := es.containersFor(uuid)
+	if err != nil {
+		return nil, err
+	}
+	renamed, err := containers.Rename(uuid, name)
+	if err != nil {
+		return nil, err
+	}
+	es.mu.RLock()
+	namer, tabs := es.namers[renamed.Kind()], es.tabs
+	es.mu.RUnlock()
+	if back, ok := namer.(namingHandBack); ok && strings.TrimSpace(name) == "" {
+		back.handedBack(uuid)
+	}
+	if called := renamed.Name(); tabs != nil && called != "" {
+		if _, err := tabs.RenameTabs(uuid, called); err != nil {
+			logger.Error("editor: could not rename a renamed container's tabs", "uuid", uuid, "err", err)
+		}
+	}
+	return renamed, nil
+}
+
+// Delete removes container uuid as services.Containers.Delete removes it. The
+// session holding it open is ended first, whoever holds it, so what the session
+// owes is written before the container goes and nothing it holds is written
+// after. A uuid naming no container is domain.ErrNotContainer, and nothing is
+// ended.
+func (es *EditorService) Delete(uuid string) error {
+	containers, err := es.containersFor(uuid)
+	if err != nil {
+		return err
+	}
+	if _, err := containers.Load(uuid); err != nil {
+		return err
+	}
+	es.end(uuid, "delete")
+	es.forget(uuid)
+	return containers.Delete(uuid)
+}
+
 // UpdateMarkdown stores the latest full markdown from TipTap and resets the debounce.
 func (es *EditorService) UpdateMarkdown(uuid, markdown string) error {
 	shadow, err := es.documentOf(uuid)
@@ -1601,16 +1737,54 @@ func (es *EditorService) KeepAndFile(uuid string) {
 	es.submitDocFiling(uuid, "file:", "Filing note…", true, false, true)
 }
 
-// NameNow satisfies domain.ContainerNamer for documents.
-func (es *EditorService) NameNow(_ context.Context, uuid string) error {
-	es.UpdateMetadata(uuid)
+// NameNow asks for container uuid to be named now, whatever its kind: a
+// document by the editor's own metadata job (UpdateMetadata), any other kind by
+// the namer registered for it (SetNamer). It returns once the naming is under
+// way. A refusal is an error that says itself in words a person can be shown,
+// as Refusal says it, and wraps why: domain.ErrNotContainer for a uuid naming no
+// container, ErrNoNamer for a kind nothing names, or what the kind's namer
+// refused with.
+func (es *EditorService) NameNow(ctx context.Context, uuid string) error {
+	container, err := es.stored(uuid)
+	if err != nil {
+		return refusedNaming{err: err, words: "This is not something Sieve can name."}
+	}
+	kind := container.Kind()
+	if kind.IsDocument() {
+		es.UpdateMetadata(uuid)
+		return nil
+	}
+	es.mu.RLock()
+	namer := es.namers[kind]
+	es.mu.RUnlock()
+	if namer == nil {
+		return refusedNaming{err: fmt.Errorf("%w: %s", ErrNoNamer, kind), words: "Nothing names a " + string(kind) + " now."}
+	}
+	if err := namer.NameNow(ctx, uuid); err != nil {
+		return refusedNaming{err: err, words: namer.Refusal(err)}
+	}
 	return nil
 }
 
-// Refusal satisfies domain.ContainerNamer for documents.
+// Refusal is what a person asking NameNow is told of err, the error it
+// returned.
 func (es *EditorService) Refusal(err error) string {
-	return "document not found"
+	var refused refusedNaming
+	if errors.As(err, &refused) {
+		return refused.words
+	}
+	return "This could not be named: " + err.Error()
 }
+
+// refusedNaming is an error NameNow returns: err, said in words a person can be
+// shown.
+type refusedNaming struct {
+	err   error
+	words string
+}
+
+func (e refusedNaming) Error() string { return e.words }
+func (e refusedNaming) Unwrap() error { return e.err }
 
 // submitBlockJob turns a block ProcessorJob into a JobDescriptor and submits it
 // to the communal engine, guaranteeing Apply-before-finish and finish-once. The

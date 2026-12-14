@@ -112,8 +112,10 @@ export function serviceRig(opts = {}) {
  */
 export function fakeServices() {
   return {
-    chats: { rename: vi.fn((/** @type {string} */ uuid, /** @type {string} */ name) => Promise.resolve({ uuid, kind: 'chat', name, meta: {} })) },
-    chatNaming: { nameNow: vi.fn((/** @type {string} */ _uuid) => Promise.resolve()) },
+    editor: {
+      rename: vi.fn((/** @type {string} */ uuid, /** @type {string} */ name) => Promise.resolve({ uuid, kind: 'chat', name, meta: {} })),
+      nameNow: vi.fn((/** @type {string} */ _uuid) => Promise.resolve()),
+    },
   }
 }
 

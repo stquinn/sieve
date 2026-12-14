@@ -318,7 +318,7 @@ It takes part in the Ask panel as every lens does, and knows no panel:
   `getExchanges`, `requestAsk`, `requestRetry`, `requestRetryHeld`, `nameNow` and `rename`. `ChatProviderAdapter`
   implements the last two over the bound services it is constructed with beside the
   DocumentService (`MountBinding` hands it the workspace's `ServiceContext`):
-  `chatNaming.nameNow` and `chats.rename`; a chat's new name reaches the model as the workspace's
+  `editor.nameNow` and `editor.rename`; a chat's new name reaches the model as the workspace's
   `container-updated`, its tab through `TabLabels`, and the Chats item on that event filtered to
   chats.
 
@@ -585,12 +585,22 @@ lenses and the chat lens draw it in the toolbar.
 - `ServiceContext` (`shell/service-context.js`): the page's one way to the Go services hosting it,
   and the only code that imports Wails. It loads the Wails runtime (`/wails/runtime.js`, imported
   as `@wailsio/runtime` through `index.html`'s import map) and the generated bindings on first use,
-  once, and offers one member per bound Go service of `sieve/bound` (`chats`: `create`, `rename`,
-  `delete`; `chatNaming`: `nameNow`), each method a call the page awaits, and `desktop`, the
-  desktop app's own verbs. What a member offers is the page's half of the allow-list whose Go half
+  once, and offers one member per bound Go service of `sieve/bound` (`editor`: `newContainer`,
+  `rename`, `delete`, `nameNow`, whatever the container's kind), each method a call the page
+  awaits, and `desktop`, the desktop app's own verbs. What a member offers is the page's half of the allow-list whose Go half
   is `bound.Services`. `Workspace` owns one and passes it to what needs it: `MountBinding` hands it
   to each provider beside the DocumentService. In a page no desktop app hosts, a bound call rejects
   with `DesktopBridge.Unavailable`.
+- `ContainerActions` (`shell/container-actions.js`): does what a fragment Go rendered declares done
+  to a container, so the fragment carries data and no script. A form `data-action="rename"` or
+  `"delete"` with `data-uuid`, submitted, closes its dialog and calls `editor.rename` (its `name`
+  field) or closes the container's tab (`Workspace.closeIfOpen`) and calls `editor.delete`; an
+  element `data-action="name-now"`, clicked, calls `editor.nameNow` and shows what came of it in the
+  `[data-action-status]` beside it, or the status bar when there is none. It listens on `document`
+  by delegation, a click in the capture phase so a context-menu item, which stops its click, still
+  acts. `Workspace.bootChrome` builds it with the context's `editor` and the workspace. Today the
+  chat's rename and delete dialogs, its Meta-panel Name now and its context menu's Name now declare
+  their action; other kinds' forms still post through htmx.
 - `DesktopBridge` (`shell/desktop-bridge.js`): `ServiceContext.desktop`, built over the runtime the
   context loads. It offers the bound `App` methods (library picking and switching, Show in Files,
   an asset's open, reveal and export, the closing handshake), the app's events (`onClosing`,

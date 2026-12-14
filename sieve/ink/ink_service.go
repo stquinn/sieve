@@ -1015,11 +1015,11 @@ func (s *InkService) Delete(uuid string) error {
 	}
 	if run != nil {
 		restore := run.replicas.forget(uuid)
-		if err := s.notebooks.Delete(nb); err != nil {
+		if err := s.notebooks.Delete(uuid); err != nil {
 			restore()
 			return err
 		}
-	} else if err := s.notebooks.Delete(nb); err != nil {
+	} else if err := s.notebooks.Delete(uuid); err != nil {
 		return err
 	}
 	if _, err := s.settings.CloseTabs(func(t domain.Tab) bool { return t.ID == uuid }); err != nil {

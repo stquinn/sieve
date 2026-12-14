@@ -1,7 +1,9 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
+	"maps"
 
 	"sieve/store"
 )
@@ -104,3 +106,31 @@ var (
 	_ Container = (*Chat)(nil)
 	_ Container = (*Notebook)(nil)
 )
+
+// ContainerReport is a container as it is reported whole wherever one is: its
+// uuid, its kind, what it is called and its whole .meta, the store's own keys
+// included, as strings. It carries none of the container's content. Every
+// container marshals to JSON as its report.
+type ContainerReport struct {
+	UUID string            `json:"uuid"`
+	Kind ContainerKind     `json:"kind"`
+	Name string            `json:"name"`
+	Meta map[string]string `json:"meta"`
+}
+
+// NewContainerReport is c's report, its .meta a copy.
+func NewContainerReport(c Container) ContainerReport {
+	return ContainerReport{UUID: c.UUID(), Kind: c.Kind(), Name: c.Name(), Meta: maps.Clone(c.Meta().All())}
+}
+
+// MarshalJSON writes the note as its ContainerReport.
+func (n *Note) MarshalJSON() ([]byte, error) { return json.Marshal(NewContainerReport(n)) }
+
+// MarshalJSON writes the buffer as its ContainerReport.
+func (b *Buffer) MarshalJSON() ([]byte, error) { return json.Marshal(NewContainerReport(b)) }
+
+// MarshalJSON writes the chat as its ContainerReport.
+func (c *Chat) MarshalJSON() ([]byte, error) { return json.Marshal(NewContainerReport(c)) }
+
+// MarshalJSON writes the notebook as its ContainerReport.
+func (n *Notebook) MarshalJSON() ([]byte, error) { return json.Marshal(NewContainerReport(n)) }

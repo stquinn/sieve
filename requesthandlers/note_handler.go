@@ -342,12 +342,7 @@ func (h *NoteHandler) handleNotePatch(w http.ResponseWriter, r *http.Request) {
 
 func (h *NoteHandler) handleNoteDelete(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	note, err := h.ServiceProvider.Documents.LoadByUUID(id)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if err := h.ServiceProvider.Documents.Delete(note); err != nil {
+	if err := h.ServiceProvider.Documents.Delete(id); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

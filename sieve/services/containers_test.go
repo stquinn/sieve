@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"sieve/ident"
@@ -131,6 +132,80 @@ func TestContainers_Load(t *testing.T) {
 		if _, err := reopened.containers.Load(uuid); err == nil || errors.Is(err, domain.ErrNotContainer) {
 			t.Errorf("%s whose body will not parse: err = %v, want a parse error and not ErrNotContainer", name, err)
 		}
+	}
+}
+
+// Each kind of container is renamed and deleted through the service that owns
+// it, which says what a blank name is to it and tells each write; a uuid naming
+// no container is domain.ErrNotContainer for either verb, and nothing is told.
+func TestContainers_RenameAndDeleteEachKind(t *testing.T) {
+	for _, tc := range []struct {
+		kind  domain.ContainerKind
+		make  func(t *testing.T, r containersRig) string
+		blank error
+	}{
+		{domain.KindBuffer, func(t *testing.T, r containersRig) string { return r.buffer(t, "Draft").UUID() }, services.ErrBlankDocumentName},
+		{domain.KindNote, func(t *testing.T, r containersRig) string {
+			note, err := r.documents.File(r.buffer(t, "Recipes").UUID())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return note.UUID()
+		}, services.ErrBlankDocumentName},
+		{domain.ChatKind, func(t *testing.T, r containersRig) string {
+			chat, err := r.chats.Create("Planning")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return chat.UUID()
+		}, nil},
+		{domain.NotebookKind, func(t *testing.T, r containersRig) string {
+			nb, err := r.notebooks.Create(notebookFacts("Ideas", "", nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return nb.UUID()
+		}, nil},
+	} {
+		t.Run(string(tc.kind), func(t *testing.T) {
+			r := newContainersRig(t)
+			uuid := tc.make(t, r)
+			r.heard.take()
+			renamed, err := r.containers.Rename(uuid, "  Kitchen  ")
+			if err != nil {
+				t.Fatalf("Rename: %v", err)
+			}
+			if renamed.UUID() != uuid || renamed.Kind() != tc.kind || renamed.Name() != "Kitchen" {
+				t.Errorf("renamed to %s, a %s called %q", renamed.UUID(), renamed.Kind(), renamed.Name())
+			}
+			if _, err := r.containers.Rename(uuid, " "); !errors.Is(err, tc.blank) || (tc.blank == nil && err != nil) {
+				t.Errorf("renamed blank: %v, want %v", err, tc.blank)
+			}
+			if err := r.containers.Delete(uuid); err != nil {
+				t.Fatalf("Delete: %v", err)
+			}
+			if _, err := r.containers.Load(uuid); !errors.Is(err, domain.ErrNotContainer) {
+				t.Errorf("Load after Delete: %v, want ErrNotContainer", err)
+			}
+			wantHeard := []string{"meta", "meta", "deleted " + string(tc.kind)}
+			if tc.blank != nil {
+				wantHeard = []string{"meta", "deleted " + string(tc.kind)}
+			}
+			if heard := r.heard.take(); !slices.Equal(heard, wantHeard) {
+				t.Errorf("heard %v, want %v", heard, wantHeard)
+			}
+		})
+	}
+
+	r := newContainersRig(t)
+	if _, err := r.containers.Rename(missingUUID, "x"); !errors.Is(err, domain.ErrNotContainer) {
+		t.Errorf("Rename of nothing: %v, want ErrNotContainer", err)
+	}
+	if err := r.containers.Delete(missingUUID); !errors.Is(err, domain.ErrNotContainer) {
+		t.Errorf("Delete of nothing: %v, want ErrNotContainer", err)
+	}
+	if heard := r.heard.take(); len(heard) != 0 {
+		t.Errorf("heard %v of nothing", heard)
 	}
 }
 

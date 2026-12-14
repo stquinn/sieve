@@ -18,53 +18,41 @@ import (
 	"sieve/sieve/domain"
 )
 
-// ChatsPort is what the page may do to a chat. services.ChatService satisfies
-// it. A chat it returns is written as domain.Chat.MarshalJSON writes it, and every
-// write is announced as the service announces its writes.
-type ChatsPort interface {
-	// Create makes a new chat with no exchanges and returns it. A title, trimmed,
-	// is a name given by hand; "" leaves the chat to be called by its first
-	// question until it is described.
-	Create(title string) (*domain.Chat, error)
-	// Rename gives chat uuid name, trimmed, by hand, and returns the chat renamed.
-	// A blank name hands naming back: the chat is called by its first question
-	// until it is next described. A uuid naming no chat is refused.
-	Rename(uuid, name string) (*domain.Chat, error)
-	// Delete removes chat uuid, every question and answer in it and the files it
-	// keeps, once the chat's open session has written what it owes. A uuid naming
-	// no chat is refused.
+// EditorPort is what the page may ask of the workspace's service side, whatever
+// the kind of the container it names. editor.EditorService satisfies it. A
+// container it returns is written as its domain.ContainerReport, and every write
+// is announced as the service that owns the container announces its writes.
+type EditorPort interface {
+	// NewContainer makes a new, empty container of kind and returns it, opening
+	// nothing. A kind the page cannot make, as a notebook, is refused in words.
+	NewContainer(kind domain.ContainerKind) (domain.Container, error)
+	// Rename gives container uuid name by hand and returns it renamed; every
+	// session tab of it takes the name. What a blank name means is the kind's
+	// to say: a chat or a notebook hands its naming back, a document refuses it.
+	Rename(uuid, name string) (domain.Container, error)
+	// Delete removes container uuid with everything kept beside it, once the
+	// session holding it open has written what it owes and ended.
 	Delete(uuid string) error
-}
-
-// Chats is the chats as the page calls them.
-type Chats struct{ ChatsPort }
-
-// ChatNamingPort is what the page may ask of whoever names the chats.
-// editor.ChatNamer satisfies it.
-type ChatNamingPort interface {
-	// NameNow asks for chat uuid to be named now: its name, unless a person named
-	// it, and its summary, keywords and categories described again from its
-	// answered exchanges. It returns once the naming is under way, and refuses
-	// in words a person can be shown when nothing can name the chat now.
+	// NameNow asks for container uuid to be named now. It returns once the
+	// naming is under way, and refuses in words a person can be shown when
+	// nothing can name it now.
 	NameNow(ctx context.Context, uuid string) error
 }
 
-// ChatNaming is the chats' naming as the page asks for it.
-type ChatNaming struct{ ChatNamingPort }
+// Editor is the workspace's service side as the page calls it.
+type Editor struct{ EditorPort }
 
 // Services is every service the page calls, one field each. Its ports are
 // pointed by the composition root at the services of the library open now;
 // a call while a port is nil, before a library is open, is refused by the Wails
 // runtime as a panic it recovers.
 type Services struct {
-	Chats      *Chats
-	ChatNaming *ChatNaming
+	Editor *Editor
 }
 
 // All is every service in s as Wails binds it.
 func (s *Services) All() []application.Service {
 	return []application.Service{
-		application.NewService(s.Chats),
-		application.NewService(s.ChatNaming),
+		application.NewService(s.Editor),
 	}
 }

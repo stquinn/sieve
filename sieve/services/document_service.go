@@ -2,6 +2,7 @@ package services
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"maps"
 	"path"
@@ -30,6 +31,9 @@ type DocumentFormat interface {
 	Texts(blocks []domain.SieveBlock) []domain.BlockText
 }
 
+// ErrBlankDocumentName is a document renamed to a blank name.
+var ErrBlankDocumentName = errors.New("a document's name cannot be blank")
+
 // DocumentService owns every store.TypeDocument storable: the buffers of the
 // WorkingCopy and the notes of the Library. It is their one writer, and tells
 // its ContainerEvents of each write: a content Save as saved; a .meta write, a
@@ -44,7 +48,7 @@ type DocumentService struct {
 	format DocumentFormat
 	events ContainerEvents
 	// writes is held while Save, New, File, Move, Rename or editMeta reads a
-	// document's stored .meta and writes it.
+	// document's stored .meta and writes it, and while Delete removes one.
 	writes sync.Mutex
 	// texts holds each document's searchable block texts for Search.
 	texts searchTexts
@@ -153,13 +157,23 @@ func (ds *DocumentService) Save(n domain.Document) (domain.Document, error) {
 	return doc, nil
 }
 
-// Delete removes the note and its entire version history from the Store.
-func (ns *DocumentService) Delete(n domain.Document) error {
-	if err := ns.store.Delete(n.Storable()); err != nil {
+// Delete removes document uuid and its entire version history from the Store.
+// It runs apart from every write, so a write that started first finishes before
+// the document goes and one that starts after finds no document. A uuid naming
+// no document is domain.ErrNotContainer or domain.ErrNotADocument, as LoadByUUID
+// says.
+func (ds *DocumentService) Delete(uuid string) error {
+	ds.writes.Lock()
+	doc, err := ds.LoadByUUID(uuid)
+	if err == nil {
+		err = ds.store.Delete(doc.Storable())
+	}
+	ds.writes.Unlock()
+	if err != nil {
 		return err
 	}
-	ns.texts.Drop(n.UUID())
-	ns.events.ContainerDeleted(n.UUID(), n.Kind())
+	ds.texts.Drop(uuid)
+	ds.events.ContainerDeleted(uuid, doc.Kind())
 	return nil
 }
 
@@ -382,10 +396,14 @@ func (ds *DocumentService) ReplaceWithVersion(doc domain.Document, ref store.Ver
 	return newDoc, nil
 }
 
-// Rename gives document uuid name as its display name, in its .meta. A note's
-// directory is also renamed to the name's kebab form; a buffer's is not. It
-// returns the document as stored after the write, and is told as updated.
+// Rename gives document uuid name, trimmed, as its display name, in its .meta. A
+// note's directory is also renamed to the name's kebab form; a buffer's is not.
+// A blank name is refused. It returns the document as stored after the write,
+// and is told as updated.
 func (ds *DocumentService) Rename(uuid, name string) (domain.Document, error) {
+	if name = strings.TrimSpace(name); name == "" {
+		return nil, fmt.Errorf("%w: %s", ErrBlankDocumentName, uuid)
+	}
 	ds.writes.Lock()
 	defer ds.writes.Unlock()
 	doc, err := ds.LoadByUUID(uuid)

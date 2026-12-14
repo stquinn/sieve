@@ -244,14 +244,14 @@ func (s *AIService) EvaluateAndFileDoc(id string, fileAfter bool, allowDiscard b
 
 	if s.isHTMLBodyEmpty(string(body)) {
 		if fileAfter && allowDiscard && userIntent != "keep" {
-			return FilingOutcome{Discarded: true}, s.documents.Delete(doc)
+			return FilingOutcome{Discarded: true}, s.documents.Delete(doc.UUID())
 		}
 		return FilingOutcome{Discarded: false}, nil
 	}
 
 	if userIntent == "trash" {
 		if allowDiscard {
-			return FilingOutcome{Discarded: true}, s.documents.Delete(doc)
+			return FilingOutcome{Discarded: true}, s.documents.Delete(doc.UUID())
 		}
 	}
 
@@ -268,7 +268,7 @@ func (s *AIService) EvaluateAndFileDoc(id string, fileAfter bool, allowDiscard b
 		if fileAfter && !rec.Keep && userIntent != "keep" {
 			if allowDiscard {
 				logger.Info("filing: discarded: AI verdict", "uuid", id)
-				return FilingOutcome{Discarded: true}, s.documents.Delete(doc)
+				return FilingOutcome{Discarded: true}, s.documents.Delete(doc.UUID())
 			}
 			logger.Info("filing: kept as buffer: AI verdict discard", "uuid", id)
 			return FilingOutcome{Rejected: true, Document: doc}, nil

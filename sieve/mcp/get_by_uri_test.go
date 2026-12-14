@@ -303,7 +303,7 @@ func TestGetByURI_SurfacesTheRoutersRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load doomed: %v", err)
 	}
-	if err := ds.Delete(doc); err != nil {
+	if err := ds.Delete(doc.UUID()); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 

@@ -170,20 +170,22 @@ func TestFilingCommands_RefuseAnInvocationWithNoLivingDocument(t *testing.T) {
 	}
 }
 
+// recordingNamer records each container it is asked to name, and refuses each with err.
 type recordingNamer struct {
 	named []string
+	err   error
 }
 
 func (r *recordingNamer) NameNow(ctx context.Context, uuid string) error {
 	r.named = append(r.named, uuid)
-	return nil
+	return r.err
 }
 
 func (r *recordingNamer) Refusal(err error) string {
 	return "refusal"
 }
 
-func TestMetadataCommand_NamesEachRegisteredKindAndRefusesKindWithNone(t *testing.T) {
+func TestMetadataCommand_NamesTheContainerItIsInvokedIn(t *testing.T) {
 	baseNodes := map[string]domain.NodeDescriptor{
 		"sieve://doc-1": {
 			URI:  "sieve://doc-1",
@@ -221,38 +223,37 @@ func TestMetadataCommand_NamesEachRegisteredKindAndRefusesKindWithNone(t *testin
 		name        string
 		ctx         Context
 		resolverErr error
-		wantNamer   domain.ContainerKind
+		refused     error
 		wantNamed   string
 		wantErr     string
+		wantRefusal string
 	}{
 		{
 			name:      "note",
 			ctx:       Context{DocUUID: "doc-1"},
-			wantNamer: domain.KindNote,
 			wantNamed: "doc-1",
 		},
 		{
 			name:      "chat",
 			ctx:       Context{DocUUID: "chat-1"},
-			wantNamer: domain.ChatKind,
 			wantNamed: "chat-1",
 		},
 		{
 			name:      "digital-note",
 			ctx:       Context{DocUUID: "note-1"},
-			wantNamer: "digital-note",
 			wantNamed: "note-1",
 		},
 		{
 			name:      "a digital-note's page names the note",
 			ctx:       Context{DocUUID: "019a0000-0000-7000-8000-0000000000aa", Address: "sieve://019a0000-0000-7000-8000-0000000000aa/019a0000-0000-7000-8000-000000000011"},
-			wantNamer: "digital-note",
 			wantNamed: "019a0000-0000-7000-8000-0000000000aa",
 		},
 		{
-			name:    "a kind with no namer",
-			ctx:     Context{DocUUID: "block-1"},
-			wantErr: "/metadata: this has nothing to name",
+			name:        "what the namer refuses is refused in its words",
+			ctx:         Context{DocUUID: "block-1"},
+			refused:     errors.New("nothing names a code block"),
+			wantNamed:   "block-1",
+			wantRefusal: "/metadata: refusal",
 		},
 		{
 			name:    "no container carried",
@@ -279,22 +280,14 @@ func TestMetadataCommand_NamesEachRegisteredKindAndRefusesKindWithNone(t *testin
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			docNamer := &recordingNamer{}
-			chatNamer := &recordingNamer{}
-			digitalNoteNamer := &recordingNamer{}
-
-			namers := map[domain.ContainerKind]domain.ContainerNamer{
-				domain.KindNote: docNamer,
-				domain.ChatKind: chatNamer,
-				"digital-note":  digitalNoteNamer,
-			}
+			namer := &recordingNamer{err: tc.refused}
 
 			resolver := &stubNodeResolver{
 				nodes: baseNodes,
 				err:   tc.resolverErr,
 			}
 
-			cmd := NewMetadataCommand(namers, resolver)
+			cmd := NewMetadataCommand(namer, resolver)
 			job, err := cmd.Build("", tc.ctx)
 			if tc.wantErr != "" {
 				if err == nil {
@@ -308,24 +301,12 @@ func TestMetadataCommand_NamesEachRegisteredKindAndRefusesKindWithNone(t *testin
 			if err != nil {
 				t.Fatalf("Build() unexpected error: %v", err)
 			}
-			if _, err := job.Work(); err != nil {
-				t.Fatalf("Work() unexpected error: %v", err)
+			if _, err := job.Work(); (tc.wantRefusal == "" && err != nil) || (tc.wantRefusal != "" && (err == nil || err.Error() != tc.wantRefusal)) {
+				t.Fatalf("Work() = %v, want refusal %q", err, tc.wantRefusal)
 			}
 
-			var recorded []string
-			switch tc.wantNamer {
-			case domain.KindNote:
-				recorded = docNamer.named
-			case domain.ChatKind:
-				recorded = chatNamer.named
-			case "digital-note":
-				recorded = digitalNoteNamer.named
-			default:
-				t.Fatalf("unexpected wantNamer %q", tc.wantNamer)
-			}
-
-			if len(recorded) != 1 || recorded[0] != tc.wantNamed {
-				t.Errorf("namer %q got %v, want [%q]", tc.wantNamer, recorded, tc.wantNamed)
+			if len(namer.named) != 1 || namer.named[0] != tc.wantNamed {
+				t.Errorf("named %v, want [%q]", namer.named, tc.wantNamed)
 			}
 		})
 	}

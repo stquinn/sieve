@@ -1,6 +1,7 @@
 package sieve
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -124,6 +125,49 @@ func TestServiceProvider_InitClosesAnEarlierRunsLiveTabs(t *testing.T) {
 	}
 	if node, err := s.Nodes.Resolve(domain.NewContainerAddress(s.Ink.LiveView().UUID())); !errors.Is(err, domain.ErrNodeNotFound) {
 		t.Errorf("a Live view nothing is live in resolved: %+v, %v", node, err)
+	}
+}
+
+// The bound editor Init wires acts on a chat as the page asks: it is made, renamed with its tab,
+// named now by the chats' namer, which with no AI configured refuses in its own words, and
+// deleted.
+func TestServiceProvider_TheBoundEditorActsOnAChatAndItsTab(t *testing.T) {
+	dir := t.TempDir()
+	fs, err := filestore.NewFileStore(dir, "testhost")
+	if err != nil {
+		t.Fatalf("NewFileStore: %v", err)
+	}
+	s := &ServiceProvider{Jobs: services.NewJobTracker()}
+	bound := s.Bound()
+	s.Init(fs, dir, nil)
+	t.Cleanup(s.Editor.CloseAll)
+	resetRegistryWithProse(t)
+
+	chat, err := bound.Editor.NewContainer(domain.ChatKind)
+	if err != nil {
+		t.Fatalf("NewContainer: %v", err)
+	}
+	uuid := chat.UUID()
+	if _, err := s.State.UpdateSession(func(session *domain.Session) {
+		session.Tabs = []domain.Tab{{ID: uuid, Kind: string(domain.ChatKind), DisplayName: chat.Name()}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bound.Editor.Rename(uuid, "Trips"); err != nil {
+		t.Fatalf("Rename: %v", err)
+	}
+	if tabs := s.State.LoadSession().Tabs; len(tabs) != 1 || tabs[0].DisplayName != "Trips" {
+		t.Errorf("tabs %+v, want the chat's tab called Trips", tabs)
+	}
+	if err := bound.Editor.NameNow(context.Background(), uuid); !errors.Is(err, editor.ErrChatNamingUnavailable) ||
+		err.Error() != "No AI is configured in Settings, so nothing can name this chat." {
+		t.Errorf("NameNow = %v, want the chats' namer's refusal in its words", err)
+	}
+	if err := bound.Editor.Delete(uuid); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := s.Containers.Load(uuid); !errors.Is(err, domain.ErrNotContainer) {
+		t.Errorf("the chat after Delete: %v", err)
 	}
 }
 

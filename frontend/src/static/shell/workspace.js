@@ -45,6 +45,7 @@ import { AssetPlacement } from './asset-placement.js'
 import { WorkspaceToolbar } from './workspace-toolbar.js'
 import { TabLabels } from './tab-labels.js'
 import { ServiceContext } from './service-context.js'
+import { ContainerActions } from './container-actions.js'
 
 /** A document: a block tree that also projects itself as text. */
 const DOCUMENT_MOUNTING = Object.freeze({ lens: NoteEditor, provider: BlockProviderAdapter, channel: true, document: true })
@@ -391,40 +392,9 @@ export class SieveWorkspace {
 
   /** Makes a chat and opens it in a tab. @returns {Promise<any>} */
   newChat() {
-    return this.#services.chats.create('')
+    return this.#services.editor.newContainer('chat')
       .then((chat) => this.open(chat.uuid))
       .catch((err) => this.#sayFailure(err))
-  }
-
-  /**
-   * Gives chat `uuid` `name` by hand; a blank name hands naming back. Its tab
-   * and the Chats item follow on the chat's update.
-   * @param {string} uuid @param {string} name @returns {Promise<void>}
-   */
-  renameChat(uuid, name) {
-    return this.#services.chats.rename(uuid, name).then(() => {}, (err) => this.#sayFailure(err))
-  }
-
-  /**
-   * Deletes chat `uuid`, its tab closed first when it has one.
-   * @param {string} uuid @returns {Promise<void>}
-   */
-  async deleteChat(uuid) {
-    try {
-      if (this.#openTabIds().includes(uuid)) await this.close(uuid)
-      await this.#services.chats.delete(uuid)
-    } catch (err) {
-      this.#sayFailure(err)
-    }
-  }
-
-  /**
-   * Asks for chat `uuid` to be named now; resolves once the naming is under
-   * way, and rejects with words a person can be shown when nothing can name it.
-   * @param {string} uuid @returns {Promise<void>}
-   */
-  nameChatNow(uuid) {
-    return this.#services.chatNaming.nameNow(uuid)
   }
 
   /** Says in the status bar why a call failed. @param {unknown} err */
@@ -435,6 +405,12 @@ export class SieveWorkspace {
 
   /** @param {string} uuid @returns {Promise<any>} */
   close(uuid) { return this.#closeTabs([uuid]) }
+
+  /** Closes the tab of `uuid` when one is open, as `close` closes it.
+   *  @param {string} uuid @returns {Promise<any>} */
+  closeIfOpen(uuid) {
+    return this.#openTabIds().includes(uuid) ? this.close(uuid) : Promise.resolve()
+  }
 
   /** @returns {Promise<any>|void} */
   closeActiveTab() {
@@ -1201,6 +1177,9 @@ export class SieveWorkspace {
   /** @type {AssetPlacement|null} the Assets tab's Insert and drag */
   #assetPlacement = null
 
+  /** @type {ContainerActions|null} what a rendered dialog or menu item declares done to a container */
+  #containerActions = null
+
   /** Constructs the Workspace-owned chrome children, once at module load. Each
    *  null-guards its structural DOM, so a headless import leaves writes no-ops. */
   bootChrome() {
@@ -1211,6 +1190,7 @@ export class SieveWorkspace {
     if (!this.#statusBar) this.#statusBar = new StatusBar(this, this.#saveStates)
     if (!this.#sidebarView) this.#sidebarView = new SidebarView(document, this).attach()
     if (!this.#assetPlacement) this.#assetPlacement = new AssetPlacement(this).attach()
+    if (!this.#containerActions) this.#containerActions = new ContainerActions(document, this.#services.editor, this).attach()
   }
 
   /**

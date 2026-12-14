@@ -285,6 +285,9 @@ import { selectNextScope } from './interaction-policy.js'
     var lbl = document.createElement('span')
     lbl.textContent = item.label
     btn.appendChild(lbl)
+    // An item that declares what it does to a container carries it as data, and
+    // the shell's ContainerActions does it.
+    if (item.data) Object.keys(item.data).forEach(function (k) { btn.dataset[k] = item.data[k] })
     if (item.hint) {
       var hint = document.createElement('span')
       hint.className = 'ctx-item__hint'
@@ -1015,11 +1018,7 @@ import { selectNextScope } from './interaction-policy.js'
     if (!ctx.isTab) {
       items.push({ icon: IC.eye, label: 'Open', action: function () { window.sieveWorkspace.open(ctx.id) } })
     }
-    items.push({ icon: IC.refresh, label: 'Name now', action: function () {
-      window.sieveWorkspace.nameChatNow(ctx.id)
-        .then(function () { sayStatus('Naming ' + called + '…') })
-        .catch(function (err) { sayStatus(err.message, true) })
-    }})
+    items.push({ icon: IC.refresh, label: 'Name now', data: { action: 'name-now', uuid: ctx.id, name: called } })
     items.push({ icon: IC.edit, label: 'Rename...', action: function () {
       hx('GET', '/ui/views/sidebar/dialog/rename?id=' + encodeURIComponent(ctx.id) + '&name=' + encodeURIComponent(ctx.name || '') + '&type=chat',
         { target: '#rename-dialog-content', swap: 'innerHTML' }

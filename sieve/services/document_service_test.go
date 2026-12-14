@@ -444,7 +444,7 @@ func TestDocumentService_DeleteDropsHeldTexts(t *testing.T) {
 		name   string
 		delete func(ds *DocumentService, doc domain.Document) error
 	}{
-		{"Delete", func(ds *DocumentService, doc domain.Document) error { return ds.Delete(doc) }},
+		{"Delete", func(ds *DocumentService, doc domain.Document) error { return ds.Delete(doc.UUID()) }},
 		{"DeleteFolder", func(ds *DocumentService, _ domain.Document) error {
 			_, err := ds.DeleteFolder("doomed")
 			return err

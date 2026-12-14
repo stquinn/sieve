@@ -411,17 +411,21 @@ func (s *NotebookService) shows(meta, face map[string]string) bool {
 	return true
 }
 
-// Delete removes the notebook, its history and its assets. It runs apart from
+// Delete removes notebook uuid, its history and its assets. It runs apart from
 // every write, so a write that started first finishes before the notebook goes
-// and one that starts after finds no notebook.
-func (s *NotebookService) Delete(nb *domain.Notebook) error {
+// and one that starts after finds no notebook. A uuid naming no notebook is
+// domain.ErrNotNotebook.
+func (s *NotebookService) Delete(uuid string) error {
 	s.writes.Lock()
-	err := s.store.Delete(nb.Storable())
+	ms, err := s.stored(uuid)
+	if err == nil {
+		err = s.store.Delete(ms)
+	}
 	s.writes.Unlock()
 	if err != nil {
 		return err
 	}
-	s.events.ContainerDeleted(nb.UUID(), domain.NotebookKind)
+	s.events.ContainerDeleted(uuid, domain.NotebookKind)
 	return nil
 }
 

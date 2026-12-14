@@ -1352,19 +1352,23 @@ func TestChatTab_OpensAsAChatAndIsNeverABuffer(t *testing.T) {
 	}
 }
 
-// A chat's rename and delete dialogs ask in the chat's own words, and submitting either hands the
-// chat to the workspace, which calls the bound chat service; neither form posts anywhere.
-func TestSidebarDialog_AChatsFormsCallTheWorkspace(t *testing.T) {
+// A chat's rename and delete dialogs ask in the chat's own words, and each form declares what it
+// does to the chat as data, which the page's ContainerActions does through the bound editor; neither
+// form posts anywhere nor carries script.
+func TestSidebarDialog_AChatsFormsDeclareTheirAction(t *testing.T) {
 	srv, _ := newItemServer(t)
 	id := ident.New()
 	for _, tc := range []struct {
-		dialog, says, calls string
+		dialog, says, declares string
 	}{
-		{"delete", "Delete Chat", "window.sieveWorkspace.deleteChat(&#34;" + id + "&#34;)"},
-		{"rename", "Rename Chat", "window.sieveWorkspace.renameChat(&#34;" + id + "&#34;, this.elements.name.value)"},
+		{"delete", "Delete Chat", `data-action="delete" data-uuid="` + id + `"`},
+		{"rename", "Rename Chat", `data-action="rename" data-uuid="` + id + `"`},
 	} {
 		status, body := do(t, http.MethodGet, srv.URL+"/ui/views/sidebar/dialog/"+tc.dialog+"?type=chat&name=Doomed&id="+id, "", "")
-		if status != http.StatusOK || !strings.Contains(body, tc.says) || !strings.Contains(body, tc.calls) || strings.Contains(body, "hx-") {
+		form := body[strings.Index(body, "<form"):]
+		form = form[:strings.Index(form, ">")]
+		if status != http.StatusOK || !strings.Contains(body, tc.says) || !strings.Contains(form, tc.declares) ||
+			strings.Contains(form, "hx-") || strings.Contains(form, "onsubmit") {
 			t.Errorf("the %s dialog: %d\n%s", tc.dialog, status, body)
 		}
 	}
@@ -1428,13 +1432,13 @@ func TestMetaPanel_ShowsAChatsMeta(t *testing.T) {
 			}
 			wants := append([]string{
 				id,
-				"window.sieveWorkspace.nameChatNow(&#34;" + id + "&#34;)", ">Name now<", "data-meta-name-now-status",
+				`data-action="name-now" data-uuid="` + id + `"`, ">Name now<", "data-action-status",
 				`hx-get="/ui/views/sidebar/dialog/rename?id=` + id, ">Rename…<",
 				metaRefresh(id),
 				`data-active-tab="meta"`,
 				`hx-get="/ui/views/meta?uuid=` + id + `&tab=assets"`, ">Assets</button>",
 			}, tc.wants...)
-			absent := append([]string{"No meta", ">History<", "Focus count"}, tc.absent...)
+			absent := append([]string{"No meta", ">History<", "Focus count", "window.sieveWorkspace"}, tc.absent...)
 			for _, tab := range []string{"meta", "history"} {
 				status, body := do(t, http.MethodGet, srv.URL+"/ui/views/meta?uuid="+id+"&tab="+tab, "", "")
 				if status != http.StatusOK {

@@ -7,12 +7,51 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
- * Chat is a conversation with a model: its exchanges, each an ai-block, in the
- * order they were asked. The order is authoritative and the list only grows. A
- * chat is not a Document: it is a sibling of Document and Notebook over
- * store.MetaStorable, and its content file is a chat's own YAML (block.ChatCodec).
- * 
- * Every store mutation returns a new Chat: a Chat is stale once it has been passed
- * to ChatService.Save.
- * @typedef {any} Chat
+ * Container is what every container answers, whatever it holds and however it is
+ * stored: its identity, its kind, what it is called and what it is about, its
+ * .meta, the blocks it holds in order, the files kept beside it, and the store's
+ * version of its last save.
+ * @typedef {any} Container
  */
+
+/**
+ * ContainerKind is a container's noun, as a search hit, a resolved node, a
+ * session tab and the wire report it: KindNote, KindBuffer, ChatKind or
+ * NotebookKind for a stored container, and the kind of anything else a tab
+ * shows (TabKindPrompt, the Live view's). Its string is the value stored and
+ * sent wherever a kind is a plain string.
+ * @readonly
+ * @enum {string}
+ */
+export const ContainerKind = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * TabKindPrompt is the kind of a tab showing a prompt.
+     */
+    TabKindPrompt: "prompt",
+
+    /**
+     * KindBuffer is a document in the WorkingCopy category.
+     */
+    KindBuffer: "buffer",
+
+    /**
+     * KindNote is a document filed in the Library category.
+     */
+    KindNote: "note",
+
+    /**
+     * ChatKind is a chat's kind.
+     */
+    ChatKind: "chat",
+
+    /**
+     * NotebookKind is a notebook's kind, which its content file's kind line also
+     * names.
+     */
+    NotebookKind: "digital-note",
+};

@@ -123,7 +123,7 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 			}
 		}, []string{"location"}},
 		{"a document deleted", buffer, func(t *testing.T, r containersRig, uuid string) {
-			if err := r.documents.Delete(document(t, r, uuid)); err != nil {
+			if err := r.documents.Delete(uuid); err != nil {
 				t.Fatal(err)
 			}
 		}, []string{"deleted buffer"}},
@@ -193,11 +193,7 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 			}
 		}, []string{"meta"}},
 		{"a notebook deleted", notebook, func(t *testing.T, r containersRig, uuid string) {
-			nb, err := r.notebooks.Load(uuid)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := r.notebooks.Delete(nb); err != nil {
+			if err := r.notebooks.Delete(uuid); err != nil {
 				t.Fatal(err)
 			}
 		}, []string{"deleted " + string(domain.NotebookKind)}},

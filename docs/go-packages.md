@@ -134,9 +134,12 @@ changed, the `.meta` alone when only facts did), migrating an older notebook as 
 (`MigrateStored`); it tells a `ContainerChangeListener` (the editor) after each write, and its
 `ContainerEvents` what the write was.
 
-`ChatService` is a chat's one writer in the same way. Its `ChatHolder` (the editor) closes the
-chat's open session before `Delete` removes it, and its `ChatNamingListener` (`editor.ChatNamer`)
-is told when a blank `Rename` hands naming back.
+`ChatService` is a chat's one writer in the same way. Each service's `Rename(uuid, name)` and
+`Delete(uuid)` write, tell their `ContainerEvents`, and do nothing else: no business service knows
+whether a container is open, and none has an interface for calling up into the editor.
+`Containers.Rename` and `Containers.Delete` rename or delete whichever container a uuid names,
+through the service that owns its kind; what a blank name means is that service's to say (a chat or
+a notebook hands its naming back, a document refuses it, `ErrBlankDocumentName`).
 
 ### `sieve/block/` — the kinds and machinery around `domain.SieveBlock`
 
@@ -271,12 +274,31 @@ rebuilds `docs/API.md`, `docs/openapi.yaml`, `docs/asyncapi.yaml` and
 
 Every Go service the page calls through the Wails bindings, and nothing else. `Services` has one
 field per bound service and `All()` hands them to Wails. Each service is a port, the interface
-listing the methods the page may call, and a one-line struct embedding it (`Chats{ChatsPort}`,
-`ChatNaming{ChatNamingPort}`): Wails binds the struct's method set, which is the port's, so a
-method not in the port is neither bound nor generated. A port is satisfied by the service that owns
-the data as it stands (`*services.ChatService`, `*editor.ChatNamer`), so no method forwards.
-`ServiceProvider.Bound()` builds it once, `Init` points its ports at each library's services, and
-`main.go` passes `All()` to Wails beside `App`. Only the root imports it.
+listing the methods the page may call, and a one-line struct embedding it (`Editor{EditorPort}`):
+Wails binds the struct's method set, which is the port's, so a method not in the port is neither
+bound nor generated. A port is satisfied by the service that owns the data as it stands
+(`*editor.EditorService`), so no method forwards. `ServiceProvider.Bound()` builds it once, `Init`
+points its ports at each library's services, and `main.go` passes `All()` to Wails beside `App`.
+Only the root imports it.
+
+`EditorService` is the page's entry point, the service side of the workspace: the page asks it what
+it wants done to a container, by uuid or by kind, and it delegates down. `EditorPort` is
+`NewContainer(kind)`, `Rename(uuid, name)`, `Delete(uuid)` and `NameNow(uuid)`; each adds only what
+is about a container being open and calls down to `Containers` or the owning service:
+
+- `NewContainer` makes a buffer (`DocumentService.New`) or a chat (`ChatService.Create`) and opens
+  nothing; a note (a buffer filed) and a notebook (made on its tablet) are `ErrNotMadeHere`.
+- `Rename` renames through `Containers`, gives every session tab of the container its new name
+  (`SessionTabs`, the `StateService`), and on a blank name tells the kind's namer the naming is
+  handed back when it keeps state about it (`ChatNamer`, in the same package).
+- `Delete` ends the session holding the container open, whoever holds it, so what it owes is written
+  first and nothing it holds is written after, then deletes through `Containers`.
+- `NameNow` names a document with its own metadata job and any other kind through the
+  `domain.ContainerNamer` registered for the kind (`SetNamer`: the `ChatNamer`, `ink.NoteNamer`);
+  a refusal is an error that says itself in words. The `/metadata` command names through it too.
+
+A bound container comes back as its `domain.ContainerReport` (uuid, kind, name, whole `.meta`): the
+four container types' `MarshalJSON`, beside the report in `domain/container.go`.
 
 ## 3. Containers
 

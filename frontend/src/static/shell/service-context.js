@@ -2,33 +2,31 @@
 import { DesktopBridge } from './desktop-bridge.js'
 
 /**
- * A chat as a bound service returns it: what a container's update reports of a
- * container whole.
- * @typedef {object} Chat
+ * A container as a bound service returns it, whatever its kind: what a
+ * container's update reports of a container whole (Go: domain.ContainerReport).
+ * @typedef {object} Container
  * @property {string} uuid
- * @property {string} kind always 'chat'
- * @property {string} name what the chat is called now
+ * @property {string} kind its noun: note | buffer | chat | digital-note
+ * @property {string} name what it is called now
  * @property {Readonly<Record<string, string>>} meta its whole .meta, as strings
  */
 
 /**
- * What the page may do to a chat (Go: bound.ChatsPort). Every write is
- * announced on the workspace wire as the chat service announces its writes.
- * @typedef {object} Chats
- * @property {(title: string) => Promise<Chat>} create makes a chat with no
- *   exchanges; a title is a name given by hand, '' leaves it to be named
- * @property {(uuid: string, name: string) => Promise<Chat>} rename names the chat
- *   by hand; a blank name hands naming back
- * @property {(uuid: string) => Promise<void>} delete removes the chat and the
- *   files it keeps
- */
-
-/**
- * What the page may ask of whoever names the chats (Go: bound.ChatNamingPort).
- * @typedef {object} ChatNaming
- * @property {(uuid: string) => Promise<void>} nameNow resolves once the chat's
- *   naming is under way; rejects with words a person can be shown when nothing
- *   can name it now
+ * What the page may ask of the workspace's service side, by uuid or by kind,
+ * whatever the container's kind (Go: bound.EditorPort). Every write is announced
+ * on the workspace wire as the container's own service announces its writes. A
+ * refusal rejects with words a person can be shown.
+ * @typedef {object} Editor
+ * @property {(kind: string) => Promise<Container>} newContainer makes a new,
+ *   empty container of kind and opens nothing; a kind the page cannot make is
+ *   refused
+ * @property {(uuid: string, name: string) => Promise<Container>} rename names
+ *   the container by hand, its tabs with it; what a blank name means is the
+ *   kind's to say
+ * @property {(uuid: string) => Promise<void>} delete removes the container and
+ *   what it keeps, once its open session has written what it owes
+ * @property {(uuid: string) => Promise<void>} nameNow resolves once the
+ *   container's naming is under way
  */
 
 /** @typedef {typeof import('../generated/bindings/sieve/sieve/bound/index.js')} BoundBindings */
@@ -57,8 +55,7 @@ export class ServiceContext {
   /** @type {() => Promise<ServiceRuntime>} */ #load
   /** @type {Promise<ServiceRuntime|null>|null} */ #runtime = null
   /** @type {DesktopBridge} */ #desktop
-  /** @type {Readonly<Chats>} */ #chats
-  /** @type {Readonly<ChatNaming>} */ #chatNaming
+  /** @type {Readonly<Editor>} */ #editor
 
   /**
    * @param {() => Promise<ServiceRuntime>} [load] resolves the runtime, or
@@ -71,13 +68,11 @@ export class ServiceContext {
       if (!runtime) throw new DesktopBridge.Unavailable()
       return runtime.desktop
     }))
-    this.#chats = Object.freeze({
-      create: (/** @type {string} */ title) => this.#call((bound) => bound.Chats.Create(title)),
-      rename: (/** @type {string} */ uuid, /** @type {string} */ name) => this.#call((bound) => bound.Chats.Rename(uuid, name)),
-      delete: (/** @type {string} */ uuid) => this.#call((bound) => bound.Chats.Delete(uuid)),
-    })
-    this.#chatNaming = Object.freeze({
-      nameNow: (/** @type {string} */ uuid) => this.#call((bound) => bound.ChatNaming.NameNow(uuid)),
+    this.#editor = Object.freeze({
+      newContainer: (/** @type {string} */ kind) => this.#call((bound) => bound.Editor.NewContainer(/** @type {any} */ (kind))),
+      rename: (/** @type {string} */ uuid, /** @type {string} */ name) => this.#call((bound) => bound.Editor.Rename(uuid, name)),
+      delete: (/** @type {string} */ uuid) => this.#call((bound) => bound.Editor.Delete(uuid)),
+      nameNow: (/** @type {string} */ uuid) => this.#call((bound) => bound.Editor.NameNow(uuid)),
     })
   }
 
@@ -120,9 +115,6 @@ export class ServiceContext {
   /** @returns {DesktopBridge} the desktop app's own verbs */
   get desktop() { return this.#desktop }
 
-  /** @returns {Readonly<Chats>} */
-  get chats() { return this.#chats }
-
-  /** @returns {Readonly<ChatNaming>} */
-  get chatNaming() { return this.#chatNaming }
+  /** @returns {Readonly<Editor>} the workspace's service side */
+  get editor() { return this.#editor }
 }

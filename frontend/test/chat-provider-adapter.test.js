@@ -2,7 +2,7 @@
 // chat-provider-adapter.test.js — a chat's provider: its exchanges read as the
 // follower model holds them, a question asked and an unanswered exchange retried
 // as the frames that leave on the chat's channel, and the chat named now or by
-// hand as calls on the bound chat services. The read minimum and the feed are
+// hand as calls on the bound editor. The read minimum and the feed are
 // the base adapter's (provider-adapter.test.js).
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
@@ -34,10 +34,10 @@ function rig() {
 describe('ChatProviderAdapter', () => {
   beforeEach(() => FakeSocket.reset())
 
-  it('demands a DocumentService and the chat services, and is read as any provider is, its kind the chat\'s', () => {
+  it('demands a DocumentService and the bound editor, and is read as any provider is, its kind the chat\'s', () => {
     const { documentService } = rig()
     expect(() => new ChatProviderAdapter(new ContainerModel(CHAT, 'chat'), /** @type {any} */ ({}), fakeServices())).toThrow(ContractViolation)
-    expect(() => new ChatProviderAdapter(new ContainerModel(CHAT, 'chat'), documentService, /** @type {any} */ ({ chats: {} }))).toThrow(ContractViolation)
+    expect(() => new ChatProviderAdapter(new ContainerModel(CHAT, 'chat'), documentService, /** @type {any} */ ({ editor: {} }))).toThrow(ContractViolation)
     const { chat } = rig()
     expect(chat).toBeInstanceOf(ProviderAdapter)
     expect(chat.getKind()).toBe('chat')
@@ -95,10 +95,10 @@ describe('ChatProviderAdapter', () => {
   })
 
   it.each([
-    ['nameNow', (/** @type {ChatProviderAdapter} */ chat) => chat.nameNow(), 'chatNaming', 'nameNow', [CHAT]],
-    ['rename', (/** @type {ChatProviderAdapter} */ chat) => chat.rename('  Mine  '), 'chats', 'rename', [CHAT, '  Mine  ']],
-    ['rename to blank', (/** @type {ChatProviderAdapter} */ chat) => chat.rename(''), 'chats', 'rename', [CHAT, '']],
-  ])('%s calls the bound chat service, sending nothing on its channel, and resolves once it is taken', async (_name, call, service, method, args) => {
+    ['nameNow', (/** @type {ChatProviderAdapter} */ chat) => chat.nameNow(), 'editor', 'nameNow', [CHAT]],
+    ['rename', (/** @type {ChatProviderAdapter} */ chat) => chat.rename('  Mine  '), 'editor', 'rename', [CHAT, '  Mine  ']],
+    ['rename to blank', (/** @type {ChatProviderAdapter} */ chat) => chat.rename(''), 'editor', 'rename', [CHAT, '']],
+  ])('%s calls the bound editor, sending nothing on its channel, and resolves once it is taken', async (_name, call, service, method, args) => {
     const { chat, sock, model, services } = rig()
     const before = model.getOrder()
     const sent = sock.sent.length
@@ -109,9 +109,9 @@ describe('ChatProviderAdapter', () => {
   })
 
   it.each([
-    ['nameNow', (/** @type {ChatProviderAdapter} */ chat) => chat.nameNow(), 'chatNaming', 'nameNow'],
-    ['rename', (/** @type {ChatProviderAdapter} */ chat) => chat.rename('Mine'), 'chats', 'rename'],
-  ])('%s rejects with the host\'s words when the service refuses', async (_name, call, service, method) => {
+    ['nameNow', (/** @type {ChatProviderAdapter} */ chat) => chat.nameNow(), 'editor', 'nameNow'],
+    ['rename', (/** @type {ChatProviderAdapter} */ chat) => chat.rename('Mine'), 'editor', 'rename'],
+  ])('%s rejects with the host\'s words when the editor refuses', async (_name, call, service, method) => {
     const { chat, services } = rig()
     const refusing = /** @type {any} */ (services)[service][method]
     refusing.mockImplementation(() => Promise.reject(new Error('This chat has no answer to name it from yet.')))

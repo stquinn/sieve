@@ -42,7 +42,7 @@
        in a BACKGROUND tab. -->
   <form
     {{if $chat}}
-      onsubmit="event.preventDefault(); document.getElementById('delete-dialog').close(); window.sieveWorkspace.deleteChat({{.ID}})"
+      data-action="delete" data-uuid="{{.ID}}"
     {{else if $folder}}
       hx-delete="/api/folder/{{.ID}}"
     {{else if $notebook}}

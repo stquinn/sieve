@@ -71,10 +71,11 @@ const chatSettle = 10 * time.Second
 // chatNamerRig is one chat named by a namer on a fake clock, with a settle time of chatSettle, a
 // fake describer, the real job engine and tracker, and the editor's recordingSaves hearing the
 // chat's new names. The chat holds the exchanges the rig was given, last changed at the clock's
-// start.
+// start. editor is an editor over the same store whose chats the namer names.
 type chatNamerRig struct {
 	t         *testing.T
 	chats     *services.ChatService
+	editor    *EditorService
 	st        *filestore.FileStore
 	clock     *clocktest.Clock
 	describer *fakeChatDescriber
@@ -88,9 +89,9 @@ func newChatNamerRig(t *testing.T, exchanges ...domain.SieveBlock) *chatNamerRig
 	t.Helper()
 	resetRegistry()
 	t.Cleanup(resetRegistry)
-	chats, _, _, st := newTestChats(t)
+	chats, notebooks, ds, st := newTestChats(t)
 	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
-	rig := &chatNamerRig{t: t, chats: chats, st: st, clock: clocktest.New(),
+	rig := &chatNamerRig{t: t, chats: chats, editor: newTestEditorOver(st, ds, chats, notebooks, 0), st: st, clock: clocktest.New(),
 		describer: &fakeChatDescriber{tier: domain.TierSmart, answer: parserChat}, tracker: services.NewJobTracker()}
 	rig.engine = newTestEngine(t, nil, 2, rig.tracker)
 	c, err := chats.Create("")
@@ -103,8 +104,8 @@ func newChatNamerRig(t *testing.T, exchanges ...domain.SieveBlock) *chatNamerRig
 	return rig
 }
 
-// newNamer is a namer over the rig, started and hearing the chats' naming handed back, as a Sieve
-// starting again builds it.
+// newNamer is a namer over the rig, started and naming the editor's chats, as a Sieve starting
+// again builds it.
 func (rig *chatNamerRig) newNamer() *ChatNamer {
 	state, err := services.NewStateService(rig.st, "", nil)
 	if err != nil {
@@ -117,7 +118,7 @@ func (rig *chatNamerRig) newNamer() *ChatNamer {
 	}
 	n := NewChatNamer(rig.chats, rig.describer, rig.engine, rig.tracker, state)
 	n.now, n.afterFunc = rig.clock.Now, rig.clock.AfterFunc
-	rig.chats.SetNamingListener(n)
+	rig.editor.SetNamer(domain.ChatKind, n)
 	n.Start()
 	rig.t.Cleanup(n.Stop)
 	return n
@@ -342,14 +343,14 @@ func TestChatNamer_SettlesFromWhenTheChatLastChangedAcrossARestart(t *testing.T)
 	}
 }
 
-// A name given by hand is kept by every later description, which describes the rest; a blank one
-// hands naming back through the chat service, and the chat is described at once and named by its
-// description.
+// A name given by hand through the editor is kept by every later description, which describes the
+// rest; a blank one hands naming back to the namer, and the chat is described at once and named by
+// its description.
 func TestChatNamer_KeepsANameGivenByHandUntilItIsCleared(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rig := newChatNamerRig(t, answeredExchange("What errors can a parser raise?", "Three kinds."))
 		rig.settled(0)
-		if _, err := rig.chats.Rename(rig.uuid, "  Mine  "); err != nil {
+		if _, err := rig.editor.Rename(rig.uuid, "  Mine  "); err != nil {
 			t.Fatal(err)
 		}
 		rig.named("Mine", parserChat.Summary, 1)
@@ -361,7 +362,7 @@ func TestChatNamer_KeepsANameGivenByHandUntilItIsCleared(t *testing.T) {
 		rig.settled(chatSettle)
 		rig.named("Mine", "Ranked.", 2)
 
-		if _, err := rig.chats.Rename(rig.uuid, ""); err != nil {
+		if _, err := rig.editor.Rename(rig.uuid, ""); err != nil {
 			t.Fatal(err)
 		}
 		rig.settled(0)
@@ -407,8 +408,7 @@ func TestChatNamer_NameNowDescribesAChatAtOnce(t *testing.T) {
 	})
 }
 
-// NameNow refuses a chat it cannot name now, submitting nothing, with an error that says why in
-// Refusal's words.
+// NameNow refuses a chat it cannot name now, submitting nothing, and Refusal says why in words.
 func TestChatNamer_NameNowRefusesWhatItCannotName(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -436,8 +436,8 @@ func TestChatNamer_NameNowRefusesWhatItCannotName(t *testing.T) {
 				if !errors.Is(err, tc.want) {
 					t.Fatalf("NameNow = %v, want %v", err, tc.want)
 				}
-				if says := rig.namer.Refusal(err); !strings.Contains(says, tc.says) || err.Error() != says {
-					t.Errorf("NameNow says %q and Refusal %q, want both to say %q", err.Error(), says, tc.says)
+				if says := rig.namer.Refusal(err); !strings.Contains(says, tc.says) {
+					t.Errorf("Refusal = %q, want it to say %q", says, tc.says)
 				}
 				rig.settled(time.Hour)
 				if calls := rig.describer.calls(); len(calls) != 0 {

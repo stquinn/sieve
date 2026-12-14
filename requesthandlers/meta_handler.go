@@ -89,12 +89,11 @@ type metaContainerView struct {
 	RenameType string
 }
 
-// metaNameNow is the button that describes a container at once: it posts to URL, or for a chat
-// asks the workspace to name it now, and says what came of it beside itself, Failure when no
-// reason is given.
+// metaNameNow is the button that describes a container at once: it posts to URL, or with no URL
+// declares the container named now through the bound editor, and says what came of it beside
+// itself, Failure when no reason is given.
 type metaNameNow struct {
 	Label, URL, Failure string
-	Chat                bool
 }
 
 type metaViewData struct {
@@ -452,7 +451,7 @@ func (h *MetaHandler) chatView(uuid string) *metaContainerView {
 		Summary: d.Summary, Keywords: d.Keywords, Categories: d.Categories,
 		Provenance: []MetaRow{{"Name you gave", userName}, {"CLI", h.orDash(cli)}, {"AI described", h.orDash(metaFmtTimeStr(at))}},
 		Facts:      []MetaRow{{"Modified", modified}},
-		NameNow:    metaNameNow{Label: "Name now", Chat: true, Failure: "Could not name this chat"},
+		NameNow:    metaNameNow{Label: "Name now", Failure: "Could not name this chat"},
 		RenameType: string(domain.ChatKind),
 	}
 }

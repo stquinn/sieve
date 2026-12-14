@@ -257,6 +257,248 @@ func TestEditorService_CloseFlushesAndRemovesShadow(t *testing.T) {
 	}
 }
 
+// NewContainer makes, through the service that owns the kind, a buffer or a chat, untitled, and
+// opens neither; every other kind is ErrNotMadeHere and nothing is made.
+func TestEditorService_NewContainerMakesWhatThePageCanMake(t *testing.T) {
+	chats, notebooks, ds, st := newTestChats(t)
+	es := newTestEditorOver(st, ds, chats, notebooks, 0)
+	for _, tc := range []struct {
+		kind   domain.ContainerKind
+		called string
+		err    error
+	}{
+		{domain.KindBuffer, "Untitled 1", nil},
+		{domain.ChatKind, "Untitled chat", nil},
+		{domain.KindNote, "", ErrNotMadeHere},
+		{domain.NotebookKind, "", ErrNotMadeHere},
+		{domain.TabKindPrompt, "", ErrNotMadeHere},
+	} {
+		t.Run(string(tc.kind), func(t *testing.T) {
+			made, err := es.NewContainer(tc.kind)
+			if tc.err != nil {
+				if !errors.Is(err, tc.err) || made != nil {
+					t.Fatalf("NewContainer = %v, %v; want nothing and %v", made, err, tc.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("NewContainer: %v", err)
+			}
+			if made.Kind() != tc.kind || made.Name() != tc.called {
+				t.Errorf("made a %s called %q, want a %s called %q", made.Kind(), made.Name(), tc.kind, tc.called)
+			}
+			if stored, err := es.stored(made.UUID()); err != nil || stored.Kind() != tc.kind {
+				t.Errorf("stored as %v, %v", stored, err)
+			}
+			if es.sessionFor(made.UUID()) != nil {
+				t.Error("the new container was opened")
+			}
+		})
+	}
+	listed, err := chats.List()
+	if err != nil || len(listed) != 1 {
+		t.Errorf("%d chats stored (%v), want the one made", len(listed), err)
+	}
+}
+
+// namerAsked is a ContainerNamer that records each container it is asked to name, refusing each
+// with err, and each whose naming a blank name handed back to it.
+type namerAsked struct {
+	named, back []string
+	err         error
+}
+
+func (n *namerAsked) NameNow(_ context.Context, uuid string) error {
+	n.named = append(n.named, uuid)
+	return n.err
+}
+
+func (n *namerAsked) Refusal(err error) string { return "Refused: " + err.Error() }
+
+func (n *namerAsked) handedBack(uuid string) { n.back = append(n.back, uuid) }
+
+// tabsRenamed is the session's tabs, recording each rename as "id name".
+type tabsRenamed struct{ renamed []string }
+
+func (r *tabsRenamed) RenameTabs(id, name string) (bool, error) {
+	r.renamed = append(r.renamed, id+" "+name)
+	return true, nil
+}
+
+// Rename renames a container of any kind through services.Containers and gives each of its tabs
+// the name it is called by now; a blank name hands the naming of a chat back to the namer of
+// chats. A blank name a document refuses, and a uuid naming no container, rename no tab.
+func TestEditorService_RenameRenamesTheContainerAndItsTabs(t *testing.T) {
+	chats, notebooks, ds, st := newTestChats(t)
+	es := newTestEditorOver(st, ds, chats, notebooks, 0)
+	namer, tabs := &namerAsked{}, &tabsRenamed{}
+	es.SetNamer(domain.ChatKind, namer)
+	es.SetTabs(tabs)
+	chat, err := chats.Create("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat.SetExchanges([]domain.SieveBlock{answeredExchange("What errors can a parser raise?", "Three kinds.")})
+	if _, err := chats.Save(chat); err != nil {
+		t.Fatal(err)
+	}
+	buffer, err := ds.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, uuid, to string
+		err            error
+		called         string
+		back           []string
+	}{
+		{"a chat named by hand", chat.UUID(), "  Mine  ", nil, "Mine", nil},
+		{"a chat named blank", chat.UUID(), "", nil, "What errors can a parser raise?", []string{chat.UUID()}},
+		{"a buffer named by hand", buffer.UUID(), "Plans", nil, "Plans", nil},
+		{"a buffer named blank", buffer.UUID(), " ", services.ErrBlankDocumentName, "", nil},
+		{"nothing", ident.New(), "x", domain.ErrNotContainer, "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			namer.back, tabs.renamed = nil, nil
+			renamed, err := es.Rename(tc.uuid, tc.to)
+			if !errors.Is(err, tc.err) || (tc.err == nil && err != nil) {
+				t.Fatalf("Rename: %v, want %v", err, tc.err)
+			}
+			var wantTabs []string
+			if tc.err == nil {
+				wantTabs = []string{tc.uuid + " " + tc.called}
+				if renamed.UUID() != tc.uuid || renamed.Name() != tc.called {
+					t.Errorf("renamed %s to %q, want %s called %q", renamed.UUID(), renamed.Name(), tc.uuid, tc.called)
+				}
+			}
+			if !slices.Equal(tabs.renamed, wantTabs) || !slices.Equal(namer.back, tc.back) {
+				t.Errorf("tabs renamed %v and naming handed back for %v; want %v and %v", tabs.renamed, namer.back, wantTabs, tc.back)
+			}
+		})
+	}
+}
+
+// containerWrites is the services.ContainerEvents a test hears container writes on, as "state"
+// for content saved and "deleted" for a container deleted, in order.
+type containerWrites struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (w *containerWrites) ContainerUpdated(_ string, change domain.ContainerChange, _ bool) {
+	if change == domain.ChangeState {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.lines = append(w.lines, "state")
+	}
+}
+
+func (w *containerWrites) ContainerDeleted(string, domain.ContainerKind) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.lines = append(w.lines, "deleted")
+}
+
+// Delete ends the session holding a container open, which writes what it owes, before the
+// container goes, so nothing it held is written after: a debounced save that was owed finds no
+// session. A uuid naming no container ends nothing.
+func TestEditorService_DeleteEndsTheSessionBeforeTheContainerGoes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ds, st := newTestDocumentService(t)
+		es := newTestEditor(t, ds, st, time.Second)
+		writes := &containerWrites{}
+		ds.SetEvents(writes)
+		doc, err := ds.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		uuid := doc.UUID()
+		if err := es.Open(uuid); err != nil {
+			t.Fatal(err)
+		}
+		if err := es.UpdateMarkdown(uuid, "# Edited\n"); err != nil {
+			t.Fatal(err)
+		}
+		if err := es.Delete(ident.New()); !errors.Is(err, domain.ErrNotContainer) || es.sessionFor(uuid) == nil {
+			t.Fatalf("Delete of nothing: %v, and the open session ended: %v", err, es.sessionFor(uuid) == nil)
+		}
+		if err := es.Delete(uuid); err != nil {
+			t.Fatalf("Delete: %v", err)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if es.sessionFor(uuid) != nil {
+			t.Error("the session outlived its container")
+		}
+		if _, err := ds.LoadByUUID(uuid); !errors.Is(err, domain.ErrNotContainer) {
+			t.Errorf("after Delete the document loads: %v", err)
+		}
+		if !slices.Equal(writes.lines, []string{"state", "deleted"}) {
+			t.Errorf("heard %v, want the owed save and then the deletion", writes.lines)
+		}
+	})
+}
+
+// NameNow names a container of any kind on demand: a document by the editor's own metadata job,
+// any other kind by the namer registered for it. Each refusal says itself in words, Refusal's, and
+// wraps why: no container, a kind nothing names, or what the kind's namer refused with.
+func TestEditorService_NameNowAsksWhoeverNamesTheKind(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		chats, notebooks, ds, st := newTestChats(t)
+		es := newTestEditorOver(st, ds, chats, notebooks, 0)
+		es.SetEngine(newTestEngine(t, nil, 1, services.NewJobTracker()))
+		filer := &recordingFiler{seen: map[string]int{}, release: make(chan struct{})}
+		close(filer.release)
+		es.ai = filer
+		namer := &namerAsked{}
+		es.SetNamer(domain.ChatKind, namer)
+		chat, err := chats.Create("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		buffer, err := ds.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		nb, err := notebooks.Create(func(string) map[string]string { return map[string]string{"note_title": "Ideas"} })
+		if err != nil {
+			t.Fatal(err)
+		}
+		refusedByNamer := errors.New("no answer yet")
+		for _, tc := range []struct {
+			name, uuid string
+			namerErr   error
+			err        error
+			says       string
+		}{
+			{"a chat", chat.UUID(), nil, nil, ""},
+			{"a chat its namer refuses", chat.UUID(), refusedByNamer, refusedByNamer, "Refused: no answer yet"},
+			{"a buffer", buffer.UUID(), nil, nil, ""},
+			{"a notebook nothing names", nb.UUID(), nil, ErrNoNamer, "Nothing names a digital-note now."},
+			{"nothing", ident.New(), nil, domain.ErrNotContainer, "This is not something Sieve can name."},
+		} {
+			namer.err = tc.namerErr
+			err := es.NameNow(context.Background(), tc.uuid)
+			if !errors.Is(err, tc.err) || (tc.err == nil && err != nil) {
+				t.Errorf("%s: NameNow = %v, want %v", tc.name, err, tc.err)
+				continue
+			}
+			if err != nil && (err.Error() != tc.says || es.Refusal(err) != tc.says) {
+				t.Errorf("%s: says %q and Refusal %q, want %q", tc.name, err.Error(), es.Refusal(err), tc.says)
+			}
+		}
+		synctest.Wait()
+		if !slices.Equal(namer.named, []string{chat.UUID(), chat.UUID()}) {
+			t.Errorf("the chats' namer was asked of %v", namer.named)
+		}
+		filer.mu.Lock()
+		defer filer.mu.Unlock()
+		if len(filer.seen) != 1 || filer.seen[buffer.UUID()] != 1 {
+			t.Errorf("the metadata job ran for %v, want the buffer once", filer.seen)
+		}
+	})
+}
+
 func TestEditorService_FlushAllWritesAllShadows(t *testing.T) {
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, time.Second)

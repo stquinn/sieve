@@ -78,7 +78,7 @@ type ServiceProvider struct {
 // nil until then.
 func (s *ServiceProvider) Bound() *bound.Services {
 	if s.bound == nil {
-		s.bound = &bound.Services{Chats: &bound.Chats{}, ChatNaming: &bound.ChatNaming{}}
+		s.bound = &bound.Services{Editor: &bound.Editor{}}
 	}
 	return s.bound
 }
@@ -165,25 +165,6 @@ func (s *ServiceProvider) BlockServices() block.BlockServices {
 	}
 }
 
-// ContainerNamers returns the namer registered for each container node kind.
-func (s *ServiceProvider) ContainerNamers() map[domain.ContainerKind]domain.ContainerNamer {
-	if s == nil {
-		return nil
-	}
-	namers := map[domain.ContainerKind]domain.ContainerNamer{}
-	if s.Editor != nil {
-		namers[domain.KindNote] = s.Editor
-		namers[domain.KindBuffer] = s.Editor
-	}
-	if s.ChatNamer != nil {
-		namers[domain.ChatKind] = s.ChatNamer
-	}
-	if s.InkNamer != nil {
-		namers[ink.KindDigitalNote] = s.InkNamer
-	}
-	return namers
-}
-
 // CommandSet returns every slash command the app registers, in registration
 // order. It is the ONE list: Init registers what this returns, and the protocol
 // generator enumerates the same call to publish the verbs — so a command added
@@ -197,10 +178,13 @@ func (s *ServiceProvider) ContainerNamers() map[domain.ContainerKind]domain.Cont
 // never calls.
 func (s *ServiceProvider) CommandSet() []command.Command {
 	var nodes domain.NodeResolver
+	var namer domain.ContainerNamer
 	if s != nil {
 		nodes = s.Nodes
+		if s.Editor != nil {
+			namer = s.Editor
+		}
 	}
-	namers := s.ContainerNamers()
 	return []command.Command{
 		ai.NewBtwCommand(s.AI, nodes),
 		command.NewNowCommand(),
@@ -220,7 +204,7 @@ func (s *ServiceProvider) CommandSet() []command.Command {
 		// the reason the sweeper goes in as IdentitySweeper: command/ cannot import
 		// editor/, so the port is declared where it is driven and satisfied here.
 		command.NewFileCommand(s.Editor, s.Documents),
-		command.NewMetadataCommand(namers, nodes),
+		command.NewMetadataCommand(namer, nodes),
 		command.NewKeepAndFileCommand(s.Editor, s.Documents),
 	}
 }
@@ -238,10 +222,8 @@ var (
 	_ services.ChatFormat              = (*block.ChatCodec)(nil)
 	_ services.NotebookFormat          = (*block.NotebookCodec)(nil)
 	_ services.ContainerChangeListener = (*editor.EditorService)(nil)
-	_ services.ChatHolder              = (*editor.EditorService)(nil)
-	_ services.ChatNamingListener      = (*editor.ChatNamer)(nil)
-	_ bound.ChatsPort                  = (*services.ChatService)(nil)
-	_ bound.ChatNamingPort             = (*editor.ChatNamer)(nil)
+	_ bound.EditorPort                 = (*editor.EditorService)(nil)
+	_ editor.SessionTabs               = (*services.StateService)(nil)
 	_ editor.NodeSource                = (*ink.LiveView)(nil)
 	_ editor.NodeSource                = (*ink.Notebooks)(nil)
 	_ domain.NodeResolver              = (*editor.Router)(nil)
@@ -374,14 +356,14 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	s.Editor.SetTier(s.AI.Tier)
 	s.Commands.SetEngine(s.Engine)
 	s.InkNamer = ink.NewNoteNamer(s.Ink, s.InkImages, s.AI, s.Engine)
-	// The chat namer hears a chat's jobs end from the Editor; the chat service tells each name it
-	// keeps.
+	// The chat namer hears a chat's jobs end from the Editor. The Editor names every container on
+	// demand: a document itself, a chat and a notebook through their namers.
 	s.ChatNamer = editor.NewChatNamer(s.Chats, s.AI, s.Engine, s.Jobs, s.State)
 	s.Editor.SetChatAnsweredListener(s.ChatNamer)
-	s.Chats.SetNamingListener(s.ChatNamer)
-	s.Chats.SetHolder(s.Editor)
-	s.Bound().Chats.ChatsPort = s.Chats
-	s.Bound().ChatNaming.ChatNamingPort = s.ChatNamer
+	s.Editor.SetNamer(domain.ChatKind, s.ChatNamer)
+	s.Editor.SetNamer(domain.NotebookKind, s.InkNamer)
+	s.Editor.SetTabs(s.State)
+	s.Bound().Editor.EditorPort = s.Editor
 	s.InkTranscripts = ink.NewPageTranscripts(s.Ink, s.InkImages, s.AI, s.Plantuml, block.NewDocumentCodec(block.GlobalRegistry()), s.Editor,
 		s.Assets)
 	s.InkNamer.OnSettled(s.InkTranscripts)

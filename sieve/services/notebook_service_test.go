@@ -168,7 +168,7 @@ func TestNotebookService_CreateSaveLoadDelete(t *testing.T) {
 		t.Errorf("a notebook has a .history directory: %v", err)
 	}
 
-	if err := reopened.Delete(loaded); err != nil {
+	if err := reopened.Delete(loaded.UUID()); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if _, err := reopened.Load(uuid); !errors.Is(err, domain.ErrNotNotebook) {

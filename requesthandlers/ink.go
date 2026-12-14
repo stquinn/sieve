@@ -223,8 +223,8 @@ func (h *InkHandler) handleRename(w http.ResponseWriter, r *http.Request) {
 // not in words.
 func (h *InkHandler) handleDescribe(w http.ResponseWriter, r *http.Request) {
 	var namer domain.ContainerNamer
-	if h.ServiceProvider != nil {
-		namer = h.ServiceProvider.ContainerNamers()[ink.KindDigitalNote]
+	if h.ServiceProvider != nil && h.ServiceProvider.InkNamer != nil {
+		namer = h.ServiceProvider.InkNamer
 	}
 	if namer == nil {
 		http.Error(w, "Notebooks are unavailable.", http.StatusServiceUnavailable)
