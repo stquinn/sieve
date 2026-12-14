@@ -151,9 +151,8 @@ func TestEditorService_FlushWritesToDisk(t *testing.T) {
 	es := newTestEditor(t, ds, st, time.Second)
 
 	doc := newBuffer(t, ds)
-	var err error
 	doc.SetBody([]byte("# Hello\n\n```ai-block\nid: ab-1234\nresponse: original\nstatus: COMPLETE\n```"))
-	doc, err = ds.Save(doc)
+	doc, err := ds.Save(doc)
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}

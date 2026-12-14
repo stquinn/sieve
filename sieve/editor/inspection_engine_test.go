@@ -184,9 +184,8 @@ func openInspectedDocs(t *testing.T, spell *services.SpellService, debounce time
 	uuids := make([]string, 0, len(bodies))
 	for _, body := range bodies {
 		doc := newBuffer(t, ds)
-		var err error
 		doc.SetBody([]byte(body))
-		doc, err = ds.Save(doc)
+		doc, err := ds.Save(doc)
 		if err != nil {
 			t.Fatalf("Save doc: %v", err)
 		}

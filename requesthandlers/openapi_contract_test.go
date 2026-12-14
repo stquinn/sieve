@@ -281,8 +281,7 @@ func TestOpenAPI_FragmentOperationsAnswerTheMediaTypeTheyPublish(t *testing.T) {
 	srv, sp := newItemServer(t)
 
 	doc := newBuffer(t, sp.Documents)
-	var err error
-	doc, err = sp.Documents.Save(doc)
+	doc, err := sp.Documents.Save(doc)
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}

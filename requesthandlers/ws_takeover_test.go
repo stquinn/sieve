@@ -149,8 +149,7 @@ func newWsTestServerOver(t *testing.T, debounce time.Duration, jobs JobsSource, 
 	t.Cleanup(es.CloseAll)
 
 	doc := newBuffer(t, ds)
-	var err error
-	doc, err = ds.Save(doc)
+	doc, err := ds.Save(doc)
 	if err != nil {
 		t.Fatalf("Save doc: %v", err)
 	}

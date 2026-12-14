@@ -483,8 +483,7 @@ func TestFolderDelete_KeepsTheReaderOnTheNoteTheyWereReading(t *testing.T) {
 func newSavedNote(t *testing.T, sp *sieve.ServiceProvider) string {
 	t.Helper()
 	doc := newBuffer(t, sp.Documents)
-	var err error
-	doc, err = sp.Documents.Save(doc)
+	doc, err := sp.Documents.Save(doc)
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
