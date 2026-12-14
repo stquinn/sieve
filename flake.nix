@@ -2,31 +2,20 @@
   description = "Sieve - scratchpad-first thinking tool";
 
   inputs = {
-    # Unstable for standard systems (like Linux)
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-
-    # Pinned channel to preserve support for x86_64-darwin (Intel macOS)
-    nixpkgs-darwin-intel.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin";
-
     flake-utils.url = "github:numtide/flake-utils";
   };
 
-  outputs = { self, nixpkgs, nixpkgs-darwin-intel, flake-utils }:
-    flake-utils.lib.eachDefaultSystem (system:
+  # Linux only: the macOS app is built by .github/workflows/release.yml on a
+  # hosted runner, without this flake.
+  outputs = { self, nixpkgs, flake-utils }:
+    flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (system:
       let
-        # Route to the working nixpkgs depending on platform compatibility
-        pkgs = if system == "x86_64-darwin"
-               then nixpkgs-darwin-intel.legacyPackages.${system}
-               else nixpkgs.legacyPackages.${system};
+        pkgs = nixpkgs.legacyPackages.${system};
 
         inherit (pkgs) lib;
-        isLinux = pkgs.stdenv.hostPlatform.isLinux;
 
-        # The Wails v3 CLI, where nixpkgs builds it for this system (not x86_64-darwin).
-        wails3Cli = lib.optional (pkgs ? wails3 && lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.wails3) pkgs.wails3;
-
-        # The GTK4 / WebKitGTK 6.0 stack Wails v3 builds and runs against on Linux.
-        # macOS uses the native WKWebView and needs none of it.
+        # The GTK4 / WebKitGTK 6.0 stack Wails v3 builds and runs against.
         linuxLibs = with pkgs; [
           gtk4
           webkitgtk_6_0
@@ -135,8 +124,7 @@
       in
       {
         devShells.default = pkgs.mkShell {
-          # On macOS, don't inherit dependencies from the Linux-specific sieve derivation
-          inputsFrom = lib.optionals isLinux [ sieve ];
+          inputsFrom = [ sieve ];
 
           packages = with pkgs; [
             go
@@ -144,7 +132,10 @@
             nodejs_22
             pkg-config
             tea # Gitea/Forgejo CLI
-          ] ++ wails3Cli ++ lib.optionals isLinux [ sieveRun gcc ];
+            wails3
+            sieveRun
+            gcc
+          ];
 
           shellHook = ''
             export CGO_ENABLED=1
@@ -156,21 +147,17 @@
             # "goY"`. Unset it; go finds its own GOROOT from the binary's path.
             unset GOROOT
 
-            ${lib.optionalString isLinux ''
-              export SIEVE_LAUNCHER="${sieveRun}/bin/sieve-run"
-            ''}
+            export SIEVE_LAUNCHER="${sieveRun}/bin/sieve-run"
 
             echo "Sieve dev environment ready"
             echo "  go      $(go version)"
-            echo "  wails3  $(command -v wails3 >/dev/null && wails3 version 2>&1 | head -1 || echo 'not available on this system')"
+            echo "  wails3  $(wails3 version 2>&1 | head -1)"
             echo "  task    $(task --version 2>/dev/null)"
             echo "  node    $(node --version)"
             echo "  npm     $(npm --version)"
             echo "  tea     $(tea --version 2>/dev/null | head -1 || echo 'check tea install')"
           '';
         };
-      }
-      // lib.optionalAttrs isLinux {
         packages.default = sieve;
       });
 }
