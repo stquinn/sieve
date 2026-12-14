@@ -3501,7 +3501,7 @@ describe('SieveWorkspace.copyDocumentAs', () => {
 
   /** A workspace over a desktop app whose clipboard is `setText`. */
   function copying() {
-    return new SieveWorkspace(undefined, /** @type {any} */ ({ copyText: setText }))
+    return new SieveWorkspace(undefined, /** @type {any} */ ({ desktop: { copyText: setText } }))
   }
 
   /** A workspace with one open tab, of `kind`, whose mount answers a scripted export.
@@ -3552,7 +3552,7 @@ describe('SieveWorkspace block verbs — addressed to the active BLOCK editor', 
   /** A workspace whose active tab holds `ed` over a channel-less mount.
    *  @param {any} ed @param {any} [desktop] */
   function activeWith(ed, desktop) {
-    const w = new SieveWorkspace(undefined, desktop)
+    const w = new SieveWorkspace(undefined, desktop && /** @type {any} */ ({ desktop }))
     const tab = w.openTab(ed.uuid)
     const mount = hostMount(ed.uuid)
     tab.attachMount(mount)
@@ -3661,6 +3661,8 @@ describe('AbstractEditor stats producer (P4.D)', () => {
 describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
   let ws
   let desktop
+  let chats
+  let chatNaming
   let ajaxCalls
   let fetchCalls
   let prevHtmx
@@ -3673,10 +3675,16 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
       revealAsset: vi.fn(() => Promise.resolve()),
       exportAsset: vi.fn(() => Promise.resolve()),
     }
+    chats = {
+      create: vi.fn(() => Promise.resolve({ uuid: 'chat-1', kind: 'chat', name: 'Untitled chat', meta: {} })),
+      rename: vi.fn((uuid, name) => Promise.resolve({ uuid, kind: 'chat', name, meta: {} })),
+      delete: vi.fn(() => Promise.resolve()),
+    }
+    chatNaming = { nameNow: vi.fn(() => Promise.resolve()) }
     ws = new SieveWorkspace({
       socketFactory: (url) => new FakeSocket(url),
       wsUrlFor: (u) => 'ws://test/api/ws/document/' + u,
-    }, desktop)
+    }, { desktop, chats, chatNaming })
     ajaxCalls = []
     fetchCalls = []
     prevHtmx = window.htmx
@@ -3776,11 +3784,56 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     ])
   })
 
-  it('newChat posts to /api/chat with the tabbar swap', () => {
-    ws.newChat()
+  it('newChat makes an untitled chat through the chat service, then opens it in a tab', async () => {
+    await ws.newChat()
+    expect(chats.create.mock.calls).toEqual([['']])
     expect(ajaxCalls).toEqual([
-      { method: 'POST', url: '/api/chat', opts: { target: '#htmx-tabbar', swap: 'innerHTML' } },
+      { method: 'POST', url: '/api/container/open/chat-1', opts: { target: '#htmx-tabbar', swap: 'innerHTML' } },
     ])
+  })
+
+  it('renameChat names the chat through the chat service, and posts nothing', async () => {
+    await ws.renameChat('chat-1', ' Plans ')
+    expect(chats.rename.mock.calls).toEqual([['chat-1', ' Plans ']])
+    expect(ajaxCalls).toEqual([])
+    expect(fetchCalls).toEqual([])
+  })
+
+  it.each([
+    ['open in a tab, closes the tab first', ['chat-1'], ['close chat-1', 'delete chat-1']],
+    ['in no tab, closes nothing', ['doc-a'], ['delete chat-1']],
+  ])('deleteChat of a chat %s', async (_name, open, want) => {
+    renderStrip(...open)
+    /** @type {string[]} */ const order = []
+    global.fetch = vi.fn((url, init) => {
+      order.push('close ' + JSON.parse(init.body).ids.join(','))
+      return Promise.resolve(new Response('<div>tabbar</div>'))
+    })
+    window.htmx.swap = (_target, _content, _spec, swapOptions) => swapOptions.afterSettleCallback()
+    chats.delete.mockImplementation((uuid) => { order.push('delete ' + uuid); return Promise.resolve() })
+    await ws.deleteChat('chat-1')
+    expect(order).toEqual(want)
+  })
+
+  it.each([
+    ['newChat', (/** @type {any} */ w) => w.newChat(), 'create'],
+    ['renameChat', (/** @type {any} */ w) => w.renameChat('chat-1', 'x'), 'rename'],
+    ['deleteChat', (/** @type {any} */ w) => w.deleteChat('chat-1'), 'delete'],
+  ])('%s says in the status bar why the chat service refused', async (_name, call, method) => {
+    chats[method].mockImplementation(() => Promise.reject(new Error('chat: uuid names no chat')))
+    /** @type {any[]} */ const said = []
+    const hear = (/** @type {any} */ e) => said.push(e.detail)
+    document.addEventListener('sieve:status-message', hear)
+    await call(ws)
+    document.removeEventListener('sieve:status-message', hear)
+    expect(said).toEqual([{ text: 'chat: uuid names no chat', error: true }])
+  })
+
+  it('nameChatNow asks the chat naming service, and rejects with its words', async () => {
+    await ws.nameChatNow('chat-1')
+    chatNaming.nameNow.mockImplementation(() => Promise.reject(new Error('This chat has no answer to name it from yet.')))
+    await expect(ws.nameChatNow('chat-1')).rejects.toThrow('This chat has no answer to name it from yet.')
+    expect(chatNaming.nameNow.mock.calls).toEqual([['chat-1'], ['chat-1']])
   })
 
   it('reorder posts from/to to /api/tabs/reorder outside htmx\'s request queue and resolves once the strip has settled', async () => {

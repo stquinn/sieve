@@ -3,14 +3,12 @@
   <h3 style="font-size: 1.125rem; font-weight: 600; color: var(--theme-text); margin-bottom: 1rem;">Rename {{if eq .Type "folder"}}Folder{{else if eq .Type "notebook"}}Notebook{{else if eq .Type "chat"}}Chat{{else}}Note{{end}}</h3>
   
   <form 
-    {{if eq .Type "folder"}}
+    {{if eq .Type "chat"}}
+      onsubmit="event.preventDefault(); document.getElementById('rename-dialog').close(); window.sieveWorkspace.renameChat({{.ID}}, this.elements.name.value)"
+    {{else if eq .Type "folder"}}
       hx-patch="/api/folder/{{.ID}}"
       hx-target="#htmx-sidebar"
       hx-swap="innerHTML"
-    {{else if eq .Type "chat"}}
-      hx-post="/api/chat/{{.ID}}/rename"
-      hx-swap="none"
-      hx-on::after-request="if (!event.detail.successful) document.dispatchEvent(new CustomEvent('sieve:status-message', { detail: { text: event.detail.xhr.responseText, error: true } }))"
     {{else if eq .Type "notebook"}}
       hx-post="/api/ink/notes/{{.ID}}/rename"
       hx-swap="none"
@@ -20,7 +18,7 @@
       hx-target="#htmx-sidebar"
       hx-swap="innerHTML"
     {{end}}
-    onsubmit="document.getElementById('rename-dialog').close()"
+    {{if ne .Type "chat"}}onsubmit="document.getElementById('rename-dialog').close()"{{end}}
     style="display: flex; flex-direction: column; gap: 1rem;"
   >
     <div>

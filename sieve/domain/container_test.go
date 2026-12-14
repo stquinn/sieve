@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -123,6 +124,32 @@ func TestContainer_Contract(t *testing.T) {
 				t.Error("a name set on its .meta reached it")
 			}
 		})
+	}
+}
+
+// A chat is written as JSON as a container is reported whole: its uuid, kind, name and whole
+// .meta, and none of its exchanges.
+func TestChat_MarshalJSONIsTheChatAsAContainerIsReported(t *testing.T) {
+	st := containerTestStore(t)
+	ms, err := st.CreateTyped(Chats, "019a0000-0000-7000-8000-0000000000c1", store.TypeChat,
+		map[string]string{"display_name": "Planning", "version": "2"}, []byte("kind: chat\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	question := NewSieveBlock("ai-block", "", nil)
+	question.Reidentify("q1")
+	got, err := json.Marshal(NewChat(ms, []SieveBlock{question}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var read map[string]any
+	if err := json.Unmarshal(got, &read); err != nil {
+		t.Fatal(err)
+	}
+	meta, _ := read["meta"].(map[string]any)
+	if len(read) != 4 || read["uuid"] != ms.Key() || read["kind"] != string(ChatKind) || read["name"] != "Planning" ||
+		meta["display_name"] != "Planning" || meta["version"] != "2" || meta["uuid"] != ms.Key() {
+		t.Errorf("the chat is written as %s", got)
 	}
 }
 

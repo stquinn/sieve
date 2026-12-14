@@ -223,10 +223,9 @@ func TestRegistry_EveryEndpointCarriesATypedContract(t *testing.T) {
 // not declare it here ships a spec saying only JSON is accepted.
 func TestRegistry_EndpointsDeclareTheEncodingsTheyAccept(t *testing.T) {
 	form := map[string]bool{
-		"PATCH /api/note/{id}":       true,
-		"POST /api/folder":           true,
-		"PATCH /api/folder/{id}":     true,
-		"POST /api/chat/{id}/rename": true,
+		"PATCH /api/note/{id}":   true,
+		"POST /api/folder":       true,
+		"PATCH /api/folder/{id}": true,
 	}
 	for _, e := range NewRegistry().Endpoints() {
 		key := e.Method + " " + e.Path

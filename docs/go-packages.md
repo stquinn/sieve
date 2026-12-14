@@ -30,6 +30,7 @@ The root package `sieve` (`service_provider.go`) is the composition root and imp
 | `ink` | `block`, `domain`, `services`, `ink/link`, `ink/radio` |
 | `ink/link`, `ink/radio`, `lang`, `fencedblock` | nothing |
 | `protocol` | `block`, `domain` |
+| `bound` | `domain` (and Wails' `application`) |
 
 Regenerate this table with
 `go list -f '{{.ImportPath}}: {{join .Imports " "}}' ./sieve/...`.
@@ -132,6 +133,10 @@ changed, the `.meta` alone when only facts did), migrating an older notebook as 
 (`domain.NotebookMigrator`) and, at startup, every one still stored the older way
 (`MigrateStored`); it tells a `ContainerChangeListener` (the editor) after each write, and its
 `ContainerEvents` what the write was.
+
+`ChatService` is a chat's one writer in the same way. Its `ChatHolder` (the editor) closes the
+chat's open session before `Delete` removes it, and its `ChatNamingListener` (`editor.ChatNamer`)
+is told when a blank `Rename` hands naming back.
 
 ### `sieve/block/` — the kinds and machinery around `domain.SieveBlock`
 
@@ -262,6 +267,17 @@ The generator is `sieve/protocol/gen/` + `tools/protocolgen/`. `go generate ./si
 rebuilds `docs/API.md`, `docs/openapi.yaml`, `docs/asyncapi.yaml` and
 `frontend/src/static/generated/protocol.js`.
 
+### `sieve/bound/` — what the page may call
+
+Every Go service the page calls through the Wails bindings, and nothing else. `Services` has one
+field per bound service and `All()` hands them to Wails. Each service is a port, the interface
+listing the methods the page may call, and a one-line struct embedding it (`Chats{ChatsPort}`,
+`ChatNaming{ChatNamingPort}`): Wails binds the struct's method set, which is the port's, so a
+method not in the port is neither bound nor generated. A port is satisfied by the service that owns
+the data as it stands (`*services.ChatService`, `*editor.ChatNamer`), so no method forwards.
+`ServiceProvider.Bound()` builds it once, `Init` points its ports at each library's services, and
+`main.go` passes `All()` to Wails beside `App`. Only the root imports it.
+
 ## 3. Containers
 
 A container is blocks in one content file beside a `.meta` that says what it is: its store type, its
@@ -316,7 +332,7 @@ Where they differ, and only there:
 
 | Package | What it is |
 |---|---|
-| `main` (`main.go`, `app.go`, `handlers.go`, `embeds.go`, `generate.go`) | The Wails v3 application. `main.go` constructs the `JobTracker`, the `WorkspaceBroadcast` (the workspace wire's fan-out primitive) and the `App`, then builds the root `apiHandler` and hands it to `application.New` as the asset handler. `App` is the one service bound to the page: it holds the Wails application and its main window, builds the menu, opens the dialogs, and emits the typed events `app:closing` and `app:files-dropped`; its exported methods are what the page's generated bindings call (`generate.go` holds the `go:generate` directive that writes them to `frontend/src/static/generated/bindings/`). `apiHandler` owns the chi router and the index wiring; it stays in package main because it reads live `App` store state, and it passes the index handler and the embedded static FS into `Registry.Mount`. |
+| `main` (`main.go`, `app.go`, `handlers.go`, `embeds.go`, `generate.go`) | The Wails v3 application. `main.go` constructs the `JobTracker`, the `WorkspaceBroadcast` (the workspace wire's fan-out primitive) and the `App`, then builds the root `apiHandler` and hands it to `application.New` as the asset handler. `App` is bound to the page beside `sieve/bound`'s services: it holds the Wails application and its main window, builds the menu, opens the dialogs, and emits the typed events `app:closing` and `app:files-dropped`; its exported methods are what the page's generated bindings call (`generate.go` holds the `go:generate` directive that writes them to `frontend/src/static/generated/bindings/`). `apiHandler` owns the chi router and the index wiring; it stays in package main because it reads live `App` store state, and it passes the index handler and the embedded static FS into `Registry.Mount`. |
 | `requesthandlers/` | One struct per HTTP concern. `registry.go` (`Registry.Mount`) is the SOLE route-assembly site, so `chi.Walk` inventories the real surface. |
 | `ident/` | All ids: `New` = UUIDv7, `Valid`. A leaf BELOW `store/` and `sieve/`, because `store/` cannot import `sieve/`. |
 | `store/` | `interfaces.go` (`store.Store`, the only layer that touches disk; every `ExternalRef`, an asset's included, is a store-root relative path, and `Root` the location enclosing a storable and all that belongs to it: a container's own, an asset's owner's), `owned_assets.go` (`store.OwnedAssets`: asset writes for any MetaStorable), `filestore/` (`FileStore`, and the migrations `app.go` runs on it at start-up: `RunMigrationIfNeeded`, `MoveFromMachineFolder`, `MoveFolder`, `Retype`). |

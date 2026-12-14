@@ -146,7 +146,7 @@ func main() {
 		Name:        "Sieve",
 		Description: "Version " + version + "\n\n" + aboutMessage,
 		Icon:        icon,
-		Services:    []application.Service{application.NewService(app)},
+		Services:    append([]application.Service{application.NewService(app)}, serviceProvider.Bound().All()...),
 		ShouldQuit:  app.quitRequested,
 		Assets: application.AssetOptions{
 			Handler: api,

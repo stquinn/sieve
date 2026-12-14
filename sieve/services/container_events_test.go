@@ -164,11 +164,7 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 			}
 		}, []string{"meta"}},
 		{"a chat deleted", chat(), func(t *testing.T, r containersRig, uuid string) {
-			c, err := r.chats.Load(uuid)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := r.chats.Delete(c); err != nil {
+			if err := r.chats.Delete(uuid); err != nil {
 				t.Fatal(err)
 			}
 		}, []string{"deleted chat"}},

@@ -2,11 +2,11 @@
 // chat-provider-adapter.test.js — a chat's provider: its exchanges read as the
 // follower model holds them, a question asked and an unanswered exchange retried
 // as the frames that leave on the chat's channel, and the chat named now or by
-// hand as the requests that go to its routes. The read minimum and the feed are
+// hand as calls on the bound chat services. The read minimum and the feed are
 // the base adapter's (provider-adapter.test.js).
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { providerRig, FakeSocket } from './helpers/service-rig.js'
+import { providerRig, FakeSocket, fakeServices } from './helpers/service-rig.js'
 import { ContainerModel } from '../src/static/container/container-model.js'
 import { ChatProviderAdapter } from '../src/static/container/chat-provider-adapter.js'
 import { ProviderAdapter } from '../src/static/container/provider-adapter.js'
@@ -34,8 +34,10 @@ function rig() {
 describe('ChatProviderAdapter', () => {
   beforeEach(() => FakeSocket.reset())
 
-  it('demands a DocumentService, and is read as any provider is, its kind the chat\'s', () => {
-    expect(() => new ChatProviderAdapter(new ContainerModel(CHAT, 'chat'), /** @type {any} */ ({}))).toThrow(ContractViolation)
+  it('demands a DocumentService and the chat services, and is read as any provider is, its kind the chat\'s', () => {
+    const { documentService } = rig()
+    expect(() => new ChatProviderAdapter(new ContainerModel(CHAT, 'chat'), /** @type {any} */ ({}), fakeServices())).toThrow(ContractViolation)
+    expect(() => new ChatProviderAdapter(new ContainerModel(CHAT, 'chat'), documentService, /** @type {any} */ ({ chats: {} }))).toThrow(ContractViolation)
     const { chat } = rig()
     expect(chat).toBeInstanceOf(ProviderAdapter)
     expect(chat.getKind()).toBe('chat')
@@ -93,33 +95,27 @@ describe('ChatProviderAdapter', () => {
   })
 
   it.each([
-    ['nameNow', (/** @type {ChatProviderAdapter} */ chat) => chat.nameNow(), '/describe', undefined],
-    ['rename', (/** @type {ChatProviderAdapter} */ chat) => chat.rename('  Mine  '), '/rename', JSON.stringify({ name: '  Mine  ' })],
-    ['rename to blank', (/** @type {ChatProviderAdapter} */ chat) => chat.rename(''), '/rename', JSON.stringify({ name: '' })],
-  ])('%s posts to the chat\'s route, sending nothing on its channel, and resolves once it is taken', async (_name, call, route, body) => {
-    const fetch = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })))
-    vi.stubGlobal('fetch', fetch)
-    try {
-      const { chat, sock, model } = rig()
-      const before = model.getOrder()
-      const sent = sock.sent.length
-      await expect(call(chat)).resolves.toBeUndefined()
-      expect(fetch.mock.calls.map(([url, init]) => [url, /** @type {any} */ (init).method, /** @type {any} */ (init).body]))
-        .toEqual([['/api/chat/' + CHAT + route, 'POST', body]])
-      expect(sock.sent.length).toBe(sent)
-      expect(model.getOrder()).toEqual(before)
-    } finally { vi.unstubAllGlobals() }
+    ['nameNow', (/** @type {ChatProviderAdapter} */ chat) => chat.nameNow(), 'chatNaming', 'nameNow', [CHAT]],
+    ['rename', (/** @type {ChatProviderAdapter} */ chat) => chat.rename('  Mine  '), 'chats', 'rename', [CHAT, '  Mine  ']],
+    ['rename to blank', (/** @type {ChatProviderAdapter} */ chat) => chat.rename(''), 'chats', 'rename', [CHAT, '']],
+  ])('%s calls the bound chat service, sending nothing on its channel, and resolves once it is taken', async (_name, call, service, method, args) => {
+    const { chat, sock, model, services } = rig()
+    const before = model.getOrder()
+    const sent = sock.sent.length
+    await expect(call(chat)).resolves.toBeUndefined()
+    expect(/** @type {any} */ (services)[service][method].mock.calls).toEqual([args])
+    expect(sock.sent.length).toBe(sent)
+    expect(model.getOrder()).toEqual(before)
   })
 
   it.each([
-    ['nameNow', (/** @type {ChatProviderAdapter} */ chat) => chat.nameNow()],
-    ['rename', (/** @type {ChatProviderAdapter} */ chat) => chat.rename('Mine')],
-  ])('%s rejects with the host\'s words when the route refuses', async (_name, call) => {
-    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('This chat has no answer to name it from yet.\n', { status: 409 }))))
-    try {
-      const { chat } = rig()
-      await expect(call(chat)).rejects.toThrow('This chat has no answer to name it from yet.')
-    } finally { vi.unstubAllGlobals() }
+    ['nameNow', (/** @type {ChatProviderAdapter} */ chat) => chat.nameNow(), 'chatNaming', 'nameNow'],
+    ['rename', (/** @type {ChatProviderAdapter} */ chat) => chat.rename('Mine'), 'chats', 'rename'],
+  ])('%s rejects with the host\'s words when the service refuses', async (_name, call, service, method) => {
+    const { chat, services } = rig()
+    const refusing = /** @type {any} */ (services)[service][method]
+    refusing.mockImplementation(() => Promise.reject(new Error('This chat has no answer to name it from yet.')))
+    await expect(call(chat)).rejects.toThrow('This chat has no answer to name it from yet.')
   })
 
   it('requestRetry sends retry-block-job naming the exchange, and drops an id the chat does not hold', () => {

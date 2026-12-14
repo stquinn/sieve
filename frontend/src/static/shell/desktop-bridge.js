@@ -33,7 +33,8 @@
  */
 
 /**
- * What the bridge needs of the Wails runtime and the bindings generated over it.
+ * What the bridge needs of the Wails runtime and the bindings generated over it;
+ * ServiceContext loads it.
  * @typedef {object} DesktopRuntime
  * @property {AppBindings} app
  * @property {AppEventNames} names
@@ -43,11 +44,11 @@
  */
 
 /**
- * The page's one way into the desktop app hosting it: the bound App service's
- * methods, the app's events, the system browser and the system clipboard. No
- * other file touches the Wails runtime.
+ * The desktop app's own verbs, as ServiceContext's `desktop`: the bound App
+ * service's methods, the app's events, the system browser and the system
+ * clipboard.
  *
- * The runtime is loaded on first use, not at construction, and once. A page
+ * The runtime is asked for on first use, not at construction, and once. A page
  * served by anything but the desktop app has none: every bound method then
  * rejects with `DesktopBridge.Unavailable`, `onClosing` and `onFilesDropped`
  * subscribe to nothing, and `openURL` and `copyText` fall back to the browser's
@@ -63,21 +64,11 @@ export class DesktopBridge {
   /** @type {Promise<DesktopRuntime|null>|null} */ #runtime = null
 
   /**
-   * @param {() => Promise<DesktopRuntime>} [load] resolves the runtime, or rejects
-   *   when there is none. Defaults to the Wails runtime and the generated bindings.
+   * @param {() => Promise<DesktopRuntime>} load resolves the runtime, or rejects
+   *   when there is none
    */
-  constructor(load = DesktopBridge.#wails) {
+  constructor(load) {
     this.#load = load
-  }
-
-  /** @returns {Promise<DesktopRuntime>} */
-  static async #wails() {
-    const [runtime, bindings, names] = await Promise.all([
-      import('@wailsio/runtime'),
-      import('../generated/bindings/sieve/index.js'),
-      import('../generated/bindings/events/index.js'),
-    ])
-    return { app: bindings.App, names: names, events: runtime.Events, browser: runtime.Browser, clipboard: runtime.Clipboard }
   }
 
   /** @returns {Promise<DesktopRuntime|null>} */

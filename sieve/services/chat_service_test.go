@@ -114,7 +114,7 @@ func TestChatService_CreateSaveLoadDelete(t *testing.T) {
 		t.Errorf("a chat has a .history directory: %v", err)
 	}
 
-	if err := reopened.Delete(loaded); err != nil {
+	if err := reopened.Delete(loaded.UUID()); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if _, err := reopened.Load(uuid); !errors.Is(err, domain.ErrNotChat) {
@@ -122,6 +122,70 @@ func TestChatService_CreateSaveLoadDelete(t *testing.T) {
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("directory survives Delete: %v", err)
+	}
+}
+
+// chatTold records what a chat service tells who holds its chats and who names them, one line
+// each, in order: "close {uuid} stored" or "close {uuid} gone" by whether the chat was still
+// stored when its hold was closed, and "handed back {uuid}".
+type chatTold struct {
+	chats *services.ChatService
+	lines []string
+}
+
+func (c *chatTold) Close(uuid string) {
+	state := "stored"
+	if _, err := c.chats.Load(uuid); err != nil {
+		state = "gone"
+	}
+	c.lines = append(c.lines, "close "+uuid+" "+state)
+}
+
+func (c *chatTold) NamingHandedBack(uuid string) {
+	c.lines = append(c.lines, "handed back "+uuid)
+}
+
+// A chat's hold is closed while the chat is still stored, before it is deleted; a blank name
+// hands its naming back and a name given by hand does not. What names no chat is ErrNotChat, and
+// nobody is told anything of it.
+func TestChatService_TellsWhoHoldsAndNamesAChat(t *testing.T) {
+	chats, _ := newTestChats(t)
+	told, events := &chatTold{chats: chats}, &heardEvents{}
+	chats.SetHolder(told)
+	chats.SetNamingListener(told)
+	chats.SetEvents(events)
+	c, err := chats.Create("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uuid := c.UUID()
+	events.take()
+	rename := func(uuid, name string) func() error {
+		return func() error { _, err := chats.Rename(uuid, name); return err }
+	}
+	remove := func(uuid string) func() error { return func() error { return chats.Delete(uuid) } }
+	for _, step := range []struct {
+		name         string
+		do           func() error
+		want         error
+		told, events []string
+	}{
+		{"named by hand", rename(uuid, "Mine"), nil, nil, []string{"meta"}},
+		{"named blank", rename(uuid, "  "), nil, []string{"handed back " + uuid}, []string{"meta"}},
+		{"no chat named blank", rename(missingUUID, ""), domain.ErrNotChat, nil, nil},
+		{"no chat deleted", remove(missingUUID), domain.ErrNotChat, nil, nil},
+		{"deleted", remove(uuid), nil, []string{"close " + uuid + " stored"}, []string{"deleted chat"}},
+	} {
+		told.lines = nil
+		if err := step.do(); !errors.Is(err, step.want) || (step.want == nil && err != nil) {
+			t.Errorf("%s: %v, want %v", step.name, err, step.want)
+		}
+		if heard := events.take(); !slices.Equal(told.lines, step.told) || !slices.Equal(heard, step.events) {
+			t.Errorf("%s: told %v and heard %v, want %v and %v", step.name, told.lines, heard, step.told, step.events)
+		}
+	}
+	if _, err := chats.Load(uuid); !errors.Is(err, domain.ErrNotChat) {
+		t.Errorf("Load after Delete: %v, want ErrNotChat", err)
 	}
 }
 

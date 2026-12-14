@@ -45,8 +45,10 @@ export class MountBinding {
    * @param {Readonly<import('./lens-table.js').Mounting>} mounting what the kind is
    *   mounted with: the provider is built from it, and only a container on a
    *   channel announces membership — one without changes through its own lens alone
+   * @param {import('./service-context.js').ServiceContext} [services] the Go
+   *   services hosting the page, handed to the provider beside the DocumentService
    */
-  constructor(uuid, documentService, feed, kind, mounting) {
+  constructor(uuid, documentService, feed, kind, mounting, services) {
     if (!uuid) throw new ContractViolation('MountBinding: uuid is required')
     if (!documentService) throw new ContractViolation('MountBinding: construct over the DocumentService')
     if (!(feed instanceof ContainerModelFeed)) throw new ContractViolation('MountBinding: construct over a ContainerModelFeed')
@@ -55,7 +57,7 @@ export class MountBinding {
     this.#documents = documentService
     this.#feed = feed
     this.#model = feed.open(uuid, kind)
-    this.#provider = new mounting.provider(this.#model, documentService)
+    this.#provider = new mounting.provider(this.#model, documentService, services)
     if (mounting.channel) {
       let seeded = false
       this.#membership = { onChanged: (change) => { if (seeded && change.orderChanged) this.#announceMembership() } }

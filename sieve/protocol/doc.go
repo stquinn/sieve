@@ -45,4 +45,4 @@
 //	go generate ./sieve/protocol
 package protocol
 
-//go:generate go run sieve/tools/protocolgen
+//go:generate go run -tags purego sieve/tools/protocolgen

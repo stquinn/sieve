@@ -137,9 +137,4 @@ describe('DesktopBridge — the page\'s one way into the desktop app', () => {
     expect(rt.clipboard.SetText.mock.calls).toEqual(viaApp)
     expect(writeText.mock.calls).toEqual(viaBrowser)
   })
-
-  it('the default runtime is Wails\' own, which a page outside the desktop app does not have', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    await expect(new DesktopBridge().available()).resolves.toBe(false)
-  })
 })

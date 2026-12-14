@@ -52,10 +52,10 @@ const chatNamingJob = "name-chat:"
 //
 // The namer hears that a job in a chat ended (ChatAnsweredListener), and finds what else is due
 // when it starts and whenever its one timer fires; the timer is set for the earliest moment a due
-// chat can settle. NameNow describes a chat at once, due or not. Rename gives a name by hand,
-// which a description keeps; a blank one hands naming back, the chat then due at once. A
-// description that fails leaves the chat undescribed until it grows again. Nothing is described
-// while the AI's tier is dumb. It is safe for concurrent use.
+// chat can settle. NameNow describes a chat at once, due or not. A name given by hand
+// (services.ChatService.Rename) is kept by a description; a blank one hands naming back, the chat
+// then due at once (NamingHandedBack). A description that fails leaves the chat undescribed until
+// it grows again. Nothing is described while the AI's tier is dumb. It is safe for concurrent use.
 type ChatNamer struct {
 	chats     *services.ChatService
 	describer ChatDescriber
@@ -127,9 +127,17 @@ func (n *ChatNamer) ChatAnswered(string) {
 
 // NameNow submits the job that describes chat uuid, whether or not it is due; it does nothing
 // while that chat's job runs. A uuid naming no chat is domain.ErrNotChat, a dumb AI
-// ErrChatNamingUnavailable and a chat with no answered exchange ErrNothingToName; Refusal says
-// each in words.
+// ErrChatNamingUnavailable and a chat with no answered exchange ErrNothingToName, each an error
+// that says itself as Refusal says it.
 func (n *ChatNamer) NameNow(ctx context.Context, uuid string) error {
+	if err := n.nameNow(uuid); err != nil {
+		return refusedNaming{err: err, words: n.Refusal(err)}
+	}
+	return nil
+}
+
+// nameNow is NameNow with its refusal unsaid.
+func (n *ChatNamer) nameNow(uuid string) error {
 	if n.describer.Tier() == domain.TierDumb {
 		return ErrChatNamingUnavailable
 	}
@@ -152,22 +160,16 @@ func (n *ChatNamer) NameNow(ctx context.Context, uuid string) error {
 	return nil
 }
 
-// Rename gives chat uuid name, trimmed, by hand (ChatService.Rename). A blank name hands naming
-// back: the chat is read again at once, and described when it has an answered exchange. A uuid
-// naming no chat is domain.ErrNotChat.
-func (n *ChatNamer) Rename(uuid, name string) error {
-	if _, err := n.chats.Rename(uuid, name); err != nil {
-		return err
+// NamingHandedBack is chat uuid renamed blank (services.ChatNamingListener): its last failed
+// description is forgotten, and the chats are read again at once, so it is described when it has
+// an answered exchange.
+func (n *ChatNamer) NamingHandedBack(uuid string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	delete(n.failed, uuid)
+	if n.running {
+		n.setTimer(n.now())
 	}
-	if strings.TrimSpace(name) == "" {
-		n.mu.Lock()
-		delete(n.failed, uuid)
-		if n.running {
-			n.setTimer(n.now())
-		}
-		n.mu.Unlock()
-	}
-	return nil
 }
 
 // Refusal is what a person asking NameNow is told of err, the error it returned.
@@ -340,3 +342,12 @@ type failedDescription struct {
 
 func (e failedDescription) Error() string { return e.err.Error() }
 func (e failedDescription) Unwrap() error { return e.err }
+
+// refusedNaming is an error NameNow returns: err, said in words a person can be shown.
+type refusedNaming struct {
+	err   error
+	words string
+}
+
+func (e refusedNaming) Error() string { return e.words }
+func (e refusedNaming) Unwrap() error { return e.err }

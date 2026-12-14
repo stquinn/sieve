@@ -903,8 +903,6 @@ inventory below instead.
 
 | Operation | Response | Purpose |
 |---|---|---|
-| `POST /api/chat/{id}/describe` | none | ChatDescribeRequest names a chat now: {id} is the chat, and its name (unless a person named it), summary, keywords and categories are described again from its answered exchanges, whether or not it has grown since it was last described. |
-| `POST /api/chat/{id}/rename` | none | ChatRenameRequest names a chat by hand: {id} is the chat. |
 | `GET /api/document/load` | json | DocumentLoadRequest reads a channel-less pseudo-document's content. |
 | `POST /api/document/save` | json | DocumentSaveRequest writes a document's buffer to disk. |
 | `DELETE /api/document/{uuid}/asset/{key}` | none | AssetDeleteRequest deletes one asset of a document, irreversibly: {uuid} is the document and {key} the asset's key, path-escaped. |
@@ -919,32 +917,6 @@ inventory below instead.
 | `POST /api/ink/notes/{uuid}/resync` | none | InkResyncRequest syncs a synced Digital Note again from its first record: {uuid} is the note's uuid, whose log is kept aside and pulled again from the tablet it came from. |
 | `PATCH /api/note/{id}` | fragment | NotePatchRequest changes a note's properties. |
 | `POST /api/tabs/close` | fragment | TabsCloseRequest closes every listed tab — the ONE close mechanism. |
-
-### `POST /api/chat/{id}/describe`
-
-Path parameters: `id`
-
-**Request** — `protocol.ChatDescribeRequest`
-
-ChatDescribeRequest names a chat now: {id} is the chat, and its name (unless a person named it), summary, keywords and categories are described again from its answered exchanges, whether or not it has grown since it was last described.
-
-**Response** — 204, or a body no caller reads.
-
-### `POST /api/chat/{id}/rename`
-
-Path parameters: `id`
-
-**Request** — `protocol.ChatRenameRequest`
-
-Accepts `application/json` or `application/x-www-form-urlencoded`, under the same field names.
-
-ChatRenameRequest names a chat by hand: {id} is the chat.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `name` | `string` | yes | the chat's new name, trimmed; empty hands naming back |
-
-**Response** — 204, or a body no caller reads.
 
 ### `GET /api/document/load`
 
@@ -1468,7 +1440,6 @@ or another protocol's own transport.
 
 | Method | Path | Contract |
 |---|---|---|
-| `DELETE` | `/api/chat/{id}` | — |
 | `DELETE` | `/api/document/{uuid}/asset/{key}` | typed (none) |
 | `DELETE` | `/api/folder/{id}` | — |
 | `DELETE` | `/api/ink/notes/{uuid}` | — |
@@ -1511,9 +1482,6 @@ or another protocol's own transport.
 | `GET` | `/ui/views/tabs` | — |
 | `PATCH` | `/api/folder/{id}` | typed (fragment) |
 | `PATCH` | `/api/note/{id}` | typed (fragment) |
-| `POST` | `/api/chat` | — |
-| `POST` | `/api/chat/{id}/describe` | typed (none) |
-| `POST` | `/api/chat/{id}/rename` | typed (none) |
 | `POST` | `/api/container/open/{id}` | — |
 | `POST` | `/api/document/save` | typed (json) |
 | `POST` | `/api/folder` | typed (fragment) |

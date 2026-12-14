@@ -101,19 +101,13 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	sp := &sieve.ServiceProvider{
 		Store: fs, Documents: ds, State: state, Notebooks: notebooks, Chats: chats, Containers: containers, Editor: es, Jobs: jobs, Engine: engine,
 		Nodes: nodes, Search: nodes,
-		Assets:    services.NewAssetService(fs, ""),
-		ChatNamer: editor.NewChatNamer(chats, &stubChatDescriber{tier: domain.TierSmart}, engine, jobs, state),
+		Assets: services.NewAssetService(fs, ""),
 	}
 	broadcast := NewWorkspaceBroadcast(nil, sp)
 	broadcast.hearContainers(sp)
 
 	r := chi.NewRouter()
 	(&SideBarHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
-	(&ChatHandler{
-		ServiceProvider:    sp,
-		Tmpl:               tmpl,
-		EmitSessionChanged: func() { sessionChanges++ },
-	}).RegisterPaths(r)
 	(&NoteHandler{
 		ServiceProvider:    sp,
 		Tmpl:               tmpl,
@@ -134,16 +128,6 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	serveSockets(srv, sockets)
 	t.Cleanup(srv.Close)
 	return srv, sp, &sessionChanges, transitions
-}
-
-// stubChatDescriber is the item server's chat describer: it answers every description with a
-// title that names the turns it was shown, at tier, and runs no CLI.
-type stubChatDescriber struct{ tier domain.Tier }
-
-func (d *stubChatDescriber) Tier() domain.Tier { return d.tier }
-
-func (d *stubChatDescriber) DescribeChat(_ string, turns []string) (domain.NoteMetadata, error) {
-	return domain.NoteMetadata{Title: fmt.Sprintf("Described from %d turns", len(turns)), Summary: "A summary."}, nil
 }
 
 // do sends one request and returns its status and body.
@@ -1308,108 +1292,29 @@ func answeredChatExchange(question, answer string) domain.SieveBlock {
 	return b
 }
 
-// Rename and Name now on a chat call its two routes. A name given by hand, from the dialog's form
-// or a typed client's JSON, is the chat's wherever it is shown and is told as the chat updated.
-// What is no chat is 404, and a chat with no answer yet cannot be named now, which is said in
-// words. What each naming keeps is the ChatNamer's.
-func TestChatRenameAndDescribe_NameTheChatWhereverItIsShown(t *testing.T) {
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
-	srv, sp := newItemServer(t)
-	chat, err := sp.Chats.Create("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	chat.SetExchanges([]domain.SieveBlock{answeredChatExchange("What errors can a parser raise?", "Three kinds.")})
-	if chat, err = sp.Chats.Save(chat); err != nil {
-		t.Fatal(err)
-	}
-	id := chat.UUID()
-	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
-		session.Tabs = append(session.Tabs, domain.Tab{ID: id, Kind: string(domain.ChatKind), DisplayName: chat.Name()})
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	ws := dialWorkspaceWS(t, srv)
-	defer ws.Close()
-	if status, body := do(t, http.MethodPost, srv.URL+"/api/chat/"+id+"/rename", "application/x-www-form-urlencoded", "name=+Mine+"); status != http.StatusNoContent {
-		t.Fatalf("rename: %d %s", status, body)
-	}
-	if updated := readUntil(t, ws, protocol.TypeContainerUpdated, 2*time.Second); updated["uuid"] != id || updated["name"] != "Mine" {
-		t.Errorf("container-updated = %v, want the chat named Mine", updated)
-	}
-	if got, err := sp.Chats.Load(id); err != nil || got.Name() != "Mine" {
-		t.Fatalf("the chat is named %q (%v), want Mine", got.Name(), err)
-	}
-	if status, tabs := do(t, http.MethodGet, srv.URL+"/ui/views/tabs", "", ""); status != http.StatusOK || !strings.Contains(tabs, ">Mine<") {
-		t.Errorf("the tab is not named Mine:\n%s", tabs)
-	}
-
-	// Describe submits the namer's job, which keeps the description beside the name given by hand.
-	if status, body := do(t, http.MethodPost, srv.URL+"/api/chat/"+id+"/describe", "", ""); status != http.StatusNoContent {
-		t.Fatalf("describe: %d %s", status, body)
-	}
-	drainAIJobs(t, sp.Engine)
-	described, err := sp.Chats.Load(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if of, _ := described.Description(); described.Name() != "Mine" || of.Summary != "A summary." {
-		t.Errorf("after describe the chat is %q described as %q, want Mine, described", described.Name(), of.Summary)
-	}
-
-	// A blank name hands naming back to a running namer, which reads the chat again at once and
-	// describes it: a rename that reached ChatService alone would leave it called by its question.
-	sp.ChatNamer.Start()
-	t.Cleanup(sp.ChatNamer.Stop)
-	if status, body := do(t, http.MethodPost, srv.URL+"/api/chat/"+id+"/rename", "application/json", `{"name":""}`); status != http.StatusNoContent {
-		t.Fatalf("rename to blank: %d %s", status, body)
-	}
-	for named := ""; named != "Described from 1 turns"; {
-		if updated := readUntil(t, ws, protocol.TypeContainerUpdated, frameWait); updated["uuid"] == id {
-			named, _ = updated["name"].(string)
-		}
-	}
-
-	empty, err := sp.Chats.Create("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		name, path string
-		status     int
-		says       string
-	}{
-		{"rename no chat", "/api/chat/" + ident.New() + "/rename", http.StatusNotFound, "No such chat"},
-		{"describe no chat", "/api/chat/" + ident.New() + "/describe", http.StatusNotFound, "not a chat"},
-		{"describe a chat with no answer", "/api/chat/" + empty.UUID() + "/describe", http.StatusConflict, "no answer"},
-	} {
-		if status, body := do(t, http.MethodPost, srv.URL+tc.path, "application/x-www-form-urlencoded", "name=x"); status != tc.status || !strings.Contains(body, tc.says) {
-			t.Errorf("%s: %d %q, want %d saying %q", tc.name, status, body, tc.status, tc.says)
-		}
-	}
-}
-
-// New Chat makes an untitled chat through the chat service and opens it in the active tab of the
-// workspace it answers with: a CHAT tab named by the chat and carrying a chat's menu, and the chat
-// is told made on the workspace wire. A chat is never a buffer: closing its tab files nothing and
-// keeps the chat.
-func TestChatCreate_MakesAChatAndATabThatIsNeverABuffer(t *testing.T) {
+// A chat opens in a tab of its own, made active: a CHAT tab named by the chat and carrying a
+// chat's menu, which the chat service told made on the workspace wire. A chat is never a buffer:
+// closing its tab files nothing and keeps the chat.
+func TestChatTab_OpensAsAChatAndIsNeverABuffer(t *testing.T) {
 	srv, sp, _, transitions := newItemServerCountingJobs(t)
 	ws := dialWorkspaceWS(t, srv)
 	defer ws.Close()
 
-	status, body := do(t, http.MethodPost, srv.URL+"/api/chat", "", "")
+	chat, err := sp.Chats.Create("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := chat.UUID()
+	if made := readUntil(t, ws, protocol.TypeContainerUpdated, 2*time.Second); made["uuid"] != id || made["kind"] != string(domain.ChatKind) || made["created"] != true {
+		t.Errorf("container-updated = %v, want the chat made", made)
+	}
+	status, body := do(t, http.MethodPost, srv.URL+"/api/container/open/"+id, "", "")
 	if status != http.StatusOK {
-		t.Fatalf("new chat: %d %s", status, body)
+		t.Fatalf("open: %d %s", status, body)
 	}
 	tabs := sp.State.LoadSession().Tabs
-	if len(tabs) != 1 || tabs[0].Kind != string(domain.ChatKind) || tabs[0].IsDocument() || tabs[0].DisplayName != "Untitled chat" {
+	if len(tabs) != 1 || tabs[0].ID != id || tabs[0].Kind != string(domain.ChatKind) || tabs[0].IsDocument() || tabs[0].DisplayName != "Untitled chat" {
 		t.Fatalf("session tabs = %+v, want the chat's tab", tabs)
-	}
-	id := tabs[0].ID
-	if chat, err := sp.Chats.Load(id); err != nil || chat.Name() != "Untitled chat" {
-		t.Fatalf("the chat: %v, %v", chat, err)
 	}
 	for _, want := range []string{
 		`data-tab-kind="chat"`, `data-tab-active="true"`, `data-ctx-type="chat"`, `data-ctx-name="Untitled chat"`,
@@ -1427,9 +1332,6 @@ func TestChatCreate_MakesAChatAndATabThatIsNeverABuffer(t *testing.T) {
 	if open := strings.LastIndex(body[:tag], "<span"); !strings.Contains(body[open:tag], "font-mono") ||
 		!strings.Contains(body[open:tag], "text-tn-teal") || strings.Contains(body[open:tag], "bg-") {
 		t.Errorf("the CHAT tag is drawn as %s", body[open:tag])
-	}
-	if made := readUntil(t, ws, protocol.TypeContainerUpdated, 2*time.Second); made["uuid"] != id || made["kind"] != string(domain.ChatKind) || made["created"] != true {
-		t.Errorf("container-updated = %v, want the chat made", made)
 	}
 
 	before := transitions.Load()
@@ -1450,67 +1352,21 @@ func TestChatCreate_MakesAChatAndATabThatIsNeverABuffer(t *testing.T) {
 	}
 }
 
-// Deleting a chat asks first, in the chat's own words, then removes the chat, its history and the
-// files it keeps through the chat service, ends its open session and answers with the workspace,
-// its tab gone, announcing the deletion of a chat. What is no chat is 404 and nothing else is
-// touched.
-func TestChatDelete_RemovesTheChatItsFilesAndItsTab(t *testing.T) {
-	srv, sp := newItemServer(t)
-	chat, err := sp.Chats.Create("Doomed")
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := chat.UUID()
-	if _, err := sp.Chats.SaveAsset(chat, "notes.txt", []byte("kept")); err != nil {
-		t.Fatal(err)
-	}
-	if status, body := do(t, http.MethodPost, srv.URL+"/api/container/open/"+id, "", ""); status != http.StatusOK {
-		t.Fatalf("open: %d %s", status, body)
-	}
-	if err := sp.Editor.Open(id); err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	if kind, open := sp.Editor.ContainerKind(id); !open || kind != string(domain.ChatKind) {
-		t.Fatalf("the chat is not open: %q, %v", kind, open)
-	}
-	note, err := sp.Documents.New()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	status, dialog := do(t, http.MethodGet, srv.URL+"/ui/views/sidebar/dialog/delete?type=chat&name=Doomed&id="+id, "", "")
-	if status != http.StatusOK || !strings.Contains(dialog, `hx-delete="/api/chat/`+id+`"`) || !strings.Contains(dialog, "Delete Chat") {
-		t.Fatalf("the dialog: %d\n%s", status, dialog)
-	}
-	if status, _ := do(t, http.MethodDelete, srv.URL+"/api/chat/"+note.UUID(), "", ""); status != http.StatusNotFound {
-		t.Errorf("deleting a note as a chat: %d, want 404", status)
-	}
-	if _, err := sp.Documents.LoadByUUID(note.UUID()); err != nil {
-		t.Errorf("the note was touched: %v", err)
-	}
-
-	ws := dialWorkspaceWS(t, srv)
-	defer ws.Close()
-	status, body := do(t, http.MethodDelete, srv.URL+"/api/chat/"+id, "", "")
-	if status != http.StatusOK || !strings.Contains(body, `hx-swap-oob="innerHTML:#htmx-sidebar"`) || strings.Contains(body, `data-tab-id="`+id+`"`) {
-		t.Fatalf("delete: %d\n%s", status, body)
-	}
-	if _, err := sp.Chats.Load(id); !errors.Is(err, domain.ErrNotChat) {
-		t.Errorf("the chat survived: %v", err)
-	}
-	if _, err := sp.Store.LoadAsset(domain.Chats, id, "notes.txt"); err == nil {
-		t.Error("the chat's file survived")
-	}
-	if _, open := sp.Editor.ContainerKind(id); open {
-		t.Error("the chat's session survived")
-	}
-	for _, tab := range sp.State.LoadSession().Tabs {
-		if tab.ID == id {
-			t.Error("the chat's tab survived")
+// A chat's rename and delete dialogs ask in the chat's own words, and submitting either hands the
+// chat to the workspace, which calls the bound chat service; neither form posts anywhere.
+func TestSidebarDialog_AChatsFormsCallTheWorkspace(t *testing.T) {
+	srv, _ := newItemServer(t)
+	id := ident.New()
+	for _, tc := range []struct {
+		dialog, says, calls string
+	}{
+		{"delete", "Delete Chat", "window.sieveWorkspace.deleteChat(&#34;" + id + "&#34;)"},
+		{"rename", "Rename Chat", "window.sieveWorkspace.renameChat(&#34;" + id + "&#34;, this.elements.name.value)"},
+	} {
+		status, body := do(t, http.MethodGet, srv.URL+"/ui/views/sidebar/dialog/"+tc.dialog+"?type=chat&name=Doomed&id="+id, "", "")
+		if status != http.StatusOK || !strings.Contains(body, tc.says) || !strings.Contains(body, tc.calls) || strings.Contains(body, "hx-") {
+			t.Errorf("the %s dialog: %d\n%s", tc.dialog, status, body)
 		}
-	}
-	if gone := readUntil(t, ws, protocol.TypeContainerDeleted, 2*time.Second); gone["uuid"] != id || gone["kind"] != string(domain.ChatKind) {
-		t.Errorf("container-deleted = %v, want the chat", gone)
 	}
 }
 
@@ -1572,7 +1428,7 @@ func TestMetaPanel_ShowsAChatsMeta(t *testing.T) {
 			}
 			wants := append([]string{
 				id,
-				`hx-post="/api/chat/` + id + `/describe"`, ">Name now<", "data-meta-name-now-status",
+				"window.sieveWorkspace.nameChatNow(&#34;" + id + "&#34;)", ">Name now<", "data-meta-name-now-status",
 				`hx-get="/ui/views/sidebar/dialog/rename?id=` + id, ">Rename…<",
 				metaRefresh(id),
 				`data-active-tab="meta"`,

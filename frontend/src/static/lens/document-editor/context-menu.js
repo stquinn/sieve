@@ -910,8 +910,8 @@ import { selectNextScope } from './interaction-policy.js'
     document.dispatchEvent(new CustomEvent('sieve:status-message', { detail: { text: text, error: !!error } }))
   }
 
-  // POSTs to a notebook's or a chat's action route and resolves its response; a
-  // failure rejects with the plain-text body the route answers.
+  // POSTs to a notebook's action route and resolves its response; a failure
+  // rejects with the plain-text body the route answers.
   function actionRequest(url) {
     return fetch(url, { method: 'POST' }).then(function (res) {
       if (res.ok) return res
@@ -1016,7 +1016,7 @@ import { selectNextScope } from './interaction-policy.js'
       items.push({ icon: IC.eye, label: 'Open', action: function () { window.sieveWorkspace.open(ctx.id) } })
     }
     items.push({ icon: IC.refresh, label: 'Name now', action: function () {
-      actionRequest('/api/chat/' + encodeURIComponent(ctx.id) + '/describe')
+      window.sieveWorkspace.nameChatNow(ctx.id)
         .then(function () { sayStatus('Naming ' + called + '…') })
         .catch(function (err) { sayStatus(err.message, true) })
     }})

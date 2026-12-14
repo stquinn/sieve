@@ -199,15 +199,6 @@ func (r *Registry) registerEndpoints() {
 		Request: reflect.TypeOf(TabsCloseRequest{}), ResponseKind: ResponseFragment,
 	})
 	r.addEndpoint(EndpointEntry{
-		Method: "POST", Path: "/api/chat/{id}/rename",
-		Request: reflect.TypeOf(ChatRenameRequest{}), ResponseKind: ResponseNone,
-		AcceptsForm: true,
-	})
-	r.addEndpoint(EndpointEntry{
-		Method: "POST", Path: "/api/chat/{id}/describe",
-		Request: reflect.TypeOf(ChatDescribeRequest{}), ResponseKind: ResponseNone,
-	})
-	r.addEndpoint(EndpointEntry{
 		Method: "GET", Path: "/api/ink/notes/{uuid}/pages/{page}/export",
 		Request: reflect.TypeOf(InkPageExportRequest{}), Response: reflect.TypeOf(InkPageExport{}),
 		ResponseKind: ResponseJSON,

@@ -107,13 +107,25 @@ export function serviceRig(opts = {}) {
 }
 
 /**
+ * The bound services a provider is handed beside the DocumentService, as the
+ * host's ServiceContext offers them: each method a spy that resolves.
+ */
+export function fakeServices() {
+  return {
+    chats: { rename: vi.fn((/** @type {string} */ uuid, /** @type {string} */ name) => Promise.resolve({ uuid, kind: 'chat', name, meta: {} })) },
+    chatNaming: { nameNow: vi.fn((/** @type {string} */ _uuid) => Promise.resolve()) },
+  }
+}
+
+/**
  * The whole HOST stack for one container over a FakeSocket: a real transport, a
- * real follower model seeded with `blocks`, and the provider a lens would be
- * handed. Verbs asserted through `provider` still produce real frames on `sock`.
- * `kind` is the container's (a note by default) and `Adapter` the provider class
- * its mounting wraps the model in (BlockProviderAdapter by default).
+ * real follower model seeded with `blocks`, the bound services (`fakeServices`)
+ * and the provider a lens would be handed. Verbs asserted through `provider`
+ * still produce real frames on `sock`. `kind` is the container's (a note by
+ * default) and `Adapter` the provider class its mounting wraps the model in
+ * (BlockProviderAdapter by default).
  *
- * @param {{uuid?: string, kind?: string, Adapter?: new (model: any, documentService: any) => any, blocks?: Array<{id: string, kind: string, attrs?: Record<string, any>}>, open?: boolean}} [opts]
+ * @param {{uuid?: string, kind?: string, Adapter?: new (model: any, documentService: any, services: any) => any, blocks?: Array<{id: string, kind: string, attrs?: Record<string, any>}>, open?: boolean}} [opts]
  */
 export function providerRig(opts = {}) {
   const uuid = opts.uuid === undefined ? 'doc-1' : opts.uuid
@@ -128,6 +140,7 @@ export function providerRig(opts = {}) {
     })
   }
   const Adapter = opts.Adapter || BlockProviderAdapter
-  const provider = new Adapter(model, rig.documentService)
-  return Object.assign({}, rig, { model, provider })
+  const services = fakeServices()
+  const provider = new Adapter(model, rig.documentService, services)
+  return Object.assign({}, rig, { model, services, provider })
 }

@@ -60,19 +60,22 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   weekday on the six days before, the day and month before that (`chatsSidebarView.changedAt`).
 - Each row is a CHAT row to `context-menu.js` (`data-ctx-type="chat"`), opens the chat, and offers
   Open, Name now, Rename… and Delete; the chat's tab offers the same but Open, then every tab's
-  verbs. Name now is `POST /api/chat/{id}/describe` and Rename… the rename dialog (`type=chat`)
-  posting to `POST /api/chat/{id}/rename`: both are `ChatHandler`'s, over `ChatNamer`
-  ("Naming a chat" below). Delete asks first, in the delete dialog's chat wording, then
-  `DELETE /api/chat/{id}` removes the chat and its files through `ChatService`, ends its open
-  session and closes its tab.
+  verbs. Name now is `Workspace.nameChatNow`, the bound `ChatNaming.NameNow` (`ChatNamer`), and
+  Rename… the rename dialog (`type=chat`), whose form calls `Workspace.renameChat`, the bound
+  `Chats.Rename` (`ChatService.Rename`); "Naming a chat" below. Delete asks first, in the delete
+  dialog's chat wording, and its form calls `Workspace.deleteChat`, which closes the chat's tab
+  when it has one and then calls the bound `Chats.Delete`: `ChatService.Delete` ends the chat's
+  open session (`ChatHolder`, the `EditorService`) and removes the chat and its files. The bound
+  services are `sieve/bound`'s, reached through `ServiceContext` (`docs/frontend-packages.md`).
 - Its list is a listing, not a search: `ChatService.Recent`, every chat by its `.meta`, most
   recently modified first (a body is opened only for an untitled chat's name), so a change to
   search ranking never moves it. Data:
   `chatsSidebarView.show` in `requesthandlers/sidebar_handler.go`; `GET /ui/views/sidebar/chats`
   serves the item alone.
-- New Chat is `POST /api/chat` (`ChatHandler`, `requesthandlers/chat_handler.go`): it creates an
-  untitled chat through `ChatService` and opens it in a tab. It is also File › New Chat,
-  `Mod+Shift+N`, through `window.sieveWorkspace.newChat()`.
+- New Chat is `Workspace.newChat`: it creates an untitled chat through the bound `Chats.Create`
+  (`ChatService.Create`), which returns the chat, then opens it in a tab
+  (`POST /api/container/open/{id}`). It is also File › New Chat, `Mod+Shift+N`, through
+  `window.sieveWorkspace.newChat()`.
 - It refetches ONLY itself, on a chat's container events, which `ChatService` raises at each
   write: a chat made, saved (a question asked, an answer written: what orders the list), named or
   described, deleted ("How each view refreshes" below).
@@ -100,9 +103,11 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   question and answer (`block.ChatView.Answered`) and offered the library's top-level folders as
   categories. A chat that has not grown is not described again; one whose description failed
   waits until it grows.
-- **`ChatNamer.NameNow`** describes a chat at once; **`ChatNamer.Rename`** gives a name by hand,
-  which every later description keeps while describing the rest. A blank name hands naming back:
-  the chat counts as never described and is described at once.
+- **`ChatNamer.NameNow`** describes a chat at once, and refuses in `Refusal`'s words;
+  **`ChatService.Rename`** gives a name by hand, which every later description keeps while
+  describing the rest. A blank name hands naming back: the chat counts as never described, and
+  `ChatService` tells its `ChatNamingListener` (`ChatNamer.NamingHandedBack`), which describes it at
+  once.
 - `ChatService.Search` matches a chat's name, summary, and keywords and categories as its tags, as a
   notebook's search does, all read from its `.meta`, and its exchanges' text for a content search;
   the `search` MCP tool says so.

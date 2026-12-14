@@ -59,7 +59,7 @@ nix develop -c go generate .
 ```
 
 CI's `build-go` job regenerates them and fails when the committed directory differs.
-`frontend/src/static/shell/desktop-bridge.js` is the only code that imports them
+`frontend/src/static/shell/service-context.js` is the only code that imports them
 (`docs/frontend-packages.md` §6).
 
 ## 3. Tailwind

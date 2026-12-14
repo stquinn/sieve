@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
 	"strings"
@@ -139,3 +140,14 @@ func (c *Chat) Storable() store.MetaStorable { return c.storable }
 
 // Assets lists the files kept beside the chat.
 func (c *Chat) Assets() []store.Storable { return c.storable.Owns() }
+
+// MarshalJSON writes the chat as a container is reported whole: its uuid, its
+// kind, its Name and its whole .meta as strings. Its exchanges are not written.
+func (c *Chat) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		UUID string            `json:"uuid"`
+		Kind ContainerKind     `json:"kind"`
+		Name string            `json:"name"`
+		Meta map[string]string `json:"meta"`
+	}{c.UUID(), c.Kind(), c.Name(), c.storable.Meta()})
+}

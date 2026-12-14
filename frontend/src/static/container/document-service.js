@@ -436,43 +436,6 @@ export class DocumentService {
   }
 
   /**
-   * Asks for chat `uuid` to be named now (`POST /api/chat/{id}/describe`), and
-   * resolves once Go has submitted the naming, or found it already under way.
-   * The new name arrives as the chats and session invalidations.
-   *
-   * REJECTS with Go's words when it submitted nothing — no AI is configured, the
-   * chat has no answer yet, or it is no chat — and when the request fails.
-   * @param {string} uuid
-   * @returns {Promise<void>}
-   */
-  chatDescribe(uuid) {
-    return this.#chatRequest('/api/chat/' + encodeURIComponent(uuid) + '/describe', {})
-  }
-
-  /**
-   * Gives chat `uuid` `name` by hand (`POST /api/chat/{id}/rename`), a blank one
-   * handing naming back, and resolves once it is renamed. REJECTS with Go's words
-   * when it is not, and when the request fails.
-   * @param {string} uuid @param {string} name
-   * @returns {Promise<void>}
-   */
-  chatRename(uuid, name) {
-    return this.#chatRequest('/api/chat/' + encodeURIComponent(uuid) + '/rename', {
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: name }),
-    })
-  }
-
-  /** POSTs to one of a chat's routes; a refusal rejects with the plain-text body Go answers.
-   *  @param {string} url @param {RequestInit} init @returns {Promise<void>} */
-  #chatRequest(url, init) {
-    return fetch(url, Object.assign({ method: 'POST' }, init)).then((res) => {
-      if (res.ok) return
-      return res.text().then((text) => { throw new Error(String(text || '').trim() || 'The request failed') })
-    })
-  }
-
-  /**
    * A text-replace: one anchored run of a block's text, written by Go. The anchor is
    * resolved at its own grain against the block's CURRENT text server-side, so the
    * offsets travel as the hint they are. The corrected block arrives as its own

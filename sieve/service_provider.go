@@ -11,6 +11,7 @@ import (
 	"sieve/sieve/ai"
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
+	"sieve/sieve/bound"
 	"sieve/sieve/command"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
@@ -67,6 +68,19 @@ type ServiceProvider struct {
 	InkNamer *ink.NoteNamer
 	// ChatNamer names the chats.
 	ChatNamer *editor.ChatNamer
+	// bound is every service the page calls (Bound).
+	bound *bound.Services
+}
+
+// Bound is every service the page calls, built on its first call and the same
+// value after it: Wails binds it once, before any library is open, and Init
+// points each of its ports at the services of the library it opens. A port is
+// nil until then.
+func (s *ServiceProvider) Bound() *bound.Services {
+	if s.bound == nil {
+		s.bound = &bound.Services{Chats: &bound.Chats{}, ChatNaming: &bound.ChatNaming{}}
+	}
+	return s.bound
 }
 
 // Container is the container uuid names in the library open now
@@ -224,6 +238,10 @@ var (
 	_ services.ChatFormat              = (*block.ChatCodec)(nil)
 	_ services.NotebookFormat          = (*block.NotebookCodec)(nil)
 	_ services.ContainerChangeListener = (*editor.EditorService)(nil)
+	_ services.ChatHolder              = (*editor.EditorService)(nil)
+	_ services.ChatNamingListener      = (*editor.ChatNamer)(nil)
+	_ bound.ChatsPort                  = (*services.ChatService)(nil)
+	_ bound.ChatNamingPort             = (*editor.ChatNamer)(nil)
 	_ editor.NodeSource                = (*ink.LiveView)(nil)
 	_ editor.NodeSource                = (*ink.Notebooks)(nil)
 	_ domain.NodeResolver              = (*editor.Router)(nil)
@@ -360,6 +378,10 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	// keeps.
 	s.ChatNamer = editor.NewChatNamer(s.Chats, s.AI, s.Engine, s.Jobs, s.State)
 	s.Editor.SetChatAnsweredListener(s.ChatNamer)
+	s.Chats.SetNamingListener(s.ChatNamer)
+	s.Chats.SetHolder(s.Editor)
+	s.Bound().Chats.ChatsPort = s.Chats
+	s.Bound().ChatNaming.ChatNamingPort = s.ChatNamer
 	s.InkTranscripts = ink.NewPageTranscripts(s.Ink, s.InkImages, s.AI, s.Plantuml, block.NewDocumentCodec(block.GlobalRegistry()), s.Editor,
 		s.Assets)
 	s.InkNamer.OnSettled(s.InkTranscripts)

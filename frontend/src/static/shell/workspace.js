@@ -44,7 +44,7 @@ import { SidebarView } from './sidebar-view.js'
 import { AssetPlacement } from './asset-placement.js'
 import { WorkspaceToolbar } from './workspace-toolbar.js'
 import { TabLabels } from './tab-labels.js'
-import { DesktopBridge } from './desktop-bridge.js'
+import { ServiceContext } from './service-context.js'
 
 /** A document: a block tree that also projects itself as text. */
 const DOCUMENT_MOUNTING = Object.freeze({ lens: NoteEditor, provider: BlockProviderAdapter, channel: true, document: true })
@@ -156,8 +156,8 @@ export class SieveWorkspace {
   /** @type {WorkspaceToolbar} the toolbar, showing the active tab's lens's answer */
   #toolbar
 
-  /** @type {DesktopBridge} the page's one way into the desktop app hosting it */
-  #desktop
+  /** @type {ServiceContext} the page's one way to the Go services hosting it */
+  #services
 
   /** @type {boolean} whether the desktop app tells this page of a file drop
    *  (`onFilesDropped`), so an editor places one only when told */
@@ -171,10 +171,10 @@ export class SieveWorkspace {
   /**
    * @param {import('../container/container-transport.js').ContainerTransportOptions} [serviceOptions]
    *   the ContainerTransport test seams (socketFactory / wsUrlFor). EMPTY in prod.
-   * @param {DesktopBridge} [desktop] the desktop app's verbs
+   * @param {ServiceContext} [services] the Go services hosting the page
    */
-  constructor(serviceOptions, desktop = new DesktopBridge()) {
-    this.#desktop = desktop
+  constructor(serviceOptions, services = new ServiceContext()) {
+    this.#services = services
     this.#blockService = new ContainerTransport(serviceOptions)
     this.#documentService = new DocumentService(this.#blockService)
     this.#feed = new ContainerModelFeed(this.#documentService)
@@ -199,8 +199,8 @@ export class SieveWorkspace {
 
   get documentService() { return this.#documentService }
 
-  /** @returns {DesktopBridge} the desktop app's verbs, for the page's scripts that are not modules */
-  get desktop() { return this.#desktop }
+  /** @returns {import('./desktop-bridge.js').DesktopBridge} the desktop app's verbs, for the page's scripts that are not modules */
+  get desktop() { return this.#services.desktop }
 
   get workspaceService() { return this.#workspaceService }
 
@@ -343,7 +343,7 @@ export class SieveWorkspace {
   async openFile(uri) {
     if (!uri) return false
     try {
-      await this.#desktop.openAsset(uri)
+      await this.#services.desktop.openAsset(uri)
       return true
     } catch (err) {
       console.warn('[workspace] file opens nothing:', uri, err)
@@ -360,7 +360,7 @@ export class SieveWorkspace {
   async revealFile(uri) {
     if (!uri) return false
     try {
-      await this.#desktop.revealAsset(uri)
+      await this.#services.desktop.revealAsset(uri)
       return true
     } catch (err) {
       console.warn('[workspace] file reveals nothing:', uri, err)
@@ -376,7 +376,7 @@ export class SieveWorkspace {
   async exportFile(uri) {
     if (!uri) return false
     try {
-      await this.#desktop.exportAsset(uri)
+      await this.#services.desktop.exportAsset(uri)
       return true
     } catch (err) {
       console.warn('[workspace] file exports nothing:', uri, err)
@@ -391,7 +391,46 @@ export class SieveWorkspace {
 
   /** Makes a chat and opens it in a tab. @returns {Promise<any>} */
   newChat() {
-    return this.#ajax('POST', '/api/chat')
+    return this.#services.chats.create('')
+      .then((chat) => this.open(chat.uuid))
+      .catch((err) => this.#sayFailure(err))
+  }
+
+  /**
+   * Gives chat `uuid` `name` by hand; a blank name hands naming back. Its tab
+   * and the Chats item follow on the chat's update.
+   * @param {string} uuid @param {string} name @returns {Promise<void>}
+   */
+  renameChat(uuid, name) {
+    return this.#services.chats.rename(uuid, name).then(() => {}, (err) => this.#sayFailure(err))
+  }
+
+  /**
+   * Deletes chat `uuid`, its tab closed first when it has one.
+   * @param {string} uuid @returns {Promise<void>}
+   */
+  async deleteChat(uuid) {
+    try {
+      if (this.#openTabIds().includes(uuid)) await this.close(uuid)
+      await this.#services.chats.delete(uuid)
+    } catch (err) {
+      this.#sayFailure(err)
+    }
+  }
+
+  /**
+   * Asks for chat `uuid` to be named now; resolves once the naming is under
+   * way, and rejects with words a person can be shown when nothing can name it.
+   * @param {string} uuid @returns {Promise<void>}
+   */
+  nameChatNow(uuid) {
+    return this.#services.chatNaming.nameNow(uuid)
+  }
+
+  /** Says in the status bar why a call failed. @param {unknown} err */
+  #sayFailure(err) {
+    const text = err instanceof Error ? err.message : String(err)
+    document.dispatchEvent(new CustomEvent('sieve:status-message', { detail: { text: text, error: true } }))
   }
 
   /** @param {string} uuid @returns {Promise<any>} */
@@ -573,7 +612,7 @@ export class SieveWorkspace {
     // hands the lens ONE dependency: the provider. Which lens and which provider
     // depend on what the container IS, and that decision is the LensTable's.
       const mounting = SieveWorkspace.#LENSES.lookup(tab.kind)
-      const mount = new MountBinding(uuid, this.#documentService, this.#feed, tab.kind, mounting)
+      const mount = new MountBinding(uuid, this.#documentService, this.#feed, tab.kind, mounting, this.#services)
     // Transport routing, NOT a repaint path: content reaches the lens through its
     // subscription, and what is left is nobody's document truth.
       if (mounting.channel) mount.openChannel({ onMessage: (msg) => this.routeServerMessage(msg) })
@@ -809,7 +848,7 @@ export class SieveWorkspace {
     } else if (event.type === SurfaceIntent.OPEN_FILE) {
       if (event.uri) this.openFile(event.uri)
     } else if (event.type === SurfaceIntent.OPEN_URL) {
-      if (event.uri) this.#desktop.openURL(event.uri)
+      if (event.uri) this.#services.desktop.openURL(event.uri)
     } else if (event.type === SurfaceIntent.QUOTE) {
       const tab = this.#activeTab
       if (tab) this.#askPanel?.insertQuote(tab.uuid, event.blockId || '', event.text || '')
@@ -898,7 +937,7 @@ export class SieveWorkspace {
 
     // A file dropped on the page is told by the desktop app, not by the DOM:
     // the active editor places it where it landed.
-    this.#desktop.onFilesDropped((at) => { this.activeBlockEditor()?.placeFileDrop(at.x, at.y) })
+    this.#services.desktop.onFilesDropped((at) => { this.activeBlockEditor()?.placeFileDrop(at.x, at.y) })
       .then((hosted) => { this.#nativeFileDrops = hosted })
 
     // Capture phase is load-bearing: it must win before link handlers.
@@ -908,7 +947,7 @@ export class SieveWorkspace {
         if (a && a.href && a.href.match(/^https?:\/\//)) {
           e.preventDefault()
           e.stopPropagation()
-          this.#desktop.openURL(a.href)
+          this.#services.desktop.openURL(a.href)
         }
       }
     }, true)
@@ -989,7 +1028,7 @@ export class SieveWorkspace {
       .then(() => mount.exportAs(format))
       .then((text) => {
         if (text == null) return
-        return this.#desktop.copyText(text)
+        return this.#services.desktop.copyText(text)
       })
       .catch((err) => { console.warn(`export (${format}) copy failed`, err) })
   }

@@ -30,6 +30,21 @@ type ChatFormat interface {
 	Texts(exchanges []domain.SieveBlock) []domain.BlockText
 }
 
+// ChatHolder holds chats open and writes them as they change.
+// editor.EditorService implements it.
+type ChatHolder interface {
+	// Close gives up the hold on chat uuid, writing what the hold owes it first.
+	Close(uuid string)
+}
+
+// ChatNamingListener hears what a write to a chat means for who names it.
+// editor.ChatNamer implements it.
+type ChatNamingListener interface {
+	// NamingHandedBack is chat uuid renamed blank: no name is given by hand, and
+	// the chat counts as never described.
+	NamingHandedBack(uuid string)
+}
+
 // ChatService owns every store.TypeChat storable: it is to a domain.Chat what
 // NotebookService is to a domain.Notebook. Every chat lives in
 // domain.Chats, in a directory of its own that holds its files. It is their one
@@ -40,6 +55,8 @@ type ChatService struct {
 	store  store.Store
 	format ChatFormat
 	events ContainerEvents
+	holder ChatHolder
+	naming ChatNamingListener
 	// writes is held while Save or editMeta reads a chat's stored .meta and writes
 	// it.
 	writes sync.Mutex
@@ -50,7 +67,27 @@ func NewChatService(st store.Store, format ChatFormat) (*ChatService, error) {
 	if err := st.PrepareCategory(domain.Chats); err != nil {
 		return nil, err
 	}
-	return &ChatService{store: st, format: format, events: silentEvents{}}, nil
+	return &ChatService{store: st, format: format, events: silentEvents{}, holder: noHolder{}, naming: noNaming{}}, nil
+}
+
+// SetHolder registers who holds chats open, closed on a chat before it is
+// deleted; nil is no one. It must be called before the service is shared: the
+// field is read without a lock.
+func (s *ChatService) SetHolder(holder ChatHolder) {
+	if holder == nil {
+		holder = noHolder{}
+	}
+	s.holder = holder
+}
+
+// SetNamingListener registers who hears a chat's naming handed back; nil is no
+// one. It must be called before the service is shared: the field is read without
+// a lock.
+func (s *ChatService) SetNamingListener(naming ChatNamingListener) {
+	if naming == nil {
+		naming = noNaming{}
+	}
+	s.naming = naming
 }
 
 // SetEvents registers who hears each write; nil hears nothing. It must be called
@@ -281,11 +318,11 @@ func (s *ChatService) Describe(uuid string, d domain.NoteMetadata, answered int)
 // Rename gives chat uuid name, trimmed, by hand, in its .meta alone, as editMeta
 // writes: a description then keeps it and describes the rest. A blank name hands
 // naming back: the chat is called by the opening words of its first question and
-// counts as never described, so it is described when next due. It returns the
-// chat as stored after the write.
+// counts as never described, so it is described when next due, and its
+// ChatNamingListener is told. It returns the chat as stored after the write.
 func (s *ChatService) Rename(uuid, name string) (*domain.Chat, error) {
 	name = strings.TrimSpace(name)
-	return s.editMeta(uuid, func(m domain.DocumentMeta) {
+	chat, err := s.editMeta(uuid, func(m domain.DocumentMeta) {
 		m.SetDisplayName(name)
 		all := m.All()
 		if name != "" {
@@ -295,14 +332,33 @@ func (s *ChatService) Rename(uuid, name string) (*domain.Chat, error) {
 		delete(all, domain.MetaKeyNamedBy)
 		delete(all, domain.MetaKeyDescribed)
 	})
+	if err != nil {
+		return nil, err
+	}
+	if name == "" {
+		s.naming.NamingHandedBack(uuid)
+	}
+	return chat, nil
 }
 
-// Delete removes the chat's directory and every file in it.
-func (s *ChatService) Delete(c *domain.Chat) error {
-	if err := s.store.Delete(c.Storable()); err != nil {
+// Delete removes chat uuid's directory and every file in it. Its ChatHolder
+// closes its hold on the chat first, so what the hold owes is written before the
+// chat goes. A uuid naming no chat is domain.ErrNotChat, and nothing is closed.
+func (s *ChatService) Delete(uuid string) error {
+	if _, err := s.stored(uuid); err != nil {
 		return err
 	}
-	s.events.ContainerDeleted(c.UUID(), domain.ChatKind)
+	s.holder.Close(uuid)
+	s.writes.Lock()
+	ms, err := s.stored(uuid)
+	if err == nil {
+		err = s.store.Delete(ms)
+	}
+	s.writes.Unlock()
+	if err != nil {
+		return err
+	}
+	s.events.ContainerDeleted(uuid, domain.ChatKind)
 	return nil
 }
 
@@ -400,3 +456,14 @@ func (s *ChatService) open(ms store.MetaStorable) (*domain.Chat, error) {
 	}
 	return domain.NewChat(ms, exchanges), nil
 }
+
+// noHolder is the ChatHolder a service has until one is registered: it holds
+// nothing open.
+type noHolder struct{}
+
+func (noHolder) Close(string) {}
+
+// noNaming is the ChatNamingListener a service has until one is registered.
+type noNaming struct{}
+
+func (noNaming) NamingHandedBack(string) {}

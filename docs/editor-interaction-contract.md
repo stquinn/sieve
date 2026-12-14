@@ -1337,7 +1337,7 @@ Consequences:
 | Chord | Menu item | Action |
 |---|---|---|
 | Mod+N | File › New Note | `htmx.ajax` POST `/api/note/new` |
-| Mod+Shift+N | File › New Chat | `window.sieveWorkspace?.newChat()`, which POSTs `/api/chat` |
+| Mod+Shift+N | File › New Chat | `window.sieveWorkspace?.newChat()`, which calls the bound `Chats.Create` and opens the chat |
 | Mod+S | File › Save | `window.sieveWorkspace?.activeTab?.editor?.flushSave()` |
 | Mod+W | File › Close Tab | `htmx.ajax` POST `/api/tabs/close/{id}` |
 | (menu-click only) | File › Export › Clipboard (Markdown) | `window.sieveWorkspace?.copyDocumentAs('markdown')` |

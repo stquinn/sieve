@@ -83,11 +83,6 @@ func (reg Registry) Mount(r chi.Router) {
 			Tmpl:               tmpl,
 			EmitSessionChanged: broadcast.invalidator(protocol.TopicSession),
 		},
-		&ChatHandler{
-			ServiceProvider:    sp,
-			Tmpl:               tmpl,
-			EmitSessionChanged: broadcast.invalidator(protocol.TopicSession),
-		},
 		NewWsHandler(sp, broadcast, reg.WSToken),
 		&LibraryHandler{
 			Tmpl:            tmpl,
