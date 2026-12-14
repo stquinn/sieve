@@ -151,10 +151,15 @@ func TestChatShowcase_SeedsAStore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
-	chat, err := chats.Create(chatShowcaseTitle)
+	made, err := chats.New(domain.ChatKind)
 	if err != nil {
-		t.Fatalf("Create: %v", err)
+		t.Fatalf("New: %v", err)
 	}
+	renamed, err := chats.Rename(made.UUID(), chatShowcaseTitle)
+	if err != nil {
+		t.Fatalf("Rename: %v", err)
+	}
+	chat := renamed.(*domain.Chat)
 	chat.SetExchanges(exchanges)
 	saved, err := chats.Save(chat)
 	if err != nil {

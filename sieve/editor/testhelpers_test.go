@@ -83,18 +83,14 @@ func newTestEditor(t *testing.T, ds *services.DocumentService, st *filestore.Fil
 }
 
 // newTestEditorOver is an editor over the services of one store st, wired as the composition root
-// wires it: documents, chats and notebooks are written through their own services, which
-// container a uuid names is services.Containers' answer, and a document and a chat are owned by
-// their services. A notebook is owned by nothing: its owner, ink.InkService, is above this package.
-// debounce is the autosave's; 0 is the default.
+// wires it: documents, chats and notebooks are written through their own services, and which
+// container a uuid names is services.Containers' answer. It keeps no session's tabs. debounce is
+// the autosave's; 0 is the default.
 func newTestEditorOver(st store.Store, ds *services.DocumentService, chats *services.ChatService, notebooks *services.NotebookService, debounce time.Duration) *EditorService {
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), debounce)
+	es := NewEditorService(ds, nil, block.NewDocumentCodec(block.GlobalRegistry()), debounce)
 	es.SetChats(chats)
 	es.SetNotebooks(notebooks)
 	es.SetContainers(services.NewContainers(st, ds, chats, notebooks))
-	es.SetOwner(domain.KindBuffer, ds)
-	es.SetOwner(domain.KindNote, ds)
-	es.SetOwner(domain.ChatKind, chats)
 	return es
 }
 
@@ -208,7 +204,7 @@ func newChatEditor(t *testing.T, answer func(ex domain.Exchange, input string) (
 	t.Cleanup(es.CloseAll)
 	endpoint := answeredBy(t, fs, ds, answer)
 
-	c, err := chats.Create("")
+	c, err := chats.New(domain.ChatKind)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -478,10 +474,8 @@ func heldDocumentJobs(t *testing.T) *heldJobs {
 			}
 		},
 	})
-	doc, err := ds.New()
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	doc := newBuffer(t, ds)
+	var err error
 	if doc, err = ds.Save(doc); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -509,10 +503,7 @@ func heldChatJobs(t *testing.T) *heldJobs {
 		hj.wait(ex.Block)
 		return "landed", nil
 	})
-	c, err := chats.Create("")
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	c := newChat(t, chats)
 	var exchanges []domain.SieveBlock
 	for _, q := range []string{"First?", "Second?"} {
 		ex := answeredExchange(q, "")
@@ -539,4 +530,24 @@ func heldNotebookJobs(t *testing.T) *heldJobs {
 	hj.gated(storeIdeas(t, notebooks), [2]string{notebookPage1, notebookPage2})
 	hj.landed = func(b domain.SieveBlock) bool { return b.StringAttr(ink.AttrTranscriptKey) == "k2" }
 	return hj
+}
+
+// newBuffer is a new, empty buffer made through ds.
+func newBuffer(t testing.TB, ds *services.DocumentService) domain.Document {
+	t.Helper()
+	made, err := ds.New(domain.KindBuffer)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return made.(domain.Document)
+}
+
+// newChat is a new chat with no exchanges, made through chats.
+func newChat(t testing.TB, chats *services.ChatService) *domain.Chat {
+	t.Helper()
+	made, err := chats.New(domain.ChatKind)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return made.(*domain.Chat)
 }

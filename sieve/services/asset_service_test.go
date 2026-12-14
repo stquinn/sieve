@@ -100,7 +100,7 @@ func TestAssetService_Mint_keyPolicy(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ds, fs := newTestDocumentService(t)
-			doc, err := ds.New()
+			doc, err := ds.New(domain.KindBuffer)
 			if err != nil {
 				t.Fatalf("new document: %v", err)
 			}
@@ -134,11 +134,9 @@ func TestAssetService_KeepsAFileForAnOwnerNamedByUUID(t *testing.T) {
 	documents, st := newTestDocumentService(t)
 	assets := NewAssetService(st, "")
 
-	newBuffer := func(t *testing.T) domain.Document {
-		d, err := documents.New()
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
+	savedBuffer := func(t *testing.T) domain.Document {
+		d := newBuffer(t, documents)
+		var err error
 		if d, err = documents.Save(d); err != nil {
 			t.Fatalf("Save: %v", err)
 		}
@@ -156,9 +154,9 @@ func TestAssetService_KeepsAFileForAnOwnerNamedByUUID(t *testing.T) {
 		name string
 		make func(t *testing.T) string
 	}{
-		{"a buffer", func(t *testing.T) string { return newBuffer(t).UUID() }},
+		{"a buffer", func(t *testing.T) string { return savedBuffer(t).UUID() }},
 		{"a note", func(t *testing.T) string {
-			d, err := documents.File(newBuffer(t).UUID())
+			d, err := documents.File(savedBuffer(t).UUID())
 			if err != nil {
 				t.Fatalf("File: %v", err)
 			}

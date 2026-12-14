@@ -23,7 +23,7 @@ func TestOpen_AssetURLMigrationPersistsImmediately(t *testing.T) {
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, time.Hour)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	uuid := doc.UUID()
 	blockID := ident.New()
 	legacySrc := "/sieve/" + uuid + "/x.png"

@@ -523,10 +523,8 @@ func TestNotebookSession_OffersItsAIAbilitiesWhileAnAIIsConfigured(t *testing.T)
 		t.Run(tc.name, func(t *testing.T) {
 			es, _, uuid, _ := newNotebookEditor(t)
 			es.SetTier(func() domain.Tier { return tc.tier })
-			doc, err := es.documents.New()
-			if err != nil {
-				t.Fatal(err)
-			}
+			doc := newBuffer(t, es.documents)
+			var err error
 			if doc, err = es.documents.Save(doc); err != nil {
 				t.Fatal(err)
 			}
@@ -587,15 +585,13 @@ func newNodeEditor(t *testing.T) (*EditorService, *nodeResolver) {
 // the node the resolver gives, and one naming nothing opens nothing.
 func TestEditorService_OpensWhatAUuidNames(t *testing.T) {
 	es, nodes := newNodeEditor(t)
-	buffer, err := es.documents.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	buffer := newBuffer(t, es.documents)
+	var err error
 	if buffer, err = es.documents.Save(buffer); err != nil {
 		t.Fatal(err)
 	}
 	note := seedNoteWithBlocks(t, es.documents, "A note.\n")
-	chat, err := es.chats.Create("")
+	chat, err := es.chats.New(domain.ChatKind)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1486,10 +1482,7 @@ var datedHolders = []struct {
 		block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
 		exchange := answeredExchange("Draw it.", "")
 		exchange.SetElements(block.AnswerAttr, domain.Elements{el})
-		c, err := chats.Create("")
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
+		c := newChat(t, chats)
 		c.SetExchanges([]domain.SieveBlock{exchange})
 		if _, err := chats.Save(c); err != nil {
 			t.Fatalf("Save: %v", err)
@@ -1501,10 +1494,7 @@ var datedHolders = []struct {
 // openNewDocument stores a new document and opens it.
 func openNewDocument(t *testing.T, es *EditorService, ds *services.DocumentService) string {
 	t.Helper()
-	doc, err := ds.New()
-	if err == nil {
-		doc, err = ds.Save(doc)
-	}
+	doc, err := ds.Save(newBuffer(t, ds))
 	if err != nil {
 		t.Fatalf("storing a document: %v", err)
 	}

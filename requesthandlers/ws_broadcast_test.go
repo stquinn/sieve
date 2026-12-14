@@ -75,7 +75,7 @@ func twoBuffers(t *testing.T) (containerSource, string, string) {
 	source := containerSource{containers: map[string]domain.Container{}}
 	var uuids []string
 	for range 2 {
-		doc, err := rig.ds.New()
+		doc, err := rig.ds.New(domain.KindBuffer)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -399,14 +399,14 @@ func TestWS_Load_AnAnswerCarriesTheMetaAndIsFollowedByTheContainerAsStored(t *te
 	}{
 		{"a notebook", func(t *testing.T, sp *sieve.ServiceProvider) string { return newNotebookOnWire(t, sp).UUID() }, "note_title", "Ideas"},
 		{"a buffer", func(t *testing.T, sp *sieve.ServiceProvider) string {
-			doc, err := sp.Documents.New()
+			doc, err := sp.Documents.New(domain.KindBuffer)
 			if err != nil {
 				t.Fatal(err)
 			}
 			return doc.UUID()
 		}, "type", "document"},
 		{"a chat", func(t *testing.T, sp *sieve.ServiceProvider) string {
-			chat, err := sp.Chats.Create("Planning")
+			chat, err := sp.Chats.Rename(newChat(t, sp.Chats).UUID(), "Planning")
 			if err != nil {
 				t.Fatal(err)
 			}

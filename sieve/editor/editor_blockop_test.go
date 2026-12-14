@@ -100,7 +100,7 @@ func TestHandleBlockOp_structuredUpdateMergesRunsOnChangeAndNotifies(t *testing.
 			},
 		})
 
-		doc, _ := ds.New()
+		doc := newBuffer(t, ds)
 		doc.SetBody([]byte("```probe\nid: pb-1\nkeep: original\nstatus: COMPLETE\n```"))
 		doc, _ = ds.Save(doc)
 		uuid := doc.UUID()
@@ -194,7 +194,7 @@ func TestHandleBlockOp_proseUpdateUsesAttrsContentAndKeepsAliases(t *testing.T) 
 
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, 0)
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("seed"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -260,7 +260,7 @@ func TestHandleBlockOp_proseCreateNotifiesLikeEveryKind(t *testing.T) {
 			},
 		})
 
-		doc, _ := ds.New()
+		doc := newBuffer(t, ds)
 		doc.SetBody([]byte("seed"))
 		doc, _ = ds.Save(doc)
 		uuid := doc.UUID()
@@ -305,7 +305,7 @@ func fixtureID(label string) string {
 
 func seedProse(t *testing.T, es *EditorService, ds *services.DocumentService, ids ...string) string {
 	t.Helper()
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody(nil)
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -732,7 +732,7 @@ func TestEditorService_HandleBlockOp_UpdatesAndPersists(t *testing.T) {
 
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, 0)
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("Intro.\n\n```code\nid: co-1\nsource: x = 1\n```"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()

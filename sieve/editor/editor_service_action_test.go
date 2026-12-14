@@ -23,7 +23,7 @@ func TestHandlePaste_stampsSmartPaste_onDetectionOnly(t *testing.T) {
 	es := newTestEditor(t, ds, st, 0)
 	es.SetLifecycleListener(&mockLifecycleListener{})
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte(""))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -88,7 +88,7 @@ func newTestEditorServiceWithProseBlock(t *testing.T) (*EditorService, string) {
 
 	// A prose block wrapping a native code fence — the classic TRANSFORM source.
 	body := "<!--s:pr-1-->\n```go\nx := 0\n```\n<!--/s:pr-1-->"
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte(body))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()

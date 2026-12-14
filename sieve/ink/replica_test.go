@@ -786,14 +786,13 @@ func TestReplica_SavesAndADescriptionKeepEachOther(t *testing.T) {
 			describe := func(seq uint32) {
 				t.Helper()
 				uuid := rig.uuid()
-				write := func(nbs *services.NotebookService) (*domain.Notebook, error) {
-					return nbs.Describe(uuid, kitchen, seq)
-				}
 				var err error
 				if tc.direct {
-					_, err = write(rig.notebooks)
+					_, err = rig.notebooks.Describe(uuid, kitchen, seq)
 				} else {
-					err = rig.svc.writeNoteMeta(rig.uuid(), write)
+					_, err = rig.svc.writeNoteMeta(uuid, func() (*domain.Notebook, error) {
+						return rig.svc.notebooks.Describe(uuid, kitchen, seq)
+					})
 				}
 				if err != nil {
 					t.Fatal(err)
@@ -840,8 +839,8 @@ func TestReplica_SavesAndDescriptionsAtOnceKeepEachOther(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for seq := uint32(1); seq <= rounds; seq++ {
-			if err := rig.svc.writeNoteMeta(uuid, func(nbs *services.NotebookService) (*domain.Notebook, error) {
-				return nbs.Describe(uuid, kitchen, seq)
+			if _, err := rig.svc.writeNoteMeta(uuid, func() (*domain.Notebook, error) {
+				return rig.svc.notebooks.Describe(uuid, kitchen, seq)
 			}); err != nil {
 				t.Error(err)
 			}

@@ -19,7 +19,7 @@ func openSeeded(t *testing.T) (*EditorService, string) {
 	resetRegistry()
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, 0)
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody(nil)
 	doc, _ = ds.Save(doc)
 	if err := es.Open(doc.UUID()); err != nil {
@@ -117,7 +117,7 @@ func TestCreateBlock_aClientIDSurvivesTheSaveRoundTrip(t *testing.T) {
 	resetRegistry()
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, 0)
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody(nil)
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()

@@ -15,10 +15,8 @@ func TestChatSource_SearchAndResolve(t *testing.T) {
 	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
 	source := NewChatSource(chats)
 
-	c, err := chats.Create("")
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	c := newChat(t, chats)
+	var err error
 	first, second := answeredExchange("What is a chat?", "A list."), answeredExchange("And an exchange?", "One turn.")
 	c.SetExchanges([]domain.SieveBlock{first, second})
 	if c, err = chats.Save(c); err != nil {
@@ -91,7 +89,7 @@ func TestChatSource_SearchAndResolve(t *testing.T) {
 		t.Errorf("Search by a keyword = %+v, want the chat with its summary", hits)
 	}
 
-	doc, err := ds.New()
+	doc, err := ds.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

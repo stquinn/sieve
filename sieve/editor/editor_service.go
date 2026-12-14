@@ -47,29 +47,11 @@ type FocusListener interface {
 	OnFocusChanged(uuid string)
 }
 
-// SessionTabs is the session's tabs, as the editor keeps each tab's name in step
-// with a container it renames. services.StateService implements it.
-type SessionTabs interface {
-	// RenameTabs gives every session tab of id the display name name.
-	RenameTabs(id, name string) (bool, error)
-}
-
-// namingHandBack is a namer that keeps what it knows of a container's naming
-// beside the container's .meta, and is told when a blank name hands the naming of
-// container uuid back to it.
-type namingHandBack interface {
-	handedBack(uuid string)
-}
-
-// ErrNotMadeHere is a container kind NewContainer does not make.
-var ErrNotMadeHere = errors.New("this kind of container is not made here")
-
 // ErrNoNamer is a container whose kind nothing names on demand.
 var ErrNoNamer = errors.New("nothing names this kind of container")
 
-// ErrNoOwner is a container whose kind no service is registered to own
-// (SetOwner).
-var ErrNoOwner = errors.New("no service owns this kind of container")
+// ErrNoService is a container kind no service the editor holds owns.
+var ErrNoService = errors.New("no service owns this kind of container")
 
 // EditorService is the Go-side editor model. It holds one session per open
 // container — a ShadowDocument for a document, a ShadowChat for a chat, a
@@ -78,9 +60,8 @@ var ErrNoOwner = errors.New("no service owns this kind of container")
 //
 // It is the service side of the workspace: the page asks it, by uuid or by
 // kind, to make, rename, delete or name a container (NewContainer, Rename,
-// Delete, NameNow), and it adds only what is about the container being open
-// before asking the service that owns the kind (SetOwner), which applies the
-// kind's rules.
+// Delete, NameNow), and it adds only what is about the container being open or
+// shown in a tab: the kind's services.ContainerService applies the kind's rules.
 //
 // A session is held open, and lives while anyone holds it (heldSession): a
 // person from Open to Close, and work for as long as it runs (holding, and a
@@ -88,6 +69,7 @@ var ErrNoOwner = errors.New("no service owns this kind of container")
 // uuid shares the one session; the last to let go ends it.
 type EditorService struct {
 	documents  *services.DocumentService
+	state      *services.StateService    // the session's tabs; nil leaves them as they are
 	chats      *services.ChatService     // nil leaves chats unopenable
 	notebooks  *services.NotebookService // nil leaves notebooks unopenable
 	containers *services.Containers      // nil leaves every container unopenable and, when not open, unread
@@ -128,11 +110,9 @@ type EditorService struct {
 	// namers names each container kind other than a document on demand
 	// (SetNamer); a document is named by the editor's own metadata job.
 	namers map[domain.ContainerKind]domain.ContainerNamer
-	// owners renames and deletes each container kind (SetOwner).
-	owners map[domain.ContainerKind]domain.ContainerOwner
-	// tabs is the session's tabs, renamed with a container; nil leaves them as
-	// they are.
-	tabs SessionTabs
+	// kinds is the service that owns each container kind: documents for a
+	// buffer and a note, chats and notebooks once set.
+	kinds map[domain.ContainerKind]services.ContainerService
 }
 
 // heldSession is a container's open session and who holds it open: a person,
@@ -263,10 +243,12 @@ func (r *runningJobs) has(id string) bool {
 	return r.runs[id] != nil
 }
 
-// NewEditorService creates an EditorService backed by the given DocumentService.
-// codec owns document serialization/deserialization; debounce controls the
-// autosave delay (pass 0 to use the default 30s).
-func NewEditorService(documents *services.DocumentService, codec *block.DocumentCodec, debounce time.Duration) *EditorService {
+// NewEditorService creates an EditorService backed by the given DocumentService,
+// which owns buffers and notes, and keeping the tabs of state's session named as
+// their containers are (nil keeps none). codec owns document
+// serialization/deserialization; debounce controls the autosave delay (pass 0 to
+// use the default 30s).
+func NewEditorService(documents *services.DocumentService, state *services.StateService, codec *block.DocumentCodec, debounce time.Duration) *EditorService {
 	d := debounce
 	if d <= 0 {
 		d = block.DefaultAutosaveDebounce
@@ -274,28 +256,43 @@ func NewEditorService(documents *services.DocumentService, codec *block.Document
 	logger.Info("editor: initialized", "autosave_debounce", d)
 	return &EditorService{
 		documents: documents,
+		state:     state,
 		codec:     codec,
 		debounce:  d,
 		sessions:  make(map[string]*heldSession),
 		namers:    make(map[domain.ContainerKind]domain.ContainerNamer),
-		owners:    make(map[domain.ContainerKind]domain.ContainerOwner),
+		kinds: map[domain.ContainerKind]services.ContainerService{
+			domain.KindBuffer: documents,
+			domain.KindNote:   documents,
+		},
 	}
 }
 
-// SetChats registers the service an open chat is saved and read through.
-// Without one, a chat does not open.
+// SetChats registers the service that owns chats, which an open chat is saved
+// and read through. Without one, a chat does not open.
 func (es *EditorService) SetChats(c *services.ChatService) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.chats = c
+	if c == nil {
+		delete(es.kinds, domain.ChatKind)
+		return
+	}
+	es.kinds[domain.ChatKind] = c
 }
 
-// SetNotebooks registers the service an open notebook's pages are saved and
-// read through. Without one, a notebook does not open.
+// SetNotebooks registers the service that owns notebooks, which an open
+// notebook's pages are saved and read through. Without one, a notebook does not
+// open.
 func (es *EditorService) SetNotebooks(n *services.NotebookService) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.notebooks = n
+	if n == nil {
+		delete(es.kinds, domain.NotebookKind)
+		return
+	}
+	es.kinds[domain.NotebookKind] = n
 }
 
 // SetContainers registers what says which container a uuid names, whatever its
@@ -391,41 +388,26 @@ func (es *EditorService) SetNamer(kind domain.ContainerKind, namer domain.Contai
 	es.namers[kind] = namer
 }
 
-// SetOwner registers owner as the service that renames and deletes a container
-// of kind (Rename, Delete); nil leaves kind owned by nothing.
-func (es *EditorService) SetOwner(kind domain.ContainerKind, owner domain.ContainerOwner) {
-	es.mu.Lock()
-	defer es.mu.Unlock()
-	if owner == nil {
-		delete(es.owners, kind)
-		return
+// serviceOf is the service that owns kind; ErrNoService when the editor holds
+// none.
+func (es *EditorService) serviceOf(kind domain.ContainerKind) (services.ContainerService, error) {
+	es.mu.RLock()
+	service := es.kinds[kind]
+	es.mu.RUnlock()
+	if service == nil {
+		return nil, fmt.Errorf("%w: %q", ErrNoService, kind)
 	}
-	es.owners[kind] = owner
+	return service, nil
 }
 
-// ownerOf is the service that owns the kind of container uuid as it is stored
-// now; a uuid naming no container is domain.ErrNotContainer, and a kind nothing
-// owns ErrNoOwner.
-func (es *EditorService) ownerOf(uuid string) (domain.ContainerOwner, error) {
+// serviceOfStored is the service that owns the kind of container uuid as it is
+// stored now; a uuid naming no container is domain.ErrNotContainer.
+func (es *EditorService) serviceOfStored(uuid string) (services.ContainerService, error) {
 	container, err := es.stored(uuid)
 	if err != nil {
 		return nil, err
 	}
-	es.mu.RLock()
-	owner := es.owners[container.Kind()]
-	es.mu.RUnlock()
-	if owner == nil {
-		return nil, fmt.Errorf("%w: %s", ErrNoOwner, container.Kind())
-	}
-	return owner, nil
-}
-
-// SetTabs registers the session's tabs, renamed with the container they show.
-// Nil leaves them as they are.
-func (es *EditorService) SetTabs(tabs SessionTabs) {
-	es.mu.Lock()
-	defer es.mu.Unlock()
-	es.tabs = tabs
+	return es.serviceOf(container.Kind())
 }
 
 // SetChatAnsweredListener registers who hears that a job in a chat ended. Nil
@@ -1102,55 +1084,40 @@ func (es *EditorService) forget(uuid string) {
 }
 
 // NewContainer makes a new, empty container of kind through the service that
-// owns the kind and returns it, opening nothing: a buffer (domain.KindBuffer),
-// untitled, or a chat (domain.ChatKind), named by its first question until it
-// is described. Every other kind is ErrNotMadeHere: a note is a buffer filed,
-// and a notebook is made on the tablet it is written on.
+// owns the kind and returns it, opening nothing. What the service does not make
+// on request it refuses (services.ErrNotMadeHere); a kind no service owns is
+// ErrNoService.
 func (es *EditorService) NewContainer(kind domain.ContainerKind) (domain.Container, error) {
-	es.mu.RLock()
-	chats := es.chats
-	es.mu.RUnlock()
-	switch {
-	case kind == domain.KindBuffer:
-		return es.documents.New()
-	case kind == domain.ChatKind && chats != nil:
-		chat, err := chats.Create("")
-		if err != nil {
-			return nil, err
-		}
-		return chat, nil
-	case kind == domain.KindNote:
-		return nil, fmt.Errorf("%w: a note is a buffer filed in the library", ErrNotMadeHere)
-	case kind == domain.NotebookKind:
-		return nil, fmt.Errorf("%w: a notebook is made on the tablet it is written in", ErrNotMadeHere)
+	service, err := es.serviceOf(kind)
+	if err != nil {
+		return nil, err
 	}
-	return nil, fmt.Errorf("%w: %q", ErrNotMadeHere, kind)
+	return service.New(kind)
 }
 
 // Rename gives container uuid name, by hand, through the service that owns its
 // kind, which says what a blank name means and refuses what its rules refuse,
 // and returns the container as stored after the write. Every session tab of the
-// container then shows what it is called now. A blank name the owner takes is
-// told to the namer of the kind when it keeps what it knows of the container's
-// naming. A uuid naming no container is domain.ErrNotContainer, and a kind
-// nothing owns ErrNoOwner.
+// container then shows what it is called now, and a chat given a blank name is
+// handed back to the chats' namer (ChatNamer). A uuid naming no container is
+// domain.ErrNotContainer, and a kind no service owns ErrNoService.
 func (es *EditorService) Rename(uuid, name string) (domain.Container, error) {
-	owner, err := es.ownerOf(uuid)
+	service, err := es.serviceOfStored(uuid)
 	if err != nil {
 		return nil, err
 	}
-	renamed, err := owner.Rename(uuid, name)
+	renamed, err := service.Rename(uuid, name)
 	if err != nil {
 		return nil, err
 	}
 	es.mu.RLock()
-	namer, tabs := es.namers[renamed.Kind()], es.tabs
+	namer, state := es.namers[renamed.Kind()], es.state
 	es.mu.RUnlock()
-	if back, ok := namer.(namingHandBack); ok && strings.TrimSpace(name) == "" {
-		back.handedBack(uuid)
+	if chats, ok := namer.(*ChatNamer); ok && strings.TrimSpace(name) == "" {
+		chats.handedBack(uuid)
 	}
-	if called := renamed.Name(); tabs != nil && called != "" {
-		if _, err := tabs.RenameTabs(uuid, called); err != nil {
+	if called := renamed.Name(); state != nil && called != "" {
+		if _, err := state.RenameTabs(uuid, called); err != nil {
 			logger.Error("editor: could not rename a renamed container's tabs", "uuid", uuid, "err", err)
 		}
 	}
@@ -1158,18 +1125,37 @@ func (es *EditorService) Rename(uuid, name string) (domain.Container, error) {
 }
 
 // Delete removes container uuid through the service that owns its kind, which
-// may refuse it. The session holding it open is ended first, whoever holds it,
-// so what the session owes is written before the container goes and nothing it
-// holds is written after. A uuid naming no container is domain.ErrNotContainer,
-// and a kind nothing owns ErrNoOwner; either ends nothing.
+// may refuse it. While it runs no session of uuid loads or ends, and no save of
+// the session holding it open runs (session.remove). A delete that succeeds
+// ends that session, whoever holds it, writing nothing; one that is refused
+// leaves it as it was. A uuid naming no container is domain.ErrNotContainer,
+// and a kind no service owns ErrNoService; either ends nothing.
 func (es *EditorService) Delete(uuid string) error {
-	owner, err := es.ownerOf(uuid)
+	service, err := es.serviceOfStored(uuid)
 	if err != nil {
 		return err
 	}
-	es.end(uuid, "delete")
+	unlock := es.lifecycles.lock(uuid)
+	es.mu.RLock()
+	h := es.sessions[uuid]
+	es.mu.RUnlock()
+	remove := func() error { return service.Delete(uuid) }
+	if h == nil {
+		err = remove()
+	} else if err = h.s.remove(remove); err == nil {
+		es.mu.Lock()
+		if es.sessions[uuid] == h {
+			delete(es.sessions, uuid)
+		}
+		es.mu.Unlock()
+		logger.Info("editor: close", "uuid", uuid, "source", "delete")
+	}
+	unlock()
+	if err != nil {
+		return err
+	}
 	es.forget(uuid)
-	return owner.Delete(uuid)
+	return nil
 }
 
 // UpdateMarkdown stores the latest full markdown from TipTap and resets the debounce.
@@ -1997,7 +1983,7 @@ func (es *EditorService) HandlePasteSlice(uuid string, slice [][]block.ContentEn
 // left open, so a job a copy dispatched finishes on it; nothing in source is
 // changed and nothing links the two.
 func (es *EditorService) NewDocument(name, source string, blocks []domain.SieveBlock) (string, error) {
-	doc, err := es.documents.New()
+	doc, err := es.documents.New(domain.KindBuffer)
 	if err != nil {
 		return "", fmt.Errorf("new document: %w", err)
 	}

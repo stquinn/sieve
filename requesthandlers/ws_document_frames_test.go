@@ -563,7 +563,7 @@ func newChatOnWire(t *testing.T, sp *sieve.ServiceProvider, answer string) strin
 		block.ResetRegistry()
 		block.RegisterProcessor(&processors.ProseProcessor{})
 	})
-	c, err := sp.Chats.Create("")
+	c, err := sp.Chats.New(domain.ChatKind)
 	if err != nil {
 		t.Fatalf("Create chat: %v", err)
 	}
@@ -693,10 +693,7 @@ func TestDocumentContent_OneAnswerForEveryContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	raw, err := sp.Documents.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := newBuffer(t, sp.Documents)
 	raw.SetBody([]byte("# Raw\n"))
 	if raw, err = sp.Documents.Save(raw); err != nil {
 		t.Fatal(err)
@@ -706,7 +703,7 @@ func TestDocumentContent_OneAnswerForEveryContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	chat, err := sp.Chats.Create("Planning")
+	chat, err := sp.Chats.Rename(newChat(t, sp.Chats).UUID(), "Planning")
 	if err != nil {
 		t.Fatal(err)
 	}

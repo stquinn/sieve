@@ -62,20 +62,19 @@ func (s *ChatService) SetEvents(events ContainerEvents) {
 	s.events = events
 }
 
-// Create makes a new chat with no exchanges. A title, trimmed, is a name given by
-// hand, as Rename gives one; "" leaves the chat to be called by its first
+// New makes a new chat (domain.ChatKind) with no exchanges, called by its first
 // question until it is described. Its uuid is minted here and names its
-// directory.
-func (s *ChatService) Create(title string) (*domain.Chat, error) {
+// directory. Any other kind is ErrNotMadeHere.
+func (s *ChatService) New(kind domain.ContainerKind) (domain.Container, error) {
+	if kind != domain.ChatKind {
+		return nil, fmt.Errorf("%w: %q is not a chat", ErrNotMadeHere, kind)
+	}
 	id := ident.New()
 	body, err := s.format.Encode(nil)
 	if err != nil {
 		return nil, fmt.Errorf("chat: create: %w", err)
 	}
 	meta := map[string]string{"uuid": id}
-	if title = strings.TrimSpace(title); title != "" {
-		meta["display_name"], meta[domain.MetaKeyNamedBy] = title, domain.MetaNamedByHand
-	}
 	ms, err := s.store.CreateTyped(domain.Chats, id, store.TypeChat, meta, body)
 	if err != nil {
 		return nil, fmt.Errorf("chat: create: %w", err)

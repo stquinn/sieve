@@ -97,7 +97,7 @@ func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration) conta
 		t.Fatalf("NewChatService: %v", err)
 	}
 	containers := services.NewContainers(fs, ds, chats, notebooks)
-	es := editor.NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), debounce)
+	es := editor.NewEditorService(ds, nil, block.NewDocumentCodec(block.GlobalRegistry()), debounce)
 	es.SetChats(chats)
 	es.SetNotebooks(notebooks)
 	es.SetContainers(containers)
@@ -148,10 +148,8 @@ func newWsTestServerOver(t *testing.T, debounce time.Duration, jobs JobsSource, 
 	// alive, so no handler-teardown write races the TempDir removal.
 	t.Cleanup(es.CloseAll)
 
-	doc, err := ds.New()
-	if err != nil {
-		t.Fatalf("New doc: %v", err)
-	}
+	doc := newBuffer(t, ds)
+	var err error
 	doc, err = ds.Save(doc)
 	if err != nil {
 		t.Fatalf("Save doc: %v", err)

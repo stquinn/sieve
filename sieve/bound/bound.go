@@ -30,8 +30,9 @@ type EditorPort interface {
 	// session tab of it takes the name. What a blank name means is the kind's
 	// to say: a chat or a notebook hands its naming back, a document refuses it.
 	Rename(uuid, name string) (domain.Container, error)
-	// Delete removes container uuid with everything kept beside it, once the
-	// session holding it open has written what it owes and ended.
+	// Delete removes container uuid with everything kept beside it, and then
+	// ends the session holding it open, writing nothing. A delete the kind
+	// refuses, as of a notebook its tablet still offers, ends nothing.
 	Delete(uuid string) error
 	// NameNow asks for container uuid to be named now. It returns once the
 	// naming is under way, and refuses in words a person can be shown when

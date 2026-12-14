@@ -71,6 +71,7 @@ func newImagesRig(t *testing.T, records ...link.Record) *imagesRig {
 	t.Helper()
 	rig := &imagesRig{replicaRig: newReplicaRig(t, nil), drawer: &fakeDrawer{}}
 	rig.svc = NewInkService(nil, rig.notebooks, rig.staging, NewPageLogs(rig.notebooks), nil, nil, nil)
+	rig.notebooks.SetSessions(rig.svc)
 	rig.svc.run = &sessionRun{replicas: rig.replicas, link: namedLink{identity: companionID}}
 	opened, err := rig.replicas.Open(noteID)
 	if err != nil {

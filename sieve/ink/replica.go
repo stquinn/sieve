@@ -282,8 +282,9 @@ func (rs *NoteReplicas) notebookOf(uuid string) (*domain.Notebook, bool) {
 
 // writeMeta makes write, a write of the .meta of notebook uuid alone through the notebook
 // service, under the lock of the open replica holding it, whose handle then holds what was
-// written. False, with nothing written, when no open replica holds that notebook.
-func (rs *NoteReplicas) writeMeta(uuid string, write func(*services.NotebookService) (*domain.Notebook, error)) (bool, error) {
+// written, and returns what write returns. held is false, with nothing written, when no open
+// replica holds that notebook.
+func (rs *NoteReplicas) writeMeta(uuid string, write func() (*domain.Notebook, error)) (written *domain.Notebook, held bool, err error) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	for _, r := range rs.open {
@@ -292,13 +293,13 @@ func (rs *NoteReplicas) writeMeta(uuid string, write func(*services.NotebookServ
 		}
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		saved, err := write(rs.notebooks)
+		saved, err := write()
 		if err == nil {
 			r.notebook = saved
 		}
-		return true, err
+		return saved, true, err
 	}
-	return false, nil
+	return nil, false, nil
 }
 
 // errForgotten is the write of a replica whose notebook was deleted.

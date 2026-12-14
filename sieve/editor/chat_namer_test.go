@@ -94,7 +94,7 @@ func newChatNamerRig(t *testing.T, exchanges ...domain.SieveBlock) *chatNamerRig
 	rig := &chatNamerRig{t: t, chats: chats, editor: newTestEditorOver(st, ds, chats, notebooks, 0), st: st, clock: clocktest.New(),
 		describer: &fakeChatDescriber{tier: domain.TierSmart, answer: parserChat}, tracker: services.NewJobTracker()}
 	rig.engine = newTestEngine(t, nil, 2, rig.tracker)
-	c, err := chats.Create("")
+	c, err := chats.New(domain.ChatKind)
 	if err != nil {
 		t.Fatal(err)
 	}

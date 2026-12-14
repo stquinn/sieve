@@ -174,7 +174,7 @@ func newImageFixture(t *testing.T) imageFixture {
 	svc := block.BlockServices{Documents: ds, Assets: assets}
 	f := imageFixture{p: NewSmartImageProcessor(svc), assets: assets, png: testPNG(t, 4, 3)}
 	for _, uuid := range []*string{&f.source, &f.target} {
-		doc, err := ds.New()
+		doc, err := ds.New(domain.KindBuffer)
 		if err != nil {
 			t.Fatalf("new document: %v", err)
 		}

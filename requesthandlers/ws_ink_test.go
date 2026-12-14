@@ -119,6 +119,7 @@ func newInkSieve(t *testing.T, sp *sieve.ServiceProvider, records []link.Record,
 	sp.Ink = ink.NewInkService(sp.State, sp.Notebooks, ink.NewNoteStaging(t.TempDir()), ink.NewPageLogs(sp.Notebooks), nil,
 		radio.NewMemory(identity, s.companion.Serve), nil)
 	t.Cleanup(sp.Ink.Stop)
+	sp.Notebooks.SetSessions(sp.Ink)
 	sp.Nodes = editor.NewRouter(ink.NewNotebooks(sp.Ink), sp.Ink.LiveView())
 	sp.Editor.SetNodes(sp.Nodes)
 	sp.Ink.SetChangeListener(sp.Editor)
@@ -284,10 +285,7 @@ func (rig *inkStreamRig) answer(socket string, page link.ID, renderer string) pr
 // newDocument is the uuid of a new document: a container that holds no note.
 func (rig *inkStreamRig) newDocument() string {
 	rig.t.Helper()
-	doc, err := rig.sp.Documents.New()
-	if err == nil {
-		doc, err = rig.sp.Documents.Save(doc)
-	}
+	doc, err := rig.sp.Documents.Save(newBuffer(rig.t, rig.sp.Documents))
 	if err != nil {
 		rig.t.Fatal(err)
 	}

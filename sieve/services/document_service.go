@@ -423,10 +423,19 @@ func (ds *DocumentService) Rename(uuid, name string) (domain.Container, error) {
 	return renamed, nil
 }
 
-// New creates a new empty buffer in the WorkingCopy category with an
-// "Untitled N" display name. The Store generates a timestamped key and stamps
-// uuid, version, created, and modified. It is told as updated, created.
-func (ds *DocumentService) New() (domain.Document, error) {
+// New creates a new empty buffer (domain.KindBuffer) in the WorkingCopy category
+// with an "Untitled N" display name. The Store generates a timestamped key and
+// stamps uuid, version, created, and modified. It is told as updated, created.
+// A note is a buffer filed (File), and any other kind is not a document: either
+// is ErrNotMadeHere.
+func (ds *DocumentService) New(kind domain.ContainerKind) (domain.Container, error) {
+	switch kind {
+	case domain.KindBuffer:
+	case domain.KindNote:
+		return nil, fmt.Errorf("%w: a note is a buffer filed in the library", ErrNotMadeHere)
+	default:
+		return nil, fmt.Errorf("%w: %q is not a document", ErrNotMadeHere, kind)
+	}
 	ds.writes.Lock()
 	defer ds.writes.Unlock()
 	n := ds.nextUntitledNumber()

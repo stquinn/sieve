@@ -606,10 +606,7 @@ func TestSettingsSaveRoutes_BringOpenJobsUpToDate(t *testing.T) {
 			t.Cleanup(func() { block.UnregisterProcessor(reader.Kind()) })
 			rig := newContainerRig(t, sp.Store, time.Hour)
 			sp.Editor = rig.es
-			doc, err := rig.ds.New()
-			if err == nil {
-				doc, err = rig.ds.Save(doc)
-			}
+			doc, err := rig.ds.Save(newBuffer(t, rig.ds))
 			if err != nil {
 				t.Fatalf("storing a document: %v", err)
 			}
@@ -831,6 +828,13 @@ func newInkServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 	}
 	sp.Ink = ink.NewInkService(sp.State, sp.Notebooks, ink.NewNoteStaging(t.TempDir()), ink.NewPageLogs(sp.Notebooks), nil, holdingRadio{}, nil)
 	t.Cleanup(sp.Ink.Stop)
+	sp.Notebooks.SetSessions(sp.Ink)
+	sp.Containers = services.NewContainers(sp.Store, sp.Documents, sp.Chats, sp.Notebooks)
+	sp.Editor = editor.NewEditorService(sp.Documents, sp.State, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	sp.Editor.SetChats(sp.Chats)
+	sp.Editor.SetNotebooks(sp.Notebooks)
+	sp.Editor.SetContainers(sp.Containers)
+	t.Cleanup(sp.Editor.CloseAll)
 	sp.Nodes = editor.NewRouter()
 	sp.RegisterNodeSources()
 	sp.Search = sp.Nodes
@@ -1406,7 +1410,7 @@ func TestInkRename_NamesTheNotebookEverywhereItIsShown(t *testing.T) {
 		t.Fatalf("clearing the name: %d", status)
 	}
 	shown("Ideas")
-	if status := rename(strings.Repeat("x", ink.MaxNameBytes+1)); status != http.StatusBadRequest {
+	if status := rename(strings.Repeat("x", services.MaxNotebookNameBytes+1)); status != http.StatusBadRequest {
 		t.Errorf("a name too long: %d, want 400", status)
 	}
 	if status, _ := do(t, http.MethodPost, srv.URL+"/api/ink/notes/"+ident.New()+"/rename", "application/x-www-form-urlencoded", "name=x"); status != http.StatusNotFound {

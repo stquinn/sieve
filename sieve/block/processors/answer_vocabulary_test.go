@@ -40,7 +40,7 @@ func registerEveryKind(t *testing.T) (string, *services.AssetService) {
 	t.Helper()
 	resetRegistry()
 	ds, fs := newTestDocumentService(t)
-	doc, err := ds.New()
+	doc, err := ds.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("new document: %v", err)
 	}

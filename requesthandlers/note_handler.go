@@ -145,7 +145,7 @@ func (h *NoteHandler) documentOf(node domain.NodeDescriptor) (domain.Document, e
 }
 
 func (h *NoteHandler) handleNoteCreate(w http.ResponseWriter, r *http.Request) {
-	newNote, err := h.ServiceProvider.Documents.New()
+	newNote, err := h.ServiceProvider.Documents.New(domain.KindBuffer)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

@@ -87,10 +87,8 @@ func newTestServerWithStore(t *testing.T) (*Server, *services.DocumentService, *
 // files it into folder.
 func seedNote(t *testing.T, ds *services.DocumentService, title, folder, filename string, tags []string, summary, body string) string {
 	t.Helper()
-	doc, err := ds.New()
-	if err != nil {
-		t.Fatalf("New buffer: %v", err)
-	}
+	doc := newBuffer(t, ds)
+	var err error
 	doc.SetBody([]byte(body))
 	if doc, err = ds.Save(doc); err != nil {
 		t.Fatalf("Save buffer: %v", err)
@@ -119,10 +117,7 @@ func TestSearch_FindsByEveryFieldBestFirstInAFolderUnderALimit(t *testing.T) {
 	seedNote(t, ds, "Grocery List", "", "grocery-list",
 		[]string{"personal"}, "weekly shop",
 		"# Grocery List\n\nmilk, eggs")
-	buf, err := ds.New()
-	if err != nil {
-		t.Fatalf("New buffer: %v", err)
-	}
+	buf := newBuffer(t, ds)
 	buf.SetBody([]byte("unfiled thoughts about coordination"))
 	if _, err := ds.Save(buf); err != nil {
 		t.Fatalf("Save buffer: %v", err)
@@ -170,10 +165,7 @@ func TestSearch_AHitIsTheTargetsMetadata(t *testing.T) {
 	s, ds := newTestServerWithDocs(t)
 	uuid := seedNote(t, ds, "Go Concurrency", "programming", "go-concurrency",
 		[]string{"go", "concurrency"}, "goroutines and channels", "# Go")
-	buf, err := ds.New()
-	if err != nil {
-		t.Fatalf("New buffer: %v", err)
-	}
+	buf := newBuffer(t, ds)
 	if _, err := ds.Rename(buf.UUID(), "Go scratch"); err != nil {
 		t.Fatalf("Rename buffer: %v", err)
 	}
@@ -376,10 +368,7 @@ func TestFetchPage_WritesHTMLAssetAndReusesOnSecondCall(t *testing.T) {
 		create func(t *testing.T, ds *services.DocumentService, st *filestore.FileStore) (string, func() store.MetaStorable)
 	}{
 		{"a note", func(t *testing.T, ds *services.DocumentService, _ *filestore.FileStore) (string, func() store.MetaStorable) {
-			buf, err := ds.New()
-			if err != nil {
-				t.Fatalf("New buffer: %v", err)
-			}
+			buf := newBuffer(t, ds)
 			buf.SetBody([]byte("Initial notes.\n"))
 			doc, err := ds.Save(buf)
 			if err != nil {
@@ -398,7 +387,7 @@ func TestFetchPage_WritesHTMLAssetAndReusesOnSecondCall(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewChatService: %v", err)
 			}
-			c, err := chats.Create("")
+			c, err := chats.New(domain.ChatKind)
 			if err != nil {
 				t.Fatalf("Create chat: %v", err)
 			}
@@ -538,10 +527,7 @@ func TestFetchPage_RefusesOn403TimeoutNonHTMLAndEmpty(t *testing.T) {
 				t.Fatalf("fetchTimeout = %s, want pageFetchTimeout %s", s.fetchTimeout, pageFetchTimeout)
 			}
 			s.fetchTimeout = tt.timeout
-			buf, err := ds.New()
-			if err != nil {
-				t.Fatalf("New buffer: %v", err)
-			}
+			buf := newBuffer(t, ds)
 			doc, err := ds.Save(buf)
 			if err != nil {
 				t.Fatalf("Save buffer: %v", err)
@@ -718,7 +704,7 @@ func newOwningDocument(t *testing.T, st *filestore.FileStore) string {
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
-	doc, err := docs.New()
+	doc, err := docs.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("New document: %v", err)
 	}
@@ -732,7 +718,7 @@ func newOwningChat(t *testing.T, st *filestore.FileStore) string {
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
-	c, err := chats.Create("")
+	c, err := chats.New(domain.ChatKind)
 	if err != nil {
 		t.Fatalf("Create chat: %v", err)
 	}
@@ -959,4 +945,14 @@ func TestAddAsset_RefusedWithoutAScratchDirectory(t *testing.T) {
 	if _, _, err := s.addAsset(g.bind(context.Background()), nil, AddAssetInput{Path: "/tmp/x.svg"}); err == nil || !strings.Contains(err.Error(), "no scratch directory") {
 		t.Errorf("err = %v, want a refusal for having no scratch directory", err)
 	}
+}
+
+// newBuffer is a new, empty buffer made through ds.
+func newBuffer(t testing.TB, ds *services.DocumentService) domain.Document {
+	t.Helper()
+	made, err := ds.New(domain.KindBuffer)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return made.(domain.Document)
 }

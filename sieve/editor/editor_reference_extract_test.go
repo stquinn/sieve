@@ -58,7 +58,7 @@ func newEditorHoldingFile(t *testing.T, filename string, data []byte) (*EditorSe
 	es := newTestEditor(t, ds, st, 0)
 	es.SetLifecycleListener(&mockLifecycleListener{})
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte(""))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()

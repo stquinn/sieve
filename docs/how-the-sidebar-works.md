@@ -64,10 +64,10 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   bound `Editor` (`EditorService`). Name now is the bound `Editor.NameNow`, which names a chat
   through the `ChatNamer`, and Rename… the rename dialog (`type=chat`), whose form is
   `data-action="rename"`: the bound `Editor.Rename`, which renames the chat (`ChatService.Rename`,
-  the chat's owner) and its tabs; "Naming a chat" below. Delete asks first, in the delete
+  the chat's service) and its tabs; "Naming a chat" below. Delete asks first, in the delete
   dialog's chat wording, and its form is `data-action="delete"`: the chat's tab is closed when it
-  has one, then the bound `Editor.Delete` ends the chat's open session and removes the chat and its
-  files (`ChatService.Delete`, the chat's owner). The bound services are `sieve/bound`'s,
+  has one, then the bound `Editor.Delete` removes the chat and its files (`ChatService.Delete`, the
+  chat's service) and ends its open session. The bound services are `sieve/bound`'s,
   reached through `ServiceContext` (`docs/frontend-packages.md`).
 - Its list is a listing, not a search: `ChatService.Recent`, every chat by its `.meta`, most
   recently modified first (a body is opened only for an untitled chat's name), so a change to
@@ -75,7 +75,7 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   `chatsSidebarView.show` in `requesthandlers/sidebar_handler.go`; `GET /ui/views/sidebar/chats`
   serves the item alone.
 - New Chat is `Workspace.newChat`: it creates an untitled chat through the bound
-  `Editor.NewContainer('chat')` (`ChatService.Create`), which returns the chat, then opens it in a tab
+  `Editor.NewContainer('chat')` (`ChatService.New`), which returns the chat, then opens it in a tab
   (`POST /api/container/open/{id}`). It is also File › New Chat, `Mod+Shift+N`, through
   `window.sieveWorkspace.newChat()`.
 - It refetches ONLY itself, on a chat's container events, which `ChatService` raises at each

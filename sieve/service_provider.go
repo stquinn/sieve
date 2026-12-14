@@ -223,7 +223,6 @@ var (
 	_ services.NotebookFormat          = (*block.NotebookCodec)(nil)
 	_ services.ContainerChangeListener = (*editor.EditorService)(nil)
 	_ bound.EditorPort                 = (*editor.EditorService)(nil)
-	_ editor.SessionTabs               = (*services.StateService)(nil)
 	_ editor.NodeSource                = (*ink.LiveView)(nil)
 	_ editor.NodeSource                = (*ink.Notebooks)(nil)
 	_ domain.NodeResolver              = (*editor.Router)(nil)
@@ -231,9 +230,7 @@ var (
 	_ domain.ContainerNamer            = (*editor.ChatNamer)(nil)
 	_ domain.ContainerNamer            = (*ink.NoteNamer)(nil)
 	_ domain.ContainerNamer            = (*editor.EditorService)(nil)
-	_ domain.ContainerOwner            = (*services.DocumentService)(nil)
-	_ domain.ContainerOwner            = (*services.ChatService)(nil)
-	_ domain.ContainerOwner            = (*ink.InkService)(nil)
+	_ services.NotebookSessions        = (*ink.InkService)(nil)
 	_ command.DocumentFiler            = (*editor.EditorService)(nil)
 	_ ai.MCPEndpoint                   = (*mcp.Server)(nil)
 	_ mcp.AnswerVocabulary             = block.Registry{}
@@ -313,6 +310,7 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	s.MCP.SweepScratch(settings.LongestCLITimeout())
 	s.InkLogs = ink.NewPageLogs(s.Notebooks)
 	s.Ink = ink.NewInkService(s.State, s.Notebooks, ink.NewNoteStaging(filepath.Join(os.TempDir(), "sieve-ink")), s.InkLogs, s.Jobs, s.InkRadio(settings.Ink), s.InkInvalidator)
+	s.Notebooks.SetSessions(s.Ink)
 	s.RegisterNodeSources()
 	s.InkImages = ink.NewPageImages(s.Ink, s.InkDrawer)
 	// A Live view's uuid is minted per run, so a tab of one saved by an earlier run names nothing.
@@ -321,7 +319,7 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	}
 	s.ApplyRetention(settings.MaxHistoryVersions)
 	autosave := time.Duration(settings.AutosaveDebounce) * time.Second
-	s.Editor = editor.NewEditorService(s.Documents, block.NewDocumentCodec(block.GlobalRegistry()), autosave)
+	s.Editor = editor.NewEditorService(s.Documents, s.State, block.NewDocumentCodec(block.GlobalRegistry()), autosave)
 	s.Editor.SetServices(s.BlockServices())
 	s.Editor.SetChats(s.Chats)
 	s.Editor.SetNotebooks(s.Notebooks)
@@ -365,11 +363,6 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	s.Editor.SetChatAnsweredListener(s.ChatNamer)
 	s.Editor.SetNamer(domain.ChatKind, s.ChatNamer)
 	s.Editor.SetNamer(domain.NotebookKind, s.InkNamer)
-	s.Editor.SetOwner(domain.KindBuffer, s.Documents)
-	s.Editor.SetOwner(domain.KindNote, s.Documents)
-	s.Editor.SetOwner(domain.ChatKind, s.Chats)
-	s.Editor.SetOwner(domain.NotebookKind, s.Ink)
-	s.Editor.SetTabs(s.State)
 	s.Bound().Editor.EditorPort = s.Editor
 	s.InkTranscripts = ink.NewPageTranscripts(s.Ink, s.InkImages, s.AI, s.Plantuml, block.NewDocumentCodec(block.GlobalRegistry()), s.Editor,
 		s.Assets)
@@ -450,7 +443,7 @@ func (s *ServiceProvider) UpdateSettings(edit func(*domain.Settings)) (domain.Se
 // session is changed, so a session that gained a tab meanwhile is left as it is
 // and the buffer is not opened.
 func (s *ServiceProvider) FillEmptySession() (domain.Session, error) {
-	note, err := s.Documents.New()
+	note, err := s.Documents.New(domain.KindBuffer)
 	if err != nil {
 		return domain.Session{}, err
 	}

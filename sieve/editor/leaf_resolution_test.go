@@ -376,10 +376,7 @@ func TestNotesSource_ResolvesAChildByItsOwnID(t *testing.T) {
 func TestNotesSource_ResolvesALeafInsideABuffer(t *testing.T) {
 	withCodeProcessor(t)
 	src, ds := newTestNotesSource(t)
-	buf, err := ds.New()
-	if err != nil {
-		t.Fatalf("New buffer: %v", err)
-	}
+	buf := newBuffer(t, ds)
 	buf.SetBody([]byte(codeFence(testLowerBlockUUID, "source: backoff()")))
 	if _, err := ds.Save(buf); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -597,10 +594,7 @@ func TestRouter_ResolvesAnAssetAPasteJustSaved(t *testing.T) {
 		doc  func(t *testing.T, ds *services.DocumentService) domain.Document
 	}{
 		{"a buffer", func(t *testing.T, ds *services.DocumentService) domain.Document {
-			doc, err := ds.New()
-			if err != nil {
-				t.Fatalf("new buffer: %v", err)
-			}
+			doc := newBuffer(t, ds)
 			return doc
 		}},
 		{"a filed note", func(t *testing.T, ds *services.DocumentService) domain.Document {
@@ -661,7 +655,7 @@ func TestRouter_NodeListsItsAssets(t *testing.T) {
 		t.Fatalf("Serialize: %v", err)
 	}
 	note := seedNoteWithBlocks(t, ds, codeFence(testLowerBlockUUID, "source: backoff()")+"\n\n"+asking)
-	buffer, err := ds.New()
+	buffer, err := ds.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("New buffer: %v", err)
 	}

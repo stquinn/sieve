@@ -96,7 +96,7 @@ func TestReferenceProcessor_IsSupportedContent_claimsADroppedFile(t *testing.T) 
 // line are all known at mint. Nothing is left for a job to discover.
 func TestReferenceProcessor_Transform_savesADroppedFile(t *testing.T) {
 	ds, fs := newTestDocumentService(t)
-	doc, err := ds.New()
+	doc, err := ds.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("new document: %v", err)
 	}
@@ -157,7 +157,7 @@ func TestReferenceProcessor_Transform_savesADroppedFile(t *testing.T) {
 // resolve and no job to wait for. status and completedAt are stamped together.
 func TestReferenceProcessor_droppedFileIsBornCompleteAndFaced(t *testing.T) {
 	ds, fs := newTestDocumentService(t)
-	doc, err := ds.New()
+	doc, err := ds.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("new document: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestReferenceProcessor_droppedFileIsBornCompleteAndFaced(t *testing.T) {
 // YAML from any other text.
 func TestReferenceProcessor_Transform_storedAssetIsNamedAfterTheDrop(t *testing.T) {
 	ds, fs := newTestDocumentService(t)
-	doc, err := ds.New()
+	doc, err := ds.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("new document: %v", err)
 	}
@@ -221,7 +221,7 @@ func TestReferenceProcessor_Transform_storedAssetIsNamedAfterTheDrop(t *testing.
 // an honest blank.
 func TestReferenceProcessor_Transform_binaryDropGetsNoSummary(t *testing.T) {
 	ds, fs := newTestDocumentService(t)
-	doc, err := ds.New()
+	doc, err := ds.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("new document: %v", err)
 	}
@@ -264,7 +264,7 @@ func TestReferenceProcessor_Transform_declinesWhenTheAssetCannotBeSaved(t *testi
 // client, so it refuses the same file and writes nothing to disk.
 func TestReferenceProcessor_Transform_refusesAFileOverTheSizeLimit(t *testing.T) {
 	ds, fs := newTestDocumentService(t)
-	doc, err := ds.New()
+	doc, err := ds.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("new document: %v", err)
 	}
@@ -288,7 +288,7 @@ func TestReferenceProcessor_Transform_refusesAFileOverTheSizeLimit(t *testing.T)
 // BACKSTOP's ceiling too: a client that ignores its own pre-check still meets it.
 func TestReferenceProcessor_Transform_honoursTheConfiguredCeiling(t *testing.T) {
 	ds, fs := newTestDocumentService(t)
-	doc, err := ds.New()
+	doc, err := ds.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("new document: %v", err)
 	}
@@ -449,11 +449,11 @@ func TestReferenceProcessor_Transform_copiedOrPlacedReference(t *testing.T) {
 			ds, fs := newTestDocumentService(t)
 			assets := services.NewAssetService(fs, "")
 			svc := block.BlockServices{Documents: ds, Assets: assets}
-			src, err := ds.New()
+			src, err := ds.New(domain.KindBuffer)
 			if err != nil {
 				t.Fatalf("new document: %v", err)
 			}
-			dst, err := ds.New()
+			dst, err := ds.New(domain.KindBuffer)
 			if err != nil {
 				t.Fatalf("new document: %v", err)
 			}

@@ -373,9 +373,9 @@ func TestRouter_FederatesDocumentsAndChats(t *testing.T) {
 	router := NewRouter(NewNotesSource(ds), NewChatSource(chats))
 
 	note := seedFiledNote(t, ds, "A Note", "", nil, "", "body")
-	chat, err := chats.Create("A Chat")
+	chat, err := chats.Rename(newChat(t, chats).UUID(), "A Chat")
 	if err != nil {
-		t.Fatalf("Create chat: %v", err)
+		t.Fatalf("Rename chat: %v", err)
 	}
 
 	for _, tc := range []struct{ uuid, kind, title string }{

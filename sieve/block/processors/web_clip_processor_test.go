@@ -41,10 +41,11 @@ func TestWebClipProcessor_RunJob_stampsPageAttr(t *testing.T) {
 	}
 	aiSvc := ai.NewAIService(state, prompts, ds, nil, root)
 
-	doc, err := ds.New()
+	made, err := ds.New(domain.KindBuffer)
 	if err != nil {
-		t.Fatalf("New doc: %v", err)
+		t.Fatal(err)
 	}
+	doc := made.(domain.Document)
 	doc, err = ds.Save(doc)
 	if err != nil {
 		t.Fatalf("Save doc: %v", err)

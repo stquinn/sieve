@@ -109,10 +109,7 @@ func TestAuth_EndpointForBindsDocumentOverHTTP(t *testing.T) {
 	defer pageSrv.Close()
 
 	s, ds := newTestServerWithDocs(t)
-	buf, err := ds.New()
-	if err != nil {
-		t.Fatalf("New buffer: %v", err)
-	}
+	buf := newBuffer(t, ds)
 	doc, err := ds.Save(buf)
 	if err != nil {
 		t.Fatalf("Save buffer: %v", err)

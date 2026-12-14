@@ -241,7 +241,7 @@ func TestAIService_EveryRunEndsItsToken(t *testing.T) {
 		{"page-transcript", func(s *AIService) error { _, err := s.TranscribePage(doc, page); return err }, domain.Exchange{Container: doc}},
 		{"refine", func(s *AIService) error { _, err := s.RefineLanguage("x := 1", "", ""); return err }, domain.Exchange{}},
 		{"file", func(s *AIService) error {
-			note, err := s.documents.New()
+			note, err := s.documents.New(domain.KindBuffer)
 			if err != nil {
 				return err
 			}
@@ -326,10 +326,8 @@ func TestAIService_EvaluateAndFileDoc_RunsOnItsDocument(t *testing.T) {
 	svc, ds := newFilingTestService(t, cap)
 	mcpEp := &fakeDocMCPEndpoint{url: "http://127.0.0.1:41234/mcp"}
 	svc.SetMCPEndpoint(mcpEp)
-	doc, err := ds.New()
-	if err != nil {
-		t.Fatalf("New doc: %v", err)
-	}
+	doc := newBuffer(t, ds)
+	var err error
 	doc.SetBody([]byte("# Worth a look"))
 	if doc, err = ds.Save(doc); err != nil {
 		t.Fatalf("Save doc: %v", err)
@@ -386,10 +384,8 @@ func TestAIService_EvaluateAndFileDoc_HonoursKeepVerdict(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, ds := newFilingTestService(t, &captureRunner{ret: tc.ret, err: tc.runErr})
-			doc, err := ds.New()
-			if err != nil {
-				t.Fatalf("New doc: %v", err)
-			}
+			doc := newBuffer(t, ds)
+			var err error
 			doc.SetBody([]byte("asdf jkl; qwer uiop"))
 			if doc, err = ds.Save(doc); err != nil {
 				t.Fatalf("Save doc: %v", err)
@@ -457,10 +453,7 @@ func TestAIService_RunWebClip_PromptAssemblyAndDocScopedProfile(t *testing.T) {
 	mcpEp := &fakeDocMCPEndpoint{url: "http://127.0.0.1:41234/mcp"}
 	svc.SetMCPEndpoint(mcpEp)
 
-	doc, err := ds.New()
-	if err != nil {
-		t.Fatalf("New doc: %v", err)
-	}
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# My Trip Notes"))
 	doc, err = ds.Save(doc)
 	if err != nil {
@@ -718,3 +711,13 @@ func (unparsedFormat) Deserialize(string) ([]domain.SieveBlock, error) {
 }
 
 func (unparsedFormat) Texts([]domain.SieveBlock) []domain.BlockText { return nil }
+
+// newBuffer is a new, empty buffer made through ds.
+func newBuffer(t testing.TB, ds *services.DocumentService) domain.Document {
+	t.Helper()
+	made, err := ds.New(domain.KindBuffer)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return made.(domain.Document)
+}

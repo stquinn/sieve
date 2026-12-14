@@ -19,10 +19,7 @@ func newSweeper(t *testing.T) (*IdentitySweeper, *services.DocumentService) {
 
 func saveDoc(t *testing.T, ds *services.DocumentService, body string) string {
 	t.Helper()
-	doc, err := ds.New()
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte(body))
 	if _, err := ds.Save(doc); err != nil {
 		t.Fatalf("Save: %v", err)

@@ -10,6 +10,7 @@ import (
 
 	"sieve/sieve"
 	"sieve/sieve/ai"
+	"sieve/sieve/domain"
 	"sieve/sieve/services"
 	"sieve/store/filestore"
 )
@@ -47,10 +48,7 @@ func newDocumentEndpointServer(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	t.Cleanup(srv.Close)
 	t.Cleanup(es.CloseAll)
 
-	doc, err := ds.New()
-	if err != nil {
-		t.Fatalf("New doc: %v", err)
-	}
+	doc := newBuffer(t, ds)
 	doc, err = ds.Save(doc)
 	if err != nil {
 		t.Fatalf("Save doc: %v", err)
@@ -212,4 +210,24 @@ func TestDocumentSave_ARefusedNoteTellsNothing(t *testing.T) {
 		t.Fatal("a refused save told the workspace something changed")
 	default:
 	}
+}
+
+// newBuffer is a new, empty buffer made through ds.
+func newBuffer(t testing.TB, ds *services.DocumentService) domain.Document {
+	t.Helper()
+	made, err := ds.New(domain.KindBuffer)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return made.(domain.Document)
+}
+
+// newChat is a new chat with no exchanges, made through chats.
+func newChat(t testing.TB, chats *services.ChatService) *domain.Chat {
+	t.Helper()
+	made, err := chats.New(domain.ChatKind)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return made.(*domain.Chat)
 }

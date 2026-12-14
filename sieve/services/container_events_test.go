@@ -26,10 +26,7 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 	chat := func(exchanges ...domain.SieveBlock) func(t *testing.T, r containersRig) string {
 		return func(t *testing.T, r containersRig) string {
 			t.Helper()
-			c, err := r.chats.Create("")
-			if err != nil {
-				t.Fatal(err)
-			}
+			c := newChat(t, r.chats)
 			if len(exchanges) > 0 {
 				c.SetExchanges(exchanges)
 				if _, err := r.chats.Save(c); err != nil {
@@ -81,7 +78,7 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 		want  []string
 	}{
 		{"a document created", nil, func(t *testing.T, r containersRig, _ string) {
-			if _, err := r.documents.New(); err != nil {
+			if _, err := r.documents.New(domain.KindBuffer); err != nil {
 				t.Fatal(err)
 			}
 		}, []string{"meta created"}},
@@ -220,7 +217,7 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 func TestContainers_ChangedTellsWhatADiskChangeIs(t *testing.T) {
 	r := newContainersRig(t)
 	doc := r.buffer(t, "Draft")
-	chat, err := r.chats.Create("")
+	chat, err := r.chats.New(domain.ChatKind)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -49,14 +49,15 @@ func containersRigOver(t *testing.T, st *filestore.FileStore) containersRig {
 // buffer is a new buffer called name.
 func (r containersRig) buffer(t *testing.T, name string) domain.Document {
 	t.Helper()
-	doc, err := r.documents.New()
+	made, err := r.documents.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if _, err = r.documents.Rename(doc.UUID(), name); err != nil {
+	if _, err = r.documents.Rename(made.UUID(), name); err != nil {
 		t.Fatalf("Rename: %v", err)
 	}
-	if doc, err = r.documents.LoadByUUID(doc.UUID()); err != nil {
+	doc, err := r.documents.LoadByUUID(made.UUID())
+	if err != nil {
 		t.Fatalf("LoadByUUID: %v", err)
 	}
 	return doc
@@ -73,9 +74,9 @@ func TestContainers_Load(t *testing.T) {
 	if err != nil {
 		t.Fatalf("File: %v", err)
 	}
-	chat, err := r.chats.Create("Planning")
+	chat, err := r.chats.Rename(newChat(t, r.chats).UUID(), "Planning")
 	if err != nil {
-		t.Fatalf("Create chat: %v", err)
+		t.Fatalf("Rename chat: %v", err)
 	}
 	nb, err := r.notebooks.Create(notebookFacts("Ideas", "", nil))
 	if err != nil {
@@ -157,10 +158,7 @@ func TestContainers_RefreshTabs(t *testing.T) {
 	}
 	undecided := r.buffer(t, "Draft")
 
-	chat, err := r.chats.Create("")
-	if err != nil {
-		t.Fatalf("Create chat: %v", err)
-	}
+	chat := newChat(t, r.chats)
 	chat.SetExchanges([]domain.SieveBlock{askedChat("What next?")})
 	if _, err := r.chats.Save(chat); err != nil {
 		t.Fatalf("Save chat: %v", err)

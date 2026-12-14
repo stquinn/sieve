@@ -79,10 +79,7 @@ type ChatNamer struct {
 	wakes     uint64
 }
 
-var (
-	_ ChatAnsweredListener = (*ChatNamer)(nil)
-	_ namingHandBack       = (*ChatNamer)(nil)
-)
+var _ ChatAnsweredListener = (*ChatNamer)(nil)
 
 // NewChatNamer is the namer of the chats chats holds, which describes them through describer,
 // runs its jobs on engine, reads whether a chat has a job running from jobs, reads the settle
@@ -155,7 +152,7 @@ func (n *ChatNamer) NameNow(ctx context.Context, uuid string) error {
 	return nil
 }
 
-// handedBack is chat uuid renamed blank (namingHandBack): its last failed description is
+// handedBack is chat uuid renamed blank (EditorService.Rename): its last failed description is
 // forgotten, and the chats are read again at once, so it is described when it has an answered
 // exchange.
 func (n *ChatNamer) handedBack(uuid string) {

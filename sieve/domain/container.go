@@ -107,16 +107,6 @@ var (
 	_ Container = (*Notebook)(nil)
 )
 
-// ContainerOwner is the service that owns the containers of a kind. It applies
-// that kind's rules to a rename and a delete, and tells each write it makes.
-type ContainerOwner interface {
-	// Rename gives container uuid name by hand and returns it as stored after
-	// the write. What a blank name means is the owner's to say.
-	Rename(uuid, name string) (Container, error)
-	// Delete removes container uuid with everything kept beside it.
-	Delete(uuid string) error
-}
-
 // ContainerReport is a container as it is reported whole wherever one is: its
 // uuid, its kind, what it is called and its whole .meta, the store's own keys
 // included, as strings. It carries none of the container's content. Every

@@ -18,10 +18,8 @@ import (
 // test helper cannot cross a package boundary.
 func seedFiledNote(t *testing.T, ds *services.DocumentService, title, folder string, tags []string, summary, body string) domain.Document {
 	t.Helper()
-	doc, err := ds.New()
-	if err != nil {
-		t.Fatalf("New buffer: %v", err)
-	}
+	doc := newBuffer(t, ds)
+	var err error
 	doc.SetBody([]byte(body))
 	if doc, err = ds.Save(doc); err != nil {
 		t.Fatalf("Save buffer: %v", err)
@@ -183,7 +181,7 @@ func TestNotesSource_DeletedAddressDangles(t *testing.T) {
 func TestNotesSource_OnlyAUuidNamingNoDocumentDangles(t *testing.T) {
 	chats, _, ds, st := newTestChats(t)
 	src := NewNotesSource(ds)
-	chat, err := chats.Create("")
+	chat, err := chats.New(domain.ChatKind)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +215,7 @@ func TestNotesSource_OffersWhatItResolves(t *testing.T) {
 	src, ds := newTestNotesSource(t)
 	note := seedFiledNote(t, ds, "Auth Design", "design", []string{"security"},
 		"Token exchange rules.", "# Auth Design")
-	buf, err := ds.New()
+	buf, err := ds.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("New buffer: %v", err)
 	}

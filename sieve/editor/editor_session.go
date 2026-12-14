@@ -90,6 +90,12 @@ type session interface {
 	// close ends the session. reason names the flush in the log.
 	close(es *EditorService, reason string)
 
+	// remove makes remove, the removal of the session's container, while no
+	// save of the session runs, and returns what it returns. Once it has
+	// succeeded the session writes nothing more; when it fails the session is
+	// as it was.
+	remove(remove func() error) error
+
 	// reload adopts what the session's owner now holds for it.
 	reload(es *EditorService) error
 }
@@ -175,6 +181,18 @@ func (d documentSession) stored(es *EditorService) (domain.Document, bool) {
 func (d documentSession) close(es *EditorService, reason string) {
 	d.shadow.StopDebounce()
 	_ = es.flushShadow(d.shadow, reason)
+}
+
+// remove runs remove under the shadow's flush lock, and on success stops its
+// autosave.
+func (d documentSession) remove(remove func() error) error {
+	return d.shadow.WithFlushLock(func() error {
+		if err := remove(); err != nil {
+			return err
+		}
+		d.shadow.StopDebounce()
+		return nil
+	})
 }
 
 // reload replaces the shadow's content with the stored body, reparsed through the
@@ -291,6 +309,9 @@ func (c chatSession) close(es *EditorService, reason string) {
 	_ = es.saveChat(c.shadow, reason)
 }
 
+// remove runs remove under the shadow's save lock.
+func (c chatSession) remove(remove func() error) error { return c.shadow.WithSaveLock(remove) }
+
 // reload adopts nothing: a chat changes only through its open session.
 func (c chatSession) reload(*EditorService) error { return nil }
 
@@ -387,6 +408,10 @@ func (n notebookSession) meta(*EditorService) map[string]string { return n.shado
 func (n notebookSession) close(es *EditorService, reason string) {
 	_ = n.save(es, reason)
 }
+
+// remove runs remove as it is: the session's saves are NotebookService.Update,
+// which runs apart from the removal and finds no notebook after it.
+func (n notebookSession) remove(remove func() error) error { return remove() }
 
 // reload loads the notebook through its service, has the shadow adopt it, and
 // tells each change of a page Adopt returns, in its order, to the client through
@@ -496,6 +521,8 @@ func (n *nodeSession) version(*EditorService) (int, bool) { return 0, false }
 func (n *nodeSession) meta(*EditorService) map[string]string { return nil }
 
 func (n *nodeSession) close(*EditorService, string) {}
+
+func (n *nodeSession) remove(remove func() error) error { return remove() }
 
 // reload resolves the node again and pushes its block's attrs to the client as a
 // block attr update. A node that no longer resolves ends the session, whoever

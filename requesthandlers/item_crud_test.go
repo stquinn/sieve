@@ -97,6 +97,7 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	es.SetEngine(engine)
 	inkSvc := ink.NewInkService(state, notebooks, ink.NewNoteStaging(t.TempDir()), ink.NewPageLogs(notebooks), nil, holdingRadio{}, nil)
 	t.Cleanup(inkSvc.Stop)
+	notebooks.SetSessions(inkSvc)
 	nodes := editor.NewRouter(editor.NewNotesSource(ds), editor.NewChatSource(chats), ink.NewNotebooks(inkSvc))
 	sp := &sieve.ServiceProvider{
 		Store: fs, Documents: ds, State: state, Notebooks: notebooks, Chats: chats, Containers: containers, Editor: es, Jobs: jobs, Engine: engine,
@@ -246,10 +247,7 @@ func TestNotePatch_RenamesFromEitherEncoding(t *testing.T) {
 		{"form", "application/x-www-form-urlencoded", "name=From+Form", "From Form"},
 	} {
 		t.Run(enc.name, func(t *testing.T) {
-			doc, err := sp.Documents.New()
-			if err != nil {
-				t.Fatalf("New: %v", err)
-			}
+			doc := newBuffer(t, sp.Documents)
 			doc, _ = sp.Documents.Save(doc)
 
 			status, body := do(t, http.MethodPatch, srv.URL+"/api/note/"+doc.UUID(), enc.contentType, enc.body)
@@ -284,10 +282,7 @@ func TestNotePatch_RenamesFromEitherEncoding(t *testing.T) {
 func TestNoteDelete_KeepsTheSidebarHostAndAnnouncesTheDeletion(t *testing.T) {
 	srv, sp := newItemServer(t)
 
-	doc, err := sp.Documents.New()
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	doc := newBuffer(t, sp.Documents)
 	doc, _ = sp.Documents.Save(doc)
 
 	ws := dialWorkspaceWS(t, srv)
@@ -352,10 +347,8 @@ func seedNotesInFolder(t *testing.T, srv *httptest.Server, sp *sieve.ServiceProv
 
 	held := map[string]bool{}
 	for _, name := range titles {
-		doc, err := sp.Documents.New()
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
+		doc := newBuffer(t, sp.Documents)
+		var err error
 		if doc, err = sp.Documents.Save(doc); err != nil {
 			t.Fatalf("Save: %v", err)
 		}
@@ -489,10 +482,8 @@ func TestFolderDelete_KeepsTheReaderOnTheNoteTheyWereReading(t *testing.T) {
 // newSavedNote mints a buffer and persists it, returning its uuid.
 func newSavedNote(t *testing.T, sp *sieve.ServiceProvider) string {
 	t.Helper()
-	doc, err := sp.Documents.New()
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	doc := newBuffer(t, sp.Documents)
+	var err error
 	doc, err = sp.Documents.Save(doc)
 	if err != nil {
 		t.Fatalf("Save: %v", err)
@@ -969,7 +960,7 @@ func TestContainerTab_OpensServesItsAssetAndClosesWithoutFiling(t *testing.T) {
 // prompt id is a prompt, every other tab a document of its filed status.
 func TestTabStrip_ASessionWithoutKindsRendersAsBefore(t *testing.T) {
 	srv, sp, _, _ := newItemServerCountingJobs(t)
-	buf, err := sp.Documents.New()
+	buf, err := sp.Documents.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -1010,7 +1001,7 @@ func TestTabStrip_ATabIsStampedViewedWhenItBecomesActive(t *testing.T) {
 	srv, sp, _, _ := newItemServerCountingJobs(t)
 	var docs []string
 	for i := 0; i < 3; i++ {
-		d, err := sp.Documents.New()
+		d, err := sp.Documents.New(domain.KindBuffer)
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
@@ -1135,7 +1126,7 @@ func TestChatsSidebar_IsAnItemOfTheTreeAndListsEveryChatNewestFirst(t *testing.T
 
 	var ids []string
 	for _, title := range []string{"Alpha", "Beta"} {
-		chat, err := sp.Chats.Create(title)
+		chat, err := sp.Chats.Rename(newChat(t, sp.Chats).UUID(), title)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1300,7 +1291,7 @@ func TestChatTab_OpensAsAChatAndIsNeverABuffer(t *testing.T) {
 	ws := dialWorkspaceWS(t, srv)
 	defer ws.Close()
 
-	chat, err := sp.Chats.Create("")
+	chat, err := sp.Chats.New(domain.ChatKind)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1415,10 +1406,8 @@ func TestMetaPanel_ShowsAChatsMeta(t *testing.T) {
 		}, append(provenance("Mine", "—"), row("AI described", "—"), row("Display name", "Mine"), "name=Mine&type=chat"), []string{"Named by"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			chat, err := sp.Chats.Create("")
-			if err != nil {
-				t.Fatal(err)
-			}
+			chat := newChat(t, sp.Chats)
+			var err error
 			chat.SetExchanges([]domain.SieveBlock{answeredChatExchange("What errors can a parser raise?", "Three kinds.")})
 			if chat, err = sp.Chats.Save(chat); err != nil {
 				t.Fatal(err)
@@ -1464,10 +1453,8 @@ func TestMetaPanel_ShowsAChatsMeta(t *testing.T) {
 func TestMetaPanel_ListsAChatsAssetsReadOnly(t *testing.T) {
 	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
 	srv, sp := newItemServer(t)
-	chat, err := sp.Chats.Create("")
-	if err != nil {
-		t.Fatal(err)
-	}
+	chat := newChat(t, sp.Chats)
+	var err error
 	chat.SetExchanges([]domain.SieveBlock{answeredChatExchange("A file?", "Here.")})
 	if chat, err = sp.Chats.Save(chat); err != nil {
 		t.Fatal(err)
@@ -1506,10 +1493,8 @@ func TestMetaPanel_ListsAChatsAssetsReadOnly(t *testing.T) {
 // with versions has it, and asking for it where there are none shows Meta.
 func TestMetaPanel_OffersHistoryOnlyWhereThereIsSome(t *testing.T) {
 	srv, sp := newItemServer(t)
-	doc, err := sp.Documents.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	doc := newBuffer(t, sp.Documents)
+	var err error
 	for _, body := range []string{"First.", "Second."} {
 		doc.SetBody([]byte(body))
 		if doc, err = sp.Documents.Save(doc); err != nil {

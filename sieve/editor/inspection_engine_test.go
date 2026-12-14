@@ -183,10 +183,8 @@ func openInspectedDocs(t *testing.T, spell *services.SpellService, debounce time
 
 	uuids := make([]string, 0, len(bodies))
 	for _, body := range bodies {
-		doc, err := ds.New()
-		if err != nil {
-			t.Fatalf("New doc: %v", err)
-		}
+		doc := newBuffer(t, ds)
+		var err error
 		doc.SetBody([]byte(body))
 		doc, err = ds.Save(doc)
 		if err != nil {
@@ -1169,10 +1167,7 @@ func openInspected(t *testing.T, asChat bool, lead, tail string, exchanges ...do
 		if err != nil {
 			t.Fatalf("Serialize: %v", err)
 		}
-		doc, err := es.documents.New()
-		if err != nil {
-			t.Fatalf("New doc: %v", err)
-		}
+		doc := newBuffer(t, es.documents)
 		doc.SetBody([]byte(body))
 		if doc, err = es.documents.Save(doc); err != nil {
 			t.Fatalf("Save doc: %v", err)

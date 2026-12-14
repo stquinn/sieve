@@ -58,6 +58,12 @@ following, catching up or rewound.
   stands (`link.ErrRewound`, `Session.Reopen`).
 - **Resync** is `POST /api/ink/notes/{uuid}/resync` and Resync on the notebook menus. It answers
   `ErrNotOffered` unless the note's tablet is connected and lists it.
+- **Delete** (Delete on the notebook menus, `DELETE /api/ink/notes/{uuid}`, or the bound
+  `Editor.Delete`) is `NotebookService.Delete`, made through `InkService.Delete`
+  (`services.NotebookSessions`): refused with `ErrStillOffered` while the note's tablet offers it
+  (`InkService.Deletion` is `DeleteRefused`), otherwise made once the open replica is forgotten,
+  which is put back if the removal fails. Nothing remembers it: a note the tablet still has is synced
+  again whole at its next listing.
 - **Page logs** (`PageLogs`, `page_logs.go`, wired at the root as `InkLogs`). Each page present
   in a notebook's log has its own log beside it, the asset `strokes-{page}.jsonl`: the notebook's
   log with every record about another page left out, so its `note-header` and `note-property`
@@ -214,10 +220,13 @@ order, and a page's changes raised by the session re-inspect it.
   description recorded. *Last written* is the note's created time plus the newest `startMillis` in its
   log (`link.NewestStart`), the tablet's clock; no record but a stroke carries a time, so an erasure, a
   rename or a template moves nothing.
-- **`InkService.Rename`** is a name given by hand (Rename… on the notebook menus,
-  `POST /api/ink/notes/{uuid}/rename`, or the bound `Editor.Rename`, `InkService` being the
-  notebook's `domain.ContainerOwner`; `.meta` `note_named_by: hand`). The namer and `NameNow` keep
-  it while describing the rest; it is sent as `META` as the AI's is, its `namedBy` `user` where the AI's is `ai`, every time. A blank one hands naming back.
+- **A name given by hand** (Rename… on the notebook menus, `POST /api/ink/notes/{uuid}/rename`, or
+  the bound `Editor.Rename`; `.meta` `note_named_by: hand`) is `NotebookService.Rename`, the
+  notebook's service, which refuses a name longer than `META` carries and a diary's, and makes its
+  `.meta` write through `InkService.Rename` (`services.NotebookSessions`): under the open replica,
+  then shown to the namer, the Live view and the tablet. The editor renames the tabs. The namer and
+  `NameNow` keep it while describing the rest; it is sent as `META` as the AI's is, its `namedBy`
+  `user` where the AI's is `ai`, every time. A blank one hands naming back.
 - **Who names a note** is read from what its `.meta` holds (`NotebookMeta.NamedBy`): a person when
   `note_named_by` is `hand`; otherwise its tablet when its `type` is `diary`, or its `named-by`
   property is `user` (`NotebookMeta.TitledByUser`) and its `note_title` is not blank; otherwise the
@@ -226,7 +235,7 @@ order, and a page's changes raised by the session re-inspect it.
   `note_title`. What a person does to the name on the tablet takes it back from a person who
   named the note in Sieve (`NotebookMeta.Laid`, applied wherever facts are laid over a `.meta`,
   reading the mark from the facts): a marked title new to the note, and the mark removed, which
-  hands naming back to the namer. Only a diary refuses Rename (`ErrNamedByTablet`) and is not offered it. A sync
+  hands naming back to the namer. Only a diary refuses Rename (`services.ErrNotebookNamedByTablet`) and is not offered it. A sync
   that moves a name shows it as `metaChanged` does: open tabs (`showName`), the Live view and the
   listing.
 

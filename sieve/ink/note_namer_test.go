@@ -353,7 +353,7 @@ func TestNoteNamer_KeepsANameGivenByHandUntilItIsCleared(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				rig := newNamerRig(t, tc.log...)
-				if _, err := rig.svc.Rename(rig.uuid(), "  My kitchen  "); err != nil {
+				if _, err := rig.svc.notebooks.Rename(rig.uuid(), "  My kitchen  "); err != nil {
 					t.Fatal(err)
 				}
 				named := func(name, summary, seq string) {
@@ -374,7 +374,7 @@ func TestNoteNamer_KeepsANameGivenByHandUntilItIsCleared(t *testing.T) {
 				}
 				named("My kitchen", "Revised.", tc.seq)
 
-				if _, err := rig.svc.Rename(rig.uuid(), ""); err != nil {
+				if _, err := rig.svc.notebooks.Rename(rig.uuid(), ""); err != nil {
 					t.Fatal(err)
 				}
 				if by := rig.meta().NamedBy(); by != tc.clearedBy {

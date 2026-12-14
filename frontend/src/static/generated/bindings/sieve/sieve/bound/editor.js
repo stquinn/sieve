@@ -16,8 +16,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 import * as domain$0 from "../domain/models.js";
 
 /**
- * Delete removes container uuid with everything kept beside it, once the
- * session holding it open has written what it owes and ended.
+ * Delete removes container uuid with everything kept beside it, and then
+ * ends the session holding it open, writing nothing. A delete the kind
+ * refuses, as of a notebook its tablet still offers, ends nothing.
  * @param {string} uuid
  * @returns {$CancellablePromise<void>}
  */

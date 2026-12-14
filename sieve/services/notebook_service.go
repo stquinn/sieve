@@ -1,6 +1,7 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"strconv"
@@ -27,6 +28,45 @@ type NotebookFormat interface {
 	// domain.NotebookKind, is refused.
 	Decode(body []byte) (pages []domain.SieveBlock, legacy map[string]interface{}, err error)
 }
+
+// NotebookSessions is what may be holding a notebook open beside its service: a
+// tablet's sync session, which replicates the notebook as its tablet writes it.
+// NotebookService makes a rename and a delete through it, so that a session
+// holding the notebook takes the write in step. ink.InkService implements it;
+// until one is registered, no session holds any notebook.
+type NotebookSessions interface {
+	// Rename makes write, the write of a name given by hand to the .meta of
+	// notebook uuid alone, under the session holding the notebook, which then
+	// holds what was written, and has the sessions show the notebook as written:
+	// its name and description reach its tablet. It returns what write returns.
+	Rename(uuid string, write func() (*domain.Notebook, error)) (*domain.Notebook, error)
+	// Delete makes remove, the removal of notebook uuid, once no session will
+	// write the notebook again, and returns what remove returns. A session that
+	// still needs the notebook refuses, and remove is not called.
+	Delete(uuid string, remove func() error) error
+}
+
+// noSessions is the NotebookSessions of a service no session is registered on:
+// it holds no notebook, and makes each write directly.
+type noSessions struct{}
+
+func (noSessions) Rename(_ string, write func() (*domain.Notebook, error)) (*domain.Notebook, error) {
+	return write()
+}
+
+func (noSessions) Delete(_ string, remove func() error) error { return remove() }
+
+// MaxNotebookNameBytes is the longest name a notebook may be given: the longest
+// META carries to its tablet (docs/ink-contract.md §7.3).
+const MaxNotebookNameBytes = 512
+
+// ErrNotebookNameTooLong is a notebook given a name longer than
+// MaxNotebookNameBytes.
+var ErrNotebookNameTooLong = fmt.Errorf("a notebook's name is at most %d bytes", MaxNotebookNameBytes)
+
+// ErrNotebookNamedByTablet is a rename of a notebook its tablet names
+// (domain.Notebook.Renamable).
+var ErrNotebookNamedByTablet = errors.New("the notebook is named by its tablet")
 
 // ContainerChangeListener is told that a container changed behind whoever holds
 // it open, so that an open session adopts what the container's owner now holds.
@@ -55,6 +95,7 @@ type NotebookService struct {
 	format   NotebookFormat
 	listener ContainerChangeListener
 	events   ContainerEvents
+	sessions NotebookSessions
 	// writes is held while Save, Update, editMeta, MigrateStored or a write built
 	// on them reads a notebook's stored files and writes them.
 	writes sync.Mutex
@@ -65,7 +106,17 @@ func NewNotebookService(st store.Store, format NotebookFormat) (*NotebookService
 	if err := st.PrepareCategory(domain.DigitalInk); err != nil {
 		return nil, err
 	}
-	return &NotebookService{store: st, format: format, events: silentEvents{}}, nil
+	return &NotebookService{store: st, format: format, events: silentEvents{}, sessions: noSessions{}}, nil
+}
+
+// SetSessions registers what may be holding a notebook open beside the service;
+// nil is nothing. It must be called before the service is shared: the field is
+// read without a lock.
+func (s *NotebookService) SetSessions(sessions NotebookSessions) {
+	if sessions == nil {
+		sessions = noSessions{}
+	}
+	s.sessions = sessions
 }
 
 // SetEvents registers who hears each write; nil hears nothing. It must be called
@@ -82,6 +133,12 @@ func (s *NotebookService) SetEvents(events ContainerEvents) {
 // field is read without a lock.
 func (s *NotebookService) SetChangeListener(l ContainerChangeListener) {
 	s.listener = l
+}
+
+// New makes nothing: a notebook is made on the tablet it is written on (Create),
+// so every kind is ErrNotMadeHere.
+func (s *NotebookService) New(kind domain.ContainerKind) (domain.Container, error) {
+	return nil, fmt.Errorf("%w: a notebook is made on the tablet it is written in", ErrNotMadeHere)
 }
 
 // Create makes a new notebook with no pages, in domain.DigitalInk. Its uuid is
@@ -355,23 +412,41 @@ func (s *NotebookService) Describe(uuid string, d domain.NoteMetadata, seq uint3
 }
 
 // Rename gives notebook uuid name, trimmed, by hand, in its .meta alone, as editMeta
-// writes: a description then keeps it, and it is sent to the tablet again. A
-// blank name hands naming back: the notebook is called by its tablet's title, when
-// that is marked a person's, and holds a description of no seq, so it is described when next due, and what is
-// next described is sent. It returns the notebook as stored after the write.
-func (s *NotebookService) Rename(uuid, name string) (*domain.Notebook, error) {
+// writes, through its sessions (NotebookSessions.Rename): a description then keeps it, and it is
+// sent to the tablet again. A blank name hands naming back: the notebook is called by its tablet's
+// title, when that is marked a person's, and holds a description of no seq, so it is described when
+// next due, and what is next described is sent. It returns the notebook as stored after the write.
+// A name longer than MaxNotebookNameBytes is ErrNotebookNameTooLong, a notebook that is not
+// Renamable (a diary) ErrNotebookNamedByTablet, and a uuid naming no notebook domain.ErrNotNotebook.
+func (s *NotebookService) Rename(uuid, name string) (domain.Container, error) {
 	name = strings.TrimSpace(name)
-	return s.editMeta(uuid, func(m domain.DocumentMeta) {
-		m.SetDisplayName(name)
-		all := m.All()
-		delete(all, domain.MetaKeySentSeq)
-		if name != "" {
-			all[domain.MetaKeyNamedBy] = string(domain.NamedByHand)
-			return
-		}
-		delete(all, domain.MetaKeyNamedBy)
-		delete(all, domain.MetaKeyDescribed)
+	if len(name) > MaxNotebookNameBytes {
+		return nil, fmt.Errorf("%w: %d bytes", ErrNotebookNameTooLong, len(name))
+	}
+	nb, err := s.Load(uuid)
+	if err != nil {
+		return nil, err
+	}
+	if !nb.Renamable() {
+		return nil, fmt.Errorf("%w: %s", ErrNotebookNamedByTablet, uuid)
+	}
+	renamed, err := s.sessions.Rename(uuid, func() (*domain.Notebook, error) {
+		return s.editMeta(uuid, func(m domain.DocumentMeta) {
+			m.SetDisplayName(name)
+			all := m.All()
+			delete(all, domain.MetaKeySentSeq)
+			if name != "" {
+				all[domain.MetaKeyNamedBy] = string(domain.NamedByHand)
+				return
+			}
+			delete(all, domain.MetaKeyNamedBy)
+			delete(all, domain.MetaKeyDescribed)
+		})
 	})
+	if err != nil {
+		return nil, err
+	}
+	return renamed, nil
 }
 
 // MarkSent records in the .meta of notebook uuid alone, as editMeta writes, that
@@ -411,11 +486,16 @@ func (s *NotebookService) shows(meta, face map[string]string) bool {
 	return true
 }
 
-// Delete removes notebook uuid, its history and its assets. It runs apart from
-// every write, so a write that started first finishes before the notebook goes
-// and one that starts after finds no notebook. A uuid naming no notebook is
-// domain.ErrNotNotebook.
+// Delete removes notebook uuid, its history and its assets, through its sessions
+// (NotebookSessions.Delete), which refuse it while a tablet still needs the notebook. The removal
+// runs apart from every write, so a write that started first finishes before the notebook goes and
+// one that starts after finds no notebook. A uuid naming no notebook is domain.ErrNotNotebook.
 func (s *NotebookService) Delete(uuid string) error {
+	return s.sessions.Delete(uuid, func() error { return s.remove(uuid) })
+}
+
+// remove removes notebook uuid, its history and its assets, apart from every write, and tells it.
+func (s *NotebookService) remove(uuid string) error {
 	s.writes.Lock()
 	ms, err := s.stored(uuid)
 	if err == nil {

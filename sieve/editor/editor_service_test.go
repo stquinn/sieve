@@ -39,7 +39,7 @@ func TestEditorService_ConcurrentFlush_NoRace(t *testing.T) {
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, 0)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Doc\n\n```code\nid: co-1\nsource: x = 1\nstatus: COMPLETE\n```"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -90,7 +90,7 @@ func TestHandleBlockOp_createResolvesTheAnchor(t *testing.T) {
 			ds, st := newTestDocumentService(t)
 			es := newTestEditor(t, ds, st, 0)
 
-			doc, _ := ds.New()
+			doc := newBuffer(t, ds)
 			doc.SetBody([]byte("```code\nid: " + firstID + "\nsource: a\nstatus: COMPLETE\n```\n\n```code\nid: " + lastID + "\nsource: b\nstatus: COMPLETE\n```"))
 			doc, _ = ds.Save(doc)
 			uuid := doc.UUID()
@@ -150,10 +150,8 @@ func TestEditorService_FlushWritesToDisk(t *testing.T) {
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, time.Second)
 
-	doc, err := ds.New()
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	doc := newBuffer(t, ds)
+	var err error
 	doc.SetBody([]byte("# Hello\n\n```ai-block\nid: ab-1234\nresponse: original\nstatus: COMPLETE\n```"))
 	doc, err = ds.Save(doc)
 	if err != nil {
@@ -194,7 +192,7 @@ func TestEditorService_EnterMarkdownEmbedsBlocks(t *testing.T) {
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, time.Second)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Doc\n\n```code\nid: cb-0001\nsource: old\nstatus: COMPLETE\n```"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -231,7 +229,7 @@ func TestEditorService_CloseFlushesAndRemovesShadow(t *testing.T) {
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, time.Second)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Hello\n\nSome prose."))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -258,7 +256,8 @@ func TestEditorService_CloseFlushesAndRemovesShadow(t *testing.T) {
 }
 
 // NewContainer makes, through the service that owns the kind, a buffer or a chat, untitled, and
-// opens neither; every other kind is ErrNotMadeHere and nothing is made.
+// opens neither; a note and a notebook their services refuse to make (services.ErrNotMadeHere), a
+// kind no service owns is ErrNoService, and nothing is made.
 func TestEditorService_NewContainerMakesWhatThePageCanMake(t *testing.T) {
 	chats, notebooks, ds, st := newTestChats(t)
 	es := newTestEditorOver(st, ds, chats, notebooks, 0)
@@ -269,9 +268,9 @@ func TestEditorService_NewContainerMakesWhatThePageCanMake(t *testing.T) {
 	}{
 		{domain.KindBuffer, "Untitled 1", nil},
 		{domain.ChatKind, "Untitled chat", nil},
-		{domain.KindNote, "", ErrNotMadeHere},
-		{domain.NotebookKind, "", ErrNotMadeHere},
-		{domain.TabKindPrompt, "", ErrNotMadeHere},
+		{domain.KindNote, "", services.ErrNotMadeHere},
+		{domain.NotebookKind, "", services.ErrNotMadeHere},
+		{domain.TabKindPrompt, "", ErrNoService},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
 			made, err := es.NewContainer(tc.kind)
@@ -302,10 +301,10 @@ func TestEditorService_NewContainerMakesWhatThePageCanMake(t *testing.T) {
 }
 
 // namerAsked is a ContainerNamer that records each container it is asked to name, refusing each
-// with err, and each whose naming a blank name handed back to it.
+// with err.
 type namerAsked struct {
-	named, back []string
-	err         error
+	named []string
+	err   error
 }
 
 func (n *namerAsked) NameNow(_ context.Context, uuid string) error {
@@ -315,70 +314,65 @@ func (n *namerAsked) NameNow(_ context.Context, uuid string) error {
 
 func (n *namerAsked) Refusal(err error) string { return "Refused: " + err.Error() }
 
-func (n *namerAsked) handedBack(uuid string) { n.back = append(n.back, uuid) }
-
-// tabsRenamed is the session's tabs, recording each rename as "id name".
-type tabsRenamed struct{ renamed []string }
-
-func (r *tabsRenamed) RenameTabs(id, name string) (bool, error) {
-	r.renamed = append(r.renamed, id+" "+name)
-	return true, nil
-}
-
-// Rename renames a container through the service that owns its kind and gives each of its tabs the
-// name it is called by now; a blank name hands the naming of a chat back to the namer of chats. A
-// blank name a document's owner refuses, a kind nothing owns and a uuid naming no container rename
-// no tab.
-func TestEditorService_RenameRenamesTheContainerAndItsTabs(t *testing.T) {
+// Rename renames a container of each kind through the service that owns its kind and gives its tab
+// the name it is called by now. What the service refuses (a blank document name, a diary's name)
+// and a uuid naming no container rename no tab.
+func TestEditorService_RenameRenamesTheContainerAndItsTab(t *testing.T) {
 	chats, notebooks, ds, st := newTestChats(t)
 	es := newTestEditorOver(st, ds, chats, notebooks, 0)
-	namer, tabs := &namerAsked{}, &tabsRenamed{}
-	es.SetNamer(domain.ChatKind, namer)
-	es.SetTabs(tabs)
-	chat, err := chats.Create("")
+	state, err := services.NewStateService(st, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	es.state = state
+	chat := newChat(t, chats)
 	chat.SetExchanges([]domain.SieveBlock{answeredExchange("What errors can a parser raise?", "Three kinds.")})
 	if _, err := chats.Save(chat); err != nil {
 		t.Fatal(err)
 	}
-	buffer, err := ds.New()
-	if err != nil {
-		t.Fatal(err)
+	buffer := newBuffer(t, ds)
+	notebook := func(props map[string][]string) string {
+		nb, err := notebooks.Create(func(string) map[string]string {
+			return domain.NotebookFacts{Title: "Ideas", Properties: props}.Meta()
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return nb.UUID()
 	}
-	nb, err := notebooks.Create(func(string) map[string]string { return map[string]string{"note_title": "Ideas"} })
-	if err != nil {
-		t.Fatal(err)
-	}
+	nb, diary := notebook(nil), notebook(map[string][]string{"type": {"diary"}})
 	for _, tc := range []struct {
 		name, uuid, to string
 		err            error
 		called         string
-		back           []string
 	}{
-		{"a chat named by hand", chat.UUID(), "  Mine  ", nil, "Mine", nil},
-		{"a chat named blank", chat.UUID(), "", nil, "What errors can a parser raise?", []string{chat.UUID()}},
-		{"a buffer named by hand", buffer.UUID(), "Plans", nil, "Plans", nil},
-		{"a buffer named blank", buffer.UUID(), " ", services.ErrBlankDocumentName, "", nil},
-		{"a notebook nothing owns", nb.UUID(), "Mine", ErrNoOwner, "", nil},
-		{"nothing", ident.New(), "x", domain.ErrNotContainer, "", nil},
+		{"a chat named by hand", chat.UUID(), "  Mine  ", nil, "Mine"},
+		{"a chat named blank", chat.UUID(), "", nil, "What errors can a parser raise?"},
+		{"a buffer named by hand", buffer.UUID(), "Plans", nil, "Plans"},
+		{"a buffer named blank", buffer.UUID(), " ", services.ErrBlankDocumentName, ""},
+		{"a notebook named by hand", nb, "Mine", nil, "Mine"},
+		{"a diary", diary, "Mine", services.ErrNotebookNamedByTablet, ""},
+		{"nothing", ident.New(), "x", domain.ErrNotContainer, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			namer.back, tabs.renamed = nil, nil
+			if _, err := state.UpdateSession(func(session *domain.Session) {
+				session.Tabs = []domain.Tab{{ID: tc.uuid, DisplayName: "Before"}}
+			}); err != nil {
+				t.Fatal(err)
+			}
 			renamed, err := es.Rename(tc.uuid, tc.to)
 			if !errors.Is(err, tc.err) || (tc.err == nil && err != nil) {
 				t.Fatalf("Rename: %v, want %v", err, tc.err)
 			}
-			var wantTabs []string
+			wantTab := "Before"
 			if tc.err == nil {
-				wantTabs = []string{tc.uuid + " " + tc.called}
+				wantTab = tc.called
 				if renamed.UUID() != tc.uuid || renamed.Name() != tc.called {
 					t.Errorf("renamed %s to %q, want %s called %q", renamed.UUID(), renamed.Name(), tc.uuid, tc.called)
 				}
 			}
-			if !slices.Equal(tabs.renamed, wantTabs) || !slices.Equal(namer.back, tc.back) {
-				t.Errorf("tabs renamed %v and naming handed back for %v; want %v and %v", tabs.renamed, namer.back, wantTabs, tc.back)
+			if tab := state.LoadSession().Tabs[0]; tab.DisplayName != wantTab {
+				t.Errorf("the tab is called %q, want %q", tab.DisplayName, wantTab)
 			}
 		})
 	}
@@ -405,21 +399,26 @@ func (w *containerWrites) ContainerDeleted(string, domain.ContainerKind) {
 	w.lines = append(w.lines, "deleted")
 }
 
-// Delete ends the session holding a container open, which writes what it owes, before the
-// container's owner deletes it, so nothing it held is written after: a debounced save that was owed
-// finds no session. A uuid naming no container, and a container of a kind nothing owns, end
-// nothing.
-func TestEditorService_DeleteEndsTheSessionBeforeTheContainerGoes(t *testing.T) {
+// refusingSessions is a services.NotebookSessions that holds every notebook and refuses each delete
+// with err.
+type refusingSessions struct{ err error }
+
+func (r refusingSessions) Rename(_ string, write func() (*domain.Notebook, error)) (*domain.Notebook, error) {
+	return write()
+}
+
+func (r refusingSessions) Delete(string, func() error) error { return r.err }
+
+// Delete removes a container through the service that owns its kind and then ends the session
+// holding it open, writing nothing: a debounced save that was owed never writes the container back.
+// A delete the service refuses, and a uuid naming no container, end nothing.
+func TestEditorService_DeleteEndsTheSessionOnlyOnceTheContainerIsGone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		chats, notebooks, ds, st := newTestChats(t)
 		es := newTestEditorOver(st, ds, chats, notebooks, time.Second)
 		writes := &containerWrites{}
 		ds.SetEvents(writes)
-		doc, err := ds.New()
-		if err != nil {
-			t.Fatal(err)
-		}
-		uuid := doc.UUID()
+		uuid := newBuffer(t, ds).UUID()
 		if err := es.Open(uuid); err != nil {
 			t.Fatal(err)
 		}
@@ -436,23 +435,30 @@ func TestEditorService_DeleteEndsTheSessionBeforeTheContainerGoes(t *testing.T) 
 		if err := es.Open(nb.UUID()); err != nil {
 			t.Fatal(err)
 		}
-		if err := es.Delete(nb.UUID()); !errors.Is(err, ErrNoOwner) || es.sessionFor(nb.UUID()) == nil {
-			t.Fatalf("Delete of a kind nothing owns: %v, and its open session ended: %v", err, es.sessionFor(nb.UUID()) == nil)
+		stillOffered := errors.New("still offered")
+		notebooks.SetSessions(refusingSessions{err: stillOffered})
+		if err := es.Delete(nb.UUID()); !errors.Is(err, stillOffered) || es.sessionFor(nb.UUID()) == nil {
+			t.Fatalf("a refused Delete: %v, and its open session ended: %v", err, es.sessionFor(nb.UUID()) == nil)
 		}
-		es.Close(nb.UUID())
-		if err := es.Delete(uuid); err != nil {
-			t.Fatalf("Delete: %v", err)
+		if _, err := notebooks.Load(nb.UUID()); err != nil {
+			t.Fatalf("the notebook after a refused Delete: %v", err)
+		}
+		notebooks.SetSessions(nil)
+		for _, gone := range []string{nb.UUID(), uuid} {
+			if err := es.Delete(gone); err != nil {
+				t.Fatalf("Delete: %v", err)
+			}
+			if es.sessionFor(gone) != nil {
+				t.Error("the session outlived its container")
+			}
 		}
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		if es.sessionFor(uuid) != nil {
-			t.Error("the session outlived its container")
-		}
 		if _, err := ds.LoadByUUID(uuid); !errors.Is(err, domain.ErrNotContainer) {
 			t.Errorf("after Delete the document loads: %v", err)
 		}
-		if !slices.Equal(writes.lines, []string{"state", "deleted"}) {
-			t.Errorf("heard %v, want the owed save and then the deletion", writes.lines)
+		if !slices.Equal(writes.lines, []string{"deleted"}) {
+			t.Errorf("heard %v, want the deletion alone", writes.lines)
 		}
 	})
 }
@@ -470,11 +476,11 @@ func TestEditorService_NameNowAsksWhoeverNamesTheKind(t *testing.T) {
 		es.ai = filer
 		namer := &namerAsked{}
 		es.SetNamer(domain.ChatKind, namer)
-		chat, err := chats.Create("")
+		chat, err := chats.New(domain.ChatKind)
 		if err != nil {
 			t.Fatal(err)
 		}
-		buffer, err := ds.New()
+		buffer, err := ds.New(domain.KindBuffer)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -523,7 +529,7 @@ func TestEditorService_FlushAllWritesAllShadows(t *testing.T) {
 
 	var uuids []string
 	for i, body := range []string{"doc one body", "doc two body"} {
-		doc, _ := ds.New()
+		doc := newBuffer(t, ds)
 		doc.SetBody([]byte("original"))
 		doc, _ = ds.Save(doc)
 		uuids = append(uuids, doc.UUID())
@@ -694,7 +700,7 @@ func TestEditorService_AnnouncesTheSaveAfterDebounce(t *testing.T) {
 		ds, st := newTestDocumentService(t)
 		es := newTestEditor(t, ds, st, block.DefaultAutosaveDebounce)
 
-		doc, _ := ds.New()
+		doc := newBuffer(t, ds)
 		doc.SetBody([]byte("original"))
 		doc, _ = ds.Save(doc)
 		uuid := doc.UUID()
@@ -727,7 +733,7 @@ func TestEditorService_ARefusedSaveAnnouncesNothing(t *testing.T) {
 		ds, st := newTestDocumentService(t)
 		es := newTestEditor(t, ds, st, time.Hour)
 
-		doc, _ := ds.New()
+		doc := newBuffer(t, ds)
 		doc.SetBody([]byte("content worth keeping"))
 		doc, _ = ds.Save(doc)
 		uuid := doc.UUID()
@@ -763,7 +769,7 @@ func TestEditorService_Refresh_replacesStaleShadowAndPreservesIDs(t *testing.T) 
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, time.Hour)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("<!--s:co-1-->\nalpha\n<!--/s:co-1-->"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -804,7 +810,7 @@ func TestEditorService_AnnouncesTheSaveAfterDirectFlush(t *testing.T) {
 		// A long debounce so ONLY the direct Flush can fire the announcement here.
 		es := newTestEditor(t, ds, st, time.Hour)
 
-		doc, _ := ds.New()
+		doc := newBuffer(t, ds)
 		doc.SetBody([]byte("original"))
 		doc, _ = ds.Save(doc)
 		uuid := doc.UUID()
@@ -856,7 +862,7 @@ func TestEditorService_ADocumentSaysWhenItOwesASave(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ds, st := newTestDocumentService(t)
 			es := newTestEditor(t, ds, st, time.Hour)
-			doc, _ := ds.New()
+			doc := newBuffer(t, ds)
 			doc.SetBody([]byte("original"))
 			doc, _ = ds.Save(doc)
 			uuid := doc.UUID()
@@ -917,7 +923,7 @@ func TestEditorService_EnterWysiwygReparsesBlocks(t *testing.T) {
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, time.Second)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Doc\n\n```code\nid: cb-0001\nsource: original\nstatus: COMPLETE\n```"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -958,7 +964,7 @@ func TestEditorService_CreateBlock_code(t *testing.T) {
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, 0)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Hello"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -1002,7 +1008,7 @@ func TestEditorService_CreateBlock_withOverrides(t *testing.T) {
 
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, 0)
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Hello"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -1028,7 +1034,7 @@ func TestEditorService_HandlePaste_delegatesToCreateBlock(t *testing.T) {
 
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, 0)
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Hello"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -1065,7 +1071,7 @@ func TestEditorService_HandlePasteSlice_oneBlockPerItemInOrder(t *testing.T) {
 
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, 0)
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte(""))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -1257,7 +1263,7 @@ func TestEditorService_HandlePaste_wholeBlockCopyPerKind(t *testing.T) {
 				}
 				into := src
 				if target == "other-doc" {
-					doc, _ := es.documents.New()
+					doc := newBuffer(t, es.documents)
 					doc, _ = es.documents.Save(doc)
 					if err := es.Open(doc.UUID()); err != nil {
 						t.Fatalf("Open: %v", err)
@@ -1425,7 +1431,7 @@ func TestEditorService_HandlePaste_noMatch(t *testing.T) {
 
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, 0)
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Hello"))
 	doc, _ = ds.Save(doc)
 	_ = es.Open(doc.UUID())
@@ -1582,7 +1588,7 @@ func TestEditorService_HandlePaste_urlBecomesContent(t *testing.T) {
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, 0)
 	es.SetServices(block.BlockServices{LinkPreview: fakeLinkPreview{title: "Example Domain"}})
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc, _ = ds.Save(doc)
 	_ = es.Open(doc.UUID())
 
@@ -1675,7 +1681,7 @@ func TestHandleBlockOp_proseCreateMintsDurableID(t *testing.T) {
 
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, time.Hour)
-	doc, _ := ds.New()
+	doc, _ := ds.New(domain.KindBuffer)
 	_ = es.Open(doc.UUID())
 
 	capListener := &idCaptureListener{}
@@ -1727,7 +1733,7 @@ func TestHandleBlockOp_updateNotifySendsMergedSnapshotUnderLock(t *testing.T) {
 		// that exposed a genuine — but PRE-EXISTING and separate — concurrent-flushShadow
 		// race, and made this test flaky. A unit test of the update path must not depend
 		// on an incidental job; isolating it is the fix.)
-		doc, _ := ds.New()
+		doc := newBuffer(t, ds)
 		doc.SetBody([]byte("```code\nid: co-1\nsource: x\nlanguage: go\nstatus: COMPLETE\n```"))
 		doc, _ = ds.Save(doc)
 		uuid := doc.UUID()
@@ -1801,7 +1807,7 @@ func TestEditorService_RunJob_dynamicMerging(t *testing.T) {
 
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, 0)
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Test"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -1905,7 +1911,7 @@ func TestEditorService_AppendToAnswer_WritesWhileTheJobRuns(t *testing.T) {
 			resetRegistry()
 			ds, st := newTestDocumentService(t)
 			es := newTestEditor(t, ds, st, 0)
-			doc, _ := ds.New()
+			doc := newBuffer(t, ds)
 			doc.SetBody([]byte("# Test"))
 			doc, _ = ds.Save(doc)
 			uuid := doc.UUID()
@@ -2096,7 +2102,8 @@ var answerHosts = []answerHost{
 	{
 		name: "in a note",
 		open: func(t *testing.T, es *EditorService, ds *services.DocumentService, _ *services.ChatService) (string, string) {
-			doc, _ := ds.New()
+			doc := newBuffer(t, ds)
+			var err error
 			doc.SetBody([]byte("# Test"))
 			doc, _ = ds.Save(doc)
 			if err := es.Open(doc.UUID()); err != nil {
@@ -2125,10 +2132,8 @@ var answerHosts = []answerHost{
 			exchange := answeredExchange("Draw it.", "")
 			exchange.SetElements(block.AnswerAttr, nil)
 			exchange.Attrs["status"] = block.BlockStatusError
-			c, err := chats.Create("")
-			if err != nil {
-				t.Fatalf("Create: %v", err)
-			}
+			c := newChat(t, chats)
+			var err error
 			c.SetExchanges([]domain.SieveBlock{exchange})
 			if c, err = chats.Save(c); err != nil {
 				t.Fatalf("Save: %v", err)
@@ -2378,7 +2383,7 @@ func TestEditorService_AChildBornPendingIsDispatchedWithItsParent(t *testing.T) 
 		create func(t *testing.T, es *EditorService, ds *services.DocumentService, chats *services.ChatService) (string, string)
 	}{
 		{"in a note", func(t *testing.T, es *EditorService, ds *services.DocumentService, _ *services.ChatService) (string, string) {
-			doc, _ := ds.New()
+			doc := newBuffer(t, ds)
 			doc, _ = ds.Save(doc)
 			if err := es.Open(doc.UUID()); err != nil {
 				t.Fatalf("Open: %v", err)
@@ -2392,7 +2397,7 @@ func TestEditorService_AChildBornPendingIsDispatchedWithItsParent(t *testing.T) 
 			return doc.UUID(), host
 		}},
 		{"in a chat", func(t *testing.T, es *EditorService, ds *services.DocumentService, chats *services.ChatService) (string, string) {
-			c, err := chats.Create("")
+			c, err := chats.New(domain.ChatKind)
 			if err != nil {
 				t.Fatalf("Create: %v", err)
 			}
@@ -2446,7 +2451,7 @@ func TestEditorService_RunJob_shadowRecreatedMidJob(t *testing.T) {
 
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, 0)
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("# Test"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -2830,7 +2835,7 @@ func TestEditorService_OpenRefusesANotebookWithoutItsService(t *testing.T) {
 		t.Error("a session was left behind for the notebook")
 	}
 
-	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	es := NewEditorService(ds, nil, block.NewDocumentCodec(block.GlobalRegistry()), 0)
 	if err := es.Open(nb.UUID()); !errors.Is(err, domain.ErrNotContainer) {
 		t.Fatalf("Open = %v, want ErrNotContainer", err)
 	}

@@ -226,7 +226,7 @@ func newDropEditor(t *testing.T) (*EditorService, string) {
 	es := newTestEditor(t, ds, fs, 0)
 	es.SetServices(svc)
 	es.SetLifecycleListener(&mockLifecycleListener{})
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte(""))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()

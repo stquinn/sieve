@@ -53,7 +53,7 @@ func TestEditorService_TransformToProse(t *testing.T) {
 	es := newTestEditor(t, ds, st, 0)
 	es.SetLifecycleListener(&mockLifecycleListener{})
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("Before\n\n```test-md\nid: tm-0001\n```\n\nAfter"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -178,7 +178,7 @@ func TestEditorService_AJobClaimedBeforeATransformLandsOnNothing(t *testing.T) {
 
 			ds, st := newTestDocumentService(t)
 			es := newTestEditor(t, ds, st, 0)
-			doc, _ := ds.New()
+			doc := newBuffer(t, ds)
 			doc.SetBody([]byte("Before"))
 			doc, _ = ds.Save(doc)
 			uuid := doc.UUID()

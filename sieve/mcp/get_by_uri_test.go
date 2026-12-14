@@ -195,10 +195,7 @@ func TestGetByURI_AnAssetIsListedByItsContainerAndStatesWhereItsBytesAre(t *test
 			return seedNote(t, ds, "Auth Design", "design", "auth-design", nil, "", "# Auth Design\n"+held)
 		}},
 		{"in an unfiled buffer", domain.WorkingCopy, func(t *testing.T, ds *services.DocumentService) string {
-			buf, err := ds.New()
-			if err != nil {
-				t.Fatalf("New buffer: %v", err)
-			}
+			buf := newBuffer(t, ds)
 			buf.SetBody([]byte("Scratch thoughts.\n" + held))
 			if _, err := ds.Save(buf); err != nil {
 				t.Fatalf("Save buffer: %v", err)

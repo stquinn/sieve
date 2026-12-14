@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"sieve/sieve/domain"
+	"sieve/sieve/services"
 	"sieve/store/filestore"
 )
 
@@ -72,4 +73,14 @@ func (h *heardEvents) take() []string {
 	out := h.lines
 	h.lines = nil
 	return out
+}
+
+// newChat is a new chat with no exchanges, made through chats.
+func newChat(t testing.TB, chats *services.ChatService) *domain.Chat {
+	t.Helper()
+	made, err := chats.New(domain.ChatKind)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return made.(*domain.Chat)
 }

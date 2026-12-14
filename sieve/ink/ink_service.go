@@ -9,7 +9,6 @@ import (
 	"math"
 	"slices"
 	"sort"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -202,15 +201,6 @@ const (
 	// the tablet still has it.
 	DeleteReturns
 )
-
-// MaxNameBytes is the longest name META carries to the tablet (docs/ink-contract.md §7.3).
-const MaxNameBytes = 512
-
-// ErrNameTooLong is a name given by hand longer than MaxNameBytes.
-var ErrNameTooLong = fmt.Errorf("ink: a notebook's name is at most %d bytes", MaxNameBytes)
-
-// ErrNamedByTablet is a Rename of a note its tablet names.
-var ErrNamedByTablet = errors.New("ink: the notebook is named by its tablet")
 
 // ErrStillOffered is a delete of a note whose Deletion is DeleteRefused.
 var ErrStillOffered = errors.New("ink: the tablet still offers this note")
@@ -812,8 +802,8 @@ func (s *InkService) noteName(uuid string) string {
 // .meta, and then shows it as metaChanged does. Its content file, and the title the tablet wrote
 // in it, are not touched.
 func (s *InkService) keepDescription(uuid string, seq uint32, d domain.NoteMetadata) error {
-	if err := s.writeNoteMeta(uuid, func(nbs *services.NotebookService) (*domain.Notebook, error) {
-		return nbs.Describe(uuid, d, seq)
+	if _, err := s.writeNoteMeta(uuid, func() (*domain.Notebook, error) {
+		return s.notebooks.Describe(uuid, d, seq)
 	}); err != nil {
 		return err
 	}
@@ -821,39 +811,24 @@ func (s *InkService) keepDescription(uuid string, seq uint32, d domain.NoteMetad
 	return nil
 }
 
-// Rename gives notebook uuid name, trimmed, by hand, shows it as keepDescription shows a
-// description, and returns the notebook as stored after the write: the namer then keeps the note's
-// summary and keywords current and never its name, and the name is sent to the tablet as a
-// description is. A blank name hands naming back to the namer, which names the note when it is next
-// due; meanwhile it is called by its tablet's title. A name longer than MaxNameBytes is
-// ErrNameTooLong; a note that is not Renamable (a diary) is ErrNamedByTablet; a uuid that names no
-// notebook is ErrNoSuchPage.
-func (s *InkService) Rename(uuid, name string) (domain.Container, error) {
-	name = strings.TrimSpace(name)
-	if len(name) > MaxNameBytes {
-		return nil, fmt.Errorf("%w: %d bytes", ErrNameTooLong, len(name))
-	}
-	nb, err := s.digitalNote(uuid)
+// Rename makes write, the write of a name given by hand to the .meta of notebook uuid
+// (services.NotebookService.Rename), as writeNoteMeta makes a write, and shows what it wrote: a
+// notebook left with no description is told to the namer, which names it when it is next due, the
+// Live view is told when it mirrors the note, and the name is sent to the tablet as a description
+// is (sendDescription). It implements services.NotebookSessions.
+func (s *InkService) Rename(uuid string, write func() (*domain.Notebook, error)) (*domain.Notebook, error) {
+	renamed, err := s.writeNoteMeta(uuid, write)
 	if err != nil {
-		return nil, err
-	}
-	if !nb.Renamable() {
-		return nil, fmt.Errorf("%w: %s", ErrNamedByTablet, uuid)
-	}
-	var renamed *domain.Notebook
-	if err := s.writeNoteMeta(uuid, func(nbs *services.NotebookService) (*domain.Notebook, error) {
-		renamed, err = nbs.Rename(uuid, name)
-		return renamed, err
-	}); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
 	namer := s.namer
 	s.mu.Unlock()
-	if name == "" && namer != nil {
+	if _, _, described := renamed.Description(); !described && namer != nil {
 		namer.undescribed(uuid)
 	}
-	s.metaChanged(uuid)
+	s.view.noteChanged(uuid)
+	s.sendDescription(uuid)
 	return renamed, nil
 }
 
@@ -875,19 +850,18 @@ func (s *InkService) showName(uuid string) {
 }
 
 // writeNoteMeta makes write, a write of the .meta of notebook uuid alone through the notebook
-// service: under the open replica holding it, whose handle then holds what was written, when a
-// session has one, otherwise directly.
-func (s *InkService) writeNoteMeta(uuid string, write func(*services.NotebookService) (*domain.Notebook, error)) error {
+// service, and returns what it returns: under the open replica holding it, whose handle then holds
+// what was written, when a session has one, otherwise directly.
+func (s *InkService) writeNoteMeta(uuid string, write func() (*domain.Notebook, error)) (*domain.Notebook, error) {
 	s.mu.Lock()
 	run := s.run
 	s.mu.Unlock()
 	if run != nil {
-		if held, err := run.replicas.writeMeta(uuid, write); held {
-			return err
+		if written, held, err := run.replicas.writeMeta(uuid, write); held {
+			return written, err
 		}
 	}
-	_, err := write(s.notebooks)
-	return err
+	return write()
 }
 
 // sendDescription sends META of notebook uuid, and records the seq sent, when the session running
@@ -917,8 +891,8 @@ func (s *InkService) sendDescription(uuid string) {
 		logger.Info("ink: a note's description was not sent", "container", uuid, "err", err.Error())
 		return
 	}
-	if err := s.writeNoteMeta(uuid, func(nbs *services.NotebookService) (*domain.Notebook, error) {
-		return nbs.MarkSent(uuid, seq)
+	if _, err := s.writeNoteMeta(uuid, func() (*domain.Notebook, error) {
+		return s.notebooks.MarkSent(uuid, seq)
 	}); err != nil {
 		logger.Error("ink: recording a sent description", "container", uuid, "err", err.Error())
 	}
@@ -1000,12 +974,14 @@ func (s *InkService) Deletion(uuid string) (Deletion, error) {
 	return run.deletion(meta), nil
 }
 
-// Delete removes Sieve's copy of notebook uuid, which NotebookService tells. A session holding the
-// note open stops writing it. Nothing remembers the deletion: a note its companion still has is
-// synced again whole at its next listing. A note whose Deletion is DeleteRefused is
-// ErrStillOffered; a uuid that names no notebook is ErrNoSuchPage.
-func (s *InkService) Delete(uuid string) error {
-	nb, err := s.digitalNote(uuid)
+// Delete makes remove, the removal of Sieve's copy of notebook uuid
+// (services.NotebookService.Delete), once a session holding the note open has stopped writing it,
+// and returns what remove returns; a removal that fails leaves the session writing the note as
+// before. Nothing remembers the deletion: a note its companion still has is synced again whole at
+// its next listing. A note whose Deletion is DeleteRefused is ErrStillOffered, and remove is not
+// called. It implements services.NotebookSessions.
+func (s *InkService) Delete(uuid string, remove func() error) error {
+	nb, err := s.notebooks.Load(uuid)
 	if err != nil {
 		return err
 	}
@@ -1017,11 +993,11 @@ func (s *InkService) Delete(uuid string) error {
 	}
 	if run != nil {
 		restore := run.replicas.forget(uuid)
-		if err := s.notebooks.Delete(uuid); err != nil {
+		if err := remove(); err != nil {
 			restore()
 			return err
 		}
-	} else if err := s.notebooks.Delete(uuid); err != nil {
+	} else if err := remove(); err != nil {
 		return err
 	}
 	logger.Info("ink: deleted a note", "container", uuid)

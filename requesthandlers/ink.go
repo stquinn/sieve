@@ -170,17 +170,17 @@ func (h *InkHandler) RegisterPaths(r chi.Router) {
 	r.Get("/api/ink/live/note", h.handleLiveNote)
 }
 
-// handleDelete deletes Sieve's copy of a synced note and answers with the workspace, as a note's
-// delete does; a notebook its tablet still offers is 409, a container that is not a Digital Note
-// is 404.
+// handleDelete deletes Sieve's copy of a synced note through the editor and answers with the
+// workspace, as a note's delete does; a notebook its tablet still offers is 409, a uuid that names
+// no container is 404.
 func (h *InkHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
-	if h.ServiceProvider.Ink == nil {
+	if h.ServiceProvider.Editor == nil {
 		http.Error(w, "Notebooks are unavailable.", http.StatusServiceUnavailable)
 		return
 	}
 	uuid := chi.URLParam(r, "uuid")
-	if err := h.ServiceProvider.Ink.Delete(uuid); err != nil {
-		if errors.Is(err, ink.ErrNoSuchPage) {
+	if err := h.ServiceProvider.Editor.Delete(uuid); err != nil {
+		if errors.Is(err, domain.ErrNotContainer) {
 			http.Error(w, "No such notebook.", http.StatusNotFound)
 			return
 		}
@@ -195,23 +195,23 @@ func (h *InkHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
 	deletionReconciler{sp: h.ServiceProvider, tmpl: h.Tmpl, emitSessionChanged: h.EmitSessionChanged}.reconcile(w, uuid)
 }
 
-// handleRename gives a synced note the form's name by hand, a blank one handing naming back to the
-// AI, and answers 204, or with why not in words: a name too long for the tablet is 400, a container
-// that is not a Digital Note 404.
+// handleRename gives a synced note the form's name by hand through the editor, a blank one handing
+// naming back to the AI, and answers 204, or with why not in words: a name too long for the tablet
+// is 400, a uuid that names no container 404.
 func (h *InkHandler) handleRename(w http.ResponseWriter, r *http.Request) {
-	if h.ServiceProvider.Ink == nil {
+	if h.ServiceProvider.Editor == nil {
 		http.Error(w, "Notebooks are unavailable.", http.StatusServiceUnavailable)
 		return
 	}
-	_, err := h.ServiceProvider.Ink.Rename(chi.URLParam(r, "uuid"), r.FormValue("name"))
+	_, err := h.ServiceProvider.Editor.Rename(chi.URLParam(r, "uuid"), r.FormValue("name"))
 	switch {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
-	case errors.Is(err, ink.ErrNameTooLong):
-		http.Error(w, fmt.Sprintf("A notebook's name can be at most %d bytes long.", ink.MaxNameBytes), http.StatusBadRequest)
-	case errors.Is(err, ink.ErrNamedByTablet):
+	case errors.Is(err, services.ErrNotebookNameTooLong):
+		http.Error(w, fmt.Sprintf("A notebook's name can be at most %d bytes long.", services.MaxNotebookNameBytes), http.StatusBadRequest)
+	case errors.Is(err, services.ErrNotebookNamedByTablet):
 		http.Error(w, inkNameFixed, http.StatusConflict)
-	case errors.Is(err, ink.ErrNoSuchPage):
+	case errors.Is(err, domain.ErrNotContainer):
 		http.Error(w, "No such notebook.", http.StatusNotFound)
 	default:
 		logger.Error("ink: renaming a note", "err", err.Error())

@@ -23,7 +23,7 @@ func TestEditorService_Export_CallerOwnsFilter(t *testing.T) {
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, 0)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("prose stays\n\n```code\nid: co-1\nlanguage: go\nsource: x := 1\nstatus: COMPLETE\n```"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -69,7 +69,7 @@ func TestEditorService_Export_ImagesLeaveAsAddresses(t *testing.T) {
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, 0)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	uuid := doc.UUID()
 	doc.SetBody([]byte("see ![](/ui/assets/" + uuid + "/inline.png)\n\n" +
 		"```smart-image\nid: si-1\nsrc: sieve://" + uuid + "/chart.png\nalt: A chart\nstatus: COMPLETE\n```"))
@@ -148,7 +148,7 @@ func TestEditorService_Export_ConfluenceUATCorpus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read corpus: %v", err)
 	}
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody(raw)
 	doc, _ = ds.Save(doc)
 	if err := es.Open(doc.UUID()); err != nil {

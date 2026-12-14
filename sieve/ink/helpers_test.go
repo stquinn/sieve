@@ -160,7 +160,7 @@ func editorOver(t *testing.T, st *filestore.FileStore, notebooks *services.Noteb
 	if err != nil {
 		t.Fatal(err)
 	}
-	es := editor.NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	es := editor.NewEditorService(ds, nil, block.NewDocumentCodec(block.GlobalRegistry()), 0)
 	es.SetChats(chats)
 	es.SetNotebooks(notebooks)
 	es.SetContainers(services.NewContainers(st, ds, chats, notebooks))

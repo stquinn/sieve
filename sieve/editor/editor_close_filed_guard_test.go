@@ -6,6 +6,7 @@ import (
 	"testing/synctest"
 
 	"sieve/sieve/ai"
+	"sieve/sieve/domain"
 	"sieve/sieve/services"
 )
 
@@ -52,10 +53,8 @@ func TestCloseDocument_skipsAlreadyFiledNote(t *testing.T) {
 
 		// A filed note: create a buffer then promote it to the Library. UUID is stable
 		// across the move, so the close path resolves the same id to a KindNote.
-		buf, err := ds.New()
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
+		buf := newBuffer(t, ds)
+		var err error
 		buf.SetBody([]byte("some real content"))
 		if _, err = ds.Save(buf); err != nil {
 			t.Fatalf("Save: %v", err)
@@ -73,7 +72,7 @@ func TestCloseDocument_skipsAlreadyFiledNote(t *testing.T) {
 		}
 
 		// An unfiled buffer must STILL be filed on close (legitimate case preserved).
-		unfiled, err := ds.New()
+		unfiled, err := ds.New(domain.KindBuffer)
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
@@ -93,7 +92,7 @@ func TestCloseAllAndFile_skipsAlreadyFiledNotes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		es, ds, filer := newGuardEditorService(t)
 
-		buf, _ := ds.New()
+		buf := newBuffer(t, ds)
 		buf.SetBody([]byte("content"))
 		_, _ = ds.Save(buf)
 		filed, err := ds.File(buf.UUID())
@@ -102,7 +101,7 @@ func TestCloseAllAndFile_skipsAlreadyFiledNotes(t *testing.T) {
 		}
 		filedID := filed.UUID()
 
-		unfiled, _ := ds.New()
+		unfiled, _ := ds.New(domain.KindBuffer)
 		unfiledID := unfiled.UUID()
 
 		es.CloseAllAndFile([]string{filedID, unfiledID})

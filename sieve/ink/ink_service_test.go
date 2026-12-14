@@ -144,6 +144,7 @@ func (rig *inkRig) newService() *InkService {
 	notebooks := notebooksOver(rig.t, rig.svcStore)
 	notebooks.SetEvents(rig)
 	svc := NewInkService(rig.state, notebooks, rig.staging, NewPageLogs(notebooks), rig.jobs.tracker, rig.radio, rig)
+	notebooks.SetSessions(svc)
 	rig.t.Cleanup(svc.Stop)
 	return svc
 }
@@ -348,7 +349,7 @@ func TestInkService_MarksWhatTheTabletNoLongerOffersAndDeletesSievesCopyOnlyWher
 			t.Errorf("deletions while connected: Ideas %v, Board %v", notes["Ideas"].Deletion, notes["Board"].Deletion)
 		}
 		ideas, boardUUID := notes["Ideas"].UUID, notes["Board"].UUID
-		if err := rig.svc.Delete(ideas); !errors.Is(err, ErrStillOffered) {
+		if err := rig.svc.notebooks.Delete(ideas); !errors.Is(err, ErrStillOffered) {
 			t.Errorf("deleting what the tablet offers: %v", err)
 		}
 		if _, err := reopen(t, rig.st).Load(ideas); err != nil {
@@ -357,7 +358,7 @@ func TestInkService_MarksWhatTheTabletNoLongerOffersAndDeletesSievesCopyOnlyWher
 
 		deleted := func(uuid string) {
 			t.Helper()
-			if err := rig.svc.Delete(uuid); err != nil {
+			if err := rig.svc.notebooks.Delete(uuid); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := reopen(t, rig.st).Load(uuid); err == nil {
@@ -390,7 +391,7 @@ func TestInkService_MarksWhatTheTabletNoLongerOffersAndDeletesSievesCopyOnlyWher
 		if back.UUID == ideas {
 			t.Errorf("synced again into the deleted container %s", ideas)
 		}
-		if err := rig.svc.Delete("not-a-note"); !errors.Is(err, ErrNoSuchPage) {
+		if err := rig.svc.notebooks.Delete("not-a-note"); !errors.Is(err, domain.ErrNotNotebook) {
 			t.Errorf("deleting what is no Digital Note: %v", err)
 		}
 	})
@@ -896,7 +897,7 @@ func TestInkService_ListenersHearEventsInOrderAndASlowOneStallsNothing(t *testin
 		if live := rig.svc.Live(); live.Note != noteID || live.Page != page(1) || live.Container == "" {
 			t.Errorf("live while the companion shows the note: %+v", live)
 		}
-		if err := rig.svc.Delete(rig.svc.Live().Container); !errors.Is(err, ErrStillOffered) {
+		if err := rig.svc.notebooks.Delete(rig.svc.Live().Container); !errors.Is(err, ErrStillOffered) {
 			t.Errorf("deleting the live note: %v", err)
 		}
 		late := &recordingListener{}
@@ -2213,10 +2214,11 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	buffer, err := documents.New()
+	made, err := documents.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatal(err)
 	}
+	buffer := made.(domain.Document)
 	if buffer, err = documents.Save(buffer); err != nil {
 		t.Fatal(err)
 	}
@@ -2786,7 +2788,7 @@ func TestInkService_OpenOnTabletWaitsABoundedTimeAndHoldsNothingUp(t *testing.T)
 // and listed the note, as META of the description's fields and seq, and the seq sent is recorded:
 // never for another tablet's note or one this tablet did not list, and not again for the same seq.
 // A description kept while no tablet is connected goes once the tablet next lists the note. A name
-// given by hand goes at once at the seq already sent, its tab and listing take it and the workspace
+// given by hand goes at once at the seq already sent, its listing takes it and the workspace
 // is told the note; one too long for META is refused; cleared, the note is called by its tablet's title and nothing is sent until
 // it is described again.
 func TestInkService_ADescriptionGoesToTheTabletItsNoteCameFrom(t *testing.T) {
@@ -2857,21 +2859,16 @@ func TestInkService_ADescriptionGoesToTheTabletItsNoteCameFrom(t *testing.T) {
 			t.Errorf("recorded as sent at %q after the next session", s)
 		}
 
-		if _, err := rig.state.UpdateSession(func(session *domain.Session) {
-			session.Tabs = []domain.Tab{{ID: uuid, Kind: string(KindDigitalNote), DisplayName: renamed.Title}}
-		}); err != nil {
-			t.Fatal(err)
-		}
 		rig.mu.Lock()
 		toldBefore := len(rig.updated)
 		rig.mu.Unlock()
-		if _, err := rig.svc.Rename(uuid, strings.Repeat("é", MaxNameBytes/2+1)); !errors.Is(err, ErrNameTooLong) {
+		if _, err := rig.svc.notebooks.Rename(uuid, strings.Repeat("é", services.MaxNotebookNameBytes/2+1)); !errors.Is(err, services.ErrNotebookNameTooLong) {
 			t.Errorf("a name too long for META: %v", err)
 		}
-		if _, err := rig.svc.Rename(others[0]+"-not-held", "Mine"); !errors.Is(err, ErrNoSuchPage) {
+		if _, err := rig.svc.notebooks.Rename(others[0]+"-not-held", "Mine"); !errors.Is(err, domain.ErrNotNotebook) {
 			t.Errorf("renaming what is no Digital Note: %v", err)
 		}
-		if _, err := rig.svc.Rename(uuid, "Mine"); err != nil {
+		if _, err := rig.svc.notebooks.Rename(uuid, "Mine"); err != nil {
 			t.Fatal(err)
 		}
 		got = rig.metas(3)[2]
@@ -2884,16 +2881,13 @@ func TestInkService_ADescriptionGoesToTheTabletItsNoteCameFrom(t *testing.T) {
 				listed = n.Name
 			}
 		}
-		if tab := rig.state.LoadSession().Tabs[0]; tab.DisplayName != "Mine" || listed != "Mine" {
-			t.Errorf("the tab reads %q, the note is listed as %q", tab.DisplayName, listed)
+		if listed != "Mine" {
+			t.Errorf("the note is listed as %q", listed)
 		}
-		if _, err := rig.svc.Rename(uuid, ""); err != nil {
+		if _, err := rig.svc.notebooks.Rename(uuid, ""); err != nil {
 			t.Fatal(err)
 		}
 		rig.metas(3)
-		if tab := rig.state.LoadSession().Tabs[0]; tab.DisplayName != "Ideas" {
-			t.Errorf("cleared, the tab reads %q", tab.DisplayName)
-		}
 		rig.mu.Lock()
 		told := rig.updated[toldBefore:]
 		rig.mu.Unlock()
@@ -2939,7 +2933,7 @@ func TestInkService_MetaSaysWhoNamedItsTitle(t *testing.T) {
 				sent := 1
 				if tc.renameTo != "" {
 					rig.metas(sent)
-					if _, err := rig.svc.Rename(uuid, tc.renameTo); err != nil {
+					if _, err := rig.svc.notebooks.Rename(uuid, tc.renameTo); err != nil {
 						t.Fatal(err)
 					}
 					sent++
@@ -2993,7 +2987,7 @@ func TestInkService_ATitledNoteIsNamedByItsTabletUntilAPersonNamesIt(t *testing.
 		if n := listed(); n.Name != "Ideas" || n.NamedBy != NamedByTablet || n.NameFixed {
 			t.Errorf("listed as %q, named by %q, name fixed %t", n.Name, n.NamedBy, n.NameFixed)
 		}
-		if _, err := rig.svc.Rename(uuid, "Mine"); err != nil {
+		if _, err := rig.svc.notebooks.Rename(uuid, "Mine"); err != nil {
 			t.Fatalf("renaming a titled note: %v", err)
 		}
 		if got := rig.metas(2)[1]; got.Title != "Mine" {
@@ -3002,7 +2996,7 @@ func TestInkService_ATitledNoteIsNamedByItsTabletUntilAPersonNamesIt(t *testing.
 		if n := listed(); n.Name != "Mine" || n.NamedBy != NamedByHand {
 			t.Errorf("listed as %q, named by %q", n.Name, n.NamedBy)
 		}
-		if _, err := rig.svc.Rename(uuid, ""); err != nil {
+		if _, err := rig.svc.notebooks.Rename(uuid, ""); err != nil {
 			t.Fatal(err)
 		}
 		if n := listed(); n.Name != "Ideas" || n.NamedBy != NamedByTablet {
@@ -3053,7 +3047,7 @@ func TestInkService_ATitleSyncedFromTheTabletNamesTheNote(t *testing.T) {
 				})
 				uuid := st.Notes[0].UUID
 				if tc.given != "" {
-					if _, err := rig.svc.Rename(uuid, tc.given); err != nil {
+					if _, err := rig.svc.notebooks.Rename(uuid, tc.given); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -3119,7 +3113,7 @@ func TestInkService_ADiaryKeepsItsTabletsTitle(t *testing.T) {
 		if n := rig.svc.Status().Notes[0]; n.Name != "November" || n.NamedBy != NamedByTablet || !n.NameFixed {
 			t.Errorf("listed as %q, named by %q, name fixed %t", n.Name, n.NamedBy, n.NameFixed)
 		}
-		if _, err := rig.svc.Rename(uuid, "Mine"); !errors.Is(err, ErrNamedByTablet) {
+		if _, err := rig.svc.notebooks.Rename(uuid, "Mine"); !errors.Is(err, services.ErrNotebookNamedByTablet) {
 			t.Errorf("renaming a diary: %v", err)
 		}
 		open := rig.svc.Status().Notes[0]
@@ -3162,7 +3156,7 @@ func TestInkService_ANoteNamedOnlyByLiveIsOffered(t *testing.T) {
 				t.Errorf("the note being written: %+v", n)
 			}
 		}
-		if err := rig.svc.Delete(uuid); !errors.Is(err, ErrStillOffered) {
+		if err := rig.svc.notebooks.Delete(uuid); !errors.Is(err, ErrStillOffered) {
 			t.Errorf("deleting the note being written: %v", err)
 		}
 		rig.stop()

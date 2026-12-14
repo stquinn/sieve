@@ -280,10 +280,8 @@ func TestOpenAPI_FragmentOperationsAnswerTheMediaTypeTheyPublish(t *testing.T) {
 	contract := loadOpenAPIContract(t)
 	srv, sp := newItemServer(t)
 
-	doc, err := sp.Documents.New()
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	doc := newBuffer(t, sp.Documents)
+	var err error
 	doc, err = sp.Documents.Save(doc)
 	if err != nil {
 		t.Fatalf("Save: %v", err)

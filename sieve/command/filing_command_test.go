@@ -63,10 +63,7 @@ func contextFor(uuid string) Context {
 // their path.
 func TestFilingCommands_EachVerbAsksItsOwnFilingCall(t *testing.T) {
 	docs := filingDocs(t)
-	doc, err := docs.New()
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	doc := newBuffer(t, docs)
 	doc, _ = docs.Save(doc)
 
 	for _, verb := range []struct {
@@ -109,7 +106,7 @@ func TestFilingCommands_EachVerbAsksItsOwnFilingCall(t *testing.T) {
 func TestKeepAndFile_WritesTheUserOwnedIntent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		docs := filingDocs(t)
-		doc, _ := docs.New()
+		doc := newBuffer(t, docs)
 		doc, _ = docs.Save(doc)
 
 		filer := newRecordingFiler()
@@ -321,3 +318,13 @@ func (unparsedFormat) Deserialize(string) ([]domain.SieveBlock, error) {
 }
 
 func (unparsedFormat) Texts([]domain.SieveBlock) []domain.BlockText { return nil }
+
+// newBuffer is a new, empty buffer made through ds.
+func newBuffer(t testing.TB, ds *services.DocumentService) domain.Document {
+	t.Helper()
+	made, err := ds.New(domain.KindBuffer)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return made.(domain.Document)
+}

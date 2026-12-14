@@ -21,7 +21,7 @@ func TestOpen_MintsHandlelessProseIntoShadow(t *testing.T) {
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, 0)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("Just some prose with no handle."))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -44,7 +44,7 @@ func TestOpen_PersistedHandleSurvivesReopen(t *testing.T) {
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, 0)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("Stable prose."))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -76,7 +76,7 @@ func TestOpen_MigratesLegacyBlockIDs(t *testing.T) {
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, 0)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("<!--s:pr-aaaa-->\nProse.\n<!--/s:pr-aaaa-->\n\n" +
 		"```code\nid: co-1\nref: pr-aaaa\nsource: x\n```"))
 	doc, _ = ds.Save(doc)
@@ -111,7 +111,7 @@ func TestOpen_MigrationPersistsImmediately(t *testing.T) {
 	// disk yet and this test would catch it.
 	es := newTestEditor(t, ds, st, time.Hour)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("<!--s:pr-aaaa-->\nProse.\n<!--/s:pr-aaaa-->"))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -183,7 +183,7 @@ func TestOpen_MigratesTheChildrenOfEveryContainer(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Serialize: %v", err)
 			}
-			doc, _ := ds.New()
+			doc := newBuffer(t, ds)
 			doc.SetBody([]byte(body))
 			if doc, err = ds.Save(doc); err != nil {
 				t.Fatalf("Save: %v", err)
@@ -191,10 +191,7 @@ func TestOpen_MigratesTheChildrenOfEveryContainer(t *testing.T) {
 			return doc.UUID(), []string{topA, topB}
 		}},
 		{"a chat", func(t *testing.T, _ *services.DocumentService, chats *services.ChatService, _ *services.NotebookService) (string, []string) {
-			c, err := chats.Create("")
-			if err != nil {
-				t.Fatalf("Create: %v", err)
-			}
+			c := newChat(t, chats)
 			c.SetExchanges([]domain.SieveBlock{answering(topA, nil), answering(topB, children(topA))})
 			if _, err := chats.Save(c); err != nil {
 				t.Fatalf("Save: %v", err)
@@ -258,7 +255,7 @@ func TestOpen_Idempotent_ReusesShadow(t *testing.T) {
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, 0)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("Some prose."))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()
@@ -287,7 +284,7 @@ func TestFrontendBlocks_ReturnsShadowMintedIDs(t *testing.T) {
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, 0)
 
-	doc, _ := ds.New()
+	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("Prose needing a handle."))
 	doc, _ = ds.Save(doc)
 	uuid := doc.UUID()

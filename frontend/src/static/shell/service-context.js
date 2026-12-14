@@ -24,7 +24,8 @@ import { DesktopBridge } from './desktop-bridge.js'
  *   the container by hand, its tabs with it; what a blank name means is the
  *   kind's to say
  * @property {(uuid: string) => Promise<void>} delete removes the container and
- *   what it keeps, once its open session has written what it owes
+ *   what it keeps, then ends its open session without writing; a refused
+ *   delete ends nothing
  * @property {(uuid: string) => Promise<void>} nameNow resolves once the
  *   container's naming is under way
  */
