@@ -8,8 +8,8 @@ All compilation should happen inside the Nix shell to ensure the correct environ
 
 - **Frontend Build**: `nix-shell --command "cd frontend && npm run build"`
 - **Frontend Typecheck**: `nix-shell --command "cd frontend && npx tsc"`
-- **Go Build**: `nix-shell --command "go build -tags webkit2_41"`
-- **Wails Dev**: `nix-shell --command "wails dev"`
+- **Go Build**: `nix develop -c go build ./...`
+- **Wails Dev**: `SIEVE_STORE=<library> nix develop -c wails3 dev`
 
 ## Keyboard Shortcut Policy
 

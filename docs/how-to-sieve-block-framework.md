@@ -311,9 +311,9 @@ document.dispatchEvent(new CustomEvent('sieve:create-block', {
 ### Step 4 — Verify
 
 ```bash
-go build -tags webkit2_41 ./...   # must compile clean
-go test -tags webkit2_41 ./sieve/... -v   # processor tests
-wails dev                         # smoke test in browser
+go build ./...                    # must compile clean
+go test ./sieve/... -v            # processor tests
+wails3 dev                        # smoke test in the app
 ```
 
 ---
@@ -435,7 +435,7 @@ The factory calls `buildContextMenuItems` with `editor.state.doc.nodeAt(getPos()
 - [ ] `RunJob` mutates `block.Attrs` in-place; returns error on failure
 - [ ] `JobLabel` returns non-empty string if job should appear in status bar
 - [ ] `RegisterProcessor("kind", &KindProcessor{})` added to `sieve/service_provider.go` alongside existing registrations
-- [ ] `go build -tags webkit2_41 ./...` compiles clean
+- [ ] `go build ./...` compiles clean
 
 **JS**
 - [ ] `frontend/src/static/<kind>-renderer.js` — loaded as `type="module"` in `index.html` alongside other renderer scripts

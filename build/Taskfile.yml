@@ -1,0 +1,20 @@
+version: '3'
+
+tasks:
+  generate:bindings:
+    summary: Regenerates the page's bindings to the bound Go services (the go:generate directive in generate.go)
+    run: once
+    cmds:
+      - go generate .
+
+  generate:icons:
+    summary: Generates the macOS `.icns` and Windows `.ico` from appicon.png
+    run: once
+    dir: build
+    sources:
+      - "appicon.png"
+    generates:
+      - "darwin/icons.icns"
+      - "windows/icon.ico"
+    cmds:
+      - wails3 generate icons -input appicon.png -macfilename darwin/icons.icns -windowsfilename windows/icon.ico

@@ -167,14 +167,12 @@ type BuildTarget struct {
 }
 
 // shippedTargets is every binary Sieve releases, with the tags its build passes:
-// `wails build` adds desktop and production to the user's tags, and the Linux
-// builds add webkit2_41. The nix package builds with wails instead of desktop.
-// A module imported from only one target's files is still redistributed.
+// `wails3 build` and the nix package both build with production. A module
+// imported from only one target's files is still redistributed.
 var shippedTargets = []BuildTarget{
-	{GOOS: "linux", GOARCH: "amd64", Cgo: true, Tags: []string{"desktop", "production", "webkit2_41"}},
-	{GOOS: "linux", GOARCH: "amd64", Cgo: true, Tags: []string{"wails", "production", "webkit2_41"}},
-	{GOOS: "darwin", GOARCH: "arm64", Cgo: true, Tags: []string{"desktop", "production"}},
-	{GOOS: "darwin", GOARCH: "amd64", Cgo: true, Tags: []string{"desktop", "production"}},
+	{GOOS: "linux", GOARCH: "amd64", Cgo: true, Tags: []string{"production"}},
+	{GOOS: "darwin", GOARCH: "arm64", Cgo: true, Tags: []string{"production"}},
+	{GOOS: "darwin", GOARCH: "amd64", Cgo: true, Tags: []string{"production"}},
 }
 
 // Name identifies the target in scratch paths and error messages.

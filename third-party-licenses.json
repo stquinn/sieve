@@ -874,7 +874,7 @@
     },
     {
       "name": "Go standard library \u0026 runtime",
-      "version": "go1.26.0",
+      "version": "go1.27.0",
       "license": "BSD-3-Clause",
       "copyright": "Copyright 2009 The Go Authors.",
       "source": "runtime",

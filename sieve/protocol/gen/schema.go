@@ -1,6 +1,7 @@
 package gen
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"sort"
@@ -140,7 +141,7 @@ func (s *SchemaSet) fieldsOf(t reflect.Type) ([]Field, error) {
 			// of every message of this type.
 			Required: !strings.Contains(opts, "omitempty") && f.Type.Kind() != reflect.Pointer,
 			Schema:   schema,
-			GoType:   f.Type.String(),
+			GoType:   s.goTypeName(f.Type),
 		})
 	}
 	return out, nil
@@ -159,6 +160,16 @@ func (s *SchemaSet) Add(t reflect.Type) (*Schema, error) {
 	return s.anonymous(t)
 }
 
+// goTypeName is how the documentation spells a field's Go type. Raw JSON is
+// spelled as the contract declares it, json.RawMessage, whatever name the
+// toolchain's reflection reports for that type.
+func (s *SchemaSet) goTypeName(t reflect.Type) string {
+	if t == reflect.TypeFor[json.RawMessage]() {
+		return "json.RawMessage"
+	}
+	return t.String()
+}
+
 // named handles a declared type. A type declared in this module must document
 // itself; one declared elsewhere must be a shape this generator understands
 // without reading its source, or the contract is naming something it cannot
@@ -167,7 +178,7 @@ func (s *SchemaSet) named(t reflect.Type) (*Schema, error) {
 	if name, ok := s.names[t]; ok {
 		return &Schema{Ref: "#/components/schemas/" + name}, nil
 	}
-	if t.PkgPath() == "encoding/json" && t.Name() == "RawMessage" {
+	if t == reflect.TypeFor[json.RawMessage]() {
 		// Deliberately opaque: a command's context is whatever the invoking lens
 		// wrote, and the contract's promise is that it is JSON, not what shape.
 		return &Schema{Any: true}, nil

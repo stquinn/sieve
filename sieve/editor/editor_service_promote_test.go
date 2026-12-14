@@ -3,10 +3,10 @@ package editor
 import (
 	"encoding/json"
 	"errors"
-	"sync/atomic"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 

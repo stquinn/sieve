@@ -3,7 +3,7 @@
 #
 # The image is a child of ci-base: `Containerfile` starts FROM ci-base `latest`, pulled
 # fresh at build time, and adds one layer -- this repo's default devShell closure (go,
-# node, wails, the GTK/WebKit headers) and its locked flake inputs, realised by Nix inside
+# node, wails3, the GTK4/WebKitGTK 6.0 headers) and its locked flake inputs, realised by Nix inside
 # the build so the image's store knows them and `nix develop --offline` fetches nothing.
 # The shared tools (agy, claude-code, tea, git) are the base's, never this repo's.
 #

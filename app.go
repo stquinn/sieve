@@ -87,10 +87,10 @@ type App struct {
 	State           *services.StateService
 	Prompts         *ai.PromptService
 
-	library    services.LibraryService // owns library discovery, recents, naming
-	themesFS   fs.FS
-	broadcast  *requesthandlers.WorkspaceBroadcast
-	watcher    *watcher.NotesWatcher
+	library   services.LibraryService // owns library discovery, recents, naming
+	themesFS  fs.FS
+	broadcast *requesthandlers.WorkspaceBroadcast
+	watcher   *watcher.NotesWatcher
 	exit      *appExit // how Quit leaves the process; NewApp sets it
 	mu        sync.Mutex
 

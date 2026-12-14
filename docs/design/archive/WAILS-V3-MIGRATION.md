@@ -1,5 +1,8 @@
 # Wails v3 Migration Plan
 
+> **SUPERSEDED.** Sieve runs on Wails v3.1.0 (GTK4 / WebKitGTK 6.0): the migration is complete
+> (#353). This plan is design history; the build is described in `docs/how-to-build-and-release.md`.
+
 > **PARKED.** A port to Wails v3 alpha.87 worked (services, HTMX, window management) but its Linux
 > menu system does not: `setAccelerator` is a no-op stub, so no shortcut is shown or works, and
 > `attachMenuHandler` in `linux_cgo.go` stores a pointer to a Go stack variable in GTK object data,

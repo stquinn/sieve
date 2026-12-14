@@ -95,7 +95,7 @@ nix run nixpkgs#forgejo-runner -- exec -W .forgejo/workflows/ci.yml --list
 | `test-go` | moderate | **Yes** — the usual first check. |
 | `test-go-race` | moderate | When you touched anything shared between goroutines: a service, the store, a socket handler. The same suites under the race detector, which needs cgo. |
 | `frontend` | low | **Yes** — fastest signal on the npm/vitest path. |
-| `build-go` | moderate | When you touched the build. The GTK/WebKit headers come from the image's devShell, so it is a compile and nothing else. |
+| `build-go` | moderate | When you touched the build or a bound Go method. The GTK4 / WebKitGTK 6.0 headers come from the image's devShell, so it is a compile, then the bindings check (`go generate .` must leave `frontend/src/static/generated/bindings` unchanged). |
 | `credits` | moderate | Rarely. Gated on dependency changes in CI; locally it does `npm ci` and a `go-licenses` run, both over the network. |
 
 Only Go module and npm downloads use the network in the steady state. The
@@ -173,8 +173,8 @@ Forgejo never reads because `.forgejo/workflows` exists.
 ## 7. Making it permanent (not done)
 
 The flags in §3 are easy to get wrong and there is no reason to retype them. The
-natural shape follows `wailsWrapped` in `flake.nix` — a real store package that
-bakes in the correct flags so the bare command does the right thing — adding
+natural shape follows `sieveRun` in `flake.nix` — a real store package, whose path
+survives nix-direnv's cached shell, wrapping the command it runs — adding
 `forgejo-runner` to the devShell `packages` and a `writeShellScriptBin "ci-local"`
 alongside it, so this becomes `ci-local test-go`.
 
