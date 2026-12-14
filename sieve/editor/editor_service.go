@@ -67,6 +67,10 @@ var ErrNotMadeHere = errors.New("this kind of container is not made here")
 // ErrNoNamer is a container whose kind nothing names on demand.
 var ErrNoNamer = errors.New("nothing names this kind of container")
 
+// ErrNoOwner is a container whose kind no service is registered to own
+// (SetOwner).
+var ErrNoOwner = errors.New("no service owns this kind of container")
+
 // EditorService is the Go-side editor model. It holds one session per open
 // container — a ShadowDocument for a document, a ShadowChat for a chat, a
 // ShadowNotebook for a notebook — and coordinates all save operations.
@@ -75,7 +79,8 @@ var ErrNoNamer = errors.New("nothing names this kind of container")
 // It is the service side of the workspace: the page asks it, by uuid or by
 // kind, to make, rename, delete or name a container (NewContainer, Rename,
 // Delete, NameNow), and it adds only what is about the container being open
-// before asking services.Containers or the service that owns the kind.
+// before asking the service that owns the kind (SetOwner), which applies the
+// kind's rules.
 //
 // A session is held open, and lives while anyone holds it (heldSession): a
 // person from Open to Close, and work for as long as it runs (holding, and a
@@ -123,6 +128,8 @@ type EditorService struct {
 	// namers names each container kind other than a document on demand
 	// (SetNamer); a document is named by the editor's own metadata job.
 	namers map[domain.ContainerKind]domain.ContainerNamer
+	// owners renames and deletes each container kind (SetOwner).
+	owners map[domain.ContainerKind]domain.ContainerOwner
 	// tabs is the session's tabs, renamed with a container; nil leaves them as
 	// they are.
 	tabs SessionTabs
@@ -271,6 +278,7 @@ func NewEditorService(documents *services.DocumentService, codec *block.Document
 		debounce:  d,
 		sessions:  make(map[string]*heldSession),
 		namers:    make(map[domain.ContainerKind]domain.ContainerNamer),
+		owners:    make(map[domain.ContainerKind]domain.ContainerOwner),
 	}
 }
 
@@ -303,23 +311,13 @@ func (es *EditorService) SetContainers(c *services.Containers) {
 // stored is container uuid as the store holds it now; domain.ErrNotContainer
 // when uuid names none, or nothing reads containers.
 func (es *EditorService) stored(uuid string) (domain.Container, error) {
-	containers, err := es.containersFor(uuid)
-	if err != nil {
-		return nil, err
-	}
-	return containers.Load(uuid)
-}
-
-// containersFor is what says which container uuid names; domain.ErrNotContainer
-// naming uuid when nothing is registered to.
-func (es *EditorService) containersFor(uuid string) (*services.Containers, error) {
 	es.mu.RLock()
 	containers := es.containers
 	es.mu.RUnlock()
 	if containers == nil {
 		return nil, fmt.Errorf("%w: %s", domain.ErrNotContainer, uuid)
 	}
-	return containers, nil
+	return containers.Load(uuid)
 }
 
 // SetNodes registers the resolver a uuid that names no document, chat or
@@ -391,6 +389,35 @@ func (es *EditorService) SetNamer(kind domain.ContainerKind, namer domain.Contai
 		return
 	}
 	es.namers[kind] = namer
+}
+
+// SetOwner registers owner as the service that renames and deletes a container
+// of kind (Rename, Delete); nil leaves kind owned by nothing.
+func (es *EditorService) SetOwner(kind domain.ContainerKind, owner domain.ContainerOwner) {
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	if owner == nil {
+		delete(es.owners, kind)
+		return
+	}
+	es.owners[kind] = owner
+}
+
+// ownerOf is the service that owns the kind of container uuid as it is stored
+// now; a uuid naming no container is domain.ErrNotContainer, and a kind nothing
+// owns ErrNoOwner.
+func (es *EditorService) ownerOf(uuid string) (domain.ContainerOwner, error) {
+	container, err := es.stored(uuid)
+	if err != nil {
+		return nil, err
+	}
+	es.mu.RLock()
+	owner := es.owners[container.Kind()]
+	es.mu.RUnlock()
+	if owner == nil {
+		return nil, fmt.Errorf("%w: %s", ErrNoOwner, container.Kind())
+	}
+	return owner, nil
 }
 
 // SetTabs registers the session's tabs, renamed with the container they show.
@@ -1100,18 +1127,19 @@ func (es *EditorService) NewContainer(kind domain.ContainerKind) (domain.Contain
 	return nil, fmt.Errorf("%w: %q", ErrNotMadeHere, kind)
 }
 
-// Rename gives container uuid name, by hand, as services.Containers.Rename gives
-// it, and returns the container as stored after the write. Every session tab of
-// the container then shows what it is called now. A blank name hands the
-// container's naming back to the namer of its kind, which is told when it keeps
-// what it knows of the container's naming. A uuid naming no container is
-// domain.ErrNotContainer.
+// Rename gives container uuid name, by hand, through the service that owns its
+// kind, which says what a blank name means and refuses what its rules refuse,
+// and returns the container as stored after the write. Every session tab of the
+// container then shows what it is called now. A blank name the owner takes is
+// told to the namer of the kind when it keeps what it knows of the container's
+// naming. A uuid naming no container is domain.ErrNotContainer, and a kind
+// nothing owns ErrNoOwner.
 func (es *EditorService) Rename(uuid, name string) (domain.Container, error) {
-	containers, err := es.containersFor(uuid)
+	owner, err := es.ownerOf(uuid)
 	if err != nil {
 		return nil, err
 	}
-	renamed, err := containers.Rename(uuid, name)
+	renamed, err := owner.Rename(uuid, name)
 	if err != nil {
 		return nil, err
 	}
@@ -1129,22 +1157,19 @@ func (es *EditorService) Rename(uuid, name string) (domain.Container, error) {
 	return renamed, nil
 }
 
-// Delete removes container uuid as services.Containers.Delete removes it. The
-// session holding it open is ended first, whoever holds it, so what the session
-// owes is written before the container goes and nothing it holds is written
-// after. A uuid naming no container is domain.ErrNotContainer, and nothing is
-// ended.
+// Delete removes container uuid through the service that owns its kind, which
+// may refuse it. The session holding it open is ended first, whoever holds it,
+// so what the session owes is written before the container goes and nothing it
+// holds is written after. A uuid naming no container is domain.ErrNotContainer,
+// and a kind nothing owns ErrNoOwner; either ends nothing.
 func (es *EditorService) Delete(uuid string) error {
-	containers, err := es.containersFor(uuid)
+	owner, err := es.ownerOf(uuid)
 	if err != nil {
-		return err
-	}
-	if _, err := containers.Load(uuid); err != nil {
 		return err
 	}
 	es.end(uuid, "delete")
 	es.forget(uuid)
-	return containers.Delete(uuid)
+	return owner.Delete(uuid)
 }
 
 // UpdateMarkdown stores the latest full markdown from TipTap and resets the debounce.
@@ -1977,7 +2002,7 @@ func (es *EditorService) NewDocument(name, source string, blocks []domain.SieveB
 		return "", fmt.Errorf("new document: %w", err)
 	}
 	if strings.TrimSpace(name) != "" {
-		if doc, err = es.documents.Rename(doc.UUID(), strings.TrimSpace(name)); err != nil {
+		if _, err = es.documents.Rename(doc.UUID(), strings.TrimSpace(name)); err != nil {
 			return "", fmt.Errorf("new document: %w", err)
 		}
 	}

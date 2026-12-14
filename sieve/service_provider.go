@@ -231,6 +231,9 @@ var (
 	_ domain.ContainerNamer            = (*editor.ChatNamer)(nil)
 	_ domain.ContainerNamer            = (*ink.NoteNamer)(nil)
 	_ domain.ContainerNamer            = (*editor.EditorService)(nil)
+	_ domain.ContainerOwner            = (*services.DocumentService)(nil)
+	_ domain.ContainerOwner            = (*services.ChatService)(nil)
+	_ domain.ContainerOwner            = (*ink.InkService)(nil)
 	_ command.DocumentFiler            = (*editor.EditorService)(nil)
 	_ ai.MCPEndpoint                   = (*mcp.Server)(nil)
 	_ mcp.AnswerVocabulary             = block.Registry{}
@@ -362,6 +365,10 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	s.Editor.SetChatAnsweredListener(s.ChatNamer)
 	s.Editor.SetNamer(domain.ChatKind, s.ChatNamer)
 	s.Editor.SetNamer(domain.NotebookKind, s.InkNamer)
+	s.Editor.SetOwner(domain.KindBuffer, s.Documents)
+	s.Editor.SetOwner(domain.KindNote, s.Documents)
+	s.Editor.SetOwner(domain.ChatKind, s.Chats)
+	s.Editor.SetOwner(domain.NotebookKind, s.Ink)
 	s.Editor.SetTabs(s.State)
 	s.Bound().Editor.EditorPort = s.Editor
 	s.InkTranscripts = ink.NewPageTranscripts(s.Ink, s.InkImages, s.AI, s.Plantuml, block.NewDocumentCodec(block.GlobalRegistry()), s.Editor,

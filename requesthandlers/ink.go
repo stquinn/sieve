@@ -203,7 +203,7 @@ func (h *InkHandler) handleRename(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Notebooks are unavailable.", http.StatusServiceUnavailable)
 		return
 	}
-	err := h.ServiceProvider.Ink.Rename(chi.URLParam(r, "uuid"), r.FormValue("name"))
+	_, err := h.ServiceProvider.Ink.Rename(chi.URLParam(r, "uuid"), r.FormValue("name"))
 	switch {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)

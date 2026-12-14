@@ -8,10 +8,8 @@ import (
 )
 
 // Containers answers which container a uuid names, whatever its kind: it reads
-// the storable once and opens it through the service that owns its type. What
-// every kind is asked alike, to be renamed or deleted, it asks of that service;
-// it writes nothing itself, and each write is told by the service that makes
-// it. It knows nothing of whether a container is open. It tells its
+// the storable once and opens it through the service that owns its type. It
+// writes nothing, and knows nothing of whether a container is open. It tells its
 // ContainerEvents what a write made behind the app's back is (Changed).
 type Containers struct {
 	store     store.Store
@@ -106,44 +104,6 @@ func (c *Containers) Load(uuid string) (domain.Container, error) {
 		return nb, nil
 	}
 	return nil, fmt.Errorf("%w: %s is a %s", domain.ErrNotContainer, uuid, ms.Type())
-}
-
-// Rename gives the container uuid names name, by hand, through the service that
-// owns its kind, which says what a blank name means for that kind and tells the
-// write, and returns the container as stored after it. A uuid naming no
-// container is domain.ErrNotContainer.
-func (c *Containers) Rename(uuid, name string) (domain.Container, error) {
-	var renamed domain.Container
-	var err error
-	switch _, kind := c.stored(uuid); {
-	case kind.IsDocument():
-		renamed, err = c.documents.Rename(uuid, name)
-	case kind == domain.ChatKind:
-		renamed, err = c.chats.Rename(uuid, name)
-	case kind == domain.NotebookKind:
-		renamed, err = c.notebooks.Rename(uuid, name)
-	default:
-		return nil, fmt.Errorf("%w: %s", domain.ErrNotContainer, uuid)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return renamed, nil
-}
-
-// Delete removes the container uuid names, with everything kept beside it,
-// through the service that owns its kind, which tells the deletion. A uuid
-// naming no container is domain.ErrNotContainer.
-func (c *Containers) Delete(uuid string) error {
-	switch _, kind := c.stored(uuid); {
-	case kind.IsDocument():
-		return c.documents.Delete(uuid)
-	case kind == domain.ChatKind:
-		return c.chats.Delete(uuid)
-	case kind == domain.NotebookKind:
-		return c.notebooks.Delete(uuid)
-	}
-	return fmt.Errorf("%w: %s", domain.ErrNotContainer, uuid)
 }
 
 // RefreshTabs is tabs, each tab that shows a stored container

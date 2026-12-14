@@ -325,9 +325,10 @@ func (r *tabsRenamed) RenameTabs(id, name string) (bool, error) {
 	return true, nil
 }
 
-// Rename renames a container of any kind through services.Containers and gives each of its tabs
-// the name it is called by now; a blank name hands the naming of a chat back to the namer of
-// chats. A blank name a document refuses, and a uuid naming no container, rename no tab.
+// Rename renames a container through the service that owns its kind and gives each of its tabs the
+// name it is called by now; a blank name hands the naming of a chat back to the namer of chats. A
+// blank name a document's owner refuses, a kind nothing owns and a uuid naming no container rename
+// no tab.
 func TestEditorService_RenameRenamesTheContainerAndItsTabs(t *testing.T) {
 	chats, notebooks, ds, st := newTestChats(t)
 	es := newTestEditorOver(st, ds, chats, notebooks, 0)
@@ -346,6 +347,10 @@ func TestEditorService_RenameRenamesTheContainerAndItsTabs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	nb, err := notebooks.Create(func(string) map[string]string { return map[string]string{"note_title": "Ideas"} })
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name, uuid, to string
 		err            error
@@ -356,6 +361,7 @@ func TestEditorService_RenameRenamesTheContainerAndItsTabs(t *testing.T) {
 		{"a chat named blank", chat.UUID(), "", nil, "What errors can a parser raise?", []string{chat.UUID()}},
 		{"a buffer named by hand", buffer.UUID(), "Plans", nil, "Plans", nil},
 		{"a buffer named blank", buffer.UUID(), " ", services.ErrBlankDocumentName, "", nil},
+		{"a notebook nothing owns", nb.UUID(), "Mine", ErrNoOwner, "", nil},
 		{"nothing", ident.New(), "x", domain.ErrNotContainer, "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -400,12 +406,13 @@ func (w *containerWrites) ContainerDeleted(string, domain.ContainerKind) {
 }
 
 // Delete ends the session holding a container open, which writes what it owes, before the
-// container goes, so nothing it held is written after: a debounced save that was owed finds no
-// session. A uuid naming no container ends nothing.
+// container's owner deletes it, so nothing it held is written after: a debounced save that was owed
+// finds no session. A uuid naming no container, and a container of a kind nothing owns, end
+// nothing.
 func TestEditorService_DeleteEndsTheSessionBeforeTheContainerGoes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ds, st := newTestDocumentService(t)
-		es := newTestEditor(t, ds, st, time.Second)
+		chats, notebooks, ds, st := newTestChats(t)
+		es := newTestEditorOver(st, ds, chats, notebooks, time.Second)
 		writes := &containerWrites{}
 		ds.SetEvents(writes)
 		doc, err := ds.New()
@@ -422,6 +429,17 @@ func TestEditorService_DeleteEndsTheSessionBeforeTheContainerGoes(t *testing.T) 
 		if err := es.Delete(ident.New()); !errors.Is(err, domain.ErrNotContainer) || es.sessionFor(uuid) == nil {
 			t.Fatalf("Delete of nothing: %v, and the open session ended: %v", err, es.sessionFor(uuid) == nil)
 		}
+		nb, err := notebooks.Create(func(string) map[string]string { return map[string]string{"note_title": "Ideas"} })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := es.Open(nb.UUID()); err != nil {
+			t.Fatal(err)
+		}
+		if err := es.Delete(nb.UUID()); !errors.Is(err, ErrNoOwner) || es.sessionFor(nb.UUID()) == nil {
+			t.Fatalf("Delete of a kind nothing owns: %v, and its open session ended: %v", err, es.sessionFor(nb.UUID()) == nil)
+		}
+		es.Close(nb.UUID())
 		if err := es.Delete(uuid); err != nil {
 			t.Fatalf("Delete: %v", err)
 		}

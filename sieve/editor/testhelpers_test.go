@@ -83,14 +83,18 @@ func newTestEditor(t *testing.T, ds *services.DocumentService, st *filestore.Fil
 }
 
 // newTestEditorOver is an editor over the services of one store st, wired as the composition root
-// wires it: documents, chats and notebooks are written through their own services, and which
-// container a uuid names is services.Containers' answer. debounce is the autosave's; 0 is the
-// default.
+// wires it: documents, chats and notebooks are written through their own services, which
+// container a uuid names is services.Containers' answer, and a document and a chat are owned by
+// their services. A notebook is owned by nothing: its owner, ink.InkService, is above this package.
+// debounce is the autosave's; 0 is the default.
 func newTestEditorOver(st store.Store, ds *services.DocumentService, chats *services.ChatService, notebooks *services.NotebookService, debounce time.Duration) *EditorService {
 	es := NewEditorService(ds, block.NewDocumentCodec(block.GlobalRegistry()), debounce)
 	es.SetChats(chats)
 	es.SetNotebooks(notebooks)
 	es.SetContainers(services.NewContainers(st, ds, chats, notebooks))
+	es.SetOwner(domain.KindBuffer, ds)
+	es.SetOwner(domain.KindNote, ds)
+	es.SetOwner(domain.ChatKind, chats)
 	return es
 }
 

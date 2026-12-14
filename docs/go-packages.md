@@ -137,9 +137,15 @@ changed, the `.meta` alone when only facts did), migrating an older notebook as 
 `ChatService` is a chat's one writer in the same way. Each service's `Rename(uuid, name)` and
 `Delete(uuid)` write, tell their `ContainerEvents`, and do nothing else: no business service knows
 whether a container is open, and none has an interface for calling up into the editor.
-`Containers.Rename` and `Containers.Delete` rename or delete whichever container a uuid names,
-through the service that owns its kind; what a blank name means is that service's to say (a chat or
-a notebook hands its naming back, a document refuses it, `ErrBlankDocumentName`).
+`Containers` only answers which container a uuid names; it renames and deletes nothing.
+
+A container's kind has one **owner**, the service that applies the kind's rules to a rename and a
+delete: `domain.ContainerOwner` (`Rename(uuid, name) (Container, error)`, `Delete(uuid)`), satisfied
+by `DocumentService` (a buffer and a note), `ChatService` (a chat) and `ink.InkService` (a notebook,
+whose `NotebookService` is only its storage: the owner checks the name's length, refuses a diary's
+name, sends the name to the tablet, refuses to delete what the tablet still offers and forgets the
+replica). What a blank name means is the owner's to say: a chat or a notebook hands its naming
+back, a document refuses it (`ErrBlankDocumentName`).
 
 ### `sieve/block/` — the kinds and machinery around `domain.SieveBlock`
 
@@ -284,17 +290,22 @@ Only the root imports it.
 `EditorService` is the page's entry point, the service side of the workspace: the page asks it what
 it wants done to a container, by uuid or by kind, and it delegates down. `EditorPort` is
 `NewContainer(kind)`, `Rename(uuid, name)`, `Delete(uuid)` and `NameNow(uuid)`; each adds only what
-is about a container being open and calls down to `Containers` or the owning service:
+is about a container being open and calls down to the service that owns the kind:
 
 - `NewContainer` makes a buffer (`DocumentService.New`) or a chat (`ChatService.Create`) and opens
   nothing; a note (a buffer filed) and a notebook (made on its tablet) are `ErrNotMadeHere`.
-- `Rename` renames through `Containers`, gives every session tab of the container its new name
-  (`SessionTabs`, the `StateService`), and on a blank name tells the kind's namer the naming is
-  handed back when it keeps state about it (`ChatNamer`, in the same package).
+- `Rename` reads the kind through `Containers` and renames through the `domain.ContainerOwner`
+  registered for it (`SetOwner`, one per kind at the composition root), gives every session tab of
+  the container its new name (`SessionTabs`, the `StateService`), and on a blank name tells the
+  kind's namer the naming is handed back when it keeps state about it (`ChatNamer`, in the same
+  package). A kind nothing owns is `ErrNoOwner`.
 - `Delete` ends the session holding the container open, whoever holds it, so what it owes is written
-  first and nothing it holds is written after, then deletes through `Containers`.
+  first and nothing it holds is written after, then deletes through the kind's owner, which may
+  refuse. Closing the container's tabs is the page's, before it asks.
 - `NameNow` names a document with its own metadata job and any other kind through the
-  `domain.ContainerNamer` registered for the kind (`SetNamer`: the `ChatNamer`, `ink.NoteNamer`);
+  `domain.ContainerNamer` registered for the kind (`SetNamer`: the `ChatNamer`, `ink.NoteNamer`; a
+  namer is not the kind's owner, since the chat's namer is the editor's own and the owners name
+  nothing);
   a refusal is an error that says itself in words. The `/metadata` command names through it too.
 
 A bound container comes back as its `domain.ContainerReport` (uuid, kind, name, whole `.meta`): the

@@ -2865,13 +2865,13 @@ func TestInkService_ADescriptionGoesToTheTabletItsNoteCameFrom(t *testing.T) {
 		rig.mu.Lock()
 		toldBefore := len(rig.updated)
 		rig.mu.Unlock()
-		if err := rig.svc.Rename(uuid, strings.Repeat("é", MaxNameBytes/2+1)); !errors.Is(err, ErrNameTooLong) {
+		if _, err := rig.svc.Rename(uuid, strings.Repeat("é", MaxNameBytes/2+1)); !errors.Is(err, ErrNameTooLong) {
 			t.Errorf("a name too long for META: %v", err)
 		}
-		if err := rig.svc.Rename(others[0]+"-not-held", "Mine"); !errors.Is(err, ErrNoSuchPage) {
+		if _, err := rig.svc.Rename(others[0]+"-not-held", "Mine"); !errors.Is(err, ErrNoSuchPage) {
 			t.Errorf("renaming what is no Digital Note: %v", err)
 		}
-		if err := rig.svc.Rename(uuid, "Mine"); err != nil {
+		if _, err := rig.svc.Rename(uuid, "Mine"); err != nil {
 			t.Fatal(err)
 		}
 		got = rig.metas(3)[2]
@@ -2887,7 +2887,7 @@ func TestInkService_ADescriptionGoesToTheTabletItsNoteCameFrom(t *testing.T) {
 		if tab := rig.state.LoadSession().Tabs[0]; tab.DisplayName != "Mine" || listed != "Mine" {
 			t.Errorf("the tab reads %q, the note is listed as %q", tab.DisplayName, listed)
 		}
-		if err := rig.svc.Rename(uuid, ""); err != nil {
+		if _, err := rig.svc.Rename(uuid, ""); err != nil {
 			t.Fatal(err)
 		}
 		rig.metas(3)
@@ -2939,7 +2939,7 @@ func TestInkService_MetaSaysWhoNamedItsTitle(t *testing.T) {
 				sent := 1
 				if tc.renameTo != "" {
 					rig.metas(sent)
-					if err := rig.svc.Rename(uuid, tc.renameTo); err != nil {
+					if _, err := rig.svc.Rename(uuid, tc.renameTo); err != nil {
 						t.Fatal(err)
 					}
 					sent++
@@ -2993,7 +2993,7 @@ func TestInkService_ATitledNoteIsNamedByItsTabletUntilAPersonNamesIt(t *testing.
 		if n := listed(); n.Name != "Ideas" || n.NamedBy != NamedByTablet || n.NameFixed {
 			t.Errorf("listed as %q, named by %q, name fixed %t", n.Name, n.NamedBy, n.NameFixed)
 		}
-		if err := rig.svc.Rename(uuid, "Mine"); err != nil {
+		if _, err := rig.svc.Rename(uuid, "Mine"); err != nil {
 			t.Fatalf("renaming a titled note: %v", err)
 		}
 		if got := rig.metas(2)[1]; got.Title != "Mine" {
@@ -3002,7 +3002,7 @@ func TestInkService_ATitledNoteIsNamedByItsTabletUntilAPersonNamesIt(t *testing.
 		if n := listed(); n.Name != "Mine" || n.NamedBy != NamedByHand {
 			t.Errorf("listed as %q, named by %q", n.Name, n.NamedBy)
 		}
-		if err := rig.svc.Rename(uuid, ""); err != nil {
+		if _, err := rig.svc.Rename(uuid, ""); err != nil {
 			t.Fatal(err)
 		}
 		if n := listed(); n.Name != "Ideas" || n.NamedBy != NamedByTablet {
@@ -3053,7 +3053,7 @@ func TestInkService_ATitleSyncedFromTheTabletNamesTheNote(t *testing.T) {
 				})
 				uuid := st.Notes[0].UUID
 				if tc.given != "" {
-					if err := rig.svc.Rename(uuid, tc.given); err != nil {
+					if _, err := rig.svc.Rename(uuid, tc.given); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -3119,7 +3119,7 @@ func TestInkService_ADiaryKeepsItsTabletsTitle(t *testing.T) {
 		if n := rig.svc.Status().Notes[0]; n.Name != "November" || n.NamedBy != NamedByTablet || !n.NameFixed {
 			t.Errorf("listed as %q, named by %q, name fixed %t", n.Name, n.NamedBy, n.NameFixed)
 		}
-		if err := rig.svc.Rename(uuid, "Mine"); !errors.Is(err, ErrNamedByTablet) {
+		if _, err := rig.svc.Rename(uuid, "Mine"); !errors.Is(err, ErrNamedByTablet) {
 			t.Errorf("renaming a diary: %v", err)
 		}
 		open := rig.svc.Status().Notes[0]

@@ -366,7 +366,7 @@ func seedNotesInFolder(t *testing.T, srv *httptest.Server, sp *sieve.ServiceProv
 		if doc, err = sp.Documents.File(doc.UUID()); err != nil {
 			t.Fatalf("File: %v", err)
 		}
-		if doc, err = sp.Documents.Rename(doc.UUID(), name); err != nil {
+		if _, err = sp.Documents.Rename(doc.UUID(), name); err != nil {
 			t.Fatalf("Rename: %v", err)
 		}
 		if _, err := sp.Documents.Move(doc.UUID(), folderName); err != nil {

@@ -400,7 +400,7 @@ func (ds *DocumentService) ReplaceWithVersion(doc domain.Document, ref store.Ver
 // note's directory is also renamed to the name's kebab form; a buffer's is not.
 // A blank name is refused. It returns the document as stored after the write,
 // and is told as updated.
-func (ds *DocumentService) Rename(uuid, name string) (domain.Document, error) {
+func (ds *DocumentService) Rename(uuid, name string) (domain.Container, error) {
 	if name = strings.TrimSpace(name); name == "" {
 		return nil, fmt.Errorf("%w: %s", ErrBlankDocumentName, uuid)
 	}

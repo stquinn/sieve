@@ -128,10 +128,12 @@ func TestServiceProvider_InitClosesAnEarlierRunsLiveTabs(t *testing.T) {
 	}
 }
 
-// The bound editor Init wires acts on a chat as the page asks: it is made, renamed with its tab,
-// named now by the chats' namer, which with no AI configured refuses in its own words, and
-// deleted.
-func TestServiceProvider_TheBoundEditorActsOnAChatAndItsTab(t *testing.T) {
+// The bound editor Init wires renames and deletes a container of every kind through the service
+// that owns the kind, which applies its rules: a rename takes each tab of the container with it, and
+// what the owner refuses (a blank document name, a notebook's name too long for its tablet, a
+// diary's name) renames neither the container nor its tab. A chat is named now by the chats' namer,
+// which with no AI configured refuses in its own words.
+func TestServiceProvider_TheBoundEditorActsThroughTheOwnerOfEachKind(t *testing.T) {
 	dir := t.TempDir()
 	fs, err := filestore.NewFileStore(dir, "testhost")
 	if err != nil {
@@ -143,31 +145,87 @@ func TestServiceProvider_TheBoundEditorActsOnAChatAndItsTab(t *testing.T) {
 	t.Cleanup(s.Editor.CloseAll)
 	resetRegistryWithProse(t)
 
+	made := func(kind domain.ContainerKind) func(t *testing.T) string {
+		return func(t *testing.T) string {
+			c, err := bound.Editor.NewContainer(kind)
+			if err != nil {
+				t.Fatalf("NewContainer: %v", err)
+			}
+			return c.UUID()
+		}
+	}
+	filed := func(t *testing.T) string {
+		note, err := s.Documents.File(made(domain.KindBuffer)(t))
+		if err != nil {
+			t.Fatalf("File: %v", err)
+		}
+		return note.UUID()
+	}
+	synced := func(props map[string][]string) func(t *testing.T) string {
+		return func(t *testing.T) string {
+			nb, err := s.Notebooks.Create(func(string) map[string]string {
+				return domain.NotebookFacts{Title: "November", Properties: props}.Meta()
+			})
+			if err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			return nb.UUID()
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		make    func(t *testing.T) string
+		to      string
+		refused error
+	}{
+		{"a buffer", made(domain.KindBuffer), "Trips", nil},
+		{"a buffer named blank", made(domain.KindBuffer), " ", services.ErrBlankDocumentName},
+		{"a note", filed, "Trips", nil},
+		{"a chat", made(domain.ChatKind), "Trips", nil},
+		{"a notebook", synced(nil), "Trips", nil},
+		{"a notebook named past its tablet's limit", synced(nil), strings.Repeat("n", ink.MaxNameBytes+1), ink.ErrNameTooLong},
+		{"a diary", synced(map[string][]string{"type": {"diary"}}), "Trips", ink.ErrNamedByTablet},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			uuid := tc.make(t)
+			c, err := s.Containers.Load(uuid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.State.UpdateSession(func(session *domain.Session) {
+				session.Tabs = []domain.Tab{{ID: uuid, Kind: string(c.Kind()), DisplayName: "Before"}}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			renamed, err := bound.Editor.Rename(uuid, tc.to)
+			wantTab := tc.to
+			if tc.refused != nil {
+				if !errors.Is(err, tc.refused) {
+					t.Errorf("Rename: %v, want %v", err, tc.refused)
+				}
+				wantTab = "Before"
+			} else if err != nil || renamed.UUID() != uuid || renamed.Name() != tc.to {
+				t.Errorf("Rename = %v, %v; want %s called %q", renamed, err, uuid, tc.to)
+			}
+			if tabs := s.State.LoadSession().Tabs; len(tabs) != 1 || tabs[0].DisplayName != wantTab {
+				t.Errorf("tabs %+v, want its tab called %q", tabs, wantTab)
+			}
+			if err := bound.Editor.Delete(uuid); err != nil {
+				t.Fatalf("Delete: %v", err)
+			}
+			if _, err := s.Containers.Load(uuid); !errors.Is(err, domain.ErrNotContainer) {
+				t.Errorf("the container after Delete: %v", err)
+			}
+		})
+	}
+
 	chat, err := bound.Editor.NewContainer(domain.ChatKind)
 	if err != nil {
 		t.Fatalf("NewContainer: %v", err)
 	}
-	uuid := chat.UUID()
-	if _, err := s.State.UpdateSession(func(session *domain.Session) {
-		session.Tabs = []domain.Tab{{ID: uuid, Kind: string(domain.ChatKind), DisplayName: chat.Name()}}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := bound.Editor.Rename(uuid, "Trips"); err != nil {
-		t.Fatalf("Rename: %v", err)
-	}
-	if tabs := s.State.LoadSession().Tabs; len(tabs) != 1 || tabs[0].DisplayName != "Trips" {
-		t.Errorf("tabs %+v, want the chat's tab called Trips", tabs)
-	}
-	if err := bound.Editor.NameNow(context.Background(), uuid); !errors.Is(err, editor.ErrChatNamingUnavailable) ||
+	if err := bound.Editor.NameNow(context.Background(), chat.UUID()); !errors.Is(err, editor.ErrChatNamingUnavailable) ||
 		err.Error() != "No AI is configured in Settings, so nothing can name this chat." {
 		t.Errorf("NameNow = %v, want the chats' namer's refusal in its words", err)
-	}
-	if err := bound.Editor.Delete(uuid); err != nil {
-		t.Fatalf("Delete: %v", err)
-	}
-	if _, err := s.Containers.Load(uuid); !errors.Is(err, domain.ErrNotContainer) {
-		t.Errorf("the chat after Delete: %v", err)
 	}
 }
 

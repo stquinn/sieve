@@ -221,7 +221,7 @@ func TestNotesSource_OffersWhatItResolves(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New buffer: %v", err)
 	}
-	if buf, err = ds.Rename(buf.UUID(), "Scratch Auth Notes"); err != nil {
+	if _, err = ds.Rename(buf.UUID(), "Scratch Auth Notes"); err != nil {
 		t.Fatalf("Rename: %v", err)
 	}
 

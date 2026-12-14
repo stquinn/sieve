@@ -283,9 +283,9 @@ func (s *ChatService) Describe(uuid string, d domain.NoteMetadata, answered int)
 // naming back: the chat is called by the opening words of its first question and
 // counts as never described, so it is described when next due. It returns the
 // chat as stored after the write.
-func (s *ChatService) Rename(uuid, name string) (*domain.Chat, error) {
+func (s *ChatService) Rename(uuid, name string) (domain.Container, error) {
 	name = strings.TrimSpace(name)
-	return s.editMeta(uuid, func(m domain.DocumentMeta) {
+	chat, err := s.editMeta(uuid, func(m domain.DocumentMeta) {
 		m.SetDisplayName(name)
 		all := m.All()
 		if name != "" {
@@ -295,6 +295,10 @@ func (s *ChatService) Rename(uuid, name string) (*domain.Chat, error) {
 		delete(all, domain.MetaKeyNamedBy)
 		delete(all, domain.MetaKeyDescribed)
 	})
+	if err != nil {
+		return nil, err
+	}
+	return chat, nil
 }
 
 // Delete removes chat uuid's directory and every file in it. It runs apart from

@@ -821,28 +821,31 @@ func (s *InkService) keepDescription(uuid string, seq uint32, d domain.NoteMetad
 	return nil
 }
 
-// Rename gives notebook uuid name, trimmed, by hand, and shows it as
-// keepDescription shows a description: the namer then keeps the note's summary and keywords
-// current and never its name, and the name is sent to the tablet as a description is. A blank name
-// hands naming back to the namer, which names the note when it is next due; meanwhile it is called
-// by its tablet's title. A name longer than MaxNameBytes is ErrNameTooLong; a note that is not
-// Renamable (a diary) is ErrNamedByTablet; a uuid that names no notebook is ErrNoSuchPage.
-func (s *InkService) Rename(uuid, name string) error {
+// Rename gives notebook uuid name, trimmed, by hand, shows it as keepDescription shows a
+// description, and returns the notebook as stored after the write: the namer then keeps the note's
+// summary and keywords current and never its name, and the name is sent to the tablet as a
+// description is. A blank name hands naming back to the namer, which names the note when it is next
+// due; meanwhile it is called by its tablet's title. A name longer than MaxNameBytes is
+// ErrNameTooLong; a note that is not Renamable (a diary) is ErrNamedByTablet; a uuid that names no
+// notebook is ErrNoSuchPage.
+func (s *InkService) Rename(uuid, name string) (domain.Container, error) {
 	name = strings.TrimSpace(name)
 	if len(name) > MaxNameBytes {
-		return fmt.Errorf("%w: %d bytes", ErrNameTooLong, len(name))
+		return nil, fmt.Errorf("%w: %d bytes", ErrNameTooLong, len(name))
 	}
 	nb, err := s.digitalNote(uuid)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !nb.Renamable() {
-		return fmt.Errorf("%w: %s", ErrNamedByTablet, uuid)
+		return nil, fmt.Errorf("%w: %s", ErrNamedByTablet, uuid)
 	}
+	var renamed *domain.Notebook
 	if err := s.writeNoteMeta(uuid, func(nbs *services.NotebookService) (*domain.Notebook, error) {
-		return nbs.Rename(uuid, name)
+		renamed, err = nbs.Rename(uuid, name)
+		return renamed, err
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	s.mu.Lock()
 	namer := s.namer
@@ -851,7 +854,7 @@ func (s *InkService) Rename(uuid, name string) error {
 		namer.undescribed(uuid)
 	}
 	s.metaChanged(uuid)
-	return nil
+	return renamed, nil
 }
 
 // metaChanged shows what the .meta of notebook uuid holds now: every session tab of the note
@@ -997,11 +1000,10 @@ func (s *InkService) Deletion(uuid string) (Deletion, error) {
 	return run.deletion(meta), nil
 }
 
-// Delete removes Sieve's copy of notebook uuid, which NotebookService tells, and closes its
-// tabs. A session holding the note open stops writing it. Nothing remembers the
-// deletion: a note its companion still has is synced again whole at its next listing. A note
-// whose Deletion is DeleteRefused is ErrStillOffered; a uuid that names no notebook is
-// ErrNoSuchPage.
+// Delete removes Sieve's copy of notebook uuid, which NotebookService tells. A session holding the
+// note open stops writing it. Nothing remembers the deletion: a note its companion still has is
+// synced again whole at its next listing. A note whose Deletion is DeleteRefused is
+// ErrStillOffered; a uuid that names no notebook is ErrNoSuchPage.
 func (s *InkService) Delete(uuid string) error {
 	nb, err := s.digitalNote(uuid)
 	if err != nil {
@@ -1021,9 +1023,6 @@ func (s *InkService) Delete(uuid string) error {
 		}
 	} else if err := s.notebooks.Delete(uuid); err != nil {
 		return err
-	}
-	if _, err := s.settings.CloseTabs(func(t domain.Tab) bool { return t.ID == uuid }); err != nil {
-		logger.Error("ink: closing a deleted note's tabs", "err", err.Error())
 	}
 	logger.Info("ink: deleted a note", "container", uuid)
 	return nil

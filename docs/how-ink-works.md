@@ -215,7 +215,8 @@ order, and a page's changes raised by the session re-inspect it.
   log (`link.NewestStart`), the tablet's clock; no record but a stroke carries a time, so an erasure, a
   rename or a template moves nothing.
 - **`InkService.Rename`** is a name given by hand (Rename… on the notebook menus,
-  `POST /api/ink/notes/{uuid}/rename`, `.meta` `note_named_by: hand`). The namer and `NameNow` keep
+  `POST /api/ink/notes/{uuid}/rename`, or the bound `Editor.Rename`, `InkService` being the
+  notebook's `domain.ContainerOwner`; `.meta` `note_named_by: hand`). The namer and `NameNow` keep
   it while describing the rest; it is sent as `META` as the AI's is, its `namedBy` `user` where the AI's is `ai`, every time. A blank one hands naming back.
 - **Who names a note** is read from what its `.meta` holds (`NotebookMeta.NamedBy`): a person when
   `note_named_by` is `hand`; otherwise its tablet when its `type` is `diary`, or its `named-by`
