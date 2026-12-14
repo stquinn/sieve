@@ -80,15 +80,27 @@
         #   second process can reach it as DISPLAY=:99 to send input (xdotool) or take
         #   a screenshot (ImageMagick's import).
         #
+        # The bus daemon and its session config are named by store path, because a
+        # pod has neither dbus-daemon on PATH nor an /etc/dbus-1.
+        #
+        # WebKit's sandbox is OFF: an unprivileged pod cannot create the namespaces
+        # bwrap needs, and WebKit aborts without them. Sieve renders web clips and
+        # pasted HTML, so this launcher is for a throwaway store only and must never
+        # be pointed at a real library; sieve-run keeps the sandbox.
+        #
         # WAYLAND_DISPLAY is unset so the window can never open on a real desktop.
         # The store, the state and the config are the caller's to point somewhere
         # disposable: SIEVE_STORE, XDG_STATE_HOME, XDG_CONFIG_HOME.
         sieveHeadless = pkgs.writeShellScriptBin "sieve-headless" ''
           unset WAYLAND_DISPLAY
-          export GDK_BACKEND=x11 GSK_RENDERER=cairo
+          export GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none
           export WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
+          export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
           exec ${pkgs.xvfb-run}/bin/xvfb-run -n "''${SIEVE_DISPLAY:-99}" -s "-screen 0 1600x1000x24" \
-            ${pkgs.dbus}/bin/dbus-run-session -- ${sieveRun}/bin/sieve-run "$@"
+            ${pkgs.dbus}/bin/dbus-run-session \
+              --dbus-daemon=${pkgs.dbus}/bin/dbus-daemon \
+              --config-file=${pkgs.dbus}/share/dbus-1/session.conf \
+              -- ${sieveRun}/bin/sieve-run "$@"
         '';
 
         # The release number, bumped with each tag (a flake cannot read tags);
