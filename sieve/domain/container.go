@@ -29,6 +29,8 @@ const (
 	// NotebookKind is a notebook's kind, which its content file's kind line also
 	// names.
 	NotebookKind ContainerKind = "digital-note"
+	// TabKindPrompt is the kind of a tab showing a prompt.
+	TabKindPrompt ContainerKind = "prompt"
 )
 
 // ContainerChange is what changed about a container that a change to it is

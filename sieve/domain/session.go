@@ -7,9 +7,6 @@ import (
 	"time"
 )
 
-// TabKindPrompt is the kind of a tab showing a prompt.
-const TabKindPrompt ContainerKind = "prompt"
-
 // Tab represents one open tab in a session.
 type Tab struct {
 	ID string `json:"id"` // UUID (or "prompt:name" for prompts)

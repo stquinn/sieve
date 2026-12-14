@@ -30,11 +30,6 @@ export const ContainerKind = {
     $zero: "",
 
     /**
-     * TabKindPrompt is the kind of a tab showing a prompt.
-     */
-    TabKindPrompt: "prompt",
-
-    /**
      * KindBuffer is a document in the WorkingCopy category.
      */
     KindBuffer: "buffer",
@@ -54,4 +49,9 @@ export const ContainerKind = {
      * names.
      */
     NotebookKind: "digital-note",
+
+    /**
+     * TabKindPrompt is the kind of a tab showing a prompt.
+     */
+    TabKindPrompt: "prompt",
 };
