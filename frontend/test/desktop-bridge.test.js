@@ -2,9 +2,13 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { DesktopBridge } from '../src/static/shell/desktop-bridge.js'
 
-/** A runtime whose every bound method and runtime verb is a spy. */
+/** The event names the generated bindings export. */
+const NAMES = { AppClosing: 'app:closing', AppFilesDropped: 'app:files-dropped' }
+
+/** A runtime whose every bound method and runtime verb is a spy, and whose
+ *  `emit(name, data)` raises an event as the app would. */
 function fakeRuntime() {
-  /** @type {Array<(event: unknown) => void>} */ const closing = []
+  /** @type {Map<string, Array<(event: {data?: any}) => void>>} */ const heard = new Map()
   const app = {
     ClosingAck: vi.fn(() => Promise.resolve()),
     Quit: vi.fn(() => Promise.resolve()),
@@ -20,14 +24,16 @@ function fakeRuntime() {
     ExportAsset: vi.fn(() => Promise.resolve()),
   }
   const events = {
-    On: vi.fn((/** @type {string} */ name, /** @type {(event: unknown) => void} */ cb) => {
-      if (name === DesktopBridge.CLOSING_EVENT) closing.push(cb)
+    On: vi.fn((/** @type {string} */ name, /** @type {(event: {data?: any}) => void} */ cb) => {
+      heard.set(name, [...(heard.get(name) || []), cb])
       return () => {}
     }),
   }
   const browser = { OpenURL: vi.fn(() => Promise.resolve()) }
   const clipboard = { SetText: vi.fn(() => Promise.resolve()) }
-  return { app, events, browser, clipboard, emitClosing: () => closing.forEach((cb) => cb({ name: DesktopBridge.CLOSING_EVENT })) }
+  /** @param {string} name @param {any} [data] */
+  const emit = (name, data) => (heard.get(name) || []).forEach((cb) => cb({ data }))
+  return { app, names: NAMES, events, browser, clipboard, emit }
 }
 
 afterEach(() => { vi.restoreAllMocks() })
@@ -77,19 +83,27 @@ describe('DesktopBridge — the page\'s one way into the desktop app', () => {
     await expect(new DesktopBridge(() => Promise.reject(new Error('404'))).available()).resolves.toBe(false)
   })
 
-  it('calls the closing handler with nothing each time the app emits its closing event', async () => {
+  // Each subscription hears its own event and not the other, as the generated
+  // bindings name them, and hands the handler what the page needs of its data.
+  const SUBSCRIPTIONS = [
+    ['onClosing', NAMES.AppClosing, NAMES.AppFilesDropped, undefined, []],
+    ['onFilesDropped', NAMES.AppFilesDropped, NAMES.AppClosing, { x: 40, y: 50 }, [{ x: 40, y: 50 }]],
+  ]
+
+  it.each(SUBSCRIPTIONS)('%s calls its handler each time the app emits %s', async (subscribe, name, other, data, args) => {
     const rt = fakeRuntime()
     const handler = vi.fn()
-    await expect(new DesktopBridge(() => Promise.resolve(rt)).onClosing(handler)).resolves.toBe(true)
-    rt.emitClosing()
-    rt.emitClosing()
-    expect(handler.mock.calls).toEqual([[], []])
+    await expect(/** @type {any} */ (new DesktopBridge(() => Promise.resolve(rt)))[subscribe](handler)).resolves.toBe(true)
+    rt.emit(other, data)
+    rt.emit(name, data)
+    rt.emit(name, data)
+    expect(handler.mock.calls).toEqual([args, args])
   })
 
-  it('with no desktop app, subscribes to no closing event', async () => {
+  it.each(SUBSCRIPTIONS)('with no desktop app, %s subscribes to nothing', async (subscribe) => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const handler = vi.fn()
-    await expect(new DesktopBridge(() => Promise.reject(new Error('404'))).onClosing(handler)).resolves.toBe(false)
+    await expect(/** @type {any} */ (new DesktopBridge(() => Promise.reject(new Error('404'))))[subscribe](handler)).resolves.toBe(false)
     expect(handler).not.toHaveBeenCalled()
   })
 

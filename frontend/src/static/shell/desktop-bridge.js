@@ -18,28 +18,42 @@
  */
 
 /**
+ * The names of the events the app emits, as the generated bindings export them.
+ * @typedef {object} AppEventNames
+ * @property {string} AppClosing the window was asked to close; no data
+ * @property {string} AppFilesDropped files were dropped on the window; its data is a `FileDrop`
+ */
+
+/**
+ * Where on the page a file drop landed: the point under the pointer, in CSS
+ * pixels relative to the viewport, as a DOM event's `clientX`/`clientY` are.
+ * @typedef {object} FileDrop
+ * @property {number} x
+ * @property {number} y
+ */
+
+/**
  * What the bridge needs of the Wails runtime and the bindings generated over it.
  * @typedef {object} DesktopRuntime
  * @property {AppBindings} app
- * @property {{On: (name: string, callback: (event: unknown) => void) => () => void}} events
+ * @property {AppEventNames} names
+ * @property {{On: (name: string, callback: (event: {data?: any}) => void) => () => void}} events
  * @property {{OpenURL: (url: string) => Promise<void>}} browser
  * @property {{SetText: (text: string) => Promise<void>}} clipboard
  */
 
 /**
  * The page's one way into the desktop app hosting it: the bound App service's
- * methods, the app's closing event, the system browser and the system clipboard.
- * No other file touches the Wails runtime.
+ * methods, the app's events, the system browser and the system clipboard. No
+ * other file touches the Wails runtime.
  *
  * The runtime is loaded on first use, not at construction, and once. A page
  * served by anything but the desktop app has none: every bound method then
- * rejects with `DesktopBridge.Unavailable`, `onClosing` subscribes to nothing,
- * and `openURL` and `copyText` fall back to the browser's own.
+ * rejects with `DesktopBridge.Unavailable`, `onClosing` and `onFilesDropped`
+ * subscribe to nothing, and `openURL` and `copyText` fall back to the browser's
+ * own.
  */
 export class DesktopBridge {
-  /** The event the app emits, with no data, when its window is asked to close. */
-  static CLOSING_EVENT = 'app:closing'
-
   /** The rejection of a bound method called where there is no desktop app. */
   static Unavailable = class extends Error {
     constructor() { super('no desktop runtime: the page is not hosted by the desktop app') }
@@ -58,11 +72,12 @@ export class DesktopBridge {
 
   /** @returns {Promise<DesktopRuntime>} */
   static async #wails() {
-    const [runtime, bindings] = await Promise.all([
+    const [runtime, bindings, names] = await Promise.all([
       import('@wailsio/runtime'),
       import('../generated/bindings/sieve/index.js'),
+      import('../generated/bindings/events/index.js'),
     ])
-    return { app: bindings.App, events: runtime.Events, browser: runtime.Browser, clipboard: runtime.Clipboard }
+    return { app: bindings.App, names: names, events: runtime.Events, browser: runtime.Browser, clipboard: runtime.Clipboard }
   }
 
   /** @returns {Promise<DesktopRuntime|null>} */
@@ -101,7 +116,22 @@ export class DesktopBridge {
   async onClosing(handler) {
     const runtime = await this.#resolve()
     if (!runtime) return false
-    runtime.events.On(DesktopBridge.CLOSING_EVENT, () => handler())
+    runtime.events.On(runtime.names.AppClosing, () => handler())
+    return true
+  }
+
+  /**
+   * Calls `handler` with the point each file drop on the app's window landed at.
+   * The app holds the dropped files for a `native-drop` paste to take; the page
+   * places them there.
+   * @param {(at: FileDrop) => void} handler
+   * @returns {Promise<boolean>} whether there is an app to hear it from, and so
+   *   whether a file dropped on the page reaches it this way
+   */
+  async onFilesDropped(handler) {
+    const runtime = await this.#resolve()
+    if (!runtime) return false
+    runtime.events.On(runtime.names.AppFilesDropped, (event) => handler({ x: event.data.x, y: event.data.y }))
     return true
   }
 

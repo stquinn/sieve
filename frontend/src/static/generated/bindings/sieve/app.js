@@ -83,6 +83,8 @@ export function PickDirectory() {
 }
 
 /**
+ * Quit ends the application, once, whoever asks first: it writes every edit
+ * the editors hold, then quits.
  * @returns {$CancellablePromise<void>}
  */
 export function Quit() {

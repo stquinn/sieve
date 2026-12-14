@@ -199,6 +199,12 @@ export class AbstractSurface {
    *  @returns {Promise<'block'|'content'|'none'>} */
   pasteEntries(entries) { return Promise.resolve('none') }
 
+  /** Places the files the desktop app holds from a file drop, at the point the
+   *  drop landed. The base has no document to place them in.
+   *  @param {number} x @param {number} y the point, as a DOM event's clientX and clientY
+   *  @returns {boolean} whether the drop was placed */
+  placeFileDrop(x, y) { return false }
+
   /**
    * The surface's content as ONE flat string, its text blocks joined by
    * newlines. It exists so a consumer outside the editor — a chip row pairing

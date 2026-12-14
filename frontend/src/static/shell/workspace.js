@@ -159,6 +159,10 @@ export class SieveWorkspace {
   /** @type {DesktopBridge} the page's one way into the desktop app hosting it */
   #desktop
 
+  /** @type {boolean} whether the desktop app tells this page of a file drop
+   *  (`onFilesDropped`), so an editor places one only when told */
+  #nativeFileDrops = false
+
   /** @type {MacroCatalog} what this host offers a `{` picker: the block kinds,
    *  plus the URL verbs it owns the dialogs for. Built ONCE — a surface composes
    *  its own presets onto a read of it, and registers nothing. */
@@ -582,6 +586,7 @@ export class SieveWorkspace {
         macroCatalog: this.#macroCatalog,
         codeFormattingService: this.#codeFormattingService,
         inkPages: this.#inkConnections,
+        fileDropsArriveNatively: () => this.#nativeFileDrops,
         viewState: tab.viewState,
         focusComposer: () => this.#askPanel?.focusComposer(),
       }, options)))
@@ -890,6 +895,11 @@ export class SieveWorkspace {
     const markAll = () => { for (const uuid of this.#tabLabels.shown()) this.#markEdited(uuid) }
     document.addEventListener('htmx:afterSettle', markAll)
     document.addEventListener('htmx:oobAfterSwap', markAll)
+
+    // A file dropped on the page is told by the desktop app, not by the DOM:
+    // the active editor places it where it landed.
+    this.#desktop.onFilesDropped((at) => { this.activeBlockEditor()?.placeFileDrop(at.x, at.y) })
+      .then((hosted) => { this.#nativeFileDrops = hosted })
 
     // Capture phase is load-bearing: it must win before link handlers.
     document.addEventListener('click', (e) => {

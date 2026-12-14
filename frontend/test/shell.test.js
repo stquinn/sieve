@@ -3549,9 +3549,10 @@ describe('SieveWorkspace.copyDocumentAs', () => {
 })
 
 describe('SieveWorkspace block verbs — addressed to the active BLOCK editor', () => {
-  /** A workspace whose active tab holds `ed` over a channel-less mount. */
-  function activeWith(ed) {
-    const w = new SieveWorkspace()
+  /** A workspace whose active tab holds `ed` over a channel-less mount.
+   *  @param {any} ed @param {any} [desktop] */
+  function activeWith(ed, desktop) {
+    const w = new SieveWorkspace(undefined, desktop)
     const tab = w.openTab(ed.uuid)
     const mount = hostMount(ed.uuid)
     tab.attachMount(mount)
@@ -3599,6 +3600,20 @@ describe('SieveWorkspace block verbs — addressed to the active BLOCK editor', 
       kind: 'smart',
       entries: [{ mimeType: 'image/png', content: 'data:image/png;base64,AA', context: { filename: 'a.png' } }],
     })
+    ed.destroy()
+  })
+
+  it.each([
+    ['a note', () => makeNote('n'), [[40, 50]]],
+    ['a prompt', () => new PromptEditor('prompt:p', { provider: wholeContentProvider() }), []],
+  ])('a file drop the desktop app tells of is placed by the active block editor, at its point: %s', (_label, make, placed) => {
+    /** @type {(at: {x: number, y: number}) => void} */ let tell = () => {}
+    const desktop = { onFilesDropped: vi.fn((h) => { tell = h; return Promise.resolve(true) }) }
+    const ed = make()
+    const place = vi.spyOn(ed, 'placeFileDrop').mockReturnValue(true)
+    activeWith(ed, desktop).w.bootEditorLifecycle()
+    tell({ x: 40, y: 50 })
+    expect(place.mock.calls).toEqual(placed)
     ed.destroy()
   })
 

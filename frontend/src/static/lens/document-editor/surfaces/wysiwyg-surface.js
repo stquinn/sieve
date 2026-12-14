@@ -1634,6 +1634,11 @@ export class WysiwygSurface extends AbstractSurface {
    * `DataTransfer` produces bytes. So this owns the GESTURE and the PLACEMENT
    * only, and hands the uri-list to Go, which does the reading.
    *
+   * A drop carrying files, where the host delivers file drops itself
+   * (`fileDropsArriveNatively`), is claimed and placed by `placeFileDrop`
+   * instead: the desktop app tells the page of every file drop it caught, and
+   * some platforms deliver this DOM drop as well.
+   *
    * Everything else is left to ProseMirror.
    * @param {DragEvent} event
    * @returns {boolean} true when handled (native drop suppressed)
@@ -1651,17 +1656,11 @@ export class WysiwygSurface extends AbstractSurface {
     // OS-level catch (Wails OnFileDrop) feeds the native drop bucket.
     if (moved || this.#editorPane.view.dragging) return false
 
-    const coords = this.#editorPane.view.posAtCoords({ left: event.clientX, top: event.clientY })
-    const insertPos = coords ? coords.pos : this.#editorPane.state.selection.to
-    // PEEK, never an eager consume: a drag the bucket cannot answer still resolves
-    // `none`, and the caret's empty paragraph must survive that.
-    const peek = this.#host.peekInsertAnchorAt(insertPos)
-
     // Claim the drop BEFORE the round trip. Without this PM inserts the `file:///…`
     // path as text.
     event.preventDefault()
+    if (this.#host.fileDropsArriveNatively && Array.from(event.dataTransfer.types || []).includes('Files')) return true
 
-    const provider = this.#pasteProvider()
     // The frame means "there was a drop at this position — take it from the
     // native drop bucket", plus whatever text the page could read as a HINT: some
     // source apps never offer a file URI at any layer. Go consults the hint ONLY
@@ -1677,10 +1676,42 @@ export class WysiwygSurface extends AbstractSurface {
       const text = slice.content.textBetween(0, slice.content.size, '\n', '\n').trim()
       if (text) hint.push({ mimeType: 'text/plain', content: text })
     }
-    provider.paste({ kind: 'native-drop', entries: hint }, peek.afterBlockId)
+    this.#placeDrop(event.clientX, event.clientY, hint)
+    return true
+  }
+
+  /**
+   * Places the files the desktop app holds from a file drop at the point
+   * (`x`, `y`) it landed, as the page's own drop places one, and takes the drop
+   * cursor down: the page is told of this drop instead of receiving it, so
+   * nothing else ends the drag.
+   * @override
+   * @param {number} x @param {number} y
+   * @returns {boolean} whether the drop was placed
+   */
+  placeFileDrop(x, y) {
+    if (!this.#editorPane || !this.#pasteProvider()) return false
+    this.#editorPane.view.dom.dispatchEvent(new Event('dragend'))
+    this.#placeDrop(x, y, [])
+    return true
+  }
+
+  /**
+   * Sends a `native-drop` paste for a drop at the point (`x`, `y`): "take what
+   * the native drop bucket holds, else make what you can of `hint`, and place
+   * it here". The insert anchor is PEEKED, never consumed eagerly: a drag the
+   * bucket cannot answer resolves `none`, and the caret's empty paragraph must
+   * survive that.
+   * @param {number} x @param {number} y the point, as a DOM event's clientX and clientY
+   * @param {import('../../../contract/container-provider.js').ContentEntry[]} hint
+   */
+  #placeDrop(x, y, hint) {
+    const coords = this.#editorPane.view.posAtCoords({ left: x, top: y })
+    const insertPos = coords ? coords.pos : this.#editorPane.state.selection.to
+    const peek = this.#host.peekInsertAnchorAt(insertPos)
+    this.#pasteProvider().paste({ kind: 'native-drop', entries: hint }, peek.afterBlockId)
       .then((decision) => this.#applyPasteResult(decision, { anchor: peek.anchor, at: insertPos }))
       .catch((err) => { console.error('[wysiwyg-surface] native file drop failed', err) })
-    return true
   }
 
   /**

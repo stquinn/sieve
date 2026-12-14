@@ -2,36 +2,59 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	goruntime "runtime"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"sieve/sieve/services"
+	"sieve/store"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // A native dialog can't run headless, so the one unit-testable contract of the
 // verbs that open one is their guard: before the App is attached to the Wails
-// application they error rather than call into a nil application.
-func TestDirectoryVerbs_RequireAttachedApp(t *testing.T) {
+// application they error rather than call into a nil application. ExportAsset
+// opens its dialog only for an asset it has found, so it is asked for one the
+// store holds.
+func TestDialogVerbs_RequireAttachedApp(t *testing.T) {
+	const held = "sieve://0198c1a0-0001-7000-8000-000000000001/report.pdf"
 	verbs := []struct {
 		name string
-		call func(*App) (string, error)
+		call func(*App) error
 	}{
-		{"PickDirectory", (*App).PickDirectory},
-		{"SelectVault", (*App).SelectVault},
-		{"CreateVault", (*App).CreateVault},
+		{"PickDirectory", func(a *App) error { _, err := a.PickDirectory(); return err }},
+		{"SelectVault", func(a *App) error { _, err := a.SelectVault(); return err }},
+		{"CreateVault", func(a *App) error { _, err := a.CreateVault(); return err }},
+		{"ExportAsset", func(a *App) error { return a.ExportAsset(held) }},
 	}
 	for _, v := range verbs {
 		t.Run(v.name, func(t *testing.T) {
-			if _, err := v.call(&App{}); !errors.Is(err, errNotAttached) {
+			app := &App{Assets: services.NewAssetService(anyAsset{}, "")}
+			if err := v.call(app); !errors.Is(err, errNotAttached) {
 				t.Errorf("%s on an unattached App = %v, want errNotAttached", v.name, err)
 			}
 		})
 	}
 }
+
+// anyAsset is a store that holds every asset asked of it, and nothing else.
+type anyAsset struct{ store.Store }
+
+func (anyAsset) LoadByUUID(string) (store.Storable, error) { return heldAsset{}, nil }
+func (anyAsset) LoadAsset(store.Category, string, string) (store.AssetStorable, error) {
+	return heldAsset{}, nil
+}
+
+// heldAsset is the asset anyAsset holds, and the container it holds it in.
+type heldAsset struct{ store.AssetStorable }
+
+func (heldAsset) Category() store.Category { return store.Category{} }
 
 // OpenAsset, RevealAsset and ExportAsset hand a file to the desktop or save dialog
 // only once it has found it as an asset; every address that cannot name one is
@@ -62,6 +85,63 @@ func TestOpenAsset_RefusesWhatIsNotAnAsset(t *testing.T) {
 			})
 		}
 	}
+}
+
+// While Quit is writing what the editors hold, every other request to close the
+// main window or quit is refused, so nothing ends the process mid-write. Once
+// the write has finished each goes through, Quit has asked the application to
+// quit once, and the process is ended exitGrace later if the application has
+// not ended it.
+func TestQuit_RefusesEveryCloseUntilTheFlushHasFinished(t *testing.T) {
+	requests := []struct {
+		name    string
+		through func(*App) bool
+	}{
+		{"a close of the window", func(a *App) bool {
+			e := application.NewWindowEvent()
+			a.windowClosing(e)
+			return !e.IsCancelled()
+		}},
+		{"a quit", (*App).quitRequested},
+	}
+	synctest.Test(t, func(t *testing.T) {
+		flushing := make(chan struct{})
+		var quits, kills atomic.Int32
+		a := &App{exit: &appExit{
+			settle: func() { <-flushing },
+			quit:   func() { quits.Add(1) },
+			kill:   func() { kills.Add(1) },
+		}}
+
+		go a.Quit()
+		synctest.Wait()
+		a.Quit()
+		for _, r := range requests {
+			if r.through(a) {
+				t.Errorf("%s went through while the flush was running", r.name)
+			}
+		}
+		if quits.Load() != 0 {
+			t.Fatalf("the application was asked to quit %d times before the flush finished", quits.Load())
+		}
+
+		close(flushing)
+		synctest.Wait()
+		for _, r := range requests {
+			if !r.through(a) {
+				t.Errorf("%s was refused after the flush finished", r.name)
+			}
+		}
+		if quits.Load() != 1 {
+			t.Errorf("the application was asked to quit %d times, want once", quits.Load())
+		}
+
+		time.Sleep(exitGrace)
+		synctest.Wait()
+		if kills.Load() != 1 {
+			t.Errorf("the process was ended %d times after exitGrace, want once", kills.Load())
+		}
+	})
 }
 
 // tier is where the keyboard-shortcut taxonomy puts a chord. See
@@ -136,31 +216,32 @@ func (noRecents) AddRecent(services.Library) {}
 func (noRecents) LastUsed() string           { return "" }
 func (noRecents) SetLastUsed(string)         {}
 
-// chord is a bound accelerator read back from the platform spelling Wails
-// gives it ("Alt+Ctrl+S", "Cmd+Option+S", "SHIFT+F3"): which of the taxonomy's
-// modifiers it holds, and its key.
+// chord is an accelerator as buildMenu declared it, in the taxonomy's notation
+// ("Mod+Alt+S", "Shift+F3"): which of the taxonomy's modifiers it holds, and its
+// key.
 type chord struct {
 	mod, shift, alt bool
 	key             string
 }
 
-// readChord parses an accelerator as MenuItem.GetAccelerator spells it. Ctrl
-// and Cmd both read as Mod: buildMenu binds the platform command key only
-// through CmdOrCtrl.
-func readChord(accel string) chord {
-	parts := strings.Split(accel, "+")
+// readChord parses a declared accelerator. Mod, Shift and Alt are the only
+// modifiers the taxonomy has; any other is an error.
+func readChord(declared string) (chord, error) {
+	parts := strings.Split(declared, "+")
 	c := chord{key: parts[len(parts)-1]}
 	for _, m := range parts[:len(parts)-1] {
 		switch m {
-		case "Ctrl", "Cmd":
+		case "Mod":
 			c.mod = true
 		case "Shift":
 			c.shift = true
-		case "Alt", "Option":
+		case "Alt":
 			c.alt = true
+		default:
+			return chord{}, fmt.Errorf("%q has the modifier %q, which is not Mod, Shift or Alt", declared, m)
 		}
 	}
-	return c
+	return c, nil
 }
 
 // printable reports whether the chord's key types a character.
@@ -202,8 +283,10 @@ func walkMenu(m *application.Menu, into *[]*application.MenuItem) {
 }
 
 // The native menu is the single owner of every app-level chord, so its
-// accelerator set IS the taxonomy's surface. This walks it and holds it to the
-// four rules: every chord is listed, every listed chord is in the tier its class
+// accelerator set IS the taxonomy's surface. This walks it and holds what each
+// item declared through bindChord to the taxonomy's modifiers (Mod, Shift, Alt;
+// Wails spells Mod and Ctrl alike, so the bound accelerator cannot tell them
+// apart) and to its four rules: every chord is listed, every listed chord is in the tier its class
 // requires, no chord is bound twice, and nothing that types a character is bound
 // without Mod — the last is what keeps the bare-Shift, bare-Alt and Shift+Alt
 // patterns out of the app, since binding one of those removes that keystroke
@@ -224,7 +307,16 @@ func TestBuildMenu_ChordTaxonomy(t *testing.T) {
 
 	seen := map[string]string{} // chord → the menu item that took it first
 	for _, item := range bound {
-		c := readChord(item.GetAccelerator())
+		declared, ok := app.chords[item]
+		if !ok {
+			t.Errorf("%q binds %s without declaring it through bindChord", item.Label(), item.GetAccelerator())
+			continue
+		}
+		c, err := readChord(declared)
+		if err != nil {
+			t.Errorf("%q: %v", item.Label(), err)
+			continue
+		}
 		name := c.String()
 
 		if first, dup := seen[name]; dup {
