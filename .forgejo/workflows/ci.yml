@@ -71,7 +71,7 @@ jobs:
         run: nix develop -c go test -race ./sieve/... ./requesthandlers/... ./store/...
 
   build-go:
-    name: Go Build (Wails / GTK4)
+    name: Go Build (Wails / GTK)
     runs-on: docker
     container:
       image: registry-mirror.image-repository.svc.cluster.local:5002/stephen/sieve-ci:latest
