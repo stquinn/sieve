@@ -88,6 +88,13 @@
           gsettings-desktop-schemas
         ];
 
+        # The stack Wails v3 builds against on Linux. In the devShell only: the
+        # package above still builds v2 against linuxLibs.
+        wails3Libs = with pkgs; [
+          gtk4
+          webkitgtk_6_0
+        ];
+
         # The release number, bumped with each tag (a flake cannot read tags);
         # the commit is appended so a Nix-built binary states what it was built from.
         sieveVersion = "0.44.0";
@@ -147,6 +154,8 @@
         devShells.default = pkgs.mkShell {
           # On macOS, don't inherit dependencies from the Linux-specific sieve derivation
           inputsFrom = lib.optionals isLinux [ sieve ];
+
+          buildInputs = lib.optionals isLinux wails3Libs;
 
           # On Linux, ship the -tags webkit2_41 wrapper instead of the bare CLI so
           # `wails dev`/`build` target the 4.1 ABI. On macOS use the CLI unwrapped
