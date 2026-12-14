@@ -248,13 +248,16 @@ func (a *App) filesDropped(e *application.WindowEvent) {
 	a.app.Load().Event.Emit(filesDroppedEvent, FileDrop{X: at.X, Y: at.Y})
 }
 
-// secondInstanceLaunched brings the main window to the front when a second
-// launch hands over to this one.
+// secondInstanceLaunched asks for the main window to come to the front when a
+// second launch hands over to this one. On Wayland the compositor grants that
+// only to a request carrying an activation token, which this one does not, so
+// there the window is marked as wanting attention and stays where it is.
 func (a *App) secondInstanceLaunched(application.SecondInstanceData) {
 	window := a.window.Load()
 	if window == nil {
 		return
 	}
+	logger.Info("second instance launched: presenting the main window")
 	window.UnMinimise()
 	window.Show()
 	window.Focus()
