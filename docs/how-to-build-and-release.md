@@ -164,6 +164,9 @@ CI job enters the shell with no network.
   process reaches the window as `DISPLAY=:99`: `xdotool` sends input and `import -window root
   shot.png` takes a screenshot; both are in the devShell. Point `SIEVE_STORE`, `XDG_STATE_HOME`
   and `XDG_CONFIG_HOME` somewhere disposable first.
+- `sieve-headless` runs WebKit **without its sandbox** (an unprivileged pod cannot create the
+  namespaces it needs). Sieve renders web clips and pasted HTML, so it is for a throwaway store
+  only: never point it at a real library. `sieve-run` keeps the sandbox.
 - `ci.yml` is deliberately NOT `--offline`: a commit that changes the flake runs once against the
   previous image, Nix fetches the difference, and the next run is warm once publish has moved
   `latest`. The publish probe is where `--offline` is enforced.
