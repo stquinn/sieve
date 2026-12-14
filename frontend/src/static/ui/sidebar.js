@@ -3,9 +3,9 @@
   var draggedParentId = null;
 
   window.sieveShowInFiles = function(id) {
-    if (window.go && window.go.main && window.go.main.App && window.go.main.App.ShowInFilesByID) {
-      window.go.main.App.ShowInFilesByID(id);
-    }
+    window.sieveWorkspace.desktop.showInFiles(id).catch(function(e) {
+      console.error('[sieve] ShowInFiles failed', e);
+    });
   };
 
   document.addEventListener('dragstart', function(e) {

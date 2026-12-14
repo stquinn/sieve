@@ -15,10 +15,16 @@
     <link rel="stylesheet" href="/ui/static/editor.css">
     <link rel="stylesheet" href="/ui/static/shell.css">
     <link rel="stylesheet" href="/ui/static/settings.css">
+    <!-- The Wails runtime, served by the desktop app. Loading it is what lets the
+         app run script in the page and hear from it. The page calls into the app
+         only through shell/desktop-bridge.js, which (with the bindings generated
+         under generated/bindings/) imports the specifier mapped here. -->
+    <script type="importmap">{"imports": {"@wailsio/runtime": "/wails/runtime.js"}}</script>
+    <script type="module" src="/wails/runtime.js"></script>
 </head>
 <body>
     {{if .StoreRoot}}
-    <div id="app-root" class="theme-{{.ThemeName}}" style="--sidebar-w: {{.SidebarWidth}}px; --meta-w: {{.MetaWidth}}px; --prompts-h: {{.PromptsHeight}}px; --ask-panel-h: {{.AskPanelHeight}}px; --wails-drop-target: drop;">
+    <div id="app-root" class="theme-{{.ThemeName}}" style="--sidebar-w: {{.SidebarWidth}}px; --meta-w: {{.MetaWidth}}px; --prompts-h: {{.PromptsHeight}}px; --ask-panel-h: {{.AskPanelHeight}}px;">
         {{template "session_layout.html" .}}
         <div id="sidebar-wrapper">
             <div id="htmx-sidebar" class="sidebar" hx-get="/ui/views/sidebar" hx-trigger="load, sieve:invalidate-folders from:document, sieve:container-updated[(detail.kind=='note'||detail.kind=='buffer')&&(detail.change=='meta'||detail.change=='location')] from:document, sieve:container-deleted[detail.kind=='note'||detail.kind=='buffer'] from:document, notes:changed from:body"></div>
@@ -98,7 +104,7 @@
                      is naturally constrained to editor width (meta panel excluded) -->
                 <div id="editor-col" style="flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0;">
                     <div id="htmx-editor" class="editor-wrapper" style="flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column;">
-                        <div id="tiptap-mount" class="editor-panel" data-uuid="{{.ActiveUUID}}" data-mode="{{.ActiveMode}}" data-kind="{{.ActiveKind}}" style="flex: 1; min-height: 0; display: flex; flex-direction: column;"></div>
+                        <div id="tiptap-mount" class="editor-panel" data-file-drop-target data-uuid="{{.ActiveUUID}}" data-mode="{{.ActiveMode}}" data-kind="{{.ActiveKind}}" style="flex: 1; min-height: 0; display: flex; flex-direction: column;"></div>
                     </div>
 
                     <!-- Ask AI panel — persistent, resizable, at the bottom of the editor column.
@@ -178,15 +184,7 @@
     <script>
         window.sieveSelectVault = async function() {
             try {
-                const path = await window.go.main.App.SelectVault();
-                if (path) window.location.reload();
-            } catch (e) {
-                console.error(e);
-            }
-        };
-        window.sieveCreateVault = async function() {
-            try {
-                const path = await window.go.main.App.CreateVault();
+                const path = await window.sieveWorkspace.desktop.selectVault();
                 if (path) window.location.reload();
             } catch (e) {
                 console.error(e);
@@ -196,7 +194,7 @@
             const path = document.getElementById('manual-path').value;
             if (path) {
                 try {
-                    await window.go.main.App.InitVault(path);
+                    await window.sieveWorkspace.desktop.initVault(path);
                     window.location.reload();
                 } catch (e) {
                     alert(e);
@@ -500,7 +498,7 @@
       ]);
 
       // 2. Reinitialise editor for the new library's active document.
-      var newUUID = await window.go.main.App.GetActiveUUID();
+      var newUUID = await window.sieveWorkspace.desktop.activeUUID();
       var mount = document.getElementById('tiptap-mount');
       if (mount) {
         if (newUUID) {
@@ -555,7 +553,7 @@
       var overlay = document.getElementById('pending-close-overlay');
       await sieveWaitAndFlush();
       try {
-        var result = await window.go.main.App.SwitchLibrary(path);
+        var result = await window.sieveWorkspace.desktop.switchLibrary(path);
         if (result) await sieveApplyLibrarySwitch();
       } catch (e) {
         console.error('[sieve] SwitchLibrary failed', e);
@@ -569,12 +567,21 @@
       var overlay = document.getElementById('pending-close-overlay');
       await sieveWaitAndFlush();
       try {
-        var path = await window.go.main.App.SelectVault();
+        var path = await window.sieveWorkspace.desktop.selectVault();
         if (path) await sieveApplyLibrarySwitch();
       } catch (e) {
         console.error('[sieve] SelectVault failed', e);
       } finally {
         if (overlay) overlay.style.display = 'none';
+      }
+    };
+
+    window.sieveCreateLibrary = async function() {
+      try {
+        var path = await window.sieveWorkspace.desktop.createVault();
+        if (path) location.reload();
+      } catch (e) {
+        console.error('[sieve] CreateVault failed', e);
       }
     };
 
@@ -657,29 +664,28 @@
         document.addEventListener('dragover', function(e) { e.preventDefault(); });
         document.addEventListener('drop', function(e) { e.preventDefault(); });
 
-        if (window.runtime && window.runtime.EventsOn) {
-            window.runtime.EventsOn('app:closing', function() {
-                console.log('[stash] App closing, vetoed natively to allow flush.');
-                // Liveness ack FIRST: tells Go's close watchdog a real app page
-                // owns the shutdown (it may wait on jobs below as long as it
-                // likes). A navigated-away page cannot make this call, which is
-                // exactly when the watchdog should force the close instead.
-                window.go?.main?.App?.ClosingAck?.();
-                window.sieveWorkspace?.flushSave();
-                
-                function checkAndQuit() {
-                    if (window.__sieveActiveJobs > 0) {
-                        console.log('[stash] Waiting for AI jobs to finish...');
-                        var overlay = document.getElementById('pending-close-overlay');
-                        if (overlay) overlay.style.display = 'flex';
-                        setTimeout(checkAndQuit, 500);
-                    } else {
-                        setTimeout(function() { window.go.main.App.Quit(); }, 300);
-                    }
+        var desktop = window.sieveWorkspace?.desktop;
+        desktop?.onClosing(function() {
+            console.log('[stash] App closing, vetoed natively to allow flush.');
+            // Liveness ack FIRST: tells Go's close watchdog a real app page
+            // owns the shutdown (it may wait on jobs below as long as it
+            // likes). A navigated-away page cannot make this call, which is
+            // exactly when the watchdog should force the close instead.
+            desktop.closingAck();
+            window.sieveWorkspace?.flushSave();
+
+            function checkAndQuit() {
+                if (window.__sieveActiveJobs > 0) {
+                    console.log('[stash] Waiting for AI jobs to finish...');
+                    var overlay = document.getElementById('pending-close-overlay');
+                    if (overlay) overlay.style.display = 'flex';
+                    setTimeout(checkAndQuit, 500);
+                } else {
+                    setTimeout(function() { desktop.quit(); }, 300);
                 }
-                checkAndQuit();
-            });
-        }
+            }
+            checkAndQuit();
+        });
     });
     </script>
 </body>

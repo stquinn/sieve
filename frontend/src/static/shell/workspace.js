@@ -44,6 +44,7 @@ import { SidebarView } from './sidebar-view.js'
 import { AssetPlacement } from './asset-placement.js'
 import { WorkspaceToolbar } from './workspace-toolbar.js'
 import { TabLabels } from './tab-labels.js'
+import { DesktopBridge } from './desktop-bridge.js'
 
 /** A document: a block tree that also projects itself as text. */
 const DOCUMENT_MOUNTING = Object.freeze({ lens: NoteEditor, provider: BlockProviderAdapter, channel: true, document: true })
@@ -155,6 +156,9 @@ export class SieveWorkspace {
   /** @type {WorkspaceToolbar} the toolbar, showing the active tab's lens's answer */
   #toolbar
 
+  /** @type {DesktopBridge} the page's one way into the desktop app hosting it */
+  #desktop
+
   /** @type {MacroCatalog} what this host offers a `{` picker: the block kinds,
    *  plus the URL verbs it owns the dialogs for. Built ONCE — a surface composes
    *  its own presets onto a read of it, and registers nothing. */
@@ -163,8 +167,10 @@ export class SieveWorkspace {
   /**
    * @param {import('../container/container-transport.js').ContainerTransportOptions} [serviceOptions]
    *   the ContainerTransport test seams (socketFactory / wsUrlFor). EMPTY in prod.
+   * @param {DesktopBridge} [desktop] the desktop app's verbs
    */
-  constructor(serviceOptions) {
+  constructor(serviceOptions, desktop = new DesktopBridge()) {
+    this.#desktop = desktop
     this.#blockService = new ContainerTransport(serviceOptions)
     this.#documentService = new DocumentService(this.#blockService)
     this.#feed = new ContainerModelFeed(this.#documentService)
@@ -188,6 +194,9 @@ export class SieveWorkspace {
   }
 
   get documentService() { return this.#documentService }
+
+  /** @returns {DesktopBridge} the desktop app's verbs, for the page's scripts that are not modules */
+  get desktop() { return this.#desktop }
 
   get workspaceService() { return this.#workspaceService }
 
@@ -328,10 +337,9 @@ export class SieveWorkspace {
    * @returns {Promise<boolean>} whether the desktop was asked to open it
    */
   async openFile(uri) {
-    const app = /** @type {any} */ (window).go?.main?.App
-    if (!uri || !app || typeof app.OpenAsset !== 'function') return false
+    if (!uri) return false
     try {
-      await app.OpenAsset(uri)
+      await this.#desktop.openAsset(uri)
       return true
     } catch (err) {
       console.warn('[workspace] file opens nothing:', uri, err)
@@ -346,10 +354,9 @@ export class SieveWorkspace {
    * @returns {Promise<boolean>}
    */
   async revealFile(uri) {
-    const app = /** @type {any} */ (window).go?.main?.App
-    if (!uri || !app || typeof app.RevealAsset !== 'function') return false
+    if (!uri) return false
     try {
-      await app.RevealAsset(uri)
+      await this.#desktop.revealAsset(uri)
       return true
     } catch (err) {
       console.warn('[workspace] file reveals nothing:', uri, err)
@@ -363,10 +370,9 @@ export class SieveWorkspace {
    * @returns {Promise<boolean>}
    */
   async exportFile(uri) {
-    const app = /** @type {any} */ (window).go?.main?.App
-    if (!uri || !app || typeof app.ExportAsset !== 'function') return false
+    if (!uri) return false
     try {
-      await app.ExportAsset(uri)
+      await this.#desktop.exportAsset(uri)
       return true
     } catch (err) {
       console.warn('[workspace] file exports nothing:', uri, err)
@@ -783,6 +789,7 @@ export class SieveWorkspace {
    *  saying the reader quoted, which the Ask panel puts into its draft.
    *
    *  `open-file` hands its `uri` to `openFile`.
+   *  `open-url` hands its `uri` to the system browser.
    *  `open-container` names what to open by EITHER `uri`, an address the lens
    *  was handed, which `openAddress` resolves, OR `uuid`, a container the lens
    *  was handed, which `open` opens; an address is taken when both are given.
@@ -796,6 +803,8 @@ export class SieveWorkspace {
       else if (event.uuid) this.open(event.uuid)
     } else if (event.type === SurfaceIntent.OPEN_FILE) {
       if (event.uri) this.openFile(event.uri)
+    } else if (event.type === SurfaceIntent.OPEN_URL) {
+      if (event.uri) this.#desktop.openURL(event.uri)
     } else if (event.type === SurfaceIntent.QUOTE) {
       const tab = this.#activeTab
       if (tab) this.#askPanel?.insertQuote(tab.uuid, event.blockId || '', event.text || '')
@@ -889,11 +898,7 @@ export class SieveWorkspace {
         if (a && a.href && a.href.match(/^https?:\/\//)) {
           e.preventDefault()
           e.stopPropagation()
-          if (window.runtime && window.runtime.BrowserOpenURL) {
-            window.runtime.BrowserOpenURL(a.href)
-          } else {
-            window.open(a.href, '_blank')
-          }
+          this.#desktop.openURL(a.href)
         }
       }
     }, true)
@@ -960,10 +965,9 @@ export class SieveWorkspace {
    * not any lens's projection. The flush first is what includes what the user just
    * typed.
    *
-   * A native menu click carries no DOM gesture and steals focus, so WebKit rejects
-   * navigator.clipboard — the Wails pasteboard is primary, the browser API is the
-   * non-Wails dev fallback. A tab whose kind is mounted as no document has nothing
-   * to export, and nothing is asked or shown.
+   * The menu that asks for it is native, so the copy goes through the desktop
+   * app's clipboard (DesktopBridge.copyText). A tab whose kind is mounted as no
+   * document has nothing to export, and nothing is asked or shown.
    * @param {'markdown'|'confluence'|'confluence-cloud'} format the export format word Go renders
    * @returns {Promise<void>}
    */
@@ -975,9 +979,7 @@ export class SieveWorkspace {
       .then(() => mount.exportAs(format))
       .then((text) => {
         if (text == null) return
-        const rt = /** @type {any} */ (window).runtime
-        if (rt && rt.ClipboardSetText) return rt.ClipboardSetText(text)
-        return navigator.clipboard.writeText(text)
+        return this.#desktop.copyText(text)
       })
       .catch((err) => { console.warn(`export (${format}) copy failed`, err) })
   }

@@ -513,8 +513,7 @@ func (a *App) buildMenu() *application.Menu {
 	file.Add("Open Library…").SetAccelerator("CmdOrCtrl+Shift+O").OnClick(js("window.sieveSelectLibrary()"))
 	a.recentMenu = file.AddSubmenu("Open Recent")
 	a.fillRecent()
-	file.Add("Create New Library…").OnClick(
-		js("window.go.main.App.CreateVault().then(function(p){ if(p) location.reload() })"))
+	file.Add("Create New Library…").OnClick(js("window.sieveCreateLibrary()"))
 	//this shuld be Preferences in App menu
 	file.AddSeparator()
 	settingsLabel := "Settings"
