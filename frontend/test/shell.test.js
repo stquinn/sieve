@@ -3496,17 +3496,18 @@ describe('SieveWorkspace chrome delegation (P2.C transitional; P4.C/P4.D dissolv
 // so it goes through the MOUNT, not through the wall.
 
 describe('SieveWorkspace.copyDocumentAs', () => {
-  let prevRuntime, prevClip
-  beforeEach(() => { prevRuntime = window.runtime; prevClip = navigator.clipboard })
-  afterEach(() => {
-    window.runtime = prevRuntime
-    if (prevClip !== undefined) Object.defineProperty(navigator, 'clipboard', { value: prevClip, configurable: true })
-  })
+  let setText
+  beforeEach(() => { setText = vi.fn(() => Promise.resolve()) })
+
+  /** A workspace over a desktop app whose clipboard is `setText`. */
+  function copying() {
+    return new SieveWorkspace(undefined, /** @type {any} */ ({ copyText: setText }))
+  }
 
   /** A workspace with one open tab, of `kind`, whose mount answers a scripted export.
    *  @param {string|null} md @param {string} [kind] */
   function exporting(md, kind) {
-    const w = new SieveWorkspace()
+    const w = copying()
     const tab = w.openTab('doc-9', kind)
     const mount = hostMount('doc-9')
     vi.spyOn(mount, 'exportAs').mockResolvedValue(md)
@@ -3514,9 +3515,7 @@ describe('SieveWorkspace.copyDocumentAs', () => {
     return { w, mount }
   }
 
-  it.each(['markdown', 'confluence', 'confluence-cloud'])('flushes first, then writes the SERVER\'s %s export to the Wails pasteboard (primary)', async (format) => {
-    const setText = vi.fn(() => Promise.resolve())
-    window.runtime = { ClipboardSetText: setText }
+  it.each(['markdown', 'confluence', 'confluence-cloud'])('flushes first, then writes the SERVER\'s %s export to the desktop app\'s clipboard', async (format) => {
     const { w, mount } = exporting('# clean export')
     const flush = vi.spyOn(w, 'flushSave')
     await w.copyDocumentAs(format)
@@ -3526,26 +3525,13 @@ describe('SieveWorkspace.copyDocumentAs', () => {
     expect(setText).toHaveBeenCalledWith('# clean export')
   })
 
-  it('falls back to navigator.clipboard when there is no Wails runtime', async () => {
-    window.runtime = undefined
-    const writeText = vi.fn(() => Promise.resolve())
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-    const { w } = exporting('body')
-    await w.copyDocumentAs('markdown')
-    expect(writeText).toHaveBeenCalledWith('body')
-  })
-
   it('a container with nothing to export copies nothing', async () => {
-    const setText = vi.fn(() => Promise.resolve())
-    window.runtime = { ClipboardSetText: setText }
     const { w } = exporting(null)
     await w.copyDocumentAs('markdown')
     expect(setText).not.toHaveBeenCalled()
   })
 
   it.each(['digital-note', 'ink-live', 'code', 'prompt'])('a %s tab holds no document: nothing is asked, copied or shown', async (kind) => {
-    const setText = vi.fn(() => Promise.resolve())
-    window.runtime = { ClipboardSetText: setText }
     const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
     const { w, mount } = exporting('# never', kind)
     const flush = vi.spyOn(w, 'flushSave')
@@ -3555,9 +3541,7 @@ describe('SieveWorkspace.copyDocumentAs', () => {
   })
 
   it('no mount, nothing to copy — and no lens ever had this verb', async () => {
-    const setText = vi.fn(() => Promise.resolve())
-    window.runtime = { ClipboardSetText: setText }
-    const w = new SieveWorkspace()
+    const w = copying()
     await w.copyDocumentAs('markdown')
     expect(setText).not.toHaveBeenCalled()
     expect(typeof (/** @type {any} */ (makeNote('n'))).copyAsMarkdown).not.toBe('function')
@@ -3565,9 +3549,10 @@ describe('SieveWorkspace.copyDocumentAs', () => {
 })
 
 describe('SieveWorkspace block verbs — addressed to the active BLOCK editor', () => {
-  /** A workspace whose active tab holds `ed` over a channel-less mount. */
-  function activeWith(ed) {
-    const w = new SieveWorkspace()
+  /** A workspace whose active tab holds `ed` over a channel-less mount.
+   *  @param {any} ed @param {any} [desktop] */
+  function activeWith(ed, desktop) {
+    const w = new SieveWorkspace(undefined, desktop)
     const tab = w.openTab(ed.uuid)
     const mount = hostMount(ed.uuid)
     tab.attachMount(mount)
@@ -3618,6 +3603,20 @@ describe('SieveWorkspace block verbs — addressed to the active BLOCK editor', 
     ed.destroy()
   })
 
+  it.each([
+    ['a note', () => makeNote('n'), [[40, 50]]],
+    ['a prompt', () => new PromptEditor('prompt:p', { provider: wholeContentProvider() }), []],
+  ])('a file drop the desktop app tells of is placed by the active block editor, at its point: %s', (_label, make, placed) => {
+    /** @type {(at: {x: number, y: number}) => void} */ let tell = () => {}
+    const desktop = { onFilesDropped: vi.fn((h) => { tell = h; return Promise.resolve(true) }) }
+    const ed = make()
+    const place = vi.spyOn(ed, 'placeFileDrop').mockReturnValue(true)
+    activeWith(ed, desktop).w.bootEditorLifecycle()
+    tell({ x: 40, y: 50 })
+    expect(place.mock.calls).toEqual(placed)
+    ed.destroy()
+  })
+
   it('beginFileAttach opens no picker without a block editor', () => {
     document.body.innerHTML = '<input id="tb-attach-input" type="file">'
     const clicked = vi.spyOn(/** @type {HTMLInputElement} */ (document.getElementById('tb-attach-input')), 'click')
@@ -3661,16 +3660,23 @@ describe('AbstractEditor stats producer (P4.D)', () => {
 
 describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
   let ws
+  let desktop
   let ajaxCalls
   let fetchCalls
   let prevHtmx
   let prevFetch
 
   beforeEach(() => {
+    desktop = {
+      openURL: vi.fn(() => Promise.resolve()),
+      openAsset: vi.fn(() => Promise.resolve()),
+      revealAsset: vi.fn(() => Promise.resolve()),
+      exportAsset: vi.fn(() => Promise.resolve()),
+    }
     ws = new SieveWorkspace({
       socketFactory: (url) => new FakeSocket(url),
       wsUrlFor: (u) => 'ws://test/api/ws/document/' + u,
-    })
+    }, desktop)
     ajaxCalls = []
     fetchCalls = []
     prevHtmx = window.htmx
@@ -3722,6 +3728,30 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     ws.onEditorModeEvent({ type: 'open-container', ...intent })
     expect(openAddress.mock.calls).toEqual(addresses)
     expect(open.mock.calls).toEqual(uuids.map((u) => [u]))
+  })
+
+  it.each([
+    ['a web address, in the system browser', { uri: 'https://example.com/a' }, [['https://example.com/a']]],
+    ['no address: nothing', {}, []],
+  ])('opens what a lens asks to open on the web: %s', (_name, intent, opened) => {
+    ws.onEditorModeEvent({ type: SurfaceIntent.OPEN_URL, ...intent })
+    expect(desktop.openURL.mock.calls).toEqual(opened)
+    expect(ajaxCalls).toEqual([])
+  })
+
+  it.each([
+    ['openFile', 'openAsset'],
+    ['revealFile', 'revealAsset'],
+    ['exportFile', 'exportAsset'],
+  ])('%s hands the address to the desktop app\'s %s and says whether it was taken', async (verb, bound) => {
+    await expect(ws[verb]('sieve://doc/key')).resolves.toBe(true)
+    expect(desktop[bound].mock.calls).toEqual([['sieve://doc/key']])
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    desktop[bound].mockRejectedValueOnce(new Error('refused'))
+    await expect(ws[verb]('sieve://doc/key')).resolves.toBe(false)
+    await expect(ws[verb]('')).resolves.toBe(false)
+    expect(desktop[bound]).toHaveBeenCalledTimes(2)
+    warn.mockRestore()
   })
 
   it.each([

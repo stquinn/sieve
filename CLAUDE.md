@@ -2,7 +2,7 @@
 
 Scratchpad-first thinking tool. Users write freely in untitled buffers; filing/keep/discard decisions happen on close.
 
-**Stack:** Wails v2 + Go + chi + HTMX + vanilla JS + TipTap 2 + Tailwind. No React, no npm build step.
+**Stack:** Wails v3 + Go + chi + HTMX + vanilla JS + TipTap 2 + Tailwind. No React, no npm build step.
 
 ## Keeping this file small
 
@@ -67,20 +67,21 @@ Prefer the `language-server` MCP tools (`references`, `definition`, `diagnostics
 
 ## Build & Dev
 
-The dev env is a nix flake: run everything as `nix develop -c <cmd>`. The flake's `wails` wrapper adds `-tags webkit2_41`.
+The dev env is a nix flake: run everything as `nix develop -c <cmd>`.
 
 ```bash
-wails dev    # hot-reload
-wails build  # production binary
+SIEVE_STORE=~/notes wails3 dev  # rebuilds on a Go/frontend change
+wails3 build    # production bin/sieve
 go build ./...  # compile check, no npm step
-nix develop -c env CGO_ENABLED=0 go test ./...  # CGO_ENABLED=0 must be set INSIDE the shell
+nix develop -c env CGO_ENABLED=0 go test -tags purego ./...  # CGO_ENABLED=0 must be set INSIDE the shell; purego lets Wails v3 build without cgo
 nix develop -c env CGO_ENABLED=0 go generate ./sieve/protocol  # after a wire change
+nix develop -c go generate .  # Wails bindings, after a bound App method change
 ```
 
 - `frontend/src/static/tailwind.css` is committed and Tailwind scans the JS too: commit the regenerated file with the change that caused it.
 - `third-party-licenses.json` is GENERATED (`go run ./tools/gencredits`) and CI diffs it; a `go.mod`/`go.sum` change also needs the `vendorHash` bump in `flake.nix`.
 - Release only through `tools/release.sh <version>`. Never tag by hand.
-- Tailwind, the TipTap and Prettier bundles, credits, release, the CI image, embeds: `docs/how-to-build-and-release.md`.
+- Wails (dev, build, bindings), Tailwind, the bundles, credits, release, the CI image, embeds: `docs/how-to-build-and-release.md`.
 
 ## Architecture in One Paragraph
 

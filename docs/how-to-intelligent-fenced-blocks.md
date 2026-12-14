@@ -184,9 +184,9 @@ interchangeable strategy contract (`inject(cssText, key)`):
 
 - `AdoptedSheetStrategy` (primary) — `new CSSStyleSheet()` + `replaceSync` +
   `document.adoptedStyleSheets`. One parse, shared across every mount. This is
-  the live strategy on the app's actual engine: WebKitGTK 2.52.5
-  (`webkit2gtk-4.1`, confirmed via `pkg-config --modversion webkit2gtk-4.1` in
-  the nix dev shell), which comfortably post-dates the Safari 16.4-era engine
+  the live strategy on the app's actual engine: WebKitGTK 2.54.3
+  (`webkitgtk-6.0`, `pkg-config --modversion webkitgtk-6.0` in the nix dev
+  shell), which comfortably post-dates the Safari 16.4-era engine
   that shipped constructable stylesheets.
 - `StyleElementStrategy` (fallback) — a single deduplicated
   `<style data-sieve-renderer="ClassName">` in `<head>`. Kept so the seam

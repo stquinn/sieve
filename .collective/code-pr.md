@@ -8,9 +8,11 @@ before touching JavaScript and `frontend/src/static/contract/` before touching a
 
 Every one green before the PR, run from the checkout inside the devShell:
 
-- `nix develop -c env CGO_ENABLED=0 go vet ./...`
-- `nix develop -c env CGO_ENABLED=0 go test ./...`
-- `nix develop -c go build -tags webkit2_41 ./...`
+- `nix develop -c env CGO_ENABLED=0 go vet -tags purego ./...`
+- `nix develop -c env CGO_ENABLED=0 go test -tags purego ./...`
+- `nix develop -c go build ./...`
+- `nix develop -c go generate .` leaves `git status --porcelain -- frontend/src/static/generated/bindings`
+  empty (the page's bindings are current).
 - `nix develop -c sh -c 'cd frontend && npm ci && npm test'`
 - When `go.mod`, `go.sum`, `frontend/package*.json` or `tools/gencredits/` changed:
   `nix develop -c go run ./tools/gencredits` and `git diff --exit-code third-party-licenses.json`.

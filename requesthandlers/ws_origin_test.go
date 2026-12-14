@@ -25,8 +25,8 @@ func TestWS_AllowOrigin(t *testing.T) {
 	}{
 		// The production window: Wails serves the app from its own scheme, which no
 		// web page can claim.
-		{"the app's own wails scheme", "wails://wails", true},
-		{"the dev window's wails scheme with the asset-server port", "wails://wails.localhost:34115", true},
+		{"the app's own wails scheme", "wails://localhost", true},
+		{"the wails scheme on another host", "wails://wails.localhost:34115", true},
 		// `wails dev` in a real browser, which is how the UI is driven under test.
 		{"the dev server on loopback", "http://127.0.0.1:34115", true},
 		{"the dev server by name", "http://localhost:34115", true},
@@ -72,7 +72,7 @@ func TestWS_ForeignOriginCannotUpgrade(t *testing.T) {
 	}
 
 	// The app's own window still connects — the gate must not be a blanket refusal.
-	c, _, err := wsDialer().Dial(wsURL, http.Header{"Origin": []string{"wails://wails"}})
+	c, _, err := wsDialer().Dial(wsURL, http.Header{"Origin": []string{"wails://localhost"}})
 	if err != nil {
 		t.Fatalf("the app's own origin must still connect: %v", err)
 	}

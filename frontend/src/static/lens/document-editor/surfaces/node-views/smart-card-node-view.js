@@ -3,8 +3,8 @@
 // SmartCardRenderer, which this file holds by composition. What lives here is
 // everything that speaks ProseMirror: schema data (nodeConfig/attrs/parseAttrs),
 // chrome-host click shielding, click-to-edit when there is no href (dispatches
-// `sieve:smart-card-edit`), and Mod+Click to open the URL via the Wails runtime —
-// all of which need the NodeView's closure.
+// `sieve:smart-card-edit`), and Mod+Click to open the URL, raised to the
+// editor's host as an open-url intent — all of which need the NodeView's closure.
 //
 // The edit dialog itself is NOT here: the "URL + display title" popup is shared
 // with prose links and lives in ui/link-edit-dialog.js. What stays adapter-side
@@ -14,6 +14,7 @@
 import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.js'
 import { SmartCardRenderer } from '../../../../renderers/smart-card-renderer.js'
 import { openLinkEditor } from '../../../../ui/link-edit-dialog.js'
+import { SurfaceIntent } from '../../../abstract-surface.js'
 
 ;(function () {
   'use strict'
@@ -35,6 +36,13 @@ import { openLinkEditor } from '../../../../ui/link-edit-dialog.js'
     },
 
     interactionPolicy: { caretStop: true },
+
+    // Asks the editor's host, reached through getEditor, to open href in the
+    // system's browser.
+    openURL: function (getEditor, href) {
+      var host = href && typeof getEditor === 'function' ? getEditor() : null
+      if (host && typeof host.onSurfaceEvent === 'function') host.onSurfaceEvent({ type: SurfaceIntent.OPEN_URL, uri: href })
+    },
 
     // Pure display-only metadata card — no editable body. A true atom: the framework
     // forces contentEditable=false (no contentDOM), so there is no phantom caret region.
@@ -98,12 +106,7 @@ import { openLinkEditor } from '../../../../ui/link-edit-dialog.js'
           return
         }
 
-        if (window.isMod && window.isMod(e)) {
-          var href = node.attrs.href
-          if (href && window.runtime && window.runtime.BrowserOpenURL) {
-            window.runtime.BrowserOpenURL(href)
-          }
-        }
+        if (window.isMod && window.isMod(e)) SmartCardNodeView.openURL(ctx && ctx.getEditor, node.attrs.href)
       })
 
       return {
@@ -138,11 +141,7 @@ import { openLinkEditor } from '../../../../ui/link-edit-dialog.js'
         {
           icon: IC.externalLink,
           label: 'Open URL',
-          action: function () {
-            if (href && window.runtime && window.runtime.BrowserOpenURL) {
-              window.runtime.BrowserOpenURL(href)
-            }
-          },
+          action: function () { SmartCardNodeView.openURL(opts.getEditor, href) },
         },
 
         {

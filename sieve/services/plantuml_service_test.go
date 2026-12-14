@@ -117,7 +117,7 @@ func TestPlantumlService_EncodeRoundTrip(t *testing.T) {
 func TestPlantumlService_EncodeGolden(t *testing.T) {
 	svc := NewPlantumlService(&stubSettingsSource{})
 	const source = "@startuml\nBob -> Alice : hello\n@enduml"
-	const wantEncoded = "SYWkIImgAStDuNBAJrBGjLDmpCbCJbMmKiX8pSd9vt98pKifpSq11000__y0"
+	const wantEncoded = "SYWkIImgAStDuNBAJrBGjLDmpCbCJbMmKiX8pSd9vt98pKifpSq13000"
 
 	got, err := svc.encodeSource(source)
 	if err != nil {

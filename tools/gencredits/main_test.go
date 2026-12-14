@@ -184,10 +184,10 @@ func TestBuildTarget_Env(t *testing.T) {
 		target BuildTarget
 		want   []string
 	}{
-		{"darwin with cgo", BuildTarget{GOOS: "darwin", GOARCH: "arm64", Cgo: true, Tags: []string{"desktop", "production"}},
-			[]string{"GOOS=darwin", "GOARCH=arm64", "CGO_ENABLED=1", "GOFLAGS=-tags=desktop,production"}},
-		{"linux without cgo", BuildTarget{GOOS: "linux", GOARCH: "amd64", Tags: []string{"webkit2_41"}},
-			[]string{"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOFLAGS=-tags=webkit2_41"}},
+		{"darwin with cgo", BuildTarget{GOOS: "darwin", GOARCH: "arm64", Cgo: true, Tags: []string{"production", "server"}},
+			[]string{"GOOS=darwin", "GOARCH=arm64", "CGO_ENABLED=1", "GOFLAGS=-tags=production,server"}},
+		{"linux without cgo", BuildTarget{GOOS: "linux", GOARCH: "amd64", Tags: []string{"purego"}},
+			[]string{"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOFLAGS=-tags=purego"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

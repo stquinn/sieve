@@ -2,98 +2,73 @@
   description = "Sieve - scratchpad-first thinking tool";
 
   inputs = {
-    # Unstable for standard systems (like Linux)
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    
-    # Pinned channel to preserve support for x86_64-darwin (Intel macOS)
-    nixpkgs-darwin-intel.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin";
-    
     flake-utils.url = "github:numtide/flake-utils";
   };
 
-  outputs = { self, nixpkgs, nixpkgs-darwin-intel, flake-utils }:
-    flake-utils.lib.eachDefaultSystem (system:
+  # Linux only: the macOS app is built by .github/workflows/release.yml on a
+  # hosted runner, without this flake.
+  outputs = { self, nixpkgs, flake-utils }:
+    flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (system:
       let
-        # Route to the working nixpkgs depending on platform compatibility
-        pkgs = if system == "x86_64-darwin"
-               then nixpkgs-darwin-intel.legacyPackages.${system}
-               else nixpkgs.legacyPackages.${system};
+        pkgs = nixpkgs.legacyPackages.${system};
 
         inherit (pkgs) lib;
-        isLinux = pkgs.stdenv.isLinux;
 
-        # The wails CLI pinned to the version go.mod depends on, ahead of the
-        # nixpkgs pin's 2.12.0, and built against the devShell's node so the
-        # closure carries one nodejs rather than two.
-        wails215 = (pkgs.wails.override { nodejs = pkgs.nodejs_22; }).overrideAttrs (_: {
-          version = "2.15.0";
-          src = pkgs.fetchFromGitHub {
-            owner = "wailsapp";
-            repo = "wails";
-            tag = "v2.15.0";
-            hash = "sha256-/0GJ0RVBxuPTUqSuoZ8pLi1E2dR9n1n3aPlUKjpFVJw=";
-          };
-          vendorHash = "sha256-LjWvZwBYpjIxkZke7UJJGYut0rnVnui/qSsXTnPxhgA=";
-        });
-
-        # wails wrapper as a REAL nix-store package (not a runtime mktemp file):
-        # a stable store path survives nix-direnv's cached `nix print-dev-env`,
-        # where a temp-dir wrapper baked into PATH points at an ephemeral dir that
-        # no longer exists — leaving bare `wails dev` to default to webkit2_40 and
-        # fail on the absent webkit2gtk-4.0. Injects -tags webkit2_41 (the 4.1 ABI
-        # the Linux runtime stack provides) into dev/build; other subcommands pass
-        # through untouched. Linux only — macOS uses the native WKWebView.
-        #
-        # LD_LIBRARY_PATH is scoped HERE, not in the devShell's shellHook. Only the
-        # Wails app needs the GTK/WebKit stack at runtime; exporting it shell-wide
-        # leaks nix libraries into every other process in the shell. That is what
-        # broke CI: with nix's glibc on LD_LIBRARY_PATH, Ubuntu-glibc binaries in
-        # the runner container (git, and npm's prebuilt esbuild/rollup natives)
-        # loaded nix's libc.so.6 and took SIGSEGV. glibc must never be listed here
-        # either — the loader picks the right libc from each binary's own INTERP.
-        wailsWrapped = pkgs.writeShellScriptBin "wails" ''
-          export LD_LIBRARY_PATH="${lib.makeLibraryPath linuxLibs}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-
-          # Off NixOS, nix's GL stack finds no drivers: every search path is
-          # baked to /run/opengl-driver, which only NixOS creates. WebKit's EGL
-          # init then fails ("Could not create default EGL display:
-          # EGL_BAD_PARAMETER") and the webview never paints. Point the three
-          # loaders at THIS closure's mesa instead — its userspace driver talks
-          # straight to the kernel DRM, so the app keeps hardware acceleration
-          # without loading a single host library. NixOS needs none of this.
-          if [ ! -e /etc/NIXOS ]; then
-            export LIBGL_DRIVERS_PATH="${pkgs.mesa}/lib/dri"
-            export GBM_BACKENDS_PATH="${pkgs.mesa}/lib/gbm"
-            export __EGL_VENDOR_LIBRARY_FILENAMES="${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json"
-          fi
-          case "$1" in
-            dev|build)
-              subcmd="$1"; shift
-              exec ${wails215}/bin/wails "$subcmd" -tags webkit2_41 "$@" ;;
-            *)
-              exec ${wails215}/bin/wails "$@" ;;
-          esac
-        '';
-
-        # GTK/WebKit runtime stack (Linux only — macOS uses the native WKWebView).
+        # The GTK4 / WebKitGTK 6.0 stack Wails v3 builds and runs against.
         linuxLibs = with pkgs; [
-          webkitgtk_4_1
-          gtk3
+          gtk4
+          webkitgtk_6_0
           glib
           libsoup_3
           pango
           cairo
           gdk-pixbuf
-          atk
           gsettings-desktop-schemas
         ];
 
-        # The stack Wails v3 builds against on Linux. In the devShell only: the
-        # package above still builds v2 against linuxLibs.
-        wails3Libs = with pkgs; [
-          gtk4
-          webkitgtk_6_0
-        ];
+        # Go's asynchronous preemption signals (SIGURG) interrupt the GTK and WebKit
+        # threads Wails runs inside cgo calls, and those libraries do not retry every
+        # syscall a signal interrupts. Every way of running the app sets this.
+        goDebug = "asyncpreemptoff=1";
+
+        # `sieve-run <binary> [args…]` runs a Sieve binary built in the devShell with
+        # the environment the packaged app gets from wrapGAppsHook4, scoped to that one
+        # process. It is a store package so its path survives nix-direnv's cached
+        # shell. The devShell exports its path as SIEVE_LAUNCHER, which the Linux
+        # `run` task (build/linux/Taskfile.yml) puts in front of the binary.
+        #
+        # Nothing here is exported shell-wide. A library or GL path on the shell's
+        # environment reaches every other process in it: with nix's glibc on
+        # LD_LIBRARY_PATH, the CI runner's own Ubuntu binaries (git, npm's prebuilt
+        # esbuild/rollup) load nix's libc.so.6 and crash. The binary needs
+        # no LD_LIBRARY_PATH: the devShell's linker records the rpath of every
+        # library it links.
+        #
+        # - XDG_DATA_DIRS: GTK4's GSettings schemas. Without a portal, GTK4's file
+        #   chooser reads org.gtk.gtk4.Settings.FileChooser and aborts when the schema
+        #   is not installed. An unset XDG_DATA_DIRS means /usr/local/share:/usr/share,
+        #   which is kept.
+        # - GIO_EXTRA_MODULES: dconf's GSettings backend. nix's glib loads no backend
+        #   of the host's, and without this one every setting reads as its default.
+        # - GDK_PIXBUF_MODULE_FILE: librsvg's loader, so GTK can draw SVG icons.
+        # - Off NixOS, nix's GL stack finds no drivers: its search paths are baked to
+        #   /run/opengl-driver, which only NixOS creates, and WebKit's EGL init fails
+        #   ("Could not create default EGL display: EGL_BAD_PARAMETER"). The three
+        #   loaders are pointed at this closure's mesa, whose userspace driver talks
+        #   to the kernel's DRM directly, so no host library is loaded.
+        sieveRun = pkgs.writeShellScriptBin "sieve-run" ''
+          export XDG_DATA_DIRS="${lib.concatMapStringsSep ":" (p: "${p}/share/gsettings-schemas/${p.name}") [ pkgs.gtk4 pkgs.gsettings-desktop-schemas ]}:''${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+          export GIO_EXTRA_MODULES="${pkgs.dconf.lib}/lib/gio/modules''${GIO_EXTRA_MODULES:+:$GIO_EXTRA_MODULES}"
+          export GDK_PIXBUF_MODULE_FILE="${pkgs.librsvg}/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache"
+          export GODEBUG="${goDebug}''${GODEBUG:+,$GODEBUG}"
+          if [ ! -e /etc/NIXOS ]; then
+            export LIBGL_DRIVERS_PATH="${pkgs.mesa}/lib/dri"
+            export GBM_BACKENDS_PATH="${pkgs.mesa}/lib/gbm"
+            export __EGL_VENDOR_LIBRARY_FILENAMES="${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json"
+          fi
+          exec "$@"
+        '';
 
         # The release number, bumped with each tag (a flake cannot read tags);
         # the commit is appended so a Nix-built binary states what it was built from.
@@ -106,18 +81,16 @@
           src = ./.;
 
           proxyVendor = true;
-          vendorHash = "sha256-JFIHFRyoJgO35Lix1XiyIMt0tq1frpWJ4yqS2CvuY2I=";
+          vendorHash = "sha256-Qd8M1mCRpabPRhzx53altO3svi/S9jpmL5UGqw/1PWU=";
 
-          buildFlags = [ "-tags=wails,production,webkit2_41" "-trimpath" ];
+          tags = [ "production" ];
 
-          preBuild = ''
-            export GOFLAGS="-tags=wails,production,webkit2_41 -trimpath"
-          '';
+          # The root package is the app; the other packages are libraries and tools.
+          subPackages = [ "." ];
 
           nativeBuildInputs = with pkgs; [
             pkg-config
-            wrapGAppsHook3
-            gobject-introspection
+            wrapGAppsHook4
           ];
 
           buildInputs = linuxLibs;
@@ -142,30 +115,27 @@
           EOF
           '';
 
+          # wrapGAppsHook4 sets XDG_DATA_DIRS, GIO_EXTRA_MODULES and
+          # GDK_PIXBUF_MODULE_FILE; sieveRun says why each is needed.
           preFixup = ''
-            gappsWrapperArgs+=(
-              --set GODEBUG asyncpreemptoff=1
-              --prefix XDG_DATA_DIRS : "$GSETTINGS_SCHEMAS_PATH"
-            )
+            gappsWrapperArgs+=(--set GODEBUG ${goDebug})
           '';
         };
       in
       {
         devShells.default = pkgs.mkShell {
-          # On macOS, don't inherit dependencies from the Linux-specific sieve derivation
-          inputsFrom = lib.optionals isLinux [ sieve ];
+          inputsFrom = [ sieve ];
 
-          buildInputs = lib.optionals isLinux wails3Libs;
-
-          # On Linux, ship the -tags webkit2_41 wrapper instead of the bare CLI so
-          # `wails dev`/`build` target the 4.1 ABI. On macOS use the CLI unwrapped
-          # (native WKWebView needs no tag).
           packages = with pkgs; [
             go
+            go-task
             nodejs_22
             pkg-config
             tea # Gitea/Forgejo CLI
-          ] ++ (if isLinux then [ wailsWrapped pkgs.gcc ] else [ wails215 ]);
+            wails3
+            sieveRun
+            gcc
+          ];
 
           shellHook = ''
             export CGO_ENABLED=1
@@ -177,45 +147,17 @@
             # "goY"`. Unset it; go finds its own GOROOT from the binary's path.
             unset GOROOT
 
-            ${lib.optionalString isLinux ''
-              export GODEBUG=asyncpreemptoff=1
-              export GSETTINGS_SCHEMA_DIR="${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}/glib-2.0/schemas:${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}/glib-2.0/schemas"
-              export XDG_DATA_DIRS="${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}:$XDG_DATA_DIRS"
-              # The GTK stack above is nix's, and nix's glib loads no dconf GSettings
-              # backend: GIO finds no backend module, silently falls back to the
-              # in-memory one, and every gsettings read returns the SCHEMA DEFAULT
-              # rather than the session's value. gtk-theme then resolves to
-              # "Adwaita" — the light one — and the GtkMenuBar renders bright white
-              # on a dark desktop while every other app on the machine is dark.
-              #
-              # Read appearance from the freedesktop settings portal over D-Bus
-              # instead. D-Bus needs no loadable module, so nix's glib can reach it
-              # where it cannot reach dconf, and it is the same cross-toolkit path
-              # GTK4, Qt6, Chromium and Electron already use. Wails opens dialogs
-              # with gtk_file_chooser_dialog_new, not GtkFileChooserNative, so this
-              # changes where settings are READ and nothing else.
-              #
-              # This reaches the app only when it is launched from this shell. A
-              # binary in build/bin/ keeps an rpath into the nix store, so started
-              # any other way it is back to light Adwaita; a nix-packaged build
-              # needs wrapGAppsHook3 (or wrapProgram --set) to carry this itself.
-              export GTK_USE_PORTAL=1
-              export PKG_CONFIG_PATH="${lib.makeSearchPathOutput "dev" "lib/pkgconfig" linuxLibs}:$PKG_CONFIG_PATH"
-              # NO LD_LIBRARY_PATH here — see wailsWrapped. Compile-time linking is
-              # driven by PKG_CONFIG_PATH; only the running app needs the runtime
-              # stack, and the wrapper scopes it to that one process tree.
-            ''}
+            export SIEVE_LAUNCHER="${sieveRun}/bin/sieve-run"
 
-            echo "Stash dev environment ready"
+            echo "Sieve dev environment ready"
             echo "  go      $(go version)"
-            echo "  wails   $(wails version 2>/dev/null || echo 'check wails install')"
+            echo "  wails3  $(wails3 version 2>&1 | head -1)"
+            echo "  task    $(task --version 2>/dev/null)"
             echo "  node    $(node --version)"
             echo "  npm     $(npm --version)"
             echo "  tea     $(tea --version 2>/dev/null | head -1 || echo 'check tea install')"
           '';
         };
-      }
-      // lib.optionalAttrs isLinux {
         packages.default = sieve;
       });
 }

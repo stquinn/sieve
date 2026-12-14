@@ -11,7 +11,7 @@
 package clipboard
 
 /*
-#cgo pkg-config: gtk+-3.0
+#cgo pkg-config: gtk4
 
 #include <stdint.h>
 #include <string.h>
@@ -22,105 +22,96 @@ package clipboard
 // callback they call live in separate files and meet at this declaration.
 extern void sieveClipboardOffer(uint64_t id, char *mime, void *data, int length);
 
-// The image flavours worth taking, best first. Every one is handed to Go BYTE FOR
-// BYTE, which is the whole reason the list is of encoded formats.
+// The flavours worth taking, best first: the image formats, then a file copy's
+// uri-list. Every one is handed to Go BYTE FOR BYTE, which is the whole reason
+// the list is of encoded formats.
 //
-// TRAP: do NOT reach for gtk_clipboard_request_image and GdkPixbuf here. Decoding
-// to a pixbuf and re-encoding needs gdk-pixbuf's LOADER MODULES, and a Nix-built
+// TRAP: do NOT reach for gdk_clipboard_read_texture and GdkPixbuf here. Decoding
+// to a texture and re-encoding needs gdk-pixbuf's LOADER MODULES, and a Nix-built
 // app inherits a GDK_PIXBUF_MODULE_FILE cache that has no PNG loader at all — the
 // decode silently answers NULL and every screenshot paste does nothing, which is
 // the exact bug this package exists to fix. Passing the offer through costs no
 // loaders, no re-encode, and no quality.
-static const char *sieve_clip_image_targets[] = {"image/png", "image/jpeg", "image/webp", "image/gif"};
-static const int sieve_clip_image_target_count = 4;
+static const char *sieve_clip_targets[] = {"image/png", "image/jpeg", "image/webp", "image/gif", "text/uri-list", NULL};
+static const char *sieve_clip_uri_targets[] = {"text/uri-list", NULL};
 
 // One in-flight read. Heap-allocated because it outlives the call that starts it:
-// the GTK callbacks it travels through fire later, on the main loop.
+// the GDK callbacks it travels through fire later, on the main loop.
 typedef struct {
-    uint64_t id;
-    char     mime[32]; // the image flavour the offer turned out to have
+    uint64_t            id;
+    char                mime[32]; // the flavour the offer turned out to have
+    GOutputStream      *sink;     // a GMemoryOutputStream the offer is spliced into
 } sieve_clip_req;
 
 static void sieve_clip_finish(sieve_clip_req *req, char *mime, void *data, int length) {
     sieveClipboardOffer(req->id, mime, data, length);
+    g_clear_object(&req->sink);
     g_free(req);
 }
 
-// uris is owned by GTK — request_uris_received_func g_strfreev()s it as soon as
-// this returns — so it is read, never freed here.
-static void sieve_clip_on_uris(GtkClipboard *clip, gchar **uris, gpointer user) {
+static void sieve_clip_read(GdkClipboard *clip, const char **targets, sieve_clip_req *req);
+
+// The offer has been read whole into req->sink. An image owner that advertised a
+// flavour and then served nothing is not a case to retry: the read falls through
+// to the file-copy question, which is the other thing a clipboard can usefully
+// hold.
+static void sieve_clip_on_spliced(GObject *sink, GAsyncResult *res, gpointer user) {
     sieve_clip_req *req = (sieve_clip_req *)user;
-    if (uris == NULL || uris[0] == NULL) {
+    gssize spliced = g_output_stream_splice_finish(G_OUTPUT_STREAM(sink), res, NULL);
+    gsize length = g_memory_output_stream_get_data_size(G_MEMORY_OUTPUT_STREAM(sink));
+    if (spliced <= 0 || length == 0) {
+        if (g_str_has_prefix(req->mime, "image/")) {
+            g_clear_object(&req->sink);
+            sieve_clip_read(gdk_display_get_clipboard(gdk_display_get_default()), sieve_clip_uri_targets, req);
+            return;
+        }
         sieve_clip_finish(req, NULL, NULL, 0);
         return;
     }
-    // Rebuilt as a text/uri-list body (RFC 2483 §5) so the offer reaches Go in the
-    // one shape the native-file ingestion already parses.
-    gchar *joined = g_strjoinv("\r\n", uris);
-    sieve_clip_finish(req, "text/uri-list", joined, (int)strlen(joined));
-    g_free(joined);
+    sieve_clip_finish(req, req->mime, g_memory_output_stream_get_data(G_MEMORY_OUTPUT_STREAM(sink)), (int)length);
 }
 
-// The selection data is owned by GTK for the duration of this call, so the bytes
-// are handed to Go before returning and never retained.
-static void sieve_clip_on_image(GtkClipboard *clip, GtkSelectionData *sel, gpointer user) {
+// GDK picked the first flavour in the list the owner offers and opened a stream
+// on it. The stream is drained by an async splice: reading it synchronously here
+// would stall the UI on a wedged owner.
+static void sieve_clip_on_read(GObject *clip, GAsyncResult *res, gpointer user) {
     sieve_clip_req *req = (sieve_clip_req *)user;
-    gint length = 0;
-    const guchar *data = sel == NULL ? NULL : gtk_selection_data_get_data_with_length(sel, &length);
-    if (data == NULL || length <= 0) {
-        // The owner advertised this flavour and then served nothing. Not a case to
-        // retry: fall through to the file-copy question, which is the other thing a
-        // clipboard can usefully hold.
-        gtk_clipboard_request_uris(clip, sieve_clip_on_uris, req);
+    const char *mime = NULL;
+    GInputStream *stream = gdk_clipboard_read_finish(GDK_CLIPBOARD(clip), res, &mime, NULL);
+    if (stream == NULL || mime == NULL) {
+        g_clear_object(&stream);
+        sieve_clip_finish(req, NULL, NULL, 0);
         return;
     }
-    sieve_clip_finish(req, req->mime, (void *)data, (int)length);
+    g_strlcpy(req->mime, mime, sizeof(req->mime));
+    req->sink = g_memory_output_stream_new_resizable();
+    g_output_stream_splice_async(req->sink, stream,
+        G_OUTPUT_STREAM_SPLICE_CLOSE_SOURCE | G_OUTPUT_STREAM_SPLICE_CLOSE_TARGET,
+        G_PRIORITY_DEFAULT, NULL, sieve_clip_on_spliced, req);
+    g_object_unref(stream);
 }
 
-static void sieve_clip_on_targets(GtkClipboard *clip, GdkAtom *atoms, gint count, gpointer user) {
-    sieve_clip_req *req = (sieve_clip_req *)user;
-    // The TARGET LIST is asked for first so the flavours are probed in ONE round
-    // trip. Requesting each candidate in turn would be a separate selection
-    // transfer per miss, against an owner that may be slow or gone.
-    int best = sieve_clip_image_target_count;
-    for (gint i = 0; i < count; i++) {
-        gchar *name = gdk_atom_name(atoms[i]);
-        if (name == NULL) continue;
-        for (int t = 0; t < best; t++) {
-            if (strcmp(name, sieve_clip_image_targets[t]) == 0) {
-                best = t;
-                break;
-            }
-        }
-        g_free(name);
-    }
-    if (best == sieve_clip_image_target_count) {
-        gtk_clipboard_request_uris(clip, sieve_clip_on_uris, req);
-        return;
-    }
-    g_strlcpy(req->mime, sieve_clip_image_targets[best], sizeof(req->mime));
-    gtk_clipboard_request_contents(clip,
-        gdk_atom_intern(sieve_clip_image_targets[best], FALSE), sieve_clip_on_image, req);
+// ASYNC on purpose: the whole read is one negotiation with the owner, in ONE
+// round trip for the flavour, and it calls back on this same loop rather than
+// spinning a recursive one that a wedged owner would stall.
+static void sieve_clip_read(GdkClipboard *clip, const char **targets, sieve_clip_req *req) {
+    gdk_clipboard_read_async(clip, targets, G_PRIORITY_DEFAULT, NULL, sieve_clip_on_read, req);
 }
 
 static gboolean sieve_clip_probe(gpointer user) {
     sieve_clip_req *req = (sieve_clip_req *)user;
-    GtkClipboard *clip = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
-    if (clip == NULL) {
+    GdkDisplay *display = gdk_display_get_default();
+    if (display == NULL) {
         sieve_clip_finish(req, NULL, NULL, 0);
         return G_SOURCE_REMOVE;
     }
-    // ASYNC on purpose. The gtk_clipboard_wait_* family spins a RECURSIVE main
-    // loop, so calling one from this idle callback would re-enter the loop that is
-    // running it and a wedged clipboard owner would stall the whole UI. The
-    // request_* family returns immediately and calls back on this same loop.
-    gtk_clipboard_request_targets(clip, sieve_clip_on_targets, req);
+    sieve_clip_read(gdk_display_get_clipboard(display), sieve_clip_targets, req);
     return G_SOURCE_REMOVE;
 }
 
 // Schedules a read on the GTK main loop. GTK is MAIN-THREAD-ONLY and the caller
 // is a WS handler goroutine on some arbitrary thread, so nothing here touches a
-// GtkClipboard directly — g_main_context_invoke hands the work to the thread that
+// GdkClipboard directly — g_main_context_invoke hands the work to the thread that
 // owns the default context and returns at once.
 static void sieve_clipboard_read(uint64_t id) {
     sieve_clip_req *req = g_new0(sieve_clip_req, 1);

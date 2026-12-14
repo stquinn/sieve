@@ -664,14 +664,14 @@ function addContainmentTool() {
 // addContainmentDir launches the native directory picker (the vault-picker's
 // PickDirectory, which returns an absolute path with no side effects) and appends
 // a pre-filled row only if a folder was chosen — picking IS how you add a grant,
-// so a cancel adds nothing. Falls back to an empty editable row when the Wails
-// binding is absent (e.g. the dev-server browser), so the panel stays usable.
+// so a cancel adds nothing. Falls back to an empty editable row when no desktop
+// app hosts the page (e.g. a plain browser), so the panel stays usable.
 async function addContainmentDir() {
   let picked = '';
-  const bound = window.go && window.go.main && window.go.main.App && window.go.main.App.PickDirectory;
-  if (bound) {
+  const desktop = window.sieveWorkspace.desktop;
+  if (await desktop.available()) {
     try {
-      picked = (await window.go.main.App.PickDirectory()) || '';
+      picked = (await desktop.pickDirectory()) || '';
     } catch (e) {
       console.error('[sieve] PickDirectory failed', e);
       return;

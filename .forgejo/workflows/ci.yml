@@ -4,8 +4,8 @@ name: CI
 # main, so a regression turns the pipeline red.
 #
 # Every job runs in stephen/sieve-ci, the image publish-ci-image.yml builds from
-# this repo's flake. The toolchain is the devShell — go, node, wails, GTK/WebKit
-# headers — already in the image's store, so a step is `nix develop -c <cmd>` and
+# this repo's flake. The toolchain is the devShell — go, node, wails3, the GTK4 and
+# WebKitGTK 6.0 headers — already in the image's store, so a step is `nix develop -c <cmd>` and
 # there is no setup-go, no setup-node and no apt. Steady state, Nix fetches
 # nothing. A commit that changes the flake runs once against the previous image
 # and Nix fetches or builds the difference; the publish workflow then rebuilds the
@@ -44,10 +44,10 @@ jobs:
           restore-keys: ${{ runner.os }}-go-
 
       - name: go vet
-        run: nix develop -c env CGO_ENABLED=0 go vet ./...
+        run: nix develop -c env CGO_ENABLED=0 go vet -tags purego ./...
 
       - name: go test
-        run: nix develop -c env CGO_ENABLED=0 go test ./...
+        run: nix develop -c env CGO_ENABLED=0 go test -tags purego ./...
 
   test-go-race:
     name: Go Tests (race detector)
@@ -86,10 +86,22 @@ jobs:
           key: ${{ runner.os }}-go-${{ hashFiles('go.sum') }}
           restore-keys: ${{ runner.os }}-go-
 
-      # The repo-root package (main.go/app.go) is a Wails app → CGO + WebKitGTK
-      # at compile time. The devShell's PKG_CONFIG_PATH points at them.
+      # The repo-root package (main.go/app.go) is a Wails app: cgo against GTK4
+      # and WebKitGTK 6.0, which the devShell puts on PKG_CONFIG_PATH.
       - name: go build
-        run: nix develop -c go build -tags webkit2_41 ./...
+        run: nix develop -c go build ./...
+
+      # The page's bindings are generated from the bound Go services and
+      # committed; a change to a bound method without regenerating fails here.
+      - name: bindings are current
+        run: |
+          nix develop -c go generate .
+          dir=frontend/src/static/generated/bindings
+          if [ -n "$(git status --porcelain -- "$dir")" ]; then
+            git status --short -- "$dir"; git diff -- "$dir"
+            echo "bindings are stale: run 'go generate .' and commit $dir"
+            exit 1
+          fi
 
   frontend:
     runs-on: docker

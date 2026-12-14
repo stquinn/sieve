@@ -1,35 +1,60 @@
 package main
 
 import (
-	"context"
+	"errors"
+	"fmt"
 	goruntime "runtime"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"sieve/sieve/services"
+	"sieve/store"
 
-	"github.com/wailsapp/wails/v2/pkg/menu"
-	"github.com/wailsapp/wails/v2/pkg/menu/keys"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// PickDirectory is a pure path picker (no side effects) used to fill form fields
-// like a containment directory grant. The native dialog can't run headless, so
-// the one unit-testable contract is its guard: with no app context it must error
-// rather than call into a nil Wails runtime.
-func TestPickDirectory_RequiresContext(t *testing.T) {
-	_, err := (&App{}).PickDirectory()
-	if err == nil {
-		t.Fatal("PickDirectory with nil ctx = nil error, want an error (must not dereference a nil runtime ctx)")
+// A native dialog can't run headless, so the one unit-testable contract of the
+// verbs that open one is their guard: before the App is attached to the Wails
+// application they error rather than call into a nil application. ExportAsset
+// opens its dialog only for an asset it has found, so it is asked for one the
+// store holds.
+func TestDialogVerbs_RequireAttachedApp(t *testing.T) {
+	const held = "sieve://0198c1a0-0001-7000-8000-000000000001/report.pdf"
+	verbs := []struct {
+		name string
+		call func(*App) error
+	}{
+		{"PickDirectory", func(a *App) error { _, err := a.PickDirectory(); return err }},
+		{"SelectVault", func(a *App) error { _, err := a.SelectVault(); return err }},
+		{"CreateVault", func(a *App) error { _, err := a.CreateVault(); return err }},
+		{"ExportAsset", func(a *App) error { return a.ExportAsset(held) }},
+	}
+	for _, v := range verbs {
+		t.Run(v.name, func(t *testing.T) {
+			app := &App{Assets: services.NewAssetService(anyAsset{}, "")}
+			if err := v.call(app); !errors.Is(err, errNotAttached) {
+				t.Errorf("%s on an unattached App = %v, want errNotAttached", v.name, err)
+			}
+		})
 	}
 }
 
-func TestExportAsset_RequiresContext(t *testing.T) {
-	err := (&App{}).ExportAsset("sieve://0198c1a0-0001-7000-8000-000000000001/report.pdf")
-	if err == nil {
-		t.Fatal("ExportAsset with nil ctx = nil error, want an error (must not dereference a nil runtime ctx)")
-	}
+// anyAsset is a store that holds every asset asked of it, and nothing else.
+type anyAsset struct{ store.Store }
+
+func (anyAsset) LoadByUUID(string) (store.Storable, error) { return heldAsset{}, nil }
+func (anyAsset) LoadAsset(store.Category, string, string) (store.AssetStorable, error) {
+	return heldAsset{}, nil
 }
+
+// heldAsset is the asset anyAsset holds, and the container it holds it in.
+type heldAsset struct{ store.AssetStorable }
+
+func (heldAsset) Category() store.Category { return store.Category{} }
 
 // OpenAsset, RevealAsset and ExportAsset hand a file to the desktop or save dialog
 // only once it has found it as an asset; every address that cannot name one is
@@ -53,13 +78,70 @@ func TestOpenAsset_RefusesWhatIsNotAnAsset(t *testing.T) {
 	for _, tc := range cases {
 		for _, v := range verbs {
 			t.Run(v.name+"/"+tc.name, func(t *testing.T) {
-				app := &App{ctx: context.Background()}
+				app := &App{}
 				if err := v.call(app, tc.address); err == nil || !strings.Contains(err.Error(), tc.want) {
 					t.Errorf("%s(%q) = %v, want an error carrying %q", v.name, tc.address, err, tc.want)
 				}
 			})
 		}
 	}
+}
+
+// While Quit is writing what the editors hold, every other request to close the
+// main window or quit is refused, so nothing ends the process mid-write. Once
+// the write has finished each goes through, Quit has asked the application to
+// quit once, and the process is ended exitGrace later if the application has
+// not ended it.
+func TestQuit_RefusesEveryCloseUntilTheFlushHasFinished(t *testing.T) {
+	requests := []struct {
+		name    string
+		through func(*App) bool
+	}{
+		{"a close of the window", func(a *App) bool {
+			e := application.NewWindowEvent()
+			a.windowClosing(e)
+			return !e.IsCancelled()
+		}},
+		{"a quit", (*App).quitRequested},
+	}
+	synctest.Test(t, func(t *testing.T) {
+		flushing := make(chan struct{})
+		var quits, kills atomic.Int32
+		a := &App{exit: &appExit{
+			settle: func() { <-flushing },
+			quit:   func() { quits.Add(1) },
+			kill:   func() { kills.Add(1) },
+		}}
+
+		go a.Quit()
+		synctest.Wait()
+		a.Quit()
+		for _, r := range requests {
+			if r.through(a) {
+				t.Errorf("%s went through while the flush was running", r.name)
+			}
+		}
+		if quits.Load() != 0 {
+			t.Fatalf("the application was asked to quit %d times before the flush finished", quits.Load())
+		}
+
+		close(flushing)
+		synctest.Wait()
+		for _, r := range requests {
+			if !r.through(a) {
+				t.Errorf("%s was refused after the flush finished", r.name)
+			}
+		}
+		if quits.Load() != 1 {
+			t.Errorf("the application was asked to quit %d times, want once", quits.Load())
+		}
+
+		time.Sleep(exitGrace)
+		synctest.Wait()
+		if kills.Load() != 1 {
+			t.Errorf("the process was ended %d times after exitGrace, want once", kills.Load())
+		}
+	})
 }
 
 // tier is where the keyboard-shortcut taxonomy puts a chord. See
@@ -134,59 +216,77 @@ func (noRecents) AddRecent(services.Library) {}
 func (noRecents) LastUsed() string           { return "" }
 func (noRecents) SetLastUsed(string)         {}
 
-// chordOf renders an accelerator in the taxonomy's notation: the modifiers in
-// Mod, Shift, Alt order, then the key — upper-cased when it is a single
-// character, and left as the source writes it ("f3", "return") when it names a
-// key instead of typing one.
-func chordOf(a *keys.Accelerator) string {
-	var parts []string
-	for _, m := range []struct {
-		mod  keys.Modifier
-		word string
-	}{
-		{keys.CmdOrCtrlKey, "Mod"},
-		{keys.ShiftKey, "Shift"},
-		{keys.OptionOrAltKey, "Alt"},
-		{keys.ControlKey, "Ctrl"},
-	} {
-		for _, have := range a.Modifiers {
-			if have == m.mod {
-				parts = append(parts, m.word)
-			}
+// chord is an accelerator as buildMenu declared it, in the taxonomy's notation
+// ("Mod+Alt+S", "Shift+F3"): which of the taxonomy's modifiers it holds, and its
+// key.
+type chord struct {
+	mod, shift, alt bool
+	key             string
+}
+
+// readChord parses a declared accelerator. Mod, Shift and Alt are the only
+// modifiers the taxonomy has; any other is an error.
+func readChord(declared string) (chord, error) {
+	parts := strings.Split(declared, "+")
+	c := chord{key: parts[len(parts)-1]}
+	for _, m := range parts[:len(parts)-1] {
+		switch m {
+		case "Mod":
+			c.mod = true
+		case "Shift":
+			c.shift = true
+		case "Alt":
+			c.alt = true
+		default:
+			return chord{}, fmt.Errorf("%q has the modifier %q, which is not Mod, Shift or Alt", declared, m)
 		}
 	}
-	key := a.Key
-	if len([]rune(key)) == 1 {
+	return c, nil
+}
+
+// printable reports whether the chord's key types a character.
+func (c chord) printable() bool { return len([]rune(c.key)) == 1 }
+
+// String renders the chord in the taxonomy's notation: the modifiers in Mod,
+// Shift, Alt order, then the key — upper-cased when it is a single character,
+// and lower-cased ("f3", "return") when it names a key instead of typing one.
+func (c chord) String() string {
+	var parts []string
+	for _, m := range []struct {
+		on   bool
+		word string
+	}{{c.mod, "Mod"}, {c.shift, "Shift"}, {c.alt, "Alt"}} {
+		if m.on {
+			parts = append(parts, m.word)
+		}
+	}
+	key := strings.ToLower(c.key)
+	if c.printable() {
 		key = strings.ToUpper(key)
 	}
 	return strings.Join(append(parts, key), "+")
 }
 
-// walkMenu collects every bound accelerator in the tree, in menu order.
-func walkMenu(m *menu.Menu, into *[]*menu.MenuItem) {
+// walkMenu collects every item in the tree that binds an accelerator, in menu
+// order.
+func walkMenu(m *application.Menu, into *[]*application.MenuItem) {
 	if m == nil {
 		return
 	}
-	for _, item := range m.Items {
-		if item.Accelerator != nil {
+	for i := 0; m.ItemAt(i) != nil; i++ {
+		item := m.ItemAt(i)
+		if item.GetAccelerator() != "" {
 			*into = append(*into, item)
 		}
-		walkMenu(item.SubMenu, into)
+		walkMenu(item.GetSubmenu(), into)
 	}
-}
-
-func hasModifier(a *keys.Accelerator, want keys.Modifier) bool {
-	for _, m := range a.Modifiers {
-		if m == want {
-			return true
-		}
-	}
-	return false
 }
 
 // The native menu is the single owner of every app-level chord, so its
-// accelerator set IS the taxonomy's surface. This walks it and holds it to the
-// four rules: every chord is listed, every listed chord is in the tier its class
+// accelerator set IS the taxonomy's surface. This walks it and holds what each
+// item declared through bindChord to the taxonomy's modifiers (Mod, Shift, Alt;
+// Wails spells Mod and Ctrl alike, so the bound accelerator cannot tell them
+// apart) and to its four rules: every chord is listed, every listed chord is in the tier its class
 // requires, no chord is bound twice, and nothing that types a character is bound
 // without Mod — the last is what keeps the bare-Shift, bare-Alt and Shift+Alt
 // patterns out of the app, since binding one of those removes that keystroke
@@ -199,47 +299,57 @@ func hasModifier(a *keys.Accelerator, want keys.Modifier) bool {
 func TestBuildMenu_ChordTaxonomy(t *testing.T) {
 	app := &App{library: services.NewLibraryService(noRecents{}, nil)}
 
-	var bound []*menu.MenuItem
-	walkMenu(buildMenu(app), &bound)
+	var bound []*application.MenuItem
+	walkMenu(app.buildMenu(), &bound)
 	if len(bound) == 0 {
 		t.Fatal("buildMenu bound no accelerators at all — the walk is broken, not the menu")
 	}
 
 	seen := map[string]string{} // chord → the menu item that took it first
 	for _, item := range bound {
-		chord := chordOf(item.Accelerator)
-
-		if first, dup := seen[chord]; dup {
-			t.Errorf("%s is bound twice: %q and %q", chord, first, item.Label)
+		declared, ok := app.chords[item]
+		if !ok {
+			t.Errorf("%q binds %s without declaring it through bindChord", item.Label(), item.GetAccelerator())
 			continue
 		}
-		seen[chord] = item.Label
+		c, err := readChord(declared)
+		if err != nil {
+			t.Errorf("%q: %v", item.Label(), err)
+			continue
+		}
+		name := c.String()
 
-		if len([]rune(item.Accelerator.Key)) == 1 && !hasModifier(item.Accelerator, keys.CmdOrCtrlKey) {
-			t.Errorf("%s (%q) binds a printable key without Mod — that keystroke can no longer be typed into a note", chord, item.Label)
+		if first, dup := seen[name]; dup {
+			t.Errorf("%s is bound twice: %q and %q", name, first, item.Label())
+			continue
+		}
+		seen[name] = item.Label()
+
+		if c.printable() && !c.mod {
+			t.Errorf("%s (%q) binds a printable key without Mod — that keystroke can no longer be typed into a note", name, item.Label())
 		}
 
-		row, listed := menuTaxonomy[chord]
+		row, listed := menuTaxonomy[name]
 		if !listed {
-			t.Errorf("%s (%q) is not in menuTaxonomy: place it in a tier (or justify it as inherited) before binding it", chord, item.Label)
+			t.Errorf("%s (%q) is not in menuTaxonomy: place it in a tier (or justify it as inherited) before binding it", name, item.Label())
 			continue
 		}
-		if !strings.Contains(row.item, item.Label) {
-			t.Errorf("%s is bound to %q, but menuTaxonomy assigns it to %s", chord, item.Label, row.item)
+		if !strings.Contains(row.item, item.Label()) {
+			t.Errorf("%s is bound to %q, but menuTaxonomy assigns it to %s", name, item.Label(), row.item)
 		}
 
 		switch row.tier {
 		case inherited:
 			if row.why == "" {
-				t.Errorf("%s (%s) is inherited but names no convention it conforms to", chord, row.item)
+				t.Errorf("%s (%s) is inherited but names no convention it conforms to", name, row.item)
 			}
 		case generate:
-			if !hasModifier(item.Accelerator, keys.CmdOrCtrlKey) || !hasModifier(item.Accelerator, keys.ShiftKey) || hasModifier(item.Accelerator, keys.OptionOrAltKey) {
-				t.Errorf("%s (%s) is a generate verb and must be Mod+Shift", chord, row.item)
+			if !c.mod || !c.shift || c.alt {
+				t.Errorf("%s (%s) is a generate verb and must be Mod+Shift", name, row.item)
 			}
 		case appearance:
-			if !hasModifier(item.Accelerator, keys.CmdOrCtrlKey) || !hasModifier(item.Accelerator, keys.OptionOrAltKey) || hasModifier(item.Accelerator, keys.ShiftKey) {
-				t.Errorf("%s (%s) is an appearance verb and must be Mod+Alt", chord, row.item)
+			if !c.mod || !c.alt || c.shift {
+				t.Errorf("%s (%s) is an appearance verb and must be Mod+Alt", name, row.item)
 			}
 		}
 	}
@@ -269,17 +379,13 @@ func TestBuildMenu_ChordTaxonomy(t *testing.T) {
 // New Chat is File's item directly under New Note.
 func TestBuildMenu_NewChatSitsUnderNewNote(t *testing.T) {
 	app := &App{library: services.NewLibraryService(noRecents{}, nil)}
-	for _, top := range buildMenu(app).Items {
-		if top.Label != "File" {
-			continue
-		}
-		for i, item := range top.SubMenu.Items {
-			if item.Label == "New Note" {
-				if next := top.SubMenu.Items[i+1]; next.Label != "New Chat" {
-					t.Errorf("File › New Note is followed by %q, want New Chat", next.Label)
-				}
-				return
+	file := app.buildMenu().FindByLabel("File").GetSubmenu()
+	for i := 0; file.ItemAt(i) != nil; i++ {
+		if file.ItemAt(i).Label() == "New Note" {
+			if next := file.ItemAt(i + 1); next == nil || next.Label() != "New Chat" {
+				t.Errorf("File › New Note is not followed by New Chat")
 			}
+			return
 		}
 	}
 	t.Fatal("no File › New Note in the menu")

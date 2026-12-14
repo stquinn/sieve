@@ -1,0 +1,35 @@
+version: '3'
+
+includes:
+  common: ../Taskfile.yml
+
+tasks:
+  build:
+    summary: Builds the application for Linux (DEV=true for a development build; VERSION stamps main.version)
+    deps:
+      - task: common:generate:bindings
+    cmds:
+      - go build {{.BUILD_FLAGS}} -o {{.OUTPUT}}
+    vars:
+      BUILD_FLAGS: '{{if eq .DEV "true"}}{{if .EXTRA_TAGS}}-tags {{.EXTRA_TAGS}} {{end}}-buildvcs=false -gcflags=all="-l"{{else}}-tags production{{if .EXTRA_TAGS}},{{.EXTRA_TAGS}}{{end}} -trimpath -buildvcs=false -ldflags="-w -s{{if .VERSION}} -X main.version={{.VERSION}}{{end}}"{{end}}'
+      DEFAULT_OUTPUT: '{{.BIN_DIR}}/{{.APP_NAME}}'
+      OUTPUT: '{{ .OUTPUT | default .DEFAULT_OUTPUT }}'
+    env:
+      GOOS: linux
+      CGO_ENABLED: 1
+      GOARCH: '{{.ARCH | default ARCH}}'
+
+  package:
+    summary: Packages the application for Linux as a tarball of the binary
+    deps:
+      - task: build
+    cmds:
+      - tar -czf "{{.BIN_DIR}}/{{.APP_NAME}}-linux-{{.ARCH | default ARCH}}.tar.gz" -C "{{.BIN_DIR}}" "{{.APP_NAME}}"
+
+  # The app serves its own frontend, so the dev server URL `wails3 dev` exports
+  # is removed: set, the app waits for a server at it and exits when none answers.
+  # SIEVE_LAUNCHER is the devShell's `sieve-run` (flake.nix), which gives the
+  # binary the GTK runtime environment; outside the devShell it is unset.
+  run:
+    cmds:
+      - 'env -u FRONTEND_DEVSERVER_URL {{if .SIEVE_LAUNCHER}}"{{.SIEVE_LAUNCHER}}" {{end}}"{{.BIN_DIR}}/{{.APP_NAME}}"'

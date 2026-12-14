@@ -70,6 +70,7 @@ export const SurfaceEvent = Object.freeze({
  *                    reveals it (Lens.reveal) and read by nothing between
  *   open-file        uri — open the file a block names at this address with
  *                    the system's own application for it
+ *   open-url         uri — open this web address in the system's browser
  *   context-menu     x, y, items — show the app's context menu of `items` at
  *                    that client point. A surface raises it with no items; the
  *                    lens it reports to supplies them.
@@ -84,6 +85,7 @@ export const SurfaceEvent = Object.freeze({
 export const SurfaceIntent = Object.freeze({
   OPEN_CONTAINER: 'open-container',
   OPEN_FILE: 'open-file',
+  OPEN_URL: 'open-url',
   CONTEXT_MENU: 'context-menu',
   QUOTE: 'quote',
 })
@@ -196,6 +198,12 @@ export class AbstractSurface {
    *  @param {import('../contract/container-provider.js').ContentEntry[]} entries
    *  @returns {Promise<'block'|'content'|'none'>} */
   pasteEntries(entries) { return Promise.resolve('none') }
+
+  /** Places the files the desktop app holds from a file drop, at the point the
+   *  drop landed. The base has no document to place them in.
+   *  @param {number} x @param {number} y the point, as a DOM event's clientX and clientY
+   *  @returns {boolean} whether the drop was placed */
+  placeFileDrop(x, y) { return false }
 
   /**
    * The surface's content as ONE flat string, its text blocks joined by

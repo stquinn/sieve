@@ -66,6 +66,10 @@ const EVERY_CAPABILITY = Object.freeze({
  * @property {import('../contract/ink-container-provider.js').InkPagePort|null} [inkPages]
  *   the host's InkPagePort, handed to every renderer this editor's surface
  *   builds. Optional: without it a notebook's page shows its image.
+ * @property {() => boolean} [fileDropsArriveNatively]
+ *   whether the host delivers a file dropped on the page through
+ *   `placeFileDrop`, asked at each drop. Optional: without it the page's own
+ *   `drop` places a dropped file.
  * @property {unknown} [viewState]
  *   what `viewState` answered on an earlier editor of the same lens over the
  *   same container, for the surface this editor creates to open where that one
@@ -121,6 +125,9 @@ export class AbstractEditor extends Lens {
   /** @type {import('../contract/ink-container-provider.js').InkPagePort|null} */
   #inkPages = null
 
+  /** @type {() => boolean} */
+  #fileDropsArriveNatively
+
   /** @type {unknown} the view state the next surface is handed: the one this editor was
    *  handed, until a surface it replaced answered one */
   #viewState = null
@@ -172,6 +179,7 @@ export class AbstractEditor extends Lens {
     this.#triggerPlacement = options.triggerPlacement || null
     this.#codeFormattingService = options.codeFormattingService || null
     this.#inkPages = options.inkPages || null
+    this.#fileDropsArriveNatively = options.fileDropsArriveNatively || (() => false)
     this.#viewState = options.viewState ?? null
     this.#capabilities = this.#deriveCapabilities()
 
@@ -797,6 +805,20 @@ export class AbstractEditor extends Lens {
   pasteEntries(entries) {
     return this.#surface ? this.#surface.pasteEntries(entries) : Promise.resolve('none')
   }
+
+  /** Places the files the desktop app holds from a file drop, at the point the
+   *  drop landed, through the mounted surface.
+   *  @param {number} x @param {number} y the point, as a DOM event's clientX and clientY
+   *  @returns {boolean} whether the drop was placed */
+  placeFileDrop(x, y) {
+    return this.#surface ? this.#surface.placeFileDrop(x, y) : false
+  }
+
+  /** Whether the host delivers a file dropped on this editor through
+   *  `placeFileDrop`. While it does, the page's own `drop` of files places
+   *  nothing.
+   *  @returns {boolean} */
+  get fileDropsArriveNatively() { return this.#fileDropsArriveNatively() }
 
   /**
    * Called when this editor's tab is activated / presented.

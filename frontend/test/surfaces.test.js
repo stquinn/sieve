@@ -1734,6 +1734,64 @@ describe('WysiwygSurface #handleSmartPaste / #handleSmartDrop (P4.A)', () => {
       { kind: 'native-drop', entries: [{ mimeType: 'text/plain', content: '/home/u/dragged/handler.go' }] }, 'b-9')
   })
 
+  // A desktop app that tells the page of a file drop (fileDropsArriveNatively)
+  // places it through placeFileDrop, at the point it landed, by the same path a
+  // DOM drop takes. Some platforms ALSO deliver the DOM drop: one carrying files
+  // is then only claimed, so one gesture is one placement.
+  describe('a file drop the desktop app tells the page of', () => {
+    const filesDt = () => ({ types: ['Files', 'text/uri-list'], getData: (m) => (m === 'text/uri-list' ? 'file:///a.png\r\n' : ''), items: [] })
+
+    function mountNative(native = true) {
+      const host = wyHost({ peekInsertAnchorAt: vi.fn(() => ({ afterBlockId: 'b-9', anchor: null })), fileDropsArriveNatively: native })
+      host.provider.paste.mockReturnValue(Promise.resolve({ outcome: 'block' }))
+      const m = mountPaste(host, 'doc-1')
+      m.ed.view.posAtCoords = vi.fn(() => ({ pos: 12 }))
+      m.ed.state.selection = { to: 0 }
+      return m
+    }
+
+    it('is placed at the point it landed, redeeming the bucket with no hint, and takes the drop cursor down', async () => {
+      const { s, ed, host } = mountNative()
+      const dragend = vi.fn()
+      ed.view.dom.addEventListener('dragend', dragend)
+      expect(s.placeFileDrop(40, 50)).toBe(true)
+      expect(ed.view.posAtCoords).toHaveBeenCalledWith({ left: 40, top: 50 })
+      expect(host.peekInsertAnchorAt).toHaveBeenCalledWith(12)
+      expect(dragend).toHaveBeenCalledTimes(1)
+      await new Promise((r) => setTimeout(r, 0))
+      expect(host.provider.paste.mock.calls).toEqual([[{ kind: 'native-drop', entries: [] }, 'b-9']])
+    })
+
+    it.each([
+      ['the DOM drop, then the desktop app\'s', (s, props, event) => { props.handleDrop({}, event, null, false); s.placeFileDrop(1, 1) }],
+      ['the desktop app\'s, then the DOM drop', (s, props, event) => { s.placeFileDrop(1, 1); props.handleDrop({}, event, null, false) }],
+    ])('one gesture delivered both ways is placed once: %s', async (_order, deliver) => {
+      const { s, props, host } = mountNative()
+      const event = { dataTransfer: filesDt(), clientX: 1, clientY: 1, preventDefault: vi.fn() }
+      deliver(s, props, event)
+      expect(event.preventDefault).toHaveBeenCalled()
+      await new Promise((r) => setTimeout(r, 0))
+      expect(host.provider.paste.mock.calls).toEqual([[{ kind: 'native-drop', entries: [] }, 'b-9']])
+    })
+
+    it.each([
+      ['carries no files', { types: ['text/plain'], getData: (m) => (m === 'text/plain' ? 'dragged text' : ''), items: [] }, true,
+        [{ mimeType: 'text/plain', content: 'dragged text' }]],
+      ['carries files, and nothing tells the page of file drops', filesDt(), false,
+        [{ mimeType: 'text/uri-list', content: 'file:///a.png\r\n' }]],
+    ])('a DOM drop that %s is placed by the page', async (_what, dataTransfer, native, hint) => {
+      const { props, host } = mountNative(native)
+      expect(props.handleDrop({}, { dataTransfer, clientX: 1, clientY: 1, preventDefault: vi.fn() }, null, false)).toBe(true)
+      await new Promise((r) => setTimeout(r, 0))
+      expect(host.provider.paste.mock.calls).toEqual([[{ kind: 'native-drop', entries: hint }, 'b-9']])
+    })
+
+    it('a container with no block tree places nothing', () => {
+      const { s } = mountPaste(wyPromptHost(), 'prompt:p')
+      expect(s.placeFileDrop(1, 1)).toBe(false)
+    })
+  })
+
   it('a drop into a WHOLE-CONTENT container is left to PM — a prompt has no block tree', () => {
     const host = wyPromptHost()
     const { props } = mountPaste(host, 'prompt:p')

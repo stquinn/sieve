@@ -1193,16 +1193,23 @@ own view of a drop is NEVER consulted — WebKitGTK starves it and every source
 app starves it differently (measured 2026-08-21: Dolphin leaves one readable
 lens with the URI as a style-only anchor's text, VSCode a dialect the page
 cannot see at all, and async reads land after the store is emptied). Instead
-the OS-level catch (Wails `OnFileDrop`) feeds the native drop bucket
-(`nativedrop.Default`), and the surface's claim sends a `native-drop` frame
-carrying ONLY the index: "there was a drop at this position — take it from the
-bucket and place it here". The redeem waits briefly because the DOM's frame and
-the native callback race on one gesture. Multi-file drags are one callback, one
+the window takes a file drop natively: the app (`App.filesDropped`, on Wails'
+`WindowFilesDropped`) puts its paths in the native drop bucket
+(`nativedrop.Default`) and tells the page `app:files-dropped` with the point it
+landed at, which the workspace hands to the active editor's `placeFileDrop`.
+The surface resolves that point to an index exactly as it resolves a DOM
+drop's, takes the drop cursor down, and sends a `native-drop` frame carrying
+ONLY the index: "there was a drop at this position — take it from the bucket
+and place it here". With WebKitGTK 6 the page never receives the DOM `drop` of
+a file drag at all. Where a platform delivers it as well, a DOM drop whose
+`DataTransfer` carries `Files` is claimed and places nothing, while the editor's
+host delivers file drops (`fileDropsArriveNatively`): one gesture is one
+placement, and the bucket is redeemed once. Multi-file drags are one event, one
 frame, several blocks in drag order.
 
 | Drop | Outcome |
 |---|---|
-| Any external file drag, any source app | Claimed; `native-drop` frame with the index only; **Go redeems the bucket** and ingests — one block per file, the registry picking each kind as for any paste. |
+| Any external file drag, any source app | Claimed; placed at the point the app tells of; `native-drop` frame with the index only; **Go redeems the bucket** and ingests — one block per file, the registry picking each kind as for any paste. |
 | External text or link drag | Claimed, and the bucket holds no file — nothing happens. External text/link drag-in is NOT a supported gesture (copy-paste covers it); WebKitGTK never let the page read these anyway. |
 | A row dragged from the Assets tab (`application/x-sieve-asset`, carrying the row's paste entries) | Claimed. While it is over the editor, an insertion line (a widget decoration) marks the top-level block boundary nearest the pointer — the half of the block under it picks before or after — and the stock drop cursor is hidden. The drop sends the row's entries as a `place` paste — matched like `smart`, sharing rather than copying a file a block already holds, and never marked a smart paste — anchored after the boundary's block; it never lands inside a block and never consumes an empty paragraph. |
 | Internal PM drag (`slice`/`moved` set) | Not claimed — PM handles it natively (block reorder, moved selections). |

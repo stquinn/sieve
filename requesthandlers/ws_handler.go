@@ -43,6 +43,7 @@ type WsHandler struct {
 	channels        map[string]*wsConn // uuid (or the workspace sentinel) -> the LATEST connection's channel
 	inkMu           sync.Mutex
 	ink             *inkStream // bound to the ServiceProvider's current InkService by inkStream()
+	originLogged    sync.Once  // the first upgrade's Origin is logged once per run
 }
 
 // wsConn identifies one live connection's write channel. The uuid's channel —
@@ -350,10 +351,9 @@ func (h *WsHandler) refuse(f inboundFrame, frameType string, err error) {
 //     authorizeUpgrade's job, not this gate's.
 //   - The `wails://` scheme. The app's own window: Wails serves the app from a
 //     custom scheme, and no web page can claim one. The WebKitGTK window sends
-//     `Origin: wails://wails` (measured, dev and production alike; the Linux and
-//     macOS start URL is `wails://wails/`), and the SCHEME is what is matched so
-//     a host of `wails.localhost:port` — the spelling Wails uses when it hands
-//     the webview an asset-server port — is admitted too. TRAP for a future
+//     `Origin: wails://localhost` (measured; the Linux and macOS start URL is
+//     `wails://localhost/`), and the SCHEME is what is matched so any host
+//     Wails gives the scheme is admitted too. TRAP for a future
 //     Windows build: WebView2 serves the app from `http://wails.localhost`
 //     instead, which this refuses as written.
 //   - A LOOPBACK http(s) origin. `wails dev` serves the same app over
@@ -365,6 +365,9 @@ func (h *WsHandler) refuse(f inboundFrame, frameType string, err error) {
 // to tell that apart from a dead socket.
 func (h *WsHandler) allowOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
+	h.originLogged.Do(func() {
+		logger.Info("ws: first upgrade", "origin", origin, "path", r.URL.Path)
+	})
 	if origin == "" {
 		return true
 	}

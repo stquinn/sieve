@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/url"
@@ -30,12 +31,53 @@ import (
 	"sieve/store/filestore"
 	"sieve/watcher"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
-// App is the Wails application backend.
+// The events the App tells the page. Each is registered with its data type, so
+// the generated bindings export its name to the page (events/index.js).
+const (
+	// appClosingEvent is the main window's close request. It carries no data.
+	// The page answers it with ClosingAck, then owns the shutdown and ends it
+	// with Quit.
+	appClosingEvent = "app:closing"
+	// filesDroppedEvent is a file drop on the main window, carrying the
+	// FileDrop it landed at. The dropped files are in nativedrop.Default by the
+	// time the page hears it.
+	filesDroppedEvent = "app:files-dropped"
+)
+
+func init() {
+	application.RegisterEvent[application.Void](appClosingEvent)
+	application.RegisterEvent[FileDrop](filesDroppedEvent)
+}
+
+// FileDrop is where on the page a file drop landed: the point under the
+// pointer, in CSS pixels relative to the webview.
+type FileDrop struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+}
+
+// App is the Wails application backend: the one service bound to the page,
+// whose exported methods the page calls. It holds the Wails application and
+// its main window, which it creates once its first startup has run.
 type App struct {
-	ctx       context.Context
+	// app and window are read from Wails' own goroutines (the single-instance
+	// listener among them, which runs before the window exists), so both are
+	// held atomically.
+	app           atomic.Pointer[application.App]
+	window        atomic.Pointer[application.WebviewWindow]
+	windowOptions application.WebviewWindowOptions
+	// menu is the application menu buildMenu made; recentMenu is its
+	// File › Open Recent submenu, which refreshRecent rebuilds in place.
+	menu       *application.Menu
+	recentMenu *application.Menu
+	// chords is the accelerator of each menu item, as buildMenu declared it
+	// through bindChord.
+	chords map[*application.MenuItem]string
+
 	storePath string // current library root; internal file-path detail
 	hostname  string
 
@@ -45,13 +87,12 @@ type App struct {
 	State           *services.StateService
 	Prompts         *ai.PromptService
 
-	library    services.LibraryService // owns library discovery, recents, naming
-	themesFS   fs.FS
-	broadcast  *requesthandlers.WorkspaceBroadcast
-	watcher    *watcher.NotesWatcher
-	closing    atomic.Bool
-	closeAcked atomic.Bool // the page answered app:closing — the close watchdog stands down
-	mu         sync.Mutex
+	library   services.LibraryService // owns library discovery, recents, naming
+	themesFS  fs.FS
+	broadcast *requesthandlers.WorkspaceBroadcast
+	watcher   *watcher.NotesWatcher
+	exit      *appExit // how Quit leaves the process; NewApp sets it
+	mu        sync.Mutex
 
 	// started is closed when the first startup has returned, whatever it
 	// decided. See awaitStartup.
@@ -74,8 +115,8 @@ type App struct {
 // app's own.
 //
 // UNEXPORTED deliberately: every exported method on App is bound into the
-// page's window.go.main.App surface, and a re-mint reachable from there would
-// refuse every upgrade that followed it.
+// page, and a re-mint reachable from there would refuse every upgrade that
+// followed it.
 func (a *App) mintWSToken() error {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
@@ -97,7 +138,7 @@ func NewApp(storePath string, themesFS fs.FS, broadcast *requesthandlers.Workspa
 		hostname = "localhost"
 	}
 
-	return &App{
+	a := &App{
 		storePath:       storePath,
 		hostname:        hostname,
 		themesFS:        themesFS,
@@ -106,16 +147,35 @@ func NewApp(storePath string, themesFS fs.FS, broadcast *requesthandlers.Workspa
 		library:         library,
 		started:         make(chan struct{}),
 	}
+	a.exit = &appExit{
+		settle: a.settle,
+		quit: func() {
+			if app := a.app.Load(); app != nil {
+				app.Quit()
+			}
+		},
+		kill: func() { os.Exit(0) },
+	}
+	return a
 }
 
-// awaitStartup blocks until the first startup has returned, or ctx ends. Wails
-// runs startup on its own goroutine while the webview is already asking for the
-// app shell, so whatever reads storePath or the services to answer that first
-// request waits here: read earlier, an open library looks like no library.
+// awaitStartup blocks until the first startup has returned, or ctx ends.
+// Whatever reads storePath or the services to answer a request waits here:
+// read earlier, an open library looks like no library.
 func (a *App) awaitStartup(ctx context.Context) {
 	select {
 	case <-a.started:
 	case <-ctx.Done():
+	}
+}
+
+// hasStarted reports whether the first startup has returned.
+func (a *App) hasStarted() bool {
+	select {
+	case <-a.started:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -148,24 +208,69 @@ func (a *App) getStorePath() string { return a.storePath }
 
 // ── Lifecycle ─────────────────────────────────────────────────────────────────
 
-// startup is called by Wails when the application window is ready.
-func (a *App) startup(ctx context.Context) {
+// attach gives the App the Wails application it is a service of, and the
+// options its main window is created with. It must be called before the
+// application runs.
+func (a *App) attach(app *application.App, window application.WebviewWindowOptions) {
+	a.app.Store(app)
+	a.windowOptions = window
+}
+
+// ServiceStartup opens the library and then the main window, so the window
+// opens with the geometry that library's session saved.
+func (a *App) ServiceStartup(context.Context, application.ServiceOptions) error {
+	a.startup()
+	a.openWindow()
+	return nil
+}
+
+// openWindow creates the main window and hooks its close request and file
+// drops.
+func (a *App) openWindow() {
+	window := a.app.Load().Window.NewWithOptions(a.windowOptions)
+	window.RegisterHook(events.Common.WindowClosing, a.windowClosing)
+	window.OnWindowEvent(events.Common.WindowFilesDropped, a.filesDropped)
+	a.window.Store(window)
+}
+
+// filesDropped puts the files the OS dropped on the window in the bucket a
+// native-drop paste redeems (#86), then tells the page filesDroppedEvent with
+// the point they landed at, where the page places them.
+func (a *App) filesDropped(e *application.WindowEvent) {
+	paths := e.Context().DroppedFiles()
+	nativedrop.Default.Put(paths)
+	at := e.Context().DropTargetDetails()
+	if at == nil {
+		logger.Warn("native drop caught with no drop point: nothing placed", "files", len(paths))
+		return
+	}
+	logger.Info("native drop caught", "files", len(paths), "x", at.X, "y", at.Y)
+	a.app.Load().Event.Emit(filesDroppedEvent, FileDrop{X: at.X, Y: at.Y})
+}
+
+// secondInstanceLaunched asks for the main window to come to the front when a
+// second launch hands over to this one. On Wayland the compositor grants that
+// only to a request carrying an activation token, which this one does not, so
+// there the window is marked as wanting attention and stays where it is.
+func (a *App) secondInstanceLaunched(application.SecondInstanceData) {
+	window := a.window.Load()
+	if window == nil {
+		return
+	}
+	logger.Info("second instance launched: presenting the main window")
+	window.UnMinimise()
+	window.Show()
+	window.Focus()
+}
+
+// startup opens the library at storePath, or enters bootstrap mode when there
+// is none. It runs once at service startup and again on every library switch.
+func (a *App) startup() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	defer a.markStarted()
 
-	isFirstStartup := a.ctx == nil
-	a.ctx = ctx
-
-	if isFirstStartup {
-		// GTK's view of a file drop, feeding the bucket the frontend's empty
-		// native-drop redeem draws from (#86). Registered ONCE: startup re-runs on
-		// every vault switch.
-		runtime.OnFileDrop(ctx, func(x, y int, paths []string) {
-			logger.Info("[sieve] native drop caught", "files", len(paths))
-			nativedrop.Default.Put(paths)
-		})
-	}
+	isFirstStartup := !a.hasStarted()
 
 	abs, _ := filepath.Abs(a.storePath)
 	logger.Info("startup", "vault_raw", a.storePath, "vault_abs", abs)
@@ -289,17 +394,7 @@ func (a *App) startup(ctx context.Context) {
 	_ = os.WriteFile(probe, []byte(fmt.Sprintf("started at %s\nvault: %s\nhost:  %s\n",
 		time.Now().Format(time.RFC3339), a.storePath, a.hostname)), 0o644)
 
-	// Restore window geometry.
-	savedSession := a.ServiceProvider.State.LoadSession()
-	if savedSession.Window.Width >= 800 && savedSession.Window.Height >= 500 {
-		runtime.WindowSetSize(ctx, savedSession.Window.Width, savedSession.Window.Height)
-		logger.Debug("window size restored", "w", savedSession.Window.Width, "h", savedSession.Window.Height)
-	}
-	win := savedSession.Window
-	if win.X > -4000 && win.Y > -4000 {
-		runtime.WindowSetPosition(ctx, win.X, win.Y)
-		logger.Debug("window position restored", "x", win.X, "y", win.Y)
-	}
+	a.restoreWindow(a.ServiceProvider.State.LoadSession().Window)
 
 	// File-system watcher for notes: what changed on disk, read by the store, is
 	// told as each container's service tells its own writes, and the rest as
@@ -328,23 +423,57 @@ func (a *App) startup(ctx context.Context) {
 	}
 }
 
-func (a *App) beforeClose(ctx context.Context) bool {
-	if a.closing.Load() {
-		if a.ServiceProvider.Editor != nil {
-			a.ServiceProvider.Editor.FlushAll()
+// restoreWindow gives the main window the geometry a session saved: into the
+// options it is created with while it does not exist yet, onto the window once
+// it does. A size under the minimum or a position off any screen is ignored.
+func (a *App) restoreWindow(saved domain.Window) {
+	sized := saved.Width >= 800 && saved.Height >= 500
+	placed := saved.X > -4000 && saved.Y > -4000
+	window := a.window.Load()
+	if window == nil {
+		if sized {
+			a.windowOptions.Width, a.windowOptions.Height = saved.Width, saved.Height
 		}
-		return false
+		if placed {
+			a.windowOptions.InitialPosition = application.WindowXY
+			a.windowOptions.X, a.windowOptions.Y = saved.X, saved.Y
+		}
+		return
 	}
+	if sized {
+		window.SetSize(saved.Width, saved.Height)
+	}
+	if placed {
+		window.SetRelativePosition(saved.X, saved.Y)
+	}
+}
+
+// windowClosing is the main window's close hook. Once Quit has settled it lets
+// the window close, and while Quit is settling it refuses the close: Quit
+// closes the window itself once it has settled. Otherwise it saves the
+// window's geometry, cancels the close and tells the page appClosingEvent; the
+// page answers with ClosingAck and ends the shutdown with Quit.
+func (a *App) windowClosing(e *application.WindowEvent) {
+	if a.exit.settled.Load() {
+		return
+	}
+	if a.exit.begun.Load() {
+		logger.Info("windowClosing: refused, the shutdown is still flushing")
+		e.Cancel()
+		return
+	}
+	window := a.window.Load()
 	if a.State != nil {
-		x, y := runtime.WindowGetPosition(ctx)
-		w, h := runtime.WindowGetSize(ctx)
-		window := domain.Window{X: x, Y: y, Width: w, Height: h}
-		if _, err := a.State.UpdateSession(func(session *domain.Session) { session.Window = window }); err != nil {
-			logger.Error("beforeClose: could not save the window", "err", err)
+		x, y := window.RelativePosition()
+		w, h := window.Size()
+		geometry := domain.Window{X: x, Y: y, Width: w, Height: h}
+		if _, err := a.State.UpdateSession(func(session *domain.Session) { session.Window = geometry }); err != nil {
+			logger.Error("windowClosing: could not save the window", "err", err)
 		}
 	}
-	logger.Info("beforeClose: vetoing and requesting flush")
-	runtime.EventsEmit(ctx, "app:closing")
+	logger.Info("windowClosing: vetoing and requesting flush")
+	e.Cancel()
+	a.app.Load().Event.Emit(appClosingEvent)
 	// The veto needs a LIVENESS answer, not a completion one: an alive page acks
 	// immediately (ClosingAck) and may then legitimately wait on active jobs as
 	// long as it likes — but a webview that navigated away from the app page has
@@ -353,26 +482,51 @@ func (a *App) beforeClose(ctx context.Context) bool {
 	// FlushAll, so nothing Go holds is lost on that route.
 	go func() {
 		time.Sleep(3 * time.Second)
-		if !a.closing.Load() && !a.closeAcked.Load() {
-			logger.Warn("beforeClose: page never acknowledged app:closing — forcing quit")
+		if !a.exit.begun.Load() && !a.exit.acked.Load() {
+			logger.Warn("windowClosing: page never acknowledged app:closing — forcing quit")
 			a.Quit()
 		}
 	}()
-	return true
+}
+
+// quitRequested answers a request to quit the application, which is asked of
+// it both for a request that did not come through Quit, such as the macOS Quit
+// item, and for Quit's own. Once Quit has settled, or before the window
+// exists, it lets the quit proceed. While Quit is settling it refuses: Quit
+// asks again once it has settled. Otherwise it turns the request into a close
+// of the main window, which windowClosing vetoes until the page has flushed.
+func (a *App) quitRequested() bool {
+	if a.exit.settled.Load() {
+		return true
+	}
+	if a.exit.begun.Load() {
+		logger.Info("quitRequested: refused, the shutdown is still flushing")
+		return false
+	}
+	window := a.window.Load()
+	if window == nil {
+		return true
+	}
+	window.Close()
+	return false
 }
 
 // ClosingAck is the page's "I heard the close request and own the shutdown from
 // here" — called from the app:closing handler BEFORE any waiting it chooses to
-// do, so the beforeClose watchdog stands down.
+// do, so the windowClosing watchdog stands down.
 func (a *App) ClosingAck() {
-	a.closeAcked.Store(true)
+	a.exit.acked.Store(true)
 }
 
+// Quit ends the application, once, whoever asks first: it writes every edit
+// the editors hold, then quits.
 func (a *App) Quit() {
-	if a.closing.Swap(true) {
-		return
-	}
-	logger.Info("App.Quit: exiting")
+	a.exit.run()
+}
+
+// settle stops the App's background work and writes every edit the editors
+// hold.
+func (a *App) settle() {
 	if a.watcher != nil {
 		a.watcher.Close()
 	}
@@ -382,12 +536,248 @@ func (a *App) Quit() {
 	if a.ServiceProvider.ChatNamer != nil {
 		a.ServiceProvider.ChatNamer.Stop()
 	}
-	runtime.Quit(a.ctx)
+	if a.ServiceProvider.Editor != nil {
+		a.ServiceProvider.Editor.FlushAll()
+	}
+}
+
+// exitGrace is how long appExit waits for the application to end the process
+// after asking it to quit, before ending it itself.
+const exitGrace = 500 * time.Millisecond
+
+// appExit is how the App leaves the process, once. run settles (settle: the
+// App's background work stopped and its edits written), then asks the
+// application to quit (quit), and ends the process (kill) if it is still
+// running exitGrace later. begun is set when run starts and settled once
+// settle has returned; until settled is set the App refuses every other
+// request to close the main window or quit, so nothing ends the process while
+// an edit is being written. acked is the page's answer to appClosingEvent.
+type appExit struct {
+	settle func()
+	quit   func()
+	kill   func()
+
+	begun   atomic.Bool
+	settled atomic.Bool
+	acked   atomic.Bool
+}
+
+// run leaves the process. Only the first call does anything; it returns once
+// it has asked the application to quit.
+func (x *appExit) run() {
+	if x.begun.Swap(true) {
+		return
+	}
+	logger.Info("App.Quit: exiting")
+	x.settle()
+	x.settled.Store(true)
+	logger.Info("App.Quit: settled, quitting")
 	go func() {
-		time.Sleep(500 * time.Millisecond)
-		logger.Warn("App.Quit: runtime.Quit timed out, forcing os.Exit")
-		os.Exit(0)
+		time.Sleep(exitGrace)
+		logger.Warn("App.Quit: the application did not exit, forcing os.Exit")
+		x.kill()
 	}()
+	x.quit()
+}
+
+// ── Menu ──────────────────────────────────────────────────────────────────────
+
+// buildMenu builds the application menu and holds it, with its File › Open
+// Recent submenu, as the menu refreshRecent updates. Every item runs JS in the
+// main window or calls the App; the menu is the single owner of the app-level
+// accelerators (docs/editor-interaction-contract.md → App-Level Chords).
+func (a *App) buildMenu() *application.Menu {
+	js := a.menuJS
+	a.chords = map[*application.MenuItem]string{}
+
+	isMac := goruntime.GOOS == "darwin"
+	openSettings := js("htmx.ajax('GET','/ui/views/settings',{target:'#settings-dialog-content',swap:'innerHTML'}).then(function(){document.getElementById('settings-dialog').showModal()})")
+
+	appMenu := application.NewMenu()
+
+	if isMac {
+		// macOS: the AppMenu role provides "Sieve > About, Services, Hide, Quit".
+		appMenu.AddRole(application.AppMenu)
+	}
+
+	file := appMenu.AddSubmenu("File")
+	a.bindChord(file.Add("New Note"), "Mod+N").OnClick(js("window.sieveWorkspace?.newNote()"))
+	a.bindChord(file.Add("New Chat"), "Mod+Shift+N").OnClick(js("window.sieveWorkspace?.newChat()"))
+	a.bindChord(file.Add("Save"), "Mod+S").OnClick(js("window.sieveWorkspace?.activeTab?.editor?.flushSave()"))
+	a.bindChord(file.Add("Close Tab"), "Mod+W").OnClick(js("window.sieveWorkspace?.closeActiveTab()"))
+	// Export submenu — a home for future export targets (file, PDF, …); only the
+	// clipboard target ships today. No accelerator; calls the workspace component
+	// API, which fetches the clean export and copies it to the clipboard.
+	exportMenu := file.AddSubmenu("Export")
+	exportMenu.Add("Clipboard (Markdown)").OnClick(js("window.sieveWorkspace?.copyDocumentAs('markdown')"))
+	exportMenu.Add("Clipboard (Confluence Data Center storage)").OnClick(js("window.sieveWorkspace?.copyDocumentAs('confluence')"))
+	exportMenu.Add("Clipboard (Confluence Cloud storage, experimental)").OnClick(js("window.sieveWorkspace?.copyDocumentAs('confluence-cloud')"))
+	file.AddSeparator()
+	a.bindChord(file.Add("Open Library…"), "Mod+Shift+O").OnClick(js("window.sieveSelectLibrary()"))
+	a.recentMenu = file.AddSubmenu("Open Recent")
+	a.fillRecent()
+	file.Add("Create New Library…").OnClick(js("window.sieveCreateLibrary()"))
+	//this shuld be Preferences in App menu
+	file.AddSeparator()
+	settingsLabel := "Settings"
+	if isMac {
+		settingsLabel = "Preferences"
+	}
+	a.bindChord(file.Add(settingsLabel), "Mod+,").OnClick(openSettings)
+	file.AddSeparator()
+	if !isMac {
+		// On macOS: Settings lives in Sieve > Preferences (injected by AppMenu role),
+		a.bindChord(file.Add("Quit"), "Mod+Q").OnClick(func(*application.Context) {
+			a.window.Load().Close()
+		})
+	}
+
+	// Find/Replace belongs with the editing verbs, not with View (View is for what
+	// you look at, not what you operate on). On macOS the Edit menu is the native
+	// role menu and Find is its own top-level menu — a normal idiom for Mac text
+	// editors (Sublime Text, BBEdit). Linux/Windows get the conventional
+	// Edit ▸ Find.
+	var find *application.Menu
+	if isMac {
+		appMenu.AddRole(application.EditMenu)
+		find = appMenu.AddSubmenu("Find")
+	} else {
+		find = appMenu.AddSubmenu("Edit").AddSubmenu("Find")
+	}
+	// One accelerator per row, chosen by platform, rather than parallel rows for
+	// both conventions: F3/Shift+F3 is the Windows/Linux idiom, Mod+G/Mod+Shift+G
+	// the macOS one, and on Windows/Linux Ctrl+G conventionally means "go to line".
+	// A MenuItem carries exactly one accelerator.
+	a.bindChord(find.Add("Find and Replace…"), "Mod+F").OnClick(js("window.sieveWorkspace?.toggleFind()"))
+	if isMac {
+		a.bindChord(find.Add("Find Next"), "Mod+G").OnClick(js("window.sieveWorkspace?.findNext()"))
+		a.bindChord(find.Add("Find Previous"), "Mod+Shift+G").OnClick(js("window.sieveWorkspace?.findPrev()"))
+	} else {
+		a.bindChord(find.Add("Find Next"), "F3").OnClick(js("window.sieveWorkspace?.findNext()"))
+		a.bindChord(find.Add("Find Previous"), "Shift+F3").OnClick(js("window.sieveWorkspace?.findPrev()"))
+	}
+	find.AddSeparator()
+	a.bindChord(find.Add("Find in Notes…"), "Mod+Shift+F").OnClick(js("window.sieveSidebarSearch?.()"))
+
+	view := appMenu.AddSubmenu("View")
+	// View rows are the appearance tier: Mod+Alt, per the keyboard shortcut
+	// taxonomy in docs/editor-interaction-contract.md, pinned by
+	// TestBuildMenu_ChordTaxonomy. Toggle Line Numbers stays chord-less because
+	// the letter its name asks for, Ctrl+Alt+L, is the GNOME screen lock.
+	a.bindChord(view.Add("Toggle Sidebar"), "Mod+Alt+S").OnClick(js("htmx.ajax('POST','/api/session/toggle/sidebar',{swap:'none'})"))
+	a.bindChord(view.Add("Toggle Meta Panel"), "Mod+Alt+I").OnClick(js("htmx.ajax('POST','/api/session/toggle/meta',{swap:'none'})"))
+	view.Add("Toggle Ask Panel").OnClick(js("htmx.ajax('POST','/api/session/toggle/askpanel',{swap:'none'})"))
+	view.Add("Toggle Prompts").OnClick(js("htmx.ajax('POST','/api/session/toggle/prompts',{swap:'none'})"))
+	view.Add("Toggle Line Numbers").OnClick(js("htmx.ajax('POST','/api/session/toggle/linenumbers',{swap:'none'})"))
+	a.bindChord(view.Add("Toggle Editor Mode"), "Mod+Alt+M").OnClick(js("window.sieveWorkspace?.activeTab?.editor?.toggleMode()"))
+	view.AddSeparator()
+	a.bindChord(view.Add("Toggle AI Blocks"), "Mod+Alt+J").OnClick(js("window.sieveWorkspace?.activeTab?.editor?.toggleAiBlocks()"))
+	a.bindChord(view.Add("Toggle Presentation Mode"), "Mod+Alt+P").OnClick(js("window.sieveWorkspace?.togglePresentation()"))
+	a.bindChord(view.Add("Quick Switcher"), "Mod+P").OnClick(js("htmx.ajax('GET','/ui/views/search/dialog',{target:'#quickswitcher-dialog-content',swap:'innerHTML'}).then(function(){document.getElementById('quickswitcher-dialog').showModal()})"))
+	view.AddSeparator()
+	// The letter is b, for bar: Ctrl+Alt+T is the Linux terminal grab.
+	a.bindChord(view.Add("Show Toolbar"), "Mod+Alt+B").OnClick(
+		js("htmx.ajax('POST','/api/session/toggle/toolbar',{swap:'none'})"))
+	view.AddSeparator()
+	// Editor-scale stepping (LookAndFeel.EditorScaleSteps). This is a settings
+	// mutation, not a transient zoom: the endpoint persists via UpdateSettings so
+	// the size survives a restart, then fires the same HX-Trigger:settings:changed
+	// the settings-panel save uses, which busts the /ui/theme.css cache-buster link
+	// (see index.html's settings:changed listener) so the change is visible
+	// immediately. A MenuItem carries exactly one accelerator (see the Find
+	// comment above), so "Mod+=" is the sole chord for increase — the same key
+	// browsers use for zoom-in, chosen so Shift isn't required on a US layout.
+	a.bindChord(view.Add("Increase Editor Font"), "Mod+=").OnClick(
+		js("htmx.ajax('POST','/api/settings/editor-scale/step?dir=up',{swap:'none'})"))
+	a.bindChord(view.Add("Decrease Editor Font"), "Mod+-").OnClick(
+		js("htmx.ajax('POST','/api/settings/editor-scale/step?dir=down',{swap:'none'})"))
+	a.bindChord(view.Add("Reset Editor Font"), "Mod+0").OnClick(
+		js("htmx.ajax('POST','/api/settings/editor-scale/step?dir=reset',{swap:'none'})"))
+
+	// Tools rows are the generate tier: Mod+Shift, for anything that changes what
+	// the document says (AI and insertion alike).
+	tools := appMenu.AddSubmenu("Tools")
+	a.bindChord(tools.Add("Smart Metadata"), "Mod+Shift+M").OnClick(
+		js("window.SieveAI?.smartMetadata()"))
+	tools.AddSeparator()
+	a.bindChord(tools.Add("Smart File"), "Mod+Shift+E").OnClick(js("window.SieveAI?.smartFile()"))
+	a.bindChord(tools.Add("Keep & Smart File"), "Mod+Shift+Return").OnClick(js("window.SieveAI?.keepAndSmartFile()"))
+	tools.AddSeparator()
+	// Block-insertion chords. The native menu is the single owner of these
+	// app-level accelerators (see docs/editor-interaction-contract.md → App-Level
+	// Chords); each calls the component API directly — workspace chrome methods
+	// for the insert dialogs, editor.createBlock for the direct insert.
+	a.bindChord(tools.Add("Insert WebClip"), "Mod+Shift+W").OnClick(
+		js("window.sieveWorkspace?.openWebClipDialog()"))
+	a.bindChord(tools.Add("Insert URL Card"), "Mod+Shift+L").OnClick(
+		js("window.sieveWorkspace?.openUrlCardDialog()"))
+	a.bindChord(tools.Add("Insert Diagram"), "Mod+Shift+D").OnClick(
+		js("window.sieveWorkspace?.activeTab?.editor?.createBlock('diagram', {})"))
+
+	help := appMenu.AddSubmenu("Help")
+	a.bindChord(help.Add("Shortcuts"), "Mod+/").OnClick(js("htmx.ajax('GET','/ui/views/help',{target:'#help-dialog-content',swap:'innerHTML'}).then(function(){document.getElementById('help-dialog').showModal()})"))
+	// Dedicated licenses dialog (licenses.html into the shared #help-dialog
+	// container) — the native About box is plain text and cannot hold the
+	// license list, so this is the discoverable route to it.
+	help.Add("Open Source Licenses").OnClick(js("htmx.ajax('GET','/ui/views/licenses',{target:'#help-dialog-content',swap:'innerHTML'}).then(function(){document.getElementById('help-dialog').showModal()})"))
+	if !isMac {
+		// On Linux/Windows: About belongs in Help
+		help.Add("About").OnClick(func(*application.Context) {
+			a.app.Load().Dialog.Info().
+				SetTitle("About Sieve").
+				SetMessage("Sieve " + version + "\n\n" + aboutMessage).
+				AttachToWindow(a.window.Load()).
+				Show()
+		})
+	}
+
+	a.menu = appMenu
+	return appMenu
+}
+
+// fillRecent adds one File › Open Recent row per recent library, each
+// switching the page to it.
+func (a *App) fillRecent() {
+	var recents []services.Library
+	if a.ServiceProvider != nil && a.ServiceProvider.Library != nil {
+		recents = a.ServiceProvider.Library.Recent()
+	} else {
+		recents = a.library.Recent()
+	}
+	for _, entry := range recents {
+		a.recentMenu.Add(entry.Name).OnClick(a.menuJS(fmt.Sprintf(`window.sieveSwitchLibrary(%q)`, entry.Ref)))
+	}
+}
+
+// refreshRecent rebuilds File › Open Recent from the recent libraries as they
+// are now, in the menu on screen. It does nothing before buildMenu has run.
+func (a *App) refreshRecent() {
+	if a.menu == nil {
+		return
+	}
+	application.InvokeSync(func() {
+		a.recentMenu.Clear()
+		a.fillRecent()
+		a.menu.Update()
+	})
+}
+
+// menuJS is the click handler of a menu item that runs script in the main
+// window.
+func (a *App) menuJS(script string) func(*application.Context) {
+	return func(*application.Context) {
+		logger.Debug("Menu Action: executing JS", "script", script)
+		a.window.Load().ExecJS(script)
+	}
+}
+
+// bindChord gives item the accelerator chord, written in the notation of the
+// keyboard shortcut taxonomy (docs/editor-interaction-contract.md): the
+// modifiers Mod (the platform command key), Shift and Alt, then the key, as in
+// "Mod+Shift+N" or "Shift+F3". buildMenu declares every accelerator through it.
+func (a *App) bindChord(item *application.MenuItem, chord string) *application.MenuItem {
+	a.chords[item] = chord
+	return item.SetAccelerator(strings.Replace(chord, "Mod+", "CmdOrCtrl+", 1))
 }
 
 // ── Store info ────────────────────────────────────────────────────────────────
@@ -450,22 +840,32 @@ func (a *App) getStoreInfo() StoreInfo {
 // fields (e.g. a containment directory grant). The frontend awaits it and drops
 // the result straight into the field.
 func (a *App) PickDirectory() (string, error) {
-	if a.ctx == nil {
-		return "", fmt.Errorf("app context not initialized")
-	}
-	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "Select a directory to grant",
-	})
+	return a.chooseDirectory("Select a directory to grant")
 }
+
+// chooseDirectory asks for a directory with the native chooser, over the main
+// window, and returns its absolute path ("" if cancelled). It errors when the
+// App is not yet attached to a running application.
+func (a *App) chooseDirectory(title string) (string, error) {
+	app := a.app.Load()
+	if app == nil {
+		return "", errNotAttached
+	}
+	return app.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
+		Title:                title,
+		CanChooseDirectories: true,
+		CanCreateDirectories: true,
+		Window:               a.window.Load(),
+	}).PromptForSingleSelection()
+}
+
+// errNotAttached is the error of a native dialog asked for before the App is
+// attached to the Wails application.
+var errNotAttached = errors.New("app is not attached to the application")
 
 func (a *App) SelectVault() (string, error) {
 	logger.Info("SelectVault: triggered")
-	if a.ctx == nil {
-		return "", fmt.Errorf("app context not initialized")
-	}
-	path, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "Select Sieve Store",
-	})
+	path, err := a.chooseDirectory("Select Sieve Store")
 	logger.Debug("SelectVault: dialog returned", "path", path, "err", err)
 	if err != nil {
 		return "", err
@@ -480,7 +880,7 @@ func (a *App) SelectVault() (string, error) {
 
 	logger.Debug("SelectVault: setting storePath and calling startup", "path", path)
 	a.storePath = path
-	a.startup(a.ctx)
+	a.startup()
 
 	logger.Debug("SelectVault: startup completed", "resulting_storePath", a.storePath)
 	if a.storePath == "" {
@@ -493,12 +893,7 @@ func (a *App) SelectVault() (string, error) {
 
 func (a *App) CreateVault() (string, error) {
 	logger.Info("CreateVault: triggered")
-	if a.ctx == nil {
-		return "", fmt.Errorf("app context not initialized")
-	}
-	path, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "Select Folder to Initialize Store",
-	})
+	path, err := a.chooseDirectory("Select Folder to Initialize Store")
 	logger.Debug("CreateVault: dialog returned", "path", path, "err", err)
 	if err != nil {
 		return "", err
@@ -509,7 +904,7 @@ func (a *App) CreateVault() (string, error) {
 
 	logger.Debug("CreateVault: setting storePath and calling startup", "path", path)
 	a.storePath = path
-	a.startup(a.ctx)
+	a.startup()
 
 	logger.Debug("CreateVault: startup completed", "resulting_storePath", a.storePath)
 	if a.storePath == "" {
@@ -543,9 +938,6 @@ func (a *App) GetActiveUUID() string {
 // SwitchLibrary switches to an existing library at path without opening a file
 // dialog. Used by the File > Open Recent submenu.
 func (a *App) SwitchLibrary(path string) (string, error) {
-	if a.ctx == nil {
-		return "", fmt.Errorf("app context not initialized")
-	}
 	if err := a.library.Validate(path); err != nil {
 		return "", fmt.Errorf("invalid library: %w", err)
 	}
@@ -556,22 +948,11 @@ func (a *App) SwitchLibrary(path string) (string, error) {
 		a.ServiceProvider.Editor.CloseAll()
 	}
 	a.storePath = path
-	a.startup(a.ctx)
+	a.startup()
 	if a.storePath == "" {
 		return "", fmt.Errorf("failed to load the selected library")
 	}
-	// Refresh the native menu (for the "Open Recent" submenu) ONLY on macOS.
-	// On Linux/Windows, Wails v2.12.0's GTK SetApplicationMenu is broken for
-	// repeated calls: it allocates a new menubar but never re-packs it into the
-	// window (packing only happens once in setupContent) and never destroys the
-	// old menubar, while resetting gtkSignalToMenuItem. The old menubar stays
-	// visible with its click handlers still wired, so the next menu-item click
-	// dereferences a nil *menu.MenuItem and SIGSEGVs in handleMenuItemClick.
-	// Skipping the rebuild leaves the native "Open Recent" list stale until
-	// restart; library switching remains available via the Open Library dialog.
-	if goruntime.GOOS == "darwin" {
-		runtime.MenuSetApplicationMenu(a.ctx, buildMenu(a))
-	}
+	a.refreshRecent()
 	return path, nil
 }
 
@@ -600,7 +981,7 @@ func (a *App) InitVault(path string) error {
 
 	logger.Debug("InitVault: setting storePath and calling startup", "abs", abs)
 	a.storePath = abs
-	a.startup(a.ctx)
+	a.startup()
 
 	logger.Debug("InitVault: startup completed", "resulting_storePath", a.storePath)
 	if a.storePath == "" {
@@ -702,17 +1083,20 @@ func (a *App) RevealAsset(address string) error {
 // ExportAsset prompts the user to save the asset file for address to the filesystem
 // via a native save file dialog and writes the asset body.
 func (a *App) ExportAsset(address string) error {
-	if a.ctx == nil {
-		return fmt.Errorf("app context not initialized")
-	}
 	asset, err := a.assetAt(address)
 	if err != nil {
 		return err
 	}
-	chosen, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
-		DefaultFilename: asset.Key(),
-		Title:           "Export",
-	})
+	app := a.app.Load()
+	if app == nil {
+		return errNotAttached
+	}
+	chosen, err := app.Dialog.SaveFileWithOptions(&application.SaveFileDialogOptions{
+		Filename:             asset.Key(),
+		Title:                "Export",
+		CanCreateDirectories: true,
+		Window:               a.window.Load(),
+	}).PromptForSingleSelection()
 	if err != nil {
 		return err
 	}
