@@ -107,15 +107,47 @@ export function serviceRig(opts = {}) {
 }
 
 /**
- * The bound services a provider is handed beside the DocumentService, as the
- * host's ServiceContext offers them: each method a spy that resolves.
+ * An object of ServiceContext's shape, each method a spy that resolves: the
+ * bound editor's, as its generated binding names them, and the desktop app's
+ * event subscriptions, which hear nothing.
  */
 export function fakeServices() {
   return {
     editor: {
-      rename: vi.fn((/** @type {string} */ uuid, /** @type {string} */ name) => Promise.resolve({ uuid, kind: 'chat', name, meta: {} })),
-      nameNow: vi.fn((/** @type {string} */ _uuid) => Promise.resolve()),
+      NewContainer: vi.fn((/** @type {string} */ kind) => Promise.resolve({ uuid: 'new-' + kind, kind, name: '', meta: {} })),
+      Rename: vi.fn((/** @type {string} */ uuid, /** @type {string} */ name) => Promise.resolve({ uuid, kind: 'chat', name, meta: {} })),
+      Delete: vi.fn((/** @type {string} */ _uuid) => Promise.resolve()),
+      NameNow: vi.fn((/** @type {string} */ _uuid) => Promise.resolve()),
     },
+    app: {
+      OpenAsset: vi.fn((/** @type {string} */ _address) => Promise.resolve()),
+      RevealAsset: vi.fn((/** @type {string} */ _address) => Promise.resolve()),
+      ExportAsset: vi.fn((/** @type {string} */ _address) => Promise.resolve()),
+    },
+    desktop: {
+      onClosing: vi.fn(() => () => {}),
+      onFilesDropped: vi.fn(() => () => {}),
+      openURL: vi.fn((/** @type {string} */ _url) => Promise.resolve()),
+      copyText: vi.fn((/** @type {string} */ _text) => Promise.resolve()),
+    },
+  }
+}
+
+/**
+ * A module of `@wailsio/runtime`'s shape, for `vi.mock('@wailsio/runtime', …)`:
+ * what the generated bindings and ServiceContext import of it, each call a spy
+ * that resolves and each event subscription hearing nothing.
+ */
+export function fakeWailsRuntime() {
+  return {
+    Call: { ByID: vi.fn(() => Promise.resolve()) },
+    CancellablePromise: Promise,
+    // A fresh registry on each read: every evaluation of the generated bindings
+    // fills one and freezes it.
+    Create: { get Events() { return {} } },
+    Events: { On: vi.fn(() => () => {}) },
+    Browser: { OpenURL: vi.fn(() => Promise.resolve()) },
+    Clipboard: { SetText: vi.fn(() => Promise.resolve()) },
   }
 }
 

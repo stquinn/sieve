@@ -25,6 +25,8 @@ vi.mock('../src/static/shell/ask-panel.js', () => ({ AskPanel: class { pinFor() 
 vi.mock('../src/static/shell/insert-dialogs.js', () => ({ InsertDialogs: class {} }))
 vi.mock('../src/static/shell/find-dialog.js', () => ({ FindDialog: class {} }))
 vi.mock('../src/static/shell/status-bar.js', () => ({ StatusBar: class {} }))
+// The page's entry builds the ServiceContext over the desktop app's runtime.
+vi.mock('@wailsio/runtime', async () => (await import('./helpers/service-rig.js')).fakeWailsRuntime())
 
 describe('the page dials the push channel at boot', () => {
   afterEach(() => {
@@ -38,7 +40,7 @@ describe('the page dials the push channel at boot', () => {
   })
 
   /**
-   * Imports shell/workspace.js FRESH with a stubbed WebSocket global, and
+   * Imports the page's entry, shell/main.js, FRESH with a stubbed WebSocket global, and
    * reports what the module load did on the wire.
    */
   async function bootTheModule() {
@@ -74,9 +76,18 @@ describe('the page dials the push channel at boot', () => {
     window.htmx = { ajax: vi.fn(() => Promise.resolve()) }
 
     vi.resetModules()
-    await import('../src/static/shell/workspace.js')
+    await import('../src/static/shell/main.js')
     return { dialled, subscribedAtDial }
   }
+
+  it('exposes the workspace it builds as window.sieveWorkspace, over the bound services\' generated bindings', async () => {
+    await bootTheModule()
+    const { SieveWorkspace } = await import('../src/static/shell/workspace.js')
+    const { App } = await import('../src/static/generated/bindings/sieve/index.js')
+    const workspace = /** @type {any} */ (window).sieveWorkspace
+    expect(workspace).toBeInstanceOf(SieveWorkspace)
+    expect(workspace.app).toBe(App)
+  })
 
   it('constructs the workspace socket at module load, with no user action at all', async () => {
     const { dialled } = await bootTheModule()

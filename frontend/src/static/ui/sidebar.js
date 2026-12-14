@@ -3,7 +3,7 @@
   var draggedParentId = null;
 
   window.sieveShowInFiles = function(id) {
-    window.sieveWorkspace.desktop.showInFiles(id).catch(function(e) {
+    window.sieveWorkspace.app.ShowInFilesByID(id).catch(function(e) {
       console.error('[sieve] ShowInFiles failed', e);
     });
   };

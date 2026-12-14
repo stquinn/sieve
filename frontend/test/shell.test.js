@@ -72,8 +72,14 @@ import { blockIndexForInsert, emptyParagraphAnchor } from '../src/static/lens/do
 import { buildAiContext, applyTargetHighlight } from '../src/static/lens/extensions.js'
 import { MountBinding } from '../src/static/shell/mount-binding.js'
 import { ContainerModelFeed } from '../src/static/container/container-model-feed.js'
-import { serviceRig, FakeSocket } from './helpers/service-rig.js'
+import { serviceRig, FakeSocket, fakeServices } from './helpers/service-rig.js'
 import { WorkspaceFrame } from '../src/static/generated/protocol.js'
+
+/** A workspace over fake Go services (`fakeServices`).
+ *  @param {import('../src/static/container/container-transport.js').ContainerTransportOptions} [serviceOptions] */
+function newWorkspace(serviceOptions) {
+  return new SieveWorkspace(serviceOptions, /** @type {any} */ (fakeServices()))
+}
 
 // ── Test doubles ─────────────────────────────────────────────────────────────
 
@@ -355,7 +361,7 @@ describe('SieveTab', () => {
 describe('SieveWorkspace', () => {
   let ws
 
-  beforeEach(() => { ws = new SieveWorkspace() })
+  beforeEach(() => { ws = newWorkspace() })
 
   it('activeTab is null initially', () => {
     expect(ws.activeTab).toBeNull()
@@ -440,7 +446,6 @@ describe('SieveWorkspace', () => {
   })
 
   it('module side effects expose the window globals editor.js relies on', () => {
-    expect(window.sieveWorkspace).toBeInstanceOf(SieveWorkspace)
     expect(window.SieveTab).toBe(SieveTab)
     expect(window.SieveEditor).toBe(SieveEditor)
     expect(window.SieveSurface).toBe(AbstractSurface)
@@ -813,7 +818,7 @@ describe('SieveWorkspace.onSelectionUpdate republish (P3.B)', () => {
   function switchTo(ws, uuid) { ws.openTab(uuid) }
 
   it('republishes the ACTIVE tab pushes to onSelectionUpdate subscribers', () => {
-    const ws = new SieveWorkspace()
+    const ws = newWorkspace()
     const active = open(ws, 'doc-a')
     const seen = []
     ws.onSelectionUpdate((ctx) => seen.push(ctx && ctx.blockId))
@@ -822,7 +827,7 @@ describe('SieveWorkspace.onSelectionUpdate republish (P3.B)', () => {
   })
 
   it('a BACKGROUND tab push does NOT reach onSelectionUpdate', () => {
-    const ws = new SieveWorkspace()
+    const ws = newWorkspace()
     const a = open(ws, 'doc-a')
     const b = open(ws, 'doc-b') // b now active, a background
     const seen = []
@@ -833,7 +838,7 @@ describe('SieveWorkspace.onSelectionUpdate republish (P3.B)', () => {
   })
 
   it('unsubscribe stops delivery', () => {
-    const ws = new SieveWorkspace()
+    const ws = newWorkspace()
     const a = open(ws, 'doc-a')
     const seen = []
     const unsub = ws.onSelectionUpdate((ctx) => seen.push(ctx && ctx.blockId))
@@ -844,7 +849,7 @@ describe('SieveWorkspace.onSelectionUpdate republish (P3.B)', () => {
   })
 
   it('D4: switching to a tab whose editor has a context synthesizes an immediate republish', () => {
-    const ws = new SieveWorkspace()
+    const ws = newWorkspace()
     open(ws, 'doc-a', { blockId: 'a-ctx' })
     open(ws, 'doc-b', { blockId: 'b-ctx' }) // both open+attached; b active
     const seen = []
@@ -854,7 +859,7 @@ describe('SieveWorkspace.onSelectionUpdate republish (P3.B)', () => {
   })
 
   it('D4: active → null (teardown) emits a null context', () => {
-    const ws = new SieveWorkspace()
+    const ws = newWorkspace()
     open(ws, 'doc-a', { blockId: 'a-ctx' })
     const seen = []
     ws.onSelectionUpdate((ctx) => seen.push(ctx))
@@ -863,7 +868,7 @@ describe('SieveWorkspace.onSelectionUpdate republish (P3.B)', () => {
   })
 
   it('D4 null-guard: switching to a tab whose lens has advertised nothing synthesizes nothing', () => {
-    const ws = new SieveWorkspace()
+    const ws = newWorkspace()
     open(ws, 'doc-a', null) // mounted, but the lens has made no advert yet
     const seen = []
     ws.onSelectionUpdate((ctx) => seen.push(ctx))
@@ -873,7 +878,7 @@ describe('SieveWorkspace.onSelectionUpdate republish (P3.B)', () => {
   })
 
   it('after a switch, the OLD tab is unsubscribed (no leak)', () => {
-    const ws = new SieveWorkspace()
+    const ws = newWorkspace()
     const a = open(ws, 'doc-a')
     const b = open(ws, 'doc-b') // now b active, a should be unsubscribed
     const seen = []
@@ -1417,7 +1422,7 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
   // into a shared log (the seam moved off editor options onto the wire owner);
   // wsUrlFor embeds the uuid, so log entries identify the document.
   function loggingWorkspace(log) {
-    return new SieveWorkspace({
+    return newWorkspace({
       socketFactory: (url) => {
         const s = new FakeSocket(url)
         log.push('open:' + url)
@@ -1763,7 +1768,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
    *  and a mounted fake-surface note editor, so initEditor runs its whole load path.
    *  @param {object} answer the load answer's typed shape */
   function loadRig(answer, kind = 'note') {
-    const w = new SieveWorkspace()
+    const w = newWorkspace()
     const tab = w.openTab('doc-a', kind)
     const mount = hostMount('doc-a', kind)
     vi.spyOn(mount, 'load').mockResolvedValue(Object.assign({ body: '', meta: { mode: 'wysiwyg' }, scroll: 0, version: 0, presenting: false }, answer))
@@ -2115,7 +2120,8 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     ['a prompt, which has no channel to hear its changes on, reloads', 'prompt', 1],
     ['a container whose kind has no lens of its own, which hears them on its channel, does not', 'code', 0],
   ])('on prompts:changed %s', (_name, kind, reloads) => {
-    const w = /** @type {SieveWorkspace} */ (window.sieveWorkspace)
+    const w = newWorkspace()
+    w.bootEditorLifecycle()
     vi.stubGlobal('WebSocket', FakeSocket)
     global.fetch = vi.fn(() => new Promise(() => {}))
     const el = document.createElement('div')
@@ -2130,7 +2136,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   })
 
   it('activeEditor mirrors activeTab.editor and is null-safe', () => {
-    const w = new SieveWorkspace()
+    const w = newWorkspace()
     expect(w.activeEditor).toBeNull() // no active tab
     const tab = w.openTab('doc-a')
     expect(w.activeEditor).toBeNull() // tab open, no editor attached yet
@@ -2140,7 +2146,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   })
 
   it('flushSave resolves quietly with no active editor, else delegates', async () => {
-    const w = new SieveWorkspace()
+    const w = newWorkspace()
     await expect(w.flushSave()).resolves.toBeUndefined()
     const tab = w.openTab('doc-a')
     const ed = new SieveEditor('doc-a', { provider: fakeProvider() })
@@ -2150,7 +2156,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   })
 
   it('routeServerMessage alerts only on an error message', () => {
-    const w = new SieveWorkspace()
+    const w = newWorkspace()
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
     w.routeServerMessage({ type: 'error', message: 'boom' })
     expect(alertSpy).toHaveBeenCalledWith('boom')
@@ -2159,7 +2165,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   })
 
   it('onEditorModeEvent: mode-changed toggles body class + reloads tabs', () => {
-    const w = new SieveWorkspace()
+    const w = newWorkspace()
     const tab = w.openTab('doc-a')
     const ed = new SieveEditor('doc-a', { provider: fakeProvider() })
     tab.attachEditor(ed)
@@ -2171,7 +2177,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   })
 
   it('onEditorModeEvent: mode-change-failed alerts the stay-on-failure message', () => {
-    const w = new SieveWorkspace()
+    const w = newWorkspace()
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
     vi.spyOn(console, 'error').mockImplementation(() => {})
     w.onEditorModeEvent({ type: 'mode-change-failed', mode: 'wysiwyg', error: new Error('x') })
@@ -2179,7 +2185,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   })
 
   it('initEditor: a superseded in-flight load is dropped (staleness guard)', async () => {
-    const w = new SieveWorkspace()
+    const w = newWorkspace()
     // A channel-less container answers BOTH asks over HTTP — the host's load and
     // the lens's projection — so a uuid is asked more than once and each ask gets
     // its own settler.
@@ -2214,7 +2220,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   })
 
   it('initEditor: onEditorModeEvent attaches ONCE per editor instance (no re-subscribe on same-uuid re-init)', () => {
-    const w = new SieveWorkspace()
+    const w = newWorkspace()
     global.fetch = vi.fn(() => new Promise(() => {})) // load never resolves; only the sync subscribe path matters
     const onEventSpy = vi.spyOn(PromptEditor.prototype, 'onEvent')
     const mount = document.createElement('div')
@@ -2238,7 +2244,7 @@ describe('SieveWorkspace tab strip refresh (shell/workspace.js startTabbar)', ()
   // session topic and on a container-updated of a container one of its tabs shows; nothing
   // else a container's write announces reaches it.
   it('refetches on the session and on container-updated of a container a tab shows, and on nothing else', () => {
-    const w = new SieveWorkspace()
+    const w = newWorkspace()
     w.openTab('doc-a')
     const load = vi.spyOn(w, 'loadTabs').mockReturnValue(Promise.resolve())
     w.startTabbar()
@@ -2279,7 +2285,7 @@ describe('SieveWorkspace edited marks on the tab strip (shell/workspace.js bootE
   }))
 
   it('marks a tab from what the wire last said of its container, and again each time the strip is drawn', () => {
-    const w = new SieveWorkspace()
+    const w = newWorkspace()
     w.bootEditorLifecycle()
     w.openTab('doc-a')
     w.openTab('doc-b')
@@ -2296,7 +2302,7 @@ describe('SieveWorkspace edited marks on the tab strip (shell/workspace.js bootE
   })
 
   it('marks the active tab while its lens holds an edit the wire has not heard of', () => {
-    const w = new SieveWorkspace()
+    const w = newWorkspace()
     w.bootEditorLifecycle()
     const tab = w.openTab('doc-a')
     const editor = new FakeSurfaceNoteEditor('doc-a', { provider: fakeProvider() })
@@ -2336,7 +2342,7 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
   }
 
   it('drops the named document: its lens is destroyed, its channel closed, its tab gone', () => {
-    const w = new SieveWorkspace()
+    const w = newWorkspace()
     w.bootEditorLifecycle()
     const { destroy, socket } = withEditor(w, 'doc-a')
 
@@ -2347,7 +2353,7 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
   })
 
   it('leaves every other document alone', () => {
-    const w = new SieveWorkspace()
+    const w = newWorkspace()
     w.bootEditorLifecycle()
     const survivor = withEditor(w, 'doc-keep')
     withEditor(w, 'doc-gone')
@@ -2359,7 +2365,7 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
   })
 
   it('is idempotent: an unknown uuid, a repeat, and a uuid-less event are all no-ops', () => {
-    const w = new SieveWorkspace()
+    const w = newWorkspace()
     w.bootEditorLifecycle()
     const closeTab = vi.spyOn(w, 'closeTab')
     const { destroy } = withEditor(w, 'doc-a')
@@ -2386,7 +2392,7 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
   // the surface must actually come down — the response's OOB swap mounts a fresh
   // one for the new active tab straight afterwards.
   it('tears down the ACTIVE note while its surface is still mounted', () => {
-    const w = new SieveWorkspace()
+    const w = newWorkspace()
     w.bootEditorLifecycle()
     const { editor, socket } = withEditor(w, 'doc-active')
     const surface = editor.presentSurface('wysiwyg', document.createElement('div'), null)
@@ -2405,7 +2411,7 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
   })
 
   it('tolerates the ACTIVE note whose editor the OOB swap already destroyed', () => {
-    const w = new SieveWorkspace()
+    const w = newWorkspace()
     w.bootEditorLifecycle()
     const { tab, editor } = withEditor(w, 'doc-active')
     editor.destroy()
@@ -2435,7 +2441,7 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
       ['nothing else has become active', false, ['doc-next']],
       ['another tab became active before the strip landed', true, []],
     ])('opens the tab the next strip marks active, once, when %s', async (_name, replaced, opened) => {
-      const w = new SieveWorkspace()
+      const w = newWorkspace()
       w.bootEditorLifecycle()
       withEditor(w, 'doc-gone')
       const open = vi.spyOn(w, 'open').mockResolvedValue(undefined)
@@ -2447,7 +2453,7 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
     })
 
     it('a background deletion reopens nothing', async () => {
-      const w = new SieveWorkspace()
+      const w = newWorkspace()
       w.bootEditorLifecycle()
       withEditor(w, 'doc-bg')
       w.openTab('doc-active')
@@ -2460,7 +2466,7 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
   })
 
   it('a background reconciliation leaves the active tab standing', () => {
-    const w = new SieveWorkspace()
+    const w = newWorkspace()
     w.bootEditorLifecycle()
     w.openTab('doc-bg')
     w.openTab('doc-active')   // the later open is the active one
@@ -3445,21 +3451,21 @@ describe('SieveWorkspace chrome delegation (P2.C transitional; P4.C/P4.D dissolv
   // the post-P4.D contract.
 
   it('the provideChrome registry is GONE (no method on the Workspace)', () => {
-    const w = new SieveWorkspace()
+    const w = newWorkspace()
     expect(w.provideChrome).toBeUndefined()
   })
 
   it('copyDocumentAs null-guards a tab with no mount (no throw)', () => {
-    const w = new SieveWorkspace()
+    const w = newWorkspace()
     w.openTab('doc-1')
     expect(() => w.copyDocumentAs('markdown')).not.toThrow()
-    expect(() => new SieveWorkspace().copyDocumentAs('markdown')).not.toThrow()
+    expect(() => newWorkspace().copyDocumentAs('markdown')).not.toThrow()
   })
 
   it('the find + insert-dialog verbs delegate to the Workspace children, NOT #chromeCall', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      const w = new SieveWorkspace()
+      const w = newWorkspace()
       w.bootChrome()
       const find = w.findDialog
       const dialogs = w.insertDialogs
@@ -3484,7 +3490,7 @@ describe('SieveWorkspace chrome delegation (P2.C transitional; P4.C/P4.D dissolv
   })
 
   it('the find + insert-dialog verbs null-guard safely before bootChrome', () => {
-    const w = new SieveWorkspace()
+    const w = newWorkspace()
     // No bootChrome() → children are null; verbs must no-op, not throw.
     expect(() => { w.toggleFind(); w.openWebClipDialog(); w.openUrlCardDialog() }).not.toThrow()
   })
@@ -3576,8 +3582,8 @@ describe('SieveWorkspace block verbs — addressed to the active BLOCK editor', 
   })
 
   it('with no tab open there is no block editor and nothing to ask', () => {
-    expect(new SieveWorkspace().activeBlockEditor()).toBeNull()
-    expect(new SieveWorkspace().activeAskableLens()).toBeNull()
+    expect(newWorkspace().activeBlockEditor()).toBeNull()
+    expect(newWorkspace().activeAskableLens()).toBeNull()
   })
 
   it('beginFileAttach captures the anchor BEFORE the picker opens, and attachFile spends it once', async () => {
@@ -3608,7 +3614,7 @@ describe('SieveWorkspace block verbs — addressed to the active BLOCK editor', 
     ['a prompt', () => new PromptEditor('prompt:p', { provider: wholeContentProvider() }), []],
   ])('a file drop the desktop app tells of is placed by the active block editor, at its point: %s', (_label, make, placed) => {
     /** @type {(at: {x: number, y: number}) => void} */ let tell = () => {}
-    const desktop = { onFilesDropped: vi.fn((h) => { tell = h; return Promise.resolve(true) }) }
+    const desktop = { onFilesDropped: vi.fn((h) => { tell = h; return () => {} }) }
     const ed = make()
     const place = vi.spyOn(ed, 'placeFileDrop').mockReturnValue(true)
     activeWith(ed, desktop).w.bootEditorLifecycle()
@@ -3660,27 +3666,18 @@ describe('AbstractEditor stats producer (P4.D)', () => {
 
 describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
   let ws
-  let desktop
-  let editor
+  /** @type {ReturnType<typeof fakeServices>} */ let services
   let ajaxCalls
   let fetchCalls
   let prevHtmx
   let prevFetch
 
   beforeEach(() => {
-    desktop = {
-      openURL: vi.fn(() => Promise.resolve()),
-      openAsset: vi.fn(() => Promise.resolve()),
-      revealAsset: vi.fn(() => Promise.resolve()),
-      exportAsset: vi.fn(() => Promise.resolve()),
-    }
-    editor = {
-      newContainer: vi.fn((kind) => Promise.resolve({ uuid: 'chat-1', kind, name: 'Untitled chat', meta: {} })),
-    }
+    services = fakeServices()
     ws = new SieveWorkspace({
       socketFactory: (url) => new FakeSocket(url),
       wsUrlFor: (u) => 'ws://test/api/ws/document/' + u,
-    }, { desktop, editor })
+    }, /** @type {any} */ (services))
     ajaxCalls = []
     fetchCalls = []
     prevHtmx = window.htmx
@@ -3739,22 +3736,23 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     ['no address: nothing', {}, []],
   ])('opens what a lens asks to open on the web: %s', (_name, intent, opened) => {
     ws.onEditorModeEvent({ type: SurfaceIntent.OPEN_URL, ...intent })
-    expect(desktop.openURL.mock.calls).toEqual(opened)
+    expect(services.desktop.openURL.mock.calls).toEqual(opened)
     expect(ajaxCalls).toEqual([])
   })
 
   it.each([
-    ['openFile', 'openAsset'],
-    ['revealFile', 'revealAsset'],
-    ['exportFile', 'exportAsset'],
-  ])('%s hands the address to the desktop app\'s %s and says whether it was taken', async (verb, bound) => {
+    ['openFile', 'OpenAsset'],
+    ['revealFile', 'RevealAsset'],
+    ['exportFile', 'ExportAsset'],
+  ])('%s hands the address to the App service\'s %s and says whether it was taken', async (verb, bound) => {
+    const app = /** @type {any} */ (services.app)
     await expect(ws[verb]('sieve://doc/key')).resolves.toBe(true)
-    expect(desktop[bound].mock.calls).toEqual([['sieve://doc/key']])
+    expect(app[bound].mock.calls).toEqual([['sieve://doc/key']])
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    desktop[bound].mockRejectedValueOnce(new Error('refused'))
+    app[bound].mockRejectedValueOnce(new Error('refused'))
     await expect(ws[verb]('sieve://doc/key')).resolves.toBe(false)
     await expect(ws[verb]('')).resolves.toBe(false)
-    expect(desktop[bound]).toHaveBeenCalledTimes(2)
+    expect(app[bound]).toHaveBeenCalledTimes(2)
     warn.mockRestore()
   })
 
@@ -3782,14 +3780,14 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
 
   it('newChat makes a chat through the bound editor, then opens it in a tab', async () => {
     await ws.newChat()
-    expect(editor.newContainer.mock.calls).toEqual([['chat']])
+    expect(services.editor.NewContainer.mock.calls).toEqual([['chat']])
     expect(ajaxCalls).toEqual([
-      { method: 'POST', url: '/api/container/open/chat-1', opts: { target: '#htmx-tabbar', swap: 'innerHTML' } },
+      { method: 'POST', url: '/api/container/open/new-chat', opts: { target: '#htmx-tabbar', swap: 'innerHTML' } },
     ])
   })
 
   it('newChat says in the status bar why the editor refused, and opens nothing', async () => {
-    editor.newContainer.mockImplementation(() => Promise.reject(new Error('this kind of container is not made here')))
+    services.editor.NewContainer.mockImplementation(() => Promise.reject(new Error('this kind of container is not made here')))
     /** @type {any[]} */ const said = []
     const hear = (/** @type {any} */ e) => said.push(e.detail)
     document.addEventListener('sieve:status-message', hear)

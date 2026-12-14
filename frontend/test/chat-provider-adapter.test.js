@@ -95,9 +95,9 @@ describe('ChatProviderAdapter', () => {
   })
 
   it.each([
-    ['nameNow', (/** @type {ChatProviderAdapter} */ chat) => chat.nameNow(), 'editor', 'nameNow', [CHAT]],
-    ['rename', (/** @type {ChatProviderAdapter} */ chat) => chat.rename('  Mine  '), 'editor', 'rename', [CHAT, '  Mine  ']],
-    ['rename to blank', (/** @type {ChatProviderAdapter} */ chat) => chat.rename(''), 'editor', 'rename', [CHAT, '']],
+    ['nameNow', (/** @type {ChatProviderAdapter} */ chat) => chat.nameNow(), 'editor', 'NameNow', [CHAT]],
+    ['rename', (/** @type {ChatProviderAdapter} */ chat) => chat.rename('  Mine  '), 'editor', 'Rename', [CHAT, '  Mine  ']],
+    ['rename to blank', (/** @type {ChatProviderAdapter} */ chat) => chat.rename(''), 'editor', 'Rename', [CHAT, '']],
   ])('%s calls the bound editor, sending nothing on its channel, and resolves once it is taken', async (_name, call, service, method, args) => {
     const { chat, sock, model, services } = rig()
     const before = model.getOrder()
@@ -109,8 +109,8 @@ describe('ChatProviderAdapter', () => {
   })
 
   it.each([
-    ['nameNow', (/** @type {ChatProviderAdapter} */ chat) => chat.nameNow(), 'editor', 'nameNow'],
-    ['rename', (/** @type {ChatProviderAdapter} */ chat) => chat.rename('Mine'), 'editor', 'rename'],
+    ['nameNow', (/** @type {ChatProviderAdapter} */ chat) => chat.nameNow(), 'editor', 'NameNow'],
+    ['rename', (/** @type {ChatProviderAdapter} */ chat) => chat.rename('Mine'), 'editor', 'Rename'],
   ])('%s rejects with the host\'s words when the editor refuses', async (_name, call, service, method) => {
     const { chat, services } = rig()
     const refusing = /** @type {any} */ (services)[service][method]

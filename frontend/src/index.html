@@ -184,7 +184,7 @@
     <script>
         window.sieveSelectVault = async function() {
             try {
-                const path = await window.sieveWorkspace.desktop.selectVault();
+                const path = await window.sieveWorkspace.app.SelectVault();
                 if (path) window.location.reload();
             } catch (e) {
                 console.error(e);
@@ -194,7 +194,7 @@
             const path = document.getElementById('manual-path').value;
             if (path) {
                 try {
-                    await window.sieveWorkspace.desktop.initVault(path);
+                    await window.sieveWorkspace.app.InitVault(path);
                     window.location.reload();
                 } catch (e) {
                     alert(e);
@@ -244,7 +244,7 @@
          via DOMContentLoaded/htmx events), never at parse time, so ordering is safe. -->
     <script type="module" src="/ui/static/lens/document-editor/editor-shell.js"></script>
     <script type="module" src="/ui/static/shell/tab.js"></script>
-    <script type="module" src="/ui/static/shell/workspace.js"></script>
+    <script type="module" src="/ui/static/shell/main.js"></script>
     <script src="/ui/static/ai/ai-actions.js"></script>
     <script type="module" src="/ui/static/ui/tabbar.js"></script>
     <script src="/ui/static/ui/sidebar.js"></script>
@@ -498,7 +498,7 @@
       ]);
 
       // 2. Reinitialise editor for the new library's active document.
-      var newUUID = await window.sieveWorkspace.desktop.activeUUID();
+      var newUUID = await window.sieveWorkspace.app.GetActiveUUID();
       var mount = document.getElementById('tiptap-mount');
       if (mount) {
         if (newUUID) {
@@ -553,7 +553,7 @@
       var overlay = document.getElementById('pending-close-overlay');
       await sieveWaitAndFlush();
       try {
-        var result = await window.sieveWorkspace.desktop.switchLibrary(path);
+        var result = await window.sieveWorkspace.app.SwitchLibrary(path);
         if (result) await sieveApplyLibrarySwitch();
       } catch (e) {
         console.error('[sieve] SwitchLibrary failed', e);
@@ -567,7 +567,7 @@
       var overlay = document.getElementById('pending-close-overlay');
       await sieveWaitAndFlush();
       try {
-        var path = await window.sieveWorkspace.desktop.selectVault();
+        var path = await window.sieveWorkspace.app.SelectVault();
         if (path) await sieveApplyLibrarySwitch();
       } catch (e) {
         console.error('[sieve] SelectVault failed', e);
@@ -578,7 +578,7 @@
 
     window.sieveCreateLibrary = async function() {
       try {
-        var path = await window.sieveWorkspace.desktop.createVault();
+        var path = await window.sieveWorkspace.app.CreateVault();
         if (path) location.reload();
       } catch (e) {
         console.error('[sieve] CreateVault failed', e);
@@ -664,14 +664,14 @@
         document.addEventListener('dragover', function(e) { e.preventDefault(); });
         document.addEventListener('drop', function(e) { e.preventDefault(); });
 
-        var desktop = window.sieveWorkspace?.desktop;
-        desktop?.onClosing(function() {
+        var app = window.sieveWorkspace?.app;
+        window.sieveWorkspace?.desktop.onClosing(function() {
             console.log('[stash] App closing, vetoed natively to allow flush.');
             // Liveness ack FIRST: tells Go's close watchdog a real app page
             // owns the shutdown (it may wait on jobs below as long as it
             // likes). A navigated-away page cannot make this call, which is
             // exactly when the watchdog should force the close instead.
-            desktop.closingAck();
+            app.ClosingAck();
             window.sieveWorkspace?.flushSave();
 
             function checkAndQuit() {
@@ -681,7 +681,7 @@
                     if (overlay) overlay.style.display = 'flex';
                     setTimeout(checkAndQuit, 500);
                 } else {
-                    setTimeout(function() { desktop.quit(); }, 300);
+                    setTimeout(function() { app.Quit(); }, 300);
                 }
             }
             checkAndQuit();

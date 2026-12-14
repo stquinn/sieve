@@ -1,11 +1,8 @@
 // @ts-check
 
 /**
- * The bound editor's verbs a container action calls (ServiceContext's `editor`).
- * @typedef {object} ActionEditor
- * @property {(uuid: string, name: string) => Promise<unknown>} rename
- * @property {(uuid: string) => Promise<void>} delete
- * @property {(uuid: string) => Promise<void>} nameNow
+ * The bound editor's methods a container action calls (ServiceContext's `editor`).
+ * @typedef {Pick<import('./service-context.js').EditorBindings, 'Rename' | 'Delete' | 'NameNow'>} ActionEditor
  */
 
 /**
@@ -84,7 +81,7 @@ export class ContainerActions {
     form.closest('dialog')?.close()
     if (action === ContainerActions.RENAME) {
       const field = /** @type {HTMLInputElement|null} */ (form.elements.namedItem('name'))
-      this.#editor.rename(uuid, field ? field.value : '').catch((err) => this.#say(this.#words(err), true))
+      this.#editor.Rename(uuid, field ? field.value : '').catch((err) => this.#say(this.#words(err), true))
     } else {
       this.#delete(uuid)
     }
@@ -94,7 +91,7 @@ export class ContainerActions {
   async #delete(uuid) {
     try {
       await this.#tabs.closeIfOpen(uuid)
-      await this.#editor.delete(uuid)
+      await this.#editor.Delete(uuid)
     } catch (err) {
       this.#say(this.#words(err), true)
     }
@@ -107,7 +104,7 @@ export class ContainerActions {
     if (!el || !uuid || el.dataset.action !== ContainerActions.NAME_NOW) return
     const status = /** @type {HTMLElement|null} */ (el.parentElement?.querySelector('[data-action-status]') ?? null)
     const naming = el.dataset.name ? 'Naming ' + el.dataset.name + '…' : 'Naming…'
-    this.#editor.nameNow(uuid).then(
+    this.#editor.NameNow(uuid).then(
       () => this.#show(status, naming, false),
       (err) => this.#show(status, this.#words(err) || el.dataset.failure || '', true))
   }

@@ -664,20 +664,16 @@ function addContainmentTool() {
 // addContainmentDir launches the native directory picker (the vault-picker's
 // PickDirectory, which returns an absolute path with no side effects) and appends
 // a pre-filled row only if a folder was chosen — picking IS how you add a grant,
-// so a cancel adds nothing. Falls back to an empty editable row when no desktop
-// app hosts the page (e.g. a plain browser), so the panel stays usable.
+// so a cancel adds nothing.
 async function addContainmentDir() {
   let picked = '';
-  const desktop = window.sieveWorkspace.desktop;
-  if (await desktop.available()) {
-    try {
-      picked = (await desktop.pickDirectory()) || '';
-    } catch (e) {
-      console.error('[sieve] PickDirectory failed', e);
-      return;
-    }
-    if (!picked) return; // cancelled — add nothing
+  try {
+    picked = (await window.sieveWorkspace.app.PickDirectory()) || '';
+  } catch (e) {
+    console.error('[sieve] PickDirectory failed', e);
+    return;
   }
+  if (!picked) return; // cancelled — add nothing
 
   const container = document.getElementById('containment-dirs-list');
   const div = document.createElement('div');

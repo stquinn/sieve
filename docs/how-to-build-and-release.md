@@ -59,8 +59,8 @@ nix develop -c go generate .
 ```
 
 CI's `build-go` job regenerates them and fails when the committed directory differs.
-`frontend/src/static/shell/service-context.js` is the only code that imports them
-(`docs/frontend-packages.md` §6).
+`frontend/src/static/shell/service-context.js` is the only code that imports them, and offers
+each bound service's module as is (`docs/frontend-packages.md` §6).
 
 ## 3. Tailwind
 

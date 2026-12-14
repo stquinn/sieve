@@ -16,7 +16,7 @@ import { ContractViolation } from '../contract/sieve-block.js'
  * The bound services a chat is named through, as the host's service context
  * offers them.
  * @typedef {object} ChatServices
- * @property {{rename: (uuid: string, name: string) => Promise<unknown>, nameNow: (uuid: string) => Promise<void>}} editor
+ * @property {Pick<import('../shell/service-context.js').EditorBindings, 'Rename' | 'NameNow'>} editor
  */
 
 export class ChatProviderAdapter extends ProviderAdapter {
@@ -33,7 +33,7 @@ export class ChatProviderAdapter extends ProviderAdapter {
     if (!documentService || typeof documentService.chatAppendExchange !== 'function' || typeof documentService.retry !== 'function') {
       throw new ContractViolation('ChatProviderAdapter: construct over the DocumentService')
     }
-    if (!services || typeof services.editor?.rename !== 'function' || typeof services.editor?.nameNow !== 'function') {
+    if (!services || typeof services.editor?.Rename !== 'function' || typeof services.editor?.NameNow !== 'function') {
       throw new ContractViolation('ChatProviderAdapter: construct over the bound editor')
     }
     this.#documents = documentService
@@ -78,8 +78,8 @@ export class ChatProviderAdapter extends ProviderAdapter {
   }
 
   /** @returns {Promise<void>} */
-  nameNow() { return this.#services.editor.nameNow(this.getUuid()) }
+  nameNow() { return this.#services.editor.NameNow(this.getUuid()) }
 
   /** @param {string} name @returns {Promise<void>} */
-  rename(name) { return this.#services.editor.rename(this.getUuid(), String(name == null ? '' : name)).then(() => {}) }
+  rename(name) { return this.#services.editor.Rename(this.getUuid(), String(name == null ? '' : name)).then(() => {}) }
 }

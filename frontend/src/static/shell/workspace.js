@@ -1,8 +1,8 @@
 // @ts-check
 // The root of the JS component model: it holds the open Tabs, tracks the active
 // one, and is the composition root that constructs every service and chrome
-// child. Created once at module load and exposed as `window.sieveWorkspace`, the
-// only surviving global.
+// child. The page's entry (shell/main.js) builds one over the ServiceContext and
+// exposes it as `window.sieveWorkspace`, the only surviving global.
 
 import { SieveTab } from './tab.js'
 import { MountBinding } from './mount-binding.js'
@@ -44,7 +44,6 @@ import { SidebarView } from './sidebar-view.js'
 import { AssetPlacement } from './asset-placement.js'
 import { WorkspaceToolbar } from './workspace-toolbar.js'
 import { TabLabels } from './tab-labels.js'
-import { ServiceContext } from './service-context.js'
 import { ContainerActions } from './container-actions.js'
 
 /** A document: a block tree that also projects itself as text. */
@@ -157,7 +156,7 @@ export class SieveWorkspace {
   /** @type {WorkspaceToolbar} the toolbar, showing the active tab's lens's answer */
   #toolbar
 
-  /** @type {ServiceContext} the page's one way to the Go services hosting it */
+  /** @type {import('./service-context.js').ServiceContext} the page's one way to the Go services hosting it */
   #services
 
   /** @type {boolean} whether the desktop app tells this page of a file drop
@@ -170,11 +169,11 @@ export class SieveWorkspace {
   #macroCatalog
 
   /**
-   * @param {import('../container/container-transport.js').ContainerTransportOptions} [serviceOptions]
+   * @param {import('../container/container-transport.js').ContainerTransportOptions|undefined} serviceOptions
    *   the ContainerTransport test seams (socketFactory / wsUrlFor). EMPTY in prod.
-   * @param {ServiceContext} [services] the Go services hosting the page
+   * @param {import('./service-context.js').ServiceContext} services the Go services hosting the page
    */
-  constructor(serviceOptions, services = new ServiceContext()) {
+  constructor(serviceOptions, services) {
     this.#services = services
     this.#blockService = new ContainerTransport(serviceOptions)
     this.#documentService = new DocumentService(this.#blockService)
@@ -200,7 +199,10 @@ export class SieveWorkspace {
 
   get documentService() { return this.#documentService }
 
-  /** @returns {import('./desktop-bridge.js').DesktopBridge} the desktop app's verbs, for the page's scripts that are not modules */
+  /** @returns {import('./service-context.js').AppBindings} the App service, for the page's scripts that are not modules */
+  get app() { return this.#services.app }
+
+  /** @returns {import('./desktop-bridge.js').DesktopBridge} the desktop app's events, for the page's scripts that are not modules */
   get desktop() { return this.#services.desktop }
 
   get workspaceService() { return this.#workspaceService }
@@ -344,7 +346,7 @@ export class SieveWorkspace {
   async openFile(uri) {
     if (!uri) return false
     try {
-      await this.#services.desktop.openAsset(uri)
+      await this.#services.app.OpenAsset(uri)
       return true
     } catch (err) {
       console.warn('[workspace] file opens nothing:', uri, err)
@@ -361,7 +363,7 @@ export class SieveWorkspace {
   async revealFile(uri) {
     if (!uri) return false
     try {
-      await this.#services.desktop.revealAsset(uri)
+      await this.#services.app.RevealAsset(uri)
       return true
     } catch (err) {
       console.warn('[workspace] file reveals nothing:', uri, err)
@@ -377,7 +379,7 @@ export class SieveWorkspace {
   async exportFile(uri) {
     if (!uri) return false
     try {
-      await this.#services.desktop.exportAsset(uri)
+      await this.#services.app.ExportAsset(uri)
       return true
     } catch (err) {
       console.warn('[workspace] file exports nothing:', uri, err)
@@ -392,7 +394,7 @@ export class SieveWorkspace {
 
   /** Makes a chat and opens it in a tab. @returns {Promise<any>} */
   newChat() {
-    return this.#services.editor.newContainer('chat')
+    return this.#services.editor.NewContainer('chat')
       .then((chat) => this.open(chat.uuid))
       .catch((err) => this.#sayFailure(err))
   }
@@ -914,7 +916,7 @@ export class SieveWorkspace {
     // A file dropped on the page is told by the desktop app, not by the DOM:
     // the active editor places it where it landed.
     this.#services.desktop.onFilesDropped((at) => { this.activeBlockEditor()?.placeFileDrop(at.x, at.y) })
-      .then((hosted) => { this.#nativeFileDrops = hosted })
+    this.#nativeFileDrops = true
 
     // Capture phase is load-bearing: it must win before link handlers.
     document.addEventListener('click', (e) => {
@@ -1263,15 +1265,4 @@ export class SieveWorkspace {
     document.addEventListener('session:changed', refresh)
     document.addEventListener('notes:changed', refresh)
   }
-}
-
-const workspace = new SieveWorkspace()
-window.sieveWorkspace = workspace
-
-// The push channel is dialled LAST: its first frame arrives the moment the socket
-// connects, and its consumers are the DOM listeners the boots above install.
-// Dialling first would publish into a page where nothing is listening yet.
-if (typeof document !== 'undefined') {
-  workspace.startTabbar(); workspace.bootChrome(); workspace.bootEditorLifecycle()
-  if (typeof WebSocket === 'function') workspace.bootPushChannel()
 }

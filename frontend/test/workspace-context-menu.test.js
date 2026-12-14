@@ -39,6 +39,7 @@ vi.mock('../src/static/shell/sidebar-view.js', () => ({
 vi.mock('../src/static/shell/command-badges.js', () => ({ CommandBadges: class {} }))
 
 import { SieveWorkspace } from '../src/static/shell/workspace.js'
+import { fakeServices } from './helpers/service-rig.js'
 
 /** A lens as the resolution reads one: mounted, in an element, over a pane. */
 function lensIn(el, name) {
@@ -73,7 +74,7 @@ beforeEach(() => {
   outside = mountEl('sidebar')
   raised = []
   document.addEventListener('sieve:contextmenu', record)
-  ws = new SieveWorkspace()
+  ws = new SieveWorkspace(undefined, /** @type {any} */ (fakeServices()))
   ws.bootChrome()
   ws.bootEditorLifecycle()
 })

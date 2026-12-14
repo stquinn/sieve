@@ -19,9 +19,9 @@ describe('ContainerActions', () => {
     order = []
     said = []
     editor = {
-      rename: vi.fn((uuid, name) => { order.push('rename ' + uuid + ' ' + name); return Promise.resolve({}) }),
-      delete: vi.fn((uuid) => { order.push('delete ' + uuid); return Promise.resolve() }),
-      nameNow: vi.fn((uuid) => { order.push('name now ' + uuid); return Promise.resolve() }),
+      Rename: vi.fn((uuid, name) => { order.push('rename ' + uuid + ' ' + name); return Promise.resolve({}) }),
+      Delete: vi.fn((uuid) => { order.push('delete ' + uuid); return Promise.resolve() }),
+      NameNow: vi.fn((uuid) => { order.push('name now ' + uuid); return Promise.resolve() }),
     }
     tabs = { closeIfOpen: vi.fn((uuid) => { order.push('close ' + uuid); return Promise.resolve() }) }
     actions = new ContainerActions(document, editor, tabs).attach()
@@ -66,15 +66,15 @@ describe('ContainerActions', () => {
     tabs.closeIfOpen.mockImplementation(() => Promise.reject(new Error('the strip could not be fetched')))
     submit(`<form data-action="delete" data-uuid="${UUID}"></form>`)
     await settled()
-    expect(editor.delete).not.toHaveBeenCalled()
+    expect(editor.Delete).not.toHaveBeenCalled()
     expect(said).toEqual([{ text: 'the strip could not be fetched', error: true }])
   })
 
   it.each([
-    ['rename', `<form data-action="rename" data-uuid="${UUID}"><input name="name" value="x"></form>`],
-    ['delete', `<form data-action="delete" data-uuid="${UUID}"></form>`],
-  ])('a %s the editor refuses is said in the status bar in its words', async (verb, form) => {
-    editor[verb].mockImplementation(() => Promise.reject(new Error('container: uuid names no container')))
+    ['rename', 'Rename', `<form data-action="rename" data-uuid="${UUID}"><input name="name" value="x"></form>`],
+    ['delete', 'Delete', `<form data-action="delete" data-uuid="${UUID}"></form>`],
+  ])('a %s the editor refuses is said in the status bar in its words', async (_verb, method, form) => {
+    editor[method].mockImplementation(() => Promise.reject(new Error('container: uuid names no container')))
     submit(form)
     await settled()
     expect(said).toEqual([{ text: 'container: uuid names no container', error: true }])
@@ -92,13 +92,13 @@ describe('ContainerActions', () => {
     ['refused in words', () => Promise.reject(new Error('This chat has no answer to name it from yet.')), 'This chat has no answer to name it from yet.'],
     ['refused with no words', () => Promise.reject(new Error('')), 'Could not name this chat'],
   ])('name-now clicked shows what came of it beside itself: %s', async (_name, answer, shown) => {
-    editor.nameNow.mockImplementation(answer)
+    editor.NameNow.mockImplementation(answer)
     document.body.innerHTML = '<div><button data-action="name-now" data-uuid="' + UUID + '" data-failure="Could not name this chat">Name now</button>' +
       '<span data-action-status></span></div>'
     const button = /** @type {HTMLElement} */ (document.querySelector('button'))
     button.click()
     await settled()
-    expect(editor.nameNow.mock.calls).toEqual([[UUID]])
+    expect(editor.NameNow.mock.calls).toEqual([[UUID]])
     expect(document.querySelector('[data-action-status]')?.textContent).toBe(shown)
     expect(said).toEqual([])
   })
@@ -109,13 +109,13 @@ describe('ContainerActions', () => {
       { text: 'No AI is configured in Settings, so nothing can name this chat.', error: true }],
   ])('name-now clicked on an item that stops its click, with nothing beside it, says what came of it in the status bar: %s',
     async (_name, answer, want) => {
-      editor.nameNow.mockImplementation(answer)
+      editor.NameNow.mockImplementation(answer)
       document.body.innerHTML = '<div class="ctx-menu"><button data-action="name-now" data-uuid="' + UUID + '" data-name="Trips">Name now</button></div>'
       const button = /** @type {HTMLElement} */ (document.querySelector('button'))
       button.addEventListener('click', (e) => { e.stopPropagation(); button.remove() })
       button.click()
       await settled()
-      expect(editor.nameNow.mock.calls).toEqual([[UUID]])
+      expect(editor.NameNow.mock.calls).toEqual([[UUID]])
       expect(said).toEqual([want])
     })
 

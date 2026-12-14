@@ -318,7 +318,7 @@ It takes part in the Ask panel as every lens does, and knows no panel:
   `getExchanges`, `requestAsk`, `requestRetry`, `requestRetryHeld`, `nameNow` and `rename`. `ChatProviderAdapter`
   implements the last two over the bound services it is constructed with beside the
   DocumentService (`MountBinding` hands it the workspace's `ServiceContext`):
-  `editor.nameNow` and `editor.rename`; a chat's new name reaches the model as the workspace's
+  `editor.NameNow` and `editor.Rename`; a chat's new name reaches the model as the workspace's
   `container-updated`, its tab through `TabLabels`, and the Chats item on that event filtered to
   chats.
 
@@ -583,31 +583,39 @@ lenses and the chat lens draw it in the toolbar.
   which sets the name on that uuid's tab in the rendered strip, and, when a tab shows the uuid, to
   the strip's refetch. Which view refetches on what: `docs/how-the-sidebar-works.md`.
 - `ServiceContext` (`shell/service-context.js`): the page's one way to the Go services hosting it,
-  and the only code that imports Wails. It loads the Wails runtime (`/wails/runtime.js`, imported
-  as `@wailsio/runtime` through `index.html`'s import map) and the generated bindings on first use,
-  once, and offers one member per bound Go service of `sieve/bound` (`editor`: `newContainer`,
-  `rename`, `delete`, `nameNow`, whatever the container's kind), each method a call the page
-  awaits, and `desktop`, the desktop app's own verbs. What a member offers is the page's half of the allow-list whose Go half
-  is `bound.Services`. `Workspace` owns one and passes it to what needs it: `MountBinding` hands it
-  to each provider beside the DocumentService. In a page no desktop app hosts, a bound call rejects
-  with `DesktopBridge.Unavailable`.
+  and the only code that imports Wails: the runtime (`/wails/runtime.js`, imported as
+  `@wailsio/runtime` through `index.html`'s import map) and the generated bindings, as its own
+  static imports, so they load with the page. Each bound Go service is a member, and **the member is
+  the generated binding module itself**, unwrapped: `app` (the `App` service: libraries, Show in
+  Files, an asset's open, reveal and export, the closing handshake) and `editor` (`bound.Editor`:
+  `NewContainer`, `Rename`, `Delete`, `NameNow`, whatever the container's kind). A call site speaks
+  the Go method's own name and is checked against the generated JSDoc, so a method added to
+  `bound.EditorPort` needs no JS beside its caller. What `editor` offers is the page's half of the
+  allow-list whose Go half is `bound.Services`. Its third member, `desktop`, is a `DesktopBridge`.
+  Its constructor takes an object of the same shape (`app`, `editor`, `desktop`'s runtime), which
+  is how a test builds one; `test/helpers/service-rig.js` `fakeServices()` is a whole fake of it.
+- The page's entry (`shell/main.js`, the module `index.html` loads) builds the `ServiceContext`,
+  then the `Workspace` over it, exposes it as `window.sieveWorkspace` and boots it (tab strip,
+  chrome, editor lifecycle, then the push channel), all before `DOMContentLoaded`. `Workspace`
+  passes the context to what needs it: `MountBinding` hands it to each provider beside the
+  DocumentService. A page the desktop app does not host cannot load the runtime, so the entry
+  fails to load and the page has no workspace. `shell/workspace.js` has no side effects, so a
+  test imports it and builds a `Workspace` over a fake context.
 - `ContainerActions` (`shell/container-actions.js`): does what a fragment Go rendered declares done
   to a container, so the fragment carries data and no script. A form `data-action="rename"` or
-  `"delete"` with `data-uuid`, submitted, closes its dialog and calls `editor.rename` (its `name`
-  field) or closes the container's tab (`Workspace.closeIfOpen`) and calls `editor.delete`; an
-  element `data-action="name-now"`, clicked, calls `editor.nameNow` and shows what came of it in the
+  `"delete"` with `data-uuid`, submitted, closes its dialog and calls `editor.Rename` (its `name`
+  field) or closes the container's tab (`Workspace.closeIfOpen`) and calls `editor.Delete`; an
+  element `data-action="name-now"`, clicked, calls `editor.NameNow` and shows what came of it in the
   `[data-action-status]` beside it, or the status bar when there is none. It listens on `document`
   by delegation, a click in the capture phase so a context-menu item, which stops its click, still
   acts. `Workspace.bootChrome` builds it with the context's `editor` and the workspace. Today the
   chat's rename and delete dialogs, its Meta-panel Name now and its context menu's Name now declare
   their action; other kinds' forms still post through htmx.
-- `DesktopBridge` (`shell/desktop-bridge.js`): `ServiceContext.desktop`, built over the runtime the
-  context loads. It offers the bound `App` methods (library picking and switching, Show in Files,
-  an asset's open, reveal and export, the closing handshake), the app's events (`onClosing`,
-  `onFilesDropped`), the system browser (`openURL`) and the system clipboard (`copyText`). In a
-  page no desktop app hosts, a bound method rejects with `DesktopBridge.Unavailable`, the events
-  never fire, and `openURL` and `copyText` use the browser's own. `Workspace` answers a surface's
-  `open-url` intent (`SurfaceIntent.OPEN_URL`, raised by a smart card's link) with its `openURL`.
+- `DesktopBridge` (`shell/desktop-bridge.js`): `ServiceContext.desktop`, the parts of the Wails
+  runtime the page uses that are no bound service: the app's events (`onClosing`, `onFilesDropped`,
+  by the names the bindings generate), the system browser (`openURL`) and the system clipboard
+  (`copyText`, which a native menu's copy needs). `Workspace` answers a surface's `open-url` intent
+  (`SurfaceIntent.OPEN_URL`, raised by a smart card's link) with its `openURL`.
 - `SpellControl`, a SENDER, not a tenant: outbound-only `spell-ignore` / `spell-learn` verbs plus
   the workspace-scoped `feature-control` toggle. It claims no inbound frame words.
 
@@ -629,5 +637,5 @@ types and topics only through it.
 services `main` binds, through `go generate .` (`docs/how-to-build-and-release.md` §2), one folder
 per Go package with one `index.js` each: `sieve/` holds the `App` methods, `sieve/sieve/bound/` the
 bound services (one module per service), `sieve/sieve/domain/` the domain types they return, and
-`events/` the app's typed events. Only `ServiceContext` imports it, so no other JS spells a Go
-method name.
+`events/` the app's typed events. Only `ServiceContext` imports it; a call site reaches a bound
+method through the context's member, by the Go method's own name.
