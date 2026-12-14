@@ -72,7 +72,7 @@
 
         # The release number, bumped with each tag (a flake cannot read tags);
         # the commit is appended so a Nix-built binary states what it was built from.
-        sieveVersion = "0.44.0";
+        sieveVersion = "0.44.1";
         sieveBuildVersion = "${sieveVersion}+${self.shortRev or self.dirtyShortRev or "dirty"}";
 
         sieve = pkgs.buildGoModule {
