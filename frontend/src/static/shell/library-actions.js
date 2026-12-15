@@ -25,8 +25,9 @@ import { RunningJobs } from './running-jobs.js'
  *    there.
  *
  * Before a library is opened, the AI jobs running now are waited for and the
- * active editor's edits saved. Once one is open Go announces it (the `library`
- * topic), and the page loads itself again, whole, over it. A library that does
+ * active editor's edits saved. Once one is open the page loads itself again,
+ * whole, over it. The `library` topic is not that signal: it asks views to
+ * refetch, and every connect publishes it. A library that does
  * not open is said in an alert, and the library open now stays as it was.
  *
  * It listens on its root by delegation.
@@ -45,7 +46,7 @@ export class LibraryActions {
   /** @type {RunningJobs} */ #jobs
   /** @type {(e: Event) => void} */ #onClick
   /** @type {(e: Event) => void} */ #onSubmit
-  /** @type {() => void} */ #onLibraryChanged
+  /** @type {() => void} */ #reload
 
   /**
    * @param {Document} root the page the declaring elements are rendered in
@@ -62,14 +63,13 @@ export class LibraryActions {
     this.#jobs = new RunningJobs(root)
     this.#onClick = (e) => this.#clicked(e)
     this.#onSubmit = (e) => this.#submitted(e)
-    this.#onLibraryChanged = reload
+    this.#reload = reload
   }
 
   /** Starts listening. @returns {this} */
   attach() {
     this.#root.addEventListener('click', this.#onClick)
     this.#root.addEventListener('submit', this.#onSubmit)
-    this.#root.addEventListener('sieve:invalidate-library', this.#onLibraryChanged)
     return this
   }
 
@@ -77,7 +77,6 @@ export class LibraryActions {
   detach() {
     this.#root.removeEventListener('click', this.#onClick)
     this.#root.removeEventListener('submit', this.#onSubmit)
-    this.#root.removeEventListener('sieve:invalidate-library', this.#onLibraryChanged)
   }
 
   /** Chooses a directory and opens the library in it. @returns {Promise<void>} */
@@ -119,7 +118,8 @@ export class LibraryActions {
   }
 
   /**
-   * Waits for the running jobs, saves, then runs `opening`; a refusal is said.
+   * Waits for the running jobs, saves, then runs `opening` and loads the page
+   * again over the library it opened; a refusal is said and reloads nothing.
    * @param {() => Promise<void>} opening
    * @returns {Promise<void>}
    */
@@ -129,6 +129,7 @@ export class LibraryActions {
       await this.#flush()
       await new Promise((resolve) => setTimeout(resolve, LibraryActions.SAVE_SETTLE_MS))
       await opening()
+      this.#reload()
     } catch (err) {
       console.error('[library] the library did not open', err)
       window.alert('Could not open that library:\n' + (err instanceof Error ? err.message : String(err)))

@@ -93,10 +93,14 @@ describe('LibraryActions — opens another library as the page declares or the m
     expect(reload).not.toHaveBeenCalled()
   })
 
-  it('reloads the page when the library changes, and not once detached', () => {
-    document.dispatchEvent(new Event('sieve:invalidate-library'))
-    actions.detach()
-    document.dispatchEvent(new Event('sieve:invalidate-library'))
+  it('reloads the page once the library it asked for is open', async () => {
+    actions.openAt('/lib')
+    await settle()
     expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not reload on the library topic, which every connect publishes', () => {
+    document.dispatchEvent(new Event('sieve:invalidate-library'))
+    expect(reload).not.toHaveBeenCalled()
   })
 })
