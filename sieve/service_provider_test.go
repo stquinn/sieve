@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -129,28 +128,15 @@ func TestServiceProvider_InitClosesAnEarlierRunsLiveTabs(t *testing.T) {
 	if len(tabs) != 2 || tabs[0].ID != "a-note" || tabs[1].ID != "code" {
 		t.Errorf("tabs %+v, want the Live tab gone and the rest kept", tabs)
 	}
-	if node, err := s.Nodes.Resolve(domain.NewContainerAddress(s.Ink.LiveView().UUID())); !errors.Is(err, domain.ErrNodeNotFound) {
+	if node, err := s.Nodes.Resolve(domain.NewContainerAddress(s.Notebooks.LiveView().UUID())); !errors.Is(err, domain.ErrNodeNotFound) {
 		t.Errorf("a Live view nothing is live in resolved: %+v, %v", node, err)
 	}
-}
-
-// stillOffered is the notebook.NotebookSessions of a tablet that offers every notebook: it refuses
-// each delete as notebook.InkService refuses one its tablet still offers.
-type stillOffered struct{}
-
-func (stillOffered) Rename(_ string, write func() (*domain.Notebook, error)) (*domain.Notebook, error) {
-	return write()
-}
-
-func (stillOffered) Delete(uuid string, _ func() error) error {
-	return fmt.Errorf("%w: %s", notebook.ErrStillOffered, uuid)
 }
 
 // The bound editor Init wires renames and deletes a container of every kind through the service
 // that owns the kind, which applies its rules: a rename takes each tab of the container with it, and
 // what the service refuses (a blank document name, a notebook's name too long for its tablet, a
-// diary's name) renames neither the container nor its tab; a delete the notebook's sessions refuse
-// (a notebook its tablet still offers) removes nothing. A chat is named now by the chats' namer,
+// diary's name) renames neither the container nor its tab. A chat is named now by the chats' namer,
 // which with no AI configured refuses in its own words.
 func TestServiceProvider_TheBoundEditorActsThroughTheServiceOfEachKind(t *testing.T) {
 	dir := t.TempDir()
@@ -192,27 +178,20 @@ func TestServiceProvider_TheBoundEditorActsThroughTheServiceOfEachKind(t *testin
 		}
 	}
 	for _, tc := range []struct {
-		name     string
-		make     func(t *testing.T) string
-		to       string
-		refused  error
-		sessions notebook.NotebookSessions
-		kept     error
+		name    string
+		make    func(t *testing.T) string
+		to      string
+		refused error
 	}{
-		{"a buffer", made(domain.KindBuffer), "Trips", nil, nil, nil},
-		{"a buffer named blank", made(domain.KindBuffer), " ", services.ErrBlankDocumentName, nil, nil},
-		{"a note", filed, "Trips", nil, nil, nil},
-		{"a chat", made(domain.ChatKind), "Trips", nil, nil, nil},
-		{"a notebook", synced(nil), "Trips", nil, nil, nil},
-		{"a notebook named past its tablet's limit", synced(nil), strings.Repeat("n", notebook.MaxNotebookNameBytes+1), notebook.ErrNotebookNameTooLong, nil, nil},
-		{"a diary", synced(map[string][]string{"type": {"diary"}}), "Trips", notebook.ErrNotebookNamedByTablet, nil, nil},
-		{"a notebook its tablet still offers", synced(nil), "Trips", nil, stillOffered{}, notebook.ErrStillOffered},
+		{"a buffer", made(domain.KindBuffer), "Trips", nil},
+		{"a buffer named blank", made(domain.KindBuffer), " ", services.ErrBlankDocumentName},
+		{"a note", filed, "Trips", nil},
+		{"a chat", made(domain.ChatKind), "Trips", nil},
+		{"a notebook", synced(nil), "Trips", nil},
+		{"a notebook named past its tablet's limit", synced(nil), strings.Repeat("n", notebook.MaxNotebookNameBytes+1), notebook.ErrNotebookNameTooLong},
+		{"a diary", synced(map[string][]string{"type": {"diary"}}), "Trips", notebook.ErrNotebookNamedByTablet},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.sessions != nil {
-				s.Notebooks.SetSessions(tc.sessions)
-				t.Cleanup(func() { s.Notebooks.SetSessions(s.Ink) })
-			}
 			uuid := tc.make(t)
 			c, err := s.Containers.Load(uuid)
 			if err != nil {
@@ -236,13 +215,11 @@ func TestServiceProvider_TheBoundEditorActsThroughTheServiceOfEachKind(t *testin
 			if tabs := s.State.LoadSession().Tabs; len(tabs) != 1 || tabs[0].DisplayName != wantTab {
 				t.Errorf("tabs %+v, want its tab called %q", tabs, wantTab)
 			}
-			if err := bound.Editor.Delete(uuid); !errors.Is(err, tc.kept) {
-				t.Fatalf("Delete: %v, want %v", err, tc.kept)
+			if err := bound.Editor.Delete(uuid); err != nil {
+				t.Fatalf("Delete: %v", err)
 			}
-			if _, err := s.Containers.Load(uuid); tc.kept == nil && !errors.Is(err, domain.ErrNotContainer) {
+			if _, err := s.Containers.Load(uuid); !errors.Is(err, domain.ErrNotContainer) {
 				t.Errorf("the container after Delete: %v", err)
-			} else if tc.kept != nil && err != nil {
-				t.Errorf("the container after a refused Delete: %v", err)
 			}
 		})
 	}
@@ -393,7 +370,7 @@ func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *tes
 		t.Fatal(err)
 	}
 
-	liveViewUUID := s.Ink.LiveView().UUID()
+	liveViewUUID := s.Notebooks.LiveView().UUID()
 
 	const works = ""
 
@@ -655,7 +632,7 @@ func syncedSieve(t *testing.T) (*ServiceProvider, *transcribingCLI, *pngDrawer, 
 	resetRegistryWithProse(t)
 	transcriber := &transcribingCLI{}
 	s.AI.SetRunner(transcriber)
-	if err := s.Ink.Start(); err != nil {
+	if err := s.Notebooks.StartSync(); err != nil {
 		t.Fatal(err)
 	}
 	for seq := range companion.Acks {
@@ -663,7 +640,7 @@ func syncedSieve(t *testing.T) (*ServiceProvider, *transcribingCLI, *pngDrawer, 
 			break
 		}
 	}
-	s.Ink.Stop()
+	s.Notebooks.StopSync()
 
 	found, err := s.Notebooks.Find(map[string]string{"note_source_id": tabletNote.String()})
 	if err != nil || len(found) != 1 {

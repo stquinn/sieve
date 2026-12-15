@@ -202,8 +202,8 @@ func (h *ContextMenuHandler) handleDialog(w http.ResponseWriter, r *http.Request
 		}
 		data.Contents = contents
 	}
-	if name == "delete.html" && data.Type == "notebook" && h.ServiceProvider.Ink != nil {
-		deletion, err := h.ServiceProvider.Ink.Deletion(data.ID)
+	if name == "delete.html" && data.Type == "notebook" && h.ServiceProvider.Notebooks != nil {
+		deletion, err := h.ServiceProvider.Notebooks.Deletion(data.ID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return

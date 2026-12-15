@@ -182,7 +182,7 @@ func TestWS_SpellingVerbsClearMarksOnTheDocumentWire(t *testing.T) {
 			block.RegisterProcessor(&processors.ProseProcessor{})
 			// An ignored word stays ignored for the life of its service, so these verbs
 			// act on one no other test shares.
-			srv, sp, _, uuid := newWsTestServerOver(t, 0, nil, newTestFileStore(t), services.NewSpellService(nil))
+			srv, sp, _, uuid := newWsTestServerOver(t, 0, nil, newTestFileStore(t), nil, services.NewSpellService(nil))
 			seedBody(t, sp, uuid, "a "+tc.word+" here")
 
 			doc := dialWS(t, srv, uuid)

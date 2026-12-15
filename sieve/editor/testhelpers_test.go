@@ -13,6 +13,7 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
+	"sieve/sieve/ink"
 	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 	"sieve/store"
@@ -59,10 +60,7 @@ func newTestServices(t *testing.T, st store.Store) (*services.DocumentService, *
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
-	notebooks, err := notebook.NewNotebookService(st, block.NewNotebookCodec())
-	if err != nil {
-		t.Fatalf("NewNotebookService: %v", err)
-	}
+	notebooks := notebooksOver(t, st)
 	return ds, chats, notebooks
 }
 
@@ -75,10 +73,7 @@ func newTestEditor(t *testing.T, ds *services.DocumentService, st *filestore.Fil
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
-	notebooks, err := notebook.NewNotebookService(st, block.NewNotebookCodec())
-	if err != nil {
-		t.Fatalf("NewNotebookService: %v", err)
-	}
+	notebooks := notebooksOver(t, st)
 	return newTestEditorOver(st, ds, chats, notebooks, debounce)
 }
 
@@ -92,6 +87,17 @@ func newTestEditorOver(st store.Store, ds *services.DocumentService, chats *serv
 	es.SetNotebooks(notebooks)
 	es.SetContainers(services.NewContainers(st, map[string]services.ContainerService{store.TypeDocument: ds, store.TypeChat: chats, store.TypeNotebook: notebooks}))
 	return es
+}
+
+// notebooksOver is the notebook service over st, syncing through an ink service never started.
+func notebooksOver(t testing.TB, st store.Store) notebook.NotebookService {
+	t.Helper()
+	notebooks, err := notebook.NewNotebookService(st, block.NewNotebookCodec(), ink.NewInkService(nil, nil), nil, nil,
+		notebook.NewNoteStaging(t.TempDir()), nil)
+	if err != nil {
+		t.Fatalf("NewNotebookService: %v", err)
+	}
+	return notebooks
 }
 
 // newTestEngine is a job engine reporting to tracker, its pools sized as NewJobEngine sizes them,
@@ -110,10 +116,7 @@ func newTestNotebooks(t *testing.T) (notebook.NotebookService, *services.Documen
 	resetRegistry()
 	t.Cleanup(resetRegistry)
 	ds, st := newTestDocumentService(t)
-	notebooks, err := notebook.NewNotebookService(st, block.NewNotebookCodec())
-	if err != nil {
-		t.Fatalf("NewNotebookService: %v", err)
-	}
+	notebooks := notebooksOver(t, st)
 	return notebooks, ds, st
 }
 

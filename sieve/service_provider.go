@@ -15,6 +15,7 @@ import (
 	"sieve/sieve/command"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
+	"sieve/sieve/ink"
 	"sieve/sieve/ink/radio"
 	"sieve/sieve/mcp"
 	"sieve/sieve/notebook"
@@ -46,7 +47,6 @@ type ServiceProvider struct {
 	LinkPreview *services.LinkPreviewService
 	Plantuml    *services.PlantumlService
 	MCP         *mcp.Server
-	Ink         *notebook.InkService
 	// ContainerEvents hears every write to a stored container, from the service
 	// that writes it. It is set by the composition root before Init, because the
 	// push side lives above this package; Init registers it on every container's
@@ -58,8 +58,6 @@ type ServiceProvider struct {
 	// InkDrawer draws a note's page as a PNG. Set by the composition root before Init, for the
 	// reason ContainerEvents is; nil is nothing that can draw.
 	InkDrawer notebook.PageDrawer
-	// InkLogs keeps the log of each synced note's page.
-	InkLogs *notebook.PageLogs
 	// InkImages keeps the images of synced notes' pages.
 	InkImages *notebook.PageImages
 	// InkTranscripts keeps the transcripts of synced notes' pages.
@@ -125,8 +123,8 @@ func (s *ServiceProvider) InkRadio(settings domain.InkSettings) radio.Radio {
 func (s *ServiceProvider) RegisterNodeSources() {
 	s.Nodes.Register(editor.NewNotesSource(s.Documents))
 	s.Nodes.Register(editor.NewChatSource(s.Chats))
-	s.Nodes.Register(notebook.NewNotebooks(s.Ink))
-	s.Nodes.Register(s.Ink.LiveView())
+	s.Nodes.Register(notebook.NewNotebooks(s.Notebooks))
+	s.Nodes.Register(s.Notebooks.LiveView())
 }
 
 // RegisterInspectors admits every text-service producer to the inspection
@@ -229,7 +227,6 @@ var (
 	_ domain.ContainerNamer            = (*editor.ChatNamer)(nil)
 	_ domain.ContainerNamer            = (*notebook.NoteNamer)(nil)
 	_ domain.ContainerNamer            = (*editor.EditorService)(nil)
-	_ notebook.NotebookSessions        = (*notebook.InkService)(nil)
 	_ command.DocumentFiler            = (*editor.EditorService)(nil)
 	_ ai.MCPEndpoint                   = (*mcp.Server)(nil)
 	_ mcp.AnswerVocabulary             = block.Registry{}
@@ -256,7 +253,15 @@ func (s *ServiceProvider) Init(st store.Store, storePath string, themesFS fs.FS)
 		logger.Error("buffers init failed", "err", err)
 		return
 	}
-	s.Notebooks, err = notebook.NewNotebookService(st, block.NewNotebookCodec())
+	s.State, err = services.NewStateService(st, storePath, themesFS)
+	if err != nil {
+		logger.Error("state init failed", "err", err)
+		return
+	}
+	settings := s.State.LoadSettings()
+	tablets := ink.NewInkService(s.InkRadio(settings.Ink), s.InkInvalidator)
+	s.Notebooks, err = notebook.NewNotebookService(st, block.NewNotebookCodec(), tablets, s.State, s.Jobs,
+		notebook.NewNoteStaging(filepath.Join(os.TempDir(), "sieve-ink")), s.InkInvalidator)
 	if err != nil {
 		logger.Error("notebooks init failed", "err", err)
 		return
@@ -282,11 +287,6 @@ func (s *ServiceProvider) Init(st store.Store, storePath string, themesFS fs.FS)
 	s.Nodes = editor.NewRouter()
 	s.Search = s.Nodes
 	s.Assets = services.NewAssetService(st, storePath)
-	s.State, err = services.NewStateService(st, storePath, themesFS)
-	if err != nil {
-		logger.Error("state init failed", "err", err)
-		return
-	}
 	s.Prompts, err = ai.NewPromptService(st)
 	if err != nil {
 		logger.Error("prompts init failed", "err", err)
@@ -307,13 +307,9 @@ func (s *ServiceProvider) Init(st store.Store, storePath string, themesFS fs.FS)
 	s.AI.SetMCPEndpoint(s.MCP)
 	s.Commands = command.NewRegistry()
 	s.Plantuml = services.NewPlantumlService(s.State)
-	settings := s.State.LoadSettings()
 	s.MCP.SweepScratch(settings.LongestCLITimeout())
-	s.InkLogs = notebook.NewPageLogs(s.Notebooks)
-	s.Ink = notebook.NewInkService(s.State, s.Notebooks, notebook.NewNoteStaging(filepath.Join(os.TempDir(), "sieve-ink")), s.InkLogs, s.Jobs, s.InkRadio(settings.Ink), s.InkInvalidator)
-	s.Notebooks.SetSessions(s.Ink)
 	s.RegisterNodeSources()
-	s.InkImages = notebook.NewPageImages(s.Ink, s.InkDrawer)
+	s.InkImages = notebook.NewPageImages(s.Notebooks, s.InkDrawer)
 	// A Live view's uuid is minted per run, so a tab of one saved by an earlier run names nothing.
 	if _, err := s.State.CloseTabs(func(t domain.Tab) bool { return t.ContainerKind() == notebook.KindLive }); err != nil {
 		logger.Error("sieve: could not close an earlier run's Live tabs", "err", err)
@@ -327,7 +323,6 @@ func (s *ServiceProvider) Init(st store.Store, storePath string, themesFS fs.FS)
 	s.Editor.SetContainers(s.Containers)
 	s.Editor.SetNodes(s.Nodes)
 	s.Notebooks.SetChangeListener(s.Editor)
-	s.Ink.SetChangeListener(s.Editor)
 	// The OS clipboard, read outside the webview. On a cgo-off build this is the
 	// package's no-op half, so a native-clipboard paste answers "nothing" rather
 	// than failing.
@@ -357,7 +352,7 @@ func (s *ServiceProvider) Init(st store.Store, storePath string, themesFS fs.FS)
 	s.Editor.SetAI(s.AI)
 	s.Editor.SetTier(s.AI.Tier)
 	s.Commands.SetEngine(s.Engine)
-	s.InkNamer = notebook.NewNoteNamer(s.Ink, s.InkImages, s.AI, s.Engine)
+	s.InkNamer = notebook.NewNoteNamer(s.Notebooks, s.InkImages, s.AI, s.Engine)
 	// The chat namer hears a chat's jobs end from the Editor. The Editor names every container on
 	// demand: a document itself, a chat and a notebook through their namers.
 	s.ChatNamer = editor.NewChatNamer(s.Chats, s.AI, s.Engine, s.Jobs, s.State)
@@ -365,7 +360,7 @@ func (s *ServiceProvider) Init(st store.Store, storePath string, themesFS fs.FS)
 	s.Editor.SetNamer(domain.ChatKind, s.ChatNamer)
 	s.Editor.SetNamer(domain.NotebookKind, s.InkNamer)
 	s.Bound().Editor.EditorPort = s.Editor
-	s.InkTranscripts = notebook.NewPageTranscripts(s.Ink, s.InkImages, s.AI, s.Plantuml, block.NewDocumentCodec(block.GlobalRegistry()), s.Editor,
+	s.InkTranscripts = notebook.NewPageTranscripts(s.Notebooks, s.InkImages, s.AI, s.Plantuml, block.NewDocumentCodec(block.GlobalRegistry()), s.Editor,
 		s.Assets)
 	s.InkNamer.OnSettled(s.InkTranscripts)
 	for _, cmd := range s.CommandSet() {
@@ -413,8 +408,8 @@ func (s *ServiceProvider) ReconcileNotebooks() {
 	if s.Engine == nil {
 		return
 	}
-	if s.InkLogs != nil {
-		s.Engine.Submit(s.InkLogs.ReconcileJob())
+	if s.Notebooks != nil {
+		s.Engine.Submit(s.Notebooks.ReconcileJob())
 	}
 	if s.InkTranscripts != nil {
 		s.Engine.Submit(s.InkTranscripts.ReconcileJob())

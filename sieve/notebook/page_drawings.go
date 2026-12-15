@@ -26,13 +26,13 @@ var drawingStamp = regexp.MustCompile(`^<svg\b[^>]*\sdata-ink-key="([0-9a-f-]+)"
 // as naming a page's image does, so the page's ordinary update tells every view; it moves
 // neither the log nor anything else of the page. It is safe for concurrent use.
 type PageDrawings struct {
-	notes *InkService
+	notes NotebookService
 	// keeping is held while a drawing is saved, named and the drawings it supersedes deleted.
 	keeping sync.Mutex
 }
 
 // NewPageDrawings keeps the drawings of the pages of the notes svc holds.
-func NewPageDrawings(svc *InkService) *PageDrawings {
+func NewPageDrawings(svc NotebookService) *PageDrawings {
 	return &PageDrawings{notes: svc}
 }
 
@@ -50,7 +50,7 @@ func (d *PageDrawings) Kept(uuid string, page link.ID, renderer string) (svg []b
 	if !ok {
 		return nil, ""
 	}
-	kept, err := d.notes.notebooks.LoadAsset(nb, asset)
+	kept, err := d.notes.LoadAsset(nb, asset)
 	if err != nil {
 		return nil, ""
 	}
@@ -81,13 +81,13 @@ func (d *PageDrawings) Keep(uuid string, page link.ID, key string, svg []byte) e
 	}
 	asset := d.assetKey(page, key)
 	if named, ok := d.named(nb, page); ok && named == asset {
-		if kept, err := d.notes.notebooks.LoadAsset(nb, asset); err == nil {
+		if kept, err := d.notes.LoadAsset(nb, asset); err == nil {
 			if _, by, ok := d.stamp(kept.Body()); ok && by == renderer {
 				return nil
 			}
 		}
 	}
-	if _, err := d.notes.notebooks.SaveAsset(nb, asset, svg); err != nil {
+	if _, err := d.notes.SaveAsset(nb, asset, svg); err != nil {
 		return fmt.Errorf("ink: keeping the drawing of page %s of %s: %w", page, uuid, err)
 	}
 	address := domain.NewLeafAddress(uuid, asset).String()
@@ -96,7 +96,7 @@ func (d *PageDrawings) Keep(uuid string, page link.ID, key string, svg []byte) e
 	}
 	for _, a := range nb.Assets() {
 		if a.Key() != asset && (strings.HasPrefix(a.Key(), d.assetKey(page, "")) || a.Key() == d.unnamedKey(page)) {
-			if err := d.notes.notebooks.DeleteAsset(nb, a.Key()); err != nil {
+			if err := d.notes.DeleteAsset(nb, a.Key()); err != nil {
 				logger.Warn("ink: removing a superseded page drawing", "container", uuid, "asset", a.Key(), "err", err.Error())
 			}
 		}

@@ -24,6 +24,7 @@ import (
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
+	"sieve/sieve/ink"
 	"sieve/sieve/ink/link"
 	"sieve/sieve/ink/radio"
 	"sieve/sieve/notebook"
@@ -104,31 +105,28 @@ type inkSieve struct {
 	companion *link.ScriptedCompanion
 }
 
-// newInkSieve enables Ink on sp and gives it a service, stopped with the test, whose radio reaches
-// a companion serving records, every link reporting identity; the editor resolves the notes and
-// the Live view through it, as the composition root wires them.
-func newInkSieve(t *testing.T, sp *sieve.ServiceProvider, records []link.Record, identity string) *inkSieve {
+// newInkSieve is the services provide builds over a radio reaching a companion serving records,
+// every link reporting identity, with Ink enabled under inkKey; the editor resolves the notes and
+// the Live view through its notebook service, as the composition root wires them.
+func newInkSieve(t *testing.T, records []link.Record, identity string, provide func(tablets radio.Radio) *sieve.ServiceProvider) *inkSieve {
 	t.Helper()
 	block.RegisterProcessor(notebook.NewInkPageKind())
-	s := &inkSieve{t: t, sp: sp, companion: link.NewScriptedCompanion(inkKey, inkNoteID, inkPage1, records)}
+	s := &inkSieve{t: t, companion: link.NewScriptedCompanion(inkKey, inkNoteID, inkPage1, records)}
+	sp := provide(radio.NewMemory(identity, s.companion.Serve))
+	s.sp = sp
 	if _, err := sp.State.UpdateSettings(func(settings *domain.Settings) {
 		settings.Ink = domain.InkSettings{Enabled: true, Key: inkKey.Text()}
 	}); err != nil {
 		t.Fatal(err)
 	}
-	sp.Ink = notebook.NewInkService(sp.State, sp.Notebooks, notebook.NewNoteStaging(t.TempDir()), notebook.NewPageLogs(sp.Notebooks), nil,
-		radio.NewMemory(identity, s.companion.Serve), nil)
-	t.Cleanup(sp.Ink.Stop)
-	sp.Notebooks.SetSessions(sp.Ink)
-	sp.Nodes = editor.NewRouter(notebook.NewNotebooks(sp.Ink), sp.Ink.LiveView())
+	sp.Nodes = editor.NewRouter(notebook.NewNotebooks(sp.Notebooks), sp.Notebooks.LiveView())
 	sp.Editor.SetNodes(sp.Nodes)
-	sp.Ink.SetChangeListener(sp.Editor)
 	return s
 }
 
 func (s *inkSieve) start() {
 	s.t.Helper()
-	if err := s.sp.Ink.Start(); err != nil {
+	if err := s.sp.Notebooks.StartSync(); err != nil {
 		s.t.Fatal(err)
 	}
 }
@@ -136,7 +134,7 @@ func (s *inkSieve) start() {
 // container is the uuid of the container holding the note; it fails unless one note is held.
 func (s *inkSieve) container() string {
 	s.t.Helper()
-	notes := s.sp.Ink.Status().Notes
+	notes := s.sp.Notebooks.Status().Notes
 	if len(notes) != 1 {
 		s.t.Fatalf("notes %+v", notes)
 	}
@@ -144,14 +142,14 @@ func (s *inkSieve) container() string {
 }
 
 // view is the uuid of the Live view.
-func (s *inkSieve) view() string { return s.sp.Ink.LiveView().UUID() }
+func (s *inkSieve) view() string { return s.sp.Notebooks.LiveView().UUID() }
 
 // transcribeWith makes transcriber the transcriber of the notes' pages, their images drawn by
 // pngDrawer, wired as the composition root wires the page transcripts.
 func (s *inkSieve) transcribeWith(transcriber notebook.PageTranscriber) {
 	block.RegisterProcessor(&processors.ProseProcessor{})
 	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
-	s.sp.InkTranscripts = notebook.NewPageTranscripts(s.sp.Ink, notebook.NewPageImages(s.sp.Ink, pngDrawer{}), transcriber, nil,
+	s.sp.InkTranscripts = notebook.NewPageTranscripts(s.sp.Notebooks, notebook.NewPageImages(s.sp.Notebooks, pngDrawer{}), transcriber, nil,
 		block.NewDocumentCodec(block.GlobalRegistry()), s.sp.Editor, s.sp.Assets)
 	block.RegisterProcessor(notebook.NewInkPageKind().TranscribedBy(s.sp.InkTranscripts))
 }
@@ -188,7 +186,8 @@ func newInkStreamRig(t *testing.T, records []link.Record) *inkStreamRig {
 // tablet it reaches.
 func newInkStreamRigOver(t *testing.T, records []link.Record, st store.Store, identity string) *inkStreamRig {
 	t.Helper()
-	rig := &inkStreamRig{inkSieve: newInkSieve(t, newTestProvider(t, st, 0), records, identity), sent: map[string][]string{}}
+	provide := func(tablets radio.Radio) *sieve.ServiceProvider { return newTestProvider(t, st, 0, tablets) }
+	rig := &inkStreamRig{inkSieve: newInkSieve(t, records, identity, provide), sent: map[string][]string{}}
 	rig.subscribe()
 	return rig
 }
@@ -199,7 +198,7 @@ func (rig *inkStreamRig) subscribe() {
 	if rig.stream != nil {
 		rig.stream.close()
 	}
-	stream := newInkStream(rig.sp.Ink, rig.sp.InkTranscripts, rig.record)
+	stream := newInkStream(rig.sp.Notebooks, rig.sp.InkTranscripts, rig.record)
 	rig.t.Cleanup(stream.close)
 	rig.stream = stream
 }
@@ -224,7 +223,7 @@ func (rig *inkStreamRig) frames(uuid string) []string {
 func (rig *inkStreamRig) settled(what string, ok func(notebook.Status) bool) notebook.Status {
 	rig.t.Helper()
 	synctest.Wait()
-	st := rig.sp.Ink.Status()
+	st := rig.sp.Notebooks.Status()
 	if !ok(st) {
 		rig.t.Fatalf("not %s: %+v", what, st)
 	}
@@ -242,12 +241,12 @@ func (rig *inkStreamRig) session(records []link.Record) {
 	rig.settled("caught up", func(st notebook.Status) bool {
 		for _, n := range st.Notes {
 			if n.Title == records[0].Title {
-				return st.Link.Phase == notebook.LinkConnected && n.Seq == head
+				return st.Link.Phase == ink.LinkConnected && n.Seq == head
 			}
 		}
 		return false
 	})
-	rig.sp.Ink.Stop()
+	rig.sp.Notebooks.StopSync()
 }
 
 // replies asks the stream, as socket, for page, as a view of renderer asks ("" for none), and
@@ -529,7 +528,7 @@ func TestInkStream_ANoteOpenedWhileLiveIsToldItsLivePage(t *testing.T) {
 		uuid := rig.container()
 		rig.companion.Live = true
 		rig.start()
-		rig.settled("live", func(notebook.Status) bool { return rig.sp.Ink.Live().Container == uuid })
+		rig.settled("live", func(notebook.Status) bool { return rig.sp.Notebooks.Live().Container == uuid })
 
 		want := []string{fmt.Sprintf("page %s @%d Ideas [%s]", inkPage1, len(records), inkStroke(1)), "live " + inkPage1.String() + " in " + rig.view()}
 		for _, answer := range []string{"the first answer", "a later answer"} {
@@ -579,13 +578,16 @@ func TestInkStream_TheLiveViewMirrorsTheLiveNoteBesideItsOwnSocket(t *testing.T)
 		uuid, view := rig.container(), rig.view()
 		rig.companion.Live = true
 		rig.start()
-		rig.settled("mirrored", func(notebook.Status) bool { mirrored, _ := rig.sp.Ink.LiveView().Mirrors(); return mirrored == uuid })
+		rig.settled("mirrored", func(notebook.Status) bool {
+			mirrored, _ := rig.sp.Notebooks.LiveView().Mirrors()
+			return mirrored == uuid
+		})
 		for _, socket := range []string{uuid, view} {
 			if answer := rig.answer(socket, inkPage1, ""); answer.Seq != uint32(len(first)) || answer.Error != "" {
 				t.Fatalf("%s answered %+v", socket, answer)
 			}
 		}
-		rig.sp.Ink.Stop()
+		rig.sp.Notebooks.StopSync()
 		ownBefore, viewBefore := len(rig.frames(uuid)), len(rig.frames(view))
 
 		rig.companion.Ink = append(liveBegin(7, 0.5, 0.25), liveView(2, 2)...)
@@ -618,7 +620,10 @@ func TestInkStream_ANoteIsHeldUntilEverySocketHoldingItReleasesIt(t *testing.T) 
 		uuid, view := rig.container(), rig.view()
 		rig.companion.Live = true
 		rig.start()
-		rig.settled("mirrored", func(notebook.Status) bool { mirrored, _ := rig.sp.Ink.LiveView().Mirrors(); return mirrored == uuid })
+		rig.settled("mirrored", func(notebook.Status) bool {
+			mirrored, _ := rig.sp.Notebooks.LiveView().Mirrors()
+			return mirrored == uuid
+		})
 		rig.answer(uuid, inkPage1, "")
 		rig.answer(view, inkPage1, "")
 
@@ -644,7 +649,7 @@ func TestInkStream_TheLiveViewFollowsTheTabletFromNoteToNote(t *testing.T) {
 		rig.companion.SetNote(board, inkOtherNote(board, "Board", boardPage, link.BoundsUnbounded))
 		rig.session(first)
 		ideas := ""
-		for _, n := range rig.sp.Ink.Status().Notes {
+		for _, n := range rig.sp.Notebooks.Status().Notes {
 			if n.Title == "Ideas" {
 				ideas = n.UUID
 			}
@@ -652,11 +657,14 @@ func TestInkStream_TheLiveViewFollowsTheTabletFromNoteToNote(t *testing.T) {
 		view := rig.view()
 		rig.companion.Live = true
 		rig.start()
-		rig.settled("mirroring Ideas", func(notebook.Status) bool { mirrored, _ := rig.sp.Ink.LiveView().Mirrors(); return mirrored == ideas })
+		rig.settled("mirroring Ideas", func(notebook.Status) bool {
+			mirrored, _ := rig.sp.Notebooks.LiveView().Mirrors()
+			return mirrored == ideas
+		})
 		if answer := rig.answer(view, inkPage1, ""); answer.Error != "" {
 			t.Fatalf("answer %+v", answer)
 		}
-		rig.sp.Ink.Stop()
+		rig.sp.Notebooks.StopSync()
 		before := len(rig.frames(view))
 
 		rig.companion.LiveOf, rig.companion.Page = board, boardPage
@@ -687,7 +695,7 @@ func newWindowRig(t *testing.T, feed []byte) (*inkStreamRig, string) {
 	rig.answer(uuid, inkPage1, "")
 	rig.companion.Live, rig.companion.Ink = true, feed
 	rig.start()
-	rig.settled("live", func(notebook.Status) bool { return rig.sp.Ink.Live().Container == uuid })
+	rig.settled("live", func(notebook.Status) bool { return rig.sp.Notebooks.Live().Container == uuid })
 	return rig, uuid
 }
 
@@ -738,7 +746,7 @@ func TestInkStream_TheTabletsWindowIsToldOnlyToTheLiveViewWhileThePageIsLive(t *
 			synctest.Test(t, func(t *testing.T) {
 				rig, uuid := newWindowRig(t, liveView(-3, -1.75))
 				if c.stopped {
-					rig.sp.Ink.Stop()
+					rig.sp.Notebooks.StopSync()
 				}
 				if got, want := rig.ask(c.asker(rig, uuid), inkPage1), c.want(rig); !slices.Equal(got, want) {
 					t.Errorf("answered %q, want %q", got, want)
@@ -758,7 +766,7 @@ func TestInkStream_TheTabletsWindowIsForgottenWhenAnotherNoteIsLive(t *testing.T
 		rig.companion.SetNote(other, inkOtherNote(other, "Other", inkPage2, link.BoundsFixed))
 		rig.session(records)
 		var board, elsewhere string
-		for _, n := range rig.sp.Ink.Status().Notes {
+		for _, n := range rig.sp.Notebooks.Status().Notes {
 			if n.Title == "Board" {
 				board = n.UUID
 			} else {
@@ -768,16 +776,16 @@ func TestInkStream_TheTabletsWindowIsForgottenWhenAnotherNoteIsLive(t *testing.T
 		rig.answer(board, inkPage1, "")
 		rig.companion.Live, rig.companion.Ink = true, liveView(-3, -1.75)
 		rig.start()
-		rig.settled("live", func(notebook.Status) bool { return rig.sp.Ink.Live().Container == board })
+		rig.settled("live", func(notebook.Status) bool { return rig.sp.Notebooks.Live().Container == board })
 		if got := rig.ask(rig.view(), inkPage1); len(got) != 3 {
 			t.Fatalf("the window was not replayed: %q", got)
 		}
 
 		for _, uuid := range []string{elsewhere, board} {
-			if result, err := rig.sp.Ink.OpenOnTablet(uuid, ""); err != nil || result.Outcome != notebook.OpenOpened {
+			if result, err := rig.sp.Notebooks.OpenOnTablet(uuid, ""); err != nil || result.Outcome != ink.OpenOpened {
 				t.Fatalf("open %s on the tablet: %v %v", uuid, result, err)
 			}
-			rig.settled("live", func(notebook.Status) bool { return rig.sp.Ink.Live().Container == uuid })
+			rig.settled("live", func(notebook.Status) bool { return rig.sp.Notebooks.Live().Container == uuid })
 		}
 		want := []string{"page " + inkPage1.String() + " @2 Board []", "live " + inkPage1.String() + " in " + rig.view()}
 		if got := rig.ask(rig.view(), inkPage1); !slices.Equal(got, want) {
@@ -978,7 +986,7 @@ func TestInkStream_OpenOnTabletAnswersWithWhatCameOfIt(t *testing.T) {
 				rig.companion.SetOpenNoteAnswer(c.answer)
 				if c.started {
 					rig.start()
-					rig.settled("connected", func(st notebook.Status) bool { return st.Link.Phase == notebook.LinkConnected })
+					rig.settled("connected", func(st notebook.Status) bool { return st.Link.Phase == ink.LinkConnected })
 				}
 				// asked is every OPEN-NOTE the tablet has read since asked last ran.
 				asked := func() []link.OpenNoteRequest {
@@ -1034,7 +1042,7 @@ func TestInkStream_OpenOnTabletOfASilentTabletEndsAsNoAnswer(t *testing.T) {
 		rig.session(records)
 		rig.companion.SetOpenNoteAnswer(link.OpenNoteAnswer{Silent: true})
 		rig.start()
-		rig.settled("connected", func(st notebook.Status) bool { return st.Link.Phase == notebook.LinkConnected })
+		rig.settled("connected", func(st notebook.Status) bool { return st.Link.Phase == ink.LinkConnected })
 		engine := services.NewJobEngine(map[string]int{notebook.SyncJobCategory: 1}, 1, nil)
 		t.Cleanup(engine.Stop)
 		// mu guards got and next, written by the pool's worker once virtual time has passed.
@@ -1167,7 +1175,7 @@ func TestWS_Ink_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 	}
 	engine := services.NewJobEngine(nil, 1, nil)
 	t.Cleanup(engine.Stop)
-	notebook.NewNoteNamer(w.sp.Ink, namingImages{}, namingDescriber{}, engine)
+	notebook.NewNoteNamer(w.sp.Notebooks, namingImages{}, namingDescriber{}, engine)
 	w.start()
 	for named := ""; named != "Kitchen extension planning"; {
 		updated := readUntil(t, workspace, protocol.TypeContainerUpdated, frameWait)
@@ -1254,7 +1262,7 @@ func TestInkStream_DescribeNamesANoteOnDemandThroughItsSocketAndItsRoute(t *test
 					describer := &countingDescriber{tier: tc.tier}
 					engine := services.NewJobEngine(nil, 1, nil)
 					t.Cleanup(engine.Stop)
-					namer := notebook.NewNoteNamer(rig.sp.Ink, namingImages{}, describer, engine)
+					namer := notebook.NewNoteNamer(rig.sp.Notebooks, namingImages{}, describer, engine)
 					rig.sp.InkNamer = namer
 
 					refusal := ""
@@ -1288,7 +1296,7 @@ func TestInkStream_DescribeNamesANoteOnDemandThroughItsSocketAndItsRoute(t *test
 					if got := describer.count(); got != 1 {
 						t.Errorf("described %d times, want once", got)
 					}
-					if notes := rig.sp.Ink.Status().Notes; len(notes) != 1 || notes[0].Name != "Kitchen extension planning" {
+					if notes := rig.sp.Notebooks.Status().Notes; len(notes) != 1 || notes[0].Name != "Kitchen extension planning" {
 						t.Errorf("notes %+v, want the note named", notes)
 					}
 				})
@@ -1316,7 +1324,7 @@ func TestInkStream_DescribeAnswersWhenItsJobEnds(t *testing.T) {
 		engine := services.NewJobEngine(nil, 1, tracker)
 		t.Cleanup(engine.Stop)
 		images := heldImages{release: make(chan struct{})}
-		namer := notebook.NewNoteNamer(rig.sp.Ink, images, &countingDescriber{tier: domain.TierSmart}, engine)
+		namer := notebook.NewNoteNamer(rig.sp.Notebooks, images, &countingDescriber{tier: domain.TierSmart}, engine)
 
 		var got []interface{}
 		rig.stream.describe(namer, rig.container(), protocol.InkDescribeFrame{Type: protocol.TypeInkDescribe, OpID: "op-describe"},
@@ -1338,8 +1346,7 @@ func TestInkStream_DescribeAnswersWhenItsJobEnds(t *testing.T) {
 // unavailable 503.
 func TestInkResync_SyncsANoteAgainOrSaysWhyNot(t *testing.T) {
 	t.Run("ink unavailable", func(t *testing.T) {
-		sp := newTestProvider(t, newTestFileStore(t), 0)
-		status, body := newInkRoutes(t, sp).serve(http.MethodPost, "/api/ink/notes/"+ident.New()+"/resync")
+		status, body := newInkRoutes(t, &sieve.ServiceProvider{}).serve(http.MethodPost, "/api/ink/notes/"+ident.New()+"/resync")
 		if status != http.StatusServiceUnavailable || strings.TrimSpace(body) == "" {
 			t.Fatalf("answered %d %q, want %d", status, body, http.StatusServiceUnavailable)
 		}
@@ -1365,7 +1372,7 @@ func TestInkResync_SyncsANoteAgainOrSaysWhyNot(t *testing.T) {
 				}
 				if c.connected {
 					rig.start()
-					rig.settled("connected", func(st notebook.Status) bool { return st.Link.Phase == notebook.LinkConnected })
+					rig.settled("connected", func(st notebook.Status) bool { return st.Link.Phase == ink.LinkConnected })
 				}
 				status, body := newInkRoutes(t, rig.sp).serve(http.MethodPost, "/api/ink/notes/"+uuid+"/resync")
 				if status != c.status || (status != http.StatusNoContent && strings.TrimSpace(body) == "") {
@@ -1390,7 +1397,10 @@ func TestInkLiveNote_AnswersTheNoteTheLiveViewMirrors(t *testing.T) {
 		uuid := rig.container()
 		rig.companion.Live = true
 		rig.start()
-		rig.settled("mirrored", func(notebook.Status) bool { mirrored, _ := rig.sp.Ink.LiveView().Mirrors(); return mirrored == uuid })
+		rig.settled("mirrored", func(notebook.Status) bool {
+			mirrored, _ := rig.sp.Notebooks.LiveView().Mirrors()
+			return mirrored == uuid
+		})
 		if status, body := newInkRoutes(t, rig.sp).serve(http.MethodGet, "/api/ink/live/note"); status != http.StatusOK || body != `{"note":"`+uuid+`"}`+"\n" {
 			t.Errorf("the Live view's note is answered %d %s", status, body)
 		}
@@ -1481,7 +1491,7 @@ func TestInkDelete_IsRefusedWhileTheTabletOffersTheNotebook(t *testing.T) {
 		routes := newInkRoutes(t, rig.sp)
 		rig.start()
 		rig.settled("caught up", func(st notebook.Status) bool {
-			return st.Link.Phase == notebook.LinkConnected && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
+			return st.Link.Phase == ink.LinkConnected && len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
 		})
 		uuid := rig.container()
 		if _, err := rig.sp.State.UpdateSession(func(session *domain.Session) {
@@ -1536,8 +1546,13 @@ func newInkWireOver(t *testing.T, st store.Store, records []link.Record, prepare
 			p(rig)
 		}
 	})
-	srv, sp, h, doc := newWsTestServerOver(t, 0, nil, st, testSpellService())
-	return &inkWire{inkSieve: newInkSieve(t, sp, records, "companion"), srv: srv, h: h, doc: doc}
+	w := &inkWire{}
+	w.inkSieve = newInkSieve(t, records, "companion", func(tablets radio.Radio) *sieve.ServiceProvider {
+		var sp *sieve.ServiceProvider
+		w.srv, sp, w.h, w.doc = newWsTestServerOver(t, 0, nil, st, tablets, testSpellService())
+		return sp
+	})
+	return w
 }
 
 // askPage sends an ink-page on c and returns its answer.
@@ -1703,7 +1718,7 @@ func TestWS_Ink_ARequestIsAnsweredOnTheSocketOfItsNote(t *testing.T) {
 		w := newInkWire(t, inkLog(inkStrokeAdd(inkPage1, inkStroke(1))))
 		engine := services.NewJobEngine(nil, 1, nil)
 		t.Cleanup(engine.Stop)
-		w.sp.InkNamer = notebook.NewNoteNamer(w.sp.Ink, namingImages{}, &countingDescriber{tier: domain.TierDumb}, engine)
+		w.sp.InkNamer = notebook.NewNoteNamer(w.sp.Notebooks, namingImages{}, &countingDescriber{tier: domain.TierDumb}, engine)
 		sock := dialWS(t, w.srv, w.container())
 		defer closeAndSettle(sock)
 		send(t, sock, `{"type":"ink-describe","opId":"op-describe"}`)

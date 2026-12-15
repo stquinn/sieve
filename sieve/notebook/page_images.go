@@ -57,7 +57,7 @@ type PageImage struct {
 // answered for a page is named by its page's image attr. Saving an image
 // moves neither the notebook's version nor the log. It is safe for concurrent use.
 type PageImages struct {
-	notes  *InkService
+	notes  NotebookService
 	drawer PageDrawer
 
 	mu sync.Mutex
@@ -76,7 +76,7 @@ type pageDraw struct {
 
 // NewPageImages keeps the images of notes' pages, read through notes and drawn by drawer. A nil
 // drawer is nothing connected that can draw.
-func NewPageImages(notes *InkService, drawer PageDrawer) *PageImages {
+func NewPageImages(notes NotebookService, drawer PageDrawer) *PageImages {
 	return &PageImages{notes: notes, drawer: drawer, drawing: map[string]*pageDraw{}}
 }
 
@@ -177,7 +177,7 @@ func (p *PageImages) draw(ctx context.Context, d *pageDraw, page PageDrawing, as
 func (p *PageImages) save(page PageDrawing, asset string, png []byte) (PageImage, error) {
 	p.saving.Lock()
 	defer p.saving.Unlock()
-	notebooks := p.notes.notebooks
+	notebooks := p.notes
 	nb, err := notebooks.Load(page.Container)
 	if err != nil {
 		return PageImage{}, err
@@ -217,11 +217,11 @@ func (p *PageImages) isCurrent(page PageDrawing) bool {
 
 // kept is the image already kept in uuid as asset, drawn at key.
 func (p *PageImages) kept(uuid, asset, key string) (PageImage, bool) {
-	nb, err := p.notes.notebooks.Load(uuid)
+	nb, err := p.notes.Load(uuid)
 	if err != nil {
 		return PageImage{}, false
 	}
-	a, err := p.notes.notebooks.LoadAsset(nb, asset)
+	a, err := p.notes.LoadAsset(nb, asset)
 	if err != nil {
 		return PageImage{}, false
 	}

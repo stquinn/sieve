@@ -42,7 +42,7 @@ type WsHandler struct {
 	channelsMu      sync.RWMutex
 	channels        map[string]*wsConn // uuid (or the workspace sentinel) -> the LATEST connection's channel
 	inkMu           sync.Mutex
-	ink             *inkStream // bound to the ServiceProvider's current InkService by inkStream()
+	ink             *inkStream // bound to the ServiceProvider's current NotebookService by inkStream()
 	originLogged    sync.Once  // the first upgrade's Origin is logged once per run
 }
 
@@ -657,15 +657,15 @@ func (h *WsHandler) handleEnterWysiwyg(f inboundFrame) {
 	}
 }
 
-// inkStream is the stream over the ServiceProvider's current InkService, subscribed on first use
+// inkStream is the stream over the ServiceProvider's current NotebookService, subscribed on first use
 // and replaced when the service is; nil while there is none.
 func (h *WsHandler) inkStream() *inkStream {
 	h.inkMu.Lock()
 	defer h.inkMu.Unlock()
-	var svc *notebook.InkService
+	var svc notebook.NotebookService
 	var transcripts *notebook.PageTranscripts
 	if h.ServiceProvider != nil {
-		svc, transcripts = h.ServiceProvider.Ink, h.ServiceProvider.InkTranscripts
+		svc, transcripts = h.ServiceProvider.Notebooks, h.ServiceProvider.InkTranscripts
 	}
 	if h.ink != nil && (h.ink.svc != svc || h.ink.transcripts != transcripts) {
 		h.ink.close()

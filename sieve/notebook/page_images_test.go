@@ -56,7 +56,7 @@ func (d *fakeDrawer) drawings() []PageDrawing {
 // it, and the page images over that service.
 type imagesRig struct {
 	*replicaRig
-	svc     *InkService
+	svc     *notebookService
 	replica *NoteReplica
 	drawer  *fakeDrawer
 	images  *PageImages
@@ -69,9 +69,8 @@ type imagesRig struct {
 func newImagesRig(t *testing.T, records ...link.Record) *imagesRig {
 	t.Helper()
 	rig := &imagesRig{replicaRig: newReplicaRig(t, nil), drawer: &fakeDrawer{}}
-	rig.svc = NewInkService(nil, rig.notebooks, rig.staging, NewPageLogs(rig.notebooks), nil, nil, nil)
-	rig.notebooks.SetSessions(rig.svc)
-	rig.svc.run = &sessionRun{replicas: rig.replicas, link: namedLink{identity: companionID}}
+	rig.svc = rig.notebooks.(*notebookService)
+	rig.svc.holdOpen(t, rig.replicas)
 	opened, err := rig.replicas.Open(noteID)
 	if err != nil {
 		t.Fatal(err)
@@ -196,7 +195,7 @@ func TestPageImages_DrawsAPageOnceAndKeepsItBesideTheLog(t *testing.T) {
 		t.Errorf("asked again: %s, %d drawings", again.Key, len(rig.drawer.drawings()))
 	}
 	reopened := reopen(t, rig.st)
-	restarted := NewPageImages(NewInkService(nil, reopened, rig.staging, NewPageLogs(reopened), nil, nil, nil), rig.drawer)
+	restarted := NewPageImages(reopened, rig.drawer)
 	if img, err := restarted.Image(context.Background(), rig.uuid(), 0); err != nil || img.Key != key || len(rig.drawer.drawings()) != 1 {
 		t.Errorf("after a restart: %v, %v, %d drawings", img.Key, err, len(rig.drawer.drawings()))
 	}

@@ -46,7 +46,7 @@ type LiveStatus struct {
 // the invalidator is told the container is deleted. It is safe for concurrent use.
 type LiveView struct {
 	uuid string
-	svc  *InkService
+	svc  *notebookService
 	// afterFunc calls f once d has passed, unless the stop it returns is called first.
 	afterFunc func(d time.Duration, f func()) (stop func() bool)
 	grace     time.Duration
@@ -64,7 +64,7 @@ type LiveView struct {
 }
 
 // newLiveView is the Live view of svc, under a fresh uuid.
-func newLiveView(svc *InkService) *LiveView {
+func newLiveView(svc *notebookService) *LiveView {
 	return &LiveView{
 		uuid: ident.New(), svc: svc, grace: LiveGrace,
 		afterFunc: func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
@@ -253,7 +253,7 @@ func (v *LiveView) attrs(live LiveNote, waiting bool) map[string]interface{} {
 	return attrs
 }
 
-// noteAttrs are the attrs of notebook uuid as it stands now (InkService.notebookNow): note, its
+// noteAttrs are the attrs of notebook uuid as it stands now (notebookService.notebookNow): note, its
 // note-header (created, pageAspect, template, and its properties when it has any) holding its page
 // entries' attrs under pages, and note_device (id, name, model), each read from its .meta; nil
 // when no notebook is held there.

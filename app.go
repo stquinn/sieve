@@ -329,8 +329,8 @@ func (a *App) startup() {
 		a.watcher.Close()
 		a.watcher = nil
 	}
-	if a.ServiceProvider.Ink != nil {
-		a.ServiceProvider.Ink.Stop()
+	if a.ServiceProvider.Notebooks != nil {
+		a.ServiceProvider.Notebooks.StopSync()
 	}
 	if a.ServiceProvider.ChatNamer != nil {
 		a.ServiceProvider.ChatNamer.Stop()
@@ -412,8 +412,8 @@ func (a *App) startup() {
 	} else {
 		a.watcher = w
 	}
-	if a.ServiceProvider.Ink != nil {
-		if err := a.ServiceProvider.Ink.Start(); err != nil {
+	if a.ServiceProvider.Notebooks != nil {
+		if err := a.ServiceProvider.Notebooks.StartSync(); err != nil {
 			logger.Warn("could not start ink", "err", err)
 		}
 	}
@@ -530,8 +530,8 @@ func (a *App) settle() {
 	if a.watcher != nil {
 		a.watcher.Close()
 	}
-	if a.ServiceProvider.Ink != nil {
-		a.ServiceProvider.Ink.Stop()
+	if a.ServiceProvider.Notebooks != nil {
+		a.ServiceProvider.Notebooks.StopSync()
 	}
 	if a.ServiceProvider.ChatNamer != nil {
 		a.ServiceProvider.ChatNamer.Stop()

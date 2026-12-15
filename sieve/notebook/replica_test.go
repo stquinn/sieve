@@ -790,7 +790,7 @@ func TestReplica_SavesAndADescriptionKeepEachOther(t *testing.T) {
 					_, err = rig.notebooks.Describe(uuid, kitchen, seq)
 				} else {
 					_, err = rig.svc.writeNoteMeta(uuid, func() (*domain.Notebook, error) {
-						return rig.svc.notebooks.Describe(uuid, kitchen, seq)
+						return rig.svc.Describe(uuid, kitchen, seq)
 					})
 				}
 				if err != nil {
@@ -839,7 +839,7 @@ func TestReplica_SavesAndDescriptionsAtOnceKeepEachOther(t *testing.T) {
 		defer wg.Done()
 		for seq := uint32(1); seq <= rounds; seq++ {
 			if _, err := rig.svc.writeNoteMeta(uuid, func() (*domain.Notebook, error) {
-				return rig.svc.notebooks.Describe(uuid, kitchen, seq)
+				return rig.svc.Describe(uuid, kitchen, seq)
 			}); err != nil {
 				t.Error(err)
 			}

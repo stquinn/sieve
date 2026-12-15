@@ -19,7 +19,7 @@ const (
 	flushAfter = 250 * time.Millisecond
 )
 
-// NoteReplicas is this Sieve's replicas of one companion's notes, each a notebook found by
+// NoteReplicas is this Sieve's replicas of one companion's notes at a time, each a notebook found by
 // (note_companion, note_source_id) in its .meta, and written through the notebook service. It
 // implements link.Replicas. A replica's saves set the notebook's facts and pages over what is
 // stored, so a description written meanwhile, through writeMeta or not, is kept.
@@ -34,7 +34,8 @@ const (
 // page record is appended while it follows, and by End when anything published changed since the
 // last save; a stroke record alone never saves it. A log found damaged — on open, after a write, or by a reader
 // — is rewound (NoteReplica.Rewind) to its last good record. Every write of a published log brings
-// its pages' logs up to it (PageLogs.Bring) in the same step. Call End after every session.
+// its pages' logs up to it (PageLogs.Bring) in the same step. Call End after every session, and
+// begin before a session with another companion.
 type NoteReplicas struct {
 	notebooks  NotebookService
 	staging    *NoteStaging
@@ -66,6 +67,14 @@ func NewNoteReplicas(notebooks NotebookService, staging *NoteStaging, logs *Page
 	}
 }
 
+// begin makes these the replicas of the companion of identity companion. It is called with no
+// replica open: after End, or before the first Open.
+func (rs *NoteReplicas) begin(companion string) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	rs.companion, rs.held = companion, nil
+}
+
 // Have is the open replica's cursor seq, otherwise the note_synced_seq of the note's notebook,
 // read from .meta without opening the asset; 0 when no notebook is held.
 func (rs *NoteReplicas) Have(note link.ID) (uint32, error) {
@@ -94,7 +103,7 @@ func (rs *NoteReplicas) Open(note link.ID) (link.Replica, error) {
 	if err := rs.find(); err != nil {
 		return nil, err
 	}
-	r := &NoteReplica{owner: rs, note: note, fold: NewHeaderFold("")}
+	r := &NoteReplica{owner: rs, companion: rs.companion, note: note, fold: NewHeaderFold("")}
 	if h, ok := rs.held[note]; ok {
 		if err := r.load(h.uuid); err != nil {
 			return nil, err
@@ -129,7 +138,10 @@ func (rs *NoteReplicas) Rewind(uuid string, seq uint32) (link.ID, uint32, error)
 		return link.ID{}, 0, err
 	}
 	if !ok {
-		return link.ID{}, 0, fmt.Errorf("%w: %s holds no note of %s", ErrNoSuchNote, uuid, rs.companion)
+		rs.mu.Lock()
+		companion := rs.companion
+		rs.mu.Unlock()
+		return link.ID{}, 0, fmt.Errorf("%w: %s holds no note of %s", ErrNoSuchNote, uuid, companion)
 	}
 	opened, err := rs.Open(note)
 	if err != nil {
@@ -404,7 +416,9 @@ func (rs *NoteReplicas) find() error {
 // Append and Flush. It is safe for concurrent use.
 type NoteReplica struct {
 	owner *NoteReplicas
-	note  link.ID
+	// companion is the identity of the companion whose note this is.
+	companion string
+	note      link.ID
 
 	mu       sync.Mutex
 	state    replicaState
@@ -906,7 +920,7 @@ func (r *NoteReplica) synced() (SyncedNote, bool) {
 	}
 	meta := r.logged().Notebook().NotebookMeta()
 	return SyncedNote{UUID: r.notebook.UUID(), Title: r.fold.Title(), Pages: r.fold.PageCount(), Seq: r.cursor.Seq,
-		Companion: r.owner.companion, Device: meta.Device().Name, Whiteboard: meta.Whiteboard(),
+		Companion: r.companion, Device: meta.Device().Name, Whiteboard: meta.Whiteboard(),
 		Type: meta.Type(), Period: meta.Period(), DeviceID: meta.Device().ID, Created: meta.Created()}, true
 }
 
@@ -1019,7 +1033,7 @@ func (r *NoteReplica) broken() bool {
 
 // logged is the notebook the replica's fold and cursor give. r.mu is held.
 func (r *NoteReplica) logged() LoggedNotebook {
-	return NewLoggedNotebook(r.fold, Provenance{Companion: r.owner.companion, SourceID: r.note, SyncedSeq: r.cursor.Seq})
+	return NewLoggedNotebook(r.fold, Provenance{Companion: r.companion, SourceID: r.note, SyncedSeq: r.cursor.Seq})
 }
 
 // uuid is the notebook's uuid, "" before it exists. r.mu is held.

@@ -64,7 +64,7 @@ type SettledNoteListener interface {
 // started, from when its pages were last written, the modified time of its .meta; and from the
 // namer's first start when its .meta carries none. A due note is described by one job in the AI pool, at most one
 // per note at a time: the describer is shown images of its first eight pages and
-// InkService.keepDescription keeps what it answers, of the seq the log stood at when the job
+// NotebookService.keepDescription keeps what it answers, of the seq the log stood at when the job
 // began. A note that receives a record while its job runs is due again once it settles again.
 // NameNow describes a note at once, due or not. A note a person named keeps that name: what is
 // described of it is its summary, keywords and categories.
@@ -88,7 +88,7 @@ type SettledNoteListener interface {
 // its own. A note found when the namer first reads their .meta, or first found later, has been handed on
 // up to the seq its stored description is of. It is safe for concurrent use.
 type NoteNamer struct {
-	notes     *InkService
+	notes     NotebookService
 	images    PageImager
 	describer NoteDescriber
 	engine    *services.JobEngine
@@ -141,7 +141,7 @@ var _ Listener = (*NoteNamer)(nil)
 // NewNoteNamer is the namer of notes's Digital Notes, which draws their pages through images,
 // describes them through describer and runs its jobs on engine. It listens to notes from now on,
 // and runs while notes runs.
-func NewNoteNamer(notes *InkService, images PageImager, describer NoteDescriber, engine *services.JobEngine) *NoteNamer {
+func NewNoteNamer(notes NotebookService, images PageImager, describer NoteDescriber, engine *services.JobEngine) *NoteNamer {
 	n := &NoteNamer{
 		notes: notes, images: images, describer: describer, engine: engine, now: time.Now, held: map[string]*namedNote{},
 		afterFunc: func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
@@ -187,7 +187,6 @@ func (n *NoteNamer) stop() {
 	n.wakes++
 }
 
-func (n *NoteNamer) LinkChanged(LinkState)     {}
 func (n *NoteNamer) LiveInk([]link.LiveRecord) {}
 func (n *NoteNamer) LiveChanged(LiveNote)      {}
 
@@ -327,7 +326,7 @@ func (n *NoteNamer) Refusal(err error) string {
 // longer held is forgotten, every due note that has settled is named, and every one due a hand-off
 // is handed on.
 func (n *NoteNamer) wake(wake uint64) {
-	faces, err := n.notes.notebooks.Find(nil)
+	faces, err := n.notes.Find(nil)
 	if err != nil {
 		logger.Error("ink: finding notes to name", "err", err.Error())
 	}
@@ -618,7 +617,7 @@ func (n *NoteNamer) note(uuid string, changed time.Time) *namedNote {
 }
 
 // settle is how long a note must go without a record to settle.
-func (n *NoteNamer) settle() time.Duration { return n.notes.settings.LoadSettings().Ink.Settle() }
+func (n *NoteNamer) settle() time.Duration { return n.notes.inkSettings().Settle() }
 
 // pageError is a page that could not be drawn for a description.
 type pageError struct{ err error }

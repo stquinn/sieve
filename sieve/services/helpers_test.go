@@ -6,6 +6,7 @@ import (
 
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/sieve/ink"
 	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 	"sieve/store/filestore"
@@ -79,10 +80,12 @@ func newChat(t testing.TB, chats *services.ChatService) *domain.Chat {
 	return made.(*domain.Chat)
 }
 
-// notebooksOver is the notebook service over st and the real codec.
+// notebooksOver is the notebook service over st and the real codec, syncing through an ink service
+// never started.
 func notebooksOver(t testing.TB, st *filestore.FileStore) notebook.NotebookService {
 	t.Helper()
-	notebooks, err := notebook.NewNotebookService(st, block.NewNotebookCodec())
+	notebooks, err := notebook.NewNotebookService(st, block.NewNotebookCodec(), ink.NewInkService(nil, nil), nil, nil,
+		notebook.NewNoteStaging(t.TempDir()), nil)
 	if err != nil {
 		t.Fatalf("NewNotebookService: %v", err)
 	}

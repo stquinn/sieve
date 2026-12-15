@@ -47,10 +47,8 @@ func newPageDrawing(t *testing.T) *pageDrawing {
 	t.Helper()
 	wires, sp, h, _ := newWsTestServer(t)
 	block.RegisterProcessor(notebook.NewInkPageKind())
-	sp.Ink = notebook.NewInkService(sp.State, sp.Notebooks, notebook.NewNoteStaging(t.TempDir()), notebook.NewPageLogs(sp.Notebooks), nil, holdingRadio{}, nil)
-	sp.Notebooks.SetSessions(sp.Ink)
-	sp.InkImages = notebook.NewPageImages(sp.Ink, NewInkPageDrawer(h.broadcast.Requests()))
-	sp.Nodes = editor.NewRouter(notebook.NewNotebooks(sp.Ink))
+	sp.InkImages = notebook.NewPageImages(sp.Notebooks, NewInkPageDrawer(h.broadcast.Requests()))
+	sp.Nodes = editor.NewRouter(notebook.NewNotebooks(sp.Notebooks))
 	p := &pageDrawing{t: t, wires: wires, sp: sp, h: h, clock: make(chan time.Time, 1)}
 	h.broadcast.requests.after = func(time.Duration) <-chan time.Time { return p.clock }
 	for _, rec := range inkLog(inkStrokeAdd(inkPage1, inkStroke(1))) {

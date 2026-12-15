@@ -26,7 +26,7 @@ func newDocumentEndpointServer(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	rig := newContainerRig(t, fs, 0)
+	rig := newContainerRig(t, fs, 0, nil)
 	ds, es := rig.ds, rig.es
 	state, err := services.NewStateService(fs, "", nil)
 	if err != nil {

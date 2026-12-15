@@ -86,7 +86,7 @@ func (f *fakePlantuml) Render(source string) ([]byte, error) {
 // runHeld, runAsked), as kind describes it, a notebook's page landing through notes.
 type fakePageJobs struct {
 	t     *testing.T
-	notes *InkService
+	notes NotebookService
 	kind  InkPageKind
 
 	mu        sync.Mutex
@@ -413,7 +413,7 @@ func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 			t.Errorf("asked again: %v", again.Attrs)
 		}
 		reopened := reopen(t, rig.st)
-		restarted := NewPageTranscripts(NewInkService(nil, reopened, rig.staging, NewPageLogs(reopened), nil, nil, nil), rig.images, rig.transcriber, rig.plantuml,
+		restarted := NewPageTranscripts(reopened, rig.images, rig.transcriber, rig.plantuml,
 			block.NewDocumentCodec(block.GlobalRegistry()), rig.jobs, nil)
 		if err := restarted.ask(rig.uuid(), page(1)); err != nil || len(rig.jobs.take()) != 0 {
 			t.Errorf("after a restart: %v", err)

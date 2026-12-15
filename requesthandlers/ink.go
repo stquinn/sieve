@@ -15,6 +15,7 @@ import (
 	"sieve/logger"
 	"sieve/sieve"
 	"sieve/sieve/domain"
+	"sieve/sieve/ink"
 	"sieve/sieve/ink/link"
 	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
@@ -252,11 +253,11 @@ const inkResyncRefused = "The tablet this notebook came from is not connected, o
 // handleResync syncs a synced note again from its first record, answering 204 once it has begun or
 // with why not in words.
 func (h *InkHandler) handleResync(w http.ResponseWriter, r *http.Request) {
-	if h.ServiceProvider.Ink == nil {
+	if h.ServiceProvider.Notebooks == nil {
 		http.Error(w, "Notebooks are unavailable.", http.StatusServiceUnavailable)
 		return
 	}
-	err := h.ServiceProvider.Ink.Resync(chi.URLParam(r, "uuid"))
+	err := h.ServiceProvider.Notebooks.Resync(chi.URLParam(r, "uuid"))
 	switch {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
@@ -273,7 +274,7 @@ func (h *InkHandler) handleResync(w http.ResponseWriter, r *http.Request) {
 // handleOpenOnTablet asks the tablet a synced note came from to open it at the page of its own
 // choosing, and answers with what came of it.
 func (h *InkHandler) handleOpenOnTablet(w http.ResponseWriter, r *http.Request) {
-	svc := h.ServiceProvider.Ink
+	svc := h.ServiceProvider.Notebooks
 	if svc == nil {
 		http.Error(w, "Notebooks are unavailable.", http.StatusServiceUnavailable)
 		return
@@ -296,7 +297,7 @@ func (h *InkHandler) handleOpenOnTablet(w http.ResponseWriter, r *http.Request) 
 // handleLiveNote answers which synced note the Live view mirrors.
 func (h *InkHandler) handleLiveNote(w http.ResponseWriter, r *http.Request) {
 	var answer protocol.InkLiveNoteResponse
-	if svc := h.ServiceProvider.Ink; svc != nil {
+	if svc := h.ServiceProvider.Notebooks; svc != nil {
 		answer.Note, _ = svc.LiveView().Mirrors()
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -312,11 +313,11 @@ func (h *InkHandler) handleStatus(w http.ResponseWriter, r *http.Request) {
 func (h *InkHandler) handleSidebar(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if h.ServiceProvider.Ink == nil || h.ServiceProvider.State == nil {
+	if h.ServiceProvider.Notebooks == nil || h.ServiceProvider.State == nil {
 		return
 	}
 	var v inkSidebarView
-	v.show(h.ServiceProvider.Ink.Status(), h.ServiceProvider.State.LoadSession())
+	v.show(h.ServiceProvider.Notebooks.Status(), h.ServiceProvider.State.LoadSession())
 	if err := h.Tmpl.ExecuteTemplate(w, "ink_sidebar.html", v); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
@@ -378,11 +379,11 @@ func (it *inkNoteItem) showChunk(n notebook.SyncedNote, active string, depth int
 func (h *InkHandler) handleDiarySidebar(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if h.ServiceProvider.Ink == nil || h.ServiceProvider.State == nil {
+	if h.ServiceProvider.Notebooks == nil || h.ServiceProvider.State == nil {
 		return
 	}
 	var v diarySidebarView
-	v.show(h.ServiceProvider.Ink.Status(), h.ServiceProvider.State.LoadSession())
+	v.show(h.ServiceProvider.Notebooks.Status(), h.ServiceProvider.State.LoadSession())
 	if err := h.Tmpl.ExecuteTemplate(w, "diary_sidebar.html", v); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
@@ -430,7 +431,7 @@ func (h *InkHandler) today() time.Time {
 // handleDiaryToday answers where a device's diary opens today, the diary named by the device
 // query parameter or, without one, the one newest written in; no such diary is 404.
 func (h *InkHandler) handleDiaryToday(w http.ResponseWriter, r *http.Request) {
-	svc := h.ServiceProvider.Ink
+	svc := h.ServiceProvider.Notebooks
 	if svc == nil {
 		http.Error(w, "Notebooks are unavailable.", http.StatusServiceUnavailable)
 		return
@@ -452,7 +453,7 @@ func (h *InkHandler) handleDiaryToday(w http.ResponseWriter, r *http.Request) {
 
 // handleEnabled turns Ink on when the form carries ink_enabled, and off when it does not.
 func (h *InkHandler) handleEnabled(w http.ResponseWriter, r *http.Request) {
-	if h.ServiceProvider.Ink == nil {
+	if h.ServiceProvider.Notebooks == nil {
 		http.Error(w, "ink unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -461,7 +462,7 @@ func (h *InkHandler) handleEnabled(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	failure := ""
-	if err := h.ServiceProvider.Ink.SetEnabled(r.PostForm.Get("ink_enabled") != ""); err != nil {
+	if err := h.ServiceProvider.Notebooks.SetSyncEnabled(r.PostForm.Get("ink_enabled") != ""); err != nil {
 		logger.Error("ink: switching failed", "err", err.Error())
 		failure = "Could not switch Notebooks: " + err.Error()
 	}
@@ -469,12 +470,12 @@ func (h *InkHandler) handleEnabled(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *InkHandler) handleNewKey(w http.ResponseWriter, r *http.Request) {
-	if h.ServiceProvider.Ink == nil {
+	if h.ServiceProvider.Notebooks == nil {
 		http.Error(w, "ink unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	failure := ""
-	if err := h.ServiceProvider.Ink.NewKey(); err != nil {
+	if err := h.ServiceProvider.Notebooks.NewKey(); err != nil {
 		logger.Error("ink: minting a key failed", "err", err.Error())
 		failure = "Could not make a new key: " + err.Error()
 	}
@@ -482,7 +483,7 @@ func (h *InkHandler) handleNewKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *InkHandler) handleExport(w http.ResponseWriter, r *http.Request) {
-	if h.ServiceProvider.Ink == nil {
+	if h.ServiceProvider.Notebooks == nil {
 		http.Error(w, "ink unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -491,7 +492,7 @@ func (h *InkHandler) handleExport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a page is its index", http.StatusNotFound)
 		return
 	}
-	exported, err := h.ServiceProvider.Ink.ExportPage(chi.URLParam(r, "uuid"), page)
+	exported, err := h.ServiceProvider.Notebooks.ExportPage(chi.URLParam(r, "uuid"), page)
 	if errors.Is(err, notebook.ErrNoSuchPage) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
@@ -508,10 +509,10 @@ func (h *InkHandler) handleExport(w http.ResponseWriter, r *http.Request) {
 func (h *InkHandler) render(w http.ResponseWriter, failure string) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if h.ServiceProvider.Ink == nil {
+	if h.ServiceProvider.Notebooks == nil {
 		return
 	}
-	view := h.view(h.ServiceProvider.Ink.Status())
+	view := h.view(h.ServiceProvider.Notebooks.Status())
 	view.Error = failure
 	if err := h.Tmpl.ExecuteTemplate(w, "ink_status.html", view); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -537,7 +538,7 @@ func (h *InkHandler) view(st notebook.Status) inkView {
 }
 
 // show fills the view with n, its companion named as companions name it.
-func (v *inkSessionView) show(n notebook.SessionNumbers, companions []notebook.Companion) {
+func (v *inkSessionView) show(n ink.SessionNumbers, companions []notebook.Companion) {
 	v.Companion = n.Companion
 	for _, c := range companions {
 		if c.Identity == n.Companion && c.Device != "" {
@@ -567,7 +568,7 @@ func (v *inkSessionView) duration(d time.Duration) string {
 	}
 }
 
-// inkStream carries one InkService's events to the document sockets they concern, and answers
+// inkStream carries one NotebookService's events to the document sockets they concern, and answers
 // those sockets' page requests from the notes it holds open for them. A note's events go to the
 // socket that has its container open and, while the Live view mirrors it, to the Live view's
 // socket; a page request on the Live view's socket is answered from the note it mirrors. Each
@@ -578,7 +579,7 @@ func (v *inkSessionView) duration(d time.Duration) string {
 // goroutine for it: a socket slow to take a frame holds back only this stream's queue, never the
 // link.
 type inkStream struct {
-	svc *notebook.InkService
+	svc notebook.NotebookService
 	// transcripts are the transcripts of the notes' pages; nil when there are none.
 	transcripts *notebook.PageTranscripts
 	send        func(uuid string, frame interface{})
@@ -655,7 +656,7 @@ var _ notebook.Listener = (*inkStream)(nil)
 
 // newInkStream subscribes a stream to svc, holding transcripts, that sends through send, a uuid
 // naming the socket that has it open.
-func newInkStream(svc *notebook.InkService, transcripts *notebook.PageTranscripts, send func(uuid string, frame interface{})) *inkStream {
+func newInkStream(svc notebook.NotebookService, transcripts *notebook.PageTranscripts, send func(uuid string, frame interface{})) *inkStream {
 	s := &inkStream{svc: svc, transcripts: transcripts, send: send, notes: notebook.NewOpenNotes(svc), drawings: notebook.NewPageDrawings(svc),
 		view: svc.LiveView().UUID()}
 	svc.Subscribe(s)
@@ -776,7 +777,7 @@ func (s *inkStream) pageViewed(container string, msg protocol.InkPageViewedFrame
 // returns at once: the asking is a job on engine, and it answers through reply when it ends, with
 // what came of it.
 func (s *inkStream) openOnTablet(engine *services.JobEngine, container string, msg protocol.InkOpenOnTabletFrame, reply func(interface{})) {
-	engine.Submit(s.svc.OpenOnTabletJob(container, msg.PageID, func(result notebook.OpenResult, err error) {
+	engine.Submit(s.svc.OpenOnTabletJob(container, msg.PageID, func(result ink.OpenResult, err error) {
 		if err != nil {
 			reply(protocol.NewInkOpenOnTabletFailedFrame(msg.OpID, err))
 			return
@@ -798,18 +799,18 @@ func (s *inkStream) describe(namer *notebook.NoteNamer, container string, msg pr
 }
 
 // inkOpening is what came of asking the tablet to open a note, as the host says it.
-type inkOpening notebook.OpenResult
+type inkOpening ink.OpenResult
 
 // word is the outcome as an ink-open-on-tablet-result names it.
 func (o inkOpening) word() string {
 	switch o.Outcome {
-	case notebook.OpenOpened:
+	case ink.OpenOpened:
 		return protocol.InkOpenOpened
-	case notebook.OpenOtherTablet:
+	case ink.OpenOtherTablet:
 		return protocol.InkOpenOtherTablet
-	case notebook.OpenRefused:
+	case ink.OpenRefused:
 		return protocol.InkOpenRefused
-	case notebook.OpenNoAnswer:
+	case ink.OpenNoAnswer:
 		return protocol.InkOpenNoAnswer
 	default:
 		return protocol.InkOpenNoTablet
@@ -823,13 +824,13 @@ func (o inkOpening) message(device string) string {
 		device = "the tablet"
 	}
 	switch o.Outcome {
-	case notebook.OpenOpened:
+	case ink.OpenOpened:
 		return "Opened on " + device
-	case notebook.OpenOtherTablet:
+	case ink.OpenOtherTablet:
 		return "Connected to another tablet"
-	case notebook.OpenNoAnswer:
+	case ink.OpenNoAnswer:
 		return "The tablet did not answer"
-	case notebook.OpenRefused:
+	case ink.OpenRefused:
 		switch o.Reason {
 		case link.RefuseNotForeground:
 			return "SieveInk is not open on the tablet"
@@ -852,8 +853,6 @@ func (s *inkStream) release(socket string) {
 	}
 	s.notes.ReleaseAll(socket)
 }
-
-func (s *inkStream) LinkChanged(notebook.LinkState) {}
 
 // RecordCommitted sends the stroke change rec made, if any, to every socket holding the
 // container's note open.
@@ -960,11 +959,11 @@ func (s *inkStream) recordWord(t link.LiveType) string {
 }
 
 // linkText is the link's state in words.
-func (h *InkHandler) linkText(state notebook.LinkState) string {
+func (h *InkHandler) linkText(state ink.LinkState) string {
 	switch state.Phase {
-	case notebook.LinkConnected:
+	case ink.LinkConnected:
 		return "Connected to " + state.Companion
-	case notebook.LinkLooking:
+	case ink.LinkLooking:
 		return "Looking for a companion"
 	default:
 		return "Off"

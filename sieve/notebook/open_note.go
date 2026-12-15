@@ -433,7 +433,7 @@ type OpenNotes struct {
 }
 
 // NewOpenNotes holds notes open over the logs svc reads.
-func NewOpenNotes(svc *InkService) *OpenNotes {
+func NewOpenNotes(svc NotebookService) *OpenNotes {
 	return &OpenNotes{logs: svc, notes: map[string]*OpenNote{}}
 }
 

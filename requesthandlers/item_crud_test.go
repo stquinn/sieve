@@ -78,12 +78,8 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	rig := newContainerRig(t, fs, 0)
-	ds, es, notebooks, chats, containers := rig.ds, rig.es, rig.notebooks, rig.chats, rig.containers
-	state, err := services.NewStateService(fs, "", nil)
-	if err != nil {
-		t.Fatalf("NewStateService: %v", err)
-	}
+	rig := newContainerRig(t, fs, 0, nil)
+	ds, es, notebooks, chats, containers, state := rig.ds, rig.es, rig.notebooks, rig.chats, rig.containers, rig.state
 	tmpl, err := NewTemplates(os.DirFS(".."))
 	if err != nil {
 		t.Fatalf("NewTemplates: %v", err)
@@ -95,10 +91,7 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	engine := services.NewJobEngine(map[string]int{block.CategoryAI: 1}, 1, jobs)
 	t.Cleanup(engine.Stop)
 	es.SetEngine(engine)
-	inkSvc := notebook.NewInkService(state, notebooks, notebook.NewNoteStaging(t.TempDir()), notebook.NewPageLogs(notebooks), nil, holdingRadio{}, nil)
-	t.Cleanup(inkSvc.Stop)
-	notebooks.SetSessions(inkSvc)
-	nodes := editor.NewRouter(editor.NewNotesSource(ds), editor.NewChatSource(chats), notebook.NewNotebooks(inkSvc))
+	nodes := editor.NewRouter(editor.NewNotesSource(ds), editor.NewChatSource(chats), notebook.NewNotebooks(notebooks))
 	sp := &sieve.ServiceProvider{
 		Store: fs, Documents: ds, State: state, Notebooks: notebooks, Chats: chats, Containers: containers, Editor: es, Jobs: jobs, Engine: engine,
 		Nodes: nodes, Search: nodes,
@@ -778,11 +771,12 @@ func TestSessionLayoutView_RendersTheSessionFlags(t *testing.T) {
 func TestSidebarDialog_KindPicksTheTemplate(t *testing.T) {
 	srv, sp := newItemServer(t)
 	folder, _ := seedNotesInFolder(t, srv, sp, "Doomed", "First")
+	board := newStoredNotebook(t, sp.Notebooks, nil).UUID()
 
 	for _, dialog := range []struct{ kind, query, want string }{
 		{"rename", "?id=n1&name=Draft&type=note", "Rename Note"},
 		{"delete", "?id=" + folder + "&name=Doomed&type=folder", "Delete Folder"},
-		{"delete", "?id=n2&name=Board&type=notebook", "Delete Notebook"},
+		{"delete", "?id=" + board + "&name=Board&type=notebook", "Delete Notebook"},
 		{"create-folder", "?parentId=f1", "Create New Folder"},
 	} {
 		status, body := do(t, http.MethodGet, srv.URL+"/ui/views/sidebar/dialog/"+dialog.kind+dialog.query, "", "")

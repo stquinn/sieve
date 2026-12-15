@@ -391,10 +391,10 @@ func (h *MetaHandler) containerView(tab domain.Tab) *metaContainerView {
 
 // notebookView is the synced Digital Note uuid as the Meta tab shows it; nil when there is none.
 func (h *MetaHandler) notebookView(uuid string) *metaContainerView {
-	if h.ServiceProvider.Ink == nil {
+	if h.ServiceProvider.Notebooks == nil {
 		return nil
 	}
-	note, err := h.ServiceProvider.Ink.Notebook(uuid)
+	note, err := h.ServiceProvider.Notebooks.Notebook(uuid)
 	if err != nil {
 		return nil
 	}

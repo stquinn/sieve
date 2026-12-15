@@ -71,7 +71,7 @@ func (s containerSource) Owing() []string { return s.owing }
 // their uuids: edited, then clean.
 func twoBuffers(t *testing.T) (containerSource, string, string) {
 	t.Helper()
-	rig := newContainerRig(t, newTestFileStore(t), 0)
+	rig := newContainerRig(t, newTestFileStore(t), 0, nil)
 	source := containerSource{containers: map[string]domain.Container{}}
 	var uuids []string
 	for range 2 {

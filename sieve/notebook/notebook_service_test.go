@@ -14,6 +14,8 @@ import (
 	"sieve/ident"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/sieve/ink"
+	"sieve/sieve/ink/link"
 	"sieve/sieve/services"
 	"sieve/store"
 	"sieve/store/filestore"
@@ -504,300 +506,93 @@ func TestNotebookService_DescribeRenameAndMarkSent(t *testing.T) {
 	}
 }
 
-// sessionsHeld is a NotebookSessions that records each write made through it as "rename
-// uuid" or "delete uuid", and refuses every delete with refuse when it is set.
-type sessionsHeld struct {
-	made   []string
-	refuse error
+// fakeInk is the ink a notebook service syncs through in a unit test: it says of every note what
+// offering and head say, lists every note when listed is set, and records as lines what it is asked.
+// Anything else it is asked panics.
+type fakeInk struct {
+	ink.InkService
+	offering ink.Offering
+	head     uint32
+	listed   bool
+	asked    []string
 }
 
-func (h *sessionsHeld) Rename(uuid string, write func() (*domain.Notebook, error)) (*domain.Notebook, error) {
-	h.made = append(h.made, "rename "+uuid)
-	return write()
+func (f *fakeInk) Offering(companion string, _ link.ID) ink.Offering {
+	f.asked = append(f.asked, "offering of "+companion)
+	return f.offering
 }
 
-func (h *sessionsHeld) Delete(uuid string, remove func() error) error {
-	h.made = append(h.made, "delete "+uuid)
-	if h.refuse != nil {
-		return h.refuse
-	}
-	return remove()
+func (f *fakeInk) KnownHead(companion string, _ link.ID) (uint32, bool) {
+	f.asked = append(f.asked, "head of "+companion)
+	return f.head, f.offering == ink.Offered
 }
 
-// A rename and a delete are made through the sessions registered on the service, and a delete they
-// refuse removes nothing. The service makes no notebook on request: a notebook is made on its
-// tablet.
-func TestNotebookService_RenamesAndDeletesThroughItsSessions(t *testing.T) {
-	notebooks, _ := newTestNotebooks(t)
-	sessions := &sessionsHeld{}
-	notebooks.SetSessions(sessions)
-	nb, err := notebooks.Create(notebookFacts("Ideas", "companion-identity", nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	uuid := nb.UUID()
-	if renamed, err := notebooks.Rename(uuid, "Mine"); err != nil || renamed.Name() != "Mine" {
-		t.Fatalf("Rename = %v, %v", renamed, err)
-	}
-	stillOffered := errors.New("still offered")
-	sessions.refuse = stillOffered
-	if err := notebooks.Delete(uuid); !errors.Is(err, stillOffered) {
-		t.Fatalf("a refused Delete: %v", err)
-	}
-	if _, err := notebooks.Load(uuid); err != nil {
-		t.Fatalf("after a refused Delete: %v", err)
-	}
-	sessions.refuse = nil
-	if err := notebooks.Delete(uuid); err != nil {
-		t.Fatalf("Delete: %v", err)
-	}
-	if _, err := notebooks.Load(uuid); !errors.Is(err, domain.ErrNotNotebook) {
-		t.Errorf("after Delete: %v, want ErrNotNotebook", err)
-	}
-	if want := []string{"rename " + uuid, "delete " + uuid, "delete " + uuid}; !slices.Equal(sessions.made, want) {
-		t.Errorf("made through the sessions %v, want %v", sessions.made, want)
-	}
-	if made, err := notebooks.New(domain.NotebookKind); !errors.Is(err, services.ErrNotMadeHere) || made != nil {
-		t.Errorf("New = %v, %v; want nothing and ErrNotMadeHere", made, err)
-	}
+func (f *fakeInk) SendMeta(companion string, m link.Meta) error {
+	f.asked = append(f.asked, fmt.Sprintf("META to %s: %q %s at %d", companion, m.Title, m.NamedBy, m.AsOfSeq))
+	return nil
 }
 
-// A title from the tablet that is not blank, differs from the one stored and is
-// marked a person's takes the name back from a person, whether the facts arrive
-// through Save or Update; the same title again, a blank one, a cleared one and a
-// title with no mark leave the name by hand.
-func TestNotebookService_AChangedTabletTitleTakesTheNameBack(t *testing.T) {
-	notebooks, _ := newTestNotebooks(t)
+func (f *fakeInk) Listed(companion string, note link.ID) (link.NoteEntry, bool) {
+	f.asked = append(f.asked, "listing of "+companion)
+	return link.NoteEntry{ID: note}, f.listed
+}
+
+// A rename sends the name to the tablet through ink when the tablet has offered the note on the
+// link open now, and records it as sent; a delete asks ink what the tablet offers, and is refused,
+// removing nothing, while the tablet offers the note or has not yet listed; a resync of a note the
+// tablet does not list is ErrNotOffered. The service makes no notebook on request: a notebook is
+// made on its tablet.
+func TestNotebookService_RenamesDeletesAndResyncsThroughInk(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		was      bool // the stored title is marked a person's
-		title    string
-		marked   bool
-		wantBy   domain.NamedBy
-		wantName string
+		offering ink.Offering
+		sent     bool
+		deleted  bool
 	}{
-		{"a changed marked title", false, "Garden", true, domain.NamedByTablet, "Garden"},
-		{"a changed title with no mark", false, "Garden", false, domain.NamedByHand, "Mine"},
-		{"the mark of a title that came before it", false, "Ideas", true, domain.NamedByTablet, "Ideas"},
-		{"the same marked title", true, "Ideas", true, domain.NamedByHand, "Mine"},
-		{"a cleared title", false, "", true, domain.NamedByHand, "Mine"},
-		{"a blank marked title", false, "  ", true, domain.NamedByHand, "Mine"},
+		{ink.NotConnected, false, true},
+		{ink.Unlisted, false, false},
+		{ink.Offered, true, false},
+		{ink.Withdrawn, false, true},
 	} {
-		for _, route := range []string{"Save", "Update"} {
-			t.Run(tc.name+" through "+route, func(t *testing.T) {
-				titled := map[string][]string{"named-by": {"user"}}
-				var held map[string][]string
-				if tc.was {
-					held = titled
-				}
-				nb, err := notebooks.Create(notebookFacts("Ideas", "companion-identity", held))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := notebooks.Rename(nb.UUID(), "Mine"); err != nil {
-					t.Fatal(err)
-				}
-				var props map[string][]string
-				if tc.marked {
-					props = titled
-				}
-				facts := domain.NotebookFacts{Title: tc.title, Properties: props}.Meta()
-				if route == "Save" {
-					loaded, err := notebooks.Load(nb.UUID())
-					if err != nil {
-						t.Fatal(err)
-					}
-					loaded.SetFacts(facts)
-					_, err = notebooks.Save(loaded)
-					if err != nil {
-						t.Fatal(err)
-					}
-				} else if _, err := notebooks.Update(nb.UUID(), func(n *domain.Notebook) { n.SetFacts(facts) }); err != nil {
-					t.Fatal(err)
-				}
-				got, err := notebooks.Load(nb.UUID())
-				if err != nil {
-					t.Fatal(err)
-				}
-				if got.NamedBy() != tc.wantBy || got.Name() != tc.wantName || got.Title() != tc.title {
-					t.Errorf("named by %q as %q, title %q; want %q as %q, title %q", got.NamedBy(), got.Name(), got.Title(), tc.wantBy, tc.wantName, tc.title)
-				}
-				if tc.wantBy == domain.NamedByTablet {
-					if meta := got.Storable().Meta(); meta[domain.MetaKeyNamedBy] != "" || (meta["display_name"] != "" && meta["display_name"] != "null") {
-						t.Errorf("the name by hand was left in .meta: %v", meta)
-					}
-				}
-			})
-		}
-	}
-}
-
-// Find answers from .meta alone, matching every field asked: a notebook whose
-// body no longer parses is still found, one moved to the Library is found and
-// still loads, one whose content file holds its facts beside its pages is found
-// by its .meta as stored, and nothing that is not a notebook is.
-func TestNotebookService_FindReadsTheMetaAlone(t *testing.T) {
-	notebooks, st := newTestNotebooks(t)
-	ours, err := notebooks.Create(notebookFacts("Ideas", "companion-identity", nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	theirs, err := notebooks.Create(notebookFacts("Board", "another", nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	diary, err := notebooks.Create(notebookFacts("November", "companion-identity", map[string][]string{"type": {"diary"}}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacy := legacyNotebook(t, st, "pages", map[string]string{"note_companion": "companion-identity"})
-	if _, err := chatsOver(t, st).New(domain.ChatKind); err != nil {
-		t.Fatal(err)
-	}
-	dir, _ := st.DocDirByUUID(ours.UUID())
-	if err := os.WriteFile(filepath.Join(dir, ours.UUID()+".notebook"), []byte("a: [unclosed\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.Move(theirs.Storable(), domain.LibraryCategory); err != nil {
-		t.Fatalf("Move: %v", err)
-	}
-	fresh := notebooksOver(t, reopenStore(t, st))
-	for _, tc := range []struct {
-		name string
-		face map[string]string
-		want []string
-	}{
-		{"every notebook", nil, []string{ours.UUID(), theirs.UUID(), diary.UUID(), legacy}},
-		{"this companion's", map[string]string{"note_companion": "companion-identity"}, []string{ours.UUID(), diary.UUID(), legacy}},
-		{"by a fact its content file holds", map[string]string{"note_title": "Ideas", "note_companion": "companion-identity"}, []string{ours.UUID()}},
-		{"a diary chunk", map[string]string{"note_type": "diary"}, []string{diary.UUID()}},
-		{"by its tablet's title", map[string]string{"note_title": "Board"}, []string{theirs.UUID()}},
-		{"nothing", map[string]string{"note_title": "Nowhere"}, nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			found, err := fresh.Find(tc.face)
-			if err != nil || len(found) != len(tc.want) {
-				t.Fatalf("found %v, %v; want %v", found, err, tc.want)
+		t.Run(fmt.Sprint(tc.offering), func(t *testing.T) {
+			_, st := newTestNotebooks(t)
+			tablets := &fakeInk{offering: tc.offering}
+			notebooks := notebooksWired(t, st, syncWiring{tablets: tablets})
+			nb, err := notebooks.Create(notebookFacts("Ideas", companionID, nil))
+			if err != nil {
+				t.Fatal(err)
 			}
-			for _, uuid := range tc.want {
-				if found[uuid] == nil {
-					t.Errorf("%s not found: %v", uuid, found)
-				}
+			uuid := nb.UUID()
+			if renamed, err := notebooks.Rename(uuid, "Mine"); err != nil || renamed.Name() != "Mine" {
+				t.Fatalf("Rename = %v, %v", renamed, err)
+			}
+			want := []string{"head of " + companionID}
+			if tc.sent {
+				want = append(want, `META to `+companionID+`: "Mine" user at 0`)
+			}
+			if !slices.Equal(tablets.asked, want) {
+				t.Errorf("a rename asked ink %q, want %q", tablets.asked, want)
+			}
+			if stored, err := notebooks.Load(uuid); err != nil || stored.NotebookMeta().Unsent() == tc.sent {
+				t.Errorf("after the rename, unsent %v: %v", stored.NotebookMeta().Unsent(), err)
+			}
+
+			tablets.asked = nil
+			if err := notebooks.Resync(uuid); !errors.Is(err, ErrNotOffered) {
+				t.Errorf("Resync of a note the tablet does not list: %v", err)
+			}
+			err = notebooks.Delete(uuid)
+			if tc.deleted != (err == nil) || (!tc.deleted && !errors.Is(err, ErrStillOffered)) {
+				t.Errorf("Delete: %v", err)
+			}
+			if _, err := notebooks.Load(uuid); errors.Is(err, domain.ErrNotNotebook) != tc.deleted {
+				t.Errorf("after Delete: %v", err)
+			}
+			if want := []string{"listing of " + companionID, "offering of " + companionID}; !slices.Equal(tablets.asked, want) {
+				t.Errorf("a resync and a delete asked ink %q, want %q", tablets.asked, want)
+			}
+			if made, err := notebooks.New(domain.NotebookKind); !errors.Is(err, services.ErrNotMadeHere) || made != nil {
+				t.Errorf("New = %v, %v; want nothing and ErrNotMadeHere", made, err)
 			}
 		})
-	}
-	if found, _ := fresh.Find(nil); found[diary.UUID()].Called() != "November" {
-		t.Errorf("a diary found as %v", found[diary.UUID()])
-	}
-	if moved, err := fresh.Load(theirs.UUID()); err != nil || moved.Title() != "Board" {
-		t.Errorf("a notebook moved to the Library loads as %v, %v", moved, err)
-	}
-}
-
-// A notebook whose content file holds its facts beside its pages is read with
-// them in its .meta, and one whose page holds its transcription's state in attrs
-// of its own is read with it in the page's job status, the files on disk
-// untouched; its next write stores it with its facts in its .meta and its pages
-// alone in its content file; and MigrateStored writes each notebook still stored
-// an old way once, content file and .meta together, never one already migrated,
-// and goes past one it cannot read.
-func TestNotebookService_MigratesANotebookStoredWithItsFactsBesideItsPages(t *testing.T) {
-	notebooks, st := newTestNotebooks(t)
-	written, err := notebooks.Create(notebookFacts("Ideas", "companion-identity", nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	transcribed, err := notebooks.Create(notebookFacts("Kitchen", "companion-identity", nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	failed := notebookPage("0 0 1 1")
-	failed.Attrs["transcript_status"], failed.Attrs["transcript_error"] = "failed", "The model timed out."
-	if _, err := notebooks.Update(transcribed.UUID(), func(nb *domain.Notebook) { nb.Rebuild([]domain.SieveBlock{failed}) }); err != nil {
-		t.Fatal(err)
-	}
-	legacyPage := contentFile(t, st, transcribed.UUID())
-	reread, err := notebooks.Load(transcribed.UUID())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if page, ok := reread.Page(failed.ID); !ok || page.Attrs["status"] != "ERROR" ||
-		page.Attrs["error"] != "The model timed out." || page.Attrs["transcript_status"] != nil || page.Attrs["transcript_error"] != nil {
-		t.Errorf("a page holding its transcription's state is read as %v", page.Attrs)
-	}
-	if contentFile(t, st, transcribed.UUID()) != legacyPage {
-		t.Error("a read wrote the page")
-	}
-	read := legacyNotebook(t, st, "diary", map[string]string{"display_name": "Mine", domain.MetaKeyNamedBy: "hand"})
-	swept := legacyNotebook(t, st, "whiteboard", nil)
-	broken := legacyNotebook(t, st, "empty", nil)
-	dir, _ := st.DocDirByUUID(broken)
-	if err := os.WriteFile(filepath.Join(dir, broken+".notebook"), []byte("a: [unclosed\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	notebooks = notebooksOver(t, reopenStore(t, st))
-
-	body := contentFile(t, st, read)
-	nb, err := notebooks.Load(read)
-	if err != nil {
-		t.Fatal(err)
-	}
-	meta := nb.NotebookMeta()
-	if nb.Title() != "November" || nb.Name() != "Mine" || meta.PageAspect() != 0.75 || meta.Device().Model != "ONYX NoteAir2" ||
-		meta.SourceAsset() != "sieve://"+read+"/strokes.jsonl" || meta.Template().ID != "ruled" || meta.Type() != "diary" || len(nb.Pages()) != 2 {
-		t.Errorf("read as %v with %d pages", meta, len(nb.Pages()))
-	}
-	if found, _ := notebooks.Find(nil); contentFile(t, st, read) != body || found[read]["note_title"] != "" {
-		t.Errorf("a read wrote: .meta %v", found[read])
-	}
-
-	if _, err := notebooks.Update(read, func(nb *domain.Notebook) {
-		nb.EditPage(nb.Pages()[0].ID, func(p *domain.SieveBlock) { p.Attrs["status"] = "COMPLETE" })
-	}); err != nil {
-		t.Fatal(err)
-	}
-	found, err := notebooks.Find(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after := contentFile(t, st, read); !strings.HasPrefix(after, "kind: digital-note\npages:") || strings.Contains(after, "title:") ||
-		found[read]["note_title"] != "November" || found[read]["display_name"] != "Mine" || found[read]["note_page_aspect"] != "0.75" {
-		t.Errorf("its next write stored\n%s\nwith .meta %v", after, found[read])
-	}
-
-	versions := map[string]int{}
-	for _, uuid := range []string{written.UUID(), transcribed.UUID(), read, swept} {
-		nb, err := notebooks.Load(uuid)
-		if err != nil {
-			t.Fatal(err)
-		}
-		versions[uuid] = nb.Version()
-	}
-	if migrated := notebooks.MigrateStored(); migrated != 2 {
-		t.Errorf("MigrateStored migrated %d notebooks, want the two", migrated)
-	}
-	if migrated := notebooks.MigrateStored(); migrated != 0 {
-		t.Errorf("MigrateStored again migrated %d notebooks", migrated)
-	}
-	fresh := notebooksOver(t, reopenStore(t, st))
-	found, err = fresh.Find(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for uuid, moved := range map[string]int{written.UUID(): 0, transcribed.UUID(): 1, read: 0, swept: 1} {
-		nb, err := fresh.Load(uuid)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if nb.Version() != versions[uuid]+moved {
-			t.Errorf("%s: version %d → %d, want moved by %d", uuid, versions[uuid], nb.Version(), moved)
-		}
-	}
-	if body := contentFile(t, st, transcribed.UUID()); strings.Contains(body, "transcript_") || !strings.Contains(body, "status: ERROR") {
-		t.Errorf("a page holding its transcription's state swept as\n%s", body)
-	}
-	if body := contentFile(t, st, swept); !strings.HasPrefix(body, "kind: digital-note\npages:") || found[swept]["note_title"] != "Board" ||
-		found[swept]["note_whiteboard"] != "true" || found[swept]["note_pages"] != "1" {
-		t.Errorf("swept as\n%s\nwith .meta %v", body, found[swept])
 	}
 }

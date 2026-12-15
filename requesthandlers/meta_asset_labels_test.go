@@ -248,7 +248,7 @@ func TestDeleteAsset_refusesHeldRemovesUnused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	rig := newContainerRig(t, fs, 0)
+	rig := newContainerRig(t, fs, 0, nil)
 	ds, es := rig.ds, rig.es
 	assets := services.NewAssetService(fs, "")
 	block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{}))
@@ -340,7 +340,7 @@ func TestNotebookAssets_AreHeldByTheNotebookOrItsPage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	rig := newContainerRig(t, fs, 0)
+	rig := newContainerRig(t, fs, 0, nil)
 	ds, es, notebooks := rig.ds, rig.es, rig.notebooks
 	block.RegisterProcessor(notebook.NewInkPageKind())
 	assets := services.NewAssetService(fs, "")

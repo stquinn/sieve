@@ -7,41 +7,17 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"sieve/ident"
 	"sieve/logger"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/sieve/ink"
+	"sieve/sieve/ink/link"
 	"sieve/sieve/services"
 	"sieve/store"
 )
-
-// NotebookSessions is what may be holding a notebook open beside its service: a
-// tablet's sync session, which replicates the notebook as its tablet writes it.
-// NotebookService makes a rename and a delete through it, so that a session
-// holding the notebook takes the write in step. InkService implements it;
-// until one is registered, no session holds any notebook.
-type NotebookSessions interface {
-	// Rename makes write, the write of a name given by hand to the .meta of
-	// notebook uuid alone, under the session holding the notebook, which then
-	// holds what was written, and has the sessions show the notebook as written:
-	// its name and description reach its tablet. It returns what write returns.
-	Rename(uuid string, write func() (*domain.Notebook, error)) (*domain.Notebook, error)
-	// Delete makes remove, the removal of notebook uuid, once no session will
-	// write the notebook again, and returns what remove returns. A session that
-	// still needs the notebook refuses, and remove is not called.
-	Delete(uuid string, remove func() error) error
-}
-
-// noSessions is the NotebookSessions of a service no session is registered on:
-// it holds no notebook, and makes each write directly.
-type noSessions struct{}
-
-func (noSessions) Rename(_ string, write func() (*domain.Notebook, error)) (*domain.Notebook, error) {
-	return write()
-}
-
-func (noSessions) Delete(_ string, remove func() error) error { return remove() }
 
 // MaxNotebookNameBytes is the longest name a notebook may be given: the longest
 // META carries to its tablet (docs/ink-contract.md §7.3).
@@ -69,16 +45,17 @@ type ContainerChangeListener interface {
 //
 // As a services.ContainerService: New makes nothing, since a notebook is made on the tablet it is
 // written on (Create), so every kind is services.ErrNotMadeHere. Rename gives the notebook a name,
-// trimmed, by hand, in its .meta alone, through its sessions (NotebookSessions.Rename): a description
-// then keeps it, and it is sent to the tablet again. A blank name hands naming back: the notebook is
+// trimmed, by hand, in its .meta alone, under the replica of the session holding the notebook open
+// when one does: a description then keeps it, the namer and the Live view are told, and it is sent
+// to the tablet again (META, through ink.InkService). A blank name hands naming back: the notebook is
 // called by its tablet's title, when that is marked a person's, and holds a description of no seq, so
 // it is described when next due, and what is next described is sent. A name longer than
 // MaxNotebookNameBytes is ErrNotebookNameTooLong, a notebook that is not Renamable (a diary)
-// ErrNotebookNamedByTablet. Delete removes the notebook, its history and its assets, through its
-// sessions (NotebookSessions.Delete), which refuse it while a tablet still needs the notebook; the
-// removal runs apart from every write, so a write that started first finishes before the notebook
-// goes and one that starts after finds no notebook. A uuid naming no notebook is
-// domain.ErrNotNotebook to every verb that takes one.
+// ErrNotebookNamedByTablet. Delete removes the notebook, its history and its assets, once the session
+// holding it open has stopped writing it; it is ErrStillOffered, and nothing is removed, while its
+// Deletion is DeleteRefused. The removal runs apart from every write, so a write that started first
+// finishes before the notebook goes and one that starts after finds no notebook. A uuid naming no
+// notebook is domain.ErrNotNotebook to every verb that takes one.
 //
 // It tells its services.ContainerEvents of each write: a write of the content file as saved, and as
 // updated too when the .meta it writes with it changes more than the store's own stamps; a write of
@@ -89,15 +66,76 @@ type ContainerChangeListener interface {
 // and each page's transcription in its job status. One stored in an older shape is migrated as it is
 // read, and written in that shape at its next write, or by MigrateStored.
 //
+// It keeps the notebooks in step with the tablets they are written on, through ink.InkService:
+// while sync is enabled in settings and started, every session ink runs keeps its companion's notes
+// in notebooks (NoteReplicas), shows each sync as a job, sends each note's description to its
+// tablet, and follows the note shown live in the Live view. Its Listeners hear what those sessions
+// do to the notebooks, and its Invalidator what the views of notebooks show apart from a write.
+//
 // The setters are wiring: each must be called before the service is shared.
 type NotebookService interface {
 	services.ContainerService
-	// SetSessions registers what may be holding a notebook open beside the service; nil is nothing.
-	SetSessions(sessions NotebookSessions)
 	// SetEvents registers who hears each write; nil hears nothing.
 	SetEvents(events services.ContainerEvents)
-	// SetChangeListener registers who is told each notebook a write changed.
+	// SetChangeListener registers who is told each notebook a write changed, and that the Live view's
+	// node changed.
 	SetChangeListener(l ContainerChangeListener)
+
+	// StartSync starts ink when sync is enabled in settings, minting the pairing key if there is
+	// none; it does nothing when sync is disabled or already started.
+	StartSync() error
+	// StopSync stops ink, and returns once the open session's replicas are written. A naming job
+	// already running finishes and keeps what it finds.
+	StopSync()
+	// SetSyncEnabled saves the setting and starts or stops sync to match. Enabling mints the key the
+	// first time.
+	SetSyncEnabled(on bool) error
+	// NewKey replaces this Sieve's pairing key, so every paired companion must be paired again, and,
+	// while sync is started, starts ink again with it, so the next link proves the new key.
+	NewKey() error
+	// Status is the sync as Settings → Ink and the sidebar show it.
+	Status() Status
+	// Subscribe adds l, which must be comparable, to the listeners; it hears events from now on, first
+	// of them LiveChanged for the note live now when one is.
+	Subscribe(l Listener)
+	// Unsubscribe removes l. A call already running finishes; nothing queued for l is delivered.
+	Unsubscribe(l Listener)
+	// Live is the note and page a companion shows as being written now; the zero LiveNote when none
+	// is. Listeners hear each change as LiveChanged after it has happened.
+	Live() LiveNote
+	// LiveView is the Live view, the Router's source for its uuid.
+	LiveView() *LiveView
+	// Notebook is notebook uuid as the Meta panel shows it. A uuid that names no notebook is
+	// ErrNoSuchPage.
+	Notebook(uuid string) (NotebookMeta, error)
+	// ExportPage is the page at index page of notebook uuid, in the §4.2 export shape. A uuid that
+	// names no notebook, or a page it does not have, is ErrNoSuchPage.
+	ExportPage(uuid string, page int) ([]byte, error)
+	// OpenOnTablet asks the tablet notebook uuid came from to open it at the page pageID names
+	// (ink.InkService.OpenNote) and answers what came of it. pageID is a page id as the note's pages
+	// list it; "", or one that does not parse or is not one of the note's pages, is sent as the nil
+	// page id, leaving the page to the tablet. The tablet must be connected now: nothing is queued for
+	// a later session. A uuid that names no notebook from a companion is ErrNoSuchNote. It may be
+	// called from any goroutine and never holds up the session.
+	OpenOnTablet(uuid, pageID string) (ink.OpenResult, error)
+	// OpenOnTabletJob is a job of SyncJobCategory, labelled as the opening of notebook uuid on its
+	// tablet, that runs OpenOnTablet(uuid, pageID) and, when it ends, calls answered once with what
+	// that returned.
+	OpenOnTabletJob(uuid, pageID string, answered func(ink.OpenResult, error)) services.JobDescriptor
+	// Resync sets the log of notebook uuid aside and syncs it again from its first record. The tablet
+	// it came from must be connected now and list the note: otherwise it is ErrNotOffered and nothing
+	// changes. A uuid that names no notebook is ErrNoSuchPage.
+	Resync(uuid string) error
+	// Deletion is whether Sieve's copy of notebook uuid may be deleted now, and what its deletion
+	// means. A uuid that names no notebook is ErrNoSuchPage.
+	Deletion(uuid string) (Deletion, error)
+	// DiaryOn is where d opens on day, in day's own zone: its Chunk for day, at the last of its pages
+	// named day's date (YYYY-MM-DD), else at its last page; the chunk alone when it has no pages. A
+	// diary with no chunks is ErrNoSuchPage.
+	DiaryOn(d Diary, day time.Time) (domain.Address, error)
+	// ReconcileJob is PageLogs.ReconcileJob of the notebooks' page logs.
+	ReconcileJob() services.JobDescriptor
+
 	// Create makes a new notebook with no pages, in domain.DigitalInk. Its uuid is minted here and
 	// handed to facts, which returns the notebook's facts as .meta values (domain.NotebookFacts.Meta).
 	// Its .meta holds its uuid, those facts and the counts of its pages (domain.Notebook.PageCounts).
@@ -155,6 +193,24 @@ type NotebookService interface {
 	// the shape it is read in is not touched. It logs each notebook it migrates and each it could not,
 	// and goes on to the next; it returns how many it migrated. It tells nobody.
 	MigrateStored() int
+
+	// What the package's own collaborators (the namer, the page images, transcripts and drawings,
+	// the open notes and the Router's source) read and write of the notebooks.
+	noteLog(uuid string) ([]byte, error)
+	pageLog(uuid string, page link.ID) (pageLogRead, bool)
+	exists(uuid string) error
+	stands(uuid string) (uint32, bool)
+	rewind(uuid string) error
+	notebookNow(uuid string) *domain.Notebook
+	digitalNote(uuid string) (*domain.Notebook, error)
+	noteName(uuid string) string
+	storedPage(uuid string, page link.ID) (domain.SieveBlock, bool)
+	updatePage(uuid string, page link.ID, edit func(*domain.SieveBlock)) error
+	keepDescription(uuid string, seq uint32, d domain.NoteMetadata) error
+	beingWritten(uuid string) (since uint32, writing bool)
+	attachNamer(namer *NoteNamer)
+	inkSettings() domain.InkSettings
+	searchNotebooks(c domain.SearchCriteria) []domain.Candidate
 }
 
 var _ NotebookService = (*notebookService)(nil)
@@ -165,27 +221,57 @@ type notebookService struct {
 	format   *block.NotebookCodec
 	listener ContainerChangeListener
 	events   services.ContainerEvents
-	sessions NotebookSessions
 	// writes is held while Save, Update, editMeta, MigrateStored or a write built
 	// on them reads a notebook's stored files and writes them.
 	writes sync.Mutex
+
+	ink         ink.InkService
+	settings    *services.StateService
+	staging     *NoteStaging
+	pageLogs    *PageLogs
+	jobs        *services.JobTracker
+	invalidator Invalidator
+	// replicas keeps the notes of the companion of the session running now (noteRun).
+	replicas *NoteReplicas
+	view     *LiveView
+	throttle time.Duration
+	// sending is held while a note's description is sent to the tablet and recorded as sent.
+	sending sync.Mutex
+
+	syncMu  sync.Mutex
+	syncing bool
+	run     *noteRun
+	// live is the note a session's companion shows as being written now; the zero LiveNote when none.
+	live  LiveNote
+	feeds []*listenerFeed
+	// namer names the notes while the notebooks sync; nil when nothing names them.
+	namer *NoteNamer
+	// unreadable are the notebooks whose note a session parked, until a later session brings that
+	// note to its DONE.
+	unreadable  map[string]bool
+	invalidated time.Time
 }
 
 // NewNotebookService prepares domain.DigitalInk and builds the service over st, its content files
-// read and written by format.
-func NewNotebookService(st store.Store, format *block.NotebookCodec) (NotebookService, error) {
+// read and written by format. It syncs the notebooks through inkService, keeps the sync setting and the
+// pairing key in settings, stages its catch-ups in staging, shows each sync as a job on jobs, which
+// may be nil, and tells inv, which may be nil, every change the views of notebooks show apart from
+// a write.
+func NewNotebookService(st store.Store, format *block.NotebookCodec, inkService ink.InkService, settings *services.StateService,
+	jobs *services.JobTracker, staging *NoteStaging, inv Invalidator) (NotebookService, error) {
 	if err := st.PrepareCategory(domain.DigitalInk); err != nil {
 		return nil, err
 	}
-	return &notebookService{store: st, format: format, events: services.SilentEvents{}, sessions: noSessions{}}, nil
+	s := &notebookService{store: st, format: format, events: services.SilentEvents{},
+		ink: inkService, settings: settings, staging: staging, jobs: jobs, invalidator: inv,
+		throttle: time.Second, unreadable: map[string]bool{}}
+	s.pageLogs = NewPageLogs(s)
+	s.replicas = NewNoteReplicas(s, staging, s.pageLogs, "")
+	s.view = newLiveView(s)
+	return s, nil
 }
 
-func (s *notebookService) SetSessions(sessions NotebookSessions) {
-	if sessions == nil {
-		sessions = noSessions{}
-	}
-	s.sessions = sessions
-}
+func (s *notebookService) ReconcileJob() services.JobDescriptor { return s.pageLogs.ReconcileJob() }
 
 func (s *notebookService) SetEvents(events services.ContainerEvents) {
 	if events == nil {
@@ -196,6 +282,7 @@ func (s *notebookService) SetEvents(events services.ContainerEvents) {
 
 func (s *notebookService) SetChangeListener(l ContainerChangeListener) {
 	s.listener = l
+	s.view.setListener(l)
 }
 
 func (s *notebookService) New(kind domain.ContainerKind) (domain.Container, error) {
@@ -449,7 +536,7 @@ func (s *notebookService) Rename(uuid, name string) (domain.Container, error) {
 	if !nb.Renamable() {
 		return nil, fmt.Errorf("%w: %s", ErrNotebookNamedByTablet, uuid)
 	}
-	renamed, err := s.sessions.Rename(uuid, func() (*domain.Notebook, error) {
+	renamed, err := s.renamed(uuid, func() (*domain.Notebook, error) {
 		return s.editMeta(uuid, func(m domain.DocumentMeta) {
 			m.SetDisplayName(name)
 			all := m.All()
@@ -499,7 +586,7 @@ func (s *notebookService) shows(meta, face map[string]string) bool {
 }
 
 func (s *notebookService) Delete(uuid string) error {
-	return s.sessions.Delete(uuid, func() error { return s.remove(uuid) })
+	return s.deleted(uuid, func() error { return s.remove(uuid) })
 }
 
 // remove removes notebook uuid, its history and its assets, apart from every write, and tells it.

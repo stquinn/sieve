@@ -25,6 +25,7 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
+	"sieve/sieve/ink"
 	"sieve/sieve/ink/radio"
 	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
@@ -605,7 +606,7 @@ func TestSettingsSaveRoutes_BringOpenJobsUpToDate(t *testing.T) {
 			reader := settingsReader{FencedDeserializer: block.FencedDeserializer{Kind: "settings-reader"}, state: sp.State}
 			block.RegisterProcessor(reader)
 			t.Cleanup(func() { block.UnregisterProcessor(reader.Kind()) })
-			rig := newContainerRig(t, sp.Store, time.Hour)
+			rig := newContainerRig(t, sp.Store, time.Hour, nil)
 			sp.Editor = rig.es
 			doc, err := rig.ds.Save(newBuffer(t, rig.ds))
 			if err != nil {
@@ -682,7 +683,7 @@ func TestSettingsSaveRoute_PersistsAutoTranscribe(t *testing.T) {
 func withLearnedWords(t *testing.T, h *SettingsHandler, words ...string) {
 	t.Helper()
 	sp := h.ServiceProvider
-	sp.Editor = newContainerRig(t, sp.Store, time.Hour).es
+	sp.Editor = newContainerRig(t, sp.Store, time.Hour, nil).es
 	sp.Inspection = editor.NewInspectionEngine(sp.Editor)
 	sp.RegisterInspectors(services.NewSpellService(sp.State))
 	for _, word := range words {
@@ -818,18 +819,13 @@ func newInkServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 	sp := h.ServiceProvider
 	block.RegisterProcessor(notebook.NewInkPageKind())
 	var err error
-	if sp.Notebooks, err = notebook.NewNotebookService(sp.Store, block.NewNotebookCodec()); err != nil {
-		t.Fatal(err)
-	}
+	sp.Notebooks = notebooksOver(t, sp.Store, sp.State, holdingRadio{})
 	if sp.Documents, err = services.NewDocumentService(sp.Store, block.NewDocumentCodec(block.GlobalRegistry())); err != nil {
 		t.Fatal(err)
 	}
 	if sp.Chats, err = services.NewChatService(sp.Store, block.NewChatCodec(block.GlobalRegistry())); err != nil {
 		t.Fatal(err)
 	}
-	sp.Ink = notebook.NewInkService(sp.State, sp.Notebooks, notebook.NewNoteStaging(t.TempDir()), notebook.NewPageLogs(sp.Notebooks), nil, holdingRadio{}, nil)
-	t.Cleanup(sp.Ink.Stop)
-	sp.Notebooks.SetSessions(sp.Ink)
 	sp.Containers = services.NewContainers(sp.Store, map[string]services.ContainerService{store.TypeDocument: sp.Documents, store.TypeChat: sp.Chats, store.TypeNotebook: sp.Notebooks})
 	sp.Editor = editor.NewEditorService(sp.Documents, sp.State, block.NewDocumentCodec(block.GlobalRegistry()), 0)
 	sp.Editor.SetChats(sp.Chats)
@@ -878,34 +874,31 @@ func TestInkFragment_RendersEachState(t *testing.T) {
 		want   []string
 		absent []string
 	}{
-		{"off", notebook.Status{Supported: true, Link: notebook.LinkState{Phase: notebook.LinkOff}, Notes: notes, Companions: companions},
+		{"off", notebook.Status{Notes: notes, Companions: companions, Status: ink.Status{Supported: true, Link: ink.LinkState{Phase: ink.LinkOff}}},
 			[]string{`id="ink-enabled"`, "Sync notebooks from SieveInk", "Note Air 2", "1 notebook"},
 			[]string{"checked", key, "New key", `id="ink-link"`, `id="ink-session"`, "Untitled 05/11", "Ideas", "seq 9", "Synced Notebooks", `id="ink-unreadable"`}},
-		{"looking", notebook.Status{Enabled: true, Supported: true, Key: key, SieveID: "0123abcd",
-			Link: notebook.LinkState{Phase: notebook.LinkLooking}},
+		{"looking", notebook.Status{Enabled: true, Key: key, SieveID: "0123abcd", Status: ink.Status{Supported: true, Link: ink.LinkState{Phase: ink.LinkLooking}}},
 			[]string{"checked", key, "Type this key into SieveInk under Pair new", "0123abcd", "New key",
 				"every tablet", "Looking for a companion", "No session yet"},
 			[]string{`id="ink-problem"`, "No synced notebooks"}},
-		{"connected", notebook.Status{Enabled: true, Supported: true, Key: key,
-			Link: notebook.LinkState{Phase: notebook.LinkConnected, Companion: "boox-1"}, HasSession: true, Companions: companions,
-			Session: notebook.SessionNumbers{Companion: "c", Connect: 1500 * time.Millisecond, Records: 300, Bytes: 64000, CatchUp: time.Second}},
+		{"connected", notebook.Status{Enabled: true, Key: key, Companions: companions,
+			Status: ink.Status{Supported: true, Link: ink.LinkState{Phase: ink.LinkConnected, Companion: "boox-1"}, HasSession: true,
+				Session: ink.SessionNumbers{Companion: "c", Connect: 1500 * time.Millisecond, Records: 300, Bytes: 64000, CatchUp: time.Second}}},
 			[]string{"Connected to boox-1", `Companion</span><span>Note Air 2</span>`, "1.5 s", "300", "64.0 kB", "64.0 kB/s"},
 			[]string{"No session yet"}},
-		{"a session with a companion that has no device name", notebook.Status{Enabled: true, Supported: true, Key: key,
-			Link: notebook.LinkState{Phase: notebook.LinkLooking}, HasSession: true, Companions: []notebook.Companion{{Identity: "c", Notes: 1}},
-			Session: notebook.SessionNumbers{Companion: "c"}},
+		{"a session with a companion that has no device name", notebook.Status{Enabled: true, Key: key, Companions: []notebook.Companion{{Identity: "c", Notes: 1}},
+			Status: ink.Status{Supported: true, Link: ink.LinkState{Phase: ink.LinkLooking}, HasSession: true, Session: ink.SessionNumbers{Companion: "c"}}},
 			[]string{`Companion</span><span>c</span>`}, nil},
-		{"key rejected", notebook.Status{Enabled: true, Supported: true, Key: key,
-			Link: notebook.LinkState{Phase: notebook.LinkLooking, Problem: notebook.ProblemKeyRejected}},
+		{"key rejected", notebook.Status{Enabled: true, Key: key, Status: ink.Status{Supported: true, Link: ink.LinkState{Phase: ink.LinkLooking, Problem: ink.ProblemKeyRejected}}},
 			[]string{"Looking for a companion", `id="ink-problem"`, "re-enter the key on the Boox"}, nil},
-		{"unsupported", notebook.Status{Enabled: true, Key: key, Link: notebook.LinkState{Phase: notebook.LinkLooking}},
+		{"unsupported", notebook.Status{Enabled: true, Key: key, Status: ink.Status{Link: ink.LinkState{Phase: ink.LinkLooking}}},
 			[]string{"Bluetooth ink is not supported on this computer"},
 			[]string{"Looking for a companion"}},
-		{"a note this Sieve cannot read", notebook.Status{Supported: true, Link: notebook.LinkState{Phase: notebook.LinkOff},
+		{"a note this Sieve cannot read", notebook.Status{Status: ink.Status{Supported: true, Link: ink.LinkState{Phase: ink.LinkOff}},
 			Notes: []notebook.SyncedNote{{UUID: "u", Name: "Ideas", Pages: 2, Seq: 9, Unreadable: true}, {UUID: "v", Name: "Board", Pages: 1, Seq: 2}}},
 			[]string{`id="ink-unreadable"`, "1 notebook holds records this Sieve does not understand: a newer Sieve is needed to sync it. It is marked in the sidebar."},
 			[]string{"Ideas", "Board"}},
-		{"several notes this Sieve cannot read, a diary chunk among them", notebook.Status{Supported: true, Link: notebook.LinkState{Phase: notebook.LinkOff},
+		{"several notes this Sieve cannot read, a diary chunk among them", notebook.Status{Status: ink.Status{Supported: true, Link: ink.LinkState{Phase: ink.LinkOff}},
 			Notes: []notebook.SyncedNote{{UUID: "u", Name: "Ideas", Unreadable: true}, {UUID: "d", Name: "November", Type: "diary", Period: "2026-11", Unreadable: true}}},
 			[]string{"2 notebooks hold records this Sieve does not understand: a newer Sieve is needed to sync them. They are marked in the sidebar."}, nil},
 	} {
@@ -1430,18 +1423,18 @@ func TestInkRename_NamesTheNotebookEverywhereItIsShown(t *testing.T) {
 func TestInkSessionView_ShowsDurationsInFittingUnitsAndRatesOnlyWhenMeaningful(t *testing.T) {
 	for _, tc := range []struct {
 		name                         string
-		numbers                      notebook.SessionNumbers
+		numbers                      ink.SessionNumbers
 		connect, catchUp, throughput string
 	}{
-		{"nothing to catch up", notebook.SessionNumbers{Connect: 1500 * time.Millisecond}, "1.5 s", "0 ms", ""},
-		{"under a millisecond", notebook.SessionNumbers{Connect: 400 * time.Microsecond, Bytes: 1800, CatchUp: 400 * time.Microsecond},
+		{"nothing to catch up", ink.SessionNumbers{Connect: 1500 * time.Millisecond}, "1.5 s", "0 ms", ""},
+		{"under a millisecond", ink.SessionNumbers{Connect: 400 * time.Microsecond, Bytes: 1800, CatchUp: 400 * time.Microsecond},
 			"under 1 ms", "under 1 ms", ""},
-		{"under the rate floor", notebook.SessionNumbers{Connect: 820 * time.Millisecond, Bytes: 9000, CatchUp: 49 * time.Millisecond},
+		{"under the rate floor", ink.SessionNumbers{Connect: 820 * time.Millisecond, Bytes: 9000, CatchUp: 49 * time.Millisecond},
 			"820 ms", "49 ms", ""},
-		{"at the rate floor", notebook.SessionNumbers{Bytes: 5000, CatchUp: 50 * time.Millisecond}, "0 ms", "50 ms", "100.0 kB/s"},
-		{"just under a second", notebook.SessionNumbers{Bytes: 1000, CatchUp: 999*time.Millisecond + 600*time.Microsecond},
+		{"at the rate floor", ink.SessionNumbers{Bytes: 5000, CatchUp: 50 * time.Millisecond}, "0 ms", "50 ms", "100.0 kB/s"},
+		{"just under a second", ink.SessionNumbers{Bytes: 1000, CatchUp: 999*time.Millisecond + 600*time.Microsecond},
 			"0 ms", "1.0 s", "1.0 kB/s"},
-		{"seconds", notebook.SessionNumbers{Bytes: 64000, CatchUp: 12340 * time.Millisecond}, "0 ms", "12.3 s", "5.2 kB/s"},
+		{"seconds", ink.SessionNumbers{Bytes: 64000, CatchUp: 12340 * time.Millisecond}, "0 ms", "12.3 s", "5.2 kB/s"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var v inkSessionView
@@ -1459,12 +1452,12 @@ func TestInkSessionView_ShowsDurationsInFittingUnitsAndRatesOnlyWhenMeaningful(t
 func TestInkActions_TakeEffectAndSurviveTheSettingsSave(t *testing.T) {
 	srv, sp := newInkServer(t)
 	on := postInk(t, srv, "/api/ink/enabled", url.Values{"ink_enabled": {"on"}})
-	first := sp.Ink.Status()
+	first := sp.Notebooks.Status()
 	if !first.Enabled || first.Key == "" || !strings.Contains(on, first.Key) || !strings.Contains(on, "checked") {
 		t.Fatalf("enabling: %+v\n%s", first, on)
 	}
 	renewed := postInk(t, srv, "/api/ink/key", nil)
-	second := sp.Ink.Status()
+	second := sp.Notebooks.Status()
 	if second.Key == first.Key || !strings.Contains(renewed, second.Key) {
 		t.Errorf("new key %q after %q", second.Key, first.Key)
 	}
@@ -1480,7 +1473,7 @@ func TestInkActions_TakeEffectAndSurviveTheSettingsSave(t *testing.T) {
 	}
 
 	off := postInk(t, srv, "/api/ink/enabled", url.Values{})
-	if st := sp.Ink.Status(); st.Enabled || st.Link.Phase != notebook.LinkOff || strings.Contains(off, "checked") {
+	if st := sp.Notebooks.Status(); st.Enabled || st.Link.Phase != ink.LinkOff || strings.Contains(off, "checked") {
 		t.Errorf("disabling: %+v", st)
 	}
 	if got := sp.State.LoadSettings().Ink.Key; got != second.Key {

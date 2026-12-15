@@ -330,8 +330,8 @@ func (s SideBarHandler) Render(w http.ResponseWriter) {
 	}
 
 	data := sidebarTree{Entries: prepSidebarEntries(entries, openFolders, 0, "", activeID), Chats: s.chats(session), Buffers: s.buffers(session)}
-	if s.ServiceProvider.Ink != nil {
-		st := s.ServiceProvider.Ink.Status()
+	if s.ServiceProvider.Notebooks != nil {
+		st := s.ServiceProvider.Notebooks.Status()
 		data.Ink.show(st, session)
 		data.Diary.show(st, session)
 	}

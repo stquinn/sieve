@@ -31,16 +31,16 @@ const (
 const UntitledNotebook = domain.UntitledNotebook
 
 // Notebooks is the Router's source for the notebooks this Sieve holds. Search offers them as
-// InkService.searchNotebooks finds them. Resolve answers an address in a notebook from the
+// NotebookService.searchNotebooks finds them. Resolve answers an address in a notebook from the
 // notebook itself: at container grain the notebook, and at a leaf one of its pages or a file kept
 // beside it. Anything that is not a notebook, a pinned address and a leaf the notebook does not
 // hold are domain.ErrNodeNotFound.
 type Notebooks struct {
-	svc *InkService
+	svc NotebookService
 }
 
 // NewNotebooks is the source of svc's notebooks.
-func NewNotebooks(svc *InkService) *Notebooks {
+func NewNotebooks(svc NotebookService) *Notebooks {
 	return &Notebooks{svc: svc}
 }
 
@@ -60,7 +60,7 @@ func (n *Notebooks) Search(c domain.SearchCriteria) []domain.Candidate {
 // notebook's own uuid is no leaf of it. A notebook keeps no version a reader can name. A notebook
 // whose content file will not parse is an error other than domain.ErrNodeNotFound.
 func (n *Notebooks) Resolve(addr domain.Address) (domain.NodeDescriptor, error) {
-	nb, err := n.svc.notebooks.Load(addr.Container)
+	nb, err := n.svc.Load(addr.Container)
 	if errors.Is(err, domain.ErrNotNotebook) {
 		return domain.NodeDescriptor{}, fmt.Errorf("%w: %s: %v", domain.ErrNodeNotFound, addr.String(), err)
 	}
@@ -105,11 +105,11 @@ func (n *Notebooks) pageSummary(nb *domain.Notebook, page domain.SieveBlock) str
 // whatever its status, read from its content file. A content hit's Detail is the first page that
 // matched and the text around the match. A notebook is durable and has no folder, so none is
 // offered when c gives a folder.
-func (s *InkService) searchNotebooks(c domain.SearchCriteria) []domain.Candidate {
+func (s *notebookService) searchNotebooks(c domain.SearchCriteria) []domain.Candidate {
 	if !c.Includes(string(KindDigitalNote), true) || !c.InFolder("") {
 		return nil
 	}
-	found, err := s.notebooks.Find(nil)
+	found, err := s.Find(nil)
 	if err != nil {
 		logger.Warn("ink: searching notebooks", "err", err.Error())
 		return nil
@@ -152,8 +152,8 @@ func (s *InkService) searchNotebooks(c domain.SearchCriteria) []domain.Candidate
 
 // searchedPages is notebook uuid as it is stored, and the text of each of its pages that bears
 // any, read by the registry, keyed by the page's id; none when it cannot be loaded.
-func (s *InkService) searchedPages(uuid string) (*domain.Notebook, []domain.BlockText) {
-	nb, err := s.notebooks.Load(uuid)
+func (s *notebookService) searchedPages(uuid string) (*domain.Notebook, []domain.BlockText) {
+	nb, err := s.Load(uuid)
 	if err != nil {
 		return nil, nil
 	}

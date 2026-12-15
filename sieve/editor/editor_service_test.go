@@ -399,22 +399,26 @@ func (w *containerWrites) ContainerDeleted(string, domain.ContainerKind) {
 	w.lines = append(w.lines, "deleted")
 }
 
-// refusingSessions is a notebook.NotebookSessions that holds every notebook and refuses each delete
-// with err.
-type refusingSessions struct{ err error }
-
-func (r refusingSessions) Rename(_ string, write func() (*domain.Notebook, error)) (*domain.Notebook, error) {
-	return write()
+// refusingNotebooks is a notebook service that refuses each delete with err while err is set.
+type refusingNotebooks struct {
+	notebook.NotebookService
+	err error
 }
 
-func (r refusingSessions) Delete(string, func() error) error { return r.err }
+func (r *refusingNotebooks) Delete(uuid string) error {
+	if r.err != nil {
+		return r.err
+	}
+	return r.NotebookService.Delete(uuid)
+}
 
 // Delete removes a container through the service that owns its kind and then ends the session
 // holding it open, writing nothing: a debounced save that was owed never writes the container back.
 // A delete the service refuses, and a uuid naming no container, end nothing.
 func TestEditorService_DeleteEndsTheSessionOnlyOnceTheContainerIsGone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		chats, notebooks, ds, st := newTestChats(t)
+		chats, held, ds, st := newTestChats(t)
+		notebooks := &refusingNotebooks{NotebookService: held}
 		es := newTestEditorOver(st, ds, chats, notebooks, time.Second)
 		writes := &containerWrites{}
 		ds.SetEvents(writes)
@@ -436,14 +440,14 @@ func TestEditorService_DeleteEndsTheSessionOnlyOnceTheContainerIsGone(t *testing
 			t.Fatal(err)
 		}
 		stillOffered := errors.New("still offered")
-		notebooks.SetSessions(refusingSessions{err: stillOffered})
+		notebooks.err = stillOffered
 		if err := es.Delete(nb.UUID()); !errors.Is(err, stillOffered) || es.sessionFor(nb.UUID()) == nil {
 			t.Fatalf("a refused Delete: %v, and its open session ended: %v", err, es.sessionFor(nb.UUID()) == nil)
 		}
 		if _, err := notebooks.Load(nb.UUID()); err != nil {
 			t.Fatalf("the notebook after a refused Delete: %v", err)
 		}
-		notebooks.SetSessions(nil)
+		notebooks.err = nil
 		for _, gone := range []string{nb.UUID(), uuid} {
 			if err := es.Delete(gone); err != nil {
 				t.Fatalf("Delete: %v", err)

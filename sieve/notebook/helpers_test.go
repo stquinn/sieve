@@ -8,12 +8,15 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
+	"sieve/sieve/ink"
 	"sieve/sieve/ink/link"
 	"sieve/sieve/services"
+	"sieve/store"
 	"sieve/store/filestore"
 )
 
@@ -34,11 +37,7 @@ func newTestNotebooks(t testing.TB) (NotebookService, *filestore.FileStore) {
 	block.RegisterProcessor(&processors.ProseProcessor{})
 	block.RegisterProcessor(NewInkPageKind())
 	t.Cleanup(block.ResetRegistry)
-	notebooks, err := NewNotebookService(st, block.NewNotebookCodec())
-	if err != nil {
-		t.Fatalf("NewNotebookService: %v", err)
-	}
-	return notebooks, st
+	return notebooksWired(t, st, syncWiring{}), st
 }
 
 // reopen is a service over a fresh store at st's root, resolving everything from disk.
@@ -57,14 +56,36 @@ func reopenStore(t testing.TB, st *filestore.FileStore) *filestore.FileStore {
 	return fresh
 }
 
-// notebooksOver is the notebook service over st.
+// notebooksOver is the notebook service over st, syncing through an ink service never started.
 func notebooksOver(t testing.TB, st *filestore.FileStore) NotebookService {
 	t.Helper()
-	notebooks, err := NewNotebookService(st, block.NewNotebookCodec())
-	if err != nil {
-		t.Fatal(err)
+	return notebooksWired(t, st, syncWiring{})
+}
+
+// syncWiring is what a test's notebook service syncs through. A nil tablets is an ink service never
+// started, and a nil staging a temporary directory; any other nil field is none.
+type syncWiring struct {
+	tablets ink.InkService
+	state   *services.StateService
+	staging *NoteStaging
+	jobs    *services.JobTracker
+	inv     Invalidator
+}
+
+// notebooksWired is the notebook service over st, syncing through w.
+func notebooksWired(t testing.TB, st store.Store, w syncWiring) *notebookService {
+	t.Helper()
+	if w.tablets == nil {
+		w.tablets = ink.NewInkService(nil, nil)
 	}
-	return notebooks
+	if w.staging == nil {
+		w.staging = NewNoteStaging(t.TempDir())
+	}
+	notebooks, err := NewNotebookService(st, block.NewNotebookCodec(), w.tablets, w.state, w.jobs, w.staging, w.inv)
+	if err != nil {
+		t.Fatalf("NewNotebookService: %v", err)
+	}
+	return notebooks.(*notebookService)
 }
 
 // createNotebook creates in notebooks a notebook of no pages whose facts are an empty log's from
@@ -208,4 +229,25 @@ func (h *heardWrites) take() []string {
 	out := h.lines
 	h.lines = nil
 	return out
+}
+
+// redialBase is ink's base pause between dials, and inkAnswerWait how long it waits for a tablet
+// to answer OPEN-NOTE.
+const (
+	redialBase    = time.Second
+	inkAnswerWait = 5 * time.Second
+)
+
+// holdOpen has s hold replicas open as the session with their companion does, from now until the
+// test ends.
+func (s *notebookService) holdOpen(t testing.TB, replicas *NoteReplicas) {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	held, run := s.replicas, s.run
+	s.replicas, s.run = replicas, &noteRun{companion: companionID}
+	t.Cleanup(func() {
+		s.syncMu.Lock()
+		defer s.syncMu.Unlock()
+		s.replicas, s.run = held, run
+	})
 }
