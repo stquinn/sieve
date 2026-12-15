@@ -30,7 +30,7 @@ export const WorkspaceFrame = Object.freeze({
 
 /** Subjects an `invalidate` frame names. A reconnecting client resyncs all of them. */
 export const Topic = Object.freeze({
-  SESSION: 'session',
+  PROMPTS: 'prompts',
 })
 /** @typedef {typeof Topic[keyof typeof Topic]} TopicName */
 

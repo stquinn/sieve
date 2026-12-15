@@ -102,13 +102,12 @@ export const WorkspaceFrame = Object.freeze({
   MENTION_RESOLVED: 'mention-resolved',
   MENTION_RESULT: 'mention-result',
   PONG: 'pong',
+  SESSION_UPDATED: 'session-updated',
 })
 /** @typedef {typeof WorkspaceFrame[keyof typeof WorkspaceFrame]} WorkspaceFrameWord */
 
 /** Subjects an `invalidate` frame names. A reconnecting client resyncs all of them. */
 export const Topic = Object.freeze({
-  // the session was written: its tabs, active tab, panel state or anything else it keeps
-  SESSION: 'session',
   // the prompt library changed, or the prompts panel was shown or hidden
   PROMPTS: 'prompts',
   // the settings were written
@@ -135,6 +134,18 @@ export const ContainerChange = Object.freeze({
   LOCATION: 'location',
 })
 /** @typedef {typeof ContainerChange[keyof typeof ContainerChange]} ContainerChangeWord */
+
+/** What a `session-updated` frame says changed about the session. A listener filters on the parts its view shows. */
+export const SessionPart = Object.freeze({
+  TABS: 'tabs',
+  PANELS: 'panels',
+  LAYOUT: 'layout',
+  VIEW: 'view',
+})
+/** @typedef {typeof SessionPart[keyof typeof SessionPart]} SessionPartWord */
+
+/** Every session part, for the blanket resync a client runs when its workspace socket reconnects. */
+export const AllSessionParts = Object.freeze(Object.values(SessionPart))
 
 /** Text-service producers. A `feature-control` frame names one; a `text-marks` push carries the one that found them. */
 export const Feature = Object.freeze({

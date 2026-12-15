@@ -1,22 +1,24 @@
 // @ts-check
 // invalidation-service.js — InvalidationService: the workspace channel's push
 // tenant. It claims the server-INITIATED frames `invalidate`, `jobs-changed`,
-// `container-deleted` and `container-updated`, and re-publishes each as a
-// page-global DOM event on `document`, a container frame with its fields as the
-// event's detail. DOM events rather than registered listeners because htmx views
+// `container-deleted`, `container-updated` and `session-updated`, and
+// re-publishes each as a page-global DOM event on `document`, a container or
+// session frame with its fields as the event's detail. DOM events rather than registered listeners because htmx views
 // subscribe to these through `hx-trigger`, and htmx listens for real DOM events
 // and nothing else; a view that lists one kind of container filters on the
-// detail (`sieve:container-updated[detail.kind=='chat'&&detail.change!='content'] from:document`).
+// detail (`sieve:container-updated[detail.kind=='chat'&&detail.change!='content'] from:document`); a view of the session filters on
+// `detail.parts` the same way.
 // It re-dispatches; it never acts, and nothing here knows what a topic MEANS.
 
 import { ContractViolation } from '../contract/sieve-block.js'
-import { WorkspaceFrame, AllTopics } from '../generated/protocol.js'
+import { WorkspaceFrame, AllTopics, AllSessionParts } from '../generated/protocol.js'
 
 const PUSH_FRAMES = Object.freeze([
   WorkspaceFrame.INVALIDATE,
   WorkspaceFrame.JOBS_CHANGED,
   WorkspaceFrame.CONTAINER_DELETED,
   WorkspaceFrame.CONTAINER_UPDATED,
+  WorkspaceFrame.SESSION_UPDATED,
 ])
 
 /**
@@ -38,6 +40,12 @@ const TOPICS = AllTopics
  * @typedef {object} InvalidationServiceOptions
  * @property {EventTarget} [target]
  *   — where the events are published; defaults to `document`. Injected for tests.
+ */
+
+/**
+ * What a session frame carries as the detail of its event.
+ * @typedef {object} SessionUpdated
+ * @property {string[]} parts  the parts of the session the write changed
  */
 
 /**
@@ -90,17 +98,23 @@ export class InvalidationService {
       if (msg.uuid) this.#publishContainerUpdated(msg)
       return
     }
+    if (msg.type === WorkspaceFrame.SESSION_UPDATED) {
+      this.#publishSessionUpdated(Array.isArray(msg.parts) ? msg.parts.map(String) : [])
+      return
+    }
     if (msg.topic) this.#publishInvalidation(String(msg.topic))
   }
 
   /**
-   * Declares EVERY topic stale, once, and publishes CONTAINERS_RESYNC — the
+   * Declares EVERY topic stale, once, publishes a session update naming every
+   * part, and publishes CONTAINERS_RESYNC — the
    * client cannot know what it missed before the socket came up. The jobs
    * snapshot is deliberately not resynced here: the server sends one unprompted
    * on every connect.
    */
   onConnect() {
     for (const topic of TOPICS) this.#publishInvalidation(topic)
+    this.#publishSessionUpdated([...AllSessionParts])
     this.#target.dispatchEvent(new CustomEvent(InvalidationService.CONTAINERS_RESYNC, { bubbles: true }))
   }
 
@@ -111,6 +125,16 @@ export class InvalidationService {
    */
   #publishInvalidation(topic) {
     this.#target.dispatchEvent(new CustomEvent('sieve:invalidate-' + topic, { bubbles: true }))
+  }
+
+  /**
+   * Publishes a session write as `sieve:session-updated`, detail = the parts it changed.
+   * @param {string[]} parts
+   */
+  #publishSessionUpdated(parts) {
+    /** @type {SessionUpdated} */
+    const detail = { parts }
+    this.#target.dispatchEvent(new CustomEvent('sieve:session-updated', { detail: detail, bubbles: true }))
   }
 
   /**

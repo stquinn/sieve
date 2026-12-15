@@ -1,6 +1,9 @@
 package domain
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestParseSession_ShowToolbar(t *testing.T) {
 	data := []byte(`{"showToolbar": true, "activeIdx": 0}`)
@@ -160,5 +163,42 @@ func TestSession_TogglePanelFlipsItsOwnFlag(t *testing.T) {
 	s.TogglePanel("nonesuch")
 	if got := flags(s); got != before {
 		t.Errorf("an unknown panel changed the flags to %v from %v", got, before)
+	}
+}
+
+// Changes names each part a write changed, one row per part, and nothing for a
+// write that changed nothing.
+func TestSession_Changes(t *testing.T) {
+	base := func() Session {
+		return Session{ActiveIdx: 0, Tabs: []Tab{{ID: "a", Mode: "wysiwyg", Active: true}, {ID: "b", Mode: "wysiwyg"}},
+			ShowSidebar: true, SidebarWidth: 250, MetaWidth: 300, PromptsHeight: 180, AskPanelHeight: 220}
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*Session)
+		want   []SessionPart
+	}{
+		{"nothing", func(*Session) {}, nil},
+		{"a tab opened", func(s *Session) { s.Tabs = append(s.Tabs, Tab{ID: "c"}) }, []SessionPart{SessionTabs}},
+		{"the active tab", func(s *Session) { s.ActiveIdx = 1 }, []SessionPart{SessionTabs}},
+		{"a tab's mode", func(s *Session) { s.Tabs[1].Mode = "markdown" }, []SessionPart{SessionTabs}},
+		{"a tab's name", func(s *Session) { s.Tabs[0].DisplayName = "Plans" }, []SessionPart{SessionTabs}},
+		{"a panel", func(s *Session) { s.ShowMeta = true }, []SessionPart{SessionPanels}},
+		{"a size", func(s *Session) { s.SidebarWidth = 300 }, []SessionPart{SessionLayout}},
+		{"a scroll position", func(s *Session) { s.Tabs[0].Scroll = 120 }, []SessionPart{SessionView}},
+		{"presenting", func(s *Session) { s.Tabs[0].Presenting = true }, []SessionPart{SessionView}},
+		{"the window", func(s *Session) { s.Window.Width = 900 }, []SessionPart{SessionView}},
+		{"an open folder", func(s *Session) { s.OpenFolders = []string{"x"} }, []SessionPart{SessionView}},
+		{"the last settings panel", func(s *Session) { s.LastSettingsPanel = "ink" }, []SessionPart{SessionView}},
+		{"several", func(s *Session) { s.ShowToolbar = true; s.MetaWidth = 1; s.Tabs[0].Scroll = 1; s.ActiveIdx = 1 },
+			[]SessionPart{SessionTabs, SessionPanels, SessionLayout, SessionView}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before, after := base(), base()
+			tc.change(&after)
+			if got := before.Changes(after); !slices.Equal(got, tc.want) {
+				t.Errorf("Changes = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

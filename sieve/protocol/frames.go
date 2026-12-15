@@ -5,7 +5,7 @@ package protocol
 // a mutating frame claims listener ownership on it), while a workspace channel is
 // bound to the app window and carries many tenants' traffic plus server-initiated
 // broadcasts. "Editor" names the UI component that consumes the document wire,
-// never the wire itself; "session" names domain.Session panel state under
+// never the wire itself; "session" names domain.Session state under
 // /api/session/*, never this channel.
 type Channel string
 
@@ -116,6 +116,7 @@ const (
 	TypeJobsChanged      = "jobs-changed"
 	TypeContainerDeleted = "container-deleted"
 	TypeContainerUpdated = "container-updated"
+	TypeSessionUpdated   = "session-updated"
 	TypeInkDrawPage      = "ink-draw-page"
 	TypeDraftPasted      = "draft-pasted"
 )
@@ -129,7 +130,6 @@ const (
 type Topic string
 
 const (
-	TopicSession  Topic = "session"  // the session was written: its tabs, active tab, panel state or anything else it keeps
 	TopicPrompts  Topic = "prompts"  // the prompt library changed, or the prompts panel was shown or hidden
 	TopicSettings Topic = "settings" // the settings were written
 	TopicLibrary  Topic = "library"  // the open library changed

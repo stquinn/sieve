@@ -144,20 +144,23 @@ told each edited container. A write to a container nobody holds open, and one th
 in the Library behind the app's back (`FileStore.Changes`, `Containers.Changed`), is told as
 `state`, `meta` or deleted. `InvalidationService` publishes each as a DOM event on
 `document`, the frame's fields its detail, and a view that lists one kind filters on it. What is
-not a container's write stays an `invalidate` topic: `session`, `prompts`, `library`, `folders`
+not a container's write stays an `invalidate` topic: `prompts`, `library`, `folders`
 (a folder made, renamed or deleted), `assets` (a file kept beside a container) and `ink` (the
 link, its numbers, what a tablet offers, a sync's progress, the Live view). On every connect each
 topic is declared stale and `sieve:containers-resync` is published, for a view on no topic.
+A write of the session is a `session-updated` frame, published as `sieve:session-updated` with `detail.parts`
+naming what it changed (`tabs`, `panels`, `layout`, `view`; `domain.Session.Changes`); a view filters on the
+parts it shows, and a connect publishes it naming every part.
 
 | View | Shows | Refetches on |
 |---|---|---|
 | The tree (`#htmx-sidebar`, `index.html`) | folders, notes and buffers by name, filed or not | `sieve:invalidate-folders`; `sieve:container-updated` (a `meta` or `location` change) and `sieve:container-deleted`, filtered `[detail.kind=='note'\|\|detail.kind=='buffer']` |
 | Notebooks, Diary, Settings → Ink | the link, the last session, companions, the unreadable count; each notebook's name, pages, badges | `sieve:invalidate-ink`; both container events filtered `[detail.kind=='digital-note']`, an update on every `change` but `content` |
 | Chats | each chat's name, newest saved first | `sieve:containers-resync`; both container events filtered `[detail.kind=='chat']`, an update on every `change` but `content` |
-| The Meta panel (`#htmx-meta-panel`) | the active tab's container | `sieve:invalidate-session`, `sieve:invalidate-assets`, `sieve:container-membership-changed` |
+| The Meta panel (`#htmx-meta-panel`) | the active tab's container | `sieve:session-updated` of the `tabs`, `sieve:invalidate-assets`, `sieve:container-membership-changed` |
 | The Meta panel's container (`meta_panel.html`, `[data-meta-refresh]`) | what it shows of the uuid shown | `sieve:container-updated[detail.uuid==…]` on every `change` but `content` |
 | The prompts (`#prompts-panel`) | the prompt library | `sieve:invalidate-prompts` |
-| The tab strip (`Workspace.startTabbar`) | the open tabs, each container's name, kind, filed state, intent | `sieve:invalidate-session`; a `meta` or `location` `sieve:container-updated` of a uuid a tab shows. Its edited marks and the status bar's save state are painted in place from `SaveStates` |
+| The tab strip (`Workspace.startTabbar`) | the open tabs, each container's name, kind, filed state, intent | `sieve:session-updated` of the `tabs`; a `meta` or `location` `sieve:container-updated` of a uuid a tab shows. Its edited marks and the status bar's save state are painted in place from `SaveStates` |
 
 Every `sieve:container-updated` trigger names a `detail.change`: one that names none refetches on
 every burst of typing. Every trigger also names `from:document`, and the local `*:changed from:body` events a response's

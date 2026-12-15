@@ -157,6 +157,7 @@ func (r *Registry) registerWorkspaceFrames() {
 	r.addFrame(ChannelWorkspace, Outbound, TypeJobsChanged, JobsChangedFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeContainerDeleted, ContainerDeletedFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeContainerUpdated, ContainerUpdatedFrame{})
+	r.addFrame(ChannelWorkspace, Outbound, TypeSessionUpdated, SessionUpdatedFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeInkDrawPage, InkDrawPageFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeDraftPasted, DraftPastedFrame{})
 }
@@ -324,9 +325,14 @@ func (r *Registry) ContainerChanges() []domain.ContainerChange {
 	return []domain.ContainerChange{domain.ChangeContent, domain.ChangeState, domain.ChangeMeta, domain.ChangeLocation}
 }
 
+// SessionParts returns every word a session-updated frame's parts may hold.
+func (r *Registry) SessionParts() []domain.SessionPart {
+	return []domain.SessionPart{domain.SessionTabs, domain.SessionPanels, domain.SessionLayout, domain.SessionView}
+}
+
 // Topics returns every invalidation topic. The registry owns the list because it
 // owns the vocabulary: a client resyncing after a reconnect walks exactly this,
 // and a topic missing from it is a view that silently never refreshes.
 func (r *Registry) Topics() []Topic {
-	return []Topic{TopicSession, TopicPrompts, TopicSettings, TopicLibrary, TopicFolders, TopicAssets, TopicInk}
+	return []Topic{TopicPrompts, TopicSettings, TopicLibrary, TopicFolders, TopicAssets, TopicInk}
 }

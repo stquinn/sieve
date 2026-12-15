@@ -102,7 +102,7 @@ func fixtureContract() Contract {
 				AcceptsForm:  true,
 			},
 		},
-		Topics:   []protocol.Topic{protocol.TopicSession},
+		Topics:   []protocol.Topic{protocol.TopicPrompts},
 		Features: []string{"fixture-check"},
 		Routes: []Route{
 			{Method: "GET", Pattern: "/api/ws/document/{uuid}"},

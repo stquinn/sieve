@@ -8,10 +8,10 @@ import { InvalidationService } from '../src/static/shell/invalidation-service.js
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
 
 /** Every topic the contract names, in the order the resync fires them. */
-const TOPICS = ['session', 'prompts', 'library', 'folders', 'assets', 'ink']
+const TOPICS = ['prompts', 'library', 'folders', 'assets', 'ink']
 
-/** What a connect publishes: every topic stale, then the containers' resync. */
-const RESYNC = [...TOPICS.map((t) => 'sieve:invalidate-' + t), InvalidationService.CONTAINERS_RESYNC]
+/** What a connect publishes: every topic stale, a session update of every part, then the containers' resync. */
+const RESYNC = [...TOPICS.map((t) => 'sieve:invalidate-' + t), 'sieve:session-updated', InvalidationService.CONTAINERS_RESYNC]
 
 class FakeWebSocket {
   /** @type {any} */ onopen = null
@@ -61,6 +61,8 @@ describe('InvalidationService — the push tenant', () => {
       (e) => seen.push({ name: 'sieve:jobs-changed', detail: /** @type {CustomEvent} */ (e).detail }))
     target.addEventListener('sieve:container-deleted',
       (e) => seen.push({ name: 'sieve:container-deleted', detail: /** @type {CustomEvent} */ (e).detail }))
+    target.addEventListener('sieve:session-updated',
+      (e) => seen.push({ name: 'sieve:session-updated', detail: /** @type {CustomEvent} */ (e).detail }))
     target.addEventListener('sieve:container-updated',
       (e) => seen.push({ name: 'sieve:container-updated', detail: /** @type {CustomEvent} */ (e).detail }))
   })
@@ -73,9 +75,9 @@ describe('InvalidationService — the push tenant', () => {
     expect(() => new InvalidationService(/** @type {any} */ ({}))).toThrow(ContractViolation)
   })
 
-  it('claims the four server-initiated words, and nothing else', () => {
+  it('claims the five server-initiated words, and nothing else', () => {
     const t = tenant()
-    expect(t.frameTypes).toEqual(['invalidate', 'jobs-changed', 'container-deleted', 'container-updated'])
+    expect(t.frameTypes).toEqual(['invalidate', 'jobs-changed', 'container-deleted', 'container-updated', 'session-updated'])
     // The claim is exclusive: a second tenant on either word is refused.
     expect(() => workspace.registerTenant({ frameTypes: ['invalidate'], onFrame: () => {} }))
       .toThrow(ContractViolation)
@@ -146,6 +148,24 @@ describe('InvalidationService — the push tenant', () => {
     workspace.open()
     sockets[0].receive({ type: 'container-updated', ...frame })
     expect(seen).toEqual([{ name: 'sieve:container-updated', detail }])
+  })
+
+  it.each([
+    ['a scroll', ['view']],
+    ['tabs and panels', ['tabs', 'panels']],
+    ['a write that changed nothing', []],
+  ])('re-dispatches session-updated with the parts as its detail: %s', (_, parts) => {
+    tenant()
+    workspace.open()
+    sockets[0].receive({ type: 'session-updated', parts })
+    expect(seen).toEqual([{ name: 'sieve:session-updated', detail: { parts } }])
+  })
+
+  it('treats a session-updated with no parts as one that changed none', () => {
+    tenant()
+    workspace.open()
+    sockets[0].receive({ type: 'session-updated' })
+    expect(seen).toEqual([{ name: 'sieve:session-updated', detail: { parts: [] } }])
   })
 
   it('ignores a container-updated that names no uuid — nothing could hold it', () => {

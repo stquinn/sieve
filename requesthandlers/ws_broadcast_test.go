@@ -11,6 +11,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"reflect"
 	"sieve/ident"
 	"sieve/sieve"
 	"sieve/sieve/domain"
@@ -110,6 +111,41 @@ func TestWorkspaceBroadcast_SendsToEveryConnectionThatJoinedAndHasNotLeft(t *tes
 	}
 	if b.newest() != joinsLast.wsConn {
 		t.Error("the newest connection is not the one that joined last")
+	}
+}
+
+// A session write is a session-updated frame naming the parts it changed, and one that showed
+// or hid the prompts panel is the prompts topic too.
+func TestWorkspaceBroadcast_ASessionWriteNamesTheParts(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		change      func(*domain.Session)
+		wantParts   []any
+		wantPrompts bool
+	}{
+		{"a scroll position", func(s *domain.Session) { s.Tabs[0].Scroll = 9 }, []any{"view"}, false},
+		{"a tab's mode", func(s *domain.Session) { s.Tabs[0].Mode = "markdown" }, []any{"tabs"}, false},
+		{"the prompts panel", func(s *domain.Session) { s.ShowPrompts = false }, []any{"panels"}, true},
+		{"nothing", func(*domain.Session) {}, []any{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := NewWorkspaceBroadcast(nil, nil)
+			c := newRecordedConn()
+			b.join(c.wsConn)
+			before := domain.Session{ShowPrompts: true, Tabs: []domain.Tab{{ID: "a", Mode: "wysiwyg"}}}
+			after := before.Clone()
+			tc.change(&after)
+
+			b.SessionChanged(before, after)
+
+			heard := c.heard()
+			if len(heard) == 0 || heard[0]["type"] != protocol.TypeSessionUpdated || !reflect.DeepEqual(heard[0]["parts"], tc.wantParts) {
+				t.Fatalf("heard %v, want a session-updated frame of parts %v", heard, tc.wantParts)
+			}
+			if prompts := len(heard) == 2 && heard[1]["topic"] == string(protocol.TopicPrompts); prompts != tc.wantPrompts || len(heard) > 2 {
+				t.Errorf("heard %v, want the prompts topic: %v", heard, tc.wantPrompts)
+			}
+		})
 	}
 }
 

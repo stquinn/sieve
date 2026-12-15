@@ -159,6 +159,8 @@ channels:
         $ref: '#/components/messages/workspaceMentionResult'
       workspacePong:
         $ref: '#/components/messages/workspacePong'
+      workspaceSessionUpdated:
+        $ref: '#/components/messages/workspaceSessionUpdated'
 operations:
   documentReceive:
     action: receive
@@ -254,6 +256,7 @@ operations:
       - $ref: '#/channels/workspace/messages/workspaceMentionResolved'
       - $ref: '#/channels/workspace/messages/workspaceMentionResult'
       - $ref: '#/channels/workspace/messages/workspacePong'
+      - $ref: '#/channels/workspace/messages/workspaceSessionUpdated'
 components:
   messages:
     documentBlockOp:
@@ -1212,6 +1215,27 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/ProtocolPongFrame'
+    workspaceSessionUpdated:
+      name: session-updated
+      title: session-updated
+      summary: 'SessionUpdatedFrame is NEWS: the session was written, and Parts names which parts of it the write changed.'
+      description: |-
+        SessionUpdatedFrame is NEWS: the session was written, and Parts names which
+        parts of it the write changed. It carries none of the session: a listener
+        refetches the view it owns when Parts names a part that view shows, and does
+        nothing otherwise. Every write of the session is announced, so Parts is empty
+        (never null) for a write that changed nothing.
+
+          - tabs: the open tabs, which is active, or what a tab is (its container,
+            mode, name, status or intent).
+          - panels: a panel was shown or hidden.
+          - layout: a panel's width or height changed.
+          - view: what no view shows changed: a tab's scroll position or presenting
+            state, the window's place or size, the open folders, the last settings
+            panel.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/ProtocolSessionUpdatedFrame'
   schemas:
     BlockAction:
       type: string
@@ -2995,6 +3019,33 @@ components:
         - type
         - id
         - scroll
+    ProtocolSessionUpdatedFrame:
+      type: object
+      description: |-
+        SessionUpdatedFrame is NEWS: the session was written, and Parts names which
+        parts of it the write changed. It carries none of the session: a listener
+        refetches the view it owns when Parts names a part that view shows, and does
+        nothing otherwise. Every write of the session is announced, so Parts is empty
+        (never null) for a write that changed nothing.
+
+          - tabs: the open tabs, which is active, or what a tab is (its container,
+            mode, name, status or intent).
+          - panels: a panel was shown or hidden.
+          - layout: a panel's width or height changed.
+          - view: what no view shows changed: a tab's scroll position or presenting
+            state, the window's place or size, the open folders, the last settings
+            panel.
+      properties:
+        type:
+          type: string
+        parts:
+          type: array
+          description: 'the parts of the session the write changed: tabs | panels | layout | view; empty when it changed none'
+          items:
+            type: string
+      required:
+        - type
+        - parts
     ProtocolSetPresentingFrame:
       type: object
       description: |-
@@ -3226,7 +3277,6 @@ components:
         container (a document, a chat, a notebook) is never a topic: it is a
         container-updated or container-deleted frame.
       enum:
-        - session
         - prompts
         - settings
         - library

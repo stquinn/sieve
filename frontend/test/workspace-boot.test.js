@@ -52,7 +52,7 @@ describe('the page dials the push channel at boot', () => {
     let tabbarSubscribed = false
     const add = document.addEventListener.bind(document)
     vi.spyOn(document, 'addEventListener').mockImplementation((t, f, o) => {
-      if (t === 'sieve:invalidate-session') tabbarSubscribed = true
+      if (t === 'sieve:session-updated') tabbarSubscribed = true
       return add(t, f, o)
     })
 

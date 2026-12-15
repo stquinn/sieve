@@ -301,6 +301,33 @@ func NewContainerUpdatedFrame(c domain.Container, change domain.ContainerChange,
 		Name: c.Name(), Meta: maps.Clone(c.Meta().All()), Change: string(change), Edited: edited, Created: created}
 }
 
+// SessionUpdatedFrame is NEWS: the session was written, and Parts names which
+// parts of it the write changed. It carries none of the session: a listener
+// refetches the view it owns when Parts names a part that view shows, and does
+// nothing otherwise. Every write of the session is announced, so Parts is empty
+// (never null) for a write that changed nothing.
+//
+//   - tabs: the open tabs, which is active, or what a tab is (its container,
+//     mode, name, status or intent).
+//   - panels: a panel was shown or hidden.
+//   - layout: a panel's width or height changed.
+//   - view: what no view shows changed: a tab's scroll position or presenting
+//     state, the window's place or size, the open folders, the last settings
+//     panel.
+type SessionUpdatedFrame struct {
+	Type  string   `json:"type"`
+	Parts []string `json:"parts" doc:"the parts of the session the write changed: tabs | panels | layout | view; empty when it changed none"`
+}
+
+// NewSessionUpdatedFrame builds the broadcast of a session write that changed parts.
+func NewSessionUpdatedFrame(parts []domain.SessionPart) SessionUpdatedFrame {
+	words := make([]string, 0, len(parts))
+	for _, part := range parts {
+		words = append(words, string(part))
+	}
+	return SessionUpdatedFrame{Type: TypeSessionUpdated, Parts: words}
+}
+
 // JobsSnapshot is every job the UI can see, in insertion order.
 type JobsSnapshot struct {
 	Active []domain.JobInfo `json:"active" doc:"jobs a worker is running now; never null"`

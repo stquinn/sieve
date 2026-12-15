@@ -29,7 +29,7 @@ import { CommandService } from './command-service.js'
 import { MentionService } from './mention-service.js'
 import { DraftPaste } from './draft-paste.js'
 import { InvalidationService } from './invalidation-service.js'
-import { ContainerChange } from '../generated/protocol.js'
+import { ContainerChange, SessionPart } from '../generated/protocol.js'
 import { InkPageDrawer } from './ink-page-drawer.js'
 import { CommandBadges } from './command-badges.js'
 import { AskPanel } from './ask-panel.js'
@@ -1274,7 +1274,7 @@ export class SieveWorkspace {
    * declares as an hx-trigger; the Workspace OWNS the tabbar render, so its mount
    * has no attributes of its own to carry them. The strip shows which tabs are
    * open (the session) and what each container is (its name, kind, filed state
-   * and intent), so it refetches on the session topic and on a container-updated
+   * and intent), so it refetches on a session-updated naming the tabs and on a container-updated
    * that says the .meta or the location of a container one of its tabs shows
    * changed. Whether a container is edited is marked in place (#markEdited).
    *
@@ -1291,7 +1291,9 @@ export class SieveWorkspace {
       boot()
     }
     const refresh = () => this.loadTabs()
-    document.addEventListener('sieve:invalidate-session', refresh)
+    document.addEventListener('sieve:session-updated', (e) => {
+      if (/** @type {CustomEvent} */ (e).detail?.parts?.includes(SessionPart.TABS)) this.loadTabs()
+    })
     document.addEventListener('sieve:container-updated', (e) => {
       const detail = /** @type {CustomEvent} */ (e).detail
       const shown = detail?.change === ContainerChange.META || detail?.change === ContainerChange.LOCATION

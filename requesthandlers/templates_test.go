@@ -48,7 +48,7 @@ func TestTemplates_EachViewRefetchesOnItsEvents(t *testing.T) {
 	}{
 		{"the tree", "index.html", `id="htmx-sidebar" class="sidebar" hx-get="/ui/views/sidebar" hx-trigger="` + treeRefresh + `"`},
 		{"the prompts", "index.html", `hx-get="/ui/views/prompts" hx-trigger="load, sieve:invalidate-prompts from:document, prompts:changed from:body, notes:changed from:body"`},
-		{"the Meta panel", "index.html", `hx-trigger="load, sieve:invalidate-session from:document, sieve:invalidate-assets from:document, sieve:container-membership-changed from:document, session:changed from:body, notes:changed from:body"`},
+		{"the Meta panel", "index.html", `hx-trigger="load, sieve:session-updated[detail.parts.includes('tabs')] from:document, sieve:invalidate-assets from:document, sieve:container-membership-changed from:document, session:changed from:body, notes:changed from:body"`},
 		{"the Meta panel's container", "templates/meta_panel.html", `hx-trigger="sieve:container-updated[detail.uuid=='{{.UUID}}'&&detail.change!='content'] from:document"`},
 		{"the Notebooks item", "templates/sidebar.html", `hx-get="/ui/views/sidebar/ink" hx-trigger="` + notebooksRefresh + `"`},
 		{"the Diary item", "templates/sidebar.html", `hx-get="/ui/views/sidebar/diary" hx-trigger="` + notebooksRefresh + `"`},

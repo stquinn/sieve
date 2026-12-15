@@ -40,11 +40,13 @@ type Contract struct {
 	Endpoints []protocol.EndpointEntry
 	Topics    []protocol.Topic
 	// Changes is every word a container-updated frame's change may be.
-	Changes   []string
-	Features  []string
-	Abilities []string
-	Routes    []Route
-	Commands  []CommandWord
+	Changes []string
+	// SessionParts is every word a session-updated frame's parts may hold.
+	SessionParts []string
+	Features     []string
+	Abilities    []string
+	Routes       []Route
+	Commands     []CommandWord
 	// AssetURLPrefix is the served-asset route prefix (protocol.AssetURLPrefix).
 	// The JS module builds asset URLs from it, so the concatenation Go serves and
 	// the one the browser requests come from one constant.
@@ -70,6 +72,15 @@ func containerChanges(registry *protocol.Registry) []string {
 	return words
 }
 
+// sessionParts is the registry's session parts as the words the wire carries.
+func sessionParts(registry *protocol.Registry) []string {
+	var words []string
+	for _, part := range registry.SessionParts() {
+		words = append(words, string(part))
+	}
+	return words
+}
+
 // NewContract gathers the live contract: the target registry, the real route
 // table, and the filing family's verbs.
 func NewContract() (Contract, error) {
@@ -79,6 +90,7 @@ func NewContract() (Contract, error) {
 		Endpoints:      registry.Endpoints(),
 		Topics:         registry.Topics(),
 		Changes:        containerChanges(registry),
+		SessionParts:   sessionParts(registry),
 		Features:       registry.Features(),
 		Abilities:      registry.Abilities(),
 		AssetURLPrefix: protocol.AssetURLPrefix,

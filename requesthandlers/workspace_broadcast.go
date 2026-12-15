@@ -181,10 +181,11 @@ func (b *WorkspaceBroadcast) InkChanged() {
 }
 
 // SessionChanged satisfies services.StateEvents: every write of the session is
-// the session topic, and one that showed or hid the prompts panel the prompts
-// topic too, so the panel refetches what it shows.
+// a session-updated frame naming the parts it changed, and one that showed or
+// hid the prompts panel is the prompts topic too, so the panel refetches what it
+// shows.
 func (b *WorkspaceBroadcast) SessionChanged(before, after domain.Session) {
-	b.Invalidate(protocol.TopicSession)
+	b.Send(protocol.NewSessionUpdatedFrame(before.Changes(after)))
 	if before.ShowPrompts != after.ShowPrompts {
 		b.Invalidate(protocol.TopicPrompts)
 	}

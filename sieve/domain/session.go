@@ -150,6 +150,66 @@ func (s Session) Marshal() ([]byte, error) {
 	return json.MarshalIndent(s, "", "  ")
 }
 
+// SessionPart is a part of the session that a write can change. Every field of
+// Session belongs to exactly one part, so a listener names the parts it shows
+// and refreshes on no others.
+type SessionPart string
+
+const (
+	// SessionTabs is the open tabs: which there are, in what order, which is
+	// active, and what each one is (its container, mode, name, status, intent
+	// and when it was last viewed).
+	SessionTabs SessionPart = "tabs"
+	// SessionPanels is which panels are shown: the Show flags.
+	SessionPanels SessionPart = "panels"
+	// SessionLayout is how big the panels are: the sidebar and meta widths and
+	// the prompts and ask panel heights.
+	SessionLayout SessionPart = "layout"
+	// SessionView is what no view shows: each tab's scroll position and whether
+	// it is presenting, the window's place and size, the open folders and the
+	// last settings panel.
+	SessionView SessionPart = "view"
+)
+
+// withoutView is t with what SessionView holds of a tab cleared, so two tabs
+// equal in the result are the same tab as the tab strip shows it.
+func (t Tab) withoutView() Tab {
+	t.Scroll = 0
+	t.Presenting = false
+	return t
+}
+
+// Changes is the parts of the session that differ between s and after, in the
+// order SessionTabs, SessionPanels, SessionLayout, SessionView; none when the
+// two are the same.
+func (s Session) Changes(after Session) []SessionPart {
+	var parts []SessionPart
+	tabsDiffer := s.ActiveIdx != after.ActiveIdx || len(s.Tabs) != len(after.Tabs)
+	for i := 0; !tabsDiffer && i < len(s.Tabs); i++ {
+		tabsDiffer = s.Tabs[i].withoutView() != after.Tabs[i].withoutView()
+	}
+	if tabsDiffer {
+		parts = append(parts, SessionTabs)
+	}
+	if s.ShowSidebar != after.ShowSidebar || s.ShowMeta != after.ShowMeta || s.ShowPrompts != after.ShowPrompts ||
+		s.ShowToolbar != after.ShowToolbar || s.ShowAskPanel != after.ShowAskPanel || s.ShowLineNumbers != after.ShowLineNumbers {
+		parts = append(parts, SessionPanels)
+	}
+	if s.SidebarWidth != after.SidebarWidth || s.MetaWidth != after.MetaWidth ||
+		s.PromptsHeight != after.PromptsHeight || s.AskPanelHeight != after.AskPanelHeight {
+		parts = append(parts, SessionLayout)
+	}
+	viewDiffers := s.Window != after.Window || s.LastSettingsPanel != after.LastSettingsPanel ||
+		!slices.Equal(s.OpenFolders, after.OpenFolders)
+	for i := 0; !viewDiffers && i < len(s.Tabs) && i < len(after.Tabs); i++ {
+		viewDiffers = s.Tabs[i].Scroll != after.Tabs[i].Scroll || s.Tabs[i].Presenting != after.Tabs[i].Presenting
+	}
+	if viewDiffers {
+		parts = append(parts, SessionView)
+	}
+	return parts
+}
+
 // Tab is the tab of id, and whether the session has one.
 func (s Session) Tab(id string) (Tab, bool) {
 	for _, t := range s.Tabs {

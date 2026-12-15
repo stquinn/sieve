@@ -33,6 +33,7 @@ func (g *Generator) ProtocolJS() ([]byte, error) {
 	}
 	g.writeTopicConstants(&b)
 	g.writeChangeConstants(&b)
+	g.writeSessionPartConstants(&b)
 	g.writeFeatureConstants(&b)
 	g.writeAbilityConstants(&b)
 	g.writeCommandConstants(&b)
@@ -123,6 +124,24 @@ func (g *Generator) writeChangeConstants(b *strings.Builder) {
 	}
 	b.WriteString("})\n")
 	b.WriteString("/** @typedef {typeof ContainerChange[keyof typeof ContainerChange]} ContainerChangeWord */\n\n")
+}
+
+// writeSessionPartConstants publishes what a session-updated frame's parts may
+// hold. A part rides the frame as DATA, so this is the only place the browser
+// half learns the words a listener filters on.
+func (g *Generator) writeSessionPartConstants(b *strings.Builder) {
+	if len(g.contract.SessionParts) == 0 {
+		return
+	}
+	b.WriteString("/** What a `session-updated` frame says changed about the session. A listener filters on the parts its view shows. */\n")
+	b.WriteString("export const SessionPart = Object.freeze({\n")
+	for _, p := range g.contract.SessionParts {
+		b.WriteString(fmt.Sprintf("  %s: '%s',\n", g.jsConstantName(p), p))
+	}
+	b.WriteString("})\n")
+	b.WriteString("/** @typedef {typeof SessionPart[keyof typeof SessionPart]} SessionPartWord */\n\n")
+	b.WriteString("/** Every session part, for the blanket resync a client runs when its workspace socket reconnects. */\n")
+	b.WriteString("export const AllSessionParts = Object.freeze(Object.values(SessionPart))\n\n")
 }
 
 // writeFeatureConstants publishes the text-service vocabulary: the word each

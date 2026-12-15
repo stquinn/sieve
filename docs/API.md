@@ -119,6 +119,7 @@ alone, so the token appears in no response header.
 | `mention-resolved` | `protocol.MentionResolvedFrame` | `correlationId` | MentionResolvedFrame answers "where does this coordinate open" with something the client can ACT on — a document to open, a block to reveal — and never anything it would have to parse. |
 | `mention-result` | `protocol.MentionResultFrame` | `correlationId` | MentionResultFrame answers a typeahead. |
 | `pong` | `protocol.PongFrame` | — | PongFrame answers a PingFrame. |
+| `session-updated` | `protocol.SessionUpdatedFrame` | — | SessionUpdatedFrame is NEWS: the session was written, and Parts names which parts of it the write changed. |
 
 ## Invalidation topics
 
@@ -126,7 +127,6 @@ Topic is what an invalidate frame invalidates — the subject a view refetches w
 
 | Topic | Meaning |
 |---|---|
-| `session` | the session was written: its tabs, active tab, panel state or anything else it keeps |
 | `prompts` | the prompt library changed, or the prompts panel was shown or hidden |
 | `settings` | the settings were written |
 | `library` | the open library changed |
@@ -895,6 +895,15 @@ PongFrame answers a PingFrame.
 | Field | Go type | Required | Description |
 |---|---|---|---|
 | `type` | `string` | yes |  |
+
+#### `session-updated` — server → client
+
+SessionUpdatedFrame is NEWS: the session was written, and Parts names which parts of it the write changed.
+
+| Field | Go type | Required | Description |
+|---|---|---|---|
+| `type` | `string` | yes |  |
+| `parts` | `[]string` | yes | the parts of the session the write changed: tabs \| panels \| layout \| view; empty when it changed none |
 
 ## Typed HTTP endpoints
 

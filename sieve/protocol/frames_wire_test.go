@@ -576,6 +576,19 @@ func outboundWireCases() []wireCase {
 			golden: `{"type":"container-updated","uuid":"0198f3c1-1b2a-7000-8000-000000000002","kind":"chat","name":"","meta":{"uuid":"0198f3c1-1b2a-7000-8000-000000000002"},"change":"meta","edited":false,"created":true}`,
 		},
 		{
+			// A session write names the parts it changed; one that changed none says so with an empty list.
+			name:    "session-updated",
+			channel: ChannelWorkspace,
+			frame:   NewSessionUpdatedFrame([]domain.SessionPart{domain.SessionTabs, domain.SessionView}),
+			golden:  `{"type":"session-updated","parts":["tabs","view"]}`,
+		},
+		{
+			name:    "session-updated of a write that changed nothing",
+			channel: ChannelWorkspace,
+			frame:   NewSessionUpdatedFrame(nil),
+			golden:  `{"type":"session-updated","parts":[]}`,
+		},
+		{
 			name:    "ink-draw-page",
 			channel: ChannelWorkspace,
 			frame:   NewInkDrawPageFrame("c-1", "0198f3c1-1b2a-7000-8000-000000000001", "p1", "2ce2e9cf31ae0dfe", "fixed", inkPage),
