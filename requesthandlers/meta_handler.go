@@ -88,11 +88,11 @@ type metaContainerView struct {
 	RenameType string
 }
 
-// metaNameNow is the button that describes a container at once: it posts to URL, or with no URL
-// declares the container named now through the bound editor, and says what came of it beside
-// itself, Failure when no reason is given.
+// metaNameNow is the button that describes a container at once: it declares the container named
+// now through the bound editor, and says what came of it beside itself, Failure when no reason is
+// given.
 type metaNameNow struct {
-	Label, URL, Failure string
+	Label, Failure string
 }
 
 type metaViewData struct {
@@ -419,8 +419,7 @@ func (h *MetaHandler) notebookView(uuid string) *metaContainerView {
 			{"Synced to", fmt.Sprintf("seq %d", note.Seq)},
 			{"Described as of", describedAs},
 		},
-		NameNow: metaNameNow{Label: "Refresh name and summary", URL: "/api/ink/notes/" + uuid + "/describe",
-			Failure: "Could not name this notebook"},
+		NameNow: metaNameNow{Label: "Refresh name and summary", Failure: "Could not name this notebook"},
 	}
 	if v.Name == "" {
 		v.Name = notebook.UntitledNotebook

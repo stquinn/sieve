@@ -25,6 +25,19 @@ export function ActiveContainer() {
 }
 
 /**
+ * CloseTabs closes the tab of each id in ids and returns the tab active
+ * afterwards. A document whose tab closes is filed as closing files it, and
+ * closing the last tab leaves a new buffer open in its place.
+ * @param {string[]} ids
+ * @returns {$CancellablePromise<domain$0.Tab>}
+ */
+export function CloseTabs(ids) {
+    return $Call.ByID(1637015228, ids).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
+}
+
+/**
  * Delete removes container uuid with everything kept beside it, and then
  * ends the session holding it open, writing nothing. A delete the kind
  * refuses, as of a notebook its tablet still offers, ends nothing.
@@ -33,6 +46,17 @@ export function ActiveContainer() {
  */
 export function Delete(uuid) {
     return $Call.ByID(2539771727, uuid);
+}
+
+/**
+ * MoveTab moves the tab at index from to the insertion position to, from 0
+ * to the number of tabs; an index that is neither is refused.
+ * @param {number} $from
+ * @param {number} to
+ * @returns {$CancellablePromise<void>}
+ */
+export function MoveTab($from, to) {
+    return $Call.ByID(2805966920, $from, to);
 }
 
 /**
@@ -57,6 +81,19 @@ export function NewContainer(kind) {
 }
 
 /**
+ * OpenTab opens a tab of id, a container's uuid or a prompt's id, or takes
+ * the tab already open of it, makes it the active tab and returns it. An id
+ * that names nothing is refused, opening nothing.
+ * @param {string} id
+ * @returns {$CancellablePromise<domain$0.Tab>}
+ */
+export function OpenTab(id) {
+    return $Call.ByID(3226586323, id).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
+}
+
+/**
  * Rename gives container uuid name by hand and returns it renamed; every
  * session tab of it takes the name. What a blank name means is the kind's
  * to say: a chat or a notebook hands its naming back, a document refuses it.
@@ -67,3 +104,18 @@ export function NewContainer(kind) {
 export function Rename(uuid, name) {
     return $Call.ByID(3739266150, uuid, name);
 }
+
+/**
+ * SetUserIntent declares intent, "keep" or "trash", for container uuid; ""
+ * clears it. Only a document carries an intent: any other container is
+ * refused, writing nothing. It returns the container as stored afterwards.
+ * @param {string} uuid
+ * @param {string} intent
+ * @returns {$CancellablePromise<domain$0.Container>}
+ */
+export function SetUserIntent(uuid, intent) {
+    return $Call.ByID(2275935285, uuid, intent);
+}
+
+// Private type creation functions
+const $$createType0 = domain$0.Tab.createFrom;

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -53,14 +54,16 @@ func TestDesktopVerbs_RequireAttachedApp(t *testing.T) {
 	}
 }
 
-// stubOrchestrator is a LifecycleOrchestrator whose current provider is current; anything but
-// Current panics.
+// stubOrchestrator is a LifecycleOrchestrator whose current provider is current and whose Start
+// failed with startErr; anything but Current and StartError panics.
 type stubOrchestrator struct {
 	sieve.LifecycleOrchestrator
-	current *sieve.ServiceProvider
+	current  *sieve.ServiceProvider
+	startErr error
 }
 
 func (o stubOrchestrator) Current() *sieve.ServiceProvider { return o.current }
+func (o stubOrchestrator) StartError() error               { return o.startErr }
 
 // anyAsset is a store that holds every asset asked of it, and nothing else.
 type anyAsset struct{ store.Store }
@@ -163,28 +166,28 @@ func TestQuit_RefusesEveryCloseUntilTheFlushHasFinished(t *testing.T) {
 	})
 }
 
-// sessionKept is a StateService that keeps one session in memory; anything but UpdateSession
+// panelsToggled is a StateService that records each panel toggled; anything but TogglePanel
 // panics.
-type sessionKept struct {
+type panelsToggled struct {
 	services.StateService
-	session domain.Session
+	toggled []domain.Panel
 }
 
-func (s *sessionKept) UpdateSession(edit func(*domain.Session)) (domain.Session, error) {
-	edit(&s.session)
-	return s.session, nil
+func (s *panelsToggled) TogglePanel(panel domain.Panel) error {
+	s.toggled = append(s.toggled, panel)
+	return nil
 }
 
 // A menu item that acts on the library does nothing before one is open, and acts on the one open
-// once there is: a panel toggle shows the panel through the open library's session.
+// once there is: a panel toggle is asked of the open library's session.
 func TestMenu_ActsOnlyOnTheOpenLibrary(t *testing.T) {
 	toggleMeta := func(a *App) { a.togglePanel(domain.PanelMeta)(nil) }
 	toggleMeta(&App{orch: stubOrchestrator{}})
 
-	state := &sessionKept{}
+	state := &panelsToggled{}
 	toggleMeta(&App{orch: stubOrchestrator{current: &sieve.ServiceProvider{State: state}}})
-	if !state.session.ShowMeta {
-		t.Error("the open library's session does not show the meta panel after the toggle")
+	if !slices.Equal(state.toggled, []domain.Panel{domain.PanelMeta}) {
+		t.Errorf("the open library's session was asked to toggle %v, want the meta panel", state.toggled)
 	}
 }
 

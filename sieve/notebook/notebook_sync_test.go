@@ -845,7 +845,8 @@ func TestNotebookSync_AnOpenNoteFindingItsLogShortHasItRewoundAndRefilled(t *tes
 // Resync sets a note's log aside and syncs it again from its first record while its tablet is
 // connected and lists it: the old log is kept aside, the tablet is asked from 0, the note is heard
 // as restarted twice — at the rewind and at the new log's publish — and the log ends as the
-// tablet's. A note whose tablet is not connected, or does not list it, is ErrNotOffered.
+// tablet's. A note whose tablet is not connected, or does not list it, is ErrNotOffered, and a
+// uuid that names no notebook ErrNoSuchPage.
 func TestNotebookSync_ResyncSyncsANoteAgainFromItsFirstRecord(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		records := inkLog()
@@ -871,6 +872,9 @@ func TestNotebookSync_ResyncSyncsANoteAgainFromItsFirstRecord(t *testing.T) {
 		rig.svc.Subscribe(heard)
 		if err := rig.svc.Resync(unlisted.UUID()); !errors.Is(err, ErrNotOffered) {
 			t.Errorf("Resync of a note the tablet does not list: %v", err)
+		}
+		if err := rig.svc.Resync("019ff000-0000-7000-8000-00000000dead"); !errors.Is(err, ErrNoSuchPage) {
+			t.Errorf("Resync of a uuid naming no notebook: %v", err)
 		}
 		if err := rig.svc.Resync(c.UUID()); err != nil {
 			t.Fatal(err)
@@ -950,46 +954,6 @@ func TestNotebookSync_ACatchUpIsHeardWhenItIsPublished(t *testing.T) {
 				}
 			})
 		})
-	}
-}
-
-func TestNotebookSync_ExportsAHeldPageInTheExportShape(t *testing.T) {
-	records := inkLog()
-	rig := newInkRig(t, records)
-	if err := rig.sync(); err != nil {
-		t.Fatal(err)
-	}
-	rig.svc = rig.newService()
-	c := rig.notebook()
-	exported, err := rig.svc.ExportPage(c.UUID(), 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, err := ReadStrokeBasedNote(c.UUID(), rig.asset(c, StrokesKey)).ExportPage(1)
-	if err != nil || !bytes.Equal(exported, want) {
-		t.Errorf("exported %s, want %s (%v)", exported, want, err)
-	}
-	decoder := json.NewDecoder(bytes.NewReader(exported))
-	decoder.DisallowUnknownFields()
-	var shape protocol.InkPageExport
-	if err := decoder.Decode(&shape); err != nil {
-		t.Fatalf("not the published shape: %v", err)
-	}
-	if shape.Note.ID != noteID.String() || len(shape.Strokes) != 1 || shape.Strokes[0].Points[0].X != offSheet.X {
-		t.Errorf("exported %+v", shape)
-	}
-	for _, tc := range []struct {
-		name string
-		uuid string
-		page int
-	}{
-		{"an unknown container", "0199aaaa-0000-7000-8000-000000000000", 0},
-		{"a page out of range", c.UUID(), 2},
-		{"a negative page", c.UUID(), -1},
-	} {
-		if _, err := rig.svc.ExportPage(tc.uuid, tc.page); !errors.Is(err, ErrNoSuchPage) {
-			t.Errorf("%s: %v", tc.name, err)
-		}
 	}
 }
 
@@ -1885,10 +1849,14 @@ func TestNotebookSync_TheLiveViewLastsFromTheFirstLiveNoteToTheGraceAfterTheLast
 }
 
 // The Live view follows the live note from page to page and from note to note, telling the change
-// listener of each move and the views of ink of each note it starts to mirror.
+// listener of each move and the views of ink of each note it starts to mirror; the service's live
+// note is the one it mirrors, none before it mirrors one.
 func TestLiveView_FollowsTheLiveNoteFromPageToPageAndNoteToNote(t *testing.T) {
 	rig := newInkRig(t, nil)
 	view := rig.svc.LiveView()
+	if note := rig.svc.LiveNote(); note != "" {
+		t.Errorf("the live note before any is %q", note)
+	}
 	heard := &liveRecorder{view: view}
 	rig.svc.SetChangeListener(heard)
 	other := testID(0xb0)
@@ -1902,8 +1870,8 @@ func TestLiveView_FollowsTheLiveNoteFromPageToPageAndNoteToNote(t *testing.T) {
 	if strings.Join(heard.lines, "\n") != strings.Join(want, "\n") {
 		t.Errorf("changes\n%s\nwant\n%s", strings.Join(heard.lines, "\n"), strings.Join(want, "\n"))
 	}
-	if container, present := view.Mirrors(); container != "y" || !present {
-		t.Errorf("mirrors %q, %t", container, present)
+	if container, present := view.Mirrors(); container != "y" || !present || rig.svc.LiveNote() != "y" {
+		t.Errorf("mirrors %q, %t; the live note is %q", container, present, rig.svc.LiveNote())
 	}
 	if n := rig.invalidations.Load(); n != 2 {
 		t.Errorf("%d invalidations, want one as each note began to be mirrored", n)
@@ -2372,32 +2340,61 @@ func TestNotebookSync_ADiaryOpensOnADay(t *testing.T) {
 			if !ok || len(d.Chunks) != 3 {
 				t.Fatalf("the diary %+v, %v", d, ok)
 			}
-			if got, err := svc.DiaryOn(d, tc.day); err != nil || got != tc.want {
-				t.Errorf("DiaryOn = %s, %v; want %s", got.String(), err, tc.want.String())
+			if got, err := svc.diaryOn(d, tc.day); err != nil || got != tc.want {
+				t.Errorf("diaryOn = %s, %v; want %s", got.String(), err, tc.want.String())
 			}
 		})
 	}
-	if _, err := svc.DiaryOn(Diary{DeviceID: "air"}, time.Date(2026, 11, 20, 8, 0, 0, 0, time.Local)); !errors.Is(err, ErrNoSuchPage) {
+	if _, err := svc.diaryOn(Diary{DeviceID: "air"}, time.Date(2026, 11, 20, 8, 0, 0, 0, time.Local)); !errors.Is(err, ErrNoSuchPage) {
 		t.Errorf("a diary with no chunks: %v", err)
 	}
 }
 
+// DiaryToday is the address the diary of a device, or with none named the diary newest written in,
+// opens at today; a device with no diary held is ErrNoSuchPage.
+func TestNotebookSync_ADiaryOpensToday(t *testing.T) {
+	svc := newInkRig(t, nil).svc
+	if _, err := svc.DiaryToday(""); !errors.Is(err, ErrNoSuchPage) {
+		t.Errorf("no diary held: %v", err)
+	}
+	air := newDiaryChunk(t, svc, "air", "2026-11")
+	for _, c := range []struct {
+		name, device string
+		want         string
+		err          error
+	}{
+		{"the device's diary", "air", domain.NewContainerAddress(air).String(), nil},
+		{"the diary newest written in", "", domain.NewContainerAddress(air).String(), nil},
+		{"a device with no diary", "elsewhere", "", ErrNoSuchPage},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := svc.DiaryToday(c.device)
+			if got != c.want || !errors.Is(err, c.err) || (c.err == nil && err != nil) {
+				t.Errorf("DiaryToday(%q) = %q, %v; want %q, %v", c.device, got, err, c.want, c.err)
+			}
+		})
+	}
+}
+
 // OpenOnTablet sends the note's id and the page's to the tablet it came from and words the
-// tablet's answer: live on the note, or refused with its reason. With no tablet connected, or another tablet than the
-// note's, nothing is sent; a container that is no Digital Note is ErrNoSuchNote.
+// tablet's answer, naming the tablet the note was written on: live on the note, or refused with its
+// reason. With no tablet connected, or another tablet than the note's, nothing is sent; a container
+// that is no Digital Note is ErrNoSuchNote.
 func TestNotebookSync_OpenOnTabletAnswersWithTheTabletsOutcome(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		answer  link.OpenNoteAnswer
 		connect bool
 		as      string
-		want    ink.OpenResult
+		want    Opening
 	}{
-		{"live", link.OpenNoteAnswer{}, true, "", ink.OpenResult{Outcome: ink.OpenOpened}},
-		{"not in front", link.OpenNoteAnswer{Refuse: link.RefuseNotForeground}, true, "", ink.OpenResult{Outcome: ink.OpenRefused, Reason: link.RefuseNotForeground}},
-		{"not offered", link.OpenNoteAnswer{Refuse: link.RefuseNotOffered}, true, "", ink.OpenResult{Outcome: ink.OpenRefused, Reason: link.RefuseNotOffered}},
-		{"another tablet", link.OpenNoteAnswer{}, true, "another-companion", ink.OpenResult{Outcome: ink.OpenOtherTablet}},
-		{"no tablet", link.OpenNoteAnswer{}, false, "", ink.OpenResult{Outcome: ink.OpenNoTablet}},
+		{"live", link.OpenNoteAnswer{}, true, "", Opening{Outcome: ink.OpenOpened, Message: "Opened on %s"}},
+		{"not in front", link.OpenNoteAnswer{Refuse: link.RefuseNotForeground}, true, "",
+			Opening{Outcome: ink.OpenRefused, Reason: link.RefuseNotForeground, Message: "SieveInk is not open on the tablet"}},
+		{"not offered", link.OpenNoteAnswer{Refuse: link.RefuseNotOffered}, true, "",
+			Opening{Outcome: ink.OpenRefused, Reason: link.RefuseNotOffered, Message: "This notebook is not shared with this Sieve"}},
+		{"another tablet", link.OpenNoteAnswer{}, true, "another-companion", Opening{Outcome: ink.OpenOtherTablet, Message: "Connected to another tablet"}},
+		{"no tablet", link.OpenNoteAnswer{}, false, "", Opening{Outcome: ink.OpenNoTablet, Message: "No tablet connected"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -2416,9 +2413,17 @@ func TestNotebookSync_OpenOnTabletAnswersWithTheTabletsOutcome(t *testing.T) {
 					rig.start()
 					rig.settled("connected", connected)
 				}
+				want := c.want
+				if strings.Contains(want.Message, "%s") {
+					meta, err := rig.svc.Notebook(uuid)
+					if err != nil || meta.Device == "" {
+						t.Fatalf("the notebook's device: %q, %v", meta.Device, err)
+					}
+					want.Message = fmt.Sprintf(want.Message, meta.Device)
+				}
 				got, err := rig.svc.OpenOnTablet(uuid, page(2).String())
-				if err != nil || got != c.want {
-					t.Fatalf("%+v, %v; want %+v", got, err, c.want)
+				if err != nil || got != want {
+					t.Fatalf("%+v, %v; want %+v", got, err, want)
 				}
 				synctest.Wait()
 				sent := 0
@@ -2477,7 +2482,7 @@ func TestNotebookSync_OpenOnTabletAsksForThePageWhenTheNoteHasIt(t *testing.T) {
 					return connected(st) && (!c.live || rig.svc.Live() == LiveNote{Container: uuid, Note: noteID, Page: page(1)})
 				})
 				got, err := rig.svc.OpenOnTablet(uuid, c.pageID)
-				if err != nil || got != (ink.OpenResult{Outcome: ink.OpenOpened}) {
+				if err != nil || got.Outcome != ink.OpenOpened {
 					t.Fatalf("%+v, %v", got, err)
 				}
 				if asked := <-rig.companion.OpenNotes; asked != (link.OpenNoteRequest{Note: noteID, Page: c.sent}) {
@@ -2520,7 +2525,7 @@ func TestNotebookSync_OpenOnTabletWaitsABoundedTimeAndHoldsNothingUp(t *testing.
 				rig.start()
 				rig.settled("connected", connected)
 				type answered struct {
-					result ink.OpenResult
+					result Opening
 					after  time.Duration
 				}
 				answers := make(chan answered, 1)

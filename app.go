@@ -623,7 +623,7 @@ func (a *App) tell(c MenuCommand) func(*application.Context) {
 // session.
 func (a *App) togglePanel(p domain.Panel) func(*application.Context) {
 	return a.whenOpen(func(current *sieve.ServiceProvider) {
-		if _, err := current.State.UpdateSession(func(session *domain.Session) { session.TogglePanel(p) }); err != nil {
+		if err := current.State.TogglePanel(p); err != nil {
 			logger.Error("menu: could not toggle a panel", "panel", p, "err", err)
 		}
 	})

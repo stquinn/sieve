@@ -343,23 +343,7 @@ func (s *notebookService) Live() LiveNote {
 	return s.live
 }
 
-func (s *notebookService) ExportPage(uuid string, page int) ([]byte, error) {
-	nb, err := s.digitalNote(uuid)
-	if err != nil {
-		return nil, err
-	}
-	var log []byte
-	if asset, err := s.loadAsset(nb, StrokesKey); err == nil {
-		log = asset.Body()
-	}
-	note := ReadStrokeBasedNote(uuid, log)
-	if page < 0 || page >= note.PageCount() {
-		return nil, fmt.Errorf("%w: %s has %d pages, not page %d", ErrNoSuchPage, uuid, note.PageCount(), page)
-	}
-	return note.ExportPage(page)
-}
-
-func (s *notebookService) OpenOnTabletJob(uuid, pageID string, answered func(ink.OpenResult, error)) services.JobDescriptor {
+func (s *notebookService) OpenOnTabletJob(uuid, pageID string, answered func(Opening, error)) services.JobDescriptor {
 	name := s.noteName(uuid)
 	if name == "" {
 		name = "a notebook"
@@ -368,23 +352,28 @@ func (s *notebookService) OpenOnTabletJob(uuid, pageID string, answered func(ink
 		Category:   SyncJobCategory,
 		Meta:       domain.JobInfo{JobID: ident.New(), Label: "Opening " + name + " on the tablet", DocID: uuid},
 		Work:       func() (any, error) { return s.OpenOnTablet(uuid, pageID) },
-		OnFinished: func(result any) { answered(result.(ink.OpenResult), nil) },
-		OnError:    func(err error) { answered(ink.OpenResult{}, err) },
+		OnFinished: func(result any) { answered(result.(Opening), nil) },
+		OnError:    func(err error) { answered(Opening{}, err) },
 	}
 }
 
-func (s *notebookService) OpenOnTablet(uuid, pageID string) (ink.OpenResult, error) {
+func (s *notebookService) OpenOnTablet(uuid, pageID string) (Opening, error) {
 	nb := s.notebookNow(uuid)
 	if nb == nil {
-		return ink.OpenResult{}, fmt.Errorf("%w: %s", ErrNoSuchNote, uuid)
+		return Opening{}, fmt.Errorf("%w: %s", ErrNoSuchNote, uuid)
 	}
 	meta := nb.NotebookMeta()
 	companion := meta.Companion()
 	note, err := link.ParseID(meta.SourceID())
 	if err != nil || companion == "" {
-		return ink.OpenResult{}, fmt.Errorf("%w: %s came from no companion", ErrNoSuchNote, uuid)
+		return Opening{}, fmt.Errorf("%w: %s came from no companion", ErrNoSuchNote, uuid)
 	}
-	return s.ink.OpenNote(companion, note, s.pageOf(uuid, pageID)), nil
+	return newOpening(s.ink.OpenNote(companion, note, s.pageOf(uuid, pageID)), meta.Device().Name), nil
+}
+
+func (s *notebookService) LiveNote() string {
+	note, _ := s.view.Mirrors()
+	return note
 }
 
 // pageOf is the page of notebook uuid that pageID names, the zero ID when

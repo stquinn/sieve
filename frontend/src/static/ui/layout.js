@@ -122,17 +122,12 @@
         const promptsHeight = promptsPanel ? promptsPanel.offsetHeight : 0;
         const askPanelHeight = askPanel ? askPanel.offsetHeight : 0;
 
-        const params = new URLSearchParams();
-        params.append('sidebarWidth', sidebarWidth);
-        params.append('metaWidth', metaWidth);
-        params.append('promptsHeight', promptsHeight);
-        params.append('askPanelHeight', askPanelHeight);
-
-        fetch('/api/session/layout', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: params.toString()
-        });
+        window.sieveWorkspace.session.Resize({
+            sidebarWidth: sidebarWidth,
+            metaWidth: metaWidth,
+            promptsHeight: promptsHeight,
+            askPanelHeight: askPanelHeight,
+        }).catch((err) => console.warn('[layout] the panel sizes were not kept', err));
     }
 
     document.addEventListener('mousedown', function(e) {

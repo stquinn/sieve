@@ -194,15 +194,15 @@ type bufferItem struct {
 	UUID string
 	// Title is the buffer's display name, the one its tab shows.
 	Title string
-	// Intent is the user_intent its open tab carries; empty for a buffer not open.
+	// Intent is the user_intent declared for it while a tab shows it; empty for a buffer not open.
 	Intent string
 	Active bool
 }
 
-// listedBuffer is a buffer as the Buffers item is handed it: its uuid and its
-// display name.
+// listedBuffer is a buffer as the Buffers item is handed it: its uuid, its
+// display name and the user_intent declared for it.
 type listedBuffer struct {
-	UUID, Title string
+	UUID, Title, Intent string
 }
 
 // buffers is the Buffers item as session shows it: every buffer
@@ -217,7 +217,11 @@ func (s SideBarHandler) buffers(session domain.Session) buffersSidebarView {
 			logger.Warn("sidebar: buffers not listed", "err", err)
 		}
 		for _, doc := range docs {
-			listed = append(listed, listedBuffer{UUID: doc.UUID(), Title: doc.Meta().DisplayName()})
+			buffer := listedBuffer{UUID: doc.UUID(), Title: doc.Meta().DisplayName()}
+			if intent := doc.Meta().UserIntent(); intent != nil {
+				buffer.Intent = *intent
+			}
+			listed = append(listed, buffer)
 		}
 	}
 	var v buffersSidebarView
@@ -229,15 +233,15 @@ func (s SideBarHandler) buffers(session domain.Session) buffersSidebarView {
 // item shows them in session: expanded as session remembers it, the active
 // tab's row marked.
 func (v *buffersSidebarView) show(buffers []listedBuffer, session domain.Session) {
-	intents := make(map[string]string, len(session.Tabs))
-	for _, t := range session.Tabs {
-		intents[t.ID] = t.UserIntent
-	}
 	active := session.ActiveID()
 	*v = buffersSidebarView{ID: buffersTreeID, Open: slices.Contains(session.OpenFolders, buffersTreeID)}
 	v.Buffers = make([]bufferItem, 0, len(buffers))
 	for _, b := range buffers {
-		v.Buffers = append(v.Buffers, bufferItem{UUID: b.UUID, Title: b.Title, Intent: intents[b.UUID], Active: b.UUID != "" && b.UUID == active})
+		item := bufferItem{UUID: b.UUID, Title: b.Title, Active: b.UUID != "" && b.UUID == active}
+		if _, open := session.Tab(b.UUID); open {
+			item.Intent = b.Intent
+		}
+		v.Buffers = append(v.Buffers, item)
 	}
 }
 

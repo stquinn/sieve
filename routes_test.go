@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -85,10 +86,6 @@ func TestRouteTable(t *testing.T) {
 		"GET /ui/views/session/layout",
 		"GET /ui/views/settings",
 		"GET /ui/views/settings/ink",
-		"GET /api/ink/notes/{uuid}/pages/{page}/export",
-		"GET /api/ink/notes/{uuid}/pages/{page}/image",
-		"GET /api/ink/live/note",
-		"GET /api/ink/diary/today",
 		"GET /ui/views/sidebar",
 		"GET /ui/views/sidebar/buffers",
 		"GET /ui/views/sidebar/chats",
@@ -99,26 +96,14 @@ func TestRouteTable(t *testing.T) {
 		"GET /ui/views/tabs",
 		"PATCH /api/folder/{id}",
 		"PATCH /api/note/{id}",
-		"POST /api/container/open/{id}",
 		"POST /api/document/save",
 		"POST /api/folder",
 		"POST /api/meta/restore",
-		"POST /api/note",
-		"POST /api/session/layout",
-		"POST /api/session/toggle/{panel}",
 		"POST /api/ink/enabled",
 		"POST /api/ink/key",
-		"POST /api/ink/notes/{uuid}/describe",
-		"POST /api/ink/notes/{uuid}/open-on-tablet",
-		"POST /api/ink/notes/{uuid}/resync",
 		"POST /api/ink/notes/{uuid}/rename",
 		"POST /api/settings",
 		"POST /api/settings/panel",
-		"POST /api/sidebar/intent",
-		"POST /api/sidebar/move",
-		"POST /api/sidebar/revert-prompt",
-		"POST /api/tabs/close",
-		"POST /api/tabs/reorder",
 		"POST /mcp",
 	}
 	sort.Strings(want)
@@ -256,5 +241,34 @@ func TestIndex_WaitsForStartup(t *testing.T) {
 	}
 	if rec.Code != http.StatusOK {
 		t.Errorf("got %d, want 200", rec.Code)
+	}
+}
+
+// With no library open, the chooser says which library failed to open at startup and why, and
+// says nothing of a failure when none did.
+func TestIndex_TheChooserSaysWhyNoLibraryOpened(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		startErr error
+		want     string
+	}{
+		{"a library failed", errors.New("the library at /notes did not open: <locked>"),
+			`<p class="bootstrap-error" role="alert">the library at /notes did not open: &lt;locked&gt;</p>`},
+		{"none failed", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newTestAPI(t, nil)
+			api.app.orch = stubOrchestrator{startErr: tc.startErr}
+			api.app.markStarted()
+			rec := httptest.NewRecorder()
+			api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+			body := rec.Body.String()
+			if !strings.Contains(body, "Welcome to Sieve") {
+				t.Fatalf("no chooser in\n%s", body)
+			}
+			if got := strings.Contains(body, "bootstrap-error"); got != (tc.want != "") || !strings.Contains(body, tc.want) {
+				t.Errorf("the chooser's error: want %q in\n%s", tc.want, body)
+			}
+		})
 	}
 }

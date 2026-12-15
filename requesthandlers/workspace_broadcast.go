@@ -191,6 +191,12 @@ func (b *WorkspaceBroadcast) SessionChanged(before, after domain.Session) {
 	}
 }
 
+// PromptsChanged satisfies ai.PromptEvents: an addendum written or removed is
+// the prompts topic.
+func (b *WorkspaceBroadcast) PromptsChanged() {
+	b.Invalidate(protocol.TopicPrompts)
+}
+
 // SettingsChanged satisfies services.StateEvents: every write of the settings
 // is the settings topic.
 func (b *WorkspaceBroadcast) SettingsChanged(_, _ domain.Settings) {

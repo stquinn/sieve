@@ -237,6 +237,41 @@ func (s *Session) Activate(idx int, at time.Time) {
 	s.Tabs[idx].LastViewed = at.UnixMilli()
 }
 
+// OpenTab makes the tab of tab.ID the active one, viewed at at, appending tab when the session has
+// none of it; a tab already open keeps what it holds.
+func (s *Session) OpenTab(tab Tab, at time.Time) {
+	for i, t := range s.Tabs {
+		if t.ID == tab.ID {
+			s.Activate(i, at)
+			return
+		}
+	}
+	s.Tabs = append(s.Tabs, tab)
+	s.Activate(len(s.Tabs)-1, at)
+}
+
+// MoveTab moves the tab at from to the insertion position to, an index from 0 to len(Tabs), and
+// keeps ActiveIdx on the same tab. It reports false, changing nothing, when from names no tab or
+// to is no position.
+func (s *Session) MoveTab(from, to int) bool {
+	if from < 0 || from >= len(s.Tabs) || to < 0 || to > len(s.Tabs) {
+		return false
+	}
+	active := s.ActiveID()
+	moved := s.Tabs[from]
+	s.Tabs = slices.Delete(s.Tabs, from, from+1)
+	if to > from {
+		to--
+	}
+	s.Tabs = slices.Insert(s.Tabs, to, moved)
+	for i, t := range s.Tabs {
+		if t.ID == active {
+			s.ActiveIdx = i
+		}
+	}
+	return true
+}
+
 // ShowsNonDocument reports whether the session's tab of id shows something other
 // than a document: false when it shows a document or there is no such tab.
 func (s Session) ShowsNonDocument(id string) bool {
@@ -311,6 +346,33 @@ func (s *Session) TogglePanel(p Panel) {
 	}[p]
 	if shown != nil {
 		*shown = !*shown
+	}
+}
+
+// PanelSizes is how big the resizable panels are, in pixels: the sidebar's and the meta panel's
+// widths, the prompts panel's and the ask panel's heights. A size of 0 is one not given.
+type PanelSizes struct {
+	SidebarWidth   int `json:"sidebarWidth"`
+	MetaWidth      int `json:"metaWidth"`
+	PromptsHeight  int `json:"promptsHeight"`
+	AskPanelHeight int `json:"askPanelHeight"`
+}
+
+// Resize gives each panel the size sizes gives it, and leaves a panel whose size is not given as
+// it is.
+func (s *Session) Resize(sizes PanelSizes) {
+	for _, size := range []struct {
+		given int
+		field *int
+	}{
+		{sizes.SidebarWidth, &s.SidebarWidth},
+		{sizes.MetaWidth, &s.MetaWidth},
+		{sizes.PromptsHeight, &s.PromptsHeight},
+		{sizes.AskPanelHeight, &s.AskPanelHeight},
+	} {
+		if size.given > 0 {
+			*size.field = size.given
+		}
 	}
 }
 

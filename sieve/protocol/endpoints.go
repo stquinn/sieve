@@ -63,68 +63,6 @@ type FolderCreateRequest struct {
 	Name string `json:"name"`
 }
 
-// TabsCloseRequest closes every listed tab — the ONE close mechanism. A single
-// close sends one id, Close All sends every id, Close Others sends the complement
-// of the kept tab: the client computes the set, the server closes it.
-type TabsCloseRequest struct {
-	IDs []string `json:"ids" doc:"the tabs to close"`
-}
-
-// InkPageExportRequest reads one page of a synced Digital Note in the export shape of
-// docs/ink-contract.md §4.2: {uuid} is the note's uuid and {page} the page's index
-// among the pages present, from 0. An unknown container, a container that is not a Digital Note
-// and a page out of range are 404. The request has no body.
-type InkPageExportRequest struct{}
-
-// InkDescribeRequest names a synced Digital Note now: {uuid} is the note's uuid, and
-// its name, summary, keywords and categories are described again from its pages, whether or not
-// they are of the note as it stands. 204 is the job submitted, or one already naming the note.
-// Otherwise the body is plain text a person can be shown: 404 for a container that is not a held
-// Digital Note, 409 when nothing can name it now (no AI is configured, the note has no ink, or
-// nothing is open that can draw its pages), 503 when ink is unavailable. The request has no body.
-type InkDescribeRequest struct{}
-
-// InkResyncRequest syncs a synced Digital Note again from its first record: {uuid} is the note's
-// uuid, whose log is kept aside and pulled again from the tablet it came from. 204 is
-// the resync begun, the sync then a job of its own. Otherwise the body is plain text a person can
-// be shown: 404 for a container that is not a held Digital Note, 409 when the note's tablet is not
-// connected or does not list it, 503 when ink is unavailable. The request has no body.
-type InkResyncRequest struct{}
-
-// InkOpenOnTabletRequest asks the tablet a synced Digital Note came from to open it, leaving the
-// page to the tablet: {uuid} is the note's uuid. It waits a few seconds at most for
-// the tablet. A container that is not a Digital Note from a tablet is 404, with a plain-text body,
-// and ink being unavailable 503. The request has no body.
-type InkOpenOnTabletRequest struct{}
-
-// InkOpenOnTabletResponse is what came of an InkOpenOnTabletRequest.
-type InkOpenOnTabletResponse struct {
-	Outcome string `json:"outcome" doc:"opened | no-tablet | other-tablet | refused | no-answer, as ink-open-on-tablet-result names them"`
-	Reason  string `json:"reason,omitempty" doc:"refused only: the tablet's reason, not-foreground | not-offered | another"`
-	Message string `json:"message" doc:"what came of it, in words a person can be shown"`
-}
-
-// InkLiveNoteRequest asks which synced Digital Note the Live view mirrors. The request has no
-// body.
-type InkLiveNoteRequest struct{}
-
-// InkLiveNoteResponse names the note the Live view mirrors.
-type InkLiveNoteResponse struct {
-	Note string `json:"note" doc:"the uuid of the mirrored note; empty when there is no Live view or its note is not held yet"`
-}
-
-// InkDiaryTodayRequest asks where a device's diary opens today: the chunk whose month holds
-// today, at its last page named today's date, else at its last page; the newest chunk, at its last
-// page, when no chunk holds today. No diary chunk held is 404, with a plain-text body.
-type InkDiaryTodayRequest struct {
-	Device string `json:"device" query:"device" doc:"the id of the device whose diary opens; empty for the diary whose newest chunk is the newest held. A query parameter, not a body field"`
-}
-
-// InkDiaryTodayResponse is where a diary opens today.
-type InkDiaryTodayResponse struct {
-	Address string `json:"address" doc:"the address to open: sieve://{chunk}/{page}, or sieve://{chunk} when the chunk has no pages"`
-}
-
 // InkPageExport is one page of a Digital Note as the ink renderer takes it: the note's header,
 // the page itself, and the page's strokes in the order they were added.
 type InkPageExport struct {

@@ -1,9 +1,5 @@
 package protocol
 
-// InkPageKeyHeader is the response header that carries the page key an ink page image was drawn
-// at.
-const InkPageKeyHeader = "X-Sieve-Ink-Page-Key"
-
 // InkDrawPageFrame asks one workspace client to draw a page of a Digital Note as a PNG, and is
 // answered by an ink-page-drawn carrying the same correlation id. It carries everything the
 // drawing needs: the client fetches nothing and needs no tab open. A fixed page is drawn whole,
@@ -34,11 +30,3 @@ type InkPageDrawnFrame struct {
 	PNG           string `json:"png,omitempty" doc:"the image, base64; absent with error"`
 	Error         string `json:"error,omitempty" doc:"present only when the page could not be drawn"`
 }
-
-// InkPageImageRequest reads one page of a synced Digital Note as a PNG, drawn by the app's window
-// when no image of the page as it stands is kept: {uuid} is the note's uuid and {page}
-// the page's index among the pages present, from 0. The page key the image was drawn at is the
-// X-Sieve-Ink-Page-Key header. An unknown container, a container that is not a Digital Note and
-// a page out of range are 404; no window connected to draw it is 503, and a window that does not
-// answer in time is 504. The request has no body.
-type InkPageImageRequest struct{}

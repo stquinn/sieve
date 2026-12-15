@@ -2769,6 +2769,18 @@ pre.tiptap-code-block code {
   margin-bottom: 2.5rem;
 }
 
+.bootstrap-card .bootstrap-error {
+  font-size: 0.95rem;
+  color: var(--theme-accentRed);
+  background: color-mix(in srgb, var(--theme-accentRed) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-accentRed) 40%, transparent);
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  margin-top: -1.5rem;
+  margin-bottom: 2rem;
+  overflow-wrap: anywhere;
+}
+
 .bootstrap-actions {
   display: flex;
   flex-direction: column;

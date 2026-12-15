@@ -55,3 +55,186 @@ export const ContainerKind = {
      */
     TabKindPrompt: "prompt",
 };
+
+/**
+ * Document is a container of markdown the person writes: a buffer, or a note
+ * filed in the Library.
+ * @typedef {any} Document
+ */
+
+/**
+ * Panel is a part of the workspace the session shows or hides.
+ * @readonly
+ * @enum {string}
+ */
+export const Panel = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    PanelSidebar: "sidebar",
+    PanelMeta: "meta",
+    PanelPrompts: "prompts",
+    PanelToolbar: "toolbar",
+    PanelLineNumbers: "linenumbers",
+    PanelAskPanel: "askpanel",
+};
+
+/**
+ * PanelSizes is how big the resizable panels are, in pixels: the sidebar's and the meta panel's
+ * widths, the prompts panel's and the ask panel's heights. A size of 0 is one not given.
+ */
+export class PanelSizes {
+    /**
+     * Creates a new PanelSizes instance.
+     * @param {Partial<PanelSizes>} [$$source = {}] - The source object to create the PanelSizes.
+     */
+    constructor($$source = {}) {
+        if (!("sidebarWidth" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["sidebarWidth"] = 0;
+        }
+        if (!("metaWidth" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["metaWidth"] = 0;
+        }
+        if (!("promptsHeight" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["promptsHeight"] = 0;
+        }
+        if (!("askPanelHeight" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["askPanelHeight"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PanelSizes instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {PanelSizes}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PanelSizes(/** @type {Partial<PanelSizes>} */($$parsedSource));
+    }
+}
+
+/**
+ * Tab represents one open tab in a session.
+ */
+export class Tab {
+    /**
+     * Creates a new Tab instance.
+     * @param {Partial<Tab>} [$$source = {}] - The source object to create the Tab.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * UUID (or "prompt:name" for prompts)
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Kind is the shown container's own noun: a ContainerKind, a block kind, or
+             * TabKindPrompt. A session written before tabs carried one leaves it empty, so
+             * read it through ContainerKind.
+             * @member
+             * @type {string | undefined}
+             */
+            this["kind"] = undefined;
+        }
+        if (!("scroll" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["scroll"] = 0;
+        }
+        if (!("active" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["active"] = false;
+        }
+        if (!("mode" in $$source)) {
+            /**
+             * "wysiwyg" or "markdown"
+             * @member
+             * @type {string}
+             */
+            this["mode"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * cached display name — avoids blank label on startup
+             * @member
+             * @type {string | undefined}
+             */
+            this["displayName"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * "unfiled" or "filed"
+             * @member
+             * @type {string | undefined}
+             */
+            this["status"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * "keep" or "trash"
+             * @member
+             * @type {string | undefined}
+             */
+            this["userIntent"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * left in Presentation Mode
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["presenting"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * LastViewed is when the tab last became the active one, in Unix milliseconds; 0 for a tab
+             * never made active since tabs carried it. Session.Activate stamps it.
+             * @member
+             * @type {number | undefined}
+             */
+            this["lastViewed"] = undefined;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new Tab instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {Tab}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new Tab(/** @type {Partial<Tab>} */($$parsedSource));
+    }
+}

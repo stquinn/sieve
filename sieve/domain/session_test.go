@@ -3,6 +3,7 @@ package domain
 import (
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestParseSession_ShowToolbar(t *testing.T) {
@@ -200,5 +201,84 @@ func TestSession_Changes(t *testing.T) {
 				t.Errorf("Changes = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// ids is the ids of s's tabs in order, the active one marked with a *.
+func ids(s Session) []string {
+	out := make([]string, len(s.Tabs))
+	for i, t := range s.Tabs {
+		out[i] = t.ID
+		if i == s.ActiveIdx {
+			out[i] += "*"
+		}
+	}
+	return out
+}
+
+// Opening a tab activates the tab of its id when one is open, keeping what that tab holds, and
+// otherwise appends it; either is stamped viewed.
+func TestSession_OpenTab(t *testing.T) {
+	at := time.UnixMilli(1000)
+	for _, c := range []struct {
+		name string
+		open Tab
+		want []string
+	}{
+		{"an open tab is activated in place", Tab{ID: "a", Mode: "markdown"}, []string{"a*", "b"}},
+		{"a tab not open is appended", Tab{ID: "c"}, []string{"a", "b", "c*"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := Session{ActiveIdx: 1, Tabs: []Tab{{ID: "a", Mode: "wysiwyg"}, {ID: "b"}}}
+			s.OpenTab(c.open, at)
+			if got := ids(s); !slices.Equal(got, c.want) {
+				t.Errorf("tabs %v, want %v", got, c.want)
+			}
+			active := s.Tabs[s.ActiveIdx]
+			if active.LastViewed != at.UnixMilli() {
+				t.Errorf("the opened tab was viewed at %d, want %d", active.LastViewed, at.UnixMilli())
+			}
+			if active.ID == "a" && active.Mode != "wysiwyg" {
+				t.Errorf("the open tab's mode became %q", active.Mode)
+			}
+		})
+	}
+}
+
+// Moving a tab puts it at its insertion position and keeps the same tab active; an index that
+// names no tab or position changes nothing.
+func TestSession_MoveTab(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		from, to int
+		moved    bool
+		want     []string
+	}{
+		{"the active tab to the front", 1, 0, true, []string{"b*", "a", "c"}},
+		{"the first tab to the end", 0, 3, true, []string{"b*", "c", "a"}},
+		{"a tab past the active one", 2, 1, true, []string{"a", "c", "b*"}},
+		{"onto itself", 1, 1, true, []string{"a", "b*", "c"}},
+		{"from no tab", 3, 0, false, []string{"a", "b*", "c"}},
+		{"to no position", 0, 4, false, []string{"a", "b*", "c"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := Session{ActiveIdx: 1, Tabs: []Tab{{ID: "a"}, {ID: "b"}, {ID: "c"}}}
+			if moved := s.MoveTab(c.from, c.to); moved != c.moved {
+				t.Errorf("moved %v, want %v", moved, c.moved)
+			}
+			if got := ids(s); !slices.Equal(got, c.want) {
+				t.Errorf("tabs %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// Resizing sets each size given and leaves each one not given as it was.
+func TestSession_Resize(t *testing.T) {
+	s := ParseSession(nil)
+	s.Resize(PanelSizes{SidebarWidth: 321, AskPanelHeight: 400})
+	got := PanelSizes{s.SidebarWidth, s.MetaWidth, s.PromptsHeight, s.AskPanelHeight}
+	if want := (PanelSizes{321, 300, 180, 400}); got != want {
+		t.Errorf("sizes %+v, want %+v", got, want)
 	}
 }

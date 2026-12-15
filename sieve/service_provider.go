@@ -78,6 +78,9 @@ type Wiring struct {
 	// State hears every write of the session and the settings, from the StateService that writes
 	// it; nil hears nothing.
 	State services.StateEvents
+	// Prompts hears every addendum written or removed, from the PromptService that writes it; nil
+	// hears nothing.
+	Prompts ai.PromptEvents
 	// Ink hears every change Settings → Ink shows that no notebook's write says; nil hears nothing.
 	Ink notebook.Invalidator
 	// Drawer draws a note's page as a PNG; nil is nothing that can draw.
@@ -243,6 +246,10 @@ var (
 	_ services.ChatFormat              = (*block.ChatCodec)(nil)
 	_ notebook.ContainerChangeListener = (*editor.EditorService)(nil)
 	_ bound.EditorPort                 = (*editor.EditorService)(nil)
+	_ bound.SessionPort                = services.StateService(nil)
+	_ bound.PromptsPort                = (*ai.PromptService)(nil)
+	_ bound.FoldersPort                = (*services.DocumentService)(nil)
+	_ bound.NotebooksPort              = notebook.NotebookService(nil)
 	_ editor.NodeSource                = (*notebook.LiveView)(nil)
 	_ editor.NodeSource                = (*notebook.Notebooks)(nil)
 	_ domain.NodeResolver              = (*editor.Router)(nil)
@@ -299,6 +306,7 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 	if err != nil {
 		return nil, fmt.Errorf("sieve: prompts: %w", err)
 	}
+	s.Prompts.SetEvents(w.Prompts)
 	s.AI = ai.NewAIService(s.State, s.Prompts, s.Documents, s.Nodes, storePath)
 	s.LinkPreview = services.NewLinkPreviewService()
 	// Internal Sieve MCP: the knowledge-base surface mounted at /mcp,
@@ -360,6 +368,7 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 	s.Editor.SetNotebooks(s.Notebooks)
 	s.Editor.SetContainers(s.Containers)
 	s.Editor.SetNodes(s.Nodes)
+	s.Editor.SetPrompts(s.Prompts)
 	s.Notebooks.SetChangeListener(s.Editor)
 	s.Notebooks.SetPageJobs(s.Editor)
 	// The OS clipboard, read outside the webview. On a cgo-off build this is the
@@ -513,32 +522,6 @@ func (s *ServiceProvider) UpdateSettings(edit func(*domain.Settings)) (domain.Se
 		s.Editor.UpdateOpenJobs()
 	}
 	return settings, nil
-}
-
-// FillEmptySession gives a session left with no tabs a fresh buffer as its one,
-// active tab, and answers the session as stored. The buffer is made before the
-// session is changed, so a session that gained a tab meanwhile is left as it is
-// and the buffer is not opened.
-func (s *ServiceProvider) FillEmptySession() (domain.Session, error) {
-	note, err := s.Documents.New(domain.KindBuffer)
-	if err != nil {
-		return domain.Session{}, err
-	}
-	tab := domain.Tab{
-		ID:          note.UUID(),
-		Kind:        string(note.Kind()),
-		Mode:        "wysiwyg",
-		DisplayName: note.Meta().DisplayName(),
-		Status:      "unfiled",
-	}
-	now := time.Now()
-	return s.State.UpdateSession(func(session *domain.Session) {
-		if len(session.Tabs) > 0 {
-			return
-		}
-		session.Tabs = []domain.Tab{tab}
-		session.Activate(0, now)
-	})
 }
 
 // ApplyRetention pushes the history-retention limit into the concrete store so

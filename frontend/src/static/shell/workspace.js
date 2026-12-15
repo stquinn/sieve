@@ -206,6 +206,21 @@ export class SieveWorkspace {
   /** @returns {import('./service-context.js').DesktopBindings} the bound desktop, for the page's scripts that are not modules */
   get desktop() { return this.#services.desktop }
 
+  /** @returns {import('./service-context.js').EditorBindings} the bound editor, for the page's scripts that are not modules */
+  get editor() { return this.#services.editor }
+
+  /** @returns {import('./service-context.js').PromptsBindings} the bound prompts, for the page's scripts that are not modules */
+  get prompts() { return this.#services.prompts }
+
+  /** @returns {import('./service-context.js').SessionBindings} the bound session, for the page's scripts that are not modules */
+  get session() { return this.#services.session }
+
+  /** @returns {import('./service-context.js').LibraryBindings} the bound library, for the page's scripts that are not modules */
+  get library() { return this.#services.library }
+
+  /** @returns {import('./service-context.js').NotebooksBindings} the bound notebooks, for the page's scripts that are not modules */
+  get notebooks() { return this.#services.notebooks }
+
   get workspaceService() { return this.#workspaceService }
 
   get commandService() { return this.#commandService }
@@ -264,21 +279,20 @@ export class SieveWorkspace {
   get activeTab() { return this.#activeTab }
 
   // These are the ONLY front-end entry points for tab mutation and the tabbar
-  // render. Each is a thin owner over an htmx.ajax call, guards htmx, and returns
-  // its promise.
+  // render. Each asks the bound editor, then presents what the session now holds.
 
   /**
-   * Opens (or focuses) the container for a uuid, swapping the tabbar. The server
-   * decides what the uuid is, re-renders the strip and OOB-mounts the editor with
-   * the container's kind, whose re-init drives activateDocument — so there is no
-   * client prune here.
+   * Opens (or focuses) the container for a uuid through the bound editor, which
+   * decides what the uuid is, then presents the tab it answers: the strip, and
+   * the editor mounted with the tab's kind, whose re-init drives
+   * activateDocument — so there is no client prune here. A refusal is said in
+   * the status bar and rejects.
    * @param {string} uuid @returns {Promise<any>}
    */
   open(uuid) {
-    // RAW id in the path: chi.URLParam does not unescape and the Go handlers
-    // compare against decoded ids, so a `prompt:` uuid must arrive with a literal
-    // colon. Percent-encoding it makes prompt opens 404.
-    return this.#ajax('POST', '/api/container/open/' + uuid)
+    return this.#services.editor.OpenTab(uuid)
+      .then((tab) => this.#present(tab))
+      .catch((err) => { this.#sayFailure(err); throw err })
   }
 
   /**
@@ -388,9 +402,11 @@ export class SieveWorkspace {
     }
   }
 
-  /** @returns {Promise<any>} */
+  /** Makes a buffer and opens it in a tab. @returns {Promise<any>} */
   newNote() {
-    return this.#ajax('POST', '/api/note')
+    return this.#services.editor.NewContainer('buffer')
+      .then((buffer) => this.open(buffer.uuid))
+      .catch((err) => this.#sayFailure(err))
   }
 
   /** Makes a chat and opens it in a tab. @returns {Promise<any>} */
@@ -440,52 +456,69 @@ export class SieveWorkspace {
   }
 
   /**
-   * The ONE close path: POST the id SET as JSON. The server owns which tabs close,
-   * the active-tab re-point, the Smart-Close filing and the
-   * empty-becomes-fresh-note. Applied with htmx.swap rather than htmx.ajax so the
-   * body can be JSON, and the closed identities are pruned in afterSettleCallback
-   * — AFTER the OOB editor mount has destroyed the outgoing editor while
-   * #activeTab still pointed at it. Pruning earlier nulls #activeTab first and
-   * leaks that editor.
+   * The ONE close path: the bound editor closes the id SET, and owns the
+   * active-tab re-point, the Smart-Close filing and the
+   * empty-becomes-fresh-note. The tab it answers active is presented, and the
+   * closed identities are pruned once that has settled — AFTER the OOB editor
+   * mount has destroyed the outgoing editor while #activeTab still pointed at
+   * it. Pruning earlier nulls #activeTab first and leaks that editor.
    * @param {string[]} uuids @returns {Promise<any>}
    */
   #closeTabs(uuids) {
-    if (!window.htmx || !uuids.length) return Promise.resolve()
-    return this.#swapStrip(fetch('/api/tabs/close', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids: uuids }),
-    }), () => { for (const uuid of uuids) this.closeTab(uuid) })
+    if (!uuids.length) return Promise.resolve()
+    return this.#services.editor.CloseTabs(uuids)
+      .then((active) => this.#present(active, () => { for (const uuid of uuids) this.closeTab(uuid) }))
+      .catch((err) => this.#sayFailure(err))
   }
 
   /**
-   * Moves the tab at `fromIdx` to insertion position `toPos` and resolves once
-   * the strip the server answers with has settled. It is fetched and swapped
-   * rather than sent through htmx.ajax: htmx keeps one request in flight per
-   * source and queues only the last, so a move asked while the strip is being
-   * refetched would be dropped.
+   * Moves the tab at `fromIdx` to insertion position `toPos` through the bound
+   * editor and resolves once the strip it leaves has settled.
    * @param {number} fromIdx — source tab index
    * @param {number} toPos — target insertion position
    * @returns {Promise<any>}
    */
   reorder(fromIdx, toPos) {
-    return this.#swapStrip(fetch('/api/tabs/reorder', {
-      method: 'POST',
-      body: new URLSearchParams({ from: String(fromIdx), to: String(toPos) }),
-    }))
+    return this.#services.editor.MoveTab(fromIdx, toPos)
+      .then(() => window.htmx ? this.#swapStrip(this.#fetchText('/ui/views/tabs')) : undefined)
   }
 
   /**
-   * Swaps the strip `response` answers with into #htmx-tabbar, settling as a
-   * request's swap does, and resolves once it has settled.
-   * @param {Promise<Response>} response
+   * Presents `tab`, the session's active tab: the strip, and the editor mounted
+   * for it out of band, swapped as one and settled before `settled` runs.
+   * @param {{id: string, mode: string}} tab
+   * @param {() => void} [settled] run once both have settled
+   * @returns {Promise<void>}
+   */
+  #present(tab, settled) {
+    if (!window.htmx) return Promise.resolve()
+    const editor = '/ui/views/editor?uuid=' + encodeURIComponent(tab.id) + '&mode=' + encodeURIComponent(tab.mode || 'wysiwyg')
+    return this.#swapStrip(Promise.all([this.#fetchText('/ui/views/tabs'), this.#fetchText(editor)])
+      .then((parts) => parts.join('')), settled)
+  }
+
+  /** @param {string} url @returns {Promise<string>} the body `url` answers a GET with */
+  #fetchText(url) {
+    return fetch(url).then((res) => {
+      if (!res.ok) throw new Error('GET ' + url + ': ' + res.status)
+      return res.text()
+    })
+  }
+
+  /**
+   * Swaps the strip `html` is into #htmx-tabbar, with whatever it carries out of
+   * band, settling as a request's swap does, and resolves once it has settled.
+   * It is fetched and swapped rather than sent through htmx.ajax: htmx keeps one
+   * request in flight per source and queues only the last, so a strip asked
+   * while it is being refetched would be dropped. A strip swapped here is this
+   * window's own, which the tab bar seats.
+   * @param {Promise<string>} strip
    * @param {() => void} [settled] run once the strip has settled
    * @returns {Promise<void>}
    */
-  #swapStrip(response, settled) {
+  #swapStrip(strip, settled) {
     if (!window.htmx) return Promise.resolve()
-    return response
-      .then((res) => res.text())
+    return strip
       .then((html) => new Promise((resolve) => {
         const target = document.getElementById('htmx-tabbar')
         window.htmx.swap('#htmx-tabbar', html, { swapStyle: 'innerHTML' }, {
@@ -827,7 +860,7 @@ export class SieveWorkspace {
     } else if (event.type === SurfaceIntent.OPEN_FILE) {
       if (event.uri) this.openFile(event.uri)
     } else if (event.type === SurfaceIntent.OPEN_URL) {
-      if (event.uri) this.#services.desktop.OpenURL(event.uri)
+      if (event.uri) this.#services.desktop.OpenURL(event.uri).catch((err) => console.warn('[workspace] the browser opens nothing:', event.uri, err))
     } else if (event.type === SurfaceIntent.QUOTE) {
       const tab = this.#activeTab
       if (tab) this.#askPanel?.insertQuote(tab.uuid, event.blockId || '', event.text || '')
@@ -853,11 +886,11 @@ export class SieveWorkspace {
    * @returns {Promise<void>}
    */
   async #close() {
-    this.#services.desktop.ClosingAck()
+    this.#services.desktop.ClosingAck().catch((err) => console.warn('[workspace] the desktop was not told the page owns the shutdown', err))
     this.flushSave()
     await new RunningJobs(document).ended('Closing...', 'Waiting for AI background tasks to finish')
     await new Promise((resolve) => setTimeout(resolve, SieveWorkspace.QUIT_SETTLE_MS))
-    this.#services.desktop.Quit()
+    this.#services.desktop.Quit().catch((err) => console.warn('[workspace] the desktop did not quit', err))
   }
 
   /**
@@ -886,19 +919,24 @@ export class SieveWorkspace {
     return this.activeEditor ? this.activeEditor.saveAndSettle() : Promise.resolve()
   }
 
+  /**
+   * Reloads the active container when it shows `uuid` and has no channel to
+   * hear its own changes on, as a prompt has none; a container on a channel
+   * hears them there and is left alone. A caller that changed such a container
+   * through a bound service asks this once the change is made.
+   * @param {string} [uuid] the container changed; none for any
+   */
+  reloadShown(uuid) {
+    const tab = this.#activeTab
+    if (tab && tab.uuid === this.#currentUuid && (uuid === undefined || uuid === tab.uuid) &&
+        !SieveWorkspace.#LENSES.lookup(tab.kind).channel) {
+      this.initEditor(this.#currentMountEl, this.#currentUuid, this.activeEditor?.mode, tab.kind)
+    }
+  }
+
   /** Registers the app-level editor DOM listeners. Called once at module load. */
   bootEditorLifecycle() {
-    // The backend emits BOTH prompts:changed and notes:changed on a prompt revert.
-    // A container on a channel hears its own changes there and is left alone
-    // while typing; one without hears of them only this way, and reloads.
-    const reloadChannelless = () => {
-      const tab = this.#activeTab
-      if (tab && tab.uuid === this.#currentUuid && !SieveWorkspace.#LENSES.lookup(tab.kind).channel) {
-        this.initEditor(this.#currentMountEl, this.#currentUuid, this.activeEditor?.mode, tab.kind)
-      }
-    }
-    document.addEventListener('prompts:changed', reloadChannelless)
-    document.addEventListener('notes:changed', reloadChannelless)
+    document.addEventListener('notes:changed', () => this.reloadShown())
 
     // RECONCILIATION, not an operation: the server broadcasts that a container is
     // already gone, and everything this workspace still holds for it goes too.
@@ -957,7 +995,7 @@ export class SieveWorkspace {
         if (a && a.href && a.href.match(/^https?:\/\//)) {
           e.preventDefault()
           e.stopPropagation()
-          this.#services.desktop.OpenURL(a.href)
+          this.#services.desktop.OpenURL(a.href).catch((err) => console.warn('[workspace] the browser opens nothing:', a.href, err))
         }
       }
     }, true)
@@ -1299,7 +1337,6 @@ export class SieveWorkspace {
       const shown = detail?.change === ContainerChange.META || detail?.change === ContainerChange.LOCATION
       if (shown && detail.uuid && this.getTab(detail.uuid)) this.loadTabs()
     })
-    document.addEventListener('session:changed', refresh)
     document.addEventListener('notes:changed', refresh)
   }
 }

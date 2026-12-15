@@ -29,7 +29,6 @@ import (
 	"sieve/sieve/ink/radio"
 	"sieve/sieve/notebook"
 	"sieve/sieve/notebook/notebooktest"
-	"sieve/sieve/protocol"
 	"sieve/sieve/services"
 	"sieve/store"
 	"sieve/store/filestore"
@@ -794,11 +793,8 @@ func newStoredNotebook(t *testing.T, st store.Store, notebooks notebook.Notebook
 	return nb
 }
 
-// inkServerToday is the time now by the clock of newInkServer's Ink handler.
-var inkServerToday = time.Date(2026, 11, 20, 12, 0, 0, 0, time.Local)
-
 // newInkServer serves the settings and Ink handlers over one store, with Ink built over a radio
-// that never finds a companion, the search the composition root builds, and a fixed clock.
+// that never finds a companion, and the search the composition root builds.
 func newInkServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 	t.Helper()
 	h, _ := newTestSettingsHandler(t)
@@ -824,7 +820,7 @@ func newInkServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 	sp.Search = sp.Nodes
 	r := chi.NewRouter()
 	h.RegisterPaths(r)
-	(&InkHandler{ServiceProvider: sp, Tmpl: h.Tmpl, now: func() time.Time { return inkServerToday }}).RegisterPaths(r)
+	(&InkHandler{ServiceProvider: sp, Tmpl: h.Tmpl}).RegisterPaths(r)
 	(&SideBarHandler{ServiceProvider: sp, Tmpl: h.Tmpl}).RegisterPaths(r)
 	(&SearchHandler{ServiceProvider: sp, Tmpl: h.Tmpl}).RegisterPaths(r)
 	(&ContextMenuHandler{ServiceProvider: sp, Tmpl: h.Tmpl}).RegisterPaths(r)
@@ -1030,7 +1026,7 @@ func TestDiarySidebar_RendersEachState(t *testing.T) {
 	collapsed := domain.Session{Tabs: []domain.Tab{{ID: "d-oct", Kind: string(notebook.KindDigitalNote)}}}
 	expanded := collapsed
 	expanded.OpenFolders = []string{inkTreeID, diaryTreeID}
-	row := []string{">Diary<", `hx-patch="/api/folder/diary"`, `hx-target="#htmx-sidebar"`, `class="diary-tree__open" onclick="fetch('/api/ink/diary/today?device=' + encodeURIComponent(&#34;`}
+	row := []string{">Diary<", `hx-patch="/api/folder/diary"`, `hx-target="#htmx-sidebar"`, `class="diary-tree__open" onclick="window.sieveWorkspace.notebooks.DiaryToday(&#34;`}
 	for _, tc := range []struct {
 		name    string
 		status  notebook.Status
@@ -1041,10 +1037,10 @@ func TestDiarySidebar_RendersEachState(t *testing.T) {
 		{"disabled", notebook.Status{Notes: []notebook.SyncedNote{nov}}, expanded, nil, nil},
 		{"no diary", notebook.Status{Enabled: true, Notes: []notebook.SyncedNote{ideas}}, expanded, nil, nil},
 		{"collapsed", notebook.Status{Enabled: true, Notes: []notebook.SyncedNote{nov, ideas}}, collapsed,
-			append([]string{`aria-expanded="false"`, `{"open": true}`, `encodeURIComponent(&#34;air&#34;)`}, row...),
+			append([]string{`aria-expanded="false"`, `{"open": true}`, `DiaryToday(&#34;air&#34;)`}, row...),
 			[]string{"data-ink-note", "data-ink-facts", "data-diary-device"}},
 		{"one device", notebook.Status{Enabled: true, Notes: []notebook.SyncedNote{oct, ideas, nameless, nov}}, expanded,
-			append([]string{`aria-expanded="true"`, `{"open": false}`, `encodeURIComponent(&#34;air&#34;)`,
+			append([]string{`aria-expanded="true"`, `{"open": false}`, `DiaryToday(&#34;air&#34;)`,
 				`data-ink-note="d-nov"
   data-ctx-delete-refused="` + inkDeleteRefused + `"
   data-ctx-name-fixed="true"
@@ -1063,10 +1059,10 @@ func TestDiarySidebar_RendersEachState(t *testing.T) {
 			[]string{`data-ink-note="d-oct"
   data-ink-unreadable`}},
 		{"two devices", notebook.Status{Enabled: true, Notes: []notebook.SyncedNote{sep, oct, nov}}, expanded,
-			append([]string{`encodeURIComponent(&#34;&#34;)`,
+			append([]string{`DiaryToday(&#34;&#34;)`,
 				`data-diary-device="air"
   style="padding-left:2.50rem;"
-  onclick="fetch('/api/ink/diary/today?device=' + encodeURIComponent(&#34;air&#34;))`,
+  onclick="window.sieveWorkspace.notebooks.DiaryToday(&#34;air&#34;)`,
 				`ink-tree__label">Device air<`, `data-diary-device="tab"`, `ink-tree__label">Device tab<`,
 				`data-ctx-name="September 2026"
   style="padding-left:3.50rem;"`}, row...),
@@ -1115,12 +1111,13 @@ func TestDiarySidebar_RendersEachState(t *testing.T) {
 // the folder patch under its own id, and counts what it holds. Expanded it lists every buffer the
 // search answers, in the search's order, or says there are none; each row is named by the hit's
 // title, opens its buffer through the workspace's open, carries a note's menu context with the
-// intent its open tab knows, is not draggable, and the active tab's row is marked.
+// intent declared for it while it is open in a tab, is not draggable, and the active tab's row is
+// marked.
 func TestBuffersSidebar_RendersEachState(t *testing.T) {
 	h, _ := newTestSettingsHandler(t)
 	scratch, later := ident.New(), ident.New()
-	hits := []listedBuffer{{UUID: scratch, Title: "Untitled 3"}, {UUID: later, Title: "Auth sketch"}}
-	collapsed := domain.Session{Tabs: []domain.Tab{{ID: later, UserIntent: "trash"}, {ID: "other"}}, ActiveIdx: 0}
+	hits := []listedBuffer{{UUID: scratch, Title: "Untitled 3", Intent: "keep"}, {UUID: later, Title: "Auth sketch", Intent: "trash"}}
+	collapsed := domain.Session{Tabs: []domain.Tab{{ID: later}, {ID: "other"}}, ActiveIdx: 0}
 	expanded := collapsed
 	expanded.OpenFolders = []string{"a-folder", buffersTreeID}
 	row := []string{">Buffers<", `hx-patch="/api/folder/buffers"`, `hx-target="#htmx-sidebar"`}
@@ -1238,8 +1235,7 @@ func TestInkSidebar_IsTheFirstItemOfTheTreeWhileInkIsEnabled(t *testing.T) {
 // The Diary item follows Notebooks in the tree, in a mount of its own that refreshes on the ink
 // invalidation and is also where the item is served, and is empty until a diary chunk is held.
 // Expanding it is remembered as a folder's expansion is; the chunk is no longer among the
-// notebooks. Today, by the handler's clock, is answered as the address of the chunk's page named
-// today's date, and with no diary held is 404. The search view does not show the item, and draws a chunk it finds with the Diary's icon.
+// notebooks. The search view does not show the item, and draws a chunk it finds with the Diary's icon.
 func TestDiarySidebar_FollowsNotebooksWhileADiaryIsHeld(t *testing.T) {
 	srv, sp := newInkServer(t)
 	get := func(path string) string {
@@ -1258,9 +1254,6 @@ func TestDiarySidebar_FollowsNotebooksWhileADiaryIsHeld(t *testing.T) {
 	mount := `<div id="sidebar-diary" class="ink-tree" hx-get="/ui/views/sidebar/diary" hx-trigger="` + notebooksRefresh + `" hx-swap="innerHTML">`
 	if tree := get("/ui/views/sidebar"); !strings.Contains(tree, mount+"</div>") || get("/ui/views/sidebar/diary") != "" {
 		t.Errorf("no diary held: the tree is\n%s", tree)
-	}
-	if status, _ := do(t, http.MethodGet, srv.URL+"/api/ink/diary/today", "", ""); status != http.StatusNotFound {
-		t.Errorf("today with no diary: %d, want 404", status)
 	}
 
 	chunk := newStoredNotebook(t, sp.Store, sp.Notebooks, func(f *domain.NotebookFacts) {
@@ -1297,14 +1290,6 @@ func TestDiarySidebar_FollowsNotebooksWhileADiaryIsHeld(t *testing.T) {
 		t.Errorf("Notebooks with a diary chunk held:\n%s", notebooks)
 	}
 
-	var today protocol.InkDiaryTodayResponse
-	status, body := do(t, http.MethodGet, srv.URL+"/api/ink/diary/today?device=air", "", "")
-	if err := json.Unmarshal([]byte(body), &today); status != http.StatusOK || err != nil || today.Address != "sieve://"+chunk.UUID()+"/p1" {
-		t.Errorf("today: %d %s", status, body)
-	}
-	if status, _ := do(t, http.MethodGet, srv.URL+"/api/ink/diary/today?device=elsewhere", "", ""); status != http.StatusNotFound {
-		t.Errorf("today of a device with no diary: %d, want 404", status)
-	}
 	search := get("/ui/views/sidebar/search?q=November")
 	if strings.Contains(search, "sidebar-diary") || strings.Contains(search, "diary-tree") ||
 		!strings.Contains(search, `<span style="display: flex; margin-right: 6px;"><svg class="store-search__item-icon" viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4"`) {

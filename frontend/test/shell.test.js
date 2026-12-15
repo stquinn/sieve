@@ -78,6 +78,13 @@ import { WorkspaceFrame } from '../src/static/generated/protocol.js'
 /** The page's window, as the scripts that are not modules see it. */
 const win = /** @type {any} */ (window)
 
+// No test here reaches the network: a fetch a test has not answered itself is
+// refused, as a server that is not there refuses it.
+beforeEach(() => {
+  vi.stubGlobal('fetch', vi.fn((/** @type {string} */ url) => Promise.reject(new TypeError('shell.test.js answers no fetch of ' + url))))
+})
+afterEach(() => { vi.unstubAllGlobals() })
+
 /** A workspace over fake Go services (`fakeServices`).
  *  @param {import('../src/static/container/container-transport.js').ContainerTransportOptions} [serviceOptions] */
 function newWorkspace(serviceOptions) {
@@ -1479,11 +1486,17 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
       expect(await w.openAddress('sieve://' + uuid + (blockId ? '/' + blockId : ''), seek)).toBe(true)
     }
     let prevHtmx
+    let prevFetch
     beforeEach(() => {
       prevHtmx = window.htmx
-      window.htmx = /** @type {any} */ ({ ajax: vi.fn(() => Promise.resolve()) })
+      prevFetch = global.fetch
+      window.htmx = /** @type {any} */ ({
+        ajax: vi.fn(() => Promise.resolve()),
+        swap: (_target, _content, _spec, swapOptions) => swapOptions.afterSettleCallback(),
+      })
+      global.fetch = /** @type {any} */ (vi.fn(() => Promise.resolve({ ok: true, text: () => Promise.resolve('') })))
     })
-    afterEach(() => { window.htmx = prevHtmx })
+    afterEach(() => { window.htmx = prevHtmx; global.fetch = prevFetch })
 
     it.each([
       ['a container not open', [], 'doc-a', 'b7', undefined, [['doc-a', 'b7', undefined]]],
@@ -1812,7 +1825,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     expect(ed.restoreScroll).not.toHaveBeenCalled()
 
     ed.activated.mockClear()
-    document.dispatchEvent(new CustomEvent('prompts:changed'))
+    w.reloadShown('doc-a')
     await settle()
     expect(ed.activated).not.toHaveBeenCalled()
     expect(ed.restoreScroll).toHaveBeenCalledTimes(1)
@@ -2120,9 +2133,10 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   })
 
   it.each([
-    ['a prompt, which has no channel to hear its changes on, reloads', 'prompt', 1],
-    ['a container whose kind has no lens of its own, which hears them on its channel, does not', 'code', 0],
-  ])('on prompts:changed %s', (_name, kind, reloads) => {
+    ['a prompt, which has no channel to hear its changes on, reloads', 'prompt', 'reload-prompt', 1],
+    ['a prompt not the one changed does not', 'prompt', 'another', 0],
+    ['a container whose kind has no lens of its own, which hears them on its channel, does not', 'code', 'reload-code', 0],
+  ])('reloadShown: %s', (_name, kind, changed, reloads) => {
     const w = newWorkspace()
     w.bootEditorLifecycle()
     vi.stubGlobal('WebSocket', FakeSocket)
@@ -2130,7 +2144,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     const el = document.createElement('div')
     w.initEditor(el, 'reload-' + kind, undefined, kind)
     const init = vi.spyOn(w, 'initEditor')
-    document.dispatchEvent(new CustomEvent('prompts:changed'))
+    w.reloadShown(changed)
     expect(init).toHaveBeenCalledTimes(reloads)
     if (reloads) expect(init).toHaveBeenCalledWith(el, 'reload-' + kind, expect.anything(), kind)
     init.mockRestore()
@@ -3696,15 +3710,16 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
         ajaxCalls.push({ method, url, opts })
         return Promise.resolve()
       },
-      // close funnels through fetch(JSON) + htmx.swap; the prune runs in the
-      // afterSettleCallback (AFTER the OOB editor mount), so drive it here.
+      // a tab verb's strip and editor are fetched and swapped through htmx.swap;
+      // a close's prune runs in the afterSettleCallback (AFTER the OOB editor
+      // mount), so drive it here.
       swap: (target, content, swapSpec, swapOptions) => {
         if (swapOptions && swapOptions.afterSettleCallback) swapOptions.afterSettleCallback()
       },
     }
     const fetchMock = (url, init) => {
       fetchCalls.push({ url, body: init && init.body })
-      return Promise.resolve({ text: () => Promise.resolve('<div>tabbar</div>') })
+      return Promise.resolve({ ok: true, text: () => Promise.resolve(url === '/ui/views/tabs' ? '<div>tabbar</div>' : '<div>editor</div>') })
     }
     global.fetch = fetchMock
     window.fetch = fetchMock
@@ -3719,11 +3734,31 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
       ids.map((id) => `<div data-tab-id="${id}"></div>`).join('') + '</div></div>'
   }
 
-  it('open posts to /api/container/open/{uuid} with the tabbar swap', () => {
-    ws.open('doc-1')
-    expect(ajaxCalls).toEqual([
-      { method: 'POST', url: '/api/container/open/doc-1', opts: { target: '#htmx-tabbar', swap: 'innerHTML' } },
-    ])
+  it.each([
+    ['a note', 'doc-1', '/ui/views/editor?uuid=doc-1&mode=wysiwyg'],
+    ['a prompt, its id encoded in the query', 'prompt:file', '/ui/views/editor?uuid=prompt%3Afile&mode=wysiwyg'],
+  ])('open opens %s through the bound editor, then swaps the strip and the editor mounted for the tab as one', async (_name, id, editor) => {
+    /** @type {any[]} */ const swaps = []
+    window.htmx.swap = (target, content, swapSpec, swapOptions) => {
+      swaps.push({ target, content, swapSpec })
+      swapOptions.afterSettleCallback()
+    }
+    await ws.open(id)
+    expect(services.editor.OpenTab.mock.calls).toEqual([[id]])
+    expect(fetchCalls.map((c) => c.url)).toEqual(['/ui/views/tabs', editor])
+    expect(swaps).toEqual([{ target: '#htmx-tabbar', content: '<div>tabbar</div><div>editor</div>', swapSpec: { swapStyle: 'innerHTML' } }])
+    expect(ajaxCalls).toEqual([])
+  })
+
+  it('open says in the status bar why the editor refused, presents nothing, and rejects', async () => {
+    services.editor.OpenTab.mockImplementation(() => Promise.reject(new Error('nothing is named ghost')))
+    /** @type {any[]} */ const said = []
+    const hear = (/** @type {any} */ e) => said.push(e.detail)
+    document.addEventListener('sieve:status-message', hear)
+    await expect(ws.open('ghost')).rejects.toThrow('nothing is named ghost')
+    document.removeEventListener('sieve:status-message', hear)
+    expect(said).toEqual([{ text: 'nothing is named ghost', error: true }])
+    expect(fetchCalls).toEqual([])
   })
 
   it.each([
@@ -3819,19 +3854,13 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     expect(ajaxCalls).toEqual([])
   })
 
-  it('newNote posts to /api/note with the tabbar swap', () => {
-    ws.newNote()
-    expect(ajaxCalls).toEqual([
-      { method: 'POST', url: '/api/note', opts: { target: '#htmx-tabbar', swap: 'innerHTML' } },
-    ])
-  })
-
-  it('newChat makes a chat through the bound editor, then opens it in a tab', async () => {
-    await ws.newChat()
-    expect(services.editor.NewContainer.mock.calls).toEqual([['chat']])
-    expect(ajaxCalls).toEqual([
-      { method: 'POST', url: '/api/container/open/new-chat', opts: { target: '#htmx-tabbar', swap: 'innerHTML' } },
-    ])
+  it.each([
+    ['newNote', 'buffer'],
+    ['newChat', 'chat'],
+  ])('%s makes a %s through the bound editor, then opens it in a tab', async (verb, kind) => {
+    await ws[verb]()
+    expect(services.editor.NewContainer.mock.calls).toEqual([[kind]])
+    expect(services.editor.OpenTab.mock.calls).toEqual([['new-' + kind]])
   })
 
   it('newChat says in the status bar why the editor refused, and opens nothing', async () => {
@@ -3850,26 +3879,20 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     ['in no tab, closes nothing', ['doc-a'], []],
   ])('closeIfOpen of a container %s', async (_name, open, want) => {
     renderStrip(...open)
-    /** @type {string[]} */ const closed = []
-    global.fetch = vi.fn((url, init) => {
-      closed.push('close ' + JSON.parse(init.body).ids.join(','))
-      return Promise.resolve(new Response('<div>tabbar</div>'))
-    })
-    window.htmx.swap = (_target, _content, _spec, swapOptions) => swapOptions.afterSettleCallback()
     await ws.closeIfOpen('chat-1')
-    expect(closed).toEqual(want)
+    expect(services.editor.CloseTabs.mock.calls.map((c) => 'close ' + c[0].join(','))).toEqual(want)
   })
 
-  it('reorder posts from/to to /api/tabs/reorder outside htmx\'s request queue and resolves once the strip has settled', async () => {
+  it('reorder moves the tab through the bound editor, then swaps the strip outside htmx\'s request queue and resolves once it has settled', async () => {
     /** @type {any[]} */ const swaps = []
     window.htmx.swap = (target, content, swapSpec, swapOptions) => {
       swaps.push({ target, content, swapSpec })
       swapOptions.afterSettleCallback()
     }
     await ws.reorder(2, 0)
+    expect(services.editor.MoveTab.mock.calls).toEqual([[2, 0]])
     expect(ajaxCalls).toEqual([])
-    expect(fetchCalls[0].url).toBe('/api/tabs/reorder')
-    expect(Object.fromEntries(fetchCalls[0].body)).toEqual({ from: '2', to: '0' })
+    expect(fetchCalls.map((c) => c.url)).toEqual(['/ui/views/tabs'])
     expect(swaps).toEqual([{ target: '#htmx-tabbar', content: '<div>tabbar</div>', swapSpec: { swapStyle: 'innerHTML' } }])
   })
 
@@ -3880,22 +3903,22 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     ])
   })
 
-  it('close POSTs the id SET to /api/tabs/close as JSON and prunes after the swap settles', async () => {
+  it('close closes the id SET through the bound editor, presents the tab it answers and prunes after the swap settles', async () => {
     ws.openTab('doc-a')
     ws.openTab('doc-b') // doc-b active
+    services.editor.CloseTabs.mockResolvedValue({ id: 'doc-b', mode: 'markdown' })
     await ws.close('doc-a') // background close
-    expect(fetchCalls[0].url).toBe('/api/tabs/close')
-    expect(JSON.parse(fetchCalls[0].body)).toEqual({ ids: ['doc-a'] })
+    expect(services.editor.CloseTabs.mock.calls).toEqual([[['doc-a']]])
+    expect(fetchCalls.map((c) => c.url)).toEqual(['/ui/views/tabs', '/ui/views/editor?uuid=doc-b&mode=markdown'])
     expect(ws.getTab('doc-a')).toBeNull()          // pruned
     expect(ws.activeTab?.uuid).toBe('doc-b')       // active untouched
   })
 
-  it('closeOthers POSTs every OPEN id EXCEPT the kept one (from the rendered strip, not #tabs)', async () => {
+  it('closeOthers closes every OPEN id EXCEPT the kept one (from the rendered strip, not #tabs)', async () => {
     renderStrip('doc-a', 'doc-b', 'doc-c') // all three are open in the session…
     ws.openTab('doc-b')                    // …but only doc-b was ever JS-activated
     await ws.closeOthers('doc-b')
-    expect(fetchCalls[0].url).toBe('/api/tabs/close')
-    expect(JSON.parse(fetchCalls[0].body).ids.sort()).toEqual(['doc-a', 'doc-c'])
+    expect(services.editor.CloseTabs.mock.calls[0][0].sort()).toEqual(['doc-a', 'doc-c'])
     expect(ws.getTab('doc-b')).not.toBeNull()      // the kept tab survives
   })
 
@@ -3924,31 +3947,24 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
 
   it('closeActiveTab closes the active tab; noop when none active', async () => {
     ws.closeActiveTab() // no active tab
-    expect(fetchCalls).toEqual([])
+    expect(services.editor.CloseTabs).not.toHaveBeenCalled()
     ws.openTab('doc-x')
     await ws.closeActiveTab()
-    expect(fetchCalls[0].url).toBe('/api/tabs/close')
-    expect(JSON.parse(fetchCalls[0].body)).toEqual({ ids: ['doc-x'] })
+    expect(services.editor.CloseTabs.mock.calls).toEqual([[['doc-x']]])
   })
 
-  it('closeAll POSTs every OPEN tab id (from the rendered strip, not #tabs) and prunes them', async () => {
+  it('closeAll closes every OPEN tab id (from the rendered strip, not #tabs) and prunes them', async () => {
     renderStrip('doc-a', 'doc-b', 'doc-c') // three open in the session
     ws.openTab('doc-b')                    // only one JS-activated — strip is the source of truth
     await ws.closeAll()
-    expect(fetchCalls[0].url).toBe('/api/tabs/close')
-    expect(JSON.parse(fetchCalls[0].body).ids.sort()).toEqual(['doc-a', 'doc-b', 'doc-c'])
+    expect(services.editor.CloseTabs.mock.calls[0][0].sort()).toEqual(['doc-a', 'doc-b', 'doc-c'])
     expect(ws.getTab('doc-b')).toBeNull()  // the JS-activated one is pruned
   })
 
-  it('every verb returns a promise', () => {
-    expect(ws.open('d')).toBeInstanceOf(Promise)
-    expect(ws.newNote()).toBeInstanceOf(Promise)
-    expect(ws.newChat()).toBeInstanceOf(Promise)
-    expect(ws.reorder(0, 1)).toBeInstanceOf(Promise)
-    expect(ws.loadTabs()).toBeInstanceOf(Promise)
-    expect(ws.close('d')).toBeInstanceOf(Promise)
-    expect(ws.closeAll()).toBeInstanceOf(Promise)
-    expect(ws.closeOthers('d')).toBeInstanceOf(Promise)
+  it('every verb returns a promise', async () => {
+    const verbs = [ws.open('d'), ws.newNote(), ws.newChat(), ws.reorder(0, 1), ws.loadTabs(), ws.close('d'), ws.closeAll(), ws.closeOthers('d')]
+    for (const verb of verbs) expect(verb).toBeInstanceOf(Promise)
+    await Promise.allSettled(verbs)
   })
 
   it('verbs guard on window.htmx (no throw when htmx is absent)', () => {

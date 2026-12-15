@@ -70,7 +70,7 @@ following, catching up or rewound.
 - **A chain mismatch, a `REFUSE` ahead, and `NotebookService.Resync`** rewind it to none. The damaged
   log is kept whole as `strokes.aside-N.jsonl` and the note is opened again from where it then
   stands (`link.ErrRewound`, `Session.Reopen`).
-- **Resync** is `POST /api/ink/notes/{uuid}/resync` and Resync on the notebook menus. It answers
+- **Resync** is the bound `Notebooks.Resync` and Resync on the notebook menus. It answers
   `ErrNotOffered` unless the note's tablet is connected and lists it.
 - **Delete** (Delete on the notebook menus, `DELETE /api/ink/notes/{uuid}`, or the bound
   `Editor.Delete`) is `NotebookService.Delete`: refused with `ErrStillOffered` while the note's tablet offers it
@@ -225,7 +225,7 @@ order, and a page's changes raised by the session re-inspect it.
   own (`namedNote.transcribed`) so a note named by hand before it settles is still handed on. A
   hand-off answered `false` is tried again after its own retry pause. A note first found at start
   counts as handed on up to the seq its stored description is of.
-- **`NameNow`** names one at once: `POST /api/ink/notes/{uuid}/describe`, the `ink-describe` frame,
+- **`NameNow`** names one at once: the bound `Editor.NameNow`, the `ink-describe` frame,
   the notebook menus and the Meta panel's button. The frame asks through `NoteNamer.AskToName`, an
   AI-pool job that runs `NameNow` and whose end makes the reply; `ink-open-on-tablet` is likewise a
   job of category `ink-sync` (`NotebookService.OpenOnTabletJob`).
@@ -436,8 +436,8 @@ The Diary is derived, never stored. `notebook.Status.Diaries` groups the synced 
 then `Created` (the note-header's `created`, the `.meta`'s `note_created`), read from the `.meta` or
 the open replica alike.
 
-`NotebookService.DiaryOn(diary, day)` answers where one opens on a day: the chunk whose month holds the
-day, at its last page named the day's date, else its last page; the newest chunk when none holds
-it. `GET /api/ink/diary/today?device=` (`protocol.InkDiaryTodayResponse`) asks it for today by
-`InkHandler`'s clock. The answer `sieve://{chunk}/{page}` is opened through
-`window.sieveWorkspace.openAddress`, which has the note's lens reveal that page.
+`NotebookService.DiaryToday(device)` answers where a device's diary opens today: the chunk whose month
+holds the day, at its last page named the day's date, else its last page; the newest chunk when none
+holds it. The page asks it through the bound `Notebooks.DiaryToday`, and the answer
+`sieve://{chunk}/{page}` is opened through `window.sieveWorkspace.openAddress`, which has the note's
+lens reveal that page.

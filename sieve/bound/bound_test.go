@@ -3,13 +3,16 @@ package bound_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"sieve/sieve/bound"
 	"sieve/sieve/domain"
+	"sieve/sieve/notebook"
 )
 
 // asked records each call a port is asked, one line each, and answers every call that can fail
@@ -47,11 +50,60 @@ func (e *editorAsked) ActiveContainer() string {
 	return ""
 }
 
+func (e *editorAsked) OpenTab(id string) (domain.Tab, error) {
+	return domain.Tab{}, e.called("open tab " + id)
+}
+
+func (e *editorAsked) CloseTabs(ids []string) (domain.Tab, error) {
+	return domain.Tab{}, e.called("close tabs " + strings.Join(ids, ","))
+}
+
+func (e *editorAsked) MoveTab(from, to int) error {
+	return e.called(fmt.Sprintf("move tab %d %d", from, to))
+}
+
+func (e *editorAsked) SetUserIntent(uuid, intent string) (domain.Container, error) {
+	return nil, e.called("intent " + uuid + " " + intent)
+}
+
+// sessionAsked is a SessionPort that records each call.
+type sessionAsked struct{ asked }
+
+func (s *sessionAsked) TogglePanel(panel domain.Panel) error {
+	return s.called("toggle " + string(panel))
+}
+func (s *sessionAsked) Resize(sizes domain.PanelSizes) error {
+	return s.called(fmt.Sprintf("resize %d", sizes.SidebarWidth))
+}
+
+// promptsAsked is a PromptsPort that records each call.
+type promptsAsked struct{ asked }
+
+func (p *promptsAsked) RemoveAddendum(id string) error { return p.called("remove addendum " + id) }
+
 // libraryAsked is a LibraryPort that records each call.
 type libraryAsked struct{ asked }
 
 func (l *libraryAsked) OpenLibrary(path string) error   { return l.called("open " + path) }
 func (l *libraryAsked) CreateLibrary(path string) error { return l.called("create " + path) }
+func (l *libraryAsked) Move(uuid, folder string) (domain.Document, error) {
+	return nil, l.called("move " + uuid + " " + folder)
+}
+
+// notebooksAsked is a NotebooksPort that records each call.
+type notebooksAsked struct{ asked }
+
+func (n *notebooksAsked) LiveNote() string {
+	_ = n.called("live")
+	return ""
+}
+func (n *notebooksAsked) OpenOnTablet(uuid, pageID string) (notebook.Opening, error) {
+	return notebook.Opening{}, n.called("open on tablet " + uuid + " " + pageID)
+}
+func (n *notebooksAsked) DiaryToday(deviceID string) (string, error) {
+	return "", n.called("diary " + deviceID)
+}
+func (n *notebooksAsked) Resync(uuid string) error { return n.called("resync " + uuid) }
 
 // desktopAsked is a DesktopPort that records each call.
 type desktopAsked struct{ asked }
@@ -106,15 +158,17 @@ func call(method reflect.Value, args ...any) error {
 // and each call reaches the service the port names when it is made, so a port pointed after
 // binding is the one called; what it refuses with reaches the caller.
 func TestServices_BindExactlyTheirPortsAndDispatchToWhatThePortNamesNow(t *testing.T) {
-	s := &bound.Services{Editor: &bound.Editor{}, Library: &bound.Library{}, Desktop: &bound.Desktop{}}
+	s := &bound.Services{Editor: &bound.Editor{}, Session: &bound.Session{}, Prompts: &bound.Prompts{}, Library: &bound.Library{}, Notebooks: &bound.Notebooks{}, Desktop: &bound.Desktop{}}
 	binds := methods(s)
-	if got := slices.Sorted(maps.Keys(binds)); !slices.Equal(got, []string{"Desktop", "Editor", "Library"}) {
-		t.Fatalf("binds %v, want the Desktop, the Editor and the Library", got)
+	if got := slices.Sorted(maps.Keys(binds)); !slices.Equal(got, []string{"Desktop", "Editor", "Library", "Notebooks", "Prompts", "Session"}) {
+		t.Fatalf("binds %v, want the Desktop, the Editor, the Library, the Notebooks, the Prompts and the Session", got)
 	}
 
 	refused := errors.New("This is not something Sieve can name.")
 	editor, library, desktop := &editorAsked{asked{err: refused}}, &libraryAsked{asked{err: refused}}, &desktopAsked{asked{err: refused}}
-	s.Editor.EditorPort, s.Library.LibraryPort, s.Desktop.DesktopPort = editor, library, desktop
+	session, prompts, notebooks := &sessionAsked{asked{err: refused}}, &promptsAsked{asked{err: refused}}, &notebooksAsked{asked{err: refused}}
+	s.Editor.EditorPort, s.Library.LibraryPort, s.Library.FoldersPort, s.Desktop.DesktopPort = editor, library, library, desktop
+	s.Session.SessionPort, s.Prompts.PromptsPort, s.Notebooks.NotebooksPort = session, prompts, notebooks
 	type ask struct {
 		method string
 		args   []any
@@ -132,11 +186,29 @@ func TestServices_BindExactlyTheirPortsAndDispatchToWhatThePortNamesNow(t *testi
 			{"NameNow", []any{"c1"}, refused},
 			{"Delete", []any{"c1"}, refused},
 			{"ActiveContainer", nil, nil},
-		}, []string{"new chat", "rename c1 Plans", "name now c1", "delete c1", "active"}},
+			{"OpenTab", []any{"c1"}, refused},
+			{"CloseTabs", []any{[]string{"c1", "c2"}}, refused},
+			{"MoveTab", []any{2, 0}, refused},
+			{"SetUserIntent", []any{"c1", "keep"}, refused},
+		}, []string{"new chat", "rename c1 Plans", "name now c1", "delete c1", "active", "open tab c1", "close tabs c1,c2", "move tab 2 0", "intent c1 keep"}},
+		{"Session", &session.asked, []ask{
+			{"TogglePanel", []any{domain.PanelAskPanel}, refused},
+			{"Resize", []any{domain.PanelSizes{SidebarWidth: 321}}, refused},
+		}, []string{"toggle askpanel", "resize 321"}},
+		{"Prompts", &prompts.asked, []ask{
+			{"RemoveAddendum", []any{"prompt:file"}, refused},
+		}, []string{"remove addendum prompt:file"}},
 		{"Library", &library.asked, []ask{
 			{"OpenLibrary", []any{"/notes"}, refused},
 			{"CreateLibrary", []any{"/fresh"}, refused},
-		}, []string{"open /notes", "create /fresh"}},
+			{"Move", []any{"c1", "Ideas"}, refused},
+		}, []string{"open /notes", "create /fresh", "move c1 Ideas"}},
+		{"Notebooks", &notebooks.asked, []ask{
+			{"LiveNote", nil, nil},
+			{"OpenOnTablet", []any{"n1", ""}, refused},
+			{"DiaryToday", []any{"air"}, refused},
+			{"Resync", []any{"n1"}, refused},
+		}, []string{"live", "open on tablet n1 ", "diary air", "resync n1"}},
 		{"Desktop", &desktop.asked, []ask{
 			{"OpenURL", []any{"https://example.com"}, refused},
 			{"CopyText", []any{"text"}, refused},

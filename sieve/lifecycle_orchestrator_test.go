@@ -3,6 +3,7 @@ package sieve
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"sieve/sieve/block"
@@ -123,44 +124,57 @@ func TestLifecycleOrchestrator_Start(t *testing.T) {
 	if len(rig.announced) != 1 || rig.announced[0] != current {
 		t.Errorf("announced %v, want the current provider once", rig.announced)
 	}
+	if err := rig.orch.StartError(); err != nil {
+		t.Errorf("StartError = %v after a library opened", err)
+	}
 
 	none := newOrchestratorRig(t)
 	none.libraries.choices = map[string]string{}
 	if err := none.orch.Start(); err != nil {
 		t.Fatal(err)
 	}
-	if none.orch.Current() != nil || len(none.libraries.opened) != 0 || len(none.announced) != 0 {
-		t.Errorf("with no library: current %v, opened %q, announced %v", none.orch.Current(), none.libraries.opened, none.announced)
+	if none.orch.Current() != nil || len(none.libraries.opened) != 0 || len(none.announced) != 0 || none.orch.StartError() != nil {
+		t.Errorf("with no library: current %v, opened %q, announced %v, StartError %v", none.orch.Current(), none.libraries.opened, none.announced, none.orch.StartError())
 	}
 }
 
 // A library chosen on the command line that does not open gives way to the best library chosen
-// without it; when that is the same, or none, the app is in its no-library state and the error is
-// returned.
+// without it; when that is the same, or none, the app is in its no-library state and the error,
+// naming each library that did not open, is returned and kept as StartError.
 func TestLifecycleOrchestrator_StartFallsBackWhenTheChoiceDoesNotOpen(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		fallback string
+		refused  []string
 		want     string
 	}{
-		{"another library", "recent", "recent"},
-		{"no other library", "", ""},
-		{"the same library", "old", ""},
+		{"another library", "recent", nil, "recent"},
+		{"no other library", "", nil, ""},
+		{"the same library", "old", nil, ""},
+		{"another library that does not open either", "recent", []string{"recent"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := newOrchestratorRig(t)
 			rig.libraries.refused["old"] = true
+			for _, path := range tc.refused {
+				rig.libraries.refused[path] = true
+			}
 			rig.libraries.choices[""] = tc.fallback
 			err := rig.orch.Start()
 			current := rig.orch.Current()
 			if tc.want == "" {
-				if !errors.Is(err, errOpen) || current != nil {
-					t.Errorf("Start = %v, current %v; want errOpen and no library", err, current)
+				if !errors.Is(err, errOpen) || current != nil || rig.orch.StartError() != err {
+					t.Errorf("Start = %v, current %v, StartError %v; want errOpen, kept, and no library", err, current, rig.orch.StartError())
+				}
+				for _, path := range append([]string{"old"}, tc.refused...) {
+					if !strings.Contains(err.Error(), "the library at "+path+" did not open: "+errOpen.Error()) {
+						t.Errorf("Start = %q, which does not say %s did not open and why", err, path)
+					}
 				}
 				return
 			}
-			if err != nil || current == nil || current.Library.Ref != tc.want {
-				t.Errorf("Start = %v, current %v; want %s open", err, current, tc.want)
+			if err != nil || current == nil || current.Library.Ref != tc.want || rig.orch.StartError() != nil {
+				t.Errorf("Start = %v, current %v, StartError %v; want %s open", err, current, rig.orch.StartError(), tc.want)
 			}
 		})
 	}

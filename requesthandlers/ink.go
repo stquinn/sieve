@@ -1,14 +1,12 @@
 package requesthandlers
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
 	"net/http"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -24,14 +22,12 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// InkHandler serves Settings → Ink: the status fragment, its two actions, which take effect at
-// once and answer with the fragment, and the export of a synced note's page; and the Ink item of
-// the sidebar's tree.
+// InkHandler serves Settings → Ink: the status fragment and its two actions, which take effect at
+// once and answer with the fragment; the Ink and Diary items of the sidebar's tree; and a synced
+// note's rename and delete.
 type InkHandler struct {
 	ServiceProvider *sieve.ServiceProvider
 	Tmpl            *template.Template
-	// now is the clock today is read from; nil reads time.Now.
-	now func() time.Time
 }
 
 // inkView is the payload of ink_status.html.
@@ -156,17 +152,10 @@ func (h *InkHandler) RegisterPaths(r chi.Router) {
 	r.Get("/ui/views/settings/ink", h.handleStatus)
 	r.Get("/ui/views/sidebar/ink", h.handleSidebar)
 	r.Get("/ui/views/sidebar/diary", h.handleDiarySidebar)
-	r.Get("/api/ink/diary/today", h.handleDiaryToday)
 	r.Post("/api/ink/enabled", h.handleEnabled)
 	r.Post("/api/ink/key", h.handleNewKey)
-	r.Get("/api/ink/notes/{uuid}/pages/{page}/export", h.handleExport)
-	r.Get("/api/ink/notes/{uuid}/pages/{page}/image", h.handleImage)
-	r.Post("/api/ink/notes/{uuid}/describe", h.handleDescribe)
 	r.Post("/api/ink/notes/{uuid}/rename", h.handleRename)
 	r.Delete("/api/ink/notes/{uuid}", h.handleDelete)
-	r.Post("/api/ink/notes/{uuid}/open-on-tablet", h.handleOpenOnTablet)
-	r.Post("/api/ink/notes/{uuid}/resync", h.handleResync)
-	r.Get("/api/ink/live/note", h.handleLiveNote)
 }
 
 // handleDelete deletes Sieve's copy of a synced note through the editor and answers with the
@@ -216,93 +205,6 @@ func (h *InkHandler) handleRename(w http.ResponseWriter, r *http.Request) {
 		logger.Error("ink: renaming a note", "err", err.Error())
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
-}
-
-// handleDescribe names a synced note now, answering 204 once its job is submitted or with why
-// not in words.
-func (h *InkHandler) handleDescribe(w http.ResponseWriter, r *http.Request) {
-	var namer domain.ContainerNamer
-	if h.ServiceProvider != nil && h.ServiceProvider.Notebooks != nil {
-		if n := h.ServiceProvider.Notebooks.Namer(); n != nil {
-			namer = n
-		}
-	}
-	if namer == nil {
-		http.Error(w, "Notebooks are unavailable.", http.StatusServiceUnavailable)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), inkDescribeDrawWait)
-	defer cancel()
-	err := namer.NameNow(ctx, chi.URLParam(r, "uuid"))
-	switch {
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
-	case errors.Is(err, notebook.ErrNoSuchPage):
-		http.Error(w, namer.Refusal(err), http.StatusNotFound)
-	case errors.Is(err, notebook.ErrNamingUnavailable), errors.Is(err, notebook.ErrNoInk), errors.Is(err, notebook.ErrNoDrawer):
-		http.Error(w, namer.Refusal(err), http.StatusConflict)
-	default:
-		logger.Error("ink: naming a note now", "err", err.Error())
-		http.Error(w, namer.Refusal(err), http.StatusInternalServerError)
-	}
-}
-
-// inkResyncRefused is why a notebook cannot be synced again now.
-const inkResyncRefused = "The tablet this notebook came from is not connected, or does not share it now."
-
-// handleResync syncs a synced note again from its first record, answering 204 once it has begun or
-// with why not in words.
-func (h *InkHandler) handleResync(w http.ResponseWriter, r *http.Request) {
-	if h.ServiceProvider.Notebooks == nil {
-		http.Error(w, "Notebooks are unavailable.", http.StatusServiceUnavailable)
-		return
-	}
-	err := h.ServiceProvider.Notebooks.Resync(chi.URLParam(r, "uuid"))
-	switch {
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
-	case errors.Is(err, notebook.ErrNoSuchPage):
-		http.Error(w, "No such notebook.", http.StatusNotFound)
-	case errors.Is(err, notebook.ErrNotOffered):
-		http.Error(w, inkResyncRefused, http.StatusConflict)
-	default:
-		logger.Error("ink: resyncing a note", "err", err.Error())
-		http.Error(w, "Could not resync this notebook.", http.StatusInternalServerError)
-	}
-}
-
-// handleOpenOnTablet asks the tablet a synced note came from to open it at the page of its own
-// choosing, and answers with what came of it.
-func (h *InkHandler) handleOpenOnTablet(w http.ResponseWriter, r *http.Request) {
-	svc := h.ServiceProvider.Notebooks
-	if svc == nil {
-		http.Error(w, "Notebooks are unavailable.", http.StatusServiceUnavailable)
-		return
-	}
-	uuid := chi.URLParam(r, "uuid")
-	result, err := svc.OpenOnTablet(uuid, "")
-	if err != nil {
-		http.Error(w, "This notebook did not come from a tablet.", http.StatusNotFound)
-		return
-	}
-	device := ""
-	if note, err := svc.Notebook(uuid); err == nil {
-		device = note.Device
-	}
-	opening := inkOpening(result)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(protocol.InkOpenOnTabletResponse{Outcome: opening.word(), Reason: result.Reason, Message: opening.message(device)})
-}
-
-// handleLiveNote answers which synced note the Live view mirrors.
-func (h *InkHandler) handleLiveNote(w http.ResponseWriter, r *http.Request) {
-	var answer protocol.InkLiveNoteResponse
-	if svc := h.ServiceProvider.Notebooks; svc != nil {
-		answer.Note, _ = svc.LiveView().Mirrors()
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(answer)
 }
 
 func (h *InkHandler) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -420,37 +322,6 @@ func (v *diarySidebarView) show(st notebook.Status, session domain.Session) {
 	}
 }
 
-// today is the time now by the handler's clock.
-func (h *InkHandler) today() time.Time {
-	if h.now == nil {
-		return time.Now()
-	}
-	return h.now()
-}
-
-// handleDiaryToday answers where a device's diary opens today, the diary named by the device
-// query parameter or, without one, the one newest written in; no such diary is 404.
-func (h *InkHandler) handleDiaryToday(w http.ResponseWriter, r *http.Request) {
-	svc := h.ServiceProvider.Notebooks
-	if svc == nil {
-		http.Error(w, "Notebooks are unavailable.", http.StatusServiceUnavailable)
-		return
-	}
-	diary, ok := svc.Status().Diary(r.URL.Query().Get("device"))
-	if !ok {
-		http.Error(w, "No diary is held.", http.StatusNotFound)
-		return
-	}
-	address, err := svc.DiaryOn(diary, h.today())
-	if err != nil {
-		http.Error(w, "No diary is held.", http.StatusNotFound)
-		return
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(protocol.InkDiaryTodayResponse{Address: address.String()})
-}
-
 // handleEnabled turns Ink on when the form carries ink_enabled, and off when it does not.
 func (h *InkHandler) handleEnabled(w http.ResponseWriter, r *http.Request) {
 	if h.ServiceProvider.Notebooks == nil {
@@ -480,29 +351,6 @@ func (h *InkHandler) handleNewKey(w http.ResponseWriter, r *http.Request) {
 		failure = "Could not make a new key: " + err.Error()
 	}
 	h.render(w, failure)
-}
-
-func (h *InkHandler) handleExport(w http.ResponseWriter, r *http.Request) {
-	if h.ServiceProvider.Notebooks == nil {
-		http.Error(w, "ink unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	page, err := strconv.Atoi(chi.URLParam(r, "page"))
-	if err != nil {
-		http.Error(w, "a page is its index", http.StatusNotFound)
-		return
-	}
-	exported, err := h.ServiceProvider.Notebooks.ExportPage(chi.URLParam(r, "uuid"), page)
-	if errors.Is(err, notebook.ErrNoSuchPage) {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
-	}
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(exported)
 }
 
 // render writes the status fragment, with failure shown when an action failed.
@@ -775,7 +623,7 @@ func (s *inkStream) pageViewed(container string, msg protocol.InkPageViewedFrame
 // returns at once: the asking is a job on engine, and it answers through reply when it ends, with
 // what came of it.
 func (s *inkStream) openOnTablet(engine *services.JobEngine, container string, msg protocol.InkOpenOnTabletFrame, reply func(interface{})) {
-	engine.Submit(s.svc.OpenOnTabletJob(container, msg.PageID, func(result ink.OpenResult, err error) {
+	engine.Submit(s.svc.OpenOnTabletJob(container, msg.PageID, func(result notebook.Opening, err error) {
 		if err != nil {
 			reply(protocol.NewInkOpenOnTabletFailedFrame(msg.OpID, err))
 			return
@@ -797,7 +645,7 @@ func (s *inkStream) describe(namer *notebook.NoteNamer, container string, msg pr
 }
 
 // inkOpening is what came of asking the tablet to open a note, as the host says it.
-type inkOpening ink.OpenResult
+type inkOpening notebook.Opening
 
 // word is the outcome as an ink-open-on-tablet-result names it.
 func (o inkOpening) word() string {
@@ -812,33 +660,6 @@ func (o inkOpening) word() string {
 		return protocol.InkOpenNoAnswer
 	default:
 		return protocol.InkOpenNoTablet
-	}
-}
-
-// message is what came of it in words, device naming the tablet the note was written on, "" when
-// that is not known.
-func (o inkOpening) message(device string) string {
-	if device == "" {
-		device = "the tablet"
-	}
-	switch o.Outcome {
-	case ink.OpenOpened:
-		return "Opened on " + device
-	case ink.OpenOtherTablet:
-		return "Connected to another tablet"
-	case ink.OpenNoAnswer:
-		return "The tablet did not answer"
-	case ink.OpenRefused:
-		switch o.Reason {
-		case link.RefuseNotForeground:
-			return "SieveInk is not open on the tablet"
-		case link.RefuseNotOffered:
-			return "This notebook is not shared with this Sieve"
-		default:
-			return "The tablet refused: " + o.Reason
-		}
-	default:
-		return "No tablet connected"
 	}
 }
 

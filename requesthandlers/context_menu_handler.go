@@ -1,8 +1,6 @@
 package requesthandlers
 
 import (
-	"errors"
-	"fmt"
 	"html/template"
 	"net/http"
 	"sieve/logger"
@@ -10,7 +8,6 @@ import (
 	"sieve/sieve/domain"
 	"sieve/sieve/notebook"
 	"sieve/sieve/services"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -20,11 +17,9 @@ type ContextMenuHandler struct {
 	Tmpl            *template.Template
 	// EmitFoldersChanged announces that a folder was made, renamed or deleted.
 	EmitFoldersChanged func()
-	EmitPromptsChanged func()
 }
 
-// RegisterPaths mounts the folder's lifecycle and the sidebar item actions that
-// are not a note's own (intent, move, revert). The three confirm/entry dialogs
+// RegisterPaths mounts the folder's lifecycle. The three confirm/entry dialogs
 // share ONE route: which dialog is a parameter, because they differ only in the
 // template they render.
 func (h *ContextMenuHandler) RegisterPaths(r chi.Router) {
@@ -32,46 +27,6 @@ func (h *ContextMenuHandler) RegisterPaths(r chi.Router) {
 	r.Post("/api/folder", h.handleFolderCreate)
 	r.Patch("/api/folder/{id}", h.handleFolderPatch)
 	r.Delete("/api/folder/{id}", h.handleFolderDelete)
-	r.Post("/api/sidebar/intent", h.handleIntent)
-	r.Post("/api/sidebar/revert-prompt", h.handleRevertPrompt)
-	r.Post("/api/sidebar/move", h.handleMoveItem)
-}
-
-// ── Actions → return refreshed sidebar ───────────────────────────────────────
-
-func (h *ContextMenuHandler) handleIntent(w http.ResponseWriter, r *http.Request) {
-
-	id := r.URL.Query().Get("id")
-	value := r.URL.Query().Get("value")
-
-	doc, err := h.ServiceProvider.Documents.SetUserIntent(id, value)
-	if errors.Is(err, domain.ErrNotContainer) || errors.Is(err, domain.ErrNotADocument) {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
-	}
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	status, name, intent := doc.Kind().FiledStatus(), doc.Meta().DisplayName(), ""
-	if doc.Meta().UserIntent() != nil {
-		intent = *doc.Meta().UserIntent()
-	}
-	if _, err := h.ServiceProvider.State.UpdateSession(func(session *domain.Session) {
-		for i := range session.Tabs {
-			if session.Tabs[i].ID == id {
-				session.Tabs[i].Status = status
-				session.Tabs[i].DisplayName = name
-				session.Tabs[i].UserIntent = intent
-				break
-			}
-		}
-	}); err != nil {
-		logger.Error("intent: could not update the tab", "id", id, "err", err)
-	}
-
-	w.Header().Set("HX-Trigger", fmt.Sprintf(`{"intent:changed": {"uuid": "%s"}, "notes:changed": true}`, id))
-	SideBarHandler{h.ServiceProvider, h.Tmpl}.Render(w)
 }
 
 func (h *ContextMenuHandler) handleFolderCreate(w http.ResponseWriter, r *http.Request) {
@@ -214,41 +169,4 @@ func (h *ContextMenuHandler) handleDialog(w http.ResponseWriter, r *http.Request
 	if err := h.Tmpl.ExecuteTemplate(w, name, data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
-}
-
-func (h *ContextMenuHandler) handleRevertPrompt(w http.ResponseWriter, r *http.Request) {
-	id := r.URL.Query().Get("id")
-	logger.Info("revert prompt", "id", id)
-	if strings.HasPrefix(id, "prompt:") {
-		name := strings.TrimPrefix(id, "prompt:")
-		// A failed revert announces NOTHING — the same doctrine a failed save
-		// follows: the news is that something HAPPENED, so absence is the honest
-		// signal when it did not. Emitting anyway would have every client refetch
-		// a prompt library that still holds the addendum.
-		if err := h.ServiceProvider.Prompts.DeleteAddendum(name); err != nil {
-			logger.Warn("revert prompt failed", "id", id, "err", err)
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if h.EmitPromptsChanged != nil {
-			h.EmitPromptsChanged()
-		}
-	}
-
-	w.Header().Set("HX-Trigger", `{"prompts:changed": true, "notes:changed": true}`)
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (h *ContextMenuHandler) handleMoveItem(w http.ResponseWriter, r *http.Request) {
-	id := r.URL.Query().Get("id")
-	targetFolder := r.URL.Query().Get("target")
-
-	_, err := h.ServiceProvider.Documents.Move(id, targetFolder)
-	if err != nil && !errors.Is(err, domain.ErrNotContainer) && !errors.Is(err, domain.ErrNotADocument) {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("HX-Trigger", "notes:changed")
-	SideBarHandler{h.ServiceProvider, h.Tmpl}.Render(w)
 }

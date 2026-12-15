@@ -26,6 +26,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import { AskPanel } from '../src/static/shell/ask-panel.js'
+import { fakeServices } from './helpers/service-rig.js'
 import { CommandService } from '../src/static/shell/command-service.js'
 import { ComposerMount } from '../src/static/shell/composer-mount.js'
 import { InMemoryContainerProvider } from '../src/static/container/in-memory-container-provider.js'
@@ -201,6 +202,7 @@ function fakeWorkspace(editor) {
   const subs = []
   return {
     _editor: editor,
+    session: fakeServices().session,
     /** The mount the active tab holds — the host end of the container facade. */
     _mount: null,
     get activeTab() {
@@ -290,30 +292,20 @@ describe('AskPanel — DOM wiring + open/close/toggle', () => {
     expect(el.classList.contains('is-open')).toBe(true)
   })
 
-  it('Escape while pinned untoggles through the persisted endpoint (no ✕ — the panel has no header)', () => {
-    const ajax = vi.fn(() => Promise.resolve())
-    window.htmx = { ajax }
-    try {
-      mountPanelDom({ open: true, pinned: true })
-      build(fakeWorkspace(fakeEditor()))
-      escape()
-      expect(ajax).toHaveBeenCalledWith('POST', '/api/session/toggle/askpanel', { swap: 'none' })
-    } finally {
-      window.htmx = undefined
-    }
+  it('Escape while pinned untoggles through the bound session (no ✕ — the panel has no header)', () => {
+    mountPanelDom({ open: true, pinned: true })
+    const ws = fakeWorkspace(fakeEditor())
+    build(ws)
+    escape()
+    expect(ws.session.TogglePanel.mock.calls).toEqual([['askpanel']])
   })
 
-  it('a Ctrl+Shift+A jump-out (close) while pinned does NOT touch the persisted endpoint', () => {
-    const ajax = vi.fn(() => Promise.resolve())
-    window.htmx = { ajax }
-    try {
-      mountPanelDom({ open: true, pinned: true })
-      const { panel } = build(fakeWorkspace(fakeEditor()))
-      panel.close()                        // jump-out, not dismiss
-      expect(ajax).not.toHaveBeenCalled()  // pin state untouched
-    } finally {
-      window.htmx = undefined
-    }
+  it('a Ctrl+Shift+A jump-out (close) while pinned does NOT touch the persisted pin', () => {
+    mountPanelDom({ open: true, pinned: true })
+    const ws = fakeWorkspace(fakeEditor())
+    const { panel } = build(ws)
+    panel.close()                                     // jump-out, not dismiss
+    expect(ws.session.TogglePanel).not.toHaveBeenCalled() // pin state untouched
   })
 
   it('toggle() opens when closed', () => {

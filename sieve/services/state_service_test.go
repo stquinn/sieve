@@ -466,3 +466,32 @@ func TestStateService_FirstRunWritesTheDefaultSettingsOnce(t *testing.T) {
 		t.Errorf("the file holds %+v, the service answers %+v", stored, ss.LoadSettings())
 	}
 }
+
+// The session verbs the page calls each change their own part of the session, save it so another
+// service over the same files reads it, and tell the write.
+func TestStateService_SessionVerbsSaveAndTellTheirChange(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		verb func(StateService) error
+		want func(domain.Session) bool
+	}{
+		{"a panel toggled", func(ss StateService) error { return ss.TogglePanel(domain.PanelAskPanel) },
+			func(s domain.Session) bool { return s.ShowAskPanel }},
+		{"panels resized", func(ss StateService) error { return ss.Resize(domain.PanelSizes{SidebarWidth: 321}) },
+			func(s domain.Session) bool { return s.SidebarWidth == 321 && s.MetaWidth == 300 }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			told := &stateTold{}
+			ss, _, reopened := newCountedStateService(t, told)
+			if err := c.verb(ss); err != nil {
+				t.Fatal(err)
+			}
+			if !c.want(reopened().LoadSession()) {
+				t.Errorf("the session stored is %+v", reopened().LoadSession())
+			}
+			if len(told.sessions) != 1 {
+				t.Errorf("told %d writes, want 1", len(told.sessions))
+			}
+		})
+	}
+}

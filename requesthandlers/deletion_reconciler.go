@@ -72,7 +72,7 @@ func (d deletionReconciler) reconcile(w http.ResponseWriter, deleted ...string) 
 // pruneSession drops every deleted uuid from the tab strip, saves, and returns
 // the session the response renders. Unless it answers an error, the session has
 // at least one tab: a workspace with none has no editor to mount, so an emptied
-// strip is given a fresh note (ServiceProvider.FillEmptySession) rather than a
+// strip is given a fresh note (editor.EditorService.FillEmptySession) rather than a
 // blank window.
 //
 // The active tab is re-pointed by counting the survivors BEFORE it rather than
@@ -117,7 +117,7 @@ func (d deletionReconciler) pruneSession(deleted []string) (domain.Session, erro
 		return session, err
 	}
 	if len(session.Tabs) == 0 {
-		return d.sp.FillEmptySession()
+		return d.sp.Editor.FillEmptySession()
 	}
 	return session, nil
 }

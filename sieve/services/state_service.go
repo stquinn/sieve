@@ -43,6 +43,12 @@ type StateService interface {
 	// It reports whether any was. close runs inside UpdateSession's edit and is
 	// bound as edit is.
 	CloseTabs(close func(domain.Tab) bool) (bool, error)
+	// TogglePanel shows panel when the session hides it and hides it when it shows it
+	// (domain.Session.TogglePanel), and saves the session.
+	TogglePanel(panel domain.Panel) error
+	// Resize gives the session's panels the sizes given (domain.Session.Resize), and saves the
+	// session.
+	Resize(sizes domain.PanelSizes) error
 	// RenameTabs gives every session tab of id the display name name and saves
 	// the session when any tab's name changed. It reports whether any did.
 	RenameTabs(id, name string) (bool, error)
@@ -162,6 +168,16 @@ func (ss *stateService) RenameTabs(id, name string) (bool, error) {
 		}
 	})
 	return renamed && err == nil, err
+}
+
+func (ss *stateService) TogglePanel(panel domain.Panel) error {
+	_, err := ss.UpdateSession(func(session *domain.Session) { session.TogglePanel(panel) })
+	return err
+}
+
+func (ss *stateService) Resize(sizes domain.PanelSizes) error {
+	_, err := ss.UpdateSession(func(session *domain.Session) { session.Resize(sizes) })
+	return err
 }
 
 func (ss *stateService) LoadSettings() domain.Settings {

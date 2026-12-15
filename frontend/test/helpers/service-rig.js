@@ -108,8 +108,10 @@ export function serviceRig(opts = {}) {
 
 /**
  * An object of ServiceContext's shape, each method a spy that resolves: the
- * bound editor's, desktop's and library's, as their generated bindings name
- * them, and the desktop app's event subscriptions, which hear nothing.
+ * bound editor's, session's, prompts', library's, notebooks' and desktop's, as their
+ * generated bindings name them, and the desktop app's event subscriptions,
+ * which hear nothing. The editor's tab verbs answer a tab of the id asked, in
+ * wysiwyg.
  */
 export function fakeServices() {
   return {
@@ -119,6 +121,23 @@ export function fakeServices() {
       Delete: vi.fn((/** @type {string} */ _uuid) => Promise.resolve()),
       NameNow: vi.fn((/** @type {string} */ _uuid) => Promise.resolve()),
       ActiveContainer: vi.fn(() => Promise.resolve('')),
+      OpenTab: vi.fn((/** @type {string} */ id) => Promise.resolve({ id, mode: 'wysiwyg' })),
+      CloseTabs: vi.fn((/** @type {string[]} */ _ids) => Promise.resolve({ id: 'after-close', mode: 'wysiwyg' })),
+      MoveTab: vi.fn((/** @type {number} */ _from, /** @type {number} */ _to) => Promise.resolve()),
+      SetUserIntent: vi.fn((/** @type {string} */ uuid, /** @type {string} */ _intent) => Promise.resolve({ uuid })),
+    },
+    session: {
+      TogglePanel: vi.fn((/** @type {string} */ _panel) => Promise.resolve()),
+      Resize: vi.fn((/** @type {object} */ _sizes) => Promise.resolve()),
+    },
+    prompts: {
+      RemoveAddendum: vi.fn((/** @type {string} */ _id) => Promise.resolve()),
+    },
+    notebooks: {
+      LiveNote: vi.fn(() => Promise.resolve('')),
+      OpenOnTablet: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ _pageID) => Promise.resolve({ outcome: 'opened', reason: '', message: 'Opened on the tablet' })),
+      DiaryToday: vi.fn((/** @type {string} */ _device) => Promise.resolve('')),
+      Resync: vi.fn((/** @type {string} */ _uuid) => Promise.resolve()),
     },
     desktop: {
       OpenURL: vi.fn((/** @type {string} */ _url) => Promise.resolve()),
@@ -134,6 +153,7 @@ export function fakeServices() {
     library: {
       OpenLibrary: vi.fn((/** @type {string} */ _path) => Promise.resolve()),
       CreateLibrary: vi.fn((/** @type {string} */ _path) => Promise.resolve()),
+      Move: vi.fn((/** @type {string} */ uuid, /** @type {string} */ _folder) => Promise.resolve({ uuid })),
     },
     events: {
       onClosing: vi.fn(() => () => {}),

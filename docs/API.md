@@ -918,15 +918,7 @@ inventory below instead.
 | `DELETE /api/document/{uuid}/asset/{key}` | none | AssetDeleteRequest deletes one asset of a document, irreversibly: {uuid} is the document and {key} the asset's key, path-escaped. |
 | `POST /api/folder` | fragment | FolderCreateRequest makes a new folder. |
 | `PATCH /api/folder/{id}` | fragment | FolderPatchRequest changes a folder's properties. |
-| `GET /api/ink/diary/today` | json | InkDiaryTodayRequest asks where a device's diary opens today: the chunk whose month holds today, at its last page named today's date, else at its last page; the newest chunk, at its last page, when no chunk holds today. |
-| `GET /api/ink/live/note` | json | InkLiveNoteRequest asks which synced Digital Note the Live view mirrors. |
-| `POST /api/ink/notes/{uuid}/describe` | none | InkDescribeRequest names a synced Digital Note now: {uuid} is the note's uuid, and its name, summary, keywords and categories are described again from its pages, whether or not they are of the note as it stands. |
-| `POST /api/ink/notes/{uuid}/open-on-tablet` | json | InkOpenOnTabletRequest asks the tablet a synced Digital Note came from to open it, leaving the page to the tablet: {uuid} is the note's uuid. |
-| `GET /api/ink/notes/{uuid}/pages/{page}/export` | json | InkPageExportRequest reads one page of a synced Digital Note in the export shape of docs/ink-contract.md §4.2: {uuid} is the note's uuid and {page} the page's index among the pages present, from 0. |
-| `GET /api/ink/notes/{uuid}/pages/{page}/image` | image | InkPageImageRequest reads one page of a synced Digital Note as a PNG, drawn by the app's window when no image of the page as it stands is kept: {uuid} is the note's uuid and {page} the page's index among the pages present, from 0. |
-| `POST /api/ink/notes/{uuid}/resync` | none | InkResyncRequest syncs a synced Digital Note again from its first record: {uuid} is the note's uuid, whose log is kept aside and pulled again from the tablet it came from. |
 | `PATCH /api/note/{id}` | fragment | NotePatchRequest changes a note's properties. |
-| `POST /api/tabs/close` | fragment | TabsCloseRequest closes every listed tab — the ONE close mechanism. |
 
 ### `GET /api/document/load`
 
@@ -1017,104 +1009,6 @@ FolderPatchRequest changes a folder's properties.
 
 **Response** — HTML for HTMX to swap in; the template is its contract.
 
-### `GET /api/ink/diary/today`
-
-**Request** — `protocol.InkDiaryTodayRequest`
-
-InkDiaryTodayRequest asks where a device's diary opens today: the chunk whose month holds today, at its last page named today's date, else at its last page; the newest chunk, at its last page, when no chunk holds today.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `device` | `string` | yes | the id of the device whose diary opens; empty for the diary whose newest chunk is the newest held. A query parameter, not a body field |
-
-**Response** — `protocol.InkDiaryTodayResponse`
-
-InkDiaryTodayResponse is where a diary opens today.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `address` | `string` | yes | the address to open: sieve://{chunk}/{page}, or sieve://{chunk} when the chunk has no pages |
-
-### `GET /api/ink/live/note`
-
-**Request** — `protocol.InkLiveNoteRequest`
-
-InkLiveNoteRequest asks which synced Digital Note the Live view mirrors.
-
-**Response** — `protocol.InkLiveNoteResponse`
-
-InkLiveNoteResponse names the note the Live view mirrors.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `note` | `string` | yes | the uuid of the mirrored note; empty when there is no Live view or its note is not held yet |
-
-### `POST /api/ink/notes/{uuid}/describe`
-
-Path parameters: `uuid`
-
-**Request** — `protocol.InkDescribeRequest`
-
-InkDescribeRequest names a synced Digital Note now: {uuid} is the note's uuid, and its name, summary, keywords and categories are described again from its pages, whether or not they are of the note as it stands.
-
-**Response** — 204, or a body no caller reads.
-
-### `POST /api/ink/notes/{uuid}/open-on-tablet`
-
-Path parameters: `uuid`
-
-**Request** — `protocol.InkOpenOnTabletRequest`
-
-InkOpenOnTabletRequest asks the tablet a synced Digital Note came from to open it, leaving the page to the tablet: {uuid} is the note's uuid.
-
-**Response** — `protocol.InkOpenOnTabletResponse`
-
-InkOpenOnTabletResponse is what came of an InkOpenOnTabletRequest.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `outcome` | `string` | yes | opened \| no-tablet \| other-tablet \| refused \| no-answer, as ink-open-on-tablet-result names them |
-| `reason` | `string` | no | refused only: the tablet's reason, not-foreground \| not-offered \| another |
-| `message` | `string` | yes | what came of it, in words a person can be shown |
-
-### `GET /api/ink/notes/{uuid}/pages/{page}/export`
-
-Path parameters: `uuid`, `page`
-
-**Request** — `protocol.InkPageExportRequest`
-
-InkPageExportRequest reads one page of a synced Digital Note in the export shape of docs/ink-contract.md §4.2: {uuid} is the note's uuid and {page} the page's index among the pages present, from 0.
-
-**Response** — `protocol.InkPageExport`
-
-InkPageExport is one page of a Digital Note as the ink renderer takes it: the note's header, the page itself, and the page's strokes in the order they were added.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `note` | `protocol.InkExportNote` | yes |  |
-| `page` | `protocol.InkExportPage` | yes |  |
-| `strokes` | `[]protocol.InkExportStroke` | yes |  |
-
-### `GET /api/ink/notes/{uuid}/pages/{page}/image`
-
-Path parameters: `uuid`, `page`
-
-**Request** — `protocol.InkPageImageRequest`
-
-InkPageImageRequest reads one page of a synced Digital Note as a PNG, drawn by the app's window when no image of the page as it stands is kept: {uuid} is the note's uuid and {page} the page's index among the pages present, from 0.
-
-**Response** — a PNG, image/png.
-
-### `POST /api/ink/notes/{uuid}/resync`
-
-Path parameters: `uuid`
-
-**Request** — `protocol.InkResyncRequest`
-
-InkResyncRequest syncs a synced Digital Note again from its first record: {uuid} is the note's uuid, whose log is kept aside and pulled again from the tablet it came from.
-
-**Response** — 204, or a body no caller reads.
-
 ### `PATCH /api/note/{id}`
 
 Path parameters: `id`
@@ -1128,18 +1022,6 @@ NotePatchRequest changes a note's properties.
 | Field | Go type | Required | Description |
 |---|---|---|---|
 | `name` | `string` | yes | the new display name |
-
-**Response** — HTML for HTMX to swap in; the template is its contract.
-
-### `POST /api/tabs/close`
-
-**Request** — `protocol.TabsCloseRequest`
-
-TabsCloseRequest closes every listed tab — the ONE close mechanism.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `ids` | `[]string` | yes | the tabs to close |
 
 **Response** — HTML for HTMX to swap in; the template is its contract.
 
@@ -1385,6 +1267,16 @@ InkLiveRecord is one record about the stroke under the pen on the live page, or 
 | `tiltX` | `int8` | yes | point only: degrees |
 | `tiltY` | `int8` | yes | point only: degrees |
 
+### `protocol.InkPageExport`
+
+InkPageExport is one page of a Digital Note as the ink renderer takes it: the note's header, the page itself, and the page's strokes in the order they were added.
+
+| Field | Go type | Required | Description |
+|---|---|---|---|
+| `note` | `protocol.InkExportNote` | yes |  |
+| `page` | `protocol.InkExportPage` | yes |  |
+| `strokes` | `[]protocol.InkExportStroke` | yes |  |
+
 ### `protocol.JobsSnapshot`
 
 JobsSnapshot is every job the UI can see, in insertion order.
@@ -1457,10 +1349,6 @@ or another protocol's own transport.
 | `DELETE` | `/mcp` | — |
 | `GET` | `/` | — |
 | `GET` | `/api/document/load` | typed (json) |
-| `GET` | `/api/ink/diary/today` | typed (json) |
-| `GET` | `/api/ink/live/note` | typed (json) |
-| `GET` | `/api/ink/notes/{uuid}/pages/{page}/export` | typed (json) |
-| `GET` | `/api/ink/notes/{uuid}/pages/{page}/image` | typed (image) |
 | `GET` | `/api/ws/document/{uuid}` | WebSocket channel |
 | `GET` | `/api/ws/workspace` | WebSocket channel |
 | `GET` | `/mcp` | — |
@@ -1492,25 +1380,13 @@ or another protocol's own transport.
 | `GET` | `/ui/views/tabs` | — |
 | `PATCH` | `/api/folder/{id}` | typed (fragment) |
 | `PATCH` | `/api/note/{id}` | typed (fragment) |
-| `POST` | `/api/container/open/{id}` | — |
 | `POST` | `/api/document/save` | typed (json) |
 | `POST` | `/api/folder` | typed (fragment) |
 | `POST` | `/api/ink/enabled` | — |
 | `POST` | `/api/ink/key` | — |
-| `POST` | `/api/ink/notes/{uuid}/describe` | typed (none) |
-| `POST` | `/api/ink/notes/{uuid}/open-on-tablet` | typed (json) |
 | `POST` | `/api/ink/notes/{uuid}/rename` | — |
-| `POST` | `/api/ink/notes/{uuid}/resync` | typed (none) |
 | `POST` | `/api/meta/restore` | — |
-| `POST` | `/api/note` | — |
-| `POST` | `/api/session/layout` | — |
-| `POST` | `/api/session/toggle/{panel}` | — |
 | `POST` | `/api/settings` | — |
 | `POST` | `/api/settings/panel` | — |
-| `POST` | `/api/sidebar/intent` | — |
-| `POST` | `/api/sidebar/move` | — |
-| `POST` | `/api/sidebar/revert-prompt` | — |
-| `POST` | `/api/tabs/close` | typed (fragment) |
-| `POST` | `/api/tabs/reorder` | — |
 | `POST` | `/mcp` | — |
 

@@ -16,6 +16,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"sieve/sieve/domain"
+	"sieve/sieve/notebook"
 )
 
 // EditorPort is what the page may ask of the workspace's service side, whatever
@@ -41,6 +42,21 @@ type EditorPort interface {
 	// ActiveContainer is the uuid of the container the session's active tab
 	// shows; "" when it has no tab.
 	ActiveContainer() string
+	// OpenTab opens a tab of id, a container's uuid or a prompt's id, or takes
+	// the tab already open of it, makes it the active tab and returns it. An id
+	// that names nothing is refused, opening nothing.
+	OpenTab(id string) (domain.Tab, error)
+	// CloseTabs closes the tab of each id in ids and returns the tab active
+	// afterwards. A document whose tab closes is filed as closing files it, and
+	// closing the last tab leaves a new buffer open in its place.
+	CloseTabs(ids []string) (domain.Tab, error)
+	// MoveTab moves the tab at index from to the insertion position to, from 0
+	// to the number of tabs; an index that is neither is refused.
+	MoveTab(from, to int) error
+	// SetUserIntent declares intent, "keep" or "trash", for container uuid; ""
+	// clears it. Only a document carries an intent: any other container is
+	// refused, writing nothing. It returns the container as stored afterwards.
+	SetUserIntent(uuid, intent string) (domain.Container, error)
 }
 
 // Editor is the workspace's service side as the page calls it.
@@ -59,8 +75,70 @@ type LibraryPort interface {
 	CreateLibrary(path string) error
 }
 
-// Library is the open library as the page calls it.
-type Library struct{ LibraryPort }
+// FoldersPort is what the page may ask of the open library's folders: to move
+// a document into one. services.DocumentService satisfies it, and announces
+// the move as the document's (container-updated, location).
+type FoldersPort interface {
+	// Move moves document uuid into the folder at the path folder, made when it
+	// is not there; "" is the library's top. It returns the document moved.
+	Move(uuid, folder string) (domain.Document, error)
+}
+
+// Library is the open library as the page calls it: opening another, and its
+// folders.
+type Library struct {
+	LibraryPort
+	FoldersPort
+}
+
+// SessionPort is what the page may change of the session's panels.
+// services.StateService satisfies it, and announces each change as every
+// write of the session (session-updated).
+type SessionPort interface {
+	// TogglePanel shows panel when the session hides it and hides it when it
+	// shows it; a panel that is none of domain.Panel's changes nothing.
+	TogglePanel(panel domain.Panel) error
+	// Resize gives the panels the sizes given; a size of 0 leaves its panel as
+	// it is.
+	Resize(sizes domain.PanelSizes) error
+}
+
+// PromptsPort is what the page may change of the prompts. ai.PromptService
+// satisfies it, and announces each change (the invalidate topic prompts).
+type PromptsPort interface {
+	// RemoveAddendum removes the addendum of the prompt whose id is id; a
+	// prompt with none is left as it is.
+	RemoveAddendum(id string) error
+}
+
+// Session is the session as the page calls it: its panels.
+type Session struct{ SessionPort }
+
+// Prompts is the prompts as the page calls them.
+type Prompts struct{ PromptsPort }
+
+// NotebooksPort is what the page may ask of the notebooks.
+// notebook.NotebookService satisfies it.
+type NotebooksPort interface {
+	// LiveNote is the uuid of the notebook the Live view mirrors; "" when it
+	// mirrors none.
+	LiveNote() string
+	// OpenOnTablet asks the tablet notebook uuid came from to open it at the
+	// page pageID names, "" leaving the page to the tablet, and returns what
+	// came of it. A uuid that names no notebook from a tablet is refused.
+	OpenOnTablet(uuid, pageID string) (notebook.Opening, error)
+	// DiaryToday is the address where the diary of the device deviceID opens
+	// today, or for "" the diary newest written in; no such diary is refused.
+	DiaryToday(deviceID string) (string, error)
+	// Resync sets the log of notebook uuid aside and syncs it again from its
+	// first record. The tablet it came from must be connected and list it now;
+	// otherwise, and for a uuid that names no notebook from a tablet, it is
+	// refused, changing nothing.
+	Resync(uuid string) error
+}
+
+// Notebooks is the notebooks as the page calls them.
+type Notebooks struct{ NotebooksPort }
 
 // DesktopPort is what the page may ask of the desktop the app runs on. The
 // app's Wails shell satisfies it.
@@ -100,22 +178,28 @@ type DesktopPort interface {
 // Desktop is the desktop as the page calls it.
 type Desktop struct{ DesktopPort }
 
-// Services is every service the page calls, one field each. Library and
-// Desktop answer from the start of the run. Editor's port is pointed by the
-// composition root at the editor of the library open now; a call while it is
-// nil, before a library is open, is refused by the Wails runtime as a panic it
-// recovers.
+// Services is every service the page calls, one field each. Desktop and the
+// Library's LibraryPort answer from the start of the run. Every other port is
+// pointed by the composition root at the service of the library open now; a
+// call while it is nil, before a library is open, is refused by the Wails
+// runtime as a panic it recovers.
 type Services struct {
-	Editor  *Editor
-	Library *Library
-	Desktop *Desktop
+	Editor    *Editor
+	Session   *Session
+	Prompts   *Prompts
+	Library   *Library
+	Notebooks *Notebooks
+	Desktop   *Desktop
 }
 
 // All is every service in s as Wails binds it.
 func (s *Services) All() []application.Service {
 	return []application.Service{
 		application.NewService(s.Editor),
+		application.NewService(s.Session),
+		application.NewService(s.Prompts),
 		application.NewService(s.Library),
+		application.NewService(s.Notebooks),
 		application.NewService(s.Desktop),
 	}
 }

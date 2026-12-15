@@ -26,6 +26,9 @@ type LifecycleOrchestrator interface {
 	// to open). With none to open the app is in its no-library state, where Current is nil; the
 	// error of a library that failed to open is returned with it.
 	Start() error
+	// StartError is the error Start returned, which names each library that did not open and
+	// says why; nil before Start, and when Start opened a library or had none to open.
+	StartError() error
 	// OpenLibrary opens the existing library at path; a folder that is not one is refused.
 	OpenLibrary(path string) error
 	// CreateLibrary opens the library at path, made in it when the folder is empty or not there.
@@ -34,9 +37,9 @@ type LifecycleOrchestrator interface {
 	// it is the closed provider, whose services refuse what would reach the library.
 	Current() *ServiceProvider
 	// Bound is every service the page calls. It is one value for the run, as Wails binds it once.
-	// Its Library is the orchestrator itself and its Desktop the one it was made with; its Editor
-	// is pointed at the current provider's editor as each is made current, and is nil in the
-	// no-library state.
+	// Its Library opens libraries through the orchestrator itself and its Desktop is the one it
+	// was made with; every other port is pointed at the current provider's service as each is
+	// made current, and is nil in the no-library state.
 	Bound() *bound.Services
 	// Close closes the current provider, as the app quits.
 	Close()
@@ -54,7 +57,8 @@ func NewLifecycleOrchestrator(library services.LibraryService, providers Provide
 	o := &lifecycleOrchestrator{
 		library: library, providers: providers, listener: listener, cliArg: cliArg, envVar: envVar,
 	}
-	o.bound = &bound.Services{Editor: &bound.Editor{}, Library: &bound.Library{LibraryPort: o}, Desktop: &bound.Desktop{DesktopPort: desktop}}
+	o.bound = &bound.Services{Editor: &bound.Editor{}, Session: &bound.Session{}, Prompts: &bound.Prompts{}, Library: &bound.Library{LibraryPort: o},
+		Notebooks: &bound.Notebooks{}, Desktop: &bound.Desktop{DesktopPort: desktop}}
 	return o
 }
 
@@ -65,19 +69,32 @@ type lifecycleOrchestrator struct {
 	cliArg, envVar string
 	bound          *bound.Services
 
-	mu      sync.Mutex
-	current atomic.Pointer[ServiceProvider]
+	mu       sync.Mutex
+	current  atomic.Pointer[ServiceProvider]
+	startErr error
 }
 
 func (o *lifecycleOrchestrator) Start() error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	o.startErr = o.start()
+	return o.startErr
+}
+
+func (o *lifecycleOrchestrator) StartError() error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.startErr
+}
+
+// start opens the library Start opens. o.mu must be held.
+func (o *lifecycleOrchestrator) start() error {
 	best := o.library.BestOnStartup(o.cliArg, o.envVar)
 	if best == "" {
 		logger.Info("startup: no library to open")
 		return nil
 	}
-	err := o.open(best)
+	err := o.openAtStart(best)
 	if err == nil {
 		return nil
 	}
@@ -86,8 +103,16 @@ func (o *lifecycleOrchestrator) Start() error {
 	if fallback == "" || fallback == best {
 		return err
 	}
-	if fallbackErr := o.open(fallback); fallbackErr != nil {
+	if fallbackErr := o.openAtStart(fallback); fallbackErr != nil {
 		return errors.Join(err, fallbackErr)
+	}
+	return nil
+}
+
+// openAtStart is open, its error naming the library at path. o.mu must be held.
+func (o *lifecycleOrchestrator) openAtStart(path string) error {
+	if err := o.open(path); err != nil {
+		return fmt.Errorf("the library at %s did not open: %w", path, err)
 	}
 	return nil
 }
@@ -144,6 +169,9 @@ func (o *lifecycleOrchestrator) open(path string) error {
 	}
 	o.current.Store(next)
 	o.bound.Editor.EditorPort = next.Editor
+	o.bound.Session.SessionPort, o.bound.Prompts.PromptsPort = next.State, next.Prompts
+	o.bound.Library.FoldersPort = next.Documents
+	o.bound.Notebooks.NotebooksPort = next.Notebooks
 	logger.Info("library open", "root", lib.Ref)
 	o.listener(next)
 	return nil

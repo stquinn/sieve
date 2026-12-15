@@ -29,7 +29,7 @@
         <div id="sidebar-wrapper">
             <div id="htmx-sidebar" class="sidebar" hx-get="/ui/views/sidebar" hx-trigger="load, sieve:invalidate-folders from:document, sieve:container-updated[(detail.kind=='note'||detail.kind=='buffer')&&(detail.change=='meta'||detail.change=='location')] from:document, sieve:container-deleted[detail.kind=='note'||detail.kind=='buffer'] from:document, notes:changed from:body"></div>
             <div class="prompts-handle"></div>
-            <div id="prompts-panel" hx-get="/ui/views/prompts" hx-trigger="load, sieve:invalidate-prompts from:document, prompts:changed from:body, notes:changed from:body"></div>
+            <div id="prompts-panel" hx-get="/ui/views/prompts" hx-trigger="load, sieve:invalidate-prompts from:document, notes:changed from:body"></div>
         </div>
         <div class="sidebar-handle"></div>
 
@@ -110,7 +110,7 @@
                     <!-- Ask AI panel — persistent, resizable, at the bottom of the editor column.
                          The panel itself paints nothing: it is a transparent resize
                          region, and the writing box floats inside it. Height persists
-                         via /api/session/layout. -->
+                         through the bound session's Resize. -->
                     <div id="ask-panel" class="ask-panel">
                         <!-- The writing box: body + chips + footer read as ONE
                              bounded, elevated unit, and it is what carries the focus
@@ -129,7 +129,7 @@
                 </div>
 
                 <div class="meta-handle"></div>
-                <div id="htmx-meta-panel" class="flex flex-col flex-shrink-0 overflow-hidden bg-tn-bg-dark border-l border-tn-border text-base" hx-get="/ui/views/meta" hx-vals='js:{"tab": window.__metaActiveTab || "meta"}' hx-trigger="load, sieve:session-updated[detail.parts.includes('tabs')] from:document, sieve:invalidate-assets from:document, sieve:container-membership-changed from:document, session:changed from:body, notes:changed from:body"></div>
+                <div id="htmx-meta-panel" class="flex flex-col flex-shrink-0 overflow-hidden bg-tn-bg-dark border-l border-tn-border text-base" hx-get="/ui/views/meta" hx-vals='js:{"tab": window.__metaActiveTab || "meta"}' hx-trigger="load, sieve:session-updated[detail.parts.includes('tabs')] from:document, sieve:invalidate-assets from:document, sieve:container-membership-changed from:document, notes:changed from:body"></div>
             </div>
 
             <div class="status-bar">
@@ -171,6 +171,7 @@
         <div class="bootstrap-card">
             <h1>Welcome to Sieve</h1>
             <p>Sieve is an AI-augmented knowledge base. To begin, select an existing store or create a new one.</p>
+            {{with .StartError}}<p class="bootstrap-error" role="alert">{{.}}</p>{{end}}
             
             <div class="bootstrap-actions">
                 <button type="button" class="btn btn--primary" data-action="open-library">Open a Library…</button>
@@ -346,26 +347,6 @@
             var root = target.querySelector('[data-active-tab]');
             if (root) window.__metaActiveTab = root.getAttribute('data-active-tab') || 'meta';
         }
-    });
-
-    // Refetches the meta panel, but only when it is showing the document that
-    // changed and only when it is on screen. A null uuid means "some document's
-    // metadata changed and the signal does not say which" — the panel only ever
-    // shows the active one, so refreshing it is the whole of the correct answer.
-    function refreshMetaPanelFor(uuid) {
-        var metaPanel = document.getElementById('htmx-meta-panel');
-        var mount = document.getElementById('tiptap-mount');
-        var activeUuid = mount ? mount.getAttribute('data-uuid') : null;
-        if (!activeUuid || (uuid && uuid !== activeUuid)) return;
-        if (!metaPanel || !window.htmx || window.getComputedStyle(metaPanel).display === 'none') return;
-        window.htmx.ajax('GET', metaPanelUrl(activeUuid), { target: '#htmx-meta-panel', swap: 'innerHTML' });
-    }
-
-    // intent:changed is the HX-Trigger on the response, so the client that
-    // clicked sees its own change immediately; every window hears the document's
-    // container-updated, on which the panel showing it refetches itself.
-    document.addEventListener('intent:changed', function(e) {
-        refreshMetaPanelFor(e.detail && e.detail.uuid);
     });
 
 

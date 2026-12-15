@@ -12,10 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"sieve/sieve/ink/link"
-	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
-	"sieve/store"
 )
 
 // openAPIContract is the committed docs/openapi.yaml as a test reads it. The
@@ -300,7 +297,6 @@ func TestOpenAPI_FragmentOperationsAnswerTheMediaTypeTheyPublish(t *testing.T) {
 		{http.MethodPatch, "/api/note/{id}", srv.URL + "/api/note/" + doc.UUID(), "application/json", `{"name":"Renamed"}`},
 		{http.MethodPost, "/api/folder", srv.URL + "/api/folder", "application/x-www-form-urlencoded", "name=From+Form"},
 		{http.MethodPatch, "/api/folder/{id}", srv.URL + "/api/folder/" + folder, "application/json", `{"name":"Later"}`},
-		{http.MethodPost, "/api/tabs/close", srv.URL + "/api/tabs/close", "application/json", `{"ids":[]}`},
 	} {
 		t.Run(call.method+" "+call.pattern, func(t *testing.T) {
 			entry, registered := protocol.NewRegistry().Endpoint(call.method, call.pattern)
@@ -384,7 +380,6 @@ func TestOpenAPI_PublishesEveryRegisteredEndpointInItsDeclaredKind(t *testing.T)
 	want := map[protocol.ResponseKind]string{
 		protocol.ResponseJSON:     "application/json",
 		protocol.ResponseFragment: "text/html",
-		protocol.ResponseImage:    "image/png",
 	}
 	for _, entry := range protocol.NewRegistry().Endpoints() {
 		media, published := want[entry.ResponseKind]
@@ -394,54 +389,6 @@ func TestOpenAPI_PublishesEveryRegisteredEndpointInItsDeclaredKind(t *testing.T)
 		if got := contract.mediaTypes(t, entry.Method, entry.Path); len(got) != 1 || got[0] != media {
 			t.Errorf("%s %s answers %s, but the spec publishes %v",
 				entry.Method, entry.Path, entry.ResponseKind, got)
-		}
-	}
-}
-
-// The export of a synced note's page is the InkPageExport the spec publishes, and a container or
-// page the note does not have is a 404.
-func TestOpenAPI_InkPageExportAnswersWhatItPublishes(t *testing.T) {
-	contract := loadOpenAPIContract(t)
-	srv, sp := newInkServer(t)
-	note, pg := link.ID{1, 0x9a, 6: 0x70, 8: 0x80, 15: 1}, link.ID{1, 0x9a, 6: 0x70, 8: 0x80, 15: 2}
-	var jsonl []byte
-	for _, rec := range []link.Record{
-		{Seq: 1, Op: link.OpNoteHeader, Note: note, CreatedMillis: 1_700_000_000_000, Title: "Ideas", PageAspect: 0.75,
-			Template: &link.Template{ID: "ruled", Params: []link.TemplateParam{{Name: "spacing", Value: 0.05}}},
-			Device:   link.Device{ID: "d", Name: "Note Air 2", Model: "ONYX"}},
-		{Seq: 2, Op: link.OpPageAdd, Page: pg, Bounds: link.BoundsFixed},
-		{Seq: 3, Op: link.OpStrokeAdd, Page: pg, Stroke: note, Tool: link.ToolPen, WidthClass: 2, StartMillis: 5,
-			Points: []link.Point{{X: 0.25, Y: 0.5, Pressure: 0.75}}},
-	} {
-		line, err := rec.JSONLine()
-		if err != nil {
-			t.Fatal(err)
-		}
-		jsonl = append(jsonl, line...)
-	}
-	c := newStoredNotebook(t, sp.Store, sp.Notebooks, nil)
-	if _, err := (store.OwnedAssets{Store: sp.Store}).Save(c.Storable(), notebook.StrokesKey, jsonl); err != nil {
-		t.Fatal(err)
-	}
-
-	pattern := "/api/ink/notes/{uuid}/pages/{page}/export"
-	status, media, body := answer(t, http.MethodGet, srv.URL+"/api/ink/notes/"+c.UUID()+"/pages/0/export", "", "")
-	if status != http.StatusOK || !strings.HasPrefix(media, "application/json") {
-		t.Fatalf("status %d, %s: %s", status, media, body)
-	}
-	var decoded interface{}
-	if err := json.Unmarshal([]byte(body), &decoded); err != nil {
-		t.Fatalf("the answer is not JSON: %v", err)
-	}
-	contract.validate(t, "InkPageExport", contract.responseSchema(t, http.MethodGet, pattern, "application/json"), decoded)
-
-	for _, path := range []string{
-		"/api/ink/notes/0199aaaa-0000-7000-8000-000000000000/pages/0/export",
-		"/api/ink/notes/" + c.UUID() + "/pages/1/export",
-		"/api/ink/notes/" + c.UUID() + "/pages/first/export",
-	} {
-		if status, _, body := answer(t, http.MethodGet, srv.URL+path, "", ""); status != http.StatusNotFound {
-			t.Errorf("%s: %d %s", path, status, body)
 		}
 	}
 }

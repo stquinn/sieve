@@ -100,10 +100,20 @@ func (d Diary) Chunk(day time.Time) (SyncedNote, bool) {
 	return d.newest(), len(d.Chunks) > 0
 }
 
-// DiaryOn is where d opens on day, in day's own zone: its Chunk for day, at the last of its pages
-// named day's date (YYYY-MM-DD), else at its last page; the chunk alone when it has no pages. A
-// diary with no chunks is ErrNoSuchPage.
-func (s *notebookService) DiaryOn(d Diary, day time.Time) (domain.Address, error) {
+func (s *notebookService) DiaryToday(deviceID string) (string, error) {
+	d, ok := s.Status().Diary(deviceID)
+	if !ok {
+		return "", fmt.Errorf("%w: no diary of %q is held", ErrNoSuchPage, deviceID)
+	}
+	address, err := s.diaryOn(d, time.Now())
+	if err != nil {
+		return "", err
+	}
+	return address.String(), nil
+}
+
+// diaryOn is where d opens on day, in day's own zone, as DiaryToday says it opens today.
+func (s *notebookService) diaryOn(d Diary, day time.Time) (domain.Address, error) {
 	chunk, ok := d.Chunk(day)
 	if !ok {
 		return domain.Address{}, fmt.Errorf("%w: the diary of %q holds no chunk", ErrNoSuchPage, d.DeviceID)

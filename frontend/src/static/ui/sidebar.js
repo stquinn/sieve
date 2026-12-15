@@ -79,12 +79,8 @@
       e.preventDefault();
       dir.classList.remove('sidebar__dir--drag-over');
       const targetFolder = dir.dataset.ctxId;
-      if (window.htmx) {
-        window.htmx.ajax('POST', '/api/sidebar/move?id=' + encodeURIComponent(draggedId) + '&target=' + encodeURIComponent(targetFolder), {
-          target: '#htmx-sidebar',
-          swap: 'innerHTML'
-        });
-      }
+      window.sieveWorkspace.library.Move(draggedId, targetFolder)
+        .catch((err) => console.warn('[sidebar] the note was not moved', err));
     }
   });
 

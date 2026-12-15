@@ -1338,10 +1338,10 @@ An item that only writes the session or the settings, and About and Quit, act in
 
 | Chord | Menu item | Action |
 |---|---|---|
-| Mod+N | File › New Note | `htmx.ajax` POST `/api/note/new` |
+| Mod+N | File › New Note | `window.sieveWorkspace.newNote()`, which calls the bound `Editor.NewContainer('buffer')` and opens the buffer |
 | Mod+Shift+N | File › New Chat | `window.sieveWorkspace?.newChat()`, which calls the bound `Editor.NewContainer('chat')` and opens the chat |
 | Mod+S | File › Save | `window.sieveWorkspace?.activeTab?.editor?.flushSave()` |
-| Mod+W | File › Close Tab | `htmx.ajax` POST `/api/tabs/close/{id}` |
+| Mod+W | File › Close Tab | `window.sieveWorkspace.closeActiveTab()`, which calls the bound `Editor.CloseTabs` |
 | (menu-click only) | File › Export › Clipboard (Markdown) | `window.sieveWorkspace?.copyDocumentAs('markdown')` |
 | (menu-click only) | File › Export › Clipboard (Confluence Data Center storage) | `window.sieveWorkspace?.copyDocumentAs('confluence')` |
 | (menu-click only) | File › Export › Clipboard (Confluence Cloud storage, experimental) | `window.sieveWorkspace?.copyDocumentAs('confluence-cloud')` |

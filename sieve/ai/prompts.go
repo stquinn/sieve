@@ -19,10 +19,30 @@ type PromptEntry struct {
 // PromptService owns the AI tasks and each task's addendum: the text this
 // installation adds to the task's brief, stored as {name}.addendum.md in the
 // Prompts category (store/{hostname}/prompts/). A {name}.md in that category
-// is never read.
+// is never read. Every addendum written or removed is told to its
+// PromptEvents once it is.
 type PromptService struct {
-	st    store.Store
-	tasks []Task // in the order the Prompts dialog lists them
+	st     store.Store
+	tasks  []Task // in the order the Prompts dialog lists them
+	events PromptEvents
+}
+
+// PromptEvents hears that an addendum was written or removed.
+type PromptEvents interface {
+	PromptsChanged()
+}
+
+// SetEvents registers who hears each addendum written or removed; nil hears
+// none.
+func (ps *PromptService) SetEvents(events PromptEvents) {
+	ps.events = events
+}
+
+// told tells the events, when there are any, that an addendum changed.
+func (ps *PromptService) told() {
+	if ps.events != nil {
+		ps.events.PromptsChanged()
+	}
 }
 
 // NewPromptService creates a PromptService backed by st and removes from the
@@ -139,18 +159,38 @@ func (ps *PromptService) SaveAddendum(name string, text string) error {
 	if strings.TrimSpace(text) == "" {
 		return ps.DeleteAddendum(name)
 	}
-	_, err := ps.st.CreateText(domain.Prompts, ps.addendumKey(name), []byte(text))
-	return err
+	if _, err := ps.st.CreateText(domain.Prompts, ps.addendumKey(name), []byte(text)); err != nil {
+		return err
+	}
+	ps.told()
+	return nil
 }
 
 // DeleteAddendum removes the addendum of the task named name; a task with none
-// is left as it is.
+// is left as it is, and nothing is told.
 func (ps *PromptService) DeleteAddendum(name string) error {
 	s, err := ps.st.Load(domain.Prompts, ps.addendumKey(name))
 	if err != nil {
 		return nil
 	}
-	return ps.st.Delete(s)
+	if err := ps.st.Delete(s); err != nil {
+		return err
+	}
+	ps.told()
+	return nil
+}
+
+// RemoveAddendum removes the addendum of the task whose PromptEntry.ID is id,
+// as DeleteAddendum removes it. An id that names no task is refused.
+func (ps *PromptService) RemoveAddendum(id string) error {
+	name, ok := strings.CutPrefix(id, "prompt:")
+	if !ok {
+		return fmt.Errorf("%q is not a prompt", id)
+	}
+	if _, err := ps.Task(name); err != nil {
+		return err
+	}
+	return ps.DeleteAddendum(name)
 }
 
 // ListPrompts returns every task's entry, with whether it has an addendum.

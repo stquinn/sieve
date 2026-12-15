@@ -18,6 +18,7 @@ import { EditorState, TextSelection } from '@tiptap/pm/state'
 import { CellSelection } from '@tiptap/pm/tables'
 import { SPELL_FEATURE } from '../src/static/lens/document-editor/surfaces/spell-decoration.js'
 import { FIND_FEATURE } from '../src/static/contract/container-update-listener.js'
+import { fakeServices } from './helpers/service-rig.js'
 
 const REGISTERED = ['python', 'go', 'javascript']
 
@@ -844,7 +845,9 @@ describe('the notebook and Live menus', () => {
     document.addEventListener('sieve:status-message', say)
     fetched = vi.fn()
     vi.stubGlobal('fetch', fetched)
-    ;/** @type {any} */ (window).sieveWorkspace = { open: vi.fn(), close: vi.fn(), closeOthers: vi.fn(), closeAll: vi.fn() }
+    const services = fakeServices()
+    ;/** @type {any} */ (window).sieveWorkspace = { open: vi.fn(), close: vi.fn(), closeOthers: vi.fn(), closeAll: vi.fn(),
+      editor: services.editor, notebooks: services.notebooks }
   })
   afterEach(() => {
     document.removeEventListener('sieve:status-message', say)
@@ -918,22 +921,6 @@ describe('the notebook and Live menus', () => {
   })
 
   it.each([
-    ['Refresh name and summary', 'describe', 'Naming Ideas…', 'No AI is configured in Settings, so nothing can name this notebook.'],
-    ['Resync', 'resync', 'Resyncing Ideas from the tablet…', 'The tablet this notebook came from is not connected, or does not share it now.'],
-  ])('%s posts the %s route and says it has begun, or the route\'s words', async (label, route, begun, refused) => {
-    fetched.mockResolvedValueOnce({ ok: true, status: 204 })
-    itemNamed(openOn({ type: 'notebook', id: 'n1', name: 'Ideas', isTab: false }), label).click()
-    await settle()
-    expect(fetched).toHaveBeenCalledWith('/api/ink/notes/n1/' + route, { method: 'POST' })
-    expect(said.at(-1)?.detail).toEqual({ text: begun, error: false })
-
-    fetched.mockResolvedValueOnce({ ok: false, status: 409, text: () => Promise.resolve(refused + '\n') })
-    itemNamed(openOn({ type: 'notebook', id: 'n1', name: 'Ideas', isTab: true }), label).click()
-    await settle()
-    expect(said.at(-1)?.detail).toEqual({ text: refused, error: true })
-  })
-
-  it.each([
     ['row', false],
     ['tab', true],
   ])('Rename... on a notebook %s opens the rename dialog for a notebook, with its name', async (_, isTab) => {
@@ -951,27 +938,94 @@ describe('the notebook and Live menus', () => {
     delete (/** @type {any} */ (window)).htmx
   })
 
-  it('Open on device posts the open-on-tablet route and says what came of it', async () => {
-    fetched.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ outcome: 'no-tablet', reason: '', message: 'No tablet connected' }) })
+  it.each([
+    ['what came of it', () => Promise.resolve({ outcome: 'no-tablet', reason: '', message: 'No tablet connected' }), { text: 'No tablet connected', error: true }],
+    ['that it opened', () => Promise.resolve({ outcome: 'opened', reason: '', message: 'Opened on Note Air' }), { text: 'Opened on Note Air', error: false }],
+    ['why it was refused', () => Promise.reject(new Error('n1 is not a held Digital Note')), { text: 'n1 is not a held Digital Note', error: true }],
+  ])('Open on device asks the bound notebooks to open the note and says %s', async (_name, answer, want) => {
+    const ws = /** @type {any} */ (window).sieveWorkspace
+    ws.notebooks.OpenOnTablet.mockImplementationOnce(answer)
     itemNamed(openOn({ type: 'notebook', id: 'n1', name: 'Ideas', isTab: true }), 'Open on device').click()
     await settle()
-    expect(fetched).toHaveBeenCalledWith('/api/ink/notes/n1/open-on-tablet', { method: 'POST' })
-    expect(said.at(-1)?.detail).toEqual({ text: 'No tablet connected', error: true })
+    expect(ws.notebooks.OpenOnTablet.mock.calls).toEqual([['n1', '']])
+    expect(said.at(-1)?.detail).toEqual(want)
+  })
+
+  it.each([
+    ['Resync syncs the note again through the bound notebooks', 'Resync', 'notebooks', 'Resync', 'Resyncing Ideas from the tablet…'],
+    ['Refresh name and summary names the note now through the bound editor', 'Refresh name and summary', 'editor', 'NameNow', 'Naming Ideas…'],
+  ])('%s and says it has begun', async (_name, label, service, method, says) => {
+    const ws = /** @type {any} */ (window).sieveWorkspace
+    itemNamed(openOn({ type: 'notebook', id: 'n1', name: 'Ideas', isTab: false }), label).click()
+    await settle()
+    expect(ws[service][method].mock.calls).toEqual([['n1']])
+    expect(said.at(-1)?.detail).toEqual({ text: says, error: false })
+  })
+
+  it('a Resync refused says why', async () => {
+    const ws = /** @type {any} */ (window).sieveWorkspace
+    ws.notebooks.Resync.mockRejectedValueOnce(new Error('the tablet is not connected'))
+    itemNamed(openOn({ type: 'notebook', id: 'n1', name: 'Ideas', isTab: false }), 'Resync').click()
+    await settle()
+    expect(said.at(-1)?.detail).toEqual({ text: 'Could not resync Ideas: the tablet is not connected', error: true })
   })
 
   it('Open this note opens the notebook the Live view mirrors, and says when there is none', async () => {
     const ws = /** @type {any} */ (window).sieveWorkspace
-    fetched.mockResolvedValueOnce({ json: () => Promise.resolve({ note: 'n1' }) })
+    ws.notebooks.LiveNote.mockResolvedValueOnce('n1')
     itemNamed(openOn({ type: 'inkLive', id: 'v1', name: 'Live', isTab: true }), 'Open this note').click()
     await settle()
-    expect(fetched).toHaveBeenCalledWith('/api/ink/live/note')
+    expect(ws.notebooks.LiveNote).toHaveBeenCalled()
     expect(ws.open).toHaveBeenCalledWith('n1')
 
-    fetched.mockResolvedValueOnce({ json: () => Promise.resolve({ note: '' }) })
+    ws.notebooks.LiveNote.mockResolvedValueOnce('')
     itemNamed(openOn({ type: 'inkLive', id: 'v1', name: 'Live', isTab: false }), 'Open this note').click()
     await settle()
     expect(ws.open).toHaveBeenCalledTimes(1)
     expect(said.at(-1)?.detail.error).toBe(true)
+  })
+})
+
+describe('the note and prompt menus', () => {
+  /** @type {ReturnType<typeof fakeServices>} */ let services
+  /** @type {CustomEvent[]} */ let said
+  const say = (/** @type {Event} */ e) => said.push(/** @type {CustomEvent} */ (e))
+  beforeEach(() => {
+    said = []
+    document.addEventListener('sieve:status-message', say)
+    services = fakeServices()
+    ;/** @type {any} */ (window).sieveWorkspace = { open: vi.fn(), reloadShown: vi.fn(), editor: services.editor, prompts: services.prompts }
+  })
+  afterEach(() => { document.removeEventListener('sieve:status-message', say) })
+
+  /** @param {object} context @returns {HTMLElement} */
+  function openOn(context) {
+    document.dispatchEvent(new CustomEvent('sieve:contextmenu', { detail: { x: 10, y: 10, context } }))
+    return /** @type {HTMLElement} */ (document.getElementById('sieve-context-menu'))
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 0))
+
+  it.each([
+    ['Mark as Keep', '', 'keep'],
+    ['Mark as Trash', 'keep', 'trash'],
+    ['Clear Intent', 'trash', ''],
+  ])('%s declares the intent through the bound editor', (label, intent, declared) => {
+    itemNamed(openOn({ type: 'note', id: 'n1', name: 'Plans', intent }), label).click()
+    expect(services.editor.SetUserIntent.mock.calls).toEqual([['n1', declared]])
+  })
+
+  it('an intent the session refuses is said in the status bar', async () => {
+    services.editor.SetUserIntent.mockRejectedValueOnce(new Error('no document n1'))
+    itemNamed(openOn({ type: 'note', id: 'n1', name: 'Plans', intent: '' }), 'Mark as Keep').click()
+    await settle()
+    expect(said.at(-1)?.detail).toEqual({ text: 'Could not mark the note: no document n1', error: true })
+  })
+
+  it('Remove Addendum removes the prompt\'s addendum through the bound prompts, then reloads the prompt where it is shown', async () => {
+    itemNamed(openOn({ type: 'prompt', id: 'prompt:file', name: 'Filing' }), 'Remove Addendum').click()
+    await settle()
+    expect(services.prompts.RemoveAddendum.mock.calls).toEqual([['prompt:file']])
+    expect(/** @type {any} */ (window).sieveWorkspace.reloadShown.mock.calls).toEqual([['prompt:file']])
   })
 })
 

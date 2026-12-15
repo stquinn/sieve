@@ -108,13 +108,14 @@ func main() {
 	// What every library's provider is built with from outside it. MCPOrigin is
 	// set once the loopback listener has bound, before any library opens.
 	wiring := &sieve.Wiring{
-		Jobs:   jobTracker,
-		Events: broadcast,
-		State:  broadcast,
-		Ink:    broadcast,
-		Drawer: requesthandlers.NewInkPageDrawer(broadcast.Requests()),
-		Disk:   broadcast,
-		Themes: themes,
+		Jobs:    jobTracker,
+		Events:  broadcast,
+		State:   broadcast,
+		Prompts: broadcast,
+		Ink:     broadcast,
+		Drawer:  requesthandlers.NewInkPageDrawer(broadcast.Requests()),
+		Disk:    broadcast,
+		Themes:  themes,
 	}
 	app := NewApp(broadcast, libSvc)
 	app.orch = sieve.NewLifecycleOrchestrator(libSvc, wiring, app.libraryOpened, app, cliArg, os.Getenv("SIEVE_STORE"))

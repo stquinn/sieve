@@ -1,12 +1,6 @@
-// workspace-open-url.test.js — regression guard for prompt documents failing
-// to open. open() drives the chi path-param route /api/container/open/{id}; the Go
-// handler assumes a DECODED id (strings.HasPrefix(id, "prompt:")) and
-// chi.URLParam does NOT unescape. A `prompt:` uuid must therefore travel the
-// path RAW — exactly as the pre-P2.D templates sent `{{.ID}}`. Percent-encoding
-// the colon (encodeURIComponent → %3A) makes the prefix check miss and the open
-// 404s. All ids are URL-path-safe (hex-hyphen uuids; `prompt:<slug>`), so raw is
-// correct. (close no longer uses a path id — it POSTs a JSON id set to
-// /api/tabs/close; see shell.test.js's tab-lifecycle suite.)
+// workspace-open-url.test.js — openAddress over the real MentionService: Go
+// decides what a coordinate opens, and the workspace opens the uuid it answers
+// through the bound editor.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
@@ -22,13 +16,16 @@ vi.mock('../src/static/shell/find-dialog.js', () => ({ FindDialog: class {} }))
 vi.mock('../src/static/shell/status-bar.js', () => ({ StatusBar: class {} }))
 
 import { SieveWorkspace } from '../src/static/shell/workspace.js'
+import { fakeServices } from './helpers/service-rig.js'
 
 let ajax
 
 beforeEach(() => {
   ajax = vi.fn(() => Promise.resolve())
-  // @ts-ignore — minimal htmx stub; #ajax only touches window.htmx.ajax.
-  window.htmx = { ajax }
+  // @ts-ignore — minimal htmx stub; an open's present swaps and settles at once.
+  window.htmx = { ajax, swap: (_target, _content, _spec, swapOptions) => swapOptions.afterSettleCallback() }
+  // @ts-ignore
+  global.fetch = vi.fn(() => Promise.resolve({ ok: true, text: () => Promise.resolve('') }))
 })
 
 afterEach(() => {
@@ -58,21 +55,22 @@ describe('SieveWorkspace.openAddress — Go decides what a coordinate opens', ()
     receive(msg) { if (this.onmessage) this.onmessage({ data: JSON.stringify(msg) }) }
   }
 
-  /** @returns {{ws: any, sockets: FakeWebSocket[]}} */
+  /** @returns {{ws: any, sockets: FakeWebSocket[], services: ReturnType<typeof fakeServices>}} */
   function workspaceOnAFakeWire() {
     /** @type {FakeWebSocket[]} */ const sockets = []
+    const services = fakeServices()
     const ws = new SieveWorkspace({
       socketFactory: (url) => {
         const s = new FakeWebSocket(url)
         sockets.push(s)
         return /** @type {any} */ (s)
       },
-    })
-    return { ws, sockets }
+    }, /** @type {any} */ (services))
+    return { ws, sockets, services }
   }
 
   it('asks Go what the address opens and opens the uuid it answers with', async () => {
-    const { ws, sockets } = workspaceOnAFakeWire()
+    const { ws, sockets, services } = workspaceOnAFakeWire()
     const opened = ws.openAddress('container:2f1c9a4e-0b7d-4a11-9c3e-6d5f8b2a1e00')
     await new Promise((r) => setTimeout(r, 10))
 
@@ -85,13 +83,13 @@ describe('SieveWorkspace.openAddress — Go decides what a coordinate opens', ()
       uri: frame.uri, found: true, uuid: '2f1c9a4e-0b7d-4a11-9c3e-6d5f8b2a1e00', blockId: '',
     })
     await opened
-    expect(ajax).toHaveBeenCalledWith('POST', '/api/container/open/2f1c9a4e-0b7d-4a11-9c3e-6d5f8b2a1e00', expect.anything())
+    expect(services.editor.OpenTab.mock.calls).toEqual([['2f1c9a4e-0b7d-4a11-9c3e-6d5f8b2a1e00']])
   })
 
   // The form the retired JS decode dropped on the floor: its `container:` guard
   // returned early, so the click did nothing and said nothing.
   it('opens the CONTAINER of a block address — the form JS could not have decoded', async () => {
-    const { ws, sockets } = workspaceOnAFakeWire()
+    const { ws, sockets, services } = workspaceOnAFakeWire()
     const opened = ws.openAddress('block:2f1c9a4e-0b7d-4a11-9c3e-6d5f8b2a1e00/b7')
     await new Promise((r) => setTimeout(r, 10))
     const frame = sockets[0].sent[0]
@@ -100,11 +98,11 @@ describe('SieveWorkspace.openAddress — Go decides what a coordinate opens', ()
       found: true, uuid: '2f1c9a4e-0b7d-4a11-9c3e-6d5f8b2a1e00', blockId: 'b7',
     })
     await opened
-    expect(ajax).toHaveBeenCalledWith('POST', '/api/container/open/2f1c9a4e-0b7d-4a11-9c3e-6d5f8b2a1e00', expect.anything())
+    expect(services.editor.OpenTab.mock.calls).toEqual([['2f1c9a4e-0b7d-4a11-9c3e-6d5f8b2a1e00']])
   })
 
   it('opens nothing when Go says the address resolves to nothing', async () => {
-    const { ws, sockets } = workspaceOnAFakeWire()
+    const { ws, sockets, services } = workspaceOnAFakeWire()
     const opened = ws.openAddress('container:gone')
     await new Promise((r) => setTimeout(r, 10))
     const frame = sockets[0].sent[0]
@@ -113,10 +111,7 @@ describe('SieveWorkspace.openAddress — Go decides what a coordinate opens', ()
       found: false, error: 'node: address resolves to nothing',
     })
     expect(await opened).toBe(false)
-    // Named specifically: this module's Workspace singleton (created at import,
-    // subscribed to the invalidation events) refetches the tab strip when the
-    // fake socket connects, so "no ajax at all" would be asserting the harness.
-    expect(ajax).not.toHaveBeenCalledWith('POST', expect.stringContaining('/api/container/open/'), expect.anything())
+    expect(services.editor.OpenTab).not.toHaveBeenCalled()
   })
 
   it('an empty address opens nothing and never reaches the wire', async () => {
@@ -124,18 +119,5 @@ describe('SieveWorkspace.openAddress — Go decides what a coordinate opens', ()
     expect(await ws.openAddress('')).toBe(false)
     expect(sockets.length).toBe(0)
     expect(ajax).not.toHaveBeenCalled()
-  })
-})
-
-describe('SieveWorkspace tab-lifecycle URLs', () => {
-  it('opens a prompt document with a RAW (unencoded) path id', () => {
-    new SieveWorkspace().open('prompt:file')
-    expect(ajax).toHaveBeenCalledWith('POST', '/api/container/open/prompt:file', expect.anything())
-  })
-
-  it('leaves plain (URL-safe) note uuids untouched', () => {
-    const uuid = '2f1c9a4e-0b7d-4a11-9c3e-6d5f8b2a1e00'
-    new SieveWorkspace().open(uuid)
-    expect(ajax).toHaveBeenCalledWith('POST', '/api/container/open/' + uuid, expect.anything())
   })
 })

@@ -255,6 +255,18 @@ func seedBuffer(t *testing.T, ds *DocumentService, title, summary string, tags [
 	return doc
 }
 
+// A user intent for a uuid that names no document is refused, and stores nothing.
+func TestDocumentService_SetUserIntentRefusesAnUnknownDocument(t *testing.T) {
+	ds, _ := newTestDocumentService(t)
+	ghost := "019ff000-0000-7000-8000-00000000dead"
+	if doc, err := ds.SetUserIntent(ghost, "keep"); err == nil || doc != nil {
+		t.Errorf("SetUserIntent(ghost) = %v, %v; want an error", doc, err)
+	}
+	if _, err := ds.LoadByUUID(ghost); err == nil {
+		t.Error("the refused intent stored a document")
+	}
+}
+
 // Search answers every document, note or buffer, on all four fields, under the
 // criteria's kinds, durable-only and folder, in no order of its own; the limit
 // is the Router's to apply, so a source offers every hit.

@@ -15,9 +15,8 @@ import (
 )
 
 type EditorHandler struct {
-	ServiceProvider    *sieve.ServiceProvider
-	Tmpl               *template.Template
-	EmitPromptsChanged func()
+	ServiceProvider *sieve.ServiceProvider
+	Tmpl            *template.Template
 }
 
 // RegisterPaths mounts the editor shell fragment and the CHANNEL-LESS document
@@ -105,9 +104,6 @@ func (h *EditorHandler) handleDocumentSave(w http.ResponseWriter, r *http.Reques
 	// Version 0 is the truth and not a placeholder: a prompt addendum is a plain
 	// file the store writes with no metadata and no version history, so there is
 	// no number to report.
-	if h.EmitPromptsChanged != nil {
-		h.EmitPromptsChanged()
-	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(protocol.DocumentSaveResponse{Version: 0})
 }

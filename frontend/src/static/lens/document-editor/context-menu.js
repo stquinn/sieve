@@ -841,18 +841,18 @@ import { selectNextScope } from './interaction-policy.js'
     items.push({ icon: IC.keep, label: 'Mark as Keep',
       cls: 'ctx-item--keep' + (intent === 'keep' ? ' ctx-item--active' : ''),
       action: function () {
-        hx('POST', '/api/sidebar/intent?id=' + encodeURIComponent(id) + '&value=keep', { target: '#htmx-sidebar', swap: 'innerHTML' })
+        setIntent(id, 'keep')
       }
     })
     items.push({ icon: IC.markTrash, label: 'Mark as Trash',
       cls: 'ctx-item--trash' + (intent === 'trash' ? ' ctx-item--active' : ''),
       action: function () {
-        hx('POST', '/api/sidebar/intent?id=' + encodeURIComponent(id) + '&value=trash', { target: '#htmx-sidebar', swap: 'innerHTML' })
+        setIntent(id, 'trash')
       }
     })
     if (intent) {
       items.push({ icon: IC.clearIntent, label: 'Clear Intent', action: function () {
-        hx('POST', '/api/sidebar/intent?id=' + encodeURIComponent(id) + '&value=', { target: '#htmx-sidebar', swap: 'innerHTML' })
+        setIntent(id, '')
       }})
     }
 
@@ -913,13 +913,11 @@ import { selectNextScope } from './interaction-policy.js'
     document.dispatchEvent(new CustomEvent('sieve:status-message', { detail: { text: text, error: !!error } }))
   }
 
-  // POSTs to a notebook's action route and resolves its response; a failure
-  // rejects with the plain-text body the route answers.
-  function actionRequest(url) {
-    return fetch(url, { method: 'POST' }).then(function (res) {
-      if (res.ok) return res
-      return res.text().then(function (text) { throw new Error(text.trim() || 'The request failed') })
-    })
+  // Declares the user's intent for document id through the bound editor; the
+  // document's service tells every view showing it.
+  function setIntent(id, intent) {
+    window.sieveWorkspace.editor.SetUserIntent(id, intent)
+      .catch(function (err) { sayStatus('Could not mark the note: ' + err.message, true) })
   }
 
   // A notebook's own actions; Rename... only when its name is not fixed.
@@ -928,18 +926,17 @@ import { selectNextScope } from './interaction-policy.js'
     var items = [
       { icon: IC.externalLink, label: 'Open on device', action: function () {
         sayStatus('Opening ' + called + ' on the tablet…')
-        actionRequest('/api/ink/notes/' + id + '/open-on-tablet')
-          .then(function (res) { return res.json() })
+        window.sieveWorkspace.notebooks.OpenOnTablet(id, '')
           .then(function (answer) { sayStatus(answer.message, answer.outcome !== 'opened') })
           .catch(function (err) { sayStatus(err.message, true) })
       }},
       { icon: IC.refresh, label: 'Resync', action: function () {
-        actionRequest('/api/ink/notes/' + id + '/resync')
+        window.sieveWorkspace.notebooks.Resync(id)
           .then(function () { sayStatus('Resyncing ' + called + ' from the tablet…') })
-          .catch(function (err) { sayStatus(err.message, true) })
+          .catch(function (err) { sayStatus('Could not resync ' + called + ': ' + err.message, true) })
       }},
       { icon: IC.refresh, label: 'Refresh name and summary', action: function () {
-        actionRequest('/api/ink/notes/' + id + '/describe')
+        window.sieveWorkspace.editor.NameNow(id)
           .then(function () { sayStatus('Naming ' + called + '…') })
           .catch(function (err) { sayStatus(err.message, true) })
       }},
@@ -989,10 +986,9 @@ import { selectNextScope } from './interaction-policy.js'
     var items = []
     if (ctx.name) items.push({ type: 'header', label: ctx.name })
     items.push({ icon: IC.eye, label: 'Open this note', action: function () {
-      fetch('/api/ink/live/note')
-        .then(function (res) { return res.json() })
-        .then(function (answer) {
-          if (answer.note) return window.sieveWorkspace.open(answer.note)
+      window.sieveWorkspace.notebooks.LiveNote()
+        .then(function (note) {
+          if (note) return window.sieveWorkspace.open(note)
           sayStatus('The tablet is not writing in a notebook', true)
         })
         .catch(function (err) { sayStatus('Could not find the live notebook: ' + err.message, true) })
@@ -1046,7 +1042,9 @@ import { selectNextScope } from './interaction-policy.js'
 
     if (!isVirtual) {
       items.push({ icon: IC.refresh, label: 'Remove Addendum', cls: 'ctx-item--danger', action: function () {
-        hx('POST', '/api/sidebar/revert-prompt?id=' + encodeURIComponent(id), { swap: 'none' })
+        window.sieveWorkspace.prompts.RemoveAddendum(id)
+          .then(function () { window.sieveWorkspace.reloadShown(id) })
+          .catch(function (err) { sayStatus('Could not remove the addendum: ' + err.message, true) })
       }})
     }
 

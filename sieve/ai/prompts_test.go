@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -171,6 +172,55 @@ func TestPromptService_Addendum(t *testing.T) {
 		if err := ps.SaveAddendum(name, "text"); err == nil {
 			t.Errorf("SaveAddendum(%q) stored an addendum for no task", name)
 		}
+	}
+}
+
+// promptsTold counts the addendum writes a PromptService tells.
+type promptsTold struct{ count int }
+
+func (p *promptsTold) PromptsChanged() { p.count++ }
+
+// undeletableStore is a mockStore whose deletes fail.
+type undeletableStore struct{ *mockStore }
+
+func (undeletableStore) Delete(store.Storable) error { return errors.New("store is read-only") }
+
+// RemoveAddendum removes the addendum of the prompt an entry's id names; each addendum written or
+// removed is told once, and what changes nothing, or fails, is told nothing.
+func TestPromptService_RemoveAddendumAndWhatIsTold(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		store   store.Store
+		id      string
+		refused bool
+		told    int
+		left    string
+	}{
+		{"the addendum of a listed prompt", newMockStore(), "prompt:file", false, 2, ""},
+		{"a prompt that names no task", newMockStore(), "prompt:nope", true, 1, "an addendum"},
+		{"an id that is no prompt's", newMockStore(), "file", true, 1, "an addendum"},
+		{"a delete the store refuses", undeletableStore{newMockStore()}, "prompt:file", true, 1, "an addendum"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ps, err := NewPromptService(c.store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			told := &promptsTold{}
+			ps.SetEvents(told)
+			if err := ps.SaveAddendum("file", "an addendum"); err != nil {
+				t.Fatal(err)
+			}
+			if err := ps.RemoveAddendum(c.id); (err != nil) != c.refused {
+				t.Errorf("RemoveAddendum(%q) = %v, refused want %v", c.id, err, c.refused)
+			}
+			if got, _ := ps.Addendum("file"); got != c.left {
+				t.Errorf("the addendum left is %q, want %q", got, c.left)
+			}
+			if told.count != c.told {
+				t.Errorf("told %d writes, want %d", told.count, c.told)
+			}
+		})
 	}
 }
 

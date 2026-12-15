@@ -128,7 +128,10 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	var settings domain.Settings
 	var tier domain.Tier
-	storeRoot := ""
+	storeRoot, startError := "", ""
+	if err := h.app.orch.StartError(); current == nil && err != nil {
+		startError = err.Error()
+	}
 	if current != nil {
 		session = current.State.LoadSession()
 		settings = current.State.LoadSettings()
@@ -159,7 +162,9 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 
 	data := struct {
 		StoreRoot string
-		ThemeName string
+		// StartError is why no library is open, when one failed to open at startup.
+		StartError string
+		ThemeName  string
 		requesthandlers.SessionLayoutView
 		SidebarWidth     int
 		MetaWidth        int
@@ -186,6 +191,7 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 		Commands template.JS
 	}{
 		StoreRoot:          storeRoot,
+		StartError:         startError,
 		ThemeName:          settings.Theme,
 		SessionLayoutView:  requesthandlers.NewSessionLayoutView(session, tier),
 		SidebarWidth:       session.SidebarWidth,

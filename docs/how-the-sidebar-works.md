@@ -76,7 +76,7 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   serves the item alone.
 - New Chat is `Workspace.newChat`: it creates an untitled chat through the bound
   `Editor.NewContainer('chat')` (`ChatService.New`), which returns the chat, then opens it in a tab
-  (`POST /api/container/open/{id}`). It is also File › New Chat, `Mod+Shift+N`, through
+  (the bound `Editor.OpenTab`). It is also File › New Chat, `Mod+Shift+N`, through
   `window.sieveWorkspace.newChat()`.
 - It refetches ONLY itself, on a chat's container events, which `ChatService` raises at each
   write: a chat made, saved (a question asked, an answer written: what orders the list), named or
@@ -122,7 +122,7 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
 - Its list is a listing, not a search: `DocumentService.Buffers`, oldest created first (one with no created time last), so a row
   does not move when its buffer is edited and a change to search ranking never moves it. Data:
   `buffersSidebarView.show` in
-  `requesthandlers/sidebar_handler.go`; a row's intent is read from its open tab.
+  `requesthandlers/sidebar_handler.go`; a row's intent is read from its document, and shown while a tab shows it.
 - It has no trigger of its own because every change to a buffer (creation, rename, intent, filing,
   deletion) is a document's `container-updated` or `container-deleted`, on which the whole tree
   already re-renders — a trigger of its own would fetch it twice. `GET /ui/views/sidebar/buffers`

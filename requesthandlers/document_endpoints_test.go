@@ -18,8 +18,8 @@ import (
 // newDocumentEndpointServer boots the CHANNEL-LESS document pair over a real
 // store, and returns a real note's uuid alongside it — the pair's contract is
 // that a note is refused, so a test needs a genuine one to be refused with.
-// told receives each time the handler says the prompt library changed, which is
-// the one thing a prompt's save tells the workspace.
+// told receives each time the prompts say an addendum changed, which is the one
+// thing a prompt's save tells the workspace.
 func newDocumentEndpointServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider, string, chan struct{}) {
 	t.Helper()
 	fs, err := filestore.NewFileStore(t.TempDir(), "testhost")
@@ -39,11 +39,9 @@ func newDocumentEndpointServer(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	sp := &sieve.ServiceProvider{Store: fs, Documents: ds, State: state, Prompts: prompts, Editor: es}
 
 	told := make(chan struct{}, 4)
+	prompts.SetEvents(promptsTold(told))
 	r := chi.NewRouter()
-	(&EditorHandler{
-		ServiceProvider:    sp,
-		EmitPromptsChanged: func() { told <- struct{}{} },
-	}).RegisterPaths(r)
+	(&EditorHandler{ServiceProvider: sp}).RegisterPaths(r)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	t.Cleanup(es.Stop)
@@ -211,6 +209,11 @@ func TestDocumentSave_ARefusedNoteTellsNothing(t *testing.T) {
 	default:
 	}
 }
+
+// promptsTold is an ai.PromptEvents that sends on itself each change it hears.
+type promptsTold chan struct{}
+
+func (p promptsTold) PromptsChanged() { p <- struct{}{} }
 
 // newBuffer is a new, empty buffer made through ds.
 func newBuffer(t testing.TB, ds *services.DocumentService) domain.Document {

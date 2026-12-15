@@ -114,7 +114,7 @@ func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration, table
 		t.Fatalf("NewChatService: %v", err)
 	}
 	containers := services.NewContainers(fs, map[string]services.ContainerService{store.TypeDocument: ds, store.TypeChat: chats, store.TypeNotebook: notebooks})
-	es := editor.NewEditorService(ds, nil, registry, debounce)
+	es := editor.NewEditorService(ds, state, registry, debounce)
 	es.SetChats(chats)
 	es.SetNotebooks(notebooks)
 	es.SetContainers(containers)

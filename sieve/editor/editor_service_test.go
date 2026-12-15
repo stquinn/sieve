@@ -367,6 +367,46 @@ func TestEditorService_RenameRenamesTheContainerAndItsTab(t *testing.T) {
 	}
 }
 
+// SetUserIntent declares an intent for a document through its service, and clears it with "";
+// a container that is not a document and a uuid naming no container are refused, storing nothing.
+func TestEditorService_SetUserIntentIsADocumentsAlone(t *testing.T) {
+	reg := newTestRegistry()
+	chats, notebooks, ds, st := newTestChats(t, reg)
+	es := newTestEditorOver(st, reg, ds, chats, notebooks, 0)
+	chat := newChat(t, chats)
+	buffer := newBuffer(t, ds)
+	for _, tc := range []struct {
+		name, uuid, intent string
+		err                error
+	}{
+		{"a document kept", buffer.UUID(), "keep", nil},
+		{"a document cleared", buffer.UUID(), "", nil},
+		{"a chat", chat.UUID(), "trash", domain.ErrNotADocument},
+		{"nothing", ident.New(), "keep", domain.ErrNotContainer},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			marked, err := es.SetUserIntent(tc.uuid, tc.intent)
+			if !errors.Is(err, tc.err) || (tc.err == nil && err != nil) {
+				t.Fatalf("SetUserIntent: %v, want %v", err, tc.err)
+			}
+			if tc.err != nil {
+				return
+			}
+			stored, err := ds.LoadByUUID(tc.uuid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			if intent := stored.Meta().UserIntent(); intent != nil {
+				got = *intent
+			}
+			if marked.UUID() != tc.uuid || got != tc.intent {
+				t.Errorf("marked %s, stored intent %q; want %s with %q", marked.UUID(), got, tc.uuid, tc.intent)
+			}
+		})
+	}
+}
+
 // containerWrites is the services.ContainerEvents a test hears container writes on, as "state"
 // for content saved and "deleted" for a container deleted, in order.
 type containerWrites struct {
@@ -2826,6 +2866,153 @@ type sessionOf struct {
 }
 
 func (s sessionOf) LoadSession() domain.Session { return s.session }
+
+// sessionHeld is a StateService holding its session in memory; anything but LoadSession and
+// UpdateSession panics.
+type sessionHeld struct {
+	services.StateService
+	mu      sync.Mutex
+	session domain.Session
+}
+
+func (s *sessionHeld) LoadSession() domain.Session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.session
+}
+
+func (s *sessionHeld) UpdateSession(edit func(*domain.Session)) (domain.Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	edit(&s.session)
+	return s.session, nil
+}
+
+// promptsListed is a PromptList of entries.
+type promptsListed []ai.PromptEntry
+
+func (p promptsListed) ListPrompts() []ai.PromptEntry { return p }
+
+// newTabEditor is an editor keeping its tabs in a sessionHeld, resolving documents through
+// NotesSource and the one node "sieve://"+testContainerUUID, a chat named Plans.
+func newTabEditor(t *testing.T) (*EditorService, *sessionHeld) {
+	t.Helper()
+	reg := newTestRegistry()
+	ds, _ := newTestDocumentService(t, reg)
+	held := &sessionHeld{}
+	es := NewEditorService(ds, held, reg, 0)
+	t.Cleanup(es.Stop)
+	uri := "sieve://" + testContainerUUID
+	es.SetNodes(NewRouter(NewNotesSource(ds, reg), &fakeSource{name: "chats", nodes: map[string]domain.NodeDescriptor{
+		uri: {URI: uri, ID: testContainerUUID, Kind: string(domain.ChatKind), Title: "Plans"},
+	}}))
+	return es, held
+}
+
+// A tab opened is named from what it shows: a document from the document, in the mode it was
+// last shown in; a prompt from the prompts listed, or for its task when none are; any other
+// container from its node. Opening it again makes the tab open active and adds none, and an id
+// that resolves to nothing opens nothing.
+func TestEditorService_OpenTabNamesTheTabFromWhatItShows(t *testing.T) {
+	es, held := newTabEditor(t)
+	buffer := newBuffer(t, es.documents)
+	if _, err := es.documents.Save(buffer); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		prompts PromptList
+		id      string
+		want    domain.Tab
+	}{
+		{"a document", nil, buffer.UUID(), domain.Tab{ID: buffer.UUID(), Kind: string(domain.KindBuffer), Mode: "wysiwyg",
+			DisplayName: buffer.Meta().DisplayName(), Status: domain.KindBuffer.FiledStatus()}},
+		{"a prompt listed", promptsListed{{ID: "prompt:file", DisplayName: "Filing"}}, "prompt:file",
+			domain.Tab{ID: "prompt:file", Kind: string(domain.TabKindPrompt), Mode: "markdown", DisplayName: "Filing", Status: "filed"}},
+		{"a prompt with no list", nil, "prompt:file",
+			domain.Tab{ID: "prompt:file", Kind: string(domain.TabKindPrompt), Mode: "markdown", DisplayName: "file Prompt", Status: "filed"}},
+		{"another container", nil, testContainerUUID, domain.Tab{ID: testContainerUUID, Kind: string(domain.ChatKind), DisplayName: "Plans"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			held.session = domain.Session{}
+			es.SetPrompts(tc.prompts)
+			for range 2 {
+				tab, err := es.OpenTab(tc.id)
+				tab.LastViewed = 0
+				if err != nil || !reflect.DeepEqual(tab, tc.want) {
+					t.Fatalf("OpenTab = %+v, %v; want %+v", tab, err, tc.want)
+				}
+			}
+			if session := held.LoadSession(); len(session.Tabs) != 1 || session.ActiveID() != tc.id {
+				t.Errorf("the session is %+v", session)
+			}
+		})
+	}
+
+	held.session = domain.Session{}
+	if tab, err := es.OpenTab("019ff000-0000-7000-8000-00000000dead"); err == nil {
+		t.Errorf("an id naming nothing opened %+v", tab)
+	}
+	if len(held.LoadSession().Tabs) != 0 {
+		t.Errorf("an id naming nothing left the session %+v", held.LoadSession())
+	}
+}
+
+// Closing tabs keeps the reader on the tab they were reading when it survives, and otherwise
+// makes the tab after the closed one active; a session left with no tab is given a new buffer,
+// active, which is the tab answered.
+func TestEditorService_CloseTabsKeepsTheActiveTabOrFillsAnEmptySession(t *testing.T) {
+	es, held := newTabEditor(t)
+	held.session = domain.Session{Tabs: []domain.Tab{{ID: "prompt:a"}, {ID: "prompt:b"}, {ID: "prompt:c"}}, ActiveIdx: 1}
+
+	if active, err := es.CloseTabs([]string{"prompt:a"}); err != nil || active.ID != "prompt:b" {
+		t.Errorf("closing a tab before the active one: %+v, %v", active, err)
+	}
+	if active, err := es.CloseTabs([]string{"prompt:b"}); err != nil || active.ID != "prompt:c" || active.LastViewed == 0 {
+		t.Errorf("closing the active tab: %+v, %v; want the next tab, stamped viewed", active, err)
+	}
+	active, err := es.CloseTabs([]string{"prompt:c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buffer, err := es.documents.LoadByUUID(active.ID)
+	if err != nil || buffer.Kind() != domain.KindBuffer {
+		t.Fatalf("the emptied session's tab is %+v: %v", active, err)
+	}
+	if session := held.LoadSession(); len(session.Tabs) != 1 || session.ActiveID() != active.ID {
+		t.Errorf("the emptied session is %+v", session)
+	}
+}
+
+// A tab moves to the position named, and a move naming no tab or position changes nothing.
+func TestEditorService_MoveTabMovesOrRefuses(t *testing.T) {
+	es, held := newTabEditor(t)
+	for _, tc := range []struct {
+		name     string
+		from, to int
+		want     []string
+		refused  bool
+	}{
+		{"to the front", 2, 0, []string{"prompt:c", "prompt:a", "prompt:b"}, false},
+		{"no such tab", 3, 0, []string{"prompt:a", "prompt:b", "prompt:c"}, true},
+		{"no such position", 0, 4, []string{"prompt:a", "prompt:b", "prompt:c"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			held.session = domain.Session{Tabs: []domain.Tab{{ID: "prompt:a"}, {ID: "prompt:b"}, {ID: "prompt:c"}}}
+			err := es.MoveTab(tc.from, tc.to)
+			if (err != nil) != tc.refused {
+				t.Errorf("MoveTab(%d, %d) = %v", tc.from, tc.to, err)
+			}
+			var got []string
+			for _, tab := range held.LoadSession().Tabs {
+				got = append(got, tab.ID)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("tabs %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
 
 // The active container is the session's active tab's, and nothing when the session has no tab or
 // there is no session.

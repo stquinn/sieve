@@ -108,20 +108,17 @@ type NotebookService interface {
 	// Notebook is notebook uuid as the Meta panel shows it. A uuid that names no notebook is
 	// ErrNoSuchPage.
 	Notebook(uuid string) (NotebookMeta, error)
-	// ExportPage is the page at index page of notebook uuid, in the §4.2 export shape. A uuid that
-	// names no notebook, or a page it does not have, is ErrNoSuchPage.
-	ExportPage(uuid string, page int) ([]byte, error)
 	// OpenOnTablet asks the tablet notebook uuid came from to open it at the page pageID names
-	// (ink.InkService.OpenNote) and answers what came of it. pageID is a page id as the note's pages
+	// (ink.InkService.OpenNote) and answers what came of it, in words naming the tablet. pageID is a page id as the note's pages
 	// list it; "", or one that does not parse or is not one of the note's pages, is sent as the nil
 	// page id, leaving the page to the tablet. The tablet must be connected now: nothing is queued for
 	// a later session. A uuid that names no notebook from a companion is ErrNoSuchNote. It may be
 	// called from any goroutine and never holds up the session.
-	OpenOnTablet(uuid, pageID string) (ink.OpenResult, error)
+	OpenOnTablet(uuid, pageID string) (Opening, error)
 	// OpenOnTabletJob is a job of SyncJobCategory, labelled as the opening of notebook uuid on its
 	// tablet, that runs OpenOnTablet(uuid, pageID) and, when it ends, calls answered once with what
 	// that returned.
-	OpenOnTabletJob(uuid, pageID string, answered func(ink.OpenResult, error)) services.JobDescriptor
+	OpenOnTabletJob(uuid, pageID string, answered func(Opening, error)) services.JobDescriptor
 	// Resync sets the log of notebook uuid aside and syncs it again from its first record. The tablet
 	// it came from must be connected now and list the note: otherwise it is ErrNotOffered and nothing
 	// changes. A uuid that names no notebook is ErrNoSuchPage.
@@ -129,10 +126,13 @@ type NotebookService interface {
 	// Deletion is whether Sieve's copy of notebook uuid may be deleted now, and what its deletion
 	// means. A uuid that names no notebook is ErrNoSuchPage.
 	Deletion(uuid string) (Deletion, error)
-	// DiaryOn is where d opens on day, in day's own zone: its Chunk for day, at the last of its pages
-	// named day's date (YYYY-MM-DD), else at its last page; the chunk alone when it has no pages. A
-	// diary with no chunks is ErrNoSuchPage.
-	DiaryOn(d Diary, day time.Time) (domain.Address, error)
+	// DiaryToday is the address where the diary of the device deviceID opens today, or for "" the
+	// diary whose newest chunk is the newest held (Status.Diary): its Chunk for today, at the last
+	// of its pages named today's date (YYYY-MM-DD), else at its last page; the chunk alone when it
+	// has no pages. No such diary, or one with no chunks, is ErrNoSuchPage.
+	DiaryToday(deviceID string) (string, error)
+	// LiveNote is the uuid of the notebook the Live view mirrors; "" when it mirrors none.
+	LiveNote() string
 	// ReconcileJob is PageLogs.ReconcileJob of the notebooks' page logs.
 	ReconcileJob() services.JobDescriptor
 

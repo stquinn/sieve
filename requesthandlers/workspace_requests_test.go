@@ -8,8 +8,6 @@ import (
 	"errors"
 	"image"
 	"image/png"
-	"io"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -17,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/gorilla/websocket"
 
 	"sieve/sieve"
@@ -30,15 +27,14 @@ import (
 )
 
 // pageDrawing is the workspace wire's harness holding a synced note of one fixed page, its page
-// images drawn over the wire, and the Ink routes served beside the wires.
+// images drawn over the wire.
 type pageDrawing struct {
-	t      *testing.T
-	wires  *httptest.Server
-	routes *httptest.Server
-	sp     *sieve.ServiceProvider
-	h      *WsHandler
-	note   string
-	jsonl  []byte
+	t     *testing.T
+	wires *httptest.Server
+	sp    *sieve.ServiceProvider
+	h     *WsHandler
+	note  string
+	jsonl []byte
 	// clock fires a waiting request's timeout when sent to.
 	clock chan time.Time
 }
@@ -68,10 +64,6 @@ func newPageDrawing(t *testing.T) *pageDrawing {
 		t.Fatal(err)
 	}
 	p.note = c.UUID()
-	r := chi.NewRouter()
-	(&InkHandler{ServiceProvider: sp}).RegisterPaths(r)
-	p.routes = httptest.NewServer(r)
-	t.Cleanup(p.routes.Close)
 	return p
 }
 
@@ -85,20 +77,10 @@ func (p *pageDrawing) key() string {
 	return key
 }
 
-// get asks the image endpoint for path below the note and returns its answer.
-func (p *pageDrawing) get(path string) (*http.Response, []byte) {
-	p.t.Helper()
-	resp, err := http.Get(p.routes.URL + "/api/ink/notes/" + path)
-	if err != nil {
-		p.t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
-	return resp, body
+// image asks the note's page images for its first page.
+func (p *pageDrawing) image() (notebook.PageImage, error) {
+	return p.sp.Notebooks.Images().Image(context.Background(), p.note, 0)
 }
-
-// image asks for the note's first page.
-func (p *pageDrawing) image() (*http.Response, []byte) { return p.get(p.note + "/pages/0/image") }
 
 // pageImages are the page images in the note's directory.
 func (p *pageDrawing) pageImages() []string {
@@ -179,21 +161,21 @@ func drawnAs(img []byte) func(protocol.InkDrawPageFrame) protocol.InkPageDrawnFr
 	}
 }
 
-// The image endpoint asks the client that connected last to draw the page, sending it the page
-// whole; the PNG it answers with is the endpoint's answer and is kept. The kept image resolves
-// through the Router to a file on disk.
+// A page image is asked of the client that connected last, which is sent the page whole; the PNG
+// it answers with is the image and is kept. The kept image resolves through the Router to a file
+// on disk.
 func TestWorkspaceRequests_TheNewestClientDrawsThePageAndItIsKept(t *testing.T) {
 	p := newPageDrawing(t)
 	img := aPNG(t)
 	p.dialDrawing(drawnAs([]byte("not this one")))
 	newest := p.dialDrawing(drawnAs(img))
 
-	resp, body := p.image()
-	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/png" || !bytes.Equal(body, img) {
-		t.Fatalf("%d %s: %q", resp.StatusCode, resp.Header.Get("Content-Type"), body)
+	drawn, err := p.image()
+	if err != nil || !bytes.Equal(drawn.Asset.Body(), img) {
+		t.Fatalf("Image: %v, %q", err, drawn.Asset.Body())
 	}
-	if got := resp.Header.Get(protocol.InkPageKeyHeader); got != p.key() {
-		t.Errorf("key header %q, want %q", got, p.key())
+	if drawn.Key != p.key() {
+		t.Errorf("key %q, want %q", drawn.Key, p.key())
 	}
 	asked := newest.request(t)
 	if asked.CorrelationID == "" || asked.Container != p.note || asked.PageID != inkPage1.String() || asked.PageKey != p.key() ||
@@ -265,43 +247,43 @@ func TestWorkspaceRequests_AsksTheNewestConnectionAndHearsOnlyIt(t *testing.T) {
 	}
 }
 
-// A page nobody draws is an error the endpoint names, and nothing is kept: with no client the
-// answer comes at once, a client that stays silent or leaves runs the request out, and a client
-// that could not draw says why.
+// A page nobody draws is an error, and nothing is kept: with no client the answer comes at once,
+// a client that stays silent or leaves runs the request out, and a client that could not draw
+// says why.
 func TestWorkspaceRequests_APageNobodyDrawsIsAnError(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		client func(p *pageDrawing)
-		status int
+		is     error
 		says   string
 	}{
-		{"no client connected", func(*pageDrawing) {}, http.StatusServiceUnavailable, "no window"},
+		{"no client connected", func(*pageDrawing) {}, notebook.ErrNoDrawer, ErrNoWorkspaceClient.Error()},
 		{"a client that stays silent", func(p *pageDrawing) {
 			c := p.dialDrawing(nil)
 			go func() {
 				<-c.asked
 				p.clock <- time.Now()
 			}()
-		}, http.StatusGatewayTimeout, ErrNoWorkspaceAnswer.Error()},
+		}, ErrNoWorkspaceAnswer, ErrNoWorkspaceAnswer.Error()},
 		{"a client that leaves unanswered", func(p *pageDrawing) {
 			c := p.dialDrawing(nil)
 			go func() {
 				<-c.asked
 				c.conn.Close()
 			}()
-		}, http.StatusGatewayTimeout, ErrNoWorkspaceAnswer.Error()},
+		}, ErrNoWorkspaceAnswer, ErrNoWorkspaceAnswer.Error()},
 		{"a client that could not draw", func(p *pageDrawing) {
 			p.dialDrawing(func(protocol.InkDrawPageFrame) protocol.InkPageDrawnFrame {
 				return protocol.InkPageDrawnFrame{Error: "no 2d canvas context"}
 			})
-		}, http.StatusInternalServerError, "no 2d canvas context"},
+		}, nil, "no 2d canvas context"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newPageDrawing(t)
 			tc.client(p)
-			resp, body := p.image()
-			if resp.StatusCode != tc.status || !strings.Contains(string(body), tc.says) {
-				t.Errorf("%d %s, want %d saying %q", resp.StatusCode, body, tc.status, tc.says)
+			_, err := p.image()
+			if err == nil || (tc.is != nil && !errors.Is(err, tc.is)) || !strings.Contains(err.Error(), tc.says) {
+				t.Errorf("Image: %v, want %v saying %q", err, tc.is, tc.says)
 			}
 			if kept := p.pageImages(); len(kept) != 0 {
 				t.Errorf("kept %v", kept)
@@ -316,18 +298,21 @@ func TestWorkspaceRequests_APageNobodyDrawsIsAnError(t *testing.T) {
 	})
 }
 
-// A page the note does not have is 404, and asks no client anything.
-func TestInkPageImage_AnUnknownPageIs404(t *testing.T) {
+// A page the note does not have is ErrNoSuchPage, and asks no client anything.
+func TestInkPageImage_AnUnknownPageIsNoSuchPage(t *testing.T) {
 	p := newPageDrawing(t)
 	client := newRecordedConn()
 	p.h.broadcast.join(client.wsConn)
-	for _, path := range []string{
-		"0199aaaa-0000-7000-8000-000000000000/pages/0/image",
-		p.note + "/pages/1/image",
-		p.note + "/pages/first/image",
+	for _, tc := range []struct {
+		uuid string
+		page int
+	}{
+		{"0199aaaa-0000-7000-8000-000000000000", 0},
+		{p.note, 1},
+		{p.note, -1},
 	} {
-		if resp, body := p.get(path); resp.StatusCode != http.StatusNotFound {
-			t.Errorf("%s: %d %s", path, resp.StatusCode, body)
+		if _, err := p.sp.Notebooks.Images().Image(context.Background(), tc.uuid, tc.page); !errors.Is(err, notebook.ErrNoSuchPage) {
+			t.Errorf("%s page %d: %v", tc.uuid, tc.page, err)
 		}
 	}
 	if asked := client.heard(); len(asked) != 0 {

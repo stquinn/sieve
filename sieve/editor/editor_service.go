@@ -75,6 +75,7 @@ type EditorService struct {
 	notebooks  notebook.NotebookService // nil leaves notebooks unopenable
 	containers *services.Containers     // nil leaves every container unopenable and, when not open, unread
 	nodes      domain.NodeResolver      // nil leaves every other node unopenable
+	prompts    PromptList               // what a prompt tab is named from; nil names it for its task
 	codec      *block.DocumentCodec
 	registry   *block.Registry // the processors of the library, through which every block is read
 	services   block.BlockServices
@@ -1170,6 +1171,23 @@ func (es *EditorService) Delete(uuid string) error {
 	}
 	es.forget(uuid)
 	return nil
+}
+
+// SetUserIntent declares intent, "keep" or "trash", for container uuid; ""
+// clears it. Only a document carries an intent, so the document's service
+// writes it (services.DocumentService.SetUserIntent) and announces the change;
+// any other container is domain.ErrNotADocument and a uuid naming no container
+// domain.ErrNotContainer, either writing nothing. It returns the container as
+// stored afterwards.
+func (es *EditorService) SetUserIntent(uuid, intent string) (domain.Container, error) {
+	container, err := es.stored(uuid)
+	if err != nil {
+		return nil, err
+	}
+	if !container.Kind().IsDocument() {
+		return nil, fmt.Errorf("%w: %s is a %s", domain.ErrNotADocument, uuid, container.Kind())
+	}
+	return es.documents.SetUserIntent(uuid, intent)
 }
 
 // UpdateMarkdown stores the latest full markdown from TipTap and resets the debounce.

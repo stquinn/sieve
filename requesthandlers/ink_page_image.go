@@ -6,14 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"strconv"
 
 	"sieve/logger"
 	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
-
-	"github.com/go-chi/chi/v5"
 )
 
 // InkPageDrawer is notebook.PageDrawer over the workspace wire: the workspace client asked draws the
@@ -65,39 +61,4 @@ func (h *WsHandler) handleInkPageDrawn(f inboundFrame) {
 	if !h.broadcast.requests.answer(f.conn, msg.CorrelationID, msg) {
 		logger.Warn("ws: a drawn page nothing is waiting for", "correlationId", msg.CorrelationID)
 	}
-}
-
-// handleImage serves a synced note's page as a PNG, drawing it when no image of the page as it
-// stands is kept.
-func (h *InkHandler) handleImage(w http.ResponseWriter, r *http.Request) {
-	if h.ServiceProvider.Notebooks == nil {
-		http.Error(w, "ink unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	images := h.ServiceProvider.Notebooks.Images()
-	page, err := strconv.Atoi(chi.URLParam(r, "page"))
-	if err != nil {
-		http.Error(w, "a page is its index", http.StatusNotFound)
-		return
-	}
-	img, err := images.Image(r.Context(), chi.URLParam(r, "uuid"), page)
-	switch {
-	case errors.Is(err, notebook.ErrNoSuchPage):
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
-	case errors.Is(err, notebook.ErrNoDrawer):
-		http.Error(w, "no window is open to draw the page", http.StatusServiceUnavailable)
-		return
-	case errors.Is(err, ErrNoWorkspaceAnswer):
-		http.Error(w, err.Error(), http.StatusGatewayTimeout)
-		return
-	case err != nil:
-		logger.Error("ink: drawing a page image", "err", err.Error())
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set(protocol.InkPageKeyHeader, img.Key)
-	_, _ = w.Write(img.Asset.Body())
 }

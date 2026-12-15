@@ -202,14 +202,7 @@
   <div class="flex items-center gap-[0.6rem] px-[0.9rem] py-[0.6rem]">
     <button type="button" data-meta-name-now
       class="bg-tn-bg-alt border border-solid border-tn-border-2 text-tn-text text-[13px] px-[0.6rem] py-[0.25rem] rounded-[4px] cursor-pointer hover:bg-tn-blue hover:border-tn-blue hover:text-white transition-colors"
-      {{if .NameNow.URL}}
-      hx-post="{{.NameNow.URL}}"
-      hx-target="this"
-      hx-swap="none"
-      hx-on::after-request="this.nextElementSibling.textContent = event.detail.successful ? 'Naming…' : (event.detail.xhr.responseText || '{{.NameNow.Failure}}')"
-      {{else}}
-      data-action="name-now" data-uuid="{{.UUID}}" data-failure="{{.NameNow.Failure}}"
-      {{end}}>{{.NameNow.Label}}</button>
+      data-action="name-now" data-uuid="{{.UUID}}" data-failure="{{.NameNow.Failure}}">{{.NameNow.Label}}</button>
     <span class="text-[12px] text-tn-text-dim" data-meta-name-now-status data-action-status role="status"></span>
     {{if .RenameType}}
     <button type="button" data-meta-rename

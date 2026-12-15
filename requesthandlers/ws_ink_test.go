@@ -18,7 +18,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/gorilla/websocket"
 
-	"sieve/ident"
 	"sieve/sieve"
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
@@ -966,8 +965,8 @@ func TestInkStream_APageWrittenOnSinceIsTranscribedAgainWhenViewed(t *testing.T)
 	})
 }
 
-// An ink-open-on-tablet carries the page to the tablet, and the open-on-tablet route the note
-// alone, and each is answered with what came of it: the tablet going live on the note, its refusal
+// An ink-open-on-tablet carries the page to the tablet, and NotebookService.OpenOnTablet with no
+// page the note alone, and each is answered with what came of it: the tablet going live on the note, its refusal
 // and reason, a tablet connected that the note did not come from, or none connected. Each case's
 // service is over the store the note was synced into, its radio reaching the tablet as the case's
 // identity.
@@ -1026,17 +1025,15 @@ func TestInkStream_OpenOnTabletAnswersWithWhatCameOfIt(t *testing.T) {
 					t.Errorf("the tablet was asked for %+v, want %+v", got, asks)
 				}
 
-				status, body := newInkRoutes(t, rig.sp).serve(http.MethodPost, "/api/ink/notes/"+uuid+"/open-on-tablet")
-				var answer protocol.InkOpenOnTabletResponse
-				if err := json.Unmarshal([]byte(body), &answer); status != http.StatusOK || err != nil || answer.Outcome != c.outcome ||
-					answer.Reason != c.reason || !strings.Contains(answer.Message, c.message) {
-					t.Errorf("the route answered %d %s, want %s %q saying %q", status, body, c.outcome, c.reason, c.message)
+				answer, err := rig.sp.Notebooks.OpenOnTablet(uuid, "")
+				if err != nil || inkOpening(answer).word() != c.outcome || answer.Reason != c.reason || !strings.Contains(answer.Message, c.message) {
+					t.Errorf("OpenOnTablet answered %+v, %v, want %s %q saying %q", answer, err, c.outcome, c.reason, c.message)
 				}
 				for i := range asks {
 					asks[i].Page = link.ID{}
 				}
 				if got := asked(); !slices.Equal(got, asks) {
-					t.Errorf("the route asked the tablet for %+v, want %+v", got, asks)
+					t.Errorf("OpenOnTablet asked the tablet for %+v, want %+v", got, asks)
 				}
 			})
 		})
@@ -1084,7 +1081,7 @@ func TestInkStream_OpenOnTabletOfASilentTabletEndsAsNoAnswer(t *testing.T) {
 }
 
 // An ink-open-on-tablet of a container holding no Digital Note is answered with an error and no
-// outcome, and the route answers it 404.
+// outcome, and NotebookService.OpenOnTablet refuses it.
 func TestInkStream_OpenOnTabletRefusesWhatIsNoNote(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rig := newInkStreamRig(t, inkLog())
@@ -1098,8 +1095,8 @@ func TestInkStream_OpenOnTabletRefusesWhatIsNoNote(t *testing.T) {
 		if answer, _ := got[0].(protocol.InkOpenOnTabletResultFrame); len(got) != 1 || answer.Error == "" || answer.Outcome != "" || answer.OpID != "op-open" {
 			t.Errorf("a document answered %v", got)
 		}
-		if status, body := newInkRoutes(t, rig.sp).serve(http.MethodPost, "/api/ink/notes/"+doc+"/open-on-tablet"); status != http.StatusNotFound {
-			t.Errorf("the route answered a document %d %s", status, body)
+		if answer, err := rig.sp.Notebooks.OpenOnTablet(doc, ""); err == nil {
+			t.Errorf("OpenOnTablet answered a document %+v", answer)
 		}
 	})
 }
@@ -1126,7 +1123,6 @@ func TestWS_Ink_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := chi.NewRouter()
-	(&NoteHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&TabHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&InkHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
 	views := httptest.NewServer(r)
@@ -1139,19 +1135,7 @@ func TestWS_Ink_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 		}
 		return body
 	}
-	open := func() domain.Tab {
-		t.Helper()
-		if status, body := do(t, http.MethodPost, views.URL+"/api/container/open/"+note, "", ""); status != http.StatusOK {
-			t.Fatalf("open: %d %s", status, body)
-		}
-		for _, tab := range w.sp.State.LoadSession().Tabs {
-			if tab.ID == note {
-				return tab
-			}
-		}
-		t.Fatal("no tab of the note")
-		return domain.Tab{}
-	}
+	open := func() domain.Tab { return openTab(t, w.sp, note) }
 	if tab := open(); tab.DisplayName != "Ideas" {
 		t.Errorf("an unnamed note's tab is %q", tab.DisplayName)
 	}
@@ -1235,75 +1219,64 @@ func (d *countingDescriber) count() int {
 	return d.calls
 }
 
-// A note is named on demand through its socket's ink-describe and through its describe route:
-// each answers once the naming is submitted, and with why not, in words, when it cannot be named,
-// submitting nothing. A container that is not a note is refused by both. Which refusal names which
-// cause is the namer's.
-func TestInkStream_DescribeNamesANoteOnDemandThroughItsSocketAndItsRoute(t *testing.T) {
-	for _, door := range []string{"socket", "route"} {
-		for _, tc := range []struct {
-			name     string
-			tier     domain.Tier
-			document bool
-			// says is what the refusal says through each door, the route's status first; nil when the
-			// naming is submitted.
-			says map[string]string
-		}{
-			{"no AI", domain.TierDumb, false, map[string]string{"socket": "No AI is configured", "route": "409 No AI is configured"}},
-			{"named", domain.TierSmart, false, nil},
-			{"not a note", domain.TierSmart, true, map[string]string{"socket": "not a notebook", "route": "404 "}},
-		} {
-			t.Run(door+"/"+tc.name, func(t *testing.T) {
-				synctest.Test(t, func(t *testing.T) {
-					records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
-					describer := &countingDescriber{tier: tc.tier}
-					engine := services.NewJobEngine(nil, 1, nil)
-					t.Cleanup(engine.Stop)
-					rig := newInkStreamRig(t, records, naming(describer, engine, pngDrawer{}))
-					rig.session(records)
-					uuid := rig.container()
-					if tc.document {
-						uuid = rig.newDocument()
-					}
-					namer := rig.sp.Notebooks.Namer()
+// A note is named on demand through its socket's ink-describe: it answers once the naming is
+// submitted, and with why not, in words, when it cannot be named, submitting nothing. A container
+// that is not a note is refused. Which refusal names which cause is the namer's.
+func TestInkStream_DescribeNamesANoteOnDemandThroughItsSocket(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		tier     domain.Tier
+		document bool
+		// says is what the refusal says; "" when the naming is submitted.
+		says string
+	}{
+		{"no AI", domain.TierDumb, false, "No AI is configured"},
+		{"named", domain.TierSmart, false, ""},
+		{"not a note", domain.TierSmart, true, "not a notebook"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
+				describer := &countingDescriber{tier: tc.tier}
+				engine := services.NewJobEngine(nil, 1, nil)
+				t.Cleanup(engine.Stop)
+				rig := newInkStreamRig(t, records, naming(describer, engine, pngDrawer{}))
+				rig.session(records)
+				uuid := rig.container()
+				if tc.document {
+					uuid = rig.newDocument()
+				}
 
-					refusal := ""
-					if door == "socket" {
-						var got []interface{}
-						rig.stream.describe(namer, uuid, protocol.InkDescribeFrame{Type: protocol.TypeInkDescribe, OpID: "op-describe"},
-							func(frame interface{}) { got = append(got, frame) })
-						synctest.Wait()
-						answer, _ := got[0].(protocol.InkDescribeResultFrame)
-						if len(got) != 1 || answer.OpID != "op-describe" {
-							t.Errorf("answered %v", got)
-						}
-						refusal = answer.Error
-					} else if status, body := newInkRoutes(t, rig.sp).serve(http.MethodPost, "/api/ink/notes/"+uuid+"/describe"); status != http.StatusNoContent {
-						refusal = fmt.Sprintf("%d %s", status, strings.TrimSpace(body))
-					}
-					synctest.Wait()
+				var got []interface{}
+				rig.stream.describe(rig.sp.Notebooks.Namer(), uuid, protocol.InkDescribeFrame{Type: protocol.TypeInkDescribe, OpID: "op-describe"},
+					func(frame interface{}) { got = append(got, frame) })
+				synctest.Wait()
+				answer, _ := got[0].(protocol.InkDescribeResultFrame)
+				if len(got) != 1 || answer.OpID != "op-describe" {
+					t.Errorf("answered %v", got)
+				}
+				synctest.Wait()
 
-					if says := tc.says[door]; says != "" {
-						if door == "route" && !strings.HasPrefix(refusal, says) || door == "socket" && !strings.Contains(refusal, says) {
-							t.Errorf("refused %q, want it to say %q", refusal, says)
-						}
-						if got := describer.count(); got != 0 {
-							t.Errorf("described %d times", got)
-						}
-						return
+				if tc.says != "" {
+					if !strings.Contains(answer.Error, tc.says) {
+						t.Errorf("refused %q, want it to say %q", answer.Error, tc.says)
 					}
-					if refusal != "" {
-						t.Fatalf("refused: %s", refusal)
+					if got := describer.count(); got != 0 {
+						t.Errorf("described %d times", got)
 					}
-					if got := describer.count(); got != 1 {
-						t.Errorf("described %d times, want once", got)
-					}
-					if notes := rig.sp.Notebooks.Status().Notes; len(notes) != 1 || notes[0].Name != "Kitchen extension planning" {
-						t.Errorf("notes %+v, want the note named", notes)
-					}
-				})
+					return
+				}
+				if answer.Error != "" {
+					t.Fatalf("refused: %s", answer.Error)
+				}
+				if got := describer.count(); got != 1 {
+					t.Errorf("described %d times, want once", got)
+				}
+				if notes := rig.sp.Notebooks.Status().Notes; len(notes) != 1 || notes[0].Name != "Kitchen extension planning" {
+					t.Errorf("notes %+v, want the note named", notes)
+				}
 			})
-		}
+		})
 	}
 }
 
@@ -1339,72 +1312,6 @@ func TestInkStream_DescribeAnswersWhenItsJobEnds(t *testing.T) {
 		synctest.Wait()
 		if want := protocol.NewInkDescribeResultFrame("op-describe"); len(got) != 1 || got[0] != want {
 			t.Errorf("once the asking ended: answered %v, want %+v", got, want)
-		}
-	})
-}
-
-// POST /api/ink/notes/{uuid}/resync syncs a note again while its tablet is connected and lists it,
-// and otherwise answers why not: no tablet 409, a container that is no Digital Note 404, ink
-// unavailable 503.
-func TestInkResync_SyncsANoteAgainOrSaysWhyNot(t *testing.T) {
-	t.Run("ink unavailable", func(t *testing.T) {
-		status, body := newInkRoutes(t, &sieve.ServiceProvider{}).serve(http.MethodPost, "/api/ink/notes/"+ident.New()+"/resync")
-		if status != http.StatusServiceUnavailable || strings.TrimSpace(body) == "" {
-			t.Fatalf("answered %d %q, want %d", status, body, http.StatusServiceUnavailable)
-		}
-	})
-	for _, c := range []struct {
-		name      string
-		note      bool
-		connected bool
-		status    int
-	}{
-		{"no tablet", true, false, http.StatusConflict},
-		{"no such notebook", false, true, http.StatusNotFound},
-		{"resynced", true, true, http.StatusNoContent},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
-				rig := newInkStreamRig(t, records)
-				rig.session(records)
-				uuid := ident.New()
-				if c.note {
-					uuid = rig.container()
-				}
-				if c.connected {
-					rig.start()
-					rig.settled("connected", func(st notebook.Status) bool { return st.Link.Phase == ink.LinkConnected })
-				}
-				status, body := newInkRoutes(t, rig.sp).serve(http.MethodPost, "/api/ink/notes/"+uuid+"/resync")
-				if status != c.status || (status != http.StatusNoContent && strings.TrimSpace(body) == "") {
-					t.Fatalf("answered %d %q, want %d", status, body, c.status)
-				}
-				if status == http.StatusNoContent {
-					rig.settled("synced again", func(st notebook.Status) bool {
-						return len(st.Notes) == 1 && st.Notes[0].Seq == uint32(len(records))
-					})
-				}
-			})
-		})
-	}
-}
-
-// GET /api/ink/live/note answers the note the Live view mirrors.
-func TestInkLiveNote_AnswersTheNoteTheLiveViewMirrors(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
-		rig := newInkStreamRig(t, records)
-		rig.session(records)
-		uuid := rig.container()
-		rig.companion.Live = true
-		rig.start()
-		rig.settled("mirrored", func(notebook.Status) bool {
-			mirrored, _ := rig.sp.Notebooks.LiveView().Mirrors()
-			return mirrored == uuid
-		})
-		if status, body := newInkRoutes(t, rig.sp).serve(http.MethodGet, "/api/ink/live/note"); status != http.StatusOK || body != `{"note":"`+uuid+`"}`+"\n" {
-			t.Errorf("the Live view's note is answered %d %s", status, body)
 		}
 	})
 }
@@ -1445,9 +1352,7 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 			return label + `</span>
   <span class="text-tn-text text-base break-words flex-1">` + value + `</span>`
 		}
-		button := `hx-post="/api/ink/notes/` + note + `/describe"
-      hx-target="this"
-      hx-swap="none"`
+		button := `data-action="name-now" data-uuid="` + note + `" data-failure="Could not name this notebook"`
 		refresh := metaRefresh(note)
 		unnamed := panel(note, "history")
 		for _, want := range []string{row("Name", "Ideas"), row("Keywords", "—"), row("Categories", "—"), row("Pages", "1"),
@@ -1840,12 +1745,7 @@ func TestWS_Ink_NoPathOfALiveTabAsksTheStoreForIt(t *testing.T) {
 			t.Fatalf("GET %s: %d %s", path, status, body)
 		}
 	}
-	open := func(uuid string) {
-		t.Helper()
-		if status, body := do(t, http.MethodPost, views.URL+"/api/container/open/"+uuid, "", ""); status != http.StatusOK {
-			t.Fatalf("open %s: %d %s", uuid, status, body)
-		}
-	}
+	open := func(uuid string) { openTab(t, w.sp, uuid) }
 
 	for i := 0; i < 3; i++ {
 		open(view)

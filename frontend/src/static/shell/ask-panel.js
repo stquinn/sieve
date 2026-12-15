@@ -252,12 +252,14 @@ export class AskPanel {
   }
 
   /** Dismisses the panel. "View Ask panel on/off" and "pin" are ONE persisted
-   *  boolean, so when pinned ON, ✕ untoggles it through the same endpoint the View
-   *  menu uses; a transient ambient open just hands focus back and hides. A panel
-   *  pinned for a container is not dismissed: it hands focus back and stays. */
+   *  boolean, so when pinned ON, ✕ untoggles it through the bound session's
+   *  TogglePanel, as the View menu does; a transient ambient open just hands
+   *  focus back and hides. A panel pinned for a container is not dismissed: it
+   *  hands focus back and stays. */
   #dismiss() {
-    if (this.#pinned && !this.#pinnedFor && window.htmx) {
-      window.htmx.ajax('POST', '/api/session/toggle/askpanel', { swap: 'none' })
+    if (this.#pinned && !this.#pinnedFor && this.#ws) {
+      this.#ws.session.TogglePanel('askpanel')
+        .catch((/** @type {unknown} */ err) => console.warn('[ask-panel] the panel could not be unpinned', err))
     }
     this.close()
   }
