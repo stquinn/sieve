@@ -45,11 +45,15 @@ import { AssetPlacement } from './asset-placement.js'
 import { WorkspaceToolbar } from './workspace-toolbar.js'
 import { TabLabels } from './tab-labels.js'
 import { ContainerActions } from './container-actions.js'
+import { RunningJobs } from './running-jobs.js'
 
 /** A document: a block tree that also projects itself as text. */
 const DOCUMENT_MOUNTING = Object.freeze({ lens: NoteEditor, provider: BlockProviderAdapter, channel: true, document: true })
 
 export class SieveWorkspace {
+  /** How long the last save is given to land before the app is asked to quit. */
+  static QUIT_SETTLE_MS = 300
+
   /** How each container kind is mounted: one line per kind with a lens of its
    *  own, and every other block kind read-only in the fallback lens. */
   static #LENSES = new LensTable(Object.freeze({
@@ -199,10 +203,7 @@ export class SieveWorkspace {
 
   get documentService() { return this.#documentService }
 
-  /** @returns {import('./service-context.js').AppBindings} the App service, for the page's scripts that are not modules */
-  get app() { return this.#services.app }
-
-  /** @returns {import('./desktop-bridge.js').DesktopBridge} the desktop app's events, for the page's scripts that are not modules */
+  /** @returns {import('./service-context.js').DesktopBindings} the bound desktop, for the page's scripts that are not modules */
   get desktop() { return this.#services.desktop }
 
   get workspaceService() { return this.#workspaceService }
@@ -346,7 +347,7 @@ export class SieveWorkspace {
   async openFile(uri) {
     if (!uri) return false
     try {
-      await this.#services.app.OpenAsset(uri)
+      await this.#services.desktop.OpenAsset(uri)
       return true
     } catch (err) {
       console.warn('[workspace] file opens nothing:', uri, err)
@@ -363,7 +364,7 @@ export class SieveWorkspace {
   async revealFile(uri) {
     if (!uri) return false
     try {
-      await this.#services.app.RevealAsset(uri)
+      await this.#services.desktop.RevealAsset(uri)
       return true
     } catch (err) {
       console.warn('[workspace] file reveals nothing:', uri, err)
@@ -379,7 +380,7 @@ export class SieveWorkspace {
   async exportFile(uri) {
     if (!uri) return false
     try {
-      await this.#services.app.ExportAsset(uri)
+      await this.#services.desktop.ExportAsset(uri)
       return true
     } catch (err) {
       console.warn('[workspace] file exports nothing:', uri, err)
@@ -826,7 +827,7 @@ export class SieveWorkspace {
     } else if (event.type === SurfaceIntent.OPEN_FILE) {
       if (event.uri) this.openFile(event.uri)
     } else if (event.type === SurfaceIntent.OPEN_URL) {
-      if (event.uri) this.#services.desktop.openURL(event.uri)
+      if (event.uri) this.#services.desktop.OpenURL(event.uri)
     } else if (event.type === SurfaceIntent.QUOTE) {
       const tab = this.#activeTab
       if (tab) this.#askPanel?.insertQuote(tab.uuid, event.blockId || '', event.text || '')
@@ -843,6 +844,35 @@ export class SieveWorkspace {
       console.error('[editor] mode toggle failed; staying in ' + event.mode, event.error)
       window.alert('Mode switch failed — staying in ' + event.mode + ' mode.')
     }
+  }
+
+  /**
+   * Ends the app as its window closes: the desktop is told first that this page
+   * owns the shutdown, the active editor's edits are saved, the AI jobs running
+   * now are waited for, and then the desktop is asked to quit.
+   * @returns {Promise<void>}
+   */
+  async #close() {
+    this.#services.desktop.ClosingAck()
+    this.flushSave()
+    await new RunningJobs(document).ended('Closing...', 'Waiting for AI background tasks to finish')
+    await new Promise((resolve) => setTimeout(resolve, SieveWorkspace.QUIT_SETTLE_MS))
+    this.#services.desktop.Quit()
+  }
+
+  /**
+   * Files container `uuid`, the active tab's when none is given, by `verb` once
+   * the active editor's save has LANDED: filing reads what is on disk, and the
+   * verb rides the workspace wire, which is not ordered with the save's.
+   * Nothing is filed when there is no container.
+   * @param {'file'|'metadata'|'keep-and-file'} verb @param {string} [uuid]
+   * @returns {Promise<void>}
+   */
+  fileContainer(verb, uuid) {
+    return this.saveAndSettle().then(() => {
+      const id = uuid || this.#activeTab?.uuid
+      if (id) this.#commandService.dispatchFiling(verb, id)
+    })
   }
 
   /** @returns {Promise<any>} */
@@ -915,8 +945,10 @@ export class SieveWorkspace {
 
     // A file dropped on the page is told by the desktop app, not by the DOM:
     // the active editor places it where it landed.
-    this.#services.desktop.onFilesDropped((at) => { this.activeBlockEditor()?.placeFileDrop(at.x, at.y) })
+    this.#services.events.onFilesDropped((at) => { this.activeBlockEditor()?.placeFileDrop(at.x, at.y) })
     this.#nativeFileDrops = true
+
+    this.#services.events.onClosing(() => { this.#close() })
 
     // Capture phase is load-bearing: it must win before link handlers.
     document.addEventListener('click', (e) => {
@@ -925,7 +957,7 @@ export class SieveWorkspace {
         if (a && a.href && a.href.match(/^https?:\/\//)) {
           e.preventDefault()
           e.stopPropagation()
-          this.#services.desktop.openURL(a.href)
+          this.#services.desktop.OpenURL(a.href)
         }
       }
     }, true)
@@ -980,6 +1012,9 @@ export class SieveWorkspace {
 
   findPrev() { this.#findDialog?.prev() }
 
+  /** Puts the caret in the Library search, the sidebar's. */
+  findInNotes() { this.#sidebarView?.focusSearch() }
+
   /** @param {string} [url] optional href prefill */
   openWebClipDialog(url) { this.#insertDialogs?.openWebClip(url) }
 
@@ -993,7 +1028,7 @@ export class SieveWorkspace {
    * typed.
    *
    * The menu that asks for it is native, so the copy goes through the desktop
-   * app's clipboard (DesktopBridge.copyText). A tab whose kind is mounted as no
+   * app's clipboard (the bound desktop's CopyText). A tab whose kind is mounted as no
    * document has nothing to export, and nothing is asked or shown.
    * @param {'markdown'|'confluence'|'confluence-cloud'} format the export format word Go renders
    * @returns {Promise<void>}
@@ -1006,7 +1041,7 @@ export class SieveWorkspace {
       .then(() => mount.exportAs(format))
       .then((text) => {
         if (text == null) return
-        return this.#services.desktop.copyText(text)
+        return this.#services.desktop.CopyText(text)
       })
       .catch((err) => { console.warn(`export (${format}) copy failed`, err) })
   }

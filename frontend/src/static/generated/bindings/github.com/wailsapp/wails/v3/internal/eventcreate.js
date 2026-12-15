@@ -13,10 +13,12 @@ import * as main$0 from "../../../../../sieve/models.js";
 function configure() {
     Object.freeze(Object.assign($Create.Events, {
         "app:files-dropped": $$createType0,
+        "menu:command": $$createType1,
     }));
 }
 
 // Private type creation functions
 const $$createType0 = main$0.FileDrop.createFrom;
+const $$createType1 = main$0.MenuCommand.createFrom;
 
 configure();

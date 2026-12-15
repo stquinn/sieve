@@ -328,5 +328,5 @@ func (r *Registry) ContainerChanges() []domain.ContainerChange {
 // owns the vocabulary: a client resyncing after a reconnect walks exactly this,
 // and a topic missing from it is a view that silently never refreshes.
 func (r *Registry) Topics() []Topic {
-	return []Topic{TopicSession, TopicPrompts, TopicLibrary, TopicFolders, TopicAssets, TopicInk}
+	return []Topic{TopicSession, TopicPrompts, TopicSettings, TopicLibrary, TopicFolders, TopicAssets, TopicInk}
 }

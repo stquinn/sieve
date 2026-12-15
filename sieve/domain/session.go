@@ -226,6 +226,34 @@ func (s *Session) CloseTabs(ids []string) []string {
 	return filed
 }
 
+// Panel is a part of the workspace the session shows or hides.
+type Panel string
+
+const (
+	PanelSidebar     Panel = "sidebar"
+	PanelMeta        Panel = "meta"
+	PanelPrompts     Panel = "prompts"
+	PanelToolbar     Panel = "toolbar"
+	PanelLineNumbers Panel = "linenumbers"
+	PanelAskPanel    Panel = "askpanel"
+)
+
+// TogglePanel shows p when the session hides it and hides it when it shows
+// it. A Panel that is none of the six changes nothing.
+func (s *Session) TogglePanel(p Panel) {
+	shown := map[Panel]*bool{
+		PanelSidebar:     &s.ShowSidebar,
+		PanelMeta:        &s.ShowMeta,
+		PanelPrompts:     &s.ShowPrompts,
+		PanelToolbar:     &s.ShowToolbar,
+		PanelLineNumbers: &s.ShowLineNumbers,
+		PanelAskPanel:    &s.ShowAskPanel,
+	}[p]
+	if shown != nil {
+		*shown = !*shown
+	}
+}
+
 // SetFolderOpen records a folder as expanded or collapsed in the tree. It
 // answers the caller's intent rather than flipping what it finds, so two
 // clients disagreeing about a folder converge instead of alternating, and a

@@ -48,7 +48,6 @@ func (reg Registry) Mount(r chi.Router) {
 		&ContextMenuHandler{
 			ServiceProvider:    sp,
 			Tmpl:               tmpl,
-			EmitSessionChanged: broadcast.invalidator(protocol.TopicSession),
 			EmitFoldersChanged: broadcast.invalidator(protocol.TopicFolders),
 			EmitPromptsChanged: broadcast.invalidator(protocol.TopicPrompts),
 		},
@@ -63,26 +62,13 @@ func (reg Registry) Mount(r chi.Router) {
 			EmitPromptsChanged: broadcast.invalidator(protocol.TopicPrompts),
 		},
 		&SettingsHandler{ServiceProvider: sp, Tmpl: tmpl},
-		&InkHandler{
-			ServiceProvider:    sp,
-			Tmpl:               tmpl,
-			EmitSessionChanged: broadcast.invalidator(protocol.TopicSession),
-		},
+		&InkHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&HelpHandler{Tmpl: tmpl, Version: reg.Version, Credits: reg.Credits},
 		&SearchHandler{ServiceProvider: sp, Tmpl: tmpl},
 		NewAssetHandler(sp, reg.Themes),
 		&PromptsHandler{ServiceProvider: sp, Tmpl: tmpl},
-		&SessionHandler{
-			ServiceProvider:    sp,
-			Tmpl:               tmpl,
-			EmitPromptsChanged: broadcast.invalidator(protocol.TopicPrompts),
-			EmitSessionChanged: broadcast.invalidator(protocol.TopicSession),
-		},
-		&NoteHandler{
-			ServiceProvider:    sp,
-			Tmpl:               tmpl,
-			EmitSessionChanged: broadcast.invalidator(protocol.TopicSession),
-		},
+		&SessionHandler{ServiceProvider: sp, Tmpl: tmpl},
+		&NoteHandler{ServiceProvider: sp, Tmpl: tmpl},
 		NewWsHandler(sp, broadcast, reg.WSToken),
 		&LibraryHandler{
 			Tmpl:            tmpl,

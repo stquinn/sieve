@@ -18,7 +18,7 @@ func newSmartTestService(t *testing.T, cap *captureRunner) *AIService {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	state, err := services.NewStateService(fs, "", nil)
+	state, err := services.NewStateService(fs, "", nil, nil)
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}

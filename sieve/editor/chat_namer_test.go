@@ -107,7 +107,7 @@ func newChatNamerRig(t *testing.T, exchanges ...domain.SieveBlock) *chatNamerRig
 // newNamer is a namer over the rig, started and naming the editor's chats, as a Sieve starting
 // again builds it.
 func (rig *chatNamerRig) newNamer() *ChatNamer {
-	state, err := services.NewStateService(rig.st, "", nil)
+	state, err := services.NewStateService(rig.st, "", nil, nil)
 	if err != nil {
 		rig.t.Fatal(err)
 	}

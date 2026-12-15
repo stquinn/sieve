@@ -38,7 +38,7 @@ import (
 // test can watch the push a real client would receive.
 func newItemServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 	t.Helper()
-	srv, sp, _ := newItemServerCountingSession(t)
+	srv, sp, _ := newItemServerCountingJobs(t)
 	return srv, sp
 }
 
@@ -58,22 +58,13 @@ func drainAIJobs(t *testing.T, engine *services.JobEngine) {
 	}
 }
 
-// newItemServerCountingSession is newItemServer that also reports how many
-// times the session handler broadcast a session change.
-func newItemServerCountingSession(t *testing.T) (*httptest.Server, *sieve.ServiceProvider, *int) {
-	t.Helper()
-	srv, sp, sessionChanges, _ := newItemServerCountingJobs(t)
-	return srv, sp, sessionChanges
-}
-
-// newItemServerCountingJobs is newItemServerCountingSession that also counts the
+// newItemServerCountingJobs is newItemServer that also counts the
 // job tracker's transitions — what a close that files would move. Chats and
 // notebooks open beside documents, the tab strip and the asset route are
 // mounted, and the AI brain is absent, so a filing job that does run fails in
 // its worker without a CLI.
-func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServiceProvider, *int, *atomic.Int32) {
+func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServiceProvider, *atomic.Int32) {
 	t.Helper()
-	sessionChanges := 0
 	fs, err := filestore.NewFileStore(t.TempDir(), "testhost")
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
@@ -102,17 +93,13 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 
 	r := chi.NewRouter()
 	(&SideBarHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
-	(&NoteHandler{
-		ServiceProvider:    sp,
-		Tmpl:               tmpl,
-		EmitSessionChanged: func() { sessionChanges++ },
-	}).RegisterPaths(r)
+	(&NoteHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&ContextMenuHandler{
 		ServiceProvider:    sp,
 		Tmpl:               tmpl,
 		EmitFoldersChanged: broadcast.invalidator(protocol.TopicFolders),
 	}).RegisterPaths(r)
-	(&SessionHandler{ServiceProvider: sp, Tmpl: tmpl, EmitSessionChanged: func() { sessionChanges++ }}).RegisterPaths(r)
+	(&SessionHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&TabHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&MetaHandler{ServiceProvider: sp, Tmpl: tmpl, EmitAssetsChanged: broadcast.invalidator(protocol.TopicAssets)}).RegisterPaths(r)
 	NewAssetHandler(sp, nil).RegisterPaths(r)
@@ -121,7 +108,7 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	srv := httptest.NewServer(r)
 	serveSockets(srv, sockets)
 	t.Cleanup(srv.Close)
-	return srv, sp, &sessionChanges, transitions
+	return srv, sp, transitions
 }
 
 // do sends one request and returns its status and body.
@@ -648,45 +635,24 @@ func TestBuffersSidebar_IsTheLastItemOfTheTreeAndListsEveryBuffer(t *testing.T) 
 	}
 }
 
-// Every panel toggles through ONE route: the panel is a parameter, it flips the
-// panel's own flag, broadcasts the session change and answers with no body.
-func TestSessionToggle_EveryPanelFlipsItsOwnFlag(t *testing.T) {
-	srv, sp, sessionChanges := newItemServerCountingSession(t)
+// The toggle POST flips the panel it names, and answers 204 for any panel.
+func TestSessionToggle_FlipsTheNamedPanel(t *testing.T) {
+	srv, sp := newItemServer(t)
 
-	for _, panel := range []struct {
-		name string
-		flag func() bool
-	}{
-		{"sidebar", func() bool { return sp.State.LoadSession().ShowSidebar }},
-		{"meta", func() bool { return sp.State.LoadSession().ShowMeta }},
-		{"prompts", func() bool { return sp.State.LoadSession().ShowPrompts }},
-		{"toolbar", func() bool { return sp.State.LoadSession().ShowToolbar }},
-		{"linenumbers", func() bool { return sp.State.LoadSession().ShowLineNumbers }},
-		{"askpanel", func() bool { return sp.State.LoadSession().ShowAskPanel }},
-	} {
-		t.Run(panel.name, func(t *testing.T) {
-			before, changesBefore := panel.flag(), *sessionChanges
-			status, body := do(t, http.MethodPost, srv.URL+"/api/session/toggle/"+panel.name, "", "")
-			if status != http.StatusNoContent || body != "" {
-				t.Fatalf("want 204 with no body, got %d %q", status, body)
-			}
-			if panel.flag() == before {
-				t.Errorf("%s flag did not flip (still %v)", panel.name, before)
-			}
-			if got := *sessionChanges - changesBefore; got != 1 {
-				t.Errorf("session change broadcast %d times, want 1", got)
-			}
-		})
+	before := sp.State.LoadSession().ShowAskPanel
+	for _, panel := range []string{"askpanel", "nonesuch"} {
+		if status, body := do(t, http.MethodPost, srv.URL+"/api/session/toggle/"+panel, "", ""); status != http.StatusNoContent || body != "" {
+			t.Fatalf("%s: want 204 with no body, got %d %q", panel, status, body)
+		}
 	}
-
-	if status, _ := do(t, http.MethodPost, srv.URL+"/api/session/toggle/nonesuch", "", ""); status != http.StatusNotFound {
-		t.Errorf("unknown panel status = %d, want 404", status)
+	if sp.State.LoadSession().ShowAskPanel == before {
+		t.Errorf("ShowAskPanel did not flip (still %v)", before)
 	}
 }
 
-// The resize POST stores the sizes and broadcasts the session change.
-func TestSessionLayout_ResizeBroadcastsSessionChange(t *testing.T) {
-	srv, sp, sessionChanges := newItemServerCountingSession(t)
+// The resize POST stores the sizes.
+func TestSessionLayout_ResizeStoresTheSizes(t *testing.T) {
+	srv, sp := newItemServer(t)
 
 	status, _ := do(t, http.MethodPost, srv.URL+"/api/session/layout", "application/x-www-form-urlencoded", "sidebarWidth=321")
 	if status != http.StatusNoContent {
@@ -694,9 +660,6 @@ func TestSessionLayout_ResizeBroadcastsSessionChange(t *testing.T) {
 	}
 	if w := sp.State.LoadSession().SidebarWidth; w != 321 {
 		t.Errorf("SidebarWidth = %d, want 321", w)
-	}
-	if *sessionChanges != 1 {
-		t.Errorf("session change broadcast %d times, want 1", *sessionChanges)
 	}
 }
 
@@ -891,7 +854,7 @@ func TestRevertPrompt_AnnouncesNothingWhenTheDeleteFails(t *testing.T) {
 // tab removes it and nothing else — no write, no filing job — while closing a
 // buffer files it.
 func TestContainerTab_OpensServesItsAssetAndClosesWithoutFiling(t *testing.T) {
-	srv, sp, _, transitions := newItemServerCountingJobs(t)
+	srv, sp, transitions := newItemServerCountingJobs(t)
 	block.RegisterProcessor(notebook.NewInkPageKind())
 	c := newStoredNotebook(t, sp.Store, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Ideas" })
 	uuid := c.UUID()
@@ -952,7 +915,7 @@ func TestContainerTab_OpensServesItsAssetAndClosesWithoutFiling(t *testing.T) {
 // A session written before tabs carried a kind renders exactly as it did: a
 // prompt id is a prompt, every other tab a document of its filed status.
 func TestTabStrip_ASessionWithoutKindsRendersAsBefore(t *testing.T) {
-	srv, sp, _, _ := newItemServerCountingJobs(t)
+	srv, sp, _ := newItemServerCountingJobs(t)
 	buf, err := sp.Documents.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -991,7 +954,7 @@ func TestTabStrip_ASessionWithoutKindsRendersAsBefore(t *testing.T) {
 // rendered from the session and a close that leaves the active tab active stamp nothing. The
 // stamp is saved in the session and rendered on the tab.
 func TestTabStrip_ATabIsStampedViewedWhenItBecomesActive(t *testing.T) {
-	srv, sp, _, _ := newItemServerCountingJobs(t)
+	srv, sp, _ := newItemServerCountingJobs(t)
 	var docs []string
 	for i := 0; i < 3; i++ {
 		d, err := sp.Documents.New(domain.KindBuffer)
@@ -1062,7 +1025,7 @@ func TestTabStrip_ATabIsStampedViewedWhenItBecomesActive(t *testing.T) {
 // A synced notebook's tab and the Live view's carry their own menus, and a notebook with no name
 // and no title from its tablet reads as an untitled notebook, never as its kind.
 func TestTabStrip_NotebookTabsCarryTheirOwnMenus(t *testing.T) {
-	srv, sp, _, _ := newItemServerCountingJobs(t)
+	srv, sp, _ := newItemServerCountingJobs(t)
 	block.RegisterProcessor(notebook.NewInkPageKind())
 	c := newStoredNotebook(t, sp.Store, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "" })
 	status, body := do(t, http.MethodPost, srv.URL+"/api/container/open/"+c.UUID(), "", "")
@@ -1280,7 +1243,7 @@ func answeredChatExchange(question, answer string) domain.SieveBlock {
 // chat's menu, which the chat service told made on the workspace wire. A chat is never a buffer:
 // closing its tab files nothing and keeps the chat.
 func TestChatTab_OpensAsAChatAndIsNeverABuffer(t *testing.T) {
-	srv, sp, _, transitions := newItemServerCountingJobs(t)
+	srv, sp, transitions := newItemServerCountingJobs(t)
 	ws := dialWorkspaceWS(t, srv)
 	defer ws.Close()
 

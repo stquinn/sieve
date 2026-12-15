@@ -16,6 +16,15 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 import * as domain$0 from "../domain/models.js";
 
 /**
+ * ActiveContainer is the uuid of the container the session's active tab
+ * shows; "" when it has no tab.
+ * @returns {$CancellablePromise<string>}
+ */
+export function ActiveContainer() {
+    return $Call.ByID(2481228037);
+}
+
+/**
  * Delete removes container uuid with everything kept beside it, and then
  * ends the session holding it open, writing nothing. A delete the kind
  * refuses, as of a notebook its tablet still offers, ends nothing.

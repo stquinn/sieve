@@ -108,8 +108,8 @@ export function serviceRig(opts = {}) {
 
 /**
  * An object of ServiceContext's shape, each method a spy that resolves: the
- * bound editor's, as its generated binding names them, and the desktop app's
- * event subscriptions, which hear nothing.
+ * bound editor's, desktop's and library's, as their generated bindings name
+ * them, and the desktop app's event subscriptions, which hear nothing.
  */
 export function fakeServices() {
   return {
@@ -118,17 +118,27 @@ export function fakeServices() {
       Rename: vi.fn((/** @type {string} */ uuid, /** @type {string} */ name) => Promise.resolve({ uuid, kind: 'chat', name, meta: {} })),
       Delete: vi.fn((/** @type {string} */ _uuid) => Promise.resolve()),
       NameNow: vi.fn((/** @type {string} */ _uuid) => Promise.resolve()),
+      ActiveContainer: vi.fn(() => Promise.resolve('')),
     },
-    app: {
+    desktop: {
+      OpenURL: vi.fn((/** @type {string} */ _url) => Promise.resolve()),
+      CopyText: vi.fn((/** @type {string} */ _text) => Promise.resolve()),
+      ChooseDirectory: vi.fn((/** @type {string} */ _title) => Promise.resolve('')),
+      ShowInFiles: vi.fn((/** @type {string} */ _id) => Promise.resolve()),
       OpenAsset: vi.fn((/** @type {string} */ _address) => Promise.resolve()),
       RevealAsset: vi.fn((/** @type {string} */ _address) => Promise.resolve()),
       ExportAsset: vi.fn((/** @type {string} */ _address) => Promise.resolve()),
+      ClosingAck: vi.fn(() => Promise.resolve()),
+      Quit: vi.fn(() => Promise.resolve()),
     },
-    desktop: {
+    library: {
+      OpenLibrary: vi.fn((/** @type {string} */ _path) => Promise.resolve()),
+      CreateLibrary: vi.fn((/** @type {string} */ _path) => Promise.resolve()),
+    },
+    events: {
       onClosing: vi.fn(() => () => {}),
       onFilesDropped: vi.fn(() => () => {}),
-      openURL: vi.fn((/** @type {string} */ _url) => Promise.resolve()),
-      copyText: vi.fn((/** @type {string} */ _text) => Promise.resolve()),
+      onMenuCommand: vi.fn(() => () => {}),
     },
   }
 }
@@ -146,8 +156,6 @@ export function fakeWailsRuntime() {
     // fills one and freezes it.
     Create: { get Events() { return {} } },
     Events: { On: vi.fn(() => () => {}) },
-    Browser: { OpenURL: vi.fn(() => Promise.resolve()) },
-    Clipboard: { SetText: vi.fn(() => Promise.resolve()) },
   }
 }
 

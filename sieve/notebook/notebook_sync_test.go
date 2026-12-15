@@ -82,7 +82,7 @@ func (r *testRadio) drop() { r.memory.Drop() }
 // their service tells them. A rig whose service is started is built inside a synctest bubble.
 type inkRig struct {
 	*replicaRig
-	state         *services.StateService
+	state         services.StateService
 	radio         *testRadio
 	invalidations atomic.Int32
 	svc           *notebookService
@@ -92,16 +92,15 @@ type inkRig struct {
 	jobs *jobRecorder
 
 	mu sync.Mutex
-	// deleted, sessionChanges and updated are what the rig was told besides InkChanged and saves.
-	deleted        []string
-	sessionChanges int
-	updated        []string
+	// deleted and updated are what the rig was told besides InkChanged and saves.
+	deleted []string
+	updated []string
 }
 
 func newInkRig(t *testing.T, records []link.Record) *inkRig {
 	t.Helper()
 	rig := &inkRig{replicaRig: newReplicaRig(t, records), jobs: newJobRecorder()}
-	state, err := services.NewStateService(rig.st, "", nil)
+	state, err := services.NewStateService(rig.st, "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,12 +115,6 @@ func (rig *inkRig) ContainerDeleted(uuid string, _ domain.ContainerKind) {
 	rig.mu.Lock()
 	defer rig.mu.Unlock()
 	rig.deleted = append(rig.deleted, uuid)
-}
-
-func (rig *inkRig) SessionChanged() {
-	rig.mu.Lock()
-	defer rig.mu.Unlock()
-	rig.sessionChanges++
 }
 
 func (rig *inkRig) ContainerUpdated(uuid string, change domain.ContainerChange, _ bool) {
@@ -249,7 +242,7 @@ func TestNotebookSync_EnablingMintsAKeyOnceAndKeepsIt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		state, err := services.NewStateService(fresh, "", nil)
+		state, err := services.NewStateService(fresh, "", nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1880,10 +1873,10 @@ func TestNotebookSync_TheLiveViewLastsFromTheFirstLiveNoteToTheGraceAfterTheLast
 			t.Errorf("after the grace: %v, last change %q, claimed %t", err, heard.last(), view.Claims(addr))
 		}
 		rig.mu.Lock()
-		deleted, sessionChanges := rig.deleted, rig.sessionChanges
+		deleted := rig.deleted
 		rig.mu.Unlock()
-		if fmt.Sprint(deleted) != fmt.Sprint([]string{view.UUID()}) || sessionChanges != 1 {
-			t.Errorf("deleted %v, session told %d times", deleted, sessionChanges)
+		if fmt.Sprint(deleted) != fmt.Sprint([]string{view.UUID()}) {
+			t.Errorf("deleted %v", deleted)
 		}
 		if tabs := rig.state.LoadSession().Tabs; len(tabs) != 1 || tabs[0].ID != "a-note" {
 			t.Errorf("tabs %+v, want the Live tab closed", tabs)

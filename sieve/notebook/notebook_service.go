@@ -190,7 +190,7 @@ type notebookService struct {
 	writes sync.Mutex
 
 	ink         ink.InkService
-	settings    *services.StateService
+	settings    services.StateService
 	staging     *NoteStaging
 	pageLogs    *PageLogs
 	jobs        *services.JobTracker
@@ -228,7 +228,7 @@ type Wiring struct {
 	// Ink syncs the notebooks with their tablets.
 	Ink ink.InkService
 	// Settings keeps the sync setting and the pairing key.
-	Settings *services.StateService
+	Settings services.StateService
 	// Jobs shows each sync as a job; nil shows none.
 	Jobs *services.JobTracker
 	// Staging stages the catch-ups.

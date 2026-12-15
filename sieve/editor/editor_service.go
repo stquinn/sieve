@@ -70,7 +70,7 @@ var ErrNoService = errors.New("no service owns this kind of container")
 // uuid shares the one session; the last to let go ends it.
 type EditorService struct {
 	documents  *services.DocumentService
-	state      *services.StateService   // the session's tabs; nil leaves them as they are
+	state      services.StateService    // the session's tabs; nil leaves them as they are
 	chats      *services.ChatService    // nil leaves chats unopenable
 	notebooks  notebook.NotebookService // nil leaves notebooks unopenable
 	containers *services.Containers     // nil leaves every container unopenable and, when not open, unread
@@ -249,7 +249,7 @@ func (r *runningJobs) has(id string) bool {
 // their containers are (nil keeps none). codec owns document
 // serialization/deserialization; debounce controls the autosave delay (pass 0 to
 // use the default 30s).
-func NewEditorService(documents *services.DocumentService, state *services.StateService, codec *block.DocumentCodec, debounce time.Duration) *EditorService {
+func NewEditorService(documents *services.DocumentService, state services.StateService, codec *block.DocumentCodec, debounce time.Duration) *EditorService {
 	d := debounce
 	if d <= 0 {
 		d = block.DefaultAutosaveDebounce
@@ -479,6 +479,16 @@ func (es *EditorService) FocusedDocument() string {
 	es.mu.RLock()
 	defer es.mu.RUnlock()
 	return es.focused
+}
+
+// ActiveContainer is the uuid of the container the session's active tab shows,
+// the tab persisted as active; "" when the session has no tab, or there is no
+// session to read.
+func (es *EditorService) ActiveContainer() string {
+	if es.state == nil {
+		return ""
+	}
+	return es.state.LoadSession().ActiveID()
 }
 
 func (es *EditorService) notifyBlockCreated(uuid string, blk domain.SieveBlock, index int) {

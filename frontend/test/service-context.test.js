@@ -2,8 +2,9 @@
 import { describe, it, expect, vi } from 'vitest'
 import { ServiceContext } from '../src/static/shell/service-context.js'
 import { DesktopBridge } from '../src/static/shell/desktop-bridge.js'
-import * as AppBinding from '../src/static/generated/bindings/sieve/app.js'
 import * as EditorBinding from '../src/static/generated/bindings/sieve/sieve/bound/editor.js'
+import * as DesktopBinding from '../src/static/generated/bindings/sieve/sieve/bound/desktop.js'
+import * as LibraryBinding from '../src/static/generated/bindings/sieve/sieve/bound/library.js'
 import { Events } from '@wailsio/runtime'
 
 vi.mock('@wailsio/runtime', async () => (await import('./helpers/service-rig.js')).fakeWailsRuntime())
@@ -11,26 +12,34 @@ vi.mock('@wailsio/runtime', async () => (await import('./helpers/service-rig.js'
 describe('ServiceContext — the page\'s one way to the Go services hosting it', () => {
   it('by default, each bound service\'s member is its generated binding module itself', () => {
     const services = new ServiceContext()
-    expect(services.app).toBe(AppBinding)
     expect(services.editor).toBe(EditorBinding)
+    expect(services.desktop).toBe(DesktopBinding)
+    expect(services.library).toBe(LibraryBinding)
   })
 
-  it('by default, its desktop hears the app\'s events through the Wails runtime, by their generated names', () => {
-    new ServiceContext().desktop.onClosing(() => {})
-    expect(/** @type {any} */ (Events.On).mock.calls.map((/** @type {any[]} */ c) => c[0])).toEqual(['app:closing'])
+  it('by default, its events hear the app through the Wails runtime, by their generated names', () => {
+    const services = new ServiceContext()
+    services.events.onClosing(() => {})
+    services.events.onFilesDropped(() => {})
+    services.events.onMenuCommand(() => {})
+    expect(/** @type {any} */ (Events.On).mock.calls.map((/** @type {any[]} */ c) => c[0]))
+      .toEqual(['app:closing', 'app:files-dropped', 'menu:command'])
   })
 
-  it('offers what it is handed unwrapped, and its desktop over the runtime it is handed', () => {
+  it('offers what it is handed unwrapped, and its events over the runtime it is handed', () => {
+    const on = vi.fn(() => () => {})
     const runtime = /** @type {any} */ ({
-      app: { Quit: vi.fn() },
       editor: { Rename: vi.fn() },
-      desktop: { names: {}, events: {}, browser: { OpenURL: vi.fn(() => Promise.resolve()) }, clipboard: {} },
+      desktop: { Quit: vi.fn() },
+      library: { OpenLibrary: vi.fn() },
+      events: { names: { AppClosing: 'closing' }, events: { On: on } },
     })
     const services = new ServiceContext(runtime)
-    expect(services.app).toBe(runtime.app)
     expect(services.editor).toBe(runtime.editor)
-    expect(services.desktop).toBeInstanceOf(DesktopBridge)
-    services.desktop.openURL('https://example.com')
-    expect(runtime.desktop.browser.OpenURL.mock.calls).toEqual([['https://example.com']])
+    expect(services.desktop).toBe(runtime.desktop)
+    expect(services.library).toBe(runtime.library)
+    expect(services.events).toBeInstanceOf(DesktopBridge)
+    services.events.onClosing(() => {})
+    expect(on.mock.calls.map((/** @type {any[]} */ c) => c[0])).toEqual(['closing'])
   })
 })

@@ -68,7 +68,7 @@ var kitchen = domain.NoteMetadata{Title: "Kitchen extension planning", Keywords:
 // clock's start.
 type namerRig struct {
 	*imagesRig
-	state     *services.StateService
+	state     services.StateService
 	clock     *clocktest.Clock
 	describer *fakeDescriber
 	tracker   *services.JobTracker
@@ -82,7 +82,7 @@ func newNamerRig(t *testing.T, records ...link.Record) *namerRig {
 	t.Helper()
 	rig := &namerRig{imagesRig: newImagesRig(t, records...), clock: clocktest.New(),
 		describer: &fakeDescriber{tier: domain.TierSmart, answer: kitchen}, tracker: services.NewJobTracker()}
-	state, err := services.NewStateService(rig.st, "", nil)
+	state, err := services.NewStateService(rig.st, "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

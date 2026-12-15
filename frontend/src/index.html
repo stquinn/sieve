@@ -172,36 +172,22 @@
             <h1>Welcome to Sieve</h1>
             <p>Sieve is an AI-augmented knowledge base. To begin, select an existing store or create a new one.</p>
             
-            <div class="bootstrap-manual">
+            <div class="bootstrap-actions">
+                <button type="button" class="btn btn--primary" data-action="open-library">Open a Library…</button>
+                <button type="button" class="btn" data-action="create-library">Create a New Library…</button>
+            </div>
+
+            <div class="bootstrap-divider">OR</div>
+
+            <form class="bootstrap-manual" data-action="create-library-at">
                 <p style="font-size: 0.9rem; margin-bottom: 0.5rem;">Initialize a store in a specific path:</p>
                 <div style="display: flex; gap: 0.5rem;">
-                    <input type="text" id="manual-path" class="bootstrap-input" placeholder="~/Documents/notes" style="flex: 1;">
-                    <button class="btn btn--primary" onclick="sieveInitManual()">Init</button>
+                    <input type="text" name="path" class="bootstrap-input" placeholder="~/Documents/notes" style="flex: 1;">
+                    <button type="submit" class="btn btn--primary">Init</button>
                 </div>
-            </div>
+            </form>
         </div>
     </div>
-    <script>
-        window.sieveSelectVault = async function() {
-            try {
-                const path = await window.sieveWorkspace.app.SelectVault();
-                if (path) window.location.reload();
-            } catch (e) {
-                console.error(e);
-            }
-        };
-        window.sieveInitManual = async function() {
-            const path = document.getElementById('manual-path').value;
-            if (path) {
-                try {
-                    await window.sieveWorkspace.app.InitVault(path);
-                    window.location.reload();
-                } catch (e) {
-                    alert(e);
-                }
-            }
-        };
-    </script>
     {{end}}
 
     <!-- Scripts -->
@@ -267,17 +253,7 @@
         return navigator.platform.includes('Mac') ? e.metaKey : e.ctrlKey;
     };
 
-    window.sieveSidebarSearch = function() {
-        var treeInput = document.getElementById('sidebar-search-input');
-        if (treeInput) { treeInput.focus(); treeInput.select(); return; }
-        var resultInput = document.querySelector('.store-search__input');
-        if (resultInput) { resultInput.focus(); resultInput.select(); return; }
-        if (window.htmx) window.htmx.ajax('GET', '/ui/views/sidebar/search?q=', { target: '#htmx-sidebar', swap: 'innerHTML' });
-    };
-
-    document.body.addEventListener('settings:changed', function() {
-        var dlg = document.getElementById('settings-dialog');
-        if (dlg) dlg.close();
+    document.addEventListener('sieve:invalidate-settings', function() {
         var link = document.querySelector('link[href^="/ui/theme.css"]');
         if (link) link.href = '/ui/theme.css?t=' + new Date().getTime();
     });
@@ -416,10 +392,8 @@
     })();
 
     // Arm (or clear) per-document focus-count tracking. Must run on EVERY editor
-    // (re)init — both htmx:load and the in-place library switch — otherwise the
-    // previous document's dwell interval keeps firing bumpFocus and POSTs focus
-    // pings for a stale UUID against the newly-switched library. Pass a falsy uuid
-    // to just tear the timers down (e.g. switching to an empty library).
+    // (re)init, otherwise the previous document's dwell interval keeps firing
+    // bumpFocus for a stale UUID. Pass a falsy uuid to just tear the timers down.
     window.__sieveArmFocusTracking = function(uuid) {
         if (window.__sieveFocusTimer) clearTimeout(window.__sieveFocusTimer);
         if (window.__sieveDwellInterval) clearInterval(window.__sieveDwellInterval);
@@ -480,112 +454,6 @@
     </script>
 
     <script>
-    // ── Library switch safety wrappers ────────────────────────────────────────
-    // Mirrors the app:closing flow: waits for active AI jobs, flushes the
-    // editor, then delegates to the Go binding. All library-switch entry points
-    // (menu, chip) go through one of these two functions.
-
-    // Shared library-switch refresh: updates all HTMX panels and reinitialises
-    // the editor in place — no location.reload() so WebKit never reinstalls its
-    // SIGSEGV handler, avoiding the "non-Go code set up signal handler" panic.
-    async function sieveApplyLibrarySwitch() {
-      // 1. Refresh all library-specific panels in parallel.
-      await Promise.all([
-        htmx.ajax('GET', '/ui/views/sidebar', { target: '#htmx-sidebar',    swap: 'innerHTML' }),
-        window.sieveWorkspace.loadTabs(),
-        htmx.ajax('GET', '/ui/views/meta',    { target: '#htmx-meta-panel', swap: 'innerHTML' }),
-        htmx.ajax('GET', '/ui/views/prompts', { target: '#prompts-panel',   swap: 'innerHTML' }),
-      ]);
-
-      // 2. Reinitialise editor for the new library's active document.
-      var newUUID = await window.sieveWorkspace.app.GetActiveUUID();
-      var mount = document.getElementById('tiptap-mount');
-      if (mount) {
-        if (newUUID) {
-          // The tab strip reloaded above is where the server states the tab's kind.
-          var newTab = document.querySelector('#tabs-area [data-tab-id="' + CSS.escape(newUUID) + '"]');
-          var newKind = newTab ? newTab.getAttribute('data-tab-kind') : '';
-          mount.setAttribute('data-uuid', newUUID);
-          mount.setAttribute('data-mode', 'wysiwyg');
-          mount.setAttribute('data-kind', newKind);
-          // Claim the mount BEFORE init (not delete) so a late htmx:load — e.g. the
-          // redundant tab-strip reload fired by the sidebar afterSettle handler —
-          // cannot re-enter initEditor while our async document load is in flight.
-          // Deleting the flag opened a window for a second editor to mount on top
-          // of this one, leaving artefacts from the old document.
-          mount.dataset.editorInit = 'true';
-          window.sieveWorkspace?.initEditor(mount, newUUID, 'wysiwyg', newKind);
-        } else {
-          mount.setAttribute('data-uuid', '');
-          mount.dataset.editorInit = 'true';
-          // Route teardown through initEditor (uuid='') so it closes the previous
-          // document's editor WebSocket and resets editor.js module state. Calling
-          // __tiptap.destroy() directly skips closeEditorWs() and leaks the socket.
-          window.sieveWorkspace?.initEditor(mount, '', 'wysiwyg');
-        }
-        // Re-arm focus tracking for the new active doc (or clear it). The htmx:load
-        // handler that normally does this is suppressed here by editorInit='true'.
-        window.__sieveArmFocusTracking(newUUID || '');
-      }
-    }
-
-    // Shared job-wait + editor-flush preamble.
-    async function sieveWaitAndFlush() {
-      var overlay = document.getElementById('pending-close-overlay');
-      var overlayTitle = overlay && overlay.querySelector('.pending-close-title');
-      var overlayBody  = overlay && overlay.querySelector('.pending-close-body');
-      await new Promise(function(resolve) {
-        function check() {
-          if (window.__sieveActiveJobs > 0) {
-            if (overlay) overlay.style.display = 'flex';
-            if (overlayTitle) overlayTitle.textContent = 'Switching library…';
-            if (overlayBody)  overlayBody.textContent  = 'Waiting for AI tasks to finish';
-            setTimeout(check, 500);
-          } else { resolve(); }
-        }
-        check();
-      });
-      window.sieveWorkspace?.flushSave();
-      await new Promise(function(r) { setTimeout(r, 300); });
-    }
-
-    window.sieveSwitchLibrary = async function(path) {
-      var overlay = document.getElementById('pending-close-overlay');
-      await sieveWaitAndFlush();
-      try {
-        var result = await window.sieveWorkspace.app.SwitchLibrary(path);
-        if (result) await sieveApplyLibrarySwitch();
-      } catch (e) {
-        console.error('[sieve] SwitchLibrary failed', e);
-        alert('Could not switch to that library:\n' + e);
-      } finally {
-        if (overlay) overlay.style.display = 'none';
-      }
-    };
-
-    window.sieveSelectLibrary = async function() {
-      var overlay = document.getElementById('pending-close-overlay');
-      await sieveWaitAndFlush();
-      try {
-        var path = await window.sieveWorkspace.app.SelectVault();
-        if (path) await sieveApplyLibrarySwitch();
-      } catch (e) {
-        console.error('[sieve] SelectVault failed', e);
-      } finally {
-        if (overlay) overlay.style.display = 'none';
-      }
-    };
-
-    window.sieveCreateLibrary = async function() {
-      try {
-        var path = await window.sieveWorkspace.app.CreateVault();
-        if (path) location.reload();
-      } catch (e) {
-        console.error('[sieve] CreateVault failed', e);
-      }
-    };
-
-    // Close Handler
     window.addEventListener('DOMContentLoaded', function() {
 
         // ── Table toolbar command dispatch ──────────────────────────────────────
@@ -663,29 +531,6 @@
         // already-claimed drop is harmless.
         document.addEventListener('dragover', function(e) { e.preventDefault(); });
         document.addEventListener('drop', function(e) { e.preventDefault(); });
-
-        var app = window.sieveWorkspace?.app;
-        window.sieveWorkspace?.desktop.onClosing(function() {
-            console.log('[stash] App closing, vetoed natively to allow flush.');
-            // Liveness ack FIRST: tells Go's close watchdog a real app page
-            // owns the shutdown (it may wait on jobs below as long as it
-            // likes). A navigated-away page cannot make this call, which is
-            // exactly when the watchdog should force the close instead.
-            app.ClosingAck();
-            window.sieveWorkspace?.flushSave();
-
-            function checkAndQuit() {
-                if (window.__sieveActiveJobs > 0) {
-                    console.log('[stash] Waiting for AI jobs to finish...');
-                    var overlay = document.getElementById('pending-close-overlay');
-                    if (overlay) overlay.style.display = 'flex';
-                    setTimeout(checkAndQuit, 500);
-                } else {
-                    setTimeout(function() { app.Quit(); }, 300);
-                }
-            }
-            checkAndQuit();
-        });
     });
     </script>
 </body>

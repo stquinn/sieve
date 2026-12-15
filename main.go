@@ -110,13 +110,14 @@ func main() {
 	wiring := &sieve.Wiring{
 		Jobs:   jobTracker,
 		Events: broadcast,
+		State:  broadcast,
 		Ink:    broadcast,
 		Drawer: requesthandlers.NewInkPageDrawer(broadcast.Requests()),
 		Disk:   broadcast,
 		Themes: themes,
 	}
 	app := NewApp(broadcast, libSvc)
-	app.orch = sieve.NewLifecycleOrchestrator(libSvc, wiring, app.libraryOpened, cliArg, os.Getenv("SIEVE_STORE"))
+	app.orch = sieve.NewLifecycleOrchestrator(libSvc, wiring, app.libraryOpened, app, cliArg, os.Getenv("SIEVE_STORE"))
 	// Before the router is assembled: the WS upgrade gate is built with whatever
 	// the token is at Mount time, and the app shell is rendered with it. Without a
 	// token every upgrade — the app's own included — is refused, so a failure here
@@ -156,7 +157,7 @@ func main() {
 		Name:        "Sieve",
 		Description: "Version " + version + "\n\n" + aboutMessage,
 		Icon:        icon,
-		Services:    append([]application.Service{application.NewService(app)}, app.orch.Bound().All()...),
+		Services:    app.orch.Bound().All(),
 		ShouldQuit:  app.quitRequested,
 		Assets: application.AssetOptions{
 			Handler: api,

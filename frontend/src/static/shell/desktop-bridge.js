@@ -5,6 +5,7 @@
  * @typedef {object} AppEventNames
  * @property {string} AppClosing the window was asked to close; no data
  * @property {string} AppFilesDropped files were dropped on the window; its data is a `FileDrop`
+ * @property {string} MenuCommand a menu item the page acts on was clicked; its data is a `MenuCommand`
  */
 
 /**
@@ -16,18 +17,25 @@
  */
 
 /**
+ * What a menu item asks of the page: `verb`, one of the generated `MenuVerb`
+ * enum's values, and for `MenuVerb.MenuOpenRecent` the `path` of the library to
+ * open ("" for every other verb).
+ * @typedef {object} MenuCommand
+ * @property {import('../generated/bindings/sieve/models.js').MenuVerb} verb
+ * @property {string} path
+ */
+
+/**
  * What the bridge needs of the Wails runtime and the event names generated over
  * it; ServiceContext hands it over.
  * @typedef {object} DesktopRuntime
  * @property {AppEventNames} names
  * @property {{On: (name: string, callback: (event: {data?: any}) => void) => () => void}} events
- * @property {{OpenURL: (url: string) => Promise<void>}} browser
- * @property {{SetText: (text: string) => Promise<void>}} clipboard
  */
 
 /**
- * The desktop app's own runtime as the page uses it, as ServiceContext's
- * `desktop`: the app's events, the system browser and the system clipboard.
+ * What the desktop app tells the page, as ServiceContext's `events`: the
+ * window's close request, a file drop on it and a click of a menu item.
  */
 export class DesktopBridge {
   /** @type {DesktopRuntime} */ #runtime
@@ -39,8 +47,8 @@ export class DesktopBridge {
 
   /**
    * Calls `handler` each time the app's window is asked to close. The app holds
-   * the window open until the page answers with the App service's `ClosingAck`
-   * and then `Quit`.
+   * the window open until the page answers with the bound desktop's
+   * `ClosingAck` and then `Quit`.
    * @param {() => void} handler
    * @returns {() => void} stops hearing it
    */
@@ -59,15 +67,13 @@ export class DesktopBridge {
     return this.#runtime.events.On(this.#runtime.names.AppFilesDropped, (event) => handler({ x: event.data.x, y: event.data.y }))
   }
 
-  /** Opens a web address in the system's browser. @param {string} url @returns {Promise<void>} */
-  openURL(url) { return this.#runtime.browser.OpenURL(url) }
-
   /**
-   * Puts `text` on the system clipboard through the app's own, because the
-   * browser's refuses a write that no gesture in the page caused, as a native
-   * menu click is not.
-   * @param {string} text
-   * @returns {Promise<void>}
+   * Calls `handler` with what each click of a menu item the page acts on asks
+   * of it. The app tells no command before a library is open.
+   * @param {(command: MenuCommand) => void} handler
+   * @returns {() => void} stops hearing it
    */
-  copyText(text) { return this.#runtime.clipboard.SetText(text) }
+  onMenuCommand(handler) {
+    return this.#runtime.events.On(this.#runtime.names.MenuCommand, (event) => handler({ verb: event.data.verb, path: event.data.path || '' }))
+  }
 }

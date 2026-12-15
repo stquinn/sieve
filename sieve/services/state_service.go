@@ -9,10 +9,72 @@ import (
 	"strings"
 )
 
-// StateService manages application state (session and settings) through the
-// Store interface. State items live in the State category (store/{hostname}/config/).
-// Create one with NewStateService — do not construct directly.
-type StateService struct {
+// StateService keeps the library's state on this machine: the session (the
+// tabs, the panels, the window) and the settings, through the Store, in the
+// State category (store/{hostname}/config/). Every write of the session or the
+// settings is told to its StateEvents once written.
+type StateService interface {
+	// Store is the store the state is kept in.
+	Store() store.Store
+	// ActiveThemeVars resolves the currently configured theme's effective
+	// variables: a store-local override file wins over the embedded builtins,
+	// and validated LookAndFeel overrides win over the theme's own values. Both
+	// the frontend stylesheet and backend diagram rendering read through it, so
+	// they see the same effective palette and font settings.
+	ActiveThemeVars() domain.ThemeVars
+	// LoadSession is the session as stored, or the defaults when none is. It is
+	// the caller's own: changing it changes nothing held here.
+	LoadSession() domain.Session
+	// UpdateSession changes the session: under the session's lock it runs edit
+	// on the session as stored, writes the file when edit changed it, and only
+	// then holds what it wrote, so no other change is lost between the read and
+	// the write. It answers the session as stored afterwards, the caller's own.
+	// An edit that changes nothing writes nothing and tells nothing. A failed
+	// write holds nothing new and answers the error.
+	//
+	// edit runs inside the lock, on the stored session. It must be pure: it
+	// reads and writes the session it is given, calls no service, takes no lock
+	// and does no I/O. Whatever it needs is worked out before the call; a
+	// decision that depends on the session as it is now (which tab is active,
+	// where a tab sits) is made inside it, on the session it is given.
+	UpdateSession(edit func(*domain.Session)) (domain.Session, error)
+	// CloseTabs closes every session tab that close matches, as
+	// domain.Session.CloseTabs closes them, and saves the session when any was.
+	// It reports whether any was. close runs inside UpdateSession's edit and is
+	// bound as edit is.
+	CloseTabs(close func(domain.Tab) bool) (bool, error)
+	// RenameTabs gives every session tab of id the display name name and saves
+	// the session when any tab's name changed. It reports whether any did.
+	RenameTabs(id, name string) (bool, error)
+	// LoadSettings is the settings as stored, merged with the defaults. It is
+	// the caller's own and shares no map or slice with what is held here or
+	// with what another caller holds. The first read with no settings file
+	// writes the defaults, once, so the user can inspect and edit them.
+	LoadSettings() domain.Settings
+	// UpdateSettings changes the settings as UpdateSession changes the session,
+	// under the settings' own lock and with the same contract for edit: it runs
+	// inside the lock on the settings as stored, must be pure, and is handed
+	// everything it needs. What is held afterwards is the written file parsed
+	// and merged with the defaults, which is what LoadSettings answers.
+	UpdateSettings(edit func(*domain.Settings)) (domain.Settings, error)
+	// LoadUserDictionary returns the words the user has taught the spell
+	// checker. Blank lines are skipped and a missing file is an empty
+	// dictionary, not an error.
+	LoadUserDictionary() []string
+	// SaveUserDictionary replaces the dictionary with words, one per line. The
+	// caller owns the set and its order: this writes what it is given.
+	SaveUserDictionary(words []string) error
+}
+
+// StateEvents hears each write StateService makes of the session or the
+// settings, once it is written: what was stored before the write and what is
+// stored now, each the listener's own.
+type StateEvents interface {
+	SessionChanged(before, after domain.Session)
+	SettingsChanged(before, after domain.Settings)
+}
+
+type stateService struct {
 	st        store.Store
 	storePath string // library root; where store-local theme overrides live
 	themes    fs.FS  // embedded builtin themes (themes/*.json)
@@ -20,35 +82,33 @@ type StateService struct {
 	settings  *stateFile[domain.Settings]
 }
 
-// NewStateService creates a StateService backed by st.
-// Store returns the underlying Store.
-func (ss *StateService) Store() store.Store {
+func (ss *stateService) Store() store.Store {
 	return ss.st
 }
 
-// NewStateService creates a StateService backed by st. storePath locates
-// store-local theme overrides ({storePath}/themes/<name>.json) and themes is the
-// embedded builtin theme FS — both feed ActiveThemeVars; either may be empty/nil
-// (theme resolution then falls through to an empty var set).
-func NewStateService(st store.Store, storePath string, themes fs.FS) (*StateService, error) {
+// NewStateService is the StateService of st. storePath locates store-local
+// theme overrides ({storePath}/themes/<name>.json) and themes is the embedded
+// builtin theme FS; either may be empty or nil, and theme resolution then
+// falls through to an empty var set. events hears every write; nil hears none.
+func NewStateService(st store.Store, storePath string, themes fs.FS, events StateEvents) (StateService, error) {
 	if err := st.PrepareCategory(domain.State); err != nil {
 		return nil, err
 	}
-	return &StateService{
+	ss := &stateService{
 		st:        st,
 		storePath: storePath,
 		themes:    themes,
 		session:   &stateFile[domain.Session]{st: st, key: "session.json", parse: domain.ParseSession},
 		settings:  &stateFile[domain.Settings]{st: st, key: "settings.json", parse: domain.ParseSettings, seed: true},
-	}, nil
+	}
+	if events != nil {
+		ss.session.written = events.SessionChanged
+		ss.settings.written = events.SettingsChanged
+	}
+	return ss, nil
 }
 
-// ActiveThemeVars resolves the currently configured theme's effective variables:
-// a store-local override file wins over the embedded builtins, and validated
-// LookAndFeel overrides win over the theme's own values. Both the frontend
-// stylesheet and backend diagram rendering read through this method so they see
-// the same effective palette and font settings.
-func (ss *StateService) ActiveThemeVars() domain.ThemeVars {
+func (ss *stateService) ActiveThemeVars() domain.ThemeVars {
 	settings := ss.LoadSettings()
 	vars := domain.LoadTheme(settings.Theme, ss.loadThemeOverride(settings.Theme), ss.themes)
 	for k, v := range settings.LookAndFeel.Overrides() {
@@ -59,7 +119,7 @@ func (ss *StateService) ActiveThemeVars() domain.ThemeVars {
 
 // loadThemeOverride reads the store-local theme override file for name, if any.
 // Returns nil when no override exists or the store path is unset.
-func (ss *StateService) loadThemeOverride(name string) []byte {
+func (ss *stateService) loadThemeOverride(name string) []byte {
 	if ss.storePath == "" || name == "" {
 		return nil
 	}
@@ -67,32 +127,15 @@ func (ss *StateService) loadThemeOverride(name string) []byte {
 	return data
 }
 
-// LoadSession is the session as stored, or the defaults when none is. It is the
-// caller's own: changing it changes nothing held here.
-func (ss *StateService) LoadSession() domain.Session {
+func (ss *stateService) LoadSession() domain.Session {
 	return ss.session.load()
 }
 
-// UpdateSession changes the session: under the session's lock it runs edit on
-// the session as stored, writes the file when edit changed it, and only then
-// holds what it wrote, so no other change is lost between the read and the
-// write. It answers the session as stored afterwards, the caller's own. An edit
-// that changes nothing writes nothing. A failed write holds nothing new and
-// answers the error.
-//
-// edit runs inside the lock, on the stored session. It must be pure: it reads
-// and writes the session it is given, calls no service, takes no lock and does
-// no I/O. Whatever it needs is worked out before the call; a decision that
-// depends on the session as it is now (which tab is active, where a tab sits)
-// is made inside it, on the session it is given.
-func (ss *StateService) UpdateSession(edit func(*domain.Session)) (domain.Session, error) {
+func (ss *stateService) UpdateSession(edit func(*domain.Session)) (domain.Session, error) {
 	return ss.session.update(edit)
 }
 
-// CloseTabs closes every session tab that close matches, as domain.Session.CloseTabs closes them,
-// and saves the session when any was. It reports whether any was. close runs inside
-// UpdateSession's edit and is bound as edit is.
-func (ss *StateService) CloseTabs(close func(domain.Tab) bool) (bool, error) {
+func (ss *stateService) CloseTabs(close func(domain.Tab) bool) (bool, error) {
 	closed := false
 	_, err := ss.UpdateSession(func(session *domain.Session) {
 		var ids []string
@@ -109,9 +152,7 @@ func (ss *StateService) CloseTabs(close func(domain.Tab) bool) (bool, error) {
 	return closed && err == nil, err
 }
 
-// RenameTabs gives every session tab of id the display name name and saves the session when any
-// tab's name changed. It reports whether any did.
-func (ss *StateService) RenameTabs(id, name string) (bool, error) {
+func (ss *stateService) RenameTabs(id, name string) (bool, error) {
 	renamed := false
 	_, err := ss.UpdateSession(func(session *domain.Session) {
 		for i := range session.Tabs {
@@ -123,20 +164,11 @@ func (ss *StateService) RenameTabs(id, name string) (bool, error) {
 	return renamed && err == nil, err
 }
 
-// LoadSettings is the settings as stored, merged with the defaults. It is the
-// caller's own and shares no map or slice with what is held here or with what
-// another caller holds. The first read with no settings file writes the
-// defaults, once, so the user can inspect and edit them.
-func (ss *StateService) LoadSettings() domain.Settings {
+func (ss *stateService) LoadSettings() domain.Settings {
 	return ss.settings.load()
 }
 
-// UpdateSettings changes the settings as UpdateSession changes the session,
-// under the settings' own lock and with the same contract for edit: it runs
-// inside the lock on the settings as stored, must be pure, and is handed
-// everything it needs. What is held afterwards is the written file parsed
-// and merged with the defaults, which is what LoadSettings answers.
-func (ss *StateService) UpdateSettings(edit func(*domain.Settings)) (domain.Settings, error) {
+func (ss *stateService) UpdateSettings(edit func(*domain.Settings)) (domain.Settings, error) {
 	return ss.settings.update(edit)
 }
 
@@ -146,10 +178,7 @@ func (ss *StateService) UpdateSettings(edit func(*domain.Settings)) (domain.Sett
 // settings.json is rewritten wholesale by the settings panel.
 const userDictionaryFile = "spell-dictionary.txt"
 
-// LoadUserDictionary returns the words the user has taught the spell checker.
-// Blank lines are skipped and a missing file is an empty dictionary, not an
-// error: never having taught it anything is the ordinary case.
-func (ss *StateService) LoadUserDictionary() []string {
+func (ss *stateService) LoadUserDictionary() []string {
 	item, err := ss.st.Load(domain.State, userDictionaryFile)
 	if err != nil {
 		return nil
@@ -163,9 +192,7 @@ func (ss *StateService) LoadUserDictionary() []string {
 	return words
 }
 
-// SaveUserDictionary replaces the file with words, one per line. The caller
-// owns the set and its order — this writes what it is given.
-func (ss *StateService) SaveUserDictionary(words []string) error {
+func (ss *stateService) SaveUserDictionary(words []string) error {
 	body := ""
 	if len(words) > 0 {
 		body = strings.Join(words, "\n") + "\n"

@@ -180,9 +180,20 @@ func (b *WorkspaceBroadcast) InkChanged() {
 	b.Invalidate(protocol.TopicInk)
 }
 
-// SessionChanged satisfies notebook.Invalidator: the session's tabs changed.
-func (b *WorkspaceBroadcast) SessionChanged() {
+// SessionChanged satisfies services.StateEvents: every write of the session is
+// the session topic, and one that showed or hid the prompts panel the prompts
+// topic too, so the panel refetches what it shows.
+func (b *WorkspaceBroadcast) SessionChanged(before, after domain.Session) {
 	b.Invalidate(protocol.TopicSession)
+	if before.ShowPrompts != after.ShowPrompts {
+		b.Invalidate(protocol.TopicPrompts)
+	}
+}
+
+// SettingsChanged satisfies services.StateEvents: every write of the settings
+// is the settings topic.
+func (b *WorkspaceBroadcast) SettingsChanged(_, _ domain.Settings) {
+	b.Invalidate(protocol.TopicSettings)
 }
 
 // LibraryChanged tells every workspace socket what of changes, read off the

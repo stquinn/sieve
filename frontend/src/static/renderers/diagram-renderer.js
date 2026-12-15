@@ -175,7 +175,7 @@ export class DiagramRenderer extends BlockRenderer {
   static #installThemeListener() {
     if (DiagramRenderer.#themeListenerInstalled) return
     DiagramRenderer.#themeListenerInstalled = true
-    document.addEventListener('settings:changed', () => {
+    document.addEventListener('sieve:invalidate-settings', () => {
       // The epoch moves FIRST: every cached SVG and every rendered signature is
       // keyed by it, so this one increment is what invalidates them. The clear
       // then reclaims what the increment just made unreachable.

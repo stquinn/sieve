@@ -16,7 +16,7 @@ import (
 	"sieve/store/filestore"
 )
 
-func newTestStateService(t *testing.T, storePath string, themes any) (*StateService, string) {
+func newTestStateService(t *testing.T, storePath string, themes any) (StateService, string) {
 	t.Helper()
 	if storePath == "" {
 		storePath = t.TempDir()
@@ -29,7 +29,7 @@ func newTestStateService(t *testing.T, storePath string, themes any) (*StateServ
 	if m, ok := themes.(fstest.MapFS); ok {
 		themeFS = m
 	}
-	ss, err := NewStateService(fs, storePath, themeFS)
+	ss, err := NewStateService(fs, storePath, themeFS, nil)
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
@@ -178,16 +178,17 @@ func (c *countedStore) fail(on bool) {
 }
 
 // newCountedStateService is a StateService over a fresh store whose state
-// writes are counted, and a second StateService over the same files.
-func newCountedStateService(t *testing.T) (*StateService, *countedStore, func() *StateService) {
+// writes are counted and told to told, and a second StateService over the same
+// files.
+func newCountedStateService(t *testing.T, told StateEvents) (StateService, *countedStore, func() StateService) {
 	t.Helper()
 	ss, root := newTestStateService(t, "", nil)
 	counted := &countedStore{Store: ss.Store()}
-	ss, err := NewStateService(counted, root, nil)
+	ss, err := NewStateService(counted, root, nil, told)
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
-	reopened := func() *StateService {
+	reopened := func() StateService {
 		fresh, _ := newTestStateService(t, root, nil)
 		return fresh
 	}
@@ -221,7 +222,7 @@ func TestStateService_ConcurrentSessionChangesAllKeepTheirField(t *testing.T) {
 		{"window width", func(s *domain.Session, v int) { s.Window.Width = v }, func(s domain.Session) int { return s.Window.Width }},
 		{"window height", func(s *domain.Session, v int) { s.Window.Height = v }, func(s domain.Session) int { return s.Window.Height }},
 	}
-	ss, _, reopened := newCountedStateService(t)
+	ss, _, reopened := newCountedStateService(t, nil)
 	rounds := stateRounds()
 
 	var wg sync.WaitGroup
@@ -281,7 +282,7 @@ func TestStateService_ConcurrentSettingsChangesAllKeepTheirField(t *testing.T) {
 			s.PromptTimeouts = map[string]int{"note-meta": v}
 		}, func(s domain.Settings) int { return s.PromptTimeouts["note-meta"] }},
 	}
-	ss, _, reopened := newCountedStateService(t)
+	ss, _, reopened := newCountedStateService(t, nil)
 	rounds := stateRounds()
 
 	var wg sync.WaitGroup
@@ -317,14 +318,18 @@ func TestStateService_ConcurrentSettingsChangesAllKeepTheirField(t *testing.T) {
 }
 
 // A change whose write fails answers the error and leaves what the service
-// holds as it was; an edit that changes nothing writes nothing.
-func TestStateService_UpdateWritesOnlyAChangeAndHoldsOnlyWhatWasWritten(t *testing.T) {
-	ss, counted, _ := newCountedStateService(t)
+// holds as it was; an edit that changes nothing writes nothing. Only a write is
+// told, once, with what was stored before it and after.
+func TestStateService_UpdateWritesAndTellsOnlyAChangeAndHoldsOnlyWhatWasWritten(t *testing.T) {
+	told := &stateTold{}
+	ss, counted, _ := newCountedStateService(t, told)
 	for _, tc := range []struct {
 		name      string
 		set       func(v int) error
 		get       func() int
 		unchanged func() error
+		// told is each write told so far, as the value written before and after it.
+		told func() [][2]int
 	}{
 		{
 			"session",
@@ -337,6 +342,7 @@ func TestStateService_UpdateWritesOnlyAChangeAndHoldsOnlyWhatWasWritten(t *testi
 				_, err := ss.UpdateSession(func(s *domain.Session) { s.Tabs = slices.Clone(s.Tabs) })
 				return err
 			},
+			func() [][2]int { return told.sessions },
 		},
 		{
 			"settings",
@@ -349,6 +355,7 @@ func TestStateService_UpdateWritesOnlyAChangeAndHoldsOnlyWhatWasWritten(t *testi
 				_, err := ss.UpdateSettings(func(s *domain.Settings) { s.WorkerPools = maps.Clone(s.WorkerPools) })
 				return err
 			},
+			func() [][2]int { return told.settings },
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -372,8 +379,25 @@ func TestStateService_UpdateWritesOnlyAChangeAndHoldsOnlyWhatWasWritten(t *testi
 			if got := tc.get(); got != 400 {
 				t.Errorf("after a failed write the service holds %d, want 400 as stored", got)
 			}
+			if got := tc.told(); len(got) != 1 || got[0][1] != 400 {
+				t.Errorf("the writes told are %v, want the one that wrote 400 alone", got)
+			}
 		})
 	}
+}
+
+// stateTold is a StateEvents that keeps, for each write told, the session's
+// SidebarWidth or the settings' CLITimeoutLong before and after it.
+type stateTold struct {
+	sessions, settings [][2]int
+}
+
+func (s *stateTold) SessionChanged(before, after domain.Session) {
+	s.sessions = append(s.sessions, [2]int{before.SidebarWidth, after.SidebarWidth})
+}
+
+func (s *stateTold) SettingsChanged(before, after domain.Settings) {
+	s.settings = append(s.settings, [2]int{before.CLITimeoutLong, after.CLITimeoutLong})
 }
 
 // A session loaded is the caller's own: changing its tabs or its open folders
@@ -425,7 +449,7 @@ func TestStateService_LoadedSettingsShareNothingWithTheService(t *testing.T) {
 // The first reads of a store with no settings file, however many at once,
 // write the defaults once.
 func TestStateService_FirstRunWritesTheDefaultSettingsOnce(t *testing.T) {
-	ss, counted, reopened := newCountedStateService(t)
+	ss, counted, reopened := newCountedStateService(t, nil)
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(1)

@@ -1334,6 +1334,8 @@ Consequences:
 
 ### Menu accelerator table
 
+An item that only writes the session or the settings, and About and Quit, act in Go (`app.go`); every other item raises the `MenuCommand` event, whose `MenuVerb` the page's `MenuCommands` (`shell/menu-commands.js`) maps to the action below.
+
 | Chord | Menu item | Action |
 |---|---|---|
 | Mod+N | File › New Note | `htmx.ajax` POST `/api/note/new` |
@@ -1343,27 +1345,27 @@ Consequences:
 | (menu-click only) | File › Export › Clipboard (Markdown) | `window.sieveWorkspace?.copyDocumentAs('markdown')` |
 | (menu-click only) | File › Export › Clipboard (Confluence Data Center storage) | `window.sieveWorkspace?.copyDocumentAs('confluence')` |
 | (menu-click only) | File › Export › Clipboard (Confluence Cloud storage, experimental) | `window.sieveWorkspace?.copyDocumentAs('confluence-cloud')` |
-| Mod+Shift+O | File › Open Library… | `window.sieveSelectLibrary()` |
+| Mod+Shift+O | File › Open Library… | `LibraryActions.open()`: the bound desktop's `ChooseDirectory`, then the bound library's `OpenLibrary` |
 | Mod+, | File › Settings/Preferences | open settings dialog |
 | Mod+Q | File › Quit (non-Mac) | `wailsruntime.Quit` |
-| Mod+Alt+S | View › Toggle Sidebar | `htmx.ajax` POST `/api/session/toggle/sidebar` |
-| Mod+Alt+I | View › Toggle Meta Panel | `htmx.ajax` POST `/api/session/toggle/meta` |
-| (menu-click only) | View › Toggle Prompts | `htmx.ajax` POST `/api/session/toggle/prompts` |
-| (menu-click only) | View › Toggle Line Numbers | `htmx.ajax` POST `/api/session/toggle/linenumbers` |
+| Mod+Alt+S | View › Toggle Sidebar | Go: `StateService.UpdateSession`, `Session.TogglePanel` |
+| Mod+Alt+I | View › Toggle Meta Panel | Go: `StateService.UpdateSession`, `Session.TogglePanel` |
+| (menu-click only) | View › Toggle Prompts | Go: `StateService.UpdateSession`, `Session.TogglePanel` |
+| (menu-click only) | View › Toggle Line Numbers | Go: `StateService.UpdateSession`, `Session.TogglePanel` |
 | Mod+Alt+M | View › Toggle Editor Mode | `window.sieveWorkspace?.activeTab?.editor?.toggleMode()` |
 | Mod+F | Edit › Find › Find and Replace… (mac: Find › …) | `window.sieveWorkspace?.toggleFind()` |
 | F3 (non-mac) | Edit › Find › Find Next | `window.sieveWorkspace?.findNext()` |
 | Mod+G (mac) | Find › Find Next | `window.sieveWorkspace?.findNext()` |
 | Shift+F3 (non-mac) | Edit › Find › Find Previous | `window.sieveWorkspace?.findPrev()` |
 | Mod+Shift+G (mac) | Find › Find Previous | `window.sieveWorkspace?.findPrev()` |
-| Mod+Shift+F | Edit › Find › Find in Notes… (mac: Find › …) | `window.sieveSidebarSearch()` |
+| Mod+Shift+F | Edit › Find › Find in Notes… (mac: Find › …) | `window.sieveWorkspace.findInNotes()` |
 | Mod+Alt+J | View › Toggle AI Blocks | `window.sieveWorkspace?.activeTab?.editor?.toggleAiBlocks()` |
 | Mod+Alt+P | View › Toggle Presentation Mode | `window.sieveWorkspace?.togglePresentation()` |
 | Mod+P | View › Quick Switcher | open quick-switcher dialog |
-| Mod+Alt+B | View › Show Toolbar | `htmx.ajax` POST `/api/session/toggle/toolbar` |
-| Mod+= | View › Increase Editor Font | `htmx.ajax` POST `/api/settings/editor-scale/step?dir=up` |
-| Mod+- | View › Decrease Editor Font | `htmx.ajax` POST `/api/settings/editor-scale/step?dir=down` |
-| Mod+0 | View › Reset Editor Font | `htmx.ajax` POST `/api/settings/editor-scale/step?dir=reset` |
+| Mod+Alt+B | View › Show Toolbar | Go: `StateService.UpdateSession`, `Session.TogglePanel` |
+| Mod+= | View › Increase Editor Font | Go: `StateService.UpdateSettings`, `StepEditorScale` |
+| Mod+- | View › Decrease Editor Font | Go: `StateService.UpdateSettings`, `StepEditorScale` |
+| Mod+0 | View › Reset Editor Font | Go: `StateService.UpdateSettings`, `StepEditorScale` |
 | Mod+Shift+M | Tools › Smart Metadata | `window.SieveAI.smartMetadata()` |
 | Mod+Shift+E | Tools › Smart File | `window.SieveAI.smartFile()` |
 | Mod+Shift+Return | Tools › Keep & Smart File | `window.SieveAI.keepAndSmartFile()` |

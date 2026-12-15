@@ -36,6 +36,10 @@ func NewNotebookService(st store.Store, …) (NotebookService, error)
 - A consumer holds the service's interface, never its implementation.
 - `sieve.ServiceProvider` is the wiring context: it builds each implementation and hands it to its
   consumers. It is the only place that knows the implementations.
+- **A type cannot be made without its collaborators.** They are constructor arguments held in
+  unexported fields, so a literal or zero value of the type outside its package has none; a type
+  whose zero value is used (`AIBlockMigrator{}`) becomes a constructed one once it needs a
+  collaborator.
 - Collaborators are constructor arguments. A setter (`SetEvents`, `SetChangeListener`) is used only
   where the wiring order forces it, and is called before the service is shared.
 

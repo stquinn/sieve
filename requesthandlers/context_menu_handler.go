@@ -18,8 +18,6 @@ import (
 type ContextMenuHandler struct {
 	ServiceProvider *sieve.ServiceProvider
 	Tmpl            *template.Template
-	// EmitSessionChanged announces that the session's tabs changed.
-	EmitSessionChanged func()
 	// EmitFoldersChanged announces that a folder was made, renamed or deleted.
 	EmitFoldersChanged func()
 	EmitPromptsChanged func()
@@ -141,7 +139,7 @@ func (h *ContextMenuHandler) handleFolderDelete(w http.ResponseWriter, r *http.R
 // deletionReconciler builds the shared second half of a deletion from this
 // handler's own dependencies — see NoteHandler.deletionReconciler.
 func (h *ContextMenuHandler) deletionReconciler() deletionReconciler {
-	return deletionReconciler{sp: h.ServiceProvider, tmpl: h.Tmpl, emitSessionChanged: h.EmitSessionChanged}
+	return deletionReconciler{sp: h.ServiceProvider, tmpl: h.Tmpl}
 }
 
 // foldersChanged announces a changed folder both ways: the header htmx reads

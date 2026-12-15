@@ -48,7 +48,7 @@ type Answer struct {
 // AIService owns all AI evaluation and filing operations. It resolves prompt
 // templates, settings, and folder lists internally so callers need no boilerplate.
 type AIService struct {
-	state     *services.StateService
+	state     services.StateService
 	prompts   *PromptService
 	documents *services.DocumentService
 	nodes     domain.NodeResolver // dereferences an address: an image's src to its file, a container to its root
@@ -57,7 +57,7 @@ type AIService struct {
 	mcp       MCPEndpoint // internal Sieve MCP endpoint; nil until wired
 }
 
-func NewAIService(state *services.StateService, prompts *PromptService, documents *services.DocumentService, nodes domain.NodeResolver, storePath string) *AIService {
+func NewAIService(state services.StateService, prompts *PromptService, documents *services.DocumentService, nodes domain.NodeResolver, storePath string) *AIService {
 	return &AIService{
 		state:     state,
 		prompts:   prompts,

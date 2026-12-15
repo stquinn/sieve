@@ -27,8 +27,6 @@ type editorSwap struct {
 type NoteHandler struct {
 	ServiceProvider *sieve.ServiceProvider
 	Tmpl            *template.Template
-	// EmitSessionChanged announces that the session's tabs changed.
-	EmitSessionChanged func()
 }
 
 // RegisterPaths mounts the note's own lifecycle — create, rename, delete — the
@@ -71,10 +69,6 @@ func (h *NoteHandler) handleContainerOpen(w http.ResponseWriter, r *http.Request
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if h.EmitSessionChanged != nil {
-		h.EmitSessionChanged()
-	}
-
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 
@@ -167,10 +161,6 @@ func (h *NoteHandler) handleNoteCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if h.EmitSessionChanged != nil {
-		h.EmitSessionChanged()
-	}
-
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 
@@ -229,10 +219,6 @@ func (h *NoteHandler) handleTabsClose(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-	}
-
-	if h.EmitSessionChanged != nil {
-		h.EmitSessionChanged()
 	}
 
 	w.Header().Set("Cache-Control", "no-store")
@@ -296,10 +282,6 @@ func (h *NoteHandler) handleTabsReorder(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "invalid indices", http.StatusBadRequest)
 		return
 	}
-	if h.EmitSessionChanged != nil {
-		h.EmitSessionChanged()
-	}
-
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := h.Tmpl.ExecuteTemplate(w, "tabbar.html", session); err != nil {
@@ -354,5 +336,5 @@ func (h *NoteHandler) handleNoteDelete(w http.ResponseWriter, r *http.Request) {
 // handler's own dependencies — the folder delete assembles the same seam from
 // its own, so neither owns it and the two answer identically.
 func (h *NoteHandler) deletionReconciler() deletionReconciler {
-	return deletionReconciler{sp: h.ServiceProvider, tmpl: h.Tmpl, emitSessionChanged: h.EmitSessionChanged}
+	return deletionReconciler{sp: h.ServiceProvider, tmpl: h.Tmpl}
 }

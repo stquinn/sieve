@@ -77,7 +77,7 @@ func newTestFileStore(t *testing.T) *filestore.FileStore {
 // says a uuid names, writes each container through its own service and hears every notebook write.
 // Its sessions are closed, and its notebooks stop syncing, when the test ends.
 type containerRig struct {
-	state      *services.StateService
+	state      services.StateService
 	ds         *services.DocumentService
 	chats      *services.ChatService
 	notebooks  notebook.NotebookService
@@ -94,7 +94,7 @@ func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration, table
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
-	state, err := services.NewStateService(fs, "", nil)
+	state, err := services.NewStateService(fs, "", nil, nil)
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
@@ -116,7 +116,7 @@ func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration, table
 
 // notebooksOver is the notebook service over fs and state, syncing from the tablets tablets reaches,
 // or from none when it is nil, wired as each of wire leaves it, and stopped when the test ends.
-func notebooksOver(t *testing.T, fs store.Store, state *services.StateService, tablets radio.Radio, wire ...func(*notebook.Wiring)) notebook.NotebookService {
+func notebooksOver(t *testing.T, fs store.Store, state services.StateService, tablets radio.Radio, wire ...func(*notebook.Wiring)) notebook.NotebookService {
 	t.Helper()
 	w := notebook.Wiring{Format: block.NewNotebookCodec(), Ink: ink.NewInkService(tablets, nil), Settings: state,
 		Staging: notebook.NewNoteStaging(t.TempDir())}

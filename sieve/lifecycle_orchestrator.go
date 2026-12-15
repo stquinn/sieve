@@ -33,9 +33,10 @@ type LifecycleOrchestrator interface {
 	// Current is the provider of the library open now; nil in the no-library state. After Close
 	// it is the closed provider, whose services refuse what would reach the library.
 	Current() *ServiceProvider
-	// Bound is every service the page calls. It is one value for the run, as Wails binds it once;
-	// its ports are pointed at the current provider's services as each is made current, and are
-	// nil in the no-library state.
+	// Bound is every service the page calls. It is one value for the run, as Wails binds it once.
+	// Its Library is the orchestrator itself and its Desktop the one it was made with; its Editor
+	// is pointed at the current provider's editor as each is made current, and is nil in the
+	// no-library state.
 	Bound() *bound.Services
 	// Close closes the current provider, as the app quits.
 	Close()
@@ -46,13 +47,15 @@ type LifecycleOrchestrator interface {
 type LibraryListener func(current *ServiceProvider)
 
 // NewLifecycleOrchestrator is the orchestrator of the libraries library opens, whose providers are
-// built by providers, each announced to listener. cliArg and envVar are the command line's and the
-// environment's choice of the library Start opens; either may be "".
-func NewLifecycleOrchestrator(library services.LibraryService, providers ProviderFactory, listener LibraryListener, cliArg, envVar string) LifecycleOrchestrator {
-	return &lifecycleOrchestrator{
+// built by providers, each announced to listener. desktop is what the page asks of the desktop.
+// cliArg and envVar are the command line's and the environment's choice of the library Start
+// opens; either may be "".
+func NewLifecycleOrchestrator(library services.LibraryService, providers ProviderFactory, listener LibraryListener, desktop bound.DesktopPort, cliArg, envVar string) LifecycleOrchestrator {
+	o := &lifecycleOrchestrator{
 		library: library, providers: providers, listener: listener, cliArg: cliArg, envVar: envVar,
-		bound: &bound.Services{Editor: &bound.Editor{}},
 	}
+	o.bound = &bound.Services{Editor: &bound.Editor{}, Library: &bound.Library{LibraryPort: o}, Desktop: &bound.Desktop{DesktopPort: desktop}}
+	return o
 }
 
 type lifecycleOrchestrator struct {

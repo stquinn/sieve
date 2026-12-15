@@ -44,3 +44,85 @@ export class FileDrop {
         return new FileDrop(/** @type {Partial<FileDrop>} */($$parsedSource));
     }
 }
+
+/**
+ * MenuCommand is what a menu item asks of the page: Verb, and for
+ * MenuOpenRecent the library to open.
+ */
+export class MenuCommand {
+    /**
+     * Creates a new MenuCommand instance.
+     * @param {Partial<MenuCommand>} [$$source = {}] - The source object to create the MenuCommand.
+     */
+    constructor($$source = {}) {
+        if (!("verb" in $$source)) {
+            /**
+             * @member
+             * @type {MenuVerb}
+             */
+            this["verb"] = MenuVerb.$zero;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Path is the root of the library MenuOpenRecent opens; "" for every
+             * other verb.
+             * @member
+             * @type {string | undefined}
+             */
+            this["path"] = undefined;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MenuCommand instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {MenuCommand}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MenuCommand(/** @type {Partial<MenuCommand>} */($$parsedSource));
+    }
+}
+
+/**
+ * MenuVerb is what a menu item the page acts on asks of it, one for each
+ * such item.
+ * @readonly
+ * @enum {string}
+ */
+export const MenuVerb = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    MenuNewNote: "new-note",
+    MenuNewChat: "new-chat",
+    MenuSave: "save",
+    MenuCloseTab: "close-tab",
+    MenuExportMarkdown: "export-markdown",
+    MenuExportConfluence: "export-confluence",
+    MenuExportConfluenceCloud: "export-confluence-cloud",
+    MenuOpenLibrary: "open-library",
+    MenuOpenRecent: "open-recent",
+    MenuCreateLibrary: "create-library",
+    MenuSettings: "settings",
+    MenuFind: "find",
+    MenuFindNext: "find-next",
+    MenuFindPrevious: "find-previous",
+    MenuFindInNotes: "find-in-notes",
+    MenuQuickSwitcher: "quick-switcher",
+    MenuToggleEditorMode: "toggle-editor-mode",
+    MenuToggleAIBlocks: "toggle-ai-blocks",
+    MenuPresentation: "presentation",
+    MenuSmartMetadata: "smart-metadata",
+    MenuSmartFile: "smart-file",
+    MenuKeepAndSmartFile: "keep-and-smart-file",
+    MenuInsertWebClip: "insert-web-clip",
+    MenuInsertURLCard: "insert-url-card",
+    MenuInsertDiagram: "insert-diagram",
+    MenuShortcuts: "shortcuts",
+    MenuLicenses: "licenses",
+};

@@ -104,22 +104,10 @@
     applyJobsSnapshot(e.detail || {});
   });
 
-  // saveAndDispatch saves the editor first and waits for the save to LAND, because
-  // filing reads what is ON DISK: the AI must judge the document the user is looking
-  // at, not the last save. The filing verb then rides the WORKSPACE channel — a
-  // different socket from the save, with no ordering between them — which is why the
-  // wait is on the landed fact rather than on having sent the flush. Its result is
-  // not read here: the work happens in a job, and the job repaints this bar.
+  // saveAndDispatch files document id, the active one when none is given, once
+  // its save has landed (SieveWorkspace.fileContainer).
   function saveAndDispatch(verb, id) {
-    var p = window.sieveWorkspace ? window.sieveWorkspace.saveAndSettle() : Promise.resolve();
-    p.then(function() {
-      if (!id) {
-        var mount = document.getElementById('tiptap-mount');
-        if (mount) id = mount.getAttribute('data-uuid');
-      }
-      var cs = window.sieveWorkspace && window.sieveWorkspace.commandService;
-      if (id && cs) cs.dispatchFiling(verb, id);
-    });
+    if (window.sieveWorkspace) window.sieveWorkspace.fileContainer(verb, id);
   }
 
   window.SieveAI = {

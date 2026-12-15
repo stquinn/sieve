@@ -107,10 +107,12 @@ export const WorkspaceFrame = Object.freeze({
 
 /** Subjects an `invalidate` frame names. A reconnecting client resyncs all of them. */
 export const Topic = Object.freeze({
-  // tabs, active tab, or panel state changed
+  // the session was written: its tabs, active tab, panel state or anything else it keeps
   SESSION: 'session',
-  // the prompt library changed
+  // the prompt library changed, or the prompts panel was shown or hidden
   PROMPTS: 'prompts',
+  // the settings were written
+  SETTINGS: 'settings',
   // the open library changed
   LIBRARY: 'library',
   // a folder of the Library was made, renamed or deleted

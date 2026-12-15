@@ -98,7 +98,7 @@ func (h *AssetHandler) writeBytes(w http.ResponseWriter, name domain.AssetName, 
 
 // serveThemeCSS renders the active theme as :root custom properties. The
 // stylesheet is generated per request and never cached: a settings save changes
-// it, and index.html re-links it with a cache-buster on settings:changed.
+// it, and the page re-links it with a cache-buster on sieve:invalidate-settings.
 func (h *AssetHandler) serveThemeCSS(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/css; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")

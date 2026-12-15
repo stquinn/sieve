@@ -112,7 +112,7 @@ func (r *recordingRunner) lastRun() ai.Run {
 func newRecordedAI(t *testing.T) (*ai.AIService, *recordingRunner) {
 	t.Helper()
 	ds, fs := newTestDocumentService(t)
-	state, err := services.NewStateService(fs, "", nil)
+	state, err := services.NewStateService(fs, "", nil, nil)
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}

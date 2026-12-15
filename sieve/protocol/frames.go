@@ -129,12 +129,13 @@ const (
 type Topic string
 
 const (
-	TopicSession Topic = "session" // tabs, active tab, or panel state changed
-	TopicPrompts Topic = "prompts" // the prompt library changed
-	TopicLibrary Topic = "library" // the open library changed
-	TopicFolders Topic = "folders" // a folder of the Library was made, renamed or deleted
-	TopicAssets  Topic = "assets"  // a file a container keeps beside it was added, changed or deleted
-	TopicInk     Topic = "ink"     // the ink link, its session's numbers, what a tablet offers, a sync's progress or the Live view changed
+	TopicSession  Topic = "session"  // the session was written: its tabs, active tab, panel state or anything else it keeps
+	TopicPrompts  Topic = "prompts"  // the prompt library changed, or the prompts panel was shown or hidden
+	TopicSettings Topic = "settings" // the settings were written
+	TopicLibrary  Topic = "library"  // the open library changed
+	TopicFolders  Topic = "folders"  // a folder of the Library was made, renamed or deleted
+	TopicAssets   Topic = "assets"   // a file a container keeps beside it was added, changed or deleted
+	TopicInk      Topic = "ink"      // the ink link, its session's numbers, what a tablet offers, a sync's progress or the Live view changed
 )
 
 // PingFrame is a liveness probe, answered with a PongFrame. Both channels carry

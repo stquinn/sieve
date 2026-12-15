@@ -7,4 +7,4 @@
      data-askpanel="{{if .ShowAskPanel}}on{{else}}off{{end}}"
      data-tier="{{if .Smart}}smart{{else}}dumb{{end}}"
      hx-get="/ui/views/session/layout" hx-swap="outerHTML"
-     hx-trigger="sieve:invalidate-session from:document, sieve:invalidate-library from:document, settings:changed from:body"></div>{{end}}
+     hx-trigger="sieve:invalidate-session from:document, sieve:invalidate-library from:document, sieve:invalidate-settings from:document"></div>{{end}}

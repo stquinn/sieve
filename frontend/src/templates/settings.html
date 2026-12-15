@@ -16,7 +16,7 @@
   </div>
 
   <!-- Content -->
-  <form id="settings-form" hx-post="/api/settings" hx-target="#settings-dialog-content" style="flex: 1; min-height: 0; background: var(--theme-bg); display: flex; flex-direction: column; overflow: hidden;">
+  <form id="settings-form" hx-post="/api/settings" hx-target="#settings-dialog-content" hx-on::after-request="if (event.detail.successful) document.getElementById('settings-dialog').close()" style="flex: 1; min-height: 0; background: var(--theme-bg); display: flex; flex-direction: column; overflow: hidden;">
     <!-- Scrollable content region; the footer below stays pinned to the dialog bottom -->
     <div class="settings-scroll" style="flex: 1; min-height: 0; overflow-y: auto; padding: 2rem;">
     <input type="hidden" name="last_settings_panel" id="last-settings-panel-input" value="{{.LastSettingsPanel}}">
@@ -661,16 +661,16 @@ function addContainmentTool() {
   container.appendChild(div);
 }
 
-// addContainmentDir launches the native directory picker (the vault-picker's
-// PickDirectory, which returns an absolute path with no side effects) and appends
+// addContainmentDir launches the native directory picker (the bound desktop's
+// ChooseDirectory, which returns an absolute path with no side effects) and appends
 // a pre-filled row only if a folder was chosen — picking IS how you add a grant,
 // so a cancel adds nothing.
 async function addContainmentDir() {
   let picked = '';
   try {
-    picked = (await window.sieveWorkspace.app.PickDirectory()) || '';
+    picked = (await window.sieveWorkspace.desktop.ChooseDirectory('Select a directory to grant')) || '';
   } catch (e) {
-    console.error('[sieve] PickDirectory failed', e);
+    console.error('[sieve] ChooseDirectory failed', e);
     return;
   }
   if (!picked) return; // cancelled — add nothing

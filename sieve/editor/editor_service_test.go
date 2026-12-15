@@ -318,7 +318,7 @@ func (n *namerAsked) Refusal(err error) string { return "Refused: " + err.Error(
 func TestEditorService_RenameRenamesTheContainerAndItsTab(t *testing.T) {
 	chats, notebooks, ds, st := newTestChats(t)
 	es := newTestEditorOver(st, ds, chats, notebooks, 0)
-	state, err := services.NewStateService(st, "", nil)
+	state, err := services.NewStateService(st, "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2185,7 +2185,7 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 		{
 			name: "a web clip, its AI run stubbed",
 			register: func(t *testing.T, ds *services.DocumentService, fs *filestore.FileStore) {
-				state, err := services.NewStateService(fs, "", nil)
+				state, err := services.NewStateService(fs, "", nil, nil)
 				if err != nil {
 					t.Fatalf("NewStateService: %v", err)
 				}
@@ -2811,5 +2811,35 @@ func TestEditorService_OpenRefusesANotebookWithoutItsService(t *testing.T) {
 	}
 	if _, err := es.Blocks(nb); !errors.Is(err, domain.ErrNotContainer) {
 		t.Errorf("Blocks = %v, want ErrNotContainer", err)
+	}
+}
+
+// sessionOf is a StateService whose session is session; anything but LoadSession panics.
+type sessionOf struct {
+	services.StateService
+	session domain.Session
+}
+
+func (s sessionOf) LoadSession() domain.Session { return s.session }
+
+// The active container is the session's active tab's, and nothing when the session has no tab or
+// there is no session.
+func TestEditorService_ActiveContainerIsTheSessionsActiveTab(t *testing.T) {
+	tabs := []domain.Tab{{ID: "first"}, {ID: "second"}}
+	for _, tc := range []struct {
+		name  string
+		state services.StateService
+		want  string
+	}{
+		{"the active tab", sessionOf{session: domain.Session{Tabs: tabs, ActiveIdx: 1}}, "second"},
+		{"no tab", sessionOf{session: domain.Session{ActiveIdx: 0}}, ""},
+		{"no session", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			es := NewEditorService(nil, tc.state, nil, 0)
+			if got := es.ActiveContainer(); got != tc.want {
+				t.Errorf("ActiveContainer = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

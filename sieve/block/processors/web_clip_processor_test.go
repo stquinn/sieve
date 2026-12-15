@@ -31,7 +31,7 @@ func TestWebClipProcessor_RunJob_stampsPageAttr(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
-	state, err := services.NewStateService(fs, "", nil)
+	state, err := services.NewStateService(fs, "", nil, nil)
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}

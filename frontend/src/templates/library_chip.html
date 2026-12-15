@@ -2,7 +2,7 @@
 <span id="library-chip"
   class="status-chip status-chip--library"
   title="Current library — click to switch"
-  onclick="window.sieveSelectLibrary()"
+  data-action="open-library"
   hx-get="/ui/views/library/current"
   hx-trigger="sieve:invalidate-library from:document"
   hx-target="#library-chip"

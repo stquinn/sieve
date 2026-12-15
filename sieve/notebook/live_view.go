@@ -198,7 +198,6 @@ func (v *LiveView) end(epoch uint64) {
 	v.changed()
 	if v.svc.invalidator != nil {
 		v.svc.invalidator.ContainerDeleted(v.uuid, KindLive)
-		v.svc.invalidator.SessionChanged()
 	}
 	v.svc.invalidate()
 }

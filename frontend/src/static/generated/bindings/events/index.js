@@ -16,3 +16,8 @@ export const AppClosing = "app:closing";
  */
 export const AppFilesDropped = "app:files-dropped";
 
+/**
+ * Name of the custom event "menu:command".
+ */
+export const MenuCommand = "menu:command";
+

@@ -66,7 +66,7 @@ func notebooksOver(t testing.TB, st *filestore.FileStore) *notebookService {
 // started, and a nil staging a temporary directory; any other nil field is none.
 type syncWiring struct {
 	tablets ink.InkService
-	state   *services.StateService
+	state   services.StateService
 	staging *NoteStaging
 	jobs    *services.JobTracker
 	inv     Invalidator

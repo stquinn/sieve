@@ -105,28 +105,6 @@ func (h *SettingsHandler) RegisterPaths(r chi.Router) {
 	r.Get("/ui/views/settings", h.handleSettings)
 	r.Post("/api/settings", h.handleSettingsSave)
 	r.Post("/api/settings/panel", h.handleSettingsPanel)
-	r.Post("/api/settings/editor-scale/step", h.handleEditorScaleStep)
-}
-
-// handleEditorScaleStep backs the "Increase/Decrease/Reset Editor Font" native
-// menu accelerators (main.go buildMenu, View menu). It persists through the
-// normal settings path (LookAndFeel.StepEditorScale + UpdateSettings) so the
-// change survives a restart — it is not a transient client-side zoom — and
-// reuses the same HX-Trigger:settings:changed the settings-panel save uses to
-// bust the /theme.css cache, so the new scale is visible immediately.
-func (h *SettingsHandler) handleEditorScaleStep(w http.ResponseWriter, r *http.Request) {
-	dir := r.URL.Query().Get("dir")
-
-	if _, err := h.ServiceProvider.UpdateSettings(func(settings *domain.Settings) {
-		settings.LookAndFeel = settings.LookAndFeel.StepEditorScale(dir)
-	}); err != nil {
-		logger.Error("handleEditorScaleStep: save failed", "err", err)
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("HX-Trigger", "settings:changed")
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *SettingsHandler) handleSettings(w http.ResponseWriter, r *http.Request) {
@@ -170,8 +148,6 @@ func (h *SettingsHandler) handleSettingsSave(w http.ResponseWriter, r *http.Requ
 	// an app restart (mirrors the startup application in app.go).
 	logger.SetDebug(settings.Debug)
 	h.unlearnRemovedWords(r.PostForm)
-
-	w.Header().Set("HX-Trigger", "settings:changed")
 
 	lastPanel := h.ServiceProvider.State.LoadSession().LastSettingsPanel
 	if posted := r.FormValue("last_settings_panel"); posted != "" {

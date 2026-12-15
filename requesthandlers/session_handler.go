@@ -12,10 +12,8 @@ import (
 )
 
 type SessionHandler struct {
-	ServiceProvider    *sieve.ServiceProvider
-	Tmpl               *template.Template
-	EmitPromptsChanged func()
-	EmitSessionChanged func()
+	ServiceProvider *sieve.ServiceProvider
+	Tmpl            *template.Template
 }
 
 // SessionLayoutView is what session_layout.html renders: the session's panel
@@ -49,48 +47,17 @@ func (h *SessionHandler) RegisterPaths(r chi.Router) {
 	r.Get("/ui/views/session/layout", h.handleLayoutView)
 }
 
-// handlePanelToggle flips one panel's visibility flag in the session, saves,
-// broadcasts the session invalidation and answers 204. The page learns the new
-// state by refetching the layout view on that broadcast.
+// handlePanelToggle shows the session's {panel} (a domain.Panel) when it is
+// hidden and hides it when it is shown, and answers 204. A panel that is none
+// of domain.Panel's changes nothing.
 func (h *SessionHandler) handlePanelToggle(w http.ResponseWriter, r *http.Request) {
-	panel := chi.URLParam(r, "panel")
-	var flag func(*domain.Session) *bool
-	switch panel {
-	case "sidebar":
-		flag = func(s *domain.Session) *bool { return &s.ShowSidebar }
-	case "meta":
-		flag = func(s *domain.Session) *bool { return &s.ShowMeta }
-	case "prompts":
-		flag = func(s *domain.Session) *bool { return &s.ShowPrompts }
-	case "toolbar":
-		flag = func(s *domain.Session) *bool { return &s.ShowToolbar }
-	case "linenumbers":
-		flag = func(s *domain.Session) *bool { return &s.ShowLineNumbers }
-	case "askpanel":
-		flag = func(s *domain.Session) *bool { return &s.ShowAskPanel }
-	default:
-		http.Error(w, "unknown panel: "+panel, http.StatusNotFound)
-		return
-	}
-	if _, err := h.ServiceProvider.State.UpdateSession(func(session *domain.Session) {
-		shown := flag(session)
-		*shown = !*shown
-	}); err != nil {
+	panel := domain.Panel(chi.URLParam(r, "panel"))
+	if _, err := h.ServiceProvider.State.UpdateSession(func(s *domain.Session) { s.TogglePanel(panel) }); err != nil {
 		logger.Error("session: could not toggle a panel", "panel", panel, "err", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if panel == "prompts" && h.EmitPromptsChanged != nil {
-		h.EmitPromptsChanged()
-	}
-	h.emitSessionChanged()
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func (h *SessionHandler) emitSessionChanged() {
-	if h.EmitSessionChanged != nil {
-		h.EmitSessionChanged()
-	}
 }
 
 func (h *SessionHandler) handleSessionLayout(w http.ResponseWriter, r *http.Request) {
@@ -116,7 +83,6 @@ func (h *SessionHandler) handleSessionLayout(w http.ResponseWriter, r *http.Requ
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	h.emitSessionChanged()
 	w.WriteHeader(http.StatusNoContent)
 }
 

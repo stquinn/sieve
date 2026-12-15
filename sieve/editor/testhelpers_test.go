@@ -359,7 +359,7 @@ func newChatEditor(t *testing.T, answer func(ex domain.Exchange, input string) (
 // the prompt's input. It returns the stand-in for the Sieve MCP each run is handed.
 func answeredBy(t *testing.T, st store.Store, ds *services.DocumentService, answer func(ex domain.Exchange, input string) (string, error)) *answerEndpoint {
 	t.Helper()
-	state, err := services.NewStateService(st, "", nil)
+	state, err := services.NewStateService(st, "", nil, nil)
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}

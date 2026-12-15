@@ -27,8 +27,6 @@ type Invalidator interface {
 	InkChanged()
 	// ContainerDeleted is container uuid, of kind, no longer existing: the Live view, ended.
 	ContainerDeleted(uuid string, kind domain.ContainerKind)
-	// SessionChanged is the session's tabs having changed.
-	SessionChanged()
 }
 
 // ErrNoSuchPage is an export of a container that is not a held Digital Note, or of a page it

@@ -103,7 +103,7 @@ func newOrchestratorRig(t *testing.T) *orchestratorRig {
 	}}
 	rig.providers = stubProviders{told: &rig.told, unbuilt: map[string]bool{}, unstartable: map[string]bool{}}
 	rig.orch = NewLifecycleOrchestrator(rig.libraries, rig.providers,
-		func(current *ServiceProvider) { rig.announced = append(rig.announced, current) }, "old", "")
+		func(current *ServiceProvider) { rig.announced = append(rig.announced, current) }, nil, "old", "")
 	t.Cleanup(func() { block.UnregisterProcessor(stubKind) })
 	return rig
 }
@@ -165,15 +165,16 @@ func TestLifecycleOrchestrator_StartFallsBackWhenTheChoiceDoesNotOpen(t *testing
 	}
 }
 
-// A switch starts the new library's provider before it closes the old one, closes the old one
-// once, makes the new one current and announces it once.
+// A switch, asked of the bound library as the page asks it, starts the new library's provider
+// before it closes the old one, closes the old one once, makes the new one current and announces
+// it once.
 func TestLifecycleOrchestrator_ASwitchStartsTheNewBeforeItClosesTheOld(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		open func(o LifecycleOrchestrator, path string) error
 	}{
-		{"OpenLibrary", LifecycleOrchestrator.OpenLibrary},
-		{"CreateLibrary", LifecycleOrchestrator.CreateLibrary},
+		{"OpenLibrary", func(o LifecycleOrchestrator, path string) error { return o.Bound().Library.OpenLibrary(path) }},
+		{"CreateLibrary", func(o LifecycleOrchestrator, path string) error { return o.Bound().Library.CreateLibrary(path) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := newOrchestratorRig(t)

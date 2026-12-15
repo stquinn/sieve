@@ -107,7 +107,7 @@ func TestServiceProvider_TheReconcilesNeverRunAtTheSameTime(t *testing.T) {
 // A Live view lasts one run, so a tab of one saved by an earlier run is gone once a provider is
 // built over the library again, and every other tab stays as it was.
 func TestServiceProvider_ANewProviderClosesAnEarlierRunsLiveTabs(t *testing.T) {
-	dir := newLibrary(t, func(state *services.StateService) {
+	dir := newLibrary(t, func(state services.StateService) {
 		if _, err := state.UpdateSession(func(session *domain.Session) {
 			session.Tabs = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: "an-old-live-view", Kind: string(notebook.KindLive)}, {ID: "code", Kind: "code"}}
 			session.ActiveIdx = 1
@@ -132,7 +132,7 @@ func TestServiceProvider_ANewProviderClosesAnEarlierRunsLiveTabs(t *testing.T) {
 // document name) renames neither the container nor its tab. A chat is named now by the chats' namer,
 // which with no AI configured refuses in its own words.
 func TestServiceProvider_TheBoundEditorActsThroughTheServiceOfEachKind(t *testing.T) {
-	orch := NewLifecycleOrchestrator(testLibraries(), &Wiring{Jobs: services.NewJobTracker()}, func(*ServiceProvider) {}, newLibrary(t, nil), "")
+	orch := NewLifecycleOrchestrator(testLibraries(), &Wiring{Jobs: services.NewJobTracker()}, func(*ServiceProvider) {}, nil, newLibrary(t, nil), "")
 	bound := orch.Bound()
 	if err := orch.Start(); err != nil {
 		t.Fatal(err)
@@ -618,7 +618,7 @@ func syncedSieve(t *testing.T) (*ServiceProvider, *transcribingCLI, *pngDrawer, 
 	if err := os.WriteFile(cli, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	dir := newLibrary(t, func(state *services.StateService) {
+	dir := newLibrary(t, func(state services.StateService) {
 		if _, err := state.UpdateSettings(func(settings *domain.Settings) {
 			settings.CLI, settings.CLIPath = "claude", cli
 			settings.Ink = domain.InkSettings{Enabled: true, Key: tabletKey.Text(), TCP: listener.Addr().String()}
@@ -724,7 +724,7 @@ func (noRecents) SetLastUsed(string)         {}
 
 // newLibrary makes a library in a fresh folder, its settings and session as prepare leaves them
 // (nil leaves them as they are made), closes it, and returns its folder.
-func newLibrary(t *testing.T, prepare func(state *services.StateService)) string {
+func newLibrary(t *testing.T, prepare func(state services.StateService)) string {
 	t.Helper()
 	dir := t.TempDir()
 	lib, err := testLibraries().Open(dir)
@@ -733,7 +733,7 @@ func newLibrary(t *testing.T, prepare func(state *services.StateService)) string
 	}
 	defer lib.Close()
 	if prepare != nil {
-		state, err := services.NewStateService(lib.Store(), dir, nil)
+		state, err := services.NewStateService(lib.Store(), dir, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

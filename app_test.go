@@ -29,20 +29,20 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// A native dialog can't run headless, so the one unit-testable contract of the
-// verbs that open one is their guard: before the App is attached to the Wails
-// application they error rather than call into a nil application. ExportAsset
-// opens its dialog only for an asset it has found, so it is asked for one the
-// store holds.
-func TestDialogVerbs_RequireAttachedApp(t *testing.T) {
+// The desktop's dialogs, browser and clipboard can't run headless, so the one
+// unit-testable contract of the verbs that use them is their guard: before the
+// App is attached to the Wails application they error rather than call into a
+// nil application. ExportAsset opens its dialog only for an asset it has found,
+// so it is asked for one the store holds.
+func TestDesktopVerbs_RequireAttachedApp(t *testing.T) {
 	const held = "sieve://0198c1a0-0001-7000-8000-000000000001/report.pdf"
 	verbs := []struct {
 		name string
 		call func(*App) error
 	}{
-		{"PickDirectory", func(a *App) error { _, err := a.PickDirectory(); return err }},
-		{"SelectVault", func(a *App) error { _, err := a.SelectVault(); return err }},
-		{"CreateVault", func(a *App) error { _, err := a.CreateVault(); return err }},
+		{"ChooseDirectory", func(a *App) error { _, err := a.ChooseDirectory("Pick"); return err }},
+		{"OpenURL", func(a *App) error { return a.OpenURL("https://example.com") }},
+		{"CopyText", func(a *App) error { return a.CopyText("text") }},
 		{"ExportAsset", func(a *App) error { return a.ExportAsset(held) }},
 	}
 	for _, v := range verbs {
@@ -163,6 +163,31 @@ func TestQuit_RefusesEveryCloseUntilTheFlushHasFinished(t *testing.T) {
 			t.Errorf("the process was ended %d times after exitGrace, want once", kills.Load())
 		}
 	})
+}
+
+// sessionKept is a StateService that keeps one session in memory; anything but UpdateSession
+// panics.
+type sessionKept struct {
+	services.StateService
+	session domain.Session
+}
+
+func (s *sessionKept) UpdateSession(edit func(*domain.Session)) (domain.Session, error) {
+	edit(&s.session)
+	return s.session, nil
+}
+
+// A menu item that acts on the library does nothing before one is open, and acts on the one open
+// once there is: a panel toggle shows the panel through the open library's session.
+func TestMenu_ActsOnlyOnTheOpenLibrary(t *testing.T) {
+	toggleMeta := func(a *App) { a.togglePanel(domain.PanelMeta)(nil) }
+	toggleMeta(&App{orch: stubOrchestrator{}})
+
+	state := &sessionKept{}
+	toggleMeta(&App{orch: stubOrchestrator{current: &sieve.ServiceProvider{State: state}}})
+	if !state.session.ShowMeta {
+		t.Error("the open library's session does not show the meta panel after the toggle")
+	}
 }
 
 // tier is where the keyboard-shortcut taxonomy puts a chord. See
@@ -412,10 +437,10 @@ func TestBuildMenu_NewChatSitsUnderNewNote(t *testing.T) {
 	t.Fatal("no File › New Note in the menu")
 }
 
-// After a library switch every holder of the open library reaches the new one: the orchestrator's
-// current provider, the bound editor, the App's own reads, the route table, the workspace
-// broadcast's container frames and the notes watcher's changes. The old provider refuses what
-// would reach its library.
+// After a library switch, asked of the bound library as the page asks it, every holder of the open
+// library reaches the new one: the orchestrator's current provider, the bound editor, the route
+// table, the workspace broadcast's container frames and the notes watcher's changes. The old
+// provider refuses what would reach its library.
 func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 	dir := t.TempDir()
 	alpha, beta := filepath.Join(dir, "alpha-library"), filepath.Join(dir, "beta-library")
@@ -425,7 +450,7 @@ func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 	jobs.Notify = broadcast.PushJobs
 	wiring := &sieve.Wiring{Jobs: jobs, Events: broadcast, Ink: broadcast, Disk: broadcast, Themes: themes}
 	app := NewApp(broadcast, libraries)
-	app.orch = sieve.NewLifecycleOrchestrator(libraries, wiring, app.libraryOpened, alpha, "")
+	app.orch = sieve.NewLifecycleOrchestrator(libraries, wiring, app.libraryOpened, app, alpha, "")
 	if err := app.mintWSToken(); err != nil {
 		t.Fatal(err)
 	}
@@ -448,7 +473,7 @@ func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, err := services.NewStateService(seeded.Store(), beta, nil)
+	state, err := services.NewStateService(seeded.Store(), beta, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,16 +485,16 @@ func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 	}
 	seeded.Close()
 
-	if path, err := app.SwitchLibrary(beta); err != nil || path != beta {
-		t.Fatalf("SwitchLibrary = %q, %v", path, err)
+	if err := app.orch.Bound().Library.OpenLibrary(beta); err != nil {
+		t.Fatalf("OpenLibrary: %v", err)
 	}
 	current := app.orch.Current()
 	if current == old || current.Library.Ref != beta {
 		t.Fatalf("the current library is %+v, want %s", current.Library, beta)
 	}
 
-	if got := app.GetActiveUUID(); got != "beta-tab" {
-		t.Errorf("the App reads the active tab %q, want the new library's", got)
+	if got := app.orch.Bound().Editor.ActiveContainer(); got != "beta-tab" {
+		t.Errorf("the bound editor reads the active tab %q, want the new library's", got)
 	}
 	rec := httptest.NewRecorder()
 	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui/views/library/current", nil))

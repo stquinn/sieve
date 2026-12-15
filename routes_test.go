@@ -113,7 +113,6 @@ func TestRouteTable(t *testing.T) {
 		"POST /api/ink/notes/{uuid}/resync",
 		"POST /api/ink/notes/{uuid}/rename",
 		"POST /api/settings",
-		"POST /api/settings/editor-scale/step",
 		"POST /api/settings/panel",
 		"POST /api/sidebar/intent",
 		"POST /api/sidebar/move",

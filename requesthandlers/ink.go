@@ -30,8 +30,6 @@ import (
 type InkHandler struct {
 	ServiceProvider *sieve.ServiceProvider
 	Tmpl            *template.Template
-	// EmitSessionChanged announces that the session's tabs changed.
-	EmitSessionChanged func()
 	// now is the clock today is read from; nil reads time.Now.
 	now func() time.Time
 }
@@ -193,7 +191,7 @@ func (h *InkHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	deletionReconciler{sp: h.ServiceProvider, tmpl: h.Tmpl, emitSessionChanged: h.EmitSessionChanged}.reconcile(w, uuid)
+	deletionReconciler{sp: h.ServiceProvider, tmpl: h.Tmpl}.reconcile(w, uuid)
 }
 
 // handleRename gives a synced note the form's name by hand through the editor, a blank one handing

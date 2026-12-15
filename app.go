@@ -20,6 +20,7 @@ import (
 	"sieve/logger"
 	"sieve/requesthandlers"
 	"sieve/sieve"
+	"sieve/sieve/bound"
 	"sieve/sieve/domain"
 	"sieve/sieve/protocol"
 	"sieve/sieve/services"
@@ -40,12 +41,59 @@ const (
 	// FileDrop it landed at. The dropped files are in nativedrop.Default by the
 	// time the page hears it.
 	filesDroppedEvent = "app:files-dropped"
+	// menuCommandEvent is a click of a menu item the page acts on, carrying the
+	// MenuCommand it asks for.
+	menuCommandEvent = "menu:command"
 )
 
 func init() {
 	application.RegisterEvent[application.Void](appClosingEvent)
 	application.RegisterEvent[FileDrop](filesDroppedEvent)
+	application.RegisterEvent[MenuCommand](menuCommandEvent)
 }
+
+// MenuCommand is what a menu item asks of the page: Verb, and for
+// MenuOpenRecent the library to open.
+type MenuCommand struct {
+	Verb MenuVerb `json:"verb"`
+	// Path is the root of the library MenuOpenRecent opens; "" for every
+	// other verb.
+	Path string `json:"path,omitempty"`
+}
+
+// MenuVerb is what a menu item the page acts on asks of it, one for each
+// such item.
+type MenuVerb string
+
+const (
+	MenuNewNote               MenuVerb = "new-note"
+	MenuNewChat               MenuVerb = "new-chat"
+	MenuSave                  MenuVerb = "save"
+	MenuCloseTab              MenuVerb = "close-tab"
+	MenuExportMarkdown        MenuVerb = "export-markdown"
+	MenuExportConfluence      MenuVerb = "export-confluence"
+	MenuExportConfluenceCloud MenuVerb = "export-confluence-cloud"
+	MenuOpenLibrary           MenuVerb = "open-library"
+	MenuOpenRecent            MenuVerb = "open-recent"
+	MenuCreateLibrary         MenuVerb = "create-library"
+	MenuSettings              MenuVerb = "settings"
+	MenuFind                  MenuVerb = "find"
+	MenuFindNext              MenuVerb = "find-next"
+	MenuFindPrevious          MenuVerb = "find-previous"
+	MenuFindInNotes           MenuVerb = "find-in-notes"
+	MenuQuickSwitcher         MenuVerb = "quick-switcher"
+	MenuToggleEditorMode      MenuVerb = "toggle-editor-mode"
+	MenuToggleAIBlocks        MenuVerb = "toggle-ai-blocks"
+	MenuPresentation          MenuVerb = "presentation"
+	MenuSmartMetadata         MenuVerb = "smart-metadata"
+	MenuSmartFile             MenuVerb = "smart-file"
+	MenuKeepAndSmartFile      MenuVerb = "keep-and-smart-file"
+	MenuInsertWebClip         MenuVerb = "insert-web-clip"
+	MenuInsertURLCard         MenuVerb = "insert-url-card"
+	MenuInsertDiagram         MenuVerb = "insert-diagram"
+	MenuShortcuts             MenuVerb = "shortcuts"
+	MenuLicenses              MenuVerb = "licenses"
+)
 
 // FileDrop is where on the page a file drop landed: the point under the
 // pointer, in CSS pixels relative to the webview.
@@ -54,9 +102,10 @@ type FileDrop struct {
 	Y int `json:"y"`
 }
 
-// App is the Wails application backend: the one service bound to the page,
-// whose exported methods the page calls. It holds the Wails application and
-// its main window, which it creates once its first startup has run.
+// App is the Wails shell: it holds the Wails application and its main window,
+// which it creates once the application has started and the library has been
+// opened, builds the application menu, and is the desktop the page asks
+// through bound.Desktop, the only way the page reaches it.
 type App struct {
 	// app and window are read from Wails' own goroutines (the single-instance
 	// listener among them, which runs before the window exists), so both are
@@ -100,10 +149,6 @@ type App struct {
 // wires' only transport and any local process can reach it, so a wire that
 // starts serving before the token exists refuses every upgrade including the
 // app's own.
-//
-// UNEXPORTED deliberately: every exported method on App is bound into the
-// page, and a re-mint reachable from there would refuse every upgrade that
-// followed it.
 func (a *App) mintWSToken() error {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
@@ -180,24 +225,24 @@ func (a *App) promptsDir() string {
 
 // ── Lifecycle ─────────────────────────────────────────────────────────────────
 
-// attach gives the App the Wails application it is a service of, and the
-// options its main window is created with. It must be called before the
-// application runs.
+// attach gives the App the Wails application it is the shell of, and the
+// options its main window is created with, and starts the App once the
+// application has started. It must be called before the application runs.
 func (a *App) attach(app *application.App, window application.WebviewWindowOptions) {
 	a.app.Store(app)
 	a.windowOptions = window
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) { a.start() })
 }
 
-// ServiceStartup opens the library and then the main window, so the window
-// opens with the geometry that library's session saved. A library that fails
-// to open leaves the app in its no-library state.
-func (a *App) ServiceStartup(context.Context, application.ServiceOptions) error {
+// start opens the library and then the main window, so the window opens with
+// the geometry that library's session saved. A library that fails to open
+// leaves the app in its no-library state.
+func (a *App) start() {
 	if err := a.orch.Start(); err != nil {
 		logger.Error("startup: the library did not open", "err", err)
 	}
 	a.markStarted()
 	a.openWindow()
-	return nil
 }
 
 // openWindow creates the main window and hooks its close request and file
@@ -341,15 +386,11 @@ func (a *App) quitRequested() bool {
 	return false
 }
 
-// ClosingAck is the page's "I heard the close request and own the shutdown from
-// here" — called from the app:closing handler BEFORE any waiting it chooses to
-// do, so the windowClosing watchdog stands down.
+// ClosingAck stands the windowClosing watchdog down.
 func (a *App) ClosingAck() {
 	a.exit.acked.Store(true)
 }
 
-// Quit ends the application, once, whoever asks first: it writes every edit
-// the editors hold, then quits.
 func (a *App) Quit() {
 	a.exit.run()
 }
@@ -402,15 +443,17 @@ func (x *appExit) run() {
 // ── Menu ──────────────────────────────────────────────────────────────────────
 
 // buildMenu builds the application menu and holds it, with its File › Open
-// Recent submenu, as the menu refreshRecent updates. Every item runs JS in the
-// main window or calls the App; the menu is the single owner of the app-level
-// accelerators (docs/editor-interaction-contract.md → App-Level Chords).
+// Recent submenu, as the menu refreshRecent updates. About and Quit act in Go
+// alone. Every other item acts on the open library and does nothing before
+// one is open (whenOpen): a panel toggle and an editor font step change the
+// session or the settings, and the rest tell the page the MenuCommand it acts
+// on. The menu is the single owner of the app-level accelerators
+// (docs/editor-interaction-contract.md → App-Level Chords).
 func (a *App) buildMenu() *application.Menu {
-	js := a.menuJS
+	cmd := a.command
 	a.chords = map[*application.MenuItem]string{}
 
 	isMac := goruntime.GOOS == "darwin"
-	openSettings := js("htmx.ajax('GET','/ui/views/settings',{target:'#settings-dialog-content',swap:'innerHTML'}).then(function(){document.getElementById('settings-dialog').showModal()})")
 
 	appMenu := application.NewMenu()
 
@@ -420,29 +463,25 @@ func (a *App) buildMenu() *application.Menu {
 	}
 
 	file := appMenu.AddSubmenu("File")
-	a.bindChord(file.Add("New Note"), "Mod+N").OnClick(js("window.sieveWorkspace?.newNote()"))
-	a.bindChord(file.Add("New Chat"), "Mod+Shift+N").OnClick(js("window.sieveWorkspace?.newChat()"))
-	a.bindChord(file.Add("Save"), "Mod+S").OnClick(js("window.sieveWorkspace?.activeTab?.editor?.flushSave()"))
-	a.bindChord(file.Add("Close Tab"), "Mod+W").OnClick(js("window.sieveWorkspace?.closeActiveTab()"))
-	// Export submenu — a home for future export targets (file, PDF, …); only the
-	// clipboard target ships today. No accelerator; calls the workspace component
-	// API, which fetches the clean export and copies it to the clipboard.
+	a.bindChord(file.Add("New Note"), "Mod+N").OnClick(cmd(MenuNewNote))
+	a.bindChord(file.Add("New Chat"), "Mod+Shift+N").OnClick(cmd(MenuNewChat))
+	a.bindChord(file.Add("Save"), "Mod+S").OnClick(cmd(MenuSave))
+	a.bindChord(file.Add("Close Tab"), "Mod+W").OnClick(cmd(MenuCloseTab))
 	exportMenu := file.AddSubmenu("Export")
-	exportMenu.Add("Clipboard (Markdown)").OnClick(js("window.sieveWorkspace?.copyDocumentAs('markdown')"))
-	exportMenu.Add("Clipboard (Confluence Data Center storage)").OnClick(js("window.sieveWorkspace?.copyDocumentAs('confluence')"))
-	exportMenu.Add("Clipboard (Confluence Cloud storage, experimental)").OnClick(js("window.sieveWorkspace?.copyDocumentAs('confluence-cloud')"))
+	exportMenu.Add("Clipboard (Markdown)").OnClick(cmd(MenuExportMarkdown))
+	exportMenu.Add("Clipboard (Confluence Data Center storage)").OnClick(cmd(MenuExportConfluence))
+	exportMenu.Add("Clipboard (Confluence Cloud storage, experimental)").OnClick(cmd(MenuExportConfluenceCloud))
 	file.AddSeparator()
-	a.bindChord(file.Add("Open Library…"), "Mod+Shift+O").OnClick(js("window.sieveSelectLibrary()"))
+	a.bindChord(file.Add("Open Library…"), "Mod+Shift+O").OnClick(cmd(MenuOpenLibrary))
 	a.recentMenu = file.AddSubmenu("Open Recent")
 	a.fillRecent()
-	file.Add("Create New Library…").OnClick(js("window.sieveCreateLibrary()"))
-	//this shuld be Preferences in App menu
+	file.Add("Create New Library…").OnClick(cmd(MenuCreateLibrary))
 	file.AddSeparator()
 	settingsLabel := "Settings"
 	if isMac {
 		settingsLabel = "Preferences"
 	}
-	a.bindChord(file.Add(settingsLabel), "Mod+,").OnClick(openSettings)
+	a.bindChord(file.Add(settingsLabel), "Mod+,").OnClick(cmd(MenuSettings))
 	file.AddSeparator()
 	if !isMac {
 		// On macOS: Settings lives in Sieve > Preferences (injected by AppMenu role),
@@ -467,78 +506,61 @@ func (a *App) buildMenu() *application.Menu {
 	// both conventions: F3/Shift+F3 is the Windows/Linux idiom, Mod+G/Mod+Shift+G
 	// the macOS one, and on Windows/Linux Ctrl+G conventionally means "go to line".
 	// A MenuItem carries exactly one accelerator.
-	a.bindChord(find.Add("Find and Replace…"), "Mod+F").OnClick(js("window.sieveWorkspace?.toggleFind()"))
+	a.bindChord(find.Add("Find and Replace…"), "Mod+F").OnClick(cmd(MenuFind))
 	if isMac {
-		a.bindChord(find.Add("Find Next"), "Mod+G").OnClick(js("window.sieveWorkspace?.findNext()"))
-		a.bindChord(find.Add("Find Previous"), "Mod+Shift+G").OnClick(js("window.sieveWorkspace?.findPrev()"))
+		a.bindChord(find.Add("Find Next"), "Mod+G").OnClick(cmd(MenuFindNext))
+		a.bindChord(find.Add("Find Previous"), "Mod+Shift+G").OnClick(cmd(MenuFindPrevious))
 	} else {
-		a.bindChord(find.Add("Find Next"), "F3").OnClick(js("window.sieveWorkspace?.findNext()"))
-		a.bindChord(find.Add("Find Previous"), "Shift+F3").OnClick(js("window.sieveWorkspace?.findPrev()"))
+		a.bindChord(find.Add("Find Next"), "F3").OnClick(cmd(MenuFindNext))
+		a.bindChord(find.Add("Find Previous"), "Shift+F3").OnClick(cmd(MenuFindPrevious))
 	}
 	find.AddSeparator()
-	a.bindChord(find.Add("Find in Notes…"), "Mod+Shift+F").OnClick(js("window.sieveSidebarSearch?.()"))
+	a.bindChord(find.Add("Find in Notes…"), "Mod+Shift+F").OnClick(cmd(MenuFindInNotes))
 
 	view := appMenu.AddSubmenu("View")
 	// View rows are the appearance tier: Mod+Alt, per the keyboard shortcut
 	// taxonomy in docs/editor-interaction-contract.md, pinned by
 	// TestBuildMenu_ChordTaxonomy. Toggle Line Numbers stays chord-less because
 	// the letter its name asks for, Ctrl+Alt+L, is the GNOME screen lock.
-	a.bindChord(view.Add("Toggle Sidebar"), "Mod+Alt+S").OnClick(js("htmx.ajax('POST','/api/session/toggle/sidebar',{swap:'none'})"))
-	a.bindChord(view.Add("Toggle Meta Panel"), "Mod+Alt+I").OnClick(js("htmx.ajax('POST','/api/session/toggle/meta',{swap:'none'})"))
-	view.Add("Toggle Ask Panel").OnClick(js("htmx.ajax('POST','/api/session/toggle/askpanel',{swap:'none'})"))
-	view.Add("Toggle Prompts").OnClick(js("htmx.ajax('POST','/api/session/toggle/prompts',{swap:'none'})"))
-	view.Add("Toggle Line Numbers").OnClick(js("htmx.ajax('POST','/api/session/toggle/linenumbers',{swap:'none'})"))
-	a.bindChord(view.Add("Toggle Editor Mode"), "Mod+Alt+M").OnClick(js("window.sieveWorkspace?.activeTab?.editor?.toggleMode()"))
+	a.bindChord(view.Add("Toggle Sidebar"), "Mod+Alt+S").OnClick(a.togglePanel(domain.PanelSidebar))
+	a.bindChord(view.Add("Toggle Meta Panel"), "Mod+Alt+I").OnClick(a.togglePanel(domain.PanelMeta))
+	view.Add("Toggle Ask Panel").OnClick(a.togglePanel(domain.PanelAskPanel))
+	view.Add("Toggle Prompts").OnClick(a.togglePanel(domain.PanelPrompts))
+	view.Add("Toggle Line Numbers").OnClick(a.togglePanel(domain.PanelLineNumbers))
+	a.bindChord(view.Add("Toggle Editor Mode"), "Mod+Alt+M").OnClick(cmd(MenuToggleEditorMode))
 	view.AddSeparator()
-	a.bindChord(view.Add("Toggle AI Blocks"), "Mod+Alt+J").OnClick(js("window.sieveWorkspace?.activeTab?.editor?.toggleAiBlocks()"))
-	a.bindChord(view.Add("Toggle Presentation Mode"), "Mod+Alt+P").OnClick(js("window.sieveWorkspace?.togglePresentation()"))
-	a.bindChord(view.Add("Quick Switcher"), "Mod+P").OnClick(js("htmx.ajax('GET','/ui/views/search/dialog',{target:'#quickswitcher-dialog-content',swap:'innerHTML'}).then(function(){document.getElementById('quickswitcher-dialog').showModal()})"))
+	a.bindChord(view.Add("Toggle AI Blocks"), "Mod+Alt+J").OnClick(cmd(MenuToggleAIBlocks))
+	a.bindChord(view.Add("Toggle Presentation Mode"), "Mod+Alt+P").OnClick(cmd(MenuPresentation))
+	a.bindChord(view.Add("Quick Switcher"), "Mod+P").OnClick(cmd(MenuQuickSwitcher))
 	view.AddSeparator()
 	// The letter is b, for bar: Ctrl+Alt+T is the Linux terminal grab.
-	a.bindChord(view.Add("Show Toolbar"), "Mod+Alt+B").OnClick(
-		js("htmx.ajax('POST','/api/session/toggle/toolbar',{swap:'none'})"))
+	a.bindChord(view.Add("Show Toolbar"), "Mod+Alt+B").OnClick(a.togglePanel(domain.PanelToolbar))
 	view.AddSeparator()
-	// Editor-scale stepping (LookAndFeel.EditorScaleSteps). This is a settings
-	// mutation, not a transient zoom: the endpoint persists via UpdateSettings so
-	// the size survives a restart, then fires the same HX-Trigger:settings:changed
-	// the settings-panel save uses, which busts the /ui/theme.css cache-buster link
-	// (see index.html's settings:changed listener) so the change is visible
-	// immediately. A MenuItem carries exactly one accelerator (see the Find
-	// comment above), so "Mod+=" is the sole chord for increase — the same key
-	// browsers use for zoom-in, chosen so Shift isn't required on a US layout.
-	a.bindChord(view.Add("Increase Editor Font"), "Mod+=").OnClick(
-		js("htmx.ajax('POST','/api/settings/editor-scale/step?dir=up',{swap:'none'})"))
-	a.bindChord(view.Add("Decrease Editor Font"), "Mod+-").OnClick(
-		js("htmx.ajax('POST','/api/settings/editor-scale/step?dir=down',{swap:'none'})"))
-	a.bindChord(view.Add("Reset Editor Font"), "Mod+0").OnClick(
-		js("htmx.ajax('POST','/api/settings/editor-scale/step?dir=reset',{swap:'none'})"))
+	// Editor-scale stepping (LookAndFeel.EditorScaleSteps) is a settings change,
+	// not a transient zoom, so the size survives a restart. A MenuItem carries
+	// exactly one accelerator, so "Mod+=" is the sole chord for increase: the
+	// key browsers zoom in with, which needs no Shift on a US layout.
+	a.bindChord(view.Add("Increase Editor Font"), "Mod+=").OnClick(a.stepEditorScale("up"))
+	a.bindChord(view.Add("Decrease Editor Font"), "Mod+-").OnClick(a.stepEditorScale("down"))
+	a.bindChord(view.Add("Reset Editor Font"), "Mod+0").OnClick(a.stepEditorScale("reset"))
 
 	// Tools rows are the generate tier: Mod+Shift, for anything that changes what
 	// the document says (AI and insertion alike).
 	tools := appMenu.AddSubmenu("Tools")
-	a.bindChord(tools.Add("Smart Metadata"), "Mod+Shift+M").OnClick(
-		js("window.SieveAI?.smartMetadata()"))
+	a.bindChord(tools.Add("Smart Metadata"), "Mod+Shift+M").OnClick(cmd(MenuSmartMetadata))
 	tools.AddSeparator()
-	a.bindChord(tools.Add("Smart File"), "Mod+Shift+E").OnClick(js("window.SieveAI?.smartFile()"))
-	a.bindChord(tools.Add("Keep & Smart File"), "Mod+Shift+Return").OnClick(js("window.SieveAI?.keepAndSmartFile()"))
+	a.bindChord(tools.Add("Smart File"), "Mod+Shift+E").OnClick(cmd(MenuSmartFile))
+	a.bindChord(tools.Add("Keep & Smart File"), "Mod+Shift+Return").OnClick(cmd(MenuKeepAndSmartFile))
 	tools.AddSeparator()
-	// Block-insertion chords. The native menu is the single owner of these
-	// app-level accelerators (see docs/editor-interaction-contract.md → App-Level
-	// Chords); each calls the component API directly — workspace chrome methods
-	// for the insert dialogs, editor.createBlock for the direct insert.
-	a.bindChord(tools.Add("Insert WebClip"), "Mod+Shift+W").OnClick(
-		js("window.sieveWorkspace?.openWebClipDialog()"))
-	a.bindChord(tools.Add("Insert URL Card"), "Mod+Shift+L").OnClick(
-		js("window.sieveWorkspace?.openUrlCardDialog()"))
-	a.bindChord(tools.Add("Insert Diagram"), "Mod+Shift+D").OnClick(
-		js("window.sieveWorkspace?.activeTab?.editor?.createBlock('diagram', {})"))
+	a.bindChord(tools.Add("Insert WebClip"), "Mod+Shift+W").OnClick(cmd(MenuInsertWebClip))
+	a.bindChord(tools.Add("Insert URL Card"), "Mod+Shift+L").OnClick(cmd(MenuInsertURLCard))
+	a.bindChord(tools.Add("Insert Diagram"), "Mod+Shift+D").OnClick(cmd(MenuInsertDiagram))
 
 	help := appMenu.AddSubmenu("Help")
-	a.bindChord(help.Add("Shortcuts"), "Mod+/").OnClick(js("htmx.ajax('GET','/ui/views/help',{target:'#help-dialog-content',swap:'innerHTML'}).then(function(){document.getElementById('help-dialog').showModal()})"))
-	// Dedicated licenses dialog (licenses.html into the shared #help-dialog
-	// container) — the native About box is plain text and cannot hold the
-	// license list, so this is the discoverable route to it.
-	help.Add("Open Source Licenses").OnClick(js("htmx.ajax('GET','/ui/views/licenses',{target:'#help-dialog-content',swap:'innerHTML'}).then(function(){document.getElementById('help-dialog').showModal()})"))
+	a.bindChord(help.Add("Shortcuts"), "Mod+/").OnClick(cmd(MenuShortcuts))
+	// The native About box is plain text and cannot hold the license list, so
+	// the licenses open in the page.
+	help.Add("Open Source Licenses").OnClick(cmd(MenuLicenses))
 	if !isMac {
 		// On Linux/Windows: About belongs in Help
 		help.Add("About").OnClick(func(*application.Context) {
@@ -555,10 +577,10 @@ func (a *App) buildMenu() *application.Menu {
 }
 
 // fillRecent adds one File › Open Recent row per recent library, each
-// switching the page to it.
+// asking the page to open it.
 func (a *App) fillRecent() {
 	for _, entry := range a.library.Recent() {
-		a.recentMenu.Add(entry.Name).OnClick(a.menuJS(fmt.Sprintf(`window.sieveSwitchLibrary(%q)`, entry.Ref)))
+		a.recentMenu.Add(entry.Name).OnClick(a.tell(MenuCommand{Verb: MenuOpenRecent, Path: entry.Ref}))
 	}
 }
 
@@ -575,13 +597,48 @@ func (a *App) refreshRecent() {
 	})
 }
 
-// menuJS is the click handler of a menu item that runs script in the main
-// window.
-func (a *App) menuJS(script string) func(*application.Context) {
+// whenOpen is the click handler of a menu item that acts on the library open
+// now: act, given its provider. Before a library is open it does nothing.
+func (a *App) whenOpen(act func(current *sieve.ServiceProvider)) func(*application.Context) {
 	return func(*application.Context) {
-		logger.Debug("Menu Action: executing JS", "script", script)
-		a.window.Load().ExecJS(script)
+		if current := a.orch.Current(); current != nil {
+			act(current)
+		}
 	}
+}
+
+// command is the click handler of a menu item that tells the page verb.
+func (a *App) command(verb MenuVerb) func(*application.Context) {
+	return a.tell(MenuCommand{Verb: verb})
+}
+
+// tell is the click handler of a menu item that tells the page c.
+func (a *App) tell(c MenuCommand) func(*application.Context) {
+	return a.whenOpen(func(*sieve.ServiceProvider) {
+		a.app.Load().Event.Emit(menuCommandEvent, c)
+	})
+}
+
+// togglePanel is the click handler of a menu item that shows or hides p in the
+// session.
+func (a *App) togglePanel(p domain.Panel) func(*application.Context) {
+	return a.whenOpen(func(current *sieve.ServiceProvider) {
+		if _, err := current.State.UpdateSession(func(session *domain.Session) { session.TogglePanel(p) }); err != nil {
+			logger.Error("menu: could not toggle a panel", "panel", p, "err", err)
+		}
+	})
+}
+
+// stepEditorScale is the click handler of a menu item that steps the editor
+// font one step in dir (domain.LookAndFeel.StepEditorScale).
+func (a *App) stepEditorScale(dir string) func(*application.Context) {
+	return a.whenOpen(func(current *sieve.ServiceProvider) {
+		if _, err := current.UpdateSettings(func(settings *domain.Settings) {
+			settings.LookAndFeel = settings.LookAndFeel.StepEditorScale(dir)
+		}); err != nil {
+			logger.Error("menu: could not step the editor font", "dir", dir, "err", err)
+		}
+	})
 }
 
 // bindChord gives item the accelerator chord, written in the notation of the
@@ -593,21 +650,34 @@ func (a *App) bindChord(item *application.MenuItem, chord string) *application.M
 	return item.SetAccelerator(strings.Replace(chord, "Mod+", "CmdOrCtrl+", 1))
 }
 
-// ── Bootstrapping ─────────────────────────────────────────────────────────────
+// ── Desktop ───────────────────────────────────────────────────────────────────
 
-// PickDirectory opens the native directory chooser and returns the selected
-// absolute path ("" if cancelled). Unlike SelectVault it has NO side effects —
-// no validation, no store switch — so it is a reusable path picker for form
-// fields (e.g. a containment directory grant). The frontend awaits it and drops
-// the result straight into the field.
-func (a *App) PickDirectory() (string, error) {
-	return a.chooseDirectory("Select a directory to grant")
+var _ bound.DesktopPort = (*App)(nil)
+
+// errNotAttached is the error of a desktop verb asked for before the App is
+// attached to the Wails application.
+var errNotAttached = errors.New("app is not attached to the application")
+
+func (a *App) OpenURL(url string) error {
+	app := a.app.Load()
+	if app == nil {
+		return errNotAttached
+	}
+	return app.Browser.OpenURL(url)
 }
 
-// chooseDirectory asks for a directory with the native chooser, over the main
-// window, and returns its absolute path ("" if cancelled). It errors when the
-// App is not yet attached to a running application.
-func (a *App) chooseDirectory(title string) (string, error) {
+func (a *App) CopyText(text string) error {
+	app := a.app.Load()
+	if app == nil {
+		return errNotAttached
+	}
+	if !app.Clipboard.SetText(text) {
+		return errors.New("the system clipboard refused the text")
+	}
+	return nil
+}
+
+func (a *App) ChooseDirectory(title string) (string, error) {
 	app := a.app.Load()
 	if app == nil {
 		return "", errNotAttached
@@ -620,70 +690,9 @@ func (a *App) chooseDirectory(title string) (string, error) {
 	}).PromptForSingleSelection()
 }
 
-// errNotAttached is the error of a native dialog asked for before the App is
-// attached to the Wails application.
-var errNotAttached = errors.New("app is not attached to the application")
-
-// SelectVault asks for an existing library with the native chooser and opens
-// it; "" when the chooser was cancelled.
-func (a *App) SelectVault() (string, error) {
-	path, err := a.chooseDirectory("Select Sieve Store")
-	if err != nil || path == "" {
-		return "", err
-	}
-	if err := a.orch.OpenLibrary(path); err != nil {
-		return "", err
-	}
-	return path, nil
-}
-
-// CreateVault asks for a folder with the native chooser and opens the library
-// made in it, or the one it holds; "" when the chooser was cancelled.
-func (a *App) CreateVault() (string, error) {
-	path, err := a.chooseDirectory("Select Folder to Initialize Store")
-	if err != nil || path == "" {
-		return "", err
-	}
-	if err := a.orch.CreateLibrary(path); err != nil {
-		return "", err
-	}
-	return path, nil
-}
-
-// GetActiveUUID returns the UUID of the currently active tab in the session.
-// Used by the no-reload library switch to reinitialize the editor in place.
-func (a *App) GetActiveUUID() string {
-	current := a.orch.Current()
-	if current == nil {
-		return ""
-	}
-	session := current.State.LoadSession()
-	if session.ActiveIdx >= 0 && session.ActiveIdx < len(session.Tabs) {
-		return session.Tabs[session.ActiveIdx].ID
-	}
-	return ""
-}
-
-// SwitchLibrary opens the existing library at path without a chooser. Used by
-// the File > Open Recent submenu.
-func (a *App) SwitchLibrary(path string) (string, error) {
-	if err := a.orch.OpenLibrary(path); err != nil {
-		return "", err
-	}
-	return path, nil
-}
-
-// InitVault opens the library at path, made in it when the folder is empty or
-// not there; path may begin with "~".
-func (a *App) InitVault(path string) error {
-	return a.orch.CreateLibrary(path)
-}
-
 // ── File manager ──────────────────────────────────────────────────────────────
 
-// ShowInFilesByID reveals a container — a document, a chat or a notebook — a
-// prompt, or a folder in the OS file manager.
-func (a *App) ShowInFilesByID(id string) error {
+func (a *App) ShowInFiles(id string) error {
 	if strings.HasPrefix(id, "prompt:") {
 		return a.showInFiles(a.promptsDir())
 	}
@@ -730,11 +739,6 @@ func (a *App) assetAt(address string) (store.AssetStorable, error) {
 	return asset, nil
 }
 
-// OpenAsset opens the asset address names with the desktop's own handler for
-// it when the asset's name is viewable (domain.AssetName.Viewable), and
-// otherwise reveals its file in the file manager, as it does on Windows.
-// address must be the absolute address of an asset of its container; anything
-// else is refused.
 func (a *App) OpenAsset(address string) error {
 	asset, err := a.assetAt(address)
 	if err != nil {
@@ -752,7 +756,6 @@ func (a *App) OpenAsset(address string) error {
 	return exec.Command(opener, path).Start()
 }
 
-// RevealAsset reveals the asset file for address in the desktop's file manager.
 func (a *App) RevealAsset(address string) error {
 	asset, err := a.assetAt(address)
 	if err != nil {
@@ -761,8 +764,6 @@ func (a *App) RevealAsset(address string) error {
 	return a.showInFiles(asset.ExternalRef())
 }
 
-// ExportAsset prompts the user to save the asset file for address to the filesystem
-// via a native save file dialog and writes the asset body.
 func (a *App) ExportAsset(address string) error {
 	asset, err := a.assetAt(address)
 	if err != nil {

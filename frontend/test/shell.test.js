@@ -75,6 +75,9 @@ import { ContainerModelFeed } from '../src/static/container/container-model-feed
 import { serviceRig, FakeSocket, fakeServices } from './helpers/service-rig.js'
 import { WorkspaceFrame } from '../src/static/generated/protocol.js'
 
+/** The page's window, as the scripts that are not modules see it. */
+const win = /** @type {any} */ (window)
+
 /** A workspace over fake Go services (`fakeServices`).
  *  @param {import('../src/static/container/container-transport.js').ContainerTransportOptions} [serviceOptions] */
 function newWorkspace(serviceOptions) {
@@ -3505,9 +3508,9 @@ describe('SieveWorkspace.copyDocumentAs', () => {
   let setText
   beforeEach(() => { setText = vi.fn(() => Promise.resolve()) })
 
-  /** A workspace over a desktop app whose clipboard is `setText`. */
+  /** A workspace over a desktop whose clipboard is `setText`. */
   function copying() {
-    return new SieveWorkspace(undefined, /** @type {any} */ ({ desktop: { copyText: setText } }))
+    return new SieveWorkspace(undefined, /** @type {any} */ ({ desktop: { CopyText: setText } }))
   }
 
   /** A workspace with one open tab, of `kind`, whose mount answers a scripted export.
@@ -3555,10 +3558,10 @@ describe('SieveWorkspace.copyDocumentAs', () => {
 })
 
 describe('SieveWorkspace block verbs — addressed to the active BLOCK editor', () => {
-  /** A workspace whose active tab holds `ed` over a channel-less mount.
-   *  @param {any} ed @param {any} [desktop] */
-  function activeWith(ed, desktop) {
-    const w = new SieveWorkspace(undefined, desktop && /** @type {any} */ ({ desktop }))
+  /** A workspace whose active tab holds `ed` over a channel-less mount, over `services`.
+   *  @param {any} ed @param {any} [services] */
+  function activeWith(ed, services) {
+    const w = new SieveWorkspace(undefined, services)
     const tab = w.openTab(ed.uuid)
     const mount = hostMount(ed.uuid)
     tab.attachMount(mount)
@@ -3614,10 +3617,11 @@ describe('SieveWorkspace block verbs — addressed to the active BLOCK editor', 
     ['a prompt', () => new PromptEditor('prompt:p', { provider: wholeContentProvider() }), []],
   ])('a file drop the desktop app tells of is placed by the active block editor, at its point: %s', (_label, make, placed) => {
     /** @type {(at: {x: number, y: number}) => void} */ let tell = () => {}
-    const desktop = { onFilesDropped: vi.fn((h) => { tell = h; return () => {} }) }
+    const services = fakeServices()
+    services.events.onFilesDropped.mockImplementation((h) => { tell = h; return () => {} })
     const ed = make()
     const place = vi.spyOn(ed, 'placeFileDrop').mockReturnValue(true)
-    activeWith(ed, desktop).w.bootEditorLifecycle()
+    activeWith(ed, services).w.bootEditorLifecycle()
     tell({ x: 40, y: 50 })
     expect(place.mock.calls).toEqual(placed)
     ed.destroy()
@@ -3736,7 +3740,7 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     ['no address: nothing', {}, []],
   ])('opens what a lens asks to open on the web: %s', (_name, intent, opened) => {
     ws.onEditorModeEvent({ type: SurfaceIntent.OPEN_URL, ...intent })
-    expect(services.desktop.openURL.mock.calls).toEqual(opened)
+    expect(services.desktop.OpenURL.mock.calls).toEqual(opened)
     expect(ajaxCalls).toEqual([])
   })
 
@@ -3744,8 +3748,8 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     ['openFile', 'OpenAsset'],
     ['revealFile', 'RevealAsset'],
     ['exportFile', 'ExportAsset'],
-  ])('%s hands the address to the App service\'s %s and says whether it was taken', async (verb, bound) => {
-    const app = /** @type {any} */ (services.app)
+  ])('%s hands the address to the bound desktop\'s %s and says whether it was taken', async (verb, bound) => {
+    const app = /** @type {any} */ (services.desktop)
     await expect(ws[verb]('sieve://doc/key')).resolves.toBe(true)
     expect(app[bound].mock.calls).toEqual([['sieve://doc/key']])
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -3754,6 +3758,45 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     await expect(ws[verb]('')).resolves.toBe(false)
     expect(app[bound]).toHaveBeenCalledTimes(2)
     warn.mockRestore()
+  })
+
+  it('when the window is asked to close, it acknowledges, saves, waits for the running jobs, then quits', async () => {
+    vi.useFakeTimers()
+    /** @type {() => void} */ let close = () => {}
+    services.events.onClosing.mockImplementation((h) => { close = h; return () => {} })
+    const order = /** @type {string[]} */ ([])
+    services.desktop.ClosingAck.mockImplementation(() => { order.push('ack'); return Promise.resolve() })
+    services.desktop.Quit.mockImplementation(() => { order.push('quit'); return Promise.resolve() })
+    vi.spyOn(ws, 'flushSave').mockImplementation(() => { order.push('flush'); return Promise.resolve() })
+    ws.bootEditorLifecycle()
+    win.__sieveActiveJobs = 1
+    close()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(order).toEqual(['ack', 'flush'])
+    win.__sieveActiveJobs = 0
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(order).toEqual(['ack', 'flush', 'quit'])
+    delete win.__sieveActiveJobs
+    vi.useRealTimers()
+  })
+
+  it.each([
+    ['the container it names', 'doc-2', [['metadata', 'doc-2']]],
+    ['the active tab\'s, when it names none', undefined, [['metadata', 'doc-1']]],
+  ])('fileContainer files %s once the save has landed', async (_name, uuid, filed) => {
+    ws.openTab('doc-1')
+    const order = /** @type {string[]} */ ([])
+    vi.spyOn(ws, 'saveAndSettle').mockImplementation(() => { order.push('settled'); return Promise.resolve() })
+    const dispatch = vi.spyOn(ws.commandService, 'dispatchFiling').mockImplementation(() => { order.push('filed') })
+    await ws.fileContainer('metadata', uuid)
+    expect(dispatch.mock.calls).toEqual(filed)
+    expect(order).toEqual(['settled', 'filed'])
+  })
+
+  it('fileContainer files nothing with no container named and no tab open', async () => {
+    const dispatch = vi.spyOn(ws.commandService, 'dispatchFiling').mockImplementation(() => {})
+    await ws.fileContainer('file')
+    expect(dispatch).not.toHaveBeenCalled()
   })
 
   it.each([

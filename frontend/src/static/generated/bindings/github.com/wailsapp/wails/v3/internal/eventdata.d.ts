@@ -14,6 +14,7 @@ declare module "@wailsio/runtime" {
         interface CustomEvents {
             "app:closing": void;
             "app:files-dropped": main$0.FileDrop;
+            "menu:command": main$0.MenuCommand;
         }
     }
 }

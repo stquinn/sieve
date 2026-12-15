@@ -47,7 +47,7 @@ func newTestSettingsHandler(t *testing.T) (*SettingsHandler, string) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	state, err := services.NewStateService(fs, "", nil)
+	state, err := services.NewStateService(fs, "", nil, nil)
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
@@ -539,7 +539,7 @@ func TestSettingsSaveRoute_PersistsTheSettleTimesAndShowsThemBack(t *testing.T) 
 type settingsReader struct {
 	block.FencedSerializer
 	block.FencedDeserializer
-	state *services.StateService
+	state services.StateService
 }
 
 // reading is what a settingsReader block's result is made for under settings.
@@ -585,20 +585,6 @@ func TestSettingsSaveRoutes_BringOpenJobsUpToDate(t *testing.T) {
 	}{
 		{"the settings panel", func(t *testing.T, h *SettingsHandler) {
 			postSettings(t, h, url.Values{"theme": {"another-theme"}})
-		}},
-		{"the editor font step", func(t *testing.T, h *SettingsHandler) {
-			r := chi.NewRouter()
-			h.RegisterPaths(r)
-			srv := httptest.NewServer(r)
-			t.Cleanup(srv.Close)
-			resp, err := http.Post(srv.URL+"/api/settings/editor-scale/step?dir=up", "", nil)
-			if err != nil {
-				t.Fatalf("POST editor-scale/step: %v", err)
-			}
-			resp.Body.Close()
-			if resp.StatusCode != http.StatusNoContent {
-				t.Fatalf("status = %d, want 204", resp.StatusCode)
-			}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

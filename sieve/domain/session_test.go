@@ -137,3 +137,28 @@ func TestTab_FollowKeepsItsNameOverANamelessContainer(t *testing.T) {
 		t.Errorf("followed to %+v, want %+v", tab, want)
 	}
 }
+
+// Toggling a panel flips its own flag and no other; a panel that is none of
+// the six changes nothing.
+func TestSession_TogglePanelFlipsItsOwnFlag(t *testing.T) {
+	flags := func(s Session) [6]bool {
+		return [6]bool{s.ShowSidebar, s.ShowMeta, s.ShowPrompts, s.ShowToolbar, s.ShowLineNumbers, s.ShowAskPanel}
+	}
+	for i, panel := range []Panel{PanelSidebar, PanelMeta, PanelPrompts, PanelToolbar, PanelLineNumbers, PanelAskPanel} {
+		t.Run(string(panel), func(t *testing.T) {
+			s := ParseSession(nil)
+			want := flags(s)
+			want[i] = !want[i]
+			s.TogglePanel(panel)
+			if got := flags(s); got != want {
+				t.Errorf("after toggling %s the flags are %v, want %v", panel, got, want)
+			}
+		})
+	}
+	s := ParseSession(nil)
+	before := flags(s)
+	s.TogglePanel("nonesuch")
+	if got := flags(s); got != before {
+		t.Errorf("an unknown panel changed the flags to %v from %v", got, before)
+	}
+}

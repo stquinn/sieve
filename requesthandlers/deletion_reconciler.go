@@ -22,14 +22,12 @@ import (
 // nothing else puts one back. A folder delete that answered with the sidebar
 // alone therefore left a blank editor over a dead uuid.
 type deletionReconciler struct {
-	sp                 *sieve.ServiceProvider
-	tmpl               *template.Template
-	emitSessionChanged func()
+	sp   *sieve.ServiceProvider
+	tmpl *template.Template
 }
 
 // reconcile finishes a deletion whose documents are already gone from the store:
-// it prunes the session of every deleted uuid, announces that the session's
-// tabs changed, and writes the workspace — the tab strip as the body, with the
+// it prunes the session of every deleted uuid and writes the workspace — the tab strip as the body, with the
 // sidebar and the new active tab's editor riding along out-of-band. The
 // deletion itself was announced by the service that deleted.
 //
@@ -41,10 +39,6 @@ func (d deletionReconciler) reconcile(w http.ResponseWriter, deleted ...string) 
 		logger.Error("deletion: could not prune the session", "err", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
-	}
-
-	if d.emitSessionChanged != nil {
-		d.emitSessionChanged()
 	}
 
 	w.Header().Set("Cache-Control", "no-store")

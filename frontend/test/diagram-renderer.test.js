@@ -422,7 +422,7 @@ describe('DiagramRenderer — the rendered SVG is memoized', () => {
     const first = svgIn(dom)?.getAttribute('id')
     expect(mermaid.sources.filter((s) => s === source).length).toBe(1)
 
-    document.dispatchEvent(new Event('settings:changed'))
+    document.dispatchEvent(new Event('sieve:invalidate-settings'))
     await settle()
     expect(mermaid.sources.filter((s) => s === source).length).toBe(2)
     expect(svgIn(dom)?.getAttribute('id')).not.toBe(first)
@@ -538,7 +538,7 @@ describe('DiagramRenderer — plantuml passive display branch', () => {
     const provider = { requestSetBlock: (id, patch) => { pushes.push({ id, patch }) }, getBlock: () => null, getUuid: () => 'doc-uuid' }
     const renderer = new DiagramRenderer(blk({ id: 'di-t', source: '@startuml\nA->B\n@enduml', diagramType: 'plantuml', mode: 'render', status: 'COMPLETE', svgAsset: 'sieve://doc-uuid/di-t.svg', createdAt: NOW() }), provider)
     document.body.appendChild(renderer.render())
-    document.dispatchEvent(new Event('settings:changed'))
+    document.dispatchEvent(new Event('sieve:invalidate-settings'))
     expect(pushes).toEqual([])
   })
 
@@ -661,7 +661,7 @@ describe('DiagramRenderer — plantuml passive display branch', () => {
     await settle()
     expect(f.calls.length).toBe(1)
 
-    document.dispatchEvent(new Event('settings:changed'))
+    document.dispatchEvent(new Event('sieve:invalidate-settings'))
     mount(Object.assign({}, attrs))
     await settle()
     expect(f.calls.length).toBe(2)

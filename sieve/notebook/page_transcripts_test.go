@@ -1027,7 +1027,7 @@ func TestPageTranscripts_ReconcileRecoversAPageLeftBeingTranscribed(t *testing.T
 func newAutoRig(t *testing.T, auto bool, tier domain.Tier, records ...link.Record) *transcriptsRig {
 	t.Helper()
 	rig := newTranscriptsRig(t, records...)
-	state, err := services.NewStateService(rig.st, "", nil)
+	state, err := services.NewStateService(rig.st, "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

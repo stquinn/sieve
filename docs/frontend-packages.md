@@ -586,13 +586,16 @@ lenses and the chat lens draw it in the toolbar.
   and the only code that imports Wails: the runtime (`/wails/runtime.js`, imported as
   `@wailsio/runtime` through `index.html`'s import map) and the generated bindings, as its own
   static imports, so they load with the page. Each bound Go service is a member, and **the member is
-  the generated binding module itself**, unwrapped: `app` (the `App` service: libraries, Show in
-  Files, an asset's open, reveal and export, the closing handshake) and `editor` (`bound.Editor`:
-  `NewContainer`, `Rename`, `Delete`, `NameNow`, whatever the container's kind). A call site speaks
+  the generated binding module itself**, unwrapped: `editor` (`bound.Editor`: `NewContainer`,
+  `Rename`, `Delete`, `NameNow`, `ActiveContainer`, whatever the container's kind), `desktop`
+  (`bound.Desktop`: the system browser and clipboard, the directory chooser, Show in Files, an
+  asset's open, reveal and export, the closing handshake) and `library` (`bound.Library`:
+  `OpenLibrary`, `CreateLibrary`). A call site speaks
   the Go method's own name and is checked against the generated JSDoc, so a method added to
   `bound.EditorPort` needs no JS beside its caller. What `editor` offers is the page's half of the
-  allow-list whose Go half is `bound.Services`. Its third member, `desktop`, is a `DesktopBridge`.
-  Its constructor takes an object of the same shape (`app`, `editor`, `desktop`'s runtime), which
+  allow-list whose Go half is `bound.Services`. Its fourth member, `events`, is a `DesktopBridge`.
+  Its constructor takes an object of the same shape (`editor`, `desktop`, `library`, `events`'
+  runtime), which
   is how a test builds one; `test/helpers/service-rig.js` `fakeServices()` is a whole fake of it.
 - The page's entry (`shell/main.js`, the module `index.html` loads) builds the `ServiceContext`,
   then the `Workspace` over it, exposes it as `window.sieveWorkspace` and boots it (tab strip,
@@ -611,11 +614,17 @@ lenses and the chat lens draw it in the toolbar.
   acts. `Workspace.bootChrome` builds it with the context's `editor` and the workspace. Today the
   chat's rename and delete dialogs, its Meta-panel Name now and its context menu's Name now declare
   their action; other kinds' forms still post through htmx.
-- `DesktopBridge` (`shell/desktop-bridge.js`): `ServiceContext.desktop`, the parts of the Wails
-  runtime the page uses that are no bound service: the app's events (`onClosing`, `onFilesDropped`,
-  by the names the bindings generate), the system browser (`openURL`) and the system clipboard
-  (`copyText`, which a native menu's copy needs). `Workspace` answers a surface's `open-url` intent
-  (`SurfaceIntent.OPEN_URL`, raised by a smart card's link) with its `openURL`.
+- `DesktopBridge` (`shell/desktop-bridge.js`): `ServiceContext.events`, what the desktop app tells
+  the page, by the event names the bindings generate: `onClosing`, `onFilesDropped` and
+  `onMenuCommand` (a `MenuCommand`: a `MenuVerb` and, for a recent library, its path).
+- `MenuCommands` (`shell/menu-commands.js`): maps each `MenuVerb` to a `Workspace` verb, a
+  `LibraryActions` action or a dialog shown. `shell/main.js` builds it.
+- `LibraryActions` (`shell/library-actions.js`): opens or makes a library, as a menu command asks
+  or an element declares (`data-action="open-library"`, `"create-library"`, a form
+  `"create-library-at"` with a `path`), after the running AI jobs end and the editor is saved; on
+  the `library` invalidate the page reloads whole. `shell/main.js` builds it.
+- `RunningJobs` (`shell/running-jobs.js`): waits for `window.__sieveActiveJobs` to reach 0, showing
+  `#pending-close-overlay` while it does; the library switch and the window's close wait on it.
 - `SpellControl`, a SENDER, not a tenant: outbound-only `spell-ignore` / `spell-learn` verbs plus
   the workspace-scoped `feature-control` toggle. It claims no inbound frame words.
 

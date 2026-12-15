@@ -126,8 +126,9 @@ Topic is what an invalidate frame invalidates — the subject a view refetches w
 
 | Topic | Meaning |
 |---|---|
-| `session` | tabs, active tab, or panel state changed |
-| `prompts` | the prompt library changed |
+| `session` | the session was written: its tabs, active tab, panel state or anything else it keeps |
+| `prompts` | the prompt library changed, or the prompts panel was shown or hidden |
+| `settings` | the settings were written |
 | `library` | the open library changed |
 | `folders` | a folder of the Library was made, renamed or deleted |
 | `assets` | a file a container keeps beside it was added, changed or deleted |
@@ -1496,7 +1497,6 @@ or another protocol's own transport.
 | `POST` | `/api/session/layout` | — |
 | `POST` | `/api/session/toggle/{panel}` | — |
 | `POST` | `/api/settings` | — |
-| `POST` | `/api/settings/editor-scale/step` | — |
 | `POST` | `/api/settings/panel` | — |
 | `POST` | `/api/sidebar/intent` | — |
 | `POST` | `/api/sidebar/move` | — |

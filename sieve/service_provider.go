@@ -40,7 +40,7 @@ type ServiceProvider struct {
 	Nodes       *editor.Router
 	Search      domain.SearchService // what every consumer that finds things is handed: the Router, as the port
 	Assets      *services.AssetService
-	State       *services.StateService
+	State       services.StateService
 	Prompts     *ai.PromptService
 	AI          *ai.AIService
 	Editor      *editor.EditorService
@@ -74,6 +74,9 @@ type Wiring struct {
 	// Events hears every write to a stored container, from the service that writes it; nil hears
 	// nothing.
 	Events services.ContainerEvents
+	// State hears every write of the session and the settings, from the StateService that writes
+	// it; nil hears nothing.
+	State services.StateEvents
 	// Ink hears every change Settings → Ink shows that no notebook's write says; nil hears nothing.
 	Ink notebook.Invalidator
 	// Drawer draws a note's page as a PNG; nil is nothing that can draw.
@@ -232,7 +235,7 @@ func (s *ServiceProvider) CommandSet() []command.Command {
 var (
 	_ block.DocumentsPort              = (*services.DocumentService)(nil)
 	_ block.AssetsPort                 = (*services.AssetService)(nil)
-	_ block.StatePort                  = (*services.StateService)(nil)
+	_ block.StatePort                  = services.StateService(nil)
 	_ block.LinkPreviewPort            = (*services.LinkPreviewService)(nil)
 	_ block.PlantumlPort               = (*services.PlantumlService)(nil)
 	_ services.DocumentFormat          = (*block.DocumentCodec)(nil)
@@ -275,7 +278,7 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 	if err != nil {
 		return nil, fmt.Errorf("sieve: documents: %w", err)
 	}
-	s.State, err = services.NewStateService(st, storePath, w.Themes)
+	s.State, err = services.NewStateService(st, storePath, w.Themes, w.State)
 	if err != nil {
 		return nil, fmt.Errorf("sieve: state: %w", err)
 	}
