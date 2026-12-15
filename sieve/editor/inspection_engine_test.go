@@ -164,7 +164,7 @@ var testSpell = services.NewSpellService(nil)
 // service_provider.go does — so a live op enqueues through the engine exactly as
 // it would in production. body is raw markdown, so a test writes the block tree
 // it wants.
-func openInspectedDoc(t *testing.T, reg *block.Registry, body string) (*InspectionEngine, *EditorService, string) {
+func openInspectedDoc(t *testing.T, reg *block.Registry, body string) (*InspectionEngine, *editorService, string) {
 	t.Helper()
 	engine, _, es, uuids := openInspectedDocs(t, reg, testSpell, 0, body)
 	return engine, es, uuids[0]
@@ -177,7 +177,7 @@ func openInspectedDoc(t *testing.T, reg *block.Registry, body string) (*Inspecti
 // service rather than teaching the shared one; and debounce is the autosave delay
 // (0 = the production default, far longer than any test's patience), which a test
 // that must observe the BACKGROUND save an edit arms shortens.
-func openInspectedDocs(t *testing.T, reg *block.Registry, spell *services.SpellService, debounce time.Duration, bodies ...string) (*InspectionEngine, *SpellInspector, *EditorService, []string) {
+func openInspectedDocs(t *testing.T, reg *block.Registry, spell *services.SpellService, debounce time.Duration, bodies ...string) (*InspectionEngine, *SpellInspector, *editorService, []string) {
 	t.Helper()
 	ds, st := newTestDocumentService(t, reg)
 	es := newTestEditor(t, reg, ds, st, debounce)
@@ -499,11 +499,11 @@ func TestInspectionEngine_ObservedOpsRecomputeAndClearOnCorrection(t *testing.T)
 func TestInspectionEngine_CloseVariantsCancelArmedDrains(t *testing.T) {
 	tests := []struct {
 		name  string
-		close func(es *EditorService, uuids []string)
+		close func(es *editorService, uuids []string)
 	}{
 		{
 			name: "Close",
-			close: func(es *EditorService, uuids []string) {
+			close: func(es *editorService, uuids []string) {
 				for _, uuid := range uuids {
 					es.Close(uuid)
 				}
@@ -511,7 +511,7 @@ func TestInspectionEngine_CloseVariantsCancelArmedDrains(t *testing.T) {
 		},
 		{
 			name: "Stop",
-			close: func(es *EditorService, uuids []string) {
+			close: func(es *editorService, uuids []string) {
 				es.Stop()
 			},
 		},
@@ -932,7 +932,7 @@ func TestInspectionEngine_AFocusChangeRechecksTheFocusedDocument(t *testing.T) {
 
 // contentOf is what a block's payload now holds — how a test reads back what a
 // write left behind.
-func contentOf(t *testing.T, es *EditorService, uuid, blockID string) string {
+func contentOf(t *testing.T, es *editorService, uuid, blockID string) string {
 	t.Helper()
 	shadow := es.shadowFor(uuid)
 	if shadow == nil {
@@ -947,7 +947,7 @@ func contentOf(t *testing.T, es *EditorService, uuid, blockID string) string {
 
 // sourceOf is the same read for a kind that keeps its text in a payload attr
 // rather than as content — the shape a read-only bearer takes.
-func sourceOf(t *testing.T, es *EditorService, uuid, blockID string) string {
+func sourceOf(t *testing.T, es *editorService, uuid, blockID string) string {
 	t.Helper()
 	shadow := es.shadowFor(uuid)
 	if shadow == nil {
@@ -965,7 +965,7 @@ func sourceOf(t *testing.T, es *EditorService, uuid, blockID string) string {
 // text bearer, with the REAL find producer registered document-scoped and
 // already switched on for term. What comes back is the wiring a replace-all
 // arrives into.
-func replaceAllDoc(t *testing.T, term string) (*InspectionEngine, *EditorService, string) {
+func replaceAllDoc(t *testing.T, term string) (*InspectionEngine, *editorService, string) {
 	t.Helper()
 	reg := newTestRegistry()
 	reg.Register(&sourceTextBearerProcessor{
@@ -1132,7 +1132,7 @@ func TestInspectionEngine_ReplaceAllActsOnlyOnAnEnabledSearch(t *testing.T) {
 // registered per channel, plus the elements of its exchanges by role.
 type inspectedContainer struct {
 	engine    *InspectionEngine
-	es        *EditorService
+	es        *editorService
 	uuid      string
 	questions []string // the question element of each exchange, in order
 	answers   []string // the answer element of each exchange, in order

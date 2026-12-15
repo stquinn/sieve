@@ -208,7 +208,7 @@ func TestDroppedFile_UnreadablePathsProduceNoEntry(t *testing.T) {
 // newDropEditor stands up an editor with the real reference kind registered, so
 // a drop's journey is the production one: uri-list → file read → paste match →
 // block.
-func newDropEditor(t *testing.T, reg *block.Registry) (*EditorService, string) {
+func newDropEditor(t *testing.T, reg *block.Registry) (*editorService, string) {
 	t.Helper()
 	dir := t.TempDir()
 	fs, err := filestore.NewFileStore(dir, "testhost")

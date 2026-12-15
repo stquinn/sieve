@@ -75,7 +75,7 @@ const chatSettle = 10 * time.Second
 type chatNamerRig struct {
 	t         *testing.T
 	chats     *services.ChatService
-	editor    *EditorService
+	editor    *editorService
 	st        *filestore.FileStore
 	clock     *clocktest.Clock
 	describer *fakeChatDescriber

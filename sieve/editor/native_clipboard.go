@@ -22,10 +22,7 @@ type NativeClipboardPort interface {
 	Entries() ([]block.ContentEntry, error)
 }
 
-// SetNativeClipboard registers who reads the OS clipboard. Nil leaves a paste
-// with no views doing nothing, which is what a build with no desktop (tests,
-// cgo off) gets.
-func (es *EditorService) SetNativeClipboard(c NativeClipboardPort) {
+func (es *editorService) SetNativeClipboard(c NativeClipboardPort) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.clipboard = c
@@ -44,7 +41,7 @@ func (es *EditorService) SetNativeClipboard(c NativeClipboardPort) {
 // dropped file takes (paths, the stat ceiling, one block per file); an IMAGE is
 // an ordinary paste, so the registry claims it for smart-image exactly as a
 // browser's copy-image does.
-func (es *EditorService) pasteClipboard(uuid string, index int) Pasted {
+func (es *editorService) pasteClipboard(uuid string, index int) Pasted {
 	files, entries := es.readClipboard(uuid)
 	switch {
 	case len(files) > 0:
@@ -58,7 +55,7 @@ func (es *EditorService) pasteClipboard(uuid string, index int) Pasted {
 // readClipboard reads the OS clipboard as what it holds: the files a copied file
 // list names, or else the views of the one thing copied. Both are empty when no
 // clipboard is wired, it cannot be read, or it holds nothing usable.
-func (es *EditorService) readClipboard(container string) (files []droppedFile, entries []block.ContentEntry) {
+func (es *editorService) readClipboard(container string) (files []droppedFile, entries []block.ContentEntry) {
 	es.mu.RLock()
 	clip := es.clipboard
 	es.mu.RUnlock()
@@ -82,22 +79,7 @@ func (es *EditorService) readClipboard(container string) (files []droppedFile, e
 	return nil, entries
 }
 
-// DraftPaste builds the blocks a paste into a draft makes, without placing them
-// in any document: the draft is the client's, and the client places them. Each
-// item (the views of one clipboard thing) is matched by the registry and built
-// by its kind's processor, exactly as a note's paste builds it, any bytes it
-// keeps landing as assets of container. An item is taken only when its kind is
-// one a draft takes (draftKinds); any other answers nothing, so a paste that
-// makes no block answers none and the client then pastes natively.
-//
-// A block answered here is COMPLETE: it will be an element of a question, which
-// no job ever reaches, so it is never left PENDING.
-//
-// With native set the items are ignored and the OS clipboard is read instead,
-// as a paste with no views reads it: a copied file list is
-// one item per file, each read under the attachment ceiling, and anything else
-// is one item.
-func (es *EditorService) DraftPaste(container string, items [][]block.ContentEntry, native bool) []block.FrontendBlock {
+func (es *editorService) DraftPaste(container string, items [][]block.ContentEntry, native bool) []block.FrontendBlock {
 	if native {
 		items = es.nativeItems(container)
 	}
@@ -128,7 +110,7 @@ var draftKinds = [...]string{"smart-image"}
 // copied file list as one item per file, each read under the attachment
 // ceiling, and anything else as the one item its views describe. Which kind any
 // of it makes is DraftPaste's call.
-func (es *EditorService) nativeItems(container string) [][]block.ContentEntry {
+func (es *editorService) nativeItems(container string) [][]block.ContentEntry {
 	files, entries := es.readClipboard(container)
 	if len(entries) > 0 {
 		return [][]block.ContentEntry{entries}

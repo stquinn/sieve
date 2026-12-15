@@ -629,7 +629,7 @@ func newRecordingSaves() *recordingSaves {
 
 // askingEditor is r, asking es whether each container it hears edited owes a
 // save.
-func (r *recordingSaves) askingEditor(es *EditorService) *recordingSaves {
+func (r *recordingSaves) askingEditor(es *editorService) *recordingSaves {
 	r.owesSave = es.OwesSave
 	return r
 }
@@ -2050,7 +2050,7 @@ type answerHost struct {
 	name string
 	// open stores the container with its exchange, opens it, and answers both
 	// uuids.
-	open func(t *testing.T, es *EditorService, ds *services.DocumentService, chats *services.ChatService) (uuid, host string)
+	open func(t *testing.T, es *editorService, ds *services.DocumentService, chats *services.ChatService) (uuid, host string)
 	// stored is what the store holds for the container: its content file, and
 	// the keys of the files it keeps.
 	stored func(t *testing.T, ds *services.DocumentService, chats *services.ChatService, uuid string) (string, []string)
@@ -2062,7 +2062,7 @@ type answerHost struct {
 var answerHosts = []answerHost{
 	{
 		name: "in a note",
-		open: func(t *testing.T, es *EditorService, ds *services.DocumentService, _ *services.ChatService) (string, string) {
+		open: func(t *testing.T, es *editorService, ds *services.DocumentService, _ *services.ChatService) (string, string) {
 			doc := newBuffer(t, ds)
 			var err error
 			doc.SetBody([]byte("# Test"))
@@ -2088,7 +2088,7 @@ var answerHosts = []answerHost{
 	},
 	{
 		name: "in a chat",
-		open: func(t *testing.T, es *EditorService, _ *services.DocumentService, chats *services.ChatService) (string, string) {
+		open: func(t *testing.T, es *editorService, _ *services.DocumentService, chats *services.ChatService) (string, string) {
 			es.registry.Register(processors.NewAIBlockProcessor(block.BlockServices{}, es.registry))
 			exchange := answeredExchange("Draw it.", "")
 			exchange.SetElements(block.AnswerAttr, nil)
@@ -2341,9 +2341,9 @@ func TestEditorService_AChildBornPendingIsDispatchedWithItsParent(t *testing.T) 
 	}
 	for _, tc := range []struct {
 		name   string
-		create func(t *testing.T, es *EditorService, ds *services.DocumentService, chats *services.ChatService) (string, string)
+		create func(t *testing.T, es *editorService, ds *services.DocumentService, chats *services.ChatService) (string, string)
 	}{
-		{"in a note", func(t *testing.T, es *EditorService, ds *services.DocumentService, _ *services.ChatService) (string, string) {
+		{"in a note", func(t *testing.T, es *editorService, ds *services.DocumentService, _ *services.ChatService) (string, string) {
 			doc := newBuffer(t, ds)
 			doc, _ = ds.Save(doc)
 			if err := es.Open(doc.UUID()); err != nil {
@@ -2357,7 +2357,7 @@ func TestEditorService_AChildBornPendingIsDispatchedWithItsParent(t *testing.T) 
 			}
 			return doc.UUID(), host
 		}},
-		{"in a chat", func(t *testing.T, es *EditorService, ds *services.DocumentService, chats *services.ChatService) (string, string) {
+		{"in a chat", func(t *testing.T, es *editorService, ds *services.DocumentService, chats *services.ChatService) (string, string) {
 			c, err := chats.New(domain.ChatKind)
 			if err != nil {
 				t.Fatalf("Create: %v", err)
@@ -2482,7 +2482,7 @@ func TestEditorService_RunJob_shadowRecreatedMidJob(t *testing.T) {
 // block left PENDING/DISPATCHED — i.e. while applyJobUpdate's flushShadow Save was
 // still in flight — so the Save raced t.TempDir's RemoveAll (the T-A flake). uuid
 // is retained for call-site clarity; the drain is service-wide.
-func waitJobs(t *testing.T, es *EditorService, _ string) {
+func waitJobs(t *testing.T, es *editorService, _ string) {
 	t.Helper()
 	es.WaitForJobs()
 }
@@ -2742,7 +2742,7 @@ func TestEditorService_OpenRefusesANotebookWithoutItsService(t *testing.T) {
 		t.Error("a session was left behind for the notebook")
 	}
 
-	es := NewEditorService(ds, nil, reg, 0)
+	es := NewEditorService(ds, nil, reg, 0).(*editorService)
 	if err := es.Open(nb); !errors.Is(err, domain.ErrNotContainer) {
 		t.Fatalf("Open = %v, want ErrNotContainer", err)
 	}
@@ -2788,12 +2788,12 @@ func (p promptsListed) ListPrompts() []ai.PromptEntry { return p }
 // newTabEditor is an editor keeping its tabs in a sessionHeld, opening documents as containers and
 // resolving them through NotesSource, and the one node "sieve://"+testContainerUUID, a chat named
 // Plans.
-func newTabEditor(t *testing.T) (*EditorService, *sessionHeld) {
+func newTabEditor(t *testing.T) (*editorService, *sessionHeld) {
 	t.Helper()
 	reg := newTestRegistry()
 	ds, st := newTestDocumentService(t, reg)
 	held := &sessionHeld{}
-	es := NewEditorService(ds, held, reg, 0)
+	es := NewEditorService(ds, held, reg, 0).(*editorService)
 	es.SetContainers(services.NewContainers(st, map[string]services.ContainerService{store.TypeDocument: ds}))
 	t.Cleanup(es.Stop)
 	uri := "sieve://" + testContainerUUID
@@ -3003,7 +3003,7 @@ func TestEditorService_ActiveContainerIsTheSessionsActiveTab(t *testing.T) {
 		{"no session", nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			es := NewEditorService(nil, tc.state, nil, 0)
+			es := NewEditorService(nil, tc.state, nil, 0).(*editorService)
 			if got := es.ActiveContainer(); got != tc.want {
 				t.Errorf("ActiveContainer = %q, want %q", got, tc.want)
 			}

@@ -39,17 +39,17 @@ type session interface {
 	claimed(id string) []string
 
 	// settled follows a run in the session settling, its settle saved.
-	settled(es *EditorService)
+	settled(es *editorService)
 
 	// updateJobs brings the jobs of the session's blocks up to date
-	// (EditorService.updateJobs), taking a block as stuck by the session's own
+	// (editorService.updateJobs), taking a block as stuck by the session's own
 	// rule.
-	updateJobs(es *EditorService)
+	updateJobs(es *editorService)
 
 	// save writes what the session holds to its store; reason names the write in
 	// the log. A session that holds no jobs writes nothing; a notebook's writes
 	// only what its pages' jobs changed.
-	save(es *EditorService, reason string) error
+	save(es *editorService, reason string) error
 
 	// owesSave reports whether the session holds content of its container that
 	// no save has written.
@@ -72,27 +72,27 @@ type session interface {
 
 	// containerKind is the kind of the session's container
 	// (domain.Container.Kind), or a node's kind.
-	containerKind(es *EditorService) string
+	containerKind(es *editorService) string
 
 	// name is what the session's container is called (domain.Container.Name);
 	// "" for a node, which is no container.
-	name(es *EditorService) string
+	name(es *editorService) string
 
 	// version is the store's version of the session's container's last save,
 	// and false when the session keeps none.
-	version(es *EditorService) (int, bool)
+	version(es *editorService) (int, bool)
 
 	// container is the session's container, uuid, as stored now; nil with no
 	// error for a node, which is no container.
-	container(es *EditorService, uuid string) (domain.Container, error)
+	container(es *editorService, uuid string) (domain.Container, error)
 
 	// meta is the session's container's .meta (domain.Container.Meta), as a
 	// copy; nil for a node, which is no container, and for a container that no
 	// longer loads.
-	meta(es *EditorService) map[string]string
+	meta(es *editorService) map[string]string
 
 	// close ends the session. reason names the flush in the log.
-	close(es *EditorService, reason string)
+	close(es *editorService, reason string)
 
 	// remove makes remove, the removal of the session's container, while no
 	// save of the session runs, and returns what it returns. Once it has
@@ -101,14 +101,14 @@ type session interface {
 	remove(remove func() error) error
 
 	// reload adopts what the session's owner now holds for it.
-	reload(es *EditorService) error
+	reload(es *editorService) error
 }
 
 // documentSession is a document open for editing: a ShadowDocument, flushed on
 // close.
 type documentSession struct {
 	shadow *block.ShadowDocument
-	// abilities are what an AI can do with the document, fixed when it opened (EditorService.AIAbilities).
+	// abilities are what an AI can do with the document, fixed when it opened (editorService.AIAbilities).
 	abilities map[string]bool
 }
 
@@ -120,15 +120,15 @@ func (d documentSession) admitRetry(string) error { return nil }
 
 func (d documentSession) claimed(id string) []string { return []string{id} }
 
-func (d documentSession) settled(*EditorService) {}
+func (d documentSession) settled(*editorService) {}
 
 // updateJobs takes a block as stuck once it has been DISPATCHED for
 // dispatchedStuckThreshold.
-func (d documentSession) updateJobs(es *EditorService) {
+func (d documentSession) updateJobs(es *editorService) {
 	es.updateJobs(d.shadow.UUID, d.shadow, dispatchedStuckThreshold)
 }
 
-func (d documentSession) save(es *EditorService, reason string) error {
+func (d documentSession) save(es *editorService, reason string) error {
 	return es.flushShadow(d.shadow, reason)
 }
 
@@ -148,32 +148,32 @@ func (d documentSession) traits() domain.ContainerTraits {
 
 // containerKind, name and version answer the document as stored now; "", ""
 // and false when it no longer loads.
-func (d documentSession) containerKind(es *EditorService) string {
+func (d documentSession) containerKind(es *editorService) string {
 	if doc, ok := d.stored(es); ok {
 		return string(doc.Kind())
 	}
 	return ""
 }
 
-func (d documentSession) name(es *EditorService) string {
+func (d documentSession) name(es *editorService) string {
 	if doc, ok := d.stored(es); ok {
 		return doc.Name()
 	}
 	return ""
 }
 
-func (d documentSession) version(es *EditorService) (int, bool) {
+func (d documentSession) version(es *editorService) (int, bool) {
 	if doc, ok := d.stored(es); ok {
 		return doc.Version(), true
 	}
 	return 0, false
 }
 
-func (d documentSession) container(es *EditorService, uuid string) (domain.Container, error) {
+func (d documentSession) container(es *editorService, uuid string) (domain.Container, error) {
 	return es.stored(uuid)
 }
 
-func (d documentSession) meta(es *EditorService) map[string]string {
+func (d documentSession) meta(es *editorService) map[string]string {
 	if doc, ok := d.stored(es); ok {
 		return maps.Clone(doc.Meta().All())
 	}
@@ -181,12 +181,12 @@ func (d documentSession) meta(es *EditorService) map[string]string {
 }
 
 // stored is the document as stored now, and false when it does not load.
-func (d documentSession) stored(es *EditorService) (domain.Document, bool) {
+func (d documentSession) stored(es *editorService) (domain.Document, bool) {
 	doc, err := es.documents.LoadByUUID(d.shadow.UUID)
 	return doc, err == nil
 }
 
-func (d documentSession) close(es *EditorService, reason string) {
+func (d documentSession) close(es *editorService, reason string) {
 	d.shadow.StopDebounce()
 	_ = es.flushShadow(d.shadow, reason)
 }
@@ -206,7 +206,7 @@ func (d documentSession) remove(remove func() error) error {
 // reload replaces the shadow's content with the stored body, reparsed through the
 // codec so marker ids survive. It does not flush and tells no client: the disk
 // is already authoritative, and the caller decides how the client reloads.
-func (d documentSession) reload(es *EditorService) error {
+func (d documentSession) reload(es *editorService) error {
 	doc, err := es.documents.LoadByUUID(d.shadow.UUID)
 	if err != nil {
 		logger.Warn("editor: reload load failed", "uuid", d.shadow.UUID, "err", err)
@@ -243,7 +243,7 @@ func (c chatSession) claimed(id string) []string {
 
 // settled tells who hears a chat answered, and dispatches what was asked while
 // the run went, as one run: the settled run has freed the chat.
-func (c chatSession) settled(es *EditorService) {
+func (c chatSession) settled(es *editorService) {
 	es.notifyChatAnswered(c.shadow.UUID)
 	c.dispatchNext(es)
 }
@@ -252,18 +252,18 @@ func (c chatSession) settled(es *EditorService) {
 // whatever its age: a chat runs one answer at a time, so a stuck exchange would
 // hold every later question. Of the exchanges then PENDING, the first is
 // dispatched with those queued after it (ShadowChat.TryDispatch).
-func (c chatSession) updateJobs(es *EditorService) {
+func (c chatSession) updateJobs(es *editorService) {
 	es.updateJobs(c.shadow.UUID, c.shadow, 0)
 }
 
 // dispatchNext dispatches the exchange next in line (ShadowChat.NextQueued).
-func (c chatSession) dispatchNext(es *EditorService) {
+func (c chatSession) dispatchNext(es *editorService) {
 	if next, ok := c.shadow.NextQueued(); ok {
 		es.DispatchJobIfNeeded(c.shadow.UUID, next)
 	}
 }
 
-func (c chatSession) save(es *EditorService, reason string) error {
+func (c chatSession) save(es *editorService, reason string) error {
 	return es.saveChat(c.shadow, reason)
 }
 
@@ -280,21 +280,21 @@ func (c chatSession) traits() domain.ContainerTraits {
 	return domain.ContainerTraits{HoldsText: true, ReadOnly: true}
 }
 
-func (c chatSession) containerKind(*EditorService) string { return string(domain.ChatKind) }
+func (c chatSession) containerKind(*editorService) string { return string(domain.ChatKind) }
 
 // name is the chat's name as stored now; "" when it no longer loads.
-func (c chatSession) name(es *EditorService) string {
+func (c chatSession) name(es *editorService) string {
 	if chat, ok := c.stored(es); ok {
 		return chat.Name()
 	}
 	return ""
 }
 
-func (c chatSession) container(es *EditorService, uuid string) (domain.Container, error) {
+func (c chatSession) container(es *editorService, uuid string) (domain.Container, error) {
 	return es.stored(uuid)
 }
 
-func (c chatSession) meta(es *EditorService) map[string]string {
+func (c chatSession) meta(es *editorService) map[string]string {
 	if chat, ok := c.stored(es); ok {
 		return chat.Meta().All()
 	}
@@ -302,7 +302,7 @@ func (c chatSession) meta(es *EditorService) map[string]string {
 }
 
 // stored is the chat as stored now, and false when it does not load.
-func (c chatSession) stored(es *EditorService) (*domain.Chat, bool) {
+func (c chatSession) stored(es *editorService) (*domain.Chat, bool) {
 	es.mu.RLock()
 	chats := es.chats
 	es.mu.RUnlock()
@@ -314,10 +314,10 @@ func (c chatSession) stored(es *EditorService) (*domain.Chat, bool) {
 }
 
 // version is false: the session holds the chat's exchanges, not its version.
-func (c chatSession) version(*EditorService) (int, bool) { return 0, false }
+func (c chatSession) version(*editorService) (int, bool) { return 0, false }
 
 // close saves the chat, so an answer a running job has written so far is kept.
-func (c chatSession) close(es *EditorService, reason string) {
+func (c chatSession) close(es *editorService, reason string) {
 	_ = es.saveChat(c.shadow, reason)
 }
 
@@ -325,7 +325,7 @@ func (c chatSession) close(es *EditorService, reason string) {
 func (c chatSession) remove(remove func() error) error { return c.shadow.WithSaveLock(remove) }
 
 // reload adopts nothing: a chat changes only through its open session.
-func (c chatSession) reload(*EditorService) error { return nil }
+func (c chatSession) reload(*editorService) error { return nil }
 
 // notebookSession is a notebook open for reading: a ShadowNotebook, whose
 // blocks are the notebook's pages and whose jobs are its pages' jobs. A
@@ -364,17 +364,17 @@ func (n notebookSession) admitRetry(id string) error {
 
 func (n notebookSession) claimed(id string) []string { return []string{id} }
 
-func (n notebookSession) settled(*EditorService) {}
+func (n notebookSession) settled(*editorService) {}
 
 // updateJobs takes a page left DISPATCHED with no run behind it as stuck,
 // whatever its age (ShadowNotebook.UpdateJobs).
-func (n notebookSession) updateJobs(es *EditorService) {
+func (n notebookSession) updateJobs(es *editorService) {
 	es.updateJobs(n.shadow.UUID(), n.shadow, 0)
 }
 
 // save stores the job protocol's writes to the pages not yet stored, in one
 // NotebookService.Update; saves of one notebook never interleave.
-func (n notebookSession) save(es *EditorService, reason string) error {
+func (n notebookSession) save(es *editorService, reason string) error {
 	return n.shadow.WithSaveLock(func() error {
 		edit, writes := n.shadow.Unstored()
 		if writes == 0 {
@@ -406,22 +406,22 @@ func (n notebookSession) traits() domain.ContainerTraits {
 	return domain.ContainerTraits{HoldsText: true, ReadOnly: true, ReloadOnContentChange: true}
 }
 
-func (n notebookSession) containerKind(*EditorService) string {
+func (n notebookSession) containerKind(*editorService) string {
 	return string(domain.NotebookKind)
 }
 
-func (n notebookSession) name(*EditorService) string { return n.shadow.Name() }
+func (n notebookSession) name(*editorService) string { return n.shadow.Name() }
 
-func (n notebookSession) version(*EditorService) (int, bool) { return n.shadow.Version(), true }
+func (n notebookSession) version(*editorService) (int, bool) { return n.shadow.Version(), true }
 
-func (n notebookSession) container(es *EditorService, uuid string) (domain.Container, error) {
+func (n notebookSession) container(es *editorService, uuid string) (domain.Container, error) {
 	return es.stored(uuid)
 }
 
-func (n notebookSession) meta(*EditorService) map[string]string { return n.shadow.Meta() }
+func (n notebookSession) meta(*editorService) map[string]string { return n.shadow.Meta() }
 
 // close stores what a job wrote to the pages and is not yet stored.
-func (n notebookSession) close(es *EditorService, reason string) {
+func (n notebookSession) close(es *editorService, reason string) {
 	_ = n.save(es, reason)
 }
 
@@ -434,7 +434,7 @@ func (n notebookSession) remove(remove func() error) error { return remove() }
 // nothing here: the service that wrote the notebook announces it
 // (container-updated, state), and the page reads it again. Reloads of one
 // session run one at a time.
-func (n notebookSession) reload(es *EditorService) error {
+func (n notebookSession) reload(es *editorService) error {
 	n.reloading.Lock()
 	defer n.reloading.Unlock()
 	uuid := n.shadow.UUID()
@@ -486,11 +486,11 @@ func (n *nodeSession) admitRetry(string) error {
 
 func (n *nodeSession) claimed(id string) []string { return []string{id} }
 
-func (n *nodeSession) settled(*EditorService) {}
+func (n *nodeSession) settled(*editorService) {}
 
-func (n *nodeSession) updateJobs(*EditorService) {}
+func (n *nodeSession) updateJobs(*editorService) {}
 
-func (n *nodeSession) save(*EditorService, string) error { return nil }
+func (n *nodeSession) save(*editorService, string) error { return nil }
 
 func (n *nodeSession) owesSave() bool { return false }
 
@@ -522,29 +522,29 @@ func (n *nodeSession) traits() domain.ContainerTraits {
 	return domain.ContainerTraits{HoldsText: n.registry.KindHoldsText(n.blk.Kind), ReadOnly: true, ReloadOnContentChange: true}
 }
 
-func (n *nodeSession) containerKind(*EditorService) string {
+func (n *nodeSession) containerKind(*editorService) string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.blk.Kind
 }
 
-func (n *nodeSession) name(*EditorService) string { return "" }
+func (n *nodeSession) name(*editorService) string { return "" }
 
-func (n *nodeSession) version(*EditorService) (int, bool) { return 0, false }
+func (n *nodeSession) version(*editorService) (int, bool) { return 0, false }
 
-func (n *nodeSession) container(*EditorService, string) (domain.Container, error) { return nil, nil }
+func (n *nodeSession) container(*editorService, string) (domain.Container, error) { return nil, nil }
 
-func (n *nodeSession) meta(*EditorService) map[string]string { return nil }
+func (n *nodeSession) meta(*editorService) map[string]string { return nil }
 
-func (n *nodeSession) close(*EditorService, string) {}
+func (n *nodeSession) close(*editorService, string) {}
 
 func (n *nodeSession) remove(remove func() error) error { return remove() }
 
 // reload resolves the node again and tells of its block as a change no page
-// call made (EditorService.tellJob): a node is no stored container, so nothing
+// call made (editorService.tellJob): a node is no stored container, so nothing
 // else announces it. A node that no longer resolves ends the session, whoever
 // holds it, and the client's view of it.
-func (n *nodeSession) reload(es *EditorService) error {
+func (n *nodeSession) reload(es *editorService) error {
 	n.mu.Lock()
 	uuid := n.blk.ID
 	n.mu.Unlock()

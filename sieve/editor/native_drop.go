@@ -20,21 +20,13 @@ type PendingDropSource interface {
 	TakeDrop(maxWait time.Duration) []string
 }
 
-// SetPendingDrops registers the native drop bucket. Nil means no drop takes
-// files from it, which is what tests and non-desktop builds get.
-func (es *EditorService) SetPendingDrops(s PendingDropSource) {
+func (es *editorService) SetPendingDrops(s PendingDropSource) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.pendingDrops = s
 }
 
-// Drop pastes an OS drop on the open document uuid where anchor names, and
-// returns what it did. views is what the page could read of the drop. Go picks
-// what is dropped: the files of the native drop bucket, which the drop filled
-// before the page heard of it (PendingDropSource), else the local files views
-// names (droppedViews), else views, pasted as Paste pastes them. A drop of
-// nothing does nothing.
-func (es *EditorService) Drop(uuid string, anchor block.Anchor, views []block.ContentEntry) Pasted {
+func (es *editorService) Drop(uuid string, anchor block.Anchor, views []block.ContentEntry) Pasted {
 	index := es.ResolveAnchor(uuid, anchor)
 	files := es.takeDrop()
 	if len(files) == 0 {
@@ -51,7 +43,7 @@ func (es *EditorService) Drop(uuid string, anchor block.Anchor, views []block.Co
 
 // takeDrop is the files of the OS drop that has just landed, taken from the
 // bucket so no later drop takes them again; none when no drop is waiting.
-func (es *EditorService) takeDrop() []droppedFile {
+func (es *editorService) takeDrop() []droppedFile {
 	es.mu.RLock()
 	bucket := es.pendingDrops
 	es.mu.RUnlock()
@@ -100,7 +92,7 @@ func (v droppedViews) files() []droppedFile {
 //
 // A file that cannot be read is skipped rather than failing the whole batch.
 // Everything skipped leaves the outcome as PasteNothing.
-func (es *EditorService) ingestFiles(uuid string, files []droppedFile, index int) Pasted {
+func (es *editorService) ingestFiles(uuid string, files []droppedFile, index int) Pasted {
 	nothing := Pasted{Result: block.PasteNothing()}
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
@@ -136,7 +128,7 @@ func (es *EditorService) ingestFiles(uuid string, files []droppedFile, index int
 // attachmentCeiling is the live ceiling for files a native gesture may read —
 // the user's setting when the editor is wired with a state port, the default in
 // constructions (tests) that have none.
-func (es *EditorService) attachmentCeiling() int {
+func (es *editorService) attachmentCeiling() int {
 	if es.services.State == nil {
 		return domain.DefaultMaxAttachmentBytes
 	}

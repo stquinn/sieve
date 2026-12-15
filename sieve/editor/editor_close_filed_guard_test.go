@@ -32,7 +32,7 @@ func (c *countingFiler) count(id string) int {
 // newGuardEditorService builds an EditorService wired to a real DocumentService
 // (so alreadyFiled can consult live document kinds) and a job engine, with a
 // countingFiler substituted for the AI brain.
-func newGuardEditorService(t *testing.T) (*EditorService, *services.DocumentService, *countingFiler) {
+func newGuardEditorService(t *testing.T) (*editorService, *services.DocumentService, *countingFiler) {
 	t.Helper()
 	reg := newTestRegistry()
 	ds, st := newTestDocumentService(t, reg)

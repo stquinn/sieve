@@ -43,7 +43,7 @@ func notebookPage(id string, attrs map[string]interface{}) domain.SieveBlock {
 // newNotebookEditor builds an editor that opens notebooks, wired the way the composition root wires
 // it, over the notebook storeIdeas stores. The ink-page kind is registered as the composition root
 // registers it. Filing goes to a counting filer on a real engine.
-func newNotebookEditor(t *testing.T) (*EditorService, *fakeNotebooks, string, *countingFiler) {
+func newNotebookEditor(t *testing.T) (*editorService, *fakeNotebooks, string, *countingFiler) {
 	t.Helper()
 	reg := newTestRegistry()
 	chats, notebooks, ds, st := newTestChats(t, reg)
@@ -555,7 +555,7 @@ func (r *nodeResolver) set(attrs map[string]interface{}, gone bool) {
 
 // newNodeEditor builds an editor that opens notebooks and the one node a nodeResolver resolves,
 // wired as the composition root wires it, and the uuid of the notebook it opens (storeIdeas).
-func newNodeEditor(t *testing.T) (*EditorService, *nodeResolver, string) {
+func newNodeEditor(t *testing.T) (*editorService, *nodeResolver, string) {
 	t.Helper()
 	es, _, ideas, _ := newNotebookEditor(t)
 	nodes := &nodeResolver{uuid: "019a0000-0000-7000-8000-00000000beef", attrs: map[string]interface{}{"page": "p1"}}
@@ -705,13 +705,13 @@ func TestReadOnlySessions_RefuseEveryDocumentVerb(t *testing.T) {
 	for _, session := range []struct {
 		name, says string
 		holdsJobs  bool
-		open       func(t *testing.T) (es *EditorService, uuid, kind string)
+		open       func(t *testing.T) (es *editorService, uuid, kind string)
 	}{
-		{"notebook", "is a notebook", true, func(t *testing.T) (*EditorService, string, string) {
+		{"notebook", "is a notebook", true, func(t *testing.T) (*editorService, string, string) {
 			es, _, uuid, _ := newNotebookEditor(t)
 			return es, uuid, domain.PageKind
 		}},
-		{"node", "is a " + nodeKind + " node", false, func(t *testing.T) (*EditorService, string, string) {
+		{"node", "is a " + nodeKind + " node", false, func(t *testing.T) (*editorService, string, string) {
 			es, nodes, _ := newNodeEditor(t)
 			return es, nodes.uuid, nodeKind
 		}},
@@ -940,7 +940,7 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				wrote, release := make(chan struct{}), make(chan struct{})
-				var es *EditorService
+				var es *editorService
 				var endpoint *answerEndpoint
 				closing := func(when string) {
 					if tc.closes == when {
@@ -1508,9 +1508,9 @@ func TestSessions_StopEndsEveryHold(t *testing.T) {
 // top-level block el's changes are told to the client as.
 var datedHolders = []struct {
 	name  string
-	store func(t *testing.T, es *EditorService, ds *services.DocumentService, chats *services.ChatService, el domain.SieveBlock) (uuid, holder string)
+	store func(t *testing.T, es *editorService, ds *services.DocumentService, chats *services.ChatService, el domain.SieveBlock) (uuid, holder string)
 }{
-	{"at the top of a document", func(t *testing.T, es *EditorService, ds *services.DocumentService, _ *services.ChatService, el domain.SieveBlock) (string, string) {
+	{"at the top of a document", func(t *testing.T, es *editorService, ds *services.DocumentService, _ *services.ChatService, el domain.SieveBlock) (string, string) {
 		uuid := openNewDocument(t, es, ds)
 		if _, err := es.createBlock(uuid, el.Kind, el.ID, map[string]interface{}{"status": block.BlockStatusComplete}, nil, block.AppendIndex); err != nil {
 			t.Fatalf("createBlock: %v", err)
@@ -1518,7 +1518,7 @@ var datedHolders = []struct {
 		closeWith(t, es, uuid, el)
 		return uuid, el.ID
 	}},
-	{"in the answer of a document's ai-block", func(t *testing.T, es *EditorService, ds *services.DocumentService, _ *services.ChatService, el domain.SieveBlock) (string, string) {
+	{"in the answer of a document's ai-block", func(t *testing.T, es *editorService, ds *services.DocumentService, _ *services.ChatService, el domain.SieveBlock) (string, string) {
 		es.registry.Register(answeringHost{&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"}}})
 		uuid := openNewDocument(t, es, ds)
 		host := domain.NewSieveBlock("mock-ask", "", map[string]interface{}{"status": block.BlockStatusComplete})
@@ -1534,7 +1534,7 @@ var datedHolders = []struct {
 		closeWith(t, es, uuid, el)
 		return uuid, id
 	}},
-	{"in the answer of a chat's exchange", func(t *testing.T, es *EditorService, _ *services.DocumentService, chats *services.ChatService, el domain.SieveBlock) (string, string) {
+	{"in the answer of a chat's exchange", func(t *testing.T, es *editorService, _ *services.DocumentService, chats *services.ChatService, el domain.SieveBlock) (string, string) {
 		es.registry.Register(processors.NewAIBlockProcessor(block.BlockServices{}, es.registry))
 		exchange := answeredExchange("Draw it.", "")
 		exchange.SetElements(block.AnswerAttr, domain.Elements{el})
@@ -1548,7 +1548,7 @@ var datedHolders = []struct {
 }
 
 // openNewDocument stores a new document and opens it.
-func openNewDocument(t *testing.T, es *EditorService, ds *services.DocumentService) string {
+func openNewDocument(t *testing.T, es *editorService, ds *services.DocumentService) string {
 	t.Helper()
 	doc, err := ds.Save(newBuffer(t, ds))
 	if err != nil {
@@ -1562,7 +1562,7 @@ func openNewDocument(t *testing.T, es *EditorService, ds *services.DocumentServi
 
 // closeWith writes el's attrs over the block of open document uuid it names, with no job
 // dispatched, and closes the document.
-func closeWith(t *testing.T, es *EditorService, uuid string, el domain.SieveBlock) {
+func closeWith(t *testing.T, es *editorService, uuid string, el domain.SieveBlock) {
 	t.Helper()
 	_, jobs, err := es.jobsOf(uuid)
 	if err != nil {
@@ -1581,7 +1581,7 @@ func closeWith(t *testing.T, es *EditorService, uuid string, el domain.SieveBloc
 // to date when it is next opened.
 func TestSessions_BringTheirJobsUpToDate(t *testing.T) {
 	reg := newTestRegistry()
-	open := func(t *testing.T, es *EditorService, _ *datedKind, uuid string) {
+	open := func(t *testing.T, es *editorService, _ *datedKind, uuid string) {
 		if err := es.Open(uuid); err != nil {
 			t.Fatalf("Open: %v", err)
 		}
@@ -1591,7 +1591,7 @@ func TestSessions_BringTheirJobsUpToDate(t *testing.T) {
 			name    string
 			status  string // the block's status as stored
 			madeFor string // what its result was made for, as stored
-			then    func(t *testing.T, es *EditorService, k *datedKind, uuid string)
+			then    func(t *testing.T, es *editorService, k *datedKind, uuid string)
 			runs    int
 			madeNow string // what its result is made for at the end
 		}{
@@ -1600,14 +1600,14 @@ func TestSessions_BringTheirJobsUpToDate(t *testing.T) {
 			{"left PENDING, opened", block.BlockStatusPending, "one", open, 1, "one"},
 			{"out of date and PENDING, opened", block.BlockStatusPending, "old", open, 1, "one"},
 			{"put out of date while open, settings saved", block.BlockStatusComplete, "one",
-				func(t *testing.T, es *EditorService, k *datedKind, uuid string) {
+				func(t *testing.T, es *editorService, k *datedKind, uuid string) {
 					open(t, es, k, uuid)
 					es.WaitForJobs()
 					k.publish("two")
 					es.UpdateOpenJobs()
 				}, 1, "two"},
 			{"put out of date while closed, settings saved, then opened", block.BlockStatusComplete, "one",
-				func(t *testing.T, es *EditorService, k *datedKind, uuid string) {
+				func(t *testing.T, es *editorService, k *datedKind, uuid string) {
 					k.publish("two")
 					es.UpdateOpenJobs()
 					es.WaitForJobs()

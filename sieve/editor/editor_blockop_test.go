@@ -38,7 +38,7 @@ func (p *onChangeProbeProcessor) OnChange(blk *domain.SieveBlock) {
 	blk.Attrs["onChangeRan"] = "yes"
 }
 
-func frontendBlockByID(t *testing.T, es *EditorService, uuid, id string) block.FrontendBlock {
+func frontendBlockByID(t *testing.T, es *editorService, uuid, id string) block.FrontendBlock {
 	t.Helper()
 	blocks, ok := es.FrontendBlocks(uuid)
 	if !ok {
@@ -57,7 +57,7 @@ func frontendBlockByID(t *testing.T, es *EditorService, uuid, id string) block.F
 // Fixture bodies are written with readable legacy handles ("pb-1", "co-1"), which
 // NewShadow upgrades to UUIDs on load (#75), so a test that needs to address a
 // fixture block asks for its real id instead of naming one.
-func blockIDOfKind(t *testing.T, es *EditorService, uuid, kind string) string {
+func blockIDOfKind(t *testing.T, es *editorService, uuid, kind string) string {
 	t.Helper()
 	blocks, ok := es.FrontendBlocks(uuid)
 	if !ok {
@@ -267,7 +267,7 @@ func fixtureID(label string) string {
 	return fmt.Sprintf("00000000-0000-7000-8000-%x", sum[:6])
 }
 
-func seedProse(t *testing.T, es *EditorService, ds *services.DocumentService, ids ...string) string {
+func seedProse(t *testing.T, es *editorService, ds *services.DocumentService, ids ...string) string {
 	t.Helper()
 	doc := newBuffer(t, ds)
 	doc.SetBody(nil)
@@ -479,10 +479,10 @@ func TestHandleBlockOp_undoAndRedoRestoreTheStoredForm(t *testing.T) {
 	// gesture creates it, and answers the ops an undo and a redo of it send.
 	type gesture struct {
 		present bool
-		act     func(t *testing.T, es *EditorService, uuid, id string, held func() domain.SieveBlock) (undo, redo block.BlockOp)
+		act     func(t *testing.T, es *editorService, uuid, id string, held func() domain.SieveBlock) (undo, redo block.BlockOp)
 	}
 	createdByGo := func(kind string, attrs map[string]interface{}) gesture {
-		return gesture{act: func(t *testing.T, es *EditorService, uuid, id string, held func() domain.SieveBlock) (block.BlockOp, block.BlockOp) {
+		return gesture{act: func(t *testing.T, es *editorService, uuid, id string, held func() domain.SieveBlock) (block.BlockOp, block.BlockOp) {
 			if _, err := es.createBlock(uuid, kind, id, attrs, nil, es.ResolveAnchor(uuid, block.Anchor{AfterBlockID: after})); err != nil {
 				t.Fatalf("create: %v", err)
 			}
@@ -490,7 +490,7 @@ func TestHandleBlockOp_undoAndRedoRestoreTheStoredForm(t *testing.T) {
 			return stateDelete(created), stateCreate(created)
 		}}
 	}
-	deletedInTheEditor := gesture{present: true, act: func(t *testing.T, es *EditorService, uuid, id string, held func() domain.SieveBlock) (block.BlockOp, block.BlockOp) {
+	deletedInTheEditor := gesture{present: true, act: func(t *testing.T, es *editorService, uuid, id string, held func() domain.SieveBlock) (block.BlockOp, block.BlockOp) {
 		source := held()
 		if _, err := es.ApplyOp(uuid, stateDelete(source)); err != nil {
 			t.Fatalf("delete: %v", err)
@@ -498,7 +498,7 @@ func TestHandleBlockOp_undoAndRedoRestoreTheStoredForm(t *testing.T) {
 		return stateCreate(source), stateDelete(source)
 	}}
 	transformedInto := func(into string, entries func(domain.SieveBlock) []block.ContentEntry) gesture {
-		return gesture{present: true, act: func(t *testing.T, es *EditorService, uuid, id string, held func() domain.SieveBlock) (block.BlockOp, block.BlockOp) {
+		return gesture{present: true, act: func(t *testing.T, es *editorService, uuid, id string, held func() domain.SieveBlock) (block.BlockOp, block.BlockOp) {
 			source := held()
 			if _, err := es.Extract(uuid, into, entries(source), block.ActionTransform, id); err != nil {
 				t.Fatalf("transform: %v", err)
@@ -642,7 +642,7 @@ func TestHandleBlockOp_refusedStructuralOpsReturnNothing(t *testing.T) {
 }
 
 // frontendIDs returns the open document's top-level block ids in order.
-func frontendIDs(t *testing.T, es *EditorService, uuid string) []string {
+func frontendIDs(t *testing.T, es *editorService, uuid string) []string {
 	t.Helper()
 	blocks, ok := es.FrontendBlocks(uuid)
 	if !ok {

@@ -75,7 +75,7 @@ func newTestServices(t *testing.T, registry *block.Registry, st store.Store) (*s
 // newTestEditor is an editor over the store st, its document service ds and registry, wired as
 // the composition root wires it to open every kind of container st holds (newTestEditorOver), over
 // a chat service and a fakeNotebooks of its own. debounce is the autosave's; 0 is the default.
-func newTestEditor(t *testing.T, registry *block.Registry, ds *services.DocumentService, st *filestore.FileStore, debounce time.Duration) *EditorService {
+func newTestEditor(t *testing.T, registry *block.Registry, ds *services.DocumentService, st *filestore.FileStore, debounce time.Duration) *editorService {
 	t.Helper()
 	chats, err := services.NewChatService(st, block.NewChatCodec(registry))
 	if err != nil {
@@ -88,8 +88,8 @@ func newTestEditor(t *testing.T, registry *block.Registry, ds *services.Document
 // wires it: documents, chats and notebooks are written through their own services, and which
 // container a uuid names is services.Containers' answer. It keeps no session's tabs. debounce is
 // the autosave's; 0 is the default.
-func newTestEditorOver(st store.Store, registry *block.Registry, ds *services.DocumentService, chats *services.ChatService, notebooks notebook.NotebookService, debounce time.Duration) *EditorService {
-	es := NewEditorService(ds, nil, registry, debounce)
+func newTestEditorOver(st store.Store, registry *block.Registry, ds *services.DocumentService, chats *services.ChatService, notebooks notebook.NotebookService, debounce time.Duration) *editorService {
+	es := NewEditorService(ds, nil, registry, debounce).(*editorService)
 	es.SetChats(chats)
 	es.SetNotebooks(notebooks)
 	es.SetContainers(services.NewContainers(st, map[string]services.ContainerService{store.TypeDocument: ds, store.TypeChat: chats, store.TypeNotebook: notebooks}))
@@ -330,7 +330,7 @@ func (e *answerEndpoint) exchange() domain.Exchange {
 // write adds a prose block holding text to the answer of the exchange the run
 // answers, through es, as add_to_answer does: the run's first block replaces
 // any earlier answer.
-func (e *answerEndpoint) write(es *EditorService, text string) error {
+func (e *answerEndpoint) write(es *editorService, text string) error {
 	e.mu.Lock()
 	ex, first := e.ex, e.written == 0
 	e.mu.Unlock()
@@ -358,7 +358,7 @@ func (m modelCLI) Run(run ai.Run, _ ai.ResponseNote) (string, error) {
 // wires it, over one new chat it answers the uuid of. An exchange's job runs the
 // real ai-block processor and AIService in the smart tier, its CLI run being
 // answer, handed the exchange and the prompt's input; with no engine wired, WaitForJobs waits for the run.
-func newChatEditor(t *testing.T, answer func(ex domain.Exchange, input string) (string, error)) (*EditorService, *services.ChatService, *answerEndpoint, string) {
+func newChatEditor(t *testing.T, answer func(ex domain.Exchange, input string) (string, error)) (*editorService, *services.ChatService, *answerEndpoint, string) {
 	t.Helper()
 	reg := newTestRegistry()
 	chats, notebooks, ds, fs := newTestChats(t, reg)
@@ -431,7 +431,7 @@ func (h *heardBlocks) all() []BlockChanged {
 
 // hearJobs has h hear the blocks es tells of, and makes uuid the container es's session shows
 // active, through a session held in memory, when es keeps no session of its own. It returns h.
-func hearJobs(es *EditorService, uuid string, h *heardBlocks) *heardBlocks {
+func hearJobs(es *editorService, uuid string, h *heardBlocks) *heardBlocks {
 	if es.state == nil {
 		showTabs(es, uuid)
 	}
@@ -441,7 +441,7 @@ func hearJobs(es *EditorService, uuid string, h *heardBlocks) *heardBlocks {
 
 // showTabs gives es a session held in memory whose tabs show uuids, the first of them active: the
 // active container is the one the inspection engine checks and the one whose job changes are told.
-func showTabs(es *EditorService, uuids ...string) {
+func showTabs(es *editorService, uuids ...string) {
 	session := domain.Session{}
 	for _, uuid := range uuids {
 		session.Tabs = append(session.Tabs, domain.Tab{ID: uuid})
@@ -450,7 +450,7 @@ func showTabs(es *EditorService, uuids ...string) {
 }
 
 // activate makes the tab of uuid the active one of the session showTabs gave es.
-func activate(es *EditorService, uuid string) {
+func activate(es *editorService, uuid string) {
 	held := es.state.(*sessionHeld)
 	held.mu.Lock()
 	defer held.mu.Unlock()
@@ -557,9 +557,9 @@ func (g *gatedSaves) LoadByUUID(uuid string) (store.Storable, error) {
 	return g.FileStore.LoadByUUID(uuid)
 }
 
-// waitingOrDone yields until another goroutine waits on the turns of uuid (EditorService.lifecycles)
+// waitingOrDone yields until another goroutine waits on the turns of uuid (editorService.lifecycles)
 // beside the one taking its turn, or until done is closed.
-func waitingOrDone(es *EditorService, uuid string, done <-chan struct{}) {
+func waitingOrDone(es *editorService, uuid string, done <-chan struct{}) {
 	for {
 		select {
 		case <-done:
@@ -583,7 +583,7 @@ func waitingOrDone(es *EditorService, uuid string, done <-chan struct{}) {
 // once run, until the test opens the block's gate. Its editor runs every job in the goroutine that
 // dispatched it.
 type heldJobs struct {
-	es    *EditorService
+	es    *editorService
 	saves *gatedSaves
 	// writes holds a write of the container when armed.
 	writes *saveGates

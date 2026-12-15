@@ -83,7 +83,7 @@ type containerRig struct {
 	chats      *services.ChatService
 	notebooks  notebook.NotebookService
 	containers *services.Containers
-	es         *editor.EditorService
+	es         editor.EditorService
 	registry   *block.Registry
 	nodes      *editor.Router
 }

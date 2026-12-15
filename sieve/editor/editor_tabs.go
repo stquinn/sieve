@@ -16,26 +16,13 @@ type PromptList interface {
 	ListPrompts() []ai.PromptEntry
 }
 
-// SetPrompts registers the prompts a prompt tab is named from. Without them a
-// prompt tab is named for its task.
-func (es *EditorService) SetPrompts(prompts PromptList) {
+func (es *editorService) SetPrompts(prompts PromptList) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.prompts = prompts
 }
 
-// OpenTab opens a session tab of id and makes it the active one, or makes the
-// tab already open of id active, and answers that tab. id is a prompt's id
-// (ai.PromptEntry.ID) or a container's uuid, which is resolved through the
-// node resolver: a document's tab carries its filed status, the intent the
-// user declared for it and the mode it was last shown in, any other node's its
-// kind and title. An id that resolves to nothing is refused, opening nothing.
-//
-// The tab is the person's hold: a tab it opens for a container takes the hold
-// (Open), and one already open takes none, a prompt's never. A container that
-// will not open is refused, opening no tab. The tab activated is told as an
-// activation (activated).
-func (es *EditorService) OpenTab(id string) (domain.Tab, error) {
+func (es *editorService) OpenTab(id string) (domain.Tab, error) {
 	tab, err := es.tabFor(id)
 	if err != nil {
 		return domain.Tab{}, err
@@ -61,7 +48,7 @@ func (es *EditorService) OpenTab(id string) (domain.Tab, error) {
 // activated follows the active tab moving from the container was to now: the
 // focus on another container clears, and now is checked by the inspection
 // engine. Staying on the same tab does nothing.
-func (es *EditorService) activated(was, now string) {
+func (es *editorService) activated(was, now string) {
 	if was == now {
 		return
 	}
@@ -76,12 +63,7 @@ func (es *EditorService) activated(was, now string) {
 	}
 }
 
-// CloseTabs closes every session tab whose id is in ids (domain.Session.CloseTabs)
-// and answers the tab active afterwards. Each document whose tab closed is
-// flushed and filed on close (CloseDocument), and the person's hold each closed
-// tab kept is released (Close). A session left with no tab is given a new
-// buffer as its one tab (FillEmptySession), held as every tab is.
-func (es *EditorService) CloseTabs(ids []string) (domain.Tab, error) {
+func (es *editorService) CloseTabs(ids []string) (domain.Tab, error) {
 	var closed []string
 	var was string
 	now := time.Now()
@@ -108,10 +90,7 @@ func (es *EditorService) CloseTabs(ids []string) (domain.Tab, error) {
 	return session.Tabs[session.ActiveIdx], nil
 }
 
-// MoveTab moves the session tab at index from to the insertion position to
-// (domain.Session.MoveTab). An index that names no tab or position is refused,
-// changing nothing.
-func (es *EditorService) MoveTab(from, to int) error {
+func (es *editorService) MoveTab(from, to int) error {
 	moved := false
 	if _, err := es.updateSession(func(session *domain.Session) { moved = session.MoveTab(from, to) }); err != nil {
 		return err
@@ -122,10 +101,7 @@ func (es *EditorService) MoveTab(from, to int) error {
 	return nil
 }
 
-// FillEmptySession gives a session with no tab a new buffer as its one tab,
-// active and held (Open), and answers the session; a session that has a tab is
-// left as it is.
-func (es *EditorService) FillEmptySession() (domain.Session, error) {
+func (es *editorService) FillEmptySession() (domain.Session, error) {
 	buffer, err := es.documents.New(domain.KindBuffer)
 	if err != nil {
 		return domain.Session{}, err
@@ -156,7 +132,7 @@ func (es *EditorService) FillEmptySession() (domain.Session, error) {
 // updateTab applies change to uuid's session tab and saves the session; a uuid
 // with no tab changes nothing. change runs inside StateService.UpdateSession's
 // edit and is bound as edit is. A session that cannot be saved is logged.
-func (es *EditorService) updateTab(uuid string, change func(*domain.Tab)) {
+func (es *editorService) updateTab(uuid string, change func(*domain.Tab)) {
 	if _, err := es.updateSession(func(session *domain.Session) {
 		for i := range session.Tabs {
 			if session.Tabs[i].ID == uuid {
@@ -169,23 +145,15 @@ func (es *EditorService) updateTab(uuid string, change func(*domain.Tab)) {
 	}
 }
 
-// SetPresenting records on container uuid's tab whether it was left in
-// Presentation Mode. A uuid with no tab changes nothing.
-func (es *EditorService) SetPresenting(uuid string, presenting bool) {
+func (es *editorService) SetPresenting(uuid string, presenting bool) {
 	es.updateTab(uuid, func(t *domain.Tab) { t.Presenting = presenting })
 }
 
-// SetScroll records on tab uuid's the scroll position offset, in its surface's
-// own pixels. A uuid with no tab changes nothing.
-func (es *EditorService) SetScroll(uuid string, offset int) {
+func (es *editorService) SetScroll(uuid string, offset int) {
 	es.updateTab(uuid, func(t *domain.Tab) { t.Scroll = offset })
 }
 
-// Focus records that the person is dwelling on container uuid: as the run's
-// focused container (SetFocusedDocument), and, when it is a document, as one
-// more focus in its own count (services.DocumentService.IncrementFocusCount).
-// A uuid naming no document counts nothing.
-func (es *EditorService) Focus(uuid string) {
+func (es *editorService) Focus(uuid string) {
 	es.SetFocusedDocument(uuid)
 	es.mu.RLock()
 	state := es.state
@@ -200,7 +168,7 @@ func (es *EditorService) Focus(uuid string) {
 
 // updateSession is the session's StateService.UpdateSession; with no session
 // to keep, it is refused.
-func (es *EditorService) updateSession(edit func(*domain.Session)) (domain.Session, error) {
+func (es *editorService) updateSession(edit func(*domain.Session)) (domain.Session, error) {
 	es.mu.RLock()
 	state := es.state
 	es.mu.RUnlock()
@@ -211,7 +179,7 @@ func (es *EditorService) updateSession(edit func(*domain.Session)) (domain.Sessi
 }
 
 // tabFor is the tab that shows id.
-func (es *EditorService) tabFor(id string) (domain.Tab, error) {
+func (es *editorService) tabFor(id string) (domain.Tab, error) {
 	es.mu.RLock()
 	prompts, nodes := es.prompts, es.nodes
 	es.mu.RUnlock()

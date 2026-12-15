@@ -47,7 +47,7 @@ func (s stubAssets) ServeAssetData(_, filename string) ([]byte, error) {
 // same bytes describe — because that is the only gesture that makes a held file.
 // A bare coordinate would be a POINTER: no `mime` would be stamped, and without
 // one the block hands over nothing and every offer below is empty.
-func newEditorHoldingFile(t *testing.T, filename string, data []byte) (*EditorService, string, string) {
+func newEditorHoldingFile(t *testing.T, filename string, data []byte) (*editorService, string, string) {
 	t.Helper()
 	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
 	assets := block.BlockServices{Assets: stubAssets{files: map[string][]byte{filename: data}}}
@@ -80,7 +80,7 @@ func newEditorHoldingFile(t *testing.T, filename string, data []byte) (*EditorSe
 // referenceEntries is the ContentEntry array the frontend sends for a reference
 // source: the framework's universal sieve/<kind> view of its attrs, and nothing
 // else — a held file has no text form on the client at all.
-func referenceEntries(t *testing.T, es *EditorService, uuid, blockID string) []block.ContentEntry {
+func referenceEntries(t *testing.T, es *editorService, uuid, blockID string) []block.ContentEntry {
 	t.Helper()
 	blk, ok := es.shadowFor(uuid).SnapshotBlock(blockID)
 	if !ok {

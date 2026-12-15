@@ -37,7 +37,7 @@ func (h *heardCommands) CommandResult(r CommandResult) { h.steps = append(h.step
 // newCommandEditor is an editor running the command "gated", of family ai, on a job engine of its
 // own, its later steps told to the heardCommands returned. It must be built inside a synctest
 // bubble.
-func newCommandEditor(t *testing.T) (*EditorService, *heardCommands, chan struct{}) {
+func newCommandEditor(t *testing.T) (*editorService, *heardCommands, chan struct{}) {
 	t.Helper()
 	reg := newTestRegistry()
 	ds, st := newTestDocumentService(t, reg)

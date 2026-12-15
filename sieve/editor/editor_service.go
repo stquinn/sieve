@@ -55,21 +55,473 @@ var ErrNoNamer = errors.New("nothing names this kind of container")
 // ErrNoService is a container kind no service the editor holds owns.
 var ErrNoService = errors.New("no service owns this kind of container")
 
-// EditorService is the Go-side editor model. It holds one session per open
-// container — a ShadowDocument for a document, a ShadowChat for a chat, a
-// ShadowNotebook for a notebook — and coordinates all save operations.
-// DocumentService, ChatService and NotebookService own disk.
+// EditorService is the Go-side editor model, and the service side of the
+// workspace: the page's entry point (bound.EditorPort is the part of it the page
+// may call). It holds one session per open container — a ShadowDocument for a
+// document, a ShadowChat for a chat, a ShadowNotebook for a notebook — and
+// coordinates all save operations. DocumentService, ChatService and
+// NotebookService own disk.
 //
-// It is the service side of the workspace: the page asks it, by uuid or by
-// kind, to make, rename, delete or name a container (NewContainer, Rename,
-// Delete, NameNow), and it adds only what is about the container being open or
-// shown in a tab: the kind's services.ContainerService applies the kind's rules.
+// The page asks it, by uuid or by kind, to make, rename, delete or name a
+// container (NewContainer, Rename, Delete, NameNow), and it adds only what is
+// about the container being open or shown in a tab: the kind's
+// services.ContainerService applies the kind's rules.
 //
-// A session is held open, and lives while anyone holds it (heldSession): a
-// person from Open to Close, and work for as long as it runs (holding, and a
-// claimed run from its claim until its settle has landed). Every holder of a
-// uuid shares the one session; the last to let go ends it.
-type EditorService struct {
+// A session is held open, and lives while anyone holds it: a person from Open
+// to Close, and work for as long as it runs (a holding call, and a claimed run
+// from its claim until its settle has landed). Every holder of a uuid shares the
+// one session; the last to let go ends it.
+//
+// As a domain.Lifecycle: Start takes a person's hold (Open) on the container of
+// every tab the session restores, a prompt's tab taking none; a tab whose
+// container will not open is logged and left unheld. Stop ends every session,
+// whoever holds it — a document's autosave timer is stopped and its shadow
+// flushed — and then waits for every job goroutine to finish. A hold let go
+// after it ends nothing, and once Stop returns nothing the service began writes
+// the store.
+//
+// As a domain.ContainerNamer: NameNow names container uuid whatever its kind, a
+// document by the editor's own metadata job (UpdateMetadata), any other kind by
+// the namer registered for it (SetNamer), and returns once the naming is under
+// way. A refusal says itself in words a person can be shown, as Refusal says it,
+// and wraps why: domain.ErrNotContainer for a uuid naming no container,
+// ErrNoNamer for a kind nothing names, or what the kind's namer refused with.
+//
+// As a notebook.ContainerChangeListener: Refresh is container uuid having
+// changed behind its open session, written by the service that owns it, and the
+// session adopts what that service now holds: a document's reparses its stored
+// body, a chat's adopts nothing, a notebook's adopts the stored notebook, and a
+// node is resolved again, its block told as a change no page call made
+// (BlockChanged); one that no longer resolves ends its session. Nothing open is
+// a no-op, and it writes nothing.
+//
+// As notebook.PageJobs: Blocks is container uuid's current blocks, as copies,
+// the open session's when it is open and else the stored container's; a uuid
+// naming no container is domain.ErrNotContainer, and a stored document whose
+// body will not parse is that parse's error, never no blocks. RetryBlockJob
+// makes block id, a top-level block or an element of one, PENDING, stamped now
+// with its error cleared (JobHolder.Requeue), and dispatches its job; the
+// container is held while the job is claimed, and its run holds it until its
+// settle has landed. A container that holds no jobs, an id it does not hold, a
+// block the container's own rule refuses (a chat's exchange that has an answer,
+// is being answered or was folded into a later run; a notebook's page being
+// transcribed) and a block whose kind refuses its job now
+// (block.Registry.AdmitJob) are refused, changing nothing. RecoverJobs runs
+// again, open or not, every block of container uuid left DISPATCHED with no run
+// behind it; a container that holds no jobs has none.
+//
+// As a command.DocumentFiler: FileDocument and KeepAndFile evaluate and file a
+// note (never discarding it), and UpdateMetadata evaluates its metadata alone;
+// each is the person's explicit request, so none is gated on the AI tier, and
+// each runs as a job in the engine's AI pool. The user_intent "keep" is not
+// written here.
+//
+// The setters are wiring: each must be called before the service is shared.
+type EditorService interface {
+	domain.Lifecycle
+	domain.ContainerNamer
+	notebook.ContainerChangeListener
+	notebook.PageJobs
+	command.DocumentFiler
+
+	// AnswerHolding is what an answer held in an open container takes (the
+	// mcp.AnswerWriter contract): any block, a job a block lands waiting on run by
+	// the engine, and what it makes kept by the container.
+	AnswerHolding() domain.AnswerHolding
+	// AppendToAnswer adds el to the answer of the exchange being answered, in its
+	// container, which the exchange's run holds open whether or not a person has
+	// it open, and tells of it as a job's change (BlockChanged); startOver makes el
+	// the whole answer, replacing whatever an earlier run left there. An element
+	// born PENDING, and any block it holds born PENDING, has its kind's job
+	// dispatched as any block's is, its result merged into that block; otherwise
+	// nothing is saved, and the exchange's job's end saves the answer. An exchange
+	// whose container is not open or holds no jobs, that is gone, or whose job is
+	// not running is refused.
+	AppendToAnswer(ex domain.Exchange, el domain.SieveBlock, startOver bool) error
+
+	// SetServices registers the block ports the service reads through itself: the
+	// settings (State), which gate close-time filing and the attachment ceiling, and
+	// the link previews (LinkPreview) a pasted link is built from.
+	SetServices(svc block.BlockServices)
+	// SetChats registers the service that owns chats, which an open chat is saved
+	// and read through. Without one, a chat does not open.
+	SetChats(c *services.ChatService)
+	// SetNotebooks registers the service that owns notebooks, which an open
+	// notebook's pages are saved and read through. Without one, a notebook does not
+	// open.
+	SetNotebooks(n notebook.NotebookService)
+	// SetContainers registers what says which container a uuid names, whatever its
+	// kind: what opens it, and what reads it when it is not open. Without it, a
+	// uuid opens only as the node the resolver gives, and a container that is not
+	// open answers as one that is not there.
+	SetContainers(c *services.Containers)
+	// SetNodes registers the resolver a uuid that names no document, chat or
+	// notebook opens through: the node it resolves to opens as a read-only
+	// session holding the node's one block.
+	SetNodes(n domain.NodeResolver)
+	// SetRouter registers the Router the @ picker searches (Mentions) and an
+	// address is opened through (Resolve). Nil finds nothing and opens nothing.
+	SetRouter(r *Router)
+	// SetPrompts registers the prompts a prompt tab is named from. Without them a
+	// prompt tab is named for its task.
+	SetPrompts(prompts PromptList)
+	// SetSpell registers the spelling IgnoreWord and LearnWord accept words into.
+	// Nil accepts none.
+	SetSpell(spell *SpellInspector)
+	// SetCommands registers the slash commands the page runs. Nil refuses every
+	// command.
+	SetCommands(commands *command.Registry, events CommandEvents)
+	// SetNamer registers namer as what names a container of kind on demand
+	// (NameNow); nil leaves kind named by nothing. A document kind is the editor's
+	// own to name and is not registered.
+	SetNamer(kind domain.ContainerKind, namer domain.ContainerNamer)
+	// SetJobs registers the job tracker.
+	SetJobs(j *services.JobTracker)
+	// SetEngine registers the job engine every block job and document-lifecycle
+	// job runs in.
+	SetEngine(e *services.JobEngine)
+	// SetAI registers the AI the document-lifecycle jobs (filing, metadata) call,
+	// synchronously, inside the engine's jobs.
+	SetAI(a *ai.AIService)
+	// SetTier gives the service what tells it which AI is configured, read when a
+	// container opens; with none set, no AI is.
+	SetTier(tier func() domain.Tier)
+	// SetNativeClipboard registers who reads the OS clipboard. Nil leaves a paste
+	// with no views doing nothing, which is what a build with no desktop (tests,
+	// cgo off) gets.
+	SetNativeClipboard(c NativeClipboardPort)
+	// SetPendingDrops registers the native drop bucket. Nil means no drop takes
+	// files from it, which is what tests and non-desktop builds get.
+	SetPendingDrops(s PendingDropSource)
+	// SetContainerEvents registers who hears an open container's save state
+	// change: its content moving ahead of what is stored (domain.ChangeContent), and
+	// a save it was owed that wrote nothing (domain.ChangeState). Nil leaves both
+	// unheard.
+	SetContainerEvents(events services.ContainerEvents)
+	// SetBlockEvents registers who hears a job's change to a block of the active
+	// container (BlockChanged). Nil leaves it unheard.
+	SetBlockEvents(events BlockEvents)
+	// SetChatAnsweredListener registers who hears that a job in a chat ended. Nil
+	// leaves it unheard.
+	SetChatAnsweredListener(l ChatAnsweredListener)
+	// SetInspectionEngine registers the engine every changed block is queued for,
+	// the active container's checked when it becomes active, and closed alongside
+	// a container (Close). Nil leaves those hooks a no-op, which is what a test
+	// that never wires inspection gets.
+	SetInspectionEngine(e *InspectionEngine)
+	// SetFocusListener registers who hears which document the user is looking at.
+	SetFocusListener(l FocusListener)
+
+	// NewContainer makes a new, empty container of kind through the service that
+	// owns the kind and returns it, opening nothing. What the service does not make
+	// on request it refuses (services.ErrNotMadeHere); a kind no service owns is
+	// ErrNoService.
+	NewContainer(kind domain.ContainerKind) (domain.Container, error)
+	// Rename gives container uuid name, by hand, through the service that owns its
+	// kind, which says what a blank name means and refuses what its rules refuse,
+	// and returns the container as stored after the write. Every session tab of the
+	// container then shows what it is called now, and a chat given a blank name is
+	// handed back to the chats' namer (ChatNamer). A uuid naming no container is
+	// domain.ErrNotContainer, and a kind no service owns ErrNoService.
+	Rename(uuid, name string) (domain.Container, error)
+	// Delete removes container uuid through the service that owns its kind, which
+	// may refuse it. While it runs no session of uuid loads or ends, and no save of
+	// the session holding it open runs (session.remove). A delete that succeeds
+	// ends that session, whoever holds it, writing nothing; one that is refused
+	// leaves it as it was. A uuid naming no container is domain.ErrNotContainer,
+	// and a kind no service owns ErrNoService; either ends nothing.
+	Delete(uuid string) error
+	// ActiveContainer is the uuid of the container the session's active tab shows,
+	// the tab persisted as active; "" when the session has no tab, or there is no
+	// session to read.
+	ActiveContainer() string
+	// OpenTab opens a session tab of id and makes it the active one, or makes the
+	// tab already open of id active, and answers that tab. id is a prompt's id
+	// (ai.PromptEntry.ID) or a container's uuid, which is resolved through the
+	// node resolver: a document's tab carries its filed status, the intent the
+	// user declared for it and the mode it was last shown in, any other node's its
+	// kind and title. An id that resolves to nothing is refused, opening nothing.
+	//
+	// The tab is the person's hold: a tab it opens for a container takes the hold
+	// (Open), and one already open takes none, a prompt's never. A container that
+	// will not open is refused, opening no tab. The tab activated is told as an
+	// activation (activated).
+	OpenTab(id string) (domain.Tab, error)
+	// CloseTabs closes every session tab whose id is in ids (domain.Session.CloseTabs)
+	// and answers the tab active afterwards. Each document whose tab closed is
+	// flushed and filed on close (CloseDocument), and the person's hold each closed
+	// tab kept is released (Close). A session left with no tab is given a new
+	// buffer as its one tab (FillEmptySession), held as every tab is.
+	CloseTabs(ids []string) (domain.Tab, error)
+	// MoveTab moves the session tab at index from to the insertion position to
+	// (domain.Session.MoveTab). An index that names no tab or position is refused,
+	// changing nothing.
+	MoveTab(from, to int) error
+	// SetUserIntent declares intent, "keep" or "trash", for container uuid; ""
+	// clears it. Only a document carries an intent, so the document's service
+	// writes it (services.DocumentService.SetUserIntent) and announces the change;
+	// any other container is domain.ErrNotADocument and a uuid naming no container
+	// domain.ErrNotContainer, either writing nothing. It returns the container as
+	// stored afterwards.
+	SetUserIntent(uuid, intent string) (domain.Container, error)
+	// Load is container uuid as the editor holds it, whether or not a tab holds
+	// it: read through the session open on it, or through one opened for the read
+	// alone and ended once read, so that a read leaves no session and no hold
+	// behind. A uuid that names no container or node is refused.
+	Load(uuid string) (Content, error)
+	// Restore makes version of document uuid its content again, written through
+	// DocumentService.ReplaceWithVersion, and returns the document as Load serves
+	// it. The session open on the document adopts what
+	// was restored, its unsaved edits dropped, and no save of the session runs
+	// between the write and the adoption. Any container but a document is refused
+	// (ErrNotDocument), and so is a version its history does not hold.
+	Restore(uuid string, version int) (Content, error)
+	// ApplyOp applies one block op (create, update, replace, delete, move) to the
+	// open document uuid's block tree and returns the changes it made. Create is
+	// uniform for every kind, prose included: the one create lifecycle (InitAttrs,
+	// positioned insert, job dispatch). A create carrying no kind is a plain tree
+	// insert. Delete and move are pure tree mutations.
+	ApplyOp(uuid string, op block.BlockOp) (Changes, error)
+	// Extract applies a recognised action in the open document uuid and returns
+	// the change it made. ActionPaste and ActionExtract, the action "" names,
+	// create a new block directly after sourceID, appended when sourceID is "" or
+	// unknown; ActionTransform and ActionUndoSmartPaste replace sourceID in place,
+	// keeping its id and position. The action is the page's: it is not derived
+	// again here.
+	Extract(uuid, kind string, entries []block.ContentEntry, action block.Action, sourceID string) (Changes, error)
+	// PasteSlice reconstructs a copied multi-block selection in the open document
+	// uuid, from where anchor names. The slice is an ordered list of per-block
+	// views, each pasted as an ordinary paste is (prose claims its sieve/prose
+	// terminally) and created in order with a fresh id. It returns every block it
+	// made, inserted where it landed; an item that makes no block is skipped.
+	PasteSlice(uuid string, anchor block.Anchor, slice [][]block.ContentEntry) (Changes, error)
+	// Paste pastes into the open document uuid, where anchor names, and returns
+	// what it did. When the page sent no views it pastes whatever the OS clipboard
+	// holds (NativeClipboardPort), and otherwise the views, matched against the
+	// registry. It never takes a drop, and never reads a file a pasted text names.
+	// The result says what the paste did: a block was created, content was
+	// composed for the caret, or Sieve did nothing and the page pastes natively. A
+	// matched kind whose Transform declines did nothing.
+	Paste(uuid string, anchor block.Anchor, views []block.ContentEntry) Pasted
+	// Drop pastes an OS drop on the open document uuid where anchor names, and
+	// returns what it did. views is what the page could read of the drop. Go picks
+	// what is dropped: the files of the native drop bucket, which the drop filled
+	// before the page heard of it (PendingDropSource), else the local files views
+	// names (droppedViews), else views, pasted as Paste pastes them. A drop of
+	// nothing does nothing.
+	Drop(uuid string, anchor block.Anchor, views []block.ContentEntry) Pasted
+	// Place places views the page chose to place rather than a clipboard, where
+	// anchor names in the open document uuid: the registry is matched and the
+	// processor builds the block under ActionPlace, and the block is never marked a
+	// smart paste, because a deliberate placement has no guess to undo.
+	Place(uuid string, anchor block.Anchor, views []block.ContentEntry) Pasted
+	// DetectExtractions composes the offer set for a source in this document. It is the
+	// document-scoped half of block.Registry.DetectExtractions: content a source merely HOLDS
+	// lives in the document directory, so only a caller that knows the uuid can put it
+	// in front of the recognisers.
+	DetectExtractions(uuid, sourceKind string, entries []block.ContentEntry) []block.SupportedActions
+	// ReplaceText applies one anchored text edit to a block and returns what
+	// happened. It is the write half of the text substrate: the client points at a
+	// run it saw — a spelling mark, later anything else that names text — and asks
+	// for it to be replaced.
+	//
+	// The processor that owns the payload resolves the anchor and rewrites its own
+	// text; the result then goes through mergeAndReact, the SAME merge every other
+	// granular mutation takes, so this edit marks the document dirty, runs the
+	// processor's OnChange and re-queues the block for spelling exactly as a
+	// client-sent update-block would.
+	//
+	// It returns the corrected block as a replacement of itself: the edit is
+	// executed here, so the block the editor now holds is the one the page places,
+	// whole, rather than merging attrs into its own copy.
+	//
+	// A stale anchor is refused with a *StaleText, which wraps block.ErrTextStale,
+	// and nothing was changed.
+	//
+	// The processor takes a BATCH, and this is the batch of one.
+	ReplaceText(uuid string, edit domain.TextEdit) (Change, error)
+	// ReplaceTextBatch applies several anchored edits to ONE block as a single
+	// write: the processor resolves every anchor against one reading before any of
+	// them is written, and the result reaches the document as one merge, one echo
+	// and one undo step.
+	//
+	// It is ALL-OR-NOTHING. One anchor that no longer resolves fails the batch and
+	// leaves the block exactly as it was, because the alternative — writing the
+	// edits that did resolve — would hand back a block half-way through an act the
+	// caller asked for whole.
+	//
+	// The batch is why a caller replacing many runs must not loop the single-edit
+	// form: the first write moves the text every later anchor was read against, so
+	// a loop stales itself after its first success.
+	//
+	// It is as marks-blind as its batch-of-one sibling: a domain.TextEdit names a
+	// run, and nothing here can tell which producer — or whether any producer — put
+	// a mark on it.
+	//
+	// A block whose text cannot be written is refused: its kind, or the kind of a
+	// parent above it, accepts no text edits (block.Registry.TextBearers).
+	ReplaceTextBatch(uuid, blockID string, edits []domain.TextEdit) (Change, error)
+	// UpdateMarkdown stores the whole markdown the page holds as the open document
+	// uuid's content and resets its autosave debounce. A uuid no document is open
+	// under is refused.
+	UpdateMarkdown(uuid, markdown string) error
+	// Flush writes the shadow's ContentForSave to disk via DocumentService. Nothing
+	// open is a no-op; any container but a document is refused.
+	Flush(uuid string) error
+	// EnterMarkdown switches the open document uuid to markdown mode and records
+	// the mode on its tab. It derives whole-doc markdown from the tree, seeds the
+	// markdown-mode raw buffer with it, then flips mode so subsequent Flush calls
+	// save the raw buffer verbatim. It returns the seed, the body the markdown
+	// surface shows. A uuid no document is open under is refused.
+	EnterMarkdown(uuid string) (string, error)
+	// EnterWysiwyg switches the open document uuid back to WYSIWYG mode, records
+	// the mode on its tab and returns the document as Load serves it. It re-parses
+	// the authoritative Doc from the markdown-mode raw buffer so any block YAML the
+	// user edited directly in markdown mode is picked up for save. A uuid no
+	// document is open under is refused.
+	EnterWysiwyg(uuid string) (Content, error)
+	// ExportAs renders the open document uuid as it is held now in format
+	// (block.ExportGenerators; "" is markdown), every block from its
+	// MarkdownRepresentation rather than its on-disk Serialize. An ai-block is left
+	// out: a question asked and its answer are conversation, not the document's
+	// content. An unknown format, and a uuid no document is open under, are
+	// refused.
+	ExportAs(uuid, format string) (string, error)
+	// Focus records that the person is dwelling on container uuid: as the run's
+	// focused container (SetFocusedDocument), and, when it is a document, as one
+	// more focus in its own count (services.DocumentService.IncrementFocusCount).
+	// A uuid naming no document counts nothing.
+	Focus(uuid string)
+	// SetPresenting records on container uuid's tab whether it was left in
+	// Presentation Mode. A uuid with no tab changes nothing.
+	SetPresenting(uuid string, presenting bool)
+	// SetFeature switches a feature of container uuid's alone (ScopeDocument), as
+	// find is switched for the dialog asking, and returns the changes an imperative
+	// its parameters carried made to the container's blocks (find's replace-all).
+	// A feature nothing registers, or one switched for the workspace, is refused.
+	SetFeature(uuid, feature string, enabled bool, parameters map[string]any) (Changes, error)
+	// AppendExchange asks question in the open chat uuid and answers the new
+	// exchange, inserted, as the change it made. The question blocks become,
+	// verbatim and in order, the question elements of a new ai-block, made by the
+	// ai-block processor's InitAttrs and so born PENDING; an element with no id is
+	// given one. The exchange is appended after the last and the chat saved. Its
+	// job is dispatched now when the chat is idle; while another exchange is being
+	// answered it waits PENDING, and goes, folded with whatever else was asked
+	// meanwhile, as the next run (ShadowChat.TryDispatch). A question element born
+	// PENDING, at any depth, has its job dispatched then too (dispatchHeld). A chat
+	// that is not open, and a question with no blocks, are refused.
+	AppendExchange(uuid string, question []domain.SieveBlock) (Changes, error)
+	// NewDocumentFromTranscript makes a new document from the transcript of the
+	// page pageID names of notebook uuid, named for the notebook and the page
+	// (notebook.PageTranscripts.Copy), and answers its uuid. A page id that does
+	// not parse is notebook.ErrNoSuchPage; a notebook service that transcribes
+	// nothing refuses it.
+	NewDocumentFromTranscript(uuid, pageID string) (string, error)
+	// DraftPaste builds the blocks a paste into a draft makes, without placing them
+	// in any document: the draft is the client's, and the client places them. Each
+	// item (the views of one clipboard thing) is matched by the registry and built
+	// by its kind's processor, exactly as a note's paste builds it, any bytes it
+	// keeps landing as assets of container. An item is taken only when its kind is
+	// one a draft takes (draftKinds); any other answers nothing, so a paste that
+	// makes no block answers none and the client then pastes natively.
+	//
+	// A block answered here is COMPLETE: it will be an element of a question, which
+	// no job ever reaches, so it is never left PENDING.
+	//
+	// With native set the items are ignored and the OS clipboard is read instead,
+	// as a paste with no views reads it: a copied file list is
+	// one item per file, each read under the attachment ceiling, and anything else
+	// is one item.
+	DraftPaste(container string, items [][]block.ContentEntry, native bool) []block.FrontendBlock
+	// Mentions is what the @ picker offers for q: everything durable whose name
+	// holds it, best first and with no limit, since a reference outlives the
+	// moment it is made. A blank q offers nothing. It is never nil.
+	Mentions(q string) []domain.Candidate
+	// Resolve is where the address uri opens: the container to bring up and the
+	// block to reveal in it (Router.Target). An address that is malformed or
+	// resolves to nothing is refused, saying why.
+	Resolve(uri string) (domain.OpenTarget, error)
+	// SetScroll records on tab uuid's the scroll position offset, in its surface's
+	// own pixels. A uuid with no tab changes nothing.
+	SetScroll(uuid string, offset int)
+	// IgnoreWord stops word, as it was written, being flagged for the rest of
+	// this run, in every open container.
+	IgnoreWord(word string)
+	// LearnWord adds word, as it was written, to the person's dictionary, which
+	// outlives the run.
+	LearnWord(word string)
+	// SetWorkspaceFeature switches feature for the whole app (ScopeWorkspace),
+	// with parameters, and every open container agrees at once. Spelling's switch
+	// is kept in the settings first, and one that cannot be kept is refused,
+	// switching nothing. A feature nothing registers for the workspace is refused.
+	SetWorkspaceFeature(feature string, enabled bool, parameters map[string]any) error
+	// RunCommand runs the slash command inv under id, which the page mints and
+	// which is also the id of the command's job and of its block. It returns the
+	// command's PENDING step, the block that stands for its answer while it runs;
+	// every later step is told to the CommandEvents under id. A command refused
+	// at once (unknown, of another family than inv names, refusing what it was
+	// given, or with nothing to run it) is an error, and nothing is told.
+	RunCommand(id string, inv command.Invocation) (CommandResult, error)
+	// CancelCommand cancels the command running under id: no step of it is told
+	// from then on. An id running nothing changes nothing.
+	CancelCommand(id string)
+
+	// Open takes a person's hold on the session of uuid (hold), loading it when
+	// nobody holds it: a shadow for a document, a session for a chat, a notebook or
+	// another node, and brings the session's jobs up to date (session.updateJobs).
+	// It does nothing else. A uuid a person holds already is refused with ErrHeld,
+	// taking no second hold.
+	Open(uuid string) error
+	// FillEmptySession gives a session with no tab a new buffer as its one tab,
+	// active and held (Open), and answers the session; a session that has a tab is
+	// left as it is.
+	FillEmptySession() (domain.Session, error)
+	// ContainerKind is the kind of the container open under uuid
+	// (domain.Container.ContainerKind), or of the node open there; false when
+	// nothing is open there.
+	ContainerKind(uuid string) (string, bool)
+	// Traits returns what the session holding container uuid open declares it is;
+	// ok is false when nothing holds it open.
+	Traits(uuid string) (traits domain.ContainerTraits, ok bool)
+	// AssetHolder returns the id of what in container uuid holds asset key, and
+	// whether anything does: a block of it (Blocks), holding it itself or through
+	// its elements, else the container itself, answered as uuid, for an asset
+	// it holds itself (OwnHeldAssets). An open container is judged by what the
+	// editor holds now rather than by its last save.
+	AssetHolder(uuid, key string) (string, bool, error)
+	// OwnHeldAssets are the keys of the assets container uuid holds itself rather
+	// than through one of its blocks: a notebook's own (domain.Notebook.HeldAssets),
+	// as the open session holds them when it is open and else as stored; none for
+	// any other container.
+	OwnHeldAssets(uuid string) []string
+	// CreateBlock is the canonical block creation path for UI-triggered creation
+	// (keyboard shortcut, toolbar button). Generates a fresh block ID.
+	CreateBlock(uuid, kind string, overrides map[string]interface{}, index int) (id string, rawYaml string, err error)
+	// OwesSave reports whether the session open on uuid holds content of its
+	// container that no save has written; false when nothing is open there.
+	OwesSave(uuid string) bool
+	// Owing is the uuid of every open container whose session holds content no
+	// save has written.
+	Owing() []string
+	// UpdateOpenJobs brings the jobs of every container open now up to date
+	// (session.updateJobs), for a change outside any block that a kind's result
+	// depends on, such as the theme: a block whose result it has put out of date
+	// is run again. A container not open now is brought up to date when it is next
+	// opened.
+	UpdateOpenJobs()
+	// WaitForJobs blocks until every dispatched block job has settled — its result
+	// or its error written to its container, and its Settled run — and every job a
+	// settle dispatched has too. It is the settle seam: a caller (or a test before
+	// TempDir cleanup) that needs dispatched work to be durably on disk waits here.
+	// It does NOT stop the autosave debounce timer — that is Close/Stop's
+	// concern.
+	WaitForJobs()
+}
+
+var _ EditorService = (*editorService)(nil)
+
+// editorService is the EditorService over the containers' services.
+type editorService struct {
 	documents  *services.DocumentService
 	state      services.StateService    // the session's tabs; nil leaves them as they are
 	chats      *services.ChatService    // nil leaves chats unopenable
@@ -128,7 +580,7 @@ type EditorService struct {
 // heldSession is a container's open session and who holds it open: a person,
 // from Open to Close, and work, once for each holding call and each claimed run
 // that has not settled. The session ends when the last holder lets go
-// (EditorService.release). Its holders are guarded by EditorService.mu.
+// (editorService.release). Its holders are guarded by editorService.mu.
 type heldSession struct {
 	uuid   string
 	s      session
@@ -259,13 +711,13 @@ func (r *runningJobs) has(id string) bool {
 // processor in registry, and a document is parsed and written by a
 // block.DocumentCodec over it; debounce controls the autosave delay (pass 0 to
 // use the default 30s).
-func NewEditorService(documents *services.DocumentService, state services.StateService, registry *block.Registry, debounce time.Duration) *EditorService {
+func NewEditorService(documents *services.DocumentService, state services.StateService, registry *block.Registry, debounce time.Duration) EditorService {
 	d := debounce
 	if d <= 0 {
 		d = block.DefaultAutosaveDebounce
 	}
 	logger.Info("editor: initialized", "autosave_debounce", d)
-	return &EditorService{
+	return &editorService{
 		documents: documents,
 		state:     state,
 		codec:     block.NewDocumentCodec(registry),
@@ -280,9 +732,7 @@ func NewEditorService(documents *services.DocumentService, state services.StateS
 	}
 }
 
-// SetChats registers the service that owns chats, which an open chat is saved
-// and read through. Without one, a chat does not open.
-func (es *EditorService) SetChats(c *services.ChatService) {
+func (es *editorService) SetChats(c *services.ChatService) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.chats = c
@@ -293,10 +743,7 @@ func (es *EditorService) SetChats(c *services.ChatService) {
 	es.kinds[domain.ChatKind] = c
 }
 
-// SetNotebooks registers the service that owns notebooks, which an open
-// notebook's pages are saved and read through. Without one, a notebook does not
-// open.
-func (es *EditorService) SetNotebooks(n notebook.NotebookService) {
+func (es *editorService) SetNotebooks(n notebook.NotebookService) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.notebooks = n
@@ -307,11 +754,7 @@ func (es *EditorService) SetNotebooks(n notebook.NotebookService) {
 	es.kinds[domain.NotebookKind] = n
 }
 
-// SetContainers registers what says which container a uuid names, whatever its
-// kind: what opens it, and what reads it when it is not open. Without it, a
-// uuid opens only as the node the resolver gives, and a container that is not
-// open answers as one that is not there.
-func (es *EditorService) SetContainers(c *services.Containers) {
+func (es *editorService) SetContainers(c *services.Containers) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.containers = c
@@ -319,7 +762,7 @@ func (es *EditorService) SetContainers(c *services.Containers) {
 
 // stored is container uuid as the store holds it now; domain.ErrNotContainer
 // when uuid names none, or nothing reads containers.
-func (es *EditorService) stored(uuid string) (domain.Container, error) {
+func (es *editorService) stored(uuid string) (domain.Container, error) {
 	es.mu.RLock()
 	containers := es.containers
 	es.mu.RUnlock()
@@ -329,28 +772,19 @@ func (es *EditorService) stored(uuid string) (domain.Container, error) {
 	return containers.Load(uuid)
 }
 
-// SetNodes registers the resolver a uuid that names no document, chat or
-// notebook opens through: the node it resolves to opens as a read-only
-// session holding the node's one block.
-func (es *EditorService) SetNodes(n domain.NodeResolver) {
+func (es *editorService) SetNodes(n domain.NodeResolver) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.nodes = n
 }
 
-// SetBlockEvents registers who hears a job's change to a block of the active
-// container (BlockChanged). Nil leaves it unheard.
-func (es *EditorService) SetBlockEvents(events BlockEvents) {
+func (es *editorService) SetBlockEvents(events BlockEvents) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.blockEvents = events
 }
 
-// SetContainerEvents registers who hears an open container's save state
-// change: its content moving ahead of what is stored (domain.ChangeContent), and
-// a save it was owed that wrote nothing (domain.ChangeState). Nil leaves both
-// unheard.
-func (es *EditorService) SetContainerEvents(events services.ContainerEvents) {
+func (es *editorService) SetContainerEvents(events services.ContainerEvents) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.events = events
@@ -358,7 +792,7 @@ func (es *EditorService) SetContainerEvents(events services.ContainerEvents) {
 
 // tellChanged tells the container events that change is what changed about the
 // open container uuid.
-func (es *EditorService) tellChanged(uuid string, change domain.ContainerChange) {
+func (es *editorService) tellChanged(uuid string, change domain.ContainerChange) {
 	es.mu.RLock()
 	events := es.events
 	es.mu.RUnlock()
@@ -367,16 +801,12 @@ func (es *EditorService) tellChanged(uuid string, change domain.ContainerChange)
 	}
 }
 
-// OwesSave reports whether the session open on uuid holds content of its
-// container that no save has written; false when nothing is open there.
-func (es *EditorService) OwesSave(uuid string) bool {
+func (es *editorService) OwesSave(uuid string) bool {
 	s := es.sessionFor(uuid)
 	return s != nil && s.owesSave()
 }
 
-// Owing is the uuid of every open container whose session holds content no
-// save has written.
-func (es *EditorService) Owing() []string {
+func (es *editorService) Owing() []string {
 	es.mu.RLock()
 	defer es.mu.RUnlock()
 	var uuids []string
@@ -388,10 +818,7 @@ func (es *EditorService) Owing() []string {
 	return uuids
 }
 
-// SetNamer registers namer as what names a container of kind on demand
-// (NameNow); nil leaves kind named by nothing. A document kind is the editor's
-// own to name and is not registered.
-func (es *EditorService) SetNamer(kind domain.ContainerKind, namer domain.ContainerNamer) {
+func (es *editorService) SetNamer(kind domain.ContainerKind, namer domain.ContainerNamer) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	if namer == nil {
@@ -403,7 +830,7 @@ func (es *EditorService) SetNamer(kind domain.ContainerKind, namer domain.Contai
 
 // serviceOf is the service that owns kind; ErrNoService when the editor holds
 // none.
-func (es *EditorService) serviceOf(kind domain.ContainerKind) (services.ContainerService, error) {
+func (es *editorService) serviceOf(kind domain.ContainerKind) (services.ContainerService, error) {
 	es.mu.RLock()
 	service := es.kinds[kind]
 	es.mu.RUnlock()
@@ -415,7 +842,7 @@ func (es *EditorService) serviceOf(kind domain.ContainerKind) (services.Containe
 
 // serviceOfStored is the service that owns the kind of container uuid as it is
 // stored now; a uuid naming no container is domain.ErrNotContainer.
-func (es *EditorService) serviceOfStored(uuid string) (services.ContainerService, error) {
+func (es *editorService) serviceOfStored(uuid string) (services.ContainerService, error) {
 	container, err := es.stored(uuid)
 	if err != nil {
 		return nil, err
@@ -423,26 +850,19 @@ func (es *EditorService) serviceOfStored(uuid string) (services.ContainerService
 	return es.serviceOf(container.Kind())
 }
 
-// SetChatAnsweredListener registers who hears that a job in a chat ended. Nil
-// leaves it unheard.
-func (es *EditorService) SetChatAnsweredListener(l ChatAnsweredListener) {
+func (es *editorService) SetChatAnsweredListener(l ChatAnsweredListener) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.answered = l
 }
 
-// SetInspectionEngine registers the engine every changed block is queued for,
-// the active container's checked when it becomes active, and closed alongside
-// a container (Close). Nil leaves those hooks a no-op, which is what a test
-// that never wires inspection gets.
-func (es *EditorService) SetInspectionEngine(e *InspectionEngine) {
+func (es *editorService) SetInspectionEngine(e *InspectionEngine) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.inspection = e
 }
 
-// SetFocusListener registers who hears which document the user is looking at.
-func (es *EditorService) SetFocusListener(l FocusListener) {
+func (es *editorService) SetFocusListener(l FocusListener) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.focusListener = l
@@ -455,7 +875,7 @@ func (es *EditorService) SetFocusListener(l FocusListener) {
 // persisted last-active tab, which survives a restart and answers a different
 // question ("what should open"). A tab activated in place of the focused one,
 // and the focused one's tab closing, clear it.
-func (es *EditorService) SetFocusedDocument(uuid string) {
+func (es *editorService) SetFocusedDocument(uuid string) {
 	es.mu.Lock()
 	if es.focused == uuid {
 		es.mu.Unlock()
@@ -471,7 +891,7 @@ func (es *EditorService) SetFocusedDocument(uuid string) {
 
 // clearFocus forgets uuid if it is the focused document, and tells whoever is
 // listening that nothing is focused now.
-func (es *EditorService) clearFocus(uuid string) {
+func (es *editorService) clearFocus(uuid string) {
 	es.mu.Lock()
 	if es.focused != uuid {
 		es.mu.Unlock()
@@ -487,16 +907,13 @@ func (es *EditorService) clearFocus(uuid string) {
 
 // FocusedDocument returns the document the user is reading, or empty when the
 // last focused one has closed.
-func (es *EditorService) FocusedDocument() string {
+func (es *editorService) FocusedDocument() string {
 	es.mu.RLock()
 	defer es.mu.RUnlock()
 	return es.focused
 }
 
-// ActiveContainer is the uuid of the container the session's active tab shows,
-// the tab persisted as active; "" when the session has no tab, or there is no
-// session to read.
-func (es *EditorService) ActiveContainer() string {
+func (es *editorService) ActiveContainer() string {
 	if es.state == nil {
 		return ""
 	}
@@ -505,7 +922,7 @@ func (es *EditorService) ActiveContainer() string {
 
 // inspect queues the blocks ids of container uuid for the inspection engine to
 // check again; a removed block is queued too, so the drain forgets it.
-func (es *EditorService) inspect(uuid string, ids ...string) {
+func (es *editorService) inspect(uuid string, ids ...string) {
 	es.mu.RLock()
 	inspection := es.inspection
 	es.mu.RUnlock()
@@ -520,7 +937,7 @@ func (es *EditorService) inspect(uuid string, ids ...string) {
 // tellJob tells of holder, a top-level block of container uuid that a job, or
 // a change from outside the page, changed: it is queued for inspection, and
 // heard as BlockChanged when uuid is the active container.
-func (es *EditorService) tellJob(uuid string, holder domain.SieveBlock) {
+func (es *editorService) tellJob(uuid string, holder domain.SieveBlock) {
 	es.inspect(uuid, holder.ID)
 	es.mu.RLock()
 	events := es.blockEvents
@@ -533,7 +950,7 @@ func (es *EditorService) tellJob(uuid string, holder domain.SieveBlock) {
 
 // change is blk as a Change of kind, carrying its serialized form; the caller
 // sets where it stands and what it replaces. blk is queued for inspection.
-func (es *EditorService) change(uuid string, kind ChangeKind, blk domain.SieveBlock) Change {
+func (es *editorService) change(uuid string, kind ChangeKind, blk domain.SieveBlock) Change {
 	es.inspect(uuid, blk.ID)
 	c := Change{Kind: kind, Block: &block.FrontendBlock{ID: blk.ID, Kind: blk.Kind, Attrs: blk.Attrs, Aliases: blk.Aliases}}
 	if processor := es.registry.Get(blk.Kind); processor != nil {
@@ -544,7 +961,7 @@ func (es *EditorService) change(uuid string, kind ChangeKind, blk domain.SieveBl
 
 // ContainerName is what the container open under uuid is called, "" for a node
 // that is no container; false when nothing is open there.
-func (es *EditorService) ContainerName(uuid string) (string, bool) {
+func (es *editorService) ContainerName(uuid string) (string, bool) {
 	s := es.sessionFor(uuid)
 	if s == nil {
 		return "", false
@@ -560,12 +977,7 @@ const dispatchedStuckThreshold = 10 * time.Minute
 // refused.
 var ErrHeld = errors.New("already held open")
 
-// Open takes a person's hold on the session of uuid (hold), loading it when
-// nobody holds it: a shadow for a document, a session for a chat, a notebook or
-// another node, and brings the session's jobs up to date (session.updateJobs).
-// It does nothing else. A uuid a person holds already is refused with ErrHeld,
-// taking no second hold.
-func (es *EditorService) Open(uuid string) error {
+func (es *editorService) Open(uuid string) error {
 	h, took, err := es.hold(uuid, true)
 	if err != nil {
 		return err
@@ -578,7 +990,7 @@ func (es *EditorService) Open(uuid string) error {
 }
 
 // held reports whether a person holds the session of uuid.
-func (es *EditorService) held(uuid string) bool {
+func (es *editorService) held(uuid string) bool {
 	es.mu.RLock()
 	defer es.mu.RUnlock()
 	h := es.sessions[uuid]
@@ -591,7 +1003,7 @@ func (es *EditorService) held(uuid string) bool {
 // ending a uuid take turns (lifecycles): a hold that arrives while the session
 // loads waits and shares it, and one that arrives while it ends waits until its
 // save has landed and loads what was saved.
-func (es *EditorService) hold(uuid string, person bool) (*heldSession, bool, error) {
+func (es *editorService) hold(uuid string, person bool) (*heldSession, bool, error) {
 	if h, took := es.join(uuid, person); h != nil {
 		return h, took, nil
 	}
@@ -618,7 +1030,7 @@ func (es *EditorService) hold(uuid string, person bool) (*heldSession, bool, err
 
 // join takes a hold on the open session of uuid, as hold does, and is nil when
 // none is open.
-func (es *EditorService) join(uuid string, person bool) (*heldSession, bool) {
+func (es *editorService) join(uuid string, person bool) (*heldSession, bool) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	h := es.sessions[uuid]
@@ -632,7 +1044,7 @@ func (es *EditorService) join(uuid string, person bool) (*heldSession, bool) {
 // the session: it is removed and closed, saving as its kind saves on close
 // (session.close). A hold let go on a session that has ended since, by
 // Stop or end, ends nothing, nor a session opened under its uuid since.
-func (es *EditorService) release(h *heldSession, person bool) {
+func (es *editorService) release(h *heldSession, person bool) {
 	defer es.lifecycles.lock(h.uuid)()
 	es.mu.Lock()
 	ends := h.let(person) && es.sessions[h.uuid] == h
@@ -648,7 +1060,7 @@ func (es *EditorService) release(h *heldSession, person bool) {
 
 // end ends the session of uuid whoever holds it: it is removed and closed,
 // reason naming the save in the log. A hold on it let go later ends nothing.
-func (es *EditorService) end(uuid, reason string) {
+func (es *editorService) end(uuid, reason string) {
 	defer es.lifecycles.lock(uuid)()
 	es.mu.Lock()
 	h := es.sessions[uuid]
@@ -664,7 +1076,7 @@ func (es *EditorService) end(uuid, reason string) {
 // uuid names, opened as its kind, and failing that the node the resolver
 // resolves it to; a uuid the resolver claims opens as its node without a store
 // being asked. The caller holds uuid's lifecycles lock.
-func (es *EditorService) load(uuid string) (session, error) {
+func (es *editorService) load(uuid string) (session, error) {
 	if es.claimed(uuid) {
 		return es.openNode(uuid, fmt.Errorf("%w: %s", domain.ErrNodeNotFound, uuid))
 	}
@@ -690,7 +1102,7 @@ func (es *EditorService) load(uuid string) (session, error) {
 // its body. A shadow that would write other bytes than the store holds, because
 // an identity migration upgraded its block ids on load or because the body does
 // not read back as it was written, is written at once.
-func (es *EditorService) openDocument(uuid string, doc domain.Document) (session, error) {
+func (es *editorService) openDocument(uuid string, doc domain.Document) (session, error) {
 	// Declare shadow before the closure so the closure can capture the variable.
 	var shadow *block.ShadowDocument
 	shadow = block.NewShadow(uuid, string(doc.Body()), es.codec, es.debounce, func() {
@@ -720,7 +1132,7 @@ func (es *EditorService) openDocument(uuid string, doc domain.Document) (session
 
 // openChat is the session chat opens as under uuid for asking: a shadow over its
 // exchanges, which a load-time migration that changed them saves at once.
-func (es *EditorService) openChat(uuid string, chat *domain.Chat) (session, error) {
+func (es *editorService) openChat(uuid string, chat *domain.Chat) (session, error) {
 	es.mu.RLock()
 	chats := es.chats
 	es.mu.RUnlock()
@@ -739,7 +1151,7 @@ func (es *EditorService) openChat(uuid string, chat *domain.Chat) (session, erro
 
 // openNotebook is the session nb opens as under uuid for reading: a shadow over
 // its pages, which stores at once what a load-time migration changed in them.
-func (es *EditorService) openNotebook(uuid string, nb *domain.Notebook) (session, error) {
+func (es *editorService) openNotebook(uuid string, nb *domain.Notebook) (session, error) {
 	es.mu.RLock()
 	notebooks := es.notebooks
 	abilities := es.aiAbilities(nb.AIAbilities())
@@ -757,7 +1169,7 @@ func (es *EditorService) openNotebook(uuid string, nb *domain.Notebook) (session
 
 // openNode is the session uuid opens as when it names the node the resolver
 // resolves it to. notDocument is what a uuid that resolves to nothing answers.
-func (es *EditorService) openNode(uuid string, notDocument error) (session, error) {
+func (es *editorService) openNode(uuid string, notDocument error) (session, error) {
 	node, err := es.resolveNode(uuid)
 	if errors.Is(err, domain.ErrNodeNotFound) {
 		return nil, notDocument
@@ -771,7 +1183,7 @@ func (es *EditorService) openNode(uuid string, notDocument error) (session, erro
 
 // claimed reports whether the resolver claims uuid (domain.NodeClaimer): a node no
 // store holds, which opens as a node without a store being asked for it.
-func (es *EditorService) claimed(uuid string) bool {
+func (es *editorService) claimed(uuid string) bool {
 	es.mu.RLock()
 	claimer, ok := es.nodes.(domain.NodeClaimer)
 	es.mu.RUnlock()
@@ -780,7 +1192,7 @@ func (es *EditorService) claimed(uuid string) bool {
 
 // resolveNode is the node uuid names at container grain; domain.ErrNodeNotFound
 // when there is no resolver or it holds nothing there.
-func (es *EditorService) resolveNode(uuid string) (domain.NodeDescriptor, error) {
+func (es *editorService) resolveNode(uuid string) (domain.NodeDescriptor, error) {
 	es.mu.RLock()
 	nodes := es.nodes
 	es.mu.RUnlock()
@@ -791,7 +1203,7 @@ func (es *EditorService) resolveNode(uuid string) (domain.NodeDescriptor, error)
 }
 
 // sessionFor returns uuid's open session, or nil.
-func (es *EditorService) sessionFor(uuid string) session {
+func (es *editorService) sessionFor(uuid string) session {
 	es.mu.RLock()
 	defer es.mu.RUnlock()
 	if h := es.sessions[uuid]; h != nil {
@@ -802,7 +1214,7 @@ func (es *EditorService) sessionFor(uuid string) session {
 
 // documentOf returns uuid's open document. Nothing open is ErrNotOpen; any
 // other container is ErrNotDocument.
-func (es *EditorService) documentOf(uuid string) (*block.ShadowDocument, error) {
+func (es *editorService) documentOf(uuid string) (*block.ShadowDocument, error) {
 	s := es.sessionFor(uuid)
 	if s == nil {
 		return nil, fmt.Errorf("%w for uuid %q", ErrNotOpen, uuid)
@@ -812,7 +1224,7 @@ func (es *EditorService) documentOf(uuid string) (*block.ShadowDocument, error) 
 
 // jobsOf returns uuid's open session and what its blocks' jobs run against.
 // Nothing open is ErrNotOpen; a session that holds no jobs answers its own error.
-func (es *EditorService) jobsOf(uuid string) (session, block.JobHolder, error) {
+func (es *editorService) jobsOf(uuid string) (session, block.JobHolder, error) {
 	s := es.sessionFor(uuid)
 	if s == nil {
 		return nil, nil, fmt.Errorf("%w for uuid %q", ErrNotOpen, uuid)
@@ -828,7 +1240,7 @@ func (es *EditorService) jobsOf(uuid string) (session, block.JobHolder, error) {
 // container. It is the read a same-package collaborator (the spell checker)
 // takes instead of touching es.sessions, so the map and its lock stay this
 // type's alone.
-func (es *EditorService) shadowFor(uuid string) *block.ShadowDocument {
+func (es *editorService) shadowFor(uuid string) *block.ShadowDocument {
 	shadow, _ := es.documentOf(uuid)
 	return shadow
 }
@@ -837,7 +1249,7 @@ func (es *EditorService) shadowFor(uuid string) *block.ShadowDocument {
 // WYSIWYG load renders from — the load-through-shadow path, so the client sees
 // the shadow's minted handles (real data-id) and identity is shared. A
 // notebook's are its pages. Returns false when the uuid has no open session.
-func (es *EditorService) FrontendBlocks(uuid string) ([]block.FrontendBlock, bool) {
+func (es *editorService) FrontendBlocks(uuid string) ([]block.FrontendBlock, bool) {
 	s := es.sessionFor(uuid)
 	if s == nil {
 		return nil, false
@@ -849,10 +1261,7 @@ func (es *EditorService) FrontendBlocks(uuid string) ([]block.FrontendBlock, boo
 	return blocks, true
 }
 
-// ContainerKind is the kind of the container open under uuid
-// (domain.Container.ContainerKind), or of the node open there; false when
-// nothing is open there.
-func (es *EditorService) ContainerKind(uuid string) (string, bool) {
+func (es *editorService) ContainerKind(uuid string) (string, bool) {
 	s := es.sessionFor(uuid)
 	if s == nil {
 		return "", false
@@ -865,7 +1274,7 @@ func (es *EditorService) ContainerKind(uuid string) (string, bool) {
 // notebook's as its session last adopted it, a document's and a chat's as
 // stored now. It is nil when nothing is open there, when what is open is a node
 // and no container, and when the container no longer loads.
-func (es *EditorService) ContainerMeta(uuid string) map[string]string {
+func (es *editorService) ContainerMeta(uuid string) map[string]string {
 	s := es.sessionFor(uuid)
 	if s == nil {
 		return nil
@@ -876,7 +1285,7 @@ func (es *EditorService) ContainerMeta(uuid string) map[string]string {
 // ContainerVersion is the store's version of the container open under uuid, and
 // false when its session keeps none (a chat's, a node's) or nothing is open
 // there.
-func (es *EditorService) ContainerVersion(uuid string) (int, bool) {
+func (es *editorService) ContainerVersion(uuid string) (int, bool) {
 	s := es.sessionFor(uuid)
 	if s == nil {
 		return 0, false
@@ -884,21 +1293,14 @@ func (es *EditorService) ContainerVersion(uuid string) (int, bool) {
 	return s.version(es)
 }
 
-// Traits returns what the session holding container uuid open declares it is;
-// ok is false when nothing holds it open.
-func (es *EditorService) Traits(uuid string) (traits domain.ContainerTraits, ok bool) {
+func (es *editorService) Traits(uuid string) (traits domain.ContainerTraits, ok bool) {
 	if s := es.sessionFor(uuid); s != nil {
 		return s.traits(), true
 	}
 	return domain.ContainerTraits{}, false
 }
 
-// Blocks returns container uuid's current blocks: the open session's when it is
-// open, else the stored container's (domain.Container.Blocks). The blocks are
-// copies; a uuid naming no container is domain.ErrNotContainer, and a stored
-// document whose body will not parse is that parse's error, never no blocks: a
-// caller deciding what a container holds must not take a broken one for empty.
-func (es *EditorService) Blocks(uuid string) ([]domain.SieveBlock, error) {
+func (es *editorService) Blocks(uuid string) ([]domain.SieveBlock, error) {
 	if s := es.sessionFor(uuid); s != nil {
 		return s.blocks(), nil
 	}
@@ -912,11 +1314,7 @@ func (es *EditorService) Blocks(uuid string) ([]domain.SieveBlock, error) {
 	return c.Blocks(), nil
 }
 
-// OwnHeldAssets are the keys of the assets container uuid holds itself rather
-// than through one of its blocks: a notebook's own (domain.Notebook.HeldAssets),
-// as the open session holds them when it is open and else as stored; none for
-// any other container.
-func (es *EditorService) OwnHeldAssets(uuid string) []string {
+func (es *editorService) OwnHeldAssets(uuid string) []string {
 	if n, ok := es.sessionFor(uuid).(notebookSession); ok {
 		return n.shadow.HeldAssets()
 	}
@@ -930,12 +1328,7 @@ func (es *EditorService) OwnHeldAssets(uuid string) []string {
 	return nil
 }
 
-// AssetHolder returns the id of what in container uuid holds asset key, and
-// whether anything does: a block of it (Blocks), holding it itself or through
-// its elements, else the container itself, answered as uuid, for an asset
-// it holds itself (OwnHeldAssets). An open container is judged by what the
-// editor holds now rather than by its last save.
-func (es *EditorService) AssetHolder(uuid, key string) (string, bool, error) {
+func (es *editorService) AssetHolder(uuid, key string) (string, bool, error) {
 	blocks, err := es.Blocks(uuid)
 	if err != nil {
 		return "", false, err
@@ -963,7 +1356,7 @@ func (es *EditorService) AssetHolder(uuid, key string) (string, bool, error) {
 // threshold with no run this process is running. The survey takes its turn with
 // the claims of uuid's runs (lifecycles), so a block a claim has marked
 // DISPATCHED is never seen before its run is recorded.
-func (es *EditorService) updateJobs(uuid string, jobs block.JobHolder, threshold time.Duration) {
+func (es *editorService) updateJobs(uuid string, jobs block.JobHolder, threshold time.Duration) {
 	unlock := es.lifecycles.lock(uuid)
 	due := jobs.UpdateJobs(threshold, es.runs.has)
 	unlock()
@@ -973,11 +1366,7 @@ func (es *EditorService) updateJobs(uuid string, jobs block.JobHolder, threshold
 	}
 }
 
-// RecoverJobs brings the jobs of container uuid up to date, open or not
-// (session.updateJobs): a block left DISPATCHED with no run behind it runs
-// again. The container is held while its jobs are claimed (holding). A
-// container that holds no jobs has none to bring up to date.
-func (es *EditorService) RecoverJobs(uuid string) {
+func (es *editorService) RecoverJobs(uuid string) {
 	if err := es.holding(uuid, func(s session, _ block.JobHolder) {
 		s.updateJobs(es)
 	}); err != nil {
@@ -985,12 +1374,7 @@ func (es *EditorService) RecoverJobs(uuid string) {
 	}
 }
 
-// UpdateOpenJobs brings the jobs of every container open now up to date
-// (session.updateJobs), for a change outside any block that a kind's result
-// depends on, such as the theme: a block whose result it has put out of date
-// is run again. A container not open now is brought up to date when it is next
-// opened.
-func (es *EditorService) UpdateOpenJobs() {
+func (es *editorService) UpdateOpenJobs() {
 	es.mu.RLock()
 	uuids := slices.Collect(maps.Keys(es.sessions))
 	es.mu.RUnlock()
@@ -1008,7 +1392,7 @@ func (es *EditorService) UpdateOpenJobs() {
 // against, holding the session as work while fn runs (hold): the open session,
 // or one loaded for it. A container that will not open, or whose session holds
 // no jobs, is the error, and fn does not run.
-func (es *EditorService) holding(uuid string, fn func(s session, jobs block.JobHolder)) error {
+func (es *editorService) holding(uuid string, fn func(s session, jobs block.JobHolder)) error {
 	h, _, err := es.hold(uuid, false)
 	if err != nil {
 		return err
@@ -1027,7 +1411,7 @@ func (es *EditorService) holding(uuid string, fn func(s session, jobs block.JobH
 // focused document. The session ends when no work holds it either: a
 // document's shadow is flushed, a chat is saved, a notebook stores what its
 // pages' jobs wrote, a node writes nothing.
-func (es *EditorService) Close(uuid string) {
+func (es *editorService) Close(uuid string) {
 	es.mu.RLock()
 	h := es.sessions[uuid]
 	es.mu.RUnlock()
@@ -1040,7 +1424,7 @@ func (es *EditorService) Close(uuid string) {
 // forget drops what the client's view of uuid left behind: its inspection
 // queue, the note its ink view held open, and the focus when uuid is the
 // focused document.
-func (es *EditorService) forget(uuid string) {
+func (es *editorService) forget(uuid string) {
 	es.mu.RLock()
 	inspection, notebooks := es.inspection, es.notebooks
 	es.mu.RUnlock()
@@ -1055,11 +1439,7 @@ func (es *EditorService) forget(uuid string) {
 	es.clearFocus(uuid)
 }
 
-// NewContainer makes a new, empty container of kind through the service that
-// owns the kind and returns it, opening nothing. What the service does not make
-// on request it refuses (services.ErrNotMadeHere); a kind no service owns is
-// ErrNoService.
-func (es *EditorService) NewContainer(kind domain.ContainerKind) (domain.Container, error) {
+func (es *editorService) NewContainer(kind domain.ContainerKind) (domain.Container, error) {
 	service, err := es.serviceOf(kind)
 	if err != nil {
 		return nil, err
@@ -1067,13 +1447,7 @@ func (es *EditorService) NewContainer(kind domain.ContainerKind) (domain.Contain
 	return service.New(kind)
 }
 
-// Rename gives container uuid name, by hand, through the service that owns its
-// kind, which says what a blank name means and refuses what its rules refuse,
-// and returns the container as stored after the write. Every session tab of the
-// container then shows what it is called now, and a chat given a blank name is
-// handed back to the chats' namer (ChatNamer). A uuid naming no container is
-// domain.ErrNotContainer, and a kind no service owns ErrNoService.
-func (es *EditorService) Rename(uuid, name string) (domain.Container, error) {
+func (es *editorService) Rename(uuid, name string) (domain.Container, error) {
 	service, err := es.serviceOfStored(uuid)
 	if err != nil {
 		return nil, err
@@ -1096,13 +1470,7 @@ func (es *EditorService) Rename(uuid, name string) (domain.Container, error) {
 	return renamed, nil
 }
 
-// Delete removes container uuid through the service that owns its kind, which
-// may refuse it. While it runs no session of uuid loads or ends, and no save of
-// the session holding it open runs (session.remove). A delete that succeeds
-// ends that session, whoever holds it, writing nothing; one that is refused
-// leaves it as it was. A uuid naming no container is domain.ErrNotContainer,
-// and a kind no service owns ErrNoService; either ends nothing.
-func (es *EditorService) Delete(uuid string) error {
+func (es *editorService) Delete(uuid string) error {
 	service, err := es.serviceOfStored(uuid)
 	if err != nil {
 		return err
@@ -1130,13 +1498,7 @@ func (es *EditorService) Delete(uuid string) error {
 	return nil
 }
 
-// SetUserIntent declares intent, "keep" or "trash", for container uuid; ""
-// clears it. Only a document carries an intent, so the document's service
-// writes it (services.DocumentService.SetUserIntent) and announces the change;
-// any other container is domain.ErrNotADocument and a uuid naming no container
-// domain.ErrNotContainer, either writing nothing. It returns the container as
-// stored afterwards.
-func (es *EditorService) SetUserIntent(uuid, intent string) (domain.Container, error) {
+func (es *editorService) SetUserIntent(uuid, intent string) (domain.Container, error) {
 	container, err := es.stored(uuid)
 	if err != nil {
 		return nil, err
@@ -1147,10 +1509,7 @@ func (es *EditorService) SetUserIntent(uuid, intent string) (domain.Container, e
 	return es.documents.SetUserIntent(uuid, intent)
 }
 
-// UpdateMarkdown stores the whole markdown the page holds as the open document
-// uuid's content and resets its autosave debounce. A uuid no document is open
-// under is refused.
-func (es *EditorService) UpdateMarkdown(uuid, markdown string) error {
+func (es *editorService) UpdateMarkdown(uuid, markdown string) error {
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
 		return fmt.Errorf("doc-update: %w", err)
@@ -1159,12 +1518,7 @@ func (es *EditorService) UpdateMarkdown(uuid, markdown string) error {
 	return nil
 }
 
-// ApplyOp applies one block op (create, update, replace, delete, move) to the
-// open document uuid's block tree and returns the changes it made. Create is
-// uniform for every kind, prose included: the one create lifecycle (InitAttrs,
-// positioned insert, job dispatch). A create carrying no kind is a plain tree
-// insert. Delete and move are pure tree mutations.
-func (es *EditorService) ApplyOp(uuid string, op block.BlockOp) (Changes, error) {
+func (es *editorService) ApplyOp(uuid string, op block.BlockOp) (Changes, error) {
 	switch op.Type {
 	case "create-block":
 		op.Index = es.ResolveAnchor(uuid, op.Anchor)
@@ -1213,7 +1567,7 @@ func (es *EditorService) ApplyOp(uuid string, op block.BlockOp) (Changes, error)
 
 // UpdateBlock merges attrs into the named block, creating it if needed.
 // kind is only used when creating a new block entry.
-func (es *EditorService) UpdateBlock(uuid string, blk domain.SieveBlock) error {
+func (es *editorService) UpdateBlock(uuid string, blk domain.SieveBlock) error {
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
 		return fmt.Errorf("block-update %s: %w", blk.ID, err)
@@ -1222,26 +1576,7 @@ func (es *EditorService) UpdateBlock(uuid string, blk domain.SieveBlock) error {
 	return nil
 }
 
-// ReplaceText applies one anchored text edit to a block and returns what
-// happened. It is the write half of the text substrate: the client points at a
-// run it saw — a spelling mark, later anything else that names text — and asks
-// for it to be replaced.
-//
-// The processor that owns the payload resolves the anchor and rewrites its own
-// text; the result then goes through mergeAndReact, the SAME merge every other
-// granular mutation takes, so this edit marks the document dirty, runs the
-// processor's OnChange and re-queues the block for spelling exactly as a
-// client-sent update-block would.
-//
-// It returns the corrected block as a replacement of itself: the edit is
-// executed here, so the block the editor now holds is the one the page places,
-// whole, rather than merging attrs into its own copy.
-//
-// A stale anchor is refused with a *StaleText, which wraps block.ErrTextStale,
-// and nothing was changed.
-//
-// The processor takes a BATCH, and this is the batch of one.
-func (es *EditorService) ReplaceText(uuid string, edit domain.TextEdit) (Change, error) {
+func (es *editorService) ReplaceText(uuid string, edit domain.TextEdit) (Change, error) {
 	return es.ReplaceTextBatch(uuid, edit.BlockID, []domain.TextEdit{edit})
 }
 
@@ -1261,27 +1596,7 @@ func (e *StaleText) Error() string { return e.err.Error() }
 // Unwrap is the refusal underneath, which wraps block.ErrTextStale.
 func (e *StaleText) Unwrap() error { return e.err }
 
-// ReplaceTextBatch applies several anchored edits to ONE block as a single
-// write: the processor resolves every anchor against one reading before any of
-// them is written, and the result reaches the document as one merge, one echo
-// and one undo step.
-//
-// It is ALL-OR-NOTHING. One anchor that no longer resolves fails the batch and
-// leaves the block exactly as it was, because the alternative — writing the
-// edits that did resolve — would hand back a block half-way through an act the
-// caller asked for whole.
-//
-// The batch is why a caller replacing many runs must not loop the single-edit
-// form: the first write moves the text every later anchor was read against, so
-// a loop stales itself after its first success.
-//
-// It is as marks-blind as its batch-of-one sibling: a domain.TextEdit names a
-// run, and nothing here can tell which producer — or whether any producer — put
-// a mark on it.
-//
-// A block whose text cannot be written is refused: its kind, or the kind of a
-// parent above it, accepts no text edits (block.Registry.TextBearers).
-func (es *EditorService) ReplaceTextBatch(uuid, blockID string, edits []domain.TextEdit) (Change, error) {
+func (es *editorService) ReplaceTextBatch(uuid, blockID string, edits []domain.TextEdit) (Change, error) {
 	if len(edits) == 0 {
 		return Change{}, fmt.Errorf("text-replace: no edits for block %q", blockID)
 	}
@@ -1343,7 +1658,7 @@ func (es *EditorService) ReplaceTextBatch(uuid, blockID string, edits []domain.T
 // the caller an error rather than the process. Same containment as the spell
 // checker's read of NormalisedText: this runs on the WS read loop, where an
 // unrecovered panic takes down more than the request that caused it.
-func (es *EditorService) updateText(updater block.TextUpdater, blk *domain.SieveBlock, edits []domain.TextEdit) (err error) {
+func (es *editorService) updateText(updater block.TextUpdater, blk *domain.SieveBlock, edits []domain.TextEdit) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			logger.Error("editor: UpdateText panicked", "kind", blk.Kind, "block", blk.ID, "err", r)
@@ -1353,13 +1668,7 @@ func (es *EditorService) updateText(updater block.TextUpdater, blk *domain.Sieve
 	return updater.UpdateText(blk, edits)
 }
 
-// ExportAs renders the open document uuid as it is held now in format
-// (block.ExportGenerators; "" is markdown), every block from its
-// MarkdownRepresentation rather than its on-disk Serialize. An ai-block is left
-// out: a question asked and its answer are conversation, not the document's
-// content. An unknown format, and a uuid no document is open under, are
-// refused.
-func (es *EditorService) ExportAs(uuid, format string) (string, error) {
+func (es *editorService) ExportAs(uuid, format string) (string, error) {
 	if format == "" {
 		format = block.ExportFormatMarkdown
 	}
@@ -1374,12 +1683,7 @@ func (es *EditorService) ExportAs(uuid, format string) (string, error) {
 	return shadow.Export(func(b domain.SieveBlock) bool { return b.Kind != block.KindAIBlock }, generator), nil
 }
 
-// EnterMarkdown switches the open document uuid to markdown mode and records
-// the mode on its tab. It derives whole-doc markdown from the tree, seeds the
-// markdown-mode raw buffer with it, then flips mode so subsequent Flush calls
-// save the raw buffer verbatim. It returns the seed, the body the markdown
-// surface shows. A uuid no document is open under is refused.
-func (es *EditorService) EnterMarkdown(uuid string) (string, error) {
+func (es *editorService) EnterMarkdown(uuid string) (string, error) {
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
 		return "", fmt.Errorf("enter-markdown: %w", err)
@@ -1391,12 +1695,7 @@ func (es *EditorService) EnterMarkdown(uuid string) (string, error) {
 	return merged, nil
 }
 
-// EnterWysiwyg switches the open document uuid back to WYSIWYG mode, records
-// the mode on its tab and returns the document as Load serves it. It re-parses
-// the authoritative Doc from the markdown-mode raw buffer so any block YAML the
-// user edited directly in markdown mode is picked up for save. A uuid no
-// document is open under is refused.
-func (es *EditorService) EnterWysiwyg(uuid string) (Content, error) {
+func (es *editorService) EnterWysiwyg(uuid string) (Content, error) {
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
 		return Content{}, fmt.Errorf("enter-wysiwyg: %w", err)
@@ -1416,9 +1715,7 @@ func (es *EditorService) EnterWysiwyg(uuid string) (Content, error) {
 	return es.Load(uuid)
 }
 
-// Flush writes the shadow's ContentForSave to disk via DocumentService. Nothing
-// open is a no-op; any container but a document is refused.
-func (es *EditorService) Flush(uuid string) error {
+func (es *editorService) Flush(uuid string) error {
 	shadow, err := es.documentOf(uuid)
 	if errors.Is(err, ErrNotOpen) {
 		logger.Warn("editor: flush called but no shadow", "uuid", uuid)
@@ -1430,7 +1727,7 @@ func (es *EditorService) Flush(uuid string) error {
 	return es.flushShadow(shadow, "explicit")
 }
 
-func (es *EditorService) flushShadow(shadow *block.ShadowDocument, source string) error {
+func (es *editorService) flushShadow(shadow *block.ShadowDocument, source string) error {
 	// Serialize whole-document writes per shadow: concurrent flushes (a background
 	// job / the debounce timer / Close) otherwise race the store's shared buffer.
 	// The slow disk I/O runs under flushMu only — the brief tree snapshot
@@ -1483,7 +1780,7 @@ func (es *EditorService) flushShadow(shadow *block.ShadowDocument, source string
 // chat as the store holds it now; ChatService tells the save.
 // Saves of one chat never interleave. A list holding fewer exchanges than the
 // store is refused: a chat only grows, so writing it would lose exchanges.
-func (es *EditorService) saveChat(shadow *block.ShadowChat, reason string) error {
+func (es *editorService) saveChat(shadow *block.ShadowChat, reason string) error {
 	es.mu.RLock()
 	chats := es.chats
 	es.mu.RUnlock()
@@ -1515,7 +1812,7 @@ func (es *EditorService) saveChat(shadow *block.ShadowChat, reason string) error
 
 // notifyChatAnswered tells the answered listener, when one is registered, that a
 // job in chat uuid ended.
-func (es *EditorService) notifyChatAnswered(uuid string) {
+func (es *editorService) notifyChatAnswered(uuid string) {
 	es.mu.RLock()
 	l := es.answered
 	es.mu.RUnlock()
@@ -1524,17 +1821,7 @@ func (es *EditorService) notifyChatAnswered(uuid string) {
 	}
 }
 
-// Refresh is container uuid having changed behind its open session, written by
-// the service that owns it: the session adopts what that service now holds, so
-// that what it serves and what it later saves are not stale (session.reload): a
-// document's reparses its stored body, a chat's adopts nothing, a notebook's
-// adopts the stored notebook, and a node is resolved again, its block told as a
-// change no page call made (BlockChanged), since a node is no stored container
-// and nothing else announces it; one that no longer resolves ends its session.
-//
-// Nothing open is a no-op. It writes nothing: the owner is already
-// authoritative.
-func (es *EditorService) Refresh(uuid string) error {
+func (es *editorService) Refresh(uuid string) error {
 	s := es.sessionFor(uuid)
 	if s == nil {
 		return nil
@@ -1542,11 +1829,7 @@ func (es *EditorService) Refresh(uuid string) error {
 	return s.reload(es)
 }
 
-// Start takes a person's hold (Open) on the container of every tab the
-// session restores, a prompt's tab taking none; a tab whose container will not
-// open is logged and left unheld. It makes EditorService a domain.Lifecycle,
-// whose Stop ends every session.
-func (es *EditorService) Start() error {
+func (es *editorService) Start() error {
 	if es.state == nil {
 		return nil
 	}
@@ -1561,12 +1844,7 @@ func (es *EditorService) Start() error {
 	return nil
 }
 
-// Stop ends every session, whoever holds it (end) — a document's autosave
-// timer is stopped and its shadow flushed to disk — and drops the client's view
-// of each (forget), then waits for every job goroutine to finish. A hold let go
-// after it ends nothing. Once it returns nothing the service began writes the
-// store.
-func (es *EditorService) Stop() {
+func (es *editorService) Stop() {
 	es.mu.RLock()
 	uuids := make([]string, 0, len(es.sessions))
 	for uuid := range es.sessions {
@@ -1583,26 +1861,15 @@ func (es *EditorService) Stop() {
 	es.jobsWG.Wait()
 }
 
-// SetJobs wires the JobTracker EditorService uses for job-spinner lifecycle.
-// Separate from BlockServices (a processor bundle) because no processor needs it.
-func (es *EditorService) SetJobs(j *services.JobTracker) {
+func (es *editorService) SetJobs(j *services.JobTracker) {
 	es.jobs = j
 }
 
-// SetEngine injects the communal job engine. Post-construction (like SetJobs) so
-// the root can build it after the JobTracker (which main() wires up) exists, and
-// so the ~25 test constructors need no change.
-func (es *EditorService) SetEngine(e *services.JobEngine) { es.engine = e }
+func (es *editorService) SetEngine(e *services.JobEngine) { es.engine = e }
 
-// SetAI injects the synchronous AI brain. Post-construction (like SetEngine) so
-// the root can wire it once the AI service exists. The document-lifecycle entries below call its
-// sync methods inside a JobDescriptor.Work — the engine (not AIService) owns all
-// concurrency now.
-func (es *EditorService) SetAI(a *ai.AIService) { es.ai = a }
+func (es *editorService) SetAI(a *ai.AIService) { es.ai = a }
 
-// SetTier gives the service what tells it which AI is configured, read when a
-// container opens; with none set, no AI is.
-func (es *EditorService) SetTier(tier func() domain.Tier) {
+func (es *editorService) SetTier(tier func() domain.Tier) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.tier = tier
@@ -1610,7 +1877,7 @@ func (es *EditorService) SetTier(tier func() domain.Tier) {
 
 // aiAbilities are words, ability words, each true, while an AI is configured;
 // nil otherwise. es.mu is held.
-func (es *EditorService) aiAbilities(words []string) map[string]bool {
+func (es *editorService) aiAbilities(words []string) map[string]bool {
 	if es.tier == nil || es.tier() == domain.TierDumb {
 		return nil
 	}
@@ -1625,7 +1892,7 @@ func (es *EditorService) aiAbilities(words []string) map[string]bool {
 // uuid, fixed when it opened: its ability words (domain.Notebook.AIAbilities,
 // domain.Document.AIAbilities) while an AI was configured then; nil otherwise,
 // and for anything else open there.
-func (es *EditorService) AIAbilities(uuid string) map[string]bool {
+func (es *editorService) AIAbilities(uuid string) map[string]bool {
 	switch s := es.sessionFor(uuid).(type) {
 	case notebookSession:
 		return s.abilities
@@ -1648,7 +1915,7 @@ func (es *EditorService) AIAbilities(uuid string) map[string]bool {
 // exactly as AIService.EvaluateOnClose did (dumb mode = no CLI, so a close must
 // not auto-file/discard). State is nil only in tests that bypass wiring; there we
 // proceed so the fan-out is exercised.
-func (es *EditorService) closeFilingAllowed() bool {
+func (es *editorService) closeFilingAllowed() bool {
 	if es.services.State == nil {
 		return true
 	}
@@ -1660,7 +1927,7 @@ func (es *EditorService) closeFilingAllowed() bool {
 //
 // A container that is never filed (neverFiled) is refused here, so every filing
 // verb refuses it.
-func (es *EditorService) submitDocFiling(id, jobPrefix, label string, fileAfter, allowDiscard, spinTab bool) {
+func (es *editorService) submitDocFiling(id, jobPrefix, label string, fileAfter, allowDiscard, spinTab bool) {
 	if es.neverFiled(id) {
 		logger.Info("editor: filing refused for a container that is not a document", "uuid", id, "job", jobPrefix+id)
 		return
@@ -1677,7 +1944,7 @@ func (es *EditorService) submitDocFiling(id, jobPrefix, label string, fileAfter,
 
 // neverFiled reports whether id names a container that is never filed: one open as
 // anything but a document, or a stored container that is not a document.
-func (es *EditorService) neverFiled(id string) bool {
+func (es *editorService) neverFiled(id string) bool {
 	if s := es.sessionFor(id); s != nil {
 		_, err := s.document()
 		return errors.Is(err, ErrNotDocument)
@@ -1696,7 +1963,7 @@ func (es *EditorService) neverFiled(id string) bool {
 // returns false so a legitimate unfiled buffer is never silently skipped. Only the
 // CLOSE paths consult this — explicit user file actions (FileDocument/KeepAndFile/
 // UpdateMetadata) deliberately re-evaluate filed notes.
-func (es *EditorService) alreadyFiled(id string) bool {
+func (es *editorService) alreadyFiled(id string) bool {
 	if es.documents == nil {
 		return false
 	}
@@ -1712,7 +1979,7 @@ func (es *EditorService) alreadyFiled(id string) bool {
 // the local semaphore folds into the engine's ai pool. Every UNFILED closing doc
 // is still evaluated on close (the close-files-nothing regression stays fixed);
 // already-filed notes are skipped — re-filing a Note on close is wasted AI work.
-func (es *EditorService) CloseAllAndFile(ids []string) {
+func (es *editorService) CloseAllAndFile(ids []string) {
 	if !es.closeFilingAllowed() {
 		return
 	}
@@ -1729,7 +1996,7 @@ func (es *EditorService) CloseAllAndFile(ids []string) {
 // the single-tab HTTP close path. Flush no-ops when the doc is not open. An
 // already-filed note is flushed but NOT re-filed — smart filing on close is only
 // for unfiled buffers. A notebook is neither flushed nor filed.
-func (es *EditorService) CloseDocument(id string) {
+func (es *editorService) CloseDocument(id string) {
 	if !es.closeFilingAllowed() {
 		return
 	}
@@ -1740,33 +2007,19 @@ func (es *EditorService) CloseDocument(id string) {
 	es.submitDocFiling(id, "file:", "Filing…", true, true, false)
 }
 
-// FileDocument submits an explicit "file this note" user action (evaluate + file,
-// no discard). Unlike CloseDocument this is NOT tier-gated: the user explicitly
-// asked for it. Routed through the engine's ai pool like every other filing job.
-func (es *EditorService) FileDocument(id string) {
+func (es *editorService) FileDocument(id string) {
 	es.submitDocFiling(id, "file:", "Filing note…", true, false, true)
 }
 
-// UpdateMetadata submits an explicit metadata-only evaluation (no file, no
-// discard). Not tier-gated — the user asked for it directly.
-func (es *EditorService) UpdateMetadata(id string) {
+func (es *editorService) UpdateMetadata(id string) {
 	es.submitDocFiling(id, "meta:", "Updating metadata…", false, false, true)
 }
 
-// KeepAndFile files a note the user explicitly kept (evaluate + file, no discard).
-// Not tier-gated. The user_intent="keep" write stays in the handler (user-owned).
-func (es *EditorService) KeepAndFile(uuid string) {
+func (es *editorService) KeepAndFile(uuid string) {
 	es.submitDocFiling(uuid, "file:", "Filing note…", true, false, true)
 }
 
-// NameNow asks for container uuid to be named now, whatever its kind: a
-// document by the editor's own metadata job (UpdateMetadata), any other kind by
-// the namer registered for it (SetNamer). It returns once the naming is under
-// way. A refusal is an error that says itself in words a person can be shown,
-// as Refusal says it, and wraps why: domain.ErrNotContainer for a uuid naming no
-// container, ErrNoNamer for a kind nothing names, or what the kind's namer
-// refused with.
-func (es *EditorService) NameNow(ctx context.Context, uuid string) error {
+func (es *editorService) NameNow(ctx context.Context, uuid string) error {
 	container, err := es.stored(uuid)
 	if err != nil {
 		return refusedNaming{err: err, words: "This is not something Sieve can name."}
@@ -1788,9 +2041,7 @@ func (es *EditorService) NameNow(ctx context.Context, uuid string) error {
 	return nil
 }
 
-// Refusal is what a person asking NameNow is told of err, the error it
-// returned.
-func (es *EditorService) Refusal(err error) string {
+func (es *editorService) Refusal(err error) string {
 	var refused refusedNaming
 	if errors.As(err, &refused) {
 		return refused.words
@@ -1816,7 +2067,7 @@ func (e refusedNaming) Unwrap() error { return e.err }
 // INVARIANT: every submitted job has a non-empty Label — a nil DescribeJob is
 // never submitted, and a non-nil ProcessorJob is real async work that MUST label
 // itself for the status bar. An empty Label is a processor programming error.
-func (es *EditorService) submitBlockJob(job block.ProcessorJob, meta domain.JobInfo, blk *domain.SieveBlock, onDone func(err error)) {
+func (es *editorService) submitBlockJob(job block.ProcessorJob, meta domain.JobInfo, blk *domain.SieveBlock, onDone func(err error)) {
 	if meta.Label == "" {
 		panic(fmt.Sprintf("submitBlockJob: block %q (kind via meta) has an empty Label — a submitted ProcessorJob must declare a non-empty Label", meta.JobID))
 	}
@@ -1839,13 +2090,11 @@ func (es *EditorService) submitBlockJob(job block.ProcessorJob, meta domain.JobI
 	})
 }
 
-func (es *EditorService) SetServices(svc block.BlockServices) {
+func (es *editorService) SetServices(svc block.BlockServices) {
 	es.services = svc
 }
 
-// CreateBlock is the canonical block creation path for UI-triggered creation
-// (keyboard shortcut, toolbar button). Generates a fresh block ID.
-func (es *EditorService) CreateBlock(uuid, kind string, overrides map[string]interface{}, index int) (id string, rawYaml string, err error) {
+func (es *editorService) CreateBlock(uuid, kind string, overrides map[string]interface{}, index int) (id string, rawYaml string, err error) {
 	c, err := es.createBlock(uuid, kind, ident.New(), overrides, nil, index)
 	if err != nil {
 		return "", "", err
@@ -1868,7 +2117,7 @@ func (es *EditorService) CreateBlock(uuid, kind string, overrides map[string]int
 //	             blocks the client believes are distinct.
 //
 // An empty id is not a client id at all (Go is about to mint one) and passes.
-func (es *EditorService) validateClientID(uuid, blockID string) error {
+func (es *editorService) validateClientID(uuid, blockID string) error {
 	if blockID == "" {
 		return nil
 	}
@@ -1890,7 +2139,7 @@ func (es *EditorService) validateClientID(uuid, blockID string) error {
 // block it follows) and how every creation path here takes one (an int). A
 // document nobody has open resolves to block.AppendIndex, as does an anchor
 // naming a block the document does not hold; block.Anchor says why.
-func (es *EditorService) ResolveAnchor(uuid string, anchor block.Anchor) int {
+func (es *editorService) ResolveAnchor(uuid string, anchor block.Anchor) int {
 	shadow := es.shadowFor(uuid)
 	if shadow == nil {
 		return block.AppendIndex
@@ -1905,7 +2154,7 @@ func (es *EditorService) ResolveAnchor(uuid string, anchor block.Anchor) int {
 // a create brings it (usually nil). A block the document kept under blockID and
 // kind is put back as Go stored it instead of one built from overrides (see
 // ShadowDocument's kept).
-func (es *EditorService) createBlock(uuid, kind, blockID string, overrides map[string]interface{}, aliases []string, index int) (Change, error) {
+func (es *editorService) createBlock(uuid, kind, blockID string, overrides map[string]interface{}, aliases []string, index int) (Change, error) {
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
 		return Change{}, fmt.Errorf("create-block: %w", err)
@@ -1931,18 +2180,13 @@ func (es *EditorService) createBlock(uuid, kind, blockID string, overrides map[s
 	return c, nil
 }
 
-// PasteSlice reconstructs a copied multi-block selection in the open document
-// uuid, from where anchor names. The slice is an ordered list of per-block
-// views, each pasted as an ordinary paste is (prose claims its sieve/prose
-// terminally) and created in order with a fresh id. It returns every block it
-// made, inserted where it landed; an item that makes no block is skipped.
-func (es *EditorService) PasteSlice(uuid string, anchor block.Anchor, slice [][]block.ContentEntry) (Changes, error) {
+func (es *editorService) PasteSlice(uuid string, anchor block.Anchor, slice [][]block.ContentEntry) (Changes, error) {
 	return es.pasteSlice(uuid, slice, es.ResolveAnchor(uuid, anchor))
 }
 
 // pasteSlice is PasteSlice from the top-level index index; block.AppendIndex
 // appends.
-func (es *EditorService) pasteSlice(uuid string, slice [][]block.ContentEntry, index int) (Changes, error) {
+func (es *editorService) pasteSlice(uuid string, slice [][]block.ContentEntry, index int) (Changes, error) {
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
 		return nil, fmt.Errorf("paste-slice: %w", err)
@@ -1973,7 +2217,7 @@ func (es *EditorService) pasteSlice(uuid string, slice [][]block.ContentEntry, i
 // A block no kind builds is left out. The new document is written to disk while
 // it is held as work; no tab is opened for it, and a job a copy dispatched holds
 // it until it settles. Nothing in source is changed and nothing links the two.
-func (es *EditorService) NewDocument(name, source string, blocks []domain.SieveBlock) (string, error) {
+func (es *editorService) NewDocument(name, source string, blocks []domain.SieveBlock) (string, error) {
 	doc, err := es.documents.New(domain.KindBuffer)
 	if err != nil {
 		return "", fmt.Errorf("new document: %w", err)
@@ -2007,12 +2251,7 @@ func (es *EditorService) NewDocument(name, source string, blocks []domain.SieveB
 	return uuid, nil
 }
 
-// NewDocumentFromTranscript makes a new document from the transcript of the
-// page pageID names of notebook uuid, named for the notebook and the page
-// (notebook.PageTranscripts.Copy), and answers its uuid. A page id that does
-// not parse is notebook.ErrNoSuchPage; a notebook service that transcribes
-// nothing refuses it.
-func (es *EditorService) NewDocumentFromTranscript(uuid, pageID string) (string, error) {
+func (es *editorService) NewDocumentFromTranscript(uuid, pageID string) (string, error) {
 	es.mu.RLock()
 	notebooks := es.notebooks
 	es.mu.RUnlock()
@@ -2030,11 +2269,7 @@ func (es *EditorService) NewDocumentFromTranscript(uuid, pageID string) (string,
 	return es.NewDocument(name, uuid, blocks)
 }
 
-// SetFeature switches a feature of container uuid's alone (ScopeDocument), as
-// find is switched for the dialog asking, and returns the changes an imperative
-// its parameters carried made to the container's blocks (find's replace-all).
-// A feature nothing registers, or one switched for the workspace, is refused.
-func (es *EditorService) SetFeature(uuid, feature string, enabled bool, parameters map[string]any) (Changes, error) {
+func (es *editorService) SetFeature(uuid, feature string, enabled bool, parameters map[string]any) (Changes, error) {
 	es.mu.RLock()
 	inspection := es.inspection
 	es.mu.RUnlock()
@@ -2044,11 +2279,7 @@ func (es *EditorService) SetFeature(uuid, feature string, enabled bool, paramete
 	return inspection.SetDocumentFeature(uuid, feature, enabled, parameters)
 }
 
-// SetWorkspaceFeature switches feature for the whole app (ScopeWorkspace),
-// with parameters, and every open container agrees at once. Spelling's switch
-// is kept in the settings first, and one that cannot be kept is refused,
-// switching nothing. A feature nothing registers for the workspace is refused.
-func (es *EditorService) SetWorkspaceFeature(feature string, enabled bool, parameters map[string]any) error {
+func (es *editorService) SetWorkspaceFeature(feature string, enabled bool, parameters map[string]any) error {
 	es.mu.RLock()
 	inspection, state := es.inspection, es.state
 	es.mu.RUnlock()
@@ -2065,17 +2296,13 @@ func (es *EditorService) SetWorkspaceFeature(feature string, enabled bool, param
 	return inspection.SetWorkspaceFeature(feature, enabled, parameters)
 }
 
-// SetSpell registers the spelling IgnoreWord and LearnWord accept words into.
-// Nil accepts none.
-func (es *EditorService) SetSpell(spell *SpellInspector) {
+func (es *editorService) SetSpell(spell *SpellInspector) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.spell = spell
 }
 
-// IgnoreWord stops word, as it was written, being flagged for the rest of
-// this run, in every open container.
-func (es *EditorService) IgnoreWord(word string) {
+func (es *editorService) IgnoreWord(word string) {
 	es.mu.RLock()
 	spell := es.spell
 	es.mu.RUnlock()
@@ -2084,9 +2311,7 @@ func (es *EditorService) IgnoreWord(word string) {
 	}
 }
 
-// LearnWord adds word, as it was written, to the person's dictionary, which
-// outlives the run.
-func (es *EditorService) LearnWord(word string) {
+func (es *editorService) LearnWord(word string) {
 	es.mu.RLock()
 	spell := es.spell
 	es.mu.RUnlock()
@@ -2095,18 +2320,13 @@ func (es *EditorService) LearnWord(word string) {
 	}
 }
 
-// SetRouter registers the Router the @ picker searches (Mentions) and an
-// address is opened through (Resolve). Nil finds nothing and opens nothing.
-func (es *EditorService) SetRouter(r *Router) {
+func (es *editorService) SetRouter(r *Router) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.router = r
 }
 
-// Mentions is what the @ picker offers for q: everything durable whose name
-// holds it, best first and with no limit, since a reference outlives the
-// moment it is made. A blank q offers nothing. It is never nil.
-func (es *EditorService) Mentions(q string) []domain.Candidate {
+func (es *editorService) Mentions(q string) []domain.Candidate {
 	es.mu.RLock()
 	router := es.router
 	es.mu.RUnlock()
@@ -2121,10 +2341,7 @@ func (es *EditorService) Mentions(q string) []domain.Candidate {
 	})...)
 }
 
-// Resolve is where the address uri opens: the container to bring up and the
-// block to reveal in it (Router.Target). An address that is malformed or
-// resolves to nothing is refused, saying why.
-func (es *EditorService) Resolve(uri string) (domain.OpenTarget, error) {
+func (es *editorService) Resolve(uri string) (domain.OpenTarget, error) {
 	es.mu.RLock()
 	router := es.router
 	es.mu.RUnlock()
@@ -2134,14 +2351,7 @@ func (es *EditorService) Resolve(uri string) (domain.OpenTarget, error) {
 	return router.Target(uri)
 }
 
-// Paste pastes into the open document uuid, where anchor names, and returns
-// what it did. When the page sent no views it pastes whatever the OS clipboard
-// holds (NativeClipboardPort), and otherwise the views, matched against the
-// registry. It never takes a drop, and never reads a file a pasted text names.
-// The result says what the paste did: a block was created, content was
-// composed for the caret, or Sieve did nothing and the page pastes natively. A
-// matched kind whose Transform declines did nothing.
-func (es *EditorService) Paste(uuid string, anchor block.Anchor, views []block.ContentEntry) Pasted {
+func (es *editorService) Paste(uuid string, anchor block.Anchor, views []block.ContentEntry) Pasted {
 	index := es.ResolveAnchor(uuid, anchor)
 	if len(views) == 0 {
 		return es.pasteClipboard(uuid, index)
@@ -2150,15 +2360,11 @@ func (es *EditorService) Paste(uuid string, anchor block.Anchor, views []block.C
 }
 
 // pasteViews pastes views at index, matched as a clipboard is.
-func (es *EditorService) pasteViews(uuid string, entries []block.ContentEntry, index int) Pasted {
+func (es *editorService) pasteViews(uuid string, entries []block.ContentEntry, index int) Pasted {
 	return es.paste(uuid, entries, index, block.ActionPaste)
 }
 
-// Place places views the page chose to place rather than a clipboard, where
-// anchor names in the open document uuid: the registry is matched and the
-// processor builds the block under ActionPlace, and the block is never marked a
-// smart paste, because a deliberate placement has no guess to undo.
-func (es *EditorService) Place(uuid string, anchor block.Anchor, views []block.ContentEntry) Pasted {
+func (es *editorService) Place(uuid string, anchor block.Anchor, views []block.ContentEntry) Pasted {
 	return es.paste(uuid, views, es.ResolveAnchor(uuid, anchor), block.ActionPlace)
 }
 
@@ -2167,7 +2373,7 @@ func (es *EditorService) Place(uuid string, anchor block.Anchor, views []block.C
 //
 // Any container but a document is refused before anything is matched: it takes no paste,
 // and a matcher's Transform may do real work.
-func (es *EditorService) paste(uuid string, entries []block.ContentEntry, index int, action block.Action) Pasted {
+func (es *editorService) paste(uuid string, entries []block.ContentEntry, index int, action block.Action) Pasted {
 	nothing := Pasted{Result: block.PasteNothing()}
 	if _, err := es.documentOf(uuid); errors.Is(err, ErrNotDocument) {
 		logger.Warn("paste: refused", "uuid", uuid, "err", err)
@@ -2201,21 +2407,11 @@ func (es *EditorService) paste(uuid string, entries []block.ContentEntry, index 
 	return Pasted{Result: block.PasteBlock(matchKind, blockID, raw), Changes: Changes{c}}
 }
 
-// DetectExtractions composes the offer set for a source in this document. It is the
-// document-scoped half of block.Registry.DetectExtractions: content a source merely HOLDS
-// lives in the document directory, so only a caller that knows the uuid can put it
-// in front of the recognisers.
-func (es *EditorService) DetectExtractions(uuid, sourceKind string, entries []block.ContentEntry) []block.SupportedActions {
+func (es *editorService) DetectExtractions(uuid, sourceKind string, entries []block.ContentEntry) []block.SupportedActions {
 	return es.registry.DetectExtractions(sourceKind, es.registry.MaterialiseEntries(uuid, entries))
 }
 
-// Extract applies a recognised action in the open document uuid and returns
-// the change it made. ActionPaste and ActionExtract, the action "" names,
-// create a new block directly after sourceID, appended when sourceID is "" or
-// unknown; ActionTransform and ActionUndoSmartPaste replace sourceID in place,
-// keeping its id and position. The action is the page's: it is not derived
-// again here.
-func (es *EditorService) Extract(uuid, kind string, entries []block.ContentEntry, action block.Action, sourceID string) (Changes, error) {
+func (es *editorService) Extract(uuid, kind string, entries []block.ContentEntry, action block.Action, sourceID string) (Changes, error) {
 	if action == "" {
 		action = block.ActionExtract
 	}
@@ -2252,7 +2448,7 @@ func (es *EditorService) Extract(uuid, kind string, entries []block.ContentEntry
 
 // transformInPlace replaces sourceID with a new block of kind, preserving the source's
 // id and document position (the OpTransform definition).
-func (es *EditorService) transformInPlace(uuid, kind string, processor block.BlockProcessor, entries []block.ContentEntry, sourceID string, action block.Action) (Change, error) {
+func (es *editorService) transformInPlace(uuid, kind string, processor block.BlockProcessor, entries []block.ContentEntry, sourceID string, action block.Action) (Change, error) {
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
 		return Change{}, fmt.Errorf("transform: %w", err)
@@ -2287,7 +2483,7 @@ func (es *EditorService) transformInPlace(uuid, kind string, processor block.Blo
 // result. The per-kind behaviour lives entirely in the processor
 // (OnChange/RunJob) — this orchestration never branches on kind. An update
 // naming a child returns the top-level block holding it, whole.
-func (es *EditorService) applyBlockUpdate(uuid string, op block.BlockOp) (Changes, error) {
+func (es *editorService) applyBlockUpdate(uuid string, op block.BlockOp) (Changes, error) {
 	_, present, err := es.mergeAndReact(uuid, op)
 	if err != nil || !present {
 		return nil, err
@@ -2314,7 +2510,7 @@ func (es *EditorService) applyBlockUpdate(uuid string, op block.BlockOp) (Change
 //
 // It returns the block as an insertion of an id the page holds: the page led
 // and holds the result, so the change only brings its model to the new kind.
-func (es *EditorService) replaceBlock(uuid string, op block.BlockOp) (Changes, error) {
+func (es *editorService) replaceBlock(uuid string, op block.BlockOp) (Changes, error) {
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
 		return nil, fmt.Errorf("replace-block: %w", err)
@@ -2345,7 +2541,7 @@ func (es *EditorService) replaceBlock(uuid string, op block.BlockOp) (Changes, e
 //
 // present is false when there is nothing to render back at all: no processor is
 // registered for the kind, or the block did not survive the merge.
-func (es *EditorService) mergeAndReact(uuid string, op block.BlockOp) (blk domain.SieveBlock, present bool, err error) {
+func (es *editorService) mergeAndReact(uuid string, op block.BlockOp) (blk domain.SieveBlock, present bool, err error) {
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
 		return domain.SieveBlock{}, false, fmt.Errorf("update-block: %w", err)
@@ -2392,7 +2588,7 @@ func (es *EditorService) mergeAndReact(uuid string, op block.BlockOp) (blk domai
 // DispatchJobIfNeeded checks if the block — a top-level block or an element of one
 // — has status PENDING. If so, it claims the block's run (claimJob) and runs the
 // job in its own goroutine.
-func (es *EditorService) DispatchJobIfNeeded(uuid, blockID string) {
+func (es *editorService) DispatchJobIfNeeded(uuid, blockID string) {
 	claimed, ok := es.claimJob(uuid, blockID)
 	if !ok {
 		return
@@ -2413,7 +2609,7 @@ func (es *EditorService) DispatchJobIfNeeded(uuid, blockID string) {
 // that is PENDING, in Walk's order: the block before its children. Which are
 // PENDING is read first, under the container's lock (block.JobHolder.PendingHeld),
 // so no dispatched job races the reading of the blocks after it.
-func (es *EditorService) dispatchHeld(uuid, id string) {
+func (es *editorService) dispatchHeld(uuid, id string) {
 	_, jobs, err := es.jobsOf(uuid)
 	if err != nil {
 		return
@@ -2434,7 +2630,7 @@ func (es *EditorService) dispatchHeld(uuid, id string) {
 // holds no jobs, the block is not PENDING, its kind refuses its job now
 // (block.Registry.AdmitJob), which leaves it PENDING, or a chat refuses it
 // while another exchange is being answered.
-func (es *EditorService) claimJob(uuid, blockID string) (string, bool) {
+func (es *editorService) claimJob(uuid, blockID string) (string, bool) {
 	h, _, err := es.hold(uuid, false)
 	if err != nil {
 		return "", false
@@ -2458,7 +2654,7 @@ func (es *EditorService) claimJob(uuid, blockID string) (string, bool) {
 // which keeps the hold h, as one step of the container's turns (lifecycles), so
 // no survey of stuck jobs sees the block between the two. It is nil when there
 // is nothing to run.
-func (es *EditorService) claimRun(h *heldSession, blockID string) *jobRun {
+func (es *editorService) claimRun(h *heldSession, blockID string) *jobRun {
 	jobs, err := h.s.jobs()
 	if err != nil {
 		return nil
@@ -2482,7 +2678,7 @@ func (es *EditorService) claimRun(h *heldSession, blockID string) *jobRun {
 // endRun records that run has settled, or will never run, and gives up the hold
 // it kept on its container. A nil run, the run of a job nothing claimed, ends
 // nothing.
-func (es *EditorService) endRun(run *jobRun) {
+func (es *editorService) endRun(run *jobRun) {
 	if run == nil {
 		return
 	}
@@ -2490,13 +2686,7 @@ func (es *EditorService) endRun(run *jobRun) {
 	es.release(run.hold, false)
 }
 
-// WaitForJobs blocks until every dispatched block job has settled — its result
-// or its error written to its container, and its Settled run — and every job a
-// settle dispatched has too. It is the settle seam: a caller (or a test before
-// TempDir cleanup) that needs dispatched work to be durably on disk waits here.
-// It does NOT stop the autosave debounce timer — that is Close/Stop's
-// concern.
-func (es *EditorService) WaitForJobs() {
+func (es *editorService) WaitForJobs() {
 	es.outstanding.Wait()
 }
 
@@ -2511,7 +2701,7 @@ func (es *EditorService) WaitForJobs() {
 // session is saved after the update, and a settle is then followed as its
 // session follows one (session.settled). The container is held while the update
 // lands (holding).
-func (es *EditorService) applyJobUpdate(uuid, blockID, kind string, updates map[string]interface{}, deletes []string, settles bool) bool {
+func (es *editorService) applyJobUpdate(uuid, blockID, kind string, updates map[string]interface{}, deletes []string, settles bool) bool {
 	stored := false
 	err := es.holding(uuid, func(s session, jobs block.JobHolder) {
 		landed := jobs.PatchBlock(domain.SieveBlock{ID: blockID, Kind: kind, Attrs: updates}, deletes...)
@@ -2535,23 +2725,11 @@ func (es *EditorService) applyJobUpdate(uuid, blockID, kind string, updates map[
 	return stored
 }
 
-// AnswerHolding is what an answer held in an open container takes: any block, a
-// job a block lands waiting on run by the engine and what it makes kept by the
-// container.
-func (es *EditorService) AnswerHolding() domain.AnswerHolding {
+func (es *editorService) AnswerHolding() domain.AnswerHolding {
 	return domain.AnswerHolding{RunsJobs: true}
 }
 
-// AppendToAnswer adds el to the answer of the exchange being answered, in its
-// container, which the exchange's run holds open whether or not a person has
-// it open, and tells of it as a job's change (BlockChanged); startOver makes el the whole answer,
-// replacing whatever an earlier run left there. An element born PENDING, and
-// any block it holds born PENDING, has its kind's job dispatched as any block's
-// is (dispatchHeld), its result merged into that block; otherwise nothing is
-// saved, and the exchange's job's end saves the answer. An
-// exchange whose container is not open or holds no jobs, that is gone, or whose
-// job is not running is refused.
-func (es *EditorService) AppendToAnswer(ex domain.Exchange, el domain.SieveBlock, startOver bool) error {
+func (es *editorService) AppendToAnswer(ex domain.Exchange, el domain.SieveBlock, startOver bool) error {
 	_, jobs, err := es.jobsOf(ex.Container)
 	if err != nil {
 		return fmt.Errorf("the container holding this exchange: %w", err)
@@ -2567,7 +2745,7 @@ func (es *EditorService) AppendToAnswer(ex domain.Exchange, el domain.SieveBlock
 
 // chatOf returns uuid's open chat. Nothing open is ErrNotOpen; anything else
 // open there is ErrNotChat.
-func (es *EditorService) chatOf(uuid string) (*block.ShadowChat, error) {
+func (es *editorService) chatOf(uuid string) (*block.ShadowChat, error) {
 	s := es.sessionFor(uuid)
 	if s == nil {
 		return nil, fmt.Errorf("%w for uuid %q", ErrNotOpen, uuid)
@@ -2579,17 +2757,7 @@ func (es *EditorService) chatOf(uuid string) (*block.ShadowChat, error) {
 	return c.shadow, nil
 }
 
-// AppendExchange asks question in the open chat uuid and answers the new
-// exchange, inserted, as the change it made. The question blocks become,
-// verbatim and in order, the question elements of a new ai-block, made by the
-// ai-block processor's InitAttrs and so born PENDING; an element with no id is
-// given one. The exchange is appended after the last and the chat saved. Its
-// job is dispatched now when the chat is idle; while another exchange is being
-// answered it waits PENDING, and goes, folded with whatever else was asked
-// meanwhile, as the next run (ShadowChat.TryDispatch). A question element born
-// PENDING, at any depth, has its job dispatched then too (dispatchHeld). A chat
-// that is not open, and a question with no blocks, are refused.
-func (es *EditorService) AppendExchange(uuid string, question []domain.SieveBlock) (Changes, error) {
+func (es *editorService) AppendExchange(uuid string, question []domain.SieveBlock) (Changes, error) {
 	shadow, err := es.chatOf(uuid)
 	if err != nil {
 		return nil, fmt.Errorf("append-exchange: %w", err)
@@ -2624,17 +2792,7 @@ func (es *EditorService) AppendExchange(uuid string, question []domain.SieveBloc
 	return Changes{c}, nil
 }
 
-// RetryBlockJob runs the job of block id in container uuid again: the block, a
-// top-level block or an element of one, is made PENDING, stamped now with its
-// error cleared (JobHolder.Requeue), and its job dispatched. The container is
-// held while the job is claimed (holding), and its run holds it from then until
-// its settle has landed, whether or not a person has it open. A container
-// that holds no jobs, an id it does not hold, a block the container's own rule
-// refuses (a chat's exchange that has an answer, is being answered, or was
-// folded into a later one's run; a notebook's page being transcribed), and a
-// block whose kind refuses its job now (block.Registry.AdmitJob) are refused,
-// and nothing changes.
-func (es *EditorService) RetryBlockJob(uuid, id string) error {
+func (es *editorService) RetryBlockJob(uuid, id string) error {
 	var refused error
 	err := es.holding(uuid, func(s session, jobs block.JobHolder) {
 		if refused = s.admitRetry(id); refused != nil {
@@ -2672,7 +2830,7 @@ func (es *EditorService) RetryBlockJob(uuid, id string) error {
 // Once the settle is written, the block's run ends (endRun), giving up the hold
 // on its container that its claim took, and then the job's Settled runs. The
 // container is held while the job is described (holding).
-func (es *EditorService) RunJob(ctx context.Context, uuid, blockID string) {
+func (es *editorService) RunJob(ctx context.Context, uuid, blockID string) {
 	run := es.runs.of(blockID)
 	// A run that ends before its job is handed on never settles: it is not running.
 	handedOn := false
@@ -2688,7 +2846,7 @@ func (es *EditorService) RunJob(ctx context.Context, uuid, blockID string) {
 
 // runJob is RunJob against jobs for run, the block's claimed run or nil, and
 // reports whether the job was handed on to run.
-func (es *EditorService) runJob(ctx context.Context, uuid, blockID string, jobs block.JobHolder, run *jobRun) bool {
+func (es *editorService) runJob(ctx context.Context, uuid, blockID string, jobs block.JobHolder, run *jobRun) bool {
 	// One lock: a deep copy of the target block (for Apply to mutate) plus an
 	// immutable ContainerView the job uses to resolve any block by id.
 	snap, doc, ok := jobs.SnapshotForJob(blockID)
@@ -2791,7 +2949,7 @@ func (es *EditorService) runJob(ctx context.Context, uuid, blockID string, jobs 
 // deadline/timeout (either a wrapped context.DeadlineExceeded or the CLI's
 // "cli timeout after N seconds" string, which does not wrap it), else
 // BlockStatusError. Processors never classify errors themselves.
-func (es *EditorService) classifyJobError(err error) string {
+func (es *editorService) classifyJobError(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timeout") {
 		return block.BlockStatusTimeout
 	}

@@ -12,7 +12,7 @@ import (
 // block's own reading through one inspector. It is how a test asks the read lane
 // for an anchor instead of writing a locator by hand — a locator is the block
 // kind's own, and nothing outside it may spell one.
-func marksFor(t *testing.T, es *EditorService, uuid, blockID string, inspector Inspector) []domain.TextMark {
+func marksFor(t *testing.T, es *editorService, uuid, blockID string, inspector Inspector) []domain.TextMark {
 	t.Helper()
 	shadow := es.shadowFor(uuid)
 	if shadow == nil {
@@ -34,7 +34,7 @@ func marksFor(t *testing.T, es *EditorService, uuid, blockID string, inspector I
 }
 
 // theMarkOn returns the one spelling mark made for blockID.
-func theMarkOn(t *testing.T, es *EditorService, inspector Inspector, uuid, blockID string) domain.TextMark {
+func theMarkOn(t *testing.T, es *editorService, inspector Inspector, uuid, blockID string) domain.TextMark {
 	t.Helper()
 	marks := marksFor(t, es, uuid, blockID, inspector)
 	if len(marks) == 0 {
@@ -188,7 +188,7 @@ func TestSpellInspector_ChecksProseSegmentsOnly(t *testing.T) {
 
 // readEach makes each of uuids the active container in turn, as activating its
 // tab does, and drains the check that activation asks for.
-func readEach(es *EditorService, engine *InspectionEngine, clock *fakeClock, uuids []string) {
+func readEach(es *editorService, engine *InspectionEngine, clock *fakeClock, uuids []string) {
 	for _, uuid := range uuids {
 		activate(es, uuid)
 		engine.CheckAndPush(uuid)
@@ -233,10 +233,10 @@ func TestSpellInspector_UnlearningAWordFlagsItAgainInEveryOpenDocument(t *testin
 func TestSpellInspector_AcceptingAWordClearsItInEveryOpenDocument(t *testing.T) {
 	cases := []struct {
 		name   string
-		accept func(es *EditorService, word string)
+		accept func(es *editorService, word string)
 	}{
-		{name: "IgnoreWord", accept: (*EditorService).IgnoreWord},
-		{name: "LearnWord", accept: (*EditorService).LearnWord},
+		{name: "IgnoreWord", accept: (*editorService).IgnoreWord},
+		{name: "LearnWord", accept: (*editorService).LearnWord},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

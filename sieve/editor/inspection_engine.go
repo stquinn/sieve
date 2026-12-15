@@ -177,7 +177,7 @@ type registration struct {
 // remembered. One reading of the queued blocks per drain feeds every enabled inspector, which is
 // why a second feature costs a document nothing but its own inspect.
 type InspectionEngine struct {
-	documents *EditorService
+	documents *editorService
 
 	// mu guards the wiring — the notifier and the registry — both written at
 	// composition and read on every drain. It is a LEAF: it is never held while
@@ -211,10 +211,15 @@ type InspectionEngine struct {
 // NewInspectionEngine binds an engine to the service that owns the open
 // documents. Every feature starts OFF: enablement arrives only through
 // SetWorkspaceFeature/SetDocumentFeature, so the composition root's persisted
-// settings and a live control frame take the same path.
-func NewInspectionEngine(documents *EditorService) *InspectionEngine {
+// settings and a live control frame take the same path. documents must be an
+// EditorService NewEditorService returned, or nil; any other EditorService panics.
+func NewInspectionEngine(documents EditorService) *InspectionEngine {
+	es, ok := documents.(*editorService)
+	if documents != nil && !ok {
+		panic("editor: NewInspectionEngine needs the EditorService NewEditorService returned")
+	}
 	return &InspectionEngine{
-		documents:  documents,
+		documents:  es,
 		inspectors: make(map[string]registration),
 		after:      realAfter,
 		debounce:   inspectionDebounce,
@@ -505,7 +510,7 @@ func (e *InspectionEngine) ownAbility(inspector Inspector) domain.Ability {
 }
 
 // closeDocument drops uuid's queue, cancels its timer and forgets every
-// document-scoped feature it had switched on. Called from EditorService.Close: a
+// document-scoped feature it had switched on. Called from editorService.Close: a
 // container that closes mid-debounce must not drain after — there is no session
 // left to read and no client left to push to — and a channel close is the
 // implicit disable for everything scoped to that channel.

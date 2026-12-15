@@ -32,11 +32,7 @@ type Content struct {
 	Traits domain.ContainerTraits `json:"traits"`
 }
 
-// Load is container uuid as the editor holds it, whether or not a tab holds
-// it: read through the session open on it, or through one opened for the read
-// alone and ended once read, so that a read leaves no session and no hold
-// behind. A uuid that names no container or node is refused.
-func (es *EditorService) Load(uuid string) (Content, error) {
+func (es *editorService) Load(uuid string) (Content, error) {
 	h, _, err := es.hold(uuid, false)
 	if err != nil {
 		return Content{}, fmt.Errorf("load %s: %w", uuid, err)
@@ -66,13 +62,7 @@ func (es *EditorService) Load(uuid string) (Content, error) {
 	return content, nil
 }
 
-// Restore makes version of document uuid its content again, written through
-// DocumentService.ReplaceWithVersion, and returns the document as Load serves
-// it. The session open on the document adopts what
-// was restored, its unsaved edits dropped, and no save of the session runs
-// between the write and the adoption. Any container but a document is refused
-// (ErrNotDocument), and so is a version its history does not hold.
-func (es *EditorService) Restore(uuid string, version int) (Content, error) {
+func (es *editorService) Restore(uuid string, version int) (Content, error) {
 	h, _, err := es.hold(uuid, false)
 	if err != nil {
 		return Content{}, fmt.Errorf("restore %s: %w", uuid, err)
@@ -100,7 +90,7 @@ func (es *EditorService) Restore(uuid string, version int) (Content, error) {
 
 // abilities is what can be done with uuid while it is open: with its text, and
 // what an AI can do with it; nil when nothing is offered.
-func (es *EditorService) abilities(uuid string) map[string]bool {
+func (es *editorService) abilities(uuid string) map[string]bool {
 	es.mu.RLock()
 	inspection := es.inspection
 	es.mu.RUnlock()

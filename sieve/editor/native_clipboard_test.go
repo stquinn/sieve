@@ -294,7 +294,7 @@ func TestPaste_NeverReadsAFileItWasNotGiven(t *testing.T) {
 
 // newClipboardEditor stands up the drop editor (real reference kind, so a copied
 // file's journey is the production one) plus an image kind for the other branch.
-func newClipboardEditor(t *testing.T) (*EditorService, string) {
+func newClipboardEditor(t *testing.T) (*editorService, string) {
 	t.Helper()
 	reg := newTestRegistry()
 	es, uuid := newDropEditor(t, reg)
@@ -379,7 +379,7 @@ func TestDraftPaste(t *testing.T) {
 // newDraftPasteEditor is the drop editor with the real smart-image kind in place
 // of the fake one, so a draft's image is built by the processor a note's paste
 // uses.
-func newDraftPasteEditor(t *testing.T) (*EditorService, string) {
+func newDraftPasteEditor(t *testing.T) (*editorService, string) {
 	t.Helper()
 	reg := newTestRegistry()
 	es, uuid := newDropEditor(t, reg)

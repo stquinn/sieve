@@ -25,15 +25,20 @@ const (
 // so it lives on that document's channel and dies with it, and one reader
 // searching is not every reader searching.
 type FindInspector struct {
-	documents *EditorService
+	documents *editorService
 }
 
 // NewFindInspector binds find to the service that owns the open documents.
 // Reading a document is what an inspector is handed segments for; the service
 // comes in because replace-all is not an inspection — it walks the whole open
-// document itself and writes to it.
-func NewFindInspector(documents *EditorService) *FindInspector {
-	return &FindInspector{documents: documents}
+// document itself and writes to it. documents must be an EditorService
+// NewEditorService returned, or nil; any other EditorService panics.
+func NewFindInspector(documents EditorService) *FindInspector {
+	es, ok := documents.(*editorService)
+	if documents != nil && !ok {
+		panic("editor: NewFindInspector needs the EditorService NewEditorService returned")
+	}
+	return &FindInspector{documents: es}
 }
 
 // Feature implements Inspector.

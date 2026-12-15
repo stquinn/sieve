@@ -14,7 +14,7 @@ import (
 // three answers the validator can give — adopt, refuse malformed, refuse taken —
 // and the fact that a refusal changes nothing.
 
-func openSeeded(t *testing.T) (*EditorService, string) {
+func openSeeded(t *testing.T) (*editorService, string) {
 	t.Helper()
 	reg := newTestRegistry()
 	ds, st := newTestDocumentService(t, reg)

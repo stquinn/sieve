@@ -30,7 +30,7 @@ The root package `sieve` (`service_provider.go`) is the composition root and imp
 | `ai` | `command`, `domain`, `lang`, `services` |
 | `block` | `ai`, `domain`, `fencedblock` |
 | `block/processors` | `ai`, `block`, `domain`, `lang`, `protocol` |
-| `editor` | `ai`, `block`, `domain`, `fencedblock`, `notebook`, `services` |
+| `editor` | `ai`, `block`, `command`, `domain`, `fencedblock`, `notebook`, `services` |
 | `notebook` | `block`, `domain`, `services`, `ink`, `ink/link` |
 | `ink` | `ink/link`, `ink/radio` |
 | `ink/link`, `ink/radio`, `lang`, `fencedblock` | nothing |
@@ -242,7 +242,12 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
 
 ### `sieve/editor/`
 
-- `EditorService`. It holds one session per open container, **held** by whoever needs it live: a
+- `EditorService`, an interface (`docs/how-to-idiomatic-go.md` §1) with `editorService` behind it, which
+  `NewEditorService` returns. Its consumers hold the interface; `bound.EditorPort` is the part of it the
+  page may call, and it embeds the contracts it fulfils (`domain.Lifecycle`, `domain.ContainerNamer`,
+  `notebook.ContainerChangeListener`, `notebook.PageJobs`, `command.DocumentFiler`). The package's own
+  `FindInspector` and `InspectionEngine` read its sessions, so each must be built over the value
+  `NewEditorService` returned. It holds one session per open container, **held** by whoever needs it live: a
   person from `Open` to `Close` (once, however often opened), and work for as long as it runs
   (`holding`, and a claimed run from its claim until its settle has landed, so a job on a closed
   container runs, writes and settles in the session it was claimed in). Every holder of a uuid shares
@@ -309,7 +314,7 @@ field per bound service and `All()` hands them to Wails. Each service is a port,
 listing the methods the page may call, and a one-line struct embedding it (`Editor{EditorPort}`):
 Wails binds the struct's method set, which is the port's, so a method not in the port is neither
 bound nor generated. A port is satisfied by the service that owns the data as it stands
-(`*editor.EditorService`), so no method forwards. `LifecycleOrchestrator.Bound()` is the one value,
+(`editor.EditorService`), so no method forwards. `LifecycleOrchestrator.Bound()` is the one value,
 whose ports the orchestrator points at each library's services as it opens, and `main.go` passes
 `All()` to Wails beside `App`.
 Only the root imports it.

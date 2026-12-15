@@ -599,7 +599,7 @@ func (w *stubAnswerWriter) AppendToAnswer(ex domain.Exchange, el domain.SieveBlo
 // holdings are the real holdings of each holder an answer can live in, as their
 // writers declare them.
 var holdings = map[domain.AnswerHolder]domain.AnswerHolding{
-	domain.HeldInContainer: (&editor.EditorService{}).AnswerHolding(),
+	domain.HeldInContainer: editor.NewEditorService(nil, nil, nil, 0).AnswerHolding(),
 	domain.HeldByCommand:   command.NewRegistry().AnswerHolding(),
 }
 

@@ -29,22 +29,14 @@ type CommandEvents interface {
 	CommandResult(r CommandResult)
 }
 
-// SetCommands registers the slash commands the page runs. Nil refuses every
-// command.
-func (es *EditorService) SetCommands(commands *command.Registry, events CommandEvents) {
+func (es *editorService) SetCommands(commands *command.Registry, events CommandEvents) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.commands = commands
 	es.commandEvents = events
 }
 
-// RunCommand runs the slash command inv under id, which the page mints and
-// which is also the id of the command's job and of its block. It returns the
-// command's PENDING step, the block that stands for its answer while it runs;
-// every later step is told to the CommandEvents under id. A command refused
-// at once (unknown, of another family than inv names, refusing what it was
-// given, or with nothing to run it) is an error, and nothing is told.
-func (es *EditorService) RunCommand(id string, inv command.Invocation) (CommandResult, error) {
+func (es *editorService) RunCommand(id string, inv command.Invocation) (CommandResult, error) {
 	es.mu.RLock()
 	commands, events := es.commands, es.commandEvents
 	es.mu.RUnlock()
@@ -63,9 +55,7 @@ func (es *EditorService) RunCommand(id string, inv command.Invocation) (CommandR
 	return first, nil
 }
 
-// CancelCommand cancels the command running under id: no step of it is told
-// from then on. An id running nothing changes nothing.
-func (es *EditorService) CancelCommand(id string) {
+func (es *editorService) CancelCommand(id string) {
 	es.mu.RLock()
 	commands := es.commands
 	es.mu.RUnlock()

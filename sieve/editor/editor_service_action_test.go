@@ -75,7 +75,7 @@ func TestHandlePaste_stampsSmartPaste_onDetectionOnly(t *testing.T) {
 // newTestEditorServiceWithProseBlock creates an EditorService with an open document
 // containing a single prose block with id "pr-1" holding a native code fence.
 // Modelled on editor_service_promote_test.go's setup.
-func newTestEditorServiceWithProseBlock(t *testing.T) (*EditorService, string) {
+func newTestEditorServiceWithProseBlock(t *testing.T) (*editorService, string) {
 	t.Helper()
 	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
 

@@ -13,7 +13,7 @@ import (
 // deadline/timeout (wrapped context.DeadlineExceeded or a "timeout" string the
 // CLI produces without wrapping it) settles as TIMEOUT; everything else is ERROR.
 func TestClassifyJobError(t *testing.T) {
-	es := &EditorService{}
+	es := &editorService{}
 	cases := []struct {
 		name string
 		err  error
