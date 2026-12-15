@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"sieve/sieve"
-	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
@@ -161,6 +160,9 @@ type assetViewData struct {
 type assetIndex struct {
 	labels  map[string]assetLabel
 	holders map[string]domain.SieveBlock
+	// placers is, for each asset whose holder places it (block.Registry.PlacesHeldAssets), the
+	// holder's id.
+	placers map[string]string
 	known   bool
 }
 
@@ -567,9 +569,10 @@ func (h *MetaHandler) indexBlocks(uuid string, blocks []domain.SieveBlock) asset
 	idx := assetIndex{
 		labels:  make(map[string]assetLabel, len(blocks)),
 		holders: make(map[string]domain.SieveBlock),
+		placers: make(map[string]string),
 		known:   true,
 	}
-	registry := block.GlobalRegistry()
+	registry := h.ServiceProvider.Registry
 	for blk := range registry.Walk(blocks) {
 		held := blk.OwnHeldAssets(self)
 		for _, key := range held {
@@ -598,6 +601,11 @@ func (h *MetaHandler) indexBlocks(uuid string, blocks []domain.SieveBlock) asset
 			if stem := strings.TrimSuffix(key, filepath.Ext(key)); stem != "" {
 				idx.labels[stem] = label
 			}
+		}
+	}
+	for key, holder := range idx.holders {
+		if registry.PlacesHeldAssets(holder) {
+			idx.placers[key] = holder.ID
 		}
 	}
 	return idx
@@ -629,7 +637,7 @@ func toAssetViews(uuid string, storables []store.Storable, idx assetIndex) []ass
 			} else if detail == shown {
 				detail = ""
 			}
-			holder, held := idx.holders[name]
+			_, held := idx.holders[name]
 			view := assetViewData{
 				SrcURL:   string(protocol.NewAssetURL(addr)),
 				Name:     shown,
@@ -640,8 +648,8 @@ func toAssetViews(uuid string, storables []store.Storable, idx assetIndex) []ass
 				InUse:    held || !idx.known,
 				Address:  addr.String(),
 			}
-			if held && block.GlobalRegistry().PlacesHeldAssets(holder) {
-				view.HolderID = holder.ID
+			if placer, placed := idx.placers[name]; placed {
+				view.HolderID = placer
 			}
 			out = append(out, view)
 		}

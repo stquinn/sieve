@@ -369,8 +369,9 @@ func TestRouter_TargetSurfacesTheGrammarAndDanglingSentinels(t *testing.T) {
 
 // The real sources federate: each uuid reaches the source that owns its type.
 func TestRouter_FederatesDocumentsAndChats(t *testing.T) {
-	chats, _, ds, _ := newTestChats(t)
-	router := NewRouter(NewNotesSource(ds), NewChatSource(chats))
+	reg := newTestRegistry()
+	chats, _, ds, _ := newTestChats(t, reg)
+	router := NewRouter(NewNotesSource(ds, reg), NewChatSource(chats, reg))
 
 	note := seedFiledNote(t, ds, "A Note", "", nil, "", "body")
 	chat, err := chats.Rename(newChat(t, chats).UUID(), "A Chat")

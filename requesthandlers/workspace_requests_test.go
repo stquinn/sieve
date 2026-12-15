@@ -21,7 +21,6 @@ import (
 	"github.com/gorilla/websocket"
 
 	"sieve/sieve"
-	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
 	"sieve/sieve/notebook"
@@ -53,7 +52,7 @@ func newPageDrawing(t *testing.T) *pageDrawing {
 	wires, sp, h, _ := newWsTestServerOver(t, 0, nil, newTestFileStore(t), nil, testSpellService(),
 		func(w *notebook.Wiring) { w.Drawer = drawer })
 	drawer.PageDrawer = NewInkPageDrawer(h.broadcast.Requests())
-	block.RegisterProcessor(notebook.NewInkPageKind())
+	sp.Registry.Register(notebook.NewInkPageKind(sp.Registry))
 	sp.Nodes = editor.NewRouter(sp.Notebooks.Source())
 	p := &pageDrawing{t: t, wires: wires, sp: sp, h: h, clock: make(chan time.Time, 1)}
 	h.broadcast.requests.after = func(time.Duration) <-chan time.Time { return p.clock }

@@ -149,7 +149,7 @@ func (p *CodeBlockProcessor) Transform(entries []block.ContentEntry, uuid string
 			}
 		}
 		if e.IsSieveType(p) {
-			return e.AsAttrsForNewBlock(p, uuid)
+			return e.AsAttrsForNewBlock(p)
 		}
 		m := codeFenceRe.FindStringSubmatch(e.Content)
 		if m != nil {

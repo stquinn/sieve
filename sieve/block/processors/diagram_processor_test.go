@@ -121,7 +121,7 @@ func TestDiagramProcessor_BuildContext_withSource(t *testing.T) {
 		Kind:  "diagram",
 		Attrs: map[string]interface{}{"source": "graph TD\n  A-->B"},
 	}
-	ctx := p.BuildContext(blk, block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: describeDocUUID}}, map[string]bool{})
+	ctx := p.BuildContext(blk, block.NewDocView(describeDocUUID, nil, newTestRegistry()), map[string]bool{})
 	if ctx.IsEmpty() {
 		t.Error("BuildContext must return non-empty string when source is set")
 	}
@@ -136,7 +136,7 @@ func TestDiagramProcessor_BuildContext_withSource(t *testing.T) {
 func TestDiagramProcessor_BuildContext_emptySource(t *testing.T) {
 	p := NewDiagramProcessor(block.BlockServices{})
 	blk := domain.SieveBlock{ID: "di-0001", Kind: "diagram", Attrs: map[string]interface{}{"source": ""}}
-	if ctx := p.BuildContext(blk, block.DocView{}, map[string]bool{}); !ctx.IsEmpty() {
+	if ctx := p.BuildContext(blk, block.NewDocView("", nil, newTestRegistry()), map[string]bool{}); !ctx.IsEmpty() {
 		t.Errorf("BuildContext must return empty for empty source; got %q", ctx)
 	}
 }
@@ -436,7 +436,6 @@ func TestDiagramProcessor_UpdateTextNoBlockIsMalformedAndAnEmptyBatchIsANoOp(t *
 // block in two (the #52 defect diagram_roundtrip_test.go pins for ordinary
 // content).
 func TestDiagramProcessor_UpdateTextReplacementContainingAFenceRoundTrips(t *testing.T) {
-	registerDiagram(t)
 	p := NewDiagramProcessor(block.BlockServices{})
 	const source = "flowchart TD\n  a[recieve] --> b\n"
 	const fencedReplacement = "a label\n```\nnode[x]\n```\nend"
@@ -453,7 +452,7 @@ func TestDiagramProcessor_UpdateTextReplacementContainingAFenceRoundTrips(t *tes
 		t.Fatalf("the edit itself did not land: %q", updated)
 	}
 
-	codec := block.NewDocumentCodec(block.GlobalRegistry())
+	codec := block.NewDocumentCodec(diagramRegistry())
 	md, err := codec.Serialize([]domain.SieveBlock{blk})
 	if err != nil {
 		t.Fatalf("serialize: %v", err)

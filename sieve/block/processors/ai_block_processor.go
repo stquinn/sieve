@@ -11,13 +11,18 @@ import (
 
 // AIBlockProcessor implements BlockProcessor for the "ai-block" kind.
 type AIBlockProcessor struct {
-	svc                      block.BlockServices
+	svc block.BlockServices
+	// registry is the processors of the library, by which the exchange's
+	// elements are read and copied.
+	registry                 *block.Registry
 	block.FencedSerializer   // one shared YAML serialization — free
 	block.FencedDeserializer // its mirror — recognise+parse the fenced form
 }
 
-func NewAIBlockProcessor(svc block.BlockServices) *AIBlockProcessor {
-	return &AIBlockProcessor{svc: svc, FencedDeserializer: block.FencedDeserializer{Kind: block.KindAIBlock}}
+// NewAIBlockProcessor makes the ai-block processor over svc, reading each element
+// of an exchange through its kind's processor in registry.
+func NewAIBlockProcessor(svc block.BlockServices, registry *block.Registry) *AIBlockProcessor {
+	return &AIBlockProcessor{svc: svc, registry: registry, FencedDeserializer: block.FencedDeserializer{Kind: block.KindAIBlock}}
 }
 
 func (p *AIBlockProcessor) Kind() string { return p.FencedDeserializer.Kind }
@@ -79,8 +84,9 @@ func (p *AIBlockProcessor) IsSupportedContent(entries []block.ContentEntry) bloc
 // so the pasted one is dropped rather than duplicated into the document.
 func (p *AIBlockProcessor) Transform(entries []block.ContentEntry, uuid, blockID string, action block.Action) map[string]interface{} {
 	for _, e := range entries {
-		if e.IsSieveType(p) {
-			return e.AsAttrsForNewBlock(p, uuid)
+		if attrs := e.AsAttrsForNewBlock(p); attrs != nil {
+			p.registry.CopyChildrenOf(e, p, attrs, uuid)
+			return attrs
 		}
 		if attrs := p.attrsFromFence(e, uuid); attrs != nil {
 			return attrs
@@ -98,8 +104,7 @@ func (p *AIBlockProcessor) Transform(entries []block.ContentEntry, uuid, blockID
 // Deserialize lifts off the attrs for us: an alias is a name inside ONE
 // document, given by a deliberate act, and a copy inherits neither the name nor
 // the act. Every element is built as a copy of itself
-// (block.Registry.CopyChildren), copied out of e's SourceContainer, or out of
-// uuid when e does not say.
+// (block.Registry.CopyChildrenOf).
 func (p *AIBlockProcessor) attrsFromFence(e block.ContentEntry, uuid string) map[string]interface{} {
 	span := strings.TrimSpace(e.Content)
 	if !p.WrapsAnyShape(span) {
@@ -109,13 +114,9 @@ func (p *AIBlockProcessor) attrsFromFence(e block.ContentEntry, uuid string) map
 	if err != nil || len(blocks) == 0 {
 		return nil
 	}
-	source, stamped := e.SourceContainer()
-	if !stamped {
-		source = uuid
-	}
-	block.GlobalRegistry().CopyChildren(p.Children(&blocks[0]), source, uuid)
 	attrs := blocks[0].Attrs
 	delete(attrs, "id")
+	p.registry.CopyChildrenOf(e, p, attrs, uuid)
 	return attrs
 }
 
@@ -182,7 +183,7 @@ func (p *AIBlockProcessor) proseElements(spans ...string) domain.Elements {
 // through the same per-kind AI seam the question body renders through — so an
 // answer composed of any kind reads to a model the way that kind reads.
 func (p *AIBlockProcessor) answerText(blk domain.SieveBlock, doc block.ContainerView) string {
-	return strings.TrimSpace(block.MergeContexts(block.GlobalRegistry().ElementContexts(p.answerElements(blk), doc)).Content)
+	return strings.TrimSpace(block.MergeContexts(p.registry.ElementContexts(p.answerElements(blk), doc)).Content)
 }
 
 // aiBlockLabel is the in-flight status label for an ai-block job.
@@ -210,7 +211,7 @@ func (p *AIBlockProcessor) aiBlockLabel(blk *domain.SieveBlock) string {
 func (p *AIBlockProcessor) qaHeader(blk domain.SieveBlock, doc block.ContainerView) string {
 	q := p.foldQuestion(blk, doc)
 	t, _ := blk.Attrs["type"].(string)
-	named := q.targets.shown(doc)
+	named := q.targets.shown(doc, p.registry)
 
 	var sb strings.Builder
 	if t == "EXPLAIN" {
@@ -246,7 +247,7 @@ func (p *AIBlockProcessor) localFocus(t questionTargets, doc block.ContainerView
 		}
 	}
 	var focus []block.Tag
-	for _, tag := range block.MergeContexts(block.GlobalRegistry().ElementContexts(local, doc)).Tags {
+	for _, tag := range block.MergeContexts(p.registry.ElementContexts(local, doc)).Tags {
 		if tag.Label == block.FocusTag {
 			focus = append(focus, tag)
 		}
@@ -386,17 +387,18 @@ func (t questionTargets) names() string {
 }
 
 // shown returns the targets worth naming: those the TARGET slot has something
-// to show for. A local target whose block renders as a context that says nothing
+// to show for, each read through its kind's processor in registry. A local
+// target whose block renders as a context that says nothing
 // (an empty paragraph) or that no longer exists is left out, by the same rule
 // block.ContextSeries applies to its entries. A target elsewhere and the whole
 // document are always kept, as is a local ai-block, which always has a question.
 // Order is preserved.
-func (t questionTargets) shown(doc block.ContainerView) questionTargets {
+func (t questionTargets) shown(doc block.ContainerView, registry *block.Registry) questionTargets {
 	out := questionTargets{own: t.own}
 	for _, el := range t.els {
 		token, local := t.localToken(el)
 		if local && token != block.WholeDocumentRef &&
-			!block.BuildContextForID(token, doc, map[string]bool{}, nil).Speaks() {
+			!registry.BuildContextForID(token, doc, map[string]bool{}, nil).Speaks() {
 			continue
 		}
 		out.els = append(out.els, el)
@@ -408,7 +410,7 @@ func (t questionTargets) shown(doc block.ContainerView) questionTargets {
 // trailer is dropped with it — it belongs to the block it was extracted from,
 // not to the question asking about that block.
 func (p *AIBlockProcessor) questionText(body []*domain.SieveBlock, doc block.ContainerView) string {
-	return block.MergeContexts(block.GlobalRegistry().ElementContexts(body, doc)).Content
+	return block.MergeContexts(p.registry.ElementContexts(body, doc)).Content
 }
 
 // BuildContext returns a Q&A summary for when this block appears in another block's
@@ -531,9 +533,9 @@ func (p *AIBlockProcessor) buildTargets(w chainWalk, doc block.ContainerView) st
 	// specific-block target ignores the filter (returned as-is).
 	noSelfKind := func(b domain.SieveBlock) bool { return b.Kind != p.Kind() }
 	for _, id := range w.local {
-		ctxs = append(ctxs, block.BuildContextForID(id, doc, map[string]bool{}, noSelfKind))
+		ctxs = append(ctxs, p.registry.BuildContextForID(id, doc, map[string]bool{}, noSelfKind))
 	}
-	ctxs = append(ctxs, block.GlobalRegistry().ElementContexts(w.foreign, doc)...)
+	ctxs = append(ctxs, p.registry.ElementContexts(w.foreign, doc)...)
 	return ctxs.Blocks()
 }
 
@@ -614,7 +616,7 @@ func (p *AIBlockProcessor) assemble(blk *domain.SieveBlock, doc block.ContainerV
 		// keep prior answers verbatim. A settled batch is one turn.
 		var turn []block.AIContext
 		for _, member := range doc.Batch(id) {
-			turn = append(turn, block.BuildContextForID(member, doc, seen, nil))
+			turn = append(turn, p.registry.BuildContextForID(member, doc, seen, nil))
 		}
 		e.thread = append(e.thread, block.MergeContexts(turn))
 	}
@@ -714,7 +716,7 @@ func (p *AIBlockProcessor) settle(result any, b *domain.SieveBlock) {
 // the exchange is titled by its answer's position instead.
 func (p *AIBlockProcessor) MarkdownRepresentation(blk domain.SieveBlock, uuid string) string {
 	status, _ := blk.Attrs["status"].(string)
-	doc := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: uuid}}
+	doc := block.NewDocView(uuid, nil, p.registry)
 	answer := p.elementsMarkdown(p.answerElements(blk), uuid)
 	if status != block.BlockStatusComplete || answer == "" {
 		return ""
@@ -742,7 +744,7 @@ func (p *AIBlockProcessor) elementsMarkdown(els []*domain.SieveBlock, uuid strin
 	for i, el := range els {
 		blocks[i] = *el
 	}
-	return block.GlobalRegistry().Markdown(uuid, blocks, nil, nil)
+	return p.registry.Markdown(uuid, blocks, nil, nil)
 }
 
 // embedAttachments renders each attached document as one markdown link, in list

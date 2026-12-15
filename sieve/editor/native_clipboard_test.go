@@ -256,8 +256,9 @@ func TestHandleNativeClipboard_UnopenedDocumentIsNothing(t *testing.T) {
 // file's journey is the production one) plus an image kind for the other branch.
 func newClipboardEditor(t *testing.T) (*EditorService, string) {
 	t.Helper()
-	es, uuid := newDropEditor(t)
-	block.RegisterProcessor(newFakeImageKind())
+	reg := newTestRegistry()
+	es, uuid := newDropEditor(t, reg)
+	reg.Register(newFakeImageKind())
 	return es, uuid
 }
 
@@ -340,8 +341,9 @@ func TestDraftPaste(t *testing.T) {
 // uses.
 func newDraftPasteEditor(t *testing.T) (*EditorService, string) {
 	t.Helper()
-	es, uuid := newDropEditor(t)
-	block.RegisterProcessor(processors.NewSmartImageProcessor(es.services))
+	reg := newTestRegistry()
+	es, uuid := newDropEditor(t, reg)
+	reg.Register(processors.NewSmartImageProcessor(es.services))
 	return es, uuid
 }
 

@@ -865,7 +865,7 @@ func (r *NoteReplica) markDue() error {
 // (InkPageKind.MarkDue); a page nb does not hold is left alone. It reads nothing of r, so it may
 // run inside an Update.
 func (r *NoteReplica) markDueIn(nb *domain.Notebook, touched map[link.ID]bool) {
-	pages := NewInkPageKind()
+	pages := NewInkPageKind(r.owner.notebooks.registry)
 	for page := range touched {
 		nb.EditPage(page.String(), pages.MarkDue)
 	}

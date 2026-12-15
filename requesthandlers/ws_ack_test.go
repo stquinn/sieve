@@ -9,8 +9,6 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"sieve/sieve/block"
-	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
 	"sieve/sieve/protocol"
 )
@@ -371,7 +369,6 @@ func TestWS_TextReplaceAck_ReportsAppliedOrStale(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			block.RegisterProcessor(&processors.ProseProcessor{})
 			srv, sp, _, uuid := newWsTestServer(t)
 			seedBody(t, sp, uuid, "<!--s:"+spellProseBlockID+"-->\na helllo here\n<!--/s:"+spellProseBlockID+"-->")
 

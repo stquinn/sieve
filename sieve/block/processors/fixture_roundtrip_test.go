@@ -14,8 +14,8 @@ import (
 // anchor to an id-bearing prose block (delimiters stripped, the blk-4cea id
 // preserved so AI chains resolve), and (c) be a serialization fixpoint.
 func TestRoundTrip_LegacyAnchorUpgrade_AiBlockFixture(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
 	src, err := os.ReadFile("testdata/blockref_aiblock.md")
 	if err != nil {
@@ -23,11 +23,11 @@ func TestRoundTrip_LegacyAnchorUpgrade_AiBlockFixture(t *testing.T) {
 	}
 	original := string(src)
 
-	doc, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(original)
+	doc, err := block.NewDocumentCodec(reg).Deserialize(original)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	out1, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize(doc)
+	out1, err := block.NewDocumentCodec(reg).Serialize(doc)
 	if err != nil {
 		t.Fatalf("serialize: %v", err)
 	}
@@ -55,11 +55,11 @@ func TestRoundTrip_LegacyAnchorUpgrade_AiBlockFixture(t *testing.T) {
 	}
 
 	// Stability: parse -> serialize is a fixpoint after the first normalization.
-	doc2, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(out1)
+	doc2, err := block.NewDocumentCodec(reg).Deserialize(out1)
 	if err != nil {
 		t.Fatalf("reparse: %v", err)
 	}
-	out2, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize(doc2)
+	out2, err := block.NewDocumentCodec(reg).Serialize(doc2)
 	if err != nil {
 		t.Fatalf("reserialize: %v", err)
 	}

@@ -45,9 +45,10 @@ func notebookPage(id string, attrs map[string]interface{}) domain.SieveBlock {
 // registers it. Filing goes to a counting filer on a real engine.
 func newNotebookEditor(t *testing.T) (*EditorService, *fakeNotebooks, string, *countingFiler) {
 	t.Helper()
-	chats, notebooks, ds, st := newTestChats(t)
-	block.RegisterProcessor(notebook.NewInkPageKind())
-	es := newTestEditorOver(st, ds, chats, notebooks, 0)
+	reg := newTestRegistry()
+	chats, notebooks, ds, st := newTestChats(t, reg)
+	reg.Register(notebook.NewInkPageKind(reg))
+	es := newTestEditorOver(st, reg, ds, chats, notebooks, 0)
 	notebooks.SetChangeListener(es)
 	es.SetEngine(newTestEngine(t, map[string]int{"ai": 1}, 1, services.NewJobTracker()))
 	filer := &countingFiler{seen: map[string]int{}}
@@ -261,11 +262,11 @@ type fakeTranscription struct {
 	settled atomic.Int32
 }
 
-// transcribing registers a fakeTranscription as the ink-page kind, for one test.
-func transcribing(t *testing.T) *fakeTranscription {
+// transcribing registers in reg a fakeTranscription as the ink-page kind.
+func transcribing(t *testing.T, reg *block.Registry) *fakeTranscription {
 	t.Helper()
-	kind := &fakeTranscription{InkPageKind: notebook.NewInkPageKind()}
-	block.RegisterProcessor(kind)
+	kind := &fakeTranscription{InkPageKind: notebook.NewInkPageKind(reg)}
+	reg.Register(kind)
 	return kind
 }
 
@@ -328,7 +329,7 @@ func TestNotebookSession_APagesJobRunsOpenOrClosed(t *testing.T) {
 		t.Run(fmt.Sprint("open=", open), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				es, notebooks, uuid, _ := newNotebookEditor(t)
-				kind := transcribing(t)
+				kind := transcribing(t, es.registry)
 				hold := make(chan struct{})
 				kind.set(func(f *fakeTranscription) { f.hold = func(string) { <-hold } })
 				var mu sync.Mutex
@@ -387,7 +388,7 @@ func TestNotebookSession_APagesJobRunsOpenOrClosed(t *testing.T) {
 // However many ask for a page's job at once, it is claimed and run once.
 func TestNotebookSession_APagesJobIsClaimedOnce(t *testing.T) {
 	es, notebooks, uuid, _ := newNotebookEditor(t)
-	kind := transcribing(t)
+	kind := transcribing(t, es.registry)
 	hold := make(chan struct{})
 	kind.set(func(f *fakeTranscription) { f.hold = func(string) { <-hold } })
 	if err := es.Open(uuid); err != nil {
@@ -418,7 +419,7 @@ func TestNotebookSession_APagesJobIsClaimedOnce(t *testing.T) {
 // notebook does not hold are refused.
 func TestNotebookSession_APagesJobFailsSaysWhyAndRunsAgain(t *testing.T) {
 	es, notebooks, uuid, _ := newNotebookEditor(t)
-	kind := transcribing(t)
+	kind := transcribing(t, es.registry)
 	if err := es.Open(uuid); err != nil {
 		t.Fatal(err)
 	}
@@ -475,7 +476,7 @@ func TestNotebookSession_AStuckPageIsRecovered(t *testing.T) {
 	for _, how := range []string{"opened", "recovered closed"} {
 		t.Run(how, func(t *testing.T) {
 			es, notebooks, uuid, _ := newNotebookEditor(t)
-			kind := transcribing(t)
+			kind := transcribing(t, es.registry)
 			editNotebook(t, notebooks, uuid, func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 				pages[1].Attrs["status"] = block.BlockStatusDispatched
 				return pages
@@ -1200,9 +1201,8 @@ func TestChatSession_AsksWhileAnsweringGoAsOneRun(t *testing.T) {
 // Each session kind states what its container is; a session holding one block
 // holds text when its kind bears text or holds children, asked of the kind.
 func TestSessions_StateTheirTraits(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
 	readOnly := func(holds bool) domain.ContainerTraits {
 		return domain.ContainerTraits{HoldsText: holds, ReadOnly: true}
 	}
@@ -1213,9 +1213,9 @@ func TestSessions_StateTheirTraits(t *testing.T) {
 	}{
 		{"a document", documentSession{}, domain.ContainerTraits{HoldsText: true}},
 		{"a chat", chatSession{}, readOnly(true)},
-		{"a block of a text-bearing kind", &nodeSession{blk: domain.SieveBlock{Kind: block.KindProse}}, readOnly(true)},
-		{"a block of a parent kind", &nodeSession{blk: domain.SieveBlock{Kind: block.KindAIBlock}}, readOnly(true)},
-		{"a block of any other kind", &nodeSession{blk: domain.SieveBlock{Kind: "no-such-kind"}}, readOnly(false)},
+		{"a block of a text-bearing kind", &nodeSession{blk: domain.SieveBlock{Kind: block.KindProse}, registry: reg}, readOnly(true)},
+		{"a block of a parent kind", &nodeSession{blk: domain.SieveBlock{Kind: block.KindAIBlock}, registry: reg}, readOnly(true)},
+		{"a block of any other kind", &nodeSession{blk: domain.SieveBlock{Kind: "no-such-kind"}, registry: reg}, readOnly(false)},
 		{"a notebook", notebookSession{}, readOnly(true)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1483,7 +1483,7 @@ var datedHolders = []struct {
 		return uuid, el.ID
 	}},
 	{"in the answer of a document's ai-block", func(t *testing.T, es *EditorService, ds *services.DocumentService, _ *services.ChatService, el domain.SieveBlock) (string, string) {
-		block.RegisterProcessor(answeringHost{&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"}}})
+		es.registry.Register(answeringHost{&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"}}})
 		uuid := openNewDocument(t, es, ds)
 		host := domain.NewSieveBlock("mock-ask", "", map[string]interface{}{"status": block.BlockStatusComplete})
 		// Created COMPLETE, as the block at the top of a document is: a block created PENDING has its
@@ -1498,8 +1498,8 @@ var datedHolders = []struct {
 		closeWith(t, es, uuid, el)
 		return uuid, id
 	}},
-	{"in the answer of a chat's exchange", func(t *testing.T, _ *EditorService, _ *services.DocumentService, chats *services.ChatService, el domain.SieveBlock) (string, string) {
-		block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
+	{"in the answer of a chat's exchange", func(t *testing.T, es *EditorService, _ *services.DocumentService, chats *services.ChatService, el domain.SieveBlock) (string, string) {
+		es.registry.Register(processors.NewAIBlockProcessor(block.BlockServices{}, es.registry))
 		exchange := answeredExchange("Draw it.", "")
 		exchange.SetElements(block.AnswerAttr, domain.Elements{el})
 		c := newChat(t, chats)
@@ -1544,6 +1544,7 @@ func closeWith(t *testing.T, es *EditorService, uuid string, el domain.SieveBloc
 // top-level block that is it or holds it. A container closed when settings are saved is brought up
 // to date when it is next opened.
 func TestSessions_BringTheirJobsUpToDate(t *testing.T) {
+	reg := newTestRegistry()
 	open := func(t *testing.T, es *EditorService, _ *datedKind, uuid string) {
 		if err := es.Open(uuid); err != nil {
 			t.Fatalf("Open: %v", err)
@@ -1582,12 +1583,10 @@ func TestSessions_BringTheirJobsUpToDate(t *testing.T) {
 		} {
 			t.Run(holder.name+", "+tc.name, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
-					resetRegistry()
-					t.Cleanup(resetRegistry)
-					chats, notebooks, ds, fs := newTestChats(t)
-					es := newTestEditorOver(fs, ds, chats, notebooks, 0)
+					chats, notebooks, ds, fs := newTestChats(t, reg)
+					es := newTestEditorOver(fs, reg, ds, chats, notebooks, 0)
 					t.Cleanup(es.Stop)
-					k := registerDatedKind()
+					k := registerDatedKind(reg)
 					el := domain.NewSieveBlock("dated", "", map[string]interface{}{
 						"status": tc.status, "madeFor": tc.madeFor, "createdAt": time.Now().UTC().Format(time.RFC3339)})
 					uuid, holderID := holder.store(t, es, ds, chats, el)
@@ -1609,7 +1608,7 @@ func TestSessions_BringTheirJobsUpToDate(t *testing.T) {
 					if err != nil {
 						t.Fatalf("Blocks: %v", err)
 					}
-					blk, _ := block.GlobalRegistry().Find(blocks, el.ID)
+					blk, _ := reg.Find(blocks, el.ID)
 					if blk == nil {
 						t.Fatalf("the container holds no block %s", el.ID)
 					}
@@ -1637,14 +1636,13 @@ func TestSessions_BringTheirJobsUpToDate(t *testing.T) {
 // it is COMPLETE again, and its run is told to the client as the top-level block that is it or
 // holds it.
 func TestSessions_AFinishedBlockIsRunAgainWhereverItIsHeld(t *testing.T) {
+	reg := newTestRegistry()
 	for _, holder := range datedHolders {
 		t.Run(holder.name, func(t *testing.T) {
-			resetRegistry()
-			t.Cleanup(resetRegistry)
-			chats, notebooks, ds, fs := newTestChats(t)
-			es := newTestEditorOver(fs, ds, chats, notebooks, 0)
+			chats, notebooks, ds, fs := newTestChats(t, reg)
+			es := newTestEditorOver(fs, reg, ds, chats, notebooks, 0)
 			t.Cleanup(es.Stop)
-			k := registerDatedKind()
+			k := registerDatedKind(reg)
 			el := domain.NewSieveBlock("dated", "", map[string]interface{}{
 				"status": block.BlockStatusComplete, "madeFor": "one", "createdAt": time.Now().UTC().Format(time.RFC3339)})
 			uuid, holderID := holder.store(t, es, ds, chats, el)
@@ -1672,7 +1670,7 @@ func TestSessions_AFinishedBlockIsRunAgainWhereverItIsHeld(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Blocks: %v", err)
 			}
-			if blk, _ := block.GlobalRegistry().Find(blocks, el.ID); blk == nil || blk.Status() != block.BlockStatusComplete {
+			if blk, _ := reg.Find(blocks, el.ID); blk == nil || blk.Status() != block.BlockStatusComplete {
 				t.Errorf("the block after its run is %v, want COMPLETE", blk)
 			}
 			toldMu.Lock()

@@ -34,9 +34,9 @@ func (c *countingFiler) count(id string) int {
 // countingFiler substituted for the AI brain.
 func newGuardEditorService(t *testing.T) (*EditorService, *services.DocumentService, *countingFiler) {
 	t.Helper()
-	resetRegistry()
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	reg := newTestRegistry()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 	es.SetEngine(newTestEngine(t, map[string]int{"ai": 2}, 2, services.NewJobTracker()))
 
 	filer := &countingFiler{seen: map[string]int{}}

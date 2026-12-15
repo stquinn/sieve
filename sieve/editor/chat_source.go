@@ -16,12 +16,14 @@ import (
 // grain and at a leaf naming one of its exchanges or a file it keeps. A chat keeps
 // no version a reader can name, so a pinned address does not resolve.
 type ChatSource struct {
-	chats *services.ChatService
+	chats    *services.ChatService
+	registry *block.Registry
 }
 
-// NewChatSource builds the source over the chat service.
-func NewChatSource(chats *services.ChatService) *ChatSource {
-	return &ChatSource{chats: chats}
+// NewChatSource builds the source over the chat service, reading each exchange
+// through its kind's processor in registry.
+func NewChatSource(chats *services.ChatService, registry *block.Registry) *ChatSource {
+	return &ChatSource{chats: chats, registry: registry}
 }
 
 // Name identifies this source in Router diagnostics.
@@ -55,11 +57,11 @@ func (s *ChatSource) Resolve(addr domain.Address) (domain.NodeDescriptor, error)
 		return domain.NodeDescriptor{}, fmt.Errorf("%w: %s: a chat keeps no readable version", domain.ErrNodeNotFound, addr.String())
 	}
 	exchanges := chat.Exchanges()
-	leaves := block.NewContainerLeaves(addr, chat.Storable(), exchanges)
+	leaves := block.NewContainerLeaves(addr, chat.Storable(), exchanges, s.registry)
 	if !addr.IsContainer() {
 		return leaves.Resolve()
 	}
 	node := leaves.ContainerNode(chat)
-	node.Body = block.GlobalRegistry().Markdown(addr.Container, exchanges, nil, nil)
+	node.Body = s.registry.Markdown(addr.Container, exchanges, nil, nil)
 	return node, nil
 }

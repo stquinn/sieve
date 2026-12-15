@@ -880,7 +880,7 @@ func TestDiagramProcessor_MarkdownRepresentation_emptyTypeDefaultsMermaid(t *tes
 func TestDiagramProcessor_BuildContext_plantumlFence(t *testing.T) {
 	p := NewDiagramProcessor(block.BlockServices{})
 	blk := domain.SieveBlock{ID: "di-1", Attrs: map[string]interface{}{"source": "A -> B", "diagramType": "plantuml"}}
-	if got := p.BuildContext(blk, block.DocView{}, map[string]bool{}).String(); !strings.Contains(got, "```plantuml") {
+	if got := p.BuildContext(blk, block.NewDocView("", nil, newTestRegistry()), map[string]bool{}).String(); !strings.Contains(got, "```plantuml") {
 		t.Errorf("BuildContext must use the plantuml fence; got %q", got)
 	}
 }

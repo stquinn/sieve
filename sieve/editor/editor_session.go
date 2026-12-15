@@ -452,6 +452,8 @@ func (n notebookSession) reload(es *EditorService) error {
 type nodeSession struct {
 	mu  sync.Mutex
 	blk domain.SieveBlock
+	// registry is the processors of the library, through which blk is read.
+	registry *block.Registry
 }
 
 func (n *nodeSession) document() (*block.ShadowDocument, error) {
@@ -490,7 +492,7 @@ func (n *nodeSession) holder(id string) (domain.SieveBlock, bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	blk := n.blk
-	if !block.GlobalRegistry().Holds(blk, id) {
+	if !n.registry.Holds(blk, id) {
 		return domain.SieveBlock{}, false
 	}
 	return blk.Clone(), true
@@ -499,13 +501,13 @@ func (n *nodeSession) holder(id string) (domain.SieveBlock, bool) {
 func (n *nodeSession) textPlaces() []block.TextPlace {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return block.GlobalRegistry().TextPlaces([]domain.SieveBlock{n.blk})
+	return n.registry.TextPlaces([]domain.SieveBlock{n.blk})
 }
 
 func (n *nodeSession) traits() domain.ContainerTraits {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return domain.ContainerTraits{HoldsText: block.GlobalRegistry().KindHoldsText(n.blk.Kind), ReadOnly: true}
+	return domain.ContainerTraits{HoldsText: n.registry.KindHoldsText(n.blk.Kind), ReadOnly: true}
 }
 
 func (n *nodeSession) containerKind(*EditorService) string {

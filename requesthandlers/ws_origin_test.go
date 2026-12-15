@@ -4,9 +4,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"sieve/sieve/block"
-	"sieve/sieve/block/processors"
 )
 
 // The upgrade gate is DEFAULT-DENY. Both wires ride a loopback listener, and a
@@ -58,7 +55,6 @@ func TestWS_AllowOrigin(t *testing.T) {
 // The gate is wired into the upgrader, not merely defined: a refused origin never
 // becomes a socket. 403 is what gorilla answers a failed CheckOrigin with.
 func TestWS_ForeignOriginCannotUpgrade(t *testing.T) {
-	block.RegisterProcessor(&processors.ProseProcessor{})
 	srv, _, _, uuid := newWsTestServer(t)
 
 	wsURL := wsAddr(srv, "/api/ws/document/"+uuid)

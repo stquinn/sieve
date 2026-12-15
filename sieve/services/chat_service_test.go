@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"sieve/sieve/block"
-	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
 	"sieve/sieve/services"
 	"sieve/store"
@@ -29,7 +28,7 @@ func newTestChats(t *testing.T) (*services.ChatService, *filestore.FileStore) {
 // chatsOver is the chat service over st and the real codec.
 func chatsOver(t *testing.T, st *filestore.FileStore) *services.ChatService {
 	t.Helper()
-	chats, err := services.NewChatService(st, block.NewChatCodec(block.GlobalRegistry()))
+	chats, err := services.NewChatService(st, block.NewChatCodec(newTestRegistry()))
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
@@ -137,7 +136,7 @@ func TestChatService_SaveRefusesAnExchangeThatIsNotAnAIBlock(t *testing.T) {
 
 func TestChatService_LoadNamesOnlyChats(t *testing.T) {
 	chats, st := newTestChats(t)
-	documents, err := services.NewDocumentService(st, block.NewDocumentCodec(block.GlobalRegistry()))
+	documents, err := services.NewDocumentService(st, block.NewDocumentCodec(newTestRegistry()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,10 +289,6 @@ func TestChatService_DescribeAndRenameWriteTheMetaAlone(t *testing.T) {
 }
 
 func TestChatService_Search(t *testing.T) {
-	for _, p := range []block.BlockProcessor{processors.NewAIBlockProcessor(block.BlockServices{}), &processors.ProseProcessor{}} {
-		block.RegisterProcessor(p)
-		t.Cleanup(func() { block.UnregisterProcessor(p.Kind()) })
-	}
 	chats, _ := newTestChats(t)
 	var exchanges []string
 	var uuids []string
@@ -378,11 +373,7 @@ func (d *decodeCounter) Decode(body []byte) ([]domain.SieveBlock, error) {
 // the search asks for content and has terms. A chat with no title opens its
 // body for the opening words it is named by.
 func TestChatService_SearchOpensABodyOnlyForContent(t *testing.T) {
-	for _, p := range []block.BlockProcessor{processors.NewAIBlockProcessor(block.BlockServices{}), &processors.ProseProcessor{}} {
-		block.RegisterProcessor(p)
-		t.Cleanup(func() { block.UnregisterProcessor(p.Kind()) })
-	}
-	format := &decodeCounter{ChatFormat: block.NewChatCodec(block.GlobalRegistry())}
+	format := &decodeCounter{ChatFormat: block.NewChatCodec(newTestRegistry())}
 	chats, err := services.NewChatService(newTestStore(t), format)
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)

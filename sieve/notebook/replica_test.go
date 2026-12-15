@@ -408,7 +408,7 @@ func TestReplica_ADamagedLogIsRewoundToItsLastGoodRecordAndRefilled(t *testing.T
 				}
 				rig.expectAside(rig.expectHeld(records), aside)
 				rig.expectPageLogs(rig.notebook(), records)
-				if p1 := rig.pageAttrs(page(1)); p1[AttrTranscriptKey] != "k1" || len(NewInkPageKind().Children(&domain.SieveBlock{Attrs: p1})) != 1 {
+				if p1 := rig.pageAttrs(page(1)); p1[AttrTranscriptKey] != "k1" || len(newTestPageKind().Children(&domain.SieveBlock{Attrs: p1})) != 1 {
 					t.Errorf("a rewind that keeps page 1 lost its transcript: %v", p1)
 				}
 			})
@@ -989,7 +989,7 @@ func (rig *replicaRig) expectPageLogs(c *domain.Notebook, records []link.Record)
 		rig.t.Fatal(err)
 	}
 	for _, e := range entries {
-		if _, isLog := NewInkPageKind().LogOf(e.Name()); isLog && !logs[e.Name()] {
+		if _, isLog := newTestPageKind().LogOf(e.Name()); isLog && !logs[e.Name()] {
 			rig.t.Errorf("%s is the log of no page present", e.Name())
 		}
 	}
@@ -1006,7 +1006,7 @@ func (rig *replicaRig) pageLogsWritten(c *domain.Notebook) []string {
 	}
 	var written []string
 	for _, e := range entries {
-		if _, isLog := NewInkPageKind().LogOf(e.Name()); !isLog {
+		if _, isLog := newTestPageKind().LogOf(e.Name()); !isLog {
 			continue
 		}
 		path := filepath.Join(rig.dir(c), e.Name())
@@ -1129,7 +1129,7 @@ func TestReplica_ASaveIsOneWriteOfTheNotebook(t *testing.T) {
 				t.Errorf("told %q, want %q", got, tc.told)
 			}
 			var pages []string
-			kind := NewInkPageKind()
+			kind := newTestPageKind()
 			for _, pg := range rig.notebook().Pages() {
 				pages = append(pages, fmt.Sprint(pg.ID, " status=", kind.Status(&pg), " name=", pg.StringAttr("name")))
 			}
@@ -1204,7 +1204,7 @@ func TestReplica_MarksWrittenPagesDueAndKeepsWhatWasDerived(t *testing.T) {
 
 		appendRecord(all[5])
 		p1, p2 := rig.pageAttrs(page(1)), rig.pageAttrs(page(2))
-		if p1[AttrTranscriptKey] != "k1" || p1[AttrPageImage] != "sieve://x/page.png" || p1[AttrPageDrawing] != "sieve://x/drawing.svg" || len(NewInkPageKind().Children(&domain.SieveBlock{Attrs: p1})) != 1 {
+		if p1[AttrTranscriptKey] != "k1" || p1[AttrPageImage] != "sieve://x/page.png" || p1[AttrPageDrawing] != "sieve://x/drawing.svg" || len(newTestPageKind().Children(&domain.SieveBlock{Attrs: p1})) != 1 {
 			t.Errorf("a save lost page 1's derived attrs: %v", p1)
 		}
 		if _, has := p2["status"]; has || p2["error"] != nil {

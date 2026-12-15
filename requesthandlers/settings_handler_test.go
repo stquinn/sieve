@@ -591,9 +591,8 @@ func TestSettingsSaveRoutes_BringOpenJobsUpToDate(t *testing.T) {
 			h, _ := newTestSettingsHandler(t)
 			sp := h.ServiceProvider
 			reader := settingsReader{FencedDeserializer: block.FencedDeserializer{Kind: "settings-reader"}, state: sp.State}
-			block.RegisterProcessor(reader)
-			t.Cleanup(func() { block.UnregisterProcessor(reader.Kind()) })
 			rig := newContainerRig(t, sp.Store, time.Hour, nil)
+			rig.registry.Register(reader)
 			sp.Editor = rig.es
 			doc, err := rig.ds.Save(newBuffer(t, rig.ds))
 			if err != nil {
@@ -619,7 +618,7 @@ func TestSettingsSaveRoutes_BringOpenJobsUpToDate(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Blocks: %v", err)
 			}
-			if blk, _ := block.GlobalRegistry().Find(blocks, id); blk == nil || blk.StringAttr("madeFor") != after {
+			if blk, _ := rig.registry.Find(blocks, id); blk == nil || blk.StringAttr("madeFor") != after {
 				t.Errorf("the block holds %v, want it made for %q", blk, after)
 			}
 		})
@@ -804,17 +803,18 @@ func newInkServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 	t.Helper()
 	h, _ := newTestSettingsHandler(t)
 	sp := h.ServiceProvider
-	block.RegisterProcessor(notebook.NewInkPageKind())
+	sp.Registry = newTestRegistry()
+	sp.Registry.Register(notebook.NewInkPageKind(sp.Registry))
 	var err error
-	sp.Notebooks = notebooksOver(t, sp.Store, sp.State, holdingRadio{})
-	if sp.Documents, err = services.NewDocumentService(sp.Store, block.NewDocumentCodec(block.GlobalRegistry())); err != nil {
+	sp.Notebooks = notebooksOver(t, sp.Store, sp.Registry, sp.State, holdingRadio{})
+	if sp.Documents, err = services.NewDocumentService(sp.Store, block.NewDocumentCodec(sp.Registry)); err != nil {
 		t.Fatal(err)
 	}
-	if sp.Chats, err = services.NewChatService(sp.Store, block.NewChatCodec(block.GlobalRegistry())); err != nil {
+	if sp.Chats, err = services.NewChatService(sp.Store, block.NewChatCodec(sp.Registry)); err != nil {
 		t.Fatal(err)
 	}
 	sp.Containers = services.NewContainers(sp.Store, map[string]services.ContainerService{store.TypeDocument: sp.Documents, store.TypeChat: sp.Chats, store.TypeNotebook: sp.Notebooks})
-	sp.Editor = editor.NewEditorService(sp.Documents, sp.State, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	sp.Editor = editor.NewEditorService(sp.Documents, sp.State, sp.Registry, 0)
 	sp.Editor.SetChats(sp.Chats)
 	sp.Editor.SetNotebooks(sp.Notebooks)
 	sp.Editor.SetContainers(sp.Containers)

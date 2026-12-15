@@ -71,7 +71,7 @@ func (n *Notebooks) Resolve(addr domain.Address) (domain.NodeDescriptor, error) 
 		return domain.NodeDescriptor{}, fmt.Errorf("%w: %s: a notebook keeps no readable version", domain.ErrNodeNotFound, addr.String())
 	}
 	pages := nb.Pages()
-	leaves := block.NewContainerLeaves(addr, nb.Storable(), pages)
+	leaves := block.NewContainerLeaves(addr, nb.Storable(), pages, n.svc.registry)
 	if !addr.IsContainer() {
 		node, err := leaves.Resolve()
 		if err != nil {
@@ -84,7 +84,7 @@ func (n *Notebooks) Resolve(addr domain.Address) (domain.NodeDescriptor, error) 
 		return node, nil
 	}
 	node := leaves.ContainerNode(nb)
-	node.Body = block.GlobalRegistry().Markdown(nb.UUID(), pages, nil, nil)
+	node.Body = n.svc.registry.Markdown(nb.UUID(), pages, nil, nil)
 	return node, nil
 }
 
@@ -93,7 +93,7 @@ func (n *Notebooks) Resolve(addr domain.Address) (domain.NodeDescriptor, error) 
 // stored nowhere.
 func (n *Notebooks) pageSummary(nb *domain.Notebook, page domain.SieveBlock) string {
 	origin, _ := nb.PageOrigin(page.ID)
-	if state := NewInkPageKind().TranscriptState(&page); state != "" {
+	if state := NewInkPageKind(n.svc.registry).TranscriptState(&page); state != "" {
 		return origin + " " + state
 	}
 	return origin
@@ -157,5 +157,5 @@ func (s *notebookService) searchedPages(uuid string) (*domain.Notebook, []domain
 	if err != nil {
 		return nil, nil
 	}
-	return nb, block.GlobalRegistry().SearchTexts(nb.Pages())
+	return nb, s.registry.SearchTexts(nb.Pages())
 }

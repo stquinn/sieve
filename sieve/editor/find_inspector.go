@@ -170,7 +170,7 @@ func (f *FindInspector) replaceAll(uuid string, parameters map[string]any) {
 	var writable []block.TextBearing
 	for _, root := range roots {
 		if blk, ok := s.holder(root); ok {
-			writable = append(writable, block.GlobalRegistry().TextBearers([]domain.SieveBlock{blk})...)
+			writable = append(writable, f.documents.registry.TextBearers([]domain.SieveBlock{blk})...)
 		}
 	}
 	for _, bearer := range writable {

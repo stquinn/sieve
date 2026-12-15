@@ -20,14 +20,6 @@ func (p *fakeParentProc) Children(blk *domain.SieveBlock) []*domain.SieveBlock {
 	return append(blk.Elements(QuestionAttr), blk.Elements(AnswerAttr)...)
 }
 
-// registerParentKind installs the parent kind for one test and takes it back out
-// again — the registry is package-global.
-func registerParentKind(t *testing.T, kind string) {
-	t.Helper()
-	RegisterProcessor(newFakeParentProc(kind))
-	t.Cleanup(func() { UnregisterProcessor(kind) })
-}
-
 const (
 	elemDocUUID     = "0197b1f4-1111-7000-8000-00000000aaaa"
 	elemOtherUUID   = "0197b1f4-2222-7000-8000-00000000bbbb"
@@ -51,7 +43,7 @@ func parentBlock(kind string, elements ...interface{}) domain.SieveBlock {
 // A parent's outgoing edges are the LOCAL, BLOCK-GRAIN reference elements its
 // payload holds: kind plus address facts decide, and nothing else does.
 func TestOutgoingRefs_HarvestsLocalBlockGrainElements(t *testing.T) {
-	registerParentKind(t, "fk-parent")
+	reg := newTestRegistry(newFakeParentProc("fk-parent"))
 
 	b := parentBlock("fk-parent",
 		element("reference", map[string]interface{}{"uri": "sieve://" + elemDocUUID + "/" + elemTargetBlock}),
@@ -59,7 +51,7 @@ func TestOutgoingRefs_HarvestsLocalBlockGrainElements(t *testing.T) {
 		element("reference", map[string]interface{}{"uri": "sieve://" + elemDocUUID + "/" + elemSecondBlock}),
 	)
 
-	got := GlobalRegistry().outgoingRefs(b, elemDocUUID)
+	got := reg.outgoingRefs(b, elemDocUUID)
 	if want := elemTargetBlock + "," + elemSecondBlock; strings.Join(got, ",") != want {
 		t.Fatalf("outgoingRefs = %v, want %q in element order", got, want)
 	}
@@ -68,7 +60,7 @@ func TestOutgoingRefs_HarvestsLocalBlockGrainElements(t *testing.T) {
 // A reference held by a child of the block, or deeper, is an edge of the
 // top-level block as one it holds directly is.
 func TestOutgoingRefs_HarvestsAReferenceAtAnyDepth(t *testing.T) {
-	registerParentKind(t, "fk-parent")
+	reg := newTestRegistry(newFakeParentProc("fk-parent"))
 
 	b := parentBlock("fk-parent",
 		element("fk-parent", map[string]interface{}{QuestionAttr: []interface{}{
@@ -77,7 +69,7 @@ func TestOutgoingRefs_HarvestsAReferenceAtAnyDepth(t *testing.T) {
 		element("reference", map[string]interface{}{"uri": "sieve://" + elemDocUUID + "/" + elemSecondBlock}),
 	)
 
-	got := GlobalRegistry().outgoingRefs(b, elemDocUUID)
+	got := reg.outgoingRefs(b, elemDocUUID)
 	if want := elemTargetBlock + "," + elemSecondBlock; strings.Join(got, ",") != want {
 		t.Fatalf("outgoingRefs = %v, want %q in walk order", got, want)
 	}
@@ -87,7 +79,7 @@ func TestOutgoingRefs_HarvestsAReferenceAtAnyDepth(t *testing.T) {
 // leaf somewhere else, a frozen snapshot, a non-reference element, and an
 // address that is not one.
 func TestOutgoingRefs_RejectsEverythingButALocalLeaf(t *testing.T) {
-	registerParentKind(t, "fk-parent")
+	reg := newTestRegistry(newFakeParentProc("fk-parent"))
 
 	cases := []struct {
 		name string
@@ -103,7 +95,7 @@ func TestOutgoingRefs_RejectsEverythingButALocalLeaf(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := GlobalRegistry().outgoingRefs(parentBlock("fk-parent", tc.el), elemDocUUID); len(got) != 0 {
+			if got := reg.outgoingRefs(parentBlock("fk-parent", tc.el), elemDocUUID); len(got) != 0 {
 				t.Fatalf("outgoingRefs = %v, want none — %s is not a local block edge", got, tc.name)
 			}
 		})
@@ -113,7 +105,7 @@ func TestOutgoingRefs_RejectsEverythingButALocalLeaf(t *testing.T) {
 // A block whose kind holds no elements answers exactly what its `ref` attr says,
 // so GC behaviour for every other kind is untouched.
 func TestOutgoingRefs_NonParentKindReadsOnlyTheRefAttr(t *testing.T) {
-	registerParentKind(t, "fk-parent")
+	reg := newTestRegistry(newFakeParentProc("fk-parent"))
 
 	b := domain.SieveBlock{ID: "co-1", Kind: "code", Attrs: map[string]interface{}{
 		"ref": "pr-a, pr-b",
@@ -122,7 +114,7 @@ func TestOutgoingRefs_NonParentKindReadsOnlyTheRefAttr(t *testing.T) {
 		},
 	}}
 
-	if got := GlobalRegistry().outgoingRefs(b, elemDocUUID); strings.Join(got, ",") != "pr-a,pr-b" {
+	if got := reg.outgoingRefs(b, elemDocUUID); strings.Join(got, ",") != "pr-a,pr-b" {
 		t.Fatalf("outgoingRefs = %v, want the ref attr alone — code holds no elements", got)
 	}
 }
@@ -130,19 +122,19 @@ func TestOutgoingRefs_NonParentKindReadsOnlyTheRefAttr(t *testing.T) {
 // With no container to recognise a local address against, an element edge cannot
 // be classified, so none is claimed.
 func TestOutgoingRefs_NoContainerClaimsNoElementEdge(t *testing.T) {
-	registerParentKind(t, "fk-parent")
+	reg := newTestRegistry(newFakeParentProc("fk-parent"))
 
 	b := parentBlock("fk-parent",
 		element("reference", map[string]interface{}{"uri": "sieve://" + elemDocUUID + "/" + elemTargetBlock}),
 	)
-	if got := GlobalRegistry().outgoingRefs(b, ""); len(got) != 0 {
+	if got := reg.outgoingRefs(b, ""); len(got) != 0 {
 		t.Fatalf("outgoingRefs = %v, want none without a naming authority", got)
 	}
 }
 
 // The GC prunes element edges exactly as it prunes ref-attr ones.
 func TestGCRefs_PrunesDanglingElementEdges(t *testing.T) {
-	registerParentKind(t, "fk-parent")
+	reg := newTestRegistry(newFakeParentProc("fk-parent"))
 
 	b := parentBlock("fk-parent",
 		element("reference", map[string]interface{}{"uri": "sieve://" + elemDocUUID + "/" + elemTargetBlock}),
@@ -150,7 +142,7 @@ func TestGCRefs_PrunesDanglingElementEdges(t *testing.T) {
 		element("reference", map[string]interface{}{"uri": "sieve://" + elemDocUUID + "/" + elemTargetBlock}),
 	)
 
-	got := (&ShadowDocument{UUID: elemDocUUID}).gcRefs(b, map[string]bool{elemTargetBlock: true})
+	got := (&ShadowDocument{LiveBlocks: LiveBlocks{registry: reg}, UUID: elemDocUUID}).gcRefs(b, map[string]bool{elemTargetBlock: true})
 	if strings.Join(got, ",") != elemTargetBlock {
 		t.Fatalf("gcRefs = %v, want [%s] — dangling dropped, duplicate deduped", got, elemTargetBlock)
 	}
@@ -160,7 +152,7 @@ func TestGCRefs_PrunesDanglingElementEdges(t *testing.T) {
 // block's is. A block answers to its own handles alone; the document's index
 // holds every block's, at every depth.
 func TestCollectHandles_ElementIDsAreHandles(t *testing.T) {
-	registerParentKind(t, "fk-parent")
+	reg := newTestRegistry(newFakeParentProc("fk-parent"))
 
 	b := parentBlock("fk-parent",
 		element("prose", map[string]interface{}{"id": "element-prose", "content": "hi"}),
@@ -172,7 +164,7 @@ func TestCollectHandles_ElementIDsAreHandles(t *testing.T) {
 		t.Fatalf("AnswersTo = %v, want the block's own handles only", got)
 	}
 
-	sd := ShadowDocument{LiveBlocks: LiveBlocks{Blocks: []domain.SieveBlock{b}}}
+	sd := ShadowDocument{LiveBlocks: LiveBlocks{Blocks: []domain.SieveBlock{b}, registry: reg}}
 	handles := sd.collectHandles()
 	for _, id := range []string{"parent-1", "named", "element-prose", "element-ref"} {
 		if !handles[id] {
@@ -185,14 +177,14 @@ func TestCollectHandles_ElementIDsAreHandles(t *testing.T) {
 // never answer an element edge by writing a `ref` attr back onto a parent, which
 // would resurrect the form the question list replaced.
 func TestBlockIdentityMigrator_LeavesAParentsRefAttrAbsent(t *testing.T) {
-	registerParentKind(t, "fk-parent")
+	reg := newTestRegistry(newFakeParentProc("fk-parent"))
 
 	legacy := domain.SieveBlock{ID: "pr-a", Kind: KindProse, Attrs: map[string]interface{}{"id": "pr-a"}}
 	parent := parentBlock("fk-parent",
 		element("reference", map[string]interface{}{"uri": "sieve://" + elemDocUUID + "/pr-a"}),
 	)
 
-	out, _ := BlockIdentityMigrator{}.Migrate([]domain.SieveBlock{legacy, parent})
+	out, _ := NewBlockIdentityMigrator(reg, false).Migrate([]domain.SieveBlock{legacy, parent})
 
 	if _, present := out[1].Attrs["ref"]; present {
 		t.Fatalf("a parent grew a ref attr: %#v", out[1].Attrs["ref"])

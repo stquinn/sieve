@@ -87,16 +87,14 @@ func composerBlock(t *testing.T, name string) domain.SieveBlock {
 	return domain.SieveBlock{
 		ID:    "ai-1",
 		Kind:  "ai-block",
-		Attrs: (&AIBlockProcessor{}).InitAttrs("ai-1", c.Attrs),
+		Attrs: NewAIBlockProcessor(block.BlockServices{}, newTestRegistry()).InitAttrs("ai-1", c.Attrs),
 	}
 }
 
 func TestComposerWire_AsksAboutABlockOfThisDocument(t *testing.T) {
-	resetRegistry()
-	t.Cleanup(resetRegistry)
 
-	q := (&AIBlockProcessor{}).foldQuestion(
-		composerBlock(t, "asks about a block of this document"), block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: foldDocUUID}})
+	q := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry()).foldQuestion(
+		composerBlock(t, "asks about a block of this document"), block.NewDocView(foldDocUUID, nil, newTestRegistry()))
 
 	if got := q.targets.names(); got != foldSelfLeaf {
 		t.Errorf("target = %q, want the block the composer named", got)
@@ -110,11 +108,9 @@ func TestComposerWire_AsksAboutABlockOfThisDocument(t *testing.T) {
 }
 
 func TestComposerWire_AsksAboutTheWholeDocumentWithAnAttachment(t *testing.T) {
-	resetRegistry()
-	t.Cleanup(resetRegistry)
 
-	q := (&AIBlockProcessor{}).foldQuestion(
-		composerBlock(t, "asks about the whole document with an attachment"), block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: foldDocUUID}})
+	q := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry()).foldQuestion(
+		composerBlock(t, "asks about the whole document with an attachment"), block.NewDocView(foldDocUUID, nil, newTestRegistry()))
 
 	if got := q.targets.names(); got != foldSelf {
 		t.Errorf("target = %q, want the whole-document address", got)
@@ -126,11 +122,9 @@ func TestComposerWire_AsksAboutTheWholeDocumentWithAnAttachment(t *testing.T) {
 
 // An Explain sends its target and no text at all.
 func TestComposerWire_ExplainCarriesNoProse(t *testing.T) {
-	resetRegistry()
-	t.Cleanup(resetRegistry)
 
 	blk := composerBlock(t, "explain carries no prose")
-	header := (&AIBlockProcessor{}).qaHeader(blk, foldDoc())
+	header := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry()).qaHeader(blk, foldDoc())
 	if header != "EXPLAIN NODE: "+foldSelfLeaf {
 		t.Errorf("header = %q", header)
 	}
@@ -144,7 +138,7 @@ func TestComposerWire_IdlessElementsAreIdentifiedAtCreate(t *testing.T) {
 	if !ok {
 		t.Fatal("the shared composer fixture names no id-less case")
 	}
-	attrs := (&AIBlockProcessor{}).InitAttrs("ai-1", c.Attrs)
+	attrs := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry()).InitAttrs("ai-1", c.Attrs)
 
 	stored, _ := attrs[block.QuestionAttr].([]interface{})
 	if len(stored) != 1 {

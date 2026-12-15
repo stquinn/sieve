@@ -38,9 +38,9 @@ func foldReference(uri, rel, title string) domain.SieveBlock {
 // block, foldLeafID, that foldTarget names. A target that is not in the document
 // is not named by a question's header.
 func foldDoc() block.DocView {
-	return block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: foldDocUUID}, Blocks: []domain.SieveBlock{
+	return block.NewDocView(foldDocUUID, []domain.SieveBlock{
 		{ID: foldLeafID, Kind: block.KindProse, Attrs: map[string]interface{}{"content": "leaf"}},
-	}}
+	}, newTestRegistry())
 }
 
 // foldTarget builds a reference element naming a block in THIS document — the
@@ -67,8 +67,8 @@ func foldAsk(els ...domain.SieveBlock) domain.SieveBlock {
 // in the rel:attach + self-container row — attaching the document you are
 // already in is expressible ONLY by declaring the role.
 func TestAIBlockFold_ReferenceRoleDecidesTheSlot(t *testing.T) {
-	p := &AIBlockProcessor{}
-	doc := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: foldDocUUID}}
+	p := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry())
+	doc := block.NewDocView(foldDocUUID, nil, newTestRegistry())
 
 	cases := []struct {
 		name string
@@ -136,16 +136,14 @@ func TestAIBlockFold_ReferenceRoleDecidesTheSlot(t *testing.T) {
 // there AS A REFERENCE: its address and cached title, with nothing fetched — the
 // model dereferences it through the MCP verb if it wants the content.
 func TestAIBlockFold_AForeignTargetRendersInPlace(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewReferenceProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry(NewReferenceProcessor(block.BlockServices{}, block.NewRegistry()))
 
-	p := NewAIBlockProcessor(block.BlockServices{})
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 	blk := foldAsk(
 		foldReference(foldOtherLeaf, block.RelTarget, "Auth Design"),
 		domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "what does this say?"}),
 	)
-	content, _, question := p.buildPrompt(&blk, block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: foldDocUUID}})
+	content, _, question := p.buildPrompt(&blk, block.NewDocView(foldDocUUID, nil, reg))
 
 	if !strings.Contains(content, "Reference: Auth Design") || !strings.Contains(content, foldOtherLeaf) {
 		t.Errorf("TARGET did not render the foreign target in place:\n%s", content)
@@ -164,13 +162,11 @@ func TestAIBlockFold_AForeignTargetRendersInPlace(t *testing.T) {
 // The reference the target names is not dereferenced at composition time: a
 // bare foreign target still renders, naming what it points at and nothing more.
 func TestAIBlockFold_AForeignTargetIsNeverFetched(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewReferenceProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry(NewReferenceProcessor(block.BlockServices{}, block.NewRegistry()))
 
-	p := NewAIBlockProcessor(block.BlockServices{})
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 	blk := foldAsk(foldReference(foldOther, block.RelTarget, ""))
-	content, _, _ := p.buildPrompt(&blk, block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: foldDocUUID}})
+	content, _, _ := p.buildPrompt(&blk, block.NewDocView(foldDocUUID, nil, reg))
 
 	if !strings.Contains(content, foldOther) {
 		t.Fatalf("a faceless foreign target vanished from the TARGET slot:\n%s", content)
@@ -180,11 +176,9 @@ func TestAIBlockFold_AForeignTargetIsNeverFetched(t *testing.T) {
 // The body is every non-reference element, whatever its kind, rendered through
 // the kind's own AI seam and concatenated — the fold owns no per-kind arm.
 func TestAIBlockFold_BodyRendersEveryKindThroughItsOwnSeam(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewCodeBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry(NewCodeBlockProcessor(block.BlockServices{}))
 
-	p := &AIBlockProcessor{}
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 	q := p.foldQuestion(foldAsk(
 		domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "why is this slow?"}),
 		domain.NewSieveBlock("code", "", map[string]interface{}{"source": "for {}", "language": "go"}),
@@ -195,7 +189,7 @@ func TestAIBlockFold_BodyRendersEveryKindThroughItsOwnSeam(t *testing.T) {
 		t.Fatalf("body holds %d elements, want 3", len(q.body))
 	}
 	want := "why is this slow?\n\n```go\nfor {}\n```\n\nbe brief"
-	if got := p.questionText(q.body, block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: foldDocUUID}}); got != want {
+	if got := p.questionText(q.body, block.NewDocView(foldDocUUID, nil, reg)); got != want {
 		t.Errorf("body text:\n got: %q\nwant: %q", got, want)
 	}
 }
@@ -203,10 +197,8 @@ func TestAIBlockFold_BodyRendersEveryKindThroughItsOwnSeam(t *testing.T) {
 // The three slots reach the three prompt shapes: the targets are the header, the
 // body is the question, the attachments are the manifest.
 func TestAIBlockFold_EachSlotReachesItsPromptShape(t *testing.T) {
-	resetRegistry()
-	t.Cleanup(resetRegistry)
 
-	p := &AIBlockProcessor{}
+	p := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry())
 	header := p.qaHeader(foldAsk(
 		foldReference(foldSelfLeaf, block.RelTarget, ""),
 		domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "compare these"}),
@@ -224,14 +216,12 @@ func TestAIBlockFold_EachSlotReachesItsPromptShape(t *testing.T) {
 // An ai-block with no question list at all is detached and asks about nothing —
 // the legacy attrs are not a fallback, they are not read.
 func TestAIBlockFold_AListlessBlockIsDetached(t *testing.T) {
-	resetRegistry()
-	t.Cleanup(resetRegistry)
 
-	p := &AIBlockProcessor{}
+	p := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry())
 	blk := domain.NewSieveBlock("ai-block", "0197b2aa-5555-7888-8999-aaaabbbbcccc", map[string]interface{}{
 		"type": "ASK", "ref": "doc", "question": "legacy text",
 	})
-	if header := p.qaHeader(blk, block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: foldDocUUID}}); header != "" {
+	if header := p.qaHeader(blk, block.NewDocView(foldDocUUID, nil, newTestRegistry())); header != "" {
 		t.Errorf("qaHeader = %q, want nothing: a question about nothing with no text", header)
 	}
 }

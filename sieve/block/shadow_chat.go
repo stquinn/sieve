@@ -36,11 +36,11 @@ type ShadowChat struct {
 }
 
 // NewShadowChat holds exchanges, in order, as the live state of the chat uuid,
-// migrated as every container's blocks are on load (DocumentMigrator). The
-// exchanges given are not written.
-func NewShadowChat(uuid string, exchanges []domain.SieveBlock) *ShadowChat {
-	migrated, changed := DocumentMigrator{}.Migrate(exchanges, uuid)
-	return &ShadowChat{LiveBlocks: LiveBlocks{Blocks: migrated}, UUID: uuid, migratedOnLoad: changed}
+// migrated as every container's blocks are on load (DocumentMigrator), each read
+// through its kind's processor in registry. The exchanges given are not written.
+func NewShadowChat(uuid string, exchanges []domain.SieveBlock, registry *Registry) *ShadowChat {
+	migrated, changed := NewDocumentMigrator(registry, false).Migrate(exchanges, uuid)
+	return &ShadowChat{LiveBlocks: LiveBlocks{Blocks: migrated, registry: registry}, UUID: uuid, migratedOnLoad: changed}
 }
 
 // MigratedOnLoad reports that the load-time migration changed the chat, which
@@ -138,7 +138,7 @@ func (s *ShadowChat) NextQueued() (string, bool) {
 func (s *ShadowChat) Batch(id string) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return NewChatView(s.UUID, s.Blocks).Batch(id)
+	return NewChatView(s.UUID, s.Blocks, s.registry).Batch(id)
 }
 
 // AdmitRetry reports why the job of block id may not be run again: id names an
@@ -172,7 +172,7 @@ func (s *ShadowChat) SnapshotForJob(blockID string) (domain.SieveBlock, Containe
 	if target == nil {
 		return domain.SieveBlock{}, nil, false
 	}
-	view := NewChatView(s.UUID, make([]domain.SieveBlock, len(s.Blocks)))
+	view := NewChatView(s.UUID, make([]domain.SieveBlock, len(s.Blocks)), s.registry)
 	for i := range s.Blocks {
 		view.Exchanges[i] = s.Blocks[i].Clone()
 	}
@@ -187,9 +187,10 @@ func (s *ShadowChat) WithSaveLock(fn func() error) error {
 	return fn()
 }
 
-// NewChatView is the view of the chat uuid holding exchanges, in order.
-func NewChatView(uuid string, exchanges []domain.SieveBlock) ChatView {
-	return ChatView{ContainerAddressing: ContainerAddressing{UUID: uuid}, Exchanges: exchanges}
+// NewChatView is the view of the chat uuid holding exchanges, in order, each read
+// through its kind's processor in registry.
+func NewChatView(uuid string, exchanges []domain.SieveBlock, registry *Registry) ChatView {
+	return ChatView{ContainerAddressing: ContainerAddressing{UUID: uuid}, Exchanges: exchanges, registry: registry}
 }
 
 // ChatView is an immutable snapshot of a chat, taken when a job is described:
@@ -198,6 +199,7 @@ func NewChatView(uuid string, exchanges []domain.SieveBlock) ChatView {
 type ChatView struct {
 	ContainerAddressing
 	Exchanges []domain.SieveBlock
+	registry  *Registry
 }
 
 // Block returns the block the chat holds under id: an exchange, or a block an
@@ -206,7 +208,7 @@ func (v ChatView) Block(id string) (domain.SieveBlock, bool) {
 	if id == "" {
 		return domain.SieveBlock{}, false
 	}
-	if found, _ := GlobalRegistry().Find(v.Exchanges, id); found != nil {
+	if found, _ := v.registry.Find(v.Exchanges, id); found != nil {
 		return *found, true
 	}
 	return domain.SieveBlock{}, false
@@ -270,7 +272,7 @@ func (v ChatView) Batch(id string) []string {
 func (v ChatView) Turn(id string, seen map[string]bool) AIContext {
 	var ctxs []AIContext
 	for _, member := range v.Batch(id) {
-		ctxs = append(ctxs, BuildContextForID(member, v, seen, nil))
+		ctxs = append(ctxs, v.registry.BuildContextForID(member, v, seen, nil))
 	}
 	return MergeContexts(ctxs)
 }

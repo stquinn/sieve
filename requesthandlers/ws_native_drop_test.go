@@ -21,12 +21,10 @@ import (
 // insert-block render-back — so this pins the ACK, which is what tells the
 // surface whether to consume the caret's empty-paragraph anchor.
 func TestWS_NativeDrop_ReadsTheFilesAndMakesBlocks(t *testing.T) {
-	block.RegisterProcessor(&processors.ProseProcessor{})
 	srv, sp, _, uuid := newWsTestServer(t)
-	block.RegisterProcessor(processors.NewReferenceProcessor(block.BlockServices{
+	sp.Registry.Register(processors.NewReferenceProcessor(block.BlockServices{
 		Documents: sp.Documents, Assets: services.NewAssetService(sp.Store, ""),
-	}))
-	t.Cleanup(func() { block.UnregisterProcessor("reference") })
+	}, sp.Registry))
 
 	dir := t.TempDir()
 	var paths []string
@@ -75,7 +73,6 @@ func (f *wsFakeDropBucket) TakeDrop(time.Duration) []string { return f.paths }
 // paragraph alone. It must not be an error frame: nothing failed — the bucket
 // simply held no file this machine has.
 func TestWS_NativeDrop_NothingReadableIsNothing(t *testing.T) {
-	block.RegisterProcessor(&processors.ProseProcessor{})
 	srv, sp, _, uuid := newWsTestServer(t)
 	sp.Editor.SetPendingDrops(&wsFakeDropBucket{paths: []string{filepath.Join(t.TempDir(), "gone.pdf")}})
 

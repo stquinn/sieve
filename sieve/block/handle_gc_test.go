@@ -13,7 +13,7 @@ func TestCollectHandles_IndexesEveryHandle(t *testing.T) {
 		{ID: "pr-b", Kind: KindProse},
 		{ID: "co-1", Kind: "code"},
 	}
-	sd := ShadowDocument{LiveBlocks: LiveBlocks{Blocks: doc}}
+	sd := ShadowDocument{LiveBlocks: LiveBlocks{Blocks: doc, registry: NewRegistry()}}
 	got := sd.collectHandles()
 	for _, h := range []string{"pr-a", "pr-x", "pr-b", "co-1"} {
 		if !got[h] {
@@ -25,7 +25,7 @@ func TestCollectHandles_IndexesEveryHandle(t *testing.T) {
 func TestGCRefs_DropsDangling(t *testing.T) {
 	b := domain.SieveBlock{ID: "co-self", Attrs: map[string]interface{}{"ref": "pr-a,pr-gone,co-1,pr-a"}}
 	resolvable := map[string]bool{"pr-a": true, "co-1": true}
-	got := (&ShadowDocument{}).gcRefs(b, resolvable)
+	got := (&ShadowDocument{LiveBlocks: LiveBlocks{registry: NewRegistry()}}).gcRefs(b, resolvable)
 	want := "pr-a,co-1" // dangling pr-gone stripped, duplicate pr-a deduped, order kept
 	if strings.Join(got, ",") != want {
 		t.Fatalf("gcRefs: want %q got %v", want, got)
@@ -48,11 +48,11 @@ func TestRefSemanticsUnchangedByAttachments(t *testing.T) {
 		},
 	}}
 
-	if got := GlobalRegistry().outgoingRefs(b, ""); strings.Join(got, ",") != "pr-a,blk-gone" {
+	if got := NewRegistry().outgoingRefs(b, ""); strings.Join(got, ",") != "pr-a,blk-gone" {
 		t.Fatalf("outgoingRefs saw something other than the local chain: %v", got)
 	}
 
-	kept := (&ShadowDocument{}).gcRefs(b, map[string]bool{"pr-a": true})
+	kept := (&ShadowDocument{LiveBlocks: LiveBlocks{registry: NewRegistry()}}).gcRefs(b, map[string]bool{"pr-a": true})
 	if strings.Join(kept, ",") != "pr-a" {
 		t.Fatalf("gcRefs = %v, want [pr-a] — no coordinate may enter the ref set", kept)
 	}

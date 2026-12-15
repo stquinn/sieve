@@ -69,14 +69,14 @@ func pinnedURI(uuid string, version int) string {
 	return domain.NewContainerAddress(uuid).String() + "?version=" + strconv.Itoa(version)
 }
 
-func newTestNotesSource(t *testing.T) (*NotesSource, *services.DocumentService) {
+func newTestNotesSource(t *testing.T, reg *block.Registry) (*NotesSource, *services.DocumentService) {
 	t.Helper()
-	ds, _ := newTestDocumentService(t)
-	return NewNotesSource(ds), ds
+	ds, _ := newTestDocumentService(t, reg)
+	return NewNotesSource(ds, reg), ds
 }
 
 func TestNotesSource_ResolvesALiveAddress(t *testing.T) {
-	src, ds := newTestNotesSource(t)
+	src, ds := newTestNotesSource(t, newTestRegistry())
 	note := seedFiledNote(t, ds, "Auth Design", "design", []string{"auth"},
 		"Token exchange and refresh rules.", "# Auth Design\n\nBearer tokens.")
 
@@ -111,7 +111,7 @@ func TestNotesSource_ResolvesALiveAddress(t *testing.T) {
 // THE point of a pin: it answers with the snapshot it names, not with whatever
 // the document says today.
 func TestNotesSource_PinnedAddressResolvesTheSnapshotNotLiveContent(t *testing.T) {
-	src, ds := newTestNotesSource(t)
+	src, ds := newTestNotesSource(t, newTestRegistry())
 	note := seedFiledNote(t, ds, "Auth Design", "design", []string{"auth"},
 		"Token exchange and refresh rules.", "Bearer tokens only.")
 	pinned := latestVersion(t, note)
@@ -150,7 +150,7 @@ func TestNotesSource_PinnedAddressResolvesTheSnapshotNotLiveContent(t *testing.T
 // is a normal state, and a pin outliving its snapshot is the ordinary way a
 // reference goes stale.
 func TestNotesSource_PinToAVersionThatWasNeverWrittenDangles(t *testing.T) {
-	src, ds := newTestNotesSource(t)
+	src, ds := newTestNotesSource(t, newTestRegistry())
 	note := seedFiledNote(t, ds, "Auth Design", "design", nil, "", "Bearer tokens only.")
 
 	beyond := latestVersion(t, note) + 99
@@ -162,7 +162,7 @@ func TestNotesSource_PinToAVersionThatWasNeverWrittenDangles(t *testing.T) {
 // A deleted target is dangling — a typed error the caller can render as a stale
 // chip, never a panic.
 func TestNotesSource_DeletedAddressDangles(t *testing.T) {
-	src, ds := newTestNotesSource(t)
+	src, ds := newTestNotesSource(t, newTestRegistry())
 	note := seedFiledNote(t, ds, "Doomed", "", nil, "", "gone soon")
 	uri := domain.NewContainerAddress(note.UUID()).String()
 
@@ -179,8 +179,9 @@ func TestNotesSource_DeletedAddressDangles(t *testing.T) {
 // another kind; a document that fails to load for any other reason is that
 // failure, never a dangling address.
 func TestNotesSource_OnlyAUuidNamingNoDocumentDangles(t *testing.T) {
-	chats, _, ds, st := newTestChats(t)
-	src := NewNotesSource(ds)
+	reg := newTestRegistry()
+	chats, _, ds, st := newTestChats(t, reg)
+	src := NewNotesSource(ds, reg)
 	chat, err := chats.New(domain.ChatKind)
 	if err != nil {
 		t.Fatal(err)
@@ -212,7 +213,7 @@ func TestNotesSource_OnlyAUuidNamingNoDocumentDangles(t *testing.T) {
 // not ask for durable things, and every offer resolves to the kind it was
 // offered as.
 func TestNotesSource_OffersWhatItResolves(t *testing.T) {
-	src, ds := newTestNotesSource(t)
+	src, ds := newTestNotesSource(t, newTestRegistry())
 	note := seedFiledNote(t, ds, "Auth Design", "design", []string{"security"},
 		"Token exchange rules.", "# Auth Design")
 	buf, err := ds.New(domain.KindBuffer)
@@ -255,16 +256,14 @@ func TestNotesSource_OffersWhatItResolves(t *testing.T) {
 // among them, and never by the YAML its file stores them in; the hit names the
 // block that holds the terms when the file holds that block's id.
 func TestNotesSource_SearchesWhatTheBlocksSay(t *testing.T) {
-	resetRegistry()
-	t.Cleanup(resetRegistry)
-	block.RegisterProcessor(processors.NewReferenceProcessor(block.BlockServices{}))
-	src, ds := newTestNotesSource(t)
+	reg := newTestRegistry(processors.NewReferenceProcessor(block.BlockServices{}, block.NewRegistry()))
+	src, ds := newTestNotesSource(t, reg)
 	prose := domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "Notes on the trip."})
 	ref := domain.NewSieveBlock(block.KindReference, "", map[string]interface{}{
 		"uri":   domain.NewLeafAddress(testContainerUUID, "plan.pdf").String(),
 		"cache": map[string]interface{}{"summary": "Itinerary for the alpine crossing."},
 	})
-	body, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize([]domain.SieveBlock{prose, ref})
+	body, err := block.NewDocumentCodec(reg).Serialize([]domain.SieveBlock{prose, ref})
 	if err != nil {
 		t.Fatalf("Serialize: %v", err)
 	}
@@ -299,7 +298,7 @@ func TestNotesSource_SearchesWhatTheBlocksSay(t *testing.T) {
 // A leaf inside a container this source does not hold is dangling, which the
 // Router reads as "ask the next source" rather than as a failure.
 func TestNotesSource_LeafOfAnUnheldContainerDangles(t *testing.T) {
-	src, _ := newTestNotesSource(t)
+	src, _ := newTestNotesSource(t, newTestRegistry())
 	if _, err := src.Resolve(mustAddress(t, leafURI(testContainerUUID, testBlockUUID))); !errors.Is(err, domain.ErrNodeNotFound) {
 		t.Fatalf("err = %v, want ErrNodeNotFound", err)
 	}

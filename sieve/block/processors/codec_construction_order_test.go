@@ -13,12 +13,11 @@ import (
 // init-registered prose shape and every fence falls through to the prose mop-up
 // ("all nodes become prose; AI blocks wrapped in prose delimiters").
 func TestCodec_collectsShapesFromLiveRegistry_notConstructionTime(t *testing.T) {
-	resetRegistry() // prose only (registered via init)
+	reg := newTestRegistry() // prose only
 	// Build the codec FIRST — mirrors service_provider wiring order.
-	codec := block.NewDocumentCodec(block.GlobalRegistry())
+	codec := block.NewDocumentCodec(reg)
 	// Register the fenced processor AFTER the codec exists.
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
 	src := "```ai-block\nid: ab-1\nresponse: hi\n```"
 	blocks, err := codec.Deserialize(src)

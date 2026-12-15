@@ -32,6 +32,14 @@ type DocView struct {
 	mdModeBuffer     string
 	Blocks           []domain.SieveBlock
 	codec            *DocumentCodec
+	registry         *Registry
+}
+
+// NewDocView is the WYSIWYG view of the document uuid holding blocks, in order,
+// each read through its kind's processor in registry. It has no codec, so it
+// derives no markdown and finds a block in its tree alone.
+func NewDocView(uuid string, blocks []domain.SieveBlock, registry *Registry) DocView {
+	return DocView{ContainerAddressing: ContainerAddressing{UUID: uuid}, Blocks: blocks, registry: registry}
 }
 
 // Block resolves a block by id, regardless of kind, at any depth: "everything is
@@ -45,13 +53,13 @@ func (d DocView) Block(id string) (domain.SieveBlock, bool) {
 	if id == "" {
 		return domain.SieveBlock{}, false
 	}
-	if found, _ := GlobalRegistry().Find(d.Blocks, id); found != nil {
+	if found, _ := d.registry.Find(d.Blocks, id); found != nil {
 		return *found, true
 	}
 	if d.codec == nil && !d.rawAuthoritative {
 		return domain.SieveBlock{}, false
 	}
-	return NewDocumentCodec(GlobalRegistry()).findBlockByID(d.deriveMarkdown(), id)
+	return NewDocumentCodec(d.registry).findBlockByID(d.deriveMarkdown(), id)
 }
 
 // WholeContext is the whole document's markdown, less the blocks filter
@@ -147,5 +155,5 @@ func (d DocView) deriveExport(f BlockFilter, generator ExportGenerator) string {
 		}
 		blocks = parsed
 	}
-	return GlobalRegistry().Markdown(d.UUID, blocks, f, generator)
+	return d.registry.Markdown(d.UUID, blocks, f, generator)
 }

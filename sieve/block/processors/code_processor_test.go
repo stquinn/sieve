@@ -270,7 +270,7 @@ func TestCodeBlockProcessor_IsBlock_htmlEntry(t *testing.T) {
 }
 
 func TestCodeBlockProcessor_RunJob_ai(t *testing.T) {
-	ds, fs := newTestDocumentService(t)
+	ds, fs := newTestDocumentService(t, newTestRegistry())
 	assets := services.NewAssetService(fs, "")
 	state, err := services.NewStateService(fs, "", nil, nil)
 	if err != nil {
@@ -345,7 +345,7 @@ func TestCodeBlockProcessor_RunJob_ai(t *testing.T) {
 // language while the user was typing, RunJob must KEEP the heuristic's language
 // rather than overwrite it with the AI's non-answer.
 func TestCodeBlockProcessor_RunJob_aiNonAnswerKeepsHeuristic(t *testing.T) {
-	ds, fs := newTestDocumentService(t)
+	ds, fs := newTestDocumentService(t, newTestRegistry())
 	assets := services.NewAssetService(fs, "")
 	state, err := services.NewStateService(fs, "", nil, nil)
 	if err != nil {
@@ -404,7 +404,7 @@ func TestCodeBlockProcessor_RunJob_aiNonAnswerKeepsHeuristic(t *testing.T) {
 }
 
 func TestCodeBlockProcessor_RunJob_aiFallback(t *testing.T) {
-	ds, fs := newTestDocumentService(t)
+	ds, fs := newTestDocumentService(t, newTestRegistry())
 	assets := services.NewAssetService(fs, "")
 	state, err := services.NewStateService(fs, "", nil, nil)
 	if err != nil {

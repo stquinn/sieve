@@ -65,6 +65,9 @@ type InkPageKind struct {
 	block.FencedDeserializer
 	// transcripts transcribes a page; nil in a kind that transcribes none.
 	transcripts *PageTranscripts
+	// registry is the processors of the library, by which a transcript's elements are read and
+	// copied.
+	registry *block.Registry
 }
 
 var (
@@ -78,9 +81,10 @@ var (
 // configured, or the kind was given no transcripts.
 var ErrNoTranscriber = errors.New("ink: nothing is configured to transcribe a page")
 
-// NewInkPageKind is the processor of kind ink-page.
-func NewInkPageKind() InkPageKind {
-	return InkPageKind{FencedDeserializer: block.FencedDeserializer{Kind: KindInkPage}}
+// NewInkPageKind is the processor of kind ink-page, reading each element of a transcript through
+// its kind's processor in registry.
+func NewInkPageKind(registry *block.Registry) InkPageKind {
+	return InkPageKind{FencedDeserializer: block.FencedDeserializer{Kind: KindInkPage}, registry: registry}
 }
 
 func (k InkPageKind) Kind() string { return KindInkPage }
@@ -196,7 +200,7 @@ func (k InkPageKind) MarkdownRepresentation(b domain.SieveBlock, uuid string) st
 	for i, child := range children {
 		transcript[i] = *child
 	}
-	return block.GlobalRegistry().Markdown(uuid, transcript, nil, nil)
+	return k.registry.Markdown(uuid, transcript, nil, nil)
 }
 
 // IsSupportedContent offers a paste of a page's own view (sieve/ink-page), and, while something can
@@ -222,14 +226,15 @@ func (k InkPageKind) IsSupportedContent(entries []block.ContentEntry) block.Supp
 
 // Transform is the page a page's own view holds, every attr of it kept but its id, its
 // transcript's elements each built as a copy of itself in container uuid
-// (ContentEntry.AsAttrsForNewBlock); or, for a smart image's view, a page made from its image, its
+// (block.Registry.CopyChildrenOf); or, for a smart image's view, a page made from its image, its
 // image the smart image's src as an absolute address read against uuid, with no transcript and no
 // transcript key, PENDING so that its job transcribes it, when the view may be converted. Nil for entries
 // holding neither.
 func (k InkPageKind) Transform(entries []block.ContentEntry, uuid string, _ string, _ block.Action) map[string]interface{} {
 	for _, e := range entries {
-		if e.IsSieveType(k) {
-			return e.AsAttrsForNewBlock(k, uuid)
+		if attrs := e.AsAttrsForNewBlock(k); attrs != nil {
+			k.registry.CopyChildrenOf(e, k, attrs, uuid)
+			return attrs
 		}
 	}
 	if !block.ContentEntries(entries).Convertible() {
@@ -294,7 +299,7 @@ func (k InkPageKind) BuildContext(blk domain.SieveBlock, doc block.ContainerView
 	if state := k.TranscriptState(&blk); state != "" {
 		fmt.Fprintf(&sb, "%s\n", state)
 	}
-	transcript := block.MergeContexts(block.GlobalRegistry().ElementContexts(k.Children(&blk), doc))
+	transcript := block.MergeContexts(k.registry.ElementContexts(k.Children(&blk), doc))
 	if transcript.Content != "" {
 		if sb.Len() > 0 {
 			sb.WriteString("\n")

@@ -44,7 +44,7 @@ func serializeDiagram(t *testing.T, source string) string {
 			"title":       diagramTitle,
 		},
 	}}
-	md, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize(blocks)
+	md, err := block.NewDocumentCodec(diagramRegistry()).Serialize(blocks)
 	if err != nil {
 		t.Fatalf("serialize: %v", err)
 	}
@@ -55,7 +55,7 @@ func serializeDiagram(t *testing.T, source string) string {
 // returning the re-emitted document and the diagram's source attr as parsed.
 func reserializeDiagram(t *testing.T, md string) (string, string) {
 	t.Helper()
-	codec := block.NewDocumentCodec(block.GlobalRegistry())
+	codec := block.NewDocumentCodec(diagramRegistry())
 	blocks, err := codec.Deserialize(md)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
@@ -78,12 +78,9 @@ func reserializeDiagram(t *testing.T, md string) (string, string) {
 	return out, source
 }
 
-// registerDiagram installs the diagram flavour over the production baseline.
-func registerDiagram(t *testing.T) {
-	t.Helper()
-	resetRegistry()
-	block.RegisterProcessor(NewDiagramProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+// diagramRegistry is the diagram flavour over the production baseline.
+func diagramRegistry() *block.Registry {
+	return newTestRegistry(NewDiagramProcessor(block.BlockServices{}))
 }
 
 // Two full round trips, byte-for-byte — TWO because the #52 corruption was
@@ -91,8 +88,6 @@ func registerDiagram(t *testing.T) {
 // indents above it). A single round trip cannot distinguish "stable" from
 // "growing by a constant"; a second one makes any accumulation visible.
 func TestDiagram_RoundTripIsByteStable_HostileSource(t *testing.T) {
-	registerDiagram(t)
-
 	md1 := serializeDiagram(t, hostileDiagramSource)
 	md2, source2 := reserializeDiagram(t, md1)
 	if md1 != md2 {
@@ -117,10 +112,8 @@ func TestDiagram_RoundTripIsByteStable_HostileSource(t *testing.T) {
 // enclosing sieve fence — otherwise the diagram is torn in half and the tail
 // re-parses as prose.
 func TestDiagram_RoundTripKeepsInnerFenceInsideTheBlock(t *testing.T) {
-	registerDiagram(t)
-
 	md := serializeDiagram(t, hostileDiagramSource)
-	blocks, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(md)
+	blocks, err := block.NewDocumentCodec(diagramRegistry()).Deserialize(md)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -143,8 +136,6 @@ func TestDiagram_RoundTripKeepsInnerFenceInsideTheBlock(t *testing.T) {
 // frontend echo loop, but this pins the persistence layer as the place they can
 // never originate or be amplified.
 func TestDiagram_RoundTripNeitherDoublesCharsNorCascadesIndent(t *testing.T) {
-	registerDiagram(t)
-
 	md := serializeDiagram(t, hostileDiagramSource)
 	for range 3 {
 		var source string

@@ -1,9 +1,12 @@
 package sieve
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/png"
 	"net"
 	"os"
 	"path/filepath"
@@ -63,12 +66,14 @@ func registrationReady(t *testing.T) *ServiceProvider {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	documents, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
+	registry := block.NewRegistry()
+	registry.Register(processors.NewProseProcessor(registry))
+	documents, err := services.NewDocumentService(fs, block.NewDocumentCodec(registry))
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
-	s := &ServiceProvider{Store: fs, Documents: documents}
-	s.Editor = editor.NewEditorService(documents, nil, block.NewDocumentCodec(block.GlobalRegistry()), 0)
+	s := &ServiceProvider{Store: fs, Registry: registry, Documents: documents}
+	s.Editor = editor.NewEditorService(documents, nil, registry, 0)
 	t.Cleanup(s.Editor.Stop)
 	s.Inspection = editor.NewInspectionEngine(s.Editor)
 	return s
@@ -102,6 +107,64 @@ func TestServiceProvider_TheReconcilesNeverRunAtTheSameTime(t *testing.T) {
 			t.Errorf("%d reconciles ran at once, want 1", got)
 		}
 	})
+}
+
+// Each library's provider reads blocks through a registry of its own, whose processors read and
+// write through that library's services: an image one library holds is one its own registry's
+// image kind places in an answer, and one the other library's refuses. A switch makes current the
+// provider of the library opened, every kind already registered in its registry, and leaves the
+// registry of the library closed as it was.
+func TestServiceProvider_EachLibraryReadsBlocksThroughARegistryOfItsOwn(t *testing.T) {
+	wiring := &Wiring{Jobs: services.NewJobTracker()}
+	first, second := newProvider(t, newLibrary(t, nil), wiring), newProvider(t, newLibrary(t, nil), wiring)
+	if first.Registry == second.Registry {
+		t.Fatal("two libraries' providers share one registry")
+	}
+	made, err := first.Documents.New(domain.KindBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chart bytes.Buffer
+	if err := png.Encode(&chart, image.NewRGBA(image.Rect(0, 0, 4, 3))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Assets.Save(made.UUID(), "chart.png", chart.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	held := map[string]any{"url": domain.NewLeafAddress(made.UUID(), "chart.png").String()}
+	if _, err := first.Registry.BuildAnswerElement(made.UUID(), "sieve/smart-image", held); err != nil {
+		t.Errorf("the library holding the image refuses to place it: %v", err)
+	}
+	if el, err := second.Registry.BuildAnswerElement(made.UUID(), "sieve/smart-image", held); err == nil || !strings.Contains(err.Error(), "names no file") {
+		t.Errorf("the other library placed an image it does not hold: %+v, %v", el.Attrs, err)
+	}
+
+	orch := NewLifecycleOrchestrator(testLibraries(), wiring, func(*ServiceProvider) {}, nil, newLibrary(t, nil), "")
+	if err := orch.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(orch.Close)
+	old := orch.Current()
+	kinds := func(s *ServiceProvider) (kinds []string) {
+		for _, p := range s.Registry.Ordered() {
+			kinds = append(kinds, p.Kind())
+		}
+		return kinds
+	}
+	registered := kinds(old)
+	if err := orch.Bound().Library.OpenLibrary(newLibrary(t, nil)); err != nil {
+		t.Fatal(err)
+	}
+	current := orch.Current()
+	if current == old || current.Registry == old.Registry {
+		t.Fatal("the switch kept the closed library's registry")
+	}
+	if got := kinds(current); !slices.Equal(got, registered) {
+		t.Errorf("the opened library's registry holds %q, want every kind %q", got, registered)
+	}
+	if got := kinds(old); !slices.Equal(got, registered) {
+		t.Errorf("the closed library's registry holds %q after the switch, want it as it was: %q", got, registered)
+	}
 }
 
 // A Live view lasts one run, so a tab of one saved by an earlier run is gone once a provider is
@@ -138,7 +201,6 @@ func TestServiceProvider_TheBoundEditorActsThroughTheServiceOfEachKind(t *testin
 		t.Fatal(err)
 	}
 	t.Cleanup(orch.Close)
-	resetRegistryWithProse(t)
 	s := orch.Current()
 
 	made := func(kind domain.ContainerKind) func(t *testing.T) string {
@@ -700,7 +762,7 @@ func TestServiceProvider_ASyncedPageAskedForIsTranscribed(t *testing.T) {
 		t.Fatal(err)
 	}
 	pg, _ := nb.Page(tabletPage.String())
-	transcript := notebook.NewInkPageKind().Children(&pg)
+	transcript := notebook.NewInkPageKind(s.Registry).Children(&pg)
 	if len(transcript) != 1 || transcript[0].Content() != "Order the oak worktop" || pg.Status() != block.BlockStatusComplete ||
 		!strings.Contains(pg.StringAttr(notebook.AttrPageImage), pg.StringAttr(notebook.AttrTranscriptKey)) {
 		t.Errorf("the page is %v", pg.Attrs)
@@ -755,14 +817,5 @@ func newProvider(t *testing.T, dir string, wiring *Wiring) *ServiceProvider {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	resetRegistryWithProse(t)
 	return s
-}
-
-func resetRegistryWithProse(t *testing.T) {
-	t.Helper()
-	t.Cleanup(func() {
-		block.ResetRegistry()
-		block.RegisterProcessor(&processors.ProseProcessor{})
-	})
 }

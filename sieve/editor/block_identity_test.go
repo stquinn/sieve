@@ -19,8 +19,9 @@ import (
 // Open mints handles for handle-less prose into the shadow's Doc, so the shadow
 // is the single source of identity (load-through-shadow then returns real ids).
 func TestOpen_MintsHandlelessProseIntoShadow(t *testing.T) {
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	reg := newTestRegistry()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 
 	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("Just some prose with no handle."))
@@ -42,8 +43,9 @@ func TestOpen_MintsHandlelessProseIntoShadow(t *testing.T) {
 // Re-opening a doc whose prose handle was already persisted keeps the SAME id —
 // minting only fills empty handles, so identity is stable across reopen.
 func TestOpen_PersistedHandleSurvivesReopen(t *testing.T) {
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	reg := newTestRegistry()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 
 	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("Stable prose."))
@@ -71,11 +73,10 @@ func TestOpen_PersistedHandleSurvivesReopen(t *testing.T) {
 // A legacy document — short handles minted by the pre-#75 scheme — is upgraded to
 // UUIDs the first time it is opened, and in-document refs follow.
 func TestOpen_MigratesLegacyBlockIDs(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 
 	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("<!--s:pr-aaaa-->\nProse.\n<!--/s:pr-aaaa-->\n\n" +
@@ -107,10 +108,11 @@ func TestOpen_MigratesLegacyBlockIDs(t *testing.T) {
 // address taken from this document — including a block id a dispatched job is
 // holding — would stop resolving.
 func TestOpen_MigrationPersistsImmediately(t *testing.T) {
-	ds, st := newTestDocumentService(t)
+	reg := newTestRegistry()
+	ds, st := newTestDocumentService(t, reg)
 	// A long debounce: if the migration only armed the timer, nothing would be on
 	// disk yet and this test would catch it.
-	es := newTestEditor(t, ds, st, time.Hour)
+	es := newTestEditor(t, reg, ds, st, time.Hour)
 
 	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("<!--s:pr-aaaa-->\nProse.\n<!--/s:pr-aaaa-->"))
@@ -142,6 +144,7 @@ func TestOpen_MigrationPersistsImmediately(t *testing.T) {
 // container whose top-level blocks are tops, one of which holds a child "dup",
 // whose id is tops[0], and a child "unique".
 func TestOpen_MigratesTheChildrenOfEveryContainer(t *testing.T) {
+	reg := newTestRegistry()
 	const (
 		topA   = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4e01"
 		topB   = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4e02"
@@ -163,7 +166,7 @@ func TestOpen_MigratesTheChildrenOfEveryContainer(t *testing.T) {
 	walked := func(blocks []domain.SieveBlock) ([]string, map[string]string) {
 		var tops []string
 		ids := map[string]string{}
-		for b, holders := range block.GlobalRegistry().Walk(blocks) {
+		for b, holders := range reg.Walk(blocks) {
 			if len(holders) == 0 {
 				tops = append(tops, b.ID)
 			} else {
@@ -177,7 +180,7 @@ func TestOpen_MigratesTheChildrenOfEveryContainer(t *testing.T) {
 		store func(t *testing.T, st store.Store, ds *services.DocumentService, chats *services.ChatService, notebooks *fakeNotebooks) (uuid string, tops []string)
 	}{
 		{"a document", func(t *testing.T, _ store.Store, ds *services.DocumentService, _ *services.ChatService, _ *fakeNotebooks) (string, []string) {
-			body, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize([]domain.SieveBlock{
+			body, err := block.NewDocumentCodec(reg).Serialize([]domain.SieveBlock{
 				domain.NewSieveBlock(block.KindProse, topA, map[string]interface{}{"content": "top"}),
 				answering(topB, children(topA)),
 			})
@@ -212,10 +215,10 @@ func TestOpen_MigratesTheChildrenOfEveryContainer(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			chats, notebooks, ds, st := newTestChats(t)
-			block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
-			block.RegisterProcessor(notebook.NewInkPageKind())
-			es := newTestEditorOver(st, ds, chats, notebooks, time.Hour)
+			chats, notebooks, ds, st := newTestChats(t, reg)
+			reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
+			reg.Register(notebook.NewInkPageKind(reg))
+			es := newTestEditorOver(st, reg, ds, chats, notebooks, time.Hour)
 			notebooks.SetChangeListener(es)
 			t.Cleanup(es.Stop)
 			uuid, tops := tc.store(t, st, ds, chats, notebooks)
@@ -253,8 +256,9 @@ func TestOpen_MigratesTheChildrenOfEveryContainer(t *testing.T) {
 // shadow (same minted ids, no reload), so load-through-shadow and the WS share
 // one identity. (The HTTP load ensures-open before the WS connection does.)
 func TestOpen_Idempotent_ReusesShadow(t *testing.T) {
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	reg := newTestRegistry()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 
 	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("Some prose."))
@@ -282,8 +286,9 @@ func TestOpen_Idempotent_ReusesShadow(t *testing.T) {
 // Load-through-shadow: FrontendBlocks returns the OPEN shadow's blocks, so the
 // minted prose handle reaches the client as a real data-id (sync cache seeded).
 func TestFrontendBlocks_ReturnsShadowMintedIDs(t *testing.T) {
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	reg := newTestRegistry()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 
 	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("Prose needing a handle."))
@@ -306,8 +311,9 @@ func TestFrontendBlocks_ReturnsShadowMintedIDs(t *testing.T) {
 }
 
 func TestFrontendBlocks_ClosedDocReturnsFalse(t *testing.T) {
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	reg := newTestRegistry()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 	if _, ok := es.FrontendBlocks("not-open"); ok {
 		t.Fatal("expected ok=false for an unopened uuid")
 	}

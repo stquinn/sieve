@@ -70,6 +70,9 @@ type ShadowDocument struct {
 // slot that held blocks of several kinds keeps one of each.
 type keptKey struct{ id, kind string }
 
+// NewShadow holds body, the stored markdown of the document uuid, as its live
+// state: parsed by codec and migrated (DocumentMigrator), each block read
+// through its kind's processor in the codec's registry.
 func NewShadow(uuid, body string, codec *DocumentCodec, debounce time.Duration, onFlush func()) *ShadowDocument {
 	// codec.Deserialize constructs every block via NewSieveBlock, which mints
 	// an id for any id-less (marker-less) prose at construction — so the shadow's
@@ -85,9 +88,9 @@ func NewShadow(uuid, body string, codec *DocumentCodec, debounce time.Duration, 
 	// reference face folds under its cache attr. This is the load
 	// path — the one place minting can be followed by a save — which is why
 	// DocumentMigrator is not run inside Deserialize.
-	blocks, migrated := DocumentMigrator{}.Migrate(blocks, uuid)
+	blocks, migrated := NewDocumentMigrator(codec.registry, false).Migrate(blocks, uuid)
 	s := &ShadowDocument{
-		LiveBlocks: LiveBlocks{Blocks: blocks},
+		LiveBlocks: LiveBlocks{Blocks: blocks, registry: codec.registry},
 		UUID:       uuid,
 		codec:      codec,
 		debounce:   debounce,
@@ -138,7 +141,7 @@ func (s *ShadowDocument) reparseDoc(md string) {
 // holds s.mu; the transient DocView shares the slice read-only under that lock,
 // so the single derivation logic lives on DocView.
 func (s *ShadowDocument) deriveMarkdown() string {
-	return DocView{ContainerAddressing: ContainerAddressing{UUID: s.UUID}, rawAuthoritative: s.rawAuthoritative, mdModeBuffer: s.mdModeBuffer, Blocks: s.Blocks, codec: s.codec}.deriveMarkdown()
+	return DocView{ContainerAddressing: ContainerAddressing{UUID: s.UUID}, rawAuthoritative: s.rawAuthoritative, mdModeBuffer: s.mdModeBuffer, Blocks: s.Blocks, codec: s.codec, registry: s.registry}.deriveMarkdown()
 }
 
 // Export renders the LIVE document through generator: each block surviving the
@@ -148,7 +151,7 @@ func (s *ShadowDocument) deriveMarkdown() string {
 func (s *ShadowDocument) Export(filter BlockFilter, generator ExportGenerator) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return DocView{ContainerAddressing: ContainerAddressing{UUID: s.UUID}, rawAuthoritative: s.rawAuthoritative, mdModeBuffer: s.mdModeBuffer, Blocks: s.Blocks, codec: s.codec}.deriveExport(filter, generator)
+	return DocView{ContainerAddressing: ContainerAddressing{UUID: s.UUID}, rawAuthoritative: s.rawAuthoritative, mdModeBuffer: s.mdModeBuffer, Blocks: s.Blocks, codec: s.codec, registry: s.registry}.deriveExport(filter, generator)
 }
 
 func (s *ShadowDocument) SetMarkdown(md string) {

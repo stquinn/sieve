@@ -18,10 +18,9 @@ import (
 // not), NOT to EditorService — which only resolves the shadow and delegates. A nil
 // filter exports everything; an unopened document is an error.
 func TestEditorService_Export_CallerOwnsFilter(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 
 	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("prose stays\n\n```code\nid: co-1\nlanguage: go\nsource: x := 1\nstatus: COMPLETE\n```"))
@@ -64,10 +63,9 @@ func TestEditorService_Export_CallerOwnsFilter(t *testing.T) {
 // embedded in prose alike — and each Confluence edition as a `[image: name]`
 // placeholder, since an attachment cannot travel on the clipboard.
 func TestEditorService_Export_ImagesLeaveAsAddresses(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{}))
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	reg := newTestRegistry(processors.NewSmartImageProcessor(block.BlockServices{}))
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 
 	doc := newBuffer(t, ds)
 	uuid := doc.UUID()
@@ -132,16 +130,16 @@ func numberLocalIDs(storage string) string {
 // golden storage format exactly — so the text pasted at work is what the suite
 // pins. Run with -update to rewrite the goldens.
 func TestEditorService_Export_ConfluenceUATCorpus(t *testing.T) {
-	resetRegistry()
+	reg := newTestRegistry()
 	for _, p := range []block.BlockProcessor{
 		processors.NewCodeBlockProcessor(block.BlockServices{}),
 		processors.NewLogProcessor(block.BlockServices{}),
 		processors.NewDiagramProcessor(block.BlockServices{}),
 	} {
-		block.RegisterProcessor(p)
+		reg.Register(p)
 	}
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 
 	const corpus = "../block/testdata/confluence-uat.md"
 	raw, err := os.ReadFile(corpus)

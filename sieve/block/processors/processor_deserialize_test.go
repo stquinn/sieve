@@ -17,7 +17,7 @@ func TestAllBlockProcessorsRecogniseTheirKind(t *testing.T) {
 	svc := block.BlockServices{}
 	ctors := map[string]block.BlockProcessor{
 		"code": NewCodeBlockProcessor(svc), "diagram": NewDiagramProcessor(svc),
-		"ai-block": NewAIBlockProcessor(svc), "log": NewLogProcessor(svc),
+		"ai-block": NewAIBlockProcessor(svc, newTestRegistry()), "log": NewLogProcessor(svc),
 		"web-clip": NewWebClipBlockProcessor(svc), "smart-image": NewSmartImageProcessor(svc),
 		"smart-card": NewSmartCardProcessor(svc),
 	}

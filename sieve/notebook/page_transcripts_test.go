@@ -16,7 +16,6 @@ import (
 
 	"sieve/ident"
 	"sieve/sieve/block"
-	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
 	"sieve/sieve/ink/link"
 	"sieve/sieve/services"
@@ -265,10 +264,10 @@ func newTranscriptsRig(t *testing.T, records ...link.Record) *transcriptsRig {
 	rig := &transcriptsRig{imagesRig: newImagesRig(t, records...), transcriber: &fakeTranscriber{tier: domain.TierSmart, transcript: theTranscript},
 		plantuml: &fakePlantuml{}, assets: &fakeDocumentAssets{}}
 	rig.jobs = &fakePageJobs{t: t, notes: rig.svc}
-	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
-	rig.transcripts = newPageTranscripts(rig.svc, rig.images, rig.transcriber, rig.plantuml, block.NewDocumentCodec(block.GlobalRegistry()), rig.jobs,
+	reg := newTestRegistry()
+	rig.transcripts = newPageTranscripts(rig.svc, rig.images, rig.transcriber, rig.plantuml, block.NewDocumentCodec(reg), rig.jobs,
 		rig.assets)
-	rig.jobs.kind = NewInkPageKind().transcribedBy(rig.transcripts)
+	rig.jobs.kind = NewInkPageKind(reg).transcribedBy(rig.transcripts)
 	return rig
 }
 
@@ -310,13 +309,13 @@ func (rig *transcriptsRig) page(p link.ID) domain.SieveBlock {
 // status is the status of p's job as its kind reads it.
 func (rig *transcriptsRig) status(p link.ID) string {
 	pg := rig.page(p)
-	return NewInkPageKind().Status(&pg)
+	return newTestPageKind().Status(&pg)
 }
 
 // blocksOf are the blocks of pg's transcript, in order.
 func (rig *transcriptsRig) blocksOf(pg domain.SieveBlock) []domain.SieveBlock {
 	var out []domain.SieveBlock
-	for _, b := range NewInkPageKind().Children(&pg) {
+	for _, b := range newTestPageKind().Children(&pg) {
 		out = append(out, *b)
 	}
 	return out
@@ -374,7 +373,7 @@ func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed),
 			pageAdd(page(2), 1, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
-		if pg := rig.page(page(1)); rig.status(page(1)) != block.BlockStatusComplete || NewInkPageKind().Transcribed(&pg) {
+		if pg := rig.page(page(1)); rig.status(page(1)) != block.BlockStatusComplete || newTestPageKind().Transcribed(&pg) {
 			t.Fatalf("before transcript: %v", pg.Attrs)
 		}
 		key := rig.key(page(1))
@@ -414,11 +413,11 @@ func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 		}
 		reopened := reopen(t, rig.st)
 		restarted := newPageTranscripts(reopened, rig.images, rig.transcriber, rig.plantuml,
-			block.NewDocumentCodec(block.GlobalRegistry()), rig.jobs, nil)
+			block.NewDocumentCodec(reopened.registry), rig.jobs, nil)
 		if err := restarted.ask(rig.uuid(), page(1)); err != nil || len(rig.jobs.take()) != 0 {
 			t.Errorf("after a restart: %v", err)
 		}
-		if pg := rig.page(page(2)); NewInkPageKind().Transcribed(&pg) {
+		if pg := rig.page(page(2)); newTestPageKind().Transcribed(&pg) {
 			t.Errorf("page 2: %v", pg.Attrs)
 		}
 		if err := rig.transcripts.ask(rig.uuid(), page(9)); !errors.Is(err, ErrNoSuchPage) {
@@ -489,7 +488,7 @@ func TestPageTranscripts_AFailedTranscriptKeepsNothingAndSaysWhy(t *testing.T) {
 				if err := rig.jobs.run(rig.uuid(), page(1)); err == nil || err.Error() != tc.want {
 					t.Errorf("the job failed with %v, want %q", err, tc.want)
 				}
-				if failed := rig.page(page(1)); NewInkPageKind().Transcribed(&failed) {
+				if failed := rig.page(page(1)); newTestPageKind().Transcribed(&failed) {
 					t.Errorf("failed: %v", failed.Attrs)
 				}
 				if assets := rig.transcriptAssets(); len(assets) != 0 {
@@ -535,7 +534,7 @@ func TestPageTranscripts_APageMadeFromAnImageIsTranscribedWhereItIsHeld(t *testi
 				err := rig.jobs.runHeld(doc, &pg)
 				calls := rig.transcriber.calls()
 				if tc.wantErr != "" {
-					if err == nil || err.Error() != tc.wantErr || len(calls) != 0 || NewInkPageKind().Transcribed(&pg) {
+					if err == nil || err.Error() != tc.wantErr || len(calls) != 0 || newTestPageKind().Transcribed(&pg) {
 						t.Errorf("the job failed with %v, transcribed %v: %v", err, calls, pg.Attrs)
 					}
 					return
@@ -583,7 +582,7 @@ func TestPageTranscripts_AnImagePageTranscribedAgainDropsTheSVGsNothingHolds(t *
 				t.Errorf("%s was kept; the container's SVGs are %v", k, now)
 			}
 		}
-		held := block.GlobalRegistry().HeldAssets(pg, domain.NewContainerAddress(doc))
+		held := rig.svc.registry.HeldAssets(pg, domain.NewContainerAddress(doc))
 		if len(now) != 1 || !slices.Contains(held, now[0]) {
 			t.Errorf("the container's SVGs are %v, the page holds %v", now, held)
 		}
@@ -652,7 +651,7 @@ func TestPageTranscripts_APageIsTranscribedWhileAnAIIsConfigured(t *testing.T) {
 				if tc.err == nil {
 					calls = 1
 				}
-				if transcribed := NewInkPageKind().Transcribed(&pg); transcribed != (tc.err == nil) || len(rig.transcriber.calls()) != calls {
+				if transcribed := newTestPageKind().Transcribed(&pg); transcribed != (tc.err == nil) || len(rig.transcriber.calls()) != calls {
 					t.Errorf("the page is %v, %d transcripts", pg.Attrs, len(rig.transcriber.calls()))
 				}
 			})
@@ -689,7 +688,7 @@ func TestPageTranscripts_AJobLandsTheTranscriptOfTheKeyItDrew(t *testing.T) {
 		rig.transcriber.set(func(f *fakeTranscriber) { f.during = func() { rig.append(strokeAdd(page(1), stroke(2))) } })
 		rig.run(page(1))
 		pg := rig.pageAttrs(page(1))
-		if rig.status(page(1)) != block.BlockStatusPending || pg[AttrTranscriptKey] != drawn || len(NewInkPageKind().Children(&domain.SieveBlock{Attrs: pg})) != 3 {
+		if rig.status(page(1)) != block.BlockStatusPending || pg[AttrTranscriptKey] != drawn || len(newTestPageKind().Children(&domain.SieveBlock{Attrs: pg})) != 3 {
 			t.Errorf("a page written on while its job ran: %v", pg)
 		}
 
@@ -698,7 +697,7 @@ func TestPageTranscripts_AJobLandsTheTranscriptOfTheKeyItDrew(t *testing.T) {
 			t.Errorf("a failure: %v", err)
 		}
 		pg = rig.pageAttrs(page(1))
-		if pg[AttrTranscriptKey] != drawn || len(NewInkPageKind().Children(&domain.SieveBlock{Attrs: pg})) != 3 {
+		if pg[AttrTranscriptKey] != drawn || len(newTestPageKind().Children(&domain.SieveBlock{Attrs: pg})) != 3 {
 			t.Errorf("a failure: page %v", pg)
 		}
 
@@ -811,7 +810,7 @@ func TestPageTranscripts_ReplicaSavesAndTranscriptsRunTogether(t *testing.T) {
 			pg := rig.page(p)
 			status := rig.status(p)
 			if (status == block.BlockStatusComplete && pg.StringAttr(AttrTranscriptKey) != rig.key(p)) ||
-				pg.Attrs["bounds"] == nil || !NewInkPageKind().Transcribed(&pg) {
+				pg.Attrs["bounds"] == nil || !newTestPageKind().Transcribed(&pg) {
 				t.Errorf("page %s ends %v at key %v, its key now %s", p, status, pg.Attrs[AttrTranscriptKey], rig.key(p))
 			}
 		}
@@ -943,7 +942,7 @@ func TestPageTranscripts_ReconcileMovesKeptTranscriptsIntoTheirPages(t *testing.
 		rig.transcripts.Reconcile()
 
 		p1, p2, p3, p4 := rig.pageAttrs(page(1)), rig.pageAttrs(page(2)), rig.pageAttrs(page(3)), rig.pageAttrs(page(4))
-		if blocks := NewInkPageKind().Children(&domain.SieveBlock{Attrs: p1}); len(blocks) != 1 || blocks[0].Content() != "at its key" ||
+		if blocks := newTestPageKind().Children(&domain.SieveBlock{Attrs: p1}); len(blocks) != 1 || blocks[0].Content() != "at its key" ||
 			blocks[0].ID != "019a0000-0000-7000-8000-000000000011" || p1[AttrTranscriptKey] != key1 || p1["status"] != block.BlockStatusComplete {
 			t.Errorf("page 1: %v", p1)
 		}
@@ -1255,10 +1254,10 @@ func TestPageTranscripts_APageBeingWrittenOnWaitsForItsNoteToSettle(t *testing.T
 		rig := newNamerRig(t, header("Live"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)),
 			pageAdd(page(2), 1, nil, link.BoundsFixed), strokeAdd(page(2), stroke(2)))
 		transcriber := &fakeTranscriber{tier: domain.TierSmart, transcript: theTranscript}
-		block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
+		reg := rig.svc.registry
 		jobs := &fakePageJobs{t: t, notes: rig.svc}
-		transcripts := newPageTranscripts(rig.svc, rig.images, transcriber, &fakePlantuml{}, block.NewDocumentCodec(block.GlobalRegistry()), jobs, nil)
-		jobs.kind = NewInkPageKind().transcribedBy(transcripts)
+		transcripts := newPageTranscripts(rig.svc, rig.images, transcriber, &fakePlantuml{}, block.NewDocumentCodec(reg), jobs, nil)
+		jobs.kind = NewInkPageKind(reg).transcribedBy(transcripts)
 		rig.settled(testSettle)
 		rig.namer.stop()
 		rig.namer = rig.newNamer()

@@ -57,7 +57,7 @@ func (f fakeAssets) ServeAssetData(docUUID, filename string) ([]byte, error) {
 }
 
 func TestReferenceProcessor_InitAttrs_defaults(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{})
+	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	attrs := p.InitAttrs("at-0001", nil)
 
 	if attrs["id"] != "at-0001" {
@@ -100,7 +100,7 @@ func TestReferenceProcessor_InitAttrs_defaults(t *testing.T) {
 }
 
 func TestReferenceProcessor_InitAttrs_idNotOverridable(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{})
+	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	attrs := p.InitAttrs("at-0002", map[string]interface{}{"id": "injected"})
 	if attrs["id"] != "at-0002" {
 		t.Error("id must not be overridable")
@@ -110,7 +110,7 @@ func TestReferenceProcessor_InitAttrs_idNotOverridable(t *testing.T) {
 // A bare coordinate is all a paste of an address carries, so there IS work to do
 // and the block is born PENDING.
 func TestReferenceProcessor_InitAttrs_unfacedAddressMeansPending(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{})
+	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	attrs := p.InitAttrs(ident.New(), map[string]interface{}{"uri": "sieve://" + ident.New()})
 	if attrs["status"] != block.BlockStatusPending {
 		t.Errorf("status: got %v, want PENDING", attrs["status"])
@@ -132,7 +132,7 @@ func refFace(t *testing.T, attrs map[string]interface{}) map[string]interface{} 
 // mention — seed the face at mint, and a block whose face is filled has nothing
 // to resolve. cache.mime is what says so: every reference ends up carrying one.
 func TestReferenceProcessor_InitAttrs_aSeededFaceIsBornComplete(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{})
+	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	for _, tc := range []struct {
 		name     string
 		override map[string]interface{}
@@ -166,7 +166,7 @@ func TestReferenceProcessor_InitAttrs_aSeededFaceIsBornComplete(t *testing.T) {
 // The face is filled ONCE and never re-armed: a copied reference pastes what it
 // already knew rather than resolving afresh.
 func TestReferenceProcessor_InitAttrs_pastedFaceIsNotReArmed(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{})
+	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	attrs := p.InitAttrs(ident.New(), map[string]interface{}{
 		"uri":   "sieve://" + ident.New(),
 		"cache": map[string]interface{}{"title": "Auth Design", "mime": "sieve/note"},
@@ -183,7 +183,7 @@ func TestReferenceProcessor_InitAttrs_pastedFaceIsNotReArmed(t *testing.T) {
 // gate. A caller that has not learned the cache shape still mints a correct
 // block, and the fold is what keeps root attrs meaning THE POINTING.
 func TestReferenceProcessor_InitAttrs_foldsLegacyFaceOverrides(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{})
+	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	attrs := p.InitAttrs(ident.New(), map[string]interface{}{
 		"uri":   "sieve://" + ident.New(),
 		"title": "Auth Design", "mime": "sieve/note", "summary": "Token rotation",
@@ -203,7 +203,7 @@ func TestReferenceProcessor_InitAttrs_foldsLegacyFaceOverrides(t *testing.T) {
 }
 
 func TestReferenceProcessor_Mode(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{})
+	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	if p.Mode() != block.BlockModeBlock {
 		t.Errorf("Mode: got %v, want block", p.Mode())
 	}
@@ -215,7 +215,7 @@ func TestReferenceProcessor_Mode(t *testing.T) {
 // container grain, which is all the picker offers. A leaf address of a non-image
 // asset is claimed for a placement only, so a pasted one stays text.
 func TestReferenceProcessor_IsSupportedContent(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{})
+	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	uuid := ident.New()
 	cases := []struct {
 		name    string
@@ -292,7 +292,7 @@ func TestReferenceProcessor_IsSupportedContent(t *testing.T) {
 // the parse is the only reader of the grammar, so a stray newline never becomes
 // half of an attr that later fails to resolve.
 func TestReferenceProcessor_Transform_canonicalisesTheCoordinate(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{})
+	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	uuid := ident.New()
 	overrides := p.Transform(
 		[]block.ContentEntry{{MIMEType: "text/plain", Content: " sieve://" + uuid + " \n"}},
@@ -310,7 +310,7 @@ func TestReferenceProcessor_Transform_canonicalisesTheCoordinate(t *testing.T) {
 }
 
 func TestReferenceProcessor_Transform_declinesNonCoordinates(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{})
+	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	if o := p.Transform([]block.ContentEntry{{MIMEType: "text/plain", Content: "https://example.com"}}, "u", "at-1", block.ActionTransform); o != nil {
 		t.Errorf("Transform must decline a plain link; got %v", o)
 	}
@@ -319,7 +319,7 @@ func TestReferenceProcessor_Transform_declinesNonCoordinates(t *testing.T) {
 // ── DescribeJob: one path, no scheme knowledge ───────────────────────────────
 
 func TestReferenceProcessor_DescribeJob_noAddressNoJob(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{Nodes: fakeNodes{}, Assets: fakeAssets{}})
+	p := NewReferenceProcessor(block.BlockServices{Nodes: fakeNodes{}, Assets: fakeAssets{}}, block.NewRegistry())
 	blk := &domain.SieveBlock{ID: "at-1", Kind: "reference", Attrs: map[string]interface{}{
 		"uri": "", "status": block.BlockStatusComplete,
 	}}
@@ -331,7 +331,7 @@ func TestReferenceProcessor_DescribeJob_noAddressNoJob(t *testing.T) {
 // The describes-a-job predicate and the complete-vs-pending predicate are the
 // same method, so a block born COMPLETE never describes work nothing dispatches.
 func TestReferenceProcessor_DescribeJob_aFilledFaceDescribesNoJob(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{Nodes: fakeNodes{}})
+	p := NewReferenceProcessor(block.BlockServices{Nodes: fakeNodes{}}, block.NewRegistry())
 	blk := &domain.SieveBlock{ID: "at-1", Kind: "reference", Attrs: p.InitAttrs("at-1", map[string]interface{}{
 		"uri":   "sieve://" + ident.New(),
 		"cache": map[string]interface{}{"title": "Auth Design", "mime": "sieve/note"},
@@ -346,7 +346,7 @@ func TestReferenceProcessor_DescribeJob_resolvesACoordinate(t *testing.T) {
 	uri := "sieve://" + uuid
 	p := NewReferenceProcessor(block.BlockServices{Nodes: fakeNodes{nodes: map[string]domain.NodeDescriptor{
 		uri: {URI: uri, ID: uuid, Kind: "note", Title: "Auth Design", Summary: "Token rotation and session binding"},
-	}}})
+	}}}, block.NewRegistry())
 	blk := &domain.SieveBlock{ID: "at-1", Kind: "reference", Attrs: map[string]interface{}{
 		"uri": uri, "status": block.BlockStatusPending,
 	}}
@@ -405,7 +405,7 @@ func TestReferenceProcessor_DescribeJob_resolvesACoordinate(t *testing.T) {
 // sitting in ERROR forever. The reference kind is sieve-only — an https uri here
 // is a malformed reference, and web pages belong to web-clip.
 func TestReferenceProcessor_DescribeJob_aNonCoordinateDangles(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{Nodes: fakeNodes{}})
+	p := NewReferenceProcessor(block.BlockServices{Nodes: fakeNodes{}}, block.NewRegistry())
 	blk := &domain.SieveBlock{ID: "at-1", Kind: "reference", Attrs: map[string]interface{}{
 		"uri":    "https://example.com/spec",
 		"cache":  map[string]interface{}{"title": "The Spec"},
@@ -438,7 +438,7 @@ func TestReferenceProcessor_DescribeJob_aNonCoordinateDangles(t *testing.T) {
 // reads. ERROR stays reserved for "the job broke".
 func TestReferenceProcessor_DescribeJob_danglingIsNotAFailure(t *testing.T) {
 	uri := "sieve://" + ident.New()
-	p := NewReferenceProcessor(block.BlockServices{Nodes: fakeNodes{nodes: map[string]domain.NodeDescriptor{}}})
+	p := NewReferenceProcessor(block.BlockServices{Nodes: fakeNodes{nodes: map[string]domain.NodeDescriptor{}}}, block.NewRegistry())
 	blk := &domain.SieveBlock{ID: "at-1", Kind: "reference", Attrs: map[string]interface{}{
 		"uri":    uri,
 		"cache":  map[string]interface{}{"title": "Deleted Note"},
@@ -467,7 +467,7 @@ func TestReferenceProcessor_DescribeJob_danglingIsNotAFailure(t *testing.T) {
 // "nothing is there" cases dangle.
 func TestReferenceProcessor_DescribeJob_aBrokenResolverFailsTheJob(t *testing.T) {
 	boom := errors.New("library is unreadable")
-	p := NewReferenceProcessor(block.BlockServices{Nodes: fakeNodes{err: boom}})
+	p := NewReferenceProcessor(block.BlockServices{Nodes: fakeNodes{err: boom}}, block.NewRegistry())
 	blk := &domain.SieveBlock{ID: "at-1", Kind: "reference", Attrs: map[string]interface{}{
 		"uri": "sieve://" + ident.New(), "status": block.BlockStatusPending,
 	}}
@@ -482,7 +482,7 @@ func TestReferenceProcessor_DescribeJob_aBrokenResolverFailsTheJob(t *testing.T)
 // A held file is named by its BARE KEY and addressed by the coordinate it
 // already carries.
 func TestReferenceProcessor_BuildContext_heldFile(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{})
+	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	docUUID := ident.New()
 	uri := domain.NewLeafAddress(docUUID, "at-1.yml").String()
 	blk := domain.SieveBlock{ID: "at-1", Kind: "reference", Attrs: map[string]interface{}{
@@ -491,7 +491,7 @@ func TestReferenceProcessor_BuildContext_heldFile(t *testing.T) {
 			"mime": "text/yaml", "bytes": "421888", "summary": "openapi: 3.0.0",
 		},
 	}}
-	ctx := p.BuildContext(blk, block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: docUUID}}, map[string]bool{})
+	ctx := p.BuildContext(blk, block.NewDocView(docUUID, nil, newTestRegistry()), map[string]bool{})
 	if ctx.IsEmpty() {
 		t.Fatal("a held file must contribute context")
 	}
@@ -560,7 +560,7 @@ func TestReferenceProcessor_BuildContext_fileTag(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			blk := domain.SieveBlock{ID: "at-1", Kind: "reference", Attrs: c.attrs}
-			got := NewReferenceProcessor(block.BlockServices{}).BuildContext(blk, block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: askingUUID}}, map[string]bool{}).String()
+			got := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry()).BuildContext(blk, block.NewDocView(askingUUID, nil, newTestRegistry()), map[string]bool{}).String()
 			if c.want == "" {
 				if strings.Contains(got, "File:") {
 					t.Errorf("no openable path exists, so no File tag may appear; got:\n%s", got)
@@ -581,7 +581,7 @@ func TestReferenceProcessor_BuildContext_fileTag(t *testing.T) {
 // A pointer contributes the SAME three facts — which is why holding and pointing
 // are one kind. The noun comes off the one mime attr, not a second one.
 func TestReferenceProcessor_BuildContext_pointer(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{})
+	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	uri := "sieve://" + ident.New()
 	blk := domain.SieveBlock{ID: "at-1", Kind: "reference", Attrs: map[string]interface{}{
 		"uri": uri,
@@ -590,7 +590,7 @@ func TestReferenceProcessor_BuildContext_pointer(t *testing.T) {
 			"summary": "Token rotation and session binding",
 		},
 	}}
-	got := p.BuildContext(blk, block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: ident.New()}}, map[string]bool{}).String()
+	got := p.BuildContext(blk, block.NewDocView(ident.New(), nil, newTestRegistry()), map[string]bool{}).String()
 	for _, want := range []string{
 		"Reference: Auth Design",
 		uri,
@@ -609,7 +609,7 @@ func TestReferenceProcessor_DescribeJob_aResolveLeavesTheQuoteAlone(t *testing.T
 	uri := "sieve://" + ident.New() + "/" + ident.New()
 	p := NewReferenceProcessor(block.BlockServices{Nodes: fakeNodes{nodes: map[string]domain.NodeDescriptor{
 		uri: {URI: uri, Kind: "ai-block", Title: "Why does it panic?", Summary: "It panics because the scanner trims"},
-	}}})
+	}}}, block.NewRegistry())
 	blk := &domain.SieveBlock{ID: "at-1", Kind: "reference", Attrs: p.InitAttrs("at-1", map[string]interface{}{
 		"uri": uri, "rel": block.RelTarget, "displayAs": ReferenceDisplayQuote,
 		"cache": map[string]interface{}{ReferenceQuoteKey: "the scanner trims"},
@@ -639,7 +639,7 @@ func TestReferenceProcessor_DescribeJob_aResolveLeavesTheQuoteAlone(t *testing.T
 // kind's highlights produce, so the two union. A reference quoting nothing says
 // no such line.
 func TestReferenceProcessor_BuildContext_quote(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{})
+	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	uri := "sieve://" + ident.New() + "/" + ident.New()
 	for _, tc := range []struct {
 		name  string
@@ -654,7 +654,7 @@ func TestReferenceProcessor_BuildContext_quote(t *testing.T) {
 			blk := domain.SieveBlock{ID: "at-1", Kind: "reference", Attrs: map[string]interface{}{
 				"uri": uri, "rel": block.RelTarget, "displayAs": ReferenceDisplayQuote, "cache": tc.cache,
 			}}
-			got := p.BuildContext(blk, block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: ident.New()}}, map[string]bool{}).String()
+			got := p.BuildContext(blk, block.NewDocView(ident.New(), nil, newTestRegistry()), map[string]bool{}).String()
 			has := strings.Contains(got, block.FocusTag)
 			if tc.want == "" && has {
 				t.Errorf("a reference quoting nothing states a focus:\n%s", got)
@@ -667,15 +667,15 @@ func TestReferenceProcessor_BuildContext_quote(t *testing.T) {
 }
 
 func TestReferenceProcessor_BuildContext_addresslessIsEmpty(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{})
+	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	blk := domain.SieveBlock{ID: "at-1", Kind: "reference", Attrs: map[string]interface{}{}}
-	if !p.BuildContext(blk, block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: ident.New()}}, map[string]bool{}).IsEmpty() {
+	if !p.BuildContext(blk, block.NewDocView(ident.New(), nil, newTestRegistry()), map[string]bool{}).IsEmpty() {
 		t.Error("an addressless reference contributes nothing")
 	}
 }
 
 func TestReferenceProcessor_MarkdownRepresentation(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{})
+	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	docUUID := ident.New()
 	held := domain.NewLeafAddress(docUUID, "at-1.yml").String()
 	uri := "sieve://" + ident.New()
@@ -738,7 +738,7 @@ func TestReferenceProcessor_SerializeRoundTrip(t *testing.T) {
 }
 
 func roundTripReference(t *testing.T, cache map[string]interface{}) {
-	p := NewReferenceProcessor(block.BlockServices{})
+	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	id := ident.New()
 	blk := domain.NewSieveBlock("reference", id, map[string]interface{}{
 		"uri":   "sieve://" + ident.New(),
@@ -785,7 +785,7 @@ func TestReferenceProcessor_OnChange(t *testing.T) {
 		docUUID + "/plan.md":   []byte("# Ship it\n\nOn Friday.\n"),
 		docUUID + "/board.pdf": []byte("%PDF-1.7\n"),
 	}
-	p := NewReferenceProcessor(block.BlockServices{Assets: fakeAssets{files: files}})
+	p := NewReferenceProcessor(block.BlockServices{Assets: fakeAssets{files: files}}, block.NewRegistry())
 	long := strings.Repeat("x", referenceSummaryChars+5)
 	for _, tc := range []struct {
 		name, key, mime string
@@ -847,7 +847,7 @@ func TestReferenceProcessor_OnChange(t *testing.T) {
 // alias such a fence is not a region at all: the scanner walks past it, prose
 // claims the text, and the block is torn apart on save.
 func TestReferenceProcessor_LegacyAttachmentFenceLoadsAsReference(t *testing.T) {
-	p := NewReferenceProcessor(block.BlockServices{})
+	p := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	id := ident.New()
 	uri := "sieve://" + ident.New()
 	legacy := "```attachment\nid: " + id + "\nuri: " + uri + "\ntitle: Auth Design\n```"

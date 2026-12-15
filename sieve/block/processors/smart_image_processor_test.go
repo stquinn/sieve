@@ -57,7 +57,7 @@ func TestSmartImageProcessor_MarkdownRepresentation(t *testing.T) {
 // whatever spelling the src takes.
 func TestSmartImageProcessor_BuildContext_namesTheKeyAndTheAddress(t *testing.T) {
 	p := NewSmartImageProcessor(block.BlockServices{})
-	doc := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: imageDocUUID}}
+	doc := block.NewDocView(imageDocUUID, nil, newTestRegistry())
 	want := "image: {\n  path: 日本.png\n  uri: " + domain.NewLeafAddress(imageDocUUID, "日本.png").String() + "\n}\n"
 	for _, src := range []string{
 		"sieve://" + imageDocUUID + "/%E6%97%A5%E6%9C%AC.png",
@@ -169,7 +169,7 @@ type imageFixture struct {
 
 func newImageFixture(t *testing.T) imageFixture {
 	t.Helper()
-	ds, fs := newTestDocumentService(t)
+	ds, fs := newTestDocumentService(t, newTestRegistry())
 	assets := services.NewAssetService(fs, "")
 	svc := block.BlockServices{Documents: ds, Assets: assets}
 	f := imageFixture{p: NewSmartImageProcessor(svc), assets: assets, png: testPNG(t, 4, 3)}

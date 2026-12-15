@@ -17,8 +17,6 @@ import (
 
 	"sieve/requesthandlers"
 	"sieve/sieve"
-	"sieve/sieve/block"
-	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
 	"sieve/sieve/protocol"
 	"sieve/sieve/services"
@@ -463,10 +461,6 @@ func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 	}
 	app.markStarted()
 	t.Cleanup(app.orch.Close)
-	t.Cleanup(func() {
-		block.ResetRegistry()
-		block.RegisterProcessor(&processors.ProseProcessor{})
-	})
 	old := app.orch.Current()
 
 	seeded, err := libraries.Open(beta)
@@ -524,6 +518,9 @@ func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 			}
 		}
 	}
+
+	// The socket is joined to the broadcast after the handshake, and handed the jobs snapshot then.
+	hears(func(frame map[string]any) bool { return frame["type"] == protocol.TypeJobsChanged }, "the jobs snapshot")
 
 	made, err := app.orch.Bound().Editor.NewContainer(domain.KindBuffer)
 	if err != nil {

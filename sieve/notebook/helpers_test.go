@@ -25,18 +25,26 @@ var linkKey = link.Key{'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'}
 
 const companionID = "companion-identity"
 
-// newTestNotebooks builds the notebook service over a temporary store, with the prose and ink-page
-// kinds registered.
+// newTestRegistry is a registry of the kinds a notebook's pages hold: ink-page, and the prose and
+// diagram a transcript is made of.
+func newTestRegistry() *block.Registry {
+	r := block.NewRegistry()
+	r.Register(processors.NewProseProcessor(r))
+	r.Register(processors.NewDiagramProcessor(block.BlockServices{}))
+	r.Register(NewInkPageKind(r))
+	return r
+}
+
+// newTestPageKind is the ink-page kind over newTestRegistry, transcribing nothing.
+func newTestPageKind() InkPageKind { return NewInkPageKind(newTestRegistry()) }
+
+// newTestNotebooks builds the notebook service over a temporary store and newTestRegistry.
 func newTestNotebooks(t testing.TB) (*notebookService, *filestore.FileStore) {
 	t.Helper()
 	st, err := filestore.NewFileStore(t.TempDir(), "testhost")
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	block.ResetRegistry()
-	block.RegisterProcessor(&processors.ProseProcessor{})
-	block.RegisterProcessor(NewInkPageKind())
-	t.Cleanup(block.ResetRegistry)
 	return notebooksWired(t, st, syncWiring{}), st
 }
 
@@ -63,13 +71,15 @@ func notebooksOver(t testing.TB, st *filestore.FileStore) *notebookService {
 }
 
 // syncWiring is what a test's notebook service syncs through. A nil tablets is an ink service never
-// started, and a nil staging a temporary directory; any other nil field is none.
+// started, a nil staging a temporary directory, and a nil registry newTestRegistry; any other nil
+// field is none.
 type syncWiring struct {
-	tablets ink.InkService
-	state   services.StateService
-	staging *NoteStaging
-	jobs    *services.JobTracker
-	inv     Invalidator
+	registry *block.Registry
+	tablets  ink.InkService
+	state    services.StateService
+	staging  *NoteStaging
+	jobs     *services.JobTracker
+	inv      Invalidator
 }
 
 // notebooksWired is the notebook service over st, syncing through w.
@@ -81,7 +91,10 @@ func notebooksWired(t testing.TB, st store.Store, w syncWiring) *notebookService
 	if w.staging == nil {
 		w.staging = NewNoteStaging(t.TempDir())
 	}
-	notebooks, err := NewNotebookService(st, Wiring{Format: block.NewNotebookCodec(), Ink: w.tablets, Settings: w.state, Jobs: w.jobs,
+	if w.registry == nil {
+		w.registry = newTestRegistry()
+	}
+	notebooks, err := NewNotebookService(st, Wiring{Format: block.NewNotebookCodec(), Registry: w.registry, Ink: w.tablets, Settings: w.state, Jobs: w.jobs,
 		Staging: w.staging, Invalidator: w.inv})
 	if err != nil {
 		t.Fatalf("NewNotebookService: %v", err)
@@ -158,7 +171,7 @@ func setPages(t testing.TB, notebooks *notebookService, uuid string, pages ...do
 // chatsOver is the chat service over st and the real codec.
 func chatsOver(t testing.TB, st *filestore.FileStore) *services.ChatService {
 	t.Helper()
-	chats, err := services.NewChatService(st, block.NewChatCodec(block.GlobalRegistry()))
+	chats, err := services.NewChatService(st, block.NewChatCodec(newTestRegistry()))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -151,7 +151,7 @@ func (l *PageLogs) read(nb *domain.Notebook, page link.ID, tail []byte) (pageLog
 	if stored != b.length {
 		return pageLogRead{}, false
 	}
-	asset, err := l.notebooks.loadAsset(nb, NewInkPageKind().LogKey(page.String()))
+	asset, err := l.notebooks.loadAsset(nb, NewInkPageKind(l.notebooks.registry).LogKey(page.String()))
 	if err != nil {
 		return pageLogRead{}, false
 	}
@@ -265,7 +265,7 @@ func (l *PageLogs) appendTail(nb *domain.Notebook, b *broughtLogs, tail []byte) 
 		return false, nil
 	}
 	b.known = false
-	kind := NewInkPageKind()
+	kind := NewInkPageKind(l.notebooks.registry)
 	for _, page := range order {
 		data, ok := adds[page]
 		if !ok {
@@ -324,7 +324,7 @@ func (l *PageLogs) rebuild(uuid string, b *broughtLogs) error {
 		seen[page] = true
 		want[page] = append(want[page], line...)
 	})
-	kind := NewInkPageKind()
+	kind := NewInkPageKind(l.notebooks.registry)
 	present := map[string]bool{}
 	for _, p := range fold.pages {
 		present[p.ID.String()] = true

@@ -12,12 +12,19 @@ import "sieve/sieve/domain"
 // route surfaces under different keys per kind (`src`, `svgAsset`, inline inside
 // `content`). A nested value that is not a child block (a map, a slice) is not
 // walked.
-type AssetURLMigrator struct{}
+type AssetURLMigrator struct {
+	registry *Registry
+}
+
+// NewAssetURLMigrator makes the migrator over the blocks registry walks.
+func NewAssetURLMigrator(registry *Registry) AssetURLMigrator {
+	return AssetURLMigrator{registry: registry}
+}
 
 // Migrate returns the tree with every legacy asset route rewritten to the
 // current one, plus whether anything changed. The input is never mutated.
 func (m AssetURLMigrator) Migrate(blocks []domain.SieveBlock) ([]domain.SieveBlock, bool) {
-	return GlobalRegistry().Rewrite(blocks, func(b *domain.SieveBlock, _ []*domain.SieveBlock) bool {
+	return m.registry.Rewrite(blocks, func(b *domain.SieveBlock, _ []*domain.SieveBlock) bool {
 		return m.rewriteAttrs(b.Attrs)
 	})
 }

@@ -33,7 +33,7 @@ func newContainersRig(t *testing.T) containersRig {
 // containersRigOver is the rig over st, the real formats behind each service.
 func containersRigOver(t *testing.T, st *filestore.FileStore) containersRig {
 	t.Helper()
-	documents, err := services.NewDocumentService(st, block.NewDocumentCodec(block.GlobalRegistry()))
+	documents, err := services.NewDocumentService(st, block.NewDocumentCodec(newTestRegistry()))
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}

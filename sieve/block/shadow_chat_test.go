@@ -22,7 +22,7 @@ func TestShadowChat_AppendExchange(t *testing.T) {
 		{"an exchange the chat holds", first, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			chat := NewShadowChat("0198c1a0-0001-7000-8000-0000000000c1", []domain.SieveBlock{first})
+			chat := NewShadowChat("0198c1a0-0001-7000-8000-0000000000c1", []domain.SieveBlock{first}, NewRegistry())
 			err := chat.AppendExchange(tc.appends)
 			if (err != nil) != tc.refused {
 				t.Fatalf("AppendExchange: %v, want refused %v", err, tc.refused)
@@ -45,7 +45,7 @@ func TestShadowChat_AppendExchange(t *testing.T) {
 func TestShadowChat_SnapshotForJobIsAChatView(t *testing.T) {
 	const uuid = "0198c1a0-0001-7000-8000-0000000000c2"
 	exchanges := []domain.SieveBlock{chatExchange("one", "1"), chatExchange("two", "2"), chatExchange("three", "")}
-	chat := NewShadowChat(uuid, exchanges)
+	chat := NewShadowChat(uuid, exchanges, NewRegistry())
 
 	if _, _, ok := chat.SnapshotForJob("not-held"); ok {
 		t.Error("a block the chat does not hold was snapshotted")
@@ -146,7 +146,7 @@ func TestShadowChat_TryDispatchQueuesAndFolds(t *testing.T) {
 			for i, into := range tc.before {
 				exchanges[i].Attrs[AnsweredByAttr] = domain.NewLeafAddress(uuid, exchanges[into].ID).String()
 			}
-			chat := NewShadowChat(uuid, exchanges)
+			chat := NewShadowChat(uuid, exchanges, NewRegistry())
 			got, ok := chat.TryDispatch(exchanges[tc.claim].ID)
 			if ok != (tc.want >= 0) {
 				t.Fatalf("TryDispatch claimed %v, want %v", ok, tc.want >= 0)
@@ -178,11 +178,10 @@ func TestShadowChat_TryDispatchQueuesAndFolds(t *testing.T) {
 	}
 
 	t.Run("an answer element is claimed while its exchange runs", func(t *testing.T) {
-		registerParentKind(t, KindAIBlock)
 		running := queuedExchange("draw it", BlockStatusDispatched)
 		el := domain.NewSieveBlock(KindProse, "", map[string]interface{}{"content": "x", "status": BlockStatusPending})
 		running.SetElements(AnswerAttr, domain.Elements{el})
-		chat := NewShadowChat(uuid, []domain.SieveBlock{running})
+		chat := NewShadowChat(uuid, []domain.SieveBlock{running}, newTestRegistry(newFakeParentProc(KindAIBlock)))
 		if _, ok := chat.TryDispatch(el.ID); !ok {
 			t.Error("an answer element was refused")
 		}
@@ -193,7 +192,7 @@ func TestShadowChat_TryDispatchQueuesAndFolds(t *testing.T) {
 func TestShadowChat_NextQueued(t *testing.T) {
 	waiting := queuedExchange("two", BlockStatusPending)
 	chat := NewShadowChat("0198c1a0-0001-7000-8000-0000000000c4",
-		[]domain.SieveBlock{queuedExchange("one", BlockStatusDispatched), waiting, queuedExchange("three", BlockStatusPending)})
+		[]domain.SieveBlock{queuedExchange("one", BlockStatusDispatched), waiting, queuedExchange("three", BlockStatusPending)}, NewRegistry())
 	if id, ok := chat.NextQueued(); ok {
 		t.Errorf("NextQueued = %s while an exchange runs", id)
 	}
@@ -211,7 +210,7 @@ func TestShadowChat_SettledBatch(t *testing.T) {
 	first := chatExchange("Name three rivers.", "Shannon, Liffey, Boyne.")
 	folded := queuedExchange("Which is longest?", BlockStatusPending)
 	last := queuedExchange("And which is shortest?", BlockStatusPending)
-	chat := NewShadowChat(uuid, []domain.SieveBlock{first, folded, last})
+	chat := NewShadowChat(uuid, []domain.SieveBlock{first, folded, last}, NewRegistry())
 	if _, ok := chat.TryDispatch(folded.ID); !ok {
 		t.Fatal("the queued batch was not claimed")
 	}

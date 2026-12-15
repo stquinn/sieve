@@ -11,11 +11,13 @@ import (
 // registry + the BlockProcessor interface, so it CANNOT switch on kind — the
 // structural guarantee inherited from the serialization half.
 type DocumentCodec struct {
-	registry ProcessorRegistry
+	registry *Registry
 }
 
-func NewDocumentCodec(reg ProcessorRegistry) *DocumentCodec {
-	return &DocumentCodec{registry: reg}
+// NewDocumentCodec makes the codec that reads and writes each block through its
+// kind's processor in registry.
+func NewDocumentCodec(registry *Registry) *DocumentCodec {
+	return &DocumentCodec{registry: registry}
 }
 
 // scanner builds a RegionScanner from the registry's CURRENT shapes. Shapes are
@@ -133,17 +135,8 @@ func (c *DocumentCodec) findBlockByID(markdown string, id string) (domain.SieveB
 	if err != nil {
 		return domain.SieveBlock{}, false
 	}
-	if found, _ := GlobalRegistry().Find(blocks, id); found != nil {
+	if found, _ := c.registry.Find(blocks, id); found != nil {
 		return *found, true
 	}
 	return domain.SieveBlock{}, false
-}
-
-// ProcessorRegistry is the narrow read-only seam DocumentCodec needs over the
-// registry. Injecting it rather than reaching into the package globals lets the
-// codec be tested with a fake registry.
-type ProcessorRegistry interface {
-	Get(kind string) BlockProcessor
-	Ordered() []BlockProcessor // registry priority order, for the Accepts loop
-	SearchTexts(blocks []domain.SieveBlock) []domain.BlockText
 }

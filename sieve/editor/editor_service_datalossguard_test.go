@@ -9,8 +9,9 @@ import (
 // content; flushing that must NOT wipe a non-empty file. The user lost data when an
 // empty derive was saved over their document.
 func TestEditorService_FlushDoesNotWipeNonEmptyDocWithEmptyContent(t *testing.T) {
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	reg := newTestRegistry()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 	es.SetLifecycleListener(&mockLifecycleListener{})
 
 	doc := newBuffer(t, ds)
@@ -40,8 +41,9 @@ func TestEditorService_FlushDoesNotWipeNonEmptyDocWithEmptyContent(t *testing.T)
 // re-parses it into nothing. Only the flush guard keeps that off disk — the
 // condition the enter-wysiwyg WARN reports.
 func TestEditorService_EnterWysiwygOverEmptyBufferKeepsTheFileIntact(t *testing.T) {
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	reg := newTestRegistry()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 	es.SetLifecycleListener(&mockLifecycleListener{})
 
 	doc := newBuffer(t, ds)

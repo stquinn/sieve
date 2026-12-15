@@ -19,17 +19,17 @@ import (
 // operations the block model exists for — extract (Transform: turn entries into a
 // prose block), and a RunJob hook ready for rewrite/enrich. The async job is a
 // no-op TODAY, which is "no job registered yet", not "barred from having one".
-//
-// Registered in init() so prose is ALWAYS a flavour (svc-free), even in pure
-// serialization tests — the spine can ask any block, including prose, to serialize.
-type ProseProcessor struct{}
+type ProseProcessor struct {
+	// registry is the processors of the library, whose kinds a foreign source
+	// pasted or transformed into prose is read through.
+	registry *block.Registry
+}
 
-func init() { block.RegisterProcessor(&ProseProcessor{}) }
-
-// NewProseProcessor returns a ProseProcessor. The BlockServices argument is
-// accepted for API consistency with other processor constructors — prose has
-// no service dependencies.
-func NewProseProcessor(_ block.BlockServices) *ProseProcessor { return &ProseProcessor{} }
+// NewProseProcessor makes the prose processor, reading a foreign source through
+// its kind's processor in registry.
+func NewProseProcessor(registry *block.Registry) *ProseProcessor {
+	return &ProseProcessor{registry: registry}
+}
 
 // Mode marks prose as its own serialization shape (content + markers), distinct
 // from fenced YAML / inline.
@@ -307,7 +307,7 @@ func (p *ProseProcessor) taggedSourceHasRawText(e block.ContentEntry) bool {
 	if !ok {
 		return false
 	}
-	proc := block.GetProcessor(kind)
+	proc := p.registry.Get(kind)
 	rc, isRaw := proc.(block.RawContenter)
 	if proc == nil || !isRaw {
 		return false
@@ -332,13 +332,13 @@ func (p *ProseProcessor) Transform(entries []block.ContentEntry, uuid string, bl
 	}
 	for _, e := range entries {
 		if e.IsSieveType(p) {
-			return e.AsAttrsForNewBlock(p, uuid)
+			return e.AsAttrsForNewBlock(p)
 		}
 		// A foreign sieve source. Two prose-targeted transforms share this entry:
 		//   ActionUndoSmartPaste → the source's raw text as plain prose (escape hatch).
 		//   ActionTransform      → faithful markdown ("Embed in Document").
 		if kind, attrs, ok := e.SieveAttrs(); ok {
-			proc := block.GetProcessor(kind)
+			proc := p.registry.Get(kind)
 			if action == block.ActionUndoSmartPaste {
 				if rc, isRaw := proc.(block.RawContenter); isRaw {
 					if raw := rc.RawContent(domain.NewSieveBlock(kind, "", attrs)); strings.TrimSpace(raw) != "" {
@@ -391,7 +391,7 @@ func (p *ProseProcessor) embedImageMarkdown(entries []block.ContentEntry, uuid, 
 	if !hasImage {
 		return "", false
 	}
-	si := block.GetProcessor("smart-image")
+	si := p.registry.Get("smart-image")
 	if si == nil {
 		return "", false
 	}

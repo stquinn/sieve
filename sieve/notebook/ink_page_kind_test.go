@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"sieve/sieve/block"
-	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
 	"sieve/sieve/ink/link"
 )
@@ -17,8 +16,8 @@ import (
 // transcript; it neither bears nor updates text; its markdown is its transcript's, and a note's is its
 // pages' in order.
 func TestInkPageKind_ChildrenAreTheTranscript(t *testing.T) {
-	newTestNotebooks(t)
-	kind := NewInkPageKind()
+	reg := newTestRegistry()
+	kind := NewInkPageKind(reg)
 	first := domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "The worktop is 2400"})
 	second := domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "by 600"})
 	pg := domain.SieveBlock{ID: page(1).String(), Kind: KindInkPage, Attrs: map[string]interface{}{
@@ -75,7 +74,7 @@ func TestInkPageKind_StatusDueAndMarkDue(t *testing.T) {
 		{"timed out", block.BlockStatusTimeout, transcribed, block.BlockStatusTimeout, false, block.BlockStatusPending},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			kind := NewInkPageKind()
+			kind := newTestPageKind()
 			pg := domain.SieveBlock{ID: page(1).String(), Kind: KindInkPage, Attrs: map[string]interface{}{"error": "once"}}
 			for k, v := range tc.attrs {
 				pg.Attrs[k] = v
@@ -123,7 +122,7 @@ func TestInkPageKind_ACopyHasNoJobWhereItIsHeld(t *testing.T) {
 		{"in a document, naming no address", document, "not an address", false, ErrNoTranscriber},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			kind := NewInkPageKind()
+			kind := newTestPageKind()
 			pg := domain.SieveBlock{ID: page(1).String(), Kind: KindInkPage, Attrs: map[string]interface{}{"status": block.BlockStatusPending}}
 			if tc.origin != "" {
 				pg.Attrs[AttrPageOrigin] = tc.origin
@@ -141,7 +140,7 @@ func TestInkPageKind_ACopyHasNoJobWhereItIsHeld(t *testing.T) {
 // A page is pasted only from its own view, as the page it is: every attr it holds is kept, its id
 // and its transcript's element ids minted afresh. Nothing else makes a page.
 func TestInkPageKind_APageIsPastedAsItself(t *testing.T) {
-	kind := NewInkPageKind()
+	kind := newTestPageKind()
 	attrs := map[string]interface{}{
 		"id": page(1).String(), "name": "Plans", "status": block.BlockStatusPending, "error": "",
 		AttrPageOrigin:    "sieve://0198c1a0-0001-7000-8000-0000000000a1/" + page(1).String(),
@@ -189,8 +188,7 @@ func TestInkPageKind_APageIsPastedAsItself(t *testing.T) {
 // notebook; read from another container, the image is its address alone. A page with nothing to say
 // says nothing.
 func TestInkPageKind_BuildContext(t *testing.T) {
-	newTestNotebooks(t)
-	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
+	reg := newTestRegistry()
 	const (
 		notebook = "0198c1a0-0001-7000-8000-0000000000a1"
 		other    = "0198c1a0-0001-7000-8000-0000000000b2"
@@ -246,7 +244,7 @@ func TestInkPageKind_BuildContext(t *testing.T) {
 			if tc.in == notebook {
 				view = block.NotebookView{ContainerAddressing: block.ContainerAddressing{UUID: notebook}, Pages: []domain.SieveBlock{pg}}
 			}
-			ctx := NewInkPageKind().BuildContext(pg, view, map[string]bool{})
+			ctx := NewInkPageKind(reg).BuildContext(pg, view, map[string]bool{})
 			if tc.want == "" {
 				if !ctx.IsEmpty() {
 					t.Errorf("a page with nothing to say says %q", ctx.String())
@@ -264,8 +262,7 @@ func TestInkPageKind_BuildContext(t *testing.T) {
 // transcript, transcript key, status and the view a reader left it at in it. The wire carries the page to the client as
 // stored, and the same attrs sent back are written and read back as they were.
 func TestInkPageKind_APageInADocument(t *testing.T) {
-	newTestNotebooks(t)
-	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
+	reg := newTestRegistry()
 	const id = "0198c1a0-0001-7000-8000-0000000000d1"
 	fence := "```ink-page\n" +
 		"id: " + id + "\n" +
@@ -314,7 +311,7 @@ func TestInkPageKind_APageInADocument(t *testing.T) {
 		return nil
 	}
 
-	codec := block.NewDocumentCodec(block.GlobalRegistry())
+	codec := block.NewDocumentCodec(reg)
 	parsed, err := codec.Deserialize("Before the page\n\n" + fence + "\n\nAfter the page\n")
 	if err != nil {
 		t.Fatal(err)
@@ -363,7 +360,7 @@ func TestInkPageKind_APageInADocument(t *testing.T) {
 func TestInkPageKind_AnImageIsTurnedIntoAPage(t *testing.T) {
 	const doc = "0198c1a0-0001-7000-8000-0000000000b1"
 	transcribing := func(tier domain.Tier) InkPageKind {
-		return NewInkPageKind().transcribedBy(newPageTranscripts(nil, nil, &fakeTranscriber{tier: tier}, nil, nil, nil, nil))
+		return newTestPageKind().transcribedBy(newPageTranscripts(nil, nil, &fakeTranscriber{tier: tier}, nil, nil, nil, nil))
 	}
 	view := func(kind string, attrs map[string]interface{}) block.ContentEntry {
 		raw, err := json.Marshal(attrs)

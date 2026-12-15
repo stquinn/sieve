@@ -19,16 +19,15 @@ import (
 // block entered the tree. This pins BOTH halves: the ids are there after create,
 // and the whole prompt assembly leaves the stored payload byte-identical.
 func TestSnapshotForJob_foldingAFreshAskWritesNothingIntoTheLiveTree(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
-	block.RegisterProcessor(NewReferenceProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
+	reg.Register(NewReferenceProcessor(block.BlockServices{}, reg))
 
 	c, ok := composerCases(t)["asks about the whole document with an attachment"]
 	if !ok {
 		t.Fatal("the shared composer fixture names no whole-document case")
 	}
-	attrs := (&AIBlockProcessor{}).InitAttrs("ai-1", c.Attrs)
+	attrs := NewAIBlockProcessor(block.BlockServices{}, reg).InitAttrs("ai-1", c.Attrs)
 
 	// Read the STORED entries, never through Elements — that read would mint the
 	// very ids this is asserting are already there.
@@ -44,7 +43,7 @@ func TestSnapshotForJob_foldingAFreshAskWritesNothingIntoTheLiveTree(t *testing.
 	}
 	before := questionJSON(t, attrs)
 
-	shadow := block.NewShadow(foldDocUUID, "", block.NewDocumentCodec(block.GlobalRegistry()), 0, nil)
+	shadow := block.NewShadow(foldDocUUID, "", block.NewDocumentCodec(reg), 0, nil)
 	if err := shadow.ApplyOp(block.BlockOp{
 		Type: "create-block", BlockID: "ai-1", Kind: "ai-block", Attrs: attrs, Index: 0,
 	}); err != nil {
@@ -56,7 +55,7 @@ func TestSnapshotForJob_foldingAFreshAskWritesNothingIntoTheLiveTree(t *testing.
 		t.Fatal("expected SnapshotForJob to find the ai-block")
 	}
 	// Exactly what EditorService.RunJob hands the processor, off the lock.
-	(&AIBlockProcessor{}).buildPrompt(&domain.SieveBlock{ID: snap.ID, Kind: snap.Kind, Attrs: snap.Attrs}, doc)
+	NewAIBlockProcessor(block.BlockServices{}, reg).buildPrompt(&domain.SieveBlock{ID: snap.ID, Kind: snap.Kind, Attrs: snap.Attrs}, doc)
 
 	if after := questionJSON(t, attrs); after != before {
 		t.Errorf("the fold wrote into the live question payload:\nbefore %s\nafter  %s", before, after)

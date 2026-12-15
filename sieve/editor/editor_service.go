@@ -76,6 +76,7 @@ type EditorService struct {
 	containers *services.Containers     // nil leaves every container unopenable and, when not open, unread
 	nodes      domain.NodeResolver      // nil leaves every other node unopenable
 	codec      *block.DocumentCodec
+	registry   *block.Registry // the processors of the library, through which every block is read
 	services   block.BlockServices
 	jobs       *services.JobTracker // not a processor concern; EditorService tracks job spinners directly
 	engine     *services.JobEngine
@@ -246,10 +247,11 @@ func (r *runningJobs) has(id string) bool {
 
 // NewEditorService creates an EditorService backed by the given DocumentService,
 // which owns buffers and notes, and keeping the tabs of state's session named as
-// their containers are (nil keeps none). codec owns document
-// serialization/deserialization; debounce controls the autosave delay (pass 0 to
+// their containers are (nil keeps none). Every block is read through its kind's
+// processor in registry, and a document is parsed and written by a
+// block.DocumentCodec over it; debounce controls the autosave delay (pass 0 to
 // use the default 30s).
-func NewEditorService(documents *services.DocumentService, state services.StateService, codec *block.DocumentCodec, debounce time.Duration) *EditorService {
+func NewEditorService(documents *services.DocumentService, state services.StateService, registry *block.Registry, debounce time.Duration) *EditorService {
 	d := debounce
 	if d <= 0 {
 		d = block.DefaultAutosaveDebounce
@@ -258,7 +260,8 @@ func NewEditorService(documents *services.DocumentService, state services.StateS
 	return &EditorService{
 		documents: documents,
 		state:     state,
-		codec:     codec,
+		codec:     block.NewDocumentCodec(registry),
+		registry:  registry,
 		debounce:  d,
 		sessions:  make(map[string]*heldSession),
 		namers:    make(map[domain.ContainerKind]domain.ContainerNamer),
@@ -502,7 +505,7 @@ func (es *EditorService) notifyBlockCreated(uuid string, blk domain.SieveBlock, 
 		// attrs. Empty for a kind with no processor. index is the block's document
 		// position so the render-back lands in the right place (a slice creates many).
 		markdown := ""
-		if processor := block.GetProcessor(blk.Kind); processor != nil {
+		if processor := es.registry.Get(blk.Kind); processor != nil {
 			markdown, _ = processor.Serialize(blk)
 		}
 		l.OnBlockCreated(uuid, blk.Kind, blk.ID, blk.Attrs, markdown, index)
@@ -539,7 +542,7 @@ func (es *EditorService) notifyBlockReplaced(uuid, oldID string, blk domain.Siev
 	es.mu.RUnlock()
 	if l != nil {
 		markdown := ""
-		if processor := block.GetProcessor(blk.Kind); processor != nil {
+		if processor := es.registry.Get(blk.Kind); processor != nil {
 			markdown, _ = processor.Serialize(blk)
 		}
 		l.OnBlockReplaced(uuid, oldID, blk.Kind, blk.ID, blk.Attrs, markdown)
@@ -749,7 +752,7 @@ func (es *EditorService) openChat(uuid string, chat *domain.Chat) (session, erro
 	if chats == nil {
 		return nil, fmt.Errorf("editor: %s is a chat and no chat service is registered", uuid)
 	}
-	shadow := block.NewShadowChat(uuid, chat.Exchanges())
+	shadow := block.NewShadowChat(uuid, chat.Exchanges(), es.registry)
 	if shadow.MigratedOnLoad() {
 		if err := es.saveChat(shadow, "load-migration"); err != nil {
 			logger.Warn("editor: chat migration failed to persist", "uuid", uuid, "err", err)
@@ -769,7 +772,7 @@ func (es *EditorService) openNotebook(uuid string, nb *domain.Notebook) (session
 	if notebooks == nil {
 		return nil, fmt.Errorf("editor: %s is a notebook and no notebook service is registered", uuid)
 	}
-	s := notebookSession{shadow: block.NewShadowNotebook(nb), abilities: abilities, reloading: &sync.Mutex{}}
+	s := notebookSession{shadow: block.NewShadowNotebook(nb, es.registry), abilities: abilities, reloading: &sync.Mutex{}}
 	if err := s.save(es, "load-migration"); err != nil {
 		logger.Warn("editor: notebook migration failed to persist", "uuid", uuid, "err", err)
 	}
@@ -788,7 +791,7 @@ func (es *EditorService) openNode(uuid string, notDocument error) (session, erro
 		return nil, err
 	}
 	logger.Info("editor: open node", "uuid", uuid, "kind", node.Kind)
-	return &nodeSession{blk: node.Block()}, nil
+	return &nodeSession{blk: node.Block(), registry: es.registry}, nil
 }
 
 // claimed reports whether the resolver claims uuid (domain.NodeClaimer): a node no
@@ -980,7 +983,7 @@ func (es *EditorService) AssetHolder(uuid, key string) (string, bool, error) {
 		return "", false, err
 	}
 	self := domain.NewContainerAddress(uuid)
-	registry := block.GlobalRegistry()
+	registry := es.registry
 	for _, blk := range blocks {
 		for _, held := range registry.HeldAssets(blk, self) {
 			if held == key {
@@ -1327,7 +1330,7 @@ func (es *EditorService) ReplaceTextBatch(uuid, blockID string, edits []domain.T
 	if !found {
 		return fmt.Errorf("text-replace: no block %q in document %q", target.Root, uuid)
 	}
-	updater, _ := block.TextUpdaterFor(blk.Kind)
+	updater, _ := es.registry.TextUpdaterFor(blk.Kind)
 	if err := es.updateText(updater, &blk, edits); err != nil {
 		return err
 	}
@@ -1915,7 +1918,7 @@ func (es *EditorService) createBlock(uuid, kind, blockID string, overrides map[s
 	if err = es.validateClientID(uuid, blockID); err != nil {
 		return "", "", err
 	}
-	processor := block.GetProcessor(kind)
+	processor := es.registry.Get(kind)
 	if processor == nil {
 		return "", "", fmt.Errorf("no processor registered for kind %q", kind)
 	}
@@ -2046,7 +2049,7 @@ func (es *EditorService) paste(uuid string, entries []block.ContentEntry, index 
 		logger.Warn("paste: refused", "uuid", uuid, "err", err)
 		return block.PasteNothing()
 	}
-	matchKind, processor, fromDetection, ok := block.FirstPasteMatch(entries, action)
+	matchKind, processor, fromDetection, ok := es.registry.FirstPasteMatch(entries, action)
 	if !ok {
 		// No kind claims it. Views that are nothing but a hyperlink still get the one
 		// smart a link keeps — its title — as ordinary content (#67); everything else
@@ -2071,11 +2074,11 @@ func (es *EditorService) paste(uuid string, entries []block.ContentEntry, index 
 }
 
 // DetectExtractions composes the offer set for a source in this document. It is the
-// document-scoped half of block.DetectExtractions: content a source merely HOLDS
+// document-scoped half of block.Registry.DetectExtractions: content a source merely HOLDS
 // lives in the document directory, so only a caller that knows the uuid can put it
 // in front of the recognisers.
 func (es *EditorService) DetectExtractions(uuid, sourceKind string, entries []block.ContentEntry) []block.SupportedActions {
-	return block.DetectExtractions(sourceKind, block.MaterialiseEntries(uuid, entries))
+	return es.registry.DetectExtractions(sourceKind, es.registry.MaterialiseEntries(uuid, entries))
 }
 
 // CreateBlockFromEntries applies a recognised action. PASTE/EXTRACT create a new block;
@@ -2089,13 +2092,13 @@ func (es *EditorService) CreateBlockFromEntries(uuid, kind string, entries []blo
 	if _, err := es.documentOf(uuid); errors.Is(err, ErrNotDocument) {
 		return "", "", fmt.Errorf("%s: %w", action, err)
 	}
-	processor := block.GetProcessor(kind)
+	processor := es.registry.Get(kind)
 	if processor == nil {
 		return "", "", fmt.Errorf("no processor registered for kind %q", kind)
 	}
 	// The offer being played back may have stood on content a source is holding, so
 	// the playback must see exactly what detection saw.
-	entries = block.MaterialiseEntries(uuid, entries)
+	entries = es.registry.MaterialiseEntries(uuid, entries)
 
 	if action == block.ActionTransform || action == block.ActionUndoSmartPaste {
 		return es.transformInPlace(uuid, kind, processor, entries, sourceID, action)
@@ -2189,7 +2192,7 @@ func (es *EditorService) replaceBlock(uuid string, op block.BlockOp) error {
 	if err != nil {
 		return fmt.Errorf("replace-block: %w", err)
 	}
-	processor := block.GetProcessor(op.Kind)
+	processor := es.registry.Get(op.Kind)
 	if processor == nil {
 		return fmt.Errorf("replace-block: no processor registered for kind %q", op.Kind)
 	}
@@ -2221,7 +2224,7 @@ func (es *EditorService) mergeAndReact(uuid string, op block.BlockOp) (blk domai
 	// kind-special handling.
 	shadow.MergeBlock(domain.SieveBlock{ID: op.BlockID, Kind: op.Kind, Attrs: op.Attrs, Aliases: op.Aliases})
 
-	processor := block.GetProcessor(op.Kind)
+	processor := es.registry.Get(op.Kind)
 	if processor == nil {
 		return domain.SieveBlock{}, false, nil
 	}
@@ -2330,7 +2333,7 @@ func (es *EditorService) claimRun(h *heldSession, blockID string) *jobRun {
 		return nil
 	}
 	if blk, ok := jobs.SnapshotBlock(blockID); ok {
-		if err := block.GlobalRegistry().AdmitJob(h.uuid, blk); err != nil {
+		if err := es.registry.AdmitJob(h.uuid, blk); err != nil {
 			logger.Info("editor: a job its kind will not run now", "uuid", h.uuid, "block", blockID, "err", err)
 			return nil
 		}
@@ -2464,7 +2467,7 @@ func (es *EditorService) AppendExchange(uuid string, question []domain.SieveBloc
 	if len(question) == 0 {
 		return "", fmt.Errorf("append-exchange: chat %s: a question holds at least one block", uuid)
 	}
-	processor := block.GetProcessor(block.KindAIBlock)
+	processor := es.registry.Get(block.KindAIBlock)
 	if processor == nil {
 		return "", fmt.Errorf("append-exchange: no processor registered for kind %q", block.KindAIBlock)
 	}
@@ -2509,7 +2512,7 @@ func (es *EditorService) RetryBlockJob(uuid, id string) error {
 			refused = fmt.Errorf("container %s holds no such block", uuid)
 			return
 		}
-		if refused = block.GlobalRegistry().AdmitJob(uuid, blk); refused != nil {
+		if refused = es.registry.AdmitJob(uuid, blk); refused != nil {
 			return
 		}
 		if refused = jobs.Requeue(id); refused != nil {
@@ -2564,7 +2567,7 @@ func (es *EditorService) runJob(ctx context.Context, uuid, blockID string, jobs 
 	// A deep copy, so a write the processor makes inside a nested value is a change.
 	attrsBefore := snap.Clone().Attrs
 
-	processor := block.GetProcessor(kind)
+	processor := es.registry.Get(kind)
 	if processor == nil {
 		return false
 	}

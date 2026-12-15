@@ -16,11 +16,10 @@ import (
 )
 
 func TestHandlePaste_stampsSmartPaste_onDetectionOnly(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 	es.SetLifecycleListener(&mockLifecycleListener{})
 
 	doc := newBuffer(t, ds)
@@ -79,11 +78,10 @@ func TestHandlePaste_stampsSmartPaste_onDetectionOnly(t *testing.T) {
 // Modelled on editor_service_promote_test.go's setup.
 func newTestEditorServiceWithProseBlock(t *testing.T) (*EditorService, string) {
 	t.Helper()
-	resetRegistry()
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 	es.SetLifecycleListener(&mockLifecycleListener{})
 
 	// A prose block wrapping a native code fence — the classic TRANSFORM source.
@@ -139,15 +137,10 @@ func TestCreateBlockFromEntries_extract_isAdditive(t *testing.T) {
 // is no block here, is copied after the block it is anchored to. An image's copy
 // holds a copy of its file.
 func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewReferenceProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewLogProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewSmartCardProcessor(block.BlockServices{LinkPreview: fakeLinkPreview{}}))
-	block.RegisterProcessor(processors.NewWebClipBlockProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}), processors.NewDiagramProcessor(block.BlockServices{}), processors.NewReferenceProcessor(block.BlockServices{}, block.NewRegistry()), processors.NewLogProcessor(block.BlockServices{}))
+	reg.Register(processors.NewSmartCardProcessor(block.BlockServices{LinkPreview: fakeLinkPreview{}}))
+	reg.Register(processors.NewWebClipBlockProcessor(block.BlockServices{}))
+	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
 
 	for _, tc := range []struct {
 		kind  string
@@ -169,7 +162,7 @@ func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
 		{kind: "web-clip", attrs: map[string]interface{}{"source": "https://go.dev/blog/go1.22", "mode": "summarise", "title": "Go 1.22 is released", "content": "## Go 1.22\n\nLoop variables are per-iteration.", "page": "sieve://0198c1a0-0001-7000-8000-0000000000aa/page-go1.22.html", "status": block.BlockStatusComplete}, key: "content"},
 		{kind: "smart-image", key: "summary", fresh: "src", stored: func(t *testing.T, ds *services.DocumentService, fs *filestore.FileStore, uuid string) map[string]interface{} {
 			p := processors.NewSmartImageProcessor(block.BlockServices{Documents: ds, Assets: services.NewAssetService(fs, "")})
-			block.RegisterProcessor(p)
+			reg.Register(p)
 			var chart bytes.Buffer
 			_ = png.Encode(&chart, image.NewRGBA(image.Rect(0, 0, 4, 3)))
 			attrs := p.Transform([]block.ContentEntry{{MIMEType: "image/png", Content: "data:image/png;base64," + base64.StdEncoding.EncodeToString(chart.Bytes())}}, uuid, fixtureID("element"), block.ActionPaste)
@@ -181,8 +174,8 @@ func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
-			ds, fs := newTestDocumentService(t)
-			es := newTestEditor(t, ds, fs, 0)
+			ds, fs := newTestDocumentService(t, reg)
+			es := newTestEditor(t, reg, ds, fs, 0)
 			es.SetLifecycleListener(&mockLifecycleListener{})
 			uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-3"))
 			if tc.stored != nil {
@@ -280,16 +273,13 @@ func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
 // Embed in Document, in place. Content nested in an answer is not the exchange,
 // so its offers are those of any nested source, each a copy.
 func TestDetectExtractions_onlyProseTakesAWholeExchange(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewSmartCardProcessor(block.BlockServices{LinkPreview: fakeLinkPreview{}}))
-	block.RegisterProcessor(processors.NewReferenceProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewWebClipBlockProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewLogProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry(processors.NewDiagramProcessor(block.BlockServices{}), processors.NewSmartImageProcessor(block.BlockServices{}))
+	reg.Register(processors.NewSmartCardProcessor(block.BlockServices{LinkPreview: fakeLinkPreview{}}))
+	reg.Register(processors.NewReferenceProcessor(block.BlockServices{}, reg))
+	reg.Register(processors.NewWebClipBlockProcessor(block.BlockServices{}))
+	reg.Register(processors.NewLogProcessor(block.BlockServices{}))
+	reg.Register(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
 
 	// An answer of one code block, whose markdown — the exchange's text/plain
 	// view — is that block fenced.
@@ -349,7 +339,7 @@ func TestDetectExtractions_onlyProseTakesAWholeExchange(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := map[string][]block.Action{}
-			for _, o := range block.DetectExtractions(tc.sourceKind, tc.entries) {
+			for _, o := range reg.DetectExtractions(tc.sourceKind, tc.entries) {
 				for _, a := range o.Actions {
 					if a != block.ActionPaste {
 						got[o.Kind] = append(got[o.Kind], a)
@@ -363,8 +353,8 @@ func TestDetectExtractions_onlyProseTakesAWholeExchange(t *testing.T) {
 	}
 
 	t.Run("Embed in Document replaces the exchange in place", func(t *testing.T) {
-		ds, st := newTestDocumentService(t)
-		es := newTestEditor(t, ds, st, 0)
+		ds, st := newTestDocumentService(t, reg)
+		es := newTestEditor(t, reg, ds, st, 0)
 		es.SetLifecycleListener(&mockLifecycleListener{})
 		uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-3"))
 		if err := es.HandleBlockOp(uuid, block.BlockOp{

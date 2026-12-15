@@ -64,12 +64,12 @@ func quotingAsk(quotedIn, id, question, target, quoted string) domain.SieveBlock
 // reported defect — previously the first block became TARGET and the rest were
 // mis-filed as THREAD (prior Q&A history).
 func TestResolveChain_multiBlockSelection_allTargetsNoThread(t *testing.T) {
-	doc := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: chainUUID}, Blocks: []domain.SieveBlock{
+	doc := block.NewDocView(chainUUID, []domain.SieveBlock{
 		{ID: "pr-a", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "alpha"}},
 		{ID: "pr-b", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "beta"}},
 		{ID: "pr-c", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "gamma"}},
-	}}
-	w := (&AIBlockProcessor{}).resolveChain(chainAsk("ai-x", "", "pr-a", "pr-b", "pr-c"), doc)
+	}, newTestRegistry())
+	w := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry()).resolveChain(chainAsk("ai-x", "", "pr-a", "pr-b", "pr-c"), doc)
 	if strings.Join(w.local, ",") != "pr-a,pr-b,pr-c" {
 		t.Fatalf("targets = %v, want all three leaves", w.local)
 	}
@@ -83,13 +83,13 @@ func TestResolveChain_multiBlockSelection_allTargetsNoThread(t *testing.T) {
 // of leaves (TARGET) — the one-level expandAIBlockRefs could not, so the source data
 // was unreachable on a pointer chain.
 func TestResolveChain_deepPointerChain_terminalManyIsTarget(t *testing.T) {
-	doc := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: chainUUID}, Blocks: []domain.SieveBlock{
+	doc := block.NewDocView(chainUUID, []domain.SieveBlock{
 		chainAsk("ai-cef2", "q1", "pr-1", "pr-2"),
 		chainAsk("ai-8af1", "q2", "ai-cef2"),
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "alpha"}},
 		{ID: "pr-2", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "beta"}},
-	}}
-	w := (&AIBlockProcessor{}).resolveChain(chainAsk("ai-d8ce", "", "ai-8af1"), doc)
+	}, newTestRegistry())
+	w := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry()).resolveChain(chainAsk("ai-d8ce", "", "ai-8af1"), doc)
 	if strings.Join(w.local, ",") != "pr-1,pr-2" {
 		t.Fatalf("targets = %v, want the terminal MANY leaves [pr-1, pr-2]", w.local)
 	}
@@ -101,13 +101,13 @@ func TestResolveChain_deepPointerChain_terminalManyIsTarget(t *testing.T) {
 
 // A cyclic graph must terminate (the seen-guard) rather than loop forever.
 func TestResolveChain_cycle_terminates(t *testing.T) {
-	doc := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: chainUUID}, Blocks: []domain.SieveBlock{
+	doc := block.NewDocView(chainUUID, []domain.SieveBlock{
 		chainAsk("ai-1", "", "ai-2"),
 		chainAsk("ai-2", "", "ai-1"),
-	}}
+	}, newTestRegistry())
 	// Returning at all (no hang) is the assertion; order is meaningless in a cycle,
 	// so just require each interior node exactly once and no leaf.
-	w := (&AIBlockProcessor{}).resolveChain(chainAsk("ai-start", "", "ai-1"), doc)
+	w := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry()).resolveChain(chainAsk("ai-start", "", "ai-1"), doc)
 	if len(w.local) != 0 || len(w.foreign) != 0 {
 		t.Fatalf("a pure cycle has no leaf; targets = %v / %v", w.local, w.foreign)
 	}
@@ -120,11 +120,11 @@ func TestResolveChain_cycle_terminates(t *testing.T) {
 // terminates rather than re-walking it — and the guard recognises it by ADDRESS,
 // which is how a node is named once a chain can leave its container.
 func TestResolveChain_selfReferenceTerminates(t *testing.T) {
-	doc := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: chainUUID}, Blocks: []domain.SieveBlock{
+	doc := block.NewDocView(chainUUID, []domain.SieveBlock{
 		chainAsk("ai-1", "", "ai-self"),
-	}}
+	}, newTestRegistry())
 	self := chainAsk("ai-self", "", "ai-1")
-	w := (&AIBlockProcessor{}).resolveChain(self, doc)
+	w := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry()).resolveChain(self, doc)
 	if len(w.local) != 0 || len(w.foreign) != 0 {
 		t.Fatalf("targets = %v / %v, want none", w.local, w.foreign)
 	}
@@ -141,11 +141,11 @@ func TestResolveChain_selfReferenceTerminates(t *testing.T) {
 // a walk that keyed on the bare handle rather than the address would descend
 // into the local block and cross the boundary unnoticed.
 func TestResolveChain_foreignLinkTerminatesTheWalk(t *testing.T) {
-	doc := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: chainUUID}, Blocks: []domain.SieveBlock{
+	doc := block.NewDocView(chainUUID, []domain.SieveBlock{
 		chainAsk("ai-mine", "", "pr-1"),
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "alpha"}},
-	}}
-	w := (&AIBlockProcessor{}).resolveChain(chainAskIn(chainOtherUUID, "ai-x", "", "ai-mine"), doc)
+	}, newTestRegistry())
+	w := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry()).resolveChain(chainAskIn(chainOtherUUID, "ai-x", "", "ai-mine"), doc)
 
 	if len(w.thread) != 0 {
 		t.Errorf("the walk crossed the container boundary; thread = %v", w.thread)
@@ -166,7 +166,7 @@ func TestResolveChain_docSentinelIsATargetLeaf(t *testing.T) {
 			"uri": domain.NewContainerAddress(chainUUID).String(), "rel": block.RelTarget,
 		}),
 	})
-	w := (&AIBlockProcessor{}).resolveChain(blk, block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: chainUUID}})
+	w := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry()).resolveChain(blk, block.NewDocView(chainUUID, nil, newTestRegistry()))
 	if strings.Join(w.local, ",") != block.WholeDocumentRef || len(w.thread) != 0 {
 		t.Fatalf("doc must be a target leaf; targets=%v thread=%v", w.local, w.thread)
 	}
@@ -176,12 +176,10 @@ func TestResolveChain_docSentinelIsATargetLeaf(t *testing.T) {
 // not just the last segment — under the pointer model the whole ref is what it asks
 // about, so a 3-block selection shows all three, not just the last.
 func TestAIBlockBuildContext_questionAboutUsesFullDirectRef(t *testing.T) {
-	resetRegistry()
-	t.Cleanup(resetRegistry)
 
-	p := &AIBlockProcessor{}
+	p := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry())
 	blk := chainAsk("ai-cef2", "Multi span", "pr-c2dc", "pr-e51a", "pr-f405")
-	doc := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: chainUUID}}
+	doc := block.NewDocView(chainUUID, nil, newTestRegistry())
 	for _, id := range []string{"pr-c2dc", "pr-e51a", "pr-f405"} {
 		doc.Blocks = append(doc.Blocks, domain.SieveBlock{ID: id, Kind: block.KindProse, Attrs: map[string]interface{}{"content": id}})
 	}
@@ -196,21 +194,20 @@ func TestAIBlockBuildContext_questionAboutUsesFullDirectRef(t *testing.T) {
 // every container's view, so it is a TARGET, its own words under its own
 // address, as a top-level block would be.
 func TestResolveChain_AChildIsATarget(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
 	answered := chainAsk("ai-1", "q1")
 	child := domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "the answer's words"})
 	answered.SetElements(block.AnswerAttr, domain.Elements{child})
 	held := []domain.SieveBlock{answered}
 	ask := chainAsk("ai-2", "q2", child.ID)
-	p := NewAIBlockProcessor(block.BlockServices{})
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 
 	for _, view := range []block.ContainerView{
-		block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: chainUUID}, Blocks: held},
-		block.NewChatView(chainUUID, held),
-		block.NewNotebookView(chainUUID, "", "", held),
+		block.NewDocView(chainUUID, held, reg),
+		block.NewChatView(chainUUID, held, reg),
+		block.NewNotebookView(chainUUID, "", "", held, reg),
 	} {
 		t.Run(fmt.Sprintf("%T", view), func(t *testing.T) {
 			w := p.resolveChain(ask, view)
@@ -229,15 +226,14 @@ func TestResolveChain_AChildIsATarget(t *testing.T) {
 // at, so a model matches the two by plain equality; a context built against no
 // container prints no header at all.
 func TestBuildPrompt_TargetNameEqualsTheHeaderOfItsEntry(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
 	blocks := []domain.SieveBlock{
 		chainAsk("ai-8af1", "q2", "pr-1"),
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "alpha"}},
 	}
-	p := NewAIBlockProcessor(block.BlockServices{})
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 	ask := chainAsk("ai-d8ce", "q3", "ai-8af1")
 
 	cases := []struct {
@@ -245,8 +241,8 @@ func TestBuildPrompt_TargetNameEqualsTheHeaderOfItsEntry(t *testing.T) {
 		doc        block.DocView
 		wantHeader bool
 	}{
-		{"a container", block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: chainUUID}, Blocks: blocks}, true},
-		{"no container", block.DocView{Blocks: blocks}, false},
+		{"a container", block.NewDocView(chainUUID, blocks, reg), true},
+		{"no container", block.NewDocView("", blocks, reg), false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -273,18 +269,17 @@ func TestBuildPrompt_TargetNameEqualsTheHeaderOfItsEntry(t *testing.T) {
 // Each THREAD entry opens with its own numbered line, oldest first, and that
 // line is the only thing between one entry and the next.
 func TestBuildPrompt_ThreadEntriesAreNumberedAndSeparated(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
-	doc := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: chainUUID}, Blocks: []domain.SieveBlock{
+	doc := block.NewDocView(chainUUID, []domain.SieveBlock{
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "alpha"}},
 		chainAsk("ai-8af1", "q1", "pr-1"),
 		chainAsk("ai-9bf2", "q2", "ai-8af1"),
-	}}
+	}, reg)
 	ask := chainAsk("ai-d8ce", "q3", "ai-9bf2")
 
-	_, history, _ := NewAIBlockProcessor(block.BlockServices{}).buildPrompt(&ask, doc)
+	_, history, _ := NewAIBlockProcessor(block.BlockServices{}, reg).buildPrompt(&ask, doc)
 
 	first := "===== TURN 1 of 2 =====\nADDRESS: " + leafAddress(chainUUID, "ai-8af1") + "\n"
 	second := "\n\n===== TURN 2 of 2 =====\nADDRESS: " + leafAddress(chainUUID, "ai-9bf2") + "\n"
@@ -299,14 +294,14 @@ func TestBuildPrompt_ThreadEntriesAreNumberedAndSeparated(t *testing.T) {
 // Each TARGET member is its own entry: numbered, typed by its kind and headed by
 // its own address, with a blank line the only thing between entries.
 func TestBuildPrompt_TargetMembersAreNumberedEntriesOfTheirOwnKind(t *testing.T) {
-	registerAnswerKinds(t)
-	doc := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: chainUUID}, Blocks: []domain.SieveBlock{
+	reg := answerRegistry()
+	doc := block.NewDocView(chainUUID, []domain.SieveBlock{
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "We add the region column first."}},
 		{ID: "co-1", Kind: "code", Attrs: map[string]interface{}{"language": "sql", "source": "select 1"}},
-	}}
+	}, reg)
 	ask := chainAsk("ai-x", "q", "pr-1", "co-1")
 
-	target, _, _ := NewAIBlockProcessor(block.BlockServices{}).buildPrompt(&ask, doc)
+	target, _, _ := NewAIBlockProcessor(block.BlockServices{}, reg).buildPrompt(&ask, doc)
 
 	first := blockMarker(1, 2, block.KindProse) + addressHeader(chainUUID, "pr-1") + "We add the region column first."
 	second := "\n\n" + blockMarker(2, 2, "code") + addressHeader(chainUUID, "co-1") + "```sql\nselect 1\n```"
@@ -318,15 +313,13 @@ func TestBuildPrompt_TargetMembersAreNumberedEntriesOfTheirOwnKind(t *testing.T)
 // Highlights from several prose targets are one trailer after the last entry; no
 // entry carries a trailer of its own.
 func TestBuildPrompt_TargetHighlightsUnionIntoOneTrailingFocusLine(t *testing.T) {
-	resetRegistry()
-	t.Cleanup(resetRegistry)
-	doc := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: chainUUID}, Blocks: []domain.SieveBlock{
+	doc := block.NewDocView(chainUUID, []domain.SieveBlock{
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "the ==first== one"}},
 		{ID: "pr-2", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "the ==second== one"}},
-	}}
+	}, newTestRegistry())
 	ask := chainAsk("ai-x", "q", "pr-1", "pr-2")
 
-	target, _, _ := NewAIBlockProcessor(block.BlockServices{}).buildPrompt(&ask, doc)
+	target, _, _ := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry()).buildPrompt(&ask, doc)
 
 	want := targetEntries(
 		blockMarker(1, 2, block.KindProse)+addressHeader(chainUUID, "pr-1")+"the ==first== one",
@@ -342,9 +335,7 @@ func TestBuildPrompt_TargetHighlightsUnionIntoOneTrailingFocusLine(t *testing.T)
 // what of it was regarded; a target elsewhere is its own TARGET entry, whose
 // focus line says it. A target reference holding no quote adds nothing to either.
 func TestBuildPrompt_AQuoteSaysWhatWasSpecificallyRegarded(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewReferenceProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry(NewReferenceProcessor(block.BlockServices{}, block.NewRegistry()))
 	focus := "\n\n" + `Specifically regarding: "the region column"`
 	local := quotingAsk(chainUUID, "ai-x", "why first?", "pr-1", "the region column")
 	foreign := quotingAsk(chainOtherUUID, "ai-x", "why first?", "pr-9", "the region column")
@@ -367,11 +358,11 @@ func TestBuildPrompt_AQuoteSaysWhatWasSpecificallyRegarded(t *testing.T) {
 			"QUESTION ABOUT: " + leafAddress(chainUUID, "pr-1") + "\nwhy first?"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			doc := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: chainUUID}, Blocks: []domain.SieveBlock{
+			doc := block.NewDocView(chainUUID, []domain.SieveBlock{
 				{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "We add the region column first."}},
 				tc.ask,
-			}}
-			target, _, action := NewAIBlockProcessor(block.BlockServices{}).buildPrompt(&tc.ask, doc)
+			}, reg)
+			target, _, action := NewAIBlockProcessor(block.BlockServices{}, reg).buildPrompt(&tc.ask, doc)
 			if target != tc.target {
 				t.Errorf("TARGET:\n got: %q\nwant: %q", target, tc.target)
 			}
@@ -386,18 +377,16 @@ func TestBuildPrompt_AQuoteSaysWhatWasSpecificallyRegarded(t *testing.T) {
 // named by the ACTION: the names are exactly the entries, and their number is
 // the m of "BLOCK n of m".
 func TestBuildPrompt_EmptyTargetMemberIsNotCounted(t *testing.T) {
-	resetRegistry()
-	t.Cleanup(resetRegistry)
-	doc := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: chainUUID}, Blocks: []domain.SieveBlock{
+	doc := block.NewDocView(chainUUID, []domain.SieveBlock{
 		{ID: "pr-empty", Kind: block.KindProse, Attrs: map[string]interface{}{"content": ""}},
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "alpha"}},
 		{ID: "pr-blank", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "  "}},
 		{ID: "pr-2", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "beta"}},
-	}}
+	}, newTestRegistry())
 	ask := chainAsk("ai-x", "q", "pr-empty", "pr-1", "pr-blank", "pr-2")
 	doc.Blocks = append(doc.Blocks, ask)
 
-	target, _, action := NewAIBlockProcessor(block.BlockServices{}).buildPrompt(&ask, doc)
+	target, _, action := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry()).buildPrompt(&ask, doc)
 
 	if want := targetEntries(
 		blockMarker(1, 2, block.KindProse)+addressHeader(chainUUID, "pr-1")+"alpha",
@@ -412,17 +401,15 @@ func TestBuildPrompt_EmptyTargetMemberIsNotCounted(t *testing.T) {
 
 // A question whose every target is empty is headed as a question with no targets.
 func TestBuildPrompt_AllTargetsEmptyNamesNone(t *testing.T) {
-	resetRegistry()
-	t.Cleanup(resetRegistry)
-	doc := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: chainUUID}, Blocks: []domain.SieveBlock{
+	doc := block.NewDocView(chainUUID, []domain.SieveBlock{
 		{ID: "pr-empty", Kind: block.KindProse, Attrs: map[string]interface{}{"content": ""}},
-	}}
+	}, newTestRegistry())
 	ask := chainAsk("ai-x", "q", "pr-empty")
 	doc.Blocks = append(doc.Blocks, ask)
 	detached := chainAsk("ai-y", "q")
 	doc.Blocks = append(doc.Blocks, detached)
 
-	p := NewAIBlockProcessor(block.BlockServices{})
+	p := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry())
 	_, _, got := p.buildPrompt(&ask, doc)
 	_, _, want := p.buildPrompt(&detached, doc)
 	if strings.Replace(got, "ai-x", "ai-y", -1) != want {
@@ -446,7 +433,9 @@ func chatTurnText(n int) string {
 // "Answer i.", but for the exchanges unanswered names, which are asked and not
 // answered.
 func chatFixture(n int, unanswered ...int) block.ChatView {
-	view := block.ChatView{ContainerAddressing: block.ContainerAddressing{UUID: chatUUID}}
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
+	view := block.NewChatView(chatUUID, nil, reg)
 	for i := 1; i <= n; i++ {
 		ex := chainAskIn(chatUUID, chatTurnID(i), fmt.Sprintf("Question %d?", i))
 		ex.Attrs["status"] = block.BlockStatusComplete
@@ -488,10 +477,9 @@ func chatTurns(n int) []ai.ChatTurn {
 // precedes it, and a question pointing at an earlier exchange names it and
 // finds it in the THREAD.
 func TestBuildPrompt_AChatShowsItsConversationAsTheThread(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
-	block.RegisterProcessor(NewReferenceProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
+	reg.Register(NewReferenceProcessor(block.BlockServices{}, reg))
 
 	pointing := chainAskIn(chatUUID, chatTurnID(4), "And the second again?", chatTurnID(2))
 	withPointing := chatFixture(3)
@@ -529,7 +517,7 @@ func TestBuildPrompt_AChatShowsItsConversationAsTheThread(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			asked, _ := tc.view.Block(chatTurnID(tc.asked))
-			e := NewAIBlockProcessor(block.BlockServices{}).assemble(&asked, tc.view)
+			e := NewAIBlockProcessor(block.BlockServices{}, reg).assemble(&asked, tc.view)
 			if !e.conversation {
 				t.Error("a chat's exchange was not assembled as a conversation")
 			}
@@ -543,14 +531,13 @@ func TestBuildPrompt_AChatShowsItsConversationAsTheThread(t *testing.T) {
 // A turn's printed text does not change when a later turn is added: the THREAD
 // of an eleventh exchange opens with the THREAD of the tenth, byte for byte.
 func TestBuildPrompt_AChatTurnReadsTheSameWhateverFollowsIt(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
 	thread := func(n int) string {
 		view := chatFixture(n, n)
 		asked, _ := view.Block(chatTurnID(n))
-		text := NewAIBlockProcessor(block.BlockServices{}).assemble(&asked, view).chatData().Text()
+		text := NewAIBlockProcessor(block.BlockServices{}, reg).assemble(&asked, view).chatData().Text()
 		thread, _, _ := strings.Cut(text, "\n\n---\n---\n\n")
 		return thread
 	}
@@ -563,10 +550,6 @@ func TestBuildPrompt_AChatTurnReadsTheSameWhateverFollowsIt(t *testing.T) {
 // The chat namer reads a settled batch as one turn: its questions in the order
 // asked, then the one answer; the folded question is not dropped.
 func TestChatView_AnsweredShowsASettledBatchAsOneTurn(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
-
 	got := foldInto(chatFixture(3, 2), 2, 3).Answered()
 	want := []string{chatTurnText(1), "Question 2?\n\n" + chatTurnText(3)}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
@@ -579,11 +562,10 @@ func TestChatView_AnsweredShowsASettledBatchAsOneTurn(t *testing.T) {
 // note runs ask with its THREAD, TARGET and ACTION, unchanged. The exchange
 // itself says nothing of where it is.
 func TestDescribeJob_TheViewDecidesTheTask(t *testing.T) {
-	resetRegistry()
-	t.Cleanup(resetRegistry)
 	svc, runner := newRecordedAI(t)
-	p := NewAIBlockProcessor(block.BlockServices{AI: svc})
-	block.RegisterProcessor(p)
+	reg := newTestRegistry()
+	p := NewAIBlockProcessor(block.BlockServices{AI: svc}, reg)
+	reg.Register(p)
 
 	chat := chatFixture(10, 10)
 	tenth, _ := chat.Block(chatTurnID(10))
@@ -591,9 +573,9 @@ func TestDescribeJob_TheViewDecidesTheTask(t *testing.T) {
 	for i := 1; i <= 9; i++ {
 		thread = append(thread, fmt.Sprintf("===== TURN %d =====\nADDRESS: %s\n%s", i, leafAddress(chatUUID, chatTurnID(i)), chatTurnText(i)))
 	}
-	note := block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: chainUUID}, Blocks: []domain.SieveBlock{
+	note := block.NewDocView(chainUUID, []domain.SieveBlock{
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "alpha"}},
-	}}
+	}, reg)
 	asked := chainAsk("ai-x", "q", "pr-1")
 	content, history, action := p.buildPrompt(&asked, note)
 

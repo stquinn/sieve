@@ -110,7 +110,7 @@ func (es *EditorService) DraftPaste(container string, items [][]block.ContentEnt
 	}
 	var built []block.FrontendBlock
 	for _, entries := range items {
-		kind, processor, _, ok := block.FirstPasteMatch(entries, block.ActionPaste)
+		kind, processor, _, ok := es.registry.FirstPasteMatch(entries, block.ActionPaste)
 		if !ok || !slices.Contains(draftKinds[:], kind) {
 			continue
 		}

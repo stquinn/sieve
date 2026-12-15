@@ -10,8 +10,8 @@ import (
 // aiBlockPaster is the processor as the registry builds it — with its fence tag
 // set. A zero-valued one declares no region, so it claims no fence, which the
 // last case here pins.
-func aiBlockPaster() *AIBlockProcessor {
-	return &AIBlockProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "ai-block"}}
+func aiBlockPaster(registry *block.Registry) *AIBlockProcessor {
+	return NewAIBlockProcessor(block.BlockServices{}, registry)
 }
 
 func fencedAIBlock(body string) []block.ContentEntry {
@@ -37,7 +37,7 @@ func copiedAIBlock(attrs map[string]interface{}, plain string) []block.ContentEn
 // be reconstructed client-side — which made a structural mutation the one thing
 // the editor did without asking Go.
 func TestAIBlockPaste_fencedFormIsClaimedAndParsed(t *testing.T) {
-	p := aiBlockPaster()
+	p := aiBlockPaster(newTestRegistry())
 	entries := fencedAIBlock("id: ab-1\nstatus: COMPLETE\ntype: ASK\nquestion: why?\nresponse: because\nref: blk-9")
 
 	if !p.IsSupportedContent(entries).Has(block.ActionPaste) {
@@ -75,7 +75,7 @@ func TestAIBlockPaste_fencedFormIsClaimedAndParsed(t *testing.T) {
 // An alias is a name inside ONE document, given by a deliberate act. A copy
 // inherits neither, so the aliases key must not ride the paste into a new block.
 func TestAIBlockPaste_fencedFormDropsAliases(t *testing.T) {
-	overrides := aiBlockPaster().Transform(
+	overrides := aiBlockPaster(newTestRegistry()).Transform(
 		fencedAIBlock("id: ab-1\nstatus: COMPLETE\naliases:\n  - the-answer"), "doc-1", "ab-new", block.ActionPaste)
 	if overrides == nil {
 		t.Fatal("expected attrs")
@@ -86,7 +86,7 @@ func TestAIBlockPaste_fencedFormDropsAliases(t *testing.T) {
 }
 
 func TestAIBlockPaste_declinesWhatIsNotItsOwnFence(t *testing.T) {
-	p := aiBlockPaster()
+	p := aiBlockPaster(newTestRegistry())
 	for name, entries := range map[string][]block.ContentEntry{
 		"another kind's fence":  {{MIMEType: "text/plain", Content: "```diagram\nsource: x\n```"}},
 		"a fence inside prose":  {{MIMEType: "text/plain", Content: "see:\n```ai-block\nid: x\n```"}},
@@ -106,7 +106,7 @@ func TestAIBlockPaste_declinesWhatIsNotItsOwnFence(t *testing.T) {
 // delimiters, and the YAML between them is still whatever was on the clipboard.
 func TestAIBlockPaste_malformedYamlDeclines(t *testing.T) {
 	entries := fencedAIBlock("\tnot: [valid, yaml")
-	if aiBlockPaster().Transform(entries, "doc-1", "ab-new", block.ActionPaste) != nil {
+	if aiBlockPaster(newTestRegistry()).Transform(entries, "doc-1", "ab-new", block.ActionPaste) != nil {
 		t.Error("expected a malformed fence body to yield no attrs")
 	}
 }
@@ -118,7 +118,7 @@ func TestAIBlockPaste_malformedYamlDeclines(t *testing.T) {
 // its answer text happens to read as.
 
 func TestAIBlockPaste_clipboardViewIsClaimedAndRebuilt(t *testing.T) {
-	p := aiBlockPaster()
+	p := aiBlockPaster(newTestRegistry())
 	// An answer holding code: the text/plain half reads as code, so a paste that
 	// fell through to detection would claim it for the code kind.
 	entries := copiedAIBlock(map[string]interface{}{
@@ -149,7 +149,7 @@ func TestAIBlockPaste_clipboardViewIsClaimedAndRebuilt(t *testing.T) {
 }
 
 func TestAIBlockPaste_declinesAnotherKindsClipboardView(t *testing.T) {
-	p := aiBlockPaster()
+	p := aiBlockPaster(newTestRegistry())
 	entries := []block.ContentEntry{{MIMEType: "sieve/code", Content: `{"kind":"code","source":"x"}`}}
 	if p.IsSupportedContent(entries).Has(block.ActionPaste) {
 		t.Error("another kind's clipboard view should not be claimed")
@@ -165,8 +165,7 @@ func TestAIBlockPaste_declinesAnotherKindsClipboardView(t *testing.T) {
 // built as its own kind builds a copy of itself: a PlantUML diagram drawn for
 // the source names no drawing of the source's and waits to be drawn again.
 func TestAIBlockPaste_elementsGetFreshIDs(t *testing.T) {
-	block.RegisterProcessor(NewDiagramProcessor(block.BlockServices{}))
-	t.Cleanup(func() { block.UnregisterProcessor(block.KindDiagram) })
+	reg := newTestRegistry(NewDiagramProcessor(block.BlockServices{}))
 	const source = "0197b1f4-7777-7000-8000-000000000123"
 	drawn := "sieve://" + source + "/drawn.svg"
 	question := []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"id": "q-1", "content": "why?"}}}
@@ -186,7 +185,7 @@ func TestAIBlockPaste_elementsGetFreshIDs(t *testing.T) {
 			"      svgAsset: " + drawn + "\n      renderedHash: x"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := aiBlockPaster()
+			p := aiBlockPaster(reg)
 			blk := domain.NewSieveBlock("ai-block", "ab-new", p.InitAttrs("ab-new", p.Transform(entries, "doc-1", "ab-new", block.ActionPaste)))
 			var kinds string
 			for _, el := range p.Children(&blk) {

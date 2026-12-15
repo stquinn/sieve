@@ -317,7 +317,7 @@ func TestSmartCardProcessor_BuildContext(t *testing.T) {
 			"siteName":    "Example.com",
 		},
 	}
-	ctx := p.BuildContext(blk, block.DocView{}, map[string]bool{})
+	ctx := p.BuildContext(blk, block.NewDocView("", nil, newTestRegistry()), map[string]bool{})
 	if ctx.IsEmpty() {
 		t.Error("BuildContext must return non-empty string for complete block")
 	}

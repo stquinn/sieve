@@ -88,7 +88,6 @@ func send(t *testing.T, c *websocket.Conn, frame string) {
 // its mode, and — in WYSIWYG — the block list, all at the frame's top level.
 // The frame carries no uuid, because the channel already is one.
 func TestWS_Load_AnswersWithTheChannelsDocument(t *testing.T) {
-	block.RegisterProcessor(&processors.ProseProcessor{})
 	srv, sp, _, uuid := newWsTestServer(t)
 	seedBody(t, sp, uuid, "hello from disk")
 
@@ -123,7 +122,6 @@ func TestWS_Load_AnswersWithTheChannelsDocument(t *testing.T) {
 // They ride the owner path every other render-back does, and each names the
 // feature that found it — the client draws each producer's findings its own way.
 func TestWS_TextMarks_ArePushedWhenTheChannelOpens(t *testing.T) {
-	block.RegisterProcessor(&processors.ProseProcessor{})
 	srv, sp, _, uuid := newWsTestServer(t)
 	seedBody(t, sp, uuid, "this sentence has a helllo in it")
 
@@ -141,7 +139,6 @@ func TestWS_TextMarks_ArePushedWhenTheChannelOpens(t *testing.T) {
 // relays a feature word it does not interpret. A replace-all the same frame
 // carries is the ordinary replace-block echo (TestWS_MutatingFrameClaimsListener).
 func TestWS_Find_SearchesFromTheControlFrame(t *testing.T) {
-	block.RegisterProcessor(&processors.ProseProcessor{})
 	srv, sp, _, uuid := newWsTestServer(t)
 	seedBody(t, sp, uuid, "the cat sat on the mat")
 
@@ -175,7 +172,6 @@ func readUntilFeature(t *testing.T, c *websocket.Conn, feature string, within ti
 // nothing back there, and learns the save happened the same way every other
 // client does — the workspace fact.
 func TestWS_Flush_IsUnansweredOnTheDocumentWire(t *testing.T) {
-	block.RegisterProcessor(&processors.ProseProcessor{})
 	srv, _, _, uuid := newWsTestServerWithDebounce(t, time.Hour)
 
 	c := dialWS(t, srv, uuid)
@@ -193,7 +189,6 @@ func TestWS_Flush_IsUnansweredOnTheDocumentWire(t *testing.T) {
 // indistinguishable from a slow server. Same shape as dispatch's unknown-type
 // refusal — an error frame naming the frame it could not read.
 func TestWS_UnreadablePayloadIsRefusedNotDropped(t *testing.T) {
-	block.RegisterProcessor(&processors.ProseProcessor{})
 	srv, _, _, uuid := newWsTestServer(t)
 	c := dialWS(t, srv, uuid)
 
@@ -219,10 +214,9 @@ func TestWS_UnreadablePayloadIsRefusedNotDropped(t *testing.T) {
 // The paste ack is the paste RESULT UNION — a discriminated "what happened",
 // not "did some kind match". These bytes are the frontend's contract.
 func TestWS_Paste_AckIsTheResultUnion(t *testing.T) {
-	block.RegisterProcessor(&processors.ProseProcessor{})
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
 	srv, sp, _, uuid := newWsTestServer(t)
+	sp.Registry.Register(processors.NewCodeBlockProcessor(block.BlockServices{}))
 	sp.Editor.SetServices(block.BlockServices{LinkPreview: fakePreview{title: "Example Domain"}})
 	c := dialWS(t, srv, uuid)
 
@@ -285,10 +279,8 @@ func TestWS_Paste_AckIsTheResultUnion(t *testing.T) {
 // A slice paste answers with the outcome alone: it created several blocks and
 // names none of them, and each arrives as its own insert-block render-back.
 func TestWS_Paste_SliceAcksWithoutNamingABlock(t *testing.T) {
-	block.RegisterProcessor(&processors.ProseProcessor{})
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-
-	srv, _, _, uuid := newWsTestServer(t)
+	srv, sp, _, uuid := newWsTestServer(t)
+	sp.Registry.Register(processors.NewCodeBlockProcessor(block.BlockServices{}))
 	c := dialWS(t, srv, uuid)
 
 	one := `[{"mimeType":"text/plain","content":"` + "```" + `go\nx := 1\n` + "```" + `"}]`
@@ -310,10 +302,8 @@ func TestWS_Paste_SliceAcksWithoutNamingABlock(t *testing.T) {
 // detect-extractions answers the offer list the extract menu renders, wrapped in
 // `offers` and never null — a menu reading a length off null is a crash.
 func TestWS_DetectExtractions_AnswersOffers(t *testing.T) {
-	block.RegisterProcessor(&processors.ProseProcessor{})
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-
-	srv, _, _, uuid := newWsTestServer(t)
+	srv, sp, _, uuid := newWsTestServer(t)
+	sp.Registry.Register(processors.NewCodeBlockProcessor(block.BlockServices{}))
 	c := dialWS(t, srv, uuid)
 
 	send(t, c, `{"type":"detect-extractions","opId":"op-dx","sourceKind":"prose","entries":[{"mimeType":"text/plain","content":"nothing claimable"}]}`)
@@ -331,14 +321,13 @@ func TestWS_DetectExtractions_AnswersOffers(t *testing.T) {
 // MarkdownRepresentation, and the handler's own filter drops ai-blocks because
 // prior Q&A is conversation, not document content.
 func TestWS_Export_DropsAIBlocksAndServesCleanMarkdown(t *testing.T) {
-	block.RegisterProcessor(&processors.ProseProcessor{})
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
 
 	srv, sp, _, uuid := newWsTestServer(t)
+	sp.Registry.Register(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	sp.Registry.Register(processors.NewAIBlockProcessor(block.BlockServices{}, sp.Registry))
 
 	const priorAnswer = "PRIOR-ANSWER-must-not-export"
-	body, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize([]domain.SieveBlock{
+	body, err := block.NewDocumentCodec(sp.Registry).Serialize([]domain.SieveBlock{
 		domain.NewSieveBlock(block.KindProse, "pr-1", map[string]interface{}{"content": "user prose stays"}),
 		domain.NewSieveBlock("code", "co-1", map[string]interface{}{
 			"id": "co-1", "language": "go", "source": "x := 1", "status": block.BlockStatusComplete,
@@ -461,7 +450,6 @@ func TestWS_Focus_RaisesTheDocumentsFocusCount(t *testing.T) {
 // and claims no ownership; the next load hands the flag back, and clearing it
 // leaves the load answer without one.
 func TestWS_SetPresenting_RecordsOnTheTabAndLoadHandsItBack(t *testing.T) {
-	block.RegisterProcessor(&processors.ProseProcessor{})
 	srv, sp, h, uuid := newWsTestServer(t)
 	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
 		session.Tabs = []domain.Tab{{ID: uuid, Mode: "wysiwyg"}}
@@ -495,10 +483,10 @@ func TestWS_SetPresenting_RecordsOnTheTabAndLoadHandsItBack(t *testing.T) {
 const notebookPageOnWire = "019a0000-0000-7000-8000-000000000011"
 
 // newNotebookOnWire creates a notebook titled Ideas of one page in the harness's store. The
-// ink-page kind registers for the test: the harness wires only prose.
+// ink-page kind registers in the harness's registry, which holds only prose.
 func newNotebookOnWire(t *testing.T, sp *sieve.ServiceProvider) *domain.Notebook {
 	t.Helper()
-	block.RegisterProcessor(notebook.NewInkPageKind())
+	sp.Registry.Register(notebook.NewInkPageKind(sp.Registry))
 	nb, err := notebooktest.Create(sp.Store, sp.Notebooks, func(string) map[string]string { return domain.NotebookFacts{Title: "Ideas"}.Meta() })
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -538,9 +526,8 @@ type chatRunner struct{ answer string }
 
 func (r chatRunner) Run(ai.Run, ai.ResponseNote) (string, error) { return r.answer, nil }
 
-// newChatOnWire creates a chat in the harness's store and wires the ai-block kind to a runner that
-// answers with answer, in the smart tier; the runner execs no CLI. The registry is restored to
-// prose alone when the test ends.
+// newChatOnWire creates a chat in the harness's store and registers in its registry the ai-block
+// kind, wired to a runner that answers with answer, in the smart tier; the runner execs no CLI.
 func newChatOnWire(t *testing.T, sp *sieve.ServiceProvider, answer string) string {
 	t.Helper()
 	stub := filepath.Join(t.TempDir(), "stub-ai-cli")
@@ -559,11 +546,7 @@ func newChatOnWire(t *testing.T, sp *sieve.ServiceProvider, answer string) strin
 	}
 	aiSvc := ai.NewAIService(sp.State, prompts, sp.Documents, nil, "")
 	aiSvc.SetRunner(chatRunner{answer: answer})
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{AI: aiSvc, State: sp.State}))
-	t.Cleanup(func() {
-		block.ResetRegistry()
-		block.RegisterProcessor(&processors.ProseProcessor{})
-	})
+	sp.Registry.Register(processors.NewAIBlockProcessor(block.BlockServices{AI: aiSvc, State: sp.State}, sp.Registry))
 	c, err := sp.Chats.New(domain.ChatKind)
 	if err != nil {
 		t.Fatalf("Create chat: %v", err)
@@ -686,7 +669,6 @@ func TestWS_RetryBlockJob_RoutesToTheEditorWithTheChannelsContainer(t *testing.T
 // a document a body — every container its whole .meta, and a notebook with neither a name nor a
 // title is called domain.UntitledNotebook.
 func TestDocumentContent_OneAnswerForEveryContainer(t *testing.T) {
-	block.RegisterProcessor(&processors.ProseProcessor{})
 	_, sp, _, buffer := newWsTestServer(t)
 	seedBody(t, sp, buffer, "hello from disk")
 	stored, err := sp.Documents.LoadByUUID(buffer)

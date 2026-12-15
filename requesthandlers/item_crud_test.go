@@ -82,9 +82,9 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	engine := services.NewJobEngine(map[string]int{block.CategoryAI: 1}, 1, jobs)
 	t.Cleanup(engine.Stop)
 	es.SetEngine(engine)
-	nodes := editor.NewRouter(editor.NewNotesSource(ds), editor.NewChatSource(chats), notebooks.Source())
+	nodes := editor.NewRouter(editor.NewNotesSource(ds, rig.registry), editor.NewChatSource(chats, rig.registry), notebooks.Source())
 	sp := &sieve.ServiceProvider{
-		Store: fs, Documents: ds, State: state, Notebooks: notebooks, Chats: chats, Containers: containers, Editor: es, Jobs: jobs, Engine: engine,
+		Registry: rig.registry, Store: fs, Documents: ds, State: state, Notebooks: notebooks, Chats: chats, Containers: containers, Editor: es, Jobs: jobs, Engine: engine,
 		Nodes: nodes, Search: nodes,
 		Assets: services.NewAssetService(fs, ""),
 	}
@@ -855,7 +855,7 @@ func TestRevertPrompt_AnnouncesNothingWhenTheDeleteFails(t *testing.T) {
 // buffer files it.
 func TestContainerTab_OpensServesItsAssetAndClosesWithoutFiling(t *testing.T) {
 	srv, sp, transitions := newItemServerCountingJobs(t)
-	block.RegisterProcessor(notebook.NewInkPageKind())
+	sp.Registry.Register(notebook.NewInkPageKind(sp.Registry))
 	c := newStoredNotebook(t, sp.Store, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Ideas" })
 	uuid := c.UUID()
 	if _, err := (store.OwnedAssets{Store: sp.Store}).Save(c.Storable(), notebook.StrokesKey, []byte("12345")); err != nil {
@@ -1026,7 +1026,7 @@ func TestTabStrip_ATabIsStampedViewedWhenItBecomesActive(t *testing.T) {
 // and no title from its tablet reads as an untitled notebook, never as its kind.
 func TestTabStrip_NotebookTabsCarryTheirOwnMenus(t *testing.T) {
 	srv, sp, _ := newItemServerCountingJobs(t)
-	block.RegisterProcessor(notebook.NewInkPageKind())
+	sp.Registry.Register(notebook.NewInkPageKind(sp.Registry))
 	c := newStoredNotebook(t, sp.Store, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "" })
 	status, body := do(t, http.MethodPost, srv.URL+"/api/container/open/"+c.UUID(), "", "")
 	if status != http.StatusOK {
@@ -1328,8 +1328,8 @@ func TestSidebarDialog_AChatsFormsDeclareTheirAction(t *testing.T) {
 // chat keeps assets, so the panel offers the Assets tab. A chat has no history to open, so the
 // panel offers no History tab, and asking for it shows Meta.
 func TestMetaPanel_ShowsAChatsMeta(t *testing.T) {
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
 	srv, sp := newItemServer(t)
+	sp.Registry.Register(processors.NewAIBlockProcessor(block.BlockServices{}, sp.Registry))
 	row := func(label, value string) string {
 		return label + `</span>
   <span class="text-tn-text text-base break-words flex-1">` + value + `</span>`
@@ -1407,8 +1407,8 @@ func TestMetaPanel_ShowsAChatsMeta(t *testing.T) {
 // A chat's Assets tab lists the files it keeps, as a note's does, and its session takes no writes
 // from a client, so a row offers Export but no Insert, no drag and no Delete.
 func TestMetaPanel_ListsAChatsAssetsReadOnly(t *testing.T) {
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
 	srv, sp := newItemServer(t)
+	sp.Registry.Register(processors.NewAIBlockProcessor(block.BlockServices{}, sp.Registry))
 	chat := newChat(t, sp.Chats)
 	var err error
 	chat.SetExchanges([]domain.SieveBlock{answeredChatExchange("A file?", "Here.")})

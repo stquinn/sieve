@@ -58,6 +58,7 @@ const chatNamingJob = "name-chat:"
 // grows again. Nothing is described while the AI's tier is dumb. It is safe for concurrent use.
 type ChatNamer struct {
 	chats     *services.ChatService
+	registry  *block.Registry // the processors of the library, through which an exchange is read
 	describer ChatDescriber
 	engine    *services.JobEngine
 	jobs      *services.JobTracker // nil is no job of any chat running
@@ -87,9 +88,9 @@ var (
 // NewChatNamer is the namer of the chats chats holds, which describes them through describer,
 // runs its jobs on engine, reads whether a chat has a job running from jobs, reads the settle
 // time from settings. ChatService tells each name it keeps. It names nothing until Start.
-func NewChatNamer(chats *services.ChatService, describer ChatDescriber, engine *services.JobEngine, jobs *services.JobTracker, settings ChatSettings) *ChatNamer {
+func NewChatNamer(chats *services.ChatService, registry *block.Registry, describer ChatDescriber, engine *services.JobEngine, jobs *services.JobTracker, settings ChatSettings) *ChatNamer {
 	return &ChatNamer{
-		chats: chats, describer: describer, engine: engine, jobs: jobs, settings: settings,
+		chats: chats, registry: registry, describer: describer, engine: engine, jobs: jobs, settings: settings,
 		now: time.Now, naming: map[string]bool{}, failed: map[string]int{},
 		afterFunc: func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
 	}
@@ -302,7 +303,7 @@ func (n *ChatNamer) finished(uuid string, answered int, kept bool) {
 
 // answered is chat's answered exchanges, as the describer is shown them.
 func (n *ChatNamer) answered(chat *domain.Chat) []string {
-	return block.NewChatView(chat.UUID(), chat.Exchanges()).Answered()
+	return block.NewChatView(chat.UUID(), chat.Exchanges(), n.registry).Answered()
 }
 
 // busyChats is the chats a job other than the namer's own is queued or running for.

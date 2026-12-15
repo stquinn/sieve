@@ -32,17 +32,15 @@ func TestContentForSave_markdownModeIsVerbatim(t *testing.T) {
 // blocks are preserved. Kind-agnostic — uses a fake block, not prose/ai (this is
 // not a prose test).
 func TestContentForSave_replacesBlockInWysiwyg(t *testing.T) {
-	ResetRegistry()
-	RegisterProcessor(newFakeProc("fk"))
-	t.Cleanup(ResetRegistry)
+	reg := newTestRegistry(newFakeProc("fk"))
 
 	shadow := &ShadowDocument{
 		UUID:  "test-uuid",
-		codec: NewDocumentCodec(GlobalRegistry()),
+		codec: NewDocumentCodec(reg),
 		LiveBlocks: LiveBlocks{Blocks: []domain.SieveBlock{
 			{ID: "fk-1", Kind: "fk", Attrs: map[string]interface{}{"id": "fk-1", "response": "Old answer"}},
 			{ID: "fk-2", Kind: "fk", Attrs: map[string]interface{}{"id": "fk-2", "keep": "me"}},
-		}},
+		}, registry: reg},
 	}
 
 	shadow.MergeBlock(domain.SieveBlock{ID: "fk-1", Kind: "fk", Attrs: map[string]interface{}{"response": "New answer"}})
@@ -65,7 +63,7 @@ func TestContentForSave_replacesBlockInWysiwyg(t *testing.T) {
 func TestShadowDocument_ResolveAnchor(t *testing.T) {
 	shadow := &ShadowDocument{
 		UUID:       "test-uuid",
-		LiveBlocks: LiveBlocks{Blocks: []domain.SieveBlock{{ID: "b1", Kind: "code"}, {ID: "b2", Kind: "code"}, {ID: "b3", Kind: "code"}}},
+		LiveBlocks: LiveBlocks{Blocks: []domain.SieveBlock{{ID: "b1", Kind: "code"}, {ID: "b2", Kind: "code"}, {ID: "b3", Kind: "code"}}, registry: NewRegistry()},
 	}
 	for _, tc := range []struct {
 		name   string
@@ -90,7 +88,7 @@ func TestShadowDocument_ResolveAnchor(t *testing.T) {
 // A resolved AppendIndex must reach the end of the document, never the front —
 // the direction a naive negative clamp gets wrong.
 func TestShadowDocument_insertBlockAtAppendsOnAppendIndex(t *testing.T) {
-	shadow := &ShadowDocument{UUID: "test-uuid", LiveBlocks: LiveBlocks{Blocks: []domain.SieveBlock{{ID: "b1"}, {ID: "b2"}}}}
+	shadow := &ShadowDocument{UUID: "test-uuid", LiveBlocks: LiveBlocks{Blocks: []domain.SieveBlock{{ID: "b1"}, {ID: "b2"}}, registry: NewRegistry()}}
 	shadow.insertBlockAt(AppendIndex, domain.SieveBlock{ID: "new"})
 	if got := shadow.Blocks[len(shadow.Blocks)-1].ID; got != "new" {
 		t.Errorf("AppendIndex must land at the end; document is %v", shadow.Blocks)
@@ -111,7 +109,7 @@ func TestShadowDocument_liveBlocksHookArmsTheDebounce(t *testing.T) {
 		{"TryDispatch", func(s *ShadowDocument) { s.TryDispatch("b") }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			shadow := NewShadow("test-uuid", "", NewDocumentCodec(GlobalRegistry()), time.Hour, func() {})
+			shadow := NewShadow("test-uuid", "", NewDocumentCodec(NewRegistry()), time.Hour, func() {})
 			t.Cleanup(shadow.StopDebounce)
 			shadow.Blocks = []domain.SieveBlock{{ID: "b", Kind: "code", Attrs: map[string]interface{}{"status": BlockStatusPending}}}
 			tc.op(shadow)
@@ -147,7 +145,7 @@ func TestShadowDocument_OwesASaveUntilOneIsWritten(t *testing.T) {
 		{"the document changes while a save that fails is written", func(s *ShadowDocument) { s.SetMarkdown("later") }, false, false, false, true, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			shadow := NewShadow("test-uuid", "", NewDocumentCodec(GlobalRegistry()), time.Hour, func() {})
+			shadow := NewShadow("test-uuid", "", NewDocumentCodec(NewRegistry()), time.Hour, func() {})
 			t.Cleanup(shadow.StopDebounce)
 			// Markdown mode: what the document holds is the text it was last given.
 			shadow.rawAuthoritative = true
@@ -216,10 +214,8 @@ func TestShadowDocument_TellsWhetherASaveIsOwedBeforeAChangeReturns(t *testing.T
 		{"StoredAs", func(s *ShadowDocument) { s.StoredAs(domain.HashContent([]byte("other"))) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ResetRegistry()
-			RegisterProcessor(newFakeProc("fk"))
-			t.Cleanup(ResetRegistry)
-			shadow := NewShadow("test-uuid", "", NewDocumentCodec(GlobalRegistry()), time.Hour, func() {})
+			reg := newTestRegistry(newFakeProc("fk"))
+			shadow := NewShadow("test-uuid", "", NewDocumentCodec(reg), time.Hour, func() {})
 			t.Cleanup(shadow.StopDebounce)
 			shadow.Blocks = []domain.SieveBlock{{ID: "fk-1", Kind: "fk", Attrs: map[string]interface{}{"id": "fk-1", "response": "first"}}}
 			var heard []bool
@@ -237,7 +233,7 @@ func TestShadowDocument_TellsWhetherASaveIsOwedBeforeAChangeReturns(t *testing.T
 // Whether a save is owed is the hash of what the document would write against
 // the hash of what is stored, and nothing of how the document came to hold it.
 func TestShadowDocument_OwesASaveExactlyWhileItsContentIsNotWhatIsStored(t *testing.T) {
-	shadow := NewShadow("test-uuid", "", NewDocumentCodec(GlobalRegistry()), time.Hour, func() {})
+	shadow := NewShadow("test-uuid", "", NewDocumentCodec(NewRegistry()), time.Hour, func() {})
 	t.Cleanup(shadow.StopDebounce)
 	shadow.rawAuthoritative = true
 	heard := 0

@@ -24,13 +24,14 @@ const (
 // one never reaches another.
 type notebookRig struct {
 	ms store.MetaStorable
+	// registry holds the fake page kind, its text kind and the dated kind.
+	registry *Registry
 }
 
 // newNotebookRig stores a notebook named by its tablet's title alone, about
 // kitchens.
 func newNotebookRig(t *testing.T) notebookRig {
 	t.Helper()
-	registerPageKind(t)
 	st, err := filestore.NewFileStore(t.TempDir(), "testhost")
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +45,7 @@ func newNotebookRig(t *testing.T) notebookRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return notebookRig{ms: ms}
+	return notebookRig{ms: ms, registry: newTestRegistry(append(pageProcs(), datedProc())...)}
 }
 
 // page is a page entry: page 1 transcribed, its transcript one text element,
@@ -142,7 +143,7 @@ func TestShadowNotebook_AdoptTellsWhatChanged(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := newNotebookRig(t)
-			shadow := NewShadowNotebook(rig.notebook(nil))
+			shadow := NewShadowNotebook(rig.notebook(nil), rig.registry)
 			if tc.meta != nil {
 				meta := rig.ms.Meta()
 				for k, v := range tc.meta {
@@ -176,7 +177,7 @@ func TestShadowNotebook_AdoptTellsWhatChanged(t *testing.T) {
 // A shadow adopts only the notebook it holds.
 func TestShadowNotebook_AdoptRefusesAnotherNotebook(t *testing.T) {
 	rig := newNotebookRig(t)
-	shadow := NewShadowNotebook(rig.notebook(nil))
+	shadow := NewShadowNotebook(rig.notebook(nil), rig.registry)
 	if _, err := shadow.Adopt(domain.NewNotebook(nil, nil, nil)); err == nil {
 		t.Error("adopted a notebook of another uuid")
 	}
@@ -191,7 +192,7 @@ func TestShadowNotebook_AdoptRefusesAnotherNotebook(t *testing.T) {
 func TestShadowNotebook_HoldsItsPagesSteady(t *testing.T) {
 	rig := newNotebookRig(t)
 	nb := rig.notebook(nil)
-	shadow := NewShadowNotebook(nb)
+	shadow := NewShadowNotebook(nb, rig.registry)
 	bare, _ := shadow.SnapshotBlock(shadowPage2)
 	if bare.Attrs["name"] != "" || fmt.Sprint(bare.Attrs[fakePageTranscript]) != "[]" || bare.Attrs["bounds"] != "fixed" {
 		t.Errorf("a bare page is held as %v", bare.Attrs)
@@ -216,7 +217,7 @@ func TestShadowNotebook_HoldsItsPagesSteady(t *testing.T) {
 // not reach.
 func TestShadowNotebook_ATranscriptsBlockAndItsJob(t *testing.T) {
 	rig := newNotebookRig(t)
-	shadow := NewShadowNotebook(rig.notebook(nil))
+	shadow := NewShadowNotebook(rig.notebook(nil), rig.registry)
 	if holder, ok := shadow.SnapshotHolder(shadowWords); !ok || holder.ID != shadowPage1 {
 		t.Errorf("the holder of a transcript's block is %v, %v", holder.ID, ok)
 	}
@@ -267,7 +268,7 @@ func TestShadowNotebook_ATranscriptsBlockAndItsJob(t *testing.T) {
 // forgets those stored. A page whose job runs is not queued again.
 func TestShadowNotebook_KeepsItsJobsWritesUntilStored(t *testing.T) {
 	rig := newNotebookRig(t)
-	shadow := NewShadowNotebook(rig.notebook(nil))
+	shadow := NewShadowNotebook(rig.notebook(nil), rig.registry)
 	if err := shadow.Requeue(shadowPage2); err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +351,7 @@ func TestShadowNotebook_MigratesItsPagesOnLoad(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := newNotebookRig(t)
-			shadow := NewShadowNotebook(rig.notebook(tc.edit))
+			shadow := NewShadowNotebook(rig.notebook(tc.edit), rig.registry)
 
 			if got := shadow.BlockIDs(); !slices.Equal(got, tc.pages) {
 				t.Errorf("pages = %v, want %v", got, tc.pages)
@@ -379,7 +380,6 @@ func TestShadowNotebook_MigratesItsPagesOnLoad(t *testing.T) {
 // asked for.
 func TestShadowNotebook_UpdateJobsResetsOnlyItsStuckPages(t *testing.T) {
 	rig := newNotebookRig(t)
-	registerDatedKind(t)
 	const drawn = "0197b1f4-5555-7000-8000-00000000eeee"
 	shadow := NewShadowNotebook(rig.notebook(func(_ notebookRig, _ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 		pages[0].Attrs["status"] = BlockStatusPending
@@ -387,7 +387,7 @@ func TestShadowNotebook_UpdateJobsResetsOnlyItsStuckPages(t *testing.T) {
 			"attrs": map[string]interface{}{"id": drawn, "status": BlockStatusComplete, fakeDatedAttr: "then"}}}
 		pages[1].Attrs["status"] = BlockStatusDispatched
 		return pages
-	}))
+	}), rig.registry)
 	if due := shadow.UpdateJobs(0, nil); !slices.Equal(due, []string{shadowPage2}) {
 		t.Errorf("due = %v, want only the stuck page", due)
 	}

@@ -181,8 +181,10 @@ var _ NotebookService = (*notebookService)(nil)
 
 // notebookService is the NotebookService over a store.
 type notebookService struct {
-	store    store.Store
-	format   *block.NotebookCodec
+	store  store.Store
+	format *block.NotebookCodec
+	// registry is the processors of the library, through which every page is read.
+	registry *block.Registry
 	listener ContainerChangeListener
 	events   services.ContainerEvents
 	// writes is held while save, Update, editMeta, MigrateStored or a write built
@@ -225,6 +227,9 @@ type notebookService struct {
 type Wiring struct {
 	// Format reads and writes a notebook's content file.
 	Format *block.NotebookCodec
+	// Registry is the processors of the library, through which every page, and every block a
+	// transcript's text is parsed into, is read.
+	Registry *block.Registry
 	// Ink syncs the notebooks with their tablets.
 	Ink ink.InkService
 	// Settings keeps the sync setting and the pairing key.
@@ -246,8 +251,6 @@ type Wiring struct {
 	Transcriber PageTranscriber
 	// Diagrams draws a transcript's PlantUML diagrams; nil leaves them undrawn.
 	Diagrams DiagramDrawer
-	// Documents parses a transcript's text into blocks.
-	Documents *block.DocumentCodec
 	// Assets keeps the SVGs of a page held in a document.
 	Assets DocumentAssets
 }
@@ -260,7 +263,7 @@ func NewNotebookService(st store.Store, w Wiring) (NotebookService, error) {
 	if err := st.PrepareCategory(domain.DigitalInk); err != nil {
 		return nil, err
 	}
-	s := &notebookService{store: st, format: w.Format, events: services.SilentEvents{},
+	s := &notebookService{store: st, format: w.Format, registry: w.Registry, events: services.SilentEvents{},
 		ink: w.Ink, settings: w.Settings, staging: w.Staging, jobs: w.Jobs, invalidator: w.Invalidator,
 		throttle: time.Second, unreadable: map[string]bool{}}
 	s.pageLogs = newPageLogs(s)
@@ -270,7 +273,7 @@ func NewNotebookService(st store.Store, w Wiring) (NotebookService, error) {
 	s.images = newPageImages(s, w.Drawer)
 	s.drawings = newPageDrawings(s)
 	if w.Transcriber != nil {
-		s.transcripts = newPageTranscripts(s, s.images, w.Transcriber, w.Diagrams, w.Documents, nil, w.Assets)
+		s.transcripts = newPageTranscripts(s, s.images, w.Transcriber, w.Diagrams, block.NewDocumentCodec(w.Registry), nil, w.Assets)
 	}
 	if w.Describer != nil {
 		namer := newNoteNamer(s, s.images, w.Describer, w.Engine)
@@ -290,7 +293,7 @@ func (s *notebookService) SetPageJobs(jobs PageJobs) {
 func (s *notebookService) Source() *Notebooks { return s.source }
 
 func (s *notebookService) PageKind() InkPageKind {
-	return NewInkPageKind().transcribedBy(s.transcripts)
+	return NewInkPageKind(s.registry).transcribedBy(s.transcripts)
 }
 
 func (s *notebookService) Images() *PageImages { return s.images }

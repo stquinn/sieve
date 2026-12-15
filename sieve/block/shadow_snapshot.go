@@ -42,6 +42,7 @@ func (s *ShadowDocument) SnapshotForJob(blockID string) (domain.SieveBlock, Cont
 		mdModeBuffer:        s.mdModeBuffer,
 		Blocks:              append([]domain.SieveBlock(nil), blocks...),
 		codec:               s.codec,
+		registry:            s.registry,
 	}
 	return target.Clone(), doc, true
 }

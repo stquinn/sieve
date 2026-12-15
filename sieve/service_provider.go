@@ -31,7 +31,10 @@ import (
 // again over another. Its Lifecycle services run between Start and Close.
 type ServiceProvider struct {
 	// Library is the open library the provider is built over.
-	Library     services.Library
+	Library services.Library
+	// Registry is the processor of each block kind, built over the provider's services: everything
+	// of the provider that reads a block reads it through this.
+	Registry    *block.Registry
 	Store       store.Store
 	Documents   *services.DocumentService
 	Notebooks   notebook.NotebookService
@@ -58,8 +61,6 @@ type ServiceProvider struct {
 	// Watcher tells what changes on the library's disk.
 	Watcher *watcher.NotesWatcher
 
-	// processors are the block processors over the provider's services, RegisterProcessors registers.
-	processors []block.BlockProcessor
 	// lifecycles are the services Start starts, in order; started counts those started.
 	lifecycles []domain.Lifecycle
 	started    int
@@ -143,8 +144,8 @@ func (s *ServiceProvider) InkRadio(settings domain.InkSettings) radio.Radio {
 // makes a container kind addressable and found. The documents come first so that a document's
 // address is read from the store once.
 func (s *ServiceProvider) RegisterNodeSources() {
-	s.Nodes.Register(editor.NewNotesSource(s.Documents))
-	s.Nodes.Register(editor.NewChatSource(s.Chats))
+	s.Nodes.Register(editor.NewNotesSource(s.Documents, s.Registry))
+	s.Nodes.Register(editor.NewChatSource(s.Chats, s.Registry))
 	s.Nodes.Register(s.Notebooks.Source())
 	s.Nodes.Register(s.Notebooks.LiveView())
 }
@@ -213,7 +214,7 @@ func (s *ServiceProvider) CommandSet() []command.Command {
 		// The sweeper lives in editor/ because only that package sees both the block
 		// codec and the document service; command/ cannot import block/ at all.
 		command.NewMigrateIDsCommand(
-			editor.NewIdentitySweeper(s.Documents, block.NewDocumentCodec(block.GlobalRegistry()))),
+			editor.NewIdentitySweeper(s.Documents, s.Registry)),
 		command.NewHashCommand(nodes),
 		command.NewBase64Command(nodes),
 		command.NewEnvCommand(),
@@ -251,7 +252,7 @@ var (
 	_ domain.ContainerNamer            = (*editor.EditorService)(nil)
 	_ command.DocumentFiler            = (*editor.EditorService)(nil)
 	_ ai.MCPEndpoint                   = (*mcp.Server)(nil)
-	_ mcp.AnswerVocabulary             = block.Registry{}
+	_ mcp.AnswerVocabulary             = (*block.Registry)(nil)
 	_ mcp.AnswerWriter                 = (*editor.EditorService)(nil)
 	_ mcp.AnswerWriter                 = (*command.Registry)(nil)
 	_ notebook.NoteDescriber           = (*ai.AIService)(nil)
@@ -271,10 +272,10 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 		return nil, fmt.Errorf("sieve: the library %s is not open", lib.Ref)
 	}
 	storePath := lib.Ref
-	s := &ServiceProvider{Library: lib, Store: st, Jobs: w.Jobs}
+	s := &ServiceProvider{Library: lib, Registry: block.NewRegistry(), Store: st, Jobs: w.Jobs}
 	var err error
 
-	s.Documents, err = services.NewDocumentService(st, block.NewDocumentCodec(block.GlobalRegistry()))
+	s.Documents, err = services.NewDocumentService(st, block.NewDocumentCodec(s.Registry))
 	if err != nil {
 		return nil, fmt.Errorf("sieve: documents: %w", err)
 	}
@@ -284,7 +285,7 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 	}
 	settings := s.State.LoadSettings()
 	logger.SetDebug(settings.Debug)
-	s.Chats, err = services.NewChatService(st, block.NewChatCodec(block.GlobalRegistry()))
+	s.Chats, err = services.NewChatService(st, block.NewChatCodec(s.Registry))
 	if err != nil {
 		return nil, fmt.Errorf("sieve: chats: %w", err)
 	}
@@ -320,6 +321,7 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 	s.Engine = services.NewJobEngine(s.workerPools(settings), defaultWorkers, s.Jobs)
 	s.Notebooks, err = notebook.NewNotebookService(st, notebook.Wiring{
 		Format:      block.NewNotebookCodec(),
+		Registry:    s.Registry,
 		Ink:         ink.NewInkService(s.InkRadio(settings.Ink), w.Ink),
 		Settings:    s.State,
 		Jobs:        s.Jobs,
@@ -330,7 +332,6 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 		Engine:      s.Engine,
 		Transcriber: s.AI,
 		Diagrams:    s.Plantuml,
-		Documents:   block.NewDocumentCodec(block.GlobalRegistry()),
 		Assets:      s.Assets,
 	})
 	if err != nil {
@@ -353,7 +354,7 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 	}
 	s.ApplyRetention(settings.MaxHistoryVersions)
 	autosave := time.Duration(settings.AutosaveDebounce) * time.Second
-	s.Editor = editor.NewEditorService(s.Documents, s.State, block.NewDocumentCodec(block.GlobalRegistry()), autosave)
+	s.Editor = editor.NewEditorService(s.Documents, s.State, s.Registry, autosave)
 	s.Editor.SetServices(s.BlockServices())
 	s.Editor.SetChats(s.Chats)
 	s.Editor.SetNotebooks(s.Notebooks)
@@ -389,7 +390,7 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 	s.Commands.SetEngine(s.Engine)
 	// The chat namer hears a chat's jobs end from the Editor. The Editor names every container on
 	// demand: a document itself, a chat and a notebook through their namers.
-	s.ChatNamer = editor.NewChatNamer(s.Chats, s.AI, s.Engine, s.Jobs, s.State)
+	s.ChatNamer = editor.NewChatNamer(s.Chats, s.Registry, s.AI, s.Engine, s.Jobs, s.State)
 	s.Editor.SetChatAnsweredListener(s.ChatNamer)
 	s.Editor.SetNamer(domain.ChatKind, s.ChatNamer)
 	s.Editor.SetNamer(domain.NotebookKind, s.Notebooks.Namer())
@@ -397,18 +398,21 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 		s.Commands.Register(cmd)
 	}
 	svc := s.BlockServices()
-	s.processors = []block.BlockProcessor{
+	for _, p := range []block.BlockProcessor{
+		processors.NewProseProcessor(s.Registry),
 		processors.NewDiagramProcessor(svc),
 		processors.NewSmartImageProcessor(svc),
 		processors.NewSmartCardProcessor(svc),
-		processors.NewReferenceProcessor(svc),
+		processors.NewReferenceProcessor(svc, s.Registry),
 		processors.NewWebClipBlockProcessor(svc),
 		processors.NewLogProcessor(svc),
 		processors.NewCodeBlockProcessor(svc),
 		s.Notebooks.PageKind(),
-		processors.NewAIBlockProcessor(svc),
+		processors.NewAIBlockProcessor(svc, s.Registry),
+	} {
+		s.Registry.Register(p)
 	}
-	s.MCP.OpenAnswers(block.GlobalRegistry(), map[domain.AnswerHolder]mcp.AnswerWriter{
+	s.MCP.OpenAnswers(s.Registry, map[domain.AnswerHolder]mcp.AnswerWriter{
 		domain.HeldInContainer: s.Editor,
 		domain.HeldByCommand:   s.Commands,
 	})
@@ -426,12 +430,10 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 	return s, nil
 }
 
-// Start registers the provider's block processors (RegisterProcessors), starts its Lifecycle
-// services in order, then submits the notebooks' reconciles (ReconcileNotebooks). When one fails to
-// start, those started before it are stopped again, in reverse, and its error is returned; Close
-// still closes the library.
+// Start starts the provider's Lifecycle services in order, then submits the notebooks' reconciles
+// (ReconcileNotebooks). When one fails to start, those started before it are stopped again, in
+// reverse, and its error is returned; Close still closes the library.
 func (s *ServiceProvider) Start() error {
-	s.RegisterProcessors()
 	for _, l := range s.lifecycles {
 		if err := l.Start(); err != nil {
 			s.stopStarted()
@@ -452,15 +454,6 @@ func (s *ServiceProvider) Close() {
 		s.Library.Close()
 		logger.Info("library closed", "root", s.Library.Ref)
 	})
-}
-
-// RegisterProcessors registers the processor of each block kind with the services of the provider's
-// library. The block registry is the run's one registry, so the processors registered last are
-// the ones every block is processed by.
-func (s *ServiceProvider) RegisterProcessors() {
-	for _, p := range s.processors {
-		block.RegisterProcessor(p)
-	}
 }
 
 // stopStarted stops every started Lifecycle service, the last started first.

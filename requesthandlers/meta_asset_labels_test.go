@@ -168,11 +168,12 @@ func labelled(labels map[string]assetLabel) assetIndex {
 // a child holds is the child's: labelled from it and held by it, not by the
 // block holding the child.
 func TestIndexBlocks_labelsAndHoldersFromOneWalk(t *testing.T) {
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewReferenceProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewWebClipBlockProcessor(block.BlockServices{}))
+	reg := newTestRegistry()
+	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
+	reg.Register(processors.NewSmartImageProcessor(block.BlockServices{}))
+	reg.Register(processors.NewDiagramProcessor(block.BlockServices{}))
+	reg.Register(processors.NewReferenceProcessor(block.BlockServices{}, reg))
+	reg.Register(processors.NewWebClipBlockProcessor(block.BlockServices{}))
 
 	const doc = "0194820a-0000-7d34-8000-00000000d0c1"
 	const other = "0194820a-0000-7d34-8000-00000000d0c2"
@@ -184,11 +185,11 @@ func TestIndexBlocks_labelsAndHoldersFromOneWalk(t *testing.T) {
 		"```reference\nid: ref-blk-2\nuri: sieve://" + other + "/foreign.pdf\ncache:\n  title: Foreign\n```\n\n" +
 		"```ai-block\nid: ab-blk-1\nstatus: COMPLETE\nsummary: The exchange\nanswer:\n  - kind: smart-image\n    attrs:\n" +
 		"      id: img-child-1\n      src: sieve://" + doc + "/child.png\n      title: Child Chart\n```\n"
-	blocks, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(docBody)
+	blocks, err := block.NewDocumentCodec(reg).Deserialize(docBody)
 	if err != nil {
 		t.Fatalf("Deserialize: %v", err)
 	}
-	idx := (&MetaHandler{}).indexBlocks(doc, blocks)
+	idx := (&MetaHandler{ServiceProvider: &sieve.ServiceProvider{Registry: reg}}).indexBlocks(doc, blocks)
 	for _, tc := range []struct {
 		key, name, detail string
 	}{
@@ -251,12 +252,12 @@ func TestDeleteAsset_refusesHeldRemovesUnused(t *testing.T) {
 	rig := newContainerRig(t, fs, 0, nil)
 	ds, es := rig.ds, rig.es
 	assets := services.NewAssetService(fs, "")
-	block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewWebClipBlockProcessor(block.BlockServices{}))
+	rig.registry.Register(processors.NewSmartImageProcessor(block.BlockServices{}))
+	rig.registry.Register(processors.NewWebClipBlockProcessor(block.BlockServices{}))
 	announced := 0
 	r := chi.NewRouter()
 	(&MetaHandler{
-		ServiceProvider:   &sieve.ServiceProvider{Documents: ds, Assets: assets, Editor: es},
+		ServiceProvider:   &sieve.ServiceProvider{Registry: rig.registry, Documents: ds, Assets: assets, Editor: es},
 		EmitAssetsChanged: func() { announced++ },
 	}).RegisterPaths(r)
 	srv := httptest.NewServer(r)
@@ -342,9 +343,9 @@ func TestNotebookAssets_AreHeldByTheNotebookOrItsPage(t *testing.T) {
 	}
 	rig := newContainerRig(t, fs, 0, nil)
 	ds, es, notebooks := rig.ds, rig.es, rig.notebooks
-	block.RegisterProcessor(notebook.NewInkPageKind())
+	rig.registry.Register(notebook.NewInkPageKind(rig.registry))
 	assets := services.NewAssetService(fs, "")
-	h := &MetaHandler{ServiceProvider: &sieve.ServiceProvider{Documents: ds, Assets: assets, Editor: es}, EmitAssetsChanged: func() {}}
+	h := &MetaHandler{ServiceProvider: &sieve.ServiceProvider{Registry: rig.registry, Documents: ds, Assets: assets, Editor: es}, EmitAssetsChanged: func() {}}
 	r := chi.NewRouter()
 	h.RegisterPaths(r)
 	srv := httptest.NewServer(r)

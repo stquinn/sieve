@@ -43,10 +43,19 @@ import (
 //
 // It is one step of DocumentMigrator, the load-time pipeline callers run.
 type BlockIdentityMigrator struct {
-	// KeepTopLevel says the top-level ids are given by another source of truth
+	registry *Registry
+	// keepTopLevel says the top-level ids are given by another source of truth
 	// — a notebook's pages are the tablet's — and are never changed: each is
 	// taken as it stands, and only the children are identified around them.
-	KeepTopLevel bool
+	keepTopLevel bool
+}
+
+// NewBlockIdentityMigrator makes the migrator over the blocks registry walks.
+// keepTopLevel says the top-level ids are given by another source of truth — a
+// notebook's pages are the tablet's — and are never changed: each is taken as it
+// stands, and only the children are identified around them.
+func NewBlockIdentityMigrator(registry *Registry, keepTopLevel bool) BlockIdentityMigrator {
+	return BlockIdentityMigrator{registry: registry, keepTopLevel: keepTopLevel}
 }
 
 // Migrate returns the tree with every id a unique UUID and every `ref` attr
@@ -59,14 +68,13 @@ func (m BlockIdentityMigrator) Migrate(blocks []domain.SieveBlock) ([]domain.Sie
 	taken := make(map[string]bool, len(blocks))
 	rename := make(map[string]string)
 	out, changed := m.assignTopLevel(blocks, taken, rename)
-	registry := GlobalRegistry()
-	out, childrenChanged := registry.Rewrite(out, func(b *domain.SieveBlock, holders []*domain.SieveBlock) bool {
+	out, childrenChanged := m.registry.Rewrite(out, func(b *domain.SieveBlock, holders []*domain.SieveBlock) bool {
 		return len(holders) > 0 && m.assign(b, taken, rename)
 	})
 	if len(rename) == 0 {
 		return out, changed || childrenChanged
 	}
-	out, refsChanged := registry.Rewrite(out, func(b *domain.SieveBlock, _ []*domain.SieveBlock) bool {
+	out, refsChanged := m.registry.Rewrite(out, func(b *domain.SieveBlock, _ []*domain.SieveBlock) bool {
 		return m.rewriteRefs(b, rename)
 	})
 	return out, changed || childrenChanged || refsChanged
@@ -74,13 +82,13 @@ func (m BlockIdentityMigrator) Migrate(blocks []domain.SieveBlock) ([]domain.Sie
 
 // assignTopLevel gives every top-level block a unique UUID, recording each id it
 // keeps or gives in taken and the old→new map for legacy handles in rename, and
-// returns the rewritten list and whether any id moved. With KeepTopLevel it only
+// returns the rewritten list and whether any id moved. With keepTopLevel it only
 // records the ids.
 func (m BlockIdentityMigrator) assignTopLevel(blocks []domain.SieveBlock, taken map[string]bool, rename map[string]string) ([]domain.SieveBlock, bool) {
 	out := make([]domain.SieveBlock, len(blocks))
 	changed := false
 	for i, b := range blocks {
-		if m.KeepTopLevel || !m.needsID(b.ID, taken) {
+		if m.keepTopLevel || !m.needsID(b.ID, taken) {
 			taken[b.ID] = true
 			out[i] = b
 			continue

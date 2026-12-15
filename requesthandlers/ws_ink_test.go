@@ -113,7 +113,6 @@ type inkSieve struct {
 // registered beside it.
 func newInkSieve(t *testing.T, records []link.Record, identity string, provide func(tablets radio.Radio) *sieve.ServiceProvider) *inkSieve {
 	t.Helper()
-	block.RegisterProcessor(notebook.NewInkPageKind())
 	s := &inkSieve{t: t, companion: link.NewScriptedCompanion(inkKey, inkNoteID, inkPage1, records)}
 	sp := provide(radio.NewMemory(identity, s.companion.Serve))
 	s.sp = sp
@@ -123,10 +122,9 @@ func newInkSieve(t *testing.T, records []link.Record, identity string, provide f
 		t.Fatal(err)
 	}
 	if sp.Notebooks.Transcripts() != nil {
-		block.RegisterProcessor(&processors.ProseProcessor{})
-		block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
+		sp.Registry.Register(processors.NewDiagramProcessor(block.BlockServices{}))
 	}
-	block.RegisterProcessor(sp.Notebooks.PageKind())
+	sp.Registry.Register(sp.Notebooks.PageKind())
 	sp.Nodes = editor.NewRouter(sp.Notebooks.Source(), sp.Notebooks.LiveView())
 	sp.Editor.SetNodes(sp.Nodes)
 	return s
@@ -156,7 +154,7 @@ func (s *inkSieve) view() string { return s.sp.Notebooks.LiveView().UUID() }
 // pngDrawer, as the composition root wires the page transcripts.
 func transcribing(transcriber notebook.PageTranscriber) func(*notebook.Wiring) {
 	return func(w *notebook.Wiring) {
-		w.Transcriber, w.Drawer, w.Documents = transcriber, pngDrawer{}, block.NewDocumentCodec(block.GlobalRegistry())
+		w.Transcriber, w.Drawer = transcriber, pngDrawer{}
 	}
 }
 
@@ -176,7 +174,7 @@ func (s *inkSieve) pageStatus(note string, page link.ID) string {
 		s.t.Fatal(err)
 	}
 	pg, _ := nb.Page(page.String())
-	return notebook.NewInkPageKind().Status(&pg)
+	return notebook.NewInkPageKind(s.sp.Registry).Status(&pg)
 }
 
 // inkStreamRig is an inkStream over an inkSieve with no socket, built inside a synctest bubble.

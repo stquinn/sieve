@@ -11,9 +11,9 @@ import (
 // serializeThroughProductionCodec round-trips blocks through the real codec and
 // returns both spellings, so a test can assert the fixpoint rather than a
 // hand-rolled YAML expectation.
-func serializeReparseSerialize(t *testing.T, blocks []domain.SieveBlock) (first, second string, back []domain.SieveBlock) {
+func serializeReparseSerialize(t *testing.T, reg *block.Registry, blocks []domain.SieveBlock) (first, second string, back []domain.SieveBlock) {
 	t.Helper()
-	codec := block.NewDocumentCodec(block.GlobalRegistry())
+	codec := block.NewDocumentCodec(reg)
 	first, err := codec.Serialize(blocks)
 	if err != nil {
 		t.Fatalf("serialize: %v", err)
@@ -30,9 +30,8 @@ func serializeReparseSerialize(t *testing.T, blocks []domain.SieveBlock) (first,
 }
 
 func TestAIBlock_AttachmentsRoundTripByteStable(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
 	blk := domain.NewSieveBlock("ai-block", "ai-c71e", map[string]interface{}{
 		"question": "How does @Auth Design handle this?",
@@ -45,7 +44,7 @@ func TestAIBlock_AttachmentsRoundTripByteStable(t *testing.T) {
 		{URI: "sieve://7a1c9b2e-3d4f-4a5b-9c8d-0e1f2a3b4c5d", Title: "Retry RFC"},
 	})
 
-	first, second, back := serializeReparseSerialize(t, []domain.SieveBlock{blk})
+	first, second, back := serializeReparseSerialize(t, reg, []domain.SieveBlock{blk})
 
 	// The persisted shape, pinned: a YAML sequence of uri (+ cached title) under
 	// `attachments`, indented — a sequence at column zero would put "- " where the
@@ -84,9 +83,8 @@ func TestAIBlock_AttachmentsRoundTripByteStable(t *testing.T) {
 // The empty case: a block that attached nothing carries no attr, so it persists
 // byte-for-byte as it did before the attr existed.
 func TestAIBlock_NoAttachmentsPersistsNoAttr(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
 	blk := domain.NewSieveBlock("ai-block", "ai-c71e", map[string]interface{}{
 		"question": "Plain question?",
@@ -94,7 +92,7 @@ func TestAIBlock_NoAttachmentsPersistsNoAttr(t *testing.T) {
 		"type":     "ASK",
 	})
 
-	first, second, back := serializeReparseSerialize(t, []domain.SieveBlock{blk})
+	first, second, back := serializeReparseSerialize(t, reg, []domain.SieveBlock{blk})
 
 	if strings.Contains(first, "attachments") {
 		t.Fatalf("an attachment-less block must carry no attr:\n%s", first)

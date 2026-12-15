@@ -1982,7 +1982,7 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 	named := newNotebook(t, svc, "Untitled 05/11", &kitchen)
 	titled := newNotebook(t, svc, "Garden", nil)
 	untitled := newNotebook(t, svc, "", nil)
-	documents, err := services.NewDocumentService(rig.st, block.NewDocumentCodec(block.GlobalRegistry()))
+	documents, err := services.NewDocumentService(rig.st, block.NewDocumentCodec(newTestRegistry()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2177,7 +2177,7 @@ func heldBy(nb *domain.Notebook) []string {
 	self := domain.NewContainerAddress(nb.UUID())
 	held := nb.HeldAssets()
 	for _, pg := range nb.Pages() {
-		held = append(held, block.GlobalRegistry().HeldAssets(pg, self)...)
+		held = append(held, newTestRegistry().HeldAssets(pg, self)...)
 	}
 	return held
 }

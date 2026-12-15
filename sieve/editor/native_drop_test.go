@@ -208,22 +208,21 @@ func TestDroppedFile_UnreadablePathsProduceNoEntry(t *testing.T) {
 // newDropEditor stands up an editor with the real reference kind registered, so
 // a drop's journey is the production one: uri-list → file read → paste match →
 // block.
-func newDropEditor(t *testing.T) (*EditorService, string) {
+func newDropEditor(t *testing.T, reg *block.Registry) (*EditorService, string) {
 	t.Helper()
-	resetRegistry()
 	dir := t.TempDir()
 	fs, err := filestore.NewFileStore(dir, "testhost")
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
+	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(reg))
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
 	svc := block.BlockServices{Documents: ds, Assets: services.NewAssetService(fs, dir)}
-	block.RegisterProcessor(processors.NewReferenceProcessor(svc))
+	reg.Register(processors.NewReferenceProcessor(svc, reg))
 
-	es := newTestEditor(t, ds, fs, 0)
+	es := newTestEditor(t, reg, ds, fs, 0)
 	es.SetServices(svc)
 	es.SetLifecycleListener(&mockLifecycleListener{})
 	doc := newBuffer(t, ds)
@@ -265,7 +264,7 @@ func dropPaths(uris ...string) []string {
 }
 
 func TestHandleNativeDrop_OneBlockPerFileInDragOrder(t *testing.T) {
-	es, uuid := newDropEditor(t)
+	es, uuid := newDropEditor(t, newTestRegistry())
 	es.SetPendingDrops(&fakeDropBucket{paths: dropPaths(
 		writeDropped(t, "first.yml", "openapi: 3.0.0"),
 		writeDropped(t, "second.pdf", "%PDF-1.4 second"),
@@ -298,7 +297,7 @@ func TestHandleNativeDrop_OneBlockPerFileInDragOrder(t *testing.T) {
 // A negative index APPENDS, the same normalisation every other create path makes,
 // so a drop below the last block does not land at the top of the document.
 func TestHandleNativeDrop_NegativeIndexAppends(t *testing.T) {
-	es, uuid := newDropEditor(t)
+	es, uuid := newDropEditor(t, newTestRegistry())
 	es.SetPendingDrops(&fakeDropBucket{paths: dropPaths(writeDropped(t, "first.yml", "openapi: 3.0.0"))})
 	if res := es.HandleNativeDrop(uuid, nil, 0); !res.IsBlock() {
 		t.Fatalf("setup drop failed: %q", res.Outcome)
@@ -320,7 +319,7 @@ func TestHandleNativeDrop_NegativeIndexAppends(t *testing.T) {
 
 // One unreadable file among several does not cost the others their drop.
 func TestHandleNativeDrop_SkipsUnreadableFiles(t *testing.T) {
-	es, uuid := newDropEditor(t)
+	es, uuid := newDropEditor(t, newTestRegistry())
 	es.SetPendingDrops(&fakeDropBucket{paths: append(
 		[]string{filepath.Join(t.TempDir(), "gone.pdf")},
 		dropPaths(writeDropped(t, "here.yml", "openapi: 3.0.0"))...,
@@ -341,7 +340,7 @@ func TestHandleNativeDrop_SkipsUnreadableFiles(t *testing.T) {
 // A drop the bucket cannot answer does NOTHING — the outcome that tells the
 // frontend to leave the caret's empty paragraph where it is.
 func TestHandleNativeDrop_NothingRedeemableIsNothing(t *testing.T) {
-	es, uuid := newDropEditor(t)
+	es, uuid := newDropEditor(t, newTestRegistry())
 
 	cases := map[string]PendingDropSource{
 		"an empty bucket":            &fakeDropBucket{},
@@ -364,7 +363,7 @@ func TestHandleNativeDrop_NothingRedeemableIsNothing(t *testing.T) {
 // A drop for a document nobody has open is refused rather than panicking on a nil
 // shadow — a socket can outlive the editor that owned it.
 func TestHandleNativeDrop_UnopenedDocumentIsNothing(t *testing.T) {
-	es, _ := newDropEditor(t)
+	es, _ := newDropEditor(t, newTestRegistry())
 	es.SetPendingDrops(&fakeDropBucket{paths: dropPaths(writeDropped(t, "a.yml", "x: 1"))})
 	if res := es.HandleNativeDrop("no-such-uuid", nil, 0); res.Outcome != block.OutcomeNothing {
 		t.Errorf("outcome = %q, want nothing", res.Outcome)
@@ -375,7 +374,7 @@ func TestHandleNativeDrop_UnopenedDocumentIsNothing(t *testing.T) {
 // offer a file URI at any layer, so the bare path the page read is the only
 // address there is. Stat validates; loose text ingests nothing.
 func TestHandleNativeDrop_BucketMissUsesThePageHint(t *testing.T) {
-	es, uuid := newDropEditor(t)
+	es, uuid := newDropEditor(t, newTestRegistry())
 	es.SetPendingDrops(&fakeDropBucket{})
 	path := strings.TrimPrefix(writeDropped(t, "handler.go", "package x\n"), "file://")
 
@@ -388,7 +387,7 @@ func TestHandleNativeDrop_BucketMissUsesThePageHint(t *testing.T) {
 }
 
 func TestHandleNativeDrop_BucketWinsOverTheHint(t *testing.T) {
-	es, uuid := newDropEditor(t)
+	es, uuid := newDropEditor(t, newTestRegistry())
 	real := strings.TrimPrefix(writeDropped(t, "from-bucket.txt", "bucket\n"), "file://")
 	decoy := strings.TrimPrefix(writeDropped(t, "from-hint.txt", "hint\n"), "file://")
 	es.SetPendingDrops(&fakeDropBucket{paths: []string{real}})
@@ -408,7 +407,7 @@ func TestHandleNativeDrop_BucketWinsOverTheHint(t *testing.T) {
 }
 
 func TestHandleNativeDrop_LooseHintTextIngestsNothing(t *testing.T) {
-	es, uuid := newDropEditor(t)
+	es, uuid := newDropEditor(t, newTestRegistry())
 	es.SetPendingDrops(&fakeDropBucket{})
 	res := es.HandleNativeDrop(uuid, []block.ContentEntry{
 		{MIMEType: "text/plain", Content: "/no/such/file at all\nplain prose\n"},

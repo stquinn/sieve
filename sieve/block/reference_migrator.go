@@ -35,12 +35,19 @@ import (
 //
 // Both arms reach every block at every depth (Registry.Rewrite): a reference
 // held as an element is migrated as one at the top level is.
-type ReferenceMigrator struct{}
+type ReferenceMigrator struct {
+	registry *Registry
+}
+
+// NewReferenceMigrator makes the migrator over the blocks registry walks.
+func NewReferenceMigrator(registry *Registry) ReferenceMigrator {
+	return ReferenceMigrator{registry: registry}
+}
 
 // Migrate returns the tree with every reference's uri rewritten to its current
 // spelling, plus whether anything changed. The input is never mutated.
 func (m ReferenceMigrator) Migrate(blocks []domain.SieveBlock, documentUUID string) ([]domain.SieveBlock, bool) {
-	return GlobalRegistry().Rewrite(blocks, func(b *domain.SieveBlock, _ []*domain.SieveBlock) bool {
+	return m.registry.Rewrite(blocks, func(b *domain.SieveBlock, _ []*domain.SieveBlock) bool {
 		switch b.Kind {
 		case "reference":
 			return m.migrateAttrs(b.Attrs, documentUUID)

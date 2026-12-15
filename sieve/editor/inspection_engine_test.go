@@ -162,9 +162,9 @@ var testSpell = services.NewSpellService(nil)
 // service_provider.go does — so a live op enqueues through the engine exactly as
 // it would in production. body is raw markdown, so a test writes the block tree
 // it wants.
-func openInspectedDoc(t *testing.T, body string) (*InspectionEngine, *EditorService, string) {
+func openInspectedDoc(t *testing.T, reg *block.Registry, body string) (*InspectionEngine, *EditorService, string) {
 	t.Helper()
-	engine, _, es, uuids := openInspectedDocs(t, testSpell, 0, body)
+	engine, _, es, uuids := openInspectedDocs(t, reg, testSpell, 0, body)
 	return engine, es, uuids[0]
 }
 
@@ -175,10 +175,10 @@ func openInspectedDoc(t *testing.T, body string) (*InspectionEngine, *EditorServ
 // service rather than teaching the shared one; and debounce is the autosave delay
 // (0 = the production default, far longer than any test's patience), which a test
 // that must observe the BACKGROUND save an edit arms shortens.
-func openInspectedDocs(t *testing.T, spell *services.SpellService, debounce time.Duration, bodies ...string) (*InspectionEngine, *SpellInspector, *EditorService, []string) {
+func openInspectedDocs(t *testing.T, reg *block.Registry, spell *services.SpellService, debounce time.Duration, bodies ...string) (*InspectionEngine, *SpellInspector, *EditorService, []string) {
 	t.Helper()
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, debounce)
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, debounce)
 	t.Cleanup(es.Stop)
 
 	uuids := make([]string, 0, len(bodies))
@@ -280,12 +280,10 @@ func staged(engine *InspectionEngine) (*fakeClock, *recordingNotifier) {
 // flagged and is now clean earns the empty push that clears it (proven
 // separately, by TestInspectionEngine_ObservedOpsRecomputeAndClearOnCorrection).
 func TestInspectionEngine_SeedPushesOnlyFlaggedBlocks(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "probe"}})
 	body := proseRegion(proseA, "a helllo here") + "\n\n" +
 		proseRegion(proseB, "this sentence is entirely correct") + "\n\n" +
 		"```probe\nid: " + probeC + "\nsource: helllo helllo\nstatus: COMPLETE\n```"
-	engine, _, uuid := openInspectedDoc(t, body)
+	engine, _, uuid := openInspectedDoc(t, newTestRegistry(&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "probe"}}), body)
 	clock, notifier := staged(engine)
 
 	engine.CheckAndPush(uuid)
@@ -351,6 +349,7 @@ func (p panickyInspector) Inspect([]domain.TextSegment, map[string]any) []domain
 // A recovered panic yields zero marks, which is the SAME shape as a genuinely
 // clean block, so on a first check it is suppressed like any other: no frame.
 func TestInspectionEngine_APanicFailsOnlyItsOwnBlock(t *testing.T) {
+	reg := newTestRegistry()
 	cases := []struct {
 		name              string
 		block             string                  // an extra block, when the panic is a processor's
@@ -361,7 +360,7 @@ func TestInspectionEngine_APanicFailsOnlyItsOwnBlock(t *testing.T) {
 			name:  "the kind's own reading panics",
 			block: "```panicky\nid: " + probeC + "\nsource: boom\nstatus: COMPLETE\n```",
 			registerProcessor: func() {
-				block.RegisterProcessor(&panickyTextBearerProcessor{
+				reg.Register(&panickyTextBearerProcessor{
 					testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "panicky"}},
 				})
 			},
@@ -375,13 +374,12 @@ func TestInspectionEngine_APanicFailsOnlyItsOwnBlock(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			resetRegistry()
 			body := proseRegion(proseA, "a helllo here")
 			if tc.registerProcessor != nil {
 				tc.registerProcessor()
 				body += "\n\n" + tc.block
 			}
-			engine, _, uuid := openInspectedDoc(t, body)
+			engine, _, uuid := openInspectedDoc(t, reg, body)
 			if tc.registerInspector != nil {
 				tc.registerInspector(engine)
 				if err := engine.SetWorkspaceFeature("panicky-feature", true, nil); err != nil {
@@ -413,8 +411,7 @@ func TestInspectionEngine_APanicFailsOnlyItsOwnBlock(t *testing.T) {
 // seed runs off the read loop, so it routinely arrives after the document it was
 // launched for has closed.
 func TestInspectionEngine_PushIsANoOpWithoutANotifierOrAnOpenDocument(t *testing.T) {
-	resetRegistry()
-	engine, es, uuid := openInspectedDoc(t, proseRegion(proseA, "a helllo here"))
+	engine, es, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "a helllo here"))
 
 	engine.CheckAndPush(uuid) // no notifier registered; seeds and arms a real timer
 
@@ -433,8 +430,7 @@ func TestInspectionEngine_PushIsANoOpWithoutANotifierOrAnOpenDocument(t *testing
 // survives to fire. Every block touched anywhere in the burst is still
 // recomputed in that one drain.
 func TestInspectionEngine_EnqueueCollapsesABurstIntoOneDrain(t *testing.T) {
-	resetRegistry()
-	engine, _, uuid := openInspectedDoc(t, proseRegion(proseA, "a helllo here")+"\n\n"+proseRegion(proseB, "this is fine"))
+	engine, _, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "a helllo here")+"\n\n"+proseRegion(proseB, "this is fine"))
 	clock, notifier := staged(engine)
 
 	engine.enqueue(uuid, proseA)
@@ -460,8 +456,7 @@ func TestInspectionEngine_EnqueueCollapsesABurstIntoOneDrain(t *testing.T) {
 // clearing the client's mark; a document opened clean and left alone stays
 // silent, proving the hook does not enqueue on its own.
 func TestInspectionEngine_ObservedOpsRecomputeAndClearOnCorrection(t *testing.T) {
-	resetRegistry()
-	engine, es, uuid := openInspectedDoc(t, proseRegion(proseA, "a helllo here"))
+	engine, es, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "a helllo here"))
 	clock, notifier := staged(engine)
 
 	engine.CheckAndPush(uuid)
@@ -520,8 +515,7 @@ func TestInspectionEngine_CloseVariantsCancelArmedDrains(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resetRegistry()
-			engine, _, es, uuids := openInspectedDocs(t, testSpell, 0,
+			engine, _, es, uuids := openInspectedDocs(t, newTestRegistry(), testSpell, 0,
 				proseRegion(proseA, "a helllo here"),
 				proseRegion(proseB, "a wolrd here"))
 			clock, notifier := staged(engine)
@@ -558,8 +552,7 @@ func TestInspectionEngine_CloseVariantsCancelArmedDrains(t *testing.T) {
 // Whatever order the two producers were started in, the LAST thing the client
 // hears must be the empty clear.
 func TestInspectionEngine_ADisableDuringADrainStillEndsCleared(t *testing.T) {
-	resetRegistry()
-	engine, _, uuid := openInspectedDoc(t, proseRegion(proseA, "a helllo here"))
+	engine, _, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "a helllo here"))
 	clock := &fakeClock{}
 	engine.after = clock.after
 	notifier := &recordingNotifier{gate: make(chan struct{})}
@@ -612,8 +605,7 @@ func TestInspectionEngine_ADisableDuringADrainStillEndsCleared(t *testing.T) {
 // goroutine draining. This drives both at once — run with -race — to prove the
 // mutex actually serializes access rather than just look like it does.
 func TestInspectionEngine_ConcurrentEnqueueAndDrainDoesNotRace(t *testing.T) {
-	resetRegistry()
-	engine, _, uuid := openInspectedDoc(t, proseRegion(proseA, "a helllo here")+"\n\n"+proseRegion(proseB, "this is fine"))
+	engine, _, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "a helllo here")+"\n\n"+proseRegion(proseB, "this is fine"))
 	clock := &fakeClock{}
 	engine.after = clock.after
 	engine.SetNotifier(&recordingNotifier{})
@@ -651,8 +643,7 @@ func TestInspectionEngine_ConcurrentEnqueueAndDrainDoesNotRace(t *testing.T) {
 // through the ordinary seed. A flip to the state already held does nothing — no
 // clears, no re-seed — so a client re-stating its position is free.
 func TestInspectionEngine_TogglingClearsEverythingAndThenRestoresIt(t *testing.T) {
-	resetRegistry()
-	engine, es, uuid := openInspectedDoc(t, proseRegion(proseA, "a helllo here")+"\n\n"+proseRegion(proseB, "this is fine"))
+	engine, es, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "a helllo here")+"\n\n"+proseRegion(proseB, "this is fine"))
 	clock, notifier := staged(engine)
 
 	engine.CheckAndPush(uuid)
@@ -737,8 +728,7 @@ func (q quoteInspector) Inspect(segments []domain.TextSegment, parameters map[st
 // its own marks: the other's are neither cleared nor re-pushed, because the
 // disable was never about them.
 func TestInspectionEngine_TwoFeaturesDrainTogetherAndClearApart(t *testing.T) {
-	resetRegistry()
-	engine, _, uuid := openInspectedDoc(t, proseRegion(proseA, "a helllo here"))
+	engine, _, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "a helllo here"))
 	engine.Register(quoteInspector{feature: "quotes"}, ScopeDocument)
 	clock, notifier := staged(engine)
 
@@ -776,8 +766,7 @@ func TestInspectionEngine_TwoFeaturesDrainTogetherAndClearApart(t *testing.T) {
 // enablement with different parameters re-runs the feature (a new search term is
 // a new answer); re-stating it with the same ones does nothing at all.
 func TestInspectionEngine_ParametersReachInspectAndReExecuteOnChange(t *testing.T) {
-	resetRegistry()
-	engine, _, uuid := openInspectedDoc(t, proseRegion(proseA, "the cat sat here"))
+	engine, _, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "the cat sat here"))
 	engine.Register(quoteInspector{feature: "quotes"}, ScopeDocument)
 	clock, notifier := staged(engine)
 
@@ -810,8 +799,7 @@ func TestInspectionEngine_ParametersReachInspectAndReExecuteOnChange(t *testing.
 // the channel its scope names, so a workspace-wide answer cannot be given by one
 // document, nor a per-document one by the workspace.
 func TestInspectionEngine_RefusesWhatItCannotServe(t *testing.T) {
-	resetRegistry()
-	engine, _, uuid := openInspectedDoc(t, proseRegion(proseA, "a helllo here"))
+	engine, _, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "a helllo here"))
 	engine.Register(quoteInspector{feature: "quotes"}, ScopeDocument)
 
 	cases := []struct {
@@ -865,8 +853,7 @@ func TestInspectionEngine_RefusesWhatItCannotServe(t *testing.T) {
 // same uuid starts with nothing switched on, and a client that wants its find
 // back re-arms by asking again.
 func TestInspectionEngine_DocumentFeaturesDieWithTheirChannel(t *testing.T) {
-	resetRegistry()
-	engine, es, uuid := openInspectedDoc(t, proseRegion(proseA, "the cat sat helllo here"))
+	engine, es, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "the cat sat helllo here"))
 	engine.Register(quoteInspector{feature: "quotes"}, ScopeDocument)
 	clock, notifier := staged(engine)
 
@@ -895,8 +882,7 @@ func TestInspectionEngine_DocumentFeaturesDieWithTheirChannel(t *testing.T) {
 // read again. It is ADDITIVE: the open-time seed and the op observer are
 // untouched, and a focus that names nothing asks for nothing.
 func TestInspectionEngine_AFocusChangeRechecksTheFocusedDocument(t *testing.T) {
-	resetRegistry()
-	engine, _, es, uuids := openInspectedDocs(t, testSpell, 0,
+	engine, _, es, uuids := openInspectedDocs(t, newTestRegistry(), testSpell, 0,
 		proseRegion(proseA, "a helllo here"),
 		proseRegion(proseB, "a wolrd here"))
 	clock, notifier := staged(engine)
@@ -967,14 +953,14 @@ func sourceOf(t *testing.T, es *EditorService, uuid, blockID string) string {
 // arrives into, plus every block replacement the editor echoed.
 func replaceAllDoc(t *testing.T, term string) (*InspectionEngine, *EditorService, string, *[]string) {
 	t.Helper()
-	resetRegistry()
-	block.RegisterProcessor(&sourceTextBearerProcessor{
+	reg := newTestRegistry()
+	reg.Register(&sourceTextBearerProcessor{
 		testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "sourcey"}},
 	})
 	body := proseRegion(proseA, "the cat sat on the mat") + "\n\n" +
 		proseRegion(proseB, "the end") + "\n\n" +
 		"```sourcey\nid: " + probeC + "\nsource: the log\nstatus: COMPLETE\n```"
-	engine, _, es, uuids := openInspectedDocs(t, testSpell, 0, body)
+	engine, _, es, uuids := openInspectedDocs(t, reg, testSpell, 0, body)
 	engine.Register(NewFindInspector(es), ScopeDocument)
 	staged(engine)
 
@@ -1162,7 +1148,7 @@ func openInspected(t *testing.T, asChat bool, lead, tail string, exchanges ...do
 	} else {
 		blocks := append([]domain.SieveBlock{domain.NewSieveBlock(block.KindProse, proseA, map[string]interface{}{"content": lead})}, exchanges...)
 		blocks = append(blocks, domain.NewSieveBlock(block.KindProse, proseB, map[string]interface{}{"content": tail}))
-		body, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize(blocks)
+		body, err := block.NewDocumentCodec(es.registry).Serialize(blocks)
 		if err != nil {
 			t.Fatalf("Serialize: %v", err)
 		}
@@ -1339,8 +1325,8 @@ func TestInspectionEngine_AbilitiesOfDerivesFromTheSessionsTraits(t *testing.T) 
 	doc := openInspected(t, false, "lead", "tail")
 	const textNode, otherNode = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4b10", "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4b11"
 	c.es.mu.Lock()
-	c.es.sessions[textNode] = &heldSession{uuid: textNode, s: &nodeSession{blk: domain.SieveBlock{ID: textNode, Kind: block.KindProse}}, person: true}
-	c.es.sessions[otherNode] = &heldSession{uuid: otherNode, s: &nodeSession{blk: domain.SieveBlock{ID: otherNode, Kind: "no-such-kind"}}, person: true}
+	c.es.sessions[textNode] = &heldSession{uuid: textNode, s: &nodeSession{blk: domain.SieveBlock{ID: textNode, Kind: block.KindProse}, registry: c.es.registry}, person: true}
+	c.es.sessions[otherNode] = &heldSession{uuid: otherNode, s: &nodeSession{blk: domain.SieveBlock{ID: otherNode, Kind: "no-such-kind"}, registry: c.es.registry}, person: true}
 	c.es.mu.Unlock()
 
 	all := func(find, replace, spell bool) map[string]bool {

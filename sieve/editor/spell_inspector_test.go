@@ -22,7 +22,7 @@ func marksFor(t *testing.T, es *EditorService, uuid, blockID string, inspector I
 	if !found {
 		t.Fatalf("no block %q in %q", blockID, uuid)
 	}
-	bearer, bears := block.TextBearerFor(blk.Kind)
+	bearer, bears := es.registry.TextBearerFor(blk.Kind)
 	if !bears {
 		t.Fatalf("kind %q bears no text", blk.Kind)
 	}
@@ -105,8 +105,7 @@ func TestSpellInspector_ComposesMarksAnchoredByQuoteAndOccurrence(t *testing.T) 
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			resetRegistry()
-			_, inspector, es, uuids := openInspectedDocs(t, testSpell, 0, proseRegion(proseA, tc.content))
+			_, inspector, es, uuids := openInspectedDocs(t, newTestRegistry(), testSpell, 0, proseRegion(proseA, tc.content))
 
 			reading := tc.reading
 			if reading == "" {
@@ -168,15 +167,15 @@ func (p *sourceTextBearerProcessor) NormalisedText(blk *domain.SieveBlock) []dom
 // a diagram's script and a code block's identifiers are walked and skipped
 // rather than excluded by naming their kinds.
 func TestSpellInspector_ChecksProseSegmentsOnly(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(&sourceTextBearerProcessor{
+	reg := newTestRegistry()
+	reg.Register(&sourceTextBearerProcessor{
 		testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "sourcey"}},
 	})
 	body := proseRegion(proseA, "a helllo here") + "\n\n" +
 		"```sourcey\nid: " + probeC + "\nsource: teh recieve wolrd\nstatus: COMPLETE\n```"
-	_, inspector, es, uuids := openInspectedDocs(t, testSpell, 0, body)
+	_, inspector, es, uuids := openInspectedDocs(t, reg, testSpell, 0, body)
 
-	if _, bears := block.TextBearerFor("sourcey"); !bears {
+	if _, bears := reg.TextBearerFor("sourcey"); !bears {
 		t.Fatal("the stand-in kind does not bear text; the test proves nothing")
 	}
 	if marks := marksFor(t, es, uuids[0], probeC, inspector); len(marks) != 0 {
@@ -193,12 +192,11 @@ func TestSpellInspector_ChecksProseSegmentsOnly(t *testing.T) {
 // The inverse: a word learned and then unlearned is flagged again in every open
 // document, from one recheck.
 func TestSpellInspector_UnlearningAWordFlagsItAgainInEveryOpenDocument(t *testing.T) {
-	resetRegistry()
 	spell := services.NewSpellService(nil)
 	if err := spell.Learn("zzblorp"); err != nil {
 		t.Fatalf("Learn: %v", err)
 	}
-	engine, inspector, _, uuids := openInspectedDocs(t, spell, 0,
+	engine, inspector, _, uuids := openInspectedDocs(t, newTestRegistry(), spell, 0,
 		proseRegion(proseA, "a zzblorp here"),
 		proseRegion(proseB, "another zzblorp there"))
 	clock, notifier := staged(engine)
@@ -234,10 +232,9 @@ func TestSpellInspector_AcceptingAWordClearsItInEveryOpenDocument(t *testing.T) 
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			resetRegistry()
 			// Its own dictionary: Learn teaches the service it is given, and the
 			// package-wide one is shared by every other test here.
-			engine, inspector, _, uuids := openInspectedDocs(t, services.NewSpellService(nil), 0,
+			engine, inspector, _, uuids := openInspectedDocs(t, newTestRegistry(), services.NewSpellService(nil), 0,
 				proseRegion(proseA, "a zzblorp here"),
 				proseRegion(proseB, "another zzblorp there"))
 			clock, notifier := staged(engine)

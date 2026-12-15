@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
-	"sync"
 
 	"sieve/sieve/ai"
 	"sieve/sieve/domain"
@@ -213,11 +211,10 @@ func (e ContentEntry) IsSieveType(p BlockProcessor) bool {
 
 // AsAttrsForNewBlock returns the attrs of a new block of p's kind, made in
 // container from this entry's sieve/<kind> view of p's kind: the view's attrs
-// without its id. When p is a BlockParent, each child the view holds is built
-// as a copy of itself (Registry.CopyChildren), copied out of the entry's
-// SourceContainer, or out of container when the entry does not say. nil when
-// the entry is no sieve view of p's kind.
-func (e ContentEntry) AsAttrsForNewBlock(p BlockProcessor, container string) map[string]interface{} {
+// without its id. Any child the attrs hold is still the view's: a BlockParent
+// kind makes each a copy of itself (Registry.CopyChildrenOf). nil when the entry
+// is no sieve view of p's kind.
+func (e ContentEntry) AsAttrsForNewBlock(p BlockProcessor) map[string]interface{} {
 	if !e.IsSieveType(p) {
 		return nil
 	}
@@ -230,14 +227,6 @@ func (e ContentEntry) AsAttrsForNewBlock(p BlockProcessor, container string) map
 		if k != "id" {
 			dst[k] = v
 		}
-	}
-	if parent, isParent := p.(BlockParent); isParent {
-		source, stamped := e.SourceContainer()
-		if !stamped {
-			source = container
-		}
-		blk := domain.NewSieveBlock(p.Kind(), "", dst)
-		GlobalRegistry().CopyChildren(parent.Children(&blk), source, container)
 	}
 	return dst
 }
@@ -698,96 +687,6 @@ type BlockServices struct {
 	Nodes NodesPort
 }
 
-var (
-	registryMu        sync.RWMutex
-	processorRegistry = map[string]BlockProcessor{}
-	pasteMatchers     []struct {
-		Kind      string
-		Processor BlockProcessor
-	}
-)
-
-// RegisterProcessor registers kind → processor. Registration order sets
-// paste-match priority — more-specific kinds must be registered first.
-//
-// PANICS when a fence tag `processor` answers to (its Shapes() — Kind plus every
-// declared alias) is already claimed by a DIFFERENTLY-KINDED registered
-// processor: two flavours owning one on-disk head is silent document mangling on
-// the next load. Re-registering the SAME kind is a legitimate replace and is
-// exempt.
-func RegisterProcessor(processor BlockProcessor) {
-	registryMu.Lock()
-	defer registryMu.Unlock()
-	kind := processor.Kind()
-	assertNoFenceTagCollision(kind, processor)
-	processorRegistry[kind] = processor
-	for i, pm := range pasteMatchers {
-		if pm.Kind == kind {
-			pasteMatchers[i].Processor = processor
-			return
-		}
-	}
-	pasteMatchers = append(pasteMatchers, struct {
-		Kind      string
-		Processor BlockProcessor
-	}{Kind: kind, Processor: processor})
-}
-
-// assertNoFenceTagCollision panics when any shape `processor` declares shares
-// its Kind (the on-disk head) with a shape declared by a processor already
-// registered under a DIFFERENT kind. Runs under registryMu, held by the
-// caller.
-func assertNoFenceTagCollision(kind string, processor BlockProcessor) {
-	for _, s := range processor.Shapes() {
-		if s.Kind == "" {
-			continue
-		}
-		for _, pm := range pasteMatchers {
-			if pm.Kind == kind {
-				continue // the slot this registration is (re)claiming
-			}
-			for _, existing := range pm.Processor.Shapes() {
-				if existing.Kind == s.Kind {
-					panic(fmt.Sprintf(
-						"block.RegisterProcessor(%q): fence tag %q already claimed by processor %q",
-						kind, s.Kind, pm.Kind))
-				}
-			}
-		}
-	}
-}
-
-// UnregisterProcessor removes kind from the registry and paste-matcher list.
-// Intended for test teardown only.
-func UnregisterProcessor(kind string) {
-	registryMu.Lock()
-	defer registryMu.Unlock()
-	delete(processorRegistry, kind)
-	for i, pm := range pasteMatchers {
-		if pm.Kind == kind {
-			pasteMatchers = append(pasteMatchers[:i], pasteMatchers[i+1:]...)
-			break
-		}
-	}
-}
-
-// ResetRegistry clears the processor registry and paste-matcher list. Test
-// support only — lets a test start from a known-empty registry across packages
-// (the registry is package-global). Not used in production.
-func ResetRegistry() {
-	registryMu.Lock()
-	defer registryMu.Unlock()
-	processorRegistry = map[string]BlockProcessor{}
-	pasteMatchers = nil
-}
-
-// GetProcessor returns the registered processor for kind, or nil.
-func GetProcessor(kind string) BlockProcessor {
-	registryMu.RLock()
-	defer registryMu.RUnlock()
-	return processorRegistry[kind]
-}
-
 // Block ids are minted by ident.New — opaque UUIDv7, carrying no kind. The
 // kind-prefix scheme that lived here ("XX-YYYY", 2 random bytes behind a 2-3 char
 // prefix) gave 65,536 values per prefix with no collision check anywhere, which
@@ -855,14 +754,14 @@ type ContentMaterialiser interface {
 //
 // Nothing is cached: the bytes are on disk and the block is a live reference to
 // them, so a cached copy would extract content the file no longer has.
-func MaterialiseEntries(uuid string, entries []ContentEntry) []ContentEntry {
+func (r *Registry) MaterialiseEntries(uuid string, entries []ContentEntry) []ContentEntry {
 	var held []ContentEntry
 	for _, e := range entries {
 		kind, attrs, ok := e.SieveAttrs()
 		if !ok {
 			continue
 		}
-		m, isMaterialiser := GetProcessor(kind).(ContentMaterialiser)
+		m, isMaterialiser := r.Get(kind).(ContentMaterialiser)
 		if !isMaterialiser {
 			continue
 		}
@@ -887,7 +786,7 @@ func MaterialiseEntries(uuid string, entries []ContentEntry) []ContentEntry {
 // BlockParent is the optional capability a processor implements when its block's
 // payload holds child blocks — elements, stored inside the parent and not in the
 // container's top-level order, each a block addressed by its own id. Implementing
-// it IS the has-children predicate: a caller asks GetProcessor(kind).(BlockParent)
+// it IS the has-children predicate: a caller asks Registry.Get(kind).(BlockParent)
 // rather than naming the kinds that nest.
 //
 // Children returns the parent's elements in order. Each carries ITS OWN attrs
@@ -953,8 +852,8 @@ type TextBearer interface {
 // TextBearerFor returns kind's processor as a TextBearer, or false when the kind
 // bears no readable text (an unregistered kind included). It is the whole
 // participation test — a caller that asks this never names a kind.
-func TextBearerFor(kind string) (TextBearer, bool) {
-	bearer, ok := GetProcessor(kind).(TextBearer)
+func (r *Registry) TextBearerFor(kind string) (TextBearer, bool) {
+	bearer, ok := r.Get(kind).(TextBearer)
 	return bearer, ok
 }
 
@@ -1019,8 +918,8 @@ type TextUpdater interface {
 // kind's text cannot be written back (an unregistered kind included). A kind
 // may bear text without accepting edits to it; the two capabilities are asked
 // for separately.
-func TextUpdaterFor(kind string) (TextUpdater, bool) {
-	updater, ok := GetProcessor(kind).(TextUpdater)
+func (r *Registry) TextUpdaterFor(kind string) (TextUpdater, bool) {
+	updater, ok := r.Get(kind).(TextUpdater)
 	return updater, ok
 }
 
@@ -1067,16 +966,12 @@ type wrapsAnyShaper interface {
 // Every processor is asked with its own view in front (ContentEntries.ViewFirst),
 // and the caller must hand the matched processor's Transform the entries in that
 // same order, or it builds from something other than what was recognised.
-//
-// The registry owns its internals (matcher list + lock); callers ask, they do not
-// iterate pasteMatchers directly.
-func FirstPasteMatch(entries []ContentEntry, action Action) (kind string, processor BlockProcessor, fromDetection bool, ok bool) {
-	registryMu.RLock()
-	defer registryMu.RUnlock()
+func (r *Registry) FirstPasteMatch(entries []ContentEntry, action Action) (kind string, processor BlockProcessor, fromDetection bool, ok bool) {
+	ordered := r.Ordered()
 
 	claims := func(i int) bool {
-		own := ContentEntries(entries).ViewFirst(pasteMatchers[i].Kind)
-		return pasteMatchers[i].Processor.IsSupportedContent(own).Builds(action)
+		own := ContentEntries(entries).ViewFirst(ordered[i].Kind())
+		return ordered[i].IsSupportedContent(own).Builds(action)
 	}
 
 	// Pass 1 — self-kind round-trip (NOT detection), by clipboard view…
@@ -1085,9 +980,9 @@ func FirstPasteMatch(entries []ContentEntry, action Action) (kind string, proces
 		if !sieveOK {
 			continue
 		}
-		for i := range pasteMatchers {
-			if pasteMatchers[i].Kind == k && claims(i) {
-				return pasteMatchers[i].Kind, pasteMatchers[i].Processor, false, true
+		for i := range ordered {
+			if ordered[i].Kind() == k && claims(i) {
+				return ordered[i].Kind(), ordered[i], false, true
 			}
 		}
 	}
@@ -1098,30 +993,30 @@ func FirstPasteMatch(entries []ContentEntry, action Action) (kind string, proces
 	// string compares gating IsSupportedContent, which is not always cheap; the
 	// two give the same answer in either order.
 	for _, e := range entries {
-		for i := range pasteMatchers {
-			w, wrapsSelf := pasteMatchers[i].Processor.(wrapsAnyShaper)
+		for i := range ordered {
+			w, wrapsSelf := ordered[i].(wrapsAnyShaper)
 			if !wrapsSelf || !w.WrapsAnyShape(e.Content) {
 				continue
 			}
 			if claims(i) {
-				return pasteMatchers[i].Kind, pasteMatchers[i].Processor, false, true
+				return ordered[i].Kind(), ordered[i], false, true
 			}
 		}
 	}
 
 	// Pass 2 — general detection (smart paste being clever).
 	proseIdx := -1
-	for i := range pasteMatchers {
-		if pasteMatchers[i].Processor.Mode() == BlockModeProse {
+	for i := range ordered {
+		if ordered[i].Mode() == BlockModeProse {
 			proseIdx = i
 			continue
 		}
 		if claims(i) {
-			return pasteMatchers[i].Kind, pasteMatchers[i].Processor, true, true
+			return ordered[i].Kind(), ordered[i], true, true
 		}
 	}
 	if proseIdx >= 0 && claims(proseIdx) {
-		return pasteMatchers[proseIdx].Kind, pasteMatchers[proseIdx].Processor, true, true
+		return ordered[proseIdx].Kind(), ordered[proseIdx], true, true
 	}
 	return "", nil, false, false
 }
@@ -1130,10 +1025,7 @@ func FirstPasteMatch(entries []ContentEntry, action Action) (kind string, proces
 // build from these entries via extract/transform, its SupportedActions. The frontend
 // renders the menu from this. Self-kind is skipped unless AllowSelfExtraction, or
 // unless the source is a block of that kind nested in a composite.
-func DetectExtractions(sourceKind string, entries []ContentEntry) []SupportedActions {
-	registryMu.RLock()
-	defer registryMu.RUnlock()
-
+func (r *Registry) DetectExtractions(sourceKind string, entries []ContentEntry) []SupportedActions {
 	// A source nested inside a composite has no id of its own — TRANSFORM would
 	// replace the parent and clobber it (defect #1, data loss). Demote every offer to
 	// additive-only when any entry carries a parentId.
@@ -1160,17 +1052,17 @@ func DetectExtractions(sourceKind string, entries []ContentEntry) []SupportedAct
 	anyHeld := len(unheld) < len(entries)
 
 	var offers []SupportedActions
-	for _, pm := range pasteMatchers {
-		if pm.Kind == sourceKind && !nestedSelf {
+	for _, p := range r.Ordered() {
+		if p.Kind() == sourceKind && !nestedSelf {
 			allowSelf := false
-			if se, ok := pm.Processor.(SelfExtractable); ok {
+			if se, ok := p.(SelfExtractable); ok {
 				allowSelf = se.AllowSelfExtraction()
 			}
 			if !allowSelf {
 				continue
 			}
 		}
-		sa := pm.Processor.IsSupportedContent(entries)
+		sa := p.IsSupportedContent(entries)
 		if !sa.Has(ActionExtract) && !sa.Has(ActionTransform) {
 			continue
 		}
@@ -1184,7 +1076,7 @@ func DetectExtractions(sourceKind string, entries []ContentEntry) []SupportedAct
 		// an offer that survives that (prose embedding a reference as a link)
 		// keeps its transform.
 		if anyHeld && sa.Has(ActionTransform) &&
-			!pm.Processor.IsSupportedContent(unheld).Has(ActionTransform) {
+			!p.IsSupportedContent(unheld).Has(ActionTransform) {
 			sa = sa.asAdditive()
 		}
 		offers = append(offers, sa)

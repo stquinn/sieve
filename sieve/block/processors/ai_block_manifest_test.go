@@ -60,13 +60,12 @@ func askAbout(container, id, question, response string, atts ...domain.Attachmen
 // emits its own section: a three-turn chain where each turn attached different
 // documents renders three different manifests.
 func TestAIBlock_ThreeTurnChain_EachTurnRendersItsOwnManifest(t *testing.T) {
-	resetRegistry()
 	svc := block.BlockServices{}
-	block.RegisterProcessor(NewAIBlockProcessor(svc))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(svc, reg))
 
-	p := NewAIBlockProcessor(svc)
-	codec := block.NewDocumentCodec(block.GlobalRegistry())
+	p := NewAIBlockProcessor(svc, reg)
+	codec := block.NewDocumentCodec(reg)
 	seed := []domain.SieveBlock{
 		domain.NewSieveBlock(block.KindProse, "pr-1", map[string]interface{}{"content": "the grass is green"}),
 		aiBlockWithAttachments("ab-1", "doc", "turn one?", "answer one", domain.Attachment{URI: authURI, Title: "Auth Design"}),
@@ -128,15 +127,14 @@ func TestAIBlock_ThreeTurnChain_EachTurnRendersItsOwnManifest(t *testing.T) {
 // unavailable rather than failing the job — the ask still runs, and the model is
 // told which document it cannot see.
 func TestAIBlock_UndereferenceableAttachment_RendersUnavailableAndStillAsks(t *testing.T) {
-	resetRegistry()
 	svc := block.BlockServices{}
-	block.RegisterProcessor(NewAIBlockProcessor(svc))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(svc, reg))
 
-	p := NewAIBlockProcessor(svc)
+	p := NewAIBlockProcessor(svc, reg)
 	blk := askAbout(chainDocUUID, "ab-1", "still answerable?", "",
 		domain.Attachment{URI: "sieve://not-a-uuid", Title: "Some Block"})
-	_, _, question := p.buildPrompt(&blk, block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: chainDocUUID}})
+	_, _, question := p.buildPrompt(&blk, block.NewDocView(chainDocUUID, nil, reg))
 
 	if !strings.Contains(question, "still answerable?") {
 		t.Fatalf("the question survived nothing:\n%s", question)
@@ -152,13 +150,12 @@ func TestAIBlock_UndereferenceableAttachment_RendersUnavailableAndStillAsks(t *t
 // A turn with no attachments is byte-identical to what it was before the attr
 // existed — the whole feature is invisible until someone uses it.
 func TestAIBlock_NoAttachments_PromptUnchanged(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
-	p := NewAIBlockProcessor(block.BlockServices{})
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 	blk := askAbout(chainDocUUID, "ab-1", "plain question?", "")
-	_, _, question := p.buildPrompt(&blk, block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: chainDocUUID}})
+	_, _, question := p.buildPrompt(&blk, block.NewDocView(chainDocUUID, nil, reg))
 
 	if strings.Contains(question, "ATTACHED") {
 		t.Fatalf("an attachment-less turn grew a section:\n%s", question)

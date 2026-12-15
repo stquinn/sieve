@@ -77,17 +77,19 @@ const maxMaterialisedTextBytes = 256 * 1024
 // on it — growing behaviour on it needs a design, not an if.
 type ReferenceProcessor struct {
 	svc                      block.BlockServices
-	assets                   documentAssets // where a dropped file's bytes land
-	block.FencedSerializer                  // one shared YAML serialization — free
-	block.FencedDeserializer                // its mirror — recognise+parse the fenced form
+	migrator                 block.ReferenceMigrator // folds the legacy face on the wire, as on the load path
+	assets                   documentAssets          // where a dropped file's bytes land
+	block.FencedSerializer                           // one shared YAML serialization — free
+	block.FencedDeserializer                         // its mirror — recognise+parse the fenced form
 }
 
 // NewReferenceProcessor builds the kind. The "attachment" alias keeps older
 // documents readable; such a fence canonicalises to "reference" on the next
 // save.
-func NewReferenceProcessor(svc block.BlockServices) *ReferenceProcessor {
+func NewReferenceProcessor(svc block.BlockServices, registry *block.Registry) *ReferenceProcessor {
 	return &ReferenceProcessor{
 		svc:                svc,
+		migrator:           block.NewReferenceMigrator(registry),
 		assets:             documentAssets{svc: svc, kind: "reference"},
 		FencedDeserializer: block.FencedDeserializer{Kind: "reference", Aliases: []string{"attachment"}},
 	}
@@ -120,7 +122,7 @@ func (p *ReferenceProcessor) InitAttrs(id string, overrides map[string]interface
 	}
 	// The wire gate of the legacy-face fold; the disk gate is the load-path
 	// migrator (which is also what flushes the rewrite on open).
-	block.ReferenceMigrator{}.FoldFace(attrs)
+	p.migrator.FoldFace(attrs)
 	// A face seeded at mint (a drop, an accepted @ mention) is dated at mint; a
 	// caller-supplied stamp is kept.
 	if face := p.face(attrs); len(face) > 0 {
@@ -308,7 +310,7 @@ func (p *ReferenceProcessor) placedAsset(e block.ContentEntry) (domain.Address, 
 func (p *ReferenceProcessor) Transform(entries []block.ContentEntry, uuid, blockID string, action block.Action) map[string]interface{} {
 	for _, e := range entries {
 		if e.IsSieveType(p) {
-			attrs := e.AsAttrsForNewBlock(p, uuid)
+			attrs := e.AsAttrsForNewBlock(p)
 			if attrs == nil || !p.held(attrs) {
 				return attrs
 			}

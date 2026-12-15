@@ -125,7 +125,7 @@ func (r *PageTranscripts) ask(uuid string, page link.ID) error {
 		return err
 	}
 	if pg, ok := r.notes.storedPage(uuid, page); ok && r.current(pg, key) {
-		kind := NewInkPageKind()
+		kind := NewInkPageKind(r.notes.registry)
 		if status := kind.Status(&pg); status == block.BlockStatusComplete || status == block.BlockStatusDispatched {
 			return nil
 		}
@@ -144,7 +144,7 @@ func (r *PageTranscripts) ask(uuid string, page link.ID) error {
 
 // current reports whether page, whose key is key now, has a transcript of that key.
 func (r *PageTranscripts) current(page domain.SieveBlock, key string) bool {
-	return NewInkPageKind().Transcribed(&page) && page.StringAttr(AttrTranscriptKey) == key
+	return NewInkPageKind(r.notes.registry).Transcribed(&page) && page.StringAttr(AttrTranscriptKey) == key
 }
 
 // settledDrawWait bounds the drawing of a settled note's first due page, which tells whether
@@ -171,7 +171,7 @@ func (r *PageTranscripts) NoteSettled(uuid string, since uint32) bool {
 		return errors.Is(err, ErrNoSuchPage)
 	}
 	note, written := ReadStrokeBasedNote(uuid, log), r.writtenSince(log, since)
-	kind := NewInkPageKind()
+	kind := NewInkPageKind(r.notes.registry)
 	var due []int
 	done := true
 	for i, at := range note.Pages() {
@@ -271,7 +271,7 @@ func (r *PageTranscripts) due(uuid string, note *StrokeBasedNote, i int) (domain
 		return domain.SieveBlock{}, false
 	}
 	pg, ok := r.notes.storedPage(uuid, note.Pages()[i].ID)
-	if !ok || !NewInkPageKind().Due(&pg) {
+	if !ok || !NewInkPageKind(r.notes.registry).Due(&pg) {
 		return domain.SieveBlock{}, false
 	}
 	return pg, true
@@ -286,7 +286,7 @@ func (r *PageTranscripts) Copy(uuid string, page link.ID) (string, []domain.Siev
 	if err != nil {
 		return "", nil, err
 	}
-	kind := NewInkPageKind()
+	kind := NewInkPageKind(r.notes.registry)
 	pg, ok := r.notes.storedPage(uuid, page)
 	if !ok || !kind.Transcribed(&pg) {
 		return "", nil, fmt.Errorf("ink: page %s of %s has no transcript", page, uuid)
@@ -326,7 +326,7 @@ func (r *PageTranscripts) job(uuid string, page domain.SieveBlock) *block.Proces
 	if err == nil {
 		label = fmt.Sprintf("%s, page %d", label, index+1)
 	}
-	held := block.GlobalRegistry().HeldAssets(page, domain.NewContainerAddress(uuid))
+	held := r.notes.registry.HeldAssets(page, domain.NewContainerAddress(uuid))
 	return &block.ProcessorJob{
 		Category: block.CategoryAI,
 		Label:    label,
@@ -396,7 +396,7 @@ func (r *PageTranscripts) imageJob(uuid string, page domain.SieveBlock) *block.P
 		}
 	}
 	key := addr.String()
-	held := block.GlobalRegistry().HeldAssets(page, domain.NewContainerAddress(uuid))
+	held := r.notes.registry.HeldAssets(page, domain.NewContainerAddress(uuid))
 	return &block.ProcessorJob{
 		Category: block.CategoryAI,
 		Label:    label,
@@ -445,7 +445,7 @@ func (r *PageTranscripts) heldInDocument(uuid string) ([]string, bool) {
 	self := domain.NewContainerAddress(uuid)
 	var kept []string
 	for _, b := range blocks {
-		kept = append(kept, block.GlobalRegistry().HeldAssets(b, self)...)
+		kept = append(kept, r.notes.registry.HeldAssets(b, self)...)
 	}
 	return kept, true
 }
@@ -492,7 +492,7 @@ func (r *PageTranscripts) settled(uuid string, page link.ID, drawn string, held 
 		r.dropSuperseded(uuid, page, held, stored)
 	}
 	if _, key, err := r.page(uuid, page); err == nil && key != drawn {
-		if err := r.notes.updatePage(uuid, page, NewInkPageKind().MarkDue); err != nil {
+		if err := r.notes.updatePage(uuid, page, NewInkPageKind(r.notes.registry).MarkDue); err != nil {
 			logger.Warn("ink: marking a page due", "container", uuid, "page", page.String(), "err", err.Error())
 		}
 	}
@@ -501,7 +501,7 @@ func (r *PageTranscripts) settled(uuid string, page link.ID, drawn string, held 
 // dropSuperseded deletes each transcript SVG of page of uuid among held that stored, the page as
 // stored now, holds no longer.
 func (r *PageTranscripts) dropSuperseded(uuid string, page link.ID, held []string, stored domain.SieveBlock) {
-	gone := r.superseded(page.String(), held, block.GlobalRegistry().HeldAssets(stored, domain.NewContainerAddress(uuid)))
+	gone := r.superseded(page.String(), held, r.notes.registry.HeldAssets(stored, domain.NewContainerAddress(uuid)))
 	if len(gone) == 0 {
 		return
 	}
@@ -571,7 +571,7 @@ func (r *PageTranscripts) diagram(uuid string, part domain.TranscriptPart, keep 
 	if strings.EqualFold(strings.TrimSpace(part.Language), "plantuml") {
 		engine = "plantuml"
 	}
-	registry := block.GlobalRegistry()
+	registry := r.notes.registry
 	id := ident.New()
 	attrs, ok := registry.InitialAttrs(block.KindDiagram, id,
 		map[string]interface{}{"source": strings.TrimSpace(part.Source), "diagramType": engine, "mode": "render"})
@@ -684,7 +684,7 @@ func (r *PageTranscripts) reconcile(uuid string) error {
 	if err != nil {
 		return err
 	}
-	kind := NewInkPageKind()
+	kind := NewInkPageKind(r.notes.registry)
 	pages := map[string]domain.SieveBlock{}
 	need, stuck := false, false
 	for _, pg := range nb.Pages() {

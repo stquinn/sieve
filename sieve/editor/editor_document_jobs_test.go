@@ -40,11 +40,12 @@ func (r *recordingFiler) EvaluateAndFileDoc(id string, fileAfter, allowDiscard b
 // CloseAllAndFile files every closing document exactly once, as many at once as the engine's ai
 // pool runs and no more.
 func TestEditorService_CloseAllAndFile_filesEveryDocOnceBoundedByPool(t *testing.T) {
+	reg := newTestRegistry()
 	synctest.Test(t, func(t *testing.T) {
 		const poolSize = 2
 
-		ds, st := newTestDocumentService(t)
-		es := newTestEditor(t, ds, st, 0)
+		ds, st := newTestDocumentService(t, reg)
+		es := newTestEditor(t, reg, ds, st, 0)
 		es.SetEngine(newTestEngine(t, map[string]int{"ai": poolSize}, poolSize, services.NewJobTracker()))
 
 		ids := []string{"a", "b", "c", "d", "e"}

@@ -51,23 +51,20 @@ func (p *mockProcessor) DescribeJob(_ JobContext) *ProcessorJob                 
 func (p *mockProcessor) OnChange(_ *domain.SieveBlock)                               {}
 
 func TestRegisterProcessor_storesInRegistry(t *testing.T) {
-	ResetRegistry()
 	mock := &mockProcessor{FencedDeserializer: FencedDeserializer{Kind: "test-kind"}}
-	RegisterProcessor(mock)
-	if GetProcessor("test-kind") == nil {
+	reg := newTestRegistry(mock)
+	if reg.Get("test-kind") == nil {
 		t.Fatal("expected processor to be registered, got nil")
 	}
 }
 
 func TestRegisterProcessor_unknownKindReturnsNil(t *testing.T) {
-	ResetRegistry()
-	if GetProcessor("no-such-kind") != nil {
+	if NewRegistry().Get("no-such-kind") != nil {
 		t.Fatal("expected nil for unregistered kind")
 	}
 }
 
 func TestPasteMatchers_firstMatchWins(t *testing.T) {
-	ResetRegistry()
 	specific := &mockProcessor{
 		FencedDeserializer: FencedDeserializer{Kind: "specific"},
 		actionsFn: func(entries []ContentEntry) SupportedActions {
@@ -91,16 +88,11 @@ func TestPasteMatchers_firstMatchWins(t *testing.T) {
 			return map[string]interface{}{"winner": "general"}
 		},
 	}
-	RegisterProcessor(specific)
-	RegisterProcessor(general)
+	reg := newTestRegistry(specific, general)
 
-	registryMu.RLock()
-	matchers := pasteMatchers
-	registryMu.RUnlock()
-
-	for _, pm := range matchers {
-		if pm.Processor.IsSupportedContent([]ContentEntry{{MIMEType: "text/plain", Content: "target"}}).Has(ActionPaste) {
-			overrides := pm.Processor.Transform([]ContentEntry{{MIMEType: "text/plain", Content: "target"}}, "", "", ActionPaste)
+	for _, p := range reg.Ordered() {
+		if p.IsSupportedContent([]ContentEntry{{MIMEType: "text/plain", Content: "target"}}).Has(ActionPaste) {
+			overrides := p.Transform([]ContentEntry{{MIMEType: "text/plain", Content: "target"}}, "", "", ActionPaste)
 			if overrides["winner"] != "specific" {
 				t.Errorf("expected specific to win, got %v", overrides["winner"])
 			}
@@ -114,7 +106,6 @@ func TestPasteMatchers_firstMatchWins(t *testing.T) {
 // sieve/code view still comes back as code — the self-kind pass wins. The same
 // raw mermaid TEXT (no sieve view) still upgrades to diagram in the general pass.
 func TestFirstPasteMatch_selfKindBeatsUpgrade(t *testing.T) {
-	ResetRegistry()
 	// diagram: registered first, claims anything mermaid (sieve/code w/ mermaid OR raw text).
 	diagram := &mockProcessor{
 		FencedDeserializer: FencedDeserializer{Kind: "diagram"},
@@ -145,8 +136,7 @@ func TestFirstPasteMatch_selfKindBeatsUpgrade(t *testing.T) {
 			return SupportedActions{Kind: "code"}
 		},
 	}
-	RegisterProcessor(diagram)
-	RegisterProcessor(code)
+	reg := newTestRegistry(diagram, code)
 
 	// Copied mermaid code block, in the order the clipboard carries it: the text
 	// view first, the block's own sieve/code (lang=mermaid) view last.
@@ -154,13 +144,13 @@ func TestFirstPasteMatch_selfKindBeatsUpgrade(t *testing.T) {
 		{MIMEType: "text/plain", Content: "graph TD; A-->B"},
 		{MIMEType: "sieve/code", Content: `{"id":"co-1","language":"mermaid","source":"graph TD; A-->B"}`},
 	}
-	if kind, _, _, ok := FirstPasteMatch(copied, ActionPaste); !ok || kind != "code" {
+	if kind, _, _, ok := reg.FirstPasteMatch(copied, ActionPaste); !ok || kind != "code" {
 		t.Fatalf("copied sieve/code (mermaid) should round-trip as code, got kind=%q ok=%v", kind, ok)
 	}
 
 	// Raw mermaid text only (no sieve view): general pass → diagram upgrade.
 	raw := []ContentEntry{{MIMEType: "text/plain", Content: "graph TD; A-->B"}}
-	if kind, _, _, ok := FirstPasteMatch(raw, ActionPaste); !ok || kind != "diagram" {
+	if kind, _, _, ok := reg.FirstPasteMatch(raw, ActionPaste); !ok || kind != "diagram" {
 		t.Fatalf("raw mermaid text should upgrade to diagram, got kind=%q ok=%v", kind, ok)
 	}
 }
@@ -192,9 +182,8 @@ func TestFirstPasteMatch_ownViewFirstInRealClipboardOrder(t *testing.T) {
 		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ResetRegistry()
 			var seen []ContentEntry
-			RegisterProcessor(&mockProcessor{
+			reg := newTestRegistry(&mockProcessor{
 				FencedDeserializer: FencedDeserializer{Kind: "card"},
 				actionsFn: func(entries []ContentEntry) SupportedActions {
 					seen = entries
@@ -209,7 +198,7 @@ func TestFirstPasteMatch_ownViewFirstInRealClipboardOrder(t *testing.T) {
 					return SupportedActions{Kind: "card"}
 				},
 			})
-			kind, _, fromDetection, ok := FirstPasteMatch(tc.entries, ActionPaste)
+			kind, _, fromDetection, ok := reg.FirstPasteMatch(tc.entries, ActionPaste)
 			if ok != tc.wantOK {
 				t.Fatalf("FirstPasteMatch ok = %v (kind %q), want %v", ok, kind, tc.wantOK)
 			}
@@ -255,27 +244,7 @@ func TestContentEntries_ViewFirst(t *testing.T) {
 	}
 }
 
-func TestUnregisterProcessor_removesFromRegistryAndMatchers(t *testing.T) {
-	ResetRegistry()
-	mock := &mockProcessor{FencedDeserializer: FencedDeserializer{Kind: "tmp-kind"}}
-	RegisterProcessor(mock)
-	UnregisterProcessor("tmp-kind")
-	if GetProcessor("tmp-kind") != nil {
-		t.Error("expected nil after UnregisterProcessor, still registered")
-	}
-	registryMu.RLock()
-	for _, pm := range pasteMatchers {
-		if pm.Kind == "tmp-kind" {
-			registryMu.RUnlock()
-			t.Error("expected tmp-kind removed from pasteMatchers")
-			return
-		}
-	}
-	registryMu.RUnlock()
-}
-
 func TestDetectExtractions_returnsActionsPerKind(t *testing.T) {
-	ResetRegistry()
 	// Register a mock that offers extract for a specific sieve/diagram entry.
 	extractable := &mockProcessor{
 		FencedDeserializer: FencedDeserializer{Kind: "diagram"},
@@ -288,11 +257,10 @@ func TestDetectExtractions_returnsActionsPerKind(t *testing.T) {
 			return SupportedActions{Kind: "diagram"}
 		},
 	}
-	RegisterProcessor(extractable)
-	defer UnregisterProcessor("diagram")
+	reg := newTestRegistry(extractable)
 
 	entries := []ContentEntry{{MIMEType: "sieve/diagram", Content: `{"diagramType":"mermaid","source":"graph TD;A-->B"}`}}
-	offers := DetectExtractions("prose", entries)
+	offers := reg.DetectExtractions("prose", entries)
 	if len(offers) == 0 {
 		t.Fatal("expected at least one offer, got none")
 	}
@@ -310,22 +278,20 @@ func TestDetectExtractions_returnsActionsPerKind(t *testing.T) {
 // Transform -> Extract for nested sources and drops the rest, so the extracted copy
 // lands after a surviving parent.
 func TestDetectExtractions_nestedSourceNeverOffersTransform(t *testing.T) {
-	ResetRegistry()
 	mock := &mockProcessor{
 		FencedDeserializer: FencedDeserializer{Kind: "diagram"},
 		actionsFn: func(entries []ContentEntry) SupportedActions {
 			return SupportedActions{Kind: "diagram", Actions: []Action{ActionExtract, ActionTransform, ActionUndoSmartPaste}}
 		},
 	}
-	RegisterProcessor(mock)
-	defer UnregisterProcessor("diagram")
+	reg := newTestRegistry(mock)
 
 	entries := []ContentEntry{{
 		MIMEType: "text/plain",
 		Content:  "graph TD;A-->B",
 		Context:  map[string]interface{}{"parentId": "ai-b42a"},
 	}}
-	offers := DetectExtractions("prose", entries)
+	offers := reg.DetectExtractions("prose", entries)
 	if len(offers) == 0 {
 		t.Fatal("expected at least one offer, got none")
 	}
@@ -395,7 +361,6 @@ func TestNewSieveBlock_KeepsGivenID(t *testing.T) {
 // matcher — registered earlier and clever about raw content — claims the bytes on
 // the way past and the block comes back as something else entirely.
 func TestFirstPasteMatch_fencedFormIsSelfKind(t *testing.T) {
-	ResetRegistry()
 	// A greedy earlier claimant: anything with a newline in it reads as code.
 	code := &mockProcessor{
 		FencedDeserializer: FencedDeserializer{Kind: "code"},
@@ -420,11 +385,10 @@ func TestFirstPasteMatch_fencedFormIsSelfKind(t *testing.T) {
 			return SupportedActions{Kind: "ai-block"}
 		},
 	}
-	RegisterProcessor(code)
-	RegisterProcessor(aiBlock)
+	reg := newTestRegistry(code, aiBlock)
 
 	fence := []ContentEntry{{MIMEType: "text/plain", Content: "```ai-block\nid: ab-1\nstatus: COMPLETE\n```"}}
-	kind, _, fromDetection, ok := FirstPasteMatch(fence, ActionPaste)
+	kind, _, fromDetection, ok := reg.FirstPasteMatch(fence, ActionPaste)
 	if !ok || kind != "ai-block" {
 		t.Fatalf("a pasted ai-block fence should come back as ai-block, got kind=%q ok=%v", kind, ok)
 	}
@@ -435,7 +399,7 @@ func TestFirstPasteMatch_fencedFormIsSelfKind(t *testing.T) {
 	// The promotion is narrow: text that is NOT a registered kind's fence still
 	// goes to whoever claims it in the general pass.
 	plain := []ContentEntry{{MIMEType: "text/plain", Content: "```go\nx := 1\n```"}}
-	if kind, _, _, ok := FirstPasteMatch(plain, ActionPaste); !ok || kind != "code" {
+	if kind, _, _, ok := reg.FirstPasteMatch(plain, ActionPaste); !ok || kind != "code" {
 		t.Fatalf("a ```go fence is not a kind's own form, got kind=%q ok=%v", kind, ok)
 	}
 }
@@ -445,18 +409,16 @@ func TestFirstPasteMatch_fencedFormIsSelfKind(t *testing.T) {
 // tagged with an old kind name still round-trips through the processor that now
 // answers to it.
 func TestFirstPasteMatch_aliasedFenceIsSelfKind(t *testing.T) {
-	ResetRegistry()
-	defer ResetRegistry()
 	renamed := &mockProcessor{
 		FencedDeserializer: FencedDeserializer{Kind: "canon-kind", Aliases: []string{"legacy-kind"}},
 		actionsFn: func(entries []ContentEntry) SupportedActions {
 			return SupportedActions{Kind: "canon-kind", Actions: []Action{ActionPaste}}
 		},
 	}
-	RegisterProcessor(renamed)
+	reg := newTestRegistry(renamed)
 
 	fence := []ContentEntry{{MIMEType: "text/plain", Content: "```legacy-kind\nid: x\n```"}}
-	kind, _, fromDetection, ok := FirstPasteMatch(fence, ActionPaste)
+	kind, _, fromDetection, ok := reg.FirstPasteMatch(fence, ActionPaste)
 	if !ok || kind != "canon-kind" {
 		t.Fatalf("a pasted alias fence should come back as the canonical kind, got kind=%q ok=%v", kind, ok)
 	}
@@ -471,8 +433,6 @@ func TestFirstPasteMatch_aliasedFenceIsSelfKind(t *testing.T) {
 // The spy panics if called, so this test fails loudly if the check order
 // regresses.
 func TestFirstPasteMatch_pass1b_shapeGatesIsSupportedContent(t *testing.T) {
-	ResetRegistry()
-	defer ResetRegistry()
 	spy := &mockProcessor{
 		FencedDeserializer: FencedDeserializer{Kind: "spy-kind"},
 		actionsFn: func([]ContentEntry) SupportedActions {
@@ -485,11 +445,10 @@ func TestFirstPasteMatch_pass1b_shapeGatesIsSupportedContent(t *testing.T) {
 			return SupportedActions{Kind: "real-kind", Actions: []Action{ActionPaste}}
 		},
 	}
-	RegisterProcessor(spy)
-	RegisterProcessor(real)
+	reg := newTestRegistry(spy, real)
 
 	fence := []ContentEntry{{MIMEType: "text/plain", Content: "```real-kind\nid: x\n```"}}
-	kind, _, _, ok := FirstPasteMatch(fence, ActionPaste)
+	kind, _, _, ok := reg.FirstPasteMatch(fence, ActionPaste)
 	if !ok || kind != "real-kind" {
 		t.Fatalf("want real-kind, got kind=%q ok=%v", kind, ok)
 	}
@@ -500,13 +459,10 @@ func TestFirstPasteMatch_pass1b_shapeGatesIsSupportedContent(t *testing.T) {
 // must be LOUD, never resolved silently by registration order. Re-registering
 // the SAME kind (a routine test-teardown pattern) must NOT trigger it.
 func TestRegisterProcessor_collidingFenceTagPanics(t *testing.T) {
-	ResetRegistry()
-	defer ResetRegistry()
-	RegisterProcessor(&mockProcessor{FencedDeserializer: FencedDeserializer{Kind: "collide-a"}})
+	reg := newTestRegistry(&mockProcessor{FencedDeserializer: FencedDeserializer{Kind: "collide-a"}})
 
-	// Re-registering the SAME kind must not panic — this is the ordinary
-	// replace path every test-teardown-less test already relies on.
-	RegisterProcessor(&mockProcessor{FencedDeserializer: FencedDeserializer{Kind: "collide-a"}})
+	// Re-registering the SAME kind must not panic: it replaces the processor.
+	reg.Register(&mockProcessor{FencedDeserializer: FencedDeserializer{Kind: "collide-a"}})
 
 	defer func() {
 		r := recover()
@@ -520,7 +476,7 @@ func TestRegisterProcessor_collidingFenceTagPanics(t *testing.T) {
 	}()
 	// A DIFFERENT kind declaring "collide-a" as an ALIAS collides with the
 	// already-registered "collide-a" processor above.
-	RegisterProcessor(&mockProcessor{FencedDeserializer: FencedDeserializer{Kind: "collide-b", Aliases: []string{"collide-a"}}})
+	reg.Register(&mockProcessor{FencedDeserializer: FencedDeserializer{Kind: "collide-b", Aliases: []string{"collide-a"}}})
 }
 
 func TestRegionShape_Wraps(t *testing.T) {
@@ -554,7 +510,7 @@ func TestRegionShape_Wraps(t *testing.T) {
 // from the attrs or the face, and from a parent's elements; an asset of another
 // document and a remote URL are not held.
 func TestRegistry_HeldAssets(t *testing.T) {
-	registerParentKind(t, "fk-parent")
+	reg := newTestRegistry(newFakeParentProc("fk-parent"))
 	self := domain.NewContainerAddress(elemDocUUID)
 	own := "sieve://" + elemDocUUID + "/"
 	cases := []struct {
@@ -583,7 +539,7 @@ func TestRegistry_HeldAssets(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := GlobalRegistry().HeldAssets(tc.block, self); !reflect.DeepEqual(got, tc.want) {
+			if got := reg.HeldAssets(tc.block, self); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("HeldAssets = %v, want %v", got, tc.want)
 			}
 		})
@@ -604,14 +560,13 @@ func (fakeSayingProc) BuildContext(blk domain.SieveBlock, doc ContainerView, _ m
 // address its provider heads it with and with its tags, of its own kind; an
 // element of a kind with no provider is left out.
 func TestRegistry_ElementContexts(t *testing.T) {
-	RegisterProcessor(&fakeSayingProc{fakeProc{FencedDeserializer: FencedDeserializer{Kind: "fk-saying"}}})
-	t.Cleanup(func() { UnregisterProcessor("fk-saying") })
+	reg := newTestRegistry(&fakeSayingProc{fakeProc{FencedDeserializer: FencedDeserializer{Kind: "fk-saying"}}})
 	els := []*domain.SieveBlock{
 		{ID: "e1", Kind: "fk-saying", Attrs: map[string]interface{}{"content": "first"}},
 		{ID: "e2", Kind: "fk-unregistered", Attrs: map[string]interface{}{"content": "lost"}},
 		{ID: "e3", Kind: "fk-saying", Attrs: map[string]interface{}{"content": "second"}},
 	}
-	got := GlobalRegistry().ElementContexts(els, DocView{ContainerAddressing: ContainerAddressing{UUID: elemDocUUID}})
+	got := reg.ElementContexts(els, DocView{ContainerAddressing: ContainerAddressing{UUID: elemDocUUID}, registry: reg})
 	want := []AIContext{
 		{Kind: "fk-saying", Content: "first", Tags: []Tag{{Label: FocusTag, Values: []string{"first"}}}},
 		{Kind: "fk-saying", Content: "second", Tags: []Tag{{Label: FocusTag, Values: []string{"second"}}}},
@@ -645,15 +600,12 @@ func (fakeWritableParentProc) UpdateText(*domain.SieveBlock, []domain.TextEdit) 
 // accept text edits. TextPlaces gives the same places in the same order, and
 // Holds finds each one in its root.
 func TestRegistry_TextBearers(t *testing.T) {
-	for kind, p := range map[string]BlockProcessor{
-		"fk-text":            &fakeTextProc{fakeProc{FencedDeserializer: FencedDeserializer{Kind: "fk-text"}}},
-		"fk-writable":        &fakeWritableTextProc{fakeTextProc{fakeProc{FencedDeserializer: FencedDeserializer{Kind: "fk-writable"}}}},
-		"fk-parent":          newFakeParentProc("fk-parent"),
-		"fk-writable-parent": &fakeWritableParentProc{*newFakeParentProc("fk-writable-parent")},
-	} {
-		RegisterProcessor(p)
-		t.Cleanup(func() { UnregisterProcessor(kind) })
-	}
+	reg := newTestRegistry(
+		&fakeTextProc{fakeProc{FencedDeserializer: FencedDeserializer{Kind: "fk-text"}}},
+		&fakeWritableTextProc{fakeTextProc{fakeProc{FencedDeserializer: FencedDeserializer{Kind: "fk-writable"}}}},
+		newFakeParentProc("fk-parent"),
+		&fakeWritableParentProc{*newFakeParentProc("fk-writable-parent")},
+	)
 	text := func(id, kind, content string) domain.SieveBlock {
 		return domain.SieveBlock{ID: id, Kind: kind, Attrs: map[string]interface{}{"id": id, "content": content}}
 	}
@@ -689,17 +641,17 @@ func TestRegistry_TextBearers(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var got []bearing
-			for _, b := range GlobalRegistry().TextBearers(tc.blocks) {
+			for _, b := range reg.TextBearers(tc.blocks) {
 				got = append(got, bearing{b.Block.ID, b.Root, b.Segments[0].Text, b.Writable})
 			}
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("TextBearers = %+v, want %+v", got, tc.want)
 			}
-			if texts := GlobalRegistry().SearchTexts(tc.blocks); !reflect.DeepEqual(texts, tc.texts) {
+			if texts := reg.SearchTexts(tc.blocks); !reflect.DeepEqual(texts, tc.texts) {
 				t.Errorf("SearchTexts = %+v, want %+v", texts, tc.texts)
 			}
 			var places []bearing
-			for _, p := range GlobalRegistry().TextPlaces(tc.blocks) {
+			for _, p := range reg.TextPlaces(tc.blocks) {
 				places = append(places, bearing{p.ID, p.Root, "", p.Writable})
 			}
 			var want []bearing
@@ -716,11 +668,11 @@ func TestRegistry_TextBearers(t *testing.T) {
 						root = b
 					}
 				}
-				if !GlobalRegistry().Holds(root, w.id) {
+				if !reg.Holds(root, w.id) {
 					t.Errorf("Holds(%q, %q) = false", w.root, w.id)
 				}
 			}
-			if GlobalRegistry().Holds(tc.blocks[0], "nowhere") {
+			if reg.Holds(tc.blocks[0], "nowhere") {
 				t.Error("Holds(nowhere) = true")
 			}
 		})
@@ -740,7 +692,7 @@ func walkTree() []domain.SieveBlock {
 // before the holder's next sibling, with the blocks holding it outermost first;
 // breaking out stops it.
 func TestRegistry_Walk(t *testing.T) {
-	registerParentKind(t, "fk-parent")
+	reg := newTestRegistry(newFakeParentProc("fk-parent"))
 	type visit struct {
 		id      string
 		holders string
@@ -757,7 +709,7 @@ func TestRegistry_Walk(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got []visit
-			for b, holders := range GlobalRegistry().Walk(walkTree()) {
+			for b, holders := range reg.Walk(walkTree()) {
 				ids := make([]string, len(holders))
 				for i, h := range holders {
 					ids[i] = h.ID
@@ -777,7 +729,7 @@ func TestRegistry_Walk(t *testing.T) {
 // Find answers the block with an id, at any depth, and the blocks holding it;
 // what it answers is the block in the list, so a write through it lands there.
 func TestRegistry_Find(t *testing.T) {
-	registerParentKind(t, "fk-parent")
+	reg := newTestRegistry(newFakeParentProc("fk-parent"))
 	for _, tc := range []struct {
 		name, id string
 		holders  []string
@@ -789,7 +741,7 @@ func TestRegistry_Find(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			blocks := walkTree()
-			found, holders := GlobalRegistry().Find(blocks, tc.id)
+			found, holders := reg.Find(blocks, tc.id)
 			if tc.id == "nowhere" {
 				if found != nil || holders != nil {
 					t.Fatalf("Find = %v, %v, want nothing", found, holders)
@@ -810,7 +762,7 @@ func TestRegistry_Find(t *testing.T) {
 				found.Attrs = map[string]interface{}{}
 			}
 			found.Attrs["written"] = true
-			if again, _ := GlobalRegistry().Find(blocks, tc.id); again.Attrs["written"] != true {
+			if again, _ := reg.Find(blocks, tc.id); again.Attrs["written"] != true {
 				t.Error("a write through the found block did not land in the list")
 			}
 		})
@@ -818,12 +770,17 @@ func TestRegistry_Find(t *testing.T) {
 }
 
 // fakeCopyingProc is a parent kind whose copy of a block, built from its own
-// view, records the containers it was copied out of and into.
-type fakeCopyingProc struct{ fakeParentProc }
+// view with its children copied (Registry.CopyChildrenOf), records the
+// containers it was copied out of and into.
+type fakeCopyingProc struct {
+	fakeParentProc
+	registry *Registry
+}
 
 func (p *fakeCopyingProc) Transform(entries []ContentEntry, container, _ string, _ Action) map[string]interface{} {
 	for _, e := range entries {
-		if attrs := e.AsAttrsForNewBlock(p, container); attrs != nil {
+		if attrs := e.AsAttrsForNewBlock(p); attrs != nil {
+			p.registry.CopyChildrenOf(e, p, attrs, container)
 			from, _ := e.SourceContainer()
 			attrs["copiedFrom"], attrs["copiedInto"] = from, container
 			return attrs
@@ -836,9 +793,9 @@ func (p *fakeCopyingProc) Transform(entries []ContentEntry, container, _ string,
 // it, at any depth: each child, grandchild included, is built by its own kind's
 // copy, from the source into the target, under a new id on both sides; a child
 // no kind copies keeps its attrs under a new id.
-func TestContentEntry_AsAttrsForNewBlockCopiesEveryChild(t *testing.T) {
-	RegisterProcessor(&fakeCopyingProc{*newFakeParentProc("fk-copying")})
-	t.Cleanup(func() { UnregisterProcessor("fk-copying") })
+func TestRegistry_CopyChildrenOfCopiesEveryChild(t *testing.T) {
+	reg := NewRegistry()
+	reg.Register(&fakeCopyingProc{fakeParentProc: *newFakeParentProc("fk-copying"), registry: reg})
 	const source, target = "0197b1f4-5555-7000-8000-00000000eeee", "0197b1f4-6666-7000-8000-00000000ffff"
 
 	el := func(kind, id string, attrs map[string]interface{}) map[string]interface{} {
@@ -852,11 +809,14 @@ func TestContentEntry_AsAttrsForNewBlockCopiesEveryChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry := ContentEntry{MIMEType: "sieve/fk-copying", Content: string(view), Context: map[string]interface{}{"container": source}}
-	copied := domain.NewSieveBlock("fk-copying", ident.New(), entry.AsAttrsForNewBlock(GetProcessor("fk-copying"), target))
+	parent := reg.Get("fk-copying")
+	attrs := entry.AsAttrsForNewBlock(parent)
+	reg.CopyChildrenOf(entry, parent, attrs, target)
+	copied := domain.NewSieveBlock("fk-copying", ident.New(), attrs)
 
 	type seen struct{ label, from, into string }
 	var got []seen
-	for b, holders := range GlobalRegistry().Walk([]domain.SieveBlock{copied}) {
+	for b, holders := range reg.Walk([]domain.SieveBlock{copied}) {
 		if len(holders) == 0 {
 			continue
 		}

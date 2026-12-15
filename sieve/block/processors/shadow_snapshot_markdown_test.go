@@ -15,11 +15,10 @@ import (
 // separate ContentForSave guarantee, untouched here. Codec-exercising, so it lives
 // with the real ProseProcessor and uses only ShadowDocument's PUBLIC API.
 func TestSnapshotForJob_markdownModeDerivesBlocksFromBuffer(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
-	codec := block.NewDocumentCodec(block.GlobalRegistry())
+	codec := block.NewDocumentCodec(reg)
 	// Frozen tree (parsed on open) carries STALE content for ab-1.
 	shadow := block.NewShadow("u", "```ai-block\nid: ab-1\nresponse: STALE\n```", codec, 0, nil)
 	// Flip to markdown breakglass mode; the buffer (authoritative) carries FRESH
@@ -47,11 +46,10 @@ func TestSnapshotForJob_markdownModeDerivesBlocksFromBuffer(t *testing.T) {
 // re-entry — one refactor away from a stale-buffer bug had derivation keyed on
 // buffer non-emptiness instead of the explicit flag.
 func TestEnterWysiwygMode_roundTripLeavesTreeAuthoritative(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
-	codec := block.NewDocumentCodec(block.GlobalRegistry())
+	codec := block.NewDocumentCodec(reg)
 	shadow := block.NewShadow("u", "```ai-block\nid: ab-1\nresponse: ORIGINAL\n```", codec, 0, nil)
 
 	// Round-trip through markdown mode: the buffer carries an interim edit, then

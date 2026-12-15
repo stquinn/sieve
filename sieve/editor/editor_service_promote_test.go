@@ -46,11 +46,10 @@ func (p *testMarkdownProcessor) MarkdownRepresentation(_ domain.SieveBlock, _ st
 // as a PROSE block carrying the block's id (via the canonical <!--s:ID-->…<!--/s:ID-->
 // prose markers), so AI ref chains keep resolving.
 func TestEditorService_TransformToProse(t *testing.T) {
-	block.RegisterProcessor(&testMarkdownProcessor{md: "promoted content", FencedDeserializer: block.FencedDeserializer{Kind: "test-md"}})
-	t.Cleanup(func() { block.UnregisterProcessor("test-md") })
+	reg := newTestRegistry(&testMarkdownProcessor{md: "promoted content", FencedDeserializer: block.FencedDeserializer{Kind: "test-md"}})
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 	es.SetLifecycleListener(&mockLifecycleListener{})
 
 	doc := newBuffer(t, ds)
@@ -101,7 +100,7 @@ func TestEditorService_TransformToProse(t *testing.T) {
 
 	// End-to-end: reopening parses the promoted region back as an id-bearing prose
 	// block, so AI ref chains pointing at tm-0001 still resolve.
-	blocks, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(body)
+	blocks, err := block.NewDocumentCodec(reg).Deserialize(body)
 	if err != nil {
 		t.Fatalf("Deserialize saved body: %v", err)
 	}
@@ -146,6 +145,7 @@ func (p *transformTarget) Transform([]block.ContentEntry, string, string, block.
 // job's result, success or failure, lands on nothing: the block after the transform keeps what the
 // transform made, and the job's Settled is not run.
 func TestEditorService_AJobClaimedBeforeATransformLandsOnNothing(t *testing.T) {
+	reg := newTestRegistry()
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -154,11 +154,9 @@ func TestEditorService_AJobClaimedBeforeATransformLandsOnNothing(t *testing.T) {
 		{"the job fails", errors.New("the model failed")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resetRegistry()
-			t.Cleanup(resetRegistry)
 			started, release := make(chan struct{}), make(chan struct{})
 			var settled atomic.Bool
-			block.RegisterProcessor(&testRunJobProcessor{
+			reg.Register(&testRunJobProcessor{
 				FencedDeserializer: block.FencedDeserializer{Kind: "mock-src"},
 				describe: func(block.JobContext) *block.ProcessorJob {
 					return &block.ProcessorJob{
@@ -174,10 +172,10 @@ func TestEditorService_AJobClaimedBeforeATransformLandsOnNothing(t *testing.T) {
 					}
 				},
 			})
-			block.RegisterProcessor(&transformTarget{testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-dst"}}})
+			reg.Register(&transformTarget{testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-dst"}}})
 
-			ds, st := newTestDocumentService(t)
-			es := newTestEditor(t, ds, st, 0)
+			ds, st := newTestDocumentService(t, reg)
+			es := newTestEditor(t, reg, ds, st, 0)
 			doc := newBuffer(t, ds)
 			doc.SetBody([]byte("Before"))
 			doc, _ = ds.Save(doc)

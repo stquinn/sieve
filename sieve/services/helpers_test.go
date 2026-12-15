@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"sieve/ident"
+	"sieve/sieve/block"
+	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
 	"sieve/sieve/notebook"
 	"sieve/sieve/services"
@@ -14,6 +16,14 @@ import (
 
 // missingUUID names nothing in any store.
 const missingUUID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a77"
+
+// newTestRegistry is a registry of the kinds a chat holds: prose and ai-block.
+func newTestRegistry() *block.Registry {
+	r := block.NewRegistry()
+	r.Register(processors.NewProseProcessor(r))
+	r.Register(processors.NewAIBlockProcessor(block.BlockServices{}, r))
+	return r
+}
 
 // newTestStore is a store over a fresh temporary directory.
 func newTestStore(t *testing.T) *filestore.FileStore {

@@ -108,7 +108,7 @@ func TestAuth_EndpointForBindsDocumentOverHTTP(t *testing.T) {
 	}))
 	defer pageSrv.Close()
 
-	s, ds := newTestServerWithDocs(t)
+	s, ds := newTestServerWithDocs(t, newTestRegistry())
 	buf := newBuffer(t, ds)
 	doc, err := ds.Save(buf)
 	if err != nil {
@@ -154,7 +154,7 @@ func TestAuth_EndpointForBindsDocumentOverHTTP(t *testing.T) {
 // not write. Once the run has ended, its token is refused as unauthorised.
 func TestAuth_EndpointForBindsTheExchangeOverHTTP(t *testing.T) {
 	ex := domain.Exchange{Container: "0198c1a0-0001-7000-8000-000000000001", Block: "0198c1a0-0001-7000-8000-000000000020"}
-	s, w, _ := newAnswerServer(t, domain.Exchange{}, true)
+	s, w, _ := newAnswerServer(t, newTestRegistry(), domain.Exchange{}, true)
 	mcpSrv := httptest.NewServer(s)
 	defer mcpSrv.Close()
 	s.SetBaseURL(mcpSrv.URL)
@@ -223,7 +223,7 @@ func TestAuth_EndpointForBindsTheExchangeOverHTTP(t *testing.T) {
 // once it is empty.
 func TestEndpoint_ScratchDirectoryLifecycle(t *testing.T) {
 	const container = "0198c1a0-0001-7000-8000-000000000001"
-	s, _, _ := newAnswerServer(t, domain.Exchange{}, true)
+	s, _, _ := newAnswerServer(t, newTestRegistry(), domain.Exchange{}, true)
 	real := t.TempDir()
 	link := filepath.Join(t.TempDir(), "tmp")
 	if err := os.Symlink(real, link); err != nil {
@@ -274,7 +274,7 @@ func TestEndpoint_ScratchDirectoryLifecycle(t *testing.T) {
 // temp directory is shared; the run gets no scratch directory.
 func TestEndpoint_ScratchRefusesASymlinkedParent(t *testing.T) {
 	const container = "0198c1a0-0001-7000-8000-000000000001"
-	s, _, _ := newAnswerServer(t, domain.Exchange{}, true)
+	s, _, _ := newAnswerServer(t, newTestRegistry(), domain.Exchange{}, true)
 	for _, linked := range []string{"sieve", filepath.Join("sieve", container)} {
 		root := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(root, "sieve"), 0o700); err != nil {
@@ -297,7 +297,7 @@ func TestEndpoint_ScratchRefusesASymlinkedParent(t *testing.T) {
 // keeps a younger one, which may be a live run of another instance; however
 // short the longest run, nothing younger than the floor goes.
 func TestSweepScratch_RemovesOnlyStaleRuns(t *testing.T) {
-	s, _, _ := newAnswerServer(t, domain.Exchange{}, true)
+	s, _, _ := newAnswerServer(t, newTestRegistry(), domain.Exchange{}, true)
 	ex := domain.Exchange{Container: "0198c1a0-0001-7000-8000-000000000001"}
 	_, _, _, stale := s.EndpointFor(ex, true)
 	_, _, _, fresh := s.EndpointFor(ex, true)

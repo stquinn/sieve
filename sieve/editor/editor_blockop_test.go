@@ -79,14 +79,14 @@ func blockIDOfKind(t *testing.T, es *EditorService, uuid, kind string) string {
 // the retired block-update message had, now reached through the single block-op path.
 // A map-valued attr (a reference's cache) merges like any other.
 func TestHandleBlockOp_structuredUpdateMergesRunsOnChangeAndNotifies(t *testing.T) {
+	reg := newTestRegistry()
 	synctest.Test(t, func(t *testing.T) {
-		resetRegistry()
-		block.RegisterProcessor(&onChangeProbeProcessor{
+		reg.Register(&onChangeProbeProcessor{
 			testRunJobProcessor: testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "probe"}},
 		})
 
-		ds, st := newTestDocumentService(t)
-		es := newTestEditor(t, ds, st, 0)
+		ds, st := newTestDocumentService(t, reg)
+		es := newTestEditor(t, reg, ds, st, 0)
 
 		var notified map[string]interface{}
 		notifyCalled := make(chan struct{}, 1)
@@ -147,14 +147,13 @@ func TestHandleBlockOp_structuredUpdateMergesRunsOnChangeAndNotifies(t *testing.
 // the client as the top-level block holding it, whole, as every change to a child
 // is told: the client holds blocks by their top-level id.
 func TestHandleBlockOp_childUpdateIsToldAsItsHolder(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(&onChangeProbeProcessor{
+	reg := newTestRegistry()
+	reg.Register(&onChangeProbeProcessor{
 		testRunJobProcessor: testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "probe"}},
 	})
-	block.RegisterProcessor(answeringHost{&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"}}})
-	t.Cleanup(resetRegistry)
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	reg.Register(answeringHost{&testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "mock-ask"}}})
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 	uuid := openNewDocument(t, es, ds)
 	child := domain.NewSieveBlock("probe", "", map[string]interface{}{"status": block.BlockStatusComplete, "keep": "original"})
 	host := domain.NewSieveBlock("mock-ask", "", map[string]interface{}{"status": block.BlockStatusComplete})
@@ -190,10 +189,10 @@ func TestHandleBlockOp_childUpdateIsToldAsItsHolder(t *testing.T) {
 // op) are preserved when the patch omits them and replaced when it carries them.
 // Guards the removal of op.Content + the KindProse branch in applyOpTo.
 func TestHandleBlockOp_proseUpdateUsesAttrsContentAndKeepsAliases(t *testing.T) {
-	resetRegistry() // registers the prose terminal
+	reg := newTestRegistry()
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("seed"))
 	doc, _ = ds.Save(doc)
@@ -244,11 +243,11 @@ func TestHandleBlockOp_proseUpdateUsesAttrsContentAndKeepsAliases(t *testing.T) 
 // (it suppresses the redundant insert: insert-if-absent), not the backend's.
 // Guards the removal of the KindProse fork in HandleBlockOp.
 func TestHandleBlockOp_proseCreateNotifiesLikeEveryKind(t *testing.T) {
+	reg := newTestRegistry()
 	synctest.Test(t, func(t *testing.T) {
-		resetRegistry() // registers the prose terminal
 
-		ds, st := newTestDocumentService(t)
-		es := newTestEditor(t, ds, st, 0)
+		ds, st := newTestDocumentService(t, reg)
+		es := newTestEditor(t, reg, ds, st, 0)
 
 		created := make(chan string, 1)
 		es.SetLifecycleListener(&mockLifecycleListener{
@@ -330,10 +329,10 @@ func seedProse(t *testing.T, es *EditorService, ds *services.DocumentService, id
 // client as its own render-back, or a follower model can only learn of the
 // deletion by reloading the document.
 func TestHandleBlockOp_deleteEchoesTheRemovedBlock(t *testing.T) {
-	resetRegistry() // registers the prose terminal
+	reg := newTestRegistry()
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 	uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-2"), fixtureID("pr-3"))
 
 	var removed []string
@@ -363,10 +362,10 @@ func TestHandleBlockOp_deleteEchoesTheRemovedBlock(t *testing.T) {
 // A set-order echoes the container's COMPLETE new order, read back from the
 // document rather than repeated off the request.
 func TestHandleBlockOp_setOrderEchoesTheWholeNewOrder(t *testing.T) {
-	resetRegistry()
+	reg := newTestRegistry()
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 	uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-2"), fixtureID("pr-3"))
 
 	var orders [][]string
@@ -397,10 +396,10 @@ func TestHandleBlockOp_setOrderEchoesTheWholeNewOrder(t *testing.T) {
 // A move is a reorder by another name, and echoes the order it produced — the
 // op names an index, so only the document knows the result.
 func TestHandleBlockOp_moveEchoesTheResultingOrder(t *testing.T) {
-	resetRegistry()
+	reg := newTestRegistry()
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 	uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-2"), fixtureID("pr-3"))
 
 	var orders [][]string
@@ -424,15 +423,15 @@ func TestHandleBlockOp_moveEchoesTheResultingOrder(t *testing.T) {
 // whole, persists, and echoes as the create a client already holds rather than as
 // a host rewrite it would place again.
 func TestHandleBlockOp_replaceBlockTakesTheStatedKindInItsSlot(t *testing.T) {
-	resetRegistry()
+	reg := newTestRegistry()
 	for _, kind := range []string{"probe", "probe-b"} {
-		block.RegisterProcessor(&onChangeProbeProcessor{
+		reg.Register(&onChangeProbeProcessor{
 			testRunJobProcessor: testRunJobProcessor{FencedDeserializer: block.FencedDeserializer{Kind: kind}},
 		})
 	}
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 	uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-2"), fixtureID("pr-3"))
 	if err := es.HandleBlockOp(uuid, block.BlockOp{
 		Type: "update-block", Kind: "prose", BlockID: fixtureID("pr-2"),
@@ -499,16 +498,11 @@ func TestHandleBlockOp_replaceBlockTakesTheStatedKindInItsSlot(t *testing.T) {
 // the undo is the one before the gesture, byte for byte, and after the redo the
 // one the gesture made.
 func TestHandleBlockOp_undoAndRedoRestoreTheStoredForm(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewReferenceProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewLogProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewSmartCardProcessor(block.BlockServices{LinkPreview: fakeLinkPreview{}}))
-	block.RegisterProcessor(processors.NewWebClipBlockProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}), processors.NewDiagramProcessor(block.BlockServices{}), processors.NewReferenceProcessor(block.BlockServices{}, block.NewRegistry()), processors.NewLogProcessor(block.BlockServices{}))
+	reg.Register(processors.NewSmartCardProcessor(block.BlockServices{LinkPreview: fakeLinkPreview{}}))
+	reg.Register(processors.NewWebClipBlockProcessor(block.BlockServices{}))
+	reg.Register(processors.NewSmartImageProcessor(block.BlockServices{}))
+	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
 
 	asEditorHoldsIt := func(blk domain.SieveBlock) map[string]interface{} {
 		if blk.Kind == block.KindProse {
@@ -619,8 +613,8 @@ func TestHandleBlockOp_undoAndRedoRestoreTheStoredForm(t *testing.T) {
 
 	for _, tc := range rows {
 		t.Run(tc.name, func(t *testing.T) {
-			ds, st := newTestDocumentService(t)
-			es := newTestEditor(t, ds, st, 0)
+			ds, st := newTestDocumentService(t, reg)
+			es := newTestEditor(t, reg, ds, st, 0)
 			es.SetLifecycleListener(&mockLifecycleListener{})
 			uuid := seedProse(t, es, ds, after, fixtureID("pr-3"))
 			id := fixtureID("src")
@@ -679,10 +673,10 @@ func TestHandleBlockOp_undoAndRedoRestoreTheStoredForm(t *testing.T) {
 // An op that did not apply changed nothing, so it must echo nothing: a client
 // that repainted on a refused delete would drop a block the document still holds.
 func TestHandleBlockOp_refusedStructuralOpsEchoNothing(t *testing.T) {
-	resetRegistry()
+	reg := newTestRegistry()
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 	uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-2"))
 
 	var echoes int
@@ -727,11 +721,10 @@ func frontendIDs(t *testing.T, es *EditorService, uuid string) []string {
 // C.2b — EditorService.HandleBlockOp applies a wire op to the open shadow's Doc
 // and the change persists on flush.
 func TestEditorService_HandleBlockOp_UpdatesAndPersists(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("Intro.\n\n```code\nid: co-1\nsource: x = 1\n```"))
 	doc, _ = ds.Save(doc)
@@ -760,8 +753,9 @@ func TestEditorService_HandleBlockOp_UpdatesAndPersists(t *testing.T) {
 }
 
 func TestEditorService_HandleBlockOp_NoShadowErrors(t *testing.T) {
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	reg := newTestRegistry()
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 	if err := es.HandleBlockOp("missing", block.BlockOp{Type: "update-block", BlockID: "x"}); err == nil {
 		t.Fatal("expected error when no document is open")
 	}

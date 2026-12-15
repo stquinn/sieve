@@ -23,11 +23,15 @@ import (
 	"sieve/store/filestore"
 )
 
-// resetRegistry clears the global processor registry and restores the built-in
-// prose terminal — the production baseline an editor/codec test starts from.
-func resetRegistry() {
-	block.ResetRegistry()
-	block.RegisterProcessor(&processors.ProseProcessor{})
+// newTestRegistry is a registry of the prose kind, then extra in order: the
+// production baseline an editor test starts from.
+func newTestRegistry(extra ...block.BlockProcessor) *block.Registry {
+	r := block.NewRegistry()
+	r.Register(processors.NewProseProcessor(r))
+	for _, p := range extra {
+		r.Register(p)
+	}
+	return r
 }
 
 // newTestStore is a FileStore over a temporary directory.
@@ -40,50 +44,51 @@ func newTestStore(t *testing.T) *filestore.FileStore {
 	return fs
 }
 
-// newTestDocumentService creates a DocumentService backed by a temporary FileStore.
-func newTestDocumentService(t *testing.T) (*services.DocumentService, *filestore.FileStore) {
+// newTestDocumentService creates a DocumentService backed by a temporary FileStore, reading
+// blocks through registry.
+func newTestDocumentService(t *testing.T, registry *block.Registry) (*services.DocumentService, *filestore.FileStore) {
 	t.Helper()
 	fs := newTestStore(t)
-	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
+	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(registry))
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
 	return ds, fs
 }
 
-// newTestServices builds the document and chat services over st, as the composition root builds
-// them, and a fakeNotebooks over st.
-func newTestServices(t *testing.T, st store.Store) (*services.DocumentService, *services.ChatService, *fakeNotebooks) {
+// newTestServices builds the document and chat services over st and registry, as the composition
+// root builds them, and a fakeNotebooks over st.
+func newTestServices(t *testing.T, registry *block.Registry, st store.Store) (*services.DocumentService, *services.ChatService, *fakeNotebooks) {
 	t.Helper()
-	ds, err := services.NewDocumentService(st, block.NewDocumentCodec(block.GlobalRegistry()))
+	ds, err := services.NewDocumentService(st, block.NewDocumentCodec(registry))
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
-	chats, err := services.NewChatService(st, block.NewChatCodec(block.GlobalRegistry()))
+	chats, err := services.NewChatService(st, block.NewChatCodec(registry))
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
 	return ds, chats, newFakeNotebooks(t, st)
 }
 
-// newTestEditor is an editor over the store st and its document service ds, wired as the
-// composition root wires it to open every kind of container st holds (newTestEditorOver), over a
-// chat service and a fakeNotebooks of its own. debounce is the autosave's; 0 is the default.
-func newTestEditor(t *testing.T, ds *services.DocumentService, st *filestore.FileStore, debounce time.Duration) *EditorService {
+// newTestEditor is an editor over the store st, its document service ds and registry, wired as
+// the composition root wires it to open every kind of container st holds (newTestEditorOver), over
+// a chat service and a fakeNotebooks of its own. debounce is the autosave's; 0 is the default.
+func newTestEditor(t *testing.T, registry *block.Registry, ds *services.DocumentService, st *filestore.FileStore, debounce time.Duration) *EditorService {
 	t.Helper()
-	chats, err := services.NewChatService(st, block.NewChatCodec(block.GlobalRegistry()))
+	chats, err := services.NewChatService(st, block.NewChatCodec(registry))
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
-	return newTestEditorOver(st, ds, chats, newFakeNotebooks(t, st), debounce)
+	return newTestEditorOver(st, registry, ds, chats, newFakeNotebooks(t, st), debounce)
 }
 
 // newTestEditorOver is an editor over the services of one store st, wired as the composition root
 // wires it: documents, chats and notebooks are written through their own services, and which
 // container a uuid names is services.Containers' answer. It keeps no session's tabs. debounce is
 // the autosave's; 0 is the default.
-func newTestEditorOver(st store.Store, ds *services.DocumentService, chats *services.ChatService, notebooks notebook.NotebookService, debounce time.Duration) *EditorService {
-	es := NewEditorService(ds, nil, block.NewDocumentCodec(block.GlobalRegistry()), debounce)
+func newTestEditorOver(st store.Store, registry *block.Registry, ds *services.DocumentService, chats *services.ChatService, notebooks notebook.NotebookService, debounce time.Duration) *EditorService {
+	es := NewEditorService(ds, nil, registry, debounce)
 	es.SetChats(chats)
 	es.SetNotebooks(notebooks)
 	es.SetContainers(services.NewContainers(st, map[string]services.ContainerService{store.TypeDocument: ds, store.TypeChat: chats, store.TypeNotebook: notebooks}))
@@ -252,22 +257,18 @@ func newTestEngine(t *testing.T, sizes map[string]int, defaultN int, tracker *se
 
 // newTestNotebooks builds a fakeNotebooks beside the document service over one temporary store, on
 // the production registry baseline.
-func newTestNotebooks(t *testing.T) (*fakeNotebooks, *services.DocumentService, *filestore.FileStore) {
+func newTestNotebooks(t *testing.T, reg *block.Registry) (*fakeNotebooks, *services.DocumentService, *filestore.FileStore) {
 	t.Helper()
-	resetRegistry()
-	t.Cleanup(resetRegistry)
-	ds, st := newTestDocumentService(t)
+	ds, st := newTestDocumentService(t, reg)
 	return newFakeNotebooks(t, st), ds, st
 }
 
 // newTestChats builds the chat and document services and a fakeNotebooks over one temporary
 // store, on the production registry baseline.
-func newTestChats(t *testing.T) (*services.ChatService, *fakeNotebooks, *services.DocumentService, *filestore.FileStore) {
+func newTestChats(t *testing.T, reg *block.Registry) (*services.ChatService, *fakeNotebooks, *services.DocumentService, *filestore.FileStore) {
 	t.Helper()
-	resetRegistry()
-	t.Cleanup(resetRegistry)
 	fs := newTestStore(t)
-	ds, chats, notebooks := newTestServices(t, fs)
+	ds, chats, notebooks := newTestServices(t, reg, fs)
 	return chats, notebooks, ds, fs
 }
 
@@ -342,10 +343,11 @@ func (m modelCLI) Run(run ai.Run, _ ai.ResponseNote) (string, error) {
 // answer, handed the exchange and the prompt's input; with no engine wired, WaitForJobs waits for the run.
 func newChatEditor(t *testing.T, answer func(ex domain.Exchange, input string) (string, error)) (*EditorService, *services.ChatService, *answerEndpoint, string) {
 	t.Helper()
-	chats, notebooks, ds, fs := newTestChats(t)
-	es := newTestEditorOver(fs, ds, chats, notebooks, 0)
+	reg := newTestRegistry()
+	chats, notebooks, ds, fs := newTestChats(t, reg)
+	es := newTestEditorOver(fs, reg, ds, chats, notebooks, 0)
 	t.Cleanup(es.Stop)
-	endpoint := answeredBy(t, fs, ds, answer)
+	endpoint := answeredBy(t, reg, fs, ds, answer)
 
 	c, err := chats.New(domain.ChatKind)
 	if err != nil {
@@ -357,7 +359,7 @@ func newChatEditor(t *testing.T, answer func(ex domain.Exchange, input string) (
 // answeredBy registers the real ai-block processor and AIService, in the smart tier over st and
 // ds, as the composition root wires them: an exchange's CLI run is answer, handed the exchange and
 // the prompt's input. It returns the stand-in for the Sieve MCP each run is handed.
-func answeredBy(t *testing.T, st store.Store, ds *services.DocumentService, answer func(ex domain.Exchange, input string) (string, error)) *answerEndpoint {
+func answeredBy(t *testing.T, reg *block.Registry, st store.Store, ds *services.DocumentService, answer func(ex domain.Exchange, input string) (string, error)) *answerEndpoint {
 	t.Helper()
 	state, err := services.NewStateService(st, "", nil, nil)
 	if err != nil {
@@ -382,7 +384,7 @@ func answeredBy(t *testing.T, st store.Store, ds *services.DocumentService, answ
 	aiSvc := ai.NewAIService(state, prompts, ds, nil, "")
 	aiSvc.SetMCPEndpoint(endpoint)
 	aiSvc.SetRunner(modelCLI{endpoint: endpoint, answer: answer})
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{AI: aiSvc, State: state}))
+	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{AI: aiSvc, State: state}, reg))
 	return endpoint
 }
 
@@ -523,11 +525,10 @@ var heldJobKinds = []struct {
 // services it writes through; the caller stores the container and names its blocks (gated).
 func newHeldJobs(t *testing.T) (*heldJobs, *services.DocumentService, *services.ChatService, *fakeNotebooks) {
 	t.Helper()
-	resetRegistry()
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
 	saves := &gatedSaves{FileStore: newTestStore(t)}
-	ds, chats, notebooks := newTestServices(t, saves)
-	es := newTestEditorOver(saves, ds, chats, notebooks, 0)
+	ds, chats, notebooks := newTestServices(t, reg, saves)
+	es := newTestEditorOver(saves, reg, ds, chats, notebooks, 0)
 	notebooks.SetChangeListener(es)
 	t.Cleanup(es.Stop)
 	hj := &heldJobs{es: es, saves: saves, writes: &saves.gates, gates: map[string]chan struct{}{}, runs: map[string]int{}}
@@ -621,7 +622,7 @@ func (hj *heldJobs) stored(t *testing.T, id string) domain.SieveBlock {
 func heldDocumentJobs(t *testing.T) *heldJobs {
 	t.Helper()
 	hj, ds, _, _ := newHeldJobs(t)
-	block.RegisterProcessor(&testRunJobProcessor{
+	hj.es.registry.Register(&testRunJobProcessor{
 		FencedDeserializer: block.FencedDeserializer{Kind: "gated"},
 		describe: func(jctx block.JobContext) *block.ProcessorJob {
 			id := jctx.Block.ID
@@ -659,7 +660,7 @@ func heldDocumentJobs(t *testing.T) *heldJobs {
 func heldChatJobs(t *testing.T) *heldJobs {
 	t.Helper()
 	hj, ds, chats, _ := newHeldJobs(t)
-	answeredBy(t, hj.saves, ds, func(ex domain.Exchange, _ string) (string, error) {
+	answeredBy(t, hj.es.registry, hj.saves, ds, func(ex domain.Exchange, _ string) (string, error) {
 		hj.wait(ex.Block)
 		return "landed", nil
 	})
@@ -686,7 +687,7 @@ func heldChatJobs(t *testing.T) *heldJobs {
 func heldNotebookJobs(t *testing.T) *heldJobs {
 	t.Helper()
 	hj, _, _, notebooks := newHeldJobs(t)
-	transcribing(t).set(func(f *fakeTranscription) { f.hold = hj.wait })
+	transcribing(t, hj.es.registry).set(func(f *fakeTranscription) { f.hold = hj.wait })
 	hj.writes = &notebooks.gates
 	hj.gated(storeIdeas(t, notebooks), [2]string{notebookPage1, notebookPage2})
 	hj.landed = func(b domain.SieveBlock) bool { return b.StringAttr(notebook.AttrTranscriptKey) == "k2" }

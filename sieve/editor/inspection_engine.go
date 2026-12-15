@@ -662,8 +662,7 @@ func (e *InspectionEngine) drain(uuid string) {
 			queued = append(queued, blk)
 		}
 	}
-	registry := block.GlobalRegistry()
-	bearers := registry.TextBearers(queued)
+	bearers := e.documents.registry.TextBearers(queued)
 
 	// A feature switched off mid-drain has already had its clears sent, so the
 	// rest of this batch's marks for it would arrive after the clear that was

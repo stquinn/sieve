@@ -49,13 +49,12 @@ func (s stubAssets) ServeAssetData(_, filename string) ([]byte, error) {
 // one the block hands over nothing and every offer below is empty.
 func newEditorHoldingFile(t *testing.T, filename string, data []byte) (*EditorService, string, string) {
 	t.Helper()
-	resetRegistry()
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
 	assets := block.BlockServices{Assets: stubAssets{files: map[string][]byte{filename: data}}}
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-	block.RegisterProcessor(processors.NewReferenceProcessor(assets))
+	reg.Register(processors.NewReferenceProcessor(assets, reg))
 
-	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, 0)
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, 0)
 	es.SetLifecycleListener(&mockLifecycleListener{})
 
 	doc := newBuffer(t, ds)

@@ -20,11 +20,14 @@ import (
 // DocumentService.LoadByUUID finds, at every grain.
 type NotesSource struct {
 	documents *services.DocumentService
+	registry  *block.Registry
+	codec     *block.DocumentCodec
 }
 
-// NewNotesSource builds the library source over the document service.
-func NewNotesSource(documents *services.DocumentService) *NotesSource {
-	return &NotesSource{documents: documents}
+// NewNotesSource builds the library source over the document service, reading
+// each block through its kind's processor in registry.
+func NewNotesSource(documents *services.DocumentService, registry *block.Registry) *NotesSource {
+	return &NotesSource{documents: documents, registry: registry, codec: block.NewDocumentCodec(registry)}
 }
 
 // Name identifies this source in Router diagnostics.
@@ -66,15 +69,15 @@ func (s *NotesSource) Resolve(addr domain.Address) (domain.NodeDescriptor, error
 		return domain.NodeDescriptor{}, err
 	}
 	if addr.IsContainer() {
-		node := block.NewContainerLeaves(addr, doc.Storable(), nil).ContainerNode(doc)
+		node := block.NewContainerLeaves(addr, doc.Storable(), nil, s.registry).ContainerNode(doc)
 		node.Body = body
 		return node, nil
 	}
-	blocks, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(body)
+	blocks, err := s.codec.Deserialize(body)
 	if err != nil {
 		return domain.NodeDescriptor{}, fmt.Errorf("container %s: parse body: %w", addr.Container, err)
 	}
-	return block.NewContainerLeaves(addr, doc.Storable(), blocks).Resolve()
+	return block.NewContainerLeaves(addr, doc.Storable(), blocks, s.registry).Resolve()
 }
 
 // bodyOf reads the container content an address names: today's, or the snapshot

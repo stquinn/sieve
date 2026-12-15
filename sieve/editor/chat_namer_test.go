@@ -87,11 +87,10 @@ type chatNamerRig struct {
 
 func newChatNamerRig(t *testing.T, exchanges ...domain.SieveBlock) *chatNamerRig {
 	t.Helper()
-	resetRegistry()
-	t.Cleanup(resetRegistry)
-	chats, notebooks, ds, st := newTestChats(t)
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
-	rig := &chatNamerRig{t: t, chats: chats, editor: newTestEditorOver(st, ds, chats, notebooks, 0), st: st, clock: clocktest.New(),
+	reg := newTestRegistry()
+	chats, notebooks, ds, st := newTestChats(t, reg)
+	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
+	rig := &chatNamerRig{t: t, chats: chats, editor: newTestEditorOver(st, reg, ds, chats, notebooks, 0), st: st, clock: clocktest.New(),
 		describer: &fakeChatDescriber{tier: domain.TierSmart, answer: parserChat}, tracker: services.NewJobTracker()}
 	rig.engine = newTestEngine(t, nil, 2, rig.tracker)
 	c, err := chats.New(domain.ChatKind)
@@ -116,7 +115,7 @@ func (rig *chatNamerRig) newNamer() *ChatNamer {
 	}); err != nil {
 		rig.t.Fatal(err)
 	}
-	n := NewChatNamer(rig.chats, rig.describer, rig.engine, rig.tracker, state)
+	n := NewChatNamer(rig.chats, rig.editor.registry, rig.describer, rig.engine, rig.tracker, state)
 	n.now, n.afterFunc = rig.clock.Now, rig.clock.AfterFunc
 	rig.editor.SetNamer(domain.ChatKind, n)
 	n.Start()

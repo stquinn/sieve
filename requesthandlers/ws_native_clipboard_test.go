@@ -26,12 +26,10 @@ func (c stubClipboard) Entries() ([]block.ContentEntry, error) { return c.entrie
 // render-back, so this pins the ACK: what tells the surface whether to consume
 // the caret's empty-paragraph anchor.
 func TestWS_NativeClipboard_ReadsTheClipboardAndMakesABlock(t *testing.T) {
-	block.RegisterProcessor(&processors.ProseProcessor{})
 	srv, sp, _, uuid := newWsTestServer(t)
-	block.RegisterProcessor(processors.NewReferenceProcessor(block.BlockServices{
+	sp.Registry.Register(processors.NewReferenceProcessor(block.BlockServices{
 		Documents: sp.Documents, Assets: services.NewAssetService(sp.Store, ""),
-	}))
-	t.Cleanup(func() { block.UnregisterProcessor("reference") })
+	}, sp.Registry))
 
 	path := filepath.Join(t.TempDir(), "swagger.yml")
 	if err := os.WriteFile(path, []byte("openapi: 3.0.0"), 0o644); err != nil {
@@ -64,7 +62,6 @@ func TestWS_NativeClipboard_ReadsTheClipboardAndMakesABlock(t *testing.T) {
 // leaves the caret's empty paragraph alone. It must not be an error frame:
 // nothing failed — there was simply nothing to paste.
 func TestWS_NativeClipboard_NothingUsableIsNothing(t *testing.T) {
-	block.RegisterProcessor(&processors.ProseProcessor{})
 	srv, sp, _, uuid := newWsTestServer(t)
 	sp.Editor.SetNativeClipboard(stubClipboard{})
 
@@ -92,7 +89,7 @@ func TestWS_NativeClipboard_NothingUsableIsNothing(t *testing.T) {
 // asset the named container keeps, and no block placed anywhere.
 func TestWS_DraftPaste_BuildsTheClipboardImageAsABlock(t *testing.T) {
 	srv, sp, _, uuid := newWsTestServer(t)
-	block.RegisterProcessor(processors.NewSmartImageProcessor(block.BlockServices{Documents: sp.Documents, Assets: services.NewAssetService(sp.Store, "")}))
+	sp.Registry.Register(processors.NewSmartImageProcessor(block.BlockServices{Documents: sp.Documents, Assets: services.NewAssetService(sp.Store, "")}))
 	sp.Editor.SetNativeClipboard(stubClipboard{entries: []block.ContentEntry{{
 		MIMEType: "image/png",
 		Content:  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",

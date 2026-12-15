@@ -135,15 +135,11 @@ func (o *lifecycleOrchestrator) open(path string) error {
 		lib.Close()
 		return err
 	}
-	previous := o.current.Load()
 	if err := next.Start(); err != nil {
 		next.Close()
-		if previous != nil {
-			previous.RegisterProcessors()
-		}
 		return err
 	}
-	if previous != nil {
+	if previous := o.current.Load(); previous != nil {
 		previous.Close()
 	}
 	o.current.Store(next)

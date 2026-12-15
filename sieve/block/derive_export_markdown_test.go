@@ -74,13 +74,12 @@ func (legacyExportProc) ExportMarkdown(b domain.SieveBlock, _ string) string {
 // A processor exposing a legacy per-kind ExportMarkdown method gets no special
 // treatment: export renders its MarkdownRepresentation like every other survivor.
 func TestDeriveExportMarkdown_IgnoresLegacyExportRepresenter(t *testing.T) {
-	RegisterProcessor(newLegacyExportProc())
-	defer UnregisterProcessor("exp-legacy")
+	reg := newTestRegistry(newLegacyExportProc())
 
-	codec := NewDocumentCodec(GlobalRegistry())
+	codec := NewDocumentCodec(reg)
 	doc := DocView{codec: codec, Blocks: []domain.SieveBlock{
 		{ID: "lg-1", Kind: "exp-legacy", Attrs: map[string]interface{}{}},
-	}}
+	}, registry: reg}
 
 	got := doc.deriveExport(nil, MarkdownGenerator{})
 
@@ -96,20 +95,15 @@ func TestDeriveExportMarkdown_IgnoresLegacyExportRepresenter(t *testing.T) {
 // MarkdownRepresentation (not the on-disk Serialize): prose keeps no sentinel, code
 // is a plain ```lang fence, and the ai-block is gone.
 func TestDeriveExportMarkdown_FiltersAIBlockAndUsesMarkdownRep(t *testing.T) {
-	RegisterProcessor(newExportProseProc())
-	RegisterProcessor(newExportCodeProc())
-	RegisterProcessor(newExportAIProc())
-	defer UnregisterProcessor("exp-prose")
-	defer UnregisterProcessor("exp-code")
-	defer UnregisterProcessor("exp-ai")
+	reg := newTestRegistry(newExportProseProc(), newExportCodeProc(), newExportAIProc())
 
-	codec := NewDocumentCodec(GlobalRegistry())
+	codec := NewDocumentCodec(reg)
 	blocks := []domain.SieveBlock{
 		{ID: "pr-1", Kind: "exp-prose", Attrs: map[string]interface{}{"content": "Hello ==world=="}},
 		{ID: "co-1", Kind: "exp-code", Attrs: map[string]interface{}{"id": "co-1", "lang": "go", "source": "x := 1"}},
 		{ID: "ab-1", Kind: "exp-ai", Attrs: map[string]interface{}{"id": "ab-1", "question": "what is x?", "response": "stale answer"}},
 	}
-	doc := DocView{Blocks: blocks, codec: codec}
+	doc := DocView{Blocks: blocks, codec: codec, registry: reg}
 
 	got := doc.deriveExport(dropKind("exp-ai"), MarkdownGenerator{})
 
@@ -141,15 +135,12 @@ func TestDeriveExportMarkdown_FiltersAIBlockAndUsesMarkdownRep(t *testing.T) {
 // returns the raw buffer verbatim), clean export RE-PARSES the raw buffer through the
 // codec and renders the resulting tree — so the on-disk YAML never leaks into export.
 func TestDeriveExportMarkdown_MarkdownModeReparsesNotPassthrough(t *testing.T) {
-	RegisterProcessor(newExportProseProc())
-	RegisterProcessor(newExportCodeProc())
-	defer UnregisterProcessor("exp-prose")
-	defer UnregisterProcessor("exp-code")
+	reg := newTestRegistry(newExportProseProc(), newExportCodeProc())
 
-	codec := NewDocumentCodec(GlobalRegistry())
+	codec := NewDocumentCodec(reg)
 	// The raw markdown-mode buffer holds the ON-DISK YAML fence form plus gap prose.
 	raw := "intro para\n\n```exp-code\nlang: go\nsource: y := 2\n```"
-	doc := DocView{rawAuthoritative: true, mdModeBuffer: raw, codec: codec}
+	doc := DocView{rawAuthoritative: true, mdModeBuffer: raw, codec: codec, registry: reg}
 
 	got := doc.deriveExport(nil, MarkdownGenerator{})
 
@@ -180,13 +171,11 @@ func (exportSourceProc) MarkdownRepresentation(b domain.SieveBlock, _ string) st
 // kind of the generator's kind switch, becomes its storage format; the filter and
 // the empty-render skip apply exactly as for markdown.
 func TestDeriveExport_Confluence(t *testing.T) {
-	RegisterProcessor(newExportProseProc())
-	defer UnregisterProcessor("exp-prose")
+	reg := newTestRegistry(newExportProseProc())
 	for _, kind := range []string{"code", "log", "diagram"} {
-		RegisterProcessor(&exportSourceProc{fakeProc: *newFakeProc(kind)})
-		defer UnregisterProcessor(kind)
+		reg.Register(&exportSourceProc{fakeProc: *newFakeProc(kind)})
 	}
-	codec := NewDocumentCodec(GlobalRegistry())
+	codec := NewDocumentCodec(reg)
 
 	cases := []struct {
 		name   string
@@ -221,7 +210,7 @@ func TestDeriveExport_Confluence(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			doc := DocView{Blocks: tc.blocks, codec: codec}
+			doc := DocView{Blocks: tc.blocks, codec: codec, registry: reg}
 			if got := doc.deriveExport(tc.filter, NewConfluenceGenerator()); got != tc.want {
 				t.Errorf("got\n%s\nwant\n%s", got, tc.want)
 			}
@@ -234,10 +223,7 @@ func TestDeriveExport_Confluence(t *testing.T) {
 // line; trimmed when read, and the generator's rendering verbatim, routes as
 // addresses, when exported.
 func TestRegistryMarkdown(t *testing.T) {
-	RegisterProcessor(newExportAIProc())
-	RegisterProcessor(&exportSourceProc{fakeProc: *newFakeProc("exp-src")})
-	defer UnregisterProcessor("exp-ai")
-	defer UnregisterProcessor("exp-src")
+	reg := newTestRegistry(newExportAIProc(), &exportSourceProc{fakeProc: *newFakeProc("exp-src")})
 	const container = "0195f3a0-0000-7000-8000-000000000001"
 	exchange := func(q, r string) domain.SieveBlock {
 		return domain.SieveBlock{Kind: "exp-ai", Attrs: map[string]interface{}{"question": q, "response": r}}
@@ -268,7 +254,7 @@ func TestRegistryMarkdown(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := GlobalRegistry().Markdown(container, tc.blocks, tc.filter, tc.export); got != tc.want {
+			if got := reg.Markdown(container, tc.blocks, tc.filter, tc.export); got != tc.want {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
 		})

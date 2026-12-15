@@ -15,7 +15,7 @@ import (
 // parent kind.
 
 func TestLiveBlocks_mergeBlockCreatesEntry(t *testing.T) {
-	live := &LiveBlocks{}
+	live := &LiveBlocks{registry: NewRegistry()}
 
 	live.MergeBlock(domain.SieveBlock{
 		Kind:  "code",
@@ -37,7 +37,7 @@ func TestLiveBlocks_mergeBlockMergesAttrs(t *testing.T) {
 		{ID: "cb-0001", Kind: "code", Attrs: map[string]interface{}{
 			"id": "cb-0001", "source": "old", "language": "unknown",
 		}},
-	}}
+	}, registry: NewRegistry()}
 
 	live.MergeBlock(domain.SieveBlock{
 		Kind:  "code",
@@ -100,8 +100,8 @@ func TestLiveBlocks_hookFiresOnlyForPatchAndMerge(t *testing.T) {
 					{ID: "pending", Kind: "code", Attrs: map[string]interface{}{"status": BlockStatusPending}},
 					{ID: "dispatched", Kind: "code", Attrs: map[string]interface{}{"status": BlockStatusDispatched}},
 				},
-				changed: func() { fired++ },
-			}
+				changed:  func() { fired++ },
+				registry: NewRegistry()}
 			tc.op(live)
 			if fired != tc.want {
 				t.Errorf("hook fired %d times, want %d", fired, tc.want)
@@ -115,7 +115,7 @@ func TestLiveBlocks_hookFiresOnlyForPatchAndMerge(t *testing.T) {
 // another kind is refused and leaves the block as it is. The attrs it drops are
 // dropped with it or not at all, a result that only drops included.
 func TestLiveBlocks_PatchBlockLandsOnlyOnTheKindItWasMadeFor(t *testing.T) {
-	registerParentKind(t, "fk-parent")
+	reg := newTestRegistry(newFakeParentProc("fk-parent"))
 	for _, tc := range []struct {
 		name  string
 		patch domain.SieveBlock
@@ -135,7 +135,7 @@ func TestLiveBlocks_PatchBlockLandsOnlyOnTheKindItWasMadeFor(t *testing.T) {
 			live := &LiveBlocks{Blocks: []domain.SieveBlock{
 				{ID: "plain", Kind: "code", Attrs: map[string]interface{}{"status": BlockStatusDispatched, "hint": "a hint"}},
 				parentBlock("fk-parent", element("fk-child", map[string]interface{}{"id": "child-1", "status": BlockStatusDispatched, "hint": "a hint"})),
-			}}
+			}, registry: reg}
 			if !tc.drops {
 				tc.patch.Attrs = map[string]interface{}{"status": BlockStatusComplete, "summary": "a result"}
 			}
@@ -155,13 +155,13 @@ func TestLiveBlocks_PatchBlockLandsOnlyOnTheKindItWasMadeFor(t *testing.T) {
 // the block before its children, under the lock: a job patching a child
 // meanwhile races nothing.
 func TestLiveBlocks_PendingHeld(t *testing.T) {
-	registerParentKind(t, "fk-parent")
+	reg := newTestRegistry(newFakeParentProc("fk-parent"))
 	fresh := func() *LiveBlocks {
 		parent := parentBlock("fk-parent",
 			element("fk-child", map[string]interface{}{"id": "child-1", "status": BlockStatusPending}),
 			element("fk-child", map[string]interface{}{"id": "child-2", "status": BlockStatusComplete}))
 		parent.Attrs["status"] = BlockStatusPending
-		return &LiveBlocks{Blocks: []domain.SieveBlock{parent, {ID: "plain", Kind: "code", Attrs: map[string]interface{}{}}}}
+		return &LiveBlocks{Blocks: []domain.SieveBlock{parent, {ID: "plain", Kind: "code", Attrs: map[string]interface{}{}}}, registry: reg}
 	}
 	for _, tc := range []struct {
 		id   string
@@ -196,7 +196,7 @@ func TestLiveBlocks_PendingHeld(t *testing.T) {
 }
 
 func TestLiveBlocks_nilHookIsANoOp(t *testing.T) {
-	live := &LiveBlocks{Blocks: []domain.SieveBlock{{ID: "b", Kind: "code", Attrs: map[string]interface{}{}}}}
+	live := &LiveBlocks{Blocks: []domain.SieveBlock{{ID: "b", Kind: "code", Attrs: map[string]interface{}{}}}, registry: NewRegistry()}
 	if !live.PatchBlock(domain.SieveBlock{ID: "b", Attrs: map[string]interface{}{"k": "v"}}) {
 		t.Fatal("PatchBlock did not land on a held block")
 	}
@@ -207,7 +207,7 @@ func TestLiveBlocks_nilHookIsANoOp(t *testing.T) {
 // through the list, under its lock, while the parent's snapshot is read outside
 // it, reaches neither the snapshot nor the race detector.
 func TestLiveBlocks_SnapshotSharesNothingWithTheLiveList(t *testing.T) {
-	registerParentKind(t, "fk-parent")
+	reg := newTestRegistry(newFakeParentProc("fk-parent"))
 	for _, tc := range []struct {
 		name string
 		take func(l *LiveBlocks) (domain.SieveBlock, bool)
@@ -218,7 +218,7 @@ func TestLiveBlocks_SnapshotSharesNothingWithTheLiveList(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			live := &LiveBlocks{Blocks: []domain.SieveBlock{parentBlock("fk-parent",
-				element("fk-child", map[string]interface{}{"id": "child-1", "status": BlockStatusDispatched}))}}
+				element("fk-child", map[string]interface{}{"id": "child-1", "status": BlockStatusDispatched}))}, registry: reg}
 			snap, ok := tc.take(live)
 			if !ok {
 				t.Fatal("no snapshot")
@@ -263,7 +263,7 @@ func TestLiveBlocks_UpdateJobsMeasuresStuckFromDispatch(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.attrs["status"] = BlockStatusDispatched
-			live := &LiveBlocks{Blocks: []domain.SieveBlock{{ID: "b", Kind: "code", Attrs: tc.attrs}}}
+			live := &LiveBlocks{Blocks: []domain.SieveBlock{{ID: "b", Kind: "code", Attrs: tc.attrs}}, registry: NewRegistry()}
 			if due := live.UpdateJobs(time.Hour, nil); (len(due) == 1) != tc.stuck {
 				t.Errorf("UpdateJobs = %v, want stuck %v", due, tc.stuck)
 			}
@@ -278,8 +278,7 @@ func TestLiveBlocks_UpdateJobsMeasuresStuckFromDispatch(t *testing.T) {
 // one left PENDING with no run. An up-to-date block and one whose run is live
 // are left as they are.
 func TestLiveBlocks_UpdateJobs(t *testing.T) {
-	registerParentKind(t, "fk-parent")
-	registerDatedKind(t)
+	reg := newTestRegistry(newFakeParentProc("fk-parent"), datedProc())
 	const stamp = "2020-01-01T00:00:00Z"
 	dated := func(id, status, madeFor string) map[string]interface{} {
 		return map[string]interface{}{"id": id, "status": status, fakeDatedAttr: madeFor, "createdAt": stamp, "error": "it failed"}
@@ -309,7 +308,7 @@ func TestLiveBlocks_UpdateJobs(t *testing.T) {
 		{"a stuck child", held("fk-child", map[string]interface{}{"id": "child-1", "status": BlockStatusDispatched, "createdAt": stamp}), false, "child-1", BlockStatusPending, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			live := &LiveBlocks{Blocks: []domain.SieveBlock{tc.block}}
+			live := &LiveBlocks{Blocks: []domain.SieveBlock{tc.block}, registry: reg}
 			running := func(id string) bool { return tc.running && id == tc.id }
 			due := live.UpdateJobs(time.Hour, running)
 

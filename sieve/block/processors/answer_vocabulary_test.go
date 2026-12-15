@@ -32,31 +32,34 @@ func (n citedNodes) Resolve(addr domain.Address) (domain.NodeDescriptor, error) 
 	return domain.NodeDescriptor{}, domain.ErrNodeNotFound
 }
 
-// registerEveryKind registers every kind the composition root registers, so the
+// everyKind is a registry of every kind the composition root registers, so the
 // vocabulary is read over the registry the app runs with, addresses resolving
-// through citedNodes and assets kept in a real store, and returns a document of
-// that store an answer can be held in.
-func registerEveryKind(t *testing.T) (string, *services.AssetService) {
+// through citedNodes and assets kept in a real store; and a document of that
+// store an answer can be held in. pending, when not nil, is registered after
+// them in place of their code kind.
+func everyKind(t *testing.T, pending block.BlockProcessor) (string, *services.AssetService, *block.Registry) {
 	t.Helper()
-	resetRegistry()
-	ds, fs := newTestDocumentService(t)
+	reg := newTestRegistry()
+	ds, fs := newTestDocumentService(t, reg)
 	doc, err := ds.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("new document: %v", err)
 	}
 	assets := services.NewAssetService(fs, "")
 	svc := block.BlockServices{Nodes: citedNodes{assets: assets}, State: darkState(), Documents: ds, Assets: assets}
-	block.RegisterProcessor(NewDiagramProcessor(svc))
-	block.RegisterProcessor(NewSmartImageProcessor(svc))
-	block.RegisterProcessor(NewSmartCardProcessor(svc))
-	block.RegisterProcessor(NewReferenceProcessor(svc))
-	block.RegisterProcessor(NewWebClipBlockProcessor(svc))
-	block.RegisterProcessor(NewLogProcessor(svc))
-	block.RegisterProcessor(NewCodeBlockProcessor(svc))
-	block.RegisterProcessor(notebook.NewInkPageKind())
-	block.RegisterProcessor(NewAIBlockProcessor(svc))
-	t.Cleanup(resetRegistry)
-	return doc.UUID(), assets
+	reg.Register(NewDiagramProcessor(svc))
+	reg.Register(NewSmartImageProcessor(svc))
+	reg.Register(NewSmartCardProcessor(svc))
+	reg.Register(NewReferenceProcessor(svc, reg))
+	reg.Register(NewWebClipBlockProcessor(svc))
+	reg.Register(NewLogProcessor(svc))
+	reg.Register(NewCodeBlockProcessor(svc))
+	reg.Register(notebook.NewInkPageKind(reg))
+	reg.Register(NewAIBlockProcessor(svc, reg))
+	if pending != nil {
+		reg.Register(pending)
+	}
+	return doc.UUID(), assets, reg
 }
 
 // Prose, diagram, image, link card, reference, web clip, log and code are
@@ -65,8 +68,7 @@ func registerEveryKind(t *testing.T) (string, *services.AssetService) {
 // lands; an example built from content is content its kind takes as a paste,
 // and is not acquired here.
 func TestAnswerVocabulary_EveryCardBuildsASettledElement(t *testing.T) {
-	doc, _ := registerEveryKind(t)
-	reg := block.GlobalRegistry()
+	doc, _, reg := everyKind(t, nil)
 
 	var offered []string
 	for _, card := range reg.AnswerCards() {
@@ -74,7 +76,7 @@ func TestAnswerVocabulary_EveryCardBuildsASettledElement(t *testing.T) {
 		if card.Use == "" || len(card.Attrs) == 0 || len(card.Example) == 0 {
 			t.Errorf("%s: a card must say when to use it, its attrs and an example: %+v", card.ContentType, card)
 		}
-		p := block.GetProcessor(strings.TrimPrefix(card.ContentType, "sieve/"))
+		p := reg.Get(strings.TrimPrefix(card.ContentType, "sieve/"))
 		if source, err := p.(block.AnswerKind).AnswerSource(card.Example); err != nil || source.Entries != nil {
 			if err != nil || !p.IsSupportedContent(source.Entries).Has(block.ActionPaste) {
 				t.Errorf("%s: its example is not content its kind pastes: %+v, %v", card.ContentType, source.Entries, err)
@@ -86,7 +88,7 @@ func TestAnswerVocabulary_EveryCardBuildsASettledElement(t *testing.T) {
 			t.Errorf("%s: its own example is refused: %v", card.ContentType, err)
 			continue
 		}
-		if el.Status() == block.BlockStatusPending && block.GetProcessor(el.Kind).DescribeJob(block.JobContext{Block: &el}) == nil {
+		if el.Status() == block.BlockStatusPending && reg.Get(el.Kind).DescribeJob(block.JobContext{Block: &el}) == nil {
 			t.Errorf("%s: its example builds a PENDING element no job settles: %+v", card.ContentType, el.Attrs)
 		}
 	}
@@ -228,7 +230,11 @@ func TestAnswerVocabulary_BuildsThroughTheKindsProcessor(t *testing.T) {
 			wantErr: []string{"sieve/code refused", "no job"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			doc, assets := registerEveryKind(t)
+			var pending block.BlockProcessor
+			if tc.pending {
+				pending = pendingCode{NewCodeBlockProcessor(block.BlockServices{})}
+			}
+			doc, assets, reg := everyKind(t, pending)
 			for key, data := range tc.held {
 				if _, err := assets.Save(doc, key, data); err != nil {
 					t.Fatalf("hold %s: %v", key, err)
@@ -241,14 +247,11 @@ func TestAnswerVocabulary_BuildsThroughTheKindsProcessor(t *testing.T) {
 					}
 				}
 			}
-			if tc.pending {
-				block.RegisterProcessor(pendingCode{NewCodeBlockProcessor(block.BlockServices{})})
-			}
 			container := doc
 			if tc.noDocument {
 				container = ""
 			}
-			el, err := block.GlobalRegistry().BuildAnswerElement(container, tc.contentType, tc.attrs)
+			el, err := reg.BuildAnswerElement(container, tc.contentType, tc.attrs)
 			if tc.wantErr != nil {
 				if err == nil {
 					t.Fatalf("built %+v, want a refusal", el.Attrs)

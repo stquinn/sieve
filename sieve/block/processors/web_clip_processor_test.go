@@ -27,7 +27,7 @@ func TestWebClipProcessor_RunJob_stampsPageAttr(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)
 	}
-	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
+	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(newTestRegistry()))
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -107,10 +107,8 @@ func TestWebClipProcessor_RunJob_stampsPageAttr(t *testing.T) {
 // What a clip's reader sees is what it bears: the title, then the content with
 // its markdown read past. It accepts no edits.
 func TestWebClipProcessor_BearsItsTitleAndContentReadOnly(t *testing.T) {
-	resetRegistry()
-	t.Cleanup(resetRegistry)
 	p := NewWebClipBlockProcessor(block.BlockServices{})
-	block.RegisterProcessor(p)
+	reg := newTestRegistry(p)
 
 	blk := domain.SieveBlock{Kind: p.Kind(), Attrs: map[string]interface{}{
 		"status": block.BlockStatusComplete, "source": "https://example.com/ledger", "title": " *Ledgers* ", "content": "## Posting\n\na **bold** transaction\n",
@@ -127,7 +125,7 @@ func TestWebClipProcessor_BearsItsTitleAndContentReadOnly(t *testing.T) {
 	if got := p.NormalisedText(&blk); !reflect.DeepEqual(got, want[1:]) {
 		t.Errorf("a pending clip shows no address: segments = %#v, want %#v", got, want[1:])
 	}
-	if _, ok := block.TextUpdaterFor(p.Kind()); ok {
+	if _, ok := reg.TextUpdaterFor(p.Kind()); ok {
 		t.Error("a web clip must not be a TextUpdater: it records what a page said")
 	}
 }

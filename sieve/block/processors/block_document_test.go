@@ -32,17 +32,16 @@ func TestNewSieveBlock_KeepsGivenID(t *testing.T) {
 // that bypassed the factory can never reach disk silently.
 func TestSerialize_RefusesIdlessProse(t *testing.T) {
 	doc := []domain.SieveBlock{{Kind: block.KindProse, Attrs: map[string]interface{}{"content": "x"}}} // bypasses the factory
-	if _, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize(doc); err == nil {
+	if _, err := block.NewDocumentCodec(newTestRegistry()).Serialize(doc); err == nil {
 		t.Fatalf("expected an error refusing to persist an id-less prose block")
 	}
 }
 
 func TestParseBlockDoc_ProseAndFence(t *testing.T) {
-	block.RegisterProcessor(NewCodeBlockProcessor(block.BlockServices{}))
-	t.Cleanup(func() { block.UnregisterProcessor("code") })
+	reg := newTestRegistry(NewCodeBlockProcessor(block.BlockServices{}))
 
 	md := "Hello.\n\n```code\nid: co-1\nsource: x = 1\n```\n\nWorld."
-	doc, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(md)
+	doc, err := block.NewDocumentCodec(reg).Deserialize(md)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -64,11 +63,10 @@ func TestParseBlockDoc_ProseAndFence(t *testing.T) {
 // run never split it: each maximal run between fences is one prose block (D.4 —
 // whitespace is parse-meaningless). Multi-paragraph content stays verbatim.
 func TestParseBlockDoc_UndelimitedRunsBetweenFences(t *testing.T) {
-	block.RegisterProcessor(NewCodeBlockProcessor(block.BlockServices{}))
-	t.Cleanup(func() { block.UnregisterProcessor("code") })
+	reg := newTestRegistry(NewCodeBlockProcessor(block.BlockServices{}))
 
 	md := "# Title\n\nIntro prose.\n\n```code\nid: co-1\nsource: x = 1\n```\n\nFirst tail.\n\nSecond tail."
-	doc, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(md)
+	doc, err := block.NewDocumentCodec(reg).Deserialize(md)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -94,8 +92,7 @@ func TestParseBlockDoc_UndelimitedRunsBetweenFences(t *testing.T) {
 }
 
 func TestBlockDoc_RoundTripStable(t *testing.T) {
-	block.RegisterProcessor(NewCodeBlockProcessor(block.BlockServices{}))
-	t.Cleanup(func() { block.UnregisterProcessor("code") })
+	reg := newTestRegistry(NewCodeBlockProcessor(block.BlockServices{}))
 
 	// Each prose block is a single paragraph so per-paragraph segmentation
 	// (Stage B.1) preserves the block count through the round-trip. Only kinds
@@ -108,7 +105,7 @@ func TestBlockDoc_RoundTripStable(t *testing.T) {
 		(ProseProcessor{}).newProseBlock("pr-3", "Tail."),
 	}
 
-	c := block.NewDocumentCodec(block.GlobalRegistry())
+	c := block.NewDocumentCodec(reg)
 	md1, err := c.Serialize(doc)
 	if err != nil {
 		t.Fatalf("serialize 1: %v", err)

@@ -33,15 +33,14 @@ func aiBlockWithQuestion() domain.SieveBlock {
 // Implementing the capability IS the has-children predicate: a caller asserts it
 // off the registry and never names the kinds that nest.
 func TestAIBlock_IsABlockParent(t *testing.T) {
-	resetRegistry()
-	defer resetRegistry()
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 
-	parent, ok := block.GetProcessor("ai-block").(block.BlockParent)
+	parent, ok := reg.Get("ai-block").(block.BlockParent)
 	if !ok {
 		t.Fatal("the ai-block processor does not implement BlockParent")
 	}
-	if _, isParent := block.GetProcessor(block.KindProse).(block.BlockParent); isParent {
+	if _, isParent := reg.Get(block.KindProse).(block.BlockParent); isParent {
 		t.Error("prose implements BlockParent; only kinds that hold elements may")
 	}
 
@@ -58,7 +57,7 @@ func TestAIBlock_IsABlockParent(t *testing.T) {
 // An element carries the block's own attrs, so an attr written through one is an
 // edit to what the block holds.
 func TestAIBlock_ChildrenAreLive(t *testing.T) {
-	p := &AIBlockProcessor{}
+	p := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry())
 	blk := aiBlockWithQuestion()
 
 	p.Children(&blk)[1].Attrs["content"] = "edited"
@@ -69,7 +68,7 @@ func TestAIBlock_ChildrenAreLive(t *testing.T) {
 }
 
 func TestAIBlock_ChildrenOfAQuestionlessBlock(t *testing.T) {
-	p := &AIBlockProcessor{}
+	p := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry())
 	blk := domain.NewSieveBlock("ai-block", "ai-1", map[string]interface{}{"type": "ASK"})
 	if got := p.Children(&blk); got != nil {
 		t.Errorf("Children = %v for a block holding no question", got)
@@ -79,7 +78,7 @@ func TestAIBlock_ChildrenOfAQuestionlessBlock(t *testing.T) {
 // The element list rides the shared fenced serdes, so it round-trips through the
 // block's own on-disk form with kinds, ids and payloads intact.
 func TestAIBlock_QuestionElementsRoundTripThroughTheFence(t *testing.T) {
-	p := NewAIBlockProcessor(block.BlockServices{})
+	p := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry())
 	fence, err := p.Serialize(aiBlockWithQuestion())
 	if err != nil {
 		t.Fatalf("Serialize: %v", err)
@@ -110,7 +109,7 @@ func TestAIBlock_QuestionElementsRoundTripThroughTheFence(t *testing.T) {
 // A question is user text and may hold a fence of its own; the serialized parent
 // must not be torn apart by it.
 func TestAIBlock_QuestionElementCannotCloseTheParentFence(t *testing.T) {
-	p := NewAIBlockProcessor(block.BlockServices{})
+	p := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry())
 	const authored = "Why does this fail?\n\n```go\nfunc main() {}\n```\n"
 	blk := domain.NewSieveBlock("ai-block", "ai-1", map[string]interface{}{"type": "ASK"})
 	blk.SetElements(block.QuestionAttr, domain.Elements{

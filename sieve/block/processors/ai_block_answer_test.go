@@ -33,14 +33,13 @@ func answerElement(kind string, attrs map[string]interface{}) interface{} {
 	return map[string]interface{}{"kind": kind, "attrs": attrs}
 }
 
-// registerAnswerKinds registers the kinds the answer goldens are composed of.
-func registerAnswerKinds(t *testing.T) {
-	t.Helper()
-	resetRegistry()
+// answerRegistry holds the kinds the answer goldens are composed of.
+func answerRegistry() *block.Registry {
 	svc := block.BlockServices{}
-	block.RegisterProcessor(NewAIBlockProcessor(svc))
-	block.RegisterProcessor(NewCodeBlockProcessor(svc))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(svc, reg))
+	reg.Register(NewCodeBlockProcessor(svc))
+	return reg
 }
 
 // THE ANSWER-SIDE BYTE-IDENTITY GOLDENS, captured from the string-shaped
@@ -56,8 +55,8 @@ func registerAnswerKinds(t *testing.T) {
 // a composed answer holds, the bare string is what a producer that cannot
 // compose blocks writes, and the reader normalises the second into the first.
 func TestAIBlockAnswer_SingleProseRendersAsTheStringDid(t *testing.T) {
-	registerAnswerKinds(t)
-	p := NewAIBlockProcessor(block.BlockServices{})
+	reg := answerRegistry()
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 	doc := foldDoc()
 
 	forms := []struct {
@@ -89,8 +88,8 @@ func TestAIBlockAnswer_SingleProseRendersAsTheStringDid(t *testing.T) {
 // renders no **ANSWER:** section at all — an answer that is not there is never
 // invented, and a bare marker with nothing after it invents one.
 func TestAIBlockAnswer_BlankAndPaddedAnswers(t *testing.T) {
-	registerAnswerKinds(t)
-	p := NewAIBlockProcessor(block.BlockServices{})
+	reg := answerRegistry()
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 	doc := foldDoc()
 
 	for _, tc := range []struct {
@@ -117,8 +116,8 @@ func TestAIBlockAnswer_BlankAndPaddedAnswers(t *testing.T) {
 // and the parts are joined by a blank line: the answer body assembles exactly
 // the way the question body does.
 func TestAIBlockAnswer_MixedKindsRenderThroughTheirOwnSeams(t *testing.T) {
-	registerAnswerKinds(t)
-	p := NewAIBlockProcessor(block.BlockServices{})
+	reg := answerRegistry()
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 	doc := foldDoc()
 
 	answer := []interface{}{
@@ -146,8 +145,8 @@ func TestAIBlockAnswer_MixedKindsRenderThroughTheirOwnSeams(t *testing.T) {
 // COMPLETE whose answer list is empty has nothing to embed, and embedding its
 // question alone would deposit it as the document's own heading.
 func TestAIBlockAnswer_AnEmptyAnswerEmbedsAsNothing(t *testing.T) {
-	registerAnswerKinds(t)
-	p := NewAIBlockProcessor(block.BlockServices{})
+	reg := answerRegistry()
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 
 	for _, tc := range []struct {
 		name   string
@@ -169,7 +168,7 @@ func TestAIBlockAnswer_AnEmptyAnswerEmbedsAsNothing(t *testing.T) {
 // LATER, at one door: the CLI's string, a string per block, and a composed list.
 // A blank span is not a block, so it mints none.
 func TestAIBlockAnswer_IngestFoldsEveryProducerShape(t *testing.T) {
-	p := NewAIBlockProcessor(block.BlockServices{})
+	p := NewAIBlockProcessor(block.BlockServices{}, newTestRegistry())
 
 	for _, tc := range []struct {
 		name     string
@@ -212,8 +211,8 @@ func TestAIBlockAnswer_IngestFoldsEveryProducerShape(t *testing.T) {
 // through the tool; when it did, the written answer stands and the message is
 // discarded.
 func TestAIBlockAnswer_ApplyWritesTheList(t *testing.T) {
-	registerAnswerKinds(t)
-	p := NewAIBlockProcessor(block.BlockServices{})
+	reg := answerRegistry()
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 	written := domain.Elements{foldProse("written through the tool")}
 
 	for _, tc := range []struct {
@@ -227,7 +226,7 @@ func TestAIBlockAnswer_ApplyWritesTheList(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			blk := domain.NewSieveBlock("ai-block", answerAskID, map[string]interface{}{"type": "ASK"})
 			blk.SetElements(block.AnswerAttr, written)
-			job := p.DescribeJob(block.JobContext{Block: &blk, UUID: foldDocUUID, Doc: block.DocView{ContainerAddressing: block.ContainerAddressing{UUID: foldDocUUID}}})
+			job := p.DescribeJob(block.JobContext{Block: &blk, UUID: foldDocUUID, Doc: block.NewDocView(foldDocUUID, nil, reg)})
 			if job == nil {
 				t.Fatal("an ai-block always has async work")
 			}
@@ -253,8 +252,8 @@ func TestAIBlockAnswer_ApplyWritesTheList(t *testing.T) {
 // Both slots are element lists, so both are children: the answer's blocks are
 // this block's children exactly as the question's are, in slot order.
 func TestAIBlockAnswer_ChildrenSpanBothSlots(t *testing.T) {
-	registerAnswerKinds(t)
-	p := NewAIBlockProcessor(block.BlockServices{})
+	reg := answerRegistry()
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 
 	blk := answered("ASK", []interface{}{
 		answerElement(block.KindProse, map[string]interface{}{"content": "because"}),

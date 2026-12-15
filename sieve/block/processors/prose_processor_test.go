@@ -15,10 +15,8 @@ import (
 
 // Embed in Document (ActionTransform) is faithful markdown: a code source becomes a fence.
 func TestProseProcessor_Transform_embedReturnsFence(t *testing.T) {
-	block.ResetRegistry()
-	block.RegisterProcessor(&CodeBlockProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "code"}})
-	defer block.UnregisterProcessor("code")
-	var p ProseProcessor
+	reg := newTestRegistry(&CodeBlockProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "code"}})
+	p := NewProseProcessor(reg)
 	entries := []block.ContentEntry{{MIMEType: "sieve/code", Content: `{"language":"java","source":"class A {}"}`}}
 
 	content, _ := p.Transform(entries, "", "", block.ActionTransform)["content"].(string)
@@ -31,10 +29,8 @@ func TestProseProcessor_Transform_embedReturnsFence(t *testing.T) {
 // IS document markdown (block.MarkdownContenter), so it embeds directly — no
 // ```markdown fence. The escape hatch for markdown captured as a code block.
 func TestProseProcessor_Transform_embedMarkdownCodeUnwraps(t *testing.T) {
-	block.ResetRegistry()
-	block.RegisterProcessor(&CodeBlockProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "code"}})
-	defer block.UnregisterProcessor("code")
-	var p ProseProcessor
+	reg := newTestRegistry(&CodeBlockProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "code"}})
+	p := NewProseProcessor(reg)
 	src := "# Notes\n\n- item one\n- item two"
 	entries := []block.ContentEntry{{MIMEType: "sieve/code", Content: `{"language":"markdown","source":` + strconv.Quote(src) + `}`}}
 
@@ -49,10 +45,8 @@ func TestProseProcessor_Transform_embedMarkdownCodeUnwraps(t *testing.T) {
 // whose text is the source's, line for line: indentation, blank lines and runs
 // of spaces kept (as no-break spaces, a tab as four), no fence, no emphasis.
 func TestProseProcessor_Transform_undoReturnsSafePlainText(t *testing.T) {
-	block.ResetRegistry()
-	block.RegisterProcessor(&CodeBlockProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "code"}})
-	defer block.UnregisterProcessor("code")
-	var p ProseProcessor
+	reg := newTestRegistry(&CodeBlockProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "code"}})
+	p := NewProseProcessor(reg)
 	cases := []struct{ name, src string }{
 		{"java: indentation and a blank line", "public class Greeter {\n    private final String name;\n\n    public Greeter(String name) {\n        this.name = name;\n    }\n}"},
 		{"E13 python: __init__ and indentation", "class Greeter:\n    def __init__(self, name):\n        self.name = name  # keep  two spaces"},
@@ -88,9 +82,9 @@ func TestProseProcessor_Transform_undoReturnsSafePlainText(t *testing.T) {
 // "Specifically regarding" targets feature is replicated on prose — derived from
 // the ==highlighted== words that live in the block's content.
 func TestProseProcessor_BuildContextEmitsHighlightTargets(t *testing.T) {
-	var p ProseProcessor
+	p := NewProseProcessor(newTestRegistry())
 	blk := p.newProseBlock("pr-1", "The patient showed ==acute== and ==rapid onset== symptoms.")
-	ctx := p.BuildContext(blk, block.DocView{}, nil).String()
+	ctx := p.BuildContext(blk, block.NewDocView("", nil, newTestRegistry()), nil).String()
 	if !strings.Contains(ctx, "Specifically regarding") {
 		t.Errorf("expected targets hint, got %q", ctx)
 	}
@@ -103,9 +97,9 @@ func TestProseProcessor_BuildContextEmitsHighlightTargets(t *testing.T) {
 }
 
 func TestProseProcessor_BuildContextNoHighlightsNoHint(t *testing.T) {
-	var p ProseProcessor
+	p := NewProseProcessor(newTestRegistry())
 	blk := p.newProseBlock("pr-1", "Plain prose, no highlights.")
-	ctx := p.BuildContext(blk, block.DocView{}, nil).String()
+	ctx := p.BuildContext(blk, block.NewDocView("", nil, newTestRegistry()), nil).String()
 	if strings.Contains(ctx, "Specifically regarding") {
 		t.Errorf("expected no hint without highlights, got %q", ctx)
 	}
@@ -116,18 +110,8 @@ func TestProseProcessor_BuildContextNoHighlightsNoHint(t *testing.T) {
 // answers, and the gap between them is the point — log hands out its
 // captured text so a reader can index it, and accepts no writes back.
 func TestProcessors_TextCapabilitiesAnswerThroughTheRegistry(t *testing.T) {
-	block.ResetRegistry()
-	block.RegisterProcessor(&ProseProcessor{})
-	block.RegisterProcessor(&CodeBlockProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "code"}})
-	block.RegisterProcessor(&DiagramProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "diagram"}})
-	block.RegisterProcessor(&LogProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "log"}})
-	block.RegisterProcessor(NewWebClipBlockProcessor(block.BlockServices{}))
-	block.RegisterProcessor(NewSmartCardProcessor(block.BlockServices{}))
-	block.RegisterProcessor(NewSmartImageProcessor(block.BlockServices{}))
-	block.RegisterProcessor(NewReferenceProcessor(block.BlockServices{}))
+	reg := newTestRegistry(&CodeBlockProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "code"}}, &DiagramProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "diagram"}}, &LogProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "log"}}, NewWebClipBlockProcessor(block.BlockServices{}), NewSmartCardProcessor(block.BlockServices{}), NewSmartImageProcessor(block.BlockServices{}), NewReferenceProcessor(block.BlockServices{}, block.NewRegistry()))
 	t.Cleanup(func() {
-		block.ResetRegistry()
-		block.RegisterProcessor(&ProseProcessor{})
 	})
 
 	cases := []struct {
@@ -157,10 +141,10 @@ func TestProcessors_TextCapabilitiesAnswerThroughTheRegistry(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.kind, func(t *testing.T) {
-			if _, ok := block.TextBearerFor(tc.kind); ok != tc.bears {
+			if _, ok := reg.TextBearerFor(tc.kind); ok != tc.bears {
 				t.Errorf("TextBearerFor(%q) = %v, want %v", tc.kind, ok, tc.bears)
 			}
-			if _, ok := block.TextUpdaterFor(tc.kind); ok != tc.updatable {
+			if _, ok := reg.TextUpdaterFor(tc.kind); ok != tc.updatable {
 				t.Errorf("TextUpdaterFor(%q) = %v, want %v", tc.kind, ok, tc.updatable)
 			}
 		})
@@ -172,7 +156,7 @@ func TestProcessors_TextCapabilitiesAnswerThroughTheRegistry(t *testing.T) {
 func TestDisplayKinds_NormalisedText(t *testing.T) {
 	card := NewSmartCardProcessor(block.BlockServices{})
 	image := NewSmartImageProcessor(block.BlockServices{})
-	ref := NewReferenceProcessor(block.BlockServices{})
+	ref := NewReferenceProcessor(block.BlockServices{}, block.NewRegistry())
 	const uri = "sieve://0198f3a2-6f00-7000-8000-000000000001"
 	cache := map[string]interface{}{"title": "Auth Design", "summary": "Token rotation", "mime": "sieve/note", "quote": "rotate hourly"}
 	cases := []struct {
@@ -215,7 +199,7 @@ func TestDisplayKinds_NormalisedText(t *testing.T) {
 // What that reading is derived from, case by case, is
 // prose_reading_test.go's table.
 func TestProseProcessor_NormalisedTextBearsOneSegmentOfProsesOwnReading(t *testing.T) {
-	var p ProseProcessor
+	p := NewProseProcessor(newTestRegistry())
 	cases := []struct {
 		name    string
 		content string
@@ -254,7 +238,7 @@ func TestProseProcessor_NormalisedTextBearsOneSegmentOfProsesOwnReading(t *testi
 }
 
 func TestProseProcessor_DeserializeSplitsAtMarkers(t *testing.T) {
-	var p ProseProcessor
+	p := NewProseProcessor(newTestRegistry())
 	raw := "<!--s:pr-1-->\nHello world\n<!--/s:pr-1-->\n\n<!--s:pr-2 pr-old-->\nSecond\n<!--/s:pr-2-->"
 	blocks, err := p.Deserialize(block.Region{Raw: raw})
 	if err != nil {
@@ -272,7 +256,7 @@ func TestProseProcessor_DeserializeSplitsAtMarkers(t *testing.T) {
 }
 
 func TestProseProcessor_DeserializeUndelimitedMintsOneBlock(t *testing.T) {
-	var p ProseProcessor
+	p := NewProseProcessor(newTestRegistry())
 	blocks, err := p.Deserialize(block.Region{Raw: "just some prose\nover two lines"})
 	if err != nil {
 		t.Fatal(err)
@@ -286,7 +270,7 @@ func TestProseProcessor_DeserializeUndelimitedMintsOneBlock(t *testing.T) {
 }
 
 func TestProseProcessor_DeserializeKeepsUnclaimedFenceAsContent(t *testing.T) {
-	var p ProseProcessor
+	p := NewProseProcessor(newTestRegistry())
 	raw := "text before\n```python\nprint(1)\n```\ntext after"
 	blocks, err := p.Deserialize(block.Region{Raw: raw})
 	if err != nil {
@@ -301,20 +285,15 @@ func TestProseProcessor_DeserializeKeepsUnclaimedFenceAsContent(t *testing.T) {
 }
 
 func TestProseProcessor_AcceptsIsTerminal(t *testing.T) {
-	var p ProseProcessor
+	p := NewProseProcessor(newTestRegistry())
 	if !p.Accepts(block.Region{Kind: "anything", Raw: "x"}) {
 		t.Error("prose must accept everything (terminal mop-up)")
 	}
 }
 
 func TestProseProcessor_IsSupportedContent_offersUndoForTaggedSource(t *testing.T) {
-	block.ResetRegistry()
-	// Restore prose registration after the test so other tests that rely on the
-	// prose processor (registered via init()) are not left with an empty registry.
-	t.Cleanup(func() { block.RegisterProcessor(&ProseProcessor{}) })
-	block.RegisterProcessor(&CodeBlockProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "code"}})
-	defer block.UnregisterProcessor("code")
-	var p ProseProcessor
+	reg := newTestRegistry(&CodeBlockProcessor{FencedDeserializer: block.FencedDeserializer{Kind: "code"}})
+	p := NewProseProcessor(reg)
 
 	tagged := []block.ContentEntry{{MIMEType: "sieve/code", Content: `{"source":"x = 1\ny = 2","smartPaste":true}`}}
 	if !p.IsSupportedContent(tagged).Has(block.ActionUndoSmartPaste) {
@@ -374,10 +353,8 @@ func (f *fakeSmartImage) OnChange(_ *domain.SieveBlock) {}
 // image markdown — delegating the asset-save AND the ![](url) to smart-image — not fall
 // through to the diagram's mermaid-fence MarkdownRepresentation.
 func TestProseProcessor_Transform_embedImageDelegatesToSmartImage(t *testing.T) {
-	block.ResetRegistry()
-	t.Cleanup(func() { block.RegisterProcessor(&ProseProcessor{}) })
-	block.RegisterProcessor(&fakeSmartImage{FencedDeserializer: block.FencedDeserializer{Kind: "smart-image"}})
-	var p ProseProcessor
+	reg := newTestRegistry(&fakeSmartImage{FencedDeserializer: block.FencedDeserializer{Kind: "smart-image"}})
+	p := NewProseProcessor(reg)
 
 	// Entries as prose's resolveEntries hands them: the diagram source text PLUS the
 	// rendered SVG image entry it inserted.

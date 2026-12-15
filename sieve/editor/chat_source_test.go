@@ -11,9 +11,10 @@ import (
 )
 
 func TestChatSource_SearchAndResolve(t *testing.T) {
-	chats, notebooks, ds, _ := newTestChats(t)
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
-	source := NewChatSource(chats)
+	reg := newTestRegistry()
+	chats, notebooks, ds, _ := newTestChats(t, reg)
+	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
+	source := NewChatSource(chats, reg)
 
 	c := newChat(t, chats)
 	var err error

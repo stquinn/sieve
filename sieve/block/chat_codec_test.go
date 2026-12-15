@@ -19,7 +19,7 @@ func chatExchange(question, answer string) domain.SieveBlock {
 }
 
 func TestChatCodec_RoundTripKeepsOrder(t *testing.T) {
-	codec := NewChatCodec(GlobalRegistry())
+	codec := NewChatCodec(NewRegistry())
 	for _, tc := range []struct {
 		name      string
 		exchanges []domain.SieveBlock
@@ -72,7 +72,7 @@ func TestChatCodec_RoundTripKeepsOrder(t *testing.T) {
 }
 
 func TestChatCodec_Refuses(t *testing.T) {
-	codec := NewChatCodec(GlobalRegistry())
+	codec := NewChatCodec(NewRegistry())
 	prose := domain.NewSieveBlock(KindProse, "", map[string]interface{}{"content": "not an exchange"})
 	if _, err := codec.Encode([]domain.SieveBlock{chatExchange("q", ""), prose}); err == nil {
 		t.Error("Encode accepted a prose block as an exchange")

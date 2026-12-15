@@ -15,11 +15,10 @@ const testDocumentUUID = "0197b1f4-1111-7222-8333-444455556666"
 // read-only re-parse — findBlockByID's markdown fallback, AI context building, a
 // snapshot — must hand back exactly what is on disk.
 func TestDeserialize_DoesNotMigrateAssetURLs(t *testing.T) {
-	RegisterProcessor(newFakeProc("smart-image"))
-	defer UnregisterProcessor("smart-image")
+	reg := newTestRegistry(newFakeProc("smart-image"))
 	legacy := "/sieve/" + testAssetUUID + "/im.png"
 
-	blocks, err := NewDocumentCodec(GlobalRegistry()).Deserialize(
+	blocks, err := NewDocumentCodec(reg).Deserialize(
 		"```smart-image\nid: im-1\nsrc: " + legacy + "\n```")
 	if err != nil {
 		t.Fatalf("Deserialize: %v", err)
@@ -39,7 +38,7 @@ func TestDocumentMigrator_RunsIdentityAndAssetURLSteps(t *testing.T) {
 			"src": "/sieve/" + testAssetUUID + "/im.png",
 		}},
 	}
-	out, changed := DocumentMigrator{}.Migrate(in, testDocumentUUID)
+	out, changed := NewDocumentMigrator(NewRegistry(), false).Migrate(in, testDocumentUUID)
 	if !changed {
 		t.Fatal("changed = false for a tree needing both migrations")
 	}
@@ -61,7 +60,7 @@ func TestDocumentMigrator_AssetURLOnlyStillReportsChanged(t *testing.T) {
 			"src": "/sieve/" + testAssetUUID + "/im.png",
 		}},
 	}
-	out, changed := DocumentMigrator{}.Migrate(in, testDocumentUUID)
+	out, changed := NewDocumentMigrator(NewRegistry(), false).Migrate(in, testDocumentUUID)
 	if !changed {
 		t.Fatal("changed = false for a document whose only debt is a legacy asset route")
 	}
@@ -79,7 +78,7 @@ func TestDocumentMigrator_RunsReferenceURIStep(t *testing.T) {
 			"uri": "container:" + testAssetUUID,
 		}},
 	}
-	out, changed := DocumentMigrator{}.Migrate(in, testDocumentUUID)
+	out, changed := NewDocumentMigrator(NewRegistry(), false).Migrate(in, testDocumentUUID)
 	if !changed {
 		t.Fatal("changed = false for a document whose only debt is a legacy reference uri")
 	}
@@ -99,7 +98,7 @@ func TestDocumentMigrator_RunsAssetURIStep(t *testing.T) {
 			"svgAsset": "/ui/assets/" + testDocumentUUID + "/flow.svg",
 		}},
 	}
-	out, changed := DocumentMigrator{}.Migrate(in, testDocumentUUID)
+	out, changed := NewDocumentMigrator(NewRegistry(), false).Migrate(in, testDocumentUUID)
 	if !changed {
 		t.Fatal("changed = false for a document carrying stored asset routes")
 	}
@@ -119,7 +118,7 @@ func TestDocumentMigrator_CleanTreeIsUnchanged(t *testing.T) {
 			"src": "sieve://" + testDocumentUUID + "/im.png",
 		}},
 	}
-	if _, changed := (DocumentMigrator{}).Migrate(in, testDocumentUUID); changed {
+	if _, changed := NewDocumentMigrator(NewRegistry(), false).Migrate(in, testDocumentUUID); changed {
 		t.Fatal("a fully migrated tree reported changed = true")
 	}
 }
@@ -128,7 +127,7 @@ func TestDocumentMigrator_CleanTreeIsUnchanged(t *testing.T) {
 // rewrites the legacy value a child of a parent holds, in the parent's payload,
 // and leaves the input as it was.
 func TestMigrators_RewriteInsideAChild(t *testing.T) {
-	registerParentKind(t, "fk-parent")
+	reg := newTestRegistry(newFakeParentProc("fk-parent"))
 	const childID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4d01"
 	for _, tc := range []struct {
 		name    string
@@ -139,26 +138,26 @@ func TestMigrators_RewriteInsideAChild(t *testing.T) {
 		want    string // the child's value under key after; "" for absent
 	}{
 		{"asset url", KindProse, map[string]interface{}{"content": "![a](/sieve/" + testAssetUUID + "/im.png)"},
-			func(b []domain.SieveBlock) ([]domain.SieveBlock, bool) { return AssetURLMigrator{}.Migrate(b) },
+			func(b []domain.SieveBlock) ([]domain.SieveBlock, bool) { return NewAssetURLMigrator(reg).Migrate(b) },
 			"content", "![a](/ui/assets/" + testAssetUUID + "/im.png)"},
 		{"asset uri", "smart-image", map[string]interface{}{"src": "photo.png"},
 			func(b []domain.SieveBlock) ([]domain.SieveBlock, bool) {
-				return AssetURIMigrator{}.Migrate(b, testDocumentUUID)
+				return NewAssetURIMigrator(reg).Migrate(b, testDocumentUUID)
 			},
 			"src", "sieve://" + testDocumentUUID + "/photo.png"},
 		{"reference src", KindReference, map[string]interface{}{"src": "notes.txt"},
 			func(b []domain.SieveBlock) ([]domain.SieveBlock, bool) {
-				return ReferenceMigrator{}.Migrate(b, testDocumentUUID)
+				return NewReferenceMigrator(reg).Migrate(b, testDocumentUUID)
 			},
 			"uri", "sieve://" + testDocumentUUID + "/notes.txt"},
 		{"reference legacy scheme", KindReference, map[string]interface{}{"uri": "container:" + testAssetUUID},
 			func(b []domain.SieveBlock) ([]domain.SieveBlock, bool) {
-				return ReferenceMigrator{}.Migrate(b, testDocumentUUID)
+				return NewReferenceMigrator(reg).Migrate(b, testDocumentUUID)
 			},
 			"uri", "sieve://" + testAssetUUID},
 		{"ai-block response", "ai-block", map[string]interface{}{"response": "Because."},
 			func(b []domain.SieveBlock) ([]domain.SieveBlock, bool) {
-				return AIBlockMigrator{}.Migrate(b, testDocumentUUID)
+				return NewAIBlockMigrator(reg).Migrate(b, testDocumentUUID)
 			},
 			"response", ""},
 	} {
@@ -174,14 +173,14 @@ func TestMigrators_RewriteInsideAChild(t *testing.T) {
 			if !changed {
 				t.Fatal("changed = false for a legacy value inside a child")
 			}
-			child, _ := GlobalRegistry().Find(out, childID)
+			child, _ := reg.Find(out, childID)
 			if child == nil {
 				t.Fatalf("the child is gone: %+v", out[0].Attrs)
 			}
 			if got, _ := child.Attrs[tc.key].(string); got != tc.want {
 				t.Errorf("child %s = %q, want %q", tc.key, got, tc.want)
 			}
-			if stored, _ := GlobalRegistry().Find(in, childID); stored.Attrs[tc.key] != tc.attrs[tc.key] {
+			if stored, _ := reg.Find(in, childID); stored.Attrs[tc.key] != tc.attrs[tc.key] {
 				t.Errorf("the input's child %s became %v", tc.key, stored.Attrs[tc.key])
 			}
 		})

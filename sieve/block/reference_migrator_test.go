@@ -22,7 +22,7 @@ func referenceBlock(id string, attrs map[string]interface{}) domain.SieveBlock {
 
 func TestReferenceMigrator_ContainerMapping(t *testing.T) {
 	in := []domain.SieveBlock{referenceBlock("rf-1", map[string]interface{}{"uri": "container:" + testAssetUUID})}
-	out, changed := ReferenceMigrator{}.Migrate(in, testRefDocUUID)
+	out, changed := NewReferenceMigrator(NewRegistry()).Migrate(in, testRefDocUUID)
 	if !changed {
 		t.Fatal("changed = false")
 	}
@@ -33,7 +33,7 @@ func TestReferenceMigrator_ContainerMapping(t *testing.T) {
 
 func TestReferenceMigrator_PinnedContainerMapping(t *testing.T) {
 	in := []domain.SieveBlock{referenceBlock("rf-1", map[string]interface{}{"uri": "container:" + testAssetUUID + "@v3"})}
-	out, changed := ReferenceMigrator{}.Migrate(in, testRefDocUUID)
+	out, changed := NewReferenceMigrator(NewRegistry()).Migrate(in, testRefDocUUID)
 	if !changed {
 		t.Fatal("changed = false")
 	}
@@ -44,7 +44,7 @@ func TestReferenceMigrator_PinnedContainerMapping(t *testing.T) {
 
 func TestReferenceMigrator_BlockLeafMapping(t *testing.T) {
 	in := []domain.SieveBlock{referenceBlock("rf-1", map[string]interface{}{"uri": "block:" + testAssetUUID + "/my-handle"})}
-	out, changed := ReferenceMigrator{}.Migrate(in, testRefDocUUID)
+	out, changed := NewReferenceMigrator(NewRegistry()).Migrate(in, testRefDocUUID)
 	if !changed {
 		t.Fatal("changed = false")
 	}
@@ -55,7 +55,7 @@ func TestReferenceMigrator_BlockLeafMapping(t *testing.T) {
 
 func TestReferenceMigrator_PinnedBlockLeafMapping(t *testing.T) {
 	in := []domain.SieveBlock{referenceBlock("rf-1", map[string]interface{}{"uri": "block:" + testAssetUUID + "@v7/my-handle"})}
-	out, changed := ReferenceMigrator{}.Migrate(in, testRefDocUUID)
+	out, changed := NewReferenceMigrator(NewRegistry()).Migrate(in, testRefDocUUID)
 	if !changed {
 		t.Fatal("changed = false")
 	}
@@ -69,7 +69,7 @@ func TestReferenceMigrator_PinnedBlockLeafMapping(t *testing.T) {
 func TestReferenceMigrator_BareBlockUUIDLeftUntouched(t *testing.T) {
 	legacy := "block:" + testAssetUUID
 	in := []domain.SieveBlock{referenceBlock("rf-1", map[string]interface{}{"uri": legacy})}
-	out, changed := ReferenceMigrator{}.Migrate(in, testRefDocUUID)
+	out, changed := NewReferenceMigrator(NewRegistry()).Migrate(in, testRefDocUUID)
 	if changed {
 		t.Fatal("changed = true for a bare block:{uuid}, which has no sieve:// spelling")
 	}
@@ -80,7 +80,7 @@ func TestReferenceMigrator_BareBlockUUIDLeftUntouched(t *testing.T) {
 
 func TestReferenceMigrator_SrcFold(t *testing.T) {
 	in := []domain.SieveBlock{referenceBlock("rf-1", map[string]interface{}{"src": "notes.txt"})}
-	out, changed := ReferenceMigrator{}.Migrate(in, testRefDocUUID)
+	out, changed := NewReferenceMigrator(NewRegistry()).Migrate(in, testRefDocUUID)
 	if !changed {
 		t.Fatal("changed = false")
 	}
@@ -94,7 +94,7 @@ func TestReferenceMigrator_SrcFold(t *testing.T) {
 
 func TestReferenceMigrator_RelativeURIAbsolutised(t *testing.T) {
 	in := []domain.SieveBlock{referenceBlock("rf-1", map[string]interface{}{"uri": "/notes.txt"})}
-	out, changed := ReferenceMigrator{}.Migrate(in, testRefDocUUID)
+	out, changed := NewReferenceMigrator(NewRegistry()).Migrate(in, testRefDocUUID)
 	if !changed {
 		t.Fatal("changed = false")
 	}
@@ -106,7 +106,7 @@ func TestReferenceMigrator_RelativeURIAbsolutised(t *testing.T) {
 func TestReferenceMigrator_BothSetURIWins(t *testing.T) {
 	held := "sieve://" + testAssetUUID + "/held.txt"
 	in := []domain.SieveBlock{referenceBlock("rf-1", map[string]interface{}{"uri": held, "src": "stale.txt"})}
-	out, changed := ReferenceMigrator{}.Migrate(in, testRefDocUUID)
+	out, changed := NewReferenceMigrator(NewRegistry()).Migrate(in, testRefDocUUID)
 	if !changed {
 		t.Fatal("changed = false")
 	}
@@ -124,7 +124,7 @@ func TestReferenceMigrator_IgnoresNonReferenceKinds(t *testing.T) {
 	in := []domain.SieveBlock{
 		{ID: "im-1", Kind: "smart-image", Attrs: map[string]interface{}{"id": "im-1", "src": "im-1.png"}},
 	}
-	out, changed := ReferenceMigrator{}.Migrate(in, testRefDocUUID)
+	out, changed := NewReferenceMigrator(NewRegistry()).Migrate(in, testRefDocUUID)
 	if changed {
 		t.Fatal("changed = true for a non-reference block")
 	}
@@ -138,7 +138,7 @@ func TestReferenceMigrator_IgnoresNonReferenceKinds(t *testing.T) {
 
 func TestReferenceMigrator_CleanTreeAllocatesNothing(t *testing.T) {
 	in := []domain.SieveBlock{referenceBlock("rf-1", map[string]interface{}{"uri": "sieve://" + testAssetUUID + "/leaf"})}
-	out, changed := ReferenceMigrator{}.Migrate(in, testRefDocUUID)
+	out, changed := NewReferenceMigrator(NewRegistry()).Migrate(in, testRefDocUUID)
 	if changed {
 		t.Fatal("changed = true for an already-migrated tree")
 	}
@@ -152,7 +152,7 @@ func TestReferenceMigrator_CleanTreeAllocatesNothing(t *testing.T) {
 
 func TestReferenceMigrator_DoesNotMutateInput(t *testing.T) {
 	in := []domain.SieveBlock{referenceBlock("rf-1", map[string]interface{}{"src": "notes.txt"})}
-	ReferenceMigrator{}.Migrate(in, testRefDocUUID)
+	NewReferenceMigrator(NewRegistry()).Migrate(in, testRefDocUUID)
 	if _, ok := in[0].Attrs["uri"]; ok {
 		t.Fatal("Migrate mutated its input's Attrs map — undo and the caller's snapshot depend on it not doing that")
 	}
@@ -162,7 +162,7 @@ func TestReferenceMigrator_DoesNotMutateInput(t *testing.T) {
 }
 
 func TestReferenceMigrator_EmptyAndNil(t *testing.T) {
-	m := ReferenceMigrator{}
+	m := NewReferenceMigrator(NewRegistry())
 	if out, changed := m.Migrate(nil, testRefDocUUID); out != nil || changed {
 		t.Fatalf("nil input: got %v, %v", out, changed)
 	}
@@ -179,7 +179,7 @@ func TestReferenceMigrator_FoldsLegacyFace(t *testing.T) {
 		"title": "Auth Design", "mime": "sieve/note",
 		"summary": "Token rotation", "bytes": "42",
 	})}
-	out, changed := ReferenceMigrator{}.Migrate(in, testRefDocUUID)
+	out, changed := NewReferenceMigrator(NewRegistry()).Migrate(in, testRefDocUUID)
 	if !changed {
 		t.Fatal("a legacy root face must report the tree changed")
 	}
@@ -212,7 +212,7 @@ func TestReferenceMigrator_CacheWinsOverLegacyRoot(t *testing.T) {
 		"title": "Stale Root",
 		"cache": map[string]interface{}{"title": "Fresh Cache"},
 	})}
-	out, changed := ReferenceMigrator{}.Migrate(in, testRefDocUUID)
+	out, changed := NewReferenceMigrator(NewRegistry()).Migrate(in, testRefDocUUID)
 	if !changed {
 		t.Fatal("a stray root attr beside a cache must still report changed")
 	}
@@ -232,7 +232,7 @@ func TestReferenceMigrator_EmptyLegacyFaceDropsWithoutACache(t *testing.T) {
 	in := []domain.SieveBlock{referenceBlock("rf-1", map[string]interface{}{
 		"uri": "sieve://" + testAssetUUID, "title": "", "mime": "", "summary": "", "bytes": "",
 	})}
-	out, changed := ReferenceMigrator{}.Migrate(in, testRefDocUUID)
+	out, changed := NewReferenceMigrator(NewRegistry()).Migrate(in, testRefDocUUID)
 	if !changed {
 		t.Fatal("dropping empty legacy keys is still a rewrite")
 	}
@@ -252,7 +252,7 @@ func TestReferenceMigrator_SrcAndFaceFoldTogether(t *testing.T) {
 	in := []domain.SieveBlock{referenceBlock("rf-1", map[string]interface{}{
 		"src": "rf-1.yml", "title": "swagger.yml", "mime": "text/yaml",
 	})}
-	out, changed := ReferenceMigrator{}.Migrate(in, testRefDocUUID)
+	out, changed := NewReferenceMigrator(NewRegistry()).Migrate(in, testRefDocUUID)
 	if !changed {
 		t.Fatal("changed = false")
 	}
@@ -270,7 +270,7 @@ func TestReferenceMigrator_FoldedShapeIsAlreadyClean(t *testing.T) {
 		"uri":   "sieve://" + testAssetUUID,
 		"cache": map[string]interface{}{"title": "Auth Design", "mime": "sieve/note"},
 	})}
-	if _, changed := (ReferenceMigrator{}).Migrate(in, testRefDocUUID); changed {
+	if _, changed := (NewReferenceMigrator(NewRegistry())).Migrate(in, testRefDocUUID); changed {
 		t.Error("a cache-shaped block must not report a change")
 	}
 }
@@ -303,7 +303,7 @@ func TestReferenceMigrator_AiBlockAttachmentContainerMapping(t *testing.T) {
 	in := []domain.SieveBlock{aiBlockWithAttachments(
 		map[string]interface{}{"uri": "container:" + testAssetUUID, "title": "Godot Notes"},
 	)}
-	out, changed := ReferenceMigrator{}.Migrate(in, testRefDocUUID)
+	out, changed := NewReferenceMigrator(NewRegistry()).Migrate(in, testRefDocUUID)
 	if !changed {
 		t.Fatal("a legacy attachment uri must report the tree changed")
 	}
@@ -325,7 +325,7 @@ func TestReferenceMigrator_AiBlockAttachmentPinnedMapping(t *testing.T) {
 	in := []domain.SieveBlock{aiBlockWithAttachments(
 		map[string]interface{}{"uri": "container:" + testAssetUUID + "@v3"},
 	)}
-	out, changed := ReferenceMigrator{}.Migrate(in, testRefDocUUID)
+	out, changed := NewReferenceMigrator(NewRegistry()).Migrate(in, testRefDocUUID)
 	if !changed {
 		t.Fatal("changed = false")
 	}
@@ -343,20 +343,20 @@ func TestReferenceMigrator_AiBlockAttachmentsCurrentAndUnrecognisedUntouched(t *
 		map[string]interface{}{"uri": current, "title": "Fine"},
 		map[string]interface{}{"uri": "container:not-a-uuid"},
 	)}
-	out, changed := ReferenceMigrator{}.Migrate(in, testRefDocUUID)
+	out, changed := NewReferenceMigrator(NewRegistry()).Migrate(in, testRefDocUUID)
 	if changed {
 		t.Errorf("nothing rewritable must report no change; got %v", attachmentURIs(t, out[0]))
 	}
 
 	clean := []domain.SieveBlock{aiBlockWithAttachments(map[string]interface{}{"uri": current})}
-	if _, changed := (ReferenceMigrator{}).Migrate(clean, testRefDocUUID); changed {
+	if _, changed := (NewReferenceMigrator(NewRegistry())).Migrate(clean, testRefDocUUID); changed {
 		t.Error("a current attachment list must not report a change")
 	}
 }
 
 func TestReferenceMigrator_AiBlockWithoutAttachmentsUntouched(t *testing.T) {
 	in := []domain.SieveBlock{{ID: "ai-1", Kind: "ai-block", Attrs: map[string]interface{}{"id": "ai-1", "question": "why?"}}}
-	if _, changed := (ReferenceMigrator{}).Migrate(in, testRefDocUUID); changed {
+	if _, changed := (NewReferenceMigrator(NewRegistry())).Migrate(in, testRefDocUUID); changed {
 		t.Error("an attachment-less ai-block must not report a change")
 	}
 }

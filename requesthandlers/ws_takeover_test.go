@@ -14,7 +14,7 @@ import (
 
 	"sieve/sieve"
 	"sieve/sieve/block"
-	_ "sieve/sieve/block/processors" // ProseProcessor self-registers via init
+	"sieve/sieve/block/processors"
 	"sieve/sieve/editor"
 	"sieve/sieve/ink"
 	"sieve/sieve/ink/radio"
@@ -83,6 +83,15 @@ type containerRig struct {
 	notebooks  notebook.NotebookService
 	containers *services.Containers
 	es         *editor.EditorService
+	registry   *block.Registry
+}
+
+// newTestRegistry is a registry of the prose kind: the production baseline a
+// test registers the kinds it reads in beside.
+func newTestRegistry() *block.Registry {
+	r := block.NewRegistry()
+	r.Register(processors.NewProseProcessor(r))
+	return r
 }
 
 // newContainerRig is the containerRig over fs, whose notebooks sync from the tablets tablets
@@ -90,7 +99,8 @@ type containerRig struct {
 // editor's autosave, 0 the default.
 func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration, tablets radio.Radio, wire ...func(*notebook.Wiring)) containerRig {
 	t.Helper()
-	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
+	registry := newTestRegistry()
+	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(registry))
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
@@ -98,27 +108,28 @@ func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration, table
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
-	notebooks := notebooksOver(t, fs, state, tablets, wire...)
-	chats, err := services.NewChatService(fs, block.NewChatCodec(block.GlobalRegistry()))
+	notebooks := notebooksOver(t, fs, registry, state, tablets, wire...)
+	chats, err := services.NewChatService(fs, block.NewChatCodec(registry))
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
 	containers := services.NewContainers(fs, map[string]services.ContainerService{store.TypeDocument: ds, store.TypeChat: chats, store.TypeNotebook: notebooks})
-	es := editor.NewEditorService(ds, nil, block.NewDocumentCodec(block.GlobalRegistry()), debounce)
+	es := editor.NewEditorService(ds, nil, registry, debounce)
 	es.SetChats(chats)
 	es.SetNotebooks(notebooks)
 	es.SetContainers(containers)
 	notebooks.SetChangeListener(es)
 	notebooks.SetPageJobs(es)
 	t.Cleanup(es.Stop)
-	return containerRig{state: state, ds: ds, chats: chats, notebooks: notebooks, containers: containers, es: es}
+	return containerRig{state: state, ds: ds, chats: chats, notebooks: notebooks, containers: containers, es: es, registry: registry}
 }
 
-// notebooksOver is the notebook service over fs and state, syncing from the tablets tablets reaches,
-// or from none when it is nil, wired as each of wire leaves it, and stopped when the test ends.
-func notebooksOver(t *testing.T, fs store.Store, state services.StateService, tablets radio.Radio, wire ...func(*notebook.Wiring)) notebook.NotebookService {
+// notebooksOver is the notebook service over fs, registry and state, syncing from the tablets
+// tablets reaches, or from none when it is nil, wired as each of wire leaves it, and stopped when
+// the test ends.
+func notebooksOver(t *testing.T, fs store.Store, registry *block.Registry, state services.StateService, tablets radio.Radio, wire ...func(*notebook.Wiring)) notebook.NotebookService {
 	t.Helper()
-	w := notebook.Wiring{Format: block.NewNotebookCodec(), Ink: ink.NewInkService(tablets, nil), Settings: state,
+	w := notebook.Wiring{Format: block.NewNotebookCodec(), Registry: registry, Ink: ink.NewInkService(tablets, nil), Settings: state,
 		Staging: notebook.NewNoteStaging(t.TempDir())}
 	for _, wired := range wire {
 		wired(&w)
@@ -139,7 +150,7 @@ func notebooksOver(t *testing.T, fs store.Store, state services.StateService, ta
 func newTestProvider(t *testing.T, fs store.Store, debounce time.Duration, tablets radio.Radio, wire ...func(*notebook.Wiring)) *sieve.ServiceProvider {
 	t.Helper()
 	rig := newContainerRig(t, fs, debounce, tablets, wire...)
-	return &sieve.ServiceProvider{Store: fs, Documents: rig.ds, Notebooks: rig.notebooks, Chats: rig.chats, Containers: rig.containers, Editor: rig.es, State: rig.state}
+	return &sieve.ServiceProvider{Registry: rig.registry, Store: fs, Documents: rig.ds, Notebooks: rig.notebooks, Chats: rig.chats, Containers: rig.containers, Editor: rig.es, State: rig.state}
 }
 
 // newWsTestServerOver is newWsTestServerWithJobs over the store fs, its notebooks synced from the

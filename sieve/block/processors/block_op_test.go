@@ -57,11 +57,10 @@ func TestBlockOp_DecodesWireEnvelope(t *testing.T) {
 // C.1 — ContentForSave serializes the authoritative Doc (blocks 1..N), not the
 // old InjectBlocks overlay. A change made only to Doc must surface on save.
 func TestShadowDocument_ContentForSave_SerializesDoc(t *testing.T) {
-	block.RegisterProcessor(NewCodeBlockProcessor(block.BlockServices{}))
-	t.Cleanup(func() { block.UnregisterProcessor("code") })
+	reg := newTestRegistry(NewCodeBlockProcessor(block.BlockServices{}))
 
 	md := "Hello.\n\n```code\nid: co-1\nsource: x = 1\n```"
-	shadow := block.NewShadow("u", md, block.NewDocumentCodec(block.GlobalRegistry()), 0, nil)
+	shadow := block.NewShadow("u", md, block.NewDocumentCodec(reg), 0, nil)
 
 	// The legacy "co-1" handle is upgraded to a UUID on load (#75), so address the
 	// block by the id it actually carries.
@@ -92,7 +91,7 @@ func TestShadowDocument_ContentForSave_SerializesDoc(t *testing.T) {
 // block. The frontend mints client-side and supplies it; this is the backend
 // floor that guarantees the invariant regardless of caller.
 func TestBlockDoc_ApplyOp_CreateBlockGeneratesIdWhenMissing(t *testing.T) {
-	s := &block.ShadowDocument{LiveBlocks: block.LiveBlocks{Blocks: []domain.SieveBlock{}}}
+	s := shadowHolding(newTestRegistry(), []domain.SieveBlock{})
 	if err := s.ApplyOp(block.BlockOp{Type: "create-block", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "fresh"}, Index: 0}); err != nil {
 		t.Fatalf("applyOpTo create-block with no id should generate one, got error: %v", err)
 	}
@@ -109,7 +108,7 @@ func TestBlockDoc_ApplyOp_CreateBlockGeneratesIdWhenMissing(t *testing.T) {
 }
 
 func TestBlockDoc_ApplyOp_CreateBlockKeepsGivenId(t *testing.T) {
-	s := &block.ShadowDocument{LiveBlocks: block.LiveBlocks{Blocks: []domain.SieveBlock{}}}
+	s := shadowHolding(newTestRegistry(), []domain.SieveBlock{})
 	if err := s.ApplyOp(block.BlockOp{Type: "create-block", BlockID: "pr-given", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "x"}, Index: 0}); err != nil {
 		t.Fatalf("applyOpTo: %v", err)
 	}
@@ -120,9 +119,9 @@ func TestBlockDoc_ApplyOp_CreateBlockKeepsGivenId(t *testing.T) {
 }
 
 func TestBlockDoc_ApplyOp_UpdateProseContent(t *testing.T) {
-	s := &block.ShadowDocument{LiveBlocks: block.LiveBlocks{Blocks: []domain.SieveBlock{
+	s := shadowHolding(newTestRegistry(), []domain.SieveBlock{
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "old"}},
-	}}}
+	})
 	if err := s.ApplyOp(block.BlockOp{Type: "update-block", BlockID: "pr-1", Attrs: map[string]interface{}{"content": "new"}}); err != nil {
 		t.Fatalf("applyOpTo: %v", err)
 	}
@@ -133,9 +132,9 @@ func TestBlockDoc_ApplyOp_UpdateProseContent(t *testing.T) {
 }
 
 func TestBlockDoc_ApplyOp_UpdateAttrsAndAliases(t *testing.T) {
-	s := &block.ShadowDocument{LiveBlocks: block.LiveBlocks{Blocks: []domain.SieveBlock{
+	s := shadowHolding(newTestRegistry(), []domain.SieveBlock{
 		{ID: "ai-1", Kind: "ai-block", Attrs: map[string]interface{}{"status": "PENDING"}},
-	}}}
+	})
 	op := block.BlockOp{
 		Type:    "update-block",
 		BlockID: "ai-1",
@@ -159,13 +158,12 @@ func TestBlockDoc_ApplyOp_UpdateAttrsAndAliases(t *testing.T) {
 // the child where its holder stores it. The structural ops act on the top-level
 // order: a child is neither replaced, deleted nor moved by one.
 func TestBlockDoc_ApplyOp_AChildIsUpdatedNotRestructured(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(NewAIBlockProcessor(block.BlockServices{}))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(block.BlockServices{}, reg))
 	host := domain.NewSieveBlock(block.KindAIBlock, "ai-1", map[string]interface{}{"status": block.BlockStatusComplete})
 	child := domain.NewSieveBlock(block.KindProse, "", map[string]interface{}{"content": "old"})
 	host.SetElements(block.AnswerAttr, domain.Elements{child})
-	s := &block.ShadowDocument{LiveBlocks: block.LiveBlocks{Blocks: []domain.SieveBlock{host}}}
+	s := shadowHolding(reg, []domain.SieveBlock{host})
 
 	if err := s.ApplyOp(block.BlockOp{Type: "update-block", BlockID: child.ID, Attrs: map[string]interface{}{"content": "new"}}); err != nil {
 		t.Fatalf("update-block of a child: %v", err)
@@ -188,18 +186,18 @@ func TestBlockDoc_ApplyOp_AChildIsUpdatedNotRestructured(t *testing.T) {
 }
 
 func TestBlockDoc_ApplyOp_UnknownBlockErrors(t *testing.T) {
-	s := &block.ShadowDocument{LiveBlocks: block.LiveBlocks{Blocks: []domain.SieveBlock{{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "x"}}}}}
+	s := shadowHolding(newTestRegistry(), []domain.SieveBlock{{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "x"}}})
 	if err := s.ApplyOp(block.BlockOp{Type: "update-block", BlockID: "nope", Attrs: map[string]interface{}{"content": "y"}}); err == nil {
 		t.Fatal("expected error updating a missing block, got nil")
 	}
 }
 
 func TestBlockDoc_ApplyOp_DeleteTopLevel(t *testing.T) {
-	s := &block.ShadowDocument{LiveBlocks: block.LiveBlocks{Blocks: []domain.SieveBlock{
+	s := shadowHolding(newTestRegistry(), []domain.SieveBlock{
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "a"}},
 		{ID: "pr-2", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "b"}},
 		{ID: "pr-3", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "c"}},
-	}}}
+	})
 	if err := s.ApplyOp(block.BlockOp{Type: "delete-block", BlockID: "pr-2"}); err != nil {
 		t.Fatalf("applyOpTo: %v", err)
 	}
@@ -210,11 +208,11 @@ func TestBlockDoc_ApplyOp_DeleteTopLevel(t *testing.T) {
 }
 
 func TestBlockDoc_ApplyOp_MoveReordersWithinParent(t *testing.T) {
-	s := &block.ShadowDocument{LiveBlocks: block.LiveBlocks{Blocks: []domain.SieveBlock{
+	s := shadowHolding(newTestRegistry(), []domain.SieveBlock{
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "a"}},
 		{ID: "pr-2", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "b"}},
 		{ID: "pr-3", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "c"}},
-	}}}
+	})
 	// Move pr-3 to the front (index 0).
 	if err := s.ApplyOp(block.BlockOp{Type: "move", BlockID: "pr-3", Index: 0}); err != nil {
 		t.Fatalf("applyOpTo: %v", err)
@@ -228,10 +226,10 @@ func TestBlockDoc_ApplyOp_MoveReordersWithinParent(t *testing.T) {
 }
 
 func TestBlockDoc_ApplyOp_CreateTopLevelAtIndex(t *testing.T) {
-	s := &block.ShadowDocument{LiveBlocks: block.LiveBlocks{Blocks: []domain.SieveBlock{
+	s := shadowHolding(newTestRegistry(), []domain.SieveBlock{
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "a"}},
 		{ID: "pr-2", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "b"}},
-	}}}
+	})
 	op := block.BlockOp{Type: "create-block", BlockID: "pr-mid", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "mid"}, Index: 1}
 	if err := s.ApplyOp(op); err != nil {
 		t.Fatalf("applyOpTo: %v", err)
@@ -248,9 +246,9 @@ func TestBlockDoc_ApplyOp_CreateTopLevelAtIndex(t *testing.T) {
 // A block is created in the top-level order: creating one into a parent is
 // refused.
 func TestBlockDoc_ApplyOp_CreateIntoParentRejected(t *testing.T) {
-	s := &block.ShadowDocument{LiveBlocks: block.LiveBlocks{Blocks: []domain.SieveBlock{
+	s := shadowHolding(newTestRegistry(), []domain.SieveBlock{
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "a"}},
-	}}}
+	})
 	op := block.BlockOp{
 		Type: "create-block", BlockID: "co-1", Kind: "code",
 		Attrs: map[string]interface{}{"source": "x = 1"}, Index: 0, ParentID: "pr-1",
@@ -267,11 +265,10 @@ func TestBlockDoc_ApplyOp_CreateIntoParentRejected(t *testing.T) {
 // ShadowDocument.ApplyOp must lock, apply, arm debounce, and leave the tree
 // consistent — same semantics as applyOpTo but through the live-doc entry point.
 func TestShadowDocument_ApplyOp_UpdatesTree(t *testing.T) {
-	block.RegisterProcessor(NewCodeBlockProcessor(block.BlockServices{}))
-	t.Cleanup(func() { block.UnregisterProcessor("code") })
+	reg := newTestRegistry(NewCodeBlockProcessor(block.BlockServices{}))
 
 	md := "Hello.\n\n```code\nid: co-1\nsource: x = 1\n```"
-	shadow := block.NewShadow("u", md, block.NewDocumentCodec(block.GlobalRegistry()), 0, nil)
+	shadow := block.NewShadow("u", md, block.NewDocumentCodec(reg), 0, nil)
 
 	// "co-1" is upgraded to a UUID on load (#75) — address the block by its real id.
 	codeID := blockIDOfKind(t, shadow, "code")
@@ -320,11 +317,11 @@ func equalStrs(a, b []string) bool {
 // what makes it safe to send last in a batch that also created or deleted blocks.
 func TestBlockDoc_ApplyOp_SetOrder(t *testing.T) {
 	newDoc := func() *block.ShadowDocument {
-		return &block.ShadowDocument{LiveBlocks: block.LiveBlocks{Blocks: []domain.SieveBlock{
+		return shadowHolding(newTestRegistry(), []domain.SieveBlock{
 			{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "a"}},
 			{ID: "pr-2", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "b"}},
 			{ID: "pr-3", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "c"}},
-		}}}
+		})
 	}
 	ids := func(s *block.ShadowDocument) string {
 		var out []string
@@ -361,10 +358,10 @@ func TestBlockDoc_ApplyOp_SetOrder(t *testing.T) {
 // partial list is the difference between a reorder and a mass delete.
 func TestBlockDoc_ApplyOp_SetOrderRejectsIncompleteOrUnknown(t *testing.T) {
 	newDoc := func() *block.ShadowDocument {
-		return &block.ShadowDocument{LiveBlocks: block.LiveBlocks{Blocks: []domain.SieveBlock{
+		return shadowHolding(newTestRegistry(), []domain.SieveBlock{
 			{ID: "pr-1", Kind: block.KindProse},
 			{ID: "pr-2", Kind: block.KindProse},
-		}}}
+		})
 	}
 	for name, order := range map[string][]string{
 		"missing a block":  {"pr-2"},
@@ -384,7 +381,7 @@ func TestBlockDoc_ApplyOp_SetOrderRejectsIncompleteOrUnknown(t *testing.T) {
 // A lens states a block again whenever it draws it, a document just opened
 // included: a statement of what the document already holds owes no save.
 func TestShadowDocument_AStatementOfWhatItHoldsOwesNoSave(t *testing.T) {
-	shadow := block.NewShadow("test-uuid", "A paragraph.\n", block.NewDocumentCodec(block.GlobalRegistry()), time.Hour, func() {})
+	shadow := block.NewShadow("test-uuid", "A paragraph.\n", block.NewDocumentCodec(newTestRegistry()), time.Hour, func() {})
 	t.Cleanup(shadow.StopDebounce)
 	ticket := shadow.BeginSave()
 	shadow.SaveWritten(ticket, domain.HashContent([]byte(ticket.Content)))
@@ -417,7 +414,7 @@ func TestShadowDocument_AStatementOfWhatItHoldsOwesNoSave(t *testing.T) {
 // by a job, which no lens states, is owed a save, and the save of it leaves
 // nothing owed.
 func TestShadowDocument_AChangeNoLensStatedIsOwedASaveUntilItIsWritten(t *testing.T) {
-	shadow := block.NewShadow("test-uuid", "A paragraph.\n", block.NewDocumentCodec(block.GlobalRegistry()), time.Hour, func() {})
+	shadow := block.NewShadow("test-uuid", "A paragraph.\n", block.NewDocumentCodec(newTestRegistry()), time.Hour, func() {})
 	t.Cleanup(shadow.StopDebounce)
 	save := func() {
 		ticket := shadow.BeginSave()

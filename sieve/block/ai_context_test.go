@@ -105,8 +105,8 @@ func TestDocView_Contexts_addressTheirNodeOrPrintNoHeader(t *testing.T) {
 		doc             DocView
 		want, wantWhole string
 	}{
-		{"a container", DocView{ContainerAddressing: ContainerAddressing{UUID: addrDoc}}, "ADDRESS: " + addr("pr-1") + "\nalpha", "ADDRESS: sieve://" + addrDoc + "\nalpha"},
-		{"no container", DocView{}, "alpha", "alpha"},
+		{"a container", DocView{ContainerAddressing: ContainerAddressing{UUID: addrDoc}, registry: NewRegistry()}, "ADDRESS: " + addr("pr-1") + "\nalpha", "ADDRESS: sieve://" + addrDoc + "\nalpha"},
+		{"no container", DocView{registry: NewRegistry()}, "alpha", "alpha"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

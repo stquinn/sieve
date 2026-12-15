@@ -12,9 +12,24 @@ import "sieve/sieve/domain"
 // pure parse: rewriting persisted content is a side effect only a
 // load-that-can-save path may take.
 type DocumentMigrator struct {
-	// Identity is the identity step, configured for the container kind: a
-	// notebook keeps its pages' ids (BlockIdentityMigrator.KeepTopLevel).
-	Identity BlockIdentityMigrator
+	identity   BlockIdentityMigrator
+	urls       AssetURLMigrator
+	assetURIs  AssetURIMigrator
+	references ReferenceMigrator
+	questions  AIBlockMigrator
+}
+
+// NewDocumentMigrator makes the pipeline over the blocks registry walks, its
+// identity step keeping the top-level ids when keepTopLevel says so
+// (NewBlockIdentityMigrator): a notebook keeps its pages' ids.
+func NewDocumentMigrator(registry *Registry, keepTopLevel bool) DocumentMigrator {
+	return DocumentMigrator{
+		identity:   NewBlockIdentityMigrator(registry, keepTopLevel),
+		urls:       NewAssetURLMigrator(registry),
+		assetURIs:  NewAssetURIMigrator(registry),
+		references: NewReferenceMigrator(registry),
+		questions:  NewAIBlockMigrator(registry),
+	}
 }
 
 // Migrate runs every load-time migration in order and reports whether any of
@@ -26,10 +41,10 @@ type DocumentMigrator struct {
 // sees canonical ids, and AIBlockMigrator runs last so the addresses it copies
 // into question elements have already been rewritten to their current spelling.
 func (m DocumentMigrator) Migrate(blocks []domain.SieveBlock, documentUUID string) ([]domain.SieveBlock, bool) {
-	blocks, idsChanged := m.Identity.Migrate(blocks)
-	blocks, urlsChanged := AssetURLMigrator{}.Migrate(blocks)
-	blocks, assetURIsChanged := AssetURIMigrator{}.Migrate(blocks, documentUUID)
-	blocks, urisChanged := ReferenceMigrator{}.Migrate(blocks, documentUUID)
-	blocks, questionsChanged := AIBlockMigrator{}.Migrate(blocks, documentUUID)
+	blocks, idsChanged := m.identity.Migrate(blocks)
+	blocks, urlsChanged := m.urls.Migrate(blocks)
+	blocks, assetURIsChanged := m.assetURIs.Migrate(blocks, documentUUID)
+	blocks, urisChanged := m.references.Migrate(blocks, documentUUID)
+	blocks, questionsChanged := m.questions.Migrate(blocks, documentUUID)
 	return blocks, idsChanged || urlsChanged || assetURIsChanged || urisChanged || questionsChanged
 }

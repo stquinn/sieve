@@ -16,12 +16,17 @@ import (
 // leaves documents nobody has opened carrying legacy short handles, unaddressable
 // from outside their own document. This is what /migrate-ids exists to close.
 type IdentitySweeper struct {
-	docs  *services.DocumentService
-	codec *block.DocumentCodec
+	docs     *services.DocumentService
+	registry *block.Registry
+	codec    *block.DocumentCodec
+	migrator block.DocumentMigrator
 }
 
-func NewIdentitySweeper(docs *services.DocumentService, codec *block.DocumentCodec) *IdentitySweeper {
-	return &IdentitySweeper{docs: docs, codec: codec}
+// NewIdentitySweeper builds the sweep over docs, each document parsed, migrated
+// and written through the processors in registry.
+func NewIdentitySweeper(docs *services.DocumentService, registry *block.Registry) *IdentitySweeper {
+	return &IdentitySweeper{docs: docs, registry: registry, codec: block.NewDocumentCodec(registry),
+		migrator: block.NewDocumentMigrator(registry, false)}
 }
 
 // SweepLibrary migrates every document, rewriting only those that changed. A
@@ -71,7 +76,7 @@ func (s *IdentitySweeper) sweepOne(uuid string) (bool, int, error) {
 	if err != nil {
 		return false, 0, fmt.Errorf("parse: %w", err)
 	}
-	after, changed := block.DocumentMigrator{}.Migrate(before, uuid)
+	after, changed := s.migrator.Migrate(before, uuid)
 	if !changed {
 		return false, 0, nil
 	}
@@ -92,13 +97,12 @@ func (s *IdentitySweeper) sweepOne(uuid string) (bool, int, error) {
 // block that kept it; a block a later step added holds an id before never held,
 // and is not counted.
 func (s *IdentitySweeper) countReidentified(before, after []domain.SieveBlock) int {
-	registry := block.GlobalRegistry()
 	held := map[string]int{}
-	for b := range registry.Walk(after) {
+	for b := range s.registry.Walk(after) {
 		held[b.ID]++
 	}
 	n := 0
-	for b := range registry.Walk(before) {
+	for b := range s.registry.Walk(before) {
 		if held[b.ID] > 0 {
 			held[b.ID]--
 		} else {

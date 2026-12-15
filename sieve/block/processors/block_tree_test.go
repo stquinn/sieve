@@ -14,7 +14,7 @@ func TestPairedDelimiter_SerializeProse(t *testing.T) {
 	doc := []domain.SieveBlock{
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "Hello."}},
 	}
-	got, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize(doc)
+	got, err := block.NewDocumentCodec(newTestRegistry()).Serialize(doc)
 	if err != nil {
 		t.Fatalf("serialize: %v", err)
 	}
@@ -26,7 +26,7 @@ func TestPairedDelimiter_SerializeProse(t *testing.T) {
 
 func TestPairedDelimiter_RoundTripProse(t *testing.T) {
 	md := "<!--s:pr-1-->\nHello.\n<!--/s:pr-1-->"
-	doc, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(md)
+	doc, err := block.NewDocumentCodec(newTestRegistry()).Deserialize(md)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -37,7 +37,7 @@ func TestPairedDelimiter_RoundTripProse(t *testing.T) {
 	if b.ID != "pr-1" || b.Kind != block.KindProse || b.Content() != "Hello." {
 		t.Fatalf("block: %+v", b)
 	}
-	out, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize(doc)
+	out, err := block.NewDocumentCodec(newTestRegistry()).Serialize(doc)
 	if err != nil {
 		t.Fatalf("serialize: %v", err)
 	}
@@ -52,7 +52,7 @@ func TestPairedDelimiter_AliasesRoundTrip(t *testing.T) {
 	doc := []domain.SieveBlock{
 		{ID: "pr-1", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "Merged."}, Aliases: []string{"pr-0", "pr-9"}},
 	}
-	md, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize(doc)
+	md, err := block.NewDocumentCodec(newTestRegistry()).Serialize(doc)
 	if err != nil {
 		t.Fatalf("serialize: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestPairedDelimiter_AliasesRoundTrip(t *testing.T) {
 	if md != want {
 		t.Fatalf("alias serialize:\n got: %q\nwant: %q", md, want)
 	}
-	got, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(md)
+	got, err := block.NewDocumentCodec(newTestRegistry()).Deserialize(md)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestPairedDelimiter_AliasesRoundTrip(t *testing.T) {
 // structural boundary.
 func TestPairedDelimiter_MultiParagraphIsOneBlock(t *testing.T) {
 	md := "<!--s:pr-1-->\nA\n\nB\n<!--/s:pr-1-->"
-	doc, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(md)
+	doc, err := block.NewDocumentCodec(newTestRegistry()).Deserialize(md)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestPairedDelimiter_MultiParagraphIsOneBlock(t *testing.T) {
 // never blank-line split. Blank lines carry no structural signal.
 func TestUndelimited_IsSingleBlock(t *testing.T) {
 	md := "First.\n\nSecond.\n\nThird."
-	doc, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(md)
+	doc, err := block.NewDocumentCodec(newTestRegistry()).Deserialize(md)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestPairedDelimiter_EmptyStructuralBlocksRoundTrip(t *testing.T) {
 		{ID: "pr-3", Kind: block.KindProse, Attrs: map[string]interface{}{"content": ""}},
 		{ID: "pr-4", Kind: block.KindProse, Attrs: map[string]interface{}{"content": "B"}},
 	}
-	codec := block.NewDocumentCodec(block.GlobalRegistry())
+	codec := block.NewDocumentCodec(newTestRegistry())
 	md, err := codec.Serialize(doc)
 	if err != nil {
 		t.Fatalf("serialize: %v", err)
@@ -144,7 +144,7 @@ func TestPairedDelimiter_EmptyStructuralBlocksRoundTrip(t *testing.T) {
 // block boundary. The marker line stays verbatim in the prose content.
 func TestUnbalancedOpen_IsLiteralText(t *testing.T) {
 	md := "<!--s:pr-1-->\nHello."
-	doc, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(md)
+	doc, err := block.NewDocumentCodec(newTestRegistry()).Deserialize(md)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -161,13 +161,12 @@ func TestUnbalancedOpen_IsLiteralText(t *testing.T) {
 // Leaf opacity: a literal `<!--s:…-->`/`<!--/s:…-->` inside a structured fence
 // is fence content, never re-scanned as a prose-block boundary.
 func TestOpacity_MarkerInsideCodeFenceNotParsed(t *testing.T) {
-	block.RegisterProcessor(NewCodeBlockProcessor(block.BlockServices{}))
-	t.Cleanup(func() { block.UnregisterProcessor("code") })
+	reg := newTestRegistry(NewCodeBlockProcessor(block.BlockServices{}))
 
 	md := "<!--s:pr-1-->\nIntro.\n<!--/s:pr-1-->\n\n" +
 		"```code\nid: co-1\nsource: |\n    <!--s:evil-->\n    not a block\n    <!--/s:evil-->\n```\n\n" +
 		"<!--s:pr-2-->\nOutro.\n<!--/s:pr-2-->"
-	doc, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(md)
+	doc, err := block.NewDocumentCodec(reg).Deserialize(md)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -181,20 +180,19 @@ func TestOpacity_MarkerInsideCodeFenceNotParsed(t *testing.T) {
 
 // Full bijection: prose + structured fence + prose round-trips byte-stable.
 func TestPairedDelimiter_BijectionWithFence(t *testing.T) {
-	block.RegisterProcessor(NewCodeBlockProcessor(block.BlockServices{}))
-	t.Cleanup(func() { block.UnregisterProcessor("code") })
+	reg := newTestRegistry(NewCodeBlockProcessor(block.BlockServices{}))
 
 	md := "<!--s:pr-a-->\nFirst.\n<!--/s:pr-a-->\n\n" +
 		"```code\nid: co-1\nsource: x = 1\n```\n\n" +
 		"<!--s:pr-c-->\nTail.\n<!--/s:pr-c-->"
-	doc, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(md)
+	doc, err := block.NewDocumentCodec(reg).Deserialize(md)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	if len(doc) != 3 {
 		t.Fatalf("want 3 blocks, got %d: %+v", len(doc), doc)
 	}
-	out, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize(doc)
+	out, err := block.NewDocumentCodec(reg).Serialize(doc)
 	if err != nil {
 		t.Fatalf("serialize: %v", err)
 	}

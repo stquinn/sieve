@@ -11,10 +11,10 @@ import (
 	"sieve/sieve/services"
 )
 
-func newSweeper(t *testing.T) (*IdentitySweeper, *services.DocumentService) {
+func newSweeper(t *testing.T, reg *block.Registry) (*IdentitySweeper, *services.DocumentService) {
 	t.Helper()
-	ds, _ := newTestDocumentService(t)
-	return NewIdentitySweeper(ds, block.NewDocumentCodec(block.GlobalRegistry())), ds
+	ds, _ := newTestDocumentService(t, reg)
+	return NewIdentitySweeper(ds, reg), ds
 }
 
 func saveDoc(t *testing.T, ds *services.DocumentService, body string) string {
@@ -28,8 +28,8 @@ func saveDoc(t *testing.T, ds *services.DocumentService, body string) string {
 }
 
 func TestSweepLibrary_UpgradesLegacyDocument(t *testing.T) {
-	resetRegistry()
-	sweeper, ds := newSweeper(t)
+	reg := newTestRegistry()
+	sweeper, ds := newSweeper(t, reg)
 	uuid := saveDoc(t, ds, "<!--s:pr-aaaa-->\nProse.\n<!--/s:pr-aaaa-->\n\n"+
 		"<!--s:pr-bbbb-->\nMore.\n<!--/s:pr-bbbb-->")
 
@@ -49,7 +49,7 @@ func TestSweepLibrary_UpgradesLegacyDocument(t *testing.T) {
 	if strings.Contains(body, "pr-aaaa") || strings.Contains(body, "pr-bbbb") {
 		t.Fatalf("legacy handles still on disk:\n%s", body)
 	}
-	blocks, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(body)
+	blocks, err := block.NewDocumentCodec(reg).Deserialize(body)
 	if err != nil {
 		t.Fatalf("reparse: %v", err)
 	}
@@ -64,17 +64,17 @@ func TestSweepLibrary_UpgradesLegacyDocument(t *testing.T) {
 // or an id another block holds, is re-identified and counted, and a block a later
 // step adds (an answer folded from a legacy response) is not.
 func TestSweepLibrary_ReidentifiesAndCountsChildren(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewAIBlockProcessor(block.BlockServices{}))
+	reg := newTestRegistry()
+	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
 	const top = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4f01"
-	sweeper, ds := newSweeper(t)
+	sweeper, ds := newSweeper(t, reg)
 	host := domain.NewSieveBlock(block.KindAIBlock, "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4f02", map[string]interface{}{
 		"status": block.BlockStatusComplete, "response": "Folded on load."})
 	host.SetElements(block.QuestionAttr, domain.Elements{
 		domain.NewSieveBlock(block.KindProse, top, map[string]interface{}{"content": "dup"}),
 		domain.NewSieveBlock(block.KindProse, "pr-old", map[string]interface{}{"content": "legacy"}),
 	})
-	body, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize([]domain.SieveBlock{
+	body, err := block.NewDocumentCodec(reg).Serialize([]domain.SieveBlock{
 		domain.NewSieveBlock(block.KindProse, top, map[string]interface{}{"content": "top"}),
 		host,
 	})
@@ -87,12 +87,12 @@ func TestSweepLibrary_ReidentifiesAndCountsChildren(t *testing.T) {
 		t.Fatalf("result = %+v, want 1 migrated, 2 blocks re-identified", got)
 	}
 	doc, _ := ds.LoadByUUID(uuid)
-	blocks, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(string(doc.Body()))
+	blocks, err := block.NewDocumentCodec(reg).Deserialize(string(doc.Body()))
 	if err != nil {
 		t.Fatalf("reparse: %v", err)
 	}
 	seen := map[string]bool{}
-	for b := range block.GlobalRegistry().Walk(blocks) {
+	for b := range reg.Walk(blocks) {
 		if !ident.Valid(b.ID) || seen[b.ID] {
 			t.Errorf("block %q holds %q, want a uuid no other block holds", b.Content(), b.ID)
 		}
@@ -103,8 +103,7 @@ func TestSweepLibrary_ReidentifiesAndCountsChildren(t *testing.T) {
 // The sweep reaches documents lazy migration never would, because nobody opened
 // them — that is the entire reason it exists.
 func TestSweepLibrary_CoversEveryDocument(t *testing.T) {
-	resetRegistry()
-	sweeper, ds := newSweeper(t)
+	sweeper, ds := newSweeper(t, newTestRegistry())
 	saveDoc(t, ds, "<!--s:pr-aaaa-->\nOne.\n<!--/s:pr-aaaa-->")
 	saveDoc(t, ds, "<!--s:pr-bbbb-->\nTwo.\n<!--/s:pr-bbbb-->")
 	saveDoc(t, ds, "<!--s:pr-cccc-->\nThree.\n<!--/s:pr-cccc-->")
@@ -118,8 +117,7 @@ func TestSweepLibrary_CoversEveryDocument(t *testing.T) {
 // A second sweep must find nothing to do, and must not rewrite anything — no
 // version churn for a library that is already migrated.
 func TestSweepLibrary_IsIdempotent(t *testing.T) {
-	resetRegistry()
-	sweeper, ds := newSweeper(t)
+	sweeper, ds := newSweeper(t, newTestRegistry())
 	uuid := saveDoc(t, ds, "<!--s:pr-aaaa-->\nProse.\n<!--/s:pr-aaaa-->")
 
 	if got := sweeper.SweepLibrary(); got.Migrated != 1 {
@@ -143,9 +141,8 @@ func TestSweepLibrary_IsIdempotent(t *testing.T) {
 }
 
 func TestSweepLibrary_RewritesRefs(t *testing.T) {
-	resetRegistry()
-	block.RegisterProcessor(processors.NewCodeBlockProcessor(block.BlockServices{}))
-	sweeper, ds := newSweeper(t)
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	sweeper, ds := newSweeper(t, reg)
 	uuid := saveDoc(t, ds, "<!--s:pr-aaaa-->\nTarget.\n<!--/s:pr-aaaa-->\n\n"+
 		"```code\nid: co-1\nref: pr-aaaa\nsource: x\n```")
 
@@ -154,7 +151,7 @@ func TestSweepLibrary_RewritesRefs(t *testing.T) {
 	}
 
 	doc, _ := ds.LoadByUUID(uuid)
-	blocks, err := block.NewDocumentCodec(block.GlobalRegistry()).Deserialize(string(doc.Body()))
+	blocks, err := block.NewDocumentCodec(reg).Deserialize(string(doc.Body()))
 	if err != nil {
 		t.Fatalf("reparse: %v", err)
 	}
@@ -174,8 +171,7 @@ func TestSweepLibrary_NoLibraryReportsFailure(t *testing.T) {
 }
 
 func TestSweepLibrary_EmptyLibraryIsClean(t *testing.T) {
-	resetRegistry()
-	sweeper, _ := newSweeper(t)
+	sweeper, _ := newSweeper(t, newTestRegistry())
 	got := sweeper.SweepLibrary()
 	if got.Scanned != 0 || got.Migrated != 0 || len(got.Failures) != 0 {
 		t.Fatalf("empty library: %+v", got)
@@ -185,8 +181,9 @@ func TestSweepLibrary_EmptyLibraryIsClean(t *testing.T) {
 // The sweep walks documents only: a notebook is neither scanned nor rewritten,
 // even one moved into the library.
 func TestSweepLibrary_NeverTouchesANotebook(t *testing.T) {
-	notebooks, ds, fs := newTestNotebooks(t)
-	sweeper := NewIdentitySweeper(ds, block.NewDocumentCodec(block.GlobalRegistry()))
+	reg := newTestRegistry()
+	notebooks, ds, fs := newTestNotebooks(t, reg)
+	sweeper := NewIdentitySweeper(ds, reg)
 	filed, err := fs.LoadByUUID(notebooks.add(t, func(string) map[string]string { return nil }))
 	if err != nil {
 		t.Fatalf("LoadByUUID: %v", err)

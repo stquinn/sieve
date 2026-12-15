@@ -19,7 +19,10 @@ import (
 type LiveBlocks struct {
 	// Blocks is the authoritative ordered block list, held directly.
 	Blocks []domain.SieveBlock
-	mu     tellingMutex
+	// registry is the processors of the container's library, by which a block's
+	// children are found. Set by the container's constructor.
+	registry *Registry
+	mu       tellingMutex
 	// changed is the owner's hook, set at construction, called under mu after
 	// PatchBlock and MergeBlock change the list and after no other method. Nil
 	// is a no-op. What it leaves with mu.tellOnUnlock is told once mu is
@@ -178,7 +181,7 @@ func (l *LiveBlocks) locate(blocks []domain.SieveBlock, id string) (found, top *
 			return &blocks[i], &blocks[i]
 		}
 	}
-	found, holders := GlobalRegistry().Find(blocks, id)
+	found, holders := l.registry.Find(blocks, id)
 	if found == nil {
 		return nil, nil
 	}
@@ -239,7 +242,7 @@ func (l *LiveBlocks) PendingHeld(id string) []string {
 		return nil
 	}
 	var pending []string
-	for held := range GlobalRegistry().Walk([]domain.SieveBlock{*b}) {
+	for held := range l.registry.Walk([]domain.SieveBlock{*b}) {
 		if held.Status() == BlockStatusPending {
 			pending = append(pending, held.ID)
 		}
@@ -312,13 +315,12 @@ func (l *LiveBlocks) appendElement(id, key string, el domain.SieveBlock, startOv
 func (l *LiveBlocks) UpdateJobs(threshold time.Duration, running func(id string) bool) []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	registry := GlobalRegistry()
 	var due []string
-	for blk := range registry.Walk(l.Blocks) {
+	for blk := range l.registry.Walk(l.Blocks) {
 		switch status := blk.Status(); {
 		case l.stuck(blk, threshold, running):
 			blk.Attrs["status"] = BlockStatusPending
-		case status != BlockStatusPending && status != BlockStatusDispatched && registry.OutOfDate(*blk):
+		case status != BlockStatusPending && status != BlockStatusDispatched && l.registry.OutOfDate(*blk):
 			blk.Merge(l.requeued(blk.ID))
 		}
 		if blk.Status() == BlockStatusPending {
@@ -332,7 +334,7 @@ func (l *LiveBlocks) UpdateJobs(threshold time.Duration, running func(id string)
 // element at any depth, PENDING again, and returns their ids. Caller holds l.mu.
 func (l *LiveBlocks) resetStuck(threshold time.Duration, running func(id string) bool) []string {
 	var reset []string
-	for blk := range GlobalRegistry().Walk(l.Blocks) {
+	for blk := range l.registry.Walk(l.Blocks) {
 		if l.stuck(blk, threshold, running) {
 			blk.Attrs["status"] = BlockStatusPending
 			reset = append(reset, blk.ID)
@@ -389,5 +391,5 @@ type JobHolder interface {
 func (l *LiveBlocks) TextPlaces() []TextPlace {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return GlobalRegistry().TextPlaces(l.Blocks)
+	return l.registry.TextPlaces(l.Blocks)
 }

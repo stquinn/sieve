@@ -84,7 +84,7 @@ func (l LoggedNotebook) Pages(held *domain.Notebook) []domain.SieveBlock {
 	if held != nil && held.UUID() != "" {
 		container = held.UUID()
 	}
-	kind := NewInkPageKind()
+	var kind InkPageKind
 	pages := make([]domain.SieveBlock, len(l.pages))
 	for i, page := range l.pages {
 		page.Attrs = maps.Clone(page.Attrs)

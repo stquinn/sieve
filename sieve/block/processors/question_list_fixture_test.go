@@ -45,37 +45,36 @@ const showcaseParsedLogSource = "2026-08-27T11:03:58.220Z  INFO 14882 --- [retry
 // loadShowcase returns the note's markdown and the shadow the load path builds
 // from it — deserialize plus the whole migrator pipeline, exactly as opening the
 // note in the app does.
-func loadShowcase(t *testing.T) (string, *block.ShadowDocument) {
+func loadShowcase(t *testing.T, reg *block.Registry) (string, *block.ShadowDocument) {
 	t.Helper()
 	src, err := os.ReadFile(filepath.Join(showcaseDir, showcaseUUID+".md"))
 	if err != nil {
 		t.Fatalf("read showcase note: %v", err)
 	}
-	codec := block.NewDocumentCodec(block.GlobalRegistry())
+	codec := block.NewDocumentCodec(reg)
 	return string(src), block.NewShadow(showcaseUUID, string(src), codec, 0, nil)
 }
 
-// registerShowcaseKinds registers every kind the showcase's question lists use.
-func registerShowcaseKinds(t *testing.T) {
-	t.Helper()
-	resetRegistry()
+// showcaseRegistry holds every kind the showcase's question lists use.
+func showcaseRegistry() *block.Registry {
 	svc := block.BlockServices{}
-	block.RegisterProcessor(NewAIBlockProcessor(svc))
-	block.RegisterProcessor(NewCodeBlockProcessor(svc))
-	block.RegisterProcessor(NewLogProcessor(svc))
-	block.RegisterProcessor(NewReferenceProcessor(svc))
-	block.RegisterProcessor(NewDiagramProcessor(svc))
-	t.Cleanup(resetRegistry)
+	reg := newTestRegistry()
+	reg.Register(NewAIBlockProcessor(svc, reg))
+	reg.Register(NewCodeBlockProcessor(svc))
+	reg.Register(NewLogProcessor(svc))
+	reg.Register(NewReferenceProcessor(svc, reg))
+	reg.Register(NewDiagramProcessor(svc))
+	return reg
 }
 
 // The note is already in canonical form: loading and re-serializing it returns
 // the bytes on disk. Mixed-kind element lists survive the trip, and a ``` fence
 // INSIDE an element's source does not close the block that carries it.
 func TestShowcase_RoundTripsThroughTheStoreForm(t *testing.T) {
-	registerShowcaseKinds(t)
-	src, shadow := loadShowcase(t)
+	reg := showcaseRegistry()
+	src, shadow := loadShowcase(t, reg)
 
-	codec := block.NewDocumentCodec(block.GlobalRegistry())
+	codec := block.NewDocumentCodec(reg)
 	out, err := codec.Serialize(shadow.SnapshotBlocks())
 	if err != nil {
 		t.Fatalf("serialize: %v", err)
@@ -110,10 +109,10 @@ func TestShowcase_RoundTripsThroughTheStoreForm(t *testing.T) {
 // The fold splits the showcase's twelve elements into the three slots by role, and
 // the body renders every kind through its own AI seam, in list order.
 func TestShowcase_FoldsIntoThreeSlots(t *testing.T) {
-	registerShowcaseKinds(t)
-	_, shadow := loadShowcase(t)
+	reg := showcaseRegistry()
+	_, shadow := loadShowcase(t, reg)
 
-	p := NewAIBlockProcessor(block.BlockServices{})
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 	blk, doc, ok := shadow.SnapshotForJob(showcaseAskID)
 	if !ok {
 		t.Fatalf("SnapshotForJob(%s) not found", showcaseAskID)
@@ -149,10 +148,10 @@ func TestShowcase_FoldsIntoThreeSlots(t *testing.T) {
 // the walk classifies that exchange as INTERIOR and descends into ITS targets —
 // where the foreign one terminates the branch and renders in place.
 func TestShowcase_ChainWalk(t *testing.T) {
-	registerShowcaseKinds(t)
-	_, shadow := loadShowcase(t)
+	reg := showcaseRegistry()
+	_, shadow := loadShowcase(t, reg)
 
-	p := NewAIBlockProcessor(block.BlockServices{})
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 	blk, doc, ok := shadow.SnapshotForJob(showcaseFollow)
 	if !ok {
 		t.Fatalf("SnapshotForJob(%s) not found", showcaseFollow)
@@ -181,8 +180,8 @@ func TestShowcase_ChainWalk(t *testing.T) {
 // separate from the legacy-neutrality goldens in ai_block_question_migration_test.go,
 // which pin what conversion must NOT move.
 func TestShowcase_AssemblesTheFullPrompt(t *testing.T) {
-	registerShowcaseKinds(t)
-	_, shadow := loadShowcase(t)
+	reg := showcaseRegistry()
+	_, shadow := loadShowcase(t, reg)
 
 	wantTarget := targetEntries(
 		blockMarker(1, 3, block.WholeDocumentKind)+documentHeader(showcaseUUID)+
@@ -194,7 +193,7 @@ func TestShowcase_AssemblesTheFullPrompt(t *testing.T) {
 	wantAction := addressHeader(showcaseUUID, showcaseFollow) +
 		"QUESTION ABOUT: " + leafAddress(showcaseUUID, showcaseAskID) + "\nNow give me the counter-argument."
 
-	p := NewAIBlockProcessor(block.BlockServices{})
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 	blk, doc, ok := shadow.SnapshotForJob(showcaseFollow)
 	if !ok {
 		t.Fatalf("SnapshotForJob(%s) not found", showcaseFollow)
@@ -242,8 +241,8 @@ func TestShowcase_AssemblesTheFullPrompt(t *testing.T) {
 // table in ai_block_question_migration_test.go cannot reach: a mixed-kind body,
 // a body that does not lead with prose, and more than one attachment.
 func TestShowcase_EmbedsAsWellFormedMarkdown(t *testing.T) {
-	registerShowcaseKinds(t)
-	_, shadow := loadShowcase(t)
+	reg := showcaseRegistry()
+	_, shadow := loadShowcase(t, reg)
 
 	const want = "### Compare these accounts of the retry policy.\n" +
 		"\n" +
@@ -282,7 +281,7 @@ func TestShowcase_EmbedsAsWellFormedMarkdown(t *testing.T) {
 		"\n" +
 		"Both accounts agree on the doubling; only the ceiling differs."
 
-	p := NewAIBlockProcessor(block.BlockServices{})
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 	got := p.MarkdownRepresentation(showcaseBlock(t, shadow, showcaseAskID), showcaseUUID)
 	if got != want {
 		t.Errorf("embed moved:\n got: %q\nwant: %q", got, want)
@@ -299,9 +298,9 @@ func TestShowcase_EmbedsAsWellFormedMarkdown(t *testing.T) {
 // An unanswered exchange embeds as nothing: there is no answer to embed, and a
 // question left on its own would read as the document's own heading.
 func TestShowcase_AnUnansweredExchangeEmbedsAsNothing(t *testing.T) {
-	registerShowcaseKinds(t)
-	_, shadow := loadShowcase(t)
-	p := NewAIBlockProcessor(block.BlockServices{})
+	reg := showcaseRegistry()
+	_, shadow := loadShowcase(t, reg)
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 	if got := p.MarkdownRepresentation(showcaseBlock(t, shadow, showcaseFollow), showcaseUUID); got != "" {
 		t.Errorf("MarkdownRepresentation = %q, want empty", got)
 	}
@@ -311,8 +310,8 @@ func TestShowcase_AnUnansweredExchangeEmbedsAsNothing(t *testing.T) {
 // line of prose has no title to lift onto a heading — plus the two reference
 // roles at the doors they leave by.
 func TestAIBlock_EmbedHeadingIsOneLineOfProseOrNothing(t *testing.T) {
-	registerShowcaseKinds(t)
-	p := NewAIBlockProcessor(block.BlockServices{})
+	reg := showcaseRegistry()
+	p := NewAIBlockProcessor(block.BlockServices{}, reg)
 
 	answered := func(question []interface{}) domain.SieveBlock {
 		return domain.NewSieveBlock("ai-block", showcaseAskID, map[string]interface{}{
@@ -440,8 +439,8 @@ func TestAIBlock_EmbedHeadingIsOneLineOfProseOrNothing(t *testing.T) {
 // job's Apply stamps, and the ref is where FileStore.CreateAsset puts the file
 // and where the served route reads it from.
 func TestShowcase_TheParsedLogAssetIsWhatTheParserProduces(t *testing.T) {
-	registerShowcaseKinds(t)
-	_, shadow := loadShowcase(t)
+	reg := showcaseRegistry()
+	_, shadow := loadShowcase(t, reg)
 
 	var el *domain.SieveBlock
 	for _, e := range showcaseBlock(t, shadow, showcaseAskID).Elements(block.QuestionAttr) {
@@ -486,8 +485,8 @@ func TestShowcase_TheParsedLogAssetIsWhatTheParserProduces(t *testing.T) {
 // for the first and the raw text for the second, and the renderer decides which
 // from `parsedAssetRef` alone.
 func TestShowcase_CarriesBothLogArms(t *testing.T) {
-	registerShowcaseKinds(t)
-	_, shadow := loadShowcase(t)
+	reg := showcaseRegistry()
+	_, shadow := loadShowcase(t, reg)
 
 	var refs []string
 	for _, el := range showcaseBlock(t, shadow, showcaseAskID).Elements(block.QuestionAttr) {

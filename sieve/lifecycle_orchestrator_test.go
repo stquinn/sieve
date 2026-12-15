@@ -44,8 +44,9 @@ var (
 )
 
 // stubProviders builds, over a library, a provider of one recordedLifecycle named for the
-// library's Ref, which records in told; a provider whose library unbuilt names fails to build, and
-// one whose library unstartable names fails to start.
+// library's Ref, which records in told, and a registry of its own holding the library's
+// libraryProcessor; a provider whose library unbuilt names fails to build, and one whose library
+// unstartable names fails to start.
 type stubProviders struct {
 	told        *[]string
 	unbuilt     map[string]bool
@@ -60,9 +61,10 @@ func (f stubProviders) NewServiceProvider(lib services.Library) (*ServiceProvide
 	if f.unstartable[lib.Ref] {
 		startErr = errOpen
 	}
-	return &ServiceProvider{Library: lib,
+	registry := block.NewRegistry()
+	registry.Register(libraryProcessor{ref: lib.Ref})
+	return &ServiceProvider{Library: lib, Registry: registry,
 		lifecycles: []domain.Lifecycle{&recordedLifecycle{name: lib.Ref, told: f.told, startErr: startErr}},
-		processors: []block.BlockProcessor{libraryProcessor{ref: lib.Ref}},
 	}, nil
 }
 
@@ -78,9 +80,9 @@ const stubKind = "orchestrator-stub"
 func (libraryProcessor) Kind() string                { return stubKind }
 func (libraryProcessor) Shapes() []block.RegionShape { return nil }
 
-// registeredLibrary is the library whose processor of stubKind is registered; "" for none.
-func registeredLibrary() string {
-	if p, ok := block.GetProcessor(stubKind).(libraryProcessor); ok {
+// registeredLibrary is the library whose processor of stubKind sp's registry holds; "" for none.
+func registeredLibrary(sp *ServiceProvider) string {
+	if p, ok := sp.Registry.Get(stubKind).(libraryProcessor); ok {
 		return p.ref
 	}
 	return ""
@@ -104,7 +106,6 @@ func newOrchestratorRig(t *testing.T) *orchestratorRig {
 	rig.providers = stubProviders{told: &rig.told, unbuilt: map[string]bool{}, unstartable: map[string]bool{}}
 	rig.orch = NewLifecycleOrchestrator(rig.libraries, rig.providers,
 		func(current *ServiceProvider) { rig.announced = append(rig.announced, current) }, nil, "old", "")
-	t.Cleanup(func() { block.UnregisterProcessor(stubKind) })
 	return rig
 }
 
@@ -189,8 +190,9 @@ func TestLifecycleOrchestrator_ASwitchStartsTheNewBeforeItClosesTheOld(t *testin
 			if want := []string{"start old", "start new", "stop old"}; !slices.Equal(rig.told, want) {
 				t.Errorf("told %q, want %q", rig.told, want)
 			}
-			if current == old || current.Library.Ref != "new" || registeredLibrary() != "new" {
-				t.Errorf("current %+v, processors of %q; want new", current, registeredLibrary())
+			if current == old || current.Library.Ref != "new" || registeredLibrary(current) != "new" || registeredLibrary(old) != "old" {
+				t.Errorf("current %+v, processors of %q, the old provider's of %q; want new, each over its own",
+					current, registeredLibrary(current), registeredLibrary(old))
 			}
 			if len(rig.announced) != 2 || rig.announced[1] != current {
 				t.Errorf("announced %v, want the new provider once after the old", rig.announced)
@@ -200,8 +202,7 @@ func TestLifecycleOrchestrator_ASwitchStartsTheNewBeforeItClosesTheOld(t *testin
 }
 
 // A library that does not open, a provider that does not build and one that does not start each
-// leave the open library as it was, running and current with its block processors registered,
-// announce nothing, and are returned. A
+// leave the open library as it was, running and current, announce nothing, and are returned. A
 // folder OpenLibrary is given that is not a library is refused before anything is opened.
 func TestLifecycleOrchestrator_AFailedSwitchLeavesTheOpenLibraryAsItWas(t *testing.T) {
 	for _, tc := range []struct {
@@ -233,7 +234,7 @@ func TestLifecycleOrchestrator_AFailedSwitchLeavesTheOpenLibraryAsItWas(t *testi
 			if !slices.Equal(rig.told, tc.wantTold) {
 				t.Errorf("told %q, want %q", rig.told, tc.wantTold)
 			}
-			if rig.orch.Current() != old || len(rig.announced) != 1 || registeredLibrary() != "old" {
+			if rig.orch.Current() != old || len(rig.announced) != 1 {
 				t.Errorf("current %v, announced %v; want the old library current and nothing more announced", rig.orch.Current(), rig.announced)
 			}
 		})
