@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -1529,5 +1530,36 @@ func TestSettingsForm_EveryRequestInsideItNamesItsOwnTarget(t *testing.T) {
 	check(form, "settings form")
 	if checked < 3 {
 		t.Errorf("checked %d requesting elements; the Ink mount, toggle and New key make three", checked)
+	}
+}
+
+// The settings dialog opens on the panel last shown, and that panel's button is the one focused as
+// the dialog opens: it alone carries autofocus, the first panel's when none was shown.
+func TestSettingsView_FocusesThePanelLastShown(t *testing.T) {
+	for _, c := range []struct{ shown, focused string }{
+		{"", "ai"},
+		{"ink", "ink"},
+		{"chats", "chats"},
+	} {
+		t.Run(c.focused, func(t *testing.T) {
+			h, _ := newTestSettingsHandler(t)
+			if err := h.ServiceProvider.State.ShowSettingsPanel(c.shown); err != nil {
+				t.Fatal(err)
+			}
+			r := chi.NewRouter()
+			h.RegisterPaths(r)
+			srv := httptest.NewServer(r)
+			t.Cleanup(srv.Close)
+			resp, err := http.Get(srv.URL + "/ui/views/settings")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			raw, _ := io.ReadAll(resp.Body)
+			focused := regexp.MustCompile(`id="settings-tab-btn-([a-z]+)"[^>]*\bautofocus\b`).FindAllStringSubmatch(string(raw), -1)
+			if len(focused) != 1 || focused[0][1] != c.focused {
+				t.Errorf("the buttons focused are %v, want %s alone", focused, c.focused)
+			}
+		})
 	}
 }
