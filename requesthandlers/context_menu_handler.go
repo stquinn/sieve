@@ -8,7 +8,7 @@ import (
 	"sieve/logger"
 	"sieve/sieve"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink"
+	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 	"strings"
 
@@ -208,8 +208,8 @@ func (h *ContextMenuHandler) handleDialog(w http.ResponseWriter, r *http.Request
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return
 		}
-		data.Last = deletion == ink.DeleteLast
-		if deletion == ink.DeleteRefused {
+		data.Last = deletion == notebook.DeleteLast
+		if deletion == notebook.DeleteRefused {
 			data.Refused = inkDeleteRefused
 		}
 	}

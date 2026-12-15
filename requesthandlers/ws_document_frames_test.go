@@ -20,7 +20,7 @@ import (
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
-	"sieve/sieve/ink"
+	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
 	"sieve/store"
 )
@@ -497,7 +497,7 @@ const notebookPageOnWire = "019a0000-0000-7000-8000-000000000011"
 // ink-page kind registers for the test: the harness wires only prose.
 func newNotebookOnWire(t *testing.T, sp *sieve.ServiceProvider) *domain.Notebook {
 	t.Helper()
-	block.RegisterProcessor(ink.NewInkPageKind())
+	block.RegisterProcessor(notebook.NewInkPageKind())
 	nb, err := sp.Notebooks.Create(func(string) map[string]string { return domain.NotebookFacts{Title: "Ideas"}.Meta() })
 	if err != nil {
 		t.Fatalf("Create: %v", err)

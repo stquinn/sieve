@@ -63,16 +63,21 @@ func NewDocumentService(st store.Store, format DocumentFormat) (*DocumentService
 	if err := st.PrepareCategory(domain.WorkingCopy); err != nil {
 		return nil, err
 	}
-	return &DocumentService{store: st, format: format, events: silentEvents{}}, nil
+	return &DocumentService{store: st, format: format, events: SilentEvents{}}, nil
 }
 
 // SetEvents registers who hears each write; nil hears nothing. It must be called
 // before the service is shared: the field is read without a lock.
 func (ds *DocumentService) SetEvents(events ContainerEvents) {
 	if events == nil {
-		events = silentEvents{}
+		events = SilentEvents{}
 	}
 	ds.events = events
+}
+
+// OpenStored is open, as the ContainerService contract has it.
+func (ds *DocumentService) OpenStored(item store.MetaStorable) (domain.Container, error) {
+	return ds.open(item)
 }
 
 // open is the wall between documents and every other MetaStorable: anything not

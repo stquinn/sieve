@@ -19,8 +19,8 @@ import (
 	"sieve/sieve/command"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
-	"sieve/sieve/ink"
 	"sieve/sieve/ink/link"
+	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
 
 	"github.com/go-chi/chi/v5"
@@ -662,8 +662,8 @@ func (h *WsHandler) handleEnterWysiwyg(f inboundFrame) {
 func (h *WsHandler) inkStream() *inkStream {
 	h.inkMu.Lock()
 	defer h.inkMu.Unlock()
-	var svc *ink.InkService
-	var transcripts *ink.PageTranscripts
+	var svc *notebook.InkService
+	var transcripts *notebook.PageTranscripts
 	if h.ServiceProvider != nil {
 		svc, transcripts = h.ServiceProvider.Ink, h.ServiceProvider.InkTranscripts
 	}
@@ -767,7 +767,7 @@ func (h *WsHandler) handleInkTranscriptDocument(f inboundFrame) {
 	}
 	page, err := link.ParseID(msg.PageID)
 	if err != nil {
-		fail(fmt.Errorf("%w: page %q: %v", ink.ErrNoSuchPage, msg.PageID, err))
+		fail(fmt.Errorf("%w: page %q: %v", notebook.ErrNoSuchPage, msg.PageID, err))
 		return
 	}
 	name, blocks, err := stream.transcripts.Copy(f.uuid, page)

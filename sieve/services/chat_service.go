@@ -31,7 +31,7 @@ type ChatFormat interface {
 }
 
 // ChatService owns every store.TypeChat storable: it is to a domain.Chat what
-// NotebookService is to a domain.Notebook. Every chat lives in
+// notebook.NotebookService is to a domain.Notebook. Every chat lives in
 // domain.Chats, in a directory of its own that holds its files. It is their one
 // writer, and tells its ContainerEvents of each write: a Save as saved, and as
 // updated too when the chat is called something else after it; a .meta write
@@ -50,14 +50,14 @@ func NewChatService(st store.Store, format ChatFormat) (*ChatService, error) {
 	if err := st.PrepareCategory(domain.Chats); err != nil {
 		return nil, err
 	}
-	return &ChatService{store: st, format: format, events: silentEvents{}}, nil
+	return &ChatService{store: st, format: format, events: SilentEvents{}}, nil
 }
 
 // SetEvents registers who hears each write; nil hears nothing. It must be called
 // before the service is shared: the field is read without a lock.
 func (s *ChatService) SetEvents(events ContainerEvents) {
 	if events == nil {
-		events = silentEvents{}
+		events = SilentEvents{}
 	}
 	s.events = events
 }
@@ -402,6 +402,15 @@ func (s *ChatService) Search(c domain.SearchCriteria) ([]domain.Candidate, error
 		out = append(out, candidate)
 	}
 	return out, nil
+}
+
+// OpenStored is open, as the ContainerService contract has it.
+func (s *ChatService) OpenStored(ms store.MetaStorable) (domain.Container, error) {
+	chat, err := s.open(ms)
+	if err != nil {
+		return nil, err
+	}
+	return chat, nil
 }
 
 // open reads the exchanges out of a type: chat storable's body and pairs the two.

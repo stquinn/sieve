@@ -6,7 +6,7 @@ import (
 
 	"sieve/logger"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink"
+	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
 	"sieve/sieve/services"
 	"sieve/store"
@@ -36,7 +36,7 @@ type ContainerSource interface {
 // assertion where it is read, which a method that drifts fails in silence.
 var (
 	_ services.ContainerEvents = (*WorkspaceBroadcast)(nil)
-	_ ink.Invalidator          = (*WorkspaceBroadcast)(nil)
+	_ notebook.Invalidator     = (*WorkspaceBroadcast)(nil)
 )
 
 // WorkspaceBroadcast is the push side of the workspace wire: a frame handed to
@@ -157,14 +157,14 @@ func (b *WorkspaceBroadcast) invalidator(topic protocol.Topic) func() {
 	return func() { b.Invalidate(topic) }
 }
 
-// InkChanged satisfies ink.Invalidator: what Settings → Ink and the sidebar's
+// InkChanged satisfies notebook.Invalidator: what Settings → Ink and the sidebar's
 // Notebooks and Diary items show of the link, its session, what a tablet offers,
 // a sync's progress or the Live view is stale.
 func (b *WorkspaceBroadcast) InkChanged() {
 	b.Invalidate(protocol.TopicInk)
 }
 
-// SessionChanged satisfies ink.Invalidator: the session's tabs changed.
+// SessionChanged satisfies notebook.Invalidator: the session's tabs changed.
 func (b *WorkspaceBroadcast) SessionChanged() {
 	b.Invalidate(protocol.TopicSession)
 }
@@ -185,7 +185,7 @@ func (b *WorkspaceBroadcast) LibraryChanged(changes []store.Change) {
 
 // ContainerDeleted tells every workspace socket that container uuid, of kind,
 // is gone — see protocol.ContainerDeletedFrame. It satisfies
-// services.ContainerEvents and ink.Invalidator.
+// services.ContainerEvents and notebook.Invalidator.
 func (b *WorkspaceBroadcast) ContainerDeleted(uuid string, kind domain.ContainerKind) {
 	b.Send(protocol.NewContainerDeletedFrame(uuid, kind))
 }

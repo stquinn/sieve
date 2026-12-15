@@ -24,7 +24,7 @@ import (
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
-	"sieve/sieve/ink"
+	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
 	"sieve/sieve/services"
 	"sieve/store"
@@ -95,10 +95,10 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	engine := services.NewJobEngine(map[string]int{block.CategoryAI: 1}, 1, jobs)
 	t.Cleanup(engine.Stop)
 	es.SetEngine(engine)
-	inkSvc := ink.NewInkService(state, notebooks, ink.NewNoteStaging(t.TempDir()), ink.NewPageLogs(notebooks), nil, holdingRadio{}, nil)
+	inkSvc := notebook.NewInkService(state, notebooks, notebook.NewNoteStaging(t.TempDir()), notebook.NewPageLogs(notebooks), nil, holdingRadio{}, nil)
 	t.Cleanup(inkSvc.Stop)
 	notebooks.SetSessions(inkSvc)
-	nodes := editor.NewRouter(editor.NewNotesSource(ds), editor.NewChatSource(chats), ink.NewNotebooks(inkSvc))
+	nodes := editor.NewRouter(editor.NewNotesSource(ds), editor.NewChatSource(chats), notebook.NewNotebooks(inkSvc))
 	sp := &sieve.ServiceProvider{
 		Store: fs, Documents: ds, State: state, Notebooks: notebooks, Chats: chats, Containers: containers, Editor: es, Jobs: jobs, Engine: engine,
 		Nodes: nodes, Search: nodes,
@@ -898,10 +898,10 @@ func TestRevertPrompt_AnnouncesNothingWhenTheDeleteFails(t *testing.T) {
 // buffer files it.
 func TestContainerTab_OpensServesItsAssetAndClosesWithoutFiling(t *testing.T) {
 	srv, sp, _, transitions := newItemServerCountingJobs(t)
-	block.RegisterProcessor(ink.NewInkPageKind())
+	block.RegisterProcessor(notebook.NewInkPageKind())
 	c := newStoredNotebook(t, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Ideas" })
 	uuid := c.UUID()
-	if _, err := sp.Notebooks.SaveAsset(c, ink.StrokesKey, []byte("12345")); err != nil {
+	if _, err := sp.Notebooks.SaveAsset(c, notebook.StrokesKey, []byte("12345")); err != nil {
 		t.Fatalf("SaveAsset: %v", err)
 	}
 
@@ -1069,7 +1069,7 @@ func TestTabStrip_ATabIsStampedViewedWhenItBecomesActive(t *testing.T) {
 // and no title from its tablet reads as an untitled notebook, never as its kind.
 func TestTabStrip_NotebookTabsCarryTheirOwnMenus(t *testing.T) {
 	srv, sp, _, _ := newItemServerCountingJobs(t)
-	block.RegisterProcessor(ink.NewInkPageKind())
+	block.RegisterProcessor(notebook.NewInkPageKind())
 	c := newStoredNotebook(t, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "" })
 	status, body := do(t, http.MethodPost, srv.URL+"/api/container/open/"+c.UUID(), "", "")
 	if status != http.StatusOK {
@@ -1079,7 +1079,7 @@ func TestTabStrip_NotebookTabsCarryTheirOwnMenus(t *testing.T) {
 		t.Errorf("an untitled notebook's tab reads %q", tab.DisplayName)
 	}
 	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
-		session.Tabs = append(session.Tabs, domain.Tab{ID: "v-live", Kind: string(ink.KindLive), DisplayName: "Live"})
+		session.Tabs = append(session.Tabs, domain.Tab{ID: "v-live", Kind: string(notebook.KindLive), DisplayName: "Live"})
 	}); err != nil {
 		t.Fatal(err)
 	}

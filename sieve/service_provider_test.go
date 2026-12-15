@@ -5,21 +5,26 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
+	"sieve/sieve/ai"
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/command"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
-	"sieve/sieve/ink"
+	"sieve/sieve/ink/link"
+	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
 	"sieve/sieve/services"
 	"sieve/store/filestore"
@@ -77,7 +82,7 @@ func TestServiceProvider_TheReconcilesNeverRunAtTheSameTime(t *testing.T) {
 		release := make(chan struct{})
 		var running, most atomic.Int32
 		for _, label := range []string{"page logs", "transcripts"} {
-			engine.Submit(services.JobDescriptor{Category: ink.ReconcileJobCategory, Meta: domain.JobInfo{JobID: label, Label: label},
+			engine.Submit(services.JobDescriptor{Category: notebook.ReconcileJobCategory, Meta: domain.JobInfo{JobID: label, Label: label},
 				Work: func() (any, error) {
 					now := running.Add(1)
 					if now > most.Load() {
@@ -110,7 +115,7 @@ func TestServiceProvider_InitClosesAnEarlierRunsLiveTabs(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := state.UpdateSession(func(session *domain.Session) {
-		session.Tabs = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: "an-old-live-view", Kind: string(ink.KindLive)}, {ID: "code", Kind: "code"}}
+		session.Tabs = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: "an-old-live-view", Kind: string(notebook.KindLive)}, {ID: "code", Kind: "code"}}
 		session.ActiveIdx = 1
 	}); err != nil {
 		t.Fatal(err)
@@ -129,8 +134,8 @@ func TestServiceProvider_InitClosesAnEarlierRunsLiveTabs(t *testing.T) {
 	}
 }
 
-// stillOffered is the services.NotebookSessions of a tablet that offers every notebook: it refuses
-// each delete as ink.InkService refuses one its tablet still offers.
+// stillOffered is the notebook.NotebookSessions of a tablet that offers every notebook: it refuses
+// each delete as notebook.InkService refuses one its tablet still offers.
 type stillOffered struct{}
 
 func (stillOffered) Rename(_ string, write func() (*domain.Notebook, error)) (*domain.Notebook, error) {
@@ -138,7 +143,7 @@ func (stillOffered) Rename(_ string, write func() (*domain.Notebook, error)) (*d
 }
 
 func (stillOffered) Delete(uuid string, _ func() error) error {
-	return fmt.Errorf("%w: %s", ink.ErrStillOffered, uuid)
+	return fmt.Errorf("%w: %s", notebook.ErrStillOffered, uuid)
 }
 
 // The bound editor Init wires renames and deletes a container of every kind through the service
@@ -191,7 +196,7 @@ func TestServiceProvider_TheBoundEditorActsThroughTheServiceOfEachKind(t *testin
 		make     func(t *testing.T) string
 		to       string
 		refused  error
-		sessions services.NotebookSessions
+		sessions notebook.NotebookSessions
 		kept     error
 	}{
 		{"a buffer", made(domain.KindBuffer), "Trips", nil, nil, nil},
@@ -199,9 +204,9 @@ func TestServiceProvider_TheBoundEditorActsThroughTheServiceOfEachKind(t *testin
 		{"a note", filed, "Trips", nil, nil, nil},
 		{"a chat", made(domain.ChatKind), "Trips", nil, nil, nil},
 		{"a notebook", synced(nil), "Trips", nil, nil, nil},
-		{"a notebook named past its tablet's limit", synced(nil), strings.Repeat("n", services.MaxNotebookNameBytes+1), services.ErrNotebookNameTooLong, nil, nil},
-		{"a diary", synced(map[string][]string{"type": {"diary"}}), "Trips", services.ErrNotebookNamedByTablet, nil, nil},
-		{"a notebook its tablet still offers", synced(nil), "Trips", nil, stillOffered{}, ink.ErrStillOffered},
+		{"a notebook named past its tablet's limit", synced(nil), strings.Repeat("n", notebook.MaxNotebookNameBytes+1), notebook.ErrNotebookNameTooLong, nil, nil},
+		{"a diary", synced(map[string][]string{"type": {"diary"}}), "Trips", notebook.ErrNotebookNamedByTablet, nil, nil},
+		{"a notebook its tablet still offers", synced(nil), "Trips", nil, stillOffered{}, notebook.ErrStillOffered},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.sessions != nil {
@@ -276,7 +281,7 @@ func TestServiceProvider_InitEndsTheEngineItHad(t *testing.T) {
 
 	ran, settled := false, error(nil)
 	had.Submit(services.JobDescriptor{
-		Category: ink.ReconcileJobCategory,
+		Category: notebook.ReconcileJobCategory,
 		Meta:     domain.JobInfo{JobID: "after-the-switch", Label: "A job for the engine left behind"},
 		Work:     func() (any, error) { ran = true; return nil, nil },
 		OnError:  func(err error) { settled = err },
@@ -315,7 +320,7 @@ func TestServiceProvider_TheSearchFindsDocumentsAndNotebooksNewestFirst(t *testi
 	for _, hit := range s.Search.Search(domain.SearchCriteria{Fields: name}) {
 		found = append(found, hit.Kind+" "+hit.Container())
 	}
-	if want := []string{string(ink.KindDigitalNote) + " " + c.UUID(), "buffer " + buffer.UUID()}; !reflect.DeepEqual(found, want) {
+	if want := []string{string(notebook.KindDigitalNote) + " " + c.UUID(), "buffer " + buffer.UUID()}; !reflect.DeepEqual(found, want) {
 		t.Errorf("everything by name: %v, want %v", found, want)
 	}
 	durable := s.Search.Search(domain.SearchCriteria{Terms: "budget", Fields: domain.SearchFields{domain.SearchSummary}, DurableOnly: true})
@@ -323,7 +328,7 @@ func TestServiceProvider_TheSearchFindsDocumentsAndNotebooksNewestFirst(t *testi
 		t.Errorf("durable only: %+v", durable)
 	}
 	target, err := s.Nodes.Target("sieve://" + c.UUID())
-	if err != nil || target.UUID != c.UUID() || target.Kind != string(ink.KindDigitalNote) || target.Title != "Kitchen plans" {
+	if err != nil || target.UUID != c.UUID() || target.Kind != string(notebook.KindDigitalNote) || target.Title != "Kitchen plans" {
 		t.Errorf("Target = %+v, %v", target, err)
 	}
 }
@@ -538,6 +543,177 @@ func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *tes
 	}
 	if _, err := s.Chats.Load(emptyChat.UUID()); err != nil {
 		t.Errorf("the chat no longer loads as a chat: %v", err)
+	}
+}
+
+// The tablet in the end-to-end tests: a note, Ideas, of one page with one stroke on it.
+var (
+	tabletKey    = link.Key{'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'}
+	tabletNote   = tabletID(0xa0)
+	tabletPage   = tabletID(0x11)
+	tabletRecord = []link.Record{
+		{Seq: 1, Op: link.OpNoteHeader, Note: tabletNote, CreatedMillis: 1_700_000_000_000, Title: "Ideas", PageAspect: 0.75,
+			Device: link.Device{ID: "d", Name: "Note Air 2", Model: "ONYX"}},
+		{Seq: 2, Op: link.OpPageAdd, Page: tabletPage, Bounds: link.BoundsFixed},
+		{Seq: 3, Op: link.OpStrokeAdd, Page: tabletPage, Stroke: tabletID(0x41), Tool: link.ToolPen, WidthClass: 2, StartMillis: 5,
+			Points: []link.Point{{X: 0.25, Y: 0.5, Pressure: 0.75}}},
+	}
+)
+
+func tabletID(n byte) link.ID { return link.ID{0x01, 0x9a, 6: 0x70, 8: 0x80, 15: n} }
+
+// pngDrawer draws a page as the PNG signature followed by its key, and records each page it drew.
+type pngDrawer struct {
+	mu    sync.Mutex
+	drawn []link.ID
+}
+
+func (d *pngDrawer) DrawPage(_ context.Context, page notebook.PageDrawing) ([]byte, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.drawn = append(d.drawn, page.Page)
+	return append([]byte("\x89PNG\r\n\x1a\n"), page.Key...), nil
+}
+
+// pages are the pages drawn so far, in order.
+func (d *pngDrawer) pages() []link.ID {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.drawn)
+}
+
+// transcribingCLI is the AI's CLI runner, answering each run with a transcript of one line of text
+// and recording the task of each run.
+type transcribingCLI struct {
+	mu    sync.Mutex
+	tasks []string
+}
+
+func (c *transcribingCLI) Run(run ai.Run, _ ai.ResponseNote) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.tasks = append(c.tasks, run.Task.Name)
+	return `{"parts":[{"type":"text","markdown":"Order the oak worktop"}]}`, nil
+}
+
+// ran is the task of each run so far, in order.
+func (c *transcribingCLI) ran() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.tasks)
+}
+
+// syncedSieve is a Sieve built by Init over a fresh store, its AI's CLI a transcribingCLI and its
+// pages drawn by a pngDrawer, with Ink enabled and its tablet a scripted companion listening on a
+// TCP socket, as a companion that listens instead of advertising does. Ink has synced the tablet's
+// note once and stopped. It answers the uuid of the notebook the note is stored as.
+func syncedSieve(t *testing.T) (*ServiceProvider, *transcribingCLI, *pngDrawer, string) {
+	t.Helper()
+	companion := link.NewScriptedCompanion(tabletKey, tabletNote, tabletPage, tabletRecord)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				_ = companion.Serve(conn)
+			}()
+		}
+	}()
+
+	dir := t.TempDir()
+	fs, err := filestore.NewFileStore(dir, "testhost")
+	if err != nil {
+		t.Fatalf("NewFileStore: %v", err)
+	}
+	state, err := services.NewStateService(fs, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli := filepath.Join(t.TempDir(), "stub-ai-cli")
+	if err := os.WriteFile(cli, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.UpdateSettings(func(settings *domain.Settings) {
+		settings.CLI, settings.CLIPath = "claude", cli
+		settings.Ink = domain.InkSettings{Enabled: true, Key: tabletKey.Text(), TCP: listener.Addr().String()}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	drawer := &pngDrawer{}
+	s := &ServiceProvider{Jobs: services.NewJobTracker(), InkDrawer: drawer}
+	s.Init(fs, dir, nil)
+	t.Cleanup(s.Editor.CloseAll)
+	resetRegistryWithProse(t)
+	transcriber := &transcribingCLI{}
+	s.AI.SetRunner(transcriber)
+	if err := s.Ink.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for seq := range companion.Acks {
+		if seq == tabletRecord[len(tabletRecord)-1].Seq {
+			break
+		}
+	}
+	s.Ink.Stop()
+
+	found, err := s.Notebooks.Find(map[string]string{"note_source_id": tabletNote.String()})
+	if err != nil || len(found) != 1 {
+		t.Fatalf("the tablet's note is stored as %v, %v", found, err)
+	}
+	for uuid := range found {
+		return s, transcriber, drawer, uuid
+	}
+	return nil, nil, nil, ""
+}
+
+// A tablet's note synced over the link is stored as a notebook of its pages, called by the note's
+// title, and is opened by the editor as a notebook.
+func TestServiceProvider_ATabletsNoteIsStoredAsANotebook(t *testing.T) {
+	s, _, _, uuid := syncedSieve(t)
+	nb, err := s.Notebooks.Load(uuid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pages := nb.Pages(); nb.Name() != "Ideas" || len(pages) != 1 || pages[0].ID != tabletPage.String() {
+		t.Errorf("the notebook is called %q, of pages %+v", nb.Name(), pages)
+	}
+	if err := s.Editor.Open(uuid); err != nil {
+		t.Fatal(err)
+	}
+	if kind, ok := s.Editor.ContainerKind(uuid); !ok || kind != string(notebook.KindDigitalNote) {
+		t.Errorf("the editor opened it as %q, %t", kind, ok)
+	}
+}
+
+// A synced page asked for its transcript is drawn, its image shown to the AI, and the transcript the
+// AI reads is kept in the page, at the key it was drawn at, COMPLETE.
+func TestServiceProvider_ASyncedPageAskedForIsTranscribed(t *testing.T) {
+	s, transcriber, drawer, uuid := syncedSieve(t)
+	if err := s.Editor.RetryBlockJob(uuid, tabletPage.String()); err != nil {
+		t.Fatal(err)
+	}
+	s.Editor.WaitForJobs()
+	nb, err := s.Notebooks.Load(uuid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pg, _ := nb.Page(tabletPage.String())
+	transcript := notebook.NewInkPageKind().Children(&pg)
+	if len(transcript) != 1 || transcript[0].Content() != "Order the oak worktop" || pg.Status() != block.BlockStatusComplete ||
+		!strings.Contains(pg.StringAttr(notebook.AttrPageImage), pg.StringAttr(notebook.AttrTranscriptKey)) {
+		t.Errorf("the page is %v", pg.Attrs)
+	}
+	if !slices.Equal(drawer.pages(), []link.ID{tabletPage}) || !slices.Equal(transcriber.ran(), []string{"page-transcript"}) {
+		t.Errorf("drew %v, ran %v", drawer.pages(), transcriber.ran())
 	}
 }
 

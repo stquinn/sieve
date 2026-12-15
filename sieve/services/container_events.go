@@ -12,8 +12,8 @@ import (
 // after it has reached disk; and a change to its save state, from the session
 // that holds it open. A write that changes nothing is told nothing. The
 // workspace broadcast implements it; it is registered on DocumentService,
-// ChatService, NotebookService, Containers and the editor at the composition
-// root.
+// ChatService, notebook.NotebookService, Containers and the editor at the
+// composition root.
 type ContainerEvents interface {
 	// ContainerUpdated is container uuid having changed, and change is what
 	// changed about it. created is true on the write that made it. It is told
@@ -24,12 +24,12 @@ type ContainerEvents interface {
 	ContainerDeleted(uuid string, kind domain.ContainerKind)
 }
 
-// silentEvents is the ContainerEvents a service tells until one is registered,
+// SilentEvents is the ContainerEvents a service tells until one is registered,
 // and after nil is: it hears nothing.
-type silentEvents struct{}
+type SilentEvents struct{}
 
-func (silentEvents) ContainerUpdated(string, domain.ContainerChange, bool) {}
-func (silentEvents) ContainerDeleted(string, domain.ContainerKind)         {}
+func (SilentEvents) ContainerUpdated(string, domain.ContainerChange, bool) {}
+func (SilentEvents) ContainerDeleted(string, domain.ContainerKind)         {}
 
 // storedContainer reads what an event says of a stored container off its
 // storable, without parsing its body.

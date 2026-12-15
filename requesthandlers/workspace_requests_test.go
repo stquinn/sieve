@@ -24,7 +24,7 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
-	"sieve/sieve/ink"
+	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
 	"sieve/store/filestore"
 )
@@ -46,11 +46,11 @@ type pageDrawing struct {
 func newPageDrawing(t *testing.T) *pageDrawing {
 	t.Helper()
 	wires, sp, h, _ := newWsTestServer(t)
-	block.RegisterProcessor(ink.NewInkPageKind())
-	sp.Ink = ink.NewInkService(sp.State, sp.Notebooks, ink.NewNoteStaging(t.TempDir()), ink.NewPageLogs(sp.Notebooks), nil, holdingRadio{}, nil)
+	block.RegisterProcessor(notebook.NewInkPageKind())
+	sp.Ink = notebook.NewInkService(sp.State, sp.Notebooks, notebook.NewNoteStaging(t.TempDir()), notebook.NewPageLogs(sp.Notebooks), nil, holdingRadio{}, nil)
 	sp.Notebooks.SetSessions(sp.Ink)
-	sp.InkImages = ink.NewPageImages(sp.Ink, NewInkPageDrawer(h.broadcast.Requests()))
-	sp.Nodes = editor.NewRouter(ink.NewNotebooks(sp.Ink))
+	sp.InkImages = notebook.NewPageImages(sp.Ink, NewInkPageDrawer(h.broadcast.Requests()))
+	sp.Nodes = editor.NewRouter(notebook.NewNotebooks(sp.Ink))
 	p := &pageDrawing{t: t, wires: wires, sp: sp, h: h, clock: make(chan time.Time, 1)}
 	h.broadcast.requests.after = func(time.Duration) <-chan time.Time { return p.clock }
 	for _, rec := range inkLog(inkStrokeAdd(inkPage1, inkStroke(1))) {
@@ -61,7 +61,7 @@ func newPageDrawing(t *testing.T) *pageDrawing {
 		p.jsonl = append(p.jsonl, line...)
 	}
 	c := newStoredNotebook(t, sp.Notebooks, nil)
-	if _, err := sp.Notebooks.SaveAsset(c, ink.StrokesKey, p.jsonl); err != nil {
+	if _, err := sp.Notebooks.SaveAsset(c, notebook.StrokesKey, p.jsonl); err != nil {
 		t.Fatal(err)
 	}
 	p.note = c.UUID()
@@ -75,7 +75,7 @@ func newPageDrawing(t *testing.T) *pageDrawing {
 // key is the page key of the note's page.
 func (p *pageDrawing) key() string {
 	p.t.Helper()
-	key, err := ink.ReadStrokeBasedNote(p.note, p.jsonl).PageKey(0)
+	key, err := notebook.ReadStrokeBasedNote(p.note, p.jsonl).PageKey(0)
 	if err != nil {
 		p.t.Fatal(err)
 	}

@@ -4,7 +4,9 @@ import (
 	"sync"
 	"testing"
 
+	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 	"sieve/store/filestore"
 )
@@ -30,14 +32,6 @@ func reopenedStore(t *testing.T, st *filestore.FileStore) *filestore.FileStore {
 		t.Fatalf("NewFileStore: %v", err)
 	}
 	return fresh
-}
-
-// refreshes records every uuid the change listener is told of.
-type refreshes struct{ uuids []string }
-
-func (r *refreshes) Refresh(uuid string) error {
-	r.uuids = append(r.uuids, uuid)
-	return nil
 }
 
 // heardEvents records what a container's service tells its ContainerEvents, one line each, in
@@ -83,4 +77,24 @@ func newChat(t testing.TB, chats *services.ChatService) *domain.Chat {
 		t.Fatalf("New: %v", err)
 	}
 	return made.(*domain.Chat)
+}
+
+// notebooksOver is the notebook service over st and the real codec.
+func notebooksOver(t testing.TB, st *filestore.FileStore) notebook.NotebookService {
+	t.Helper()
+	notebooks, err := notebook.NewNotebookService(st, block.NewNotebookCodec())
+	if err != nil {
+		t.Fatalf("NewNotebookService: %v", err)
+	}
+	return notebooks
+}
+
+// newNotebook is a new notebook of no pages titled title, made through notebooks.
+func newNotebook(t testing.TB, notebooks notebook.NotebookService, title string) *domain.Notebook {
+	t.Helper()
+	nb, err := notebooks.Create(func(string) map[string]string { return domain.NotebookFacts{Title: title}.Meta() })
+	if err != nil {
+		t.Fatalf("Create notebook: %v", err)
+	}
+	return nb
 }

@@ -12,7 +12,7 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink"
+	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 	"sieve/store"
 	"sieve/store/filestore"
@@ -342,7 +342,7 @@ func TestNotebookAssets_AreHeldByTheNotebookOrItsPage(t *testing.T) {
 	}
 	rig := newContainerRig(t, fs, 0)
 	ds, es, notebooks := rig.ds, rig.es, rig.notebooks
-	block.RegisterProcessor(ink.NewInkPageKind())
+	block.RegisterProcessor(notebook.NewInkPageKind())
 	assets := services.NewAssetService(fs, "")
 	h := &MetaHandler{ServiceProvider: &sieve.ServiceProvider{Documents: ds, Assets: assets, Editor: es}, EmitAssetsChanged: func() {}}
 	r := chi.NewRouter()
@@ -355,11 +355,11 @@ func TestNotebookAssets_AreHeldByTheNotebookOrItsPage(t *testing.T) {
 	uuid := nb.UUID()
 	image := domain.NewLeafAddress(uuid, "page-1.png").String()
 	if _, err := notebooks.Update(uuid, func(n *domain.Notebook) {
-		n.Rebuild([]domain.SieveBlock{{ID: page, Kind: domain.PageKind, Attrs: map[string]interface{}{"id": page, ink.AttrPageImage: image}}})
+		n.Rebuild([]domain.SieveBlock{{ID: page, Kind: domain.PageKind, Attrs: map[string]interface{}{"id": page, notebook.AttrPageImage: image}}})
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{ink.StrokesKey, "page-1.png", "unused.png"} {
+	for _, key := range []string{notebook.StrokesKey, "page-1.png", "unused.png"} {
 		if _, err := assets.Save(uuid, key, []byte{0x89, 0x50, 0x4E, 0x47}); err != nil {
 			t.Fatalf("seed %s: %v", key, err)
 		}
@@ -380,7 +380,7 @@ func TestNotebookAssets_AreHeldByTheNotebookOrItsPage(t *testing.T) {
 				t.Errorf("the %s notebook's %s in use %v, holder %q; want in use %v and no holder", state, v.FileName, v.InUse, v.HolderID, want)
 			}
 		}
-		for _, key := range []string{ink.StrokesKey, "page-1.png"} {
+		for _, key := range []string{notebook.StrokesKey, "page-1.png"} {
 			if status, body := do(t, http.MethodDelete, srv.URL+"/api/document/"+uuid+"/asset/"+key, "", ""); status != http.StatusConflict {
 				t.Errorf("deleting the %s notebook's %s: %d %s, want 409", state, key, status, body)
 			}

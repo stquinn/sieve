@@ -16,6 +16,7 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
+	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 	"sieve/store"
 	"sieve/store/filestore"
@@ -330,7 +331,7 @@ func TestEditorService_RenameRenamesTheContainerAndItsTab(t *testing.T) {
 		t.Fatal(err)
 	}
 	buffer := newBuffer(t, ds)
-	notebook := func(props map[string][]string) string {
+	newNotebook := func(props map[string][]string) string {
 		nb, err := notebooks.Create(func(string) map[string]string {
 			return domain.NotebookFacts{Title: "Ideas", Properties: props}.Meta()
 		})
@@ -339,7 +340,7 @@ func TestEditorService_RenameRenamesTheContainerAndItsTab(t *testing.T) {
 		}
 		return nb.UUID()
 	}
-	nb, diary := notebook(nil), notebook(map[string][]string{"type": {"diary"}})
+	nb, diary := newNotebook(nil), newNotebook(map[string][]string{"type": {"diary"}})
 	for _, tc := range []struct {
 		name, uuid, to string
 		err            error
@@ -350,7 +351,7 @@ func TestEditorService_RenameRenamesTheContainerAndItsTab(t *testing.T) {
 		{"a buffer named by hand", buffer.UUID(), "Plans", nil, "Plans"},
 		{"a buffer named blank", buffer.UUID(), " ", services.ErrBlankDocumentName, ""},
 		{"a notebook named by hand", nb, "Mine", nil, "Mine"},
-		{"a diary", diary, "Mine", services.ErrNotebookNamedByTablet, ""},
+		{"a diary", diary, "Mine", notebook.ErrNotebookNamedByTablet, ""},
 		{"nothing", ident.New(), "x", domain.ErrNotContainer, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -398,7 +399,7 @@ func (w *containerWrites) ContainerDeleted(string, domain.ContainerKind) {
 	w.lines = append(w.lines, "deleted")
 }
 
-// refusingSessions is a services.NotebookSessions that holds every notebook and refuses each delete
+// refusingSessions is a notebook.NotebookSessions that holds every notebook and refuses each delete
 // with err.
 type refusingSessions struct{ err error }
 

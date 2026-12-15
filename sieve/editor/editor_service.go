@@ -18,6 +18,7 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/fencedblock"
+	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 )
 
@@ -69,11 +70,11 @@ var ErrNoService = errors.New("no service owns this kind of container")
 // uuid shares the one session; the last to let go ends it.
 type EditorService struct {
 	documents  *services.DocumentService
-	state      *services.StateService    // the session's tabs; nil leaves them as they are
-	chats      *services.ChatService     // nil leaves chats unopenable
-	notebooks  *services.NotebookService // nil leaves notebooks unopenable
-	containers *services.Containers      // nil leaves every container unopenable and, when not open, unread
-	nodes      domain.NodeResolver       // nil leaves every other node unopenable
+	state      *services.StateService   // the session's tabs; nil leaves them as they are
+	chats      *services.ChatService    // nil leaves chats unopenable
+	notebooks  notebook.NotebookService // nil leaves notebooks unopenable
+	containers *services.Containers     // nil leaves every container unopenable and, when not open, unread
+	nodes      domain.NodeResolver      // nil leaves every other node unopenable
 	codec      *block.DocumentCodec
 	services   block.BlockServices
 	jobs       *services.JobTracker // not a processor concern; EditorService tracks job spinners directly
@@ -284,7 +285,7 @@ func (es *EditorService) SetChats(c *services.ChatService) {
 // SetNotebooks registers the service that owns notebooks, which an open
 // notebook's pages are saved and read through. Without one, a notebook does not
 // open.
-func (es *EditorService) SetNotebooks(n *services.NotebookService) {
+func (es *EditorService) SetNotebooks(n notebook.NotebookService) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.notebooks = n

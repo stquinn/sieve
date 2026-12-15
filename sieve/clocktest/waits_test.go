@@ -30,9 +30,9 @@ var waitAllowances = []waitAllowance{
 	{"requesthandlers/ws_takeover_test.go", "awaitReading", "waits for the server to finish connecting a real socket"},
 	{"requesthandlers/ws_workspace_test.go", "waitFor", socketsReason},
 	{"sieve/editor/inspection_engine_test.go", "TestInspectionEngine_ADisableDuringADrainStillEndsCleared", "the disable waits on a mutex held across the parked push"},
-	{"sieve/ink/ink_service_test.go", "inkRig.stop", bubbledCallerReason},
 	{"sieve/ink/radio/radio_test.go", "TestBlockingStream", bubbledCallerReason},
 	{"sieve/mcp/verbs_test.go", "TestFetchPage_RefusesOn403TimeoutNonHTMLAndEmpty", httpReason},
+	{"sieve/notebook/ink_service_test.go", "inkRig.stop", bubbledCallerReason},
 	{"sieve/services/link_preview_service_test.go", "TestFetchReadable_RefusesNonHTMLStatusTimeoutAndEmpty", httpReason},
 }
 

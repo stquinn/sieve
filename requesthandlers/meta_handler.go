@@ -13,7 +13,7 @@ import (
 	"sieve/sieve"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink"
+	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
 	"sieve/store"
 
@@ -381,7 +381,7 @@ func (h *MetaHandler) fillAssets(data *metaPanelData, uuid string) {
 // meta to show.
 func (h *MetaHandler) containerView(tab domain.Tab) *metaContainerView {
 	switch tab.ContainerKind() {
-	case ink.KindDigitalNote:
+	case notebook.KindDigitalNote:
 		return h.notebookView(tab.ID)
 	case domain.ChatKind:
 		return h.chatView(tab.ID)
@@ -421,7 +421,7 @@ func (h *MetaHandler) notebookView(uuid string) *metaContainerView {
 			Failure: "Could not name this notebook"},
 	}
 	if v.Name == "" {
-		v.Name = ink.UntitledNotebook
+		v.Name = notebook.UntitledNotebook
 	}
 	if note.Title != "" && note.Title != v.Name {
 		v.TabletTitle = note.Title

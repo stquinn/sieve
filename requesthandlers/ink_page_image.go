@@ -10,28 +10,28 @@ import (
 	"strconv"
 
 	"sieve/logger"
-	"sieve/sieve/ink"
+	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
 
 	"github.com/go-chi/chi/v5"
 )
 
-// InkPageDrawer is ink.PageDrawer over the workspace wire: the workspace client asked draws the
+// InkPageDrawer is notebook.PageDrawer over the workspace wire: the workspace client asked draws the
 // page and answers with its PNG.
 type InkPageDrawer struct {
 	requests *WorkspaceRequests
 }
 
-var _ ink.PageDrawer = (*InkPageDrawer)(nil)
+var _ notebook.PageDrawer = (*InkPageDrawer)(nil)
 
 // NewInkPageDrawer draws pages through requests.
 func NewInkPageDrawer(requests *WorkspaceRequests) *InkPageDrawer {
 	return &InkPageDrawer{requests: requests}
 }
 
-// DrawPage asks a workspace client to draw page. No client connected wraps ink.ErrNoDrawer; a
+// DrawPage asks a workspace client to draw page. No client connected wraps notebook.ErrNoDrawer; a
 // client that does not answer in time is ErrNoWorkspaceAnswer.
-func (d *InkPageDrawer) DrawPage(ctx context.Context, page ink.PageDrawing) ([]byte, error) {
+func (d *InkPageDrawer) DrawPage(ctx context.Context, page notebook.PageDrawing) ([]byte, error) {
 	var export protocol.InkPageExport
 	if err := json.Unmarshal(page.Export, &export); err != nil {
 		return nil, fmt.Errorf("reading the export of page %s: %w", page.Page, err)
@@ -40,7 +40,7 @@ func (d *InkPageDrawer) DrawPage(ctx context.Context, page ink.PageDrawing) ([]b
 		return protocol.NewInkDrawPageFrame(id, page.Container, page.Page.String(), page.Key, page.Bounds.String(), export)
 	})
 	if errors.Is(err, ErrNoWorkspaceClient) {
-		return nil, fmt.Errorf("%w: %w", ink.ErrNoDrawer, err)
+		return nil, fmt.Errorf("%w: %w", notebook.ErrNoDrawer, err)
 	}
 	if err != nil {
 		return nil, err
@@ -82,10 +82,10 @@ func (h *InkHandler) handleImage(w http.ResponseWriter, r *http.Request) {
 	}
 	img, err := images.Image(r.Context(), chi.URLParam(r, "uuid"), page)
 	switch {
-	case errors.Is(err, ink.ErrNoSuchPage):
+	case errors.Is(err, notebook.ErrNoSuchPage):
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
-	case errors.Is(err, ink.ErrNoDrawer):
+	case errors.Is(err, notebook.ErrNoDrawer):
 		http.Error(w, "no window is open to draw the page", http.StatusServiceUnavailable)
 		return
 	case errors.Is(err, ErrNoWorkspaceAnswer):

@@ -15,9 +15,9 @@ import (
 	"sieve/sieve/command"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
-	"sieve/sieve/ink"
 	"sieve/sieve/ink/radio"
 	"sieve/sieve/mcp"
+	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 	"sieve/store"
 	"time"
@@ -27,7 +27,7 @@ type ServiceProvider struct {
 	Store       store.Store
 	Library     services.LibraryService
 	Documents   *services.DocumentService
-	Notebooks   *services.NotebookService
+	Notebooks   notebook.NotebookService
 	Chats       *services.ChatService
 	Containers  *services.Containers // which container a uuid names, whatever its kind
 	Nodes       *editor.Router
@@ -46,7 +46,7 @@ type ServiceProvider struct {
 	LinkPreview *services.LinkPreviewService
 	Plantuml    *services.PlantumlService
 	MCP         *mcp.Server
-	Ink         *ink.InkService
+	Ink         *notebook.InkService
 	// ContainerEvents hears every write to a stored container, from the service
 	// that writes it. It is set by the composition root before Init, because the
 	// push side lives above this package; Init registers it on every container's
@@ -54,18 +54,18 @@ type ServiceProvider struct {
 	ContainerEvents services.ContainerEvents
 	// InkInvalidator hears every change Settings → Ink shows that no notebook's write says. Set by
 	// the composition root before Init, for the reason ContainerEvents is.
-	InkInvalidator ink.Invalidator
+	InkInvalidator notebook.Invalidator
 	// InkDrawer draws a note's page as a PNG. Set by the composition root before Init, for the
 	// reason ContainerEvents is; nil is nothing that can draw.
-	InkDrawer ink.PageDrawer
+	InkDrawer notebook.PageDrawer
 	// InkLogs keeps the log of each synced note's page.
-	InkLogs *ink.PageLogs
+	InkLogs *notebook.PageLogs
 	// InkImages keeps the images of synced notes' pages.
-	InkImages *ink.PageImages
+	InkImages *notebook.PageImages
 	// InkTranscripts keeps the transcripts of synced notes' pages.
-	InkTranscripts *ink.PageTranscripts
+	InkTranscripts *notebook.PageTranscripts
 	// InkNamer names the synced notes.
-	InkNamer *ink.NoteNamer
+	InkNamer *notebook.NoteNamer
 	// ChatNamer names the chats.
 	ChatNamer *editor.ChatNamer
 	// bound is every service the page calls (Bound).
@@ -125,7 +125,7 @@ func (s *ServiceProvider) InkRadio(settings domain.InkSettings) radio.Radio {
 func (s *ServiceProvider) RegisterNodeSources() {
 	s.Nodes.Register(editor.NewNotesSource(s.Documents))
 	s.Nodes.Register(editor.NewChatSource(s.Chats))
-	s.Nodes.Register(ink.NewNotebooks(s.Ink))
+	s.Nodes.Register(notebook.NewNotebooks(s.Ink))
 	s.Nodes.Register(s.Ink.LiveView())
 }
 
@@ -220,44 +220,43 @@ var (
 	_ block.PlantumlPort               = (*services.PlantumlService)(nil)
 	_ services.DocumentFormat          = (*block.DocumentCodec)(nil)
 	_ services.ChatFormat              = (*block.ChatCodec)(nil)
-	_ services.NotebookFormat          = (*block.NotebookCodec)(nil)
-	_ services.ContainerChangeListener = (*editor.EditorService)(nil)
+	_ notebook.ContainerChangeListener = (*editor.EditorService)(nil)
 	_ bound.EditorPort                 = (*editor.EditorService)(nil)
-	_ editor.NodeSource                = (*ink.LiveView)(nil)
-	_ editor.NodeSource                = (*ink.Notebooks)(nil)
+	_ editor.NodeSource                = (*notebook.LiveView)(nil)
+	_ editor.NodeSource                = (*notebook.Notebooks)(nil)
 	_ domain.NodeResolver              = (*editor.Router)(nil)
 	_ domain.SearchService             = (*editor.Router)(nil)
 	_ domain.ContainerNamer            = (*editor.ChatNamer)(nil)
-	_ domain.ContainerNamer            = (*ink.NoteNamer)(nil)
+	_ domain.ContainerNamer            = (*notebook.NoteNamer)(nil)
 	_ domain.ContainerNamer            = (*editor.EditorService)(nil)
-	_ services.NotebookSessions        = (*ink.InkService)(nil)
+	_ notebook.NotebookSessions        = (*notebook.InkService)(nil)
 	_ command.DocumentFiler            = (*editor.EditorService)(nil)
 	_ ai.MCPEndpoint                   = (*mcp.Server)(nil)
 	_ mcp.AnswerVocabulary             = block.Registry{}
 	_ mcp.AnswerWriter                 = (*editor.EditorService)(nil)
 	_ mcp.AnswerWriter                 = (*command.Registry)(nil)
-	_ ink.NoteDescriber                = (*ai.AIService)(nil)
+	_ notebook.NoteDescriber           = (*ai.AIService)(nil)
 	_ editor.ChatDescriber             = (*ai.AIService)(nil)
-	_ ink.PageTranscriber              = (*ai.AIService)(nil)
-	_ ink.DiagramDrawer                = (*services.PlantumlService)(nil)
+	_ notebook.PageTranscriber         = (*ai.AIService)(nil)
+	_ notebook.DiagramDrawer           = (*services.PlantumlService)(nil)
 )
 
-func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.FS) {
+func (s *ServiceProvider) Init(st store.Store, storePath string, themesFS fs.FS) {
 	// The engine built over the store being left ends before its services are
 	// replaced: a job it is running finishes against them, one not yet begun is
 	// settled unrun, and its workers exit.
 	if s.Engine != nil {
 		s.Engine.Stop()
 	}
-	s.Store = store
+	s.Store = st
 	var err error
 
-	s.Documents, err = services.NewDocumentService(store, block.NewDocumentCodec(block.GlobalRegistry()))
+	s.Documents, err = services.NewDocumentService(st, block.NewDocumentCodec(block.GlobalRegistry()))
 	if err != nil {
 		logger.Error("buffers init failed", "err", err)
 		return
 	}
-	s.Notebooks, err = services.NewNotebookService(store, block.NewNotebookCodec())
+	s.Notebooks, err = notebook.NewNotebookService(st, block.NewNotebookCodec())
 	if err != nil {
 		logger.Error("notebooks init failed", "err", err)
 		return
@@ -265,12 +264,14 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	if migrated := s.Notebooks.MigrateStored(); migrated > 0 {
 		logger.Info("notebooks: migrated to the shape they are read in", "notebooks", migrated)
 	}
-	s.Chats, err = services.NewChatService(store, block.NewChatCodec(block.GlobalRegistry()))
+	s.Chats, err = services.NewChatService(st, block.NewChatCodec(block.GlobalRegistry()))
 	if err != nil {
 		logger.Error("chats init failed", "err", err)
 		return
 	}
-	s.Containers = services.NewContainers(store, s.Documents, s.Chats, s.Notebooks)
+	s.Containers = services.NewContainers(st, map[string]services.ContainerService{
+		store.TypeDocument: s.Documents, store.TypeChat: s.Chats, store.TypeNotebook: s.Notebooks,
+	})
 	s.Documents.SetEvents(s.ContainerEvents)
 	s.Chats.SetEvents(s.ContainerEvents)
 	s.Notebooks.SetEvents(s.ContainerEvents)
@@ -280,13 +281,13 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	// service exists (RegisterNodeSources).
 	s.Nodes = editor.NewRouter()
 	s.Search = s.Nodes
-	s.Assets = services.NewAssetService(store, storePath)
-	s.State, err = services.NewStateService(store, storePath, themesFS)
+	s.Assets = services.NewAssetService(st, storePath)
+	s.State, err = services.NewStateService(st, storePath, themesFS)
 	if err != nil {
 		logger.Error("state init failed", "err", err)
 		return
 	}
-	s.Prompts, err = ai.NewPromptService(store)
+	s.Prompts, err = ai.NewPromptService(st)
 	if err != nil {
 		logger.Error("prompts init failed", "err", err)
 		return
@@ -308,13 +309,13 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	s.Plantuml = services.NewPlantumlService(s.State)
 	settings := s.State.LoadSettings()
 	s.MCP.SweepScratch(settings.LongestCLITimeout())
-	s.InkLogs = ink.NewPageLogs(s.Notebooks)
-	s.Ink = ink.NewInkService(s.State, s.Notebooks, ink.NewNoteStaging(filepath.Join(os.TempDir(), "sieve-ink")), s.InkLogs, s.Jobs, s.InkRadio(settings.Ink), s.InkInvalidator)
+	s.InkLogs = notebook.NewPageLogs(s.Notebooks)
+	s.Ink = notebook.NewInkService(s.State, s.Notebooks, notebook.NewNoteStaging(filepath.Join(os.TempDir(), "sieve-ink")), s.InkLogs, s.Jobs, s.InkRadio(settings.Ink), s.InkInvalidator)
 	s.Notebooks.SetSessions(s.Ink)
 	s.RegisterNodeSources()
-	s.InkImages = ink.NewPageImages(s.Ink, s.InkDrawer)
+	s.InkImages = notebook.NewPageImages(s.Ink, s.InkDrawer)
 	// A Live view's uuid is minted per run, so a tab of one saved by an earlier run names nothing.
-	if _, err := s.State.CloseTabs(func(t domain.Tab) bool { return t.ContainerKind() == ink.KindLive }); err != nil {
+	if _, err := s.State.CloseTabs(func(t domain.Tab) bool { return t.ContainerKind() == notebook.KindLive }); err != nil {
 		logger.Error("sieve: could not close an earlier run's Live tabs", "err", err)
 	}
 	s.ApplyRetention(settings.MaxHistoryVersions)
@@ -356,7 +357,7 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	s.Editor.SetAI(s.AI)
 	s.Editor.SetTier(s.AI.Tier)
 	s.Commands.SetEngine(s.Engine)
-	s.InkNamer = ink.NewNoteNamer(s.Ink, s.InkImages, s.AI, s.Engine)
+	s.InkNamer = notebook.NewNoteNamer(s.Ink, s.InkImages, s.AI, s.Engine)
 	// The chat namer hears a chat's jobs end from the Editor. The Editor names every container on
 	// demand: a document itself, a chat and a notebook through their namers.
 	s.ChatNamer = editor.NewChatNamer(s.Chats, s.AI, s.Engine, s.Jobs, s.State)
@@ -364,7 +365,7 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	s.Editor.SetNamer(domain.ChatKind, s.ChatNamer)
 	s.Editor.SetNamer(domain.NotebookKind, s.InkNamer)
 	s.Bound().Editor.EditorPort = s.Editor
-	s.InkTranscripts = ink.NewPageTranscripts(s.Ink, s.InkImages, s.AI, s.Plantuml, block.NewDocumentCodec(block.GlobalRegistry()), s.Editor,
+	s.InkTranscripts = notebook.NewPageTranscripts(s.Ink, s.InkImages, s.AI, s.Plantuml, block.NewDocumentCodec(block.GlobalRegistry()), s.Editor,
 		s.Assets)
 	s.InkNamer.OnSettled(s.InkTranscripts)
 	for _, cmd := range s.CommandSet() {
@@ -378,7 +379,7 @@ func (s *ServiceProvider) Init(store store.Store, storePath string, themesFS fs.
 	block.RegisterProcessor(processors.NewWebClipBlockProcessor(svc))
 	block.RegisterProcessor(processors.NewLogProcessor(svc))
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(svc))
-	block.RegisterProcessor(ink.NewInkPageKind().TranscribedBy(s.InkTranscripts))
+	block.RegisterProcessor(notebook.NewInkPageKind().TranscribedBy(s.InkTranscripts))
 
 	block.RegisterProcessor(processors.NewAIBlockProcessor(svc))
 	s.MCP.OpenAnswers(block.GlobalRegistry(), map[domain.AnswerHolder]mcp.AnswerWriter{
@@ -395,9 +396,9 @@ const defaultWorkers = 4
 // from running beside each other.
 func (s *ServiceProvider) workerPools(settings domain.Settings) map[string]int {
 	sizes := map[string]int{
-		block.CategoryAI:         3,
-		command.Category:         2,
-		ink.ReconcileJobCategory: 1,
+		block.CategoryAI:              3,
+		command.Category:              2,
+		notebook.ReconcileJobCategory: 1,
 	}
 	for k, v := range settings.WorkerPools {
 		sizes[k] = v
@@ -406,8 +407,8 @@ func (s *ServiceProvider) workerPools(settings domain.Settings) map[string]int {
 }
 
 // ReconcileNotebooks submits the jobs that bring every notebook of the library open now up to what
-// is stored: its page logs' (ink.PageLogs.ReconcileJob), then its transcripts'
-// (ink.PageTranscripts.ReconcileJob), one after the other.
+// is stored: its page logs' (notebook.PageLogs.ReconcileJob), then its transcripts'
+// (notebook.PageTranscripts.ReconcileJob), one after the other.
 func (s *ServiceProvider) ReconcileNotebooks() {
 	if s.Engine == nil {
 		return

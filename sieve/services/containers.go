@@ -8,28 +8,29 @@ import (
 )
 
 // Containers answers which container a uuid names, whatever its kind: it reads
-// the storable once and opens it through the service that owns its type. It
+// the storable once and opens it through the ContainerService that owns its
+// store type (ContainerService.OpenStored). It
 // writes nothing, and knows nothing of whether a container is open. It tells its
 // ContainerEvents what a write made behind the app's back is (Changed).
 type Containers struct {
-	store     store.Store
-	documents *DocumentService
-	chats     *ChatService
-	notebooks *NotebookService
-	events    ContainerEvents
+	store  store.Store
+	owners map[string]ContainerService
+	events ContainerEvents
 }
 
-// NewContainers builds the answer over st and the services that own each kind
-// of container st holds.
-func NewContainers(st store.Store, documents *DocumentService, chats *ChatService, notebooks *NotebookService) *Containers {
-	return &Containers{store: st, documents: documents, chats: chats, notebooks: notebooks, events: silentEvents{}}
+// NewContainers builds the answer over st and owners, the service that owns
+// each kind of container st holds keyed by its store type (store.TypeDocument,
+// store.TypeChat, store.TypeNotebook). A storable of a type owners does not
+// name is no container.
+func NewContainers(st store.Store, owners map[string]ContainerService) *Containers {
+	return &Containers{store: st, owners: owners, events: SilentEvents{}}
 }
 
 // SetEvents registers who hears what Changed reads; nil hears nothing. It must
 // be called before the service is shared: the field is read without a lock.
 func (c *Containers) SetEvents(events ContainerEvents) {
 	if events == nil {
-		events = silentEvents{}
+		events = SilentEvents{}
 	}
 	c.events = events
 }
@@ -85,25 +86,14 @@ func (c *Containers) Load(uuid string) (domain.Container, error) {
 		return nil, fmt.Errorf("%w: %s: %v", domain.ErrNotContainer, uuid, err)
 	}
 	ms, ok := storable.(store.MetaStorable)
-	switch {
-	case !ok:
+	if !ok {
 		return nil, fmt.Errorf("%w: %s", domain.ErrNotContainer, uuid)
-	case ms.Type() == store.TypeDocument:
-		return c.documents.open(ms)
-	case ms.Type() == store.TypeChat:
-		chat, err := c.chats.open(ms)
-		if err != nil {
-			return nil, err
-		}
-		return chat, nil
-	case ms.Type() == store.TypeNotebook:
-		nb, err := c.notebooks.open(ms)
-		if err != nil {
-			return nil, err
-		}
-		return nb, nil
 	}
-	return nil, fmt.Errorf("%w: %s is a %s", domain.ErrNotContainer, uuid, ms.Type())
+	owner, ok := c.owners[ms.Type()]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s is a %s", domain.ErrNotContainer, uuid, ms.Type())
+	}
+	return owner.OpenStored(ms)
 }
 
 // RefreshTabs is tabs, each tab that shows a stored container

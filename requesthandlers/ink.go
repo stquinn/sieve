@@ -15,8 +15,8 @@ import (
 	"sieve/logger"
 	"sieve/sieve"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink"
 	"sieve/sieve/ink/link"
+	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
 	"sieve/sieve/services"
 
@@ -44,7 +44,7 @@ type inkView struct {
 	Link       string
 	Problem    string
 	Session    *inkSessionView
-	Companions []ink.Companion
+	Companions []notebook.Companion
 	// Unreadable is how many synced notes hold records this Sieve does not understand.
 	Unreadable int
 	// Error is an action that failed, in words.
@@ -100,13 +100,13 @@ type inkNoteItem struct {
 	Pages      int
 	Active     bool
 	Whiteboard bool
-	// Absent is the note not on its tablet now (ink.SyncedNote.Absent).
+	// Absent is the note not on its tablet now (notebook.SyncedNote.Absent).
 	Absent bool
-	// Unreadable is the note holding records this Sieve does not understand (ink.SyncedNote.Unreadable).
+	// Unreadable is the note holding records this Sieve does not understand (notebook.SyncedNote.Unreadable).
 	Unreadable bool
 	// DeleteRefused is why Delete is refused now, "" when it is allowed.
 	DeleteRefused string
-	// NameFixed is the note a person may not rename (ink.SyncedNote.NameFixed).
+	// NameFixed is the note a person may not rename (notebook.SyncedNote.NameFixed).
 	NameFixed bool
 	// Diary is the note being a diary chunk.
 	Diary bool
@@ -184,7 +184,7 @@ func (h *InkHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "No such notebook.", http.StatusNotFound)
 			return
 		}
-		if errors.Is(err, ink.ErrStillOffered) {
+		if errors.Is(err, notebook.ErrStillOffered) {
 			http.Error(w, inkDeleteRefused, http.StatusConflict)
 			return
 		}
@@ -207,9 +207,9 @@ func (h *InkHandler) handleRename(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
-	case errors.Is(err, services.ErrNotebookNameTooLong):
-		http.Error(w, fmt.Sprintf("A notebook's name can be at most %d bytes long.", services.MaxNotebookNameBytes), http.StatusBadRequest)
-	case errors.Is(err, services.ErrNotebookNamedByTablet):
+	case errors.Is(err, notebook.ErrNotebookNameTooLong):
+		http.Error(w, fmt.Sprintf("A notebook's name can be at most %d bytes long.", notebook.MaxNotebookNameBytes), http.StatusBadRequest)
+	case errors.Is(err, notebook.ErrNotebookNamedByTablet):
 		http.Error(w, inkNameFixed, http.StatusConflict)
 	case errors.Is(err, domain.ErrNotContainer):
 		http.Error(w, "No such notebook.", http.StatusNotFound)
@@ -236,9 +236,9 @@ func (h *InkHandler) handleDescribe(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
-	case errors.Is(err, ink.ErrNoSuchPage):
+	case errors.Is(err, notebook.ErrNoSuchPage):
 		http.Error(w, namer.Refusal(err), http.StatusNotFound)
-	case errors.Is(err, ink.ErrNamingUnavailable), errors.Is(err, ink.ErrNoInk), errors.Is(err, ink.ErrNoDrawer):
+	case errors.Is(err, notebook.ErrNamingUnavailable), errors.Is(err, notebook.ErrNoInk), errors.Is(err, notebook.ErrNoDrawer):
 		http.Error(w, namer.Refusal(err), http.StatusConflict)
 	default:
 		logger.Error("ink: naming a note now", "err", err.Error())
@@ -260,9 +260,9 @@ func (h *InkHandler) handleResync(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
-	case errors.Is(err, ink.ErrNoSuchPage):
+	case errors.Is(err, notebook.ErrNoSuchPage):
 		http.Error(w, "No such notebook.", http.StatusNotFound)
-	case errors.Is(err, ink.ErrNotOffered):
+	case errors.Is(err, notebook.ErrNotOffered):
 		http.Error(w, inkResyncRefused, http.StatusConflict)
 	default:
 		logger.Error("ink: resyncing a note", "err", err.Error())
@@ -324,7 +324,7 @@ func (h *InkHandler) handleSidebar(w http.ResponseWriter, r *http.Request) {
 
 // show fills the view with st as the tree's Ink item shows it in session: expanded as session
 // remembers it, the active tab's row marked; nothing while Ink is disabled.
-func (v *inkSidebarView) show(st ink.Status, session domain.Session) {
+func (v *inkSidebarView) show(st notebook.Status, session domain.Session) {
 	*v = inkSidebarView{}
 	if !st.Enabled {
 		return
@@ -351,13 +351,13 @@ func (v *inkSidebarView) show(st ink.Status, session domain.Session) {
 }
 
 // show fills the item with n as a row at depth shows it, marked when active is its uuid.
-func (it *inkNoteItem) show(n ink.SyncedNote, active string, depth int) {
+func (it *inkNoteItem) show(n notebook.SyncedNote, active string, depth int) {
 	title := n.Name
 	if title == "" {
-		title = ink.UntitledNotebook
+		title = notebook.UntitledNotebook
 	}
 	refused := ""
-	if n.Deletion == ink.DeleteRefused {
+	if n.Deletion == notebook.DeleteRefused {
 		refused = inkDeleteRefused
 	}
 	*it = inkNoteItem{UUID: n.UUID, Title: title, Pages: n.Pages, Active: n.UUID == active, Whiteboard: n.Whiteboard,
@@ -366,7 +366,7 @@ func (it *inkNoteItem) show(n ink.SyncedNote, active string, depth int) {
 
 // showChunk fills the item with the diary chunk n as a row at depth shows it: named by its period
 // as a month in English (November 2026), or as a note is when it has no period.
-func (it *inkNoteItem) showChunk(n ink.SyncedNote, active string, depth int) {
+func (it *inkNoteItem) showChunk(n notebook.SyncedNote, active string, depth int) {
 	it.show(n, active, depth)
 	if month, err := time.Parse("2006-01", n.Period); err == nil {
 		it.Title = month.Format("January 2006")
@@ -391,7 +391,7 @@ func (h *InkHandler) handleDiarySidebar(w http.ResponseWriter, r *http.Request) 
 // show fills the view with the diaries of st as the tree's Diary item shows them in session:
 // expanded as session remembers it, the active tab's row marked, the chunks newest first, under a
 // row per device when there are several; nothing while Ink is disabled or no chunk is held.
-func (v *diarySidebarView) show(st ink.Status, session domain.Session) {
+func (v *diarySidebarView) show(st notebook.Status, session domain.Session) {
 	*v = diarySidebarView{}
 	diaries := st.Diaries()
 	if !st.Enabled || len(diaries) == 0 {
@@ -399,7 +399,7 @@ func (v *diarySidebarView) show(st ink.Status, session domain.Session) {
 	}
 	active := session.ActiveID()
 	v.Shown, v.ID, v.Open = true, diaryTreeID, slices.Contains(session.OpenFolders, diaryTreeID)
-	chunks := func(d ink.Diary, depth int) []inkNoteItem {
+	chunks := func(d notebook.Diary, depth int) []inkNoteItem {
 		items := make([]inkNoteItem, len(d.Chunks))
 		for i, n := range d.Chunks {
 			items[len(items)-1-i].showChunk(n, active, depth)
@@ -492,7 +492,7 @@ func (h *InkHandler) handleExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	exported, err := h.ServiceProvider.Ink.ExportPage(chi.URLParam(r, "uuid"), page)
-	if errors.Is(err, ink.ErrNoSuchPage) {
+	if errors.Is(err, notebook.ErrNoSuchPage) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
@@ -519,7 +519,7 @@ func (h *InkHandler) render(w http.ResponseWriter, failure string) {
 }
 
 // view is st as the fragment shows it.
-func (h *InkHandler) view(st ink.Status) inkView {
+func (h *InkHandler) view(st notebook.Status) inkView {
 	v := inkView{
 		Enabled: st.Enabled, Supported: st.Supported, Key: st.Key, SieveID: st.SieveID,
 		Link: h.linkText(st.Link), Problem: st.Link.Problem, Companions: st.Companions,
@@ -537,7 +537,7 @@ func (h *InkHandler) view(st ink.Status) inkView {
 }
 
 // show fills the view with n, its companion named as companions name it.
-func (v *inkSessionView) show(n ink.SessionNumbers, companions []ink.Companion) {
+func (v *inkSessionView) show(n notebook.SessionNumbers, companions []notebook.Companion) {
 	v.Companion = n.Companion
 	for _, c := range companions {
 		if c.Identity == n.Companion && c.Device != "" {
@@ -578,19 +578,19 @@ func (v *inkSessionView) duration(d time.Duration) string {
 // goroutine for it: a socket slow to take a frame holds back only this stream's queue, never the
 // link.
 type inkStream struct {
-	svc *ink.InkService
+	svc *notebook.InkService
 	// transcripts are the transcripts of the notes' pages; nil when there are none.
-	transcripts *ink.PageTranscripts
+	transcripts *notebook.PageTranscripts
 	send        func(uuid string, frame interface{})
 	// notes are held by socket: a container's uuid, or the Live view's.
-	notes *ink.OpenNotes
+	notes *notebook.OpenNotes
 	// drawings are the drawings kept of the notes' pages.
-	drawings *ink.PageDrawings
+	drawings *notebook.PageDrawings
 	// view is the Live view's uuid.
 	view string
 
 	// pen and live are the listener's own, touched only by its methods.
-	pen ink.LivePen
+	pen notebook.LivePen
 	// live is the container the service last named live, "" when none.
 	live string
 
@@ -611,14 +611,14 @@ type inkStream struct {
 type tabletWindow struct {
 	mu sync.Mutex
 	// on is the live container and page the window is on; the zero LiveNote when none is live.
-	on     ink.LiveNote
+	on     notebook.LiveNote
 	known  bool
 	viewed bool
 	x, y   float64
 }
 
 // follow is live becoming the live note and page: a window on another page is forgotten.
-func (w *tabletWindow) follow(live ink.LiveNote) {
+func (w *tabletWindow) follow(live notebook.LiveNote) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if live.Container != w.on.Container || live.Page != w.on.Page {
@@ -627,7 +627,7 @@ func (w *tabletWindow) follow(live ink.LiveNote) {
 }
 
 // hear takes the window marks tell of, then sends while still holding the lock.
-func (w *tabletWindow) hear(marks []ink.LiveMark, send func()) {
+func (w *tabletWindow) hear(marks []notebook.LiveMark, send func()) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, m := range marks {
@@ -651,12 +651,12 @@ func (w *tabletWindow) replay(container string, page link.ID, reply func(interfa
 	reply(protocol.NewInkLiveFrame([]protocol.InkLiveRecord{{Record: protocol.InkLiveView, X: w.x, Y: w.y}}))
 }
 
-var _ ink.Listener = (*inkStream)(nil)
+var _ notebook.Listener = (*inkStream)(nil)
 
 // newInkStream subscribes a stream to svc, holding transcripts, that sends through send, a uuid
 // naming the socket that has it open.
-func newInkStream(svc *ink.InkService, transcripts *ink.PageTranscripts, send func(uuid string, frame interface{})) *inkStream {
-	s := &inkStream{svc: svc, transcripts: transcripts, send: send, notes: ink.NewOpenNotes(svc), drawings: ink.NewPageDrawings(svc),
+func newInkStream(svc *notebook.InkService, transcripts *notebook.PageTranscripts, send func(uuid string, frame interface{})) *inkStream {
+	s := &inkStream{svc: svc, transcripts: transcripts, send: send, notes: notebook.NewOpenNotes(svc), drawings: notebook.NewPageDrawings(svc),
 		view: svc.LiveView().UUID()}
 	svc.Subscribe(s)
 	return s
@@ -677,7 +677,7 @@ func (s *inkStream) close() {
 // tablet's window while it is known.
 func (s *inkStream) answerPage(socket string, msg protocol.InkPageFrame, reply func(interface{})) {
 	refuse := func(err error) {
-		if errors.Is(err, ink.ErrSyncing) {
+		if errors.Is(err, notebook.ErrSyncing) {
 			reply(protocol.NewInkPageSyncingFrame(msg.OpID, msg.PageID, err))
 			return
 		}
@@ -687,7 +687,7 @@ func (s *inkStream) answerPage(socket string, msg protocol.InkPageFrame, reply f
 	if msg.PageID != "" {
 		parsed, err := link.ParseID(msg.PageID)
 		if err != nil {
-			refuse(fmt.Errorf("%w: page %q: %v", ink.ErrNoSuchPage, msg.PageID, err))
+			refuse(fmt.Errorf("%w: page %q: %v", notebook.ErrNoSuchPage, msg.PageID, err))
 			return
 		}
 		page = parsed
@@ -698,7 +698,7 @@ func (s *inkStream) answerPage(socket string, msg protocol.InkPageFrame, reply f
 		defer s.mirrorMu.Unlock()
 		mirrored, present := s.svc.LiveView().Mirrors()
 		if !present || mirrored == "" {
-			refuse(fmt.Errorf("%w: the Live view mirrors no note", ink.ErrNoSuchPage))
+			refuse(fmt.Errorf("%w: the Live view mirrors no note", notebook.ErrNoSuchPage))
 			return
 		}
 		if s.mirrored != "" && s.mirrored != mirrored {
@@ -715,14 +715,14 @@ func (s *inkStream) answerPage(socket string, msg protocol.InkPageFrame, reply f
 	if msg.Renderer != "" {
 		kept = func() ([]byte, string) { return s.drawings.Kept(container, page, msg.Renderer) }
 	}
-	err = note.AnswerPage(page, kept, func(a ink.PageAnswer) error {
+	err = note.AnswerPage(page, kept, func(a notebook.PageAnswer) error {
 		if a.Drawing != nil {
 			reply(protocol.NewInkPageDrawingFrame(msg.OpID, msg.PageID, a.Seq, a.Key, string(a.Drawing)))
 			return nil
 		}
 		reply(protocol.NewInkPageContentFrame(msg.OpID, msg.PageID, a.Seq, a.Key, a.Export))
 		return nil
-	}, func(c ink.StrokeChange) {
+	}, func(c notebook.StrokeChange) {
 		frame, err := s.strokeFrame(c)
 		if err != nil {
 			logger.Error("ink: exporting a stroke after a kept drawing", "container", container, "seq", c.Seq, "err", err.Error())
@@ -776,7 +776,7 @@ func (s *inkStream) pageViewed(container string, msg protocol.InkPageViewedFrame
 // returns at once: the asking is a job on engine, and it answers through reply when it ends, with
 // what came of it.
 func (s *inkStream) openOnTablet(engine *services.JobEngine, container string, msg protocol.InkOpenOnTabletFrame, reply func(interface{})) {
-	engine.Submit(s.svc.OpenOnTabletJob(container, msg.PageID, func(result ink.OpenResult, err error) {
+	engine.Submit(s.svc.OpenOnTabletJob(container, msg.PageID, func(result notebook.OpenResult, err error) {
 		if err != nil {
 			reply(protocol.NewInkOpenOnTabletFailedFrame(msg.OpID, err))
 			return
@@ -787,7 +787,7 @@ func (s *inkStream) openOnTablet(engine *services.JobEngine, container string, m
 
 // describe asks namer to name the Digital Note in container now, and returns at once: the asking
 // is a job, and it answers through reply when it ends, with the naming submitted or why not.
-func (s *inkStream) describe(namer *ink.NoteNamer, container string, msg protocol.InkDescribeFrame, reply func(interface{})) {
+func (s *inkStream) describe(namer *notebook.NoteNamer, container string, msg protocol.InkDescribeFrame, reply func(interface{})) {
 	namer.AskToName(container, inkDescribeDrawWait, func(err error) {
 		if err != nil {
 			reply(protocol.NewInkDescribeRefusedFrame(msg.OpID, namer.Refusal(err)))
@@ -798,18 +798,18 @@ func (s *inkStream) describe(namer *ink.NoteNamer, container string, msg protoco
 }
 
 // inkOpening is what came of asking the tablet to open a note, as the host says it.
-type inkOpening ink.OpenResult
+type inkOpening notebook.OpenResult
 
 // word is the outcome as an ink-open-on-tablet-result names it.
 func (o inkOpening) word() string {
 	switch o.Outcome {
-	case ink.OpenOpened:
+	case notebook.OpenOpened:
 		return protocol.InkOpenOpened
-	case ink.OpenOtherTablet:
+	case notebook.OpenOtherTablet:
 		return protocol.InkOpenOtherTablet
-	case ink.OpenRefused:
+	case notebook.OpenRefused:
 		return protocol.InkOpenRefused
-	case ink.OpenNoAnswer:
+	case notebook.OpenNoAnswer:
 		return protocol.InkOpenNoAnswer
 	default:
 		return protocol.InkOpenNoTablet
@@ -823,13 +823,13 @@ func (o inkOpening) message(device string) string {
 		device = "the tablet"
 	}
 	switch o.Outcome {
-	case ink.OpenOpened:
+	case notebook.OpenOpened:
 		return "Opened on " + device
-	case ink.OpenOtherTablet:
+	case notebook.OpenOtherTablet:
 		return "Connected to another tablet"
-	case ink.OpenNoAnswer:
+	case notebook.OpenNoAnswer:
 		return "The tablet did not answer"
-	case ink.OpenRefused:
+	case notebook.OpenRefused:
 		switch o.Reason {
 		case link.RefuseNotForeground:
 			return "SieveInk is not open on the tablet"
@@ -853,12 +853,12 @@ func (s *inkStream) release(socket string) {
 	s.notes.ReleaseAll(socket)
 }
 
-func (s *inkStream) LinkChanged(ink.LinkState) {}
+func (s *inkStream) LinkChanged(notebook.LinkState) {}
 
 // RecordCommitted sends the stroke change rec made, if any, to every socket holding the
 // container's note open.
 func (s *inkStream) RecordCommitted(container string, _ link.ID, rec link.Record) {
-	s.notes.Commit(container, rec, func(holders []string, c ink.StrokeChange) {
+	s.notes.Commit(container, rec, func(holders []string, c notebook.StrokeChange) {
 		frame, err := s.strokeFrame(c)
 		if err != nil {
 			logger.Error("ink: exporting a committed stroke", "container", container, "seq", c.Seq, "err", err.Error())
@@ -871,7 +871,7 @@ func (s *inkStream) RecordCommitted(container string, _ link.ID, rec link.Record
 }
 
 // strokeFrame is the frame of a stroke change.
-func (s *inkStream) strokeFrame(c ink.StrokeChange) (interface{}, error) {
+func (s *inkStream) strokeFrame(c notebook.StrokeChange) (interface{}, error) {
 	if c.Added == nil {
 		return protocol.NewInkStrokeRemovedFrame(c.Page.String(), c.Seq, c.Removed.String()), nil
 	}
@@ -910,7 +910,7 @@ func (s *inkStream) LiveInk(records []link.LiveRecord) {
 
 // LiveChanged tells the container that stops being live that it has, the live one which page,
 // and the Live view's socket both; a Live view's socket that held another note stops holding it.
-func (s *inkStream) LiveChanged(live ink.LiveNote) {
+func (s *inkStream) LiveChanged(live notebook.LiveNote) {
 	was := s.live
 	s.live = live.Container
 	s.window.follow(live)
@@ -960,11 +960,11 @@ func (s *inkStream) recordWord(t link.LiveType) string {
 }
 
 // linkText is the link's state in words.
-func (h *InkHandler) linkText(state ink.LinkState) string {
+func (h *InkHandler) linkText(state notebook.LinkState) string {
 	switch state.Phase {
-	case ink.LinkConnected:
+	case notebook.LinkConnected:
 		return "Connected to " + state.Companion
-	case ink.LinkLooking:
+	case notebook.LinkLooking:
 		return "Looking for a companion"
 	default:
 		return "Off"

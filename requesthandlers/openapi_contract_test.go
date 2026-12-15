@@ -12,8 +12,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"sieve/sieve/ink"
 	"sieve/sieve/ink/link"
+	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
 )
 
@@ -419,7 +419,7 @@ func TestOpenAPI_InkPageExportAnswersWhatItPublishes(t *testing.T) {
 		jsonl = append(jsonl, line...)
 	}
 	c := newStoredNotebook(t, sp.Notebooks, nil)
-	if _, err := sp.Notebooks.SaveAsset(c, ink.StrokesKey, jsonl); err != nil {
+	if _, err := sp.Notebooks.SaveAsset(c, notebook.StrokesKey, jsonl); err != nil {
 		t.Fatal(err)
 	}
 

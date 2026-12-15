@@ -12,7 +12,7 @@ import (
 
 	"sieve/ident"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink"
+	"sieve/sieve/notebook"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -218,7 +218,7 @@ func TestSearchHandler_FindsANotebook(t *testing.T) {
 	const page = "019a0000-0000-7000-8000-000000000031"
 	if _, err := sp.Notebooks.Update(c.UUID(), func(nb *domain.Notebook) {
 		nb.Rebuild([]domain.SieveBlock{{ID: page, Kind: domain.PageKind, Attrs: map[string]interface{}{"id": page,
-			ink.AttrTranscript: []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"content": "the joiner's a < b rule"}}}}}})
+			notebook.AttrTranscript: []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"content": "the joiner's a < b rule"}}}}}})
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -13,7 +13,7 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink"
+	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 	"sieve/store"
 	"sieve/store/filestore"
@@ -49,7 +49,7 @@ func newTestDocumentService(t *testing.T) (*services.DocumentService, *filestore
 
 // newTestServices builds the document, chat and notebook services over st, as the composition
 // root builds them.
-func newTestServices(t *testing.T, st store.Store) (*services.DocumentService, *services.ChatService, *services.NotebookService) {
+func newTestServices(t *testing.T, st store.Store) (*services.DocumentService, *services.ChatService, notebook.NotebookService) {
 	t.Helper()
 	ds, err := services.NewDocumentService(st, block.NewDocumentCodec(block.GlobalRegistry()))
 	if err != nil {
@@ -59,7 +59,7 @@ func newTestServices(t *testing.T, st store.Store) (*services.DocumentService, *
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
-	notebooks, err := services.NewNotebookService(st, block.NewNotebookCodec())
+	notebooks, err := notebook.NewNotebookService(st, block.NewNotebookCodec())
 	if err != nil {
 		t.Fatalf("NewNotebookService: %v", err)
 	}
@@ -75,7 +75,7 @@ func newTestEditor(t *testing.T, ds *services.DocumentService, st *filestore.Fil
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
-	notebooks, err := services.NewNotebookService(st, block.NewNotebookCodec())
+	notebooks, err := notebook.NewNotebookService(st, block.NewNotebookCodec())
 	if err != nil {
 		t.Fatalf("NewNotebookService: %v", err)
 	}
@@ -86,11 +86,11 @@ func newTestEditor(t *testing.T, ds *services.DocumentService, st *filestore.Fil
 // wires it: documents, chats and notebooks are written through their own services, and which
 // container a uuid names is services.Containers' answer. It keeps no session's tabs. debounce is
 // the autosave's; 0 is the default.
-func newTestEditorOver(st store.Store, ds *services.DocumentService, chats *services.ChatService, notebooks *services.NotebookService, debounce time.Duration) *EditorService {
+func newTestEditorOver(st store.Store, ds *services.DocumentService, chats *services.ChatService, notebooks notebook.NotebookService, debounce time.Duration) *EditorService {
 	es := NewEditorService(ds, nil, block.NewDocumentCodec(block.GlobalRegistry()), debounce)
 	es.SetChats(chats)
 	es.SetNotebooks(notebooks)
-	es.SetContainers(services.NewContainers(st, ds, chats, notebooks))
+	es.SetContainers(services.NewContainers(st, map[string]services.ContainerService{store.TypeDocument: ds, store.TypeChat: chats, store.TypeNotebook: notebooks}))
 	return es
 }
 
@@ -105,12 +105,12 @@ func newTestEngine(t *testing.T, sizes map[string]int, defaultN int, tracker *se
 
 // newTestNotebooks builds the notebook service beside the document service over
 // one temporary store, on the production registry baseline.
-func newTestNotebooks(t *testing.T) (*services.NotebookService, *services.DocumentService, *filestore.FileStore) {
+func newTestNotebooks(t *testing.T) (notebook.NotebookService, *services.DocumentService, *filestore.FileStore) {
 	t.Helper()
 	resetRegistry()
 	t.Cleanup(resetRegistry)
 	ds, st := newTestDocumentService(t)
-	notebooks, err := services.NewNotebookService(st, block.NewNotebookCodec())
+	notebooks, err := notebook.NewNotebookService(st, block.NewNotebookCodec())
 	if err != nil {
 		t.Fatalf("NewNotebookService: %v", err)
 	}
@@ -119,7 +119,7 @@ func newTestNotebooks(t *testing.T) (*services.NotebookService, *services.Docume
 
 // newTestChats builds the chat, notebook and document services over one temporary store, on the
 // production registry baseline.
-func newTestChats(t *testing.T) (*services.ChatService, *services.NotebookService, *services.DocumentService, *filestore.FileStore) {
+func newTestChats(t *testing.T) (*services.ChatService, notebook.NotebookService, *services.DocumentService, *filestore.FileStore) {
 	t.Helper()
 	resetRegistry()
 	t.Cleanup(resetRegistry)
@@ -361,7 +361,7 @@ var heldJobKinds = []struct {
 
 // newHeldJobs is an editor wired as the composition root wires it over a gatedSaves store, and the
 // services it writes through; the caller stores the container and names its blocks (gated).
-func newHeldJobs(t *testing.T) (*heldJobs, *services.DocumentService, *services.ChatService, *services.NotebookService) {
+func newHeldJobs(t *testing.T) (*heldJobs, *services.DocumentService, *services.ChatService, notebook.NotebookService) {
 	t.Helper()
 	resetRegistry()
 	t.Cleanup(resetRegistry)
@@ -528,7 +528,7 @@ func heldNotebookJobs(t *testing.T) *heldJobs {
 	hj, _, _, notebooks := newHeldJobs(t)
 	transcribing(t).set(func(f *fakeTranscription) { f.hold = hj.wait })
 	hj.gated(storeIdeas(t, notebooks), [2]string{notebookPage1, notebookPage2})
-	hj.landed = func(b domain.SieveBlock) bool { return b.StringAttr(ink.AttrTranscriptKey) == "k2" }
+	hj.landed = func(b domain.SieveBlock) bool { return b.StringAttr(notebook.AttrTranscriptKey) == "k2" }
 	return hj
 }
 

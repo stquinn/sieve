@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"sieve/ident"
 	"sieve/sieve/domain"
 	"sieve/store"
 )
@@ -38,11 +39,7 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 	}
 	notebook := func(t *testing.T, r containersRig) string {
 		t.Helper()
-		nb, err := r.notebooks.Create(notebookFacts("Ideas", "companion", nil))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return nb.UUID()
+		return newNotebook(t, r.notebooks, "Ideas").UUID()
 	}
 	document := func(t *testing.T, r containersRig, uuid string) domain.Document {
 		t.Helper()
@@ -166,7 +163,10 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 			}
 		}, []string{"deleted chat"}},
 		{"a notebook created", nil, func(t *testing.T, r containersRig, _ string) { notebook(t, r) }, []string{"meta created"}},
-		{"a page synced in", notebook, update(func(nb *domain.Notebook) { nb.Rebuild([]domain.SieveBlock{notebookPage("fixed")}) }),
+		{"a page synced in", notebook, update(func(nb *domain.Notebook) {
+			page := ident.New()
+			nb.Rebuild([]domain.SieveBlock{{ID: page, Kind: domain.PageKind, Attrs: map[string]interface{}{"id": page, "bounds": "fixed"}}})
+		}),
 			[]string{"state", "meta"}},
 		{"a notebook's facts alone", notebook, update(func(nb *domain.Notebook) { nb.SetSyncedSeq(5) }), []string{"meta"}},
 		{"a notebook update that changes nothing", notebook, update(func(*domain.Notebook) {}), nil},

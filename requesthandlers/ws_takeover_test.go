@@ -16,6 +16,7 @@ import (
 	"sieve/sieve/block"
 	_ "sieve/sieve/block/processors" // ProseProcessor self-registers via init
 	"sieve/sieve/editor"
+	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
 	"sieve/sieve/services"
 	"sieve/store"
@@ -76,7 +77,7 @@ func newTestFileStore(t *testing.T) *filestore.FileStore {
 type containerRig struct {
 	ds         *services.DocumentService
 	chats      *services.ChatService
-	notebooks  *services.NotebookService
+	notebooks  notebook.NotebookService
 	containers *services.Containers
 	es         *editor.EditorService
 }
@@ -88,7 +89,7 @@ func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration) conta
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
-	notebooks, err := services.NewNotebookService(fs, block.NewNotebookCodec())
+	notebooks, err := notebook.NewNotebookService(fs, block.NewNotebookCodec())
 	if err != nil {
 		t.Fatalf("NewNotebookService: %v", err)
 	}
@@ -96,7 +97,7 @@ func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration) conta
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
-	containers := services.NewContainers(fs, ds, chats, notebooks)
+	containers := services.NewContainers(fs, map[string]services.ContainerService{store.TypeDocument: ds, store.TypeChat: chats, store.TypeNotebook: notebooks})
 	es := editor.NewEditorService(ds, nil, block.NewDocumentCodec(block.GlobalRegistry()), debounce)
 	es.SetChats(chats)
 	es.SetNotebooks(notebooks)

@@ -9,6 +9,7 @@ import (
 	"sieve/ident"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 	"sieve/store"
 	"sieve/store/filestore"
@@ -20,7 +21,7 @@ type containersRig struct {
 	st         *filestore.FileStore
 	documents  *services.DocumentService
 	chats      *services.ChatService
-	notebooks  *services.NotebookService
+	notebooks  notebook.NotebookService
 	containers *services.Containers
 	heard      *heardEvents
 }
@@ -38,7 +39,9 @@ func containersRigOver(t *testing.T, st *filestore.FileStore) containersRig {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
 	r := containersRig{st: st, documents: documents, chats: chatsOver(t, st), notebooks: notebooksOver(t, st), heard: &heardEvents{}}
-	r.containers = services.NewContainers(st, r.documents, r.chats, r.notebooks)
+	r.containers = services.NewContainers(st, map[string]services.ContainerService{
+		store.TypeDocument: r.documents, store.TypeChat: r.chats, store.TypeNotebook: r.notebooks,
+	})
 	r.documents.SetEvents(r.heard)
 	r.chats.SetEvents(r.heard)
 	r.notebooks.SetEvents(r.heard)
@@ -64,7 +67,7 @@ func (r containersRig) buffer(t *testing.T, name string) domain.Document {
 }
 
 // Each kind of container a uuid can name is loaded through the service that
-// owns it, with its .meta, a notebook's migrated as it is read; a uuid naming nothing, or a storable no container service owns, is
+// owns it, with its .meta; a uuid naming nothing, or a storable no container service owns, is
 // domain.ErrNotContainer; and a chat or a notebook whose body will not parse is
 // another error.
 func TestContainers_Load(t *testing.T) {
@@ -78,11 +81,7 @@ func TestContainers_Load(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Rename chat: %v", err)
 	}
-	nb, err := r.notebooks.Create(notebookFacts("Ideas", "", nil))
-	if err != nil {
-		t.Fatalf("Create notebook: %v", err)
-	}
-	legacy := legacyNotebook(t, r.st, "named-page", nil)
+	nb := newNotebook(t, r.notebooks, "Ideas")
 	for _, tc := range []struct {
 		uuid string
 		kind domain.ContainerKind
@@ -92,7 +91,6 @@ func TestContainers_Load(t *testing.T) {
 		{note.UUID(), domain.KindNote, "Recipes"},
 		{chat.UUID(), domain.ChatKind, "Planning"},
 		{nb.UUID(), domain.NotebookKind, "Ideas"},
-		{legacy, domain.NotebookKind, "Ideas"},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
 			c, err := r.containers.Load(tc.uuid)
@@ -164,10 +162,7 @@ func TestContainers_RefreshTabs(t *testing.T) {
 		t.Fatalf("Save chat: %v", err)
 	}
 
-	nb, err := r.notebooks.Create(notebookFacts("Ideas", "", nil))
-	if err != nil {
-		t.Fatalf("Create notebook: %v", err)
-	}
+	nb := newNotebook(t, r.notebooks, "Ideas")
 	if _, err := r.notebooks.Rename(nb.UUID(), "Kitchen"); err != nil {
 		t.Fatalf("Rename notebook: %v", err)
 	}

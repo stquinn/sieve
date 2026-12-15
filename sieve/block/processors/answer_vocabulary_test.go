@@ -8,7 +8,7 @@ import (
 
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink"
+	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 )
 
@@ -53,7 +53,7 @@ func registerEveryKind(t *testing.T) (string, *services.AssetService) {
 	block.RegisterProcessor(NewWebClipBlockProcessor(svc))
 	block.RegisterProcessor(NewLogProcessor(svc))
 	block.RegisterProcessor(NewCodeBlockProcessor(svc))
-	block.RegisterProcessor(ink.NewInkPageKind())
+	block.RegisterProcessor(notebook.NewInkPageKind())
 	block.RegisterProcessor(NewAIBlockProcessor(svc))
 	t.Cleanup(resetRegistry)
 	return doc.UUID(), assets

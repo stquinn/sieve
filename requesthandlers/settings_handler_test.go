@@ -25,10 +25,11 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
-	"sieve/sieve/ink"
 	"sieve/sieve/ink/radio"
+	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
 	"sieve/sieve/services"
+	"sieve/store"
 	"sieve/store/filestore"
 )
 
@@ -785,10 +786,10 @@ func (holdingRadio) Dial(ctx context.Context) (radio.Link, error) {
 // newStoredNotebook creates through notebooks a notebook as an empty log of no companion's note
 // gives one, its source its log, its facts as edit, when not nil, leaves them, and pages, in order,
 // its page entries.
-func newStoredNotebook(t *testing.T, notebooks *services.NotebookService, edit func(*domain.NotebookFacts), pages ...domain.SieveBlock) *domain.Notebook {
+func newStoredNotebook(t *testing.T, notebooks notebook.NotebookService, edit func(*domain.NotebookFacts), pages ...domain.SieveBlock) *domain.Notebook {
 	t.Helper()
 	nb, err := notebooks.Create(func(uuid string) map[string]string {
-		facts := domain.NotebookFacts{Source: domain.NewLeafAddress(uuid, ink.StrokesKey).String()}
+		facts := domain.NotebookFacts{Source: domain.NewLeafAddress(uuid, notebook.StrokesKey).String()}
 		if edit != nil {
 			edit(&facts)
 		}
@@ -815,9 +816,9 @@ func newInkServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 	t.Helper()
 	h, _ := newTestSettingsHandler(t)
 	sp := h.ServiceProvider
-	block.RegisterProcessor(ink.NewInkPageKind())
+	block.RegisterProcessor(notebook.NewInkPageKind())
 	var err error
-	if sp.Notebooks, err = services.NewNotebookService(sp.Store, block.NewNotebookCodec()); err != nil {
+	if sp.Notebooks, err = notebook.NewNotebookService(sp.Store, block.NewNotebookCodec()); err != nil {
 		t.Fatal(err)
 	}
 	if sp.Documents, err = services.NewDocumentService(sp.Store, block.NewDocumentCodec(block.GlobalRegistry())); err != nil {
@@ -826,10 +827,10 @@ func newInkServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 	if sp.Chats, err = services.NewChatService(sp.Store, block.NewChatCodec(block.GlobalRegistry())); err != nil {
 		t.Fatal(err)
 	}
-	sp.Ink = ink.NewInkService(sp.State, sp.Notebooks, ink.NewNoteStaging(t.TempDir()), ink.NewPageLogs(sp.Notebooks), nil, holdingRadio{}, nil)
+	sp.Ink = notebook.NewInkService(sp.State, sp.Notebooks, notebook.NewNoteStaging(t.TempDir()), notebook.NewPageLogs(sp.Notebooks), nil, holdingRadio{}, nil)
 	t.Cleanup(sp.Ink.Stop)
 	sp.Notebooks.SetSessions(sp.Ink)
-	sp.Containers = services.NewContainers(sp.Store, sp.Documents, sp.Chats, sp.Notebooks)
+	sp.Containers = services.NewContainers(sp.Store, map[string]services.ContainerService{store.TypeDocument: sp.Documents, store.TypeChat: sp.Chats, store.TypeNotebook: sp.Notebooks})
 	sp.Editor = editor.NewEditorService(sp.Documents, sp.State, block.NewDocumentCodec(block.GlobalRegistry()), 0)
 	sp.Editor.SetChats(sp.Chats)
 	sp.Editor.SetNotebooks(sp.Notebooks)
@@ -869,43 +870,43 @@ func TestInkFragment_RendersEachState(t *testing.T) {
 	h, _ := newTestSettingsHandler(t)
 	ih := &InkHandler{ServiceProvider: h.ServiceProvider, Tmpl: h.Tmpl}
 	key := "MFRG GZDF MZTW Q2LK"
-	notes := []ink.SyncedNote{{UUID: "u", Name: "Ideas", Title: "Untitled 05/11", Pages: 2, Seq: 9, Companion: "c"}}
-	companions := []ink.Companion{{Identity: "c", Device: "Note Air 2", Notes: 1}}
+	notes := []notebook.SyncedNote{{UUID: "u", Name: "Ideas", Title: "Untitled 05/11", Pages: 2, Seq: 9, Companion: "c"}}
+	companions := []notebook.Companion{{Identity: "c", Device: "Note Air 2", Notes: 1}}
 	for _, tc := range []struct {
 		name   string
-		status ink.Status
+		status notebook.Status
 		want   []string
 		absent []string
 	}{
-		{"off", ink.Status{Supported: true, Link: ink.LinkState{Phase: ink.LinkOff}, Notes: notes, Companions: companions},
+		{"off", notebook.Status{Supported: true, Link: notebook.LinkState{Phase: notebook.LinkOff}, Notes: notes, Companions: companions},
 			[]string{`id="ink-enabled"`, "Sync notebooks from SieveInk", "Note Air 2", "1 notebook"},
 			[]string{"checked", key, "New key", `id="ink-link"`, `id="ink-session"`, "Untitled 05/11", "Ideas", "seq 9", "Synced Notebooks", `id="ink-unreadable"`}},
-		{"looking", ink.Status{Enabled: true, Supported: true, Key: key, SieveID: "0123abcd",
-			Link: ink.LinkState{Phase: ink.LinkLooking}},
+		{"looking", notebook.Status{Enabled: true, Supported: true, Key: key, SieveID: "0123abcd",
+			Link: notebook.LinkState{Phase: notebook.LinkLooking}},
 			[]string{"checked", key, "Type this key into SieveInk under Pair new", "0123abcd", "New key",
 				"every tablet", "Looking for a companion", "No session yet"},
 			[]string{`id="ink-problem"`, "No synced notebooks"}},
-		{"connected", ink.Status{Enabled: true, Supported: true, Key: key,
-			Link: ink.LinkState{Phase: ink.LinkConnected, Companion: "boox-1"}, HasSession: true, Companions: companions,
-			Session: ink.SessionNumbers{Companion: "c", Connect: 1500 * time.Millisecond, Records: 300, Bytes: 64000, CatchUp: time.Second}},
+		{"connected", notebook.Status{Enabled: true, Supported: true, Key: key,
+			Link: notebook.LinkState{Phase: notebook.LinkConnected, Companion: "boox-1"}, HasSession: true, Companions: companions,
+			Session: notebook.SessionNumbers{Companion: "c", Connect: 1500 * time.Millisecond, Records: 300, Bytes: 64000, CatchUp: time.Second}},
 			[]string{"Connected to boox-1", `Companion</span><span>Note Air 2</span>`, "1.5 s", "300", "64.0 kB", "64.0 kB/s"},
 			[]string{"No session yet"}},
-		{"a session with a companion that has no device name", ink.Status{Enabled: true, Supported: true, Key: key,
-			Link: ink.LinkState{Phase: ink.LinkLooking}, HasSession: true, Companions: []ink.Companion{{Identity: "c", Notes: 1}},
-			Session: ink.SessionNumbers{Companion: "c"}},
+		{"a session with a companion that has no device name", notebook.Status{Enabled: true, Supported: true, Key: key,
+			Link: notebook.LinkState{Phase: notebook.LinkLooking}, HasSession: true, Companions: []notebook.Companion{{Identity: "c", Notes: 1}},
+			Session: notebook.SessionNumbers{Companion: "c"}},
 			[]string{`Companion</span><span>c</span>`}, nil},
-		{"key rejected", ink.Status{Enabled: true, Supported: true, Key: key,
-			Link: ink.LinkState{Phase: ink.LinkLooking, Problem: ink.ProblemKeyRejected}},
+		{"key rejected", notebook.Status{Enabled: true, Supported: true, Key: key,
+			Link: notebook.LinkState{Phase: notebook.LinkLooking, Problem: notebook.ProblemKeyRejected}},
 			[]string{"Looking for a companion", `id="ink-problem"`, "re-enter the key on the Boox"}, nil},
-		{"unsupported", ink.Status{Enabled: true, Key: key, Link: ink.LinkState{Phase: ink.LinkLooking}},
+		{"unsupported", notebook.Status{Enabled: true, Key: key, Link: notebook.LinkState{Phase: notebook.LinkLooking}},
 			[]string{"Bluetooth ink is not supported on this computer"},
 			[]string{"Looking for a companion"}},
-		{"a note this Sieve cannot read", ink.Status{Supported: true, Link: ink.LinkState{Phase: ink.LinkOff},
-			Notes: []ink.SyncedNote{{UUID: "u", Name: "Ideas", Pages: 2, Seq: 9, Unreadable: true}, {UUID: "v", Name: "Board", Pages: 1, Seq: 2}}},
+		{"a note this Sieve cannot read", notebook.Status{Supported: true, Link: notebook.LinkState{Phase: notebook.LinkOff},
+			Notes: []notebook.SyncedNote{{UUID: "u", Name: "Ideas", Pages: 2, Seq: 9, Unreadable: true}, {UUID: "v", Name: "Board", Pages: 1, Seq: 2}}},
 			[]string{`id="ink-unreadable"`, "1 notebook holds records this Sieve does not understand: a newer Sieve is needed to sync it. It is marked in the sidebar."},
 			[]string{"Ideas", "Board"}},
-		{"several notes this Sieve cannot read, a diary chunk among them", ink.Status{Supported: true, Link: ink.LinkState{Phase: ink.LinkOff},
-			Notes: []ink.SyncedNote{{UUID: "u", Name: "Ideas", Unreadable: true}, {UUID: "d", Name: "November", Type: "diary", Period: "2026-11", Unreadable: true}}},
+		{"several notes this Sieve cannot read, a diary chunk among them", notebook.Status{Supported: true, Link: notebook.LinkState{Phase: notebook.LinkOff},
+			Notes: []notebook.SyncedNote{{UUID: "u", Name: "Ideas", Unreadable: true}, {UUID: "d", Name: "November", Type: "diary", Period: "2026-11", Unreadable: true}}},
 			[]string{"2 notebooks hold records this Sieve does not understand: a newer Sieve is needed to sync them. They are marked in the sidebar."}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -937,45 +938,45 @@ func TestInkFragment_RendersEachState(t *testing.T) {
 // every synced note, diary chunks too, are there however the item is shown.
 func TestInkSidebar_RendersEachState(t *testing.T) {
 	h, _ := newTestSettingsHandler(t)
-	diaryChunk := ink.SyncedNote{UUID: "n-diary", Name: "November", Pages: 2, Deletion: ink.DeleteReturns, NamedBy: ink.NamedByTablet, NameFixed: true, Type: "diary", Period: "2026-11"}
-	notes := []ink.SyncedNote{{UUID: "n-ideas", Name: "Ideas", Title: "Untitled 05/11", Pages: 2, Deletion: ink.DeleteReturns}, {UUID: "n-board", Pages: 1, Whiteboard: true, Absent: true, Deletion: ink.DeleteLast}}
-	live := ink.LiveStatus{Present: true, UUID: "v-live", Device: "Note Air 2", Note: "n-ideas", NoteTitle: "Ideas"}
-	waiting := ink.LiveStatus{Present: true, UUID: "v-live", Waiting: true}
-	collapsed := domain.Session{Tabs: []domain.Tab{{ID: "n-board", Kind: string(ink.KindDigitalNote)}}}
+	diaryChunk := notebook.SyncedNote{UUID: "n-diary", Name: "November", Pages: 2, Deletion: notebook.DeleteReturns, NamedBy: notebook.NamedByTablet, NameFixed: true, Type: "diary", Period: "2026-11"}
+	notes := []notebook.SyncedNote{{UUID: "n-ideas", Name: "Ideas", Title: "Untitled 05/11", Pages: 2, Deletion: notebook.DeleteReturns}, {UUID: "n-board", Pages: 1, Whiteboard: true, Absent: true, Deletion: notebook.DeleteLast}}
+	live := notebook.LiveStatus{Present: true, UUID: "v-live", Device: "Note Air 2", Note: "n-ideas", NoteTitle: "Ideas"}
+	waiting := notebook.LiveStatus{Present: true, UUID: "v-live", Waiting: true}
+	collapsed := domain.Session{Tabs: []domain.Tab{{ID: "n-board", Kind: string(notebook.KindDigitalNote)}}}
 	expanded := collapsed
 	expanded.OpenFolders = []string{"a-folder", inkTreeID}
 	row := []string{">Notebooks<", `hx-patch="/api/folder/ink"`, `hx-target="#htmx-sidebar"`}
 	for _, tc := range []struct {
 		name    string
-		status  ink.Status
+		status  notebook.Status
 		session domain.Session
 		want    []string
 		absent  []string
 	}{
-		{"disabled", ink.Status{Notes: notes, Live: live}, expanded, nil, nil},
-		{"collapsed", ink.Status{Enabled: true, Notes: notes}, collapsed,
+		{"disabled", notebook.Status{Notes: notes, Live: live}, expanded, nil, nil},
+		{"collapsed", notebook.Status{Enabled: true, Notes: notes}, collapsed,
 			append([]string{`aria-expanded="false"`, `{"open": true}`}, row...),
 			[]string{"data-ink-note", "data-ink-live", "data-ink-live-dot", "No synced notebooks yet", "data-ctx-id"}},
-		{"collapsed with a delete refused", ink.Status{Enabled: true, Notes: []ink.SyncedNote{{UUID: "n-ideas", Name: "Ideas", Pages: 2, Deletion: ink.DeleteRefused}}}, collapsed,
+		{"collapsed with a delete refused", notebook.Status{Enabled: true, Notes: []notebook.SyncedNote{{UUID: "n-ideas", Name: "Ideas", Pages: 2, Deletion: notebook.DeleteRefused}}}, collapsed,
 			append([]string{`<span hidden data-ink-facts="n-ideas" data-ctx-delete-refused="` + inkDeleteRefused + `">`}, row...),
 			[]string{"data-ink-note", "data-ctx-id", "data-ctx-name-fixed"}},
-		{"collapsed with a diary chunk", ink.Status{Enabled: true, Notes: []ink.SyncedNote{diaryChunk}}, collapsed,
+		{"collapsed with a diary chunk", notebook.Status{Enabled: true, Notes: []notebook.SyncedNote{diaryChunk}}, collapsed,
 			append([]string{`<span hidden data-ink-facts="n-diary" data-ctx-name-fixed="true">`}, row...),
 			[]string{"data-ink-note", "data-ctx-delete-refused"}},
-		{"a diary chunk", ink.Status{Enabled: true, Notes: []ink.SyncedNote{diaryChunk, {UUID: "n-ideas", Name: "Ideas", Pages: 2, Deletion: ink.DeleteRefused}}}, expanded,
+		{"a diary chunk", notebook.Status{Enabled: true, Notes: []notebook.SyncedNote{diaryChunk, {UUID: "n-ideas", Name: "Ideas", Pages: 2, Deletion: notebook.DeleteRefused}}}, expanded,
 			[]string{`<span hidden data-ink-facts="n-diary" data-ctx-name-fixed="true">`, `<span hidden data-ink-facts="n-ideas" data-ctx-delete-refused="`, `data-ink-note="n-ideas"`},
 			[]string{`data-ink-note="n-diary"`, "November", "No synced notebooks yet"}},
-		{"a name its tablet gives", ink.Status{Enabled: true, Notes: []ink.SyncedNote{{UUID: "n-named", Name: "Named", Pages: 2, Deletion: ink.DeleteReturns, NamedBy: ink.NamedByTablet}}}, expanded,
+		{"a name its tablet gives", notebook.Status{Enabled: true, Notes: []notebook.SyncedNote{{UUID: "n-named", Name: "Named", Pages: 2, Deletion: notebook.DeleteReturns, NamedBy: notebook.NamedByTablet}}}, expanded,
 			[]string{`data-ink-note="n-named"
   data-ctx-id="n-named"`}, []string{"data-ctx-name-fixed"}},
-		{"collapsed while live", ink.Status{Enabled: true, Notes: notes, Live: live}, collapsed,
+		{"collapsed while live", notebook.Status{Enabled: true, Notes: notes, Live: live}, collapsed,
 			append([]string{"data-ink-live-dot"}, row...), []string{`data-ink-live="live"`, "data-ink-note"}},
-		{"collapsed while waiting", ink.Status{Enabled: true, Notes: notes, Live: waiting}, collapsed,
+		{"collapsed while waiting", notebook.Status{Enabled: true, Notes: notes, Live: waiting}, collapsed,
 			row, []string{"data-ink-live-dot", "data-ink-live"}},
-		{"no notes", ink.Status{Enabled: true}, expanded,
+		{"no notes", notebook.Status{Enabled: true}, expanded,
 			append([]string{`aria-expanded="true"`, `{"open": false}`, "No synced notebooks yet"}, row...),
 			[]string{"data-ink-live", "data-ink-note"}},
-		{"notes", ink.Status{Enabled: true, Notes: notes}, expanded, []string{
+		{"notes", notebook.Status{Enabled: true, Notes: notes}, expanded, []string{
 			`data-ink-note="n-ideas"`, `title="Ideas"`, "2 pages", `data-ink-note="n-board"`, "1 page",
 			`window.sieveWorkspace.open('n-ideas')`, `data-ctx-name="Untitled notebook"
   data-active`, `padding-left:2.50rem;`,
@@ -989,16 +990,16 @@ func TestInkSidebar_RendersEachState(t *testing.T) {
 		}, []string{"data-ink-live", "No synced notebooks yet", "Untitled 05/11", "digital-note", `data-ink-note="n-ideas"
   data-ink-whiteboard`, `data-ink-note="n-ideas"
   data-ink-absent`}},
-		{"live", ink.Status{Enabled: true, Notes: notes, Live: live}, expanded, []string{
+		{"live", notebook.Status{Enabled: true, Notes: notes, Live: live}, expanded, []string{
 			`data-ink-live="live"`, `ink-tree__label">Live · Note Air 2<`, `ink-tree__meta">Ideas<`,
 			`window.sieveWorkspace.open('v-live')`, "ink-icon--live",
 			`data-ctx-id="v-live"
   data-ctx-type="inkLive"
   data-ctx-name="Live · Note Air 2"`,
 		}, []string{"waiting", "data-ink-live-dot"}},
-		{"waiting", ink.Status{Enabled: true, Notes: notes, Live: waiting}, expanded,
+		{"waiting", notebook.Status{Enabled: true, Notes: notes, Live: waiting}, expanded,
 			[]string{`data-ink-live="waiting"`, ">Live<", "Waiting for the tablet"}, []string{"data-ink-live-dot"}},
-		{"a note this Sieve cannot read", ink.Status{Enabled: true, Notes: []ink.SyncedNote{{UUID: "n-new", Name: "Newer", Pages: 1, Unreadable: true}, notes[0]}}, expanded,
+		{"a note this Sieve cannot read", notebook.Status{Enabled: true, Notes: []notebook.SyncedNote{{UUID: "n-new", Name: "Newer", Pages: 1, Unreadable: true}, notes[0]}}, expanded,
 			[]string{`data-ink-note="n-new"
   data-ink-unreadable`, `title="Newer (holds records this Sieve does not understand: a newer Sieve is needed to sync it)"`,
 				`<span class="ink-tree__unreadable">needs a newer Sieve</span>`},
@@ -1037,32 +1038,32 @@ func TestInkSidebar_RendersEachState(t *testing.T) {
 // device's today, its chunks beneath it.
 func TestDiarySidebar_RendersEachState(t *testing.T) {
 	h, _ := newTestSettingsHandler(t)
-	chunk := func(uuid, device, period string) ink.SyncedNote {
-		return ink.SyncedNote{UUID: uuid, Name: "Diary " + uuid, Pages: 3, Type: "diary", Period: period, DeviceID: device,
-			Device: "Device " + device, NamedBy: ink.NamedByTablet, NameFixed: true, Deletion: ink.DeleteRefused}
+	chunk := func(uuid, device, period string) notebook.SyncedNote {
+		return notebook.SyncedNote{UUID: uuid, Name: "Diary " + uuid, Pages: 3, Type: "diary", Period: period, DeviceID: device,
+			Device: "Device " + device, NamedBy: notebook.NamedByTablet, NameFixed: true, Deletion: notebook.DeleteRefused}
 	}
 	nov, oct, nameless := chunk("d-nov", "air", "2026-11"), chunk("d-oct", "air", "2026-10"), chunk("d-bad", "air", "")
 	sep := chunk("d-sep", "tab", "2026-09")
 	unreadable := nov
 	unreadable.Unreadable = true
-	notebook := ink.SyncedNote{UUID: "n-ideas", Name: "Ideas"}
-	collapsed := domain.Session{Tabs: []domain.Tab{{ID: "d-oct", Kind: string(ink.KindDigitalNote)}}}
+	ideas := notebook.SyncedNote{UUID: "n-ideas", Name: "Ideas"}
+	collapsed := domain.Session{Tabs: []domain.Tab{{ID: "d-oct", Kind: string(notebook.KindDigitalNote)}}}
 	expanded := collapsed
 	expanded.OpenFolders = []string{inkTreeID, diaryTreeID}
 	row := []string{">Diary<", `hx-patch="/api/folder/diary"`, `hx-target="#htmx-sidebar"`, `class="diary-tree__open" onclick="fetch('/api/ink/diary/today?device=' + encodeURIComponent(&#34;`}
 	for _, tc := range []struct {
 		name    string
-		status  ink.Status
+		status  notebook.Status
 		session domain.Session
 		want    []string
 		absent  []string
 	}{
-		{"disabled", ink.Status{Notes: []ink.SyncedNote{nov}}, expanded, nil, nil},
-		{"no diary", ink.Status{Enabled: true, Notes: []ink.SyncedNote{notebook}}, expanded, nil, nil},
-		{"collapsed", ink.Status{Enabled: true, Notes: []ink.SyncedNote{nov, notebook}}, collapsed,
+		{"disabled", notebook.Status{Notes: []notebook.SyncedNote{nov}}, expanded, nil, nil},
+		{"no diary", notebook.Status{Enabled: true, Notes: []notebook.SyncedNote{ideas}}, expanded, nil, nil},
+		{"collapsed", notebook.Status{Enabled: true, Notes: []notebook.SyncedNote{nov, ideas}}, collapsed,
 			append([]string{`aria-expanded="false"`, `{"open": true}`, `encodeURIComponent(&#34;air&#34;)`}, row...),
 			[]string{"data-ink-note", "data-ink-facts", "data-diary-device"}},
-		{"one device", ink.Status{Enabled: true, Notes: []ink.SyncedNote{oct, notebook, nameless, nov}}, expanded,
+		{"one device", notebook.Status{Enabled: true, Notes: []notebook.SyncedNote{oct, ideas, nameless, nov}}, expanded,
 			append([]string{`aria-expanded="true"`, `{"open": false}`, `encodeURIComponent(&#34;air&#34;)`,
 				`data-ink-note="d-nov"
   data-ctx-delete-refused="` + inkDeleteRefused + `"
@@ -1075,13 +1076,13 @@ func TestDiarySidebar_RendersEachState(t *testing.T) {
 				`data-ctx-name="October 2026"
   data-active`, `ink-tree__label">Diary d-bad<`, "3 pages"}, row...),
 			[]string{"n-ideas", "data-ink-facts", "data-diary-device", "Device air"}},
-		{"a chunk this Sieve cannot read", ink.Status{Enabled: true, Notes: []ink.SyncedNote{oct, nameless, unreadable}}, expanded,
+		{"a chunk this Sieve cannot read", notebook.Status{Enabled: true, Notes: []notebook.SyncedNote{oct, nameless, unreadable}}, expanded,
 			[]string{`data-ink-note="d-nov"
   data-ink-unreadable`, `title="November 2026 (holds records this Sieve does not understand: a newer Sieve is needed to sync it)"`,
 				`<span class="ink-tree__unreadable">needs a newer Sieve</span>`},
 			[]string{`data-ink-note="d-oct"
   data-ink-unreadable`}},
-		{"two devices", ink.Status{Enabled: true, Notes: []ink.SyncedNote{sep, oct, nov}}, expanded,
+		{"two devices", notebook.Status{Enabled: true, Notes: []notebook.SyncedNote{sep, oct, nov}}, expanded,
 			append([]string{`encodeURIComponent(&#34;&#34;)`,
 				`data-diary-device="air"
   style="padding-left:2.50rem;"
@@ -1338,7 +1339,7 @@ func TestInkDelete_RemovesSievesCopyAndItsTab(t *testing.T) {
 	srv, sp := newInkServer(t)
 	c := newStoredNotebook(t, sp.Notebooks, nil)
 	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
-		session.Tabs = append(session.Tabs, domain.Tab{ID: c.UUID(), Kind: string(ink.KindDigitalNote)})
+		session.Tabs = append(session.Tabs, domain.Tab{ID: c.UUID(), Kind: string(notebook.KindDigitalNote)})
 		session.ActiveIdx = len(session.Tabs) - 1
 	}); err != nil {
 		t.Fatal(err)
@@ -1377,7 +1378,7 @@ func TestInkRename_NamesTheNotebookEverywhereItIsShown(t *testing.T) {
 	}
 	c := newStoredNotebook(t, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Ideas" })
 	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
-		session.Tabs, session.OpenFolders = []domain.Tab{{ID: c.UUID(), Kind: string(ink.KindDigitalNote), DisplayName: "Ideas"}}, []string{inkTreeID}
+		session.Tabs, session.OpenFolders = []domain.Tab{{ID: c.UUID(), Kind: string(notebook.KindDigitalNote), DisplayName: "Ideas"}}, []string{inkTreeID}
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1410,7 +1411,7 @@ func TestInkRename_NamesTheNotebookEverywhereItIsShown(t *testing.T) {
 		t.Fatalf("clearing the name: %d", status)
 	}
 	shown("Ideas")
-	if status := rename(strings.Repeat("x", services.MaxNotebookNameBytes+1)); status != http.StatusBadRequest {
+	if status := rename(strings.Repeat("x", notebook.MaxNotebookNameBytes+1)); status != http.StatusBadRequest {
 		t.Errorf("a name too long: %d, want 400", status)
 	}
 	if status, _ := do(t, http.MethodPost, srv.URL+"/api/ink/notes/"+ident.New()+"/rename", "application/x-www-form-urlencoded", "name=x"); status != http.StatusNotFound {
@@ -1429,18 +1430,18 @@ func TestInkRename_NamesTheNotebookEverywhereItIsShown(t *testing.T) {
 func TestInkSessionView_ShowsDurationsInFittingUnitsAndRatesOnlyWhenMeaningful(t *testing.T) {
 	for _, tc := range []struct {
 		name                         string
-		numbers                      ink.SessionNumbers
+		numbers                      notebook.SessionNumbers
 		connect, catchUp, throughput string
 	}{
-		{"nothing to catch up", ink.SessionNumbers{Connect: 1500 * time.Millisecond}, "1.5 s", "0 ms", ""},
-		{"under a millisecond", ink.SessionNumbers{Connect: 400 * time.Microsecond, Bytes: 1800, CatchUp: 400 * time.Microsecond},
+		{"nothing to catch up", notebook.SessionNumbers{Connect: 1500 * time.Millisecond}, "1.5 s", "0 ms", ""},
+		{"under a millisecond", notebook.SessionNumbers{Connect: 400 * time.Microsecond, Bytes: 1800, CatchUp: 400 * time.Microsecond},
 			"under 1 ms", "under 1 ms", ""},
-		{"under the rate floor", ink.SessionNumbers{Connect: 820 * time.Millisecond, Bytes: 9000, CatchUp: 49 * time.Millisecond},
+		{"under the rate floor", notebook.SessionNumbers{Connect: 820 * time.Millisecond, Bytes: 9000, CatchUp: 49 * time.Millisecond},
 			"820 ms", "49 ms", ""},
-		{"at the rate floor", ink.SessionNumbers{Bytes: 5000, CatchUp: 50 * time.Millisecond}, "0 ms", "50 ms", "100.0 kB/s"},
-		{"just under a second", ink.SessionNumbers{Bytes: 1000, CatchUp: 999*time.Millisecond + 600*time.Microsecond},
+		{"at the rate floor", notebook.SessionNumbers{Bytes: 5000, CatchUp: 50 * time.Millisecond}, "0 ms", "50 ms", "100.0 kB/s"},
+		{"just under a second", notebook.SessionNumbers{Bytes: 1000, CatchUp: 999*time.Millisecond + 600*time.Microsecond},
 			"0 ms", "1.0 s", "1.0 kB/s"},
-		{"seconds", ink.SessionNumbers{Bytes: 64000, CatchUp: 12340 * time.Millisecond}, "0 ms", "12.3 s", "5.2 kB/s"},
+		{"seconds", notebook.SessionNumbers{Bytes: 64000, CatchUp: 12340 * time.Millisecond}, "0 ms", "12.3 s", "5.2 kB/s"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var v inkSessionView
@@ -1479,7 +1480,7 @@ func TestInkActions_TakeEffectAndSurviveTheSettingsSave(t *testing.T) {
 	}
 
 	off := postInk(t, srv, "/api/ink/enabled", url.Values{})
-	if st := sp.Ink.Status(); st.Enabled || st.Link.Phase != ink.LinkOff || strings.Contains(off, "checked") {
+	if st := sp.Ink.Status(); st.Enabled || st.Link.Phase != notebook.LinkOff || strings.Contains(off, "checked") {
 		t.Errorf("disabling: %+v", st)
 	}
 	if got := sp.State.LoadSettings().Ink.Key; got != second.Key {

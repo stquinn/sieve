@@ -10,7 +10,7 @@ import (
 
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink"
+	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 )
 
@@ -1396,7 +1396,7 @@ func TestInspectionEngine_FindReadsANotebooksTranscripts(t *testing.T) {
 		clock.fire()
 	}
 	setPages(func(pages []domain.SieveBlock) []domain.SieveBlock {
-		pages[1].Attrs[ink.AttrTranscript] = []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"id": kept, "content": "read it, read it again"}}}
+		pages[1].Attrs[notebook.AttrTranscript] = []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"id": kept, "content": "read it, read it again"}}}
 		return pages
 	})
 	if ids, count := lastWhole(t, notifier); strings.Join(ids, ",") != transcribed+","+kept || count != 3 {
