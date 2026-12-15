@@ -22,9 +22,9 @@ This file is in every session's context. **Budget: under 20 KB** (`wc -c CLAUDE.
 
 - `services/` imports nothing from `block/`, and it **cannot**: `block/` holds a concrete `*ai.AIService` (`processor_registry.go`) and `ai/` imports `services/`, so a `services → block` edge closes a cycle. **Put a type shared by a service and a block in `domain/`**, never in `block/`.
 - The block type is a domain type: `domain.SieveBlock` (with its `Elements`) holds a block's own data and every operation on it. The containers are domain types too: `domain.Document`, `domain.Chat` and `domain.Notebook`, and every one satisfies `domain.Container`, the contract a container answers (id, `Kind` (one typed `domain.ContainerKind` for all), name, summary, `Meta` (its `.meta` as a `domain.DocumentMeta`), blocks, assets, version); `services.Containers` answers which container a uuid names, so code asks the contract rather than telling the three apart. A container has no processor: a processor is for a block. `block/` holds what specialises around a block and holds a container open: kinds, processors, the registry (`block.Registry`, which owns any reading of a block that depends on what its kind can do), codecs and the shadows (`ShadowDocument`, `ShadowChat`, `ShadowNotebook`).
-- `editor/` and `ink/` sit above `block/` and `services/`; nothing but the root imports them. `ink/link/` imports no Sieve package and `ink/radio/` is the only Bluetooth importer.
+- `notebook/` sits above `block/`; `editor/` above it; only those and the root import it. `ink/` is a leaf under `notebook/`: it imports only `ink/link/` (no Sieve package) and `ink/radio/` (the only Bluetooth importer).
 - **Ports owned by `block/`** (`DocumentsPort`/`AssetsPort`/`StatePort`/`LinkPreviewPort`/`PlantumlPort`, `ports.go`) keep *processors* off concrete services and make them stubbable in tests. `BlockServices.AI` is concrete, not a port.
-- **A container's file format is a port owned by `services/`**: `DocumentFormat`, `ChatFormat` and `NotebookFormat`, expressed in `domain` types and implemented by `block.DocumentCodec`, `block.ChatCodec` and `block.NotebookCodec`. This is how a service reads and writes its container's file without importing `block/`.
+- **A container's file format is a port owned by `services/`**: `DocumentFormat` and `ChatFormat`, in `domain` types, implemented by `block.DocumentCodec` and `block.ChatCodec`; that is how those services read and write their file without importing `block/`. `notebook.NotebookService` is above `block/` and holds `block.NotebookCodec`.
 - **`services.ContainerEvents`** is how each container's service announces its own writes; `WorkspaceBroadcast` implements it, registered at the root.
 
 ## Key File Locations
@@ -34,14 +34,14 @@ This file is in every session's context. **Budget: under 20 KB** (`wc -c CLAUDE.
 | Wails App struct + lifecycle | `app.go`; `main.go` constructs `JobTracker`, `WorkspaceBroadcast`, `App` |
 | Composition root (DI: wires ports, registers processors) | `sieve/service_provider.go` (package `sieve`) |
 | Domain types (persistent) | `sieve/domain/` — SieveBlock, Container, Document, Chat, Notebook, Address, Buffer, Note, Session, Settings |
-| Services (persistence) | `sieve/services/` — DocumentService, AssetService, StateService, JobTracker, JobEngine, LibraryService, ChatService, NotebookService, … |
-| Notebooks (a container of `ink-page` blocks: its facts in `.meta`, store type `notebook`; its file `{uuid}.notebook`, `kind: digital-note` then `pages`) | `sieve/domain/notebook.go`, `sieve/services/notebook_service.go`, `sieve/block/notebook_codec.go`, `shadow_notebook.go` |
+| Services (persistence) | `sieve/services/` — DocumentService, AssetService, StateService, JobTracker, JobEngine, LibraryService, ChatService, … |
+| Notebooks (a container of `ink-page` blocks, store type `notebook`, file `{uuid}.notebook`) | `sieve/domain/notebook.go`, `sieve/notebook/` (`NotebookService`), `sieve/block/notebook_codec.go`, `shadow_notebook.go` |
 | Block model: codec, registry, ports, shadow document | `sieve/block/` (DocumentCodec, RegionScanner, ShadowDocument, Registry) |
 | Block processors, one per kind | `sieve/block/processors/` |
 | AI subsystem | `sieve/ai/` (AIService; `cli.go` = the CLI runner and per-backend args; prompts) |
 | Editor: EditorService, Router + sources (address → Node), InspectionEngine + inspectors (spell, find) | `sieve/editor/` |
 | Slash commands; Sieve's MCP server | `sieve/command/`; `sieve/mcp/` |
-| **Ink** (SieveInk companions): InkService, replication, naming, transcripts, the Diary | `sieve/ink/`, `sieve/ink/link/` (protocol), `sieve/ink/radio/` (Bluetooth) — **`docs/how-ink-works.md`**; the contract is `docs/ink-contract.md` |
+| **Ink** (SieveInk companions): `InkService` (the link); replication, naming, transcripts, Diary are `sieve/notebook/` | `sieve/ink/`, `ink/link/`, `ink/radio/` — **`docs/how-ink-works.md`**; contract `docs/ink-contract.md` |
 | **Wire contract** (every WS frame and typed JSON endpoint) | `sieve/protocol/`; generator `sieve/protocol/gen/` + `tools/protocolgen/`. The two wires: `GET /api/ws/document/{uuid}`, `GET /api/ws/workspace` |
 | HTTP router assembly | `handlers.go` (`apiHandler`, package main) → `requesthandlers/registry.go` (`Registry.Mount`, the SOLE route-assembly site) |
 | One file per HTTP concern | `requesthandlers/*.go` |

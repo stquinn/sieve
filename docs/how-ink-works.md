@@ -1,6 +1,6 @@
 # How ink works in Sieve
 
-A map of Sieve's side of SieveInk companions: what each type in `sieve/ink/` is and does, and
+A map of Sieve's side of SieveInk companions: what each type in `sieve/ink/` and `sieve/notebook/` is and does, and
 which views draw a Digital Note. The wire, the records and the rendering rules are
 `docs/ink-contract.md`; this file names the Go and JS that implement them.
 
@@ -13,7 +13,8 @@ for the page, hears the notebook's feed for its strokes and the pen, and pans an
 
 | Package | What it is |
 |---|---|
-| `sieve/ink/` | `InkService` and everything below. Sits beside `block/processors`: it imports `services/`, `domain/` and `block/` (for its kind), and nothing above it but the composition root imports it. |
+| `sieve/notebook/` | Everything that turns a companion's notes into notebooks: `NotebookService` (an interface embedding `services.ContainerService`), replicas, staging, page logs, images, drawings, transcripts, the namer, the Diary, `LoggedNotebook`, `StrokeBasedNote`, `InkPageKind`, open notes, the `Notebooks` Router source, the Live view, the sync jobs and the sync policy. Sits above `block/`: it imports `domain/`, `services/`, `block/`, `ink/` and `ink/link/`; only `editor/` and the composition root import it. |
+| `sieve/ink/` | `InkService`: the link to SieveInk companions. A leaf: it imports `ink/link/`, `ink/radio/` and the logger, and knows nothing of notebooks. |
 | `sieve/ink/link/` | The replication protocol of `docs/ink-contract.md` over any `io.ReadWriter`: pairing key and proofs, sealed frames, records and their codecs, live feed, `Session`, `ScriptedCompanion` for tests. Imports no Sieve or Bluetooth package; pins SieveInk's vectors file (`vectors_test.go`). |
 | `sieve/ink/radio/` | `Radio.Dial` → `Link`: Bluetooth per platform, a TCP radio for development and tests. The only package that imports Bluetooth, pinned by its import-walk test (`imports_test.go`). |
 
@@ -34,16 +35,29 @@ native close`; each call a Go thread makes into the streams (`read`, `write`, `s
 at debug before it is made, and one answered from the ended cause as `ink channel call skipped`,
 so with debug on the log's last lines name the call in flight when a native fault ends the process.
 
-## 2. InkService
+## 2. InkService and the sync policy
 
-`InkService` = dial → replicate → follow. It holds the link state and its listeners, the
+`InkService` (`sieve/ink/ink_service.go`, an interface) = dial → run a session → dial again. It dials
+a companion over a `radio.Radio`, runs one `link.Session` over each link that opens, and keeps the
+link state (`LinkState`), the last session's numbers, and what each companion lists (`Listed`,
+`KnownHead`) and offers (`Offering`: `NotConnected`, `Unlisted`, `Offered`, `Withdrawn`). It also
+sends `META` to a companion, asks it to open a note (`OpenNote`) and has it send a note again
+(`Reopen`). It is handed the `link.Replicas` a session keeps and the `ink.Observer` it tells at
+`Start(key, replicas, obs)`, and ends at `Stop()`; it holds no notes and no settings.
+
+The sync policy is `NotebookService`'s (`notebook_sync.go`). `StartSync` starts ink with the key in
+settings when sync is enabled there, minting the key if there is none; `StopSync` stops it;
+`SetSyncEnabled` and `NewKey` write the settings and stop, start or restart ink to match. Its `syncObserver` is the
+`ink.Observer`: it shows each sync as a job, sends each note's
+description to its tablet and follows the note shown live. `NotebookService.Status` is the
 Settings → Notebooks status (the link, the last session and its companion, the companions, and how
-many notebooks are unreadable), and page export. Settings lists no notebooks: the sidebar does.
+many notebooks are unreadable), and `Notebook` is one note's synced facts. Settings lists no
+notebooks: the sidebar does.
 
 ## 3. Replication: NoteReplicas
 
 `NoteReplicas` holds a companion's notes as notebooks (`domain.Notebook`), written through
-`services.NotebookService`. Each replica is
+`notebook.NotebookService`. Each replica is
 following, catching up or rewound.
 
 - **Catch-up** (a HEAD past the cursor, to its DONE) is staged by `NoteStaging` in
@@ -53,18 +67,17 @@ following, catching up or rewound.
 - **Damage** rewinds the replica to its last good record. Damage is: a write leaving the log the
   wrong length, a replay short of the `.meta`'s `note_synced_seq`, staged records not reaching the
   cursor.
-- **A chain mismatch, a `REFUSE` ahead, and `InkService.Resync`** rewind it to none. The damaged
+- **A chain mismatch, a `REFUSE` ahead, and `NotebookService.Resync`** rewind it to none. The damaged
   log is kept whole as `strokes.aside-N.jsonl` and the note is opened again from where it then
   stands (`link.ErrRewound`, `Session.Reopen`).
 - **Resync** is `POST /api/ink/notes/{uuid}/resync` and Resync on the notebook menus. It answers
   `ErrNotOffered` unless the note's tablet is connected and lists it.
 - **Delete** (Delete on the notebook menus, `DELETE /api/ink/notes/{uuid}`, or the bound
-  `Editor.Delete`) is `NotebookService.Delete`, made through `InkService.Delete`
-  (`services.NotebookSessions`): refused with `ErrStillOffered` while the note's tablet offers it
-  (`InkService.Deletion` is `DeleteRefused`), otherwise made once the open replica is forgotten,
+  `Editor.Delete`) is `NotebookService.Delete`: refused with `ErrStillOffered` while the note's tablet offers it
+  (`NotebookService.Deletion` is `DeleteRefused`, read from `InkService.Offering`), otherwise made once the open replica is forgotten,
   which is put back if the removal fails. Nothing remembers it: a note the tablet still has is synced
   again whole at its next listing.
-- **Page logs** (`PageLogs`, `page_logs.go`, wired at the root as `InkLogs`). Each page present
+- **Page logs** (`PageLogs`, `page_logs.go`). Each page present
   in a notebook's log has its own log beside it, the asset `strokes-{page}.jsonl`: the notebook's
   log with every record about another page left out, so its `note-header` and `note-property`
   records and the page's own, in order, each line byte for byte, `seq` included.
@@ -143,7 +156,7 @@ its sidebar row shows it as needing a newer Sieve, with a count in Settings → 
 - **`OpenNotes` / `OpenNote`** — the notes held open for views, each held by the destinations
   (sockets) that asked its pages. An open note answers pages and hands out stroke changes at the
   seq it reflects, and is restarted when its log is rewound or first published. Opening one reads
-  no log. A page is answered from its own log (`InkService.pageLog`) when that log stands at the
+  no log. A page is answered from its own log (`NotebookService.pageLog`) when that log stands at the
   note's key, or the note stands at none and the key reaches the seq the log is known to reach;
   the answer is the one the whole log gives. The note then stands at that key unreplayed, as after
   a kept drawing, and is replayed up to it when a record is committed, a drawing is kept of a page
@@ -179,7 +192,7 @@ durable-only.
 ## 7. Finding notes: Notebooks
 
 `Notebooks` is the Router's source for Digital Notes, registered after the documents. Notes are found by name, summary and keywords/categories, read from `.meta`
-(`InkService.searchNotebooks`), and, when a search asks for content and has terms, by the text of each
+(`NotebookService.searchNotebooks`), and, when a search asks for content and has terms, by the text of each
 page's transcript, read from the pages through `block.Registry.SearchTexts`; a content
 hit's `Detail` is the page's place, `Page n` or `Page n - name` (`domain.Notebook.PageName`), then ` · ` and the text around the match, cut by `SearchCriteria.Snippet` as a
 document's is, and its `At` is that page's address, `sieve://{note}/{page}`, while its `URI` stays the
@@ -215,16 +228,16 @@ order, and a page's changes raised by the session re-inspect it.
 - **`NameNow`** names one at once: `POST /api/ink/notes/{uuid}/describe`, the `ink-describe` frame,
   the notebook menus and the Meta panel's button. The frame asks through `NoteNamer.AskToName`, an
   AI-pool job that runs `NameNow` and whose end makes the reply; `ink-open-on-tablet` is likewise a
-  job of category `ink-sync` (`InkService.OpenOnTabletJob`).
-- **The Meta panel's times** (`InkService.Notebook`). *AI described* and the CLI are the run the
+  job of category `ink-sync` (`NotebookService.OpenOnTabletJob`).
+- **The Meta panel's times** (`NotebookService.Notebook`). *AI described* and the CLI are the run the
   description recorded. *Last written* is the note's created time plus the newest `startMillis` in its
   log (`link.NewestStart`), the tablet's clock; no record but a stroke carries a time, so an erasure, a
   rename or a template moves nothing.
 - **A name given by hand** (Rename… on the notebook menus, `POST /api/ink/notes/{uuid}/rename`, or
   the bound `Editor.Rename`; `.meta` `note_named_by: hand`) is `NotebookService.Rename`, the
   notebook's service, which refuses a name longer than `META` carries and a diary's, and makes its
-  `.meta` write through `InkService.Rename` (`services.NotebookSessions`): under the open replica,
-  then shown to the namer, the Live view and the tablet. The editor renames the tabs. The namer and
+  `.meta` write under the open replica,
+  which is then shown to the namer, the Live view and the tablet. The editor renames the tabs. The namer and
   `NameNow` keep it while describing the rest; it is sent as `META` as the AI's is, its `namedBy`
   `user` where the AI's is `ai`, every time. A blank one hands naming back.
 - **Who names a note** is read from what its `.meta` holds (`NotebookMeta.NamedBy`): a person when
@@ -275,7 +288,7 @@ the reload announces a change of them: `NotebookService` does, as it writes. A c
 `container-updated` read from the store, carrying both whole, which the client takes in place of
 what it held. A write of its facts alone writes its `.meta` alone and is told this way alone. It
 rides the workspace channel, not the notebook's own, so it is not ordered with the page events:
-the lens and the page's renderer read the facts (`renderers/notebook-facts.js`) and the pages afresh on every change. A rename or a description kept (`InkService`'s
+the lens and the page's renderer read the facts (`renderers/notebook-facts.js`) and the pages afresh on every change. A rename or a description kept (`NotebookService`'s
 `metaChanged`) sends it too, whether the notebook is open or not.
 `EditorService.Blocks`
 answers the pages; the strokes log is held by the notebook itself, through its `note_source_asset`
@@ -396,7 +409,7 @@ and an AI configured, a page is transcribed when it is *due*: it has ink and it 
 never transcribed with no job or `PENDING` (`InkPageKind.Due`, `PageTranscripts.due`). A transcribed page
 costs nothing and a failed one waits until the page is written on (`MarkDue`) or someone asks. Two
 triggers ask, each through the page's job (`PageTranscripts.ask`, which asks the editor through the
-`ink.PageJobs` port the composition root wires to `EditorService`):
+`notebook.PageJobs` port the composition root wires to `EditorService`):
 
 - `NoteSettled`, when the namer hands on a settled note (§8): each due page that was written on since the
   note was last handed on, and each `PENDING` one. A page written on that is being transcribed leaves
@@ -418,12 +431,12 @@ transcript and its state reach the client as the page's attrs. `EditorService.Ne
 
 ## 10. The Diary
 
-The Diary is derived, never stored. `ink.Status.Diaries` groups the synced notes whose
-`SyncedNote.Type` is `diary` by `DeviceID` into `ink.Diary` values, chunks ordered by `Period`
+The Diary is derived, never stored. `notebook.Status.Diaries` groups the synced notes whose
+`SyncedNote.Type` is `diary` by `DeviceID` into `notebook.Diary` values, chunks ordered by `Period`
 then `Created` (the note-header's `created`, the `.meta`'s `note_created`), read from the `.meta` or
 the open replica alike.
 
-`InkService.DiaryOn(diary, day)` answers where one opens on a day: the chunk whose month holds the
+`NotebookService.DiaryOn(diary, day)` answers where one opens on a day: the chunk whose month holds the
 day, at its last page named the day's date, else its last page; the newest chunk when none holds
 it. `GET /api/ink/diary/today?device=` (`protocol.InkDiaryTodayResponse`) asks it for today by
 `InkHandler`'s clock. The answer `sieve://{chunk}/{page}` is opened through

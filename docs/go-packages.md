@@ -10,8 +10,12 @@ removal of `AIPort`).
 ```
 domain ← services ← ai ← block ← block/processors
                     ↑       ↑
-        command, mcp        editor, ink, protocol
+        command, mcp        protocol, notebook ← editor
+                                       ↑
+                                      ink
 ```
+
+`ink` is a leaf: `notebook` imports it and it imports no package above `ink/link` and `ink/radio`.
 
 `block/processors` also imports `protocol`, for the route an asset is served at.
 
@@ -26,8 +30,9 @@ The root package `sieve` (`service_provider.go`) is the composition root and imp
 | `ai` | `command`, `domain`, `lang`, `services` |
 | `block` | `ai`, `domain`, `fencedblock` |
 | `block/processors` | `ai`, `block`, `domain`, `lang`, `protocol` |
-| `editor` | `ai`, `block`, `domain`, `fencedblock`, `services` |
-| `ink` | `block`, `domain`, `services`, `ink/link`, `ink/radio` |
+| `editor` | `ai`, `block`, `domain`, `fencedblock`, `notebook`, `services` |
+| `notebook` | `block`, `domain`, `services`, `ink`, `ink/link` |
+| `ink` | `ink/link`, `ink/radio` |
 | `ink/link`, `ink/radio`, `lang`, `fencedblock` | nothing |
 | `protocol` | `block`, `domain` |
 | `bound` | `domain` (and Wails' `application`) |
@@ -48,12 +53,12 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
   stubbable in tests; they are not breaking a cycle. `BlockServices.AI` is concrete while its
   siblings are ports, because the `block → ai` edge never needed inverting (see the note in
   `processor_registry.go`).
-- **Owned by `services/`**: `DocumentFormat`, `ChatFormat` and `NotebookFormat` — what
-  `DocumentService`, `ChatService` and `NotebookService` need of the format their container's
-  content file is written in, expressed in `domain` types and implemented by `block.DocumentCodec`,
-  `block.ChatCodec` and `block.NotebookCodec`. This is what lets
+- **Owned by `services/`**: `DocumentFormat` and `ChatFormat` — what `DocumentService` and
+  `ChatService` need of the format their container's content file is written in, expressed in
+  `domain` types and implemented by `block.DocumentCodec` and `block.ChatCodec`. This is what lets
   a service read and write its container without importing `block/`. A service asks no kind for
-  anything about its container: a container has no processor.
+  anything about its container: a container has no processor. `notebook.NotebookService` sits
+  above `block/` and holds a `*block.NotebookCodec` itself.
 - **Owned by `services/`**: `ContainerEvents` (`container_events.go`) — `ContainerUpdated(uuid, change,
   created)`, `ContainerDeleted(uuid, kind)`. Each container's service is its one writer and tells
   it at the write, `change` saying what changed: a content write as `state` (and as `meta` too
@@ -71,7 +76,7 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
 - **Optional kind capabilities read by the editor** (`block/processor_registry.go`, asked through
   `block.Registry`): `SteadyAttrs` names the keys a block always carries on the wire, and
   `JobAdmitter` is a kind that may refuse to run a block's job now, given the block and the
-  container holding it (`Registry.AdmitJob`), so the block is neither queued nor claimed. `ink.InkPageKind` implements both (`docs/how-ink-works.md` §9).
+  container holding it (`Registry.AdmitJob`), so the block is neither queued nor claimed. `notebook.InkPageKind` implements both (`docs/how-ink-works.md` §9).
   `OutOfDate` is a kind whose finished result depends on something outside the block, such as the
   theme, and reports whether a block's result is out of date now (`Registry.OutOfDate`);
   `DiagramProcessor` implements it for a PlantUML render, and its `OnChange` arms from the same answer.
@@ -109,8 +114,9 @@ those traits, and `ContainerTraits.Offers` decides it. `BlockMarks` is one featu
 ### `sieve/services/` — persistence
 
 `DocumentService`, `AssetService`, `StateService`, `JobTracker`, `JobEngine`, `LinkPreviewService`,
-`LibraryService`, `PlantumlService`, `ChatService`, `NotebookService`, `Containers` (which
-container a uuid names, whatever its kind; it holds no state and writes nothing).
+`LibraryService`, `PlantumlService`, `ChatService`, `Containers` (which
+container a uuid names, whatever its kind; it holds no state and writes nothing). The notebook's
+service is `notebook.NotebookService`, not in `services/`.
 
 `AssetService.Mint` is the one place a new asset's key is chosen: the name cleaned by `domain.AssetName`,
 made unique in its container with a `-2`, `-3` suffix, and always given an extension (the store sniffs one,
@@ -127,7 +133,7 @@ verb that also puts the result in force (retention, open containers' jobs).
 A **notebook** is a container of `ink-page` blocks, a sibling of `Document` and `Chat`: a storable of
 type `notebook` whose content file, `{uuid}.notebook`, is one YAML map, `kind: digital-note` then
 `pages`, and whose facts are its `.meta`.
-`NotebookService` is its one writer and reads and writes a `domain.Notebook` through
+`notebook.NotebookService` is its one writer and reads and writes a `domain.Notebook` through
 `block.NotebookCodec`, writing what changed (the content file with the `.meta` when the pages
 changed, the `.meta` alone when only facts did), migrating an older notebook as it reads it
 (`domain.NotebookMigrator`) and, at startup, every one still stored the older way
@@ -141,20 +147,20 @@ container a uuid names; it makes, renames and deletes nothing.
 A container's kind has one service, the one that owns it and applies the kind's rules:
 **`services.ContainerService`** (`New(kind) (Container, error)`, `Rename(uuid, name) (Container,
 error)`, `Delete(uuid)`), implemented by `DocumentService` (a buffer and a note), `ChatService` (a
-chat) and `NotebookService` (a notebook). Each verb writes, tells the service's `ContainerEvents`,
+chat) and `notebook.NotebookService` (a notebook, in `sieve/notebook/`). Each verb writes, tells the service's `ContainerEvents`,
 and refuses what the kind's rules refuse: `New` makes a buffer or a chat, and refuses a note (a
 buffer filed) and a notebook (made on its tablet) with `ErrNotMadeHere`; a blank name hands a chat's
 or a notebook's naming back and is a document's `ErrBlankDocumentName`; a notebook's name is at most
 `MaxNotebookNameBytes` (`ErrNotebookNameTooLong`, the longest `META` carries) and a diary's is not
 given by hand (`ErrNotebookNamedByTablet`).
 
+`services.Containers` opens every kind through `ContainerService.OpenStored`, from one table of the
+services keyed by store type (`store.TypeDocument`, `store.TypeChat`, `store.TypeNotebook`).
+
 A notebook may be held open beside its service by a tablet's sync session, so `NotebookService`
-makes its `Rename` and `Delete` through **`services.NotebookSessions`** (`Rename(uuid, write)`,
-`Delete(uuid, remove)`), a port it owns and `ink.InkService` implements, registered at the root
-(`SetSessions`; none registered holds nothing). Ink makes the rename's `.meta` write under the open
-replica and then shows it (the namer told a notebook left undescribed, the Live view, the name sent
-to the tablet), and makes the delete once the replica is forgotten, or refuses it
-(`ink.ErrStillOffered`) while the tablet offers the notebook.
+makes its `Rename` and `Delete` itself, under the open replica: the rename's `.meta` write is shown
+to the namer, the Live view and the tablet, and the delete is made once the replica is forgotten, or
+refused (`notebook.ErrStillOffered`) while the tablet offers the notebook (`InkService.Offering`).
 
 ### `sieve/block/` — the kinds and machinery around `domain.SieveBlock`
 
@@ -251,7 +257,7 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
   notebook resets only its stuck pages: only a page's job runs there, and a page's transcription is
   asked for by `PageTranscripts`. `CloseAll` ends every session whoever holds it; a hold let go
   after ends nothing.
-- `Router` + `NotesSource` + `ChatSource` (+ `ink.Notebooks`, registered by the root) = address → Node. A leaf is answered by `block.ContainerLeaves`, the one lookup of a block id, alias or asset key inside a container. Every node carries its container's `Root`.
+- `Router` + `NotesSource` + `ChatSource` (+ `notebook.Notebooks`, registered by the root) = address → Node. A leaf is answered by `block.ContainerLeaves`, the one lookup of a block id, alias or asset key inside a container. Every node carries its container's `Root`.
 - `ChatNamer`: names and describes chats (`docs/how-the-sidebar-works.md`, "Naming a chat"). It is
   here, not in `services/`, because it asks `AIService`; it stores through `ChatService`.
 - `IdentitySweeper`: `/migrate-ids`, `DocumentMigrator` over every stored document, counting every
@@ -267,9 +273,14 @@ source files that a repo-wide test rule reads. Imported by tests alone. Its own 
 that a test waits on the wall clock (`time.Sleep`, `WaitFor`) only inside a `testing/synctest`
 bubble, unless its allowlist names the function with the reason it cannot be bubbled.
 
-### `sieve/ink/`
+### `sieve/notebook/` and `sieve/ink/`
 
-`docs/how-ink-works.md`.
+`sieve/notebook/` holds `NotebookService` (an interface embedding `services.ContainerService`) and
+everything that turns the tablet into notebooks: replicas, staging, page logs, images, drawings,
+transcripts, the namer, the Diary, `LoggedNotebook`, `StrokeBasedNote`, `InkPageKind`, open notes,
+the `Notebooks` Router source, the Live view, the sync jobs and the sync policy. `sieve/ink/` holds
+`InkService`, the link to companions, and imports nothing of Sieve's but `ink/link/` and
+`ink/radio/`. `docs/how-ink-works.md`.
 
 ### `sieve/protocol/` — the wire contract
 
@@ -315,7 +326,7 @@ for is `ErrNoService`.
   whoever holds it, writing nothing; one the service refuses leaves it open. Closing the container's
   tabs is the page's, before it asks.
 - `NameNow` names a document with its own metadata job and any other kind through the
-  `domain.ContainerNamer` registered for the kind (`SetNamer`: the `ChatNamer`, `ink.NoteNamer`; a
+  `domain.ContainerNamer` registered for the kind (`SetNamer`: the `ChatNamer`, `notebook.NoteNamer`; a
   namer is not the kind's service, since the chat's namer is the editor's own and the services name
   nothing);
   a refusal is an error that says itself in words. The `/metadata` command names through it too.
@@ -330,12 +341,12 @@ facts and its name. Every container has the same parts:
 
 - a **domain type** satisfying `domain.Container` (id, `Kind`, name, summary, `.meta`, blocks,
   assets, version);
-- a **format port** owned by `services/` and the **codec** in `block/` that implements it;
+- a **codec** in `block/`, and for a document and a chat the **format port** owned by `services/` that it implements;
 - a **service**, its one writer, which tells `ContainerEvents` of every write;
 - a **shadow** in `block/` that holds it open and a **session** in `editor/` over the shadow;
   `EditorService.load` asks `services.Containers` which container a uuid names and opens it as its
   kind;
-- a **Router source** in `editor/` (or `ink/`) that answers its addresses, its body
+- a **Router source** in `editor/` (or `notebook/`) that answers its addresses, its body
   `Registry.Markdown` of its blocks (a document's, its stored markdown, which is the same reading).
 
 | | Document (`note`, `buffer`) | Chat (`chat`) | Notebook (`digital-note`) |
@@ -343,10 +354,10 @@ facts and its name. Every container has the same parts:
 | Domain type | `Note`, `Buffer` (`Document`) | `Chat` | `Notebook` |
 | Store type, content file | `document`, `{uuid}.md` | `chat`, `{uuid}.chat` | `notebook`, `{uuid}.notebook` |
 | Category | Library (`note`), WorkingCopy (`buffer`) | Chats | DigitalInk |
-| Format, codec | `DocumentFormat`, `DocumentCodec` | `ChatFormat`, `ChatCodec` | `NotebookFormat`, `NotebookCodec` |
+| Format, codec | `DocumentFormat`, `DocumentCodec` | `ChatFormat`, `ChatCodec` | `NotebookCodec` |
 | Service | `DocumentService` | `ChatService` | `NotebookService` |
 | Shadow, session | `ShadowDocument`, `documentSession` | `ShadowChat`, `chatSession` | `ShadowNotebook`, `notebookSession` |
-| Router source | `NotesSource` | `ChatSource` | `ink.Notebooks` |
+| Router source | `NotesSource` | `ChatSource` | `notebook.Notebooks` |
 
 Where they differ, and only there:
 
@@ -360,7 +371,7 @@ Where they differ, and only there:
 - **Naming.** A document is named by the person or by filing (`EditorService`); a chat by its title
   or its first question (`ChatNamer`); a notebook by its tablet's title, a person or its namer.
 - **Search.** Each kind's service or source searches its own: `DocumentService`, `ChatService`,
-  `InkService.searchNotebooks`. Content is each top-level block's text from `Registry.SearchTexts`
+  `NotebookService.searchNotebooks`. Content is each top-level block's text from `Registry.SearchTexts`
   (reached by a service through its format's `Texts`), never the stored file, and a content hit's
   `At` is the first block that holds the terms. `DocumentService` holds each document's texts per
   content hash (`searchTexts`, `search_texts.go`) until its content changes or it is deleted.
