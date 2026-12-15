@@ -24,6 +24,8 @@ export function ClosingAck() {
 }
 
 /**
+ * CreateVault asks for a folder with the native chooser and opens the library
+ * made in it, or the one it holds; "" when the chooser was cancelled.
  * @returns {$CancellablePromise<string>}
  */
 export function CreateVault() {
@@ -50,6 +52,8 @@ export function GetActiveUUID() {
 }
 
 /**
+ * InitVault opens the library at path, made in it when the folder is empty or
+ * not there; path may begin with "~".
  * @param {string} path
  * @returns {$CancellablePromise<void>}
  */
@@ -101,6 +105,8 @@ export function RevealAsset(address) {
 }
 
 /**
+ * SelectVault asks for an existing library with the native chooser and opens
+ * it; "" when the chooser was cancelled.
  * @returns {$CancellablePromise<string>}
  */
 export function SelectVault() {
@@ -118,8 +124,8 @@ export function ShowInFilesByID(id) {
 }
 
 /**
- * SwitchLibrary switches to an existing library at path without opening a file
- * dialog. Used by the File > Open Recent submenu.
+ * SwitchLibrary opens the existing library at path without a chooser. Used by
+ * the File > Open Recent submenu.
  * @param {string} path
  * @returns {$CancellablePromise<string>}
  */

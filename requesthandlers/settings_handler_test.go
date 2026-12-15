@@ -832,7 +832,7 @@ func newInkServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 	sp.Editor.SetChats(sp.Chats)
 	sp.Editor.SetNotebooks(sp.Notebooks)
 	sp.Editor.SetContainers(sp.Containers)
-	t.Cleanup(sp.Editor.CloseAll)
+	t.Cleanup(sp.Editor.Stop)
 	sp.Nodes = editor.NewRouter()
 	sp.RegisterNodeSources()
 	sp.Search = sp.Nodes

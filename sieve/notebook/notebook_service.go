@@ -71,9 +71,15 @@ type ContainerChangeListener interface {
 // tablet, and follows the note shown live in the Live view. Its Listeners hear what those sessions
 // do to the notebooks, and its Invalidator what the views of notebooks show apart from a write.
 //
+// As a domain.Lifecycle it is the sync: Start starts ink when sync is enabled in settings, minting
+// the pairing key if there is none, and does nothing when sync is disabled or already started; Stop
+// stops ink, and returns once the open session's replicas are written. A naming job already running
+// finishes and keeps what it finds.
+//
 // The setters are wiring: each must be called before the service is shared.
 type NotebookService interface {
 	services.ContainerService
+	domain.Lifecycle
 	// SetEvents registers who hears each write; nil hears nothing.
 	SetEvents(events services.ContainerEvents)
 	// SetChangeListener registers who is told each notebook a write changed, and that the Live view's
@@ -83,12 +89,6 @@ type NotebookService interface {
 	// when nothing transcribes the pages.
 	SetPageJobs(jobs PageJobs)
 
-	// StartSync starts ink when sync is enabled in settings, minting the pairing key if there is
-	// none; it does nothing when sync is disabled or already started.
-	StartSync() error
-	// StopSync stops ink, and returns once the open session's replicas are written. A naming job
-	// already running finishes and keeps what it finds.
-	StopSync()
 	// SetSyncEnabled saves the setting and starts or stops sync to match. Enabling mints the key the
 	// first time.
 	SetSyncEnabled(on bool) error

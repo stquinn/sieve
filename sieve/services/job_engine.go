@@ -90,6 +90,10 @@ func (e *JobEngine) Submit(d JobDescriptor) {
 	}
 }
 
+// Start begins nothing: a category's pool starts its workers at the first job
+// submitted to it. It makes JobEngine a domain.Lifecycle, whose Stop drains it.
+func (e *JobEngine) Start() error { return nil }
+
 // Stop ends the engine. A job already running runs to its end and has its
 // OnFinished or OnError called as usual; a job queued but not begun, and every
 // job submitted after, is never run: it is removed from the tracker and its

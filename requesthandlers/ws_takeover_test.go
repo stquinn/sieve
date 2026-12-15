@@ -110,7 +110,7 @@ func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration, table
 	es.SetContainers(containers)
 	notebooks.SetChangeListener(es)
 	notebooks.SetPageJobs(es)
-	t.Cleanup(es.CloseAll)
+	t.Cleanup(es.Stop)
 	return containerRig{state: state, ds: ds, chats: chats, notebooks: notebooks, containers: containers, es: es}
 }
 
@@ -127,7 +127,7 @@ func notebooksOver(t *testing.T, fs store.Store, state *services.StateService, t
 	if err != nil {
 		t.Fatalf("NewNotebookService: %v", err)
 	}
-	t.Cleanup(notebooks.StopSync)
+	t.Cleanup(notebooks.Stop)
 	return notebooks
 }
 
@@ -170,7 +170,7 @@ func newWsTestServerOver(t *testing.T, debounce time.Duration, jobs JobsSource, 
 	t.Cleanup(srv.Close)
 	// LIFO: runs BEFORE srv.Close — flush every shadow while the store dir is
 	// alive, so no handler-teardown write races the TempDir removal.
-	t.Cleanup(es.CloseAll)
+	t.Cleanup(es.Stop)
 
 	doc := newBuffer(t, ds)
 	doc, err := ds.Save(doc)

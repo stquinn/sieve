@@ -217,7 +217,7 @@ func TestOpen_MigratesTheChildrenOfEveryContainer(t *testing.T) {
 			block.RegisterProcessor(notebook.NewInkPageKind())
 			es := newTestEditorOver(st, ds, chats, notebooks, time.Hour)
 			notebooks.SetChangeListener(es)
-			t.Cleanup(es.CloseAll)
+			t.Cleanup(es.Stop)
 			uuid, tops := tc.store(t, st, ds, chats, notebooks)
 
 			if err := es.Open(uuid); err != nil {

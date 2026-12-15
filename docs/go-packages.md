@@ -70,7 +70,7 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
   `ShadowDocument.OwesSave`: the hash of what the document would write against
   `DocumentMeta.ContentHash`, which the store stamps on every write of the body. `Containers.Changed` tells it what the file watcher saw, read by the store
   (`FileStore.Changes`, a list of `store.Change`). `requesthandlers.WorkspaceBroadcast` implements
-  it, registered at the composition root (`ServiceProvider.ContainerEvents`), and is the only
+  it, registered at the composition root (`Wiring.Events`), and is the only
   thing that announces a stored container's change: nothing above the services raises one by
   hand.
 - **Optional kind capabilities read by the editor** (`block/processor_registry.go`, asked through
@@ -255,7 +255,7 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
   arms a block its kind reports out of date (`OutOfDate`) unless it is PENDING or DISPATCHED, and
   dispatches every block then PENDING, each run told as the top-level block that holds it. A
   notebook resets only its stuck pages: only a page's job runs there, and a page's transcription is
-  asked for by `PageTranscripts`. `CloseAll` ends every session whoever holds it; a hold let go
+  asked for by `PageTranscripts`. `Stop` (its `domain.Lifecycle`) ends every session whoever holds it; a hold let go
   after ends nothing.
 - `Router` + `NotesSource` + `ChatSource` (+ `notebook.Notebooks`, registered by the root) = address → Node. A leaf is answered by `block.ContainerLeaves`, the one lookup of a block id, alias or asset key inside a container. Every node carries its container's `Root`.
 - `ChatNamer`: names and describes chats (`docs/how-the-sidebar-works.md`, "Naming a chat"). It is
@@ -308,8 +308,9 @@ field per bound service and `All()` hands them to Wails. Each service is a port,
 listing the methods the page may call, and a one-line struct embedding it (`Editor{EditorPort}`):
 Wails binds the struct's method set, which is the port's, so a method not in the port is neither
 bound nor generated. A port is satisfied by the service that owns the data as it stands
-(`*editor.EditorService`), so no method forwards. `ServiceProvider.Bound()` builds it once, `Init`
-points its ports at each library's services, and `main.go` passes `All()` to Wails beside `App`.
+(`*editor.EditorService`), so no method forwards. `LifecycleOrchestrator.Bound()` is the one value,
+whose ports the orchestrator points at each library's services as it opens, and `main.go` passes
+`All()` to Wails beside `App`.
 Only the root imports it.
 
 `EditorService` is the page's entry point, the service side of the workspace: the page asks it what

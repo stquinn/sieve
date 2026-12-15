@@ -12,7 +12,6 @@ import (
 	"sieve/requesthandlers"
 	"sieve/sieve"
 	"sieve/sieve/services"
-	"sieve/store/filestore"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -20,14 +19,21 @@ import (
 // walkRoutes returns every mounted route as "METHOD /path", sorted.
 func walkRoutes(t *testing.T) []string {
 	t.Helper()
+	return routesOf(t, newTestAPI(t, nil))
+}
+
+// newTestAPI is the app's handler, with the App, over the library current is the provider of; nil
+// is the no-library state.
+func newTestAPI(t *testing.T, current *sieve.ServiceProvider) *apiHandler {
+	t.Helper()
 	broadcast := requesthandlers.NewWorkspaceBroadcast(nil, nil)
-	sp := &sieve.ServiceProvider{}
-	app := NewApp(t.TempDir(), themes, broadcast, sp, nil)
-	api, err := newAPIHandler(app, broadcast, sp)
+	app := NewApp(broadcast, nil)
+	app.orch = stubOrchestrator{current: current}
+	api, err := newAPIHandler(app, broadcast)
 	if err != nil {
 		t.Fatalf("newAPIHandler: %v", err)
 	}
-	return routesOf(t, api)
+	return api
 }
 
 // routesOf returns every route api mounts as "METHOD /path", sorted.
@@ -193,18 +199,16 @@ func TestRouteTable_UIIsReadOnly(t *testing.T) {
 // showing its first answer. The header is required whatever the status: a view
 // asked without its parameters must not be cached either.
 func TestViews_AreNeverCached(t *testing.T) {
-	dir := t.TempDir()
-	store, err := filestore.NewFileStore(dir, "testhost")
+	lib, err := services.NewLibraryService(noRecents{}, nil).Open(t.TempDir())
 	if err != nil {
-		t.Fatalf("NewFileStore: %v", err)
+		t.Fatal(err)
 	}
-	broadcast := requesthandlers.NewWorkspaceBroadcast(nil, nil)
-	sp := &sieve.ServiceProvider{Jobs: services.NewJobTracker()}
-	sp.Init(store, dir, themes)
-	api, err := newAPIHandler(NewApp(dir, themes, broadcast, sp, nil), broadcast, sp)
+	sp, err := (&sieve.Wiring{Jobs: services.NewJobTracker(), Themes: themes}).NewServiceProvider(lib)
 	if err != nil {
-		t.Fatalf("newAPIHandler: %v", err)
+		t.Fatal(err)
 	}
+	t.Cleanup(sp.Close)
+	api := newTestAPI(t, sp)
 
 	param := regexp.MustCompile(`\{[^}]+\}`)
 	views := 0
@@ -229,13 +233,8 @@ func TestViews_AreNeverCached(t *testing.T) {
 // library on another goroutine: the shell is not answered until that is done,
 // or it is drawn for an app with no library.
 func TestIndex_WaitsForStartup(t *testing.T) {
-	broadcast := requesthandlers.NewWorkspaceBroadcast(nil, nil)
-	sp := &sieve.ServiceProvider{}
-	app := NewApp(t.TempDir(), themes, broadcast, sp, nil)
-	api, err := newAPIHandler(app, broadcast, sp)
-	if err != nil {
-		t.Fatalf("newAPIHandler: %v", err)
-	}
+	api := newTestAPI(t, nil)
+	app := api.app
 
 	rec := httptest.NewRecorder()
 	answered := make(chan struct{})

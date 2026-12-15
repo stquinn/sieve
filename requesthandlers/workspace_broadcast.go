@@ -54,9 +54,10 @@ type WorkspaceBroadcast struct {
 	// construction by the composition root; a nil jobs (e.g. in a test that
 	// never wires one) simply composes an empty snapshot.
 	jobs JobsSource
-	// containers is read whenever a container-updated frame is composed; nil
-	// composes none.
-	containers ContainerSource
+	// containersMu guards containers, which is read whenever a container-updated
+	// frame is composed; nil composes none.
+	containersMu sync.RWMutex
+	containers   ContainerSource
 	// requests asks one of these sockets' clients for something and waits for its answer.
 	requests *WorkspaceRequests
 
@@ -82,6 +83,21 @@ func NewWorkspaceBroadcast(jobs JobsSource, containers ContainerSource) *Workspa
 	b := &WorkspaceBroadcast{jobs: jobs, containers: containers, conns: make(map[*wsConn]uint64)}
 	b.requests = newWorkspaceRequests(b)
 	return b
+}
+
+// SetContainers makes containers what a container-updated frame is read from
+// from now on: the library open now. nil composes none.
+func (b *WorkspaceBroadcast) SetContainers(containers ContainerSource) {
+	b.containersMu.Lock()
+	b.containers = containers
+	b.containersMu.Unlock()
+}
+
+// openContainers is what a container-updated frame is read from now; nil when nothing is.
+func (b *WorkspaceBroadcast) openContainers() ContainerSource {
+	b.containersMu.RLock()
+	defer b.containersMu.RUnlock()
+	return b.containers
 }
 
 // Requests is the asking side of the workspace wire, over these sockets.
@@ -209,17 +225,18 @@ func (b *WorkspaceBroadcast) ContainerUpdated(uuid string, change domain.Contain
 // updatedFrame composes the container-updated frame for uuid; false when uuid
 // names no stored container, or nothing reads containers.
 func (b *WorkspaceBroadcast) updatedFrame(uuid string, change domain.ContainerChange, created bool) (protocol.ContainerUpdatedFrame, bool) {
-	if b.containers == nil {
+	containers := b.openContainers()
+	if containers == nil {
 		return protocol.ContainerUpdatedFrame{}, false
 	}
-	c, err := b.containers.Container(uuid)
+	c, err := containers.Container(uuid)
 	if err != nil {
 		if !errors.Is(err, domain.ErrNotContainer) {
 			logger.Warn("workspace: container-updated not sent", "uuid", uuid, "err", err.Error())
 		}
 		return protocol.ContainerUpdatedFrame{}, false
 	}
-	return protocol.NewContainerUpdatedFrame(c, change, b.containers.OwesSave(uuid), created), true
+	return protocol.NewContainerUpdatedFrame(c, change, containers.OwesSave(uuid), created), true
 }
 
 // tellEdited writes a container-updated frame for every container a save is
@@ -228,12 +245,13 @@ func (b *WorkspaceBroadcast) updatedFrame(uuid string, change domain.ContainerCh
 // turn with ContainerUpdated, so none of them follows a newer frame for its
 // container.
 func (b *WorkspaceBroadcast) tellEdited(write func(v any)) {
-	if b.containers == nil {
+	containers := b.openContainers()
+	if containers == nil {
 		return
 	}
 	b.updatedMu.Lock()
 	defer b.updatedMu.Unlock()
-	for _, uuid := range b.containers.Owing() {
+	for _, uuid := range containers.Owing() {
 		if frame, ok := b.updatedFrame(uuid, domain.ChangeContent, false); ok {
 			write(frame)
 		}

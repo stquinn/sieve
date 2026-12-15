@@ -24,8 +24,8 @@ func (h *LibraryHandler) handleLibraryCurrent(w http.ResponseWriter, r *http.Req
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 
 	name := "Library"
-	if h.ServiceProvider != nil && h.ServiceProvider.Library != nil {
-		name = h.ServiceProvider.Library.Current().Name
+	if h.ServiceProvider != nil && h.ServiceProvider.Library.Name != "" {
+		name = h.ServiceProvider.Library.Name
 	}
 
 	data := struct{ Name string }{Name: name}

@@ -179,7 +179,7 @@ func openInspectedDocs(t *testing.T, spell *services.SpellService, debounce time
 	t.Helper()
 	ds, st := newTestDocumentService(t)
 	es := newTestEditor(t, ds, st, debounce)
-	t.Cleanup(es.CloseAll)
+	t.Cleanup(es.Stop)
 
 	uuids := make([]string, 0, len(bodies))
 	for _, body := range bodies {
@@ -495,8 +495,8 @@ func TestInspectionEngine_ObservedOpsRecomputeAndClearOnCorrection(t *testing.T)
 
 // Closing the document must drop its queue outright: a timer already armed by an
 // enqueue is canceled rather than left to fire against a shadow and a client
-// that no longer exist. CloseAll (bulk retirement / library switch) is still
-// close, so both paths are pinned by the same assertions.
+// that no longer exist. Stop closes every document, so both are pinned by the
+// same assertions.
 func TestInspectionEngine_CloseVariantsCancelArmedDrains(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -511,9 +511,9 @@ func TestInspectionEngine_CloseVariantsCancelArmedDrains(t *testing.T) {
 			},
 		},
 		{
-			name: "CloseAll",
+			name: "Stop",
 			close: func(es *EditorService, uuids []string) {
-				es.CloseAll()
+				es.Stop()
 			},
 		},
 	}

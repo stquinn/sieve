@@ -18,41 +18,61 @@ import (
 
 // NotesWatcher watches a directory tree for filesystem changes and calls
 // notify (debounced) whenever a relevant change occurs, with every path that
-// changed since the last call, each once, in the order first seen.
+// changed since the last call, each once, in the order first seen. It is a
+// domain.Lifecycle: it watches from Start until Stop.
 type NotesWatcher struct {
-	fw     *fsnotify.Watcher
-	mu     sync.Mutex
-	timer  *time.Timer
-	paths  []string
-	seen   map[string]bool
+	root   string
 	notify func(paths []string)
+	fw     *fsnotify.Watcher
 	done   chan struct{}
+
+	mu      sync.Mutex
+	timer   *time.Timer
+	paths   []string
+	seen    map[string]bool
+	stopped bool
+	// telling counts the calls of notify under way.
+	telling sync.WaitGroup
 }
 
-// New starts a NotesWatcher rooted at root, invoking notify (debounced) on
-// every relevant filesystem change with the paths that changed.
-func New(root string, notify func(paths []string)) (*NotesWatcher, error) {
+// New is a NotesWatcher of the tree at root, invoking notify (debounced) on
+// every relevant filesystem change with the paths that changed. It watches
+// nothing until Start.
+func New(root string, notify func(paths []string)) *NotesWatcher {
+	return &NotesWatcher{root: root, notify: notify, seen: map[string]bool{}}
+}
+
+// Start watches the tree at root, and every directory made in it from now on.
+func (w *NotesWatcher) Start() error {
 	fw, err := fsnotify.NewWatcher()
 	if err != nil {
-		return nil, err
+		return err
 	}
-
-	w := &NotesWatcher{
-		fw:     fw,
-		notify: notify,
-		seen:   map[string]bool{},
-		done:   make(chan struct{}),
-	}
-
-	// Add root and all existing subdirectories
-	if err := w.addRecursive(root); err != nil {
+	w.fw, w.done = fw, make(chan struct{})
+	if err := w.addRecursive(w.root); err != nil {
 		fw.Close()
-		return nil, err
+		return err
 	}
-
 	go w.run()
-	logger.Info("notes watcher started", "root", root)
-	return w, nil
+	logger.Info("notes watcher started", "root", w.root)
+	return nil
+}
+
+// Stop ends the watching and returns once no call of notify is under way; a
+// change not yet told is never told.
+func (w *NotesWatcher) Stop() {
+	w.mu.Lock()
+	w.stopped = true
+	if w.timer != nil {
+		w.timer.Stop()
+		w.timer = nil
+	}
+	w.mu.Unlock()
+	if w.fw != nil {
+		w.fw.Close()
+		<-w.done
+	}
+	w.telling.Wait()
 }
 
 func (w *NotesWatcher) addRecursive(root string) error {
@@ -103,6 +123,9 @@ func (w *NotesWatcher) run() {
 func (w *NotesWatcher) schedule(path string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.stopped {
+		return
+	}
 	if !w.seen[path] {
 		w.seen[path] = true
 		w.paths = append(w.paths, path)
@@ -113,15 +136,16 @@ func (w *NotesWatcher) schedule(path string) {
 	}
 	w.timer = time.AfterFunc(350*time.Millisecond, func() {
 		w.mu.Lock()
+		if w.stopped {
+			w.mu.Unlock()
+			return
+		}
 		w.timer = nil
 		paths := w.paths
 		w.paths, w.seen = nil, map[string]bool{}
+		w.telling.Add(1)
 		w.mu.Unlock()
+		defer w.telling.Done()
 		w.notify(paths)
 	})
-}
-
-func (w *NotesWatcher) Close() {
-	w.fw.Close()
-	<-w.done
 }

@@ -46,7 +46,7 @@ func newDocumentEndpointServer(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	}).RegisterPaths(r)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
-	t.Cleanup(es.CloseAll)
+	t.Cleanup(es.Stop)
 
 	doc := newBuffer(t, ds)
 	doc, err = ds.Save(doc)

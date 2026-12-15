@@ -52,7 +52,7 @@ func newNotebookEditor(t *testing.T) (*EditorService, *fakeNotebooks, string, *c
 	es.SetEngine(newTestEngine(t, map[string]int{"ai": 1}, 1, services.NewJobTracker()))
 	filer := &countingFiler{seen: map[string]int{}}
 	es.ai = filer
-	t.Cleanup(es.CloseAll)
+	t.Cleanup(es.Stop)
 	return es, notebooks, storeIdeas(t, notebooks), filer
 }
 
@@ -1431,9 +1431,9 @@ func TestSessions_APersonsOpenRecoversOnlyWhatNoRunHolds(t *testing.T) {
 	}
 }
 
-// CloseAll ends every session whoever holds it: a hold let go after it ends nothing, and leaves a
+// Stop ends every session whoever holds it: a hold let go after it ends nothing, and leaves a
 // session opened since open and unsaved.
-func TestSessions_CloseAllEndsEveryHold(t *testing.T) {
+func TestSessions_StopEndsEveryHold(t *testing.T) {
 	for _, kind := range heldJobKinds {
 		t.Run(kind.name, func(t *testing.T) {
 			hj := kind.build(t)
@@ -1442,9 +1442,9 @@ func TestSessions_CloseAllEndsEveryHold(t *testing.T) {
 			if err != nil {
 				t.Fatalf("hold: %v", err)
 			}
-			es.CloseAll()
+			es.Stop()
 			if es.sessionFor(uuid) != nil {
-				t.Fatal("CloseAll left a session work holds open")
+				t.Fatal("Stop left a session work holds open")
 			}
 			if err := es.Open(uuid); err != nil {
 				t.Fatalf("Open: %v", err)
@@ -1586,7 +1586,7 @@ func TestSessions_BringTheirJobsUpToDate(t *testing.T) {
 					t.Cleanup(resetRegistry)
 					chats, notebooks, ds, fs := newTestChats(t)
 					es := newTestEditorOver(fs, ds, chats, notebooks, 0)
-					t.Cleanup(es.CloseAll)
+					t.Cleanup(es.Stop)
 					k := registerDatedKind()
 					el := domain.NewSieveBlock("dated", "", map[string]interface{}{
 						"status": tc.status, "madeFor": tc.madeFor, "createdAt": time.Now().UTC().Format(time.RFC3339)})
@@ -1643,7 +1643,7 @@ func TestSessions_AFinishedBlockIsRunAgainWhereverItIsHeld(t *testing.T) {
 			t.Cleanup(resetRegistry)
 			chats, notebooks, ds, fs := newTestChats(t)
 			es := newTestEditorOver(fs, ds, chats, notebooks, 0)
-			t.Cleanup(es.CloseAll)
+			t.Cleanup(es.Stop)
 			k := registerDatedKind()
 			el := domain.NewSieveBlock("dated", "", map[string]interface{}{
 				"status": block.BlockStatusComplete, "madeFor": "one", "createdAt": time.Now().UTC().Format(time.RFC3339)})

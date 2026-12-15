@@ -492,22 +492,26 @@ func TestEditorService_NameNowAsksWhoeverNamesTheKind(t *testing.T) {
 	})
 }
 
-func TestEditorService_FlushAllWritesAllShadows(t *testing.T) {
+// As a domain.Lifecycle the editor starts nothing, and Stop writes every open document's shadow
+// before it returns, with its autosave not yet due.
+func TestEditorService_StopWritesEveryOpenShadow(t *testing.T) {
 	ds, st := newTestDocumentService(t)
-	es := newTestEditor(t, ds, st, time.Second)
+	es := newTestEditor(t, ds, st, time.Hour)
+	if err := es.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
 
 	var uuids []string
-	for i, body := range []string{"doc one body", "doc two body"} {
+	for _, body := range []string{"doc one body", "doc two body"} {
 		doc := newBuffer(t, ds)
 		doc.SetBody([]byte("original"))
 		doc, _ = ds.Save(doc)
 		uuids = append(uuids, doc.UUID())
 		_ = es.Open(doc.UUID())
 		es.UpdateMarkdown(doc.UUID(), body)
-		_ = i
 	}
 
-	es.FlushAll()
+	es.Stop()
 
 	for i, uuid := range uuids {
 		reloaded, err := ds.LoadByUUID(uuid)
@@ -515,7 +519,7 @@ func TestEditorService_FlushAllWritesAllShadows(t *testing.T) {
 			t.Fatalf("doc %d LoadByUUID: %v", i, err)
 		}
 		if strings.Contains(string(reloaded.Body()), "original") {
-			t.Errorf("doc %d: expected FlushAll to overwrite original, got:\n%s", i, reloaded.Body())
+			t.Errorf("doc %d: expected Stop to overwrite original, got:\n%s", i, reloaded.Body())
 		}
 	}
 }
@@ -2248,7 +2252,7 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 				t.Cleanup(resetRegistry)
 				chats, notebooks, ds, fs := newTestChats(t)
 				es := newTestEditorOver(fs, ds, chats, notebooks, 0)
-				t.Cleanup(es.CloseAll)
+				t.Cleanup(es.Stop)
 				uuid, host := holder.open(t, es, ds, chats)
 
 				var told, toldRunning []string
@@ -2383,7 +2387,7 @@ func TestEditorService_AChildBornPendingIsDispatchedWithItsParent(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			chats, notebooks, ds, fs := newTestChats(t)
 			es := newTestEditorOver(fs, ds, chats, notebooks, 0)
-			t.Cleanup(es.CloseAll)
+			t.Cleanup(es.Stop)
 			answeredBy(t, fs, ds, func(domain.Exchange, string) (string, error) { return "Counted.", nil })
 			block.RegisterProcessor(&testRunJobProcessor{
 				FencedDeserializer: block.FencedDeserializer{Kind: "tally"},

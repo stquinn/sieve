@@ -98,7 +98,7 @@ type EditorService struct {
 	clipboard     NativeClipboardPort // reads the OS clipboard the webview cannot (#87)
 	pendingDrops  PendingDropSource   // the native drop bucket the webview cannot see (#86)
 	// jobsWG tracks every dispatched block-job goroutine (DispatchJobIfNeeded's
-	// `go RunJob`). It is the drain a retiring service (CloseAll) and callers that
+	// `go RunJob`). It is the drain a retiring service (Stop) and callers that
 	// must settle dispatched work (WaitForJobs) wait on — a job's completion writes
 	// a flush to disk, so "the goroutine returned" is the only safe "the write
 	// finished" signal.
@@ -643,7 +643,7 @@ func (es *EditorService) join(uuid string, person bool) (*heldSession, bool) {
 // release gives up a hold on h that hold took. The last holder to let go ends
 // the session: it is removed and closed, saving as its kind saves on close
 // (session.close). A hold let go on a session that has ended since, by
-// CloseAll or end, ends nothing, nor a session opened under its uuid since.
+// Stop or end, ends nothing, nor a session opened under its uuid since.
 func (es *EditorService) release(h *heldSession, person bool) {
 	defer es.lifecycles.lock(h.uuid)()
 	es.mu.Lock()
@@ -1537,39 +1537,29 @@ func (es *EditorService) Refresh(uuid string) error {
 	return s.reload(es)
 }
 
-// FlushAll writes all open shadows to disk. Called on application shutdown.
-func (es *EditorService) FlushAll() {
-	uuids := es.openUUIDs()
-	logger.Info("editor: flush-all", "count", len(uuids))
-	for _, uuid := range uuids {
-		_ = es.Flush(uuid)
-	}
-}
+// Start begins nothing: a session opens when a container is asked for. It makes EditorService a
+// domain.Lifecycle, whose Stop ends every session.
+func (es *EditorService) Start() error { return nil }
 
-// CloseAll ends every session, whoever holds it (end) — a document's autosave
+// Stop ends every session, whoever holds it (end) — a document's autosave
 // timer is stopped and its shadow flushed to disk — and drops the client's view
-// of each (forget). A hold let go after it ends nothing. Use this (not FlushAll) when the EditorService itself is being
-// retired — e.g. a library switch replaces it via ServiceProvider.Init. FlushAll
-// leaves the armed time.AfterFunc timers running; they capture the old
-// DocumentService/FileStore and would fire a delayed write against the previous
-// library after the switch, leaking the old store handle until they do.
-func (es *EditorService) CloseAll() {
+// of each (forget), then waits for every job goroutine to finish. A hold let go
+// after it ends nothing. Once it returns nothing the service began writes the
+// store.
+func (es *EditorService) Stop() {
 	es.mu.RLock()
 	uuids := make([]string, 0, len(es.sessions))
 	for uuid := range es.sessions {
 		uuids = append(uuids, uuid)
 	}
 	es.mu.RUnlock()
-	logger.Info("editor: close-all", "count", len(uuids))
+	logger.Info("editor: stop", "count", len(uuids))
 	for _, uuid := range uuids {
-		es.end(uuid, "close-all")
+		es.end(uuid, "stop")
 		es.forget(uuid)
 	}
-	// Drain in-flight job goroutines. Retiring the service (e.g. a library switch)
-	// must not leave a completing job writing a flush against the store we are
-	// abandoning — that would leak the old handle and race the successor. Closing
-	// a document session above already set closed=true on its shadow, so a late job
-	// flush cannot re-arm a timer; here we simply wait for the flush itself to finish.
+	// A session ended above has its shadow closed, so a job finishing now cannot
+	// re-arm a timer; its flush is waited for here.
 	es.jobsWG.Wait()
 }
 
@@ -1585,7 +1575,7 @@ func (es *EditorService) SetJobs(j *services.JobTracker) {
 func (es *EditorService) SetEngine(e *services.JobEngine) { es.engine = e }
 
 // SetAI injects the synchronous AI brain. Post-construction (like SetEngine) so
-// the root can wire it after Init. The document-lifecycle entries below call its
+// the root can wire it once the AI service exists. The document-lifecycle entries below call its
 // sync methods inside a JobDescriptor.Work — the engine (not AIService) owns all
 // concurrency now.
 func (es *EditorService) SetAI(a *ai.AIService) { es.ai = a }
@@ -2360,7 +2350,7 @@ func (es *EditorService) endRun(run *jobRun) {
 // or its error written to its container, and its Settled run — and every job a
 // settle dispatched has too. It is the settle seam: a caller (or a test before
 // TempDir cleanup) that needs dispatched work to be durably on disk waits here.
-// It does NOT stop the autosave debounce timer — that is Close/CloseAll's
+// It does NOT stop the autosave debounce timer — that is Close/Stop's
 // concern.
 func (es *EditorService) WaitForJobs() {
 	es.outstanding.Wait()

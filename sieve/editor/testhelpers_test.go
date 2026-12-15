@@ -344,7 +344,7 @@ func newChatEditor(t *testing.T, answer func(ex domain.Exchange, input string) (
 	t.Helper()
 	chats, notebooks, ds, fs := newTestChats(t)
 	es := newTestEditorOver(fs, ds, chats, notebooks, 0)
-	t.Cleanup(es.CloseAll)
+	t.Cleanup(es.Stop)
 	endpoint := answeredBy(t, fs, ds, answer)
 
 	c, err := chats.New(domain.ChatKind)
@@ -529,7 +529,7 @@ func newHeldJobs(t *testing.T) (*heldJobs, *services.DocumentService, *services.
 	ds, chats, notebooks := newTestServices(t, saves)
 	es := newTestEditorOver(saves, ds, chats, notebooks, 0)
 	notebooks.SetChangeListener(es)
-	t.Cleanup(es.CloseAll)
+	t.Cleanup(es.Stop)
 	hj := &heldJobs{es: es, saves: saves, writes: &saves.gates, gates: map[string]chan struct{}{}, runs: map[string]int{}}
 	t.Cleanup(func() {
 		for _, id := range hj.ids {

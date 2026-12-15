@@ -140,7 +140,7 @@ func (rig *inkRig) newService() *notebookService {
 	svc := notebooksWired(rig.t, rig.svcStore, syncWiring{tablets: ink.NewInkService(rig.radio, rig), state: rig.state,
 		staging: rig.staging, jobs: rig.jobs.tracker, inv: rig})
 	svc.SetEvents(rig)
-	rig.t.Cleanup(svc.StopSync)
+	rig.t.Cleanup(svc.Stop)
 	return svc
 }
 
@@ -156,7 +156,7 @@ func (rig *inkRig) enable(key link.Key) {
 
 func (rig *inkRig) start() {
 	rig.t.Helper()
-	if err := rig.svc.StartSync(); err != nil {
+	if err := rig.svc.Start(); err != nil {
 		rig.t.Fatal(err)
 	}
 }
@@ -189,7 +189,7 @@ func (rig *inkRig) metas(n int) []link.Meta {
 func (rig *inkRig) stop() {
 	rig.t.Helper()
 	started := time.Now()
-	rig.svc.StopSync()
+	rig.svc.Stop()
 	if waited := time.Since(started); waited != 0 {
 		rig.t.Errorf("Stop returned after %v", waited)
 	}
@@ -244,7 +244,7 @@ func TestNotebookSync_EnablingMintsAKeyOnceAndKeepsIt(t *testing.T) {
 		if err := rig.svc.SetSyncEnabled(true); err != nil {
 			t.Fatal(err)
 		}
-		rig.svc.StopSync()
+		rig.svc.Stop()
 		fresh, err := filestore.NewFileStore(rig.st.Root(), "testhost")
 		if err != nil {
 			t.Fatal(err)
@@ -743,7 +743,7 @@ func TestNotebookSync_ListenersHearEventsInOrderAndASlowOneStallsNothing(t *test
 			t.Errorf("heard\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
 		rig.svc.Unsubscribe(ours)
-		if err := rig.svc.StartSync(); err != nil {
+		if err := rig.svc.Start(); err != nil {
 			t.Fatal(err)
 		}
 		rig.settled("connected again", connected)

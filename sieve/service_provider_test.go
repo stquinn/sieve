@@ -15,10 +15,12 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"sieve/sieve/ai"
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
+	"sieve/sieve/bound"
 	"sieve/sieve/command"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
@@ -26,6 +28,7 @@ import (
 	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
 	"sieve/sieve/services"
+	"sieve/store"
 	"sieve/store/filestore"
 )
 
@@ -66,7 +69,7 @@ func registrationReady(t *testing.T) *ServiceProvider {
 	}
 	s := &ServiceProvider{Store: fs, Documents: documents}
 	s.Editor = editor.NewEditorService(documents, nil, block.NewDocumentCodec(block.GlobalRegistry()), 0)
-	t.Cleanup(s.Editor.CloseAll)
+	t.Cleanup(s.Editor.Stop)
 	s.Inspection = editor.NewInspectionEngine(s.Editor)
 	return s
 }
@@ -102,28 +105,18 @@ func TestServiceProvider_TheReconcilesNeverRunAtTheSameTime(t *testing.T) {
 }
 
 // A Live view lasts one run, so a tab of one saved by an earlier run is gone once a provider is
-// built over the store again, and every other tab stays as it was.
-func TestServiceProvider_InitClosesAnEarlierRunsLiveTabs(t *testing.T) {
-	dir := t.TempDir()
-	fs, err := filestore.NewFileStore(dir, "testhost")
-	if err != nil {
-		t.Fatalf("NewFileStore: %v", err)
-	}
-	state, err := services.NewStateService(fs, dir, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := state.UpdateSession(func(session *domain.Session) {
-		session.Tabs = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: "an-old-live-view", Kind: string(notebook.KindLive)}, {ID: "code", Kind: "code"}}
-		session.ActiveIdx = 1
-	}); err != nil {
-		t.Fatal(err)
-	}
+// built over the library again, and every other tab stays as it was.
+func TestServiceProvider_ANewProviderClosesAnEarlierRunsLiveTabs(t *testing.T) {
+	dir := newLibrary(t, func(state *services.StateService) {
+		if _, err := state.UpdateSession(func(session *domain.Session) {
+			session.Tabs = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: "an-old-live-view", Kind: string(notebook.KindLive)}, {ID: "code", Kind: "code"}}
+			session.ActiveIdx = 1
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
 
-	s := &ServiceProvider{Jobs: services.NewJobTracker()}
-	s.Init(fs, dir, nil)
-	t.Cleanup(s.Editor.CloseAll)
-	resetRegistryWithProse(t)
+	s := newProvider(t, dir, &Wiring{Jobs: services.NewJobTracker()})
 	tabs := s.State.LoadSession().Tabs
 	if len(tabs) != 2 || tabs[0].ID != "a-note" || tabs[1].ID != "code" {
 		t.Errorf("tabs %+v, want the Live tab gone and the rest kept", tabs)
@@ -133,22 +126,20 @@ func TestServiceProvider_InitClosesAnEarlierRunsLiveTabs(t *testing.T) {
 	}
 }
 
-// The bound editor Init wires renames and deletes a container of every kind made in Sieve through
-// the service that owns the kind, which applies its rules: a rename takes each tab of the container
-// with it, and what the service refuses (a blank document name) renames neither the container nor
-// its tab. A chat is named now by the chats' namer, which with no AI configured refuses in its own
-// words.
+// The bound editor, pointed by the orchestrator at the open library's editor, renames and deletes a
+// container of every kind made in Sieve through the service that owns the kind, which applies its
+// rules: a rename takes each tab of the container with it, and what the service refuses (a blank
+// document name) renames neither the container nor its tab. A chat is named now by the chats' namer,
+// which with no AI configured refuses in its own words.
 func TestServiceProvider_TheBoundEditorActsThroughTheServiceOfEachKind(t *testing.T) {
-	dir := t.TempDir()
-	fs, err := filestore.NewFileStore(dir, "testhost")
-	if err != nil {
-		t.Fatalf("NewFileStore: %v", err)
+	orch := NewLifecycleOrchestrator(testLibraries(), &Wiring{Jobs: services.NewJobTracker()}, func(*ServiceProvider) {}, newLibrary(t, nil), "")
+	bound := orch.Bound()
+	if err := orch.Start(); err != nil {
+		t.Fatal(err)
 	}
-	s := &ServiceProvider{Jobs: services.NewJobTracker()}
-	bound := s.Bound()
-	s.Init(fs, dir, nil)
-	t.Cleanup(s.Editor.CloseAll)
+	t.Cleanup(orch.Close)
 	resetRegistryWithProse(t)
+	s := orch.Current()
 
 	made := func(kind domain.ContainerKind) func(t *testing.T) string {
 		return func(t *testing.T) string {
@@ -220,39 +211,108 @@ func TestServiceProvider_TheBoundEditorActsThroughTheServiceOfEachKind(t *testin
 	}
 }
 
-// A provider built over another store ends the engine it had: that engine runs nothing more, and
-// the provider's engine is a new one.
-func TestServiceProvider_InitEndsTheEngineItHad(t *testing.T) {
-	open := func(s *ServiceProvider) {
-		dir := t.TempDir()
-		fs, err := filestore.NewFileStore(dir, "testhost")
-		if err != nil {
-			t.Fatalf("NewFileStore: %v", err)
-		}
-		s.Init(fs, dir, nil)
-	}
-	s := &ServiceProvider{Jobs: services.NewJobTracker()}
-	open(s)
-	had := s.Engine
-	open(s)
-	t.Cleanup(s.Engine.Stop)
-	t.Cleanup(s.Editor.CloseAll)
-	resetRegistryWithProse(t)
-	if s.Engine == had {
-		t.Fatal("the provider kept the engine it had")
-	}
+// Start starts the provider's Lifecycle services in order, and Close stops those started in
+// reverse, once however often it is called, then closes the library's store. One that fails to
+// start has those started before it stopped again, and Close stops nothing more.
+func TestServiceProvider_StartsItsServicesInOrderAndStopsThemInReverse(t *testing.T) {
+	refused := errors.New("refused")
+	for _, tc := range []struct {
+		name      string
+		failing   string
+		wantStart error
+		afterOpen []string
+		afterEnd  []string
+	}{
+		{"every service starts", "", nil,
+			[]string{"start engine", "start editor", "start watcher"},
+			[]string{"start engine", "start editor", "start watcher", "stop watcher", "stop editor", "stop engine"}},
+		{"a service fails to start", "watcher", refused,
+			[]string{"start engine", "start editor", "start watcher", "stop editor", "stop engine"},
+			[]string{"start engine", "start editor", "start watcher", "stop editor", "stop engine"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var told []string
+			lifecycles := []domain.Lifecycle{}
+			for _, name := range []string{"engine", "editor", "watcher"} {
+				var err error
+				if name == tc.failing {
+					err = refused
+				}
+				lifecycles = append(lifecycles, &recordedLifecycle{name: name, told: &told, startErr: err})
+			}
+			lib, err := testLibraries().Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := &ServiceProvider{Library: lib, lifecycles: lifecycles}
 
-	ran, settled := false, error(nil)
-	had.Submit(services.JobDescriptor{
-		Category: notebook.ReconcileJobCategory,
-		Meta:     domain.JobInfo{JobID: "after-the-switch", Label: "A job for the engine left behind"},
-		Work:     func() (any, error) { ran = true; return nil, nil },
-		OnError:  func(err error) { settled = err },
-	})
-	if ran || !errors.Is(settled, services.ErrJobEngineStopped) {
-		t.Errorf("the engine left behind: ran %v, settled with %v; want it stopped", ran, settled)
+			if err := s.Start(); !errors.Is(err, tc.wantStart) {
+				t.Errorf("Start = %v, want %v", err, tc.wantStart)
+			}
+			if !slices.Equal(told, tc.afterOpen) {
+				t.Errorf("after Start: %q, want %q", told, tc.afterOpen)
+			}
+			s.Close()
+			s.Close()
+			if !slices.Equal(told, tc.afterEnd) {
+				t.Errorf("after Close: %q, want %q", told, tc.afterEnd)
+			}
+			if _, err := lib.Store().List(domain.LibraryCategory, ""); !errors.Is(err, filestore.ErrClosed) {
+				t.Errorf("the library's store after Close: %v, want filestore.ErrClosed", err)
+			}
+		})
 	}
 }
+
+// recordedLifecycle is a Lifecycle that records each Start and Stop it is told in told, and
+// answers Start with startErr.
+type recordedLifecycle struct {
+	name     string
+	told     *[]string
+	startErr error
+}
+
+func (l *recordedLifecycle) Start() error {
+	*l.told = append(*l.told, "start "+l.name)
+	return l.startErr
+}
+
+func (l *recordedLifecycle) Stop() { *l.told = append(*l.told, "stop "+l.name) }
+
+// What changes on the open library's disk reaches the Disk listener, read by the library's store,
+// from Start until Close.
+func TestServiceProvider_TellsWhatChangesOnTheLibrarysDisk(t *testing.T) {
+	heard := make(chan []store.Change, 8)
+	s := newProvider(t, newLibrary(t, nil), &Wiring{Jobs: services.NewJobTracker(), Disk: diskListener(heard)})
+	if err := s.Start(); err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(s.Library.Ref, "store", "a-folder")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, ".meta"), []byte(`{"type":"folder"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case changes := <-heard:
+			for _, change := range changes {
+				if change.Part == store.ChangedFolder {
+					return
+				}
+			}
+		case <-deadline:
+			t.Fatal("the folder made on disk was never told")
+		}
+	}
+}
+
+// diskListener is a DiskListener that sends what it hears on its channel.
+type diskListener chan []store.Change
+
+func (d diskListener) LibraryChanged(changes []store.Change) { d <- changes }
 
 // The Router the composition root builds finds documents and a synced notebook ranked together,
 // newest first, offers the notebook to a durable-only search and never a buffer, and opens the
@@ -529,11 +589,10 @@ func (c *transcribingCLI) ran() []string {
 	return slices.Clone(c.tasks)
 }
 
-// syncedSieve is a Sieve built by Init over a fresh store, its AI's CLI a transcribingCLI and its
-// pages drawn by a pngDrawer, with Ink enabled and its tablet a scripted companion listening on a
-// TCP socket, as a companion that listens instead of advertising does. Its bound services are built
-// before Init, as Wails binds them. Ink has synced the tablet's note once and stopped. It answers the
-// uuid of the notebook the note is stored as.
+// syncedSieve is a Sieve built and started over a fresh library, its AI's CLI a transcribingCLI and
+// its pages drawn by a pngDrawer, with Ink enabled and its tablet a scripted companion listening on
+// a TCP socket, as a companion that listens instead of advertising does. Ink has synced the tablet's
+// note once and stopped. It answers the uuid of the notebook the note is stored as.
 func syncedSieve(t *testing.T) (*ServiceProvider, *transcribingCLI, *pngDrawer, string) {
 	t.Helper()
 	companion := link.NewScriptedCompanion(tabletKey, tabletNote, tabletPage, tabletRecord)
@@ -555,35 +614,24 @@ func syncedSieve(t *testing.T) (*ServiceProvider, *transcribingCLI, *pngDrawer, 
 		}
 	}()
 
-	dir := t.TempDir()
-	fs, err := filestore.NewFileStore(dir, "testhost")
-	if err != nil {
-		t.Fatalf("NewFileStore: %v", err)
-	}
-	state, err := services.NewStateService(fs, dir, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	cli := filepath.Join(t.TempDir(), "stub-ai-cli")
 	if err := os.WriteFile(cli, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := state.UpdateSettings(func(settings *domain.Settings) {
-		settings.CLI, settings.CLIPath = "claude", cli
-		settings.Ink = domain.InkSettings{Enabled: true, Key: tabletKey.Text(), TCP: listener.Addr().String()}
-	}); err != nil {
-		t.Fatal(err)
-	}
+	dir := newLibrary(t, func(state *services.StateService) {
+		if _, err := state.UpdateSettings(func(settings *domain.Settings) {
+			settings.CLI, settings.CLIPath = "claude", cli
+			settings.Ink = domain.InkSettings{Enabled: true, Key: tabletKey.Text(), TCP: listener.Addr().String()}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
 
 	drawer := &pngDrawer{}
-	s := &ServiceProvider{Jobs: services.NewJobTracker(), InkDrawer: drawer}
-	s.Bound()
-	s.Init(fs, dir, nil)
-	t.Cleanup(s.Editor.CloseAll)
-	resetRegistryWithProse(t)
+	s := newProvider(t, dir, &Wiring{Jobs: services.NewJobTracker(), Drawer: drawer})
 	transcriber := &transcribingCLI{}
 	s.AI.SetRunner(transcriber)
-	if err := s.Notebooks.StartSync(); err != nil {
+	if err := s.Start(); err != nil {
 		t.Fatal(err)
 	}
 	for seq := range companion.Acks {
@@ -591,7 +639,7 @@ func syncedSieve(t *testing.T) (*ServiceProvider, *transcribingCLI, *pngDrawer, 
 			break
 		}
 	}
-	s.Notebooks.StopSync()
+	s.Notebooks.Stop()
 
 	notes := s.Notebooks.Status().Notes
 	if len(notes) != 1 {
@@ -601,7 +649,7 @@ func syncedSieve(t *testing.T) (*ServiceProvider, *transcribingCLI, *pngDrawer, 
 }
 
 // A tablet's note synced over the link is stored as a notebook of its pages, called by the note's
-// title, and is opened by the editor as a notebook. The bound editor renames it, taking its tab with
+// title, and is opened by the editor as a notebook. The editor, as the bound port, renames it, taking its tab with
 // it, and deletes it, through the notebook service.
 func TestServiceProvider_ATabletsNoteIsStoredAsANotebook(t *testing.T) {
 	s, _, _, uuid := syncedSieve(t)
@@ -624,14 +672,14 @@ func TestServiceProvider_ATabletsNoteIsStoredAsANotebook(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	bound := s.Bound()
-	if renamed, err := bound.Editor.Rename(uuid, "Trips"); err != nil || renamed.Name() != "Trips" {
+	var port bound.EditorPort = s.Editor
+	if renamed, err := port.Rename(uuid, "Trips"); err != nil || renamed.Name() != "Trips" {
 		t.Errorf("Rename = %v, %v; want it called Trips", renamed, err)
 	}
 	if tabs := s.State.LoadSession().Tabs; len(tabs) != 1 || tabs[0].DisplayName != "Trips" {
 		t.Errorf("tabs %+v, want its tab called Trips", tabs)
 	}
-	if err := bound.Editor.Delete(uuid); err != nil {
+	if err := port.Delete(uuid); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if _, err := s.Containers.Load(uuid); !errors.Is(err, domain.ErrNotContainer) {
@@ -660,6 +708,55 @@ func TestServiceProvider_ASyncedPageAskedForIsTranscribed(t *testing.T) {
 	if !slices.Equal(drawer.pages(), []link.ID{tabletPage}) || !slices.Equal(transcriber.ran(), []string{"page-transcript"}) {
 		t.Errorf("drew %v, ran %v", drawer.pages(), transcriber.ran())
 	}
+}
+
+// testLibraries is the LibraryService the end-to-end tests open their libraries with: every folder
+// is valid, and nothing is recorded among the recents.
+func testLibraries() services.LibraryService { return services.NewLibraryService(noRecents{}, nil) }
+
+// noRecents is a LibraryRecorder that keeps nothing.
+type noRecents struct{}
+
+func (noRecents) Recent() []services.Library { return nil }
+func (noRecents) AddRecent(services.Library) {}
+func (noRecents) LastUsed() string           { return "" }
+func (noRecents) SetLastUsed(string)         {}
+
+// newLibrary makes a library in a fresh folder, its settings and session as prepare leaves them
+// (nil leaves them as they are made), closes it, and returns its folder.
+func newLibrary(t *testing.T, prepare func(state *services.StateService)) string {
+	t.Helper()
+	dir := t.TempDir()
+	lib, err := testLibraries().Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	if prepare != nil {
+		state, err := services.NewStateService(lib.Store(), dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prepare(state)
+	}
+	return dir
+}
+
+// newProvider is the provider wiring builds over the library at dir, not started, and closed when
+// the test ends.
+func newProvider(t *testing.T, dir string, wiring *Wiring) *ServiceProvider {
+	t.Helper()
+	lib, err := testLibraries().Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := wiring.NewServiceProvider(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	resetRegistryWithProse(t)
+	return s
 }
 
 func resetRegistryWithProse(t *testing.T) {

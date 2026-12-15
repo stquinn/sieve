@@ -45,8 +45,8 @@ sends `META` to a companion, asks it to open a note (`OpenNote`) and has it send
 (`Reopen`). It is handed the `link.Replicas` a session keeps and the `ink.Observer` it tells at
 `Start(key, replicas, obs)`, and ends at `Stop()`; it holds no notes and no settings.
 
-The sync policy is `NotebookService`'s (`notebook_sync.go`). `StartSync` starts ink with the key in
-settings when sync is enabled there, minting the key if there is none; `StopSync` stops it;
+The sync policy is `NotebookService`'s (`notebook_sync.go`), and is its `domain.Lifecycle`: `Start` starts ink with the key in
+settings when sync is enabled there, minting the key if there is none; `Stop` stops it;
 `SetSyncEnabled` and `NewKey` write the settings and stop, start or restart ink to match. Its `syncObserver` is the
 `ink.Observer`: it shows each sync as a job, sends each note's
 description to its tablet and follows the note shown live. `NotebookService.Status` is the

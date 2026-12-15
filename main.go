@@ -2,6 +2,7 @@ package main
 
 import (
 	"embed"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -92,22 +93,30 @@ func main() {
 	}
 	recorder := config.Recorder{}
 	libSvc := services.NewLibraryService(recorder, recorder.ValidateStore)
-	storePath := libSvc.BestOnStartup(cliArg, os.Getenv("SIEVE_STORE"))
 
 	// The job tracker is built first because the broadcast needs it as a
-	// constructor argument (jobsFrame reads it from socket goroutines, so it is
-	// wired once here rather than exposed as a settable field). Its Notify is
-	// wired right after: a method value naming broadcast.PushJobs, taken now
-	// that broadcast exists.
+	// constructor argument (jobsFrame reads it from socket goroutines). Its
+	// Notify is wired right after: a method value naming broadcast.PushJobs,
+	// taken now that broadcast exists.
 	jobTracker := services.NewJobTracker()
-	serviceProvider := &sieve.ServiceProvider{Jobs: jobTracker}
 	// The workspace push, held by everything with news: the app, the request
-	// handlers, the job tracker. It outlives every socket that joins it, and
-	// reads a container through the service provider, whose library is the one
-	// open when it reads.
-	broadcast := requesthandlers.NewWorkspaceBroadcast(jobTracker, serviceProvider)
+	// handlers, the job tracker and every library's services. It outlives every
+	// socket that joins it, and reads a container through the provider of the
+	// library open now, which the App gives it as each library opens.
+	broadcast := requesthandlers.NewWorkspaceBroadcast(jobTracker, nil)
 	jobTracker.Notify = broadcast.PushJobs
-	app := NewApp(storePath, themes, broadcast, serviceProvider, libSvc)
+	// What every library's provider is built with from outside it. MCPOrigin is
+	// set once the loopback listener has bound, before any library opens.
+	wiring := &sieve.Wiring{
+		Jobs:   jobTracker,
+		Events: broadcast,
+		Ink:    broadcast,
+		Drawer: requesthandlers.NewInkPageDrawer(broadcast.Requests()),
+		Disk:   broadcast,
+		Themes: themes,
+	}
+	app := NewApp(broadcast, libSvc)
+	app.orch = sieve.NewLifecycleOrchestrator(libSvc, wiring, app.libraryOpened, cliArg, os.Getenv("SIEVE_STORE"))
 	// Before the router is assembled: the WS upgrade gate is built with whatever
 	// the token is at Mount time, and the app shell is rendered with it. Without a
 	// token every upgrade — the app's own included — is refused, so a failure here
@@ -116,7 +125,7 @@ func main() {
 		logger.Error("failed to mint the websocket token", "err", err)
 		os.Exit(1)
 	}
-	api, err := newAPIHandler(app, broadcast, serviceProvider)
+	api, err := newAPIHandler(app, broadcast)
 	if err != nil {
 		logger.Error("failed to init API handler", "err", err)
 		os.Exit(1)
@@ -134,6 +143,7 @@ func main() {
 		logger.Warn("failed to start loopback listener", "err", err)
 	} else {
 		app.DevServerPort = ln.Addr().(*net.TCPAddr).Port
+		wiring.MCPOrigin = fmt.Sprintf("http://127.0.0.1:%d", app.DevServerPort)
 		logger.Info("Loopback listener started", "addr", ln.Addr().String(), "port", app.DevServerPort)
 		go func() {
 			if err := http.Serve(ln, localhostBridge{api: api}); err != nil && err != http.ErrServerClosed {
@@ -146,7 +156,7 @@ func main() {
 		Name:        "Sieve",
 		Description: "Version " + version + "\n\n" + aboutMessage,
 		Icon:        icon,
-		Services:    append([]application.Service{application.NewService(app)}, serviceProvider.Bound().All()...),
+		Services:    append([]application.Service{application.NewService(app)}, app.orch.Bound().All()...),
 		ShouldQuit:  app.quitRequested,
 		Assets: application.AssetOptions{
 			Handler: api,

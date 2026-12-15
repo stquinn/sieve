@@ -343,6 +343,22 @@ func TestChatNamer_SettlesFromWhenTheChatLastChangedAcrossARestart(t *testing.T)
 	}
 }
 
+// A stopped namer names nothing: a chat that grows and settles after Stop is not described, and
+// its answered exchange wakes nothing.
+func TestChatNamer_AStoppedNamerNamesNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rig := newChatNamerRig(t, answeredExchange("One?", "One."))
+		rig.settled(0)
+		rig.namer.Stop()
+		rig.grow(answeredExchange("Two?", "Two."))
+		rig.namer.ChatAnswered(rig.uuid)
+		rig.settled(time.Hour)
+		if calls := rig.describer.calls(); len(calls) != 1 {
+			t.Errorf("described %d times, want only the once before Stop", len(calls))
+		}
+	})
+}
+
 // A name given by hand through the editor is kept by every later description, which describes the
 // rest; a blank one hands naming back to the namer, and the chat is described at once and named by
 // its description.

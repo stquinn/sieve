@@ -58,8 +58,7 @@ func (ss *StateService) ActiveThemeVars() domain.ThemeVars {
 }
 
 // loadThemeOverride reads the store-local theme override file for name, if any.
-// Returns nil when no override exists or the store path is unset. Mirrors
-// App.loadThemeOverride.
+// Returns nil when no override exists or the store path is unset.
 func (ss *StateService) loadThemeOverride(name string) []byte {
 	if ss.storePath == "" || name == "" {
 		return nil

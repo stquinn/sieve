@@ -3,6 +3,10 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	goruntime "runtime"
 	"sort"
 	"strings"
@@ -11,9 +15,17 @@ import (
 	"testing/synctest"
 	"time"
 
+	"sieve/requesthandlers"
+	"sieve/sieve"
+	"sieve/sieve/block"
+	"sieve/sieve/block/processors"
+	"sieve/sieve/domain"
+	"sieve/sieve/protocol"
 	"sieve/sieve/services"
 	"sieve/store"
+	"sieve/store/filestore"
 
+	"github.com/gorilla/websocket"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -35,13 +47,22 @@ func TestDialogVerbs_RequireAttachedApp(t *testing.T) {
 	}
 	for _, v := range verbs {
 		t.Run(v.name, func(t *testing.T) {
-			app := &App{Assets: services.NewAssetService(anyAsset{}, "")}
+			app := &App{orch: stubOrchestrator{current: &sieve.ServiceProvider{Assets: services.NewAssetService(anyAsset{}, "")}}}
 			if err := v.call(app); !errors.Is(err, errNotAttached) {
 				t.Errorf("%s on an unattached App = %v, want errNotAttached", v.name, err)
 			}
 		})
 	}
 }
+
+// stubOrchestrator is a LifecycleOrchestrator whose current provider is current; anything but
+// Current panics.
+type stubOrchestrator struct {
+	sieve.LifecycleOrchestrator
+	current *sieve.ServiceProvider
+}
+
+func (o stubOrchestrator) Current() *sieve.ServiceProvider { return o.current }
 
 // anyAsset is a store that holds every asset asked of it, and nothing else.
 type anyAsset struct{ store.Store }
@@ -78,7 +99,7 @@ func TestOpenAsset_RefusesWhatIsNotAnAsset(t *testing.T) {
 	for _, tc := range cases {
 		for _, v := range verbs {
 			t.Run(v.name+"/"+tc.name, func(t *testing.T) {
-				app := &App{}
+				app := &App{orch: stubOrchestrator{}}
 				if err := v.call(app, tc.address); err == nil || !strings.Contains(err.Error(), tc.want) {
 					t.Errorf("%s(%q) = %v, want an error carrying %q", v.name, tc.address, err, tc.want)
 				}
@@ -389,4 +410,122 @@ func TestBuildMenu_NewChatSitsUnderNewNote(t *testing.T) {
 		}
 	}
 	t.Fatal("no File › New Note in the menu")
+}
+
+// After a library switch every holder of the open library reaches the new one: the orchestrator's
+// current provider, the bound editor, the App's own reads, the route table, the workspace
+// broadcast's container frames and the notes watcher's changes. The old provider refuses what
+// would reach its library.
+func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
+	dir := t.TempDir()
+	alpha, beta := filepath.Join(dir, "alpha-library"), filepath.Join(dir, "beta-library")
+	libraries := services.NewLibraryService(noRecents{}, nil)
+	jobs := services.NewJobTracker()
+	broadcast := requesthandlers.NewWorkspaceBroadcast(jobs, nil)
+	jobs.Notify = broadcast.PushJobs
+	wiring := &sieve.Wiring{Jobs: jobs, Events: broadcast, Ink: broadcast, Disk: broadcast, Themes: themes}
+	app := NewApp(broadcast, libraries)
+	app.orch = sieve.NewLifecycleOrchestrator(libraries, wiring, app.libraryOpened, alpha, "")
+	if err := app.mintWSToken(); err != nil {
+		t.Fatal(err)
+	}
+	api, err := newAPIHandler(app, broadcast)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.orch.Start(); err != nil {
+		t.Fatal(err)
+	}
+	app.markStarted()
+	t.Cleanup(app.orch.Close)
+	t.Cleanup(func() {
+		block.ResetRegistry()
+		block.RegisterProcessor(&processors.ProseProcessor{})
+	})
+	old := app.orch.Current()
+
+	seeded, err := libraries.Open(beta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := services.NewStateService(seeded.Store(), beta, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.UpdateSession(func(session *domain.Session) {
+		session.Tabs = []domain.Tab{{ID: "beta-tab", Kind: "buffer"}}
+		session.ActiveIdx = 0
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seeded.Close()
+
+	if path, err := app.SwitchLibrary(beta); err != nil || path != beta {
+		t.Fatalf("SwitchLibrary = %q, %v", path, err)
+	}
+	current := app.orch.Current()
+	if current == old || current.Library.Ref != beta {
+		t.Fatalf("the current library is %+v, want %s", current.Library, beta)
+	}
+
+	if got := app.GetActiveUUID(); got != "beta-tab" {
+		t.Errorf("the App reads the active tab %q, want the new library's", got)
+	}
+	rec := httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui/views/library/current", nil))
+	if !strings.Contains(rec.Body.String(), "Beta Library") || api.mountedFor != current {
+		t.Errorf("the route table answers %q over %p, want the new library's chip over %p", rec.Body.String(), api.mountedFor, current)
+	}
+
+	srv := httptest.NewServer(api)
+	t.Cleanup(srv.Close)
+	dialer := *websocket.DefaultDialer
+	dialer.Subprotocols = []string{protocol.WSSubprotocol, app.WSToken}
+	socket, _, err := dialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/ws/workspace", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { socket.Close() })
+	hears := func(want func(frame map[string]any) bool, what string) {
+		t.Helper()
+		_ = socket.SetReadDeadline(time.Now().Add(5 * time.Second))
+		for {
+			var frame map[string]any
+			if err := socket.ReadJSON(&frame); err != nil {
+				t.Fatalf("the workspace socket never heard %s: %v", what, err)
+			}
+			if want(frame) {
+				return
+			}
+		}
+	}
+
+	made, err := app.orch.Bound().Editor.NewContainer(domain.KindBuffer)
+	if err != nil {
+		t.Fatalf("the bound editor: %v", err)
+	}
+	if _, err := current.Containers.Load(made.UUID()); err != nil {
+		t.Errorf("what the bound editor made is not in the new library: %v", err)
+	}
+	hears(func(frame map[string]any) bool {
+		return frame["type"] == protocol.TypeContainerUpdated && frame["uuid"] == made.UUID()
+	}, "the new library's container")
+
+	folder := filepath.Join(beta, "store", "a-folder")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, ".meta"), []byte(`{"type":"folder"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hears(func(frame map[string]any) bool {
+		return frame["type"] == protocol.TypeInvalidate && frame["topic"] == string(protocol.TopicFolders)
+	}, "the new library's folder made on disk")
+
+	if _, err := old.Documents.New(domain.KindBuffer); !errors.Is(err, filestore.ErrClosed) {
+		t.Errorf("the old provider's documents: %v, want filestore.ErrClosed", err)
+	}
+	if _, err := old.State.UpdateSession(func(session *domain.Session) { session.SidebarWidth++ }); !errors.Is(err, filestore.ErrClosed) {
+		t.Errorf("the old provider's session: %v, want filestore.ErrClosed", err)
+	}
 }

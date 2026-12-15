@@ -202,7 +202,7 @@ func (s *notebookService) beingWritten(uuid string) (since uint32, writing bool)
 // inkSettings is the ink settings as they stand now.
 func (s *notebookService) inkSettings() domain.InkSettings { return s.settings.LoadSettings().Ink }
 
-func (s *notebookService) StartSync() error {
+func (s *notebookService) Start() error {
 	if !s.inkSettings().Enabled {
 		return nil
 	}
@@ -224,7 +224,7 @@ func (s *notebookService) StartSync() error {
 	return nil
 }
 
-func (s *notebookService) StopSync() {
+func (s *notebookService) Stop() {
 	s.syncMu.Lock()
 	syncing, namer := s.syncing, s.namer
 	s.syncing = false
@@ -243,10 +243,10 @@ func (s *notebookService) SetSyncEnabled(on bool) error {
 		return err
 	}
 	if !on {
-		s.StopSync()
+		s.Stop()
 		return nil
 	}
-	return s.StartSync()
+	return s.Start()
 }
 
 func (s *notebookService) NewKey() error {

@@ -79,7 +79,10 @@ type ChatNamer struct {
 	wakes     uint64
 }
 
-var _ ChatAnsweredListener = (*ChatNamer)(nil)
+var (
+	_ ChatAnsweredListener = (*ChatNamer)(nil)
+	_ domain.Lifecycle     = (*ChatNamer)(nil)
+)
 
 // NewChatNamer is the namer of the chats chats holds, which describes them through describer,
 // runs its jobs on engine, reads whether a chat has a job running from jobs, reads the settle
@@ -93,14 +96,15 @@ func NewChatNamer(chats *services.ChatService, describer ChatDescriber, engine *
 }
 
 // Start begins naming: the chats held are read at once. It does nothing while the namer runs.
-func (n *ChatNamer) Start() {
+func (n *ChatNamer) Start() error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.running {
-		return
+		return nil
 	}
 	n.running = true
 	n.setTimer(n.now())
+	return nil
 }
 
 // Stop ends naming; a job already running finishes and its description is kept.

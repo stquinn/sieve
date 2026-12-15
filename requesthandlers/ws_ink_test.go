@@ -134,7 +134,7 @@ func newInkSieve(t *testing.T, records []link.Record, identity string, provide f
 
 func (s *inkSieve) start() {
 	s.t.Helper()
-	if err := s.sp.Notebooks.StartSync(); err != nil {
+	if err := s.sp.Notebooks.Start(); err != nil {
 		s.t.Fatal(err)
 	}
 }
@@ -262,7 +262,7 @@ func (rig *inkStreamRig) session(records []link.Record) {
 		}
 		return false
 	})
-	rig.sp.Notebooks.StopSync()
+	rig.sp.Notebooks.Stop()
 }
 
 // replies asks the stream, as socket, for page, as a view of renderer asks ("" for none), and
@@ -600,7 +600,7 @@ func TestInkStream_TheLiveViewMirrorsTheLiveNoteBesideItsOwnSocket(t *testing.T)
 				t.Fatalf("%s answered %+v", socket, answer)
 			}
 		}
-		rig.sp.Notebooks.StopSync()
+		rig.sp.Notebooks.Stop()
 		ownBefore, viewBefore := len(rig.frames(uuid)), len(rig.frames(view))
 
 		rig.companion.Ink = append(liveBegin(7, 0.5, 0.25), liveView(2, 2)...)
@@ -677,7 +677,7 @@ func TestInkStream_TheLiveViewFollowsTheTabletFromNoteToNote(t *testing.T) {
 		if answer := rig.answer(view, inkPage1, ""); answer.Error != "" {
 			t.Fatalf("answer %+v", answer)
 		}
-		rig.sp.Notebooks.StopSync()
+		rig.sp.Notebooks.Stop()
 		before := len(rig.frames(view))
 
 		rig.companion.LiveOf, rig.companion.Page = board, boardPage
@@ -759,7 +759,7 @@ func TestInkStream_TheTabletsWindowIsToldOnlyToTheLiveViewWhileThePageIsLive(t *
 			synctest.Test(t, func(t *testing.T) {
 				rig, uuid := newWindowRig(t, liveView(-3, -1.75))
 				if c.stopped {
-					rig.sp.Notebooks.StopSync()
+					rig.sp.Notebooks.Stop()
 				}
 				if got, want := rig.ask(c.asker(rig, uuid), inkPage1), c.want(rig); !slices.Equal(got, want) {
 					t.Errorf("answered %q, want %q", got, want)

@@ -91,6 +91,51 @@ func mustDocDir(t *testing.T, fs *filestore.FileStore, uuid string) string {
 
 // ── PrepareCategory ───────────────────────────────────────────────────────────
 
+// A closed store refuses every call that can fail with ErrClosed, and what it held stays on disk as
+// it was.
+func TestClose_RefusesEveryCallThatCanFail(t *testing.T) {
+	fs := newTestStore(t)
+	held := mustCreate(t, fs, testLibrary, "held", []byte("kept"))
+	ms := held.(store.MetaStorable)
+	uuid := ms.Meta()["uuid"]
+	fs.Close()
+	fs.Close()
+
+	for name, call := range map[string]func() error{
+		"CreateText":         func() error { _, err := fs.CreateText(testLibrary, "t", nil); return err },
+		"CreateMetaText":     func() error { _, err := fs.CreateMetaText(testLibrary, "m", nil); return err },
+		"CreateTyped":        func() error { _, err := fs.CreateTyped(testChats, "c", "chat", nil, nil); return err },
+		"CreateAsset":        func() error { _, err := fs.CreateAsset(testLibrary, uuid, "a.png", nil); return err },
+		"AppendAsset":        func() error { _, err := fs.AppendAsset(testLibrary, uuid, "a.log", nil); return err },
+		"CreateOrLoadFolder": func() error { _, err := fs.CreateOrLoadFolder(testLibrary, "f"); return err },
+		"Save":               func() error { ms.SetBody([]byte("changed")); _, err := fs.Save(ms); return err },
+		"SaveMeta":           func() error { _, err := fs.SaveMeta(ms); return err },
+		"Load":               func() error { _, err := fs.Load(testLibrary, "held"); return err },
+		"LoadByUUID":         func() error { _, err := fs.LoadByUUID(uuid); return err },
+		"LoadAsset":          func() error { _, err := fs.LoadAsset(testLibrary, uuid, "a.png"); return err },
+		"DeleteAsset":        func() error { return fs.DeleteAsset(testLibrary, uuid, "a.png") },
+		"LoadFolder":         func() error { _, err := fs.LoadFolder(testLibrary, "f"); return err },
+		"Delete":             func() error { return fs.Delete(held) },
+		"List":               func() error { _, err := fs.List(testLibrary, ""); return err },
+		"ListFrom":           func() error { _, err := fs.ListFrom([]store.Category{testLibrary}, ""); return err },
+		"Move":               func() error { _, err := fs.Move(held, testWorkingCopy); return err },
+		"Reparent":           func() error { _, err := fs.Reparent(held, nil); return err },
+		"Rename":             func() error { _, err := fs.Rename(held, "renamed"); return err },
+		"RetrieveVersion":    func() error { _, err := fs.RetrieveVersion(held, store.VersionRef{}); return err },
+		"PrepareCategory":    func() error { return fs.PrepareCategory(testLibrary) },
+	} {
+		if err := call(); !errors.Is(err, filestore.ErrClosed) {
+			t.Errorf("%s on a closed store: %v, want ErrClosed", name, err)
+		}
+	}
+
+	reopened := openTestStore(t, fs.Root())
+	got, err := reopened.LoadByUUID(uuid)
+	if err != nil || string(got.Body()) != "kept" {
+		t.Errorf("what the closed store held: %v, %v; want it as it was", got, err)
+	}
+}
+
 func TestPrepareCategoryCreatesDirectories(t *testing.T) {
 	dir := t.TempDir()
 	fs, err := filestore.NewFileStore(dir, "host1")
