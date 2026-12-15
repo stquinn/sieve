@@ -95,20 +95,26 @@ describe('MountBinding', () => {
   })
 
   it.each([
-    ['a container, through the editor', DOCUMENT, 'editor', 'Load', [UUID]],
-    ['a prompt, as its text', PROMPT, 'prompts', 'Addendum', [UUID]],
-  ])('loads %s', async (_name, mounting, service, method, args) => {
+    ['a container, through the editor, keeping the traits Go served', DOCUMENT, 'editor', 'Load', [UUID],
+      { holdsText: true, readOnly: true, reloadOnContentChange: true }],
+    ['a prompt, as its text, which nothing reloads', PROMPT, 'prompts', 'Addendum', [UUID],
+      { holdsText: true, readOnly: false, reloadOnContentChange: false }],
+  ])('loads %s', async (_name, mounting, service, method, args, traits) => {
     const rig = documentRig({ uuid: '' })
     const binding = new MountBinding(UUID, rig.documentService, rig.feed, 'note', mounting)
+    rig.services.editor.Load.mockResolvedValueOnce(content(UUID, { traits: { readOnly: true, reloadOnContentChange: true } }))
+    expect(binding.traits).toBeNull()
     await binding.load()
     expect(/** @type {any} */ (rig.services)[service][method].mock.calls).toEqual([args])
+    expect(binding.traits).toEqual(traits)
   })
 
-  it('rejects the load of a container Go refuses', async () => {
+  it('rejects the load of a container Go refuses, keeping no traits', async () => {
     const rig = documentRig({ uuid: '' })
     const binding = new MountBinding(UUID, rig.documentService, rig.feed, 'note', DOCUMENT)
-    rig.services.editor.Load.mockRejectedValueOnce(new Error('not held'))
-    await expect(binding.load()).rejects.toThrow('not held')
+    rig.services.editor.Load.mockRejectedValueOnce(new Error('names nothing'))
+    await expect(binding.load()).rejects.toThrow('names nothing')
+    expect(binding.traits).toBeNull()
   })
 
   it.each([

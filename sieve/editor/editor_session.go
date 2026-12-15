@@ -403,7 +403,7 @@ func (n notebookSession) holder(id string) (domain.SieveBlock, bool) {
 func (n notebookSession) textPlaces() []block.TextPlace { return n.shadow.TextPlaces() }
 
 func (n notebookSession) traits() domain.ContainerTraits {
-	return domain.ContainerTraits{HoldsText: true, ReadOnly: true}
+	return domain.ContainerTraits{HoldsText: true, ReadOnly: true, ReloadOnContentChange: true}
 }
 
 func (n notebookSession) containerKind(*EditorService) string {
@@ -432,7 +432,7 @@ func (n notebookSession) remove(remove func() error) error { return remove() }
 // reload loads the notebook through its service and has the shadow adopt it,
 // queueing each page Adopt says changed for inspection. The page is told
 // nothing here: the service that wrote the notebook announces it
-// (container-updated, content), and the page reads it again. Reloads of one
+// (container-updated, state), and the page reads it again. Reloads of one
 // session run one at a time.
 func (n notebookSession) reload(es *EditorService) error {
 	n.reloading.Lock()
@@ -519,7 +519,7 @@ func (n *nodeSession) textPlaces() []block.TextPlace {
 func (n *nodeSession) traits() domain.ContainerTraits {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return domain.ContainerTraits{HoldsText: n.registry.KindHoldsText(n.blk.Kind), ReadOnly: true}
+	return domain.ContainerTraits{HoldsText: n.registry.KindHoldsText(n.blk.Kind), ReadOnly: true, ReloadOnContentChange: true}
 }
 
 func (n *nodeSession) containerKind(*EditorService) string {

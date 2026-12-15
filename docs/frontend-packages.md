@@ -594,7 +594,11 @@ lenses and the chat lens draw it in the toolbar.
   container events and no topic. `Workspace` hands a `sieve:container-updated` to the model mounted
   for its uuid (`ContainerModel.applyContainerUpdate`), to `TabLabels` (`shell/tab-labels.js`),
   which sets the name on that uuid's tab in the rendered strip, and, when a tab shows the uuid, to
-  the strip's refetch. Which view refetches on what: `docs/how-the-sidebar-works.md`.
+  the strip's refetch. A `content` update for a mount whose last load's traits say
+  `reloadOnContentChange` (a notebook, a node) has the mount load again, into its model as a load;
+  it is decided by those traits, never by kind, and no other update touches the editor. A version
+  restore (`Workspace.restore`, from the Meta panel's restore form through `ContainerActions`) is
+  the bound `Restore`, its answer loaded into the model and the lens showing it loaded again. Which view refetches on what: `docs/how-the-sidebar-works.md`.
 - `ServiceContext` (`shell/service-context.js`): the page's one way to the Go services hosting it,
   and the only code that imports Wails: the runtime (`/wails/runtime.js`, imported as
   `@wailsio/runtime` through `index.html`'s import map) and the generated bindings, as its own

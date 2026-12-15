@@ -454,16 +454,19 @@ type notebookWrite struct {
 	content, meta bool
 }
 
-// told tells the events of what was written of nb.
+// told tells what was written of nb: the change listener first, so that the
+// session open on it has adopted the write before the events tell anyone to
+// read it again.
 func (s *notebookService) told(nb *domain.Notebook, wrote notebookWrite) {
+	if wrote.content || wrote.meta {
+		s.tell(nb.UUID())
+	}
 	if wrote.content {
+		s.events.ContainerUpdated(nb.UUID(), domain.ChangeContent, false)
 		s.events.ContainerUpdated(nb.UUID(), domain.ChangeState, false)
 	}
 	if wrote.meta {
 		s.events.ContainerUpdated(nb.UUID(), domain.ChangeMeta, false)
-	}
-	if wrote.content || wrote.meta {
-		s.tell(nb.UUID())
 	}
 }
 

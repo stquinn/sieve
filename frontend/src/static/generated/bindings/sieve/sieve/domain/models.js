@@ -281,6 +281,58 @@ export const ContainerKind = {
 };
 
 /**
+ * ContainerTraits is what a container is, as far as a text service and the page
+ * showing it need to know. A container's traits are declared by the type of
+ * session holding it open and do not change while it is open.
+ */
+export class ContainerTraits {
+    /**
+     * Creates a new ContainerTraits instance.
+     * @param {Partial<ContainerTraits>} [$$source = {}] - The source object to create the ContainerTraits.
+     */
+    constructor($$source = {}) {
+        if (!("holdsText" in $$source)) {
+            /**
+             * it can hold blocks whose text can be read
+             * @member
+             * @type {boolean}
+             */
+            this["holdsText"] = false;
+        }
+        if (!("readOnly" in $$source)) {
+            /**
+             * nothing a client sends can change that text
+             * @member
+             * @type {boolean}
+             */
+            this["readOnly"] = false;
+        }
+        if (!("reloadOnContentChange" in $$source)) {
+            /**
+             * ReloadOnContentChange is that the page's open view of the container is
+             * read again whenever the container's content changes: the page holds
+             * nothing of its own in it to lose.
+             * @member
+             * @type {boolean}
+             */
+            this["reloadOnContentChange"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ContainerTraits instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ContainerTraits}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ContainerTraits(/** @type {Partial<ContainerTraits>} */($$parsedSource));
+    }
+}
+
+/**
  * Document is a container of markdown the person writes: a buffer, or a note
  * filed in the Library.
  * @typedef {any} Document

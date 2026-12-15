@@ -95,7 +95,6 @@ func TestRouteTable(t *testing.T) {
 		"PATCH /api/folder/{id}",
 		"PATCH /api/note/{id}",
 		"POST /api/folder",
-		"POST /api/meta/restore",
 		"POST /api/ink/enabled",
 		"POST /api/ink/key",
 		"POST /api/ink/notes/{uuid}/rename",

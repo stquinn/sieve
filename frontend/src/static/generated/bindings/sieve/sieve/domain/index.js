@@ -7,6 +7,7 @@ export {
     BlockMarks,
     Candidate,
     ContainerKind,
+    ContainerTraits,
     OpenTarget,
     Panel,
     PanelSizes,

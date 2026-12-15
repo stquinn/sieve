@@ -278,7 +278,7 @@ export class CommandResult {
 }
 
 /**
- * Content is a held container as the editor serves it to be shown.
+ * Content is a container as the editor serves it to be shown.
  */
 export class Content {
     /**
@@ -338,6 +338,14 @@ export class Content {
              */
             this["abilities"] = {};
         }
+        if (!("traits" in $$source)) {
+            /**
+             * Traits is what the session holding the container open declares it is.
+             * @member
+             * @type {domain$0.ContainerTraits}
+             */
+            this["traits"] = (new domain$0.ContainerTraits());
+        }
 
         Object.assign(this, $$source);
     }
@@ -351,6 +359,7 @@ export class Content {
         const $$createField3_0 = $$createType5;
         const $$createField4_0 = $$createType6;
         const $$createField5_0 = $$createType7;
+        const $$createField6_0 = $$createType8;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("blocks" in $$parsedSource) {
             $$parsedSource["blocks"] = $$createField3_0($$parsedSource["blocks"]);
@@ -360,6 +369,9 @@ export class Content {
         }
         if ("abilities" in $$parsedSource) {
             $$parsedSource["abilities"] = $$createField5_0($$parsedSource["abilities"]);
+        }
+        if ("traits" in $$parsedSource) {
+            $$parsedSource["traits"] = $$createField6_0($$parsedSource["traits"]);
         }
         return new Content(/** @type {Partial<Content>} */($$parsedSource));
     }
@@ -415,7 +427,7 @@ export class Marks {
      * @returns {Marks}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType9;
+        const $$createField3_0 = $$createType10;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("blocks" in $$parsedSource) {
             $$parsedSource["blocks"] = $$createField3_0($$parsedSource["blocks"]);
@@ -458,8 +470,8 @@ export class Pasted {
      * @returns {Pasted}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType10;
-        const $$createField1_0 = $$createType11;
+        const $$createField0_0 = $$createType11;
+        const $$createField1_0 = $$createType12;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("result" in $$parsedSource) {
             $$parsedSource["result"] = $$createField0_0($$parsedSource["result"]);
@@ -480,14 +492,15 @@ const $$createType4 = $Create.Nullable($$createType3);
 const $$createType5 = $Create.Array($$createType0);
 const $$createType6 = domain$0.Tab.createFrom;
 const $$createType7 = $Create.Map($Create.Any, $Create.Any);
-const $$createType8 = domain$0.BlockMarks.createFrom;
-const $$createType9 = $Create.Array($$createType8);
-const $$createType10 = block$0.PasteResult.createFrom;
-var $$createType11 = /** @type {(...args: any[]) => any} */(function $$initCreateType11(...args) {
-    if ($$createType11 === $$initCreateType11) {
-        $$createType11 = $$createType13;
+const $$createType8 = domain$0.ContainerTraits.createFrom;
+const $$createType9 = domain$0.BlockMarks.createFrom;
+const $$createType10 = $Create.Array($$createType9);
+const $$createType11 = block$0.PasteResult.createFrom;
+var $$createType12 = /** @type {(...args: any[]) => any} */(function $$initCreateType12(...args) {
+    if ($$createType12 === $$initCreateType12) {
+        $$createType12 = $$createType14;
     }
-    return $$createType11(...args);
+    return $$createType12(...args);
 });
-const $$createType12 = Change.createFrom;
-const $$createType13 = $Create.Array($$createType12);
+const $$createType13 = Change.createFrom;
+const $$createType14 = $Create.Array($$createType13);

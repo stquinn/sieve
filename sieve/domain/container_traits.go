@@ -14,12 +14,16 @@ const (
 	AbilityDescribe   = "describe"
 )
 
-// ContainerTraits is what a container is, as far as a text service needs to
-// know. A container's traits are declared by the type of session holding it open
-// and do not change while it is open.
+// ContainerTraits is what a container is, as far as a text service and the page
+// showing it need to know. A container's traits are declared by the type of
+// session holding it open and do not change while it is open.
 type ContainerTraits struct {
-	HoldsText bool // it can hold blocks whose text can be read
-	ReadOnly  bool // nothing a client sends can change that text
+	HoldsText bool `json:"holdsText"` // it can hold blocks whose text can be read
+	ReadOnly  bool `json:"readOnly"`  // nothing a client sends can change that text
+	// ReloadOnContentChange is that the page's open view of the container is
+	// read again whenever the container's content changes: the page holds
+	// nothing of its own in it to lose.
+	ReloadOnContentChange bool `json:"reloadOnContentChange"`
 }
 
 // Ability is one thing that can be done with a container's text, and what doing

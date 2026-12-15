@@ -1,19 +1,16 @@
 package editor
 
 import (
-	"errors"
 	"fmt"
 	"maps"
+	"strconv"
 
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/store"
 )
 
-// ErrNotHeld is a container a person holds no tab of: the editor serves only
-// what a tab shows.
-var ErrNotHeld = errors.New("no tab holds this container open")
-
-// Content is a held container as the editor serves it to be shown.
+// Content is a container as the editor serves it to be shown.
 type Content struct {
 	// Container is the container itself: uuid, kind, name and its .meta, the
 	// version included. It is nil for a node that is no container.
@@ -31,23 +28,25 @@ type Content struct {
 	// Abilities is what can be done with the container: inspection's and the
 	// AI's, merged.
 	Abilities map[string]bool `json:"abilities"`
+	// Traits is what the session holding the container open declares it is.
+	Traits domain.ContainerTraits `json:"traits"`
 }
 
-// Load is container uuid as a person's tab holds it open, read and holding
-// nothing more. A uuid no tab holds (ErrNotHeld), and one that names no
-// container or node, are refused.
+// Load is container uuid as the editor holds it, whether or not a tab holds
+// it: read through the session open on it, or through one opened for the read
+// alone and ended once read, so that a read leaves no session and no hold
+// behind. A uuid that names no container or node is refused.
 func (es *EditorService) Load(uuid string) (Content, error) {
-	es.mu.RLock()
-	h := es.sessions[uuid]
-	es.mu.RUnlock()
-	if h == nil || !h.person {
-		return Content{}, fmt.Errorf("load %s: %w", uuid, ErrNotHeld)
+	h, _, err := es.hold(uuid, false)
+	if err != nil {
+		return Content{}, fmt.Errorf("load %s: %w", uuid, err)
 	}
+	defer es.release(h, false)
 	container, err := h.s.container(es, uuid)
 	if err != nil {
 		return Content{}, fmt.Errorf("load %s: %w", uuid, err)
 	}
-	content := Content{Mode: "wysiwyg", Container: container}
+	content := Content{Mode: "wysiwyg", Container: container, Traits: h.s.traits()}
 	if es.state != nil {
 		content.Tab, _ = es.state.LoadSession().Tab(uuid)
 	}
@@ -65,6 +64,38 @@ func (es *EditorService) Load(uuid string) (Content, error) {
 	}
 	content.Abilities = es.abilities(uuid)
 	return content, nil
+}
+
+// Restore makes version of document uuid its content again, written through
+// DocumentService.ReplaceWithVersion, and returns the document as Load serves
+// it. The session open on the document adopts what
+// was restored, its unsaved edits dropped, and no save of the session runs
+// between the write and the adoption. Any container but a document is refused
+// (ErrNotDocument), and so is a version its history does not hold.
+func (es *EditorService) Restore(uuid string, version int) (Content, error) {
+	h, _, err := es.hold(uuid, false)
+	if err != nil {
+		return Content{}, fmt.Errorf("restore %s: %w", uuid, err)
+	}
+	defer es.release(h, false)
+	shadow, err := h.s.document()
+	if err != nil {
+		return Content{}, fmt.Errorf("restore %s: %w", uuid, err)
+	}
+	err = shadow.WithFlushLock(func() error {
+		doc, err := es.documents.LoadByUUID(uuid)
+		if err != nil {
+			return err
+		}
+		if _, err := es.documents.ReplaceWithVersion(doc, store.VersionRef{ID: strconv.Itoa(version)}); err != nil {
+			return err
+		}
+		return h.s.reload(es)
+	})
+	if err != nil {
+		return Content{}, fmt.Errorf("restore %s to version %d: %w", uuid, version, err)
+	}
+	return es.Load(uuid)
 }
 
 // abilities is what can be done with uuid while it is open: with its text, and

@@ -73,6 +73,10 @@ func (e *editorAsked) Load(uuid string) (editor.Content, error) {
 	return editor.Content{}, e.called("load " + uuid)
 }
 
+func (e *editorAsked) Restore(uuid string, version int) (editor.Content, error) {
+	return editor.Content{}, e.called(fmt.Sprint("restore ", uuid, " ", version))
+}
+
 func (e *editorAsked) ApplyOp(uuid string, op block.BlockOp) (editor.Changes, error) {
 	return nil, e.called("op " + uuid + " " + op.Type)
 }
@@ -329,6 +333,7 @@ func TestServices_BindExactlyTheirPortsAndDispatchToWhatThePortNamesNow(t *testi
 			{"MoveTab", []any{2, 0}, refused},
 			{"SetUserIntent", []any{"c1", "keep"}, refused},
 			{"Load", []any{"c1"}, refused},
+			{"Restore", []any{"c1", 3}, refused},
 			{"ApplyOp", []any{"c1", block.BlockOp{Type: "delete-block"}}, refused},
 			{"Extract", []any{"c1", "todo", []block.ContentEntry(nil), block.Action(""), "b1"}, refused},
 			{"PasteSlice", []any{"c1", block.Anchor{}, [][]block.ContentEntry{{}}}, refused},
@@ -359,7 +364,7 @@ func TestServices_BindExactlyTheirPortsAndDispatchToWhatThePortNamesNow(t *testi
 			{"RunCommand", []any{"x1", command.Invocation{Cmd: "btw"}}, refused},
 			{"CancelCommand", []any{"x1"}, nil},
 		}, []string{"new chat", "rename c1 Plans", "name now c1", "delete c1", "active", "open tab c1", "close tabs c1,c2", "move tab 2 0", "intent c1 keep",
-			"load c1", "op c1 delete-block", "extract c1 todo b1", "paste slice c1 1", "paste c1 0", "drop c1 1", "place c1 1", "detect c1 prose",
+			"load c1", "restore c1 3", "op c1 delete-block", "extract c1 todo b1", "paste slice c1 1", "paste c1 0", "drop c1 1", "place c1 1", "detect c1 prose",
 			"replace c1 b1", "replace batch c1 b1 1", "markdown c1 # x", "flush c1", "enter markdown c1", "enter wysiwyg c1", "export c1 html",
 			"focus c1", "presenting c1 true", "feature c1 find true", "retry c1 b1", "append exchange c1 0", "from transcript n1 p1",
 			"draft paste c1 1 true", "mentions auth", "resolve sieve://c1", "scroll c1 240", "ignore teh", "learn Sieve",

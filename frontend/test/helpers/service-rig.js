@@ -159,7 +159,8 @@ export class FakeEvents {
 /**
  * The editor's Content for `uuid`, as Load and EnterWysiwyg answer it.
  * @param {string} uuid
- * @param {{kind?: string, name?: string, meta?: Record<string, string>, mode?: string, body?: string, blocks?: Array<Record<string, any>>, tab?: Record<string, any>, abilities?: Record<string, boolean>}} [opts]
+ * Its traits are a document's unless `opts.traits` says otherwise.
+ * @param {{kind?: string, name?: string, meta?: Record<string, string>, mode?: string, body?: string, blocks?: Array<Record<string, any>>, tab?: Record<string, any>, abilities?: Record<string, boolean>, traits?: Record<string, boolean>}} [opts]
  */
 export function content(uuid, opts = {}) {
   return {
@@ -169,6 +170,7 @@ export function content(uuid, opts = {}) {
     blocks: opts.blocks || [],
     tab: Object.assign({ id: uuid, scroll: 0, active: true, mode: opts.mode || 'wysiwyg' }, opts.tab || {}),
     abilities: opts.abilities || {},
+    traits: Object.assign({ holdsText: true, readOnly: false, reloadOnContentChange: false }, opts.traits || {}),
   }
 }
 
@@ -177,7 +179,7 @@ export function content(uuid, opts = {}) {
  * bound editor's, session's, prompts', library's, notebooks' and desktop's, as
  * their generated bindings name them, and the desktop app's events (a
  * FakeEvents). The editor's tab verbs answer a tab of the id asked, in wysiwyg;
- * its Load and EnterWysiwyg an empty container; every call that changes blocks
+ * its Load, Restore and EnterWysiwyg an empty container; every call that changes blocks
  * no change.
  */
 export function fakeServices() {
@@ -193,6 +195,7 @@ export function fakeServices() {
       MoveTab: vi.fn((/** @type {number} */ _from, /** @type {number} */ _to) => Promise.resolve()),
       SetUserIntent: vi.fn((/** @type {string} */ uuid, /** @type {string} */ _intent) => Promise.resolve({ uuid })),
       Load: vi.fn((/** @type {string} */ uuid) => Promise.resolve(content(uuid))),
+      Restore: vi.fn((/** @type {string} */ uuid, /** @type {number} */ _version) => Promise.resolve(content(uuid))),
       ApplyOp: vi.fn((/** @type {string} */ _uuid, /** @type {any} */ _op) => Promise.resolve([])),
       Extract: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ _kind, /** @type {any[]} */ _entries, /** @type {string} */ _action, /** @type {string} */ _source) => Promise.resolve([])),
       PasteSlice: vi.fn((/** @type {string} */ _uuid, /** @type {any} */ _anchor, /** @type {any[][]} */ _slice) => Promise.resolve([])),

@@ -1524,20 +1524,15 @@ func (es *EditorService) notifyChatAnswered(uuid string) {
 	}
 }
 
-// Refresh is "this container changed behind its open session": the session adopts
-// what the container's owner now holds. Used after an OUT-OF-BAND change such as a
-// version restore, a notebook's own service saving it, or a node's owner
-// changing it.
+// Refresh is container uuid having changed behind its open session, written by
+// the service that owns it: the session adopts what that service now holds, so
+// that what it serves and what it later saves are not stale (session.reload): a
+// document's reparses its stored body, a chat's adopts nothing, a notebook's
+// adopts the stored notebook, and a node is resolved again, its block told as a
+// change no page call made (BlockChanged), since a node is no stored container
+// and nothing else announces it; one that no longer resolves ends its session.
 //
-// A document's shadow is reparsed from disk through the codec (so marker ids
-// survive — the frontend can't recover them); without this the stale shadow is
-// both served to the editor AND overwrites the restored file on the next flush.
-// The client is not told: whoever wrote decides how it reloads. A notebook's
-// session adopts the stored notebook and tells the client what changed. A node
-// is resolved again and its attrs pushed to the client as a block attr update;
-// one that no longer resolves closes its session.
-//
-// No-op when nothing is open. It does NOT flush — the owner is already
+// Nothing open is a no-op. It writes nothing: the owner is already
 // authoritative.
 func (es *EditorService) Refresh(uuid string) error {
 	s := es.sessionFor(uuid)

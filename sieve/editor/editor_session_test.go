@@ -608,6 +608,59 @@ func TestEditorService_OpensWhatAUuidNames(t *testing.T) {
 	}
 }
 
+// Load reads what a uuid names whether or not anyone holds it open, with the traits of the session
+// it opens as, and a read of one nobody holds leaves no session behind; a read of one a tab holds
+// leaves the tab's hold as it was. A uuid naming nothing is refused, opening nothing.
+func TestEditorService_LoadsWhatAUuidNamesWithoutAHold(t *testing.T) {
+	es, nodes, ideas := newNodeEditor(t)
+	buffer, err := es.documents.Save(newBuffer(t, es.documents))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, err := es.chats.New(domain.ChatKind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name      string
+		uuid      string
+		container bool
+		reloads   bool
+	}{
+		{"a document", buffer.UUID(), true, false},
+		{"a chat", chat.UUID(), true, false},
+		{"a notebook", ideas, true, true},
+		{"a node", nodes.uuid, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, held := range []bool{false, true} {
+				if held {
+					if err := es.Open(tc.uuid); err != nil {
+						t.Fatalf("Open: %v", err)
+					}
+				}
+				content, err := es.Load(tc.uuid)
+				if err != nil {
+					t.Fatalf("Load (held %t): %v", held, err)
+				}
+				if got := content.Container != nil && content.Container.UUID() == tc.uuid; got != tc.container {
+					t.Errorf("Load (held %t) served the container %v, want one: %t", held, content.Container, tc.container)
+				}
+				if content.Traits.ReloadOnContentChange != tc.reloads {
+					t.Errorf("Load (held %t) traits = %+v, want reloading on a content change: %t", held, content.Traits, tc.reloads)
+				}
+				if open := es.sessionFor(tc.uuid) != nil; open != held || es.held(tc.uuid) != held {
+					t.Errorf("after Load (held %t): a session open %t, held %t", held, open, es.held(tc.uuid))
+				}
+			}
+		})
+	}
+	const nothing = "019a0000-0000-7000-8000-00000000dead"
+	if _, err := es.Load(nothing); err == nil || es.sessionFor(nothing) != nil {
+		t.Errorf("Load of a uuid naming nothing = %v, session %v", err, es.sessionFor(nothing))
+	}
+}
+
 func TestNodeSession_OpensTheNodesOneBlockAndClosesWhenItNoLongerResolves(t *testing.T) {
 	es, nodes, _ := newNodeEditor(t)
 	heard := hearJobs(es, nodes.uuid, &heardBlocks{})
@@ -1187,7 +1240,7 @@ func TestSessions_StateTheirTraits(t *testing.T) {
 	reg := newTestRegistry()
 	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
 	readOnly := func(holds bool) domain.ContainerTraits {
-		return domain.ContainerTraits{HoldsText: holds, ReadOnly: true}
+		return domain.ContainerTraits{HoldsText: holds, ReadOnly: true, ReloadOnContentChange: true}
 	}
 	for _, tc := range []struct {
 		name    string
@@ -1195,7 +1248,7 @@ func TestSessions_StateTheirTraits(t *testing.T) {
 		want    domain.ContainerTraits
 	}{
 		{"a document", documentSession{}, domain.ContainerTraits{HoldsText: true}},
-		{"a chat", chatSession{}, readOnly(true)},
+		{"a chat", chatSession{}, domain.ContainerTraits{HoldsText: true, ReadOnly: true}},
 		{"a block of a text-bearing kind", &nodeSession{blk: domain.SieveBlock{Kind: block.KindProse}, registry: reg}, readOnly(true)},
 		{"a block of a parent kind", &nodeSession{blk: domain.SieveBlock{Kind: block.KindAIBlock}, registry: reg}, readOnly(true)},
 		{"a block of any other kind", &nodeSession{blk: domain.SieveBlock{Kind: "no-such-kind"}, registry: reg}, readOnly(false)},

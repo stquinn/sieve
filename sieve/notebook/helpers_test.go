@@ -179,18 +179,29 @@ func chatsOver(t testing.TB, st *filestore.FileStore) *services.ChatService {
 	return chats
 }
 
-// refreshes records every uuid the change listener is told of.
+// refreshes records every uuid the change listener is told of and, when it is the service's events
+// too, the order of both: "refresh", and each change told.
 type refreshes struct {
 	mu    sync.Mutex
 	uuids []string
+	told  []string
 }
 
 func (r *refreshes) Refresh(uuid string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.uuids = append(r.uuids, uuid)
+	r.told = append(r.told, "refresh")
 	return nil
 }
+
+func (r *refreshes) ContainerUpdated(_ string, change domain.ContainerChange, _ bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.told = append(r.told, string(change))
+}
+
+func (r *refreshes) ContainerDeleted(string, domain.ContainerKind) {}
 
 // take is every uuid told since it was last asked.
 func (r *refreshes) take() []string {
@@ -222,7 +233,7 @@ type heardWrites struct {
 func (h *heardWrites) ContainerDeleted(string, domain.ContainerKind) {}
 
 func (h *heardWrites) ContainerUpdated(uuid string, change domain.ContainerChange, _ bool) {
-	if change == domain.ChangeState {
+	if change == domain.ChangeState || change == domain.ChangeContent {
 		return
 	}
 	line := ""

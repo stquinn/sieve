@@ -39,9 +39,11 @@ const (
 type ContainerChange string
 
 const (
-	// ChangeContent is an edit to the content a session holds of the container
-	// changing whether a save is owed it: one comes to be owed, or the edits are
-	// taken back to what is stored.
+	// ChangeContent is the container's content having changed. For a container
+	// the page edits, it is an edit changing whether a save is owed it: one comes
+	// to be owed, or the edits are taken back to what is stored. For one the page
+	// only shows, it is its content being written, told before the ChangeState of
+	// that write.
 	ChangeContent ContainerChange = "content"
 	// ChangeState is the container's saved state: its content was written, or a
 	// save it was owed found nothing to write.

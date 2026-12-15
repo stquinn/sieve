@@ -10,6 +10,8 @@
  * @typedef {object} ActionTabs
  * @property {(uuid: string) => Promise<unknown>} closeIfOpen closes the
  *   container's tab when one is open, and resolves once the strip has settled
+ * @property {(uuid: string, version: number) => Promise<unknown>} restore makes
+ *   a stored version of the document its content again and shows it as loaded
  */
 
 /**
@@ -21,14 +23,16 @@
  *    to the form's `name` field.
  *  - `form[data-action="delete"][data-uuid]`, submitted: the container's tab is
  *    closed when one is open, and then the container is deleted.
+ *  - `form[data-action="restore"][data-uuid][data-version]`, submitted: the
+ *    document's stored version `data-version` is made its content again.
  *  - `[data-action="name-now"][data-uuid]`, clicked: the container is named now.
  *    `data-name`, when given, is what it is called, and `data-failure` what is
  *    said of a refusal that gives no words.
  *
  * A submitted form closes the dialog it sits in. What came of naming is shown
  * in the `[data-action-status]` element beside the clicked one when there is
- * one, and said in the status bar (`sieve:status-message`) otherwise; a rename
- * or a delete that fails is said in the status bar.
+ * one, and said in the status bar (`sieve:status-message`) otherwise; a rename,
+ * a delete or a restore that fails is said in the status bar.
  *
  * It listens on its root by delegation. A click is heard in the capture phase,
  * so an element that stops its own click from propagating, as a context menu's
@@ -38,6 +42,10 @@ export class ContainerActions {
   static RENAME = 'rename'
   static DELETE = 'delete'
   static NAME_NOW = 'name-now'
+  static RESTORE = 'restore'
+
+  /** The actions a submitted form declares. */
+  static #SUBMITTED = Object.freeze([ContainerActions.RENAME, ContainerActions.DELETE, ContainerActions.RESTORE])
 
   /** @type {EventTarget} */ #root
   /** @type {ActionEditor} */ #editor
@@ -76,12 +84,14 @@ export class ContainerActions {
     const form = /** @type {HTMLFormElement|null} */ (e.target instanceof Element ? e.target.closest('form[data-action]') : null)
     const uuid = form?.dataset.uuid
     const action = form?.dataset.action
-    if (!form || !uuid || (action !== ContainerActions.RENAME && action !== ContainerActions.DELETE)) return
+    if (!form || !uuid || !ContainerActions.#SUBMITTED.includes(action || '')) return
     e.preventDefault()
     form.closest('dialog')?.close()
     if (action === ContainerActions.RENAME) {
       const field = /** @type {HTMLInputElement|null} */ (form.elements.namedItem('name'))
       this.#editor.Rename(uuid, field ? field.value : '').catch((err) => this.#say(this.#words(err), true))
+    } else if (action === ContainerActions.RESTORE) {
+      this.#tabs.restore(uuid, Number(form.dataset.version)).catch((err) => this.#say(this.#words(err), true))
     } else {
       this.#delete(uuid)
     }

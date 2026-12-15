@@ -115,7 +115,7 @@ func TestNotebookService_TellsEachWrite(t *testing.T) {
 			}
 		}, []string{"meta"}},
 		{"a page synced in", update(func(nb *domain.Notebook) { nb.Rebuild([]domain.SieveBlock{notebookPage("fixed")}) }),
-			[]string{"state", "meta"}},
+			[]string{"content", "state", "meta"}},
 		{"its facts alone", update(func(nb *domain.Notebook) { nb.SetSyncedSeq(5) }), []string{"meta"}},
 		{"updated unchanged", update(func(*domain.Notebook) {}), nil},
 		{"renamed", func(t *testing.T, notebooks *notebookService, uuid string) {
@@ -283,7 +283,8 @@ func TestNotebookService_RefusesWhatItDoesNotOwn(t *testing.T) {
 // beside the notebook stay as they were, and the facts and keys it was not asked
 // to change are kept; a Save of a notebook loaded before it keeps what it wrote
 // while laying the facts it set over. The listener hears each Save and each
-// .meta verb, and a .meta verb that fails tells it nothing.
+// .meta verb, before the events are told of the write, and a .meta verb that fails tells it
+// nothing.
 func TestNotebookService_MetaVerbsWriteTheMetaAloneAndSaveKeepsIt(t *testing.T) {
 	notebooks, st := newTestNotebooks(t)
 	heard := &refreshes{}
@@ -292,9 +293,13 @@ func TestNotebookService_MetaVerbsWriteTheMetaAloneAndSaveKeepsIt(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	notebooks.SetEvents(heard)
 	nb.SetSyncedSeq(1)
 	if nb, err = notebooks.save(nb); err != nil {
 		t.Fatal(err)
+	}
+	if len(heard.told) == 0 || heard.told[0] != "refresh" {
+		t.Errorf("a Save told %v, want the listener first", heard.told)
 	}
 	if _, err := notebooks.saveAsset(nb, "strokes.jsonl", []byte("{}\n")); err != nil {
 		t.Fatal(err)

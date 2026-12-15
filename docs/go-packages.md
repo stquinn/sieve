@@ -107,8 +107,9 @@ beside `App.RevealAsset` and `App.ExportAsset`),
 decided by the name alone. `AssetRoutes` reads an asset written as the route the app serves it at
 (`/ui/assets/…`, legacy `/sieve/…`); `ResolveAssetReference` and the load-time migrators go through it.
 
-`ContainerTraits` is what a container is to a text service (`HoldsText`, `ReadOnly`), stated by the
-session type holding it open; an `Ability` (`find`, `replace`, `spell-check`) names what it needs of
+`ContainerTraits` is what a container is to a text service and to the page (`HoldsText`, `ReadOnly`,
+`ReloadOnContentChange`), stated by the session type holding it open and served in `editor.Content`;
+an `Ability` (`find`, `replace`, `spell-check`) names what it needs of
 those traits, and `ContainerTraits.Offers` decides it. `BlockMarks` is one feature's marks for one block.
 
 ### `sieve/services/` — persistence

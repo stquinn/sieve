@@ -62,9 +62,14 @@ type EditorPort interface {
 	SetUserIntent(uuid, intent string) (domain.Container, error)
 
 	// Load is container uuid as the page shows it: the container, the mode it
-	// is shown in, its body or blocks, its tab and what can be switched on for
-	// it. A container its tab does not hold open is refused (editor.ErrNotHeld).
+	// is shown in, its body or blocks, its tab, what can be switched on for it
+	// and its traits. It reads a container whether or not a tab holds it, and
+	// holds nothing; a uuid that names nothing is refused.
 	Load(uuid string) (editor.Content, error)
+	// Restore makes version of document uuid its content again and returns it
+	// as Load does, for the page to show as a load; edits not yet saved are
+	// dropped. Any container but a document is refused.
+	Restore(uuid string, version int) (editor.Content, error)
 	// ApplyOp applies one granular block op to the open container uuid and
 	// returns the changes it made, to fold into the page's model.
 	ApplyOp(uuid string, op block.BlockOp) (editor.Changes, error)

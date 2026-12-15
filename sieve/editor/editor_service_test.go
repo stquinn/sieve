@@ -781,44 +781,70 @@ func TestEditorService_ARefusedSaveAnnouncesNothing(t *testing.T) {
 	})
 }
 
-// Version restore writes the good document straight to disk (ReplaceWithVersion),
-// behind the open shadow's back. Without a from-disk reload, the stale shadow (a)
-// is served by /api/editor/load and (b) overwrites the restored file on the next
-// flush — corrupting it. Refresh must replace the shadow with the on-disk
-// content (codec-parsed, so marker ids survive), so neither happens.
-func TestEditorService_Refresh_replacesStaleShadowAndPreservesIDs(t *testing.T) {
-	reg := newTestRegistry()
-	ds, st := newTestDocumentService(t, reg)
-	es := newTestEditor(t, reg, ds, st, time.Hour)
+// Restore makes a version of a document its content again and serves it as Load does. The
+// session open on it adopts what was restored, through the codec so marker ids survive, and its
+// unsaved edits do not overwrite the restore on its next flush; restoring a document no tab
+// holds leaves no session behind. A version its history does not hold, and a container that is no
+// document, are refused.
+func TestEditorService_RestoreServesTheRestoredVersion(t *testing.T) {
+	for _, held := range []bool{true, false} {
+		t.Run(fmt.Sprintf("held %t", held), func(t *testing.T) {
+			reg := newTestRegistry()
+			ds, st := newTestDocumentService(t, reg)
+			es := newTestEditor(t, reg, ds, st, time.Hour)
+			t.Cleanup(es.Stop)
 
-	doc := newBuffer(t, ds)
-	doc.SetBody([]byte("<!--s:co-1-->\nalpha\n<!--/s:co-1-->"))
-	doc, _ = ds.Save(doc)
-	uuid := doc.UUID()
-	_ = es.Open(uuid)
+			doc := newBuffer(t, ds)
+			doc.SetBody([]byte("<!--s:co-1-->\nalpha\n<!--/s:co-1-->"))
+			doc, _ = ds.Save(doc)
+			uuid := doc.UUID()
+			doc.SetBody([]byte("<!--s:co-1-->\nbeta\n<!--/s:co-1-->"))
+			doc, _ = ds.Save(doc)
+			alpha := -1
+			for _, ref := range doc.Versions() {
+				if v, err := ds.RetrieveVersion(doc, ref); err == nil && strings.Contains(string(v.Body), "alpha") {
+					alpha, _ = strconv.Atoi(ref.ID)
+				}
+			}
+			if alpha < 0 {
+				t.Fatalf("no version holds alpha in %+v", doc.Versions())
+			}
+			if held {
+				if err := es.Open(uuid); err != nil {
+					t.Fatal(err)
+				}
+				_ = es.UpdateMarkdown(uuid, "<!--s:co-1-->\nMANGLED\n<!--/s:co-1-->")
+			}
 
-	// The live shadow diverges (an edit not yet on disk).
-	es.UpdateMarkdown(uuid, "<!--s:co-1-->\nMANGLED\n<!--/s:co-1-->")
+			content, err := es.Restore(uuid, alpha)
+			if err != nil {
+				t.Fatalf("Restore: %v", err)
+			}
+			if len(content.Blocks) != 1 || content.Blocks[0].ID != "co-1" || !strings.Contains(content.Body, "alpha") {
+				t.Fatalf("Restore served blocks %+v, body %q; want co-1 holding alpha", content.Blocks, content.Body)
+			}
+			if content.Container == nil || content.Container.Version() <= doc.Version() {
+				t.Errorf("Restore served the container %+v, want it stored after the restore", content.Container)
+			}
+			_ = es.Flush(uuid)
+			if stored, _ := ds.LoadByUUID(uuid); !strings.Contains(string(stored.Body()), "alpha") {
+				t.Errorf("the restore was overwritten: %q", stored.Body())
+			}
+			if open := es.sessionFor(uuid) != nil; open != held || es.held(uuid) != held {
+				t.Errorf("after Restore: a session open %t, held %t; want both %t", open, es.held(uuid), held)
+			}
 
-	// A restore writes the good version B straight to disk, around the shadow.
-	doc, _ = ds.LoadByUUID(uuid)
-	doc.SetBody([]byte("<!--s:co-1-->\nrestored\n<!--/s:co-1-->"))
-	_, _ = ds.Save(doc)
-
-	if err := es.Refresh(uuid); err != nil {
-		t.Fatalf("Refresh: %v", err)
-	}
-
-	// Shadow now reflects the restored disk — marker id co-1 preserved.
-	blocks, ok := es.FrontendBlocks(uuid)
-	if !ok || len(blocks) != 1 || blocks[0].ID != "co-1" {
-		t.Fatalf("reload must yield restored block id co-1; got ok=%v %#v", ok, blocks)
-	}
-	// And a flush must NOT clobber the restored disk with the stale shadow.
-	_ = es.Flush(uuid)
-	reloaded, _ := ds.LoadByUUID(uuid)
-	if !strings.Contains(string(reloaded.Body()), "restored") {
-		t.Fatalf("stale shadow overwrote the restore; disk=%q", reloaded.Body())
+			if _, err := es.Restore(uuid, alpha+99); err == nil {
+				t.Error("Restore of a version never written succeeded")
+			}
+			if stored, _ := ds.LoadByUUID(uuid); !strings.Contains(string(stored.Body()), "alpha") {
+				t.Errorf("a refused restore wrote %q", stored.Body())
+			}
+			chat := newChat(t, es.chats)
+			if _, err := es.Restore(chat.UUID(), 1); !errors.Is(err, ErrNotDocument) {
+				t.Errorf("Restore of a chat = %v, want ErrNotDocument", err)
+			}
+		})
 	}
 }
 
@@ -2853,7 +2879,7 @@ func TestEditorService_CloseTabsKeepsTheActiveTabOrFillsAnEmptySession(t *testin
 }
 
 // A tab is the hold: opening a tab holds what it shows, which then loads and refuses a second
-// person's Open, and closing the tab lets it go, after which it no longer loads. A prompt's tab
+// person's Open, and closing the tab lets it go, after which a load holds nothing. A prompt's tab
 // holds nothing.
 func TestEditorService_ATabHoldsWhatItShowsUntilItCloses(t *testing.T) {
 	es, held := newTabEditor(t)
@@ -2883,8 +2909,8 @@ func TestEditorService_ATabHoldsWhatItShowsUntilItCloses(t *testing.T) {
 	if es.held(uuid) {
 		t.Error("the document is still held with its tab closed")
 	}
-	if _, err := es.Load(uuid); !errors.Is(err, ErrNotHeld) {
-		t.Errorf("Load with the tab closed = %v, want ErrNotHeld", err)
+	if _, err := es.Load(uuid); err != nil || es.sessionFor(uuid) != nil {
+		t.Errorf("Load with the tab closed = %v, leaving a session %v", err, es.sessionFor(uuid))
 	}
 
 	if _, err := es.OpenTab("prompt:a"); err != nil || es.held("prompt:a") {

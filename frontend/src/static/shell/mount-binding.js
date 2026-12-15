@@ -34,6 +34,7 @@ export class MountBinding {
   /** @type {boolean} whether it shows a container the editor holds, else a prompt */ #container
   /** @type {import('../contract/container-update-listener.js').ContainerUpdateListener|null} */ #membership = null
   /** @type {ReturnType<typeof setTimeout>|null} */ #membershipTimer = null
+  /** @type {Readonly<import('../container/document-service.js').ContainerTraits>|null} what the last load said the container is */ #traits = null
 
   /**
    * @param {string} uuid
@@ -88,13 +89,24 @@ export class MountBinding {
 
   /**
    * Loads what the mount shows. A container's load resets its model and is
-   * refused, rejecting, for one no tab holds; a prompt's reads its text. This
-   * answers what the host presents at open.
+   * refused, rejecting, for a uuid that names nothing; a prompt's reads its
+   * text. This answers what the host presents at open, and the traits it
+   * answers are the mount's from then on.
    * @returns {Promise<import('../container/document-service.js').Loaded>}
    */
   load() {
-    return this.#container ? this.#documents.load(this.#uuid) : this.#documents.loadPrompt(this.#uuid)
+    const loading = this.#container ? this.#documents.load(this.#uuid) : this.#documents.loadPrompt(this.#uuid)
+    return loading.then((loaded) => {
+      this.#traits = loaded.traits
+      return loaded
+    })
   }
+
+  /**
+   * What the container's last load said it is; null before one has answered.
+   * @returns {Readonly<import('../container/document-service.js').ContainerTraits>|null}
+   */
+  get traits() { return this.#traits }
 
   /**
    * The server's clean whole-container export — the "Copy as Markdown" text. Its

@@ -1190,19 +1190,20 @@ func TestChatTab_OpensAsAChatAndIsNeverABuffer(t *testing.T) {
 	}
 }
 
-// A chat's rename and delete dialogs ask in the chat's own words, and each form declares what it
-// does to the chat as data, which the page's ContainerActions does through the bound editor; neither
-// form posts anywhere nor carries script.
-func TestSidebarDialog_AChatsFormsDeclareTheirAction(t *testing.T) {
+// A chat's rename and delete dialogs ask in the chat's own words, and they and a document's restore
+// dialog declare what their form does to the container as data, which the page's ContainerActions
+// does through the bound editor; no form posts anywhere nor carries script.
+func TestContainerDialogs_FormsDeclareTheirAction(t *testing.T) {
 	srv, _ := newItemServer(t)
 	id := ident.New()
 	for _, tc := range []struct {
-		dialog, says, declares string
+		dialog, path, says, declares string
 	}{
-		{"delete", "Delete Chat", `data-action="delete" data-uuid="` + id + `"`},
-		{"rename", "Rename Chat", `data-action="rename" data-uuid="` + id + `"`},
+		{"delete", "/ui/views/sidebar/dialog/delete?type=chat&name=Doomed&id=" + id, "Delete Chat", `data-action="delete" data-uuid="` + id + `"`},
+		{"rename", "/ui/views/sidebar/dialog/rename?type=chat&name=Doomed&id=" + id, "Rename Chat", `data-action="rename" data-uuid="` + id + `"`},
+		{"restore", "/ui/views/meta/dialog/restore?uuid=" + id + "&version=3", "Restore Version", `data-action="restore" data-uuid="` + id + `" data-version="3"`},
 	} {
-		status, body := do(t, http.MethodGet, srv.URL+"/ui/views/sidebar/dialog/"+tc.dialog+"?type=chat&name=Doomed&id="+id, "", "")
+		status, body := do(t, http.MethodGet, srv.URL+tc.path, "", "")
 		form := body[strings.Index(body, "<form"):]
 		form = form[:strings.Index(form, ">")]
 		if status != http.StatusOK || !strings.Contains(body, tc.says) || !strings.Contains(form, tc.declares) ||

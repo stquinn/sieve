@@ -221,8 +221,9 @@ export function LearnWord(word) {
 
 /**
  * Load is container uuid as the page shows it: the container, the mode it
- * is shown in, its body or blocks, its tab and what can be switched on for
- * it. A container its tab does not hold open is refused (editor.ErrNotHeld).
+ * is shown in, its body or blocks, its tab, what can be switched on for it
+ * and its traits. It reads a container whether or not a tab holds it, and
+ * holds nothing; a uuid that names nothing is refused.
  * @param {string} uuid
  * @returns {$CancellablePromise<editor$0.Content>}
  */
@@ -389,6 +390,20 @@ export function ReplaceTextBatch(uuid, blockID, edits) {
 export function Resolve(uri) {
     return $Call.ByID(2888738736, uri).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType12($result);
+    }));
+}
+
+/**
+ * Restore makes version of document uuid its content again and returns it
+ * as Load does, for the page to show as a load; edits not yet saved are
+ * dropped. Any container but a document is refused.
+ * @param {string} uuid
+ * @param {number} version
+ * @returns {$CancellablePromise<editor$0.Content>}
+ */
+export function Restore(uuid, version) {
+    return $Call.ByID(3518050222, uuid, version).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType9($result);
     }));
 }
 

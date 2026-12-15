@@ -120,7 +120,7 @@ func (rig *inkRig) ContainerDeleted(uuid string, _ domain.ContainerKind) {
 }
 
 func (rig *inkRig) ContainerUpdated(uuid string, change domain.ContainerChange, _ bool) {
-	if change == domain.ChangeState {
+	if change == domain.ChangeState || change == domain.ChangeContent {
 		return
 	}
 	rig.mu.Lock()

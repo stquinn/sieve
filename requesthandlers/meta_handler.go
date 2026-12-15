@@ -1,7 +1,6 @@
 package requesthandlers
 
 import (
-	"encoding/json"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -29,7 +28,6 @@ type MetaHandler struct {
 func (h *MetaHandler) RegisterPaths(r chi.Router) {
 	r.Get("/ui/views/meta", h.handleMeta)
 	r.Get("/ui/views/meta/dialog/restore", h.handleRestorePrompt)
-	r.Post("/api/meta/restore", h.handleRestore)
 	r.Get("/ui/views/meta/dialog/delete-asset", h.handleDeleteAssetPrompt)
 	r.Delete("/api/document/{uuid}/asset/{key}", h.handleDeleteAsset)
 }
@@ -227,41 +225,6 @@ func (h *MetaHandler) handleRestorePrompt(w http.ResponseWriter, r *http.Request
 	if err := h.Tmpl.ExecuteTemplate(w, "restore.html", data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
-}
-
-func (h *MetaHandler) handleRestore(w http.ResponseWriter, r *http.Request) {
-	path := r.URL.Query().Get("uuid")
-	versionID := r.URL.Query().Get("version")
-	if path == "" || versionID == "" {
-		http.Error(w, "missing path or version", http.StatusBadRequest)
-		return
-	}
-
-	vref := store.VersionRef{ID: versionID}
-	doc, err := h.ServiceProvider.Documents.LoadByUUID(path)
-	if err != nil {
-		http.Error(w, "document not found", http.StatusNotFound)
-		return
-	}
-	doc, err = h.ServiceProvider.Documents.ReplaceWithVersion(doc, vref)
-	if err != nil {
-		http.Error(w, "restore failed", http.StatusInternalServerError)
-		return
-	}
-
-	// Reload the open shadow from the just-restored disk so the editor renders the
-	// restored BLOCKS (codec-parsed, marker ids intact) via the block-list path —
-	// NOT a frontend setContent re-parse, which can't read <!--s:ID--> markers and
-	// would re-mint ids, then persist that corruption on save-back. Send only the
-	// uuid; the frontend asks its document channel to load again (the fresh shadow).
-	_ = h.ServiceProvider.Editor.Refresh(doc.UUID())
-
-	trigger, _ := json.Marshal(map[string]interface{}{
-		"editor:restore": map[string]string{"uuid": doc.UUID()},
-	})
-	w.Header().Set("HX-Trigger", string(trigger))
-	w.WriteHeader(http.StatusOK)
-
 }
 
 func (h *MetaHandler) handleDeleteAssetPrompt(w http.ResponseWriter, r *http.Request) {

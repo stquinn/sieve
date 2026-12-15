@@ -63,6 +63,17 @@ import { CallChain } from './call-chain.js'
  * @property {number} scroll  the tab's saved offset
  * @property {number} version  the baseline a later `container-updated` is newer than; 0 when unversioned
  * @property {boolean} presenting  whether the tab was left in Presentation Mode
+ * @property {Readonly<ContainerTraits>} traits  what the session holding the container open declares it is
+ */
+
+/**
+ * What a container is, as the session holding it open declares it
+ * (`domain.ContainerTraits`).
+ * @typedef {object} ContainerTraits
+ * @property {boolean} holdsText  it can hold blocks whose text can be read
+ * @property {boolean} readOnly  nothing the page sends can change that text
+ * @property {boolean} reloadOnContentChange  its open view is loaded again
+ *   whenever its content changes: the page holds nothing of its own in it to lose
  */
 
 export class DocumentService {
@@ -75,6 +86,9 @@ export class DocumentService {
   /** What replaceText resolves: the edit was made, its anchor no longer names
    *  the text it was read against, or it could not be made. */
   static TextReplaceOutcome = Object.freeze({ OK: 'ok', STALE: 'stale', ERROR: 'error' })
+
+  /** A prompt's traits: its text is the person's to edit, and nothing reloads it. */
+  static #PROMPT_TRAITS = Object.freeze({ holdsText: true, readOnly: false, reloadOnContentChange: false })
 
   /** @type {DocumentServices} */ #services
   /** @type {import('./container-model-feed.js').ContainerModelFeed} */ #feed
@@ -95,23 +109,23 @@ export class DocumentService {
   }
 
   /**
-   * Loads a container its tab holds: its blocks reset its model, and what only
-   * the host acts on is answered. Rejects when Go refuses it, as a container no
-   * tab holds.
+   * Loads a container, whether or not a tab holds it: its blocks reset its
+   * model, and what only the host acts on is answered. Rejects when Go refuses
+   * it, as a uuid that names nothing.
    * @param {string} uuid @returns {Promise<Loaded>}
    */
   load(uuid) {
-    return this.#queue(uuid, () => this.#services.editor.Load(uuid)).then((content) => {
-      this.#reset(uuid, content)
-      const container = /** @type {any} */ (content.container)
-      return {
-        body: content.body || '',
-        meta: { mode: content.mode || 'wysiwyg' },
-        scroll: (content.tab && content.tab.scroll) || 0,
-        version: Number((container && container.meta && container.meta.version) || 0),
-        presenting: !!(content.tab && content.tab.presenting),
-      }
-    })
+    return this.#queue(uuid, () => this.#services.editor.Load(uuid)).then((content) => this.#loaded(uuid, content))
+  }
+
+  /**
+   * Makes the stored version `version` of document `uuid` its content again,
+   * edits not yet saved dropped. What Go restored resets the model as a load
+   * does, and is answered as load answers it. Rejects when Go refuses.
+   * @param {string} uuid @param {number} version @returns {Promise<Loaded>}
+   */
+  restore(uuid, version) {
+    return this.#queue(uuid, () => this.#services.editor.Restore(uuid, version)).then((content) => this.#loaded(uuid, content))
   }
 
   /**
@@ -119,7 +133,7 @@ export class DocumentService {
    * @param {string} id @returns {Promise<Loaded>}
    */
   loadPrompt(id) {
-    return this.promptText(id).then((body) => ({ body: body, meta: { mode: 'markdown' }, scroll: 0, version: 0, presenting: false }))
+    return this.promptText(id).then((body) => ({ body: body, meta: { mode: 'markdown' }, scroll: 0, version: 0, presenting: false, traits: DocumentService.#PROMPT_TRAITS }))
   }
 
   /** The addendum of the prompt `id`. @param {string} id @returns {Promise<string>} */
@@ -515,6 +529,27 @@ export class DocumentService {
     const model = this.#feed.get(uuid)
     if (!model) return
     for (const change of changes || []) model.applyChange(change)
+  }
+
+  /** Resets the container's model to the content Go served, and answers what
+   *  only the host acts on of it.
+   *  @param {string} uuid @param {any} content the editor's Content @returns {Loaded} */
+  #loaded(uuid, content) {
+    this.#reset(uuid, content)
+    const container = /** @type {any} */ (content.container)
+    const traits = content.traits || {}
+    return {
+      body: content.body || '',
+      meta: { mode: content.mode || 'wysiwyg' },
+      scroll: (content.tab && content.tab.scroll) || 0,
+      version: Number((container && container.meta && container.meta.version) || 0),
+      presenting: !!(content.tab && content.tab.presenting),
+      traits: Object.freeze({
+        holdsText: !!traits.holdsText,
+        readOnly: !!traits.readOnly,
+        reloadOnContentChange: !!traits.reloadOnContentChange,
+      }),
+    }
   }
 
   /** Resets the container's model to the content Go served.

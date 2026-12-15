@@ -2379,6 +2379,58 @@ describe('SieveWorkspace — what a job changed and what inspection found reach 
   })
 })
 
+describe('SieveWorkspace — a whole container changed from outside the page', () => {
+  /** A workspace with `doc-a` mounted, loaded holding p1 with `traits`, and Go's next answer holding p2. */
+  async function mounted(traits) {
+    const services = fakeServices()
+    const w = newWorkspace(undefined, services)
+    w.bootEditorLifecycle()
+    const tab = w.activateDocument('doc-a', {})
+    services.editor.Load.mockResolvedValueOnce(content('doc-a', { blocks: [{ id: 'p1', kind: 'prose', attrs: { content: 'one' } }], traits }))
+    await tab.mount.load()
+    const next = content('doc-a', { blocks: [{ id: 'p2', kind: 'prose', attrs: { content: 'two' } }], traits })
+    services.editor.Load.mockResolvedValue(next)
+    services.editor.Restore.mockResolvedValue(next)
+    services.editor.Load.mockClear()
+    return { services, w, tab }
+  }
+  const tell = (uuid, change) => document.dispatchEvent(new CustomEvent('sieve:container-updated', {
+    detail: { uuid, kind: 'digital-note', name: 'x', change, edited: false },
+  }))
+
+  it.each([
+    ['its content changed', true, 'doc-a', 'content', 1],
+    ['it was saved', true, 'doc-a', 'state', 0],
+    ['its .meta alone changed', true, 'doc-a', 'meta', 0],
+    ['another container changed', true, 'doc-b', 'content', 0],
+    ['its content changed, and its traits do not say to', false, 'doc-a', 'content', 0],
+  ])('a mount is loaded again, into its model as a load, by its traits alone: %s', async (_name, reloads, uuid, change, loads) => {
+    const { services, tab } = await mounted({ reloadOnContentChange: reloads })
+    tell(uuid, change)
+    await settle()
+    expect(services.editor.Load).toHaveBeenCalledTimes(loads)
+    expect(tab.mount.provider.getOrder()).toEqual(loads ? ['p2'] : ['p1'])
+  })
+
+  it('a restore is Go\'s restored content loaded into the model, and the lens showing it loads again', async () => {
+    const { services, w, tab } = await mounted({})
+    const reload = vi.spyOn(tab.editor, 'reload').mockResolvedValue(undefined)
+    await w.restore('doc-a', 3)
+    expect(services.editor.Restore).toHaveBeenCalledWith('doc-a', 3)
+    expect(tab.mount.provider.getOrder()).toEqual(['p2'])
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('a restore Go refuses rejects, leaving the model and the lens as they were', async () => {
+    const { services, w, tab } = await mounted({})
+    const reload = vi.spyOn(tab.editor, 'reload').mockResolvedValue(undefined)
+    services.editor.Restore.mockRejectedValueOnce(new Error('no such version'))
+    await expect(w.restore('doc-a', 99)).rejects.toThrow('no such version')
+    expect(tab.mount.provider.getOrder()).toEqual(['p1'])
+    expect(reload).not.toHaveBeenCalled()
+  })
+})
+
 describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bootEditorLifecycle)', () => {
   /**
    * A tab holding what the shell holds: a real MOUNT over the container's model,

@@ -425,6 +425,18 @@ export class SieveWorkspace {
     return this.#openTabIds().includes(uuid) ? this.close(uuid) : Promise.resolve()
   }
 
+  /**
+   * Makes the stored version `version` of document `uuid` its content again.
+   * What Go restored resets the container's model as a load, and the lens
+   * showing it, when one does, loads it again as a whole: a restore is a load,
+   * never a change, so it wipes the lens's undo history. Rejects when Go refuses.
+   * @param {string} uuid @param {number} version @returns {Promise<void>}
+   */
+  async restore(uuid, version) {
+    await this.#documentService.restore(uuid, version)
+    await this.getTab(uuid)?.editor?.reload()
+  }
+
   /** @returns {Promise<any>|void} */
   closeActiveTab() {
     if (this.#activeTab) return this.close(this.#activeTab.uuid)
@@ -635,6 +647,19 @@ export class SieveWorkspace {
     if (reveal && reveal.uuid === uuid && tab.editor) tab.editor.reveal(reveal.leaf, reveal.seek)
     this.#toolbar.show(tab.editor)
     return tab
+  }
+
+  /**
+   * Loads a mounted container again, into its model as a load, when `update`
+   * says its content changed (`content`) and its traits say its view is to be
+   * read again then. Any other frame leaves the editor alone.
+   * @param {Readonly<{uuid: string, change?: string}>} update
+   */
+  #reloadOnContentChange(update) {
+    if (update.change !== ContainerChange.CONTENT) return
+    const mount = this.getTab(update.uuid)?.mount
+    if (!mount?.traits?.reloadOnContentChange) return
+    mount.load().catch((err) => console.warn('[workspace] the container could not be loaded again', update.uuid, err))
   }
 
   /** Closes `tab`'s mount, the InkPagePort letting go of it first.
@@ -951,6 +976,7 @@ export class SieveWorkspace {
       if (!update?.uuid) return
       this.#feed.get(update.uuid)?.applyContainerUpdate(update)
       this.#tabLabels.rename(update.uuid, update.name)
+      this.#reloadOnContentChange(update)
     })
 
     // What a job changed of a block, and what inspection found, reach the model
@@ -985,14 +1011,6 @@ export class SieveWorkspace {
         }
       }
     }, true)
-
-    // A restore is a genuine whole-container LOAD: reload() reseeds the model —
-    // never a flat setContent re-parse, which re-mints ids.
-    document.body.addEventListener('editor:restore', (e) => {
-      const data = e.detail
-      if (!data || !data.uuid) return
-      this.activeEditor?.reload()
-    })
 
     // Suppress the native context menu inside ANY mounted lens (capture).
     document.addEventListener('contextmenu', (e) => {

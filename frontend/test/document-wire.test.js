@@ -47,22 +47,32 @@ describe('DocumentService construction', () => {
   })
 })
 
-describe('DocumentService.load — the host facts, and the container to the model', () => {
-  it('answers only what the HOST acts on, the version from the container\'s meta', async () => {
+describe('DocumentService.load and restore — the host facts, and the container to the model as a load', () => {
+  /** Each verb that serves a container whole: its name, the bound call it makes, and how it is asked. */
+  const LOADS = [
+    ['load', 'Load', ['doc-1'], (/** @type {any} */ ds) => ds.load('doc-1')],
+    ['restore', 'Restore', ['doc-1', 4], (/** @type {any} */ ds) => ds.restore('doc-1', 4)],
+  ]
+
+  it.each(LOADS)('%s answers only what the HOST acts on, the version from the container\'s meta', async (_verb, method, args, ask) => {
     const rig = documentRig()
-    rig.services.editor.Load.mockResolvedValueOnce(content('doc-1', {
+    rig.services.editor[method].mockResolvedValueOnce(content('doc-1', {
       body: 'B', mode: 'markdown', meta: { version: '7' }, tab: { scroll: 120, presenting: true }, blocks: SEED,
+      traits: { readOnly: true, reloadOnContentChange: true },
     }))
-    await expect(rig.documentService.load('doc-1')).resolves.toEqual({ body: 'B', meta: { mode: 'markdown' }, scroll: 120, version: 7, presenting: true })
-    expect(rig.services.editor.Load).toHaveBeenCalledWith('doc-1')
+    await expect(ask(rig.documentService)).resolves.toEqual({
+      body: 'B', meta: { mode: 'markdown' }, scroll: 120, version: 7, presenting: true,
+      traits: { holdsText: true, readOnly: true, reloadOnContentChange: true },
+    })
+    expect(rig.services.editor[method]).toHaveBeenCalledWith(...args)
   })
 
-  it('resets the model to the container served — its blocks, name, meta and abilities — before it answers', async () => {
+  it.each(LOADS)('%s resets the model to the container served — its blocks, name, meta and abilities — before it answers', async (_verb, method, _args, ask) => {
     const rig = documentRig({ blocks: [{ id: 'old', kind: 'code' }] })
-    rig.services.editor.Load.mockResolvedValueOnce(content('doc-1', {
+    rig.services.editor[method].mockResolvedValueOnce(content('doc-1', {
       name: 'Kitchen', meta: { version: '3' }, blocks: SEED, abilities: { find: true },
     }))
-    await rig.documentService.load('doc-1').then(() => {
+    await ask(rig.documentService).then(() => {
       expect(rig.model.getOrder()).toEqual(['p1', 'c1'])
       expect(rig.model.getName()).toBe('Kitchen')
       expect(rig.model.getMeta()).toEqual({ version: '3' })
@@ -70,17 +80,20 @@ describe('DocumentService.load — the host facts, and the container to the mode
     })
   })
 
-  it('rejects when Go refuses the container, and leaves the model as it was', async () => {
+  it.each(LOADS)('%s rejects when Go refuses the container, and leaves the model as it was', async (_verb, method, _args, ask) => {
     const rig = documentRig({ blocks: SEED })
-    rig.services.editor.Load.mockRejectedValueOnce(goError('not held'))
-    await expect(rig.documentService.load('doc-1')).rejects.toThrow('not held')
+    rig.services.editor[method].mockRejectedValueOnce(goError('refused'))
+    await expect(ask(rig.documentService)).rejects.toThrow('refused')
     expect(rig.model.getOrder()).toEqual(['p1', 'c1'])
   })
 
   it('loads a prompt as its addendum, shown as markdown', async () => {
     const rig = documentRig()
     rig.services.prompts.Addendum.mockResolvedValueOnce('be brief')
-    await expect(rig.documentService.loadPrompt('note-meta')).resolves.toEqual({ body: 'be brief', meta: { mode: 'markdown' }, scroll: 0, version: 0, presenting: false })
+    await expect(rig.documentService.loadPrompt('note-meta')).resolves.toEqual({
+      body: 'be brief', meta: { mode: 'markdown' }, scroll: 0, version: 0, presenting: false,
+      traits: { holdsText: true, readOnly: false, reloadOnContentChange: false },
+    })
     expect(rig.services.prompts.Addendum).toHaveBeenCalledWith('note-meta')
   })
 })
