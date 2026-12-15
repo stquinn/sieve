@@ -75,6 +75,9 @@ func (s *sessionAsked) TogglePanel(panel domain.Panel) error {
 func (s *sessionAsked) Resize(sizes domain.PanelSizes) error {
 	return s.called(fmt.Sprintf("resize %d", sizes.SidebarWidth))
 }
+func (s *sessionAsked) ShowSettingsPanel(tab string) error {
+	return s.called("settings panel " + tab)
+}
 
 // promptsAsked is a PromptsPort that records each call.
 type promptsAsked struct{ asked }
@@ -194,7 +197,8 @@ func TestServices_BindExactlyTheirPortsAndDispatchToWhatThePortNamesNow(t *testi
 		{"Session", &session.asked, []ask{
 			{"TogglePanel", []any{domain.PanelAskPanel}, refused},
 			{"Resize", []any{domain.PanelSizes{SidebarWidth: 321}}, refused},
-		}, []string{"toggle askpanel", "resize 321"}},
+			{"ShowSettingsPanel", []any{"ink"}, refused},
+		}, []string{"toggle askpanel", "resize 321", "settings panel ink"}},
 		{"Prompts", &prompts.asked, []ask{
 			{"RemoveAddendum", []any{"prompt:file"}, refused},
 		}, []string{"remove addendum prompt:file"}},

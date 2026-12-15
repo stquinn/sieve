@@ -49,6 +49,9 @@ type StateService interface {
 	// Resize gives the session's panels the sizes given (domain.Session.Resize), and saves the
 	// session.
 	Resize(sizes domain.PanelSizes) error
+	// ShowSettingsPanel records tab as the settings panel last shown, which the settings dialog
+	// opens on, and saves the session.
+	ShowSettingsPanel(tab string) error
 	// RenameTabs gives every session tab of id the display name name and saves
 	// the session when any tab's name changed. It reports whether any did.
 	RenameTabs(id, name string) (bool, error)
@@ -177,6 +180,11 @@ func (ss *stateService) TogglePanel(panel domain.Panel) error {
 
 func (ss *stateService) Resize(sizes domain.PanelSizes) error {
 	_, err := ss.UpdateSession(func(session *domain.Session) { session.Resize(sizes) })
+	return err
+}
+
+func (ss *stateService) ShowSettingsPanel(tab string) error {
+	_, err := ss.UpdateSession(func(session *domain.Session) { session.LastSettingsPanel = tab })
 	return err
 }
 

@@ -16,7 +16,7 @@
   </div>
 
   <!-- Content -->
-  <form id="settings-form" hx-post="/api/settings" hx-target="#settings-dialog-content" hx-on::after-request="if (event.detail.successful) document.getElementById('settings-dialog').close()" style="flex: 1; min-height: 0; background: var(--theme-bg); display: flex; flex-direction: column; overflow: hidden;">
+  <form id="settings-form" hx-post="/api/settings" hx-target="#settings-dialog-content" hx-on::after-request="if (event.detail.successful && event.detail.elt === this) document.getElementById('settings-dialog').close()" style="flex: 1; min-height: 0; background: var(--theme-bg); display: flex; flex-direction: column; overflow: hidden;">
     <!-- Scrollable content region; the footer below stays pinned to the dialog bottom -->
     <div class="settings-scroll" style="flex: 1; min-height: 0; overflow-y: auto; padding: 2rem;">
     <input type="hidden" name="last_settings_panel" id="last-settings-panel-input" value="{{.LastSettingsPanel}}">
@@ -578,7 +578,9 @@ function switchSettingsTab(el, tabName) {
   var hidden = document.getElementById('last-settings-panel-input');
   if (hidden) hidden.value = tabName;
   
-  fetch('/api/settings/panel?tab=' + encodeURIComponent(tabName), { method: 'POST' });
+  window.sieveWorkspace.session.ShowSettingsPanel(tabName).catch(function(err) {
+    console.error('[settings] could not remember the panel', err);
+  });
 }
 
 function addCustomParser() {

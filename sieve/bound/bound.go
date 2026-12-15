@@ -101,6 +101,9 @@ type SessionPort interface {
 	// Resize gives the panels the sizes given; a size of 0 leaves its panel as
 	// it is.
 	Resize(sizes domain.PanelSizes) error
+	// ShowSettingsPanel records tab as the settings panel last shown, which the
+	// settings dialog opens on.
+	ShowSettingsPanel(tab string) error
 }
 
 // PromptsPort is what the page may change of the prompts. ai.PromptService

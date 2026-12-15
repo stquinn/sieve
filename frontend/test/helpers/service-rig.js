@@ -129,6 +129,7 @@ export function fakeServices() {
     session: {
       TogglePanel: vi.fn((/** @type {string} */ _panel) => Promise.resolve()),
       Resize: vi.fn((/** @type {object} */ _sizes) => Promise.resolve()),
+      ShowSettingsPanel: vi.fn((/** @type {string} */ _tab) => Promise.resolve()),
     },
     prompts: {
       RemoveAddendum: vi.fn((/** @type {string} */ _id) => Promise.resolve()),

@@ -26,6 +26,16 @@ export function Resize(sizes) {
 }
 
 /**
+ * ShowSettingsPanel records tab as the settings panel last shown, which the
+ * settings dialog opens on.
+ * @param {string} tab
+ * @returns {$CancellablePromise<void>}
+ */
+export function ShowSettingsPanel(tab) {
+    return $Call.ByID(1209493377, tab);
+}
+
+/**
  * TogglePanel shows panel when the session hides it and hides it when it
  * shows it; a panel that is none of domain.Panel's changes nothing.
  * @param {domain$0.Panel} panel

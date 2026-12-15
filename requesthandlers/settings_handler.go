@@ -104,7 +104,6 @@ func (h *SettingsHandler) parseHeaders(raw string) map[string]string {
 func (h *SettingsHandler) RegisterPaths(r chi.Router) {
 	r.Get("/ui/views/settings", h.handleSettings)
 	r.Post("/api/settings", h.handleSettingsSave)
-	r.Post("/api/settings/panel", h.handleSettingsPanel)
 }
 
 func (h *SettingsHandler) handleSettings(w http.ResponseWriter, r *http.Request) {
@@ -410,18 +409,9 @@ func (h *SettingsHandler) containmentForm(r *http.Request, cli string) domain.Co
 	return domain.LoadContainmentProfile(adds)
 }
 
-func (h *SettingsHandler) handleSettingsPanel(w http.ResponseWriter, r *http.Request) {
-	if tab := r.URL.Query().Get("tab"); tab != "" {
-		h.rememberPanel(tab)
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
 // rememberPanel records tab as the settings panel last shown; a failure is logged.
 func (h *SettingsHandler) rememberPanel(tab string) {
-	if _, err := h.ServiceProvider.State.UpdateSession(func(session *domain.Session) {
-		session.LastSettingsPanel = tab
-	}); err != nil {
+	if err := h.ServiceProvider.State.ShowSettingsPanel(tab); err != nil {
 		logger.Error("settings: could not remember the panel", "panel", tab, "err", err)
 	}
 }

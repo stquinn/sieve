@@ -103,7 +103,6 @@ func TestRouteTable(t *testing.T) {
 		"POST /api/ink/key",
 		"POST /api/ink/notes/{uuid}/rename",
 		"POST /api/settings",
-		"POST /api/settings/panel",
 		"POST /mcp",
 	}
 	sort.Strings(want)
