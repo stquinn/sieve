@@ -177,19 +177,19 @@ export class SieveWorkspace {
     this.#feed = new ContainerModelFeed()
     this.#documentService = new DocumentService(services, this.#feed)
     this.#workspaceService = new WorkspaceService({ socketFactory: serviceOptions?.socketFactory })
-    this.#commandService = new CommandService(this.#workspaceService, {
+    this.#commandService = new CommandService(services, {
       commands: typeof window !== 'undefined' ? /** @type {any} */ (window).__sieveCommands || [] : [],
     })
-    this.#mentionService = new MentionService(this.#workspaceService)
+    this.#mentionService = new MentionService(services.editor)
     this.#inkConnections = new InkConnections(this.#documentService, this.#feed, this.#mentionService)
-    this.#draftPaste = new DraftPaste(this.#workspaceService)
+    this.#draftPaste = new DraftPaste(services.editor)
     this.#codeFormattingService = new CodeFormattingService([new PrettierFormatter()])
     // Constructed with its siblings, and before anything can open the socket
     // lazily: the server pushes the jobs snapshot the instant a socket connects,
     // and a tenant registering later would have that first frame dropped.
     this.#invalidationService = new InvalidationService(this.#workspaceService)
-    this.#inkPageDrawer = new InkPageDrawer(this.#workspaceService)
-    this.#spell = new SpellControl(this.#workspaceService,
+    this.#inkPageDrawer = new InkPageDrawer(this.#workspaceService, services.notebooks)
+    this.#spell = new SpellControl(services.editor,
       typeof window !== 'undefined' ? /** @type {any} */ (window).__sieveSpellcheckEnabled !== false : true)
     this.#macroCatalog = new MacroCatalog(this)
     this.#toolbar = new WorkspaceToolbar(typeof document !== 'undefined' ? document.getElementById('editor-toolbar') : null)
@@ -1201,14 +1201,16 @@ export class SieveWorkspace {
     }, 3000)
   }
 
-  /** Pulls a tab's scroll coordinate — a PULL, never a push — and persists it over
-   *  the workspace channel. Fire-and-forget: scroll is caret-class state.
+  /** Pulls a tab's scroll coordinate — a PULL, never a push — and persists it
+   *  through the bound editor. Fire-and-forget: scroll is caret-class state.
    *  @param {SieveTab} tab */
   #persistScroll(tab) {
     if (this.#scrollPersistTimer) { clearTimeout(this.#scrollPersistTimer); this.#scrollPersistTimer = null }
     const ctx = tab.editor ? tab.editor.getSelectionContext() : null
     if (!ctx || ctx.scroll == null) return
-    this.#workspaceService.persistScroll(tab.uuid, ctx.scroll)
+    if (!tab.uuid) return
+    this.#services.editor.SetScroll(tab.uuid, Math.round(ctx.scroll))
+      .catch((err) => console.warn('[workspace] scroll', tab.uuid, err))
   }
 
   /** @type {AskPanel|null} the permanent Ask-panel child (constructed once) */

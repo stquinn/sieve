@@ -24,28 +24,14 @@ export const WS_SUBPROTOCOL = 'sieve.v1'
 /** Frame type words the workspace channel (`/api/ws/workspace`) carries. */
 export const WorkspaceFrame = Object.freeze({
   // client → server
-  COMMAND: 'command',
-  COMMAND_CANCEL: 'command-cancel',
-  DRAFT_PASTE: 'draft-paste',
-  FEATURE_CONTROL: 'feature-control',
-  INK_PAGE_DRAWN: 'ink-page-drawn',
-  MENTION_QUERY: 'mention-query',
-  MENTION_RESOLVE: 'mention-resolve',
   PING: 'ping',
-  SESSION_SCROLL: 'session-scroll',
-  SPELL_IGNORE: 'spell-ignore',
-  SPELL_LEARN: 'spell-learn',
   // server → client
-  COMMAND_RESULT: 'command-result',
   CONTAINER_DELETED: 'container-deleted',
   CONTAINER_UPDATED: 'container-updated',
-  DRAFT_PASTED: 'draft-pasted',
   ERROR: 'error',
   INK_DRAW_PAGE: 'ink-draw-page',
   INVALIDATE: 'invalidate',
   JOBS_CHANGED: 'jobs-changed',
-  MENTION_RESOLVED: 'mention-resolved',
-  MENTION_RESULT: 'mention-result',
   PONG: 'pong',
   SESSION_UPDATED: 'session-updated',
 })
@@ -92,7 +78,7 @@ export const SessionPart = Object.freeze({
 /** Every session part, for the blanket resync a client runs when its workspace socket reconnects. */
 export const AllSessionParts = Object.freeze(Object.values(SessionPart))
 
-/** Text-service producers. A `feature-control` frame names one; a `text-marks` push carries the one that found them. */
+/** Text-service producers. The bound `SetWorkspaceFeature` switches one; a `text-marks` push carries the one that found them. */
 export const Feature = Object.freeze({
   SPELL_CHECK: 'spell-check',
   FIND: 'find',

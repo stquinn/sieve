@@ -35,89 +35,44 @@ afterEach(() => {
 })
 
 // openAddress is the WHOLE of what JS knows about a coordinate: hand it over,
-// get back a uuid, open that. The grammar is Go's (#75) and the round-trip is
-// the MentionService tenant's, so these drive the REAL service over a fake
-// socket — a stubbed resolver would prove nothing about the thing that broke.
+// get back a uuid, open that. The grammar is Go's (#75) and the lookup is the
+// MentionService's, so these drive the REAL service over the bound editor's
+// Resolve — a stubbed resolver would prove nothing about the thing that broke.
 describe('SieveWorkspace.openAddress — Go decides what a coordinate opens', () => {
-  class FakeWebSocket {
-    /** @type {any} */ onopen = null
-    /** @type {any} */ onmessage = null
-    /** @type {any} */ onclose = null
-    /** @type {any} */ onerror = null
-    readyState = 1
-    sent = []
-    constructor(url) {
-      this.url = url
-      setTimeout(() => { if (this.onopen) this.onopen() }, 0)
-    }
-    send(data) { this.sent.push(JSON.parse(data)) }
-    close() { if (this.onclose) this.onclose() }
-    receive(msg) { if (this.onmessage) this.onmessage({ data: JSON.stringify(msg) }) }
-  }
+  const UUID = '2f1c9a4e-0b7d-4a11-9c3e-6d5f8b2a1e00'
 
-  /** @returns {{ws: any, sockets: FakeWebSocket[], services: ReturnType<typeof fakeServices>}} */
-  function workspaceOnAFakeWire() {
-    /** @type {FakeWebSocket[]} */ const sockets = []
+  /** @returns {{ws: any, services: ReturnType<typeof fakeServices>}} */
+  function workspace() {
     const services = fakeServices()
-    const ws = new SieveWorkspace({
-      socketFactory: (url) => {
-        const s = new FakeWebSocket(url)
-        sockets.push(s)
-        return /** @type {any} */ (s)
-      },
-    }, /** @type {any} */ (services))
-    return { ws, sockets, services }
+    const ws = new SieveWorkspace({}, /** @type {any} */ (services))
+    return { ws, services }
   }
 
-  it('asks Go what the address opens and opens the uuid it answers with', async () => {
-    const { ws, sockets, services } = workspaceOnAFakeWire()
-    const opened = ws.openAddress('container:2f1c9a4e-0b7d-4a11-9c3e-6d5f8b2a1e00')
-    await new Promise((r) => setTimeout(r, 10))
-
-    const frame = sockets[0].sent[0]
-    expect(frame.type).toBe('mention-resolve')
-    expect(frame.uri).toBe('container:2f1c9a4e-0b7d-4a11-9c3e-6d5f8b2a1e00')
-
-    sockets[0].receive({
-      type: 'mention-resolved', correlationId: frame.correlationId,
-      uri: frame.uri, found: true, uuid: '2f1c9a4e-0b7d-4a11-9c3e-6d5f8b2a1e00', blockId: '',
-    })
-    await opened
-    expect(services.editor.OpenTab.mock.calls).toEqual([['2f1c9a4e-0b7d-4a11-9c3e-6d5f8b2a1e00']])
-  })
-
-  // The form the retired JS decode dropped on the floor: its `container:` guard
-  // returned early, so the click did nothing and said nothing.
-  it('opens the CONTAINER of a block address — the form JS could not have decoded', async () => {
-    const { ws, sockets, services } = workspaceOnAFakeWire()
-    const opened = ws.openAddress('block:2f1c9a4e-0b7d-4a11-9c3e-6d5f8b2a1e00/b7')
-    await new Promise((r) => setTimeout(r, 10))
-    const frame = sockets[0].sent[0]
-    sockets[0].receive({
-      type: 'mention-resolved', correlationId: frame.correlationId, uri: frame.uri,
-      found: true, uuid: '2f1c9a4e-0b7d-4a11-9c3e-6d5f8b2a1e00', blockId: 'b7',
-    })
-    await opened
-    expect(services.editor.OpenTab.mock.calls).toEqual([['2f1c9a4e-0b7d-4a11-9c3e-6d5f8b2a1e00']])
+  it.each([
+    ['a container address', 'sieve://' + UUID, ''],
+    // The form the retired JS decode dropped on the floor: its guard returned
+    // early, so the click did nothing and said nothing.
+    ['a block address, opening its container', 'sieve://' + UUID + '/b7', 'b7'],
+  ])('asks Go what %s opens and opens the uuid it answers with', async (_name, address, blockId) => {
+    const { ws, services } = workspace()
+    services.editor.Resolve.mockResolvedValueOnce({ URI: address, UUID, BlockID: blockId, Kind: 'note', Title: '' })
+    await ws.openAddress(address)
+    expect(services.editor.Resolve).toHaveBeenCalledWith(address)
+    expect(services.editor.OpenTab.mock.calls).toEqual([[UUID]])
   })
 
   it('opens nothing when Go says the address resolves to nothing', async () => {
-    const { ws, sockets, services } = workspaceOnAFakeWire()
-    const opened = ws.openAddress('container:gone')
-    await new Promise((r) => setTimeout(r, 10))
-    const frame = sockets[0].sent[0]
-    sockets[0].receive({
-      type: 'mention-resolved', correlationId: frame.correlationId, uri: frame.uri,
-      found: false, error: 'node: address resolves to nothing',
-    })
-    expect(await opened).toBe(false)
+    const { ws, services } = workspace()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    services.editor.Resolve.mockRejectedValueOnce(new Error('node: address resolves to nothing'))
+    expect(await ws.openAddress('sieve://gone')).toBe(false)
     expect(services.editor.OpenTab).not.toHaveBeenCalled()
   })
 
-  it('an empty address opens nothing and never reaches the wire', async () => {
-    const { ws, sockets } = workspaceOnAFakeWire()
+  it('an empty address opens nothing and never asks Go', async () => {
+    const { ws, services } = workspace()
     expect(await ws.openAddress('')).toBe(false)
-    expect(sockets.length).toBe(0)
+    expect(services.editor.Resolve).not.toHaveBeenCalled()
     expect(ajax).not.toHaveBeenCalled()
   })
 })

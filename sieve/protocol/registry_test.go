@@ -14,13 +14,9 @@ func TestRegistry_HoldsTheWholeVocabulary(t *testing.T) {
 		direction Direction
 		want      []string
 	}{
-		{ChannelWorkspace, Inbound, []string{
-			"ping", "command", "command-cancel", "mention-query", "mention-resolve",
-			"session-scroll", "spell-ignore", "spell-learn", "feature-control", "ink-page-drawn", "draft-paste",
-		}},
+		{ChannelWorkspace, Inbound, []string{"ping"}},
 		{ChannelWorkspace, Outbound, []string{
-			"pong", "error", "command-result", "mention-result", "mention-resolved",
-			"invalidate", "jobs-changed", "container-deleted", "container-updated", "session-updated", "ink-draw-page", "draft-pasted",
+			"pong", "error", "invalidate", "jobs-changed", "container-deleted", "container-updated", "session-updated", "ink-draw-page",
 		}},
 	}
 
@@ -87,7 +83,7 @@ func TestRegistry_UnknownFrameIsRefused(t *testing.T) {
 	}
 	// A wire's words are its own: a word registered on the workspace wire
 	// resolves on no other.
-	if _, ok := r.Frame(Channel("document"), TypeCommand); ok {
+	if _, ok := r.Frame(Channel("document"), TypePing); ok {
 		t.Error("a workspace frame resolved on a channel nothing registers")
 	}
 }
@@ -99,7 +95,7 @@ func TestRegistry_DuplicateRegistrationPanics(t *testing.T) {
 		}
 	}()
 	r := NewRegistry()
-	r.addFrame(ChannelWorkspace, Inbound, TypeCommand, CommandFrame{})
+	r.addFrame(ChannelWorkspace, Inbound, TypePing, PingFrame{})
 }
 
 func TestRegistry_DuplicateEndpointPanics(t *testing.T) {

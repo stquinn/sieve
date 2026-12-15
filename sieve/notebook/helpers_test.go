@@ -80,6 +80,7 @@ type syncWiring struct {
 	staging  *NoteStaging
 	jobs     *services.JobTracker
 	inv      Invalidator
+	events   InkEvents
 }
 
 // notebooksWired is the notebook service over st, syncing through w.
@@ -95,7 +96,7 @@ func notebooksWired(t testing.TB, st store.Store, w syncWiring) *notebookService
 		w.registry = newTestRegistry()
 	}
 	notebooks, err := NewNotebookService(st, Wiring{Format: block.NewNotebookCodec(), Registry: w.registry, Ink: w.tablets, Settings: w.state, Jobs: w.jobs,
-		Staging: w.staging, Invalidator: w.inv})
+		Staging: w.staging, Invalidator: w.inv, InkEvents: w.events})
 	if err != nil {
 		t.Fatalf("NewNotebookService: %v", err)
 	}

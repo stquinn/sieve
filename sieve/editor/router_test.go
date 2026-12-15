@@ -406,3 +406,63 @@ func TestRouter_FederatesDocumentsAndChats(t *testing.T) {
 		t.Errorf("Search found %v, want the note and the chat %v", found, want)
 	}
 }
+
+// The @ picker asks for durable things by name, with no limit, and is answered a list, never nil;
+// a blank query, or no Router, offers nothing and asks nothing.
+func TestEditorService_MentionsAsksTheRouterForDurableNames(t *testing.T) {
+	offer := domain.Candidate{URI: "sieve://" + testContainerUUID, Title: "Auth Design", Kind: "note"}
+	for _, tc := range []struct {
+		name     string
+		q        string
+		noRouter bool
+		want     int
+	}{
+		{name: "a name", q: "auth", want: 1},
+		{name: "a blank query", q: "  "},
+		{name: "no router", q: "auth", noRouter: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			es := NewEditorService(nil, nil, newTestRegistry(), 0)
+			source := &fakeSource{name: "notes", candidates: []domain.Candidate{offer}}
+			if !tc.noRouter {
+				es.SetRouter(NewRouter(source))
+			}
+
+			got := es.Mentions(tc.q)
+
+			if got == nil || len(got) != tc.want {
+				t.Fatalf("Mentions(%q) = %#v, want %d candidates and never nil", tc.q, got, tc.want)
+			}
+			if tc.want == 0 {
+				if len(source.searched) != 0 {
+					t.Errorf("the source was asked %+v", source.searched)
+				}
+				return
+			}
+			want := domain.SearchCriteria{Terms: "auth", Fields: domain.SearchFields{domain.SearchName}, DurableOnly: true}
+			if asked := source.searched[len(source.searched)-1]; asked.Terms != want.Terms || !asked.DurableOnly ||
+				len(asked.Fields) != 1 || asked.Fields[0] != domain.SearchName || asked.Limit != 0 {
+				t.Errorf("the source was asked %+v, want %+v", asked, want)
+			}
+		})
+	}
+}
+
+// Resolve answers where an address opens through the Router, and with no Router refuses.
+func TestEditorService_ResolveOpensThroughTheRouter(t *testing.T) {
+	uri := "sieve://" + testContainerUUID
+	es := NewEditorService(nil, nil, newTestRegistry(), 0)
+	if _, err := es.Resolve(uri); err == nil {
+		t.Error("Resolve with no Router answered no error")
+	}
+	es.SetRouter(NewRouter(&fakeSource{name: "notes", nodes: map[string]domain.NodeDescriptor{
+		uri: {URI: uri, ID: testContainerUUID, Kind: "note", Title: "Auth Design"},
+	}}))
+	target, err := es.Resolve(uri + "/" + testBlockUUID)
+	if err != nil || target.UUID != testContainerUUID || target.BlockID != testBlockUUID || target.Title != "Auth Design" {
+		t.Errorf("Resolve = %+v, %v; want the container to open and the block to reveal", target, err)
+	}
+	if _, err := es.Resolve("sieve://" + testMissingUUID); err == nil {
+		t.Error("an address resolving to nothing answered no error")
+	}
+}

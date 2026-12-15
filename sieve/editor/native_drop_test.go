@@ -245,9 +245,7 @@ func writeDropped(t *testing.T, name, body string) string {
 	return "file://" + path
 }
 
-// The paths of a drop come from the native drop bucket (Wails OnFileDrop), the
-// one drop mechanism on every platform. The page's own view of a drop is never
-// consulted.
+// fakeDropBucket is the native drop bucket (Wails OnFileDrop) holding paths.
 type fakeDropBucket struct{ paths []string }
 
 func (f *fakeDropBucket) TakeDrop(time.Duration) []string { return f.paths }
@@ -265,14 +263,14 @@ func dropPaths(uris ...string) []string {
 // atFront is the anchor that places a paste at the top of the document.
 var atFront = block.Anchor{AtFront: true}
 
-func TestPaste_ADropIsOneBlockPerFileInDragOrder(t *testing.T) {
+func TestDrop_ADropIsOneBlockPerFileInDragOrder(t *testing.T) {
 	es, uuid := newDropEditor(t, newTestRegistry())
 	es.SetPendingDrops(&fakeDropBucket{paths: dropPaths(
 		writeDropped(t, "first.yml", "openapi: 3.0.0"),
 		writeDropped(t, "second.pdf", "%PDF-1.4 second"),
 	)})
 
-	pasted := es.Paste(uuid, atFront, nil)
+	pasted := es.Drop(uuid, atFront, nil)
 	res := pasted.Result
 	if !res.IsBlock() {
 		t.Fatalf("a drop that created blocks must report the block outcome, got %q", res.Outcome)
@@ -306,15 +304,15 @@ func TestPaste_ADropIsOneBlockPerFileInDragOrder(t *testing.T) {
 // An anchor naming no block APPENDS, the same normalisation every other create
 // path makes, so a drop below the last block does not land at the top of the
 // document.
-func TestPaste_ADropWithNoAnchorAppends(t *testing.T) {
+func TestDrop_ADropWithNoAnchorAppends(t *testing.T) {
 	es, uuid := newDropEditor(t, newTestRegistry())
 	es.SetPendingDrops(&fakeDropBucket{paths: dropPaths(writeDropped(t, "first.yml", "openapi: 3.0.0"))})
-	if res := es.Paste(uuid, atFront, nil).Result; !res.IsBlock() {
+	if res := es.Drop(uuid, atFront, nil).Result; !res.IsBlock() {
 		t.Fatalf("setup drop failed: %q", res.Outcome)
 	}
 
 	es.SetPendingDrops(&fakeDropBucket{paths: dropPaths(writeDropped(t, "second.yml", "openapi: 3.1.0"))})
-	if res := es.Paste(uuid, block.Anchor{}, nil).Result; !res.IsBlock() {
+	if res := es.Drop(uuid, block.Anchor{}, nil).Result; !res.IsBlock() {
 		t.Fatalf("append drop failed: %q", res.Outcome)
 	}
 
@@ -328,14 +326,14 @@ func TestPaste_ADropWithNoAnchorAppends(t *testing.T) {
 }
 
 // One unreadable file among several does not cost the others their drop.
-func TestPaste_ADropSkipsUnreadableFiles(t *testing.T) {
+func TestDrop_ADropSkipsUnreadableFiles(t *testing.T) {
 	es, uuid := newDropEditor(t, newTestRegistry())
 	es.SetPendingDrops(&fakeDropBucket{paths: append(
 		[]string{filepath.Join(t.TempDir(), "gone.pdf")},
 		dropPaths(writeDropped(t, "here.yml", "openapi: 3.0.0"))...,
 	)})
 
-	if res := es.Paste(uuid, atFront, nil).Result; !res.IsBlock() {
+	if res := es.Drop(uuid, atFront, nil).Result; !res.IsBlock() {
 		t.Fatalf("the readable file must still land, got %q", res.Outcome)
 	}
 	blocks := es.shadowFor(uuid).SnapshotBlocks()
@@ -349,10 +347,10 @@ func TestPaste_ADropSkipsUnreadableFiles(t *testing.T) {
 
 // A drop of files none of which can be read does NOTHING — the outcome that
 // tells the frontend to leave the caret's empty paragraph where it is.
-func TestPaste_ADropOfNothingReadableIsNothing(t *testing.T) {
+func TestDrop_ADropOfNothingReadableIsNothing(t *testing.T) {
 	es, uuid := newDropEditor(t, newTestRegistry())
 	es.SetPendingDrops(&fakeDropBucket{paths: []string{filepath.Join(t.TempDir(), "gone.pdf")}})
-	if pasted := es.Paste(uuid, atFront, nil); pasted.Result.Outcome != block.OutcomeNothing || len(pasted.Changes) != 0 {
+	if pasted := es.Drop(uuid, atFront, nil); pasted.Result.Outcome != block.OutcomeNothing || len(pasted.Changes) != 0 {
 		t.Errorf("pasted %+v, want nothing", pasted)
 	}
 	if got := len(es.shadowFor(uuid).SnapshotBlocks()); got != 0 {
@@ -360,41 +358,89 @@ func TestPaste_ADropOfNothingReadableIsNothing(t *testing.T) {
 	}
 }
 
-// A paste into a document nobody has open is refused rather than panicking on a
+// A drop into a document nobody has open is refused rather than panicking on a
 // nil shadow.
-func TestPaste_ADropIntoAnUnopenedDocumentIsNothing(t *testing.T) {
+func TestDrop_ADropIntoAnUnopenedDocumentIsNothing(t *testing.T) {
 	es, _ := newDropEditor(t, newTestRegistry())
 	es.SetPendingDrops(&fakeDropBucket{paths: dropPaths(writeDropped(t, "a.yml", "x: 1"))})
-	if res := es.Paste("no-such-uuid", atFront, nil).Result; res.Outcome != block.OutcomeNothing {
+	if res := es.Drop("no-such-uuid", atFront, nil).Result; res.Outcome != block.OutcomeNothing {
 		t.Errorf("outcome = %q, want nothing", res.Outcome)
 	}
 }
 
-// Go picks what a paste pastes: a drop that has just landed wins over the
-// views the page sent, and with no drop waiting the views are pasted.
-func TestPaste_ADropWinsOverTheViews(t *testing.T) {
-	es, uuid := newDropEditor(t, newTestRegistry())
-	dropped := strings.TrimPrefix(writeDropped(t, "from-bucket.txt", "bucket\n"), "file://")
-	views := []block.ContentEntry{{MIMEType: "text/plain", Content: "```python\nprint('hello')\n```"}}
+// Go picks what a drop pastes: the files the native drop bucket holds, else the
+// local files the drop's own views name (a file: URI, or a bare absolute path
+// that is a regular file), else the views themselves, pasted as Paste pastes
+// them.
+func TestDrop_TakesTheBucketThenTheFilesItsViewsNameThenItsViews(t *testing.T) {
+	code := block.ContentEntry{MIMEType: "text/plain", Content: "```python\nprint('hello')\n```"}
+	cases := []struct {
+		name   string
+		bucket func(t *testing.T) []string
+		views  func(t *testing.T) []block.ContentEntry
+		want   string // the title of the one reference made; "" when the drop made none
+		kind   string // the kind of the one block made
+	}{
+		{
+			name:   "the bucket wins over the views",
+			bucket: func(t *testing.T) []string { return dropPaths(writeDropped(t, "from-bucket.txt", "bucket\n")) },
+			views: func(t *testing.T) []block.ContentEntry {
+				return []block.ContentEntry{{MIMEType: "text/plain", Content: strings.TrimPrefix(writeDropped(t, "from-views.txt", "views\n"), "file://")}}
+			},
+			want: "from-bucket.txt", kind: "reference",
+		},
+		{
+			name: "a bare path the views name is read",
+			views: func(t *testing.T) []block.ContentEntry {
+				return []block.ContentEntry{{MIMEType: "text/plain", Content: strings.TrimPrefix(writeDropped(t, "named.yml", "openapi: 3.0.0"), "file://") + "\n"}}
+			},
+			want: "named.yml", kind: "reference",
+		},
+		{
+			name: "a file: URI the views name is read",
+			views: func(t *testing.T) []block.ContentEntry {
+				return []block.ContentEntry{{MIMEType: "text/uri-list", Content: writeDropped(t, "listed.yml", "openapi: 3.0.0") + "\r\n"}}
+			},
+			want: "listed.yml", kind: "reference",
+		},
+		{
+			name:  "views naming no file are pasted",
+			views: func(*testing.T) []block.ContentEntry { return []block.ContentEntry{code} },
+			kind:  "code",
+		},
+		{
+			name: "a path naming no regular file is pasted as text",
+			views: func(t *testing.T) []block.ContentEntry {
+				return []block.ContentEntry{{MIMEType: "text/plain", Content: t.TempDir()}}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			es, uuid := newDropEditor(t, newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{})))
+			bucket := &fakeDropBucket{}
+			if tc.bucket != nil {
+				bucket.paths = tc.bucket(t)
+			}
+			es.SetPendingDrops(bucket)
 
-	es.SetPendingDrops(&fakeDropBucket{paths: []string{dropped}})
-	if res := es.Paste(uuid, atFront, views).Result; !res.IsBlock() {
-		t.Fatalf("want block, got %q", res.Outcome)
-	}
-	blocks := es.shadowFor(uuid).SnapshotBlocks()
-	if len(blocks) != 1 || refTitle(blocks[0].Attrs) != "from-bucket.txt" {
-		t.Fatalf("want ONE block, the bucket's, got %+v", blocks)
-	}
+			es.Drop(uuid, atFront, tc.views(t))
 
-	es.SetPendingDrops(&fakeDropBucket{})
-	es.Paste(uuid, block.Anchor{}, views)
-	refs := 0
-	for _, b := range es.shadowFor(uuid).SnapshotBlocks() {
-		if b.Kind == "reference" {
-			refs++
-		}
-	}
-	if refs != 1 {
-		t.Errorf("with no drop waiting a paste of views made %d references, want the one dropped", refs)
+			blocks := es.shadowFor(uuid).SnapshotBlocks()
+			if tc.kind == "" {
+				for _, b := range blocks {
+					if b.Kind == "reference" {
+						t.Errorf("a drop naming no file made a reference: %+v", b)
+					}
+				}
+				return
+			}
+			if len(blocks) != 1 || blocks[0].Kind != tc.kind {
+				t.Fatalf("blocks = %+v, want one %s", blocks, tc.kind)
+			}
+			if tc.want != "" && refTitle(blocks[0].Attrs) != tc.want {
+				t.Errorf("title = %q, want %q", refTitle(blocks[0].Attrs), tc.want)
+			}
+		})
 	}
 }

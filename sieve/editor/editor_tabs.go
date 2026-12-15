@@ -175,6 +175,12 @@ func (es *EditorService) SetPresenting(uuid string, presenting bool) {
 	es.updateTab(uuid, func(t *domain.Tab) { t.Presenting = presenting })
 }
 
+// SetScroll records on tab uuid's the scroll position offset, in its surface's
+// own pixels. A uuid with no tab changes nothing.
+func (es *EditorService) SetScroll(uuid string, offset int) {
+	es.updateTab(uuid, func(t *domain.Tab) { t.Scroll = offset })
+}
+
 // Focus records that the person is dwelling on container uuid: as the run's
 // focused container (SetFocusedDocument), and, when it is a document, as one
 // more focus in its own count (services.DocumentService.IncrementFocusCount).

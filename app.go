@@ -55,6 +55,9 @@ const (
 	// inkEvent is a change to the ink of a note a view holds open, carrying the
 	// notebook.InkEvent.
 	inkEvent = "notebook:ink"
+	// commandResultEvent is a step of a slash command after the one its call
+	// returned, carrying the editor.CommandResult.
+	commandResultEvent = "editor:command-result"
 )
 
 func init() {
@@ -64,6 +67,7 @@ func init() {
 	application.RegisterEvent[editor.BlockChanged](blockChangedEvent)
 	application.RegisterEvent[editor.Marks](marksEvent)
 	application.RegisterEvent[notebook.InkEvent](inkEvent)
+	application.RegisterEvent[editor.CommandResult](commandResultEvent)
 }
 
 // BlockChanged tells the page e (blockChangedEvent).
@@ -74,6 +78,9 @@ func (a *App) Marks(m editor.Marks) { a.emit(marksEvent, m) }
 
 // Ink tells the page e (inkEvent).
 func (a *App) Ink(e notebook.InkEvent) { a.emit(inkEvent, e) }
+
+// CommandResult tells the page r (commandResultEvent).
+func (a *App) CommandResult(r editor.CommandResult) { a.emit(commandResultEvent, r) }
 
 // emit tells the page the event name carrying data; before the application
 // is built it tells nothing.

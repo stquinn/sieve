@@ -1,6 +1,6 @@
 // @ts-check
 // command-badges.js — status-bar badge lifecycle for correlated command jobs:
-// one badge per correlationId (pending → holding → dismissed), and the badge IS
+// one badge per command id (pending → holding → dismissed), and the badge IS
 // the re-summon affordance.
 //
 // The pending state is KIND-AGNOSTIC: `block` starts as null and the popup shows
@@ -71,7 +71,7 @@ export class CommandBadges {
       popup: /** @type {CommandPopup|null} */ (null),
       block: /** @type {SieveBlock|null} */ (null),
     }
-    this.#entries.set(handle.correlationId, entry)
+    this.#entries.set(handle.id, entry)
     el.addEventListener('click', () => this.#toggle(entry))
     if (typeof handle.onResult === 'function') {
       handle.onResult((r) => this.#onResult(entry, r))
@@ -144,6 +144,6 @@ export class CommandBadges {
       entry.popup.destroy()
     }
     entry.el.remove()
-    this.#entries.delete(entry.handle.correlationId)
+    this.#entries.delete(entry.handle.id)
   }
 }

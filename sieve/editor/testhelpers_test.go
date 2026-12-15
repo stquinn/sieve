@@ -113,6 +113,8 @@ type fakeNotebooks struct {
 	mu       sync.Mutex
 	held     map[string]fakeNotebook
 	listener notebook.ContainerChangeListener
+	// released is each uuid whose view let go of the note it held, in order.
+	released []string
 }
 
 // fakeNotebook is a notebook a fakeNotebooks holds: its storable, its .meta and its page entries.
@@ -232,8 +234,19 @@ func (f *fakeNotebooks) Delete(uuid string) error {
 	return f.st.Delete(held.ms)
 }
 
-// ReleaseInk holds no ink views, so there is nothing to release.
-func (f *fakeNotebooks) ReleaseInk(string) {}
+// ReleaseInk records that the view of uuid let go of its note.
+func (f *fakeNotebooks) ReleaseInk(uuid string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.released = append(f.released, uuid)
+}
+
+// releases is each uuid whose view let go of its note, in order.
+func (f *fakeNotebooks) releases() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.released)
+}
 
 func (f *fakeNotebooks) SetChangeListener(l notebook.ContainerChangeListener) {
 	f.mu.Lock()

@@ -75,8 +75,8 @@ It is a LEAF: it imports nothing, pinned by `frontend/test/contract-purity.test.
 - `ProviderAdapter` / `BlockProviderAdapter` / `WholeContentAdapter` / `PromptAdapter` /
   `InkProviderAdapter` / `ChatProviderAdapter` are the wall: guards and settling over (model,
   `DocumentService`), computing nothing. `BlockProviderAdapter` maps the contract's paste kinds onto
-  the bound calls (`smart`, `native-drop`, `native-clipboard` → `Paste`; `place` → `Place`; `slice`
-  → `PasteSlice`). `ProviderAdapter` delivers every container's feed, and a kind's adapter decides
+  the bound calls (`smart`, `native-clipboard` → `Paste`; `native-drop` → `Drop`; `place` → `Place`;
+  `slice` → `PasteSlice`). `ProviderAdapter` delivers every container's feed, and a kind's adapter decides
   which of its events (a notebook's `notebook:ink`) become feed events. A prompt is no container:
   `PromptAdapter` reads and keeps its text through `prompts`. `InMemoryContainerProvider`'s `requestRetry` and
   `requestRetryHeld` do nothing: a draft runs no job.
@@ -571,13 +571,17 @@ lenses and the chat lens draw it in the toolbar.
   Down forward and past the newest an empty draft; emptiness and an edit are read from the
   container, not the surface.
 - `WorkspaceService` owns the WORKSPACE wire, `GET /api/ws/workspace` — one socket, many tenants.
-  Tenants claim inbound frame `type` words; unclaimed frames drop.
-- `CommandService`, a TENANT of it: slash-command dispatch, correlation-id ack routing,
-  cancellation.
-- `MentionService`, another tenant: the `@` picker's `mention-query` / `mention-result` typeahead.
-  It sends no limit: Go answers every durable thing whose name holds the query, ranked, and the
-  popover's list scrolls.
-- `DraftPaste`, another tenant: `draft-paste` / `draft-pasted`. A paste the draft's container cannot place (an image, or a clipboard the page cannot read) is built by Go into blocks, any bytes kept as assets of the container being asked; `AskPanel` places them in the draft at the caret through `ComposerMount.insert`.
+  The wire carries what Go pushes; the page speaks nothing on it but its heartbeat. Tenants claim
+  inbound frame `type` words; unclaimed frames drop.
+- `CommandService` (`shell/command-service.js`): slash-command dispatch and cancellation through
+  the bound editor's `RunCommand` and `CancelCommand`. The page gives each command its id; the call
+  answers the first step (PENDING, or a refusal, which rejects), and each later step arrives as the
+  `editor:command-result` event (`DesktopBridge.onCommandResult`) under that id. A step heard
+  before the call answers makes the call's answer stale.
+- `MentionService`: the `@` picker's typeahead and address lookup, through the bound editor's
+  `Mentions` and `Resolve`. It sends no limit: Go answers every durable thing whose name holds the
+  query, ranked, and the popover's list scrolls.
+- `DraftPaste`: the bound editor's `DraftPaste`. A paste the draft's container cannot place (an image, or a clipboard the page cannot read) is built by Go into blocks, any bytes kept as assets of the container being asked; `AskPanel` places them in the draft at the caret through `ComposerMount.insert`.
 - `InvalidationService`, the push tenant: claims `invalidate` / `jobs-changed` /
   `container-deleted` / `container-updated` and re-dispatches them as DOM
   events on `document`: a topic as `sieve:invalidate-{topic}`, a container frame as
@@ -634,8 +638,8 @@ lenses and the chat lens draw it in the toolbar.
   the `library` invalidate the page reloads whole. `shell/main.js` builds it.
 - `RunningJobs` (`shell/running-jobs.js`): waits for `window.__sieveActiveJobs` to reach 0, showing
   `#pending-close-overlay` while it does; the library switch and the window's close wait on it.
-- `SpellControl`, a SENDER, not a tenant: outbound-only `spell-ignore` / `spell-learn` verbs plus
-  the workspace-scoped `feature-control` toggle. It claims no inbound frame words.
+- `SpellControl` (`shell/spell-control.js`): the bound editor's `IgnoreWord` / `LearnWord` verbs
+  plus the `SetWorkspaceFeature` toggle. It claims no inbound frame words.
 
 ### The workspace toolbar
 

@@ -1,9 +1,9 @@
 // @ts-check
 // InkPageDrawer: the workspace channel's tenant that draws a Digital Note's page
 // when the server asks. It claims `ink-draw-page`, draws the page the frame
-// carries with InkRenderer, rasterises that SVG to a PNG and answers
-// `ink-page-drawn` under the request's correlation id: the PNG in base64, or why
-// there is none. It needs no tab open.
+// carries with InkRenderer, rasterises that SVG to a PNG and answers through the
+// bound notebooks' PageDrawn under the request's correlation id: the PNG in
+// base64, or why there is none. It needs no tab open.
 
 import { ContractViolation } from '../contract/sieve-block.js'
 import { WorkspaceFrame } from '../generated/protocol.js'
@@ -28,23 +28,33 @@ const DRAW_FRAMES = Object.freeze([WorkspaceFrame.INK_DRAW_PAGE])
  *   defaults to an ImageClipboard
  */
 
+/**
+ * What InkPageDrawer answers through: the bound notebooks' PageDrawn.
+ * @typedef {object} PageDrawnNotebooks
+ * @property {(request: string, drawing: {png?: string, error?: string}) => Promise<void>} PageDrawn
+ */
+
 export class InkPageDrawer {
-  /** @type {import('./workspace-service.js').WorkspaceService} */ #workspace
+  /** @type {PageDrawnNotebooks} */ #notebooks
   /** @type {InkRenderer} */ #renderer
   /** @type {NonNullable<InkPageDrawerOptions['rasteriser']>} */ #rasteriser
 
   /**
-   * @param {import('./workspace-service.js').WorkspaceService} workspace
+   * @param {import('./workspace-service.js').WorkspaceService} workspace the plane whose `ink-draw-page` it claims
+   * @param {PageDrawnNotebooks} notebooks the bound notebooks it answers through
    * @param {InkPageDrawerOptions} [options]
    */
-  constructor(workspace, options = {}) {
-    if (!workspace || typeof workspace.send !== 'function' || typeof workspace.registerTenant !== 'function') {
+  constructor(workspace, notebooks, options = {}) {
+    if (!workspace || typeof workspace.registerTenant !== 'function') {
       throw new ContractViolation('InkPageDrawer requires a WorkspaceService')
     }
-    this.#workspace = workspace
+    if (!notebooks || typeof notebooks.PageDrawn !== 'function') {
+      throw new ContractViolation('InkPageDrawer requires the bound notebooks')
+    }
+    this.#notebooks = notebooks
     this.#renderer = options.renderer || new InkRenderer()
     this.#rasteriser = options.rasteriser || new ImageClipboard()
-    this.#workspace.registerTenant(this)
+    workspace.registerTenant(this)
   }
 
   /** @returns {readonly string[]} */
@@ -116,9 +126,13 @@ export class InkPageDrawer {
     return Object.freeze({ x0: x0 - m, y0: y0 - m, x1: x1 + m, y1: y1 + m })
   }
 
-  /** @param {{correlationId: string, png?: string, error?: string}} answer */
-  #answer(answer) {
-    this.#workspace.send({ type: WorkspaceFrame.INK_PAGE_DRAWN, ...answer })
+  /**
+   * @param {{correlationId: string, png?: string, error?: string}} answer
+   * @returns {Promise<void>}
+   */
+  #answer({ correlationId, ...drawing }) {
+    return this.#notebooks.PageDrawn(correlationId, drawing)
+      .catch((err) => console.warn('[ink] page drawn', correlationId, err))
   }
 
   /** @param {Uint8Array} bytes @returns {string} */

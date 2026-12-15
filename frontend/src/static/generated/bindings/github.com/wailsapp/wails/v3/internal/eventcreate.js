@@ -20,17 +20,19 @@ function configure() {
     Object.freeze(Object.assign($Create.Events, {
         "app:files-dropped": $$createType0,
         "editor:block-changed": $$createType1,
-        "editor:marks": $$createType2,
-        "menu:command": $$createType3,
-        "notebook:ink": $$createType4,
+        "editor:command-result": $$createType2,
+        "editor:marks": $$createType3,
+        "menu:command": $$createType4,
+        "notebook:ink": $$createType5,
     }));
 }
 
 // Private type creation functions
 const $$createType0 = main$0.FileDrop.createFrom;
 const $$createType1 = editor$0.BlockChanged.createFrom;
-const $$createType2 = editor$0.Marks.createFrom;
-const $$createType3 = main$0.MenuCommand.createFrom;
-const $$createType4 = notebook$0.InkEvent.createFrom;
+const $$createType2 = editor$0.CommandResult.createFrom;
+const $$createType3 = editor$0.Marks.createFrom;
+const $$createType4 = main$0.MenuCommand.createFrom;
+const $$createType5 = notebook$0.InkEvent.createFrom;
 
 configure();

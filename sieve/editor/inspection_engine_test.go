@@ -205,6 +205,7 @@ func openInspectedDocs(t *testing.T, reg *block.Registry, spell *services.SpellS
 	}
 	es.SetInspectionEngine(engine)
 	es.SetFocusListener(engine)
+	es.SetSpell(inspector)
 	return engine, inspector, es, uuids
 }
 
@@ -641,13 +642,19 @@ func TestInspectionEngine_ConcurrentEnqueueAndDrainDoesNotRace(t *testing.T) {
 	clock.fire() // whatever the last enqueue armed
 }
 
-// The toggle, both ways. OFF clears every block that carries the feature's marks
-// and stops the queue taking work at all; ON re-checks every open document
-// through the ordinary seed. A flip to the state already held does nothing — no
-// clears, no re-seed — so a client re-stating its position is free.
+// The toggle, both ways, as the page switches it (EditorService.SetWorkspaceFeature). OFF clears
+// every block that carries the feature's marks and stops the queue taking work at all; ON re-checks
+// every open document through the ordinary seed. A flip to the state already held does nothing —
+// no clears, no re-seed — so a client re-stating its position is free. Spelling's switch is kept
+// in the settings, so it outlives the run.
 func TestInspectionEngine_TogglingClearsEverythingAndThenRestoresIt(t *testing.T) {
 	engine, es, uuid := openInspectedDoc(t, newTestRegistry(), proseRegion(proseA, "a helllo here")+"\n\n"+proseRegion(proseB, "this is fine"))
 	clock, notifier := staged(engine)
+	settings, err := services.NewStateService(newTestStore(t), "", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	es.state.(*sessionHeld).StateService = settings
 
 	engine.CheckAndPush(uuid)
 	if ran := clock.fire(); ran != 1 {
@@ -656,8 +663,11 @@ func TestInspectionEngine_TogglingClearsEverythingAndThenRestoresIt(t *testing.T
 
 	spell := func(on bool) {
 		t.Helper()
-		if err := engine.SetWorkspaceFeature(domain.FeatureSpellCheck, on, nil); err != nil {
+		if err := es.SetWorkspaceFeature(domain.FeatureSpellCheck, on, nil); err != nil {
 			t.Fatalf("SetWorkspaceFeature(%v): %v", on, err)
+		}
+		if kept := settings.LoadSettings().SpellcheckEnabled(); kept != on {
+			t.Errorf("after switching spelling %v the setting is %v", on, kept)
 		}
 	}
 

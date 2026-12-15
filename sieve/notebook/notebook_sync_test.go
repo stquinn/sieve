@@ -90,6 +90,8 @@ type inkRig struct {
 	svcStore *filestore.FileStore
 	// jobs is the tracker every service of the rig shows its syncs on.
 	jobs *jobRecorder
+	// ink hears the ink of the notes views hold open; nil hears nothing.
+	ink InkEvents
 
 	mu sync.Mutex
 	// deleted and updated are what the rig was told besides InkChanged and saves.
@@ -131,7 +133,7 @@ func (rig *inkRig) ContainerUpdated(uuid string, change domain.ContainerChange, 
 func (rig *inkRig) newService() *notebookService {
 	rig.svcStore = reopenStore(rig.t, rig.st)
 	svc := notebooksWired(rig.t, rig.svcStore, syncWiring{tablets: ink.NewInkService(rig.radio, rig), state: rig.state,
-		staging: rig.staging, jobs: rig.jobs.tracker, inv: rig})
+		staging: rig.staging, jobs: rig.jobs.tracker, inv: rig, events: rig.ink})
 	svc.SetEvents(rig)
 	rig.t.Cleanup(svc.Stop)
 	return svc

@@ -2892,9 +2892,9 @@ func TestEditorService_ATabHoldsWhatItShowsUntilItCloses(t *testing.T) {
 	}
 }
 
-// What the page records of a tab is the tab's: SetPresenting is kept on it and loads with it, and
-// Focus makes it the focused container until another tab becomes active.
-func TestEditorService_PresentingAndFocusFollowTheTab(t *testing.T) {
+// What the page records of a tab is the tab's: SetPresenting and SetScroll are kept on it and load
+// with it, and Focus makes it the focused container until another tab becomes active.
+func TestEditorService_PresentingScrollAndFocusFollowTheTab(t *testing.T) {
 	es, held := newTabEditor(t)
 	held.session = domain.Session{}
 	var uuids []string
@@ -2911,12 +2911,14 @@ func TestEditorService_PresentingAndFocusFollowTheTab(t *testing.T) {
 	first, second := uuids[0], uuids[1]
 
 	es.SetPresenting(second, true)
-	if content, err := es.Load(second); err != nil || !content.Tab.Presenting {
-		t.Errorf("Load after SetPresenting = %+v, %v; want the tab presenting", content.Tab, err)
+	es.SetScroll(second, 420)
+	if content, err := es.Load(second); err != nil || !content.Tab.Presenting || content.Tab.Scroll != 420 {
+		t.Errorf("Load after SetPresenting and SetScroll = %+v, %v; want the tab presenting at 420", content.Tab, err)
 	}
 	es.SetPresenting("019ff000-0000-7000-8000-00000000dead", true)
-	if session := held.LoadSession(); len(session.Tabs) != 2 {
-		t.Errorf("SetPresenting of no tab changed the session: %+v", session)
+	es.SetScroll("019ff000-0000-7000-8000-00000000dead", 10)
+	if session := held.LoadSession(); len(session.Tabs) != 2 || session.Tabs[0].Scroll != 0 {
+		t.Errorf("SetPresenting and SetScroll of no tab changed the session: %+v", session)
 	}
 
 	es.Focus(second)

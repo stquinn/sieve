@@ -14,25 +14,43 @@ import (
 )
 
 // PendingDropSource is the native drop BUCKET: the paths of the most recent OS
-// file drop, caught at the GTK layer (Wails OnFileDrop). TakeDrop waits briefly,
-// because the DOM's redeem and GTK's callback race on the same gesture.
+// file drop, caught at the GTK layer (Wails OnFileDrop). TakeDrop takes them,
+// waiting at most maxWait for a drop to land.
 type PendingDropSource interface {
 	TakeDrop(maxWait time.Duration) []string
 }
 
-// SetPendingDrops registers the native drop bucket. Nil means no paste takes
-// a drop, which is what tests and non-desktop builds get.
+// SetPendingDrops registers the native drop bucket. Nil means no drop takes
+// files from it, which is what tests and non-desktop builds get.
 func (es *EditorService) SetPendingDrops(s PendingDropSource) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.pendingDrops = s
 }
 
+// Drop pastes an OS drop on the open document uuid where anchor names, and
+// returns what it did. views is what the page could read of the drop. Go picks
+// what is dropped: the files of the native drop bucket, which the drop filled
+// before the page heard of it (PendingDropSource), else the local files views
+// names (droppedViews), else views, pasted as Paste pastes them. A drop of
+// nothing does nothing.
+func (es *EditorService) Drop(uuid string, anchor block.Anchor, views []block.ContentEntry) Pasted {
+	index := es.ResolveAnchor(uuid, anchor)
+	files := es.takeDrop()
+	if len(files) == 0 {
+		files = droppedViews(views).files()
+	}
+	if len(files) > 0 {
+		return es.ingestFiles(uuid, files, index)
+	}
+	if len(views) == 0 {
+		return Pasted{Result: block.PasteNothing()}
+	}
+	return es.pasteViews(uuid, views, index)
+}
+
 // takeDrop is the files of the OS drop that has just landed, taken from the
-// bucket so no later paste takes them again; none when no drop is waiting.
-//
-// SECURITY: the bucket is fed ONLY by the native drop callback, so the files
-// read are exactly the files the user just dropped: no path comes from the page.
+// bucket so no later drop takes them again; none when no drop is waiting.
 func (es *EditorService) takeDrop() []droppedFile {
 	es.mu.RLock()
 	bucket := es.pendingDrops
@@ -45,6 +63,35 @@ func (es *EditorService) takeDrop() []droppedFile {
 		files = append(files, droppedFile(p))
 	}
 	return files
+}
+
+// droppedViews is what the page could read of a drop: a text/uri-list, or
+// plain text carrying bare absolute paths, as a source the native drop does
+// not see (VSCode) writes it.
+type droppedViews []block.ContentEntry
+
+// files is the local files the views name, in order: each `file:` URI and
+// each line that is an absolute path, kept only when os.Stat says it is a
+// regular file.
+func (v droppedViews) files() []droppedFile {
+	var out []droppedFile
+	for _, e := range v {
+		for _, line := range strings.Split(e.Content, "\n") {
+			line = strings.TrimSpace(line)
+			var named []droppedFile
+			if filepath.IsAbs(line) {
+				named = []droppedFile{droppedFile(line)}
+			} else {
+				named = uriList(line).files()
+			}
+			for _, f := range named {
+				if info, err := os.Stat(string(f)); err == nil && info.Mode().IsRegular() {
+					out = append(out, f)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // ingestFiles is the shared spine under both native gestures — a drop's bucket

@@ -22,6 +22,11 @@ export const AppFilesDropped = "app:files-dropped";
 export const EditorBlockChanged = "editor:block-changed";
 
 /**
+ * Name of the custom event "editor:command-result".
+ */
+export const EditorCommandResult = "editor:command-result";
+
+/**
  * Name of the custom event "editor:marks".
  */
 export const EditorMarks = "editor:marks";

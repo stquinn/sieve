@@ -32,32 +32,18 @@ alone, so the token appears in no response header.
 
 | Type | Payload | Correlated on | Purpose |
 |---|---|---|---|
-| `command` | `protocol.CommandFrame` | `correlationId` | CommandFrame dispatches one slash command. |
-| `command-cancel` | `protocol.CommandCancelFrame` | `correlationId` | CommandCancelFrame cancels an in-flight command by its correlation id. |
-| `draft-paste` | `protocol.DraftPasteFrame` | `correlationId` | DraftPasteFrame asks the server for the blocks a paste into a draft makes. |
-| `feature-control` | `protocol.FeatureControlFrame` | — | FeatureControlFrame switches one text-service feature on or off, and says what it is to work with. |
-| `ink-page-drawn` | `protocol.InkPageDrawnFrame` | `correlationId` | InkPageDrawnFrame answers an ink-draw-page with the page as a PNG, or why it could not be drawn. |
-| `mention-query` | `protocol.MentionQueryFrame` | `correlationId` | MentionQueryFrame is the `@`-picker's typeahead question. |
-| `mention-resolve` | `protocol.MentionResolveFrame` | `correlationId` | MentionResolveFrame asks where a coordinate opens. |
 | `ping` | `protocol.PingFrame` | — | PingFrame is a liveness probe, answered with a PongFrame. |
-| `session-scroll` | `protocol.SessionScrollFrame` | — | SessionScrollFrame persists one tab's scroll offset, debounced up while the user scrolls and pulled again at tab deactivation. |
-| `spell-ignore` | `protocol.SpellIgnoreFrame` | — | SpellIgnoreFrame stops a word being flagged for the rest of this run. |
-| `spell-learn` | `protocol.SpellLearnFrame` | — | SpellLearnFrame adds a word to the user's durable dictionary, which survives a restart. |
 
 **Server → client**
 
 | Type | Payload | Correlated on | Purpose |
 |---|---|---|---|
-| `command-result` | `protocol.CommandResultFrame` | `correlationId` | CommandResultFrame reports one step of a command's lifecycle. |
 | `container-deleted` | `protocol.ContainerDeletedFrame` | — | ContainerDeletedFrame is NEWS, not an instruction: the container it names is already gone from the store, and every workspace socket hears so. |
 | `container-updated` | `protocol.ContainerUpdatedFrame` | — | ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it now stands — its kind, what it is called, its .meta, which holds what it is about, the version its content is stored at and, for a notebook, its facts, and whether the session holding it open has content no save has written. |
-| `draft-pasted` | `protocol.DraftPastedFrame` | `correlationId` | DraftPastedFrame answers a draft-paste. |
 | `error` | `protocol.ErrorFrame` | — | ErrorFrame reports that an operation failed, in words meant for the user. |
-| `ink-draw-page` | `protocol.InkDrawPageFrame` | `correlationId` | InkDrawPageFrame asks one workspace client to draw a page of a Digital Note as a PNG, and is answered by an ink-page-drawn carrying the same correlation id. |
+| `ink-draw-page` | `protocol.InkDrawPageFrame` | `correlationId` | InkDrawPageFrame asks one workspace client to draw a page of a Digital Note as a PNG, and is answered by the bound notebooks.PageDrawn under the same correlation id. |
 | `invalidate` | `protocol.InvalidateFrame` | — | InvalidateFrame tells every connected workspace socket that a subject changed and the views showing it are stale. |
 | `jobs-changed` | `protocol.JobsChangedFrame` | — | JobsChangedFrame broadcasts the whole job snapshot whenever it changes. |
-| `mention-resolved` | `protocol.MentionResolvedFrame` | `correlationId` | MentionResolvedFrame answers "where does this coordinate open" with something the client can ACT on — a document to open, a block to reveal — and never anything it would have to parse. |
-| `mention-result` | `protocol.MentionResultFrame` | `correlationId` | MentionResultFrame answers a typeahead. |
 | `pong` | `protocol.PongFrame` | — | PongFrame answers a PingFrame. |
 | `session-updated` | `protocol.SessionUpdatedFrame` | — | SessionUpdatedFrame is NEWS: the session was written, and Parts names which parts of it the write changed. |
 
@@ -78,84 +64,6 @@ Topic is what an invalidate frame invalidates — the subject a view refetches w
 
 ### `workspace` channel
 
-#### `command` — client → server
-
-CommandFrame dispatches one slash command.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `family` | `string` | no | the family the caller believes this command belongs to; empty skips the check |
-| `cmd` | `string` | yes | the verb, without its slash |
-| `args` | `protocol.CommandArgs` | yes |  |
-| `correlationId` | `string` | yes | required — a command with no correlation id is dropped, because its result could not be routed |
-| `context` | `json.RawMessage` | no | whatever the invoking surface knows about the selection, shaped by that surface |
-| `attachments` | `[]domain.Attachment` | no | coordinates the composer attached with @; what a command does with them is its own business |
-| `body` | `[]protocol.CommandBlock` | no | the message after the verb as ordered blocks; the structured projection of args.text — a command consumes whichever fits |
-
-#### `command-cancel` — client → server
-
-CommandCancelFrame cancels an in-flight command by its correlation id.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `correlationId` | `string` | yes |  |
-
-#### `draft-paste` — client → server
-
-DraftPasteFrame asks the server for the blocks a paste into a draft makes.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `correlationId` | `string` | yes |  |
-| `container` | `string` | yes | the container the draft will be sent to; it owns the assets |
-| `items` | `[][]block.ContentEntry` | no | what the page could read, one list of views per clipboard item: an image file is one view, its data URI with its name in context |
-| `native` | `bool` | no | the page could read nothing; the server reads the OS clipboard itself |
-
-#### `feature-control` — client → server
-
-FeatureControlFrame switches one text-service feature on or off, and says what it is to work with.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `feature` | `string` | yes | which producer this is about; a word from the registered feature vocabulary, refused when nothing serves it |
-| `enabled` | `bool` | yes | the state the feature is being put INTO, not a request to flip |
-| `parameters` | `map[string]interface {}` | no | what the feature is to work with; interpreted by that feature alone |
-
-#### `ink-page-drawn` — client → server
-
-InkPageDrawnFrame answers an ink-draw-page with the page as a PNG, or why it could not be drawn.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `correlationId` | `string` | yes | the ink-draw-page's, echoed |
-| `png` | `string` | no | the image, base64; absent with error |
-| `error` | `string` | no | present only when the page could not be drawn |
-
-#### `mention-query` — client → server
-
-MentionQueryFrame is the `@`-picker's typeahead question.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `q` | `string` | yes | the partial the user has typed; every durable thing whose name holds it is answered, ranked |
-| `correlationId` | `string` | yes |  |
-
-#### `mention-resolve` — client → server
-
-MentionResolveFrame asks where a coordinate opens.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `uri` | `string` | yes | a domain.Address coordinate: sieve://{container}[?version={n}], sieve://{container}/{leaf}[?version={n}] |
-| `correlationId` | `string` | yes |  |
-
 #### `ping` — client → server
 
 PingFrame is a liveness probe, answered with a PongFrame.
@@ -163,47 +71,6 @@ PingFrame is a liveness probe, answered with a PongFrame.
 | Field | Go type | Required | Description |
 |---|---|---|---|
 | `type` | `string` | yes |  |
-
-#### `session-scroll` — client → server
-
-SessionScrollFrame persists one tab's scroll offset, debounced up while the user scrolls and pulled again at tab deactivation.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `id` | `string` | yes | the tab whose position this is |
-| `scroll` | `int` | yes | the scroll position in its surface's own pixels: from the top of a document, up from the newest message of a chat |
-
-#### `spell-ignore` — client → server
-
-SpellIgnoreFrame stops a word being flagged for the rest of this run.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `word` | `string` | yes | the word as it was written; the server folds it to the form the dictionary is keyed by |
-
-#### `spell-learn` — client → server
-
-SpellLearnFrame adds a word to the user's durable dictionary, which survives a restart.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `word` | `string` | yes | the word as it was written; the server folds it to the form the dictionary is keyed by |
-
-#### `command-result` — server → client
-
-CommandResultFrame reports one step of a command's lifecycle.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `correlationId` | `string` | yes |  |
-| `cmd` | `string` | yes |  |
-| `status` | `string` | yes | PENDING (accepted, and again with the block each time it changes while running) \| COMPLETE \| ERROR |
-| `block` | `*protocol.CommandBlock` | no | present when this step produced a block to render; each step's block replaces the one before |
-| `error` | `string` | no | present on ERROR |
 
 #### `container-deleted` — server → client
 
@@ -230,16 +97,6 @@ ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it now 
 | `edited` | `bool` | yes | true while the session holding the container open has content no save has written |
 | `created` | `bool` | no | true on the write that made the container; omitted otherwise |
 
-#### `draft-pasted` — server → client
-
-DraftPastedFrame answers a draft-paste.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `correlationId` | `string` | yes |  |
-| `blocks` | `[]block.FrontendBlock` | yes | never null; in paste order, each a whole block of a kind a draft takes |
-
 #### `error` — server → client
 
 ErrorFrame reports that an operation failed, in words meant for the user.
@@ -251,12 +108,12 @@ ErrorFrame reports that an operation failed, in words meant for the user.
 
 #### `ink-draw-page` — server → client
 
-InkDrawPageFrame asks one workspace client to draw a page of a Digital Note as a PNG, and is answered by an ink-page-drawn carrying the same correlation id.
+InkDrawPageFrame asks one workspace client to draw a page of a Digital Note as a PNG, and is answered by the bound notebooks.PageDrawn under the same correlation id.
 
 | Field | Go type | Required | Description |
 |---|---|---|---|
 | `type` | `string` | yes |  |
-| `correlationId` | `string` | yes | echoed on the ink-page-drawn answer |
+| `correlationId` | `string` | yes | the request PageDrawn answers |
 | `container` | `string` | yes | the note's uuid |
 | `pageId` | `string` | yes | the page's id, the id of its block |
 | `pageKey` | `string` | yes | the hash of what is on the page, which the image is kept under |
@@ -281,32 +138,6 @@ JobsChangedFrame broadcasts the whole job snapshot whenever it changes.
 | `type` | `string` | yes |  |
 | `active` | `[]domain.JobInfo` | yes | jobs a worker is running now; never null |
 | `queued` | `[]domain.JobInfo` | yes | jobs waiting for a worker; never null |
-
-#### `mention-resolved` — server → client
-
-MentionResolvedFrame answers "where does this coordinate open" with something the client can ACT on — a document to open, a block to reveal — and never anything it would have to parse.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `correlationId` | `string` | yes |  |
-| `uri` | `string` | yes | the coordinate that was asked about, echoed |
-| `found` | `bool` | yes |  |
-| `uuid` | `string` | yes | the container to open |
-| `blockId` | `string` | yes | the block to reveal inside it; empty for a whole container |
-| `kind` | `string` | yes | the target's own noun, e.g. note |
-| `title` | `string` | yes |  |
-| `error` | `string` | no | why it did not resolve |
-
-#### `mention-result` — server → client
-
-MentionResultFrame answers a typeahead.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `correlationId` | `string` | yes |  |
-| `candidates` | `[]domain.Candidate` | yes | never null — the picker renders a list, and an empty one means no matches |
 
 #### `pong` — server → client
 
@@ -400,54 +231,6 @@ NotePatchRequest changes a note's properties.
 Types a frame or an endpoint carries inside its envelope. Each is described on
 its own declaration, in the package that owns it.
 
-### `block.ContentEntry`
-
-ContentEntry is one item from the browser clipboard DataTransfer.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `mimeType` | `string` | yes |  |
-| `content` | `string` | yes |  |
-| `context` | `map[string]interface {}` | no |  |
-
-### `block.FrontendBlock`
-
-FrontendBlock is the wire shape the WYSIWYG editor renders from (Stage D.2).
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `id` | `string` | yes |  |
-| `kind` | `string` | yes |  |
-| `attrs` | `map[string]interface {}` | no |  |
-| `aliases` | `[]string` | no |  |
-
-### `domain.Attachment`
-
-Attachment is a live edge to another NodeDescriptor in the system: the address of something Sieve already holds, offered as context for one AI turn.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `uri` | `string` | yes |  |
-| `title` | `string` | no |  |
-
-### `domain.Candidate`
-
-Candidate is one hit of a search, and the one hit type every consumer reads: what the picker, the sidebar, the quick switcher and MCP show, and what an accepted mention persists.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `uri` | `string` | yes |  |
-| `title` | `string` | yes |  |
-| `kind` | `string` | yes |  |
-| `detail` | `string` | yes |  |
-| `summary` | `string` | yes |  |
-| `type` | `string` | no |  |
-| `folder` | `string` | no |  |
-| `tags` | `[]string` | no |  |
-| `modified` | `string` | no |  |
-| `matched` | `domain.SearchFields` | no |  |
-| `at` | `string` | no |  |
-
 ### `domain.JobInfo`
 
 JobInfo describes one background job the UI can see: what the tab spinner and the jobs view render, and what the workspace wire's jobs-changed frame carries.
@@ -462,31 +245,6 @@ JobInfo describes one background job the UI can see: what the tab spinner and th
 | `category` | `string` | no |  |
 | `done` | `int` | no |  |
 | `total` | `int` | no |  |
-
-### `domain.SearchField`
-
-SearchField is one face of a thing that a search's terms are matched against.
-
-### `domain.SearchFields`
-
-SearchFields is a set of SearchField.
-
-### `protocol.CommandArgs`
-
-CommandArgs is the message after the verb, as the caller's raw text/plain.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `text` | `string` | yes | the message after the verb as raw text; the string projection of what body carries as blocks |
-
-### `protocol.CommandBlock`
-
-CommandBlock is a block as the command wire carries it, in either direction: the kind, and everything that kind owns.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `kind` | `string` | yes |  |
-| `attrs` | `map[string]interface {}` | yes |  |
 
 ### `protocol.InkExportDevice`
 

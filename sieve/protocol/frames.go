@@ -36,30 +36,14 @@ const (
 	TypePing = "ping"
 	TypePong = "pong"
 
-	// Workspace channel, client → server.
-	TypeFeatureControl = "feature-control"
-	TypeCommand        = "command"
-	TypeCommandCancel  = "command-cancel"
-	TypeMentionQuery   = "mention-query"
-	TypeMentionResolve = "mention-resolve"
-	TypeSessionScroll  = "session-scroll"
-	TypeSpellIgnore    = "spell-ignore"
-	TypeSpellLearn     = "spell-learn"
-	TypeInkPageDrawn   = "ink-page-drawn"
-	TypeDraftPaste     = "draft-paste"
-
 	// Workspace channel, server → client.
 	TypeError            = "error"
-	TypeCommandResult    = "command-result"
-	TypeMentionResult    = "mention-result"
-	TypeMentionResolved  = "mention-resolved"
 	TypeInvalidate       = "invalidate"
 	TypeJobsChanged      = "jobs-changed"
 	TypeContainerDeleted = "container-deleted"
 	TypeContainerUpdated = "container-updated"
 	TypeSessionUpdated   = "session-updated"
 	TypeInkDrawPage      = "ink-draw-page"
-	TypeDraftPasted      = "draft-pasted"
 )
 
 // Topic is what an invalidate frame invalidates — the subject a view refetches
@@ -91,24 +75,6 @@ type PongFrame struct {
 
 // NewPongFrame builds the liveness reply.
 func NewPongFrame() PongFrame { return PongFrame{Type: TypePong} }
-
-// FeatureControlFrame switches one text-service feature on or off, and says what
-// it is to work with. It is the WHOLE lifecycle grammar for every producer that
-// reads the text substrate — present and future — so a new feature is a new
-// registered inspector and a new word in Feature, never a new frame type.
-//
-// On the workspace wire it speaks for a feature that has one answer for the
-// whole app (spelling, which is persisted).
-//
-// Parameters is the feature's own business — a search term, a case flag, an
-// imperative like replace-all — carried and never read by the framework, so a
-// feature's options cost the wire nothing.
-type FeatureControlFrame struct {
-	Type       string         `json:"type"`
-	Feature    string         `json:"feature" doc:"which producer this is about; a word from the registered feature vocabulary, refused when nothing serves it"`
-	Enabled    bool           `json:"enabled" doc:"the state the feature is being put INTO, not a request to flip"`
-	Parameters map[string]any `json:"parameters,omitempty" doc:"what the feature is to work with; interpreted by that feature alone"`
-}
 
 // ErrorFrame reports that an operation failed, in words meant for the user. It is
 // uncorrelated: it answers no request. An unknown or unreadable inbound frame is

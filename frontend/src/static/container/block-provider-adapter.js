@@ -22,12 +22,12 @@ const OUTCOME_BLOCK = 'block'
 const OUTCOME_CONTENT = 'content'
 const OUTCOME_NONE = 'none'
 
-// The paste kinds a PastePayload names (contract/container-provider.js);
-// native-drop is carried as smart is.
+// The paste kinds a PastePayload names (contract/container-provider.js).
 const PASTE_SMART = 'smart'
 const PASTE_PLACE = 'place'
 const PASTE_SLICE = 'slice'
 const PASTE_NATIVE_CLIPBOARD = 'native-clipboard'
+const PASTE_NATIVE_DROP = 'native-drop'
 
 // Go's text-replace outcome for a write that could not be run. Applied and
 // stale are both silent here — the first shows up as the block changing, the
@@ -192,8 +192,9 @@ export class BlockProviderAdapter extends WholeContentAdapter {
    * read at all. `payload.kind` says which it is, and which call carries it:
    *
    *   smart            the entries, to the bound Paste.
-   *   native-drop      a drop that landed: the entries to the bound Paste, which
-   *                    takes the dropped files from the native drop bucket first.
+   *   native-drop      a drop that landed: the entries to the bound Drop, which
+   *                    takes the dropped files from the native drop bucket first,
+   *                    else the files the entries name.
    *   native-clipboard nothing to the bound Paste, which reads the OS clipboard:
    *                    the page was handed an empty DataTransfer.
    *   place            the entries to the bound Place, never a smart paste.
@@ -235,6 +236,8 @@ export class BlockProviderAdapter extends WholeContentAdapter {
         return this._documents.place(uuid, anchor, p.entries || [])
       case PASTE_NATIVE_CLIPBOARD:
         return this._documents.paste(uuid, anchor, [])
+      case PASTE_NATIVE_DROP:
+        return this._documents.drop(uuid, anchor, p.entries || [])
       default:
         return this._documents.paste(uuid, anchor, p.entries || [])
     }

@@ -6,6 +6,7 @@ export {
     BlockChanged,
     Change,
     ChangeKind,
+    CommandResult,
     Content,
     Marks,
     Pasted

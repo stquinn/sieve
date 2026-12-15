@@ -10,18 +10,16 @@
 // ContractViolation at registration. A frame no tenant claims is DROPPED — Go
 // may grow vocabulary a build ahead of the frontend.
 //
-// The plane speaks no vocabulary of its own except `session-scroll`
-// (persistScroll below): a frame with a REPLY needs a tenant to hold what is
-// waiting for it, and an unanswered uncorrelated frame has no such state.
+// The page speaks nothing on this wire but its heartbeat: what the page asks
+// of Go is a bound call, and the wire carries what Go pushes.
 
 import { BlockChannel } from '../container/block-channel.js'
 import { ContractViolation } from '../contract/sieve-block.js'
 import { WsDial } from '../container/ws-dial.js'
-import { WorkspaceFrame } from '../generated/protocol.js'
 
 /**
- * An outbound or inbound workspace frame. Shapes are owned by the tenants and by
- * Go's workspace dispatch; this class reads only `type`, the routing key.
+ * An inbound workspace frame. Shapes are owned by the tenants and by Go's
+ * workspace broadcast; this class reads only `type`, the routing key.
  * @typedef {Record<string, any> & {type?: string}} WorkspaceMessage
  */
 
@@ -101,24 +99,9 @@ export class WorkspaceService {
   }
 
   /**
-   * Mints a correlation id for a request/reply exchange on this plane.
-   * Correlation is a PLANE convention, so tenants must not invent their own.
-   * `c-` + a UUID rather than a counter: the Go JobEngine may still hold a queued
-   * job keyed by an id from a PRIOR page session, and a resetting counter would
-   * let a cancel or result land on the wrong job.
-   * @returns {string}
-   */
-  newCorrelationId() {
-    const c = typeof crypto !== 'undefined' ? crypto : null
-    if (c && typeof c.randomUUID === 'function') return 'c-' + c.randomUUID()
-    const rand = () => Math.floor(Math.random() * 0x100000000).toString(16).padStart(8, '0')
-    return 'c-' + rand() + rand() + '-' + Date.now().toString(16)
-  }
-
-  /**
    * Opens the workspace channel if it is not already open. IDEMPOTENT — a second
-   * caller joins the live wire rather than replacing it. send() calls this
-   * lazily, so nothing opens a socket merely by existing.
+   * caller joins the live wire rather than replacing it. Nothing opens a socket
+   * merely by existing.
    *
    * THE SERVER SPEAKS FIRST on this wire: a fresh socket is sent the jobs
    * snapshot before it asks for anything, so a tenant must be registered before
@@ -141,27 +124,6 @@ export class WorkspaceService {
     if (!this.#channel) return
     this.#channel.close()
     this.#channel = null
-  }
-
-  /**
-   * Puts a frame on the workspace channel, opening it lazily. Frames sent before
-   * the socket is OPEN are queued by the channel and replayed on connect.
-   * @param {WorkspaceMessage} frame
-   */
-  send(frame) {
-    this.open()
-    if (this.#channel) this.#channel.send(frame)
-  }
-
-  /**
-   * Persists one tab's scroll offset (frame frozen: {type:'session-scroll', id,
-   * scroll}). Fire-and-forget and unanswered. It names its tab because the
-   * workspace channel is not bound to a document.
-   * @param {string} tabId @param {number} scroll  the position, in the measure of the surface that reported it
-   */
-  persistScroll(tabId, scroll) {
-    if (!tabId) return
-    this.send({ type: WorkspaceFrame.SESSION_SCROLL, id: tabId, scroll: scroll })
   }
 
   /**

@@ -198,9 +198,10 @@ func readEach(es *EditorService, engine *InspectionEngine, clock *fakeClock, uui
 
 // Accepting a word is a workspace-wide change of mind, so it clears that word
 // in the active container at once and in every other open document as it is
-// next read, not only in the one it was accepted from. Both routes are the same
-// act with different durability, so both are driven here. The inverse: a word
-// learned and then unlearned is flagged again the same way.
+// next read, not only in the one it was accepted from. Both routes, the page's
+// IgnoreWord and LearnWord, are the same act with different durability, so both
+// are driven here. The inverse: a word learned and then unlearned is flagged
+// again the same way.
 func TestSpellInspector_UnlearningAWordFlagsItAgainInEveryOpenDocument(t *testing.T) {
 	spell := services.NewSpellService(nil)
 	if err := spell.Learn("zzblorp"); err != nil {
@@ -232,16 +233,16 @@ func TestSpellInspector_UnlearningAWordFlagsItAgainInEveryOpenDocument(t *testin
 func TestSpellInspector_AcceptingAWordClearsItInEveryOpenDocument(t *testing.T) {
 	cases := []struct {
 		name   string
-		accept func(inspector *SpellInspector, word string)
+		accept func(es *EditorService, word string)
 	}{
-		{name: "Ignore", accept: func(s *SpellInspector, word string) { s.Ignore(word) }},
-		{name: "Learn", accept: func(s *SpellInspector, word string) { s.Learn(word) }},
+		{name: "IgnoreWord", accept: (*EditorService).IgnoreWord},
+		{name: "LearnWord", accept: (*EditorService).LearnWord},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// Its own dictionary: Learn teaches the service it is given, and the
 			// package-wide one is shared by every other test here.
-			engine, inspector, es, uuids := openInspectedDocs(t, newTestRegistry(), services.NewSpellService(nil), 0,
+			engine, _, es, uuids := openInspectedDocs(t, newTestRegistry(), services.NewSpellService(nil), 0,
 				proseRegion(proseA, "a zzblorp here"),
 				proseRegion(proseB, "another zzblorp there"))
 			clock, notifier := staged(engine)
@@ -253,7 +254,7 @@ func TestSpellInspector_AcceptingAWordClearsItInEveryOpenDocument(t *testing.T) 
 				}
 			}
 
-			tc.accept(inspector, "zzblorp")
+			tc.accept(es, "zzblorp")
 			if ran := clock.fire(); ran != 1 {
 				t.Fatalf("accept: fire ran %d drains, want the active container's one", ran)
 			}

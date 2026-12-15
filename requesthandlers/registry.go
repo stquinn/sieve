@@ -64,7 +64,7 @@ func (reg Registry) Mount(r chi.Router) {
 		&PromptsHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&SessionHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&NoteHandler{ServiceProvider: sp, Tmpl: tmpl},
-		NewWsHandler(sp, broadcast, reg.WSToken),
+		NewWsHandler(broadcast, reg.WSToken),
 		&LibraryHandler{
 			Tmpl:            tmpl,
 			ServiceProvider: sp,

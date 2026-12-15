@@ -16,6 +16,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"sieve/sieve/block"
+	"sieve/sieve/command"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
 	"sieve/sieve/notebook"
@@ -73,10 +74,13 @@ type EditorPort interface {
 	// PasteSlice pastes a copied multi-block selection where anchor names and
 	// returns the blocks it made.
 	PasteSlice(uuid string, anchor block.Anchor, slice [][]block.ContentEntry) (editor.Changes, error)
-	// Paste pastes where anchor names: a drop that has just landed, else the
-	// OS clipboard when views is empty, else views. It returns what the paste
-	// did and the blocks it made.
+	// Paste pastes where anchor names: the OS clipboard when views is empty,
+	// else views. It returns what the paste did and the blocks it made.
 	Paste(uuid string, anchor block.Anchor, views []block.ContentEntry) editor.Pasted
+	// Drop pastes an OS drop where anchor names: the files the drop left in
+	// the native drop bucket, else the local files views names, else views.
+	// It returns what the drop did and the blocks it made.
+	Drop(uuid string, anchor block.Anchor, views []block.ContentEntry) editor.Pasted
 	// Place places views the page chose where anchor names, as no smart paste.
 	Place(uuid string, anchor block.Anchor, views []block.ContentEntry) editor.Pasted
 	// DetectExtractions is the offers for entries of a block of sourceKind in
@@ -118,6 +122,34 @@ type EditorPort interface {
 	// NewDocumentFromTranscript makes a document of the transcript of page
 	// pageID of notebook uuid and returns its uuid.
 	NewDocumentFromTranscript(uuid, pageID string) (string, error)
+	// DraftPaste is the blocks a paste into a draft for container makes, any
+	// bytes kept as assets of container, placed nowhere: each item's views, or
+	// the OS clipboard when native. None means the page pastes natively.
+	DraftPaste(container string, items [][]block.ContentEntry, native bool) []block.FrontendBlock
+
+	// Mentions is what the @ picker offers for q, best first; never nil.
+	Mentions(q string) []domain.Candidate
+	// Resolve is where the address uri opens. An address that resolves to
+	// nothing is refused, saying why.
+	Resolve(uri string) (domain.OpenTarget, error)
+	// SetScroll records offset as the scroll position of tab uuid.
+	SetScroll(uuid string, offset int)
+	// IgnoreWord stops word being flagged as misspelt for the rest of the run.
+	IgnoreWord(word string)
+	// LearnWord adds word to the person's dictionary.
+	LearnWord(word string)
+	// SetWorkspaceFeature switches feature for the whole app, with
+	// parameters; spelling's switch is kept in the settings. Their marks
+	// arrive as editor:marks events.
+	SetWorkspaceFeature(feature string, enabled bool, parameters map[string]any) error
+
+	// RunCommand runs the slash command inv under id, which the page mints,
+	// and returns its PENDING step. Every later step arrives as an
+	// editor:command-result event under id. A command refused at once is an
+	// error.
+	RunCommand(id string, inv command.Invocation) (editor.CommandResult, error)
+	// CancelCommand cancels the command running under id.
+	CancelCommand(id string)
 }
 
 // Editor is the workspace's service side as the page calls it.
@@ -216,6 +248,10 @@ type NotebooksPort interface {
 	// PageViewed tells the transcripts page pageID of notebook uuid was looked
 	// at.
 	PageViewed(uuid, pageID string)
+	// PageDrawn answers the drawing of a page asked of the page under request
+	// (the ink-draw-page frame) with drawing. An answer nothing waits for is
+	// refused.
+	PageDrawn(request string, drawing notebook.DrawnPage) error
 }
 
 // Notebooks is the notebooks as the page calls them.

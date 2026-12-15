@@ -21,6 +21,7 @@ declare module "@wailsio/runtime" {
             "app:closing": void;
             "app:files-dropped": main$0.FileDrop;
             "editor:block-changed": editor$0.BlockChanged;
+            "editor:command-result": editor$0.CommandResult;
             "editor:marks": editor$0.Marks;
             "menu:command": main$0.MenuCommand;
             "notebook:ink": notebook$0.InkEvent;

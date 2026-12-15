@@ -16,6 +16,7 @@ import (
 	"sieve/logger"
 	"sieve/sieve/ai"
 	"sieve/sieve/block"
+	"sieve/sieve/command"
 	"sieve/sieve/domain"
 	"sieve/sieve/ink/link"
 	"sieve/sieve/notebook"
@@ -101,6 +102,10 @@ type EditorService struct {
 	answered      ChatAnsweredListener
 	clipboard     NativeClipboardPort // reads the OS clipboard the webview cannot (#87)
 	pendingDrops  PendingDropSource   // the native drop bucket the webview cannot see (#86)
+	router        *Router             // what the @ picker searches and where an address opens; nil finds and opens nothing
+	spell         *SpellInspector     // the spelling a word is accepted into; nil accepts nothing
+	commands      *command.Registry   // the slash commands; nil refuses every command
+	commandEvents CommandEvents       // hears a command's steps after its first; nil hears nothing
 	// jobsWG tracks every dispatched block-job goroutine (DispatchJobIfNeeded's
 	// `go RunJob`). It is the drain a retiring service (Stop) and callers that
 	// must settle dispatched work (WaitForJobs) wait on — a job's completion writes
@@ -2044,21 +2049,105 @@ func (es *EditorService) SetFeature(uuid, feature string, enabled bool, paramete
 	return inspection.SetDocumentFeature(uuid, feature, enabled, parameters)
 }
 
+// SetWorkspaceFeature switches feature for the whole app (ScopeWorkspace),
+// with parameters, and every open container agrees at once. Spelling's switch
+// is kept in the settings first, and one that cannot be kept is refused,
+// switching nothing. A feature nothing registers for the workspace is refused.
+func (es *EditorService) SetWorkspaceFeature(feature string, enabled bool, parameters map[string]any) error {
+	es.mu.RLock()
+	inspection, state := es.inspection, es.state
+	es.mu.RUnlock()
+	if feature == domain.FeatureSpellCheck && state != nil {
+		if _, err := state.UpdateSettings(func(settings *domain.Settings) {
+			*settings = settings.WithSpellcheck(enabled)
+		}); err != nil {
+			return fmt.Errorf("keeping the spellcheck setting: %w", err)
+		}
+	}
+	if inspection == nil {
+		return fmt.Errorf("feature %q: %w", feature, ErrUnknownFeature)
+	}
+	return inspection.SetWorkspaceFeature(feature, enabled, parameters)
+}
+
+// SetSpell registers the spelling IgnoreWord and LearnWord accept words into.
+// Nil accepts none.
+func (es *EditorService) SetSpell(spell *SpellInspector) {
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	es.spell = spell
+}
+
+// IgnoreWord stops word, as it was written, being flagged for the rest of
+// this run, in every open container.
+func (es *EditorService) IgnoreWord(word string) {
+	es.mu.RLock()
+	spell := es.spell
+	es.mu.RUnlock()
+	if spell != nil {
+		spell.Ignore(word)
+	}
+}
+
+// LearnWord adds word, as it was written, to the person's dictionary, which
+// outlives the run.
+func (es *EditorService) LearnWord(word string) {
+	es.mu.RLock()
+	spell := es.spell
+	es.mu.RUnlock()
+	if spell != nil {
+		spell.Learn(word)
+	}
+}
+
+// SetRouter registers the Router the @ picker searches (Mentions) and an
+// address is opened through (Resolve). Nil finds nothing and opens nothing.
+func (es *EditorService) SetRouter(r *Router) {
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	es.router = r
+}
+
+// Mentions is what the @ picker offers for q: everything durable whose name
+// holds it, best first and with no limit, since a reference outlives the
+// moment it is made. A blank q offers nothing. It is never nil.
+func (es *EditorService) Mentions(q string) []domain.Candidate {
+	es.mu.RLock()
+	router := es.router
+	es.mu.RUnlock()
+	candidates := []domain.Candidate{}
+	if router == nil || strings.TrimSpace(q) == "" {
+		return candidates
+	}
+	return append(candidates, router.Search(domain.SearchCriteria{
+		Terms:       q,
+		Fields:      domain.SearchFields{domain.SearchName},
+		DurableOnly: true,
+	})...)
+}
+
+// Resolve is where the address uri opens: the container to bring up and the
+// block to reveal in it (Router.Target). An address that is malformed or
+// resolves to nothing is refused, saying why.
+func (es *EditorService) Resolve(uri string) (domain.OpenTarget, error) {
+	es.mu.RLock()
+	router := es.router
+	es.mu.RUnlock()
+	if router == nil {
+		return domain.OpenTarget{}, errors.New("address resolution is unavailable")
+	}
+	return router.Target(uri)
+}
+
 // Paste pastes into the open document uuid, where anchor names, and returns
-// what it did. Go picks what is pasted: the files of an OS drop that has just
-// landed (PendingDropSource), else, when the page sent no views, whatever the OS
-// clipboard holds (NativeClipboardPort), else the views the page sent, matched
-// against the registry. The result says what the paste did: a block was
-// created, content was composed for the caret, or Sieve did nothing and the page
-// pastes natively. A matched kind whose Transform declines did nothing.
-//
-// SECURITY: a drop and the clipboard are read in this process, never named by
-// the page: no path crosses from the page.
+// what it did. When the page sent no views it pastes whatever the OS clipboard
+// holds (NativeClipboardPort), and otherwise the views, matched against the
+// registry. It never takes a drop, and never reads a file a pasted text names.
+// The result says what the paste did: a block was created, content was
+// composed for the caret, or Sieve did nothing and the page pastes natively. A
+// matched kind whose Transform declines did nothing.
 func (es *EditorService) Paste(uuid string, anchor block.Anchor, views []block.ContentEntry) Pasted {
 	index := es.ResolveAnchor(uuid, anchor)
-	if files := es.takeDrop(); len(files) > 0 {
-		return es.ingestFiles(uuid, files, index)
-	}
 	if len(views) == 0 {
 		return es.pasteClipboard(uuid, index)
 	}

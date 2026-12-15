@@ -1,6 +1,6 @@
 // @ts-check
 // workspace-service.test.js — the workspace-channel wire owner.
-// Multi-tenancy on ONE socket: commands are not the wire's only tenant, so the
+// Multi-tenancy on ONE socket: what Go pushes has more than one tenant, so the
 // socket belongs to the plane rather than to any one of them.
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { WorkspaceService } from '../src/static/shell/workspace-service.js'
@@ -61,32 +61,32 @@ describe('WorkspaceService — the workspace-channel wire owner', () => {
   }
 
   it('routes each inbound frame to the tenant that claims its type — and only that one', async () => {
-    const commands = fakeTenant(['command-result'])
-    const mentions = fakeTenant(['mention-result'])
-    service.registerTenant(commands)
-    service.registerTenant(mentions)
+    const invalidations = fakeTenant(['invalidate'])
+    const drawings = fakeTenant(['ink-draw-page'])
+    service.registerTenant(invalidations)
+    service.registerTenant(drawings)
     service.open()
     await new Promise((r) => setTimeout(r, 10))
 
-    liveSocket().receive({ type: 'command-result', correlationId: 'c-1', status: 'PENDING' })
-    liveSocket().receive({ type: 'mention-result', correlationId: 'c-2', candidates: [] })
+    liveSocket().receive({ type: 'invalidate', correlationId: 'c-1', status: 'PENDING' })
+    liveSocket().receive({ type: 'ink-draw-page', correlationId: 'c-2', candidates: [] })
 
-    expect(commands.received.map((f) => f.correlationId)).toEqual(['c-1'])
-    expect(mentions.received.map((f) => f.correlationId)).toEqual(['c-2'])
+    expect(invalidations.received.map((f) => f.correlationId)).toEqual(['c-1'])
+    expect(drawings.received.map((f) => f.correlationId)).toEqual(['c-2'])
   })
 
   it('drops a frame no tenant claims without throwing', async () => {
-    const commands = fakeTenant(['command-result'])
-    service.registerTenant(commands)
+    const invalidations = fakeTenant(['invalidate'])
+    service.registerTenant(invalidations)
     service.open()
     await new Promise((r) => setTimeout(r, 10))
 
     expect(() => liveSocket().receive({ type: 'unclaimed-frame', correlationId: 'c-9' })).not.toThrow()
-    expect(commands.received).toEqual([])
+    expect(invalidations.received).toEqual([])
   })
 
   it('drops an inbound frame with no type at all without throwing', async () => {
-    service.registerTenant(fakeTenant(['command-result']))
+    service.registerTenant(fakeTenant(['invalidate']))
     service.open()
     await new Promise((r) => setTimeout(r, 10))
 
@@ -94,19 +94,18 @@ describe('WorkspaceService — the workspace-channel wire owner', () => {
   })
 
   it('keeps ONE socket for many tenants — repeated open() never opens a second', async () => {
-    service.registerTenant(fakeTenant(['command-result']))
+    service.registerTenant(fakeTenant(['invalidate']))
     service.open()
-    service.registerTenant(fakeTenant(['mention-result']))
+    service.registerTenant(fakeTenant(['ink-draw-page']))
     service.open()
-    service.send({ type: 'command', correlationId: 'c-1' })
     await new Promise((r) => setTimeout(r, 10))
 
     expect(sockets.length).toBe(1)
   })
 
   it('rejects a second tenant claiming a frame type already claimed', () => {
-    service.registerTenant(fakeTenant(['command-result']))
-    expect(() => service.registerTenant(fakeTenant(['command-result', 'mention-result'])))
+    service.registerTenant(fakeTenant(['invalidate']))
+    expect(() => service.registerTenant(fakeTenant(['invalidate', 'ink-draw-page'])))
       .toThrow(ContractViolation)
   })
 
@@ -118,49 +117,42 @@ describe('WorkspaceService — the workspace-channel wire owner', () => {
   })
 
   it('unregisters a tenant, freeing its frame types for a later claim', async () => {
-    const first = fakeTenant(['command-result'])
+    const first = fakeTenant(['invalidate'])
     const unregister = service.registerTenant(first)
     service.open()
     await new Promise((r) => setTimeout(r, 10))
 
     unregister()
-    liveSocket().receive({ type: 'command-result', correlationId: 'c-1' })
+    liveSocket().receive({ type: 'invalidate', correlationId: 'c-1' })
     expect(first.received).toEqual([])
 
-    const second = fakeTenant(['command-result'])
+    const second = fakeTenant(['invalidate'])
     expect(() => service.registerTenant(second)).not.toThrow()
-    liveSocket().receive({ type: 'command-result', correlationId: 'c-2' })
+    liveSocket().receive({ type: 'invalidate', correlationId: 'c-2' })
     expect(second.received.length).toBe(1)
   })
 
   it('isolates a throwing tenant — the wire survives and siblings keep receiving', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const bad = {
-      frameTypes: ['command-result'],
+      frameTypes: ['invalidate'],
       onFrame() { throw new Error('tenant exploded') },
     }
-    const good = fakeTenant(['mention-result'])
+    const good = fakeTenant(['ink-draw-page'])
     service.registerTenant(bad)
     service.registerTenant(good)
     service.open()
     await new Promise((r) => setTimeout(r, 10))
 
-    expect(() => liveSocket().receive({ type: 'command-result' })).not.toThrow()
-    liveSocket().receive({ type: 'mention-result', correlationId: 'c-2' })
+    expect(() => liveSocket().receive({ type: 'invalidate' })).not.toThrow()
+    liveSocket().receive({ type: 'ink-draw-page', correlationId: 'c-2' })
     expect(good.received.length).toBe(1)
     spy.mockRestore()
   })
 
-  it('send() opens the channel lazily and puts the frame on the wire', async () => {
-    service.send({ type: 'command', cmd: 'btw', correlationId: 'c-1' })
-    await new Promise((r) => setTimeout(r, 10))
-
-    expect(liveSocket().sent).toEqual([{ type: 'command', cmd: 'btw', correlationId: 'c-1' }])
-  })
-
   it('tells every interested tenant the socket is up, and each of them exactly once', async () => {
     const both = Object.assign(fakeTenant(['invalidate', 'jobs-changed']), { connects: 0, onConnect() { this.connects++ } })
-    const uninterested = fakeTenant(['command-result']) // declares no onConnect
+    const uninterested = fakeTenant(['ink-draw-page']) // declares no onConnect
     service.registerTenant(both)
     service.registerTenant(uninterested)
     service.open()
@@ -168,13 +160,13 @@ describe('WorkspaceService — the workspace-channel wire owner', () => {
 
     // Two claimed words, ONE announcement — the table keys on words, not tenants.
     expect(both.connects).toBe(1)
-    expect(() => liveSocket().receive({ type: 'command-result' })).not.toThrow()
+    expect(() => liveSocket().receive({ type: 'ink-draw-page' })).not.toThrow()
   })
 
   it('isolates a tenant that throws on connect — its siblings are still told', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const bad = { frameTypes: ['invalidate'], onFrame: () => {}, onConnect() { throw new Error('resync exploded') } }
-    const good = Object.assign(fakeTenant(['command-result']), { connects: 0, onConnect() { this.connects++ } })
+    const good = Object.assign(fakeTenant(['ink-draw-page']), { connects: 0, onConnect() { this.connects++ } })
     service.registerTenant(bad)
     service.registerTenant(good)
     service.open()
@@ -184,20 +176,9 @@ describe('WorkspaceService — the workspace-channel wire owner', () => {
     spy.mockRestore()
   })
 
-  it('persistScroll puts the fire-and-forget session-scroll frame on the wire', async () => {
-    service.persistScroll('tab-7', 420)
-    await new Promise((r) => setTimeout(r, 10))
-    expect(liveSocket().sent).toEqual([{ type: 'session-scroll', id: 'tab-7', scroll: 420 }])
-  })
-
-  it('persistScroll with no tab sends nothing — an unnamed offset belongs to no tab', () => {
-    service.persistScroll('', 12)
-    expect(sockets.length).toBe(0)
-  })
-
-  it('close() tears the socket down; tenants outlive it and a later send re-opens', async () => {
-    const commands = fakeTenant(['command-result'])
-    service.registerTenant(commands)
+  it('close() tears the socket down; tenants outlive it and a later open re-opens', async () => {
+    const invalidations = fakeTenant(['invalidate'])
+    service.registerTenant(invalidations)
     service.open()
     await new Promise((r) => setTimeout(r, 10))
     const first = liveSocket()
@@ -207,10 +188,10 @@ describe('WorkspaceService — the workspace-channel wire owner', () => {
 
     // Registrations are plane-level, not socket-level: the tenant is still
     // routed on the replacement wire.
-    service.send({ type: 'command', correlationId: 'c-1' })
+    service.open()
     await new Promise((r) => setTimeout(r, 10))
     expect(sockets.length).toBe(2)
-    sockets[1].receive({ type: 'command-result', correlationId: 'c-1' })
-    expect(commands.received.length).toBe(1)
+    sockets[1].receive({ type: 'invalidate', correlationId: 'c-1' })
+    expect(invalidations.received.length).toBe(1)
   })
 })

@@ -16,6 +16,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 import * as block$0 from "../block/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as command$0 from "../command/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as domain$0 from "../domain/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -57,6 +60,15 @@ export function ApplyOp(uuid, op) {
 }
 
 /**
+ * CancelCommand cancels the command running under id.
+ * @param {string} id
+ * @returns {$CancellablePromise<void>}
+ */
+export function CancelCommand(id) {
+    return $Call.ByID(3753014119, id);
+}
+
+/**
  * CloseTabs closes the tab of each id in ids and returns the tab active
  * afterwards. A document whose tab closes is filed as closing files it, and
  * closing the last tab leaves a new buffer open in its place.
@@ -95,6 +107,36 @@ export function DetectExtractions(uuid, sourceKind, entries) {
 }
 
 /**
+ * DraftPaste is the blocks a paste into a draft for container makes, any
+ * bytes kept as assets of container, placed nowhere: each item's views, or
+ * the OS clipboard when native. None means the page pastes natively.
+ * @param {string} container
+ * @param {block$0.ContentEntry[][]} items
+ * @param {boolean} native
+ * @returns {$CancellablePromise<block$0.FrontendBlock[]>}
+ */
+export function DraftPaste(container, items, native) {
+    return $Call.ByID(2402068106, container, items, native).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType7($result);
+    }));
+}
+
+/**
+ * Drop pastes an OS drop where anchor names: the files the drop left in
+ * the native drop bucket, else the local files views names, else views.
+ * It returns what the drop did and the blocks it made.
+ * @param {string} uuid
+ * @param {block$0.Anchor} anchor
+ * @param {block$0.ContentEntry[]} views
+ * @returns {$CancellablePromise<editor$0.Pasted>}
+ */
+export function Drop(uuid, anchor, views) {
+    return $Call.ByID(3360096433, uuid, anchor, views).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType8($result);
+    }));
+}
+
+/**
  * EnterMarkdown shows document uuid as markdown and returns its body.
  * @param {string} uuid
  * @returns {$CancellablePromise<string>}
@@ -110,7 +152,7 @@ export function EnterMarkdown(uuid) {
  */
 export function EnterWysiwyg(uuid) {
     return $Call.ByID(1656890915, uuid).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType6($result);
+        return $$createType9($result);
     }));
 }
 
@@ -160,6 +202,24 @@ export function Focus(uuid) {
 }
 
 /**
+ * IgnoreWord stops word being flagged as misspelt for the rest of the run.
+ * @param {string} word
+ * @returns {$CancellablePromise<void>}
+ */
+export function IgnoreWord(word) {
+    return $Call.ByID(1029603666, word);
+}
+
+/**
+ * LearnWord adds word to the person's dictionary.
+ * @param {string} word
+ * @returns {$CancellablePromise<void>}
+ */
+export function LearnWord(word) {
+    return $Call.ByID(3193542094, word);
+}
+
+/**
  * Load is container uuid as the page shows it: the container, the mode it
  * is shown in, its body or blocks, its tab and what can be switched on for
  * it. A container its tab does not hold open is refused (editor.ErrNotHeld).
@@ -168,7 +228,18 @@ export function Focus(uuid) {
  */
 export function Load(uuid) {
     return $Call.ByID(2468245032, uuid).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType6($result);
+        return $$createType9($result);
+    }));
+}
+
+/**
+ * Mentions is what the @ picker offers for q, best first; never nil.
+ * @param {string} q
+ * @returns {$CancellablePromise<domain$0.Candidate[]>}
+ */
+export function Mentions(q) {
+    return $Call.ByID(4128074887, q).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType11($result);
     }));
 }
 
@@ -229,9 +300,8 @@ export function OpenTab(id) {
 }
 
 /**
- * Paste pastes where anchor names: a drop that has just landed, else the
- * OS clipboard when views is empty, else views. It returns what the paste
- * did and the blocks it made.
+ * Paste pastes where anchor names: the OS clipboard when views is empty,
+ * else views. It returns what the paste did and the blocks it made.
  * @param {string} uuid
  * @param {block$0.Anchor} anchor
  * @param {block$0.ContentEntry[]} views
@@ -239,7 +309,7 @@ export function OpenTab(id) {
  */
 export function Paste(uuid, anchor, views) {
     return $Call.ByID(3215548807, uuid, anchor, views).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType7($result);
+        return $$createType8($result);
     }));
 }
 
@@ -266,7 +336,7 @@ export function PasteSlice(uuid, anchor, slice) {
  */
 export function Place(uuid, anchor, views) {
     return $Call.ByID(23258655, uuid, anchor, views).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType7($result);
+        return $$createType8($result);
     }));
 }
 
@@ -311,6 +381,18 @@ export function ReplaceTextBatch(uuid, blockID, edits) {
 }
 
 /**
+ * Resolve is where the address uri opens. An address that resolves to
+ * nothing is refused, saying why.
+ * @param {string} uri
+ * @returns {$CancellablePromise<domain$0.OpenTarget>}
+ */
+export function Resolve(uri) {
+    return $Call.ByID(2888738736, uri).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType12($result);
+    }));
+}
+
+/**
  * RetryBlockJob runs the job of block id in container uuid again; its
  * progress arrives as editor:block-changed events.
  * @param {string} uuid
@@ -319,6 +401,21 @@ export function ReplaceTextBatch(uuid, blockID, edits) {
  */
 export function RetryBlockJob(uuid, id) {
     return $Call.ByID(475670562, uuid, id);
+}
+
+/**
+ * RunCommand runs the slash command inv under id, which the page mints,
+ * and returns its PENDING step. Every later step arrives as an
+ * editor:command-result event under id. A command refused at once is an
+ * error.
+ * @param {string} id
+ * @param {command$0.Invocation} inv
+ * @returns {$CancellablePromise<editor$0.CommandResult>}
+ */
+export function RunCommand(id, inv) {
+    return $Call.ByID(3715082574, id, inv).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType13($result);
+    }));
 }
 
 /**
@@ -348,6 +445,16 @@ export function SetPresenting(uuid, presenting) {
 }
 
 /**
+ * SetScroll records offset as the scroll position of tab uuid.
+ * @param {string} uuid
+ * @param {number} offset
+ * @returns {$CancellablePromise<void>}
+ */
+export function SetScroll(uuid, offset) {
+    return $Call.ByID(1495417413, uuid, offset);
+}
+
+/**
  * SetUserIntent declares intent, "keep" or "trash", for container uuid; ""
  * clears it. Only a document carries an intent: any other container is
  * refused, writing nothing. It returns the container as stored afterwards.
@@ -357,6 +464,19 @@ export function SetPresenting(uuid, presenting) {
  */
 export function SetUserIntent(uuid, intent) {
     return $Call.ByID(2275935285, uuid, intent);
+}
+
+/**
+ * SetWorkspaceFeature switches feature for the whole app, with
+ * parameters; spelling's switch is kept in the settings. Their marks
+ * arrive as editor:marks events.
+ * @param {string} feature
+ * @param {boolean} enabled
+ * @param {{ [_ in string]?: any }} parameters
+ * @returns {$CancellablePromise<void>}
+ */
+export function SetWorkspaceFeature(feature, enabled, parameters) {
+    return $Call.ByID(1994999985, feature, enabled, parameters);
 }
 
 /**
@@ -382,5 +502,11 @@ const $$createType2 = $Create.Array($$createType1);
 const $$createType3 = domain$0.Tab.createFrom;
 const $$createType4 = block$0.SupportedActions.createFrom;
 const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = editor$0.Content.createFrom;
-const $$createType7 = editor$0.Pasted.createFrom;
+const $$createType6 = block$0.FrontendBlock.createFrom;
+const $$createType7 = $Create.Array($$createType6);
+const $$createType8 = editor$0.Pasted.createFrom;
+const $$createType9 = editor$0.Content.createFrom;
+const $$createType10 = domain$0.Candidate.createFrom;
+const $$createType11 = $Create.Array($$createType10);
+const $$createType12 = domain$0.OpenTarget.createFrom;
+const $$createType13 = editor$0.CommandResult.createFrom;

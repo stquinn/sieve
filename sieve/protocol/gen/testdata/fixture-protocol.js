@@ -37,7 +37,7 @@ export const Topic = Object.freeze({
 /** Every topic, for the blanket resync a client runs when its workspace socket reconnects. */
 export const AllTopics = Object.freeze(Object.values(Topic))
 
-/** Text-service producers. A `feature-control` frame names one; a `text-marks` push carries the one that found them. */
+/** Text-service producers. The bound `SetWorkspaceFeature` switches one; a `text-marks` push carries the one that found them. */
 export const Feature = Object.freeze({
   FIXTURE_CHECK: 'fixture-check',
 })

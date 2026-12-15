@@ -8,12 +8,14 @@
  * @property {string} MenuCommand a menu item the page acts on was clicked; its data is a `MenuCommand`
  * @property {string} EditorBlockChanged a job changed a block of the active container; its data is a `BlockChanged`
  * @property {string} EditorMarks inspection found one feature's marks in the active container; its data is a `MarksFound`
+ * @property {string} EditorCommandResult a command run by the bound editor's `RunCommand` took a step after its first; its data is a `CommandResult`
  * @property {string} NotebookInk the ink of a notebook, or of the Live view, changed; its data is an `InkEvent`
  */
 
 /** @typedef {import('../container/container-model.js').BlockChanged} BlockChanged */
 /** @typedef {import('../container/container-model.js').MarksFound} MarksFound */
 /** @typedef {import('../container/document-service.js').InkEvent} InkEvent */
+/** @typedef {import('./command-service.js').CommandResult} CommandResult */
 
 /**
  * Where on the page a file drop landed: the point under the pointer, in CSS
@@ -43,7 +45,8 @@
 /**
  * What the desktop app tells the page, as ServiceContext's `events`: the
  * window's close request, a file drop on it, a click of a menu item, a job's
- * change to a block, inspection's marks and a notebook's ink.
+ * change to a block, inspection's marks, a command's later steps and a
+ * notebook's ink.
  */
 export class DesktopBridge {
   /** @type {DesktopRuntime} */ #runtime
@@ -102,6 +105,16 @@ export class DesktopBridge {
    */
   onMarks(handler) {
     return this.#runtime.events.On(this.#runtime.names.EditorMarks, (event) => handler(event.data))
+  }
+
+  /**
+   * Calls `handler` with each step a command took after the one its
+   * `RunCommand` call answered, under the id the page gave it.
+   * @param {(result: CommandResult) => void} handler
+   * @returns {() => void} stops hearing it
+   */
+  onCommandResult(handler) {
+    return this.#runtime.events.On(this.#runtime.names.EditorCommandResult, (event) => handler(event.data))
   }
 
   /**

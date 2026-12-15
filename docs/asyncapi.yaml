@@ -13,36 +13,12 @@ channels:
     address: /api/ws/workspace
     title: workspace channel
     messages:
-      workspaceCommand:
-        $ref: '#/components/messages/workspaceCommand'
-      workspaceCommandCancel:
-        $ref: '#/components/messages/workspaceCommandCancel'
-      workspaceDraftPaste:
-        $ref: '#/components/messages/workspaceDraftPaste'
-      workspaceFeatureControl:
-        $ref: '#/components/messages/workspaceFeatureControl'
-      workspaceInkPageDrawn:
-        $ref: '#/components/messages/workspaceInkPageDrawn'
-      workspaceMentionQuery:
-        $ref: '#/components/messages/workspaceMentionQuery'
-      workspaceMentionResolve:
-        $ref: '#/components/messages/workspaceMentionResolve'
       workspacePing:
         $ref: '#/components/messages/workspacePing'
-      workspaceSessionScroll:
-        $ref: '#/components/messages/workspaceSessionScroll'
-      workspaceSpellIgnore:
-        $ref: '#/components/messages/workspaceSpellIgnore'
-      workspaceSpellLearn:
-        $ref: '#/components/messages/workspaceSpellLearn'
-      workspaceCommandResult:
-        $ref: '#/components/messages/workspaceCommandResult'
       workspaceContainerDeleted:
         $ref: '#/components/messages/workspaceContainerDeleted'
       workspaceContainerUpdated:
         $ref: '#/components/messages/workspaceContainerUpdated'
-      workspaceDraftPasted:
-        $ref: '#/components/messages/workspaceDraftPasted'
       workspaceError:
         $ref: '#/components/messages/workspaceError'
       workspaceInkDrawPage:
@@ -51,10 +27,6 @@ channels:
         $ref: '#/components/messages/workspaceInvalidate'
       workspaceJobsChanged:
         $ref: '#/components/messages/workspaceJobsChanged'
-      workspaceMentionResolved:
-        $ref: '#/components/messages/workspaceMentionResolved'
-      workspaceMentionResult:
-        $ref: '#/components/messages/workspaceMentionResult'
       workspacePong:
         $ref: '#/components/messages/workspacePong'
       workspaceSessionUpdated:
@@ -66,130 +38,23 @@ operations:
       $ref: '#/channels/workspace'
     summary: Frames the server accepts on the workspace channel.
     messages:
-      - $ref: '#/channels/workspace/messages/workspaceCommand'
-      - $ref: '#/channels/workspace/messages/workspaceCommandCancel'
-      - $ref: '#/channels/workspace/messages/workspaceDraftPaste'
-      - $ref: '#/channels/workspace/messages/workspaceFeatureControl'
-      - $ref: '#/channels/workspace/messages/workspaceInkPageDrawn'
-      - $ref: '#/channels/workspace/messages/workspaceMentionQuery'
-      - $ref: '#/channels/workspace/messages/workspaceMentionResolve'
       - $ref: '#/channels/workspace/messages/workspacePing'
-      - $ref: '#/channels/workspace/messages/workspaceSessionScroll'
-      - $ref: '#/channels/workspace/messages/workspaceSpellIgnore'
-      - $ref: '#/channels/workspace/messages/workspaceSpellLearn'
   workspaceSend:
     action: send
     channel:
       $ref: '#/channels/workspace'
     summary: Frames the server emits on the workspace channel.
     messages:
-      - $ref: '#/channels/workspace/messages/workspaceCommandResult'
       - $ref: '#/channels/workspace/messages/workspaceContainerDeleted'
       - $ref: '#/channels/workspace/messages/workspaceContainerUpdated'
-      - $ref: '#/channels/workspace/messages/workspaceDraftPasted'
       - $ref: '#/channels/workspace/messages/workspaceError'
       - $ref: '#/channels/workspace/messages/workspaceInkDrawPage'
       - $ref: '#/channels/workspace/messages/workspaceInvalidate'
       - $ref: '#/channels/workspace/messages/workspaceJobsChanged'
-      - $ref: '#/channels/workspace/messages/workspaceMentionResolved'
-      - $ref: '#/channels/workspace/messages/workspaceMentionResult'
       - $ref: '#/channels/workspace/messages/workspacePong'
       - $ref: '#/channels/workspace/messages/workspaceSessionUpdated'
 components:
   messages:
-    workspaceCommand:
-      name: command
-      title: command
-      summary: CommandFrame dispatches one slash command.
-      description: CommandFrame dispatches one slash command.
-      contentType: application/json
-      correlationId:
-        $ref: '#/components/correlationIds/correlationId'
-      payload:
-        $ref: '#/components/schemas/ProtocolCommandFrame'
-    workspaceCommandCancel:
-      name: command-cancel
-      title: command-cancel
-      summary: CommandCancelFrame cancels an in-flight command by its correlation id.
-      description: CommandCancelFrame cancels an in-flight command by its correlation id.
-      contentType: application/json
-      correlationId:
-        $ref: '#/components/correlationIds/correlationId'
-      payload:
-        $ref: '#/components/schemas/ProtocolCommandCancelFrame'
-    workspaceDraftPaste:
-      name: draft-paste
-      title: draft-paste
-      summary: DraftPasteFrame asks the server for the blocks a paste into a draft makes.
-      description: |-
-        DraftPasteFrame asks the server for the blocks a paste into a draft makes. A
-        draft is the client's own, so the server places nothing: it matches and builds
-        each item's block as a note's paste would, keeping any bytes as assets of
-        Container, and answers the blocks in draft-pasted. It rides the workspace channel, never HTTP, because Native reads
-        the user's clipboard and only the socket's origin allow-list and upgrade token
-        keep that to the app's own page.
-      contentType: application/json
-      correlationId:
-        $ref: '#/components/correlationIds/correlationId'
-      payload:
-        $ref: '#/components/schemas/ProtocolDraftPasteFrame'
-    workspaceFeatureControl:
-      name: feature-control
-      title: feature-control
-      summary: FeatureControlFrame switches one text-service feature on or off, and says what it is to work with.
-      description: |-
-        FeatureControlFrame switches one text-service feature on or off, and says what
-        it is to work with. It is the WHOLE lifecycle grammar for every producer that
-        reads the text substrate — present and future — so a new feature is a new
-        registered inspector and a new word in Feature, never a new frame type.
-
-        On the workspace wire it speaks for a feature that has one answer for the
-        whole app (spelling, which is persisted).
-
-        Parameters is the feature's own business — a search term, a case flag, an
-        imperative like replace-all — carried and never read by the framework, so a
-        feature's options cost the wire nothing.
-      contentType: application/json
-      payload:
-        $ref: '#/components/schemas/ProtocolFeatureControlFrame'
-    workspaceInkPageDrawn:
-      name: ink-page-drawn
-      title: ink-page-drawn
-      summary: InkPageDrawnFrame answers an ink-draw-page with the page as a PNG, or why it could not be drawn.
-      description: |-
-        InkPageDrawnFrame answers an ink-draw-page with the page as a PNG, or why it could not be drawn.
-        Only the client that was asked may answer.
-      contentType: application/json
-      correlationId:
-        $ref: '#/components/correlationIds/correlationId'
-      payload:
-        $ref: '#/components/schemas/ProtocolInkPageDrawnFrame'
-    workspaceMentionQuery:
-      name: mention-query
-      title: mention-query
-      summary: MentionQueryFrame is the `@`-picker's typeahead question.
-      description: |-
-        MentionQueryFrame is the `@`-picker's typeahead question. It is a frame type
-        of its own rather than a command: it is answered directly, with no job and no
-        PENDING/COMPLETE lifecycle.
-      contentType: application/json
-      correlationId:
-        $ref: '#/components/correlationIds/correlationId'
-      payload:
-        $ref: '#/components/schemas/ProtocolMentionQueryFrame'
-    workspaceMentionResolve:
-      name: mention-resolve
-      title: mention-resolve
-      summary: MentionResolveFrame asks where a coordinate opens.
-      description: |-
-        MentionResolveFrame asks where a coordinate opens. It exists so the frontend
-        holds coordinates as OPAQUE STRINGS and never decodes the address grammar
-        itself.
-      contentType: application/json
-      correlationId:
-        $ref: '#/components/correlationIds/correlationId'
-      payload:
-        $ref: '#/components/schemas/ProtocolMentionResolveFrame'
     workspacePing:
       name: ping
       title: ping
@@ -198,67 +63,6 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/ProtocolPingFrame'
-    workspaceSessionScroll:
-      name: session-scroll
-      title: session-scroll
-      summary: SessionScrollFrame persists one tab's scroll offset, debounced up while the user scrolls and pulled again at tab deactivation.
-      description: |-
-        SessionScrollFrame persists one tab's scroll offset, debounced up while the
-        user scrolls and pulled again at tab deactivation.
-
-        It is fire-and-forget and unanswered. It names its tab because the workspace
-        channel is not bound to a document; a tab closed mid-flight is a no-op.
-      contentType: application/json
-      payload:
-        $ref: '#/components/schemas/ProtocolSessionScrollFrame'
-    workspaceSpellIgnore:
-      name: spell-ignore
-      title: spell-ignore
-      summary: SpellIgnoreFrame stops a word being flagged for the rest of this run.
-      description: |-
-        SpellIgnoreFrame stops a word being flagged for the rest of this run.
-
-        Both spelling verbs ride the WORKSPACE channel rather than the document one
-        because neither is about a document: a word accepted while reading one note is
-        accepted in every note open beside it. Each is fire-and-forget and unanswered
-        — the visible effect is the marks that follow, pushed per document on the
-        channel that owns it.
-
-        They are the FEATURE'S OWN verbs and not its lifecycle: a judgement about one
-        word does not switch spelling on or off, which is what the feature-control
-        frame is for.
-      contentType: application/json
-      payload:
-        $ref: '#/components/schemas/ProtocolSpellIgnoreFrame'
-    workspaceSpellLearn:
-      name: spell-learn
-      title: spell-learn
-      summary: SpellLearnFrame adds a word to the user's durable dictionary, which survives a restart.
-      description: |-
-        SpellLearnFrame adds a word to the user's durable dictionary, which survives
-        a restart.
-      contentType: application/json
-      payload:
-        $ref: '#/components/schemas/ProtocolSpellLearnFrame'
-    workspaceCommandResult:
-      name: command-result
-      title: command-result
-      summary: CommandResultFrame reports one step of a command's lifecycle.
-      description: |-
-        CommandResultFrame reports one step of a command's lifecycle. A command emits
-        several: PENDING when the work is accepted, PENDING again each time its
-        running block changes — the block as it now stands, its answer grown by a
-        block the model wrote — then COMPLETE or ERROR. An ERROR after any of the
-        answer was written carries the block, cut short, with what was written.
-
-        It is correlated and therefore ack-shaped: it goes back on the socket the
-        request arrived on, never to whichever socket currently owns the workspace
-        channel.
-      contentType: application/json
-      correlationId:
-        $ref: '#/components/correlationIds/correlationId'
-      payload:
-        $ref: '#/components/schemas/ProtocolCommandResultFrame'
     workspaceContainerDeleted:
       name: container-deleted
       title: container-deleted
@@ -316,18 +120,6 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/ProtocolContainerUpdatedFrame'
-    workspaceDraftPasted:
-      name: draft-pasted
-      title: draft-pasted
-      summary: DraftPastedFrame answers a draft-paste.
-      description: |-
-        DraftPastedFrame answers a draft-paste. An empty list means the paste made no
-        block, and the client pastes natively.
-      contentType: application/json
-      correlationId:
-        $ref: '#/components/correlationIds/correlationId'
-      payload:
-        $ref: '#/components/schemas/ProtocolDraftPastedFrame'
     workspaceError:
       name: error
       title: error
@@ -342,10 +134,10 @@ components:
     workspaceInkDrawPage:
       name: ink-draw-page
       title: ink-draw-page
-      summary: InkDrawPageFrame asks one workspace client to draw a page of a Digital Note as a PNG, and is answered by an ink-page-drawn carrying the same correlation id.
+      summary: InkDrawPageFrame asks one workspace client to draw a page of a Digital Note as a PNG, and is answered by the bound notebooks.PageDrawn under the same correlation id.
       description: |-
         InkDrawPageFrame asks one workspace client to draw a page of a Digital Note as a PNG, and is
-        answered by an ink-page-drawn carrying the same correlation id. It carries everything the
+        answered by the bound notebooks.PageDrawn under the same correlation id. It carries everything the
         drawing needs: the client fetches nothing and needs no tab open. A fixed page is drawn whole,
         1404 pixels wide; an unbounded page is drawn framed to all its ink with a margin, its longer
         side at most 4096 pixels. Only committed ink is drawn.
@@ -377,33 +169,6 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/ProtocolJobsChangedFrame'
-    workspaceMentionResolved:
-      name: mention-resolved
-      title: mention-resolved
-      summary: MentionResolvedFrame answers "where does this coordinate open" with something the client can ACT on — a document to open, a block to reveal — and never anything it would have to parse.
-      description: |-
-        MentionResolvedFrame answers "where does this coordinate open" with something
-        the client can ACT on — a document to open, a block to reveal — and never
-        anything it would have to parse.
-
-        An unresolvable address is an ANSWER (found:false plus a reason), never a
-        dropped frame. Every key is present in every reply, so a consumer reading uuid
-        never has to tell "absent" from "empty".
-      contentType: application/json
-      correlationId:
-        $ref: '#/components/correlationIds/correlationId'
-      payload:
-        $ref: '#/components/schemas/ProtocolMentionResolvedFrame'
-    workspaceMentionResult:
-      name: mention-result
-      title: mention-result
-      summary: MentionResultFrame answers a typeahead.
-      description: MentionResultFrame answers a typeahead.
-      contentType: application/json
-      correlationId:
-        $ref: '#/components/correlationIds/correlationId'
-      payload:
-        $ref: '#/components/schemas/ProtocolMentionResultFrame'
     workspacePong:
       name: pong
       title: pong
@@ -434,115 +199,6 @@ components:
       payload:
         $ref: '#/components/schemas/ProtocolSessionUpdatedFrame'
   schemas:
-    BlockContentEntry:
-      type: object
-      description: |-
-        ContentEntry is one item from the browser clipboard DataTransfer.
-
-        Context carries what the entry's bytes cannot say about themselves. The keys
-        the backend reads:
-
-        	filename   the name a dropped file arrived under
-        	parentId   the composite block a nested source was rendered inside
-        	holderId   the block whose held content this entry carries (framework-stamped)
-        	readOnly   true when the entry is a view of a whole block that is read-only
-        	container  the document a copied sieve/<kind> view was copied from
-      properties:
-        mimeType:
-          type: string
-        content:
-          type: string
-        context:
-          type: object
-      required:
-        - mimeType
-        - content
-    BlockFrontendBlock:
-      type: object
-      description: |-
-        FrontendBlock is the wire shape the WYSIWYG editor renders from (Stage D.2).
-        It is a flattened, presentation-oriented projection of a SieveBlock with ONE
-        uniform shape per kind: the payload always rides in Attrs (prose's body at
-        Attrs["content"], structured props by key). The frontend renders prose to native
-        nodes from Attrs["content"] and structured blocks through their renderer straight
-        from Attrs — no markdown and no ProseMirror JSON cross the wire.
-      properties:
-        id:
-          type: string
-        kind:
-          type: string
-        attrs:
-          type: object
-        aliases:
-          type: array
-          items:
-            type: string
-      required:
-        - id
-        - kind
-    DomainAttachment:
-      type: object
-      description: |-
-        Attachment is a live edge to another NodeDescriptor in the system: the address
-        of something Sieve already holds, offered as context for one AI turn.
-
-        URI AND TITLE ARE THE WHOLE OF IT: the title labels the chip and names the
-        document in the prompt, the uri carries the address a model needs to read it.
-        NOTHING is fetched to use an attachment — the prompt path resolves no
-        addresses at all.
-
-        The title is the one it was attached under, so a document renamed or deleted
-        since still reads under the name the turn recorded.
-      properties:
-        uri:
-          type: string
-        title:
-          type: string
-      required:
-        - uri
-    DomainCandidate:
-      type: object
-      description: |-
-        Candidate is one hit of a search, and the one hit type every consumer reads:
-        what the picker, the sidebar, the quick switcher and MCP show, and what an
-        accepted mention persists. A source may only offer what it can also
-        dereference.
-
-        Summary and Detail are different sentences and neither substitutes for the
-        other: Detail disambiguates (folder · match snippet) and is discarded once a
-        candidate is picked, while Summary is the target's own description and is what
-        an accepted mention persists into the block it mints.
-      properties:
-        uri:
-          type: string
-        title:
-          type: string
-        kind:
-          type: string
-        detail:
-          type: string
-        summary:
-          type: string
-        type:
-          type: string
-        folder:
-          type: string
-        tags:
-          type: array
-          items:
-            type: string
-        modified:
-          type: string
-        matched:
-          $ref: '#/components/schemas/DomainSearchFields'
-        at:
-          type: string
-      required:
-        - uri
-        - title
-        - kind
-        - detail
-        - summary
     DomainJobInfo:
       type: object
       description: |-
@@ -574,123 +230,6 @@ components:
         - jobId
         - label
         - spinTab
-    DomainSearchField:
-      type: string
-      description: SearchField is one face of a thing that a search's terms are matched against.
-    DomainSearchFields:
-      type: array
-      description: SearchFields is a set of SearchField.
-      items:
-        $ref: '#/components/schemas/DomainSearchField'
-    ProtocolCommandArgs:
-      type: object
-      description: |-
-        CommandArgs is the message after the verb, as the caller's raw text/plain.
-        It is one of the frame's TWO PROJECTIONS of that message — Body is the other
-        — both authored by the caller, neither ever derived from the other. A caller
-        with no block form (a filing verb, a menu) sends text alone.
-
-        It is an object rather than a bare string so a command can grow named
-        arguments without a wire break.
-      properties:
-        text:
-          type: string
-          description: the message after the verb as raw text; the string projection of what body carries as blocks
-      required:
-        - text
-    ProtocolCommandBlock:
-      type: object
-      description: |-
-        CommandBlock is a block as the command wire carries it, in either direction:
-        the kind, and everything that kind owns. It is deliberately narrower than the
-        block itself — no position, no identity beyond what the attrs bag holds —
-        because neither direction mutates a document. Inbound it is a block the
-        composer authored; outbound it is a rendering instruction.
-      properties:
-        kind:
-          type: string
-        attrs:
-          type: object
-      required:
-        - kind
-        - attrs
-    ProtocolCommandCancelFrame:
-      type: object
-      description: CommandCancelFrame cancels an in-flight command by its correlation id.
-      properties:
-        type:
-          type: string
-        correlationId:
-          type: string
-      required:
-        - type
-        - correlationId
-    ProtocolCommandFrame:
-      type: object
-      description: CommandFrame dispatches one slash command.
-      properties:
-        type:
-          type: string
-        family:
-          type: string
-          description: the family the caller believes this command belongs to; empty skips the check
-        cmd:
-          type: string
-          description: the verb, without its slash
-        args:
-          $ref: '#/components/schemas/ProtocolCommandArgs'
-        correlationId:
-          type: string
-          description: required — a command with no correlation id is dropped, because its result could not be routed
-        context:
-          description: whatever the invoking surface knows about the selection, shaped by that surface
-        attachments:
-          type: array
-          description: coordinates the composer attached with @; what a command does with them is its own business
-          items:
-            $ref: '#/components/schemas/DomainAttachment'
-        body:
-          type: array
-          description: the message after the verb as ordered blocks; the structured projection of args.text — a command consumes whichever fits
-          items:
-            $ref: '#/components/schemas/ProtocolCommandBlock'
-      required:
-        - type
-        - cmd
-        - args
-        - correlationId
-    ProtocolCommandResultFrame:
-      type: object
-      description: |-
-        CommandResultFrame reports one step of a command's lifecycle. A command emits
-        several: PENDING when the work is accepted, PENDING again each time its
-        running block changes — the block as it now stands, its answer grown by a
-        block the model wrote — then COMPLETE or ERROR. An ERROR after any of the
-        answer was written carries the block, cut short, with what was written.
-
-        It is correlated and therefore ack-shaped: it goes back on the socket the
-        request arrived on, never to whichever socket currently owns the workspace
-        channel.
-      properties:
-        type:
-          type: string
-        correlationId:
-          type: string
-        cmd:
-          type: string
-        status:
-          type: string
-          description: PENDING (accepted, and again with the block each time it changes while running) | COMPLETE | ERROR
-        block:
-          $ref: '#/components/schemas/ProtocolCommandBlock'
-        error:
-          type: string
-          description: present on ERROR
-      required:
-        - type
-        - correlationId
-        - cmd
-        - status
     ProtocolContainerDeletedFrame:
       type: object
       description: |-
@@ -785,56 +324,6 @@ components:
         - meta
         - change
         - edited
-    ProtocolDraftPasteFrame:
-      type: object
-      description: |-
-        DraftPasteFrame asks the server for the blocks a paste into a draft makes. A
-        draft is the client's own, so the server places nothing: it matches and builds
-        each item's block as a note's paste would, keeping any bytes as assets of
-        Container, and answers the blocks in draft-pasted. It rides the workspace channel, never HTTP, because Native reads
-        the user's clipboard and only the socket's origin allow-list and upgrade token
-        keep that to the app's own page.
-      properties:
-        type:
-          type: string
-        correlationId:
-          type: string
-        container:
-          type: string
-          description: the container the draft will be sent to; it owns the assets
-        items:
-          type: array
-          description: 'what the page could read, one list of views per clipboard item: an image file is one view, its data URI with its name in context'
-          items:
-            type: array
-            items:
-              $ref: '#/components/schemas/BlockContentEntry'
-        native:
-          type: boolean
-          description: the page could read nothing; the server reads the OS clipboard itself
-      required:
-        - type
-        - correlationId
-        - container
-    ProtocolDraftPastedFrame:
-      type: object
-      description: |-
-        DraftPastedFrame answers a draft-paste. An empty list means the paste made no
-        block, and the client pastes natively.
-      properties:
-        type:
-          type: string
-        correlationId:
-          type: string
-        blocks:
-          type: array
-          description: never null; in paste order, each a whole block of a kind a draft takes
-          items:
-            $ref: '#/components/schemas/BlockFrontendBlock'
-      required:
-        - type
-        - correlationId
-        - blocks
     ProtocolErrorFrame:
       type: object
       description: |-
@@ -849,41 +338,11 @@ components:
       required:
         - type
         - message
-    ProtocolFeatureControlFrame:
-      type: object
-      description: |-
-        FeatureControlFrame switches one text-service feature on or off, and says what
-        it is to work with. It is the WHOLE lifecycle grammar for every producer that
-        reads the text substrate — present and future — so a new feature is a new
-        registered inspector and a new word in Feature, never a new frame type.
-
-        On the workspace wire it speaks for a feature that has one answer for the
-        whole app (spelling, which is persisted).
-
-        Parameters is the feature's own business — a search term, a case flag, an
-        imperative like replace-all — carried and never read by the framework, so a
-        feature's options cost the wire nothing.
-      properties:
-        type:
-          type: string
-        feature:
-          type: string
-          description: which producer this is about; a word from the registered feature vocabulary, refused when nothing serves it
-        enabled:
-          type: boolean
-          description: the state the feature is being put INTO, not a request to flip
-        parameters:
-          type: object
-          description: what the feature is to work with; interpreted by that feature alone
-      required:
-        - type
-        - feature
-        - enabled
     ProtocolInkDrawPageFrame:
       type: object
       description: |-
         InkDrawPageFrame asks one workspace client to draw a page of a Digital Note as a PNG, and is
-        answered by an ink-page-drawn carrying the same correlation id. It carries everything the
+        answered by the bound notebooks.PageDrawn under the same correlation id. It carries everything the
         drawing needs: the client fetches nothing and needs no tab open. A fixed page is drawn whole,
         1404 pixels wide; an unbounded page is drawn framed to all its ink with a margin, its longer
         side at most 4096 pixels. Only committed ink is drawn.
@@ -892,7 +351,7 @@ components:
           type: string
         correlationId:
           type: string
-          description: echoed on the ink-page-drawn answer
+          description: the request PageDrawn answers
         container:
           type: string
           description: the note's uuid
@@ -1044,26 +503,6 @@ components:
       required:
         - id
         - params
-    ProtocolInkPageDrawnFrame:
-      type: object
-      description: |-
-        InkPageDrawnFrame answers an ink-draw-page with the page as a PNG, or why it could not be drawn.
-        Only the client that was asked may answer.
-      properties:
-        type:
-          type: string
-        correlationId:
-          type: string
-          description: the ink-draw-page's, echoed
-        png:
-          type: string
-          description: the image, base64; absent with error
-        error:
-          type: string
-          description: present only when the page could not be drawn
-      required:
-        - type
-        - correlationId
     ProtocolInkPageExport:
       type: object
       description: |-
@@ -1120,102 +559,6 @@ components:
         - type
         - active
         - queued
-    ProtocolMentionQueryFrame:
-      type: object
-      description: |-
-        MentionQueryFrame is the `@`-picker's typeahead question. It is a frame type
-        of its own rather than a command: it is answered directly, with no job and no
-        PENDING/COMPLETE lifecycle.
-      properties:
-        type:
-          type: string
-        q:
-          type: string
-          description: the partial the user has typed; every durable thing whose name holds it is answered, ranked
-        correlationId:
-          type: string
-      required:
-        - type
-        - q
-        - correlationId
-    ProtocolMentionResolveFrame:
-      type: object
-      description: |-
-        MentionResolveFrame asks where a coordinate opens. It exists so the frontend
-        holds coordinates as OPAQUE STRINGS and never decodes the address grammar
-        itself.
-      properties:
-        type:
-          type: string
-        uri:
-          type: string
-          description: 'a domain.Address coordinate: sieve://{container}[?version={n}], sieve://{container}/{leaf}[?version={n}]'
-        correlationId:
-          type: string
-      required:
-        - type
-        - uri
-        - correlationId
-    ProtocolMentionResolvedFrame:
-      type: object
-      description: |-
-        MentionResolvedFrame answers "where does this coordinate open" with something
-        the client can ACT on — a document to open, a block to reveal — and never
-        anything it would have to parse.
-
-        An unresolvable address is an ANSWER (found:false plus a reason), never a
-        dropped frame. Every key is present in every reply, so a consumer reading uuid
-        never has to tell "absent" from "empty".
-      properties:
-        type:
-          type: string
-        correlationId:
-          type: string
-        uri:
-          type: string
-          description: the coordinate that was asked about, echoed
-        found:
-          type: boolean
-        uuid:
-          type: string
-          description: the container to open
-        blockId:
-          type: string
-          description: the block to reveal inside it; empty for a whole container
-        kind:
-          type: string
-          description: the target's own noun, e.g. note
-        title:
-          type: string
-        error:
-          type: string
-          description: why it did not resolve
-      required:
-        - type
-        - correlationId
-        - uri
-        - found
-        - uuid
-        - blockId
-        - kind
-        - title
-    ProtocolMentionResultFrame:
-      type: object
-      description: MentionResultFrame answers a typeahead.
-      properties:
-        type:
-          type: string
-        correlationId:
-          type: string
-        candidates:
-          type: array
-          description: never null — the picker renders a list, and an empty one means no matches
-          items:
-            $ref: '#/components/schemas/DomainCandidate'
-      required:
-        - type
-        - correlationId
-        - candidates
     ProtocolPingFrame:
       type: object
       description: PingFrame is a liveness probe, answered with a PongFrame.
@@ -1232,27 +575,6 @@ components:
           type: string
       required:
         - type
-    ProtocolSessionScrollFrame:
-      type: object
-      description: |-
-        SessionScrollFrame persists one tab's scroll offset, debounced up while the
-        user scrolls and pulled again at tab deactivation.
-
-        It is fire-and-forget and unanswered. It names its tab because the workspace
-        channel is not bound to a document; a tab closed mid-flight is a no-op.
-      properties:
-        type:
-          type: string
-        id:
-          type: string
-          description: the tab whose position this is
-        scroll:
-          type: integer
-          description: 'the scroll position in its surface''s own pixels: from the top of a document, up from the newest message of a chat'
-      required:
-        - type
-        - id
-        - scroll
     ProtocolSessionUpdatedFrame:
       type: object
       description: |-
@@ -1280,43 +602,6 @@ components:
       required:
         - type
         - parts
-    ProtocolSpellIgnoreFrame:
-      type: object
-      description: |-
-        SpellIgnoreFrame stops a word being flagged for the rest of this run.
-
-        Both spelling verbs ride the WORKSPACE channel rather than the document one
-        because neither is about a document: a word accepted while reading one note is
-        accepted in every note open beside it. Each is fire-and-forget and unanswered
-        — the visible effect is the marks that follow, pushed per document on the
-        channel that owns it.
-
-        They are the FEATURE'S OWN verbs and not its lifecycle: a judgement about one
-        word does not switch spelling on or off, which is what the feature-control
-        frame is for.
-      properties:
-        type:
-          type: string
-        word:
-          type: string
-          description: the word as it was written; the server folds it to the form the dictionary is keyed by
-      required:
-        - type
-        - word
-    ProtocolSpellLearnFrame:
-      type: object
-      description: |-
-        SpellLearnFrame adds a word to the user's durable dictionary, which survives
-        a restart.
-      properties:
-        type:
-          type: string
-        word:
-          type: string
-          description: the word as it was written; the server folds it to the form the dictionary is keyed by
-      required:
-        - type
-        - word
     ProtocolTopic:
       type: string
       description: |-

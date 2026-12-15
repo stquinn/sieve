@@ -11,6 +11,9 @@ import { Create as $Create } from "@wailsio/runtime";
 import * as block$0 from "../block/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as command$0 from "../command/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as domain$0 from "../domain/models.js";
 
 /**
@@ -205,6 +208,76 @@ export const ChangeKind = {
  */
 
 /**
+ * CommandResult is one step of a command's lifecycle, under the id the page
+ * gave the command. A command answers PENDING when it is accepted, PENDING
+ * again each time its running block changes (the block as it now stands, its
+ * answer grown), then COMPLETE or ERROR. An ERROR after any of the answer was
+ * written carries the block, cut short, with what was written.
+ */
+export class CommandResult {
+    /**
+     * Creates a new CommandResult instance.
+     * @param {Partial<CommandResult>} [$$source = {}] - The source object to create the CommandResult.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("cmd" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["cmd"] = "";
+        }
+        if (!("status" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["status"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Block is the block this step produced, replacing the one before; nil
+             * when the step produced none.
+             * @member
+             * @type {command$0.Block | null | undefined}
+             */
+            this["block"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Error says why the command failed; "" unless Status is ERROR.
+             * @member
+             * @type {string | undefined}
+             */
+            this["error"] = undefined;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CommandResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {CommandResult}
+     */
+    static createFrom($$source = {}) {
+        const $$createField3_0 = $$createType4;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("block" in $$parsedSource) {
+            $$parsedSource["block"] = $$createField3_0($$parsedSource["block"]);
+        }
+        return new CommandResult(/** @type {Partial<CommandResult>} */($$parsedSource));
+    }
+}
+
+/**
  * Content is a held container as the editor serves it to be shown.
  */
 export class Content {
@@ -275,9 +348,9 @@ export class Content {
      * @returns {Content}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType3;
-        const $$createField4_0 = $$createType4;
-        const $$createField5_0 = $$createType5;
+        const $$createField3_0 = $$createType5;
+        const $$createField4_0 = $$createType6;
+        const $$createField5_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("blocks" in $$parsedSource) {
             $$parsedSource["blocks"] = $$createField3_0($$parsedSource["blocks"]);
@@ -342,7 +415,7 @@ export class Marks {
      * @returns {Marks}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType7;
+        const $$createField3_0 = $$createType9;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("blocks" in $$parsedSource) {
             $$parsedSource["blocks"] = $$createField3_0($$parsedSource["blocks"]);
@@ -385,8 +458,8 @@ export class Pasted {
      * @returns {Pasted}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType8;
-        const $$createField1_0 = $$createType9;
+        const $$createField0_0 = $$createType10;
+        const $$createField1_0 = $$createType11;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("result" in $$parsedSource) {
             $$parsedSource["result"] = $$createField0_0($$parsedSource["result"]);
@@ -402,17 +475,19 @@ export class Pasted {
 const $$createType0 = block$0.FrontendBlock.createFrom;
 const $$createType1 = $Create.Nullable($$createType0);
 const $$createType2 = $Create.Array($Create.Any);
-const $$createType3 = $Create.Array($$createType0);
-const $$createType4 = domain$0.Tab.createFrom;
-const $$createType5 = $Create.Map($Create.Any, $Create.Any);
-const $$createType6 = domain$0.BlockMarks.createFrom;
-const $$createType7 = $Create.Array($$createType6);
-const $$createType8 = block$0.PasteResult.createFrom;
-var $$createType9 = /** @type {(...args: any[]) => any} */(function $$initCreateType9(...args) {
-    if ($$createType9 === $$initCreateType9) {
-        $$createType9 = $$createType11;
+const $$createType3 = command$0.Block.createFrom;
+const $$createType4 = $Create.Nullable($$createType3);
+const $$createType5 = $Create.Array($$createType0);
+const $$createType6 = domain$0.Tab.createFrom;
+const $$createType7 = $Create.Map($Create.Any, $Create.Any);
+const $$createType8 = domain$0.BlockMarks.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = block$0.PasteResult.createFrom;
+var $$createType11 = /** @type {(...args: any[]) => any} */(function $$initCreateType11(...args) {
+    if ($$createType11 === $$initCreateType11) {
+        $$createType11 = $$createType13;
     }
-    return $$createType9(...args);
+    return $$createType11(...args);
 });
-const $$createType10 = Change.createFrom;
-const $$createType11 = $Create.Array($$createType10);
+const $$createType12 = Change.createFrom;
+const $$createType13 = $Create.Array($$createType12);

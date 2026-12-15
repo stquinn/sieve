@@ -194,9 +194,8 @@ export class DocumentService {
   }
 
   /**
-   * Pastes where `anchor` names: a drop that has just landed, which Go takes from
-   * the native drop bucket first; else the OS clipboard, which Go reads itself,
-   * when `entries` is empty; else `entries`. Resolves Go's `PasteResult`, whose
+   * Pastes where `anchor` names: the OS clipboard, which Go reads itself, when
+   * `entries` is empty; else `entries`. Resolves Go's `PasteResult`, whose
    * `outcome` is the field the caller switches on: `block` (made, and folded into
    * the model), `content` (insert `html`) or `none` (replay the clipboard
    * locally).
@@ -205,6 +204,17 @@ export class DocumentService {
    */
   paste(uuid, anchor, entries) {
     return this.#pasted(uuid, () => this.#services.editor.Paste(uuid, anchor, /** @type {any[]} */ (entries)))
+  }
+
+  /**
+   * Places a drop that has just landed where `anchor` names: the files Go holds
+   * from the native drop bucket; else the files `entries` name; else `entries`,
+   * as a paste of them. Resolves Go's `PasteResult`, as `paste` does.
+   * @param {string} uuid @param {BlockAnchor} anchor @param {object[]} entries
+   * @returns {Promise<PasteResult>}
+   */
+  drop(uuid, anchor, entries) {
+    return this.#pasted(uuid, () => this.#services.editor.Drop(uuid, anchor, /** @type {any[]} */ (entries)))
   }
 
   /**

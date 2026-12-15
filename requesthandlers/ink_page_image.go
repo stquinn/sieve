@@ -2,12 +2,10 @@ package requesthandlers
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 
-	"sieve/logger"
 	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
 )
@@ -41,24 +39,20 @@ func (d *InkPageDrawer) DrawPage(ctx context.Context, page notebook.PageDrawing)
 	if err != nil {
 		return nil, err
 	}
-	drawn, ok := answer.(protocol.InkPageDrawnFrame)
+	drawn, ok := answer.(notebook.DrawnPage)
 	if !ok {
 		return nil, fmt.Errorf("the answer to %s is a %T", protocol.TypeInkDrawPage, answer)
 	}
 	if drawn.Error != "" {
 		return nil, fmt.Errorf("the window could not draw the page: %s", drawn.Error)
 	}
-	return base64.StdEncoding.DecodeString(drawn.PNG)
+	return drawn.PNG, nil
 }
 
-// handleInkPageDrawn hands a drawn page to the request waiting for it.
-func (h *WsHandler) handleInkPageDrawn(f inboundFrame) {
-	var msg protocol.InkPageDrawnFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeInkPageDrawn, err)
-		return
+// Drawn hands drawing to the DrawPage that asked for it under request.
+func (d *InkPageDrawer) Drawn(request string, drawing notebook.DrawnPage) error {
+	if !d.requests.answer(request, drawing) {
+		return fmt.Errorf("no drawing is waiting for %s", request)
 	}
-	if !h.broadcast.requests.answer(f.conn, msg.CorrelationID, msg) {
-		logger.Warn("ws: a drawn page nothing is waiting for", "correlationId", msg.CorrelationID)
-	}
+	return nil
 }

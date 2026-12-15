@@ -86,6 +86,41 @@ func NewContext(raw json.RawMessage, attachments []domain.Attachment, body Block
 	return ctx
 }
 
+// Invocation is one slash command as the page invokes it: the verb, the
+// message after it in its two projections (Text and Body, both authored by the
+// caller, neither derived from the other), and what the invoking surface and
+// the composer know of where it was invoked.
+type Invocation struct {
+	// Family is the family the caller believes Cmd belongs to; "" skips the
+	// check (Registry.Dispatch).
+	Family string `json:"family,omitempty"`
+	// Cmd is the verb, without its slash.
+	Cmd string `json:"cmd"`
+	// Text is the message after the verb as raw text.
+	Text string `json:"text"`
+	// Context is whatever the invoking surface knows about the selection,
+	// shaped by that surface; it is decoded by NewContext.
+	Context json.RawMessage `json:"context,omitempty"`
+	// Attachments are the addresses the composer attached with @.
+	Attachments []domain.Attachment `json:"attachments,omitempty"`
+	// Body is the message after the verb as the blocks it was written as, in
+	// order. A block naming no kind is dropped: nothing can render it.
+	Body Blocks `json:"body,omitempty"`
+}
+
+// Invoked is the Context the invocation gives its command: the surface's
+// context decoded, with the composer's attachments and the body's blocks that
+// name a kind.
+func (inv Invocation) Invoked() Context {
+	var body Blocks
+	for _, b := range inv.Body {
+		if b.Kind != "" {
+			body = append(body, b)
+		}
+	}
+	return NewContext(inv.Context, inv.Attachments, body)
+}
+
 type Block struct {
 	Kind  string                 `json:"kind"`
 	Attrs map[string]interface{} `json:"attrs"`
@@ -175,7 +210,7 @@ func (b *Block) stampIdentity(id string) {
 	b.Attrs["id"] = id
 }
 
-type Outcome struct { // wire-blind: WsHandler maps this to command-result frames
+type Outcome struct {
 	Status string
 	Block  *Block
 	Err    string

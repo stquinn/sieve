@@ -387,14 +387,14 @@ describe('BlockProviderAdapter', () => {
     it.each([
       ['smart', { kind: 'smart', entries: TEXT }, 'c1', 'paste', [UUID, { afterBlockId: 'c1' }, TEXT]],
       ['an unnamed kind, as smart', { entries: TEXT }, 'c1', 'paste', [UUID, { afterBlockId: 'c1' }, TEXT]],
-      ['native-drop', { kind: 'native-drop', entries: DROPPED }, null, 'paste', [UUID, { atFront: true }, DROPPED]],
+      ['native-drop', { kind: 'native-drop', entries: DROPPED }, null, 'drop', [UUID, { atFront: true }, DROPPED]],
       ['native-clipboard', { kind: 'native-clipboard' }, 'p2', 'paste', [UUID, { afterBlockId: 'p2' }, []]],
       ['place', { kind: 'place', entries: TEXT }, 'c1', 'place', [UUID, { afterBlockId: 'c1' }, TEXT]],
       ['slice', { kind: 'slice', slice: SLICE }, 'c1', 'pasteSlice', [UUID, { afterBlockId: 'c1' }, SLICE]],
     ])('carries %s on its own call, the anchor naming the block it follows', async (_, payload, after, verb, args) => {
       await provider.paste(/** @type {any} */ (payload), after)
       expect(documents[verb].mock.calls).toEqual([args])
-      for (const other of ['paste', 'place', 'pasteSlice']) if (other !== verb) expect(documents[other]).not.toHaveBeenCalled()
+      for (const other of ['paste', 'drop', 'place', 'pasteSlice']) if (other !== verb) expect(documents[other]).not.toHaveBeenCalled()
     })
 
     it('answers a slice it pasted as a block made', async () => {

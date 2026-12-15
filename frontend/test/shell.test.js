@@ -1467,6 +1467,15 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
     expect([tabA.editor.viewState, w.getTab('doc-b').viewState]).toEqual([state, null])
   })
 
+  it("tab switch: the outgoing tab's scroll is kept through the bound editor, as a whole offset", () => {
+    const services = fakeServices()
+    const w = newWorkspace(undefined, services)
+    const tabA = w.activateDocument('doc-a', edOpts)
+    vi.spyOn(tabA.editor, 'getSelectionContext').mockReturnValue(/** @type {any} */ ({ scroll: 420.6 }))
+    w.activateDocument('doc-b', edOpts)
+    expect(services.editor.SetScroll.mock.calls).toEqual([['doc-a', 421]])
+  })
+
   // The leaf an address names, and the text sought there, reach the lens of the
   // container it opened at the activation that open causes — a new lens, or the
   // one kept — and only there.

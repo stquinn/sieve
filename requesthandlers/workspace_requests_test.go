@@ -3,7 +3,6 @@ package requesthandlers
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"image"
@@ -98,15 +97,15 @@ func (p *pageDrawing) pageImages() []string {
 	return out
 }
 
-// drawingClient is a workspace client that answers every ink-draw-page it reads with answer,
-// and reports each request it answered.
+// drawingClient is a workspace client that answers every ink-draw-page it reads with answer, as
+// the page does, through the notebooks' PageDrawn, and reports each request it answered.
 type drawingClient struct {
 	conn  *websocket.Conn
 	asked chan protocol.InkDrawPageFrame
 }
 
 // dialDrawing connects a workspace client that answers with answer; nil answers nothing.
-func (p *pageDrawing) dialDrawing(answer func(protocol.InkDrawPageFrame) protocol.InkPageDrawnFrame) *drawingClient {
+func (p *pageDrawing) dialDrawing(answer func(protocol.InkDrawPageFrame) notebook.DrawnPage) *drawingClient {
 	p.t.Helper()
 	d := &drawingClient{conn: dialWorkspaceWS(p.t, p.wires), asked: make(chan protocol.InkDrawPageFrame, 8)}
 	p.t.Cleanup(func() { d.conn.Close() })
@@ -122,11 +121,7 @@ func (p *pageDrawing) dialDrawing(answer func(protocol.InkDrawPageFrame) protoco
 			}
 			d.asked <- frame
 			if answer != nil {
-				reply := answer(frame)
-				reply.Type, reply.CorrelationID = protocol.TypeInkPageDrawn, frame.CorrelationID
-				if d.conn.WriteJSON(reply) != nil {
-					return
-				}
+				_ = p.sp.Notebooks.PageDrawn(frame.CorrelationID, answer(frame))
 			}
 		}
 	}()
@@ -155,10 +150,8 @@ func aPNG(t *testing.T) []byte {
 	return buf.Bytes()
 }
 
-func drawnAs(img []byte) func(protocol.InkDrawPageFrame) protocol.InkPageDrawnFrame {
-	return func(protocol.InkDrawPageFrame) protocol.InkPageDrawnFrame {
-		return protocol.InkPageDrawnFrame{PNG: base64.StdEncoding.EncodeToString(img)}
-	}
+func drawnAs(img []byte) func(protocol.InkDrawPageFrame) notebook.DrawnPage {
+	return func(protocol.InkDrawPageFrame) notebook.DrawnPage { return notebook.DrawnPage{PNG: img} }
 }
 
 // A page image is asked of the client that connected last, which is sent the page whole; the PNG
@@ -196,8 +189,8 @@ func TestWorkspaceRequests_TheNewestClientDrawsThePageAndItIsKept(t *testing.T) 
 	}
 }
 
-// A request asks the connection that joined last, and only it, and counts an answer only from
-// that connection under the request's correlation id.
+// A request asks the connection that joined last, and only it, and takes one answer, under the
+// request's correlation id.
 func TestWorkspaceRequests_AsksTheNewestConnectionAndHearsOnlyIt(t *testing.T) {
 	b := NewWorkspaceBroadcast(nil, nil)
 	earlier, asked := newRecordedConn(), newRecordedConn()
@@ -222,14 +215,14 @@ func TestWorkspaceRequests_AsksTheNewestConnectionAndHearsOnlyIt(t *testing.T) {
 		t.Fatal("nothing was asked")
 	}
 
-	if b.requests.answer(earlier.wsConn, id, "forged") {
-		t.Error("an answer from a connection not asked was taken")
-	}
-	if b.requests.answer(asked.wsConn, "another id", "misdirected") {
+	if b.requests.answer("another id", "misdirected") {
 		t.Error("an answer under another correlation id was taken")
 	}
-	if !b.requests.answer(asked.wsConn, id, "drawn") {
-		t.Fatal("the answer of the connection asked was refused")
+	if !b.requests.answer(id, "drawn") {
+		t.Fatal("the answer under the request's id was refused")
+	}
+	if b.requests.answer(id, "again") {
+		t.Error("a second answer to one request was taken")
 	}
 	select {
 	case answer := <-got:
@@ -273,8 +266,8 @@ func TestWorkspaceRequests_APageNobodyDrawsIsAnError(t *testing.T) {
 			}()
 		}, ErrNoWorkspaceAnswer, ErrNoWorkspaceAnswer.Error()},
 		{"a client that could not draw", func(p *pageDrawing) {
-			p.dialDrawing(func(protocol.InkDrawPageFrame) protocol.InkPageDrawnFrame {
-				return protocol.InkPageDrawnFrame{Error: "no 2d canvas context"}
+			p.dialDrawing(func(protocol.InkDrawPageFrame) notebook.DrawnPage {
+				return notebook.DrawnPage{Error: "no 2d canvas context"}
 			})
 		}, nil, "no 2d canvas context"},
 	} {

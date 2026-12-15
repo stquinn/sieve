@@ -616,6 +616,8 @@ type pngDrawer struct {
 	drawn []link.ID
 }
 
+func (d *pngDrawer) Drawn(string, notebook.DrawnPage) error { return nil }
+
 func (d *pngDrawer) DrawPage(_ context.Context, page notebook.PageDrawing) ([]byte, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

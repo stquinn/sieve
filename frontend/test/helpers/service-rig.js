@@ -68,6 +68,7 @@ export function stubDocumentService(overrides = {}) {
     retry: vi.fn(),
     persist: vi.fn(),
     paste: vi.fn(() => Promise.resolve({ outcome: 'none' })),
+    drop: vi.fn(() => Promise.resolve({ outcome: 'none' })),
     place: vi.fn(() => Promise.resolve({ outcome: 'none' })),
     pasteSlice: vi.fn(() => Promise.resolve()),
     detectExtractions: vi.fn(() => Promise.resolve([])),
@@ -136,10 +137,11 @@ export class FakeEvents {
   onBlockChanged = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('block-changed', h))
   onMarks = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('marks', h))
   onInk = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('ink', h))
+  onCommandResult = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('command-result', h))
 
   /**
    * Raises one event to everything hearing it.
-   * @param {'closing'|'files-dropped'|'menu-command'|'block-changed'|'marks'|'ink'} name @param {any} [data]
+   * @param {'closing'|'files-dropped'|'menu-command'|'block-changed'|'marks'|'ink'|'command-result'} name @param {any} [data]
    */
   emit(name, data) {
     for (const handler of [...(this.#heard.get(name) || [])]) handler(data)
@@ -196,6 +198,8 @@ export function fakeServices() {
       PasteSlice: vi.fn((/** @type {string} */ _uuid, /** @type {any} */ _anchor, /** @type {any[][]} */ _slice) => Promise.resolve([])),
       Paste: vi.fn((/** @type {string} */ _uuid, /** @type {any} */ _anchor, /** @type {any[]} */ _views) => Promise.resolve({ result: { outcome: 'none' }, changes: [] })),
       Place: vi.fn((/** @type {string} */ _uuid, /** @type {any} */ _anchor, /** @type {any[]} */ _views) => Promise.resolve({ result: { outcome: 'none' }, changes: [] })),
+      Drop: vi.fn((/** @type {string} */ _uuid, /** @type {any} */ _anchor, /** @type {any[]} */ _views) => Promise.resolve({ result: { outcome: 'none' }, changes: [] })),
+      DraftPaste: vi.fn((/** @type {string} */ _container, /** @type {any[]} */ _items, /** @type {boolean} */ _native) => Promise.resolve([])),
       DetectExtractions: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ _kind, /** @type {any[]} */ _entries) => Promise.resolve([])),
       ReplaceText: vi.fn((/** @type {string} */ _uuid, /** @type {any} */ edit) => Promise.resolve(change.replaced(edit.BlockID, edit.BlockID, 'prose'))),
       ReplaceTextBatch: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ id, /** @type {any[]} */ _edits) => Promise.resolve(change.replaced(id, id, 'prose'))),
@@ -210,6 +214,14 @@ export function fakeServices() {
       RetryBlockJob: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ _id) => Promise.resolve()),
       AppendExchange: vi.fn((/** @type {string} */ _uuid, /** @type {any[]} */ _question) => Promise.resolve([])),
       NewDocumentFromTranscript: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ _pageID) => Promise.resolve('')),
+      SetScroll: vi.fn((/** @type {string} */ _uuid, /** @type {number} */ _offset) => Promise.resolve()),
+      Mentions: vi.fn((/** @type {string} */ _q) => Promise.resolve([])),
+      Resolve: vi.fn((/** @type {string} */ uri) => Promise.resolve({ URI: uri, UUID: '', BlockID: '', Kind: '', Title: '' })),
+      IgnoreWord: vi.fn((/** @type {string} */ _word) => Promise.resolve()),
+      LearnWord: vi.fn((/** @type {string} */ _word) => Promise.resolve()),
+      SetWorkspaceFeature: vi.fn((/** @type {string} */ _feature, /** @type {boolean} */ _enabled, /** @type {any} */ _parameters) => Promise.resolve()),
+      RunCommand: vi.fn((/** @type {string} */ id, /** @type {any} */ inv) => Promise.resolve({ id, cmd: inv.cmd, status: 'PENDING' })),
+      CancelCommand: vi.fn((/** @type {string} */ _id) => Promise.resolve()),
     },
     session: {
       TogglePanel: vi.fn((/** @type {string} */ _panel) => Promise.resolve()),
@@ -229,6 +241,7 @@ export function fakeServices() {
       InkPage: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ pageID, /** @type {string} */ _renderer) => Promise.resolve({ pageId: pageID, seq: 0, key: '', page: { strokes: [] }, after: [] })),
       KeepDrawing: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ _pageID, /** @type {string} */ _key, /** @type {string} */ _drawing) => Promise.resolve()),
       PageViewed: vi.fn((/** @type {string} */ _uuid, /** @type {string} */ _pageID) => Promise.resolve()),
+      PageDrawn: vi.fn((/** @type {string} */ _request, /** @type {any} */ _drawing) => Promise.resolve()),
     },
     desktop: {
       OpenURL: vi.fn((/** @type {string} */ _url) => Promise.resolve()),

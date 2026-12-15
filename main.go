@@ -112,7 +112,7 @@ func main() {
 		Themes:  themes,
 	}
 	app := NewApp(broadcast, libSvc)
-	wiring.Blocks, wiring.Marks, wiring.InkStrokes = app, app, app
+	wiring.Blocks, wiring.Marks, wiring.InkStrokes, wiring.Commands = app, app, app, app
 	app.orch = sieve.NewLifecycleOrchestrator(libSvc, wiring, app.libraryOpened, app, cliArg, os.Getenv("SIEVE_STORE"))
 	// Before the router is assembled: the WS upgrade gate is built with whatever
 	// the token is at Mount time, and the app shell is rendered with it. Without a

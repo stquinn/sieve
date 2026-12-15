@@ -252,6 +252,46 @@ func TestPaste_TheClipboardUnopenedDocumentIsNothing(t *testing.T) {
 	}
 }
 
+// A paste is what was copied, never a drop: it takes nothing from the native
+// drop bucket, and a pasted text naming a real file is pasted as the text it
+// is, the file unread.
+func TestPaste_NeverReadsAFileItWasNotGiven(t *testing.T) {
+	cases := []struct {
+		name   string
+		bucket bool
+		views  func(path string) []block.ContentEntry
+	}{
+		{name: "a drop waiting in the bucket", bucket: true, views: func(string) []block.ContentEntry {
+			return []block.ContentEntry{{MIMEType: "text/plain", Content: "just text"}}
+		}},
+		{name: "a bare path pasted as text", views: func(path string) []block.ContentEntry {
+			return []block.ContentEntry{{MIMEType: "text/plain", Content: path}}
+		}},
+		{name: "a file: URI pasted as text", views: func(path string) []block.ContentEntry {
+			return []block.ContentEntry{{MIMEType: "text/plain", Content: "file://" + path}}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			es, uuid := newClipboardEditor(t)
+			path := strings.TrimPrefix(writeDropped(t, "secret.yml", "openapi: 3.0.0"), "file://")
+			bucket := &fakeDropBucket{}
+			if tc.bucket {
+				bucket.paths = []string{path}
+			}
+			es.SetPendingDrops(bucket)
+
+			es.Paste(uuid, atFront, tc.views(path))
+
+			for _, b := range es.shadowFor(uuid).SnapshotBlocks() {
+				if b.Kind == "reference" {
+					t.Errorf("the paste read a file: %+v", b)
+				}
+			}
+		})
+	}
+}
+
 // newClipboardEditor stands up the drop editor (real reference kind, so a copied
 // file's journey is the production one) plus an image kind for the other branch.
 func newClipboardEditor(t *testing.T) (*EditorService, string) {

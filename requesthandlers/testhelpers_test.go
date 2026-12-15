@@ -176,7 +176,7 @@ func newWsTestServerOver(t *testing.T, debounce time.Duration, jobs JobsSource, 
 	}
 	es.SetInspectionEngine(sp.Inspection)
 	es.SetFocusListener(sp.Inspection)
-	h := NewWsHandler(sp, NewWorkspaceBroadcast(jobs, sp), testWSToken)
+	h := NewWsHandler(NewWorkspaceBroadcast(jobs, sp), testWSToken)
 	h.broadcast.hearContainers(sp)
 	r := chi.NewRouter()
 	h.RegisterPaths(r)

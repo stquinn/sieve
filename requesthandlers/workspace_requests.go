@@ -20,11 +20,10 @@ var ErrNoWorkspaceAnswer = errors.New("the workspace client did not answer")
 const workspaceAnswerWait = 60 * time.Second
 
 // WorkspaceRequests is the asking side of the workspace wire: Go sends one connected client a
-// frame carrying a fresh correlation id, and waits for the frame that client answers with under
-// the same id. The client asked is, of those connected, the one that connected last. Each kind of
-// request is a frame word the client claims, and its answer an inbound frame word whose handler
-// hands the decoded answer on. It is safe for concurrent use, and a request holds no lock while
-// it waits.
+// frame carrying a fresh correlation id, and waits for the answer the page gives under the same id
+// through a bound call. The client asked is, of those connected, the one that connected last. Each
+// kind of request is a frame word the client claims, and its answer a bound call that hands the
+// answer on. It is safe for concurrent use, and a request holds no lock while it waits.
 type WorkspaceRequests struct {
 	broadcast *WorkspaceBroadcast
 	wait      time.Duration
@@ -80,16 +79,14 @@ func (r *WorkspaceRequests) Ask(ctx context.Context, frameFor func(correlationID
 	}
 }
 
-// answer hands answer, which client from sent under correlationID, to the request waiting for it,
-// and reports whether one was. An answer from a client that was not asked is refused.
-func (r *WorkspaceRequests) answer(from *wsConn, correlationID string, answer interface{}) bool {
+// answer hands answer, given under correlationID, to the request waiting for it, and reports
+// whether one was.
+func (r *WorkspaceRequests) answer(correlationID string, answer interface{}) bool {
 	r.mu.Lock()
 	ask, ok := r.pending[correlationID]
-	if ok && ask.conn == from {
-		delete(r.pending, correlationID)
-	}
+	delete(r.pending, correlationID)
 	r.mu.Unlock()
-	if !ok || ask.conn != from {
+	if !ok {
 		return false
 	}
 	ask.answer <- answer

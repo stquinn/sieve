@@ -78,6 +78,18 @@ export function OpenOnTablet(uuid, pageID) {
 }
 
 /**
+ * PageDrawn answers the drawing of a page asked of the page under request
+ * (the ink-draw-page frame) with drawing. An answer nothing waits for is
+ * refused.
+ * @param {string} request
+ * @param {notebook$0.DrawnPage} drawing
+ * @returns {$CancellablePromise<void>}
+ */
+export function PageDrawn(request, drawing) {
+    return $Call.ByID(1263282936, request, drawing);
+}
+
+/**
  * PageViewed tells the transcripts page pageID of notebook uuid was looked
  * at.
  * @param {string} uuid

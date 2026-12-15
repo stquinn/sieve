@@ -39,6 +39,27 @@ type PageDrawing struct {
 // it must answer or fail in a bounded time whatever ctx does.
 type PageDrawer interface {
 	DrawPage(ctx context.Context, page PageDrawing) ([]byte, error)
+	// Drawn hands drawing to the DrawPage that asked for it under request. An answer no DrawPage
+	// waits for is refused.
+	Drawn(request string, drawing DrawnPage) error
+}
+
+// DrawnPage is what the page answers a drawing asked of it with: the page as a PNG, or why it
+// could not be drawn.
+type DrawnPage struct {
+	// PNG is the image; empty with Error.
+	PNG []byte `json:"png,omitempty"`
+	// Error says why the page could not be drawn; "" when it was.
+	Error string `json:"error,omitempty"`
+}
+
+// Drawn hands drawing, answering request, to the drawer waiting for it. With no drawer, nothing
+// waits.
+func (p *PageImages) Drawn(request string, drawing DrawnPage) error {
+	if p.drawer == nil {
+		return fmt.Errorf("no drawing is waiting for %s", request)
+	}
+	return p.drawer.Drawn(request, drawing)
 }
 
 // PageImage is the image of one page of a note, kept as an asset of the note's container.

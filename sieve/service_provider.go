@@ -87,6 +87,9 @@ type Wiring struct {
 	Blocks editor.BlockEvents
 	// Marks hears the inspection marks of the active container; nil hears nothing.
 	Marks editor.MarksEvents
+	// Commands hears each step of a slash command after the one its call returns; nil hears
+	// nothing.
+	Commands editor.CommandEvents
 	// InkStrokes hears the ink of every note a view holds open; nil hears nothing.
 	InkStrokes notebook.InkEvents
 	// Drawer draws a note's page as a PNG; nil is nothing that can draw.
@@ -176,6 +179,7 @@ func (s *ServiceProvider) RegisterInspectors(spell *services.SpellService) {
 	s.Inspection.Register(s.Spell, editor.ScopeWorkspace)
 	s.Find = editor.NewFindInspector(s.Editor)
 	s.Inspection.Register(s.Find, editor.ScopeDocument)
+	s.Editor.SetSpell(s.Spell)
 }
 
 // BlockServices returns the scoped dependency bag for block processors.
@@ -375,6 +379,7 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 	s.Editor.SetNotebooks(s.Notebooks)
 	s.Editor.SetContainers(s.Containers)
 	s.Editor.SetNodes(s.Nodes)
+	s.Editor.SetRouter(s.Nodes)
 	s.Editor.SetPrompts(s.Prompts)
 	s.Notebooks.SetChangeListener(s.Editor)
 	s.Notebooks.SetPageJobs(s.Editor)
@@ -406,6 +411,7 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 	s.Editor.SetAI(s.AI)
 	s.Editor.SetTier(s.AI.Tier)
 	s.Commands.SetEngine(s.Engine)
+	s.Editor.SetCommands(s.Commands, w.Commands)
 	// The chat namer hears a chat's jobs end from the Editor. The Editor names every container on
 	// demand: a document itself, a chat and a notebook through their namers.
 	s.ChatNamer = editor.NewChatNamer(s.Chats, s.Registry, s.AI, s.Engine, s.Jobs, s.State)

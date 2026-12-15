@@ -41,7 +41,7 @@ func TestWS_OutboundOnlyFrameIsRefusedAsUnknown(t *testing.T) {
 // Every frame type the dispatch table serves must be in the registry on the
 // workspace channel — a handler the gate cannot open is dead code.
 func TestWS_EveryHandledFrameTypeIsRegistered(t *testing.T) {
-	h := NewWsHandler(nil, NewWorkspaceBroadcast(nil, nil), testWSToken)
+	h := NewWsHandler(NewWorkspaceBroadcast(nil, nil), testWSToken)
 	reg := protocol.NewRegistry()
 	for frameType := range h.workspaceFrames {
 		entry, ok := reg.Frame(protocol.ChannelWorkspace, frameType)
@@ -55,74 +55,11 @@ func TestWS_EveryHandledFrameTypeIsRegistered(t *testing.T) {
 	}
 }
 
-// Every served frame refuses a payload it cannot read.
-func TestWS_EveryServedFrameRefusesAnUnreadablePayload(t *testing.T) {
-	srv, _, _, _ := newWsTestServer(t)
-
-	ws := dialWorkspaceWS(t, srv)
-	defer ws.Close()
-	for _, malformed := range []struct{ name, frame string }{
-		{protocol.TypeCommand, `{"type":"command","correlationId":"c-1","args":"not-an-object"}`},
-		{protocol.TypeCommandCancel, `{"type":"command-cancel","correlationId":7}`},
-		{protocol.TypeMentionQuery, `{"type":"mention-query","correlationId":"c-1","q":[]}`},
-		{protocol.TypeMentionResolve, `{"type":"mention-resolve","correlationId":"c-1","uri":9}`},
-		{protocol.TypeFeatureControl, `{"type":"feature-control","feature":"spell-check","enabled":[]}`},
-	} {
-		t.Run(malformed.name, func(t *testing.T) {
-			send(t, ws, malformed.frame)
-			assertRefusedAsUnreadable(t, ws, malformed.name)
-		})
-	}
-}
-
-// A FEATURE nothing serves is dropped to the log on the workspace wire — shared
-// by every tenant, answering nothing uncorrelated — since inventing a reply
-// there would be inventing a second grammar for the same mistake.
-//
-// The registry gate cannot catch this: the WORD is registered, and what is
-// unknown is a value inside it.
-func TestWS_FeatureControlNamingNothingIsDroppedOnTheWorkspaceWire(t *testing.T) {
-	srv, _, _, _ := newWsTestServer(t)
-	const unknown = `{"type":"feature-control","feature":"nonesuch","enabled":true,"parameters":{}}`
-
-	ws := dialWorkspaceWS(t, srv)
-	defer ws.Close()
-	send(t, ws, unknown)
-	if refusals := ofType(pingBarrier(t, ws), protocol.TypeError); len(refusals) != 0 {
-		t.Errorf("the workspace wire answered %v", refusals)
-	}
-}
-
-// A correlated frame carrying no correlation id is refused for the same reason:
-// its answer would have nowhere to go, and the caller is waiting for one.
-func TestWS_CorrelatedFrameWithNoCorrelationIDIsRefused(t *testing.T) {
-	srv, _, _, _ := newWsTestServer(t)
-	ws := dialWorkspaceWS(t, srv)
-	defer ws.Close()
-
-	for _, frameType := range []string{
-		protocol.TypeCommand, protocol.TypeCommandCancel,
-		protocol.TypeMentionQuery, protocol.TypeMentionResolve,
-	} {
-		t.Run(frameType, func(t *testing.T) {
-			send(t, ws, `{"type":"`+frameType+`"}`)
-			assertErrorFrame(t, ws, frameType, "correlation id")
-		})
-	}
-}
-
-// The two refusals are told apart by their wording, which is what makes the
-// registry gate OBSERVABLE: a word refused as "unknown" never reached the
-// handler map at all.
+// A refusal as "unknown" is what makes the registry gate OBSERVABLE: a word
+// refused so never reached the handler map at all.
 func assertRefusedAsUnknown(t *testing.T, c *websocket.Conn, frameType string) {
 	t.Helper()
 	assertErrorFrame(t, c, frameType, "unknown")
-}
-
-// The third refusal: the word is known and served, but this payload is not one.
-func assertRefusedAsUnreadable(t *testing.T, c *websocket.Conn, frameType string) {
-	t.Helper()
-	assertErrorFrame(t, c, frameType, "unreadable")
 }
 
 func assertErrorFrame(t *testing.T, c *websocket.Conn, frameType, reason string) {

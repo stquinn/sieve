@@ -3,7 +3,6 @@ package requesthandlers
 import (
 	"crypto/subtle"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -14,10 +13,6 @@ import (
 	"time"
 
 	"sieve/logger"
-	"sieve/sieve"
-	"sieve/sieve/block"
-	"sieve/sieve/command"
-	"sieve/sieve/domain"
 	"sieve/sieve/protocol"
 
 	"github.com/go-chi/chi/v5"
@@ -29,39 +24,26 @@ import (
 // contract does not carry on the workspace channel cannot reach a handler at
 // all.
 type WsHandler struct {
-	ServiceProvider *sieve.ServiceProvider
 	upgrader        websocket.Upgrader
 	registry        *protocol.Registry
 	broadcast       *WorkspaceBroadcast
 	token           string // the run's upgrade credential; empty refuses every dial
 	workspaceFrames map[string]frameHandler
-	channelsMu      sync.RWMutex
-	channels        map[string]*wsConn // the workspace sentinel -> the LATEST connection's channel
-	originLogged    sync.Once          // the first upgrade's Origin is logged once per run
+	originLogged    sync.Once // the first upgrade's Origin is logged once per run
 }
 
-// wsConn identifies one live connection's write channel. The workspace channel
-// belongs to the LATEST registrant: a stale connection dying after its
-// successor registered must not evict the successor's channel.
+// wsConn identifies one live connection's write channel.
 type wsConn struct {
 	write func(interface{})
-	// closed marks the conn's reader as torn down. Command emits check it to
-	// stay requester-affine (reply to the socket the command arrived on) while
-	// still falling back to the current workspace owner once the requester dies —
-	// without it, a co-claimant workspace socket (dev-server tab + app window)
-	// that re-registers the sentinel mid-job silently swallows the reply.
-	closed atomic.Bool
 	// reading is set once the connection's handler has finished connecting it
 	// and reads its frames: whatever the handler sends a socket as it connects
 	// has been sent.
 	reading atomic.Bool
 }
 
-// inboundFrame is one frame as it arrived: the bytes to decode and the
-// connection that sent it.
+// inboundFrame is one frame as it arrived: the connection that sent it.
 type inboundFrame struct {
 	conn *wsConn
-	raw  []byte
 }
 
 // reply writes a frame back on the connection this one arrived on.
@@ -77,13 +59,11 @@ type frameHandler func(inboundFrame)
 // pushes through it, while this handler is only what fills and empties it. token
 // is the run's upgrade credential, minted before the loopback listener binds —
 // see authorizeUpgrade.
-func NewWsHandler(sp *sieve.ServiceProvider, broadcast *WorkspaceBroadcast, token string) *WsHandler {
+func NewWsHandler(broadcast *WorkspaceBroadcast, token string) *WsHandler {
 	h := &WsHandler{
-		ServiceProvider: sp,
-		registry:        protocol.NewRegistry(),
-		broadcast:       broadcast,
-		token:           token,
-		channels:        make(map[string]*wsConn),
+		registry:  protocol.NewRegistry(),
+		broadcast: broadcast,
+		token:     token,
 	}
 	// Assigned rather than set in the literal because the gate is a method on the
 	// handler it guards. gorilla's zero-value CheckOrigin is same-origin-only,
@@ -94,52 +74,10 @@ func NewWsHandler(sp *sieve.ServiceProvider, broadcast *WorkspaceBroadcast, toke
 	// listed here, so the token entry beside it can never come back.
 	h.upgrader.Subprotocols = []string{protocol.WSSubprotocol}
 	h.workspaceFrames = map[string]frameHandler{
-		protocol.TypePing:           h.handlePing,
-		protocol.TypeCommand:        h.handleCommand,
-		protocol.TypeCommandCancel:  h.handleCommandCancel,
-		protocol.TypeMentionQuery:   h.handleMentionQuery,
-		protocol.TypeMentionResolve: h.handleMentionResolve,
-		protocol.TypeSessionScroll:  h.handleSessionScroll,
-		protocol.TypeSpellIgnore:    h.handleSpellIgnore,
-		protocol.TypeSpellLearn:     h.handleSpellLearn,
-		protocol.TypeFeatureControl: h.handleWorkspaceFeatureControl,
-		protocol.TypeInkPageDrawn:   h.handleInkPageDrawn,
-		protocol.TypeDraftPaste:     h.handleDraftPaste,
+		protocol.TypePing: h.handlePing,
 	}
 	return h
 }
-
-// register installs c as uuid's channel, taking over from any predecessor.
-func (h *WsHandler) register(uuid string, c *wsConn) {
-	h.channelsMu.Lock()
-	h.channels[uuid] = c
-	h.channelsMu.Unlock()
-}
-
-// unregister removes uuid's channel ONLY if c still owns it, and reports
-// whether it did. A stale connection (owner == a successor) touches nothing.
-func (h *WsHandler) unregister(uuid string, c *wsConn) bool {
-	h.channelsMu.Lock()
-	defer h.channelsMu.Unlock()
-	if h.channels[uuid] != c {
-		return false
-	}
-	delete(h.channels, uuid)
-	return true
-}
-
-// sendTo writes v to uuid's CURRENT channel, if any.
-func (h *WsHandler) sendTo(uuid string, v interface{}) {
-	h.channelsMu.RLock()
-	c := h.channels[uuid]
-	h.channelsMu.RUnlock()
-	if c != nil {
-		c.write(v)
-	}
-}
-
-// workspaceChannelKey is the workspace channel's key in the channels map.
-const workspaceChannelKey = "__workspace__"
 
 // RegisterPaths mounts the workspace wire.
 func (h *WsHandler) RegisterPaths(r chi.Router) {
@@ -191,7 +129,7 @@ func (h *WsHandler) readLoop(conn *websocket.Conn, channel protocol.Channel, han
 			continue
 		}
 
-		h.dispatch(channel, handlers, msg.Type, inboundFrame{conn: c, raw: raw})
+		h.dispatch(channel, handlers, msg.Type, inboundFrame{conn: c})
 	}
 }
 
@@ -218,22 +156,6 @@ func (h *WsHandler) dispatch(channel protocol.Channel, handlers map[string]frame
 	handler(f)
 }
 
-// errCorrelationless is why a well-formed correlated frame is still unservable:
-// its answer would have nowhere to go, and the client is waiting for one.
-var errCorrelationless = errors.New("no correlation id")
-
-// refuse answers a frame the handler could not read. It is dispatch's third
-// refusal — "I know the word and serve it, but THIS payload is not one" — and it
-// replies on the arriving connection for the same reason the other two do:
-// silence leaves a client waiting forever on an answer that is never coming, and
-// a dropped mutation looks exactly like a slow one. It goes back on f.conn
-// rather than through replyTo because a refusal is immediate, so the requester
-// is by definition still there.
-func (h *WsHandler) refuse(f inboundFrame, frameType string, err error) {
-	logger.Warn("ws: unreadable frame payload", "type", frameType, "err", err)
-	f.reply(protocol.NewErrorFrame(fmt.Sprintf("%s frame is unreadable: %v", frameType, err)))
-}
-
 // allowOrigin is the upgrade gate on the wire: default-deny, admitting only
 // the app's own window and local non-browser clients.
 //
@@ -241,8 +163,9 @@ func (h *WsHandler) refuse(f inboundFrame, frameType string, err error) {
 // (WebKitGTK cannot carry a WebSocket upgrade over the app's custom scheme), and
 // a loopback listener is reachable from any page the user happens to open in a
 // real browser — the classic cross-site-WebSocket hijack, which the same-origin
-// policy does NOT stop. The workspace wire runs commands and answers searches,
-// so an allow-all check hands those to any web page the user visits.
+// policy does NOT stop. The workspace wire tells what changes in the library and
+// asks for its notes' pages drawn, so an allow-all check hands those to any web
+// page the user visits.
 //
 // The three admitted shapes:
 //
@@ -364,12 +287,9 @@ func (h *WsHandler) handleWorkspaceWS(w http.ResponseWriter, r *http.Request) {
 	logger.Info("ws: workspace channel connected")
 
 	ch := &wsConn{write: h.writerFor(conn, protocol.ChannelWorkspace, "")}
-	h.register(workspaceChannelKey, ch)
 	h.broadcast.join(ch)
 	defer func() {
-		ch.closed.Store(true)
 		h.broadcast.leave(ch)
-		h.unregister(workspaceChannelKey, ch)
 		logger.Info("ws: workspace channel closed")
 	}()
 
@@ -383,278 +303,7 @@ func (h *WsHandler) handleWorkspaceWS(w http.ResponseWriter, r *http.Request) {
 	h.readLoop(conn, protocol.ChannelWorkspace, h.workspaceFrames, ch)
 }
 
-// handlePing answers the liveness probe on either wire.
+// handlePing answers the liveness probe.
 func (h *WsHandler) handlePing(f inboundFrame) {
 	f.reply(protocol.NewPongFrame())
-}
-
-// updateSessionTab applies change to uuid's session tab and saves the session.
-// A uuid with no tab changes nothing. change runs inside StateService.UpdateSession's
-// edit and is bound as edit is.
-func (h *WsHandler) updateSessionTab(uuid string, change func(*domain.Tab)) {
-	if h.ServiceProvider.State == nil {
-		return
-	}
-	if _, err := h.ServiceProvider.State.UpdateSession(func(session *domain.Session) {
-		for i := range session.Tabs {
-			if session.Tabs[i].ID == uuid {
-				change(&session.Tabs[i])
-				return
-			}
-		}
-	}); err != nil {
-		logger.Error("ws: could not update the session tab", "uuid", uuid, "err", err)
-	}
-}
-
-// handleSessionScroll persists one tab's scroll offset. It lives on the
-// workspace wire because the tab it names may be any tab, open document or not,
-// and a SERVED frame answers nothing: this is caret-class state, so there is no
-// shared UI change to broadcast. A tab closed mid-flight is a harmless no-op —
-// but a frame that could not be read at all is refused out loud, like every
-// other unservable frame.
-func (h *WsHandler) handleSessionScroll(f inboundFrame) {
-	var msg protocol.SessionScrollFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeSessionScroll, err)
-		return
-	}
-	if msg.ID == "" {
-		h.refuse(f, protocol.TypeSessionScroll, errors.New("no tab id"))
-		return
-	}
-	h.updateSessionTab(msg.ID, func(t *domain.Tab) { t.Scroll = msg.Scroll })
-}
-
-// handleSpellIgnore and handleSpellLearn accept one word — for this run, or for
-// good. Both answer nothing: the effect a client can see is the marks that
-// follow on each document's own channel, pushed for every open document rather
-// than only the one the word was ignored in.
-func (h *WsHandler) handleSpellIgnore(f inboundFrame) {
-	var msg protocol.SpellIgnoreFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeSpellIgnore, err)
-		return
-	}
-	if h.ServiceProvider.Spell != nil {
-		h.ServiceProvider.Spell.Ignore(msg.Word)
-	}
-}
-
-func (h *WsHandler) handleSpellLearn(f inboundFrame) {
-	var msg protocol.SpellLearnFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeSpellLearn, err)
-		return
-	}
-	if h.ServiceProvider.Spell != nil {
-		h.ServiceProvider.Spell.Learn(msg.Word)
-	}
-}
-
-// handleWorkspaceFeatureControl switches a workspace-wide text-service feature.
-// Spelling's toggle is persisted FIRST: the setting is what a restart reads, and
-// applying a state that failed to persist would leave the toolbar and the file
-// disagreeing after one.
-//
-// A refusal is LOGGED rather than replied to. The workspace wire is shared by
-// every tenant and answers nothing uncorrelated, so a feature word nothing
-// serves is a client bug to read in the log, not a frame to invent.
-func (h *WsHandler) handleWorkspaceFeatureControl(f inboundFrame) {
-	msg, ok := h.featureControl(f)
-	if !ok {
-		return
-	}
-	if msg.Feature == domain.FeatureSpellCheck {
-		if state := h.ServiceProvider.State; state != nil {
-			if _, err := state.UpdateSettings(func(settings *domain.Settings) {
-				*settings = settings.WithSpellcheck(msg.Enabled)
-			}); err != nil {
-				logger.Error("ws: could not persist the spellcheck setting", "err", err)
-			}
-		}
-	}
-	if h.ServiceProvider.Inspection == nil {
-		return
-	}
-	if err := h.ServiceProvider.Inspection.SetWorkspaceFeature(msg.Feature, msg.Enabled, msg.Parameters); err != nil {
-		logger.Warn("ws: feature-control dropped", "feature", msg.Feature, "err", err)
-	}
-}
-
-// featureControl reads a control frame, refusing an unreadable one the way every
-// other unservable payload is refused.
-func (h *WsHandler) featureControl(f inboundFrame) (protocol.FeatureControlFrame, bool) {
-	var msg protocol.FeatureControlFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeFeatureControl, err)
-		return msg, false
-	}
-	return msg, true
-}
-
-// replyTo sends a correlated reply REQUESTER-AFFINELY, per the ownership rule
-// (acks→requester, render-backs→registered owner). Every correlated workspace
-// reply is ack-shaped, so it goes back on the socket the request arrived on: the
-// registered workspace owner may have changed since (a dev-server tab
-// registering beside the app window silently deposes it — that stole two live
-// /btw answers on 2026-07-26). Only when the requester is gone (reconnect) does
-// it fall back to the current workspace owner, so a long-running reply still
-// lands somewhere useful.
-//
-// EVERY workspace-frame handler must reply through here. Reaching for
-// sendTo(workspaceChannelKey) directly is precisely the bug.
-func (h *WsHandler) replyTo(requester *wsConn, frame interface{}) {
-	if requester != nil && !requester.closed.Load() {
-		requester.write(frame)
-		return
-	}
-	h.sendTo(workspaceChannelKey, frame)
-}
-
-// handleCommand dispatches a command frame, replying requester-affinely.
-func (h *WsHandler) handleCommand(f inboundFrame) {
-	var env protocol.CommandFrame
-	if err := json.Unmarshal(f.raw, &env); err != nil {
-		h.refuse(f, protocol.TypeCommand, err)
-		return
-	}
-	if env.CorrelationID == "" {
-		h.refuse(f, protocol.TypeCommand, errCorrelationless)
-		return
-	}
-	emit := func(o command.Outcome) {
-		frame := protocol.NewCommandResultFrame(env.CorrelationID, env.Cmd, o.Status)
-		if o.Block != nil {
-			frame = frame.WithBlock(o.Block.Kind, o.Block.Attrs)
-		}
-		if o.Err != "" {
-			frame = frame.WithError(o.Err)
-		}
-		h.replyTo(f.conn, frame)
-	}
-	reg := h.ServiceProvider.Commands
-	if reg == nil {
-		emit(command.Outcome{Status: command.StatusError, Err: "commands unavailable"})
-		return
-	}
-	// The Context is assembled HERE, at the wire edge, from ALL of the envelope's
-	// context-bearing fields — the lens-authored `context` JSON and the
-	// composer-authored `attachments` and `body`.
-	reg.Dispatch(env.Cmd, env.Family, env.Args.Text,
-		command.NewContext(env.Context, env.Attachments, h.commandBody(env.Body)),
-		env.CorrelationID, emit)
-}
-
-// commandBody projects the envelope's composed message into the command plane's
-// own block vocabulary. It is the ONE crossing between the two, so a command
-// never holds a protocol type and stays wire-blind.
-func (h *WsHandler) commandBody(blocks []protocol.CommandBlock) command.Blocks {
-	if len(blocks) == 0 {
-		return nil
-	}
-	body := make(command.Blocks, 0, len(blocks))
-	for _, b := range blocks {
-		if b.Kind == "" {
-			continue // nothing names what this block is, so nothing can render it
-		}
-		body = append(body, command.Block{Kind: b.Kind, Attrs: b.Attrs})
-	}
-	return body
-}
-
-// handleMentionQuery answers the `@`-picker's typeahead from the Router's
-// enumeration face.
-func (h *WsHandler) handleMentionQuery(f inboundFrame) {
-	var msg protocol.MentionQueryFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeMentionQuery, err)
-		return
-	}
-	if msg.CorrelationID == "" {
-		h.refuse(f, protocol.TypeMentionQuery, errCorrelationless)
-		return
-	}
-	var candidates []domain.Candidate
-	if h.ServiceProvider.Search != nil && strings.TrimSpace(msg.Q) != "" {
-		candidates = h.ServiceProvider.Search.Search(h.mentionCriteria(msg.Q))
-	}
-	h.replyTo(f.conn, protocol.NewMentionResultFrame(msg.CorrelationID, candidates))
-}
-
-// mentionCriteria is what the `@` picker asks for: everything durable whose
-// name holds the query, with no limit, so every row holds what was typed and
-// the picker offers every match, ranked. A reference outlives the moment it was
-// made, so it is never offered what has not proven durable.
-func (h *WsHandler) mentionCriteria(q string) domain.SearchCriteria {
-	return domain.SearchCriteria{
-		Terms:       q,
-		Fields:      domain.SearchFields{domain.SearchName},
-		DurableOnly: true,
-	}
-}
-
-// handleMentionResolve answers "where does this coordinate open?" from the
-// Router's navigation face — the sibling of handleMentionQuery's enumeration.
-func (h *WsHandler) handleMentionResolve(f inboundFrame) {
-	var msg protocol.MentionResolveFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeMentionResolve, err)
-		return
-	}
-	if msg.CorrelationID == "" {
-		h.refuse(f, protocol.TypeMentionResolve, errCorrelationless)
-		return
-	}
-	target, err := h.resolveTarget(msg.URI)
-	if err != nil {
-		h.replyTo(f.conn, protocol.NewMentionUnresolvedFrame(msg.CorrelationID, msg.URI, err))
-		return
-	}
-	h.replyTo(f.conn, protocol.NewMentionResolvedFrame(msg.CorrelationID, msg.URI, target))
-}
-
-// handleDraftPaste builds the blocks a paste into a draft makes and answers
-// them. A paste that makes none (no image, an unknown container, a failed mint)
-// answers an empty list, which the client reads as "paste natively".
-func (h *WsHandler) handleDraftPaste(f inboundFrame) {
-	var msg protocol.DraftPasteFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeDraftPaste, err)
-		return
-	}
-	if msg.CorrelationID == "" {
-		h.refuse(f, protocol.TypeDraftPaste, errCorrelationless)
-		return
-	}
-	var blocks []block.FrontendBlock
-	if h.ServiceProvider.Editor != nil && msg.Container != "" {
-		blocks = h.ServiceProvider.Editor.DraftPaste(msg.Container, msg.Items, msg.Native)
-	}
-	h.replyTo(f.conn, protocol.NewDraftPastedFrame(msg.CorrelationID, blocks))
-}
-
-// resolveTarget asks the Router where an address opens, treating an unwired
-// Router as a refusal rather than a panic — the same unconfigured floor
-// handleMentionQuery answers an empty list on.
-func (h *WsHandler) resolveTarget(uri string) (domain.OpenTarget, error) {
-	if h.ServiceProvider.Nodes == nil {
-		return domain.OpenTarget{}, errors.New("address resolution is unavailable")
-	}
-	return h.ServiceProvider.Nodes.Target(uri)
-}
-
-func (h *WsHandler) handleCommandCancel(f inboundFrame) {
-	var msg protocol.CommandCancelFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeCommandCancel, err)
-		return
-	}
-	if msg.CorrelationID == "" {
-		h.refuse(f, protocol.TypeCommandCancel, errCorrelationless)
-		return
-	}
-	if h.ServiceProvider.Commands != nil {
-		h.ServiceProvider.Commands.Cancel(msg.CorrelationID)
-	}
 }

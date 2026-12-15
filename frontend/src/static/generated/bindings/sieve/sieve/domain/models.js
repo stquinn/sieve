@@ -7,6 +7,53 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
+ * Attachment is a live edge to another NodeDescriptor in the system: the address
+ * of something Sieve already holds, offered as context for one AI turn.
+ * 
+ * URI AND TITLE ARE THE WHOLE OF IT: the title labels the chip and names the
+ * document in the prompt, the uri carries the address a model needs to read it.
+ * NOTHING is fetched to use an attachment — the prompt path resolves no
+ * addresses at all.
+ * 
+ * The title is the one it was attached under, so a document renamed or deleted
+ * since still reads under the name the turn recorded.
+ */
+export class Attachment {
+    /**
+     * Creates a new Attachment instance.
+     * @param {Partial<Attachment>} [$$source = {}] - The source object to create the Attachment.
+     */
+    constructor($$source = {}) {
+        if (!("uri" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["uri"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["title"] = undefined;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new Attachment instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {Attachment}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new Attachment(/** @type {Partial<Attachment>} */($$parsedSource));
+    }
+}
+
+/**
  * BlockMarks is one feature's whole mark set for one block: a top-level block,
  * or a child of one. An empty Marks clears what was held for that block.
  */
@@ -46,6 +93,140 @@ export class BlockMarks {
             $$parsedSource["Marks"] = $$createField1_0($$parsedSource["Marks"]);
         }
         return new BlockMarks(/** @type {Partial<BlockMarks>} */($$parsedSource));
+    }
+}
+
+/**
+ * Candidate is one hit of a search, and the one hit type every consumer reads:
+ * what the picker, the sidebar, the quick switcher and MCP show, and what an
+ * accepted mention persists. A source may only offer what it can also
+ * dereference.
+ * 
+ * Summary and Detail are different sentences and neither substitutes for the
+ * other: Detail disambiguates (folder · match snippet) and is discarded once a
+ * candidate is picked, while Summary is the target's own description and is what
+ * an accepted mention persists into the block it mints.
+ */
+export class Candidate {
+    /**
+     * Creates a new Candidate instance.
+     * @param {Partial<Candidate>} [$$source = {}] - The source object to create the Candidate.
+     */
+    constructor($$source = {}) {
+        if (!("uri" in $$source)) {
+            /**
+             * sieve://{container}
+             * @member
+             * @type {string}
+             */
+            this["uri"] = "";
+        }
+        if (!("title" in $$source)) {
+            /**
+             * what the picker shows / the @token echoes
+             * @member
+             * @type {string}
+             */
+            this["title"] = "";
+        }
+        if (!("kind" in $$source)) {
+            /**
+             * the source's own noun: "note", "buffer", a block kind; what a consumer picks an icon from
+             * @member
+             * @type {string}
+             */
+            this["kind"] = "";
+        }
+        if (!("detail" in $$source)) {
+            /**
+             * folder / snippet — how duplicate titles are told apart
+             * @member
+             * @type {string}
+             */
+            this["detail"] = "";
+        }
+        if (!("summary" in $$source)) {
+            /**
+             * the target's own one-liner; seeds a minted reference's face
+             * @member
+             * @type {string}
+             */
+            this["summary"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Type is what the target is within its kind when its source says: a Digital Note's type
+             * property, diary for a chunk of a diary. Empty when its source says nothing.
+             * @member
+             * @type {string | undefined}
+             */
+            this["type"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Folder is the folder the target is filed in; empty at the library root and
+             * for anything not filed.
+             * @member
+             * @type {string | undefined}
+             */
+            this["folder"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Tags are the target's tags or keywords.
+             * @member
+             * @type {string[] | undefined}
+             */
+            this["tags"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Modified is when the target last changed, RFC 3339; empty when its source
+             * does not know.
+             * @member
+             * @type {string | undefined}
+             */
+            this["modified"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Matched is the fields the search's terms were found in; empty when the
+             * search had no terms.
+             * @member
+             * @type {SearchFields | undefined}
+             */
+            this["matched"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * At is the address of the place inside the target where the search's terms
+             * were found, such as a notebook's page; empty when the hit is the target as
+             * a whole. URI stays the target's.
+             * @member
+             * @type {string | undefined}
+             */
+            this["at"] = undefined;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new Candidate instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {Candidate}
+     */
+    static createFrom($$source = {}) {
+        const $$createField7_0 = $$createType2;
+        const $$createField9_0 = $$createType3;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("tags" in $$parsedSource) {
+            $$parsedSource["tags"] = $$createField7_0($$parsedSource["tags"]);
+        }
+        if ("matched" in $$parsedSource) {
+            $$parsedSource["matched"] = $$createField9_0($$parsedSource["matched"]);
+        }
+        return new Candidate(/** @type {Partial<Candidate>} */($$parsedSource));
     }
 }
 
@@ -104,6 +285,74 @@ export const ContainerKind = {
  * filed in the Library.
  * @typedef {any} Document
  */
+
+/**
+ * OpenTarget is where a coordinate NAVIGATES: the container to bring up and,
+ * when the address qualifies one, the block to reveal inside it.
+ * 
+ * It exists so that no consumer takes an address apart itself — the frontend
+ * holds coordinates as opaque strings and asks for one of these, leaving the
+ * scheme, the pin rule and the container/leaf split decided in Go.
+ */
+export class OpenTarget {
+    /**
+     * Creates a new OpenTarget instance.
+     * @param {Partial<OpenTarget>} [$$source = {}] - The source object to create the OpenTarget.
+     */
+    constructor($$source = {}) {
+        if (!("URI" in $$source)) {
+            /**
+             * the address it was derived from
+             * @member
+             * @type {string}
+             */
+            this["URI"] = "";
+        }
+        if (!("UUID" in $$source)) {
+            /**
+             * the container to open
+             * @member
+             * @type {string}
+             */
+            this["UUID"] = "";
+        }
+        if (!("BlockID" in $$source)) {
+            /**
+             * the block to reveal inside it; empty for a whole container
+             * @member
+             * @type {string}
+             */
+            this["BlockID"] = "";
+        }
+        if (!("Kind" in $$source)) {
+            /**
+             * the container's own noun: "note", "buffer", a block kind
+             * @member
+             * @type {string}
+             */
+            this["Kind"] = "";
+        }
+        if (!("Title" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["Title"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new OpenTarget instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {OpenTarget}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new OpenTarget(/** @type {Partial<OpenTarget>} */($$parsedSource));
+    }
+}
 
 /**
  * Panel is a part of the workspace the session shows or hides.
@@ -178,6 +427,43 @@ export class PanelSizes {
 }
 
 /**
+ * SearchField is one face of a thing that a search's terms are matched against.
+ * @readonly
+ * @enum {string}
+ */
+export const SearchField = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * what the thing is called
+     */
+    SearchName: "NAME",
+
+    /**
+     * its own one-line description
+     */
+    SearchSummary: "SUMMARY",
+
+    /**
+     * its tags or keywords
+     */
+    SearchTags: "TAGS",
+
+    /**
+     * what it holds
+     */
+    SearchContent: "CONTENT",
+};
+
+/**
+ * SearchFields is a set of SearchField.
+ * @typedef {SearchField[]} SearchFields
+ */
+
+/**
  * SieveBlock is a node in the unified, ordered block tree. EVERY kind — prose
  * included — carries its payload in the single Attrs bag, addressed by id; kind
  * is consulted only at render/serialise time. There is no per-kind payload
@@ -235,8 +521,8 @@ export class SieveBlock {
      * @returns {SieveBlock}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType2;
-        const $$createField3_0 = $$createType3;
+        const $$createField2_0 = $$createType5;
+        const $$createField3_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("Attrs" in $$parsedSource) {
             $$parsedSource["Attrs"] = $$createField2_0($$parsedSource["Attrs"]);
@@ -541,7 +827,7 @@ export class TextMark {
      * @returns {TextMark}
      */
     static createFrom($$source = {}) {
-        const $$createField8_0 = $$createType3;
+        const $$createField8_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("Suggestions" in $$parsedSource) {
             $$parsedSource["Suggestions"] = $$createField8_0($$parsedSource["Suggestions"]);
@@ -553,5 +839,12 @@ export class TextMark {
 // Private type creation functions
 const $$createType0 = TextMark.createFrom;
 const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = $Create.Map($Create.Any, $Create.Any);
-const $$createType3 = $Create.Array($Create.Any);
+const $$createType2 = $Create.Array($Create.Any);
+var $$createType3 = /** @type {(...args: any[]) => any} */(function $$initCreateType3(...args) {
+    if ($$createType3 === $$initCreateType3) {
+        $$createType3 = $$createType4;
+    }
+    return $$createType3(...args);
+});
+const $$createType4 = $Create.Array($Create.Any);
+const $$createType5 = $Create.Map($Create.Any, $Create.Any);

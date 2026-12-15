@@ -26,6 +26,8 @@ type fakeDrawer struct {
 	notPNG bool
 }
 
+func (d *fakeDrawer) Drawn(string, DrawnPage) error { return nil }
+
 func (d *fakeDrawer) DrawPage(_ context.Context, page PageDrawing) ([]byte, error) {
 	d.mu.Lock()
 	d.drawn = append(d.drawn, page)

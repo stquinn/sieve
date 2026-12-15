@@ -134,8 +134,8 @@ type NotebookService interface {
 	// mirrors, and holds that notebook's note open for uuid's view until ReleaseInk: the ink events
 	// of a note held are told for the views holding it (InkEvents). renderer, the version of the
 	// asker's ink renderer, asks for the drawing that renderer kept of the page as the note stands,
-	// when there is one. A page refused is a *PageRefused: its Reason is "syncing" while the note
-	// has no published log yet.
+	// when there is one. A page refused is a *PageRefused: its Reason is RefusalSyncing while
+	// the note has no published log yet.
 	InkPage(uuid, pageID, renderer string) (InkPageAnswer, error)
 	// KeepDrawing keeps drawing, an SVG document made at key (InkPageAnswer.Key) of page pageID of
 	// notebook uuid, for the renderer it names, while the note is held open and still stands at key;
@@ -146,6 +146,9 @@ type NotebookService interface {
 	PageViewed(uuid, pageID string)
 	// ReleaseInk is the view of uuid, a notebook or the Live view, no longer holding any note open.
 	ReleaseInk(uuid string)
+	// PageDrawn hands drawing, the page's answer to the drawing asked of it under request, to the
+	// drawer waiting for it (PageDrawer.Drawn). An answer nothing waits for is refused.
+	PageDrawn(request string, drawing DrawnPage) error
 	// ReconcileJob is PageLogs.ReconcileJob of the notebooks' page logs.
 	ReconcileJob() services.JobDescriptor
 
@@ -347,6 +350,10 @@ func (s *notebookService) PageViewed(uuid, pageID string) {
 }
 
 func (s *notebookService) ReleaseInk(uuid string) { s.stream.release(uuid) }
+
+func (s *notebookService) PageDrawn(request string, drawing DrawnPage) error {
+	return s.images.Drawn(request, drawing)
+}
 
 func (s *notebookService) ReconcileJob() services.JobDescriptor { return s.pageLogs.ReconcileJob() }
 

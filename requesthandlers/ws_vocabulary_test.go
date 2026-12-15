@@ -24,7 +24,7 @@ import (
 // dispatch-table key must be registered, inbound, on the channel that serves it.
 // The two halves live apart because each sits beside the thing it walks.
 func TestWS_EveryRegisteredInboundFrameIsServed(t *testing.T) {
-	h := NewWsHandler(nil, NewWorkspaceBroadcast(nil, nil), testWSToken)
+	h := NewWsHandler(NewWorkspaceBroadcast(nil, nil), testWSToken)
 	reg := protocol.NewRegistry()
 	for _, entry := range reg.FramesFor(protocol.ChannelWorkspace, protocol.Inbound) {
 		if _, served := h.workspaceFrames[entry.Type]; !served {
@@ -221,13 +221,11 @@ func (s *emissionScan) goFilesUnder(t *testing.T, root string) []string {
 
 // The scan itself: the mapping is read out of source, so a heuristic that
 // quietly stopped resolving constructors would make both completeness checks
-// pass by finding nothing at all. The unresolved mention is the one a name alone
-// cannot give: it answers on the resolved frame's word.
+// pass by finding nothing at all.
 func TestWS_TheEmissionScanReadsConstructorsByTheWordTheyStamp(t *testing.T) {
 	scan := newEmissionScan(t)
 	for _, known := range []struct{ constructor, word string }{
-		{"NewMentionUnresolvedFrame", protocol.TypeMentionResolved},
-		{"NewMentionResolvedFrame", protocol.TypeMentionResolved},
+		{"NewInkDrawPageFrame", protocol.TypeInkDrawPage},
 		{"NewErrorFrame", protocol.TypeError},
 	} {
 		if got := scan.constructor[known.constructor]; got != known.word {

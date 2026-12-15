@@ -697,7 +697,7 @@ describe('AskPanel — @ attachments (#74 P4, re-sourced onto the draft in #118)
     const commands = {
       list: () => [{ name: 'btw', description: 'by the way' }],
       resolve: vi.fn(() => ({ cmd: { name: 'btw' }, args: 'about @Auth Design' })),
-      dispatch: vi.fn(() => ({ correlationId: 'c-x', onResult: vi.fn(), cancel: vi.fn() })),
+      dispatch: vi.fn(() => ({ id: 'c-x', onResult: vi.fn(), cancel: vi.fn() })),
     }
     const { composer } = build(fakeWorkspace(fakeEditor()), { commands })
     composer.mention(AUTH, '/btw about @Auth Design')
@@ -915,7 +915,7 @@ describe('AskPanel — Slash command routing (#55)', () => {
       resolve: vi.fn((input) => input.startsWith('/btw')
         ? { cmd: { name: 'btw', description: 'Ask btw' }, args: 'what is X' } : null),
       // Returns a dispatch handle; the badge (not the panel) wires onResult.
-      dispatch: vi.fn(() => ({ correlationId: 'c-x', onResult: vi.fn(), cancel: vi.fn() })),
+      dispatch: vi.fn(() => ({ id: 'c-x', onResult: vi.fn(), cancel: vi.fn() })),
     }
     const { composer } = build(fakeWorkspace(editor), { commands })
     composer.type('/btw what is X')
@@ -937,7 +937,7 @@ describe('AskPanel — Slash command routing (#55)', () => {
     const commands = {
       list: () => [{ name: 'btw', description: 'Ask btw' }],
       resolve: vi.fn(() => ({ cmd: { name: 'btw', description: 'Ask btw' }, args: 'x' })),
-      dispatch: vi.fn(() => ({ correlationId: 'c-x', onResult: vi.fn(), cancel: vi.fn() })),
+      dispatch: vi.fn(() => ({ id: 'c-x', onResult: vi.fn(), cancel: vi.fn() })),
     }
     const { composer } = build(fakeWorkspace(fakeEditor()), { commands })
     composer.type('/btw x')
@@ -975,8 +975,8 @@ describe('AskPanel — Slash command routing (#55)', () => {
 //
 // THE REGISTRY IS THE REAL ONE. `/usr/bin/thing` is a path rather than a verb
 // only because a real resolve says so, so these run against a real
-// CommandService over a stub plane rather than a hand-written resolve that could
-// be made to say anything.
+// CommandService over stub bindings rather than a hand-written resolve that
+// could be made to say anything.
 describe('AskPanel — command mode is derived from the draft (#126)', () => {
   const VERBS = [
     { name: 'btw', description: 'By the way', family: 'ai' },
@@ -984,14 +984,16 @@ describe('AskPanel — command mode is derived from the draft (#126)', () => {
   ]
   const AUTH = { uri: 'container:9f2b', title: 'Auth Design', kind: 'note' }
 
-  /** The real command tenant over a stub plane: real `resolve`, real frames. */
+  /** The real CommandService over stub bindings: real `resolve`, and `frames`
+   *  the invocations it ran, in order. */
   function commandPlane(commands = VERBS) {
     /** @type {any[]} */ const frames = []
-    const service = new CommandService(/** @type {any} */ ({
-      send: (/** @type {any} */ frame) => frames.push(frame),
-      registerTenant: () => {},
-      newCorrelationId: () => 'c-1',
-    }), { commands })
+    const services = fakeServices()
+    services.editor.RunCommand.mockImplementation((/** @type {string} */ id, /** @type {any} */ inv) => {
+      frames.push(inv)
+      return Promise.resolve({ id, cmd: inv.cmd, status: 'PENDING' })
+    })
+    const service = new CommandService(/** @type {any} */ (services), { commands })
     return { service, frames }
   }
 
@@ -1066,10 +1068,10 @@ describe('AskPanel — command mode is derived from the draft (#126)', () => {
     expect(editor.askAi).not.toHaveBeenCalled()
     expect(frames.length).toBe(1)
     expect(frames[0].cmd).toBe('btw')
-    // TWO PROJECTIONS of the one message, verb removed from both: args.text is
+    // TWO PROJECTIONS of the one message, verb removed from both: text is
     // the composer's raw plaintext, body the blocks — the verb element replaced
     // in place by its remainder, keeping its authored id.
-    expect(frames[0].args.text).toBe('what is this\n\nx := 1\n\nand this?')
+    expect(frames[0].text).toBe('what is this\n\nx := 1\n\nand this?')
     expect(frames[0].body).toEqual(
       [prose('what is this'), fence, prose('and this?', 'b2')])
   })
@@ -1082,7 +1084,7 @@ describe('AskPanel — command mode is derived from the draft (#126)', () => {
     expect(sendLabel()).toBe('Run /uuid')
     send()
     expect(frames[0].cmd).toBe('uuid')
-    expect(frames[0].args.text).toBe('')
+    expect(frames[0].text).toBe('')
     expect(frames[0].body).toEqual([])
   })
 
@@ -1228,7 +1230,7 @@ describe('AskPanel — pinned open for the active container, and over a chat as 
     return {
       list: () => [{ name: 'btw', description: 'Ask btw' }],
       resolve: vi.fn((input) => input.startsWith('/btw') ? { cmd: { name: 'btw', description: 'Ask btw' }, args: '' } : null),
-      dispatch: vi.fn(() => ({ correlationId: 'c-x', onResult: vi.fn(), cancel: vi.fn() })),
+      dispatch: vi.fn(() => ({ id: 'c-x', onResult: vi.fn(), cancel: vi.fn() })),
     }
   }
 

@@ -152,7 +152,7 @@ func (g *Generator) writeFeatureConstants(b *strings.Builder) {
 	if len(g.contract.Features) == 0 {
 		return
 	}
-	b.WriteString("/** Text-service producers. A `feature-control` frame names one; a `text-marks` push carries the one that found them. */\n")
+	b.WriteString("/** Text-service producers. The bound `SetWorkspaceFeature` switches one; a `text-marks` push carries the one that found them. */\n")
 	b.WriteString("export const Feature = Object.freeze({\n")
 	for _, f := range g.contract.Features {
 		b.WriteString(fmt.Sprintf("  %s: '%s',\n", g.jsConstantName(f), f))

@@ -204,10 +204,6 @@ func TestGenerate_DocumentsReferencedPackages(t *testing.T) {
 	// One sentence from each referenced package's own godoc, so the assertion
 	// fails if the walk stops at protocol.
 	for _, phrase := range []string{
-		"ContentEntry is one item from the browser clipboard",
-		"FrontendBlock is the wire shape the WYSIWYG editor renders from",
-		"Candidate is one hit of a search",
-		"Attachment is a live edge to another NodeDescriptor",
 		"JobInfo describes one background job",
 	} {
 		if !bytes.Contains(markdown, []byte(phrase)) {

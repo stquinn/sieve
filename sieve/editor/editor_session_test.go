@@ -779,8 +779,9 @@ func TestNotebookSession_RefusesEditsAtAPageOrATranscriptBlock(t *testing.T) {
 	}
 }
 
-// Closing a notebook, and every filing verb asked of it, files nothing and writes nothing.
-func TestNotebookSession_CloseFilesNothing(t *testing.T) {
+// Closing a notebook, and every filing verb asked of it, files nothing and writes nothing, and its
+// view lets go of the note it held.
+func TestNotebookSession_CloseFilesNothingAndLetsGoOfItsInk(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		es, notebooks, uuid, filer := newNotebookEditor(t)
 		before, err := notebooks.Load(uuid)
@@ -793,6 +794,9 @@ func TestNotebookSession_CloseFilesNothing(t *testing.T) {
 
 		es.CloseDocument(uuid)
 		es.Close(uuid)
+		if got := notebooks.releases(); !slices.Equal(got, []string{uuid}) {
+			t.Errorf("closing let go of the ink of %q, want %s", got, uuid)
+		}
 		es.CloseDocument(uuid)
 		es.CloseAllAndFile([]string{uuid})
 		es.FileDocument(uuid)

@@ -1,15 +1,10 @@
 // @ts-check
-// command-service.js — CommandService: JS protocol peer for workspace commands
-// — slash-command discovery, resolution, dispatch, and cancellation.
-//
-// A TENANT of the workspace channel, not its owner: the socket belongs to
-// WorkspaceService, which this class joins at construction by claiming the
-// `command-result` frame word. Correlation-id tracking, the terminal-status
-// sweep and the command/command-cancel envelopes stay here; the wire is the
-// plane's.
+// command-service.js — CommandService: slash-command discovery, resolution,
+// dispatch and cancellation, through the bound editor's RunCommand and
+// CancelCommand.
 
 import { ContractViolation } from '../contract/sieve-block.js'
-import { WorkspaceFrame, CommandFamily, CommandWords } from '../generated/protocol.js'
+import { CommandFamily, CommandWords } from '../generated/protocol.js'
 
 /**
  * @typedef {object} CommandDescriptor
@@ -28,8 +23,9 @@ import { WorkspaceFrame, CommandFamily, CommandWords } from '../generated/protoc
  */
 
 /**
+ * One step of a command, as Go's `editor.CommandResult` carries it.
  * @typedef {object} CommandResult
- * @property {string} correlationId
+ * @property {string} id the id the page gave the command
  * @property {string} cmd
  * @property {'PENDING'|'COMPLETE'|'ERROR'} status
  * @property {CommandBlockResult} [block]
@@ -45,12 +41,21 @@ import { WorkspaceFrame, CommandFamily, CommandWords } from '../generated/protoc
  * The badge lifecycle (command-badges.js) tracks a dispatch by this handle,
  * NOT by a CommandResult.
  * @typedef {object} DispatchHandle
- * @property {string} correlationId
+ * @property {string} id
  * @property {(fn: (res: CommandResult) => void) => void} onResult
  * @property {() => void} cancel
  */
 
-const COMMAND_FRAMES = Object.freeze([WorkspaceFrame.COMMAND_RESULT])
+/**
+ * What CommandService needs of the page's services: the bound editor's command
+ * verbs and the events that tell a command's later steps.
+ * @typedef {object} CommandServices
+ * @property {{
+ *   RunCommand: (id: string, inv: Record<string, any>) => Promise<CommandResult>,
+ *   CancelCommand: (id: string) => Promise<void>,
+ * }} editor
+ * @property {{onCommandResult: (handler: (result: CommandResult) => void) => () => void}} events
+ */
 
 /**
  * The AI filing verbs, as Go registers them in the `ai` family. A mismatch
@@ -63,53 +68,34 @@ const FILING_VERBS = Object.freeze([
 ])
 
 export class CommandService {
-  /** @type {import('./workspace-service.js').WorkspaceService} */ #workspace
+  /** @type {CommandServices} */ #services
   /** @type {CommandDescriptor[]} */ #commands
-  /** @type {Map<string, (res: CommandResult) => void>} correlationId -> onResult */ #correlations = new Map()
+  /** @type {Map<string, (res: CommandResult) => void>} command id -> its listeners */ #running = new Map()
 
   /**
-   * @param {import('./workspace-service.js').WorkspaceService} workspace
+   * @param {CommandServices} services
    * @param {CommandServiceOptions} [options]
    */
-  constructor(workspace, options = {}) {
-    if (!workspace || typeof workspace.send !== 'function' || typeof workspace.registerTenant !== 'function') {
-      throw new ContractViolation('CommandService requires a WorkspaceService')
+  constructor(services, options = {}) {
+    if (!services || !services.editor || typeof services.editor.RunCommand !== 'function' ||
+        !services.events || typeof services.events.onCommandResult !== 'function') {
+      throw new ContractViolation('CommandService requires the bound editor and its events')
     }
-    this.#workspace = workspace
+    this.#services = services
     this.#commands = options.commands || (typeof window !== 'undefined' && /** @type {any} */ (window).__sieveCommands) || []
-    // Join the plane at construction: a tenant that dispatches before it can
-    // hear the answer never hears it. Registration outlives socket churn.
-    this.#workspace.registerTenant(this)
+    services.events.onCommandResult((res) => this.#settle(res))
   }
 
-  /** @returns {readonly string[]} */
-  get frameTypes() { return COMMAND_FRAMES }
-
   /**
-   * Inbound `command-result` delivery from the plane. Fans the frame out to the
-   * dispatch handle's listeners and sweeps the correlation on a terminal status.
-   * Unknown correlation ids are dropped (a result for a cancelled or
-   * prior-session dispatch).
-   * @param {Record<string, any>} msg
+   * Tells a step to the listeners of its command, and forgets the command on a
+   * terminal status. A step of a command no longer running is dropped.
+   * @param {CommandResult} res
    */
-  onFrame(msg) {
-    const cid = msg && msg.correlationId
-    const cb = cid ? this.#correlations.get(cid) : null
-    if (!cb) return
-
-    const res = /** @type {CommandResult} */ ({
-      correlationId: cid,
-      cmd: msg.cmd,
-      status: msg.status,
-      block: msg.block,
-      error: msg.error
-    })
-
-    cb(res)
-
-    if (res.status === 'COMPLETE' || res.status === 'ERROR') {
-      this.#correlations.delete(cid)
-    }
+  #settle(res) {
+    const tell = res && this.#running.get(res.id)
+    if (!tell) return
+    if (res.status === 'COMPLETE' || res.status === 'ERROR') this.#running.delete(res.id)
+    tell(res)
   }
 
   /** @returns {CommandDescriptor[]} descriptors available for autocomplete/hinting */
@@ -136,8 +122,9 @@ export class CommandService {
   }
 
   /**
-   * Dispatches a command over the workspace channel. The plane opens the wire
-   * lazily on the first send.
+   * Runs a command under an id of its own. Its first step, the PENDING answer or
+   * the refusal, is what `RunCommand` answers; each later step is told by the
+   * desktop's events.
    * @param {string} commandName
    * @param {string} text
    *   — the message after the verb as the caller's raw text/plain. `text` and
@@ -155,45 +142,44 @@ export class CommandService {
    * @returns {DispatchHandle}
    */
   dispatch(commandName, text, context, onResult, attachments, body) {
-    const cid = this.#workspace.newCorrelationId()
+    const id = 'c-' + crypto.randomUUID()
 
     /** @type {Set<(res: CommandResult) => void>} */
     const listeners = new Set()
     if (onResult) listeners.add(onResult)
-
-    this.#correlations.set(cid, (res) => {
+    let told = false
+    this.#running.set(id, (res) => {
+      told = true
       listeners.forEach((fn) => fn(res))
     })
 
     // Family is the descriptor's own namespace declaration, sent so Go can
     // integrity-check the invocation. No descriptor or no family → omit it.
     const descriptor = this.#commands.find((c) => c.name.toLowerCase() === commandName.toLowerCase())
-    // `attachments` is a TOP-LEVEL SIBLING of `context`, never a key inside it.
-    // Go's commandEnvelope reads it as its own field and its Context.Attachments
-    // is `json:"-"`, so an attachments key smuggled into the context JSON is
-    // silently ignored.
-    const frame = {
-      type: WorkspaceFrame.COMMAND,
+    const invocation = {
       family: (descriptor && descriptor.family) || '',
       cmd: commandName,
-      args: { text: text },
-      correlationId: cid,
+      text: text,
       context: context || {},
       attachments: attachments || [],
       body: body || []
     }
-
-    this.#workspace.send(frame)
+    // A later step can be told before the call answers its first; the first is
+    // then stale and is not told.
+    this.#services.editor.RunCommand(id, invocation).then(
+      (first) => { if (!told) this.#settle(first) },
+      (err) => this.#settle({ id, cmd: commandName, status: 'ERROR', error: String((err && err.message) || err) })
+    )
 
     return {
-      correlationId: cid,
+      id,
       onResult: (fn) => {
         listeners.add(fn)
       },
       cancel: () => {
-        this.#correlations.delete(cid)
+        this.#running.delete(id)
         listeners.clear()
-        this.#workspace.send({ type: WorkspaceFrame.COMMAND_CANCEL, correlationId: cid })
+        this.#services.editor.CancelCommand(id).catch((err) => console.warn('[command] cancel', id, err))
       }
     }
   }

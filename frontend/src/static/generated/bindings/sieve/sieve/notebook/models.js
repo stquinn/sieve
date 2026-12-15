@@ -14,6 +14,51 @@ import * as json$0 from "../../../encoding/json/models.js";
 import * as ink$0 from "../ink/models.js";
 
 /**
+ * DrawnPage is what the page answers a drawing asked of it with: the page as a PNG, or why it
+ * could not be drawn.
+ */
+export class DrawnPage {
+    /**
+     * Creates a new DrawnPage instance.
+     * @param {Partial<DrawnPage>} [$$source = {}] - The source object to create the DrawnPage.
+     */
+    constructor($$source = {}) {
+        if (/** @type {any} */(false)) {
+            /**
+             * PNG is the image; empty with Error.
+             * @member
+             * @type {string | undefined}
+             */
+            this["png"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Error says why the page could not be drawn; "" when it was.
+             * @member
+             * @type {string | undefined}
+             */
+            this["error"] = undefined;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DrawnPage instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {DrawnPage}
+     */
+    static createFrom($$source = {}) {
+        const $$createField0_0 = $Create.ByteSlice;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("png" in $$parsedSource) {
+            $$parsedSource["png"] = $$createField0_0($$parsedSource["png"]);
+        }
+        return new DrawnPage(/** @type {Partial<DrawnPage>} */($$parsedSource));
+    }
+}
+
+/**
  * The §4.2 export page, keys in the contract's order.
  *
  * ExportPoint is one sampled pen point of a stroke, in page units.

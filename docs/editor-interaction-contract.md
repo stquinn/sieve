@@ -1162,7 +1162,7 @@ plugin, and would answer before the policy's.
 | Anywhere | `sieve/slice` (>1) | Go paste-slice reconstructs blocks — whether `getData` answers it or WebKitGTK delivers it only among the clipboard's string items |
 | Anywhere | `sieve/<kind>` (a single block) | The kind's own processor rebuilds it from that view (`FirstPasteMatch` pass 1), never by detecting what its text looks like. The copy is a NEW block: a kind whose job OUTPUT is its own — a diagram's render, a smart-card's fetched image — drops that output so the copy produces its own, rather than reading an asset stored under the original block's id. |
 | Anywhere | ```` ```ai-block ```` fence | ai-block re-import |
-| Anywhere | a `text/uri-list` of `file:` URIs (a file-manager COPY) | Forwarded verbatim as a `native-drop` paste and read by Go — the same ingestion a desktop drag takes, at the CARET index rather than a drop coordinate. |
+| Anywhere | a `text/uri-list` of `file:` URIs (a file-manager COPY) | A `native-clipboard` paste: Go reads the OS clipboard itself, at the CARET index. A paste never reads a file a pasted text view names, and never takes the drop bucket. |
 | Anywhere | **nothing at all** (see below) | `native-clipboard`: Go reads the OS clipboard itself. |
 | Read-only region: a body inside a kind declaring `readOnlyText` or `caretStop: true` (log, web-clip, ai-block) | anything | consumed by the region's node view; Go is never asked. |
 | A smart-pasted block | **Undo Smart Paste** (its context menu) | the pasted text back verbatim, as one prose paragraph in the block's place: a hard break per line, a blank line kept as an empty line, every markdown-significant character escaped so nothing is read as markdown (`__init__` stays `__init__`), and indentation and runs of spaces kept as no-break spaces (a tab as four). |
@@ -1211,7 +1211,7 @@ paste, several blocks in drag order.
 | Drop | Outcome |
 |---|---|
 | Any external file drag, any source app | Claimed; placed at the point the app tells of; `native-drop` paste with the index only; **Go redeems the bucket** and ingests — one block per file, the registry picking each kind as for any paste. |
-| External text or link drag | Claimed, and the bucket holds no file — nothing happens. External text/link drag-in is NOT a supported gesture (copy-paste covers it); WebKitGTK never let the page read these anyway. |
+| External text or link drag | Claimed. With no file in the bucket, Go reads the files the text the page could read names — `file:` URIs and bare absolute paths, each kept only when it is a regular file on disk — and otherwise pastes that text as a paste of it would be. WebKitGTK often lets the page read nothing of these, and then nothing happens. |
 | A row dragged from the Assets tab (`application/x-sieve-asset`, carrying the row's paste entries) | Claimed. While it is over the editor, an insertion line (a widget decoration) marks the top-level block boundary nearest the pointer — the half of the block under it picks before or after — and the stock drop cursor is hidden. The drop sends the row's entries as a `place` paste — matched like `smart`, sharing rather than copying a file a block already holds, and never marked a smart paste — anchored after the boundary's block; it never lands inside a block and never consumes an empty paragraph. |
 | Internal PM drag (`slice`/`moved` set) | Not claimed — PM handles it natively (block reorder, moved selections). |
 | Into a prompt pseudo-document | Not claimed — a prompt is a plain file with no block tree. |
@@ -1838,7 +1838,7 @@ draws them where they were written.
 
 **A pasted image is a smart-image block of the draft.** A paste the draft's container cannot
 place (an image, or a clipboard the page reads as empty) is built by Go as a note's paste builds
-it (`draft-paste`): a smart-image whose bytes are an asset of the container being asked, COMPLETE,
+it (the bound `DraftPaste`): a smart-image whose bytes are an asset of the container being asked, COMPLETE,
 since no job runs on a draft. It goes into the draft where a quote would, after the block the
 caret is in, several in paste order. It is a block like any other: the arrows select it as one
 stop, Backspace or Delete removes it, undo puts it back, and its size can be set in the draft and

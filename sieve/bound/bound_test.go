@@ -12,6 +12,7 @@ import (
 
 	"sieve/sieve/block"
 	"sieve/sieve/bound"
+	"sieve/sieve/command"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
 	"sieve/sieve/notebook"
@@ -89,6 +90,11 @@ func (e *editorAsked) Paste(uuid string, _ block.Anchor, views []block.ContentEn
 	return editor.Pasted{}
 }
 
+func (e *editorAsked) Drop(uuid string, _ block.Anchor, views []block.ContentEntry) editor.Pasted {
+	_ = e.called(fmt.Sprintf("drop %s %d", uuid, len(views)))
+	return editor.Pasted{}
+}
+
 func (e *editorAsked) Place(uuid string, _ block.Anchor, views []block.ContentEntry) editor.Pasted {
 	_ = e.called(fmt.Sprintf("place %s %d", uuid, len(views)))
 	return editor.Pasted{}
@@ -147,6 +153,38 @@ func (e *editorAsked) NewDocumentFromTranscript(uuid, pageID string) (string, er
 	return "", e.called("from transcript " + uuid + " " + pageID)
 }
 
+func (e *editorAsked) DraftPaste(container string, items [][]block.ContentEntry, native bool) []block.FrontendBlock {
+	_ = e.called(fmt.Sprintf("draft paste %s %d %t", container, len(items), native))
+	return nil
+}
+
+func (e *editorAsked) Mentions(q string) []domain.Candidate {
+	_ = e.called("mentions " + q)
+	return nil
+}
+
+func (e *editorAsked) Resolve(uri string) (domain.OpenTarget, error) {
+	return domain.OpenTarget{}, e.called("resolve " + uri)
+}
+
+func (e *editorAsked) SetScroll(uuid string, offset int) {
+	_ = e.called(fmt.Sprintf("scroll %s %d", uuid, offset))
+}
+
+func (e *editorAsked) IgnoreWord(word string) { _ = e.called("ignore " + word) }
+
+func (e *editorAsked) LearnWord(word string) { _ = e.called("learn " + word) }
+
+func (e *editorAsked) SetWorkspaceFeature(feature string, enabled bool, _ map[string]any) error {
+	return e.called(fmt.Sprintf("workspace feature %s %t", feature, enabled))
+}
+
+func (e *editorAsked) RunCommand(id string, inv command.Invocation) (editor.CommandResult, error) {
+	return editor.CommandResult{}, e.called("run " + id + " " + inv.Cmd)
+}
+
+func (e *editorAsked) CancelCommand(id string) { _ = e.called("cancel " + id) }
+
 // sessionAsked is a SessionPort that records each call.
 type sessionAsked struct{ asked }
 
@@ -200,6 +238,9 @@ func (n *notebooksAsked) KeepDrawing(uuid, pageID, key, _ string) {
 }
 func (n *notebooksAsked) PageViewed(uuid, pageID string) {
 	_ = n.called("viewed " + uuid + " " + pageID)
+}
+func (n *notebooksAsked) PageDrawn(request string, drawing notebook.DrawnPage) error {
+	return n.called(fmt.Sprintf("drawn %s %d", request, len(drawing.PNG)))
 }
 
 // desktopAsked is a DesktopPort that records each call.
@@ -292,6 +333,7 @@ func TestServices_BindExactlyTheirPortsAndDispatchToWhatThePortNamesNow(t *testi
 			{"Extract", []any{"c1", "todo", []block.ContentEntry(nil), block.Action(""), "b1"}, refused},
 			{"PasteSlice", []any{"c1", block.Anchor{}, [][]block.ContentEntry{{}}}, refused},
 			{"Paste", []any{"c1", block.Anchor{}, []block.ContentEntry(nil)}, nil},
+			{"Drop", []any{"c1", block.Anchor{}, []block.ContentEntry{{}}}, nil},
 			{"Place", []any{"c1", block.Anchor{}, []block.ContentEntry{{}}}, nil},
 			{"DetectExtractions", []any{"c1", "prose", []block.ContentEntry(nil)}, nil},
 			{"ReplaceText", []any{"c1", domain.TextEdit{BlockID: "b1"}}, refused},
@@ -307,10 +349,21 @@ func TestServices_BindExactlyTheirPortsAndDispatchToWhatThePortNamesNow(t *testi
 			{"RetryBlockJob", []any{"c1", "b1"}, refused},
 			{"AppendExchange", []any{"c1", []domain.SieveBlock(nil)}, refused},
 			{"NewDocumentFromTranscript", []any{"n1", "p1"}, refused},
+			{"DraftPaste", []any{"c1", [][]block.ContentEntry{{}}, true}, nil},
+			{"Mentions", []any{"auth"}, nil},
+			{"Resolve", []any{"sieve://c1"}, refused},
+			{"SetScroll", []any{"c1", 240}, nil},
+			{"IgnoreWord", []any{"teh"}, nil},
+			{"LearnWord", []any{"Sieve"}, nil},
+			{"SetWorkspaceFeature", []any{domain.FeatureSpellCheck, false, map[string]any(nil)}, refused},
+			{"RunCommand", []any{"x1", command.Invocation{Cmd: "btw"}}, refused},
+			{"CancelCommand", []any{"x1"}, nil},
 		}, []string{"new chat", "rename c1 Plans", "name now c1", "delete c1", "active", "open tab c1", "close tabs c1,c2", "move tab 2 0", "intent c1 keep",
-			"load c1", "op c1 delete-block", "extract c1 todo b1", "paste slice c1 1", "paste c1 0", "place c1 1", "detect c1 prose",
+			"load c1", "op c1 delete-block", "extract c1 todo b1", "paste slice c1 1", "paste c1 0", "drop c1 1", "place c1 1", "detect c1 prose",
 			"replace c1 b1", "replace batch c1 b1 1", "markdown c1 # x", "flush c1", "enter markdown c1", "enter wysiwyg c1", "export c1 html",
-			"focus c1", "presenting c1 true", "feature c1 find true", "retry c1 b1", "append exchange c1 0", "from transcript n1 p1"}},
+			"focus c1", "presenting c1 true", "feature c1 find true", "retry c1 b1", "append exchange c1 0", "from transcript n1 p1",
+			"draft paste c1 1 true", "mentions auth", "resolve sieve://c1", "scroll c1 240", "ignore teh", "learn Sieve",
+			"workspace feature spell-check false", "run x1 btw", "cancel x1"}},
 		{"Session", &session.asked, []ask{
 			{"TogglePanel", []any{domain.PanelAskPanel}, refused},
 			{"Resize", []any{domain.PanelSizes{SidebarWidth: 321}}, refused},
@@ -334,7 +387,8 @@ func TestServices_BindExactlyTheirPortsAndDispatchToWhatThePortNamesNow(t *testi
 			{"InkPage", []any{"n1", "p1", "2"}, refused},
 			{"KeepDrawing", []any{"n1", "p1", "k1", "<svg/>"}, nil},
 			{"PageViewed", []any{"n1", "p1"}, nil},
-		}, []string{"live", "open on tablet n1 ", "diary air", "resync n1", "ink page n1 p1 2", "keep drawing n1 p1 k1", "viewed n1 p1"}},
+			{"PageDrawn", []any{"r1", notebook.DrawnPage{PNG: []byte("png")}}, refused},
+		}, []string{"live", "open on tablet n1 ", "diary air", "resync n1", "ink page n1 p1 2", "keep drawing n1 p1 k1", "viewed n1 p1", "drawn r1 3"}},
 		{"Desktop", &desktop.asked, []ask{
 			{"OpenURL", []any{"https://example.com"}, refused},
 			{"CopyText", []any{"text"}, refused},

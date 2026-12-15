@@ -83,29 +83,15 @@ func NewRegistry() *Registry {
 
 func (r *Registry) registerWorkspaceFrames() {
 	r.addFrame(ChannelWorkspace, Inbound, TypePing, PingFrame{})
-	r.addFrame(ChannelWorkspace, Inbound, TypeCommand, CommandFrame{})
-	r.addFrame(ChannelWorkspace, Inbound, TypeCommandCancel, CommandCancelFrame{})
-	r.addFrame(ChannelWorkspace, Inbound, TypeMentionQuery, MentionQueryFrame{})
-	r.addFrame(ChannelWorkspace, Inbound, TypeMentionResolve, MentionResolveFrame{})
-	r.addFrame(ChannelWorkspace, Inbound, TypeSessionScroll, SessionScrollFrame{})
-	r.addFrame(ChannelWorkspace, Inbound, TypeSpellIgnore, SpellIgnoreFrame{})
-	r.addFrame(ChannelWorkspace, Inbound, TypeSpellLearn, SpellLearnFrame{})
-	r.addFrame(ChannelWorkspace, Inbound, TypeFeatureControl, FeatureControlFrame{})
-	r.addFrame(ChannelWorkspace, Inbound, TypeInkPageDrawn, InkPageDrawnFrame{})
-	r.addFrame(ChannelWorkspace, Inbound, TypeDraftPaste, DraftPasteFrame{})
 
 	r.addFrame(ChannelWorkspace, Outbound, TypePong, PongFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeError, ErrorFrame{})
-	r.addFrame(ChannelWorkspace, Outbound, TypeCommandResult, CommandResultFrame{})
-	r.addFrame(ChannelWorkspace, Outbound, TypeMentionResult, MentionResultFrame{})
-	r.addFrame(ChannelWorkspace, Outbound, TypeMentionResolved, MentionResolvedFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeInvalidate, InvalidateFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeJobsChanged, JobsChangedFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeContainerDeleted, ContainerDeletedFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeContainerUpdated, ContainerUpdatedFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeSessionUpdated, SessionUpdatedFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeInkDrawPage, InkDrawPageFrame{})
-	r.addFrame(ChannelWorkspace, Outbound, TypeDraftPasted, DraftPastedFrame{})
 }
 
 func (r *Registry) registerEndpoints() {
