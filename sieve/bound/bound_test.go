@@ -261,6 +261,7 @@ func (d *desktopAsked) RevealAsset(address string) error { return d.called("reve
 func (d *desktopAsked) ExportAsset(address string) error { return d.called("export " + address) }
 func (d *desktopAsked) ClosingAck()                      { _ = d.called("ack") }
 func (d *desktopAsked) Quit()                            { _ = d.called("quit") }
+func (d *desktopAsked) Listening()                       { _ = d.called("listening") }
 
 // methods is the methods of every service s binds, by service and method name, as the Wails
 // runtime finds them: the exported method set of the pointer it is given (application.NewService),
@@ -404,7 +405,8 @@ func TestServices_BindExactlyTheirPortsAndDispatchToWhatThePortNamesNow(t *testi
 			{"ExportAsset", []any{"a1"}, refused},
 			{"ClosingAck", nil, nil},
 			{"Quit", nil, nil},
-		}, []string{"url https://example.com", "copy text", "choose Pick", "show c1", "open a1", "reveal a1", "export a1", "ack", "quit"}},
+			{"Listening", nil, nil},
+		}, []string{"url https://example.com", "copy text", "choose Pick", "show c1", "open a1", "reveal a1", "export a1", "ack", "quit", "listening"}},
 	} {
 		t.Run(c.service, func(t *testing.T) {
 			var want []string

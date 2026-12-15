@@ -36,8 +36,8 @@ func TestPageDrawings_KeepNamesTheDrawingInItsPage(t *testing.T) {
 	if err := drawings.Keep(uuid, page(2), "00ff-2-1", drawingSVG("00ff-2-1", "2")); err != nil {
 		t.Fatal(err)
 	}
-	heard := &refreshes{}
-	rig.notebooks.SetChangeListener(heard)
+	heard := &toldEvents{}
+	rig.notebooks.AddLifecycleListener(heard)
 
 	for _, step := range []struct {
 		name, key, renderer string

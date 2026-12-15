@@ -295,6 +295,11 @@ type DesktopPort interface {
 	// Quit ends the application, once, whoever asks first: every edit the
 	// editors hold is written, then it quits.
 	Quit()
+	// Listening is the page's listeners for the app's events in place: it is
+	// told again what a page that was not listening missed and cannot ask for,
+	// the job snapshot (jobs:changed) and an update of every open container a
+	// save is owed (container:updated).
+	Listening()
 }
 
 // Desktop is the desktop as the page calls it.

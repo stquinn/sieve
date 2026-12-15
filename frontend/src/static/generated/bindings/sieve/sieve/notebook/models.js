@@ -339,6 +339,367 @@ export class InkEvent {
 }
 
 /**
+ * InkExportDevice is the tablet the note was written on.
+ */
+export class InkExportDevice {
+    /**
+     * Creates a new InkExportDevice instance.
+     * @param {Partial<InkExportDevice>} [$$source = {}] - The source object to create the InkExportDevice.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("model" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["model"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new InkExportDevice instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {InkExportDevice}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new InkExportDevice(/** @type {Partial<InkExportDevice>} */($$parsedSource));
+    }
+}
+
+/**
+ * InkExportNote is the header of the note a page belongs to.
+ */
+export class InkExportNote {
+    /**
+     * Creates a new InkExportNote instance.
+     * @param {Partial<InkExportNote>} [$$source = {}] - The source object to create the InkExportNote.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * ID is the companion's note id.
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("created" in $$source)) {
+            /**
+             * Created is RFC 3339 in UTC.
+             * @member
+             * @type {string}
+             */
+            this["created"] = "";
+        }
+        if (!("title" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["title"] = "";
+        }
+        if (!("pageAspect" in $$source)) {
+            /**
+             * PageAspect is page width over page height.
+             * @member
+             * @type {number}
+             */
+            this["pageAspect"] = 0;
+        }
+        if (!("template" in $$source)) {
+            /**
+             * Template is the note's default page template; nil when it has none.
+             * @member
+             * @type {InkExportTemplate | null}
+             */
+            this["template"] = null;
+        }
+        if (!("device" in $$source)) {
+            /**
+             * @member
+             * @type {InkExportDevice}
+             */
+            this["device"] = (new InkExportDevice());
+        }
+        if (!("properties" in $$source)) {
+            /**
+             * Properties is the note's properties, each key to its values; {} when it has none.
+             * @member
+             * @type {{ [_ in string]?: string[] }}
+             */
+            this["properties"] = {};
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new InkExportNote instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {InkExportNote}
+     */
+    static createFrom($$source = {}) {
+        const $$createField4_0 = $$createType7;
+        const $$createField5_0 = $$createType8;
+        const $$createField6_0 = $$createType10;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("template" in $$parsedSource) {
+            $$parsedSource["template"] = $$createField4_0($$parsedSource["template"]);
+        }
+        if ("device" in $$parsedSource) {
+            $$parsedSource["device"] = $$createField5_0($$parsedSource["device"]);
+        }
+        if ("properties" in $$parsedSource) {
+            $$parsedSource["properties"] = $$createField6_0($$parsedSource["properties"]);
+        }
+        return new InkExportNote(/** @type {Partial<InkExportNote>} */($$parsedSource));
+    }
+}
+
+/**
+ * InkExportPage is the page an export is of.
+ */
+export class InkExportPage {
+    /**
+     * Creates a new InkExportPage instance.
+     * @param {Partial<InkExportPage>} [$$source = {}] - The source object to create the InkExportPage.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * ID is the companion's page id.
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("properties" in $$source)) {
+            /**
+             * Properties is the page's properties, each key to its values; {} when it has none.
+             * @member
+             * @type {{ [_ in string]?: string[] }}
+             */
+            this["properties"] = {};
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new InkExportPage instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {InkExportPage}
+     */
+    static createFrom($$source = {}) {
+        const $$createField1_0 = $$createType10;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("properties" in $$parsedSource) {
+            $$parsedSource["properties"] = $$createField1_0($$parsedSource["properties"]);
+        }
+        return new InkExportPage(/** @type {Partial<InkExportPage>} */($$parsedSource));
+    }
+}
+
+/**
+ * InkExportPoint is one sampled pen point, in page units.
+ */
+export class InkExportPoint {
+    /**
+     * Creates a new InkExportPoint instance.
+     * @param {Partial<InkExportPoint>} [$$source = {}] - The source object to create the InkExportPoint.
+     */
+    constructor($$source = {}) {
+        if (!("x" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["x"] = 0;
+        }
+        if (!("y" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["y"] = 0;
+        }
+        if (!("pressure" in $$source)) {
+            /**
+             * Pressure is 0 to 1.
+             * @member
+             * @type {number}
+             */
+            this["pressure"] = 0;
+        }
+        if (!("tMillis" in $$source)) {
+            /**
+             * TMillis is milliseconds from the stroke's first point.
+             * @member
+             * @type {number}
+             */
+            this["tMillis"] = 0;
+        }
+        if (!("tiltX" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["tiltX"] = 0;
+        }
+        if (!("tiltY" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["tiltY"] = 0;
+        }
+        if (!("size" in $$source)) {
+            /**
+             * Size is always 0 in an export.
+             * @member
+             * @type {number}
+             */
+            this["size"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new InkExportPoint instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {InkExportPoint}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new InkExportPoint(/** @type {Partial<InkExportPoint>} */($$parsedSource));
+    }
+}
+
+/**
+ * InkExportStroke is one stroke on the page.
+ */
+export class InkExportStroke {
+    /**
+     * Creates a new InkExportStroke instance.
+     * @param {Partial<InkExportStroke>} [$$source = {}] - The source object to create the InkExportStroke.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("tool" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["tool"] = "";
+        }
+        if (!("widthClass" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["widthClass"] = 0;
+        }
+        if (!("startMillis" in $$source)) {
+            /**
+             * StartMillis is milliseconds since the note's created.
+             * @member
+             * @type {number}
+             */
+            this["startMillis"] = 0;
+        }
+        if (!("points" in $$source)) {
+            /**
+             * @member
+             * @type {InkExportPoint[]}
+             */
+            this["points"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new InkExportStroke instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {InkExportStroke}
+     */
+    static createFrom($$source = {}) {
+        const $$createField4_0 = $$createType12;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("points" in $$parsedSource) {
+            $$parsedSource["points"] = $$createField4_0($$parsedSource["points"]);
+        }
+        return new InkExportStroke(/** @type {Partial<InkExportStroke>} */($$parsedSource));
+    }
+}
+
+/**
+ * InkExportTemplate is a page template: its id and its parameters by name.
+ */
+export class InkExportTemplate {
+    /**
+     * Creates a new InkExportTemplate instance.
+     * @param {Partial<InkExportTemplate>} [$$source = {}] - The source object to create the InkExportTemplate.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("params" in $$source)) {
+            /**
+             * @member
+             * @type {{ [_ in string]?: number }}
+             */
+            this["params"] = {};
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new InkExportTemplate instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {InkExportTemplate}
+     */
+    static createFrom($$source = {}) {
+        const $$createField1_0 = $$createType13;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("params" in $$parsedSource) {
+            $$parsedSource["params"] = $$createField1_0($$parsedSource["params"]);
+        }
+        return new InkExportTemplate(/** @type {Partial<InkExportTemplate>} */($$parsedSource));
+    }
+}
+
+/**
  * InkLiveRecord is one mark of the tablet's pen as it writes, in page units.
  */
 export class InkLiveRecord {
@@ -509,12 +870,70 @@ export class InkPageAnswer {
      * @returns {InkPageAnswer}
      */
     static createFrom($$source = {}) {
-        const $$createField5_0 = $$createType7;
+        const $$createField5_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("after" in $$parsedSource) {
             $$parsedSource["after"] = $$createField5_0($$parsedSource["after"]);
         }
         return new InkPageAnswer(/** @type {Partial<InkPageAnswer>} */($$parsedSource));
+    }
+}
+
+/**
+ * InkPageExport is one page of a Digital Note as the ink renderer takes it: the note's header,
+ * the page itself, and the page's strokes in the order they were added.
+ */
+export class InkPageExport {
+    /**
+     * Creates a new InkPageExport instance.
+     * @param {Partial<InkPageExport>} [$$source = {}] - The source object to create the InkPageExport.
+     */
+    constructor($$source = {}) {
+        if (!("note" in $$source)) {
+            /**
+             * @member
+             * @type {InkExportNote}
+             */
+            this["note"] = (new InkExportNote());
+        }
+        if (!("page" in $$source)) {
+            /**
+             * @member
+             * @type {InkExportPage}
+             */
+            this["page"] = (new InkExportPage());
+        }
+        if (!("strokes" in $$source)) {
+            /**
+             * @member
+             * @type {InkExportStroke[]}
+             */
+            this["strokes"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new InkPageExport instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {InkPageExport}
+     */
+    static createFrom($$source = {}) {
+        const $$createField0_0 = $$createType16;
+        const $$createField1_0 = $$createType17;
+        const $$createField2_0 = $$createType19;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("note" in $$parsedSource) {
+            $$parsedSource["note"] = $$createField0_0($$parsedSource["note"]);
+        }
+        if ("page" in $$parsedSource) {
+            $$parsedSource["page"] = $$createField1_0($$parsedSource["page"]);
+        }
+        if ("strokes" in $$parsedSource) {
+            $$parsedSource["strokes"] = $$createField2_0($$parsedSource["strokes"]);
+        }
+        return new InkPageExport(/** @type {Partial<InkPageExport>} */($$parsedSource));
     }
 }
 
@@ -565,6 +984,85 @@ export class Opening {
     }
 }
 
+/**
+ * PageDrawRequest is a drawing of one page of a Digital Note asked of the page, as a PNG. It
+ * carries everything the drawing needs: the page fetches nothing and needs no tab open. A fixed
+ * page is drawn whole, 1404 pixels wide; an unbounded page is drawn framed to all its ink with a
+ * margin, its longer side at most 4096 pixels. Only committed ink is drawn. The page answers it
+ * through NotebookService.PageDrawn under Request.
+ */
+export class PageDrawRequest {
+    /**
+     * Creates a new PageDrawRequest instance.
+     * @param {Partial<PageDrawRequest>} [$$source = {}] - The source object to create the PageDrawRequest.
+     */
+    constructor($$source = {}) {
+        if (!("request" in $$source)) {
+            /**
+             * Request is what the answer is given under.
+             * @member
+             * @type {string}
+             */
+            this["request"] = "";
+        }
+        if (!("container" in $$source)) {
+            /**
+             * Container is the note's uuid.
+             * @member
+             * @type {string}
+             */
+            this["container"] = "";
+        }
+        if (!("pageId" in $$source)) {
+            /**
+             * PageID is the page's id, the id of its block.
+             * @member
+             * @type {string}
+             */
+            this["pageId"] = "";
+        }
+        if (!("pageKey" in $$source)) {
+            /**
+             * PageKey is the hash of what is on the page, which the image is kept under.
+             * @member
+             * @type {string}
+             */
+            this["pageKey"] = "";
+        }
+        if (!("bounds" in $$source)) {
+            /**
+             * Bounds is "fixed" or "unbounded".
+             * @member
+             * @type {string}
+             */
+            this["bounds"] = "";
+        }
+        if (!("page" in $$source)) {
+            /**
+             * @member
+             * @type {InkPageExport}
+             */
+            this["page"] = (new InkPageExport());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PageDrawRequest instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {PageDrawRequest}
+     */
+    static createFrom($$source = {}) {
+        const $$createField5_0 = $$createType20;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("page" in $$parsedSource) {
+            $$parsedSource["page"] = $$createField5_0($$parsedSource["page"]);
+        }
+        return new PageDrawRequest(/** @type {Partial<PageDrawRequest>} */($$parsedSource));
+    }
+}
+
 // Private type creation functions
 const $$createType0 = ExportPoint.createFrom;
 const $$createType1 = $Create.Array($$createType0);
@@ -572,5 +1070,18 @@ const $$createType2 = ExportStroke.createFrom;
 const $$createType3 = $Create.Nullable($$createType2);
 const $$createType4 = InkLiveRecord.createFrom;
 const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = InkEvent.createFrom;
-const $$createType7 = $Create.Array($$createType6);
+const $$createType6 = InkExportTemplate.createFrom;
+const $$createType7 = $Create.Nullable($$createType6);
+const $$createType8 = InkExportDevice.createFrom;
+const $$createType9 = $Create.Array($Create.Any);
+const $$createType10 = $Create.Map($Create.Any, $$createType9);
+const $$createType11 = InkExportPoint.createFrom;
+const $$createType12 = $Create.Array($$createType11);
+const $$createType13 = $Create.Map($Create.Any, $Create.Any);
+const $$createType14 = InkEvent.createFrom;
+const $$createType15 = $Create.Array($$createType14);
+const $$createType16 = InkExportNote.createFrom;
+const $$createType17 = InkExportPage.createFrom;
+const $$createType18 = InkExportStroke.createFrom;
+const $$createType19 = $Create.Array($$createType18);
+const $$createType20 = InkPageExport.createFrom;

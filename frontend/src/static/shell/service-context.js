@@ -4,7 +4,8 @@ import { Editor, Desktop, Library, Notebooks, Prompts, Session } from '../genera
 import * as AppEvents from '../generated/bindings/events/index.js'
 import { DesktopBridge } from './desktop-bridge.js'
 
-export { MenuVerb } from '../generated/bindings/sieve/models.js'
+export { MenuVerb, Topic } from '../generated/bindings/sieve/models.js'
+export { ContainerChange, SessionPart } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** @typedef {typeof import('../generated/bindings/sieve/sieve/bound/editor.js')} EditorBindings */
 /** @typedef {typeof import('../generated/bindings/sieve/sieve/bound/desktop.js')} DesktopBindings */
@@ -91,6 +92,6 @@ export class ServiceContext {
   /** @returns {NotebooksBindings} the synced notebooks: the live note, a page's ink, opening one on its tablet, syncing one again, a diary's today */
   get notebooks() { return this.#notebooks }
 
-  /** @returns {DesktopBridge} what the desktop app tells the page: closing, file drops, menu commands, a job's block, marks, ink */
+  /** @returns {DesktopBridge} what the desktop app tells the page: closing, file drops, menu commands, a job's block, marks, ink, and what every view is told */
   get events() { return this.#events }
 }

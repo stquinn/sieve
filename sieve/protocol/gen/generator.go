@@ -1,10 +1,10 @@
-// Package gen turns the wire contract into the artifacts that publish it: the
-// human-readable reference, the two machine specs, and the JavaScript constants
-// the browser half spells its frame words with.
+// Package gen turns the typed HTTP contract into the artifacts that publish it:
+// the human-readable reference, the OpenAPI spec, and the JavaScript constants
+// the browser half spells the contract's words with.
 //
 // It has THREE sources and invents nothing outside them:
 //
-//   - protocol.Registry, by reflection — the vocabulary and the payload shapes.
+//   - protocol.Registry, by reflection — the endpoints, the words and the payload shapes.
 //   - The source itself, by go/doc — every description, because the registry
 //     deliberately holds no prose. A registered type with no godoc comment fails
 //     generation, naming itself.
@@ -22,15 +22,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
-
-	"sieve/sieve/protocol"
 )
 
 // Artifact paths, relative to the directory Generate writes into.
 const (
 	APIMarkdownPath = "docs/API.md"
 	OpenAPIPath     = "docs/openapi.yaml"
-	AsyncAPIPath    = "docs/asyncapi.yaml"
 	ProtocolJSPath  = "frontend/src/static/generated/protocol.js"
 )
 
@@ -60,7 +57,7 @@ func New(m Module) (*Generator, error) {
 }
 
 // NewFor builds the generator over a contract supplied by the caller. It is how
-// the emitters are tested: a fixture contract with a handful of frames renders
+// the emitters are tested: a fixture contract with a handful of endpoints renders
 // through exactly the code the real one does.
 func NewFor(m Module, contract Contract) (*Generator, error) {
 	docs := NewDocIndex(m)
@@ -84,22 +81,6 @@ func (g *Generator) resolve() error {
 			return err
 		}
 	}
-	topics := make([]string, 0, len(g.contract.Topics))
-	for _, t := range g.contract.Topics {
-		topics = append(topics, string(t))
-	}
-	if len(topics) > 0 {
-		g.schemas.Enumerate(reflect.TypeOf(protocol.Topic("")), topics)
-	}
-
-	for _, f := range g.contract.Frames {
-		if f.Payload == nil {
-			return fmt.Errorf("frame %q on the %s channel names no payload type", f.Type, f.Channel)
-		}
-		if _, err := g.schemas.Add(f.Payload); err != nil {
-			return fmt.Errorf("frame %q on the %s channel: %w", f.Type, f.Channel, err)
-		}
-	}
 	for _, e := range g.contract.Endpoints {
 		for _, t := range []reflect.Type{e.Request, e.Response} {
 			if t == nil {
@@ -120,7 +101,7 @@ func (g *Generator) resolve() error {
 	return nil
 }
 
-// Generate writes all four artifacts under dir, creating directories as needed.
+// Generate writes all three artifacts under dir, creating directories as needed.
 // It is the whole surface a caller needs: the command runs it against the
 // checkout, and the currency test runs it against a temporary directory and
 // diffs.
@@ -131,7 +112,6 @@ func (g *Generator) Generate(dir string) error {
 	}{
 		{APIMarkdownPath, g.APIMarkdown},
 		{OpenAPIPath, g.OpenAPI},
-		{AsyncAPIPath, g.AsyncAPI},
 		{ProtocolJSPath, g.ProtocolJS},
 	}
 	for _, a := range artifacts {
@@ -150,12 +130,6 @@ func (g *Generator) Generate(dir string) error {
 	return nil
 }
 
-// frameDoc is the godoc of a frame's payload type — the frame's description,
-// since the registry carries none.
-func (g *Generator) frameDoc(f protocol.FrameEntry) string {
-	return g.typeDoc(f.Payload)
-}
-
 func (g *Generator) typeDoc(t reflect.Type) string {
 	if t == nil {
 		return ""
@@ -164,39 +138,4 @@ func (g *Generator) typeDoc(t reflect.Type) string {
 		t = t.Elem()
 	}
 	return g.docs.Type(t.PkgPath(), t.Name())
-}
-
-// messageName is a frame's identifier inside the specs. It is channel-qualified
-// because one type word may ride more than one wire: one message per (channel,
-// type word) is what keeps one wire's ping from claiming to be another's.
-func (g *Generator) messageName(f protocol.FrameEntry) string {
-	parts := strings.Split(f.Type, "-")
-	name := string(f.Channel)
-	for _, p := range parts {
-		if p == "" {
-			continue
-		}
-		name += strings.ToUpper(p[:1]) + p[1:]
-	}
-	return name
-}
-
-// correlationField is the payload key a reply is matched on, or "" when the
-// frame is uncorrelated. Every payload has already resolved by the time an
-// emitter runs, so a failure here cannot happen and an uncorrelated answer is
-// the honest one. A wire uses one of two words — an opId minted per request, or
-// a correlationId per command — and the field's PRESENCE is the whole test,
-// because a frame that carries one is exactly a frame that takes part in
-// request/reply.
-func (g *Generator) correlationField(f protocol.FrameEntry) string {
-	fields, err := g.schemas.Fields(f.Payload)
-	if err != nil {
-		return ""
-	}
-	for _, field := range fields {
-		if field.JSONName == "opId" || field.JSONName == "correlationId" {
-			return field.JSONName
-		}
-	}
-	return ""
 }

@@ -278,6 +278,109 @@ export class CommandResult {
 }
 
 /**
+ * ContainerDeleted is a container gone: its uuid and the kind it was.
+ */
+export class ContainerDeleted {
+    /**
+     * Creates a new ContainerDeleted instance.
+     * @param {Partial<ContainerDeleted>} [$$source = {}] - The source object to create the ContainerDeleted.
+     */
+    constructor($$source = {}) {
+        if (!("uuid" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["uuid"] = "";
+        }
+        if (!("kind" in $$source)) {
+            /**
+             * @member
+             * @type {domain$0.ContainerKind}
+             */
+            this["kind"] = domain$0.ContainerKind.$zero;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ContainerDeleted instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ContainerDeleted}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ContainerDeleted(/** @type {Partial<ContainerDeleted>} */($$parsedSource));
+    }
+}
+
+/**
+ * ContainerUpdated is what a stored container is now, as EditorService tells
+ * every view of it: the container whole, what changed about it, and whether a
+ * save is owed it. A holder replaces what it has with it, so a .meta key it
+ * leaves out is one the container no longer holds.
+ */
+export class ContainerUpdated {
+    /**
+     * Creates a new ContainerUpdated instance.
+     * @param {Partial<ContainerUpdated>} [$$source = {}] - The source object to create the ContainerUpdated.
+     */
+    constructor($$source = {}) {
+        if (!("container" in $$source)) {
+            /**
+             * @member
+             * @type {domain$0.ContainerReport}
+             */
+            this["container"] = (new domain$0.ContainerReport());
+        }
+        if (!("change" in $$source)) {
+            /**
+             * Change is what changed about the container, and is how a listener
+             * decides whether the update concerns it; it is never where the container's
+             * state is read from.
+             * @member
+             * @type {domain$0.ContainerChange}
+             */
+            this["change"] = domain$0.ContainerChange.$zero;
+        }
+        if (!("edited" in $$source)) {
+            /**
+             * Edited is whether the session holding the container open has content no
+             * save has written, whatever the update was told for.
+             * @member
+             * @type {boolean}
+             */
+            this["edited"] = false;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Created is true on the write that made the container.
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["created"] = undefined;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ContainerUpdated instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ContainerUpdated}
+     */
+    static createFrom($$source = {}) {
+        const $$createField0_0 = $$createType5;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("container" in $$parsedSource) {
+            $$parsedSource["container"] = $$createField0_0($$parsedSource["container"]);
+        }
+        return new ContainerUpdated(/** @type {Partial<ContainerUpdated>} */($$parsedSource));
+    }
+}
+
+/**
  * Content is a container as the editor serves it to be shown.
  */
 export class Content {
@@ -356,10 +459,10 @@ export class Content {
      * @returns {Content}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType5;
-        const $$createField4_0 = $$createType6;
-        const $$createField5_0 = $$createType7;
-        const $$createField6_0 = $$createType8;
+        const $$createField3_0 = $$createType6;
+        const $$createField4_0 = $$createType7;
+        const $$createField5_0 = $$createType8;
+        const $$createField6_0 = $$createType9;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("blocks" in $$parsedSource) {
             $$parsedSource["blocks"] = $$createField3_0($$parsedSource["blocks"]);
@@ -427,7 +530,7 @@ export class Marks {
      * @returns {Marks}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType10;
+        const $$createField3_0 = $$createType11;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("blocks" in $$parsedSource) {
             $$parsedSource["blocks"] = $$createField3_0($$parsedSource["blocks"]);
@@ -470,8 +573,8 @@ export class Pasted {
      * @returns {Pasted}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType11;
-        const $$createField1_0 = $$createType12;
+        const $$createField0_0 = $$createType12;
+        const $$createField1_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("result" in $$parsedSource) {
             $$parsedSource["result"] = $$createField0_0($$parsedSource["result"]);
@@ -489,18 +592,19 @@ const $$createType1 = $Create.Nullable($$createType0);
 const $$createType2 = $Create.Array($Create.Any);
 const $$createType3 = command$0.Block.createFrom;
 const $$createType4 = $Create.Nullable($$createType3);
-const $$createType5 = $Create.Array($$createType0);
-const $$createType6 = domain$0.Tab.createFrom;
-const $$createType7 = $Create.Map($Create.Any, $Create.Any);
-const $$createType8 = domain$0.ContainerTraits.createFrom;
-const $$createType9 = domain$0.BlockMarks.createFrom;
-const $$createType10 = $Create.Array($$createType9);
-const $$createType11 = block$0.PasteResult.createFrom;
-var $$createType12 = /** @type {(...args: any[]) => any} */(function $$initCreateType12(...args) {
-    if ($$createType12 === $$initCreateType12) {
-        $$createType12 = $$createType14;
+const $$createType5 = domain$0.ContainerReport.createFrom;
+const $$createType6 = $Create.Array($$createType0);
+const $$createType7 = domain$0.Tab.createFrom;
+const $$createType8 = $Create.Map($Create.Any, $Create.Any);
+const $$createType9 = domain$0.ContainerTraits.createFrom;
+const $$createType10 = domain$0.BlockMarks.createFrom;
+const $$createType11 = $Create.Array($$createType10);
+const $$createType12 = block$0.PasteResult.createFrom;
+var $$createType13 = /** @type {(...args: any[]) => any} */(function $$initCreateType13(...args) {
+    if ($$createType13 === $$initCreateType13) {
+        $$createType13 = $$createType15;
     }
-    return $$createType12(...args);
+    return $$createType13(...args);
 });
-const $$createType13 = Change.createFrom;
-const $$createType14 = $Create.Array($$createType13);
+const $$createType14 = Change.createFrom;
+const $$createType15 = $Create.Array($$createType14);

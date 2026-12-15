@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -254,11 +255,11 @@ func TestDeleteAsset_refusesHeldRemovesUnused(t *testing.T) {
 	assets := services.NewAssetService(fs, "")
 	rig.registry.Register(processors.NewSmartImageProcessor(block.BlockServices{}))
 	rig.registry.Register(processors.NewWebClipBlockProcessor(block.BlockServices{}))
-	announced := 0
+	heard := &heardEvents{}
 	r := chi.NewRouter()
 	(&MetaHandler{
-		ServiceProvider:   &sieve.ServiceProvider{Registry: rig.registry, Documents: ds, Assets: assets, Editor: es},
-		EmitAssetsChanged: func() { announced++ },
+		ServiceProvider: &sieve.ServiceProvider{Registry: rig.registry, Documents: ds, Assets: assets, Editor: es},
+		Views:           heard,
 	}).RegisterPaths(r)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
@@ -315,7 +316,6 @@ func TestDeleteAsset_refusesHeldRemovesUnused(t *testing.T) {
 			if tc.first != nil {
 				tc.first(t)
 			}
-			before := announced
 			status, body := do(t, http.MethodDelete, srv.URL+"/api/document/"+uuid+"/asset/"+tc.key, "", "")
 			if status != tc.wantStatus {
 				t.Fatalf("status = %d (%s), want %d", status, body, tc.wantStatus)
@@ -325,8 +325,8 @@ func TestDeleteAsset_refusesHeldRemovesUnused(t *testing.T) {
 			if gone := err != nil; gone != tc.wantGone && key != "missing.png" {
 				t.Errorf("asset gone = %v, want %v", gone, tc.wantGone)
 			}
-			if wantAnnounce := tc.wantGone; (announced > before) != wantAnnounce {
-				t.Errorf("announced = %v, want %v", announced > before, wantAnnounce)
+			if announced := slices.Contains(heard.drain(), any(viewEvent("assets"))); announced != tc.wantGone {
+				t.Errorf("announced = %v, want %v", announced, tc.wantGone)
 			}
 		})
 	}
@@ -345,7 +345,7 @@ func TestNotebookAssets_AreHeldByTheNotebookOrItsPage(t *testing.T) {
 	ds, es, notebooks := rig.ds, rig.es, rig.notebooks
 	rig.registry.Register(notebook.NewInkPageKind(rig.registry))
 	assets := services.NewAssetService(fs, "")
-	h := &MetaHandler{ServiceProvider: &sieve.ServiceProvider{Registry: rig.registry, Documents: ds, Assets: assets, Editor: es}, EmitAssetsChanged: func() {}}
+	h := &MetaHandler{ServiceProvider: &sieve.ServiceProvider{Registry: rig.registry, Documents: ds, Assets: assets, Editor: es}}
 	r := chi.NewRouter()
 	h.RegisterPaths(r)
 	srv := httptest.NewServer(r)

@@ -23,7 +23,6 @@ import (
 	"sieve/sieve/ink"
 	"sieve/sieve/ink/link"
 	"sieve/sieve/ink/radio"
-	"sieve/sieve/protocol"
 	"sieve/sieve/services"
 	"sieve/store"
 	"sieve/store/filestore"
@@ -94,7 +93,7 @@ type inkRig struct {
 	ink InkEvents
 
 	mu sync.Mutex
-	// deleted and updated are what the rig was told besides InkChanged and saves.
+	// deleted and updated are what the rig was told besides InkChanged and content writes.
 	deleted []string
 	updated []string
 }
@@ -119,10 +118,13 @@ func (rig *inkRig) ContainerDeleted(uuid string, _ domain.ContainerKind) {
 	rig.deleted = append(rig.deleted, uuid)
 }
 
-func (rig *inkRig) ContainerUpdated(uuid string, change domain.ContainerChange, _ bool) {
-	if change == domain.ChangeState || change == domain.ChangeContent {
-		return
-	}
+func (rig *inkRig) ContainerCreated(c domain.Container) { rig.heardUpdated(c.UUID()) }
+func (rig *inkRig) ContentChanged(domain.Container)     {}
+func (rig *inkRig) Saved(domain.Container)              {}
+func (rig *inkRig) MetaChanged(c domain.Container)      { rig.heardUpdated(c.UUID()) }
+func (rig *inkRig) ContainerMoved(c domain.Container)   { rig.heardUpdated(c.UUID()) }
+
+func (rig *inkRig) heardUpdated(uuid string) {
 	rig.mu.Lock()
 	defer rig.mu.Unlock()
 	rig.updated = append(rig.updated, uuid)
@@ -134,7 +136,7 @@ func (rig *inkRig) newService() *notebookService {
 	rig.svcStore = reopenStore(rig.t, rig.st)
 	svc := notebooksWired(rig.t, rig.svcStore, syncWiring{tablets: ink.NewInkService(rig.radio, rig), state: rig.state,
 		staging: rig.staging, jobs: rig.jobs.tracker, inv: rig, events: rig.ink})
-	svc.SetEvents(rig)
+	svc.AddLifecycleListener(rig)
 	rig.t.Cleanup(svc.Stop)
 	return svc
 }
@@ -1111,7 +1113,7 @@ type pageView struct {
 
 func (v *pageView) answer(t *testing.T, export []byte, seq uint32) {
 	t.Helper()
-	var page protocol.InkPageExport
+	var page InkPageExport
 	if err := json.Unmarshal(export, &page); err != nil {
 		t.Fatal(err)
 	}
@@ -1778,7 +1780,7 @@ func TestNotebookSync_TheLiveViewLastsFromTheFirstLiveNoteToTheGraceAfterTheLast
 		rig.svc.view.afterFunc = timer.afterFunc
 		view := rig.svc.LiveView()
 		heard := &liveRecorder{view: view}
-		rig.svc.SetChangeListener(heard)
+		rig.svc.SetNodeListener(heard)
 		addr := domain.NewContainerAddress(view.UUID())
 		if _, err := view.Resolve(addr); !errors.Is(err, domain.ErrNodeNotFound) {
 			t.Fatalf("before anything is live: %v", err)
@@ -1860,7 +1862,7 @@ func TestLiveView_FollowsTheLiveNoteFromPageToPageAndNoteToNote(t *testing.T) {
 		t.Errorf("the live note before any is %q", note)
 	}
 	heard := &liveRecorder{view: view}
-	rig.svc.SetChangeListener(heard)
+	rig.svc.SetNodeListener(heard)
 	other := testID(0xb0)
 	x1, x2 := LiveNote{Container: "x", Note: noteID, Page: page(1)}, LiveNote{Container: "x", Note: noteID, Page: page(2)}
 	y := LiveNote{Container: "y", Note: other, Page: page(3)}
@@ -2476,7 +2478,7 @@ func TestNotebookSync_OpenOnTabletAsksForThePageWhenTheNoteHasIt(t *testing.T) {
 				}
 				uuid := rig.notebook().UUID()
 				heard := &liveRecorder{view: rig.svc.LiveView()}
-				rig.svc.SetChangeListener(heard)
+				rig.svc.SetNodeListener(heard)
 				rig.companion.Live = c.live
 				rig.enable(linkKey)
 				rig.start()

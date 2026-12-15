@@ -239,6 +239,46 @@ export class Candidate {
  */
 
 /**
+ * ContainerChange is what changed about a container that a change to it is
+ * announced for. It is how a listener decides whether the announcement concerns
+ * it; what the container now is, is read from the container, never from this.
+ * @readonly
+ * @enum {string}
+ */
+export const ContainerChange = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * ChangeContent is the container's content having changed. For a container
+     * the page edits, it is an edit changing whether a save is owed it: one comes
+     * to be owed, or the edits are taken back to what is stored. For one the page
+     * only shows, it is its content being written, told before the ChangeState of
+     * that write.
+     */
+    ChangeContent: "content",
+
+    /**
+     * ChangeState is the container's saved state: its content was written, or a
+     * save it was owed found nothing to write.
+     */
+    ChangeState: "state",
+
+    /**
+     * ChangeMeta is the container's .meta alone: it was made or renamed, or what
+     * it is about or its facts were written.
+     */
+    ChangeMeta: "meta",
+
+    /**
+     * ChangeLocation is where the container is kept: it was filed or moved.
+     */
+    ChangeLocation: "location",
+};
+
+/**
  * ContainerKind is a container's noun, as a search hit, a resolved node, a
  * session tab and the wire report it: KindNote, KindBuffer, ChatKind or
  * NotebookKind for a stored container, and the kind of anything else a tab
@@ -279,6 +319,65 @@ export const ContainerKind = {
      */
     TabKindPrompt: "prompt",
 };
+
+/**
+ * ContainerReport is a container as it is reported whole wherever one is: its
+ * uuid, its kind, what it is called and its whole .meta, the store's own keys
+ * included, as strings. It carries none of the container's content. Every
+ * container marshals to JSON as its report.
+ */
+export class ContainerReport {
+    /**
+     * Creates a new ContainerReport instance.
+     * @param {Partial<ContainerReport>} [$$source = {}] - The source object to create the ContainerReport.
+     */
+    constructor($$source = {}) {
+        if (!("uuid" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["uuid"] = "";
+        }
+        if (!("kind" in $$source)) {
+            /**
+             * @member
+             * @type {ContainerKind}
+             */
+            this["kind"] = ContainerKind.$zero;
+        }
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("meta" in $$source)) {
+            /**
+             * @member
+             * @type {{ [_ in string]?: string }}
+             */
+            this["meta"] = {};
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ContainerReport instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ContainerReport}
+     */
+    static createFrom($$source = {}) {
+        const $$createField3_0 = $$createType5;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("meta" in $$parsedSource) {
+            $$parsedSource["meta"] = $$createField3_0($$parsedSource["meta"]);
+        }
+        return new ContainerReport(/** @type {Partial<ContainerReport>} */($$parsedSource));
+    }
+}
 
 /**
  * ContainerTraits is what a container is, as far as a text service and the page
@@ -337,6 +436,100 @@ export class ContainerTraits {
  * filed in the Library.
  * @typedef {any} Document
  */
+
+/**
+ * JobInfo describes one background job the UI can see: what the tab spinner and
+ * the jobs view render, and what the workspace wire's jobs-changed frame carries.
+ * 
+ * It lives in the leaf because its producer and its consumers must not have to
+ * know each other: services.JobTracker mints one and the protocol contract puts
+ * it on the wire, and domain/ is the package both can name (same reason as NodeDescriptor
+ * and Candidate).
+ */
+export class JobInfo {
+    /**
+     * Creates a new JobInfo instance.
+     * @param {Partial<JobInfo>} [$$source = {}] - The source object to create the JobInfo.
+     */
+    constructor($$source = {}) {
+        if (!("jobId" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["jobId"] = "";
+        }
+        if (!("label" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["label"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * DocID is the document the job belongs to, when it has one — a job dispatched
+             * for a block or a whole document. Workspace-wide jobs leave it empty.
+             * @member
+             * @type {string | undefined}
+             */
+            this["docId"] = undefined;
+        }
+        if (!("spinTab" in $$source)) {
+            /**
+             * SpinTab asks the tab bar to spin this job's document tab. Not every job is
+             * worth a spinner, so it is a job property rather than a consequence of DocID.
+             * @member
+             * @type {boolean}
+             */
+            this["spinTab"] = false;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * State is "queued" or "active".
+             * @member
+             * @type {string | undefined}
+             */
+            this["state"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Category is the worker pool the job runs on — opaque routing data.
+             * @member
+             * @type {string | undefined}
+             */
+            this["category"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Done and Total are how far the job has got, Done out of Total. Both are 0, and absent, for
+             * a job that does not say.
+             * @member
+             * @type {number | undefined}
+             */
+            this["done"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {number | undefined}
+             */
+            this["total"] = undefined;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new JobInfo instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {JobInfo}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new JobInfo(/** @type {Partial<JobInfo>} */($$parsedSource));
+    }
+}
 
 /**
  * OpenTarget is where a coordinate NAVIGATES: the container to bring up and,
@@ -516,6 +709,45 @@ export const SearchField = {
  */
 
 /**
+ * SessionPart is a part of the session that a write can change. Every field of
+ * Session belongs to exactly one part, so a listener names the parts it shows
+ * and refreshes on no others.
+ * @readonly
+ * @enum {string}
+ */
+export const SessionPart = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * SessionTabs is the open tabs: which there are, in what order, which is
+     * active, and what each one is (its container, mode, name, status, intent
+     * and when it was last viewed).
+     */
+    SessionTabs: "tabs",
+
+    /**
+     * SessionPanels is which panels are shown: the Show flags.
+     */
+    SessionPanels: "panels",
+
+    /**
+     * SessionLayout is how big the panels are: the sidebar and meta widths and
+     * the prompts and ask panel heights.
+     */
+    SessionLayout: "layout",
+
+    /**
+     * SessionView is what no view shows: each tab's scroll position and whether
+     * it is presenting, the window's place and size, the open folders and the
+     * last settings panel.
+     */
+    SessionView: "view",
+};
+
+/**
  * SieveBlock is a node in the unified, ordered block tree. EVERY kind — prose
  * included — carries its payload in the single Attrs bag, addressed by id; kind
  * is consulted only at render/serialise time. There is no per-kind payload
@@ -573,7 +805,7 @@ export class SieveBlock {
      * @returns {SieveBlock}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType5;
+        const $$createField2_0 = $$createType6;
         const $$createField3_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("Attrs" in $$parsedSource) {
@@ -900,3 +1132,4 @@ var $$createType3 = /** @type {(...args: any[]) => any} */(function $$initCreate
 });
 const $$createType4 = $Create.Array($Create.Any);
 const $$createType5 = $Create.Map($Create.Any, $Create.Any);
+const $$createType6 = $Create.Map($Create.Any, $Create.Any);

@@ -21,8 +21,8 @@ import (
 type MetaHandler struct {
 	ServiceProvider *sieve.ServiceProvider
 	Tmpl            *template.Template
-	// EmitAssetsChanged announces that a file a container keeps was added, changed or deleted.
-	EmitAssetsChanged func()
+	// Views is told what the handler changed; nil tells nobody.
+	Views ViewEvents
 }
 
 func (h *MetaHandler) RegisterPaths(r chi.Router) {
@@ -264,8 +264,8 @@ func (h *MetaHandler) handleDeleteAsset(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "asset not found", http.StatusNotFound)
 		return
 	}
-	if h.EmitAssetsChanged != nil {
-		h.EmitAssetsChanged()
+	if h.Views != nil {
+		h.Views.AssetsChanged()
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -72,9 +72,8 @@ type ServiceProvider struct {
 type Wiring struct {
 	// Jobs is the run's job tracker.
 	Jobs *services.JobTracker
-	// Events hears every write to a stored container, from the service that writes it; nil hears
-	// nothing.
-	Events services.ContainerEvents
+	// Containers hears what the editor tells of a stored container; nil hears nothing.
+	Containers editor.ContainerEvents
 	// State hears every write of the session and the settings, from the StateService that writes
 	// it; nil hears nothing.
 	State services.StateEvents
@@ -116,32 +115,6 @@ type ProviderFactory interface {
 	NewServiceProvider(lib services.Library) (*ServiceProvider, error)
 }
 
-// Container is the container uuid names in the library open now
-// (services.Containers.Load); domain.ErrNotContainer while no library is open.
-func (s *ServiceProvider) Container(uuid string) (domain.Container, error) {
-	containers := s.Containers
-	if containers == nil {
-		return nil, fmt.Errorf("%w: %s: no library is open", domain.ErrNotContainer, uuid)
-	}
-	return containers.Load(uuid)
-}
-
-// OwesSave reports whether the session holding container uuid open has content
-// no save has written (editor.EditorService.OwesSave); false while no library
-// is open.
-func (s *ServiceProvider) OwesSave(uuid string) bool {
-	return s.Editor != nil && s.Editor.OwesSave(uuid)
-}
-
-// Owing is the uuid of every open container a save is owed
-// (editor.EditorService.Owing).
-func (s *ServiceProvider) Owing() []string {
-	if s.Editor == nil {
-		return nil
-	}
-	return s.Editor.Owing()
-}
-
 // InkRadio is the radio Ink dials: the TCP companion at settings.TCP when one is set, otherwise
 // this platform's Bluetooth.
 func (s *ServiceProvider) InkRadio(settings domain.InkSettings) radio.Radio {
@@ -163,14 +136,14 @@ func (s *ServiceProvider) RegisterNodeSources() {
 }
 
 // RegisterInspectors admits every text-service producer to the inspection
-// engine, under the channel that controls it: spelling has one answer for the
-// whole app and is switched from the workspace wire, find belongs to the dialog
-// that is asking and is switched from that document's own channel.
+// engine, under the scope that controls it: spelling has one answer for the
+// whole app and is switched for the workspace, find belongs to the dialog that
+// is asking and is switched for that document.
 //
 // It is the ONE registration site, so a harness that stands the engine up
 // without NewServiceProvider still gets exactly the producers the app has — and the wire's
 // published feature vocabulary is checkable against the producers that exist,
-// since a word nothing here registers is a switch that refuses every frame.
+// since a word nothing here registers is a switch that refuses every call.
 //
 // Requires Inspection and Editor; the dictionary comes in because parsing one
 // is expensive enough that a caller decides when it happens.
@@ -358,10 +331,6 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 	s.Containers = services.NewContainers(st, map[string]services.ContainerService{
 		store.TypeDocument: s.Documents, store.TypeChat: s.Chats, store.TypeNotebook: s.Notebooks,
 	})
-	s.Documents.SetEvents(w.Events)
-	s.Chats.SetEvents(w.Events)
-	s.Notebooks.SetEvents(w.Events)
-	s.Containers.SetEvents(w.Events)
 	s.RegisterNodeSources()
 	// A Live view's uuid is minted per run, so a tab of one saved by an earlier run names nothing.
 	if _, err := s.State.CloseTabs(func(t domain.Tab) bool { return t.ContainerKind() == notebook.KindLive }); err != nil {
@@ -377,14 +346,14 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 	s.Editor.SetNodes(s.Nodes)
 	s.Editor.SetRouter(s.Nodes)
 	s.Editor.SetPrompts(s.Prompts)
-	s.Notebooks.SetChangeListener(s.Editor)
+	s.Notebooks.SetNodeListener(s.Editor)
 	s.Notebooks.SetPageJobs(s.Editor)
 	// The OS clipboard, read outside the webview. On a cgo-off build this is the
 	// package's no-op half, so a native-clipboard paste answers "nothing" rather
 	// than failing.
 	s.Editor.SetNativeClipboard(clipboard.New())
 	s.Editor.SetPendingDrops(nativedrop.Default)
-	s.Editor.SetContainerEvents(w.Events)
+	s.Editor.SetContainerEvents(w.Containers)
 	s.Editor.SetJobs(s.Jobs)
 	s.Editor.SetBlockEvents(w.Blocks)
 	// Inspection reads the open documents the Editor owns, so it is built with it
@@ -392,7 +361,7 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 	s.Inspection = editor.NewInspectionEngine(s.Editor)
 	s.Inspection.SetMarksEvents(w.Marks)
 	s.RegisterInspectors(services.NewSpellService(s.State))
-	// The persisted setting is applied through the SAME path a control frame
+	// The persisted setting is applied through the SAME path the page's switch
 	// takes, so a run that starts checking and a run that is switched on midway
 	// arrive at their state one way.
 	if err := s.Inspection.SetWorkspaceFeature(s.Spell.Feature(), settings.SpellcheckEnabled(), nil); err != nil {
@@ -436,8 +405,9 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 		domain.HeldInContainer: s.Editor,
 		domain.HeldByCommand:   s.Commands,
 	})
-	// What changed on disk, read by the store, is told as each container's
-	// service tells its own writes, and the rest to the Disk listener.
+	// What changed on disk, read by the store, is handed to the service that owns
+	// the container it names, which tells it as it tells its own writes, and the
+	// rest to the Disk listener.
 	s.Watcher = watcher.New(filepath.Join(storePath, "store"), func(paths []string) {
 		changes := st.Changes(paths)
 		logger.Debug("notes changed on disk", "paths", len(paths), "changes", len(changes))

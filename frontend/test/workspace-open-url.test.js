@@ -4,6 +4,8 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
+vi.mock('@wailsio/runtime', async () => (await import('./helpers/service-rig.js')).fakeWailsRuntime())
+
 // Workspace pulls its children at module-eval; SieveTab and the lens table drag in the editor →
 // TipTap chain, which the bare test vendor bag can't build. open()/close() only
 // touch window.htmx, so stub the children out (surfaces/ai-target pattern).
@@ -44,7 +46,7 @@ describe('SieveWorkspace.openAddress — Go decides what a coordinate opens', ()
   /** @returns {{ws: any, services: ReturnType<typeof fakeServices>}} */
   function workspace() {
     const services = fakeServices()
-    const ws = new SieveWorkspace({}, /** @type {any} */ (services))
+    const ws = new SieveWorkspace(/** @type {any} */ (services))
     return { ws, services }
   }
 

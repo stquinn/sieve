@@ -95,3 +95,35 @@ type Marks struct {
 type MarksEvents interface {
 	Marks(m Marks)
 }
+
+// ContainerUpdated is what a stored container is now, as EditorService tells
+// every view of it: the container whole, what changed about it, and whether a
+// save is owed it. A holder replaces what it has with it, so a .meta key it
+// leaves out is one the container no longer holds.
+type ContainerUpdated struct {
+	Container domain.ContainerReport `json:"container"`
+	// Change is what changed about the container, and is how a listener
+	// decides whether the update concerns it; it is never where the container's
+	// state is read from.
+	Change domain.ContainerChange `json:"change"`
+	// Edited is whether the session holding the container open has content no
+	// save has written, whatever the update was told for.
+	Edited bool `json:"edited"`
+	// Created is true on the write that made the container.
+	Created bool `json:"created,omitempty"`
+}
+
+// ContainerDeleted is a container gone: its uuid and the kind it was.
+type ContainerDeleted struct {
+	UUID string               `json:"uuid"`
+	Kind domain.ContainerKind `json:"kind"`
+}
+
+// ContainerEvents hears what EditorService tells every view of a stored
+// container: each change its service told, once the session holding it open
+// has taken the change in, and each change of an open container's save state.
+type ContainerEvents interface {
+	ContainerUpdated(u ContainerUpdated)
+	// ContainerDeleted is told as a ContainerDeleted of uuid and kind.
+	ContainerDeleted(uuid string, kind domain.ContainerKind)
+}

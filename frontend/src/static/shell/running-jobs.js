@@ -4,7 +4,7 @@
  * RunningJobs — waits for the AI jobs running now to end, showing the page's
  * pending overlay (`#pending-close-overlay`) with what is waiting while any
  * runs. How many run is `window.__sieveActiveJobs`, which ai-actions.js keeps
- * from the jobs snapshot the workspace wire pushes. A page without the overlay
+ * from the jobs snapshot the app tells. A page without the overlay
  * waits as well, showing nothing.
  */
 export class RunningJobs {

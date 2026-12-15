@@ -13,44 +13,6 @@ import { ContainerModelFeed } from '../../src/static/container/container-model-f
 import { ContainerModel } from '../../src/static/container/container-model.js'
 import { BlockProviderAdapter } from '../../src/static/container/block-provider-adapter.js'
 
-/** A fake WebSocket that records sends and lets tests drive open/message/close. */
-export class FakeSocket {
-  /** @type {FakeSocket[]} */
-  static instances = []
-  static reset() { FakeSocket.instances = [] }
-
-  /** @param {string} url */
-  constructor(url) {
-    this.url = url
-    this.readyState = 0 // CONNECTING
-    /** @type {string[]} */
-    this.sent = []
-    this.closed = false
-    this.onopen = null
-    this.onmessage = null
-    this.onclose = null
-    this.onerror = null
-    FakeSocket.instances.push(this)
-  }
-
-  /** @param {string} data */
-  send(data) { this.sent.push(data) }
-
-  close() {
-    this.closed = true
-    this.readyState = 3 // CLOSED
-    if (this.onclose) this.onclose()
-  }
-
-  // ── test drivers ──
-  driveOpen() { this.readyState = 1; if (this.onopen) this.onopen() }
-  /** @param {object} obj */
-  driveMessage(obj) { if (this.onmessage) this.onmessage({ data: JSON.stringify(obj) }) }
-  sentTypes() { return this.sent.map((s) => JSON.parse(s).type) }
-  /** @param {string} t */
-  sentOfType(t) { return this.sent.map((s) => JSON.parse(s)).filter((m) => m.type === t) }
-}
-
 /**
  * A recording DocumentService: every verb is a spy, and every call that answers
  * resolves, for a test holding the provider over it rather than the calls
@@ -138,10 +100,17 @@ export class FakeEvents {
   onMarks = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('marks', h))
   onInk = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('ink', h))
   onCommandResult = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('command-result', h))
+  onContainerUpdated = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('container-updated', h))
+  onContainerDeleted = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('container-deleted', h))
+  onSessionUpdated = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('session-updated', h))
+  onJobsChanged = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('jobs-changed', h))
+  onInvalidate = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('invalidate', h))
+  onPageDrawRequested = vi.fn((/** @type {(data: any) => void} */ h) => this.#on('draw-page', h))
 
   /**
    * Raises one event to everything hearing it.
-   * @param {'closing'|'files-dropped'|'menu-command'|'block-changed'|'marks'|'ink'|'command-result'} name @param {any} [data]
+   * @param {'closing'|'files-dropped'|'menu-command'|'block-changed'|'marks'|'ink'|'command-result'|'container-updated'|'container-deleted'|'session-updated'|'jobs-changed'|'invalidate'|'draw-page'} name
+   * @param {any} [data]
    */
   emit(name, data) {
     for (const handler of [...(this.#heard.get(name) || [])]) handler(data)
@@ -256,6 +225,7 @@ export function fakeServices() {
       ExportAsset: vi.fn((/** @type {string} */ _address) => Promise.resolve()),
       ClosingAck: vi.fn(() => Promise.resolve()),
       Quit: vi.fn(() => Promise.resolve()),
+      Listening: vi.fn(() => Promise.resolve()),
     },
     library: {
       OpenLibrary: vi.fn((/** @type {string} */ _path) => Promise.resolve()),

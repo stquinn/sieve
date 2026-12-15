@@ -7,16 +7,6 @@ import (
 	"sieve/sieve/domain"
 )
 
-// FrameEntry is one frame in the vocabulary: which wire carries it, which way it
-// travels, its type word, and the Go type that IS its payload. No prose — the
-// payload type's godoc is the documentation of record.
-type FrameEntry struct {
-	Channel   Channel
-	Direction Direction
-	Type      string
-	Payload   reflect.Type
-}
-
 // ResponseKind is what an endpoint's answer IS, which is not the same question as
 // what the endpoint does: a mutation that answers with an HTML fragment is still
 // an operation and still lives under /api.
@@ -47,51 +37,25 @@ type EndpointEntry struct {
 	AcceptsForm bool
 }
 
-type frameKey struct {
-	channel Channel
-	typ     string
-}
-
 type endpointKey struct {
 	method string
 	path   string
 }
 
-// Registry is the wire vocabulary itself: every frame either side may speak and
-// every typed endpoint. Dispatch and emission go through it, so a frame type that
-// is not here cannot be spoken, and generation reflects over it rather than
-// scraping handler source.
+// Registry is the typed HTTP contract itself: every typed endpoint, and the
+// words the page names a feature or an ability with. Generation reflects over
+// it rather than scraping handler source.
 type Registry struct {
-	frames        []FrameEntry
-	frameIndex    map[frameKey]int
 	endpoints     []EndpointEntry
 	endpointIndex map[endpointKey]int
 }
 
 // NewRegistry builds the contract. It panics on a duplicate registration: the
-// table is static, so a collision is a programming error that must not survive
-// until a frame is silently dispatched to the wrong handler.
+// table is static, so a collision is a programming error.
 func NewRegistry() *Registry {
-	r := &Registry{
-		frameIndex:    map[frameKey]int{},
-		endpointIndex: map[endpointKey]int{},
-	}
-	r.registerWorkspaceFrames()
+	r := &Registry{endpointIndex: map[endpointKey]int{}}
 	r.registerEndpoints()
 	return r
-}
-
-func (r *Registry) registerWorkspaceFrames() {
-	r.addFrame(ChannelWorkspace, Inbound, TypePing, PingFrame{})
-
-	r.addFrame(ChannelWorkspace, Outbound, TypePong, PongFrame{})
-	r.addFrame(ChannelWorkspace, Outbound, TypeError, ErrorFrame{})
-	r.addFrame(ChannelWorkspace, Outbound, TypeInvalidate, InvalidateFrame{})
-	r.addFrame(ChannelWorkspace, Outbound, TypeJobsChanged, JobsChangedFrame{})
-	r.addFrame(ChannelWorkspace, Outbound, TypeContainerDeleted, ContainerDeletedFrame{})
-	r.addFrame(ChannelWorkspace, Outbound, TypeContainerUpdated, ContainerUpdatedFrame{})
-	r.addFrame(ChannelWorkspace, Outbound, TypeSessionUpdated, SessionUpdatedFrame{})
-	r.addFrame(ChannelWorkspace, Outbound, TypeInkDrawPage, InkDrawPageFrame{})
 }
 
 func (r *Registry) registerEndpoints() {
@@ -119,20 +83,6 @@ func (r *Registry) registerEndpoints() {
 	})
 }
 
-func (r *Registry) addFrame(channel Channel, direction Direction, frameType string, payload interface{}) {
-	key := frameKey{channel: channel, typ: frameType}
-	if _, exists := r.frameIndex[key]; exists {
-		panic(fmt.Sprintf("protocol: frame %q registered twice on the %s channel", frameType, channel))
-	}
-	r.frameIndex[key] = len(r.frames)
-	r.frames = append(r.frames, FrameEntry{
-		Channel:   channel,
-		Direction: direction,
-		Type:      frameType,
-		Payload:   reflect.TypeOf(payload),
-	})
-}
-
 func (r *Registry) addEndpoint(e EndpointEntry) {
 	key := endpointKey{method: e.Method, path: e.Path}
 	if _, exists := r.endpointIndex[key]; exists {
@@ -140,35 +90,6 @@ func (r *Registry) addEndpoint(e EndpointEntry) {
 	}
 	r.endpointIndex[key] = len(r.endpoints)
 	r.endpoints = append(r.endpoints, e)
-}
-
-// Frame looks a frame up by the pair that identifies it on the wire. An
-// unregistered type is the zero entry and false — the caller's cue to refuse it
-// rather than guess.
-func (r *Registry) Frame(channel Channel, frameType string) (FrameEntry, bool) {
-	i, ok := r.frameIndex[frameKey{channel: channel, typ: frameType}]
-	if !ok {
-		return FrameEntry{}, false
-	}
-	return r.frames[i], true
-}
-
-// Frames returns every frame in registration order. The slice is a copy, so a
-// consumer cannot edit the contract.
-func (r *Registry) Frames() []FrameEntry {
-	return append([]FrameEntry(nil), r.frames...)
-}
-
-// FramesFor returns one channel's frames travelling one way, in registration
-// order — the shape a dispatch table or a channel's documentation needs.
-func (r *Registry) FramesFor(channel Channel, direction Direction) []FrameEntry {
-	out := []FrameEntry{}
-	for _, f := range r.frames {
-		if f.Channel == channel && f.Direction == direction {
-			out = append(out, f)
-		}
-	}
-	return out
 }
 
 // Endpoint looks an endpoint up by method and route pattern (the chi pattern,
@@ -192,9 +113,8 @@ func (r *Registry) Endpoints() []EndpointEntry {
 // to switch is decided by what registered an inspector, and a word here that
 // nothing registers is refused on arrival like any other unknown feature.
 //
-// The registry owns the list for the same reason it owns the topics: a feature
-// is DATA on the one control frame, so this is the only place the two halves of
-// the app can agree on which words exist.
+// The registry owns the list because a feature is DATA on a bound call, so this
+// is the only place the two halves of the app can agree on which words exist.
 func (r *Registry) Features() []string {
 	return []string{domain.FeatureSpellCheck, domain.FeatureFind}
 }
@@ -203,22 +123,4 @@ func (r *Registry) Features() []string {
 // The feature words are abilities too, each governing its own producer's run.
 func (r *Registry) Abilities() []string {
 	return []string{domain.FeatureFind, domain.AbilityReplace, domain.FeatureSpellCheck, domain.AbilityTranscribe, domain.AbilityDescribe}
-}
-
-// ContainerChanges returns every word a container-updated frame's change may
-// be.
-func (r *Registry) ContainerChanges() []domain.ContainerChange {
-	return []domain.ContainerChange{domain.ChangeContent, domain.ChangeState, domain.ChangeMeta, domain.ChangeLocation}
-}
-
-// SessionParts returns every word a session-updated frame's parts may hold.
-func (r *Registry) SessionParts() []domain.SessionPart {
-	return []domain.SessionPart{domain.SessionTabs, domain.SessionPanels, domain.SessionLayout, domain.SessionView}
-}
-
-// Topics returns every invalidation topic. The registry owns the list because it
-// owns the vocabulary: a client resyncing after a reconnect walks exactly this,
-// and a topic missing from it is a view that silently never refreshes.
-func (r *Registry) Topics() []Topic {
-	return []Topic{TopicPrompts, TopicSettings, TopicLibrary, TopicFolders, TopicAssets, TopicInk}
 }

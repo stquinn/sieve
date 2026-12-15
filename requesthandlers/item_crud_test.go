@@ -23,7 +23,6 @@ import (
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
 	"sieve/sieve/notebook"
-	"sieve/sieve/protocol"
 	"sieve/sieve/services"
 	"sieve/store"
 	"sieve/store/filestore"
@@ -31,9 +30,8 @@ import (
 
 // newItemServer boots the sidebar's item handlers over a real store and the
 // real templates, so a CRUD round trip is proved against the bytes the app
-// serves rather than a stand-in. The workspace wire is mounted alongside them
-// and the announcements are wired exactly as Registry.Mount wires them, so a
-// test can watch the push a real client would receive.
+// serves rather than a stand-in. A test that watches what the page is told
+// hears the editor's container events (hearEvents).
 func newItemServer(t *testing.T) (*httptest.Server, *sieve.ServiceProvider) {
 	t.Helper()
 	srv, sp, _ := newItemServerCountingJobs(t)
@@ -73,9 +71,8 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	if err != nil {
 		t.Fatalf("NewTemplates: %v", err)
 	}
-	jobs := services.NewJobTracker()
-	transitions := &atomic.Int32{}
-	jobs.Notify = func() { transitions.Add(1) }
+	transitions := &countedJobs{}
+	jobs := services.NewJobTracker(transitions)
 	es.SetJobs(jobs)
 	engine := services.NewJobEngine(map[string]int{block.CategoryAI: 1}, 1, jobs)
 	t.Cleanup(engine.Stop)
@@ -87,29 +84,24 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 		Nodes: nodes, Search: nodes,
 		Assets: services.NewAssetService(fs, ""),
 	}
-	broadcast := NewWorkspaceBroadcast(nil, sp)
-	broadcast.hearContainers(sp)
-
 	r := chi.NewRouter()
 	(&SideBarHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&NoteHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
-	(&ContextMenuHandler{
-		ServiceProvider:    sp,
-		Tmpl:               tmpl,
-		EmitFoldersChanged: broadcast.invalidator(protocol.TopicFolders),
-	}).RegisterPaths(r)
+	(&ContextMenuHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&SessionHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&TabHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&EditorHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
-	(&MetaHandler{ServiceProvider: sp, Tmpl: tmpl, EmitAssetsChanged: broadcast.invalidator(protocol.TopicAssets)}).RegisterPaths(r)
+	(&MetaHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	NewAssetHandler(sp, nil).RegisterPaths(r)
-	sockets := NewWsHandler(broadcast, testWSToken)
-	sockets.RegisterPaths(r)
 	srv := httptest.NewServer(r)
-	serveSockets(srv, sockets)
 	t.Cleanup(srv.Close)
-	return srv, sp, transitions
+	return srv, sp, &transitions.Int32
 }
+
+// countedJobs counts the snapshots a job tracker tells: one per transition.
+type countedJobs struct{ atomic.Int32 }
+
+func (c *countedJobs) JobsChanged(services.JobsSnapshot) { c.Add(1) }
 
 // openTab opens a tab of id, as the page's bound editor does.
 func openTab(t *testing.T, sp *sieve.ServiceProvider, id string) domain.Tab {
@@ -291,16 +283,15 @@ func TestNotePatch_RenamesFromEitherEncoding(t *testing.T) {
 // to get subtly wrong: the sidebar must ride back as a CONTENT swap (an
 // outerHTML replacement would strip the host's layout style and its whole
 // refresh-trigger set for the rest of the session), and the deletion must be
-// announced on the workspace wire, because no swap in this response reaches the
-// Tab of a note that was open in the BACKGROUND — nor any other window at all.
+// told to the page as an event, because no swap in this response reaches the
+// Tab of a note that was open in the BACKGROUND.
 func TestNoteDelete_KeepsTheSidebarHostAndAnnouncesTheDeletion(t *testing.T) {
 	srv, sp := newItemServer(t)
 
 	doc := newBuffer(t, sp.Documents)
 	doc, _ = sp.Documents.Save(doc)
 
-	ws := dialWorkspaceWS(t, srv)
-	defer ws.Close()
+	heard := hearEvents(sp.Editor)
 
 	req, err := http.NewRequest(http.MethodDelete, srv.URL+"/api/note/"+doc.UUID(), nil)
 	if err != nil {
@@ -331,15 +322,13 @@ func TestNoteDelete_KeepsTheSidebarHostAndAnnouncesTheDeletion(t *testing.T) {
 		t.Errorf("the OOB sidebar swap carries no tree: %q", body)
 	}
 
-	// The deletion is broadcast, not carried in a response header: a header
-	// reaches only the requester, and the clients that must reconcile are every
-	// other one — including the window that never made this request.
+	// The deletion is told as an event, not carried in a response header: a
+	// header reaches only the swap that made this request.
 	if got := resp.Header.Get("HX-Trigger-After-Settle"); got != "" {
-		t.Errorf("HX-Trigger-After-Settle = %q, want nothing — the wire carries this now", got)
+		t.Errorf("HX-Trigger-After-Settle = %q, want nothing — an event carries this", got)
 	}
-	news := readUntil(t, ws, protocol.TypeContainerDeleted, 2*time.Second)
-	if news["uuid"] != doc.UUID() {
-		t.Errorf("workspace frame = %v, want container-deleted naming %s", news, doc.UUID())
+	if news := heard.deleted(t); news.UUID != doc.UUID() || news.Kind != domain.KindBuffer {
+		t.Errorf("told %+v, want the deletion of %s", news, doc.UUID())
 	}
 
 	if _, err := sp.Documents.LoadByUUID(doc.UUID()); err == nil {
@@ -532,19 +521,13 @@ func TestFolderCRUD_LifecycleOverOnePath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("File: %v", err)
 	}
-	workspace := dialWorkspaceWS(t, srv)
-	defer workspace.Close()
+	heard := hearEvents(sp.Editor)
 	if _, err := sp.Documents.Move(note.UUID(), "Ideas"); err != nil {
 		t.Fatalf("Move: %v", err)
 	}
-	heard := readThrough(t, workspace, protocol.TypeContainerUpdated)
-	if moved := heard[len(heard)-1]; moved["uuid"] != note.UUID() || moved["change"] != string(domain.ChangeLocation) {
-		t.Errorf("container-updated = %v, want the note's location", moved)
-	}
-	for _, frame := range append(heard, pingBarrier(t, workspace)...) {
-		if frame["type"] == protocol.TypeInvalidate && frame["topic"] == string(protocol.TopicFolders) {
-			t.Errorf("a move raised a folders invalidate: %v", frame)
-		}
+	if told := heard.drain(); len(told) != 1 || told[0].(editor.ContainerUpdated).Container.UUID != note.UUID() ||
+		told[0].(editor.ContainerUpdated).Change != domain.ChangeLocation {
+		t.Errorf("told %+v, want the note's location alone", told)
 	}
 
 	if status, body := do(t, http.MethodDelete, srv.URL+"/api/folder/"+id, "", ""); status != http.StatusOK {
@@ -1136,20 +1119,19 @@ func answeredChatExchange(question, answer string) domain.SieveBlock {
 }
 
 // A chat opens in a tab of its own, made active: a CHAT tab named by the chat and carrying a
-// chat's menu, which the chat service told made on the workspace wire. A chat is never a buffer:
+// chat's menu, which the page was told made. A chat is never a buffer:
 // closing its tab files nothing and keeps the chat.
 func TestChatTab_OpensAsAChatAndIsNeverABuffer(t *testing.T) {
 	srv, sp, transitions := newItemServerCountingJobs(t)
-	ws := dialWorkspaceWS(t, srv)
-	defer ws.Close()
+	heard := hearEvents(sp.Editor)
 
 	chat, err := sp.Chats.New(domain.ChatKind)
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := chat.UUID()
-	if made := readUntil(t, ws, protocol.TypeContainerUpdated, 2*time.Second); made["uuid"] != id || made["kind"] != string(domain.ChatKind) || made["created"] != true {
-		t.Errorf("container-updated = %v, want the chat made", made)
+	if made := heard.updated(t, id); made.Container.Kind != domain.ChatKind || !made.Created {
+		t.Errorf("told %+v, want the chat made", made)
 	}
 	body := openedView(t, srv, sp, id)
 	tabs := sp.State.LoadSession().Tabs
@@ -1378,7 +1360,7 @@ func TestMetaPanel_OffersHistoryOnlyWhereThereIsSome(t *testing.T) {
 
 // Closing the last tab mints a fresh buffer, which its service tells as made.
 func TestTabsClose_LastTabMintsABufferToldAsMade(t *testing.T) {
-	srv, sp := newItemServer(t)
+	_, sp := newItemServer(t)
 
 	buffer, err := sp.Editor.NewContainer(domain.KindBuffer)
 	if err != nil {
@@ -1392,12 +1374,9 @@ func TestTabsClose_LastTabMintsABufferToldAsMade(t *testing.T) {
 	}
 	tabID := session.Tabs[0].ID
 
-	ws := dialWorkspaceWS(t, srv)
-	defer ws.Close()
+	heard := hearEvents(sp.Editor)
 
 	closeTabs(t, sp, tabID)
-
-	made := readUntil(t, ws, protocol.TypeContainerUpdated, 2*time.Second)
 
 	afterSession := sp.State.LoadSession()
 	if len(afterSession.Tabs) != 1 {
@@ -1406,7 +1385,7 @@ func TestTabsClose_LastTabMintsABufferToldAsMade(t *testing.T) {
 	if afterSession.Tabs[0].ID == tabID {
 		t.Errorf("minted tab ID is same as closed tab ID %s", tabID)
 	}
-	if made["uuid"] != afterSession.Tabs[0].ID || made["kind"] != string(domain.KindBuffer) || made["created"] != true {
-		t.Errorf("container-updated = %v, want the minted buffer made", made)
+	if made := heard.updated(t, afterSession.Tabs[0].ID); made.Container.Kind != domain.KindBuffer || !made.Created {
+		t.Errorf("told %+v, want the minted buffer made", made)
 	}
 }

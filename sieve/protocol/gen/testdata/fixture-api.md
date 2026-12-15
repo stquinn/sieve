@@ -7,85 +7,6 @@ Every description below is a godoc comment or a `doc:"…"` struct tag read out 
 the source, so the way to change this document is to change the declaration it
 describes and run `go generate ./sieve/protocol`.
 
-## WebSocket channels
-
-Subprotocol: `fixture.v1`.
-
-### `document` — `/api/ws/document/{uuid}`
-
-**Client → server**
-
-| Type | Payload | Correlated on | Purpose |
-|---|---|---|---|
-| `open` | `gen.FixtureOpenFrame` | `opId` | FixtureOpenFrame asks the fixture wire to open something. |
-| `ping` | `gen.FixturePingFrame` | — | FixturePingFrame is a liveness probe on the fixture wire. |
-
-**Server → client**
-
-| Type | Payload | Correlated on | Purpose |
-|---|---|---|---|
-| `opened` | `gen.FixtureOpenedFrame` | `opId` | FixtureOpenedFrame answers a fixture open. |
-
-### `workspace` — `/api/ws/workspace`
-
-**Server → client**
-
-| Type | Payload | Correlated on | Purpose |
-|---|---|---|---|
-| `notice` | `gen.FixtureNotice` | — | FixtureNotice is an uncorrelated broadcast on the fixture wire. |
-
-## Invalidation topics
-
-| Topic | Meaning |
-|---|---|
-| `prompts` |  |
-
-## Frame reference
-
-### `document` channel
-
-#### `open` — client → server
-
-FixtureOpenFrame asks the fixture wire to open something.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | no | echoed on the reply |
-| `name` | `string` | yes | what to open |
-
-#### `ping` — client → server
-
-FixturePingFrame is a liveness probe on the fixture wire.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-
-#### `opened` — server → client
-
-FixtureOpenedFrame answers a fixture open.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `body` | `string` | yes |  |
-| `marks` | `map[string]string` | no | an open bag of annotations |
-| `opId` | `string` | yes |  |
-
-### `workspace` channel
-
-#### `notice` — server → client
-
-FixtureNotice is an uncorrelated broadcast on the fixture wire.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `topic` | `gen.FixtureTopic` | yes |  |
-| `details` | `[]string` | no | lines the client may show |
-| `silent` | `*bool` | no | absent leaves the client's own preference alone |
-
 ## Typed HTTP endpoints
 
 An endpoint appears here when its contract is typed data in either direction.
@@ -123,6 +44,8 @@ FixturePatchRequest changes a fixture thing's name.
 |---|---|---|---|
 | `owner` | `string` | yes | who is asking; a query parameter, not a body field |
 | `name` | `string` | yes | the new name |
+| `details` | `[]string` | no | lines the client may show |
+| `silent` | `*bool` | no | absent leaves the client's own preference alone |
 
 **Response** — `gen.FixturePatchResponse`
 
@@ -130,32 +53,29 @@ FixturePatchResponse reports the version the patch produced.
 
 | Field | Go type | Required | Description |
 |---|---|---|---|
+| `body` | `string` | yes |  |
+| `marks` | `map[string]string` | no | an open bag of annotations |
 | `version` | `int` | yes |  |
 
 ## Payload types
 
-Types a frame or an endpoint carries inside its envelope. Each is described on
+Types an endpoint carries inside its envelope. Each is described on
 its own declaration, in the package that owns it.
 
 ### `gen.FixtureContent`
 
-FixtureContent is the body a fixture open answers with.
+FixtureContent is the body a fixture patch answers with.
 
 | Field | Go type | Required | Description |
 |---|---|---|---|
 | `body` | `string` | yes |  |
 | `marks` | `map[string]string` | no | an open bag of annotations |
 
-### `gen.FixtureTopic`
-
-FixtureTopic is the subject a fixture notice names.
-
 ## Command words
 
-Every registered verb. They ride the workspace wire's `command` frame as DATA —
-a new command is not a new frame type — and are listed because a client has to
-spell both the verb and the family it is invoked within: the dispatcher rejects
-a verb sent under a family that is not its own.
+Every registered verb. They ride a command call as DATA, and are listed because
+a client has to spell both the verb and the family it is invoked within: the
+dispatcher rejects a verb sent under a family that is not its own.
 
 | Family | Command | Purpose |
 |---|---|---|
@@ -172,8 +92,6 @@ or another protocol's own transport.
 
 | Method | Path | Contract |
 |---|---|---|
-| `GET` | `/api/ws/document/{uuid}` | WebSocket channel |
-| `GET` | `/api/ws/workspace` | WebSocket channel |
 | `GET` | `/ui/views/thing` | — |
 | `PATCH` | `/api/thing/{id}` | typed (json) |
 | `POST` | `/api/thing` | typed (fragment) |

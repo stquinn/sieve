@@ -8,9 +8,9 @@ import (
 	"sieve/sieve/protocol"
 )
 
-// APIMarkdown renders the human-readable contract: what each wire carries, what
-// each typed endpoint takes and answers, and — as an appendix — every route the
-// app mounts, whether or not its contract is typed.
+// APIMarkdown renders the human-readable contract: what each typed endpoint
+// takes and answers, and — as an appendix — every route the app mounts, whether
+// or not its contract is typed.
 func (g *Generator) APIMarkdown() ([]byte, error) {
 	var b strings.Builder
 
@@ -25,13 +25,6 @@ func (g *Generator) APIMarkdown() ([]byte, error) {
 		b.WriteString("\n\n")
 	}
 
-	if err := g.writeChannels(&b); err != nil {
-		return nil, err
-	}
-	g.writeTopics(&b)
-	if err := g.writeFrameReference(&b); err != nil {
-		return nil, err
-	}
 	if err := g.writeEndpoints(&b); err != nil {
 		return nil, err
 	}
@@ -42,104 +35,6 @@ func (g *Generator) APIMarkdown() ([]byte, error) {
 	g.writeRouteInventory(&b)
 
 	return []byte(b.String()), nil
-}
-
-func (g *Generator) writeChannels(b *strings.Builder) error {
-	b.WriteString("## WebSocket channels\n\n")
-	if doc := g.docs.Type(g.contract.DeclaredIn, "Channel"); doc != "" {
-		b.WriteString(g.docs.Summary(doc))
-		b.WriteString("\n\n")
-	}
-	g.writeSubprotocol(b)
-	for _, channel := range g.contract.Channels() {
-		address, err := g.contract.ChannelAddress(channel)
-		if err != nil {
-			return err
-		}
-		b.WriteString(fmt.Sprintf("### `%s` — `%s`\n\n", channel, address))
-		for _, direction := range g.contract.Directions() {
-			frames := g.contract.FramesFor(channel, direction)
-			if len(frames) == 0 {
-				continue
-			}
-			b.WriteString(fmt.Sprintf("**%s**\n\n", g.directionTitle(direction)))
-			b.WriteString("| Type | Payload | Correlated on | Purpose |\n")
-			b.WriteString("|---|---|---|---|\n")
-			for _, f := range frames {
-				correlation := g.correlationField(f)
-				if correlation != "" {
-					correlation = "`" + correlation + "`"
-				} else {
-					correlation = "—"
-				}
-				b.WriteString(fmt.Sprintf("| `%s` | `%s` | %s | %s |\n",
-					f.Type, f.Payload.String(), correlation,
-					g.cell(g.docs.Summary(g.frameDoc(f)))))
-			}
-			b.WriteString("\n")
-		}
-	}
-	return nil
-}
-
-// writeSubprotocol states how a wire is DIALLED, which the frame tables below
-// take for granted: a client that gets this wrong never reaches them.
-func (g *Generator) writeSubprotocol(b *strings.Builder) {
-	if g.contract.WSSubprotocol == "" {
-		return
-	}
-	b.WriteString(fmt.Sprintf("Subprotocol: `%s`.\n\n", g.contract.WSSubprotocol))
-	if doc := g.docs.ConstValue(g.contract.DeclaredIn, g.contract.WSSubprotocol); doc != "" {
-		b.WriteString(doc)
-		b.WriteString("\n\n")
-	}
-}
-
-// directionTitle names a direction from the CLIENT's point of view, which is who
-// reads this document to write a client.
-func (g *Generator) directionTitle(d protocol.Direction) string {
-	if d == protocol.Inbound {
-		return "Client → server"
-	}
-	return "Server → client"
-}
-
-func (g *Generator) writeTopics(b *strings.Builder) {
-	if len(g.contract.Topics) == 0 {
-		return
-	}
-	b.WriteString("## Invalidation topics\n\n")
-	if doc := g.docs.Type(g.contract.DeclaredIn, "Topic"); doc != "" {
-		b.WriteString(g.docs.Summary(doc))
-		b.WriteString("\n\n")
-	}
-	b.WriteString("| Topic | Meaning |\n|---|---|\n")
-	for _, t := range g.contract.Topics {
-		b.WriteString(fmt.Sprintf("| `%s` | %s |\n", t, g.cell(g.docs.ConstValue(g.contract.DeclaredIn, string(t)))))
-	}
-	b.WriteString("\n")
-}
-
-func (g *Generator) writeFrameReference(b *strings.Builder) error {
-	b.WriteString("## Frame reference\n\n")
-	for _, channel := range g.contract.Channels() {
-		b.WriteString(fmt.Sprintf("### `%s` channel\n\n", channel))
-		for _, direction := range g.contract.Directions() {
-			for _, f := range g.contract.FramesFor(channel, direction) {
-				b.WriteString(fmt.Sprintf("#### `%s` — %s\n\n", f.Type, strings.ToLower(g.directionTitle(direction))))
-				if doc := g.frameDoc(f); doc != "" {
-					b.WriteString(g.docs.Summary(doc))
-					b.WriteString("\n\n")
-				}
-				fields, err := g.schemas.Fields(f.Payload)
-				if err != nil {
-					return fmt.Errorf("frame %q: %w", f.Type, err)
-				}
-				g.writeFieldTable(b, fields)
-			}
-		}
-	}
-	return nil
 }
 
 func (g *Generator) writeFieldTable(b *strings.Builder, fields []Field) {
@@ -249,14 +144,14 @@ func (g *Generator) endpointTypeNames() []string {
 	return names
 }
 
-// writePayloadTypes documents the types a frame or an endpoint REFERENCES —
-// the block and domain values that cross the wire inside an envelope, and the
-// envelopes' embedded parts. They carry their descriptions on their own
+// writePayloadTypes documents the types an endpoint REFERENCES — the block and
+// domain values that cross the wire inside an envelope, and the envelopes'
+// embedded parts. They carry their descriptions on their own
 // declarations, in packages that know nothing about the wire, and this is where
 // those descriptions are published.
 func (g *Generator) writePayloadTypes(b *strings.Builder) error {
 	roots := map[string]bool{}
-	for _, name := range append(g.frameSchemaRoots(), g.endpointTypeNames()...) {
+	for _, name := range g.endpointTypeNames() {
 		roots[name] = true
 	}
 
@@ -271,7 +166,7 @@ func (g *Generator) writePayloadTypes(b *strings.Builder) error {
 	}
 
 	b.WriteString("## Payload types\n\n")
-	b.WriteString("Types a frame or an endpoint carries inside its envelope. Each is described on\n")
+	b.WriteString("Types an endpoint carries inside its envelope. Each is described on\n")
 	b.WriteString("its own declaration, in the package that owns it.\n\n")
 	for _, named := range supporting {
 		b.WriteString(fmt.Sprintf("### `%s`\n\n", named.Type.String()))
@@ -296,10 +191,9 @@ func (g *Generator) writeCommands(b *strings.Builder) {
 		return
 	}
 	b.WriteString("## Command words\n\n")
-	b.WriteString("Every registered verb. They ride the workspace wire's `command` frame as DATA —\n")
-	b.WriteString("a new command is not a new frame type — and are listed because a client has to\n")
-	b.WriteString("spell both the verb and the family it is invoked within: the dispatcher rejects\n")
-	b.WriteString("a verb sent under a family that is not its own.\n\n")
+	b.WriteString("Every registered verb. They ride a command call as DATA, and are listed because\n")
+	b.WriteString("a client has to spell both the verb and the family it is invoked within: the\n")
+	b.WriteString("dispatcher rejects a verb sent under a family that is not its own.\n\n")
 	b.WriteString("| Family | Command | Purpose |\n|---|---|---|\n")
 	for _, c := range g.contract.Commands {
 		b.WriteString(fmt.Sprintf("| `%s` | `/%s` | %s |\n", c.Family, c.Name, g.cell(c.Description)))
@@ -321,9 +215,6 @@ func (g *Generator) writeRouteInventory(b *strings.Builder) {
 				contract = fmt.Sprintf("typed (%s)", e.ResponseKind)
 				break
 			}
-		}
-		if strings.HasPrefix(r.Pattern, "/api/ws/") {
-			contract = "WebSocket channel"
 		}
 		b.WriteString(fmt.Sprintf("| `%s` | `%s` | %s |\n", r.Method, r.Pattern, contract))
 	}

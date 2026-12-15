@@ -31,10 +31,9 @@ var ErrNotebookNameTooLong = fmt.Errorf("a notebook's name is at most %d bytes",
 // (domain.Notebook.Renamable).
 var ErrNotebookNamedByTablet = errors.New("the notebook is named by its tablet")
 
-// ContainerChangeListener is told that a container changed behind whoever holds
-// it open, so that an open session adopts what the container's owner now holds.
-// editor.EditorService implements it.
-type ContainerChangeListener interface {
+// NodeListener is told that the Live view's node changed, so that a session open on it resolves it
+// again. editor.EditorService implements it.
+type NodeListener interface {
 	Refresh(uuid string) error
 }
 
@@ -57,10 +56,11 @@ type ContainerChangeListener interface {
 // finishes before the notebook goes and one that starts after finds no notebook. A uuid naming no
 // notebook is domain.ErrNotNotebook to every verb that takes one.
 //
-// It tells its services.ContainerEvents of each write: a write of the content file as saved, and as
-// updated too when the .meta it writes with it changes more than the store's own stamps; a write of
-// the .meta alone and a create as updated; a delete as deleted. Its ContainerChangeListener hears each
-// successful save, each Update that writes and each .meta verb.
+// It tells its lifecycle listeners of each write: a write of the content file as ContentChanged and
+// then Saved, and as MetaChanged too when the .meta it writes with it changes more than the store's
+// own stamps; a write of the .meta alone as MetaChanged; a create as ContainerCreated; a delete as
+// ContainerDeleted. A notebook's content is written by the service alone, so every content write is
+// ContentChanged, the open session's job writes (Update) included.
 //
 // Every notebook is read in the shape it has now (domain.NotebookMigrator): its facts in its .meta,
 // and each page's transcription in its job status. One stored in an older shape is migrated as it is
@@ -81,11 +81,8 @@ type ContainerChangeListener interface {
 type NotebookService interface {
 	services.ContainerService
 	domain.Lifecycle
-	// SetEvents registers who hears each write; nil hears nothing.
-	SetEvents(events services.ContainerEvents)
-	// SetChangeListener registers who is told each notebook a write changed, and that the Live view's
-	// node changed.
-	SetChangeListener(l ContainerChangeListener)
+	// SetNodeListener registers who is told that the Live view's node changed.
+	SetNodeListener(l NodeListener)
 	// SetPageJobs registers what runs the pages' transcription jobs (Transcripts); it does nothing
 	// when nothing transcribes the pages.
 	SetPageJobs(jobs PageJobs)
@@ -198,9 +195,8 @@ type notebookService struct {
 	store  store.Store
 	format *block.NotebookCodec
 	// registry is the processors of the library, through which every page is read.
-	registry *block.Registry
-	listener ContainerChangeListener
-	events   services.ContainerEvents
+	registry  *block.Registry
+	lifecycle services.ContainerLifecycle
 	// writes is held while save, Update, editMeta, MigrateStored or a write built
 	// on them reads a notebook's stored files and writes them.
 	writes sync.Mutex
@@ -281,7 +277,7 @@ func NewNotebookService(st store.Store, w Wiring) (NotebookService, error) {
 	if err := st.PrepareCategory(domain.DigitalInk); err != nil {
 		return nil, err
 	}
-	s := &notebookService{store: st, format: w.Format, registry: w.Registry, events: services.SilentEvents{},
+	s := &notebookService{store: st, format: w.Format, registry: w.Registry,
 		ink: w.Ink, settings: w.Settings, staging: w.Staging, jobs: w.Jobs, invalidator: w.Invalidator,
 		throttle: time.Second, unreadable: map[string]bool{}}
 	s.pageLogs = newPageLogs(s)
@@ -357,17 +353,15 @@ func (s *notebookService) PageDrawn(request string, drawing DrawnPage) error {
 
 func (s *notebookService) ReconcileJob() services.JobDescriptor { return s.pageLogs.ReconcileJob() }
 
-func (s *notebookService) SetEvents(events services.ContainerEvents) {
-	if events == nil {
-		events = services.SilentEvents{}
-	}
-	s.events = events
+func (s *notebookService) AddLifecycleListener(l services.ContainerLifecycleListener) {
+	s.lifecycle.Add(l)
 }
 
-func (s *notebookService) SetChangeListener(l ContainerChangeListener) {
-	s.listener = l
-	s.view.setListener(l)
+func (s *notebookService) StoreChanged(change store.Change, c domain.Container) {
+	s.lifecycle.StoreChanged(change, c)
 }
+
+func (s *notebookService) SetNodeListener(l NodeListener) { s.view.setListener(l) }
 
 func (s *notebookService) New(kind domain.ContainerKind) (domain.Container, error) {
 	return nil, fmt.Errorf("%w: a notebook is made on the tablet it is written in", services.ErrNotMadeHere)
@@ -394,7 +388,7 @@ func (s *notebookService) create(facts func(uuid string) map[string]string) (*do
 	if err != nil {
 		return nil, err
 	}
-	s.events.ContainerUpdated(id, domain.ChangeMeta, true)
+	s.lifecycle.ContainerCreated(nb)
 	return nb, nil
 }
 
@@ -454,19 +448,14 @@ type notebookWrite struct {
 	content, meta bool
 }
 
-// told tells what was written of nb: the change listener first, so that the
-// session open on it has adopted the write before the events tell anyone to
-// read it again.
+// told tells the lifecycle listeners what was written of nb.
 func (s *notebookService) told(nb *domain.Notebook, wrote notebookWrite) {
-	if wrote.content || wrote.meta {
-		s.tell(nb.UUID())
-	}
 	if wrote.content {
-		s.events.ContainerUpdated(nb.UUID(), domain.ChangeContent, false)
-		s.events.ContainerUpdated(nb.UUID(), domain.ChangeState, false)
+		s.lifecycle.ContentChanged(nb)
+		s.lifecycle.Saved(nb)
 	}
 	if wrote.meta {
-		s.events.ContainerUpdated(nb.UUID(), domain.ChangeMeta, false)
+		s.lifecycle.MetaChanged(nb)
 	}
 }
 
@@ -591,8 +580,8 @@ func (s *notebookService) writeMeta(ms store.MetaStorable, uuid string) (*domain
 // one at a time and each starts from the stored .meta, so none loses what
 // another wrote. edit must not set the keys the store writes or the notebook's
 // facts. Every .meta verb is built on it. It returns the notebook as stored
-// after the write; a uuid naming no notebook is domain.ErrNotNotebook. The
-// listener hears it as it hears a Save.
+// after the write; a uuid naming no notebook is domain.ErrNotNotebook. It is
+// told as MetaChanged.
 func (s *notebookService) editMeta(uuid string, edit func(domain.DocumentMeta)) (*domain.Notebook, error) {
 	s.writes.Lock()
 	defer s.writes.Unlock()
@@ -706,7 +695,7 @@ func (s *notebookService) remove(uuid string) error {
 	if err != nil {
 		return err
 	}
-	s.events.ContainerDeleted(uuid, domain.NotebookKind)
+	s.lifecycle.ContainerDeleted(uuid, domain.NotebookKind)
 	return nil
 }
 
@@ -754,16 +743,6 @@ func (s *notebookService) stored(uuid string) (store.MetaStorable, error) {
 // owns reports whether ms is a notebook: a store.TypeNotebook storable.
 func (s *notebookService) owns(ms store.MetaStorable) bool {
 	return ms.Type() == store.TypeNotebook
-}
-
-// tell tells the listener that notebook uuid changed.
-func (s *notebookService) tell(uuid string) {
-	if s.listener == nil {
-		return
-	}
-	if err := s.listener.Refresh(uuid); err != nil {
-		logger.Warn("notebook: listener could not reload", "uuid", uuid, "err", err)
-	}
 }
 
 func (s *notebookService) MigrateStored() int {

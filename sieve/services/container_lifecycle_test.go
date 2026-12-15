@@ -8,11 +8,11 @@ import (
 	"sieve/store"
 )
 
-// Each container's service tells its ContainerEvents of every write it makes, as the write is: a
-// content write is saved, at the version it wrote, and updated too when it changed what the
-// container is called or its facts; a .meta write, a create, a filing and a move are updated; a
-// delete is deleted; a write that changes nothing is told nothing.
-func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
+// Each container's service tells its lifecycle listeners of every write it makes, as the write is:
+// a content write the editor holds is saved, and its .meta changed too when it changed what the
+// container is called or its facts; a .meta write is its .meta changed; a create is created; a
+// filing and a move are moved; a delete is deleted; a write that changes nothing is told nothing.
+func TestContainerLifecycle_EachServiceTellsEachWrite(t *testing.T) {
 	type write func(t *testing.T, r containersRig, uuid string)
 	buffer := func(t *testing.T, r containersRig) string { return r.buffer(t, "Draft").UUID() }
 	note := func(t *testing.T, r containersRig) string {
@@ -65,14 +65,14 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 			if _, err := r.documents.New(domain.KindBuffer); err != nil {
 				t.Fatal(err)
 			}
-		}, []string{"meta created"}},
+		}, []string{"created"}},
 		{"a document's content saved", buffer, func(t *testing.T, r containersRig, uuid string) {
 			doc := document(t, r, uuid)
 			doc.SetBody([]byte("kitchen units"))
 			if _, err := r.documents.Save(doc); err != nil {
 				t.Fatal(err)
 			}
-		}, []string{"state"}},
+		}, []string{"saved"}},
 		{"a document saved unchanged", buffer, func(t *testing.T, r containersRig, uuid string) {
 			if _, err := r.documents.Save(document(t, r, uuid)); err != nil {
 				t.Fatal(err)
@@ -97,12 +97,12 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 			if _, err := r.documents.File(uuid); err != nil {
 				t.Fatal(err)
 			}
-		}, []string{"location"}},
+		}, []string{"moved"}},
 		{"a note moved", note, func(t *testing.T, r containersRig, uuid string) {
 			if _, err := r.documents.Move(uuid, "Projects"); err != nil {
 				t.Fatal(err)
 			}
-		}, []string{"location"}},
+		}, []string{"moved"}},
 		{"a document deleted", buffer, func(t *testing.T, r containersRig, uuid string) {
 			if err := r.documents.Delete(uuid); err != nil {
 				t.Fatal(err)
@@ -122,9 +122,9 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, nil},
-		{"a chat created", nil, func(t *testing.T, r containersRig, _ string) { chat()(t, r) }, []string{"meta created"}},
-		{"a chat asked first", chat(), asked, []string{"state", "meta"}},
-		{"a chat asked again", chat(askedChat("What is a chat?")), asked, []string{"state"}},
+		{"a chat created", nil, func(t *testing.T, r containersRig, _ string) { chat()(t, r) }, []string{"created"}},
+		{"a chat asked first", chat(), asked, []string{"saved", "meta"}},
+		{"a chat asked again", chat(askedChat("What is a chat?")), asked, []string{"saved"}},
 		{"a chat saved unchanged", chat(askedChat("What is a chat?")), func(t *testing.T, r containersRig, uuid string) {
 			c, err := r.chats.Load(uuid)
 			if err != nil {
@@ -165,10 +165,10 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 	}
 }
 
-// What the store read off the disk is told as each container's service tells its own writes:
-// content as its saved state, .meta or a move as its .meta, a container the store did not hold
-// as its .meta, created, one gone as deleted by the kind it was. A folder's change, an asset's
-// and one naming no container are told nothing.
+// What the store read off the disk is handed to the service that owns the container, which tells
+// it as it tells its own writes: content as its content changed and then saved, .meta or a move as
+// its .meta changed, a container the store did not hold as created, one gone as deleted by the
+// kind it was. A folder's change, an asset's and one naming no container are told nothing.
 func TestContainers_ChangedTellsWhatADiskChangeIs(t *testing.T) {
 	r := newContainersRig(t)
 	doc := r.buffer(t, "Draft")
@@ -190,7 +190,7 @@ func TestContainers_ChangedTellsWhatADiskChangeIs(t *testing.T) {
 		{Part: store.ChangedFolder},
 		{UUID: missingUUID, Part: store.ChangedMeta},
 	})
-	want := []string{"state", "meta", "meta created", "deleted chat"}
+	want := []string{"content", "saved", "meta", "created", "deleted chat"}
 	if got := r.heard.take(); !slices.Equal(got, want) {
 		t.Errorf("heard %q, want %q", got, want)
 	}

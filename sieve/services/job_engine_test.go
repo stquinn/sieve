@@ -50,7 +50,7 @@ func TestJobEngine_RunsAsManyJobsAtOnceAsItsPoolIsSized(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				eng := newTestEngine(t, map[string]int{"ai": 3}, 2, NewJobTracker())
+				eng := newTestEngine(t, map[string]int{"ai": 3}, 2, NewJobTracker(nil))
 				var active, peak int32
 				release := make(chan struct{})
 				var wg sync.WaitGroup
@@ -77,10 +77,8 @@ func TestJobEngine_RunsAsManyJobsAtOnceAsItsPoolIsSized(t *testing.T) {
 
 func TestJobEngine_RunsEachJobOnceAndDrivesTracker(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var mu sync.Mutex
-		notifications := 0
-		tr := NewJobTracker()
-		tr.Notify = func() { mu.Lock(); notifications++; mu.Unlock() }
+		heard := &heardJobs{}
+		tr := NewJobTracker(heard)
 		eng := newTestEngine(t, map[string]int{"ai": 2}, 2, tr)
 
 		var ran int32
@@ -99,9 +97,7 @@ func TestJobEngine_RunsEachJobOnceAndDrivesTracker(t *testing.T) {
 			t.Fatalf("expected 5 runs, got %d", ran)
 		}
 		// each job notifies at least on enqueue + activate + finish
-		mu.Lock()
-		defer mu.Unlock()
-		if notifications < 5*3 {
+		if notifications := heard.count(); notifications < 5*3 {
 			t.Fatalf("expected >=15 notifications, got %d", notifications)
 		}
 	})
@@ -133,7 +129,7 @@ func TestJobEngine_APanicIsContainedToItsJob(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				tr := NewJobTracker()
+				tr := NewJobTracker(nil)
 				eng := newTestEngine(t, map[string]int{"ai": 1}, 1, tr)
 				var heard []string
 				boom := tc.job(func(what string) { heard = append(heard, what) })
@@ -157,7 +153,7 @@ func TestJobEngine_APanicIsContainedToItsJob(t *testing.T) {
 // A job that holds its pool's only worker delays no job of another category.
 func TestJobEngine_AJobHeldInOneCategoryDelaysNoOther(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		eng := newTestEngine(t, map[string]int{"held": 1, "free": 1}, 1, NewJobTracker())
+		eng := newTestEngine(t, map[string]int{"held": 1, "free": 1}, 1, NewJobTracker(nil))
 		release := make(chan struct{})
 		defer close(release)
 		eng.Submit(JobDescriptor{Category: "held", Meta: domain.JobInfo{JobID: "held", Label: "Held"},
@@ -218,7 +214,7 @@ func TestJobEngine_Stop(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				tr := NewJobTracker()
+				tr := NewJobTracker(nil)
 				e := NewJobEngine(map[string]int{"t": 1}, 1, tr)
 				release := make(chan struct{})
 				var running, other stopOutcome
@@ -263,7 +259,7 @@ func TestJobEngine_Stop(t *testing.T) {
 // ErrJobEngineStopped, exactly once, and none is left in the tracker.
 func TestJobEngine_StopDuringSubmits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		tr := NewJobTracker()
+		tr := NewJobTracker(nil)
 		e := NewJobEngine(map[string]int{"a": 2}, 1, tr)
 		const n = 50
 		var finished, refused, other atomic.Int32

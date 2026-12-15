@@ -42,7 +42,7 @@ type LiveStatus struct {
 // of kind KindLive whose attrs are id, title, live (container, title, page, waiting) and the
 // mirrored notebook's note and note_device facts, note holding the notebook's page entries under
 // pages, as its content file holds them. Every change to
-// them is told to the change listener; when the view ends, every session tab of it is closed and
+// them is told to the node listener; when the view ends, every session tab of it is closed and
 // the invalidator is told the container is deleted. It is safe for concurrent use.
 type LiveView struct {
 	uuid string
@@ -52,7 +52,7 @@ type LiveView struct {
 	grace     time.Duration
 
 	mu       sync.Mutex
-	listener ContainerChangeListener
+	listener NodeListener
 	present  bool
 	waiting  bool
 	// live is the note mirrored: the live one, or while waiting the last one live.
@@ -136,7 +136,7 @@ func (v *LiveView) Status() LiveStatus {
 }
 
 // setListener registers who is told the view's node changed.
-func (v *LiveView) setListener(l ContainerChangeListener) {
+func (v *LiveView) setListener(l NodeListener) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.listener = l
@@ -185,7 +185,7 @@ func (v *LiveView) noteChanged(container string) {
 }
 
 // end is the grace numbered epoch over: the view ends unless a live note came since. Every session
-// tab of it is closed, the change listener finds it gone, and the container is told deleted.
+// tab of it is closed, the node listener finds it gone, and the container is told deleted.
 func (v *LiveView) end(epoch uint64) {
 	v.mu.Lock()
 	if !v.present || !v.waiting || v.epoch != epoch {
@@ -211,7 +211,7 @@ func (v *LiveView) stopGrace() {
 	v.epoch++
 }
 
-// changed tells the change listener the view's node changed.
+// changed tells the node listener the view's node changed.
 func (v *LiveView) changed() {
 	v.mu.Lock()
 	l := v.listener

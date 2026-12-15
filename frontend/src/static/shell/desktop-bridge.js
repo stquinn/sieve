@@ -10,12 +10,62 @@
  * @property {string} EditorMarks inspection found one feature's marks in the active container; its data is a `MarksFound`
  * @property {string} EditorCommandResult a command run by the bound editor's `RunCommand` took a step after its first; its data is a `CommandResult`
  * @property {string} NotebookInk the ink of a notebook, or of the Live view, changed; its data is an `InkEvent`
+ * @property {string} ContainerUpdated what a stored container now is; its data is a `ContainerUpdated`
+ * @property {string} ContainerDeleted a container is gone; its data is a `ContainerDeleted`
+ * @property {string} SessionUpdated the session was written; its data is a `SessionUpdated`
+ * @property {string} JobsChanged a job changed; its data is a `JobsSnapshot`
+ * @property {string} WorkspaceInvalidate a subject the views show went stale; its data is an `Invalidation`
+ * @property {string} NotebookDrawPage a page of a note is asked of the page to draw; its data is a `PageDrawRequest`
  */
 
 /** @typedef {import('../container/container-model.js').BlockChanged} BlockChanged */
 /** @typedef {import('../container/container-model.js').MarksFound} MarksFound */
 /** @typedef {import('../container/document-service.js').InkEvent} InkEvent */
 /** @typedef {import('./command-service.js').CommandResult} CommandResult */
+
+/**
+ * What a stored container now is, as the app tells every view of it: the
+ * container's report, what changed about it (a generated `ContainerChange`
+ * value), whether a save is owed it, and whether the write made it.
+ * @typedef {object} ContainerUpdated
+ * @property {{uuid: string, kind: string, name: string, meta: Record<string, string>}} container
+ * @property {string} change
+ * @property {boolean} edited
+ * @property {boolean} [created]
+ */
+
+/**
+ * A container gone, and the kind it was.
+ * @typedef {object} ContainerDeleted
+ * @property {string} uuid
+ * @property {string} kind
+ */
+
+/**
+ * A write of the session: the parts of it the write changed (generated
+ * `SessionPart` values), empty for a write that changed none.
+ * @typedef {object} SessionUpdated
+ * @property {string[]} parts
+ */
+
+/**
+ * Every job the page can see: those running and those waiting.
+ * @typedef {object} JobsSnapshot
+ * @property {object[]} active
+ * @property {object[]} queued
+ */
+
+/**
+ * A drawing of one page of a Digital Note asked of the page, answered through
+ * the bound notebooks' `PageDrawn` under `request`.
+ * @typedef {object} PageDrawRequest
+ * @property {string} request
+ * @property {string} container
+ * @property {string} pageId
+ * @property {string} pageKey
+ * @property {string} bounds  'fixed' or 'unbounded'
+ * @property {import('../renderers/ink-renderer.js').InkPage} page
+ */
 
 /**
  * Where on the page a file drop landed: the point under the pointer, in CSS
@@ -45,8 +95,9 @@
 /**
  * What the desktop app tells the page, as ServiceContext's `events`: the
  * window's close request, a file drop on it, a click of a menu item, a job's
- * change to a block, inspection's marks, a command's later steps and a
- * notebook's ink.
+ * change to a block, inspection's marks, a command's later steps, a notebook's
+ * ink, a page to draw, and what every view is told: a container's update or
+ * deletion, a session write, the jobs, and a subject gone stale.
  */
 export class DesktopBridge {
   /** @type {DesktopRuntime} */ #runtime
@@ -125,5 +176,63 @@ export class DesktopBridge {
    */
   onInk(handler) {
     return this.#runtime.events.On(this.#runtime.names.NotebookInk, (event) => handler(event.data))
+  }
+
+  /**
+   * Calls `handler` with what each stored container now is, each time its
+   * service writes it, the session holding it open has taken the write in, or
+   * whether a save is owed it changes.
+   * @param {(update: ContainerUpdated) => void} handler
+   * @returns {() => void} stops hearing it
+   */
+  onContainerUpdated(handler) {
+    return this.#runtime.events.On(this.#runtime.names.ContainerUpdated, (event) => handler(event.data))
+  }
+
+  /**
+   * Calls `handler` with each container deleted.
+   * @param {(deleted: ContainerDeleted) => void} handler
+   * @returns {() => void} stops hearing it
+   */
+  onContainerDeleted(handler) {
+    return this.#runtime.events.On(this.#runtime.names.ContainerDeleted, (event) => handler(event.data))
+  }
+
+  /**
+   * Calls `handler` with the parts of the session each write of it changed.
+   * @param {(updated: SessionUpdated) => void} handler
+   * @returns {() => void} stops hearing it
+   */
+  onSessionUpdated(handler) {
+    return this.#runtime.events.On(this.#runtime.names.SessionUpdated, (event) => handler(event.data))
+  }
+
+  /**
+   * Calls `handler` with every job after each change of one.
+   * @param {(snapshot: JobsSnapshot) => void} handler
+   * @returns {() => void} stops hearing it
+   */
+  onJobsChanged(handler) {
+    return this.#runtime.events.On(this.#runtime.names.JobsChanged, (event) => handler(event.data))
+  }
+
+  /**
+   * Calls `handler` with each subject the views show that went stale, a
+   * generated `Topic` value.
+   * @param {(topic: string) => void} handler
+   * @returns {() => void} stops hearing it
+   */
+  onInvalidate(handler) {
+    return this.#runtime.events.On(this.#runtime.names.WorkspaceInvalidate, (event) => handler(event.data.topic))
+  }
+
+  /**
+   * Calls `handler` with each page of a note the app asks the page to draw.
+   * The app waits for the answer under the request's id.
+   * @param {(request: PageDrawRequest) => void} handler
+   * @returns {() => void} stops hearing it
+   */
+  onPageDrawRequested(handler) {
+    return this.#runtime.events.On(this.#runtime.names.NotebookDrawPage, (event) => handler(event.data))
   }
 }

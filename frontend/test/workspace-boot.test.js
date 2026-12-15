@@ -1,18 +1,9 @@
-// workspace-boot.test.js — regression guard for `676272d`, the bug where a page
-// that loaded and was then left alone heard NOTHING from the server.
-//
-// Retiring SSE moved every server-initiated signal (the five invalidation
-// topics, the jobs snapshot) onto the workspace channel, but nothing in the boot
-// sequence dialled it: `WorkspaceService.open()` was reachable only from
-// `send()`, so the socket existed only as a side effect of the user having
-// spoken first. The failure is silent — the sidebar, tab strip and job badge
-// simply keep whatever seeded them and never refresh.
-//
-// The fix's dial sits behind `typeof WebSocket === 'function'`, and the headless
-// DOM has no WebSocket, so no other test in this suite EXECUTES that branch: the
-// bug could be reintroduced and every existing test would still pass. This file
-// stubs the global and re-imports the module so the branch actually runs.
+// workspace-boot.test.js — the page's entry, loaded as the app loads it: the
+// workspace it builds, and that a page left alone after it loads is told what
+// it missed, which only the boot's own call to the bound desktop's Listening
+// asks for, once the views listen.
 
+import { readFileSync } from 'node:fs'
 import { describe, it, expect, afterEach, vi } from 'vitest'
 
 // Workspace pulls its children at module-eval; SieveTab and the lens table drag in the editor →
@@ -28,7 +19,7 @@ vi.mock('../src/static/shell/status-bar.js', () => ({ StatusBar: class {} }))
 // The page's entry builds the ServiceContext over the desktop app's runtime.
 vi.mock('@wailsio/runtime', async () => (await import('./helpers/service-rig.js')).fakeWailsRuntime())
 
-describe('the page dials the push channel at boot', () => {
+describe('the page boots', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
@@ -39,45 +30,37 @@ describe('the page dials the push channel at boot', () => {
     delete window.htmx
   })
 
+  /** The id the generated binding of the bound desktop's Listening calls by. */
+  const LISTENING = Number(/export function Listening\(\) \{\s*return \$Call\.ByID\((\d+)\)/
+    .exec(readFileSync('src/static/generated/bindings/sieve/sieve/bound/desktop.js', 'utf8'))?.[1])
+
   /**
-   * Imports the page's entry, shell/main.js, FRESH with a stubbed WebSocket global, and
-   * reports what the module load did on the wire.
+   * Imports the page's entry, shell/main.js, FRESH, and reports whether the
+   * tab strip listened for session updates each time the boot called the bound
+   * desktop's Listening.
    */
   async function bootTheModule() {
-    /** @type {string[]} */ const dialled = []
-    // The tabbar's refresh subscription is the marker for "the tenants are
-    // registered": it is installed by startTabbar, which the fix requires to run
-    // BEFORE the dial, because the server writes the jobs snapshot the instant
-    // the socket connects and unclaimed frames are dropped.
+    // The tabbar's refresh subscription is the marker for "the views listen":
+    // it is installed by startTabbar, which must run BEFORE the app is told,
+    // because what the app tells again is published to the views' listeners.
     let tabbarSubscribed = false
     const add = document.addEventListener.bind(document)
     vi.spyOn(document, 'addEventListener').mockImplementation((t, f, o) => {
       if (t === 'sieve:session-updated') tabbarSubscribed = true
       return add(t, f, o)
     })
-
-    /** @type {boolean[]} */ const subscribedAtDial = []
-    class BootSocket {
-      /** @param {string} url */
-      constructor(url) {
-        dialled.push(url)
-        subscribedAtDial.push(tabbarSubscribed)
-        this.readyState = 0
-        this.onopen = null
-        this.onmessage = null
-        this.onclose = null
-        this.onerror = null
-      }
-      send() {}
-      close() {}
-    }
-    vi.stubGlobal('WebSocket', BootSocket)
     // @ts-ignore — the boots reach for htmx; a stub keeps the load quiet.
     window.htmx = { ajax: vi.fn(() => Promise.resolve()) }
 
     vi.resetModules()
+    const runtime = /** @type {any} */ (await import('@wailsio/runtime'))
+    /** @type {boolean[]} */ const subscribedAtListening = []
+    runtime.Call.ByID.mockImplementation((/** @type {number} */ id) => {
+      if (id === LISTENING) subscribedAtListening.push(tabbarSubscribed)
+      return Promise.resolve()
+    })
     await import('../src/static/shell/main.js')
-    return { dialled, subscribedAtDial }
+    return { subscribedAtListening }
   }
 
   it('exposes the workspace it builds as window.sieveWorkspace, over the bound services\' generated bindings', async () => {
@@ -89,18 +72,14 @@ describe('the page dials the push channel at boot', () => {
     expect(workspace.app).toBe(App)
   })
 
-  it('constructs the workspace socket at module load, with no user action at all', async () => {
-    const { dialled } = await bootTheModule()
-    expect(dialled.filter((u) => u.endsWith('/api/ws/workspace'))).toHaveLength(1)
+  it('tells the app the page listens once, at module load, with no user action, and only once the views listen', async () => {
+    expect(LISTENING).toBeGreaterThan(0)
+    const { subscribedAtListening } = await bootTheModule()
+    expect(subscribedAtListening).toEqual([true])
   })
 
-  it('dials only AFTER the tenants are registered, or the first frames land unclaimed', async () => {
-    const { subscribedAtDial } = await bootTheModule()
-    expect(subscribedAtDial).toEqual([true])
-  })
-
-  // Not a wire tenant — every formatter it holds runs in the browser — but it is
-  // built in the same constructor, and a menu that cannot reach it silently
+  // Every formatter it holds runs in the browser, and it is built in the
+  // workspace's constructor, and a menu that cannot reach it silently
   // offers no Format at all.
   it('builds the code formatting service, ready to answer about a language', async () => {
     await bootTheModule()

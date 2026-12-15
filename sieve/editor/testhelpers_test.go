@@ -100,7 +100,7 @@ func newTestEditorOver(st store.Store, registry *block.Registry, ds *services.Do
 // memory, each beside a storable of store.TypeNotebook in its store, so that services.Containers
 // finds it, and answers Load, OpenStored, Update, Rename and Delete over them as
 // notebook.NotebookService says: a write that changes a notebook moves its version and is told
-// to the change listener; one that changes nothing writes nothing. A write of a notebook armed in
+// to its lifecycle listeners as the service tells it; one that changes nothing writes nothing. A write of a notebook armed in
 // gates waits at its gate. Any other call panics on the nil interface.
 type fakeNotebooks struct {
 	notebook.NotebookService
@@ -109,10 +109,10 @@ type fakeNotebooks struct {
 	// refuse, while set, is what each Delete is refused with.
 	refuse error
 	// writes is held across each write, its wait at a gate included.
-	writes   sync.Mutex
-	mu       sync.Mutex
-	held     map[string]fakeNotebook
-	listener notebook.ContainerChangeListener
+	writes    sync.Mutex
+	mu        sync.Mutex
+	held      map[string]fakeNotebook
+	listeners []services.ContainerLifecycleListener
 	// released is each uuid whose view let go of the note it held, in order.
 	released []string
 }
@@ -186,7 +186,8 @@ func (f *fakeNotebooks) Update(uuid string, edit func(*domain.Notebook)) (*domai
 	meta := map[string]string(domain.NotebookMeta(was.meta).Laid(nb.FactsSet()))
 	maps.Copy(meta, nb.PageCounts())
 	entries := clonedPages(nb.Entries())
-	changed := !maps.Equal(meta, was.meta) || !reflect.DeepEqual(entries, was.entries)
+	content := !reflect.DeepEqual(entries, was.entries)
+	changed := content || !maps.Equal(meta, was.meta)
 	if changed {
 		meta["version"] = strconv.Itoa(nb.Version() + 1)
 		f.gates.hold(uuid, func() {
@@ -196,15 +197,22 @@ func (f *fakeNotebooks) Update(uuid string, edit func(*domain.Notebook)) (*domai
 		})
 	}
 	f.writes.Unlock()
-	if changed {
-		f.mu.Lock()
-		listener := f.listener
-		f.mu.Unlock()
-		if listener != nil {
-			_ = listener.Refresh(uuid)
+	written, err := f.Load(uuid)
+	if err != nil || !changed {
+		return written, err
+	}
+	f.mu.Lock()
+	listeners := slices.Clone(f.listeners)
+	f.mu.Unlock()
+	for _, l := range listeners {
+		if content {
+			l.ContentChanged(written)
+			l.Saved(written)
+		} else {
+			l.MetaChanged(written)
 		}
 	}
-	return f.Load(uuid)
+	return written, nil
 }
 
 // Rename names notebook uuid name by hand.
@@ -248,10 +256,10 @@ func (f *fakeNotebooks) releases() []string {
 	return slices.Clone(f.released)
 }
 
-func (f *fakeNotebooks) SetChangeListener(l notebook.ContainerChangeListener) {
+func (f *fakeNotebooks) AddLifecycleListener(l services.ContainerLifecycleListener) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.listener = l
+	f.listeners = append(f.listeners, l)
 }
 
 // clonedPages is a deep copy of pages.
@@ -615,7 +623,6 @@ func newHeldJobs(t *testing.T) (*heldJobs, *services.DocumentService, *services.
 	saves := &gatedSaves{FileStore: newTestStore(t)}
 	ds, chats, notebooks := newTestServices(t, reg, saves)
 	es := newTestEditorOver(saves, reg, ds, chats, notebooks, 0)
-	notebooks.SetChangeListener(es)
 	t.Cleanup(es.Stop)
 	hj := &heldJobs{es: es, saves: saves, writes: &saves.gates, gates: map[string]chan struct{}{}, runs: map[string]int{}}
 	t.Cleanup(func() {

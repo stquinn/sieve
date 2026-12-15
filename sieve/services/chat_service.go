@@ -33,13 +33,14 @@ type ChatFormat interface {
 // ChatService owns every store.TypeChat storable: it is to a domain.Chat what
 // notebook.NotebookService is to a domain.Notebook. Every chat lives in
 // domain.Chats, in a directory of its own that holds its files. It is their one
-// writer, and tells its ContainerEvents of each write: a Save as saved, and as
-// updated too when the chat is called something else after it; a .meta write
-// and a create as updated; a delete as deleted.
+// writer, and tells its lifecycle listeners of each write: a Save as Saved, the
+// exchanges being the editor's, which changed them first, and as MetaChanged too
+// when the chat is called something else after it; a .meta write as
+// MetaChanged; a create as ContainerCreated; a delete as ContainerDeleted.
 type ChatService struct {
-	store  store.Store
-	format ChatFormat
-	events ContainerEvents
+	store     store.Store
+	format    ChatFormat
+	lifecycle ContainerLifecycle
 	// writes is held while Save or editMeta reads a chat's stored .meta and writes
 	// it.
 	writes sync.Mutex
@@ -50,16 +51,13 @@ func NewChatService(st store.Store, format ChatFormat) (*ChatService, error) {
 	if err := st.PrepareCategory(domain.Chats); err != nil {
 		return nil, err
 	}
-	return &ChatService{store: st, format: format, events: SilentEvents{}}, nil
+	return &ChatService{store: st, format: format}, nil
 }
 
-// SetEvents registers who hears each write; nil hears nothing. It must be called
-// before the service is shared: the field is read without a lock.
-func (s *ChatService) SetEvents(events ContainerEvents) {
-	if events == nil {
-		events = SilentEvents{}
-	}
-	s.events = events
+func (s *ChatService) AddLifecycleListener(l ContainerLifecycleListener) { s.lifecycle.Add(l) }
+
+func (s *ChatService) StoreChanged(change store.Change, c domain.Container) {
+	s.lifecycle.StoreChanged(change, c)
 }
 
 // New makes a new chat (domain.ChatKind) with no exchanges, called by its first
@@ -83,7 +81,7 @@ func (s *ChatService) New(kind domain.ContainerKind) (domain.Container, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.events.ContainerUpdated(id, domain.ChangeMeta, true)
+	s.lifecycle.ContainerCreated(chat)
 	return chat, nil
 }
 
@@ -196,10 +194,10 @@ func (s *ChatService) Save(c *domain.Chat) (*domain.Chat, error) {
 		return nil, err
 	}
 	if saved {
-		s.events.ContainerUpdated(chat.UUID(), domain.ChangeState, false)
+		s.lifecycle.Saved(chat)
 	}
 	if renamed {
-		s.events.ContainerUpdated(chat.UUID(), domain.ChangeMeta, false)
+		s.lifecycle.MetaChanged(chat)
 	}
 	return chat, nil
 }
@@ -244,7 +242,7 @@ func (s *ChatService) save(c *domain.Chat) (chat *domain.Chat, saved, renamed bo
 // from the stored .meta, so neither loses what the other wrote. edit must not
 // set the keys the store writes. Every .meta verb is built on it. It returns the
 // chat as stored after the write; a uuid naming no chat is domain.ErrNotChat. It
-// is told as updated.
+// is told as MetaChanged.
 func (s *ChatService) editMeta(uuid string, edit func(domain.DocumentMeta)) (*domain.Chat, error) {
 	s.writes.Lock()
 	defer s.writes.Unlock()
@@ -263,7 +261,7 @@ func (s *ChatService) editMeta(uuid string, edit func(domain.DocumentMeta)) (*do
 	if err != nil {
 		return nil, err
 	}
-	s.events.ContainerUpdated(uuid, domain.ChangeMeta, false)
+	s.lifecycle.MetaChanged(chat)
 	return chat, nil
 }
 
@@ -314,7 +312,7 @@ func (s *ChatService) Delete(uuid string) error {
 	if err != nil {
 		return err
 	}
-	s.events.ContainerDeleted(uuid, domain.ChatKind)
+	s.lifecycle.ContainerDeleted(uuid, domain.ChatKind)
 	return nil
 }
 

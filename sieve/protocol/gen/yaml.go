@@ -113,7 +113,6 @@ func (s *Schema) YAML() *yamlMap {
 	}
 	out.Set("type", s.Type)
 	out.Set("description", s.Description)
-	out.Set("enum", s.Enum)
 	if s.Items != nil {
 		out.Set("items", s.Items.YAML())
 	}

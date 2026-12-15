@@ -8,15 +8,13 @@ import (
 	"strings"
 )
 
-// Schema is one JSON Schema node in the 2020-12 dialect OpenAPI 3.1 and
-// AsyncAPI 3.0 both speak. It is an ordered STRUCT rather than a map so the
+// Schema is one JSON Schema node in the 2020-12 dialect OpenAPI 3.1 speaks. It is an ordered STRUCT rather than a map so the
 // emitted YAML is byte-identical on every run: a map would leave key order to
 // the marshaller.
 type Schema struct {
 	Ref         string // "#/components/schemas/X"; when set, nothing else but Description is emitted
 	Type        string // JSON type word
 	Description string
-	Enum        []string
 	Items       *Schema
 	Properties  []Property // declaration order, which is the order a reader meets the fields in Go
 	Required    []string
@@ -57,7 +55,6 @@ type SchemaSet struct {
 	components map[string]*Schema
 	names      map[reflect.Type]string
 	byName     map[string]reflect.Type // the inverse, to catch two types claiming one name
-	enums      map[reflect.Type][]string
 	undocument []string
 }
 
@@ -68,16 +65,7 @@ func NewSchemaSet(docs *DocIndex) *SchemaSet {
 		components: map[string]*Schema{},
 		names:      map[reflect.Type]string{},
 		byName:     map[string]reflect.Type{},
-		enums:      map[reflect.Type][]string{},
 	}
-}
-
-// Enumerate declares the closed vocabulary of a named type — the values the
-// Registry owns, such as the invalidation topics. Nothing is inferred: a type
-// gets an enum because the contract enumerates it somewhere, never because its
-// package happens to declare constants of that type.
-func (s *SchemaSet) Enumerate(t reflect.Type, values []string) {
-	s.enums[t] = values
 }
 
 // Fields resolves a struct type to the fields that actually cross the wire, with
@@ -107,8 +95,8 @@ func (s *SchemaSet) fieldsOf(t reflect.Type) ([]Field, error) {
 			continue
 		}
 		// An anonymous field with no json name is PROMOTED by encoding/json: its
-		// members sit at the outer type's top level, which is how a frame that
-		// embeds its payload stays one flat envelope on the wire.
+		// members sit at the outer type's top level, which is how a type that
+		// embeds another stays one flat envelope on the wire.
 		if f.Anonymous && name == "" {
 			embedded := f.Type
 			if embedded.Kind() == reflect.Pointer {
@@ -215,9 +203,6 @@ func (s *SchemaSet) named(t reflect.Type) (*Schema, error) {
 		return nil, err
 	}
 	body.Description = godoc
-	if enum, ok := s.enums[t]; ok {
-		body.Enum = enum
-	}
 	s.components[name] = body
 	return &Schema{Ref: "#/components/schemas/" + name}, nil
 }
@@ -306,8 +291,8 @@ func (s *SchemaSet) componentName(t reflect.Type) string {
 
 // Reachable returns the roots plus every component they reference, directly or
 // through another, sorted. Each spec then carries the schemas it actually uses
-// and no others: an HTTP spec listing every frame payload would be describing a
-// contract it does not serve.
+// and no others: a spec listing every type the generator met would be describing
+// a contract it does not serve.
 func (s *SchemaSet) Reachable(roots []string) []string {
 	seen := map[string]bool{}
 	queue := append([]string(nil), roots...)

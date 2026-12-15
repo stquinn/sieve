@@ -11,13 +11,12 @@ import { LibraryActions } from './library-actions.js'
 import { MenuCommands } from './menu-commands.js'
 
 const services = new ServiceContext()
-const workspace = new SieveWorkspace(undefined, services)
+const workspace = new SieveWorkspace(services)
 window.sieveWorkspace = workspace
 const library = new LibraryActions(document, services.library, services.desktop, () => workspace.flushSave()).attach()
 new MenuCommands(services, workspace, library).attach()
 
-// The push channel is dialled LAST: its first frame arrives the moment the socket
-// connects, and its consumers are the DOM listeners the boots above install.
-// Dialling first would publish into a page where nothing is listening yet.
+// The views are told what they missed LAST: they hear it through the DOM
+// listeners the boots above install.
 workspace.startTabbar(); workspace.bootChrome(); workspace.bootEditorLifecycle()
-if (typeof WebSocket === 'function') workspace.bootPushChannel()
+workspace.bootEvents()

@@ -59,20 +59,26 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
   a service read and write its container without importing `block/`. A service asks no kind for
   anything about its container: a container has no processor. `notebook.NotebookService` sits
   above `block/` and holds a `*block.NotebookCodec` itself.
-- **Owned by `services/`**: `ContainerEvents` (`container_events.go`) — `ContainerUpdated(uuid, change,
-  created)`, `ContainerDeleted(uuid, kind)`. Each container's service is its one writer and tells
-  it at the write, `change` saying what changed: a content write as `state` (and as `meta` too
-  when it changed the `.meta` beyond the store's stamps, or what a chat is called); a `.meta`
-  write and a create as `meta`; a filing and a move as `location`; a delete as deleted; a write
-  that changes nothing as nothing. The editor session holding a document open tells, as
-  `content`, each change to whether a save is owed it that an edit makes, and as `state` a save
-  that settled what was owed and moved no version. Whether a save is owed is
-  `ShadowDocument.OwesSave`: the hash of what the document would write against
-  `DocumentMeta.ContentHash`, which the store stamps on every write of the body. `Containers.Changed` tells it what the file watcher saw, read by the store
-  (`FileStore.Changes`, a list of `store.Change`). `requesthandlers.WorkspaceBroadcast` implements
-  it, registered at the composition root (`Wiring.Events`), and is the only
-  thing that announces a stored container's change: nothing above the services raises one by
-  hand.
+- **Owned by `services/`**: `ContainerLifecycleListener` (`container_lifecycle.go`) —
+  `ContainerCreated`, `ContentChanged`, `Saved`, `MetaChanged`, `ContainerMoved` (each carrying the
+  container as it stands after the change) and `ContainerDeleted(uuid, kind)`. Each container's
+  service is its one writer, holds a `ContainerLifecycle` (the fan-out to its listeners, added
+  through `ContainerService.AddLifecycleListener`) and tells it once the write is on disk: a save as
+  `Saved`; a write the service makes on its own account (a notebook synced from its tablet) as
+  `ContentChanged` then `Saved`; a `.meta` write and a rename as `MetaChanged`; a filing and a move
+  as `ContainerMoved`; a delete as `ContainerDeleted`; a write that changes nothing as nothing.
+  `Containers.Changed` hands what the file watcher saw, read by the store (`FileStore.Changes`, a
+  list of `store.Change`), to the owning service's `StoreChanged`, which tells it the same way.
+  `EditorService` is the listener: it registers itself on every container service, has the session
+  holding the container (if any) adopt what was written first, and only then tells its
+  `editor.ContainerEvents` (`ContainerUpdated`, `ContainerDeleted`) what the page is told; a session
+  that took nothing from the write (its own save, echoed by the watcher) tells nothing. The editor
+  session holding a container open also tells, as `content`, each change to whether a save is owed
+  it that an edit makes. Whether a save is owed is `ShadowDocument.OwesSave`: the hash of what the
+  document would write against `DocumentMeta.ContentHash`, which the store stamps on every write of
+  the body. The root's `App` implements `editor.ContainerEvents` (`Wiring.Containers`) and is the
+  only thing that tells the page a stored container's change: nothing above the services raises one
+  by hand.
 - **Optional kind capabilities read by the editor** (`block/processor_registry.go`, asked through
   `block.Registry`): `SteadyAttrs` names the keys a block always carries on the wire, and
   `JobAdmitter` is a kind that may refuse to run a block's job now, given the block and the
@@ -138,8 +144,7 @@ type `notebook` whose content file, `{uuid}.notebook`, is one YAML map, `kind: d
 `block.NotebookCodec`, writing what changed (the content file with the `.meta` when the pages
 changed, the `.meta` alone when only facts did), migrating an older notebook as it reads it
 (`domain.NotebookMigrator`) and, at startup, every one still stored the older way
-(`MigrateStored`); it tells a `ContainerChangeListener` (the editor) after each write, and its
-`ContainerEvents` what the write was.
+(`MigrateStored`); it tells its `ContainerLifecycleListener`s (the editor) what each write was.
 
 `ChatService` is a chat's one writer in the same way. No business service knows whether a container
 is open, and none has an interface for calling up into the editor. `Containers` only answers which
@@ -148,7 +153,7 @@ container a uuid names; it makes, renames and deletes nothing.
 A container's kind has one service, the one that owns it and applies the kind's rules:
 **`services.ContainerService`** (`New(kind) (Container, error)`, `Rename(uuid, name) (Container,
 error)`, `Delete(uuid)`), implemented by `DocumentService` (a buffer and a note), `ChatService` (a
-chat) and `notebook.NotebookService` (a notebook, in `sieve/notebook/`). Each verb writes, tells the service's `ContainerEvents`,
+chat) and `notebook.NotebookService` (a notebook, in `sieve/notebook/`). Each verb writes, tells the service's lifecycle listeners,
 and refuses what the kind's rules refuse: `New` makes a buffer or a chat, and refuses a note (a
 buffer filed) and a notebook (made on its tablet) with `ErrNotMadeHere`; a blank name hands a chat's
 or a notebook's naming back and is a document's `ErrBlankDocumentName`; a notebook's name is at most
@@ -295,17 +300,18 @@ for a test outside the package, since only a tablet's sync makes one. `sieve/ink
 
 ### `sieve/protocol/` — the wire contract
 
-The single source of truth for every WS frame and typed JSON endpoint: the frame and endpoint
-structs and the `Registry` (channel, direction, type, payload, method/path, response kind). The
-two WS wires are `GET /api/ws/document/{uuid}` and `GET /api/ws/workspace`.
+The single source of truth for every typed JSON endpoint still served over HTTP, and for the
+vocabularies the page and Go share that no Go type of the bindings carries (`Feature`, `Ability`,
+the command words): the endpoint structs and the `Registry` (method/path, payload, response kind).
+What the app tells the page is typed Wails events (`app.go`), and what the page asks is the bound
+services; their types come to the page as the generated bindings, not through this package.
 
 `AssetURLPrefix` and `NewAssetURL` are the route the app serves an asset at
 (`/ui/assets/{container}/{key}`); the store knows no route, and an asset's `ExternalRef` is its
 file's store-root relative path. `block/processors` renders asset routes through it.
 
 The generator is `sieve/protocol/gen/` + `tools/protocolgen/`. `go generate ./sieve/protocol`
-rebuilds `docs/API.md`, `docs/openapi.yaml`, `docs/asyncapi.yaml` and
-`frontend/src/static/generated/protocol.js`.
+rebuilds `docs/API.md`, `docs/openapi.yaml` and `frontend/src/static/generated/protocol.js`.
 
 ### `sieve/bound/` — what the page may call
 
@@ -354,7 +360,7 @@ facts and its name. Every container has the same parts:
 - a **domain type** satisfying `domain.Container` (id, `Kind`, name, summary, `.meta`, blocks,
   assets, version);
 - a **codec** in `block/`, and for a document and a chat the **format port** owned by `services/` that it implements;
-- a **service**, its one writer, which tells `ContainerEvents` of every write;
+- a **service**, its one writer, which tells its `ContainerLifecycleListener`s of every write;
 - a **shadow** in `block/` that holds it open and a **session** in `editor/` over the shadow;
   `EditorService.load` asks `services.Containers` which container a uuid names and opens it as its
   kind;
@@ -400,8 +406,8 @@ Where they differ, and only there:
 
 | Package | What it is |
 |---|---|
-| `main` (`main.go`, `app.go`, `handlers.go`, `embeds.go`, `generate.go`) | The Wails v3 application. `main.go` constructs the `JobTracker`, the `WorkspaceBroadcast` (the workspace wire's fan-out primitive) and the `App`, then builds the root `apiHandler` and hands it to `application.New` as the asset handler. `App` is bound to the page beside `sieve/bound`'s services: it holds the Wails application and its main window, builds the menu, opens the dialogs, and emits the typed events `app:closing` and `app:files-dropped`; its exported methods are what the page's generated bindings call (`generate.go` holds the `go:generate` directive that writes them to `frontend/src/static/generated/bindings/`). `apiHandler` owns the chi router and the index wiring; it stays in package main because it reads live `App` store state, and it passes the index handler and the embedded static FS into `Registry.Mount`. |
+| `main` (`main.go`, `app.go`, `handlers.go`, `embeds.go`, `generate.go`) | The Wails v3 application. `main.go` constructs the `App`, the `JobTracker` that tells it the jobs and the `PageDrawRequests` that asks the page to draw, then builds the root `apiHandler` and hands it to `application.New` as the asset handler. `App` is bound to the page beside `sieve/bound`'s services: it holds the Wails application and its main window, builds the menu, opens the dialogs, and emits the typed events the page hears (registered in `app.go`'s `init`): `app:closing`, `app:files-dropped`, and everything the views are told — `container:updated`, `container:deleted`, `session:updated`, `jobs:changed`, `workspace:invalidate` (a `Topic`) and `notebook:draw-page`; its exported methods are what the page's generated bindings call (`generate.go` holds the `go:generate` directive that writes them to `frontend/src/static/generated/bindings/`). `apiHandler` owns the chi router and the index wiring; it stays in package main because it reads live `App` store state, and it passes the index handler and the embedded static FS into `Registry.Mount`. |
 | `requesthandlers/` | One struct per HTTP concern. `registry.go` (`Registry.Mount`) is the SOLE route-assembly site, so `chi.Walk` inventories the real surface. |
 | `ident/` | All ids: `New` = UUIDv7, `Valid`. A leaf BELOW `store/` and `sieve/`, because `store/` cannot import `sieve/`. |
 | `store/` | `interfaces.go` (`store.Store`, the only layer that touches disk; every `ExternalRef`, an asset's included, is a store-root relative path, and `Root` the location enclosing a storable and all that belongs to it: a container's own, an asset's owner's), `owned_assets.go` (`store.OwnedAssets`: asset writes for any MetaStorable), `filestore/` (`FileStore`, and the migrations `app.go` runs on it at start-up: `RunMigrationIfNeeded`, `MoveFromMachineFolder`, `MoveFolder`, `Retype`). |
-| `watcher/` | `NotesWatcher`, `New`; constructed by `App` at startup over the Library, it hands each debounced burst's paths to `FileStore.Changes`, then `Containers.Changed` and `WorkspaceBroadcast.LibraryChanged`. |
+| `watcher/` | `NotesWatcher`, `New`; constructed by `App` at startup over the Library, it hands each debounced burst's paths to `FileStore.Changes`, then `Containers.Changed` and `App.LibraryChanged` (the folders and assets topics). |

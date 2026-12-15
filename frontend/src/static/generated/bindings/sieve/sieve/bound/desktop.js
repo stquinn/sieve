@@ -53,6 +53,17 @@ export function ExportAsset(address) {
 }
 
 /**
+ * Listening is the page's listeners for the app's events in place: it is
+ * told again what a page that was not listening missed and cannot ask for,
+ * the job snapshot (jobs:changed) and an update of every open container a
+ * save is owed (container:updated).
+ * @returns {$CancellablePromise<void>}
+ */
+export function Listening() {
+    return $Call.ByID(1373042286);
+}
+
+/**
  * OpenAsset opens the asset address names with the desktop's own handler
  * for it when its name is viewable (domain.AssetName.Viewable), and
  * otherwise reveals its file in the file manager. address must be the

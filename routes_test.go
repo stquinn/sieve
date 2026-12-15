@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"sieve/requesthandlers"
 	"sieve/sieve"
 	"sieve/sieve/services"
 
@@ -27,10 +26,9 @@ func walkRoutes(t *testing.T) []string {
 // is the no-library state.
 func newTestAPI(t *testing.T, current *sieve.ServiceProvider) *apiHandler {
 	t.Helper()
-	broadcast := requesthandlers.NewWorkspaceBroadcast(nil, nil)
-	app := NewApp(broadcast, nil)
+	app := NewApp(nil)
 	app.orch = stubOrchestrator{current: current}
-	api, err := newAPIHandler(app, broadcast)
+	api, err := newAPIHandler(app)
 	if err != nil {
 		t.Fatalf("newAPIHandler: %v", err)
 	}
@@ -64,7 +62,6 @@ func TestRouteTable(t *testing.T) {
 		"DELETE /api/note/{id}",
 		"DELETE /mcp",
 		"GET /",
-		"GET /api/ws/workspace",
 		"GET /mcp",
 		"GET /ui/assets/{uuid}/{filename}",
 		"GET /ui/files/*",
@@ -134,7 +131,7 @@ func TestLocalhostBridge_AllowList(t *testing.T) {
 		reached = r.URL.Path
 	})}
 
-	allowed := []string{"/mcp", "/api/ws/workspace"}
+	allowed := []string{"/mcp"}
 	for _, path := range allowed {
 		reached = ""
 		bridge.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
@@ -148,7 +145,7 @@ func TestLocalhostBridge_AllowList(t *testing.T) {
 	// which is handleIndex, a 200 carrying the whole app shell.
 	refused := []string{"/", "/ui/views/sidebar", "/ui/static/app.js", "/ui/files/x.png",
 		"/api/note", "/api/settings", "/api/document/save", "/mcp/../api/settings",
-		"/mcp/", "/mcp/../mcp", "//api/ws/workspace",
+		"/mcp/", "/mcp/../mcp", "/api/ws/workspace",
 		"/api/ws/x", "/api/ws/", "/api/ws", "/api/ws/document", "/api/ws/document/", "/api/ws/document/abc"}
 	for _, path := range refused {
 		reached = ""
@@ -182,7 +179,7 @@ func TestViews_AreNeverCached(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sp, err := (&sieve.Wiring{Jobs: services.NewJobTracker(), Themes: themes}).NewServiceProvider(lib)
+	sp, err := (&sieve.Wiring{Jobs: services.NewJobTracker(nil), Themes: themes}).NewServiceProvider(lib)
 	if err != nil {
 		t.Fatal(err)
 	}

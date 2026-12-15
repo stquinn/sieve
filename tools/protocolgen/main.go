@@ -1,6 +1,6 @@
-// Command protocolgen writes the four artifacts that publish Sieve's wire
-// contract: docs/API.md, docs/openapi.yaml, docs/asyncapi.yaml and the frontend's
-// generated protocol.js.
+// Command protocolgen writes the three artifacts that publish Sieve's wire
+// contract: docs/API.md, docs/openapi.yaml and the frontend's generated
+// protocol.js.
 //
 // It is invoked by the go:generate directive in sieve/protocol, and takes no
 // input beyond the checkout it runs in — the contract is the code.

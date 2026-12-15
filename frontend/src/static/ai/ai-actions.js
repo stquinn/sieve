@@ -1,4 +1,4 @@
-// Status bar driven by the workspace channel's jobs-changed push (a full snapshot,
+// Status bar driven by the app's jobs:changed event (a full snapshot,
 // republished as the sieve:jobs-changed DOM event). Exposes the window.SieveAI
 // namespace, and maintains window.__sieveActiveJobs for the close-guard.
 (function() {

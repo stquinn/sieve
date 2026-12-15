@@ -14,17 +14,26 @@ import type * as editor$0 from "../../../../../sieve/sieve/editor/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import type * as notebook$0 from "../../../../../sieve/sieve/notebook/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import type * as services$0 from "../../../../../sieve/sieve/services/models.js";
 
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
             "app:closing": void;
             "app:files-dropped": main$0.FileDrop;
+            "container:deleted": editor$0.ContainerDeleted;
+            "container:updated": editor$0.ContainerUpdated;
             "editor:block-changed": editor$0.BlockChanged;
             "editor:command-result": editor$0.CommandResult;
             "editor:marks": editor$0.Marks;
+            "jobs:changed": services$0.JobsSnapshot;
             "menu:command": main$0.MenuCommand;
+            "notebook:draw-page": notebook$0.PageDrawRequest;
             "notebook:ink": notebook$0.InkEvent;
+            "session:updated": main$0.SessionUpdated;
+            "workspace:invalidate": main$0.Invalidation;
         }
     }
 }

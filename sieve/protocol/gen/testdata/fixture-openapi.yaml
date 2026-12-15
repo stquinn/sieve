@@ -60,6 +60,14 @@ paths:
                 name:
                   type: string
                   description: the new name
+                details:
+                  type: array
+                  description: lines the client may show
+                  items:
+                    type: string
+                silent:
+                  type: boolean
+                  description: absent leaves the client's own preference alone
               required:
                 - name
       responses:
@@ -85,9 +93,19 @@ components:
         - name
     GenFixturePatchResponse:
       type: object
-      description: FixturePatchResponse reports the version the patch produced.
+      description: |-
+        FixturePatchResponse reports the version the patch produced. It EMBEDS the
+        content, so the content's fields sit at the response's top level.
       properties:
+        body:
+          type: string
+        marks:
+          type: object
+          description: an open bag of annotations
+          additionalProperties:
+            type: string
         version:
           type: integer
       required:
+        - body
         - version

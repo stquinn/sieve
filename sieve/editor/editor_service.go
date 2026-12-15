@@ -87,13 +87,24 @@ var ErrNoService = errors.New("no service owns this kind of container")
 // and wraps why: domain.ErrNotContainer for a uuid naming no container,
 // ErrNoNamer for a kind nothing names, or what the kind's namer refused with.
 //
-// As a notebook.ContainerChangeListener: Refresh is container uuid having
-// changed behind its open session, written by the service that owns it, and the
-// session adopts what that service now holds: a document's reparses its stored
-// body, a chat's adopts nothing, a notebook's adopts the stored notebook, and a
-// node is resolved again, its block told as a change no page call made
-// (BlockChanged); one that no longer resolves ends its session. Nothing open is
-// a no-op, and it writes nothing.
+// As a services.ContainerLifecycleListener it is registered with each container
+// service it is given (NewEditorService, SetChats, SetNotebooks), and tells its
+// ContainerEvents of each change a service tells it, once the session holding
+// the container open has taken the change in: ContentChanged and MetaChanged
+// have a notebook's session adopt the notebook as stored, and ContentChanged is
+// told on only when no session holds the container or its session took
+// something from the write, since what an open document or chat holds, and a
+// write of what a session already held, is the session's own to tell. Every
+// other call is told on as it is. An open container's save state is its own to
+// tell: its content coming to differ from what is stored, or being taken back
+// to it, is told as domain.ChangeContent, and a save it was owed that wrote
+// nothing as domain.ChangeState. Every update carries whether a save is owed
+// the container then (OwesSave).
+//
+// As a notebook.NodeListener: Refresh is node uuid having changed, and the
+// session open on it resolves it again, its block told as a change no page call
+// made (BlockChanged); one that no longer resolves ends its session. Nothing
+// open is a no-op, and it writes nothing.
 //
 // As notebook.PageJobs: Blocks is container uuid's current blocks, as copies,
 // the open session's when it is open and else the stored container's; a uuid
@@ -120,7 +131,8 @@ var ErrNoService = errors.New("no service owns this kind of container")
 type EditorService interface {
 	domain.Lifecycle
 	domain.ContainerNamer
-	notebook.ContainerChangeListener
+	services.ContainerLifecycleListener
+	notebook.NodeListener
 	notebook.PageJobs
 	command.DocumentFiler
 
@@ -193,11 +205,9 @@ type EditorService interface {
 	// SetPendingDrops registers the native drop bucket. Nil means no drop takes
 	// files from it, which is what tests and non-desktop builds get.
 	SetPendingDrops(s PendingDropSource)
-	// SetContainerEvents registers who hears an open container's save state
-	// change: its content moving ahead of what is stored (domain.ChangeContent), and
-	// a save it was owed that wrote nothing (domain.ChangeState). Nil leaves both
-	// unheard.
-	SetContainerEvents(events services.ContainerEvents)
+	// SetContainerEvents registers who hears what the service tells of a stored
+	// container. Nil leaves it unheard.
+	SetContainerEvents(events ContainerEvents)
 	// SetBlockEvents registers who hears a job's change to a block of the active
 	// container (BlockChanged). Nil leaves it unheard.
 	SetBlockEvents(events BlockEvents)
@@ -500,9 +510,11 @@ type EditorService interface {
 	// OwesSave reports whether the session open on uuid holds content of its
 	// container that no save has written; false when nothing is open there.
 	OwesSave(uuid string) bool
-	// Owing is the uuid of every open container whose session holds content no
-	// save has written.
-	Owing() []string
+	// TellEdited tells the container events, of every open container whose
+	// session holds content no save has written, an update saying so
+	// (domain.ChangeContent): what a view that has only now begun to listen
+	// missed.
+	TellEdited()
 	// UpdateOpenJobs brings the jobs of every container open now up to date
 	// (session.updateJobs), for a change outside any block that a kind's result
 	// depends on, such as the theme: a block whose result it has put out of date
@@ -545,8 +557,8 @@ type editorService struct {
 	// blockEvents hears a job's change to a block of the active container; nil
 	// hears nothing.
 	blockEvents BlockEvents
-	events      services.ContainerEvents // hears an open container's save state change; nil hears nothing
-	inspection  *InspectionEngine        // observed after every op lands on a shadow; nil is a no-op (most tests never wire inspection)
+	events      ContainerEvents   // hears what is told of a stored container; nil hears nothing
+	inspection  *InspectionEngine // observed after every op lands on a shadow; nil is a no-op (most tests never wire inspection)
 	// focused is the document the user is reading right now, and focusListener
 	// hears it change. Both are volatile run state, guarded by mu like the rest.
 	focused       string
@@ -717,7 +729,7 @@ func NewEditorService(documents *services.DocumentService, state services.StateS
 		d = block.DefaultAutosaveDebounce
 	}
 	logger.Info("editor: initialized", "autosave_debounce", d)
-	return &editorService{
+	es := &editorService{
 		documents: documents,
 		state:     state,
 		codec:     block.NewDocumentCodec(registry),
@@ -730,28 +742,36 @@ func NewEditorService(documents *services.DocumentService, state services.StateS
 			domain.KindNote:   documents,
 		},
 	}
+	if documents != nil {
+		documents.AddLifecycleListener(es)
+	}
+	return es
 }
 
 func (es *editorService) SetChats(c *services.ChatService) {
 	es.mu.Lock()
-	defer es.mu.Unlock()
 	es.chats = c
 	if c == nil {
 		delete(es.kinds, domain.ChatKind)
+		es.mu.Unlock()
 		return
 	}
 	es.kinds[domain.ChatKind] = c
+	es.mu.Unlock()
+	c.AddLifecycleListener(es)
 }
 
 func (es *editorService) SetNotebooks(n notebook.NotebookService) {
 	es.mu.Lock()
-	defer es.mu.Unlock()
 	es.notebooks = n
 	if n == nil {
 		delete(es.kinds, domain.NotebookKind)
+		es.mu.Unlock()
 		return
 	}
 	es.kinds[domain.NotebookKind] = n
+	es.mu.Unlock()
+	n.AddLifecycleListener(es)
 }
 
 func (es *editorService) SetContainers(c *services.Containers) {
@@ -784,21 +804,74 @@ func (es *editorService) SetBlockEvents(events BlockEvents) {
 	es.blockEvents = events
 }
 
-func (es *editorService) SetContainerEvents(events services.ContainerEvents) {
+func (es *editorService) SetContainerEvents(events ContainerEvents) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.events = events
 }
 
-// tellChanged tells the container events that change is what changed about the
-// open container uuid.
-func (es *editorService) tellChanged(uuid string, change domain.ContainerChange) {
+// containerEvents is who hears what is told of a stored container; nil when
+// nobody does.
+func (es *editorService) containerEvents() ContainerEvents {
 	es.mu.RLock()
-	events := es.events
-	es.mu.RUnlock()
-	if events != nil {
-		events.ContainerUpdated(uuid, change, false)
+	defer es.mu.RUnlock()
+	return es.events
+}
+
+func (es *editorService) ContainerCreated(c domain.Container) { es.tell(c, domain.ChangeMeta, true) }
+
+func (es *editorService) ContentChanged(c domain.Container) {
+	if s := es.sessionFor(c.UUID()); s != nil && !s.adopt(es) {
+		return
 	}
+	es.tell(c, domain.ChangeContent, false)
+}
+
+func (es *editorService) Saved(c domain.Container) { es.tell(c, domain.ChangeState, false) }
+
+func (es *editorService) MetaChanged(c domain.Container) {
+	if s := es.sessionFor(c.UUID()); s != nil {
+		s.adopt(es)
+	}
+	es.tell(c, domain.ChangeMeta, false)
+}
+
+func (es *editorService) ContainerMoved(c domain.Container) {
+	es.tell(c, domain.ChangeLocation, false)
+}
+
+func (es *editorService) ContainerDeleted(uuid string, kind domain.ContainerKind) {
+	if events := es.containerEvents(); events != nil {
+		events.ContainerDeleted(uuid, kind)
+	}
+}
+
+// tell tells the container events that change is what changed about c, and
+// created whether the write that made c is what was told.
+func (es *editorService) tell(c domain.Container, change domain.ContainerChange, created bool) {
+	events := es.containerEvents()
+	if events == nil {
+		return
+	}
+	events.ContainerUpdated(ContainerUpdated{Container: domain.NewContainerReport(c), Change: change,
+		Edited: es.OwesSave(c.UUID()), Created: created})
+}
+
+// tellChanged tells the container events that change is what changed about the
+// open container uuid, as the store holds it now. A uuid naming no stored
+// container tells nothing.
+func (es *editorService) tellChanged(uuid string, change domain.ContainerChange) {
+	if es.containerEvents() == nil {
+		return
+	}
+	c, err := es.stored(uuid)
+	if err != nil {
+		if !errors.Is(err, domain.ErrNotContainer) {
+			logger.Warn("editor: an open container's save state not told", "uuid", uuid, "err", err.Error())
+		}
+		return
+	}
+	es.tell(c, change, false)
 }
 
 func (es *editorService) OwesSave(uuid string) bool {
@@ -806,16 +879,18 @@ func (es *editorService) OwesSave(uuid string) bool {
 	return s != nil && s.owesSave()
 }
 
-func (es *editorService) Owing() []string {
+func (es *editorService) TellEdited() {
 	es.mu.RLock()
-	defer es.mu.RUnlock()
-	var uuids []string
+	var owing []string
 	for uuid, h := range es.sessions {
 		if h.s.owesSave() {
-			uuids = append(uuids, uuid)
+			owing = append(owing, uuid)
 		}
 	}
-	return uuids
+	es.mu.RUnlock()
+	for _, uuid := range owing {
+		es.tellChanged(uuid, domain.ChangeContent)
+	}
 }
 
 func (es *editorService) SetNamer(kind domain.ContainerKind, namer domain.ContainerNamer) {

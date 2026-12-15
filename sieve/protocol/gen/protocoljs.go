@@ -3,18 +3,15 @@ package gen
 import (
 	"fmt"
 	"strings"
-
-	"sieve/sieve/protocol"
 )
 
-// ProtocolJS renders the browser half's copy of the vocabulary: the subprotocol
-// both wires are dialled with, the frame words each wire speaks, the
-// invalidation topics, the command words that ride the command frame as data,
-// and the served-asset URL shape.
+// ProtocolJS renders the browser half's copy of the words the contract carries
+// as data: the feature and ability words, the command words that ride a command
+// call, and the served-asset URL shape.
 //
-// It exists so the two halves of every wire word have ONE origin. A JS literal
-// is a second declaration of a contract Go owns, and its failure mode is silence
-// — a frame nobody dispatches and nobody reports.
+// It exists so the two halves of every word have ONE origin. A JS literal is a
+// second declaration of a contract Go owns, and its failure mode is silence — a
+// word nobody handles and nobody reports.
 func (g *Generator) ProtocolJS() ([]byte, error) {
 	var b strings.Builder
 	b.WriteString("// @ts-check\n")
@@ -22,18 +19,9 @@ func (g *Generator) ProtocolJS() ([]byte, error) {
 	b.WriteString("// Change the Go declaration and run `go generate ./sieve/protocol`.\n")
 	b.WriteString("//\n")
 	b.WriteString("// Every value here is one half of a contract whose other half is Go. Spelling a\n")
-	b.WriteString("// frame word as a literal anywhere else re-declares that contract, and a\n")
-	b.WriteString("// re-declaration that drifts fails silently: the frame is simply never handled.\n\n")
+	b.WriteString("// word as a literal anywhere else re-declares that contract, and a\n")
+	b.WriteString("// re-declaration that drifts fails silently: the word is simply never handled.\n\n")
 
-	g.writeWSSubprotocol(&b)
-	for _, channel := range g.contract.Channels() {
-		if err := g.writeFrameConstants(&b, channel); err != nil {
-			return nil, err
-		}
-	}
-	g.writeTopicConstants(&b)
-	g.writeChangeConstants(&b)
-	g.writeSessionPartConstants(&b)
 	g.writeFeatureConstants(&b)
 	g.writeAbilityConstants(&b)
 	g.writeCommandConstants(&b)
@@ -42,117 +30,15 @@ func (g *Generator) ProtocolJS() ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
-func (g *Generator) writeWSSubprotocol(b *strings.Builder) {
-	if g.contract.WSSubprotocol == "" {
-		return
-	}
-	b.WriteString("/**\n")
-	if doc := g.docs.ConstValue(g.contract.DeclaredIn, g.contract.WSSubprotocol); doc != "" {
-		for _, line := range strings.Split(doc, "\n") {
-			b.WriteString(strings.TrimRight(" * "+line, " "))
-			b.WriteString("\n")
-		}
-	}
-	b.WriteString(" * @type {string}\n")
-	b.WriteString(" */\n")
-	b.WriteString(fmt.Sprintf("export const WS_SUBPROTOCOL = '%s'\n\n", g.contract.WSSubprotocol))
-}
-
-func (g *Generator) writeFrameConstants(b *strings.Builder, channel protocol.Channel) error {
-	address, err := g.contract.ChannelAddress(channel)
-	if err != nil {
-		return err
-	}
-	name := g.jsExportName(string(channel)) + "Frame"
-	b.WriteString(fmt.Sprintf("/** Frame type words the %s channel (`%s`) carries. */\n", channel, address))
-	b.WriteString(fmt.Sprintf("export const %s = Object.freeze({\n", name))
-	// A word that travelled both ways would be ONE constant: the identifier names
-	// the word, and which way it is going is a property of the moment it is sent,
-	// not of the vocabulary.
-	seen := map[string]bool{}
-	for _, direction := range g.contract.Directions() {
-		var lines []string
-		for _, f := range g.contract.FramesFor(channel, direction) {
-			if seen[f.Type] {
-				continue
-			}
-			seen[f.Type] = true
-			lines = append(lines, fmt.Sprintf("  %s: '%s',\n", g.jsConstantName(f.Type), f.Type))
-		}
-		if len(lines) == 0 {
-			continue
-		}
-		b.WriteString(fmt.Sprintf("  // %s\n", strings.ToLower(g.directionTitle(direction))))
-		for _, line := range lines {
-			b.WriteString(line)
-		}
-	}
-	b.WriteString("})\n")
-	b.WriteString(fmt.Sprintf("/** @typedef {typeof %s[keyof typeof %s]} %sWord */\n\n", name, name, name))
-	return nil
-}
-
-func (g *Generator) writeTopicConstants(b *strings.Builder) {
-	if len(g.contract.Topics) == 0 {
-		return
-	}
-	b.WriteString("/** Subjects an `invalidate` frame names. A reconnecting client resyncs all of them. */\n")
-	b.WriteString("export const Topic = Object.freeze({\n")
-	for _, t := range g.contract.Topics {
-		if doc := g.docs.ConstValue(g.contract.DeclaredIn, string(t)); doc != "" {
-			b.WriteString(fmt.Sprintf("  // %s\n", g.oneLine(doc)))
-		}
-		b.WriteString(fmt.Sprintf("  %s: '%s',\n", g.jsConstantName(string(t)), t))
-	}
-	b.WriteString("})\n")
-	b.WriteString("/** @typedef {typeof Topic[keyof typeof Topic]} TopicName */\n\n")
-	b.WriteString("/** Every topic, for the blanket resync a client runs when its workspace socket reconnects. */\n")
-	b.WriteString("export const AllTopics = Object.freeze(Object.values(Topic))\n\n")
-}
-
-// writeChangeConstants publishes what a container-updated frame's change may
-// be. A change rides the frame as DATA, so this is the only place the browser
-// half learns the words a listener filters on.
-func (g *Generator) writeChangeConstants(b *strings.Builder) {
-	if len(g.contract.Changes) == 0 {
-		return
-	}
-	b.WriteString("/** What a `container-updated` frame says changed about its container. A listener filters on it; the container's state is read from the frame. */\n")
-	b.WriteString("export const ContainerChange = Object.freeze({\n")
-	for _, c := range g.contract.Changes {
-		b.WriteString(fmt.Sprintf("  %s: '%s',\n", g.jsConstantName(c), c))
-	}
-	b.WriteString("})\n")
-	b.WriteString("/** @typedef {typeof ContainerChange[keyof typeof ContainerChange]} ContainerChangeWord */\n\n")
-}
-
-// writeSessionPartConstants publishes what a session-updated frame's parts may
-// hold. A part rides the frame as DATA, so this is the only place the browser
-// half learns the words a listener filters on.
-func (g *Generator) writeSessionPartConstants(b *strings.Builder) {
-	if len(g.contract.SessionParts) == 0 {
-		return
-	}
-	b.WriteString("/** What a `session-updated` frame says changed about the session. A listener filters on the parts its view shows. */\n")
-	b.WriteString("export const SessionPart = Object.freeze({\n")
-	for _, p := range g.contract.SessionParts {
-		b.WriteString(fmt.Sprintf("  %s: '%s',\n", g.jsConstantName(p), p))
-	}
-	b.WriteString("})\n")
-	b.WriteString("/** @typedef {typeof SessionPart[keyof typeof SessionPart]} SessionPartWord */\n\n")
-	b.WriteString("/** Every session part, for the blanket resync a client runs when its workspace socket reconnects. */\n")
-	b.WriteString("export const AllSessionParts = Object.freeze(Object.values(SessionPart))\n\n")
-}
-
 // writeFeatureConstants publishes the text-service vocabulary: the word each
-// registered producer answers to. A feature rides the control frame and the
-// marks push as DATA — a new producer is not a new frame type — so this is the
-// only place the browser half learns which producers exist.
+// registered producer answers to. A feature rides a bound call and the marks
+// event as DATA, so this is the only place the browser half learns which
+// producers exist.
 func (g *Generator) writeFeatureConstants(b *strings.Builder) {
 	if len(g.contract.Features) == 0 {
 		return
 	}
-	b.WriteString("/** Text-service producers. The bound `SetWorkspaceFeature` switches one; a `text-marks` push carries the one that found them. */\n")
+	b.WriteString("/** Text-service producers. The bound `SetWorkspaceFeature` switches one; a marks event carries the one that found them. */\n")
 	b.WriteString("export const Feature = Object.freeze({\n")
 	for _, f := range g.contract.Features {
 		b.WriteString(fmt.Sprintf("  %s: '%s',\n", g.jsConstantName(f), f))
@@ -163,7 +49,7 @@ func (g *Generator) writeFeatureConstants(b *strings.Builder) {
 
 // writeCommandConstants publishes the whole registered command vocabulary: the
 // families, and every verb keyed under the family it belongs to. Both halves are
-// emitted because a `command` frame carries both — the dispatcher rejects a verb
+// emitted because a command call carries both — the dispatcher rejects a verb
 // invoked under a family that is not its own — so a client that reads the verb
 // from here reads its family from beside it and cannot pair them wrongly.
 func (g *Generator) writeCommandConstants(b *strings.Builder) {
@@ -172,7 +58,7 @@ func (g *Generator) writeCommandConstants(b *strings.Builder) {
 		return
 	}
 
-	b.WriteString("/** Command families — the namespace a `command` frame declares it is invoking within. */\n")
+	b.WriteString("/** Command families — the namespace a command call declares it is invoking within. */\n")
 	b.WriteString("export const CommandFamily = Object.freeze({\n")
 	for _, f := range families {
 		b.WriteString(fmt.Sprintf("  %s: '%s',\n", g.jsConstantName(f), f))
@@ -182,8 +68,8 @@ func (g *Generator) writeCommandConstants(b *strings.Builder) {
 
 	b.WriteString("/**\n")
 	b.WriteString(" * Every registered verb, under the family it is invoked within. Commands ride\n")
-	b.WriteString(" * the `command` frame as DATA — a new command is not a new frame type — so this\n")
-	b.WriteString(" * is the only place the browser half learns which verbs exist.\n")
+	b.WriteString(" * a command call as DATA, so this is the only place the browser half learns\n")
+	b.WriteString(" * which verbs exist.\n")
 	b.WriteString(" *\n")
 	b.WriteString(" * Keyed by the family's WIRE word, so `CommandWords[CommandFamily.AI]` reads.\n")
 	b.WriteString(" */\n")
@@ -226,14 +112,6 @@ func (g *Generator) writeAssetBuilder(b *strings.Builder) {
 // only how the module is read.
 func (g *Generator) jsConstantName(word string) string {
 	return strings.ToUpper(strings.NewReplacer("-", "_", ".", "_", "/", "_").Replace(word))
-}
-
-// jsExportName capitalises a name for an exported binding.
-func (g *Generator) jsExportName(word string) string {
-	if word == "" {
-		return word
-	}
-	return strings.ToUpper(word[:1]) + word[1:]
 }
 
 // writeAbilityConstants publishes the ability words a load answer's abilities

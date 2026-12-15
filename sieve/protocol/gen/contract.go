@@ -28,57 +28,27 @@ type CommandWord struct {
 }
 
 // Contract is everything the emitters render, gathered from its sources and put
-// in the order it will be written: the Registry's vocabulary, the router's route
-// table, and the command words the workspace wire carries as data rather than as
-// frame types.
+// in the order it will be written: the Registry's endpoints and words, the
+// router's route table, and the command words a command call carries as data.
 //
 // It exists so the emitters take an INPUT rather than reaching for globals —
 // which is what lets each of them be golden-tested against a small fixture
 // instead of against the whole app.
 type Contract struct {
-	Frames    []protocol.FrameEntry
 	Endpoints []protocol.EndpointEntry
-	Topics    []protocol.Topic
-	// Changes is every word a container-updated frame's change may be.
-	Changes []string
-	// SessionParts is every word a session-updated frame's parts may hold.
-	SessionParts []string
-	Features     []string
-	Abilities    []string
-	Routes       []Route
-	Commands     []CommandWord
+	Features  []string
+	Abilities []string
+	Routes    []Route
+	Commands  []CommandWord
 	// AssetURLPrefix is the served-asset route prefix (protocol.AssetURLPrefix).
 	// The JS module builds asset URLs from it, so the concatenation Go serves and
 	// the one the browser requests come from one constant.
 	AssetURLPrefix string
-	// WSSubprotocol is the subprotocol both wires negotiate. The browser half
-	// dials with it, so it is published for the same reason the frame words are:
-	// a client that spells it as a literal has re-declared a contract Go owns.
-	WSSubprotocol string
 	// DeclaredIn is the import path whose package godoc opens the artifacts and
-	// whose constants name the topics. It is resolved by reflection rather than
+	// whose constants describe the response kinds. It is resolved by reflection rather than
 	// spelled out, so moving the package cannot leave the artifacts quoting a path
 	// nothing lives at.
 	DeclaredIn string
-}
-
-// containerChanges is the registry's container changes as the words the wire
-// carries.
-func containerChanges(registry *protocol.Registry) []string {
-	var words []string
-	for _, change := range registry.ContainerChanges() {
-		words = append(words, string(change))
-	}
-	return words
-}
-
-// sessionParts is the registry's session parts as the words the wire carries.
-func sessionParts(registry *protocol.Registry) []string {
-	var words []string
-	for _, part := range registry.SessionParts() {
-		words = append(words, string(part))
-	}
-	return words
 }
 
 // NewContract gathers the live contract: the target registry, the real route
@@ -86,16 +56,11 @@ func sessionParts(registry *protocol.Registry) []string {
 func NewContract() (Contract, error) {
 	registry := protocol.NewRegistry()
 	c := Contract{
-		Frames:         registry.Frames(),
 		Endpoints:      registry.Endpoints(),
-		Topics:         registry.Topics(),
-		Changes:        containerChanges(registry),
-		SessionParts:   sessionParts(registry),
 		Features:       registry.Features(),
 		Abilities:      registry.Abilities(),
 		AssetURLPrefix: protocol.AssetURLPrefix,
-		WSSubprotocol:  protocol.WSSubprotocol,
-		DeclaredIn:     reflect.TypeOf(protocol.PingFrame{}).PkgPath(),
+		DeclaredIn:     reflect.TypeOf(protocol.EndpointEntry{}).PkgPath(),
 	}
 	if err := c.walkRoutes(); err != nil {
 		return Contract{}, err
@@ -113,7 +78,6 @@ func (c *Contract) walkRoutes() error {
 	stub := http.NotFoundHandler()
 	requesthandlers.Registry{
 		ServiceProvider: &sieve.ServiceProvider{},
-		Broadcast:       requesthandlers.NewWorkspaceBroadcast(nil, nil),
 		MCP:             stub,
 		Static:          stub,
 		Index:           stub,
@@ -186,42 +150,6 @@ func (c Contract) CommandsIn(family string) []CommandWord {
 	return out
 }
 
-// FramesFor returns one channel's frames travelling one way, sorted by type
-// word. Sorting rather than keeping registration order is what makes the
-// artifacts stable: adding a frame inserts one row instead of reshuffling the
-// table beneath it.
-func (c Contract) FramesFor(channel protocol.Channel, direction protocol.Direction) []protocol.FrameEntry {
-	var out []protocol.FrameEntry
-	for _, f := range c.Frames {
-		if f.Channel == channel && f.Direction == direction {
-			out = append(out, f)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Type < out[j].Type })
-	return out
-}
-
-// Channels returns the wires the contract registers a frame on, by name, which
-// is the order the artifacts document them in.
-func (c Contract) Channels() []protocol.Channel {
-	seen := map[protocol.Channel]bool{}
-	var out []protocol.Channel
-	for _, f := range c.Frames {
-		if !seen[f.Channel] {
-			seen[f.Channel] = true
-			out = append(out, f.Channel)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return out
-}
-
-// Directions returns inbound before outbound: a reader follows a request to its
-// reply, not the other way round.
-func (c Contract) Directions() []protocol.Direction {
-	return []protocol.Direction{protocol.Inbound, protocol.Outbound}
-}
-
 // SortedEndpoints returns the typed endpoints by path then method, so the
 // operations on one resource sit together.
 func (c Contract) SortedEndpoints() []protocol.EndpointEntry {
@@ -233,24 +161,6 @@ func (c Contract) SortedEndpoints() []protocol.EndpointEntry {
 		return out[i].Method < out[j].Method
 	})
 	return out
-}
-
-// ChannelAddress returns the route a channel is dialled on, read out of the
-// route table: a WS route's third segment IS the channel name. Deriving it beats
-// declaring it — a channel whose route was renamed or never mounted fails
-// generation instead of documenting an address nothing serves.
-func (c Contract) ChannelAddress(channel protocol.Channel) (string, error) {
-	for _, r := range c.Routes {
-		rest, ok := strings.CutPrefix(r.Pattern, "/api/ws/")
-		if !ok {
-			continue
-		}
-		name, _, _ := strings.Cut(rest, "/")
-		if name == string(channel) {
-			return r.Pattern, nil
-		}
-	}
-	return "", fmt.Errorf("no route mounts the %s channel: the wire is documented but nothing serves it", channel)
 }
 
 // PathParams returns a route pattern's {name} placeholders, in the order they

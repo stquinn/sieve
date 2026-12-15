@@ -179,38 +179,16 @@ func chatsOver(t testing.TB, st *filestore.FileStore) *services.ChatService {
 	return chats
 }
 
-// refreshes records every uuid the change listener is told of and, when it is the service's events
-// too, the order of both: "refresh", and each change told.
-type refreshes struct {
-	mu    sync.Mutex
-	uuids []string
-	told  []string
-}
+// quietLifecycle is a services.ContainerLifecycleListener that hears nothing: a recorder embeds
+// it and records the calls it is about.
+type quietLifecycle struct{}
 
-func (r *refreshes) Refresh(uuid string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.uuids = append(r.uuids, uuid)
-	r.told = append(r.told, "refresh")
-	return nil
-}
-
-func (r *refreshes) ContainerUpdated(_ string, change domain.ContainerChange, _ bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.told = append(r.told, string(change))
-}
-
-func (r *refreshes) ContainerDeleted(string, domain.ContainerKind) {}
-
-// take is every uuid told since it was last asked.
-func (r *refreshes) take() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := r.uuids
-	r.uuids = nil
-	return out
-}
+func (quietLifecycle) ContainerCreated(domain.Container)             {}
+func (quietLifecycle) ContentChanged(domain.Container)               {}
+func (quietLifecycle) Saved(domain.Container)                        {}
+func (quietLifecycle) MetaChanged(domain.Container)                  {}
+func (quietLifecycle) ContainerMoved(domain.Container)               {}
+func (quietLifecycle) ContainerDeleted(string, domain.ContainerKind) {}
 
 // newTestEngine is a job engine whose pools have two workers each, reporting to tracker, stopped
 // when the test ends.
@@ -222,20 +200,20 @@ func newTestEngine(t testing.TB, tracker *services.JobTracker) *services.JobEngi
 }
 
 // heardWrites records, in order, each notebook a write updated beyond its content file as its
-// service tells it (services.ContainerEvents), as stored when told: "own name={name} title={title}
-// seq={note_synced_seq}".
+// service tells its lifecycle listeners (made, its .meta changed or moved), as stored when told:
+// "own name={name} title={title} seq={note_synced_seq}".
 type heardWrites struct {
+	quietLifecycle
 	notebooks *notebookService
 	mu        sync.Mutex
 	lines     []string
 }
 
-func (h *heardWrites) ContainerDeleted(string, domain.ContainerKind) {}
+func (h *heardWrites) ContainerCreated(c domain.Container) { h.heard(c.UUID()) }
+func (h *heardWrites) MetaChanged(c domain.Container)      { h.heard(c.UUID()) }
+func (h *heardWrites) ContainerMoved(c domain.Container)   { h.heard(c.UUID()) }
 
-func (h *heardWrites) ContainerUpdated(uuid string, change domain.ContainerChange, _ bool) {
-	if change == domain.ChangeState || change == domain.ChangeContent {
-		return
-	}
+func (h *heardWrites) heard(uuid string) {
 	line := ""
 	if nb, err := h.notebooks.Load(uuid); err != nil {
 		line = "own " + err.Error()
@@ -278,27 +256,39 @@ func (s *notebookService) holdOpen(t testing.TB, replicas *NoteReplicas) {
 	})
 }
 
-// toldEvents records what the service tells its services.ContainerEvents, one line each, in order:
-// what changed, with " created" on the write that made the notebook; "deleted {kind}".
+// toldEvents records what the service tells its lifecycle listeners, one line each, in order:
+// "created", "content", "saved", "meta", "moved", "deleted {kind}"; and the uuid of each write
+// a session holding the notebook open adopts (ContentChanged, MetaChanged).
 type toldEvents struct {
-	mu    sync.Mutex
-	lines []string
+	mu      sync.Mutex
+	lines   []string
+	adopted []string
 }
 
-func (e *toldEvents) add(line string) {
+func (e *toldEvents) add(line, adopted string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.lines = append(e.lines, line)
+	if adopted != "" {
+		e.adopted = append(e.adopted, adopted)
+	}
 }
 
-func (e *toldEvents) ContainerUpdated(_ string, change domain.ContainerChange, created bool) {
-	if created {
-		e.add(string(change) + " created")
-		return
-	}
-	e.add(string(change))
-}
+func (e *toldEvents) ContainerCreated(domain.Container) { e.add("created", "") }
+func (e *toldEvents) ContentChanged(c domain.Container) { e.add("content", c.UUID()) }
+func (e *toldEvents) Saved(domain.Container)            { e.add("saved", "") }
+func (e *toldEvents) MetaChanged(c domain.Container)    { e.add("meta", c.UUID()) }
+func (e *toldEvents) ContainerMoved(domain.Container)   { e.add("moved", "") }
 
 func (e *toldEvents) ContainerDeleted(_ string, kind domain.ContainerKind) {
-	e.add("deleted " + string(kind))
+	e.add("deleted "+string(kind), "")
+}
+
+// take is the uuid of every write adopted since it was last asked.
+func (e *toldEvents) take() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := e.adopted
+	e.adopted = nil
+	return out
 }

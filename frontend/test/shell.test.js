@@ -10,6 +10,8 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
+vi.mock('@wailsio/runtime', async () => (await import('./helpers/service-rig.js')).fakeWailsRuntime())
+
 // P4.E: NoteEditor → WysiwygSurface now statically imports the three side-effect
 // extension modules (Search/BlockChrome/AiTargetDecoration build Extension.create
 // at module-eval time), which would throw against the bare test/setup.js vendor
@@ -72,8 +74,7 @@ import { blockIndexForInsert, emptyParagraphAnchor } from '../src/static/lens/do
 import { buildAiContext, applyTargetHighlight } from '../src/static/lens/extensions.js'
 import { MountBinding } from '../src/static/shell/mount-binding.js'
 import { ContainerModelFeed } from '../src/static/container/container-model-feed.js'
-import { documentRig, FakeSocket, fakeServices, content, settle } from './helpers/service-rig.js'
-import { WorkspaceFrame } from '../src/static/generated/protocol.js'
+import { documentRig, fakeServices, content, settle } from './helpers/service-rig.js'
 
 /** The page's window, as the scripts that are not modules see it. */
 const win = /** @type {any} */ (window)
@@ -86,9 +87,9 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals() })
 
 /** A workspace over fake Go services (`fakeServices`, or `services`).
- *  @param {{socketFactory?: (url: string) => any}} [serviceOptions] @param {any} [services] */
-function newWorkspace(serviceOptions, services = fakeServices()) {
-  return new SieveWorkspace(serviceOptions, /** @type {any} */ (services))
+ *  @param {any} [services] */
+function newWorkspace(services = fakeServices()) {
+  return new SieveWorkspace(/** @type {any} */ (services))
 }
 
 // ── Test doubles ─────────────────────────────────────────────────────────────
@@ -459,9 +460,20 @@ describe('SieveWorkspace', () => {
     expect(window.SieveSurface).toBe(AbstractSurface)
   })
 
-  it('the workspace channel has a tenant drawing ink pages from construction', () => {
-    const claim = () => ws.workspaceService.registerTenant({ frameTypes: [WorkspaceFrame.INK_DRAW_PAGE], onFrame() {} })
-    expect(claim).toThrow(/already claimed: ink-draw-page/)
+  it('hears the page draws and what every view is told from construction', () => {
+    const services = fakeServices()
+    newWorkspace(services)
+    for (const on of ['onPageDrawRequested', 'onInvalidate', 'onJobsChanged', 'onContainerUpdated', 'onContainerDeleted', 'onSessionUpdated']) {
+      expect(services.events[on]).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('tells the app the page listens only when its events boot, after the views listen', async () => {
+    const services = fakeServices()
+    const w = newWorkspace(services)
+    expect(services.desktop.Listening).not.toHaveBeenCalled()
+    await w.bootEvents()
+    expect(services.desktop.Listening).toHaveBeenCalledTimes(1)
   })
 
   it('workspace.activeTab.editor.uuid chain works', () => {
@@ -1469,7 +1481,7 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
 
   it("tab switch: the outgoing tab's scroll is kept through the bound editor, as a whole offset", () => {
     const services = fakeServices()
-    const w = newWorkspace(undefined, services)
+    const w = newWorkspace(services)
     const tabA = w.activateDocument('doc-a', edOpts)
     vi.spyOn(tabA.editor, 'getSelectionContext').mockReturnValue(/** @type {any} */ ({ scroll: 420.6 }))
     w.activateDocument('doc-b', edOpts)
@@ -1772,7 +1784,7 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
 // had to preserve: the initEditor staleness guard and onEditorModeEvent attach-once.
 describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () => {
   let origFetch
-  beforeEach(() => { FakeSocket.reset(); vi.stubGlobal('WebSocket', FakeSocket); origFetch = global.fetch })
+  beforeEach(() => { origFetch = global.fetch })
   afterEach(() => { global.fetch = origFetch; vi.unstubAllGlobals(); vi.restoreAllMocks(); document.body.classList.remove('markdown-mode', 'presenting') })
 
   /** A workspace whose active tab holds a real mount with a scripted load answer
@@ -2134,7 +2146,6 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   ])('reloadShown: %s', (_name, kind, changed, reloads) => {
     const w = newWorkspace()
     w.bootEditorLifecycle()
-    vi.stubGlobal('WebSocket', FakeSocket)
     global.fetch = vi.fn(() => new Promise(() => {}))
     const el = document.createElement('div')
     w.initEditor(el, 'reload-' + kind, undefined, kind)
@@ -2189,7 +2200,7 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
 
   it('initEditor: a superseded in-flight load is dropped (staleness guard)', async () => {
     const services = fakeServices()
-    const w = newWorkspace(undefined, services)
+    const w = newWorkspace(services)
     // A prompt is read as its text BOTH for the host's load and for the lens's
     // projection, so a prompt is asked more than once and each ask gets its own
     // settler.
@@ -2332,7 +2343,7 @@ describe('SieveWorkspace — what a job changed and what inspection found reach 
   /** A workspace with `doc-a` mounted and loaded holding p1, and a listener on its provider. */
   async function mounted() {
     const services = fakeServices()
-    const w = newWorkspace(undefined, services)
+    const w = newWorkspace(services)
     w.bootEditorLifecycle()
     const tab = w.activateDocument('doc-a', {})
     services.editor.Load.mockResolvedValueOnce(content('doc-a', { blocks: [{ id: 'p1', kind: 'prose', attrs: { content: 'teh cat' } }] }))
@@ -2383,7 +2394,7 @@ describe('SieveWorkspace — a whole container changed from outside the page', (
   /** A workspace with `doc-a` mounted, loaded holding p1 with `traits`, and Go's next answer holding p2. */
   async function mounted(traits) {
     const services = fakeServices()
-    const w = newWorkspace(undefined, services)
+    const w = newWorkspace(services)
     w.bootEditorLifecycle()
     const tab = w.activateDocument('doc-a', {})
     services.editor.Load.mockResolvedValueOnce(content('doc-a', { blocks: [{ id: 'p1', kind: 'prose', attrs: { content: 'one' } }], traits }))
@@ -3611,7 +3622,7 @@ describe('SieveWorkspace.copyDocumentAs', () => {
   function copying() {
     const services = fakeServices()
     services.desktop.CopyText = setText
-    return newWorkspace(undefined, services)
+    return newWorkspace(services)
   }
 
   /** A workspace with one open tab, of `kind`, whose mount answers a scripted export.
@@ -3662,7 +3673,7 @@ describe('SieveWorkspace block verbs — addressed to the active BLOCK editor', 
   /** A workspace whose active tab holds `ed` over a mount, over `services`.
    *  @param {any} ed @param {any} [services] */
   function activeWith(ed, services) {
-    const w = newWorkspace(undefined, services)
+    const w = newWorkspace(services)
     const tab = w.openTab(ed.uuid)
     const mount = hostMount(ed.uuid)
     tab.attachMount(mount)
@@ -3779,7 +3790,7 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
 
   beforeEach(() => {
     services = fakeServices()
-    ws = newWorkspace({ socketFactory: (url) => new FakeSocket(url) }, services)
+    ws = newWorkspace(services)
     ajaxCalls = []
     fetchCalls = []
     prevHtmx = window.htmx

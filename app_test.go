@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	goruntime "runtime"
 	"slices"
 	"sort"
@@ -16,15 +17,14 @@ import (
 	"testing/synctest"
 	"time"
 
-	"sieve/requesthandlers"
 	"sieve/sieve"
 	"sieve/sieve/domain"
-	"sieve/sieve/protocol"
+	"sieve/sieve/editor"
+	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 	"sieve/store"
 	"sieve/store/filestore"
 
-	"github.com/gorilla/websocket"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -440,22 +440,17 @@ func TestBuildMenu_NewChatSitsUnderNewNote(t *testing.T) {
 
 // After a library switch, asked of the bound library as the page asks it, every holder of the open
 // library reaches the new one: the orchestrator's current provider, the bound editor, the route
-// table, the workspace broadcast's container frames and the notes watcher's changes. The old
-// provider refuses what would reach its library.
+// table, the events the page is told of a container and the library's disk, and the jobs snapshot
+// the page is told once it listens. The old provider refuses what would reach its library.
 func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 	dir := t.TempDir()
 	alpha, beta := filepath.Join(dir, "alpha-library"), filepath.Join(dir, "beta-library")
 	libraries := services.NewLibraryService(noRecents{}, nil)
-	jobs := services.NewJobTracker()
-	broadcast := requesthandlers.NewWorkspaceBroadcast(jobs, nil)
-	jobs.Notify = broadcast.PushJobs
-	wiring := &sieve.Wiring{Jobs: jobs, Events: broadcast, Ink: broadcast, Disk: broadcast, Themes: themes}
-	app := NewApp(broadcast, libraries)
+	app := NewApp(libraries)
+	told := hearEvents(t, app)
+	wiring := &sieve.Wiring{Jobs: services.NewJobTracker(app), Containers: app, Ink: app, Disk: app, Themes: themes}
 	app.orch = sieve.NewLifecycleOrchestrator(libraries, wiring, app.libraryOpened, app, alpha, "")
-	if err := app.mintWSToken(); err != nil {
-		t.Fatal(err)
-	}
-	api, err := newAPIHandler(app, broadcast)
+	api, err := newAPIHandler(app)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -499,31 +494,8 @@ func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 		t.Errorf("the route table answers %q over %p, want the new library's chip over %p", rec.Body.String(), api.mountedFor, current)
 	}
 
-	srv := httptest.NewServer(api)
-	t.Cleanup(srv.Close)
-	dialer := *websocket.DefaultDialer
-	dialer.Subprotocols = []string{protocol.WSSubprotocol, app.WSToken}
-	socket, _, err := dialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/ws/workspace", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { socket.Close() })
-	hears := func(want func(frame map[string]any) bool, what string) {
-		t.Helper()
-		_ = socket.SetReadDeadline(time.Now().Add(5 * time.Second))
-		for {
-			var frame map[string]any
-			if err := socket.ReadJSON(&frame); err != nil {
-				t.Fatalf("the workspace socket never heard %s: %v", what, err)
-			}
-			if want(frame) {
-				return
-			}
-		}
-	}
-
-	// The socket is joined to the broadcast after the handshake, and handed the jobs snapshot then.
-	hears(func(frame map[string]any) bool { return frame["type"] == protocol.TypeJobsChanged }, "the jobs snapshot")
+	app.Listening()
+	told.hears(t, "the jobs snapshot", func(e *application.CustomEvent) bool { return e.Name == jobsChangedEvent })
 
 	made, err := app.orch.Bound().Editor.NewContainer(domain.KindBuffer)
 	if err != nil {
@@ -532,9 +504,10 @@ func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 	if _, err := current.Containers.Load(made.UUID()); err != nil {
 		t.Errorf("what the bound editor made is not in the new library: %v", err)
 	}
-	hears(func(frame map[string]any) bool {
-		return frame["type"] == protocol.TypeContainerUpdated && frame["uuid"] == made.UUID()
-	}, "the new library's container")
+	told.hears(t, "the new library's container", func(e *application.CustomEvent) bool {
+		u, ok := e.Data.(editor.ContainerUpdated)
+		return e.Name == containerUpdatedEvent && ok && u.Container.UUID == made.UUID()
+	})
 
 	folder := filepath.Join(beta, "store", "a-folder")
 	if err := os.MkdirAll(folder, 0o755); err != nil {
@@ -543,14 +516,143 @@ func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(folder, ".meta"), []byte(`{"type":"folder"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	hears(func(frame map[string]any) bool {
-		return frame["type"] == protocol.TypeInvalidate && frame["topic"] == string(protocol.TopicFolders)
-	}, "the new library's folder made on disk")
+	told.hears(t, "the new library's folder made on disk", func(e *application.CustomEvent) bool {
+		return e.Name == invalidateEvent && e.Data == Invalidation{Topic: TopicFolders}
+	})
 
 	if _, err := old.Documents.New(domain.KindBuffer); !errors.Is(err, filestore.ErrClosed) {
 		t.Errorf("the old provider's documents: %v, want filestore.ErrClosed", err)
 	}
 	if _, err := old.State.UpdateSession(func(session *domain.Session) { session.SidebarWidth++ }); !errors.Is(err, filestore.ErrClosed) {
 		t.Errorf("the old provider's session: %v, want filestore.ErrClosed", err)
+	}
+}
+
+// toldEvents is every event of the page an App told, in the order told.
+type toldEvents chan *application.CustomEvent
+
+// Emit hears the event name carrying data, as the Wails application's event
+// manager is told it; it never cancels one.
+func (told toldEvents) Emit(name string, data ...any) bool {
+	e := &application.CustomEvent{Name: name}
+	if len(data) == 1 {
+		e.Data = data[0]
+	}
+	select {
+	case told <- e:
+	default:
+	}
+	return false
+}
+
+// hearEvents hears every event app tells the page from now on.
+func hearEvents(t *testing.T, app *App) toldEvents {
+	t.Helper()
+	told := make(toldEvents, 256)
+	app.page.Store(&pageEvents{emitter: told})
+	return told
+}
+
+// hears waits for an event want accepts, passing over any other, and fails the
+// test, naming what, when none comes within five seconds.
+func (told toldEvents) hears(t *testing.T, what string, want func(*application.CustomEvent) bool) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case e := <-told:
+			if want(e) {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("the page was never told %s", what)
+		}
+	}
+}
+
+// Each thing the App hears that the page must know is told as the event, and
+// with the data, the page's InvalidationService re-publishes.
+func TestApp_TellsThePageWhatItHears(t *testing.T) {
+	invalidated := func(topic Topic) toldEvent { return toldEvent{invalidateEvent, Invalidation{Topic: topic}} }
+	sessionUpdated := func(parts ...domain.SessionPart) toldEvent {
+		return toldEvent{sessionUpdatedEvent, SessionUpdated{Parts: append([]domain.SessionPart{}, parts...)}}
+	}
+	for _, c := range []struct {
+		name  string
+		hear  func(a *App)
+		wants []toldEvent
+	}{
+		{"a session write that changed nothing names no part, never none at all",
+			func(a *App) { a.SessionChanged(domain.Session{}, domain.Session{}) },
+			[]toldEvent{sessionUpdated()}},
+		{"a session write names the parts it changed",
+			func(a *App) { a.SessionChanged(domain.Session{}, domain.Session{ShowSidebar: true}) },
+			[]toldEvent{sessionUpdated(domain.SessionPanels)}},
+		{"the prompts panel shown is the prompts topic as well",
+			func(a *App) { a.SessionChanged(domain.Session{}, domain.Session{ShowPrompts: true}) },
+			[]toldEvent{sessionUpdated(domain.SessionPanels), invalidated(TopicPrompts)}},
+		{"the settings written", func(a *App) { a.SettingsChanged(domain.Settings{}, domain.Settings{}) },
+			[]toldEvent{invalidated(TopicSettings)}},
+		{"the prompts written", func(a *App) { a.PromptsChanged() }, []toldEvent{invalidated(TopicPrompts)}},
+		{"the ink link changed", func(a *App) { a.InkChanged() }, []toldEvent{invalidated(TopicInk)}},
+		{"a folder changed through a request", func(a *App) { a.FoldersChanged() }, []toldEvent{invalidated(TopicFolders)}},
+		{"an asset changed through a request", func(a *App) { a.AssetsChanged() }, []toldEvent{invalidated(TopicAssets)}},
+		{"the disk's folders and assets, each topic once, and no container's write",
+			func(a *App) {
+				a.LibraryChanged([]store.Change{
+					{Part: store.ChangedFolder}, {UUID: "c1", Part: store.ChangedAsset},
+					{Part: store.ChangedFolder}, {UUID: "c1", Part: store.ChangedContent},
+				})
+			},
+			[]toldEvent{invalidated(TopicFolders), invalidated(TopicAssets)}},
+		{"a container gone",
+			func(a *App) { a.ContainerDeleted("c1", domain.KindNote) },
+			[]toldEvent{{containerDeletedEvent, editor.ContainerDeleted{UUID: "c1", Kind: domain.KindNote}}}},
+		{"the jobs",
+			func(a *App) { a.JobsChanged(services.JobsSnapshot{}) },
+			[]toldEvent{{jobsChangedEvent, services.JobsSnapshot{}}}},
+		{"the page listening before a library is open is told nothing",
+			func(a *App) { a.Listening() }, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			app := NewApp(nil)
+			app.orch = stubOrchestrator{}
+			told := hearEvents(t, app)
+			c.hear(app)
+			if got := told.drain(); !reflect.DeepEqual(got, c.wants) {
+				t.Errorf("told %+v, want %+v", got, c.wants)
+			}
+		})
+	}
+}
+
+// A page is asked to draw only once the window that holds it exists.
+func TestApp_PageDrawRequested_RefusesBeforeTheWindowOpens(t *testing.T) {
+	app := NewApp(nil)
+	told := hearEvents(t, app)
+	if err := app.PageDrawRequested(notebook.PageDrawRequest{Request: "r1"}); !errors.Is(err, notebook.ErrNoDrawer) {
+		t.Errorf("PageDrawRequested: %v, want notebook.ErrNoDrawer", err)
+	}
+	if got := told.drain(); got != nil {
+		t.Errorf("told %+v before a window opened", got)
+	}
+}
+
+// toldEvent is one event an App told: its name and its data.
+type toldEvent struct {
+	name string
+	data any
+}
+
+// drain is every event told and not yet heard, in the order told; nil for none.
+func (told toldEvents) drain() []toldEvent {
+	var out []toldEvent
+	for {
+		select {
+		case e := <-told:
+			out = append(out, toldEvent{e.Name, e.Data})
+		default:
+			return out
+		}
 	}
 }

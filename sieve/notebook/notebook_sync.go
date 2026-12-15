@@ -17,7 +17,7 @@ import (
 )
 
 // Invalidator is told what changed that the views of notebooks show and no notebook's write says:
-// a write to a notebook is told through services.ContainerEvents.
+// a write to a notebook is told to the service's lifecycle listeners.
 type Invalidator interface {
 	// InkChanged is what Settings → Ink or the sidebar's Notebooks and Diary items show having
 	// changed apart from a notebook's write: what a tablet offers, a sync's progress or the Live

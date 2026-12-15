@@ -7,13 +7,25 @@ import (
 	"sieve/sieve/domain"
 )
 
+// JobsSnapshot is every job the page can see, in insertion order. Neither list
+// is ever nil.
+type JobsSnapshot struct {
+	// Active is the jobs a worker is running now.
+	Active []domain.JobInfo `json:"active"`
+	// Queued is the jobs waiting for a worker.
+	Queued []domain.JobInfo `json:"queued"`
+}
+
+// JobEvents hears the whole snapshot of a JobTracker's jobs after every
+// transition of them.
+type JobEvents interface {
+	JobsChanged(s JobsSnapshot)
+}
+
 // JobTracker is a thread-safe registry of in-flight AI jobs.
 type JobTracker struct {
-	// Notify is called after every transition. It is a bare notification rather
-	// than a payload because the frame this becomes is a protocol/ type, and
-	// protocol/ sits ABOVE this package in the import DAG: the tracker keeps the
-	// state, and whoever wires it reads Active()/Queued() to compose the push.
-	Notify func()
+	// events hears every transition; nil hears nothing.
+	events JobEvents
 
 	mu    sync.RWMutex
 	jobs  map[string]domain.JobInfo
@@ -24,7 +36,7 @@ type JobTracker struct {
 	now           func() time.Time
 	// afterFunc calls f once d has passed.
 	afterFunc func(d time.Duration, f func())
-	// notified is when Notify was last called; trailing is a notification scheduled for an Update
+	// notified is when events was last told; trailing is a notification scheduled for an Update
 	// that came too soon after it.
 	notified time.Time
 	trailing bool
@@ -33,9 +45,12 @@ type JobTracker struct {
 // ProgressEvery is the least time between two notifications an Update causes.
 const ProgressEvery = 250 * time.Millisecond
 
-func NewJobTracker() *JobTracker {
+// NewJobTracker is a tracker of no jobs whose events hear every transition; nil
+// hears nothing.
+func NewJobTracker(events JobEvents) *JobTracker {
 	return &JobTracker{
-		jobs: make(map[string]domain.JobInfo), progressEvery: ProgressEvery, now: time.Now,
+		events: events,
+		jobs:   make(map[string]domain.JobInfo), progressEvery: ProgressEvery, now: time.Now,
 		afterFunc: func(d time.Duration, f func()) { time.AfterFunc(d, f) },
 	}
 }
@@ -161,7 +176,12 @@ func (t *JobTracker) notifyChanged() {
 }
 
 func (t *JobTracker) notify() {
-	if t.Notify != nil {
-		t.Notify()
+	if t.events != nil {
+		t.events.JobsChanged(t.Snapshot())
 	}
+}
+
+// Snapshot is every job now.
+func (t *JobTracker) Snapshot() JobsSnapshot {
+	return JobsSnapshot{Active: t.Active(), Queued: t.Queued()}
 }

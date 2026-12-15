@@ -8,7 +8,15 @@ export {
     ExportStroke,
     InkChange,
     InkEvent,
+    InkExportDevice,
+    InkExportNote,
+    InkExportPage,
+    InkExportPoint,
+    InkExportStroke,
+    InkExportTemplate,
     InkLiveRecord,
     InkPageAnswer,
-    Opening
+    InkPageExport,
+    Opening,
+    PageDrawRequest
 } from "./models.js";

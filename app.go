@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
@@ -20,11 +18,11 @@ import (
 	"sieve/logger"
 	"sieve/requesthandlers"
 	"sieve/sieve"
+	"sieve/sieve/ai"
 	"sieve/sieve/bound"
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
 	"sieve/sieve/notebook"
-	"sieve/sieve/protocol"
 	"sieve/sieve/services"
 	"sieve/store"
 
@@ -58,6 +56,24 @@ const (
 	// commandResultEvent is a step of a slash command after the one its call
 	// returned, carrying the editor.CommandResult.
 	commandResultEvent = "editor:command-result"
+	// containerUpdatedEvent is what a stored container is now, carrying the
+	// editor.ContainerUpdated.
+	containerUpdatedEvent = "container:updated"
+	// containerDeletedEvent is a container gone, carrying the
+	// editor.ContainerDeleted.
+	containerDeletedEvent = "container:deleted"
+	// sessionUpdatedEvent is a write of the session, carrying the
+	// SessionUpdated.
+	sessionUpdatedEvent = "session:updated"
+	// jobsChangedEvent is the whole job snapshot after a transition, carrying
+	// the services.JobsSnapshot.
+	jobsChangedEvent = "jobs:changed"
+	// invalidateEvent is a subject the views show gone stale, carrying the
+	// Invalidation.
+	invalidateEvent = "workspace:invalidate"
+	// drawPageEvent is a page of a note asked of the page to draw, carrying the
+	// notebook.PageDrawRequest.
+	drawPageEvent = "notebook:draw-page"
 )
 
 func init() {
@@ -68,7 +84,145 @@ func init() {
 	application.RegisterEvent[editor.Marks](marksEvent)
 	application.RegisterEvent[notebook.InkEvent](inkEvent)
 	application.RegisterEvent[editor.CommandResult](commandResultEvent)
+	application.RegisterEvent[editor.ContainerUpdated](containerUpdatedEvent)
+	application.RegisterEvent[editor.ContainerDeleted](containerDeletedEvent)
+	application.RegisterEvent[SessionUpdated](sessionUpdatedEvent)
+	application.RegisterEvent[services.JobsSnapshot](jobsChangedEvent)
+	application.RegisterEvent[Invalidation](invalidateEvent)
+	application.RegisterEvent[notebook.PageDrawRequest](drawPageEvent)
 }
+
+// The events the App tells the page for the services that raise them.
+var (
+	_ editor.ContainerEvents     = (*App)(nil)
+	_ notebook.Invalidator       = (*App)(nil)
+	_ notebook.PageDrawEvents    = (*App)(nil)
+	_ services.StateEvents       = (*App)(nil)
+	_ services.JobEvents         = (*App)(nil)
+	_ ai.PromptEvents            = (*App)(nil)
+	_ sieve.DiskListener         = (*App)(nil)
+	_ requesthandlers.ViewEvents = (*App)(nil)
+)
+
+// Topic is a subject an Invalidation names stale: what the views show that no
+// container's update says. A view showing it refetches when told.
+type Topic string
+
+const (
+	// TopicPrompts is the prompt library changed, or the prompts panel shown or
+	// hidden.
+	TopicPrompts Topic = "prompts"
+	// TopicSettings is the settings written.
+	TopicSettings Topic = "settings"
+	// TopicLibrary is the open library changed.
+	TopicLibrary Topic = "library"
+	// TopicFolders is a folder of the Library made, renamed or deleted.
+	TopicFolders Topic = "folders"
+	// TopicAssets is a file a container keeps beside it added, changed or
+	// deleted.
+	TopicAssets Topic = "assets"
+	// TopicInk is the ink link, its session's numbers, what a tablet offers, a
+	// sync's progress or the Live view changed.
+	TopicInk Topic = "ink"
+)
+
+// Invalidation is Topic gone stale. It carries none of what the views show:
+// they refetch it.
+type Invalidation struct {
+	Topic Topic `json:"topic"`
+}
+
+// SessionUpdated is a write of the session, and the parts of it the write
+// changed (domain.Session.Changes); Parts is empty, never nil, for a write that
+// changed none. It carries none of the session: a view refetches when Parts
+// names a part it shows.
+type SessionUpdated struct {
+	Parts []domain.SessionPart `json:"parts"`
+}
+
+// ContainerUpdated tells the page u (containerUpdatedEvent).
+func (a *App) ContainerUpdated(u editor.ContainerUpdated) { a.emit(containerUpdatedEvent, u) }
+
+// ContainerDeleted tells the page container uuid, of kind, gone
+// (containerDeletedEvent).
+func (a *App) ContainerDeleted(uuid string, kind domain.ContainerKind) {
+	a.emit(containerDeletedEvent, editor.ContainerDeleted{UUID: uuid, Kind: kind})
+}
+
+// JobsChanged tells the page s (jobsChangedEvent).
+func (a *App) JobsChanged(s services.JobsSnapshot) { a.emit(jobsChangedEvent, s) }
+
+// SessionChanged tells the page the parts of the session a write changed
+// (sessionUpdatedEvent), and the prompts topic when it showed or hid the prompts
+// panel, so the panel refetches what it shows.
+func (a *App) SessionChanged(before, after domain.Session) {
+	parts := before.Changes(after)
+	if parts == nil {
+		parts = []domain.SessionPart{}
+	}
+	a.emit(sessionUpdatedEvent, SessionUpdated{Parts: parts})
+	if before.ShowPrompts != after.ShowPrompts {
+		a.invalidate(TopicPrompts)
+	}
+}
+
+// SettingsChanged tells the page the settings topic.
+func (a *App) SettingsChanged(_, _ domain.Settings) { a.invalidate(TopicSettings) }
+
+// PromptsChanged tells the page the prompts topic.
+func (a *App) PromptsChanged() { a.invalidate(TopicPrompts) }
+
+// InkChanged tells the page the ink topic.
+func (a *App) InkChanged() { a.invalidate(TopicInk) }
+
+// FoldersChanged tells the page the folders topic.
+func (a *App) FoldersChanged() { a.invalidate(TopicFolders) }
+
+// AssetsChanged tells the page the assets topic.
+func (a *App) AssetsChanged() { a.invalidate(TopicAssets) }
+
+// LibraryChanged tells the page what of changes, read off the disk by the
+// store, is no container's write: a folder changed is the folders topic, a
+// container's assets changed the assets topic, each told once.
+func (a *App) LibraryChanged(changes []store.Change) {
+	topics := map[store.ChangedPart]Topic{store.ChangedFolder: TopicFolders, store.ChangedAsset: TopicAssets}
+	told := map[Topic]bool{}
+	for _, change := range changes {
+		if topic, ok := topics[change.Part]; ok && !told[topic] {
+			told[topic] = true
+			a.invalidate(topic)
+		}
+	}
+}
+
+// PageDrawRequested tells the page r (drawPageEvent). Before the main window
+// exists there is no page to ask, which wraps notebook.ErrNoDrawer.
+func (a *App) PageDrawRequested(r notebook.PageDrawRequest) error {
+	if a.window.Load() == nil {
+		return fmt.Errorf("%w: no window is open", notebook.ErrNoDrawer)
+	}
+	a.emit(drawPageEvent, r)
+	return nil
+}
+
+// Listening tells the page, which has only now begun to listen, what it would
+// have missed and cannot ask for: the job snapshot, and an update of every open
+// container a save is owed. Before a library is open there is neither.
+func (a *App) Listening() {
+	current := a.orch.Current()
+	if current == nil {
+		return
+	}
+	if current.Jobs != nil {
+		a.JobsChanged(current.Jobs.Snapshot())
+	}
+	if current.Editor != nil {
+		current.Editor.TellEdited()
+	}
+}
+
+// invalidate tells the page topic (invalidateEvent).
+func (a *App) invalidate(topic Topic) { a.emit(invalidateEvent, Invalidation{Topic: topic}) }
 
 // BlockChanged tells the page e (blockChangedEvent).
 func (a *App) BlockChanged(e editor.BlockChanged) { a.emit(blockChangedEvent, e) }
@@ -82,11 +236,19 @@ func (a *App) Ink(e notebook.InkEvent) { a.emit(inkEvent, e) }
 // CommandResult tells the page r (commandResultEvent).
 func (a *App) CommandResult(r editor.CommandResult) { a.emit(commandResultEvent, r) }
 
+// pageEvents is where events for the page are told: what the Wails
+// application's event manager is to the App.
+type pageEvents struct {
+	emitter interface {
+		Emit(name string, data ...any) bool
+	}
+}
+
 // emit tells the page the event name carrying data; before the application
-// is built it tells nothing.
+// is attached it tells nothing.
 func (a *App) emit(name string, data any) {
-	if app := a.app.Load(); app != nil {
-		app.Event.Emit(name, data)
+	if page := a.page.Load(); page != nil {
+		page.emitter.Emit(name, data)
 	}
 }
 
@@ -151,6 +313,9 @@ type App struct {
 	app           atomic.Pointer[application.App]
 	window        atomic.Pointer[application.WebviewWindow]
 	windowOptions application.WebviewWindowOptions
+	// page is where the App's events for the page are told: the Wails
+	// application's event manager once attach has run, and nothing before.
+	page atomic.Pointer[pageEvents]
 	// menu is the application menu buildMenu made; recentMenu is its
 	// File › Open Recent submenu, which refreshRecent rebuilds in place.
 	menu       *application.Menu
@@ -163,52 +328,27 @@ type App struct {
 
 	// orch is what opens, switches and closes the library; main sets it before
 	// the application runs.
-	orch      sieve.LifecycleOrchestrator
-	library   services.LibraryService // the recents File › Open Recent lists
-	broadcast *requesthandlers.WorkspaceBroadcast
-	exit      *appExit // how Quit leaves the process; NewApp sets it
+	orch    sieve.LifecycleOrchestrator
+	library services.LibraryService // the recents File › Open Recent lists
+	exit    *appExit                // how Quit leaves the process; NewApp sets it
 
 	// started is closed when the first startup has returned, whatever it
 	// decided. See awaitStartup.
 	started     chan struct{}
 	startedOnce sync.Once
-
-	DevServerPort int
-	// WSToken authenticates an upgrade on either WebSocket wire (#83). It is
-	// minted per run, handed to the page in the app shell, and presented back as
-	// the second Sec-WebSocket-Protocol entry. In production it never transits
-	// TCP: the shell is served by Wails' in-process asset server, and the
-	// loopback bridge 404s `/`.
-	WSToken string
 }
 
-// mintWSToken gives this run the secret its two WebSocket wires are guarded by.
-// It must be called before the loopback listener binds — that listener is the
-// wires' only transport and any local process can reach it, so a wire that
-// starts serving before the token exists refuses every upgrade including the
-// app's own.
-func (a *App) mintWSToken() error {
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return fmt.Errorf("mint websocket token: %w", err)
-	}
-	a.WSToken = hex.EncodeToString(buf)
-	return nil
-}
-
-// NewApp builds the Wails app backend, which tells broadcast of each library
-// opened and lists library's recents. broadcast must be non-nil.
-func NewApp(broadcast *requesthandlers.WorkspaceBroadcast, library services.LibraryService) *App {
+// NewApp builds the Wails app backend, which lists library's recents.
+func NewApp(library services.LibraryService) *App {
 	hostname, _ := os.Hostname()
 	if hostname == "" {
 		hostname = "localhost"
 	}
 
 	a := &App{
-		hostname:  hostname,
-		broadcast: broadcast,
-		library:   library,
-		started:   make(chan struct{}),
+		hostname: hostname,
+		library:  library,
+		started:  make(chan struct{}),
 	}
 	a.exit = &appExit{
 		settle: a.settle,
@@ -268,6 +408,7 @@ func (a *App) promptsDir() string {
 // application has started. It must be called before the application runs.
 func (a *App) attach(app *application.App, window application.WebviewWindowOptions) {
 	a.app.Store(app)
+	a.page.Store(&pageEvents{emitter: app.Event})
 	a.windowOptions = window
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) { a.start() })
 }
@@ -322,13 +463,11 @@ func (a *App) secondInstanceLaunched(application.SecondInstanceData) {
 	window.Focus()
 }
 
-// libraryOpened follows the library the orchestrator made current: the
-// workspace's container frames read it, the page is told the library changed,
-// the main window takes the geometry its session saved, and File › Open Recent
-// lists the recents as they now are.
+// libraryOpened follows the library the orchestrator made current: the page is
+// told the library changed, the main window takes the geometry its session
+// saved, and File › Open Recent lists the recents as they now are.
 func (a *App) libraryOpened(current *sieve.ServiceProvider) {
-	a.broadcast.SetContainers(current)
-	a.broadcast.Invalidate(protocol.TopicLibrary)
+	a.invalidate(TopicLibrary)
 	a.restoreWindow(current.State.LoadSession().Window)
 	if a.hasStarted() {
 		a.refreshRecent()

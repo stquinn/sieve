@@ -1,10 +1,12 @@
 // @ts-check
 // status-bar.test.js — the save state the bar and the Meta panel's dot show.
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { StatusBar } from '../src/static/shell/status-bar.js'
 import { SaveStates } from '../src/static/shell/save-states.js'
 import { InvalidationService } from '../src/static/shell/invalidation-service.js'
-import { ContainerChange } from '../src/static/generated/protocol.js'
+import { ContainerChange } from '../src/static/shell/service-context.js'
+
+vi.mock('@wailsio/runtime', async () => (await import('./helpers/service-rig.js')).fakeWailsRuntime())
 
 /** The Meta panel as the server renders it: its dot always clean. */
 const PANEL = '<span id="meta-dirty-dot" class="bg-tn-green"></span>'
@@ -29,7 +31,7 @@ describe('StatusBar save state', () => {
     const ws = { get activeTab() { return active }, onActiveTabChanged: () => {} }
     // A target of its own: `document` outlives a test, and so would a listener on it.
     const wire = new EventTarget()
-    tell = (uuid, edited, change = ContainerChange.STATE) =>
+    tell = (uuid, edited, change = ContainerChange.ChangeState) =>
       wire.dispatchEvent(new CustomEvent('sieve:container-updated', { detail: { uuid, kind: 'note', name: '', change, edited } }))
     resync = () => wire.dispatchEvent(new CustomEvent(InvalidationService.CONTAINERS_RESYNC))
     new StatusBar(/** @type {any} */ (ws), new SaveStates(wire))
@@ -71,12 +73,12 @@ describe('StatusBar save state', () => {
   })
 
   it('shows what the last frame said, whatever the frame was sent for', () => {
-    tell('note-1', true, ContainerChange.CONTENT)
+    tell('note-1', true, ContainerChange.ChangeContent)
     expect(shown()).toEqual({ dot: 'unsaved', bar: 'unsaved' })
     // A rename while edited says edited still; a rename after the save says saved.
-    tell('note-1', true, ContainerChange.META)
+    tell('note-1', true, ContainerChange.ChangeMeta)
     expect(shown()).toEqual({ dot: 'unsaved', bar: 'unsaved' })
-    tell('note-1', false, ContainerChange.META)
+    tell('note-1', false, ContainerChange.ChangeMeta)
     expect(shown()).toEqual({ dot: 'saved', bar: 'saved' })
   })
 
@@ -93,7 +95,7 @@ describe('StatusBar save state', () => {
     tell('note-1', true)
     resync()
     expect(shown().bar).toBe('')
-    tell('note-1', true, ContainerChange.CONTENT)
+    tell('note-1', true, ContainerChange.ChangeContent)
     expect(shown()).toEqual({ dot: 'unsaved', bar: 'unsaved' })
   })
 })

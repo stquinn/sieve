@@ -12,7 +12,7 @@ import (
 	"sieve/sieve/services"
 )
 
-// jobRecorder is a JobTracker whose every notification is written down as the jobs then stand,
+// jobRecorder is a JobTracker's events: every snapshot it is told is written down as the jobs then stand,
 // one line per job: its state, label, container and progress.
 type jobRecorder struct {
 	tracker *services.JobTracker
@@ -22,17 +22,19 @@ type jobRecorder struct {
 }
 
 func newJobRecorder() *jobRecorder {
-	r := &jobRecorder{tracker: services.NewJobTracker()}
-	r.tracker.Notify = func() {
-		var lines []string
-		for _, j := range append(r.tracker.Active(), r.tracker.Queued()...) {
-			lines = append(lines, r.line(j))
-		}
-		r.mu.Lock()
-		r.shown = append(r.shown, lines)
-		r.mu.Unlock()
-	}
+	r := &jobRecorder{}
+	r.tracker = services.NewJobTracker(r)
 	return r
+}
+
+func (r *jobRecorder) JobsChanged(snapshot services.JobsSnapshot) {
+	var lines []string
+	for _, j := range append(snapshot.Active, snapshot.Queued...) {
+		lines = append(lines, r.line(j))
+	}
+	r.mu.Lock()
+	r.shown = append(r.shown, lines)
+	r.mu.Unlock()
 }
 
 func (r *jobRecorder) line(j domain.JobInfo) string {

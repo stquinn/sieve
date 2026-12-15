@@ -14,7 +14,7 @@ import (
 func newEngineEditor(t *testing.T) *editorService {
 	t.Helper()
 	es, _ := newTestEditorServiceWithProseBlock(t)
-	es.SetEngine(newTestEngine(t, map[string]int{"ai": 2}, 2, services.NewJobTracker()))
+	es.SetEngine(newTestEngine(t, map[string]int{"ai": 2}, 2, services.NewJobTracker(nil)))
 	return es
 }
 

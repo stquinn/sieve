@@ -3,82 +3,10 @@
 // Change the Go declaration and run `go generate ./sieve/protocol`.
 //
 // Every value here is one half of a contract whose other half is Go. Spelling a
-// frame word as a literal anywhere else re-declares that contract, and a
-// re-declaration that drifts fails silently: the frame is simply never handled.
+// word as a literal anywhere else re-declares that contract, and a
+// re-declaration that drifts fails silently: the word is simply never handled.
 
-/**
- * WSSubprotocol is the subprotocol a dial on the wire negotiates, and the
- * server selects it on every accepted upgrade.
- *
- * It is half of a credential, not decoration. The wire rides the loopback
- * listener — WebKitGTK cannot carry an upgrade over the app's custom scheme —
- * and any local process can reach that listener, so an upgrade must prove it
- * comes from the shell this run served. The browser WebSocket API cannot set a
- * request header, so the proof rides the one list it can send: a client offers
- * this word FIRST and the run's token SECOND. The server answers with this word
- * alone, so the token appears in no response header.
- * @type {string}
- */
-export const WS_SUBPROTOCOL = 'sieve.v1'
-
-/** Frame type words the workspace channel (`/api/ws/workspace`) carries. */
-export const WorkspaceFrame = Object.freeze({
-  // client → server
-  PING: 'ping',
-  // server → client
-  CONTAINER_DELETED: 'container-deleted',
-  CONTAINER_UPDATED: 'container-updated',
-  ERROR: 'error',
-  INK_DRAW_PAGE: 'ink-draw-page',
-  INVALIDATE: 'invalidate',
-  JOBS_CHANGED: 'jobs-changed',
-  PONG: 'pong',
-  SESSION_UPDATED: 'session-updated',
-})
-/** @typedef {typeof WorkspaceFrame[keyof typeof WorkspaceFrame]} WorkspaceFrameWord */
-
-/** Subjects an `invalidate` frame names. A reconnecting client resyncs all of them. */
-export const Topic = Object.freeze({
-  // the prompt library changed, or the prompts panel was shown or hidden
-  PROMPTS: 'prompts',
-  // the settings were written
-  SETTINGS: 'settings',
-  // the open library changed
-  LIBRARY: 'library',
-  // a folder of the Library was made, renamed or deleted
-  FOLDERS: 'folders',
-  // a file a container keeps beside it was added, changed or deleted
-  ASSETS: 'assets',
-  // the ink link, its session's numbers, what a tablet offers, a sync's progress or the Live view changed
-  INK: 'ink',
-})
-/** @typedef {typeof Topic[keyof typeof Topic]} TopicName */
-
-/** Every topic, for the blanket resync a client runs when its workspace socket reconnects. */
-export const AllTopics = Object.freeze(Object.values(Topic))
-
-/** What a `container-updated` frame says changed about its container. A listener filters on it; the container's state is read from the frame. */
-export const ContainerChange = Object.freeze({
-  CONTENT: 'content',
-  STATE: 'state',
-  META: 'meta',
-  LOCATION: 'location',
-})
-/** @typedef {typeof ContainerChange[keyof typeof ContainerChange]} ContainerChangeWord */
-
-/** What a `session-updated` frame says changed about the session. A listener filters on the parts its view shows. */
-export const SessionPart = Object.freeze({
-  TABS: 'tabs',
-  PANELS: 'panels',
-  LAYOUT: 'layout',
-  VIEW: 'view',
-})
-/** @typedef {typeof SessionPart[keyof typeof SessionPart]} SessionPartWord */
-
-/** Every session part, for the blanket resync a client runs when its workspace socket reconnects. */
-export const AllSessionParts = Object.freeze(Object.values(SessionPart))
-
-/** Text-service producers. The bound `SetWorkspaceFeature` switches one; a `text-marks` push carries the one that found them. */
+/** Text-service producers. The bound `SetWorkspaceFeature` switches one; a marks event carries the one that found them. */
 export const Feature = Object.freeze({
   SPELL_CHECK: 'spell-check',
   FIND: 'find',
@@ -95,7 +23,7 @@ export const Ability = Object.freeze({
 })
 /** @typedef {typeof Ability[keyof typeof Ability]} AbilityName */
 
-/** Command families — the namespace a `command` frame declares it is invoking within. */
+/** Command families — the namespace a command call declares it is invoking within. */
 export const CommandFamily = Object.freeze({
   AI: 'ai',
   UTIL: 'util',
@@ -104,8 +32,8 @@ export const CommandFamily = Object.freeze({
 
 /**
  * Every registered verb, under the family it is invoked within. Commands ride
- * the `command` frame as DATA — a new command is not a new frame type — so this
- * is the only place the browser half learns which verbs exist.
+ * a command call as DATA, so this is the only place the browser half learns
+ * which verbs exist.
  *
  * Keyed by the family's WIRE word, so `CommandWords[CommandFamily.AI]` reads.
  */

@@ -3,47 +3,16 @@
 // Change the Go declaration and run `go generate ./sieve/protocol`.
 //
 // Every value here is one half of a contract whose other half is Go. Spelling a
-// frame word as a literal anywhere else re-declares that contract, and a
-// re-declaration that drifts fails silently: the frame is simply never handled.
+// word as a literal anywhere else re-declares that contract, and a
+// re-declaration that drifts fails silently: the word is simply never handled.
 
-/**
- * @type {string}
- */
-export const WS_SUBPROTOCOL = 'fixture.v1'
-
-/** Frame type words the document channel (`/api/ws/document/{uuid}`) carries. */
-export const DocumentFrame = Object.freeze({
-  // client → server
-  OPEN: 'open',
-  PING: 'ping',
-  // server → client
-  OPENED: 'opened',
-})
-/** @typedef {typeof DocumentFrame[keyof typeof DocumentFrame]} DocumentFrameWord */
-
-/** Frame type words the workspace channel (`/api/ws/workspace`) carries. */
-export const WorkspaceFrame = Object.freeze({
-  // server → client
-  NOTICE: 'notice',
-})
-/** @typedef {typeof WorkspaceFrame[keyof typeof WorkspaceFrame]} WorkspaceFrameWord */
-
-/** Subjects an `invalidate` frame names. A reconnecting client resyncs all of them. */
-export const Topic = Object.freeze({
-  PROMPTS: 'prompts',
-})
-/** @typedef {typeof Topic[keyof typeof Topic]} TopicName */
-
-/** Every topic, for the blanket resync a client runs when its workspace socket reconnects. */
-export const AllTopics = Object.freeze(Object.values(Topic))
-
-/** Text-service producers. The bound `SetWorkspaceFeature` switches one; a `text-marks` push carries the one that found them. */
+/** Text-service producers. The bound `SetWorkspaceFeature` switches one; a marks event carries the one that found them. */
 export const Feature = Object.freeze({
   FIXTURE_CHECK: 'fixture-check',
 })
 /** @typedef {typeof Feature[keyof typeof Feature]} FeatureName */
 
-/** Command families — the namespace a `command` frame declares it is invoking within. */
+/** Command families — the namespace a command call declares it is invoking within. */
 export const CommandFamily = Object.freeze({
   FIXTURE: 'fixture',
   OTHER: 'other',
@@ -52,8 +21,8 @@ export const CommandFamily = Object.freeze({
 
 /**
  * Every registered verb, under the family it is invoked within. Commands ride
- * the `command` frame as DATA — a new command is not a new frame type — so this
- * is the only place the browser half learns which verbs exist.
+ * a command call as DATA, so this is the only place the browser half learns
+ * which verbs exist.
  *
  * Keyed by the family's WIRE word, so `CommandWords[CommandFamily.AI]` reads.
  */

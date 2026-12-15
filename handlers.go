@@ -20,11 +20,10 @@ import (
 // after the library changes, it mounts the route table again over the new
 // provider. It stays in package main because handleIndex reads the App.
 type apiHandler struct {
-	app       *App
-	broadcast *requesthandlers.WorkspaceBroadcast
-	tmpl      *template.Template
-	index     *template.Template
-	static    http.Handler
+	app    *App
+	tmpl   *template.Template
+	index  *template.Template
+	static http.Handler
 
 	mu sync.Mutex
 	// routes is the route table mounted over mountedFor.
@@ -35,7 +34,7 @@ type apiHandler struct {
 	noLibrary *sieve.ServiceProvider
 }
 
-func newAPIHandler(app *App, broadcast *requesthandlers.WorkspaceBroadcast) (*apiHandler, error) {
+func newAPIHandler(app *App) (*apiHandler, error) {
 	tmpl, err := requesthandlers.NewTemplates(uiTemplates)
 	if err != nil {
 		return nil, err
@@ -58,7 +57,6 @@ func newAPIHandler(app *App, broadcast *requesthandlers.WorkspaceBroadcast) (*ap
 
 	h := &apiHandler{
 		app:       app,
-		broadcast: broadcast,
 		tmpl:      tmpl,
 		index:     index,
 		static:    http.FileServer(http.FS(staticFS)),
@@ -83,11 +81,10 @@ func (h *apiHandler) routesFor(sp *sieve.ServiceProvider) *chi.Mux {
 	requesthandlers.Registry{
 		ServiceProvider: sp,
 		Tmpl:            h.tmpl,
-		Broadcast:       h.broadcast,
+		Views:           h.app,
 		Version:         version,
 		Credits:         thirdPartyLicenses,
 		Themes:          themes,
-		WSToken:         h.app.WSToken,
 		MCP:             mcpRoute{sp: sp},
 		Static:          http.StripPrefix("/ui/static", h.static),
 		Index:           http.HandlerFunc(h.handleIndex),
@@ -183,12 +180,7 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 		// persisted global, so the page has to be told it at boot — the wire only
 		// carries a CHANGE.
 		SpellcheckEnabled bool
-		DevServerPort     int
-		// WSToken is this run's WebSocket upgrade credential (#83). The shell is
-		// where the page learns it, because the shell is the one thing only the app
-		// is served — a local process that dials the wires cannot ask for it.
-		WSToken  string
-		Commands template.JS
+		Commands          template.JS
 	}{
 		StoreRoot:          storeRoot,
 		StartError:         startError,
@@ -205,8 +197,6 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 		CLITimeoutLong:     settings.CLITimeoutLong,
 		MaxAttachmentBytes: settings.MaxAttachmentBytes,
 		SpellcheckEnabled:  current != nil && settings.SpellcheckEnabled(),
-		DevServerPort:      h.app.DevServerPort,
-		WSToken:            h.app.WSToken,
 		Commands:           template.JS(commandsJSON),
 	}
 

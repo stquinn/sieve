@@ -23,12 +23,11 @@ import { LiveInkLens } from '../lens/ink/live-ink-lens.js'
 import { ChatLens } from '../lens/chat/chat-lens.js'
 import { SurfaceIntent } from '../lens/abstract-surface.js'
 import { SpellControl } from './spell-control.js'
-import { WorkspaceService } from './workspace-service.js'
 import { CommandService } from './command-service.js'
 import { MentionService } from './mention-service.js'
 import { DraftPaste } from './draft-paste.js'
 import { InvalidationService } from './invalidation-service.js'
-import { ContainerChange, SessionPart } from '../generated/protocol.js'
+import { ContainerChange, SessionPart } from './service-context.js'
 import { InkPageDrawer } from './ink-page-drawer.js'
 import { CommandBadges } from './command-badges.js'
 import { AskPanel } from './ask-panel.js'
@@ -122,10 +121,6 @@ export class SieveWorkspace {
    *  data plane: a lens sees only the provider a MountBinding wraps around it. */
   #feed
 
-  /** @type {WorkspaceService} the workspace command plane's transport, shared by
-   *  every tenant. */
-  #workspaceService
-
   /** @type {CommandService} the workspace command plane's slash-command tenant. */
   #commandService
 
@@ -142,11 +137,10 @@ export class SieveWorkspace {
    *  a wire tenant at all — every formatter it holds runs in the browser. */
   #codeFormattingService
 
-  /** @type {InvalidationService} the plane's push tenant, held only so it stays
-   *  alive: it claims its frames and republishes them as DOM events. */
+  /** @type {InvalidationService} what re-publishes what every view is told as DOM events */
   #invalidationService
 
-  /** @type {InkPageDrawer} the plane's tenant that draws a note's page when the server asks. */
+  /** @type {InkPageDrawer} what draws a note's page when the app asks; held so it stays alive */
   #inkPageDrawer
 
   /** @type {SpellControl} the workspace's spelling verbs, and the toggle's state. */
@@ -168,15 +162,12 @@ export class SieveWorkspace {
   #macroCatalog
 
   /**
-   * @param {{socketFactory?: (url: string, protocols?: string[]) => WebSocket}|undefined} serviceOptions
-   *   the workspace channel's test seam. EMPTY in prod.
    * @param {import('./service-context.js').ServiceContext} services the Go services hosting the page
    */
-  constructor(serviceOptions, services) {
+  constructor(services) {
     this.#services = services
     this.#feed = new ContainerModelFeed()
     this.#documentService = new DocumentService(services, this.#feed)
-    this.#workspaceService = new WorkspaceService({ socketFactory: serviceOptions?.socketFactory })
     this.#commandService = new CommandService(services, {
       commands: typeof window !== 'undefined' ? /** @type {any} */ (window).__sieveCommands || [] : [],
     })
@@ -184,11 +175,8 @@ export class SieveWorkspace {
     this.#inkConnections = new InkConnections(this.#documentService, this.#feed, this.#mentionService)
     this.#draftPaste = new DraftPaste(services.editor)
     this.#codeFormattingService = new CodeFormattingService([new PrettierFormatter()])
-    // Constructed with its siblings, and before anything can open the socket
-    // lazily: the server pushes the jobs snapshot the instant a socket connects,
-    // and a tenant registering later would have that first frame dropped.
-    this.#invalidationService = new InvalidationService(this.#workspaceService)
-    this.#inkPageDrawer = new InkPageDrawer(this.#workspaceService, services.notebooks)
+    this.#invalidationService = new InvalidationService(services.events, services.desktop)
+    this.#inkPageDrawer = new InkPageDrawer(services.events, services.notebooks)
     this.#spell = new SpellControl(services.editor,
       typeof window !== 'undefined' ? /** @type {any} */ (window).__sieveSpellcheckEnabled !== false : true)
     this.#macroCatalog = new MacroCatalog(this)
@@ -214,8 +202,6 @@ export class SieveWorkspace {
 
   /** @returns {import('./service-context.js').NotebooksBindings} the bound notebooks, for the page's scripts that are not modules */
   get notebooks() { return this.#services.notebooks }
-
-  get workspaceService() { return this.#workspaceService }
 
   get commandService() { return this.#commandService }
 
@@ -656,7 +642,7 @@ export class SieveWorkspace {
    * @param {Readonly<{uuid: string, change?: string}>} update
    */
   #reloadOnContentChange(update) {
-    if (update.change !== ContainerChange.CONTENT) return
+    if (update.change !== ContainerChange.ChangeContent) return
     const mount = this.getTab(update.uuid)?.mount
     if (!mount?.traits?.reloadOnContentChange) return
     mount.load().catch((err) => console.warn('[workspace] the container could not be loaded again', update.uuid, err))
@@ -902,7 +888,7 @@ export class SieveWorkspace {
   /**
    * Files container `uuid`, the active tab's when none is given, by `verb` once
    * the active editor's save has LANDED: filing reads what is on disk, and the
-   * verb rides the workspace wire, which is not ordered with the save's.
+   * verb's call is not ordered with the save's.
    * Nothing is filed when there is no container.
    * @param {'file'|'metadata'|'keep-and-file'} verb @param {string} [uuid]
    * @returns {Promise<void>}
@@ -944,10 +930,10 @@ export class SieveWorkspace {
   bootEditorLifecycle() {
     document.addEventListener('notes:changed', () => this.reloadShown())
 
-    // RECONCILIATION, not an operation: the server broadcasts that a container is
+    // RECONCILIATION, not an operation: the app tells that a container is
     // already gone, and everything this workspace still holds for it goes too.
     // Deleting a BACKGROUND note reaches no element the delete's own response
-    // swaps, which is why the news arrives on the workspace wire. A container that
+    // swaps, which is why the news arrives as the app's event. A container that
     // goes with no response at all (the Live view ending) leaves the active tab
     // to the next tab strip rendered.
     //
@@ -1246,7 +1232,7 @@ export class SieveWorkspace {
   /** @type {StatusBar|null} the status-bar child (stats/save/blockid slots) */
   #statusBar = null
 
-  /** @type {SaveStates} whether each container is edited, as the workspace wire last said */
+  /** @type {SaveStates} whether each container is edited, as the app last said */
   #saveStates = new SaveStates()
 
   /** @type {TabLabels} what each tab of the strip shows of its container */
@@ -1275,17 +1261,13 @@ export class SieveWorkspace {
   }
 
   /**
-   * Dials the workspace channel, the page's ONLY way to hear the server speak.
-   * It must be dialled EXPLICITLY at boot, because WorkspaceService.open() is
-   * otherwise reached only from send() — so a page where nobody runs a command
-   * would hear nothing at all, with no error to explain it.
-   *
-   * Called after every tenant is registered, because the server speaks first: the
-   * jobs snapshot is written the instant the socket connects, and a tenant
-   * registering after that would have it dropped as unclaimed.
+   * Tells every view what it may have missed before it listened
+   * (InvalidationService.resync). Called once, after the boots that install
+   * the views' DOM listeners.
+   * @returns {Promise<void>} never rejects
    */
-  bootPushChannel() {
-    this.#workspaceService.open()
+  bootEvents() {
+    return this.#invalidationService.resync()
   }
 
   /** @returns {CommandBadges|null} */
@@ -1322,8 +1304,8 @@ export class SieveWorkspace {
    * that says the .meta or the location of a container one of its tabs shows
    * changed. Whether a container is edited is marked in place (#markEdited).
    *
-   * TWO SIGNALS, ONE SUBJECT: the push (reaching every client) and the
-   * HX-Trigger response event (reaching only the client that made the request).
+   * TWO SIGNALS, ONE SUBJECT: the app's event (told whoever made the change) and
+   * the HX-Trigger response event (reaching only the request that made it).
    * Both are listened for because they answer different questions, and a
    * duplicate refetch is cheaper than a strip that lags its own click.
    */
@@ -1336,11 +1318,11 @@ export class SieveWorkspace {
     }
     const refresh = () => this.loadTabs()
     document.addEventListener('sieve:session-updated', (e) => {
-      if (/** @type {CustomEvent} */ (e).detail?.parts?.includes(SessionPart.TABS)) this.loadTabs()
+      if (/** @type {CustomEvent} */ (e).detail?.parts?.includes(SessionPart.SessionTabs)) this.loadTabs()
     })
     document.addEventListener('sieve:container-updated', (e) => {
       const detail = /** @type {CustomEvent} */ (e).detail
-      const shown = detail?.change === ContainerChange.META || detail?.change === ContainerChange.LOCATION
+      const shown = detail?.change === ContainerChange.ChangeMeta || detail?.change === ContainerChange.ChangeLocation
       if (shown && detail.uuid && this.getTab(detail.uuid)) this.loadTabs()
     })
     document.addEventListener('notes:changed', refresh)

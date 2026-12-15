@@ -115,7 +115,7 @@ func TestServiceProvider_TheReconcilesNeverRunAtTheSameTime(t *testing.T) {
 // provider of the library opened, every kind already registered in its registry, and leaves the
 // registry of the library closed as it was.
 func TestServiceProvider_EachLibraryReadsBlocksThroughARegistryOfItsOwn(t *testing.T) {
-	wiring := &Wiring{Jobs: services.NewJobTracker()}
+	wiring := &Wiring{Jobs: services.NewJobTracker(nil)}
 	first, second := newProvider(t, newLibrary(t, nil), wiring), newProvider(t, newLibrary(t, nil), wiring)
 	if first.Registry == second.Registry {
 		t.Fatal("two libraries' providers share one registry")
@@ -179,7 +179,7 @@ func TestServiceProvider_ANewProviderClosesAnEarlierRunsLiveTabs(t *testing.T) {
 		}
 	})
 
-	s := newProvider(t, dir, &Wiring{Jobs: services.NewJobTracker()})
+	s := newProvider(t, dir, &Wiring{Jobs: services.NewJobTracker(nil)})
 	tabs := s.State.LoadSession().Tabs
 	if len(tabs) != 2 || tabs[0].ID != "a-note" || tabs[1].ID != "code" {
 		t.Errorf("tabs %+v, want the Live tab gone and the rest kept", tabs)
@@ -195,7 +195,7 @@ func TestServiceProvider_ANewProviderClosesAnEarlierRunsLiveTabs(t *testing.T) {
 // document name) renames neither the container nor its tab. A chat is named now by the chats' namer,
 // which with no AI configured refuses in its own words.
 func TestServiceProvider_TheBoundEditorActsThroughTheServiceOfEachKind(t *testing.T) {
-	orch := NewLifecycleOrchestrator(testLibraries(), &Wiring{Jobs: services.NewJobTracker()}, func(*ServiceProvider) {}, nil, newLibrary(t, nil), "")
+	orch := NewLifecycleOrchestrator(testLibraries(), &Wiring{Jobs: services.NewJobTracker(nil)}, func(*ServiceProvider) {}, nil, newLibrary(t, nil), "")
 	bound := orch.Bound()
 	if err := orch.Start(); err != nil {
 		t.Fatal(err)
@@ -345,7 +345,7 @@ func (l *recordedLifecycle) Stop() { *l.told = append(*l.told, "stop "+l.name) }
 // from Start until Close.
 func TestServiceProvider_TellsWhatChangesOnTheLibrarysDisk(t *testing.T) {
 	heard := make(chan []store.Change, 8)
-	s := newProvider(t, newLibrary(t, nil), &Wiring{Jobs: services.NewJobTracker(), Disk: diskListener(heard)})
+	s := newProvider(t, newLibrary(t, nil), &Wiring{Jobs: services.NewJobTracker(nil), Disk: diskListener(heard)})
 	if err := s.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -692,7 +692,7 @@ func syncedSieve(t *testing.T) (*ServiceProvider, *transcribingCLI, *pngDrawer, 
 	})
 
 	drawer := &pngDrawer{}
-	s := newProvider(t, dir, &Wiring{Jobs: services.NewJobTracker(), Drawer: drawer})
+	s := newProvider(t, dir, &Wiring{Jobs: services.NewJobTracker(nil), Drawer: drawer})
 	transcriber := &transcribingCLI{}
 	s.AI.SetRunner(transcriber)
 	if err := s.Start(); err != nil {

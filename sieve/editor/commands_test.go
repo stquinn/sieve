@@ -43,7 +43,7 @@ func newCommandEditor(t *testing.T) (*editorService, *heardCommands, chan struct
 	ds, st := newTestDocumentService(t, reg)
 	es := newTestEditor(t, reg, ds, st, 0)
 	commands := command.NewRegistry()
-	commands.SetEngine(newTestEngine(t, map[string]int{command.Category: 1}, 1, services.NewJobTracker()))
+	commands.SetEngine(newTestEngine(t, map[string]int{command.Category: 1}, 1, services.NewJobTracker(nil)))
 	gate := make(chan struct{})
 	commands.Register(&gatedCommand{family: command.FamilyAI, gate: gate})
 	heard := &heardCommands{}

@@ -17,6 +17,16 @@ export const AppClosing = "app:closing";
 export const AppFilesDropped = "app:files-dropped";
 
 /**
+ * Name of the custom event "container:deleted".
+ */
+export const ContainerDeleted = "container:deleted";
+
+/**
+ * Name of the custom event "container:updated".
+ */
+export const ContainerUpdated = "container:updated";
+
+/**
  * Name of the custom event "editor:block-changed".
  */
 export const EditorBlockChanged = "editor:block-changed";
@@ -32,12 +42,32 @@ export const EditorCommandResult = "editor:command-result";
 export const EditorMarks = "editor:marks";
 
 /**
+ * Name of the custom event "jobs:changed".
+ */
+export const JobsChanged = "jobs:changed";
+
+/**
  * Name of the custom event "menu:command".
  */
 export const MenuCommand = "menu:command";
 
 /**
+ * Name of the custom event "notebook:draw-page".
+ */
+export const NotebookDrawPage = "notebook:draw-page";
+
+/**
  * Name of the custom event "notebook:ink".
  */
 export const NotebookInk = "notebook:ink";
+
+/**
+ * Name of the custom event "session:updated".
+ */
+export const SessionUpdated = "session:updated";
+
+/**
+ * Name of the custom event "workspace:invalidate".
+ */
+export const WorkspaceInvalidate = "workspace:invalidate";
 

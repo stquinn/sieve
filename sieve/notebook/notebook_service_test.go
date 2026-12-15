@@ -79,9 +79,10 @@ func contentFile(t *testing.T, st *filestore.FileStore, uuid string) string {
 	return string(raw)
 }
 
-// Every write is told as it is: a create as its .meta, created; a write of its pages as its saved
-// state and its .meta, which holds their counts; a write of its facts alone, a description and a
-// rename as its .meta; a delete as deleted; a save or an update that changes nothing as nothing.
+// Every write is told to the lifecycle listeners as it is: a create as created; a write of its
+// pages as content changed, then saved, then its .meta, which holds their counts; a write of its
+// facts alone, a description and a rename as its .meta; a delete as deleted; a save or an update
+// that changes nothing as nothing.
 func TestNotebookService_TellsEachWrite(t *testing.T) {
 	update := func(edit func(*domain.Notebook)) func(t *testing.T, notebooks *notebookService, uuid string) {
 		return func(t *testing.T, notebooks *notebookService, uuid string) {
@@ -99,7 +100,7 @@ func TestNotebookService_TellsEachWrite(t *testing.T) {
 		{"created", func(t *testing.T, notebooks *notebookService, _ string) {
 			createNotebook(t, notebooks, companionID, nil)
 		},
-			[]string{"meta created"}},
+			[]string{"created"}},
 		{"saved unchanged", func(t *testing.T, notebooks *notebookService, uuid string) {
 			nb, err := notebooks.Load(uuid)
 			if err != nil {
@@ -115,7 +116,7 @@ func TestNotebookService_TellsEachWrite(t *testing.T) {
 			}
 		}, []string{"meta"}},
 		{"a page synced in", update(func(nb *domain.Notebook) { nb.Rebuild([]domain.SieveBlock{notebookPage("fixed")}) }),
-			[]string{"content", "state", "meta"}},
+			[]string{"content", "saved", "meta"}},
 		{"its facts alone", update(func(nb *domain.Notebook) { nb.SetSyncedSeq(5) }), []string{"meta"}},
 		{"updated unchanged", update(func(*domain.Notebook) {}), nil},
 		{"renamed", func(t *testing.T, notebooks *notebookService, uuid string) {
@@ -133,7 +134,7 @@ func TestNotebookService_TellsEachWrite(t *testing.T) {
 			notebooks, _ := newTestNotebooks(t)
 			uuid := createNotebook(t, notebooks, companionID, nil).UUID()
 			told := &toldEvents{}
-			notebooks.SetEvents(told)
+			notebooks.AddLifecycleListener(told)
 			tc.write(t, notebooks, uuid)
 			if !slices.Equal(told.lines, tc.want) {
 				t.Errorf("told %q, want %q", told.lines, tc.want)
@@ -282,24 +283,23 @@ func TestNotebookService_RefusesWhatItDoesNotOwn(t *testing.T) {
 // A .meta verb writes .meta alone: the version, the body and the files kept
 // beside the notebook stay as they were, and the facts and keys it was not asked
 // to change are kept; a Save of a notebook loaded before it keeps what it wrote
-// while laying the facts it set over. The listener hears each Save and each
-// .meta verb, before the events are told of the write, and a .meta verb that fails tells it
+// while laying the facts it set over. The lifecycle listeners hear each Save as its content
+// changed and each .meta verb as its .meta changed, and a .meta verb that fails tells them
 // nothing.
 func TestNotebookService_MetaVerbsWriteTheMetaAloneAndSaveKeepsIt(t *testing.T) {
 	notebooks, st := newTestNotebooks(t)
-	heard := &refreshes{}
-	notebooks.SetChangeListener(heard)
 	nb, err := notebooks.create(notebookFacts("Ideas", "companion-identity", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
-	notebooks.SetEvents(heard)
+	heard := &toldEvents{}
+	notebooks.AddLifecycleListener(heard)
 	nb.SetSyncedSeq(1)
 	if nb, err = notebooks.save(nb); err != nil {
 		t.Fatal(err)
 	}
-	if len(heard.told) == 0 || heard.told[0] != "refresh" {
-		t.Errorf("a Save told %v, want the listener first", heard.told)
+	if len(heard.lines) == 0 || heard.lines[0] != "content" {
+		t.Errorf("a Save told %v, want its content changed first", heard.lines)
 	}
 	if _, err := notebooks.saveAsset(nb, "strokes.jsonl", []byte("{}\n")); err != nil {
 		t.Fatal(err)
@@ -312,8 +312,8 @@ func TestNotebookService_MetaVerbsWriteTheMetaAloneAndSaveKeepsIt(t *testing.T) 
 	if err != nil {
 		t.Fatalf("MarkSent: %v", err)
 	}
-	if strings.Join(heard.uuids, " ") != strings.Repeat(nb.UUID()+" ", 2)+nb.UUID() {
-		t.Errorf("the listener heard %v after a Save, a Rename and a MarkSent", heard.uuids)
+	if adopted := heard.take(); strings.Join(adopted, " ") != strings.Join([]string{nb.UUID(), nb.UUID(), nb.UUID(), nb.UUID()}, " ") {
+		t.Errorf("the listeners heard %v after a Save, a Rename and a MarkSent", adopted)
 	}
 	if named.Version() != nb.Version() || contentFile(t, st, nb.UUID()) != before || named.Name() != "Kitchen extension" {
 		t.Errorf("the .meta verbs moved the version %d → %d or the body, or named it %q", nb.Version(), named.Version(), named.Name())
@@ -337,9 +337,9 @@ func TestNotebookService_MetaVerbsWriteTheMetaAloneAndSaveKeepsIt(t *testing.T) 
 		t.Errorf("after a Save of a notebook loaded before the .meta verbs, .meta is %v", kept)
 	}
 
-	heard.uuids = nil
-	if _, err := notebooks.markSent(ident.New(), 1); !errors.Is(err, domain.ErrNotNotebook) || len(heard.uuids) != 0 {
-		t.Errorf("MarkSent of no notebook: %v, told %v", err, heard.uuids)
+	heard.take()
+	if _, err := notebooks.markSent(ident.New(), 1); !errors.Is(err, domain.ErrNotNotebook) || len(heard.take()) != 0 {
+		t.Errorf("MarkSent of no notebook: %v, told something", err)
 	}
 }
 
@@ -438,15 +438,15 @@ func TestNotebookService_UpdateWritesWhatChanged(t *testing.T) {
 				t.Fatal(err)
 			}
 			body := contentFile(t, st, uuid)
-			heard := &refreshes{}
-			notebooks.SetChangeListener(heard)
+			heard := &toldEvents{}
+			notebooks.AddLifecycleListener(heard)
 			updated, err := notebooks.Update(uuid, tc.edit)
 			if err != nil {
 				t.Fatal(err)
 			}
 			written := tc.content || tc.meta != nil
-			if (contentFile(t, st, uuid) != body) != tc.content || (updated.Version() != before.Version()) != tc.moved || (len(heard.uuids) == 1) != written {
-				t.Errorf("content file written: %t, version %d → %d, told %v", contentFile(t, st, uuid) != body, before.Version(), updated.Version(), heard.uuids)
+			if (contentFile(t, st, uuid) != body) != tc.content || (updated.Version() != before.Version()) != tc.moved || (len(heard.take()) > 0) != written {
+				t.Errorf("content file written: %t, version %d → %d, told %v", contentFile(t, st, uuid) != body, before.Version(), updated.Version(), heard.lines)
 			}
 			if tc.content && !strings.HasPrefix(contentFile(t, st, uuid), "kind: digital-note\npages:") {
 				t.Errorf("written as\n%s", contentFile(t, st, uuid))

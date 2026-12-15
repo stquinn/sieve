@@ -79,14 +79,6 @@ func TestOpenAPI_MatchesGolden(t *testing.T) {
 	assertGolden(t, "fixture-openapi.yaml", got)
 }
 
-func TestAsyncAPI_MatchesGolden(t *testing.T) {
-	got, err := fixtureGenerator(t).AsyncAPI()
-	if err != nil {
-		t.Fatalf("AsyncAPI: %v", err)
-	}
-	assertGolden(t, "fixture-asyncapi.yaml", got)
-}
-
 func TestProtocolJS_MatchesGolden(t *testing.T) {
 	got, err := fixtureGenerator(t).ProtocolJS()
 	if err != nil {
@@ -101,54 +93,35 @@ func TestProtocolJS_MatchesGolden(t *testing.T) {
 // becomes permanent.
 func TestGenerator_RefusesAnUndocumentedType(t *testing.T) {
 	contract := fixtureContract()
-	contract.Frames = append(contract.Frames, protocol.FrameEntry{
-		Channel:   fixtureDocumentChannel,
-		Direction: protocol.Inbound,
-		Type:      "undocumented",
-		Payload:   reflect.TypeOf(FixtureUndocumentedFrame{}),
+	contract.Endpoints = append(contract.Endpoints, protocol.EndpointEntry{
+		Method: "POST", Path: "/api/undocumented",
+		Request: reflect.TypeOf(FixtureUndocumentedRequest{}), ResponseKind: protocol.ResponseNone,
 	})
 
 	_, err := NewFor(testModule(t), contract)
 	if err == nil {
-		t.Fatal("generation succeeded with an undocumented payload type")
+		t.Fatal("generation succeeded with an undocumented request type")
 	}
-	if !strings.Contains(err.Error(), "FixtureUndocumentedFrame") {
+	if !strings.Contains(err.Error(), "FixtureUndocumentedRequest") {
 		t.Errorf("the failure must name the offending type, got: %v", err)
 	}
 }
 
-// A frame naming a type from outside the module cannot be described, because the
-// generator has no source to read its documentation from.
+// An endpoint naming a type from outside the module cannot be described, because
+// the generator has no source to read its documentation from.
 func TestGenerator_RefusesATypeItCannotRead(t *testing.T) {
 	contract := fixtureContract()
-	contract.Frames = append(contract.Frames, protocol.FrameEntry{
-		Channel:   fixtureDocumentChannel,
-		Direction: protocol.Inbound,
-		Type:      "foreign",
-		Payload:   reflect.TypeOf(testing.T{}),
+	contract.Endpoints = append(contract.Endpoints, protocol.EndpointEntry{
+		Method: "POST", Path: "/api/foreign",
+		Request: reflect.TypeOf(testing.T{}), ResponseKind: protocol.ResponseNone,
 	})
 
 	_, err := NewFor(testModule(t), contract)
 	if err == nil {
-		t.Fatal("generation succeeded with a payload type from another module")
+		t.Fatal("generation succeeded with a request type from another module")
 	}
 	if !strings.Contains(err.Error(), "testing") {
 		t.Errorf("the failure must name the foreign package, got: %v", err)
-	}
-}
-
-// A channel with no route is a wire the artifacts would advertise an address for
-// that nothing serves.
-func TestGenerator_RefusesAChannelNothingServes(t *testing.T) {
-	contract := fixtureContract()
-	contract.Routes = []Route{{Method: "GET", Pattern: "/api/ws/workspace"}}
-
-	g, err := NewFor(testModule(t), contract)
-	if err != nil {
-		t.Fatalf("NewFor: %v", err)
-	}
-	if _, err := g.APIMarkdown(); err == nil || !strings.Contains(err.Error(), "document") {
-		t.Errorf("want a failure naming the unserved channel, got: %v", err)
 	}
 }
 
@@ -169,7 +142,7 @@ func TestGenerate_IsDeterministic(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{APIMarkdownPath, OpenAPIPath, AsyncAPIPath, ProtocolJSPath} {
+	for _, name := range []string{APIMarkdownPath, OpenAPIPath, ProtocolJSPath} {
 		a, err := os.ReadFile(filepath.Join(first, filepath.FromSlash(name)))
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
@@ -183,31 +156,6 @@ func TestGenerate_IsDeterministic(t *testing.T) {
 		}
 		if len(a) == 0 {
 			t.Errorf("%s is empty", name)
-		}
-	}
-}
-
-// The godoc walk must reach the packages the payloads REFERENCE, not just
-// sieve/protocol: a block or domain type describes itself on its own
-// declaration, and a walk that stopped short would either omit that description
-// or fail the self-documentation rule on a type that is perfectly documented.
-func TestGenerate_DocumentsReferencedPackages(t *testing.T) {
-	g, err := New(testModule(t))
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	markdown, err := g.APIMarkdown()
-	if err != nil {
-		t.Fatalf("APIMarkdown: %v", err)
-	}
-
-	// One sentence from each referenced package's own godoc, so the assertion
-	// fails if the walk stops at protocol.
-	for _, phrase := range []string{
-		"JobInfo describes one background job",
-	} {
-		if !bytes.Contains(markdown, []byte(phrase)) {
-			t.Errorf("the reference is missing prose from a referenced package: %q", phrase)
 		}
 	}
 }
@@ -275,7 +223,7 @@ func TestGenerate_CommittedArtifactsAreCurrent(t *testing.T) {
 		t.Fatalf("Generate: %v", err)
 	}
 
-	for _, name := range []string{APIMarkdownPath, OpenAPIPath, AsyncAPIPath, ProtocolJSPath} {
+	for _, name := range []string{APIMarkdownPath, OpenAPIPath, ProtocolJSPath} {
 		want, err := os.ReadFile(filepath.Join(fresh, filepath.FromSlash(name)))
 		if err != nil {
 			t.Fatalf("read generated %s: %v", name, err)
@@ -342,18 +290,18 @@ func TestOpenAPI_AdvertisesEveryEncodingAnOperationAccepts(t *testing.T) {
 }
 
 // A constant's documentation is indexed against its VALUE, because the wire
-// carries the value: the artifacts describe the topic "prompts", never the
-// identifier TopicPrompts.
+// carries the value: the artifacts describe the response kind "json", never the
+// identifier ResponseJSON.
 func TestDocIndex_DescribesConstantsByValue(t *testing.T) {
 	docs := NewDocIndex(testModule(t))
-	pkg := reflect.TypeOf(protocol.PingFrame{}).PkgPath()
+	pkg := reflect.TypeOf(protocol.EndpointEntry{}).PkgPath()
 	if _, err := docs.Load(pkg); err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if got := docs.ConstValue(pkg, string(protocol.TopicPrompts)); got == "" {
-		t.Errorf("topic %q has no description", protocol.TopicPrompts)
+	if got := docs.ConstValue(pkg, string(protocol.ResponseJSON)); got == "" {
+		t.Errorf("response kind %q has no description", protocol.ResponseJSON)
 	}
-	if got := docs.Type(pkg, "Topic"); got == "" {
-		t.Error("the Topic type has no godoc")
+	if got := docs.Type(pkg, "ResponseKind"); got == "" {
+		t.Error("the ResponseKind type has no godoc")
 	}
 }

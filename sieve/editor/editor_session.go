@@ -17,7 +17,7 @@ var ErrNotOpen = errors.New("no open document")
 // ErrNotDocument reports a verb that edits a document, or reads one as text, asked
 // of a session open on a chat, a notebook or another node. Such a session is
 // read-only from the client: its block changes only through the service that owns
-// it, and reaches an open session through Refresh.
+// it, and reaches an open session through adopt, or, for a node, Refresh.
 var ErrNotDocument = errors.New("not a document")
 
 // session is one container EditorService holds open. Its implementations are the
@@ -102,6 +102,12 @@ type session interface {
 
 	// reload adopts what the session's owner now holds for it.
 	reload(es *editorService) error
+
+	// adopt brings the session up to date with a write its container's service
+	// told, and reports whether the session took anything from it. A session
+	// whose content is its own to tell, a document's and a chat's, takes
+	// nothing.
+	adopt(es *editorService) bool
 }
 
 // documentSession is a document open for editing: a ShadowDocument, flushed on
@@ -218,6 +224,8 @@ func (d documentSession) reload(es *editorService) error {
 	return nil
 }
 
+func (d documentSession) adopt(*editorService) bool { return false }
+
 // chatSession is a chat open for asking: a ShadowChat, saved through
 // ChatService when an exchange is asked, when a job is claimed or settles, and
 // on close. It has no autosave.
@@ -327,6 +335,8 @@ func (c chatSession) remove(remove func() error) error { return c.shadow.WithSav
 // reload adopts nothing: a chat changes only through its open session.
 func (c chatSession) reload(*editorService) error { return nil }
 
+func (c chatSession) adopt(*editorService) bool { return false }
+
 // notebookSession is a notebook open for reading: a ShadowNotebook, whose
 // blocks are the notebook's pages and whose jobs are its pages' jobs. A
 // notebook is written by its service alone: the session is never saved whole,
@@ -429,23 +439,34 @@ func (n notebookSession) close(es *editorService, reason string) {
 // which runs apart from the removal and finds no notebook after it.
 func (n notebookSession) remove(remove func() error) error { return remove() }
 
-// reload loads the notebook through its service and has the shadow adopt it,
-// queueing each page Adopt says changed for inspection. The page is told
-// nothing here: the service that wrote the notebook announces it
-// (container-updated, state), and the page reads it again. Reloads of one
-// session run one at a time.
 func (n notebookSession) reload(es *editorService) error {
+	_, err := n.adoptStored(es)
+	return err
+}
+
+// adopt adopts the notebook as stored, and reports whether a page changed; a
+// notebook that will not load is told as changed, so the page reads it again.
+func (n notebookSession) adopt(es *editorService) bool {
+	changed, err := n.adoptStored(es)
+	return changed || err != nil
+}
+
+// adoptStored loads the notebook through its service and has the shadow adopt
+// it, queueing each page Adopt says changed for inspection, and reports whether
+// any did. The page is told nothing here. Adoptions of one session run one at
+// a time, so the later load is never the older one.
+func (n notebookSession) adoptStored(es *editorService) (bool, error) {
 	n.reloading.Lock()
 	defer n.reloading.Unlock()
 	uuid := n.shadow.UUID()
 	loaded, err := es.notebooks.Load(uuid)
 	if err != nil {
 		logger.Warn("editor: notebook reload failed", "uuid", uuid, "err", err)
-		return err
+		return false, err
 	}
 	changes, err := n.shadow.Adopt(loaded)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, change := range changes {
 		switch change.Kind {
@@ -455,7 +476,7 @@ func (n notebookSession) reload(es *editorService) error {
 			es.inspect(uuid, change.Page.ID)
 		}
 	}
-	return nil
+	return len(changes) > 0, nil
 }
 
 // nodeSession is a node the Router resolves that is neither a document, a chat
@@ -539,6 +560,8 @@ func (n *nodeSession) meta(*editorService) map[string]string { return nil }
 func (n *nodeSession) close(*editorService, string) {}
 
 func (n *nodeSession) remove(remove func() error) error { return remove() }
+
+func (n *nodeSession) adopt(*editorService) bool { return false }
 
 // reload resolves the node again and tells of its block as a change no page
 // call made (editorService.tellJob): a node is no stored container, so nothing

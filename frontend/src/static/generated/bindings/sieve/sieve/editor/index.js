@@ -7,6 +7,8 @@ export {
     Change,
     ChangeKind,
     CommandResult,
+    ContainerDeleted,
+    ContainerUpdated,
     Content,
     Marks,
     Pasted

@@ -45,9 +45,8 @@ func reopenedStore(t *testing.T, st *filestore.FileStore) *filestore.FileStore {
 	return fresh
 }
 
-// heardEvents records what a container's service tells its ContainerEvents, one line each, in
-// order: what changed ("content", "state", "meta", "location"), with " created" on the write
-// that made the container; "deleted {kind}".
+// heardEvents records what a container's service tells its lifecycle listeners, one line each,
+// in order: "created", "content", "saved", "meta", "moved", "deleted {kind}".
 type heardEvents struct {
 	mu    sync.Mutex
 	lines []string
@@ -59,13 +58,11 @@ func (h *heardEvents) add(line string) {
 	h.lines = append(h.lines, line)
 }
 
-func (h *heardEvents) ContainerUpdated(_ string, change domain.ContainerChange, created bool) {
-	if created {
-		h.add(string(change) + " created")
-		return
-	}
-	h.add(string(change))
-}
+func (h *heardEvents) ContainerCreated(domain.Container) { h.add("created") }
+func (h *heardEvents) ContentChanged(domain.Container)   { h.add("content") }
+func (h *heardEvents) Saved(domain.Container)            { h.add("saved") }
+func (h *heardEvents) MetaChanged(domain.Container)      { h.add("meta") }
+func (h *heardEvents) ContainerMoved(domain.Container)   { h.add("moved") }
 
 func (h *heardEvents) ContainerDeleted(_ string, kind domain.ContainerKind) {
 	h.add("deleted " + string(kind))

@@ -24,7 +24,6 @@ import (
 	"sieve/sieve/ink/radio"
 	"sieve/sieve/notebook"
 	"sieve/sieve/notebook/notebooktest"
-	"sieve/sieve/protocol"
 	"sieve/sieve/services"
 	"sieve/store"
 )
@@ -264,9 +263,10 @@ func (namingDescriber) DescribeNote(string, []domain.Address) (domain.NoteMetada
 }
 
 // A note is shown by its tablet's title until Sieve names it, and by that name after: in the
-// sidebar's Ink section, in the tab strip, where a tab already open takes the name, in a tab opened afresh, on the note's own socket, which loads it under its
-// tablet's title, and on the workspace socket, which is told the name once it is given.
-func TestWS_Ink_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
+// sidebar's Ink section, in the tab strip, where a tab already open takes the name, in a tab opened
+// afresh, in the editor, which loads it under its tablet's title, and in what the page is told once
+// the name is given.
+func TestInk_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 	records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
 	engine := services.NewJobEngine(nil, 1, nil)
 	t.Cleanup(engine.Stop)
@@ -301,8 +301,7 @@ func TestWS_Ink_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 	if loaded, err := w.sp.Editor.Load(note); err != nil || loaded.Container.Name() != "Ideas" {
 		t.Errorf("an unnamed note loads as %+v, %v", loaded.Container, err)
 	}
-	workspace := dialWorkspaceWS(t, w.srv)
-	defer workspace.Close()
+	heard := hearEvents(w.sp.Editor)
 	for _, path := range []string{"/ui/views/sidebar/ink", "/ui/views/tabs"} {
 		if body := shown(path); !strings.Contains(body, "Ideas") {
 			t.Errorf("%s does not show the tablet's title:\n%s", path, body)
@@ -316,14 +315,10 @@ func TestWS_Ink_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 	}
 	w.start()
 	for named := ""; named != "Kitchen extension planning"; {
-		updated := readUntil(t, workspace, protocol.TypeContainerUpdated, frameWait)
-		if updated["uuid"] != note {
-			t.Errorf("container-updated of %v, want %s", updated["uuid"], note)
-		}
-		named, _ = updated["name"].(string)
+		named = heard.updated(t, note).Container.Name
 	}
-	// The workspace is told the name when the notebook is written, inside the naming job; the
-	// job goes on to give the name to the note's open tabs, and has done so once it has ended.
+	// The page is told the name when the notebook is written, inside the naming job; the job goes
+	// on to give the name to the note's open tabs, and has done so once it has ended.
 	drainAIJobs(t, engine)
 	for _, path := range []string{"/ui/views/sidebar/ink", "/ui/views/tabs"} {
 		if body := shown(path); !strings.Contains(body, "Kitchen extension planning") || strings.Contains(body, ">Ideas<") {
@@ -452,17 +447,15 @@ func TestInkDelete_IsRefusedWhileTheTabletOffersTheNotebook(t *testing.T) {
 	})
 }
 
-// inkWire is the document wire's harness with Ink enabled over a store into which a session in a
-// synctest bubble has already synced the note: its service, built afresh over that store, has not
-// been started.
+// inkWire is a Sieve with Ink enabled over a store into which a session in a synctest bubble has
+// already synced the note: its service, built afresh over that store, has not been started.
 type inkWire struct {
 	*inkSieve
-	srv *httptest.Server
-	// doc is the uuid of the harness's buffer: a container that holds no note.
+	// doc is the uuid of a buffer: a container that holds no note.
 	doc string
 }
 
-// newInkWire is the wire over a store into which a session has synced records, each of prepare
+// newInkWire is the Sieve over a store into which a session has synced records, each of prepare
 // having then run on the rig that synced them, inside its bubble.
 func newInkWire(t *testing.T, records []link.Record, prepare ...func(*inkSyncRig)) *inkWire {
 	t.Helper()
@@ -470,7 +463,8 @@ func newInkWire(t *testing.T, records []link.Record, prepare ...func(*inkSyncRig
 }
 
 // newInkWireOver is newInkWire over the store st, the notebook service of the rig that synced the
-// records wired as prepared leaves it and the wire's as served leaves it; nil leaves either as it is.
+// records wired as prepared leaves it and the Sieve's as served leaves it; nil leaves either as it
+// is.
 func newInkWireOver(t *testing.T, st store.Store, records []link.Record, prepared, served func(*notebook.Wiring),
 	prepare ...func(*inkSyncRig)) *inkWire {
 	t.Helper()
@@ -483,8 +477,8 @@ func newInkWireOver(t *testing.T, st store.Store, records []link.Record, prepare
 	})
 	w := &inkWire{}
 	w.inkSieve = newInkSieve(t, records, "companion", func(tablets radio.Radio) *sieve.ServiceProvider {
-		var sp *sieve.ServiceProvider
-		w.srv, sp, _, w.doc = newWsTestServerOver(t, 0, nil, st, tablets, testSpellService(), wiring(served)...)
+		sp := newTestProvider(t, st, 0, tablets, wiring(served)...)
+		w.doc = newBuffer(t, sp.Documents).UUID()
 		return sp
 	})
 	return w
@@ -566,7 +560,7 @@ func (g *uuidGuardStore) LoadFolder(cat store.Category, key string) (store.Folde
 // it, its load, its page, switching to another tab and back, its meta panel by uuid and
 // as the active tab, the tab strip's status refresh, the dwell ping, the Ink and Library sidebars
 // and the view's own refresh each decide by what the tab or node is first.
-func TestWS_Ink_NoPathOfALiveTabAsksTheStoreForIt(t *testing.T) {
+func TestInk_NoPathOfALiveTabAsksTheStoreForIt(t *testing.T) {
 	guard := &uuidGuardStore{Store: newTestFileStore(t)}
 	records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
 	w := newInkWireOver(t, guard, records, nil, nil)

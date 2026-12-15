@@ -41,9 +41,8 @@ func containersRigOver(t *testing.T, st *filestore.FileStore) containersRig {
 	r.containers = services.NewContainers(st, map[string]services.ContainerService{
 		store.TypeDocument: r.documents, store.TypeChat: r.chats, store.TypeNotebook: r.notebooks,
 	})
-	r.documents.SetEvents(r.heard)
-	r.chats.SetEvents(r.heard)
-	r.containers.SetEvents(r.heard)
+	r.documents.AddLifecycleListener(r.heard)
+	r.chats.AddLifecycleListener(r.heard)
 	return r
 }
 

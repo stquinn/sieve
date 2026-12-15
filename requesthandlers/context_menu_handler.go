@@ -15,8 +15,8 @@ import (
 type ContextMenuHandler struct {
 	ServiceProvider *sieve.ServiceProvider
 	Tmpl            *template.Template
-	// EmitFoldersChanged announces that a folder was made, renamed or deleted.
-	EmitFoldersChanged func()
+	// Views is told what the handler changed; nil tells nobody.
+	Views ViewEvents
 }
 
 // RegisterPaths mounts the folder's lifecycle. The three confirm/entry dialogs
@@ -78,8 +78,8 @@ func (h *ContextMenuHandler) handleFolderDelete(w http.ResponseWriter, r *http.R
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if h.EmitFoldersChanged != nil {
-		h.EmitFoldersChanged()
+	if h.Views != nil {
+		h.Views.FoldersChanged()
 	}
 
 	// A folder delete answers with the whole workspace, not just the tree it
@@ -101,8 +101,8 @@ func (h *ContextMenuHandler) deletionReconciler() deletionReconciler {
 // and the push every other client listens on. It must run before the fragment
 // is written, because a header set after the body is lost.
 func (h *ContextMenuHandler) foldersChanged(w http.ResponseWriter) {
-	if h.EmitFoldersChanged != nil {
-		h.EmitFoldersChanged()
+	if h.Views != nil {
+		h.Views.FoldersChanged()
 	}
 	w.Header().Set("HX-Trigger", "notes:changed")
 }

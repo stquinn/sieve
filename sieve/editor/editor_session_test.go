@@ -49,8 +49,7 @@ func newNotebookEditor(t *testing.T) (*editorService, *fakeNotebooks, string, *c
 	chats, notebooks, ds, st := newTestChats(t, reg)
 	reg.Register(notebook.NewInkPageKind(reg))
 	es := newTestEditorOver(st, reg, ds, chats, notebooks, 0)
-	notebooks.SetChangeListener(es)
-	es.SetEngine(newTestEngine(t, map[string]int{"ai": 1}, 1, services.NewJobTracker()))
+	es.SetEngine(newTestEngine(t, map[string]int{"ai": 1}, 1, services.NewJobTracker(nil)))
 	filer := &countingFiler{seen: map[string]int{}}
 	es.ai = filer
 	t.Cleanup(es.Stop)
@@ -958,8 +957,8 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 					closing("after writing")
 					return "the final message", nil
 				})
-				saves := newRecordingSaves().namingChats(chats)
-				chats.SetEvents(saves)
+				saves := newRecordingSaves().withNames()
+				es.SetContainerEvents(saves)
 				es.SetChatAnsweredListener(saves)
 				if err := es.Open(uuid); err != nil {
 					t.Fatalf("Open: %v", err)

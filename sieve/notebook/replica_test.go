@@ -1120,7 +1120,7 @@ func TestReplica_ASaveIsOneWriteOfTheNotebook(t *testing.T) {
 			rig.setPage(page(1), map[string]interface{}{AttrTranscriptKey: "k1", "status": block.BlockStatusComplete,
 				AttrTranscript: domain.Elements{domain.NewSieveBlock("prose", "", map[string]interface{}{"content": "kept"})}})
 			heard := &heardWrites{notebooks: rig.notebooks}
-			rig.notebooks.SetEvents(heard)
+			rig.notebooks.AddLifecycleListener(heard)
 			rig.append(tc.records...)
 			if err := rig.replica.Settle(); err != nil {
 				t.Fatal(err)

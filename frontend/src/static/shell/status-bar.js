@@ -9,8 +9,8 @@
 // which it says in its __message slot for StatusBar.MESSAGE_MS.
 //
 // The save indicator says whether the active tab's container is edited: what
-// the workspace wire last said of it (SaveStates), and before the wire has
-// heard of an edit, that the tab's lens still holds one.
+// the app last said of it (SaveStates), and before the app has said it is
+// edited, that the tab's lens still holds an edit.
 //
 // The META panel (#htmx-meta-panel) stays HTMX-owned: the server renders its dot
 // clean, so the bar paints the dot again each time the panel settles.
@@ -129,7 +129,7 @@ export class StatusBar {
 
   /**
    * Whether tab's container is edited: true while its lens holds an edit it has
-   * not handed over, else what the workspace wire last said, and undefined when
+   * not handed over, else what the app last said, and undefined when
    * it has said nothing — a container nobody saves, or one not yet heard of.
    * @param {import('./tab.js').SieveTab|null} tab
    * @returns {boolean|undefined}

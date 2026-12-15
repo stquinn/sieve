@@ -405,15 +405,15 @@ func TestEditorService_SetUserIntentIsADocumentsAlone(t *testing.T) {
 	}
 }
 
-// containerWrites is the services.ContainerEvents a test hears container writes on, as "state"
-// for content saved and "deleted" for a container deleted, in order.
+// containerWrites is the ContainerEvents a test hears container writes on, as "state" for content
+// saved and "deleted" for a container deleted, in order.
 type containerWrites struct {
 	mu    sync.Mutex
 	lines []string
 }
 
-func (w *containerWrites) ContainerUpdated(_ string, change domain.ContainerChange, _ bool) {
-	if change == domain.ChangeState {
+func (w *containerWrites) ContainerUpdated(u ContainerUpdated) {
+	if u.Change == domain.ChangeState {
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		w.lines = append(w.lines, "state")
@@ -426,6 +426,148 @@ func (w *containerWrites) ContainerDeleted(string, domain.ContainerKind) {
 	w.lines = append(w.lines, "deleted")
 }
 
+// toldUpdates is the ContainerEvents a test hears every update and deletion on, one line each in
+// order: the change, with " created" on the update that made the container and, when peek is set,
+// what peek read of the editor as the update was told; "deleted {kind}".
+type toldUpdates struct {
+	peek  func(uuid string) string
+	mu    sync.Mutex
+	lines []string
+}
+
+func (u *toldUpdates) add(line string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.lines = append(u.lines, line)
+}
+
+func (u *toldUpdates) ContainerUpdated(update ContainerUpdated) {
+	line := string(update.Change)
+	if update.Created {
+		line += " created"
+	}
+	if u.peek != nil {
+		line += " " + u.peek(update.Container.UUID)
+	}
+	u.add(line)
+}
+
+func (u *toldUpdates) ContainerDeleted(_ string, kind domain.ContainerKind) {
+	u.add("deleted " + string(kind))
+}
+
+// EditorService tells its ContainerEvents each call a container's service tells it, once the
+// session holding the container open has taken the write in: a notebook's session adopts the
+// notebook as stored before its content or its .meta is told. A content write is told as content
+// only when no session holds the container or its session took something from it, so a write an
+// open session already holds, an open document's or chat's included, is told by its save alone.
+func TestEditorService_TellsEachLifecycleCallOnceTheSessionHasTheWrite(t *testing.T) {
+	type rig struct {
+		es       *editorService
+		notebook string
+		notes    *fakeNotebooks
+	}
+	buffer := func(t *testing.T, r rig) string { return newBuffer(t, r.es.documents).UUID() }
+	ideas := func(t *testing.T, r rig) string { return r.notebook }
+	opened := func(made func(*testing.T, rig) string) func(*testing.T, rig) string {
+		return func(t *testing.T, r rig) string {
+			t.Helper()
+			uuid := made(t, r)
+			if err := r.es.Open(uuid); err != nil {
+				t.Fatal(err)
+			}
+			return uuid
+		}
+	}
+	diskWrite := func(t *testing.T, r rig, uuid string) {
+		t.Helper()
+		doc, err := r.es.documents.LoadByUUID(uuid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.es.documents.StoreChanged(store.Change{UUID: uuid, Part: store.ChangedContent}, doc)
+	}
+	pageAdded := func(t *testing.T, r rig, uuid string) {
+		t.Helper()
+		editNotebook(t, r.notes, uuid, func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
+			return append(pages, notebookPage(ident.New(), nil))
+		})
+	}
+	pagesHeld := func(r rig) func(uuid string) string {
+		return func(uuid string) string {
+			held, err := r.es.Blocks(uuid)
+			if err != nil {
+				return err.Error()
+			}
+			return fmt.Sprint(len(held), " pages")
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		made  func(*testing.T, rig) string
+		write func(*testing.T, rig, string)
+		peek  func(rig) func(uuid string) string
+		want  []string
+	}{
+		{"a buffer made", nil, func(t *testing.T, r rig, _ string) { newBuffer(t, r.es.documents) }, nil, []string{"meta created"}},
+		{"a buffer renamed", buffer, func(t *testing.T, r rig, uuid string) {
+			if _, err := r.es.documents.Rename(uuid, "Plans"); err != nil {
+				t.Fatal(err)
+			}
+		}, nil, []string{"meta"}},
+		{"a buffer filed", buffer, func(t *testing.T, r rig, uuid string) {
+			if _, err := r.es.documents.File(uuid); err != nil {
+				t.Fatal(err)
+			}
+		}, nil, []string{"location"}},
+		{"a buffer deleted", buffer, func(t *testing.T, r rig, uuid string) {
+			if err := r.es.documents.Delete(uuid); err != nil {
+				t.Fatal(err)
+			}
+		}, nil, []string{"deleted buffer"}},
+		{"a chat made", nil, func(t *testing.T, r rig, _ string) {
+			if _, err := r.es.chats.New(domain.ChatKind); err != nil {
+				t.Fatal(err)
+			}
+		}, nil, []string{"meta created"}},
+		{"a closed document written on disk", buffer, diskWrite, nil, []string{"content", "state"}},
+		{"an open document written on disk", opened(buffer), diskWrite, nil, []string{"state"}},
+		{"a closed notebook's pages written", ideas, pageAdded, nil, []string{"content", "state"}},
+		{"an open notebook's pages written", opened(ideas), pageAdded, pagesHeld, []string{"content 3 pages", "state 3 pages"}},
+		{"an open notebook's write told again", opened(ideas), func(t *testing.T, r rig, uuid string) {
+			pageAdded(t, r, uuid)
+			r.es.ContentChanged(loadNotebook(t, r.notes, uuid))
+		}, nil, []string{"content", "state"}},
+		{"an open notebook's facts written", opened(ideas), func(t *testing.T, r rig, uuid string) {
+			if _, err := r.notes.Update(uuid, func(nb *domain.Notebook) { nb.SetSyncedSeq(2) }); err != nil {
+				t.Fatal(err)
+			}
+		}, func(r rig) func(uuid string) string {
+			return func(uuid string) string {
+				return fmt.Sprint("seq=", domain.NotebookMeta(r.es.ContainerMeta(uuid)).SyncedSeq())
+			}
+		}, []string{"meta seq=2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			es, notes, uuid, _ := newNotebookEditor(t)
+			r := rig{es: es, notebook: uuid, notes: notes}
+			made := ""
+			if tc.made != nil {
+				made = tc.made(t, r)
+			}
+			told := &toldUpdates{}
+			if tc.peek != nil {
+				told.peek = tc.peek(r)
+			}
+			es.SetContainerEvents(told)
+			tc.write(t, r, made)
+			if !slices.Equal(told.lines, tc.want) {
+				t.Errorf("told %q, want %q", told.lines, tc.want)
+			}
+		})
+	}
+}
+
 // Delete removes a container through the service that owns its kind and then ends the session
 // holding it open, writing nothing: a debounced save that was owed never writes the container back.
 // A delete the service refuses, and a uuid naming no container, end nothing.
@@ -435,7 +577,7 @@ func TestEditorService_DeleteEndsTheSessionOnlyOnceTheContainerIsGone(t *testing
 		chats, notebooks, ds, st := newTestChats(t, reg)
 		es := newTestEditorOver(st, reg, ds, chats, notebooks, time.Second)
 		writes := &containerWrites{}
-		ds.SetEvents(writes)
+		es.SetContainerEvents(writes)
 		uuid := newBuffer(t, ds).UUID()
 		if err := es.Open(uuid); err != nil {
 			t.Fatal(err)
@@ -483,7 +625,7 @@ func TestEditorService_NameNowAsksWhoeverNamesTheKind(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		chats, notebooks, ds, st := newTestChats(t, reg)
 		es := newTestEditorOver(st, reg, ds, chats, notebooks, 0)
-		es.SetEngine(newTestEngine(t, nil, 1, services.NewJobTracker()))
+		es.SetEngine(newTestEngine(t, nil, 1, services.NewJobTracker(nil)))
 		filer := &recordingFiler{seen: map[string]int{}, release: make(chan struct{})}
 		close(filer.release)
 		es.ai = filer
@@ -603,8 +745,8 @@ type savedFact struct {
 	uuid string
 }
 
-// recordingSaves is the services.ContainerEvents a test registers on a
-// container's service and on the editor: it hands each save (domain.ChangeState)
+// recordingSaves is the ContainerEvents a test registers on the editor: it
+// hands each save (domain.ChangeState)
 // to whoever is waiting, keeps every container heard changed in its .meta or its
 // location in order, and keeps, for each container heard edited
 // (domain.ChangeContent), what owesSave answered of it each time. Its channel is
@@ -614,9 +756,10 @@ type savedFact struct {
 // as stored when it is heard of; owesSave, when set, is asked whether a
 // container heard edited owes a save, and false is kept when it is not set.
 type recordingSaves struct {
-	facts    chan savedFact
-	nameOf   func(uuid string) string
-	owesSave func(uuid string) bool
+	facts chan savedFact
+	// naming is whether an update of a change other than content or state is
+	// recorded with the container's name.
+	naming   bool
 	mu       sync.Mutex
 	named    []string
 	edited   map[string][]bool
@@ -627,29 +770,18 @@ func newRecordingSaves() *recordingSaves {
 	return &recordingSaves{facts: make(chan savedFact, 32), edited: map[string][]bool{}}
 }
 
-// askingEditor is r, asking es whether each container it hears edited owes a
-// save.
-func (r *recordingSaves) askingEditor(es *editorService) *recordingSaves {
-	r.owesSave = es.OwesSave
+// withNames is r, recording each update it hears of another change with the
+// container's name.
+func (r *recordingSaves) withNames() *recordingSaves {
+	r.naming = true
 	return r
 }
 
-// namingChats is r, calling each container it hears of what chats has it called.
-func (r *recordingSaves) namingChats(chats *services.ChatService) *recordingSaves {
-	r.nameOf = func(uuid string) string {
-		chat, err := chats.Load(uuid)
-		if err != nil {
-			return ""
-		}
-		return chat.Name()
-	}
-	return r
-}
-
-// ContainerUpdated hands on a save, counts an edit, and records any other
-// change as "uuid name".
-func (r *recordingSaves) ContainerUpdated(uuid string, change domain.ContainerChange, _ bool) {
-	switch change {
+// ContainerUpdated hands on a save, records whether an edit said a save was
+// owed, and records any other change as "uuid", or "uuid name" when naming.
+func (r *recordingSaves) ContainerUpdated(u ContainerUpdated) {
+	uuid := u.Container.UUID
+	switch u.Change {
 	case domain.ChangeState:
 		select {
 		case r.facts <- savedFact{uuid: uuid}:
@@ -657,22 +789,21 @@ func (r *recordingSaves) ContainerUpdated(uuid string, change domain.ContainerCh
 		}
 		return
 	case domain.ChangeContent:
-		owed := r.owesSave != nil && r.owesSave(uuid)
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		r.edited[uuid] = append(r.edited[uuid], owed)
+		r.edited[uuid] = append(r.edited[uuid], u.Edited)
 		return
 	}
 	line := uuid
-	if r.nameOf != nil {
-		line += " " + r.nameOf(uuid)
+	if r.naming {
+		line += " " + u.Container.Name
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.named = append(r.named, line)
 }
 
-// edits is what owesSave answered of uuid each time it has been heard edited,
+// edits is whether a save was owed uuid each time it has been heard edited,
 // in order.
 func (r *recordingSaves) edits(uuid string) []bool {
 	r.mu.Lock()
@@ -728,7 +859,7 @@ func TestEditorService_AnnouncesTheSaveAfterDebounce(t *testing.T) {
 		// from here is what follows the open.
 		_ = es.Open(uuid)
 		saves := newRecordingSaves()
-		ds.SetEvents(saves)
+		es.SetContainerEvents(saves)
 
 		es.UpdateMarkdown(uuid, "updated content")
 
@@ -762,7 +893,7 @@ func TestEditorService_ARefusedSaveAnnouncesNothing(t *testing.T) {
 		// from here is what follows the open.
 		_ = es.Open(uuid)
 		saves := newRecordingSaves()
-		ds.SetEvents(saves)
+		es.SetContainerEvents(saves)
 
 		es.UpdateMarkdown(uuid, "   ")
 		if err := es.Flush(uuid); err != nil {
@@ -867,7 +998,7 @@ func TestEditorService_AnnouncesTheSaveAfterDirectFlush(t *testing.T) {
 		// from here is what follows the open.
 		_ = es.Open(uuid)
 		saves := newRecordingSaves()
-		ds.SetEvents(saves)
+		es.SetContainerEvents(saves)
 
 		es.UpdateMarkdown(uuid, "updated content")
 
@@ -920,8 +1051,7 @@ func TestEditorService_ADocumentSaysWhenItOwesASave(t *testing.T) {
 			// ids with it: what follows starts from what the store then holds.
 			_ = es.Open(uuid)
 			doc, _ = ds.LoadByUUID(uuid)
-			saves := newRecordingSaves().askingEditor(es)
-			ds.SetEvents(saves)
+			saves := newRecordingSaves()
 			es.SetContainerEvents(saves)
 			if es.OwesSave(uuid) {
 				t.Fatal("a document just opened owes a save")
@@ -936,8 +1066,12 @@ func TestEditorService_ADocumentSaysWhenItOwesASave(t *testing.T) {
 			if got := es.OwesSave(uuid); got != tc.wantEdited {
 				t.Errorf("after its edits the document owes a save: %v, want %v", got, tc.wantEdited)
 			}
-			if got := slices.Contains(es.Owing(), uuid); got != tc.wantEdited {
-				t.Errorf("the document is among those owing: %v, want %v", got, tc.wantEdited)
+			retold := newRecordingSaves()
+			es.SetContainerEvents(retold)
+			es.TellEdited()
+			es.SetContainerEvents(saves)
+			if got := retold.edits(uuid); slices.Equal(got, []bool{true}) != tc.wantEdited || len(got) > 1 {
+				t.Errorf("TellEdited told the document edited %v, want it told so: %v", got, tc.wantEdited)
 			}
 			if got := saves.edits(uuid); !slices.Equal(got, tc.wantTold) {
 				t.Errorf("when the edits returned, whoever heard the document change was answered %v, want %v", got, tc.wantTold)
@@ -2708,7 +2842,7 @@ func TestEditorService_AReplacementIsAutosavedLikeAnyOtherEdit(t *testing.T) {
 		_, inspector, es, uuids := openInspectedDocs(t, newTestRegistry(), testSpell, block.DefaultAutosaveDebounce, proseRegion(proseA, "a helllo here"))
 		uuid := uuids[0]
 		saves := newRecordingSaves()
-		es.documents.SetEvents(saves)
+		es.SetContainerEvents(saves)
 
 		if _, err := es.ReplaceText(uuid, editFor(theMarkOn(t, es, inspector, uuid, proseA), "hello")); err != nil {
 			t.Fatalf("ReplaceText: %v", err)
@@ -2883,7 +3017,7 @@ func TestEditorService_CloseTabsKeepsTheActiveTabOrFillsAnEmptySession(t *testin
 // holds nothing.
 func TestEditorService_ATabHoldsWhatItShowsUntilItCloses(t *testing.T) {
 	es, held := newTabEditor(t)
-	es.SetEngine(newTestEngine(t, map[string]int{"ai": 1}, 1, services.NewJobTracker()))
+	es.SetEngine(newTestEngine(t, map[string]int{"ai": 1}, 1, services.NewJobTracker(nil)))
 	es.ai = &countingFiler{seen: map[string]int{}}
 	held.session = domain.Session{Tabs: []domain.Tab{{ID: "prompt:a"}}}
 	buffer, err := es.documents.Save(newBuffer(t, es.documents))

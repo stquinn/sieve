@@ -284,10 +284,9 @@ answer's `meta`, as every container's is, and its name the answer's `name`. Neit
 the reload announces a change of them: `NotebookService` does, as it writes. A content write whose
 `.meta` changed beyond the keys the store stamps on it (the notebook service's `metaChanged` leaves out
 `version` and `modified`), and every write of the `.meta` alone, is announced through
-`services.ContainerEvents.ContainerUpdated`, which the workspace sends every workspace socket as one
-`container-updated` read from the store, carrying both whole, which the client takes in place of
-what it held. A write of its facts alone writes its `.meta` alone and is told this way alone. It
-rides the workspace channel, not the notebook's own, so it is not ordered with the page events:
+its lifecycle listeners (`MetaChanged`), and `EditorService` tells the page one `container:updated`
+carrying both whole, which the client takes in place of what it held. A write of its facts alone
+writes its `.meta` alone and is told this way alone. It is not ordered with the page events:
 the lens and the page's renderer read the facts (`renderers/notebook-facts.js`) and the pages afresh on every change. A rename or a description kept (`NotebookService`'s
 `metaChanged`) sends it too, whether the notebook is open or not.
 `EditorService.Blocks`

@@ -32,7 +32,7 @@ func (f *fakeCommand) Build(text string, ctx Context) (Job, error) {
 func testRegistry(t *testing.T) *Registry {
 	t.Helper()
 	r := NewRegistry()
-	eng := services.NewJobEngine(map[string]int{Category: 1}, 1, services.NewJobTracker())
+	eng := services.NewJobEngine(map[string]int{Category: 1}, 1, services.NewJobTracker(nil))
 	t.Cleanup(eng.Stop)
 	r.SetEngine(eng)
 	return r

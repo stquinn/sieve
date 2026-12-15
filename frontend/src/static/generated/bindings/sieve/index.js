@@ -4,6 +4,9 @@
 
 export {
     FileDrop,
+    Invalidation,
     MenuCommand,
-    MenuVerb
+    MenuVerb,
+    SessionUpdated,
+    Topic
 } from "./models.js";

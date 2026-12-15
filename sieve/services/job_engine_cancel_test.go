@@ -9,7 +9,7 @@ import (
 
 func TestCancel_QueuedJobNeverRunsAndLeavesTracker(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		tr := NewJobTracker()
+		tr := NewJobTracker(nil)
 		e := newTestEngine(t, map[string]int{"t": 1}, 1, tr)
 		gate := make(chan struct{})
 		e.Submit(JobDescriptor{Category: "t", Meta: domain.JobInfo{JobID: "j1", Label: "hold"},
@@ -32,7 +32,7 @@ func TestCancel_QueuedJobNeverRunsAndLeavesTracker(t *testing.T) {
 
 func TestCancel_ActiveJobCallbacksSuppressed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		tr := NewJobTracker()
+		tr := NewJobTracker(nil)
 		e := newTestEngine(t, map[string]int{"t": 1}, 1, tr)
 		release := make(chan struct{})
 		fired := false

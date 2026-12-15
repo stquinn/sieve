@@ -14,7 +14,6 @@ import (
 	"sieve/sieve/domain"
 	"sieve/sieve/ink"
 	"sieve/sieve/ink/link"
-	"sieve/sieve/protocol"
 )
 
 // streamLog is the note Ideas whose one page, page 1, is fixed, and then ops, numbered from seq 1.
@@ -193,7 +192,7 @@ func (*streamRig) line(item interface{}) string {
 		if f.Drawing != "" {
 			return fmt.Sprintf("drawing %s @%d", f.PageID, f.Seq)
 		}
-		var exported protocol.InkPageExport
+		var exported InkPageExport
 		_ = json.Unmarshal(f.Page, &exported)
 		strokes := make([]string, len(exported.Strokes))
 		for i, s := range exported.Strokes {

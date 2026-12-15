@@ -131,26 +131,31 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
 
 ## How each view refreshes
 
-A stored container (a document, a chat, a notebook) is announced to every workspace socket by the
-service that writes it (`services.ContainerEvents`, implemented by `WorkspaceBroadcast`), and by
-the editor session that holds it open, in two frames and nothing else: `container-updated` (the
-container whole, with `created` on the write that made it) and `container-deleted` (`uuid`,
+A stored container (a document, a chat, a notebook) is announced to the page by `EditorService`,
+which hears every write from the service that makes it (`services.ContainerLifecycleListener`) and
+tells it once the session holding the container open, if any, has taken the write in; the editor
+session that holds it open announces its own edits the same way. The page hears two typed Wails
+events and nothing else, told by `App` (`app.go`): `container:updated` (an `editor.ContainerUpdated`:
+the container's report, with `created` on the write that made it) and `container:deleted` (`uuid`,
 `kind`). An update carries two things a listener reads apart. `change` says what changed, so a
-listener can tell whether it cares: `content` (the open session holds an edit no save has written),
-`state` (what is stored moved, or a save settled what was owed), `meta` (its `.meta` changed, or it
-was made) and `location` (it was filed or moved). `edited` says whether a save is owed it now (for a document: the hash of what its open session would write is not the `content_hash` the store stamped in its `.meta` beside the version; nothing is counted or remembered), on
-every frame whatever its `change`, so the last frame heard is current; a socket that connects is
-told each edited container. A write to a container nobody holds open, and one the file watcher sees
-in the Library behind the app's back (`FileStore.Changes`, `Containers.Changed`), is told as
-`state`, `meta` or deleted. `InvalidationService` publishes each as a DOM event on
-`document`, the frame's fields its detail, and a view that lists one kind filters on it. What is
-not a container's write stays an `invalidate` topic: `prompts`, `library`, `folders`
-(a folder made, renamed or deleted), `assets` (a file kept beside a container) and `ink` (the
-link, its numbers, what a tablet offers, a sync's progress, the Live view). On every connect each
-topic is declared stale and `sieve:containers-resync` is published, for a view on no topic.
-A write of the session is a `session-updated` frame, published as `sieve:session-updated` with `detail.parts`
+listener can tell whether it cares: `content` (what it holds changed: an edit no save has written,
+or a write the service made on its own account), `state` (what is stored moved, or a save settled
+what was owed), `meta` (its `.meta` changed, or it was made) and `location` (it was filed or moved).
+`edited` says whether a save is owed it now (for a document: the hash of what its open session would write is not the `content_hash` the store stamped in its `.meta` beside the version; nothing is counted or remembered), on
+every update whatever its `change`, so the last update heard is current; a page that begins to
+listen (the bound `Desktop.Listening`) is told each edited container. A write the file watcher sees
+in the Library behind the app's back (`FileStore.Changes`, `Containers.Changed`, the owning
+service's `StoreChanged`) is told as `content` then `state`, `meta`, or deleted; an open session's
+own save, echoed by the watcher, is told nothing more. `InvalidationService` publishes each as a DOM
+event on `document`, the container's report and the update's fields flattened into its detail, and
+a view that lists one kind filters on it. What is not a container's write is a
+`workspace:invalidate` event naming a `Topic`: `prompts`, `settings`, `library`, `folders` (a folder
+made, renamed or deleted), `assets` (a file kept beside a container) and `ink` (the link, its
+numbers, what a tablet offers, a sync's progress, the Live view). When the page begins to listen
+each topic is declared stale and `sieve:containers-resync` is published, for a view on no topic.
+A write of the session is a `session:updated` event, published as `sieve:session-updated` with `detail.parts`
 naming what it changed (`tabs`, `panels`, `layout`, `view`; `domain.Session.Changes`); a view filters on the
-parts it shows, and a connect publishes it naming every part.
+parts it shows, and the page publishes it naming every part when it begins to listen.
 
 | View | Shows | Refetches on |
 |---|---|---|
@@ -168,8 +173,8 @@ every burst of typing. Every trigger also names `from:document`, and the local `
 
 ## How a new name reaches a tab
 
-A container's `container-updated` carries what it now is, read from the store by
-`WorkspaceBroadcast.ContainerUpdated`. `InvalidationService` publishes it as
+A container's `container:updated` carries what it now is, as `EditorService` read it once the
+write was taken in. `InvalidationService` publishes it as
 `sieve:container-updated`, and the `Workspace` hands it to the model mounted for that uuid
 (`ContainerModel.applyContainerUpdate`) and to `TabLabels` (`shell/tab-labels.js`), which sets the
 name on the tab `[data-tab-id]` holding that uuid: its `[data-tab-label]` text and its

@@ -60,7 +60,6 @@ It is a LEAF: it imports nothing, pinned by `frontend/test/contract-purity.test.
   them), and what a call changed is folded into the container's model before the call answers; a
   load or an enter-WYSIWYG resets the model. A verb that answers rejects when its call fails;
   `replaceText` resolves `ok`, `stale` or `error`.
-- `BlockChannel` / `WsDial` carry the workspace socket.
 - `ContainerModel` is the client's ONE follower of a container. `getAbilities()` is the load
   answer's `abilities` (the generated `Ability` words; absent is false), passed on by every
   provider adapter, each of which also answers `canTranscribe()` from it so a renderer, which may not
@@ -533,7 +532,7 @@ Escape cancels, and it takes the keyboard when first drawn), `ToolbarSeparator`,
 `action-status.js` is `ActionStatus`, what came of a lens's last action, said briefly; the ink
 lenses and the chat lens draw it in the toolbar.
 
-## 6. `shell/` — the workspace wire and host chrome
+## 6. `shell/` — the composition root and host chrome
 
 `shell/` is the composition root and the only package that constructs lenses.
 
@@ -570,9 +569,6 @@ lenses and the chat lens draw it in the toolbar.
   out a kind a draft cannot hold), Up again the one before,
   Down forward and past the newest an empty draft; emptiness and an edit are read from the
   container, not the surface.
-- `WorkspaceService` owns the WORKSPACE wire, `GET /api/ws/workspace` — one socket, many tenants.
-  The wire carries what Go pushes; the page speaks nothing on it but its heartbeat. Tenants claim
-  inbound frame `type` words; unclaimed frames drop.
 - `CommandService` (`shell/command-service.js`): slash-command dispatch and cancellation through
   the bound editor's `RunCommand` and `CancelCommand`. The page gives each command its id; the call
   answers the first step (PENDING, or a refusal, which rejects), and each later step arrives as the
@@ -582,16 +578,20 @@ lenses and the chat lens draw it in the toolbar.
   `Mentions` and `Resolve`. It sends no limit: Go answers every durable thing whose name holds the
   query, ranked, and the popover's list scrolls.
 - `DraftPaste`: the bound editor's `DraftPaste`. A paste the draft's container cannot place (an image, or a clipboard the page cannot read) is built by Go into blocks, any bytes kept as assets of the container being asked; `AskPanel` places them in the draft at the caret through `ComposerMount.insert`.
-- `InvalidationService`, the push tenant: claims `invalidate` / `jobs-changed` /
-  `container-deleted` / `container-updated` and re-dispatches them as DOM
-  events on `document`: a topic as `sieve:invalidate-{topic}`, a container frame as
-  `sieve:container-{updated,deleted}` with its fields as the detail (`uuid`, `kind`, and for an
-  update the container whole with `change`, `edited` and `created`), which an `hx-trigger`
-  filters on (`[detail.kind=='chat'&&detail.change!='content']`). `SaveStates` holds the
+- `InvalidationService` hears, through `DesktopBridge`, what the app tells every view
+  (`workspace:invalidate`, `jobs:changed`, `container:deleted`, `container:updated`,
+  `session:updated`) and re-dispatches each as a DOM event on `document`: a topic as
+  `sieve:invalidate-{topic}`, a container event as `sieve:container-{updated,deleted}` with its
+  fields as the detail (`uuid`, `kind`, and for an update the container's `name` and `meta` with
+  `change`, `edited` and `created`), which an `hx-trigger` filters on
+  (`[detail.kind=='chat'&&detail.change!='content']`). `SaveStates` holds the
   `edited` each update last said, which the status bar, the Meta dot and the tab strip's
-  edited marks paint from. On every connect it declares each topic stale and publishes
+  edited marks paint from. Once the page's views listen (`Workspace.bootEvents`, called last at
+  boot) its `resync` declares each topic stale, publishes a session update of every part and
   `InvalidationService.CONTAINERS_RESYNC` (`sieve:containers-resync`) for a view that refetches on
-  container events and no topic. `Workspace` hands a `sieve:container-updated` to the model mounted
+  container events and no topic, then calls the bound `Desktop.Listening`, which has the app tell
+  the job snapshot and every edited container again. Topic, `SessionPart` and `ContainerChange` are
+  the generated bindings' enums, re-exported by `ServiceContext`. `Workspace` hands a `sieve:container-updated` to the model mounted
   for its uuid (`ContainerModel.applyContainerUpdate`), to `TabLabels` (`shell/tab-labels.js`),
   which sets the name on that uuid's tab in the rendered strip, and, when a tab shows the uuid, to
   the strip's refetch. A `content` update for a mount whose last load's traits say
@@ -643,7 +643,7 @@ lenses and the chat lens draw it in the toolbar.
 - `RunningJobs` (`shell/running-jobs.js`): waits for `window.__sieveActiveJobs` to reach 0, showing
   `#pending-close-overlay` while it does; the library switch and the window's close wait on it.
 - `SpellControl` (`shell/spell-control.js`): the bound editor's `IgnoreWord` / `LearnWord` verbs
-  plus the `SetWorkspaceFeature` toggle. It claims no inbound frame words.
+  plus the `SetWorkspaceFeature` toggle.
 
 ### The workspace toolbar
 
@@ -656,8 +656,10 @@ A lens answers with `AbstractEditor.toolbarContents()` = its surface's groups, t
 
 ## 7. Generated code
 
-`frontend/src/static/generated/protocol.js` is generated from `sieve/protocol/`. JS speaks frame
-types and topics only through it.
+`frontend/src/static/generated/protocol.js` is generated from `sieve/protocol/`: the vocabularies
+no bound Go type carries (`Feature`, `Ability`, the command words) and the asset route. JS speaks
+them only through it; every other word the page and Go share (a `Topic`, a `ContainerChange`, a
+`SessionPart`, a `MenuVerb`) is a generated bindings enum, reached through `ServiceContext`.
 
 `frontend/src/static/generated/bindings/` is generated by `wails3 generate bindings` from the Go
 services `main` binds, through `go generate .` (`docs/how-to-build-and-release.md` §2), one folder

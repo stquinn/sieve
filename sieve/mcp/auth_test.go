@@ -45,12 +45,9 @@ func TestAuth_RejectsWithoutToken(t *testing.T) {
 	}
 }
 
-// The WS upgrade credential (App.WSToken) and the MCP registry are disjoint in
-// BOTH directions: requesthandlers proves an MCP token cannot open a wire, and
-// this proves the mirror — a well-formed 64-hex credential that is valid
-// elsewhere in the process opens nothing here, because membership of THIS
-// server's set is the only thing that passes. Minted inline since the WS token
-// itself lives in package main; any non-member is equivalent by construction.
+// A well-formed 64-hex credential this server never issued opens nothing,
+// because membership of THIS server's set is the only thing that passes; any
+// non-member is equivalent by construction.
 func TestAuth_RejectsAForeignToken(t *testing.T) {
 	s := newTestServer(t)
 

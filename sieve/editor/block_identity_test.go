@@ -220,7 +220,6 @@ func TestOpen_MigratesTheChildrenOfEveryContainer(t *testing.T) {
 			reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
 			reg.Register(notebook.NewInkPageKind(reg))
 			es := newTestEditorOver(st, reg, ds, chats, notebooks, time.Hour)
-			notebooks.SetChangeListener(es)
 			t.Cleanup(es.Stop)
 			uuid, tops := tc.store(t, st, ds, chats, notebooks)
 

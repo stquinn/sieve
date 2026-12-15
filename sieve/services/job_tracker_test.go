@@ -1,18 +1,47 @@
 package services
 
 import (
+	"sync"
 	"testing"
 	"time"
 
 	"sieve/sieve/domain"
 )
 
+// heardJobs records every snapshot a tracker tells its JobEvents.
+type heardJobs struct {
+	mu    sync.Mutex
+	heard []JobsSnapshot
+}
+
+func (h *heardJobs) JobsChanged(s JobsSnapshot) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.heard = append(h.heard, s)
+}
+
+// count is how many snapshots were told.
+func (h *heardJobs) count() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.heard)
+}
+
+// last is the snapshot told last.
+func (h *heardJobs) last() JobsSnapshot {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.heard[len(h.heard)-1]
+}
+
 func TestJobTracker_QueuedActiveFinishLifecycle(t *testing.T) {
-	notifications := 0
-	tr := NewJobTracker()
-	tr.Notify = func() { notifications++ }
+	heard := &heardJobs{}
+	tr := NewJobTracker(heard)
 
 	tr.Enqueue(domain.JobInfo{JobID: "j1", Label: "Refining…", Category: "ai"})
+	if told := heard.last(); len(told.Queued) != 1 || told.Queued[0].JobID != "j1" || told.Active == nil {
+		t.Fatalf("after Enqueue the snapshot told is %+v", told)
+	}
 	if got := tr.Queued(); len(got) != 1 || got[0].JobID != "j1" || got[0].State != "queued" {
 		t.Fatalf("after Enqueue, Queued()=%+v", got)
 	}
@@ -34,13 +63,13 @@ func TestJobTracker_QueuedActiveFinishLifecycle(t *testing.T) {
 	}
 	// Every transition notifies: the snapshot is pushed, never polled, so a
 	// transition nobody hears about is one the status bar never shows.
-	if notifications != 3 {
-		t.Fatalf("enqueue+activate+finish notified %d times, want 3", notifications)
+	if told := heard.last(); heard.count() != 3 || told.Active == nil || told.Queued == nil || len(told.Active)+len(told.Queued) != 0 {
+		t.Fatalf("enqueue+activate+finish told %d snapshots, the last %+v; want 3, the last empty", heard.count(), told)
 	}
 }
 
 func TestJobTracker_QueuedPreservesInsertionOrder(t *testing.T) {
-	tr := NewJobTracker()
+	tr := NewJobTracker(nil)
 	for _, id := range []string{"a", "b", "c"} {
 		tr.Enqueue(domain.JobInfo{JobID: id})
 	}
@@ -53,7 +82,7 @@ func TestJobTracker_QueuedPreservesInsertionOrder(t *testing.T) {
 // The snapshot is what the workspace push carries: every active job and every
 // queued one, each in insertion order.
 func TestJobTracker_SnapshotShape(t *testing.T) {
-	tr := NewJobTracker()
+	tr := NewJobTracker(nil)
 	tr.Enqueue(domain.JobInfo{JobID: "q1"})
 	tr.Enqueue(domain.JobInfo{JobID: "a1"})
 	tr.Activate("a1")
@@ -113,13 +142,13 @@ func TestJobTracker_Update(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			tr := NewJobTracker()
+			heard := &heardJobs{}
+			tr := NewJobTracker(heard)
 			clock := &fakeProgressClock{at: time.Unix(1000, 0)}
 			clock.install(tr)
 			tr.Enqueue(domain.JobInfo{JobID: "j"})
 			tr.Activate("j")
-			notifications := 0
-			tr.Notify = func() { notifications++ }
+			before := heard.count()
 			for _, s := range tc.steps {
 				clock.at = clock.at.Add(s.advance)
 				tr.Update("j", s.done, s.total)
@@ -130,7 +159,7 @@ func TestJobTracker_Update(t *testing.T) {
 					clock.fire()
 				}
 			}
-			if notifications != tc.notified {
+			if notifications := heard.count() - before; notifications != tc.notified {
 				t.Fatalf("notified %d times, want %d", notifications, tc.notified)
 			}
 			if len(clock.waits) != len(tc.scheduled) || (len(tc.scheduled) > 0 && clock.waits[0] != tc.scheduled[0]) {
@@ -148,17 +177,17 @@ func TestJobTracker_Update(t *testing.T) {
 }
 
 func TestJobTracker_DescribeKeepsStateAndProgress(t *testing.T) {
-	tr := NewJobTracker()
+	heard := &heardJobs{}
+	tr := NewJobTracker(heard)
 	tr.Enqueue(domain.JobInfo{JobID: "j", Label: "Syncing a notebook"})
 	tr.Activate("j")
 	tr.Update("j", 3, 9)
-	notified := 0
-	tr.Notify = func() { notified++ }
+	before := heard.count()
 	tr.Describe("j", "Syncing Ideas", "doc-1")
 	tr.Describe("j", "Syncing Ideas", "doc-1")
 	tr.Describe("nobody", "x", "y")
 	active := tr.Active()
-	if notified != 1 || len(active) != 1 || len(tr.Queued()) != 0 {
+	if notified := heard.count() - before; notified != 1 || len(active) != 1 || len(tr.Queued()) != 0 {
 		t.Fatalf("notified %d, active %v, queued %v", notified, active, tr.Queued())
 	}
 	if j := active[0]; j.Label != "Syncing Ideas" || j.DocID != "doc-1" || j.Done != 3 || j.Total != 9 {
@@ -167,11 +196,10 @@ func TestJobTracker_DescribeKeepsStateAndProgress(t *testing.T) {
 }
 
 func TestJobTracker_UpdateOfAnUnknownJobChangesNothing(t *testing.T) {
-	tr := NewJobTracker()
-	notified := 0
-	tr.Notify = func() { notified++ }
+	heard := &heardJobs{}
+	tr := NewJobTracker(heard)
 	tr.Update("nobody", 1, 2)
-	if notified != 0 || len(tr.Active())+len(tr.Queued()) != 0 {
+	if notified := heard.count(); notified != 0 || len(tr.Active())+len(tr.Queued()) != 0 {
 		t.Fatalf("notified %d, jobs %v %v", notified, tr.Active(), tr.Queued())
 	}
 }
