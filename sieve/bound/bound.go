@@ -42,12 +42,14 @@ type EditorPort interface {
 	// naming is under way, and refuses in words a person can be shown when
 	// nothing can name it now.
 	NameNow(ctx context.Context, uuid string) error
-	// ActiveContainer is the uuid of the container the session's active tab
-	// shows; "" when it has no tab.
-	ActiveContainer() string
+	// SetActiveTab declares container uuid the one the page shows: until the
+	// page declares one, no editor:block-changed or editor:marks event is sent.
+	// Each declaration, of the same container again too, sends its marks anew.
+	SetActiveTab(uuid string)
 	// OpenTab opens a tab of id, a container's uuid or a prompt's id, or takes
-	// the tab already open of it, makes it the active tab and returns it. An id
-	// that names nothing is refused, opening nothing.
+	// the tab already open of it, makes it the session's active tab and returns
+	// it; the page declares it shown (SetActiveTab) once it shows it. An id that
+	// names nothing is refused, opening nothing.
 	OpenTab(id string) (domain.Tab, error)
 	// CloseTabs closes the tab of each id in ids and returns the tab active
 	// afterwards. A document whose tab closes is filed as closing files it, and
@@ -254,7 +256,7 @@ type NotebooksPort interface {
 	// at.
 	PageViewed(uuid, pageID string)
 	// PageDrawn answers the drawing of a page asked of the page under request
-	// (the ink-draw-page frame) with drawing. An answer nothing waits for is
+	// (the notebook:draw-page event) with drawing. An answer nothing waits for is
 	// refused.
 	PageDrawn(request string, drawing notebook.DrawnPage) error
 }

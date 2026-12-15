@@ -343,7 +343,7 @@ func TestBlockDoc_ApplyOp_SetOrder(t *testing.T) {
 		t.Fatalf("block content lost in the reorder: %+v", s.Blocks[0].Attrs)
 	}
 
-	// Idempotent: replaying the same order is a no-op, so a stale duplicate frame
+	// Idempotent: replaying the same order is a no-op, so a stale duplicate op
 	// cannot scramble the document.
 	if err := s.ApplyOp(block.BlockOp{Type: "set-order", Order: []string{"pr-3", "pr-1", "pr-2"}}); err != nil {
 		t.Fatalf("replay: %v", err)

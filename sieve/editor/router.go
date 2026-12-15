@@ -116,7 +116,7 @@ func (r *Router) claimer(addr domain.Address) NodeSource {
 // container grain and the leaf travels on as the handle to reveal. Reading a
 // block's content is Resolve's job.
 //
-// It takes a string because every caller is a wire frame carrying a uri, and
+// It takes a string because every caller is a bound call carrying a uri, and
 // this is that door: the parse happens here.
 func (r *Router) Target(uri string) (domain.OpenTarget, error) {
 	addr, err := domain.ParseAddress(uri)

@@ -78,11 +78,11 @@ const (
 // this is a producer with an imperative in its vocabulary, not a second kind of
 // registration.
 //
-// Control is called on the goroutine the control frame arrived on, before the
+// Control is called on the goroutine of the call that sets the feature, before the
 // enablement is recorded, and it returns the parameters the engine is to
 // REMEMBER. That return is how an imperative parameter is CONSUMED: a feature
-// acts on it and hands back the state it wants to be left in, so the same frame
-// arriving twice acts twice instead of being deduplicated as a repeat of what is
+// acts on it and hands back the state it wants to be left in, so the same call
+// made twice acts twice instead of being deduplicated as a repeat of what is
 // already true. It returns too every change its imperative made to the
 // container's blocks, in order.
 //
@@ -92,10 +92,10 @@ type FeatureController interface {
 	Control(uuid string, enabled bool, parameters map[string]any) (map[string]any, Changes)
 }
 
-// FeatureScope says where a feature's enablement lives, and so which channel
-// controls it: a workspace-scoped feature is one answer for the whole app
+// FeatureScope says where a feature's enablement lives, and so which call
+// sets it (SetWorkspaceFeature or SetFeature): a workspace-scoped feature is one answer for the whole app
 // (spelling, bound to a persisted setting), while a document-scoped feature is
-// per open document and dies with its channel.
+// per open document and dies with its closing.
 type FeatureScope string
 
 const (
@@ -103,13 +103,13 @@ const (
 	ScopeDocument  FeatureScope = "document"
 )
 
-// ErrUnknownFeature refuses a control frame naming a feature nothing registered:
+// ErrUnknownFeature refuses setting a feature nothing registered:
 // enabling it would be enabling nothing, silently, forever.
 var ErrUnknownFeature = errors.New("no inspector is registered for that feature")
 
-// ErrFeatureScope refuses a control frame that arrived on the wrong channel for
-// the feature it names. The channel IS the scope, so a global feature toggled
-// from one document would be one document deciding for every other.
+// ErrFeatureScope refuses setting a feature through the call of the other
+// scope. The call IS the scope, so a global feature toggled from one document
+// would be one document deciding for every other.
 var ErrFeatureScope = errors.New("that feature is not controlled from this channel")
 
 // markKey names one feature's findings about one block — the grain suppression
@@ -173,7 +173,7 @@ type registration struct {
 // owns.
 //
 // Registration is participation: a feature exists because an inspector
-// registered it, so a control frame naming anything else is refused rather than
+// registered it, so setting anything else is refused rather than
 // remembered. One reading of the queued blocks per drain feeds every enabled inspector, which is
 // why a second feature costs a document nothing but its own inspect.
 type InspectionEngine struct {
@@ -198,11 +198,11 @@ type InspectionEngine struct {
 	// it, and they must: a drain that decided to push while a disable was between
 	// emptying hadMarks and sending its clears would land its marks after the
 	// clear, on a client that is no longer being checked and so will never hear
-	// the frame that removes them again.
+	// the event that removes them again.
 	//
 	// It is a SECOND lock rather than a longer hold of queueMu because a
-	// notifier call reaches the WS layer, and an enqueue off the op-apply path
-	// must never wait on the network.
+	// notifier call reaches the page's events, and an enqueue off the op-apply path
+	// must never wait on them.
 	//
 	// Lock order is sendMu THEN queueMu, never the reverse.
 	sendMu sync.Mutex
@@ -211,7 +211,7 @@ type InspectionEngine struct {
 // NewInspectionEngine binds an engine to the service that owns the open
 // documents. Every feature starts OFF: enablement arrives only through
 // SetWorkspaceFeature/SetDocumentFeature, so the composition root's persisted
-// settings and a live control frame take the same path. documents must be an
+// settings and the page's own setting of a feature take the same path. documents must be an
 // EditorService NewEditorService returned, or nil; any other EditorService panics.
 func NewInspectionEngine(documents EditorService) *InspectionEngine {
 	es, ok := documents.(*editorService)
@@ -229,7 +229,7 @@ func NewInspectionEngine(documents EditorService) *InspectionEngine {
 }
 
 // Register admits a producer under the feature word it answers to, scoped to the
-// channel that controls it. Registering the same word twice replaces the
+// call that sets it. Registering the same word twice replaces the
 // registration, which is what a library switch rebuilding the world wants.
 func (e *InspectionEngine) Register(inspector Inspector, scope FeatureScope) {
 	e.mu.Lock()
@@ -512,8 +512,8 @@ func (e *InspectionEngine) ownAbility(inspector Inspector) domain.Ability {
 // closeDocument drops uuid's queue, cancels its timer and forgets every
 // document-scoped feature it had switched on. Called from editorService.Close: a
 // container that closes mid-debounce must not drain after — there is no session
-// left to read and no client left to push to — and a channel close is the
-// implicit disable for everything scoped to that channel.
+// left to read and no client left to push to — and its closing is the
+// implicit disable for everything scoped to it.
 func (e *InspectionEngine) closeDocument(uuid string) {
 	e.queueMu.Lock()
 	defer e.queueMu.Unlock()

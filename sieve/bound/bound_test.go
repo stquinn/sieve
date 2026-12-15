@@ -48,10 +48,7 @@ func (e *editorAsked) NameNow(_ context.Context, uuid string) error {
 	return e.called("name now " + uuid)
 }
 
-func (e *editorAsked) ActiveContainer() string {
-	_ = e.called("active")
-	return ""
-}
+func (e *editorAsked) SetActiveTab(uuid string) { _ = e.called("set active tab " + uuid) }
 
 func (e *editorAsked) OpenTab(id string) (domain.Tab, error) {
 	return domain.Tab{}, e.called("open tab " + id)
@@ -328,7 +325,7 @@ func TestServices_BindExactlyTheirPortsAndDispatchToWhatThePortNamesNow(t *testi
 			{"Rename", []any{"c1", "Plans"}, refused},
 			{"NameNow", []any{"c1"}, refused},
 			{"Delete", []any{"c1"}, refused},
-			{"ActiveContainer", nil, nil},
+			{"SetActiveTab", []any{"c1"}, nil},
 			{"OpenTab", []any{"c1"}, refused},
 			{"CloseTabs", []any{[]string{"c1", "c2"}}, refused},
 			{"MoveTab", []any{2, 0}, refused},
@@ -364,7 +361,7 @@ func TestServices_BindExactlyTheirPortsAndDispatchToWhatThePortNamesNow(t *testi
 			{"SetWorkspaceFeature", []any{domain.FeatureSpellCheck, false, map[string]any(nil)}, refused},
 			{"RunCommand", []any{"x1", command.Invocation{Cmd: "btw"}}, refused},
 			{"CancelCommand", []any{"x1"}, nil},
-		}, []string{"new chat", "rename c1 Plans", "name now c1", "delete c1", "active", "open tab c1", "close tabs c1,c2", "move tab 2 0", "intent c1 keep",
+		}, []string{"new chat", "rename c1 Plans", "name now c1", "delete c1", "set active tab c1", "open tab c1", "close tabs c1,c2", "move tab 2 0", "intent c1 keep",
 			"load c1", "restore c1 3", "op c1 delete-block", "extract c1 todo b1", "paste slice c1 1", "paste c1 0", "drop c1 1", "place c1 1", "detect c1 prose",
 			"replace c1 b1", "replace batch c1 b1 1", "markdown c1 # x", "flush c1", "enter markdown c1", "enter wysiwyg c1", "export c1 html",
 			"focus c1", "presenting c1 true", "feature c1 find true", "retry c1 b1", "append exchange c1 0", "from transcript n1 p1",

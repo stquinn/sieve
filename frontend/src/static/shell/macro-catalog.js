@@ -25,6 +25,7 @@ import { BlockMacro, ActionMacro, TextMacro } from './trigger-providers.js'
 import { NowStamp } from './now-stamp.js'
 import { ContractViolation } from '../contract/sieve-block.js'
 import { LensCapability } from '../contract/lens-capabilities.js'
+import { SieveIcons } from '../base/icons.js'
 
 /**
  * The workspace verbs this catalog fronts — the one-call dialog opener and the
@@ -89,7 +90,6 @@ export class MacroCatalog {
 
   /** @param {string} name @returns {string} the shared icon set's markup for `name`, read the way the toolbar reads it */
   static #icon(name) {
-    const icons = /** @type {any} */ (window).SieveIcons
-    return (icons && icons[name]) || ''
+    return SieveIcons[name] || ''
   }
 }

@@ -25,15 +25,6 @@ import * as domain$0 from "../domain/models.js";
 import * as editor$0 from "../editor/models.js";
 
 /**
- * ActiveContainer is the uuid of the container the session's active tab
- * shows; "" when it has no tab.
- * @returns {$CancellablePromise<string>}
- */
-export function ActiveContainer() {
-    return $Call.ByID(2481228037);
-}
-
-/**
  * AppendExchange asks question in chat uuid and returns the exchange
  * inserted.
  * @param {string} uuid
@@ -289,8 +280,9 @@ export function NewDocumentFromTranscript(uuid, pageID) {
 
 /**
  * OpenTab opens a tab of id, a container's uuid or a prompt's id, or takes
- * the tab already open of it, makes it the active tab and returns it. An id
- * that names nothing is refused, opening nothing.
+ * the tab already open of it, makes it the session's active tab and returns
+ * it; the page declares it shown (SetActiveTab) once it shows it. An id that
+ * names nothing is refused, opening nothing.
  * @param {string} id
  * @returns {$CancellablePromise<domain$0.Tab>}
  */
@@ -431,6 +423,17 @@ export function RunCommand(id, inv) {
     return $Call.ByID(3715082574, id, inv).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType13($result);
     }));
+}
+
+/**
+ * SetActiveTab declares container uuid the one the page shows: until the
+ * page declares one, no editor:block-changed or editor:marks event is sent.
+ * Each declaration, of the same container again too, sends its marks anew.
+ * @param {string} uuid
+ * @returns {$CancellablePromise<void>}
+ */
+export function SetActiveTab(uuid) {
+    return $Call.ByID(3064833469, uuid);
 }
 
 /**

@@ -28,6 +28,7 @@ vi.mock('../src/static/shell/tab.js', () => ({
   },
 }))
 vi.mock('../src/static/lens/document-editor/note-editor.js', () => ({ NoteEditor: class {} }))
+vi.mock('../src/static/lens/document-editor/context-menu.js', () => ({ EditorContextMenu: class { register() { return this } } }))
 vi.mock('../src/static/lens/prompt/prompt-editor.js', () => ({ PromptEditor: class {} }))
 vi.mock('../src/static/shell/ask-panel.js', () => ({
   AskPanel: class { constructor() { this.composer = { editor: null } } pinFor() {} },

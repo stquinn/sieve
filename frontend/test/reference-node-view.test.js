@@ -121,7 +121,6 @@ describe('reference NodeView — double click opens where it lives', () => {
 
   afterEach(() => {
     delete W.sieveWorkspace
-    delete W.sieveShowInFiles
     document.body.innerHTML = ''
   })
 

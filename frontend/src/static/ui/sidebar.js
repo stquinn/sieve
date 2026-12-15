@@ -2,12 +2,6 @@
   var draggedId = null;
   var draggedParentId = null;
 
-  window.sieveShowInFiles = function(id) {
-    window.sieveWorkspace.desktop.ShowInFiles(id).catch(function(e) {
-      console.error('[sieve] ShowInFiles failed', e);
-    });
-  };
-
   document.addEventListener('dragstart', function(e) {
     const file = e.target.closest('.sidebar__file');
     if (file) {

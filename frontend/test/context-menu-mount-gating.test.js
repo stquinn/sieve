@@ -4,7 +4,7 @@
 //
 // Two rules, and only two. DATA verbs gate on PROVIDER SHAPE: a container with
 // no `detectExtractions` offers no Extract / Transform / Embed-in-Document, and
-// the gate is the one `typeof` already inside detectAndAppendExtractions. HOST
+// the gate is the one `typeof` already inside extractionItems. HOST
 // verbs gate on the lens's published capabilities: a verb that MAKES a block is
 // not offered where none can be made — which is what "no Ask inside an Ask"
 // means mechanically.
@@ -13,13 +13,15 @@
 // `{` picker cannot offer different things in the same mount.
 
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
-import { detectAndAppendExtractions } from '../src/static/lens/document-editor/surfaces/sieve-block-extension.js'
+import { extractionItems } from '../src/static/lens/document-editor/surfaces/sieve-block-extension.js'
+import { ContextMenu } from '../src/static/renderers/context-menu.js'
+import { SieveIcons } from '../src/static/base/icons.js'
 import { BlockMacro, ActionMacro } from '../src/static/shell/trigger-providers.js'
 import { LensCapability } from '../src/static/contract/lens-capabilities.js'
 
 vi.mock('../src/static/lens/document-editor/surfaces/sieve-block-extension.js', () => ({
   NodeViewRegistry: { extractContentEntryFromEditor: vi.fn(() => null) },
-  detectAndAppendExtractions: vi.fn(),
+  extractionItems: vi.fn(() => Promise.resolve([])),
   serializeNode: vi.fn(() => ''),
 }))
 vi.mock('../src/static/lens/document-editor/surfaces/prose-link.js', () => ({
@@ -53,7 +55,8 @@ beforeAll(async () => {
   const stubs = {}
   for (const name of STUBBED_VENDOR_MEMBERS) stubs[name] = makeProxy()
   Object.assign(globalThis.TipTap, stubs)
-  await import('../src/static/lens/document-editor/context-menu.js')
+  const { EditorContextMenu } = await import('../src/static/lens/document-editor/context-menu.js')
+  new EditorContextMenu(null, SieveIcons).register(new ContextMenu(document).attach())
 })
 
 afterAll(() => {
@@ -131,7 +134,7 @@ function menuLabels(pane) {
     .map((b) => b.textContent)
 }
 
-beforeEach(() => { vi.mocked(detectAndAppendExtractions).mockClear() })
+beforeEach(() => { vi.mocked(extractionItems).mockClear() })
 afterEach(() => { document.getElementById('sieve-context-menu')?.remove() })
 
 describe('host verbs come from the mount', () => {
@@ -258,13 +261,13 @@ describe('Clear Draft belongs to a mount that can be retired', () => {
   })
 })
 
-// The extraction path is gated ONCE, inside detectAndAppendExtractions, on the
+// The extraction path is gated ONCE, inside extractionItems, on the
 // presence of the provider's `detectExtractions`. The menu's part is only to
 // describe the source and ask; when there is nothing to describe it never asks.
 describe('data verbs gate on provider shape', () => {
   it('the menu asks nothing of a caret with no convertible source under it', () => {
     menuLabels(paneFor(lensWith(NOTE_CAPS)))
-    expect(detectAndAppendExtractions).not.toHaveBeenCalled()
+    expect(extractionItems).not.toHaveBeenCalled()
   })
 })
 

@@ -3,15 +3,15 @@
 // It owns its own JS-created overlay DOM, built lazily on first open and hung in
 // the editor pane it searches.
 //
-// THE SEARCH RUNS IN GO. This sends the find feature's control frame on the
-// container's own channel and nothing else: the matching, the case folding and
+// THE SEARCH RUNS IN GO. This sets the container's find feature through its
+// provider and does nothing else: the matching, the case folding and
 // every replacement are the server's, and what arrives back are marks the lens
 // draws. Nothing here reads the document.
 //
 // THE TWO REPLACES ARE DIFFERENT SPECIES. Replace-one SPENDS the match the
 // reader is standing on — one anchored write, answered — so it disarms until the
-// answer comes back. Replace-all is not a spend at all: it rides the control
-// frame as a parameter the find feature obeys against the live document, so it
+// answer comes back. Replace-all is not a spend at all: it rides the feature's
+// setting as a parameter the find feature obeys against the live document, so it
 // is idempotent and unanswered, and needs no ack gate. Both are offered only
 // where the container's abilities say `replace`, and armed only while there
 // is a match to replace.

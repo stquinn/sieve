@@ -37,10 +37,10 @@ describe('StatusBar save state', () => {
     new StatusBar(/** @type {any} */ (ws), new SaveStates(wire))
   })
 
-  /** The workspace wire says whether container uuid is edited.
+  /** The app tells whether container uuid is edited.
    *  @type {(uuid: string, edited: boolean, change?: string) => void} */
   let tell
-  /** The workspace socket connected again. @type {() => void} */
+  /** The page listens again, and is told everything anew. @type {() => void} */
   let resync
 
   /** The active tab's lens takes or hands over an edit. @param {boolean} holds */
@@ -72,7 +72,7 @@ describe('StatusBar save state', () => {
     expect(shown()).toEqual(want)
   })
 
-  it('shows what the last frame said, whatever the frame was sent for', () => {
+  it('shows what the last update said, whatever the update was sent for', () => {
     tell('note-1', true, ContainerChange.ChangeContent)
     expect(shown()).toEqual({ dot: 'unsaved', bar: 'unsaved' })
     // A rename while edited says edited still; a rename after the save says saved.
@@ -86,12 +86,12 @@ describe('StatusBar save state', () => {
     tell('note-1', false)
     hold(true)
     expect(shown()).toEqual({ dot: 'unsaved', bar: 'unsaved' })
-    // The edit came to nothing: nothing reached the container, so no frame follows.
+    // The edit came to nothing: nothing reached the container, so no update follows.
     hold(false)
     expect(shown()).toEqual({ dot: 'saved', bar: 'saved' })
   })
 
-  it('forgets what the wire said when the socket connects again, and takes the word that follows', () => {
+  it('forgets what the app said when the page listens again, and takes the word that follows', () => {
     tell('note-1', true)
     resync()
     expect(shown().bar).toBe('')

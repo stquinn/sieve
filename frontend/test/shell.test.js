@@ -45,10 +45,9 @@ vi.mock('../src/static/lens/document-editor/surfaces/block-position.js', () => (
   enclosingBlockId: vi.fn(),
 }))
 
-import { SieveEditor } from '../src/static/lens/document-editor/editor-shell.js'
 import { SieveTab } from '../src/static/shell/tab.js'
 import { SieveWorkspace } from '../src/static/shell/workspace.js'
-import { AbstractEditor } from '../src/static/lens/abstract-editor.js'
+import { AbstractEditor, AbstractEditor as SieveEditor } from '../src/static/lens/abstract-editor.js'
 import { Lens } from '../src/static/lens/lens.js'
 import { ProseMirrorEditor } from '../src/static/lens/document-editor/prosemirror-editor.js'
 import { NoteEditor } from '../src/static/lens/document-editor/note-editor.js'
@@ -452,12 +451,6 @@ describe('SieveWorkspace', () => {
     unsub()
     ws.openTab('doc-2')
     expect(calls).toEqual(['doc-1']) // only the first
-  })
-
-  it('module side effects expose the window globals editor.js relies on', () => {
-    expect(window.SieveTab).toBe(SieveTab)
-    expect(window.SieveEditor).toBe(SieveEditor)
-    expect(window.SieveSurface).toBe(AbstractSurface)
   })
 
   it('hears the page draws and what every view is told from construction', () => {
@@ -2247,9 +2240,9 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   })
 })
 
-// Deletion is an accomplished server-side fact broadcast on the workspace wire.
+// Deletion is an accomplished server-side fact the app tells as an event.
 // The workspace RECONCILES against it: whatever it still holds for that uuid —
-// the editor (whose destroy closes the document socket) and the tab bookkeeping
+// the editor (whose destroy closes its container) and the tab bookkeeping
 // — goes away. Nothing here performs a deletion, so the handler must be
 // idempotent and must tolerate a tab the response's OOB editor swap already
 // tore down.
@@ -2763,7 +2756,6 @@ describe('EditorMode (P2.C)', () => {
   it('is frozen and enumerates exactly the two modes', () => {
     expect(Object.isFrozen(EditorMode)).toBe(true)
     expect(EditorMode).toEqual({ WYSIWYG: 'wysiwyg', MARKDOWN: 'markdown' })
-    expect(window.SieveEditorMode).toBe(EditorMode)
   })
 })
 
@@ -3899,14 +3891,14 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     services.desktop.Quit.mockImplementation(() => { order.push('quit'); return Promise.resolve() })
     vi.spyOn(ws, 'flushSave').mockImplementation(() => { order.push('flush'); return Promise.resolve() })
     ws.bootEditorLifecycle()
-    win.__sieveActiveJobs = 1
+    const jobs = (/** @type {any[]} */ active) => document.dispatchEvent(new CustomEvent('sieve:jobs-changed', { detail: { active, queued: [] } }))
+    jobs([{ jobId: 'j1' }])
     close()
     await vi.advanceTimersByTimeAsync(2000)
     expect(order).toEqual(['ack', 'flush'])
-    win.__sieveActiveJobs = 0
+    jobs([])
     await vi.advanceTimersByTimeAsync(1000)
     expect(order).toEqual(['ack', 'flush', 'quit'])
-    delete win.__sieveActiveJobs
     vi.useRealTimers()
   })
 
@@ -3933,14 +3925,12 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
     ['its items at its point', { x: 120, y: 80, items: [{ label: 'Copy page', action: () => {} }] }, { x: 120, y: 80, labels: ['Copy page'] }],
     ['an empty menu for an intent with none', { x: 5, y: 6 }, { x: 5, y: 6, labels: [] }],
   ])("shows the menu a lens asks for through the app's one context menu: %s", (_name, intent, shown) => {
-    /** @type {any[]} */
-    const raised = []
-    const hear = (/** @type {any} */ e) => raised.push(e.detail)
-    document.addEventListener('sieve:contextmenu', hear)
     ws.onEditorModeEvent({ type: 'context-menu', ...intent })
-    document.removeEventListener('sieve:contextmenu', hear)
-    expect(raised.map((d) => ({ x: d.x, y: d.y, type: d.context.type, labels: d.context.items.map((/** @type {any} */ i) => i.label) })))
-      .toEqual([{ x: shown.x, y: shown.y, type: 'sieveBlock', labels: shown.labels }])
+    const menu = document.getElementById('sieve-context-menu')
+    expect(menu && { x: parseInt(menu.style.left), y: parseInt(menu.style.top),
+      labels: Array.from(menu.querySelectorAll('.ctx-item')).map((b) => b.textContent) })
+      .toEqual(shown.labels.length ? { x: shown.x, y: shown.y, labels: shown.labels } : null)
+    menu?.remove()
     expect(ajaxCalls).toEqual([])
   })
 

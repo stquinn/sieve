@@ -28,6 +28,7 @@
 import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.js'
 import { ReferenceRenderer } from '../../../../renderers/reference-renderer.js'
 import { SummaryEditDialog } from '../../summary-edit-dialog.js'
+import { SieveIcons } from '../../../../base/icons.js'
 
 ;(function () {
   'use strict'
@@ -84,7 +85,7 @@ import { SummaryEditDialog } from '../../summary-edit-dialog.js'
 
   var ReferenceNodeView = {
 
-    getIcon: function () { return window.SieveIcons && window.SieveIcons.smartFile },
+    getIcon: function () { return SieveIcons.smartFile },
     getFriendlyName: function () { return 'Reference' },
 
     // A chip has no editable text, so the arrows select it as ONE stop — joining
@@ -137,7 +138,7 @@ import { SummaryEditDialog } from '../../summary-edit-dialog.js'
 
     buildContextMenuItems: function (opts) {
       var node = opts.node
-      var IC = window.SieveIcons || {}
+      var IC = SieveIcons
       var target = ReferenceRenderer.targetFor(node.attrs)
       var items = [{ type: 'header', label: 'Reference' }]
       if (!target) return items

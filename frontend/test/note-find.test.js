@@ -568,18 +568,17 @@ describe('a page in a note', () => {
       .toEqual([documentAssetUrl('doc-1', image), null, mode])
     const target = at(page)
     expect(target).not.toBeNull()
-    const win = /** @type {any} */ (window)
     /** @type {any[]} */ let shown = []
-    const listen = (/** @type {any} */ e) => { shown = shown.concat(e.detail.context.items) }
-    win.SieveContextMenu = { appendItems: (/** @type {any[]} */ items) => { shown = shown.concat(items) } }
+    /** @type {Promise<any[]>|undefined} */ let more
+    const listen = (/** @type {any} */ e) => { shown = shown.concat(e.detail.context.items); more = e.detail.context.more }
     document.addEventListener('sieve:contextmenu', listen)
     try {
       /** @type {HTMLElement} */ (target).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
       await settle()
     } finally {
       document.removeEventListener('sieve:contextmenu', listen)
-      delete win.SieveContextMenu
     }
+    shown = shown.concat(more ? await more : [])
     const sent = offered.mock.calls.map(([kind, entries]) =>
       [kind, entries.map((/** @type {any} */ e) => [e.mimeType, (e.context && e.context.parentId) || ''])])
     expect(sent).toEqual(asked)

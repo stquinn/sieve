@@ -79,7 +79,7 @@ export function OpenOnTablet(uuid, pageID) {
 
 /**
  * PageDrawn answers the drawing of a page asked of the page under request
- * (the ink-draw-page frame) with drawing. An answer nothing waits for is
+ * (the notebook:draw-page event) with drawing. An answer nothing waits for is
  * refused.
  * @param {string} request
  * @param {notebook$0.DrawnPage} drawing

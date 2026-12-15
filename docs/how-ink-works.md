@@ -153,8 +153,8 @@ its sidebar row shows it as needing a newer Sieve, with a count in Settings → 
 
 ## 5. Notes held open for views
 
-- **`OpenNotes` / `OpenNote`** — the notes held open for views, each held by the destinations
-  (sockets) that asked its pages. An open note answers pages and hands out stroke changes at the
+- **`OpenNotes` / `OpenNote`** — the notes held open for views, each held by the views (a
+  notebook's uuid or the Live view's) that asked its pages. An open note answers pages and hands out stroke changes at the
   seq it reflects, and is restarted when its log is rewound or first published. Opening one reads
   no log. A page is answered from its own log (the notebook service's `pageLog`) when that log stands at the
   note's key, or the note stands at none and the key reaches the seq the log is known to reach;
@@ -163,10 +163,10 @@ its sidebar row shows it as needing a newer Sieve, with a count in Settings → 
   not answered so, or a page's log no longer stands there. A kept drawing the log has moved past
   (strokes after it handed out as changes) is still answered from the whole log.
 - **A page of a note with no published log** is refused as `syncing` (`ErrSyncing`,
-  `protocol.InkPageSyncing`). The socket is kept as a holder so the restart reaches it. The page,
+  `notebook.RefusalSyncing`). The view asking is kept as a holder so the restart reaches it. The page,
   transcript and live views show this as a `SyncingPanel` (`renderers/syncing-panel.js`) until
   that restart.
-- **`PageDrawings`** — the SVG a view drew of a fixed page (`ink-keep-drawing`), kept beside the
+- **`PageDrawings`** — the SVG a view drew of a fixed page (the bound `Notebooks.KeepDrawing`), kept beside the
   log as the asset `drawing-{page}-{key}.svg` and named in the page's `drawing` attr
   (`AttrPageDrawing`) as its absolute address, `sieve://{note}/drawing-{page}-{key}.svg`, as `image`
   names the page's PNG. Keeping one writes the page through `NotebookService.Update`, so every view
@@ -225,10 +225,8 @@ order, and a page's changes raised by the session re-inspect it.
   own (`namedNote.transcribed`) so a note named by hand before it settles is still handed on. A
   hand-off answered `false` is tried again after its own retry pause. A note first found at start
   counts as handed on up to the seq its stored description is of.
-- **`NameNow`** names one at once: the bound `Editor.NameNow`, the `ink-describe` frame,
-  the notebook menus and the Meta panel's button. The frame asks through `NoteNamer.AskToName`, an
-  AI-pool job that runs `NameNow` and whose end makes the reply; `ink-open-on-tablet` is likewise a
-  job of category `ink-sync` (`NotebookService.OpenOnTabletJob`).
+- **`NameNow`** names one at once: the bound `Editor.NameNow`, which the notebook menus and the
+  Meta panel's button call. Opening a notebook on its tablet is the bound `Notebooks.OpenOnTablet`.
 - **The Meta panel's times** (`NotebookService.Notebook`). *AI described* and the CLI are the run the
   description recorded. *Last written* is the note's created time plus the newest `startMillis` in its
   log (`link.NewestStart`), the tablet's clock; no record but a stroke carries a time, so an erasure, a
@@ -415,7 +413,7 @@ triggers ask, each through the page's job (`PageTranscripts.ask`, which asks the
   the note due. The other pages of an
   old notebook are left for their reader. The first page to transcribe is drawn first; `ErrNoDrawer` (no window) or a drawing that times
   out answers `false`, submitting nothing and marking no page `failed`, so the note stays due.
-- `PageViewed`, from the `ink-page-viewed` frame: `DigitalNoteLens` sends it once the reader has
+- `PageViewed`, the bound `Notebooks.PageViewed`: `DigitalNoteLens` calls it once the reader has
   stayed 3 s on one page in Page view with the window showing. A page written on in a note that has not
   settled since is left for `NoteSettled` (`NoteNamer.beingWritten`). Showing a transcript never starts one;
   thumbnails and the image endpoint never trigger it.

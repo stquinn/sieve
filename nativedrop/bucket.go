@@ -16,8 +16,8 @@ import (
 // packages that must see the SAME slot.
 var Default = NewBucket()
 
-// freshFor is how long a caught drop stays redeemable. The redeem arrives on
-// the next WS frame after the gesture — milliseconds — so anything old is a
+// freshFor is how long a caught drop stays redeemable. The redeem is the
+// page's next call after the gesture — milliseconds — so anything old is a
 // drop nobody claimed.
 const freshFor = 5 * time.Second
 

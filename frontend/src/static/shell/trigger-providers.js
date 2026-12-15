@@ -752,7 +752,7 @@ export class MentionProvider extends TriggerProvider {
   /**
    * The library is unbounded, so this is a DEBOUNCED ROUND-TRIP rather than a
    * local filter. A BLANK prefix never queries: Go answers an empty query with
-   * nothing, so the frame would buy an empty list at the cost of a socket write
+   * nothing, so the call would buy an empty list at the cost of a round-trip
    * on every `@` keystroke — and since the token is sticky, "@ " is blank too.
    * @param {string} prefix @returns {Promise<any[]>}
    */

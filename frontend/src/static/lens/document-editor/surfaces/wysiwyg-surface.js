@@ -34,7 +34,7 @@ import {
   ActionMacro, BlockInsertProvider, EmojiProvider, MentionProvider, SlashCommandProvider,
 } from '../../../shell/trigger-providers.js'
 import { ProseMirrorHost, BlockMakingProseMirrorHost, CaretPlacement } from '../../../shell/trigger-host.js'
-import { getSieveNodes, getSieveBlockLabel, serializeNode, sieveBlockAttrs } from './sieve-block-extension.js'
+import { getSieveNodes, getSieveBlockLabel, serializeNode, sieveBlockAttrs, NativeCodeBlock } from './sieve-block-extension.js'
 import { BlockSelection } from '../block-selection.js'
 import { ClipboardSlice } from '../clipboard-slice.js'
 import { isNativeProseNodeName } from '../../../renderers/block-kinds.js'
@@ -57,6 +57,7 @@ import { BlockDropTarget } from './block-drop-target.js'
 import { ASSET_DRAG_TYPE } from '../../../contract/container-provider.js'
 import { BlockIdentity } from '../../../renderers/block-identity.js'
 import { BlockRenderer } from '../../../renderers/block-renderer.js'
+import { SieveIcons } from '../../../base/icons.js'
 
 const FORMATTING_GROUPS = Object.freeze([
   Object.freeze([
@@ -498,7 +499,7 @@ export class WysiwygSurface extends AbstractSurface {
    */
   toolbarContents() {
     const self = this
-    const icons = /** @type {any} */ (window).SieveIcons || {}
+    const icons = SieveIcons
     return FORMATTING_GROUPS.map((specs) => new ButtonGroup(specs.map((spec) => new ToolbarButton({
       iconHtml: icons[spec.icon] || '',
       title: spec.title,
@@ -601,7 +602,7 @@ export class WysiwygSurface extends AbstractSurface {
             ]
           }
         }),
-      ].concat(window.SieveNativeCodeBlock ? [window.SieveNativeCodeBlock] : [])
+      ].concat(NativeCodeBlock ? [NativeCodeBlock] : [])
        .concat(ProseGroup ? [ProseGroup] : [])
        .concat(getSieveNodes()).concat([
         T.TaskList,
@@ -1006,7 +1007,7 @@ export class WysiwygSurface extends AbstractSurface {
    * @returns {import('../../../shell/trigger-providers.js').Macro[]}
    */
   static macrosFor(catalog, pane, caps) {
-    const icons = /** @type {any} */ (window).SieveIcons || {}
+    const icons = SieveIcons
     return (catalog ? catalog.list() : []).concat(WysiwygSurface.#PRESETS.map((preset) => new ActionMacro({
       label: preset.label,
       name: preset.name,
@@ -2698,5 +2699,3 @@ export class WysiwygSurface extends AbstractSurface {
     return docPosForBlockIndex(editorPane.state.doc, idx)
   }
 }
-
-window.SieveWysiwygSurface = WysiwygSurface

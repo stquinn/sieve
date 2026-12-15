@@ -532,17 +532,18 @@ describe('element mode: what the seam takes away, and from whom', () => {
 
       /** @type {any[]} */
       let items = []
-      const listen = (/** @type {any} */ e) => { items = e.detail.context.items }
-      const menu = /** @type {any} */ (window)
-      menu.SieveContextMenu = { appendItems: (/** @type {any[]} */ more) => { items = items.concat(more) } }
+      /** @type {Promise<any[]>|undefined} */
+      let more
+      const listen = (/** @type {any} */ e) => { items = e.detail.context.items; more = e.detail.context.more }
       document.addEventListener('sieve:contextmenu', listen)
       try {
         target.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
         await settle()
       } finally {
         document.removeEventListener('sieve:contextmenu', listen)
-        delete menu.SieveContextMenu
       }
+      const later = more ? await more : []
+      if (later.length) items = items.concat([{ type: 'divider' }], later)
       const labels = items.map((it) => it.type === 'header' ? '# ' + it.label : (it.label || '—'))
       return { items, labels, extract }
     }

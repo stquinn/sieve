@@ -2885,14 +2885,6 @@ func TestEditorService_OpenRefusesANotebookWithoutItsService(t *testing.T) {
 	}
 }
 
-// sessionOf is a StateService whose session is session; anything but LoadSession panics.
-type sessionOf struct {
-	services.StateService
-	session domain.Session
-}
-
-func (s sessionOf) LoadSession() domain.Session { return s.session }
-
 // sessionHeld is a StateService holding its session in memory; anything but LoadSession and
 // UpdateSession panics.
 type sessionHeld struct {
@@ -3053,7 +3045,7 @@ func TestEditorService_ATabHoldsWhatItShowsUntilItCloses(t *testing.T) {
 }
 
 // What the page records of a tab is the tab's: SetPresenting and SetScroll are kept on it and load
-// with it, and Focus makes it the focused container until another tab becomes active.
+// with it, and Focus makes it the focused container until the page declares another tab active.
 func TestEditorService_PresentingScrollAndFocusFollowTheTab(t *testing.T) {
 	es, held := newTabEditor(t)
 	held.session = domain.Session{}
@@ -3085,11 +3077,9 @@ func TestEditorService_PresentingScrollAndFocusFollowTheTab(t *testing.T) {
 	if got := es.FocusedDocument(); got != second {
 		t.Errorf("FocusedDocument = %q, want %q", got, second)
 	}
-	if _, err := es.OpenTab(first); err != nil {
-		t.Fatal(err)
-	}
+	es.SetActiveTab(first)
 	if got := es.FocusedDocument(); got != "" {
-		t.Errorf("FocusedDocument after another tab became active = %q, want none", got)
+		t.Errorf("FocusedDocument after another tab was declared active = %q, want none", got)
 	}
 }
 
@@ -3123,24 +3113,26 @@ func TestEditorService_MoveTabMovesOrRefuses(t *testing.T) {
 	}
 }
 
-// The active container is the session's active tab's, and nothing when the session has no tab or
-// there is no session.
-func TestEditorService_ActiveContainerIsTheSessionsActiveTab(t *testing.T) {
-	tabs := []domain.Tab{{ID: "first"}, {ID: "second"}}
-	for _, tc := range []struct {
-		name  string
-		state services.StateService
-		want  string
+// The active container is the page's to declare: a session's active tab, restored or opened,
+// makes nothing active, SetActiveTab makes its container active, and closing that container's tab
+// leaves nothing active.
+func TestEditorService_TheActiveContainerIsThePagesToDeclare(t *testing.T) {
+	es, held := newTabEditor(t)
+	held.session = domain.Session{Tabs: []domain.Tab{{ID: "prompt:a"}, {ID: "prompt:b"}}, ActiveIdx: 1}
+	for _, step := range []struct {
+		name string
+		do   func()
+		want string
 	}{
-		{"the active tab", sessionOf{session: domain.Session{Tabs: tabs, ActiveIdx: 1}}, "second"},
-		{"no tab", sessionOf{session: domain.Session{ActiveIdx: 0}}, ""},
-		{"no session", nil, ""},
+		{"a restored session", func() {}, ""},
+		{"a tab opened", func() { _, _ = es.OpenTab("prompt:a") }, ""},
+		{"a tab declared", func() { es.SetActiveTab("prompt:a") }, "prompt:a"},
+		{"another tab closed", func() { _, _ = es.CloseTabs([]string{"prompt:b"}) }, "prompt:a"},
+		{"its tab closed", func() { _, _ = es.CloseTabs([]string{"prompt:a"}) }, ""},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			es := NewEditorService(nil, tc.state, nil, 0).(*editorService)
-			if got := es.ActiveContainer(); got != tc.want {
-				t.Errorf("ActiveContainer = %q, want %q", got, tc.want)
-			}
-		})
+		step.do()
+		if got := es.ActiveContainer(); got != step.want {
+			t.Errorf("after %s, ActiveContainer = %q, want %q", step.name, got, step.want)
+		}
 	}
 }

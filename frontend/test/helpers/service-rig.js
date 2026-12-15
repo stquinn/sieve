@@ -4,8 +4,7 @@
 // call a spy that resolves; `documentRig` builds a REAL DocumentService and
 // follower models over it, and `providerRig` adds the provider a lens is
 // handed, so a test holds what a lens holds and asserts the bound calls its
-// verbs make. `change` builds the changes Go returns. FakeSocket stands in for
-// the workspace channel's socket. Nothing touches a real socket or Go.
+// verbs make. `change` builds the changes Go returns. Nothing touches Go.
 
 import { vi } from 'vitest'
 import { DocumentService } from '../../src/static/container/document-service.js'
@@ -158,7 +157,7 @@ export function fakeServices() {
       Rename: vi.fn((/** @type {string} */ uuid, /** @type {string} */ name) => Promise.resolve({ uuid, kind: 'chat', name, meta: {} })),
       Delete: vi.fn((/** @type {string} */ _uuid) => Promise.resolve()),
       NameNow: vi.fn((/** @type {string} */ _uuid) => Promise.resolve()),
-      ActiveContainer: vi.fn(() => Promise.resolve('')),
+      SetActiveTab: vi.fn((/** @type {string} */ _uuid) => Promise.resolve()),
       OpenTab: vi.fn((/** @type {string} */ id) => Promise.resolve({ id, mode: 'wysiwyg' })),
       CloseTabs: vi.fn((/** @type {string[]} */ _ids) => Promise.resolve({ id: 'after-close', mode: 'wysiwyg' })),
       MoveTab: vi.fn((/** @type {number} */ _from, /** @type {number} */ _to) => Promise.resolve()),

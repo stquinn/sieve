@@ -163,15 +163,14 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 		StartError string
 		ThemeName  string
 		requesthandlers.SessionLayoutView
-		SidebarWidth     int
-		MetaWidth        int
-		PromptsHeight    int
-		AskPanelHeight   int
-		ActiveUUID       string
-		ActiveMode       string
-		ActiveKind       string
-		AutosaveDebounce int
-		CLITimeoutLong   int
+		SidebarWidth   int
+		MetaWidth      int
+		PromptsHeight  int
+		AskPanelHeight int
+		ActiveUUID     string
+		ActiveMode     string
+		ActiveKind     string
+		CLITimeoutLong int
 		// MaxAttachmentBytes is the user's attachment ceiling (#84). The client
 		// enforces it before it reads a file at all, so it has to know the number
 		// Go would enforce — not a constant of its own that can drift from it.
@@ -193,7 +192,6 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 		ActiveUUID:         activeUUID,
 		ActiveMode:         activeMode,
 		ActiveKind:         activeKind,
-		AutosaveDebounce:   settings.AutosaveDebounce,
 		CLITimeoutLong:     settings.CLITimeoutLong,
 		MaxAttachmentBytes: settings.MaxAttachmentBytes,
 		SpellcheckEnabled:  current != nil && settings.SpellcheckEnabled(),

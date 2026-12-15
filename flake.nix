@@ -81,7 +81,7 @@
           src = ./.;
 
           proxyVendor = true;
-          vendorHash = "sha256-Qd8M1mCRpabPRhzx53altO3svi/S9jpmL5UGqw/1PWU=";
+          vendorHash = "sha256-0ImpNgZzqDE1/+0ZCPZlmipjBJZLfoMA2igWyq/Zmtc=";
 
           tags = [ "production" ];
 

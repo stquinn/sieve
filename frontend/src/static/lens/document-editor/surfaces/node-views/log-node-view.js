@@ -12,6 +12,7 @@ import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.j
 import { MODE } from '../../../../contract/sieve-block.js'
 import { LogRenderer } from '../../../../renderers/log-renderer.js'
 import { documentAssetUrl } from '../../../../renderers/asset-urls.js'
+import { SieveIcons } from '../../../../base/icons.js'
 
 ;(function () {
   'use strict'
@@ -97,7 +98,7 @@ import { documentAssetUrl } from '../../../../renderers/asset-urls.js'
     },
 
     getFriendlyName: function() { return 'Log' },
-    getIcon: function() { return window.SieveIcons && window.SieveIcons.terminal },
+    getIcon: function() { return SieveIcons.terminal },
 
     getInitialContentHTML: function(data) {
       return esc(typeof data.source === 'string' ? data.source : '')

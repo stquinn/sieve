@@ -420,7 +420,7 @@ func (o *OpenNote) release(holder string) bool {
 }
 
 // OpenNotes are the Digital Notes held open for views, by container uuid, each by the destinations
-// that hold it: a destination is a name its caller chooses, such as the socket a view is on, and
+// that hold it: a destination is a name its caller chooses, such as the uuid of the view that shows it, and
 // every stroke change and restart of a note is handed out once for all of its holders. A note is
 // held from the first Open of its container by any destination until the last of them releases
 // it; a container not held costs nothing. It is safe for concurrent use.

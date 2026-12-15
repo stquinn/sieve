@@ -249,5 +249,3 @@ export class SieveTab {
     if (held) this.#notifyHeldEdits()
   }
 }
-
-window.SieveTab = SieveTab

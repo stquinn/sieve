@@ -437,36 +437,19 @@ func (h *heardBlocks) all() []BlockChanged {
 	return slices.Clone(h.heard)
 }
 
-// hearJobs has h hear the blocks es tells of, and makes uuid the container es's session shows
-// active, through a session held in memory, when es keeps no session of its own. It returns h.
+// hearJobs has h hear the blocks es tells of, and makes uuid the active container. It returns h.
 func hearJobs(es *editorService, uuid string, h *heardBlocks) *heardBlocks {
-	if es.state == nil {
-		showTabs(es, uuid)
-	}
+	activate(es, uuid)
 	es.SetBlockEvents(h)
 	return h
 }
 
-// showTabs gives es a session held in memory whose tabs show uuids, the first of them active: the
-// active container is the one the inspection engine checks and the one whose job changes are told.
-func showTabs(es *editorService, uuids ...string) {
-	session := domain.Session{}
-	for _, uuid := range uuids {
-		session.Tabs = append(session.Tabs, domain.Tab{ID: uuid})
-	}
-	es.state = &sessionHeld{StateService: es.state, session: session}
-}
-
-// activate makes the tab of uuid the active one of the session showTabs gave es.
+// activate makes uuid the active container, the one the inspection engine checks and whose job
+// changes are told, as the page's SetActiveTab does, without the check SetActiveTab asks for.
 func activate(es *editorService, uuid string) {
-	held := es.state.(*sessionHeld)
-	held.mu.Lock()
-	defer held.mu.Unlock()
-	for i, tab := range held.session.Tabs {
-		if tab.ID == uuid {
-			held.session.ActiveIdx = i
-		}
-	}
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	es.active = uuid
 }
 
 // idOf is the id of the first block changes holds, with err; "" when none holds a block.

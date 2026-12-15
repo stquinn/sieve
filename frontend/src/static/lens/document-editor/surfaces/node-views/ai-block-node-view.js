@@ -13,6 +13,7 @@ import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.j
 import { REGION } from '../../../../renderers/block-renderer.js'
 import { setRefChain, clearRefChain } from '../ai-target-decoration.js'
 import { AiBlockRenderer } from '../../../../renderers/ai-block-renderer.js'
+import { SieveIcons } from '../../../../base/icons.js'
 
 ;(function () {
   'use strict'
@@ -94,7 +95,7 @@ import { AiBlockRenderer } from '../../../../renderers/ai-block-renderer.js'
       },
     },
 
-    getIcon: function(node) { return window.SieveIcons && window.SieveIcons.sparkle },
+    getIcon: function(node) { return SieveIcons.sparkle },
     getFriendlyName: function(node) { return node.attrs.type == 'EXPLAIN' ? 'Explain' : 'Ask AI' },
 
     // A whole block copied INSIDE Sieve rebuilds from the framework's

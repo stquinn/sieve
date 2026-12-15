@@ -33,7 +33,7 @@ const (
 
 // Text features name the producers that read the substrate — one word per
 // registered inspector. A feature word is DATA: it selects which producer a
-// control frame is about, and it rides the marks a producer pushed so a consumer
+// feature setting is about, and it rides the marks a producer pushed so a consumer
 // can draw each producer's findings its own way. It never reaches the write
 // lane, which resolves an anchor without learning who made it.
 const (

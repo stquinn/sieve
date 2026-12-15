@@ -19,6 +19,9 @@ import { CellSelection } from '@tiptap/pm/tables'
 import { SPELL_FEATURE } from '../src/static/lens/document-editor/surfaces/spell-decoration.js'
 import { FIND_FEATURE } from '../src/static/contract/container-update-listener.js'
 import { fakeServices } from './helpers/service-rig.js'
+import { ContextMenu } from '../src/static/renderers/context-menu.js'
+import { WorkspaceMenus } from '../src/static/shell/workspace-menus.js'
+import { SieveIcons } from '../src/static/base/icons.js'
 
 const REGISTERED = ['python', 'go', 'javascript']
 
@@ -30,7 +33,7 @@ vi.mock('../src/static/renderers/highlighting.js', () => ({
 }))
 vi.mock('../src/static/lens/document-editor/surfaces/sieve-block-extension.js', () => ({
   NodeViewRegistry: { extractContentEntryFromEditor: vi.fn(() => null) },
-  detectAndAppendExtractions: vi.fn(),
+  extractionItems: vi.fn(() => Promise.resolve([])),
   serializeNode: vi.fn(() => ''),
 }))
 vi.mock('../src/static/lens/document-editor/surfaces/prose-link.js', () => ({
@@ -64,8 +67,22 @@ beforeAll(async () => {
   const stubs = {}
   for (const name of STUBBED_VENDOR_MEMBERS) stubs[name] = makeProxy()
   Object.assign(globalThis.TipTap, stubs)
-  await import('../src/static/lens/document-editor/context-menu.js')
+  const { EditorContextMenu } = await import('../src/static/lens/document-editor/context-menu.js')
+  const menu = new ContextMenu(document).attach()
+  new EditorContextMenu(spell, SieveIcons).register(menu)
+  new WorkspaceMenus(services, workspace).register(menu)
 })
+
+/** The workspace's spelling verbs the editor menu is built with, recording each word. */
+const spell = { ignored: /** @type {string[]} */ ([]), learned: /** @type {string[]} */ ([]),
+  ignore(/** @type {string} */ w) { this.ignored.push(w) },
+  learn(/** @type {string} */ w) { this.learned.push(w) } }
+
+/** The bound services and Workspace verbs the workspace menus are built with; each
+ *  suite fills them in. @type {any} */
+const services = {}
+/** @type {any} */
+const workspace = {}
 
 afterAll(() => {
   for (const name of STUBBED_VENDOR_MEMBERS) delete globalThis.TipTap[name]
@@ -461,18 +478,13 @@ describe('the spelling section', () => {
   // accepted here is accepted in every document open beside this one. The host
   // is reached the way every other workspace verb in this menu reaches it.
   it('offers Ignore and Add to dictionary, and hands the WORD to the workspace', () => {
-    const spell = { ignored: /** @type {string[]} */ ([]), learned: /** @type {string[]} */ ([]),
-      ignore(/** @type {string} */ w) { this.ignored.push(w) },
-      learn(/** @type {string} */ w) { this.learned.push(w) } }
-    const prevWs = window.sieveWorkspace
-    window.sieveWorkspace = /** @type {any} */ ({ spell })
-    try {
-      const pane = paneOver(caretInProse(), spellingLens([spellMark('teh', ['the'])]))
-      itemNamed(openMenu(pane), 'Ignore').click()
-      itemNamed(openMenu(pane), 'Add to dictionary').click()
-      expect(spell.ignored).toEqual(['teh'])
-      expect(spell.learned).toEqual(['teh'])
-    } finally { window.sieveWorkspace = prevWs }
+    spell.ignored.length = 0
+    spell.learned.length = 0
+    const pane = paneOver(caretInProse(), spellingLens([spellMark('teh', ['the'])]))
+    itemNamed(openMenu(pane), 'Ignore').click()
+    itemNamed(openMenu(pane), 'Add to dictionary').click()
+    expect(spell.ignored).toEqual(['teh'])
+    expect(spell.learned).toEqual(['teh'])
   })
 
   // The mark nothing was close to is exactly the one a reader has an answer
@@ -845,9 +857,8 @@ describe('the notebook and Live menus', () => {
     document.addEventListener('sieve:status-message', say)
     fetched = vi.fn()
     vi.stubGlobal('fetch', fetched)
-    const services = fakeServices()
-    ;/** @type {any} */ (window).sieveWorkspace = { open: vi.fn(), close: vi.fn(), closeOthers: vi.fn(), closeAll: vi.fn(),
-      editor: services.editor, notebooks: services.notebooks }
+    Object.assign(services, fakeServices())
+    Object.assign(workspace, { open: vi.fn(), close: vi.fn(), closeOthers: vi.fn(), closeAll: vi.fn() })
   })
   afterEach(() => {
     document.removeEventListener('sieve:status-message', say)
@@ -879,16 +890,13 @@ describe('the notebook and Live menus', () => {
     ['folder', 'Delete Folder...'],
     ['notebook', 'Delete Notebook...'],
   ])('a %s offers every library item\'s Show in Files and Delete, in that order with a divider between', (type, del) => {
-    const shown = vi.fn()
-    ;/** @type {any} */ (window).sieveShowInFiles = shown
     const labels = labelsOf(openOn({ type, id: 'x1', name: 'Item', isTab: false }))
     expect(labels.indexOf(del)).toBe(labels.indexOf('Show in Files') + 1)
     const shownItem = itemNamed(openOn({ type, id: 'x1', name: 'Item', isTab: false }), 'Show in Files')
     expect(shownItem.nextElementSibling?.classList.contains('ctx-separator')).toBe(true)
     expect(labelOf(/** @type {Element} */ (shownItem.nextElementSibling?.nextElementSibling))).toBe(del)
     itemNamed(openOn({ type, id: 'x1', name: 'Item', isTab: false }), 'Show in Files').click()
-    expect(shown).toHaveBeenCalledWith('x1')
-    delete (/** @type {any} */ (window)).sieveShowInFiles
+    expect(services.desktop.ShowInFiles.mock.calls).toEqual([['x1']])
   })
 
   it('a tab of a notebook its tablet names offers no Rename..., as the Notebooks item\'s marker says', () => {
@@ -943,7 +951,7 @@ describe('the notebook and Live menus', () => {
     ['that it opened', () => Promise.resolve({ outcome: 'opened', reason: '', message: 'Opened on Note Air' }), { text: 'Opened on Note Air', error: false }],
     ['why it was refused', () => Promise.reject(new Error('n1 is not a held Digital Note')), { text: 'n1 is not a held Digital Note', error: true }],
   ])('Open on device asks the bound notebooks to open the note and says %s', async (_name, answer, want) => {
-    const ws = /** @type {any} */ (window).sieveWorkspace
+    const ws = { ...services, ...workspace }
     ws.notebooks.OpenOnTablet.mockImplementationOnce(answer)
     itemNamed(openOn({ type: 'notebook', id: 'n1', name: 'Ideas', isTab: true }), 'Open on device').click()
     await settle()
@@ -955,7 +963,7 @@ describe('the notebook and Live menus', () => {
     ['Resync syncs the note again through the bound notebooks', 'Resync', 'notebooks', 'Resync', 'Resyncing Ideas from the tablet…'],
     ['Refresh name and summary names the note now through the bound editor', 'Refresh name and summary', 'editor', 'NameNow', 'Naming Ideas…'],
   ])('%s and says it has begun', async (_name, label, service, method, says) => {
-    const ws = /** @type {any} */ (window).sieveWorkspace
+    const ws = { ...services, ...workspace }
     itemNamed(openOn({ type: 'notebook', id: 'n1', name: 'Ideas', isTab: false }), label).click()
     await settle()
     expect(ws[service][method].mock.calls).toEqual([['n1']])
@@ -963,7 +971,7 @@ describe('the notebook and Live menus', () => {
   })
 
   it('a Resync refused says why', async () => {
-    const ws = /** @type {any} */ (window).sieveWorkspace
+    const ws = { ...services, ...workspace }
     ws.notebooks.Resync.mockRejectedValueOnce(new Error('the tablet is not connected'))
     itemNamed(openOn({ type: 'notebook', id: 'n1', name: 'Ideas', isTab: false }), 'Resync').click()
     await settle()
@@ -971,7 +979,7 @@ describe('the notebook and Live menus', () => {
   })
 
   it('Open this note opens the notebook the Live view mirrors, and says when there is none', async () => {
-    const ws = /** @type {any} */ (window).sieveWorkspace
+    const ws = { ...services, ...workspace }
     ws.notebooks.LiveNote.mockResolvedValueOnce('n1')
     itemNamed(openOn({ type: 'inkLive', id: 'v1', name: 'Live', isTab: true }), 'Open this note').click()
     await settle()
@@ -987,14 +995,13 @@ describe('the notebook and Live menus', () => {
 })
 
 describe('the note and prompt menus', () => {
-  /** @type {ReturnType<typeof fakeServices>} */ let services
   /** @type {CustomEvent[]} */ let said
   const say = (/** @type {Event} */ e) => said.push(/** @type {CustomEvent} */ (e))
   beforeEach(() => {
     said = []
     document.addEventListener('sieve:status-message', say)
-    services = fakeServices()
-    ;/** @type {any} */ (window).sieveWorkspace = { open: vi.fn(), reloadShown: vi.fn(), editor: services.editor, prompts: services.prompts }
+    Object.assign(services, fakeServices())
+    Object.assign(workspace, { open: vi.fn(), reloadShown: vi.fn() })
   })
   afterEach(() => { document.removeEventListener('sieve:status-message', say) })
 
@@ -1025,7 +1032,7 @@ describe('the note and prompt menus', () => {
     itemNamed(openOn({ type: 'prompt', id: 'prompt:file', name: 'Filing' }), 'Remove Addendum').click()
     await settle()
     expect(services.prompts.RemoveAddendum.mock.calls).toEqual([['prompt:file']])
-    expect(/** @type {any} */ (window).sieveWorkspace.reloadShown.mock.calls).toEqual([['prompt:file']])
+    expect(workspace.reloadShown.mock.calls).toEqual([['prompt:file']])
   })
 })
 

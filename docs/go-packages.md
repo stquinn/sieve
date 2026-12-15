@@ -94,7 +94,7 @@ so a `services → block` edge closes a cycle. A type shared by a service and a 
 
 `SieveBlock` (with its `Elements`) holds a block's own data and every operation on it. `Document`,
 `Chat` and `Notebook` are the containers (§3), and `Container` is the contract a container answers: its
-id, kind (`Kind`, a `ContainerKind`, the one typed kind every container, tab and wire frame names),
+id, kind (`Kind`, a `ContainerKind`, the one typed kind every container, tab, bound call and event names),
 name, summary, `.meta` (`Meta`, a `DocumentMeta`; a chat's and a
 notebook's over a copy, since their services write it), blocks in order, assets and version. Every container
 satisfies it — a `Note` or `Buffer` answering its blocks by a parse of its body — and

@@ -53,14 +53,15 @@ export class LibraryActions {
    * @param {ActionLibrary} library
    * @param {ActionDesktop} desktop
    * @param {() => Promise<unknown>} flush saves the active editor's edits
+   * @param {{readonly running: number}} jobs how many AI jobs run now
    * @param {() => void} [reload] loads the page again; `location.reload` by default
    */
-  constructor(root, library, desktop, flush, reload = () => root.location.reload()) {
+  constructor(root, library, desktop, flush, jobs, reload = () => root.location.reload()) {
     this.#root = root
     this.#library = library
     this.#desktop = desktop
     this.#flush = flush
-    this.#jobs = new RunningJobs(root)
+    this.#jobs = new RunningJobs(root, jobs)
     this.#onClick = (e) => this.#clicked(e)
     this.#onSubmit = (e) => this.#submitted(e)
     this.#reload = reload

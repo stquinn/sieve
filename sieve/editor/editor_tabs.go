@@ -33,7 +33,6 @@ func (es *editorService) OpenTab(id string) (domain.Tab, error) {
 			return domain.Tab{}, err
 		}
 	}
-	was := es.ActiveContainer()
 	session, err := es.updateSession(func(session *domain.Session) { session.OpenTab(tab, time.Now()) })
 	if err != nil {
 		if holds {
@@ -41,34 +40,14 @@ func (es *editorService) OpenTab(id string) (domain.Tab, error) {
 		}
 		return domain.Tab{}, err
 	}
-	es.activated(was, session.ActiveID())
 	return session.Tabs[session.ActiveIdx], nil
-}
-
-// activated follows the active tab moving from the container was to now: the
-// focus on another container clears, and now is checked by the inspection
-// engine. Staying on the same tab does nothing.
-func (es *editorService) activated(was, now string) {
-	if was == now {
-		return
-	}
-	if focused := es.FocusedDocument(); focused != "" && focused != now {
-		es.clearFocus(focused)
-	}
-	es.mu.RLock()
-	inspection := es.inspection
-	es.mu.RUnlock()
-	if inspection != nil && now != "" {
-		inspection.CheckAndPush(now)
-	}
 }
 
 func (es *editorService) CloseTabs(ids []string) (domain.Tab, error) {
 	var closed []string
-	var was string
 	now := time.Now()
 	session, err := es.updateSession(func(session *domain.Session) {
-		was = session.ActiveID()
+		was := session.ActiveID()
 		closed = session.CloseTabs(ids)
 		if len(session.Tabs) > 0 && session.ActiveID() != was {
 			session.Activate(session.ActiveIdx, now)
@@ -81,12 +60,16 @@ func (es *editorService) CloseTabs(ids []string) (domain.Tab, error) {
 		es.CloseDocument(id)
 		es.Close(id)
 	}
+	es.mu.Lock()
+	if _, shown := session.Tab(es.active); !shown {
+		es.active = ""
+	}
+	es.mu.Unlock()
 	if len(session.Tabs) == 0 {
 		if session, err = es.FillEmptySession(); err != nil {
 			return domain.Tab{}, err
 		}
 	}
-	es.activated(was, session.ActiveID())
 	return session.Tabs[session.ActiveIdx], nil
 }
 

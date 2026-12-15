@@ -16,6 +16,7 @@ import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.j
 import { CODE_TEXT_POLICY } from '../../interaction-policy.js'
 import { CodeRenderer } from '../../../../renderers/code-renderer.js'
 import { CodeFormatAction } from '../code-format-action.js'
+import { SieveIcons } from '../../../../base/icons.js'
 
 ;(function () {
   'use strict'
@@ -53,7 +54,7 @@ import { CodeFormatAction } from '../code-format-action.js'
     },
 
     getFriendlyName: function() { return 'Code' },
-    getIcon: function() { return window.SieveIcons && window.SieveIcons.terminal },
+    getIcon: function() { return SieveIcons.terminal },
 
     asContentEntry: function(node) {
       var src = node.textContent || node.attrs.source
@@ -211,7 +212,7 @@ import { CodeFormatAction } from '../code-format-action.js'
    *  the one the server's detection pipeline never second-guesses.
    *  @param {any} node @param {any} provider @returns {any[]} */
   function blockLanguageItems(node, provider) {
-    var IC = window.SieveIcons || {}
+    var IC = SieveIcons
     var current = node.attrs.language || ''
     /** @param {string} label @param {string|null} language @param {boolean} isCurrent */
     function item(label, language, isCurrent) {
@@ -253,7 +254,7 @@ import { CodeFormatAction } from '../code-format-action.js'
     var editable = !!(provider && typeof provider.requestSetBlock === 'function')
     if (editable) {
       items.push({
-        icon: (window.SieveIcons || {}).code || '',
+        icon: SieveIcons.code || '',
         label: 'Language',
         children: blockLanguageItems(node, provider),
       })
@@ -270,7 +271,7 @@ import { CodeFormatAction } from '../code-format-action.js'
     var source = sourceOf(node)
     if (source) {
       items.push({
-        icon: (window.SieveIcons || {}).copy || '',
+        icon: SieveIcons.copy || '',
         label: 'Copy source',
         action: function () { navigator.clipboard.writeText(source) },
       })

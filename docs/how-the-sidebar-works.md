@@ -21,7 +21,7 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
 - A folder-like row with its own pen icon in `--theme-accentPrimary` and a live dot while
   collapsed. It has no menu of its own.
 - Expanded: the Live row (`data-ctx-type="inkLive"`), then the synced notebooks
-  (`data-ctx-type="notebook"`). Their menus — and their tabs' — are built by `context-menu.js`.
+  (`data-ctx-type="notebook"`). Their menus — and their tabs' — are built by `WorkspaceMenus` (`shell/workspace-menus.js`).
 - A notebook row (`ink_note_row`, shared with Diary) carries its state as badges: `data-ink-absent`
   with "not on tablet" (`.ink-tree__absent`) when its tablet no longer lists it, and
   `data-ink-unreadable` with "needs a newer Sieve" (`.ink-tree__unreadable`) when it holds records
@@ -41,7 +41,7 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   diary chunk's hit with (the hit says so in `domain.Candidate.Type`). Its chevron expands it; the
   rest of the row opens today.
 - Expanded: the chunks newest first, each named by its month (`November 2026`) and a notebook row
-  to `context-menu.js` (`ink_note_row`, shared with Notebooks). With several devices: a plain row
+  to `WorkspaceMenus` (`ink_note_row`, shared with Notebooks). With several devices: a plain row
   per device opening that device's today, its chunks beneath.
 - Data: `diarySidebarView.show` in `requesthandlers/ink.go`. What a diary is and where it opens on
   a day is `docs/how-ink-works.md` §10.
@@ -58,7 +58,7 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   `Modified` at the reader's now (a chat that does not say is Earlier). At its right a row says,
   quietly (`.chats-tree__when`), when its chat last changed: the time on the day it is read, the
   weekday on the six days before, the day and month before that (`chatsSidebarView.changedAt`).
-- Each row is a CHAT row to `context-menu.js` (`data-ctx-type="chat"`), opens the chat, and offers
+- Each row is a CHAT row to `WorkspaceMenus` (`data-ctx-type="chat"`), opens the chat, and offers
   Open, Name now, Rename… and Delete; the chat's tab offers the same but Open, then every tab's
   verbs. Each declares its action as data, which the shell's `ContainerActions` does through the
   bound `Editor` (`EditorService`). Name now is the bound `Editor.NameNow`, which names a chat
@@ -117,7 +117,7 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
 
 - A folder-like row with a dashed-page icon, italic and in `--theme-muted`, a dashed rule above it
   and a count.
-- Expanded: every buffer, open in a tab or not. Each row is a NOTE row to `context-menu.js`
+- Expanded: every buffer, open in a tab or not. Each row is a NOTE row to `WorkspaceMenus`
   (`data-ctx-type="note"`) and is not draggable.
 - Its list is a listing, not a search: `DocumentService.Buffers`, oldest created first (one with no created time last), so a row
   does not move when its buffer is edited and a change to search ranking never moves it. Data:

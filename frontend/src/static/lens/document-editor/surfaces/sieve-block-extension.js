@@ -91,6 +91,8 @@ import { BlockClipboard } from '../../../renderers/copy-block.js'
 import { SieveBlock } from '../../../contract/sieve-block.js'
 import { BlockSelection } from '../block-selection.js'
 import { RetryControl } from '../../../renderers/retry-control.js'
+import { SieveIcons } from '../../../base/icons.js'
+import { ContextMenu } from '../../../renderers/context-menu.js'
 
 // The SEAM's block constructor for adapters. MODEL-FIRST: the node's id resolves
 // the mounted container's follower model — what Go holds — and on a hit that
@@ -405,13 +407,7 @@ class NodeViewRegistry {
   // sourceRange says the source is a RANGE INSIDE a block rather than the block
   // itself — a prose link, which has no block id. It is carried untouched to
   // editor.extract, which owns the playback difference.
-  detectAndAppendExtractions(spec) {
-    return this.extractionItems(spec).then(function (items) {
-      if (!items.length || !window.SieveContextMenu || !window.SieveContextMenu.appendItems) return
-      window.SieveContextMenu.appendItems([{ type: 'divider' }].concat(items))
-    })
-  }
-
+  //
   // The menu section one source's offers make: a FROM <source> header, then an
   // item per offered (kind, action). Resolves [] when nothing is offered, and
   // never rejects — discovery is an offer, and its failure must not take the menu
@@ -428,7 +424,7 @@ class NodeViewRegistry {
     return provider.detectExtractions(sourceKind, entries).then(function (offers) {
       if (!offers || offers.length === 0) return []
 
-      var IC = window.SieveIcons || {}
+      var IC = SieveIcons
       var extraItems = [{ type: 'header', label: NodeViewRegistry.#sectionLabel(extractSourceLabel, sourceKind) }]
 
       var FRIENDLY = { prose: 'Text' }
@@ -498,7 +494,7 @@ class NodeViewRegistry {
   /** @param {any} node @param {SieveBlockAdapter|null|undefined} adapter @param {HTMLElement} dom
    *  @param {() => void} rerun @returns {{icon: any, label: string, action: () => void}|null} */
   static #runAgainItem(node, adapter, dom, rerun) {
-    var IC = /** @type {any} */ (window).SieveIcons || {}
+    var IC = SieveIcons
     if (adapter && typeof adapter.retryItem === 'function') {
       var own = adapter.retryItem(node, dom)
       return own ? { icon: IC.refresh, label: own.label, action: own.act } : null
@@ -952,7 +948,7 @@ class NodeViewRegistry {
               e.stopPropagation()
               var currentNode = (typeof getPos === 'function') ? editorPane.state.doc.nodeAt(getPos()) : node
               var n = currentNode || node
-              var IC = window.SieveIcons || {}
+              var IC = SieveIcons
 
               // The provider is passed so a menu item can COMMIT a change through
               // the wall instead of reaching for a window.* global, and getEditor
@@ -1011,9 +1007,9 @@ class NodeViewRegistry {
               if (retryItem) items = items.concat([{ type: 'divider' }, retryItem])
 
               var x = e.clientX, y = e.clientY
-              var openMenu = function (/** @type {any[]} */ menuItems) {
-                document.dispatchEvent(new CustomEvent('sieve:contextmenu', {
-                  detail: { x: x, y: y, context: { type: 'sieveBlock', items: menuItems } },
+              var openMenu = function (/** @type {any[]} */ menuItems, /** @type {Promise<any[]>|undefined} */ more) {
+                document.dispatchEvent(new CustomEvent(ContextMenu.EVENT, {
+                  detail: { x: x, y: y, context: { type: ContextMenu.ITEMS, items: menuItems, more: more } },
                 }))
               }
 
@@ -1065,8 +1061,7 @@ class NodeViewRegistry {
               var wholeHost = hostsElements && !sub
               if (wholeHost) hostSource.extractSourceLabel = 'the whole ' + hostSource.extractSourceLabel
               if (!nested) {
-                openMenu(items)
-                self.detectAndAppendExtractions(hostSource)
+                openMenu(items, self.extractionItems(hostSource))
                 return
               }
               // The element's section ends with its own run-again item, by the
@@ -1267,7 +1262,7 @@ class NodeViewRegistry {
                   var xb = document.createElement('button')
                   xb.className = 'sieve-block__expand-btn'
                   xb.setAttribute('aria-label', 'Expand')
-                  xb.innerHTML = (window.SieveIcons && window.SieveIcons.expand) || '⤢'
+                  xb.innerHTML = (SieveIcons.expand) || '⤢'
                   xb.addEventListener('mousedown', function (e) {
                     e.preventDefault(); e.stopPropagation()
                     var p = (typeof getPos === 'function') ? getPos() : -1
@@ -1400,14 +1395,16 @@ export function getSieveNodes() { return registry.nodes() }
 export function getSieveBlockLabel(node) { return registry.blockLabel(node) }
 /** @param {string} kind @returns {SieveBlockAdapter|undefined} */
 export function rendererFor(kind) { return registry.adapterFor(kind) }
-export function detectAndAppendExtractions(spec) { return registry.detectAndAppendExtractions(spec) }
+/** The context-menu section of Go's offers for one source (NodeViewRegistry.extractionItems).
+ *  @param {any} spec @returns {Promise<any[]>} */
+export function extractionItems(spec) { return registry.extractionItems(spec) }
 
 export { NodeViewRegistry }
 
-// Uses CodeBlockLowlight's decoration system; appearance is the existing
-// .sieve-typeset .code-block CSS plus .hljs-* token colours.
-if (typeof window !== 'undefined' && T.CodeBlockLowlight) {
-  window.SieveNativeCodeBlock = T.CodeBlockLowlight.extend({
+/** The native code block, on CodeBlockLowlight's decorations and drawn by the
+ *  `.sieve-typeset .code-block` CSS and the `.hljs-*` token colours; null where the
+ *  vendor bundle has no CodeBlockLowlight. */
+export const NativeCodeBlock = (typeof window !== 'undefined' && T.CodeBlockLowlight) ? T.CodeBlockLowlight.extend({
     // The bundled tiptap-markdown serialiser for code blocks hardcodes a
     // 3-backtick fence, so a code block whose own content contains a ``` run has
     // its fence collapsed to 3 ticks on save, corrupting the document on reload.
@@ -1445,5 +1442,4 @@ if (typeof window !== 'undefined' && T.CodeBlockLowlight) {
   }).configure({
     lowlight: getLowlight(),
     HTMLAttributes: { class: 'code-block' },
-  })
-}
+  }) : null

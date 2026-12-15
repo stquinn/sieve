@@ -11,6 +11,7 @@ import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.j
 import { labelForAction } from '../../../../renderers/action-label.js'
 import { REGION } from '../../../../renderers/block-renderer.js'
 import { WebClipRenderer } from '../../../../renderers/web-clip-renderer.js'
+import { SieveIcons } from '../../../../base/icons.js'
 
 ;(function () {
   'use strict'
@@ -30,7 +31,7 @@ import { WebClipRenderer } from '../../../../renderers/web-clip-renderer.js'
 
   var WebClipNodeView = {
 
-    getIcon: function() { return window.SieveIcons && window.SieveIcons.externalLink },
+    getIcon: function() { return SieveIcons.externalLink },
     getFriendlyName: function(node) { return 'Web Clip' },
 
     // The title and the body (the fetched or summarised article) are rendered by
@@ -53,7 +54,7 @@ import { WebClipRenderer } from '../../../../renderers/web-clip-renderer.js'
     // choice to offer and takes the framework's own item.
     getExtractionMenuItems: function(sourceNode, entries, defaultAction, opts) {
       if ((entries || []).some(function (e) { return e && e.mimeType === 'sieve/web-clip' })) return null
-      var IC = window.SieveIcons || {}
+      var IC = SieveIcons
       var action = (opts && opts.operation) || 'extract'
       // sourceKind is deliberately not passed: labelForAction's source-sensitive
       // cases are all prose-TARGET ones, and the target here is always web-clip.

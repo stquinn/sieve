@@ -17,8 +17,7 @@ type waitAllowance struct {
 
 // Reasons shared by several allowances.
 const (
-	httpReason    = "an httptest server answers over a real socket"
-	socketsReason = "socket suite, #357 step 3"
+	httpReason = "an httptest server answers over a real socket"
 
 	bubbledCallerReason = "runs only inside the bubble its caller opens, which a lexical check cannot see"
 )
@@ -26,7 +25,7 @@ const (
 // waitAllowances is every function in a test file that may wait on the wall clock or read an elapsed
 // time from it.
 var waitAllowances = []waitAllowance{
-	{"requesthandlers/item_crud_test.go", "TestTabStrip_ATabIsStampedViewedWhenItBecomesActive", socketsReason},
+	{"requesthandlers/item_crud_test.go", "TestTabStrip_ATabIsStampedViewedWhenItBecomesActive", "orders the LastViewed stamps EditorService takes from the wall clock, across tab-strip renders an httptest server answers"},
 	{"requesthandlers/testhelpers_test.go", "waitFor", "waits for what a job's goroutine or the store's watcher tells, which no bubble holds"},
 	{"sieve/editor/inspection_engine_test.go", "TestInspectionEngine_ADisableDuringADrainStillEndsCleared", "the disable waits on a mutex held across the parked push"},
 	{"sieve/ink/helpers_test.go", "inkRig.stop", bubbledCallerReason},

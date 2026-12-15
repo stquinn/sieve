@@ -14,5 +14,3 @@ export const EditorMode = Object.freeze({
   /** @type {EditorModeValue} */ WYSIWYG: 'wysiwyg',
   /** @type {EditorModeValue} */ MARKDOWN: 'markdown',
 })
-
-window.SieveEditorMode = EditorMode

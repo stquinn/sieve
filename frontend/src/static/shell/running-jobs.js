@@ -3,18 +3,19 @@
 /**
  * RunningJobs — waits for the AI jobs running now to end, showing the page's
  * pending overlay (`#pending-close-overlay`) with what is waiting while any
- * runs. How many run is `window.__sieveActiveJobs`, which ai-actions.js keeps
- * from the jobs snapshot the app tells. A page without the overlay
- * waits as well, showing nothing.
+ * runs. A page without the overlay waits as well, showing nothing.
  */
 export class RunningJobs {
   static POLL_MS = 500
 
   /** @type {Document} */ #doc
+  /** @type {{readonly running: number}} */ #jobs
 
-  /** @param {Document} doc the page the overlay is in */
-  constructor(doc) {
+  /** @param {Document} doc the page the overlay is in
+   *  @param {{readonly running: number}} jobs how many jobs run now */
+  constructor(doc, jobs) {
     this.#doc = doc
+    this.#jobs = jobs
   }
 
   /**
@@ -26,7 +27,7 @@ export class RunningJobs {
   ended(title, body) {
     return new Promise((resolve) => {
       const check = () => {
-        if (!(Number(/** @type {any} */ (window).__sieveActiveJobs) > 0)) { resolve(); return }
+        if (!(this.#jobs.running > 0)) { resolve(); return }
         this.#show(title, body)
         setTimeout(check, RunningJobs.POLL_MS)
       }

@@ -15,6 +15,7 @@ import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.j
 import { SmartCardRenderer } from '../../../../renderers/smart-card-renderer.js'
 import { openLinkEditor } from '../../../../ui/link-edit-dialog.js'
 import { SurfaceIntent } from '../../../abstract-surface.js'
+import { SieveIcons } from '../../../../base/icons.js'
 
 ;(function () {
   'use strict'
@@ -27,7 +28,7 @@ import { SurfaceIntent } from '../../../abstract-surface.js'
 
   var SmartCardNodeView = {
 
-    getIcon: function() { return window.SieveIcons && window.SieveIcons.smartFile },
+    getIcon: function() { return SieveIcons.smartFile },
     getFriendlyName: function(node) { return 'Card' },
 
     asContentEntry: function(node) {
@@ -131,7 +132,7 @@ import { SurfaceIntent } from '../../../abstract-surface.js'
 
     buildContextMenuItems: function (opts) {
       var node   = opts.node
-      var IC     = window.SieveIcons || {}
+      var IC     = SieveIcons
       var href   = node.attrs.href  || ''
       var title  = node.attrs.title || href
       var id     = node.attrs.id    || ''

@@ -476,7 +476,7 @@ type BlockOp struct {
 	ParentID string `json:"parentId,omitempty"`
 	// Order is the COMPLETE top-level block order a set-order op installs, newest
 	// first position to last. It is the whole order rather than a delta because
-	// applying it is idempotent: a duplicate or out-of-sequence frame lands the
+	// applying it is idempotent: a duplicate or out-of-sequence op lands the
 	// document in the same place, so the op is safe to send last in a batch that
 	// also created or deleted blocks.
 	Order []string `json:"order,omitempty" doc:"set-order only: the complete top-level block id order to install"`

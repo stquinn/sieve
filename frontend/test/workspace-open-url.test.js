@@ -11,6 +11,7 @@ vi.mock('@wailsio/runtime', async () => (await import('./helpers/service-rig.js'
 // touch window.htmx, so stub the children out (surfaces/ai-target pattern).
 vi.mock('../src/static/shell/tab.js', () => ({ SieveTab: class {} }))
 vi.mock('../src/static/lens/document-editor/note-editor.js', () => ({ NoteEditor: class {} }))
+vi.mock('../src/static/lens/document-editor/context-menu.js', () => ({ EditorContextMenu: class { register() { return this } } }))
 vi.mock('../src/static/lens/prompt/prompt-editor.js', () => ({ PromptEditor: class {} }))
 vi.mock('../src/static/shell/ask-panel.js', () => ({ AskPanel: class { pinFor() {} } }))
 vi.mock('../src/static/shell/insert-dialogs.js', () => ({ InsertDialogs: class {} }))

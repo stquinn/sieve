@@ -18,6 +18,7 @@ import { getSieveIcon } from '../../renderers/block-kinds.js'
 // still read by the remaining classic-script consumers.
 import { WysiwygSurface } from './surfaces/wysiwyg-surface.js'
 import { MarkdownSurface } from './surfaces/markdown-surface.js'
+import { SieveIcons } from '../../base/icons.js'
 
 /**
  * @typedef {object} NoteEditorOptions
@@ -153,8 +154,7 @@ export class NoteEditor extends ProseMirrorEditor {
 
   /** @param {string} key @returns {string} the SieveIcons SVG for a key, or '' */
   static #icon(key) {
-    const icons = /** @type {any} */ (window).SieveIcons
-    return (icons && icons[key]) || ''
+    return SieveIcons[key] || ''
   }
 
   /**

@@ -136,7 +136,7 @@
                 <!-- Dedicated, non-overlapping slots: each owner writes only
                      into its own element, so no update can clobber another.
                        __lib     — library chip       (GET /ui/views/library/current)
-                       __jobs    — AI job spinner      (ai-actions.js updateStatusBar)
+                       __jobs    — AI job spinner      (shell/jobs-status.js)     
                        __message — what a menu action came to (sieve:status-message handler)
                        __save    — save indicator      (shell/status-bar.js)
                        __blockid — hovered block kind·id (editor:blockhover handler)
@@ -196,7 +196,6 @@
     <script src="/ui/static/vendor/tiptap.js"></script>
     <script src="/ui/static/vendor/js-yaml.js"></script>
     <script src="/ui/static/vendor/panzoom.min.js"></script>
-    <script src="/ui/static/base/icons.js"></script>
     <script type="module" src="/ui/static/lens/extensions.js"></script>
     <script type="module" src="/ui/static/lens/document-editor/surfaces/ai-target.js"></script>
     <script type="module" src="/ui/static/lens/document-editor/paste-context.js"></script>
@@ -222,20 +221,12 @@
     <script type="module" src="/ui/static/lens/document-editor/surfaces/prose-group.js"></script>
     <script type="module" src="/ui/static/lens/document-editor/surfaces/block-position.js"></script>
     <script type="module" src="/ui/static/lens/document-editor/surfaces/render-empty.js"></script>
-    <script type="module" src="/ui/static/base/globals.js"></script>
-    <!-- Shell skeleton (P1: Workspace/Tab/Editor component model). Dual-use ES
-         modules: type="module" is MANDATORY — a plain <script> tag fails at
-         parse on `export` silently and takes every dependent path down.
-         Modules execute deferred (after classic scripts parse); editor.js only
-         reads window.sieveWorkspace / window.SieveEditor at runtime (initEditor
-         via DOMContentLoaded/htmx events), never at parse time, so ordering is safe. -->
-    <script type="module" src="/ui/static/lens/document-editor/editor-shell.js"></script>
-    <script type="module" src="/ui/static/shell/tab.js"></script>
+    <!-- The page's entry. A module runs deferred, after the classic scripts
+         parse; they reach window.sieveWorkspace only from handlers that run
+         after it (DOMContentLoaded, htmx events). -->
     <script type="module" src="/ui/static/shell/main.js"></script>
-    <script src="/ui/static/ai/ai-actions.js"></script>
     <script type="module" src="/ui/static/ui/tabbar.js"></script>
     <script src="/ui/static/ui/sidebar.js"></script>
-    <script type="module" src="/ui/static/lens/document-editor/context-menu.js"></script>
     <script src="/ui/static/ui/layout.js"></script>
 
     <script>
@@ -296,16 +287,6 @@
 
     // Initial editor load
     window.addEventListener('DOMContentLoaded', function() {
-        document.querySelectorAll('[data-icon]').forEach(function(el) {
-            var icon = window.SieveIcons && window.SieveIcons[el.getAttribute('data-icon')];
-            if (icon) el.insertAdjacentHTML('afterbegin', icon);
-        });
-        document.querySelectorAll('[data-sieve-kind]').forEach(function(el) {
-            var kind = el.getAttribute('data-sieve-kind');
-            var icon = window.GLOBALS && window.GLOBALS.getSieveIcon(kind);
-            if (icon) el.insertAdjacentHTML('afterbegin', icon);
-        });
-
         var mount = document.getElementById('tiptap-mount');
         if (mount && mount.dataset.editorInit !== 'true') {
             var uuid = mount.getAttribute('data-uuid');
@@ -318,11 +299,6 @@
             }
         }
     });
-
-    window.__sieveAutosaveMs = function() {
-        var ms = {{.AutosaveDebounce}} * 1000;
-        return ms > 0 ? ms : 30000;
-    };
 
     window.__sieveCliTimeoutLong = {{.CLITimeoutLong}};
 
@@ -352,52 +328,6 @@
     // mouseover) stays a DOM CustomEvent until P4.F.
 
     // Listen for HTMX load to re-init editor if mount changes
-    window.__sieveFocusTimer = null;
-    window.__sieveDwellInterval = null;
-    window.__sieveActiveDocUuid = null;
-    window.__sieveLastActivity = Date.now();
-
-    (function() {
-        function recordActivity() { window.__sieveLastActivity = Date.now(); }
-        // keydown: no passive — webkit2 suppresses preventDefault() in subsequent handlers
-        // if capture-phase listener is marked passive, breaking TipTap's Ctrl+S handler
-        document.addEventListener('keydown',   recordActivity, { capture: true });
-        document.addEventListener('mousemove', recordActivity, { passive: true, capture: true });
-        document.addEventListener('scroll',    recordActivity, { passive: true, capture: true });
-        document.addEventListener('click',     recordActivity, { passive: true, capture: true });
-    })();
-
-    // Arm (or clear) per-document focus-count tracking. Must run on EVERY editor
-    // (re)init, otherwise the previous document's dwell interval keeps firing
-    // bumpFocus for a stale UUID. Pass a falsy uuid to just tear the timers down.
-    window.__sieveArmFocusTracking = function(uuid) {
-        if (window.__sieveFocusTimer) clearTimeout(window.__sieveFocusTimer);
-        if (window.__sieveDwellInterval) clearInterval(window.__sieveDwellInterval);
-        window.__sieveFocusTimer = null;
-        window.__sieveDwellInterval = null;
-        window.__sieveActiveDocUuid = uuid || null;
-        if (!uuid) return;
-        window.__sieveLastActivity = Date.now(); // tab switch is itself activity
-
-        var IDLE_THRESHOLD_MS = 3 * 60 * 1000; // 3 minutes
-        var bumpFocus = function() {
-            if (window.__sieveActiveDocUuid !== uuid) return;
-            if (Date.now() - window.__sieveLastActivity > IDLE_THRESHOLD_MS) return;
-            // The dwell ping is a document-wire frame the server never answers, so
-            // there is nothing to await: refresh the panel straight after sending.
-            // The count it shows is one ping behind until the next refresh, which
-            // is the honest cost of an unanswered signal and beneath noticing for
-            // a counter that moves every five minutes.
-            window.sieveWorkspace?.documentService?.focus(uuid);
-            var mp = document.getElementById('htmx-meta-panel');
-            if (mp && window.getComputedStyle(mp).display !== 'none') {
-                window.htmx.ajax('GET', metaPanelUrl(uuid), { target: '#htmx-meta-panel', swap: 'innerHTML' });
-            }
-        };
-        window.__sieveFocusTimer = setTimeout(bumpFocus, 30 * 1000);
-        window.__sieveDwellInterval = setInterval(bumpFocus, 5 * 60 * 1000);
-    };
-
     document.addEventListener('htmx:load', function(e) {
         var mount = document.getElementById('tiptap-mount');
         if (mount && mount.dataset.editorInit !== 'true') {
@@ -408,7 +338,6 @@
                 mount.dataset.editorInit = 'true';
                 console.log('[index.html] Initializing editor from htmx:load for:', uuid);
                 window.sieveWorkspace?.initEditor(mount, uuid, mode, kind);
-                window.__sieveArmFocusTracking(uuid);
             }
         }
     });

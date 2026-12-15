@@ -44,6 +44,12 @@ import { WorkspaceToolbar } from './workspace-toolbar.js'
 import { TabLabels } from './tab-labels.js'
 import { ContainerActions } from './container-actions.js'
 import { RunningJobs } from './running-jobs.js'
+import { JobsStatus } from './jobs-status.js'
+import { FocusDwell } from './focus-dwell.js'
+import { WorkspaceMenus } from './workspace-menus.js'
+import { ContextMenu } from '../renderers/context-menu.js'
+import { EditorContextMenu } from '../lens/document-editor/context-menu.js'
+import { SieveIcons } from '../base/icons.js'
 
 /** A document: a block tree that also projects itself as text. */
 const DOCUMENT_MOUNTING = Object.freeze({ lens: NoteEditor, provider: BlockProviderAdapter, container: true, document: true })
@@ -71,6 +77,10 @@ export class SieveWorkspace {
 
   /** @type {Array<(tab: SieveTab|null) => void>} */
   #activeTabListeners = []
+
+  /** @type {boolean} whether the boot has subscribed the page to the app's events,
+   *  after which each tab made active is declared to the bound editor */
+  #declaresActiveTab = false
 
   /** @type {Array<(ctx: import('../lens/document-editor/selection-model.js').SelectionContext|null) => void>}
    *  republishes the ACTIVE tab's selection stream only. */
@@ -181,6 +191,13 @@ export class SieveWorkspace {
       typeof window !== 'undefined' ? /** @type {any} */ (window).__sieveSpellcheckEnabled !== false : true)
     this.#macroCatalog = new MacroCatalog(this)
     this.#toolbar = new WorkspaceToolbar(typeof document !== 'undefined' ? document.getElementById('editor-toolbar') : null)
+    if (typeof document !== 'undefined') {
+      this.#jobs = new JobsStatus(document).attach()
+      this.#dwell = new FocusDwell(document, (uuid) => this.#documentService.focus(uuid))
+      this.#contextMenu = new ContextMenu(document)
+      new EditorContextMenu(this.#spell, SieveIcons).register(this.#contextMenu)
+      new WorkspaceMenus(this.#services, this, document).register(this.#contextMenu)
+    }
   }
 
   get documentService() { return this.#documentService }
@@ -214,6 +231,9 @@ export class SieveWorkspace {
   get macroCatalog() { return this.#macroCatalog }
 
   get spell() { return this.#spell }
+
+  /** @returns {{readonly running: number}} how many AI jobs run now */
+  get jobs() { return this.#jobs || { running: 0 } }
 
   /** @returns {LensTable} which lens and provider each container kind is mounted with */
   static get lensTable() { return SieveWorkspace.#LENSES }
@@ -638,7 +658,7 @@ export class SieveWorkspace {
   /**
    * Loads a mounted container again, into its model as a load, when `update`
    * says its content changed (`content`) and its traits say its view is to be
-   * read again then. Any other frame leaves the editor alone.
+   * read again then. Any other change leaves the editor alone.
    * @param {Readonly<{uuid: string, change?: string}>} update
    */
   #reloadOnContentChange(update) {
@@ -762,7 +782,7 @@ export class SieveWorkspace {
           if (this.#activeTab) this.#activeTab.recordMode(ed.mode)
           document.body.classList.toggle('markdown-mode', ed.mode === 'markdown')
           // The tab's own record is fresher than the persisted flag once this
-          // session has one: the frame recording a toggle may still be in flight.
+          // session has one: the call recording a toggle may still be in flight.
           const recorded = this.#activeTab?.presenting
           return ed.setPresenting(recorded ?? data.presenting).then(() => {
             if (this.#currentUuid !== uuid) return
@@ -857,9 +877,7 @@ export class SieveWorkspace {
       const tab = this.#activeTab
       if (tab) this.#askPanel?.insertQuote(tab.uuid, event.blockId || '', event.text || '')
     } else if (event.type === SurfaceIntent.CONTEXT_MENU) {
-      document.dispatchEvent(new CustomEvent('sieve:contextmenu', {
-        detail: { x: event.x || 0, y: event.y || 0, context: { type: 'sieveBlock', items: [...(event.items || [])] } },
-      }))
+      this.#contextMenu?.open(event.x || 0, event.y || 0, [...(event.items || [])])
     } else if (event.type === 'presenting-changed') {
       this.#mirrorPresenting()
     } else if (event.type === 'mode-changed') {
@@ -880,7 +898,7 @@ export class SieveWorkspace {
   async #close() {
     this.#services.desktop.ClosingAck().catch((err) => console.warn('[workspace] the desktop was not told the page owns the shutdown', err))
     this.flushSave()
-    await new RunningJobs(document).ended('Closing...', 'Waiting for AI background tasks to finish')
+    await new RunningJobs(document, this.jobs).ended('Closing...', 'Waiting for AI background tasks to finish')
     await new Promise((resolve) => setTimeout(resolve, SieveWorkspace.QUIT_SETTLE_MS))
     this.#services.desktop.Quit().catch((err) => console.warn('[workspace] the desktop did not quit', err))
   }
@@ -1158,8 +1176,19 @@ export class SieveWorkspace {
       return
     }
     this.#activeTab = tab
+    this.#dwell?.arm(tab?.uuid || '')
     this.#switchSelectionSource(tab)
     this.#notifyActiveTabListeners()
+    this.#declareActiveTab()
+  }
+
+  /** Declares the active tab's container the one the page shows, once the boot
+   *  has subscribed to the app's events (bootEvents). */
+  #declareActiveTab() {
+    const uuid = this.#activeTab?.uuid
+    if (!this.#declaresActiveTab || !uuid) return
+    this.#services.editor.SetActiveTab(uuid)
+      .catch((err) => console.warn('[workspace] the active tab was not declared', uuid, err))
   }
 
   /**
@@ -1247,6 +1276,17 @@ export class SieveWorkspace {
   /** @type {ContainerActions|null} what a rendered dialog or menu item declares done to a container */
   #containerActions = null
 
+  /** @type {ContextMenu|null} the one context menu, answering the editor's and the workspace's contexts */
+  #contextMenu = null
+
+  #contextMenuAttached = false
+
+  /** @type {JobsStatus|null} the AI jobs running, drawn in the status bar */
+  #jobs = null
+
+  /** @type {FocusDwell|null} counts the user's dwell on the active tab's container */
+  #dwell = null
+
   /** Constructs the Workspace-owned chrome children, once at module load. Each
    *  null-guards its structural DOM, so a headless import leaves writes no-ops. */
   bootChrome() {
@@ -1258,16 +1298,36 @@ export class SieveWorkspace {
     if (!this.#sidebarView) this.#sidebarView = new SidebarView(document, this).attach()
     if (!this.#assetPlacement) this.#assetPlacement = new AssetPlacement(this).attach()
     if (!this.#containerActions) this.#containerActions = new ContainerActions(document, this.#services.editor, this).attach()
+    if (this.#contextMenu && !this.#contextMenuAttached) {
+      this.#contextMenuAttached = true
+      this.#contextMenu.attach()
+      this.#dwell?.attach()
+      SieveWorkspace.#drawIcons(document)
+    }
+  }
+
+  /** Draws into each `[data-icon]` element of the page's own markup the icon it names.
+   *  @param {Document} doc */
+  static #drawIcons(doc) {
+    for (const el of doc.querySelectorAll('[data-icon]')) {
+      const icon = SieveIcons[el.getAttribute('data-icon') || '']
+      if (icon) el.insertAdjacentHTML('afterbegin', icon)
+    }
   }
 
   /**
    * Tells every view what it may have missed before it listened
-   * (InvalidationService.resync). Called once, after the boots that install
-   * the views' DOM listeners.
+   * (InvalidationService.resync), then declares the active tab to the bound
+   * editor, as every tab made active from then on is: until the page declares
+   * the tab it shows, the app tells it nothing of a container's blocks or
+   * marks. Called once, after the boots that install the views' DOM listeners.
    * @returns {Promise<void>} never rejects
    */
   bootEvents() {
-    return this.#invalidationService.resync()
+    return this.#invalidationService.resync().then(() => {
+      this.#declaresActiveTab = true
+      this.#declareActiveTab()
+    })
   }
 
   /** @returns {CommandBadges|null} */

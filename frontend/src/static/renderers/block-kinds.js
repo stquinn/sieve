@@ -13,6 +13,8 @@
 // A pure data structure (no TipTap/DOM deps), shared by both registration paths:
 // registerSieveRenderer (structured) and prose-block.js (native).
 
+import { SieveIcons } from '../base/icons.js'
+
 var registry = {}
 
 // registerBlockKind records a kind definition and returns it. Definitions are
@@ -135,7 +137,7 @@ export function proseChainHits(doc, ids) {
 export function getSieveIcon(kind) {
   var r = getBlockBehaviour(kind)
   if (r && typeof r.getIcon === 'function') return r.getIcon()
-  return (typeof window !== 'undefined' && window.SieveIcons) ? window.SieveIcons.code : '' // fallback
+  return SieveIcons.code
 }
 
 // listInsertableKinds returns the kinds a keystroke can make from nothing —

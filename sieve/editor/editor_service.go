@@ -241,12 +241,21 @@ type EditorService interface {
 	// leaves it as it was. A uuid naming no container is domain.ErrNotContainer,
 	// and a kind no service owns ErrNoService; either ends nothing.
 	Delete(uuid string) error
-	// ActiveContainer is the uuid of the container the session's active tab shows,
-	// the tab persisted as active; "" when the session has no tab, or there is no
-	// session to read.
+	// ActiveContainer is the uuid of the container the page last declared it
+	// shows (SetActiveTab); "" until the page declares one. It is run state: the
+	// session's persisted active tab is the page's hint for which tab to show on
+	// restore, never the active container.
 	ActiveContainer() string
-	// OpenTab opens a session tab of id and makes it the active one, or makes the
-	// tab already open of id active, and answers that tab. id is a prompt's id
+	// SetActiveTab declares uuid the container the page shows, the one whose
+	// block changes and marks are told, and checks it again with the inspection
+	// engine (InspectionEngine.CheckAndPush), even when it was already the active
+	// one, so its marks always follow a declaration. The focus on any other
+	// container clears. "" declares nothing shown.
+	SetActiveTab(uuid string)
+	// OpenTab opens a session tab of id and makes it the session's active one, or
+	// makes the tab already open of id the session's active one, and answers that
+	// tab. It leaves the active container as it is: that is the page's to declare
+	// (SetActiveTab) once it shows the tab. id is a prompt's id
 	// (ai.PromptEntry.ID) or a container's uuid, which is resolved through the
 	// node resolver: a document's tab carries its filed status, the intent the
 	// user declared for it and the mode it was last shown in, any other node's its
@@ -254,11 +263,11 @@ type EditorService interface {
 	//
 	// The tab is the person's hold: a tab it opens for a container takes the hold
 	// (Open), and one already open takes none, a prompt's never. A container that
-	// will not open is refused, opening no tab. The tab activated is told as an
-	// activation (activated).
+	// will not open is refused, opening no tab.
 	OpenTab(id string) (domain.Tab, error)
 	// CloseTabs closes every session tab whose id is in ids (domain.Session.CloseTabs)
-	// and answers the tab active afterwards. Each document whose tab closed is
+	// and answers the session's tab active afterwards; an active container whose
+	// tab closed is active no longer. Each document whose tab closed is
 	// flushed and filed on close (CloseDocument), and the person's hold each closed
 	// tab kept is released (Close). A session left with no tab is given a new
 	// buffer as its one tab (FillEmptySession), held as every tab is.
@@ -559,8 +568,10 @@ type editorService struct {
 	blockEvents BlockEvents
 	events      ContainerEvents   // hears what is told of a stored container; nil hears nothing
 	inspection  *InspectionEngine // observed after every op lands on a shadow; nil is a no-op (most tests never wire inspection)
+	// active is the container the page declared it shows (SetActiveTab).
 	// focused is the document the user is reading right now, and focusListener
-	// hears it change. Both are volatile run state, guarded by mu like the rest.
+	// hears it change. All are volatile run state, guarded by mu like the rest.
+	active        string
 	focused       string
 	focusListener FocusListener
 	answered      ChatAnsweredListener
@@ -989,10 +1000,22 @@ func (es *editorService) FocusedDocument() string {
 }
 
 func (es *editorService) ActiveContainer() string {
-	if es.state == nil {
-		return ""
+	es.mu.RLock()
+	defer es.mu.RUnlock()
+	return es.active
+}
+
+func (es *editorService) SetActiveTab(uuid string) {
+	es.mu.Lock()
+	es.active = uuid
+	inspection := es.inspection
+	es.mu.Unlock()
+	if focused := es.FocusedDocument(); focused != "" && focused != uuid {
+		es.clearFocus(focused)
 	}
-	return es.state.LoadSession().ActiveID()
+	if inspection != nil && uuid != "" {
+		inspection.CheckAndPush(uuid)
+	}
 }
 
 // inspect queues the blocks ids of container uuid for the inspection engine to

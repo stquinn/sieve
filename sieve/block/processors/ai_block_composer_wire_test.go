@@ -11,7 +11,7 @@ import (
 
 // THE COMPOSER'S WIRE SHAPE, held to the fold that reads it.
 //
-// The composer and the fold live either side of a socket, in two suites sharing
+// The composer and the fold live either side of the page's bound calls, in two suites sharing
 // no runtime, so what binds them is a FILE both read. Each case in it carries a
 // `gesture` — the composer verbs about / ask / attach — and the `attrs` that
 // gesture is required to produce: a create-block op's attrs bag as it arrives

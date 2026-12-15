@@ -61,7 +61,7 @@ func TestTemplates_EachViewRefetchesOnItsEvents(t *testing.T) {
 		}
 	}
 
-	// One frame tells every change to a container, an edit not yet saved among them, so a view
+	// One event tells every change to a container, an edit not yet saved among them, so a view
 	// that names no change refetches on every burst of typing.
 	updated := regexp.MustCompile(`sieve:container-updated(\[[^\]]*\])? from:`)
 	retired := regexp.MustCompile(`sieve:invalidate-(notes|chats|intent)\b|sieve:container-saved\b`)

@@ -63,6 +63,7 @@ vi.mock('../src/static/lens/document-editor/interaction-policy.js', async (impor
   buildInteractionPolicyExtension: vi.fn(() => ({})),
 }))
 vi.mock('../src/static/lens/document-editor/surfaces/sieve-block-extension.js', () => ({
+  NativeCodeBlock: null,
   getSieveNodes: vi.fn(() => []),
   getSieveBlockLabel: vi.fn(() => null),
   serializeNode: vi.fn(() => 'ser'),

@@ -43,7 +43,7 @@
   /* NO static overflow here: a flyout is an absolutely-positioned CHILD of the
      menu, and a scrollable menu clips it — the pointer then finds nothing to
      hover, and focusing the clipped flyout scrolls the menu's own items away.
-     Height capping is context-menu.js's `capHeightToFit`, which turns a
+     Height capping is `ContextMenu.capHeight`, which turns a
      surface scrollable only at the moment it actually caps it. */
   animation: context-menu-in 0.12s cubic-bezier(0.16, 1, 0.3, 1);
 }

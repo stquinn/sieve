@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { SieveIcons } from '../src/static/base/icons.js'
 
 // D-r.7 piece 1 — identity unification. The prose identity attribute is unified
 // from `blockId` to `id`, so EVERY block node (prose or structured sieve-*) is
@@ -70,9 +71,9 @@ describe('prose identity unification (blockId → id)', () => {
 describe('the prose kind declares its own icon', () => {
   it('getSieveIcon("prose") is the prose glyph, not the code fallback', async () => {
     const { getSieveIcon } = await import('../src/static/renderers/block-kinds.js')
-    window.SieveIcons = { code: '<svg id="code"/>', blockquote: '<svg id="prose"/>' }
     expect(ProseBlock.kind).toBe('prose')
-    expect(getSieveIcon('prose')).toBe('<svg id="prose"/>')
+    expect(getSieveIcon('prose')).toBe(SieveIcons.blockquote)
+    expect(SieveIcons.blockquote).not.toBe(SieveIcons.code)
   })
 })
 

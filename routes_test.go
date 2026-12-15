@@ -123,8 +123,8 @@ func TestRouteTable_OnlyKnownRoots(t *testing.T) {
 }
 
 // The loopback listener is reachable by the contained AI CLI (#83). Only the
-// MCP endpoint and the workspace wire may cross it; every other route the app
-// serves must be unreachable there.
+// MCP endpoint may cross it; every other route the app serves must be
+// unreachable there.
 func TestLocalhostBridge_AllowList(t *testing.T) {
 	var reached string
 	bridge := localhostBridge{api: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -140,13 +140,12 @@ func TestLocalhostBridge_AllowList(t *testing.T) {
 		}
 	}
 
-	// The last four are the ones a prefix match would wave through: each is
+	// The last three are the ones a prefix match would wave through: each is
 	// already-normalised, routes to nothing, and so reaches chi's NotFound —
 	// which is handleIndex, a 200 carrying the whole app shell.
 	refused := []string{"/", "/ui/views/sidebar", "/ui/static/app.js", "/ui/files/x.png",
 		"/api/note", "/api/settings", "/api/document/save", "/mcp/../api/settings",
-		"/mcp/", "/mcp/../mcp", "/api/ws/workspace",
-		"/api/ws/x", "/api/ws/", "/api/ws", "/api/ws/document", "/api/ws/document/", "/api/ws/document/abc"}
+		"/mcp/", "/mcp/../mcp"}
 	for _, path := range refused {
 		reached = ""
 		rec := httptest.NewRecorder()

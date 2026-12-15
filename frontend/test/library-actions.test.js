@@ -4,8 +4,8 @@ import { LibraryActions } from '../src/static/shell/library-actions.js'
 import { RunningJobs } from '../src/static/shell/running-jobs.js'
 import { fakeServices } from './helpers/service-rig.js'
 
-/** The page's window, as the scripts that are not modules see it. */
-const win = /** @type {any} */ (window)
+/** How many AI jobs run, as a test sets it. */
+const jobs = { running: 0 }
 
 describe('LibraryActions — opens another library as the page declares or the menu asks', () => {
   /** @type {ReturnType<typeof fakeServices>} */ let services
@@ -26,7 +26,7 @@ describe('LibraryActions — opens another library as the page declares or the m
       '<button data-action="open-library"><span>Open</span></button>' +
       '<button data-action="create-library">Create</button>' +
       '<form data-action="create-library-at"><input name="path"><button type="submit">Init</button></form>'
-    actions = new LibraryActions(document, services.library, services.desktop, flush, reload).attach()
+    actions = new LibraryActions(document, services.library, services.desktop, flush, jobs, reload).attach()
   })
 
   afterEach(() => {
@@ -73,14 +73,13 @@ describe('LibraryActions — opens another library as the page declares or the m
   })
 
   it('a running AI job is waited for before the editor is saved and the library opened', async () => {
-    win.__sieveActiveJobs = 1
+    jobs.running = 1
     actions.openAt('/lib')
     await vi.advanceTimersByTimeAsync(2000)
     expect(order).toEqual([])
-    win.__sieveActiveJobs = 0
+    jobs.running = 0
     await settle()
     expect(order).toEqual(['flush', 'open /lib'])
-    delete win.__sieveActiveJobs
   })
 
   it('a library that does not open is said, and the page is not reloaded', async () => {

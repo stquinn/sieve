@@ -10,6 +10,7 @@ import { dedupeActions } from '../block-sync.js'
 import { serializeNode } from './sieve-block-extension.js'
 import { Ident } from '../../../ident/ident.js'
 import { T } from './tiptap-vendor.js'
+import { SieveIcons } from '../../../base/icons.js'
 
 export let BlockId
 export let ProseBlock
@@ -172,7 +173,7 @@ export let ProseBlock
     // Surround-selection only: autoclose belongs to literal source text, where a
     // `'` does not have to fight every apostrophe.
     interactionPolicy: { surroundSelection: true },
-    getIcon: function () { return window.SieveIcons && window.SieveIcons.blockquote },
+    getIcon: function () { return SieveIcons.blockquote },
     fromBlock: function (b, mdRender) { return renderProseContent(proseContent(b), mdRender) },
     // A prose block's clipboard views: `sieve/prose` carries the node's markdown
     // (so ProseProcessor claims it server-side) and `text/plain` its plain text,

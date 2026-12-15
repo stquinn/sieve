@@ -196,7 +196,7 @@ func openInspectedDocs(t *testing.T, reg *block.Registry, spell *services.SpellS
 		}
 		uuids = append(uuids, doc.UUID())
 	}
-	showTabs(es, uuids...)
+	activate(es, uuids[0])
 	engine := NewInspectionEngine(es)
 	inspector := NewSpellInspector(spell, engine)
 	engine.Register(inspector, ScopeWorkspace)
@@ -654,7 +654,7 @@ func TestInspectionEngine_TogglingClearsEverythingAndThenRestoresIt(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	es.state.(*sessionHeld).StateService = settings
+	es.state = settings
 
 	engine.CheckAndPush(uuid)
 	if ran := clock.fire(); ran != 1 {
@@ -831,12 +831,12 @@ func TestInspectionEngine_RefusesWhatItCannotServe(t *testing.T) {
 			want: ErrUnknownFeature,
 		},
 		{
-			name: "a workspace feature switched from a document channel",
+			name: "a workspace feature switched as a document's",
 			call: func() error { return errOf(engine.SetDocumentFeature(uuid, domain.FeatureSpellCheck, false, nil)) },
 			want: ErrFeatureScope,
 		},
 		{
-			name: "a document feature switched from the workspace wire",
+			name: "a document feature switched as the workspace's",
 			call: func() error { return engine.SetWorkspaceFeature("quotes", true, nil) },
 			want: ErrFeatureScope,
 		},
@@ -887,6 +887,31 @@ func TestInspectionEngine_DocumentFeaturesDieWithTheirChannel(t *testing.T) {
 	}
 	if got := notifier.forFeature(domain.FeatureSpellCheck); len(got) == 0 {
 		t.Error("spelling stopped after a close; a workspace feature outlives any one channel")
+	}
+}
+
+// Marks go out only for the container the page declares it shows. Until it declares one, as
+// after Start, a check and an edit send nothing; a declaration sends the container's marks, and
+// declaring it again, as a reloaded page does, sends them anew.
+func TestInspectionEngine_MarksGoOutOnlyOnceThePageDeclaresItsTab(t *testing.T) {
+	engine, _, es, uuids := openInspectedDocs(t, newTestRegistry(), testSpell, 0,
+		proseRegion(proseA, "a helllo here"))
+	activate(es, "")
+	clock, notifier := staged(engine)
+
+	engine.CheckAndPush(uuids[0])
+	es.inspect(uuids[0], proseA)
+	if ran := clock.fire(); ran != 0 || len(notifier.forDocument(uuids[0])) != 0 {
+		t.Fatalf("with no tab declared, %d drains ran and %+v was sent", ran, notifier.forDocument(uuids[0]))
+	}
+	for i, step := range []string{"declared", "declared again"} {
+		es.SetActiveTab(uuids[0])
+		if ran := clock.fire(); ran != 1 {
+			t.Fatalf("the tab %s ran %d drains, want 1", step, ran)
+		}
+		if got := notifier.forDocument(uuids[0]); len(got) != i+1 || got[i].blockID != proseA {
+			t.Errorf("the tab %s: heard %+v, want its marks", step, got)
+		}
 	}
 }
 
@@ -1178,7 +1203,7 @@ func openInspected(t *testing.T, asChat bool, lead, tail string, exchanges ...do
 	if err := es.Open(uuid); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	showTabs(es, uuid)
+	activate(es, uuid)
 	got.uuid = uuid
 	got.engine = NewInspectionEngine(es)
 	got.engine.Register(NewSpellInspector(testSpell, got.engine), ScopeWorkspace)
@@ -1378,7 +1403,7 @@ func TestInspectionEngine_FindReadsANotebooksTranscripts(t *testing.T) {
 	if err := es.Open(uuid); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	showTabs(es, uuid)
+	activate(es, uuid)
 	engine := NewInspectionEngine(es)
 	engine.Register(NewSpellInspector(testSpell, engine), ScopeWorkspace)
 	engine.Register(NewFindInspector(es), ScopeDocument)

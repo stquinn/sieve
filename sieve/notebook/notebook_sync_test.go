@@ -811,7 +811,7 @@ func TestNotebookSync_AnOpenNoteFindingItsLogShortHasItRewoundAndRefilled(t *tes
 				rig.start()
 				rig.settled("connected", connected)
 				rig.svc.Subscribe(heard)
-				note, err := newOpenNotes(rig.svc).Open(c.UUID(), "socket")
+				note, err := newOpenNotes(rig.svc).Open(c.UUID(), "view")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1204,7 +1204,7 @@ func TestOpenNotes_AnswerAPageAtTheSeqItsPublishedLogReaches(t *testing.T) {
 				t.Errorf("the notebook's facts stand at %v", got)
 			}
 			notes := newOpenNotes(rig.svc)
-			note, err := notes.Open(uuid, "socket")
+			note, err := notes.Open(uuid, "view")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1234,10 +1234,10 @@ func TestOpenNotes_RefuseWhatIsNoDigitalNotePage(t *testing.T) {
 	}
 	notes := newOpenNotes(rig.svc)
 	unknown := "0199aaaa-0000-7000-8000-000000000000"
-	if _, err := notes.Open(unknown, "socket"); !errors.Is(err, ErrNoSuchPage) || notes.Holds(unknown) {
+	if _, err := notes.Open(unknown, "view"); !errors.Is(err, ErrNoSuchPage) || notes.Holds(unknown) {
 		t.Errorf("an unknown container: %v, held %t", err, notes.Holds(unknown))
 	}
-	note, err := notes.Open(rig.notebook().UUID(), "socket")
+	note, err := notes.Open(rig.notebook().UUID(), "view")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1249,7 +1249,7 @@ func TestOpenNotes_RefuseWhatIsNoDigitalNotePage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	syncing, err := notes.Open(empty.UUID(), "socket")
+	syncing, err := notes.Open(empty.UUID(), "view")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1258,7 +1258,7 @@ func TestOpenNotes_RefuseWhatIsNoDigitalNotePage(t *testing.T) {
 			t.Errorf("page %s of a note with no published log: %v, answered %t", p, err, called)
 		}
 	}
-	if !notes.HeldBy(empty.UUID(), "socket") {
+	if !notes.HeldBy(empty.UUID(), "view") {
 		t.Error("a note refused as syncing is not held")
 	}
 }
@@ -1284,7 +1284,7 @@ func TestOpenNote_CommitHandsOutEachStrokeChangeOnce(t *testing.T) {
 		{"a record already held", at(len(base), strokeAdd(page(1), stroke(2))), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			note, err := openNotesOver(t, base).Open("c", "socket")
+			note, err := openNotesOver(t, base).Open("c", "view")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1343,7 +1343,7 @@ func TestOpenNote_AShortLogIsRewoundOnceAndTakesNothingUntilRestarted(t *testing
 			t.Run(d.name+" "+tc.name, func(t *testing.T) {
 				logs := &standingLogs{log: d.damage(t, published), at: uint32(len(published))}
 				notes := &OpenNotes{logs: logs, notes: map[string]*OpenNote{}}
-				note, err := notes.Open("c", "socket")
+				note, err := notes.Open("c", "view")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1381,7 +1381,7 @@ func TestOpenNote_AStrokeCommittedAroundAnAnswerIsNeitherLostNorDoubled(t *testi
 		records := strokesLog(3)
 		inLog := records[:4]
 		notes := &OpenNotes{logs: logsFunc(func(string) ([]byte, error) { return jsonlOf(t, inLog), nil }), notes: map[string]*OpenNote{}}
-		note, err := notes.Open("c", "socket")
+		note, err := notes.Open("c", "view")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1428,7 +1428,7 @@ func TestOpenNote_ARestartedNoteAnswersFromTheNewLog(t *testing.T) {
 	fresh := logOf(header("Again"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(7)), strokeAdd(page(1), stroke(8)))
 	served := old
 	notes := &OpenNotes{logs: logsFunc(func(string) ([]byte, error) { return jsonlOf(t, served), nil }), notes: map[string]*OpenNote{}}
-	note, err := notes.Open("c", "socket")
+	note, err := notes.Open("c", "view")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1456,7 +1456,7 @@ func TestOpenNotes_ARecordCommittedWhileTheLogIsReadReachesTheNote(t *testing.T)
 			go notes.Commit(uuid, records[4], func(_ []string, c StrokeChange) { changes <- c })
 			return jsonlOf(t, records[:4]), nil
 		}), notes: map[string]*OpenNote{}}
-		if _, err := notes.Open("c", "socket"); err != nil {
+		if _, err := notes.Open("c", "view"); err != nil {
 			t.Fatal(err)
 		}
 		select {
@@ -1480,10 +1480,10 @@ func TestOpenNotes_HoldNothingUnaskedAndReleaseWhatWasAsked(t *testing.T) {
 	if notes.Holds("c") || changes != 0 {
 		t.Fatalf("an unasked note: held %t, %d changes", notes.Holds("c"), changes)
 	}
-	if _, err := notes.Open("c", "socket"); err != nil {
+	if _, err := notes.Open("c", "view"); err != nil {
 		t.Fatal(err)
 	}
-	notes.Release("c", "socket")
+	notes.Release("c", "view")
 	notes.Commit("c", records[3], count)
 	if notes.Holds("c") || changes != 0 {
 		t.Errorf("a released note: held %t, %d changes", notes.Holds("c"), changes)
@@ -1644,7 +1644,7 @@ func TestOpenNotes_AnswerAPageFromItsOwnLogAsTheWholeLogDoes(t *testing.T) {
 			}
 			ask := func(notes *OpenNotes, p link.ID, kept func() ([]byte, string)) answered {
 				var got answered
-				note, err := notes.Open(rig.uuid, "socket")
+				note, err := notes.Open(rig.uuid, "view")
 				if err == nil {
 					err = note.AnswerPage(p, kept, func(a PageAnswer) error { got.Answer = a; return nil }, func(c StrokeChange) {
 						got.Changes = append(got.Changes, fmt.Sprint(c.Seq, c.Page))

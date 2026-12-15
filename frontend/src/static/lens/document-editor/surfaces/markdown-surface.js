@@ -486,5 +486,3 @@ export class MarkdownSurface extends AbstractSurface {
     }
   }
 }
-
-window.SieveMarkdownSurface = MarkdownSurface

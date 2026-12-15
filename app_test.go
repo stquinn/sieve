@@ -485,8 +485,9 @@ func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 		t.Fatalf("the current library is %+v, want %s", current.Library, beta)
 	}
 
-	if got := app.orch.Bound().Editor.ActiveContainer(); got != "beta-tab" {
-		t.Errorf("the bound editor reads the active tab %q, want the new library's", got)
+	app.orch.Bound().Editor.SetActiveTab("beta-tab")
+	if got := current.Editor.ActiveContainer(); got != "beta-tab" {
+		t.Errorf("the bound editor declared the active tab %q to the new library's editor, want beta-tab", got)
 	}
 	rec := httptest.NewRecorder()
 	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui/views/library/current", nil))

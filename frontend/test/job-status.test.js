@@ -1,7 +1,7 @@
 // @ts-check
 // job-status.test.js — the renderer package's job-liveness mirror. It has no
-// endpoint to poll: the server pushes the whole snapshot when the workspace
-// socket connects and on every change, and InvalidationService republishes that
+// endpoint to poll: the app tells the whole snapshot once the page listens
+// and on every change, and InvalidationService republishes that
 // as `sieve:jobs-changed` with the snapshot as the event DETAIL — already an
 // object, never a JSON string.
 import { describe, it, expect } from 'vitest'

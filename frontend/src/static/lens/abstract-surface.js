@@ -387,6 +387,3 @@ export class AbstractSurface {
     return '"' + s + '"'
   }
 }
-
-// Expose on window for classic-script access from editor.js.
-window.SieveSurface = AbstractSurface

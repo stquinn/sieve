@@ -89,7 +89,7 @@ func (f *FindInspector) Inspect(segments []domain.TextSegment, parameters map[st
 // marks arrive by themselves, and is returned as a replacement of itself.
 //
 // What is returned is the search alone. BOTH halves of the imperative are
-// stripped, whether or not this frame carried the flag: a replacement is what to
+// stripped, whether or not this call carried the flag: a replacement is what to
 // write when told to write, and remembering one would leave the feature holding
 // an instruction nobody has given. Stripping is also what makes a second Replace
 // All act a second time rather than read as a restatement of what is already
@@ -135,7 +135,7 @@ func (f *FindInspector) marksIn(segment domain.TextSegment, term string, caseSen
 			End:        match.End,
 			Class:      segment.Class,
 			// Find offers no alternatives: the reader has already said what
-			// belongs there. The empty list travels because the frame promises an
+			// belongs there. The empty list travels because the marks event promises an
 			// array, and null is not one.
 			Suggestions: []string{},
 		})

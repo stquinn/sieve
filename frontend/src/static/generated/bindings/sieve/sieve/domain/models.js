@@ -439,7 +439,7 @@ export class ContainerTraits {
 
 /**
  * JobInfo describes one background job the UI can see: what the tab spinner and
- * the jobs view render, and what the workspace wire's jobs-changed frame carries.
+ * the jobs view render, and what the jobs:changed event carries.
  * 
  * It lives in the leaf because its producer and its consumers must not have to
  * know each other: services.JobTracker mints one and the protocol contract puts

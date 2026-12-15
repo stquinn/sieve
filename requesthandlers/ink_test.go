@@ -195,7 +195,7 @@ func (rig *inkSyncRig) transcribed(container string) {
 	}
 }
 
-// inkRoutes serves, with no socket, the Ink handler's routes over sp and the views beside them a
+// inkRoutes serves the Ink handler's routes over sp and the views beside them a
 // notebook's tests read: its Meta panel and its context menu's dialogs.
 type inkRoutes struct {
 	t *testing.T

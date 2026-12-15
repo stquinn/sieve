@@ -12,6 +12,7 @@ import { registerSieveRenderer, sieveBlockFor } from '../sieve-block-extension.j
 import { InkPageRenderer } from '../../../../renderers/ink-page-renderer.js'
 import { LiveRenderers } from './live-renderers.js'
 import { SurfaceIntent } from '../../../abstract-surface.js'
+import { SieveIcons } from '../../../../base/icons.js'
 
 /** One page's NodeView: the renderer drawing it, given each node it becomes. */
 class InkPageView {
@@ -166,7 +167,7 @@ class InkPageNodeView {
 
   getFriendlyName() { return InkPageRenderer.Words.PAGE }
 
-  getIcon() { return /** @type {any} */ (window).SieveIcons && /** @type {any} */ (window).SieveIcons.image }
+  getIcon() { return SieveIcons.image }
 
   /** @param {any} node */
   buildAiCtx(node) { return { contextLabel: String(node.attrs.name || '').trim() || InkPageRenderer.Words.PAGE } }
@@ -219,7 +220,7 @@ class InkPageNodeView {
    *  @param {{node: any, editorPane: any}} ctx */
   buildContextMenuItems(ctx) {
     const node = ctx.node
-    const IC = /** @type {any} */ (window).SieveIcons || {}
+    const IC = SieveIcons
     const W = InkPageNodeView.Words, M = InkPageRenderer.MODE
     const r = this.#live.find(node.attrs.id, ctx.editorPane && ctx.editorPane.view && ctx.editorPane.view.dom)
     /** @type {any[]} */

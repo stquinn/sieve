@@ -1367,9 +1367,9 @@ An item that only writes the session or the settings, and About and Quit, act in
 | Mod+= | View › Increase Editor Font | Go: `StateService.UpdateSettings`, `StepEditorScale` |
 | Mod+- | View › Decrease Editor Font | Go: `StateService.UpdateSettings`, `StepEditorScale` |
 | Mod+0 | View › Reset Editor Font | Go: `StateService.UpdateSettings`, `StepEditorScale` |
-| Mod+Shift+M | Tools › Smart Metadata | `window.SieveAI.smartMetadata()` |
-| Mod+Shift+E | Tools › Smart File | `window.SieveAI.smartFile()` |
-| Mod+Shift+Return | Tools › Keep & Smart File | `window.SieveAI.keepAndSmartFile()` |
+| Mod+Shift+M | Tools › Smart Metadata | `Workspace.fileContainer('metadata')` |
+| Mod+Shift+E | Tools › Smart File | `Workspace.fileContainer('file')` |
+| Mod+Shift+Return | Tools › Keep & Smart File | `Workspace.fileContainer('keep-and-file')` |
 | Mod+Shift+W | Tools › Insert WebClip | `window.sieveWorkspace?.openWebClipDialog()` |
 | Mod+Shift+L | Tools › Insert URL Card | `window.sieveWorkspace?.openUrlCardDialog()` |
 | Mod+Shift+D | Tools › Insert Diagram | `window.sieveWorkspace?.activeTab?.editor?.createBlock('diagram', {})` |

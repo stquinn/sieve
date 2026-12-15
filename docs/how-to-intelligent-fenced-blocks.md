@@ -396,7 +396,7 @@ function isStale(createdAt, id) {
 }
 ```
 
-No manual `window.__sieve*` Set management in the extension. No `trackJob()` calls. The status bar is also driven automatically by the same SSE events via `ai-actions.js`.
+No manual `window.__sieve*` Set management in the extension. No `trackJob()` calls. The status bar is also driven automatically by the same jobs snapshot, via `shell/jobs-status.js`.
 
 ---
 
@@ -416,9 +416,9 @@ The in-place-patch + doSave pattern is only appropriate for blocks where JS **ow
 
 ---
 
-## Rule 9 — Status Bar Integration via SSE (No Manual trackJob Calls)
+## Rule 9 — Status Bar Integration via the Jobs Snapshot (No Manual trackJob Calls)
 
-The status bar spinner ("Evaluating…") is driven automatically by `ai:job-started` / `ai:job-ended` SSE events broadcast by Go. `ai-actions.js` listens and maintains the counter — **the extension JS does not call `trackJob()` manually**.
+The status bar spinner ("Evaluating…") is driven automatically by the `jobs:changed` event Go emits with every change to its jobs. `shell/jobs-status.js` hears it and keeps the count — **the extension JS does not call `trackJob()` manually**.
 
 What the extension must do: ensure Go emits the lifecycle events (see Rule 7). That is all. The status bar, the active-job map, and the tab spinner are all consequences of Go broadcasting correctly.
 
@@ -485,7 +485,7 @@ dom.addEventListener('contextmenu', function (e) {
 })
 ```
 
-`context-menu.js` receives the event and builds the menu from the `context.type`. This keeps menu logic in one place and makes it easy to add new items (Ask AI, Explain, Retry, Delete…) without touching the extension.
+`ContextMenu` (`renderers/context-menu.js`) receives the event and has the builder registered for `context.type` build the menu. This keeps menu logic in one place and makes it easy to add new items (Ask AI, Explain, Retry, Delete…) without touching the extension.
 
 **Important:** When a context menu item triggers an AI action (Ask, Explain), re-assert the node selection before dispatching the AI event, otherwise `buildAiContext` may not find the right block:
 

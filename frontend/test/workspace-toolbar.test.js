@@ -21,6 +21,7 @@ import { BlockRecordSurface } from '../src/static/lens/block/block-record-surfac
 import { DigitalNoteLens } from '../src/static/lens/ink/digital-note-lens.js'
 import { AbstractSurface, SurfaceEvent } from '../src/static/lens/abstract-surface.js'
 import { registerBlockKind } from '../src/static/renderers/block-kinds.js'
+import { SieveIcons } from '../src/static/base/icons.js'
 import { FakeInkProvider, UUID, exportPage, noteAttrs, settle } from './helpers/ink-lens-rig.js'
 
 // wysiwyg-surface imports its app helpers from their owner modules; four of
@@ -464,13 +465,11 @@ describe("NoteEditor's toolbar", () => {
   })
 
   it('draws the mode toggle with the icon of the mode it shows', () => {
-    window.SieveIcons = { markdown: '<svg data-icon="markdown"></svg>', eye: '<svg data-icon="eye"></svg>' }
-    try {
-      const { el } = shownNote()
-      expect(el.querySelector('#tb-toggle-mode-btn')?.innerHTML).toContain('data-icon="markdown"')
-      const md = shownNote('markdown')
-      expect(md.el.querySelector('#tb-toggle-mode-btn')?.innerHTML).toContain('data-icon="eye"')
-    } finally { delete window.SieveIcons }
+    const drawn = (/** @type {string} */ svg) => { const t = document.createElement('template'); t.innerHTML = svg; return t.innerHTML }
+    const { el } = shownNote()
+    expect(el.querySelector('#tb-toggle-mode-btn')?.innerHTML).toBe(drawn(SieveIcons.markdown))
+    const md = shownNote('markdown')
+    expect(md.el.querySelector('#tb-toggle-mode-btn')?.innerHTML).toBe(drawn(SieveIcons.eye))
   })
 
   it('the mode toggle toggles the editor it belongs to', () => {

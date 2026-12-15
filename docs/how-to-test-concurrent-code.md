@@ -14,8 +14,9 @@ runner guesses differently.
    bubble has exited or durably blocked. Use production delays; a shortened
    debounce buys nothing.
 2. **Behaviour is tested on the service that owns it**, with a recording fake for
-   whatever it announces through. A socket test checks that a frame is encoded
-   and routed, and nothing else.
+   whatever it announces through. A test of a bound port or an emitted event
+   checks that the call is routed and the event carries its payload, and
+   nothing else.
 3. **A test never sleeps or polls on the wall clock, and never reads an elapsed
    time from it,** outside the functions named in `sieve/clocktest/waits_test.go`,
    each with its reason. `TestTestsUseTheWallClockOnlyWhereAllowed` fails the
@@ -66,16 +67,6 @@ Everything the test uses is built inside the bubble, `t.Cleanup` included.
   package's `newTestEngine`, which stops it with the test.
 - **A wait on a mutex** held across a virtual sleep: a mutex wait is not a
   durable block.
-
-## Socket tests
-
-They cannot be bubbled, so they wait for a signal, never for a time:
-
-- `dialWS` and `dialWorkspaceWS` return once the handler has finished connecting
-  the socket (its connection is `reading`), reading nothing from it. Whatever
-  the server sent as it connected is still there to read.
-- `closeAndSettle` returns once the server has closed its end, which it does
-  only after its teardown and the owner's flush.
 
 ## Proving a fix
 

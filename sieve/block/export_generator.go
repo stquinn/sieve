@@ -2,7 +2,7 @@ package block
 
 import "sieve/sieve/domain"
 
-// Export format words, as the export frame's format field spells them.
+// Export format words, as Editor.ExportAs's format spells them.
 const (
 	ExportFormatMarkdown        = "markdown"
 	ExportFormatConfluence      = "confluence"

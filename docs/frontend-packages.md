@@ -157,7 +157,7 @@ A new lens lands beside the editor, not inside it.
 
 | Directory | Holds |
 |---|---|
-| `lens/document-editor/` | `ProseMirrorEditor` + `NoteEditor` + the entire PM world: `editor-shell.js` (the back-compat `window.SieveEditor` alias), `interaction-policy.js` (`DEFAULT_POLICY`, see `docs/editor-interaction-contract.md`), `context-menu.js`, `summary-edit-dialog.js` (`SummaryEditDialog`, the one-line summary a held file's reference wears) and `surfaces/` |
+| `lens/document-editor/` | `ProseMirrorEditor` + `NoteEditor` + the entire PM world: `interaction-policy.js` (`DEFAULT_POLICY`, see `docs/editor-interaction-contract.md`), `context-menu.js` (`EditorContextMenu`: what a right-click in the editor offers, registered on the app's `ContextMenu` for the `editor` context), `summary-edit-dialog.js` (`SummaryEditDialog`, the one-line summary a held file's reference wears) and `surfaces/` |
 | `lens/document-editor/surfaces/` | THE PM package, the quarantine: wysiwyg/markdown surfaces, `node-views/`, `sieve-block-extension.js`, prose machinery, `code-format-action.js` |
 | `lens/document-editor/composer/` | `ComposerEditor` |
 | `lens/prompt/` | `PromptEditor` |
@@ -186,7 +186,7 @@ A new lens lands beside the editor, not inside it.
   clipboard) is the page whole; the `transcript`, `template` and `view` attrs ride the data-* costume
   as JSON. The framework writes `data-status` only for a block that has a status
   (`NodeViewRegistry.buildBlockHTML`); every other kind's `status` still reads `PENDING` without one.
-- `base/` holds only `icons.js` and `globals.js` (quarantined debt, TECH-DEBT X-C).
+- `base/` holds only `icons.js` (`SieveIcons`, a frozen map of icon name to SVG string).
 
 ### `lens/ink/`
 
@@ -532,6 +532,15 @@ Escape cancels, and it takes the keyboard when first drawn), `ToolbarSeparator`,
 `action-status.js` is `ActionStatus`, what came of a lens's last action, said briefly; the ink
 lenses and the chat lens draw it in the toolbar.
 
+### The context menu
+
+- `ContextMenu` (`renderers/context-menu.js`): the app's one context menu. A right-click raises
+  `sieve:contextmenu` with `{x, y, context}`; the builder registered for `context.type` answers a
+  `MenuOffer` (`items`, and `more`, a promise of entries appended below a divider while the same menu
+  is open), and the menu places it, its one level of flyout, and its dismissal. The `sieveBlock`
+  context carries its own `items` and `more`. The `Workspace` builds it and registers the editor's
+  menu and its own (`WorkspaceMenus`).
+
 ## 6. `shell/` — the composition root and host chrome
 
 `shell/` is the composition root and the only package that constructs lenses.
@@ -640,8 +649,17 @@ lenses and the chat lens draw it in the toolbar.
   or an element declares (`data-action="open-library"`, `"create-library"`, a form
   `"create-library-at"` with a `path`), after the running AI jobs end and the editor is saved; on
   the `library` invalidate the page reloads whole. `shell/main.js` builds it.
-- `RunningJobs` (`shell/running-jobs.js`): waits for `window.__sieveActiveJobs` to reach 0, showing
+- `JobsStatus` (`shell/jobs-status.js`): the AI jobs running and queued, from each `sieve:jobs-changed`
+  snapshot: it draws the status bar's jobs slot and spins the tab of a document a job works on, and
+  `running` counts them. The `Workspace` builds it (`Workspace.jobs`).
+- `RunningJobs` (`shell/running-jobs.js`): waits for a `JobsStatus`'s `running` to reach 0, showing
   `#pending-close-overlay` while it does; the library switch and the window's close wait on it.
+- `FocusDwell` (`shell/focus-dwell.js`): counts the user's dwell on the active tab's container through
+  `DocumentService.focus`, while the user is active. The `Workspace` arms it on every active-tab change.
+- `WorkspaceMenus` (`shell/workspace-menus.js`): what a right-click on a tab or a sidebar item offers
+  (note, folder, prompt, notebook, the Live view, Chats, a chat), each action a bound call or a
+  `Workspace` verb; the rename and delete dialogs are fragments Go renders. It registers on the
+  workspace's `ContextMenu`.
 - `SpellControl` (`shell/spell-control.js`): the bound editor's `IgnoreWord` / `LearnWord` verbs
   plus the `SetWorkspaceFeature` toggle.
 

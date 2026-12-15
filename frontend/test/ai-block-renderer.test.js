@@ -451,7 +451,7 @@ describe('AiBlockRenderer — the attachment chip row', () => {
 // nothing", keeping the title readable: orphaned but readable, never an error.
 //
 // The renderer stays transport-blind — it holds an oracle with a remembered
-// verdict and an ask, and never learns there is a socket behind one.
+// verdict and an ask, and never learns there is an app behind one.
 
 describe('AiBlockRenderer — a chip whose target is gone', () => {
   /** @type {HTMLStyleElement} */ let rootVars
