@@ -6,7 +6,14 @@
  * @property {string} AppClosing the window was asked to close; no data
  * @property {string} AppFilesDropped files were dropped on the window; its data is a `FileDrop`
  * @property {string} MenuCommand a menu item the page acts on was clicked; its data is a `MenuCommand`
+ * @property {string} EditorBlockChanged a job changed a block of the active container; its data is a `BlockChanged`
+ * @property {string} EditorMarks inspection found one feature's marks in the active container; its data is a `MarksFound`
+ * @property {string} NotebookInk the ink of a notebook, or of the Live view, changed; its data is an `InkEvent`
  */
+
+/** @typedef {import('../container/container-model.js').BlockChanged} BlockChanged */
+/** @typedef {import('../container/container-model.js').MarksFound} MarksFound */
+/** @typedef {import('../container/document-service.js').InkEvent} InkEvent */
 
 /**
  * Where on the page a file drop landed: the point under the pointer, in CSS
@@ -35,7 +42,8 @@
 
 /**
  * What the desktop app tells the page, as ServiceContext's `events`: the
- * window's close request, a file drop on it and a click of a menu item.
+ * window's close request, a file drop on it, a click of a menu item, a job's
+ * change to a block, inspection's marks and a notebook's ink.
  */
 export class DesktopBridge {
   /** @type {DesktopRuntime} */ #runtime
@@ -75,5 +83,34 @@ export class DesktopBridge {
    */
   onMenuCommand(handler) {
     return this.#runtime.events.On(this.#runtime.names.MenuCommand, (event) => handler({ verb: event.data.verb, path: event.data.path || '' }))
+  }
+
+  /**
+   * Calls `handler` with each change a job made to a block of the active
+   * container: the block whole, and the block whose slot it took, if any.
+   * @param {(changed: BlockChanged) => void} handler
+   * @returns {() => void} stops hearing it
+   */
+  onBlockChanged(handler) {
+    return this.#runtime.events.On(this.#runtime.names.EditorBlockChanged, (event) => handler(event.data))
+  }
+
+  /**
+   * Calls `handler` with each feature's marks found in the active container.
+   * @param {(marks: MarksFound) => void} handler
+   * @returns {() => void} stops hearing it
+   */
+  onMarks(handler) {
+    return this.#runtime.events.On(this.#runtime.names.EditorMarks, (event) => handler(event.data))
+  }
+
+  /**
+   * Calls `handler` with each change to the ink of a notebook, or of the Live
+   * view, that a page of it was asked of (the bound notebooks' InkPage).
+   * @param {(event: InkEvent) => void} handler
+   * @returns {() => void} stops hearing it
+   */
+  onInk(handler) {
+    return this.#runtime.events.On(this.#runtime.names.NotebookInk, (event) => handler(event.data))
   }
 }

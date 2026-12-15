@@ -264,7 +264,7 @@ func TestAIService_EveryRunEndsItsToken(t *testing.T) {
 			svc.documents = ds
 			mcpEp := &fakeDocMCPEndpoint{url: "http://127.0.0.1:41234/mcp"}
 			svc.SetMCPEndpoint(mcpEp)
-			if err := svc.prompts.SaveAddendum(tc.op, "an addendum"); err != nil {
+			if err := svc.prompts.SaveAddendum("prompt:"+tc.op, "an addendum"); err != nil {
 				t.Fatal(err)
 			}
 

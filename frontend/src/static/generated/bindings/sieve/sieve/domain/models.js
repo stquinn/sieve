@@ -7,6 +7,49 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
+ * BlockMarks is one feature's whole mark set for one block: a top-level block,
+ * or a child of one. An empty Marks clears what was held for that block.
+ */
+export class BlockMarks {
+    /**
+     * Creates a new BlockMarks instance.
+     * @param {Partial<BlockMarks>} [$$source = {}] - The source object to create the BlockMarks.
+     */
+    constructor($$source = {}) {
+        if (!("BlockID" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["BlockID"] = "";
+        }
+        if (!("Marks" in $$source)) {
+            /**
+             * @member
+             * @type {TextMark[]}
+             */
+            this["Marks"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new BlockMarks instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {BlockMarks}
+     */
+    static createFrom($$source = {}) {
+        const $$createField1_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("Marks" in $$parsedSource) {
+            $$parsedSource["Marks"] = $$createField1_0($$parsedSource["Marks"]);
+        }
+        return new BlockMarks(/** @type {Partial<BlockMarks>} */($$parsedSource));
+    }
+}
+
+/**
  * Container is what every container answers, whatever it holds and however it is
  * stored: its identity, its kind, what it is called and what it is about, its
  * .meta, the blocks it holds in order, the files kept beside it, and the store's
@@ -135,6 +178,77 @@ export class PanelSizes {
 }
 
 /**
+ * SieveBlock is a node in the unified, ordered block tree. EVERY kind — prose
+ * included — carries its payload in the single Attrs bag, addressed by id; kind
+ * is consulted only at render/serialise time. There is no per-kind payload
+ * field: prose's body is Attrs["content"], code's is Attrs["source"], an
+ * ai-block's is the element lists under Attrs["question"] and Attrs["answer"].
+ * 
+ * There is no Children field: a block holds child blocks only inside its attrs,
+ * as Elements its kind reads (block.BlockParent), and each child is a block in
+ * its own right, addressed by its own id.
+ */
+export class SieveBlock {
+    /**
+     * Creates a new SieveBlock instance.
+     * @param {Partial<SieveBlock>} [$$source = {}] - The source object to create the SieveBlock.
+     */
+    constructor($$source = {}) {
+        if (!("ID" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["ID"] = "";
+        }
+        if (!("Kind" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["Kind"] = "";
+        }
+        if (!("Attrs" in $$source)) {
+            /**
+             * @member
+             * @type {{ [_ in string]?: any }}
+             */
+            this["Attrs"] = {};
+        }
+        if (!("Aliases" in $$source)) {
+            /**
+             * Aliases are additional handles this block answers to, accumulated when other
+             * blocks merge into it. ID is the primary handle; a ref resolves against ID or
+             * any alias.
+             * @member
+             * @type {string[]}
+             */
+            this["Aliases"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SieveBlock instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {SieveBlock}
+     */
+    static createFrom($$source = {}) {
+        const $$createField2_0 = $$createType2;
+        const $$createField3_0 = $$createType3;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("Attrs" in $$parsedSource) {
+            $$parsedSource["Attrs"] = $$createField2_0($$parsedSource["Attrs"]);
+        }
+        if ("Aliases" in $$parsedSource) {
+            $$parsedSource["Aliases"] = $$createField3_0($$parsedSource["Aliases"]);
+        }
+        return new SieveBlock(/** @type {Partial<SieveBlock>} */($$parsedSource));
+    }
+}
+
+/**
  * Tab represents one open tab in a session.
  */
 export class Tab {
@@ -238,3 +352,206 @@ export class Tab {
         return new Tab(/** @type {Partial<Tab>} */($$parsedSource));
     }
 }
+
+/**
+ * TextEdit is a request to replace one anchored run of a block's text with
+ * something else — the write half of the substrate the marks are the read half
+ * of.
+ * 
+ * It names its target the way a mark does: Quote plus Occurrence at a declared
+ * Grain, resolved in the located segment's CURRENT reading. Start and End are
+ * offsets into the reading as the requester last saw it, and hints only — a
+ * processor that trusted them would write over whatever had since moved into
+ * that range.
+ */
+export class TextEdit {
+    /**
+     * Creates a new TextEdit instance.
+     * @param {Partial<TextEdit>} [$$source = {}] - The source object to create the TextEdit.
+     */
+    constructor($$source = {}) {
+        if (!("BlockID" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["BlockID"] = "";
+        }
+        if (!("Locator" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["Locator"] = "";
+        }
+        if (!("Quote" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["Quote"] = "";
+        }
+        if (!("Occurrence" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["Occurrence"] = 0;
+        }
+        if (!("Grain" in $$source)) {
+            /**
+             * Grain declares how Occurrence is counted: GrainWord among identical word
+             * runs, GrainLiteral among non-overlapping literal matches. It is declared by
+             * whoever minted the anchor and never inferred here — an empty grain is a
+             * malformed request, and resolving one on a guess would write to a run the
+             * requester never named.
+             * @member
+             * @type {string}
+             */
+            this["Grain"] = "";
+        }
+        if (!("Start" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["Start"] = 0;
+        }
+        if (!("End" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["End"] = 0;
+        }
+        if (!("Replacement" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["Replacement"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TextEdit instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {TextEdit}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new TextEdit(/** @type {Partial<TextEdit>} */($$parsedSource));
+    }
+}
+
+/**
+ * TextMark is one flagged run inside a segment — a misspelling, and later
+ * anything else that points at a stretch of a block's text.
+ * 
+ * It anchors by Quote plus Occurrence, NOT by offsets. Occurrence is the index
+ * among identical quotes within the same segment, 0-based, so ("teh", 1) names
+ * the second "teh" in that segment. Start and End are byte offsets into the
+ * segment's READING at the moment the mark was made, and they are HINTS: any
+ * edit before the mark displaces them, so a consumer resolves the quote at its
+ * occurrence and treats a matching range as a fast path rather than a truth.
+ */
+export class TextMark {
+    /**
+     * Creates a new TextMark instance.
+     * @param {Partial<TextMark>} [$$source = {}] - The source object to create the TextMark.
+     */
+    constructor($$source = {}) {
+        if (!("BlockID" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["BlockID"] = "";
+        }
+        if (!("Locator" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["Locator"] = "";
+        }
+        if (!("Quote" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["Quote"] = "";
+        }
+        if (!("Occurrence" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["Occurrence"] = 0;
+        }
+        if (!("Grain" in $$source)) {
+            /**
+             * Grain declares how Occurrence is counted: GrainWord among identical word
+             * runs, GrainLiteral among non-overlapping literal matches. Every consumer
+             * that resolves this mark — the client that draws it, the processor that
+             * writes through it — must count in the grain it was minted at, and a mark
+             * carrying none resolves nowhere.
+             * @member
+             * @type {string}
+             */
+            this["Grain"] = "";
+        }
+        if (!("Start" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["Start"] = 0;
+        }
+        if (!("End" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["End"] = 0;
+        }
+        if (!("Class" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["Class"] = "";
+        }
+        if (!("Suggestions" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["Suggestions"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TextMark instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {TextMark}
+     */
+    static createFrom($$source = {}) {
+        const $$createField8_0 = $$createType3;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("Suggestions" in $$parsedSource) {
+            $$parsedSource["Suggestions"] = $$createField8_0($$parsedSource["Suggestions"]);
+        }
+        return new TextMark(/** @type {Partial<TextMark>} */($$parsedSource));
+    }
+}
+
+// Private type creation functions
+const $$createType0 = TextMark.createFrom;
+const $$createType1 = $Create.Array($$createType0);
+const $$createType2 = $Create.Map($Create.Any, $Create.Any);
+const $$createType3 = $Create.Array($Create.Any);

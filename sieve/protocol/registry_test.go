@@ -14,29 +14,12 @@ func TestRegistry_HoldsTheWholeVocabulary(t *testing.T) {
 		direction Direction
 		want      []string
 	}{
-		{ChannelDocument, Inbound, []string{
-			"ping", "doc-update", "flush", "enter-markdown", "enter-wysiwyg",
-			"retry-block-job", "extract", "block-op",
-			"load", "paste", "detect-extractions", "export", "focus", "text-replace",
-			"feature-control", "set-presenting", "ink-page", "ink-keep-drawing", "ink-page-viewed", "ink-open-on-tablet",
-			"ink-transcript-document", "ink-describe",
-			"chat-append-exchange",
-		}},
-		{ChannelDocument, Outbound, []string{
-			"pong", "markdown-content", "wysiwyg-content", "extract-ack",
-			"block-op-ack", "insert-block", "block-attrs-updated", "replace-block",
-			"remove-block", "order-changed", "error",
-			"load-content", "paste-ack", "detect-extractions-result", "export-content",
-			"text-marks", "text-replace-ack",
-			"ink-page-content", "ink-stroke-added", "ink-stroke-removed", "ink-live", "ink-live-page", "ink-log-restarted",
-			"ink-open-on-tablet-result", "ink-transcript-document-result", "ink-describe-result",
-		}},
 		{ChannelWorkspace, Inbound, []string{
 			"ping", "command", "command-cancel", "mention-query", "mention-resolve",
 			"session-scroll", "spell-ignore", "spell-learn", "feature-control", "ink-page-drawn", "draft-paste",
 		}},
 		{ChannelWorkspace, Outbound, []string{
-			"pong", "command-result", "mention-result", "mention-resolved",
+			"pong", "error", "command-result", "mention-result", "mention-resolved",
 			"invalidate", "jobs-changed", "container-deleted", "container-updated", "session-updated", "ink-draw-page", "draft-pasted",
 		}},
 	}
@@ -58,24 +41,6 @@ func TestRegistry_HoldsTheWholeVocabulary(t *testing.T) {
 	}
 }
 
-// ONE SHAPE, TWO WIRES. The control frame is registered on both channels with
-// the same payload, because the channel — not a field — is what says which scope
-// a switch speaks for. Two payloads would be two grammars wearing one word.
-func TestRegistry_FeatureControlIsOneShapeOnBothChannels(t *testing.T) {
-	r := NewRegistry()
-	document, onDocument := r.Frame(ChannelDocument, TypeFeatureControl)
-	workspace, onWorkspace := r.Frame(ChannelWorkspace, TypeFeatureControl)
-	if !onDocument || !onWorkspace {
-		t.Fatalf("feature-control registered on document=%v workspace=%v, want both", onDocument, onWorkspace)
-	}
-	if document.Payload != workspace.Payload {
-		t.Errorf("payloads differ: %v vs %v", document.Payload, workspace.Payload)
-	}
-	if document.Direction != Inbound || workspace.Direction != Inbound {
-		t.Errorf("directions = (%s, %s), want both inbound — nothing answers a switch", document.Direction, workspace.Direction)
-	}
-}
-
 // Retired words must not be speakable. block-extracted was emitted for months and
 // dropped by every client; the SSE event names are what invalidate topics
 // replaced, and they are event names, not frame types.
@@ -89,10 +54,8 @@ func TestRegistry_RetiredVocabularyIsAbsent(t *testing.T) {
 		"spell-enable", "spell-marks",
 		"notes:changed", "session:changed", "prompts:changed", "jobs:changed", "intent:changed",
 	} {
-		for _, channel := range []Channel{ChannelDocument, ChannelWorkspace} {
-			if _, ok := r.Frame(channel, retired); ok {
-				t.Errorf("%q is registered on the %s channel", retired, channel)
-			}
+		if _, ok := r.Frame(ChannelWorkspace, retired); ok {
+			t.Errorf("%q is registered on the workspace channel", retired)
 		}
 	}
 }
@@ -108,58 +71,24 @@ func TestRegistry_RazoredEndpointsAreAbsent(t *testing.T) {
 		{"POST", "/api/document/detect-extractions"},
 		{"GET", "/api/jobs"},
 		{"POST", "/api/jobs/{kind}/{id}"},
-	} {
-		if _, ok := r.Endpoint(e.method, e.path); ok {
-			t.Errorf("%s %s is still registered", e.method, e.path)
-		}
-	}
-	// The two that survive on HTTP are a PAIR, and they survive for one reason: a
-	// prompt pseudo-document opens no channel, so it has no wire to read along and
-	// none to flush along. Keeping only one of them would leave a prompt loadable
-	// but unsavable, or the reverse.
-	for _, e := range []struct{ method, path string }{
 		{"GET", "/api/document/load"},
 		{"POST", "/api/document/save"},
 	} {
-		if _, ok := r.Endpoint(e.method, e.path); !ok {
-			t.Errorf("%s %s is not registered", e.method, e.path)
-		}
-	}
-}
-
-// A parameter that does not travel in the body must SAY so in a tag rather than
-// only in prose: the generator places parameters from the tag, and a field it
-// reads as a body property becomes one in the schema.
-func TestEndpointRequests_MarkNonBodyFieldsWithQueryTags(t *testing.T) {
-	for _, req := range []struct {
-		name string
-		typ  reflect.Type
-	}{
-		{"DocumentLoadRequest", reflect.TypeOf(DocumentLoadRequest{})},
-		{"DocumentSaveRequest", reflect.TypeOf(DocumentSaveRequest{})},
-	} {
-		field, ok := req.typ.FieldByName("UUID")
-		if !ok {
-			t.Fatalf("%s has no UUID field", req.name)
-		}
-		if got := field.Tag.Get("query"); got != "uuid" {
-			t.Errorf(`%s.UUID query tag is %q, want "uuid"`, req.name, got)
+		if _, ok := r.Endpoint(e.method, e.path); ok {
+			t.Errorf("%s %s is still registered", e.method, e.path)
 		}
 	}
 }
 
 func TestRegistry_UnknownFrameIsRefused(t *testing.T) {
 	r := NewRegistry()
-	if entry, ok := r.Frame(ChannelDocument, "no-such-frame"); ok || entry != (FrameEntry{}) {
+	if entry, ok := r.Frame(ChannelWorkspace, "no-such-frame"); ok || entry != (FrameEntry{}) {
 		t.Errorf("unknown frame answered %#v, %v", entry, ok)
 	}
-	// A channel's words are its own: a workspace frame arriving on a document
-	// socket is as unknown as one nobody defined.
-	if _, ok := r.Frame(ChannelDocument, TypeCommand); ok {
-		t.Error("a workspace frame resolved on the document channel")
-	}
-	if _, ok := r.Frame(ChannelWorkspace, TypeBlockOp); ok {
-		t.Error("a document frame resolved on the workspace channel")
+	// A wire's words are its own: a word registered on the workspace wire
+	// resolves on no other.
+	if _, ok := r.Frame(Channel("document"), TypeCommand); ok {
+		t.Error("a workspace frame resolved on a channel nothing registers")
 	}
 }
 
@@ -170,7 +99,7 @@ func TestRegistry_DuplicateRegistrationPanics(t *testing.T) {
 		}
 	}()
 	r := NewRegistry()
-	r.addFrame(ChannelDocument, Inbound, TypeBlockOp, BlockOpFrame{})
+	r.addFrame(ChannelWorkspace, Inbound, TypeCommand, CommandFrame{})
 }
 
 func TestRegistry_DuplicateEndpointPanics(t *testing.T) {
@@ -180,7 +109,7 @@ func TestRegistry_DuplicateEndpointPanics(t *testing.T) {
 		}
 	}()
 	r := NewRegistry()
-	r.addEndpoint(EndpointEntry{Method: "POST", Path: "/api/document/save", ResponseKind: ResponseNone})
+	r.addEndpoint(EndpointEntry{Method: "PATCH", Path: "/api/note/{id}", ResponseKind: ResponseFragment})
 }
 
 // Every frame must name a payload type: it is the only place the frame's fields
@@ -237,15 +166,15 @@ func TestRegistry_EndpointsDeclareTheEncodingsTheyAccept(t *testing.T) {
 
 func TestRegistry_EndpointLookup(t *testing.T) {
 	r := NewRegistry()
-	entry, ok := r.Endpoint("POST", "/api/document/save")
+	entry, ok := r.Endpoint("DELETE", "/api/document/{uuid}/asset/{key}")
 	if !ok {
-		t.Fatal("save is not registered")
+		t.Fatal("asset delete is not registered")
 	}
-	if entry.Request != reflect.TypeOf(DocumentSaveRequest{}) {
-		t.Errorf("save request type is %v", entry.Request)
+	if entry.Request != reflect.TypeOf(AssetDeleteRequest{}) {
+		t.Errorf("asset delete request type is %v", entry.Request)
 	}
-	if entry.Response != reflect.TypeOf(DocumentSaveResponse{}) {
-		t.Errorf("save response type is %v", entry.Response)
+	if entry.ResponseKind != ResponseNone {
+		t.Errorf("asset delete answers %s", entry.ResponseKind)
 	}
 	if entry, ok := r.Endpoint("POST", "/api/nothing"); ok || entry != (EndpointEntry{}) {
 		t.Errorf("unknown endpoint answered %#v, %v", entry, ok)

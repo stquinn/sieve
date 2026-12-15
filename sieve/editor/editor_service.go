@@ -17,7 +17,7 @@ import (
 	"sieve/sieve/ai"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
-	"sieve/sieve/fencedblock"
+	"sieve/sieve/ink/link"
 	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 )
@@ -89,9 +89,11 @@ type EditorService struct {
 	// lifecycles takes one step at a time of a uuid's session: its load, its
 	// end, the claim of one of its blocks' runs and a survey of its stuck jobs.
 	lifecycles uuidLocks
-	listener   block.BlockLifecycleListener
-	events     services.ContainerEvents // hears an open container's save state change; nil hears nothing
-	inspection *InspectionEngine        // observed after every op lands on a shadow; nil is a no-op (most tests never wire inspection)
+	// blockEvents hears a job's change to a block of the active container; nil
+	// hears nothing.
+	blockEvents BlockEvents
+	events      services.ContainerEvents // hears an open container's save state change; nil hears nothing
+	inspection  *InspectionEngine        // observed after every op lands on a shadow; nil is a no-op (most tests never wire inspection)
 	// focused is the document the user is reading right now, and focusListener
 	// hears it change. Both are volatile run state, guarded by mu like the rest.
 	focused       string
@@ -331,11 +333,12 @@ func (es *EditorService) SetNodes(n domain.NodeResolver) {
 	es.nodes = n
 }
 
-// SetLifecycleListener registers the block lifecycle event listener.
-func (es *EditorService) SetLifecycleListener(l block.BlockLifecycleListener) {
+// SetBlockEvents registers who hears a job's change to a block of the active
+// container (BlockChanged). Nil leaves it unheard.
+func (es *EditorService) SetBlockEvents(events BlockEvents) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
-	es.listener = l
+	es.blockEvents = events
 }
 
 // SetContainerEvents registers who hears an open container's save state
@@ -423,10 +426,10 @@ func (es *EditorService) SetChatAnsweredListener(l ChatAnsweredListener) {
 	es.answered = l
 }
 
-// SetInspectionEngine registers the engine observed after every op lands on a
-// shadow (notifyBlockCreated/Updated/Replaced) and closed alongside a document
-// (Close). Nil leaves those hooks a no-op, which is what a test that never
-// wires inspection gets.
+// SetInspectionEngine registers the engine every changed block is queued for,
+// the active container's checked when it becomes active, and closed alongside
+// a container (Close). Nil leaves those hooks a no-op, which is what a test
+// that never wires inspection gets.
 func (es *EditorService) SetInspectionEngine(e *InspectionEngine) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
@@ -445,8 +448,8 @@ func (es *EditorService) SetFocusListener(l FocusListener) {
 //
 // This is VOLATILE: it is where the eyes are in THIS run, not domain.Session's
 // persisted last-active tab, which survives a restart and answers a different
-// question ("what should open"). A document whose channel goes away is no longer
-// focused — Close clears it — so nothing here outlives the socket it came from.
+// question ("what should open"). A tab activated in place of the focused one,
+// and the focused one's tab closing, clear it.
 func (es *EditorService) SetFocusedDocument(uuid string) {
 	es.mu.Lock()
 	if es.focused == uuid {
@@ -495,77 +498,43 @@ func (es *EditorService) ActiveContainer() string {
 	return es.state.LoadSession().ActiveID()
 }
 
-func (es *EditorService) notifyBlockCreated(uuid string, blk domain.SieveBlock, index int) {
-	es.mu.RLock()
-	l := es.listener
-	inspection := es.inspection
-	es.mu.RUnlock()
-	if l != nil {
-		// markdown is the block's serialized fence — used ONLY by the breakglass
-		// markdown-mode editor (a verbatim buffer); the WYSIWYG client renders from
-		// attrs. Empty for a kind with no processor. index is the block's document
-		// position so the render-back lands in the right place (a slice creates many).
-		markdown := ""
-		if processor := es.registry.Get(blk.Kind); processor != nil {
-			markdown, _ = processor.Serialize(blk)
-		}
-		l.OnBlockCreated(uuid, blk.Kind, blk.ID, blk.Attrs, markdown, index)
-	}
-	if inspection != nil {
-		inspection.enqueue(uuid, blk.ID)
-	}
-}
-
-func (es *EditorService) notifyBlockUpdated(uuid string, blk domain.SieveBlock) {
-	es.pushBlockAttrs(uuid, blk)
+// inspect queues the blocks ids of container uuid for the inspection engine to
+// check again; a removed block is queued too, so the drain forgets it.
+func (es *EditorService) inspect(uuid string, ids ...string) {
 	es.mu.RLock()
 	inspection := es.inspection
 	es.mu.RUnlock()
-	if inspection != nil {
-		inspection.enqueue(uuid, blk.ID)
+	if inspection == nil {
+		return
+	}
+	for _, id := range ids {
+		inspection.enqueue(uuid, id)
 	}
 }
 
-// pushBlockAttrs tells the client blk's attrs as they now stand.
-func (es *EditorService) pushBlockAttrs(uuid string, blk domain.SieveBlock) {
+// tellJob tells of holder, a top-level block of container uuid that a job, or
+// a change from outside the page, changed: it is queued for inspection, and
+// heard as BlockChanged when uuid is the active container.
+func (es *EditorService) tellJob(uuid string, holder domain.SieveBlock) {
+	es.inspect(uuid, holder.ID)
 	es.mu.RLock()
-	l := es.listener
+	events := es.blockEvents
 	es.mu.RUnlock()
-	if l != nil {
-		l.OnBlockUpdated(uuid, blk.ID, blk.Attrs)
+	if events == nil || uuid != es.ActiveContainer() {
+		return
 	}
+	events.BlockChanged(BlockChanged{UUID: uuid, Block: block.FrontendBlock{ID: holder.ID, Kind: holder.Kind, Attrs: holder.Attrs, Aliases: holder.Aliases}})
 }
 
-func (es *EditorService) notifyBlockReplaced(uuid, oldID string, blk domain.SieveBlock) {
-	es.mu.RLock()
-	l := es.listener
-	inspection := es.inspection
-	es.mu.RUnlock()
-	if l != nil {
-		markdown := ""
-		if processor := es.registry.Get(blk.Kind); processor != nil {
-			markdown, _ = processor.Serialize(blk)
-		}
-		l.OnBlockReplaced(uuid, oldID, blk.Kind, blk.ID, blk.Attrs, markdown)
+// change is blk as a Change of kind, carrying its serialized form; the caller
+// sets where it stands and what it replaces. blk is queued for inspection.
+func (es *EditorService) change(uuid string, kind ChangeKind, blk domain.SieveBlock) Change {
+	es.inspect(uuid, blk.ID)
+	c := Change{Kind: kind, Block: &block.FrontendBlock{ID: blk.ID, Kind: blk.Kind, Attrs: blk.Attrs, Aliases: blk.Aliases}}
+	if processor := es.registry.Get(blk.Kind); processor != nil {
+		c.Markdown, _ = processor.Serialize(blk)
 	}
-	if inspection != nil {
-		inspection.enqueue(uuid, blk.ID)
-	}
-}
-
-func (es *EditorService) notifyBlockRemoved(uuid, blockID string) {
-	es.mu.RLock()
-	l := es.listener
-	inspection := es.inspection
-	es.mu.RUnlock()
-	if l != nil {
-		l.OnBlockRemoved(uuid, blockID)
-	}
-	// A removed block is queued too: the drain forgets it, and a feature that
-	// delivers its whole result sends one without it.
-	if inspection != nil {
-		inspection.enqueue(uuid, blockID)
-	}
+	return c
 }
 
 // ContainerName is what the container open under uuid is called, "" for a node
@@ -578,37 +547,37 @@ func (es *EditorService) ContainerName(uuid string) (string, bool) {
 	return s.name(es), true
 }
 
-// notifyOrderChanged announces a reorder. order is read back from the shadow
-// AFTER the op applied rather than taken from the op: the op is a request, and
-// what the client has to follow is what the document now holds.
-func (es *EditorService) notifyOrderChanged(uuid string, order []string) {
-	es.mu.RLock()
-	l := es.listener
-	es.mu.RUnlock()
-	if l != nil {
-		l.OnOrderChanged(uuid, order)
-	}
-}
-
 // dispatchedStuckThreshold is how old a DISPATCHED block must be before it is
 // assumed stuck (server crash, OOM) and reset to PENDING on reconnect.
 const dispatchedStuckThreshold = 10 * time.Minute
 
+// ErrHeld is a container a person already holds open: a second Open of it is
+// refused.
+var ErrHeld = errors.New("already held open")
+
 // Open takes a person's hold on the session of uuid (hold), loading it when
 // nobody holds it: a shadow for a document, a session for a chat, a notebook or
-// another node. It is idempotent: a person who holds the session already takes
-// no second hold. Whenever the person's hold is new, whether the session was
-// loaded for it or is one work holds, the session's jobs are brought up to date
-// (session.updateJobs).
+// another node, and brings the session's jobs up to date (session.updateJobs).
+// It does nothing else. A uuid a person holds already is refused with ErrHeld,
+// taking no second hold.
 func (es *EditorService) Open(uuid string) error {
 	h, took, err := es.hold(uuid, true)
 	if err != nil {
 		return err
 	}
-	if took {
-		h.s.updateJobs(es)
+	if !took {
+		return fmt.Errorf("open %s: %w", uuid, ErrHeld)
 	}
+	h.s.updateJobs(es)
 	return nil
+}
+
+// held reports whether a person holds the session of uuid.
+func (es *EditorService) held(uuid string) bool {
+	es.mu.RLock()
+	defer es.mu.RUnlock()
+	h := es.sessions[uuid]
+	return h != nil && h.person
 }
 
 // hold takes a hold on the session of container uuid, a person's or work's, and
@@ -859,23 +828,6 @@ func (es *EditorService) shadowFor(uuid string) *block.ShadowDocument {
 	return shadow
 }
 
-// openUUIDs returns the documents currently open, in no order; an open chat,
-// notebook or node is not one. It is the same same-package read as shadowFor, for a
-// collaborator that must act on ALL of them — the spell checker answering a
-// workspace-wide change of mind about a word. A uuid closed between this read
-// and the act on it is a no-op there.
-func (es *EditorService) openUUIDs() []string {
-	es.mu.RLock()
-	defer es.mu.RUnlock()
-	uuids := make([]string, 0, len(es.sessions))
-	for uuid, h := range es.sessions {
-		if _, err := h.s.document(); err == nil {
-			uuids = append(uuids, uuid)
-		}
-	}
-	return uuids
-}
-
 // FrontendBlocks projects the OPEN session's blocks into the wire shape the
 // WYSIWYG load renders from — the load-through-shadow path, so the client sees
 // the shadow's minted handles (real data-id) and identity is shared. A
@@ -1081,20 +1033,20 @@ func (es *EditorService) Close(uuid string) {
 }
 
 // forget drops what the client's view of uuid left behind: its inspection
-// queue, and the focus when uuid is the focused document.
+// queue, the note its ink view held open, and the focus when uuid is the
+// focused document.
 func (es *EditorService) forget(uuid string) {
 	es.mu.RLock()
-	inspection := es.inspection
+	inspection, notebooks := es.inspection, es.notebooks
 	es.mu.RUnlock()
 	// Dropping the inspection queue is unconditional: a recheck from another
-	// goroutine may have queued uuid as its session ended, and no queue is left
-	// behind for a session that no longer exists.
+	// goroutine may have queued uuid as its session ended.
 	if inspection != nil {
 		inspection.closeDocument(uuid)
 	}
-	// A document nobody can see is not the one being read. Clearing here rather
-	// than on a frame is what makes the teardown the single truth: the channel
-	// going away IS the focus ending.
+	if notebooks != nil {
+		notebooks.ReleaseInk(uuid)
+	}
 	es.clearFocus(uuid)
 }
 
@@ -1190,7 +1142,9 @@ func (es *EditorService) SetUserIntent(uuid, intent string) (domain.Container, e
 	return es.documents.SetUserIntent(uuid, intent)
 }
 
-// UpdateMarkdown stores the latest full markdown from TipTap and resets the debounce.
+// UpdateMarkdown stores the whole markdown the page holds as the open document
+// uuid's content and resets its autosave debounce. A uuid no document is open
+// under is refused.
 func (es *EditorService) UpdateMarkdown(uuid, markdown string) error {
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
@@ -1200,44 +1154,30 @@ func (es *EditorService) UpdateMarkdown(uuid, markdown string) error {
 	return nil
 }
 
-// HandleBlockOp applies a granular wire op (create/update/delete/move) to the
-// open document's authoritative block tree. It is THE single mutation path —
-// create/update/delete are not separate messages. Create is uniform for EVERY
-// kind (prose included): the one create lifecycle (InitAttrs → positioned insert →
-// job dispatch → render-back). The backend does NOT branch on kind — "the editor
-// already holds this node" is the client's concern (it suppresses the redundant
-// insert: insert-if-absent), not the backend's. delete/move/update are pure tree
-// mutations.
-func (es *EditorService) HandleBlockOp(uuid string, op block.BlockOp) error {
+// ApplyOp applies one block op (create, update, replace, delete, move) to the
+// open document uuid's block tree and returns the changes it made. Create is
+// uniform for every kind, prose included: the one create lifecycle (InitAttrs,
+// positioned insert, job dispatch). A create carrying no kind is a plain tree
+// insert. Delete and move are pure tree mutations.
+func (es *EditorService) ApplyOp(uuid string, op block.BlockOp) (Changes, error) {
 	switch op.Type {
 	case "create-block":
-		// The wire states a create's position as an Anchor; this is the boundary that
-		// resolves it against the authoritative tree, so everything below works in
-		// resolved indices.
 		op.Index = es.ResolveAnchor(uuid, op.Anchor)
-		// Every kind-bearing create runs the one lifecycle (InitAttrs → positioned
-		// insert → job dispatch → render-back insert-block). The client ignores a
-		// render-back for a node it already has, so prose needs no special path. A
-		// kind-less op can't run the lifecycle (no processor) — it falls through to
-		// the plain tree insert below.
 		if op.Kind != "" {
 			id := op.BlockID
 			if id == "" {
 				id = ident.New()
 			}
-			_, _, err := es.createBlock(uuid, op.Kind, id, op.Attrs, op.Aliases, op.Index, true)
-			return err
+			c, err := es.createBlock(uuid, op.Kind, id, op.Attrs, op.Aliases, op.Index)
+			if err != nil {
+				return nil, err
+			}
+			return Changes{c}, nil
 		}
-		// A kind-less create falls through to the plain tree insert below, which
-		// cannot run the lifecycle. It still carries an id from somewhere, so it
-		// gets the same scrutiny every named id gets.
 		if err := es.validateClientID(uuid, op.BlockID); err != nil {
-			return err
+			return nil, err
 		}
 	case "update-block":
-		// Update is uniform for EVERY kind (prose included): merge the patch, run the
-		// processor's OnChange, notify, dispatch any job. The per-kind behaviour lives
-		// in the processor — this path does not branch on kind.
 		return es.applyBlockUpdate(uuid, op)
 	case "replace-block":
 		return es.replaceBlock(uuid, op)
@@ -1245,24 +1185,25 @@ func (es *EditorService) HandleBlockOp(uuid string, op block.BlockOp) error {
 
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
-		return fmt.Errorf("block-op: %w", err)
+		return nil, fmt.Errorf("block-op: %w", err)
 	}
 	if err := shadow.ApplyOp(op); err != nil {
-		return err
+		return nil, err
 	}
-	// Every mutation echoes, so a client that follows this document rather than
-	// leading it can be told (#96). These ops are applied here and nowhere else in
-	// Go, so this is their only emission point — a transform keeps the slot and
-	// says so with a replace-block instead. A removal needs no accompanying
-	// order-changed: losing the id IS the order change, and two events for one
-	// mutation is two repaints.
 	switch op.Type {
 	case "delete-block":
-		es.notifyBlockRemoved(uuid, op.BlockID)
+		es.inspect(uuid, op.BlockID)
+		return Changes{{Kind: ChangeRemoved, ID: op.BlockID}}, nil
 	case "set-order", "move", "reorder":
-		es.notifyOrderChanged(uuid, shadow.BlockIDs())
+		return Changes{{Kind: ChangeOrder, Order: shadow.BlockIDs()}}, nil
+	case "create-block":
+		if blk, ok := shadow.SnapshotBlock(op.BlockID); ok {
+			c := es.change(uuid, ChangeInserted, blk)
+			c.Index = shadow.IndexOfBlock(op.BlockID)
+			return Changes{c}, nil
+		}
 	}
-	return nil
+	return nil, nil
 }
 
 // UpdateBlock merges attrs into the named block, creating it if needed.
@@ -1287,19 +1228,33 @@ func (es *EditorService) UpdateBlock(uuid string, blk domain.SieveBlock) error {
 // processor's OnChange and re-queues the block for spelling exactly as a
 // client-sent update-block would.
 //
-// IT RENDERS BACK BY REPLACEMENT, not as an attrs merge. The edit is
-// client-INSTIGATED but server-EXECUTED — the species a paste and a transform
-// belong to — so the block Go now holds is the authoritative one and the client
-// PLACES it. An attrs merge would say the opposite: that the client's copy of
-// the text is still the current one and only some attrs moved. The identity is
-// unchanged, so both ids on the render-back are this block's.
+// It returns the corrected block as a replacement of itself: the edit is
+// executed here, so the block the editor now holds is the one the page places,
+// whole, rather than merging attrs into its own copy.
 //
-// A stale anchor comes back as block.ErrTextStale, and nothing was changed.
+// A stale anchor is refused with a *StaleText, which wraps block.ErrTextStale,
+// and nothing was changed.
 //
 // The processor takes a BATCH, and this is the batch of one.
-func (es *EditorService) ReplaceText(uuid string, edit domain.TextEdit) error {
+func (es *EditorService) ReplaceText(uuid string, edit domain.TextEdit) (Change, error) {
 	return es.ReplaceTextBatch(uuid, edit.BlockID, []domain.TextEdit{edit})
 }
+
+// StaleText refuses a text edit whose anchor no longer names the text it was
+// read against; the block is as it was. It marshals as the page reads a
+// refusal's cause.
+type StaleText struct {
+	// Reason is always "stale".
+	Reason string `json:"reason"`
+	// BlockID is the block the edit named.
+	BlockID string `json:"blockId"`
+	err     error
+}
+
+func (e *StaleText) Error() string { return e.err.Error() }
+
+// Unwrap is the refusal underneath, which wraps block.ErrTextStale.
+func (e *StaleText) Unwrap() error { return e.err }
 
 // ReplaceTextBatch applies several anchored edits to ONE block as a single
 // write: the processor resolves every anchor against one reading before any of
@@ -1321,13 +1276,13 @@ func (es *EditorService) ReplaceText(uuid string, edit domain.TextEdit) error {
 //
 // A block whose text cannot be written is refused: its kind, or the kind of a
 // parent above it, accepts no text edits (block.Registry.TextBearers).
-func (es *EditorService) ReplaceTextBatch(uuid, blockID string, edits []domain.TextEdit) error {
+func (es *EditorService) ReplaceTextBatch(uuid, blockID string, edits []domain.TextEdit) (Change, error) {
 	if len(edits) == 0 {
-		return nil
+		return Change{}, fmt.Errorf("text-replace: no edits for block %q", blockID)
 	}
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
-		return fmt.Errorf("text-replace: %w", err)
+		return Change{}, fmt.Errorf("text-replace: %w", err)
 	}
 	var target *block.TextPlace
 	for _, place := range shadow.TextPlaces() {
@@ -1337,20 +1292,23 @@ func (es *EditorService) ReplaceTextBatch(uuid, blockID string, edits []domain.T
 		}
 	}
 	if target == nil {
-		return fmt.Errorf("text-replace: no block %q bearing text in document %q", blockID, uuid)
+		return Change{}, fmt.Errorf("text-replace: no block %q bearing text in document %q", blockID, uuid)
 	}
 	if !target.Writable {
-		return fmt.Errorf("text-replace: the text of block %q cannot be written", blockID)
+		return Change{}, fmt.Errorf("text-replace: the text of block %q cannot be written", blockID)
 	}
 	// A child is written through the top-level block holding it, whose kind's
 	// UpdateText hands each edit down to the child it names.
 	blk, found := shadow.SnapshotBlock(target.Root)
 	if !found {
-		return fmt.Errorf("text-replace: no block %q in document %q", target.Root, uuid)
+		return Change{}, fmt.Errorf("text-replace: no block %q in document %q", target.Root, uuid)
 	}
 	updater, _ := es.registry.TextUpdaterFor(blk.Kind)
 	if err := es.updateText(updater, &blk, edits); err != nil {
-		return err
+		if errors.Is(err, block.ErrTextStale) {
+			return Change{}, &StaleText{Reason: "stale", BlockID: blockID, err: err}
+		}
+		return Change{}, err
 	}
 	// blk is a deep snapshot, so the processor wrote into a copy: the merge below
 	// is what puts the edit in the document. Passing the whole payload is safe —
@@ -1361,12 +1319,19 @@ func (es *EditorService) ReplaceTextBatch(uuid, blockID string, edits []domain.T
 		Kind:    blk.Kind,
 		Attrs:   blk.Attrs,
 	})
-	if err != nil || !present {
-		return err
+	if err != nil {
+		return Change{}, err
 	}
-	es.notifyBlockReplaced(uuid, merged.ID, merged)
+	if !present {
+		return Change{}, fmt.Errorf("text-replace: block %q went while it was written", blk.ID)
+	}
 	es.DispatchJobIfNeeded(uuid, merged.ID)
-	return nil
+	if now, ok := shadow.SnapshotBlock(merged.ID); ok {
+		merged = now
+	}
+	c := es.change(uuid, ChangeReplaced, merged)
+	c.Replaces = merged.ID
+	return c, nil
 }
 
 // updateText calls the processor, recovering any panic so a bad processor costs
@@ -1383,45 +1348,53 @@ func (es *EditorService) updateText(updater block.TextUpdater, blk *domain.Sieve
 	return updater.UpdateText(blk, edits)
 }
 
-// Export renders the LIVE shadow through generator: every block surviving the
-// CALLER's filter, from its MarkdownRepresentation (NOT the on-disk Serialize).
-// The exclusion policy belongs to the call site, which passes a closure (nil
-// exports everything); this service only resolves the shadow and delegates.
-// Returns an error when the document is not open.
-func (es *EditorService) Export(uuid string, filter block.BlockFilter, generator block.ExportGenerator) (string, error) {
+// ExportAs renders the open document uuid as it is held now in format
+// (block.ExportGenerators; "" is markdown), every block from its
+// MarkdownRepresentation rather than its on-disk Serialize. An ai-block is left
+// out: a question asked and its answer are conversation, not the document's
+// content. An unknown format, and a uuid no document is open under, are
+// refused.
+func (es *EditorService) ExportAs(uuid, format string) (string, error) {
+	if format == "" {
+		format = block.ExportFormatMarkdown
+	}
+	generator, ok := block.ExportGenerators{}.Lookup(format)
+	if !ok {
+		return "", fmt.Errorf("export: unsupported format %q", format)
+	}
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
 		return "", fmt.Errorf("export: %w", err)
 	}
-	return shadow.Export(filter, generator), nil
+	return shadow.Export(func(b domain.SieveBlock) bool { return b.Kind != block.KindAIBlock }, generator), nil
 }
 
-// EnterMarkdown switches the shadow to markdown mode. It derives whole-doc
-// markdown from the tree, seeds the markdown-mode raw buffer with it, then flips
-// mode so subsequent Flush calls save the raw buffer verbatim. Returns the seed;
-// nothing open seeds the empty buffer.
+// EnterMarkdown switches the open document uuid to markdown mode and records
+// the mode on its tab. It derives whole-doc markdown from the tree, seeds the
+// markdown-mode raw buffer with it, then flips mode so subsequent Flush calls
+// save the raw buffer verbatim. It returns the seed, the body the markdown
+// surface shows. A uuid no document is open under is refused.
 func (es *EditorService) EnterMarkdown(uuid string) (string, error) {
 	shadow, err := es.documentOf(uuid)
-	if errors.Is(err, ErrNotOpen) {
-		logger.Warn("editor: enter-markdown — no shadow", "uuid", uuid)
-		return "", nil
-	}
 	if err != nil {
 		return "", fmt.Errorf("enter-markdown: %w", err)
 	}
 	merged := shadow.ContentForSave() // derives from the tree before the mode switch
 	shadow.EnterMarkdownMode(merged)
 	logger.Info("editor: enter-markdown", "uuid", uuid, "bytes", len(merged))
+	es.updateTab(uuid, func(t *domain.Tab) { t.Mode = "markdown" })
 	return merged, nil
 }
 
-// EnterWysiwyg switches the shadow back to WYSIWYG mode. It re-parses the
-// authoritative Doc from the markdown-mode raw buffer so any block YAML the user
-// edited directly in markdown mode is picked up for save.
-func (es *EditorService) EnterWysiwyg(uuid string) error {
+// EnterWysiwyg switches the open document uuid back to WYSIWYG mode, records
+// the mode on its tab and returns the document as Load serves it. It re-parses
+// the authoritative Doc from the markdown-mode raw buffer so any block YAML the
+// user edited directly in markdown mode is picked up for save. A uuid no
+// document is open under is refused.
+func (es *EditorService) EnterWysiwyg(uuid string) (Content, error) {
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
-		return fmt.Errorf("enter-wysiwyg: %w", err)
+		return Content{}, fmt.Errorf("enter-wysiwyg: %w", err)
 	}
 	prior := len(shadow.BlockIDs())
 	n := shadow.EnterWysiwygMode()
@@ -1434,7 +1407,8 @@ func (es *EditorService) EnterWysiwyg(uuid string) error {
 			"uuid", uuid, "prior_blocks", prior)
 	}
 	logger.Info("editor: enter-wysiwyg", "uuid", uuid, "blocks_reparsed", n)
-	return nil
+	es.updateTab(uuid, func(t *domain.Tab) { t.Mode = "wysiwyg" })
+	return es.Load(uuid)
 }
 
 // Flush writes the shadow's ContentForSave to disk via DocumentService. Nothing
@@ -1568,9 +1542,24 @@ func (es *EditorService) Refresh(uuid string) error {
 	return s.reload(es)
 }
 
-// Start begins nothing: a session opens when a container is asked for. It makes EditorService a
-// domain.Lifecycle, whose Stop ends every session.
-func (es *EditorService) Start() error { return nil }
+// Start takes a person's hold (Open) on the container of every tab the
+// session restores, a prompt's tab taking none; a tab whose container will not
+// open is logged and left unheld. It makes EditorService a domain.Lifecycle,
+// whose Stop ends every session.
+func (es *EditorService) Start() error {
+	if es.state == nil {
+		return nil
+	}
+	for _, tab := range es.state.LoadSession().Tabs {
+		if tab.ContainerKind() == domain.TabKindPrompt || es.held(tab.ID) {
+			continue
+		}
+		if err := es.Open(tab.ID); err != nil {
+			logger.Warn("editor: a restored tab's container did not open", "uuid", tab.ID, "err", err)
+		}
+	}
+	return nil
+}
 
 // Stop ends every session, whoever holds it (end) — a document's autosave
 // timer is stopped and its shadow flushed to disk — and drops the client's view
@@ -1857,7 +1846,12 @@ func (es *EditorService) SetServices(svc block.BlockServices) {
 // CreateBlock is the canonical block creation path for UI-triggered creation
 // (keyboard shortcut, toolbar button). Generates a fresh block ID.
 func (es *EditorService) CreateBlock(uuid, kind string, overrides map[string]interface{}, index int) (id string, rawYaml string, err error) {
-	return es.createBlockWithID(uuid, kind, ident.New(), overrides, nil, index)
+	c, err := es.createBlock(uuid, kind, ident.New(), overrides, nil, index)
+	if err != nil {
+		return "", "", err
+	}
+	rawYaml, err = c.rawYaml()
+	return c.Block.ID, rawYaml, err
 }
 
 // validateClientID is the server's whole job on the identity of a block it did
@@ -1904,70 +1898,51 @@ func (es *EditorService) ResolveAnchor(uuid string, anchor block.Anchor) int {
 	return shadow.ResolveAnchor(anchor)
 }
 
-// createBlockWithID creates a block using a caller-supplied ID at a caller-supplied
-// document index. Used by HandlePaste so the pre-generated ID (passed to PasteMatch)
-// is reused. index is the position among top-level blocks; block.AppendIndex — any
-// negative index — appends, and one past the end clamps there. The block is inserted through the SAME
-// create-block op as every other create — no separate append path.
-func (es *EditorService) createBlockWithID(uuid, kind, blockID string, overrides map[string]interface{}, aliases []string, index int) (id string, rawYaml string, err error) {
-	return es.createBlock(uuid, kind, blockID, overrides, aliases, index, true)
-}
-
-// createBlock is the one creation primitive. notify controls the WS render-back
-// (insert-block): true for all create paths (the frontend inserts the new block
-// positionally as a tracked PM transaction, preserving undo). aliases carries the
-// block's lineage when a create op brings it (usually nil — lineage normally accrues
-// via gc/merge). A block the document kept under blockID and kind is put back as
-// Go stored it instead of one built from overrides (see ShadowDocument's kept).
-// The block's job, and the job of every block it holds, dispatch when it is
-// left PENDING (dispatchHeld).
-func (es *EditorService) createBlock(uuid, kind, blockID string, overrides map[string]interface{}, aliases []string, index int, notify bool) (id string, rawYaml string, err error) {
-	var created domain.SieveBlock
-	defer func() {
-		if err == nil {
-			es.dispatchHeld(uuid, created.ID)
-		}
-	}()
-
+// createBlock is the one creation primitive: it inserts a block of kind under
+// blockID at index, dispatches its job and the job of every block it holds that
+// is left PENDING (dispatchHeld), and returns the block as it then stands,
+// inserted at the index it landed at. aliases carries the block's lineage when
+// a create brings it (usually nil). A block the document kept under blockID and
+// kind is put back as Go stored it instead of one built from overrides (see
+// ShadowDocument's kept).
+func (es *EditorService) createBlock(uuid, kind, blockID string, overrides map[string]interface{}, aliases []string, index int) (Change, error) {
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
-		return "", "", fmt.Errorf("create-block: %w", err)
+		return Change{}, fmt.Errorf("create-block: %w", err)
 	}
 	if err = es.validateClientID(uuid, blockID); err != nil {
-		return "", "", err
+		return Change{}, err
 	}
 	processor := es.registry.Get(kind)
 	if processor == nil {
-		return "", "", fmt.Errorf("no processor registered for kind %q", kind)
+		return Change{}, fmt.Errorf("no processor registered for kind %q", kind)
 	}
-	id = blockID
-	attrs := processor.InitAttrs(id, overrides)
-	if err = shadow.ApplyOp(block.BlockOp{Type: "create-block", BlockID: id, Kind: kind, Attrs: attrs, Aliases: aliases, Index: index}); err != nil {
-		return "", "", err
+	attrs := processor.InitAttrs(blockID, overrides)
+	if err = shadow.ApplyOp(block.BlockOp{Type: "create-block", BlockID: blockID, Kind: kind, Attrs: attrs, Aliases: aliases, Index: index}); err != nil {
+		return Change{}, err
 	}
-	created, _ = shadow.SnapshotBlock(id)
-	rawYaml, err = fencedblock.SerializeYaml[map[string]interface{}](created.Attrs)
-	if err != nil {
-		return "", "", err
+	es.dispatchHeld(uuid, blockID)
+	created, ok := shadow.SnapshotBlock(blockID)
+	if !ok {
+		return Change{}, fmt.Errorf("create-block: block %q went before it was returned", blockID)
 	}
-
-	if notify {
-		// The render-back states where the block ACTUALLY landed, which an append does
-		// not know going in: the client places the server's node at the index coming
-		// back, so it must be a real position and never a sentinel.
-		es.notifyBlockCreated(uuid, created, shadow.IndexOfBlock(id))
-	}
-
-	return id, rawYaml, nil
+	c := es.change(uuid, ChangeInserted, created)
+	c.Index = shadow.IndexOfBlock(blockID)
+	return c, nil
 }
 
-// HandlePasteSlice reconstructs a copied multi-block selection server-side. The
-// slice is an ordered list of per-block ContentEntry sets (a sequence of "normal
-// pastes"). Each item is paste-matched (prose claims its sieve/prose terminally),
-// Transformed, and created at cursorIndex+i with a fresh backend id — so the whole
-// selection round-trips into Go's tree, positioned, ids and all. Returns the created
-// blocks in order for the frontend to render in one batch (no per-block WS push).
-func (es *EditorService) HandlePasteSlice(uuid string, slice [][]block.ContentEntry, index int) ([]block.FrontendBlock, error) {
+// PasteSlice reconstructs a copied multi-block selection in the open document
+// uuid, from where anchor names. The slice is an ordered list of per-block
+// views, each pasted as an ordinary paste is (prose claims its sieve/prose
+// terminally) and created in order with a fresh id. It returns every block it
+// made, inserted where it landed; an item that makes no block is skipped.
+func (es *EditorService) PasteSlice(uuid string, anchor block.Anchor, slice [][]block.ContentEntry) (Changes, error) {
+	return es.pasteSlice(uuid, slice, es.ResolveAnchor(uuid, anchor))
+}
+
+// pasteSlice is PasteSlice from the top-level index index; block.AppendIndex
+// appends.
+func (es *EditorService) pasteSlice(uuid string, slice [][]block.ContentEntry, index int) (Changes, error) {
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
 		return nil, fmt.Errorf("paste-slice: %w", err)
@@ -1975,24 +1950,18 @@ func (es *EditorService) HandlePasteSlice(uuid string, slice [][]block.ContentEn
 	if index < 0 {
 		index = len(shadow.SnapshotBlocks())
 	}
-	var created []block.FrontendBlock
+	var changes Changes
 	for i, entries := range slice {
-		// Each created block renders back via insert-block (tracked insert at its index),
-		// so the frontend renders the whole batch positionally without a full reload.
-		// Only a block outcome has something to render back. An item that claims no
-		// kind (or that is nothing but a link, which paste turns into inline content
-		// with nowhere to go in a block batch) is skipped, as the no-match case
-		// always was.
-		res := es.HandlePaste(uuid, entries, index+i)
-		if !res.IsBlock() {
-			logger.Warn("paste-slice: item produced no block", "uuid", uuid, "outcome", res.Outcome)
+		// An item that claims no kind, or that is nothing but a link, which paste
+		// turns into inline content with nowhere to go in a block batch, is skipped.
+		pasted := es.pasteViews(uuid, entries, index+i)
+		if !pasted.Result.IsBlock() {
+			logger.Warn("paste-slice: item produced no block", "uuid", uuid, "outcome", pasted.Result.Outcome)
 			continue
 		}
-		if blk, found := shadow.SnapshotBlock(res.ID); found {
-			created = append(created, block.FrontendBlock{ID: blk.ID, Kind: blk.Kind, Attrs: blk.Attrs, Aliases: blk.Aliases})
-		}
+		changes = append(changes, pasted.Changes...)
 	}
-	return created, nil
+	return changes, nil
 }
 
 // NewDocument creates an untitled note, as a new note is created, called name
@@ -2001,9 +1970,9 @@ func (es *EditorService) HandlePasteSlice(uuid string, slice [][]block.ContentEn
 // is: its kind's processor builds the copy from the block's own view, so every
 // block and element id is minted afresh and whatever the block holds of source is
 // the new document's own — an asset copied, or drawn again by the copy's own job.
-// A block no kind builds is left out. The new document is written to disk and
-// left open, so a job a copy dispatched finishes on it; nothing in source is
-// changed and nothing links the two.
+// A block no kind builds is left out. The new document is written to disk while
+// it is held as work; no tab is opened for it, and a job a copy dispatched holds
+// it until it settles. Nothing in source is changed and nothing links the two.
 func (es *EditorService) NewDocument(name, source string, blocks []domain.SieveBlock) (string, error) {
 	doc, err := es.documents.New(domain.KindBuffer)
 	if err != nil {
@@ -2015,9 +1984,11 @@ func (es *EditorService) NewDocument(name, source string, blocks []domain.SieveB
 		}
 	}
 	uuid := doc.UUID()
-	if err := es.Open(uuid); err != nil {
+	h, _, err := es.hold(uuid, false)
+	if err != nil {
 		return "", fmt.Errorf("new document %s: %w", uuid, err)
 	}
+	defer es.release(h, false)
 	slice := make([][]block.ContentEntry, 0, len(blocks))
 	for _, blk := range blocks {
 		view, err := json.Marshal(blk.Attrs)
@@ -2027,7 +1998,7 @@ func (es *EditorService) NewDocument(name, source string, blocks []domain.SieveB
 		slice = append(slice, []block.ContentEntry{{MIMEType: "sieve/" + blk.Kind, Content: string(view),
 			Context: map[string]interface{}{"container": source}}})
 	}
-	if _, err := es.HandlePasteSlice(uuid, slice, block.AppendIndex); err != nil {
+	if _, err := es.pasteSlice(uuid, slice, block.AppendIndex); err != nil {
 		return "", fmt.Errorf("new document %s: %w", uuid, err)
 	}
 	if err := es.Flush(uuid); err != nil {
@@ -2036,25 +2007,75 @@ func (es *EditorService) NewDocument(name, source string, blocks []domain.SieveB
 	return uuid, nil
 }
 
-// HandlePaste runs paste matchers and delegates to CreateBlock on the first match.
-// The created block renders back via insert-block (tracked insert at its index) —
-// no separate softReloadContent needed. It is the secondary creation path; prefer
-// CreateBlock directly for UI-triggered creation.
+// NewDocumentFromTranscript makes a new document from the transcript of the
+// page pageID names of notebook uuid, named for the notebook and the page
+// (notebook.PageTranscripts.Copy), and answers its uuid. A page id that does
+// not parse is notebook.ErrNoSuchPage; a notebook service that transcribes
+// nothing refuses it.
+func (es *EditorService) NewDocumentFromTranscript(uuid, pageID string) (string, error) {
+	es.mu.RLock()
+	notebooks := es.notebooks
+	es.mu.RUnlock()
+	if notebooks == nil || notebooks.Transcripts() == nil {
+		return "", errors.New("transcripts are unavailable")
+	}
+	page, err := link.ParseID(pageID)
+	if err != nil {
+		return "", fmt.Errorf("%w: page %q: %v", notebook.ErrNoSuchPage, pageID, err)
+	}
+	name, blocks, err := notebooks.Transcripts().Copy(uuid, page)
+	if err != nil {
+		return "", err
+	}
+	return es.NewDocument(name, uuid, blocks)
+}
+
+// SetFeature switches a feature of container uuid's alone (ScopeDocument), as
+// find is switched for the dialog asking, and returns the changes an imperative
+// its parameters carried made to the container's blocks (find's replace-all).
+// A feature nothing registers, or one switched for the workspace, is refused.
+func (es *EditorService) SetFeature(uuid, feature string, enabled bool, parameters map[string]any) (Changes, error) {
+	es.mu.RLock()
+	inspection := es.inspection
+	es.mu.RUnlock()
+	if inspection == nil {
+		return nil, fmt.Errorf("feature %q: %w", feature, ErrUnknownFeature)
+	}
+	return inspection.SetDocumentFeature(uuid, feature, enabled, parameters)
+}
+
+// Paste pastes into the open document uuid, where anchor names, and returns
+// what it did. Go picks what is pasted: the files of an OS drop that has just
+// landed (PendingDropSource), else, when the page sent no views, whatever the OS
+// clipboard holds (NativeClipboardPort), else the views the page sent, matched
+// against the registry. The result says what the paste did: a block was
+// created, content was composed for the caret, or Sieve did nothing and the page
+// pastes natively. A matched kind whose Transform declines did nothing.
 //
-// The result says what the paste DID, not merely whether a matcher fired: a block
-// was created, Go composed content for the caret, or Sieve did nothing and the
-// frontend replays the clipboard itself. A matched kind whose Transform declines
-// (returns nil) did nothing: no block is created and the result is PasteNothing.
-func (es *EditorService) HandlePaste(uuid string, entries []block.ContentEntry, index int) block.PasteResult {
+// SECURITY: a drop and the clipboard are read in this process, never named by
+// the page: no path crosses from the page.
+func (es *EditorService) Paste(uuid string, anchor block.Anchor, views []block.ContentEntry) Pasted {
+	index := es.ResolveAnchor(uuid, anchor)
+	if files := es.takeDrop(); len(files) > 0 {
+		return es.ingestFiles(uuid, files, index)
+	}
+	if len(views) == 0 {
+		return es.pasteClipboard(uuid, index)
+	}
+	return es.pasteViews(uuid, views, index)
+}
+
+// pasteViews pastes views at index, matched as a clipboard is.
+func (es *EditorService) pasteViews(uuid string, entries []block.ContentEntry, index int) Pasted {
 	return es.paste(uuid, entries, index, block.ActionPaste)
 }
 
-// HandlePlacement is HandlePaste for views the host chose to place rather than a
-// clipboard: the registry is matched and the processor builds the block under
-// ActionPlace, and the block is never marked a smart paste, because a deliberate
-// placement has no guess to undo.
-func (es *EditorService) HandlePlacement(uuid string, entries []block.ContentEntry, index int) block.PasteResult {
-	return es.paste(uuid, entries, index, block.ActionPlace)
+// Place places views the page chose to place rather than a clipboard, where
+// anchor names in the open document uuid: the registry is matched and the
+// processor builds the block under ActionPlace, and the block is never marked a
+// smart paste, because a deliberate placement has no guess to undo.
+func (es *EditorService) Place(uuid string, anchor block.Anchor, views []block.ContentEntry) Pasted {
+	return es.paste(uuid, views, es.ResolveAnchor(uuid, anchor), block.ActionPlace)
 }
 
 // paste creates the block entries match under action at index. Only an
@@ -2062,33 +2083,38 @@ func (es *EditorService) HandlePlacement(uuid string, entries []block.ContentEnt
 //
 // Any container but a document is refused before anything is matched: it takes no paste,
 // and a matcher's Transform may do real work.
-func (es *EditorService) paste(uuid string, entries []block.ContentEntry, index int, action block.Action) block.PasteResult {
+func (es *EditorService) paste(uuid string, entries []block.ContentEntry, index int, action block.Action) Pasted {
+	nothing := Pasted{Result: block.PasteNothing()}
 	if _, err := es.documentOf(uuid); errors.Is(err, ErrNotDocument) {
 		logger.Warn("paste: refused", "uuid", uuid, "err", err)
-		return block.PasteNothing()
+		return nothing
 	}
 	matchKind, processor, fromDetection, ok := es.registry.FirstPasteMatch(entries, action)
 	if !ok {
 		// No kind claims it. Views that are nothing but a hyperlink still get the one
 		// smart a link keeps — its title — as ordinary content (#67); everything else
 		// is not a Sieve concern.
-		return block.NewLinkPaste(es.services.LinkPreview).Result(entries)
+		return Pasted{Result: block.NewLinkPaste(es.services.LinkPreview).Result(entries)}
 	}
 	blockID := ident.New()
 	overrides := processor.Transform(block.ContentEntries(entries).ViewFirst(matchKind), uuid, blockID, action)
 	if overrides == nil {
 		logger.Warn("paste: processor declined the entries", "uuid", uuid, "kind", matchKind)
-		return block.PasteNothing()
+		return nothing
 	}
 	if fromDetection && action == block.ActionPaste {
 		overrides["smartPaste"] = true
 	}
-	id, raw, err := es.createBlockWithID(uuid, matchKind, blockID, overrides, nil, index)
+	c, err := es.createBlock(uuid, matchKind, blockID, overrides, nil, index)
 	if err != nil {
 		logger.Warn("paste: create failed", "uuid", uuid, "kind", matchKind, "error", err)
-		return block.PasteNothing()
+		return nothing
 	}
-	return block.PasteBlock(matchKind, id, raw)
+	raw, err := c.rawYaml()
+	if err != nil {
+		logger.Warn("paste: the created block does not serialize", "uuid", uuid, "kind", matchKind, "error", err)
+	}
+	return Pasted{Result: block.PasteBlock(matchKind, blockID, raw), Changes: Changes{c}}
 }
 
 // DetectExtractions composes the offer set for a source in this document. It is the
@@ -2099,129 +2125,132 @@ func (es *EditorService) DetectExtractions(uuid, sourceKind string, entries []bl
 	return es.registry.DetectExtractions(sourceKind, es.registry.MaterialiseEntries(uuid, entries))
 }
 
-// CreateBlockFromEntries applies a recognised action. PASTE/EXTRACT create a new block;
-// TRANSFORM replaces sourceID in place (preserving its document position). The frontend
-// posted the operation — the backend does not re-derive it. For TRANSFORM, sourceID is
-// the id of the top-level block being replaced (native nodes are prose blocks with ids).
-//
-// sourceID is also the POSITION: an additive extract lands directly after the block
-// it came from, so the caller states no index. An empty or unknown sourceID appends.
-func (es *EditorService) CreateBlockFromEntries(uuid, kind string, entries []block.ContentEntry, action block.Action, sourceID string) (id, rawYaml string, err error) {
+// Extract applies a recognised action in the open document uuid and returns
+// the change it made. ActionPaste and ActionExtract, the action "" names,
+// create a new block directly after sourceID, appended when sourceID is "" or
+// unknown; ActionTransform and ActionUndoSmartPaste replace sourceID in place,
+// keeping its id and position. The action is the page's: it is not derived
+// again here.
+func (es *EditorService) Extract(uuid, kind string, entries []block.ContentEntry, action block.Action, sourceID string) (Changes, error) {
+	if action == "" {
+		action = block.ActionExtract
+	}
 	if _, err := es.documentOf(uuid); errors.Is(err, ErrNotDocument) {
-		return "", "", fmt.Errorf("%s: %w", action, err)
+		return nil, fmt.Errorf("%s: %w", action, err)
 	}
 	processor := es.registry.Get(kind)
 	if processor == nil {
-		return "", "", fmt.Errorf("no processor registered for kind %q", kind)
+		return nil, fmt.Errorf("no processor registered for kind %q", kind)
 	}
 	// The offer being played back may have stood on content a source is holding, so
 	// the playback must see exactly what detection saw.
 	entries = es.registry.MaterialiseEntries(uuid, entries)
 
 	if action == block.ActionTransform || action == block.ActionUndoSmartPaste {
-		return es.transformInPlace(uuid, kind, processor, entries, sourceID, action)
+		c, err := es.transformInPlace(uuid, kind, processor, entries, sourceID, action)
+		if err != nil {
+			return nil, err
+		}
+		return Changes{c}, nil
 	}
 
 	blockID := ident.New()
 	overrides := processor.Transform(entries, uuid, blockID, action)
 	if overrides == nil {
-		return "", "", fmt.Errorf("%s: processor %q could not transform entries into a block", action, kind)
+		return nil, fmt.Errorf("%s: processor %q could not transform entries into a block", action, kind)
 	}
-	index := es.ResolveAnchor(uuid, block.Anchor{AfterBlockID: sourceID})
-	return es.createBlockWithID(uuid, kind, blockID, overrides, nil, index)
+	c, err := es.createBlock(uuid, kind, blockID, overrides, nil, es.ResolveAnchor(uuid, block.Anchor{AfterBlockID: sourceID}))
+	if err != nil {
+		return nil, err
+	}
+	return Changes{c}, nil
 }
 
 // transformInPlace replaces sourceID with a new block of kind, preserving the source's
 // id and document position (the OpTransform definition).
-func (es *EditorService) transformInPlace(uuid, kind string, processor block.BlockProcessor, entries []block.ContentEntry, sourceID string, action block.Action) (id, rawYaml string, err error) {
+func (es *EditorService) transformInPlace(uuid, kind string, processor block.BlockProcessor, entries []block.ContentEntry, sourceID string, action block.Action) (Change, error) {
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
-		return "", "", fmt.Errorf("transform: %w", err)
+		return Change{}, fmt.Errorf("transform: %w", err)
 	}
 	if sourceID == "" {
-		return "", "", fmt.Errorf("transform: no source block id")
+		return Change{}, fmt.Errorf("transform: no source block id")
 	}
 	overrides := processor.Transform(entries, uuid, sourceID, action)
 	if overrides == nil {
-		return "", "", fmt.Errorf("transform: processor %q could not transform entries", kind)
+		return Change{}, fmt.Errorf("transform: processor %q could not transform entries", kind)
 	}
 	attrs := processor.InitAttrs(sourceID, overrides)
 	newBlock := domain.SieveBlock{ID: sourceID, Kind: kind, Attrs: attrs}
 	if !shadow.ReplaceBlock(sourceID, newBlock) {
-		return "", "", fmt.Errorf("transform: source block %q not found", sourceID)
+		return Change{}, fmt.Errorf("transform: source block %q not found", sourceID)
 	}
+	es.dispatchHeld(uuid, sourceID)
 	// The list holds newBlock's attrs map from here, open to any other writer: what is
-	// told and returned is the list's snapshot of it.
+	// returned is the list's snapshot of it.
 	blk, ok := shadow.SnapshotBlock(sourceID)
 	if !ok {
-		return "", "", fmt.Errorf("transform: block %q went before it was told", sourceID)
+		return Change{}, fmt.Errorf("transform: block %q went before it was returned", sourceID)
 	}
-	rawYaml, err = fencedblock.SerializeYaml[map[string]interface{}](blk.Attrs)
-	if err != nil {
-		return "", "", err
-	}
-	es.notifyBlockReplaced(uuid, sourceID, blk)
-	es.dispatchHeld(uuid, sourceID)
-	return sourceID, rawYaml, nil
+	c := es.change(uuid, ChangeReplaced, blk)
+	c.Replaces = sourceID
+	return c, nil
 }
 
 // applyBlockUpdate is THE uniform update path, run identically for every kind
 // (prose/code/diagram/log): merge the patch into the live tree, let the processor
-// react, notify the client with the merged result, and dispatch any job the change
-// moved to PENDING. The per-kind behaviour lives entirely in the processor
-// (OnChange/RunJob) — this orchestration never branches on kind. Reached only
-// through HandleBlockOp's update-block case (block-op is the single granular
-// mutation path).
-//
-// It renders back as an ATTRS MERGE, the render-back for a change the client is
-// already holding the result of: it sent the op. A mutation Go itself executed
-// renders back by replacement instead — see ReplaceText. An update naming a
-// child is told as the top-level block holding it, whole, as every change to a
-// child is told.
-func (es *EditorService) applyBlockUpdate(uuid string, op block.BlockOp) error {
+// react, dispatch any job the change moved to PENDING, and return the merged
+// result. The per-kind behaviour lives entirely in the processor
+// (OnChange/RunJob) — this orchestration never branches on kind. An update
+// naming a child returns the top-level block holding it, whole.
+func (es *EditorService) applyBlockUpdate(uuid string, op block.BlockOp) (Changes, error) {
 	_, present, err := es.mergeAndReact(uuid, op)
 	if err != nil || !present {
-		return err
+		return nil, err
 	}
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
-		return fmt.Errorf("update-block: %w", err)
-	}
-	if holder, ok := shadow.SnapshotHolder(op.BlockID); ok {
-		es.notifyBlockUpdated(uuid, holder)
+		return nil, fmt.Errorf("update-block: %w", err)
 	}
 	es.DispatchJobIfNeeded(uuid, op.BlockID)
-	return nil
+	holder, ok := shadow.SnapshotHolder(op.BlockID)
+	if !ok {
+		return nil, nil
+	}
+	return Changes{es.change(uuid, ChangeUpdated, holder)}, nil
 }
 
-// replaceBlock installs a block the CLIENT already holds in place of the one Go
-// holds under that id. It is how a client states a change of kind it made itself
-// — the undo or redo of a transform — which no attrs merge can express. A block
-// the document kept under that id and kind is put back as Go stored it and the
-// op's attrs are not read (see ShadowDocument's kept); otherwise the block keeps
-// its id, slot and aliases and takes the op's kind and the attrs that kind's
-// InitAttrs makes of the op's.
+// replaceBlock installs a block the page already holds in place of the one Go
+// holds under that id. It is how the page states a change of kind it made
+// itself — the undo or redo of a transform — which no attrs merge can express.
+// A block the document kept under that id and kind is put back as Go stored it
+// and the op's attrs are not read (see ShadowDocument's kept); otherwise the
+// block keeps its id, slot and aliases and takes the op's kind and the attrs
+// that kind's InitAttrs makes of the op's.
 //
-// It renders back as a CREATE: the client led and is holding the result, so the
-// echo only brings followers to the new kind. A host rewrite's replace-block echo
-// would have the client place the block again over the one it holds.
-func (es *EditorService) replaceBlock(uuid string, op block.BlockOp) error {
+// It returns the block as an insertion of an id the page holds: the page led
+// and holds the result, so the change only brings its model to the new kind.
+func (es *EditorService) replaceBlock(uuid string, op block.BlockOp) (Changes, error) {
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
-		return fmt.Errorf("replace-block: %w", err)
+		return nil, fmt.Errorf("replace-block: %w", err)
 	}
 	processor := es.registry.Get(op.Kind)
 	if processor == nil {
-		return fmt.Errorf("replace-block: no processor registered for kind %q", op.Kind)
+		return nil, fmt.Errorf("replace-block: no processor registered for kind %q", op.Kind)
 	}
 	op.Attrs = processor.InitAttrs(op.BlockID, op.Attrs)
 	if err := shadow.ApplyOp(op); err != nil {
-		return err
+		return nil, err
 	}
-	blk, _ := shadow.SnapshotBlock(op.BlockID)
-	es.notifyBlockCreated(uuid, blk, shadow.IndexOfBlock(op.BlockID))
 	es.dispatchHeld(uuid, op.BlockID)
-	return nil
+	blk, ok := shadow.SnapshotBlock(op.BlockID)
+	if !ok {
+		return nil, nil
+	}
+	c := es.change(uuid, ChangeInserted, blk)
+	c.Index = shadow.IndexOfBlock(op.BlockID)
+	return Changes{c}, nil
 }
 
 // mergeAndReact is the half of a granular mutation that every caller shares:
@@ -2334,7 +2363,7 @@ func (es *EditorService) claimJob(uuid, blockID string) (string, bool) {
 	jobs, _ := h.s.jobs()
 	for _, id := range h.s.claimed(run.id) {
 		if holder, ok := jobs.SnapshotHolder(id); ok {
-			es.notifyBlockUpdated(uuid, holder)
+			es.tellJob(uuid, holder)
 		}
 	}
 	_ = h.s.save(es, "explicit")
@@ -2410,7 +2439,7 @@ func (es *EditorService) applyJobUpdate(uuid, blockID, kind string, updates map[
 
 		// An element's change is told as the top-level block holding it.
 		if holder, ok := jobs.SnapshotHolder(blockID); ok {
-			es.notifyBlockUpdated(uuid, holder)
+			es.tellJob(uuid, holder)
 		}
 		if settles {
 			s.settled(es)
@@ -2431,7 +2460,7 @@ func (es *EditorService) AnswerHolding() domain.AnswerHolding {
 
 // AppendToAnswer adds el to the answer of the exchange being answered, in its
 // container, which the exchange's run holds open whether or not a person has
-// it open, and tells the client; startOver makes el the whole answer,
+// it open, and tells of it as a job's change (BlockChanged); startOver makes el the whole answer,
 // replacing whatever an earlier run left there. An element born PENDING, and
 // any block it holds born PENDING, has its kind's job dispatched as any block's
 // is (dispatchHeld), its result merged into that block; otherwise nothing is
@@ -2447,7 +2476,7 @@ func (es *EditorService) AppendToAnswer(ex domain.Exchange, el domain.SieveBlock
 	if err != nil {
 		return err
 	}
-	es.notifyBlockUpdated(ex.Container, blk)
+	es.tellJob(ex.Container, blk)
 	es.dispatchHeld(ex.Container, el.ID)
 	return nil
 }
@@ -2467,27 +2496,26 @@ func (es *EditorService) chatOf(uuid string) (*block.ShadowChat, error) {
 }
 
 // AppendExchange asks question in the open chat uuid and answers the new
-// exchange's id. The question blocks become, verbatim and in order, the
-// question elements of a new ai-block, made by the ai-block processor's
-// InitAttrs and so born PENDING; an element with no id is given one. The
-// exchange is appended after the last, the chat saved, the saved notifier told
-// the chat was asked (ChatListener) and the client told of a created block. Its
+// exchange, inserted, as the change it made. The question blocks become,
+// verbatim and in order, the question elements of a new ai-block, made by the
+// ai-block processor's InitAttrs and so born PENDING; an element with no id is
+// given one. The exchange is appended after the last and the chat saved. Its
 // job is dispatched now when the chat is idle; while another exchange is being
 // answered it waits PENDING, and goes, folded with whatever else was asked
 // meanwhile, as the next run (ShadowChat.TryDispatch). A question element born
 // PENDING, at any depth, has its job dispatched then too (dispatchHeld). A chat
 // that is not open, and a question with no blocks, are refused.
-func (es *EditorService) AppendExchange(uuid string, question []domain.SieveBlock) (string, error) {
+func (es *EditorService) AppendExchange(uuid string, question []domain.SieveBlock) (Changes, error) {
 	shadow, err := es.chatOf(uuid)
 	if err != nil {
-		return "", fmt.Errorf("append-exchange: %w", err)
+		return nil, fmt.Errorf("append-exchange: %w", err)
 	}
 	if len(question) == 0 {
-		return "", fmt.Errorf("append-exchange: chat %s: a question holds at least one block", uuid)
+		return nil, fmt.Errorf("append-exchange: chat %s: a question holds at least one block", uuid)
 	}
 	processor := es.registry.Get(block.KindAIBlock)
 	if processor == nil {
-		return "", fmt.Errorf("append-exchange: no processor registered for kind %q", block.KindAIBlock)
+		return nil, fmt.Errorf("append-exchange: no processor registered for kind %q", block.KindAIBlock)
 	}
 	elements := make(domain.Elements, len(question))
 	for i, b := range question {
@@ -2497,16 +2525,19 @@ func (es *EditorService) AppendExchange(uuid string, question []domain.SieveBloc
 	exchange := domain.SieveBlock{ID: id, Kind: block.KindAIBlock,
 		Attrs: processor.InitAttrs(id, map[string]interface{}{block.QuestionAttr: elements})}
 	if err := shadow.AppendExchange(exchange); err != nil {
-		return "", fmt.Errorf("append-exchange: %w", err)
+		return nil, fmt.Errorf("append-exchange: %w", err)
 	}
 	if err := es.saveChat(shadow, "exchange-asked"); err != nil {
-		return "", fmt.Errorf("append-exchange: %w", err)
+		return nil, fmt.Errorf("append-exchange: %w", err)
 	}
-	if created, ok := shadow.SnapshotBlock(id); ok {
-		es.notifyBlockCreated(uuid, created, shadow.IndexOfBlock(id))
-		es.dispatchHeld(uuid, id)
+	es.dispatchHeld(uuid, id)
+	created, ok := shadow.SnapshotBlock(id)
+	if !ok {
+		return nil, fmt.Errorf("append-exchange: chat %s: exchange %s went before it was returned", uuid, id)
 	}
-	return id, nil
+	c := es.change(uuid, ChangeInserted, created)
+	c.Index = shadow.IndexOfBlock(id)
+	return Changes{c}, nil
 }
 
 // RetryBlockJob runs the job of block id in container uuid again: the block, a

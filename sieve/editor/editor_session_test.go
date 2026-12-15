@@ -110,7 +110,7 @@ func TestNotebookSession_ANotebookIsItsPages(t *testing.T) {
 	if err := es.Open(uuid); err != nil {
 		t.Fatal(err)
 	}
-	if es.sessionFor(uuid) == nil || es.shadowFor(uuid) != nil || len(es.openUUIDs()) != 0 {
+	if es.sessionFor(uuid) == nil || es.shadowFor(uuid) != nil {
 		t.Fatalf("want a session that is no document")
 	}
 	blocks, ok := es.FrontendBlocks(uuid)
@@ -171,64 +171,54 @@ func TestNotebookSession_ANotebookIsItsPages(t *testing.T) {
 	}
 }
 
-// A write to an open notebook raises one standard event for each page it removed, added, moved or
-// changed; nothing for a page that did not change, and nothing for a fact alone, which its service
-// tells. A status and error cleared reach the client as a page with no job: COMPLETE.
-func TestNotebookSession_AReloadRaisesAnEventPerPageChanged(t *testing.T) {
+// A write to an open notebook is adopted by its session, which then holds the pages as written,
+// and raises no block event: the service that wrote it announces the notebook, and the page reads
+// it again.
+func TestNotebookSession_AReloadIsAdoptedAndRaisesNoBlockEvent(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		edit func(facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock
 		want []string
 	}{
-		{"nothing", func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock { return pages }, nil},
+		{"nothing", func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock { return pages },
+			[]string{notebookPage1, notebookPage2}},
 		{"a page's status", func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 			pages[1].Attrs["status"] = block.BlockStatusDispatched
 			return pages
-		}, []string{"updated " + notebookPage2 + " DISPATCHED"}},
-		{"a status and error cleared", func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
-			delete(pages[0].Attrs, "status")
-			delete(pages[0].Attrs, "error")
-			return pages
-		}, []string{"updated " + notebookPage1 + " COMPLETE"}},
+		}, []string{notebookPage1, notebookPage2}},
 		{"the notebook's title", func(facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 			facts["note_title"] = "Renamed"
 			return pages
-		}, nil},
-		{"the seq it is synced to", func(facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
-			facts["note_synced_seq"] = "5"
-			return pages
-		}, nil},
-		{"its title and a page", func(facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
-			facts["note_title"] = "Renamed"
-			pages[1].Attrs["status"] = block.BlockStatusDispatched
-			return pages
-		}, []string{"updated " + notebookPage2 + " DISPATCHED"}},
+		}, []string{notebookPage1, notebookPage2}},
 		{"a page added", func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 			return []domain.SieveBlock{pages[0], notebookPage(notebookPage3, nil), pages[1]}
-		}, []string{"created " + notebookPage3 + " 1"}},
+		}, []string{notebookPage1, notebookPage3, notebookPage2}},
 		{"a page removed", func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock { return pages[1:] },
-			[]string{"removed " + notebookPage1}},
+			[]string{notebookPage2}},
 		{"the pages moved", func(_ map[string]string, pages []domain.SieveBlock) []domain.SieveBlock {
 			return []domain.SieveBlock{pages[1], pages[0]}
-		}, []string{"order " + notebookPage2 + "," + notebookPage1}},
+		}, []string{notebookPage2, notebookPage1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			es, notebooks, uuid, _ := newNotebookEditor(t)
-			var heard []string
-			es.SetLifecycleListener(&mockLifecycleListener{
-				onUpdated: func(_, blockID string, attrs map[string]interface{}) {
-					heard = append(heard, fmt.Sprint("updated ", blockID, " ", attrs["status"]))
-				},
-				onCreatedAt: func(_, blockID string, index int) { heard = append(heard, fmt.Sprint("created ", blockID, " ", index)) },
-				onRemoved:   func(_, blockID string) { heard = append(heard, "removed "+blockID) },
-				onOrder:     func(_ string, order []string) { heard = append(heard, "order "+strings.Join(order, ",")) },
-			})
+			heard := hearJobs(es, uuid, &heardBlocks{})
 			if err := es.Open(uuid); err != nil {
 				t.Fatal(err)
 			}
 			editNotebook(t, notebooks, uuid, tc.edit)
-			if !slices.Equal(heard, tc.want) {
-				t.Errorf("heard %q, want %q", heard, tc.want)
+			if got := heard.all(); len(got) != 0 {
+				t.Errorf("a reload raised %+v", got)
+			}
+			pages, err := es.Blocks(uuid)
+			if err != nil {
+				t.Fatalf("Blocks: %v", err)
+			}
+			var ids []string
+			for _, page := range pages {
+				ids = append(ids, page.ID)
+			}
+			if !slices.Equal(ids, tc.want) {
+				t.Errorf("the session holds %v, want %v", ids, tc.want)
 			}
 		})
 	}
@@ -334,10 +324,10 @@ func TestNotebookSession_APagesJobRunsOpenOrClosed(t *testing.T) {
 				kind.set(func(f *fakeTranscription) { f.hold = func(string) { <-hold } })
 				var mu sync.Mutex
 				var heard []string
-				es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, attrs map[string]interface{}) {
+				hearJobs(es, uuid, &heardBlocks{on: func(e BlockChanged) {
 					mu.Lock()
 					defer mu.Unlock()
-					heard = append(heard, fmt.Sprint(id, " ", attrs["status"], " name=", attrs["name"]))
+					heard = append(heard, fmt.Sprint(e.Block.ID, " ", e.Block.Attrs["status"], " name=", e.Block.Attrs["name"]))
 				}})
 				if open {
 					if err := es.Open(uuid); err != nil {
@@ -375,7 +365,7 @@ func TestNotebookSession_APagesJobRunsOpenOrClosed(t *testing.T) {
 				if open {
 					mu.Lock()
 					defer mu.Unlock()
-					want := []string{notebookPage2 + " DISPATCHED name=", notebookPage2 + " DISPATCHED name=Tiles", notebookPage2 + " COMPLETE name=Tiles"}
+					want := []string{notebookPage2 + " DISPATCHED name=", notebookPage2 + " COMPLETE name=Tiles"}
 					if !slices.Equal(heard, want) {
 						t.Errorf("heard %q, want %q", heard, want)
 					}
@@ -620,14 +610,7 @@ func TestEditorService_OpensWhatAUuidNames(t *testing.T) {
 
 func TestNodeSession_OpensTheNodesOneBlockAndClosesWhenItNoLongerResolves(t *testing.T) {
 	es, nodes, _ := newNodeEditor(t)
-	type pushed struct {
-		blockID string
-		attrs   map[string]interface{}
-	}
-	var got []pushed
-	es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, blockID string, attrs map[string]interface{}) {
-		got = append(got, pushed{blockID, attrs})
-	}})
+	heard := hearJobs(es, nodes.uuid, &heardBlocks{})
 	if err := es.Open(nodes.uuid); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -635,7 +618,7 @@ func TestNodeSession_OpensTheNodesOneBlockAndClosesWhenItNoLongerResolves(t *tes
 	if !ok || len(blocks) != 1 || blocks[0].ID != nodes.uuid || blocks[0].Kind != nodeKind || blocks[0].Attrs["page"] != "p1" {
 		t.Fatalf("FrontendBlocks = %+v, %v; want the node's one block", blocks, ok)
 	}
-	if _, stored := es.ContainerVersion(nodes.uuid); es.shadowFor(nodes.uuid) != nil || len(es.openUUIDs()) != 0 || stored {
+	if _, stored := es.ContainerVersion(nodes.uuid); es.shadowFor(nodes.uuid) != nil || stored {
 		t.Error("a node opened as a document or a stored container")
 	}
 
@@ -643,8 +626,8 @@ func TestNodeSession_OpensTheNodesOneBlockAndClosesWhenItNoLongerResolves(t *tes
 	if err := es.Refresh(nodes.uuid); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
-	if len(got) != 1 || got[0].blockID != nodes.uuid || got[0].attrs["page"] != "p2" {
-		t.Fatalf("pushed %+v, want one attrs update carrying the node's new attrs", got)
+	if got := heard.all(); len(got) != 1 || got[0].UUID != nodes.uuid || got[0].Block.ID != nodes.uuid || got[0].Block.Attrs["page"] != "p2" {
+		t.Fatalf("told %+v, want the node's block once, carrying its new attrs", got)
 	}
 	if blocks, _ := es.FrontendBlocks(nodes.uuid); blocks[0].Attrs["page"] != "p2" {
 		t.Errorf("the session still holds %v", blocks[0].Attrs["page"])
@@ -654,8 +637,8 @@ func TestNodeSession_OpensTheNodesOneBlockAndClosesWhenItNoLongerResolves(t *tes
 	if err := es.Refresh(nodes.uuid); err != nil {
 		t.Fatalf("Refresh of a node gone: %v", err)
 	}
-	if es.sessionFor(nodes.uuid) != nil || len(got) != 1 {
-		t.Errorf("a node that no longer resolves: session %v, pushed %+v", es.sessionFor(nodes.uuid), got)
+	if got := heard.all(); es.sessionFor(nodes.uuid) != nil || len(got) != 1 {
+		t.Errorf("a node that no longer resolves: session %v, told %+v", es.sessionFor(nodes.uuid), got)
 	}
 	if err := es.Open(nodes.uuid); err == nil {
 		t.Error("Open of a node that no longer resolves succeeded")
@@ -694,32 +677,32 @@ func TestReadOnlySessions_RefuseEveryDocumentVerb(t *testing.T) {
 				verb func() error
 			}{
 				{"create-block", false, func() error {
-					return es.HandleBlockOp(uuid, block.BlockOp{Type: "create-block", Kind: kind})
+					return errOf(es.ApplyOp(uuid, block.BlockOp{Type: "create-block", Kind: kind}))
 				}},
 				{"update-block", false, func() error {
-					return es.HandleBlockOp(uuid, block.BlockOp{Type: "update-block", BlockID: uuid, Kind: kind, Attrs: map[string]interface{}{"source": "y"}})
+					return errOf(es.ApplyOp(uuid, block.BlockOp{Type: "update-block", BlockID: uuid, Kind: kind, Attrs: map[string]interface{}{"source": "y"}}))
 				}},
-				{"delete-block", false, func() error { return es.HandleBlockOp(uuid, block.BlockOp{Type: "delete-block", BlockID: uuid}) }},
+				{"delete-block", false, func() error { return errOf(es.ApplyOp(uuid, block.BlockOp{Type: "delete-block", BlockID: uuid})) }},
 				{"doc-update", false, func() error { return es.UpdateMarkdown(uuid, "# replaced") }},
 				{"retry-block-job", true, func() error { return es.RetryBlockJob(uuid, uuid) }},
 				{"update-block merge", false, func() error {
 					return es.UpdateBlock(uuid, domain.SieveBlock{ID: uuid, Attrs: map[string]interface{}{"status": "PENDING"}})
 				}},
 				{"text-replace", false, func() error {
-					return es.ReplaceText(uuid, domain.TextEdit{BlockID: uuid, Quote: "x", Grain: domain.GrainLiteral})
+					return errOf(es.ReplaceText(uuid, domain.TextEdit{BlockID: uuid, Quote: "x", Grain: domain.GrainLiteral}))
 				}},
-				{"export", false, func() error { _, err := es.Export(uuid, nil, block.MarkdownGenerator{}); return err }},
+				{"export", false, func() error { _, err := es.ExportAs(uuid, ""); return err }},
 				{"enter-markdown", false, func() error { _, err := es.EnterMarkdown(uuid); return err }},
-				{"enter-wysiwyg", false, func() error { return es.EnterWysiwyg(uuid) }},
+				{"enter-wysiwyg", false, func() error { _, err := es.EnterWysiwyg(uuid); return err }},
 				{"flush", false, func() error { return es.Flush(uuid) }},
 				{"create", false, func() error { _, _, err := es.CreateBlock(uuid, kind, nil, block.AppendIndex); return err }},
-				{"paste-slice", false, func() error { _, err := es.HandlePasteSlice(uuid, [][]block.ContentEntry{entries}, 0); return err }},
+				{"paste-slice", false, func() error { _, err := es.PasteSlice(uuid, atFront, [][]block.ContentEntry{entries}); return err }},
 				{"extract", false, func() error {
-					_, _, err := es.CreateBlockFromEntries(uuid, kind, entries, block.ActionExtract, uuid)
+					_, err := es.Extract(uuid, kind, entries, block.ActionExtract, uuid)
 					return err
 				}},
 				{"transform", false, func() error {
-					_, _, err := es.CreateBlockFromEntries(uuid, kind, entries, block.ActionTransform, uuid)
+					_, err := es.Extract(uuid, kind, entries, block.ActionTransform, uuid)
 					return err
 				}},
 				{"jobs", true, func() error { _, err := es.sessionFor(uuid).jobs(); return err }},
@@ -741,8 +724,8 @@ func TestReadOnlySessions_RefuseEveryDocumentVerb(t *testing.T) {
 				})
 			}
 			for name, paste := range map[string]func() block.PasteResult{
-				"paste":     func() block.PasteResult { return es.HandlePaste(uuid, entries, 0) },
-				"placement": func() block.PasteResult { return es.HandlePlacement(uuid, entries, 0) },
+				"paste":     func() block.PasteResult { return es.Paste(uuid, atFront, entries).Result },
+				"placement": func() block.PasteResult { return es.Place(uuid, atFront, entries).Result },
 			} {
 				if res := paste(); res.Outcome != block.OutcomeNothing {
 					t.Errorf("%s = %+v, want nothing", name, res)
@@ -774,10 +757,10 @@ func TestNotebookSession_RefusesEditsAtAPageOrATranscriptBlock(t *testing.T) {
 			want error
 		}{
 			{"patch", func(id string) error {
-				return es.HandleBlockOp(uuid, block.BlockOp{Type: "update-block", BlockID: id, Kind: notebook.KindInkPage, Attrs: map[string]interface{}{"content": "x"}})
+				return errOf(es.ApplyOp(uuid, block.BlockOp{Type: "update-block", BlockID: id, Kind: notebook.KindInkPage, Attrs: map[string]interface{}{"content": "x"}}))
 			}, ErrNotDocument},
 			{"replace", func(id string) error {
-				return es.ReplaceText(uuid, domain.TextEdit{BlockID: id, Quote: "line", Replacement: "word", Grain: domain.GrainLiteral})
+				return errOf(es.ReplaceText(uuid, domain.TextEdit{BlockID: id, Quote: "line", Replacement: "word", Grain: domain.GrainLiteral}))
 			}, ErrNotDocument},
 			{"retry", func(id string) error { return es.RetryBlockJob(uuid, id) }, notebook.ErrNoTranscriber},
 		} {
@@ -921,23 +904,19 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 				saves := newRecordingSaves().namingChats(chats)
 				chats.SetEvents(saves)
 				es.SetChatAnsweredListener(saves)
-				var created []string
-				es.SetLifecycleListener(&mockLifecycleListener{
-					onCreated: func(_, kind, id, _ string) { created = append(created, kind+" "+id) },
-				})
 				if err := es.Open(uuid); err != nil {
 					t.Fatalf("Open: %v", err)
 				}
 
-				id, err := es.AppendExchange(uuid, []domain.SieveBlock{prose("What is a chat?"), prose("And a turn?")})
+				changes, err := es.AppendExchange(uuid, []domain.SieveBlock{prose("What is a chat?"), prose("And a turn?")})
 				if err != nil {
 					t.Fatalf("AppendExchange: %v", err)
 				}
 				if fact := saves.await(t, time.Second); fact.uuid != uuid {
 					t.Errorf("the save announced %q, want the chat %q", fact.uuid, uuid)
 				}
-				if fmt.Sprint(created) != fmt.Sprint([]string{block.KindAIBlock + " " + id}) {
-					t.Errorf("created = %v, want the exchange", created)
+				if len(changes) != 1 || changes[0].Kind != ChangeInserted || changes[0].Block.Kind != block.KindAIBlock || changes[0].Index != 0 {
+					t.Fatalf("AppendExchange returned %+v, want the exchange inserted first", changes)
 				}
 				closes := tc.closes != ""
 				if closes {
@@ -961,7 +940,7 @@ func TestChatSession_AnExchangeIsAnsweredOpenOrClosed(t *testing.T) {
 					t.Fatalf("Load: %v", err)
 				}
 				exchanges := stored.Exchanges()
-				if len(exchanges) != 1 || exchanges[0].ID != id || exchanges[0].Kind != block.KindAIBlock {
+				if len(exchanges) != 1 || exchanges[0].ID != changes[0].Block.ID || exchanges[0].Kind != block.KindAIBlock {
 					t.Fatalf("the chat holds %+v, want the one exchange", exchanges)
 				}
 				var question []string
@@ -1001,7 +980,7 @@ func TestChatSession_TheListOnlyGrows(t *testing.T) {
 	if err := es.Open(uuid); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	id, err := es.AppendExchange(uuid, []domain.SieveBlock{prose("Will this fail?")})
+	id, err := idOf(es.AppendExchange(uuid, []domain.SieveBlock{prose("Will this fail?")}))
 	if err != nil {
 		t.Fatalf("AppendExchange: %v", err)
 	}
@@ -1112,17 +1091,17 @@ func TestChatSession_AsksWhileAnsweringGoAsOneRun(t *testing.T) {
 				return "The Shannon, and the Boyne.", nil
 			})
 			var told []string
-			es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, attrs map[string]interface{}) {
+			hearJobs(es, uuid, &heardBlocks{on: func(e BlockChanged) {
 				mu.Lock()
 				defer mu.Unlock()
-				told = append(told, id+" "+fmt.Sprint(attrs["status"]))
+				told = append(told, e.Block.ID+" "+fmt.Sprint(e.Block.Attrs["status"]))
 			}})
 			if err := es.Open(uuid); err != nil {
 				t.Fatalf("Open: %v", err)
 			}
 			var ids []string
 			for _, q := range []string{"Name three rivers.", "Which is longest?", "And which is shortest?"} {
-				id, err := es.AppendExchange(uuid, []domain.SieveBlock{prose(q)})
+				id, err := idOf(es.AppendExchange(uuid, []domain.SieveBlock{prose(q)}))
 				if err != nil {
 					t.Fatalf("AppendExchange: %v", err)
 				}
@@ -1476,8 +1455,8 @@ var datedHolders = []struct {
 }{
 	{"at the top of a document", func(t *testing.T, es *EditorService, ds *services.DocumentService, _ *services.ChatService, el domain.SieveBlock) (string, string) {
 		uuid := openNewDocument(t, es, ds)
-		if _, _, err := es.createBlockWithID(uuid, el.Kind, el.ID, map[string]interface{}{"status": block.BlockStatusComplete}, nil, block.AppendIndex); err != nil {
-			t.Fatalf("createBlockWithID: %v", err)
+		if _, err := es.createBlock(uuid, el.Kind, el.ID, map[string]interface{}{"status": block.BlockStatusComplete}, nil, block.AppendIndex); err != nil {
+			t.Fatalf("createBlock: %v", err)
 		}
 		closeWith(t, es, uuid, el)
 		return uuid, el.ID
@@ -1593,10 +1572,10 @@ func TestSessions_BringTheirJobsUpToDate(t *testing.T) {
 
 					var toldMu sync.Mutex
 					var told []string
-					es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, _ map[string]interface{}) {
+					hearJobs(es, uuid, &heardBlocks{on: func(e BlockChanged) {
 						toldMu.Lock()
 						defer toldMu.Unlock()
-						told = append(told, id)
+						told = append(told, e.Block.ID)
 					}})
 					tc.then(t, es, k, uuid)
 					es.WaitForJobs()
@@ -1653,10 +1632,10 @@ func TestSessions_AFinishedBlockIsRunAgainWhereverItIsHeld(t *testing.T) {
 
 			var toldMu sync.Mutex
 			var told []string
-			es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, _ map[string]interface{}) {
+			hearJobs(es, uuid, &heardBlocks{on: func(e BlockChanged) {
 				toldMu.Lock()
 				defer toldMu.Unlock()
-				told = append(told, id)
+				told = append(told, e.Block.ID)
 			}})
 			if err := es.RetryBlockJob(uuid, el.ID); err != nil {
 				t.Fatalf("RetryBlockJob of a finished block: %v", err)

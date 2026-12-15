@@ -12,6 +12,16 @@
 import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Create } from "@wailsio/runtime";
 
 /**
+ * Addendum is the addendum of the prompt whose id is id; "" when it has
+ * none. An id that names no prompt is refused.
+ * @param {string} id
+ * @returns {$CancellablePromise<string>}
+ */
+export function Addendum(id) {
+    return $Call.ByID(541761410, id);
+}
+
+/**
  * RemoveAddendum removes the addendum of the prompt whose id is id; a
  * prompt with none is left as it is.
  * @param {string} id
@@ -19,4 +29,15 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
  */
 export function RemoveAddendum(id) {
     return $Call.ByID(1712241266, id);
+}
+
+/**
+ * SaveAddendum keeps body as the addendum of the prompt whose id is id. An
+ * id that names no prompt is refused.
+ * @param {string} id
+ * @param {string} body
+ * @returns {$CancellablePromise<void>}
+ */
+export function SaveAddendum(id, body) {
+    return $Call.ByID(1033417615, id, body);
 }

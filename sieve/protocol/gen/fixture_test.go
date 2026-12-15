@@ -76,6 +76,10 @@ type FixtureUndocumentedFrame struct {
 	Type string `json:"type"`
 }
 
+// fixtureDocumentChannel is a second wire beside the workspace one, so the
+// goldens show how the emitters lay out more than one channel.
+const fixtureDocumentChannel protocol.Channel = "document"
+
 // fixtureContract is the small wire the emitter goldens are rendered from. It
 // declares no home package, so the goldens carry the fixture's own prose and
 // nothing quoted out of sieve/protocol — an edit to the real package's godoc
@@ -83,9 +87,9 @@ type FixtureUndocumentedFrame struct {
 func fixtureContract() Contract {
 	return Contract{
 		Frames: []protocol.FrameEntry{
-			{Channel: protocol.ChannelDocument, Direction: protocol.Inbound, Type: "ping", Payload: reflect.TypeOf(FixturePingFrame{})},
-			{Channel: protocol.ChannelDocument, Direction: protocol.Inbound, Type: "open", Payload: reflect.TypeOf(FixtureOpenFrame{})},
-			{Channel: protocol.ChannelDocument, Direction: protocol.Outbound, Type: "opened", Payload: reflect.TypeOf(FixtureOpenedFrame{})},
+			{Channel: fixtureDocumentChannel, Direction: protocol.Inbound, Type: "ping", Payload: reflect.TypeOf(FixturePingFrame{})},
+			{Channel: fixtureDocumentChannel, Direction: protocol.Inbound, Type: "open", Payload: reflect.TypeOf(FixtureOpenFrame{})},
+			{Channel: fixtureDocumentChannel, Direction: protocol.Outbound, Type: "opened", Payload: reflect.TypeOf(FixtureOpenedFrame{})},
 			{Channel: protocol.ChannelWorkspace, Direction: protocol.Outbound, Type: "notice", Payload: reflect.TypeOf(FixtureNotice{})},
 		},
 		Endpoints: []protocol.EndpointEntry{

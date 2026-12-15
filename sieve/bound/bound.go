@@ -15,7 +15,9 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"sieve/sieve/block"
 	"sieve/sieve/domain"
+	"sieve/sieve/editor"
 	"sieve/sieve/notebook"
 )
 
@@ -57,6 +59,65 @@ type EditorPort interface {
 	// clears it. Only a document carries an intent: any other container is
 	// refused, writing nothing. It returns the container as stored afterwards.
 	SetUserIntent(uuid, intent string) (domain.Container, error)
+
+	// Load is container uuid as the page shows it: the container, the mode it
+	// is shown in, its body or blocks, its tab and what can be switched on for
+	// it. A container its tab does not hold open is refused (editor.ErrNotHeld).
+	Load(uuid string) (editor.Content, error)
+	// ApplyOp applies one granular block op to the open container uuid and
+	// returns the changes it made, to fold into the page's model.
+	ApplyOp(uuid string, op block.BlockOp) (editor.Changes, error)
+	// Extract applies a recognised action of kind to entries, beside or in
+	// place of block sourceID, and returns the changes it made.
+	Extract(uuid, kind string, entries []block.ContentEntry, action block.Action, sourceID string) (editor.Changes, error)
+	// PasteSlice pastes a copied multi-block selection where anchor names and
+	// returns the blocks it made.
+	PasteSlice(uuid string, anchor block.Anchor, slice [][]block.ContentEntry) (editor.Changes, error)
+	// Paste pastes where anchor names: a drop that has just landed, else the
+	// OS clipboard when views is empty, else views. It returns what the paste
+	// did and the blocks it made.
+	Paste(uuid string, anchor block.Anchor, views []block.ContentEntry) editor.Pasted
+	// Place places views the page chose where anchor names, as no smart paste.
+	Place(uuid string, anchor block.Anchor, views []block.ContentEntry) editor.Pasted
+	// DetectExtractions is the offers for entries of a block of sourceKind in
+	// container uuid.
+	DetectExtractions(uuid, sourceKind string, entries []block.ContentEntry) []block.SupportedActions
+	// ReplaceText applies one text edit and returns the block it corrected. An
+	// anchor the block no longer holds is an *editor.StaleText.
+	ReplaceText(uuid string, edit domain.TextEdit) (editor.Change, error)
+	// ReplaceTextBatch applies edits to block blockID at once and returns the
+	// block corrected. An anchor the block no longer holds is an
+	// *editor.StaleText.
+	ReplaceTextBatch(uuid, blockID string, edits []domain.TextEdit) (editor.Change, error)
+	// UpdateMarkdown stores markdown as the whole content of document uuid
+	// shown as markdown.
+	UpdateMarkdown(uuid, markdown string) error
+	// Flush writes container uuid now if a write is owed it.
+	Flush(uuid string) error
+	// EnterMarkdown shows document uuid as markdown and returns its body.
+	EnterMarkdown(uuid string) (string, error)
+	// EnterWysiwyg shows document uuid as blocks and returns it as Load does.
+	EnterWysiwyg(uuid string) (editor.Content, error)
+	// ExportAs renders document uuid in format ("" is markdown), its
+	// ai-blocks left out.
+	ExportAs(uuid, format string) (string, error)
+	// Focus records that the person is dwelling on container uuid.
+	Focus(uuid string)
+	// SetPresenting records whether container uuid's tab is in Presentation
+	// Mode.
+	SetPresenting(uuid string, presenting bool)
+	// SetFeature switches feature for container uuid alone, with parameters,
+	// and returns the changes an imperative among them made.
+	SetFeature(uuid, feature string, enabled bool, parameters map[string]any) (editor.Changes, error)
+	// RetryBlockJob runs the job of block id in container uuid again; its
+	// progress arrives as editor:block-changed events.
+	RetryBlockJob(uuid, id string) error
+	// AppendExchange asks question in chat uuid and returns the exchange
+	// inserted.
+	AppendExchange(uuid string, question []domain.SieveBlock) (editor.Changes, error)
+	// NewDocumentFromTranscript makes a document of the transcript of page
+	// pageID of notebook uuid and returns its uuid.
+	NewDocumentFromTranscript(uuid, pageID string) (string, error)
 }
 
 // Editor is the workspace's service side as the page calls it.
@@ -109,6 +170,12 @@ type SessionPort interface {
 // PromptsPort is what the page may change of the prompts. ai.PromptService
 // satisfies it, and announces each change (the invalidate topic prompts).
 type PromptsPort interface {
+	// Addendum is the addendum of the prompt whose id is id; "" when it has
+	// none. An id that names no prompt is refused.
+	Addendum(id string) (string, error)
+	// SaveAddendum keeps body as the addendum of the prompt whose id is id. An
+	// id that names no prompt is refused.
+	SaveAddendum(id, body string) error
 	// RemoveAddendum removes the addendum of the prompt whose id is id; a
 	// prompt with none is left as it is.
 	RemoveAddendum(id string) error
@@ -138,6 +205,17 @@ type NotebooksPort interface {
 	// otherwise, and for a uuid that names no notebook from a tablet, it is
 	// refused, changing nothing.
 	Resync(uuid string) error
+	// InkPage answers page pageID of notebook uuid, or of the notebook the
+	// Live view mirrors for its uuid, drawn by renderer when it kept a drawing,
+	// and holds the note open for uuid's view: its ink arrives as notebook:ink
+	// events. A page refused is a *notebook.PageRefused.
+	InkPage(uuid, pageID, renderer string) (notebook.InkPageAnswer, error)
+	// KeepDrawing keeps drawing, made at key of page pageID of notebook uuid,
+	// while the note still stands at key.
+	KeepDrawing(uuid, pageID, key, drawing string)
+	// PageViewed tells the transcripts page pageID of notebook uuid was looked
+	// at.
+	PageViewed(uuid, pageID string)
 }
 
 // Notebooks is the notebooks as the page calls them.

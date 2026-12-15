@@ -15,77 +15,16 @@ Channel names a WebSocket wire.
 
 Subprotocol: `sieve.v1`.
 
-WSSubprotocol is the subprotocol a dial on either wire negotiates, and the
+WSSubprotocol is the subprotocol a dial on the wire negotiates, and the
 server selects it on every accepted upgrade.
 
-It is half of a credential, not decoration. Both wires ride the loopback
+It is half of a credential, not decoration. The wire rides the loopback
 listener — WebKitGTK cannot carry an upgrade over the app's custom scheme —
 and any local process can reach that listener, so an upgrade must prove it
 comes from the shell this run served. The browser WebSocket API cannot set a
 request header, so the proof rides the one list it can send: a client offers
 this word FIRST and the run's token SECOND. The server answers with this word
 alone, so the token appears in no response header.
-
-### `document` — `/api/ws/document/{uuid}`
-
-**Client → server**
-
-| Type | Payload | Correlated on | Purpose |
-|---|---|---|---|
-| `block-op` | `protocol.BlockOpFrame` | `opId` | BlockOpFrame applies one granular operation to the authoritative block tree. |
-| `chat-append-exchange` | `protocol.ChatAppendExchangeFrame` | — | ChatAppendExchangeFrame asks a question in this channel's chat, as a new exchange after the last. |
-| `detect-extractions` | `protocol.DetectExtractionsFrame` | `opId` | DetectExtractionsFrame asks which blocks a selection could become — the offer list behind the extract menu. |
-| `doc-update` | `protocol.DocUpdateFrame` | — | DocUpdateFrame carries the markdown-mode buffer's current text to the shadow document. |
-| `enter-markdown` | `protocol.EnterMarkdownFrame` | `opId` | EnterMarkdownFrame switches the document to markdown mode: the server embeds the current block state into markdown and answers with a MarkdownContentFrame carrying the merged text to seed the markdown editor. |
-| `enter-wysiwyg` | `protocol.EnterWysiwygFrame` | `opId` | EnterWysiwygFrame switches the document to WYSIWYG mode, re-parsing the block tree from the markdown the client holds and answering with a WysiwygContentFrame. |
-| `export` | `protocol.ExportFrame` | `opId` | ExportFrame asks for clean whole-document text in an export format — the clipboard exports, with AI blocks excluded because prior Q&A is conversation, not document content. |
-| `extract` | `protocol.ExtractFrame` | `opId` | ExtractFrame creates a block from selected content — the additive extract/paste mechanic and the in-place transform, told apart by Operation. |
-| `feature-control` | `protocol.FeatureControlFrame` | — | FeatureControlFrame switches one text-service feature on or off, and says what it is to work with. |
-| `flush` | `protocol.FlushFrame` | — | FlushFrame asks the shadow document to persist now rather than on its debounce. |
-| `focus` | `protocol.FocusFrame` | — | FocusFrame is the dwell ping: the user is looking at this document, which raises its focus count. |
-| `ink-describe` | `protocol.InkDescribeFrame` | `opId` | InkDescribeFrame asks for this channel's Digital Note to be named now: its name, summary, keywords and categories described again from its pages, whether or not they are of the note as it stands. |
-| `ink-keep-drawing` | `protocol.InkKeepDrawingFrame` | — | InkKeepDrawingFrame hands over the drawing of one page of this channel's Digital Note, for the next asker of the page to be answered with while the note stands as it did. |
-| `ink-open-on-tablet` | `protocol.InkOpenOnTabletFrame` | `opId` | InkOpenOnTabletFrame asks the tablet this channel's Digital Note came from to open it at a page. |
-| `ink-page` | `protocol.InkPageFrame` | `opId` | InkPageFrame asks for one page of this channel's Digital Note as it is drawn now. |
-| `ink-page-viewed` | `protocol.InkPageViewedFrame` | — | InkPageViewedFrame says the reader has stayed on one page of this channel's Digital Note for a while, in Page view with the window showing. |
-| `ink-transcript-document` | `protocol.InkTranscriptDocumentFrame` | `opId` | InkTranscriptDocumentFrame asks for a new document made from the transcript of one page of this channel's Digital Note: an ordinary untitled note holding a copy of the transcript's blocks, linked to nothing. |
-| `load` | `protocol.LoadFrame` | `opId` | LoadFrame asks for the document this channel is bound to, as the editor mounts it. |
-| `paste` | `protocol.PasteFrame` | `opId` | PasteFrame hands a clipboard to the server to make sense of. |
-| `ping` | `protocol.PingFrame` | — | PingFrame is a liveness probe, answered with a PongFrame. |
-| `retry-block-job` | `protocol.RetryBlockJobFrame` | — | RetryBlockJobFrame re-runs the job of one block that failed or was interrupted: a block of a note, an exchange of a chat, a block nested in an answer, or a page of a notebook, whose job is its transcription. |
-| `set-presenting` | `protocol.SetPresentingFrame` | — | SetPresentingFrame records whether the document is in Presentation Mode on the session's tab, so a reopened tab is handed it back on the load answer. |
-| `text-replace` | `protocol.TextReplaceFrame` | `opId` | TextReplaceFrame asks for one anchored run of a block's text to be replaced. |
-
-**Server → client**
-
-| Type | Payload | Correlated on | Purpose |
-|---|---|---|---|
-| `block-attrs-updated` | `protocol.BlockAttrsUpdatedFrame` | — | BlockAttrsUpdatedFrame is the render-back for a block whose attrs the server changed — a finished job's result, a status transition. |
-| `block-op-ack` | `protocol.AckFrame` | `opId` | AckFrame is the request-correlated outcome of a block-op or an extract. |
-| `detect-extractions-result` | `protocol.DetectExtractionsResultFrame` | `opId` | DetectExtractionsResultFrame is one offer per kind that would accept the selection. |
-| `error` | `protocol.ErrorFrame` | — | ErrorFrame reports that an operation failed, in words meant for the user. |
-| `export-content` | `protocol.ExportContentFrame` | `opId` | ExportContentFrame carries the exported document. |
-| `extract-ack` | `protocol.AckFrame` | `opId` | AckFrame is the request-correlated outcome of a block-op or an extract. |
-| `ink-describe-result` | `protocol.InkDescribeResultFrame` | `opId` | InkDescribeResultFrame answers an ink-describe: the job submitted, or a note already being named, when Error is absent. |
-| `ink-live` | `protocol.InkLiveFrame` | — | InkLiveFrame is live records in the order the tablet sent them. |
-| `ink-live-page` | `protocol.InkLivePageFrame` | — | InkLivePageFrame is which page of this channel's note the tablet shows as being written, or that none is, and the Live view that mirrors it. |
-| `ink-log-restarted` | `protocol.InkLogRestartedFrame` | — | InkLogRestartedFrame is the note's log in this channel's container started again from an earlier record. |
-| `ink-open-on-tablet-result` | `protocol.InkOpenOnTabletResultFrame` | `opId` | InkOpenOnTabletResultFrame answers an ink-open-on-tablet with what came of it, or why it could not be asked. |
-| `ink-page-content` | `protocol.InkPageContentFrame` | `opId` | InkPageContentFrame answers an ink-page: the page and the seq of the last record it reflects, or why there is none. |
-| `ink-stroke-added` | `protocol.InkStrokeAddedFrame` | — | InkStrokeAddedFrame is a stroke now present on a page, committed by the record of Seq. |
-| `ink-stroke-removed` | `protocol.InkStrokeRemovedFrame` | — | InkStrokeRemovedFrame is a stroke gone from a page, removed by the record of Seq. |
-| `ink-transcript-document-result` | `protocol.InkTranscriptDocumentResultFrame` | `opId` | InkTranscriptDocumentResultFrame answers an ink-transcript-document with the new document's uuid, or why none was made. |
-| `insert-block` | `protocol.InsertBlockFrame` | — | InsertBlockFrame is the render-back for a block the SERVER created: the client places this authoritative node at this index as a tracked transaction, and never computes a position of its own. |
-| `load-content` | `protocol.LoadContentFrame` | `opId` | LoadContentFrame answers a load. |
-| `markdown-content` | `protocol.MarkdownContentFrame` | `opId` | MarkdownContentFrame is the merged markdown that seeds the markdown editor after a mode switch. |
-| `order-changed` | `protocol.OrderChangedFrame` | — | OrderChangedFrame is the render-back for a reorder. |
-| `paste-ack` | `protocol.PasteAckFrame` | `opId` | PasteAckFrame answers a paste with what the server made of the clipboard. |
-| `pong` | `protocol.PongFrame` | — | PongFrame answers a PingFrame. |
-| `remove-block` | `protocol.RemoveBlockFrame` | — | RemoveBlockFrame is the render-back for a block that left the container: the client retires it by id rather than reloading the document. |
-| `replace-block` | `protocol.ReplaceBlockFrame` | — | ReplaceBlockFrame is the render-back for a block the SERVER rewrote in place: an in-place transform, or a text edit the client asked for and Go executed. |
-| `text-marks` | `protocol.TextMarksFrame` | — | TextMarksFrame is the server-initiated render-back carrying ONE feature's marks for a container. |
-| `text-replace-ack` | `protocol.TextReplaceAckFrame` | `opId` | TextReplaceAckFrame is the correlated outcome of a text-replace. |
-| `wysiwyg-content` | `protocol.WysiwygContentFrame` | `opId` | WysiwygContentFrame is the re-parsed block list the WYSIWYG editor mounts after a mode switch. |
 
 ### `workspace` — `/api/ws/workspace`
 
@@ -113,6 +52,7 @@ alone, so the token appears in no response header.
 | `container-deleted` | `protocol.ContainerDeletedFrame` | — | ContainerDeletedFrame is NEWS, not an instruction: the container it names is already gone from the store, and every workspace socket hears so. |
 | `container-updated` | `protocol.ContainerUpdatedFrame` | — | ContainerUpdatedFrame is NEWS: what the container it names is, whole, as it now stands — its kind, what it is called, its .meta, which holds what it is about, the version its content is stored at and, for a notebook, its facts, and whether the session holding it open has content no save has written. |
 | `draft-pasted` | `protocol.DraftPastedFrame` | `correlationId` | DraftPastedFrame answers a draft-paste. |
+| `error` | `protocol.ErrorFrame` | — | ErrorFrame reports that an operation failed, in words meant for the user. |
 | `ink-draw-page` | `protocol.InkDrawPageFrame` | `correlationId` | InkDrawPageFrame asks one workspace client to draw a page of a Digital Note as a PNG, and is answered by an ink-page-drawn carrying the same correlation id. |
 | `invalidate` | `protocol.InvalidateFrame` | — | InvalidateFrame tells every connected workspace socket that a subject changed and the views showing it are stale. |
 | `jobs-changed` | `protocol.JobsChangedFrame` | — | JobsChangedFrame broadcasts the whole job snapshot whenever it changes. |
@@ -135,535 +75,6 @@ Topic is what an invalidate frame invalidates — the subject a view refetches w
 | `ink` | the ink link, its session's numbers, what a tablet offers, a sync's progress or the Live view changed |
 
 ## Frame reference
-
-### `document` channel
-
-#### `block-op` — client → server
-
-BlockOpFrame applies one granular operation to the authoritative block tree.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | no | echoed on the block-op-ack; absent means no ack is sent |
-| `op` | `block.BlockOp` | yes |  |
-
-#### `chat-append-exchange` — client → server
-
-ChatAppendExchangeFrame asks a question in this channel's chat, as a new exchange after the last.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `question` | `[]block.FrontendBlock` | yes | the question, as the ordered blocks the exchange holds verbatim; at least one. A block with no id is given one |
-
-#### `detect-extractions` — client → server
-
-DetectExtractionsFrame asks which blocks a selection could become — the offer list behind the extract menu.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | no | echoed on the detect-extractions-result reply |
-| `sourceKind` | `string` | yes | the kind the selection came from; shapes which offers make sense |
-| `entries` | `[]block.ContentEntry` | yes | the selection, one entry per clipboard-style view |
-
-#### `doc-update` — client → server
-
-DocUpdateFrame carries the markdown-mode buffer's current text to the shadow document.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `markdown` | `string` | yes | the whole buffer, not a diff |
-
-#### `enter-markdown` — client → server
-
-EnterMarkdownFrame switches the document to markdown mode: the server embeds the current block state into markdown and answers with a MarkdownContentFrame carrying the merged text to seed the markdown editor.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | no | echoed on the markdown-content reply |
-
-#### `enter-wysiwyg` — client → server
-
-EnterWysiwygFrame switches the document to WYSIWYG mode, re-parsing the block tree from the markdown the client holds and answering with a WysiwygContentFrame.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `markdown` | `*string` | no | the buffer to re-parse; absent means keep what the shadow holds |
-| `opId` | `string` | no | echoed on the wysiwyg-content reply |
-
-#### `export` — client → server
-
-ExportFrame asks for clean whole-document text in an export format — the clipboard exports, with AI blocks excluded because prior Q&A is conversation, not document content.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | no | echoed on the export-content reply |
-| `format` | `string` | no | markdown (the default), confluence (Confluence Server/Data Center storage format) or confluence-cloud (Confluence Cloud storage format) |
-
-#### `extract` — client → server
-
-ExtractFrame creates a block from selected content — the additive extract/paste mechanic and the in-place transform, told apart by Operation.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | no | echoed on the extract-ack |
-| `blockId` | `string` | yes | the source block: transformed in place, or extracted from — and the anchor the extracted block lands after |
-| `targetKind` | `string` | yes | the block kind to create |
-| `operation` | `block.Action` | no | empty means extract — the additive default |
-| `entries` | `[]block.ContentEntry` | yes | the selection, one entry per clipboard-style view |
-
-#### `feature-control` — client → server
-
-FeatureControlFrame switches one text-service feature on or off, and says what it is to work with.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `feature` | `string` | yes | which producer this is about; a word from the registered feature vocabulary, refused when nothing serves it |
-| `enabled` | `bool` | yes | the state the feature is being put INTO, not a request to flip |
-| `parameters` | `map[string]interface {}` | no | what the feature is to work with; interpreted by that feature alone |
-
-#### `flush` — client → server
-
-FlushFrame asks the shadow document to persist now rather than on its debounce.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-
-#### `focus` — client → server
-
-FocusFrame is the dwell ping: the user is looking at this document, which raises its focus count.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-
-#### `ink-describe` — client → server
-
-InkDescribeFrame asks for this channel's Digital Note to be named now: its name, summary, keywords and categories described again from its pages, whether or not they are of the note as it stands.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | no | echoed on the ink-describe-result reply |
-
-#### `ink-keep-drawing` — client → server
-
-InkKeepDrawingFrame hands over the drawing of one page of this channel's Digital Note, for the next asker of the page to be answered with while the note stands as it did.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `pageId` | `string` | yes | the page drawn, as the notebook's pages list it |
-| `key` | `string` | yes | the key of the ink-page-content the drawing was made from |
-| `drawing` | `string` | yes | the page as an SVG document, whose root element carries data-ink-key, this key, and then data-ink-renderer, the version of the renderer that drew it |
-
-#### `ink-open-on-tablet` — client → server
-
-InkOpenOnTabletFrame asks the tablet this channel's Digital Note came from to open it at a page.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | no | echoed on the ink-open-on-tablet-result reply |
-| `pageId` | `string` | no | the page to open the note at, as the notebook's pages list it; absent, or a page the note does not have, leaves the page to the tablet |
-
-#### `ink-page` — client → server
-
-InkPageFrame asks for one page of this channel's Digital Note as it is drawn now.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | no | echoed on the ink-page-content reply |
-| `pageId` | `string` | yes | the page's id, the id of its block; empty asks of the note alone, which has no page to answer with and is refused, syncing while the note has no published log |
-| `renderer` | `string` | no | the version of the asker's ink renderer; present when the asker takes, in place of the page, a drawing of it that renderer kept |
-
-#### `ink-page-viewed` — client → server
-
-InkPageViewedFrame says the reader has stayed on one page of this channel's Digital Note for a while, in Page view with the window showing.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `pageId` | `string` | yes | the page looked at, as the notebook's pages list it |
-
-#### `ink-transcript-document` — client → server
-
-InkTranscriptDocumentFrame asks for a new document made from the transcript of one page of this channel's Digital Note: an ordinary untitled note holding a copy of the transcript's blocks, linked to nothing.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | no | echoed on the ink-transcript-document-result reply |
-| `pageId` | `string` | yes | the page whose transcript the document is made from |
-
-#### `load` — client → server
-
-LoadFrame asks for the document this channel is bound to, as the editor mounts it.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | no | echoed on the load-content reply |
-
-#### `paste` — client → server
-
-PasteFrame hands a clipboard to the server to make sense of.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | no | echoed on the paste-ack |
-| `kind` | `protocol.PasteKind` | yes | smart \| place \| slice \| native-drop \| native-clipboard. SECURITY: native-drop and native-clipboard make the server read files the NATIVE side caught (the drop bucket) or the OS clipboard names — never paths from the wire, so the wire carries the GESTURE, not a filesystem address. The socket upgrade gates keep these to the app's own page: an origin allow-list refuses a foreign browser page, and a per-run token refuses every other local process. |
-| `entries` | `[]block.ContentEntry` | no | smart: the clipboard's views. place: the views the host is placing. native-drop: absent — the server takes the paths from the native drop bucket the OS-level catch fed (Wails OnFileDrop); the page's own view of a drop is never consulted. native-clipboard: absent — the server reads the clipboard itself |
-| `slice` | `[][]block.ContentEntry` | no | slice only: one view set per copied block, in order |
-| `afterBlockId` | `string` | no | insert after this block; an id the document does not hold appends |
-| `atFront` | `bool` | no | insert at position 0; ignored when afterBlockId is set |
-
-#### `ping` — client → server
-
-PingFrame is a liveness probe, answered with a PongFrame.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-
-#### `retry-block-job` — client → server
-
-RetryBlockJobFrame re-runs the job of one block that failed or was interrupted: a block of a note, an exchange of a chat, a block nested in an answer, or a page of a notebook, whose job is its transcription.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `id` | `string` | yes | the block whose job re-runs |
-
-#### `set-presenting` — client → server
-
-SetPresentingFrame records whether the document is in Presentation Mode on the session's tab, so a reopened tab is handed it back on the load answer.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `presenting` | `bool` | yes | true while the document is presented |
-
-#### `text-replace` — client → server
-
-TextReplaceFrame asks for one anchored run of a block's text to be replaced.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | yes |  |
-| `blockId` | `string` | yes | the block whose text is being written |
-| `locator` | `string` | yes | exactly what the mark carried, unread; an arbitrary per-kind payload only the block's processor interprets |
-| `quote` | `string` | yes | the exact text to replace; the anchor, not a label |
-| `occurrence` | `int` | yes | 0-based index among identical quotes in the same segment |
-| `grain` | `string` | yes | how the occurrence is counted — word: among identical word runs; literal: among non-overlapping left-to-right literal matches. Carried from the anchor unread; a request naming neither word is refused rather than guessed at |
-| `start` | `int` | yes | byte offset hint into the segment's reading as the client last saw it |
-| `end` | `int` | yes | byte offset hint, exclusive |
-| `replacement` | `string` | yes | what to put in the quote's place; an empty string deletes the run |
-
-#### `block-attrs-updated` — server → client
-
-BlockAttrsUpdatedFrame is the render-back for a block whose attrs the server changed — a finished job's result, a status transition.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `id` | `string` | yes |  |
-| `attrs` | `map[string]interface {}` | yes | the full attrs bag, not a patch |
-
-#### `block-op-ack` — server → client
-
-AckFrame is the request-correlated outcome of a block-op or an extract.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | yes |  |
-| `ok` | `bool` | yes |  |
-| `error` | `string` | no | present only when ok is false |
-
-#### `detect-extractions-result` — server → client
-
-DetectExtractionsResultFrame is one offer per kind that would accept the selection.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | yes |  |
-| `offers` | `[]block.SupportedActions` | yes | never null — the menu renders a list, and an empty one means nothing claimed the selection |
-
-#### `error` — server → client
-
-ErrorFrame reports that an operation failed, in words meant for the user.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `message` | `string` | yes |  |
-
-#### `export-content` — server → client
-
-ExportContentFrame carries the exported document.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | yes |  |
-| `format` | `string` | yes | the format that was produced, echoed — it decides the clipboard's mime type |
-| `content` | `string` | yes | the whole exported document |
-
-#### `extract-ack` — server → client
-
-AckFrame is the request-correlated outcome of a block-op or an extract.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | yes |  |
-| `ok` | `bool` | yes |  |
-| `error` | `string` | no | present only when ok is false |
-
-#### `ink-describe-result` — server → client
-
-InkDescribeResultFrame answers an ink-describe: the job submitted, or a note already being named, when Error is absent.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | no |  |
-| `error` | `string` | no | present only when nothing was submitted, in words a person can be shown: no AI is configured, the note has no ink, nothing is open that can draw its pages, or ink is unavailable |
-
-#### `ink-live` — server → client
-
-InkLiveFrame is live records in the order the tablet sent them.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `records` | `[]protocol.InkLiveRecord` | yes | never empty |
-
-#### `ink-live-page` — server → client
-
-InkLivePageFrame is which page of this channel's note the tablet shows as being written, or that none is, and the Live view that mirrors it.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `live` | `bool` | yes | false when no page of this note is live any more |
-| `pageId` | `string` | no | the live page; absent when live is false |
-| `view` | `string` | no | the uuid of the Live view mirroring the tablet; absent when live is false |
-
-#### `ink-log-restarted` — server → client
-
-InkLogRestartedFrame is the note's log in this channel's container started again from an earlier record.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-
-#### `ink-open-on-tablet-result` — server → client
-
-InkOpenOnTabletResultFrame answers an ink-open-on-tablet with what came of it, or why it could not be asked.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | no |  |
-| `outcome` | `string` | no | opened (the tablet shows the note, live) \| no-tablet \| other-tablet (a tablet is connected that the note did not come from) \| refused \| no-answer; absent with error |
-| `reason` | `string` | no | refused only: the tablet's reason, not-foreground (SieveInk is not in front) \| not-offered (the note is not in a folder this Sieve receives) \| another |
-| `error` | `string` | no | present only when nothing was asked: the channel holds no Digital Note from a tablet, or ink is unavailable |
-
-#### `ink-page-content` — server → client
-
-InkPageContentFrame answers an ink-page: the page and the seq of the last record it reflects, or why there is none.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | no |  |
-| `pageId` | `string` | yes | the page asked for, echoed |
-| `seq` | `uint32` | yes | the seq of the last record of the note's log the page reflects; 0 when refused |
-| `key` | `string` | no | names the note's whole log as it stood at seq: two answers share a key exactly when nothing in the note changed between them; absent when refused |
-| `page` | `json.RawMessage` | yes | the page in the export shape, an InkPageExport; null when refused or when the answer is a drawing |
-| `drawing` | `string` | no | the page's kept drawing, an SVG document, in place of the page |
-| `error` | `string` | no | present only when there is no page: the channel holds no Digital Note, the note has no page of that id, or it has no published log yet |
-| `reason` | `string` | no | present with error when the refusal is one a client waits out: syncing (the note has no published log yet; the socket holds the note, and an ink-log-restarted reaches it when its log is published) |
-
-#### `ink-stroke-added` — server → client
-
-InkStrokeAddedFrame is a stroke now present on a page, committed by the record of Seq.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `pageId` | `string` | yes |  |
-| `seq` | `uint32` | yes | the seq of the record that added the stroke |
-| `stroke` | `protocol.InkExportStroke` | yes | the stroke in the export shape a page's strokes take |
-
-#### `ink-stroke-removed` — server → client
-
-InkStrokeRemovedFrame is a stroke gone from a page, removed by the record of Seq.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `pageId` | `string` | yes |  |
-| `seq` | `uint32` | yes | the seq of the record that removed the stroke |
-| `strokeId` | `string` | yes |  |
-
-#### `ink-transcript-document-result` — server → client
-
-InkTranscriptDocumentResultFrame answers an ink-transcript-document with the new document's uuid, or why none was made.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | no |  |
-| `uuid` | `string` | no | the new document; absent with error |
-| `error` | `string` | no | present only when no document was made: the page has no transcript, or ink is unavailable |
-
-#### `insert-block` — server → client
-
-InsertBlockFrame is the render-back for a block the SERVER created: the client places this authoritative node at this index as a tracked transaction, and never computes a position of its own.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `kind` | `string` | yes |  |
-| `id` | `string` | yes |  |
-| `attrs` | `map[string]interface {}` | yes |  |
-| `index` | `int` | yes | document position to insert at |
-| `markdown` | `string` | yes | markdown-mode buffer only; WYSIWYG renders from attrs |
-
-#### `load-content` — server → client
-
-LoadContentFrame answers a load.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `body` | `string` | yes | raw markdown |
-| `mode` | `string` | yes | wysiwyg \| markdown — the mode this document was last in |
-| `uuid` | `string` | yes | empty when nothing was found, which the client treats as an empty document |
-| `kind` | `string` | no | the container's own noun: note \| buffer \| prompt \| chat \| digital-note, or for a node served as its one block that block's kind; absent when nothing was found |
-| `name` | `string` | no | what the container is called; absent when it has no name |
-| `scroll` | `int` | yes | the tab's saved scroll position, in its surface's own pixels; 0 is where the surface opens a container never seen (a document's top, a chat's newest message) |
-| `version` | `int` | yes | the version of the content served here; 0 when the container keeps no version history |
-| `presenting` | `bool` | no | the tab was last left in Presentation Mode; absent when it was not |
-| `blocks` | `[]block.FrontendBlock` | no | WYSIWYG only: the block list, already through the shadow so ids are stable |
-| `meta` | `map[string]string` | no | the container's whole .meta, the store's own keys (uuid, version, modified, type) included, as strings; absent when nothing stored was found |
-| `abilities` | `map[string]bool` | no | what can be done with this container, by ability word: find \| replace \| spell-check \| transcribe \| describe; an absent word is false |
-| `opId` | `string` | no |  |
-
-#### `markdown-content` — server → client
-
-MarkdownContentFrame is the merged markdown that seeds the markdown editor after a mode switch.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `uuid` | `string` | yes |  |
-| `markdown` | `string` | yes | blocks embedded back into markdown — the whole document |
-| `opId` | `string` | no |  |
-
-#### `order-changed` — server → client
-
-OrderChangedFrame is the render-back for a reorder.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `order` | `[]string` | yes | the container's complete child id order, first position to last |
-
-#### `paste-ack` — server → client
-
-PasteAckFrame answers a paste with what the server made of the clipboard.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | yes |  |
-| `outcome` | `block.PasteOutcome` | yes |  |
-| `kind` | `string` | no |  |
-| `id` | `string` | no |  |
-| `rawYaml` | `string` | no |  |
-| `html` | `string` | no |  |
-| `error` | `string` | no | why the paste failed; the outcome is then none, so the client still replays locally |
-
-#### `pong` — server → client
-
-PongFrame answers a PingFrame.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-
-#### `remove-block` — server → client
-
-RemoveBlockFrame is the render-back for a block that left the container: the client retires it by id rather than reloading the document.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `id` | `string` | yes | the block that left the container |
-
-#### `replace-block` — server → client
-
-ReplaceBlockFrame is the render-back for a block the SERVER rewrote in place: an in-place transform, or a text edit the client asked for and Go executed.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `oldId` | `string` | yes | the block being replaced; the client matches on it rather than reloading |
-| `newKind` | `string` | yes |  |
-| `newId` | `string` | yes | equal to oldId when the block kept its identity; a transform to another kind mints a fresh one |
-| `attrs` | `map[string]interface {}` | yes | the new block's full attrs bag |
-| `newYaml` | `string` | yes | markdown-mode buffer only |
-
-#### `text-marks` — server → client
-
-TextMarksFrame is the server-initiated render-back carrying ONE feature's marks for a container.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `feature` | `string` | yes | which producer these are from; the client keys and draws marks per feature |
-| `complete` | `bool` | yes | true: this is the feature's whole result for the container, in reading order, and replaces everything held for the feature. false: it replaces what is held for the blocks it names and nothing else |
-| `count` | `int` | yes | how many marks the frame holds across its blocks |
-| `blocks` | `[]protocol.BlockMarksWire` | yes | never null; one entry per block, each the block's whole mark set |
-
-#### `text-replace-ack` — server → client
-
-TextReplaceAckFrame is the correlated outcome of a text-replace.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `opId` | `string` | yes |  |
-| `outcome` | `string` | yes | ok — applied; stale — the anchor no longer resolves and nothing changed; error — the request named nothing that could be written to |
-| `error` | `string` | no | present only when outcome is error |
-
-#### `wysiwyg-content` — server → client
-
-WysiwygContentFrame is the re-parsed block list the WYSIWYG editor mounts after a mode switch.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `uuid` | `string` | yes |  |
-| `blocks` | `[]block.FrontendBlock` | yes |  |
-| `opId` | `string` | no |  |
 
 ### `workspace` channel
 
@@ -829,6 +240,15 @@ DraftPastedFrame answers a draft-paste.
 | `correlationId` | `string` | yes |  |
 | `blocks` | `[]block.FrontendBlock` | yes | never null; in paste order, each a whole block of a kind a draft takes |
 
+#### `error` — server → client
+
+ErrorFrame reports that an operation failed, in words meant for the user.
+
+| Field | Go type | Required | Description |
+|---|---|---|---|
+| `type` | `string` | yes |  |
+| `message` | `string` | yes |  |
+
 #### `ink-draw-page` — server → client
 
 InkDrawPageFrame asks one workspace client to draw a page of a Digital Note as a PNG, and is answered by an ink-page-drawn carrying the same correlation id.
@@ -913,60 +333,10 @@ inventory below instead.
 
 | Operation | Response | Purpose |
 |---|---|---|
-| `GET /api/document/load` | json | DocumentLoadRequest reads a channel-less pseudo-document's content. |
-| `POST /api/document/save` | json | DocumentSaveRequest writes a document's buffer to disk. |
 | `DELETE /api/document/{uuid}/asset/{key}` | none | AssetDeleteRequest deletes one asset of a document, irreversibly: {uuid} is the document and {key} the asset's key, path-escaped. |
 | `POST /api/folder` | fragment | FolderCreateRequest makes a new folder. |
 | `PATCH /api/folder/{id}` | fragment | FolderPatchRequest changes a folder's properties. |
 | `PATCH /api/note/{id}` | fragment | NotePatchRequest changes a note's properties. |
-
-### `GET /api/document/load`
-
-**Request** — `protocol.DocumentLoadRequest`
-
-DocumentLoadRequest reads a channel-less pseudo-document's content.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `uuid` | `string` | yes | the prompt pseudo-document id (prompt:{name}); a query parameter, not a body field |
-
-**Response** — `protocol.DocumentContent`
-
-DocumentContent is a container as the editor mounts it: for a document the buffer, the mode it was last in, and — in WYSIWYG — the block list it renders from; for any other container its blocks and its name; for every container stored, its .meta.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `body` | `string` | yes | raw markdown |
-| `mode` | `string` | yes | wysiwyg \| markdown — the mode this document was last in |
-| `uuid` | `string` | yes | empty when nothing was found, which the client treats as an empty document |
-| `kind` | `string` | no | the container's own noun: note \| buffer \| prompt \| chat \| digital-note, or for a node served as its one block that block's kind; absent when nothing was found |
-| `name` | `string` | no | what the container is called; absent when it has no name |
-| `scroll` | `int` | yes | the tab's saved scroll position, in its surface's own pixels; 0 is where the surface opens a container never seen (a document's top, a chat's newest message) |
-| `version` | `int` | yes | the version of the content served here; 0 when the container keeps no version history |
-| `presenting` | `bool` | no | the tab was last left in Presentation Mode; absent when it was not |
-| `blocks` | `[]block.FrontendBlock` | no | WYSIWYG only: the block list, already through the shadow so ids are stable |
-| `meta` | `map[string]string` | no | the container's whole .meta, the store's own keys (uuid, version, modified, type) included, as strings; absent when nothing stored was found |
-| `abilities` | `map[string]bool` | no | what can be done with this container, by ability word: find \| replace \| spell-check \| transcribe \| describe; an absent word is false |
-
-### `POST /api/document/save`
-
-**Request** — `protocol.DocumentSaveRequest`
-
-DocumentSaveRequest writes a document's buffer to disk.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `uuid` | `string` | yes | the prompt pseudo-document id (prompt:{name}); a query parameter, not a body field |
-| `body` | `string` | yes | the whole buffer |
-| `mode` | `string` | no | records which mode saved it; empty leaves the recorded mode alone |
-
-**Response** — `protocol.DocumentSaveResponse`
-
-DocumentSaveResponse reports the version the save produced.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `version` | `int` | yes | the saved document's new version number; 0 for a container that keeps no version history |
 
 ### `DELETE /api/document/{uuid}/asset/{key}`
 
@@ -1030,36 +400,6 @@ NotePatchRequest changes a note's properties.
 Types a frame or an endpoint carries inside its envelope. Each is described on
 its own declaration, in the package that owns it.
 
-### `block.Action`
-
-Action is an operation a processor can perform on a set of ContentEntry views.
-
-### `block.Anchor`
-
-Anchor names where a created block lands: by the id of the block it follows, never by a position.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `afterBlockId` | `string` | no | insert after this block; an id the document does not hold appends |
-| `atFront` | `bool` | no | insert at position 0; ignored when afterBlockId is set |
-
-### `block.BlockOp`
-
-BlockOp is a granular mutation of the BlockDoc tree, carried over the wire (Stage C, spec §4).
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `type` | `string` | yes |  |
-| `blockId` | `string` | yes |  |
-| `kind` | `string` | no |  |
-| `attrs` | `map[string]interface {}` | no |  |
-| `aliases` | `[]string` | no |  |
-| `index` | `int` | yes |  |
-| `afterBlockId` | `string` | no | insert after this block; an id the document does not hold appends |
-| `atFront` | `bool` | no | insert at position 0; ignored when afterBlockId is set |
-| `parentId` | `string` | no |  |
-| `order` | `[]string` | no | set-order only: the complete top-level block id order to install |
-
 ### `block.ContentEntry`
 
 ContentEntry is one item from the browser clipboard DataTransfer.
@@ -1080,31 +420,6 @@ FrontendBlock is the wire shape the WYSIWYG editor renders from (Stage D.2).
 | `kind` | `string` | yes |  |
 | `attrs` | `map[string]interface {}` | no |  |
 | `aliases` | `[]string` | no |  |
-
-### `block.PasteOutcome`
-
-PasteOutcome discriminates what a paste round-trip actually did.
-
-### `block.PasteResult`
-
-PasteResult is what one paste did — a discriminated union, not a bag of optional flags.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `outcome` | `block.PasteOutcome` | yes |  |
-| `kind` | `string` | no |  |
-| `id` | `string` | no |  |
-| `rawYaml` | `string` | no |  |
-| `html` | `string` | no |  |
-
-### `block.SupportedActions`
-
-SupportedActions is one processor's offer for a set of entries: its Kind plus the operations it supports.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `kind` | `string` | yes |  |
-| `actions` | `[]block.Action` | yes |  |
 
 ### `domain.Attachment`
 
@@ -1155,15 +470,6 @@ SearchField is one face of a thing that a search's terms are matched against.
 ### `domain.SearchFields`
 
 SearchFields is a set of SearchField.
-
-### `protocol.BlockMarksWire`
-
-BlockMarksWire is one block's whole mark set for one feature.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `blockId` | `string` | yes | the block whose text the marks are in: a top-level block or a child of one |
-| `marks` | `[]protocol.TextMarkWire` | yes | never null; an empty array clears this feature's marks on this block |
 
 ### `protocol.CommandArgs`
 
@@ -1250,23 +556,6 @@ InkExportTemplate is a page template: its id and its parameters by name.
 | `id` | `string` | yes |  |
 | `params` | `map[string]float64` | yes |  |
 
-### `protocol.InkLiveRecord`
-
-InkLiveRecord is one record about the stroke under the pen on the live page, or about the window a whiteboard is viewed through, in page units.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `record` | `string` | yes | begin \| point \| end \| remove \| view |
-| `stroke` | `uint32` | yes | numbers the stroke within one connection to the tablet, not its id; 0 on a view |
-| `tool` | `string` | no | begin only: pen \| pencil |
-| `widthClass` | `uint8` | no | begin only: 1, 2 or 3 |
-| `x` | `float64` | yes | page units: a begin's origin, a point's place, a view's left edge; 0 otherwise |
-| `y` | `float64` | yes | page units: a begin's origin, a point's place, a view's top edge; 0 otherwise |
-| `pressure` | `float64` | yes | point only: 0 to 1 |
-| `tMillis` | `uint32` | yes | point only: milliseconds since its stroke's begin |
-| `tiltX` | `int8` | yes | point only: degrees |
-| `tiltY` | `int8` | yes | point only: degrees |
-
 ### `protocol.InkPageExport`
 
 InkPageExport is one page of a Digital Note as the ink renderer takes it: the note's header, the page itself, and the page's strokes in the order they were added.
@@ -1285,25 +574,6 @@ JobsSnapshot is every job the UI can see, in insertion order.
 |---|---|---|---|
 | `active` | `[]domain.JobInfo` | yes | jobs a worker is running now; never null |
 | `queued` | `[]domain.JobInfo` | yes | jobs waiting for a worker; never null |
-
-### `protocol.PasteKind`
-
-PasteKind discriminates what a paste is asking for.
-
-### `protocol.TextMarkWire`
-
-TextMarkWire is one marked run of text inside a block, as it travels on the wire.
-
-| Field | Go type | Required | Description |
-|---|---|---|---|
-| `locator` | `string` | yes | everything the block's processor needs to place a write back into the text this was read from; an arbitrary per-kind payload, opaque everywhere else — carry it back unread |
-| `quote` | `string` | yes | the exact text marked; the anchor, not a label |
-| `occurrence` | `int` | yes | 0-based index among identical quotes in the same segment |
-| `grain` | `string` | yes | how the occurrence is counted — word: among identical word runs; literal: among non-overlapping left-to-right literal matches. Declared, never inferred, and a mark carrying neither word resolves nowhere |
-| `start` | `int` | yes | byte offset hint into the segment's reading as the server made it |
-| `end` | `int` | yes | byte offset hint, exclusive |
-| `class` | `string` | yes | the kind of language the segment holds — prose, code, label, caption, key |
-| `suggestions` | `[]string` | yes | never null — replacements offered for the quote, best first |
 
 ### `protocol.Topic`
 
@@ -1348,8 +618,6 @@ or another protocol's own transport.
 | `DELETE` | `/api/note/{id}` | — |
 | `DELETE` | `/mcp` | — |
 | `GET` | `/` | — |
-| `GET` | `/api/document/load` | typed (json) |
-| `GET` | `/api/ws/document/{uuid}` | WebSocket channel |
 | `GET` | `/api/ws/workspace` | WebSocket channel |
 | `GET` | `/mcp` | — |
 | `GET` | `/ui/assets/{uuid}/{filename}` | — |
@@ -1380,7 +648,6 @@ or another protocol's own transport.
 | `GET` | `/ui/views/tabs` | — |
 | `PATCH` | `/api/folder/{id}` | typed (fragment) |
 | `PATCH` | `/api/note/{id}` | typed (fragment) |
-| `POST` | `/api/document/save` | typed (json) |
 | `POST` | `/api/folder` | typed (fragment) |
 | `POST` | `/api/ink/enabled` | — |
 | `POST` | `/api/ink/key` | — |

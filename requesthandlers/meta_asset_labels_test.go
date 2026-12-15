@@ -291,7 +291,7 @@ func TestDeleteAsset_refusesHeldRemovesUnused(t *testing.T) {
 	}
 	removeBlock := func(id string) func(t *testing.T) {
 		return func(t *testing.T) {
-			if err := es.HandleBlockOp(uuid, block.BlockOp{Type: "delete-block", BlockID: id}); err != nil {
+			if _, err := es.ApplyOp(uuid, block.BlockOp{Type: "delete-block", BlockID: id}); err != nil {
 				t.Fatalf("delete block: %v", err)
 			}
 		}

@@ -27,7 +27,7 @@ const (
 // time from it.
 var waitAllowances = []waitAllowance{
 	{"requesthandlers/item_crud_test.go", "TestTabStrip_ATabIsStampedViewedWhenItBecomesActive", socketsReason},
-	{"requesthandlers/ws_takeover_test.go", "awaitReading", "waits for the server to finish connecting a real socket"},
+	{"requesthandlers/testhelpers_test.go", "awaitReading", "waits for the server to finish connecting a real socket"},
 	{"requesthandlers/ws_workspace_test.go", "waitFor", socketsReason},
 	{"sieve/editor/inspection_engine_test.go", "TestInspectionEngine_ADisableDuringADrainStillEndsCleared", "the disable waits on a mutex held across the parked push"},
 	{"sieve/ink/helpers_test.go", "inkRig.stop", bubbledCallerReason},

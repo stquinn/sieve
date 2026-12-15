@@ -1,7 +1,6 @@
 // @ts-check
 // workspace-service.js — WorkspaceService: the WIRE OWNER for the workspace
-// channel (`GET /api/ws/workspace`), sibling of container-transport.js's per-uuid
-// document channels.
+// channel (`GET /api/ws/workspace`).
 //
 // THE INVARIANT: ONE socket, MANY tenants. A server-initiated broadcast reaches
 // every socket, so a second socket on this key double-fires every invalidation.
@@ -134,7 +133,6 @@ export class WorkspaceService {
         onMessage: (msg) => this.#route(msg),
         onOpen: () => this.#announceConnect(),
       },
-      () => {},
     )
   }
 

@@ -9,16 +9,28 @@ import { Create as $Create } from "@wailsio/runtime";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as main$0 from "../../../../../sieve/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as editor$0 from "../../../../../sieve/sieve/editor/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as notebook$0 from "../../../../../sieve/sieve/notebook/models.js";
 
 function configure() {
     Object.freeze(Object.assign($Create.Events, {
         "app:files-dropped": $$createType0,
-        "menu:command": $$createType1,
+        "editor:block-changed": $$createType1,
+        "editor:marks": $$createType2,
+        "menu:command": $$createType3,
+        "notebook:ink": $$createType4,
     }));
 }
 
 // Private type creation functions
 const $$createType0 = main$0.FileDrop.createFrom;
-const $$createType1 = main$0.MenuCommand.createFrom;
+const $$createType1 = editor$0.BlockChanged.createFrom;
+const $$createType2 = editor$0.Marks.createFrom;
+const $$createType3 = main$0.MenuCommand.createFrom;
+const $$createType4 = notebook$0.InkEvent.createFrom;
 
 configure();

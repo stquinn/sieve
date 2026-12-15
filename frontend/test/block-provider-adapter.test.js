@@ -1,18 +1,18 @@
 // @ts-check
 // block-provider-adapter.test.js — the WRITE half of the wall (issue #96 P4a).
 //
-// The adapter is held against a STUB DocumentService rather than a socket, because
-// what is under test is the wall: facade verb in, the container's own uuid and the
-// service's verb out, and nothing written to the model on the way past. The frames
-// those calls produce are pinned separately, by the service rig — here the service
-// is the boundary.
+// The adapter is held against a STUB DocumentService, because what is under test
+// is the wall: facade verb in, the container's own uuid and the service's verb
+// out, and nothing written to the model on the way past. The bound calls those
+// verbs make, and the fold of what they changed, are pinned in
+// document-wire.test.js — here the service is the boundary.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ContainerModel } from '../src/static/container/container-model.js'
 import { BlockProviderAdapter } from '../src/static/container/block-provider-adapter.js'
 import { ProviderAdapter } from '../src/static/container/provider-adapter.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
-import { stubDocumentService as stubDocuments } from './helpers/service-rig.js'
+import { stubDocumentService as stubDocuments, change } from './helpers/service-rig.js'
 
 const UUID = 'doc-1'
 
@@ -142,10 +142,10 @@ describe('BlockProviderAdapter', () => {
       warn.mockRestore()
     })
 
-    it('leaves the block in the model — it goes when Go echoes remove-block', () => {
+    it('leaves the block in the model — it goes when Go\'s removal is folded', () => {
       provider.requestRemoveBlock('c1')
       expect(model.getOrder()).toEqual(['p1', 'c1', 'p2'])
-      model.applyFrame({ type: 'remove-block', id: 'c1' })
+      model.applyChange(change.removed('c1'))
       expect(model.getOrder()).toEqual(['p1', 'p2'])
     })
   })
@@ -179,10 +179,10 @@ describe('BlockProviderAdapter', () => {
       warn.mockRestore()
     })
 
-    it('leaves the model alone — the order changes when Go echoes order-changed', () => {
+    it('leaves the model alone — the order changes when Go\'s order is folded', () => {
       provider.requestSetOrder(['p2', 'p1', 'c1'])
       expect(model.getOrder()).toEqual(['p1', 'c1', 'p2'])
-      model.applyFrame({ type: 'order-changed', order: ['p2', 'p1', 'c1'] })
+      model.applyChange(change.order(['p2', 'p1', 'c1']))
       expect(model.getOrder()).toEqual(['p2', 'p1', 'c1'])
     })
   })
@@ -354,8 +354,8 @@ describe('BlockProviderAdapter', () => {
   it('swallows a declined verb rather than rejecting into the gesture', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const declining = new BlockProviderAdapter(seeded(), stubDocuments({
-      createBlock: () => Promise.resolve({ ok: false, error: 'no' }),
-      setBlockOrder: () => Promise.reject(new Error('socket gone')),
+      createBlock: () => Promise.reject(new Error('refused')),
+      setBlockOrder: () => Promise.reject(new Error('refused')),
     }))
     expect(() => declining.requestAddBlock('code', {}, null)).not.toThrow()
     expect(() => declining.requestSetOrder(['p2', 'p1', 'c1'])).not.toThrow()
@@ -378,21 +378,27 @@ describe('BlockProviderAdapter', () => {
   // ── Queries ────────────────────────────────────────────────────────────────
 
   describe('paste', () => {
-    it('carries the anchor id, leaving the position to Go', async () => {
-      await provider.paste({ kind: 'smart', entries: [{ mimeType: 'text/plain', content: 'hi' }] }, 'c1')
-      expect(documents.paste).toHaveBeenCalledWith(UUID, {
-        kind: 'smart', entries: [{ mimeType: 'text/plain', content: 'hi' }], slice: [], anchor: { afterBlockId: 'c1' },
-      })
+    const TEXT = [{ mimeType: 'text/plain', content: 'hi' }]
+    const SLICE = [[{ mimeType: 'sieve/prose', content: 'a' }]]
+    const DROPPED = [{ mimeType: 'text/uri-list', content: 'file:///x' }]
+
+    // The payload's kind says which call carries it: the clipboard Sieve could not
+    // read goes as nothing, for Go to read the OS clipboard itself.
+    it.each([
+      ['smart', { kind: 'smart', entries: TEXT }, 'c1', 'paste', [UUID, { afterBlockId: 'c1' }, TEXT]],
+      ['an unnamed kind, as smart', { entries: TEXT }, 'c1', 'paste', [UUID, { afterBlockId: 'c1' }, TEXT]],
+      ['native-drop', { kind: 'native-drop', entries: DROPPED }, null, 'paste', [UUID, { atFront: true }, DROPPED]],
+      ['native-clipboard', { kind: 'native-clipboard' }, 'p2', 'paste', [UUID, { afterBlockId: 'p2' }, []]],
+      ['place', { kind: 'place', entries: TEXT }, 'c1', 'place', [UUID, { afterBlockId: 'c1' }, TEXT]],
+      ['slice', { kind: 'slice', slice: SLICE }, 'c1', 'pasteSlice', [UUID, { afterBlockId: 'c1' }, SLICE]],
+    ])('carries %s on its own call, the anchor naming the block it follows', async (_, payload, after, verb, args) => {
+      await provider.paste(/** @type {any} */ (payload), after)
+      expect(documents[verb].mock.calls).toEqual([args])
+      for (const other of ['paste', 'place', 'pasteSlice']) if (other !== verb) expect(documents[other]).not.toHaveBeenCalled()
     })
 
-    it('is ONE query — the four gestures differ only in the payload\'s kind', async () => {
-      await provider.paste({ kind: 'slice', slice: [[{ mimeType: 'sieve/prose', content: 'a' }]] }, null)
-      await provider.paste({ kind: 'native-drop', entries: [{ mimeType: 'text/uri-list', content: 'file:///x' }] }, null)
-      await provider.paste({ kind: 'native-clipboard' }, null)
-      expect(documents.paste.mock.calls.map((c) => c[1].kind))
-        .toEqual(['slice', 'native-drop', 'native-clipboard'])
-      // The kind Sieve cannot read carries nothing, and the emptiness IS the payload.
-      expect(documents.paste.mock.calls[2][1].entries).toEqual([])
+    it('answers a slice it pasted as a block made', async () => {
+      expect(await provider.paste({ kind: 'slice', slice: SLICE }, null)).toEqual({ outcome: 'block' })
     })
 
     it.each([
@@ -407,10 +413,10 @@ describe('BlockProviderAdapter', () => {
       expect(await p.paste({ entries: [] }, null)).toEqual(want)
     })
 
-    it('degrades a timeout to none, so the caller still replays the clipboard', async () => {
+    it('degrades a failure to none, so the caller still replays the clipboard', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const p = new BlockProviderAdapter(seeded(), stubDocuments({
-        paste: () => Promise.reject(new Error('ws timeout: paste smart')),
+        paste: () => Promise.reject(new Error('refused')),
       }))
       expect(await p.paste({ entries: [] }, null)).toEqual({ outcome: 'none' })
       warn.mockRestore()
@@ -434,7 +440,7 @@ describe('BlockProviderAdapter', () => {
     it('degrades a failure to an empty offer list', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const p = new BlockProviderAdapter(seeded(), stubDocuments({
-        detectExtractions: () => Promise.reject(new Error('ws timeout')),
+        detectExtractions: () => Promise.reject(new Error('refused')),
       }))
       expect(await p.detectExtractions('prose', [])).toEqual([])
       warn.mockRestore()

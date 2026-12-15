@@ -10,15 +10,15 @@ import (
 
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
-	"sieve/sieve/domain"
 )
 
-// Export takes the CALLER's BlockFilter (a closure): the exclusion policy
-// belongs to the call site (the export handler drops ai-blocks; another caller may
-// not), NOT to EditorService — which only resolves the shadow and delegates. A nil
-// filter exports everything; an unopened document is an error.
-func TestEditorService_Export_CallerOwnsFilter(t *testing.T) {
+// ExportAs renders the open document in the format named, "" being markdown,
+// with every block but an ai-block: a question and its answer are conversation,
+// not the document. An unknown format, and a document that is not open, are
+// refused.
+func TestEditorService_ExportAs_LeavesOutAIBlocks(t *testing.T) {
 	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{}, reg))
 	ds, st := newTestDocumentService(t, reg)
 	es := newTestEditor(t, reg, ds, st, 0)
 
@@ -30,31 +30,36 @@ func TestEditorService_Export_CallerOwnsFilter(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	defer es.Close(uuid)
-
-	// Caller's closure drops code blocks.
-	noCode, err := es.Export(uuid, func(b domain.SieveBlock) bool { return b.Kind != "code" }, block.MarkdownGenerator{})
-	if err != nil {
-		t.Fatalf("Export(filter): %v", err)
-	}
-	if strings.Contains(noCode, "x := 1") {
-		t.Errorf("filter must drop code blocks, got %q", noCode)
-	}
-	if !strings.Contains(noCode, "prose stays") {
-		t.Errorf("filter must keep prose, got %q", noCode)
+	if _, err := es.ApplyOp(uuid, block.BlockOp{Type: "create-block", Kind: block.KindAIBlock, BlockID: fixtureID("ai-1"),
+		Attrs: map[string]interface{}{"status": block.BlockStatusComplete,
+			block.QuestionAttr: []interface{}{map[string]interface{}{"kind": block.KindProse, "attrs": map[string]interface{}{"content": "What is asked?"}}},
+			block.AnswerAttr:   []interface{}{map[string]interface{}{"kind": block.KindProse, "attrs": map[string]interface{}{"content": "What is answered."}}},
+		}}); err != nil {
+		t.Fatalf("create the ai-block: %v", err)
 	}
 
-	// Nil filter exports everything.
-	all, err := es.Export(uuid, nil, block.MarkdownGenerator{})
-	if err != nil {
-		t.Fatalf("Export(nil): %v", err)
-	}
-	if !strings.Contains(all, "x := 1") || !strings.Contains(all, "prose stays") {
-		t.Errorf("nil filter must export every block, got %q", all)
+	for _, format := range []string{"", block.ExportFormatMarkdown, block.ExportFormatConfluence} {
+		got, err := es.ExportAs(uuid, format)
+		if err != nil {
+			t.Fatalf("ExportAs(%q): %v", format, err)
+		}
+		for _, want := range []string{"prose stays", "x := 1"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("ExportAs(%q) lacks %q:\n%s", format, want, got)
+			}
+		}
+		for _, absent := range []string{"What is asked?", "What is answered."} {
+			if strings.Contains(got, absent) {
+				t.Errorf("ExportAs(%q) carries the ai-block's %q:\n%s", format, absent, got)
+			}
+		}
 	}
 
-	// Unopened document is an error.
-	if _, err := es.Export("no-such-doc", nil, block.MarkdownGenerator{}); err == nil {
-		t.Error("Export must error for a document that is not open")
+	if _, err := es.ExportAs(uuid, "no-such-format"); err == nil {
+		t.Error("an unknown format was exported")
+	}
+	if _, err := es.ExportAs("no-such-doc", ""); err == nil {
+		t.Error("a document that is not open was exported")
 	}
 }
 
@@ -78,17 +83,17 @@ func TestEditorService_Export_ImagesLeaveAsAddresses(t *testing.T) {
 	defer es.Close(uuid)
 
 	for _, tc := range []struct {
-		name      string
-		generator block.ExportGenerator
-		want      []string
+		name   string
+		format string
+		want   []string
 	}{
-		{"markdown", block.MarkdownGenerator{}, []string{
+		{"markdown", block.ExportFormatMarkdown, []string{
 			"see ![](sieve://" + uuid + "/inline.png)", "![A chart](sieve://" + uuid + "/chart.png)"}},
-		{"confluence", block.NewConfluenceGenerator(), []string{"<p>see [image: inline.png]</p>", "<p>[image: A chart]</p>"}},
-		{"confluence cloud", block.NewConfluenceCloudGenerator(), []string{"<p>see [image: inline.png]</p>", "<p>[image: A chart]</p>"}},
+		{"confluence", block.ExportFormatConfluence, []string{"<p>see [image: inline.png]</p>", "<p>[image: A chart]</p>"}},
+		{"confluence cloud", block.ExportFormatConfluenceCloud, []string{"<p>see [image: inline.png]</p>", "<p>[image: A chart]</p>"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := es.Export(uuid, nil, tc.generator)
+			got, err := es.ExportAs(uuid, tc.format)
 			if err != nil {
 				t.Fatalf("Export: %v", err)
 			}
@@ -163,13 +168,13 @@ func TestEditorService_Export_ConfluenceUATCorpus(t *testing.T) {
 	}
 
 	for _, edition := range []struct {
-		generator *block.ConfluenceGenerator
-		golden    string
+		format string
+		golden string
 	}{
-		{block.NewConfluenceGenerator(), "../block/testdata/confluence-uat.storage"},
-		{block.NewConfluenceCloudGenerator(), "../block/testdata/confluence-uat.cloud.storage"},
+		{block.ExportFormatConfluence, "../block/testdata/confluence-uat.storage"},
+		{block.ExportFormatConfluenceCloud, "../block/testdata/confluence-uat.cloud.storage"},
 	} {
-		got, err := es.Export(doc.UUID(), nil, edition.generator)
+		got, err := es.ExportAs(doc.UUID(), edition.format)
 		if err != nil {
 			t.Fatalf("Export: %v", err)
 		}

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
@@ -75,10 +74,9 @@ func blockIDOfKind(t *testing.T, es *EditorService, uuid, kind string) string {
 
 // The converged update-block op runs the FULL uniform pipeline for a structured
 // block: MERGE the partial patch (keep existing keys, not replace), run
-// processor.OnChange, and notify the client with the merged result — the behaviour
-// the retired block-update message had, now reached through the single block-op path.
+// processor.OnChange, and return the merged result as the change it made.
 // A map-valued attr (a reference's cache) merges like any other.
-func TestHandleBlockOp_structuredUpdateMergesRunsOnChangeAndNotifies(t *testing.T) {
+func TestHandleBlockOp_structuredUpdateMergesRunsOnChangeAndReturnsIt(t *testing.T) {
 	reg := newTestRegistry()
 	synctest.Test(t, func(t *testing.T) {
 		reg.Register(&onChangeProbeProcessor{
@@ -87,18 +85,6 @@ func TestHandleBlockOp_structuredUpdateMergesRunsOnChangeAndNotifies(t *testing.
 
 		ds, st := newTestDocumentService(t, reg)
 		es := newTestEditor(t, reg, ds, st, 0)
-
-		var notified map[string]interface{}
-		notifyCalled := make(chan struct{}, 1)
-		es.SetLifecycleListener(&mockLifecycleListener{
-			onUpdated: func(_, _ string, attrs map[string]interface{}) {
-				notified = attrs
-				select {
-				case notifyCalled <- struct{}{}:
-				default:
-				}
-			},
-		})
 
 		doc := newBuffer(t, ds)
 		doc.SetBody([]byte("```probe\nid: pb-1\nkeep: original\nstatus: COMPLETE\n```"))
@@ -111,18 +97,17 @@ func TestHandleBlockOp_structuredUpdateMergesRunsOnChangeAndNotifies(t *testing.
 		probeID := blockIDOfKind(t, es, uuid, "probe")
 
 		// Partial patch — only `add` and `face`. `keep` must survive (merge, not replace).
-		if err := es.HandleBlockOp(uuid, block.BlockOp{
+		changes, err := es.ApplyOp(uuid, block.BlockOp{
 			Type: "update-block", BlockID: probeID, Kind: "probe",
 			Attrs: map[string]interface{}{"add": "new", "face": map[string]interface{}{"summary": "x"}},
-		}); err != nil {
+		})
+		if err != nil {
 			t.Fatalf("HandleBlockOp update: %v", err)
 		}
-
-		select {
-		case <-notifyCalled:
-		case <-time.After(2 * time.Second):
-			t.Fatal("update-block did not notify the client")
+		if len(changes) != 1 || changes[0].Kind != ChangeUpdated || changes[0].Block.ID != probeID {
+			t.Fatalf("update-block returned %+v, want the probe updated", changes)
 		}
+		notified := changes[0].Block.Attrs
 
 		blk := frontendBlockByID(t, es, uuid, probeID)
 		if got, _ := blk.Attrs["keep"].(string); got != "original" {
@@ -138,14 +123,14 @@ func TestHandleBlockOp_structuredUpdateMergesRunsOnChangeAndNotifies(t *testing.
 			t.Errorf("processor.OnChange did not run: onChangeRan=%q", got)
 		}
 		if notified["add"] != "new" || notified["onChangeRan"] != "yes" {
-			t.Errorf("notify did not carry merged+OnChanged attrs: %v", notified)
+			t.Errorf("the change did not carry merged+OnChanged attrs: %v", notified)
 		}
 	})
 }
 
-// An update naming a child runs the same pipeline on the child, and is told to
-// the client as the top-level block holding it, whole, as every change to a child
-// is told: the client holds blocks by their top-level id.
+// An update naming a child runs the same pipeline on the child, and is returned
+// as the top-level block holding it, whole, as every change to a child is: the
+// client holds blocks by their top-level id.
 func TestHandleBlockOp_childUpdateIsToldAsItsHolder(t *testing.T) {
 	reg := newTestRegistry()
 	reg.Register(&onChangeProbeProcessor{
@@ -163,21 +148,17 @@ func TestHandleBlockOp_childUpdateIsToldAsItsHolder(t *testing.T) {
 		t.Fatalf("CreateBlock: %v", err)
 	}
 
-	var told []string
-	var toldAttrs map[string]interface{}
-	es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, attrs map[string]interface{}) {
-		told, toldAttrs = append(told, id), attrs
-	}})
-	if err := es.HandleBlockOp(uuid, block.BlockOp{
+	changes, err := es.ApplyOp(uuid, block.BlockOp{
 		Type: "update-block", BlockID: child.ID, Kind: "probe", Attrs: map[string]interface{}{"add": "new"},
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("HandleBlockOp update: %v", err)
 	}
 
-	if len(told) != 1 || told[0] != hostID {
-		t.Fatalf("told %v, want the holder %s once", told, hostID)
+	if len(changes) != 1 || changes[0].Block.ID != hostID {
+		t.Fatalf("returned %+v, want the holder %s once", changes, hostID)
 	}
-	held := (domain.SieveBlock{Attrs: toldAttrs}).Elements(block.AnswerAttr)
+	held := (domain.SieveBlock{Attrs: changes[0].Block.Attrs}).Elements(block.AnswerAttr)
 	if len(held) != 1 || held[0].ID != child.ID || held[0].Attrs["keep"] != "original" ||
 		held[0].Attrs["add"] != "new" || held[0].Attrs["onChangeRan"] != "yes" {
 		t.Errorf("the holder was told holding %+v, want the child merged and reacted", held)
@@ -202,7 +183,7 @@ func TestHandleBlockOp_proseUpdateUsesAttrsContentAndKeepsAliases(t *testing.T) 
 	}
 
 	// Seed a prose block with its body in attrs.content and an alias.
-	if err := es.HandleBlockOp(uuid, block.BlockOp{
+	if _, err := es.ApplyOp(uuid, block.BlockOp{
 		Type: "create-block", Kind: "prose", BlockID: fixtureID("pr-1"),
 		Attrs: map[string]interface{}{"content": "hello"}, Aliases: []string{"old-alias"}, Index: 0,
 	}); err != nil {
@@ -210,7 +191,7 @@ func TestHandleBlockOp_proseUpdateUsesAttrsContentAndKeepsAliases(t *testing.T) 
 	}
 
 	// Update with NO aliases: content updates via attrs.content, alias preserved.
-	if err := es.HandleBlockOp(uuid, block.BlockOp{
+	if _, err := es.ApplyOp(uuid, block.BlockOp{
 		Type: "update-block", Kind: "prose", BlockID: fixtureID("pr-1"),
 		Attrs: map[string]interface{}{"content": "hello world"},
 	}); err != nil {
@@ -225,7 +206,7 @@ func TestHandleBlockOp_proseUpdateUsesAttrsContentAndKeepsAliases(t *testing.T) 
 	}
 
 	// Update WITH aliases: replaced.
-	if err := es.HandleBlockOp(uuid, block.BlockOp{
+	if _, err := es.ApplyOp(uuid, block.BlockOp{
 		Type: "update-block", Kind: "prose", BlockID: fixtureID("pr-1"),
 		Attrs: map[string]interface{}{"content": "hello world"}, Aliases: []string{"new-alias"},
 	}); err != nil {
@@ -238,26 +219,15 @@ func TestHandleBlockOp_proseUpdateUsesAttrsContentAndKeepsAliases(t *testing.T) 
 }
 
 // Create is uniform for EVERY kind, prose included: a create-block runs the one
-// create lifecycle and notifies the client (render-back). The backend does not
-// branch on kind — "the editor already holds this node" is the client's concern
-// (it suppresses the redundant insert: insert-if-absent), not the backend's.
-// Guards the removal of the KindProse fork in HandleBlockOp.
-func TestHandleBlockOp_proseCreateNotifiesLikeEveryKind(t *testing.T) {
+// create lifecycle and returns the block inserted. The backend does not branch on
+// kind — "the editor already holds this node" is the client's concern (it
+// suppresses the redundant insert: insert-if-absent), not the backend's.
+func TestHandleBlockOp_proseCreateReturnsLikeEveryKind(t *testing.T) {
 	reg := newTestRegistry()
 	synctest.Test(t, func(t *testing.T) {
 
 		ds, st := newTestDocumentService(t, reg)
 		es := newTestEditor(t, reg, ds, st, 0)
-
-		created := make(chan string, 1)
-		es.SetLifecycleListener(&mockLifecycleListener{
-			onCreated: func(_, _, blockID, _ string) {
-				select {
-				case created <- blockID:
-				default:
-				}
-			},
-		})
 
 		doc := newBuffer(t, ds)
 		doc.SetBody([]byte("seed"))
@@ -267,20 +237,15 @@ func TestHandleBlockOp_proseCreateNotifiesLikeEveryKind(t *testing.T) {
 			t.Fatalf("Open: %v", err)
 		}
 
-		if err := es.HandleBlockOp(uuid, block.BlockOp{
+		changes, err := es.ApplyOp(uuid, block.BlockOp{
 			Type: "create-block", Kind: "prose", BlockID: fixtureID("pr-1"),
 			Attrs: map[string]interface{}{"content": "hello"}, Index: 0,
-		}); err != nil {
+		})
+		if err != nil {
 			t.Fatalf("create-block: %v", err)
 		}
-
-		select {
-		case id := <-created:
-			if id != fixtureID("pr-1") {
-				t.Errorf("notified for wrong block: %q (want pr-1)", id)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatal("prose create-block did not notify the client — still on the forked path")
+		if len(changes) != 1 || changes[0].Kind != ChangeInserted || changes[0].Block.ID != fixtureID("pr-1") || changes[0].Index != 1 {
+			t.Errorf("create-block returned %+v, want pr-1 appended after the seed", changes)
 		}
 
 		// The block still lands in the tree with its content (existing behavior preserved).
@@ -312,7 +277,7 @@ func seedProse(t *testing.T, es *EditorService, ds *services.DocumentService, id
 		t.Fatalf("Open: %v", err)
 	}
 	for i, id := range ids {
-		if err := es.HandleBlockOp(uuid, block.BlockOp{
+		if _, err := es.ApplyOp(uuid, block.BlockOp{
 			Type: "create-block", Kind: "prose", BlockID: id,
 			Attrs: map[string]interface{}{"content": id}, Index: i,
 		}); err != nil {
@@ -325,103 +290,80 @@ func seedProse(t *testing.T, es *EditorService, ds *services.DocumentService, id
 	return uuid
 }
 
-// Every mutation echoes (#96): a delete-block the server applied must reach the
-// client as its own render-back, or a follower model can only learn of the
-// deletion by reloading the document.
-func TestHandleBlockOp_deleteEchoesTheRemovedBlock(t *testing.T) {
+// Every mutation returns what it did: a delete-block returns the block removed,
+// or the page's model could only learn of the deletion by loading the document.
+func TestHandleBlockOp_deleteReturnsTheRemovedBlock(t *testing.T) {
 	reg := newTestRegistry()
 
 	ds, st := newTestDocumentService(t, reg)
 	es := newTestEditor(t, reg, ds, st, 0)
 	uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-2"), fixtureID("pr-3"))
 
-	var removed []string
-	var orders [][]string
-	es.SetLifecycleListener(&mockLifecycleListener{
-		onRemoved: func(_, blockID string) { removed = append(removed, blockID) },
-		onOrder:   func(_ string, order []string) { orders = append(orders, order) },
-	})
-
-	if err := es.HandleBlockOp(uuid, block.BlockOp{Type: "delete-block", BlockID: fixtureID("pr-2")}); err != nil {
+	changes, err := es.ApplyOp(uuid, block.BlockOp{Type: "delete-block", BlockID: fixtureID("pr-2")})
+	if err != nil {
 		t.Fatalf("delete-block: %v", err)
 	}
 
-	if want := []string{fixtureID("pr-2")}; !reflect.DeepEqual(removed, want) {
-		t.Errorf("removed echoes: %v, want %v", removed, want)
-	}
-	// Losing the id IS the order change: a second event for one mutation would be
+	// Losing the id IS the order change: a second change for one mutation would be
 	// a second repaint.
-	if len(orders) != 0 {
-		t.Errorf("a delete also echoed an order change: %v", orders)
+	if want := (Changes{{Kind: ChangeRemoved, ID: fixtureID("pr-2")}}); !reflect.DeepEqual(changes, want) {
+		t.Errorf("delete-block returned %+v, want %+v", changes, want)
 	}
 	if got := frontendIDs(t, es, uuid); !reflect.DeepEqual(got, []string{fixtureID("pr-1"), fixtureID("pr-3")}) {
 		t.Errorf("tree after delete: %v", got)
 	}
 }
 
-// A set-order echoes the container's COMPLETE new order, read back from the
+// A set-order returns the container's COMPLETE new order, read back from the
 // document rather than repeated off the request.
-func TestHandleBlockOp_setOrderEchoesTheWholeNewOrder(t *testing.T) {
+func TestHandleBlockOp_setOrderReturnsTheWholeNewOrder(t *testing.T) {
 	reg := newTestRegistry()
 
 	ds, st := newTestDocumentService(t, reg)
 	es := newTestEditor(t, reg, ds, st, 0)
 	uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-2"), fixtureID("pr-3"))
 
-	var orders [][]string
-	var removed []string
-	es.SetLifecycleListener(&mockLifecycleListener{
-		onOrder:   func(_ string, order []string) { orders = append(orders, order) },
-		onRemoved: func(_, blockID string) { removed = append(removed, blockID) },
-	})
-
-	if err := es.HandleBlockOp(uuid, block.BlockOp{
+	changes, err := es.ApplyOp(uuid, block.BlockOp{
 		Type: "set-order", Order: []string{fixtureID("pr-3"), fixtureID("pr-1"), fixtureID("pr-2")},
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("set-order: %v", err)
 	}
 
-	want := [][]string{{fixtureID("pr-3"), fixtureID("pr-1"), fixtureID("pr-2")}}
-	if !reflect.DeepEqual(orders, want) {
-		t.Errorf("order echoes: %v, want %v", orders, want)
-	}
-	if len(removed) != 0 {
-		t.Errorf("a reorder echoed a removal: %v", removed)
+	want := Changes{{Kind: ChangeOrder, Order: []string{fixtureID("pr-3"), fixtureID("pr-1"), fixtureID("pr-2")}}}
+	if !reflect.DeepEqual(changes, want) {
+		t.Errorf("set-order returned %+v, want %+v", changes, want)
 	}
 	if got := frontendIDs(t, es, uuid); !reflect.DeepEqual(got, []string{fixtureID("pr-3"), fixtureID("pr-1"), fixtureID("pr-2")}) {
 		t.Errorf("tree after set-order: %v", got)
 	}
 }
 
-// A move is a reorder by another name, and echoes the order it produced — the
+// A move is a reorder by another name, and returns the order it produced — the
 // op names an index, so only the document knows the result.
-func TestHandleBlockOp_moveEchoesTheResultingOrder(t *testing.T) {
+func TestHandleBlockOp_moveReturnsTheResultingOrder(t *testing.T) {
 	reg := newTestRegistry()
 
 	ds, st := newTestDocumentService(t, reg)
 	es := newTestEditor(t, reg, ds, st, 0)
 	uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-2"), fixtureID("pr-3"))
 
-	var orders [][]string
-	es.SetLifecycleListener(&mockLifecycleListener{
-		onOrder: func(_ string, order []string) { orders = append(orders, order) },
-	})
-
-	if err := es.HandleBlockOp(uuid, block.BlockOp{Type: "move", BlockID: fixtureID("pr-3"), Index: 0}); err != nil {
+	changes, err := es.ApplyOp(uuid, block.BlockOp{Type: "move", BlockID: fixtureID("pr-3"), Index: 0})
+	if err != nil {
 		t.Fatalf("move: %v", err)
 	}
 
-	want := [][]string{{fixtureID("pr-3"), fixtureID("pr-1"), fixtureID("pr-2")}}
-	if !reflect.DeepEqual(orders, want) {
-		t.Errorf("order echoes: %v, want %v", orders, want)
+	want := Changes{{Kind: ChangeOrder, Order: []string{fixtureID("pr-3"), fixtureID("pr-1"), fixtureID("pr-2")}}}
+	if !reflect.DeepEqual(changes, want) {
+		t.Errorf("move returned %+v, want %+v", changes, want)
 	}
 }
 
 // A replace-block is how a client states a change of KIND it made itself — the
 // undo or redo of a transform. With no block of that kind kept under its id,
 // the block keeps its id, slot and aliases, takes the op's kind and attrs
-// whole, persists, and echoes as the create a client already holds rather than as
-// a host rewrite it would place again.
+// whole, persists, and is returned as the insertion of a block the client already
+// holds rather than as a host rewrite it would place again.
 func TestHandleBlockOp_replaceBlockTakesTheStatedKindInItsSlot(t *testing.T) {
 	reg := newTestRegistry()
 	for _, kind := range []string{"probe", "probe-b"} {
@@ -433,22 +375,20 @@ func TestHandleBlockOp_replaceBlockTakesTheStatedKindInItsSlot(t *testing.T) {
 	ds, st := newTestDocumentService(t, reg)
 	es := newTestEditor(t, reg, ds, st, 0)
 	uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-2"), fixtureID("pr-3"))
-	if err := es.HandleBlockOp(uuid, block.BlockOp{
+	if _, err := es.ApplyOp(uuid, block.BlockOp{
 		Type: "update-block", Kind: "prose", BlockID: fixtureID("pr-2"),
 		Attrs: map[string]interface{}{"content": "pr-2"}, Aliases: []string{"named"},
 	}); err != nil {
 		t.Fatalf("alias the block: %v", err)
 	}
 
-	type echo struct{ kind, id string }
-	var created []echo
-	var replaced, removed int
-	es.SetLifecycleListener(&mockLifecycleListener{
-		onCreated:  func(_, kind, id, _ string) { created = append(created, echo{kind: kind, id: id}) },
-		onReplaced: func(string, string, string, string, map[string]interface{}, string) { replaced++ },
-		onRemoved:  func(string, string) { removed++ },
-	})
-
+	type echo struct {
+		kind  ChangeKind
+		block string
+		id    string
+		index int
+	}
+	var returned []echo
 	for _, step := range []struct {
 		kind  string
 		attrs map[string]interface{}
@@ -457,10 +397,14 @@ func TestHandleBlockOp_replaceBlockTakesTheStatedKindInItsSlot(t *testing.T) {
 		{kind: "probe", attrs: map[string]interface{}{"keep": "probe body"}, key: "keep"},
 		{kind: "probe-b", attrs: map[string]interface{}{"keep": "second body"}, key: "keep"},
 	} {
-		if err := es.HandleBlockOp(uuid, block.BlockOp{
+		changes, err := es.ApplyOp(uuid, block.BlockOp{
 			Type: "replace-block", BlockID: fixtureID("pr-2"), Kind: step.kind, Attrs: step.attrs,
-		}); err != nil {
+		})
+		if err != nil {
 			t.Fatalf("replace-block → %s: %v", step.kind, err)
+		}
+		for _, c := range changes {
+			returned = append(returned, echo{kind: c.Kind, block: c.Block.Kind, id: c.Block.ID, index: c.Index})
 		}
 		blk := frontendBlockByID(t, es, uuid, fixtureID("pr-2"))
 		if blk.Kind != step.kind || blk.Attrs[step.key] != step.attrs[step.key] {
@@ -481,12 +425,11 @@ func TestHandleBlockOp_replaceBlockTakesTheStatedKindInItsSlot(t *testing.T) {
 		}
 	}
 
-	want := []echo{{kind: "probe", id: fixtureID("pr-2")}, {kind: "probe-b", id: fixtureID("pr-2")}}
-	if !reflect.DeepEqual(created, want) {
-		t.Errorf("echoes: %v, want %v", created, want)
-	}
-	if replaced != 0 || removed != 0 {
-		t.Errorf("a client-led replace echoed %d host replacement(s) and %d removal(s)", replaced, removed)
+	// A client-led replace returns an insertion of the id the page holds, never a
+	// host replacement or a removal.
+	want := []echo{{ChangeInserted, "probe", fixtureID("pr-2"), 1}, {ChangeInserted, "probe-b", fixtureID("pr-2"), 1}}
+	if !reflect.DeepEqual(returned, want) {
+		t.Errorf("returned %v, want %v", returned, want)
 	}
 }
 
@@ -540,7 +483,7 @@ func TestHandleBlockOp_undoAndRedoRestoreTheStoredForm(t *testing.T) {
 	}
 	createdByGo := func(kind string, attrs map[string]interface{}) gesture {
 		return gesture{act: func(t *testing.T, es *EditorService, uuid, id string, held func() domain.SieveBlock) (block.BlockOp, block.BlockOp) {
-			if _, _, err := es.createBlockWithID(uuid, kind, id, attrs, nil, es.ResolveAnchor(uuid, block.Anchor{AfterBlockID: after})); err != nil {
+			if _, err := es.createBlock(uuid, kind, id, attrs, nil, es.ResolveAnchor(uuid, block.Anchor{AfterBlockID: after})); err != nil {
 				t.Fatalf("create: %v", err)
 			}
 			created := held()
@@ -549,7 +492,7 @@ func TestHandleBlockOp_undoAndRedoRestoreTheStoredForm(t *testing.T) {
 	}
 	deletedInTheEditor := gesture{present: true, act: func(t *testing.T, es *EditorService, uuid, id string, held func() domain.SieveBlock) (block.BlockOp, block.BlockOp) {
 		source := held()
-		if err := es.HandleBlockOp(uuid, stateDelete(source)); err != nil {
+		if _, err := es.ApplyOp(uuid, stateDelete(source)); err != nil {
 			t.Fatalf("delete: %v", err)
 		}
 		return stateCreate(source), stateDelete(source)
@@ -557,7 +500,7 @@ func TestHandleBlockOp_undoAndRedoRestoreTheStoredForm(t *testing.T) {
 	transformedInto := func(into string, entries func(domain.SieveBlock) []block.ContentEntry) gesture {
 		return gesture{present: true, act: func(t *testing.T, es *EditorService, uuid, id string, held func() domain.SieveBlock) (block.BlockOp, block.BlockOp) {
 			source := held()
-			if _, _, err := es.CreateBlockFromEntries(uuid, into, entries(source), block.ActionTransform, id); err != nil {
+			if _, err := es.Extract(uuid, into, entries(source), block.ActionTransform, id); err != nil {
 				t.Fatalf("transform: %v", err)
 			}
 			result := held()
@@ -615,11 +558,10 @@ func TestHandleBlockOp_undoAndRedoRestoreTheStoredForm(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ds, st := newTestDocumentService(t, reg)
 			es := newTestEditor(t, reg, ds, st, 0)
-			es.SetLifecycleListener(&mockLifecycleListener{})
 			uuid := seedProse(t, es, ds, after, fixtureID("pr-3"))
 			id := fixtureID("src")
 			if tc.gesture.present {
-				if err := es.HandleBlockOp(uuid, block.BlockOp{
+				if _, err := es.ApplyOp(uuid, block.BlockOp{
 					Type: "create-block", Kind: tc.kind, BlockID: id, Attrs: tc.attrs, Aliases: []string{"named"},
 					Anchor: block.Anchor{AfterBlockID: after},
 				}); err != nil {
@@ -659,7 +601,7 @@ func TestHandleBlockOp_undoAndRedoRestoreTheStoredForm(t *testing.T) {
 				{name: "redo", op: redo, want: made},
 				{name: "second undo", op: undo, want: before},
 			} {
-				if err := es.HandleBlockOp(uuid, step.op); err != nil {
+				if _, err := es.ApplyOp(uuid, step.op); err != nil {
 					t.Fatalf("%s: %v", step.name, err)
 				}
 				if got := stored(); got != step.want {
@@ -670,37 +612,32 @@ func TestHandleBlockOp_undoAndRedoRestoreTheStoredForm(t *testing.T) {
 	}
 }
 
-// An op that did not apply changed nothing, so it must echo nothing: a client
+// An op that did not apply changed nothing, so it returns no change: a client
 // that repainted on a refused delete would drop a block the document still holds.
-func TestHandleBlockOp_refusedStructuralOpsEchoNothing(t *testing.T) {
+func TestHandleBlockOp_refusedStructuralOpsReturnNothing(t *testing.T) {
 	reg := newTestRegistry()
 
 	ds, st := newTestDocumentService(t, reg)
 	es := newTestEditor(t, reg, ds, st, 0)
 	uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-2"))
 
-	var echoes int
-	es.SetLifecycleListener(&mockLifecycleListener{
-		onRemoved: func(string, string) { echoes++ },
-		onOrder:   func(string, []string) { echoes++ },
-		onCreated: func(string, string, string, string) { echoes++ },
-	})
-
-	if err := es.HandleBlockOp(uuid, block.BlockOp{Type: "delete-block", BlockID: "ghost"}); err == nil {
-		t.Fatal("deleting an unheld block was accepted")
-	}
-	if err := es.HandleBlockOp(uuid, block.BlockOp{Type: "replace-block", BlockID: "ghost", Kind: "prose"}); err == nil {
-		t.Fatal("replacing an unheld block was accepted")
-	}
-	if err := es.HandleBlockOp(uuid, block.BlockOp{Type: "replace-block", BlockID: fixtureID("pr-1"), Kind: "no-such-kind"}); err == nil {
-		t.Fatal("replacing a block with a kind no processor owns was accepted")
-	}
-	// set-order refuses anything but a permutation — this one drops pr-2.
-	if err := es.HandleBlockOp(uuid, block.BlockOp{Type: "set-order", Order: []string{fixtureID("pr-1")}}); err == nil {
-		t.Fatal("a set-order that is not a permutation was accepted")
-	}
-	if echoes != 0 {
-		t.Errorf("%d echo(es) fired for ops that did not apply", echoes)
+	for _, tc := range []struct {
+		name string
+		op   block.BlockOp
+	}{
+		{"deleting an unheld block", block.BlockOp{Type: "delete-block", BlockID: "ghost"}},
+		{"replacing an unheld block", block.BlockOp{Type: "replace-block", BlockID: "ghost", Kind: "prose"}},
+		{"replacing a block with a kind no processor owns", block.BlockOp{Type: "replace-block", BlockID: fixtureID("pr-1"), Kind: "no-such-kind"}},
+		// set-order refuses anything but a permutation — this one drops pr-2.
+		{"a set-order that is not a permutation", block.BlockOp{Type: "set-order", Order: []string{fixtureID("pr-1")}}},
+	} {
+		changes, err := es.ApplyOp(uuid, tc.op)
+		if err == nil {
+			t.Errorf("%s was accepted", tc.name)
+		}
+		if len(changes) != 0 {
+			t.Errorf("%s returned %+v", tc.name, changes)
+		}
 	}
 }
 
@@ -734,7 +671,7 @@ func TestEditorService_HandleBlockOp_UpdatesAndPersists(t *testing.T) {
 	}
 
 	codeID := blockIDOfKind(t, es, uuid, "code")
-	err := es.HandleBlockOp(uuid, block.BlockOp{
+	_, err := es.ApplyOp(uuid, block.BlockOp{
 		Type: "update-block", BlockID: codeID, Kind: "code",
 		Attrs: map[string]interface{}{"id": codeID, "source": "y = 2"},
 	})
@@ -756,7 +693,7 @@ func TestEditorService_HandleBlockOp_NoShadowErrors(t *testing.T) {
 	reg := newTestRegistry()
 	ds, st := newTestDocumentService(t, reg)
 	es := newTestEditor(t, reg, ds, st, 0)
-	if err := es.HandleBlockOp("missing", block.BlockOp{Type: "update-block", BlockID: "x"}); err == nil {
+	if _, err := es.ApplyOp("missing", block.BlockOp{Type: "update-block", BlockID: "x"}); err == nil {
 		t.Fatal("expected error when no document is open")
 	}
 }

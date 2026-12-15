@@ -9,6 +9,13 @@ export default defineConfig({
   },
   test: {
     environment: 'happy-dom',
+    // No test reaches the network: a script, a stylesheet or a frame the page
+    // asks for fails to load, as from a server that is not there.
+    environmentOptions: {
+      happyDOM: {
+        settings: { disableJavaScriptFileLoading: true, disableCSSFileLoading: true, disableIframePageLoading: true },
+      },
+    },
     include: ['test/**/*.test.js'],
     setupFiles: ['test/setup.js'],
   },

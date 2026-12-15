@@ -123,17 +123,17 @@ func TestPromptService_Addendum(t *testing.T) {
 		return PromptEntry{}
 	}
 
-	if got, err := ps.Addendum("file"); err != nil || got != "" {
+	if got, err := ps.Addendum("prompt:file"); err != nil || got != "" {
 		t.Errorf("Addendum with none = %q, %v; want empty text, not the brief", got, err)
 	}
 	if !listed().IsVirtual {
 		t.Error("a task with no addendum is not listed as having none")
 	}
 
-	if err := ps.SaveAddendum("file", "prefer short folder names"); err != nil {
+	if err := ps.SaveAddendum("prompt:file", "prefer short folder names"); err != nil {
 		t.Fatalf("save failed: %v", err)
 	}
-	if got, _ := ps.Addendum("file"); got != "prefer short folder names" {
+	if got, _ := ps.Addendum("prompt:file"); got != "prefer short folder names" {
 		t.Errorf("Addendum = %q, want what was saved", got)
 	}
 	if e := listed(); e.IsVirtual {
@@ -141,10 +141,10 @@ func TestPromptService_Addendum(t *testing.T) {
 	}
 
 	for _, empty := range []string{"", "  \n\t "} {
-		if err := ps.SaveAddendum("file", "prefer short folder names"); err != nil {
+		if err := ps.SaveAddendum("prompt:file", "prefer short folder names"); err != nil {
 			t.Fatal(err)
 		}
-		if err := ps.SaveAddendum("file", empty); err != nil {
+		if err := ps.SaveAddendum("prompt:file", empty); err != nil {
 			t.Fatalf("saving %q failed: %v", empty, err)
 		}
 		if _, err := ps.st.Load(domain.Prompts, "file.addendum.md"); err == nil {
@@ -152,20 +152,20 @@ func TestPromptService_Addendum(t *testing.T) {
 		}
 	}
 
-	if err := ps.SaveAddendum("file", "to delete"); err != nil {
+	if err := ps.SaveAddendum("prompt:file", "to delete"); err != nil {
 		t.Fatal(err)
 	}
 	if err := ps.DeleteAddendum("file"); err != nil {
 		t.Fatalf("delete failed: %v", err)
 	}
-	if got, _ := ps.Addendum("file"); got != "" {
+	if got, _ := ps.Addendum("prompt:file"); got != "" {
 		t.Errorf("Addendum after delete = %q, want empty", got)
 	}
 	if err := ps.DeleteAddendum("file"); err != nil {
 		t.Errorf("deleting a missing addendum failed: %v", err)
 	}
 
-	for _, name := range []string{"nope", ""} {
+	for _, name := range []string{"prompt:nope", "file", ""} {
 		if _, err := ps.Addendum(name); err == nil {
 			t.Errorf("Addendum(%q) found a task", name)
 		}
@@ -208,13 +208,13 @@ func TestPromptService_RemoveAddendumAndWhatIsTold(t *testing.T) {
 			}
 			told := &promptsTold{}
 			ps.SetEvents(told)
-			if err := ps.SaveAddendum("file", "an addendum"); err != nil {
+			if err := ps.SaveAddendum("prompt:file", "an addendum"); err != nil {
 				t.Fatal(err)
 			}
 			if err := ps.RemoveAddendum(c.id); (err != nil) != c.refused {
 				t.Errorf("RemoveAddendum(%q) = %v, refused want %v", c.id, err, c.refused)
 			}
-			if got, _ := ps.Addendum("file"); got != c.left {
+			if got, _ := ps.Addendum("prompt:file"); got != c.left {
 				t.Errorf("the addendum left is %q, want %q", got, c.left)
 			}
 			if told.count != c.told {
@@ -243,7 +243,7 @@ func TestNewPromptService_RemovesOldOverrides(t *testing.T) {
 			t.Errorf("%s stored after construction: %v, want %v", key, err == nil, want)
 		}
 	}
-	if got, _ := ps.Addendum("ask"); got != "" {
+	if got, _ := ps.Addendum("prompt:ask"); got != "" {
 		t.Errorf("Addendum(ask) = %q; the old override was read", got)
 	}
 	task, _ := ps.Task("ask")
@@ -321,7 +321,7 @@ func TestPromptService_DeclaresTheTasks(t *testing.T) {
 				}
 			}
 			for _, addendum := range []string{"", "  always answer in French\n"} {
-				if err := ps.SaveAddendum(w.name, addendum); err != nil {
+				if err := ps.SaveAddendum("prompt:"+w.name, addendum); err != nil {
 					t.Fatal(err)
 				}
 				for _, c := range []struct{ container, dataLine string }{{"", ""}, {"uuid-1", "Container: sieve://uuid-1\n\n"}} {

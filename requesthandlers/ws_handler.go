@@ -18,39 +18,31 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/command"
 	"sieve/sieve/domain"
-	"sieve/sieve/editor"
-	"sieve/sieve/ink/link"
-	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/gorilla/websocket"
 )
 
-// WsHandler serves both WebSocket wires: one document channel per open document,
-// and the workspace channel the app window holds. Every inbound frame is
-// dispatched through protocol.Registry, so a type word the contract does not
-// carry ON THE ARRIVING CHANNEL cannot reach a handler at all.
+// WsHandler serves the workspace WebSocket wire the app window holds. Every
+// inbound frame is dispatched through protocol.Registry, so a type word the
+// contract does not carry on the workspace channel cannot reach a handler at
+// all.
 type WsHandler struct {
 	ServiceProvider *sieve.ServiceProvider
 	upgrader        websocket.Upgrader
 	registry        *protocol.Registry
 	broadcast       *WorkspaceBroadcast
 	token           string // the run's upgrade credential; empty refuses every dial
-	documentFrames  map[string]frameHandler
 	workspaceFrames map[string]frameHandler
 	channelsMu      sync.RWMutex
-	channels        map[string]*wsConn // uuid (or the workspace sentinel) -> the LATEST connection's channel
-	inkMu           sync.Mutex
-	ink             *inkStream // bound to the ServiceProvider's current NotebookService by inkStream()
-	originLogged    sync.Once  // the first upgrade's Origin is logged once per run
+	channels        map[string]*wsConn // the workspace sentinel -> the LATEST connection's channel
+	originLogged    sync.Once          // the first upgrade's Origin is logged once per run
 }
 
-// wsConn identifies one live connection's write channel. The uuid's channel —
-// and shadow-teardown responsibility — belongs to the LATEST registrant: a
-// stale connection dying after its successor registered must not evict the
-// successor's channel or close its shadow (that race silently dropped
-// render-backs and lost updates on reconnect overlap; ws_takeover_test.go).
+// wsConn identifies one live connection's write channel. The workspace channel
+// belongs to the LATEST registrant: a stale connection dying after its
+// successor registered must not evict the successor's channel.
 type wsConn struct {
 	write func(interface{})
 	// closed marks the conn's reader as torn down. Command emits check it to
@@ -65,12 +57,10 @@ type wsConn struct {
 	reading atomic.Bool
 }
 
-// inboundFrame is one frame as it arrived: the bytes to decode, the connection
-// that sent it, and — on a document channel — the document that channel is bound
-// to. Handlers take nothing else, so one dispatch table serves both wires.
+// inboundFrame is one frame as it arrived: the bytes to decode and the
+// connection that sent it.
 type inboundFrame struct {
 	conn *wsConn
-	uuid string // empty on the workspace channel, which is bound to no document
 	raw  []byte
 }
 
@@ -82,7 +72,7 @@ func (f inboundFrame) reply(frame interface{}) {
 // frameHandler serves one inbound frame type.
 type frameHandler func(inboundFrame)
 
-// NewWsHandler builds the handler for both wires. The broadcast comes from
+// NewWsHandler builds the handler for the workspace wire. The broadcast comes from
 // outside because it outlives any one socket: the app holds it from startup and
 // pushes through it, while this handler is only what fills and empties it. token
 // is the run's upgrade credential, minted before the loopback listener binds —
@@ -103,31 +93,6 @@ func NewWsHandler(sp *sieve.ServiceProvider, broadcast *WorkspaceBroadcast, toke
 	// handshake response: gorilla echoes only a protocol it was offered AND is
 	// listed here, so the token entry beside it can never come back.
 	h.upgrader.Subprotocols = []string{protocol.WSSubprotocol}
-	h.documentFrames = map[string]frameHandler{
-		protocol.TypePing:                  h.handlePing,
-		protocol.TypeDocUpdate:             h.handleDocUpdate,
-		protocol.TypeFlush:                 h.handleFlush,
-		protocol.TypeEnterMarkdown:         h.handleEnterMarkdown,
-		protocol.TypeEnterWysiwyg:          h.handleEnterWysiwyg,
-		protocol.TypeRetryBlockJob:         h.handleRetryBlockJob,
-		protocol.TypeExtract:               h.handleExtract,
-		protocol.TypeBlockOp:               h.handleBlockOp,
-		protocol.TypeLoad:                  h.handleLoad,
-		protocol.TypePaste:                 h.handlePaste,
-		protocol.TypeDetectExtractions:     h.handleDetectExtractions,
-		protocol.TypeExport:                h.handleExport,
-		protocol.TypeFocus:                 h.handleFocus,
-		protocol.TypeTextReplace:           h.handleTextReplace,
-		protocol.TypeFeatureControl:        h.handleDocumentFeatureControl,
-		protocol.TypeSetPresenting:         h.handleSetPresenting,
-		protocol.TypeInkPage:               h.handleInkPage,
-		protocol.TypeInkKeepDrawing:        h.handleInkKeepDrawing,
-		protocol.TypeInkPageViewed:         h.handleInkPageViewed,
-		protocol.TypeInkOpenOnTablet:       h.handleInkOpenOnTablet,
-		protocol.TypeInkTranscriptDocument: h.handleInkTranscriptDocument,
-		protocol.TypeInkDescribe:           h.handleInkDescribe,
-		protocol.TypeChatAppendExchange:    h.handleChatAppendExchange,
-	}
 	h.workspaceFrames = map[string]frameHandler{
 		protocol.TypePing:           h.handlePing,
 		protocol.TypeCommand:        h.handleCommand,
@@ -151,55 +116,8 @@ func (h *WsHandler) register(uuid string, c *wsConn) {
 	h.channelsMu.Unlock()
 }
 
-// isMutating reports whether an incoming frame type changes the open document
-// (or its mode) and therefore fires a synchronous render-back that MUST reach
-// the acting connection. Such a frame re-claims listener ownership before it is
-// processed (claim-on-write). enter-markdown/enter-wysiwyg count as mutating:
-// they flip doc mode and expect follow-up render traffic on the acting socket.
-// Reads (ping heartbeats, flush persistence) are excluded — a backgrounded
-// stale tab proving liveness or syncing to disk is not evidence a human edits
-// there, so it must not steal ownership from the real editor. transform rides
-// inside extract (via its Operation/Action), so it needs no separate case.
-//
-// feature-control counts even though most of them change nothing: a feature's
-// parameters can carry an imperative the feature obeys against the document
-// (find's replace-all), whose render-backs are synchronous and must reach the
-// socket that asked. Which frames carry one is not readable here — the parameters
-// are the feature's alone — and the frame only ever comes from a socket with a
-// live UI on it, so claiming on every one is both necessary and harmless.
-func (h *WsHandler) isMutating(frameType string) bool {
-	switch frameType {
-	case protocol.TypeDocUpdate, protocol.TypeBlockOp, protocol.TypeExtract,
-		protocol.TypeRetryBlockJob, protocol.TypeEnterMarkdown, protocol.TypeEnterWysiwyg,
-		protocol.TypePaste, protocol.TypeTextReplace, protocol.TypeFeatureControl,
-		protocol.TypeChatAppendExchange:
-		return true
-	default:
-		return false
-	}
-}
-
-// claimOnWrite makes c the registered listener for uuid before a mutating op is
-// processed, so the op's synchronous render-back (fired inside the handler,
-// before the ack) flows to the acting connection rather than to a co-claimant
-// (dev-server tab + app window, reconnect/re-init races). It reuses register()'s
-// single map + lock — no second registry. It composes with the ownership-guarded
-// unregister: once c is installed here, a deposed connection's later death sees
-// h.channels[uuid] != itself and touches neither the channel nor the shadow.
-// No-op — and silent — when c already owns uuid.
-func (h *WsHandler) claimOnWrite(uuid string, c *wsConn) {
-	h.channelsMu.Lock()
-	deposed := h.channels[uuid] != nil && h.channels[uuid] != c
-	h.channels[uuid] = c
-	h.channelsMu.Unlock()
-	if deposed {
-		logger.Info("ws: claim-on-write takeover — mutating frame from non-registered conn", "uuid", uuid, "conn", fmt.Sprintf("%p", c))
-	}
-}
-
-// unregister removes uuid's channel ONLY if c still owns it. Returns true when
-// c was the owner — the caller then also owns shadow teardown. A stale
-// connection (owner == a successor) must touch nothing.
+// unregister removes uuid's channel ONLY if c still owns it, and reports
+// whether it did. A stale connection (owner == a successor) touches nothing.
 func (h *WsHandler) unregister(uuid string, c *wsConn) bool {
 	h.channelsMu.Lock()
 	defer h.channelsMu.Unlock()
@@ -210,7 +128,7 @@ func (h *WsHandler) unregister(uuid string, c *wsConn) bool {
 	return true
 }
 
-// sendTo writes v to uuid's CURRENT channel, if any (render-back path).
+// sendTo writes v to uuid's CURRENT channel, if any.
 func (h *WsHandler) sendTo(uuid string, v interface{}) {
 	h.channelsMu.RLock()
 	c := h.channels[uuid]
@@ -220,17 +138,11 @@ func (h *WsHandler) sendTo(uuid string, v interface{}) {
 	}
 }
 
-// workspaceChannelKey is the reserved workspace channel's key. It lives in the
-// SAME channels map as the per-uuid document channels so sendTo() is the one
-// render-back path; the sentinel can never collide with a real uuid. No shadow,
-// no claim-on-write: workspace traffic is not a document mutation.
+// workspaceChannelKey is the workspace channel's key in the channels map.
 const workspaceChannelKey = "__workspace__"
 
-// RegisterPaths mounts the two wires. Each has its own path, so which wire a
-// dial asks for is decided by chi before the upgrade rather than by inspecting
-// the query string afterwards.
+// RegisterPaths mounts the workspace wire.
 func (h *WsHandler) RegisterPaths(r chi.Router) {
-	r.Get("/api/ws/document/{uuid}", h.handleDocumentWS)
 	r.Get("/api/ws/workspace", h.handleWorkspaceWS)
 }
 
@@ -265,7 +177,7 @@ func (h *WsHandler) writerFor(conn *websocket.Conn, channel protocol.Channel, uu
 }
 
 // readLoop pumps one connection until it dies, dispatching every frame it reads.
-func (h *WsHandler) readLoop(conn *websocket.Conn, channel protocol.Channel, handlers map[string]frameHandler, c *wsConn, uuid string) {
+func (h *WsHandler) readLoop(conn *websocket.Conn, channel protocol.Channel, handlers map[string]frameHandler, c *wsConn) {
 	c.reading.Store(true)
 	for {
 		_, raw, err := conn.ReadMessage()
@@ -279,16 +191,7 @@ func (h *WsHandler) readLoop(conn *websocket.Conn, channel protocol.Channel, han
 			continue
 		}
 
-		// Claim-on-write: a mutating frame is evidence THIS connection is the one a
-		// human is editing through, so it re-registers as uuid's listener BEFORE the
-		// op runs — the op's synchronous render-back then lands here, not on a
-		// co-claimant that happened to register last. Reads/heartbeats never claim,
-		// and the workspace channel owns no document to claim.
-		if channel == protocol.ChannelDocument && h.isMutating(msg.Type) {
-			h.claimOnWrite(uuid, c)
-		}
-
-		h.dispatch(channel, handlers, msg.Type, inboundFrame{conn: c, uuid: uuid, raw: raw})
+		h.dispatch(channel, handlers, msg.Type, inboundFrame{conn: c, raw: raw})
 	}
 }
 
@@ -302,13 +205,13 @@ func (h *WsHandler) readLoop(conn *websocket.Conn, channel protocol.Channel, han
 // different problems for whoever reads the log.
 func (h *WsHandler) dispatch(channel protocol.Channel, handlers map[string]frameHandler, frameType string, f inboundFrame) {
 	if entry, known := h.registry.Frame(channel, frameType); !known || entry.Direction != protocol.Inbound {
-		logger.Warn("ws: unknown inbound frame type", "channel", channel, "type", frameType, "uuid", f.uuid)
+		logger.Warn("ws: unknown inbound frame type", "channel", channel, "type", frameType)
 		f.reply(protocol.NewErrorFrame(fmt.Sprintf("unknown %s frame type %q", channel, frameType)))
 		return
 	}
 	handler, served := handlers[frameType]
 	if !served {
-		logger.Warn("ws: registered frame type has no handler", "channel", channel, "type", frameType, "uuid", f.uuid)
+		logger.Warn("ws: registered frame type has no handler", "channel", channel, "type", frameType)
 		f.reply(protocol.NewErrorFrame(fmt.Sprintf("%s frame %q is not handled yet", channel, frameType)))
 		return
 	}
@@ -327,20 +230,19 @@ var errCorrelationless = errors.New("no correlation id")
 // rather than through replyTo because a refusal is immediate, so the requester
 // is by definition still there.
 func (h *WsHandler) refuse(f inboundFrame, frameType string, err error) {
-	logger.Warn("ws: unreadable frame payload", "type", frameType, "uuid", f.uuid, "err", err)
+	logger.Warn("ws: unreadable frame payload", "type", frameType, "err", err)
 	f.reply(protocol.NewErrorFrame(fmt.Sprintf("%s frame is unreadable: %v", frameType, err)))
 }
 
-// allowOrigin is the upgrade gate on both wires: default-deny, admitting only
+// allowOrigin is the upgrade gate on the wire: default-deny, admitting only
 // the app's own window and local non-browser clients.
 //
 // It is load-bearing rather than hygiene. The wires ride the loopback listener
 // (WebKitGTK cannot carry a WebSocket upgrade over the app's custom scheme), and
 // a loopback listener is reachable from any page the user happens to open in a
 // real browser — the classic cross-site-WebSocket hijack, which the same-origin
-// policy does NOT stop. The document wire creates blocks, serves whole documents
-// and, since native-drop, READS LOCAL FILES, so an allow-all check hands every
-// one of those to any web page the user visits.
+// policy does NOT stop. The workspace wire runs commands and answers searches,
+// so an allow-all check hands those to any web page the user visits.
 //
 // The three admitted shapes:
 //
@@ -447,67 +349,6 @@ func (h *WsHandler) isLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func (h *WsHandler) handleDocumentWS(w http.ResponseWriter, r *http.Request) {
-	uuid := chi.URLParam(r, "uuid")
-	if uuid == "" {
-		http.Error(w, "uuid required", http.StatusBadRequest)
-		return
-	}
-	if !h.authorizeUpgrade(w, r) {
-		return
-	}
-
-	conn, err := h.upgrader.Upgrade(w, r, nil)
-	if err != nil {
-		logger.Warn("ws: upgrade failed", "uuid", uuid, "err", err)
-		return
-	}
-	defer conn.Close()
-
-	if h.ServiceProvider.Editor != nil {
-		h.ServiceProvider.Editor.SetLifecycleListener(h)
-	}
-	h.inkStream()
-
-	writeMsg := h.writerFor(conn, protocol.ChannelDocument, uuid)
-
-	logger.Info("ws: connection established", "uuid", uuid)
-
-	ch := &wsConn{write: writeMsg}
-	h.register(uuid, ch)
-
-	// ONE teardown path, ownership-guarded: only the connection that still owns
-	// the channel closes the shadow. A stale connection whose successor already
-	// registered must not evict the successor's channel or close its shadow.
-	defer func() {
-		ch.closed.Store(true)
-		if h.unregister(uuid, ch) {
-			h.ServiceProvider.Editor.Close(uuid)
-			if stream := h.inkStream(); stream != nil {
-				stream.release(uuid)
-			}
-		} else {
-			logger.Info("ws: stale teardown — successor active, skipping close", "uuid", uuid)
-		}
-		logger.Info("ws: connection closed", "uuid", uuid)
-	}()
-
-	if err := h.ServiceProvider.Editor.Open(uuid); err != nil {
-		logger.Warn("ws: could not open shadow", "uuid", uuid, "err", err)
-	}
-
-	// Marks are a server-initiated render-back, so the engine registers the same
-	// way the block lifecycle does and pushes through the same owner path. The
-	// seed only queues the document's blocks: the engine's debounced drain inspects
-	// them and pushes the marks, as it does for a live op.
-	if h.ServiceProvider.Inspection != nil {
-		h.ServiceProvider.Inspection.SetNotifier(h)
-		h.ServiceProvider.Inspection.CheckAndPush(uuid)
-	}
-
-	h.readLoop(conn, protocol.ChannelDocument, h.documentFrames, ch, uuid)
-}
-
 func (h *WsHandler) handleWorkspaceWS(w http.ResponseWriter, r *http.Request) {
 	if !h.authorizeUpgrade(w, r) {
 		return
@@ -539,269 +380,12 @@ func (h *WsHandler) handleWorkspaceWS(w http.ResponseWriter, r *http.Request) {
 	// Which containers are edited is pushed the same way, for the same reason.
 	h.broadcast.tellEdited(ch.write)
 
-	h.readLoop(conn, protocol.ChannelWorkspace, h.workspaceFrames, ch, "")
+	h.readLoop(conn, protocol.ChannelWorkspace, h.workspaceFrames, ch)
 }
 
 // handlePing answers the liveness probe on either wire.
 func (h *WsHandler) handlePing(f inboundFrame) {
 	f.reply(protocol.NewPongFrame())
-}
-
-func (h *WsHandler) handleBlockOp(f inboundFrame) {
-	var msg protocol.BlockOpFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeBlockOp, err)
-		return
-	}
-	err := h.ServiceProvider.Editor.HandleBlockOp(f.uuid, msg.Op)
-	if err != nil {
-		logger.Warn("ws: block-op failed", "uuid", f.uuid, "op", msg.Op.Type, "block", msg.Op.BlockID, "err", err)
-		f.reply(protocol.NewErrorFrame(fmt.Sprintf("block-op %s failed: %v", msg.Op.Type, err)))
-	}
-	if msg.OpID != "" {
-		f.reply(protocol.NewBlockOpAckFrame(msg.OpID, err))
-	}
-}
-
-// handleTextReplace applies one anchored text edit. The edited block reaches
-// the client as the authoritative block through the replace-by-id render-back
-// the editor fires — nothing about the block travels in the ack, which reports
-// only the outcome.
-//
-// A stale anchor is answered with the ack alone: the run the client pointed at
-// is gone, which is news about the client's own view rather than a fault, so it
-// draws no error frame.
-func (h *WsHandler) handleTextReplace(f inboundFrame) {
-	var msg protocol.TextReplaceFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeTextReplace, err)
-		return
-	}
-	err := h.ServiceProvider.Editor.ReplaceText(f.uuid, msg.Edit())
-	if err != nil && !errors.Is(err, block.ErrTextStale) {
-		logger.Warn("ws: text-replace failed", "uuid", f.uuid, "block", msg.BlockID, "err", err)
-		f.reply(protocol.NewErrorFrame(fmt.Sprintf("text-replace failed: %v", err)))
-	}
-	if msg.OpID != "" {
-		f.reply(protocol.NewTextReplaceAckFrame(msg.OpID, err))
-	}
-}
-
-func (h *WsHandler) handleDocUpdate(f inboundFrame) {
-	var msg protocol.DocUpdateFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeDocUpdate, err)
-		return
-	}
-	if err := h.ServiceProvider.Editor.UpdateMarkdown(f.uuid, msg.Markdown); err != nil {
-		logger.Warn("ws: doc-update dropped", "uuid", f.uuid, "err", err)
-	}
-}
-
-// handleFlush persists and answers nothing. The envelope is never decoded —
-// there is nothing under the type word to read, so a malformed one still
-// flushes, which is the whole point: persistence must not depend on the shape of
-// the request asking for it. A successful write announces itself to the whole
-// workspace as container-updated, so the requester hears the news the same way
-// every other client does.
-func (h *WsHandler) handleFlush(f inboundFrame) {
-	_ = h.ServiceProvider.Editor.Flush(f.uuid)
-}
-
-func (h *WsHandler) handleEnterMarkdown(f inboundFrame) {
-	var msg protocol.EnterMarkdownFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeEnterMarkdown, err)
-		return
-	}
-	merged, err := h.ServiceProvider.Editor.EnterMarkdown(f.uuid)
-	if err != nil {
-		logger.Warn("ws: enter-markdown refused", "uuid", f.uuid, "err", err)
-		f.reply(protocol.NewErrorFrame(fmt.Sprintf("enter-markdown refused: %v", err)))
-		return
-	}
-	h.persistTabMode(f.uuid, "markdown")
-	reply := protocol.NewMarkdownContentFrame(f.uuid, merged)
-	if msg.OpID != "" {
-		reply = reply.WithOpID(msg.OpID)
-	}
-	f.reply(reply)
-}
-
-// handleEnterWysiwyg re-parses the shadow from the markdown the client holds,
-// sets mode = wysiwyg, and returns the reparsed blocks so JS can render
-// immediately — symmetric to handleEnterMarkdown returning markdown-content.
-func (h *WsHandler) handleEnterWysiwyg(f inboundFrame) {
-	var msg protocol.EnterWysiwygFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeEnterWysiwyg, err)
-		return
-	}
-	if msg.Markdown != nil {
-		_ = h.ServiceProvider.Editor.UpdateMarkdown(f.uuid, *msg.Markdown)
-	}
-	if err := h.ServiceProvider.Editor.EnterWysiwyg(f.uuid); err != nil {
-		logger.Warn("ws: enter-wysiwyg refused", "uuid", f.uuid, "err", err)
-		if errors.Is(err, editor.ErrNotDocument) {
-			f.reply(protocol.NewErrorFrame(fmt.Sprintf("enter-wysiwyg refused: %v", err)))
-			return
-		}
-	}
-	h.persistTabMode(f.uuid, "wysiwyg")
-	if blocks, ok := h.ServiceProvider.Editor.FrontendBlocks(f.uuid); ok {
-		reply := protocol.NewWysiwygContentFrame(f.uuid, blocks)
-		if msg.OpID != "" {
-			reply = reply.WithOpID(msg.OpID)
-		}
-		f.reply(reply)
-	}
-}
-
-// inkStream is the stream over the ServiceProvider's current NotebookService, subscribed on first use
-// and replaced when the service is; nil while there is none.
-func (h *WsHandler) inkStream() *inkStream {
-	h.inkMu.Lock()
-	defer h.inkMu.Unlock()
-	var svc notebook.NotebookService
-	if h.ServiceProvider != nil {
-		svc = h.ServiceProvider.Notebooks
-	}
-	if h.ink != nil && h.ink.svc != svc {
-		h.ink.close()
-		h.ink = nil
-	}
-	if h.ink == nil && svc != nil {
-		h.ink = newInkStream(svc, h.sendTo)
-	}
-	return h.ink
-}
-
-// handleInkPage answers with a page of this channel's Digital Note. It is the ink side's alone:
-// the editor holds the note's block and nothing drawn on it.
-func (h *WsHandler) handleInkPage(f inboundFrame) {
-	var msg protocol.InkPageFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeInkPage, err)
-		return
-	}
-	stream := h.inkStream()
-	if stream == nil {
-		f.reply(protocol.NewInkPageRefusedFrame(msg.OpID, msg.PageID, errors.New("ink is unavailable")))
-		return
-	}
-	stream.answerPage(f.uuid, msg, f.reply)
-}
-
-// handleInkKeepDrawing keeps the drawing a view made of a page of this channel's Digital Note.
-func (h *WsHandler) handleInkKeepDrawing(f inboundFrame) {
-	var msg protocol.InkKeepDrawingFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeInkKeepDrawing, err)
-		return
-	}
-	if stream := h.inkStream(); stream != nil {
-		stream.keepDrawing(f.uuid, msg)
-	}
-}
-
-// handleInkPageViewed tells the page transcripts that the reader has stayed on a page of this
-// channel's Digital Note; it is not answered.
-func (h *WsHandler) handleInkPageViewed(f inboundFrame) {
-	var msg protocol.InkPageViewedFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeInkPageViewed, err)
-		return
-	}
-	if stream := h.inkStream(); stream != nil {
-		stream.pageViewed(f.uuid, msg)
-	}
-}
-
-// handleInkOpenOnTablet asks the tablet this channel's Digital Note came from to open it, and
-// answers with what came of that once the tablet has answered or the wait has run out; the asking
-// is a job, so the channel goes on reading meanwhile.
-func (h *WsHandler) handleInkOpenOnTablet(f inboundFrame) {
-	var msg protocol.InkOpenOnTabletFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeInkOpenOnTablet, err)
-		return
-	}
-	stream := h.inkStream()
-	if stream == nil || h.ServiceProvider.Engine == nil {
-		f.reply(protocol.NewInkOpenOnTabletFailedFrame(msg.OpID, errors.New("ink is unavailable")))
-		return
-	}
-	stream.openOnTablet(h.ServiceProvider.Engine, f.uuid, msg, f.reply)
-}
-
-// handleInkDescribe names this channel's Digital Note now, and answers once its job is submitted
-// or with why not; the asking is a job, so the channel goes on reading meanwhile.
-func (h *WsHandler) handleInkDescribe(f inboundFrame) {
-	var msg protocol.InkDescribeFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeInkDescribe, err)
-		return
-	}
-	stream := h.inkStream()
-	if stream == nil || stream.svc.Namer() == nil {
-		f.reply(protocol.NewInkDescribeRefusedFrame(msg.OpID, "Notebooks are unavailable."))
-		return
-	}
-	stream.describe(stream.svc.Namer(), f.uuid, msg, f.reply)
-}
-
-// handleInkTranscriptDocument makes a new document from the transcript of a page of this channel's
-// Digital Note, named for the note and the page, and answers with its uuid.
-func (h *WsHandler) handleInkTranscriptDocument(f inboundFrame) {
-	var msg protocol.InkTranscriptDocumentFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeInkTranscriptDocument, err)
-		return
-	}
-	fail := func(err error) { f.reply(protocol.NewInkTranscriptDocumentFailedFrame(msg.OpID, err)) }
-	stream := h.inkStream()
-	if stream == nil || stream.svc.Transcripts() == nil {
-		fail(errors.New("ink is unavailable"))
-		return
-	}
-	page, err := link.ParseID(msg.PageID)
-	if err != nil {
-		fail(fmt.Errorf("%w: page %q: %v", notebook.ErrNoSuchPage, msg.PageID, err))
-		return
-	}
-	name, blocks, err := stream.svc.Transcripts().Copy(f.uuid, page)
-	if err != nil {
-		fail(err)
-		return
-	}
-	uuid, err := h.ServiceProvider.Editor.NewDocument(name, f.uuid, blocks)
-	if err != nil {
-		logger.Error("ink: making a document from a page's transcript", "container", f.uuid, "page", msg.PageID, "err", err.Error())
-		fail(err)
-		return
-	}
-	f.reply(protocol.NewInkTranscriptDocumentResultFrame(msg.OpID, uuid))
-}
-
-// handleSetPresenting records Presentation Mode on the session tab and answers
-// nothing. It touches no shadow, so it is not mutating and claims no ownership.
-func (h *WsHandler) handleSetPresenting(f inboundFrame) {
-	var msg protocol.SetPresentingFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeSetPresenting, err)
-		return
-	}
-	h.persistTabPresenting(f.uuid, msg.Presenting)
-}
-
-// persistTabMode updates the session tab's mode field so the tab bar renders correctly.
-func (h *WsHandler) persistTabMode(uuid, mode string) {
-	h.updateSessionTab(uuid, func(t *domain.Tab) { t.Mode = mode })
-}
-
-// persistTabPresenting records whether uuid's tab was left in Presentation Mode.
-func (h *WsHandler) persistTabPresenting(uuid string, presenting bool) {
-	h.updateSessionTab(uuid, func(t *domain.Tab) { t.Presenting = presenting })
 }
 
 // updateSessionTab applies change to uuid's session tab and saves the session.
@@ -820,241 +404,6 @@ func (h *WsHandler) updateSessionTab(uuid string, change func(*domain.Tab)) {
 		}
 	}); err != nil {
 		logger.Error("ws: could not update the session tab", "uuid", uuid, "err", err)
-	}
-}
-
-// handleRetryBlockJob runs one block's job again, in whatever container this channel is bound to.
-// A retry the container refuses is answered with an error frame.
-func (h *WsHandler) handleRetryBlockJob(f inboundFrame) {
-	var msg protocol.RetryBlockJobFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeRetryBlockJob, err)
-		return
-	}
-	if msg.ID == "" {
-		h.refuse(f, protocol.TypeRetryBlockJob, errors.New("no block id"))
-		return
-	}
-	if err := h.ServiceProvider.Editor.RetryBlockJob(f.uuid, msg.ID); err != nil {
-		logger.Warn("ws: retry-block-job refused", "uuid", f.uuid, "block", msg.ID, "err", err)
-		f.reply(protocol.NewErrorFrame(fmt.Sprintf("%s refused: %v", protocol.TypeRetryBlockJob, err)))
-	}
-}
-
-// handleChatAppendExchange asks a question in this channel's chat. The exchange reaches the client
-// as the created block the editor announces, so the handler answers only a refusal.
-func (h *WsHandler) handleChatAppendExchange(f inboundFrame) {
-	var msg protocol.ChatAppendExchangeFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeChatAppendExchange, err)
-		return
-	}
-	question := make([]domain.SieveBlock, len(msg.Question))
-	for i, b := range msg.Question {
-		question[i] = b.SieveBlock()
-	}
-	if _, err := h.ServiceProvider.Editor.AppendExchange(f.uuid, question); err != nil {
-		logger.Warn("ws: chat-append-exchange refused", "uuid", f.uuid, "err", err)
-		f.reply(protocol.NewErrorFrame(fmt.Sprintf("%s refused: %v", protocol.TypeChatAppendExchange, err)))
-	}
-}
-
-// OnBlockCreated implements sieve.BlockLifecycleListener.
-func (h *WsHandler) OnBlockCreated(uuid, kind, blockID string, attrs map[string]interface{}, markdown string, index int) {
-	h.sendTo(uuid, protocol.NewInsertBlockFrame(kind, blockID, attrs, index, markdown))
-}
-
-// OnBlockUpdated implements sieve.BlockLifecycleListener.
-func (h *WsHandler) OnBlockUpdated(uuid, blockID string, attrs map[string]interface{}) {
-	h.sendTo(uuid, protocol.NewBlockAttrsUpdatedFrame(blockID, attrs))
-}
-
-// OnBlockReplaced implements block.BlockLifecycleListener.
-func (h *WsHandler) OnBlockReplaced(uuid, oldID, newKind, newID string, attrs map[string]interface{}, markdown string) {
-	h.sendTo(uuid, protocol.NewReplaceBlockFrame(oldID, newKind, newID, attrs, markdown))
-}
-
-// OnBlockRemoved implements block.BlockLifecycleListener.
-func (h *WsHandler) OnBlockRemoved(uuid, blockID string) {
-	h.sendTo(uuid, protocol.NewRemoveBlockFrame(blockID))
-}
-
-// OnOrderChanged implements block.BlockLifecycleListener.
-func (h *WsHandler) OnOrderChanged(uuid string, order []string) {
-	h.sendTo(uuid, protocol.NewOrderChangedFrame(order))
-}
-
-// TextMarks implements editor.TextMarksNotifier. Marks are a render-back, not an
-// ack — nobody asked for them — so they go to uuid's registered owner.
-func (h *WsHandler) TextMarks(uuid, feature string, complete bool, blocks []domain.BlockMarks) {
-	h.sendTo(uuid, protocol.NewTextMarksFrame(feature, complete, blocks))
-}
-
-// Either way the created block reaches the client as a render-back
-// (insert-block, or replace-block for a transform); the ack only reports the
-// outcome.
-func (h *WsHandler) handleExtract(f inboundFrame) {
-	var p protocol.ExtractFrame
-	if err := json.Unmarshal(f.raw, &p); err != nil {
-		h.refuse(f, protocol.TypeExtract, err)
-		return
-	}
-
-	action := p.Operation
-	if action == "" {
-		action = block.ActionExtract
-	}
-
-	_, _, err := h.ServiceProvider.Editor.CreateBlockFromEntries(
-		f.uuid, p.TargetKind, p.Entries, action, p.BlockID)
-	if err != nil {
-		logger.Warn("ws: extract block failed", "err", err)
-		f.reply(protocol.NewErrorFrame(fmt.Sprintf("Failed to extract block: %v", err)))
-	}
-	if p.OpID != "" {
-		f.reply(protocol.NewExtractAckFrame(p.OpID, err))
-	}
-}
-
-// handleLoad answers with the document this channel is bound to. Finding
-// nothing is an ANSWER too — empty content, which the client mounts as an empty
-// document — because the editor is already on screen waiting for one.
-//
-// An answer that carries the container's .meta, as every stored container's
-// does, is followed by the container as it is stored now, told to the workspace
-// (WorkspaceBroadcast.ContainerUpdated): the two ride different sockets, which
-// have no order between them, so an answer built before a write could otherwise
-// land after that write's container-updated and leave the client holding the
-// older .meta.
-func (h *WsHandler) handleLoad(f inboundFrame) {
-	var msg protocol.LoadFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeLoad, err)
-		return
-	}
-
-	content, found := documentContent{sp: h.ServiceProvider}.read(f.uuid)
-	if !found {
-		content = protocol.DocumentContent{Mode: "wysiwyg"}
-	}
-	reply := protocol.NewLoadContentFrame(content)
-	if msg.OpID != "" {
-		reply = reply.WithOpID(msg.OpID)
-	}
-	f.reply(reply)
-	if content.Meta != nil {
-		h.broadcast.ContainerUpdated(f.uuid, domain.ChangeMeta, false)
-	}
-}
-
-// handlePaste hands a clipboard to the block registry to make sense of. Every
-// kind's created blocks arrive as insert-block render-backs — the authoritative
-// render signal — so the ack reports only what happened.
-func (h *WsHandler) handlePaste(f inboundFrame) {
-	var msg protocol.PasteFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypePaste, err)
-		return
-	}
-
-	// The wire states a paste's landing place as an anchor; this is where it
-	// becomes the index every paste path below takes.
-	index := h.ServiceProvider.Editor.ResolveAnchor(f.uuid, msg.Anchor)
-
-	if msg.Kind == protocol.PasteKindNativeDrop {
-		// The entries name files rather than carrying them: the server reads the
-		// bytes off disk. See PasteKindNativeDrop for why that capability is on this
-		// wire at all, and allowOrigin for what keeps it off a foreign page's.
-		f.reply(protocol.NewPasteAckFrame(msg.OpID,
-			h.ServiceProvider.Editor.HandleNativeDrop(f.uuid, msg.Entries, index)))
-		return
-	}
-
-	if msg.Kind == protocol.PasteKindNativeClipboard {
-		// The frame carries no clipboard: the page's DataTransfer was empty, which is
-		// exactly the signal (#87), so the server reads the OS clipboard itself. See
-		// PasteKindNativeClipboard for why that capability is on this wire at all, and
-		// allowOrigin for what keeps it off a foreign page's.
-		f.reply(protocol.NewPasteAckFrame(msg.OpID,
-			h.ServiceProvider.Editor.HandleNativeClipboard(f.uuid, index)))
-		return
-	}
-
-	if msg.Kind == protocol.PasteKindSlice {
-		if _, err := h.ServiceProvider.Editor.HandlePasteSlice(f.uuid, msg.Slice, index); err != nil {
-			logger.Warn("ws: paste slice failed", "uuid", f.uuid, "err", err)
-			f.reply(protocol.NewPasteFailedFrame(msg.OpID, err))
-			return
-		}
-		// A slice reconstruction creates several blocks and names none of them: the
-		// outcome alone says the server took the clipboard, and the empty identity
-		// is the point — there is no single block for a caret to be consumed
-		// against.
-		f.reply(protocol.NewPasteAckFrame(msg.OpID, block.PasteBlock("", "", "")))
-		return
-	}
-
-	if msg.Kind == protocol.PasteKindPlace {
-		f.reply(protocol.NewPasteAckFrame(msg.OpID,
-			h.ServiceProvider.Editor.HandlePlacement(f.uuid, msg.Entries, index)))
-		return
-	}
-
-	f.reply(protocol.NewPasteAckFrame(msg.OpID,
-		h.ServiceProvider.Editor.HandlePaste(f.uuid, msg.Entries, index)))
-}
-
-// handleDetectExtractions answers which kinds would accept a selection. It
-// creates nothing, so it claims no listener ownership.
-func (h *WsHandler) handleDetectExtractions(f inboundFrame) {
-	var msg protocol.DetectExtractionsFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeDetectExtractions, err)
-		return
-	}
-	f.reply(protocol.NewDetectExtractionsResultFrame(msg.OpID,
-		h.ServiceProvider.Editor.DetectExtractions(f.uuid, msg.SourceKind, msg.Entries)))
-}
-
-// handleExport serves the whole document in the requested export format (absent
-// means markdown; an unknown format is refused). THIS handler owns the exclusion
-// policy — the closure dropping ai-blocks, because prior Q&A is conversation
-// rather than document content; another caller may filter differently.
-func (h *WsHandler) handleExport(f inboundFrame) {
-	var msg protocol.ExportFrame
-	if err := json.Unmarshal(f.raw, &msg); err != nil {
-		h.refuse(f, protocol.TypeExport, err)
-		return
-	}
-	format := msg.Format
-	if format == "" {
-		format = block.ExportFormatMarkdown
-	}
-	generator, ok := block.ExportGenerators{}.Lookup(format)
-	if !ok {
-		f.reply(protocol.NewErrorFrame(fmt.Sprintf("unsupported export format %q", format)))
-		return
-	}
-	content, err := h.ServiceProvider.Editor.Export(f.uuid,
-		func(b domain.SieveBlock) bool { return b.Kind != "ai-block" }, generator)
-	if err != nil {
-		f.reply(protocol.NewErrorFrame(fmt.Sprintf("export failed: %v", err)))
-		return
-	}
-	f.reply(protocol.NewExportContentFrame(msg.OpID, format, content))
-}
-
-// handleFocus records that the user is dwelling on this document — as the
-// document's own durable count, and as the run's volatile "this is what is being
-// read", which anything deriving from the open document follows. It answers
-// nothing: the count is read from the meta panel, never from this frame.
-func (h *WsHandler) handleFocus(f inboundFrame) {
-	h.ServiceProvider.Editor.SetFocusedDocument(f.uuid)
-	if h.ServiceProvider.State != nil && h.ServiceProvider.State.LoadSession().ShowsNonDocument(f.uuid) {
-		return
-	}
-	if _, err := h.ServiceProvider.Documents.IncrementFocusCount(f.uuid); err != nil {
-		logger.Debug("ws: focus for an unknown document", "uuid", f.uuid, "err", err)
 	}
 }
 
@@ -1130,24 +479,6 @@ func (h *WsHandler) handleWorkspaceFeatureControl(f inboundFrame) {
 	}
 	if err := h.ServiceProvider.Inspection.SetWorkspaceFeature(msg.Feature, msg.Enabled, msg.Parameters); err != nil {
 		logger.Warn("ws: feature-control dropped", "feature", msg.Feature, "err", err)
-	}
-}
-
-// handleDocumentFeatureControl switches a feature for THIS document alone. The
-// refusal is answered here, unlike on the workspace wire: a document channel
-// already carries error frames for the frames it could not serve, and a dialog
-// that asked for a feature is waiting to be told it cannot have one.
-func (h *WsHandler) handleDocumentFeatureControl(f inboundFrame) {
-	msg, ok := h.featureControl(f)
-	if !ok {
-		return
-	}
-	if h.ServiceProvider.Inspection == nil {
-		return
-	}
-	if err := h.ServiceProvider.Inspection.SetDocumentFeature(f.uuid, msg.Feature, msg.Enabled, msg.Parameters); err != nil {
-		logger.Warn("ws: feature-control refused", "uuid", f.uuid, "feature", msg.Feature, "err", err)
-		f.reply(protocol.NewErrorFrame(fmt.Sprintf("%s refused: %v", protocol.TypeFeatureControl, err)))
 	}
 }
 

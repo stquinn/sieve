@@ -3,12 +3,11 @@
 // for by the page's address and answered over one connection per notebook,
 // shared by every page shown of it in the window.
 //
-// A connection is a notebook's document channel and the provider over it.
-// For a notebook mounted in a tab (adopt) it is that mount's: its channel and
-// its provider answer, and nothing here opens or closes them. For any other it
-// is opened here when the first page of the notebook is asked for — the channel,
-// the follower model and its load — and closed when the last link to it is
-// released, lost or let go.
+// A connection is a notebook's model and the provider over it. For a notebook
+// mounted in a tab (adopt) it is that mount's, and nothing here opens or closes
+// it. For any other it is opened here when the first page of the notebook is
+// asked for — the follower model and its load — and closed when the last link
+// to it is released, lost or let go.
 //
 // An address is opaque here. A page of a mounted notebook is known at once by
 // the page whose `origin` is that address; any other address is resolved by
@@ -42,7 +41,7 @@ import { InkProviderAdapter } from './ink-provider-adapter.js'
 class NotebookConnection {
   /** @type {string} */ uuid
   /** @type {InkContainerProvider} */ provider
-  /** @type {boolean} whether its channel and model were opened here, and so are closed here */ owned
+  /** @type {boolean} whether its model was opened here, and so is closed here */ owned
   /** @type {Promise<void>} resolves once the provider answers for the notebook; rejects when it never will */ ready
   /** @type {Set<NotebookPageLink>} */ links = new Set()
   /** @type {string} */ #name = ''
@@ -329,7 +328,7 @@ export class InkConnections {
    * @param {AddressResolver} addresses
    */
   constructor(documents, feed, addresses) {
-    if (!documents || typeof documents.open !== 'function' || typeof documents.close !== 'function' || typeof documents.load !== 'function') {
+    if (!documents || typeof documents.load !== 'function') {
       throw new ContractViolation('InkConnections: construct over the DocumentService')
     }
     if (!feed || typeof feed.open !== 'function' || typeof feed.close !== 'function') {
@@ -370,8 +369,8 @@ export class InkConnections {
 
   /**
    * A notebook is mounted in a tab: its pages are answered over its mount's
-   * provider and channel from now on. A connection opened here to the notebook
-   * becomes the mount's, whose channel has taken its place. A provider that is
+   * provider from now on. A connection opened here to the notebook becomes the
+   * mount's, whose model has taken its place. A provider that is
    * no ink provider is ignored.
    * @param {any} provider the mount's provider
    */
@@ -384,7 +383,7 @@ export class InkConnections {
   }
 
   /**
-   * The mount of `provider` is closing, and its channel with it: every link
+   * The mount of `provider` is closing, and its model with it: every link
    * answered over it is lost.
    * @param {any} provider
    */
@@ -444,14 +443,13 @@ export class InkConnections {
   }
 
   /**
-   * Opens a connection to the notebook `uuid`: its follower model, its channel,
-   * and its load, which the connection is ready on.
+   * Opens a connection to the notebook `uuid`: its follower model and its load,
+   * which the connection is ready on.
    * @param {string} uuid @returns {NotebookConnection}
    */
   #open(uuid) {
     const model = this.#feed.open(uuid, InkConnections.NOTEBOOK_KIND)
     const provider = /** @type {InkContainerProvider} */ (/** @type {unknown} */ (new InkProviderAdapter(model, this.#documents)))
-    this.#documents.open(uuid, { onMessage: () => {} })
     const connection = new NotebookConnection(uuid, provider, true, this.#documents.load(uuid).then(() => {}))
     connection.ready.catch((err) => {
       console.warn('[ink] the notebook of a page could not be reached', uuid, err)
@@ -496,14 +494,13 @@ export class InkConnections {
     for (const link of links) link.lose()
   }
 
-  /** Forgets `connection`, which stops following its notebook, closing its channel and model when they were opened here.
+  /** Forgets `connection`, which stops following its notebook, closing its model when it was opened here.
    *  @param {NotebookConnection} connection */
   #close(connection) {
     if (this.#connections.get(connection.uuid) === connection) this.#connections.delete(connection.uuid)
     connection.unfollow()
     if (!connection.owned) return
     connection.owned = false
-    this.#documents.close(connection.uuid)
     this.#feed.close(connection.uuid)
   }
 }

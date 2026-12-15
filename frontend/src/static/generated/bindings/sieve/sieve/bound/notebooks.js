@@ -26,6 +26,35 @@ export function DiaryToday(deviceID) {
 }
 
 /**
+ * InkPage answers page pageID of notebook uuid, or of the notebook the
+ * Live view mirrors for its uuid, drawn by renderer when it kept a drawing,
+ * and holds the note open for uuid's view: its ink arrives as notebook:ink
+ * events. A page refused is a *notebook.PageRefused.
+ * @param {string} uuid
+ * @param {string} pageID
+ * @param {string} renderer
+ * @returns {$CancellablePromise<notebook$0.InkPageAnswer>}
+ */
+export function InkPage(uuid, pageID, renderer) {
+    return $Call.ByID(901987406, uuid, pageID, renderer).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
+}
+
+/**
+ * KeepDrawing keeps drawing, made at key of page pageID of notebook uuid,
+ * while the note still stands at key.
+ * @param {string} uuid
+ * @param {string} pageID
+ * @param {string} key
+ * @param {string} drawing
+ * @returns {$CancellablePromise<void>}
+ */
+export function KeepDrawing(uuid, pageID, key, drawing) {
+    return $Call.ByID(1389825472, uuid, pageID, key, drawing);
+}
+
+/**
  * LiveNote is the uuid of the notebook the Live view mirrors; "" when it
  * mirrors none.
  * @returns {$CancellablePromise<string>}
@@ -44,8 +73,19 @@ export function LiveNote() {
  */
 export function OpenOnTablet(uuid, pageID) {
     return $Call.ByID(3432321202, uuid, pageID).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType0($result);
+        return $$createType1($result);
     }));
+}
+
+/**
+ * PageViewed tells the transcripts page pageID of notebook uuid was looked
+ * at.
+ * @param {string} uuid
+ * @param {string} pageID
+ * @returns {$CancellablePromise<void>}
+ */
+export function PageViewed(uuid, pageID) {
+    return $Call.ByID(554732452, uuid, pageID);
 }
 
 /**
@@ -61,4 +101,5 @@ export function Resync(uuid) {
 }
 
 // Private type creation functions
-const $$createType0 = notebook$0.Opening.createFrom;
+const $$createType0 = notebook$0.InkPageAnswer.createFrom;
+const $$createType1 = notebook$0.Opening.createFrom;

@@ -1,7 +1,7 @@
 // @ts-check
 // ChatLens — the lens a chat gets. It is mounted over the real ChatProviderAdapter
-// on a FakeSocket, so what is pinned is the whole path from the frames a chat's
-// exchanges arrive as to the thread drawn as a conversation (two messages per
+// on the real host data plane, so what is pinned is the whole path from the
+// changes a chat's exchanges arrive as to the thread drawn as a conversation (two messages per
 // exchange, a day separator before each day's first message, the times kept
 // moving by the surface's clock), that what a message offers reaches the
 // provider, the clipboard or the lens's event stream and nothing else, the
@@ -22,8 +22,7 @@ import { ChatMessage } from '../src/static/renderers/chat-message.js'
 import { PendingSlot } from '../src/static/renderers/pending-slot.js'
 import { ThreadTime } from '../src/static/renderers/thread-time.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
-import { DocumentFrame } from '../src/static/generated/protocol.js'
-import { providerRig, FakeSocket } from './helpers/service-rig.js'
+import { providerRig, change, marksFound, settle } from './helpers/service-rig.js'
 import { ChatShowcase } from './helpers/chat-showcase.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
 
@@ -45,7 +44,17 @@ async function presented(blocks) {
   document.body.appendChild(root)
   await lens.presentMode('wysiwyg', root)
   const thread = /** @type {HTMLElement} */ (root.querySelector('.chat-thread'))
-  return Object.assign(rig, { lens, root, thread, chat: /** @type {ChatProviderAdapter} */ (rig.provider) })
+  const model = rig.model
+  /** What reaches the chat's model: an exchange made, a change to one by its job, and find's marks. */
+  const go = {
+    /** @param {string} id @param {Record<string, any>} attrs */
+    arrives: (id, attrs) => model.applyChange(change.inserted(id, 'ai-block', attrs, -1)),
+    /** @param {string} id @param {Record<string, any>} patch */
+    changed: (id, patch) => model.applyBlockChanged({ uuid: CHAT, block: { id, kind: 'ai-block', attrs: { ...model.getBlock(id)?.attrs, ...patch } } }),
+    /** @param {any} found */
+    marks: (found) => model.applyMarks(found),
+  }
+  return Object.assign(rig, { lens, root, thread, go, chat: /** @type {ChatProviderAdapter} */ (rig.provider) })
 }
 
 /** @param {Element} root @returns {HTMLElement[]} the thread's messages, in order */
@@ -78,7 +87,6 @@ function freezeClock() {
 describe('ChatLens', () => {
   beforeAll(() => { Object.assign(/** @type {any} */ (globalThis).TipTap, { MarkdownIt }) })
   afterAll(() => { delete /** @type {any} */ (globalThis).TipTap.MarkdownIt })
-  beforeEach(() => FakeSocket.reset())
   afterEach(() => { document.body.innerHTML = ''; vi.restoreAllMocks(); vi.useRealTimers() })
 
   it('refuses a provider that is not a chat\'s', () => {
@@ -129,33 +137,33 @@ describe('ChatLens', () => {
   })
 
   it('tells the status bar again when an exchange arrives, and not when one is redrawn', async () => {
-    const { lens, sock } = await presented([exchange(X1, 'PENDING', 'first?')])
+    const { lens, go } = await presented([exchange(X1, 'PENDING', 'first?')])
     /** @type {string[]} */ const told = []
     lens.onEvent((e) => { if (e.type === 'stats') told.push(((/** @type {any} */ (e)).readout || [])[0].text) })
-    sock.driveMessage({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: X1, attrs: { status: 'COMPLETE', answer: [prose('one')] } })
-    sock.driveMessage({ type: DocumentFrame.INSERT_BLOCK, id: X2, kind: 'ai-block', index: -1, attrs: exchange(X2, 'PENDING', 'second?').attrs })
+    go.changed(X1, { status: 'COMPLETE', answer: [prose('one')] })
+    go.arrives(X2, exchange(X2, 'PENDING', 'second?').attrs)
     expect(told).toEqual(['chat · 2 exchanges'])
   })
 
   it('an empty chat says so, until its first exchange arrives', async () => {
-    const { root, sock } = await presented([])
+    const { root, go } = await presented([])
     expect(messages(root)).toEqual([])
     expect(showsEmpty(root)).toBe(true)
     expect(root.querySelector('.chat-thread__empty')?.textContent).toBe(ChatThreadSurface.EMPTY_TEXT)
-    sock.driveMessage({ type: DocumentFrame.INSERT_BLOCK, id: X1, kind: 'ai-block', index: -1, attrs: exchange(X1, 'PENDING', 'first?').attrs })
+    go.arrives(X1, exchange(X1, 'PENDING', 'first?').attrs)
     expect(messages(root).map((m) => m.getAttribute('data-id'))).toEqual([X1, X1])
     expect(showsEmpty(root)).toBe(false)
   })
 
   it('repaints on a change, redrawing only the exchange it names and never rebuilding an earlier message', async () => {
-    const { root, sock } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')])])
+    const { root, go } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')])])
     const [question, answer] = messages(root)
     const firstAnswer = answer.querySelector('.chat-message__body > *')
     const draw = vi.spyOn(ChatMessage.prototype, 'draw')
 
-    sock.driveMessage({ type: DocumentFrame.INSERT_BLOCK, id: X2, kind: 'ai-block', index: -1, attrs: exchange(X2, 'PENDING', 'second?').attrs })
-    sock.driveMessage({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: X2, attrs: { answer: [prose('a block')] } })
-    sock.driveMessage({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: X2, attrs: { status: 'COMPLETE', answer: [prose('a block'), prose('another')] } })
+    go.arrives(X2, exchange(X2, 'PENDING', 'second?').attrs)
+    go.changed(X2, { answer: [prose('a block')] })
+    go.changed(X2, { status: 'COMPLETE', answer: [prose('a block'), prose('another')] })
 
     const [keptQuestion, keptAnswer] = messages(root)
     expect([keptQuestion, keptAnswer]).toEqual([question, answer])
@@ -176,14 +184,15 @@ describe('ChatLens', () => {
   it('Retry on a failed block of an answer asks the chat to run that block again, through its exchange', async () => {
     const CHILD = '0198c1a0-0000-7000-8000-0000000000d1'
     const failed = { kind: 'code', attrs: { id: CHILD, language: 'go', source: 'x := 1', status: 'ERROR' } }
-    const { root, chat, sock } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one'), failed])])
+    const { root, chat, services } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one'), failed])])
     const held = vi.spyOn(chat, 'requestRetryHeld')
     const retries = message(root, X1, 'answer').querySelectorAll('.block-retry__button')
     expect([retries.length, message(root, X1, 'question').querySelectorAll('.block-retry').length]).toEqual([1, 0])
     const retry = /** @type {HTMLButtonElement} */ (retries[0])
     retry.click()
     expect(held.mock.calls).toEqual([[X1, CHILD]])
-    expect(sock.sentOfType(DocumentFrame.RETRY_BLOCK_JOB)).toEqual([{ type: 'retry-block-job', uuid: CHAT, id: CHILD }])
+    await settle()
+    expect(services.editor.RetryBlockJob.mock.calls).toEqual([[CHAT, CHILD]])
   })
 
   it.each([
@@ -248,10 +257,10 @@ describe('ChatLens', () => {
   })
 
   it('keeps the latest answer\'s actions shown, and hands that on to the next answer as it arrives', async () => {
-    const { root, sock } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')])])
+    const { root, go } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')])])
     const latest = () => messages(root).filter((m) => m.classList.contains(ChatMessage.LATEST_CLASS)).map((m) => m.getAttribute('data-side') + ':' + m.getAttribute('data-id'))
     expect(latest()).toEqual(['answer:' + X1])
-    sock.driveMessage({ type: DocumentFrame.INSERT_BLOCK, id: X2, kind: 'ai-block', index: -1, attrs: exchange(X2, 'PENDING', 'second?').attrs })
+    go.arrives(X2, exchange(X2, 'PENDING', 'second?').attrs)
     expect(latest()).toEqual(['answer:' + X2])
   })
 
@@ -270,11 +279,11 @@ describe('ChatLens', () => {
     ['at the newest, it keeps the newest in view', 300, 800],
     ['scrolled away, it is left where it is', 100, 100],
   ])('when an exchange arrives with the reader %s', async (_name, scrolledTo, expected) => {
-    const { root, thread, sock } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')])])
+    const { root, thread, go } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')])])
     Object.defineProperty(thread, 'scrollHeight', { configurable: true, get: () => 400 + 100 * messages(root).length })
     Object.defineProperty(thread, 'clientHeight', { configurable: true, get: () => 300 })
     thread.scrollTop = scrolledTo
-    sock.driveMessage({ type: DocumentFrame.INSERT_BLOCK, id: X3, kind: 'ai-block', index: -1, attrs: exchange(X3, 'PENDING', 'more?').attrs })
+    go.arrives(X3, exchange(X3, 'PENDING', 'more?').attrs)
     expect(thread.scrollTop).toBe(expected)
   })
 
@@ -313,12 +322,11 @@ describe('ChatLens', () => {
     expect(scroll).toBe(left)
     away.lens.destroy()
 
-    FakeSocket.reset()
     const back = await presented(blocks)
     scroller(back.thread, back.root)
     back.lens.restoreScroll(/** @type {number} */ (scroll))
     expect(back.thread.scrollTop).toBe(restoredTo)
-    back.sock.driveMessage({ type: DocumentFrame.INSERT_BLOCK, id: X2, kind: 'ai-block', index: -1, attrs: exchange(X2, 'PENDING', 'second?').attrs })
+    back.go.arrives(X2, exchange(X2, 'PENDING', 'second?').attrs)
     expect(back.thread.scrollTop).toBe(afterArrival)
   })
 
@@ -348,14 +356,14 @@ describe('ChatLens', () => {
   })
 
   it('Jump to latest says when something has arrived since the reader left the newest, and pressing it returns there and resumes following', async () => {
-    const { root, thread, lens, sock } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')])])
+    const { root, thread, lens, go } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')])])
     const surface = /** @type {ChatThreadSurface} */ (lens.surface)
     const jump = /** @type {HTMLButtonElement} */ (thread.querySelector('.' + ChatThreadSurface.JUMP_CLASS))
     Object.defineProperty(thread, 'scrollHeight', { configurable: true, get: () => 400 + 100 * messages(root).length })
     Object.defineProperty(thread, 'clientHeight', { configurable: true, get: () => 300 })
     thread.scrollTop = 100
     thread.dispatchEvent(new Event('scroll'))
-    sock.driveMessage({ type: DocumentFrame.INSERT_BLOCK, id: X2, kind: 'ai-block', index: -1, attrs: exchange(X2, 'PENDING', 'second?').attrs })
+    go.arrives(X2, exchange(X2, 'PENDING', 'second?').attrs)
     expect(thread.scrollTop).toBe(100)
     expect([jump.hidden, surface.arrivedSince, jump.classList.contains(ChatThreadSurface.ARRIVED_CLASS)]).toEqual([false, true, true])
     expect(jump.getAttribute('aria-label')).toBe(ChatThreadSurface.ARRIVED_LABEL)
@@ -363,7 +371,7 @@ describe('ChatLens', () => {
     jump.click()
     expect(thread.scrollTop).toBe(800)
     expect([jump.hidden, surface.arrivedSince]).toEqual([true, false])
-    sock.driveMessage({ type: DocumentFrame.INSERT_BLOCK, id: X3, kind: 'ai-block', index: -1, attrs: exchange(X3, 'PENDING', 'third?').attrs })
+    go.arrives(X3, exchange(X3, 'PENDING', 'third?').attrs)
     expect(thread.scrollTop).toBe(1000)
     expect(jump.hidden).toBe(true)
   })
@@ -378,12 +386,12 @@ describe('ChatLens', () => {
   })
 
   it('destroy empties the root, releases its messages and stops following the chat', async () => {
-    const { lens, root, sock } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')])])
+    const { lens, root, go } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')])])
     const destroyed = vi.spyOn(ChatMessage.prototype, 'destroy')
     lens.destroy()
     expect(root.childElementCount).toBe(0)
     expect(destroyed).toHaveBeenCalledTimes(2)
-    sock.driveMessage({ type: DocumentFrame.INSERT_BLOCK, id: X2, kind: 'ai-block', index: -1, attrs: exchange(X2, 'PENDING', 'second?').attrs })
+    go.arrives(X2, exchange(X2, 'PENDING', 'second?').attrs)
     expect(root.childElementCount).toBe(0)
   })
 })
@@ -393,7 +401,6 @@ describe('ChatLens', () => {
 describe('ChatLens — find', () => {
   beforeAll(() => { Object.assign(/** @type {any} */ (globalThis).TipTap, { MarkdownIt }) })
   afterAll(() => { delete /** @type {any} */ (globalThis).TipTap.MarkdownIt })
-  beforeEach(() => FakeSocket.reset())
   afterEach(() => { document.body.innerHTML = ''; vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
   const Q1 = '0198c1a0-0000-7000-8000-0000000000a1'
@@ -406,11 +413,7 @@ describe('ChatLens — find', () => {
     { id: X2, kind: 'ai-block', attrs: { status: 'DISPATCHED', createdAt: '2026-11-27T13:59:09Z', question: [prose('and now?')], answer: [element(A2, 'a signal')] } },
   ]
   /** @param {Array<[string, any[]]>} blocks */
-  const found = (blocks) => ({
-    type: DocumentFrame.TEXT_MARKS, feature: 'find', complete: true,
-    count: blocks.reduce((n, [, m]) => n + m.length, 0),
-    blocks: blocks.map(([blockId, marks]) => ({ blockId, marks })),
-  })
+  const found = (blocks) => marksFound(CHAT, 'find', true, blocks)
   const signal = () => [FakeHighlights.mark('signal', 0, 'prose')]
 
   /** Counts every time a mark or its block is brought into view. @returns {{count: number}} */
@@ -423,8 +426,8 @@ describe('ChatLens — find', () => {
   it('draws the marks in the blocks holding them, lands on the first, and steps through them in the host order', async () => {
     const fake = new FakeHighlights().install()
     scrolling()
-    const { lens, sock } = await presented(thread())
-    sock.driveMessage(found([[Q1, signal()], [A1, signal()], [A2, signal()]]))
+    const { lens, go } = await presented(thread())
+    go.marks(found([[Q1, signal()], [A1, signal()], [A2, signal()]]))
     expect(fake.find()).toEqual({ all: ['signal', 'signal', 'signal'], current: ['signal'] })
     expect(lens.findPosition()).toEqual({ current: 1, total: 3 })
     expect(lens.currentFindMark()).toMatchObject({ blockId: Q1, quote: 'signal' })
@@ -440,12 +443,12 @@ describe('ChatLens — find', () => {
   it('a changed term lands on its first mark and leaves exactly one mark shown as current', async () => {
     const fake = new FakeHighlights().install()
     scrolling()
-    const { lens, sock } = await presented(thread())
-    sock.driveMessage(found([[Q1, signal()], [A1, signal()], [A2, signal()]]))
+    const { lens, go } = await presented(thread())
+    go.marks(found([[Q1, signal()], [A1, signal()], [A2, signal()]]))
     lens.findStep(1)
     lens.findStep(1)
     const the = () => [FakeHighlights.mark('the', 0, 'prose')]
-    sock.driveMessage(found([[Q1, the()], [A1, the()]]))
+    go.marks(found([[Q1, the()], [A1, the()]]))
     expect(lens.findPosition()).toEqual({ current: 1, total: 2 })
     expect(lens.currentFindMark()).toMatchObject({ blockId: Q1, quote: 'the' })
     expect(fake.find()).toEqual({ all: ['the', 'the'], current: ['the'] })
@@ -454,9 +457,9 @@ describe('ChatLens — find', () => {
   it('scrolls nothing when a result arrives, and brings the mark into view when the reader steps', async () => {
     new FakeHighlights().install()
     const scrolled = scrolling()
-    const { lens, sock } = await presented(thread())
+    const { lens, go } = await presented(thread())
     const before = scrolled.count
-    sock.driveMessage(found([[Q1, signal()], [A1, signal()]]))
+    go.marks(found([[Q1, signal()], [A1, signal()]]))
     expect(scrolled.count).toBe(before)
     lens.findStep(1)
     expect(scrolled.count).toBe(before + 1)
@@ -465,10 +468,10 @@ describe('ChatLens — find', () => {
   it('keeps an answer\'s marks and its current mark while the answer is drawn again as it is written, scrolling nothing', async () => {
     const fake = new FakeHighlights().install()
     const scrolled = scrolling()
-    const { sock } = await presented(thread())
-    sock.driveMessage(found([[A2, signal()]]))
+    const { go } = await presented(thread())
+    go.marks(found([[A2, signal()]]))
     const before = scrolled.count
-    sock.driveMessage({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: X2, attrs: { answer: [element(A2, 'a signal, still being written')] } })
+    go.changed(X2, { answer: [element(A2, 'a signal, still being written')] })
     expect(fake.find()).toEqual({ all: ['signal'], current: ['signal'] })
     expect(scrolled.count).toBe(before)
   })
@@ -476,10 +479,10 @@ describe('ChatLens — find', () => {
   it('a complete empty result, which closing find sends, leaves nothing drawn and nothing current', async () => {
     const fake = new FakeHighlights().install()
     scrolling()
-    const { lens, sock } = await presented(thread())
-    sock.driveMessage(found([[Q1, signal()], [A1, signal()]]))
+    const { lens, go } = await presented(thread())
+    go.marks(found([[Q1, signal()], [A1, signal()]]))
     lens.findStep(1)
-    sock.driveMessage(found([]))
+    go.marks(found([]))
     expect(fake.find()).toEqual({ all: [], current: [] })
     expect(lens.findPosition()).toEqual({ current: 0, total: 0 })
     expect(lens.currentFindMark()).toBeNull()
@@ -494,7 +497,6 @@ describe('ChatLens — find', () => {
 describe('ChatLens — reveal', () => {
   beforeAll(() => { Object.assign(/** @type {any} */ (globalThis).TipTap, { MarkdownIt }) })
   afterAll(() => { delete /** @type {any} */ (globalThis).TipTap.MarkdownIt })
-  beforeEach(() => FakeSocket.reset())
   afterEach(() => { document.body.innerHTML = ''; vi.restoreAllMocks() })
 
   const revealed = (/** @type {HTMLElement} */ root) => Array.from(root.querySelectorAll('.' + ChatMessage.REVEALED_CLASS)).map((el) => el.getAttribute('data-side') + ':' + el.getAttribute('data-id'))
@@ -560,7 +562,7 @@ describe('ChatLens — reveal', () => {
 describe('ChatLens — times and days', () => {
   beforeAll(() => { Object.assign(/** @type {any} */ (globalThis).TipTap, { MarkdownIt }) })
   afterAll(() => { delete /** @type {any} */ (globalThis).TipTap.MarkdownIt })
-  beforeEach(() => { FakeSocket.reset(); freezeClock() })
+  beforeEach(() => freezeClock())
   afterEach(() => { document.body.innerHTML = ''; vi.restoreAllMocks(); vi.useRealTimers() })
 
   /** @param {HTMLElement} el */
@@ -657,15 +659,15 @@ describe('ChatLens — times and days', () => {
   })
 
   it('runs the one-second tick only while an answer is being written', async () => {
-    const { lens, sock } = await presented([exchange(X1, 'COMPLETE', 'a?', [prose('A')], { createdAt: local(28, 11, 0), completedAt: local(28, 11, 1) })])
+    const { lens, go } = await presented([exchange(X1, 'COMPLETE', 'a?', [prose('A')], { createdAt: local(28, 11, 0), completedAt: local(28, 11, 1) })])
     const surface = /** @type {ChatThreadSurface} */ (lens.surface)
     const idle = vi.getTimerCount()
     expect(surface.ticking).toBe(false)
-    sock.driveMessage({ type: DocumentFrame.INSERT_BLOCK, id: X2, kind: 'ai-block', index: -1, attrs: exchange(X2, 'PENDING', 'b?', [], { createdAt: local(28, 11, 59) }).attrs })
+    go.arrives(X2, exchange(X2, 'PENDING', 'b?', [], { createdAt: local(28, 11, 59) }).attrs)
     expect([surface.ticking, vi.getTimerCount()]).toEqual([true, idle + 1])
-    sock.driveMessage({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: X2, attrs: { answer: [prose('a block')] } })
+    go.changed(X2, { answer: [prose('a block')] })
     expect(surface.ticking).toBe(true)
-    sock.driveMessage({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: X2, attrs: { status: 'COMPLETE', completedAt: local(28, 12, 0), answer: [prose('a block')] } })
+    go.changed(X2, { status: 'COMPLETE', completedAt: local(28, 12, 0), answer: [prose('a block')] })
     expect([surface.ticking, vi.getTimerCount()]).toEqual([false, idle])
   })
 })
@@ -678,7 +680,6 @@ describe('ChatLens — times and days', () => {
 describe('ChatLens — its selection and its ask', () => {
   beforeAll(() => { Object.assign(/** @type {any} */ (globalThis).TipTap, { MarkdownIt }) })
   afterAll(() => { delete /** @type {any} */ (globalThis).TipTap.MarkdownIt })
-  beforeEach(() => FakeSocket.reset())
   afterEach(() => { document.body.innerHTML = ''; vi.restoreAllMocks(); document.getSelection()?.removeAllRanges() })
 
   /** The parts of a context that say what it names. @param {any} ctx */
@@ -707,10 +708,10 @@ describe('ChatLens — its selection and its ask', () => {
   })
 
   it('follows the last exchange as one arrives, and tells its listeners', async () => {
-    const { lens, sock } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')])])
+    const { lens, go } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')])])
     /** @type {any[]} */ const heard = []
     lens.onSelectionUpdate((ctx) => heard.push(ctx.blockId))
-    sock.driveMessage({ type: DocumentFrame.INSERT_BLOCK, id: X2, kind: 'ai-block', index: -1, attrs: exchange(X2, 'PENDING', 'second?').attrs })
+    go.arrives(X2, exchange(X2, 'PENDING', 'second?').attrs)
     expect(heard).toEqual([X2])
   })
 
@@ -742,10 +743,10 @@ describe('ChatLens — its selection and its ask', () => {
   })
 
   it('every press of Quote is a quote, the same one again included; a selection that moves is not', async () => {
-    const { lens, root, sock } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')]), exchange(X2, 'COMPLETE', 'second?', [prose('two')])])
+    const { lens, root, go } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')]), exchange(X2, 'COMPLETE', 'second?', [prose('two')])])
     /** @type {any[]} */ const quotes = []
     lens.onEvent((e) => { if (e.type === SurfaceIntent.QUOTE) quotes.push([e.blockId, e.text]) })
-    sock.driveMessage({ type: DocumentFrame.INSERT_BLOCK, id: X3, kind: 'ai-block', index: -1, attrs: exchange(X3, 'PENDING', 'third?').attrs })
+    go.arrives(X3, exchange(X3, 'PENDING', 'third?').attrs)
     control(message(root, X1, 'answer'), 'quote').click()
     control(message(root, X1, 'answer'), 'quote').click()
     control(message(root, X1, 'question'), 'quote').click()
@@ -754,9 +755,9 @@ describe('ChatLens — its selection and its ask', () => {
   })
 
   it('after a quote the selection follows the last exchange as the chat grows', async () => {
-    const { lens, root, sock } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')])])
+    const { lens, root, go } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')])])
     control(message(root, X1, 'answer'), 'quote').click()
-    sock.driveMessage({ type: DocumentFrame.INSERT_BLOCK, id: X2, kind: 'ai-block', index: -1, attrs: exchange(X2, 'PENDING', 'second?').attrs })
+    go.arrives(X2, exchange(X2, 'PENDING', 'second?').attrs)
     expect(named(lens.getSelectionContext())).toEqual(exchangeNamed(X2, '"second?"'))
   })
 
@@ -773,11 +774,11 @@ describe('ChatLens — its selection and its ask', () => {
     const quote = { kind: 'reference', attrs: { id: 'r0', uri: 'sieve://' + CHAT + '/' + X1, rel: 'target', displayAs: 'quote', cache: { quote: 'one' } } }
     const attachment = { kind: 'reference', attrs: { id: 'r1', uri: 'sieve://0198c1a0-0002-7000-8000-0000000000f1', rel: 'attach', cache: { title: 'Auth Design' } } }
     const quoting = { id: X2, kind: 'ai-block', attrs: { status: 'COMPLETE', question: [quote, prose('why @Auth Design?'), attachment], answer: [prose('two')], createdAt: '2026-11-27T13:58:09Z' } }
-    const { lens, sock } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')]), quoting])
+    const { lens, go } = await presented([exchange(X1, 'COMPLETE', 'first?', [prose('one')]), quoting])
     const asked = lens.questionsAsked()
     expect(asked).toEqual([[prose('first?')], [quote, prose('why @Auth Design?'), attachment]])
     expect(Object.isFrozen(asked) && asked.every((q) => Object.isFrozen(q) && q.every((el) => Object.isFrozen(el) && Object.isFrozen(el.attrs)))).toBe(true)
-    sock.driveMessage({ type: DocumentFrame.INSERT_BLOCK, id: X3, kind: 'ai-block', index: -1, attrs: exchange(X3, 'PENDING', 'third?').attrs })
+    go.arrives(X3, exchange(X3, 'PENDING', 'third?').attrs)
     expect(lens.questionsAsked().map((q) => q[0].attrs.content)).toEqual(['first?', undefined, 'third?'])
   })
 
@@ -845,7 +846,6 @@ describe('ChatLens — its selection and its ask', () => {
 describe('ChatLens — its toolbar', () => {
   beforeAll(() => { Object.assign(/** @type {any} */ (globalThis).TipTap, { MarkdownIt }) })
   afterAll(() => { delete /** @type {any} */ (globalThis).TipTap.MarkdownIt })
-  beforeEach(() => FakeSocket.reset())
   afterEach(() => { document.body.innerHTML = ''; vi.restoreAllMocks(); vi.useRealTimers() })
 
   /** The lens over a chat of one answered exchange, its toolbar drawn by the workspace's. */

@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -252,10 +253,10 @@ func TestOpen_MigratesTheChildrenOfEveryContainer(t *testing.T) {
 	}
 }
 
-// Open is idempotent: a second Open on an already-open uuid reuses the existing
-// shadow (same minted ids, no reload), so load-through-shadow and the WS share
-// one identity. (The HTTP load ensures-open before the WS connection does.)
-func TestOpen_Idempotent_ReusesShadow(t *testing.T) {
+// A container is held by a person once: a second person's Open of a uuid already
+// held is refused (ErrHeld) and leaves the session it holds as it was, the same
+// shadow and the same minted ids.
+func TestOpen_ASecondPersonHoldIsRefused(t *testing.T) {
 	reg := newTestRegistry()
 	ds, st := newTestDocumentService(t, reg)
 	es := newTestEditor(t, reg, ds, st, 0)
@@ -271,15 +272,15 @@ func TestOpen_Idempotent_ReusesShadow(t *testing.T) {
 	shadow1 := es.shadowFor(uuid)
 	id1 := shadow1.Blocks[0].ID
 
-	if err := es.Open(uuid); err != nil {
-		t.Fatalf("Open 2: %v", err)
+	if err := es.Open(uuid); !errors.Is(err, ErrHeld) {
+		t.Fatalf("Open 2 = %v, want ErrHeld", err)
 	}
 	shadow2 := es.shadowFor(uuid)
 	if shadow2 != shadow1 {
-		t.Fatal("second Open replaced the shadow instead of reusing it")
+		t.Fatal("a refused Open replaced the shadow")
 	}
 	if shadow2.Blocks[0].ID != id1 {
-		t.Fatalf("second Open re-minted: %q -> %q", id1, shadow2.Blocks[0].ID)
+		t.Fatalf("a refused Open re-minted: %q -> %q", id1, shadow2.Blocks[0].ID)
 	}
 }
 

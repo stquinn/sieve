@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"path"
-	"strings"
 
 	"sieve/config"
 	"sieve/logger"
@@ -68,12 +67,7 @@ func (b localhostBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	// The document wire's uuid is the only variable segment on the whole
-	// allow-list. A bare "/api/ws/document/" cannot reach the prefix test —
-	// path.Clean strips the trailing slash, so the normalisation gate above
-	// already refused it — which leaves the prefix matching a non-empty segment
-	// only, and chi never sees an empty {uuid}.
-	if clean == "/mcp" || clean == "/api/ws/workspace" || strings.HasPrefix(clean, "/api/ws/document/") {
+	if clean == "/mcp" || clean == "/api/ws/workspace" {
 		b.api.ServeHTTP(w, r)
 		return
 	}
@@ -118,6 +112,7 @@ func main() {
 		Themes:  themes,
 	}
 	app := NewApp(broadcast, libSvc)
+	wiring.Blocks, wiring.Marks, wiring.InkStrokes = app, app, app
 	app.orch = sieve.NewLifecycleOrchestrator(libSvc, wiring, app.libraryOpened, app, cliArg, os.Getenv("SIEVE_STORE"))
 	// Before the router is assembled: the WS upgrade gate is built with whatever
 	// the token is at Mount time, and the app shell is rendered with it. Without a

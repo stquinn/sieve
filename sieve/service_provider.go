@@ -83,6 +83,12 @@ type Wiring struct {
 	Prompts ai.PromptEvents
 	// Ink hears every change Settings → Ink shows that no notebook's write says; nil hears nothing.
 	Ink notebook.Invalidator
+	// Blocks hears each block a job changed in the active container; nil hears nothing.
+	Blocks editor.BlockEvents
+	// Marks hears the inspection marks of the active container; nil hears nothing.
+	Marks editor.MarksEvents
+	// InkStrokes hears the ink of every note a view holds open; nil hears nothing.
+	InkStrokes notebook.InkEvents
 	// Drawer draws a note's page as a PNG; nil is nothing that can draw.
 	Drawer notebook.PageDrawer
 	// Disk hears what changed on the library's disk that is no container's write; nil hears
@@ -341,6 +347,7 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 		Transcriber: s.AI,
 		Diagrams:    s.Plantuml,
 		Assets:      s.Assets,
+		InkEvents:   w.InkStrokes,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sieve: notebooks: %w", err)
@@ -378,9 +385,11 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 	s.Editor.SetPendingDrops(nativedrop.Default)
 	s.Editor.SetContainerEvents(w.Events)
 	s.Editor.SetJobs(s.Jobs)
+	s.Editor.SetBlockEvents(w.Blocks)
 	// Inspection reads the open documents the Editor owns, so it is built with it
 	// and after it. The dictionary parse happens here, once.
 	s.Inspection = editor.NewInspectionEngine(s.Editor)
+	s.Inspection.SetMarksEvents(w.Marks)
 	s.RegisterInspectors(services.NewSpellService(s.State))
 	// The persisted setting is applied through the SAME path a control frame
 	// takes, so a run that starts checking and a run that is switched on midway

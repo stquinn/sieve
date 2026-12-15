@@ -179,11 +179,11 @@ func TestFindInspector_ReplaceAllLeavesTextNobodyCanWrite(t *testing.T) {
 			c.es.registry.Register(processors.NewDiagramProcessor(block.BlockServices{}))
 			if !asChat {
 				d := drawn(placed)
-				if err := c.es.HandleBlockOp(c.uuid, block.BlockOp{Type: "create-block", BlockID: d.ID, Kind: d.Kind, Attrs: d.Attrs}); err != nil {
+				if _, err := c.es.ApplyOp(c.uuid, block.BlockOp{Type: "create-block", BlockID: d.ID, Kind: d.Kind, Attrs: d.Attrs}); err != nil {
 					t.Fatalf("place a diagram: %v", err)
 				}
 			}
-			if err := c.engine.SetDocumentFeature(c.uuid, domain.FeatureFind, true,
+			if _, err := c.engine.SetDocumentFeature(c.uuid, domain.FeatureFind, true,
 				map[string]any{findTerm: "the", findReplacement: "a", findReplaceAll: true}); err != nil {
 				t.Fatalf("replace-all: %v", err)
 			}
@@ -208,7 +208,7 @@ func TestFindInspector_ReplaceAllLeavesTextNobodyCanWrite(t *testing.T) {
 // the ai-block passes no text edits down to what it holds.
 func TestEditorService_ReplaceTextRefusesAnElementNobodyWrites(t *testing.T) {
 	c := openInspected(t, false, "lead", "tail", answeredExchange("the question", "the answer"))
-	err := c.es.ReplaceText(c.uuid, domain.TextEdit{
+	_, err := c.es.ReplaceText(c.uuid, domain.TextEdit{
 		BlockID: c.answers[0], Quote: "the", Grain: domain.GrainLiteral, Replacement: "a",
 	})
 	if err == nil || !strings.Contains(err.Error(), "cannot be written") {

@@ -53,30 +53,39 @@ It is a LEAF: it imports nothing, pinned by `frontend/test/contract-purity.test.
 
 ## 3. `container/` — the host data plane
 
-- `ContainerTransport` owns the DOCUMENT wire: channel-per-uuid, opId ack correlation. Transport
-  and NOTHING else — it spells no frame and holds no view of what a document contains.
-- `BlockChannel` / `WsDial`.
-- `DocumentService` is THE document vocabulary: every frame shape, ack/reply pattern, timeout and
-  both HTTP halves, uuid-addressed and stateless. A wire change is `sieve/protocol/` + this file.
+- `DocumentService` is THE document vocabulary: every verb the host speaks about an open
+  container, as calls on the bound `editor`, `notebooks` and `prompts` services (through
+  `ServiceContext`), uuid-addressed and stateless. Its calls run one at a time per container on a
+  `CallChain` (a rejected call holds up nothing behind it; closing tabs runs after every call on
+  them), and what a call changed is folded into the container's model before the call answers; a
+  load or an enter-WYSIWYG resets the model. A verb that answers rejects when its call fails;
+  `replaceText` resolves `ok`, `stale` or `error`.
+- `BlockChannel` / `WsDial` carry the workspace socket.
 - `ContainerModel` is the client's ONE follower of a container. `getAbilities()` is the load
   answer's `abilities` (the generated `Ability` words; absent is false), passed on by every
   provider adapter, each of which also answers `canTranscribe()` from it so a renderer, which may not
-  import the generated module, can ask. A `text-marks` frame is folded by its own word: a complete one replaces the
+  import the generated module, can ask. A feature's marks (`editor:marks`) are folded by their own word: a complete result replaces the
   feature's whole result in the order it came, any other only the blocks it names; a listener gets
   `onMarksChanged` per block touched, then `onMarkResult(feature, {count, blocks})`. Its `.meta`
-  is the load answer's, replaced whole by a `container-updated`; an answer that carries none (an
-  enter-WYSIWYG reparse) leaves it, as it leaves the name.
-- `ContainerModelFeed` / `ProviderAdapter` / `BlockProviderAdapter` / `WholeContentAdapter` /
-  `InkProviderAdapter` / `ChatProviderAdapter` are the wall: guards and ack settling over (model, `DocumentService`),
-  computing nothing. `ProviderAdapter` delivers every container's feed, and a kind's adapter
-  decides which of its frames become events. `InMemoryContainerProvider`'s `requestRetry` and
+  is the load answer's, replaced whole by a `container-updated`. The workspace hands each
+  `editor:block-changed` and `editor:marks` event to the model of the container it names; one for
+  a container nothing has open, or a block its model does not hold, is dropped.
+- `ContainerModelFeed` holds a model from the `open` of whoever shows its container (a mount, a
+  notebook's connection) to its `close`: a model's lifetime is its mount's.
+- `ProviderAdapter` / `BlockProviderAdapter` / `WholeContentAdapter` / `PromptAdapter` /
+  `InkProviderAdapter` / `ChatProviderAdapter` are the wall: guards and settling over (model,
+  `DocumentService`), computing nothing. `BlockProviderAdapter` maps the contract's paste kinds onto
+  the bound calls (`smart`, `native-drop`, `native-clipboard` → `Paste`; `place` → `Place`; `slice`
+  → `PasteSlice`). `ProviderAdapter` delivers every container's feed, and a kind's adapter decides
+  which of its events (a notebook's `notebook:ink`) become feed events. A prompt is no container:
+  `PromptAdapter` reads and keeps its text through `prompts`. `InMemoryContainerProvider`'s `requestRetry` and
   `requestRetryHeld` do nothing: a draft runs no job.
 - `InkConnections` (`ink-connections.js`) is the host's `InkPagePort`: one connection per notebook
   in the window, shared by every page shown of it. A notebook mounted in a tab is `adopt`ed and its
-  pages are answered at once over that mount's provider and channel, found by the page whose
+  pages are answered at once over that mount's provider, found by the page whose
   `origin` is the address asked; no release closes them, and `drop` (the mount closing) loses the
   links on it. Any other address is resolved by the host's resolver (`mention-resolve`), and a
-  connection is opened (follower model, channel, load) and closed when its last link is released or
+  connection is opened (follower model, load) and closed when its last link is released or
   lost. A link is lost when its address resolves to nothing, its notebook cannot be loaded or does
   not hold the page, or the notebook is `deleted`. A connection follows its notebook's model (its
   name and its `ink-page` blocks' ids and names) from the first time a link on it is asked for

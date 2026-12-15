@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"hash"
 	"slices"
@@ -45,11 +44,11 @@ type StrokeChange struct {
 }
 
 // ExportStroke is the added stroke in the §4.2 export shape; an error for a removal.
-func (c StrokeChange) ExportStroke() ([]byte, error) {
+func (c StrokeChange) ExportStroke() (ExportStroke, error) {
 	if c.Added == nil {
-		return nil, fmt.Errorf("ink: seq %d removed a stroke", c.Seq)
+		return ExportStroke{}, fmt.Errorf("ink: seq %d removed a stroke", c.Seq)
 	}
-	return json.Marshal(newExportStroke(*c.Added))
+	return newExportStroke(*c.Added), nil
 }
 
 // PageAnswer is one page of an open note as it stands at Seq. Key names the log the answer

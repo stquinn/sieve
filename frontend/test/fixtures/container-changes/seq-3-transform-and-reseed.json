@@ -1,0 +1,108 @@
+{
+  "name": "transform and reseed",
+  "uuid": "doc-seq-3",
+  "description": "A block inserted, then transformed in its slot under a fresh identity, then updated; then a whole-container reload that retires a block and re-orders the rest.",
+  "steps": [
+    {
+      "load": {
+        "uuid": "doc-seq-3",
+        "blocks": [
+          {
+            "id": "p1",
+            "kind": "prose",
+            "attrs": {
+              "content": "intro"
+            }
+          },
+          {
+            "id": "c1",
+            "kind": "code",
+            "attrs": {
+              "source": "@startuml\nA->B\n@enduml"
+            }
+          },
+          {
+            "id": "l1",
+            "kind": "log",
+            "attrs": {
+              "source": "ERROR boom"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "change": {
+        "kind": "inserted",
+        "block": {
+          "id": "r1",
+          "kind": "command-result",
+          "attrs": {
+            "title": "stats"
+          }
+        },
+        "index": 2
+      }
+    },
+    {
+      "change": {
+        "kind": "replaced",
+        "replaces": "c1",
+        "block": {
+          "id": "d1",
+          "kind": "diagram",
+          "attrs": {
+            "source": "@startuml\nA->B\n@enduml",
+            "format": "plantuml"
+          }
+        }
+      }
+    },
+    {
+      "change": {
+        "kind": "updated",
+        "block": {
+          "id": "d1",
+          "kind": "diagram",
+          "attrs": {
+            "source": "@startuml\nA->B\n@enduml",
+            "format": "plantuml",
+            "status": "COMPLETE",
+            "svg": "<svg/>"
+          }
+        }
+      }
+    },
+    {
+      "load": {
+        "uuid": "doc-seq-3",
+        "blocks": [
+          {
+            "id": "p1",
+            "kind": "prose",
+            "attrs": {
+              "content": "intro"
+            }
+          },
+          {
+            "id": "l1",
+            "kind": "log",
+            "attrs": {
+              "source": "ERROR boom"
+            }
+          },
+          {
+            "id": "d1",
+            "kind": "diagram",
+            "attrs": {
+              "source": "@startuml\nA->B\n@enduml",
+              "format": "plantuml",
+              "status": "COMPLETE",
+              "svg": "<svg/>"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

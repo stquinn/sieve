@@ -141,19 +141,23 @@ func (ps *PromptService) loadAddendum(name string) string {
 	return string(s.Body())
 }
 
-// Addendum returns the addendum of the task named name: empty text when the
-// task has none, never its brief.
-func (ps *PromptService) Addendum(name string) (string, error) {
-	if _, err := ps.Task(name); err != nil {
+// Addendum returns the addendum of the task whose PromptEntry.ID is id: empty
+// text when the task has none, never its brief. An id that names no task is
+// refused.
+func (ps *PromptService) Addendum(id string) (string, error) {
+	name, err := ps.taskName(id)
+	if err != nil {
 		return "", err
 	}
 	return ps.loadAddendum(name), nil
 }
 
-// SaveAddendum stores text as the addendum of the task named name. Empty or
-// whitespace-only text deletes it: no empty addendum is stored.
-func (ps *PromptService) SaveAddendum(name string, text string) error {
-	if _, err := ps.Task(name); err != nil {
+// SaveAddendum stores text as the addendum of the task whose PromptEntry.ID is
+// id. Empty or whitespace-only text deletes it: no empty addendum is stored. An
+// id that names no task is refused.
+func (ps *PromptService) SaveAddendum(id string, text string) error {
+	name, err := ps.taskName(id)
+	if err != nil {
 		return err
 	}
 	if strings.TrimSpace(text) == "" {
@@ -183,14 +187,24 @@ func (ps *PromptService) DeleteAddendum(name string) error {
 // RemoveAddendum removes the addendum of the task whose PromptEntry.ID is id,
 // as DeleteAddendum removes it. An id that names no task is refused.
 func (ps *PromptService) RemoveAddendum(id string) error {
-	name, ok := strings.CutPrefix(id, "prompt:")
-	if !ok {
-		return fmt.Errorf("%q is not a prompt", id)
-	}
-	if _, err := ps.Task(name); err != nil {
+	name, err := ps.taskName(id)
+	if err != nil {
 		return err
 	}
 	return ps.DeleteAddendum(name)
+}
+
+// taskName is the name of the task whose PromptEntry.ID is id; an id that is
+// no prompt's, or names no task, is refused.
+func (ps *PromptService) taskName(id string) (string, error) {
+	name, ok := strings.CutPrefix(id, "prompt:")
+	if !ok {
+		return "", fmt.Errorf("%q is not a prompt", id)
+	}
+	if _, err := ps.Task(name); err != nil {
+		return "", err
+	}
+	return name, nil
 }
 
 // ListPrompts returns every task's entry, with whether it has an addendum.

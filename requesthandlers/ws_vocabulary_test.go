@@ -14,8 +14,8 @@ import (
 	"sieve/sieve/protocol"
 )
 
-// Every inbound word the registry carries must have a handler behind it on the
-// channel it is registered for. The gate answers a registered-but-unserved frame
+// Every inbound word the registry carries on the workspace channel must have a
+// handler behind it. The gate answers a registered-but-unserved frame
 // with a refusal, so the gap is never silent — but it is still a word the
 // contract publishes and the server cannot honour, and the generated AsyncAPI
 // tells clients to speak it.
@@ -26,15 +26,9 @@ import (
 func TestWS_EveryRegisteredInboundFrameIsServed(t *testing.T) {
 	h := NewWsHandler(nil, NewWorkspaceBroadcast(nil, nil), testWSToken)
 	reg := protocol.NewRegistry()
-	tables := map[protocol.Channel]map[string]frameHandler{
-		protocol.ChannelDocument:  h.documentFrames,
-		protocol.ChannelWorkspace: h.workspaceFrames,
-	}
-	for channel, handlers := range tables {
-		for _, entry := range reg.FramesFor(channel, protocol.Inbound) {
-			if _, served := handlers[entry.Type]; !served {
-				t.Errorf("%s frame %q is registered inbound but no handler serves it", channel, entry.Type)
-			}
+	for _, entry := range reg.FramesFor(protocol.ChannelWorkspace, protocol.Inbound) {
+		if _, served := h.workspaceFrames[entry.Type]; !served {
+			t.Errorf("workspace frame %q is registered inbound but no handler serves it", entry.Type)
 		}
 	}
 }
@@ -227,15 +221,14 @@ func (s *emissionScan) goFilesUnder(t *testing.T, root string) []string {
 
 // The scan itself: the mapping is read out of source, so a heuristic that
 // quietly stopped resolving constructors would make both completeness checks
-// pass by finding nothing at all. These two are the ones a name alone cannot
-// give — the failure constructor stamps the SAME word as the success one, and
-// the unresolved mention answers on the resolved frame's word.
+// pass by finding nothing at all. The unresolved mention is the one a name alone
+// cannot give: it answers on the resolved frame's word.
 func TestWS_TheEmissionScanReadsConstructorsByTheWordTheyStamp(t *testing.T) {
 	scan := newEmissionScan(t)
 	for _, known := range []struct{ constructor, word string }{
-		{"NewPasteFailedFrame", protocol.TypePasteAck},
 		{"NewMentionUnresolvedFrame", protocol.TypeMentionResolved},
-		{"NewExtractAckFrame", protocol.TypeExtractAck},
+		{"NewMentionResolvedFrame", protocol.TypeMentionResolved},
+		{"NewErrorFrame", protocol.TypeError},
 	} {
 		if got := scan.constructor[known.constructor]; got != known.word {
 			t.Errorf("%s builds %q, want %q", known.constructor, got, known.word)
@@ -243,14 +236,12 @@ func TestWS_TheEmissionScanReadsConstructorsByTheWordTheyStamp(t *testing.T) {
 	}
 }
 
-// A registered outbound word nobody builds is dead vocabulary: the generated
-// contract tells clients to expect a frame the server can never send.
+// A registered outbound word of the served workspace wire nobody builds is dead
+// vocabulary: the generated contract tells clients to expect a frame the server
+// can never send.
 func TestWS_EveryRegisteredOutboundFrameIsEmitted(t *testing.T) {
 	scan := newEmissionScan(t)
-	for _, entry := range protocol.NewRegistry().Frames() {
-		if entry.Direction != protocol.Outbound {
-			continue
-		}
+	for _, entry := range protocol.NewRegistry().FramesFor(protocol.ChannelWorkspace, protocol.Outbound) {
 		if _, emitted := scan.emitted[entry.Type]; !emitted {
 			t.Errorf("%s frame %q is registered outbound but nothing builds it", entry.Channel, entry.Type)
 		}

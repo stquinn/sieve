@@ -15,11 +15,12 @@ import { ContractViolation } from '../contract/sieve-block.js'
  * @typedef {object} Mounting
  * @property {new (uuid: string, options?: object) => import('../lens/abstract-editor.js').AbstractEditor} lens
  *   the lens class, constructed with the container's uuid and the host's options
- * @property {new (model: any, documentService: any) => any} provider
+ * @property {new (model: any, documentService: any, services?: any) => any} provider
  *   the provider adapter the mount wraps around the container's model
- * @property {boolean} channel whether the container lives on a document channel;
- *   one without loads and saves over HTTP and hears of its changes only by
- *   invalidation
+ * @property {boolean} container whether it is a container the editor holds for
+ *   its tab, loaded by the bound editor and changed by the calls the page makes
+ *   about it; a prompt is none, is read and kept through the bound prompts, and
+ *   is shown again when they change
  * @property {boolean} document whether the container is a document, which is
  *   what has an export
  * @property {boolean} [pinsAskPanel] whether the workspace's Ask panel is

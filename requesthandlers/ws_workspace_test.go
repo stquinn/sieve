@@ -11,6 +11,7 @@ import (
 
 	"sieve/sieve"
 	"sieve/sieve/domain"
+	"sieve/sieve/editor"
 	"sieve/sieve/protocol"
 	"sieve/sieve/services"
 )
@@ -154,19 +155,18 @@ func TestWS_SessionScroll_UnservableFrameIsRefused(t *testing.T) {
 	}
 }
 
-// THE SPELLING VERBS CROSS THE WIRES. Each is sent on the workspace wire —
-// none of them is about a document — and what a client sees is a text-marks
-// frame on the DOCUMENT channel it opened, because clearing a squiggle is the
-// only news there is.
+// THE SPELLING VERBS ARE WORKSPACE VERBS. Each is sent on the workspace wire —
+// none of them is about a document — and what the page hears is the active
+// container's marks cleared, because clearing a squiggle is the only news there
+// is.
 //
 // The two rows are the two grammars: a word accepted is the feature's own verb,
 // while switching the feature off is the lifecycle control frame every producer
 // shares.
 //
-// The ignored word is nonsense on purpose: the harness shares one parsed
-// dictionary across the whole test binary, so a word accepted here stays
-// accepted, and it must be one nothing else in this package writes.
-func TestWS_SpellingVerbsClearMarksOnTheDocumentWire(t *testing.T) {
+// The ignored word is nonsense on purpose: an ignored word stays ignored for the
+// life of its service, so each row checks with a service of its own.
+func TestWS_SpellingVerbsClearTheActiveContainersMarks(t *testing.T) {
 	cases := []struct {
 		name  string
 		word  string
@@ -177,27 +177,46 @@ func TestWS_SpellingVerbsClearMarksOnTheDocumentWire(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// An ignored word stays ignored for the life of its service, so these verbs
-			// act on one no other test shares.
 			srv, sp, _, uuid := newWsTestServerOver(t, 0, nil, newTestFileStore(t), nil, services.NewSpellService(nil))
 			seedBody(t, sp, uuid, "a "+tc.word+" here")
+			marks := make(marksHeard, 16)
+			sp.Inspection.SetMarksEvents(marks)
 
-			doc := dialWS(t, srv, uuid)
-			marked := readUntil(t, doc, protocol.TypeTextMarks, 2*time.Second)
-			if _, got := firstBlockMarks(marked); len(got) != 1 {
-				t.Fatalf("opening the document pushed %v, want the one mark", marked)
+			if _, err := sp.Editor.OpenTab(uuid); err != nil {
+				t.Fatalf("OpenTab: %v", err)
+			}
+			if got := marks.next(t, uuid); len(got.Blocks) != 1 || len(got.Blocks[0].Marks) != 1 {
+				t.Fatalf("activating the document told %+v, want the one mark", got)
 			}
 
 			ws := dialWorkspaceWS(t, srv)
 			send(t, ws, tc.frame)
 
-			cleared := readUntil(t, doc, protocol.TypeTextMarks, 2*time.Second)
-			if _, got := firstBlockMarks(cleared); len(got) != 0 {
-				t.Errorf("after %s the document heard %v, want an EMPTY mark set", tc.name, cleared)
+			if got := marks.next(t, uuid); len(got.Blocks) != 1 || len(got.Blocks[0].Marks) != 0 {
+				t.Errorf("after %s the document was told %+v, want an EMPTY mark set", tc.name, got)
 			}
 			_ = ws.Close()
-			closeAndSettle(doc)
 		})
+	}
+}
+
+// marksHeard hears the inspection marks the engine tells, in order.
+type marksHeard chan editor.Marks
+
+func (m marksHeard) Marks(e editor.Marks) { m <- e }
+
+// next is the next marks told of container uuid, failing the test after frameWait.
+func (m marksHeard) next(t *testing.T, uuid string) editor.Marks {
+	t.Helper()
+	for deadline := time.After(frameWait); ; {
+		select {
+		case got := <-m:
+			if got.UUID == uuid {
+				return got
+			}
+		case <-deadline:
+			t.Fatalf("no marks were told of %s", uuid)
+		}
 	}
 }
 

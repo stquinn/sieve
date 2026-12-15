@@ -2,13 +2,12 @@
 // fake-host.js — FakeHost: the smallest thing that can host a lens.
 //
 // A ContainerModel, a ProviderAdapter over it, a DOM element to mount into and
-// a recording SelectionListener. No workspace, no transport, no socket, no Go
-// process — which is the claim being tested: a lens needs a host, and a host
-// needs to be none of those things.
+// a recording SelectionListener. No workspace, no service, no Go process —
+// which is the claim being tested: a lens needs a host, and a host needs to be
+// none of those things.
 //
-// It plays the SAME recorded frame fixtures the model's own suites use
-// (test/fixtures/container-frames/), so a lens is driven by real wire traffic
-// rather than by shapes invented for it.
+// It plays recorded sequences (test/fixtures/container-changes/): a load
+// answer, or one change as a call returns it.
 
 import { ContainerModel } from '../../src/static/container/container-model.js'
 import { ProviderAdapter } from '../../src/static/container/provider-adapter.js'
@@ -46,17 +45,17 @@ export class FakeHost {
     return element
   }
 
-  /** Plays one recorded step — a load answer or a document-channel frame.
-   *  @param {{load?: any, frame?: any}} step */
+  /** Plays one recorded step — a load answer or a change.
+   *  @param {{load?: any, change?: any}} step */
   play(step) {
     if (step.load) this.#model.applyLoad(step.load)
-    else this.#model.applyFrame(step.frame)
+    else this.#model.applyChange(step.change)
   }
 
-  /** @param {{steps: Array<{load?: any, frame?: any}>}} sequence */
+  /** @param {{steps: Array<{load?: any, change?: any}>}} sequence */
   playAll(sequence) { for (const step of sequence.steps) this.play(step) }
 
-  /** Registers an extra listener — how a test proves a frame really was folded
+  /** Registers an extra listener — how a test proves a change really was folded
    *  when the lens under test is supposed to have stopped listening.
    *  @param {{onChanged: (change: any) => void}} listener */
   subscribe(listener) { this.#model.subscribe(listener) }

@@ -102,7 +102,7 @@ func TestProtocolJS_MatchesGolden(t *testing.T) {
 func TestGenerator_RefusesAnUndocumentedType(t *testing.T) {
 	contract := fixtureContract()
 	contract.Frames = append(contract.Frames, protocol.FrameEntry{
-		Channel:   protocol.ChannelDocument,
+		Channel:   fixtureDocumentChannel,
 		Direction: protocol.Inbound,
 		Type:      "undocumented",
 		Payload:   reflect.TypeOf(FixtureUndocumentedFrame{}),
@@ -122,7 +122,7 @@ func TestGenerator_RefusesAnUndocumentedType(t *testing.T) {
 func TestGenerator_RefusesATypeItCannotRead(t *testing.T) {
 	contract := fixtureContract()
 	contract.Frames = append(contract.Frames, protocol.FrameEntry{
-		Channel:   protocol.ChannelDocument,
+		Channel:   fixtureDocumentChannel,
 		Direction: protocol.Inbound,
 		Type:      "foreign",
 		Payload:   reflect.TypeOf(testing.T{}),
@@ -204,11 +204,8 @@ func TestGenerate_DocumentsReferencedPackages(t *testing.T) {
 	// One sentence from each referenced package's own godoc, so the assertion
 	// fails if the walk stops at protocol.
 	for _, phrase := range []string{
-		"PasteResult is what one paste did",
 		"ContentEntry is one item from the browser clipboard",
 		"FrontendBlock is the wire shape the WYSIWYG editor renders from",
-		"BlockOp is a granular mutation of the BlockDoc tree",
-		"SupportedActions is one processor's offer",
 		"Candidate is one hit of a search",
 		"Attachment is a live edge to another NodeDescriptor",
 		"JobInfo describes one background job",

@@ -83,12 +83,13 @@ const (
 // REMEMBER. That return is how an imperative parameter is CONSUMED: a feature
 // acts on it and hands back the state it wants to be left in, so the same frame
 // arriving twice acts twice instead of being deduplicated as a repeat of what is
-// already true.
+// already true. It returns too every change its imperative made to the
+// container's blocks, in order.
 //
 // The engine reads none of it. What Control does with a parameter, and which
 // parameters survive it, is the feature's business alone.
 type FeatureController interface {
-	Control(uuid string, enabled bool, parameters map[string]any) map[string]any
+	Control(uuid string, enabled bool, parameters map[string]any) (map[string]any, Changes)
 }
 
 // FeatureScope says where a feature's enablement lives, and so which channel
@@ -110,20 +111,6 @@ var ErrUnknownFeature = errors.New("no inspector is registered for that feature"
 // the feature it names. The channel IS the scope, so a global feature toggled
 // from one document would be one document deciding for every other.
 var ErrFeatureScope = errors.New("that feature is not controlled from this channel")
-
-// TextMarksNotifier hears one feature's marks for a container. It is an
-// interface here because the thing that pushes lives in requesthandlers, far
-// above this package in the DAG, so this package may only name the port.
-//
-// complete says the blocks are the feature's whole result for the container, in
-// reading order, replacing everything the listener holds for the feature. When
-// it is false, each block's marks replace what the listener holds for that
-// (feature, block) pair and nothing else: an empty marks slice is the clear, and
-// is how a corrected block loses its squiggles without any feature disturbing
-// another's.
-type TextMarksNotifier interface {
-	TextMarks(uuid, feature string, complete bool, blocks []domain.BlockMarks)
-}
 
 // markKey names one feature's findings about one block — the grain suppression
 // is decided at. Two features flagging the same block are two independent
@@ -196,7 +183,7 @@ type InspectionEngine struct {
 	// composition and read on every drain. It is a LEAF: it is never held while
 	// another lock is taken, so it may be taken while holding queueMu.
 	mu         sync.RWMutex
-	notifier   TextMarksNotifier
+	notifier   MarksEvents
 	inspectors map[string]registration
 
 	after    afterFunc
@@ -259,9 +246,9 @@ func (e *InspectionEngine) Features() []string {
 	return words
 }
 
-// SetNotifier registers who receives pushed mark sets. Nil leaves the drains
-// with nowhere to send.
-func (e *InspectionEngine) SetNotifier(n TextMarksNotifier) {
+// SetMarksEvents registers who hears the marks the drains find. Nil leaves
+// them unheard.
+func (e *InspectionEngine) SetMarksEvents(n MarksEvents) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.notifier = n
@@ -275,36 +262,38 @@ func (e *InspectionEngine) SetNotifier(n TextMarksNotifier) {
 // the same path an open takes. Re-stating what is already true, parameters
 // included, does nothing.
 func (e *InspectionEngine) SetWorkspaceFeature(feature string, enabled bool, parameters map[string]any) error {
-	return e.setFeature(featureKey{feature: feature}, ScopeWorkspace, enabled, parameters)
+	_, err := e.setFeature(featureKey{feature: feature}, ScopeWorkspace, enabled, parameters)
+	return err
 }
 
 // SetDocumentFeature turns a document-scoped feature on or off for ONE open
-// document. The state is per open channel — a closing document disables its
-// features implicitly, and a reconnecting client re-arms by asking again.
-func (e *InspectionEngine) SetDocumentFeature(uuid, feature string, enabled bool, parameters map[string]any) error {
+// container, and returns the changes an imperative its parameters carried made
+// to the container's blocks. A container whose session ends disables its
+// features implicitly.
+func (e *InspectionEngine) SetDocumentFeature(uuid, feature string, enabled bool, parameters map[string]any) (Changes, error) {
 	if uuid == "" {
-		return fmt.Errorf("feature %q: %w", feature, ErrFeatureScope)
+		return nil, fmt.Errorf("feature %q: %w", feature, ErrFeatureScope)
 	}
 	return e.setFeature(featureKey{uuid: uuid, feature: feature}, ScopeDocument, enabled, parameters)
 }
 
 // setFeature is the one enablement path both scopes take: refuse what nothing
 // serves, record the new state, then either seed or clear.
-func (e *InspectionEngine) setFeature(key featureKey, scope FeatureScope, enabled bool, parameters map[string]any) error {
+func (e *InspectionEngine) setFeature(key featureKey, scope FeatureScope, enabled bool, parameters map[string]any) (Changes, error) {
 	reg, known := e.registrationFor(key.feature)
 	if !known {
-		return fmt.Errorf("feature %q: %w", key.feature, ErrUnknownFeature)
+		return nil, fmt.Errorf("feature %q: %w", key.feature, ErrUnknownFeature)
 	}
 	if reg.scope != scope {
-		return fmt.Errorf("feature %q is %s-scoped: %w", key.feature, reg.scope, ErrFeatureScope)
+		return nil, fmt.Errorf("feature %q is %s-scoped: %w", key.feature, reg.scope, ErrFeatureScope)
 	}
-	parameters = e.control(key.uuid, reg.inspector, enabled, parameters)
+	parameters, changes := e.control(key.uuid, reg.inspector, enabled, parameters)
 
 	e.queueMu.Lock()
 	held, was := e.enabled[key]
 	if was == enabled && (!enabled || reflect.DeepEqual(held, parameters)) {
 		e.queueMu.Unlock()
-		return nil
+		return changes, nil
 	}
 	if enabled {
 		e.enabled[key] = parameters
@@ -321,10 +310,10 @@ func (e *InspectionEngine) setFeature(key featureKey, scope FeatureScope, enable
 		} else {
 			e.RecheckAll()
 		}
-		return nil
+		return changes, nil
 	}
 	e.clear(key.uuid, key.feature)
-	return nil
+	return changes, nil
 }
 
 // control offers an enablement to a producer that acts on its parameters, and
@@ -334,15 +323,15 @@ func (e *InspectionEngine) setFeature(key featureKey, scope FeatureScope, enable
 // A panic leaves the parameters as they arrived and the enablement otherwise
 // unaffected — a producer that fails to interpret its own imperative must not
 // take the switch that turns it on down with it.
-func (e *InspectionEngine) control(uuid string, inspector Inspector, enabled bool, parameters map[string]any) (kept map[string]any) {
+func (e *InspectionEngine) control(uuid string, inspector Inspector, enabled bool, parameters map[string]any) (kept map[string]any, changes Changes) {
 	controller, acts := inspector.(FeatureController)
 	if !acts {
-		return parameters
+		return parameters, nil
 	}
 	defer func() {
 		if r := recover(); r != nil {
 			logger.Error("inspection: Control panicked", "feature", inspector.Feature(), "uuid", uuid, "err", r)
-			kept = parameters
+			kept, changes = parameters, nil
 		}
 	}()
 	return controller.Control(uuid, enabled, parameters)
@@ -377,8 +366,8 @@ func (e *InspectionEngine) AbilitiesOf(uuid string) map[string]bool {
 }
 
 // CheckAndPush seeds uuid's pending-check queue with every block the open
-// session holds — the open-time trigger — through the same enqueue path a live
-// op takes. It does not push synchronously: the debounced drain that follows is
+// session holds — the trigger when uuid becomes the active container — through
+// the same enqueue path a live op takes. It does not push synchronously: the debounced drain that follows is
 // the sole place a marks frame is sent, so an open and a burst of typing produce
 // marks the same way, and a container that opens clean produces no traffic at
 // all. It only queues, so it is cheap enough to call on the goroutine that opens
@@ -407,12 +396,13 @@ func (e *InspectionEngine) CheckAndPush(uuid string) {
 	}
 }
 
-// RecheckAll queues every block of every open document, exactly as an open does.
-// It is what a feature-owned verb calls when the answer it changed is not local
-// to one document — a word accepted, which must stop being flagged everywhere at
-// once.
+// RecheckAll queues every block of the active container, exactly as its
+// activation does. It is what a feature-owned verb calls when the answer it
+// changed is not local to one container — a word accepted, which must stop
+// being flagged everywhere; any other container is checked when it becomes
+// active.
 func (e *InspectionEngine) RecheckAll() {
-	for _, uuid := range e.documents.openUUIDs() {
+	if uuid := e.documents.ActiveContainer(); uuid != "" {
 		e.CheckAndPush(uuid)
 	}
 }
@@ -430,9 +420,9 @@ func (e *InspectionEngine) OnFocusChanged(uuid string) {
 
 // enqueue marks top-level block blockID as due a recompute for uuid and
 // (re)arms the container's debounce timer. It is the sole intake to the
-// pending-check queue: CheckAndPush's seed and EditorService's post-apply notify
-// hooks both reach it, and nothing else does. A uuid with no open session queues
-// nothing.
+// pending-check queue: CheckAndPush's seed and EditorService's changes both
+// reach it, and nothing else does. A uuid with no open session, or that is not
+// the active container, queues nothing.
 func (e *InspectionEngine) enqueue(uuid, blockID string) {
 	s := e.documents.sessionFor(uuid)
 	if s == nil {
@@ -452,6 +442,9 @@ func (e *InspectionEngine) enqueue(uuid, blockID string) {
 // invoke its callback synchronously, or this self-deadlocks against drain's own
 // lock.
 func (e *InspectionEngine) enqueueWith(uuid string, traits domain.ContainerTraits, blockID string) {
+	if uuid != e.documents.ActiveContainer() {
+		return
+	}
 	e.queueMu.Lock()
 	defer e.queueMu.Unlock()
 	if len(e.offered(e.enabledForLocked(uuid), traits)) == 0 {
@@ -595,11 +588,11 @@ func (e *InspectionEngine) clear(uuid, feature string) {
 	}
 	for _, c := range clears {
 		if c.complete {
-			notifier.TextMarks(c.uuid, feature, true, c.blocks)
+			notifier.Marks(Marks{UUID: c.uuid, Feature: feature, Complete: true, Blocks: c.blocks})
 			continue
 		}
 		for _, b := range c.blocks {
-			notifier.TextMarks(c.uuid, feature, false, []domain.BlockMarks{b})
+			notifier.Marks(Marks{UUID: c.uuid, Feature: feature, Complete: false, Blocks: []domain.BlockMarks{b}})
 		}
 	}
 }
@@ -729,7 +722,7 @@ func (e *InspectionEngine) forget(q *inspectionQueue, rootID string) {
 // feature is still on; false means the marks it was called with are obsolete,
 // since a disable has already emptied hadMarks and sent the clears they would
 // undo.
-func (e *InspectionEngine) push(uuid, feature, blockID, root string, q *inspectionQueue, marks []domain.TextMark, notifier TextMarksNotifier) bool {
+func (e *InspectionEngine) push(uuid, feature, blockID, root string, q *inspectionQueue, marks []domain.TextMark, notifier MarksEvents) bool {
 	e.sendMu.Lock()
 	defer e.sendMu.Unlock()
 
@@ -751,7 +744,7 @@ func (e *InspectionEngine) push(uuid, feature, blockID, root string, q *inspecti
 		return true
 	}
 	if notifier != nil {
-		notifier.TextMarks(uuid, feature, false, []domain.BlockMarks{{BlockID: blockID, Marks: marks}})
+		notifier.Marks(Marks{UUID: uuid, Feature: feature, Complete: false, Blocks: []domain.BlockMarks{{BlockID: blockID, Marks: marks}}})
 	}
 	return true
 }
@@ -763,7 +756,7 @@ func (e *InspectionEngine) push(uuid, feature, blockID, root string, q *inspecti
 // one sent. A block order no longer holds is dropped from what is held, so an
 // answer started over leaves nothing behind. All of it is under sendMu, for the
 // reason push is.
-func (e *InspectionEngine) pushWhole(uuid, feature string, q *inspectionQueue, found map[string][]domain.TextMark, order []block.TextPlace, notifier TextMarksNotifier) {
+func (e *InspectionEngine) pushWhole(uuid, feature string, q *inspectionQueue, found map[string][]domain.TextMark, order []block.TextPlace, notifier MarksEvents) {
 	e.sendMu.Lock()
 	defer e.sendMu.Unlock()
 
@@ -801,7 +794,7 @@ func (e *InspectionEngine) pushWhole(uuid, feature string, q *inspectionQueue, f
 	e.queueMu.Unlock()
 
 	if notifier != nil {
-		notifier.TextMarks(uuid, feature, true, result)
+		notifier.Marks(Marks{UUID: uuid, Feature: feature, Complete: true, Blocks: result})
 	}
 }
 

@@ -7,10 +7,10 @@
 // re-declaration that drifts fails silently: the frame is simply never handled.
 
 /**
- * WSSubprotocol is the subprotocol a dial on either wire negotiates, and the
+ * WSSubprotocol is the subprotocol a dial on the wire negotiates, and the
  * server selects it on every accepted upgrade.
  *
- * It is half of a credential, not decoration. Both wires ride the loopback
+ * It is half of a credential, not decoration. The wire rides the loopback
  * listener — WebKitGTK cannot carry an upgrade over the app's custom scheme —
  * and any local process can reach that listener, so an upgrade must prove it
  * comes from the shell this run served. The browser WebSocket API cannot set a
@@ -20,62 +20,6 @@
  * @type {string}
  */
 export const WS_SUBPROTOCOL = 'sieve.v1'
-
-/** Frame type words the document channel (`/api/ws/document/{uuid}`) carries. */
-export const DocumentFrame = Object.freeze({
-  // client → server
-  BLOCK_OP: 'block-op',
-  CHAT_APPEND_EXCHANGE: 'chat-append-exchange',
-  DETECT_EXTRACTIONS: 'detect-extractions',
-  DOC_UPDATE: 'doc-update',
-  ENTER_MARKDOWN: 'enter-markdown',
-  ENTER_WYSIWYG: 'enter-wysiwyg',
-  EXPORT: 'export',
-  EXTRACT: 'extract',
-  FEATURE_CONTROL: 'feature-control',
-  FLUSH: 'flush',
-  FOCUS: 'focus',
-  INK_DESCRIBE: 'ink-describe',
-  INK_KEEP_DRAWING: 'ink-keep-drawing',
-  INK_OPEN_ON_TABLET: 'ink-open-on-tablet',
-  INK_PAGE: 'ink-page',
-  INK_PAGE_VIEWED: 'ink-page-viewed',
-  INK_TRANSCRIPT_DOCUMENT: 'ink-transcript-document',
-  LOAD: 'load',
-  PASTE: 'paste',
-  PING: 'ping',
-  RETRY_BLOCK_JOB: 'retry-block-job',
-  SET_PRESENTING: 'set-presenting',
-  TEXT_REPLACE: 'text-replace',
-  // server → client
-  BLOCK_ATTRS_UPDATED: 'block-attrs-updated',
-  BLOCK_OP_ACK: 'block-op-ack',
-  DETECT_EXTRACTIONS_RESULT: 'detect-extractions-result',
-  ERROR: 'error',
-  EXPORT_CONTENT: 'export-content',
-  EXTRACT_ACK: 'extract-ack',
-  INK_DESCRIBE_RESULT: 'ink-describe-result',
-  INK_LIVE: 'ink-live',
-  INK_LIVE_PAGE: 'ink-live-page',
-  INK_LOG_RESTARTED: 'ink-log-restarted',
-  INK_OPEN_ON_TABLET_RESULT: 'ink-open-on-tablet-result',
-  INK_PAGE_CONTENT: 'ink-page-content',
-  INK_STROKE_ADDED: 'ink-stroke-added',
-  INK_STROKE_REMOVED: 'ink-stroke-removed',
-  INK_TRANSCRIPT_DOCUMENT_RESULT: 'ink-transcript-document-result',
-  INSERT_BLOCK: 'insert-block',
-  LOAD_CONTENT: 'load-content',
-  MARKDOWN_CONTENT: 'markdown-content',
-  ORDER_CHANGED: 'order-changed',
-  PASTE_ACK: 'paste-ack',
-  PONG: 'pong',
-  REMOVE_BLOCK: 'remove-block',
-  REPLACE_BLOCK: 'replace-block',
-  TEXT_MARKS: 'text-marks',
-  TEXT_REPLACE_ACK: 'text-replace-ack',
-  WYSIWYG_CONTENT: 'wysiwyg-content',
-})
-/** @typedef {typeof DocumentFrame[keyof typeof DocumentFrame]} DocumentFrameWord */
 
 /** Frame type words the workspace channel (`/api/ws/workspace`) carries. */
 export const WorkspaceFrame = Object.freeze({
@@ -96,6 +40,7 @@ export const WorkspaceFrame = Object.freeze({
   CONTAINER_DELETED: 'container-deleted',
   CONTAINER_UPDATED: 'container-updated',
   DRAFT_PASTED: 'draft-pasted',
+  ERROR: 'error',
   INK_DRAW_PAGE: 'ink-draw-page',
   INVALIDATE: 'invalidate',
   JOBS_CHANGED: 'jobs-changed',

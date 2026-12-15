@@ -1,9 +1,11 @@
 // @ts-check
 // mount-binding.js — MountBinding: one mounted container, from the host's side.
-// One binding holds ONE uuid: it owns that container's model, its channel and
-// the single provider a lens is constructed against, and it IS the lens's
-// selection listener. It never constructs a lens — which lens a container gets
-// is a workspace decision. A closed binding is spent; a re-mount builds a new one.
+// One binding holds ONE uuid: it owns that container's model, from the mount to
+// its close, and the single provider a lens is constructed against, and it IS
+// the lens's selection listener. It opens and closes nothing in Go: the tab
+// holds the container there. It never constructs a lens — which lens a container
+// gets is a workspace decision. A closed binding is spent; a re-mount builds a
+// new one.
 //
 // WHICH PROVIDER a container gets is its kind's Mounting (shell/lens-table.js):
 // the provider TYPE is the container's capability, and the host is what knows
@@ -11,10 +13,7 @@
 
 import { ContainerModelFeed } from '../container/container-model-feed.js'
 import { ContractViolation } from '../contract/sieve-block.js'
-
-/** The outcome a write that never reached the wire reports, spelled as the ack
- *  spells its own failure — a caller reads one word, not two. */
-const REPLACE_FAILED = 'error'
+import { DocumentService } from '../container/document-service.js'
 
 /** How long a run of membership changes settles before one announcement. */
 const MEMBERSHIP_SETTLE_MS = 100
@@ -32,7 +31,7 @@ export class MountBinding {
   /** @type {any} */ #provider
   /** @type {Array<(context: Readonly<any>) => void>} */ #advertListeners = []
   /** @type {Readonly<any>|null} */ #lastAdvert = null
-  /** @type {boolean} */ #channelOpen = false
+  /** @type {boolean} whether it shows a container the editor holds, else a prompt */ #container
   /** @type {import('../contract/container-update-listener.js').ContainerUpdateListener|null} */ #membership = null
   /** @type {ReturnType<typeof setTimeout>|null} */ #membershipTimer = null
 
@@ -43,8 +42,9 @@ export class MountBinding {
    *   shared across mounts: one feed per workspace, one model per container
    * @param {string} kind the container's kind as a DATA word
    * @param {Readonly<import('./lens-table.js').Mounting>} mounting what the kind is
-   *   mounted with: the provider is built from it, and only a container on a
-   *   channel announces membership — one without changes through its own lens alone
+   *   mounted with: the provider is built from it, and it says whether the mount
+   *   shows a container, which is loaded through the editor and announces its
+   *   membership, or a prompt
    * @param {import('./service-context.js').ServiceContext} [services] the Go
    *   services hosting the page, handed to the provider beside the DocumentService
    */
@@ -58,7 +58,8 @@ export class MountBinding {
     this.#feed = feed
     this.#model = feed.open(uuid, kind)
     this.#provider = new mounting.provider(this.#model, documentService, services)
-    if (mounting.channel) {
+    this.#container = mounting.container
+    if (mounting.container) {
       let seeded = false
       this.#membership = { onChanged: (change) => { if (seeded && change.orderChanged) this.#announceMembership() } }
       this.#model.subscribe(this.#membership)
@@ -86,32 +87,25 @@ export class MountBinding {
   get provider() { return this.#provider }
 
   /**
-   * Opens the container's live channel. The model already observes from the
-   * constructor, so it folds every frame from the first. The delegate receives
-   * the transport's own inbound routing, NOT a repaint path — the lens hears
-   * about content through its subscription.
-   * @param {import('../container/container-transport.js').ChannelDelegate} delegate
+   * Loads what the mount shows. A container's load resets its model and is
+   * refused, rejecting, for one no tab holds; a prompt's reads its text. This
+   * answers what the host presents at open.
+   * @returns {Promise<import('../container/document-service.js').Loaded>}
    */
-  openChannel(delegate) {
-    this.#documents.open(this.#uuid, delegate)
-    this.#channelOpen = true
+  load() {
+    return this.#container ? this.#documents.load(this.#uuid) : this.#documents.loadPrompt(this.#uuid)
   }
 
   /**
-   * Loads the container. The load ANSWER seeds the model through the feed's own
-   * subscription; this returns the typed shape only, for the host that presents
-   * at open. Requires an open channel for a channel-bearing container.
-   * @returns {Promise<{body: string, blocks: object[], meta: {mode: string}, scroll: number, version: number, presenting: boolean}>}
-   */
-  load() { return this.#documents.load(this.#uuid) }
-
-  /**
    * The server's clean whole-container export — the "Copy as Markdown" text. Its
-   * filtering (ai-blocks dropped, cards and clips reduced to links) is Go's.
+   * filtering (ai-blocks dropped, cards and clips reduced to links) is Go's. A
+   * prompt has nothing to filter: its export is its text.
    * @param {string} [format]
-   * @returns {Promise<string|null>}
+   * @returns {Promise<string>}
    */
-  exportAs(format = 'markdown') { return this.#documents.exportAs(this.#uuid, format) }
+  exportAs(format = 'markdown') {
+    return this.#container ? this.#documents.exportAs(this.#uuid, format) : this.#documents.promptText(this.#uuid)
+  }
 
   /**
    * Switches a text-service feature on or off for THIS container, carrying what
@@ -141,22 +135,19 @@ export class MountBinding {
    * @returns {Promise<string>} the outcome word
    */
   replaceText(mark, replacement) {
-    if (!mark || !this.#model.getBlock(mark.blockId || '')) return Promise.resolve(REPLACE_FAILED)
+    if (!mark || !this.#model.getBlock(mark.blockId || '')) return Promise.resolve(DocumentService.TextReplaceOutcome.ERROR)
     return this.#documents.replaceText(this.#uuid, mark, replacement)
   }
 
   /**
-   * Closes the channel and discards the model. After this the binding is spent:
-   * the provider a lens holds is bound to the model this one discarded.
+   * Discards the model. After this the binding is spent: the provider a lens
+   * holds is bound to the model this one discarded. A model the feed holds for
+   * the container that is not this binding's — a later mount's — is left alone.
    */
   close() {
-    if (this.#channelOpen) {
-      this.#documents.close(this.#uuid)
-      this.#channelOpen = false
-    }
     if (this.#membership) { this.#model.unsubscribe(this.#membership); this.#membership = null }
     if (this.#membershipTimer) { clearTimeout(this.#membershipTimer); this.#membershipTimer = null }
-    this.#feed.close(this.#uuid)
+    if (this.#feed.get(this.#uuid) === this.#model) this.#feed.close(this.#uuid)
     this.#advertListeners = []
     this.#lastAdvert = null
   }

@@ -24,8 +24,7 @@ import { WysiwygSurface } from '../src/static/lens/document-editor/surfaces/wysi
 import { VerticalScroll } from '../src/static/renderers/vertical-scroll.js'
 import { NativeProseMarks } from '../src/static/lens/document-editor/surfaces/native-prose-marks.js'
 import { getStroke } from 'perfect-freehand'
-import { DocumentFrame } from '../src/static/generated/protocol.js'
-import { FakeSocket } from './helpers/service-rig.js'
+import { InkFeed } from '../src/static/contract/ink-container-provider.js'
 import { Frames, NotebookWire, begin, drag, expectWindow, layOut, layer, pen, points, shownWindow, strokeEls, wheel } from './helpers/ink-lens-rig.js'
 import { InkPageRenderer } from '../src/static/renderers/ink-page-renderer.js'
 import { documentAssetUrl } from '../src/static/renderers/asset-urls.js'
@@ -436,13 +435,12 @@ describe('a page in a note', () => {
     /** @type {Frames} */ let frames
     beforeEach(() => {
       Object.assign(/** @type {any} */ (globalThis).TipTap, { getStroke })
-      FakeSocket.reset()
       frames = new Frames()
       frames.install()
     })
 
     /**
-     * The note mounted with its page a whiteboard of a notebook reached through a wire of its own,
+     * The note mounted with its page a whiteboard of a notebook reached through the bound services,
      * holding `view`, its ink drawn and laid out.
      * @param {Record<string, any>|undefined} view
      */
@@ -594,7 +592,6 @@ describe('a page in a note', () => {
   })
 
   it('naming its origin, is titled as its notebook places it, and offers Open in notebook in its header and its menu, each asking the host to open its address', async () => {
-    FakeSocket.reset()
     const wire = new NotebookWire(['np0', 'np1'])
     wire.notebook.name = 'Untitled 04/12'
     const { transcript, transcript_key } = BLOCKS.p1.attrs
@@ -614,7 +611,6 @@ describe('a page in a note', () => {
   })
 
   it('naming its origin, shows its notebook\'s transcript and job, caches the transcript in the note, which find then matches, and its block menu\'s Try again asks the notebook', async () => {
-    FakeSocket.reset()
     const wire = new NotebookWire(['np1'])
     wire.notebook.setPage('np1', { status: 'ERROR', error: 'The model failed.' })
     blocks = { ...BLOCKS, p1: held('p1', 'ink-page', { ...BLOCKS.p1.attrs, origin: wire.origin('np1'), status: 'ERROR', error: 'This page is not in a notebook.' }) }
@@ -633,9 +629,10 @@ describe('a page in a note', () => {
     echo()
     const retry = menuItems().find((it) => it.label === InkPageRenderer.Words.TRY_AGAIN)
     retry.action()
-    expect(wire.sockets[0].sentOfType(DocumentFrame.RETRY_BLOCK_JOB).map((f) => [f.uuid, f.id])).toEqual([[wire.uuid, 'np1']])
+    await wire.answerPages()
+    expect(wire.retried).toEqual(['np1'])
     const { transcript, transcript_key } = BLOCKS.p1.attrs
-    wire.push({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: 'np1', attrs: { status: 'COMPLETE', error: '', transcript, transcript_key } })
+    wire.pageChanged('np1', { status: 'COMPLETE', error: '', transcript, transcript_key })
     expect([shownMode(), document.querySelector(TRANSCRIPT_SHOWN)?.textContent]).toEqual(['transcript', expect.stringContaining('a handwritten pageword')])
     expect(pushed.mock.calls.slice(1)).toEqual([['p1', cached(transcript, transcript_key)]])
     echo()
@@ -646,7 +643,6 @@ describe('a page in a note', () => {
 
   it('naming its origin, draws its notebook\'s ink through the host\'s port, and takes a stroke and a live batch from it', async () => {
     Object.assign(/** @type {any} */ (globalThis).TipTap, { getStroke })
-    FakeSocket.reset()
     const frames = new Frames()
     frames.install()
     const wire = new NotebookWire(['np1'])
@@ -656,9 +652,9 @@ describe('a page in a note', () => {
     await wire.connect()
     const page = /** @type {HTMLElement} */ (document.querySelector('.ink-page-block'))
     expect([strokeEls(page, 's-np1').length, page.querySelector('.ink-page-block__image')]).toEqual([1, null])
-    wire.push({ type: DocumentFrame.INK_STROKE_ADDED, pageId: 'np1', seq: 11, stroke: pen('n1', 0.5, 0.5) })
-    wire.push({ type: DocumentFrame.INK_LIVE_PAGE, live: true, pageId: 'np1', view: '' })
-    wire.push({ type: DocumentFrame.INK_LIVE, records: [begin(7), ...points(7, 0, 4)] })
+    wire.ink({ change: InkFeed.STROKE_ADDED, pageId: 'np1', seq: 11, stroke: pen('n1', 0.5, 0.5) })
+    wire.ink({ change: InkFeed.LIVE_PAGE, live: true, pageId: 'np1', view: '' })
+    wire.ink({ change: InkFeed.LIVE, records: [begin(7), ...points(7, 0, 4)] })
     frames.run()
     expect([strokeEls(page, 'n1').length, layer(page, 'live').children.length]).toEqual([1, 1])
   })
@@ -674,7 +670,6 @@ describe('a page in a note', () => {
     }],
   ])('of two pages of one notebook, each draws the page its block names when one is %s, and the view it no longer has lets its page go', async (_name, change) => {
     Object.assign(/** @type {any} */ (globalThis).TipTap, { getStroke })
-    FakeSocket.reset()
     new Frames().install()
     const wire = new NotebookWire(['np1', 'np2'])
     wire.notebook.setPage('np1', { transcript: [{ kind: 'prose', attrs: { id: 't1', content: 'the first page' } }], transcript_key: 'k1' })
@@ -712,11 +707,11 @@ describe('a page in a note', () => {
     const after = [...document.querySelectorAll('.ink-page-block')]
     const gone = before.filter((el) => !after.includes(el))
     expect([gone.length, after.length]).toEqual([1, 2])
-    wire.push({ type: DocumentFrame.INK_STROKE_ADDED, pageId: 'np1', seq: 11, stroke: pen('n1', 0.5, 0.5) })
-    wire.push({ type: DocumentFrame.INK_STROKE_ADDED, pageId: 'np2', seq: 11, stroke: pen('n2', 0.5, 0.5) })
+    wire.ink({ change: InkFeed.STROKE_ADDED, pageId: 'np1', seq: 11, stroke: pen('n1', 0.5, 0.5) })
+    wire.ink({ change: InkFeed.STROKE_ADDED, pageId: 'np2', seq: 11, stroke: pen('n2', 0.5, 0.5) })
     expect(after.map((el) => [strokeEls(el, 'n1').length, strokeEls(el, 'n2').length]))
       .toEqual(pages.map((id) => (named(id) === 'np1' ? [1, 0] : [0, 1])))
-    expect([strokeEls(gone[0], 'n1').length, strokeEls(gone[0], 'n2').length, wire.open, wire.sockets.length]).toEqual([0, 0, true, 1])
+    expect([strokeEls(gone[0], 'n1').length, strokeEls(gone[0], 'n2').length, wire.open, wire.loads]).toEqual([0, 0, true, 1])
     expect(labels(menuItems()).slice(0, 1)).toEqual([`# ${drawn()[0][1]}`])
   })
 })

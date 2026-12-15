@@ -361,29 +361,6 @@ type JobContext struct {
 	Notify func(blockID string, attrs map[string]interface{})
 }
 
-// BlockLifecycleListener listens to block lifecycle events from the framework.
-// The WYSIWYG client renders structured blocks from attrs alone — no markdown is
-// used for rendering. markdown carries the block's backend-serialized fence, used
-// ONLY by the breakglass markdown-mode editor (a verbatim buffer that must hold a
-// parseable, id-preserving fence for a block inserted while in that mode).
-type BlockLifecycleListener interface {
-	OnBlockCreated(uuid, kind, blockID string, attrs map[string]interface{}, markdown string, index int)
-	OnBlockUpdated(uuid, blockID string, attrs map[string]interface{})
-	// OnBlockReplaced renders an in-place TRANSFORM: swap the block identified by oldID
-	// with a new block (newKind/newID + attrs). markdown is the serialized fence for the
-	// breakglass markdown editor.
-	OnBlockReplaced(uuid, oldID, newKind, newID string, attrs map[string]interface{}, markdown string)
-	// OnBlockRemoved renders a block leaving the container. A transform is not a
-	// removal — it keeps the slot and announces both ids through OnBlockReplaced.
-	OnBlockRemoved(uuid, blockID string)
-	// OnOrderChanged renders a reorder. order is the container's COMPLETE child id
-	// order for the same reason the set-order op carries one: installing a whole
-	// order is idempotent, so a duplicate or late event lands the client in the
-	// same place. It names nothing that arrived or left — those have their own
-	// events.
-	OnOrderChanged(uuid string, order []string)
-}
-
 // BlockProcessor is the contract every SieveBlock Kind implements — the central
 // extension point of the block-document model. One processor owns everything about
 // its kind: how it is recognised from pasted/extracted content, how a new block is

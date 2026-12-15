@@ -10,12 +10,10 @@ import (
 	"sync"
 	"time"
 
-	"sieve/ident"
 	"sieve/logger"
 	"sieve/sieve/domain"
 	"sieve/sieve/ink"
 	"sieve/sieve/ink/link"
-	"sieve/sieve/services"
 )
 
 // Invalidator is told what changed that the views of notebooks show and no notebook's write says:
@@ -341,20 +339,6 @@ func (s *notebookService) Live() LiveNote {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
 	return s.live
-}
-
-func (s *notebookService) OpenOnTabletJob(uuid, pageID string, answered func(Opening, error)) services.JobDescriptor {
-	name := s.noteName(uuid)
-	if name == "" {
-		name = "a notebook"
-	}
-	return services.JobDescriptor{
-		Category:   SyncJobCategory,
-		Meta:       domain.JobInfo{JobID: ident.New(), Label: "Opening " + name + " on the tablet", DocID: uuid},
-		Work:       func() (any, error) { return s.OpenOnTablet(uuid, pageID) },
-		OnFinished: func(result any) { answered(result.(Opening), nil) },
-		OnError:    func(err error) { answered(Opening{}, err) },
-	}
 }
 
 func (s *notebookService) OpenOnTablet(uuid, pageID string) (Opening, error) {

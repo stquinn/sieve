@@ -8,7 +8,470 @@ import { Create as $Create } from "@wailsio/runtime";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as json$0 from "../../../encoding/json/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as ink$0 from "../ink/models.js";
+
+/**
+ * The §4.2 export page, keys in the contract's order.
+ *
+ * ExportPoint is one sampled pen point of a stroke, in page units.
+ */
+export class ExportPoint {
+    /**
+     * Creates a new ExportPoint instance.
+     * @param {Partial<ExportPoint>} [$$source = {}] - The source object to create the ExportPoint.
+     */
+    constructor($$source = {}) {
+        if (!("x" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["x"] = 0;
+        }
+        if (!("y" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["y"] = 0;
+        }
+        if (!("pressure" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["pressure"] = 0;
+        }
+        if (!("tMillis" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["tMillis"] = 0;
+        }
+        if (!("tiltX" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["tiltX"] = 0;
+        }
+        if (!("tiltY" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["tiltY"] = 0;
+        }
+        if (!("size" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["size"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ExportPoint instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ExportPoint}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ExportPoint(/** @type {Partial<ExportPoint>} */($$parsedSource));
+    }
+}
+
+/**
+ * The §4.2 export page, keys in the contract's order.
+ *
+ * ExportStroke is one stroke on a page in the §4.2 export shape.
+ */
+export class ExportStroke {
+    /**
+     * Creates a new ExportStroke instance.
+     * @param {Partial<ExportStroke>} [$$source = {}] - The source object to create the ExportStroke.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("tool" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["tool"] = "";
+        }
+        if (!("widthClass" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["widthClass"] = 0;
+        }
+        if (!("startMillis" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["startMillis"] = 0;
+        }
+        if (!("points" in $$source)) {
+            /**
+             * @member
+             * @type {ExportPoint[]}
+             */
+            this["points"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ExportStroke instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ExportStroke}
+     */
+    static createFrom($$source = {}) {
+        const $$createField4_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("points" in $$parsedSource) {
+            $$parsedSource["points"] = $$createField4_0($$parsedSource["points"]);
+        }
+        return new ExportStroke(/** @type {Partial<ExportStroke>} */($$parsedSource));
+    }
+}
+
+/**
+ * InkChange is what one InkEvent tells.
+ * @readonly
+ * @enum {string}
+ */
+export const InkChange = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * InkStrokeAdded is Stroke added to page PageID by the record at Seq.
+     */
+    InkStrokeAdded: "stroke-added",
+
+    /**
+     * InkStrokeRemoved is the stroke StrokeID removed from page PageID by the
+     * record at Seq.
+     */
+    InkStrokeRemoved: "stroke-removed",
+
+    /**
+     * InkLive is Records, the tablet's pen as it writes, in page units.
+     */
+    InkLive: "live",
+
+    /**
+     * InkLivePage is page PageID being the page written on now when Live, and
+     * no page of the notebook being live otherwise. View is the Live view's uuid.
+     */
+    InkLivePage: "live-page",
+
+    /**
+     * InkLogRestarted is the notebook's log started again from an earlier
+     * record: a view drops what it holds and asks for its page again.
+     */
+    InkLogRestarted: "log-restarted",
+};
+
+/**
+ * InkEvent is one change to the ink a view of a notebook, or of the Live view,
+ * shows. UUID is the notebook, or the Live view, the change is for; a view
+ * takes the stroke changes above the Seq of the page it was answered and drops
+ * the rest.
+ */
+export class InkEvent {
+    /**
+     * Creates a new InkEvent instance.
+     * @param {Partial<InkEvent>} [$$source = {}] - The source object to create the InkEvent.
+     */
+    constructor($$source = {}) {
+        if (!("uuid" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["uuid"] = "";
+        }
+        if (!("change" in $$source)) {
+            /**
+             * @member
+             * @type {InkChange}
+             */
+            this["change"] = InkChange.$zero;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["pageId"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {number | undefined}
+             */
+            this["seq"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Stroke is the stroke an InkStrokeAdded added.
+             * @member
+             * @type {ExportStroke | null | undefined}
+             */
+            this["stroke"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * StrokeID is the stroke an InkStrokeRemoved removed.
+             * @member
+             * @type {string | undefined}
+             */
+            this["strokeId"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {InkLiveRecord[] | undefined}
+             */
+            this["records"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["live"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["view"] = undefined;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new InkEvent instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {InkEvent}
+     */
+    static createFrom($$source = {}) {
+        const $$createField4_0 = $$createType3;
+        const $$createField6_0 = $$createType5;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("stroke" in $$parsedSource) {
+            $$parsedSource["stroke"] = $$createField4_0($$parsedSource["stroke"]);
+        }
+        if ("records" in $$parsedSource) {
+            $$parsedSource["records"] = $$createField6_0($$parsedSource["records"]);
+        }
+        return new InkEvent(/** @type {Partial<InkEvent>} */($$parsedSource));
+    }
+}
+
+/**
+ * InkLiveRecord is one mark of the tablet's pen as it writes, in page units.
+ */
+export class InkLiveRecord {
+    /**
+     * Creates a new InkLiveRecord instance.
+     * @param {Partial<InkLiveRecord>} [$$source = {}] - The source object to create the InkLiveRecord.
+     */
+    constructor($$source = {}) {
+        if (!("record" in $$source)) {
+            /**
+             * Record is begin, point, end, remove or view.
+             * @member
+             * @type {string}
+             */
+            this["record"] = "";
+        }
+        if (!("stroke" in $$source)) {
+            /**
+             * Stroke numbers the stroke within one connection to the tablet, not its
+             * id; 0 on a view.
+             * @member
+             * @type {number}
+             */
+            this["stroke"] = 0;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Tool is pen or pencil, on a begin only.
+             * @member
+             * @type {string | undefined}
+             */
+            this["tool"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * WidthClass is 1, 2 or 3, on a begin only.
+             * @member
+             * @type {number | undefined}
+             */
+            this["widthClass"] = undefined;
+        }
+        if (!("x" in $$source)) {
+            /**
+             * X and Y are a begin's origin, a point's place or a view's top-left.
+             * @member
+             * @type {number}
+             */
+            this["x"] = 0;
+        }
+        if (!("y" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["y"] = 0;
+        }
+        if (!("pressure" in $$source)) {
+            /**
+             * Pressure is 0 to 1, on a point only.
+             * @member
+             * @type {number}
+             */
+            this["pressure"] = 0;
+        }
+        if (!("tMillis" in $$source)) {
+            /**
+             * TMillis is milliseconds since its stroke's begin, on a point only.
+             * @member
+             * @type {number}
+             */
+            this["tMillis"] = 0;
+        }
+        if (!("tiltX" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["tiltX"] = 0;
+        }
+        if (!("tiltY" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["tiltY"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new InkLiveRecord instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {InkLiveRecord}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new InkLiveRecord(/** @type {Partial<InkLiveRecord>} */($$parsedSource));
+    }
+}
+
+/**
+ * InkPageAnswer is a page of a notebook as a view shows it, standing at Seq.
+ * Exactly one of Page and Drawing is set.
+ */
+export class InkPageAnswer {
+    /**
+     * Creates a new InkPageAnswer instance.
+     * @param {Partial<InkPageAnswer>} [$$source = {}] - The source object to create the InkPageAnswer.
+     */
+    constructor($$source = {}) {
+        if (!("pageId" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["pageId"] = "";
+        }
+        if (!("seq" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["seq"] = 0;
+        }
+        if (!("key" in $$source)) {
+            /**
+             * Key names the note's whole log as it stood at Seq: two answers share a
+             * key exactly when nothing in the note changed between them.
+             * @member
+             * @type {string}
+             */
+            this["key"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Page is the page in the §4.2 export shape.
+             * @member
+             * @type {json$0.RawMessage | undefined}
+             */
+            this["page"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Drawing is the page's kept drawing, an SVG document, in place of Page.
+             * @member
+             * @type {string | undefined}
+             */
+            this["drawing"] = undefined;
+        }
+        if (!("after" in $$source)) {
+            /**
+             * After is what follows the answer, in order: the strokes committed after a
+             * kept drawing, the live page while the note is live, and, for the Live
+             * view, the tablet's window on it while that is known.
+             * @member
+             * @type {InkEvent[]}
+             */
+            this["after"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new InkPageAnswer instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {InkPageAnswer}
+     */
+    static createFrom($$source = {}) {
+        const $$createField5_0 = $$createType7;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("after" in $$parsedSource) {
+            $$parsedSource["after"] = $$createField5_0($$parsedSource["after"]);
+        }
+        return new InkPageAnswer(/** @type {Partial<InkPageAnswer>} */($$parsedSource));
+    }
+}
 
 /**
  * Opening is what came of asking the tablet a notebook came from to open it: the outcome and the
@@ -56,3 +519,13 @@ export class Opening {
         return new Opening(/** @type {Partial<Opening>} */($$parsedSource));
     }
 }
+
+// Private type creation functions
+const $$createType0 = ExportPoint.createFrom;
+const $$createType1 = $Create.Array($$createType0);
+const $$createType2 = ExportStroke.createFrom;
+const $$createType3 = $Create.Nullable($$createType2);
+const $$createType4 = InkLiveRecord.createFrom;
+const $$createType5 = $Create.Array($$createType4);
+const $$createType6 = InkEvent.createFrom;
+const $$createType7 = $Create.Array($$createType6);

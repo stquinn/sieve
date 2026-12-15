@@ -3,14 +3,13 @@
 // 'smart-image' kind's look-and-feel class; NORMATIVE contract:
 // docs/design/archive/specs/2026-07-21-block-renderer-contract.md). Bare-page
 // protocol: render() alone yields the complete block. Scratch construction is
-// (block) only; the resize tests construct LIVE instances over a real
-// ContainerTransport with a registered fake applier (the v1 transport).
+// (block) only; the resize tests construct LIVE instances over a provider rig.
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
 import { SmartImageRenderer } from '../src/static/renderers/smart-image-renderer.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
 import { getBlockKind } from '../src/static/renderers/block-kinds.js'
 import { closeLightbox } from '../src/static/ui/media-lightbox.js'
-import { providerRig } from './helpers/service-rig.js'
+import { providerRig, settle } from './helpers/service-rig.js'
 
 /** @param {object} payload */
 function blk(payload) { return new SieveBlock('smart-image', payload) }
@@ -44,15 +43,19 @@ function mount(payload, provider) {
   return { renderer, dom }
 }
 
-/** A real, wire-owning ContainerTransport with `id` seeded into its routing index
- *  (issue #49 Phase 1 — appliers are retired; assertions read the socket). */
+/** The real host data plane holding the image `id`; `patchesFor` answers the
+ *  attrs patches the editor was asked to apply to a block, once they are made. */
 function serviceWithBlock(id) {
-  const { provider, sock } = providerRig({ blocks: [{ id, kind: 'smart-image' }] })
+  const { provider, services } = providerRig({ blocks: [{ id, kind: 'smart-image' }] })
   /** @param {string} blockId */
-  const patchesFor = (blockId) => sock.sentOfType('block-op')
-    .filter((m) => m.op.type === 'update-block' && m.op.blockId === blockId)
-    .map((m) => m.op.attrs)
-  return { provider, sock, patchesFor }
+  const patchesFor = async (blockId) => {
+    await settle()
+    return services.editor.ApplyOp.mock.calls
+      .map((c) => /** @type {any} */ (c[1]))
+      .filter((op) => op.type === 'update-block' && op.blockId === blockId)
+      .map((op) => op.attrs)
+  }
+  return { provider, services, patchesFor }
 }
 
 describe('SmartImageRenderer (bare-page DoD)', () => {
@@ -135,7 +138,7 @@ describe('SmartImageRenderer (bare-page DoD)', () => {
 
   /**
    * Mount a live 200×100 image (stored, since jsdom has no layout) and drag one
-   * handle by (dx, dy); returns the attrs every update-block carried.
+   * handle by (dx, dy); returns the attrs every update-block carried, once made.
    * @param {string} handle @param {number} dx @param {number} dy @param {object} [size]
    */
   function drag(handle, dx, dy, size = { width: '200', height: '100' }) {
@@ -156,21 +159,21 @@ describe('SmartImageRenderer (bare-page DoD)', () => {
     ['right edge floors width at 40', 'right', -500, 0, { width: '40', height: '100' }],
     ['bottom edge floors height at 40', 'bottom', 0, -500, { width: '200', height: '40' }],
     ['corner floors the short side at 40, ratio kept', 'corner', -500, 0, { width: '80', height: '40' }],
-  ])('drag: %s — commits once through the resize verb', (_name, handle, dx, dy, expected) => {
+  ])('drag: %s — commits once through the resize verb', async (_name, handle, dx, dy, expected) => {
     const { patches, dom } = drag(handle, dx, dy)
-    expect(patches).toEqual([expected])
+    expect(await patches).toEqual([expected])
     expect(/** @type {HTMLImageElement} */ (dom.querySelector('img')).style.width).toBe(expected.width + 'px')
   })
 
-  it('corner floors the short side at 40 on a tall image too', () => {
-    expect(drag('corner', -500, 0, { width: '100', height: '200' }).patches).toEqual([{ width: '40', height: '80' }])
+  it('corner floors the short side at 40 on a tall image too', async () => {
+    expect(await drag('corner', -500, 0, { width: '100', height: '200' }).patches).toEqual([{ width: '40', height: '80' }])
   })
 
-  it('a press and release with no movement commits nothing', () => {
-    for (const handle of ['corner', 'right', 'bottom']) expect(drag(handle, 0, 0).patches).toEqual([])
+  it('a press and release with no movement commits nothing', async () => {
+    for (const handle of ['corner', 'right', 'bottom']) expect(await drag(handle, 0, 0).patches).toEqual([])
   })
 
-  it('double-click on the corner resets to the decoded natural size; a sizeless image clears both attrs', () => {
+  it('double-click on the corner resets to the decoded natural size; a sizeless image clears both attrs', async () => {
     const { provider, patchesFor } = serviceWithBlock('im-e5f6')
     const { dom } = mount({ id: 'im-e5f6', src: '/x.png', status: 'COMPLETE', width: '200', height: '100' }, provider)
     const img = /** @type {HTMLImageElement} */ (dom.querySelector('img'))
@@ -183,19 +186,19 @@ describe('SmartImageRenderer (bare-page DoD)', () => {
     const right = /** @type {HTMLElement} */ (dom.querySelector('.image-resizer--right'))
     right.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
 
-    expect(patchesFor('im-e5f6')).toEqual([{ width: '', height: '' }, { width: '1200', height: '800' }])
+    expect(await patchesFor('im-e5f6')).toEqual([{ width: '', height: '' }, { width: '1200', height: '800' }])
   })
 
-  it('resize(width, height) frames the expected FROZEN block-op via a real ContainerTransport', () => {
-    const { provider, sock } = serviceWithBlock('im-f6a7')
+  it('resize(width, height) asks the editor for the expected block op, through the real host data plane', async () => {
+    const { provider, services } = serviceWithBlock('im-f6a7')
     const { renderer } = mount({ id: 'im-f6a7', src: '/x.png', status: 'COMPLETE' }, provider)
 
     renderer.resize('320', '240')
+    await settle()
 
-    expect(sock.sentOfType('block-op')).toEqual([{
-      type: 'block-op', uuid: 'doc-1', opId: expect.stringMatching(/^op-\d+$/),
-      op: { type: 'update-block', blockId: 'im-f6a7', kind: 'smart-image', attrs: { width: '320', height: '240' } },
-    }])
+    expect(services.editor.ApplyOp.mock.calls).toEqual([
+      ['doc-1', { type: 'update-block', blockId: 'im-f6a7', kind: 'smart-image', attrs: { width: '320', height: '240' } }],
+    ])
   })
 
   it('destroy() is safe to call and does not throw (base no-op)', () => {

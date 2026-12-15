@@ -85,12 +85,12 @@ export class ServiceContext {
   /** @returns {SessionBindings} the session: its panels and their sizes */
   get session() { return this.#session }
 
-  /** @returns {PromptsBindings} the prompts: removing one's addendum */
+  /** @returns {PromptsBindings} the prompts: reading, keeping and removing one's addendum */
   get prompts() { return this.#prompts }
 
-  /** @returns {NotebooksBindings} the synced notebooks: the live note, opening one on its tablet, syncing one again, a diary's today */
+  /** @returns {NotebooksBindings} the synced notebooks: the live note, a page's ink, opening one on its tablet, syncing one again, a diary's today */
   get notebooks() { return this.#notebooks }
 
-  /** @returns {DesktopBridge} what the desktop app tells the page: closing, file drops, menu commands */
+  /** @returns {DesktopBridge} what the desktop app tells the page: closing, file drops, menu commands, a job's block, marks, ink */
   get events() { return this.#events }
 }

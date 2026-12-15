@@ -201,9 +201,19 @@ func (c Contract) FramesFor(channel protocol.Channel, direction protocol.Directi
 	return out
 }
 
-// Channels returns the wires in the order the artifacts document them.
+// Channels returns the wires the contract registers a frame on, by name, which
+// is the order the artifacts document them in.
 func (c Contract) Channels() []protocol.Channel {
-	return []protocol.Channel{protocol.ChannelDocument, protocol.ChannelWorkspace}
+	seen := map[protocol.Channel]bool{}
+	var out []protocol.Channel
+	for _, f := range c.Frames {
+		if !seen[f.Channel] {
+			seen[f.Channel] = true
+			out = append(out, f.Channel)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
 }
 
 // Directions returns inbound before outbound: a reader follows a request to its

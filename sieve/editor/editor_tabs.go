@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"sieve/logger"
 	"sieve/sieve/ai"
 	"sieve/sieve/domain"
 )
@@ -29,29 +30,65 @@ func (es *EditorService) SetPrompts(prompts PromptList) {
 // node resolver: a document's tab carries its filed status, the intent the
 // user declared for it and the mode it was last shown in, any other node's its
 // kind and title. An id that resolves to nothing is refused, opening nothing.
+//
+// The tab is the person's hold: a tab it opens for a container takes the hold
+// (Open), and one already open takes none, a prompt's never. A container that
+// will not open is refused, opening no tab. The tab activated is told as an
+// activation (activated).
 func (es *EditorService) OpenTab(id string) (domain.Tab, error) {
 	tab, err := es.tabFor(id)
 	if err != nil {
 		return domain.Tab{}, err
 	}
+	holds := tab.ContainerKind() != domain.TabKindPrompt && !es.held(id)
+	if holds {
+		if err := es.Open(id); err != nil {
+			return domain.Tab{}, err
+		}
+	}
+	was := es.ActiveContainer()
 	session, err := es.updateSession(func(session *domain.Session) { session.OpenTab(tab, time.Now()) })
 	if err != nil {
+		if holds {
+			es.Close(id)
+		}
 		return domain.Tab{}, err
 	}
+	es.activated(was, session.ActiveID())
 	return session.Tabs[session.ActiveIdx], nil
+}
+
+// activated follows the active tab moving from the container was to now: the
+// focus on another container clears, and now is checked by the inspection
+// engine. Staying on the same tab does nothing.
+func (es *EditorService) activated(was, now string) {
+	if was == now {
+		return
+	}
+	if focused := es.FocusedDocument(); focused != "" && focused != now {
+		es.clearFocus(focused)
+	}
+	es.mu.RLock()
+	inspection := es.inspection
+	es.mu.RUnlock()
+	if inspection != nil && now != "" {
+		inspection.CheckAndPush(now)
+	}
 }
 
 // CloseTabs closes every session tab whose id is in ids (domain.Session.CloseTabs)
 // and answers the tab active afterwards. Each document whose tab closed is
-// flushed and filed on close (CloseDocument). A session left with no tab is
-// given a new buffer as its one tab (FillEmptySession).
+// flushed and filed on close (CloseDocument), and the person's hold each closed
+// tab kept is released (Close). A session left with no tab is given a new
+// buffer as its one tab (FillEmptySession), held as every tab is.
 func (es *EditorService) CloseTabs(ids []string) (domain.Tab, error) {
 	var closed []string
+	var was string
 	now := time.Now()
 	session, err := es.updateSession(func(session *domain.Session) {
-		wasActive := session.ActiveID()
+		was = session.ActiveID()
 		closed = session.CloseTabs(ids)
-		if len(session.Tabs) > 0 && session.ActiveID() != wasActive {
+		if len(session.Tabs) > 0 && session.ActiveID() != was {
 			session.Activate(session.ActiveIdx, now)
 		}
 	})
@@ -60,12 +97,14 @@ func (es *EditorService) CloseTabs(ids []string) (domain.Tab, error) {
 	}
 	for _, id := range closed {
 		es.CloseDocument(id)
+		es.Close(id)
 	}
 	if len(session.Tabs) == 0 {
 		if session, err = es.FillEmptySession(); err != nil {
 			return domain.Tab{}, err
 		}
 	}
+	es.activated(was, session.ActiveID())
 	return session.Tabs[session.ActiveIdx], nil
 }
 
@@ -84,7 +123,8 @@ func (es *EditorService) MoveTab(from, to int) error {
 }
 
 // FillEmptySession gives a session with no tab a new buffer as its one tab,
-// active, and answers the session; a session that has a tab is left as it is.
+// active and held (Open), and answers the session; a session that has a tab is
+// left as it is.
 func (es *EditorService) FillEmptySession() (domain.Session, error) {
 	buffer, err := es.documents.New(domain.KindBuffer)
 	if err != nil {
@@ -98,11 +138,58 @@ func (es *EditorService) FillEmptySession() (domain.Session, error) {
 		Status:      buffer.Kind().FiledStatus(),
 	}
 	now := time.Now()
-	return es.updateSession(func(session *domain.Session) {
-		if len(session.Tabs) == 0 {
+	filled := false
+	session, err := es.updateSession(func(session *domain.Session) {
+		if filled = len(session.Tabs) == 0; filled {
 			session.OpenTab(tab, now)
 		}
 	})
+	if err != nil || !filled {
+		return session, err
+	}
+	if err := es.Open(tab.ID); err != nil {
+		logger.Warn("editor: the buffer filling an empty session did not open", "uuid", tab.ID, "err", err)
+	}
+	return session, nil
+}
+
+// updateTab applies change to uuid's session tab and saves the session; a uuid
+// with no tab changes nothing. change runs inside StateService.UpdateSession's
+// edit and is bound as edit is. A session that cannot be saved is logged.
+func (es *EditorService) updateTab(uuid string, change func(*domain.Tab)) {
+	if _, err := es.updateSession(func(session *domain.Session) {
+		for i := range session.Tabs {
+			if session.Tabs[i].ID == uuid {
+				change(&session.Tabs[i])
+				return
+			}
+		}
+	}); err != nil {
+		logger.Error("editor: could not update the session tab", "uuid", uuid, "err", err)
+	}
+}
+
+// SetPresenting records on container uuid's tab whether it was left in
+// Presentation Mode. A uuid with no tab changes nothing.
+func (es *EditorService) SetPresenting(uuid string, presenting bool) {
+	es.updateTab(uuid, func(t *domain.Tab) { t.Presenting = presenting })
+}
+
+// Focus records that the person is dwelling on container uuid: as the run's
+// focused container (SetFocusedDocument), and, when it is a document, as one
+// more focus in its own count (services.DocumentService.IncrementFocusCount).
+// A uuid naming no document counts nothing.
+func (es *EditorService) Focus(uuid string) {
+	es.SetFocusedDocument(uuid)
+	es.mu.RLock()
+	state := es.state
+	es.mu.RUnlock()
+	if state != nil && state.LoadSession().ShowsNonDocument(uuid) {
+		return
+	}
+	if _, err := es.documents.IncrementFocusCount(uuid); err != nil {
+		logger.Debug("editor: focus on something that is no document", "uuid", uuid, "err", err)
+	}
 }
 
 // updateSession is the session's StateService.UpdateSession; with no session

@@ -6,11 +6,11 @@ import (
 	"testing"
 )
 
-// The upgrade gate is DEFAULT-DENY. Both wires ride a loopback listener, and a
+// The upgrade gate is DEFAULT-DENY. The wire rides a loopback listener, and a
 // loopback listener is reachable from any page the user has open in a browser —
 // the same-origin policy does not apply to a WebSocket upgrade, so an allow-all
-// check hands a drive-by page the document wire, which serves whole documents,
-// creates blocks and (native-drop) reads local files.
+// check hands a drive-by page the workspace wire, which runs commands as the
+// person.
 func TestWS_AllowOrigin(t *testing.T) {
 	srv, _, h, _ := newWsTestServer(t)
 	_ = srv
@@ -55,13 +55,13 @@ func TestWS_AllowOrigin(t *testing.T) {
 // The gate is wired into the upgrader, not merely defined: a refused origin never
 // becomes a socket. 403 is what gorilla answers a failed CheckOrigin with.
 func TestWS_ForeignOriginCannotUpgrade(t *testing.T) {
-	srv, _, _, uuid := newWsTestServer(t)
+	srv, _, _, _ := newWsTestServer(t)
 
-	wsURL := wsAddr(srv, "/api/ws/document/"+uuid)
+	wsURL := wsAddr(srv, "/api/ws/workspace")
 	// WITH a valid token: the two gates compose, and this one must still refuse.
 	_, resp, err := wsDialer().Dial(wsURL, http.Header{"Origin": []string{"https://evil.example"}})
 	if err == nil {
-		t.Fatal("a foreign origin must not reach the document wire")
+		t.Fatal("a foreign origin must not reach the workspace wire")
 	}
 	if resp == nil || resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("want 403 for a refused origin, got %v", resp)

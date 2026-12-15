@@ -14,6 +14,7 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/ink"
+	"sieve/sieve/ink/link"
 	"sieve/sieve/services"
 	"sieve/store"
 )
@@ -115,10 +116,6 @@ type NotebookService interface {
 	// a later session. A uuid that names no notebook from a companion is ErrNoSuchNote. It may be
 	// called from any goroutine and never holds up the session.
 	OpenOnTablet(uuid, pageID string) (Opening, error)
-	// OpenOnTabletJob is a job of SyncJobCategory, labelled as the opening of notebook uuid on its
-	// tablet, that runs OpenOnTablet(uuid, pageID) and, when it ends, calls answered once with what
-	// that returned.
-	OpenOnTabletJob(uuid, pageID string, answered func(Opening, error)) services.JobDescriptor
 	// Resync sets the log of notebook uuid aside and syncs it again from its first record. The tablet
 	// it came from must be connected now and list the note: otherwise it is ErrNotOffered and nothing
 	// changes. A uuid that names no notebook is ErrNoSuchPage.
@@ -133,6 +130,22 @@ type NotebookService interface {
 	DiaryToday(deviceID string) (string, error)
 	// LiveNote is the uuid of the notebook the Live view mirrors; "" when it mirrors none.
 	LiveNote() string
+	// InkPage answers page pageID of notebook uuid, or for the Live view's uuid of the notebook it
+	// mirrors, and holds that notebook's note open for uuid's view until ReleaseInk: the ink events
+	// of a note held are told for the views holding it (InkEvents). renderer, the version of the
+	// asker's ink renderer, asks for the drawing that renderer kept of the page as the note stands,
+	// when there is one. A page refused is a *PageRefused: its Reason is "syncing" while the note
+	// has no published log yet.
+	InkPage(uuid, pageID, renderer string) (InkPageAnswer, error)
+	// KeepDrawing keeps drawing, an SVG document made at key (InkPageAnswer.Key) of page pageID of
+	// notebook uuid, for the renderer it names, while the note is held open and still stands at key;
+	// otherwise it keeps nothing. The Live view keeps none.
+	KeepDrawing(uuid, pageID, key, drawing string)
+	// PageViewed hands page pageID of notebook uuid to the page transcripts as looked at; what comes
+	// of it is logged.
+	PageViewed(uuid, pageID string)
+	// ReleaseInk is the view of uuid, a notebook or the Live view, no longer holding any note open.
+	ReleaseInk(uuid string)
 	// ReconcileJob is PageLogs.ReconcileJob of the notebooks' page logs.
 	ReconcileJob() services.JobDescriptor
 
@@ -173,8 +186,6 @@ type NotebookService interface {
 	Transcripts() *PageTranscripts
 	// Drawings keeps the drawings views make of the notes' pages.
 	Drawings() *PageDrawings
-	// OpenNotes is a new set of Digital Notes held open over the notebooks' logs, holding none.
-	OpenNotes() *OpenNotes
 }
 
 var _ NotebookService = (*notebookService)(nil)
@@ -203,6 +214,8 @@ type notebookService struct {
 	source   *Notebooks
 	images   *PageImages
 	drawings *PageDrawings
+	// stream carries the ink of the notes views hold open to the InkEvents.
+	stream *inkStream
 	// transcripts transcribes the pages; nil when nothing does.
 	transcripts *PageTranscripts
 	throttle    time.Duration
@@ -253,6 +266,8 @@ type Wiring struct {
 	Diagrams DiagramDrawer
 	// Assets keeps the SVGs of a page held in a document.
 	Assets DocumentAssets
+	// InkEvents hears the ink of every note a view holds open; nil hears nothing.
+	InkEvents InkEvents
 }
 
 // NewNotebookService prepares domain.DigitalInk and builds the service over st and w, with its
@@ -272,6 +287,8 @@ func NewNotebookService(st store.Store, w Wiring) (NotebookService, error) {
 	s.source = newNotebooks(s)
 	s.images = newPageImages(s, w.Drawer)
 	s.drawings = newPageDrawings(s)
+	s.stream = newInkStream(s, w.InkEvents, newOpenNotes(s), s.drawings, s.view.UUID())
+	s.Subscribe(s.stream)
 	if w.Transcriber != nil {
 		s.transcripts = newPageTranscripts(s, s.images, w.Transcriber, w.Diagrams, block.NewDocumentCodec(w.Registry), nil, w.Assets)
 	}
@@ -308,7 +325,28 @@ func (s *notebookService) Transcripts() *PageTranscripts { return s.transcripts 
 
 func (s *notebookService) Drawings() *PageDrawings { return s.drawings }
 
-func (s *notebookService) OpenNotes() *OpenNotes { return newOpenNotes(s) }
+func (s *notebookService) InkPage(uuid, pageID, renderer string) (InkPageAnswer, error) {
+	return s.stream.answerPage(uuid, pageID, renderer)
+}
+
+func (s *notebookService) KeepDrawing(uuid, pageID, key, drawing string) {
+	s.stream.keepDrawing(uuid, pageID, key, drawing)
+}
+
+func (s *notebookService) PageViewed(uuid, pageID string) {
+	if s.transcripts == nil {
+		return
+	}
+	page, err := link.ParseID(pageID)
+	if err == nil {
+		err = s.transcripts.PageViewed(uuid, page)
+	}
+	if err != nil {
+		logger.Warn("ink: a page looked at", "container", uuid, "page", pageID, "err", err.Error())
+	}
+}
+
+func (s *notebookService) ReleaseInk(uuid string) { s.stream.release(uuid) }
 
 func (s *notebookService) ReconcileJob() services.JobDescriptor { return s.pageLogs.ReconcileJob() }
 

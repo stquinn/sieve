@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -231,6 +232,9 @@ func (f *fakeNotebooks) Delete(uuid string) error {
 	return f.st.Delete(held.ms)
 }
 
+// ReleaseInk holds no ink views, so there is nothing to release.
+func (f *fakeNotebooks) ReleaseInk(string) {}
+
 func (f *fakeNotebooks) SetChangeListener(l notebook.ContainerChangeListener) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -387,6 +391,75 @@ func answeredBy(t *testing.T, reg *block.Registry, st store.Store, ds *services.
 	reg.Register(processors.NewAIBlockProcessor(block.BlockServices{AI: aiSvc, State: state}, reg))
 	return endpoint
 }
+
+// heardBlocks records each BlockChanged an editor tells, and calls on with it when on is set.
+type heardBlocks struct {
+	mu    sync.Mutex
+	heard []BlockChanged
+	on    func(BlockChanged)
+}
+
+func (h *heardBlocks) BlockChanged(e BlockChanged) {
+	h.mu.Lock()
+	h.heard = append(h.heard, e)
+	on := h.on
+	h.mu.Unlock()
+	if on != nil {
+		on(e)
+	}
+}
+
+// all is every BlockChanged heard so far, in order.
+func (h *heardBlocks) all() []BlockChanged {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.heard)
+}
+
+// hearJobs has h hear the blocks es tells of, and makes uuid the container es's session shows
+// active, through a session held in memory, when es keeps no session of its own. It returns h.
+func hearJobs(es *EditorService, uuid string, h *heardBlocks) *heardBlocks {
+	if es.state == nil {
+		showTabs(es, uuid)
+	}
+	es.SetBlockEvents(h)
+	return h
+}
+
+// showTabs gives es a session held in memory whose tabs show uuids, the first of them active: the
+// active container is the one the inspection engine checks and the one whose job changes are told.
+func showTabs(es *EditorService, uuids ...string) {
+	session := domain.Session{}
+	for _, uuid := range uuids {
+		session.Tabs = append(session.Tabs, domain.Tab{ID: uuid})
+	}
+	es.state = &sessionHeld{StateService: es.state, session: session}
+}
+
+// activate makes the tab of uuid the active one of the session showTabs gave es.
+func activate(es *EditorService, uuid string) {
+	held := es.state.(*sessionHeld)
+	held.mu.Lock()
+	defer held.mu.Unlock()
+	for i, tab := range held.session.Tabs {
+		if tab.ID == uuid {
+			held.session.ActiveIdx = i
+		}
+	}
+}
+
+// idOf is the id of the first block changes holds, with err; "" when none holds a block.
+func idOf(changes Changes, err error) (string, error) {
+	for _, c := range changes {
+		if c.Block != nil {
+			return c.Block.ID, err
+		}
+	}
+	return "", err
+}
+
+// errOf is the error of a verb's result, for a table that compares only what verbs refuse.
+func errOf[T any](_ T, err error) error { return err }
 
 // prose is a question block holding text, as a composer sends it: with no id.
 func prose(text string) domain.SieveBlock {

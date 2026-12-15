@@ -3,10 +3,10 @@
 // same pattern as block-position.js), so class drift is caught by the suite.
 //
 // AN EDITOR IS A LENS (issue #96): it is constructed against ONE container
-// PROVIDER and holds no transport at all, so these tests hand it a fake provider
-// and assert the VERBS it calls — never a frame. The wire's own surface (frames,
-// correlation, channel liveness) is document-wire.test.js's; the host's half of a
-// mount is mount-binding.test.js's. Nothing here opens a socket.
+// PROVIDER and holds no service at all, so these tests hand it a fake provider
+// and assert the VERBS it calls. The bound calls under them are
+// document-wire.test.js's; the host's half of a mount is mount-binding.test.js's.
+// Go is fakeServices throughout.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
@@ -60,7 +60,7 @@ import { LensTable } from '../src/static/shell/lens-table.js'
 import { ProviderAdapter } from '../src/static/container/provider-adapter.js'
 import { InkProviderAdapter } from '../src/static/container/ink-provider-adapter.js'
 import { ChatProviderAdapter } from '../src/static/container/chat-provider-adapter.js'
-import { WholeContentAdapter } from '../src/static/container/whole-content-adapter.js'
+import { PromptAdapter } from '../src/static/container/prompt-adapter.js'
 import { BlockProviderAdapter } from '../src/static/container/block-provider-adapter.js'
 import { AbstractSurface, SurfaceIntent } from '../src/static/lens/abstract-surface.js'
 import { WysiwygSurface } from '../src/static/lens/document-editor/surfaces/wysiwyg-surface.js'
@@ -72,7 +72,7 @@ import { blockIndexForInsert, emptyParagraphAnchor } from '../src/static/lens/do
 import { buildAiContext, applyTargetHighlight } from '../src/static/lens/extensions.js'
 import { MountBinding } from '../src/static/shell/mount-binding.js'
 import { ContainerModelFeed } from '../src/static/container/container-model-feed.js'
-import { serviceRig, FakeSocket, fakeServices } from './helpers/service-rig.js'
+import { documentRig, FakeSocket, fakeServices, content, settle } from './helpers/service-rig.js'
 import { WorkspaceFrame } from '../src/static/generated/protocol.js'
 
 /** The page's window, as the scripts that are not modules see it. */
@@ -85,24 +85,22 @@ beforeEach(() => {
 })
 afterEach(() => { vi.unstubAllGlobals() })
 
-/** A workspace over fake Go services (`fakeServices`).
- *  @param {import('../src/static/container/container-transport.js').ContainerTransportOptions} [serviceOptions] */
-function newWorkspace(serviceOptions) {
-  return new SieveWorkspace(serviceOptions, /** @type {any} */ (fakeServices()))
+/** A workspace over fake Go services (`fakeServices`, or `services`).
+ *  @param {{socketFactory?: (url: string) => any}} [serviceOptions] @param {any} [services] */
+function newWorkspace(serviceOptions, services = fakeServices()) {
+  return new SieveWorkspace(serviceOptions, /** @type {any} */ (services))
 }
 
 // ── Test doubles ─────────────────────────────────────────────────────────────
 
 /**
- * A REAL MountBinding over a channel-less transport — the host's half of a mount,
- * as the shell actually builds it. Channel-less because these tests are about the
- * shell's plumbing, not the wire: nothing here needs a socket, and a mount that
- * opened one would put a second document channel in the suite.
+ * A REAL MountBinding over fakeServices — the host's half of a mount, as the
+ * shell actually builds it.
  * @param {string} uuid @param {string} [kind]
  */
 function hostMount(uuid = 'u', kind = 'note') {
-  const { documentService } = serviceRig({ uuid: null })
-  return new MountBinding(uuid, documentService, new ContainerModelFeed(documentService), kind, SieveWorkspace.lensTable.lookup(kind))
+  const { documentService, feed } = documentRig({ uuid: '' })
+  return new MountBinding(uuid, documentService, feed, kind, SieveWorkspace.lensTable.lookup(kind))
 }
 
 /**
@@ -961,8 +959,8 @@ describe('AbstractEditor.presentMode — the host names a mode, the lens fetches
 
   it('a whole-content container has no blocks to fall back to, so the failure reaches the host', async () => {
     const ed = new FakeSurfaceEditor('prompt:p', { provider: wholeContentProvider() })
-    ed.provider.getContents.mockRejectedValue(new Error('ws timeout'))
-    await expect(ed.presentMode('markdown', document.createElement('div'))).rejects.toThrow('ws timeout')
+    ed.provider.getContents.mockRejectedValue(new Error('refused'))
+    await expect(ed.presentMode('markdown', document.createElement('div'))).rejects.toThrow('refused')
     expect(ed.made).toHaveLength(0)
   })
 })
@@ -971,25 +969,25 @@ describe('the workspace LensTable — a kind decides the lens, never a uuid', ()
   it.each([
     ['note', NoteEditor, BlockProviderAdapter, true, true, false],
     ['buffer', NoteEditor, BlockProviderAdapter, true, true, false],
-    ['prompt', PromptEditor, WholeContentAdapter, false, false, false],
+    ['prompt', PromptEditor, PromptAdapter, false, false, false],
     ['code', BlockLens, ProviderAdapter, true, false, false],
     ['digital-note', DigitalNoteLens, InkProviderAdapter, true, false, false],
     ['ink-live', LiveInkLens, InkProviderAdapter, true, false, false],
     ['chat', ChatLens, ChatProviderAdapter, true, false, true],
     ['a-kind-nothing-draws', BlockLens, ProviderAdapter, true, false, false],
     ['', NoteEditor, BlockProviderAdapter, true, true, false],
-  ])('%j mounts its lens over its provider', (kind, lens, provider, channel, isDocument, pinsAskPanel) => {
+  ])('%j mounts its lens over its provider', (kind, lens, provider, container, isDocument, pinsAskPanel) => {
     const mounting = SieveWorkspace.lensTable.lookup(kind)
     expect(mounting.lens).toBe(lens)
     expect(mounting.provider).toBe(provider)
-    expect(mounting.channel).toBe(channel)
+    expect(mounting.container).toBe(container)
     expect(mounting.document).toBe(isDocument)
     expect(!!mounting.pinsAskPanel).toBe(pinsAskPanel)
     expect(Object.isFrozen(mounting)).toBe(true)
   })
 
   it('refuses a table that cannot mount a document or has no fallback', () => {
-    const fallback = { lens: BlockLens, provider: ProviderAdapter, channel: true }
+    const fallback = { lens: BlockLens, provider: ProviderAdapter, container: true }
     expect(() => new LensTable({}, fallback)).toThrow('must say how a note is mounted')
     expect(() => new LensTable({ note: fallback }, /** @type {any} */ (null))).toThrow('fallback')
   })
@@ -1007,8 +1005,8 @@ describe('NoteEditor lifecycle — a lens holds no wire (issue #96)', () => {
     ed.destroy()
     expect(made[0].unmountCount).toBe(1)
     expect(ed.surface).toBeNull()
-    // A lens hands back only what it took. Closing the container's channel and
-    // discarding its model are the MOUNT's, and a lens that did either would be
+    // A lens hands back only what it took. Discarding the container's model is
+    // the MOUNT's, and a lens that did either would be
     // deciding the lifetime of something it does not own.
     expect(provider.unsubscribe).toHaveBeenCalledWith(ed)
   })
@@ -1425,41 +1423,34 @@ describe('flushSave routing — in-flight text down, then persist', () => {
 
 // ── P2.A fix wave: workspace-owned editor lifecycle (the ONE teardown path) ──────
 
+const OPEN = ContainerModelFeed.prototype.open
+const CLOSE = ContainerModelFeed.prototype.close
+
 describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () => {
-  beforeEach(() => FakeSocket.reset())
+  afterEach(() => vi.restoreAllMocks())
 
-  // A Workspace whose ContainerTransport socketFactory records open/close ordering
-  // into a shared log (the seam moved off editor options onto the wire owner);
-  // wsUrlFor embeds the uuid, so log entries identify the document.
+  // A Workspace whose containers' models are logged as they are opened and
+  // discarded, by uuid.
   function loggingWorkspace(log) {
-    return newWorkspace({
-      socketFactory: (url) => {
-        const s = new FakeSocket(url)
-        log.push('open:' + url)
-        const origClose = s.close.bind(s)
-        s.close = () => {
-          if (!s.closed) log.push('close:' + s.url)
-          origClose()
-        }
-        return s
-      },
-      wsUrlFor: (uuid) => 'ws://test/api/ws/document/' + uuid,
+    vi.spyOn(ContainerModelFeed.prototype, 'open').mockImplementation(function (uuid, kind) {
+      if (!this.get(uuid)) log.push('open:' + uuid)
+      return OPEN.call(this, uuid, kind)
     })
+    vi.spyOn(ContainerModelFeed.prototype, 'close').mockImplementation(function (uuid) {
+      if (this.get(uuid)) log.push('close:' + uuid)
+      CLOSE.call(this, uuid)
+    })
+    return newWorkspace()
   }
-  const edOpts = { onServerMessage: () => {} }
+  const edOpts = {}
 
-  it("tab switch: A's socket closes before B's opens, exactly once", () => {
+  it("tab switch: A's model is discarded before B's is opened, exactly once", () => {
     const log = []
     const w = loggingWorkspace(log)
     const tabA = w.activateDocument('doc-a', edOpts)
-    FakeSocket.instances[0].driveOpen()
     const tabB = w.activateDocument('doc-b', edOpts)
 
-    expect(log).toEqual([
-      'open:ws://test/api/ws/document/doc-a',
-      'close:ws://test/api/ws/document/doc-a',
-      'open:ws://test/api/ws/document/doc-b',
-    ]) // A closed BEFORE B opened; A closed exactly once
+    expect(log).toEqual(['open:doc-a', 'close:doc-a', 'open:doc-b']) // A closed BEFORE B opened; A closed exactly once
     expect(tabA.editor).toBeNull() // detached after destroy
     expect(tabB.editor).toBeInstanceOf(NoteEditor)
     expect(w.activeTab).toBe(tabB)
@@ -1527,25 +1518,22 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
     })
   })
 
-  it('same-uuid re-activation keeps the editor instance and its socket', () => {
+  it('same-uuid re-activation keeps the editor instance and its model', () => {
     const log = []
     const w = loggingWorkspace(log)
     const tab1 = w.activateDocument('doc-a', edOpts)
     const ed1 = tab1.editor
-    FakeSocket.instances[0].driveOpen()
 
     const tab2 = w.activateDocument('doc-a', edOpts)
     expect(tab2).toBe(tab1)
-    expect(tab2.editor).toBe(ed1) // same instance — no destroy, no new socket
-    expect(log.filter((e) => e.startsWith('close:')).length).toBe(0)
-    expect(FakeSocket.instances.length).toBe(1)
+    expect(tab2.editor).toBe(ed1) // same instance — no destroy, no new model
+    expect(log).toEqual(['open:doc-a'])
   })
 
   it('teardown to empty: single destroy, tab closed, no throw; repeat is a no-op', () => {
     const log = []
     const w = loggingWorkspace(log)
     w.activateDocument('doc-a', edOpts)
-    FakeSocket.instances[0].driveOpen()
 
     expect(() => w.activateDocument('', edOpts)).not.toThrow()
     expect(log.filter((e) => e.startsWith('close:')).length).toBe(1) // exactly one close
@@ -1559,26 +1547,24 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
 
   it('re-activating a tab whose lens died out of band RETIRES the old mount', () => {
     // An editor torn down out of band leaves the tab holding a mount with no lens
-    // on it. The next activation must make that mount give the channel up, not
-    // merely stop pointing at it: a mount that still believes it owns a container
-    // will close that container's socket when anything gets round to tearing it
-    // down — out from under the lens now using it.
+    // on it. The next activation must retire that mount, not merely stop pointing
+    // at it, and the mount it builds has a model of its own that the stale one,
+    // torn down later, leaves alone.
     const log = []
     const w = loggingWorkspace(log)
     const tab = w.activateDocument('doc-a', edOpts)
-    FakeSocket.instances[0].driveOpen()
     tab.editor.destroy()
     tab.detachEditor()          // what an OOB swap leaves behind
     const stale = tab.mount
 
     w.activateDocument('doc-a', edOpts)
     expect(tab.mount).not.toBe(stale)
-    const live = FakeSocket.instances[FakeSocket.instances.length - 1]
+    expect(log).toEqual(['open:doc-a', 'close:doc-a', 'open:doc-a'])
     stale.close()
-    expect(live.closed).toBe(false)
+    expect(log).toHaveLength(3)
   })
 
-  it('prompt tabs participate without ever touching a socket', () => {
+  it('prompt tabs participate, over a mount that is no container', () => {
     const log = []
     const w = loggingWorkspace(log)
     w.activateDocument('doc-a', edOpts)
@@ -1586,15 +1572,15 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
 
     expect(promptTab.editor).toBeInstanceOf(PromptEditor)
     expect(promptTab.kind).toBe('prompt')
-    expect(log.filter((e) => e.startsWith('close:')).length).toBe(1) // note's socket closed on switch
-    expect(FakeSocket.instances.length).toBe(1) // no socket created for the prompt
+    expect(promptTab.mount.provider).toBeInstanceOf(PromptAdapter)
+    expect(log).toEqual(['open:doc-a', 'close:doc-a', 'open:p'])
   })
 
   it('the lens follows the stated kind: a prompt-shaped id stated a note is a note', () => {
     const w = loggingWorkspace([])
     const tab = w.activateDocument('prompt:p', edOpts, 'note')
     expect(tab.editor).toBeInstanceOf(NoteEditor)
-    expect(FakeSocket.instances.length).toBe(1)
+    expect(tab.mount.provider).toBeInstanceOf(BlockProviderAdapter)
   })
 
   describe("the Ask panel, pinned open for a tab whose mounting says so", () => {
@@ -1759,19 +1745,19 @@ describe('SieveWorkspace.activateDocument editor lifecycle (P2.A fix wave)', () 
     })
   })
 
-  it('a container whose kind has no lens of its own mounts the fallback lens, read-only, on its own channel', () => {
+  it('a container whose kind has no lens of its own mounts the fallback lens, read-only, over a model of its own', () => {
     const log = []
     const w = loggingWorkspace(log)
     const tab = w.activateDocument('blk-1', edOpts, 'code')
     expect(tab.editor).toBeInstanceOf(BlockLens)
     expect(tab.mount.provider.constructor).toBe(ProviderAdapter)
     expect(tab.editor.getCapabilities()).toEqual({ markdown: false, mentions: false, commands: false, blocks: false, ask: false })
-    expect(log).toEqual(['open:ws://test/api/ws/document/blk-1'])
+    expect(log).toEqual(['open:blk-1'])
   })
 })
 
 // ── P4.F: the editor.js BOOT/LIFECYCLE half moved onto SieveWorkspace ────────────
-// activeEditor / initEditor / #syncShell / routeServerMessage / onEditorModeEvent /
+// activeEditor / initEditor / #syncShell / onEditorModeEvent /
 // flushSave were editor.js free functions + module vars; they are now Workspace
 // methods (editor.js is DELETED). These pin the load-bearing invariants the move
 // had to preserve: the initEditor staleness guard and onEditorModeEvent attach-once.
@@ -2133,9 +2119,9 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   })
 
   it.each([
-    ['a prompt, which has no channel to hear its changes on, reloads', 'prompt', 'reload-prompt', 1],
+    ['a prompt, which has no model to hear its changes in, reloads', 'prompt', 'reload-prompt', 1],
     ['a prompt not the one changed does not', 'prompt', 'another', 0],
-    ['a container whose kind has no lens of its own, which hears them on its channel, does not', 'code', 'reload-code', 0],
+    ['a container whose kind has no lens of its own, which hears them in its model, does not', 'code', 'reload-code', 0],
   ])('reloadShown: %s', (_name, kind, changed, reloads) => {
     const w = newWorkspace()
     w.bootEditorLifecycle()
@@ -2172,15 +2158,6 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
     await expect(w.flushSave()).resolves.toBe('flushed')
   })
 
-  it('routeServerMessage alerts only on an error message', () => {
-    const w = newWorkspace()
-    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
-    w.routeServerMessage({ type: 'error', message: 'boom' })
-    expect(alertSpy).toHaveBeenCalledWith('boom')
-    w.routeServerMessage({ type: 'insert-block' }) // non-error is ignored
-    expect(alertSpy).toHaveBeenCalledTimes(1)
-  })
-
   it('onEditorModeEvent: mode-changed toggles body class + reloads tabs', () => {
     const w = newWorkspace()
     const tab = w.openTab('doc-a')
@@ -2202,23 +2179,23 @@ describe('SieveWorkspace editor lifecycle (P4.F — moved from editor.js)', () =
   })
 
   it('initEditor: a superseded in-flight load is dropped (staleness guard)', async () => {
-    const w = newWorkspace()
-    // A channel-less container answers BOTH asks over HTTP — the host's load and
-    // the lens's projection — so a uuid is asked more than once and each ask gets
-    // its own settler.
+    const services = fakeServices()
+    const w = newWorkspace(undefined, services)
+    // A prompt is read as its text BOTH for the host's load and for the lens's
+    // projection, so a prompt is asked more than once and each ask gets its own
+    // settler.
     /** @type {Record<string, Array<(body: string) => void>>} */
     const pending = {}
-    global.fetch = vi.fn((url) => new Promise((res) => {
-      const uuid = decodeURIComponent(url.split('uuid=')[1])
-      ;(pending[uuid] = pending[uuid] || []).push(
-        (body) => res({ json: () => Promise.resolve({ body, blocks: [] }) }))
+    services.prompts.Addendum.mockImplementation((id) => new Promise((res) => {
+      ;(pending[id] = pending[id] || []).push(res)
     }))
-    /** Settles every ask outstanding for a uuid, and any the settling provokes. */
+    /** Settles every ask made for a uuid, and any the settling provokes. */
     const answer = async (uuid, body) => {
-      for (let round = 0; round < 4 && (pending[uuid] || []).length; round++) {
-        for (const settle of pending[uuid].splice(0)) settle(body)
+      for (let round = 0; round < 4; round++) {
         await new Promise((r) => setTimeout(r, 0))
+        for (const settle of (pending[uuid] || []).splice(0)) settle(body)
       }
+      await new Promise((r) => setTimeout(r, 0))
     }
     const mount = document.createElement('div')
 
@@ -2342,35 +2319,83 @@ describe('SieveWorkspace edited marks on the tab strip (shell/workspace.js bootE
   })
 })
 
-describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bootEditorLifecycle)', () => {
-  beforeEach(() => FakeSocket.reset())
+describe('SieveWorkspace — what a job changed and what inspection found reach the model of the container they name', () => {
+  /** A workspace with `doc-a` mounted and loaded holding p1, and a listener on its provider. */
+  async function mounted() {
+    const services = fakeServices()
+    const w = newWorkspace(undefined, services)
+    w.bootEditorLifecycle()
+    const tab = w.activateDocument('doc-a', {})
+    services.editor.Load.mockResolvedValueOnce(content('doc-a', { blocks: [{ id: 'p1', kind: 'prose', attrs: { content: 'teh cat' } }] }))
+    await w.documentService.load('doc-a')
+    /** @type {any[]} */ const cues = []
+    /** @type {any[]} */ const marks = []
+    tab.mount.provider.subscribe({ onChanged: (c) => cues.push(c), onMarksChanged: (f, id, m) => marks.push([f, id, m.map((x) => x.quote)]) })
+    cues.length = 0
+    return { services, w, provider: tab.mount.provider, cues, marks }
+  }
 
+  const MARK = { BlockID: 'p1', Locator: 'content', Quote: 'teh', Occurrence: 0, Grain: 'word', Start: 0, End: 3, Class: 'prose', Suggestions: ['the'] }
+
+  it.each([
+    ['a block of the mounted container is updated in its model',
+      { uuid: 'doc-a', block: { id: 'p1', kind: 'prose', attrs: { content: 'the cat' } } }, 'the cat', 1],
+    ['a block the mounted container does not hold is dropped',
+      { uuid: 'doc-a', block: { id: 'ghost', kind: 'prose', attrs: { content: 'x' } } }, 'teh cat', 0],
+    ['a block of a container nothing mounts is dropped',
+      { uuid: 'doc-z', block: { id: 'p1', kind: 'prose', attrs: { content: 'x' } } }, 'teh cat', 0],
+  ])('editor:block-changed — %s', async (_name, changed, content, heard) => {
+    const { services, provider, cues } = await mounted()
+    services.events.emit('block-changed', changed)
+    expect(provider.getBlock('p1').attrs.content).toBe(content)
+    expect(provider.getBlock('ghost')).toBeNull()
+    expect(cues).toHaveLength(heard)
+  })
+
+  it.each([
+    ['the mounted container\'s marks reach its model', 'doc-a', [['spell-check', 'p1', ['teh']]]],
+    ['marks of a container nothing mounts are dropped', 'doc-z', []],
+  ])('editor:marks — %s', async (_name, uuid, want) => {
+    const { services, marks } = await mounted()
+    services.events.emit('marks', { uuid, feature: 'spell-check', complete: false, blocks: [{ BlockID: 'p1', Marks: [MARK] }] })
+    expect(marks).toEqual(want)
+  })
+
+  it('a container closed hears no more', async () => {
+    const { services, w, provider, cues } = await mounted()
+    w.activateDocument('', {})
+    services.events.emit('block-changed', { uuid: 'doc-a', block: { id: 'p1', kind: 'prose', attrs: { content: 'late' } } })
+    expect(cues).toEqual([])
+    expect(provider.getBlock('p1').attrs.content).toBe('teh cat')
+  })
+})
+
+describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bootEditorLifecycle)', () => {
   /**
-   * A tab holding what the shell holds: a real MOUNT with a live container
-   * channel, and a lens constructed against its provider. The channel is the
-   * MOUNT's — closing it is a host act, and the lens has no say in it — so this
-   * is what the reconciliation has to reach.
+   * A tab holding what the shell holds: a real MOUNT over the container's model,
+   * and a lens constructed against its provider. Closing the mount is a host
+   * act, and the lens has no say in it, so this is what the reconciliation has
+   * to reach.
    */
   const withEditor = (w, uuid) => {
     const tab = w.openTab(uuid)
     const mount = hostMount(uuid)
-    mount.openChannel(/** @type {any} */ ({ onMessage: () => {} }))
-    const socket = FakeSocket.instances[FakeSocket.instances.length - 1]
+    const close = vi.spyOn(mount, 'close')
     tab.attachMount(mount)
     const editor = new FakeSurfaceNoteEditor(uuid, { provider: mount.provider })
     const destroy = vi.spyOn(editor, 'destroy')
     tab.attachEditor(editor)
-    return { tab, editor, destroy, socket }
+    return { tab, editor, destroy, close }
   }
 
-  it('drops the named document: its lens is destroyed, its channel closed, its tab gone', () => {
+  it('drops the named document: its lens is destroyed, its mount closed, its tab gone', () => {
     const w = newWorkspace()
     w.bootEditorLifecycle()
-    const { destroy, socket } = withEditor(w, 'doc-a')
+    const { destroy, close } = withEditor(w, 'doc-a')
 
     document.dispatchEvent(new CustomEvent('sieve:container-deleted', { detail: { uuid: 'doc-a' } }))
     expect(destroy).toHaveBeenCalledOnce()
-    expect(socket.closed).toBe(true)
+    expect(close).toHaveBeenCalled()
     expect(w.getTab('doc-a')).toBeNull()
   })
 
@@ -2382,7 +2407,7 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
 
     document.dispatchEvent(new CustomEvent('sieve:container-deleted', { detail: { uuid: 'doc-gone' } }))
     expect(survivor.destroy).not.toHaveBeenCalled()
-    expect(survivor.socket.closed).toBe(false)
+    expect(survivor.close).not.toHaveBeenCalled()
     expect(w.getTab('doc-keep')).not.toBeNull()
   })
 
@@ -2416,7 +2441,7 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
   it('tears down the ACTIVE note while its surface is still mounted', () => {
     const w = newWorkspace()
     w.bootEditorLifecycle()
-    const { editor, socket } = withEditor(w, 'doc-active')
+    const { editor, close } = withEditor(w, 'doc-active')
     const surface = editor.presentSurface('wysiwyg', document.createElement('div'), null)
     expect(w.activeTab?.uuid).toBe('doc-active')
     expect(surface.mounted).toBe(true)
@@ -2427,7 +2452,7 @@ describe('SieveWorkspace container-deleted reconciliation (shell/workspace.js bo
 
     expect(surface.unmountCount).toBe(1)
     expect(surface.mounted).toBe(false)
-    expect(socket.closed).toBe(true)
+    expect(close).toHaveBeenCalled()
     expect(w.getTab('doc-active')).toBeNull()
     expect(w.activeTab).toBeNull()
   })
@@ -2564,12 +2589,6 @@ describe('the wall is the whole surface (issue #96)', () => {
 // ── A container with no block tree: every block verb is absent, not stubbed ──────
 
 describe('a WHOLE-CONTENT lens (the prompt pseudo-document)', () => {
-  it('constructs without touching a socket — the host mounted the container already', () => {
-    FakeSocket.reset()
-    new PromptEditor('prompt:x', { provider: wholeContentProvider() })
-    expect(FakeSocket.instances).toEqual([])
-  })
-
   it('createBlock is a silent no-op — there is no block tree to add to', () => {
     const provider = wholeContentProvider()
     const ed = new PromptEditor('prompt:x', { provider })
@@ -3529,7 +3548,9 @@ describe('SieveWorkspace.copyDocumentAs', () => {
 
   /** A workspace over a desktop whose clipboard is `setText`. */
   function copying() {
-    return new SieveWorkspace(undefined, /** @type {any} */ ({ desktop: { CopyText: setText } }))
+    const services = fakeServices()
+    services.desktop.CopyText = setText
+    return newWorkspace(undefined, services)
   }
 
   /** A workspace with one open tab, of `kind`, whose mount answers a scripted export.
@@ -3577,10 +3598,10 @@ describe('SieveWorkspace.copyDocumentAs', () => {
 })
 
 describe('SieveWorkspace block verbs — addressed to the active BLOCK editor', () => {
-  /** A workspace whose active tab holds `ed` over a channel-less mount, over `services`.
+  /** A workspace whose active tab holds `ed` over a mount, over `services`.
    *  @param {any} ed @param {any} [services] */
   function activeWith(ed, services) {
-    const w = new SieveWorkspace(undefined, services)
+    const w = newWorkspace(undefined, services)
     const tab = w.openTab(ed.uuid)
     const mount = hostMount(ed.uuid)
     tab.attachMount(mount)
@@ -3697,10 +3718,7 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
 
   beforeEach(() => {
     services = fakeServices()
-    ws = new SieveWorkspace({
-      socketFactory: (url) => new FakeSocket(url),
-      wsUrlFor: (u) => 'ws://test/api/ws/document/' + u,
-    }, /** @type {any} */ (services))
+    ws = newWorkspace({ socketFactory: (url) => new FakeSocket(url) }, services)
     ajaxCalls = []
     fetchCalls = []
     prevHtmx = window.htmx
@@ -3933,10 +3951,8 @@ describe('SieveWorkspace tab-lifecycle verbs (P2.D facade)', () => {
   })
 
   it('close leaks no editor: the pruned tab is the one whose editor was already destroyed', async () => {
-    FakeSocket.reset()
-    const opts = { onServerMessage: () => {} }
+    const opts = {}
     const tabA = ws.activateDocument('doc-a', opts)
-    FakeSocket.instances[0].driveOpen()
     // Successor activates (destroys A's editor, detaches it), THEN the prune runs.
     ws.activateDocument('doc-b', opts)
     expect(tabA.editor).toBeNull() // destroyed+detached by activateDocument

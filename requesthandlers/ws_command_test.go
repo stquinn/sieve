@@ -140,33 +140,6 @@ func TestWS_Command_ConcurrentCommandsRouteDisjointly(t *testing.T) {
 	}
 }
 
-func TestWS_Command_DocChannelCloseDoesNotOrphan(t *testing.T) {
-	srv, _, _, docUUID, gate := newWsTestServerWithCommands(t)
-	docConn := dialWS(t, srv, docUUID)
-	workspaceConn := dialWorkspaceWS(t, srv)
-	defer workspaceConn.Close()
-
-	cmdMsg := map[string]interface{}{"type": "command", "family": "ai", "cmd": "fake", "args": map[string]string{"text": "orphan-test"}, "correlationId": "c-99"}
-	if err := workspaceConn.WriteJSON(cmdMsg); err != nil {
-		t.Fatal(err)
-	}
-	_ = readFrame(t, workspaceConn, 2*time.Second) // PENDING
-
-	// Close the doc socket
-	closeAndSettle(docConn)
-
-	// Release the job
-	close(gate)
-
-	// Complete should still arrive on workspace socket. readUntil, not readFrame:
-	// the doc socket's close flushed its shadow, and that save is a
-	// container-updated broadcast this very socket also hears.
-	complete := readUntil(t, workspaceConn, protocol.TypeCommandResult, 2*time.Second)
-	if complete["correlationId"] != "c-99" || complete["status"] != "COMPLETE" {
-		t.Fatalf("workspace socket failed to receive complete after doc socket close: %+v", complete)
-	}
-}
-
 // A command-cancel frame reaches the registry: the command it names never answers COMPLETE.
 func TestWS_CommandCancel_SuppressesResult(t *testing.T) {
 	srv, sp, _, _, gate := newWsTestServerWithCommands(t)

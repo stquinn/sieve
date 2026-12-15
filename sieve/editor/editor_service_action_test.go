@@ -20,7 +20,6 @@ func TestHandlePaste_stampsSmartPaste_onDetectionOnly(t *testing.T) {
 
 	ds, st := newTestDocumentService(t, reg)
 	es := newTestEditor(t, reg, ds, st, 0)
-	es.SetLifecycleListener(&mockLifecycleListener{})
 
 	doc := newBuffer(t, ds)
 	doc.SetBody([]byte(""))
@@ -32,9 +31,9 @@ func TestHandlePaste_stampsSmartPaste_onDetectionOnly(t *testing.T) {
 	t.Cleanup(func() { waitJobs(t, es, uuid) })
 
 	// Pass-2 detection: fenced code text (no sieve view) → tagged.
-	res := es.HandlePaste(uuid, []block.ContentEntry{
+	res := es.Paste(uuid, block.Anchor{}, []block.ContentEntry{
 		{MIMEType: "text/plain", Content: "```python\nx = 1\ny = 2\n```"},
-	}, -1)
+	}).Result
 	if !res.IsBlock() {
 		t.Fatalf("expected detection paste to create a block, got %q", res.Outcome)
 	}
@@ -47,9 +46,9 @@ func TestHandlePaste_stampsSmartPaste_onDetectionOnly(t *testing.T) {
 	}
 
 	// Pass-1 round-trip: a copied code block's own sieve view → NOT tagged.
-	res2 := es.HandlePaste(uuid, []block.ContentEntry{
+	res2 := es.Paste(uuid, block.Anchor{}, []block.ContentEntry{
 		{MIMEType: "sieve/code", Content: `{"source":"x = 1\ny = 2","language":"python"}`},
-	}, -1)
+	}).Result
 	if !res2.IsBlock() {
 		t.Fatalf("expected round-trip paste to create a block, got %q", res2.Outcome)
 	}
@@ -62,9 +61,9 @@ func TestHandlePaste_stampsSmartPaste_onDetectionOnly(t *testing.T) {
 	}
 
 	// A placement of the same detected content → NOT tagged.
-	res3 := es.HandlePlacement(uuid, []block.ContentEntry{
+	res3 := es.Place(uuid, block.Anchor{}, []block.ContentEntry{
 		{MIMEType: "text/plain", Content: "```python\nx = 1\ny = 2\n```"},
-	}, -1)
+	}).Result
 	if !res3.IsBlock() {
 		t.Fatalf("expected placement to create a block, got %q", res3.Outcome)
 	}
@@ -82,7 +81,6 @@ func newTestEditorServiceWithProseBlock(t *testing.T) (*EditorService, string) {
 
 	ds, st := newTestDocumentService(t, reg)
 	es := newTestEditor(t, reg, ds, st, 0)
-	es.SetLifecycleListener(&mockLifecycleListener{})
 
 	// A prose block wrapping a native code fence — the classic TRANSFORM source.
 	body := "<!--s:pr-1-->\n```go\nx := 0\n```\n<!--/s:pr-1-->"
@@ -104,7 +102,7 @@ func TestCreateBlockFromEntries_transform_replacesInPlace(t *testing.T) {
 	es, uuid := newTestEditorServiceWithProseBlock(t)
 	// TRANSFORM the prose block "pr-1" into a code block.
 	entries := []block.ContentEntry{{MIMEType: "text/plain", Content: "```go\nx := 1\n```"}}
-	id, _, err := es.CreateBlockFromEntries(uuid, "code", entries, block.ActionTransform, "pr-1")
+	id, err := idOf(es.Extract(uuid, "code", entries, block.ActionTransform, "pr-1"))
 	if err != nil {
 		t.Fatalf("transform failed: %v", err)
 	}
@@ -121,7 +119,7 @@ func TestCreateBlockFromEntries_extract_isAdditive(t *testing.T) {
 	es, uuid := newTestEditorServiceWithProseBlock(t)
 	before := len(es.shadowFor(uuid).SnapshotBlocks())
 	entries := []block.ContentEntry{{MIMEType: "text/plain", Content: "```go\nx := 1\n```"}}
-	_, _, err := es.CreateBlockFromEntries(uuid, "code", entries, block.ActionExtract, "")
+	_, err := es.Extract(uuid, "code", entries, block.ActionExtract, "")
 	if err != nil {
 		t.Fatalf("extract failed: %v", err)
 	}
@@ -176,7 +174,6 @@ func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
 		t.Run(tc.kind, func(t *testing.T) {
 			ds, fs := newTestDocumentService(t, reg)
 			es := newTestEditor(t, reg, ds, fs, 0)
-			es.SetLifecycleListener(&mockLifecycleListener{})
 			uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-3"))
 			if tc.stored != nil {
 				tc.attrs = tc.stored(t, ds, fs, uuid)
@@ -187,7 +184,7 @@ func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
 				element[k] = v
 			}
 			host := fixtureID("host")
-			if err := es.HandleBlockOp(uuid, block.BlockOp{
+			if _, err := es.ApplyOp(uuid, block.BlockOp{
 				Type: "create-block", Kind: "ai-block", BlockID: host,
 				Attrs: map[string]interface{}{
 					"status":         block.BlockStatusComplete,
@@ -225,7 +222,7 @@ func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
 				}
 			}
 
-			id, _, err := es.CreateBlockFromEntries(uuid, tc.kind, entries, block.ActionExtract, host)
+			id, err := idOf(es.Extract(uuid, tc.kind, entries, block.ActionExtract, host))
 			if err != nil {
 				t.Fatalf("extract: %v", err)
 			}
@@ -246,7 +243,7 @@ func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
 				t.Errorf("the host changed:\n%v\nwant\n%v", hostAfter.Attrs, hostBefore.Attrs)
 			}
 
-			if err := es.HandleBlockOp(uuid, block.BlockOp{Type: "delete-block", BlockID: id}); err != nil {
+			if _, err := es.ApplyOp(uuid, block.BlockOp{Type: "delete-block", BlockID: id}); err != nil {
 				t.Fatalf("delete the copy: %v", err)
 			}
 			if got := stored(); got != before {
@@ -256,7 +253,7 @@ func TestCreateBlockFromEntries_nestedBlockIsCopiedAfterItsHost(t *testing.T) {
 			// The same element held by a popup command, which no block of the
 			// document is, lands after the block the caller anchors it to.
 			held := []block.ContentEntry{{MIMEType: entries[0].MIMEType, Content: entries[0].Content, Context: map[string]interface{}{"parentId": fixtureID("command")}}}
-			popupCopy, _, err := es.CreateBlockFromEntries(uuid, tc.kind, held, block.ActionExtract, fixtureID("pr-3"))
+			popupCopy, err := idOf(es.Extract(uuid, tc.kind, held, block.ActionExtract, fixtureID("pr-3")))
 			if err != nil {
 				t.Fatalf("extract from a popup answer: %v", err)
 			}
@@ -355,9 +352,8 @@ func TestDetectExtractions_onlyProseTakesAWholeExchange(t *testing.T) {
 	t.Run("Embed in Document replaces the exchange in place", func(t *testing.T) {
 		ds, st := newTestDocumentService(t, reg)
 		es := newTestEditor(t, reg, ds, st, 0)
-		es.SetLifecycleListener(&mockLifecycleListener{})
 		uuid := seedProse(t, es, ds, fixtureID("pr-1"), fixtureID("pr-3"))
-		if err := es.HandleBlockOp(uuid, block.BlockOp{
+		if _, err := es.ApplyOp(uuid, block.BlockOp{
 			Type: "create-block", Kind: block.KindAIBlock, BlockID: host, Attrs: exchange,
 			Anchor: block.Anchor{AfterBlockID: fixtureID("pr-1")},
 		}); err != nil {
@@ -365,7 +361,7 @@ func TestDetectExtractions_onlyProseTakesAWholeExchange(t *testing.T) {
 		}
 		blk, _ := es.shadowFor(uuid).SnapshotBlock(host)
 		entries := []block.ContentEntry{{MIMEType: "text/plain", Content: fence}, view(block.KindAIBlock, blk.Attrs, nil)}
-		id, _, err := es.CreateBlockFromEntries(uuid, block.KindProse, entries, block.ActionTransform, host)
+		id, err := idOf(es.Extract(uuid, block.KindProse, entries, block.ActionTransform, host))
 		if err != nil {
 			t.Fatalf("embed: %v", err)
 		}

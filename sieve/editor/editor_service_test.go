@@ -101,16 +101,14 @@ func TestHandleBlockOp_createResolvesTheAnchor(t *testing.T) {
 			// ("directory not empty"). Matches the sibling CreateBlock/HandlePaste tests.
 			defer waitJobs(t, es, uuid)
 
-			echo := &idCaptureListener{}
-			es.SetLifecycleListener(echo)
-
-			if err := es.HandleBlockOp(uuid, block.BlockOp{
+			changes, err := es.ApplyOp(uuid, block.BlockOp{
 				Type:   "create-block",
 				Kind:   "code",
 				Attrs:  map[string]interface{}{"source": "new"},
 				Anchor: tc.anchor,
-			}); err != nil {
-				t.Fatalf("HandleBlockOp create: %v", err)
+			})
+			if err != nil || len(changes) != 1 {
+				t.Fatalf("HandleBlockOp create: %+v, %v", changes, err)
 			}
 
 			blocks, ok := es.FrontendBlocks(uuid)
@@ -135,10 +133,10 @@ func TestHandleBlockOp_createResolvesTheAnchor(t *testing.T) {
 			if kept[0] != firstID || kept[1] != lastID {
 				t.Fatalf("the blocks already here moved: %v", order)
 			}
-			// The client places the server's node at the index the render-back names,
-			// so it must be where the block actually is — an append included.
-			if echo.id != created || echo.index != tc.want {
-				t.Fatalf("render-back said (%s, %d), block landed at (%s, %d)", echo.id, echo.index, created, tc.want)
+			// The client places the server's node at the index the change names, so it
+			// must be where the block actually is — an append included.
+			if got := changes[0]; got.Block.ID != created || got.Index != tc.want {
+				t.Fatalf("the change said (%s, %d), block landed at (%s, %d)", got.Block.ID, got.Index, created, tc.want)
 			}
 		})
 	}
@@ -1063,7 +1061,7 @@ func TestEditorService_HandlePaste_delegatesToCreateBlock(t *testing.T) {
 	_ = es.Open(uuid)
 	defer waitJobs(t, es, uuid)
 
-	res := es.HandlePaste(uuid, []block.ContentEntry{{MIMEType: "text/plain", Content: "```python\nprint('hello')\n```"}}, -1)
+	res := es.Paste(uuid, block.Anchor{}, []block.ContentEntry{{MIMEType: "text/plain", Content: "```python\nprint('hello')\n```"}}).Result
 	if !res.IsBlock() {
 		t.Fatalf("expected a block outcome, got %q", res.Outcome)
 	}
@@ -1073,8 +1071,9 @@ func TestEditorService_HandlePaste_delegatesToCreateBlock(t *testing.T) {
 	if len(res.ID) < 5 {
 		t.Errorf("expected valid id, got %q", res.ID)
 	}
-	// rawYaml must contain the complete initial state, not just paste-extracted values
-	if !strings.Contains(res.RawYaml, "status: PENDING") {
+	// rawYaml must contain the block's whole state as it stands, its job's status
+	// included, not just paste-extracted values
+	if !strings.Contains(res.RawYaml, "status: ") {
 		t.Errorf("expected complete state in rawYaml, got:\n%s", res.RawYaml)
 	}
 	if !strings.Contains(res.RawYaml, "print") {
@@ -1101,16 +1100,22 @@ func TestEditorService_HandlePasteSlice_oneBlockPerItemInOrder(t *testing.T) {
 	}
 	defer waitJobs(t, es, uuid)
 
-	created, err := es.HandlePasteSlice(uuid, [][]block.ContentEntry{
+	changes, err := es.PasteSlice(uuid, atFront, [][]block.ContentEntry{
 		{{MIMEType: "sieve/prose", Content: `{"content":"the pool was exhausted"}`}},
 		{{MIMEType: "sieve/code", Content: `{"source":"db.SetMaxOpenConns(4)","language":"go"}`}},
-	}, 0)
+	})
 	if err != nil {
-		t.Fatalf("HandlePasteSlice: %v", err)
+		t.Fatalf("PasteSlice: %v", err)
 	}
-	if len(created) != 2 {
-		t.Fatalf("expected one block per item, got %d: %+v", len(created), created)
+	if len(changes) != 2 {
+		t.Fatalf("expected one block per item, got %d: %+v", len(changes), changes)
 	}
+	for i, c := range changes {
+		if c.Kind != ChangeInserted || c.Index != i {
+			t.Errorf("change %d = %s at %d, want inserted at %d", i, c.Kind, c.Index, i)
+		}
+	}
+	created := []block.FrontendBlock{*changes[0].Block, *changes[1].Block}
 	if created[0].Kind != "prose" || created[1].Kind != "code" {
 		t.Errorf("expected [prose code] in the copied order, got [%s %s]", created[0].Kind, created[1].Kind)
 	}
@@ -1294,7 +1299,7 @@ func TestEditorService_HandlePaste_wholeBlockCopyPerKind(t *testing.T) {
 				}
 
 				plain := strings.ReplaceAll(tc.plain, "SRCDOC", src)
-				res := es.HandlePaste(into, realClipboard(tc.kind, src, plain, tc.uriList, tc.attrs(src)), 0)
+				res := es.Paste(into, atFront, realClipboard(tc.kind, src, plain, tc.uriList, tc.attrs(src))).Result
 				if !res.IsBlock() || res.Kind != tc.kind {
 					t.Fatalf("result = %+v, want a %s block", res, tc.kind)
 				}
@@ -1456,7 +1461,7 @@ func TestEditorService_HandlePaste_noMatch(t *testing.T) {
 	doc, _ = ds.Save(doc)
 	_ = es.Open(doc.UUID())
 
-	res := es.HandlePaste(doc.UUID(), []block.ContentEntry{{MIMEType: "text/plain", Content: "just plain text"}}, -1)
+	res := es.Paste(doc.UUID(), block.Anchor{}, []block.ContentEntry{{MIMEType: "text/plain", Content: "just plain text"}}).Result
 	if res.Outcome != block.OutcomeNothing {
 		t.Fatalf("plain text must produce the nothing outcome, got %q (%+v)", res.Outcome, res)
 	}
@@ -1470,9 +1475,9 @@ func TestEditorService_HandlePaste_declinedTransformMakesNoBlock(t *testing.T) {
 	reg.Register(processors.NewSmartImageProcessor(es.services))
 	before := len(es.shadowFor(uuid).SnapshotBlocks())
 
-	res := es.HandlePaste(uuid, []block.ContentEntry{
+	res := es.Paste(uuid, block.Anchor{}, []block.ContentEntry{
 		{MIMEType: "sieve/smart-image", Content: `{"src":"/missing-asset.png"}`},
-	}, -1)
+	}).Result
 	if res.Outcome != block.OutcomeNothing {
 		t.Fatalf("a declined transform must produce the nothing outcome, got %q (%+v)", res.Outcome, res)
 	}
@@ -1560,13 +1565,13 @@ func TestEditorService_placementSharesWherePasteCopies(t *testing.T) {
 				payload, _ := json.Marshal(view)
 				entries = []block.ContentEntry{{MIMEType: "sieve/" + tc.asset.kind, Content: string(payload), Context: map[string]interface{}{"container": uuid}}}
 			}
-			index := es.ResolveAnchor(uuid, block.Anchor{AfterBlockID: first})
+			after := block.Anchor{AfterBlockID: first}
 
 			var res block.PasteResult
 			if tc.place {
-				res = es.HandlePlacement(uuid, entries, index)
+				res = es.Place(uuid, after, entries).Result
 			} else {
-				res = es.HandlePaste(uuid, entries, index)
+				res = es.Paste(uuid, after, entries).Result
 			}
 			_, copyErr := es.services.Assets.ServeAssetData(uuid, tc.asset.copyKey)
 			if copied, want := copyErr == nil, tc.wantKey == tc.asset.copyKey; copied != want {
@@ -1614,7 +1619,7 @@ func TestEditorService_HandlePaste_urlBecomesContent(t *testing.T) {
 	doc, _ = ds.Save(doc)
 	_ = es.Open(doc.UUID())
 
-	res := es.HandlePaste(doc.UUID(), []block.ContentEntry{{MIMEType: "text/plain", Content: "https://example.com"}}, -1)
+	res := es.Paste(doc.UUID(), block.Anchor{}, []block.ContentEntry{{MIMEType: "text/plain", Content: "https://example.com"}}).Result
 	if res.Outcome != block.OutcomeContent {
 		t.Fatalf("a pasted URL must produce content, got %q (%+v)", res.Outcome, res)
 	}
@@ -1635,64 +1640,6 @@ func (f fakeLinkPreview) FetchFull(string) domain.LinkPreviewResult {
 	return domain.LinkPreviewResult{}
 }
 
-type mockLifecycleListener struct {
-	onCreated  func(uuid, kind, blockID, markdown string)
-	onUpdated  func(uuid, blockID string, attrs map[string]interface{})
-	onReplaced func(uuid, oldID, newKind, newID string, attrs map[string]interface{}, markdown string)
-	onRemoved  func(uuid, blockID string)
-	onOrder    func(uuid string, order []string)
-	// onCreatedAt hears a created block with the index it was placed at.
-	onCreatedAt func(uuid, blockID string, index int)
-}
-
-func (l *mockLifecycleListener) OnBlockReplaced(uuid, oldID, newKind, newID string, attrs map[string]interface{}, markdown string) {
-	if l.onReplaced != nil {
-		l.onReplaced(uuid, oldID, newKind, newID, attrs, markdown)
-	}
-}
-
-func (l *mockLifecycleListener) OnBlockRemoved(uuid, blockID string) {
-	if l.onRemoved != nil {
-		l.onRemoved(uuid, blockID)
-	}
-}
-
-func (l *mockLifecycleListener) OnOrderChanged(uuid string, order []string) {
-	if l.onOrder != nil {
-		l.onOrder(uuid, order)
-	}
-}
-
-func (l *mockLifecycleListener) OnBlockCreated(uuid, kind, blockID string, attrs map[string]interface{}, markdown string, index int) {
-	if l.onCreated != nil {
-		l.onCreated(uuid, kind, blockID, markdown)
-	}
-	if l.onCreatedAt != nil {
-		l.onCreatedAt(uuid, blockID, index)
-	}
-}
-
-func (l *mockLifecycleListener) OnBlockUpdated(uuid, blockID string, attrs map[string]interface{}) {
-	if l.onUpdated != nil {
-		l.onUpdated(uuid, blockID, attrs)
-	}
-}
-
-type idCaptureListener struct {
-	id    string
-	index int
-}
-
-func (l *idCaptureListener) OnBlockCreated(uuid, kind, blockID string, attrs map[string]interface{}, markdown string, index int) {
-	l.id = blockID
-	l.index = index
-}
-func (l *idCaptureListener) OnBlockUpdated(uuid, blockID string, attrs map[string]interface{}) {}
-func (l *idCaptureListener) OnBlockReplaced(uuid, oldID, newKind, newID string, attrs map[string]interface{}, markdown string) {
-}
-func (l *idCaptureListener) OnBlockRemoved(uuid, blockID string)        {}
-func (l *idCaptureListener) OnOrderChanged(uuid string, order []string) {}
-
 // A create-block that names no id is minted a durable one by Go, which is the
 // sole authority over ids. There is no transient handle to correlate: a lens
 // that wants to find its own newborn states the UUIDv7 it minted (ident.New is
@@ -1705,87 +1652,54 @@ func TestHandleBlockOp_proseCreateMintsDurableID(t *testing.T) {
 	doc, _ := ds.New(domain.KindBuffer)
 	_ = es.Open(doc.UUID())
 
-	capListener := &idCaptureListener{}
-	es.SetLifecycleListener(capListener)
-
-	err := es.HandleBlockOp(doc.UUID(), block.BlockOp{
+	id, err := idOf(es.ApplyOp(doc.UUID(), block.BlockOp{
 		Type: "create-block", Kind: "prose", BlockID: "",
 		Attrs: map[string]interface{}{"content": "hello"},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("HandleBlockOp: %v", err)
 	}
-	if capListener.id == "" || strings.HasPrefix(capListener.id, "tok-") {
-		t.Fatalf("expected a backend-minted durable id, got %q", capListener.id)
-	}
-	if !ident.Valid(capListener.id) {
-		t.Fatalf("expected a UUID from ident.New, got %q", capListener.id)
+	if !ident.Valid(id) {
+		t.Fatalf("expected a backend-minted UUID from ident.New, got %q", id)
 	}
 }
 
-func TestHandleBlockOp_updateNotifySendsMergedSnapshotUnderLock(t *testing.T) {
-	reg := newTestRegistry()
-	synctest.Test(t, func(t *testing.T) {
-		reg.Register(processors.NewCodeBlockProcessor(block.BlockServices{}))
+func TestHandleBlockOp_updateReturnsTheMergedSnapshot(t *testing.T) {
+	reg := newTestRegistry(processors.NewCodeBlockProcessor(block.BlockServices{}))
+	ds, st := newTestDocumentService(t, reg)
+	es := newTestEditor(t, reg, ds, st, time.Hour)
 
-		ds, st := newTestDocumentService(t, reg)
-		// Use a large debounce so the AfterFunc never fires during the test body.
-		// The assertion comes from the synchronous OnChange notify; Close's explicit
-		// flushShadow("close") persists the doc before TempDir cleanup runs.
-		es := newTestEditor(t, reg, ds, st, time.Hour)
+	// An already-COMPLETE code block, so the update under test is the ONLY mutation
+	// and dispatches no job.
+	doc := newBuffer(t, ds)
+	doc.SetBody([]byte("```code\nid: co-1\nsource: x\nlanguage: go\nstatus: COMPLETE\n```"))
+	doc, _ = ds.Save(doc)
+	uuid := doc.UUID()
+	if err := es.Open(uuid); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer es.Close(uuid)
 
-		const goMarker = "package main"
-		type notifyEvent struct{ id, source string }
-		notifies := make(chan notifyEvent, 8)
-		es.SetLifecycleListener(&mockLifecycleListener{
-			onUpdated: func(_, blockID string, attrs map[string]interface{}) {
-				if src, _ := attrs["source"].(string); strings.Contains(src, goMarker) {
-					select {
-					case notifies <- notifyEvent{blockID, src}:
-					default:
-					}
-				}
-			},
-		})
-
-		// Seed an already-COMPLETE code block so the update under test is the ONLY
-		// mutation — no create-job, hence no background flusher. (The old test created a
-		// PENDING block, whose async job flushed concurrently with the test's own flush:
-		// that exposed a genuine — but PRE-EXISTING and separate — concurrent-flushShadow
-		// race, and made this test flaky. A unit test of the update path must not depend
-		// on an incidental job; isolating it is the fix.)
-		doc := newBuffer(t, ds)
-		doc.SetBody([]byte("```code\nid: co-1\nsource: x\nlanguage: go\nstatus: COMPLETE\n```"))
-		doc, _ = ds.Save(doc)
-		uuid := doc.UUID()
-		if err := es.Open(uuid); err != nil {
-			t.Fatalf("Open: %v", err)
-		}
-		defer es.Close(uuid)
-
-		// Update the source through the SINGLE mutation path (block-op update-block). The
-		// notify must carry the merged snapshot captured under the shadow lock — the new
-		// source — proving notify never reads a torn/partial block state.
-		goSource := "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"hello\") }"
-		if err := es.HandleBlockOp(uuid, block.BlockOp{
-			Type: "update-block", BlockID: "co-1", Kind: "code",
-			Attrs: map[string]interface{}{"source": goSource},
-		}); err != nil {
-			t.Fatalf("HandleBlockOp update: %v", err)
-		}
-
-		select {
-		case ev := <-notifies:
-			if ev.id != "co-1" {
-				t.Errorf("notify block id = %q, want co-1", ev.id)
-			}
-			if !strings.Contains(ev.source, goMarker) {
-				t.Errorf("notify did not carry the merged source: %q", ev.source)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatal("update did not notify within 2s")
-		}
+	// The change returned carries the merged snapshot taken under the shadow lock —
+	// the new source beside the language it kept — and its serialized form.
+	goSource := "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"hello\") }"
+	changes, err := es.ApplyOp(uuid, block.BlockOp{
+		Type: "update-block", BlockID: "co-1", Kind: "code",
+		Attrs: map[string]interface{}{"source": goSource},
 	})
+	if err != nil {
+		t.Fatalf("HandleBlockOp update: %v", err)
+	}
+	if len(changes) != 1 || changes[0].Block.ID != "co-1" {
+		t.Fatalf("update returned %+v, want co-1 updated", changes)
+	}
+	got := changes[0]
+	if got.Block.Attrs["source"] != goSource || got.Block.Attrs["language"] != "go" {
+		t.Errorf("the change did not carry the merged block: %v", got.Block.Attrs)
+	}
+	if !strings.Contains(got.Markdown, "package main") {
+		t.Errorf("the change's markdown is not the block serialized: %q", got.Markdown)
+	}
 }
 
 type testRunJobProcessor struct {
@@ -1939,8 +1853,8 @@ func TestEditorService_AppendToAnswer_WritesWhileTheJobRuns(t *testing.T) {
 			_ = es.Open(uuid)
 
 			var drawn []int
-			es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, _ string, attrs map[string]interface{}) {
-				drawn = append(drawn, len(domain.DecodeElements(attrs[block.AnswerAttr])))
+			hearJobs(es, uuid, &heardBlocks{on: func(e BlockChanged) {
+				drawn = append(drawn, len(domain.DecodeElements(e.Block.Attrs[block.AnswerAttr])))
 			}})
 			el := func(text string) domain.SieveBlock {
 				return domain.NewSieveBlock(block.KindProse, ident.New(), map[string]interface{}{"content": text})
@@ -2304,11 +2218,11 @@ func TestEditorService_AppendToAnswer_AnElementsJobLandsInTheElement(t *testing.
 
 				var told, toldRunning []string
 				var toldMu sync.Mutex
-				es.SetLifecycleListener(&mockLifecycleListener{onUpdated: func(_, id string, attrs map[string]interface{}) {
+				hearJobs(es, uuid, &heardBlocks{on: func(changed BlockChanged) {
 					toldMu.Lock()
 					defer toldMu.Unlock()
-					told = append(told, id)
-					for _, e := range (&domain.SieveBlock{Attrs: attrs}).Elements(block.AnswerAttr) {
+					told = append(told, changed.Block.ID)
+					for _, e := range (&domain.SieveBlock{Attrs: changed.Block.Attrs}).Elements(block.AnswerAttr) {
 						if e.Status() == block.BlockStatusDispatched {
 							toldRunning = append(toldRunning, e.ID)
 						}
@@ -2425,7 +2339,7 @@ func TestEditorService_AChildBornPendingIsDispatchedWithItsParent(t *testing.T) 
 			if err := es.Open(c.UUID()); err != nil {
 				t.Fatalf("Open: %v", err)
 			}
-			exchange, err := es.AppendExchange(c.UUID(), []domain.SieveBlock{prose("Count these."), pending()})
+			exchange, err := idOf(es.AppendExchange(c.UUID(), []domain.SieveBlock{prose("Count these."), pending()}))
 			if err != nil {
 				t.Fatalf("AppendExchange: %v", err)
 			}
@@ -2552,54 +2466,6 @@ func waitJobs(t *testing.T, es *EditorService, _ string) {
 // block kind's own, so a test that wrote one by hand would be asserting against
 // a locator no processor ever minted.
 
-// renderBackRecorder captures the attrs of every render-back a mutation fires,
-// whichever lane it takes — an attrs merge or a replace-by-id — so a test can
-// assert WHAT the client was told rather than only what the shadow now holds.
-// It also counts the replacements separately, because which lane a mutation
-// renders back on is itself the contract for a Go-side text rewrite.
-type renderBackRecorder struct {
-	mu       sync.Mutex
-	got      []map[string]interface{}
-	replaced []string
-}
-
-func (r *renderBackRecorder) listener() *mockLifecycleListener {
-	return &mockLifecycleListener{
-		onUpdated: func(_, _ string, attrs map[string]interface{}) {
-			r.mu.Lock()
-			defer r.mu.Unlock()
-			r.got = append(r.got, attrs)
-		},
-		onReplaced: func(_, oldID, _, newID string, attrs map[string]interface{}, _ string) {
-			r.mu.Lock()
-			defer r.mu.Unlock()
-			r.got = append(r.got, attrs)
-			r.replaced = append(r.replaced, oldID+"→"+newID)
-		},
-	}
-}
-
-func (r *renderBackRecorder) count() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return len(r.got)
-}
-
-func (r *renderBackRecorder) replacements() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]string(nil), r.replaced...)
-}
-
-func (r *renderBackRecorder) last() map[string]interface{} {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if len(r.got) == 0 {
-		return nil
-	}
-	return r.got[len(r.got)-1]
-}
-
 // editFor is the mark handed straight back as the edit that acts on it: the
 // anchor travels unread, which is the whole point of the tuple.
 func editFor(m domain.TextMark, replacement string) domain.TextEdit {
@@ -2649,8 +2515,6 @@ func TestEditorService_ReplaceTextRewritesTheBlockAndClearsTheMark(t *testing.T)
 			engine, _, es, uuids := openInspectedDocs(t, newTestRegistry(), testSpell, 0, proseRegion(proseA, "a helllo here"))
 			uuid := uuids[0]
 			clock, notifier := staged(engine)
-			updates := &renderBackRecorder{}
-			es.SetLifecycleListener(updates.listener())
 
 			engine.CheckAndPush(uuid)
 			if ran := clock.fire(); ran != 1 {
@@ -2665,7 +2529,8 @@ func TestEditorService_ReplaceTextRewritesTheBlockAndClearsTheMark(t *testing.T)
 				t.Fatalf("mark suggestions = %v, want hello offered first", mark.Suggestions)
 			}
 
-			if err := es.ReplaceText(uuid, tc.edit(mark)); err != nil {
+			changed, err := es.ReplaceText(uuid, tc.edit(mark))
+			if err != nil {
 				t.Fatalf("ReplaceText: %v", err)
 			}
 
@@ -2673,14 +2538,13 @@ func TestEditorService_ReplaceTextRewritesTheBlockAndClearsTheMark(t *testing.T)
 			if !found || blk.Content() != "a hello here" {
 				t.Errorf("content = %q (found=%v), want %q", blk.Content(), found, "a hello here")
 			}
-			if updates.count() != 1 {
-				t.Fatalf("%d render-backs fired, want exactly 1 — the edited block is echoed like any other Go-side mutation", updates.count())
+			// A text rewrite is placed by id, never merged as attrs: the block corrected
+			// is returned as replacing itself.
+			if changed.Kind != ChangeReplaced || changed.Replaces != proseA || changed.Block.ID != proseA {
+				t.Errorf("returned %s of %s replacing %q, want %s replacing itself", changed.Kind, changed.Block.ID, changed.Replaces, proseA)
 			}
-			if content, _ := updates.last()["content"].(string); content != "a hello here" {
-				t.Errorf("render-back carried content %q, want the authoritative %q", content, "a hello here")
-			}
-			if want := []string{proseA + "→" + proseA}; !reflect.DeepEqual(updates.replacements(), want) {
-				t.Errorf("replacements = %v, want %v — a text rewrite is placed by id, never merged as attrs", updates.replacements(), want)
+			if content, _ := changed.Block.Attrs["content"].(string); content != "a hello here" {
+				t.Errorf("the change carried content %q, want the authoritative %q", content, "a hello here")
 			}
 
 			if ran := clock.fire(); ran != 1 {
@@ -2770,12 +2634,14 @@ func TestEditorService_ReplaceTextRefusals(t *testing.T) {
 			_, inspector, es, uuids := openInspectedDocs(t, newTestRegistry(), testSpell, 0, proseRegion(proseA, content))
 			uuid := uuids[0]
 			mark := theMarkOn(t, es, inspector, uuid, proseA)
-			updates := &renderBackRecorder{}
-			es.SetLifecycleListener(updates.listener())
 
-			err := es.ReplaceText(uuid, tc.edit(mark))
+			changed, err := es.ReplaceText(uuid, tc.edit(mark))
 			if err == nil {
 				t.Fatal("the replace was accepted")
+			}
+			var stale *StaleText
+			if errors.As(err, &stale) != tc.wantStale || (tc.wantStale && (stale.Reason != "stale" || stale.BlockID != proseA)) {
+				t.Errorf("err = %#v; want a *StaleText naming %s exactly when stale (%v)", err, proseA, tc.wantStale)
 			}
 			if errors.Is(err, block.ErrTextStale) != tc.wantStale {
 				t.Errorf("err = %v, stale=%v; want stale=%v", err, errors.Is(err, block.ErrTextStale), tc.wantStale)
@@ -2786,20 +2652,20 @@ func TestEditorService_ReplaceTextRefusals(t *testing.T) {
 			if blk, found := es.shadowFor(uuid).SnapshotBlock(proseA); !found || blk.Content() != content {
 				t.Errorf("content = %q (found=%v), want it untouched: %q", blk.Content(), found, content)
 			}
-			if updates.count() != 0 {
-				t.Errorf("%d render-backs fired for a refused replace, want none", updates.count())
+			if changed.Block != nil {
+				t.Errorf("a refused replace returned %+v", changed)
 			}
 		})
 	}
 }
 
-// A closed document has nothing to write to. ReplaceText runs off the WS read
-// loop, so it can arrive after the channel that sent it went away.
+// A closed document has nothing to write to, and a replace can arrive after the
+// tab that asked for it closed.
 func TestEditorService_ReplaceTextRefusesAClosedDocument(t *testing.T) {
 	_, _, es, uuids := openInspectedDocs(t, newTestRegistry(), testSpell, 0, proseRegion(proseA, "a helllo here"))
 	es.Close(uuids[0])
 
-	err := es.ReplaceText(uuids[0], domain.TextEdit{BlockID: proseA, Locator: "content", Quote: "helllo", Grain: domain.GrainWord, Replacement: "hello"})
+	_, err := es.ReplaceText(uuids[0], domain.TextEdit{BlockID: proseA, Locator: "content", Quote: "helllo", Grain: domain.GrainWord, Replacement: "hello"})
 	if err == nil {
 		t.Fatal("a replace against a closed document was accepted")
 	}
@@ -2818,7 +2684,7 @@ func TestEditorService_AReplacementIsAutosavedLikeAnyOtherEdit(t *testing.T) {
 		saves := newRecordingSaves()
 		es.documents.SetEvents(saves)
 
-		if err := es.ReplaceText(uuid, editFor(theMarkOn(t, es, inspector, uuid, proseA), "hello")); err != nil {
+		if _, err := es.ReplaceText(uuid, editFor(theMarkOn(t, es, inspector, uuid, proseA), "hello")); err != nil {
 			t.Fatalf("ReplaceText: %v", err)
 		}
 
@@ -2893,14 +2759,16 @@ type promptsListed []ai.PromptEntry
 
 func (p promptsListed) ListPrompts() []ai.PromptEntry { return p }
 
-// newTabEditor is an editor keeping its tabs in a sessionHeld, resolving documents through
-// NotesSource and the one node "sieve://"+testContainerUUID, a chat named Plans.
+// newTabEditor is an editor keeping its tabs in a sessionHeld, opening documents as containers and
+// resolving them through NotesSource, and the one node "sieve://"+testContainerUUID, a chat named
+// Plans.
 func newTabEditor(t *testing.T) (*EditorService, *sessionHeld) {
 	t.Helper()
 	reg := newTestRegistry()
-	ds, _ := newTestDocumentService(t, reg)
+	ds, st := newTestDocumentService(t, reg)
 	held := &sessionHeld{}
 	es := NewEditorService(ds, held, reg, 0)
+	es.SetContainers(services.NewContainers(st, map[string]services.ContainerService{store.TypeDocument: ds}))
 	t.Cleanup(es.Stop)
 	uri := "sieve://" + testContainerUUID
 	es.SetNodes(NewRouter(NewNotesSource(ds, reg), &fakeSource{name: "chats", nodes: map[string]domain.NodeDescriptor{
@@ -2981,6 +2849,85 @@ func TestEditorService_CloseTabsKeepsTheActiveTabOrFillsAnEmptySession(t *testin
 	}
 	if session := held.LoadSession(); len(session.Tabs) != 1 || session.ActiveID() != active.ID {
 		t.Errorf("the emptied session is %+v", session)
+	}
+}
+
+// A tab is the hold: opening a tab holds what it shows, which then loads and refuses a second
+// person's Open, and closing the tab lets it go, after which it no longer loads. A prompt's tab
+// holds nothing.
+func TestEditorService_ATabHoldsWhatItShowsUntilItCloses(t *testing.T) {
+	es, held := newTabEditor(t)
+	es.SetEngine(newTestEngine(t, map[string]int{"ai": 1}, 1, services.NewJobTracker()))
+	es.ai = &countingFiler{seen: map[string]int{}}
+	held.session = domain.Session{Tabs: []domain.Tab{{ID: "prompt:a"}}}
+	buffer, err := es.documents.Save(newBuffer(t, es.documents))
+	if err != nil {
+		t.Fatal(err)
+	}
+	uuid := buffer.UUID()
+
+	if _, err := es.OpenTab(uuid); err != nil {
+		t.Fatal(err)
+	}
+	content, err := es.Load(uuid)
+	if err != nil || content.Container == nil || content.Container.UUID() != uuid || content.Tab.ID != uuid || content.Mode != "wysiwyg" {
+		t.Fatalf("Load of the tab's document = %+v, %v", content, err)
+	}
+	if err := es.Open(uuid); !errors.Is(err, ErrHeld) {
+		t.Errorf("a second Open of the held document = %v, want ErrHeld", err)
+	}
+
+	if _, err := es.CloseTabs([]string{uuid}); err != nil {
+		t.Fatal(err)
+	}
+	if es.held(uuid) {
+		t.Error("the document is still held with its tab closed")
+	}
+	if _, err := es.Load(uuid); !errors.Is(err, ErrNotHeld) {
+		t.Errorf("Load with the tab closed = %v, want ErrNotHeld", err)
+	}
+
+	if _, err := es.OpenTab("prompt:a"); err != nil || es.held("prompt:a") {
+		t.Errorf("a prompt's tab: %v, held %t", err, es.held("prompt:a"))
+	}
+}
+
+// What the page records of a tab is the tab's: SetPresenting is kept on it and loads with it, and
+// Focus makes it the focused container until another tab becomes active.
+func TestEditorService_PresentingAndFocusFollowTheTab(t *testing.T) {
+	es, held := newTabEditor(t)
+	held.session = domain.Session{}
+	var uuids []string
+	for range 2 {
+		buffer, err := es.documents.Save(newBuffer(t, es.documents))
+		if err != nil {
+			t.Fatal(err)
+		}
+		uuids = append(uuids, buffer.UUID())
+		if _, err := es.OpenTab(buffer.UUID()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, second := uuids[0], uuids[1]
+
+	es.SetPresenting(second, true)
+	if content, err := es.Load(second); err != nil || !content.Tab.Presenting {
+		t.Errorf("Load after SetPresenting = %+v, %v; want the tab presenting", content.Tab, err)
+	}
+	es.SetPresenting("019ff000-0000-7000-8000-00000000dead", true)
+	if session := held.LoadSession(); len(session.Tabs) != 2 {
+		t.Errorf("SetPresenting of no tab changed the session: %+v", session)
+	}
+
+	es.Focus(second)
+	if got := es.FocusedDocument(); got != second {
+		t.Errorf("FocusedDocument = %q, want %q", got, second)
+	}
+	if _, err := es.OpenTab(first); err != nil {
+		t.Fatal(err)
+	}
+	if got := es.FocusedDocument(); got != "" {
+		t.Errorf("FocusedDocument after another tab became active = %q, want none", got)
 	}
 }
 

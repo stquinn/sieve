@@ -79,9 +79,9 @@ func (f *FindInspector) Inspect(segments []domain.TextSegment, parameters map[st
 //
 // replaceAll replaces every match the document holds RIGHT NOW. Nothing is
 // spent and no mark is consulted: the search and the writes read one live
-// shadow inside one frame's handling, so there is no window in which a match
-// could go stale. The ordinary op observer re-queues each rewritten block, so
-// the refreshed marks arrive by themselves.
+// shadow inside one call, so there is no window in which a match could go
+// stale. Each rewritten block is re-queued for inspection, so the refreshed
+// marks arrive by themselves, and is returned as a replacement of itself.
 //
 // What is returned is the search alone. BOTH halves of the imperative are
 // stripped, whether or not this frame carried the flag: a replacement is what to
@@ -89,14 +89,15 @@ func (f *FindInspector) Inspect(segments []domain.TextSegment, parameters map[st
 // an instruction nobody has given. Stripping is also what makes a second Replace
 // All act a second time rather than read as a restatement of what is already
 // true.
-func (f *FindInspector) Control(uuid string, enabled bool, parameters map[string]any) map[string]any {
+func (f *FindInspector) Control(uuid string, enabled bool, parameters map[string]any) (map[string]any, Changes) {
 	if !enabled {
-		return parameters
+		return parameters, nil
 	}
+	var changes Changes
 	if f.flag(parameters, findReplaceAll) {
-		f.replaceAll(uuid, parameters)
+		changes = f.replaceAll(uuid, parameters)
 	}
-	return f.searchOnly(parameters)
+	return f.searchOnly(parameters), changes
 }
 
 // marksIn is one segment's matches as marks. Each match is numbered among ALL
@@ -139,7 +140,7 @@ func (f *FindInspector) marksIn(segment domain.TextSegment, term string, caseSen
 
 // replaceAll rewrites every current match in every block of uuid whose text can
 // be written, at any depth, one batch per block. It does nothing where the
-// session does not offer replace.
+// session does not offer replace. It returns each block it rewrote.
 //
 // ONE BATCH PER BLOCK, never a loop of single edits: the first write moves the
 // text every later anchor was read against, so a loop would stale itself after
@@ -150,14 +151,14 @@ func (f *FindInspector) marksIn(segment domain.TextSegment, term string, caseSen
 // kind that bears text but accepts no edits — a captured log, which came from
 // somewhere and would be falsified by editing — and an element of a block that
 // passes no edits down are searched and highlighted and silently skipped here.
-func (f *FindInspector) replaceAll(uuid string, parameters map[string]any) {
+func (f *FindInspector) replaceAll(uuid string, parameters map[string]any) Changes {
 	term, caseSensitive := f.query(parameters)
 	if term == "" {
-		return
+		return nil
 	}
 	s := f.documents.sessionFor(uuid)
 	if s == nil || !s.traits().Offers(f.ability(domain.AbilityReplace)) {
-		return
+		return nil
 	}
 	replacement, _ := parameters[findReplacement].(string)
 	// Only a top-level block holding writable text is copied and read.
@@ -173,6 +174,7 @@ func (f *FindInspector) replaceAll(uuid string, parameters map[string]any) {
 			writable = append(writable, f.documents.registry.TextBearers([]domain.SieveBlock{blk})...)
 		}
 	}
+	var changes Changes
 	for _, bearer := range writable {
 		if !bearer.Writable {
 			continue
@@ -181,10 +183,14 @@ func (f *FindInspector) replaceAll(uuid string, parameters map[string]any) {
 		if len(edits) == 0 {
 			continue
 		}
-		if err := f.documents.ReplaceTextBatch(uuid, bearer.Block.ID, edits); err != nil {
+		c, err := f.documents.ReplaceTextBatch(uuid, bearer.Block.ID, edits)
+		if err != nil {
 			logger.Warn("find: replace-all left a block untouched", "uuid", uuid, "block", bearer.Block.ID, "err", err)
+			continue
 		}
+		changes = append(changes, c)
 	}
+	return changes
 }
 
 // ability is find's ability called name.

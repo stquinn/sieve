@@ -1,10 +1,11 @@
 // @ts-check
 // The host's ChatContainerProvider over (model, DocumentService, ChatServices): a
 // chat's exchanges read as the model holds them, a question asked, and an
-// unanswered exchange or a block of an answer retried over the chat's channel,
-// and the chat named now or by hand by the bound editor. Semantics are
-// contract/chat-container-provider.js's. Like every adapter it writes nothing to
-// the model: an exchange reaches the lens as the frames Go sends back.
+// unanswered exchange or a block of an answer retried, and the chat named now or
+// by hand by the bound editor. Semantics are contract/chat-container-provider.js's.
+// Like every adapter it writes nothing to the model: an exchange reaches the lens
+// as the change Go returned, folded by the host, and its answer as its block
+// changing.
 
 import { ProviderAdapter } from './provider-adapter.js'
 import { ContractViolation } from '../contract/sieve-block.js'

@@ -85,6 +85,16 @@ export class ProviderAdapter {
   _startFeed(deliver) { return null }
 
   /**
+   * Delivers `event` to this container's feed listeners now, as its feed's
+   * source would. Nothing hears it while nobody listens.
+   * @protected
+   * @param {Record<string, any>} event
+   */
+  _feed(event) {
+    if (this.#feedListeners.size) this.#deliver(event)
+  }
+
+  /**
    * A frozen copy of a value of plain data, frozen all the way down.
    * @protected
    * @template T

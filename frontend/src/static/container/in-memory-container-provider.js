@@ -1,6 +1,6 @@
 // @ts-check
 // The container a DRAFT is edited through: it lives in the page, and it dies
-// with the host that made it. No wire, no persistence, nothing behind it.
+// with the host that made it. No Go, no persistence, nothing behind it.
 //
 // It is BOTH HALVES AT ONCE — the authority and the follower. Every verb applies
 // to its own state and echoes `onChanged`: there is no Go behind it to lead, so
@@ -15,7 +15,7 @@
 
 import { ContainerModel } from './container-model.js'
 import { CONTENT_ATTR } from './block-provider-adapter.js'
-import { Ability, DocumentFrame } from '../generated/protocol.js'
+import { Ability } from '../generated/protocol.js'
 import { ContractViolation } from '../contract/sieve-block.js'
 import { Ident } from '../ident/ident.js'
 
@@ -92,11 +92,9 @@ export class InMemoryContainerProvider {
   requestAddBlock(kind, attrs, afterBlockId) {
     if (!kind) throw new ContractViolation('requestAddBlock: kind is required')
     const bag = Object.assign({}, attrs)
-    this.#model.applyFrame({
-      type: DocumentFrame.INSERT_BLOCK,
-      id: bag.id || Ident.mint(),
-      kind: kind,
-      attrs: bag,
+    this.#model.applyChange({
+      kind: ContainerModel.ChangeKind.INSERTED,
+      block: { id: bag.id || Ident.mint(), kind: kind, attrs: bag },
       index: this.#slotAfter(afterBlockId),
     })
   }
@@ -104,20 +102,20 @@ export class InMemoryContainerProvider {
   /** @param {string} blockId @param {Record<string, any>} patch a DELTA, not the whole bag */
   requestSetBlock(blockId, patch) {
     if (!this.#holds(blockId, 'requestSetBlock')) return
-    this.#model.applyFrame({
-      type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: blockId, attrs: patch || {},
-    })
+    this.#patch(blockId, patch || {})
   }
 
   /**
-   * Takes a block whole under `kind`, in its slot. It cues as the wire's echo
-   * does — the block arriving again — because the lens already holds it.
+   * Takes a block whole under `kind`, in its slot. It cues as Go's insertion of
+   * a block already held does — the block arriving again — because the lens
+   * already holds it.
    * @param {string} blockId @param {string} kind @param {Record<string, any>} attrs the whole payload
    */
   requestReplaceBlock(blockId, kind, attrs) {
     if (!this.#holds(blockId, 'requestReplaceBlock')) return
-    this.#model.applyFrame({
-      type: DocumentFrame.INSERT_BLOCK, id: blockId, kind: kind, attrs: Object.assign({}, attrs),
+    this.#model.applyChange({
+      kind: ContainerModel.ChangeKind.INSERTED,
+      block: { id: blockId, kind: kind, attrs: Object.assign({}, attrs) },
       index: this.#model.getOrder().indexOf(blockId),
     })
   }
@@ -125,7 +123,7 @@ export class InMemoryContainerProvider {
   /** @param {string} blockId */
   requestRemoveBlock(blockId) {
     if (!this.#holds(blockId, 'requestRemoveBlock')) return
-    this.#model.applyFrame({ type: DocumentFrame.REMOVE_BLOCK, id: blockId })
+    this.#model.applyChange({ kind: ContainerModel.ChangeKind.REMOVED, id: blockId })
   }
 
   /**
@@ -142,7 +140,7 @@ export class InMemoryContainerProvider {
       return this.#drop('requestSetOrder: not held by the draft', Array.from(order || []).join(','))
     }
     if (!statement.order) return
-    this.#model.applyFrame({ type: DocumentFrame.ORDER_CHANGED, order: statement.order })
+    this.#model.applyChange({ kind: ContainerModel.ChangeKind.ORDER, order: statement.order })
   }
 
   /**
@@ -156,7 +154,18 @@ export class InMemoryContainerProvider {
     /** @type {Record<string, any>} */
     const patch = {}
     patch[CONTENT_ATTR[node.kind] || 'content'] = text
-    this.#model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: blockId, attrs: patch })
+    this.#patch(blockId, patch)
+  }
+
+  /** Merges `patch` into the attrs of a block the draft holds.
+   *  @param {string} blockId @param {Record<string, any>} patch */
+  #patch(blockId, patch) {
+    const node = this.#model.getBlock(blockId)
+    if (!node) return
+    this.#model.applyChange({
+      kind: ContainerModel.ChangeKind.UPDATED,
+      block: { id: blockId, kind: node.kind, attrs: Object.assign({}, node.attrs, patch) },
+    })
   }
 
   /** A draft persists nowhere, so there is nothing to commit. */

@@ -2,19 +2,17 @@
 // The host's WholeContentProvider, the middle rung of three:
 //
 //     ProviderAdapter        reads only          ← a pinned version viewer, an outline
-//     WholeContentAdapter    + container as text ← a PROMPT stops here
+//     WholeContentAdapter    + container as text ← PromptAdapter, a prompt's text
 //     BlockProviderAdapter   + the block verbs   ← a DOCUMENT
 //
 // A DOCUMENT reaches the block verbs THROUGH this rung, so the hierarchy cannot
 // express "block verbs but no text projection" — a container Sieve does not have.
-// Verb semantics are contract/container-provider.js's.
+// Its text is the document's markdown mode: getContents enters it, setContents
+// leaves it. Verb semantics are contract/container-provider.js's.
 //
 // Possession of a provider is authorization for exactly ONE container: the uuid
 // every verb names is the model's, and nothing above this class holds one.
 //
-// A prompt never cues: nothing but its own lens mutates it, so `onChanged` fires
-// once, at subscribe.
-
 import { ProviderAdapter } from './provider-adapter.js'
 import { ContractViolation } from '../contract/sieve-block.js'
 
@@ -53,7 +51,7 @@ export class WholeContentAdapter extends ProviderAdapter {
 
   /**
    * The one whole-content member that answers: the mode flip must not unmount
-   * anything until Go has taken the buffer.
+   * anything until Go has taken the buffer, and stays where it is when it rejects.
    * @param {string} text @returns {Promise<void>}
    */
   setContents(text) { return this.#documents.setContents(this.getUuid(), text || '') }

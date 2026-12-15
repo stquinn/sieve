@@ -64,8 +64,6 @@ func TestRouteTable(t *testing.T) {
 		"DELETE /api/note/{id}",
 		"DELETE /mcp",
 		"GET /",
-		"GET /api/document/load",
-		"GET /api/ws/document/{uuid}",
 		"GET /api/ws/workspace",
 		"GET /mcp",
 		"GET /ui/assets/{uuid}/{filename}",
@@ -96,7 +94,6 @@ func TestRouteTable(t *testing.T) {
 		"GET /ui/views/tabs",
 		"PATCH /api/folder/{id}",
 		"PATCH /api/note/{id}",
-		"POST /api/document/save",
 		"POST /api/folder",
 		"POST /api/meta/restore",
 		"POST /api/ink/enabled",
@@ -130,7 +127,7 @@ func TestRouteTable_OnlyKnownRoots(t *testing.T) {
 }
 
 // The loopback listener is reachable by the contained AI CLI (#83). Only the
-// MCP endpoint and the WebSocket wires may cross it; every other route the app
+// MCP endpoint and the workspace wire may cross it; every other route the app
 // serves must be unreachable there.
 func TestLocalhostBridge_AllowList(t *testing.T) {
 	var reached string
@@ -138,7 +135,7 @@ func TestLocalhostBridge_AllowList(t *testing.T) {
 		reached = r.URL.Path
 	})}
 
-	allowed := []string{"/mcp", "/api/ws/workspace", "/api/ws/document/abc"}
+	allowed := []string{"/mcp", "/api/ws/workspace"}
 	for _, path := range allowed {
 		reached = ""
 		bridge.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
@@ -153,7 +150,7 @@ func TestLocalhostBridge_AllowList(t *testing.T) {
 	refused := []string{"/", "/ui/views/sidebar", "/ui/static/app.js", "/ui/files/x.png",
 		"/api/note", "/api/settings", "/api/document/save", "/mcp/../api/settings",
 		"/mcp/", "/mcp/../mcp", "//api/ws/workspace",
-		"/api/ws/x", "/api/ws/", "/api/ws", "/api/ws/document", "/api/ws/document/"}
+		"/api/ws/x", "/api/ws/", "/api/ws", "/api/ws/document", "/api/ws/document/", "/api/ws/document/abc"}
 	for _, path := range refused {
 		reached = ""
 		rec := httptest.NewRecorder()

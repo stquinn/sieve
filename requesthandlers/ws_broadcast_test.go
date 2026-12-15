@@ -236,10 +236,9 @@ func TestWorkspaceBroadcast_ALibraryChangeIsToldAsItsTopic(t *testing.T) {
 }
 
 // A broadcast reaches EVERY connected workspace socket — the app window and any
-// dev-server tab beside it — and no document socket, which speaks a different
-// vocabulary and would refuse the word anyway.
-func TestWorkspaceBroadcast_ReachesEveryWorkspaceSocketOnly(t *testing.T) {
-	srv, _, h, uuid := newWsTestServer(t)
+// dev-server tab beside it.
+func TestWorkspaceBroadcast_ReachesEveryWorkspaceSocket(t *testing.T) {
+	srv, _, h, _ := newWsTestServer(t)
 
 	workspaces := []*websocket.Conn{}
 	for i := 0; i < 3; i++ {
@@ -247,8 +246,6 @@ func TestWorkspaceBroadcast_ReachesEveryWorkspaceSocketOnly(t *testing.T) {
 		defer c.Close()
 		workspaces = append(workspaces, c)
 	}
-	doc := dialWS(t, srv, uuid)
-	defer doc.Close()
 
 	h.broadcast.Invalidate(protocol.TopicFolders)
 
@@ -257,9 +254,6 @@ func TestWorkspaceBroadcast_ReachesEveryWorkspaceSocketOnly(t *testing.T) {
 		if got["topic"] != string(protocol.TopicFolders) {
 			t.Errorf("workspace socket %d got topic %v, want folders", i, got["topic"])
 		}
-	}
-	if heard := ofType(pingBarrier(t, doc), protocol.TypeInvalidate); len(heard) != 0 {
-		t.Errorf("a document socket heard %v", heard)
 	}
 }
 
@@ -322,9 +316,6 @@ func TestWorkspaceBroadcast_ASocketThatConnectsIsToldWhatIsEdited(t *testing.T) 
 func TestWorkspaceBroadcast_ASaveIsToldAtTheVersionItWrote(t *testing.T) {
 	srv, sp := newItemServer(t)
 	uuid := newSavedNote(t, sp)
-	if err := sp.Editor.Open(uuid); err != nil {
-		t.Fatal(err)
-	}
 	before, err := sp.Documents.LoadByUUID(uuid)
 	if err != nil {
 		t.Fatal(err)
@@ -420,64 +411,5 @@ func TestJobsChanged_BroadcastsTheSnapshotOnEveryTransition(t *testing.T) {
 	queued, _ := got["queued"].([]interface{})
 	if len(queued) != 1 {
 		t.Fatalf("queued = %v, want the one job just enqueued", got["queued"])
-	}
-}
-
-// A load answer carries the container's whole .meta, for every kind of container stored, and is
-// followed by the container as stored, told to the workspace; an answer for a uuid naming nothing
-// stored carries none and is followed by nothing.
-func TestWS_Load_AnAnswerCarriesTheMetaAndIsFollowedByTheContainerAsStored(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		make func(t *testing.T, sp *sieve.ServiceProvider) string
-		// key is a key of the container's .meta beside its uuid, and value its value; "" for no container.
-		key, value string
-	}{
-		{"a notebook", func(t *testing.T, sp *sieve.ServiceProvider) string { return newNotebookOnWire(t, sp).UUID() }, "note_title", "Ideas"},
-		{"a buffer", func(t *testing.T, sp *sieve.ServiceProvider) string {
-			doc, err := sp.Documents.New(domain.KindBuffer)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return doc.UUID()
-		}, "type", "document"},
-		{"a chat", func(t *testing.T, sp *sieve.ServiceProvider) string {
-			chat, err := sp.Chats.Rename(newChat(t, sp.Chats).UUID(), "Planning")
-			if err != nil {
-				t.Fatal(err)
-			}
-			return chat.UUID()
-		}, "display_name", "Planning"},
-		{"nothing", func(*testing.T, *sieve.ServiceProvider) string { return ident.New() }, "", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			srv, sp, _, _ := newWsTestServer(t)
-			uuid := tc.make(t, sp)
-			workspace := dialWorkspaceWS(t, srv)
-			defer workspace.Close()
-			doc := dialWS(t, srv, uuid)
-			defer closeAndSettle(doc)
-
-			send(t, doc, `{"type":"load","opId":"op-load"}`)
-			answer := readUntil(t, doc, protocol.TypeLoadContent, 2*time.Second)
-			meta, carried := answer["meta"].(map[string]interface{})
-			if tc.key == "" {
-				if carried {
-					t.Errorf("an answer for nothing carries meta %v", meta)
-				}
-				pingBarrier(t, doc) // the load has been handled whole
-				if told := ofType(pingBarrier(t, workspace), protocol.TypeContainerUpdated); len(told) != 0 {
-					t.Errorf("an answer for nothing was followed by %v", told)
-				}
-				return
-			}
-			if meta["uuid"] != uuid || meta[tc.key] != tc.value {
-				t.Errorf("the answer's meta = %v, want its uuid and %s %q", meta, tc.key, tc.value)
-			}
-			frame := readUntil(t, workspace, protocol.TypeContainerUpdated, 2*time.Second)
-			if told, _ := frame["meta"].(map[string]interface{}); frame["uuid"] != uuid || told[tc.key] != tc.value {
-				t.Errorf("container-updated = %v, want %s with its meta", frame, uuid)
-			}
-		})
 	}
 }

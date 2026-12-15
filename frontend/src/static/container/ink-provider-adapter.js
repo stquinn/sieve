@@ -1,13 +1,16 @@
 // @ts-check
 // The host's InkContainerProvider over (model, DocumentService): a Digital
-// Note's block read as any block is, its pages asked for over the container's
-// channel, and its ink frames turned into the feed's events. Semantics are
+// Note's block read as any block is, its pages asked for through the bound
+// notebooks, and its ink events turned into the feed's events. Semantics are
 // contract/ink-container-provider.js's.
+//
+// An ink event's `change` word is the feed's event type: Go's `InkChange`
+// spells the words `InkFeed` names.
 
 import { ProviderAdapter } from './provider-adapter.js'
 import { ContractViolation } from '../contract/sieve-block.js'
 import { InkFeed, InkNoteSyncing } from '../contract/ink-container-provider.js'
-import { Ability, DocumentFrame } from '../generated/protocol.js'
+import { Ability } from '../generated/protocol.js'
 import { DocumentService } from './document-service.js'
 
 /** @typedef {import('../contract/ink-container-provider.js').InkPageAnswer} InkPageAnswer */
@@ -33,11 +36,20 @@ export class InkProviderAdapter extends ProviderAdapter {
     this.#documents = documentService
   }
 
-  /** @param {string} pageId @param {string} [renderer] @returns {Promise<InkPageAnswer>} */
+  /**
+   * The page, and then, before the answer settles, the ink events that follow it
+   * delivered to the feed: a sheet holds what it hears of a page while it loads.
+   * @param {string} pageId @param {string} [renderer] @returns {Promise<InkPageAnswer>}
+   */
   loadPage(pageId, renderer) {
     return this.#documents.inkPage(this.getUuid(), pageId, renderer)
-      .then((answer) => /** @type {InkPageAnswer} */ (ProviderAdapter._frozenInPlace({ page: answer.page, drawing: answer.drawing, seq: answer.seq, key: answer.key })),
-        (err) => { throw InkProviderAdapter.#syncing(err) ? new InkNoteSyncing(pageId) : err })
+      .then((answer) => {
+        for (const ink of answer.after) {
+          const event = this.#eventOf(ink)
+          if (event) this._feed(event)
+        }
+        return /** @type {InkPageAnswer} */ (ProviderAdapter._frozenInPlace({ page: answer.page, drawing: answer.drawing, seq: answer.seq, key: answer.key }))
+      }, (err) => { throw InkProviderAdapter.#syncing(err) ? new InkNoteSyncing(pageId) : err })
   }
 
   /** @returns {Promise<boolean>} */
@@ -106,29 +118,29 @@ export class InkProviderAdapter extends ProviderAdapter {
    * @returns {() => void}
    */
   _startFeed(deliver) {
-    return this.#documents.observeInk(this.getUuid(), (frame) => {
-      const event = this.#eventOf(frame)
+    return this.#documents.observeInk(this.getUuid(), (ink) => {
+      const event = this.#eventOf(ink)
       if (event) deliver(event)
     })
   }
 
   /**
-   * The feed event an ink frame is; null for a frame that is none.
-   * @param {Record<string, any>} frame @returns {InkFeedEvent|null}
+   * The feed event an ink event is; null for one the feed has no event for.
+   * @param {Record<string, any>} ink @returns {InkFeedEvent|null}
    */
-  #eventOf(frame) {
-    switch (frame.type) {
-      case DocumentFrame.INK_STROKE_ADDED:
-        return { type: InkFeed.STROKE_ADDED, pageId: String(frame.pageId), seq: Number(frame.seq), stroke: frame.stroke }
-      case DocumentFrame.INK_STROKE_REMOVED:
-        return { type: InkFeed.STROKE_REMOVED, pageId: String(frame.pageId), seq: Number(frame.seq), strokeId: String(frame.strokeId) }
-      case DocumentFrame.INK_LIVE:
-        return { type: InkFeed.LIVE, records: (frame.records || []).map((/** @type {Record<string, any>} */ r) => this.#liveRecord(r)) }
-      case DocumentFrame.INK_LIVE_PAGE:
-        return frame.live === true
-          ? { type: InkFeed.LIVE_PAGE, live: true, pageId: String(frame.pageId), view: frame.view ? String(frame.view) : null }
+  #eventOf(ink) {
+    switch (ink.change) {
+      case InkFeed.STROKE_ADDED:
+        return { type: InkFeed.STROKE_ADDED, pageId: String(ink.pageId), seq: Number(ink.seq || 0), stroke: ink.stroke }
+      case InkFeed.STROKE_REMOVED:
+        return { type: InkFeed.STROKE_REMOVED, pageId: String(ink.pageId), seq: Number(ink.seq || 0), strokeId: String(ink.strokeId) }
+      case InkFeed.LIVE:
+        return { type: InkFeed.LIVE, records: (ink.records || []).map((/** @type {Record<string, any>} */ r) => this.#liveRecord(r)) }
+      case InkFeed.LIVE_PAGE:
+        return ink.live === true
+          ? { type: InkFeed.LIVE_PAGE, live: true, pageId: String(ink.pageId), view: ink.view ? String(ink.view) : null }
           : { type: InkFeed.LIVE_PAGE, live: false, pageId: null, view: null }
-      case DocumentFrame.INK_LOG_RESTARTED:
+      case InkFeed.LOG_RESTARTED:
         return { type: InkFeed.LOG_RESTARTED }
       default:
         return null

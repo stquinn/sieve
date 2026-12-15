@@ -11,8 +11,6 @@ import { DrawnBlocks } from '../src/static/renderers/drawn-blocks.js'
 import { documentAssetUrl } from '../src/static/renderers/asset-urls.js'
 import { closeLightbox } from '../src/static/ui/media-lightbox.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
-import { FakeSocket } from './helpers/service-rig.js'
-import { DocumentFrame } from '../src/static/generated/protocol.js'
 import {
   FakeInkProvider, Frames, NotebookWire, Resizes, begin, drag, expectWindow, exportPage, inkPagesOver, layOut, layer, noteAttrs, originOf, pen, points, settle, shownWindow, strokeEls, svgOf, wheel,
 } from './helpers/ink-lens-rig.js'
@@ -724,9 +722,7 @@ describe('InkPageRenderer', () => {
       expect([svgOf(dom), strokeEls(dom, 's2').length]).toEqual([svg, 0])
     })
 
-    describe('over its notebook\'s own channel', () => {
-      beforeEach(() => FakeSocket.reset())
-
+    describe('over its notebook reached through the bound services', () => {
       /** A page of `wire`'s notebook drawn in a note through the wire's port, its ink shown.
        *  @param {NotebookWire} wire @param {string} id @param {Record<string, any>} [over] */
       const drawnIn = (wire, id, over = {}) => {
@@ -742,14 +738,14 @@ describe('InkPageRenderer', () => {
         const wire = new NotebookWire(['p1', 'p2'])
         const [one, two] = [drawnIn(wire, 'p1'), drawnIn(wire, 'p2')]
         await wire.connect()
-        expect(wire.sockets).toHaveLength(1)
+        expect(wire.loads).toBe(1)
         expect([one.renderer.inkDrawn, two.renderer.inkDrawn, strokeEls(one.dom, 's-p1').length, strokeEls(two.dom, 's-p2').length]).toEqual([true, true, 1, 1])
-        wire.push({ type: DocumentFrame.INK_STROKE_ADDED, pageId: 'p2', seq: 11, stroke: pen('n2') })
+        wire.ink({ change: InkFeed.STROKE_ADDED, pageId: 'p2', seq: 11, stroke: pen('n2') })
         expect([strokeEls(one.dom, 'n2').length, strokeEls(two.dom, 'n2').length]).toEqual([0, 1])
         one.renderer.destroy()
-        expect([wire.open, wire.sockets[0].closed]).toEqual([true, false])
+        expect(wire.open).toBe(true)
         two.renderer.destroy()
-        expect([wire.open, wire.sockets[0].closed, wire.feed.get(wire.uuid)]).toEqual([false, true, null])
+        expect([wire.open, wire.feed.get(wire.uuid)]).toEqual([false, null])
       })
 
       it('shows a fixed page whole in its block at its notebook\'s aspect, titled as its notebook places it', async () => {
@@ -775,17 +771,15 @@ describe('InkPageRenderer', () => {
         if (dialled) await wire.connect()
         else await settle()
         const image = /** @type {HTMLImageElement} */ (dom.querySelector('.ink-page-block__image'))
-        expect([image?.hidden, dom.querySelector('.ink-page__surround'), wire.sockets.length, wire.open, titleOf(dom)]).toEqual([false, null, dialled, false, 'Plans'])
+        expect([image?.hidden, dom.querySelector('.ink-page__surround'), wire.loads, wire.open, titleOf(dom)]).toEqual([false, null, dialled, false, 'Plans'])
       })
 
-      it('shows its image when its notebook cannot be reached, and closes the channel it tried', async () => {
-        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      it('shows its image when its notebook cannot be reached, and closes the connection it tried', async () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
         const wire = new NotebookWire(['p1'])
+        wire.services.editor.Load.mockImplementation(() => Promise.reject(new Error('not held')))
         const { dom } = drawnIn(wire, 'p1')
-        await settle()
-        vi.advanceTimersByTime(5000)
-        await settle()
+        await wire.connect()
         warn.mockRestore()
         expect([dom.querySelector('.ink-page-block__image')?.hasAttribute('hidden'), dom.querySelector('.ink-page__surround'), wire.open]).toEqual([false, null, false])
       })

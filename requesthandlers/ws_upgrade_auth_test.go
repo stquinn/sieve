@@ -31,42 +31,32 @@ func wsAddr(srv *httptest.Server, path string) string {
 	return "ws" + strings.TrimPrefix(srv.URL, "http") + path
 }
 
-// Both wires ride a loopback listener that any local process on the machine can
+// The wire rides a loopback listener that any local process on the machine can
 // reach, and a non-browser process forges an Origin freely — so allowOrigin,
 // which stops a drive-by browser page, stops nothing else. The token is what
 // identifies the peer, and an upgrade without one is refused BEFORE it becomes a
 // socket: 401, not a connection that dies later.
 func TestWS_UpgradeWithoutATokenIsRefused(t *testing.T) {
-	srv, _, _, uuid := newWsTestServer(t)
+	srv, _, _, _ := newWsTestServer(t)
 
-	for _, tc := range []struct {
-		name string
-		path string
-	}{
-		{"document wire", "/api/ws/document/" + uuid},
-		{"workspace wire", "/api/ws/workspace"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			conn, resp, err := websocket.DefaultDialer.Dial(wsAddr(srv, tc.path), nil)
-			if err == nil {
-				conn.Close()
-				t.Fatal("a dial presenting no token must not reach the wire")
-			}
-			if resp == nil || resp.StatusCode != http.StatusUnauthorized {
-				t.Fatalf("want 401 for an unauthenticated upgrade, got %v", resp)
-			}
-		})
+	conn, resp, err := websocket.DefaultDialer.Dial(wsAddr(srv, "/api/ws/workspace"), nil)
+	if err == nil {
+		conn.Close()
+		t.Fatal("a dial presenting no token must not reach the wire")
+	}
+	if resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("want 401 for an unauthenticated upgrade, got %v", resp)
 	}
 }
 
 // A guessed token is a refused token: the comparison is against this run's
 // secret, not against any well-formed-looking string.
 func TestWS_UpgradeWithAWrongTokenIsRefused(t *testing.T) {
-	srv, _, _, uuid := newWsTestServer(t)
+	srv, _, _, _ := newWsTestServer(t)
 
 	d := *websocket.DefaultDialer
 	d.Subprotocols = []string{protocol.WSSubprotocol, "not-the-token"}
-	conn, resp, err := d.Dial(wsAddr(srv, "/api/ws/document/"+uuid), nil)
+	conn, resp, err := d.Dial(wsAddr(srv, "/api/ws/workspace"), nil)
 	if err == nil {
 		conn.Close()
 		t.Fatal("a dial presenting the wrong token must not reach the wire")
@@ -80,9 +70,9 @@ func TestWS_UpgradeWithAWrongTokenIsRefused(t *testing.T) {
 // echoing it back would publish it to anything that can see the response — which
 // is why the upgrader is given a Subprotocols list at all.
 func TestWS_UpgradeWithTheTokenEchoesOnlyTheVersionWord(t *testing.T) {
-	srv, _, _, uuid := newWsTestServer(t)
+	srv, _, _, _ := newWsTestServer(t)
 
-	conn, resp, err := wsDialer().Dial(wsAddr(srv, "/api/ws/document/"+uuid), nil)
+	conn, resp, err := wsDialer().Dial(wsAddr(srv, "/api/ws/workspace"), nil)
 	if err != nil {
 		t.Fatalf("the shell's own dial must connect: %v", err)
 	}
@@ -106,12 +96,12 @@ func TestWS_UpgradeWithTheTokenEchoesOnlyTheVersionWord(t *testing.T) {
 	}
 }
 
-// The two token registries are DISJOINT. The MCP endpoint and the WS wires share
+// The two token registries are DISJOINT. The MCP endpoint and the WS wire share
 // one loopback listener, and the AI CLI Sieve launches is handed an MCP token —
-// so a token that opened both would hand the contained CLI the document wire,
-// which creates blocks, serves whole documents and reads local files.
+// so a token that opened both would hand the contained CLI the workspace wire,
+// which runs commands as the person.
 func TestWS_AnMCPTokenCannotOpenAWire(t *testing.T) {
-	srv, sp, _, uuid := newWsTestServer(t)
+	srv, sp, _, _ := newWsTestServer(t)
 
 	mcpServer := mcp.NewServer(sp.Documents, sp.Assets, nil, nil, sp.LinkPreview)
 	mcpServer.SetBaseURL(srv.URL)
@@ -122,7 +112,7 @@ func TestWS_AnMCPTokenCannotOpenAWire(t *testing.T) {
 
 	d := *websocket.DefaultDialer
 	d.Subprotocols = []string{protocol.WSSubprotocol, mcpToken}
-	conn, resp, err := d.Dial(wsAddr(srv, "/api/ws/document/"+uuid), nil)
+	conn, resp, err := d.Dial(wsAddr(srv, "/api/ws/workspace"), nil)
 	if err == nil {
 		conn.Close()
 		t.Fatal("an MCP token opened a WebSocket wire")

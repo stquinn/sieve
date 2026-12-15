@@ -8,9 +8,9 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import { BlockLens } from '../src/static/lens/block/block-lens.js'
 import { ContainerModel } from '../src/static/container/container-model.js'
 import { ProviderAdapter } from '../src/static/container/provider-adapter.js'
-import { DocumentFrame } from '../src/static/generated/protocol.js'
 import { VerticalScroll } from '../src/static/renderers/vertical-scroll.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
+import { change, marksFound } from './helpers/service-rig.js'
 import '../src/static/renderers/block-renderers.js'
 
 const UUID = '0190a0a0-0000-7000-8000-000000000001'
@@ -48,7 +48,7 @@ describe('BlockLens', () => {
 
   it('repaints from the provider when the container changes', async () => {
     const { model, root } = await presented('a-kind-nothing-draws', { title: 'before' })
-    model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: UUID, attrs: { title: 'after' } })
+    model.applyChange(change.updated(UUID, '', { ...model.getBlock(UUID).attrs, title: 'after' }))
     expect(root.querySelector('.block-record__title')?.textContent).toBe('after')
   })
 
@@ -71,7 +71,7 @@ describe('BlockLens', () => {
     const { model, lens, root } = await presented('a-kind-nothing-draws', { title: 'before' })
     lens.destroy()
     expect(root.childElementCount).toBe(0)
-    model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: UUID, attrs: { title: 'after' } })
+    model.applyChange(change.updated(UUID, '', { ...model.getBlock(UUID).attrs, title: 'after' }))
     expect(root.childElementCount).toBe(0)
   })
 })
@@ -82,16 +82,14 @@ describe('BlockLens — find', () => {
   afterEach(() => { document.body.innerHTML = ''; vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
   /** @param {number} count */
-  const found = (count) => ({
-    type: DocumentFrame.TEXT_MARKS, feature: 'find', complete: true, count,
-    blocks: count ? [{ blockId: UUID, marks: Array.from({ length: count }, (_, i) => FakeHighlights.mark('x', i, 'code')) }] : [],
-  })
+  const found = (count) => marksFound(UUID, 'find', true,
+    count ? [[UUID, Array.from({ length: count }, (_, i) => FakeHighlights.mark('x', i, 'code'))]] : [])
 
   it("draws the result in the block's renderer, reads 1 of N, and steps through it", async () => {
     const fake = new FakeHighlights().install()
     const scrolled = vi.spyOn(VerticalScroll, 'toBox').mockImplementation(() => {})
     const { model, lens } = await presented('code', { source: 'x := 1\nx = 2' })
-    model.applyFrame(found(2))
+    model.applyMarks(found(2))
     expect(fake.find()).toEqual({ all: ['x', 'x'], current: ['x'] })
     expect(lens.findPosition()).toEqual({ current: 1, total: 2 })
     expect(lens.currentFindMark()).toMatchObject({ blockId: UUID, occurrence: 0 })
@@ -106,8 +104,8 @@ describe('BlockLens — find', () => {
   it('keeps the result drawn when the block is drawn again', async () => {
     const fake = new FakeHighlights().install()
     const { model } = await presented('code', { source: 'x := 1\nx = 2' })
-    model.applyFrame(found(2))
-    model.applyFrame({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: UUID, attrs: { title: 'renamed' } })
+    model.applyMarks(found(2))
+    model.applyChange(change.updated(UUID, '', { ...model.getBlock(UUID).attrs, title: 'renamed' }))
     expect(fake.find()).toEqual({ all: ['x', 'x'], current: ['x'] })
   })
 
@@ -115,7 +113,7 @@ describe('BlockLens — find', () => {
     const fake = new FakeHighlights().install()
     const { model, lens } = await presented('code', { source: 'x := 1\nx = 2' })
     lens.destroy()
-    model.applyFrame(found(2))
+    model.applyMarks(found(2))
     expect(fake.find()).toEqual({ all: [], current: [] })
     expect(lens.findPosition()).toEqual({ current: 0, total: 0 })
   })

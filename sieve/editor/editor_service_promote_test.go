@@ -50,7 +50,6 @@ func TestEditorService_TransformToProse(t *testing.T) {
 
 	ds, st := newTestDocumentService(t, reg)
 	es := newTestEditor(t, reg, ds, st, 0)
-	es.SetLifecycleListener(&mockLifecycleListener{})
 
 	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("Before\n\n```test-md\nid: tm-0001\n```\n\nAfter"))
@@ -70,7 +69,7 @@ func TestEditorService_TransformToProse(t *testing.T) {
 		t.Fatalf("marshal attrs: %v", err)
 	}
 	entries := []block.ContentEntry{{MIMEType: "sieve/" + src.Kind, Content: string(attrsJSON)}}
-	if _, _, err := es.CreateBlockFromEntries(uuid, "prose", entries, block.ActionTransform, "tm-0001"); err != nil {
+	if _, err := es.Extract(uuid, "prose", entries, block.ActionTransform, "tm-0001"); err != nil {
 		t.Fatalf("transform-to-prose: %v", err)
 	}
 	_ = es.Flush(uuid)
@@ -189,7 +188,7 @@ func TestEditorService_AJobClaimedBeforeATransformLandsOnNothing(t *testing.T) {
 			}
 			<-started
 			entries := []block.ContentEntry{{MIMEType: "sieve/mock-src", Content: `{}`}}
-			if _, _, err := es.CreateBlockFromEntries(uuid, "mock-dst", entries, block.ActionTransform, id); err != nil {
+			if _, err := es.Extract(uuid, "mock-dst", entries, block.ActionTransform, id); err != nil {
 				t.Fatal(err)
 			}
 			close(release)

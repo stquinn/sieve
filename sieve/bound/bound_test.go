@@ -10,8 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"sieve/sieve/block"
 	"sieve/sieve/bound"
 	"sieve/sieve/domain"
+	"sieve/sieve/editor"
 	"sieve/sieve/notebook"
 )
 
@@ -66,6 +68,85 @@ func (e *editorAsked) SetUserIntent(uuid, intent string) (domain.Container, erro
 	return nil, e.called("intent " + uuid + " " + intent)
 }
 
+func (e *editorAsked) Load(uuid string) (editor.Content, error) {
+	return editor.Content{}, e.called("load " + uuid)
+}
+
+func (e *editorAsked) ApplyOp(uuid string, op block.BlockOp) (editor.Changes, error) {
+	return nil, e.called("op " + uuid + " " + op.Type)
+}
+
+func (e *editorAsked) Extract(uuid, kind string, _ []block.ContentEntry, _ block.Action, sourceID string) (editor.Changes, error) {
+	return nil, e.called("extract " + uuid + " " + kind + " " + sourceID)
+}
+
+func (e *editorAsked) PasteSlice(uuid string, _ block.Anchor, slice [][]block.ContentEntry) (editor.Changes, error) {
+	return nil, e.called(fmt.Sprintf("paste slice %s %d", uuid, len(slice)))
+}
+
+func (e *editorAsked) Paste(uuid string, _ block.Anchor, views []block.ContentEntry) editor.Pasted {
+	_ = e.called(fmt.Sprintf("paste %s %d", uuid, len(views)))
+	return editor.Pasted{}
+}
+
+func (e *editorAsked) Place(uuid string, _ block.Anchor, views []block.ContentEntry) editor.Pasted {
+	_ = e.called(fmt.Sprintf("place %s %d", uuid, len(views)))
+	return editor.Pasted{}
+}
+
+func (e *editorAsked) DetectExtractions(uuid, sourceKind string, _ []block.ContentEntry) []block.SupportedActions {
+	_ = e.called("detect " + uuid + " " + sourceKind)
+	return nil
+}
+
+func (e *editorAsked) ReplaceText(uuid string, edit domain.TextEdit) (editor.Change, error) {
+	return editor.Change{}, e.called("replace " + uuid + " " + edit.BlockID)
+}
+
+func (e *editorAsked) ReplaceTextBatch(uuid, blockID string, edits []domain.TextEdit) (editor.Change, error) {
+	return editor.Change{}, e.called(fmt.Sprintf("replace batch %s %s %d", uuid, blockID, len(edits)))
+}
+
+func (e *editorAsked) UpdateMarkdown(uuid, markdown string) error {
+	return e.called("markdown " + uuid + " " + markdown)
+}
+
+func (e *editorAsked) Flush(uuid string) error { return e.called("flush " + uuid) }
+
+func (e *editorAsked) EnterMarkdown(uuid string) (string, error) {
+	return "", e.called("enter markdown " + uuid)
+}
+
+func (e *editorAsked) EnterWysiwyg(uuid string) (editor.Content, error) {
+	return editor.Content{}, e.called("enter wysiwyg " + uuid)
+}
+
+func (e *editorAsked) ExportAs(uuid, format string) (string, error) {
+	return "", e.called("export " + uuid + " " + format)
+}
+
+func (e *editorAsked) Focus(uuid string) { _ = e.called("focus " + uuid) }
+
+func (e *editorAsked) SetPresenting(uuid string, presenting bool) {
+	_ = e.called(fmt.Sprintf("presenting %s %t", uuid, presenting))
+}
+
+func (e *editorAsked) SetFeature(uuid, feature string, enabled bool, _ map[string]any) (editor.Changes, error) {
+	return nil, e.called(fmt.Sprintf("feature %s %s %t", uuid, feature, enabled))
+}
+
+func (e *editorAsked) RetryBlockJob(uuid, id string) error {
+	return e.called("retry " + uuid + " " + id)
+}
+
+func (e *editorAsked) AppendExchange(uuid string, question []domain.SieveBlock) (editor.Changes, error) {
+	return nil, e.called(fmt.Sprintf("append exchange %s %d", uuid, len(question)))
+}
+
+func (e *editorAsked) NewDocumentFromTranscript(uuid, pageID string) (string, error) {
+	return "", e.called("from transcript " + uuid + " " + pageID)
+}
+
 // sessionAsked is a SessionPort that records each call.
 type sessionAsked struct{ asked }
 
@@ -82,6 +163,10 @@ func (s *sessionAsked) ShowSettingsPanel(tab string) error {
 // promptsAsked is a PromptsPort that records each call.
 type promptsAsked struct{ asked }
 
+func (p *promptsAsked) Addendum(id string) (string, error) { return "", p.called("addendum " + id) }
+func (p *promptsAsked) SaveAddendum(id, body string) error {
+	return p.called("save addendum " + id + " " + body)
+}
 func (p *promptsAsked) RemoveAddendum(id string) error { return p.called("remove addendum " + id) }
 
 // libraryAsked is a LibraryPort that records each call.
@@ -107,6 +192,15 @@ func (n *notebooksAsked) DiaryToday(deviceID string) (string, error) {
 	return "", n.called("diary " + deviceID)
 }
 func (n *notebooksAsked) Resync(uuid string) error { return n.called("resync " + uuid) }
+func (n *notebooksAsked) InkPage(uuid, pageID, renderer string) (notebook.InkPageAnswer, error) {
+	return notebook.InkPageAnswer{}, n.called("ink page " + uuid + " " + pageID + " " + renderer)
+}
+func (n *notebooksAsked) KeepDrawing(uuid, pageID, key, _ string) {
+	_ = n.called("keep drawing " + uuid + " " + pageID + " " + key)
+}
+func (n *notebooksAsked) PageViewed(uuid, pageID string) {
+	_ = n.called("viewed " + uuid + " " + pageID)
+}
 
 // desktopAsked is a DesktopPort that records each call.
 type desktopAsked struct{ asked }
@@ -193,15 +287,40 @@ func TestServices_BindExactlyTheirPortsAndDispatchToWhatThePortNamesNow(t *testi
 			{"CloseTabs", []any{[]string{"c1", "c2"}}, refused},
 			{"MoveTab", []any{2, 0}, refused},
 			{"SetUserIntent", []any{"c1", "keep"}, refused},
-		}, []string{"new chat", "rename c1 Plans", "name now c1", "delete c1", "active", "open tab c1", "close tabs c1,c2", "move tab 2 0", "intent c1 keep"}},
+			{"Load", []any{"c1"}, refused},
+			{"ApplyOp", []any{"c1", block.BlockOp{Type: "delete-block"}}, refused},
+			{"Extract", []any{"c1", "todo", []block.ContentEntry(nil), block.Action(""), "b1"}, refused},
+			{"PasteSlice", []any{"c1", block.Anchor{}, [][]block.ContentEntry{{}}}, refused},
+			{"Paste", []any{"c1", block.Anchor{}, []block.ContentEntry(nil)}, nil},
+			{"Place", []any{"c1", block.Anchor{}, []block.ContentEntry{{}}}, nil},
+			{"DetectExtractions", []any{"c1", "prose", []block.ContentEntry(nil)}, nil},
+			{"ReplaceText", []any{"c1", domain.TextEdit{BlockID: "b1"}}, refused},
+			{"ReplaceTextBatch", []any{"c1", "b1", []domain.TextEdit{{}}}, refused},
+			{"UpdateMarkdown", []any{"c1", "# x"}, refused},
+			{"Flush", []any{"c1"}, refused},
+			{"EnterMarkdown", []any{"c1"}, refused},
+			{"EnterWysiwyg", []any{"c1"}, refused},
+			{"ExportAs", []any{"c1", "html"}, refused},
+			{"Focus", []any{"c1"}, nil},
+			{"SetPresenting", []any{"c1", true}, nil},
+			{"SetFeature", []any{"c1", "find", true, map[string]any(nil)}, refused},
+			{"RetryBlockJob", []any{"c1", "b1"}, refused},
+			{"AppendExchange", []any{"c1", []domain.SieveBlock(nil)}, refused},
+			{"NewDocumentFromTranscript", []any{"n1", "p1"}, refused},
+		}, []string{"new chat", "rename c1 Plans", "name now c1", "delete c1", "active", "open tab c1", "close tabs c1,c2", "move tab 2 0", "intent c1 keep",
+			"load c1", "op c1 delete-block", "extract c1 todo b1", "paste slice c1 1", "paste c1 0", "place c1 1", "detect c1 prose",
+			"replace c1 b1", "replace batch c1 b1 1", "markdown c1 # x", "flush c1", "enter markdown c1", "enter wysiwyg c1", "export c1 html",
+			"focus c1", "presenting c1 true", "feature c1 find true", "retry c1 b1", "append exchange c1 0", "from transcript n1 p1"}},
 		{"Session", &session.asked, []ask{
 			{"TogglePanel", []any{domain.PanelAskPanel}, refused},
 			{"Resize", []any{domain.PanelSizes{SidebarWidth: 321}}, refused},
 			{"ShowSettingsPanel", []any{"ink"}, refused},
 		}, []string{"toggle askpanel", "resize 321", "settings panel ink"}},
 		{"Prompts", &prompts.asked, []ask{
+			{"Addendum", []any{"prompt:file"}, refused},
+			{"SaveAddendum", []any{"prompt:file", "be brief"}, refused},
 			{"RemoveAddendum", []any{"prompt:file"}, refused},
-		}, []string{"remove addendum prompt:file"}},
+		}, []string{"addendum prompt:file", "save addendum prompt:file be brief", "remove addendum prompt:file"}},
 		{"Library", &library.asked, []ask{
 			{"OpenLibrary", []any{"/notes"}, refused},
 			{"CreateLibrary", []any{"/fresh"}, refused},
@@ -212,7 +331,10 @@ func TestServices_BindExactlyTheirPortsAndDispatchToWhatThePortNamesNow(t *testi
 			{"OpenOnTablet", []any{"n1", ""}, refused},
 			{"DiaryToday", []any{"air"}, refused},
 			{"Resync", []any{"n1"}, refused},
-		}, []string{"live", "open on tablet n1 ", "diary air", "resync n1"}},
+			{"InkPage", []any{"n1", "p1", "2"}, refused},
+			{"KeepDrawing", []any{"n1", "p1", "k1", "<svg/>"}, nil},
+			{"PageViewed", []any{"n1", "p1"}, nil},
+		}, []string{"live", "open on tablet n1 ", "diary air", "resync n1", "ink page n1 p1 2", "keep drawing n1 p1 k1", "viewed n1 p1"}},
 		{"Desktop", &desktop.asked, []ask{
 			{"OpenURL", []any{"https://example.com"}, refused},
 			{"CopyText", []any{"text"}, refused},

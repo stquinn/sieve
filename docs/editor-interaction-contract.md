@@ -998,7 +998,8 @@ Mechanism (no replace op, no backend emptiness-sniffing): at COMMIT time the
 frontend deletes the paragraph as an ordinary tracked prose edit (the same
 delete-block op a backspace emits), flushes the block-sync so Go's shadow
 applies the delete first, then sends create-block at the freed index — two
-existing primitives, ordered on one socket. Capture-time never consumes: a
+existing primitives, run in order on the container's one call chain (a call to
+Go for a container runs only after the one before it has settled). Capture-time never consumes: a
 cancelled dialog must not eat the blank line (known gap: the async image-upload
 dialog path commits outside the editor and does not consume — acceptable).
 
@@ -1057,8 +1058,8 @@ for every target kind:
 
 Mechanism — **no new server operation**: the two deletes are ordinary TRACKED
 prose edits (the same undo sanctity as the empty-paragraph consume above), the
-block-sync is flushed so Go's shadow applies them before the create arrives on
-the same socket, and the create is the existing additive `extract` at the freed
+block-sync is flushed so Go's shadow applies them before the create, which runs
+after them on the container's call chain, and the create is the existing additive `extract` at the freed
 index. `NoteEditor.extract` owns it (`sourceRange` ⇒ `#consumeSourceRange`);
 the MENU keeps the user-facing verb it was offered ("Convert to …") — which wire
 op carries it is not the user's concern. This is the frontend twin of Go's
@@ -1198,18 +1199,18 @@ the window takes a file drop natively: the app (`App.filesDropped`, on Wails'
 (`nativedrop.Default`) and tells the page `app:files-dropped` with the point it
 landed at, which the workspace hands to the active editor's `placeFileDrop`.
 The surface resolves that point to an index exactly as it resolves a DOM
-drop's, takes the drop cursor down, and sends a `native-drop` frame carrying
+drop's, takes the drop cursor down, and makes a `native-drop` paste carrying
 ONLY the index: "there was a drop at this position — take it from the bucket
 and place it here". With WebKitGTK 6 the page never receives the DOM `drop` of
 a file drag at all. Where a platform delivers it as well, a DOM drop whose
 `DataTransfer` carries `Files` is claimed and places nothing, while the editor's
 host delivers file drops (`fileDropsArriveNatively`): one gesture is one
 placement, and the bucket is redeemed once. Multi-file drags are one event, one
-frame, several blocks in drag order.
+paste, several blocks in drag order.
 
 | Drop | Outcome |
 |---|---|
-| Any external file drag, any source app | Claimed; placed at the point the app tells of; `native-drop` frame with the index only; **Go redeems the bucket** and ingests — one block per file, the registry picking each kind as for any paste. |
+| Any external file drag, any source app | Claimed; placed at the point the app tells of; `native-drop` paste with the index only; **Go redeems the bucket** and ingests — one block per file, the registry picking each kind as for any paste. |
 | External text or link drag | Claimed, and the bucket holds no file — nothing happens. External text/link drag-in is NOT a supported gesture (copy-paste covers it); WebKitGTK never let the page read these anyway. |
 | A row dragged from the Assets tab (`application/x-sieve-asset`, carrying the row's paste entries) | Claimed. While it is over the editor, an insertion line (a widget decoration) marks the top-level block boundary nearest the pointer — the half of the block under it picks before or after — and the stock drop cursor is hidden. The drop sends the row's entries as a `place` paste — matched like `smart`, sharing rather than copying a file a block already holds, and never marked a smart paste — anchored after the boundary's block; it never lands inside a block and never consumes an empty paragraph. |
 | Internal PM drag (`slice`/`moved` set) | Not claimed — PM handles it natively (block reorder, moved selections). |

@@ -104,12 +104,12 @@ func TestNativeClipboard_SmartImageClaimsTheReadersEntry(t *testing.T) {
 
 // A screenshot on the clipboard becomes a block at the caret's index, read from
 // the OS because WebKitGTK hands the page an empty DataTransfer.
-func TestHandleNativeClipboard_ImageTakesTheOrdinaryPastePath(t *testing.T) {
+func TestPaste_TheClipboardImageTakesTheOrdinaryPastePath(t *testing.T) {
 	es, uuid := newClipboardEditor(t)
 	clip := &fakeClipboard{entries: []block.ContentEntry{onePixelPNG(t)}}
 	es.SetNativeClipboard(clip)
 
-	res := es.HandleNativeClipboard(uuid, 0)
+	res := es.Paste(uuid, atFront, nil).Result
 
 	if !res.IsBlock() {
 		t.Fatalf("a clipboard image must create a block, got %q", res.Outcome)
@@ -137,17 +137,17 @@ func TestHandleNativeClipboard_ImageTakesTheOrdinaryPastePath(t *testing.T) {
 }
 
 // The index is the caret's, not an append: a paste lands where the user is.
-func TestHandleNativeClipboard_ImageLandsAtTheGivenIndex(t *testing.T) {
+func TestPaste_TheClipboardImageLandsAtTheGivenIndex(t *testing.T) {
 	es, uuid := newClipboardEditor(t)
 	es.SetNativeClipboard(&fakeClipboard{entries: []block.ContentEntry{
 		{MIMEType: "text/uri-list", Content: writeDropped(t, "first.yml", "openapi: 3.0.0") + "\r\n"},
 	}})
-	if res := es.HandleNativeClipboard(uuid, 0); !res.IsBlock() {
+	if res := es.Paste(uuid, atFront, nil).Result; !res.IsBlock() {
 		t.Fatalf("setup paste failed: %q", res.Outcome)
 	}
 
 	es.SetNativeClipboard(&fakeClipboard{entries: []block.ContentEntry{onePixelPNG(t)}})
-	if res := es.HandleNativeClipboard(uuid, 0); !res.IsBlock() {
+	if res := es.Paste(uuid, atFront, nil).Result; !res.IsBlock() {
 		t.Fatalf("image paste failed: %q", res.Outcome)
 	}
 
@@ -163,7 +163,7 @@ func TestHandleNativeClipboard_ImageLandsAtTheGivenIndex(t *testing.T) {
 // A copied FILE takes the same ingestion a dropped file does — paths off the
 // uri-list, the attachment ceiling, one block per file. The gesture differs; what
 // the clipboard names does not.
-func TestHandleNativeClipboard_CopiedFilesTakeTheDropIngestion(t *testing.T) {
+func TestPaste_TheClipboardCopiedFilesTakeTheDropIngestion(t *testing.T) {
 	es, uuid := newClipboardEditor(t)
 	list := strings.Join([]string{
 		writeDropped(t, "first.yml", "openapi: 3.0.0"),
@@ -173,7 +173,7 @@ func TestHandleNativeClipboard_CopiedFilesTakeTheDropIngestion(t *testing.T) {
 		{MIMEType: "text/uri-list", Content: list},
 	}})
 
-	if res := es.HandleNativeClipboard(uuid, 0); !res.IsBlock() {
+	if res := es.Paste(uuid, atFront, nil).Result; !res.IsBlock() {
 		t.Fatalf("copied files must create blocks, got %q", res.Outcome)
 	}
 	blocks := es.shadowFor(uuid).SnapshotBlocks()
@@ -193,7 +193,7 @@ func TestHandleNativeClipboard_CopiedFilesTakeTheDropIngestion(t *testing.T) {
 // The stat ceiling is the drop path's, and it must still hold for a copy: it is
 // what keeps a file too big to hold out of memory ENTIRELY, and a second route
 // into the same ingestion must not become a way around it.
-func TestHandleNativeClipboard_CopiedFileOverTheCeilingIsSkipped(t *testing.T) {
+func TestPaste_TheClipboardCopiedFileOverTheCeilingIsSkipped(t *testing.T) {
 	es, uuid := newClipboardEditor(t)
 	path := filepath.Join(t.TempDir(), "huge.pdf")
 	f, err := os.Create(path)
@@ -211,7 +211,7 @@ func TestHandleNativeClipboard_CopiedFileOverTheCeilingIsSkipped(t *testing.T) {
 		{MIMEType: "text/uri-list", Content: "file://" + path + "\r\n"},
 	}})
 
-	if res := es.HandleNativeClipboard(uuid, 0); res.Outcome != block.OutcomeNothing {
+	if res := es.Paste(uuid, atFront, nil).Result; res.Outcome != block.OutcomeNothing {
 		t.Errorf("outcome = %q, want nothing", res.Outcome)
 	}
 	if got := len(es.shadowFor(uuid).SnapshotBlocks()); got != 0 {
@@ -222,7 +222,7 @@ func TestHandleNativeClipboard_CopiedFileOverTheCeilingIsSkipped(t *testing.T) {
 // Every way of holding nothing answers the SAME thing, and none of them is an
 // error: `none` is what leaves the caret's empty paragraph where it is. A read
 // that timed out reaches here as an empty answer for exactly this reason.
-func TestHandleNativeClipboard_NothingUsableIsNothing(t *testing.T) {
+func TestPaste_TheClipboardNothingUsableIsNothing(t *testing.T) {
 	cases := map[string]NativeClipboardPort{
 		"an empty or timed-out read": &fakeClipboard{},
 		"a read that failed":         &fakeClipboard{err: errors.New("gdk selection cancelled")},
@@ -232,7 +232,7 @@ func TestHandleNativeClipboard_NothingUsableIsNothing(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			es, uuid := newClipboardEditor(t)
 			es.SetNativeClipboard(clip)
-			if res := es.HandleNativeClipboard(uuid, 0); res.Outcome != block.OutcomeNothing {
+			if res := es.Paste(uuid, atFront, nil).Result; res.Outcome != block.OutcomeNothing {
 				t.Errorf("outcome = %q, want nothing", res.Outcome)
 			}
 			if got := len(es.shadowFor(uuid).SnapshotBlocks()); got != 0 {
@@ -243,11 +243,11 @@ func TestHandleNativeClipboard_NothingUsableIsNothing(t *testing.T) {
 }
 
 // A paste for a document nobody has open is refused rather than panicking on a
-// nil shadow — a socket can outlive the editor that owned it.
-func TestHandleNativeClipboard_UnopenedDocumentIsNothing(t *testing.T) {
+// nil shadow.
+func TestPaste_TheClipboardUnopenedDocumentIsNothing(t *testing.T) {
 	es, _ := newClipboardEditor(t)
 	es.SetNativeClipboard(&fakeClipboard{entries: []block.ContentEntry{onePixelPNG(t)}})
-	if res := es.HandleNativeClipboard("no-such-uuid", 0); res.Outcome != block.OutcomeNothing {
+	if res := es.Paste("no-such-uuid", atFront, nil).Result; res.Outcome != block.OutcomeNothing {
 		t.Errorf("outcome = %q, want nothing", res.Outcome)
 	}
 }

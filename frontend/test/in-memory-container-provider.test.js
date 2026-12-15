@@ -4,7 +4,7 @@
 //
 // This is an EQUIVALENCE suite. Every behaviour a lens can observe through the
 // wall is asserted twice: once against the real BlockProviderAdapter driven by
-// the echoes Go would send, and once against the in-memory provider, which is
+// the changes Go's calls would return, and once against the in-memory provider, which is
 // its own authority. What the two arrangements share is the lens-visible half —
 // bootstrap-on-subscribe, frozen reads, the anchor vocabulary, adopted
 // lens-minted ids, the shape of the cue each verb produces. What they do NOT
@@ -18,7 +18,7 @@ import { BlockProviderAdapter } from '../src/static/container/block-provider-ada
 import { InMemoryContainerProvider } from '../src/static/container/in-memory-container-provider.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
 import { Ident } from '../src/static/ident/ident.js'
-import { stubDocumentService } from './helpers/service-rig.js'
+import { stubDocumentService, change } from './helpers/service-rig.js'
 
 const SEED = Object.freeze([
   { id: 'p1', kind: 'prose', attrs: { content: 'one' } },
@@ -34,14 +34,14 @@ function recorder() {
 
 /**
  * The WIRE arrangement: the real provider over a follower model, plus the `echo`
- * a test plays to stand in for Go having accepted the verb. Nothing here is
+ * a test plays to stand in for the change Go returned on accepting the verb. Nothing here is
  * optimistic — that is the point of the comparison.
  */
 function wireArrangement() {
   const model = new ContainerModel('doc-1', 'note')
   model.applyLoad({ uuid: 'doc-1', blocks: SEED.map((b) => Object.assign({}, b)) })
   const documents = stubDocumentService()
-  return { provider: new BlockProviderAdapter(model, documents), documents, echo: (f) => model.applyFrame(f) }
+  return { provider: new BlockProviderAdapter(model, documents), documents, echo: (/** @type {any} */ c) => model.applyChange(c) }
 }
 
 /** The DRAFT arrangement: the same seed, and no wire at all. */
@@ -157,7 +157,7 @@ describe('the wire-backed provider follows — an intent reaches the lens as Go\
     expect(provider.getOrder()).toEqual(['p1', 'c1', 'p2'])
     expect(lens.cues).toEqual([])
 
-    echo({ type: 'insert-block', id: 'p3', kind: 'prose', attrs: { content: 'typed' }, index: 1 })
+    echo(change.inserted('p3', 'prose', { content: 'typed' }, 1))
     expect(provider.getOrder()).toEqual(['p1', 'p3', 'c1', 'p2'])
     expect(lens.cues).toEqual([{ blockIds: ['p3'], orderChanged: true, replaced: [] }])
   })

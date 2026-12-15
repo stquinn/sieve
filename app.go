@@ -22,6 +22,8 @@ import (
 	"sieve/sieve"
 	"sieve/sieve/bound"
 	"sieve/sieve/domain"
+	"sieve/sieve/editor"
+	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
 	"sieve/sieve/services"
 	"sieve/store"
@@ -44,12 +46,41 @@ const (
 	// menuCommandEvent is a click of a menu item the page acts on, carrying the
 	// MenuCommand it asks for.
 	menuCommandEvent = "menu:command"
+	// blockChangedEvent is a block a job changed in the active container,
+	// carrying the editor.BlockChanged.
+	blockChangedEvent = "editor:block-changed"
+	// marksEvent is the inspection marks of the active container, carrying the
+	// editor.Marks.
+	marksEvent = "editor:marks"
+	// inkEvent is a change to the ink of a note a view holds open, carrying the
+	// notebook.InkEvent.
+	inkEvent = "notebook:ink"
 )
 
 func init() {
 	application.RegisterEvent[application.Void](appClosingEvent)
 	application.RegisterEvent[FileDrop](filesDroppedEvent)
 	application.RegisterEvent[MenuCommand](menuCommandEvent)
+	application.RegisterEvent[editor.BlockChanged](blockChangedEvent)
+	application.RegisterEvent[editor.Marks](marksEvent)
+	application.RegisterEvent[notebook.InkEvent](inkEvent)
+}
+
+// BlockChanged tells the page e (blockChangedEvent).
+func (a *App) BlockChanged(e editor.BlockChanged) { a.emit(blockChangedEvent, e) }
+
+// Marks tells the page m (marksEvent).
+func (a *App) Marks(m editor.Marks) { a.emit(marksEvent, m) }
+
+// Ink tells the page e (inkEvent).
+func (a *App) Ink(e notebook.InkEvent) { a.emit(inkEvent, e) }
+
+// emit tells the page the event name carrying data; before the application
+// is built it tells nothing.
+func (a *App) emit(name string, data any) {
+	if app := a.app.Load(); app != nil {
+		app.Event.Emit(name, data)
+	}
 }
 
 // MenuCommand is what a menu item asks of the page: Verb, and for

@@ -17,7 +17,7 @@ import {
 import { BlockRenderer, ContractViolation } from '../src/static/renderers/block-renderer.js'
 import { REGION } from '../src/static/renderers/block-renderer.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
-import { providerRig } from './helpers/service-rig.js'
+import { providerRig, settle } from './helpers/service-rig.js'
 
 /** @param {object} [payload] */
 function blk(payload) { return new SieveBlock('demo', payload || {}) }
@@ -190,7 +190,7 @@ describe('BlockRenderer (the renderer half — APPROVED contract rev 2)', () => 
     expect(claimed && root.contains(claimed)).toBe(true)
   })
 
-  it('undeclared core verbs throw ContractViolation; declared base verbs route through the provider; scratch instances are inert', () => {
+  it('undeclared core verbs throw ContractViolation; declared base verbs route through the provider; scratch instances are inert', async () => {
     class DemoRenderer extends BlockRenderer { update(block) { super.update(block) } }
 
     // Scratch instance (no provider): verbs that push are inert, never throw.
@@ -201,16 +201,16 @@ describe('BlockRenderer (the renderer half — APPROVED contract rev 2)', () => 
     expect(() => scratch.setMode('render')).toThrow(ContractViolation)
     expect(() => scratch.expand()).toThrow(ContractViolation)
 
-    // Live instance: base verbs frame blockId-addressed FROZEN ops on the
-    // document's channel (issue #49 Phase 1 — appliers are retired; the base
-    // setContent default maps to the `content` attr).
-    const { provider, sock } = providerRig({ blocks: [{ id: 'demo-3', kind: 'demo' }] })
+    // Live instance: base verbs reach the editor addressed by block id (the
+    // base setContent default maps to the `content` attr).
+    const { provider, services } = providerRig({ blocks: [{ id: 'demo-3', kind: 'demo' }] })
     const live = new DemoRenderer(blk({ id: 'demo-3' }), provider)
     live.retry()
     live.setContent('new text')
-    expect(sock.sent.map((x) => JSON.parse(x))).toEqual([
-      { type: 'retry-block-job', uuid: 'doc-1', id: 'demo-3' },
-      { type: 'block-op', uuid: 'doc-1', opId: expect.stringMatching(/^op-\d+$/), op: { type: 'update-block', blockId: 'demo-3', kind: 'demo', attrs: { content: 'new text' } } },
+    await settle()
+    expect(services.editor.RetryBlockJob.mock.calls).toEqual([['doc-1', 'demo-3']])
+    expect(services.editor.ApplyOp.mock.calls).toEqual([
+      ['doc-1', { type: 'update-block', blockId: 'demo-3', kind: 'demo', attrs: { content: 'new text' } }],
     ])
   })
 })

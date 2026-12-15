@@ -20,49 +20,31 @@ type PendingDropSource interface {
 	TakeDrop(maxWait time.Duration) []string
 }
 
-// pendingDropWait bounds how long a redeem waits for GTK's half of the gesture.
-// It runs its full length only for sources GTK cannot see (VSCode), where the
-// page hint takes over, so it is the lag those drops feel.
-const pendingDropWait = 500 * time.Millisecond
-
-// SetPendingDrops registers the native drop bucket. Nil means a frame with no
-// readable entries redeems nothing, which is what tests and non-desktop builds
-// get.
+// SetPendingDrops registers the native drop bucket. Nil means no paste takes
+// a drop, which is what tests and non-desktop builds get.
 func (es *EditorService) SetPendingDrops(s PendingDropSource) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.pendingDrops = s
 }
 
-// HandleNativeDrop makes blocks out of the most recent OS file drop, at index.
-//
-// The frame that lands here carries ONLY where the blocks go — the drop content
-// itself is redeemed from the native bucket, on every platform. The wait absorbs the race
-// between the DOM's frame and the native callback, which land in no guaranteed
-// order.
+// takeDrop is the files of the OS drop that has just landed, taken from the
+// bucket so no later paste takes them again; none when no drop is waiting.
 //
 // SECURITY: the bucket is fed ONLY by the native drop callback, so the files
-// read here are exactly the files the user just dropped — no path ever crosses
-// the wire.
-func (es *EditorService) HandleNativeDrop(uuid string, entries []block.ContentEntry, index int) block.PasteResult {
+// read are exactly the files the user just dropped: no path comes from the page.
+func (es *EditorService) takeDrop() []droppedFile {
 	es.mu.RLock()
 	bucket := es.pendingDrops
 	es.mu.RUnlock()
-
+	if bucket == nil {
+		return nil
+	}
 	var files []droppedFile
-	if bucket != nil {
-		for _, p := range bucket.TakeDrop(pendingDropWait) {
-			files = append(files, droppedFile(p))
-		}
+	for _, p := range bucket.TakeDrop(0) {
+		files = append(files, droppedFile(p))
 	}
-	// BUCKET FIRST, page hint second: some source apps (VSCode) offer no file URI
-	// at any layer and put the bare path on plain text instead. os.Stat is the
-	// validator — text naming no real file ingests nothing.
-	if len(files) == 0 {
-		files = pageHint(entries).files()
-		logger.Info("native drop: bucket empty, using page hint", "entries", len(entries), "files", len(files))
-	}
-	return es.ingestFiles(uuid, files, index)
+	return files
 }
 
 // ingestFiles is the shared spine under both native gestures — a drop's bucket
@@ -71,60 +53,37 @@ func (es *EditorService) HandleNativeDrop(uuid string, entries []block.ContentEn
 //
 // A file that cannot be read is skipped rather than failing the whole batch.
 // Everything skipped leaves the outcome as PasteNothing.
-func (es *EditorService) ingestFiles(uuid string, files []droppedFile, index int) block.PasteResult {
+func (es *EditorService) ingestFiles(uuid string, files []droppedFile, index int) Pasted {
+	nothing := Pasted{Result: block.PasteNothing()}
 	shadow, err := es.documentOf(uuid)
 	if err != nil {
 		logger.Warn("native files: refused", "uuid", uuid, "err", err)
-		return block.PasteNothing()
+		return nothing
 	}
 	if index < 0 {
 		index = len(shadow.SnapshotBlocks())
 	}
 
 	ceiling := es.attachmentCeiling()
-	created := 0
+	var changes Changes
 	for _, f := range files {
 		entry, ok := f.entry(ceiling)
 		if !ok {
 			continue
 		}
-		res := es.HandlePaste(uuid, []block.ContentEntry{entry}, index+created)
-		if !res.IsBlock() {
-			logger.Warn("native files: file produced no block", "uuid", uuid, "outcome", res.Outcome)
+		pasted := es.pasteViews(uuid, []block.ContentEntry{entry}, index+len(changes))
+		if !pasted.Result.IsBlock() {
+			logger.Warn("native files: file produced no block", "uuid", uuid, "outcome", pasted.Result.Outcome)
 			continue
 		}
-		created++
+		changes = append(changes, pasted.Changes...)
 	}
-	if created == 0 {
-		return block.PasteNothing()
+	if len(changes) == 0 {
+		return nothing
 	}
 	// Several blocks mean no single one for the caret's empty-paragraph anchor to
 	// be consumed against, so none is named.
-	return block.PasteBlock("", "", "")
-}
-
-// pageHint is what the page could read of a drop the native side missed: a
-// text/uri-list, or plain text carrying bare absolute paths (VSCode's dialect).
-type pageHint []block.ContentEntry
-
-// files reports the local paths the hint names. Bare `/abs/path` lines are
-// accepted alongside file: URIs; a path is only ingested after os.Stat says it
-// is a real regular file.
-func (h pageHint) files() []droppedFile {
-	var out []droppedFile
-	for _, e := range h {
-		for _, line := range strings.Split(e.Content, "\n") {
-			line = strings.TrimSpace(line)
-			switch {
-			case line == "" || strings.HasPrefix(line, "#"):
-			case strings.HasPrefix(line, "/"):
-				out = append(out, droppedFile(line))
-			default:
-				out = append(out, uriList(line).files()...)
-			}
-		}
-	}
-	return out
+	return Pasted{Result: block.PasteBlock("", "", ""), Changes: changes}
 }
 
 // attachmentCeiling is the live ceiling for files a native gesture may read —

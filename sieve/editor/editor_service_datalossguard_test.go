@@ -12,7 +12,6 @@ func TestEditorService_FlushDoesNotWipeNonEmptyDocWithEmptyContent(t *testing.T)
 	reg := newTestRegistry()
 	ds, st := newTestDocumentService(t, reg)
 	es := newTestEditor(t, reg, ds, st, 0)
-	es.SetLifecycleListener(&mockLifecycleListener{})
 
 	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("Important content the user wrote\n\nmore"))
@@ -44,7 +43,6 @@ func TestEditorService_EnterWysiwygOverEmptyBufferKeepsTheFileIntact(t *testing.
 	reg := newTestRegistry()
 	ds, st := newTestDocumentService(t, reg)
 	es := newTestEditor(t, reg, ds, st, 0)
-	es.SetLifecycleListener(&mockLifecycleListener{})
 
 	doc := newBuffer(t, ds)
 	doc.SetBody([]byte("alpha alpha alpha\n\nbravo bravo"))

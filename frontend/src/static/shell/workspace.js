@@ -8,10 +8,9 @@ import { SieveTab } from './tab.js'
 import { MountBinding } from './mount-binding.js'
 import { LensTable } from './lens-table.js'
 import { ContainerModelFeed } from '../container/container-model-feed.js'
-import { ContainerTransport } from '../container/container-transport.js'
 import { DocumentService } from '../container/document-service.js'
 import { ProviderAdapter } from '../container/provider-adapter.js'
-import { WholeContentAdapter } from '../container/whole-content-adapter.js'
+import { PromptAdapter } from '../container/prompt-adapter.js'
 import { BlockProviderAdapter } from '../container/block-provider-adapter.js'
 import { InkProviderAdapter } from '../container/ink-provider-adapter.js'
 import { InkConnections } from '../container/ink-connections.js'
@@ -48,7 +47,7 @@ import { ContainerActions } from './container-actions.js'
 import { RunningJobs } from './running-jobs.js'
 
 /** A document: a block tree that also projects itself as text. */
-const DOCUMENT_MOUNTING = Object.freeze({ lens: NoteEditor, provider: BlockProviderAdapter, channel: true, document: true })
+const DOCUMENT_MOUNTING = Object.freeze({ lens: NoteEditor, provider: BlockProviderAdapter, container: true, document: true })
 
 export class SieveWorkspace {
   /** How long the last save is given to land before the app is asked to quit. */
@@ -59,11 +58,11 @@ export class SieveWorkspace {
   static #LENSES = new LensTable(Object.freeze({
     note: DOCUMENT_MOUNTING,
     buffer: DOCUMENT_MOUNTING,
-    prompt: Object.freeze({ lens: PromptEditor, provider: WholeContentAdapter, channel: false, document: false }),
-    'digital-note': Object.freeze({ lens: DigitalNoteLens, provider: InkProviderAdapter, channel: true, document: false }),
-    'ink-live': Object.freeze({ lens: LiveInkLens, provider: InkProviderAdapter, channel: true, document: false }),
-    chat: Object.freeze({ lens: ChatLens, provider: ChatProviderAdapter, channel: true, document: false, pinsAskPanel: true }),
-  }), Object.freeze({ lens: BlockLens, provider: ProviderAdapter, channel: true, document: false }))
+    prompt: Object.freeze({ lens: PromptEditor, provider: PromptAdapter, container: false, document: false }),
+    'digital-note': Object.freeze({ lens: DigitalNoteLens, provider: InkProviderAdapter, container: true, document: false }),
+    'ink-live': Object.freeze({ lens: LiveInkLens, provider: InkProviderAdapter, container: true, document: false }),
+    chat: Object.freeze({ lens: ChatLens, provider: ChatProviderAdapter, container: true, document: false, pinsAskPanel: true }),
+  }), Object.freeze({ lens: BlockLens, provider: ProviderAdapter, container: true, document: false }))
 
   /** @type {Map<string, SieveTab>} uuid → Tab */
   #tabs = new Map()
@@ -115,12 +114,8 @@ export class SieveWorkspace {
    *  `undefined` is "append", as every insert anchor reads it. */
   #pendingAttachAnchor = undefined
 
-  /** @type {ContainerTransport} the app-wide wire owner, constructed HERE and
-   *  reachable only through the DocumentService composed over it. Never window.*. */
-  #blockService
-
-  /** @type {DocumentService} the document vocabulary, composed over the wire owner
-   *  and the only thing above it the host hands out. */
+  /** @type {DocumentService} the document vocabulary over the bound services,
+   *  folding what a call changed into #feed. */
   #documentService
 
   /** @type {ContainerModelFeed} one follower model per open container. The HOST's
@@ -128,7 +123,7 @@ export class SieveWorkspace {
   #feed
 
   /** @type {WorkspaceService} the workspace command plane's transport, shared by
-   *  every tenant. Sibling of #blockService, which owns the document channels. */
+   *  every tenant. */
   #workspaceService
 
   /** @type {CommandService} the workspace command plane's slash-command tenant. */
@@ -173,15 +168,14 @@ export class SieveWorkspace {
   #macroCatalog
 
   /**
-   * @param {import('../container/container-transport.js').ContainerTransportOptions|undefined} serviceOptions
-   *   the ContainerTransport test seams (socketFactory / wsUrlFor). EMPTY in prod.
+   * @param {{socketFactory?: (url: string, protocols?: string[]) => WebSocket}|undefined} serviceOptions
+   *   the workspace channel's test seam. EMPTY in prod.
    * @param {import('./service-context.js').ServiceContext} services the Go services hosting the page
    */
   constructor(serviceOptions, services) {
     this.#services = services
-    this.#blockService = new ContainerTransport(serviceOptions)
-    this.#documentService = new DocumentService(this.#blockService)
-    this.#feed = new ContainerModelFeed(this.#documentService)
+    this.#feed = new ContainerModelFeed()
+    this.#documentService = new DocumentService(services, this.#feed)
     this.#workspaceService = new WorkspaceService({ socketFactory: serviceOptions?.socketFactory })
     this.#commandService = new CommandService(this.#workspaceService, {
       commands: typeof window !== 'undefined' ? /** @type {any} */ (window).__sieveCommands || [] : [],
@@ -456,9 +450,9 @@ export class SieveWorkspace {
   }
 
   /**
-   * The ONE close path: the bound editor closes the id SET, and owns the
-   * active-tab re-point, the Smart-Close filing and the
-   * empty-becomes-fresh-note. The tab it answers active is presented, and the
+   * The ONE close path: the bound editor closes the id SET, once every call made
+   * about those containers has settled, and owns the active-tab re-point, the
+   * Smart-Close filing and the empty-becomes-fresh-note. The tab it answers active is presented, and the
    * closed identities are pruned once that has settled — AFTER the OOB editor
    * mount has destroyed the outgoing editor while #activeTab still pointed at
    * it. Pruning earlier nulls #activeTab first and leaks that editor.
@@ -466,7 +460,7 @@ export class SieveWorkspace {
    */
   #closeTabs(uuids) {
     if (!uuids.length) return Promise.resolve()
-    return this.#services.editor.CloseTabs(uuids)
+    return this.#documentService.closeTabs(uuids)
       .then((active) => this.#present(active, () => { for (const uuid of uuids) this.closeTab(uuid) }))
       .catch((err) => this.#sayFailure(err))
   }
@@ -576,10 +570,10 @@ export class SieveWorkspace {
    * Activates the document for a uuid, owning the editor lifecycle end-to-end.
    * The SINGLE place a previous editor is destroyed:
    *
-   * - tab SWITCH: the previous editor is destroyed (its WS closes) BEFORE the new
-   *   one is created. That ordering is load-bearing for the Go WS takeover guard.
+   * - tab SWITCH: the previous editor and its mount are destroyed BEFORE the new
+   *   one is created, so one container never has two models.
    * - TEARDOWN (uuid ''): the active editor is destroyed and its tab closed.
-   * - Same-uuid re-activation: the editor and its live socket are KEPT.
+   * - Same-uuid re-activation: the editor and its mount are KEPT.
    *
    * The leaf an `openAddress` of this uuid asked revealed, and the text it
    * sought there, are handed to the tab's lens here, new or kept, before it is
@@ -604,8 +598,8 @@ export class SieveWorkspace {
         prev.editor.destroy()
         prev.detachEditor()
       }
-      // The MOUNT goes with the editor: closing it closes the container's channel
-      // and discards its follower model.
+      // The MOUNT goes with the editor: closing it discards the container's
+      // follower model. The tab still holds the container in Go.
       this.#detachMount(prev)
       if (!uuid) this.closeTab(prev.uuid)
     }
@@ -617,17 +611,13 @@ export class SieveWorkspace {
 
     const tab = this.openTab(uuid, kind)
     if (!tab.editor) {
-    // Close-before-open on ONE uuid is the whole rule: two live claims on a
-    // container's channel is a takeover, and the loser is a silently dead UI.
+    // Close-before-open on ONE uuid: one container, one model.
       this.#detachMount(tab)
-    // THE MOUNT SEQUENCE. The host resolves the container, opens its channel, and
-    // hands the lens ONE dependency: the provider. Which lens and which provider
-    // depend on what the container IS, and that decision is the LensTable's.
+    // THE MOUNT SEQUENCE. The host builds the container's model and hands the
+    // lens ONE dependency: the provider. Which lens and which provider depend on
+    // what the container IS, and that decision is the LensTable's.
       const mounting = SieveWorkspace.#LENSES.lookup(tab.kind)
       const mount = new MountBinding(uuid, this.#documentService, this.#feed, tab.kind, mounting, this.#services)
-    // Transport routing, NOT a repaint path: content reaches the lens through its
-    // subscription, and what is left is nobody's document truth.
-      if (mounting.channel) mount.openChannel({ onMessage: (msg) => this.routeServerMessage(msg) })
       tab.attachMount(mount)
       this.#inkConnections.adopt(mount.provider)
       tab.attachEditor(new mounting.lens(uuid, Object.assign({
@@ -711,8 +701,8 @@ export class SieveWorkspace {
   initEditor(mountEl, uuid, mode, kind) {
     const sought = this.#pendingSought && this.#pendingSought.uuid === uuid ? this.#pendingSought.text : ''
     if (sought) this.#pendingSought = null
-    // Flush the previous editor while it is still attached, so its edits go out on
-    // ITS socket before any teardown.
+    // Flush the previous editor while it is still attached, so its edits are
+    // queued on ITS container before any teardown.
     const prev = this.activeEditor
     if (prev && prev.surface) this.flushSave()
     // initEditor never destroys editors directly: that is activateDocument's, and
@@ -805,15 +795,6 @@ export class SieveWorkspace {
       // activateDocument. scroll-changed never fires the meaningful
       // selection-update broadcast, so this is a SEPARATE listener.
       tab.editor.onEvent((e) => { if (e.type === 'scroll-changed') this.#scheduleScrollPersist(tab) })
-    }
-  }
-
-  /** Handles the WS messages that are neither protocol, surface ops, nor awaited
-   *  mode replies: only surfaces a server error.
-   *  @param {{type?: string, message?: string}} msg */
-  routeServerMessage(msg) {
-    if (msg.type === 'error') {
-      window.alert(msg.message || 'An error occurred.')
     }
   }
 
@@ -920,16 +901,16 @@ export class SieveWorkspace {
   }
 
   /**
-   * Reloads the active container when it shows `uuid` and has no channel to
-   * hear its own changes on, as a prompt has none; a container on a channel
-   * hears them there and is left alone. A caller that changed such a container
-   * through a bound service asks this once the change is made.
-   * @param {string} [uuid] the container changed; none for any
+   * Reloads the active tab when it shows `uuid` and is no container, as a
+   * prompt is not: a container hears its own changes in its model and is left
+   * alone. A caller that changed a prompt through a bound service asks this once
+   * the change is made.
+   * @param {string} [uuid] what was changed; none for any
    */
   reloadShown(uuid) {
     const tab = this.#activeTab
     if (tab && tab.uuid === this.#currentUuid && (uuid === undefined || uuid === tab.uuid) &&
-        !SieveWorkspace.#LENSES.lookup(tab.kind).channel) {
+        !SieveWorkspace.#LENSES.lookup(tab.kind).container) {
       this.initEditor(this.#currentMountEl, this.#currentUuid, this.activeEditor?.mode, tab.kind)
     }
   }
@@ -946,8 +927,8 @@ export class SieveWorkspace {
     // to the next tab strip rendered.
     //
     // Tearing down a MOUNTED editor here is the ORDINARY path, and it is safe:
-    // destroy() performs exactly the unmount and channel-close activateDocument
-    // performs on a switch. It deliberately does NOT flush the scroll coordinate —
+    // destroy() performs exactly the unmount activateDocument performs on a
+    // switch. It deliberately does NOT flush the scroll coordinate —
     // there is no document left to restore it into. Either order is idempotent.
     document.addEventListener('sieve:container-deleted', (e) => {
       const uuid = /** @type {CustomEvent} */ (e).detail?.uuid
@@ -971,6 +952,11 @@ export class SieveWorkspace {
       this.#feed.get(update.uuid)?.applyContainerUpdate(update)
       this.#tabLabels.rename(update.uuid, update.name)
     })
+
+    // What a job changed of a block, and what inspection found, reach the model
+    // of the container they name, when one is mounted; else they are dropped.
+    this.#services.events.onBlockChanged((changed) => { this.#feed.get(changed?.uuid)?.applyBlockChanged(changed) })
+    this.#services.events.onMarks((marks) => { this.#feed.get(marks?.uuid)?.applyMarks(marks) })
 
     // A tab is marked edited from the same two words the status bar reads: what
     // the wire last said of its container, and that its lens still holds an edit

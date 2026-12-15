@@ -5,7 +5,6 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { WsDial } from '../src/static/container/ws-dial.js'
 import { WorkspaceService } from '../src/static/shell/workspace-service.js'
-import { ContainerTransport } from '../src/static/container/container-transport.js'
 import { WS_SUBPROTOCOL } from '../src/static/generated/protocol.js'
 
 class FakeWebSocket {
@@ -38,7 +37,7 @@ describe('WsDial — how a wire is dialled', () => {
   })
 })
 
-describe('the wire owners present the credential', () => {
+describe('the wire owner presents the credential', () => {
   it('WorkspaceService dials the workspace channel with the protocol list', () => {
     setToken('tok-ws')
     /** @type {string[][]} */ const offered = []
@@ -52,20 +51,5 @@ describe('the wire owners present the credential', () => {
     service.open()
     expect(offered).toEqual([[WS_SUBPROTOCOL, 'tok-ws']])
     service.close()
-  })
-
-  it('ContainerTransport dials a document channel with the protocol list', () => {
-    setToken('tok-doc')
-    /** @type {string[][]} */ const offered = []
-    const service = new ContainerTransport({
-      socketFactory: (url, protocols) => {
-        offered.push(protocols || [])
-        return /** @type {any} */ (new FakeWebSocket(url))
-      },
-      wsUrlFor: (uuid) => 'ws://test/api/ws/document/' + uuid,
-    })
-    service.openChannel('doc-1', /** @type {any} */ ({ onMessage() {} }))
-    expect(offered).toEqual([[WS_SUBPROTOCOL, 'tok-doc']])
-    service.closeChannel('doc-1')
   })
 })

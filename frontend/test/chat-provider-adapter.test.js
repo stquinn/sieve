@@ -1,16 +1,14 @@
 // @ts-check
 // chat-provider-adapter.test.js — a chat's provider: its exchanges read as the
-// follower model holds them, a question asked and an unanswered exchange retried
-// as the frames that leave on the chat's channel, and the chat named now or by
-// hand as calls on the bound editor. The read minimum and the feed are
+// follower model holds them, and a question asked, an unanswered exchange
+// retried and the chat named now or by hand as calls on the bound editor. The read minimum and the feed are
 // the base adapter's (provider-adapter.test.js).
 
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { providerRig, FakeSocket, fakeServices } from './helpers/service-rig.js'
+import { describe, it, expect, afterEach, vi } from 'vitest'
+import { providerRig, fakeServices, change } from './helpers/service-rig.js'
 import { ContainerModel } from '../src/static/container/container-model.js'
 import { ChatProviderAdapter } from '../src/static/container/chat-provider-adapter.js'
 import { ProviderAdapter } from '../src/static/container/provider-adapter.js'
-import { DocumentFrame } from '../src/static/generated/protocol.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
 
 const CHAT = '0198c1a0-0000-7000-8000-0000000000c1'
@@ -28,11 +26,13 @@ function rig() {
       { id: X2, kind: 'ai-block', attrs: { status: 'ERROR', question: [prose('and then?')], answer: [] } },
     ],
   })
-  return Object.assign(r, { chat: /** @type {ChatProviderAdapter} */ (r.provider) })
+  return Object.assign(r, { chat: /** @type {ChatProviderAdapter} */ (r.provider), editor: r.services.editor })
 }
 
+const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
+
 describe('ChatProviderAdapter', () => {
-  beforeEach(() => FakeSocket.reset())
+  afterEach(() => vi.restoreAllMocks())
 
   it('demands a DocumentService and the bound editor, and is read as any provider is, its kind the chat\'s', () => {
     const { documentService } = rig()
@@ -53,14 +53,16 @@ describe('ChatProviderAdapter', () => {
     expect(Object.isFrozen(exchanges[0].attrs.answer[0])).toBe(true)
   })
 
-  it('a new exchange and each block of its answer arrive as the frames a note\'s blocks do', () => {
-    const { chat, sock } = rig()
+  it('a new exchange, folded from what asking returned, and each block of its answer arrive as a note\'s blocks do', async () => {
+    const { chat, model, editor } = rig()
     /** @type {any[]} */ const changes = []
     chat.subscribe({ onChanged: (c) => changes.push(c) })
     changes.length = 0
     const X3 = '0198c1a0-0000-7000-8000-0000000000e3'
-    sock.driveMessage({ type: DocumentFrame.INSERT_BLOCK, id: X3, kind: 'ai-block', index: -1, attrs: { status: 'PENDING', question: [prose('more')] } })
-    sock.driveMessage({ type: DocumentFrame.BLOCK_ATTRS_UPDATED, id: X3, attrs: { status: 'PENDING', answer: [prose('one')] } })
+    editor.AppendExchange.mockResolvedValueOnce([change.inserted(X3, 'ai-block', { status: 'PENDING', question: [prose('more')] }, -1)])
+    chat.requestAsk([prose('more')])
+    await settle()
+    model.applyBlockChanged({ uuid: CHAT, block: { id: X3, kind: 'ai-block', attrs: { status: 'PENDING', question: [prose('more')], answer: [prose('one')] } } })
     expect(changes.map((c) => [c.blockIds, c.orderChanged])).toEqual([[[X3], true], [[X3], false]])
     const last = chat.getExchanges().at(-1)
     expect(last?.id).toBe(X3)
@@ -68,43 +70,39 @@ describe('ChatProviderAdapter', () => {
     expect(last?.attrs.answer).toEqual([prose('one')])
   })
 
-  it('requestAsk sends the question as the chat-append-exchange frame, each block in wire shape, and writes nothing', () => {
-    const { chat, sock, model } = rig()
+  it('requestAsk appends the question as an exchange, each block as Go\'s block, and writes nothing of its own', async () => {
+    const { chat, model, editor } = rig()
     const before = model.getOrder()
     chat.requestAsk([prose('first'), { kind: 'code', attrs: { id: CODE, source: 'x := 1', language: 'go' } }])
-    expect(sock.sentOfType(DocumentFrame.CHAT_APPEND_EXCHANGE)).toEqual([{
-      type: 'chat-append-exchange',
-      question: [
-        { id: '', kind: 'prose', attrs: { content: 'first' } },
-        { id: CODE, kind: 'code', attrs: { id: CODE, source: 'x := 1', language: 'go' } },
-      ],
-    }])
     expect(model.getOrder()).toEqual(before)
+    await settle()
+    expect(editor.AppendExchange.mock.calls).toEqual([[CHAT, [
+      { ID: '', Kind: 'prose', Attrs: { content: 'first' }, Aliases: [] },
+      { ID: CODE, Kind: 'code', Attrs: { id: CODE, source: 'x := 1', language: 'go' }, Aliases: [] },
+    ]]])
   })
 
   it.each([
     ['an empty question', []],
     ['no list at all', /** @type {any} */ (null)],
-  ])('requestAsk drops %s with a warning, sending nothing', (_name, question) => {
+  ])('requestAsk drops %s with a warning, asking nothing', async (_name, question) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { chat, sock } = rig()
+    const { chat, editor } = rig()
     chat.requestAsk(question)
-    expect(sock.sentOfType(DocumentFrame.CHAT_APPEND_EXCHANGE)).toEqual([])
+    await settle()
+    expect(editor.AppendExchange).not.toHaveBeenCalled()
     expect(warn).toHaveBeenCalled()
-    warn.mockRestore()
   })
 
   it.each([
     ['nameNow', (/** @type {ChatProviderAdapter} */ chat) => chat.nameNow(), 'editor', 'NameNow', [CHAT]],
     ['rename', (/** @type {ChatProviderAdapter} */ chat) => chat.rename('  Mine  '), 'editor', 'Rename', [CHAT, '  Mine  ']],
     ['rename to blank', (/** @type {ChatProviderAdapter} */ chat) => chat.rename(''), 'editor', 'Rename', [CHAT, '']],
-  ])('%s calls the bound editor, sending nothing on its channel, and resolves once it is taken', async (_name, call, service, method, args) => {
-    const { chat, sock, model, services } = rig()
+  ])('%s calls the bound editor and resolves once it is taken', async (_name, call, service, method, args) => {
+    const { chat, model, services } = rig()
     const before = model.getOrder()
-    const sent = sock.sent.length
     await expect(call(chat)).resolves.toBeUndefined()
     expect(/** @type {any} */ (services)[service][method].mock.calls).toEqual([args])
-    expect(sock.sent.length).toBe(sent)
     expect(model.getOrder()).toEqual(before)
   })
 
@@ -118,24 +116,24 @@ describe('ChatProviderAdapter', () => {
     await expect(call(chat)).rejects.toThrow('This chat has no answer to name it from yet.')
   })
 
-  it('requestRetry sends retry-block-job naming the exchange, and drops an id the chat does not hold', () => {
+  it('requestRetry runs the exchange\'s job again, and drops an id the chat does not hold', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { chat, sock } = rig()
+    const { chat, editor } = rig()
     chat.requestRetry(X2)
     chat.requestRetry('0198c1a0-0000-7000-8000-0000000000ff')
-    expect(sock.sentOfType(DocumentFrame.RETRY_BLOCK_JOB)).toEqual([{ type: 'retry-block-job', uuid: CHAT, id: X2 }])
+    await settle()
+    expect(editor.RetryBlockJob.mock.calls).toEqual([[CHAT, X2]])
     expect(warn).toHaveBeenCalledTimes(1)
-    warn.mockRestore()
   })
 
-  it('requestRetryHeld sends retry-block-job naming the held block, and drops it when the chat does not hold the exchange', () => {
+  it('requestRetryHeld runs the held block\'s job again, and drops it when the chat does not hold the exchange', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { chat, sock } = rig()
+    const { chat, editor } = rig()
     chat.requestRetryHeld(X1, CODE)
     chat.requestRetryHeld('0198c1a0-0000-7000-8000-0000000000ff', CODE)
     chat.requestRetryHeld(X1, '')
-    expect(sock.sentOfType(DocumentFrame.RETRY_BLOCK_JOB)).toEqual([{ type: 'retry-block-job', uuid: CHAT, id: CODE }])
+    await settle()
+    expect(editor.RetryBlockJob.mock.calls).toEqual([[CHAT, CODE]])
     expect(warn).toHaveBeenCalledTimes(2)
-    warn.mockRestore()
   })
 })

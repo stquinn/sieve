@@ -348,7 +348,7 @@ func (n *StrokeBasedNote) ExportPage(page int) ([]byte, error) {
 			Template: exportTemplate{n.PageTemplate(page)}, Device: exportDevice{h.Device.ID, h.Device.Name, h.Device.Model},
 			Properties: n.Properties()},
 		Page:    exportPageOf{ID: n.pages[page].ID.String(), Properties: n.pages[page].Properties.clone()},
-		Strokes: []exportStroke{},
+		Strokes: []ExportStroke{},
 	}
 	for _, s := range n.pages[page].strokes {
 		out.Strokes = append(out.Strokes, newExportStroke(s))
@@ -386,7 +386,7 @@ func (n *StrokeBasedNote) PageKey(page int) (string, error) {
 	}
 	p := n.pages[page]
 	content := pageContent{Page: p.ID.String(), PageAspect: n.header.PageAspect, Template: exportTemplate{n.PageTemplate(page)},
-		Bounds: p.Bounds.String(), Strokes: make([]exportStroke, 0, len(p.strokes)), Heading: n.PageHeading(page)}
+		Bounds: p.Bounds.String(), Strokes: make([]ExportStroke, 0, len(p.strokes)), Heading: n.PageHeading(page)}
 	for _, s := range p.strokes {
 		content.Strokes = append(content.Strokes, newExportStroke(s))
 	}
@@ -403,18 +403,18 @@ type pageContent struct {
 	PageAspect float32        `json:"pageAspect"`
 	Template   exportTemplate `json:"template"`
 	Bounds     string         `json:"bounds"`
-	Strokes    []exportStroke `json:"strokes"`
+	Strokes    []ExportStroke `json:"strokes"`
 	// Heading is left out when empty: a page without one is keyed by the rest alone.
 	Heading string `json:"heading,omitempty"`
 }
 
 // newExportStroke is the stroke of stroke-add record s in the §4.2 export shape.
-func newExportStroke(s link.Record) exportStroke {
-	points := make([]exportPoint, len(s.Points))
+func newExportStroke(s link.Record) ExportStroke {
+	points := make([]ExportPoint, len(s.Points))
 	for i, p := range s.Points {
-		points[i] = exportPoint{p.X, p.Y, p.Pressure, p.TMillis, p.TiltX, p.TiltY, 0}
+		points[i] = ExportPoint{p.X, p.Y, p.Pressure, p.TMillis, p.TiltX, p.TiltY, 0}
 	}
-	return exportStroke{s.Stroke.String(), s.Tool.String(), s.WidthClass, s.StartMillis, points}
+	return ExportStroke{s.Stroke.String(), s.Tool.String(), s.WidthClass, s.StartMillis, points}
 }
 
 // The §4.2 export page, keys in the contract's order.
@@ -422,7 +422,7 @@ type (
 	exportPage struct {
 		Note    exportNote     `json:"note"`
 		Page    exportPageOf   `json:"page"`
-		Strokes []exportStroke `json:"strokes"`
+		Strokes []ExportStroke `json:"strokes"`
 	}
 	exportNote struct {
 		ID         string         `json:"id"`
@@ -443,14 +443,16 @@ type (
 		Name  string `json:"name"`
 		Model string `json:"model"`
 	}
-	exportStroke struct {
+	// ExportStroke is one stroke on a page in the §4.2 export shape.
+	ExportStroke struct {
 		ID          string        `json:"id"`
 		Tool        string        `json:"tool"`
 		WidthClass  uint8         `json:"widthClass"`
 		StartMillis uint64        `json:"startMillis"`
-		Points      []exportPoint `json:"points"`
+		Points      []ExportPoint `json:"points"`
 	}
-	exportPoint struct {
+	// ExportPoint is one sampled pen point of a stroke, in page units.
+	ExportPoint struct {
 		X        float32 `json:"x"`
 		Y        float32 `json:"y"`
 		Pressure float32 `json:"pressure"`

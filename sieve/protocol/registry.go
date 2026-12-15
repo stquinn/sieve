@@ -76,63 +76,9 @@ func NewRegistry() *Registry {
 		frameIndex:    map[frameKey]int{},
 		endpointIndex: map[endpointKey]int{},
 	}
-	r.registerDocumentFrames()
 	r.registerWorkspaceFrames()
 	r.registerEndpoints()
 	return r
-}
-
-func (r *Registry) registerDocumentFrames() {
-	r.addFrame(ChannelDocument, Inbound, TypePing, PingFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeDocUpdate, DocUpdateFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeFlush, FlushFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeEnterMarkdown, EnterMarkdownFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeEnterWysiwyg, EnterWysiwygFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeRetryBlockJob, RetryBlockJobFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeExtract, ExtractFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeBlockOp, BlockOpFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeLoad, LoadFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypePaste, PasteFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeDetectExtractions, DetectExtractionsFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeExport, ExportFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeFocus, FocusFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeTextReplace, TextReplaceFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeFeatureControl, FeatureControlFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeSetPresenting, SetPresentingFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeInkPage, InkPageFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeInkKeepDrawing, InkKeepDrawingFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeInkPageViewed, InkPageViewedFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeInkOpenOnTablet, InkOpenOnTabletFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeInkTranscriptDocument, InkTranscriptDocumentFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeInkDescribe, InkDescribeFrame{})
-	r.addFrame(ChannelDocument, Inbound, TypeChatAppendExchange, ChatAppendExchangeFrame{})
-
-	r.addFrame(ChannelDocument, Outbound, TypePong, PongFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeMarkdownContent, MarkdownContentFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeWysiwygContent, WysiwygContentFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeExtractAck, AckFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeBlockOpAck, AckFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeInsertBlock, InsertBlockFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeBlockAttrsUpdated, BlockAttrsUpdatedFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeReplaceBlock, ReplaceBlockFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeRemoveBlock, RemoveBlockFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeOrderChanged, OrderChangedFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeError, ErrorFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeLoadContent, LoadContentFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypePasteAck, PasteAckFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeDetectExtractionsResult, DetectExtractionsResultFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeExportContent, ExportContentFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeTextMarks, TextMarksFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeTextReplaceAck, TextReplaceAckFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeInkPageContent, InkPageContentFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeInkStrokeAdded, InkStrokeAddedFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeInkStrokeRemoved, InkStrokeRemovedFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeInkLive, InkLiveFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeInkLivePage, InkLivePageFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeInkLogRestarted, InkLogRestartedFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeInkOpenOnTabletResult, InkOpenOnTabletResultFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeInkTranscriptDocumentResult, InkTranscriptDocumentResultFrame{})
-	r.addFrame(ChannelDocument, Outbound, TypeInkDescribeResult, InkDescribeResultFrame{})
 }
 
 func (r *Registry) registerWorkspaceFrames() {
@@ -149,6 +95,7 @@ func (r *Registry) registerWorkspaceFrames() {
 	r.addFrame(ChannelWorkspace, Inbound, TypeDraftPaste, DraftPasteFrame{})
 
 	r.addFrame(ChannelWorkspace, Outbound, TypePong, PongFrame{})
+	r.addFrame(ChannelWorkspace, Outbound, TypeError, ErrorFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeCommandResult, CommandResultFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeMentionResult, MentionResultFrame{})
 	r.addFrame(ChannelWorkspace, Outbound, TypeMentionResolved, MentionResolvedFrame{})
@@ -162,16 +109,6 @@ func (r *Registry) registerWorkspaceFrames() {
 }
 
 func (r *Registry) registerEndpoints() {
-	r.addEndpoint(EndpointEntry{
-		Method: "GET", Path: "/api/document/load",
-		Request: reflect.TypeOf(DocumentLoadRequest{}), Response: reflect.TypeOf(DocumentContent{}),
-		ResponseKind: ResponseJSON,
-	})
-	r.addEndpoint(EndpointEntry{
-		Method: "POST", Path: "/api/document/save",
-		Request: reflect.TypeOf(DocumentSaveRequest{}), Response: reflect.TypeOf(DocumentSaveResponse{}),
-		ResponseKind: ResponseJSON,
-	})
 	// The note/folder family is reached from HTMX dialogs as well as from typed
 	// callers, so each of these reads a urlencoded body too (requesthandlers'
 	// requestBody is the one door both encodings come through).

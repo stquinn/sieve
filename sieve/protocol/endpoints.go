@@ -1,39 +1,8 @@
 package protocol
 
-// The typed HTTP surface is small on purpose. An operation that participates in
-// an open editing session lives on the document wire, and one that acts on the
-// workspace's world lives as a command; what is left here is hypermedia, byte
-// serving, and the single document operation with no channel to carry it.
-
-// DocumentLoadRequest reads a channel-less pseudo-document's content.
-//
-// It is the read half of the pair DocumentSaveRequest closes, and serves PROMPT
-// PSEUDO-DOCUMENTS exclusively: a prompt never opens a document channel, so it
-// has no wire to load along either. A note always has one and always loads
-// through the wire's load frame — which is why this answers a prompt id only.
-type DocumentLoadRequest struct {
-	UUID string `json:"uuid" query:"uuid" doc:"the prompt pseudo-document id (prompt:{name}); a query parameter, not a body field"`
-}
-
-// DocumentSaveRequest writes a document's buffer to disk.
-//
-// It is the write half of the channel-less pair, and serves PROMPT
-// PSEUDO-DOCUMENTS exclusively: a prompt has no document channel, so it has no
-// wire to flush along. A note always has one and always saves through it.
-type DocumentSaveRequest struct {
-	UUID string `json:"uuid" query:"uuid" doc:"the prompt pseudo-document id (prompt:{name}); a query parameter, not a body field"`
-	Body string `json:"body" doc:"the whole buffer"`
-	Mode string `json:"mode,omitempty" doc:"records which mode saved it; empty leaves the recorded mode alone"`
-}
-
-// DocumentSaveResponse reports the version the save produced. Its one caller
-// saves a PROMPT, which the store writes as a plain file with no metadata, so
-// the answer is always 0: this endpoint has no versioned container to describe.
-// A prompt is no stored container and no frame tells its save: this answer is
-// how its one client learns the save landed.
-type DocumentSaveResponse struct {
-	Version int `json:"version" doc:"the saved document's new version number; 0 for a container that keeps no version history"`
-}
+// The typed HTTP surface is small on purpose: an operation on a container is a
+// bound call, and one on the workspace's world is a command; what is left here
+// is hypermedia and byte serving.
 
 // AssetDeleteRequest deletes one asset of a document, irreversibly: {uuid} is
 // the document and {key} the asset's key, path-escaped. An asset a block of the

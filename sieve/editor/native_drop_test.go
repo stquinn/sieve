@@ -224,7 +224,6 @@ func newDropEditor(t *testing.T, reg *block.Registry) (*EditorService, string) {
 
 	es := newTestEditor(t, reg, ds, fs, 0)
 	es.SetServices(svc)
-	es.SetLifecycleListener(&mockLifecycleListener{})
 	doc := newBuffer(t, ds)
 	doc.SetBody([]byte(""))
 	doc, _ = ds.Save(doc)
@@ -246,9 +245,9 @@ func writeDropped(t *testing.T, name, body string) string {
 	return "file://" + path
 }
 
-// The frame carries ONLY the index: the paths come from the native drop bucket
-// (Wails OnFileDrop), the one drop mechanism on every platform. The page's own
-// view of a drop is never consulted.
+// The paths of a drop come from the native drop bucket (Wails OnFileDrop), the
+// one drop mechanism on every platform. The page's own view of a drop is never
+// consulted.
 type fakeDropBucket struct{ paths []string }
 
 func (f *fakeDropBucket) TakeDrop(time.Duration) []string { return f.paths }
@@ -263,14 +262,18 @@ func dropPaths(uris ...string) []string {
 	return out
 }
 
-func TestHandleNativeDrop_OneBlockPerFileInDragOrder(t *testing.T) {
+// atFront is the anchor that places a paste at the top of the document.
+var atFront = block.Anchor{AtFront: true}
+
+func TestPaste_ADropIsOneBlockPerFileInDragOrder(t *testing.T) {
 	es, uuid := newDropEditor(t, newTestRegistry())
 	es.SetPendingDrops(&fakeDropBucket{paths: dropPaths(
 		writeDropped(t, "first.yml", "openapi: 3.0.0"),
 		writeDropped(t, "second.pdf", "%PDF-1.4 second"),
 	)})
 
-	res := es.HandleNativeDrop(uuid, nil, 0)
+	pasted := es.Paste(uuid, atFront, nil)
+	res := pasted.Result
 	if !res.IsBlock() {
 		t.Fatalf("a drop that created blocks must report the block outcome, got %q", res.Outcome)
 	}
@@ -284,6 +287,9 @@ func TestHandleNativeDrop_OneBlockPerFileInDragOrder(t *testing.T) {
 	if len(blocks) != 2 {
 		t.Fatalf("want one block per dropped file, got %d: %+v", len(blocks), blocks)
 	}
+	if len(pasted.Changes) != 2 {
+		t.Fatalf("want one change per dropped file, got %+v", pasted.Changes)
+	}
 	for i, want := range []string{"first.yml", "second.pdf"} {
 		if blocks[i].Kind != "reference" {
 			t.Errorf("block %d kind = %q, want reference", i, blocks[i].Kind)
@@ -291,20 +297,24 @@ func TestHandleNativeDrop_OneBlockPerFileInDragOrder(t *testing.T) {
 		if title := refTitle(blocks[i].Attrs); title != want {
 			t.Errorf("block %d title = %q, want %q (drag order)", i, title, want)
 		}
+		if c := pasted.Changes[i]; c.Kind != ChangeInserted || c.Block.ID != blocks[i].ID || c.Index != i {
+			t.Errorf("change %d = %+v, want block %d inserted at %d", i, c, i, i)
+		}
 	}
 }
 
-// A negative index APPENDS, the same normalisation every other create path makes,
-// so a drop below the last block does not land at the top of the document.
-func TestHandleNativeDrop_NegativeIndexAppends(t *testing.T) {
+// An anchor naming no block APPENDS, the same normalisation every other create
+// path makes, so a drop below the last block does not land at the top of the
+// document.
+func TestPaste_ADropWithNoAnchorAppends(t *testing.T) {
 	es, uuid := newDropEditor(t, newTestRegistry())
 	es.SetPendingDrops(&fakeDropBucket{paths: dropPaths(writeDropped(t, "first.yml", "openapi: 3.0.0"))})
-	if res := es.HandleNativeDrop(uuid, nil, 0); !res.IsBlock() {
+	if res := es.Paste(uuid, atFront, nil).Result; !res.IsBlock() {
 		t.Fatalf("setup drop failed: %q", res.Outcome)
 	}
 
 	es.SetPendingDrops(&fakeDropBucket{paths: dropPaths(writeDropped(t, "second.yml", "openapi: 3.1.0"))})
-	if res := es.HandleNativeDrop(uuid, nil, -1); !res.IsBlock() {
+	if res := es.Paste(uuid, block.Anchor{}, nil).Result; !res.IsBlock() {
 		t.Fatalf("append drop failed: %q", res.Outcome)
 	}
 
@@ -318,14 +328,14 @@ func TestHandleNativeDrop_NegativeIndexAppends(t *testing.T) {
 }
 
 // One unreadable file among several does not cost the others their drop.
-func TestHandleNativeDrop_SkipsUnreadableFiles(t *testing.T) {
+func TestPaste_ADropSkipsUnreadableFiles(t *testing.T) {
 	es, uuid := newDropEditor(t, newTestRegistry())
 	es.SetPendingDrops(&fakeDropBucket{paths: append(
 		[]string{filepath.Join(t.TempDir(), "gone.pdf")},
 		dropPaths(writeDropped(t, "here.yml", "openapi: 3.0.0"))...,
 	)})
 
-	if res := es.HandleNativeDrop(uuid, nil, 0); !res.IsBlock() {
+	if res := es.Paste(uuid, atFront, nil).Result; !res.IsBlock() {
 		t.Fatalf("the readable file must still land, got %q", res.Outcome)
 	}
 	blocks := es.shadowFor(uuid).SnapshotBlocks()
@@ -337,82 +347,54 @@ func TestHandleNativeDrop_SkipsUnreadableFiles(t *testing.T) {
 	}
 }
 
-// A drop the bucket cannot answer does NOTHING — the outcome that tells the
-// frontend to leave the caret's empty paragraph where it is.
-func TestHandleNativeDrop_NothingRedeemableIsNothing(t *testing.T) {
+// A drop of files none of which can be read does NOTHING — the outcome that
+// tells the frontend to leave the caret's empty paragraph where it is.
+func TestPaste_ADropOfNothingReadableIsNothing(t *testing.T) {
 	es, uuid := newDropEditor(t, newTestRegistry())
-
-	cases := map[string]PendingDropSource{
-		"an empty bucket":            &fakeDropBucket{},
-		"a vanished file":            &fakeDropBucket{paths: []string{filepath.Join(t.TempDir(), "gone.pdf")}},
-		"no bucket wired (test/dev)": nil,
-	}
-	for name, bucket := range cases {
-		t.Run(name, func(t *testing.T) {
-			es.SetPendingDrops(bucket)
-			if res := es.HandleNativeDrop(uuid, nil, 0); res.Outcome != block.OutcomeNothing {
-				t.Errorf("outcome = %q, want nothing", res.Outcome)
-			}
-		})
+	es.SetPendingDrops(&fakeDropBucket{paths: []string{filepath.Join(t.TempDir(), "gone.pdf")}})
+	if pasted := es.Paste(uuid, atFront, nil); pasted.Result.Outcome != block.OutcomeNothing || len(pasted.Changes) != 0 {
+		t.Errorf("pasted %+v, want nothing", pasted)
 	}
 	if got := len(es.shadowFor(uuid).SnapshotBlocks()); got != 0 {
-		t.Errorf("nothing redeemable must create no blocks, got %d", got)
+		t.Errorf("nothing readable must create no blocks, got %d", got)
 	}
 }
 
-// A drop for a document nobody has open is refused rather than panicking on a nil
-// shadow — a socket can outlive the editor that owned it.
-func TestHandleNativeDrop_UnopenedDocumentIsNothing(t *testing.T) {
+// A paste into a document nobody has open is refused rather than panicking on a
+// nil shadow.
+func TestPaste_ADropIntoAnUnopenedDocumentIsNothing(t *testing.T) {
 	es, _ := newDropEditor(t, newTestRegistry())
 	es.SetPendingDrops(&fakeDropBucket{paths: dropPaths(writeDropped(t, "a.yml", "x: 1"))})
-	if res := es.HandleNativeDrop("no-such-uuid", nil, 0); res.Outcome != block.OutcomeNothing {
+	if res := es.Paste("no-such-uuid", atFront, nil).Result; res.Outcome != block.OutcomeNothing {
 		t.Errorf("outcome = %q, want nothing", res.Outcome)
 	}
 }
 
-// The page hint: consulted ONLY on a bucket miss — VSCode-style sources never
-// offer a file URI at any layer, so the bare path the page read is the only
-// address there is. Stat validates; loose text ingests nothing.
-func TestHandleNativeDrop_BucketMissUsesThePageHint(t *testing.T) {
+// Go picks what a paste pastes: a drop that has just landed wins over the
+// views the page sent, and with no drop waiting the views are pasted.
+func TestPaste_ADropWinsOverTheViews(t *testing.T) {
 	es, uuid := newDropEditor(t, newTestRegistry())
-	es.SetPendingDrops(&fakeDropBucket{})
-	path := strings.TrimPrefix(writeDropped(t, "handler.go", "package x\n"), "file://")
+	dropped := strings.TrimPrefix(writeDropped(t, "from-bucket.txt", "bucket\n"), "file://")
+	views := []block.ContentEntry{{MIMEType: "text/plain", Content: "```python\nprint('hello')\n```"}}
 
-	res := es.HandleNativeDrop(uuid, []block.ContentEntry{
-		{MIMEType: "text/plain", Content: path + "\n"},
-	}, 0)
-	if res.Outcome != block.OutcomeBlock {
-		t.Fatalf("outcome = %q, want block", res.Outcome)
-	}
-}
-
-func TestHandleNativeDrop_BucketWinsOverTheHint(t *testing.T) {
-	es, uuid := newDropEditor(t, newTestRegistry())
-	real := strings.TrimPrefix(writeDropped(t, "from-bucket.txt", "bucket\n"), "file://")
-	decoy := strings.TrimPrefix(writeDropped(t, "from-hint.txt", "hint\n"), "file://")
-	es.SetPendingDrops(&fakeDropBucket{paths: []string{real}})
-
-	if res := es.HandleNativeDrop(uuid, []block.ContentEntry{
-		{MIMEType: "text/plain", Content: decoy + "\n"},
-	}, 0); !res.IsBlock() {
+	es.SetPendingDrops(&fakeDropBucket{paths: []string{dropped}})
+	if res := es.Paste(uuid, atFront, views).Result; !res.IsBlock() {
 		t.Fatalf("want block, got %q", res.Outcome)
 	}
 	blocks := es.shadowFor(uuid).SnapshotBlocks()
-	if len(blocks) != 1 {
-		t.Fatalf("want ONE block (the bucket's), got %d", len(blocks))
+	if len(blocks) != 1 || refTitle(blocks[0].Attrs) != "from-bucket.txt" {
+		t.Fatalf("want ONE block, the bucket's, got %+v", blocks)
 	}
-	if title := refTitle(blocks[0].Attrs); title != "from-bucket.txt" {
-		t.Errorf("title = %q, want from-bucket.txt (bucket first)", title)
-	}
-}
 
-func TestHandleNativeDrop_LooseHintTextIngestsNothing(t *testing.T) {
-	es, uuid := newDropEditor(t, newTestRegistry())
 	es.SetPendingDrops(&fakeDropBucket{})
-	res := es.HandleNativeDrop(uuid, []block.ContentEntry{
-		{MIMEType: "text/plain", Content: "/no/such/file at all\nplain prose\n"},
-	}, 0)
-	if res.Outcome != block.OutcomeNothing {
-		t.Fatalf("outcome = %q, want nothing", res.Outcome)
+	es.Paste(uuid, block.Anchor{}, views)
+	refs := 0
+	for _, b := range es.shadowFor(uuid).SnapshotBlocks() {
+		if b.Kind == "reference" {
+			refs++
+		}
+	}
+	if refs != 1 {
+		t.Errorf("with no drop waiting a paste of views made %d references, want the one dropped", refs)
 	}
 }

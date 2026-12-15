@@ -5,8 +5,8 @@
 // Three properties hold across every verb here:
 //
 //   NO LOCAL WRITE — not one method touches the model. Go leads, the model follows,
-//     and a verb's effect reaches the lens as the echo Go sent, indistinguishable
-//     from another lens's edit, an AI job or the watcher.
+//     and a verb's effect reaches the lens as the change Go returned, folded by
+//     the host, indistinguishable from another lens's edit or an AI job.
 //   NO CORRELATION OUT — the verbs are void. A lens is later told that A change
 //     happened; it never learns which change was its own.
 //   POSITION FROM ORDER — anchoring is by block id, all the way to Go, which
@@ -17,10 +17,17 @@
 import { ContractViolation } from '../contract/sieve-block.js'
 import { WholeContentAdapter } from './whole-content-adapter.js'
 
-// Go's PasteResult outcomes, as the wire spells them.
+// Go's PasteResult outcomes.
 const OUTCOME_BLOCK = 'block'
 const OUTCOME_CONTENT = 'content'
 const OUTCOME_NONE = 'none'
+
+// The paste kinds a PastePayload names (contract/container-provider.js);
+// native-drop is carried as smart is.
+const PASTE_SMART = 'smart'
+const PASTE_PLACE = 'place'
+const PASTE_SLICE = 'slice'
+const PASTE_NATIVE_CLIPBOARD = 'native-clipboard'
 
 // Go's text-replace outcome for a write that could not be run. Applied and
 // stale are both silent here — the first shows up as the block changing, the
@@ -83,8 +90,8 @@ export class BlockProviderAdapter extends WholeContentAdapter {
 
   /**
    * Asks for a block to leave the container. Void like its siblings: the block
-   * leaves this lens's view when Go's `remove-block` echo reaches the fold, which
-   * is when it leaves every other lens watching the same container.
+   * leaves this lens's view when Go's removal reaches the fold, which is when it
+   * leaves every other lens watching the same container.
    * @param {string} blockId
    */
   requestRemoveBlock(blockId) {
@@ -182,34 +189,55 @@ export class BlockProviderAdapter extends WholeContentAdapter {
 
   /**
    * Asks Go what to make of a clipboard, a drop, or a gesture the page could not
-   * read at all. ONE query; `payload.kind` says which of the four it is. Resolves
-   * the facade's decision:
+   * read at all. `payload.kind` says which it is, and which call carries it:
    *
-   *   block   — Go created one; it arrives as a render-back, nothing to do here.
+   *   smart            the entries, to the bound Paste.
+   *   native-drop      a drop that landed: the entries to the bound Paste, which
+   *                    takes the dropped files from the native drop bucket first.
+   *   native-clipboard nothing to the bound Paste, which reads the OS clipboard:
+   *                    the page was handed an empty DataTransfer.
+   *   place            the entries to the bound Place, never a smart paste.
+   *   slice            the slice to the bound PasteSlice; it names no block.
+   *
+   * Resolves the facade's decision:
+   *
+   *   block   — Go created one; it is in the model before this resolves.
    *   content — Go composed a fragment for the caret; the caller inserts it.
    *   none    — not a Sieve concern; the caller replays the clipboard natively.
    *
-   * A timeout, a declined paste and a channel-less container all resolve `none`,
-   * which is the correct instruction rather than a swallowed failure: the
-   * caller's local replay is still the right move.
+   * A failed or declined paste resolves `none`, which is the correct instruction
+   * rather than a swallowed failure: the caller's local replay is still the
+   * right move.
    * @param {import('../contract/container-provider.js').PastePayload} payload
    * @param {string|null} afterBlockId
    * @returns {Promise<import('../contract/container-provider.js').PasteDecision>}
    */
   paste(payload, afterBlockId) {
-    const p = /** @type {any} */ (payload) || {}
-    return this._documents
-      .paste(this.getUuid(), {
-        kind: p.kind || 'smart',
-        entries: p.entries || [],
-        slice: p.slice || [],
-        anchor: this.#anchorOf(afterBlockId),
-      })
+    return this.#pasted(/** @type {any} */ (payload) || {}, this.#anchorOf(afterBlockId))
       .then((result) => this.#decisionOf(result))
       .catch((e) => {
         console.warn('[block-provider] paste did not answer, replaying locally', e)
         return { outcome: OUTCOME_NONE }
       })
+  }
+
+  /**
+   * The call a paste payload's kind is carried by, answering Go's PasteResult.
+   * @param {Record<string, any>} p @param {import('./document-service.js').BlockAnchor} anchor
+   * @returns {Promise<Record<string, any>>}
+   */
+  #pasted(p, anchor) {
+    const uuid = this.getUuid()
+    switch (p.kind || PASTE_SMART) {
+      case PASTE_SLICE:
+        return this._documents.pasteSlice(uuid, anchor, p.slice || []).then(() => ({ outcome: OUTCOME_BLOCK }))
+      case PASTE_PLACE:
+        return this._documents.place(uuid, anchor, p.entries || [])
+      case PASTE_NATIVE_CLIPBOARD:
+        return this._documents.paste(uuid, anchor, [])
+      default:
+        return this._documents.paste(uuid, anchor, p.entries || [])
+    }
   }
 
   /**
@@ -243,7 +271,7 @@ export class BlockProviderAdapter extends WholeContentAdapter {
   }
 
   /**
-   * The facade's anchor argument in the shape the wire states it. It is a
+   * The facade's anchor argument in the shape Go reads it. It is a
    * translation and NOT a lookup — an id this client has not seen yet still
    * travels, because Go is the one that resolves it.
    *
@@ -262,9 +290,9 @@ export class BlockProviderAdapter extends WholeContentAdapter {
   }
 
   /**
-   * Go's PasteResult as the facade's decision. `html` is the wire's name for the
+   * Go's PasteResult as the facade's decision. `html` is Go's name for the
    * composed fragment and `content` is the facade's; the rest of the union is
-   * transport bookkeeping a lens has no use for.
+   * bookkeeping a lens has no use for.
    * @param {Record<string, any>} result
    * @returns {import('../contract/container-provider.js').PasteDecision}
    */
@@ -286,14 +314,12 @@ export class BlockProviderAdapter extends WholeContentAdapter {
   }
 
   /**
-   * Consumes a verb's wire ack. The facade has no onAck — effects ARE the ack — so
-   * the outcome is logged and discarded rather than escaping as an unhandled
+   * Consumes a verb's call. The facade has no onAck — effects ARE the ack — so a
+   * failure is logged and discarded rather than escaping as an unhandled
    * rejection.
-   * @param {Promise<{ok: boolean, error?: string}>} ack @param {string} verb
+   * @param {Promise<void>} call @param {string} verb
    */
-  #settle(ack, verb) {
-    Promise.resolve(ack).then(
-      (result) => { if (result && result.ok === false) console.warn('[block-provider] ' + verb + ' declined', result.error) },
-      (e) => console.warn('[block-provider] ' + verb + ' failed', e))
+  #settle(call, verb) {
+    Promise.resolve(call).catch((e) => console.warn('[block-provider] ' + verb + ' failed', e))
   }
 }

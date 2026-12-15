@@ -5,6 +5,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { ContainerModel } from '../src/static/container/container-model.js'
 import { ProviderAdapter } from '../src/static/container/provider-adapter.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
+import { change } from './helpers/service-rig.js'
 
 /** @returns {ContainerModel} */
 function seeded() {
@@ -54,11 +55,11 @@ describe('ProviderAdapter', () => {
     provider.subscribe(listener)
     expect(seen).toEqual([{ blockIds: ['p1', 'c1'], orderChanged: true, replaced: [] }])
 
-    model.applyFrame({ type: 'block-attrs-updated', id: 'p1', attrs: { content: 'bye' } })
+    model.applyChange(change.updated('p1', 'prose', { content: 'bye' }))
     expect(seen).toHaveLength(2)
 
     provider.unsubscribe(listener)
-    model.applyFrame({ type: 'block-attrs-updated', id: 'p1', attrs: { content: 'again' } })
+    model.applyChange(change.updated('p1', 'prose', { content: 'again' }))
     expect(seen).toHaveLength(2)
   })
 
@@ -68,7 +69,7 @@ describe('ProviderAdapter', () => {
     // prototype member exposes the model a lens could fold or mutate directly.
     expect(Object.keys(provider)).toEqual([])
     expect([...Object.getOwnPropertyNames(Object.getPrototypeOf(provider))].sort()).toEqual([
-      '_startFeed', 'canTranscribe', 'constructor', 'getAbilities', 'getBlock', 'getKind', 'getMeta', 'getName', 'getOrder', 'getUuid', 'subscribe', 'subscribeFeed',
+      '_feed', '_startFeed', 'canTranscribe', 'constructor', 'getAbilities', 'getBlock', 'getKind', 'getMeta', 'getName', 'getOrder', 'getUuid', 'subscribe', 'subscribeFeed',
       'unsubscribe', 'unsubscribeFeed',
     ])
   })

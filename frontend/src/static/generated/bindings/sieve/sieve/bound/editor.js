@@ -13,7 +13,13 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as block$0 from "../block/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as domain$0 from "../domain/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as editor$0 from "../editor/models.js";
 
 /**
  * ActiveContainer is the uuid of the container the session's active tab
@@ -25,6 +31,32 @@ export function ActiveContainer() {
 }
 
 /**
+ * AppendExchange asks question in chat uuid and returns the exchange
+ * inserted.
+ * @param {string} uuid
+ * @param {domain$0.SieveBlock[]} question
+ * @returns {$CancellablePromise<editor$0.Changes>}
+ */
+export function AppendExchange(uuid, question) {
+    return $Call.ByID(2619331921, uuid, question).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
+}
+
+/**
+ * ApplyOp applies one granular block op to the open container uuid and
+ * returns the changes it made, to fold into the page's model.
+ * @param {string} uuid
+ * @param {block$0.BlockOp} op
+ * @returns {$CancellablePromise<editor$0.Changes>}
+ */
+export function ApplyOp(uuid, op) {
+    return $Call.ByID(1730770703, uuid, op).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
+}
+
+/**
  * CloseTabs closes the tab of each id in ids and returns the tab active
  * afterwards. A document whose tab closes is filed as closing files it, and
  * closing the last tab leaves a new buffer open in its place.
@@ -33,7 +65,7 @@ export function ActiveContainer() {
  */
 export function CloseTabs(ids) {
     return $Call.ByID(1637015228, ids).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType0($result);
+        return $$createType3($result);
     }));
 }
 
@@ -46,6 +78,98 @@ export function CloseTabs(ids) {
  */
 export function Delete(uuid) {
     return $Call.ByID(2539771727, uuid);
+}
+
+/**
+ * DetectExtractions is the offers for entries of a block of sourceKind in
+ * container uuid.
+ * @param {string} uuid
+ * @param {string} sourceKind
+ * @param {block$0.ContentEntry[]} entries
+ * @returns {$CancellablePromise<block$0.SupportedActions[]>}
+ */
+export function DetectExtractions(uuid, sourceKind, entries) {
+    return $Call.ByID(2043459511, uuid, sourceKind, entries).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType5($result);
+    }));
+}
+
+/**
+ * EnterMarkdown shows document uuid as markdown and returns its body.
+ * @param {string} uuid
+ * @returns {$CancellablePromise<string>}
+ */
+export function EnterMarkdown(uuid) {
+    return $Call.ByID(2338598103, uuid);
+}
+
+/**
+ * EnterWysiwyg shows document uuid as blocks and returns it as Load does.
+ * @param {string} uuid
+ * @returns {$CancellablePromise<editor$0.Content>}
+ */
+export function EnterWysiwyg(uuid) {
+    return $Call.ByID(1656890915, uuid).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType6($result);
+    }));
+}
+
+/**
+ * ExportAs renders document uuid in format ("" is markdown), its
+ * ai-blocks left out.
+ * @param {string} uuid
+ * @param {string} format
+ * @returns {$CancellablePromise<string>}
+ */
+export function ExportAs(uuid, format) {
+    return $Call.ByID(1700871182, uuid, format);
+}
+
+/**
+ * Extract applies a recognised action of kind to entries, beside or in
+ * place of block sourceID, and returns the changes it made.
+ * @param {string} uuid
+ * @param {string} kind
+ * @param {block$0.ContentEntry[]} entries
+ * @param {block$0.Action} action
+ * @param {string} sourceID
+ * @returns {$CancellablePromise<editor$0.Changes>}
+ */
+export function Extract(uuid, kind, entries, action, sourceID) {
+    return $Call.ByID(2985419205, uuid, kind, entries, action, sourceID).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
+}
+
+/**
+ * Flush writes container uuid now if a write is owed it.
+ * @param {string} uuid
+ * @returns {$CancellablePromise<void>}
+ */
+export function Flush(uuid) {
+    return $Call.ByID(1053369514, uuid);
+}
+
+/**
+ * Focus records that the person is dwelling on container uuid.
+ * @param {string} uuid
+ * @returns {$CancellablePromise<void>}
+ */
+export function Focus(uuid) {
+    return $Call.ByID(1531907564, uuid);
+}
+
+/**
+ * Load is container uuid as the page shows it: the container, the mode it
+ * is shown in, its body or blocks, its tab and what can be switched on for
+ * it. A container its tab does not hold open is refused (editor.ErrNotHeld).
+ * @param {string} uuid
+ * @returns {$CancellablePromise<editor$0.Content>}
+ */
+export function Load(uuid) {
+    return $Call.ByID(2468245032, uuid).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType6($result);
+    }));
 }
 
 /**
@@ -81,6 +205,17 @@ export function NewContainer(kind) {
 }
 
 /**
+ * NewDocumentFromTranscript makes a document of the transcript of page
+ * pageID of notebook uuid and returns its uuid.
+ * @param {string} uuid
+ * @param {string} pageID
+ * @returns {$CancellablePromise<string>}
+ */
+export function NewDocumentFromTranscript(uuid, pageID) {
+    return $Call.ByID(2552354741, uuid, pageID);
+}
+
+/**
  * OpenTab opens a tab of id, a container's uuid or a prompt's id, or takes
  * the tab already open of it, makes it the active tab and returns it. An id
  * that names nothing is refused, opening nothing.
@@ -89,7 +224,49 @@ export function NewContainer(kind) {
  */
 export function OpenTab(id) {
     return $Call.ByID(3226586323, id).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType3($result);
+    }));
+}
+
+/**
+ * Paste pastes where anchor names: a drop that has just landed, else the
+ * OS clipboard when views is empty, else views. It returns what the paste
+ * did and the blocks it made.
+ * @param {string} uuid
+ * @param {block$0.Anchor} anchor
+ * @param {block$0.ContentEntry[]} views
+ * @returns {$CancellablePromise<editor$0.Pasted>}
+ */
+export function Paste(uuid, anchor, views) {
+    return $Call.ByID(3215548807, uuid, anchor, views).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType7($result);
+    }));
+}
+
+/**
+ * PasteSlice pastes a copied multi-block selection where anchor names and
+ * returns the blocks it made.
+ * @param {string} uuid
+ * @param {block$0.Anchor} anchor
+ * @param {block$0.ContentEntry[][]} slice
+ * @returns {$CancellablePromise<editor$0.Changes>}
+ */
+export function PasteSlice(uuid, anchor, slice) {
+    return $Call.ByID(2536164663, uuid, anchor, slice).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType0($result);
+    }));
+}
+
+/**
+ * Place places views the page chose where anchor names, as no smart paste.
+ * @param {string} uuid
+ * @param {block$0.Anchor} anchor
+ * @param {block$0.ContentEntry[]} views
+ * @returns {$CancellablePromise<editor$0.Pasted>}
+ */
+export function Place(uuid, anchor, views) {
+    return $Call.ByID(23258655, uuid, anchor, views).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType7($result);
     }));
 }
 
@@ -106,6 +283,71 @@ export function Rename(uuid, name) {
 }
 
 /**
+ * ReplaceText applies one text edit and returns the block it corrected. An
+ * anchor the block no longer holds is an *editor.StaleText.
+ * @param {string} uuid
+ * @param {domain$0.TextEdit} edit
+ * @returns {$CancellablePromise<editor$0.Change>}
+ */
+export function ReplaceText(uuid, edit) {
+    return $Call.ByID(3051853307, uuid, edit).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType1($result);
+    }));
+}
+
+/**
+ * ReplaceTextBatch applies edits to block blockID at once and returns the
+ * block corrected. An anchor the block no longer holds is an
+ * *editor.StaleText.
+ * @param {string} uuid
+ * @param {string} blockID
+ * @param {domain$0.TextEdit[]} edits
+ * @returns {$CancellablePromise<editor$0.Change>}
+ */
+export function ReplaceTextBatch(uuid, blockID, edits) {
+    return $Call.ByID(1391190157, uuid, blockID, edits).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType1($result);
+    }));
+}
+
+/**
+ * RetryBlockJob runs the job of block id in container uuid again; its
+ * progress arrives as editor:block-changed events.
+ * @param {string} uuid
+ * @param {string} id
+ * @returns {$CancellablePromise<void>}
+ */
+export function RetryBlockJob(uuid, id) {
+    return $Call.ByID(475670562, uuid, id);
+}
+
+/**
+ * SetFeature switches feature for container uuid alone, with parameters,
+ * and returns the changes an imperative among them made.
+ * @param {string} uuid
+ * @param {string} feature
+ * @param {boolean} enabled
+ * @param {{ [_ in string]?: any }} parameters
+ * @returns {$CancellablePromise<editor$0.Changes>}
+ */
+export function SetFeature(uuid, feature, enabled, parameters) {
+    return $Call.ByID(3860664410, uuid, feature, enabled, parameters).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
+}
+
+/**
+ * SetPresenting records whether container uuid's tab is in Presentation
+ * Mode.
+ * @param {string} uuid
+ * @param {boolean} presenting
+ * @returns {$CancellablePromise<void>}
+ */
+export function SetPresenting(uuid, presenting) {
+    return $Call.ByID(3890801513, uuid, presenting);
+}
+
+/**
  * SetUserIntent declares intent, "keep" or "trash", for container uuid; ""
  * clears it. Only a document carries an intent: any other container is
  * refused, writing nothing. It returns the container as stored afterwards.
@@ -117,5 +359,28 @@ export function SetUserIntent(uuid, intent) {
     return $Call.ByID(2275935285, uuid, intent);
 }
 
+/**
+ * UpdateMarkdown stores markdown as the whole content of document uuid
+ * shown as markdown.
+ * @param {string} uuid
+ * @param {string} markdown
+ * @returns {$CancellablePromise<void>}
+ */
+export function UpdateMarkdown(uuid, markdown) {
+    return $Call.ByID(2986059852, uuid, markdown);
+}
+
 // Private type creation functions
-const $$createType0 = domain$0.Tab.createFrom;
+var $$createType0 = /** @type {(...args: any[]) => any} */(function $$initCreateType0(...args) {
+    if ($$createType0 === $$initCreateType0) {
+        $$createType0 = $$createType2;
+    }
+    return $$createType0(...args);
+});
+const $$createType1 = editor$0.Change.createFrom;
+const $$createType2 = $Create.Array($$createType1);
+const $$createType3 = domain$0.Tab.createFrom;
+const $$createType4 = block$0.SupportedActions.createFrom;
+const $$createType5 = $Create.Array($$createType4);
+const $$createType6 = editor$0.Content.createFrom;
+const $$createType7 = editor$0.Pasted.createFrom;

@@ -167,8 +167,8 @@ func (g *Generator) typeDoc(t reflect.Type) string {
 }
 
 // messageName is a frame's identifier inside the specs. It is channel-qualified
-// because ping and pong ride BOTH wires: one message per (channel, type word) is
-// what keeps a document ping from claiming to be a workspace one.
+// because one type word may ride more than one wire: one message per (channel,
+// type word) is what keeps one wire's ping from claiming to be another's.
 func (g *Generator) messageName(f protocol.FrameEntry) string {
 	parts := strings.Split(f.Type, "-")
 	name := string(f.Channel)
@@ -184,10 +184,10 @@ func (g *Generator) messageName(f protocol.FrameEntry) string {
 // correlationField is the payload key a reply is matched on, or "" when the
 // frame is uncorrelated. Every payload has already resolved by the time an
 // emitter runs, so a failure here cannot happen and an uncorrelated answer is
-// the honest one. The two wires use different words — the document wire
-// mints an opId per request, the workspace wire a correlationId per command —
-// and the field's PRESENCE is the whole test, because a frame that carries one
-// is exactly a frame that takes part in request/reply.
+// the honest one. A wire uses one of two words — an opId minted per request, or
+// a correlationId per command — and the field's PRESENCE is the whole test,
+// because a frame that carries one is exactly a frame that takes part in
+// request/reply.
 func (g *Generator) correlationField(f protocol.FrameEntry) string {
 	fields, err := g.schemas.Fields(f.Payload)
 	if err != nil {

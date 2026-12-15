@@ -82,6 +82,10 @@ type session interface {
 	// and false when the session keeps none.
 	version(es *EditorService) (int, bool)
 
+	// container is the session's container, uuid, as stored now; nil with no
+	// error for a node, which is no container.
+	container(es *EditorService, uuid string) (domain.Container, error)
+
 	// meta is the session's container's .meta (domain.Container.Meta), as a
 	// copy; nil for a node, which is no container, and for a container that no
 	// longer loads.
@@ -163,6 +167,10 @@ func (d documentSession) version(es *EditorService) (int, bool) {
 		return doc.Version(), true
 	}
 	return 0, false
+}
+
+func (d documentSession) container(es *EditorService, uuid string) (domain.Container, error) {
+	return es.stored(uuid)
 }
 
 func (d documentSession) meta(es *EditorService) map[string]string {
@@ -280,6 +288,10 @@ func (c chatSession) name(es *EditorService) string {
 		return chat.Name()
 	}
 	return ""
+}
+
+func (c chatSession) container(es *EditorService, uuid string) (domain.Container, error) {
+	return es.stored(uuid)
 }
 
 func (c chatSession) meta(es *EditorService) map[string]string {
@@ -402,6 +414,10 @@ func (n notebookSession) name(*EditorService) string { return n.shadow.Name() }
 
 func (n notebookSession) version(*EditorService) (int, bool) { return n.shadow.Version(), true }
 
+func (n notebookSession) container(es *EditorService, uuid string) (domain.Container, error) {
+	return es.stored(uuid)
+}
+
 func (n notebookSession) meta(*EditorService) map[string]string { return n.shadow.Meta() }
 
 // close stores what a job wrote to the pages and is not yet stored.
@@ -413,11 +429,11 @@ func (n notebookSession) close(es *EditorService, reason string) {
 // which runs apart from the removal and finds no notebook after it.
 func (n notebookSession) remove(remove func() error) error { return remove() }
 
-// reload loads the notebook through its service, has the shadow adopt it, and
-// tells each change of a page Adopt returns, in its order, to the client through
-// the lifecycle events a document's blocks take; the notebook's own .meta is
-// told by its service as it writes it. Reloads of one session run one
-// at a time, each loading after the last one told its changes.
+// reload loads the notebook through its service and has the shadow adopt it,
+// queueing each page Adopt says changed for inspection. The page is told
+// nothing here: the service that wrote the notebook announces it
+// (container-updated, content), and the page reads it again. Reloads of one
+// session run one at a time.
 func (n notebookSession) reload(es *EditorService) error {
 	n.reloading.Lock()
 	defer n.reloading.Unlock()
@@ -434,13 +450,9 @@ func (n notebookSession) reload(es *EditorService) error {
 	for _, change := range changes {
 		switch change.Kind {
 		case block.NotebookPageRemoved:
-			es.notifyBlockRemoved(uuid, change.PageID)
-		case block.NotebookPageCreated:
-			es.notifyBlockCreated(uuid, change.Page, change.Index)
-		case block.NotebookPagesReordered:
-			es.notifyOrderChanged(uuid, change.Order)
-		case block.NotebookPageUpdated:
-			es.notifyBlockUpdated(uuid, change.Page)
+			es.inspect(uuid, change.PageID)
+		case block.NotebookPageCreated, block.NotebookPageUpdated:
+			es.inspect(uuid, change.Page.ID)
 		}
 	}
 	return nil
@@ -520,14 +532,17 @@ func (n *nodeSession) name(*EditorService) string { return "" }
 
 func (n *nodeSession) version(*EditorService) (int, bool) { return 0, false }
 
+func (n *nodeSession) container(*EditorService, string) (domain.Container, error) { return nil, nil }
+
 func (n *nodeSession) meta(*EditorService) map[string]string { return nil }
 
 func (n *nodeSession) close(*EditorService, string) {}
 
 func (n *nodeSession) remove(remove func() error) error { return remove() }
 
-// reload resolves the node again and pushes its block's attrs to the client as a
-// block attr update. A node that no longer resolves ends the session, whoever
+// reload resolves the node again and tells of its block as a change no page
+// call made (EditorService.tellJob): a node is no stored container, so nothing
+// else announces it. A node that no longer resolves ends the session, whoever
 // holds it, and the client's view of it.
 func (n *nodeSession) reload(es *EditorService) error {
 	n.mu.Lock()
@@ -547,6 +562,6 @@ func (n *nodeSession) reload(es *EditorService) error {
 	n.mu.Lock()
 	n.blk = blk
 	n.mu.Unlock()
-	es.pushBlockAttrs(uuid, blk)
+	es.tellJob(uuid, blk)
 	return nil
 }

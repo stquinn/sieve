@@ -8,7 +8,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } 
 import MarkdownIt from 'markdown-it'
 import { WebClipRenderer } from '../src/static/renderers/web-clip-renderer.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
-import { providerRig } from './helpers/service-rig.js'
+import { providerRig, settle } from './helpers/service-rig.js'
 
 /** @param {object} payload */
 function blk(payload) { return new SieveBlock('web-clip', payload) }
@@ -143,13 +143,12 @@ describe('WebClipRenderer (Phase 4 — bare-page DoD)', () => {
     expect([renderer.canRetry, !!dom.querySelector('.web-clip-block__retry')]).toEqual([drawn, drawn])
   })
 
-  it('retry button frames the FROZEN retry-block-job through a real ContainerTransport (semantic verb)', () => {
-    const { provider, sock } = providerRig({ blocks: [{ id: 'wc-g7b8', kind: 'web-clip' }] })
+  it('retry button runs the block\'s job again, through the real host data plane (semantic verb)', async () => {
+    const { provider, services } = providerRig({ blocks: [{ id: 'wc-g7b8', kind: 'web-clip' }] })
     const { dom } = mount({ id: 'wc-g7b8', source: 'example.com', mode: 'fetch', status: 'ERROR', error: 'boom' }, provider);
     /** @type {HTMLButtonElement} */ (dom.querySelector('.web-clip-block__retry')).click()
-    expect(sock.sentOfType('retry-block-job')).toEqual([
-      { type: 'retry-block-job', uuid: 'doc-1', id: 'wc-g7b8' },
-    ])
+    await settle()
+    expect(services.editor.RetryBlockJob.mock.calls).toEqual([['doc-1', 'wc-g7b8']])
   })
 
   it('SECURITY: a hostile error string with an <img onerror> payload renders inert as plain text', () => {

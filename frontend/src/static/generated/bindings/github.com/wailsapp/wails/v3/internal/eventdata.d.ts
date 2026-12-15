@@ -8,13 +8,22 @@ import type { Events } from "@wailsio/runtime";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import type * as main$0 from "../../../../../sieve/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import type * as editor$0 from "../../../../../sieve/sieve/editor/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import type * as notebook$0 from "../../../../../sieve/sieve/notebook/models.js";
 
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
             "app:closing": void;
             "app:files-dropped": main$0.FileDrop;
+            "editor:block-changed": editor$0.BlockChanged;
+            "editor:marks": editor$0.Marks;
             "menu:command": main$0.MenuCommand;
+            "notebook:ink": notebook$0.InkEvent;
         }
     }
 }

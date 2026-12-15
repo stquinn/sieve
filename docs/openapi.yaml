@@ -9,70 +9,6 @@ info:
     Routes serving hypermedia or bytes are deliberately absent: their contract is the
     template they render, and docs/API.md inventories them.
 paths:
-  /api/document/load:
-    get:
-      operationId: getApiDocumentLoad
-      summary: DocumentLoadRequest reads a channel-less pseudo-document's content.
-      description: |-
-        DocumentLoadRequest reads a channel-less pseudo-document's content.
-
-        It is the read half of the pair DocumentSaveRequest closes, and serves PROMPT
-        PSEUDO-DOCUMENTS exclusively: a prompt never opens a document channel, so it
-        has no wire to load along either. A note always has one and always loads
-        through the wire's load frame — which is why this answers a prompt id only.
-      parameters:
-        - name: uuid
-          in: query
-          required: true
-          description: the prompt pseudo-document id (prompt:{name}); a query parameter, not a body field
-          schema:
-            type: string
-      responses:
-        "200":
-          description: a typed body, described by the entry's Response type
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProtocolDocumentContent'
-  /api/document/save:
-    post:
-      operationId: postApiDocumentSave
-      summary: DocumentSaveRequest writes a document's buffer to disk.
-      description: |-
-        DocumentSaveRequest writes a document's buffer to disk.
-
-        It is the write half of the channel-less pair, and serves PROMPT
-        PSEUDO-DOCUMENTS exclusively: a prompt has no document channel, so it has no
-        wire to flush along. A note always has one and always saves through it.
-      parameters:
-        - name: uuid
-          in: query
-          required: true
-          description: the prompt pseudo-document id (prompt:{name}); a query parameter, not a body field
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                body:
-                  type: string
-                  description: the whole buffer
-                mode:
-                  type: string
-                  description: records which mode saved it; empty leaves the recorded mode alone
-              required:
-                - body
-      responses:
-        "200":
-          description: a typed body, described by the entry's Response type
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProtocolDocumentSaveResponse'
   /api/document/{uuid}/asset/{key}:
     delete:
       operationId: deleteApiDocumentUuidAssetKey
@@ -177,29 +113,6 @@ paths:
                 type: string
 components:
   schemas:
-    BlockFrontendBlock:
-      type: object
-      description: |-
-        FrontendBlock is the wire shape the WYSIWYG editor renders from (Stage D.2).
-        It is a flattened, presentation-oriented projection of a SieveBlock with ONE
-        uniform shape per kind: the payload always rides in Attrs (prose's body at
-        Attrs["content"], structured props by key). The frontend renders prose to native
-        nodes from Attrs["content"] and structured blocks through their renderer straight
-        from Attrs — no markdown and no ProseMirror JSON cross the wire.
-      properties:
-        id:
-          type: string
-        kind:
-          type: string
-        attrs:
-          type: object
-        aliases:
-          type: array
-          items:
-            type: string
-      required:
-        - id
-        - kind
     ProtocolAssetDeleteRequest:
       type: object
       description: |-
@@ -208,73 +121,6 @@ components:
         document still holds is refused with 409, judged against the blocks the editor
         holds now; deleting the block that holds it is the way to free it. A deleted
         asset is announced as an invalidate of the assets topic. The request has no body.
-    ProtocolDocumentContent:
-      type: object
-      description: |-
-        DocumentContent is a container as the editor mounts it: for a document the
-        buffer, the mode it was last in, and — in WYSIWYG — the block list it renders
-        from; for any other container its blocks and its name; for every container
-        stored, its .meta.
-      properties:
-        body:
-          type: string
-          description: raw markdown
-        mode:
-          type: string
-          description: wysiwyg | markdown — the mode this document was last in
-        uuid:
-          type: string
-          description: empty when nothing was found, which the client treats as an empty document
-        kind:
-          type: string
-          description: 'the container''s own noun: note | buffer | prompt | chat | digital-note, or for a node served as its one block that block''s kind; absent when nothing was found'
-        name:
-          type: string
-          description: what the container is called; absent when it has no name
-        scroll:
-          type: integer
-          description: the tab's saved scroll position, in its surface's own pixels; 0 is where the surface opens a container never seen (a document's top, a chat's newest message)
-        version:
-          type: integer
-          description: the version of the content served here; 0 when the container keeps no version history
-        presenting:
-          type: boolean
-          description: the tab was last left in Presentation Mode; absent when it was not
-        blocks:
-          type: array
-          description: 'WYSIWYG only: the block list, already through the shadow so ids are stable'
-          items:
-            $ref: '#/components/schemas/BlockFrontendBlock'
-        meta:
-          type: object
-          description: the container's whole .meta, the store's own keys (uuid, version, modified, type) included, as strings; absent when nothing stored was found
-          additionalProperties:
-            type: string
-        abilities:
-          type: object
-          description: 'what can be done with this container, by ability word: find | replace | spell-check | transcribe | describe; an absent word is false'
-          additionalProperties:
-            type: boolean
-      required:
-        - body
-        - mode
-        - uuid
-        - scroll
-        - version
-    ProtocolDocumentSaveResponse:
-      type: object
-      description: |-
-        DocumentSaveResponse reports the version the save produced. Its one caller
-        saves a PROMPT, which the store writes as a plain file with no metadata, so
-        the answer is always 0: this endpoint has no versioned container to describe.
-        A prompt is no stored container and no frame tells its save: this answer is
-        how its one client learns the save landed.
-      properties:
-        version:
-          type: integer
-          description: the saved document's new version number; 0 for a container that keeps no version history
-      required:
-        - version
     ProtocolFolderCreateRequest:
       type: object
       description: FolderCreateRequest makes a new folder.

@@ -17,7 +17,22 @@ export const AppClosing = "app:closing";
 export const AppFilesDropped = "app:files-dropped";
 
 /**
+ * Name of the custom event "editor:block-changed".
+ */
+export const EditorBlockChanged = "editor:block-changed";
+
+/**
+ * Name of the custom event "editor:marks".
+ */
+export const EditorMarks = "editor:marks";
+
+/**
  * Name of the custom event "menu:command".
  */
 export const MenuCommand = "menu:command";
+
+/**
+ * Name of the custom event "notebook:ink".
+ */
+export const NotebookInk = "notebook:ink";
 

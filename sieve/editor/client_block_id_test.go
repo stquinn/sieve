@@ -32,7 +32,7 @@ func TestCreateBlock_adoptsAClientMintedID(t *testing.T) {
 	es, uuid := openSeeded(t)
 	id := ident.New()
 
-	if err := es.HandleBlockOp(uuid, block.BlockOp{
+	if _, err := es.ApplyOp(uuid, block.BlockOp{
 		Type: "create-block", Kind: "prose", BlockID: id,
 		Attrs: map[string]interface{}{"content": "typed in the editor"}, Index: 0,
 	}); err != nil {
@@ -56,7 +56,7 @@ func TestCreateBlock_adoptsAClientMintedID(t *testing.T) {
 func TestCreateBlock_stillMintsWhenTheClientNamesNothing(t *testing.T) {
 	es, uuid := openSeeded(t)
 
-	if err := es.HandleBlockOp(uuid, block.BlockOp{
+	if _, err := es.ApplyOp(uuid, block.BlockOp{
 		Type: "create-block", Kind: "prose",
 		Attrs: map[string]interface{}{"content": "server-born"}, Index: 0,
 	}); err != nil {
@@ -72,7 +72,7 @@ func TestCreateBlock_refusesAMalformedClientID(t *testing.T) {
 	es, uuid := openSeeded(t)
 
 	for _, bad := range []string{"pr-1", "not-a-uuid", "0000", strings.Repeat("a", 36)} {
-		err := es.HandleBlockOp(uuid, block.BlockOp{
+		_, err := es.ApplyOp(uuid, block.BlockOp{
 			Type: "create-block", Kind: "prose", BlockID: bad,
 			Attrs: map[string]interface{}{"content": "x"}, Index: 0,
 		})
@@ -91,13 +91,13 @@ func TestCreateBlock_refusesAnIDTheDocumentAlreadyHolds(t *testing.T) {
 	es, uuid := openSeeded(t)
 	id := ident.New()
 
-	if err := es.HandleBlockOp(uuid, block.BlockOp{
+	if _, err := es.ApplyOp(uuid, block.BlockOp{
 		Type: "create-block", Kind: "prose", BlockID: id,
 		Attrs: map[string]interface{}{"content": "first"}, Index: 0,
 	}); err != nil {
 		t.Fatalf("first create: %v", err)
 	}
-	err := es.HandleBlockOp(uuid, block.BlockOp{
+	_, err := es.ApplyOp(uuid, block.BlockOp{
 		Type: "create-block", Kind: "prose", BlockID: id,
 		Attrs: map[string]interface{}{"content": "second"}, Index: 1,
 	})
@@ -125,7 +125,7 @@ func TestCreateBlock_aClientIDSurvivesTheSaveRoundTrip(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	id := ident.New()
-	if err := es.HandleBlockOp(uuid, block.BlockOp{
+	if _, err := es.ApplyOp(uuid, block.BlockOp{
 		Type: "create-block", Kind: "prose", BlockID: id,
 		Attrs: map[string]interface{}{"content": "round trip"}, Index: 0,
 	}); err != nil {
