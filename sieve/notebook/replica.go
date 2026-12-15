@@ -37,7 +37,7 @@ const (
 // its pages' logs up to it (PageLogs.Bring) in the same step. Call End after every session, and
 // begin before a session with another companion.
 type NoteReplicas struct {
-	notebooks  NotebookService
+	notebooks  *notebookService
 	staging    *NoteStaging
 	logs       *PageLogs
 	companion  string
@@ -58,9 +58,9 @@ type heldNote struct {
 
 var _ link.Replicas = (*NoteReplicas)(nil)
 
-// NewNoteReplicas holds the replicas of the companion of identity companion in notebooks, staging
+// newNoteReplicas holds the replicas of the companion of identity companion in notebooks, staging
 // their catch-ups in staging and keeping their pages' logs in logs.
-func NewNoteReplicas(notebooks NotebookService, staging *NoteStaging, logs *PageLogs, companion string) *NoteReplicas {
+func newNoteReplicas(notebooks *notebookService, staging *NoteStaging, logs *PageLogs, companion string) *NoteReplicas {
 	return &NoteReplicas{
 		notebooks: notebooks, staging: staging, logs: logs, companion: companion,
 		flushBytes: flushBytes, flushAfter: flushAfter, open: map[link.ID]*NoteReplica{},
@@ -385,7 +385,7 @@ func (rs *NoteReplicas) find() error {
 	if rs.held != nil {
 		return nil
 	}
-	found, err := rs.notebooks.Find(map[string]string{"note_companion": rs.companion})
+	found, err := rs.notebooks.find(map[string]string{"note_companion": rs.companion})
 	if err != nil {
 		return err
 	}
@@ -506,7 +506,7 @@ func (r *NoteReplica) Append(rec link.Record, body []byte) error {
 	}
 	r.apply(rec)
 	if r.notebook == nil {
-		nb, err := r.owner.notebooks.Create(r.logged().Born)
+		nb, err := r.owner.notebooks.create(r.logged().Born)
 		if err != nil {
 			r.fold, r.touched = NewHeaderFold(""), nil
 			return err
@@ -663,7 +663,7 @@ func (r *NoteReplica) rewind(seq uint32) error {
 		return err
 	}
 	var log []byte
-	if asset, err := r.owner.notebooks.LoadAsset(r.notebook, StrokesKey); err == nil {
+	if asset, err := r.owner.notebooks.loadAsset(r.notebook, StrokesKey); err == nil {
 		log = asset.Body()
 	}
 	r.fold = NewHeaderFold(uuid)
@@ -701,14 +701,14 @@ func (r *NoteReplica) cut(log []byte, read int) error {
 	if read == len(log) {
 		return nil
 	}
-	if _, err := svc.SaveAsset(r.notebook, r.asideKey(), log); err != nil {
+	if _, err := svc.saveAsset(r.notebook, r.asideKey(), log); err != nil {
 		return err
 	}
 	var err error
 	if read == 0 {
-		err = svc.DeleteAsset(r.notebook, StrokesKey)
+		err = svc.deleteAsset(r.notebook, StrokesKey)
 	} else {
-		_, err = svc.SaveAsset(r.notebook, StrokesKey, log[:read])
+		_, err = svc.saveAsset(r.notebook, StrokesKey, log[:read])
 	}
 	if err != nil {
 		return err
@@ -748,7 +748,7 @@ func (r *NoteReplica) load(uuid string) error {
 	}
 	r.notebook, r.fold = nb, NewHeaderFold(uuid)
 	var log []byte
-	if asset, err := svc.LoadAsset(nb, StrokesKey); err == nil {
+	if asset, err := svc.loadAsset(nb, StrokesKey); err == nil {
 		log = asset.Body()
 	}
 	synced := nb.NotebookMeta().SyncedSeq()
@@ -930,7 +930,7 @@ func (r *NoteReplica) log() []byte {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []byte
-	if asset, err := r.owner.notebooks.LoadAsset(r.notebook, StrokesKey); err == nil {
+	if asset, err := r.owner.notebooks.loadAsset(r.notebook, StrokesKey); err == nil {
 		out = append(out, asset.Body()...)
 	}
 	if r.state == stateCatchingUp {
@@ -980,9 +980,9 @@ func (r *NoteReplica) flush() error {
 // log sticks. r.mu is held.
 func (r *NoteReplica) writeLog(data []byte, replace bool) error {
 	svc := r.owner.notebooks
-	at, write, want := r.length, svc.AppendAsset, r.length+int64(len(data))
+	at, write, want := r.length, svc.appendAsset, r.length+int64(len(data))
 	if replace {
-		at, write, want = 0, svc.SaveAsset, int64(len(data))
+		at, write, want = 0, svc.saveAsset, int64(len(data))
 	}
 	asset, err := write(r.notebook, StrokesKey, data)
 	if err != nil {

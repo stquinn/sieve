@@ -15,6 +15,7 @@ import (
 	"sieve/sieve/ink/link"
 	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
+	"sieve/store"
 )
 
 // openAPIContract is the committed docs/openapi.yaml as a test reads it. The
@@ -418,8 +419,8 @@ func TestOpenAPI_InkPageExportAnswersWhatItPublishes(t *testing.T) {
 		}
 		jsonl = append(jsonl, line...)
 	}
-	c := newStoredNotebook(t, sp.Notebooks, nil)
-	if _, err := sp.Notebooks.SaveAsset(c, notebook.StrokesKey, jsonl); err != nil {
+	c := newStoredNotebook(t, sp.Store, sp.Notebooks, nil)
+	if _, err := (store.OwnedAssets{Store: sp.Store}).Save(c.Storable(), notebook.StrokesKey, jsonl); err != nil {
 		t.Fatal(err)
 	}
 

@@ -51,7 +51,7 @@ type replicaRig struct {
 	st *filestore.FileStore
 	// store is the store notebooks is over, which a restart replaces.
 	store     *filestore.FileStore
-	notebooks NotebookService
+	notebooks *notebookService
 	companion *link.ScriptedCompanion
 	replicas  *NoteReplicas
 	// staging outlives a restart, as the machine's temporary directory does.
@@ -70,7 +70,7 @@ func newReplicaRig(t *testing.T, records []link.Record) *replicaRig {
 func (rig *replicaRig) restart() {
 	rig.store = reopenStore(rig.t, rig.st)
 	rig.notebooks = notebooksOver(rig.t, rig.store)
-	rig.replicas = NewNoteReplicas(rig.notebooks, rig.staging, NewPageLogs(rig.notebooks), companionID)
+	rig.replicas = newNoteReplicas(rig.notebooks, rig.staging, newPageLogs(rig.notebooks), companionID)
 }
 
 // sync runs one catch-up session to its end, then ends the replicas' session.
@@ -110,7 +110,7 @@ func (rig *replicaRig) opens() []uint32 {
 // notebook is the one notebook holding noteID, or nil.
 func (rig *replicaRig) notebook() *domain.Notebook {
 	rig.t.Helper()
-	found, err := reopen(rig.t, rig.st).Find(map[string]string{"note_source_id": noteID.String()})
+	found, err := reopen(rig.t, rig.st).find(map[string]string{"note_source_id": noteID.String()})
 	if err != nil || len(found) > 1 {
 		rig.t.Fatalf("found %v, %v", found, err)
 	}
@@ -320,7 +320,7 @@ func TestReplica_ResumesFromWhatTheAssetHolds(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := rig.notebook()
-			if _, err := rig.notebooks.AppendAsset(c, StrokesKey, jsonlOf(t, records[3:5])); err != nil {
+			if _, err := rig.notebooks.appendAsset(c, StrokesKey, jsonlOf(t, records[3:5])); err != nil {
 				t.Fatal(err)
 			}
 			rig.companion.SetRecords(records)
@@ -787,10 +787,10 @@ func TestReplica_SavesAndADescriptionKeepEachOther(t *testing.T) {
 				uuid := rig.uuid()
 				var err error
 				if tc.direct {
-					_, err = rig.notebooks.Describe(uuid, kitchen, seq)
+					_, err = rig.notebooks.writeDescription(uuid, kitchen, seq)
 				} else {
 					_, err = rig.svc.writeNoteMeta(uuid, func() (*domain.Notebook, error) {
-						return rig.svc.Describe(uuid, kitchen, seq)
+						return rig.svc.writeDescription(uuid, kitchen, seq)
 					})
 				}
 				if err != nil {
@@ -839,7 +839,7 @@ func TestReplica_SavesAndDescriptionsAtOnceKeepEachOther(t *testing.T) {
 		defer wg.Done()
 		for seq := uint32(1); seq <= rounds; seq++ {
 			if _, err := rig.svc.writeNoteMeta(uuid, func() (*domain.Notebook, error) {
-				return rig.svc.Describe(uuid, kitchen, seq)
+				return rig.svc.writeDescription(uuid, kitchen, seq)
 			}); err != nil {
 				t.Error(err)
 			}

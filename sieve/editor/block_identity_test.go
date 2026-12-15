@@ -13,6 +13,7 @@ import (
 	"sieve/sieve/domain"
 	"sieve/sieve/notebook"
 	"sieve/sieve/services"
+	"sieve/store"
 )
 
 // Open mints handles for handle-less prose into the shadow's Doc, so the shadow
@@ -173,9 +174,9 @@ func TestOpen_MigratesTheChildrenOfEveryContainer(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name  string
-		store func(t *testing.T, ds *services.DocumentService, chats *services.ChatService, notebooks notebook.NotebookService) (uuid string, tops []string)
+		store func(t *testing.T, st store.Store, ds *services.DocumentService, chats *services.ChatService, notebooks *fakeNotebooks) (uuid string, tops []string)
 	}{
-		{"a document", func(t *testing.T, ds *services.DocumentService, _ *services.ChatService, _ notebook.NotebookService) (string, []string) {
+		{"a document", func(t *testing.T, _ store.Store, ds *services.DocumentService, _ *services.ChatService, _ *fakeNotebooks) (string, []string) {
 			body, err := block.NewDocumentCodec(block.GlobalRegistry()).Serialize([]domain.SieveBlock{
 				domain.NewSieveBlock(block.KindProse, topA, map[string]interface{}{"content": "top"}),
 				answering(topB, children(topA)),
@@ -190,7 +191,7 @@ func TestOpen_MigratesTheChildrenOfEveryContainer(t *testing.T) {
 			}
 			return doc.UUID(), []string{topA, topB}
 		}},
-		{"a chat", func(t *testing.T, _ *services.DocumentService, chats *services.ChatService, _ notebook.NotebookService) (string, []string) {
+		{"a chat", func(t *testing.T, _ store.Store, _ *services.DocumentService, chats *services.ChatService, _ *fakeNotebooks) (string, []string) {
 			c := newChat(t, chats)
 			c.SetExchanges([]domain.SieveBlock{answering(topA, nil), answering(topB, children(topA))})
 			if _, err := chats.Save(c); err != nil {
@@ -198,7 +199,7 @@ func TestOpen_MigratesTheChildrenOfEveryContainer(t *testing.T) {
 			}
 			return c.UUID(), []string{topA, topB}
 		}},
-		{"a notebook", func(t *testing.T, _ *services.DocumentService, _ *services.ChatService, notebooks notebook.NotebookService) (string, []string) {
+		{"a notebook", func(t *testing.T, _ store.Store, _ *services.DocumentService, _ *services.ChatService, notebooks *fakeNotebooks) (string, []string) {
 			uuid := storeIdeas(t, notebooks)
 			editNotebook(t, notebooks, uuid, func(_ map[string]string, _ []domain.SieveBlock) []domain.SieveBlock {
 				return []domain.SieveBlock{
@@ -217,7 +218,7 @@ func TestOpen_MigratesTheChildrenOfEveryContainer(t *testing.T) {
 			es := newTestEditorOver(st, ds, chats, notebooks, time.Hour)
 			notebooks.SetChangeListener(es)
 			t.Cleanup(es.CloseAll)
-			uuid, tops := tc.store(t, ds, chats, notebooks)
+			uuid, tops := tc.store(t, st, ds, chats, notebooks)
 
 			if err := es.Open(uuid); err != nil {
 				t.Fatalf("Open: %v", err)

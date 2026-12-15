@@ -79,6 +79,69 @@ func contentFile(t *testing.T, st *filestore.FileStore, uuid string) string {
 	return string(raw)
 }
 
+// Every write is told as it is: a create as its .meta, created; a write of its pages as its saved
+// state and its .meta, which holds their counts; a write of its facts alone, a description and a
+// rename as its .meta; a delete as deleted; a save or an update that changes nothing as nothing.
+func TestNotebookService_TellsEachWrite(t *testing.T) {
+	update := func(edit func(*domain.Notebook)) func(t *testing.T, notebooks *notebookService, uuid string) {
+		return func(t *testing.T, notebooks *notebookService, uuid string) {
+			t.Helper()
+			if _, err := notebooks.Update(uuid, edit); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		write func(t *testing.T, notebooks *notebookService, uuid string)
+		want  []string
+	}{
+		{"created", func(t *testing.T, notebooks *notebookService, _ string) {
+			createNotebook(t, notebooks, companionID, nil)
+		},
+			[]string{"meta created"}},
+		{"saved unchanged", func(t *testing.T, notebooks *notebookService, uuid string) {
+			nb, err := notebooks.Load(uuid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := notebooks.save(nb); err != nil {
+				t.Fatal(err)
+			}
+		}, nil},
+		{"described", func(t *testing.T, notebooks *notebookService, uuid string) {
+			if _, err := notebooks.writeDescription(uuid, domain.NoteMetadata{Title: "Kitchen"}, 3); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"meta"}},
+		{"a page synced in", update(func(nb *domain.Notebook) { nb.Rebuild([]domain.SieveBlock{notebookPage("fixed")}) }),
+			[]string{"state", "meta"}},
+		{"its facts alone", update(func(nb *domain.Notebook) { nb.SetSyncedSeq(5) }), []string{"meta"}},
+		{"updated unchanged", update(func(*domain.Notebook) {}), nil},
+		{"renamed", func(t *testing.T, notebooks *notebookService, uuid string) {
+			if _, err := notebooks.Rename(uuid, "Kitchen"); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"meta"}},
+		{"deleted", func(t *testing.T, notebooks *notebookService, uuid string) {
+			if err := notebooks.Delete(uuid); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"deleted " + string(domain.NotebookKind)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			notebooks, _ := newTestNotebooks(t)
+			uuid := createNotebook(t, notebooks, companionID, nil).UUID()
+			told := &toldEvents{}
+			notebooks.SetEvents(told)
+			tc.write(t, notebooks, uuid)
+			if !slices.Equal(told.lines, tc.want) {
+				t.Errorf("told %q, want %q", told.lines, tc.want)
+			}
+		})
+	}
+}
+
 // A notebook is born in domain.DigitalInk with no pages and its facts in its
 // .meta, its content file holding its empty list of pages alone; it is saved with
 // its pages and keeps no history; a
@@ -87,7 +150,7 @@ func contentFile(t *testing.T, st *filestore.FileStore, uuid string) string {
 func TestNotebookService_CreateSaveLoadDelete(t *testing.T) {
 	notebooks, st := newTestNotebooks(t)
 
-	nb, err := notebooks.Create(notebookFacts("Ideas", "companion-identity", nil))
+	nb, err := notebooks.create(notebookFacts("Ideas", "companion-identity", nil))
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -110,21 +173,21 @@ func TestNotebookService_CreateSaveLoadDelete(t *testing.T) {
 
 	first, board := notebookPage("fixed"), notebookPage(domain.PageBoundsUnbounded)
 	nb.Rebuild([]domain.SieveBlock{first, board})
-	saved, err := notebooks.Save(nb)
+	saved, err := notebooks.save(nb)
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 	if saved.Version() != nb.Version()+1 || saved.Storable().Meta()["note_pages"] != "2" || saved.Storable().Meta()["note_whiteboard"] != "true" {
 		t.Errorf("saved at version %d with .meta %v", saved.Version(), saved.Storable().Meta())
 	}
-	if _, err := notebooks.Save(nb); !errors.Is(err, store.ErrStaleStorable) {
+	if _, err := notebooks.save(nb); !errors.Is(err, store.ErrStaleStorable) {
 		t.Errorf("Save of the stale notebook: %v, want ErrStaleStorable", err)
 	}
-	if _, err := notebooks.SaveAsset(saved, "page.png", []byte("png")); err != nil {
+	if _, err := notebooks.saveAsset(saved, "page.png", []byte("png")); err != nil {
 		t.Fatalf("SaveAsset: %v", err)
 	}
 	for range 2 {
-		if _, err := notebooks.AppendAsset(saved, "strokes.jsonl", []byte("{}\n")); err != nil {
+		if _, err := notebooks.appendAsset(saved, "strokes.jsonl", []byte("{}\n")); err != nil {
 			t.Fatalf("AppendAsset: %v", err)
 		}
 	}
@@ -140,10 +203,10 @@ func TestNotebookService_CreateSaveLoadDelete(t *testing.T) {
 	if len(loaded.Assets()) != 2 {
 		t.Errorf("assets = %v", loaded.Assets())
 	}
-	if log, err := reopened.LoadAsset(loaded, "strokes.jsonl"); err != nil || string(log.Body()) != "{}\n{}\n" {
+	if log, err := reopened.loadAsset(loaded, "strokes.jsonl"); err != nil || string(log.Body()) != "{}\n{}\n" {
 		t.Errorf("LoadAsset = %v, %v", log, err)
 	}
-	if err := reopened.DeleteAsset(loaded, "page.png"); err != nil {
+	if err := reopened.deleteAsset(loaded, "page.png"); err != nil {
 		t.Fatalf("DeleteAsset: %v", err)
 	}
 	if again, _ := reopened.Load(uuid); len(again.Assets()) != 1 || again.Version() != saved.Version() {
@@ -184,9 +247,9 @@ func TestNotebookService_RefusesWhatItDoesNotOwn(t *testing.T) {
 		for door, call := range map[string]func() error{
 			"Load":     func() error { _, err := notebooks.Load(uuid); return err },
 			"Update":   func() error { _, err := notebooks.Update(uuid, func(*domain.Notebook) {}); return err },
-			"Describe": func() error { _, err := notebooks.Describe(uuid, domain.NoteMetadata{}, 1); return err },
+			"Describe": func() error { _, err := notebooks.writeDescription(uuid, domain.NoteMetadata{}, 1); return err },
 			"Rename":   func() error { _, err := notebooks.Rename(uuid, "x"); return err },
-			"MarkSent": func() error { _, err := notebooks.MarkSent(uuid, 1); return err },
+			"MarkSent": func() error { _, err := notebooks.markSent(uuid, 1); return err },
 		} {
 			if err := call(); !errors.Is(err, domain.ErrNotNotebook) {
 				t.Errorf("%s of %s: %v, want ErrNotNotebook", door, name, err)
@@ -194,13 +257,13 @@ func TestNotebookService_RefusesWhatItDoesNotOwn(t *testing.T) {
 		}
 	}
 
-	nb, err := notebooks.Create(notebookFacts("Ideas", "companion-identity", nil))
+	nb, err := notebooks.create(notebookFacts("Ideas", "companion-identity", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 	before := contentFile(t, st, nb.UUID())
 	nb.Rebuild([]domain.SieveBlock{{ID: ident.New(), Kind: block.KindProse}})
-	if _, err := notebooks.Save(nb); err == nil {
+	if _, err := notebooks.save(nb); err == nil {
 		t.Error("Save of a page that is not of the page kind succeeded")
 	}
 	if contentFile(t, st, nb.UUID()) != before {
@@ -225,22 +288,22 @@ func TestNotebookService_MetaVerbsWriteTheMetaAloneAndSaveKeepsIt(t *testing.T) 
 	notebooks, st := newTestNotebooks(t)
 	heard := &refreshes{}
 	notebooks.SetChangeListener(heard)
-	nb, err := notebooks.Create(notebookFacts("Ideas", "companion-identity", nil))
+	nb, err := notebooks.create(notebookFacts("Ideas", "companion-identity", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 	nb.SetSyncedSeq(1)
-	if nb, err = notebooks.Save(nb); err != nil {
+	if nb, err = notebooks.save(nb); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := notebooks.SaveAsset(nb, "strokes.jsonl", []byte("{}\n")); err != nil {
+	if _, err := notebooks.saveAsset(nb, "strokes.jsonl", []byte("{}\n")); err != nil {
 		t.Fatal(err)
 	}
 	before := contentFile(t, st, nb.UUID())
 	if _, err := notebooks.Rename(nb.UUID(), "Kitchen extension"); err != nil {
 		t.Fatalf("Rename: %v", err)
 	}
-	named, err := notebooks.MarkSent(nb.UUID(), 7)
+	named, err := notebooks.markSent(nb.UUID(), 7)
 	if err != nil {
 		t.Fatalf("MarkSent: %v", err)
 	}
@@ -250,17 +313,17 @@ func TestNotebookService_MetaVerbsWriteTheMetaAloneAndSaveKeepsIt(t *testing.T) 
 	if named.Version() != nb.Version() || contentFile(t, st, nb.UUID()) != before || named.Name() != "Kitchen extension" {
 		t.Errorf("the .meta verbs moved the version %d → %d or the body, or named it %q", nb.Version(), named.Version(), named.Name())
 	}
-	if _, err := notebooks.LoadAsset(named, "strokes.jsonl"); err != nil || len(named.Assets()) != 1 {
+	if _, err := notebooks.loadAsset(named, "strokes.jsonl"); err != nil || len(named.Assets()) != 1 {
 		t.Errorf("after the .meta verbs the notebook keeps %d files, and its log reads %v", len(named.Assets()), err)
 	}
 
 	stale := nb
 	stale.SetFacts(map[string]string{"note_title": "Retitled"})
-	saved, err := notebooks.Save(stale)
+	saved, err := notebooks.save(stale)
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	found, err := notebooksOver(t, reopenStore(t, st)).Find(map[string]string{"note_title": "Retitled"})
+	found, err := notebooksOver(t, reopenStore(t, st)).find(map[string]string{"note_title": "Retitled"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +333,7 @@ func TestNotebookService_MetaVerbsWriteTheMetaAloneAndSaveKeepsIt(t *testing.T) 
 	}
 
 	heard.uuids = nil
-	if _, err := notebooks.MarkSent(ident.New(), 1); !errors.Is(err, domain.ErrNotNotebook) || len(heard.uuids) != 0 {
+	if _, err := notebooks.markSent(ident.New(), 1); !errors.Is(err, domain.ErrNotNotebook) || len(heard.uuids) != 0 {
 		t.Errorf("MarkSent of no notebook: %v, told %v", err, heard.uuids)
 	}
 }
@@ -280,7 +343,7 @@ func TestNotebookService_MetaVerbsWriteTheMetaAloneAndSaveKeepsIt(t *testing.T) 
 // one after another beside them.
 func TestNotebookService_UpdateStartsFromWhatIsStored(t *testing.T) {
 	notebooks, st := newTestNotebooks(t)
-	nb, err := notebooks.Create(notebookFacts("Ideas", "companion-identity", nil))
+	nb, err := notebooks.create(notebookFacts("Ideas", "companion-identity", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +353,7 @@ func TestNotebookService_UpdateStartsFromWhatIsStored(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := range n {
-			if _, err := notebooks.MarkSent(nb.UUID(), uint32(i+1)); err != nil {
+			if _, err := notebooks.markSent(nb.UUID(), uint32(i+1)); err != nil {
 				t.Errorf("MarkSent %d: %v", i, err)
 			}
 		}
@@ -359,7 +422,7 @@ func TestNotebookService_UpdateWritesWhatChanged(t *testing.T) {
 				uuid = legacyNotebook(t, st, tc.legacy, nil)
 				notebooks = notebooksOver(t, reopenStore(t, st))
 			} else {
-				nb, err := notebooks.Create(notebookFacts("Ideas", "companion-identity", nil))
+				nb, err := notebooks.create(notebookFacts("Ideas", "companion-identity", nil))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -383,7 +446,7 @@ func TestNotebookService_UpdateWritesWhatChanged(t *testing.T) {
 			if tc.content && !strings.HasPrefix(contentFile(t, st, uuid), "kind: digital-note\npages:") {
 				t.Errorf("written as\n%s", contentFile(t, st, uuid))
 			}
-			stored, err := notebooksOver(t, reopenStore(t, st)).Find(nil)
+			stored, err := notebooksOver(t, reopenStore(t, st)).find(nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -417,7 +480,7 @@ func TestNotebookService_DescribeRenameAndMarkSent(t *testing.T) {
 	// step is a write and what the notebook then answers.
 	type step struct {
 		name  string
-		write func(notebooks NotebookService, uuid string) (domain.Container, error)
+		write func(notebooks *notebookService, uuid string) (domain.Container, error)
 		want  outcome
 	}
 	for _, tc := range []struct {
@@ -427,43 +490,43 @@ func TestNotebookService_DescribeRenameAndMarkSent(t *testing.T) {
 		steps []step
 	}{
 		{"named by the namer over a title with no mark", "Ideas", nil, []step{
-			{"described", func(n NotebookService, u string) (domain.Container, error) {
-				return n.Describe(u, kitchen, 7)
+			{"described", func(n *notebookService, u string) (domain.Container, error) {
+				return n.writeDescription(u, kitchen, 7)
 			},
 				outcome{kitchen.Title, kitchen.Title, 7, true, true, domain.NamedByNamer}},
-			{"sent", func(n NotebookService, u string) (domain.Container, error) { return n.MarkSent(u, 7) },
+			{"sent", func(n *notebookService, u string) (domain.Container, error) { return n.markSent(u, 7) },
 				outcome{kitchen.Title, kitchen.Title, 7, true, false, domain.NamedByNamer}},
-			{"named by hand", func(n NotebookService, u string) (domain.Container, error) { return n.Rename(u, " Mine ") },
+			{"named by hand", func(n *notebookService, u string) (domain.Container, error) { return n.Rename(u, " Mine ") },
 				outcome{"Mine", "Mine", 7, true, true, domain.NamedByHand}},
-			{"described over the name", func(n NotebookService, u string) (domain.Container, error) {
-				return n.Describe(u, domain.NoteMetadata{Title: "The AI's", Summary: "Revised."}, 9)
+			{"described over the name", func(n *notebookService, u string) (domain.Container, error) {
+				return n.writeDescription(u, domain.NoteMetadata{Title: "The AI's", Summary: "Revised."}, 9)
 			}, outcome{"Mine", "Mine", 9, true, true, domain.NamedByHand}},
-			{"naming handed back", func(n NotebookService, u string) (domain.Container, error) { return n.Rename(u, "") },
+			{"naming handed back", func(n *notebookService, u string) (domain.Container, error) { return n.Rename(u, "") },
 				outcome{"Ideas", "", 0, false, false, domain.NamedByNamer}},
-			{"described again", func(n NotebookService, u string) (domain.Container, error) {
-				return n.Describe(u, kitchen, 9)
+			{"described again", func(n *notebookService, u string) (domain.Container, error) {
+				return n.writeDescription(u, kitchen, 9)
 			},
 				outcome{kitchen.Title, kitchen.Title, 9, true, true, domain.NamedByNamer}},
 		}},
 		{"named by its tablet's title", "Ideas", map[string][]string{"named-by": {"user"}}, []step{
-			{"described", func(n NotebookService, u string) (domain.Container, error) {
-				return n.Describe(u, kitchen, 7)
+			{"described", func(n *notebookService, u string) (domain.Container, error) {
+				return n.writeDescription(u, kitchen, 7)
 			},
 				outcome{"Ideas", "", 7, true, true, domain.NamedByTablet}},
-			{"sent", func(n NotebookService, u string) (domain.Container, error) { return n.MarkSent(u, 7) },
+			{"sent", func(n *notebookService, u string) (domain.Container, error) { return n.markSent(u, 7) },
 				outcome{"Ideas", "", 7, true, false, domain.NamedByTablet}},
-			{"named by hand", func(n NotebookService, u string) (domain.Container, error) { return n.Rename(u, " Mine ") },
+			{"named by hand", func(n *notebookService, u string) (domain.Container, error) { return n.Rename(u, " Mine ") },
 				outcome{"Mine", "Mine", 7, true, true, domain.NamedByHand}},
-			{"naming handed back", func(n NotebookService, u string) (domain.Container, error) { return n.Rename(u, "") },
+			{"naming handed back", func(n *notebookService, u string) (domain.Container, error) { return n.Rename(u, "") },
 				outcome{"Ideas", "", 0, false, false, domain.NamedByTablet}},
-			{"described again", func(n NotebookService, u string) (domain.Container, error) {
-				return n.Describe(u, kitchen, 9)
+			{"described again", func(n *notebookService, u string) (domain.Container, error) {
+				return n.writeDescription(u, kitchen, 9)
 			},
 				outcome{"Ideas", "", 9, true, true, domain.NamedByTablet}},
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			nb, err := notebooks.Create(notebookFacts(tc.title, "companion-identity", tc.props))
+			nb, err := notebooks.create(notebookFacts(tc.title, "companion-identity", tc.props))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -481,14 +544,14 @@ func TestNotebookService_DescribeRenameAndMarkSent(t *testing.T) {
 		})
 	}
 
-	diary, err := notebooks.Create(notebookFacts("November", "companion-identity", map[string][]string{"type": {"diary"}}))
+	diary, err := notebooks.create(notebookFacts("November", "companion-identity", map[string][]string{"type": {"diary"}}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if diary.NamedBy() != domain.NamedByTablet || diary.Renamable() {
 		t.Errorf("a diary is named by %q", diary.NamedBy())
 	}
-	described, err := notebooks.Describe(diary.UUID(), kitchen, 7)
+	described, err := notebooks.writeDescription(diary.UUID(), kitchen, 7)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -557,7 +620,7 @@ func TestNotebookService_RenamesDeletesAndResyncsThroughInk(t *testing.T) {
 			_, st := newTestNotebooks(t)
 			tablets := &fakeInk{offering: tc.offering}
 			notebooks := notebooksWired(t, st, syncWiring{tablets: tablets})
-			nb, err := notebooks.Create(notebookFacts("Ideas", companionID, nil))
+			nb, err := notebooks.create(notebookFacts("Ideas", companionID, nil))
 			if err != nil {
 				t.Fatal(err)
 			}

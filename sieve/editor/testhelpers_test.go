@@ -2,18 +2,21 @@ package editor
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
 
+	"sieve/ident"
 	"sieve/sieve/ai"
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink"
 	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 	"sieve/store"
@@ -48,9 +51,9 @@ func newTestDocumentService(t *testing.T) (*services.DocumentService, *filestore
 	return ds, fs
 }
 
-// newTestServices builds the document, chat and notebook services over st, as the composition
-// root builds them.
-func newTestServices(t *testing.T, st store.Store) (*services.DocumentService, *services.ChatService, notebook.NotebookService) {
+// newTestServices builds the document and chat services over st, as the composition root builds
+// them, and a fakeNotebooks over st.
+func newTestServices(t *testing.T, st store.Store) (*services.DocumentService, *services.ChatService, *fakeNotebooks) {
 	t.Helper()
 	ds, err := services.NewDocumentService(st, block.NewDocumentCodec(block.GlobalRegistry()))
 	if err != nil {
@@ -60,21 +63,19 @@ func newTestServices(t *testing.T, st store.Store) (*services.DocumentService, *
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
-	notebooks := notebooksOver(t, st)
-	return ds, chats, notebooks
+	return ds, chats, newFakeNotebooks(t, st)
 }
 
 // newTestEditor is an editor over the store st and its document service ds, wired as the
 // composition root wires it to open every kind of container st holds (newTestEditorOver), over a
-// chat and a notebook service of its own. debounce is the autosave's; 0 is the default.
+// chat service and a fakeNotebooks of its own. debounce is the autosave's; 0 is the default.
 func newTestEditor(t *testing.T, ds *services.DocumentService, st *filestore.FileStore, debounce time.Duration) *EditorService {
 	t.Helper()
 	chats, err := services.NewChatService(st, block.NewChatCodec(block.GlobalRegistry()))
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
 	}
-	notebooks := notebooksOver(t, st)
-	return newTestEditorOver(st, ds, chats, notebooks, debounce)
+	return newTestEditorOver(st, ds, chats, newFakeNotebooks(t, st), debounce)
 }
 
 // newTestEditorOver is an editor over the services of one store st, wired as the composition root
@@ -89,15 +90,155 @@ func newTestEditorOver(st store.Store, ds *services.DocumentService, chats *serv
 	return es
 }
 
-// notebooksOver is the notebook service over st, syncing through an ink service never started.
-func notebooksOver(t testing.TB, st store.Store) notebook.NotebookService {
+// fakeNotebooks stands in for the notebook service. It holds the notebooks it is given (add) in
+// memory, each beside a storable of store.TypeNotebook in its store, so that services.Containers
+// finds it, and answers Load, OpenStored, Update, Rename and Delete over them as
+// notebook.NotebookService says: a write that changes a notebook moves its version and is told
+// to the change listener; one that changes nothing writes nothing. A write of a notebook armed in
+// gates waits at its gate. Any other call panics on the nil interface.
+type fakeNotebooks struct {
+	notebook.NotebookService
+	st    store.Store
+	gates saveGates
+	// refuse, while set, is what each Delete is refused with.
+	refuse error
+	// writes is held across each write, its wait at a gate included.
+	writes   sync.Mutex
+	mu       sync.Mutex
+	held     map[string]fakeNotebook
+	listener notebook.ContainerChangeListener
+}
+
+// fakeNotebook is a notebook a fakeNotebooks holds: its storable, its .meta and its page entries.
+type fakeNotebook struct {
+	ms      store.MetaStorable
+	meta    map[string]string
+	entries []domain.SieveBlock
+}
+
+// newFakeNotebooks is a fakeNotebooks holding no notebook, over st.
+func newFakeNotebooks(t testing.TB, st store.Store) *fakeNotebooks {
 	t.Helper()
-	notebooks, err := notebook.NewNotebookService(st, block.NewNotebookCodec(), ink.NewInkService(nil, nil), nil, nil,
-		notebook.NewNoteStaging(t.TempDir()), nil)
-	if err != nil {
-		t.Fatalf("NewNotebookService: %v", err)
+	if err := st.PrepareCategory(domain.DigitalInk); err != nil {
+		t.Fatalf("PrepareCategory: %v", err)
 	}
-	return notebooks
+	return &fakeNotebooks{st: st, held: map[string]fakeNotebook{}}
+}
+
+// add holds a new notebook of no pages, at version 1, whose .meta is its uuid, the facts facts
+// returns for that uuid (domain.NotebookFacts.Meta) and the counts of its pages, and answers its
+// uuid.
+func (f *fakeNotebooks) add(t testing.TB, facts func(uuid string) map[string]string) string {
+	t.Helper()
+	uuid := ident.New()
+	ms, err := f.st.CreateTyped(domain.DigitalInk, uuid, store.TypeNotebook, map[string]string{"uuid": uuid}, nil)
+	if err != nil {
+		t.Fatalf("CreateTyped: %v", err)
+	}
+	meta := map[string]string{}
+	maps.Copy(meta, facts(uuid))
+	maps.Copy(meta, domain.NewNotebook(nil, nil, nil).PageCounts())
+	meta["uuid"], meta["version"] = uuid, "1"
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.held[uuid] = fakeNotebook{ms: ms, meta: meta}
+	return uuid
+}
+
+func (f *fakeNotebooks) Load(uuid string) (*domain.Notebook, error) {
+	f.gates.loading(uuid)
+	f.mu.Lock()
+	held, ok := f.held[uuid]
+	f.mu.Unlock()
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", domain.ErrNotNotebook, uuid)
+	}
+	return domain.NewNotebook(held.ms, held.meta, clonedPages(held.entries)), nil
+}
+
+func (f *fakeNotebooks) OpenStored(ms store.MetaStorable) (domain.Container, error) {
+	nb, err := f.Load(ms.Key())
+	if err != nil {
+		return nil, err
+	}
+	return nb, nil
+}
+
+func (f *fakeNotebooks) Update(uuid string, edit func(*domain.Notebook)) (*domain.Notebook, error) {
+	f.writes.Lock()
+	nb, err := f.Load(uuid)
+	if err != nil {
+		f.writes.Unlock()
+		return nil, err
+	}
+	edit(nb)
+	f.mu.Lock()
+	was := f.held[uuid]
+	f.mu.Unlock()
+	meta := map[string]string(domain.NotebookMeta(was.meta).Laid(nb.FactsSet()))
+	maps.Copy(meta, nb.PageCounts())
+	entries := clonedPages(nb.Entries())
+	changed := !maps.Equal(meta, was.meta) || !reflect.DeepEqual(entries, was.entries)
+	if changed {
+		meta["version"] = strconv.Itoa(nb.Version() + 1)
+		f.gates.hold(uuid, func() {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.held[uuid] = fakeNotebook{ms: was.ms, meta: meta, entries: entries}
+		})
+	}
+	f.writes.Unlock()
+	if changed {
+		f.mu.Lock()
+		listener := f.listener
+		f.mu.Unlock()
+		if listener != nil {
+			_ = listener.Refresh(uuid)
+		}
+	}
+	return f.Load(uuid)
+}
+
+// Rename names notebook uuid name by hand.
+func (f *fakeNotebooks) Rename(uuid, name string) (domain.Container, error) {
+	nb, err := f.Update(uuid, func(nb *domain.Notebook) {
+		nb.SetFacts(map[string]string{"display_name": name, domain.MetaKeyNamedBy: domain.MetaNamedByHand})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return nb, nil
+}
+
+func (f *fakeNotebooks) Delete(uuid string) error {
+	f.writes.Lock()
+	defer f.writes.Unlock()
+	if f.refuse != nil {
+		return f.refuse
+	}
+	f.mu.Lock()
+	held, ok := f.held[uuid]
+	delete(f.held, uuid)
+	f.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("%w: %s", domain.ErrNotNotebook, uuid)
+	}
+	return f.st.Delete(held.ms)
+}
+
+func (f *fakeNotebooks) SetChangeListener(l notebook.ContainerChangeListener) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.listener = l
+}
+
+// clonedPages is a deep copy of pages.
+func clonedPages(pages []domain.SieveBlock) []domain.SieveBlock {
+	out := make([]domain.SieveBlock, len(pages))
+	for i, page := range pages {
+		out[i] = page.Clone()
+	}
+	return out
 }
 
 // newTestEngine is a job engine reporting to tracker, its pools sized as NewJobEngine sizes them,
@@ -109,20 +250,19 @@ func newTestEngine(t *testing.T, sizes map[string]int, defaultN int, tracker *se
 	return engine
 }
 
-// newTestNotebooks builds the notebook service beside the document service over
-// one temporary store, on the production registry baseline.
-func newTestNotebooks(t *testing.T) (notebook.NotebookService, *services.DocumentService, *filestore.FileStore) {
+// newTestNotebooks builds a fakeNotebooks beside the document service over one temporary store, on
+// the production registry baseline.
+func newTestNotebooks(t *testing.T) (*fakeNotebooks, *services.DocumentService, *filestore.FileStore) {
 	t.Helper()
 	resetRegistry()
 	t.Cleanup(resetRegistry)
 	ds, st := newTestDocumentService(t)
-	notebooks := notebooksOver(t, st)
-	return notebooks, ds, st
+	return newFakeNotebooks(t, st), ds, st
 }
 
-// newTestChats builds the chat, notebook and document services over one temporary store, on the
-// production registry baseline.
-func newTestChats(t *testing.T) (*services.ChatService, notebook.NotebookService, *services.DocumentService, *filestore.FileStore) {
+// newTestChats builds the chat and document services and a fakeNotebooks over one temporary
+// store, on the production registry baseline.
+func newTestChats(t *testing.T) (*services.ChatService, *fakeNotebooks, *services.DocumentService, *filestore.FileStore) {
 	t.Helper()
 	resetRegistry()
 	t.Cleanup(resetRegistry)
@@ -251,11 +391,9 @@ func prose(text string) domain.SieveBlock {
 	return domain.SieveBlock{Kind: block.KindProse, Attrs: map[string]interface{}{"content": text}}
 }
 
-// gatedSaves is a store whose next Save of the storable keyed by an armed uuid waits, before it
-// writes, until the test lets it go on (saveGate). It counts the loads of that uuid made while the
-// save waits or writes.
-type gatedSaves struct {
-	*filestore.FileStore
+// saveGates holds the next write of an armed uuid, before it writes, until the test lets it go,
+// and counts the loads of that uuid made while it waits.
+type saveGates struct {
 	mu         sync.Mutex
 	armed      string
 	gate       saveGate
@@ -270,8 +408,8 @@ type saveGate struct {
 	proceed chan struct{}
 }
 
-// arm holds the next Save of the storable keyed uuid.
-func (g *gatedSaves) arm(uuid string) saveGate {
+// arm holds the next write of uuid.
+func (g *saveGates) arm(uuid string) saveGate {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.armed = uuid
@@ -279,39 +417,56 @@ func (g *gatedSaves) arm(uuid string) saveGate {
 	return g.gate
 }
 
-func (g *gatedSaves) Save(s store.Storable) (store.Storable, error) {
+// hold runs write, a write of uuid, first waiting at the gate when uuid is armed.
+func (g *saveGates) hold(uuid string, write func()) {
 	g.mu.Lock()
-	held, gate := g.armed != "" && s.Key() == g.armed, g.gate
+	held, gate := g.armed != "" && uuid == g.armed, g.gate
 	if held {
-		g.armed, g.saving = "", s.Key()
+		g.armed, g.saving = "", uuid
 	}
 	g.mu.Unlock()
 	if !held {
-		return g.FileStore.Save(s)
+		write()
+		return
 	}
 	close(gate.reached)
 	<-gate.proceed
-	saved, err := g.FileStore.Save(s)
+	write()
 	g.mu.Lock()
 	g.saving = ""
 	g.mu.Unlock()
+}
+
+// loading counts a load of uuid made while its held write waits.
+func (g *saveGates) loading(uuid string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if uuid == g.saving {
+		g.overlapped++
+	}
+}
+
+// loadsOverlapped is how many loads of a held write's uuid were made before it had written.
+func (g *saveGates) loadsOverlapped() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.overlapped
+}
+
+// gatedSaves is a store whose Saves are held by its gates.
+type gatedSaves struct {
+	*filestore.FileStore
+	gates saveGates
+}
+
+func (g *gatedSaves) Save(s store.Storable) (saved store.Storable, err error) {
+	g.gates.hold(s.Key(), func() { saved, err = g.FileStore.Save(s) })
 	return saved, err
 }
 
 func (g *gatedSaves) LoadByUUID(uuid string) (store.Storable, error) {
-	g.mu.Lock()
-	if uuid == g.saving {
-		g.overlapped++
-	}
-	g.mu.Unlock()
+	g.gates.loading(uuid)
 	return g.FileStore.LoadByUUID(uuid)
-}
-
-// loadsOverlapped is how many loads of a held save's uuid were made before it had written.
-func (g *gatedSaves) loadsOverlapped() int {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.overlapped
 }
 
 // waitingOrDone yields until another goroutine waits on the turns of uuid (EditorService.lifecycles)
@@ -338,12 +493,14 @@ func waitingOrDone(es *EditorService, uuid string, done <-chan struct{}) {
 
 // heldJobs is a container of one kind, stored and closed, holding two blocks whose jobs each wait,
 // once run, until the test opens the block's gate. Its editor runs every job in the goroutine that
-// dispatched it, and its store holds a save when armed (gatedSaves).
+// dispatched it.
 type heldJobs struct {
 	es    *EditorService
 	saves *gatedSaves
-	uuid  string
-	ids   [2]string
+	// writes holds a write of the container when armed.
+	writes *saveGates
+	uuid   string
+	ids    [2]string
 	// landed reports whether blk holds what its job writes.
 	landed func(blk domain.SieveBlock) bool
 
@@ -364,7 +521,7 @@ var heldJobKinds = []struct {
 
 // newHeldJobs is an editor wired as the composition root wires it over a gatedSaves store, and the
 // services it writes through; the caller stores the container and names its blocks (gated).
-func newHeldJobs(t *testing.T) (*heldJobs, *services.DocumentService, *services.ChatService, notebook.NotebookService) {
+func newHeldJobs(t *testing.T) (*heldJobs, *services.DocumentService, *services.ChatService, *fakeNotebooks) {
 	t.Helper()
 	resetRegistry()
 	t.Cleanup(resetRegistry)
@@ -373,7 +530,7 @@ func newHeldJobs(t *testing.T) (*heldJobs, *services.DocumentService, *services.
 	es := newTestEditorOver(saves, ds, chats, notebooks, 0)
 	notebooks.SetChangeListener(es)
 	t.Cleanup(es.CloseAll)
-	hj := &heldJobs{es: es, saves: saves, gates: map[string]chan struct{}{}, runs: map[string]int{}}
+	hj := &heldJobs{es: es, saves: saves, writes: &saves.gates, gates: map[string]chan struct{}{}, runs: map[string]int{}}
 	t.Cleanup(func() {
 		for _, id := range hj.ids {
 			hj.open(id)
@@ -530,6 +687,7 @@ func heldNotebookJobs(t *testing.T) *heldJobs {
 	t.Helper()
 	hj, _, _, notebooks := newHeldJobs(t)
 	transcribing(t).set(func(f *fakeTranscription) { f.hold = hj.wait })
+	hj.writes = &notebooks.gates
 	hj.gated(storeIdeas(t, notebooks), [2]string{notebookPage1, notebookPage2})
 	hj.landed = func(b domain.SieveBlock) bool { return b.StringAttr(notebook.AttrTranscriptKey) == "k2" }
 	return hj

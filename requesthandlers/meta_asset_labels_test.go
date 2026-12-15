@@ -351,7 +351,7 @@ func TestNotebookAssets_AreHeldByTheNotebookOrItsPage(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	const page = "019a0000-0000-7000-8000-000000000011"
-	nb := newStoredNotebook(t, notebooks, nil)
+	nb := newStoredNotebook(t, fs, notebooks, nil)
 	uuid := nb.UUID()
 	image := domain.NewLeafAddress(uuid, "page-1.png").String()
 	if _, err := notebooks.Update(uuid, func(n *domain.Notebook) {

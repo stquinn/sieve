@@ -31,7 +31,7 @@ func TestPageLogs_ReconcileFillsInANotebookFromBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range pages {
-		if err := rig.notebooks.DeleteAsset(before, pageLogName(p)); err != nil {
+		if err := rig.notebooks.deleteAsset(before, pageLogName(p)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -47,7 +47,7 @@ func TestPageLogs_ReconcileFillsInANotebookFromBefore(t *testing.T) {
 	} {
 		version := rig.notebook().Version()
 		rig.pageLogsWritten(rig.notebook())
-		NewPageLogs(rig.notebooks).Reconcile()
+		newPageLogs(rig.notebooks).Reconcile()
 		c := rig.notebook()
 		rig.expectPageLogs(c, rig.appended)
 		if got := heard.take(); !slices.Equal(got, pass.heard) {

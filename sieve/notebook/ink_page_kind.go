@@ -85,8 +85,8 @@ func NewInkPageKind() InkPageKind {
 
 func (k InkPageKind) Kind() string { return KindInkPage }
 
-// TranscribedBy is the kind whose pages are transcribed by transcripts.
-func (k InkPageKind) TranscribedBy(transcripts *PageTranscripts) InkPageKind {
+// transcribedBy is the kind whose pages are transcribed by transcripts.
+func (k InkPageKind) transcribedBy(transcripts *PageTranscripts) InkPageKind {
 	k.transcripts = transcripts
 	return k
 }

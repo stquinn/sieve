@@ -49,7 +49,13 @@ func NewNotebookService(st store.Store, …) (NotebookService, error)
 
 - **A service's implementation is tested in its own package**, end to end, through the methods of
   its interface, over a `t.TempDir()` store where it stores.
-- **A consumer's unit tests stub its collaborators.** A stub embeds the interface and overrides only
+- **The rule: a test uses the real implementation of its own package's services only. Every other
+  service is stubbed, through its interface. The one exception is the composition root's
+  end-to-end suite, which runs real flows.** No test outside a package constructs that package's
+  implementation. A test that needs a collaborator to be in some state first (stored, described,
+  synced) stubs that collaborator's answer instead; a fixture that writes another service's data
+  breaks the rule.
+- **A stub** embeds the interface and overrides only
   what the test expects to be called; any other call panics on the nil interface, so an unexpected
   collaboration fails the test:
 

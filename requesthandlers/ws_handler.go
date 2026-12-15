@@ -663,16 +663,15 @@ func (h *WsHandler) inkStream() *inkStream {
 	h.inkMu.Lock()
 	defer h.inkMu.Unlock()
 	var svc notebook.NotebookService
-	var transcripts *notebook.PageTranscripts
 	if h.ServiceProvider != nil {
-		svc, transcripts = h.ServiceProvider.Notebooks, h.ServiceProvider.InkTranscripts
+		svc = h.ServiceProvider.Notebooks
 	}
-	if h.ink != nil && (h.ink.svc != svc || h.ink.transcripts != transcripts) {
+	if h.ink != nil && h.ink.svc != svc {
 		h.ink.close()
 		h.ink = nil
 	}
 	if h.ink == nil && svc != nil {
-		h.ink = newInkStream(svc, transcripts, h.sendTo)
+		h.ink = newInkStream(svc, h.sendTo)
 	}
 	return h.ink
 }
@@ -744,11 +743,11 @@ func (h *WsHandler) handleInkDescribe(f inboundFrame) {
 		return
 	}
 	stream := h.inkStream()
-	if stream == nil || h.ServiceProvider.InkNamer == nil {
+	if stream == nil || stream.svc.Namer() == nil {
 		f.reply(protocol.NewInkDescribeRefusedFrame(msg.OpID, "Notebooks are unavailable."))
 		return
 	}
-	stream.describe(h.ServiceProvider.InkNamer, f.uuid, msg, f.reply)
+	stream.describe(stream.svc.Namer(), f.uuid, msg, f.reply)
 }
 
 // handleInkTranscriptDocument makes a new document from the transcript of a page of this channel's
@@ -761,7 +760,7 @@ func (h *WsHandler) handleInkTranscriptDocument(f inboundFrame) {
 	}
 	fail := func(err error) { f.reply(protocol.NewInkTranscriptDocumentFailedFrame(msg.OpID, err)) }
 	stream := h.inkStream()
-	if stream == nil || stream.transcripts == nil {
+	if stream == nil || stream.svc.Transcripts() == nil {
 		fail(errors.New("ink is unavailable"))
 		return
 	}
@@ -770,7 +769,7 @@ func (h *WsHandler) handleInkTranscriptDocument(f inboundFrame) {
 		fail(fmt.Errorf("%w: page %q: %v", notebook.ErrNoSuchPage, msg.PageID, err))
 		return
 	}
-	name, blocks, err := stream.transcripts.Copy(f.uuid, page)
+	name, blocks, err := stream.svc.Transcripts().Copy(f.uuid, page)
 	if err != nil {
 		fail(err)
 		return

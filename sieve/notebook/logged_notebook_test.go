@@ -61,7 +61,7 @@ func TestLoggedNotebook_FactsAndPagesThroughTheService(t *testing.T) {
 			for _, r := range tc.log {
 				note.Apply(r)
 			}
-			nb, err := notebooks.Create(NewLoggedNotebook(NewHeaderFold(""), Provenance{Companion: companionID, SourceID: noteID}).Born)
+			nb, err := notebooks.create(NewLoggedNotebook(NewHeaderFold(""), Provenance{Companion: companionID, SourceID: noteID}).Born)
 			if err != nil {
 				t.Fatalf("Create: %v", err)
 			}
@@ -307,7 +307,7 @@ func TestLoggedNotebook_StoredAsItsGolden(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := fresh.Save(read); err != nil {
+			if _, err := fresh.save(read); err != nil {
 				t.Fatal(err)
 			}
 			if again := bytes.ReplaceAll(rig.contentFile(blank.UUID()), []byte(blank.UUID()), []byte(goldenNotebookUUID)); !bytes.Equal(again, golden) {

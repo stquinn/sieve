@@ -58,12 +58,6 @@ type ServiceProvider struct {
 	// InkDrawer draws a note's page as a PNG. Set by the composition root before Init, for the
 	// reason ContainerEvents is; nil is nothing that can draw.
 	InkDrawer notebook.PageDrawer
-	// InkImages keeps the images of synced notes' pages.
-	InkImages *notebook.PageImages
-	// InkTranscripts keeps the transcripts of synced notes' pages.
-	InkTranscripts *notebook.PageTranscripts
-	// InkNamer names the synced notes.
-	InkNamer *notebook.NoteNamer
 	// ChatNamer names the chats.
 	ChatNamer *editor.ChatNamer
 	// bound is every service the page calls (Bound).
@@ -123,7 +117,7 @@ func (s *ServiceProvider) InkRadio(settings domain.InkSettings) radio.Radio {
 func (s *ServiceProvider) RegisterNodeSources() {
 	s.Nodes.Register(editor.NewNotesSource(s.Documents))
 	s.Nodes.Register(editor.NewChatSource(s.Chats))
-	s.Nodes.Register(notebook.NewNotebooks(s.Notebooks))
+	s.Nodes.Register(s.Notebooks.Source())
 	s.Nodes.Register(s.Notebooks.LiveView())
 }
 
@@ -259,31 +253,14 @@ func (s *ServiceProvider) Init(st store.Store, storePath string, themesFS fs.FS)
 		return
 	}
 	settings := s.State.LoadSettings()
-	tablets := ink.NewInkService(s.InkRadio(settings.Ink), s.InkInvalidator)
-	s.Notebooks, err = notebook.NewNotebookService(st, block.NewNotebookCodec(), tablets, s.State, s.Jobs,
-		notebook.NewNoteStaging(filepath.Join(os.TempDir(), "sieve-ink")), s.InkInvalidator)
-	if err != nil {
-		logger.Error("notebooks init failed", "err", err)
-		return
-	}
-	if migrated := s.Notebooks.MigrateStored(); migrated > 0 {
-		logger.Info("notebooks: migrated to the shape they are read in", "notebooks", migrated)
-	}
 	s.Chats, err = services.NewChatService(st, block.NewChatCodec(block.GlobalRegistry()))
 	if err != nil {
 		logger.Error("chats init failed", "err", err)
 		return
 	}
-	s.Containers = services.NewContainers(st, map[string]services.ContainerService{
-		store.TypeDocument: s.Documents, store.TypeChat: s.Chats, store.TypeNotebook: s.Notebooks,
-	})
-	s.Documents.SetEvents(s.ContainerEvents)
-	s.Chats.SetEvents(s.ContainerEvents)
-	s.Notebooks.SetEvents(s.ContainerEvents)
-	s.Containers.SetEvents(s.ContainerEvents)
 	// The Router: address → NodeDescriptor, and the one search. MCP get_by_uri
-	// reaches through this same Router. Its sources are registered once the ink
-	// service exists (RegisterNodeSources).
+	// reaches through this same Router. Its sources are registered once the
+	// notebook service exists (RegisterNodeSources).
 	s.Nodes = editor.NewRouter()
 	s.Search = s.Nodes
 	s.Assets = services.NewAssetService(st, storePath)
@@ -308,8 +285,37 @@ func (s *ServiceProvider) Init(st store.Store, storePath string, themesFS fs.FS)
 	s.Commands = command.NewRegistry()
 	s.Plantuml = services.NewPlantumlService(s.State)
 	s.MCP.SweepScratch(settings.LongestCLITimeout())
+	s.Engine = services.NewJobEngine(s.workerPools(settings), defaultWorkers, s.Jobs)
+	s.Notebooks, err = notebook.NewNotebookService(st, notebook.Wiring{
+		Format:      block.NewNotebookCodec(),
+		Ink:         ink.NewInkService(s.InkRadio(settings.Ink), s.InkInvalidator),
+		Settings:    s.State,
+		Jobs:        s.Jobs,
+		Staging:     notebook.NewNoteStaging(filepath.Join(os.TempDir(), "sieve-ink")),
+		Invalidator: s.InkInvalidator,
+		Drawer:      s.InkDrawer,
+		Describer:   s.AI,
+		Engine:      s.Engine,
+		Transcriber: s.AI,
+		Diagrams:    s.Plantuml,
+		Documents:   block.NewDocumentCodec(block.GlobalRegistry()),
+		Assets:      s.Assets,
+	})
+	if err != nil {
+		logger.Error("notebooks init failed", "err", err)
+		return
+	}
+	if migrated := s.Notebooks.MigrateStored(); migrated > 0 {
+		logger.Info("notebooks: migrated to the shape they are read in", "notebooks", migrated)
+	}
+	s.Containers = services.NewContainers(st, map[string]services.ContainerService{
+		store.TypeDocument: s.Documents, store.TypeChat: s.Chats, store.TypeNotebook: s.Notebooks,
+	})
+	s.Documents.SetEvents(s.ContainerEvents)
+	s.Chats.SetEvents(s.ContainerEvents)
+	s.Notebooks.SetEvents(s.ContainerEvents)
+	s.Containers.SetEvents(s.ContainerEvents)
 	s.RegisterNodeSources()
-	s.InkImages = notebook.NewPageImages(s.Notebooks, s.InkDrawer)
 	// A Live view's uuid is minted per run, so a tab of one saved by an earlier run names nothing.
 	if _, err := s.State.CloseTabs(func(t domain.Tab) bool { return t.ContainerKind() == notebook.KindLive }); err != nil {
 		logger.Error("sieve: could not close an earlier run's Live tabs", "err", err)
@@ -323,6 +329,7 @@ func (s *ServiceProvider) Init(st store.Store, storePath string, themesFS fs.FS)
 	s.Editor.SetContainers(s.Containers)
 	s.Editor.SetNodes(s.Nodes)
 	s.Notebooks.SetChangeListener(s.Editor)
+	s.Notebooks.SetPageJobs(s.Editor)
 	// The OS clipboard, read outside the webview. On a cgo-off build this is the
 	// package's no-op half, so a native-clipboard paste answers "nothing" rather
 	// than failing.
@@ -345,24 +352,17 @@ func (s *ServiceProvider) Init(st store.Store, storePath string, themesFS fs.FS)
 	// change re-checks what the reader is now looking at.
 	s.Editor.SetInspectionEngine(s.Inspection)
 	s.Editor.SetFocusListener(s.Inspection)
-	// Communal JobEngine + Editor wiring. Built HERE (not in newAPIHandler) because
-	// it needs settings (State) and the Editor, which only exist after Init.
-	s.Engine = services.NewJobEngine(s.workerPools(settings), defaultWorkers, s.Jobs)
 	s.Editor.SetEngine(s.Engine)
 	s.Editor.SetAI(s.AI)
 	s.Editor.SetTier(s.AI.Tier)
 	s.Commands.SetEngine(s.Engine)
-	s.InkNamer = notebook.NewNoteNamer(s.Notebooks, s.InkImages, s.AI, s.Engine)
 	// The chat namer hears a chat's jobs end from the Editor. The Editor names every container on
 	// demand: a document itself, a chat and a notebook through their namers.
 	s.ChatNamer = editor.NewChatNamer(s.Chats, s.AI, s.Engine, s.Jobs, s.State)
 	s.Editor.SetChatAnsweredListener(s.ChatNamer)
 	s.Editor.SetNamer(domain.ChatKind, s.ChatNamer)
-	s.Editor.SetNamer(domain.NotebookKind, s.InkNamer)
+	s.Editor.SetNamer(domain.NotebookKind, s.Notebooks.Namer())
 	s.Bound().Editor.EditorPort = s.Editor
-	s.InkTranscripts = notebook.NewPageTranscripts(s.Notebooks, s.InkImages, s.AI, s.Plantuml, block.NewDocumentCodec(block.GlobalRegistry()), s.Editor,
-		s.Assets)
-	s.InkNamer.OnSettled(s.InkTranscripts)
 	for _, cmd := range s.CommandSet() {
 		s.Commands.Register(cmd)
 	}
@@ -374,7 +374,7 @@ func (s *ServiceProvider) Init(st store.Store, storePath string, themesFS fs.FS)
 	block.RegisterProcessor(processors.NewWebClipBlockProcessor(svc))
 	block.RegisterProcessor(processors.NewLogProcessor(svc))
 	block.RegisterProcessor(processors.NewCodeBlockProcessor(svc))
-	block.RegisterProcessor(notebook.NewInkPageKind().TranscribedBy(s.InkTranscripts))
+	block.RegisterProcessor(s.Notebooks.PageKind())
 
 	block.RegisterProcessor(processors.NewAIBlockProcessor(svc))
 	s.MCP.OpenAnswers(block.GlobalRegistry(), map[domain.AnswerHolder]mcp.AnswerWriter{
@@ -408,11 +408,12 @@ func (s *ServiceProvider) ReconcileNotebooks() {
 	if s.Engine == nil {
 		return
 	}
-	if s.Notebooks != nil {
-		s.Engine.Submit(s.Notebooks.ReconcileJob())
+	if s.Notebooks == nil {
+		return
 	}
-	if s.InkTranscripts != nil {
-		s.Engine.Submit(s.InkTranscripts.ReconcileJob())
+	s.Engine.Submit(s.Notebooks.ReconcileJob())
+	if transcripts := s.Notebooks.Transcripts(); transcripts != nil {
+		s.Engine.Submit(transcripts.ReconcileJob())
 	}
 }
 

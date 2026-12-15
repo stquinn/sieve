@@ -91,7 +91,7 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	engine := services.NewJobEngine(map[string]int{block.CategoryAI: 1}, 1, jobs)
 	t.Cleanup(engine.Stop)
 	es.SetEngine(engine)
-	nodes := editor.NewRouter(editor.NewNotesSource(ds), editor.NewChatSource(chats), notebook.NewNotebooks(notebooks))
+	nodes := editor.NewRouter(editor.NewNotesSource(ds), editor.NewChatSource(chats), notebooks.Source())
 	sp := &sieve.ServiceProvider{
 		Store: fs, Documents: ds, State: state, Notebooks: notebooks, Chats: chats, Containers: containers, Editor: es, Jobs: jobs, Engine: engine,
 		Nodes: nodes, Search: nodes,
@@ -771,7 +771,7 @@ func TestSessionLayoutView_RendersTheSessionFlags(t *testing.T) {
 func TestSidebarDialog_KindPicksTheTemplate(t *testing.T) {
 	srv, sp := newItemServer(t)
 	folder, _ := seedNotesInFolder(t, srv, sp, "Doomed", "First")
-	board := newStoredNotebook(t, sp.Notebooks, nil).UUID()
+	board := newStoredNotebook(t, sp.Store, sp.Notebooks, nil).UUID()
 
 	for _, dialog := range []struct{ kind, query, want string }{
 		{"rename", "?id=n1&name=Draft&type=note", "Rename Note"},
@@ -893,9 +893,9 @@ func TestRevertPrompt_AnnouncesNothingWhenTheDeleteFails(t *testing.T) {
 func TestContainerTab_OpensServesItsAssetAndClosesWithoutFiling(t *testing.T) {
 	srv, sp, _, transitions := newItemServerCountingJobs(t)
 	block.RegisterProcessor(notebook.NewInkPageKind())
-	c := newStoredNotebook(t, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Ideas" })
+	c := newStoredNotebook(t, sp.Store, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Ideas" })
 	uuid := c.UUID()
-	if _, err := sp.Notebooks.SaveAsset(c, notebook.StrokesKey, []byte("12345")); err != nil {
+	if _, err := (store.OwnedAssets{Store: sp.Store}).Save(c.Storable(), notebook.StrokesKey, []byte("12345")); err != nil {
 		t.Fatalf("SaveAsset: %v", err)
 	}
 
@@ -1064,7 +1064,7 @@ func TestTabStrip_ATabIsStampedViewedWhenItBecomesActive(t *testing.T) {
 func TestTabStrip_NotebookTabsCarryTheirOwnMenus(t *testing.T) {
 	srv, sp, _, _ := newItemServerCountingJobs(t)
 	block.RegisterProcessor(notebook.NewInkPageKind())
-	c := newStoredNotebook(t, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "" })
+	c := newStoredNotebook(t, sp.Store, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "" })
 	status, body := do(t, http.MethodPost, srv.URL+"/api/container/open/"+c.UUID(), "", "")
 	if status != http.StatusOK {
 		t.Fatalf("open: %d %s", status, body)

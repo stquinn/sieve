@@ -224,8 +224,10 @@ func (h *InkHandler) handleRename(w http.ResponseWriter, r *http.Request) {
 // not in words.
 func (h *InkHandler) handleDescribe(w http.ResponseWriter, r *http.Request) {
 	var namer domain.ContainerNamer
-	if h.ServiceProvider != nil && h.ServiceProvider.InkNamer != nil {
-		namer = h.ServiceProvider.InkNamer
+	if h.ServiceProvider != nil && h.ServiceProvider.Notebooks != nil {
+		if n := h.ServiceProvider.Notebooks.Namer(); n != nil {
+			namer = n
+		}
 	}
 	if namer == nil {
 		http.Error(w, "Notebooks are unavailable.", http.StatusServiceUnavailable)
@@ -579,10 +581,8 @@ func (v *inkSessionView) duration(d time.Duration) string {
 // goroutine for it: a socket slow to take a frame holds back only this stream's queue, never the
 // link.
 type inkStream struct {
-	svc notebook.NotebookService
-	// transcripts are the transcripts of the notes' pages; nil when there are none.
-	transcripts *notebook.PageTranscripts
-	send        func(uuid string, frame interface{})
+	svc  notebook.NotebookService
+	send func(uuid string, frame interface{})
 	// notes are held by socket: a container's uuid, or the Live view's.
 	notes *notebook.OpenNotes
 	// drawings are the drawings kept of the notes' pages.
@@ -654,11 +654,10 @@ func (w *tabletWindow) replay(container string, page link.ID, reply func(interfa
 
 var _ notebook.Listener = (*inkStream)(nil)
 
-// newInkStream subscribes a stream to svc, holding transcripts, that sends through send, a uuid
-// naming the socket that has it open.
-func newInkStream(svc notebook.NotebookService, transcripts *notebook.PageTranscripts, send func(uuid string, frame interface{})) *inkStream {
-	s := &inkStream{svc: svc, transcripts: transcripts, send: send, notes: notebook.NewOpenNotes(svc), drawings: notebook.NewPageDrawings(svc),
-		view: svc.LiveView().UUID()}
+// newInkStream subscribes a stream to svc that sends through send, a uuid naming the socket that has
+// it open.
+func newInkStream(svc notebook.NotebookService, send func(uuid string, frame interface{})) *inkStream {
+	s := &inkStream{svc: svc, send: send, notes: svc.OpenNotes(), drawings: svc.Drawings(), view: svc.LiveView().UUID()}
 	svc.Subscribe(s)
 	return s
 }
@@ -761,12 +760,13 @@ func (s *inkStream) keepDrawing(container string, msg protocol.InkKeepDrawingFra
 // pageViewed hands the page msg names, of the note in container, to the page transcripts as looked
 // at; what comes of it is logged, not answered.
 func (s *inkStream) pageViewed(container string, msg protocol.InkPageViewedFrame) {
-	if s.transcripts == nil {
+	transcripts := s.svc.Transcripts()
+	if transcripts == nil {
 		return
 	}
 	page, err := link.ParseID(msg.PageID)
 	if err == nil {
-		err = s.transcripts.PageViewed(container, page)
+		err = transcripts.PageViewed(container, page)
 	}
 	if err != nil {
 		logger.Warn("ink: a page looked at", "container", container, "page", msg.PageID, "err", err.Error())

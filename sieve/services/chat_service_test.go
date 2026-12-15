@@ -137,8 +137,15 @@ func TestChatService_SaveRefusesAnExchangeThatIsNotAnAIBlock(t *testing.T) {
 
 func TestChatService_LoadNamesOnlyChats(t *testing.T) {
 	chats, st := newTestChats(t)
-	nb := newNotebook(t, notebooksOver(t, st), "Ideas")
-	for name, uuid := range map[string]string{"nothing": missingUUID, "a notebook": nb.UUID()} {
+	documents, err := services.NewDocumentService(st, block.NewDocumentCodec(block.GlobalRegistry()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	buffer, err := documents.New(domain.KindBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, uuid := range map[string]string{"nothing": missingUUID, "a document": buffer.UUID()} {
 		if _, err := chats.Load(uuid); !errors.Is(err, domain.ErrNotChat) {
 			t.Errorf("%s: err = %v, want ErrNotChat", name, err)
 		}

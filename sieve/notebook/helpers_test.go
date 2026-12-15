@@ -27,7 +27,7 @@ const companionID = "companion-identity"
 
 // newTestNotebooks builds the notebook service over a temporary store, with the prose and ink-page
 // kinds registered.
-func newTestNotebooks(t testing.TB) (NotebookService, *filestore.FileStore) {
+func newTestNotebooks(t testing.TB) (*notebookService, *filestore.FileStore) {
 	t.Helper()
 	st, err := filestore.NewFileStore(t.TempDir(), "testhost")
 	if err != nil {
@@ -41,7 +41,7 @@ func newTestNotebooks(t testing.TB) (NotebookService, *filestore.FileStore) {
 }
 
 // reopen is a service over a fresh store at st's root, resolving everything from disk.
-func reopen(t testing.TB, st *filestore.FileStore) NotebookService {
+func reopen(t testing.TB, st *filestore.FileStore) *notebookService {
 	t.Helper()
 	return notebooksOver(t, reopenStore(t, st))
 }
@@ -57,7 +57,7 @@ func reopenStore(t testing.TB, st *filestore.FileStore) *filestore.FileStore {
 }
 
 // notebooksOver is the notebook service over st, syncing through an ink service never started.
-func notebooksOver(t testing.TB, st *filestore.FileStore) NotebookService {
+func notebooksOver(t testing.TB, st *filestore.FileStore) *notebookService {
 	t.Helper()
 	return notebooksWired(t, st, syncWiring{})
 }
@@ -81,7 +81,8 @@ func notebooksWired(t testing.TB, st store.Store, w syncWiring) *notebookService
 	if w.staging == nil {
 		w.staging = NewNoteStaging(t.TempDir())
 	}
-	notebooks, err := NewNotebookService(st, block.NewNotebookCodec(), w.tablets, w.state, w.jobs, w.staging, w.inv)
+	notebooks, err := NewNotebookService(st, Wiring{Format: block.NewNotebookCodec(), Ink: w.tablets, Settings: w.state, Jobs: w.jobs,
+		Staging: w.staging, Invalidator: w.inv})
 	if err != nil {
 		t.Fatalf("NewNotebookService: %v", err)
 	}
@@ -90,9 +91,9 @@ func notebooksWired(t testing.TB, st store.Store, w syncWiring) *notebookService
 
 // createNotebook creates in notebooks a notebook of no pages whose facts are an empty log's from
 // companion, with no source note, its source its log, as edit, when not nil, leaves them.
-func createNotebook(t testing.TB, notebooks NotebookService, companion string, edit func(*domain.NotebookFacts)) *domain.Notebook {
+func createNotebook(t testing.TB, notebooks *notebookService, companion string, edit func(*domain.NotebookFacts)) *domain.Notebook {
 	t.Helper()
-	nb, err := notebooks.Create(func(uuid string) map[string]string {
+	nb, err := notebooks.create(func(uuid string) map[string]string {
 		facts := domain.NotebookFacts{Companion: companion, Source: domain.NewLeafAddress(uuid, StrokesKey).String()}
 		if edit != nil {
 			edit(&facts)
@@ -147,7 +148,7 @@ func pageEntry(id string, attrs map[string]interface{}) domain.SieveBlock {
 }
 
 // setPages makes pages, in order, every page of notebook uuid as stored, through notebooks.
-func setPages(t testing.TB, notebooks NotebookService, uuid string, pages ...domain.SieveBlock) {
+func setPages(t testing.TB, notebooks *notebookService, uuid string, pages ...domain.SieveBlock) {
 	t.Helper()
 	if _, err := notebooks.Update(uuid, func(nb *domain.Notebook) { nb.Rebuild(pages) }); err != nil {
 		t.Fatal(err)
@@ -199,7 +200,7 @@ func newTestEngine(t testing.TB, tracker *services.JobTracker) *services.JobEngi
 // service tells it (services.ContainerEvents), as stored when told: "own name={name} title={title}
 // seq={note_synced_seq}".
 type heardWrites struct {
-	notebooks NotebookService
+	notebooks *notebookService
 	mu        sync.Mutex
 	lines     []string
 }
@@ -250,4 +251,29 @@ func (s *notebookService) holdOpen(t testing.TB, replicas *NoteReplicas) {
 		defer s.syncMu.Unlock()
 		s.replicas, s.run = held, run
 	})
+}
+
+// toldEvents records what the service tells its services.ContainerEvents, one line each, in order:
+// what changed, with " created" on the write that made the notebook; "deleted {kind}".
+type toldEvents struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (e *toldEvents) add(line string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.lines = append(e.lines, line)
+}
+
+func (e *toldEvents) ContainerUpdated(_ string, change domain.ContainerChange, created bool) {
+	if created {
+		e.add(string(change) + " created")
+		return
+	}
+	e.add(string(change))
+}
+
+func (e *toldEvents) ContainerDeleted(_ string, kind domain.ContainerKind) {
+	e.add("deleted " + string(kind))
 }

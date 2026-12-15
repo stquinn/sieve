@@ -86,7 +86,7 @@ func (f *fakePlantuml) Render(source string) ([]byte, error) {
 // runHeld, runAsked), as kind describes it, a notebook's page landing through notes.
 type fakePageJobs struct {
 	t     *testing.T
-	notes NotebookService
+	notes *notebookService
 	kind  InkPageKind
 
 	mu        sync.Mutex
@@ -266,9 +266,9 @@ func newTranscriptsRig(t *testing.T, records ...link.Record) *transcriptsRig {
 		plantuml: &fakePlantuml{}, assets: &fakeDocumentAssets{}}
 	rig.jobs = &fakePageJobs{t: t, notes: rig.svc}
 	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
-	rig.transcripts = NewPageTranscripts(rig.svc, rig.images, rig.transcriber, rig.plantuml, block.NewDocumentCodec(block.GlobalRegistry()), rig.jobs,
+	rig.transcripts = newPageTranscripts(rig.svc, rig.images, rig.transcriber, rig.plantuml, block.NewDocumentCodec(block.GlobalRegistry()), rig.jobs,
 		rig.assets)
-	rig.jobs.kind = NewInkPageKind().TranscribedBy(rig.transcripts)
+	rig.jobs.kind = NewInkPageKind().transcribedBy(rig.transcripts)
 	return rig
 }
 
@@ -413,7 +413,7 @@ func TestPageTranscripts_TranscribesAPageOnDemandAndKeepsIt(t *testing.T) {
 			t.Errorf("asked again: %v", again.Attrs)
 		}
 		reopened := reopen(t, rig.st)
-		restarted := NewPageTranscripts(reopened, rig.images, rig.transcriber, rig.plantuml,
+		restarted := newPageTranscripts(reopened, rig.images, rig.transcriber, rig.plantuml,
 			block.NewDocumentCodec(block.GlobalRegistry()), rig.jobs, nil)
 		if err := restarted.ask(rig.uuid(), page(1)); err != nil || len(rig.jobs.take()) != 0 {
 			t.Errorf("after a restart: %v", err)
@@ -483,7 +483,7 @@ func TestPageTranscripts_AFailedTranscriptKeepsNothingAndSaysWhy(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
 				if tc.noDraw {
-					rig.transcripts.images = NewPageImages(rig.svc, nil)
+					rig.transcripts.images = newPageImages(rig.svc, nil)
 				}
 				rig.transcriber.set(func(f *fakeTranscriber) { f.err = tc.transcribeErr })
 				if err := rig.jobs.run(rig.uuid(), page(1)); err == nil || err.Error() != tc.want {
@@ -895,7 +895,7 @@ func TestPageTranscripts_ReconcileMovesKeptTranscriptsIntoTheirPages(t *testing.
 		c := rig.notebook()
 		save := func(name string, body []byte) {
 			t.Helper()
-			if _, err := rig.notebooks.SaveAsset(c, name, body); err != nil {
+			if _, err := rig.notebooks.saveAsset(c, name, body); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1151,7 +1151,7 @@ func TestPageTranscripts_NothingIsTranscribedUnaskedWhenItCannotBe(t *testing.T)
 				synctest.Test(t, func(t *testing.T) {
 					rig := newAutoRig(t, tc.auto, tc.tier, records...)
 					if !tc.drawer {
-						rig.images = NewPageImages(rig.svc, nil)
+						rig.images = newPageImages(rig.svc, nil)
 						rig.transcripts.images = rig.images
 					}
 					if got := tr.fire(rig, page(1)); got != tc.settled {
@@ -1257,8 +1257,8 @@ func TestPageTranscripts_APageBeingWrittenOnWaitsForItsNoteToSettle(t *testing.T
 		transcriber := &fakeTranscriber{tier: domain.TierSmart, transcript: theTranscript}
 		block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
 		jobs := &fakePageJobs{t: t, notes: rig.svc}
-		transcripts := NewPageTranscripts(rig.svc, rig.images, transcriber, &fakePlantuml{}, block.NewDocumentCodec(block.GlobalRegistry()), jobs, nil)
-		jobs.kind = NewInkPageKind().TranscribedBy(transcripts)
+		transcripts := newPageTranscripts(rig.svc, rig.images, transcriber, &fakePlantuml{}, block.NewDocumentCodec(block.GlobalRegistry()), jobs, nil)
+		jobs.kind = NewInkPageKind().transcribedBy(transcripts)
 		rig.settled(testSettle)
 		rig.namer.stop()
 		rig.namer = rig.newNamer()

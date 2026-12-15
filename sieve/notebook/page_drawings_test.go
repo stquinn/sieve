@@ -25,9 +25,9 @@ func drawingName(p link.ID, key string) string { return "drawing-" + p.String() 
 func TestPageDrawings_KeepNamesTheDrawingInItsPage(t *testing.T) {
 	rig := newImagesRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed),
 		pageAdd(page(2), 1, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
-	uuid, drawings := rig.uuid(), NewPageDrawings(rig.svc)
+	uuid, drawings := rig.uuid(), newPageDrawings(rig.svc)
 	unnamed := "notebook-" + page(1).String() + ".svg"
-	if _, err := rig.notebooks.SaveAsset(rig.notebook(), unnamed, drawingSVG("00ff-1-1", "2")); err != nil {
+	if _, err := rig.notebooks.saveAsset(rig.notebook(), unnamed, drawingSVG("00ff-1-1", "2")); err != nil {
 		t.Fatal(err)
 	}
 	if svg, key := drawings.Kept(uuid, page(1), "2"); svg != nil || key != "" {
@@ -89,7 +89,7 @@ func TestPageDrawings_KeepNamesTheDrawingInItsPage(t *testing.T) {
 // notebook does not hold, are refused, and keep nothing.
 func TestPageDrawings_RefusesADrawingItCannotName(t *testing.T) {
 	rig := newImagesRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed))
-	uuid, drawings := rig.uuid(), NewPageDrawings(rig.svc)
+	uuid, drawings := rig.uuid(), newPageDrawings(rig.svc)
 	for _, tc := range []struct {
 		name string
 		page link.ID

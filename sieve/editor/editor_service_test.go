@@ -16,7 +16,6 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
-	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 	"sieve/store"
 	"sieve/store/filestore"
@@ -256,8 +255,8 @@ func TestEditorService_CloseFlushesAndRemovesShadow(t *testing.T) {
 }
 
 // NewContainer makes, through the service that owns the kind, a buffer or a chat, untitled, and
-// opens neither; a note and a notebook their services refuse to make (services.ErrNotMadeHere), a
-// kind no service owns is ErrNoService, and nothing is made.
+// opens neither; a note its service refuses to make (services.ErrNotMadeHere), a kind no service
+// owns is ErrNoService, and nothing is made.
 func TestEditorService_NewContainerMakesWhatThePageCanMake(t *testing.T) {
 	chats, notebooks, ds, st := newTestChats(t)
 	es := newTestEditorOver(st, ds, chats, notebooks, 0)
@@ -269,7 +268,6 @@ func TestEditorService_NewContainerMakesWhatThePageCanMake(t *testing.T) {
 		{domain.KindBuffer, "Untitled 1", nil},
 		{domain.ChatKind, "Untitled chat", nil},
 		{domain.KindNote, "", services.ErrNotMadeHere},
-		{domain.NotebookKind, "", services.ErrNotMadeHere},
 		{domain.TabKindPrompt, "", ErrNoService},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
@@ -331,16 +329,7 @@ func TestEditorService_RenameRenamesTheContainerAndItsTab(t *testing.T) {
 		t.Fatal(err)
 	}
 	buffer := newBuffer(t, ds)
-	newNotebook := func(props map[string][]string) string {
-		nb, err := notebooks.Create(func(string) map[string]string {
-			return domain.NotebookFacts{Title: "Ideas", Properties: props}.Meta()
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return nb.UUID()
-	}
-	nb, diary := newNotebook(nil), newNotebook(map[string][]string{"type": {"diary"}})
+	nb := notebooks.add(t, func(string) map[string]string { return domain.NotebookFacts{Title: "Ideas"}.Meta() })
 	for _, tc := range []struct {
 		name, uuid, to string
 		err            error
@@ -351,7 +340,6 @@ func TestEditorService_RenameRenamesTheContainerAndItsTab(t *testing.T) {
 		{"a buffer named by hand", buffer.UUID(), "Plans", nil, "Plans"},
 		{"a buffer named blank", buffer.UUID(), " ", services.ErrBlankDocumentName, ""},
 		{"a notebook named by hand", nb, "Mine", nil, "Mine"},
-		{"a diary", diary, "Mine", notebook.ErrNotebookNamedByTablet, ""},
 		{"nothing", ident.New(), "x", domain.ErrNotContainer, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -399,26 +387,12 @@ func (w *containerWrites) ContainerDeleted(string, domain.ContainerKind) {
 	w.lines = append(w.lines, "deleted")
 }
 
-// refusingNotebooks is a notebook service that refuses each delete with err while err is set.
-type refusingNotebooks struct {
-	notebook.NotebookService
-	err error
-}
-
-func (r *refusingNotebooks) Delete(uuid string) error {
-	if r.err != nil {
-		return r.err
-	}
-	return r.NotebookService.Delete(uuid)
-}
-
 // Delete removes a container through the service that owns its kind and then ends the session
 // holding it open, writing nothing: a debounced save that was owed never writes the container back.
 // A delete the service refuses, and a uuid naming no container, end nothing.
 func TestEditorService_DeleteEndsTheSessionOnlyOnceTheContainerIsGone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		chats, held, ds, st := newTestChats(t)
-		notebooks := &refusingNotebooks{NotebookService: held}
+		chats, notebooks, ds, st := newTestChats(t)
 		es := newTestEditorOver(st, ds, chats, notebooks, time.Second)
 		writes := &containerWrites{}
 		ds.SetEvents(writes)
@@ -432,23 +406,17 @@ func TestEditorService_DeleteEndsTheSessionOnlyOnceTheContainerIsGone(t *testing
 		if err := es.Delete(ident.New()); !errors.Is(err, domain.ErrNotContainer) || es.sessionFor(uuid) == nil {
 			t.Fatalf("Delete of nothing: %v, and the open session ended: %v", err, es.sessionFor(uuid) == nil)
 		}
-		nb, err := notebooks.Create(func(string) map[string]string { return map[string]string{"note_title": "Ideas"} })
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := es.Open(nb.UUID()); err != nil {
+		nb := notebooks.add(t, func(string) map[string]string { return domain.NotebookFacts{Title: "Ideas"}.Meta() })
+		if err := es.Open(nb); err != nil {
 			t.Fatal(err)
 		}
 		stillOffered := errors.New("still offered")
-		notebooks.err = stillOffered
-		if err := es.Delete(nb.UUID()); !errors.Is(err, stillOffered) || es.sessionFor(nb.UUID()) == nil {
-			t.Fatalf("a refused Delete: %v, and its open session ended: %v", err, es.sessionFor(nb.UUID()) == nil)
+		notebooks.refuse = stillOffered
+		if err := es.Delete(nb); !errors.Is(err, stillOffered) || es.sessionFor(nb) == nil {
+			t.Fatalf("a refused Delete: %v, and its open session ended: %v", err, es.sessionFor(nb) == nil)
 		}
-		if _, err := notebooks.Load(nb.UUID()); err != nil {
-			t.Fatalf("the notebook after a refused Delete: %v", err)
-		}
-		notebooks.err = nil
-		for _, gone := range []string{nb.UUID(), uuid} {
+		notebooks.refuse = nil
+		for _, gone := range []string{nb, uuid} {
 			if err := es.Delete(gone); err != nil {
 				t.Fatalf("Delete: %v", err)
 			}
@@ -488,10 +456,7 @@ func TestEditorService_NameNowAsksWhoeverNamesTheKind(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		nb, err := notebooks.Create(func(string) map[string]string { return map[string]string{"note_title": "Ideas"} })
-		if err != nil {
-			t.Fatal(err)
-		}
+		nb := notebooks.add(t, func(string) map[string]string { return domain.NotebookFacts{Title: "Ideas"}.Meta() })
 		refusedByNamer := errors.New("no answer yet")
 		for _, tc := range []struct {
 			name, uuid string
@@ -502,7 +467,7 @@ func TestEditorService_NameNowAsksWhoeverNamesTheKind(t *testing.T) {
 			{"a chat", chat.UUID(), nil, nil, ""},
 			{"a chat its namer refuses", chat.UUID(), refusedByNamer, refusedByNamer, "Refused: no answer yet"},
 			{"a buffer", buffer.UUID(), nil, nil, ""},
-			{"a notebook nothing names", nb.UUID(), nil, ErrNoNamer, "Nothing names a digital-note now."},
+			{"a notebook nothing names", nb, nil, ErrNoNamer, "Nothing names a digital-note now."},
 			{"nothing", ident.New(), nil, domain.ErrNotContainer, "This is not something Sieve can name."},
 		} {
 			namer.err = tc.namerErr
@@ -2824,26 +2789,23 @@ func TestEditorService_AReplacementIsAutosavedLikeAnyOtherEdit(t *testing.T) {
 // behind; with nothing to say which container a uuid names, it opens as no
 // container, and its blocks are refused as no container's.
 func TestEditorService_OpenRefusesANotebookWithoutItsService(t *testing.T) {
-	notebooks, ds, st := newTestNotebooks(t)
-	nb, err := notebooks.Create(func(string) map[string]string { return nil })
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	chats, notebooks, ds, st := newTestChats(t)
+	nb := notebooks.add(t, func(string) map[string]string { return nil })
 
-	unwritable := newTestEditor(t, ds, st, 0)
+	unwritable := newTestEditorOver(st, ds, chats, notebooks, 0)
 	unwritable.SetNotebooks(nil)
-	if err := unwritable.Open(nb.UUID()); err == nil {
+	if err := unwritable.Open(nb); err == nil {
 		t.Fatal("a notebook opened without its service")
 	}
-	if unwritable.sessionFor(nb.UUID()) != nil {
+	if unwritable.sessionFor(nb) != nil {
 		t.Error("a session was left behind for the notebook")
 	}
 
 	es := NewEditorService(ds, nil, block.NewDocumentCodec(block.GlobalRegistry()), 0)
-	if err := es.Open(nb.UUID()); !errors.Is(err, domain.ErrNotContainer) {
+	if err := es.Open(nb); !errors.Is(err, domain.ErrNotContainer) {
 		t.Fatalf("Open = %v, want ErrNotContainer", err)
 	}
-	if _, err := es.Blocks(nb.UUID()); !errors.Is(err, domain.ErrNotContainer) {
+	if _, err := es.Blocks(nb); !errors.Is(err, domain.ErrNotContainer) {
 		t.Errorf("Blocks = %v, want ErrNotContainer", err)
 	}
 }

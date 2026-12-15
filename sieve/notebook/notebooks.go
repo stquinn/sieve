@@ -31,16 +31,16 @@ const (
 const UntitledNotebook = domain.UntitledNotebook
 
 // Notebooks is the Router's source for the notebooks this Sieve holds. Search offers them as
-// NotebookService.searchNotebooks finds them. Resolve answers an address in a notebook from the
+// the service's searchNotebooks finds them. Resolve answers an address in a notebook from the
 // notebook itself: at container grain the notebook, and at a leaf one of its pages or a file kept
 // beside it. Anything that is not a notebook, a pinned address and a leaf the notebook does not
 // hold are domain.ErrNodeNotFound.
 type Notebooks struct {
-	svc NotebookService
+	svc *notebookService
 }
 
-// NewNotebooks is the source of svc's notebooks.
-func NewNotebooks(svc NotebookService) *Notebooks {
+// newNotebooks is the source of svc's notebooks.
+func newNotebooks(svc *notebookService) *Notebooks {
 	return &Notebooks{svc: svc}
 }
 
@@ -109,7 +109,7 @@ func (s *notebookService) searchNotebooks(c domain.SearchCriteria) []domain.Cand
 	if !c.Includes(string(KindDigitalNote), true) || !c.InFolder("") {
 		return nil
 	}
-	found, err := s.Find(nil)
+	found, err := s.find(nil)
 	if err != nil {
 		logger.Warn("ink: searching notebooks", "err", err.Error())
 		return nil

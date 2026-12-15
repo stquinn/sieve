@@ -363,7 +363,7 @@ func TestInkPageKind_APageInADocument(t *testing.T) {
 func TestInkPageKind_AnImageIsTurnedIntoAPage(t *testing.T) {
 	const doc = "0198c1a0-0001-7000-8000-0000000000b1"
 	transcribing := func(tier domain.Tier) InkPageKind {
-		return NewInkPageKind().TranscribedBy(NewPageTranscripts(nil, nil, &fakeTranscriber{tier: tier}, nil, nil, nil, nil))
+		return NewInkPageKind().transcribedBy(newPageTranscripts(nil, nil, &fakeTranscriber{tier: tier}, nil, nil, nil, nil))
 	}
 	view := func(kind string, attrs map[string]interface{}) block.ContentEntry {
 		raw, err := json.Marshal(attrs)

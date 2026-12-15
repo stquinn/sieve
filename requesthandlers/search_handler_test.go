@@ -15,6 +15,7 @@ import (
 	"sieve/sieve/notebook"
 
 	"github.com/go-chi/chi/v5"
+	"sieve/sieve/notebook/notebooktest"
 )
 
 // recordingSearch is a domain.SearchService double: it records every criteria it
@@ -196,8 +197,8 @@ func TestSearchHandler_QuickSwitcherMarksWhatIsOpen(t *testing.T) {
 // found otherwise opens the notebook as a whole.
 func TestSearchHandler_FindsANotebook(t *testing.T) {
 	srv, sp := newInkServer(t)
-	c := newStoredNotebook(t, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Untitled 05/11" })
-	if _, err := sp.Notebooks.Describe(c.UUID(), domain.NoteMetadata{Title: "Kitchen plans", Summary: "A rough budget.", Keywords: []string{"extension"}}, 3); err != nil {
+	c := newStoredNotebook(t, sp.Store, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Untitled 05/11" })
+	if _, err := notebooktest.Describe(sp.Store, sp.Notebooks, c.UUID(), domain.NoteMetadata{Title: "Kitchen plans", Summary: "A rough budget.", Keywords: []string{"extension"}}, 3); err != nil {
 		t.Fatal(err)
 	}
 	opens := `data-container="` + c.UUID() + `">`

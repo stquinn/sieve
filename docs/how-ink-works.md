@@ -156,7 +156,7 @@ its sidebar row shows it as needing a newer Sieve, with a count in Settings → 
 - **`OpenNotes` / `OpenNote`** — the notes held open for views, each held by the destinations
   (sockets) that asked its pages. An open note answers pages and hands out stroke changes at the
   seq it reflects, and is restarted when its log is rewound or first published. Opening one reads
-  no log. A page is answered from its own log (`NotebookService.pageLog`) when that log stands at the
+  no log. A page is answered from its own log (the notebook service's `pageLog`) when that log stands at the
   note's key, or the note stands at none and the key reaches the seq the log is known to reach;
   the answer is the one the whole log gives. The note then stands at that key unreplayed, as after
   a kept drawing, and is replayed up to it when a record is committed, a drawing is kept of a page
@@ -192,7 +192,7 @@ durable-only.
 ## 7. Finding notes: Notebooks
 
 `Notebooks` is the Router's source for Digital Notes, registered after the documents. Notes are found by name, summary and keywords/categories, read from `.meta`
-(`NotebookService.searchNotebooks`), and, when a search asks for content and has terms, by the text of each
+(the notebook service's `searchNotebooks`), and, when a search asks for content and has terms, by the text of each
 page's transcript, read from the pages through `block.Registry.SearchTexts`; a content
 hit's `Detail` is the page's place, `Page n` or `Page n - name` (`domain.Notebook.PageName`), then ` · ` and the text around the match, cut by `SearchCriteria.Snippet` as a
 document's is, and its `At` is that page's address, `sieve://{note}/{page}`, while its `URI` stays the
@@ -282,7 +282,7 @@ client merges an attrs update and never drops a key. A notebook is written only 
 remove, order or attrs event for each. The notebook's `.meta`, its facts among it, is the load
 answer's `meta`, as every container's is, and its name the answer's `name`. Neither the shadow nor
 the reload announces a change of them: `NotebookService` does, as it writes. A content write whose
-`.meta` changed beyond the keys the store stamps on it (`NotebookService.metaChanged` leaves out
+`.meta` changed beyond the keys the store stamps on it (the notebook service's `metaChanged` leaves out
 `version` and `modified`), and every write of the `.meta` alone, is announced through
 `services.ContainerEvents.ContainerUpdated`, which the workspace sends every workspace socket as one
 `container-updated` read from the store, carrying both whole, which the client takes in place of

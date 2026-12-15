@@ -4,7 +4,6 @@ import (
 	"slices"
 	"testing"
 
-	"sieve/ident"
 	"sieve/sieve/domain"
 	"sieve/store"
 )
@@ -37,10 +36,6 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 			return c.UUID()
 		}
 	}
-	notebook := func(t *testing.T, r containersRig) string {
-		t.Helper()
-		return newNotebook(t, r.notebooks, "Ideas").UUID()
-	}
 	document := func(t *testing.T, r containersRig, uuid string) domain.Document {
 		t.Helper()
 		doc, err := r.documents.LoadByUUID(uuid)
@@ -58,14 +53,6 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 		c.SetExchanges(append(c.Exchanges(), askedChat("And a turn?")))
 		if _, err := r.chats.Save(c); err != nil {
 			t.Fatal(err)
-		}
-	}
-	update := func(edit func(*domain.Notebook)) write {
-		return func(t *testing.T, r containersRig, uuid string) {
-			t.Helper()
-			if _, err := r.notebooks.Update(uuid, edit); err != nil {
-				t.Fatal(err)
-			}
 		}
 	}
 	for _, tc := range []struct {
@@ -162,38 +149,6 @@ func TestContainerEvents_EachServiceTellsEachWrite(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, []string{"deleted chat"}},
-		{"a notebook created", nil, func(t *testing.T, r containersRig, _ string) { notebook(t, r) }, []string{"meta created"}},
-		{"a page synced in", notebook, update(func(nb *domain.Notebook) {
-			page := ident.New()
-			nb.Rebuild([]domain.SieveBlock{{ID: page, Kind: domain.PageKind, Attrs: map[string]interface{}{"id": page, "bounds": "fixed"}}})
-		}),
-			[]string{"state", "meta"}},
-		{"a notebook's facts alone", notebook, update(func(nb *domain.Notebook) { nb.SetSyncedSeq(5) }), []string{"meta"}},
-		{"a notebook update that changes nothing", notebook, update(func(*domain.Notebook) {}), nil},
-		{"a notebook saved unchanged", notebook, func(t *testing.T, r containersRig, uuid string) {
-			nb, err := r.notebooks.Load(uuid)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := r.notebooks.Save(nb); err != nil {
-				t.Fatal(err)
-			}
-		}, nil},
-		{"a notebook renamed", notebook, func(t *testing.T, r containersRig, uuid string) {
-			if _, err := r.notebooks.Rename(uuid, "Kitchen"); err != nil {
-				t.Fatal(err)
-			}
-		}, []string{"meta"}},
-		{"a notebook described", notebook, func(t *testing.T, r containersRig, uuid string) {
-			if _, err := r.notebooks.Describe(uuid, domain.NoteMetadata{Title: "Kitchen"}, 3); err != nil {
-				t.Fatal(err)
-			}
-		}, []string{"meta"}},
-		{"a notebook deleted", notebook, func(t *testing.T, r containersRig, uuid string) {
-			if err := r.notebooks.Delete(uuid); err != nil {
-				t.Fatal(err)
-			}
-		}, []string{"deleted " + string(domain.NotebookKind)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newContainersRig(t)

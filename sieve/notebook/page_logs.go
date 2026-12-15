@@ -30,7 +30,7 @@ import (
 // from its log without reading the notebook's. It is safe for concurrent use; Bring and read take
 // no lock of the notebook's replica and may be called under one.
 type PageLogs struct {
-	notebooks NotebookService
+	notebooks *notebookService
 
 	mu sync.Mutex
 	// brought is, by notebook uuid, how far that notebook's page logs were last brought.
@@ -62,8 +62,8 @@ type pageLogRead struct {
 	at  logKey
 }
 
-// NewPageLogs keeps the page logs of the notebooks of notebooks.
-func NewPageLogs(notebooks NotebookService) *PageLogs {
+// newPageLogs keeps the page logs of the notebooks of notebooks.
+func newPageLogs(notebooks *notebookService) *PageLogs {
 	return &PageLogs{notebooks: notebooks, brought: map[string]*broughtLogs{}}
 }
 
@@ -111,7 +111,7 @@ func (l *PageLogs) ReconcileJob() services.JobDescriptor {
 // Reconcile brings the page logs of every notebook up to its log as stored (Bring); a notebook
 // whose logs cannot be brought is logged.
 func (l *PageLogs) Reconcile() {
-	found, err := l.notebooks.Find(nil)
+	found, err := l.notebooks.find(nil)
 	if err != nil {
 		logger.Warn("ink: finding the notebooks whose page logs to bring", "err", err.Error())
 		return
@@ -120,7 +120,7 @@ func (l *PageLogs) Reconcile() {
 		nb, err := l.notebooks.Load(uuid)
 		if err == nil {
 			var size int64
-			if log, lerr := l.notebooks.LoadAsset(nb, StrokesKey); lerr == nil {
+			if log, lerr := l.notebooks.loadAsset(nb, StrokesKey); lerr == nil {
 				size = log.Size()
 			}
 			err = l.Bring(nb, size, nil)
@@ -145,13 +145,13 @@ func (l *PageLogs) read(nb *domain.Notebook, page link.ID, tail []byte) (pageLog
 		return pageLogRead{}, false
 	}
 	var stored int64
-	if asset, err := l.notebooks.LoadAsset(nb, StrokesKey); err == nil {
+	if asset, err := l.notebooks.loadAsset(nb, StrokesKey); err == nil {
 		stored = asset.Size()
 	}
 	if stored != b.length {
 		return pageLogRead{}, false
 	}
-	asset, err := l.notebooks.LoadAsset(nb, NewInkPageKind().LogKey(page.String()))
+	asset, err := l.notebooks.loadAsset(nb, NewInkPageKind().LogKey(page.String()))
 	if err != nil {
 		return pageLogRead{}, false
 	}
@@ -271,16 +271,16 @@ func (l *PageLogs) appendTail(nb *domain.Notebook, b *broughtLogs, tail []byte) 
 		if !ok {
 			continue
 		}
-		write := l.notebooks.AppendAsset
+		write := l.notebooks.appendAsset
 		if begun[page] {
-			write = l.notebooks.SaveAsset
+			write = l.notebooks.saveAsset
 		}
 		if _, err := write(nb, kind.LogKey(page.String()), data); err != nil {
 			return true, fmt.Errorf("ink: writing the log of page %s of %s: %w", page, nb.UUID(), err)
 		}
 	}
 	for _, page := range gone {
-		if err := l.notebooks.DeleteAsset(nb, kind.LogKey(page.String())); err != nil {
+		if err := l.notebooks.deleteAsset(nb, kind.LogKey(page.String())); err != nil {
 			return true, fmt.Errorf("ink: deleting the log of page %s of %s: %w", page, nb.UUID(), err)
 		}
 	}
@@ -297,7 +297,7 @@ func (l *PageLogs) rebuild(uuid string, b *broughtLogs) error {
 		return err
 	}
 	var log []byte
-	if asset, err := l.notebooks.LoadAsset(nb, StrokesKey); err == nil {
+	if asset, err := l.notebooks.loadAsset(nb, StrokesKey); err == nil {
 		log = asset.Body()
 	}
 	fold := NewHeaderFold(uuid)
@@ -330,16 +330,16 @@ func (l *PageLogs) rebuild(uuid string, b *broughtLogs) error {
 		present[p.ID.String()] = true
 		key := kind.LogKey(p.ID.String())
 		var held []byte
-		if asset, err := l.notebooks.LoadAsset(nb, key); err == nil {
+		if asset, err := l.notebooks.loadAsset(nb, key); err == nil {
 			held = asset.Body()
 		}
 		var werr error
 		switch whole := want[p.ID]; {
 		case bytes.Equal(held, whole):
 		case len(held) > 0 && bytes.HasPrefix(whole, held):
-			_, werr = l.notebooks.AppendAsset(nb, key, whole[len(held):])
+			_, werr = l.notebooks.appendAsset(nb, key, whole[len(held):])
 		default:
-			_, werr = l.notebooks.SaveAsset(nb, key, whole)
+			_, werr = l.notebooks.saveAsset(nb, key, whole)
 		}
 		if err := werr; err != nil {
 			return fmt.Errorf("ink: writing the log of page %s of %s: %w", p.ID, uuid, err)
@@ -347,7 +347,7 @@ func (l *PageLogs) rebuild(uuid string, b *broughtLogs) error {
 	}
 	for _, a := range nb.Assets() {
 		if page, ok := kind.LogOf(a.Key()); ok && !present[page.String()] {
-			if err := l.notebooks.DeleteAsset(nb, a.Key()); err != nil {
+			if err := l.notebooks.deleteAsset(nb, a.Key()); err != nil {
 				return fmt.Errorf("ink: deleting the log of page %s of %s: %w", page, uuid, err)
 			}
 		}

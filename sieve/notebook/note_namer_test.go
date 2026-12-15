@@ -129,7 +129,7 @@ func (rig *namerRig) nameNow() error {
 
 // newNamer is a namer over the rig, started, as a Sieve starting again builds it.
 func (rig *namerRig) newNamer() *NoteNamer {
-	n := NewNoteNamer(rig.svc, rig.images, rig.describer, rig.engine)
+	n := newNoteNamer(rig.svc, rig.images, rig.describer, rig.engine)
 	n.now, n.afterFunc = rig.clock.Now, rig.clock.AfterFunc
 	n.start()
 	rig.t.Cleanup(n.stop)

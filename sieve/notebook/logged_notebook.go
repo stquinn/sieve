@@ -68,7 +68,7 @@ func NewLoggedNotebook(note *StrokeBasedNote, p Provenance) LoggedNotebook {
 func (l LoggedNotebook) Meta() map[string]string { return l.facts.Meta() }
 
 // Born are the facts of the new notebook uuid as .meta values: Meta, with its source asset the
-// absolute address of its log. It is what NotebookService.Create is handed.
+// absolute address of its log. It is what the notebook service creates the notebook with.
 func (l LoggedNotebook) Born(uuid string) map[string]string {
 	facts := l.facts
 	facts.Source = domain.NewLeafAddress(uuid, StrokesKey).String()

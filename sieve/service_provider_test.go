@@ -133,11 +133,11 @@ func TestServiceProvider_InitClosesAnEarlierRunsLiveTabs(t *testing.T) {
 	}
 }
 
-// The bound editor Init wires renames and deletes a container of every kind through the service
-// that owns the kind, which applies its rules: a rename takes each tab of the container with it, and
-// what the service refuses (a blank document name, a notebook's name too long for its tablet, a
-// diary's name) renames neither the container nor its tab. A chat is named now by the chats' namer,
-// which with no AI configured refuses in its own words.
+// The bound editor Init wires renames and deletes a container of every kind made in Sieve through
+// the service that owns the kind, which applies its rules: a rename takes each tab of the container
+// with it, and what the service refuses (a blank document name) renames neither the container nor
+// its tab. A chat is named now by the chats' namer, which with no AI configured refuses in its own
+// words.
 func TestServiceProvider_TheBoundEditorActsThroughTheServiceOfEachKind(t *testing.T) {
 	dir := t.TempDir()
 	fs, err := filestore.NewFileStore(dir, "testhost")
@@ -166,17 +166,6 @@ func TestServiceProvider_TheBoundEditorActsThroughTheServiceOfEachKind(t *testin
 		}
 		return note.UUID()
 	}
-	synced := func(props map[string][]string) func(t *testing.T) string {
-		return func(t *testing.T) string {
-			nb, err := s.Notebooks.Create(func(string) map[string]string {
-				return domain.NotebookFacts{Title: "November", Properties: props}.Meta()
-			})
-			if err != nil {
-				t.Fatalf("Create: %v", err)
-			}
-			return nb.UUID()
-		}
-	}
 	for _, tc := range []struct {
 		name    string
 		make    func(t *testing.T) string
@@ -187,9 +176,6 @@ func TestServiceProvider_TheBoundEditorActsThroughTheServiceOfEachKind(t *testin
 		{"a buffer named blank", made(domain.KindBuffer), " ", services.ErrBlankDocumentName},
 		{"a note", filed, "Trips", nil},
 		{"a chat", made(domain.ChatKind), "Trips", nil},
-		{"a notebook", synced(nil), "Trips", nil},
-		{"a notebook named past its tablet's limit", synced(nil), strings.Repeat("n", notebook.MaxNotebookNameBytes+1), notebook.ErrNotebookNameTooLong},
-		{"a diary", synced(map[string][]string{"type": {"diary"}}), "Trips", notebook.ErrNotebookNamedByTablet},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			uuid := tc.make(t)
@@ -268,28 +254,13 @@ func TestServiceProvider_InitEndsTheEngineItHad(t *testing.T) {
 	}
 }
 
-// The Router the composition root builds finds documents and notebooks ranked together, offers a
-// notebook to a durable-only search and never a buffer, and opens a notebook as a container of its
-// own kind with its name.
+// The Router the composition root builds finds documents and a synced notebook ranked together,
+// newest first, offers the notebook to a durable-only search and never a buffer, and opens the
+// notebook as a container of its own kind with its name.
 func TestServiceProvider_TheSearchFindsDocumentsAndNotebooksNewestFirst(t *testing.T) {
-	dir := t.TempDir()
-	fs, err := filestore.NewFileStore(dir, "testhost")
-	if err != nil {
-		t.Fatalf("NewFileStore: %v", err)
-	}
-	s := &ServiceProvider{Jobs: services.NewJobTracker()}
-	s.Init(fs, dir, nil)
-	t.Cleanup(s.Editor.CloseAll)
-	resetRegistryWithProse(t)
+	s, _, _, synced := syncedSieve(t)
 	buffer, err := s.Documents.New(domain.KindBuffer)
 	if err != nil {
-		t.Fatal(err)
-	}
-	c, err := s.Notebooks.Create(func(string) map[string]string { return domain.NotebookFacts{Title: "Untitled 05/11"}.Meta() })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Notebooks.Describe(c.UUID(), domain.NoteMetadata{Title: "Kitchen plans", Summary: "A rough budget."}, 3); err != nil {
 		t.Fatal(err)
 	}
 	name := domain.SearchFields{domain.SearchName}
@@ -297,15 +268,15 @@ func TestServiceProvider_TheSearchFindsDocumentsAndNotebooksNewestFirst(t *testi
 	for _, hit := range s.Search.Search(domain.SearchCriteria{Fields: name}) {
 		found = append(found, hit.Kind+" "+hit.Container())
 	}
-	if want := []string{string(notebook.KindDigitalNote) + " " + c.UUID(), "buffer " + buffer.UUID()}; !reflect.DeepEqual(found, want) {
+	if want := []string{"buffer " + buffer.UUID(), string(notebook.KindDigitalNote) + " " + synced}; !reflect.DeepEqual(found, want) {
 		t.Errorf("everything by name: %v, want %v", found, want)
 	}
-	durable := s.Search.Search(domain.SearchCriteria{Terms: "budget", Fields: domain.SearchFields{domain.SearchSummary}, DurableOnly: true})
-	if len(durable) != 1 || durable[0].Title != "Kitchen plans" || durable[0].Summary != "A rough budget." {
+	durable := s.Search.Search(domain.SearchCriteria{Fields: name, DurableOnly: true})
+	if len(durable) != 1 || durable[0].Container() != synced || durable[0].Title != "Ideas" {
 		t.Errorf("durable only: %+v", durable)
 	}
-	target, err := s.Nodes.Target("sieve://" + c.UUID())
-	if err != nil || target.UUID != c.UUID() || target.Kind != string(notebook.KindDigitalNote) || target.Title != "Kitchen plans" {
+	target, err := s.Nodes.Target("sieve://" + synced)
+	if err != nil || target.UUID != synced || target.Kind != string(notebook.KindDigitalNote) || target.Title != "Ideas" {
 		t.Errorf("Target = %+v, %v", target, err)
 	}
 }
@@ -316,24 +287,7 @@ func TestServiceProvider_TheSearchFindsDocumentsAndNotebooksNewestFirst(t *testi
 // command's badge shows. The AI tier is a stub CLI, so nothing here execs one:
 // an AI command's Work is not run.
 func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *testing.T) {
-	dir := t.TempDir()
-	fs, err := filestore.NewFileStore(dir, "testhost")
-	if err != nil {
-		t.Fatalf("NewFileStore: %v", err)
-	}
-	s := &ServiceProvider{Jobs: services.NewJobTracker()}
-	s.Init(fs, dir, nil)
-	t.Cleanup(s.Editor.CloseAll)
-	resetRegistryWithProse(t)
-	stub := filepath.Join(t.TempDir(), "stub-ai-cli")
-	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.State.UpdateSettings(func(settings *domain.Settings) {
-		settings.CLI, settings.CLIPath = "claude", stub
-	}); err != nil {
-		t.Fatal(err)
-	}
+	s, _, _, digitalNote := syncedSieve(t)
 
 	emptyChat, err := s.Chats.New(domain.ChatKind)
 	if err != nil {
@@ -361,11 +315,6 @@ func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *tes
 	doc := made.(domain.Document)
 	doc.SetBody([]byte("This is a document with body content."))
 	doc, err = s.Documents.Save(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	digitalNote, err := s.Notebooks.Create(func(string) map[string]string { return domain.NotebookFacts{Title: "Kitchen Plans"}.Meta() })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +390,7 @@ func TestServiceProvider_EveryCommandFromAChatWorksOrRefusesInItsOwnWords(t *tes
 		},
 		{
 			name: "a digital note",
-			uuid: digitalNote.UUID(),
+			uuid: digitalNote,
 			want: map[string]string{
 				"btw":           works,
 				"now":           works,
@@ -582,8 +531,9 @@ func (c *transcribingCLI) ran() []string {
 
 // syncedSieve is a Sieve built by Init over a fresh store, its AI's CLI a transcribingCLI and its
 // pages drawn by a pngDrawer, with Ink enabled and its tablet a scripted companion listening on a
-// TCP socket, as a companion that listens instead of advertising does. Ink has synced the tablet's
-// note once and stopped. It answers the uuid of the notebook the note is stored as.
+// TCP socket, as a companion that listens instead of advertising does. Its bound services are built
+// before Init, as Wails binds them. Ink has synced the tablet's note once and stopped. It answers the
+// uuid of the notebook the note is stored as.
 func syncedSieve(t *testing.T) (*ServiceProvider, *transcribingCLI, *pngDrawer, string) {
 	t.Helper()
 	companion := link.NewScriptedCompanion(tabletKey, tabletNote, tabletPage, tabletRecord)
@@ -627,6 +577,7 @@ func syncedSieve(t *testing.T) (*ServiceProvider, *transcribingCLI, *pngDrawer, 
 
 	drawer := &pngDrawer{}
 	s := &ServiceProvider{Jobs: services.NewJobTracker(), InkDrawer: drawer}
+	s.Bound()
 	s.Init(fs, dir, nil)
 	t.Cleanup(s.Editor.CloseAll)
 	resetRegistryWithProse(t)
@@ -642,18 +593,16 @@ func syncedSieve(t *testing.T) (*ServiceProvider, *transcribingCLI, *pngDrawer, 
 	}
 	s.Notebooks.StopSync()
 
-	found, err := s.Notebooks.Find(map[string]string{"note_source_id": tabletNote.String()})
-	if err != nil || len(found) != 1 {
-		t.Fatalf("the tablet's note is stored as %v, %v", found, err)
+	notes := s.Notebooks.Status().Notes
+	if len(notes) != 1 {
+		t.Fatalf("the tablet's note is stored as %+v", notes)
 	}
-	for uuid := range found {
-		return s, transcriber, drawer, uuid
-	}
-	return nil, nil, nil, ""
+	return s, transcriber, drawer, notes[0].UUID
 }
 
 // A tablet's note synced over the link is stored as a notebook of its pages, called by the note's
-// title, and is opened by the editor as a notebook.
+// title, and is opened by the editor as a notebook. The bound editor renames it, taking its tab with
+// it, and deletes it, through the notebook service.
 func TestServiceProvider_ATabletsNoteIsStoredAsANotebook(t *testing.T) {
 	s, _, _, uuid := syncedSieve(t)
 	nb, err := s.Notebooks.Load(uuid)
@@ -668,6 +617,25 @@ func TestServiceProvider_ATabletsNoteIsStoredAsANotebook(t *testing.T) {
 	}
 	if kind, ok := s.Editor.ContainerKind(uuid); !ok || kind != string(notebook.KindDigitalNote) {
 		t.Errorf("the editor opened it as %q, %t", kind, ok)
+	}
+
+	if _, err := s.State.UpdateSession(func(session *domain.Session) {
+		session.Tabs = []domain.Tab{{ID: uuid, Kind: string(domain.NotebookKind), DisplayName: "Ideas"}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bound := s.Bound()
+	if renamed, err := bound.Editor.Rename(uuid, "Trips"); err != nil || renamed.Name() != "Trips" {
+		t.Errorf("Rename = %v, %v; want it called Trips", renamed, err)
+	}
+	if tabs := s.State.LoadSession().Tabs; len(tabs) != 1 || tabs[0].DisplayName != "Trips" {
+		t.Errorf("tabs %+v, want its tab called Trips", tabs)
+	}
+	if err := bound.Editor.Delete(uuid); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := s.Containers.Load(uuid); !errors.Is(err, domain.ErrNotContainer) {
+		t.Errorf("the notebook after Delete: %v", err)
 	}
 }
 

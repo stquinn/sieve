@@ -86,8 +86,9 @@ type containerRig struct {
 }
 
 // newContainerRig is the containerRig over fs, whose notebooks sync from the tablets tablets
-// reaches, or from none when it is nil; debounce is the editor's autosave, 0 the default.
-func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration, tablets radio.Radio) containerRig {
+// reaches, or from none when it is nil, and are wired as each of wire leaves them; debounce is the
+// editor's autosave, 0 the default.
+func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration, tablets radio.Radio, wire ...func(*notebook.Wiring)) containerRig {
 	t.Helper()
 	ds, err := services.NewDocumentService(fs, block.NewDocumentCodec(block.GlobalRegistry()))
 	if err != nil {
@@ -97,7 +98,7 @@ func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration, table
 	if err != nil {
 		t.Fatalf("NewStateService: %v", err)
 	}
-	notebooks := notebooksOver(t, fs, state, tablets)
+	notebooks := notebooksOver(t, fs, state, tablets, wire...)
 	chats, err := services.NewChatService(fs, block.NewChatCodec(block.GlobalRegistry()))
 	if err != nil {
 		t.Fatalf("NewChatService: %v", err)
@@ -108,16 +109,21 @@ func newContainerRig(t *testing.T, fs store.Store, debounce time.Duration, table
 	es.SetNotebooks(notebooks)
 	es.SetContainers(containers)
 	notebooks.SetChangeListener(es)
+	notebooks.SetPageJobs(es)
 	t.Cleanup(es.CloseAll)
 	return containerRig{state: state, ds: ds, chats: chats, notebooks: notebooks, containers: containers, es: es}
 }
 
 // notebooksOver is the notebook service over fs and state, syncing from the tablets tablets reaches,
-// or from none when it is nil, and stopped when the test ends.
-func notebooksOver(t *testing.T, fs store.Store, state *services.StateService, tablets radio.Radio) notebook.NotebookService {
+// or from none when it is nil, wired as each of wire leaves it, and stopped when the test ends.
+func notebooksOver(t *testing.T, fs store.Store, state *services.StateService, tablets radio.Radio, wire ...func(*notebook.Wiring)) notebook.NotebookService {
 	t.Helper()
-	notebooks, err := notebook.NewNotebookService(fs, block.NewNotebookCodec(), ink.NewInkService(tablets, nil), state, nil,
-		notebook.NewNoteStaging(t.TempDir()), nil)
+	w := notebook.Wiring{Format: block.NewNotebookCodec(), Ink: ink.NewInkService(tablets, nil), Settings: state,
+		Staging: notebook.NewNoteStaging(t.TempDir())}
+	for _, wired := range wire {
+		wired(&w)
+	}
+	notebooks, err := notebook.NewNotebookService(fs, w)
 	if err != nil {
 		t.Fatalf("NewNotebookService: %v", err)
 	}
@@ -127,20 +133,22 @@ func notebooksOver(t *testing.T, fs store.Store, state *services.StateService, t
 
 // newTestProvider is the services of a Sieve over fs as the composition root wires them, without
 // the inspection engine: every kind of container, its notebooks synced from the tablets tablets
-// reaches (nil for none), an editor over them whose autosave is debounce (0 the default), and the
-// state. It starts nothing, so it can be built inside a synctest bubble.
-func newTestProvider(t *testing.T, fs store.Store, debounce time.Duration, tablets radio.Radio) *sieve.ServiceProvider {
+// reaches (nil for none) and wired as each of wire leaves them, an editor over them whose autosave
+// is debounce (0 the default), and the state. It starts nothing, so it can be built inside a
+// synctest bubble.
+func newTestProvider(t *testing.T, fs store.Store, debounce time.Duration, tablets radio.Radio, wire ...func(*notebook.Wiring)) *sieve.ServiceProvider {
 	t.Helper()
-	rig := newContainerRig(t, fs, debounce, tablets)
+	rig := newContainerRig(t, fs, debounce, tablets, wire...)
 	return &sieve.ServiceProvider{Store: fs, Documents: rig.ds, Notebooks: rig.notebooks, Chats: rig.chats, Containers: rig.containers, Editor: rig.es, State: rig.state}
 }
 
 // newWsTestServerOver is newWsTestServerWithJobs over the store fs, its notebooks synced from the
-// tablets tablets reaches (nil for none), checking spelling with spell: testSpellService, or a
-// service of its own for a test that changes what the checker accepts.
-func newWsTestServerOver(t *testing.T, debounce time.Duration, jobs JobsSource, fs store.Store, tablets radio.Radio, spell *services.SpellService) (*httptest.Server, *sieve.ServiceProvider, *WsHandler, string) {
+// tablets tablets reaches (nil for none) and wired as each of wire leaves them, checking spelling
+// with spell: testSpellService, or a service of its own for a test that changes what the checker
+// accepts.
+func newWsTestServerOver(t *testing.T, debounce time.Duration, jobs JobsSource, fs store.Store, tablets radio.Radio, spell *services.SpellService, wire ...func(*notebook.Wiring)) (*httptest.Server, *sieve.ServiceProvider, *WsHandler, string) {
 	t.Helper()
-	sp := newTestProvider(t, fs, debounce, tablets)
+	sp := newTestProvider(t, fs, debounce, tablets, wire...)
 	es, ds := sp.Editor, sp.Documents
 	// The composition root's own wiring, minus the settings read: every producer
 	// the app registers, spelling switched on, and the editor observing the engine

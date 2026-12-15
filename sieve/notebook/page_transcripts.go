@@ -82,7 +82,7 @@ type DocumentAssets interface {
 // since the note was last handed on, and one whose transcript is out of date (NoteSettled); and a
 // page the reader stays on (PageViewed). It is safe for concurrent use.
 type PageTranscripts struct {
-	notes       NotebookService
+	notes       *notebookService
 	images      PageImager
 	transcriber PageTranscriber
 	drawer      DiagramDrawer
@@ -91,11 +91,11 @@ type PageTranscripts struct {
 	assets      DocumentAssets
 }
 
-// NewPageTranscripts transcribes notes's pages, drawn by images, transcribed by transcriber, their
+// newPageTranscripts transcribes notes's pages, drawn by images, transcribed by transcriber, their
 // PlantUML diagrams drawn by drawer, their text parsed by codec, each as its page's job run by jobs;
 // the SVGs of a page held in a document are kept in assets. A nil drawer leaves every PlantUML diagram
 // undrawn.
-func NewPageTranscripts(notes NotebookService, images PageImager, transcriber PageTranscriber, drawer DiagramDrawer,
+func newPageTranscripts(notes *notebookService, images PageImager, transcriber PageTranscriber, drawer DiagramDrawer,
 	codec *block.DocumentCodec, jobs PageJobs, assets DocumentAssets) *PageTranscripts {
 	return &PageTranscripts{notes: notes, images: images, transcriber: transcriber, drawer: drawer, codec: codec, jobs: jobs,
 		assets: assets}
@@ -463,7 +463,7 @@ func (r *PageTranscripts) notebookSVGs(uuid string, page link.ID, key string) sv
 			return "", err
 		}
 		asset := r.assetKey(page.String(), key) + "-" + id + ".svg"
-		if _, err := r.notes.SaveAsset(nb, asset, svg); err != nil {
+		if _, err := r.notes.saveAsset(nb, asset, svg); err != nil {
 			return "", fmt.Errorf("ink: keeping a diagram of page %s of %s: %w", page, uuid, err)
 		}
 		return domain.NewLeafAddress(uuid, asset).String(), nil
@@ -511,7 +511,7 @@ func (r *PageTranscripts) dropSuperseded(uuid string, page link.ID, held []strin
 		return
 	}
 	for _, asset := range gone {
-		if err := r.notes.DeleteAsset(nb, asset); err != nil {
+		if err := r.notes.deleteAsset(nb, asset); err != nil {
 			logger.Warn("ink: removing a superseded transcript's diagram", "container", uuid, "asset", asset, "err", err.Error())
 		}
 	}
@@ -666,7 +666,7 @@ func (r *PageTranscripts) ReconcileJob() services.JobDescriptor {
 // stopped has its jobs recovered (PageJobs.RecoverJobs). A note needing none of that is not read past
 // its content file.
 func (r *PageTranscripts) Reconcile() {
-	found, err := r.notes.Find(nil)
+	found, err := r.notes.find(nil)
 	if err != nil {
 		logger.Warn("ink: finding the notes to reconcile", "err", err.Error())
 		return
@@ -796,7 +796,7 @@ func (r *PageTranscripts) reconcile(uuid string) error {
 		return err
 	}
 	for _, name := range drop {
-		if err := r.notes.DeleteAsset(saved, name); err != nil {
+		if err := r.notes.deleteAsset(saved, name); err != nil {
 			logger.Warn("ink: removing a transcript moved into its page", "container", uuid, "asset", name, "err", err.Error())
 		}
 	}
@@ -814,7 +814,7 @@ func (r *PageTranscripts) pageOfAsset(name, prefix string) string {
 
 // readKept is the transcript the asset name of nb holds; false, logged, when it cannot be read or parsed.
 func (r *PageTranscripts) readKept(nb *domain.Notebook, name string) (keptTranscript, bool) {
-	asset, err := r.notes.LoadAsset(nb, name)
+	asset, err := r.notes.loadAsset(nb, name)
 	if err != nil {
 		logger.Warn("ink: a kept transcript cannot be read", "container", nb.UUID(), "asset", name, "err", err.Error())
 		return keptTranscript{}, false

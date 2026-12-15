@@ -14,7 +14,6 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
 	"sieve/sieve/ink"
-	"sieve/sieve/ink/link"
 	"sieve/sieve/services"
 	"sieve/store"
 )
@@ -41,10 +40,10 @@ type ContainerChangeListener interface {
 // NotebookService owns every notebook: every store.TypeNotebook storable. It is to a domain.Notebook
 // what services.ChatService is to a domain.Chat, and the one writer of a notebook's files: its .meta,
 // which holds its facts, and its content file, which holds its pages. A notebook is born in
-// domain.DigitalInk and may be moved to any of domain.NotebookCategories, where Find looks.
+// domain.DigitalInk and may be moved to any of domain.NotebookCategories.
 //
 // As a services.ContainerService: New makes nothing, since a notebook is made on the tablet it is
-// written on (Create), so every kind is services.ErrNotMadeHere. Rename gives the notebook a name,
+// written on and synced in, so every kind is services.ErrNotMadeHere. Rename gives the notebook a name,
 // trimmed, by hand, in its .meta alone, under the replica of the session holding the notebook open
 // when one does: a description then keeps it, the namer and the Live view are told, and it is sent
 // to the tablet again (META, through ink.InkService). A blank name hands naming back: the notebook is
@@ -60,7 +59,7 @@ type ContainerChangeListener interface {
 // It tells its services.ContainerEvents of each write: a write of the content file as saved, and as
 // updated too when the .meta it writes with it changes more than the store's own stamps; a write of
 // the .meta alone and a create as updated; a delete as deleted. Its ContainerChangeListener hears each
-// successful Save, each Update that writes and each .meta verb.
+// successful save, each Update that writes and each .meta verb.
 //
 // Every notebook is read in the shape it has now (domain.NotebookMigrator): its facts in its .meta,
 // and each page's transcription in its job status. One stored in an older shape is migrated as it is
@@ -80,6 +79,9 @@ type NotebookService interface {
 	// SetChangeListener registers who is told each notebook a write changed, and that the Live view's
 	// node changed.
 	SetChangeListener(l ContainerChangeListener)
+	// SetPageJobs registers what runs the pages' transcription jobs (Transcripts); it does nothing
+	// when nothing transcribes the pages.
+	SetPageJobs(jobs PageJobs)
 
 	// StartSync starts ink when sync is enabled in settings, minting the pairing key if there is
 	// none; it does nothing when sync is disabled or already started.
@@ -103,8 +105,6 @@ type NotebookService interface {
 	// Live is the note and page a companion shows as being written now; the zero LiveNote when none
 	// is. Listeners hear each change as LiveChanged after it has happened.
 	Live() LiveNote
-	// LiveView is the Live view, the Router's source for its uuid.
-	LiveView() *LiveView
 	// Notebook is notebook uuid as the Meta panel shows it. A uuid that names no notebook is
 	// ErrNoSuchPage.
 	Notebook(uuid string) (NotebookMeta, error)
@@ -136,23 +136,11 @@ type NotebookService interface {
 	// ReconcileJob is PageLogs.ReconcileJob of the notebooks' page logs.
 	ReconcileJob() services.JobDescriptor
 
-	// Create makes a new notebook with no pages, in domain.DigitalInk. Its uuid is minted here and
-	// handed to facts, which returns the notebook's facts as .meta values (domain.NotebookFacts.Meta).
-	// Its .meta holds its uuid, those facts and the counts of its pages (domain.Notebook.PageCounts).
-	Create(facts func(uuid string) map[string]string) (*domain.Notebook, error)
 	// Load returns notebook uuid, its facts in its .meta. A notebook whose body will not parse is an
 	// error other than domain.ErrNotNotebook, so a broken file never reads as a missing one.
 	Load(uuid string) (*domain.Notebook, error)
-	// Save writes nb's pages as its content file and its .meta, bumping the version and writing a
-	// snapshot where the notebook's category keeps history (domain.DigitalInk keeps none). The .meta
-	// written is the notebook's .meta as stored now, migrated, with the facts nb set
-	// (domain.Notebook.SetFacts, as domain.NotebookMeta.Laid lays them: a changed title takes the name
-	// back for the tablet) and the counts of its pages laid over it: what a .meta verb wrote after nb
-	// was loaded is kept, and nb's own .meta gives only the version it was loaded at. It returns the
-	// new notebook; nb is stale. store.ErrStaleStorable is surfaced.
-	Save(nb *domain.Notebook) (*domain.Notebook, error)
 	// Update applies edit to notebook uuid as it is stored now, migrated, and writes what edit
-	// changed. Update, Save, the .meta verbs and MigrateStored run one at a time and each starts from
+	// changed. Update and every other write of a notebook run one at a time and each starts from
 	// what is stored, so no caller loses what another wrote.
 	//
 	// edit may change the notebook's pages and set its facts (domain.Notebook.SetFacts). An edit that
@@ -164,29 +152,6 @@ type NotebookService interface {
 	// edit must be pure: it reads and writes the notebook it is given, calls no service and takes no
 	// lock. Whatever it needs, a page's key included, is worked out before the call.
 	Update(uuid string, edit func(*domain.Notebook)) (*domain.Notebook, error)
-	// Describe keeps d as the description of notebook uuid as its tablet's log stood at seq, in its
-	// .meta alone, keeping its name when who names it is Kept (domain.NamedBy.Kept: a person or its
-	// tablet). It returns the notebook as stored after the write.
-	Describe(uuid string, d domain.NoteMetadata, seq uint32) (*domain.Notebook, error)
-	// MarkSent records in the .meta of notebook uuid alone that the description of its tablet's log
-	// to seq was sent to the tablet. It returns the notebook as stored after the write.
-	MarkSent(uuid string, seq uint32) (*domain.Notebook, error)
-	// Find returns, keyed by uuid, the .meta of every notebook whose .meta holds each of face's
-	// fields with the same value, in any of the categories a notebook can be in and at any folder
-	// depth. It reads .meta only and parses no body, so a notebook whose body will not parse is still
-	// found.
-	Find(face map[string]string) (map[string]domain.NotebookMeta, error)
-	// SaveAsset keeps data as a file beside the notebook, replacing any file of the same key. The
-	// notebook's version does not move.
-	SaveAsset(nb *domain.Notebook, assetKey string, data []byte) (store.AssetStorable, error)
-	// AppendAsset appends data to a file beside the notebook, creating it when absent, without
-	// reading or rewriting what the file already holds. The notebook's version does not move.
-	AppendAsset(nb *domain.Notebook, assetKey string, data []byte) (store.AssetStorable, error)
-	// LoadAsset reads a file the notebook keeps.
-	LoadAsset(nb *domain.Notebook, assetKey string) (store.AssetStorable, error)
-	// DeleteAsset removes a file the notebook keeps. nb's Assets list is stale afterwards; Load again
-	// to read it.
-	DeleteAsset(nb *domain.Notebook, assetKey string) error
 	// MigrateStored writes once, content file and .meta together, every notebook stored in an older
 	// shape — its content file holding its facts beside its pages, or a page holding the state of its
 	// transcription in attrs of its own — as domain.NotebookMigrator reads it; a notebook already in
@@ -194,23 +159,22 @@ type NotebookService interface {
 	// and goes on to the next; it returns how many it migrated. It tells nobody.
 	MigrateStored() int
 
-	// What the package's own collaborators (the namer, the page images, transcripts and drawings,
-	// the open notes and the Router's source) read and write of the notebooks.
-	noteLog(uuid string) ([]byte, error)
-	pageLog(uuid string, page link.ID) (pageLogRead, bool)
-	exists(uuid string) error
-	stands(uuid string) (uint32, bool)
-	rewind(uuid string) error
-	notebookNow(uuid string) *domain.Notebook
-	digitalNote(uuid string) (*domain.Notebook, error)
-	noteName(uuid string) string
-	storedPage(uuid string, page link.ID) (domain.SieveBlock, bool)
-	updatePage(uuid string, page link.ID, edit func(*domain.SieveBlock)) error
-	keepDescription(uuid string, seq uint32, d domain.NoteMetadata) error
-	beingWritten(uuid string) (since uint32, writing bool)
-	attachNamer(namer *NoteNamer)
-	inkSettings() domain.InkSettings
-	searchNotebooks(c domain.SearchCriteria) []domain.Candidate
+	// Source is the Router's source for the notebooks.
+	Source() *Notebooks
+	// LiveView is the Live view, the Router's source for its uuid.
+	LiveView() *LiveView
+	// PageKind is the processor of kind ink-page, its pages transcribed by Transcripts.
+	PageKind() InkPageKind
+	// Images keeps the images of the notes' pages.
+	Images() *PageImages
+	// Namer names the notes; nil when the service was given no describer.
+	Namer() *NoteNamer
+	// Transcripts transcribes the notes' pages; nil when the service was given no transcriber.
+	Transcripts() *PageTranscripts
+	// Drawings keeps the drawings views make of the notes' pages.
+	Drawings() *PageDrawings
+	// OpenNotes is a new set of Digital Notes held open over the notebooks' logs, holding none.
+	OpenNotes() *OpenNotes
 }
 
 var _ NotebookService = (*notebookService)(nil)
@@ -221,7 +185,7 @@ type notebookService struct {
 	format   *block.NotebookCodec
 	listener ContainerChangeListener
 	events   services.ContainerEvents
-	// writes is held while Save, Update, editMeta, MigrateStored or a write built
+	// writes is held while save, Update, editMeta, MigrateStored or a write built
 	// on them reads a notebook's stored files and writes them.
 	writes sync.Mutex
 
@@ -234,7 +198,12 @@ type notebookService struct {
 	// replicas keeps the notes of the companion of the session running now (noteRun).
 	replicas *NoteReplicas
 	view     *LiveView
-	throttle time.Duration
+	source   *Notebooks
+	images   *PageImages
+	drawings *PageDrawings
+	// transcripts transcribes the pages; nil when nothing does.
+	transcripts *PageTranscripts
+	throttle    time.Duration
 	// sending is held while a note's description is sent to the tablet and recorded as sent.
 	sending sync.Mutex
 
@@ -252,24 +221,91 @@ type notebookService struct {
 	invalidated time.Time
 }
 
-// NewNotebookService prepares domain.DigitalInk and builds the service over st, its content files
-// read and written by format. It syncs the notebooks through inkService, keeps the sync setting and the
-// pairing key in settings, stages its catch-ups in staging, shows each sync as a job on jobs, which
-// may be nil, and tells inv, which may be nil, every change the views of notebooks show apart from
-// a write.
-func NewNotebookService(st store.Store, format *block.NotebookCodec, inkService ink.InkService, settings *services.StateService,
-	jobs *services.JobTracker, staging *NoteStaging, inv Invalidator) (NotebookService, error) {
+// Wiring is what NewNotebookService builds the service and its parts over, beside the store.
+type Wiring struct {
+	// Format reads and writes a notebook's content file.
+	Format *block.NotebookCodec
+	// Ink syncs the notebooks with their tablets.
+	Ink ink.InkService
+	// Settings keeps the sync setting and the pairing key.
+	Settings *services.StateService
+	// Jobs shows each sync as a job; nil shows none.
+	Jobs *services.JobTracker
+	// Staging stages the catch-ups.
+	Staging *NoteStaging
+	// Invalidator is told every change the views of notebooks show apart from a write; nil is told
+	// nothing.
+	Invalidator Invalidator
+	// Drawer draws the pages' images; nil is nothing connected that can draw.
+	Drawer PageDrawer
+	// Describer describes the notes for the namer, whose jobs run on Engine; a nil Describer names
+	// none.
+	Describer NoteDescriber
+	Engine    *services.JobEngine
+	// Transcriber transcribes the pages; a nil Transcriber transcribes none.
+	Transcriber PageTranscriber
+	// Diagrams draws a transcript's PlantUML diagrams; nil leaves them undrawn.
+	Diagrams DiagramDrawer
+	// Documents parses a transcript's text into blocks.
+	Documents *block.DocumentCodec
+	// Assets keeps the SVGs of a page held in a document.
+	Assets DocumentAssets
+}
+
+// NewNotebookService prepares domain.DigitalInk and builds the service over st and w, with its
+// parts: the page logs, the replicas, the Live view, the Router's source, the page images and
+// drawings, and, as w gives what they need, the namer and the page transcripts. The namer hands
+// each settled note to the transcripts.
+func NewNotebookService(st store.Store, w Wiring) (NotebookService, error) {
 	if err := st.PrepareCategory(domain.DigitalInk); err != nil {
 		return nil, err
 	}
-	s := &notebookService{store: st, format: format, events: services.SilentEvents{},
-		ink: inkService, settings: settings, staging: staging, jobs: jobs, invalidator: inv,
+	s := &notebookService{store: st, format: w.Format, events: services.SilentEvents{},
+		ink: w.Ink, settings: w.Settings, staging: w.Staging, jobs: w.Jobs, invalidator: w.Invalidator,
 		throttle: time.Second, unreadable: map[string]bool{}}
-	s.pageLogs = NewPageLogs(s)
-	s.replicas = NewNoteReplicas(s, staging, s.pageLogs, "")
+	s.pageLogs = newPageLogs(s)
+	s.replicas = newNoteReplicas(s, w.Staging, s.pageLogs, "")
 	s.view = newLiveView(s)
+	s.source = newNotebooks(s)
+	s.images = newPageImages(s, w.Drawer)
+	s.drawings = newPageDrawings(s)
+	if w.Transcriber != nil {
+		s.transcripts = newPageTranscripts(s, s.images, w.Transcriber, w.Diagrams, w.Documents, nil, w.Assets)
+	}
+	if w.Describer != nil {
+		namer := newNoteNamer(s, s.images, w.Describer, w.Engine)
+		if s.transcripts != nil {
+			namer.OnSettled(s.transcripts)
+		}
+	}
 	return s, nil
 }
+
+func (s *notebookService) SetPageJobs(jobs PageJobs) {
+	if s.transcripts != nil {
+		s.transcripts.jobs = jobs
+	}
+}
+
+func (s *notebookService) Source() *Notebooks { return s.source }
+
+func (s *notebookService) PageKind() InkPageKind {
+	return NewInkPageKind().transcribedBy(s.transcripts)
+}
+
+func (s *notebookService) Images() *PageImages { return s.images }
+
+func (s *notebookService) Namer() *NoteNamer {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	return s.namer
+}
+
+func (s *notebookService) Transcripts() *PageTranscripts { return s.transcripts }
+
+func (s *notebookService) Drawings() *PageDrawings { return s.drawings }
+
+func (s *notebookService) OpenNotes() *OpenNotes { return newOpenNotes(s) }
 
 func (s *notebookService) ReconcileJob() services.JobDescriptor { return s.pageLogs.ReconcileJob() }
 
@@ -289,7 +325,10 @@ func (s *notebookService) New(kind domain.ContainerKind) (domain.Container, erro
 	return nil, fmt.Errorf("%w: a notebook is made on the tablet it is written in", services.ErrNotMadeHere)
 }
 
-func (s *notebookService) Create(facts func(uuid string) map[string]string) (*domain.Notebook, error) {
+// create makes a new notebook with no pages, in domain.DigitalInk. Its uuid is minted here and
+// handed to facts, which returns the notebook's facts as .meta values (domain.NotebookFacts.Meta).
+// Its .meta holds its uuid, those facts and the counts of its pages (domain.Notebook.PageCounts).
+func (s *notebookService) create(facts func(uuid string) map[string]string) (*domain.Notebook, error) {
 	id := ident.New()
 	body, err := s.format.Encode(nil)
 	if err != nil {
@@ -319,8 +358,15 @@ func (s *notebookService) Load(uuid string) (*domain.Notebook, error) {
 	return s.open(ms)
 }
 
-func (s *notebookService) Save(nb *domain.Notebook) (*domain.Notebook, error) {
-	saved, wrote, err := s.save(nb)
+// save writes nb's pages as its content file and its .meta, bumping the version and writing a
+// snapshot where the notebook's category keeps history (domain.DigitalInk keeps none). The .meta
+// written is the notebook's .meta as stored now, migrated, with the facts nb set
+// (domain.Notebook.SetFacts, as domain.NotebookMeta.Laid lays them: a changed title takes the name
+// back for the tablet) and the counts of its pages laid over it: what a .meta verb wrote after nb
+// was loaded is kept, and nb's own .meta gives only the version it was loaded at. It returns the
+// new notebook; nb is stale. store.ErrStaleStorable is surfaced.
+func (s *notebookService) save(nb *domain.Notebook) (*domain.Notebook, error) {
+	saved, wrote, err := s.saveUntold(nb)
 	if err != nil {
 		return nil, err
 	}
@@ -328,8 +374,8 @@ func (s *notebookService) Save(nb *domain.Notebook) (*domain.Notebook, error) {
 	return saved, nil
 }
 
-// save is Save without telling anyone, and what it wrote.
-func (s *notebookService) save(nb *domain.Notebook) (*domain.Notebook, notebookWrite, error) {
+// saveUntold is save without telling anyone, and what it wrote.
+func (s *notebookService) saveUntold(nb *domain.Notebook) (*domain.Notebook, notebookWrite, error) {
 	body, err := s.format.Encode(nb.Entries())
 	if err != nil {
 		return nil, notebookWrite{}, fmt.Errorf("notebook %s: save: %w", nb.UUID(), err)
@@ -490,7 +536,7 @@ func (s *notebookService) writeMeta(ms store.MetaStorable, uuid string) (*domain
 
 // editMeta applies edit to the .meta of notebook uuid as it is stored now,
 // migrated, and writes the .meta alone: the content file is not encoded, the
-// version does not move and no snapshot is written. Save, Update and editMeta run
+// version does not move and no snapshot is written. save, Update and editMeta run
 // one at a time and each starts from the stored .meta, so none loses what
 // another wrote. edit must not set the keys the store writes or the notebook's
 // facts. Every .meta verb is built on it. It returns the notebook as stored
@@ -518,7 +564,10 @@ func (s *notebookService) editMeta(uuid string, edit func(domain.DocumentMeta)) 
 	return saved, nil
 }
 
-func (s *notebookService) Describe(uuid string, d domain.NoteMetadata, seq uint32) (*domain.Notebook, error) {
+// writeDescription keeps d as the description of notebook uuid as its tablet's log stood at seq, in
+// its .meta alone, keeping its name when who names it is Kept (domain.NamedBy.Kept: a person or its
+// tablet). It returns the notebook as stored after the write.
+func (s *notebookService) writeDescription(uuid string, d domain.NoteMetadata, seq uint32) (*domain.Notebook, error) {
 	return s.editMeta(uuid, func(m domain.DocumentMeta) {
 		d.WriteTo(m, domain.NotebookMeta(m.All()).NamedBy().Kept(), uint64(seq))
 	})
@@ -555,13 +604,19 @@ func (s *notebookService) Rename(uuid, name string) (domain.Container, error) {
 	return renamed, nil
 }
 
-func (s *notebookService) MarkSent(uuid string, seq uint32) (*domain.Notebook, error) {
+// markSent records in the .meta of notebook uuid alone that the description of its tablet's log
+// to seq was sent to the tablet. It returns the notebook as stored after the write.
+func (s *notebookService) markSent(uuid string, seq uint32) (*domain.Notebook, error) {
 	return s.editMeta(uuid, func(m domain.DocumentMeta) {
 		m.All()[domain.MetaKeySentSeq] = strconv.FormatUint(uint64(seq), 10)
 	})
 }
 
-func (s *notebookService) Find(face map[string]string) (map[string]domain.NotebookMeta, error) {
+// find returns, keyed by uuid, the .meta of every notebook whose .meta holds each of face's
+// fields with the same value, in any of the categories a notebook can be in and at any folder
+// depth. It reads .meta only and parses no body, so a notebook whose body will not parse is still
+// found.
+func (s *notebookService) find(face map[string]string) (map[string]domain.NotebookMeta, error) {
 	listed, err := s.store.ListFrom(domain.NotebookCategories, "")
 	if err != nil {
 		return nil, fmt.Errorf("notebook: find: %w", err)
@@ -604,19 +659,26 @@ func (s *notebookService) remove(uuid string) error {
 	return nil
 }
 
-func (s *notebookService) SaveAsset(nb *domain.Notebook, assetKey string, data []byte) (store.AssetStorable, error) {
+// saveAsset keeps data as a file beside the notebook, replacing any file of the same key. The
+// notebook's version does not move.
+func (s *notebookService) saveAsset(nb *domain.Notebook, assetKey string, data []byte) (store.AssetStorable, error) {
 	return store.OwnedAssets{Store: s.store}.Save(nb.Storable(), assetKey, data)
 }
 
-func (s *notebookService) AppendAsset(nb *domain.Notebook, assetKey string, data []byte) (store.AssetStorable, error) {
+// appendAsset appends data to a file beside the notebook, creating it when absent, without
+// reading or rewriting what the file already holds. The notebook's version does not move.
+func (s *notebookService) appendAsset(nb *domain.Notebook, assetKey string, data []byte) (store.AssetStorable, error) {
 	return store.OwnedAssets{Store: s.store}.Append(nb.Storable(), assetKey, data)
 }
 
-func (s *notebookService) LoadAsset(nb *domain.Notebook, assetKey string) (store.AssetStorable, error) {
+// loadAsset reads a file the notebook keeps.
+func (s *notebookService) loadAsset(nb *domain.Notebook, assetKey string) (store.AssetStorable, error) {
 	return s.store.LoadAsset(nb.Storable().Category(), nb.UUID(), assetKey)
 }
 
-func (s *notebookService) DeleteAsset(nb *domain.Notebook, assetKey string) error {
+// deleteAsset removes a file the notebook keeps. nb's Assets list is stale afterwards; Load again
+// to read it.
+func (s *notebookService) deleteAsset(nb *domain.Notebook, assetKey string) error {
 	return s.store.DeleteAsset(nb.Storable().Category(), nb.UUID(), assetKey)
 }
 

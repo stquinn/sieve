@@ -28,6 +28,7 @@ import (
 	"sieve/sieve/ink"
 	"sieve/sieve/ink/radio"
 	"sieve/sieve/notebook"
+	"sieve/sieve/notebook/notebooktest"
 	"sieve/sieve/protocol"
 	"sieve/sieve/services"
 	"sieve/store"
@@ -784,12 +785,12 @@ func (holdingRadio) Dial(ctx context.Context) (radio.Link, error) {
 	return nil, ctx.Err()
 }
 
-// newStoredNotebook creates through notebooks a notebook as an empty log of no companion's note
-// gives one, its source its log, its facts as edit, when not nil, leaves them, and pages, in order,
-// its page entries.
-func newStoredNotebook(t *testing.T, notebooks notebook.NotebookService, edit func(*domain.NotebookFacts), pages ...domain.SieveBlock) *domain.Notebook {
+// newStoredNotebook stores in st, read through notebooks, a notebook as an empty log of no
+// companion's note gives one, its source its log, its facts as edit, when not nil, leaves them, and
+// pages, in order, its page entries.
+func newStoredNotebook(t *testing.T, st store.Store, notebooks notebook.NotebookService, edit func(*domain.NotebookFacts), pages ...domain.SieveBlock) *domain.Notebook {
 	t.Helper()
-	nb, err := notebooks.Create(func(uuid string) map[string]string {
+	nb, err := notebooktest.Create(st, notebooks, func(uuid string) map[string]string {
 		facts := domain.NotebookFacts{Source: domain.NewLeafAddress(uuid, notebook.StrokesKey).String()}
 		if edit != nil {
 			edit(&facts)
@@ -1276,7 +1277,7 @@ func TestDiarySidebar_FollowsNotebooksWhileADiaryIsHeld(t *testing.T) {
 		t.Errorf("today with no diary: %d, want 404", status)
 	}
 
-	chunk := newStoredNotebook(t, sp.Notebooks, func(f *domain.NotebookFacts) {
+	chunk := newStoredNotebook(t, sp.Store, sp.Notebooks, func(f *domain.NotebookFacts) {
 		f.Title, f.Device = "November", domain.NotebookDevice{ID: "air", Name: "Note Air"}
 		f.Properties = map[string][]string{"type": {"diary"}, "period": {"2026-11"}}
 	}, domain.SieveBlock{ID: "p1", Kind: domain.PageKind, Attrs: map[string]interface{}{"id": "p1", "name": "2026-11-20"}},
@@ -1330,7 +1331,7 @@ func TestDiarySidebar_FollowsNotebooksWhileADiaryIsHeld(t *testing.T) {
 // no Digital Note is 404.
 func TestInkDelete_RemovesSievesCopyAndItsTab(t *testing.T) {
 	srv, sp := newInkServer(t)
-	c := newStoredNotebook(t, sp.Notebooks, nil)
+	c := newStoredNotebook(t, sp.Store, sp.Notebooks, nil)
 	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
 		session.Tabs = append(session.Tabs, domain.Tab{ID: c.UUID(), Kind: string(notebook.KindDigitalNote)})
 		session.ActiveIdx = len(session.Tabs) - 1
@@ -1369,7 +1370,7 @@ func TestInkRename_NamesTheNotebookEverywhereItIsShown(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	c := newStoredNotebook(t, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Ideas" })
+	c := newStoredNotebook(t, sp.Store, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Ideas" })
 	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
 		session.Tabs, session.OpenFolders = []domain.Tab{{ID: c.UUID(), Kind: string(notebook.KindDigitalNote), DisplayName: "Ideas"}}, []string{inkTreeID}
 	}); err != nil {
@@ -1410,7 +1411,7 @@ func TestInkRename_NamesTheNotebookEverywhereItIsShown(t *testing.T) {
 	if status, _ := do(t, http.MethodPost, srv.URL+"/api/ink/notes/"+ident.New()+"/rename", "application/x-www-form-urlencoded", "name=x"); status != http.StatusNotFound {
 		t.Errorf("renaming what is no notebook: %d, want 404", status)
 	}
-	diary := newStoredNotebook(t, sp.Notebooks, func(f *domain.NotebookFacts) {
+	diary := newStoredNotebook(t, sp.Store, sp.Notebooks, func(f *domain.NotebookFacts) {
 		f.Title, f.Properties = "November", map[string][]string{"type": {"diary"}}
 	})
 	if status, body := do(t, http.MethodPost, srv.URL+"/api/ink/notes/"+diary.UUID()+"/rename", "application/x-www-form-urlencoded", "name=x"); status != http.StatusConflict || !strings.Contains(body, inkNameFixed) {

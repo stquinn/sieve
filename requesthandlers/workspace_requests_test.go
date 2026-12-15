@@ -26,6 +26,7 @@ import (
 	"sieve/sieve/editor"
 	"sieve/sieve/notebook"
 	"sieve/sieve/protocol"
+	"sieve/store"
 	"sieve/store/filestore"
 )
 
@@ -43,12 +44,17 @@ type pageDrawing struct {
 	clock chan time.Time
 }
 
+// laterDrawer draws through the drawer it holds, given once the handler that drawer asks exists.
+type laterDrawer struct{ notebook.PageDrawer }
+
 func newPageDrawing(t *testing.T) *pageDrawing {
 	t.Helper()
-	wires, sp, h, _ := newWsTestServer(t)
+	drawer := &laterDrawer{}
+	wires, sp, h, _ := newWsTestServerOver(t, 0, nil, newTestFileStore(t), nil, testSpellService(),
+		func(w *notebook.Wiring) { w.Drawer = drawer })
+	drawer.PageDrawer = NewInkPageDrawer(h.broadcast.Requests())
 	block.RegisterProcessor(notebook.NewInkPageKind())
-	sp.InkImages = notebook.NewPageImages(sp.Notebooks, NewInkPageDrawer(h.broadcast.Requests()))
-	sp.Nodes = editor.NewRouter(notebook.NewNotebooks(sp.Notebooks))
+	sp.Nodes = editor.NewRouter(sp.Notebooks.Source())
 	p := &pageDrawing{t: t, wires: wires, sp: sp, h: h, clock: make(chan time.Time, 1)}
 	h.broadcast.requests.after = func(time.Duration) <-chan time.Time { return p.clock }
 	for _, rec := range inkLog(inkStrokeAdd(inkPage1, inkStroke(1))) {
@@ -58,8 +64,8 @@ func newPageDrawing(t *testing.T) *pageDrawing {
 		}
 		p.jsonl = append(p.jsonl, line...)
 	}
-	c := newStoredNotebook(t, sp.Notebooks, nil)
-	if _, err := sp.Notebooks.SaveAsset(c, notebook.StrokesKey, p.jsonl); err != nil {
+	c := newStoredNotebook(t, sp.Store, sp.Notebooks, nil)
+	if _, err := (store.OwnedAssets{Store: sp.Store}).Save(c.Storable(), notebook.StrokesKey, p.jsonl); err != nil {
 		t.Fatal(err)
 	}
 	p.note = c.UUID()

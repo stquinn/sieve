@@ -432,8 +432,8 @@ type OpenNotes struct {
 	notes map[string]*OpenNote
 }
 
-// NewOpenNotes holds notes open over the logs svc reads.
-func NewOpenNotes(svc NotebookService) *OpenNotes {
+// newOpenNotes holds notes open over the logs svc reads.
+func newOpenNotes(svc noteLogs) *OpenNotes {
 	return &OpenNotes{logs: svc, notes: map[string]*OpenNote{}}
 }
 

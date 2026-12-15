@@ -69,7 +69,7 @@ type imagesRig struct {
 func newImagesRig(t *testing.T, records ...link.Record) *imagesRig {
 	t.Helper()
 	rig := &imagesRig{replicaRig: newReplicaRig(t, nil), drawer: &fakeDrawer{}}
-	rig.svc = rig.notebooks.(*notebookService)
+	rig.svc = rig.notebooks
 	rig.svc.holdOpen(t, rig.replicas)
 	opened, err := rig.replicas.Open(noteID)
 	if err != nil {
@@ -83,7 +83,7 @@ func newImagesRig(t *testing.T, records ...link.Record) *imagesRig {
 	if err := rig.replica.Settle(); err != nil {
 		t.Fatal(err)
 	}
-	rig.images = NewPageImages(rig.svc, rig.drawer)
+	rig.images = newPageImages(rig.svc, rig.drawer)
 	return rig
 }
 
@@ -195,7 +195,7 @@ func TestPageImages_DrawsAPageOnceAndKeepsItBesideTheLog(t *testing.T) {
 		t.Errorf("asked again: %s, %d drawings", again.Key, len(rig.drawer.drawings()))
 	}
 	reopened := reopen(t, rig.st)
-	restarted := NewPageImages(reopened, rig.drawer)
+	restarted := newPageImages(reopened, rig.drawer)
 	if img, err := restarted.Image(context.Background(), rig.uuid(), 0); err != nil || img.Key != key || len(rig.drawer.drawings()) != 1 {
 		t.Errorf("after a restart: %v, %v, %d drawings", img.Key, err, len(rig.drawer.drawings()))
 	}
@@ -287,7 +287,7 @@ func TestPageImages_ANewKeyReplacesThePagesImageBesideAnAppendingReplica(t *test
 		t.Fatal(err)
 	}
 	rig.expectHeld(rig.appended)
-	if a, err := rig.notebooks.LoadAsset(rig.notebook(), imageName(page(1), latest.Key)); err != nil || !bytes.HasPrefix(a.Body(), pngSignature) {
+	if a, err := rig.notebooks.loadAsset(rig.notebook(), imageName(page(1), latest.Key)); err != nil || !bytes.HasPrefix(a.Body(), pngSignature) {
 		t.Errorf("the image after the session: %v", err)
 	}
 }
@@ -359,7 +359,7 @@ func TestPageImages_FailuresSurfaceAndKeepNothing(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := newImagesRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed))
-			images := NewPageImages(rig.svc, tc.drawer(rig.drawer))
+			images := newPageImages(rig.svc, tc.drawer(rig.drawer))
 			uuid := rig.uuid()
 			if tc.uuid != nil {
 				uuid = tc.uuid(rig)

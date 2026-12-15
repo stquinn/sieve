@@ -28,6 +28,7 @@ import (
 	"sieve/sieve/ink/link"
 	"sieve/sieve/ink/radio"
 	"sieve/sieve/notebook"
+	"sieve/sieve/notebook/notebooktest"
 	"sieve/sieve/protocol"
 	"sieve/sieve/services"
 	"sieve/store"
@@ -107,7 +108,9 @@ type inkSieve struct {
 
 // newInkSieve is the services provide builds over a radio reaching a companion serving records,
 // every link reporting identity, with Ink enabled under inkKey; the editor resolves the notes and
-// the Live view through its notebook service, as the composition root wires them.
+// the Live view through its notebook service, and the ink-page kind is the service's, as the
+// composition root wires them. A service wired to transcribe has the kinds a transcript holds
+// registered beside it.
 func newInkSieve(t *testing.T, records []link.Record, identity string, provide func(tablets radio.Radio) *sieve.ServiceProvider) *inkSieve {
 	t.Helper()
 	block.RegisterProcessor(notebook.NewInkPageKind())
@@ -119,7 +122,12 @@ func newInkSieve(t *testing.T, records []link.Record, identity string, provide f
 	}); err != nil {
 		t.Fatal(err)
 	}
-	sp.Nodes = editor.NewRouter(notebook.NewNotebooks(sp.Notebooks), sp.Notebooks.LiveView())
+	if sp.Notebooks.Transcripts() != nil {
+		block.RegisterProcessor(&processors.ProseProcessor{})
+		block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
+	}
+	block.RegisterProcessor(sp.Notebooks.PageKind())
+	sp.Nodes = editor.NewRouter(sp.Notebooks.Source(), sp.Notebooks.LiveView())
 	sp.Editor.SetNodes(sp.Nodes)
 	return s
 }
@@ -144,14 +152,20 @@ func (s *inkSieve) container() string {
 // view is the uuid of the Live view.
 func (s *inkSieve) view() string { return s.sp.Notebooks.LiveView().UUID() }
 
-// transcribeWith makes transcriber the transcriber of the notes' pages, their images drawn by
-// pngDrawer, wired as the composition root wires the page transcripts.
-func (s *inkSieve) transcribeWith(transcriber notebook.PageTranscriber) {
-	block.RegisterProcessor(&processors.ProseProcessor{})
-	block.RegisterProcessor(processors.NewDiagramProcessor(block.BlockServices{}))
-	s.sp.InkTranscripts = notebook.NewPageTranscripts(s.sp.Notebooks, notebook.NewPageImages(s.sp.Notebooks, pngDrawer{}), transcriber, nil,
-		block.NewDocumentCodec(block.GlobalRegistry()), s.sp.Editor, s.sp.Assets)
-	block.RegisterProcessor(notebook.NewInkPageKind().TranscribedBy(s.sp.InkTranscripts))
+// transcribing wires transcriber as the transcriber of the notes' pages, their images drawn by
+// pngDrawer, as the composition root wires the page transcripts.
+func transcribing(transcriber notebook.PageTranscriber) func(*notebook.Wiring) {
+	return func(w *notebook.Wiring) {
+		w.Transcriber, w.Drawer, w.Documents = transcriber, pngDrawer{}, block.NewDocumentCodec(block.GlobalRegistry())
+	}
+}
+
+// naming wires describer as the describer of the notes, their naming jobs run on engine and their
+// pages drawn by drawer.
+func naming(describer notebook.NoteDescriber, engine *services.JobEngine, drawer notebook.PageDrawer) func(*notebook.Wiring) {
+	return func(w *notebook.Wiring) {
+		w.Describer, w.Engine, w.Drawer = describer, engine, drawer
+	}
 }
 
 // pageStatus is the status of the job of page of the note in container note, as its kind reads it.
@@ -177,28 +191,30 @@ type inkStreamRig struct {
 	sent map[string][]string
 }
 
-func newInkStreamRig(t *testing.T, records []link.Record) *inkStreamRig {
+// newInkStreamRig is the rig over a store of its own, its notebook service wired as each of wire
+// leaves it.
+func newInkStreamRig(t *testing.T, records []link.Record, wire ...func(*notebook.Wiring)) *inkStreamRig {
 	t.Helper()
-	return newInkStreamRigOver(t, records, newTestFileStore(t), "companion")
+	return newInkStreamRigOver(t, records, newTestFileStore(t), "companion", wire...)
 }
 
 // newInkStreamRigOver is newInkStreamRig over the store st, whose radio reports identity for the
 // tablet it reaches.
-func newInkStreamRigOver(t *testing.T, records []link.Record, st store.Store, identity string) *inkStreamRig {
+func newInkStreamRigOver(t *testing.T, records []link.Record, st store.Store, identity string, wire ...func(*notebook.Wiring)) *inkStreamRig {
 	t.Helper()
-	provide := func(tablets radio.Radio) *sieve.ServiceProvider { return newTestProvider(t, st, 0, tablets) }
+	provide := func(tablets radio.Radio) *sieve.ServiceProvider { return newTestProvider(t, st, 0, tablets, wire...) }
 	rig := &inkStreamRig{inkSieve: newInkSieve(t, records, identity, provide), sent: map[string][]string{}}
 	rig.subscribe()
 	return rig
 }
 
-// subscribe makes the rig's stream one over the service and the page transcripts the services
-// hold now, closing the one before.
+// subscribe makes the rig's stream one over the service the services hold now, closing the one
+// before.
 func (rig *inkStreamRig) subscribe() {
 	if rig.stream != nil {
 		rig.stream.close()
 	}
-	stream := newInkStream(rig.sp.Notebooks, rig.sp.InkTranscripts, rig.record)
+	stream := newInkStream(rig.sp.Notebooks, rig.record)
 	rig.t.Cleanup(stream.close)
 	rig.stream = stream
 }
@@ -291,13 +307,10 @@ func (rig *inkStreamRig) newDocument() string {
 	return doc.UUID()
 }
 
-// transcribed has transcriber transcribe page 1 of the note in container, asked for as a page's
-// retry asks, with the rig's stream holding the page transcripts; it fails unless the page's
-// transcript is then complete.
-func (rig *inkStreamRig) transcribed(container string, transcriber notebook.PageTranscriber) {
+// transcribed has the transcriber the rig is wired with transcribe page 1 of the note in container,
+// asked for as a page's retry asks; it fails unless the page's transcript is then complete.
+func (rig *inkStreamRig) transcribed(container string) {
 	rig.t.Helper()
-	rig.transcribeWith(transcriber)
-	rig.subscribe()
 	if err := rig.sp.Editor.RetryBlockJob(container, inkPage1.String()); err != nil {
 		rig.t.Fatal(err)
 	}
@@ -428,7 +441,7 @@ func TestInkStream_ANoteWithNoPublishedLogIsSyncing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := rig.sp.Notebooks.DeleteAsset(held, notebook.StrokesKey); err != nil {
+		if err := rig.sp.Store.DeleteAsset(held.Storable().Category(), held.UUID(), notebook.StrokesKey); err != nil {
 			t.Fatal(err)
 		}
 
@@ -940,11 +953,11 @@ func (r *cannedTranscriber) count() int {
 func TestInkStream_APageWrittenOnSinceIsTranscribedAgainWhenViewed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
-		rig := newInkStreamRig(t, records)
+		transcriber := &cannedTranscriber{}
+		rig := newInkStreamRig(t, records, transcribing(transcriber))
 		rig.session(records)
 		note := rig.container()
-		transcriber := &cannedTranscriber{}
-		rig.transcribed(note, transcriber)
+		rig.transcribed(note)
 		rig.writtenOn(note, records)
 
 		rig.stream.pageViewed(note, protocol.InkPageViewedFrame{Type: protocol.TypeInkPageViewed, PageID: inkPage1.String()})
@@ -1093,13 +1106,6 @@ func TestInkStream_OpenOnTabletRefusesWhatIsNoNote(t *testing.T) {
 	})
 }
 
-// namingImages answers every page of a note with an image address beside its log.
-type namingImages struct{}
-
-func (namingImages) Image(_ context.Context, uuid string, page int) (notebook.PageImage, error) {
-	return notebook.PageImage{Address: domain.NewLeafAddress(uuid, fmt.Sprintf("page-%d.png", page))}, nil
-}
-
 // namingDescriber names every note the same.
 type namingDescriber struct{}
 
@@ -1113,7 +1119,9 @@ func (namingDescriber) DescribeNote(string, []domain.Address) (domain.NoteMetada
 // tablet's title, and on the workspace socket, which is told the name once it is given.
 func TestWS_Ink_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 	records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
-	w := newInkWire(t, records)
+	engine := services.NewJobEngine(nil, 1, nil)
+	t.Cleanup(engine.Stop)
+	w := newInkWireOver(t, newTestFileStore(t), records, nil, naming(namingDescriber{}, engine, pngDrawer{}))
 	note := w.container()
 	tmpl, err := NewTemplates(os.DirFS(".."))
 	if err != nil {
@@ -1173,9 +1181,6 @@ func TestWS_Ink_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	engine := services.NewJobEngine(nil, 1, nil)
-	t.Cleanup(engine.Stop)
-	notebook.NewNoteNamer(w.sp.Notebooks, namingImages{}, namingDescriber{}, engine)
 	w.start()
 	for named := ""; named != "Kitchen extension planning"; {
 		updated := readUntil(t, workspace, protocol.TypeContainerUpdated, frameWait)
@@ -1253,17 +1258,16 @@ func TestInkStream_DescribeNamesANoteOnDemandThroughItsSocketAndItsRoute(t *test
 			t.Run(door+"/"+tc.name, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
-					rig := newInkStreamRig(t, records)
+					describer := &countingDescriber{tier: tc.tier}
+					engine := services.NewJobEngine(nil, 1, nil)
+					t.Cleanup(engine.Stop)
+					rig := newInkStreamRig(t, records, naming(describer, engine, pngDrawer{}))
 					rig.session(records)
 					uuid := rig.container()
 					if tc.document {
 						uuid = rig.newDocument()
 					}
-					describer := &countingDescriber{tier: tc.tier}
-					engine := services.NewJobEngine(nil, 1, nil)
-					t.Cleanup(engine.Stop)
-					namer := notebook.NewNoteNamer(rig.sp.Notebooks, namingImages{}, describer, engine)
-					rig.sp.InkNamer = namer
+					namer := rig.sp.Notebooks.Namer()
 
 					refusal := ""
 					if door == "socket" {
@@ -1305,12 +1309,12 @@ func TestInkStream_DescribeNamesANoteOnDemandThroughItsSocketAndItsRoute(t *test
 	}
 }
 
-// heldImages answers as namingImages does once release is closed.
-type heldImages struct{ release chan struct{} }
+// heldDrawer draws as pngDrawer does once release is closed.
+type heldDrawer struct{ release chan struct{} }
 
-func (h heldImages) Image(ctx context.Context, uuid string, page int) (notebook.PageImage, error) {
+func (h heldDrawer) DrawPage(ctx context.Context, page notebook.PageDrawing) ([]byte, error) {
 	<-h.release
-	return namingImages{}.Image(ctx, uuid, page)
+	return pngDrawer{}.DrawPage(ctx, page)
 }
 
 // An ink-describe returns at once: the asking is one job in the AI pool, labelled as the note's
@@ -1318,13 +1322,13 @@ func (h heldImages) Image(ctx context.Context, uuid string, page int) (notebook.
 func TestInkStream_DescribeAnswersWhenItsJobEnds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
-		rig := newInkStreamRig(t, records)
-		rig.session(records)
 		tracker := services.NewJobTracker()
 		engine := services.NewJobEngine(nil, 1, tracker)
 		t.Cleanup(engine.Stop)
-		images := heldImages{release: make(chan struct{})}
-		namer := notebook.NewNoteNamer(rig.sp.Notebooks, images, &countingDescriber{tier: domain.TierSmart}, engine)
+		images := heldDrawer{release: make(chan struct{})}
+		rig := newInkStreamRig(t, records, naming(&countingDescriber{tier: domain.TierSmart}, engine, images))
+		rig.session(records)
+		namer := rig.sp.Notebooks.Namer()
 
 		var got []interface{}
 		rig.stream.describe(namer, rig.container(), protocol.InkDescribeFrame{Type: protocol.TypeInkDescribe, OpID: "op-describe"},
@@ -1462,7 +1466,7 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 			}
 		}
 
-		if _, err := rig.sp.Notebooks.Describe(note, domain.NoteMetadata{Title: "Kitchen extension planning", Summary: "Plans.",
+		if _, err := notebooktest.Describe(rig.sp.Store, rig.sp.Notebooks, note, domain.NoteMetadata{Title: "Kitchen extension planning", Summary: "Plans.",
 			Keywords: []string{"extension", "budget"}, Categories: []string{"Home"}, CLI: "claude"}, 1); err != nil {
 			t.Fatal(err)
 		}
@@ -1533,14 +1537,16 @@ type inkWire struct {
 // having then run on the rig that synced them, inside its bubble.
 func newInkWire(t *testing.T, records []link.Record, prepare ...func(*inkStreamRig)) *inkWire {
 	t.Helper()
-	return newInkWireOver(t, newTestFileStore(t), records, prepare...)
+	return newInkWireOver(t, newTestFileStore(t), records, nil, nil, prepare...)
 }
 
-// newInkWireOver is newInkWire over the store st.
-func newInkWireOver(t *testing.T, st store.Store, records []link.Record, prepare ...func(*inkStreamRig)) *inkWire {
+// newInkWireOver is newInkWire over the store st, the notebook service of the rig that synced the
+// records wired as prepared leaves it and the wire's as served leaves it; nil leaves either as it is.
+func newInkWireOver(t *testing.T, st store.Store, records []link.Record, prepared, served func(*notebook.Wiring),
+	prepare ...func(*inkStreamRig)) *inkWire {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
-		rig := newInkStreamRigOver(t, records, st, "companion")
+		rig := newInkStreamRigOver(t, records, st, "companion", wiring(prepared)...)
 		rig.session(records)
 		for _, p := range prepare {
 			p(rig)
@@ -1549,10 +1555,18 @@ func newInkWireOver(t *testing.T, st store.Store, records []link.Record, prepare
 	w := &inkWire{}
 	w.inkSieve = newInkSieve(t, records, "companion", func(tablets radio.Radio) *sieve.ServiceProvider {
 		var sp *sieve.ServiceProvider
-		w.srv, sp, w.h, w.doc = newWsTestServerOver(t, 0, nil, st, tablets, testSpellService())
+		w.srv, sp, w.h, w.doc = newWsTestServerOver(t, 0, nil, st, tablets, testSpellService(), wiring(served)...)
 		return sp
 	})
 	return w
+}
+
+// wiring is wire as the rigs take it: none when it is nil.
+func wiring(wire func(*notebook.Wiring)) []func(*notebook.Wiring) {
+	if wire == nil {
+		return nil
+	}
+	return []func(*notebook.Wiring){wire}
 }
 
 // askPage sends an ink-page on c and returns its answer.
@@ -1688,12 +1702,11 @@ func TestWS_Ink_ARequestIsAnsweredOnTheSocketOfItsNote(t *testing.T) {
 	})
 	t.Run(protocol.TypeInkPageViewed, func(t *testing.T) {
 		records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
-		w := newInkWire(t, records, func(rig *inkStreamRig) {
-			rig.transcribed(rig.container(), &cannedTranscriber{})
+		transcriber := &cannedTranscriber{}
+		w := newInkWireOver(t, newTestFileStore(t), records, transcribing(&cannedTranscriber{}), transcribing(transcriber), func(rig *inkStreamRig) {
+			rig.transcribed(rig.container())
 			rig.writtenOn(rig.container(), records)
 		})
-		transcriber := &cannedTranscriber{}
-		w.transcribeWith(transcriber)
 		sock := dialWS(t, w.srv, w.container())
 		defer closeAndSettle(sock)
 		send(t, sock, `{"type":"ink-page-viewed","pageId":"`+p1+`"}`)
@@ -1715,10 +1728,10 @@ func TestWS_Ink_ARequestIsAnsweredOnTheSocketOfItsNote(t *testing.T) {
 		}
 	})
 	t.Run(protocol.TypeInkDescribe, func(t *testing.T) {
-		w := newInkWire(t, inkLog(inkStrokeAdd(inkPage1, inkStroke(1))))
 		engine := services.NewJobEngine(nil, 1, nil)
 		t.Cleanup(engine.Stop)
-		w.sp.InkNamer = notebook.NewNoteNamer(w.sp.Notebooks, namingImages{}, &countingDescriber{tier: domain.TierDumb}, engine)
+		w := newInkWireOver(t, newTestFileStore(t), inkLog(inkStrokeAdd(inkPage1, inkStroke(1))), nil,
+			naming(&countingDescriber{tier: domain.TierDumb}, engine, pngDrawer{}))
 		sock := dialWS(t, w.srv, w.container())
 		defer closeAndSettle(sock)
 		send(t, sock, `{"type":"ink-describe","opId":"op-describe"}`)
@@ -1800,7 +1813,7 @@ func (g *uuidGuardStore) LoadFolder(cat store.Category, key string) (store.Folde
 func TestWS_Ink_NoPathOfALiveTabAsksTheStoreForIt(t *testing.T) {
 	guard := &uuidGuardStore{Store: newTestFileStore(t)}
 	records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
-	w := newInkWireOver(t, guard, records)
+	w := newInkWireOver(t, guard, records, nil, nil)
 	note, view := w.container(), w.view()
 	guard.guard(view)
 	own := dialWS(t, w.srv, note)
@@ -1866,10 +1879,10 @@ func TestWS_Ink_NoPathOfALiveTabAsksTheStoreForIt(t *testing.T) {
 // and leaves the note's transcript as it was. A channel holding no note is refused.
 func TestWS_InkTranscript_IsCopiedIntoADocumentOfItsOwn(t *testing.T) {
 	records := inkLog(inkStrokeAdd(inkPage1, inkStroke(1)))
-	w := newInkWire(t, records, func(rig *inkStreamRig) { rig.transcribed(rig.container(), &cannedTranscriber{}) })
-	note := w.container()
 	transcriber := &cannedTranscriber{}
-	w.transcribeWith(transcriber)
+	w := newInkWireOver(t, newTestFileStore(t), records, transcribing(&cannedTranscriber{}), transcribing(transcriber),
+		func(rig *inkStreamRig) { rig.transcribed(rig.container()) })
+	note := w.container()
 
 	c := dialWS(t, w.srv, note)
 	send(t, c, `{"type":"ink-transcript-document","opId":"op-doc","pageId":"`+inkPage1.String()+`"}`)
@@ -1941,7 +1954,7 @@ func TestWS_Load_ANotebookOpensAsItsPages(t *testing.T) {
 				}
 				if nb, err := w.sp.Notebooks.Load(w.container()); err != nil {
 					t.Fatal(err)
-				} else if _, err := w.sp.Notebooks.LoadAsset(nb, log); err != nil {
+				} else if _, err := w.sp.Store.LoadAsset(nb.Storable().Category(), nb.UUID(), log); err != nil {
 					t.Errorf("page %v has no log: %v", blk["id"], err)
 				}
 			}

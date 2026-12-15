@@ -70,11 +70,11 @@ func (h *WsHandler) handleInkPageDrawn(f inboundFrame) {
 // handleImage serves a synced note's page as a PNG, drawing it when no image of the page as it
 // stands is kept.
 func (h *InkHandler) handleImage(w http.ResponseWriter, r *http.Request) {
-	images := h.ServiceProvider.InkImages
-	if images == nil {
+	if h.ServiceProvider.Notebooks == nil {
 		http.Error(w, "ink unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	images := h.ServiceProvider.Notebooks.Images()
 	page, err := strconv.Atoi(chi.URLParam(r, "page"))
 	if err != nil {
 		http.Error(w, "a page is its index", http.StatusNotFound)

@@ -93,13 +93,10 @@ func TestChatSource_SearchAndResolve(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	notebook, err := notebooks.Create(func(string) map[string]string { return nil })
-	if err != nil {
-		t.Fatalf("Create notebook: %v", err)
-	}
+	notebook := notebooks.add(t, func(string) map[string]string { return nil })
 	for name, uri := range map[string]string{
 		"a document":    "sieve://" + doc.UUID(),
-		"a notebook":    "sieve://" + notebook.UUID(),
+		"a notebook":    "sieve://" + notebook,
 		"nothing":       "sieve://" + testMissingUUID,
 		"a pinned chat": "sieve://" + uuid + "?version=1",
 		"unknown leaf":  "sieve://" + uuid + "/no-such-leaf",

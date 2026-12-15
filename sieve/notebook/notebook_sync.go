@@ -351,7 +351,7 @@ func (s *notebookService) ExportPage(uuid string, page int) ([]byte, error) {
 		return nil, err
 	}
 	var log []byte
-	if asset, err := s.LoadAsset(nb, StrokesKey); err == nil {
+	if asset, err := s.loadAsset(nb, StrokesKey); err == nil {
 		log = asset.Body()
 	}
 	note := ReadStrokeBasedNote(uuid, log)
@@ -421,7 +421,7 @@ func (s *notebookService) noteLog(uuid string) ([]byte, error) {
 			return log, nil
 		}
 	}
-	if asset, err := s.LoadAsset(nb, StrokesKey); err == nil {
+	if asset, err := s.loadAsset(nb, StrokesKey); err == nil {
 		return asset.Body(), nil
 	}
 	return nil, nil
@@ -501,7 +501,7 @@ func (s *notebookService) rewindTo(uuid string, seq uint32, kind syncKind) error
 	companion := nb.NotebookMeta().Companion()
 	run := s.session()
 	if run == nil || run.companion != companion {
-		replicas := NewNoteReplicas(s, s.staging, s.pageLogs, companion)
+		replicas := newNoteReplicas(s, s.staging, s.pageLogs, companion)
 		note, _, err := replicas.Rewind(uuid, seq)
 		if endErr := replicas.End(); err == nil {
 			err = endErr
@@ -591,7 +591,7 @@ func (s *notebookService) noteName(uuid string) string {
 // it, are not touched.
 func (s *notebookService) keepDescription(uuid string, seq uint32, d domain.NoteMetadata) error {
 	if _, err := s.writeNoteMeta(uuid, func() (*domain.Notebook, error) {
-		return s.Describe(uuid, d, seq)
+		return s.writeDescription(uuid, d, seq)
 	}); err != nil {
 		return err
 	}
@@ -670,7 +670,7 @@ func (s *notebookService) sendDescription(uuid string) {
 		return
 	}
 	if _, err := s.writeNoteMeta(uuid, func() (*domain.Notebook, error) {
-		return s.MarkSent(uuid, m.AsOfSeq)
+		return s.markSent(uuid, m.AsOfSeq)
 	}); err != nil {
 		logger.Error("ink: recording a sent description", "container", uuid, "err", err.Error())
 	}
@@ -711,7 +711,7 @@ func (s *notebookService) descriptionToSend(uuid string) (m link.Meta, companion
 // sendDescriptions sends, as sendDescription does, the description of every note of companion
 // whose stored description is unsent.
 func (s *notebookService) sendDescriptions(companion string) {
-	found, err := s.Find(map[string]string{"note_companion": companion})
+	found, err := s.find(map[string]string{"note_companion": companion})
 	if err != nil {
 		logger.Error("ink: finding descriptions to send", "err", err.Error())
 		return
@@ -844,7 +844,7 @@ func (s *notebookService) invalidateSoon() {
 // open as it stands there, every other from its .meta, absent from what its companion offered by
 // offered (ink.Status.Offered).
 func (s *notebookService) synced(open []SyncedNote, offered map[string]map[link.ID]bool) ([]SyncedNote, []Companion) {
-	found, err := s.Find(nil)
+	found, err := s.find(nil)
 	if err != nil {
 		logger.Error("ink: listing synced notes", "err", err.Error())
 		return nil, nil
@@ -917,7 +917,7 @@ func (o syncObserver) Began(companion string) {
 	s.syncMu.Lock()
 	s.run = run
 	s.syncMu.Unlock()
-	if held, err := s.Find(map[string]string{"note_companion": companion}); err == nil && len(held) > 0 {
+	if held, err := s.find(map[string]string{"note_companion": companion}); err == nil && len(held) > 0 {
 		s.invalidate()
 	}
 }

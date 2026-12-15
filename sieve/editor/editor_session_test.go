@@ -43,7 +43,7 @@ func notebookPage(id string, attrs map[string]interface{}) domain.SieveBlock {
 // newNotebookEditor builds an editor that opens notebooks, wired the way the composition root wires
 // it, over the notebook storeIdeas stores. The ink-page kind is registered as the composition root
 // registers it. Filing goes to a counting filer on a real engine.
-func newNotebookEditor(t *testing.T) (*EditorService, notebook.NotebookService, string, *countingFiler) {
+func newNotebookEditor(t *testing.T) (*EditorService, *fakeNotebooks, string, *countingFiler) {
 	t.Helper()
 	chats, notebooks, ds, st := newTestChats(t)
 	block.RegisterProcessor(notebook.NewInkPageKind())
@@ -56,30 +56,27 @@ func newNotebookEditor(t *testing.T) (*EditorService, notebook.NotebookService, 
 	return es, notebooks, storeIdeas(t, notebooks), filer
 }
 
-// storeIdeas stores, through notebooks, a notebook titled Ideas whose source is its strokes log, of
-// two pages: the first transcribed and failed since, the second naming the image pageImage. It
-// answers the notebook's uuid.
-func storeIdeas(t *testing.T, notebooks notebook.NotebookService) string {
+// storeIdeas holds in notebooks a notebook titled Ideas whose source is its strokes log, of two
+// pages: the first transcribed and failed since, the second naming the image pageImage. It answers
+// the notebook's uuid.
+func storeIdeas(t *testing.T, notebooks *fakeNotebooks) string {
 	t.Helper()
-	nb, err := notebooks.Create(func(uuid string) map[string]string {
+	uuid := notebooks.add(t, func(uuid string) map[string]string {
 		return domain.NotebookFacts{Title: "Ideas", PageAspect: 0.75, Source: domain.NewLeafAddress(uuid, notebook.StrokesKey).String()}.Meta()
 	})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
 	transcript := []interface{}{map[string]interface{}{"kind": "prose", "attrs": map[string]interface{}{"id": transcribed, "content": "a line read"}}}
-	editNotebook(t, notebooks, nb.UUID(), func(_ map[string]string, _ []domain.SieveBlock) []domain.SieveBlock {
+	editNotebook(t, notebooks, uuid, func(_ map[string]string, _ []domain.SieveBlock) []domain.SieveBlock {
 		return []domain.SieveBlock{
 			notebookPage(notebookPage1, map[string]interface{}{notebook.AttrTranscript: transcript, notebook.AttrTranscriptKey: "k1",
 				"status": block.BlockStatusError, "error": "once"}),
-			notebookPage(notebookPage2, map[string]interface{}{notebook.AttrPageImage: domain.NewLeafAddress(nb.UUID(), pageImage).String()}),
+			notebookPage(notebookPage2, map[string]interface{}{notebook.AttrPageImage: domain.NewLeafAddress(uuid, pageImage).String()}),
 		}
 	})
-	return nb.UUID()
+	return uuid
 }
 
 // loadNotebook is notebook uuid as stored now.
-func loadNotebook(t *testing.T, notebooks notebook.NotebookService, uuid string) *domain.Notebook {
+func loadNotebook(t *testing.T, notebooks *fakeNotebooks, uuid string) *domain.Notebook {
 	t.Helper()
 	nb, err := notebooks.Load(uuid)
 	if err != nil {
@@ -90,7 +87,7 @@ func loadNotebook(t *testing.T, notebooks notebook.NotebookService, uuid string)
 
 // editNotebook writes notebook uuid through notebooks as edit leaves it: edit sets facts, .meta
 // values, in the map it is given, and returns the pages, in order, the notebook then holds.
-func editNotebook(t *testing.T, notebooks notebook.NotebookService, uuid string, edit func(facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock) {
+func editNotebook(t *testing.T, notebooks *fakeNotebooks, uuid string, edit func(facts map[string]string, pages []domain.SieveBlock) []domain.SieveBlock) {
 	t.Helper()
 	if _, err := notebooks.Update(uuid, func(nb *domain.Notebook) {
 		facts := map[string]string{}
@@ -236,19 +233,14 @@ func TestNotebookSession_AReloadRaisesAnEventPerPageChanged(t *testing.T) {
 	}
 }
 
-// A save of an open notebook reaches its session, which then holds what was saved.
-func TestNotebookSession_ASaveReachesTheOpenSession(t *testing.T) {
+// A write of an open notebook reaches its session, which then holds what was written.
+func TestNotebookSession_AWriteReachesTheOpenSession(t *testing.T) {
 	es, notebooks, uuid, _ := newNotebookEditor(t)
 	if err := es.Open(uuid); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	nb, err := notebooks.Load(uuid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	nb.SetSyncedSeq(2)
-	if _, err := notebooks.Save(nb); err != nil {
-		t.Fatalf("Save: %v", err)
+	if _, err := notebooks.Update(uuid, func(nb *domain.Notebook) { nb.SetSyncedSeq(2) }); err != nil {
+		t.Fatalf("Update: %v", err)
 	}
 	if meta := domain.NotebookMeta(es.ContainerMeta(uuid)); meta.SyncedSeq() != 2 {
 		t.Errorf("the session still holds %v", meta.SyncedSeq())
@@ -316,7 +308,7 @@ func (f *fakeTranscription) DescribeJob(jctx block.JobContext) *block.ProcessorJ
 }
 
 // storedPage is page id of notebook uuid as stored now.
-func storedPage(t *testing.T, notebooks notebook.NotebookService, uuid, id string) domain.SieveBlock {
+func storedPage(t *testing.T, notebooks *fakeNotebooks, uuid, id string) domain.SieveBlock {
 	t.Helper()
 	page, ok := loadNotebook(t, notebooks, uuid).Page(id)
 	if !ok {
@@ -571,20 +563,20 @@ func (r *nodeResolver) set(attrs map[string]interface{}, gone bool) {
 }
 
 // newNodeEditor builds an editor that opens notebooks and the one node a nodeResolver resolves,
-// wired as the composition root wires it.
-func newNodeEditor(t *testing.T) (*EditorService, *nodeResolver) {
+// wired as the composition root wires it, and the uuid of the notebook it opens (storeIdeas).
+func newNodeEditor(t *testing.T) (*EditorService, *nodeResolver, string) {
 	t.Helper()
-	es, _, _, _ := newNotebookEditor(t)
+	es, _, ideas, _ := newNotebookEditor(t)
 	nodes := &nodeResolver{uuid: "019a0000-0000-7000-8000-00000000beef", attrs: map[string]interface{}{"page": "p1"}}
 	es.SetNodes(nodes)
-	return es, nodes
+	return es, nodes, ideas
 }
 
 // open asks services.Containers which container a uuid names and opens it as its kind: a buffer
 // and a note as documents, a chat and a notebook as theirs. A uuid naming no container opens as
 // the node the resolver gives, and one naming nothing opens nothing.
 func TestEditorService_OpensWhatAUuidNames(t *testing.T) {
-	es, nodes := newNodeEditor(t)
+	es, nodes, ideas := newNodeEditor(t)
 	buffer := newBuffer(t, es.documents)
 	var err error
 	if buffer, err = es.documents.Save(buffer); err != nil {
@@ -592,10 +584,6 @@ func TestEditorService_OpensWhatAUuidNames(t *testing.T) {
 	}
 	note := seedNoteWithBlocks(t, es.documents, "A note.\n")
 	chat, err := es.chats.New(domain.ChatKind)
-	if err != nil {
-		t.Fatal(err)
-	}
-	nb, err := es.notebooks.Create(func(string) map[string]string { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -608,7 +596,7 @@ func TestEditorService_OpensWhatAUuidNames(t *testing.T) {
 		{"a buffer", buffer.UUID(), string(domain.KindBuffer), true},
 		{"a note", note.UUID(), string(domain.KindNote), true},
 		{"a chat", chat.UUID(), string(domain.ChatKind), false},
-		{"a notebook", nb.UUID(), string(domain.NotebookKind), false},
+		{"a notebook", ideas, string(domain.NotebookKind), false},
 		{"a node", nodes.uuid, nodeKind, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -630,7 +618,7 @@ func TestEditorService_OpensWhatAUuidNames(t *testing.T) {
 }
 
 func TestNodeSession_OpensTheNodesOneBlockAndClosesWhenItNoLongerResolves(t *testing.T) {
-	es, nodes := newNodeEditor(t)
+	es, nodes, _ := newNodeEditor(t)
 	type pushed struct {
 		blockID string
 		attrs   map[string]interface{}
@@ -687,7 +675,7 @@ func TestReadOnlySessions_RefuseEveryDocumentVerb(t *testing.T) {
 			return es, uuid, domain.PageKind
 		}},
 		{"node", "is a " + nodeKind + " node", false, func(t *testing.T) (*EditorService, string, string) {
-			es, nodes := newNodeEditor(t)
+			es, nodes, _ := newNodeEditor(t)
 			return es, nodes.uuid, nodeKind
 		}},
 	} {
@@ -836,9 +824,8 @@ func TestNotebookSession_CloseFilesNothing(t *testing.T) {
 	})
 }
 
-// An open notebook answers what it is called: the name it was given, else its tablet's title, else
-// domain.UntitledNotebook. A write that changes its name, a rename or a new title among its facts,
-// reaches the open session.
+// An open notebook answers what it is called, and a write that changes its name, a new title among
+// its facts or a rename, reaches the open session.
 func TestNotebookSession_ANewNameReachesTheOpenSession(t *testing.T) {
 	es, notebooks, uuid, _ := newNotebookEditor(t)
 	if _, open := es.ContainerName(uuid); open {
@@ -854,17 +841,7 @@ func TestNotebookSession_ANewNameReachesTheOpenSession(t *testing.T) {
 	}{
 		{"opened", func() {}, "Ideas"},
 		{"a key of its .meta", func() {
-			if _, err := notebooks.MarkSent(uuid, 1); err != nil {
-				t.Fatal(err)
-			}
-		}, "Ideas"},
-		{"renamed", func() {
-			if _, err := notebooks.Rename(uuid, "Kitchen"); err != nil {
-				t.Fatal(err)
-			}
-		}, "Kitchen"},
-		{"naming handed back", func() {
-			if _, err := notebooks.Rename(uuid, ""); err != nil {
+			if _, err := notebooks.Update(uuid, func(nb *domain.Notebook) { nb.SetSyncedSeq(1) }); err != nil {
 				t.Fatal(err)
 			}
 		}, "Ideas"},
@@ -874,6 +851,11 @@ func TestNotebookSession_ANewNameReachesTheOpenSession(t *testing.T) {
 				return pages
 			})
 		}, domain.UntitledNotebook},
+		{"renamed", func() {
+			if _, err := notebooks.Rename(uuid, "Kitchen"); err != nil {
+				t.Fatal(err)
+			}
+		}, "Kitchen"},
 	} {
 		step.write()
 		if name, open := es.ContainerName(uuid); !open || name != step.want {
@@ -1255,7 +1237,7 @@ func TestSessions_APersonJoinsTheSessionAJobHolds(t *testing.T) {
 			if err := es.RetryBlockJob(uuid, first); err != nil {
 				t.Fatalf("RetryBlockJob: %v", err)
 			}
-			gate := hj.saves.arm(uuid)
+			gate := hj.writes.arm(uuid)
 			hj.open(first)
 			<-gate.reached
 			if err := es.Open(uuid); err != nil {
@@ -1331,7 +1313,7 @@ func TestSessions_AnOpenWhileOneEndsLoadsWhatTheEndSaved(t *testing.T) {
 				t.Fatalf("jobsOf: %v", err)
 			}
 			jobs.PatchBlock(domain.SieveBlock{ID: id, Attrs: map[string]interface{}{"note": "edited"}})
-			gate := hj.saves.arm(uuid)
+			gate := hj.writes.arm(uuid)
 			closed := make(chan struct{})
 			go func() {
 				es.Close(uuid)
@@ -1351,7 +1333,7 @@ func TestSessions_AnOpenWhileOneEndsLoadsWhatTheEndSaved(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Open: %v", err)
 			}
-			if overlapped := hj.saves.loadsOverlapped(); overlapped != 0 {
+			if overlapped := hj.writes.loadsOverlapped(); overlapped != 0 {
 				t.Errorf("%d loads were made before the end's save had written", overlapped)
 			}
 			if got := hj.block(t, id).StringAttr("note"); got != "edited" || es.sessionFor(uuid) == nil {

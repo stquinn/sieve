@@ -57,7 +57,7 @@ type PageImage struct {
 // answered for a page is named by its page's image attr. Saving an image
 // moves neither the notebook's version nor the log. It is safe for concurrent use.
 type PageImages struct {
-	notes  NotebookService
+	notes  *notebookService
 	drawer PageDrawer
 
 	mu sync.Mutex
@@ -74,9 +74,9 @@ type pageDraw struct {
 	err   error
 }
 
-// NewPageImages keeps the images of notes' pages, read through notes and drawn by drawer. A nil
+// newPageImages keeps the images of notes' pages, read through notes and drawn by drawer. A nil
 // drawer is nothing connected that can draw.
-func NewPageImages(notes NotebookService, drawer PageDrawer) *PageImages {
+func newPageImages(notes *notebookService, drawer PageDrawer) *PageImages {
 	return &PageImages{notes: notes, drawer: drawer, drawing: map[string]*pageDraw{}}
 }
 
@@ -182,7 +182,7 @@ func (p *PageImages) save(page PageDrawing, asset string, png []byte) (PageImage
 	if err != nil {
 		return PageImage{}, err
 	}
-	saved, err := notebooks.SaveAsset(nb, asset, png)
+	saved, err := notebooks.saveAsset(nb, asset, png)
 	if err != nil {
 		return PageImage{}, fmt.Errorf("ink: keeping the image of page %s of %s: %w", page.Page, page.Container, err)
 	}
@@ -190,7 +190,7 @@ func (p *PageImages) save(page PageDrawing, asset string, png []byte) (PageImage
 		prefix := p.assetKey(page.Page, "")
 		for _, a := range nb.Assets() {
 			if strings.HasPrefix(a.Key(), prefix) && a.Key() != asset {
-				if err := notebooks.DeleteAsset(nb, a.Key()); err != nil {
+				if err := notebooks.deleteAsset(nb, a.Key()); err != nil {
 					logger.Warn("ink: removing a superseded page image", "container", page.Container, "asset", a.Key(), "err", err.Error())
 				}
 			}
@@ -221,7 +221,7 @@ func (p *PageImages) kept(uuid, asset, key string) (PageImage, bool) {
 	if err != nil {
 		return PageImage{}, false
 	}
-	a, err := p.notes.LoadAsset(nb, asset)
+	a, err := p.notes.loadAsset(nb, asset)
 	if err != nil {
 		return PageImage{}, false
 	}

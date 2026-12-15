@@ -9,7 +9,6 @@ import (
 	"sieve/ident"
 	"sieve/sieve/block"
 	"sieve/sieve/domain"
-	"sieve/sieve/notebook"
 	"sieve/sieve/services"
 	"sieve/store"
 	"sieve/store/filestore"
@@ -21,7 +20,7 @@ type containersRig struct {
 	st         *filestore.FileStore
 	documents  *services.DocumentService
 	chats      *services.ChatService
-	notebooks  notebook.NotebookService
+	notebooks  *fakeNotebooks
 	containers *services.Containers
 	heard      *heardEvents
 }
@@ -38,13 +37,12 @@ func containersRigOver(t *testing.T, st *filestore.FileStore) containersRig {
 	if err != nil {
 		t.Fatalf("NewDocumentService: %v", err)
 	}
-	r := containersRig{st: st, documents: documents, chats: chatsOver(t, st), notebooks: notebooksOver(t, st), heard: &heardEvents{}}
+	r := containersRig{st: st, documents: documents, chats: chatsOver(t, st), notebooks: &fakeNotebooks{}, heard: &heardEvents{}}
 	r.containers = services.NewContainers(st, map[string]services.ContainerService{
 		store.TypeDocument: r.documents, store.TypeChat: r.chats, store.TypeNotebook: r.notebooks,
 	})
 	r.documents.SetEvents(r.heard)
 	r.chats.SetEvents(r.heard)
-	r.notebooks.SetEvents(r.heard)
 	r.containers.SetEvents(r.heard)
 	return r
 }
@@ -68,7 +66,7 @@ func (r containersRig) buffer(t *testing.T, name string) domain.Document {
 
 // Each kind of container a uuid can name is loaded through the service that
 // owns it, with its .meta; a uuid naming nothing, or a storable no container service owns, is
-// domain.ErrNotContainer; and a chat or a notebook whose body will not parse is
+// domain.ErrNotContainer; and a chat whose body will not parse is
 // another error.
 func TestContainers_Load(t *testing.T) {
 	r := newContainersRig(t)
@@ -81,7 +79,7 @@ func TestContainers_Load(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Rename chat: %v", err)
 	}
-	nb := newNotebook(t, r.notebooks, "Ideas")
+	nb := r.notebooks.add(t, r.st, "Ideas")
 	for _, tc := range []struct {
 		uuid string
 		kind domain.ContainerKind
@@ -90,7 +88,7 @@ func TestContainers_Load(t *testing.T) {
 		{buffer.UUID(), domain.KindBuffer, "Groceries"},
 		{note.UUID(), domain.KindNote, "Recipes"},
 		{chat.UUID(), domain.ChatKind, "Planning"},
-		{nb.UUID(), domain.NotebookKind, "Ideas"},
+		{nb, domain.NotebookKind, "Ideas"},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
 			c, err := r.containers.Load(tc.uuid)
@@ -119,20 +117,13 @@ func TestContainers_Load(t *testing.T) {
 		}
 	}
 
-	for _, broken := range []struct{ uuid, file, body string }{
-		{chat.UUID(), chat.UUID() + ".chat", "kind: block\n"},
-		{nb.UUID(), nb.UUID() + ".notebook", "a: [unclosed\n"},
-	} {
-		dir, _ := r.st.DocDirByUUID(broken.uuid)
-		if err := os.WriteFile(filepath.Join(dir, broken.file), []byte(broken.body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+	dir, _ := r.st.DocDirByUUID(chat.UUID())
+	if err := os.WriteFile(filepath.Join(dir, chat.UUID()+".chat"), []byte("kind: block\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 	reopened := containersRigOver(t, reopenedStore(t, r.st))
-	for name, uuid := range map[string]string{"a chat": chat.UUID(), "a notebook": nb.UUID()} {
-		if _, err := reopened.containers.Load(uuid); err == nil || errors.Is(err, domain.ErrNotContainer) {
-			t.Errorf("%s whose body will not parse: err = %v, want a parse error and not ErrNotContainer", name, err)
-		}
+	if _, err := reopened.containers.Load(chat.UUID()); err == nil || errors.Is(err, domain.ErrNotContainer) {
+		t.Errorf("a chat whose body will not parse: err = %v, want a parse error and not ErrNotContainer", err)
 	}
 }
 
@@ -162,10 +153,7 @@ func TestContainers_RefreshTabs(t *testing.T) {
 		t.Fatalf("Save chat: %v", err)
 	}
 
-	nb := newNotebook(t, r.notebooks, "Ideas")
-	if _, err := r.notebooks.Rename(nb.UUID(), "Kitchen"); err != nil {
-		t.Fatalf("Rename notebook: %v", err)
-	}
+	nb := r.notebooks.add(t, r.st, "Kitchen")
 
 	for _, tc := range []struct {
 		name string
@@ -189,8 +177,8 @@ func TestContainers_RefreshTabs(t *testing.T) {
 		},
 		{
 			name: "a notebook renamed since its tab was saved",
-			tab:  domain.Tab{ID: nb.UUID(), Kind: string(domain.NotebookKind), DisplayName: "Ideas"},
-			want: domain.Tab{ID: nb.UUID(), Kind: string(domain.NotebookKind), DisplayName: "Kitchen"},
+			tab:  domain.Tab{ID: nb, Kind: string(domain.NotebookKind), DisplayName: "Ideas"},
+			want: domain.Tab{ID: nb, Kind: string(domain.NotebookKind), DisplayName: "Kitchen"},
 		},
 		{
 			name: "a container that is gone",

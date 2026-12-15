@@ -305,7 +305,7 @@ func TestNotebookSync_MarksWhatTheTabletNoLongerOffersAndDeletesSievesCopyOnlyWh
 	synctest.Test(t, func(t *testing.T) {
 		records := inkLog()
 		rig := newInkRig(t, records)
-		board := NewNoteReplicas(rig.notebooks, rig.staging, NewPageLogs(rig.notebooks), companionID)
+		board := newNoteReplicas(rig.notebooks, rig.staging, newPageLogs(rig.notebooks), companionID)
 		opened, err := board.Open(testID(0xb0))
 		if err != nil {
 			t.Fatal(err)
@@ -397,7 +397,7 @@ func TestNotebookSync_MarksWhatTheTabletNoLongerOffersAndDeletesSievesCopyOnlyWh
 func TestNotebookSync_StatusShowsAnOpenNoteAsItsReplicaStands(t *testing.T) {
 	rig := newInkRig(t, nil)
 	records := strokesLog(3)
-	replicas := NewNoteReplicas(rig.notebooks, rig.staging, NewPageLogs(rig.notebooks), companionID)
+	replicas := newNoteReplicas(rig.notebooks, rig.staging, newPageLogs(rig.notebooks), companionID)
 	opened, err := replicas.Open(noteID)
 	if err != nil {
 		t.Fatal(err)
@@ -538,7 +538,7 @@ func TestNotebookSync_ANoteHoldingAnUnknownOpIsParkedAndTheNextReplicates(t *tes
 		if staged, err := rig.staging.Resume(ideas.UUID(), chainOf(t, records[:2])); err != nil || len(staged.Records) != 1 || staged.Records[0].Seq != 3 {
 			t.Errorf("staged %+v, %v; want the record before the unknown one", staged.Records, err)
 		}
-		found, err := reopen(t, rig.st).Find(map[string]string{"note_type": "diary", "note_device_id": aDevice.ID})
+		found, err := reopen(t, rig.st).find(map[string]string{"note_type": "diary", "note_device_id": aDevice.ID})
 		if err != nil || len(found) != 1 {
 			t.Fatalf("diary chunks %v, %v", found, err)
 		}
@@ -814,7 +814,7 @@ func TestNotebookSync_AnOpenNoteFindingItsLogShortHasItRewoundAndRefilled(t *tes
 				rig.start()
 				rig.settled("connected", connected)
 				rig.svc.Subscribe(heard)
-				note, err := NewOpenNotes(rig.svc).Open(c.UUID(), "socket")
+				note, err := newOpenNotes(rig.svc).Open(c.UUID(), "socket")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -866,7 +866,7 @@ func TestNotebookSync_ResyncSyncsANoteAgainFromItsFirstRecord(t *testing.T) {
 		if err := rig.svc.Resync(c.UUID()); !errors.Is(err, ErrNotOffered) {
 			t.Errorf("Resync with no tablet: %v", err)
 		}
-		unlisted, err := rig.notebooks.Create(NewLoggedNotebook(NewHeaderFold(""),
+		unlisted, err := rig.notebooks.create(NewLoggedNotebook(NewHeaderFold(""),
 			Provenance{Companion: companionID, SourceID: link.ID{0xfe, 15: 1}}).Born)
 		if err != nil {
 			t.Fatal(err)
@@ -1065,7 +1065,7 @@ func newPageLogRig(t *testing.T, records []link.Record, brought bool) *pageLogRi
 	if brought {
 		rig.counted.pageLogs.Reconcile()
 	}
-	rig.session = NewNoteReplicas(rig.counted, rig.staging, rig.counted.pageLogs, companionID)
+	rig.session = newNoteReplicas(rig.counted, rig.staging, rig.counted.pageLogs, companionID)
 	rig.session.flushBytes, rig.session.flushAfter = 1<<30, time.Hour
 	t.Cleanup(func() { _ = rig.session.End() })
 	return rig
@@ -1242,7 +1242,7 @@ func TestOpenNotes_AnswerAPageAtTheSeqItsPublishedLogReaches(t *testing.T) {
 			if got := rig.svc.notebookNow(uuid).NotebookMeta().SyncedSeq(); got != uint32(tc.seen) {
 				t.Errorf("the notebook's facts stand at %v", got)
 			}
-			notes := NewOpenNotes(rig.svc)
+			notes := newOpenNotes(rig.svc)
 			note, err := notes.Open(uuid, "socket")
 			if err != nil {
 				t.Fatal(err)
@@ -1271,7 +1271,7 @@ func TestOpenNotes_RefuseWhatIsNoDigitalNotePage(t *testing.T) {
 	if err := rig.sync(); err != nil {
 		t.Fatal(err)
 	}
-	notes := NewOpenNotes(rig.svc)
+	notes := newOpenNotes(rig.svc)
 	unknown := "0199aaaa-0000-7000-8000-000000000000"
 	if _, err := notes.Open(unknown, "socket"); !errors.Is(err, ErrNoSuchPage) || notes.Holds(unknown) {
 		t.Errorf("an unknown container: %v, held %t", err, notes.Holds(unknown))
@@ -1284,7 +1284,7 @@ func TestOpenNotes_RefuseWhatIsNoDigitalNotePage(t *testing.T) {
 	if err := note.AnswerPage(page(9), nil, func(PageAnswer) error { called = true; return nil }, nil); !errors.Is(err, ErrNoSuchPage) || called {
 		t.Errorf("an absent page: %v, answered %t", err, called)
 	}
-	empty, err := rig.notebooks.Create(NewLoggedNotebook(NewHeaderFold(""), Provenance{Companion: companionID}).Born)
+	empty, err := rig.notebooks.create(NewLoggedNotebook(NewHeaderFold(""), Provenance{Companion: companionID}).Born)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1633,7 +1633,7 @@ func TestOpenNotes_AnswerAPageFromItsOwnLogAsTheWholeLogDoes(t *testing.T) {
 		{name: "with the page's log missing", setup: func(t *testing.T, rig *pageLogRig) {
 			nb, err := rig.counted.Load(rig.uuid)
 			if err == nil {
-				err = rig.counted.DeleteAsset(nb, pageLogName(page(1)))
+				err = rig.counted.deleteAsset(nb, pageLogName(page(1)))
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -1644,7 +1644,7 @@ func TestOpenNotes_AnswerAPageFromItsOwnLogAsTheWholeLogDoes(t *testing.T) {
 			if err == nil {
 				added := strokeAdd(page(1), stroke(5))
 				added.Seq = uint32(len(stored) + 1)
-				_, err = rig.counted.AppendAsset(nb, StrokesKey, jsonlOf(t, []link.Record{added}))
+				_, err = rig.counted.appendAsset(nb, StrokesKey, jsonlOf(t, []link.Record{added}))
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -1694,7 +1694,7 @@ func TestOpenNotes_AnswerAPageFromItsOwnLogAsTheWholeLogDoes(t *testing.T) {
 				}
 				return got
 			}
-			byPage, whole := NewOpenNotes(rig.counted), &OpenNotes{logs: wholeLogs{rig.counted}, notes: map[string]*OpenNote{}}
+			byPage, whole := newOpenNotes(rig.counted), &OpenNotes{logs: wholeLogs{rig.counted}, notes: map[string]*OpenNote{}}
 			var present []link.ID
 			for _, p := range ReadStrokeBasedNote(rig.uuid, log).Pages() {
 				present = append(present, p.ID)
@@ -1970,7 +1970,7 @@ func newNotebook(t *testing.T, svc *notebookService, title string, d *domain.Not
 	t.Helper()
 	c := createNotebook(t, svc, "", func(f *domain.NotebookFacts) { f.Title, f.Device.Name = title, "Note Air" })
 	if d != nil {
-		if _, err := svc.Describe(c.UUID(), *d, 4); err != nil {
+		if _, err := svc.writeDescription(c.UUID(), *d, 4); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -2001,7 +2001,7 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 	if buffer, err = documents.Save(buffer); err != nil {
 		t.Fatal(err)
 	}
-	source := NewNotebooks(svc)
+	source := newNotebooks(svc)
 	all := domain.SearchFields{domain.SearchName, domain.SearchSummary, domain.SearchTags, domain.SearchContent}
 	for _, tc := range []struct {
 		name     string
@@ -2058,10 +2058,10 @@ func TestNotebooks_AreFoundByTheirFaceAndResolveAsTheirOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.SaveAsset(c, StrokesKey, []byte("{}\n")); err != nil {
+	if _, err := svc.saveAsset(c, StrokesKey, []byte("{}\n")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Save(c); err != nil {
+	if _, err := svc.save(c); err != nil {
 		t.Fatal(err)
 	}
 	pinned, err := domain.ParseAddress("sieve://" + named + "?version=1")
@@ -2108,7 +2108,7 @@ func TestNotebooks_AreFoundByTheirTranscripts(t *testing.T) {
 			AttrTranscriptKey: "k", "status": block.BlockStatusComplete}),
 		pageEntry(page(3).String(), map[string]interface{}{AttrTranscript: domain.Elements{old}, AttrTranscriptKey: "k", "status": block.BlockStatusPending}),
 	)
-	source := NewNotebooks(svc)
+	source := newNotebooks(svc)
 	content := domain.SearchFields{domain.SearchName, domain.SearchContent}
 
 	for _, tc := range []struct {
@@ -2196,7 +2196,7 @@ func notebookSource(t *testing.T) (*Notebooks, *imagesRig) {
 	rig := newImagesRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), pageProperty(page(1), "name", "Plans"),
 		pageAdd(page(2), 1, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
 	rig.image(0)
-	return NewNotebooks(rig.svc), rig
+	return newNotebooks(rig.svc), rig
 }
 
 // notebookSourcePages are the attrs of each page of the notebookSource rig's notebook uuid, the
@@ -2252,7 +2252,7 @@ func TestNotebooks_ResolveTheNotebookItsPagesAndItsAssets(t *testing.T) {
 		})
 	}
 	drawing := drawingName(page(1), "00ff-1-1")
-	if err := NewPageDrawings(rig.svc).Keep(uuid, page(1), "00ff-1-1", drawingSVG("00ff-1-1", "2")); err != nil {
+	if err := newPageDrawings(rig.svc).Keep(uuid, page(1), "00ff-1-1", drawingSVG("00ff-1-1", "2")); err != nil {
 		t.Fatal(err)
 	}
 	if err := rig.svc.updatePage(uuid, page(1), func(p *domain.SieveBlock) {
@@ -2951,7 +2951,7 @@ func BenchmarkNotebooks_SearchContent(b *testing.B) {
 			pages[p] = pageEntry(ident.New(), map[string]interface{}{AttrTranscriptKey: "k", "status": block.BlockStatusComplete,
 				AttrTranscript: domain.Elements{domain.NewSieveBlock("prose", "", map[string]interface{}{"content": paragraph})}})
 		}
-		nb, err := notebooks.Create(NewLoggedNotebook(NewHeaderFold(""), Provenance{Companion: companionID, SourceID: testID(byte(n))}).Born)
+		nb, err := notebooks.create(NewLoggedNotebook(NewHeaderFold(""), Provenance{Companion: companionID, SourceID: testID(byte(n))}).Born)
 		if err != nil {
 			b.Fatal(err)
 		}

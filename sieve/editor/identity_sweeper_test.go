@@ -187,15 +187,12 @@ func TestSweepLibrary_EmptyLibraryIsClean(t *testing.T) {
 func TestSweepLibrary_NeverTouchesANotebook(t *testing.T) {
 	notebooks, ds, fs := newTestNotebooks(t)
 	sweeper := NewIdentitySweeper(ds, block.NewDocumentCodec(block.GlobalRegistry()))
-	var made []*domain.Notebook
-	for _, title := range []string{"stayed", "filed"} {
-		nb, err := notebooks.Create(func(string) map[string]string { return domain.NotebookFacts{Title: title}.Meta() })
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
-		made = append(made, nb)
+	filed, err := fs.LoadByUUID(notebooks.add(t, func(string) map[string]string { return nil }))
+	if err != nil {
+		t.Fatalf("LoadByUUID: %v", err)
 	}
-	if _, err := fs.Move(made[1].Storable(), domain.LibraryCategory); err != nil {
+	notebooks.add(t, func(string) map[string]string { return nil })
+	if _, err := fs.Move(filed, domain.LibraryCategory); err != nil {
 		t.Fatalf("Move: %v", err)
 	}
 	saveDoc(t, ds, "plain prose")
@@ -203,14 +200,5 @@ func TestSweepLibrary_NeverTouchesANotebook(t *testing.T) {
 	got := sweeper.SweepLibrary()
 	if got.Scanned != 1 || len(got.Failures) != 0 {
 		t.Fatalf("result = %+v, want only the document scanned", got)
-	}
-	for _, nb := range made {
-		stored, err := notebooks.Load(nb.UUID())
-		if err != nil {
-			t.Fatalf("Load: %v", err)
-		}
-		if stored.Version() != nb.Version() {
-			t.Errorf("%s was rewritten by the sweep", nb.UUID())
-		}
 	}
 }

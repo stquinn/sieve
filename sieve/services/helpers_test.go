@@ -4,11 +4,11 @@ import (
 	"sync"
 	"testing"
 
-	"sieve/sieve/block"
+	"sieve/ident"
 	"sieve/sieve/domain"
-	"sieve/sieve/ink"
 	"sieve/sieve/notebook"
 	"sieve/sieve/services"
+	"sieve/store"
 	"sieve/store/filestore"
 )
 
@@ -80,24 +80,33 @@ func newChat(t testing.TB, chats *services.ChatService) *domain.Chat {
 	return made.(*domain.Chat)
 }
 
-// notebooksOver is the notebook service over st and the real codec, syncing through an ink service
-// never started.
-func notebooksOver(t testing.TB, st *filestore.FileStore) notebook.NotebookService {
-	t.Helper()
-	notebooks, err := notebook.NewNotebookService(st, block.NewNotebookCodec(), ink.NewInkService(nil, nil), nil, nil,
-		notebook.NewNoteStaging(t.TempDir()), nil)
-	if err != nil {
-		t.Fatalf("NewNotebookService: %v", err)
-	}
-	return notebooks
+// fakeNotebooks stands in for the notebook service: it opens each notebook it was given (add) as
+// a notebook of no pages called by its title. Any other call panics on the nil interface.
+type fakeNotebooks struct {
+	notebook.NotebookService
+	titles map[string]string
 }
 
-// newNotebook is a new notebook of no pages titled title, made through notebooks.
-func newNotebook(t testing.TB, notebooks notebook.NotebookService, title string) *domain.Notebook {
+// add stores in st a storable of store.TypeNotebook, which the fake opens as a notebook called
+// title, and answers its uuid.
+func (f *fakeNotebooks) add(t testing.TB, st store.Store, title string) string {
 	t.Helper()
-	nb, err := notebooks.Create(func(string) map[string]string { return domain.NotebookFacts{Title: title}.Meta() })
-	if err != nil {
-		t.Fatalf("Create notebook: %v", err)
+	if err := st.PrepareCategory(domain.DigitalInk); err != nil {
+		t.Fatal(err)
 	}
-	return nb
+	uuid := ident.New()
+	if _, err := st.CreateTyped(domain.DigitalInk, uuid, store.TypeNotebook, map[string]string{"uuid": uuid}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if f.titles == nil {
+		f.titles = map[string]string{}
+	}
+	f.titles[uuid] = title
+	return uuid
+}
+
+func (f *fakeNotebooks) OpenStored(ms store.MetaStorable) (domain.Container, error) {
+	meta := domain.NotebookFacts{Title: f.titles[ms.Key()]}.Meta()
+	meta["uuid"] = ms.Key()
+	return domain.NewNotebook(ms, meta, nil), nil
 }

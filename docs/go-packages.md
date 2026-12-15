@@ -278,7 +278,12 @@ bubble, unless its allowlist names the function with the reason it cannot be bub
 `sieve/notebook/` holds `NotebookService` (an interface embedding `services.ContainerService`) and
 everything that turns the tablet into notebooks: replicas, staging, page logs, images, drawings,
 transcripts, the namer, the Diary, `LoggedNotebook`, `StrokeBasedNote`, `InkPageKind`, open notes,
-the `Notebooks` Router source, the Live view, the sync jobs and the sync policy. `sieve/ink/` holds
+the `Notebooks` Router source, the Live view, the sync jobs and the sync policy. These parts are the
+service's own: `NewNotebookService(st, notebook.Wiring{…})` builds them over what the root passes in
+(the ink service, the drawer, the describer and engine, the transcriber, …), and hands out what is
+registered or used outside the package through one accessor each (`Source`, `LiveView`, `PageKind`,
+`Namer`, `Transcripts`, `Images`, `Drawings`, `OpenNotes`). `sieve/notebook/notebooktest` stores a notebook
+for a test outside the package, since only a tablet's sync makes one. `sieve/ink/` holds
 `InkService`, the link to companions, and imports nothing of Sieve's but `ink/link/` and
 `ink/radio/`. `docs/how-ink-works.md`.
 

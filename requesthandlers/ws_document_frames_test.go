@@ -21,6 +21,7 @@ import (
 	"sieve/sieve/domain"
 	"sieve/sieve/editor"
 	"sieve/sieve/notebook"
+	"sieve/sieve/notebook/notebooktest"
 	"sieve/sieve/protocol"
 	"sieve/store"
 )
@@ -498,7 +499,7 @@ const notebookPageOnWire = "019a0000-0000-7000-8000-000000000011"
 func newNotebookOnWire(t *testing.T, sp *sieve.ServiceProvider) *domain.Notebook {
 	t.Helper()
 	block.RegisterProcessor(notebook.NewInkPageKind())
-	nb, err := sp.Notebooks.Create(func(string) map[string]string { return domain.NotebookFacts{Title: "Ideas"}.Meta() })
+	nb, err := notebooktest.Create(sp.Store, sp.Notebooks, func(string) map[string]string { return domain.NotebookFacts{Title: "Ideas"}.Meta() })
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -708,7 +709,7 @@ func TestDocumentContent_OneAnswerForEveryContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	nb := newNotebookOnWire(t, sp)
-	untitled, err := sp.Notebooks.Create(func(string) map[string]string { return domain.NotebookFacts{}.Meta() })
+	untitled, err := notebooktest.Create(sp.Store, sp.Notebooks, func(string) map[string]string { return domain.NotebookFacts{}.Meta() })
 	if err != nil {
 		t.Fatal(err)
 	}
