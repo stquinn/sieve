@@ -5,6 +5,8 @@
 // container change lands in its representation. The editor never reaches into a
 // surface's DOM — it drives only this contract.
 
+import { PasteOutcome } from '../generated/bindings/sieve/sieve/block/models.js'
+
 /**
  * An editor-domain event a surface REPORTS OUTWARD via the host editor's
  * `onSurfaceEvent` handler — producer-named plain data, never a consumer name: a
@@ -172,8 +174,8 @@ export class AbstractSurface {
    *  has none, so it reports that nothing was made of them and the caller falls
    *  back to a local insert.
    *  @param {string} text its text/plain view @param {string} [html] its text/html view
-   *  @returns {Promise<'block'|'content'|'none'>} */
-  pasteText(text, html) { return Promise.resolve('none') }
+   *  @returns {Promise<PasteOutcome>} */
+  pasteText(text, html) { return Promise.resolve(PasteOutcome.OutcomeNothing) }
 
   /** Pastes text literally at the caret. The base has no caret, so nothing is
    *  pasted. @param {string} text @returns {boolean} true when the text was pasted */
@@ -182,8 +184,8 @@ export class AbstractSurface {
   /** Places clipboard-shaped entries through this surface's paste path at the
    *  caret. The base has none, so nothing is made of them.
    *  @param {import('../contract/container-provider.js').ContentEntry[]} entries
-   *  @returns {Promise<'block'|'content'|'none'>} */
-  pasteEntries(entries) { return Promise.resolve('none') }
+   *  @returns {Promise<PasteOutcome>} */
+  pasteEntries(entries) { return Promise.resolve(PasteOutcome.OutcomeNothing) }
 
   /** Places the files the desktop app holds from a file drop, at the point the
    *  drop landed. The base has no document to place them in.

@@ -27,7 +27,7 @@
 
 import { InMemoryContainerProvider } from '../container/in-memory-container-provider.js'
 import { ComposerEditor } from '../lens/document-editor/composer/composer-editor.js'
-import { EditorMode } from '../lens/document-editor/editor-mode.js'
+import { EditorMode } from '../generated/bindings/sieve/sieve/domain/models.js'
 import { QuestionList } from '../renderers/question-list.js'
 import { Ident } from '../ident/ident.js'
 import { PanelPlacement } from './trigger-host.js'
@@ -237,7 +237,7 @@ export class ComposerMount {
       editor.onClearRequest(() => this.#notify(this.#clearListeners)),
       editor.onEvent((e) => { if (e.type === 'doc-changed') this.#notify(this.#changeListeners) }),
     ]
-    editor.presentSurface(EditorMode.WYSIWYG, this.#el, null)
+    editor.presentSurface(EditorMode.ModeWysiwyg, this.#el, null)
     this.#editor = editor
     return editor
   }

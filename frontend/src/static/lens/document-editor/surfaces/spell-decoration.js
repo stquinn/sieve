@@ -5,20 +5,15 @@
 // `TextMarkDecorations`; what is here is the squiggle.
 
 import { TextMarkDecorations } from './text-mark-decorations.js'
+import { Feature } from '../../../generated/bindings/sieve/sieve/domain/models.js'
 
 /** The class the squiggle carries. */
 export const SPELL_MARK_CLASS = 'sieve-spell-mark'
 
-/** The producer whose marks this draws — the word the host pushes them under.
- *  A lens may not import the generated wire module, so this states the word the
- *  contract's `feature` is compared against; `spell-marks.test.js` pins it to
- *  the Go-side vocabulary. */
-export const SPELL_FEATURE = 'spell-check'
-
 export class SpellDecorations extends TextMarkDecorations {
   /** @param {any} T the TipTap/ProseMirror vendor bag */
   constructor(T) {
-    super(T, 'sieveSpellDecoration', SPELL_FEATURE)
+    super(T, 'sieveSpellDecoration', Feature.FeatureSpellCheck)
   }
 
   /**

@@ -42,16 +42,14 @@ describe('MentionService', () => {
     it('hands the address over opaque and answers where it opens', async () => {
       workspace.Resolve.mockResolvedValueOnce({ uri: 'sieve://9f2b/b1', uuid: '9f2b', blockId: 'b1', kind: 'note', title: 'Auth Design' })
       expect(await mentions.resolve('  sieve://9f2b/b1 ')).toEqual({
-        uri: 'sieve://9f2b/b1', found: true, uuid: '9f2b', blockId: 'b1', kind: 'note', title: 'Auth Design', error: '',
+        uri: 'sieve://9f2b/b1', uuid: '9f2b', blockId: 'b1', kind: 'note', title: 'Auth Design',
       })
       expect(workspace.Resolve).toHaveBeenCalledWith('sieve://9f2b/b1')
     })
 
-    it('answers an address Go refuses as not found, saying why', async () => {
+    it('answers null for an address Go refuses: it names nothing', async () => {
       workspace.Resolve.mockRejectedValueOnce(new Error('node not found'))
-      expect(await mentions.resolve('sieve://gone')).toEqual({
-        uri: 'sieve://gone', found: false, uuid: '', blockId: '', kind: '', title: '', error: 'node not found',
-      })
+      expect(await mentions.resolve('sieve://gone')).toBeNull()
     })
 
     it('answers null for an empty address and never asks', async () => {

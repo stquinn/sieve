@@ -9,7 +9,7 @@ import { ContractViolation } from '../contract/sieve-block.js'
 
 /** @typedef {import('../lens/document-editor/prosemirror-editor.js').PastePayload} PastePayload */
 
-/** A block as Go built it for a draft. @typedef {{id: string, kind: string, attrs: Record<string, any>}} DraftBlock */
+/** A block as Go built it for a draft. @typedef {import('../generated/bindings/sieve/sieve/block/models.js').FrontendBlock} DraftBlock */
 
 /**
  * What DraftPaste needs of the bound editor.

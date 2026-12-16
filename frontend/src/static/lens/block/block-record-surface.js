@@ -10,7 +10,7 @@ import { BlockRecordView } from '../../renderers/block-record-view.js'
 import { rendererStyles } from '../../renderers/renderer-style-registry.js'
 import { DrawnBlocks } from '../../renderers/drawn-blocks.js'
 import { MarkDelivery } from '../mark-delivery.js'
-import { FIND_FEATURE } from '../../contract/container-update-listener.js'
+import { Feature } from '../../generated/bindings/sieve/sieve/domain/models.js'
 
 export class BlockRecordSurface extends AbstractSurface {
   /** The mode this surface presents. */
@@ -54,7 +54,7 @@ export class BlockRecordSurface extends AbstractSurface {
   /** @type {HTMLElement|null} */ #root = null
   /** @type {BlockRecordView[]} */ #views = []
   /** @type {DrawnBlocks} the blocks every view drew, by id */ #drawn = new DrawnBlocks()
-  /** @type {MarkDelivery} the find result, delivered to #drawn, and the reader's place in it */ #find = new MarkDelivery(this.#drawn, FIND_FEATURE)
+  /** @type {MarkDelivery} the find result, delivered to #drawn, and the reader's place in it */ #find = new MarkDelivery(this.#drawn, Feature.FeatureFind)
 
   /**
    * @param {string} container the uuid of the container drawn
@@ -81,7 +81,7 @@ export class BlockRecordSurface extends AbstractSurface {
    * @override @param {string} feature
    * @param {Readonly<import('../../contract/container-update-listener.js').MarkResult>} result */
   setMarkResult(feature, result) {
-    if (feature === FIND_FEATURE) this.#find.setResult(result)
+    if (feature === Feature.FeatureFind) this.#find.setResult(result)
   }
 
   /** @override @returns {{current: number, total: number}} */

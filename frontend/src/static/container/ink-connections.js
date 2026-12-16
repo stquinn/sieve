@@ -23,15 +23,9 @@ import { ContainerKind } from '../generated/bindings/sieve/sieve/domain/models.j
 /** @typedef {import('../contract/ink-container-provider.js').NotebookPage} NotebookPage */
 
 /**
- * Where an address opens, as the resolver answers it: whether it names
- * something, the container, and the leaf in it.
- * @typedef {{found: boolean, uuid: string, blockId: string}} AddressTarget
- */
-
-/**
- * What resolves an address for the host; it never rejects, and answers null
- * when it cannot.
- * @typedef {{resolve: (uri: string) => Promise<AddressTarget|null>}} AddressResolver
+ * What resolves an address for the host: where it opens, its container and the
+ * leaf in it, or null when it names nothing. It never rejects.
+ * @typedef {{resolve: (uri: string) => Promise<import('../generated/bindings/sieve/sieve/domain/models.js').OpenTarget|null>}} AddressResolver
  */
 
 /**
@@ -362,7 +356,7 @@ export class InkConnections {
     }
     this.#addresses.resolve(origin).then((target) => {
       if (link.ended) return
-      if (!target || !target.found || !target.uuid || !target.blockId) {
+      if (!target || !target.uuid || !target.blockId) {
         link.lose()
         return
       }

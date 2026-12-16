@@ -166,7 +166,7 @@ func TestServiceProvider_EachLibraryReadsBlocksThroughARegistryOfItsOwn(t *testi
 func TestServiceProvider_ANewProviderClosesAnEarlierRunsLiveTabs(t *testing.T) {
 	dir := newLibrary(t, func(state services.StateService) {
 		if _, err := state.UpdateSession(func(session *domain.Session) {
-			session.Tabs = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: "an-old-live-view", Kind: notebook.KindLive}, {ID: "code", Kind: "code"}}
+			session.Tabs = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: "an-old-live-view", Kind: domain.KindLive}, {ID: "code", Kind: "code"}}
 			session.ActiveIdx = 1
 		}); err != nil {
 			t.Fatal(err)

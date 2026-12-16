@@ -35,7 +35,7 @@ import { ThreadTime } from '../../renderers/thread-time.js'
 import { rendererStyles } from '../../renderers/renderer-style-registry.js'
 import { DrawnBlocks } from '../../renderers/drawn-blocks.js'
 import { MarkDelivery } from '../mark-delivery.js'
-import { FIND_FEATURE } from '../../contract/container-update-listener.js'
+import { Feature } from '../../generated/bindings/sieve/sieve/domain/models.js'
 
 /** @typedef {import('../document-editor/selection-model.js').RawSelectionDescriptor} RawSelectionDescriptor */
 /** @typedef {import('../../renderers/chat-message.js').MessageQuote} MessageQuote */
@@ -219,7 +219,7 @@ export class ChatThreadSurface extends AbstractSurface {
   /** @type {ReadonlyArray<Exchange>} the exchanges as last drawn, in order */ #exchanges = []
   /** @type {string|null} what the selection last fed named */ #fed = null
   /** @type {DrawnBlocks} the blocks every message drew, by id */ #drawn = new DrawnBlocks()
-  /** @type {MarkDelivery} the find result, delivered to #drawn, and the reader's place in it */ #find = new MarkDelivery(this.#drawn, FIND_FEATURE)
+  /** @type {MarkDelivery} the find result, delivered to #drawn, and the reader's place in it */ #find = new MarkDelivery(this.#drawn, Feature.FeatureFind)
 
   /** @param {ChatThreadHost} host the lens presenting the chat */
   constructor(host) {
@@ -251,7 +251,7 @@ export class ChatThreadSurface extends AbstractSurface {
    * @override @param {string} feature
    * @param {Readonly<import('../../contract/container-update-listener.js').MarkResult>} result */
   setMarkResult(feature, result) {
-    if (feature === FIND_FEATURE) this.#find.setResult(result)
+    if (feature === Feature.FeatureFind) this.#find.setResult(result)
   }
 
   /** @override @returns {{current: number, total: number}} */

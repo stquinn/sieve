@@ -94,6 +94,7 @@ import { BlockSelection } from '../block-selection.js'
 import { RetryControl } from '../../../renderers/retry-control.js'
 import { SieveIcons } from '../../../base/icons.js'
 import { ContextMenu } from '../../../renderers/context-menu.js'
+import { Action } from '../../../generated/bindings/sieve/sieve/block/models.js'
 
 // The SEAM's block constructor for adapters. MODEL-FIRST: the node's id resolves
 // the mounted container's follower model — what Go holds — and on a hit that
@@ -438,7 +439,7 @@ class NodeViewRegistry {
             : offer.kind.split('-').map(function (w) { return w.charAt(0).toUpperCase() + w.slice(1) }).join(' '))
 
         ;(offer.actions || []).forEach(function (action) {
-          if (action !== 'extract' && action !== 'transform' && action !== 'undo-smart-paste') return
+          if (action !== Action.ActionExtract && action !== Action.ActionTransform && action !== Action.ActionUndoSmartPaste) return
 
           var dispatch = function (context) {
             if (!editor) return
@@ -461,7 +462,7 @@ class NodeViewRegistry {
           // Prose's TRANSFORM is the universal "flatten this block into the
           // document" affordance, NOT "convert to a block kind", so "Convert to
           // Text" misnames it.
-          var isEmbed = offer.kind === 'prose' && action === 'transform'
+          var isEmbed = offer.kind === 'prose' && action === Action.ActionTransform
           extraItems.push({
             icon: isEmbed ? (IC.promote || icon) : icon,
             label: (labelForAction || function (a, k) { return a + ' ' + k })(action, prettyKind, offer, sourceKind, nested),

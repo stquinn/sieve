@@ -20,12 +20,11 @@
 
 import { describe, it, expect, vi } from 'vitest'
 import { Schema } from '@tiptap/pm/model'
-import { QuoteAnchor, TextGrain } from '../src/static/renderers/quote-anchor.js'
-import { SpellDecorations, SPELL_MARK_CLASS, SPELL_FEATURE } from '../src/static/lens/document-editor/surfaces/spell-decoration.js'
-import { Feature } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
+import { QuoteAnchor } from '../src/static/renderers/quote-anchor.js'
+import { SpellDecorations, SPELL_MARK_CLASS } from '../src/static/lens/document-editor/surfaces/spell-decoration.js'
+import { Feature, EditorMode, TextGrain } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 import { AbstractEditor } from '../src/static/lens/abstract-editor.js'
 import { AbstractSurface } from '../src/static/lens/abstract-surface.js'
-import { EditorMode } from '../src/static/lens/document-editor/editor-mode.js'
 
 // The last layer — the lens verb that asks for a correction — pulls in
 // AbstractEditor, and with it the four owner modules that run vendor calls at
@@ -42,15 +41,6 @@ vi.mock('../src/static/lens/document-editor/block-chrome.js', () => ({
 }))
 vi.mock('../src/static/lens/document-editor/surfaces/ai-target-decoration.js', () => ({ AiTargetDecoration: {} }))
 vi.mock('../src/static/lens/document-editor/surfaces/prose-block.js', () => ({ BlockId: {} }))
-
-// The lens cannot import the generated wire module (the firewall), so it states
-// the feature word it draws for itself — and a test CAN import both, which is
-// what keeps the two halves of that word from drifting apart in silence.
-describe('the feature this lens draws', () => {
-  it('is the word the wire pushes spelling marks under', () => {
-    expect(SPELL_FEATURE).toBe(Feature.FeatureSpellCheck)
-  })
-})
 
 describe('QuoteAnchor.words — the runs an occurrence counts over', () => {
   /** @type {Array<[string, string, string[]]>} */
@@ -86,7 +76,7 @@ describe('QuoteAnchor.words — the runs an occurrence counts over', () => {
 
 describe('QuoteAnchor.spansFor — placing marks by name', () => {
   /** @param {string} quote @param {number} [occurrence] */
-  const mark = (quote, occurrence) => ({ quote: quote, occurrence: occurrence || 0, grain: TextGrain.WORD })
+  const mark = (quote, occurrence) => ({ quote: quote, occurrence: occurrence || 0, grain: TextGrain.GrainWord })
 
   /** The text each resolved span names, so an assertion reads as what got placed.
    *  @param {string} text @param {Array<any>} marks */
@@ -127,7 +117,7 @@ describe('QuoteAnchor.spansFor — placing marks by name', () => {
 
   it('answers nothing for an empty mark set and for a quote-less mark', () => {
     expect(QuoteAnchor.spansFor('teh cat', [])).toEqual([])
-    expect(QuoteAnchor.spansFor('teh cat', [{ occurrence: 0, grain: TextGrain.WORD }])).toEqual([])
+    expect(QuoteAnchor.spansFor('teh cat', [{ occurrence: 0, grain: TextGrain.GrainWord }])).toEqual([])
   })
 
   it('resolves the apostrophe form the anchor was minted as', () => {
@@ -180,14 +170,14 @@ describe('QuoteAnchor.spansFor — the grain says how the occurrence is counted'
 
   for (const [name, text, quote, occurrence, wordAt, literalAt] of cases) {
     it(name, () => {
-      expect(starts(text, quote, occurrence, TextGrain.WORD)).toEqual(wordAt < 0 ? [] : [wordAt])
-      expect(starts(text, quote, occurrence, TextGrain.LITERAL)).toEqual(literalAt < 0 ? [] : [literalAt])
+      expect(starts(text, quote, occurrence, TextGrain.GrainWord)).toEqual(wordAt < 0 ? [] : [wordAt])
+      expect(starts(text, quote, occurrence, TextGrain.GrainLiteral)).toEqual(literalAt < 0 ? [] : [literalAt])
     })
   }
 
   it('names the WHOLE quote a literal match covers, not the word around it', () => {
-    expect(QuoteAnchor.spansFor('get along', [at('et alon', 0, TextGrain.LITERAL)]))
-      .toEqual([{ mark: at('et alon', 0, TextGrain.LITERAL), start: 1, end: 8 }])
+    expect(QuoteAnchor.spansFor('get along', [at('et alon', 0, TextGrain.GrainLiteral)]))
+      .toEqual([{ mark: at('et alon', 0, TextGrain.GrainLiteral), start: 1, end: 8 }])
   })
 
   it('DROPS a mark whose grain nothing counts in — an unresolved mark is absent, never thrown', () => {
@@ -197,7 +187,7 @@ describe('QuoteAnchor.spansFor — the grain says how the occurrence is counted'
   })
 
   it('drops only the grain-less mark, keeping the marks either side of it', () => {
-    const marks = [at('teh', 0, TextGrain.WORD), at('cat', 0, 'sentence'), at('sat', 0, TextGrain.LITERAL)]
+    const marks = [at('teh', 0, TextGrain.GrainWord), at('cat', 0, 'sentence'), at('sat', 0, TextGrain.GrainLiteral)]
     expect(QuoteAnchor.spansFor('teh cat sat', marks).map((hit) => hit.mark.quote)).toEqual(['teh', 'sat'])
   })
 })
@@ -226,7 +216,7 @@ const para = (id, text) => n.paragraph.create({ id: id }, text ? t(text) : null)
 const doc = (...blocks) => n.doc.create(null, blocks)
 /** @param {string} quote @param {number} [occurrence] */
 const mark = (quote, occurrence) =>
-  ({ quote: quote, occurrence: occurrence || 0, grain: TextGrain.WORD, locator: 'content', class: 'prose' })
+  ({ quote: quote, occurrence: occurrence || 0, grain: TextGrain.GrainWord, locator: 'content', class: 'prose' })
 /** @param {Array<[string, Array<any>]>} entries */
 const table = (entries) => new Map(entries)
 /** The text each range names. @param {any} d @param {Array<{from: number, to: number}>} ranges */
@@ -494,7 +484,7 @@ describe('TextMarkDecorations#marksAt — the marks a selection sits on', () => 
   it('hands back the WHOLE mark, with its block and the feature that drew it', () => {
     const { set, state } = oneMarkedWord()
     expect(set.marksAt(state, 4, 4)).toEqual([
-      { blockId: 'b1', feature: SPELL_FEATURE, quote: 'teh', occurrence: 0, grain: TextGrain.WORD, locator: 'content', class: 'prose' },
+      { blockId: 'b1', feature: Feature.FeatureSpellCheck, quote: 'teh', occurrence: 0, grain: TextGrain.GrainWord, locator: 'content', class: 'prose' },
     ])
   })
 
@@ -529,7 +519,7 @@ describe('AbstractEditor#replaceText — asking for a correction', () => {
   class StubSurface extends AbstractSurface {
     /** @param {string[]} log */
     constructor(log) { super(); this.log = log }
-    get mode() { return EditorMode.WYSIWYG }
+    get mode() { return EditorMode.ModeWysiwyg }
     mount() {}
     unmount() {}
     flushPending() { this.log.push('flush') }
@@ -551,11 +541,11 @@ describe('AbstractEditor#replaceText — asking for a correction', () => {
     })
     if (offersTheVerb) provider.requestReplaceText = vi.fn(() => log.push('replace'))
     const lens = new StubEditor('doc-1', { provider }, log)
-    lens.presentSurface(EditorMode.WYSIWYG, document.createElement('div'), '')
+    lens.presentSurface(EditorMode.ModeWysiwyg, document.createElement('div'), '')
     return { lens, provider, log }
   }
 
-  const aMark = { blockId: 'b1', quote: 'helllo', occurrence: 0, grain: TextGrain.WORD, start: 2, end: 8 }
+  const aMark = { blockId: 'b1', quote: 'helllo', occurrence: 0, grain: TextGrain.GrainWord, start: 2, end: 8 }
 
   it('FLUSHES the surface before dispatching — typing the observer still holds is not lost to the echo', () => {
     const { lens, provider, log } = mounted()

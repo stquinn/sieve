@@ -6,15 +6,20 @@ them is written is `docs/how-to-idiomatic-js.md`; why the packages are cut this 
 
 ## 1. The DAG
 
-Five packages behind one firewall:
+Five packages behind one firewall, over one generated leaf:
 
 ```
+generated ← {contract, renderers, container, lens, shell}
 contract ← {renderers, container, lens, shell}
 renderers ← lens
 {container, lens} ← shell
 ```
 
-- `contract/` is the leaf both sides import: the Lens↔Host wall.
+- `generated/` is the bindings' models and events (§7): Go's types and words, which call nothing,
+  and which every package may import. Its service modules, which call Go, are imported by
+  `ServiceContext` alone.
+- `contract/` is the leaf both sides import: the Lens↔Host wall. Its types are the generated
+  models wherever a type is Go's.
 - `container/` is the host data plane.
 - `renderers/` is PM-free block look-and-feel.
 - `lens/` holds the views.
@@ -69,7 +74,9 @@ the fragments Go renders.
   Nothing behind the wall reads a page global or hears a `document` event for what a `LensHost` says.
 - `SelectionListener`, the typed `SieveBlock`, and `ContractViolation`.
 
-It is a LEAF: it imports nothing, pinned by `frontend/test/contract-purity.test.js`.
+It imports nothing but the generated models. What each package may import is one table,
+`PACKAGE_DAG` in `frontend/test/lens-isolation.test.js`, which also pins that only
+`ServiceContext` imports a module that calls Go.
 
 ## 3. `container/` — the host data plane
 
@@ -87,8 +94,8 @@ It is a LEAF: it imports nothing, pinned by `frontend/test/contract-purity.test.
 - `ContainerModel` is the client's ONE follower of a container. `getAbilities()` is the load
   answer's `abilities` (the generated `Ability` words; absent is false), passed on by every
   provider adapter, each of which also answers `canTranscribe()` from it so a renderer can ask: a
-  renderer may import the generated *models* (data and enums, which call nothing; today only
-  `renderers/asset-urls.js`, for `AssetRoute`) and nothing that calls Go. A feature's marks (`editor:marks`) are folded by their own word: a complete result replaces the
+  renderer may import the generated *models* (data and enums, which call nothing) and nothing
+  that calls Go. A feature's marks (`editor:marks`) are folded by their own word: a complete result replaces the
   feature's whole result in the order it came, any other only the blocks it names; a listener gets
   `onMarksChanged` per block touched, then `onMarkResult(feature, {count, blocks})`. Its `.meta`
   is the load answer's, replaced whole by a `container-updated`. The workspace hands each
@@ -124,8 +131,8 @@ It is a LEAF: it imports nothing, pinned by `frontend/test/contract-purity.test.
 
 ## 4. `lens/` — a container's views
 
-A lens takes ONE business dependency — a provider — and may import only `contract/` +
-`renderers/`. This is pinned TRANSITIVELY by `frontend/test/lens-isolation.test.js`, whose
+A lens takes ONE business dependency — a provider — and may import only `contract/`,
+`renderers/` and the generated models. This is pinned TRANSITIVELY by `frontend/test/lens-isolation.test.js`, whose
 quarantine list names the couplings still to be removed.
 
 ### The root
@@ -146,7 +153,7 @@ quarantine list names the couplings still to be removed.
   and does not move on, for every surface; `currentRevealed` says whether it has been, which a
   surface answers `findMarkShown` from and Replace asks before it writes. A surface that draws only some of its blocks gives it a
   `bring(blockId)`, called just before a mark in that block is revealed. The surfaces' find verbs
-  delegate to one, under `FIND_FEATURE` (`contract/container-update-listener.js`).
+  delegate to one, under the generated `Feature.FeatureFind`.
 - `extensions.js` — custom TipTap extensions (vanilla JS, not in the vendor bundle). Imported by
   `lens/document-editor/note-editor.js`, `lens/document-editor/context-menu.js` and
   `lens/document-editor/surfaces/wysiwyg-surface.js`.
@@ -653,7 +660,8 @@ lenses and the chat lens draw it in the toolbar.
   before the call answers makes the call's answer stale.
 - `MentionService`: the `@` picker's typeahead and address lookup, through the bound workspace's
   `Mentions` and `Resolve`. It sends no limit: Go answers every durable thing whose name holds the
-  query, ranked, and the popover's list scrolls.
+  query, ranked, and the popover's list scrolls. `resolve` answers Go's `OpenTarget`, or null when
+  the address names nothing.
 - `DraftPaste`: the bound editor's `DraftPaste`. A paste the draft's container cannot place (an image, or a clipboard the page cannot read) is built by Go into blocks, any bytes kept as assets of the container being asked; `AskPanel` places them in the draft at the caret through `ComposerMount.insert`.
 - `InvalidationService` hears, through `DesktopBridge`, what the app tells every view
   (`workspace:invalidate`, `jobs:changed`, `container:deleted`, `container:updated`,
@@ -751,9 +759,14 @@ A lens answers with `AbstractEditor.toolbarContents()` = its surface's groups, t
 ## 7. Generated code
 
 Every word the page and Go share is a generated bindings enum: a `Topic`, a `ContainerChange`, a
-`SessionPart`, a `MenuVerb`, a `ChangeKind`, a `Feature`, an `AbilityWord`, a `ContainerKind`, a
-`Panel`, a `UserIntent`, a block op's `OpType`, a `PasteOutcome`, a tablet's `OpenOutcome`, a
-command `Word` and its `Status`, and the `AssetRoute` prefix. JS speaks them only through the generated models, never a string literal.
+`SessionPart`, a `MenuVerb`, a `ChangeKind`, a `Feature`, an `AbilityWord`, a `ContainerKind`, an
+`EditorMode`, a `Panel`, a `UserIntent`, a block op's `OpType`, a block `Action`, a
+`PasteOutcome`, a mark's `TextGrain`, an ink event's `InkChange`, a tablet's `OpenOutcome`, a
+command `Word` and its `Status`, and the `AssetRoute` prefix. JS speaks them only through the
+generated models, never a string literal. Every type of Go's the page holds is the generated model
+too, on both sides of the wall: a contract typedef that names one (`ContentEntry`, `SieveTextMark`,
+`InkFeedEvent`, `InkOpeningResult`, …) is the generated type under the contract's name, and a
+feed, an answer or a target is handed on as Go gave it.
 What the page reads once at boot of the settings and the commands is the bound `PageSettings`;
 `Workspace.bootSettings` hands each value to its owner (`CommandService.setCommands`,
 `DocumentService.spelling.enabled`).
@@ -765,4 +778,4 @@ bound services (one module per service), `sieve/sieve/domain/` the domain types 
 `events/` the app's typed events. The generated *service* modules (`sieve/sieve/bound/`) and the
 Wails runtime are imported by `ServiceContext` alone; a call site reaches a bound method through
 the context's member, by the Go method's own name. The generated *models* — data and enums, which
-call nothing — and the `events` names are imported where they are used.
+call nothing — and the `events` names are imported where they are used, by any package.

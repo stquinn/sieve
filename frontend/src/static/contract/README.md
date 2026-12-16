@@ -130,9 +130,9 @@ first keystroke, and it recognises the block's arrival by the plain id it chose.
 - `ink-container-provider.js` — `InkContainerProvider`, a Digital Note's
   provider: the read minimum plus `loadPage(pageId)` (a query: the page in the
   export shape and the seq it reflects, rejecting with `InkNoteSyncing` while
-  the note has no published log) and `noteSyncing()`, and the `InkFeed` event
-  shapes its feed delivers (a stroke added or removed above that seq, the live
-  records, the live page).
+  the note has no published log) and `noteSyncing()`; its feed delivers Go's
+  ink events as they came (the generated `InkEvent`, by its `InkChange`: a
+  stroke added or removed above that seq, the live records, the live page).
 - `chat-container-provider.js` — `ChatContainerProvider`, a chat's provider:
   the read minimum plus `getExchanges()` (every exchange, an ai-block, in
   order), `requestAsk(question)` (a list of blocks asked as a new exchange) and
@@ -154,20 +154,18 @@ first keystroke, and it recognises the block's arrival by the plain id it chose.
   asked in its container, oldest first, each as the element list `askAi` takes;
   a read of its provider, frozen, holding nothing.
 
-## Package DAG (issue #96 comment 1694, target layout)
+## Package DAG
 
 ```
-contract/    the wall — imports NOTHING (leaf; both sides depend on it)
-container/   host data plane: ContainerModel, ContainerTransport,
-             ProviderAdapter, DocumentService     → imports contract, generated protocol
-renderers/   PM-free block look-and-feel          → imports contract
-lens/        Lens base + BlockLens/NoteLens, OutlineLens, PM surfaces
-                                                   → imports contract + renderers ONLY
-shell/       the host: workspace, tab, MountBinding, workspace-wire tenants
-                                                   → imports contract, container, lens
+generated/   the bindings' models and events     → a leaf every package may import
+contract/    the wall                             → imports generated models only
+container/   host data plane: ContainerModel, ProviderAdapter, DocumentService
+                                                   → imports contract, generated
+renderers/   PM-free block look-and-feel          → imports contract, generated
+lens/        the lenses and their surfaces        → imports contract, renderers, generated
+shell/       the host: workspace, tab, MountBinding
+                                                   → imports contract, container, lens, renderers, generated
 ```
 
-`lens/` containing zero imports from `container/` or `shell/` is the firewall
-made checkable — `frontend/test/contract-purity.test.js` enforces the leaf
-property of THIS package the same way; the equivalent tripwire for `lens/`
-lands with the P4 move.
+`PACKAGE_DAG` in `frontend/test/lens-isolation.test.js` pins each row, and the
+same file pins `lens/` transitively.

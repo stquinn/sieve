@@ -265,7 +265,7 @@ func diagramBlockFrom(source, title string) domain.SieveBlock {
 // diagramAnchoredEdit mints an anchor the way the substrate does — read
 // slot's current text, mint its locator, name a quote at an occurrence in
 // that reading.
-func diagramAnchoredEdit(t *testing.T, source, title, slot, quote string, occurrence int, grain, replacement string) domain.TextEdit {
+func diagramAnchoredEdit(t *testing.T, source, title, slot, quote string, occurrence int, grain domain.TextGrain, replacement string) domain.TextEdit {
 	t.Helper()
 	p := NewDiagramProcessor(block.BlockServices{})
 	text := source
@@ -293,13 +293,14 @@ func diagramSpend(t *testing.T, source, title string, edits ...domain.TextEdit) 
 // those same bytes.
 func TestDiagramProcessor_UpdateTextSplicesTheNamedSlot(t *testing.T) {
 	cases := []struct {
-		name               string
-		slot               string
-		source, title      string
-		quote              string
-		occurrence         int
-		grain, replacement string
-		wantSource         string
+		name          string
+		slot          string
+		source, title string
+		quote         string
+		occurrence    int
+		grain         domain.TextGrain
+		replacement   string
+		wantSource    string
 	}{
 		{
 			name: "word grain replaces a whole word run in the script",

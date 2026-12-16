@@ -1,22 +1,17 @@
 // @ts-check
 // The host's InkContainerProvider over (model, DocumentService): a Digital
 // Note's block read as any block is, its pages asked for through the bound
-// notebooks, and its ink events turned into the feed's events. Semantics are
-// contract/ink-container-provider.js's.
-//
-// An ink event's `change` word is the feed's event type: Go's `InkChange`
-// spells the words `InkFeed` names.
+// notebooks, and its ink events delivered to its feed as they came. Semantics
+// are contract/ink-container-provider.js's.
 
 import { ProviderAdapter } from './provider-adapter.js'
 import { ContractViolation } from '../contract/sieve-block.js'
-import { InkFeed, InkNoteSyncing } from '../contract/ink-container-provider.js'
+import { InkNoteSyncing } from '../contract/ink-container-provider.js'
 import { AbilityWord, Refusal } from '../generated/bindings/sieve/sieve/domain/models.js'
 import * as AppEvent from '../generated/bindings/events/index.js'
 
 /** @typedef {import('../contract/ink-container-provider.js').InkPageAnswer} InkPageAnswer */
 /** @typedef {import('../contract/ink-container-provider.js').InkOpeningResult} InkOpeningResult */
-/** @typedef {import('../contract/ink-container-provider.js').InkFeedEvent} InkFeedEvent */
-/** @typedef {import('../generated/bindings/sieve/sieve/notebook/models.js').InkEvent} InkEvent */
 
 /**
  * The bound services a notebook's pages, ink and naming are reached through,
@@ -54,10 +49,7 @@ export class InkProviderAdapter extends ProviderAdapter {
     return this.#services.notebooks.InkPage(this.getUuid(), pageId, renderer || '')
       .then((answer) => {
         if (answer.refused === Refusal.RefusalSyncing) throw new InkNoteSyncing(pageId)
-        for (const ink of answer.after) {
-          const event = this.#eventOf(ink)
-          if (event) this._feed(event)
-        }
+        for (const ink of answer.after) this._feed(ink)
         return /** @type {InkPageAnswer} */ (ProviderAdapter._frozenInPlace({
           page: answer.page || null, drawing: answer.page ? null : (answer.drawing || null), seq: answer.seq, key: answer.key,
         }))
@@ -88,7 +80,7 @@ export class InkProviderAdapter extends ProviderAdapter {
   /** @param {string} pageId @returns {Promise<InkOpeningResult>} */
   openOnTablet(pageId) {
     return this.#services.notebooks.OpenOnTablet(this.getUuid(), pageId)
-      .then((answer) => /** @type {InkOpeningResult} */ (ProviderAdapter._frozen({ outcome: answer.outcome, reason: answer.reason })))
+      .then((answer) => /** @type {InkOpeningResult} */ (ProviderAdapter._frozen(answer)))
   }
 
   /** @returns {Promise<void>} */
@@ -131,32 +123,7 @@ export class InkProviderAdapter extends ProviderAdapter {
   _startFeed(deliver) {
     const uuid = this.getUuid()
     return this.#services.events.on(AppEvent.NotebookInk, (ink) => {
-      if (ink.uuid !== uuid) return
-      const event = this.#eventOf(ink)
-      if (event) deliver(event)
+      if (ink.uuid === uuid) deliver(ink)
     })
-  }
-
-  /**
-   * The feed event an ink event is; null for one the feed has no event for.
-   * @param {InkEvent} ink @returns {InkFeedEvent|null}
-   */
-  #eventOf(ink) {
-    switch (ink.change) {
-      case InkFeed.STROKE_ADDED:
-        return /** @type {InkFeedEvent} */ ({ type: InkFeed.STROKE_ADDED, pageId: ink.pageId, seq: ink.seq, stroke: ink.stroke })
-      case InkFeed.STROKE_REMOVED:
-        return /** @type {InkFeedEvent} */ ({ type: InkFeed.STROKE_REMOVED, pageId: ink.pageId, seq: ink.seq, strokeId: ink.strokeId })
-      case InkFeed.LIVE:
-        return /** @type {InkFeedEvent} */ ({ type: InkFeed.LIVE, records: ink.records })
-      case InkFeed.LIVE_PAGE:
-        return ink.live
-          ? /** @type {InkFeedEvent} */ ({ type: InkFeed.LIVE_PAGE, live: true, pageId: ink.pageId, view: ink.view || null })
-          : { type: InkFeed.LIVE_PAGE, live: false, pageId: null, view: null }
-      case InkFeed.LOG_RESTARTED:
-        return { type: InkFeed.LOG_RESTARTED }
-      default:
-        return null
-    }
   }
 }

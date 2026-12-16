@@ -64,7 +64,7 @@ func TestProseReading_ReadsTheWordsAndNoneOfTheSyntax(t *testing.T) {
 // back the edit a client would send with it. readAt is the content the anchor
 // was read from, which is the content the locator vouches for. Every spend case
 // below goes through it, so nothing in this file writes a locator by hand.
-func anchoredEdit(t *testing.T, readAt, quote string, occurrence int, grain, replacement string) domain.TextEdit {
+func anchoredEdit(t *testing.T, readAt, quote string, occurrence int, grain domain.TextGrain, replacement string) domain.TextEdit {
 	t.Helper()
 	p := NewProseProcessor(newTestRegistry())
 	blk := p.newProseBlock("pr-1", readAt)
@@ -97,7 +97,7 @@ func TestProseReading_AnchorsSpendOnTheStoredBytes(t *testing.T) {
 		content     string
 		quote       string
 		occurrence  int
-		grain       string
+		grain       domain.TextGrain
 		replacement string
 		want        string
 		wantStale   bool

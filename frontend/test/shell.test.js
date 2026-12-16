@@ -66,7 +66,7 @@ import { AbstractSurface, SurfaceIntent } from '../src/static/lens/abstract-surf
 import { WysiwygSurface } from '../src/static/lens/document-editor/surfaces/wysiwyg-surface.js'
 import { MarkdownSurface } from '../src/static/lens/document-editor/surfaces/markdown-surface.js'
 import { AskPanel } from '../src/static/shell/ask-panel.js'
-import { EditorMode } from '../src/static/lens/document-editor/editor-mode.js'
+import { EditorMode } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 import { blockInsertPos } from '../src/static/lens/document-editor/surfaces/ai-target.js'
 import { blockIndexForInsert, emptyParagraphAnchor } from '../src/static/lens/document-editor/surfaces/block-position.js'
 import { buildAiContext, applyTargetHighlight } from '../src/static/lens/extensions.js'
@@ -2619,14 +2619,7 @@ describe('a WHOLE-CONTENT lens (the prompt pseudo-document)', () => {
   })
 })
 
-// ── P2.C: EditorMode + editor-bound commands + workspace chrome delegation ─────
-
-describe('EditorMode (P2.C)', () => {
-  it('is frozen and enumerates exactly the two modes', () => {
-    expect(Object.isFrozen(EditorMode)).toBe(true)
-    expect(EditorMode).toEqual({ WYSIWYG: 'wysiwyg', MARKDOWN: 'markdown' })
-  })
-})
+// ── P2.C: editor-bound commands + workspace chrome delegation ─────
 
 describe('AbstractEditor.toggleMode (P2.C — binary-flip sugar over setMode)', () => {
   // Like flipRig, plus an unfiltered event collector so specs can assert the
@@ -2646,7 +2639,7 @@ describe('AbstractEditor.toggleMode (P2.C — binary-flip sugar over setMode)', 
     const rig = modeRig('markdown')
     await expect(rig.ed.toggleMode()).resolves.toBe(true)
     expect(rig.provider.setContents).toHaveBeenCalledTimes(1)
-    expect(rig.ed.mode).toBe(EditorMode.WYSIWYG)
+    expect(rig.ed.mode).toBe(EditorMode.ModeWysiwyg)
   })
 
   it('emits mode-changed with the NEW mode exactly once on a successful flip', async () => {
@@ -2668,7 +2661,7 @@ describe('AbstractEditor.toggleMode (P2.C — binary-flip sugar over setMode)', 
     expect(rig.events).toEqual([
       { type: 'mode-change-failed', mode: 'markdown', error: expect.any(Error) },
     ])
-    expect(rig.ed.mode).toBe(EditorMode.MARKDOWN) // stay-on-failure
+    expect(rig.ed.mode).toBe(EditorMode.ModeMarkdown) // stay-on-failure
   })
 
   it('a no-op toggle (no surface mounted) resolves false and emits nothing', async () => {

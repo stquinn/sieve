@@ -10,37 +10,11 @@
 
 import { ContractViolation } from '../contract/sieve-block.js'
 
-/**
- * One offer from Go's Router enumeration face (`domain.Candidate`).
- * @typedef {object} MentionCandidate
- * @property {string} uri
- * @property {string} title
- * @property {string} [kind]
- * @property {string} [detail]  the picker's disambiguation line (folder · snippet)
- * @property {string} [summary] the target's OWN one-liner — a different sentence
- *   from `detail`, and what an accepted mention seeds into the block it mints
- */
+/** @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').Candidate} Candidate */
+/** @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').OpenTarget} OpenTarget */
 
-/**
- * Where a coordinate opens (Go's `domain.OpenTarget`) — the only thing the
- * frontend is allowed to know about an address. `found` false means Go refused
- * or found nothing, and `error` says which.
- * @typedef {object} MentionTarget
- * @property {string} uri      the address it was resolved from
- * @property {boolean} found
- * @property {string} uuid     the document to open
- * @property {string} blockId  the block to reveal, empty for a whole container
- * @property {string} kind
- * @property {string} title
- * @property {string} error
- */
-
-/**
- * What MentionService needs of the bound workspace.
- * @typedef {object} MentionWorkspace
- * @property {(q: string) => Promise<MentionCandidate[]>} Mentions
- * @property {import('./service-context.js').WorkspaceBindings['Resolve']} Resolve
- */
+/** What MentionService needs of the bound workspace.
+ *  @typedef {Pick<import('./service-context.js').WorkspaceBindings, 'Mentions'|'Resolve'>} MentionWorkspace */
 
 export class MentionService {
   /** @type {MentionWorkspace} */ #workspace
@@ -58,7 +32,7 @@ export class MentionService {
    * it, best first. Resolves with the candidates, or with an empty list when the
    * call fails — it NEVER rejects.
    * @param {string} query
-   * @returns {Promise<MentionCandidate[]>}
+   * @returns {Promise<Candidate[]>}
    */
   search(query) {
     return this.#workspace.Mentions(query || '').then(
@@ -72,18 +46,15 @@ export class MentionService {
 
   /**
    * Asks Go WHERE a coordinate opens. `uri` is opaque here — never parsed, split
-   * or prefix-tested on the way out. Resolves with the target, which says
-   * `found: false` and why when Go refuses it, or with null when the address is
-   * empty. It NEVER rejects.
+   * or prefix-tested on the way out. Resolves with the target Go answers, or
+   * with null when the address is empty or Go refuses it (it names nothing). It
+   * NEVER rejects.
    * @param {string} uri
-   * @returns {Promise<MentionTarget|null>}
+   * @returns {Promise<OpenTarget|null>}
    */
   resolve(uri) {
     const address = (uri || '').trim()
     if (!address) return Promise.resolve(null)
-    return this.#workspace.Resolve(address).then(
-      (/** @type {import('../generated/bindings/sieve/sieve/domain/models.js').OpenTarget} */ target) => ({ ...target, found: true, error: '' }),
-      (err) => ({ uri: address, found: false, uuid: '', blockId: '', kind: '', title: '', error: String((err && err.message) || err) })
-    )
+    return this.#workspace.Resolve(address).then((target) => target, () => null)
   }
 }

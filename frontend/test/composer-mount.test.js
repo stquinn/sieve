@@ -14,7 +14,7 @@ import { ComposerMount } from '../src/static/shell/composer-mount.js'
 import { ComposerEditor } from '../src/static/lens/document-editor/composer/composer-editor.js'
 import { AbstractEditor } from '../src/static/lens/abstract-editor.js'
 import { NoteEditor } from '../src/static/lens/document-editor/note-editor.js'
-import { EditorMode } from '../src/static/lens/document-editor/editor-mode.js'
+import { EditorMode } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 import { InMemoryContainerProvider } from '../src/static/container/in-memory-container-provider.js'
 import { QuestionList, QuestionRel } from '../src/static/renderers/question-list.js'
 import { Ident } from '../src/static/ident/ident.js'
@@ -562,7 +562,7 @@ describe('the composer mount claims Mod+Enter, and only Mod+Enter', () => {
 
   it('THE NOTE MOUNT CLAIMS NOTHING: its Enter behaviour is untouched by this issue', () => {
     class BareLens extends AbstractEditor {
-      get _defaultMode() { return EditorMode.WYSIWYG }
+      get _defaultMode() { return EditorMode.ModeWysiwyg }
       paint() {}
     }
     const note = new BareLens(Ident.mint(), { provider: new InMemoryContainerProvider() })

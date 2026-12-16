@@ -1,28 +1,14 @@
 // @ts-check
 // Open on device: asks the tablet a note came from to open the note at a page,
-// saying in an ActionStatus that it is asking and then what came of it. A second
+// saying in an ActionStatus that it is asking and then what came of it, in
+// the host's words. A second
 // ask while one is under way is the same ask. It is offered only for a note that
 // came from a tablet, which the container's .meta says (NotebookFacts).
 
-import { InkOpening, InkRefusal } from '../../contract/ink-container-provider.js'
 import { NotebookFacts } from '../../renderers/notebook-facts.js'
 
 /** @typedef {import('../../contract/ink-container-provider.js').InkContainerProvider} InkContainerProvider */
-/** @typedef {import('../../contract/ink-container-provider.js').InkOpeningResult} InkOpeningResult */
 /** @typedef {import('../../renderers/action-status.js').ActionStatus} ActionStatus */
-
-/** What is said of each outcome but opened and refused. */
-const OPENING_WORDS = Object.freeze({
-  [InkOpening.NO_TABLET]: 'No tablet connected',
-  [InkOpening.OTHER_TABLET]: 'Connected to another tablet',
-  [InkOpening.NO_ANSWER]: 'The tablet did not answer',
-})
-
-/** What is said of each reason the tablet gives for refusing. */
-const REFUSAL_WORDS = Object.freeze({
-  [InkRefusal.NOT_FOREGROUND]: 'SieveInk is not open on the tablet',
-  [InkRefusal.NOT_OFFERED]: 'This note is not shared with this Sieve',
-})
 
 export class TabletOpener {
   /** @type {InkContainerProvider} */ #provider
@@ -61,7 +47,7 @@ export class TabletOpener {
     const status = this.#status
     status.showPending(`Opening on ${device}…`)
     this.#opening = this.#provider.openOnTablet(pageId)
-      .then((result) => status.showResult(this.#words(result, device)), (err) => {
+      .then((result) => status.showResult(result.message), (err) => {
         console.warn('[ink] the tablet could not be asked to open the note', err)
         status.showResult('Could not ask the tablet')
       })
@@ -75,17 +61,4 @@ export class TabletOpener {
 
   /** @returns {NotebookFacts} the note's facts as they now stand */
   #facts() { return new NotebookFacts(this.#provider.getMeta()) }
-
-  /** @param {InkOpeningResult} result @param {string} device @returns {string} */
-  #words(result, device) {
-    if (result.outcome === InkOpening.OPENED) return `Opened on ${device}`
-    if (result.outcome === InkOpening.REFUSED) {
-      return Object.hasOwn(REFUSAL_WORDS, result.reason)
-        ? REFUSAL_WORDS[/** @type {keyof typeof REFUSAL_WORDS} */ (result.reason)]
-        : `The tablet refused (${result.reason || 'no reason given'})`
-    }
-    return Object.hasOwn(OPENING_WORDS, result.outcome)
-      ? OPENING_WORDS[/** @type {keyof typeof OPENING_WORDS} */ (result.outcome)]
-      : 'Could not ask the tablet'
-  }
 }

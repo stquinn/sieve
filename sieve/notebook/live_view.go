@@ -11,9 +11,6 @@ import (
 	"sieve/sieve/ink/link"
 )
 
-// KindLive is the container kind of the Live view.
-const KindLive domain.ContainerKind = "ink-live"
-
 // LiveGrace is how long the Live view outlasts the last live note.
 const LiveGrace = 30 * time.Second
 
@@ -39,7 +36,7 @@ type LiveStatus struct {
 // nothing after the run that minted it.
 //
 // It is the Router's source for that uuid: Resolve answers, only while the view exists, a node
-// of kind KindLive whose attrs are id, title, live (container, title, page, waiting) and the
+// of kind domain.KindLive whose attrs are id, title, live (container, title, page, waiting) and the
 // mirrored notebook's note and note_device facts, note holding the notebook's page entries under
 // pages, as its content file holds them. Every change to
 // them is told to the node listener; when the view ends, every session tab of it is closed and
@@ -75,13 +72,13 @@ func newLiveView(svc *notebookService) *LiveView {
 func (v *LiveView) UUID() string { return v.uuid }
 
 // Name identifies this source in Router diagnostics.
-func (v *LiveView) Name() string { return string(KindLive) }
+func (v *LiveView) Name() string { return string(domain.KindLive) }
 
 // Search offers the view, while it exists, to a search matching its name that admits kind
-// KindLive and what is not durable, under its address and the title Resolve gives it; anything
+// domain.KindLive and what is not durable, under its address and the title Resolve gives it; anything
 // else offers nothing. The view has no folder.
 func (v *LiveView) Search(c domain.SearchCriteria) []domain.Candidate {
-	if !c.Fields.Has(domain.SearchName) || !c.Includes(string(KindLive), false) || !c.InFolder("") {
+	if !c.Fields.Has(domain.SearchName) || !c.Includes(string(domain.KindLive), false) || !c.InFolder("") {
 		return nil
 	}
 	v.mu.Lock()
@@ -95,7 +92,7 @@ func (v *LiveView) Search(c domain.SearchCriteria) []domain.Candidate {
 	if !ok {
 		return nil
 	}
-	return []domain.Candidate{{URI: domain.NewContainerAddress(v.uuid).String(), Title: title, Kind: string(KindLive), Matched: matched}}
+	return []domain.Candidate{{URI: domain.NewContainerAddress(v.uuid).String(), Title: title, Kind: string(domain.KindLive), Matched: matched}}
 }
 
 // Claims is addr naming the view's uuid, which no store holds.
@@ -111,7 +108,7 @@ func (v *LiveView) Resolve(addr domain.Address) (domain.NodeDescriptor, error) {
 		return domain.NodeDescriptor{}, fmt.Errorf("%w: %s is no Live view", domain.ErrNodeNotFound, addr.String())
 	}
 	attrs := v.attrs(live, waiting)
-	return domain.NodeDescriptor{URI: addr.String(), ID: v.uuid, Kind: string(KindLive), Title: attrs["title"].(string), Attrs: attrs}, nil
+	return domain.NodeDescriptor{URI: addr.String(), ID: v.uuid, Kind: string(domain.KindLive), Title: attrs["title"].(string), Attrs: attrs}, nil
 }
 
 // Mirrors is the container of the note the view mirrors, "" before one holds it, and whether the
@@ -197,7 +194,7 @@ func (v *LiveView) end(epoch uint64) {
 	v.svc.liveEnded(v.uuid)
 	v.changed()
 	if v.svc.invalidator != nil {
-		v.svc.invalidator.ContainerDeleted(v.uuid, KindLive)
+		v.svc.invalidator.ContainerDeleted(v.uuid, domain.KindLive)
 	}
 	v.svc.invalidate()
 }

@@ -15,7 +15,7 @@ import { ComposerEditor } from '../src/static/lens/document-editor/composer/comp
 import { NoteEditor } from '../src/static/lens/document-editor/note-editor.js'
 import { PromptEditor } from '../src/static/lens/prompt/prompt-editor.js'
 import { ChatLens } from '../src/static/lens/chat/chat-lens.js'
-import { EditorMode } from '../src/static/lens/document-editor/editor-mode.js'
+import { EditorMode } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 import { WysiwygSurface } from '../src/static/lens/document-editor/surfaces/wysiwyg-surface.js'
 import { InMemoryContainerProvider } from '../src/static/container/in-memory-container-provider.js'
 import { LensCapability, LENS_CAPABILITIES } from '../src/static/contract/lens-capabilities.js'
@@ -158,7 +158,7 @@ describe('an identity restriction is INNATE, and no container can grant it back'
   })
 
   it('and it is mode-LOCKED: there is no second surface to flip to', async () => {
-    expect(await composer().setMode(EditorMode.MARKDOWN)).toBe(false)
+    expect(await composer().setMode(EditorMode.ModeMarkdown)).toBe(false)
   })
 })
 
@@ -188,13 +188,13 @@ describe('the spec is computed ONCE and cannot be renegotiated', () => {
 
 describe('ComposerEditor — one surface, and the draft container it presents', () => {
   it('opens in WYSIWYG', () => {
-    expect(composer().mode).toBe(EditorMode.WYSIWYG)
+    expect(composer().mode).toBe(EditorMode.ModeWysiwyg)
   })
 
   it('answers a WYSIWYG surface whatever mode is asked for', () => {
     const lens = /** @type {any} */ (composer())
-    expect(lens._createSurface(EditorMode.WYSIWYG)).toBeInstanceOf(WysiwygSurface)
-    expect(lens._createSurface(EditorMode.MARKDOWN)).toBeInstanceOf(WysiwygSurface)
+    expect(lens._createSurface(EditorMode.ModeWysiwyg)).toBeInstanceOf(WysiwygSurface)
+    expect(lens._createSurface(EditorMode.ModeMarkdown)).toBeInstanceOf(WysiwygSurface)
   })
 
   it('takes its identity from its draft container', () => {

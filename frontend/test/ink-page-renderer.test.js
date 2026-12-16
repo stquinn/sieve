@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { getStroke } from 'perfect-freehand'
 import { InkPageRenderer } from '../src/static/renderers/ink-page-renderer.js'
-import { InkFeed } from '../src/static/contract/ink-container-provider.js'
+import { InkChange } from '../src/static/generated/bindings/sieve/sieve/notebook/models.js'
 import { getBlockRenderer } from '../src/static/renderers/block-renderers.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
 import { DrawnBlocks } from '../src/static/renderers/drawn-blocks.js'
@@ -501,10 +501,10 @@ describe('InkPageRenderer', () => {
       expect(provider.calls).toEqual(['subscribeFeed', 'subscribe', `loadPage ${PAGE}`])
       expect(note.subscribeFeed).not.toHaveBeenCalled()
       expect([strokeEls(dom, 's1').length, renderer.inkDrawn, renderer.strokeCount, dom.querySelector('.ink-page-block__image')]).toEqual([1, true, 1, null])
-      provider.emit({ type: InkFeed.STROKE_ADDED, pageId: PAGE, seq: 11, stroke: pen('s2', 0.5, 0.5) })
+      provider.emit({ change: InkChange.InkStrokeAdded, pageId: PAGE, seq: 11, stroke: pen('s2', 0.5, 0.5) })
       expect([strokeEls(dom, 's2').length, renderer.strokeCount]).toEqual([1, 2])
-      provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: PAGE, view: null })
-      provider.emit({ type: InkFeed.LIVE, records: [begin(7), ...points(7, 0, 4)] })
+      provider.emit({ change: InkChange.InkLivePage, live: true, pageId: PAGE, view: null })
+      provider.emit({ change: InkChange.InkLive, records: [begin(7), ...points(7, 0, 4)] })
       frames.run()
       expect(layer(dom, 'live').children).toHaveLength(1)
     })
@@ -699,7 +699,7 @@ describe('InkPageRenderer', () => {
       const again = await inked({}, bounds, { view: { window: left } })
       frames.run()
       expectWindow(shownWindow(again.dom), shownWindow(first.dom))
-      again.provider.emit({ type: InkFeed.STROKE_ADDED, pageId: PAGE, seq: 11, stroke: pen('far', 4, 4) })
+      again.provider.emit({ change: InkChange.InkStrokeAdded, pageId: PAGE, seq: 11, stroke: pen('far', 4, 4) })
       frames.run()
       expect([again.renderer.fitting, shownWindow(again.dom).x1 > 4]).toEqual([fitting, fitting])
       expect(again.note.requestSetBlock).not.toHaveBeenCalled()
@@ -712,13 +712,13 @@ describe('InkPageRenderer', () => {
 
     it('leaves no subscription, listener, frame or observer when destroyed', async () => {
       const { provider, renderer, dom } = await inked({ wholeSurface: true }, 'unbounded')
-      provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: PAGE, view: null })
-      provider.emit({ type: InkFeed.LIVE, records: [begin(7), ...points(7, 0, 4)] })
+      provider.emit({ change: InkChange.InkLivePage, live: true, pageId: PAGE, view: null })
+      provider.emit({ change: InkChange.InkLive, records: [begin(7), ...points(7, 0, 4)] })
       const svg = svgOf(dom)
       renderer.destroy()
       expect([provider.feedListeners.size, frames.queued.size, resizes.observing]).toEqual([0, 0, 0])
       expect(wheel(dom, { deltaY: 120 }).defaultPrevented).toBe(false)
-      provider.emit({ type: InkFeed.STROKE_ADDED, pageId: PAGE, seq: 11, stroke: pen('s2') })
+      provider.emit({ change: InkChange.InkStrokeAdded, pageId: PAGE, seq: 11, stroke: pen('s2') })
       expect([svgOf(dom), strokeEls(dom, 's2').length]).toEqual([svg, 0])
     })
 
@@ -740,7 +740,7 @@ describe('InkPageRenderer', () => {
         await wire.connect()
         expect(wire.loads).toBe(1)
         expect([one.renderer.inkDrawn, two.renderer.inkDrawn, strokeEls(one.dom, 's-p1').length, strokeEls(two.dom, 's-p2').length]).toEqual([true, true, 1, 1])
-        wire.ink({ change: InkFeed.STROKE_ADDED, pageId: 'p2', seq: 11, stroke: pen('n2') })
+        wire.ink({ change: InkChange.InkStrokeAdded, pageId: 'p2', seq: 11, stroke: pen('n2') })
         expect([strokeEls(one.dom, 'n2').length, strokeEls(two.dom, 'n2').length]).toEqual([0, 1])
         one.renderer.destroy()
         expect(wire.open).toBe(true)

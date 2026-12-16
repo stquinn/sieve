@@ -19,16 +19,18 @@ const (
 	TextClassKey     = "key"     // an identifier or a map key
 )
 
-// Text grains name how a quote's occurrence is counted, and so which resolver
+// TextGrain names how a quote's occurrence is counted, and so which resolver
 // answers for an anchor: GrainWord counts among identical WORD RUNS (Locate),
 // GrainLiteral among non-overlapping left-to-right LITERAL matches
 // (LocateLiteral). The two genuinely disagree — "the" in "the other there" is
 // one word-grain occurrence and three literal-grain ones — so a grain is
 // declared where an anchor is minted and travels with it. There is no default:
 // an empty grain is a malformed anchor, not a fallback.
+type TextGrain string
+
 const (
-	GrainWord    = "word"
-	GrainLiteral = "literal"
+	GrainWord    TextGrain = "word"
+	GrainLiteral TextGrain = "literal"
 )
 
 // Feature names a producer that reads the substrate — one word per registered
@@ -163,7 +165,7 @@ func (s TextSegment) Locate(quote string, occurrence int) (WordRun, bool) {
 // live, so Resolve cannot return them itself. Its two-outcome shape carries
 // the same classification anyway: a caller treats err != nil as malformed and
 // !found (err == nil) as stale, wrapping whichever sentinel applies.
-func (s TextSegment) Resolve(grain, quote string, occurrence int) (WordRun, bool, error) {
+func (s TextSegment) Resolve(grain TextGrain, quote string, occurrence int) (WordRun, bool, error) {
 	switch grain {
 	case GrainWord:
 		run, found := s.Locate(quote, occurrence)
@@ -309,10 +311,10 @@ type TextEdit struct {
 	// whoever minted the anchor and never inferred here — an empty grain is a
 	// malformed request, and resolving one on a guess would write to a run the
 	// requester never named.
-	Grain       string `json:"grain"`
-	Start       int    `json:"start"`
-	End         int    `json:"end"`
-	Replacement string `json:"replacement"`
+	Grain       TextGrain `json:"grain"`
+	Start       int       `json:"start"`
+	End         int       `json:"end"`
+	Replacement string    `json:"replacement"`
 }
 
 // TextMark is one flagged run inside a segment — a misspelling, and later
@@ -334,9 +336,9 @@ type TextMark struct {
 	// that resolves this mark — the client that draws it, the processor that
 	// writes through it — must count in the grain it was minted at, and a mark
 	// carrying none resolves nowhere.
-	Grain       string   `json:"grain"`
-	Start       int      `json:"start"`
-	End         int      `json:"end"`
-	Class       string   `json:"class"`
-	Suggestions []string `json:"suggestions"`
+	Grain       TextGrain `json:"grain"`
+	Start       int       `json:"start"`
+	End         int       `json:"end"`
+	Class       string    `json:"class"`
+	Suggestions []string  `json:"suggestions"`
 }

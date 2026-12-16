@@ -1733,7 +1733,7 @@ func TestNotebookSync_TheLiveViewLastsFromTheFirstLiveNoteToTheGraceAfterTheLast
 			t.Fatalf("before anything is live: %v", err)
 		}
 		if _, err := rig.state.UpdateSession(func(session *domain.Session) {
-			session.Tabs, session.ActiveIdx = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: view.UUID(), Kind: KindLive}}, 1
+			session.Tabs, session.ActiveIdx = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: view.UUID(), Kind: domain.KindLive}}, 1
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -1755,7 +1755,7 @@ func TestNotebookSync_TheLiveViewLastsFromTheFirstLiveNoteToTheGraceAfterTheLast
 		note, _ := node.Attrs["note"].(map[string]interface{})
 		pages, _ := note["pages"].([]interface{})
 		device, _ := node.Attrs["note_device"].(map[string]interface{})
-		if node.Kind != string(KindLive) || node.ID != view.UUID() || node.Title != "Live · "+aDevice.Name || node.Attrs["id"] != view.UUID() ||
+		if node.Kind != string(domain.KindLive) || node.ID != view.UUID() || node.Title != "Live · "+aDevice.Name || node.Attrs["id"] != view.UUID() ||
 			len(pages) != 2 || pages[0].(map[string]interface{})["name"] != "2026-11-20" || device["name"] != aDevice.Name {
 			t.Errorf("node %+v", node)
 		}
@@ -1847,7 +1847,7 @@ func TestLiveView_IsFoundByNameWhileItExists(t *testing.T) {
 	}{
 		{"everything by name", domain.SearchCriteria{Fields: name}, true},
 		{"its name", domain.SearchCriteria{Terms: "LIV", Fields: name}, true},
-		{"its kind", domain.SearchCriteria{Terms: "live", Fields: name, Kinds: []string{string(KindLive)}}, true},
+		{"its kind", domain.SearchCriteria{Terms: "live", Fields: name, Kinds: []string{string(domain.KindLive)}}, true},
 		{"another name", domain.SearchCriteria{Terms: "kitchen", Fields: name}, false},
 		{"other fields", domain.SearchCriteria{Terms: "live", Fields: domain.SearchFields{domain.SearchSummary, domain.SearchContent}}, false},
 		{"durable only", domain.SearchCriteria{Terms: "live", Fields: name, DurableOnly: true}, false},
@@ -1862,7 +1862,7 @@ func TestLiveView_IsFoundByNameWhileItExists(t *testing.T) {
 				}
 				return
 			}
-			if len(hits) != 1 || hits[0].URI != domain.NewContainerAddress(view.UUID()).String() || hits[0].Title != "Live" || hits[0].Kind != string(KindLive) {
+			if len(hits) != 1 || hits[0].URI != domain.NewContainerAddress(view.UUID()).String() || hits[0].Title != "Live" || hits[0].Kind != string(domain.KindLive) {
 				t.Errorf("found %+v", hits)
 			}
 		})

@@ -15,28 +15,15 @@ import { ContractViolation } from '../contract/sieve-block.js'
 import { PageHeading } from './page-heading.js'
 
 /**
- * @typedef {object} InkPoint
- * @property {number} x page units, 0..1 across the page width
- * @property {number} y page units, 0..1/pageAspect down the page
- * @property {number} pressure 0..1
- * @property {number} [tMillis] ms since the stroke started
- * @property {number} [tiltX] degrees; no rendering rule reads it
- * @property {number} [tiltY] degrees; no rendering rule reads it
- */
-
-/**
- * @typedef {object} InkStroke
- * @property {string} id
- * @property {'pen'|'pencil'} tool
- * @property {1|2|3} widthClass
- * @property {number} [startMillis]
- * @property {InkPoint[]} points
+ * One stroke: its points are in page units, `x` 0..1 across the page width and
+ * `y` 0..1/pageAspect down it; no rendering rule reads a point's tilt.
+ * @typedef {import('../generated/bindings/sieve/sieve/notebook/models.js').InkExportStroke} InkStroke
  */
 
 /**
  * A template as the note header carries it: an id and its params, lengths in
  * page units. Ids other than `blank`, `ruled`, `grid` and `dots` draw as `blank`.
- * @typedef {{id: string, params?: {spacing?: number, margin?: number}}} InkTemplate
+ * @typedef {import('../generated/bindings/sieve/sieve/notebook/models.js').InkExportTemplate} InkTemplate
  */
 
 /**
@@ -50,10 +37,7 @@ import { PageHeading } from './page-heading.js'
  * strokes. The note's `type` and the page's `name` give the page its heading
  * (PageHeading); a fixture that predates `note.properties` and `page` has
  * neither, and no heading.
- * @typedef {object} InkPage
- * @property {{pageAspect: number, template?: InkTemplate|null, properties?: Record<string, string[]>, [field: string]: any}} note
- * @property {{id: string, properties: Record<string, string[]>}} [page]
- * @property {InkStroke[]} strokes
+ * @typedef {import('../generated/bindings/sieve/sieve/notebook/models.js').InkPageExport} InkPage
  */
 
 /**
@@ -424,7 +408,7 @@ export class InkRenderer {
   }
 
   /**
-   * @param {InkPoint[]} points @param {object} options
+   * @param {InkStroke['points']} points @param {object} options
    * @returns {number[][]} outline vertices in grid units
    */
   #strokeOutline(points, options) {

@@ -6,7 +6,7 @@
 // rather than a flag.
 
 import { ProseMirrorEditor } from './prosemirror-editor.js'
-import { EditorMode } from './editor-mode.js'
+import { EditorMode } from '../../generated/bindings/sieve/sieve/domain/models.js'
 import { blockIndexAt, docPosForBlockIndex } from './surfaces/block-position.js'
 import { Ident } from '../../ident/ident.js'
 import { buildAiContext, applyTargetHighlight } from '../extensions.js'
@@ -21,6 +21,7 @@ import { MarkdownSurface } from './surfaces/markdown-surface.js'
 import { SieveIcons } from '../../base/icons.js'
 import { LensCapability } from '../../contract/lens-capabilities.js'
 import { InsertDialogs } from './insert-dialogs.js'
+import { Action } from '../../generated/bindings/sieve/sieve/block/models.js'
 
 /**
  * @typedef {object} NoteEditorOptions
@@ -32,12 +33,12 @@ import { InsertDialogs } from './insert-dialogs.js'
 const LIFT_ECHO_TIMEOUT_MS = 5000
 
 /** Both surfaces, the block one first. */
-const NOTE_MODES = Object.freeze([EditorMode.WYSIWYG, EditorMode.MARKDOWN])
+const NOTE_MODES = Object.freeze([EditorMode.ModeWysiwyg, EditorMode.ModeMarkdown])
 
 /** How the mode toggle is drawn in each mode: what pressing it shows. */
 const MODE_TOGGLE = Object.freeze({
-  [EditorMode.WYSIWYG]: Object.freeze({ icon: 'markdown', title: 'View Markdown Source' }),
-  [EditorMode.MARKDOWN]: Object.freeze({ icon: 'eye', title: 'Return to WYSIWYG' }),
+  [EditorMode.ModeWysiwyg]: Object.freeze({ icon: 'markdown', title: 'View Markdown Source' }),
+  [EditorMode.ModeMarkdown]: Object.freeze({ icon: 'eye', title: 'Return to WYSIWYG' }),
 })
 
 export class NoteEditor extends ProseMirrorEditor {
@@ -193,13 +194,13 @@ export class NoteEditor extends ProseMirrorEditor {
   /** @override @protected @param {string} mode
    *  @returns {import('../abstract-editor.js').ModeToggleFace} */
   _modeToggleFace(mode) {
-    const face = mode === EditorMode.MARKDOWN ? MODE_TOGGLE[EditorMode.MARKDOWN] : MODE_TOGGLE[EditorMode.WYSIWYG]
+    const face = mode === EditorMode.ModeMarkdown ? MODE_TOGGLE[EditorMode.ModeMarkdown] : MODE_TOGGLE[EditorMode.ModeWysiwyg]
     return Object.freeze({ iconHtml: NoteEditor.#icon(face.icon), title: face.title })
   }
 
   /** A toolbar insert (code/diagram): the editor derives the caret index. @param {string} kind */
   #insertBlock(kind) {
-    if (this.mode === EditorMode.MARKDOWN) return
+    if (this.mode === EditorMode.ModeMarkdown) return
     this.createBlock(kind, {})
   }
 
@@ -233,19 +234,19 @@ export class NoteEditor extends ProseMirrorEditor {
    * NoteEditor's repertoire: BOTH surfaces, mode-mapped. Each surface receives THIS
    * editor as its single constructor arg and calls its public API directly.
    * @protected
-   * @param {import('./editor-mode.js').EditorModeValue} mode
+   * @param {import('../../generated/bindings/sieve/sieve/domain/models.js').EditorMode} mode
    * @returns {import('../abstract-surface.js').AbstractSurface}
    */
   _createSurface(mode) {
-    if (mode === EditorMode.MARKDOWN) return new MarkdownSurface(this)
+    if (mode === EditorMode.ModeMarkdown) return new MarkdownSurface(this)
     return new WysiwygSurface(this)
   }
 
-  /** @protected @returns {ReadonlyArray<import('./editor-mode.js').EditorModeValue>} */
+  /** @protected @returns {ReadonlyArray<import('../../generated/bindings/sieve/sieve/domain/models.js').EditorMode>} */
   get _modes() { return NOTE_MODES }
 
-  /** @protected @returns {import('./editor-mode.js').EditorModeValue} */
-  get _defaultMode() { return EditorMode.WYSIWYG }
+  /** @protected @returns {import('../../generated/bindings/sieve/sieve/domain/models.js').EditorMode} */
+  get _defaultMode() { return EditorMode.ModeWysiwyg }
 
   /**
    * Requests a block extraction/transform: stamps the caller context onto the
@@ -277,9 +278,9 @@ export class NoteEditor extends ProseMirrorEditor {
     /** @type {Promise<boolean>} */
     let held = Promise.resolve(true)
     if (sourceRange) {
-      wireOp = 'extract'
+      wireOp = Action.ActionExtract
       this.#consumeSourceRange(sourceRange)
-    } else if (operation === 'transform' && sourcePos != null) {
+    } else if (operation === Action.ActionTransform && sourcePos != null) {
       const lifted = this.#liftToBlock(sourcePos, sourceNode)
       if (lifted) {
         blockId = lifted
@@ -345,7 +346,7 @@ export class NoteEditor extends ProseMirrorEditor {
     return this.extract({
       blockId: anchorId,
       targetKind: element.kind,
-      operation: 'extract',
+      operation: Action.ActionExtract,
       entries: [{
         mimeType: 'sieve/' + element.kind,
         content: JSON.stringify(element.attrs || {}),
@@ -451,7 +452,7 @@ export class NoteEditor extends ProseMirrorEditor {
    */
   askAi({ type, question, context, attachments }) {
     // EXPLAIN needs an inline target; markdown mode has none → nothing to explain.
-    if (type === 'explain' && this.mode === EditorMode.MARKDOWN) return Promise.resolve()
+    if (type === 'explain' && this.mode === EditorMode.ModeMarkdown) return Promise.resolve()
     const ctx = context || this.getSelectionContext()
     const aiCtx = buildAiContext(ctx)
     const blockType = type === 'explain' ? 'EXPLAIN' : 'ASK'
@@ -464,7 +465,7 @@ export class NoteEditor extends ProseMirrorEditor {
     if (ed) {
       // Protocol-significant: the == mark tells Go which words the answer is
       // about. Only a ranged wysiwyg selection marks.
-      if (target && target.kind === 'selection' && this.mode !== EditorMode.MARKDOWN && target.range) {
+      if (target && target.kind === 'selection' && this.mode !== EditorMode.ModeMarkdown && target.range) {
         applyTargetHighlight(ed, target.range)
       }
       ed.commands.focus()

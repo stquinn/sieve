@@ -686,7 +686,7 @@ export class EmojiProvider extends TriggerProvider {
 
 /**
  * @typedef {object} CandidateSource
- * @property {(q: string) => Promise<import('./mention-service.js').MentionCandidate[]>} search
+ * @property {(q: string) => Promise<import('../generated/bindings/sieve/sieve/domain/models.js').Candidate[]>} search
  */
 
 /**
@@ -709,7 +709,7 @@ const MAX_TOKEN_CHARS = 60
 
 export class MentionProvider extends TriggerProvider {
   /** @type {CandidateSource} */ #source
-  /** @type {(c: import('./mention-service.js').MentionCandidate) => void} */ #onAccept
+  /** @type {(c: import('../generated/bindings/sieve/sieve/domain/models.js').Candidate) => void} */ #onAccept
   /** @type {number} */ #debounceMs
   /** @type {ReturnType<typeof setTimeout>|null} */ #timer = null
   /** @type {((c: any[]) => void)|null} the in-flight debounce's resolver, kept so a
@@ -717,7 +717,7 @@ export class MentionProvider extends TriggerProvider {
 
   /**
    * @param {CandidateSource} source  the MentionService (the plane tenant)
-   * @param {(c: import('./mention-service.js').MentionCandidate) => void} [onAccept]
+   * @param {(c: import('../generated/bindings/sieve/sieve/domain/models.js').Candidate) => void} [onAccept]
    *   the composer's attachment sink; accepting a candidate both echoes `@Title`
    *   into the text AND hands the candidate here.
    * @param {MentionProviderOptions} [options]
@@ -769,7 +769,7 @@ export class MentionProvider extends TriggerProvider {
     })
   }
 
-  /** @param {import('./mention-service.js').MentionCandidate} c @returns {Node} */
+  /** @param {import('../generated/bindings/sieve/sieve/domain/models.js').Candidate} c @returns {Node} */
   render(c) { return this.renderRow('@' + c.title, c.detail) }
 
   /**
@@ -790,7 +790,7 @@ export class MentionProvider extends TriggerProvider {
    * `cache.mime` is what says the face is filled AND what the block is: a
    * pointer's mime names Sieve's own space, which is how the renderer tells
    * pointing from holding. An empty face stays an ABSENT cache.
-   * @param {import('./mention-service.js').MentionCandidate} c
+   * @param {import('../generated/bindings/sieve/sieve/domain/models.js').Candidate} c
    * @param {TriggerToken} token
    * @param {import('./trigger-host.js').TriggerHost} host
    */

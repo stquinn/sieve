@@ -380,7 +380,7 @@ export class NotebookWire {
   /** @type {import('../../src/static/container/document-service.js').DocumentService} */ documents
   /** @type {ReturnType<typeof fakeServices>} */ services
   /** @type {ContainerModelFeed} */ feed
-  /** @type {Map<string, {found: boolean, uuid: string, blockId: string}>} what each address resolves to */ targets = new Map()
+  /** @type {Map<string, {uuid: string, blockId: string}>} what each address resolves to */ targets = new Map()
   /** @type {any} */ resolver
   /** @type {InkConnections} */ port
 
@@ -390,7 +390,7 @@ export class NotebookWire {
     this.notebook = new FakeInkProvider(noteAttrs(ids), uuid)
     for (const id of ids) {
       this.notebook.answers.set(id, { page: exportPage([pen('s-' + id)]), seq: 10 })
-      this.targets.set(originOf(uuid, id), { found: true, uuid, blockId: id })
+      this.targets.set(originOf(uuid, id), { uuid, blockId: id })
     }
     const rig = documentRig({ uuid: '' })
     this.services = rig.services
@@ -406,7 +406,7 @@ export class NotebookWire {
         ? Promise.resolve({ pageId, seq: answer.seq, key: '', page: answer.page, after: [] })
         : Promise.reject(new Error('no page ' + pageId))
     })
-    this.resolver = { resolve: vi.fn((/** @type {string} */ uri) => Promise.resolve().then(() => this.targets.get(uri) ?? { found: false, uuid: '', blockId: '' })) }
+    this.resolver = { resolve: vi.fn((/** @type {string} */ uri) => Promise.resolve().then(() => this.targets.get(uri) ?? null)) }
     this.port = new InkConnections(this.documents, this.feed, this.resolver, /** @type {any} */ (this.services))
   }
 

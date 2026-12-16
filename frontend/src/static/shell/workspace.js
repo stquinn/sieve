@@ -28,7 +28,7 @@ import { MentionService } from './mention-service.js'
 import { DraftPaste } from './draft-paste.js'
 import { InvalidationService } from './invalidation-service.js'
 import { ContainerChange } from './service-context.js'
-import { ContainerKind } from '../generated/bindings/sieve/sieve/domain/models.js'
+import { ContainerKind, EditorMode } from '../generated/bindings/sieve/sieve/domain/models.js'
 /** @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').ExportFormat} ExportFormat */
 /** @typedef {import('../generated/bindings/sieve/sieve/editor/models.js').PageSession} PageSession */
 /** @typedef {import('../generated/bindings/sieve/sieve/editor/models.js').PageTab} PageTab */
@@ -68,7 +68,7 @@ export class SieveWorkspace {
     [ContainerKind.KindBuffer]: DOCUMENT_MOUNTING,
     [ContainerKind.TabKindPrompt]: Object.freeze({ lens: PromptEditor, provider: PromptAdapter, container: false, document: false }),
     [ContainerKind.NotebookKind]: Object.freeze({ lens: DigitalNoteLens, provider: InkProviderAdapter, container: true, document: false }),
-    'ink-live': Object.freeze({ lens: LiveInkLens, provider: InkProviderAdapter, container: true, document: false }),
+    [ContainerKind.KindLive]: Object.freeze({ lens: LiveInkLens, provider: InkProviderAdapter, container: true, document: false }),
     [ContainerKind.ChatKind]: Object.freeze({ lens: ChatLens, provider: ChatProviderAdapter, container: true, document: false, pinsAskPanel: true }),
   }), Object.freeze({ lens: BlockLens, provider: ProviderAdapter, container: true, document: false }))
 
@@ -723,13 +723,13 @@ export class SieveWorkspace {
         if (!data || !current()) return
         const ed = tab.editor
         if (!ed) return
-        const isMarkdown = mode === 'markdown' || data.meta.mode === 'markdown'
+        const isMarkdown = mode === EditorMode.ModeMarkdown || data.meta.mode === EditorMode.ModeMarkdown
         // The MODE is the host's to choose and the seed is the lens's to fetch:
         // presentMode unmounts any previous surface, then subscribes — and the
         // subscription's first cue is what paints.
-        return ed.presentMode(isMarkdown ? 'markdown' : 'wysiwyg', mountEl).then(() => {
+        return ed.presentMode(isMarkdown ? EditorMode.ModeMarkdown : EditorMode.ModeWysiwyg, mountEl).then(() => {
           if (!current()) return
-          document.body.classList.toggle('markdown-mode', ed.mode === 'markdown')
+          document.body.classList.toggle('markdown-mode', ed.mode === EditorMode.ModeMarkdown)
           return ed.setPresenting(data.presenting).then(() => {
             if (!current()) return
             this.#mirrorPresenting()
@@ -814,7 +814,7 @@ export class SieveWorkspace {
     } else if (event.type === 'presenting-changed') {
       this.#mirrorPresenting()
     } else if (event.type === 'mode-changed') {
-      document.body.classList.toggle('markdown-mode', this.activeEditor?.mode === 'markdown')
+      document.body.classList.toggle('markdown-mode', this.activeEditor?.mode === EditorMode.ModeMarkdown)
     } else if (event.type === 'mode-change-failed') {
       console.error('[editor] mode toggle failed; staying in ' + event.mode, event.error)
       window.alert('Mode switch failed — staying in ' + event.mode + ' mode.')

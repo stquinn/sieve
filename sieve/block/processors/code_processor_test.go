@@ -759,7 +759,7 @@ func codeBlockFrom(source, filename string) domain.SieveBlock {
 // codeAnchoredEdit mints an anchor the way the substrate does — read slot's
 // current text, mint its locator, name a quote at an occurrence in that
 // reading.
-func codeAnchoredEdit(t *testing.T, source, filename, slot, quote string, occurrence int, grain, replacement string) domain.TextEdit {
+func codeAnchoredEdit(t *testing.T, source, filename, slot, quote string, occurrence int, grain domain.TextGrain, replacement string) domain.TextEdit {
 	t.Helper()
 	p := NewCodeBlockProcessor(block.BlockServices{})
 	text := source
@@ -787,13 +787,14 @@ func codeSpend(t *testing.T, source, filename string, edits ...domain.TextEdit) 
 // those same bytes.
 func TestCodeBlockProcessor_UpdateTextSplicesTheNamedSlot(t *testing.T) {
 	cases := []struct {
-		name               string
-		slot               string
-		source, filename   string
-		quote              string
-		occurrence         int
-		grain, replacement string
-		wantSource         string
+		name             string
+		slot             string
+		source, filename string
+		quote            string
+		occurrence       int
+		grain            domain.TextGrain
+		replacement      string
+		wantSource       string
 	}{
 		{
 			name: "word grain replaces a whole word run in source",

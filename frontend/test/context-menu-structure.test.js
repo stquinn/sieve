@@ -16,8 +16,7 @@ import path from 'node:path'
 import { Schema } from '@tiptap/pm/model'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
 import { CellSelection } from '@tiptap/pm/tables'
-import { SPELL_FEATURE } from '../src/static/lens/document-editor/surfaces/spell-decoration.js'
-import { FIND_FEATURE } from '../src/static/contract/container-update-listener.js'
+import { Feature } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 import { fakeServices } from './helpers/service-rig.js'
 import { ContextMenu } from '../src/static/renderers/context-menu.js'
 import { WorkspaceMenus } from '../src/static/shell/workspace-menus.js'
@@ -387,14 +386,14 @@ function spellingLens(marks) {
 }
 
 /** @param {string} quote @param {string[]} suggestions @param {string} [feature] */
-const markUnderCaret = (quote, suggestions, feature = SPELL_FEATURE) => ({
+const markUnderCaret = (quote, suggestions, feature = Feature.FeatureSpellCheck) => ({
   blockId: 'b1', feature: feature, locator: 'content', quote: quote, occurrence: 0,
   start: 0, end: quote.length, class: 'prose', suggestions: suggestions,
 })
 /** @param {string} quote @param {string[]} suggestions */
 const spellMark = (quote, suggestions) => markUnderCaret(quote, suggestions)
 /** A find highlight sitting on the very same word. @param {string} quote */
-const findMark = (quote) => markUnderCaret(quote, [], FIND_FEATURE)
+const findMark = (quote) => markUnderCaret(quote, [], Feature.FeatureFind)
 
 describe('the spelling section', () => {
   it('LEADS the menu, one entry per correction, closed by a separator', () => {

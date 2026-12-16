@@ -106,7 +106,7 @@ import { InkSheet } from './ink-sheet.js'
 import { INK_RULES } from './ink-renderer.js'
 import { NotebookFacts } from './notebook-facts.js'
 import { PageNames } from './page-names.js'
-import { InkFeed } from '../contract/ink-container-provider.js'
+import { InkChange } from '../generated/bindings/sieve/sieve/notebook/models.js'
 
 /** @typedef {import('../contract/sieve-block.js').SieveBlock} SieveBlock */
 /** @typedef {import('../contract/ink-container-provider.js').InkPageLink} InkPageLink */
@@ -1048,18 +1048,18 @@ export class InkPageRenderer extends BlockRenderer {
   onFeed(event) {
     const sheet = this.#sheet
     if (!this.#hearing || !sheet) return
-    switch (event.type) {
-      case InkFeed.STROKE_ADDED:
-      case InkFeed.STROKE_REMOVED:
+    switch (event.change) {
+      case InkChange.InkStrokeAdded:
+      case InkChange.InkStrokeRemoved:
         sheet.takeStroke(event)
         break
-      case InkFeed.LIVE:
+      case InkChange.InkLive:
         sheet.takeLive(event.records)
         break
-      case InkFeed.LIVE_PAGE:
+      case InkChange.InkLivePage:
         sheet.livePage = event.live ? event.pageId : null
         break
-      case InkFeed.LOG_RESTARTED:
+      case InkChange.InkLogRestarted:
         if (this.#askedWith !== null) sheet.restart(InkPageRenderer.Words.UNDRAWN)
         break
     }

@@ -876,13 +876,13 @@ func TestSession_NotebookTabsCarryTheirOwnKinds(t *testing.T) {
 		t.Errorf("an untitled notebook's tab reads %q", tab.Name)
 	}
 	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
-		session.Tabs = append(session.Tabs, domain.Tab{ID: "v-live", Kind: notebook.KindLive, DisplayName: "Live"})
+		session.Tabs = append(session.Tabs, domain.Tab{ID: "v-live", Kind: domain.KindLive, DisplayName: "Live"})
 	}); err != nil {
 		t.Fatal(err)
 	}
 	tabs := sp.Workspace.Session().Tabs
 	if len(tabs) != 2 || tabs[0].Kind != domain.NotebookKind || tabs[0].Name != "Untitled notebook" ||
-		tabs[1].Kind != notebook.KindLive || tabs[1].Name != "Live" {
+		tabs[1].Kind != domain.KindLive || tabs[1].Name != "Live" {
 		t.Errorf("the tabs are given the page as %+v", tabs)
 	}
 }

@@ -7,7 +7,7 @@
 // `_defaultMode`) and builds its surfaces (`_createSurface`).
 
 import { AbstractEditor } from '../abstract-editor.js'
-import { EditorMode } from './editor-mode.js'
+import { EditorMode } from '../../generated/bindings/sieve/sieve/domain/models.js'
 import { blockInsertPos } from './surfaces/ai-target.js'
 import { emptyParagraphAnchor, blockIndexForInsert } from './surfaces/block-position.js'
 
@@ -42,8 +42,8 @@ export class ProseMirrorEditor extends AbstractEditor {
    *  untyped); null when no surface is mounted or the surface has none. */
   get editorPane() { return super.editorPane }
 
-  /** @protected @returns {import('./editor-mode.js').EditorModeValue} */
-  get _blockMode() { return EditorMode.WYSIWYG }
+  /** @protected @returns {import('../../generated/bindings/sieve/sieve/domain/models.js').EditorMode} */
+  get _blockMode() { return EditorMode.ModeWysiwyg }
 
   /**
    * @override — OMITTED derives the anchor from the caret with the

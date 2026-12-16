@@ -312,7 +312,7 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 		routes := newInkRoutes(t, rig.sp)
 		if _, err := rig.sp.State.UpdateSession(func(s *domain.Session) {
 			*s = domain.Session{Tabs: []domain.Tab{
-				{ID: note, Kind: notebook.KindDigitalNote, DisplayName: "Ideas"}, {ID: view, Kind: notebook.KindLive, DisplayName: "Live"},
+				{ID: note, Kind: notebook.KindDigitalNote, DisplayName: "Ideas"}, {ID: view, Kind: domain.KindLive, DisplayName: "Live"},
 			}}
 		}); err != nil {
 			t.Fatal(err)

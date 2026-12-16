@@ -12,6 +12,7 @@ import { labelForAction } from '../../../../renderers/action-label.js'
 import { REGION } from '../../../../renderers/block-renderer.js'
 import { WebClipRenderer } from '../../../../renderers/web-clip-renderer.js'
 import { SieveIcons } from '../../../../base/icons.js'
+import { Action } from '../../../../generated/bindings/sieve/sieve/block/models.js'
 
 ;(function () {
   'use strict'
@@ -55,7 +56,7 @@ import { SieveIcons } from '../../../../base/icons.js'
     getExtractionMenuItems: function(sourceNode, entries, defaultAction, opts) {
       if ((entries || []).some(function (e) { return e && e.mimeType === 'sieve/web-clip' })) return null
       var IC = SieveIcons
-      var action = (opts && opts.operation) || 'extract'
+      var action = (opts && opts.operation) || Action.ActionExtract
       // sourceKind is deliberately not passed: labelForAction's source-sensitive
       // cases are all prose-TARGET ones, and the target here is always web-clip.
       var verb = labelForAction(action, WebClipNodeView.getFriendlyName(), { kind: 'web-clip' })

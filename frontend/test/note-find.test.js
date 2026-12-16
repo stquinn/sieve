@@ -19,12 +19,12 @@ import './helpers/live-sieve-nodes.js'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { TextSelection, NodeSelection } from '@tiptap/pm/state'
 import { FakeHighlights } from './helpers/fake-highlights.js'
-import { FIND_FEATURE } from '../src/static/contract/container-update-listener.js'
+import { Feature } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 import { WysiwygSurface } from '../src/static/lens/document-editor/surfaces/wysiwyg-surface.js'
 import { VerticalScroll } from '../src/static/renderers/vertical-scroll.js'
 import { NativeProseMarks } from '../src/static/lens/document-editor/surfaces/native-prose-marks.js'
 import { getStroke } from 'perfect-freehand'
-import { InkFeed } from '../src/static/contract/ink-container-provider.js'
+import { InkChange } from '../src/static/generated/bindings/sieve/sieve/notebook/models.js'
 import { Frames, NotebookWire, begin, drag, expectWindow, layOut, layer, pen, points, shownWindow, strokeEls, wheel } from './helpers/ink-lens-rig.js'
 import { InkPageRenderer } from '../src/static/renderers/ink-page-renderer.js'
 import { documentAssetUrl } from '../src/static/renderers/asset-urls.js'
@@ -185,13 +185,13 @@ const codeHolding = (text) => Array.from(document.querySelectorAll('code')).find
 describe('find in a note', () => {
   it('draws each match with what drew its block, the question and the answer included', async () => {
     const { s } = await mounted()
-    s.setMarkResult(FIND_FEATURE, RESULT)
+    s.setMarkResult(Feature.FeatureFind, RESULT)
     expect(fake.find().all.sort()).toEqual([...DRAWN].sort())
   })
 
   it('draws an answer element projected as several nodes as one reading, joined as its text is', async () => {
     const { s, ed } = await mounted()
-    s.setMarkResult(FIND_FEATURE, { count: 2, blocks: [{ blockId: 'a1', marks: [mark('part\nsecond', 0, 'prose'), mark('answer', 1, 'prose')] }] })
+    s.setMarkResult(Feature.FeatureFind, { count: 2, blocks: [{ blockId: 'a1', marks: [mark('part\nsecond', 0, 'prose'), mark('answer', 1, 'prose')] }] })
     const ranges = Array.from(/** @type {Set<Range>} */ (fake.registry.get('sieve-find')))
     const first = ed.view.nodeDOM(textStart(ed, 'first answer') - 1)
     const second = ed.view.nodeDOM(textStart(ed, 'second answer') - 1)
@@ -204,7 +204,7 @@ describe('find in a note', () => {
 
   it('lands a new search on its first match, shown as current and not brought into view', async () => {
     const { s } = await mounted()
-    s.setMarkResult(FIND_FEATURE, RESULT)
+    s.setMarkResult(Feature.FeatureFind, RESULT)
     expect(s.findPosition()).toEqual({ current: 1, total: RESULT.count })
     expect(fake.find().current).toEqual(['paragraph'])
     expect(scrolled).not.toHaveBeenCalled()
@@ -212,7 +212,7 @@ describe('find in a note', () => {
 
   it('steps through the matches in the result\'s order, one current at a time, revealing each', async () => {
     const { s } = await mounted()
-    s.setMarkResult(FIND_FEATURE, RESULT)
+    s.setMarkResult(Feature.FeatureFind, RESULT)
     /** @type {Array<[string|undefined, string[]]>} */ const seen = []
     for (let i = 0; i < DRAWN.length; i++) {
       s.findStep(1)
@@ -241,17 +241,17 @@ describe('find in a note', () => {
     bar.focus()
     const open = () => !!document.querySelector(shown)
     const only = { count: 1, blocks: RESULT.blocks.filter((b) => b.blockId === id).map((b) => ({ blockId: id, marks: b.marks.slice(-1) })) }
-    s.setMarkResult(FIND_FEATURE, only)
+    s.setMarkResult(Feature.FeatureFind, only)
     expect(open()).toBe(false)
     s.showFindMark()
     await settle()
     expect(open()).toBe(true)
-    s.setMarkResult(FIND_FEATURE, { count: 2, blocks: [...only.blocks, ...RESULT.blocks.slice(-1)] })
+    s.setMarkResult(Feature.FeatureFind, { count: 2, blocks: [...only.blocks, ...RESULT.blocks.slice(-1)] })
     s.findStep(1)
     expect([s.currentFindMark()?.blockId, open()]).toEqual(['b2', false])
     s.findStep(1)
     expect(open()).toBe(true)
-    s.setMarkResult(FIND_FEATURE, { count: 0, blocks: [] })
+    s.setMarkResult(Feature.FeatureFind, { count: 0, blocks: [] })
     expect(open()).toBe(false)
     expect([document.activeElement, pushed.mock.calls]).toEqual([bar, []])
   })
@@ -261,21 +261,21 @@ describe('find in a note', () => {
     ['rewritten by Replace closes when find moves on', false],
   ])('a diagram script opened for a match and %s', async (_name, typed) => {
     const { s, ed } = await mounted()
-    s.setMarkResult(FIND_FEATURE, { count: 1, blocks: RESULT.blocks.filter((b) => b.blockId === 'd1') })
+    s.setMarkResult(Feature.FeatureFind, { count: 1, blocks: RESULT.blocks.filter((b) => b.blockId === 'd1') })
     s.showFindMark()
     vi.spyOn(ed.view, 'hasFocus').mockReturnValue(typed)
     const at = textStart(ed, 'scriptword')
     ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, at + 3)).insertText('x'))
     await settle()
     expect(pushed.mock.calls.filter(([, patch]) => 'mode' in patch)).toEqual(typed ? [['d1', { mode: 'edit' }]] : [])
-    s.setMarkResult(FIND_FEATURE, { count: 0, blocks: [] })
+    s.setMarkResult(Feature.FeatureFind, { count: 0, blocks: [] })
     expect(!!document.querySelector(SCRIPT_SHOWN)).toBe(typed)
   })
 
   it('takes every match down with an empty result', async () => {
     const { s } = await mounted()
-    s.setMarkResult(FIND_FEATURE, RESULT)
-    s.setMarkResult(FIND_FEATURE, { count: 0, blocks: [] })
+    s.setMarkResult(Feature.FeatureFind, RESULT)
+    s.setMarkResult(Feature.FeatureFind, { count: 0, blocks: [] })
     expect(fake.find()).toEqual({ all: [], current: [] })
     expect(s.findStep(1)).toEqual({ current: 0, total: 0 })
     expect(s.currentFindMark()).toBeNull()
@@ -286,7 +286,7 @@ describe('find in a note', () => {
     ['a code block', 'let codeword', 'c1', 'codeword', 'code'],
   ])('draws the marks of %s again over what typing in it changed, without bringing them into view', async (_name, text, blockId, quote, cls) => {
     const { s, ed } = await mounted()
-    s.setMarkResult(FIND_FEATURE, { count: 1, blocks: [{ blockId, marks: [mark(quote, 0, cls)] }] })
+    s.setMarkResult(Feature.FeatureFind, { count: 1, blocks: [{ blockId, marks: [mark(quote, 0, cls)] }] })
     const at = textStart(ed, text)
     ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, at)).insertText('typed '))
     expect(fake.find()).toEqual({ all: [quote], current: [quote] })
@@ -295,7 +295,7 @@ describe('find in a note', () => {
 
   it('shows the match the reader stands on without stepping', async () => {
     const { s } = await mounted()
-    s.setMarkResult(FIND_FEATURE, RESULT)
+    s.setMarkResult(Feature.FeatureFind, RESULT)
     expect(scrolled).not.toHaveBeenCalled()
     s.showFindMark()
     expect(scrolled).toHaveBeenCalledTimes(1)
@@ -304,7 +304,7 @@ describe('find in a note', () => {
 
   it('draws an answer projected again with the marks its elements held, the current one still current', async () => {
     const { s } = await mounted()
-    s.setMarkResult(FIND_FEATURE, RESULT)
+    s.setMarkResult(Feature.FeatureFind, RESULT)
     for (let i = 0; i < 5; i++) s.findStep(1)
     const x1 = BLOCKS.x1
     blocks = Object.assign({}, BLOCKS, { x1: held('x1', 'ai-block', Object.assign({}, x1.attrs, {
@@ -319,7 +319,7 @@ describe('find in a note', () => {
 
   it('draws a block whose node view was built again with the marks it held, without a new result', async () => {
     const { s, ed } = await mounted()
-    s.setMarkResult(FIND_FEATURE, RESULT)
+    s.setMarkResult(Feature.FeatureFind, RESULT)
     s.findStep(1)
     s.findStep(1)
     const drawnBefore = codeHolding('codeword')
@@ -340,15 +340,15 @@ describe('find in a note', () => {
     await settle()
     expect([added.mock.calls.length, redrawn.mock.calls.length, redraw.mock.calls.length]).toEqual([0, 0, 0])
     expect(NATIVE.map((id) => drawn.of(id))).toEqual(NATIVE.map(() => null))
-    s.setMarkResult(FIND_FEATURE, RESULT)
+    s.setMarkResult(Feature.FeatureFind, RESULT)
     expect(NATIVE.map((id) => drawn.of(id) instanceof NativeProseMarks)).toEqual(NATIVE.map(() => true))
-    s.setMarkResult(FIND_FEATURE, { count: 0, blocks: [] })
+    s.setMarkResult(Feature.FeatureFind, { count: 0, blocks: [] })
     expect(NATIVE.map((id) => drawn.of(id))).toEqual(NATIVE.map(() => null))
   })
 
   it('with marks held, draws again only the paragraph an edit changed', async () => {
     const { s, ed } = await mounted()
-    s.setMarkResult(FIND_FEATURE, RESULT)
+    s.setMarkResult(Feature.FeatureFind, RESULT)
     const redraw = vi.spyOn(NativeProseMarks.prototype, 'redraw')
     const told = vi.spyOn(ed.drawnBlocks, 'redrawn')
     ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, textStart(ed, 'the paragraph below'))).insertText('typed '))
@@ -359,7 +359,7 @@ describe('find in a note', () => {
   })
   it('stops drawing a prose block that leaves the document', async () => {
     const { s, ed } = await mounted()
-    s.setMarkResult(FIND_FEATURE, RESULT)
+    s.setMarkResult(Feature.FeatureFind, RESULT)
     const first = ed.state.doc.firstChild
     ed.view.dispatch(ed.state.tr.delete(0, first.nodeSize))
     expect(fake.find().all).not.toContain('paragraph')
@@ -368,7 +368,7 @@ describe('find in a note', () => {
 
   it('draws find with no decoration: per-block frames for find draw nothing', async () => {
     const { s } = await mounted()
-    s.setTextMarks(FIND_FEATURE, 'b1', [mark('paragraph', 0, 'prose')])
+    s.setTextMarks(Feature.FeatureFind, 'b1', [mark('paragraph', 0, 'prose')])
     expect(fake.find()).toEqual({ all: [], current: [] })
     expect(document.querySelector('[class*="find"]')).toBeNull()
   })
@@ -637,7 +637,7 @@ describe('a page in a note', () => {
     expect(pushed.mock.calls.slice(1)).toEqual([['p1', cached(transcript, transcript_key)]])
     echo()
     expect([pushed.mock.calls.length, retried.mock.calls, labels(menuItems()).includes(InkPageRenderer.Words.TRY_AGAIN)]).toEqual([2, [], false])
-    s.setMarkResult(FIND_FEATURE, { count: 1, blocks: [{ blockId: 'pt1', marks: [mark('pageword', 0, 'prose')] }] })
+    s.setMarkResult(Feature.FeatureFind, { count: 1, blocks: [{ blockId: 'pt1', marks: [mark('pageword', 0, 'prose')] }] })
     expect(fake.find().all).toEqual(['pageword'])
   })
 
@@ -652,9 +652,9 @@ describe('a page in a note', () => {
     await wire.connect()
     const page = /** @type {HTMLElement} */ (document.querySelector('.ink-page-block'))
     expect([strokeEls(page, 's-np1').length, page.querySelector('.ink-page-block__image')]).toEqual([1, null])
-    wire.ink({ change: InkFeed.STROKE_ADDED, pageId: 'np1', seq: 11, stroke: pen('n1', 0.5, 0.5) })
-    wire.ink({ change: InkFeed.LIVE_PAGE, live: true, pageId: 'np1', view: '' })
-    wire.ink({ change: InkFeed.LIVE, records: [begin(7), ...points(7, 0, 4)] })
+    wire.ink({ change: InkChange.InkStrokeAdded, pageId: 'np1', seq: 11, stroke: pen('n1', 0.5, 0.5) })
+    wire.ink({ change: InkChange.InkLivePage, live: true, pageId: 'np1', view: '' })
+    wire.ink({ change: InkChange.InkLive, records: [begin(7), ...points(7, 0, 4)] })
     frames.run()
     expect([strokeEls(page, 'n1').length, layer(page, 'live').children.length]).toEqual([1, 1])
   })
@@ -707,8 +707,8 @@ describe('a page in a note', () => {
     const after = [...document.querySelectorAll('.ink-page-block')]
     const gone = before.filter((el) => !after.includes(el))
     expect([gone.length, after.length]).toEqual([1, 2])
-    wire.ink({ change: InkFeed.STROKE_ADDED, pageId: 'np1', seq: 11, stroke: pen('n1', 0.5, 0.5) })
-    wire.ink({ change: InkFeed.STROKE_ADDED, pageId: 'np2', seq: 11, stroke: pen('n2', 0.5, 0.5) })
+    wire.ink({ change: InkChange.InkStrokeAdded, pageId: 'np1', seq: 11, stroke: pen('n1', 0.5, 0.5) })
+    wire.ink({ change: InkChange.InkStrokeAdded, pageId: 'np2', seq: 11, stroke: pen('n2', 0.5, 0.5) })
     expect(after.map((el) => [strokeEls(el, 'n1').length, strokeEls(el, 'n2').length]))
       .toEqual(pages.map((id) => (named(id) === 'np1' ? [1, 0] : [0, 1])))
     expect([strokeEls(gone[0], 'n1').length, strokeEls(gone[0], 'n2').length, wire.open, wire.loads]).toEqual([0, 0, true, 1])

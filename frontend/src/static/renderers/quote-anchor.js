@@ -20,11 +20,7 @@
 // since moved on, and staleness is its absence rather than a state anything has
 // to represent.
 
-/** The grains an anchor may be counted at. The words are the wire's. */
-export const TextGrain = Object.freeze({
-  WORD: 'word',
-  LITERAL: 'literal',
-})
+import { TextGrain } from '../generated/bindings/sieve/sieve/domain/models.js'
 
 /** One resolved run of a reading. @typedef {object} WordRun
  *  @property {string} word  the run itself
@@ -106,10 +102,10 @@ export class QuoteAnchor {
       const occurrence = Number((mark && mark.occurrence) || 0)
       const grain = mark && mark.grain
       let at = null
-      if (grain === TextGrain.WORD) {
+      if (grain === TextGrain.GrainWord) {
         const held = byWord.get(quote)
         at = (held && held[occurrence]) || null
-      } else if (grain === TextGrain.LITERAL) {
+      } else if (grain === TextGrain.GrainLiteral) {
         at = QuoteAnchor.literalRun(reading, quote, occurrence)
       }
       if (at) out.push({ mark: mark, start: at.start, end: at.end })

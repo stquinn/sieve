@@ -10,7 +10,7 @@ import { InkConnections } from '../src/static/container/ink-connections.js'
 import { InkProviderAdapter } from '../src/static/container/ink-provider-adapter.js'
 import { MountBinding } from '../src/static/shell/mount-binding.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
-import { InkFeed } from '../src/static/contract/ink-container-provider.js'
+import { InkChange } from '../src/static/generated/bindings/sieve/sieve/notebook/models.js'
 import { NotebookWire, pen, settle } from './helpers/ink-lens-rig.js'
 
 /** A link's holder that keeps what it hears of the feed, and counts the times it is told the notebook changed. */
@@ -39,7 +39,7 @@ const mountIn = async (wire) => {
 }
 
 /** A stroke added to the page `pageId`, as Go raises it. @param {string} pageId @param {number} seq */
-const stroke = (pageId, seq) => ({ change: InkFeed.STROKE_ADDED, pageId, seq, stroke: pen('n' + seq) })
+const stroke = (pageId, seq) => ({ change: InkChange.InkStrokeAdded, pageId, seq, stroke: pen('n' + seq) })
 
 /** Where a link's notebook is reached: over a connection opened here, or over the tab it is mounted in. */
 const NOTEBOOKS = /** @type {const} */ ([
@@ -64,7 +64,7 @@ describe('InkConnections', () => {
     await wire.connect()
     expect([one.pageId, two.pageId, wire.loads]).toEqual(['p1', 'p2', 1])
     wire.ink(stroke('p1', 11))
-    expect([a.heard.map((e) => e.type), b.heard.map((e) => e.type)]).toEqual([[InkFeed.STROKE_ADDED], [InkFeed.STROKE_ADDED]])
+    expect([a.heard.map((e) => e.change), b.heard.map((e) => e.change)]).toEqual([[InkChange.InkStrokeAdded], [InkChange.InkStrokeAdded]])
     one.release()
     expect(wire.open).toBe(true)
     two.release()

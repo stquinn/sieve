@@ -11,7 +11,6 @@
 // A whole repaint is only ever used for a LOAD, never for a change.
 
 import { AbstractSurface, SurfaceEvent } from '../../abstract-surface.js'
-import { EditorMode } from '../editor-mode.js'
 import { ToolbarButton, ButtonGroup } from '../../../renderers/toolbar-button.js'
 import { T } from './tiptap-vendor.js'
 import { BlockId } from './prose-block.js'
@@ -20,11 +19,12 @@ import { BlockChrome, getBlockSelectionRange } from '../block-chrome.js'
 import { AiTargetDecoration } from './ai-target-decoration.js'
 import { MentionDecorations } from './mention-decoration.js'
 import { CommandVerbDecorations } from './command-verb-decoration.js'
-import { SpellDecorations, SPELL_FEATURE } from './spell-decoration.js'
+import { SpellDecorations } from './spell-decoration.js'
 import { NativeProseMarks } from './native-prose-marks.js'
 import { MarkDelivery } from '../../mark-delivery.js'
 import { DrawnBlocks } from '../../../renderers/drawn-blocks.js'
-import { FIND_FEATURE } from '../../../contract/container-update-listener.js'
+import { Feature, EditorMode } from '../../../generated/bindings/sieve/sieve/domain/models.js'
+import { OpType, PasteOutcome } from '../../../generated/bindings/sieve/sieve/block/models.js'
 import { FlatText } from './flat-text.js'
 import { VerticalScroll } from '../../../renderers/vertical-scroll.js'
 import { SelectionHighlight, HighlightMark, AiShortcuts, HeadingShortcuts, SoftBreakKeys } from '../../extensions.js'
@@ -156,7 +156,7 @@ export class WysiwygSurface extends AbstractSurface {
   #drawn = new DrawnBlocks()
 
   /** @type {MarkDelivery} the host's find result, handed to what drew each block */
-  #find = new MarkDelivery(this.#drawn, FIND_FEATURE)
+  #find = new MarkDelivery(this.#drawn, Feature.FeatureFind)
 
   /** @type {Map<string, NativeProseMarks>} the NativeProseMarks this surface added
    *  to #drawn, by block or element id */
@@ -246,8 +246,8 @@ export class WysiwygSurface extends AbstractSurface {
     this.#T = T
   }
 
-  /** @returns {import('../editor-mode.js').EditorModeValue} */
-  get mode() { return EditorMode.WYSIWYG }
+  /** @returns {import('../../../generated/bindings/sieve/sieve/domain/models.js').EditorMode} */
+  get mode() { return EditorMode.ModeWysiwyg }
 
   /** @returns {unknown|null} the live TipTap instance */
   get editorPane() { return this.#editorPane }
@@ -297,7 +297,7 @@ export class WysiwygSurface extends AbstractSurface {
    *  @param {string} feature
    *  @param {Readonly<import('../../../contract/container-update-listener.js').MarkResult>} result */
   setMarkResult(feature, result) {
-    if (feature !== FIND_FEATURE) return
+    if (feature !== Feature.FeatureFind) return
     const ed = /** @type {any} */ (this.#editorPane)
     const names = !!(result && result.blocks && result.blocks.length)
     if (names && !this.#drawnDoc && ed && ed.view) this.#startDrawing(ed.view)
@@ -795,7 +795,7 @@ export class WysiwygSurface extends AbstractSurface {
     this.#drawnDoc = null
     this.#find.destroy()
     this.#drawn = new DrawnBlocks()
-    this.#find = new MarkDelivery(this.#drawn, FIND_FEATURE)
+    this.#find = new MarkDelivery(this.#drawn, Feature.FeatureFind)
     this.#blockContentCache = null
     if (this.#claimsDocumentGlobals()) window.__tiptap = null
   }
@@ -882,7 +882,7 @@ export class WysiwygSurface extends AbstractSurface {
    */
   setTextMarks(feature, blockId, marks) {
     const ed = /** @type {any} */ (this.editorPane)
-    if (feature === SPELL_FEATURE && ed && ed.view && this.#spell) this.#spell.apply(ed.view, blockId, marks)
+    if (feature === Feature.FeatureSpellCheck && ed && ed.view && this.#spell) this.#spell.apply(ed.view, blockId, marks)
   }
 
   /**
@@ -1094,14 +1094,14 @@ export class WysiwygSurface extends AbstractSurface {
    * not recognise degrades to `none`, including a `content` outcome carrying no
    * fragment: an unknown future outcome must fall back to the native paste of
    * the clipboard, never to a silently swallowed paste.
-   * @param {{outcome?: string, content?: string, id?: string}|null|undefined} decision
-   * @returns {'block'|'content'|'none'}
+   * @param {{outcome?: PasteOutcome, content?: string, id?: string}|null|undefined} decision
+   * @returns {PasteOutcome}
    */
   #pasteOutcome(decision) {
-    if (!decision) return 'none'
-    if (decision.outcome === 'block') return 'block'
-    if (decision.outcome === 'content' && decision.content) return 'content'
-    return 'none'
+    if (!decision) return PasteOutcome.OutcomeNothing
+    if (decision.outcome === PasteOutcome.OutcomeBlock) return PasteOutcome.OutcomeBlock
+    if (decision.outcome === PasteOutcome.OutcomeContent && decision.content) return PasteOutcome.OutcomeContent
+    return PasteOutcome.OutcomeNothing
   }
 
   /**
@@ -1118,22 +1118,22 @@ export class WysiwygSurface extends AbstractSurface {
    *   none    — nothing is placed and the anchor is left intact; a caller
    *             holding the clipboard hands it to `#replayNatively`.
    *
-   * @param {{outcome?: string, content?: string, id?: string}|null|undefined} decision
+   * @param {{outcome?: PasteOutcome, content?: string, id?: string}|null|undefined} decision
    * @param {{anchor: {id: string}|null, at?: number}} placement
    *   `at` — an explicit DROP coordinate; omitted = the live caret.
-   * @returns {'block'|'content'|'none'} the outcome that was applied
+   * @returns {PasteOutcome} the outcome that was applied
    */
   #applyPasteResult(decision, placement) {
     const ed = this.#editorPane
-    if (!ed) return 'none'
+    if (!ed) return PasteOutcome.OutcomeNothing
     const outcome = this.#pasteOutcome(decision)
-    if (outcome === 'block') {
+    if (outcome === PasteOutcome.OutcomeBlock) {
       const id = decision && decision.id
       if (id && placement.anchor && !this.#findNodeById(ed, id)) this.#pendingAnchors.set(id, placement.anchor)
       else this.#host.consumeInsertAnchor(placement.anchor)
       return outcome
     }
-    const content = outcome === 'content' ? (decision && decision.content) : null
+    const content = outcome === PasteOutcome.OutcomeContent ? (decision && decision.content) : null
     if (!content) return outcome
     if (placement.at != null) {
       ed.commands.insertContentAt(placement.at, content)
@@ -1165,7 +1165,7 @@ export class WysiwygSurface extends AbstractSurface {
     return provider
       .paste({ kind: 'smart', entries: [{ mimeType: 'text/plain', content: url }] }, peek.afterBlockId)
       .then((decision) => {
-        if (this.#applyPasteResult(decision, { anchor: peek.anchor }) !== 'none') return true
+        if (this.#applyPasteResult(decision, { anchor: peek.anchor }) !== PasteOutcome.OutcomeNothing) return true
         this.#replayNatively('', url)
         return false
       })
@@ -1183,17 +1183,17 @@ export class WysiwygSurface extends AbstractSurface {
    * nothing.
    * @param {string} text its text/plain view
    * @param {string} [html] its text/html view, where the platform offers one
-   * @returns {Promise<'block'|'content'|'none'>}
+   * @returns {Promise<PasteOutcome>}
    */
   pasteText(text, html = '') {
     const ed = this.#editorPane
-    if (!ed || (!text && !html) || caretInReadOnlyRegion(ed)) return Promise.resolve('none')
+    if (!ed || (!text && !html) || caretInReadOnlyRegion(ed)) return Promise.resolve(PasteOutcome.OutcomeNothing)
     const inCell = caretInTableCell(ed)
-    if (inCell && ProseLink.pasteURL(ed.view, text)) return Promise.resolve('none')
+    if (inCell && ProseLink.pasteURL(ed.view, text)) return Promise.resolve(PasteOutcome.OutcomeNothing)
     const provider = inCell ? null : this.#pasteProvider()
     if (!provider) {
       this.#replayNatively(html, text)
-      return Promise.resolve('none')
+      return Promise.resolve(PasteOutcome.OutcomeNothing)
     }
     const entries = [{ mimeType: 'text/plain', content: text }, { mimeType: 'text/html', content: html }]
       .filter((entry) => entry.content)
@@ -1202,13 +1202,13 @@ export class WysiwygSurface extends AbstractSurface {
       .paste({ kind: 'smart', entries }, peek.afterBlockId)
       .then((decision) => {
         const outcome = this.#applyPasteResult(decision, { anchor: peek.anchor })
-        if (outcome === 'none') this.#replayNatively(html, text)
+        if (outcome === PasteOutcome.OutcomeNothing) this.#replayNatively(html, text)
         return outcome
       })
       .catch((err) => {
         console.error('[wysiwyg-surface] menu paste failed', err)
         this.#replayNatively(html, text)
-        return 'none'
+        return PasteOutcome.OutcomeNothing
       })
   }
 
@@ -1336,11 +1336,11 @@ export class WysiwygSurface extends AbstractSurface {
    * as a `place`, after the caret's block; with no caret placed since
    * this surface mounted, at the end of the document.
    * @param {import('../../../contract/container-provider.js').ContentEntry[]} entries
-   * @returns {Promise<'block'|'content'|'none'>}
+   * @returns {Promise<PasteOutcome>}
    */
   pasteEntries(entries) {
     const provider = this.#pasteProvider()
-    if (!provider || !this.#editorPane || !entries || !entries.length) return Promise.resolve('none')
+    if (!provider || !this.#editorPane || !entries || !entries.length) return Promise.resolve(PasteOutcome.OutcomeNothing)
     const peek = this.#hasCaret
       ? this.#host.peekInsertAnchorForBlock()
       : { afterBlockId: undefined, anchor: null }
@@ -1349,7 +1349,7 @@ export class WysiwygSurface extends AbstractSurface {
       .then((decision) => this.#applyPasteResult(decision, { anchor: peek.anchor }))
       .catch((err) => {
         console.error('[wysiwyg-surface] entry paste failed', err)
-        return 'none'
+        return PasteOutcome.OutcomeNothing
       })
   }
 
@@ -1506,7 +1506,7 @@ export class WysiwygSurface extends AbstractSurface {
           if (!provider) return
           provider.paste({ kind: 'smart', entries: ClipboardSlice.withSliceContext(read, sliceData) }, peek.afterBlockId)
             .then(function (decision) {
-              if (self.#applyPasteResult(decision, { anchor: peek.anchor }) === 'none') {
+              if (self.#applyPasteResult(decision, { anchor: peek.anchor }) === PasteOutcome.OutcomeNothing) {
                 self.#replayNatively(replayHTML, replayText)
               }
             })
@@ -2666,16 +2666,16 @@ export class WysiwygSurface extends AbstractSurface {
     if (!provider || typeof provider.requestAddBlock !== 'function') return
     for (var i = 0; i < ops.length; i++) {
       var op = ops[i]
-      if (op.type === 'create-block') {
+      if (op.type === OpType.OpCreateBlock) {
         var attrs = Object.assign({}, op.attrs, { id: op.blockId })
         provider.requestAddBlock(op.kind, attrs, this.#anchorBefore(curr, op.index))
-      } else if (op.type === 'update-block') {
+      } else if (op.type === OpType.OpUpdateBlock) {
         provider.requestSetBlock(op.blockId, op.attrs)
-      } else if (op.type === 'replace-block') {
+      } else if (op.type === OpType.OpReplaceBlock) {
         provider.requestReplaceBlock(op.blockId, op.kind, op.attrs)
-      } else if (op.type === 'delete-block') {
+      } else if (op.type === OpType.OpDeleteBlock) {
         provider.requestRemoveBlock(op.blockId)
-      } else if (op.type === 'set-order') {
+      } else if (op.type === OpType.OpSetOrder) {
         provider.requestSetOrder(op.order)
       }
     }

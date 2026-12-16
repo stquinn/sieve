@@ -17,7 +17,8 @@ import { SurfaceIntent } from '../src/static/lens/abstract-surface.js'
 import { ActionStatus } from '../src/static/renderers/action-status.js'
 import { ImageClipboard } from '../src/static/renderers/copy-image.js'
 import { InkRenderer } from '../src/static/renderers/ink-renderer.js'
-import { InkFeed, InkOpening, InkRefusal } from '../src/static/contract/ink-container-provider.js'
+import { InkChange } from '../src/static/generated/bindings/sieve/sieve/notebook/models.js'
+import { OpenOutcome } from '../src/static/generated/bindings/sieve/sieve/ink/models.js'
 import { VerticalScroll } from '../src/static/renderers/vertical-scroll.js'
 import { closeLightbox } from '../src/static/ui/media-lightbox.js'
 import { FakeHighlights } from './helpers/fake-highlights.js'
@@ -110,7 +111,7 @@ describe('DigitalNoteLens', () => {
   const TOGGLE = ['|', 'tb-toggle-mode-btn']
   /** @param {Awaited<ReturnType<typeof presented>>} shown */
   const unableToOpen = async (shown) => {
-    shown.provider.opening = { outcome: InkOpening.NO_TABLET, reason: '' }
+    shown.provider.opening = { outcome: OpenOutcome.OpenNoTablet, reason: '', message: 'No tablet connected' }
     tap(shown.bar, 'tb-open-on-tablet')
     await settle()
   }
@@ -121,8 +122,8 @@ describe('DigitalNoteLens', () => {
       { start: [], middle: ['tb-zoom-out', 'tb-zoom-in', 'tb-zoom-actual', 'tb-zoom-fit', 'tb-expand'], end: ['tb-open-on-tablet', 'tb-copy-page', ...TOGGLE] }],
     ['a page being written on the tablet, another page holding unseen ink, after an action said what came of it', {},
       async (/** @type {Awaited<ReturnType<typeof presented>>} */ shown) => {
-        shown.provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: 'p1', view: 'live-view' })
-        shown.provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p2', seq: 11, stroke: pen('s2') })
+        shown.provider.emit({ change: InkChange.InkLivePage, live: true, pageId: 'p1', view: 'live-view' })
+        shown.provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p2', seq: 11, stroke: pen('s2') })
         await unableToOpen(shown)
       },
       { start: [...PAGER, 'tb-page-unseen'], middle: ['tb-scale', 'tb-expand'], end: ['tb-ink-status', 'tb-open-on-tablet', 'tb-copy-page', 'tb-open-live', ...TOGGLE] }],
@@ -146,7 +147,7 @@ describe('DigitalNoteLens', () => {
     const { provider, root } = await presented()
     const svg = svgOf(root)
     const existing = strokeEls(root, 's1')[0]
-    provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p1', seq: 11, stroke })
+    provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p1', seq: 11, stroke })
     const markup = renderer.renderStroke(/** @type {any} */ (stroke))
     expect(svgOf(root)).toBe(svg)
     expect(strokeEls(root, 's1')[0]).toBe(existing)
@@ -160,8 +161,8 @@ describe('DigitalNoteLens', () => {
     ['below it', 7],
   ])('drops a stroke event %s', async (_name, seq) => {
     const { provider, root } = await presented()
-    provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p1', seq, stroke: pen('s2') })
-    provider.emit({ type: InkFeed.STROKE_REMOVED, pageId: 'p1', seq, strokeId: 's1' })
+    provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p1', seq, stroke: pen('s2') })
+    provider.emit({ change: InkChange.InkStrokeRemoved, pageId: 'p1', seq, strokeId: 's1' })
     expect(strokeEls(root, 's2')).toHaveLength(0)
     expect(strokeEls(root, 's1')).toHaveLength(1)
   })
@@ -188,11 +189,11 @@ describe('DigitalNoteLens', () => {
     const bands = renderer.renderStroke(/** @type {any} */ (pencil('s1'))).bands
     expect(bands.filter(Boolean).length).toBeGreaterThan(1)
     expect(bandData(root)).toEqual(bands.map((d) => d + d))
-    provider.emit({ type: InkFeed.STROKE_REMOVED, pageId: 'p1', seq: 11, strokeId: 's1' })
-    provider.emit({ type: InkFeed.STROKE_REMOVED, pageId: 'p1', seq: 12, strokeId: 's8' })
+    provider.emit({ change: InkChange.InkStrokeRemoved, pageId: 'p1', seq: 11, strokeId: 's1' })
+    provider.emit({ change: InkChange.InkStrokeRemoved, pageId: 'p1', seq: 12, strokeId: 's8' })
     expect(bandData(root)).toEqual(bands)
     expect([strokeEls(root, 's8').length, strokeEls(root, 's9').length]).toEqual([0, 1])
-    provider.emit({ type: InkFeed.STROKE_REMOVED, pageId: 'p1', seq: 13, strokeId: 's2' })
+    provider.emit({ change: InkChange.InkStrokeRemoved, pageId: 'p1', seq: 13, strokeId: 's2' })
     expect(bandData(root)).toEqual(bands.map(() => ''))
   })
 
@@ -220,14 +221,14 @@ describe('DigitalNoteLens', () => {
     expect(layer(root, 'ruling').children.length).toBeGreaterThan(0)
 
     const more = renderer.renderStroke(/** @type {any} */ (pencil('t2'))).bands
-    provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p1', seq: 11, stroke: pencil('t2') })
+    provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p1', seq: 11, stroke: pencil('t2') })
     expect(bandData(root)).toEqual(bands.map((d, i) => d + more[i]))
-    provider.emit({ type: InkFeed.STROKE_REMOVED, pageId: 'p1', seq: 12, strokeId: 's1' })
-    provider.emit({ type: InkFeed.STROKE_REMOVED, pageId: 'p1', seq: 13, strokeId: 't2' })
+    provider.emit({ change: InkChange.InkStrokeRemoved, pageId: 'p1', seq: 12, strokeId: 's1' })
+    provider.emit({ change: InkChange.InkStrokeRemoved, pageId: 'p1', seq: 13, strokeId: 't2' })
     expect([strokeEls(root, 's1').length, bandData(root), provider.loads]).toEqual([0, bands, 1])
 
     provider.answers.set('p1', { page: exportPage([]), seq: 14, key: 'cd34' })
-    provider.emit({ type: InkFeed.STROKE_REMOVED, pageId: 'p1', seq: 14, strokeId: 't1' })
+    provider.emit({ change: InkChange.InkStrokeRemoved, pageId: 'p1', seq: 14, strokeId: 't1' })
     await settle()
     expect([provider.loads, provider.renderers.at(-1)]).toEqual([2, undefined])
     expect(bandData(root)).toEqual(bands.map(() => ''))
@@ -280,8 +281,8 @@ describe('DigitalNoteLens', () => {
     const lens = new DigitalNoteLens(UUID, { provider, inkPages: inkPagesOver(provider) })
     const root = document.createElement('div')
     await lens.presentMode('page', root)
-    provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p1', seq: 3, stroke: pen('early') })
-    provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p1', seq: 5, stroke: pen('late') })
+    provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p1', seq: 3, stroke: pen('early') })
+    provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p1', seq: 5, stroke: pen('late') })
     provider.waiting[0].resolve({ page: exportPage([pen('s1')]), seq: 4 })
     await settle()
     expect(strokeEls(root, 'early')).toHaveLength(0)
@@ -303,7 +304,7 @@ describe('DigitalNoteLens', () => {
 
   it('marks a page with ink not seen, and showing it clears the mark', async () => {
     const { provider, root, bar } = await presented()
-    provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p2', seq: 11, stroke: pen('s2') })
+    provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p2', seq: 11, stroke: pen('s2') })
     expect([unseenPage(bar, 2), unseenPage(bar, 1), chosenPage(bar)]).toEqual([true, false, 'p1'])
     expect(strokeEls(root, 's2')).toHaveLength(0)
     choose(bar, 'tb-page-select', 'p2')
@@ -328,16 +329,16 @@ describe('DigitalNoteLens', () => {
 
   it('draws the stroke under the pen in the live layer, once a frame', async () => {
     const { provider, root } = await presented()
-    provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: 'p1', view: 'live-view' })
-    provider.emit({ type: InkFeed.LIVE, records: [begin(7), ...points(7, 0, 4)] })
-    provider.emit({ type: InkFeed.LIVE, records: points(7, 4, 4) })
-    provider.emit({ type: InkFeed.LIVE, records: points(7, 8, 4) })
+    provider.emit({ change: InkChange.InkLivePage, live: true, pageId: 'p1', view: 'live-view' })
+    provider.emit({ change: InkChange.InkLive, records: [begin(7), ...points(7, 0, 4)] })
+    provider.emit({ change: InkChange.InkLive, records: points(7, 4, 4) })
+    provider.emit({ change: InkChange.InkLive, records: points(7, 8, 4) })
     expect(frames.queued.size).toBe(1)
     expect(layer(root, 'live').children).toHaveLength(0)
     frames.run()
     expect(layer(root, 'live').children).toHaveLength(1)
     const first = layer(root, 'live').firstElementChild
-    provider.emit({ type: InkFeed.LIVE, records: points(7, 12, 4) })
+    provider.emit({ change: InkChange.InkLive, records: points(7, 12, 4) })
     frames.run()
     expect(layer(root, 'live').children).toHaveLength(1)
     expect(layer(root, 'live').firstElementChild).not.toBe(first)
@@ -350,32 +351,32 @@ describe('DigitalNoteLens', () => {
     const records = stroke.points.map((q) => ({ record: 'point', stroke: 7, tool: null, widthClass: 0, ...q }))
     /** @param {Element} scope @returns {string[]} the path data drawn in each band's tone, lightest first */
     const toned = (scope) => [0, 1, 2, 3, 4, 5, 6].map((i) => [...scope.querySelectorAll(`path[fill="url(#ink-b${i})"]`)].map((el) => el.getAttribute('d')).join(''))
-    provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: 'p1', view: 'live-view' })
-    provider.emit({ type: InkFeed.LIVE, records: [{ ...begin(7, 'pencil'), widthClass: stroke.widthClass }, ...records.slice(0, 12)] })
+    provider.emit({ change: InkChange.InkLivePage, live: true, pageId: 'p1', view: 'live-view' })
+    provider.emit({ change: InkChange.InkLive, records: [{ ...begin(7, 'pencil'), widthClass: stroke.widthClass }, ...records.slice(0, 12)] })
     frames.run()
     const first = layer(root, 'live').querySelector('path')
     expect(first?.getAttribute('fill')).toMatch(/^url\(#ink-b\d\)$/)
     for (let n = 12; n < records.length; n += 5) {
-      provider.emit({ type: InkFeed.LIVE, records: records.slice(n, n + 5) })
+      provider.emit({ change: InkChange.InkLive, records: records.slice(n, n + 5) })
       frames.run()
     }
     expect(layer(root, 'live').querySelector('path')).toBe(first)
     const live = toned(layer(root, 'live'))
     expect(live.filter(Boolean).length).toBeGreaterThan(1)
     expect(layer(root, 'live').querySelectorAll('path').length).toBeLessThanOrEqual(live.filter(Boolean).length + 1)
-    provider.emit({ type: InkFeed.LIVE, records: [mark('end', 7)] })
-    provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p1', seq: 11, stroke })
+    provider.emit({ change: InkChange.InkLive, records: [mark('end', 7)] })
+    provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p1', seq: 11, stroke })
     expect(layer(root, 'live').children).toHaveLength(0)
     expect(bandData(root)).toEqual(live)
   })
 
   it('keeps an ended live stroke until its committed stroke is drawn, and then only that', async () => {
     const { provider, root } = await presented()
-    provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: 'p1', view: 'live-view' })
-    provider.emit({ type: InkFeed.LIVE, records: [begin(7), ...points(7, 0, 12), mark('end', 7)] })
+    provider.emit({ change: InkChange.InkLivePage, live: true, pageId: 'p1', view: 'live-view' })
+    provider.emit({ change: InkChange.InkLive, records: [begin(7), ...points(7, 0, 12), mark('end', 7)] })
     frames.run()
     expect(layer(root, 'live').children).toHaveLength(1)
-    provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p1', seq: 11, stroke: pen('s7', 0.5, 0.4) })
+    provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p1', seq: 11, stroke: pen('s7', 0.5, 0.4) })
     expect(layer(root, 'live').children).toHaveLength(0)
     expect(strokeEls(root, 's7')).toHaveLength(1)
   })
@@ -383,10 +384,10 @@ describe('DigitalNoteLens', () => {
   it('takes an ended live stroke no committed stroke claims away after a while', async () => {
     const { provider, root } = await presented()
     vi.useFakeTimers()
-    provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: 'p1', view: 'live-view' })
-    provider.emit({ type: InkFeed.LIVE, records: [begin(7, 'pencil'), ...points(7, 0, 12), mark('end', 7)] })
+    provider.emit({ change: InkChange.InkLivePage, live: true, pageId: 'p1', view: 'live-view' })
+    provider.emit({ change: InkChange.InkLive, records: [begin(7, 'pencil'), ...points(7, 0, 12), mark('end', 7)] })
     frames.run()
-    provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p1', seq: 11, stroke: pen('s7') })
+    provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p1', seq: 11, stroke: pen('s7') })
     expect(layer(root, 'live').children).toHaveLength(1)
     vi.advanceTimersByTime(3000)
     expect(layer(root, 'live').children).toHaveLength(0)
@@ -394,19 +395,19 @@ describe('DigitalNoteLens', () => {
 
   it('drops a live stroke the tablet abandons', async () => {
     const { provider, root } = await presented()
-    provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: 'p1', view: 'live-view' })
-    provider.emit({ type: InkFeed.LIVE, records: [begin(7), ...points(7, 0, 12)] })
+    provider.emit({ change: InkChange.InkLivePage, live: true, pageId: 'p1', view: 'live-view' })
+    provider.emit({ change: InkChange.InkLive, records: [begin(7), ...points(7, 0, 12)] })
     frames.run()
-    provider.emit({ type: InkFeed.LIVE, records: [mark('remove', 7)] })
+    provider.emit({ change: InkChange.InkLive, records: [mark('remove', 7)] })
     expect(layer(root, 'live').children).toHaveLength(0)
   })
 
   it('draws no live records while the page shown is not the live page', async () => {
     const { provider, root, surface } = await presented()
-    provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: 'p1', view: 'live-view' })
+    provider.emit({ change: InkChange.InkLivePage, live: true, pageId: 'p1', view: 'live-view' })
     surface.turn(1)
     await settle()
-    provider.emit({ type: InkFeed.LIVE, records: [begin(7), ...points(7, 0, 12)] })
+    provider.emit({ change: InkChange.InkLive, records: [begin(7), ...points(7, 0, 12)] })
     expect(frames.queued.size).toBe(0)
     expect(layer(root, 'live').children).toHaveLength(0)
   })
@@ -417,8 +418,8 @@ describe('DigitalNoteLens', () => {
     const intents = []
     lens.onEvent((e) => { if (e.type === 'open-container') intents.push(e) })
     expect(openLive(bar)).toBeNull()
-    provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: 'p2', view: 'live-view' })
-    provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p2', seq: 11, stroke: pen('s2') })
+    provider.emit({ change: InkChange.InkLivePage, live: true, pageId: 'p2', view: 'live-view' })
+    provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p2', seq: 11, stroke: pen('s2') })
     await settle()
     expect([surface.shownPage, position(bar), provider.loads, unseenPage(bar, 2)]).toEqual(['p1', '1 / 2', 1, true])
     openLive(bar)?.click()
@@ -426,14 +427,14 @@ describe('DigitalNoteLens', () => {
 
     surface.turn(1)
     await settle()
-    provider.emit({ type: InkFeed.LIVE, records: [begin(7), ...points(7, 0, 4)] })
+    provider.emit({ change: InkChange.InkLive, records: [begin(7), ...points(7, 0, 4)] })
     frames.run()
     expect([surface.shownPage, layer(root, 'live').children.length]).toEqual(['p2', 1])
-    provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: 'p1', view: 'live-view' })
+    provider.emit({ change: InkChange.InkLivePage, live: true, pageId: 'p1', view: 'live-view' })
     await settle()
     expect([surface.shownPage, provider.loads]).toEqual(['p2', 2])
 
-    provider.emit({ type: InkFeed.LIVE_PAGE, live: false, pageId: null, view: null })
+    provider.emit({ change: InkChange.InkLivePage, live: false, pageId: null, view: null })
     expect(openLive(bar)).toBeNull()
     surface.openLive()
     expect(intents).toHaveLength(1)
@@ -442,11 +443,11 @@ describe('DigitalNoteLens', () => {
   it('reloads the shown page when the log restarts, and holds the new seq', async () => {
     const { provider, root } = await presented()
     provider.answers.set('p1', { page: exportPage([pen('n1')]), seq: 2 })
-    provider.emit({ type: InkFeed.LOG_RESTARTED })
+    provider.emit({ change: InkChange.InkLogRestarted })
     await settle()
     expect(provider.calls.filter((c) => c === 'loadPage p1')).toHaveLength(2)
     expect(strokeEls(root, 's1')).toHaveLength(0)
-    provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p1', seq: 3, stroke: pen('n2') })
+    provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p1', seq: 3, stroke: pen('n2') })
     expect(strokeEls(root, 'n2')).toHaveLength(1)
   })
 
@@ -476,7 +477,7 @@ describe('DigitalNoteLens', () => {
     shown.provider.syncing = false
     shown.provider.answers.set('p1', { page: exportPage([pen('n1')]), seq: 3 })
     shown.provider.setAttrs(noteAttrs(['p1']))
-    shown.provider.emit({ type: InkFeed.LOG_RESTARTED })
+    shown.provider.emit({ change: InkChange.InkLogRestarted })
     await settle()
     expect(panel() === null || panel()?.hidden).toBe(true)
     if (mode === NotebookSurface.Mode.PAGE) expect(strokeEls(shown.root, 'n1')).toHaveLength(1)
@@ -486,7 +487,7 @@ describe('DigitalNoteLens', () => {
   it('asks again for a page that could not be loaded when the block changes', async () => {
     const { provider, root } = await presented({ ids: ['p1'] })
     provider.answers.delete('p1')
-    provider.emit({ type: InkFeed.LOG_RESTARTED })
+    provider.emit({ change: InkChange.InkLogRestarted })
     await settle()
     expect(root.querySelector('.ink-page__empty')?.textContent).toMatch(/could not be loaded/)
     provider.answers.set('p1', { page: exportPage([pen('n1')]), seq: 3 })
@@ -528,8 +529,8 @@ describe('DigitalNoteLens', () => {
   ])("keeps the reader's window when the tablet moves its own, by %s", async (_name, records) => {
     const { provider, root } = await whiteboard()
     const before = svgOf(root).getAttribute('viewBox')
-    provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: 'w1', view: 'live-view' })
-    provider.emit({ type: InkFeed.LIVE, records })
+    provider.emit({ change: InkChange.InkLivePage, live: true, pageId: 'w1', view: 'live-view' })
+    provider.emit({ change: InkChange.InkLive, records })
     frames.run()
     expect(svgOf(root).getAttribute('viewBox')).toBe(before)
   })
@@ -585,8 +586,8 @@ describe('DigitalNoteLens', () => {
       }],
   ])('%s moves the window, redrawing only the ruling, and the tablet does not move it back', async (_name, gesture, check) => {
     const { provider, root, bar } = await whiteboard()
-    provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: 'w1', view: 'live-view' })
-    provider.emit({ type: InkFeed.LIVE, records: [view(2, 3)] })
+    provider.emit({ change: InkChange.InkLivePage, live: true, pageId: 'w1', view: 'live-view' })
+    provider.emit({ change: InkChange.InkLive, records: [view(2, 3)] })
     frames.run()
     const before = shownWindow(root)
     const svg = svgOf(root)
@@ -597,7 +598,7 @@ describe('DigitalNoteLens', () => {
     check(before, shownWindow(root), root)
     expect([svgOf(root), [...root.querySelectorAll('[data-stroke]')], layer(root, 'ruling')]).toEqual([svg, nodes, ruling])
     const moved = svgOf(root).getAttribute('viewBox')
-    provider.emit({ type: InkFeed.LIVE, records: [view(-4, -4)] })
+    provider.emit({ change: InkChange.InkLive, records: [view(-4, -4)] })
     frames.run()
     expect(svgOf(root).getAttribute('viewBox')).toBe(moved)
   })
@@ -626,7 +627,7 @@ describe('DigitalNoteLens', () => {
     key(root, 'ArrowDown')
     frames.run()
     expect(edgeMarks(root)).toEqual([])
-    provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'w1', seq: 11, stroke: pen('far', x, y) })
+    provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'w1', seq: 11, stroke: pen('far', x, y) })
     expect(strokeEls(layer(root, 'pen'), 'far')).toHaveLength(1)
     expect(edgeMarks(root)).toEqual([edge])
     surface.fitAll()
@@ -637,10 +638,10 @@ describe('DigitalNoteLens', () => {
   it('marks no edge for a stroke added inside the window, and drops the mark of one removed', async () => {
     const { provider, root } = await whiteboard([pen('a', 0.2, 0.2)])
     key(root, 'ArrowDown')
-    provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'w1', seq: 11, stroke: pen('near', 0.25, 0.22) })
-    provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'w1', seq: 12, stroke: pen('far', 6, 0.3) })
+    provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'w1', seq: 11, stroke: pen('near', 0.25, 0.22) })
+    provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'w1', seq: 12, stroke: pen('far', 6, 0.3) })
     expect(edgeMarks(root)).toEqual(['right'])
-    provider.emit({ type: InkFeed.STROKE_REMOVED, pageId: 'w1', seq: 13, strokeId: 'far' })
+    provider.emit({ change: InkChange.InkStrokeRemoved, pageId: 'w1', seq: 13, strokeId: 'far' })
     expect(edgeMarks(root)).toEqual([])
   })
 
@@ -654,11 +655,11 @@ describe('DigitalNoteLens', () => {
       const { provider, root, bar } = await whiteboard()
       const opened = shownWindow(root)
       expect(fitting(bar)).toBe(true)
-      provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'w1', seq: 11, stroke: pen('far', 7, 4) })
+      provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'w1', seq: 11, stroke: pen('far', 7, 4) })
       frames.run()
       const grown = shownWindow(root)
       expect([inside(grown, 7.01, 4.01), inside(grown, 0.2, 0.2), edgeMarks(root), fitting(bar)]).toEqual([true, true, [], true])
-      provider.emit({ type: InkFeed.STROKE_REMOVED, pageId: 'w1', seq: 12, strokeId: 'far' })
+      provider.emit({ change: InkChange.InkStrokeRemoved, pageId: 'w1', seq: 12, strokeId: 'far' })
       frames.run()
       expectWindow(shownWindow(root), opened)
       expect(fitting(bar)).toBe(true)
@@ -667,7 +668,7 @@ describe('DigitalNoteLens', () => {
     it('leaves the window where it is for a stroke committed inside it', async () => {
       const { provider, root } = await whiteboard()
       const before = svgOf(root).getAttribute('viewBox')
-      provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'w1', seq: 11, stroke: pen('near', 1, 1) })
+      provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'w1', seq: 11, stroke: pen('near', 1, 1) })
       frames.run()
       expect(svgOf(root).getAttribute('viewBox')).toBe(before)
     })
@@ -675,19 +676,19 @@ describe('DigitalNoteLens', () => {
     it('grows the window to keep the pen in view while a live stroke runs out of it, and never moves it for one inside', async () => {
       const { provider, root } = await whiteboard()
       const before = svgOf(root).getAttribute('viewBox')
-      provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: 'w1', view: 'live-view' })
+      provider.emit({ change: InkChange.InkLivePage, live: true, pageId: 'w1', view: 'live-view' })
       /** @param {number} x @param {number} y @param {number} t */
       const at = (x, y, t) => ({ record: 'point', stroke: 7, tool: null, widthClass: 0, x, y, pressure: 0.5, tMillis: t, tiltX: 0, tiltY: 0 })
-      provider.emit({ type: InkFeed.LIVE, records: [begin(7, 'pen', 0, 0), at(1, 1, 0), at(1.5, 1.2, 10)] })
+      provider.emit({ change: InkChange.InkLive, records: [begin(7, 'pen', 0, 0), at(1, 1, 0), at(1.5, 1.2, 10)] })
       frames.run()
       expect(svgOf(root).getAttribute('viewBox')).toBe(before)
       for (const [i, x] of [5, 6, 8].entries()) {
-        provider.emit({ type: InkFeed.LIVE, records: [at(x, 1.5, 20 + i * 10)] })
+        provider.emit({ change: InkChange.InkLive, records: [at(x, 1.5, 20 + i * 10)] })
         frames.run()
         expect(inside(shownWindow(root), x, 1.5)).toBe(true)
       }
-      provider.emit({ type: InkFeed.LIVE, records: [mark('end', 7)] })
-      provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'w1', seq: 11, stroke: { ...pen('s7', 1, 1), points: [{ x: 1, y: 1, pressure: 0.5, tMillis: 0 }, { x: 8, y: 1.5, pressure: 0.5, tMillis: 40 }] } })
+      provider.emit({ change: InkChange.InkLive, records: [mark('end', 7)] })
+      provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'w1', seq: 11, stroke: { ...pen('s7', 1, 1), points: [{ x: 1, y: 1, pressure: 0.5, tMillis: 0 }, { x: 8, y: 1.5, pressure: 0.5, tMillis: 40 }] } })
       frames.run()
       const framed = shownWindow(root)
       expect([inside(framed, 8, 1.5), inside(framed, 0.2, 0.2), layer(root, 'live').children.length]).toEqual([true, true, 0])
@@ -708,13 +709,13 @@ describe('DigitalNoteLens', () => {
       frames.run()
       const taken = svgOf(root).getAttribute('viewBox')
       expect(fitting(bar)).toBe(false)
-      provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'w1', seq: 11, stroke: pen('far', 9, 0.5) })
+      provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'w1', seq: 11, stroke: pen('far', 9, 0.5) })
       frames.run()
       expect([svgOf(root).getAttribute('viewBox'), edgeMarks(root)]).toEqual([taken, ['right']])
       tap(bar, 'tb-zoom-fit')
       frames.run()
       expect([fitting(bar), inside(shownWindow(root), 9.01, 0.51), edgeMarks(root)]).toEqual([true, true, []])
-      provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'w1', seq: 12, stroke: pen('farther', -6, 0.5) })
+      provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'w1', seq: 12, stroke: pen('farther', -6, 0.5) })
       frames.run()
       expect(inside(shownWindow(root), -5.99, 0.51)).toBe(true)
     })
@@ -738,7 +739,7 @@ describe('DigitalNoteLens', () => {
       const after = shownWindow(shown.root)
       expect([fitting(shown.bar), inside(after, 6.01, 3.01)]).toEqual([fits, fits])
       if (!fits) expectWindow(after, before)
-      shown.provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'w1', seq: 13, stroke: pen('later', -4, 0.5) })
+      shown.provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'w1', seq: 13, stroke: pen('later', -4, 0.5) })
       frames.run()
       expect(inside(shownWindow(shown.root), -3.99, 0.51)).toBe(fits)
     })
@@ -802,8 +803,8 @@ describe('DigitalNoteLens', () => {
     const scrollTo = vi.fn()
     surround.scrollTo = /** @type {any} */ (scrollTo)
     svgOf(root).getBoundingClientRect = () => /** @type {DOMRect} */ ({ left: 0, top: 0, width: 1000, height: 1000 / ASPECT, right: 1000, bottom: 1000 / ASPECT })
-    provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: 'p1', view: 'live-view' })
-    provider.emit({ type: InkFeed.LIVE, records: [begin(7), ...points(7, 0, 4)] })
+    provider.emit({ change: InkChange.InkLivePage, live: true, pageId: 'p1', view: 'live-view' })
+    provider.emit({ change: InkChange.InkLive, records: [begin(7), ...points(7, 0, 4)] })
     frames.run()
     expect(layer(root, 'live').children).toHaveLength(1)
     expect(scrollTo).not.toHaveBeenCalled()
@@ -818,7 +819,7 @@ describe('DigitalNoteLens', () => {
     const seen = []
     lens.onEvent((e) => { if (e.type === 'stats') seen.push(e) })
     expect(lens.stats().readout?.map((c) => c.text)).toEqual([readout[0], '1 stroke', 'Note Air 2'])
-    provider.emit({ type: InkFeed.STROKE_ADDED, pageId: opts.ids ? 'w1' : 'p1', seq: 11, stroke: pen('s2') })
+    provider.emit({ change: InkChange.InkStrokeAdded, pageId: opts.ids ? 'w1' : 'p1', seq: 11, stroke: pen('s2') })
     expect(seen.at(-1).readout.map((/** @type {any} */ c) => c.text)).toEqual(readout)
   })
 
@@ -949,7 +950,7 @@ describe('DigitalNoteLens', () => {
       const shown = await presented({ ids: ['p1', 'p2', 'p3'] })
       shown.surface.turn(1)
       shown.surface.setScale(150)
-      shown.provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p3', seq: 11, stroke: pen('s3') })
+      shown.provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p3', seq: 11, stroke: pen('s3') })
       await settle()
       const { surface, bar, provider } = await remount(shown)
       expect([surface.shownPage, surface.scale, [...surface.unseenPages]]).toEqual(['p2', 150, ['p3']])
@@ -1035,8 +1036,8 @@ describe('DigitalNoteLens', () => {
   it('marks each page with unseen ink in the list, and counts them beside it, the count showing each in turn', async () => {
     const { provider, bar, surface } = await presented({ ids: FOURTEEN })
     expect(item(bar, 'tb-page-unseen')).toBeNull()
-    provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p9', seq: 11, stroke: pen('s2') })
-    provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p5', seq: 12, stroke: pen('s3') })
+    provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p9', seq: 11, stroke: pen('s2') })
+    provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p5', seq: 12, stroke: pen('s3') })
     const unseen = () => item(bar, 'tb-page-unseen')
     expect([unseen()?.textContent, optionsOf(bar, 'tb-page-select').filter((t) => t.startsWith('● '))]).toEqual(['2 unseen', ['● Page 5', '● Page 9']])
     unseen()?.click()
@@ -1191,15 +1192,9 @@ describe('DigitalNoteLens', () => {
     const status = (bar) => String(item(bar, 'tb-ink-status')?.textContent ?? '')
 
     it.each([
-      ['the tablet goes live', { outcome: InkOpening.OPENED, reason: '' }, 'Opened on Note Air 2'],
-      ['no tablet connected', { outcome: InkOpening.NO_TABLET, reason: '' }, 'No tablet connected'],
-      ['another tablet connected', { outcome: InkOpening.OTHER_TABLET, reason: '' }, 'Connected to another tablet'],
-      ['SieveInk not in front', { outcome: InkOpening.REFUSED, reason: InkRefusal.NOT_FOREGROUND }, 'SieveInk is not open on the tablet'],
-      ['the note not shared', { outcome: InkOpening.REFUSED, reason: InkRefusal.NOT_OFFERED }, 'This note is not shared with this Sieve'],
-      ['refused for another reason', { outcome: InkOpening.REFUSED, reason: 'busy' }, 'The tablet refused (busy)'],
-      ['no answer', { outcome: InkOpening.NO_ANSWER, reason: '' }, 'The tablet did not answer'],
+      ['what came of it, in the host\'s words', { outcome: OpenOutcome.OpenRefused, reason: 'busy', message: 'The tablet refused: busy' }, 'The tablet refused: busy'],
       ['nothing could be asked', new Error('no note'), 'Could not ask the tablet'],
-    ])('words %s in the toolbar, briefly', async (_, opening, words) => {
+    ])('says %s in the toolbar, briefly', async (_, opening, words) => {
       const { provider, bar } = await presented()
       provider.opening = opening
       vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -1220,7 +1215,7 @@ describe('DigitalNoteLens', () => {
       action(bar).click()
       const again = lens.openOnTablet()
       expect([action(bar).disabled, provider.calls.filter((c) => c.startsWith('openOnTablet')).length]).toEqual([true, 1])
-      answer({ outcome: InkOpening.OPENED, reason: '' })
+      answer({ outcome: OpenOutcome.OpenOpened, reason: '', message: 'Opened on Note Air 2' })
       await again
       expect([action(bar).disabled, status(bar)]).toEqual([false, 'Opened on Note Air 2'])
     })
@@ -1272,7 +1267,7 @@ describe('DigitalNoteLens', () => {
     it.each([
       ['the page', {}, null, null,
         ['Open on device', 'Copy page', 'Transcribe this page', 'Refresh name and summary', '—', 'Transcript']],
-      ['the page, while it is written on the tablet', {}, null, { type: InkFeed.LIVE_PAGE, live: true, pageId: 'p1', view: 'live-view' },
+      ['the page, while it is written on the tablet', {}, null, { change: InkChange.InkLivePage, live: true, pageId: 'p1', view: 'live-view' },
         ['Open on device', 'Copy page', 'Transcribe this page', 'Go to Live', 'Refresh name and summary', '—', 'Transcript']],
       ['the page of a note not from a tablet', { attrs: NOT_FROM_A_TABLET }, null, null,
         ['Copy page', 'Transcribe this page', 'Refresh name and summary', '—', 'Transcript']],
@@ -1314,7 +1309,7 @@ describe('DigitalNoteLens', () => {
       expect(menuOf({ items: items() })).toEqual(['[Open on device]', 'Copy page', 'Transcribe this page', '[Refresh name and summary]', '—', 'Transcript'])
       expect([item(bar, 'tb-open-on-tablet')?.disabled, item(bar, 'tb-copy-page')?.disabled]).toEqual([true, false])
       expect(provider.calls.filter((c) => c.startsWith('openOnTablet') || c === 'refreshDescription')).toEqual(['openOnTablet p1', 'refreshDescription'])
-      answer({ outcome: InkOpening.OPENED, reason: '' })
+      answer({ outcome: OpenOutcome.OpenOpened, reason: '', message: 'Opened on Note Air 2' })
       await settle()
       expect(menuOf({ items: items() })[0]).toBe('Open on device')
       const copied = copiedImages()
@@ -1427,7 +1422,7 @@ describe('DigitalNoteLens', () => {
 
     it('keeps what came of an action in the toolbar across a mode switch', async () => {
       const { provider, root, bar } = await presented()
-      provider.opening = { outcome: InkOpening.NO_TABLET, reason: '' }
+      provider.opening = { outcome: OpenOutcome.OpenNoTablet, reason: '', message: 'No tablet connected' }
       tap(bar, 'tb-open-on-tablet')
       await settle()
       key(root, 'Enter', { ctrlKey: true })
@@ -1449,8 +1444,8 @@ describe('DigitalNoteLens', () => {
     it('copies the page drawn as a self-contained SVG, the whole sheet 1404 across, pencil tone and all, without the pen', async () => {
       const { provider, root, bar } = await presented({ strokes: [pen('s1'), pencil('t1')] })
       const copied = copiedImages()
-      provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: 'p1', view: 'live-view' })
-      provider.emit({ type: InkFeed.LIVE, records: [begin(7), ...points(7, 0, 12)] })
+      provider.emit({ change: InkChange.InkLivePage, live: true, pageId: 'p1', view: 'live-view' })
+      provider.emit({ change: InkChange.InkLive, records: [begin(7), ...points(7, 0, 12)] })
       frames.run()
       expect(layer(root, 'live').children.length).toBe(1)
       tap(bar, 'tb-copy-page')
@@ -1548,8 +1543,8 @@ describe('DigitalNoteLens', () => {
   it('destroy stops hearing the feed and the block, and cancels its frame and timers', async () => {
     const { provider, lens, root } = await presented()
     vi.useFakeTimers()
-    provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: 'p1', view: 'live-view' })
-    provider.emit({ type: InkFeed.LIVE, records: [begin(7), ...points(7, 0, 12), mark('end', 7)] })
+    provider.emit({ change: InkChange.InkLivePage, live: true, pageId: 'p1', view: 'live-view' })
+    provider.emit({ change: InkChange.InkLive, records: [begin(7), ...points(7, 0, 12), mark('end', 7)] })
     expect(frames.queued.size).toBe(1)
     lens.destroy()
     expect([provider.feedListeners.size, provider.modelListeners.size, frames.queued.size, vi.getTimerCount()]).toEqual([0, 0, 0, 0])
@@ -1653,11 +1648,11 @@ describe('DigitalNoteLens', () => {
 
     it('says a page changed since it was transcribed when the host says so; ink elsewhere marks its page', async () => {
       const { provider, root, bar } = await transcript_({ transcribed: { p1: transcribed() } })
-      provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p1', seq: 11, stroke: pen('s2') })
+      provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p1', seq: 11, stroke: pen('s2') })
       provider.setPage('p1', { status: 'PENDING' })
       expect([notice(root), button(root, 'transcribe'), drawn(root)]).toEqual([InkPageRenderer.Words.STALE, 'Transcribe again', ['prose', 'diagram']])
       expect(unseenPage(bar, 1)).toBe(false)
-      provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p2', seq: 13, stroke: pen('s4') })
+      provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p2', seq: 13, stroke: pen('s4') })
       expect(unseenPage(bar, 2)).toBe(true)
     })
 
@@ -1848,7 +1843,7 @@ describe('DigitalNoteLens', () => {
     it('keeps its mode, page and marks across a tab switch, and hands them back to the page', async () => {
       const shown = await transcript_()
       shown.surface.turn(1)
-      shown.provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p1', seq: 11, stroke: pen('s9') })
+      shown.provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p1', seq: 11, stroke: pen('s9') })
       await settle()
       const viewState = shown.lens.viewState
       shown.lens.destroy()
@@ -1888,7 +1883,7 @@ describe('DigitalNoteLens', () => {
       const shown = await presented()
       key(shown.root, 'Enter', { ctrlKey: true })
       await settle()
-      shown.provider.emit({ type: InkFeed.STROKE_ADDED, pageId: 'p1', seq: 11, stroke: pen('s2', 0.5, 0.5) })
+      shown.provider.emit({ change: InkChange.InkStrokeAdded, pageId: 'p1', seq: 11, stroke: pen('s2', 0.5, 0.5) })
       key(shown.root, 'Enter', { ctrlKey: true })
       await settle()
       expect([strokeEls(shown.root, 's2').length, shown.provider.loads]).toEqual([1, 1])
@@ -1901,14 +1896,14 @@ describe('DigitalNoteLens', () => {
       board_.zoomBy(2)
       frames.run()
       const box = svgOf(root).getAttribute('viewBox')
-      provider.emit({ type: InkFeed.LIVE_PAGE, live: true, pageId: 'w1', view: null })
-      provider.emit({ type: InkFeed.LIVE, records: [begin(1, 'pen', 0.5, 0.5), ...points(1, 0, 6)] })
+      provider.emit({ change: InkChange.InkLivePage, live: true, pageId: 'w1', view: null })
+      provider.emit({ change: InkChange.InkLive, records: [begin(1, 'pen', 0.5, 0.5), ...points(1, 0, 6)] })
       frames.run()
       const live = layer(root, 'live').innerHTML
       expect(live).not.toBe('')
       await lens.toggleMode()
       await settle()
-      provider.emit({ type: InkFeed.LIVE, records: points(1, 6, 4) })
+      provider.emit({ change: InkChange.InkLive, records: points(1, 6, 4) })
       frames.run()
       await lens.toggleMode()
       await settle()

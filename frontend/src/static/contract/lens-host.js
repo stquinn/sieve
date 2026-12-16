@@ -15,7 +15,7 @@
  * A file the person picked, read as the one content view a paste matches on:
  * `content` is its bytes as a data URI, `mimeType` its media type, and
  * `context.filename` its name. A lens pastes it as it was answered.
- * @typedef {import('./container-provider.js').ContentEntry} PickedFile
+ * @typedef {import('../generated/bindings/sieve/sieve/block/models.js').ContentEntry} PickedFile
  */
 
 /**

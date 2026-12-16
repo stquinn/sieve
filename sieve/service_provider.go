@@ -327,7 +327,7 @@ func (w *Wiring) NewServiceProvider(lib services.Library) (*ServiceProvider, err
 	})
 	s.RegisterNodeSources()
 	// A Live view's uuid is minted per run, so a tab of one saved by an earlier run names nothing.
-	if _, err := s.State.CloseTabs(func(t domain.Tab) bool { return t.ContainerKind() == notebook.KindLive }); err != nil {
+	if _, err := s.State.CloseTabs(func(t domain.Tab) bool { return t.ContainerKind() == domain.KindLive }); err != nil {
 		logger.Error("sieve: could not close an earlier run's Live tabs", "err", err)
 	}
 	s.ApplyRetention(settings.MaxHistoryVersions)

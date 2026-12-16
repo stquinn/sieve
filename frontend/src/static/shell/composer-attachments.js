@@ -44,7 +44,7 @@ import { Ident } from '../ident/ident.js'
  * A candidate as the picker offers it. `kind`/`detail` are display-only — they
  * exist to tell two same-titled offers apart while choosing — and are NEVER
  * persisted: only `{uri, title}` leaves the composer.
- * @typedef {import('./mention-service.js').MentionCandidate} MentionCandidate
+ * @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').Candidate} MentionCandidate
  */
 
 /**

@@ -40,7 +40,7 @@ import { registerBlockRenderer } from './block-kinds.js'
  *  what labels it. Nothing is resolved to build the prompt — the model is given
  *  the address and dereferences it itself (MCP `get_by_uri`) if it needs the
  *  contents.
- * @typedef {{ uri: string, title?: string }} AiBlockAttachment */
+ * @typedef {import('../generated/bindings/sieve/sieve/domain/models.js').Attachment} AiBlockAttachment */
 
 /** `question` and `answer` are both ordered lists of the blocks that side of the
  *  exchange is composed of. Either may arrive as a plain string — what a

@@ -39,7 +39,7 @@ import { Refusal } from '../generated/bindings/sieve/sieve/domain/models.js'
  * Where a created block lands: the id of the block it follows, or the front of
  * the container. Go resolves it against the authoritative tree, so a position is
  * never computed here. An empty anchor appends.
- * @typedef {{afterBlockId?: string, atFront?: boolean}} BlockAnchor
+ * @typedef {import('../generated/bindings/sieve/sieve/block/models.js').Anchor} BlockAnchor
  */
 
 /**

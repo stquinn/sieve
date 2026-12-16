@@ -14,11 +14,6 @@ import { SieveIcons } from '../base/icons.js'
  */
 
 /**
- * The kind of the Live view's tab, which no generated enum carries.
- */
-const INK_LIVE = 'ink-live'
-
-/**
  * The strip of `host` (`#htmx-tabbar` in the app): one tab per session tab, in
  * order, `#tabs-area` holding them, then the overflow button, the new-tab
  * button and the spacer. A tab is the element `[data-tab-id="{id}"]`; it
@@ -143,7 +138,7 @@ export class TabStrip {
       return '<span class="w-1.5 h-1.5 rounded-full shrink-0 bg-tn-red' + (active ? '' : ' opacity-40') + '"></span>'
     }
     if (tab.kind === ContainerKind.NotebookKind) return '<span class="flex opacity-40 shrink-0">' + SieveIcons.inkNote + '</span>'
-    if (tab.kind === INK_LIVE) return '<span class="flex shrink-0" style="color:var(--theme-accentRed);">' + SieveIcons.inkLive + '</span>'
+    if (tab.kind === ContainerKind.KindLive) return '<span class="flex shrink-0" style="color:var(--theme-accentRed);">' + SieveIcons.inkLive + '</span>'
     if (tab.kind === ContainerKind.ChatKind) {
       return '<span class="font-mono font-bold text-[10.5px] leading-none tracking-[0.08em] text-tn-teal shrink-0" data-tab-tag="chat">CHAT</span>'
     }
@@ -171,7 +166,7 @@ export class TabStrip {
       case ContainerKind.KindBuffer: return 'note'
       case ContainerKind.TabKindPrompt: return 'prompt'
       case ContainerKind.NotebookKind: return 'notebook'
-      case INK_LIVE: return 'inkLive'
+      case ContainerKind.KindLive: return 'inkLive'
       case ContainerKind.ChatKind: return 'chat'
       default: return 'tab'
     }

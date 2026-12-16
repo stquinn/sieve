@@ -26,6 +26,7 @@ export {
     SieveBlock,
     Tab,
     TextEdit,
+    TextGrain,
     TextMark,
     UserIntent
 } from "./models.js";

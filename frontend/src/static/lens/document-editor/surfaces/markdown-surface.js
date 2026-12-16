@@ -11,7 +11,7 @@
 // verbatim buffer and is correctly ignored.
 
 import { AbstractSurface, SurfaceEvent } from '../../abstract-surface.js'
-import { EditorMode } from '../editor-mode.js'
+import { EditorMode } from '../../../generated/bindings/sieve/sieve/domain/models.js'
 import { SlideMarker } from './slide-marker.js'
 import {
   DEFAULT_POLICY, textInputEdit, applyTextEdit, handleSubstitutionGuard,
@@ -85,8 +85,8 @@ export class MarkdownSurface extends AbstractSurface {
     this.#host = host
   }
 
-  /** @returns {import('../editor-mode.js').EditorModeValue} */
-  get mode() { return EditorMode.MARKDOWN }
+  /** @returns {import('../../../generated/bindings/sieve/sieve/domain/models.js').EditorMode} */
+  get mode() { return EditorMode.ModeMarkdown }
 
   /** @returns {string} the latest raw markdown body */
   get body() { return this.#body }

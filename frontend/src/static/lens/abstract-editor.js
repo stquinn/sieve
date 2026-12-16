@@ -14,6 +14,7 @@ import { SelectionModel } from './document-editor/selection-model.js'
 import { AddressStatus } from '../renderers/address-status.js'
 import { ButtonGroup, ToolbarButton, ToolbarPlace, ToolbarSeparator } from '../renderers/toolbar-button.js'
 import { SurfaceEvent } from './abstract-surface.js'
+import { PasteOutcome } from '../generated/bindings/sieve/sieve/block/models.js'
 
 /**
  * @typedef {import('./abstract-surface.js').AbstractSurface} AbstractSurface
@@ -772,9 +773,9 @@ export class AbstractEditor extends Lens {
   /** Pastes a clipboard's text views through the mounted surface's paste path, so
    *  it produces the same document a Mod+V of a clipboard holding only them would.
    *  @param {string} text its text/plain view @param {string} [html] its text/html view
-   *  @returns {Promise<'block'|'content'|'none'>} */
+   *  @returns {Promise<PasteOutcome>} */
   pasteText(text, html) {
-    return this.#surface ? this.#surface.pasteText(text, html) : Promise.resolve('none')
+    return this.#surface ? this.#surface.pasteText(text, html) : Promise.resolve(PasteOutcome.OutcomeNothing)
   }
 
   /** Pastes text literally at the caret of the mounted surface: no smart paste, no
@@ -786,9 +787,9 @@ export class AbstractEditor extends Lens {
   /** Places clipboard-shaped entries at the caret through the mounted surface's
    *  paste path, as a `place` paste.
    *  @param {import('../contract/container-provider.js').ContentEntry[]} entries
-   *  @returns {Promise<'block'|'content'|'none'>} */
+   *  @returns {Promise<PasteOutcome>} */
   pasteEntries(entries) {
-    return this.#surface ? this.#surface.pasteEntries(entries) : Promise.resolve('none')
+    return this.#surface ? this.#surface.pasteEntries(entries) : Promise.resolve(PasteOutcome.OutcomeNothing)
   }
 
   /** Places the files the desktop app holds from a file drop, at the point the

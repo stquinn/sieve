@@ -13,10 +13,10 @@
  */
 
 /**
- * @typedef {object} ContentEntry
- * @property {string} mimeType
- * @property {string} content
- * @property {Record<string, any>} [context]   where the entry came from as opposed to what it is (a picked file's name, the parent a transform ran inside); absent for a plain clipboard string
+ * One content view of a paste, a drop or a picked file: `context` is where the
+ * entry came from as opposed to what it is (a picked file's name, the parent a
+ * transform ran inside), absent for a plain clipboard string.
+ * @typedef {import('../generated/bindings/sieve/sieve/block/models.js').ContentEntry} ContentEntry
  */
 
 /**
@@ -45,21 +45,21 @@
 /**
  * Outcome of one paste round trip. A declined paste surfaces no error.
  *
- * - `block`   — a block was created server-side; nothing further to do here.
- * - `content` — Go composed a fragment for the caret; insert `content`.
- * - `none`    — not a Sieve concern; the caller replays the clipboard natively.
+ * - `OutcomeBlock`   — a block was created server-side; nothing further to do here.
+ * - `OutcomeContent` — Go composed a fragment for the caret; insert `content`.
+ * - `OutcomeNothing` — not a Sieve concern; the caller replays the clipboard natively.
  *
  * @typedef {object} PasteDecision
- * @property {'block'|'content'|'none'} outcome
- * @property {string} [content]   present only when outcome === 'content'
+ * @property {PasteOutcome} outcome
+ * @property {string} [content]   present only when the outcome is `OutcomeContent`
  */
+
+/** @typedef {import('../generated/bindings/sieve/sieve/block/models.js').PasteOutcome} PasteOutcome */
 
 /**
  * One kind Go can extract/transform a source block's content into, and the
  * operations it supports for that kind.
- * @typedef {object} ExtractionOffer
- * @property {string} kind
- * @property {string[]} actions
+ * @typedef {import('../generated/bindings/sieve/sieve/block/models.js').SupportedActions} ExtractionOffer
  */
 
 /**
@@ -70,7 +70,7 @@
  * @typedef {object} ContainerProvider
  * @property {() => string} getUuid
  * @property {() => string} getKind                    the container's kind as a DATA word, the noun the server states ('note', 'chat', 'digital-note', or for a node served as its one block that block's kind, …); affordances read it, nothing subclasses on it
- * @property {() => Readonly<Record<string, boolean>>} getAbilities  what can be done with the container's text, by the generated `Ability` words; an absent word is false, and it does not change while the container is open
+ * @property {() => Readonly<{[word in import('../generated/bindings/sieve/sieve/domain/models.js').AbilityWord]?: boolean}>} getAbilities  what can be done with the container's text, by ability word; an absent word is false, and it does not change while the container is open
  * @property {() => boolean} canTranscribe  whether its abilities say `transcribe`: the container can transcribe the pages it holds
  * @property {() => string} getName                    what the container is called; '' when it has no name. A new name arrives as an `onChanged` naming no block
  * @property {() => Readonly<Record<string, string>>|null} getMeta  the container's .meta, what it is apart from its blocks (for a notebook, its facts), each value a string; null when none was loaded. A change arrives, with the name, as an `onChanged` naming no block

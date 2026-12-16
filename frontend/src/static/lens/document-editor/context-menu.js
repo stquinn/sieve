@@ -11,7 +11,7 @@ import { TableGrid } from './surfaces/table-grid.js'
 import { ProseLink } from './surfaces/prose-link.js'
 import { WysiwygSurface } from './surfaces/wysiwyg-surface.js'
 import { CodeFormatAction } from './surfaces/code-format-action.js'
-import { SPELL_FEATURE } from './surfaces/spell-decoration.js'
+import { Feature } from '../../generated/bindings/sieve/sieve/domain/models.js'
 import { listRegisteredLanguages } from '../../renderers/highlighting.js'
 import { selectNextScope } from './interaction-policy.js'
 
@@ -334,7 +334,7 @@ export class EditorContextMenu {
    *  text is not asked. @param {any} lens @returns {any} */
   static #spellingMark(lens) {
     if (!lens || typeof lens.getSelectionContext !== 'function' || typeof lens.replaceText !== 'function') return null
-    const marks = (lens.getSelectionContext().textMarks || []).filter((/** @type {any} */ m) => m.feature === SPELL_FEATURE)
+    const marks = (lens.getSelectionContext().textMarks || []).filter((/** @type {any} */ m) => m.feature === Feature.FeatureSpellCheck)
     return marks.find((/** @type {any} */ m) => m.suggestions && m.suggestions.length) || marks[0] || null
   }
 

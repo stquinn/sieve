@@ -24,13 +24,13 @@
 // local no-op, because a draft persists nowhere.
 
 import { ProseMirrorEditor } from '../prosemirror-editor.js'
-import { EditorMode } from '../editor-mode.js'
+import { EditorMode } from '../../../generated/bindings/sieve/sieve/domain/models.js'
 import { WysiwygSurface } from '../surfaces/wysiwyg-surface.js'
 import { LensCapability } from '../../../contract/lens-capabilities.js'
 import { ModKey } from '../../../renderers/mod-key.js'
 
 /** The one surface a draft has. */
-const COMPOSER_MODES = Object.freeze([EditorMode.WYSIWYG])
+const COMPOSER_MODES = Object.freeze([EditorMode.ModeWysiwyg])
 
 /**
  * @typedef {import('../../abstract-editor.js').AbstractEditorOptions & {
@@ -90,11 +90,11 @@ export class ComposerEditor extends ProseMirrorEditor {
 
   /**
    * @protected
-   * @returns {import('../editor-mode.js').EditorModeValue}
+   * @returns {import('../../../generated/bindings/sieve/sieve/domain/models.js').EditorMode}
    */
-  get _defaultMode() { return EditorMode.WYSIWYG }
+  get _defaultMode() { return EditorMode.ModeWysiwyg }
 
-  /** @protected @returns {ReadonlyArray<import('../editor-mode.js').EditorModeValue>} */
+  /** @protected @returns {ReadonlyArray<import('../../../generated/bindings/sieve/sieve/domain/models.js').EditorMode>} */
   get _modes() { return COMPOSER_MODES }
 
   /** @override — no invitation at all. The footer's chords, the Send button and
@@ -117,7 +117,7 @@ export class ComposerEditor extends ProseMirrorEditor {
   /**
    * WYSIWYG ONLY — `mode` is deliberately ignored; a draft has no other surface.
    * @protected
-   * @param {import('../editor-mode.js').EditorModeValue} mode
+   * @param {import('../../../generated/bindings/sieve/sieve/domain/models.js').EditorMode} mode
    * @returns {import('../../abstract-surface.js').AbstractSurface}
    */
   _createSurface(mode) {

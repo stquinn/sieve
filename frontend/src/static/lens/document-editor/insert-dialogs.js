@@ -10,6 +10,8 @@
 //   • Link is an INLINE MARK at the caret, which has no block to create → the
 //     lens's insertLink(url), the Go paste round-trip that fetches the title.
 
+import { EditorMode } from '../../generated/bindings/sieve/sieve/domain/models.js'
+
 // Dialog copy that more than one rung needs.
 const MSG = Object.freeze({
   invalidURL: 'Please enter a valid http:// or https:// URL',
@@ -209,7 +211,7 @@ export class InsertDialogs {
    * @returns {boolean} whether the insert was dispatched
    */
   #insertLink(href) {
-    if (this.#lens.mode === 'markdown') return false
+    if (this.#lens.mode === EditorMode.ModeMarkdown) return false
     this.#lens.insertLink(href)
     return true
   }

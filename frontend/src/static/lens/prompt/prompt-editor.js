@@ -5,7 +5,7 @@
 // is a buffer.
 
 import { AbstractEditor } from '../abstract-editor.js'
-import { EditorMode } from '../document-editor/editor-mode.js'
+import { EditorMode } from '../../generated/bindings/sieve/sieve/domain/models.js'
 import { MarkdownSurface } from '../document-editor/surfaces/markdown-surface.js'
 
 /**
@@ -15,7 +15,7 @@ import { MarkdownSurface } from '../document-editor/surfaces/markdown-surface.js
  */
 
 /** The one surface a prompt has. */
-const PROMPT_MODES = Object.freeze([EditorMode.MARKDOWN])
+const PROMPT_MODES = Object.freeze([EditorMode.ModeMarkdown])
 
 export class PromptEditor extends AbstractEditor {
   /**
@@ -28,17 +28,17 @@ export class PromptEditor extends AbstractEditor {
 
   /**
    * @protected
-   * @returns {import('../document-editor/editor-mode.js').EditorModeValue}
+   * @returns {import('../../generated/bindings/sieve/sieve/domain/models.js').EditorMode}
    */
-  get _defaultMode() { return EditorMode.MARKDOWN }
+  get _defaultMode() { return EditorMode.ModeMarkdown }
 
-  /** @protected @returns {ReadonlyArray<import('../document-editor/editor-mode.js').EditorModeValue>} */
+  /** @protected @returns {ReadonlyArray<import('../../generated/bindings/sieve/sieve/domain/models.js').EditorMode>} */
   get _modes() { return PROMPT_MODES }
 
   /**
    * Markdown ONLY — `mode` is deliberately ignored; a prompt has no other surface.
    * @protected
-   * @param {import('../document-editor/editor-mode.js').EditorModeValue} mode
+   * @param {import('../../generated/bindings/sieve/sieve/domain/models.js').EditorMode} mode
    * @returns {import('../abstract-surface.js').AbstractSurface}
    */
   _createSurface(mode) {

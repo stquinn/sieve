@@ -39,7 +39,8 @@
 
 import { InkRenderer, INK_LAYERS, INK_RULES } from './ink-renderer.js'
 import { PageHeading } from './page-heading.js'
-import { InkFeed, InkNoteSyncing } from '../contract/ink-container-provider.js'
+import { InkChange } from '../generated/bindings/sieve/sieve/notebook/models.js'
+import { InkNoteSyncing } from '../contract/ink-container-provider.js'
 import { rendererStyles } from './renderer-style-registry.js'
 import { ImageClipboard } from './copy-image.js'
 import { SyncingPanel } from './syncing-panel.js'
@@ -978,7 +979,7 @@ export class InkSheet {
     const e = /** @type {any} */ (event)
     if (!this.#layers || e.seq <= this.#seq) return
     this.#seq = e.seq
-    if (e.type === InkFeed.STROKE_REMOVED) {
+    if (e.change === InkChange.InkStrokeRemoved) {
       if (this.#keptUnknown && !this.#strokeIds.has(e.strokeId)) {
         this.#reload()
         return

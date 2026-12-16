@@ -341,7 +341,7 @@ export const ContainerChange = {
  * ContainerKind is a container's noun, as a search hit, a resolved node, a
  * session tab and the wire report it: KindNote, KindBuffer, ChatKind or
  * NotebookKind for a stored container, and the kind of anything else a tab
- * shows (TabKindPrompt, the Live view's). Its string is the value stored and
+ * shows (TabKindPrompt, KindLive). Its string is the value stored and
  * sent wherever a kind is a plain string.
  * @readonly
  * @enum {string}
@@ -377,6 +377,12 @@ export const ContainerKind = {
      * TabKindPrompt is the kind of a tab showing a prompt.
      */
     TabKindPrompt: "prompt",
+
+    /**
+     * KindLive is the kind of the Live view, which mirrors the page a tablet
+     * is writing.
+     */
+    KindLive: "ink-live",
 };
 
 /**
@@ -1135,9 +1141,9 @@ export class TextEdit {
              * malformed request, and resolving one on a guess would write to a run the
              * requester never named.
              * @member
-             * @type {string}
+             * @type {TextGrain}
              */
-            this["grain"] = "";
+            this["grain"] = TextGrain.$zero;
         }
         if (!("start" in $$source)) {
             /**
@@ -1174,6 +1180,27 @@ export class TextEdit {
         return new TextEdit(/** @type {Partial<TextEdit>} */($$parsedSource));
     }
 }
+
+/**
+ * TextGrain names how a quote's occurrence is counted, and so which resolver
+ * answers for an anchor: GrainWord counts among identical WORD RUNS (Locate),
+ * GrainLiteral among non-overlapping left-to-right LITERAL matches
+ * (LocateLiteral). The two genuinely disagree — "the" in "the other there" is
+ * one word-grain occurrence and three literal-grain ones — so a grain is
+ * declared where an anchor is minted and travels with it. There is no default:
+ * an empty grain is a malformed anchor, not a fallback.
+ * @readonly
+ * @enum {string}
+ */
+export const TextGrain = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    GrainWord: "word",
+    GrainLiteral: "literal",
+};
 
 /**
  * TextMark is one flagged run inside a segment — a misspelling, and later
@@ -1228,9 +1255,9 @@ export class TextMark {
              * writes through it — must count in the grain it was minted at, and a mark
              * carrying none resolves nowhere.
              * @member
-             * @type {string}
+             * @type {TextGrain}
              */
-            this["grain"] = "";
+            this["grain"] = TextGrain.$zero;
         }
         if (!("start" in $$source)) {
             /**

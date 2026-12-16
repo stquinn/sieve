@@ -102,8 +102,7 @@ vi.mock('../src/static/lens/document-editor/paste-context.js', () => ({
 import { AbstractSurface, SurfaceEvent } from '../src/static/lens/abstract-surface.js'
 import { MarkdownSurface } from '../src/static/lens/document-editor/surfaces/markdown-surface.js'
 import { WysiwygSurface } from '../src/static/lens/document-editor/surfaces/wysiwyg-surface.js'
-import { SPELL_FEATURE } from '../src/static/lens/document-editor/surfaces/spell-decoration.js'
-import { FIND_FEATURE } from '../src/static/contract/container-update-listener.js'
+import { Feature } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
 import { buildBlocksHTML } from '../src/static/lens/document-editor/surfaces/block-render.js'
 import { SieveBlock } from '../src/static/contract/sieve-block.js'
 import { getBlockSelectionRange } from '../src/static/lens/document-editor/block-chrome.js'
@@ -795,8 +794,8 @@ describe('WysiwygSurface mount lifecycle (P2.B, recording bundle)', () => {
     const mark = { locator: 'content', quote: 'teh', occurrence: 0, grain: 'word', class: 'prose', suggestions: [] }
 
     it.each([
-      ['spelling squiggles', SPELL_FEATURE, 1],
-      ['find, drawn from its whole result instead', FIND_FEATURE, 0],
+      ['spelling squiggles', Feature.FeatureSpellCheck, 1],
+      ['find, drawn from its whole result instead', Feature.FeatureFind, 0],
       ['a producer nothing here can draw', 'nonesuch', 0],
     ])('%s → %i dispatch', (_name, feature, dispatches) => {
       const { s, ed } = mountWy()
@@ -816,7 +815,7 @@ describe('WysiwygSurface mount lifecycle (P2.B, recording bundle)', () => {
     it('advertises the spelling marks under the caret, each stamped with its feature', () => {
       const { s, ed } = mountWy()
       ed.state.sieveSpellDecoration = held('b1')
-      expect(s.feedSelection().textMarks).toEqual([Object.assign({ blockId: 'b1', feature: SPELL_FEATURE }, mark)])
+      expect(s.feedSelection().textMarks).toEqual([Object.assign({ blockId: 'b1', feature: Feature.FeatureSpellCheck }, mark)])
     })
 
     it('advertises none where no set is drawing anything under the caret', () => {

@@ -29,9 +29,9 @@
 // first, and a step forward from a mark not on screen shows that mark.
 
 import { AbstractSurface, SurfaceEvent, SurfaceIntent } from '../abstract-surface.js'
-import { InkFeed } from '../../contract/ink-container-provider.js'
+import { InkChange } from '../../generated/bindings/sieve/sieve/notebook/models.js'
 import { SieveBlock } from '../../contract/sieve-block.js'
-import { FIND_FEATURE } from '../../contract/container-update-listener.js'
+import { Feature } from '../../generated/bindings/sieve/sieve/domain/models.js'
 import { DrawnBlocks } from '../../renderers/drawn-blocks.js'
 import { InkPageRenderer } from '../../renderers/ink-page-renderer.js'
 import { InkSheet } from '../../renderers/ink-sheet.js'
@@ -184,7 +184,7 @@ export class NotebookSurface extends AbstractSurface {
   /** @type {import('../../contract/ink-container-provider.js').InkPagePort|null} handed to each page's renderer */ #inkPages
   /** @type {DrawnBlocks} what the page shown drew, by block id */ #drawn = new DrawnBlocks()
   /** @type {MarkDelivery} the find result, delivered to #drawn, and the reader's place in it */
-  #find = new MarkDelivery(this.#drawn, FIND_FEATURE, { bring: (blockId) => this.#bring(blockId) })
+  #find = new MarkDelivery(this.#drawn, Feature.FeatureFind, { bring: (blockId) => this.#bring(blockId) })
 
   /** @type {string} the mode shown, one of Mode */ #mode
   /** @type {boolean} between mount and unmount */ #mounted = false
@@ -291,7 +291,7 @@ export class NotebookSurface extends AbstractSurface {
    * @override @param {string} feature
    * @param {Readonly<import('../../contract/container-update-listener.js').MarkResult>} result */
   setMarkResult(feature, result) {
-    if (feature === FIND_FEATURE) this.#find.setResult(result)
+    if (feature === Feature.FeatureFind) this.#find.setResult(result)
   }
 
   /** @override @returns {{current: number, total: number}} */
@@ -590,21 +590,21 @@ export class NotebookSurface extends AbstractSurface {
    */
   onFeed(event) {
     if (!this.#mounted) return
-    switch (event.type) {
-      case InkFeed.STROKE_ADDED:
-      case InkFeed.STROKE_REMOVED:
-        this.#heard(event.seq, event.type === InkFeed.STROKE_ADDED ? [event.stroke] : [])
+    switch (event.change) {
+      case InkChange.InkStrokeAdded:
+      case InkChange.InkStrokeRemoved:
+        this.#heard(event.seq, event.change === InkChange.InkStrokeAdded ? [event.stroke] : [])
         if (event.pageId !== this.#shown) {
           this.#unseen.add(event.pageId)
           this.#toolbarChanged()
         }
         break
-      case InkFeed.LIVE_PAGE:
+      case InkChange.InkLivePage:
         this.#livePage = event.live ? event.pageId : null
         this.#liveView = event.live && event.view ? event.view : null
         this.#toolbarChanged()
         break
-      case InkFeed.LOG_RESTARTED:
+      case InkChange.InkLogRestarted:
         this.#unseen.clear()
         this.#heardSeq = 0
         if (this.#shown !== null) break

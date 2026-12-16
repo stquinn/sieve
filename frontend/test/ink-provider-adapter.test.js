@@ -9,7 +9,8 @@ import { documentRig, goError } from './helpers/service-rig.js'
 import { ContainerModel } from '../src/static/container/container-model.js'
 import { InkProviderAdapter } from '../src/static/container/ink-provider-adapter.js'
 import { ProviderAdapter } from '../src/static/container/provider-adapter.js'
-import { InkFeed, InkNoteSyncing, InkOpening } from '../src/static/contract/ink-container-provider.js'
+import { InkNoteSyncing } from '../src/static/contract/ink-container-provider.js'
+import { OpenOutcome } from '../src/static/generated/bindings/sieve/sieve/ink/models.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
 import { InkChange } from '../src/static/generated/bindings/sieve/sieve/notebook/models.js'
 import { Refusal } from '../src/static/generated/bindings/sieve/sieve/domain/models.js'
@@ -33,11 +34,6 @@ const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(
 
 describe('InkProviderAdapter', () => {
   afterEach(() => vi.restoreAllMocks())
-
-  it('switches on the feed\'s words, which are Go\'s notebook.InkChange, every one and no other', () => {
-    const { $zero, ...changes } = InkChange
-    expect(Object.values(InkFeed).sort()).toEqual(Object.values(changes).sort())
-  })
 
   it('demands a DocumentService and the bound services, and reads its pages and its .meta as any provider does', () => {
     const model = new ContainerModel(UUID, 'digital-note')
@@ -86,10 +82,10 @@ describe('InkProviderAdapter', () => {
     provider.subscribeFeed({ onFeed: (e) => heard.push(e) })
     notebooks.InkPage.mockResolvedValueOnce({
       pageId: 'p1', seq: 4, key: 'k4', page: { strokes: [] },
-      after: [{ uuid: UUID, change: InkFeed.STROKE_ADDED, pageId: 'p1', seq: 5, stroke: STROKE }],
+      after: [{ uuid: UUID, change: InkChange.InkStrokeAdded, pageId: 'p1', seq: 5, stroke: STROKE }],
     })
     await provider.loadPage('p1').then(() => {
-      expect(heard).toEqual([{ type: InkFeed.STROKE_ADDED, pageId: 'p1', seq: 5, stroke: STROKE }])
+      expect(heard).toEqual([{ uuid: UUID, change: InkChange.InkStrokeAdded, pageId: 'p1', seq: 5, stroke: STROKE }])
     })
   })
 
@@ -135,10 +131,10 @@ describe('InkProviderAdapter', () => {
 
   it('openOnTablet asks for the page shown, resolves what came of asking the tablet, frozen, and rejects what asked nothing', async () => {
     const { provider, notebooks } = rig()
-    notebooks.OpenOnTablet.mockResolvedValueOnce({ outcome: InkOpening.OPENED, reason: '', message: '' })
+    notebooks.OpenOnTablet.mockResolvedValueOnce({ outcome: OpenOutcome.OpenOpened, reason: '', message: 'Opened on Note Air 2' })
     const result = await provider.openOnTablet('p2')
     expect(notebooks.OpenOnTablet).toHaveBeenCalledWith(UUID, 'p2')
-    expect(result).toEqual({ outcome: InkOpening.OPENED, reason: '' })
+    expect(result).toEqual({ outcome: OpenOutcome.OpenOpened, reason: '', message: 'Opened on Note Air 2' })
     expect(Object.isFrozen(result)).toBe(true)
     notebooks.OpenOnTablet.mockRejectedValueOnce(goError('no note'))
     await expect(provider.openOnTablet('p1')).rejects.toThrow('no note')
@@ -167,30 +163,27 @@ describe('InkProviderAdapter', () => {
     expect(workspace.NewDocumentFromTranscript).toHaveBeenCalledWith(UUID, 'p1')
   })
 
-  it('turns each ink event of its notebook into its feed event, in order, and nothing else into one', () => {
+  it('delivers each ink event of its notebook to its feed as it came, in order, and none of another notebook', () => {
     const { provider, events } = rig()
     /** @type {any[]} */ const heard = []
     provider.subscribeFeed({ onFeed: (e) => heard.push(e) })
-    events.emit('notebook:ink', { uuid: UUID, change: InkFeed.LIVE_PAGE, live: true, pageId: 'p1', view: 'v1' })
     const records = [
       { record: 'begin', stroke: 3, tool: 'pencil', widthClass: 2, x: -0.5, y: 1.25, pressure: 0, tMillis: 0, tiltX: 0, tiltY: 0 },
       { record: 'point', stroke: 3, x: -0.25, y: 1.5, pressure: 0.5, tMillis: 16, tiltX: 10, tiltY: -10 },
     ]
-    events.emit('notebook:ink', { uuid: UUID, change: InkFeed.LIVE, records })
-    events.emit('notebook:ink', { uuid: UUID, change: 'invented' })
-    events.emit('notebook:ink', { uuid: 'other-note', change: InkFeed.LOG_RESTARTED })
-    events.emit('notebook:ink', { uuid: UUID, change: InkFeed.STROKE_ADDED, pageId: 'p1', seq: 5, stroke: STROKE })
-    events.emit('notebook:ink', { uuid: UUID, change: InkFeed.STROKE_REMOVED, pageId: 'p1', seq: 6, strokeId: 's1' })
-    events.emit('notebook:ink', { uuid: UUID, change: InkFeed.LOG_RESTARTED })
-    events.emit('notebook:ink', { uuid: UUID, change: InkFeed.LIVE_PAGE, live: false })
-    expect(heard).toEqual([
-      { type: InkFeed.LIVE_PAGE, live: true, pageId: 'p1', view: 'v1' },
-      { type: InkFeed.LIVE, records },
-      { type: InkFeed.STROKE_ADDED, pageId: 'p1', seq: 5, stroke: STROKE },
-      { type: InkFeed.STROKE_REMOVED, pageId: 'p1', seq: 6, strokeId: 's1' },
-      { type: InkFeed.LOG_RESTARTED },
-      { type: InkFeed.LIVE_PAGE, live: false, pageId: null, view: null },
-    ])
+    const ours = [
+      { uuid: UUID, change: InkChange.InkLivePage, live: true, pageId: 'p1', view: 'v1' },
+      { uuid: UUID, change: InkChange.InkLive, records },
+      { uuid: UUID, change: InkChange.InkStrokeAdded, pageId: 'p1', seq: 5, stroke: STROKE },
+      { uuid: UUID, change: InkChange.InkStrokeRemoved, pageId: 'p1', seq: 6, strokeId: 's1' },
+      { uuid: UUID, change: InkChange.InkLogRestarted },
+      { uuid: UUID, change: InkChange.InkLivePage },
+    ]
+    events.emit('notebook:ink', ours[0])
+    events.emit('notebook:ink', ours[1])
+    events.emit('notebook:ink', { uuid: 'other-note', change: InkChange.InkLogRestarted })
+    for (const ink of ours.slice(2)) events.emit('notebook:ink', ink)
+    expect(heard).toEqual(ours)
     expect(heard.every((e) => Object.isFrozen(e))).toBe(true)
     expect(Object.isFrozen(heard[1].records[1])).toBe(true)
   })
@@ -201,7 +194,7 @@ describe('InkProviderAdapter', () => {
     const listener = { onFeed: (/** @type {any} */ e) => heard.push(e) }
     provider.subscribeFeed(listener)
     provider.unsubscribeFeed(listener)
-    events.emit('notebook:ink', { uuid: UUID, change: InkFeed.STROKE_REMOVED, pageId: 'p1', seq: 6, strokeId: 's1' })
+    events.emit('notebook:ink', { uuid: UUID, change: InkChange.InkStrokeRemoved, pageId: 'p1', seq: 6, strokeId: 's1' })
     expect(heard).toEqual([])
   })
 })

@@ -12,7 +12,7 @@ const SLICE_VIEW = 'sieve/slice'
 
 /**
  * One view of a block, as the backend's paste matchers read it.
- * @typedef {{mimeType: string, content: string, context?: Record<string, any>}} ContentEntry
+ * @typedef {import('../generated/bindings/sieve/sieve/block/models.js').ContentEntry} ContentEntry
  */
 
 /**

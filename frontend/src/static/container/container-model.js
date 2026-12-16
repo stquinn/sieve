@@ -66,21 +66,13 @@ import { ContainerKind } from '../generated/bindings/sieve/sieve/domain/models.j
  * @property {string} [uuid]  empty when Go found nothing, which seeds an empty container
  * @property {string} [name]  what the container is called; absent from an answer that does not say, which leaves the name held
  * @property {Array<{id?: string, kind?: string, attrs?: Record<string, any>}>} [blocks]
- * @property {Record<string, boolean>} [abilities]  what can be done with the container's text, by ability word; absent leaves what is held
+ * @property {{[word in import('../generated/bindings/sieve/sieve/domain/models.js').AbilityWord]?: boolean}} [abilities]  what can be done with the container's text, by ability word; absent leaves what is held
  * @property {Record<string, string>} [meta]  the container's whole .meta, as strings; absent from an answer that does not say, which leaves the .meta held
  */
 
 /**
  * What a container is, whole, as the workspace's `container-updated` tells it.
- *
- * @typedef {object} ContainerUpdate
- * @property {string} uuid  the container
- * @property {string} kind  its own noun: note | buffer | chat | digital-note
- * @property {string} name  what it is called now; '' when it has no name
- * @property {Record<string, string>} [meta]  its whole .meta, as strings; absent from a frame that carries none
- * @property {string} change  what changed about it, a `ContainerChange` word: what a listener filters on, never where its state is read
- * @property {boolean} edited  true while the session holding it open has content no save has written
- * @property {boolean} [created]  true on the write that made the container; absent otherwise
+ * @typedef {import('../generated/bindings/sieve/sieve/editor/models.js').ContainerUpdated} ContainerUpdate
  */
 
 /** @typedef {import('../generated/bindings/sieve/sieve/editor/models.js').Change} BlockChange */
