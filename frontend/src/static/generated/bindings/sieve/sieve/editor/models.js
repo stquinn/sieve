@@ -561,6 +561,143 @@ export class Marks {
 }
 
 /**
+ * PagePanels is which panels of the workspace a session shows.
+ */
+export class PagePanels {
+    /**
+     * Creates a new PagePanels instance.
+     * @param {Partial<PagePanels>} [$$source = {}] - The source object to create the PagePanels.
+     */
+    constructor($$source = {}) {
+        if (!("sidebar" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["sidebar"] = false;
+        }
+        if (!("meta" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["meta"] = false;
+        }
+        if (!("prompts" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["prompts"] = false;
+        }
+        if (!("toolbar" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["toolbar"] = false;
+        }
+        if (!("askPanel" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["askPanel"] = false;
+        }
+        if (!("lineNumbers" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["lineNumbers"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PagePanels instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {PagePanels}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PagePanels(/** @type {Partial<PagePanels>} */($$parsedSource));
+    }
+}
+
+/**
+ * PageSession is the session as the page paints it: its tabs in the order the
+ * strip shows them, the one active, and the panels shown with their sizes. Each
+ * tab that shows a stored container carries that container's kind, name, filed
+ * status and intent as the store holds them when the session is read.
+ */
+export class PageSession {
+    /**
+     * Creates a new PageSession instance.
+     * @param {Partial<PageSession>} [$$source = {}] - The source object to create the PageSession.
+     */
+    constructor($$source = {}) {
+        if (!("tabs" in $$source)) {
+            /**
+             * Tabs is every open tab in order; empty, never nil, when none is.
+             * @member
+             * @type {PageTab[]}
+             */
+            this["tabs"] = [];
+        }
+        if (!("active" in $$source)) {
+            /**
+             * Active is the id of the active tab; "" when there is no tab.
+             * @member
+             * @type {string}
+             */
+            this["active"] = "";
+        }
+        if (!("panels" in $$source)) {
+            /**
+             * Panels is which panels are shown.
+             * @member
+             * @type {PagePanels}
+             */
+            this["panels"] = (new PagePanels());
+        }
+        if (!("sizes" in $$source)) {
+            /**
+             * Sizes is how big the resizable panels are.
+             * @member
+             * @type {domain$0.PanelSizes}
+             */
+            this["sizes"] = (new domain$0.PanelSizes());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PageSession instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {PageSession}
+     */
+    static createFrom($$source = {}) {
+        const $$createField0_0 = $$createType13;
+        const $$createField2_0 = $$createType14;
+        const $$createField3_0 = $$createType15;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("tabs" in $$parsedSource) {
+            $$parsedSource["tabs"] = $$createField0_0($$parsedSource["tabs"]);
+        }
+        if ("panels" in $$parsedSource) {
+            $$parsedSource["panels"] = $$createField2_0($$parsedSource["panels"]);
+        }
+        if ("sizes" in $$parsedSource) {
+            $$parsedSource["sizes"] = $$createField3_0($$parsedSource["sizes"]);
+        }
+        return new PageSession(/** @type {Partial<PageSession>} */($$parsedSource));
+    }
+}
+
+/**
  * PageSettings is what the page reads once, at boot, of the settings and of
  * the commands it may run.
  */
@@ -607,12 +744,109 @@ export class PageSettings {
      * @returns {PageSettings}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType13;
+        const $$createField1_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("commands" in $$parsedSource) {
             $$parsedSource["commands"] = $$createField1_0($$parsedSource["commands"]);
         }
         return new PageSettings(/** @type {Partial<PageSettings>} */($$parsedSource));
+    }
+}
+
+/**
+ * PageTab is one tab of a PageSession.
+ */
+export class PageTab {
+    /**
+     * Creates a new PageTab instance.
+     * @param {Partial<PageTab>} [$$source = {}] - The source object to create the PageTab.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * ID is the tab's id: a container's uuid, or a prompt's id.
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("kind" in $$source)) {
+            /**
+             * Kind is what the tab shows (domain.Tab.ContainerKind).
+             * @member
+             * @type {domain$0.ContainerKind}
+             */
+            this["kind"] = domain$0.ContainerKind.$zero;
+        }
+        if (!("name" in $$source)) {
+            /**
+             * Name is what the tab is called; "" when nothing names it.
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("status" in $$source)) {
+            /**
+             * Status is whether what the tab shows is filed.
+             * @member
+             * @type {domain$0.FilingStatus}
+             */
+            this["status"] = domain$0.FilingStatus.$zero;
+        }
+        if (!("intent" in $$source)) {
+            /**
+             * Intent is what the person declared the document the tab shows is for.
+             * @member
+             * @type {domain$0.UserIntent}
+             */
+            this["intent"] = domain$0.UserIntent.$zero;
+        }
+        if (!("mode" in $$source)) {
+            /**
+             * Mode is the shape the tab was last shown in; "" for a tab never given one.
+             * @member
+             * @type {domain$0.EditorMode}
+             */
+            this["mode"] = domain$0.EditorMode.$zero;
+        }
+        if (!("presenting" in $$source)) {
+            /**
+             * Presenting is whether the tab was left in Presentation Mode.
+             * @member
+             * @type {boolean}
+             */
+            this["presenting"] = false;
+        }
+        if (!("scroll" in $$source)) {
+            /**
+             * Scroll is where the tab was left scrolled to, in its surface's own pixels.
+             * @member
+             * @type {number}
+             */
+            this["scroll"] = 0;
+        }
+        if (!("lastViewed" in $$source)) {
+            /**
+             * LastViewed is when the tab last became the active one, in Unix
+             * milliseconds; 0 when that is not known.
+             * @member
+             * @type {number}
+             */
+            this["lastViewed"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PageTab instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {PageTab}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PageTab(/** @type {Partial<PageTab>} */($$parsedSource));
     }
 }
 
@@ -650,8 +884,8 @@ export class Pasted {
      * @returns {Pasted}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType14;
-        const $$createField1_0 = $$createType15;
+        const $$createField0_0 = $$createType18;
+        const $$createField1_0 = $$createType19;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("result" in $$parsedSource) {
             $$parsedSource["result"] = $$createField0_0($$parsedSource["result"]);
@@ -702,7 +936,7 @@ export class TextReplaced {
      * @returns {TextReplaced}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType15;
+        const $$createField1_0 = $$createType19;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("changes" in $$parsedSource) {
             $$parsedSource["changes"] = $$createField1_0($$parsedSource["changes"]);
@@ -724,14 +958,18 @@ const $$createType8 = $Create.Map($Create.Any, $Create.Any);
 const $$createType9 = domain$0.ContainerTraits.createFrom;
 const $$createType10 = domain$0.BlockMarks.createFrom;
 const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = command$0.Info.createFrom;
+const $$createType12 = PageTab.createFrom;
 const $$createType13 = $Create.Array($$createType12);
-const $$createType14 = block$0.PasteResult.createFrom;
-var $$createType15 = /** @type {(...args: any[]) => any} */(function $$initCreateType15(...args) {
-    if ($$createType15 === $$initCreateType15) {
-        $$createType15 = $$createType17;
-    }
-    return $$createType15(...args);
-});
-const $$createType16 = Change.createFrom;
+const $$createType14 = PagePanels.createFrom;
+const $$createType15 = domain$0.PanelSizes.createFrom;
+const $$createType16 = command$0.Info.createFrom;
 const $$createType17 = $Create.Array($$createType16);
+const $$createType18 = block$0.PasteResult.createFrom;
+var $$createType19 = /** @type {(...args: any[]) => any} */(function $$initCreateType19(...args) {
+    if ($$createType19 === $$initCreateType19) {
+        $$createType19 = $$createType21;
+    }
+    return $$createType19(...args);
+});
+const $$createType20 = Change.createFrom;
+const $$createType21 = $Create.Array($$createType20);

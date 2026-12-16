@@ -12,13 +12,19 @@ import { settle } from './helpers/service-rig.js'
 // pattern). None of them participates in the dial.
 vi.mock('../src/static/shell/tab.js', () => ({
   SieveTab: class {
-    /** @param {string} uuid */ constructor(uuid) { this.uuid = uuid }
+    /** @param {string} uuid */ constructor(uuid) { this.uuid = uuid; this.editor = null; this.mount = null }
+    /** @param {any} mount */ attachMount(mount) { this.mount = mount }
+    detachMount() { this.mount = null }
+    /** @param {any} editor */ attachEditor(editor) { this.editor = editor }
+    detachEditor() { this.editor = null }
     onHeldEdits() {}
     onSelectionUpdate() { return () => {} }
     getSelectionContext() { return null }
   },
 }))
-vi.mock('../src/static/lens/document-editor/note-editor.js', () => ({ NoteEditor: class {} }))
+vi.mock('../src/static/lens/document-editor/note-editor.js', () => ({
+  NoteEditor: class { onEvent() { return () => {} } reveal() {} },
+}))
 vi.mock('../src/static/lens/document-editor/context-menu.js', () => ({ EditorContextMenu: class { register() { return this } } }))
 vi.mock('../src/static/lens/prompt/prompt-editor.js', () => ({ PromptEditor: class {} }))
 vi.mock('../src/static/shell/ask-panel.js', () => ({ AskPanel: class { pinFor() {} } }))
@@ -42,42 +48,46 @@ describe('the page boots', () => {
   const callID = (service, method) => Number(new RegExp('export function ' + method + '\\([^)]*\\) \\{\\s*return \\$Call\\.ByID\\((\\d+)')
     .exec(readFileSync('src/static/generated/bindings/sieve/sieve/bound/' + service + '.js', 'utf8'))?.[1])
   const LISTENING = callID('desktop', 'Listening')
-  const SET_ACTIVE_TAB = callID('editor', 'SetActiveTab')
+  const SESSION = callID('workspace', 'Session')
+  const ACTIVATE = callID('workspace', 'Activate')
 
   /**
-   * Imports the page's entry, shell/main.js, FRESH, with the tab of `active`
-   * made active as the page's restored tab is, before the boot has settled. It
-   * reports whether the tab strip listened for session updates each time the
-   * boot called the bound desktop's Listening, and every Listening and
-   * SetActiveTab call in order.
+   * Imports the page's entry, shell/main.js, FRESH, with Go holding a session
+   * whose active tab is `active`. It reports whether the workspace listened for
+   * session updates each time the boot called the bound desktop's Listening,
+   * and every Listening, Session and Activate call in order.
    * @param {string} [active]
    */
   async function bootTheModule(active) {
-    // The tabbar's refresh subscription is the marker for "the views listen":
-    // it is installed by startTabbar, which must run BEFORE the app is told,
-    // because what the app tells again is published to the views' listeners.
-    let tabbarSubscribed = false
+    // The workspace's session subscription is the marker for "the views listen":
+    // it is installed by bootEditorLifecycle, which must run BEFORE the app is
+    // told, because what the app tells again is published to the views' listeners.
+    let sessionSubscribed = false
     const add = document.addEventListener.bind(document)
     vi.spyOn(document, 'addEventListener').mockImplementation((t, f, o) => {
-      if (t === 'sieve:session-updated') tabbarSubscribed = true
+      if (t === 'sieve:session-updated') sessionSubscribed = true
       return add(t, f, o)
     })
-    // @ts-ignore — the boots reach for htmx and the tab strip; stubs keep the load quiet.
-    window.htmx = { ajax: vi.fn(() => Promise.resolve()), swap: (_t, _h, _s, options) => options.afterSettleCallback() }
-    vi.stubGlobal('fetch', () => Promise.resolve({ ok: true, text: () => Promise.resolve('') }))
+    // @ts-ignore — the boots reach for htmx; a stub keeps the load quiet.
+    window.htmx = { ajax: vi.fn(() => Promise.resolve()) }
+    vi.spyOn(console, 'error').mockImplementation(() => {})
 
     vi.resetModules()
     const runtime = /** @type {any} */ (await import('@wailsio/runtime'))
     /** @type {boolean[]} */ const subscribedAtListening = []
     /** @type {string[]} */ const calls = []
+    const session = (/** @type {string[]} */ ids) => ({
+      tabs: ids.map((id) => ({ id, kind: 'note', name: '', status: '', intent: '', mode: 'wysiwyg', presenting: false, scroll: 0, lastViewed: 0 })),
+      active: ids[0] || '', panels: {}, sizes: {},
+    })
+    const held = session(active ? [active] : [])
     runtime.Call.ByID.mockImplementation((/** @type {number} */ id, /** @type {any[]} */ ...args) => {
-      if (id === LISTENING) { subscribedAtListening.push(tabbarSubscribed); calls.push('Listening') }
-      if (id === SET_ACTIVE_TAB) calls.push('SetActiveTab ' + args[0])
+      if (id === LISTENING) { subscribedAtListening.push(sessionSubscribed); calls.push('Listening') }
+      if (id === SESSION) { calls.push('Session'); return Promise.resolve(held) }
+      if (id === ACTIVATE) { calls.push('Activate ' + args[0]); return Promise.resolve(held) }
       return Promise.resolve()
     })
     await import('../src/static/shell/main.js')
-    const workspace = /** @type {any} */ (window).sieveWorkspace
-    if (active) workspace.openTab(active)
     await settle()
     return { subscribedAtListening, calls }
   }
@@ -97,16 +107,13 @@ describe('the page boots', () => {
     expect(subscribedAtListening).toEqual([true])
   })
 
-  // Until the page declares the tab it shows, the app tells it no marks: the
-  // restored tab is declared once the boot has subscribed and told the app it
-  // listens, and every tab made active after.
-  it('declares the active tab once the views listen, and each tab made active after', async () => {
-    expect(SET_ACTIVE_TAB).toBeGreaterThan(0)
+  // Until the page states the tab it shows, the app tells it no marks: once the
+  // boot has subscribed and told the app it listens, it reads the session and
+  // states shown the session's active tab, which it mounts.
+  it('reads the session once the views listen, and states its active tab shown', async () => {
+    expect([SESSION, ACTIVATE].every((id) => id > 0)).toBe(true)
     const { calls } = await bootTheModule('restored')
-    expect(calls).toEqual(['Listening', 'SetActiveTab restored'])
-    const workspace = /** @type {any} */ (window).sieveWorkspace
-    workspace.openTab('next')
-    await settle()
-    expect(calls).toEqual(['Listening', 'SetActiveTab restored', 'SetActiveTab next'])
+    expect(calls).toEqual(['Listening', 'Session', 'Activate restored'])
+    expect(/** @type {any} */ (window).sieveWorkspace.activeTab?.uuid).toBe('restored')
   })
 })

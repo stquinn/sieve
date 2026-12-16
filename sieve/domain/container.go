@@ -83,15 +83,25 @@ const (
 // IsDocument reports whether k names a document kind.
 func (k ContainerKind) IsDocument() bool { return k == KindNote || k == KindBuffer }
 
+// FilingStatus is whether a container is shown as filed in the Library.
+type FilingStatus string
+
+const (
+	// StatusFiled is a note, which lives in the Library.
+	StatusFiled FilingStatus = "filed"
+	// StatusUnfiled is anything else.
+	StatusUnfiled FilingStatus = "unfiled"
+)
+
 // FiledStatus maps the kind to the tab/meta presentation status: a Note lives in
 // the Library (filed), everything else is an unfiled working copy. This is the
 // single owner of the filed/unfiled mapping — tab and note handlers derive their
 // display status from it rather than each re-deriving the string inline.
-func (k ContainerKind) FiledStatus() string {
+func (k ContainerKind) FiledStatus() FilingStatus {
 	if k == KindNote {
-		return "filed"
+		return StatusFiled
 	}
-	return "unfiled"
+	return StatusUnfiled
 }
 
 // Container is what every container answers, whatever it holds and however it is

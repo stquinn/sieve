@@ -19,10 +19,12 @@ import (
 // tabs and panels, containers by uuid or by kind, the slash commands, the @
 // picker, the spelling words and the features switched for the whole app.
 type PageWorkspace interface {
+	// Session is the session as it stands, as the page paints it.
+	Session() PageSession
 	// OpenTab opens a session tab of id and makes it the session's active one, or
-	// makes the tab already open of id the session's active one, and answers that
-	// tab. It leaves the active container as it is: that is the page's to declare
-	// (EditorService.SetActiveTab) once it shows the tab. id is a prompt's id
+	// makes the tab already open of id the session's active one, and answers the
+	// session. It leaves the active container as it is: that is the page's to
+	// state (Activate) once it shows the tab. id is a prompt's id
 	// (ai.PromptEntry.ID) or a container's uuid, which is resolved through the
 	// node resolver: a document's tab carries its filed status, the intent the
 	// user declared for it and the mode it was last shown in, any other node's its
@@ -31,25 +33,33 @@ type PageWorkspace interface {
 	// The tab is the person's hold: a tab it opens for a container takes the hold
 	// (EditorService.Open), and one already open takes none, a prompt's never. A
 	// container that will not open is refused, opening no tab.
-	OpenTab(id string) (domain.Tab, error)
+	OpenTab(id string) (PageSession, error)
+	// Activate is the page stating that it shows the tab of uuid: that tab
+	// becomes the session's active one, stamped viewed when it was not active
+	// already, and its container the one the editor tells of
+	// (EditorService.Show), even when it already was, so its marks are told
+	// again. It answers the session. A uuid no tab shows is ErrNoTab, changing
+	// nothing and telling the editor nothing.
+	Activate(uuid string) (PageSession, error)
 	// CloseTabs closes every session tab whose id is in ids (domain.Session.CloseTabs)
-	// and answers the session's tab active afterwards; an active container whose
-	// tab closed is active no longer (EditorService.Hide). Each document whose tab
-	// closed is flushed and filed on close (EditorService.CloseDocument), and the
-	// person's hold each closed tab kept is released (EditorService.Close). A
-	// session left with no tab is given a new buffer as its one tab
-	// (FillEmptySession), held as every tab is.
-	CloseTabs(ids []string) (domain.Tab, error)
+	// and answers the session afterwards; an active container whose tab closed is
+	// active no longer (EditorService.Hide). Each document whose tab closed is
+	// flushed and filed on close (EditorService.CloseDocument), and the person's
+	// hold each closed tab kept is released (EditorService.Close). A session left
+	// with no tab is given a new buffer as its one tab (FillEmptySession), held as
+	// every tab is.
+	CloseTabs(ids []string) (PageSession, error)
 	// MoveTab moves the session tab at index from to the insertion position to
-	// (domain.Session.MoveTab). An index that names no tab or position is refused,
-	// changing nothing.
-	MoveTab(from, to int) error
+	// (domain.Session.MoveTab) and answers the session. An index that names no
+	// tab or position is refused, changing nothing.
+	MoveTab(from, to int) (PageSession, error)
 	// SetPresenting records on container uuid's tab whether it was left in
-	// Presentation Mode. A uuid with no tab changes nothing.
-	SetPresenting(uuid string, presenting bool)
+	// Presentation Mode, and answers the session. A uuid with no tab changes
+	// nothing.
+	SetPresenting(uuid string, presenting bool) PageSession
 	// SetScroll records on tab uuid's the scroll position offset, in its surface's
-	// own pixels. A uuid with no tab changes nothing.
-	SetScroll(uuid string, offset int)
+	// own pixels, and answers the session. A uuid with no tab changes nothing.
+	SetScroll(uuid string, offset int) PageSession
 	// Focus records that the person is dwelling on container uuid: as the run's
 	// focused container (EditorService.SetFocusedDocument), and, when it is a
 	// document, as one more focus in its own count
@@ -129,15 +139,16 @@ type PageWorkspace interface {
 	// commands it may run.
 	PageSettings() PageSettings
 	// TogglePanel shows panel when the session hides it and hides it when it
-	// shows it (services.StateService.TogglePanel); a panel that is none of
-	// domain.Panel's changes nothing.
-	TogglePanel(panel domain.Panel) error
-	// Resize gives the panels the sizes given (services.StateService.Resize); a
-	// size of 0 leaves its panel as it is.
-	Resize(sizes domain.PanelSizes) error
+	// shows it (services.StateService.TogglePanel), and answers the session; a
+	// panel that is none of domain.Panel's changes nothing.
+	TogglePanel(panel domain.Panel) (PageSession, error)
+	// Resize gives the panels the sizes given (services.StateService.Resize), and
+	// answers the session; a size of 0 leaves its panel as it is.
+	Resize(sizes domain.PanelSizes) (PageSession, error)
 	// ShowSettingsPanel records tab as the settings panel last shown, which the
-	// settings dialog opens on (services.StateService.ShowSettingsPanel).
-	ShowSettingsPanel(tab string) error
+	// settings dialog opens on (services.StateService.ShowSettingsPanel), and
+	// answers the session.
+	ShowSettingsPanel(tab string) (PageSession, error)
 }
 
 // WorkspaceService is the service side of the workspace: the session (its tabs
@@ -159,6 +170,8 @@ type WorkspaceService interface {
 	// active and held (EditorService.Open), and answers the session; a session that
 	// has a tab is left as it is.
 	FillEmptySession() (domain.Session, error)
+	// PageSessionOf is session as the page paints it (PageSession).
+	PageSessionOf(session domain.Session) PageSession
 }
 
 // PromptList is the prompts a tab can show, as ai.PromptService lists them.
@@ -444,32 +457,36 @@ func (ws *workspaceService) Resolve(uri string) (domain.OpenTarget, error) {
 	return ws.router.Target(uri)
 }
 
-func (ws *workspaceService) TogglePanel(panel domain.Panel) error {
-	state, err := ws.sessionKept()
-	if err != nil {
-		return err
-	}
-	return state.TogglePanel(panel)
+func (ws *workspaceService) TogglePanel(panel domain.Panel) (PageSession, error) {
+	return ws.changePanels(func(state services.StateService) error { return state.TogglePanel(panel) })
 }
 
-func (ws *workspaceService) Resize(sizes domain.PanelSizes) error {
-	state, err := ws.sessionKept()
-	if err != nil {
-		return err
-	}
-	return state.Resize(sizes)
+func (ws *workspaceService) Resize(sizes domain.PanelSizes) (PageSession, error) {
+	return ws.changePanels(func(state services.StateService) error { return state.Resize(sizes) })
 }
 
-func (ws *workspaceService) ShowSettingsPanel(tab string) error {
+func (ws *workspaceService) ShowSettingsPanel(tab string) (PageSession, error) {
+	return ws.changePanels(func(state services.StateService) error { return state.ShowSettingsPanel(tab) })
+}
+
+// changePanels makes change through what keeps the session and answers the
+// session afterwards.
+func (ws *workspaceService) changePanels(change func(services.StateService) error) (PageSession, error) {
 	state, err := ws.sessionKept()
 	if err != nil {
-		return err
+		return PageSession{}, err
 	}
-	return state.ShowSettingsPanel(tab)
+	if err := change(state); err != nil {
+		return PageSession{}, err
+	}
+	return ws.Session(), nil
 }
 
 // errNoSession refuses a change to the session when no session is kept.
 var errNoSession = errors.New("editor: there is no session to keep tabs in")
+
+// ErrNoTab is an id no session tab shows.
+var ErrNoTab = errors.New("no tab shows this")
 
 // sessionKept is what keeps the session; errNoSession when nothing does.
 func (ws *workspaceService) sessionKept() (services.StateService, error) {

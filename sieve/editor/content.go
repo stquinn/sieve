@@ -50,7 +50,7 @@ func (es *editorService) Load(uuid string) (Content, error) {
 	case container != nil && container.Meta().Mode() != "":
 		content.Mode = container.Meta().Mode()
 	case content.Tab.Mode != "":
-		content.Mode = content.Tab.Mode
+		content.Mode = string(content.Tab.Mode)
 	}
 	if shadow, err := h.s.document(); err == nil {
 		content.Body = shadow.ContentForSave()

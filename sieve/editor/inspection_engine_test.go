@@ -889,9 +889,9 @@ func TestInspectionEngine_DocumentFeaturesDieWithTheirChannel(t *testing.T) {
 	}
 }
 
-// Marks go out only for the container the page declares it shows. Until it declares one, as
-// after Start, a check and an edit send nothing; a declaration sends the container's marks, and
-// declaring it again, as a reloaded page does, sends them anew.
+// Marks go out only for the container the page states it shows (Show). Until it states one, as
+// after Start, a check and an edit send nothing; stating it sends the container's marks, and
+// stating it again, as a reloaded page does, sends them anew.
 func TestInspectionEngine_MarksGoOutOnlyOnceThePageDeclaresItsTab(t *testing.T) {
 	engine, _, es, uuids := openInspectedDocs(t, newTestRegistry(), testSpell, 0,
 		proseRegion(proseA, "a helllo here"))
@@ -903,8 +903,8 @@ func TestInspectionEngine_MarksGoOutOnlyOnceThePageDeclaresItsTab(t *testing.T) 
 	if ran := clock.fire(); ran != 0 || len(notifier.forDocument(uuids[0])) != 0 {
 		t.Fatalf("with no tab declared, %d drains ran and %+v was sent", ran, notifier.forDocument(uuids[0]))
 	}
-	for i, step := range []string{"declared", "declared again"} {
-		es.SetActiveTab(uuids[0])
+	for i, step := range []string{"stated", "stated again"} {
+		es.Show(uuids[0])
 		if ran := clock.fire(); ran != 1 {
 			t.Fatalf("the tab %s ran %d drains, want 1", step, ran)
 		}

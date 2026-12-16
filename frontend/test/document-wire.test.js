@@ -6,7 +6,7 @@
 // services are fakeServices spies; nothing reaches Go.
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { documentRig, change, content, deferred, goError, settle } from './helpers/service-rig.js'
+import { documentRig, change, content, deferred, goError, settle, pageSession } from './helpers/service-rig.js'
 import { DocumentService } from '../src/static/container/document-service.js'
 import { ContainerModelFeed } from '../src/static/container/container-model-feed.js'
 import { ContractViolation } from '../src/static/contract/sieve-block.js'
@@ -223,7 +223,7 @@ describe('DocumentService — one call at a time per container, its tab\'s close
     await settle()
     expect(rig.services.workspace.CloseTabs).not.toHaveBeenCalled()
     two.reject(goError('boom'))
-    await expect(closed).resolves.toEqual({ id: 'after-close', mode: 'wysiwyg' })
+    await expect(closed).resolves.toEqual(pageSession(['after-close']))
     expect(rig.services.workspace.CloseTabs).toHaveBeenCalledWith(['doc-1', 'doc-2'])
   })
 })

@@ -271,7 +271,13 @@ deletes it, and returns its `sieve://` uri for a `sieve/smart-image` or a `sieve
   session's tabs and panels, making, renaming, deleting and naming a container by kind, commands,
   mentions and addresses, the spelling dictionary, the workspace-wide feature switches and the page's
   settings. `PageWorkspace` is the part of it the page may call; it also answers
-  `domain.ContainerNamer` and `FillEmptySession`. It holds the editor and calls down to it for what is
+  `domain.ContainerNamer` and `FillEmptySession`. The page paints the session it is given:
+  `Session` answers it as a `PageSession` (`page_session.go`: each tab's id, kind, name, filed
+  status, intent, mode, presenting, scroll and last viewed; the active tab; the panels and their
+  sizes), every `PageWorkspace` method that changes the session answers the session after, and
+  `App` sends it whole on `session:updated`. `Activate` is the page stating the tab it shows: it
+  makes the tab active (stamping it viewed when it was not) and has the editor `Show` it, which is
+  what releases that container's block marks to the page. It holds the editor and calls down to it for what is
   open (`Open`, `Close`, `Remove`, `NewDocument`, `UpdateMetadata`); the editor holds no workspace.
 - `Router` + `NotesSource` + `ChatSource` (+ `notebook.Notebooks`, registered by the root) = address → Node. A leaf is answered by `block.ContainerLeaves`, the one lookup of a block id, alias or asset key inside a container. Every node carries its container's `Root`.
 - `ChatNamer`: names and describes chats (`docs/how-the-sidebar-works.md`, "Naming a chat"). It is

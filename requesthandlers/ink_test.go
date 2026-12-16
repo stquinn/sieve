@@ -18,6 +18,7 @@ import (
 	"sieve/sieve/block"
 	"sieve/sieve/block/processors"
 	"sieve/sieve/domain"
+	"sieve/sieve/editor"
 	"sieve/sieve/ink"
 	"sieve/sieve/ink/link"
 	"sieve/sieve/ink/radio"
@@ -206,7 +207,7 @@ func (namingDescriber) DescribeNote(string, []domain.Address) (domain.NoteMetada
 }
 
 // A note is shown by its tablet's title until Sieve names it, and by that name after: in the
-// sidebar's Ink section, in the tab strip, where a tab already open takes the name, in a tab opened
+// sidebar's Ink section, in the session given the page, where a tab already open takes the name, in a tab opened
 // afresh, in the editor, which loads it under its tablet's title, and in what the page is told once
 // the name is given.
 func TestInk_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
@@ -220,10 +221,19 @@ func TestInk_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := chi.NewRouter()
-	(&TabHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&InkHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
 	views := httptest.NewServer(r)
 	defer views.Close()
+	tabName := func() string {
+		t.Helper()
+		for _, tab := range w.sp.Workspace.Session().Tabs {
+			if tab.ID == note {
+				return tab.Name
+			}
+		}
+		t.Fatalf("no tab shows %s", note)
+		return ""
+	}
 	shown := func(path string) string {
 		t.Helper()
 		status, body := do(t, http.MethodGet, views.URL+path, "", "")
@@ -232,9 +242,9 @@ func TestInk_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 		}
 		return body
 	}
-	open := func() domain.Tab { return openTab(t, w.sp, note) }
-	if tab := open(); tab.DisplayName != "Ideas" {
-		t.Errorf("an unnamed note's tab is %q", tab.DisplayName)
+	open := func() editor.PageTab { return openTab(t, w.sp, note) }
+	if tab := open(); tab.Name != "Ideas" {
+		t.Errorf("an unnamed note's tab is %q", tab.Name)
 	}
 	if _, err := w.sp.State.UpdateSession(func(expanded *domain.Session) {
 		expanded.SetFolderOpen(inkTreeID, true)
@@ -245,10 +255,11 @@ func TestInk_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 		t.Errorf("an unnamed note loads as %+v, %v", loaded.Container, err)
 	}
 	heard := hearEvents(w.sp.Editor)
-	for _, path := range []string{"/ui/views/sidebar/ink", "/ui/views/tabs"} {
-		if body := shown(path); !strings.Contains(body, "Ideas") {
-			t.Errorf("%s does not show the tablet's title:\n%s", path, body)
-		}
+	if body := shown("/ui/views/sidebar/ink"); !strings.Contains(body, "Ideas") {
+		t.Errorf("the sidebar does not show the tablet's title:\n%s", body)
+	}
+	if name := tabName(); name != "Ideas" {
+		t.Errorf("the tab is given the page named %q, not the tablet's title", name)
 	}
 
 	if _, err := w.sp.State.UpdateSettings(func(settings *domain.Settings) {
@@ -263,21 +274,22 @@ func TestInk_ANoteIsShownByTheNameSieveGaveIt(t *testing.T) {
 	// The page is told the name when the notebook is written, inside the naming job; the job goes
 	// on to give the name to the note's open tabs, and has done so once it has ended.
 	drainAIJobs(t, engine)
-	for _, path := range []string{"/ui/views/sidebar/ink", "/ui/views/tabs"} {
-		if body := shown(path); !strings.Contains(body, "Kitchen extension planning") || strings.Contains(body, ">Ideas<") {
-			t.Errorf("%s does not show the note's name:\n%s", path, body)
-		}
+	if body := shown("/ui/views/sidebar/ink"); !strings.Contains(body, "Kitchen extension planning") || strings.Contains(body, ">Ideas<") {
+		t.Errorf("the sidebar does not show the note's name:\n%s", body)
 	}
-	if tab := open(); tab.DisplayName != "Kitchen extension planning" {
-		t.Errorf("a named note's tab is %q", tab.DisplayName)
+	if name := tabName(); name != "Kitchen extension planning" {
+		t.Errorf("the tab is given the page named %q, not the note's name", name)
+	}
+	if tab := open(); tab.Name != "Kitchen extension planning" {
+		t.Errorf("a named note's tab is %q", tab.Name)
 	}
 	if _, err := w.sp.State.UpdateSession(func(s *domain.Session) {
 		*s = domain.Session{}
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if tab := open(); tab.DisplayName != "Kitchen extension planning" {
-		t.Errorf("a named note's tab opened afresh is %q", tab.DisplayName)
+	if tab := open(); tab.Name != "Kitchen extension planning" {
+		t.Errorf("a named note's tab opened afresh is %q", tab.Name)
 	}
 }
 
@@ -300,7 +312,7 @@ func TestMetaPanel_ShowsANotebooksMetadata(t *testing.T) {
 		routes := newInkRoutes(t, rig.sp)
 		if _, err := rig.sp.State.UpdateSession(func(s *domain.Session) {
 			*s = domain.Session{Tabs: []domain.Tab{
-				{ID: note, Kind: string(notebook.KindDigitalNote), DisplayName: "Ideas"}, {ID: view, Kind: string(notebook.KindLive), DisplayName: "Live"},
+				{ID: note, Kind: notebook.KindDigitalNote, DisplayName: "Ideas"}, {ID: view, Kind: notebook.KindLive, DisplayName: "Live"},
 			}}
 		}); err != nil {
 			t.Fatal(err)
@@ -501,7 +513,6 @@ func TestInk_NoPathOfALiveTabAsksTheStoreForIt(t *testing.T) {
 	r := chi.NewRouter()
 	(&NoteHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&MetaHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
-	(&TabHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&SideBarHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&InkHandler{ServiceProvider: w.sp, Tmpl: tmpl}).RegisterPaths(r)
 	views := httptest.NewServer(r)
@@ -525,7 +536,7 @@ func TestInk_NoPathOfALiveTabAsksTheStoreForIt(t *testing.T) {
 		w.sp.Workspace.Focus(view)
 		get("/ui/views/meta?uuid=" + view)
 		get("/ui/views/meta")
-		get("/ui/views/tabs")
+		w.sp.Workspace.Session()
 		get("/ui/views/sidebar/ink")
 		get("/ui/views/sidebar")
 		if err := w.sp.Editor.Refresh(view); err != nil {

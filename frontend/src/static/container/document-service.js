@@ -179,8 +179,9 @@ export class DocumentService {
 
   /**
    * Closes the tabs of `uuids`, once every call made before on any of their
-   * containers has settled, and answers the tab active afterwards.
-   * @param {ReadonlyArray<string>} uuids @returns {Promise<{id: string, mode: string}>}
+   * containers has settled, and answers the session afterwards.
+   * @param {ReadonlyArray<string>} uuids
+   * @returns {Promise<import('../generated/bindings/sieve/sieve/editor/models.js').PageSession>}
    */
   closeTabs(uuids) {
     const ids = Array.from(uuids)

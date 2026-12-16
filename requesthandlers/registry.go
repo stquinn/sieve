@@ -50,10 +50,8 @@ func (reg Registry) Mount(r chi.Router) {
 
 	handlers := []RequestHandler{
 		&SideBarHandler{ServiceProvider: sp, Tmpl: tmpl},
-		&TabHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&ContextMenuHandler{ServiceProvider: sp, Tmpl: tmpl, Views: views},
 		&MetaHandler{ServiceProvider: sp, Tmpl: tmpl, Views: views},
-		&EditorHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&SettingsHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&InkHandler{ServiceProvider: sp, Tmpl: tmpl},
 		&HelpHandler{Tmpl: tmpl, Version: reg.Version, Credits: reg.Credits},

@@ -76,7 +76,7 @@ Templates are in `frontend/src/templates/`; styles are in `sidebar.css`.
   serves the item alone.
 - New Chat is `Workspace.newChat`: it creates an untitled chat through the bound
   `Editor.NewContainer('chat')` (`ChatService.New`), which returns the chat, then opens it in a tab
-  (the bound `Editor.OpenTab`). It is also File › New Chat, `Mod+Shift+N`, through
+  (the bound `Workspace.OpenTab`). It is also File › New Chat, `Mod+Shift+N`, through
   `window.sieveWorkspace.newChat()`.
 - It refetches ONLY itself, on a chat's container events, which `ChatService` raises at each
   write: a chat made, saved (a question asked, an answer written: what orders the list), named or
@@ -154,8 +154,9 @@ made, renamed or deleted), `assets` (a file kept beside a container) and `ink` (
 numbers, what a tablet offers, a sync's progress, the Live view). When the page begins to listen
 each topic is declared stale and `sieve:containers-resync` is published, for a view on no topic.
 A write of the session is a `session:updated` event, published as `sieve:session-updated` with `detail.parts`
-naming what it changed (`tabs`, `panels`, `layout`, `view`; `domain.Session.Changes`); a view filters on the
-parts it shows, and the page publishes it naming every part when it begins to listen.
+naming what it changed (`tabs`, `panels`, `layout`, `view`; `domain.Session.Changes`) and `detail.session`, the
+session whole as the page paints it (`editor.PageSession`); a view filters on the parts it shows, and the page
+publishes it naming every part, with no session, when it begins to listen.
 
 | View | Shows | Refetches on |
 |---|---|---|
@@ -165,7 +166,7 @@ parts it shows, and the page publishes it naming every part when it begins to li
 | The Meta panel (`#htmx-meta-panel`) | the active tab's container | `sieve:session-updated` of the `tabs`, `sieve:invalidate-assets`, `sieve:container-membership-changed` |
 | The Meta panel's container (`meta_panel.html`, `[data-meta-refresh]`) | what it shows of the uuid shown | `sieve:container-updated[detail.uuid==…]` on every `change` but `content` |
 | The prompts (`#prompts-panel`) | the prompt library | `sieve:invalidate-prompts` |
-| The tab strip (`Workspace.startTabbar`) | the open tabs, each container's name, kind, filed state, intent | `sieve:session-updated` of the `tabs`; a `meta` or `location` `sieve:container-updated` of a uuid a tab shows. Its edited marks and the status bar's save state are painted in place from `SaveStates` |
+| The tab strip (`TabStrip`, `shell/tab-strip.js`) | the open tabs, each container's name, kind, filed state, intent, mode | painted by the `Workspace` from each session it is given: `detail.session` of every `sieve:session-updated`, a session verb's answer, and the bound `Workspace.Session` it reads at boot, on `notes:changed`, and on a `meta` or `location` `sieve:container-updated` (or a new name) of a uuid the session holds. Its edited marks and the status bar's save state are painted in place from `SaveStates` |
 
 Every `sieve:container-updated` trigger names a `detail.change`: one that names none refetches on
 every burst of typing. Every trigger also names `from:document`, and the local `*:changed from:body` events a response's
@@ -176,6 +177,7 @@ every burst of typing. Every trigger also names `from:document`, and the local `
 A container's `container:updated` carries what it now is, as `EditorService` read it once the
 write was taken in. `InvalidationService` publishes it as
 `sieve:container-updated`, and the `Workspace` hands it to the model mounted for that uuid
-(`ContainerModel.applyContainerUpdate`) and to `TabLabels` (`shell/tab-labels.js`), which sets the
-name on the tab `[data-tab-id]` holding that uuid: its `[data-tab-label]` text and its
-`data-ctx-name`, without waiting for the strip's refetch. An empty name leaves the tab as it is.
+(`ContainerModel.applyContainerUpdate`). When the session holds that uuid and the update is a
+`meta` or `location` change, or names the container other than the session does, the `Workspace`
+reads the session again (the bound `Workspace.Session`, which names each tab from its container)
+and the strip paints it: the tab's `[data-tab-label]` text and its `data-ctx-name`.

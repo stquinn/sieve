@@ -161,28 +161,28 @@ func TestContainers_RefreshTabs(t *testing.T) {
 	}{
 		{
 			name: "a buffer filed and renamed since its tab was saved",
-			tab:  domain.Tab{ID: filed.UUID(), Kind: string(domain.KindBuffer), Status: "unfiled", DisplayName: "Untitled 1", Scroll: 40},
-			want: domain.Tab{ID: filed.UUID(), Kind: string(domain.KindNote), Status: "filed", DisplayName: "Recipes", UserIntent: "keep", Scroll: 40},
+			tab:  domain.Tab{ID: filed.UUID(), Kind: domain.KindBuffer, Status: "unfiled", DisplayName: "Untitled 1", Scroll: 40},
+			want: domain.Tab{ID: filed.UUID(), Kind: domain.KindNote, Status: "filed", DisplayName: "Recipes", UserIntent: "keep", Scroll: 40},
 		},
 		{
 			name: "a buffer whose intent was cleared",
 			tab:  domain.Tab{ID: undecided.UUID(), Status: "unfiled", DisplayName: "Untitled 2", UserIntent: "trash"},
-			want: domain.Tab{ID: undecided.UUID(), Kind: string(domain.KindBuffer), Status: "unfiled", DisplayName: "Draft"},
+			want: domain.Tab{ID: undecided.UUID(), Kind: domain.KindBuffer, Status: "unfiled", DisplayName: "Draft"},
 		},
 		{
 			name: "a chat called by its first question",
-			tab:  domain.Tab{ID: chat.UUID(), Kind: string(domain.ChatKind), DisplayName: "Untitled chat"},
-			want: domain.Tab{ID: chat.UUID(), Kind: string(domain.ChatKind), DisplayName: "What next?"},
+			tab:  domain.Tab{ID: chat.UUID(), Kind: domain.ChatKind, DisplayName: "Untitled chat"},
+			want: domain.Tab{ID: chat.UUID(), Kind: domain.ChatKind, DisplayName: "What next?"},
 		},
 		{
 			name: "a notebook renamed since its tab was saved",
-			tab:  domain.Tab{ID: nb, Kind: string(domain.NotebookKind), DisplayName: "Ideas"},
-			want: domain.Tab{ID: nb, Kind: string(domain.NotebookKind), DisplayName: "Kitchen"},
+			tab:  domain.Tab{ID: nb, Kind: domain.NotebookKind, DisplayName: "Ideas"},
+			want: domain.Tab{ID: nb, Kind: domain.NotebookKind, DisplayName: "Kitchen"},
 		},
 		{
 			name: "a container that is gone",
-			tab:  domain.Tab{ID: missingUUID, Kind: string(domain.ChatKind), DisplayName: "Gone", Status: "unfiled"},
-			want: domain.Tab{ID: missingUUID, Kind: string(domain.ChatKind), DisplayName: "Gone", Status: "unfiled"},
+			tab:  domain.Tab{ID: missingUUID, Kind: domain.ChatKind, DisplayName: "Gone", Status: "unfiled"},
+			want: domain.Tab{ID: missingUUID, Kind: domain.ChatKind, DisplayName: "Gone", Status: "unfiled"},
 		},
 		{
 			name: "a node no store holds, under a document's uuid",
@@ -191,8 +191,8 @@ func TestContainers_RefreshTabs(t *testing.T) {
 		},
 		{
 			name: "a prompt",
-			tab:  domain.Tab{ID: "prompt:explain", Kind: string(domain.TabKindPrompt), DisplayName: "explain Prompt", Status: "filed"},
-			want: domain.Tab{ID: "prompt:explain", Kind: string(domain.TabKindPrompt), DisplayName: "explain Prompt", Status: "filed"},
+			tab:  domain.Tab{ID: "prompt:explain", Kind: domain.TabKindPrompt, DisplayName: "explain Prompt", Status: "filed"},
+			want: domain.Tab{ID: "prompt:explain", Kind: domain.TabKindPrompt, DisplayName: "explain Prompt", Status: "filed"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

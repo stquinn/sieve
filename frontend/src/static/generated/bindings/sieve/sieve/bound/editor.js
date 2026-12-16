@@ -318,20 +318,6 @@ export function RetryBlockJob(uuid, id) {
 }
 
 /**
- * SetActiveTab declares uuid the container the page shows, the one whose
- * block changes and marks are told, and checks it again with the inspection
- * engine (InspectionEngine.CheckAndPush), even when it was already the active
- * one, so its marks always follow a declaration. The focus on any other
- * container clears. "" declares nothing shown. Until the page declares one,
- * no editor:block-changed or editor:marks event is sent.
- * @param {string} uuid
- * @returns {$CancellablePromise<void>}
- */
-export function SetActiveTab(uuid) {
-    return $Call.ByID(3064833469, uuid);
-}
-
-/**
  * SetFeature switches a feature of container uuid's alone (ScopeDocument), as
  * find is switched for the dialog asking, and returns the changes an imperative
  * its parameters carried made to the container's blocks (find's replace-all).

@@ -24,6 +24,22 @@ import * as domain$0 from "../domain/models.js";
 import * as editor$0 from "../editor/models.js";
 
 /**
+ * Activate is the page stating that it shows the tab of uuid: that tab
+ * becomes the session's active one, stamped viewed when it was not active
+ * already, and its container the one the editor tells of
+ * (EditorService.Show), even when it already was, so its marks are told
+ * again. It answers the session. A uuid no tab shows is ErrNoTab, changing
+ * nothing and telling the editor nothing.
+ * @param {string} uuid
+ * @returns {$CancellablePromise<editor$0.PageSession>}
+ */
+export function Activate(uuid) {
+    return $Call.ByID(4196953119, uuid).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
+}
+
+/**
  * CancelCommand cancels the command running under id: no step of it is told
  * from then on. An id running nothing changes nothing.
  * @param {string} id
@@ -35,14 +51,14 @@ export function CancelCommand(id) {
 
 /**
  * CloseTabs closes every session tab whose id is in ids (domain.Session.CloseTabs)
- * and answers the session's tab active afterwards; an active container whose
- * tab closed is active no longer (EditorService.Hide). Each document whose tab
- * closed is flushed and filed on close (EditorService.CloseDocument), and the
- * person's hold each closed tab kept is released (EditorService.Close). A
- * session left with no tab is given a new buffer as its one tab
- * (FillEmptySession), held as every tab is.
+ * and answers the session afterwards; an active container whose tab closed is
+ * active no longer (EditorService.Hide). Each document whose tab closed is
+ * flushed and filed on close (EditorService.CloseDocument), and the person's
+ * hold each closed tab kept is released (EditorService.Close). A session left
+ * with no tab is given a new buffer as its one tab (FillEmptySession), held as
+ * every tab is.
  * @param {string[]} ids
- * @returns {$CancellablePromise<domain$0.Tab>}
+ * @returns {$CancellablePromise<editor$0.PageSession>}
  */
 export function CloseTabs(ids) {
     return $Call.ByID(3022674766, ids).then(/** @type {($result: any) => any} */(($result) => {
@@ -112,14 +128,16 @@ export function Mentions(q) {
 
 /**
  * MoveTab moves the session tab at index from to the insertion position to
- * (domain.Session.MoveTab). An index that names no tab or position is refused,
- * changing nothing.
+ * (domain.Session.MoveTab) and answers the session. An index that names no
+ * tab or position is refused, changing nothing.
  * @param {number} $from
  * @param {number} to
- * @returns {$CancellablePromise<void>}
+ * @returns {$CancellablePromise<editor$0.PageSession>}
  */
 export function MoveTab($from, to) {
-    return $Call.ByID(1197277890, $from, to);
+    return $Call.ByID(1197277890, $from, to).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
 }
 
 /**
@@ -164,9 +182,9 @@ export function NewDocumentFromTranscript(uuid, pageID) {
 
 /**
  * OpenTab opens a session tab of id and makes it the session's active one, or
- * makes the tab already open of id the session's active one, and answers that
- * tab. It leaves the active container as it is: that is the page's to declare
- * (EditorService.SetActiveTab) once it shows the tab. id is a prompt's id
+ * makes the tab already open of id the session's active one, and answers the
+ * session. It leaves the active container as it is: that is the page's to
+ * state (Activate) once it shows the tab. id is a prompt's id
  * (ai.PromptEntry.ID) or a container's uuid, which is resolved through the
  * node resolver: a document's tab carries its filed status, the intent the
  * user declared for it and the mode it was last shown in, any other node's its
@@ -176,7 +194,7 @@ export function NewDocumentFromTranscript(uuid, pageID) {
  * (EditorService.Open), and one already open takes none, a prompt's never. A
  * container that will not open is refused, opening no tab.
  * @param {string} id
- * @returns {$CancellablePromise<domain$0.Tab>}
+ * @returns {$CancellablePromise<editor$0.PageSession>}
  */
 export function OpenTab(id) {
     return $Call.ByID(4200182957, id).then(/** @type {($result: any) => any} */(($result) => {
@@ -211,13 +229,15 @@ export function Rename(uuid, name) {
 }
 
 /**
- * Resize gives the panels the sizes given (services.StateService.Resize); a
- * size of 0 leaves its panel as it is.
+ * Resize gives the panels the sizes given (services.StateService.Resize), and
+ * answers the session; a size of 0 leaves its panel as it is.
  * @param {domain$0.PanelSizes} sizes
- * @returns {$CancellablePromise<void>}
+ * @returns {$CancellablePromise<editor$0.PageSession>}
  */
 export function Resize(sizes) {
-    return $Call.ByID(1876984450, sizes);
+    return $Call.ByID(1876984450, sizes).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
 }
 
 /**
@@ -251,25 +271,40 @@ export function RunCommand(id, inv) {
 }
 
 /**
+ * Session is the session as it stands, as the page paints it.
+ * @returns {$CancellablePromise<editor$0.PageSession>}
+ */
+export function Session() {
+    return $Call.ByID(1388204258).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
+}
+
+/**
  * SetPresenting records on container uuid's tab whether it was left in
- * Presentation Mode. A uuid with no tab changes nothing.
+ * Presentation Mode, and answers the session. A uuid with no tab changes
+ * nothing.
  * @param {string} uuid
  * @param {boolean} presenting
- * @returns {$CancellablePromise<void>}
+ * @returns {$CancellablePromise<editor$0.PageSession>}
  */
 export function SetPresenting(uuid, presenting) {
-    return $Call.ByID(64617719, uuid, presenting);
+    return $Call.ByID(64617719, uuid, presenting).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
 }
 
 /**
  * SetScroll records on tab uuid's the scroll position offset, in its surface's
- * own pixels. A uuid with no tab changes nothing.
+ * own pixels, and answers the session. A uuid with no tab changes nothing.
  * @param {string} uuid
  * @param {number} offset
- * @returns {$CancellablePromise<void>}
+ * @returns {$CancellablePromise<editor$0.PageSession>}
  */
 export function SetScroll(uuid, offset) {
-    return $Call.ByID(2404625191, uuid, offset);
+    return $Call.ByID(2404625191, uuid, offset).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
 }
 
 /**
@@ -304,27 +339,32 @@ export function SetWorkspaceFeature(feature, enabled, parameters) {
 
 /**
  * ShowSettingsPanel records tab as the settings panel last shown, which the
- * settings dialog opens on (services.StateService.ShowSettingsPanel).
+ * settings dialog opens on (services.StateService.ShowSettingsPanel), and
+ * answers the session.
  * @param {string} tab
- * @returns {$CancellablePromise<void>}
+ * @returns {$CancellablePromise<editor$0.PageSession>}
  */
 export function ShowSettingsPanel(tab) {
-    return $Call.ByID(1367085564, tab);
+    return $Call.ByID(1367085564, tab).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
 }
 
 /**
  * TogglePanel shows panel when the session hides it and hides it when it
- * shows it (services.StateService.TogglePanel); a panel that is none of
- * domain.Panel's changes nothing.
+ * shows it (services.StateService.TogglePanel), and answers the session; a
+ * panel that is none of domain.Panel's changes nothing.
  * @param {domain$0.Panel} panel
- * @returns {$CancellablePromise<void>}
+ * @returns {$CancellablePromise<editor$0.PageSession>}
  */
 export function TogglePanel(panel) {
-    return $Call.ByID(1324569924, panel);
+    return $Call.ByID(1324569924, panel).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
 }
 
 // Private type creation functions
-const $$createType0 = domain$0.Tab.createFrom;
+const $$createType0 = editor$0.PageSession.createFrom;
 const $$createType1 = domain$0.Candidate.createFrom;
 const $$createType2 = $Create.Array($$createType1);
 const $$createType3 = editor$0.PageSettings.createFrom;

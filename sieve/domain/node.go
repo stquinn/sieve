@@ -93,14 +93,14 @@ type OpenTarget struct {
 	Title   string `json:"title"`
 }
 
-// Opened is what came of the desktop opening an address. Tab is the session's
-// active tab when the address named a container, or a leaf inside one, and that
-// container's tab was opened; nil when the address was handed to the system (a
-// web page to the browser, an asset's file to its handler). Leaf is the block
-// uuid or alias, as the address spelled it, for the container's lens to reveal;
-// "" for the whole container.
+// Opened is what came of the desktop opening an address. Tab is the id of the
+// tab opened, now the session's active one, when the address named a container,
+// or a leaf inside one; "" when the address was handed to the system (a web page
+// to the browser, an asset's file to its handler). Leaf is the block uuid or
+// alias, as the address spelled it, for the container's lens to reveal; "" for
+// the whole container.
 type Opened struct {
-	Tab  *Tab   `json:"tab"`
+	Tab  string `json:"tab"`
 	Leaf string `json:"leaf"`
 }
 

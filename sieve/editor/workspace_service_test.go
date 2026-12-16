@@ -344,8 +344,8 @@ func newTabWorkspace(t *testing.T) (*editorService, *workspaceService, *sessionH
 
 // A tab opened is named from what it shows: a document from the document, in the mode it was
 // last shown in; a prompt from the prompts listed, or for its task when none are; any other
-// container from its node. Opening it again makes the tab open active and adds none, and an id
-// that resolves to nothing opens nothing.
+// container from its node. Opening it again makes the tab open active and adds none, and the
+// session answered is the one stored. An id that resolves to nothing opens nothing.
 func TestWorkspaceService_OpenTabNamesTheTabFromWhatItShows(t *testing.T) {
 	es, ws, held := newTabWorkspace(t)
 	buffer := newBuffer(t, es.documents)
@@ -356,24 +356,28 @@ func TestWorkspaceService_OpenTabNamesTheTabFromWhatItShows(t *testing.T) {
 		name    string
 		prompts PromptList
 		id      string
-		want    domain.Tab
+		want    PageTab
 	}{
-		{"a document", nil, buffer.UUID(), domain.Tab{ID: buffer.UUID(), Kind: string(domain.KindBuffer), Mode: "wysiwyg",
-			DisplayName: buffer.Meta().DisplayName(), Status: domain.KindBuffer.FiledStatus()}},
+		{"a document", nil, buffer.UUID(), PageTab{ID: buffer.UUID(), Kind: domain.KindBuffer, Mode: domain.ModeWysiwyg,
+			Name: buffer.Meta().DisplayName(), Status: domain.StatusUnfiled}},
 		{"a prompt listed", promptsListed{{ID: "prompt:file", DisplayName: "Filing"}}, "prompt:file",
-			domain.Tab{ID: "prompt:file", Kind: string(domain.TabKindPrompt), Mode: "markdown", DisplayName: "Filing", Status: "filed"}},
+			PageTab{ID: "prompt:file", Kind: domain.TabKindPrompt, Mode: domain.ModeMarkdown, Name: "Filing", Status: domain.StatusFiled}},
 		{"a prompt with no list", nil, "prompt:file",
-			domain.Tab{ID: "prompt:file", Kind: string(domain.TabKindPrompt), Mode: "markdown", DisplayName: "file Prompt", Status: "filed"}},
-		{"another container", nil, testContainerUUID, domain.Tab{ID: testContainerUUID, Kind: string(domain.ChatKind), DisplayName: "Plans"}},
+			PageTab{ID: "prompt:file", Kind: domain.TabKindPrompt, Mode: domain.ModeMarkdown, Name: "file Prompt", Status: domain.StatusFiled}},
+		{"another container", nil, testContainerUUID, PageTab{ID: testContainerUUID, Kind: domain.ChatKind, Name: "Plans"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			held.session = domain.Session{}
 			ws.prompts = tc.prompts
 			for range 2 {
-				tab, err := ws.OpenTab(tc.id)
+				session, err := ws.OpenTab(tc.id)
+				if err != nil || len(session.Tabs) != 1 || session.Active != tc.id {
+					t.Fatalf("OpenTab = %+v, %v; want the one tab of %s, active", session, err, tc.id)
+				}
+				tab := session.Tabs[0]
 				tab.LastViewed = 0
-				if err != nil || !reflect.DeepEqual(tab, tc.want) {
-					t.Fatalf("OpenTab = %+v, %v; want %+v", tab, err, tc.want)
+				if !reflect.DeepEqual(tab, tc.want) {
+					t.Fatalf("OpenTab's tab = %+v; want %+v", tab, tc.want)
 				}
 			}
 			if session := held.LoadSession(); len(session.Tabs) != 1 || session.ActiveID() != tc.id {
@@ -383,8 +387,8 @@ func TestWorkspaceService_OpenTabNamesTheTabFromWhatItShows(t *testing.T) {
 	}
 
 	held.session = domain.Session{}
-	if tab, err := ws.OpenTab("019ff000-0000-7000-8000-00000000dead"); err == nil {
-		t.Errorf("an id naming nothing opened %+v", tab)
+	if session, err := ws.OpenTab("019ff000-0000-7000-8000-00000000dead"); err == nil {
+		t.Errorf("an id naming nothing opened %+v", session)
 	}
 	if len(held.LoadSession().Tabs) != 0 {
 		t.Errorf("an id naming nothing left the session %+v", held.LoadSession())
@@ -398,27 +402,27 @@ func TestWorkspaceService_CloseTabsKeepsTheActiveTabOrFillsAnEmptySession(t *tes
 	es, ws, held := newTabWorkspace(t)
 	held.session = domain.Session{Tabs: []domain.Tab{{ID: "prompt:a"}, {ID: "prompt:b"}, {ID: "prompt:c"}}, ActiveIdx: 1}
 
-	if active, err := ws.CloseTabs([]string{"prompt:a"}); err != nil || active.ID != "prompt:b" {
-		t.Errorf("closing a tab before the active one: %+v, %v", active, err)
+	if session, err := ws.CloseTabs([]string{"prompt:a"}); err != nil || session.Active != "prompt:b" || len(session.Tabs) != 2 {
+		t.Errorf("closing a tab before the active one: %+v, %v", session, err)
 	}
-	if active, err := ws.CloseTabs([]string{"prompt:b"}); err != nil || active.ID != "prompt:c" || active.LastViewed == 0 {
-		t.Errorf("closing the active tab: %+v, %v; want the next tab, stamped viewed", active, err)
+	if session, err := ws.CloseTabs([]string{"prompt:b"}); err != nil || session.Active != "prompt:c" || session.Tabs[0].LastViewed == 0 {
+		t.Errorf("closing the active tab: %+v, %v; want the next tab, stamped viewed", session, err)
 	}
 	told := newHeardContainers()
 	told.peek = func(uuid string) string { return uuid }
 	rewire(es, func(es *editorService) { es.events = told })
-	active, err := ws.CloseTabs([]string{"prompt:c"})
-	if err != nil {
-		t.Fatal(err)
+	session, err := ws.CloseTabs([]string{"prompt:c"})
+	if err != nil || len(session.Tabs) != 1 {
+		t.Fatalf("closing the last tab answered %+v, %v", session, err)
 	}
-	buffer, err := es.documents.LoadByUUID(active.ID)
-	if err != nil || buffer.Kind() != domain.KindBuffer {
-		t.Fatalf("the emptied session's tab is %+v: %v", active, err)
+	buffer, err := es.documents.LoadByUUID(session.Active)
+	if err != nil || buffer.Kind() != domain.KindBuffer || session.Tabs[0].Kind != domain.KindBuffer {
+		t.Fatalf("the emptied session is %+v: %v", session, err)
 	}
-	if session := held.LoadSession(); len(session.Tabs) != 1 || session.ActiveID() != active.ID {
-		t.Errorf("the emptied session is %+v", session)
+	if stored := held.LoadSession(); len(stored.Tabs) != 1 || stored.ActiveID() != session.Active {
+		t.Errorf("the emptied session is stored as %+v", stored)
 	}
-	if !slices.ContainsFunc(told.lines(), func(line string) bool { return strings.HasSuffix(line, " created "+active.ID) }) {
+	if !slices.ContainsFunc(told.lines(), func(line string) bool { return strings.HasSuffix(line, " created "+session.Active) }) {
 		t.Errorf("told %q, want the new buffer told as made", told.lines())
 	}
 }
@@ -463,8 +467,9 @@ func TestWorkspaceService_ATabHoldsWhatItShowsUntilItCloses(t *testing.T) {
 	}
 }
 
-// What the page records of a tab is the tab's: SetPresenting and SetScroll are kept on it and load
-// with it, and Focus makes it the focused container until the page declares another tab active.
+// What the page records of a tab is the tab's: SetPresenting and SetScroll are kept on it, load
+// with it and are in the session they answer, and Focus makes it the focused container until the
+// page activates another tab.
 func TestWorkspaceService_PresentingScrollAndFocusFollowTheTab(t *testing.T) {
 	es, ws, held := newTabWorkspace(t)
 	held.session = domain.Session{}
@@ -482,7 +487,9 @@ func TestWorkspaceService_PresentingScrollAndFocusFollowTheTab(t *testing.T) {
 	first, second := uuids[0], uuids[1]
 
 	ws.SetPresenting(second, true)
-	ws.SetScroll(second, 420)
+	if answered := ws.SetScroll(second, 420); !answered.Tabs[1].Presenting || answered.Tabs[1].Scroll != 420 {
+		t.Errorf("SetScroll answered %+v; want the tab presenting at 420", answered.Tabs[1])
+	}
 	if content, err := es.Load(second); err != nil || !content.Tab.Presenting || content.Tab.Scroll != 420 {
 		t.Errorf("Load after SetPresenting and SetScroll = %+v, %v; want the tab presenting at 420", content.Tab, err)
 	}
@@ -496,9 +503,11 @@ func TestWorkspaceService_PresentingScrollAndFocusFollowTheTab(t *testing.T) {
 	if got := es.FocusedDocument(); got != second {
 		t.Errorf("FocusedDocument = %q, want %q", got, second)
 	}
-	es.SetActiveTab(first)
+	if _, err := ws.Activate(first); err != nil {
+		t.Fatal(err)
+	}
 	if got := es.FocusedDocument(); got != "" {
-		t.Errorf("FocusedDocument after another tab was declared active = %q, want none", got)
+		t.Errorf("FocusedDocument after another tab was activated = %q, want none", got)
 	}
 }
 
@@ -517,9 +526,18 @@ func TestWorkspaceService_MoveTabMovesOrRefuses(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			held.session = domain.Session{Tabs: []domain.Tab{{ID: "prompt:a"}, {ID: "prompt:b"}, {ID: "prompt:c"}}}
-			err := ws.MoveTab(tc.from, tc.to)
+			session, err := ws.MoveTab(tc.from, tc.to)
 			if (err != nil) != tc.refused {
 				t.Errorf("MoveTab(%d, %d) = %v", tc.from, tc.to, err)
+			}
+			if !tc.refused {
+				var answered []string
+				for _, tab := range session.Tabs {
+					answered = append(answered, tab.ID)
+				}
+				if !slices.Equal(answered, tc.want) {
+					t.Errorf("MoveTab answered tabs %v, want %v", answered, tc.want)
+				}
 			}
 			var got []string
 			for _, tab := range held.LoadSession().Tabs {
@@ -532,27 +550,111 @@ func TestWorkspaceService_MoveTabMovesOrRefuses(t *testing.T) {
 	}
 }
 
-// The active container is the page's to declare: a session's active tab, restored or opened,
-// makes nothing active, SetActiveTab makes its container active, and closing that container's tab
-// leaves nothing active.
-func TestWorkspaceService_TheActiveContainerIsThePagesToDeclare(t *testing.T) {
+// The active container is the page's to state: a session's active tab, restored or opened,
+// makes nothing active, and Activate makes its tab the session's active one and its container
+// active, telling the editor again when the tab was active already. A tab no session shows is
+// refused, telling the editor nothing, and closing the active container's tab leaves nothing
+// active.
+func TestWorkspaceService_TheActiveContainerIsThePagesToState(t *testing.T) {
 	es, ws, held := newTabWorkspace(t)
-	held.session = domain.Session{Tabs: []domain.Tab{{ID: "prompt:a"}, {ID: "prompt:b"}}, ActiveIdx: 1}
+	held.session = domain.Session{Tabs: []domain.Tab{{ID: "prompt:a"}, {ID: "prompt:b"}, {ID: "prompt:c"}}, ActiveIdx: 1}
+	activate := func(id string) func() error {
+		return func() error {
+			session, err := ws.Activate(id)
+			if err == nil && session.Active != id {
+				t.Errorf("Activate(%s) answered %+v", id, session)
+			}
+			return err
+		}
+	}
 	for _, step := range []struct {
-		name string
-		do   func()
-		want string
+		name    string
+		do      func() error
+		want    string
+		session string
+		refused error
 	}{
-		{"a restored session", func() {}, ""},
-		{"a tab opened", func() { _, _ = ws.OpenTab("prompt:a") }, ""},
-		{"a tab declared", func() { es.SetActiveTab("prompt:a") }, "prompt:a"},
-		{"another tab closed", func() { _, _ = ws.CloseTabs([]string{"prompt:b"}) }, "prompt:a"},
-		{"its tab closed", func() { _, _ = ws.CloseTabs([]string{"prompt:a"}) }, ""},
+		{"a restored session", func() error { return nil }, "", "prompt:b", nil},
+		{"a tab opened", func() error { _, err := ws.OpenTab("prompt:a"); return err }, "", "prompt:a", nil},
+		{"a tab activated", activate("prompt:c"), "prompt:c", "prompt:c", nil},
+		{"the editor told the tab is hidden", func() error { es.Hide("prompt:c"); return nil }, "", "prompt:c", nil},
+		{"the active tab activated again", activate("prompt:c"), "prompt:c", "prompt:c", nil},
+		{"a tab no session shows", activate("prompt:z"), "prompt:c", "prompt:c", ErrNoTab},
+		{"another tab closed", func() error { _, err := ws.CloseTabs([]string{"prompt:b"}); return err }, "prompt:c", "prompt:c", nil},
+		{"its tab closed", func() error { _, err := ws.CloseTabs([]string{"prompt:c"}); return err }, "", "prompt:a", nil},
 	} {
-		step.do()
+		if err := step.do(); !errors.Is(err, step.refused) {
+			t.Errorf("%s: %v, want %v", step.name, err, step.refused)
+		}
 		if got := es.ActiveContainer(); got != step.want {
 			t.Errorf("after %s, ActiveContainer = %q, want %q", step.name, got, step.want)
 		}
+		if got := held.LoadSession().ActiveID(); got != step.session {
+			t.Errorf("after %s, the session's active tab is %q, want %q", step.name, got, step.session)
+		}
+	}
+}
+
+// Activate stamps a tab viewed only when it was not the active one already, so stating the tab
+// shown again writes nothing.
+func TestWorkspaceService_ActivateStampsOnlyATabThatWasNotActive(t *testing.T) {
+	_, ws, held := newTabWorkspace(t)
+	held.session = domain.Session{Tabs: []domain.Tab{{ID: "prompt:a", LastViewed: 1}, {ID: "prompt:b", LastViewed: 2}}, ActiveIdx: 1}
+	if _, err := ws.Activate("prompt:b"); err != nil {
+		t.Fatal(err)
+	}
+	if got := held.LoadSession().Tabs[1].LastViewed; got != 2 {
+		t.Errorf("the active tab activated again is stamped %d", got)
+	}
+	if _, err := ws.Activate("prompt:a"); err != nil {
+		t.Fatal(err)
+	}
+	if got := held.LoadSession().Tabs[0].LastViewed; got <= 2 {
+		t.Errorf("a tab made active is stamped %d", got)
+	}
+}
+
+// Session is the session as the page paints it: every tab in order with its kind and mode, a
+// document's tab named, filed and intended as its document is stored now, the active tab's id,
+// and the panels and their sizes.
+func TestWorkspaceService_SessionIsWhatThePagePaints(t *testing.T) {
+	es, ws, held := newTabWorkspace(t)
+	buffer, err := es.documents.Save(newBuffer(t, es.documents))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := es.documents.Rename(buffer.UUID(), "Plans"); err != nil {
+		t.Fatal(err)
+	}
+	keep := domain.IntentKeep
+	if _, err := es.documents.SetUserIntent(buffer.UUID(), keep); err != nil {
+		t.Fatal(err)
+	}
+	held.session = domain.Session{
+		Tabs: []domain.Tab{
+			{ID: "prompt:file", Mode: domain.ModeMarkdown, Status: domain.StatusFiled, DisplayName: "Filing", Scroll: 7},
+			{ID: buffer.UUID(), Kind: domain.KindBuffer, Mode: domain.ModeMarkdown, DisplayName: "Untitled", Presenting: true, LastViewed: 9},
+		},
+		ActiveIdx:   1,
+		ShowSidebar: true, ShowAskPanel: true,
+		SidebarWidth: 250, MetaWidth: 300, PromptsHeight: 180, AskPanelHeight: 220,
+	}
+	want := PageSession{
+		Tabs: []PageTab{
+			{ID: "prompt:file", Kind: domain.TabKindPrompt, Name: "Filing", Status: domain.StatusFiled, Mode: domain.ModeMarkdown, Scroll: 7},
+			{ID: buffer.UUID(), Kind: domain.KindBuffer, Name: "Plans", Status: domain.StatusUnfiled, Intent: domain.IntentKeep,
+				Mode: domain.ModeMarkdown, Presenting: true, LastViewed: 9},
+		},
+		Active: buffer.UUID(),
+		Panels: PagePanels{Sidebar: true, AskPanel: true},
+		Sizes:  domain.PanelSizes{SidebarWidth: 250, MetaWidth: 300, PromptsHeight: 180, AskPanelHeight: 220},
+	}
+	if got := ws.Session(); !reflect.DeepEqual(got, want) {
+		t.Errorf("Session = %+v\nwant %+v", got, want)
+	}
+	held.session = domain.Session{}
+	if got := ws.Session(); got.Tabs == nil || len(got.Tabs) != 0 || got.Active != "" {
+		t.Errorf("an empty session is %+v, want no tab, never nil", got)
 	}
 }
 
@@ -568,29 +670,31 @@ func TestWorkspaceService_ThePanelsAreTheSessions(t *testing.T) {
 	ws := workspaceOver(NewEditorService(EditorWiring{Documents: ds, Registry: reg}).(*editorService))
 	kept := workspaceOver(NewEditorService(EditorWiring{Documents: ds, State: state, Registry: reg}).(*editorService))
 	for _, tc := range []struct {
-		name   string
-		change func(ws *workspaceService) error
-		shown  func(domain.Session) bool
+		name     string
+		change   func(ws *workspaceService) (PageSession, error)
+		shown    func(domain.Session) bool
+		answered func(PageSession) bool
 	}{
-		{"a panel toggled", func(ws *workspaceService) error { return ws.TogglePanel(domain.PanelAskPanel) },
-			func(s domain.Session) bool { return s.ShowAskPanel }},
-		{"the panels resized", func(ws *workspaceService) error { return ws.Resize(domain.PanelSizes{MetaWidth: 321}) },
-			func(s domain.Session) bool { return s.MetaWidth == 321 }},
-		{"a settings panel shown", func(ws *workspaceService) error { return ws.ShowSettingsPanel("ink") },
-			func(s domain.Session) bool { return s.LastSettingsPanel == "ink" }},
+		{"a panel toggled", func(ws *workspaceService) (PageSession, error) { return ws.TogglePanel(domain.PanelAskPanel) },
+			func(s domain.Session) bool { return s.ShowAskPanel }, func(s PageSession) bool { return s.Panels.AskPanel }},
+		{"the panels resized", func(ws *workspaceService) (PageSession, error) { return ws.Resize(domain.PanelSizes{MetaWidth: 321}) },
+			func(s domain.Session) bool { return s.MetaWidth == 321 }, func(s PageSession) bool { return s.Sizes.MetaWidth == 321 }},
+		{"a settings panel shown", func(ws *workspaceService) (PageSession, error) { return ws.ShowSettingsPanel("ink") },
+			func(s domain.Session) bool { return s.LastSettingsPanel == "ink" }, func(PageSession) bool { return true }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := tc.change(ws); !errors.Is(err, errNoSession) {
+			if _, err := tc.change(ws); !errors.Is(err, errNoSession) {
 				t.Errorf("with no session kept: %v, want errNoSession", err)
 			}
 			if tc.shown(state.LoadSession()) {
 				t.Fatal("the session shows the change before it is made")
 			}
-			if err := tc.change(kept); err != nil {
+			answered, err := tc.change(kept)
+			if err != nil {
 				t.Fatal(err)
 			}
-			if !tc.shown(state.LoadSession()) {
-				t.Errorf("the session kept is %+v", state.LoadSession())
+			if !tc.shown(state.LoadSession()) || !tc.answered(answered) {
+				t.Errorf("the session kept is %+v, answered %+v", state.LoadSession(), answered)
 			}
 		})
 	}

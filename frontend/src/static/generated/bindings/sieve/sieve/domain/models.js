@@ -438,6 +438,28 @@ export class ContainerTraits {
  */
 
 /**
+ * EditorMode is the shape a tab shows its container in.
+ * @readonly
+ * @enum {string}
+ */
+export const EditorMode = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * ModeWysiwyg shows the container as blocks.
+     */
+    ModeWysiwyg: "wysiwyg",
+
+    /**
+     * ModeMarkdown shows a document as its serialized text, and a prompt always.
+     */
+    ModeMarkdown: "markdown",
+};
+
+/**
  * ExportFormat is a format a document is exported in. The zero ExportFormat
  * is read as ExportFormatMarkdown.
  * @readonly
@@ -482,6 +504,28 @@ export const Feature = {
 
     FeatureSpellCheck: "spell-check",
     FeatureFind: "find",
+};
+
+/**
+ * FilingStatus is whether a container is shown as filed in the Library.
+ * @readonly
+ * @enum {string}
+ */
+export const FilingStatus = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * StatusFiled is a note, which lives in the Library.
+     */
+    StatusFiled: "filed",
+
+    /**
+     * StatusUnfiled is anything else.
+     */
+    StatusUnfiled: "unfiled",
 };
 
 /**
@@ -647,12 +691,12 @@ export class OpenTarget {
 }
 
 /**
- * Opened is what came of the desktop opening an address. Tab is the session's
- * active tab when the address named a container, or a leaf inside one, and that
- * container's tab was opened; nil when the address was handed to the system (a
- * web page to the browser, an asset's file to its handler). Leaf is the block
- * uuid or alias, as the address spelled it, for the container's lens to reveal;
- * "" for the whole container.
+ * Opened is what came of the desktop opening an address. Tab is the id of the
+ * tab opened, now the session's active one, when the address named a container,
+ * or a leaf inside one; "" when the address was handed to the system (a web page
+ * to the browser, an asset's file to its handler). Leaf is the block uuid or
+ * alias, as the address spelled it, for the container's lens to reveal; "" for
+ * the whole container.
  */
 export class Opened {
     /**
@@ -663,9 +707,9 @@ export class Opened {
         if (!("tab" in $$source)) {
             /**
              * @member
-             * @type {Tab | null}
+             * @type {string}
              */
-            this["tab"] = null;
+            this["tab"] = "";
         }
         if (!("leaf" in $$source)) {
             /**
@@ -684,11 +728,7 @@ export class Opened {
      * @returns {Opened}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType6;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("tab" in $$parsedSource) {
-            $$parsedSource["tab"] = $$createField0_0($$parsedSource["tab"]);
-        }
         return new Opened(/** @type {Partial<Opened>} */($$parsedSource));
     }
 }
@@ -925,7 +965,7 @@ export class SieveBlock {
      * @returns {SieveBlock}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType7;
+        const $$createField2_0 = $$createType5;
         const $$createField3_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("attrs" in $$parsedSource) {
@@ -961,7 +1001,7 @@ export class Tab {
              * TabKindPrompt. A session written before tabs carried one leaves it empty, so
              * read it through ContainerKind.
              * @member
-             * @type {string | undefined}
+             * @type {ContainerKind | undefined}
              */
             this["kind"] = undefined;
         }
@@ -974,6 +1014,8 @@ export class Tab {
         }
         if (!("active" in $$source)) {
             /**
+             * Active is stored as it was read and written by nothing: which tab is
+             * active is Session.ActiveIdx.
              * @member
              * @type {boolean}
              */
@@ -981,11 +1023,10 @@ export class Tab {
         }
         if (!("mode" in $$source)) {
             /**
-             * "wysiwyg" or "markdown"
              * @member
-             * @type {string}
+             * @type {EditorMode}
              */
-            this["mode"] = "";
+            this["mode"] = EditorMode.$zero;
         }
         if (/** @type {any} */(false)) {
             /**
@@ -997,17 +1038,15 @@ export class Tab {
         }
         if (/** @type {any} */(false)) {
             /**
-             * "unfiled" or "filed"
              * @member
-             * @type {string | undefined}
+             * @type {FilingStatus | undefined}
              */
             this["status"] = undefined;
         }
         if (/** @type {any} */(false)) {
             /**
-             * "keep" or "trash"
              * @member
-             * @type {string | undefined}
+             * @type {UserIntent | undefined}
              */
             this["userIntent"] = undefined;
         }
@@ -1275,6 +1314,4 @@ var $$createType3 = /** @type {(...args: any[]) => any} */(function $$initCreate
     return $$createType3(...args);
 });
 const $$createType4 = $Create.Array($Create.Any);
-const $$createType5 = Tab.createFrom;
-const $$createType6 = $Create.Nullable($$createType5);
-const $$createType7 = $Create.Map($Create.Any, $Create.Any);
+const $$createType5 = $Create.Map($Create.Any, $Create.Any);

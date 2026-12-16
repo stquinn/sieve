@@ -9,6 +9,9 @@ import { Create as $Create } from "@wailsio/runtime";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as domain$0 from "./sieve/domain/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as editor$0 from "./sieve/editor/models.js";
 
 /**
  * FileDrop is where on the page a file drop landed: the point under the
@@ -164,10 +167,11 @@ export const MenuVerb = {
 };
 
 /**
- * SessionUpdated is a write of the session, and the parts of it the write
- * changed (domain.Session.Changes); Parts is empty, never nil, for a write that
- * changed none. It carries none of the session: a view refetches when Parts
- * names a part it shows.
+ * SessionUpdated is a write of the session: the parts of it the write changed
+ * (domain.Session.Changes), empty, never nil, for a write that changed none, and
+ * the session written, as the page paints it, whole. Session is nil while no
+ * library is open to read it in. A view that refetches what it shows does so
+ * when Parts names a part it shows.
  */
 export class SessionUpdated {
     /**
@@ -182,6 +186,13 @@ export class SessionUpdated {
              */
             this["parts"] = [];
         }
+        if (!("session" in $$source)) {
+            /**
+             * @member
+             * @type {editor$0.PageSession | null}
+             */
+            this["session"] = null;
+        }
 
         Object.assign(this, $$source);
     }
@@ -193,9 +204,13 @@ export class SessionUpdated {
      */
     static createFrom($$source = {}) {
         const $$createField0_0 = $$createType0;
+        const $$createField1_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("parts" in $$parsedSource) {
             $$parsedSource["parts"] = $$createField0_0($$parsedSource["parts"]);
+        }
+        if ("session" in $$parsedSource) {
+            $$parsedSource["session"] = $$createField1_0($$parsedSource["session"]);
         }
         return new SessionUpdated(/** @type {Partial<SessionUpdated>} */($$parsedSource));
     }
@@ -249,3 +264,5 @@ export const Topic = {
 
 // Private type creation functions
 const $$createType0 = $Create.Array($Create.Any);
+const $$createType1 = editor$0.PageSession.createFrom;
+const $$createType2 = $Create.Nullable($$createType1);

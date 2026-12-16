@@ -422,7 +422,7 @@ func (h *MetaHandler) chatView(uuid string) *metaContainerView {
 func toMetaView(d domain.Document) *metaViewData {
 	m := d.Meta()
 	mv := &metaViewData{
-		Status:         d.Kind().FiledStatus(),
+		Status:         string(d.Kind().FiledStatus()),
 		Version:        m.Version(),
 		FocusCount:     m.FocusCount(),
 		AiEval:         m.AiEval(),

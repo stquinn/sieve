@@ -919,7 +919,7 @@ func TestInkSidebar_RendersEachState(t *testing.T) {
 	notes := []notebook.SyncedNote{{UUID: "n-ideas", Name: "Ideas", Title: "Untitled 05/11", Pages: 2, Deletion: notebook.DeleteReturns}, {UUID: "n-board", Pages: 1, Whiteboard: true, Absent: true, Deletion: notebook.DeleteLast}}
 	live := notebook.LiveStatus{Present: true, UUID: "v-live", Device: "Note Air 2", Note: "n-ideas", NoteTitle: "Ideas"}
 	waiting := notebook.LiveStatus{Present: true, UUID: "v-live", Waiting: true}
-	collapsed := domain.Session{Tabs: []domain.Tab{{ID: "n-board", Kind: string(notebook.KindDigitalNote)}}}
+	collapsed := domain.Session{Tabs: []domain.Tab{{ID: "n-board", Kind: notebook.KindDigitalNote}}}
 	expanded := collapsed
 	expanded.OpenFolders = []string{"a-folder", inkTreeID}
 	row := []string{">Notebooks<", `hx-patch="/api/folder/ink"`, `hx-target="#htmx-sidebar"`}
@@ -1024,7 +1024,7 @@ func TestDiarySidebar_RendersEachState(t *testing.T) {
 	unreadable := nov
 	unreadable.Unreadable = true
 	ideas := notebook.SyncedNote{UUID: "n-ideas", Name: "Ideas"}
-	collapsed := domain.Session{Tabs: []domain.Tab{{ID: "d-oct", Kind: string(notebook.KindDigitalNote)}}}
+	collapsed := domain.Session{Tabs: []domain.Tab{{ID: "d-oct", Kind: notebook.KindDigitalNote}}}
 	expanded := collapsed
 	expanded.OpenFolders = []string{inkTreeID, diaryTreeID}
 	row := []string{">Diary<", `hx-patch="/api/folder/diary"`, `hx-target="#htmx-sidebar"`, `class="diary-tree__open" onclick="window.sieveWorkspace.notebooks.DiaryToday(&#34;`}
@@ -1305,7 +1305,7 @@ func TestInkDelete_RemovesSievesCopyAndItsTab(t *testing.T) {
 	srv, sp := newInkServer(t)
 	c := newStoredNotebook(t, sp.Store, sp.Notebooks, nil)
 	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
-		session.Tabs = append(session.Tabs, domain.Tab{ID: c.UUID(), Kind: string(notebook.KindDigitalNote)})
+		session.Tabs = append(session.Tabs, domain.Tab{ID: c.UUID(), Kind: notebook.KindDigitalNote})
 		session.ActiveIdx = len(session.Tabs) - 1
 	}); err != nil {
 		t.Fatal(err)
@@ -1344,7 +1344,7 @@ func TestInkRename_NamesTheNotebookEverywhereItIsShown(t *testing.T) {
 	}
 	c := newStoredNotebook(t, sp.Store, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "Ideas" })
 	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
-		session.Tabs, session.OpenFolders = []domain.Tab{{ID: c.UUID(), Kind: string(notebook.KindDigitalNote), DisplayName: "Ideas"}}, []string{inkTreeID}
+		session.Tabs, session.OpenFolders = []domain.Tab{{ID: c.UUID(), Kind: notebook.KindDigitalNote, DisplayName: "Ideas"}}, []string{inkTreeID}
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -82,12 +82,6 @@ func (h *ContextMenuHandler) handleFolderDelete(w http.ResponseWriter, r *http.R
 		h.Views.FoldersChanged()
 	}
 
-	// A folder delete answers with the whole workspace, not just the tree it
-	// visibly changed, because those broadcasts have just told every client to
-	// destroy the editors behind the deleted documents. If the ACTIVE note was
-	// one of them, the sidebar alone would leave the window with a torn-down
-	// editor and no mount to replace it — a blank dead end. The note delete
-	// answers the same shape for the same reason, through the same seam.
 	h.deletionReconciler().reconcile(w, deleted...)
 }
 

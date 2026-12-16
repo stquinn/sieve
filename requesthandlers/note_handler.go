@@ -11,14 +11,6 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// editorSwap is what editor.html mounts: the container, its kind and the mode
-// it was last in.
-type editorSwap struct {
-	UUID string
-	Mode string
-	Kind string
-}
-
 type NoteHandler struct {
 	ServiceProvider *sieve.ServiceProvider
 	Tmpl            *template.Template

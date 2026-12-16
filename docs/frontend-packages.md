@@ -358,8 +358,8 @@ It takes part in the Ask panel as every lens does, and knows no panel:
   implements the last two over the bound services it is constructed with beside the
   DocumentService (`MountBinding` hands it the workspace's `ServiceContext`):
   `editor.NameNow` and `editor.Rename`; a chat's new name reaches the model as the workspace's
-  `container-updated`, its tab through `TabLabels`, and the Chats item on that event filtered to
-  chats.
+  `container-updated`, its tab through the session the workspace then reads, and the Chats item on
+  that event filtered to chats.
 
 The Ask panel is pinned open for it because its `Mounting` says `pinsAskPanel` (below).
 
@@ -590,16 +590,36 @@ lenses and the chat lens draw it in the toolbar.
   panel's composer; the command popup draws with none. Its `desktop.open` is `openAddress`, which
   hands the address to the bound desktop's `Open`: Go decides what it names and opens it (a web
   page in the browser, an asset's file with the system's handler, else the container's tab, whose
-  leaf the answer names), and when it answers a tab the workspace presents it and its lens reveals
-  the leaf. A lens's `open-container` intent names a uuid only. `desktop.reveal` and
+  leaf the answer names), and when it answers a tab the workspace reads the session, shows the
+  tab it makes active, and its lens reveals the leaf. A lens's `open-container` intent names a uuid only. `desktop.reveal` and
   `desktop.export` are the desktop's `RevealAsset` and `ExportAsset`; `desktop.pickFile` is the
   bound `PickFile`, Go's native chooser, which reads the chosen file as a paste's content entry
   under the person's attachment ceiling: a refusal is told in an alert and answered as null.
   `ask.open` opens the Ask panel and `help.show` the shortcuts dialog the menu shows
   (`MenuCommands.showDialog`). The look's redraw signal fires when the `settings` topic goes
   stale (the theme is a setting).
+- **The session is Go's.** The `Workspace` holds the last session Go gave it (`session`, an
+  `editor.PageSession`: the tabs, each with its kind, name, filed status, intent, mode, presenting,
+  scroll and last viewed, the active tab, the panels and their sizes) and replaces it whole with
+  each one it is given: a session verb's answer (`OpenTab`, `Activate`, `CloseTabs`, `MoveTab`,
+  `SetPresenting`, `SetScroll`, the panels'), `detail.session` of a `sieve:session-updated`, or the
+  bound `Session` it reads at boot and when a container the session holds is renamed or moved. Its
+  session calls are made one at a time, each after the one before has settled. Taking a session,
+  it paints the strip (`TabStrip`), mounts the lens of the session's active tab when that is not
+  the tab shown, and lets go of every tab the session no longer holds. It states shown
+  (`Activate`) only the tab still active when the call's turn comes, and loads a lens's content
+  only after that; until the page has stated what it shows, Go tells it no block marks. A `Tab`
+  (`shell/tab.js`) is what the page holds for a tab whose lens it mounted: its mount, its editor
+  and the reader's view the editor last left; mode, presenting and which tab is active are the
+  session's.
+- `TabStrip` (`shell/tab-strip.js`): paints the tab strip into `#htmx-tabbar` from a session, each
+  tab's `data-tab-*` and `data-ctx-*` for its readers (the overflow and drag in `ui/tabbar.js`, the
+  context menu, the jobs spinner), and its edited marks from `SaveStates`; it dispatches
+  `sieve:tabs-painted` when what it paints changed, which `ui/tabbar.js` seats the active tab on.
+  A press on a tab opens it, on its close button closes it, and the new-tab button makes a note,
+  each a `Workspace` verb, by delegation on the host.
 - `LensTable` (`shell/lens-table.js`): which lens and provider a container gets, keyed by the kind
-  the server states (`data-kind`), never read off a uuid. A `Mounting` with `pinsAskPanel` pins
+  the session states for its tab, never read off a uuid. A `Mounting` with `pinsAskPanel` pins
   the Ask panel open, not dismissible, while its tab is active.
 - `AskPanel` (`shell/ask-panel.js`): the workspace's ONE Ask panel, constructed once over
   `#ask-panel`. It reaches the active lens only through its selection context (the target chip and
@@ -615,8 +635,8 @@ lenses and the chat lens draw it in the toolbar.
   The uuid is also the draft's place, handed to its `ComposerMount` (`setPlace`): each place keeps
   its own draft, in memory, and otherwise the panel writes in the place `''`, the workspace's. What
   Up recalls the panel hands the mount as a source (`recallFrom`): `questionsAsked()` of
-  `activeAskableLens()`, read at the key, so the panel keeps nothing of what it sent. Nothing tests a kind. `dropDraft(uuid)`, which `Workspace.closeTab` calls (a
-  deletion closes the tab too), forgets a place.
+  `activeAskableLens()`, read at the key, so the panel keeps nothing of what it sent. Nothing tests a kind. `dropDraft(uuid)`, which the `Workspace` calls when it lets
+  go of a tab (a closed tab, a deleted container), forgets a place.
 - `ComposerMount` (`shell/composer-mount.js`): the host's arrangement for a draft: the in-memory
   container, the `ComposerEditor` presenting it, the harvest. A place's drafts are `DraftPlace`s,
   private to the module, each holding a draft and where a recall stands in it. It is the
@@ -649,9 +669,8 @@ lenses and the chat lens draw it in the toolbar.
   container events and no topic, then calls the bound `Desktop.Listening`, which has the app tell
   the job snapshot and every edited container again. Topic, `SessionPart` and `ContainerChange` are
   the generated bindings' enums, re-exported by `ServiceContext`. `Workspace` hands a `sieve:container-updated` to the model mounted
-  for its uuid (`ContainerModel.applyContainerUpdate`), to `TabLabels` (`shell/tab-labels.js`),
-  which sets the name on that uuid's tab in the rendered strip, and, when a tab shows the uuid, to
-  the strip's refetch. A `content` update for a mount whose last load's traits say
+  for its uuid (`ContainerModel.applyContainerUpdate`) and, when the session holds the uuid and the
+  update is a `meta` or `location` change or a new name, reads the session again. A `content` update for a mount whose last load's traits say
   `reloadOnContentChange` (a notebook, a node) has the mount load again, into its model as a load;
   it is decided by those traits, never by kind, and no other update touches the editor. A version
   restore (`Workspace.restore`, from the Meta panel's restore form through `ContainerActions`) is
@@ -661,9 +680,9 @@ lenses and the chat lens draw it in the toolbar.
   `@wailsio/runtime` through `index.html`'s import map) and the generated bindings, as its own
   static imports, so they load with the page. Each bound Go service is a member, and **the member is
   the generated binding module itself**, unwrapped: `editor` (`bound.Editor`: an open
-  container's content by its uuid: loading it and every edit of it, its features, its jobs, the
-  active tab), `workspace` (`bound.Workspace`: the workspace by container uuid or kind: making,
-  renaming, deleting and naming a container, its tabs, the commands, mentions and addresses, the
+  container's content by its uuid: loading it and every edit of it, its features, its jobs),
+  `workspace` (`bound.Workspace`: the workspace by container uuid or kind: making, renaming,
+  deleting and naming a container, the session and its tabs, the commands, mentions and addresses, the
   spelling dictionary, the page's settings, the panels and their sizes), `prompts` (`bound.Prompts`: a prompt's addendum), `library`
   (`bound.Library`: `OpenLibrary`, `CreateLibrary`, and moving a note between folders),
   `notebooks` (`bound.Notebooks`: the live note, a page's ink, opening one on its tablet, syncing
@@ -676,9 +695,10 @@ lenses and the chat lens draw it in the toolbar.
   `events`' runtime), which is how a test builds one; `test/helpers/service-rig.js`
   `fakeServices()` is a whole fake of it.
 - The page's entry (`shell/main.js`, the module `index.html` loads) builds the `ServiceContext`,
-  then the `Workspace` over it, exposes it as `window.sieveWorkspace` and boots it (tab strip,
-  chrome, editor lifecycle, then its events: `bootEvents`, after which the app's events reach the
-  views and the active tab is declared), all before `DOMContentLoaded`. `Workspace`
+  then the `Workspace` over it, exposes it as `window.sieveWorkspace` and boots it (chrome, with
+  the tab strip, editor lifecycle, then its events: `bootEvents`, after which the app's events
+  reach the views and the workspace reads the session and shows its active tab), all before
+  `DOMContentLoaded`. `Workspace`
   passes the context to what needs it: `MountBinding` hands it to each provider beside the
   DocumentService. A page the desktop app does not host cannot load the runtime, so the entry
   fails to load and the page has no workspace. `shell/workspace.js` has no side effects, so a
@@ -703,7 +723,7 @@ lenses and the chat lens draw it in the toolbar.
   or an element declares (`data-action="open-library"`, `"create-library"`, a form
   `"create-library-at"` with a `path`), after the running AI jobs end and the `Workspace` has
   stopped (`SieveWorkspace.stop`: its save landed, then every editor and mount, the focus dwell,
-  the scroll save, the ink it follows, the page drawings and the queued tab declarations quiet), so
+  the scroll save, the ink it follows, the page drawings and the queued session calls quiet), so
   the bound call that opens the library is the last the page makes. Once it answers the page
   reloads whole: over the library opened, or, after saying the refusal, over the library still
   open. `shell/main.js` builds it.

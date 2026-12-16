@@ -133,12 +133,14 @@ type Invalidation struct {
 	Topic Topic `json:"topic"`
 }
 
-// SessionUpdated is a write of the session, and the parts of it the write
-// changed (domain.Session.Changes); Parts is empty, never nil, for a write that
-// changed none. It carries none of the session: a view refetches when Parts
-// names a part it shows.
+// SessionUpdated is a write of the session: the parts of it the write changed
+// (domain.Session.Changes), empty, never nil, for a write that changed none, and
+// the session written, as the page paints it, whole. Session is nil while no
+// library is open to read it in. A view that refetches what it shows does so
+// when Parts names a part it shows.
 type SessionUpdated struct {
-	Parts []domain.SessionPart `json:"parts"`
+	Parts   []domain.SessionPart `json:"parts"`
+	Session *editor.PageSession  `json:"session"`
 }
 
 // ContainerUpdated tells the page u (containerUpdatedEvent).
@@ -153,7 +155,8 @@ func (a *App) ContainerDeleted(uuid string, kind domain.ContainerKind) {
 // JobsChanged tells the page s (jobsChangedEvent).
 func (a *App) JobsChanged(s services.JobsSnapshot) { a.emit(jobsChangedEvent, s) }
 
-// SessionChanged tells the page the parts of the session a write changed
+// SessionChanged tells the page the parts of the session a write changed and
+// the session written, as the open library's workspace shapes it
 // (sessionUpdatedEvent), and the prompts topic when it showed or hid the prompts
 // panel, so the panel refetches what it shows.
 func (a *App) SessionChanged(before, after domain.Session) {
@@ -161,7 +164,12 @@ func (a *App) SessionChanged(before, after domain.Session) {
 	if parts == nil {
 		parts = []domain.SessionPart{}
 	}
-	a.emit(sessionUpdatedEvent, SessionUpdated{Parts: parts})
+	updated := SessionUpdated{Parts: parts}
+	if current := a.orch.Current(); current != nil && current.Workspace != nil {
+		page := current.Workspace.PageSessionOf(after)
+		updated.Session = &page
+	}
+	a.emit(sessionUpdatedEvent, updated)
 	if before.ShowPrompts != after.ShowPrompts {
 		a.invalidate(TopicPrompts)
 	}
@@ -963,11 +971,10 @@ func (a *App) Open(address string) (domain.Opened, error) {
 	if err != nil {
 		return domain.Opened{}, fmt.Errorf("open: %w", err)
 	}
-	tab, err := current.Workspace.OpenTab(target.UUID)
-	if err != nil {
+	if _, err := current.Workspace.OpenTab(target.UUID); err != nil {
 		return domain.Opened{}, fmt.Errorf("open: %w", err)
 	}
-	return domain.Opened{Tab: &tab, Leaf: target.BlockID}, nil
+	return domain.Opened{Tab: target.UUID, Leaf: target.BlockID}, nil
 }
 
 // openAsset opens asset's file with the desktop's own handler for it when its

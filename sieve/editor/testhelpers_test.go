@@ -461,7 +461,7 @@ func hearJobs(es *editorService, uuid string, h *heardBlocks) *heardBlocks {
 }
 
 // activate makes uuid the active container, the one the inspection engine checks and whose job
-// changes are told, as the page's SetActiveTab does, without the check SetActiveTab asks for.
+// changes are told, as Show does, without the check Show asks for.
 func activate(es *editorService, uuid string) {
 	es.mu.Lock()
 	defer es.mu.Unlock()

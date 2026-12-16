@@ -105,7 +105,7 @@ func TestTab_ContainerKind(t *testing.T) {
 	if legacy.ShowsNonDocument("no-such-tab") || !round.ShowsNonDocument("c-1") {
 		t.Error("ShowsNonDocument: a tab nobody has open is not a non-document; a code tab is one")
 	}
-	for _, kind := range []string{string(ChatKind), string(NotebookKind)} {
+	for _, kind := range []ContainerKind{ChatKind, NotebookKind} {
 		if !(Tab{ID: "c-2", Kind: kind}).ShowsContainer() {
 			t.Errorf("a %s tab does not show a stored container", kind)
 		}
@@ -135,9 +135,9 @@ func TestTab_FollowKeepsItsNameOverANamelessContainer(t *testing.T) {
 	meta := ms.Meta()
 	delete(meta, "display_name")
 	ms.SetMeta(meta)
-	tab := Tab{ID: ms.Key(), Kind: string(KindNote), DisplayName: "Draft", Status: "filed"}
+	tab := Tab{ID: ms.Key(), Kind: KindNote, DisplayName: "Draft", Status: "filed"}
 	tab.Follow(NewBuffer(ms, paragraphs))
-	if want := (Tab{ID: ms.Key(), Kind: string(KindBuffer), DisplayName: "Draft", Status: "unfiled", UserIntent: "keep"}); tab != want {
+	if want := (Tab{ID: ms.Key(), Kind: KindBuffer, DisplayName: "Draft", Status: "unfiled", UserIntent: "keep"}); tab != want {
 		t.Errorf("followed to %+v, want %+v", tab, want)
 	}
 }

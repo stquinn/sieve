@@ -1733,7 +1733,7 @@ func TestNotebookSync_TheLiveViewLastsFromTheFirstLiveNoteToTheGraceAfterTheLast
 			t.Fatalf("before anything is live: %v", err)
 		}
 		if _, err := rig.state.UpdateSession(func(session *domain.Session) {
-			session.Tabs, session.ActiveIdx = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: view.UUID(), Kind: string(KindLive)}}, 1
+			session.Tabs, session.ActiveIdx = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: view.UUID(), Kind: KindLive}}, 1
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -2782,7 +2782,7 @@ func TestNotebookSync_ATitleSyncedFromTheTabletNamesTheNote(t *testing.T) {
 				}
 				name := rig.svc.noteName(uuid)
 				if _, err := rig.state.UpdateSession(func(session *domain.Session) {
-					session.Tabs = []domain.Tab{{ID: uuid, Kind: string(KindDigitalNote), DisplayName: name}}
+					session.Tabs = []domain.Tab{{ID: uuid, Kind: KindDigitalNote, DisplayName: name}}
 				}); err != nil {
 					t.Fatal(err)
 				}

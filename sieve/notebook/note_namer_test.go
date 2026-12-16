@@ -183,7 +183,7 @@ func TestNoteNamer_NamesANoteOnceItHasSettled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rig := newNamerRig(t, inkLog()...)
 		if _, err := rig.state.UpdateSession(func(session *domain.Session) {
-			session.Tabs = []domain.Tab{{ID: rig.uuid(), Kind: string(KindDigitalNote), DisplayName: "Ideas"}, {ID: "other", DisplayName: "Other"}}
+			session.Tabs = []domain.Tab{{ID: rig.uuid(), Kind: KindDigitalNote, DisplayName: "Ideas"}, {ID: "other", DisplayName: "Other"}}
 		}); err != nil {
 			t.Fatal(err)
 		}

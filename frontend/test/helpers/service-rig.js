@@ -134,6 +134,21 @@ export function content(uuid, opts = {}) {
 }
 
 /**
+ * The session as Go gives it the page (`editor.PageSession`): a tab of each of
+ * `ids`, in order, `active` the active one (the last by default), every tab a
+ * note in wysiwyg unless `tab` says otherwise.
+ * @param {string[]} ids @param {string} [active] @param {Record<string, any>} [tab]
+ */
+export function pageSession(ids, active = ids[ids.length - 1] || '', tab = {}) {
+  return {
+    tabs: ids.map((id) => ({ id, kind: 'note', name: '', status: '', intent: '', mode: 'wysiwyg', presenting: false, scroll: 0, lastViewed: 0, ...tab })),
+    active,
+    panels: { sidebar: false, meta: false, prompts: false, toolbar: false, askPanel: false, lineNumbers: false },
+    sizes: { sidebarWidth: 0, metaWidth: 0, promptsHeight: 0, askPanelHeight: 0 },
+  }
+}
+
+/**
  * Every function a generated binding module exports, as a spy that resolves
  * nothing, overridden by `answers` where a test needs the call to answer data.
  * @param {Record<string, unknown>} binding @param {Record<string, (...args: any[]) => any>} answers
@@ -152,7 +167,8 @@ function fakeBinding(binding, answers) {
  * An object of ServiceContext's shape: every function each bound service's
  * generated binding exports, as a spy that resolves, and the desktop app's
  * events (a FakeEvents). The calls that answer data answer the least a caller
- * reads: the workspace's tab verbs a tab of the id asked, in wysiwyg; the
+ * reads: the workspace's OpenTab a session of the one tab asked, and its
+ * CloseTabs a session of one tab, 'after-close'; the
  * editor's Load, Restore and EnterWysiwyg an empty container; every call that
  * changes blocks no change; a lookup nothing.
  */
@@ -174,8 +190,8 @@ export function fakeServices() {
     workspace: /** @type {any} */ (fakeBinding(Workspace, {
       NewContainer: (/** @type {string} */ kind) => Promise.resolve({ uuid: 'new-' + kind, kind, name: '', meta: {} }),
       Rename: (/** @type {string} */ uuid, /** @type {string} */ name) => Promise.resolve({ uuid, kind: 'chat', name, meta: {} }),
-      OpenTab: (/** @type {string} */ id) => Promise.resolve({ id, mode: 'wysiwyg' }),
-      CloseTabs: () => Promise.resolve({ id: 'after-close', mode: 'wysiwyg' }),
+      OpenTab: (/** @type {string} */ id) => Promise.resolve(pageSession([id])),
+      CloseTabs: () => Promise.resolve(pageSession(['after-close'])),
       SetUserIntent: (/** @type {string} */ uuid) => Promise.resolve({ uuid }),
       NewDocumentFromTranscript: () => Promise.resolve(''),
       Mentions: () => Promise.resolve([]),

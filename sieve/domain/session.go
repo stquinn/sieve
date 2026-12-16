@@ -7,20 +7,32 @@ import (
 	"time"
 )
 
+// EditorMode is the shape a tab shows its container in.
+type EditorMode string
+
+const (
+	// ModeWysiwyg shows the container as blocks.
+	ModeWysiwyg EditorMode = "wysiwyg"
+	// ModeMarkdown shows a document as its serialized text, and a prompt always.
+	ModeMarkdown EditorMode = "markdown"
+)
+
 // Tab represents one open tab in a session.
 type Tab struct {
 	ID string `json:"id"` // UUID (or "prompt:name" for prompts)
 	// Kind is the shown container's own noun: a ContainerKind, a block kind, or
 	// TabKindPrompt. A session written before tabs carried one leaves it empty, so
 	// read it through ContainerKind.
-	Kind        string `json:"kind,omitempty"`
-	Scroll      int    `json:"scroll"`
-	Active      bool   `json:"active"`
-	Mode        string `json:"mode"`                  // "wysiwyg" or "markdown"
-	DisplayName string `json:"displayName,omitempty"` // cached display name — avoids blank label on startup
-	Status      string `json:"status,omitempty"`      // "unfiled" or "filed"
-	UserIntent  string `json:"userIntent,omitempty"`  // "keep" or "trash"
-	Presenting  bool   `json:"presenting,omitempty"`  // left in Presentation Mode
+	Kind   ContainerKind `json:"kind,omitempty"`
+	Scroll int           `json:"scroll"`
+	// Active is stored as it was read and written by nothing: which tab is
+	// active is Session.ActiveIdx.
+	Active      bool         `json:"active"`
+	Mode        EditorMode   `json:"mode"`
+	DisplayName string       `json:"displayName,omitempty"` // cached display name — avoids blank label on startup
+	Status      FilingStatus `json:"status,omitempty"`
+	UserIntent  UserIntent   `json:"userIntent,omitempty"`
+	Presenting  bool         `json:"presenting,omitempty"` // left in Presentation Mode
 	// LastViewed is when the tab last became the active one, in Unix milliseconds; 0 for a tab
 	// never made active since tabs carried it. Session.Activate stamps it.
 	LastViewed int64 `json:"lastViewed,omitempty"`
@@ -32,7 +44,7 @@ type Tab struct {
 func (t Tab) ContainerKind() ContainerKind {
 	switch {
 	case t.Kind != "":
-		return ContainerKind(t.Kind)
+		return t.Kind
 	case strings.HasPrefix(t.ID, "prompt:"):
 		return TabKindPrompt
 	case t.Status == KindNote.FiledStatus():
@@ -63,7 +75,7 @@ func (t Tab) ShowsContainer() bool {
 // that is "". A document also gives the tab its filed status and the intent the
 // user declared for it, none clearing the tab's.
 func (t *Tab) Follow(c Container) {
-	t.Kind = string(c.Kind())
+	t.Kind = c.Kind()
 	if name := c.Name(); name != "" {
 		t.DisplayName = name
 	}
@@ -73,7 +85,7 @@ func (t *Tab) Follow(c Container) {
 	t.Status = c.Kind().FiledStatus()
 	t.UserIntent = ""
 	if intent := c.Meta().UserIntent(); intent != nil {
-		t.UserIntent = *intent
+		t.UserIntent = UserIntent(*intent)
 	}
 }
 

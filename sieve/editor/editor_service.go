@@ -71,13 +71,6 @@ type PageEditor interface {
 	// between the write and the adoption. Any container but a document is refused
 	// (ErrNotDocument), and so is a version its history does not hold.
 	Restore(uuid string, version int) (Content, error)
-	// SetActiveTab declares uuid the container the page shows, the one whose
-	// block changes and marks are told, and checks it again with the inspection
-	// engine (InspectionEngine.CheckAndPush), even when it was already the active
-	// one, so its marks always follow a declaration. The focus on any other
-	// container clears. "" declares nothing shown. Until the page declares one,
-	// no editor:block-changed or editor:marks event is sent.
-	SetActiveTab(uuid string)
 	// ApplyOp applies one block op (create, update, replace, delete, move) to the
 	// open document uuid's block tree and returns the changes it made. Create is
 	// uniform for every kind, prose included: the one create lifecycle (InitAttrs,
@@ -332,11 +325,19 @@ type EditorService interface {
 	// a copy dispatched holds it until it settles. Nothing in source is changed and
 	// nothing links the two.
 	NewDocument(name, source string, blocks []domain.SieveBlock) (string, error)
-	// ActiveContainer is the uuid of the container the page last declared it
-	// shows (SetActiveTab); "" until the page declares one. It is run state: the
-	// session's persisted active tab is the page's hint for which tab to show on
-	// restore, never the active container.
+	// ActiveContainer is the uuid of the container the page last stated it
+	// shows (Show); "" until the page states one. It is run state: the session's
+	// persisted active tab is which tab the page is to show, never the active
+	// container.
 	ActiveContainer() string
+	// Show makes uuid the container the page shows, the one whose block changes
+	// and marks are told, and checks it again with the inspection engine
+	// (InspectionEngine.CheckAndPush), even when it was already the active one,
+	// so its marks always follow. The focus on any other container clears. ""
+	// makes nothing shown. Until it is told one, no editor:block-changed or
+	// editor:marks event is sent. WorkspaceService.Activate is how the page tells
+	// it.
+	Show(uuid string)
 	// Hide declares that the page no longer shows container uuid: when uuid is the
 	// active container, no container is active afterwards. Anything else changes
 	// nothing.
@@ -442,7 +443,7 @@ type editorService struct {
 	blockEvents BlockEvents
 	events      ContainerEvents   // hears what is told of a stored container; nil hears nothing
 	inspection  *InspectionEngine // observed after every op lands on a shadow; nil is a no-op (most tests never wire inspection)
-	// active is the container the page declared it shows (SetActiveTab).
+	// active is the container the page stated it shows (Show).
 	// focused is the document the user is reading right now, and focusListener
 	// hears it change. All are volatile run state, guarded by mu like the rest.
 	active        string
@@ -844,7 +845,7 @@ func (es *editorService) ActiveContainer() string {
 	return es.active
 }
 
-func (es *editorService) SetActiveTab(uuid string) {
+func (es *editorService) Show(uuid string) {
 	es.mu.Lock()
 	es.active = uuid
 	inspection := es.inspection
@@ -1508,7 +1509,7 @@ func (es *editorService) EnterMarkdown(uuid string) (string, error) {
 	merged := shadow.ContentForSave() // derives from the tree before the mode switch
 	shadow.EnterMarkdownMode(merged)
 	logger.Info("editor: enter-markdown", "uuid", uuid, "bytes", len(merged))
-	es.updateTab(uuid, func(t *domain.Tab) { t.Mode = "markdown" })
+	es.updateTab(uuid, func(t *domain.Tab) { t.Mode = domain.ModeMarkdown })
 	return merged, nil
 }
 
@@ -1528,7 +1529,7 @@ func (es *editorService) EnterWysiwyg(uuid string) (Content, error) {
 			"uuid", uuid, "prior_blocks", prior)
 	}
 	logger.Info("editor: enter-wysiwyg", "uuid", uuid, "blocks_reparsed", n)
-	es.updateTab(uuid, func(t *domain.Tab) { t.Mode = "wysiwyg" })
+	es.updateTab(uuid, func(t *domain.Tab) { t.Mode = domain.ModeWysiwyg })
 	return es.Load(uuid)
 }
 

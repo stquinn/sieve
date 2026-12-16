@@ -20,6 +20,10 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 vi.mock('../src/static/shell/tab.js', () => ({
   SieveTab: class {
     constructor(uuid) { this.uuid = uuid; this.editor = null; this.mount = null }
+    attachMount(mount) { this.mount = mount }
+    detachMount() { this.mount = null }
+    attachEditor(editor) { this.editor = editor }
+    detachEditor() { this.editor = null }
     // Activating a tab points the host's selection stream at it.
     onSelectionUpdate() { return () => {} }
     onHeldEdits() { return () => {} }
@@ -35,7 +39,7 @@ vi.mock('../src/static/shell/ask-panel.js', () => ({
 vi.mock('../src/static/shell/find-dialog.js', () => ({ FindDialog: class {} }))
 vi.mock('../src/static/shell/status-bar.js', () => ({ StatusBar: class {} }))
 vi.mock('../src/static/shell/sidebar-view.js', () => ({
-  SidebarView: class { attach() { return this } },
+  SidebarView: class { attach() { return this } setActive() {} },
 }))
 vi.mock('../src/static/shell/command-badges.js', () => ({ CommandBadges: class {} }))
 
@@ -97,7 +101,7 @@ function rightClick(el) {
 /** The tab's document lens, mounted. */
 function mountNote() {
   const lens = lensIn(noteMount, 'note')
-  ws.openTab('u-1').editor = lens
+  ws.activateDocument('u-1', {}, 'note').attachEditor(lens)
   return lens
 }
 

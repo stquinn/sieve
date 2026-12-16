@@ -166,7 +166,7 @@ func TestServiceProvider_EachLibraryReadsBlocksThroughARegistryOfItsOwn(t *testi
 func TestServiceProvider_ANewProviderClosesAnEarlierRunsLiveTabs(t *testing.T) {
 	dir := newLibrary(t, func(state services.StateService) {
 		if _, err := state.UpdateSession(func(session *domain.Session) {
-			session.Tabs = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: "an-old-live-view", Kind: string(notebook.KindLive)}, {ID: "code", Kind: "code"}}
+			session.Tabs = []domain.Tab{{ID: "a-note", Kind: "note"}, {ID: "an-old-live-view", Kind: notebook.KindLive}, {ID: "code", Kind: "code"}}
 			session.ActiveIdx = 1
 		}); err != nil {
 			t.Fatal(err)
@@ -231,7 +231,7 @@ func TestServiceProvider_TheBoundWorkspaceActsThroughTheServiceOfEachKind(t *tes
 				t.Fatal(err)
 			}
 			if _, err := s.State.UpdateSession(func(session *domain.Session) {
-				session.Tabs = []domain.Tab{{ID: uuid, Kind: string(c.Kind()), DisplayName: "Before"}}
+				session.Tabs = []domain.Tab{{ID: uuid, Kind: c.Kind(), DisplayName: "Before"}}
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -737,7 +737,7 @@ func TestServiceProvider_ATabletsNoteIsStoredAsANotebook(t *testing.T) {
 	}
 
 	if _, err := s.State.UpdateSession(func(session *domain.Session) {
-		session.Tabs = []domain.Tab{{ID: uuid, Kind: string(domain.NotebookKind), DisplayName: "Ideas"}}
+		session.Tabs = []domain.Tab{{ID: uuid, Kind: domain.NotebookKind, DisplayName: "Ideas"}}
 	}); err != nil {
 		t.Fatal(err)
 	}

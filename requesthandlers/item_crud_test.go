@@ -89,8 +89,6 @@ func newItemServerCountingJobs(t *testing.T) (*httptest.Server, *sieve.ServicePr
 	(&NoteHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&ContextMenuHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&SessionHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
-	(&TabHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
-	(&EditorHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	(&MetaHandler{ServiceProvider: sp, Tmpl: tmpl}).RegisterPaths(r)
 	NewAssetHandler(sp, nil).RegisterPaths(r)
 	srv := httptest.NewServer(r)
@@ -103,30 +101,21 @@ type countedJobs struct{ atomic.Int32 }
 
 func (c *countedJobs) JobsChanged(services.JobsSnapshot) { c.Add(1) }
 
-// openTab opens a tab of id, as the page's bound workspace does.
-func openTab(t *testing.T, sp *sieve.ServiceProvider, id string) domain.Tab {
+// openTab opens a tab of id, as the page's bound workspace does, and answers the tab, active now,
+// as the page paints it.
+func openTab(t *testing.T, sp *sieve.ServiceProvider, id string) editor.PageTab {
 	t.Helper()
-	tab, err := sp.Workspace.OpenTab(id)
+	session, err := sp.Workspace.OpenTab(id)
 	if err != nil {
 		t.Fatalf("OpenTab(%s): %v", id, err)
 	}
-	return tab
-}
-
-// openedView opens a tab of id as openTab does and answers what the page then shows: the tab
-// strip and the editor mounted for the tab.
-func openedView(t *testing.T, srv *httptest.Server, sp *sieve.ServiceProvider, id string) string {
-	t.Helper()
-	tab := openTab(t, sp, id)
-	var view strings.Builder
-	for _, path := range []string{"/ui/views/tabs", "/ui/views/editor?uuid=" + tab.ID + "&mode=" + tab.Mode} {
-		status, body := do(t, http.MethodGet, srv.URL+path, "", "")
-		if status != http.StatusOK {
-			t.Fatalf("GET %s: %d %s", path, status, body)
+	for _, tab := range session.Tabs {
+		if tab.ID == session.Active {
+			return tab
 		}
-		view.WriteString(body)
 	}
-	return view.String()
+	t.Fatalf("OpenTab(%s) answered %+v, with no active tab", id, session)
+	return editor.PageTab{}
 }
 
 // closeTabs closes the tabs of ids, as the page's bound workspace does.
@@ -373,13 +362,10 @@ func seedNotesInFolder(t *testing.T, srv *httptest.Server, sp *sieve.ServiceProv
 	return folder, held
 }
 
-// A folder delete answers with the SAME workspace fragment a note delete does,
-// and it has to: the announcement it just made tells every client to destroy the
-// editor behind each deleted uuid. Answer with the sidebar alone and the window
-// that had one of those notes open is left with a torn-down editor, a mount
-// still stamped with the dead uuid, and nothing to re-init it — a blank dead
-// end no further interaction recovers from.
-func TestFolderDelete_HandsBackAWorkspaceWhenItTookTheActiveNote(t *testing.T) {
+// A folder delete that took the active note leaves the session on a survivor, which the page
+// mounts on hearing the session written, and answers with the sidebar alone, on the same terms the
+// note delete answers: the sidebar as a CONTENT swap, so its host survives.
+func TestFolderDelete_LeavesTheSessionOnASurvivorWhenItTookTheActiveNote(t *testing.T) {
 	srv, sp := newItemServer(t)
 	folder, held := seedNotesInFolder(t, srv, sp, "Doomed", "First", "Second")
 
@@ -400,30 +386,14 @@ func TestFolderDelete_HandsBackAWorkspaceWhenItTookTheActiveNote(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("delete folder status %d: %s", status, body)
 	}
-
-	// The response carries a live editor mount for the tab that survived, which
-	// is the signal the client re-inits on.
-	if !strings.Contains(body, `id="tiptap-mount"`) {
-		t.Error("the answer carries no editor mount, so nothing re-mounts")
-	}
-	if !strings.Contains(body, `data-uuid="`+survivor+`"`) {
-		t.Errorf("the editor mount does not name the surviving note %s", survivor)
-	}
-	for uuid := range held {
-		if strings.Contains(body, `data-uuid="`+uuid+`"`) {
-			t.Errorf("the editor mount names the deleted note %s", uuid)
-		}
-	}
-	// …alongside the tab strip and the sidebar, on the same terms the note
-	// delete answers: the sidebar as a CONTENT swap, so its host survives.
-	if !strings.Contains(body, `id="tabs-area"`) {
-		t.Error("the answer is not the tab strip")
-	}
 	if !strings.Contains(body, `hx-swap-oob="innerHTML:#htmx-sidebar"`) {
 		t.Errorf("the sidebar must ride back as a content swap, got %q", body)
 	}
 	if strings.Contains(body, `id="htmx-sidebar"`) {
 		t.Errorf("the answer re-declares the sidebar host, which strips its triggers: %q", body)
+	}
+	if strings.Contains(body, `id="tiptap-mount"`) || strings.Contains(body, `id="tabs-area"`) {
+		t.Errorf("the answer carries what the page paints from the session: %q", body)
 	}
 
 	// The server session agrees with what it just sent: no tab names a document
@@ -439,6 +409,9 @@ func TestFolderDelete_HandsBackAWorkspaceWhenItTookTheActiveNote(t *testing.T) {
 	}
 	if session.Tabs[session.ActiveIdx].ID != survivor {
 		t.Errorf("active tab = %s, want the survivor %s", session.Tabs[session.ActiveIdx].ID, survivor)
+	}
+	if page := sp.Workspace.Session(); page.Active != survivor || len(page.Tabs) != 1 {
+		t.Errorf("the page is given %+v, want the survivor %s active", page, survivor)
 	}
 }
 
@@ -739,9 +712,8 @@ func TestSidebarDialog_KindPicksTheTemplate(t *testing.T) {
 }
 
 // A notebook opens in a tab of its own kind through the one open route, named
-// for the notebook, mounted with its kind; its asset is served; and closing the
-// tab removes it and nothing else — no write, no filing job — while closing a
-// buffer files it.
+// for the notebook; its asset is served; and closing the tab removes it and
+// nothing else — no write, no filing job — while closing a buffer files it.
 func TestContainerTab_OpensServesItsAssetAndClosesWithoutFiling(t *testing.T) {
 	srv, sp, transitions := newItemServerCountingJobs(t)
 	sp.Registry.Register(notebook.NewInkPageKind(sp.Registry))
@@ -751,18 +723,15 @@ func TestContainerTab_OpensServesItsAssetAndClosesWithoutFiling(t *testing.T) {
 		t.Fatalf("SaveAsset: %v", err)
 	}
 
-	body := openedView(t, srv, sp, uuid)
-	for _, want := range []string{`data-tab-kind="digital-note"`, `data-ctx-type="notebook"`, `data-ctx-name="Ideas"`, `data-uuid="` + uuid + `"`, `data-kind="digital-note"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("open response lacks %s", want)
-		}
+	if tab := openTab(t, sp, uuid); tab.Kind != domain.NotebookKind || tab.Name != "Ideas" {
+		t.Errorf("the notebook's tab is %+v", tab)
 	}
 	tabs := sp.State.LoadSession().Tabs
-	if len(tabs) != 1 || tabs[0].ID != uuid || tabs[0].Kind != string(domain.NotebookKind) || tabs[0].IsDocument() {
+	if len(tabs) != 1 || tabs[0].ID != uuid || tabs[0].Kind != domain.NotebookKind || tabs[0].IsDocument() {
 		t.Fatalf("session tabs = %+v, want the container's tab, saved with its kind", tabs)
 	}
-	if _, body := do(t, http.MethodGet, srv.URL+"/ui/views/tabs", "", ""); !strings.Contains(body, `data-tab-kind="digital-note"`) {
-		t.Errorf("the tab strip refreshed the container's tab away: %s", body)
+	if page := sp.Workspace.Session(); len(page.Tabs) != 1 || page.Tabs[0].Kind != domain.NotebookKind {
+		t.Errorf("the session given the page refreshed the container's tab away: %+v", page)
 	}
 	if status, body := do(t, http.MethodGet, srv.URL+"/ui/assets/"+uuid+"/strokes.jsonl", "", ""); status != http.StatusOK || body != "12345" {
 		t.Errorf("asset = %d %q, want the container's bytes", status, body)
@@ -796,10 +765,10 @@ func TestContainerTab_OpensServesItsAssetAndClosesWithoutFiling(t *testing.T) {
 	waitFor(t, func() bool { return transitions.Load() > before }, "closing a buffer files it")
 }
 
-// A session written before tabs carried a kind renders exactly as it did: a
-// prompt id is a prompt, every other tab a document of its filed status.
-func TestTabStrip_ASessionWithoutKindsRendersAsBefore(t *testing.T) {
-	srv, sp, _ := newItemServerCountingJobs(t)
+// A session written before tabs carried a kind is given the page as it was always read: a prompt
+// id is a prompt, every other tab a document of its filed status.
+func TestSession_ASessionWithoutKindsIsReadAsBefore(t *testing.T) {
+	_, sp, _ := newItemServerCountingJobs(t)
 	buf, err := sp.Documents.New(domain.KindBuffer)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -813,32 +782,21 @@ func TestTabStrip_ASessionWithoutKindsRendersAsBefore(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSession: %v", err)
 	}
-	_, body := do(t, http.MethodGet, srv.URL+"/ui/views/tabs", "", "")
-	for _, want := range []string{
-		`data-tab-id="` + buf.UUID() + `"
-     data-tab-idx="0"
-     data-tab-kind="buffer"`,
-		`data-tab-kind="note"
-     data-tab-viewed="0"
-     data-ctx-id="01a1adb4-6ba7-752e-888e-a38846df8200"
-     data-ctx-type="note"`,
-		`data-tab-kind="prompt"
-     data-tab-viewed="0"
-     data-ctx-id="prompt:file"
-     data-ctx-type="prompt"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("tab strip lacks %q", want)
-		}
+	var kinds []domain.ContainerKind
+	for _, tab := range sp.Workspace.Session().Tabs {
+		kinds = append(kinds, tab.Kind)
+	}
+	if want := []domain.ContainerKind{domain.KindBuffer, domain.KindNote, domain.TabKindPrompt}; !slices.Equal(kinds, want) {
+		t.Errorf("the tabs are given the page as %v, want %v", kinds, want)
 	}
 }
 
 // A tab is stamped as viewed when it becomes the active one — opened, opened again, made new, or
-// made active by the close of the tab before it — and at no other time: a reorder, a strip
-// rendered from the session and a close that leaves the active tab active stamp nothing. The
-// stamp is saved in the session and rendered on the tab.
-func TestTabStrip_ATabIsStampedViewedWhenItBecomesActive(t *testing.T) {
-	srv, sp, _ := newItemServerCountingJobs(t)
+// made active by the close of the tab before it — and at no other time: a reorder, the session
+// read and a close that leaves the active tab active stamp nothing. The stamp is saved in the
+// session and given the page on the tab.
+func TestSession_ATabIsStampedViewedWhenItBecomesActive(t *testing.T) {
+	_, sp, _ := newItemServerCountingJobs(t)
 	var docs []string
 	for i := 0; i < 3; i++ {
 		d, err := sp.Documents.New(domain.KindBuffer)
@@ -871,10 +829,10 @@ func TestTabStrip_ATabIsStampedViewedWhenItBecomesActive(t *testing.T) {
 	}
 
 	before := viewed()
-	if err := sp.Workspace.MoveTab(2, 0); err != nil {
+	if _, err := sp.Workspace.MoveTab(2, 0); err != nil {
 		t.Fatalf("MoveTab: %v", err)
 	}
-	do(t, http.MethodGet, srv.URL+"/ui/views/tabs", "", "")
+	sp.Workspace.Session()
 	closeTabs(t, sp, docs[1])
 	if after := viewed(); !reflect.DeepEqual(after, map[string]int64{docs[0]: before[docs[0]], docs[2]: before[docs[2]]}) {
 		t.Errorf("a reorder, a render and a close of another tab stamped %v, want %v", after, before)
@@ -900,41 +858,32 @@ func TestTabStrip_ATabIsStampedViewedWhenItBecomesActive(t *testing.T) {
 	if fresh := session.Tabs[session.ActiveIdx]; fresh.LastViewed <= viewed()[docs[2]] {
 		t.Errorf("a new note's tab is stamped %d", fresh.LastViewed)
 	}
-	_, body := do(t, http.MethodGet, srv.URL+"/ui/views/tabs", "", "")
-	if want := fmt.Sprintf(`data-tab-viewed="%d"`, viewed()[docs[2]]); !strings.Contains(body, want) {
-		t.Errorf("the strip lacks %s:\n%s", want, body)
+	for _, tab := range sp.Workspace.Session().Tabs {
+		if tab.ID == docs[2] && tab.LastViewed != viewed()[docs[2]] {
+			t.Errorf("the page is given the tab viewed at %d, want %d", tab.LastViewed, viewed()[docs[2]])
+		}
 	}
 }
 
-// A synced notebook's tab and the Live view's carry their own menus, and a notebook with no name
-// and no title from its tablet reads as an untitled notebook, never as its kind.
-func TestTabStrip_NotebookTabsCarryTheirOwnMenus(t *testing.T) {
-	srv, sp, _ := newItemServerCountingJobs(t)
+// A synced notebook's tab and the Live view's are given the page with their own kinds, and a
+// notebook with no name and no title from its tablet reads as an untitled notebook, never as its
+// kind.
+func TestSession_NotebookTabsCarryTheirOwnKinds(t *testing.T) {
+	_, sp, _ := newItemServerCountingJobs(t)
 	sp.Registry.Register(notebook.NewInkPageKind(sp.Registry))
 	c := newStoredNotebook(t, sp.Store, sp.Notebooks, func(f *domain.NotebookFacts) { f.Title = "" })
-	openTab(t, sp, c.UUID())
-	if tab := sp.State.LoadSession().Tabs[0]; tab.DisplayName != "Untitled notebook" {
-		t.Errorf("an untitled notebook's tab reads %q", tab.DisplayName)
+	if tab := openTab(t, sp, c.UUID()); tab.Name != "Untitled notebook" {
+		t.Errorf("an untitled notebook's tab reads %q", tab.Name)
 	}
 	if _, err := sp.State.UpdateSession(func(session *domain.Session) {
-		session.Tabs = append(session.Tabs, domain.Tab{ID: "v-live", Kind: string(notebook.KindLive), DisplayName: "Live"})
+		session.Tabs = append(session.Tabs, domain.Tab{ID: "v-live", Kind: notebook.KindLive, DisplayName: "Live"})
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_, body := do(t, http.MethodGet, srv.URL+"/ui/views/tabs", "", "")
-	for _, want := range []string{
-		`data-ctx-id="` + c.UUID() + `"
-     data-ctx-type="notebook"
-     data-ctx-name="Untitled notebook"`,
-		`data-ctx-id="v-live"
-     data-ctx-type="inkLive"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("the strip lacks %q:\n%s", want, body)
-		}
-	}
-	if strings.Contains(body, ">digital-note<") {
-		t.Errorf("a tab reads its kind:\n%s", body)
+	tabs := sp.Workspace.Session().Tabs
+	if len(tabs) != 2 || tabs[0].Kind != domain.NotebookKind || tabs[0].Name != "Untitled notebook" ||
+		tabs[1].Kind != notebook.KindLive || tabs[1].Name != "Live" {
+		t.Errorf("the tabs are given the page as %+v", tabs)
 	}
 }
 
@@ -1118,11 +1067,10 @@ func answeredChatExchange(question, answer string) domain.SieveBlock {
 	return b
 }
 
-// A chat opens in a tab of its own, made active: a CHAT tab named by the chat and carrying a
-// chat's menu, which the page was told made. A chat is never a buffer:
-// closing its tab files nothing and keeps the chat.
+// A chat opens in a tab of its own, made active and named by the chat, which the page was told
+// made. A chat is never a buffer: closing its tab files nothing and keeps the chat.
 func TestChatTab_OpensAsAChatAndIsNeverABuffer(t *testing.T) {
-	srv, sp, transitions := newItemServerCountingJobs(t)
+	_, sp, transitions := newItemServerCountingJobs(t)
 	heard := hearEvents(sp.Editor)
 
 	chat, err := sp.Chats.New(domain.ChatKind)
@@ -1133,27 +1081,12 @@ func TestChatTab_OpensAsAChatAndIsNeverABuffer(t *testing.T) {
 	if made := heard.updated(t, id); made.Kind != domain.ChatKind || !made.Created {
 		t.Errorf("told %+v, want the chat made", made)
 	}
-	body := openedView(t, srv, sp, id)
+	if tab := openTab(t, sp, id); tab.ID != id || tab.Kind != domain.ChatKind || tab.Name != "Untitled chat" {
+		t.Errorf("the chat's tab is given the page as %+v", tab)
+	}
 	tabs := sp.State.LoadSession().Tabs
-	if len(tabs) != 1 || tabs[0].ID != id || tabs[0].Kind != string(domain.ChatKind) || tabs[0].IsDocument() || tabs[0].DisplayName != "Untitled chat" {
+	if len(tabs) != 1 || tabs[0].ID != id || tabs[0].Kind != domain.ChatKind || tabs[0].IsDocument() || tabs[0].DisplayName != "Untitled chat" {
 		t.Fatalf("session tabs = %+v, want the chat's tab", tabs)
-	}
-	for _, want := range []string{
-		`data-tab-kind="chat"`, `data-tab-active="true"`, `data-ctx-type="chat"`, `data-ctx-name="Untitled chat"`,
-		`data-tab-tag="chat">CHAT<`, `data-uuid="` + id + `"`, `data-kind="chat"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("the answer lacks %s:\n%s", want, body)
-		}
-	}
-	// The kind tag is set before the name, small, mono and in the kind's colour, on no pill.
-	tag := strings.Index(body, `data-tab-tag="chat"`)
-	if name := strings.Index(body, ">Untitled chat<"); tag < 0 || name < tag {
-		t.Errorf("the CHAT tag does not come before the tab's name:\n%s", body)
-	}
-	if open := strings.LastIndex(body[:tag], "<span"); !strings.Contains(body[open:tag], "font-mono") ||
-		!strings.Contains(body[open:tag], "text-tn-teal") || strings.Contains(body[open:tag], "bg-") {
-		t.Errorf("the CHAT tag is drawn as %s", body[open:tag])
 	}
 
 	before := transitions.Load()
@@ -1245,7 +1178,7 @@ func TestMetaPanel_ShowsAChatsMeta(t *testing.T) {
 			id := chat.UUID()
 			tc.shape(t, id)
 			if _, err := sp.State.UpdateSession(func(s *domain.Session) {
-				*s = domain.Session{Tabs: []domain.Tab{{ID: id, Kind: string(domain.ChatKind), DisplayName: "x"}}}
+				*s = domain.Session{Tabs: []domain.Tab{{ID: id, Kind: domain.ChatKind, DisplayName: "x"}}}
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -1295,7 +1228,7 @@ func TestMetaPanel_ListsAChatsAssetsReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := sp.State.UpdateSession(func(s *domain.Session) {
-		*s = domain.Session{Tabs: []domain.Tab{{ID: id, Kind: string(domain.ChatKind), DisplayName: "x"}}}
+		*s = domain.Session{Tabs: []domain.Tab{{ID: id, Kind: domain.ChatKind, DisplayName: "x"}}}
 	}); err != nil {
 		t.Fatal(err)
 	}

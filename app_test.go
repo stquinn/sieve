@@ -162,7 +162,7 @@ func TestOpen_DecidesWhatAnAddressOpens(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Open(%q) = %v", tc.address, err)
 			}
-			if opened.Tab == nil || opened.Tab.ID != tc.wantTab || opened.Leaf != tc.wantLeaf {
+			if opened.Tab != tc.wantTab || opened.Leaf != tc.wantLeaf {
 				t.Errorf("Open(%q) = %+v, want the tab of %s revealing %q", tc.address, opened, tc.wantTab, tc.wantLeaf)
 			}
 			if !slices.Equal(ws.opened, []string{tc.wantTab}) {
@@ -192,9 +192,9 @@ func (e *openingWorkspace) Resolve(uri string) (domain.OpenTarget, error) {
 	return domain.OpenTarget{URI: uri, UUID: addr.Container, BlockID: addr.Leaf}, nil
 }
 
-func (e *openingWorkspace) OpenTab(id string) (domain.Tab, error) {
+func (e *openingWorkspace) OpenTab(id string) (editor.PageSession, error) {
 	e.opened = append(e.opened, id)
-	return domain.Tab{ID: id, Active: true}, nil
+	return editor.PageSession{Tabs: []editor.PageTab{{ID: id}}, Active: id}, nil
 }
 
 // oneAsset is a store holding every container and, in each, the one asset key,
@@ -221,8 +221,10 @@ type absentAsset struct {
 	key string
 }
 
-func (a absentAsset) Key() string         { return a.key }
-func (a absentAsset) ExternalRef() string { return filepath.Join(os.TempDir(), "sieve-absent-asset", a.key) }
+func (a absentAsset) Key() string { return a.key }
+func (a absentAsset) ExternalRef() string {
+	return filepath.Join(os.TempDir(), "sieve-absent-asset", a.key)
+}
 
 // While Quit is writing what the editors hold, every other request to close the
 // main window or quit is refused, so nothing ends the process mid-write. Once
@@ -600,9 +602,11 @@ func TestLibrarySwitch_EveryHolderReachesTheNewLibrary(t *testing.T) {
 		t.Fatalf("the current library is %+v, want %s", current.Library, beta)
 	}
 
-	app.orch.Bound().Editor.SetActiveTab("beta-tab")
+	if _, err := app.orch.Bound().Workspace.Activate("beta-tab"); err != nil {
+		t.Fatalf("the bound workspace's Activate: %v", err)
+	}
 	if got := current.Editor.ActiveContainer(); got != "beta-tab" {
-		t.Errorf("the bound editor declared the active tab %q to the new library's editor, want beta-tab", got)
+		t.Errorf("the bound workspace stated the active tab %q to the new library's editor, want beta-tab", got)
 	}
 	rec := httptest.NewRecorder()
 	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui/views/library/current", nil))

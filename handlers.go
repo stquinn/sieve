@@ -135,20 +135,6 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 		storeRoot = current.Library.Ref
 	}
 
-	// Which shape a reader left a container in is session state, so the shell
-	// mounts the active tab in its own mode — the same field editor.html carries
-	// on every other mount.
-	activeUUID := ""
-	activeMode := "wysiwyg"
-	activeKind := ""
-	if session.ActiveIdx >= 0 && session.ActiveIdx < len(session.Tabs) {
-		activeUUID = session.Tabs[session.ActiveIdx].ID
-		activeKind = string(session.Tabs[session.ActiveIdx].ContainerKind())
-		if m := session.Tabs[session.ActiveIdx].Mode; m != "" {
-			activeMode = m
-		}
-	}
-
 	data := struct {
 		StoreRoot string
 		// StartError is why no library is open, when one failed to open at startup.
@@ -159,9 +145,6 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 		MetaWidth      int
 		PromptsHeight  int
 		AskPanelHeight int
-		ActiveUUID     string
-		ActiveMode     string
-		ActiveKind     string
 		CLITimeoutLong int
 	}{
 		StoreRoot:         storeRoot,
@@ -172,9 +155,6 @@ func (h *apiHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 		MetaWidth:         session.MetaWidth,
 		PromptsHeight:     session.PromptsHeight,
 		AskPanelHeight:    session.AskPanelHeight,
-		ActiveUUID:        activeUUID,
-		ActiveMode:        activeMode,
-		ActiveKind:        activeKind,
 		CLITimeoutLong:    settings.CLITimeoutLong,
 	}
 

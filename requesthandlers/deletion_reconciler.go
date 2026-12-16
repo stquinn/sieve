@@ -11,31 +11,28 @@ import (
 )
 
 // deletionReconciler is the half of a deletion that is the same whichever
-// handler performed it: the server-side session sweep, and the workspace
-// fragment the client re-mounts from.
+// handler performed it: the server-side session sweep, and the sidebar the
+// client shows afterwards.
 //
-// Two handlers can destroy an open document — a note's own delete, and a folder
-// delete that takes every document beneath it — and past the store call the two
-// requests are one event. The session must stop naming documents that no longer
-// exist, and the response must carry a live editor mount, because the workspace
-// reconciliation the broadcast triggers tears the mounted editor down and
-// nothing else puts one back. A folder delete that answered with the sidebar
-// alone therefore left a blank editor over a dead uuid.
+// Several handlers can destroy an open container — a note's own delete, a
+// notebook's, and a folder delete that takes every document beneath it — and
+// past the store call the requests are one event. The session must stop naming
+// containers that no longer exist; the page hears the session written and mounts
+// the tab it now makes active.
 type deletionReconciler struct {
 	sp   *sieve.ServiceProvider
 	tmpl *template.Template
 }
 
-// reconcile finishes a deletion whose documents are already gone from the store:
-// it prunes the session of every deleted uuid and writes the workspace — the tab strip as the body, with the
-// sidebar and the new active tab's editor riding along out-of-band. The
-// deletion itself was announced by the service that deleted.
+// reconcile finishes a deletion whose containers are already gone from the
+// store: it prunes the session of every deleted uuid and writes the sidebar as
+// an out-of-band swap, which is the whole of the response. The deletion itself
+// was announced by the service that deleted.
 //
-// It is terminal: the response is written here, so a template failure is
-// reported and nothing follows.
+// It is terminal: the response is written here, so a failure is reported and
+// nothing follows.
 func (d deletionReconciler) reconcile(w http.ResponseWriter, deleted ...string) {
-	session, err := d.pruneSession(deleted)
-	if err != nil {
+	if _, err := d.pruneSession(deleted); err != nil {
 		logger.Error("deletion: could not prune the session", "err", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -45,34 +42,21 @@ func (d deletionReconciler) reconcile(w http.ResponseWriter, deleted ...string) 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("HX-Trigger", "notes:changed")
 
-	if err := d.tmpl.ExecuteTemplate(w, "tabbar.html", session); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
 	// The sidebar rides back as an INNERHTML out-of-band swap, never outerHTML:
 	// #htmx-sidebar is declared once in index.html carrying its layout style and
 	// its whole refresh-trigger set, and replacing that host with a div spelled
 	// here would strip both for the rest of the session. The wrapper below is
 	// discarded by htmx — only its children land — so the host survives and the
-	// tree is already fresh, with no follow-up request. (Render re-sets the
-	// same two headers this response already carries; they are no-ops now that
-	// the tab strip is written, and they agree.)
+	// tree is already fresh, with no follow-up request.
 	fmt.Fprint(w, `<div hx-swap-oob="innerHTML:#htmx-sidebar">`)
 	SideBarHandler{d.sp, d.tmpl}.Render(w)
 	fmt.Fprint(w, `</div>`)
-
-	activeTab := session.Tabs[session.ActiveIdx]
-	if err := d.tmpl.ExecuteTemplate(w, "editor.html", editorSwap{UUID: activeTab.ID, Mode: activeTab.Mode, Kind: string(activeTab.ContainerKind())}); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
 }
 
-// pruneSession drops every deleted uuid from the tab strip, saves, and returns
-// the session the response renders. Unless it answers an error, the session has
-// at least one tab: a workspace with none has no editor to mount, so an emptied
-// strip is given a fresh note (editor.WorkspaceService.FillEmptySession) rather than a
+// pruneSession drops every deleted uuid from the session's tabs, saves, and
+// returns the session. Unless it answers an error, the session has at least one
+// tab: a workspace with none has no editor to mount, so an emptied strip is
+// given a fresh note (editor.WorkspaceService.FillEmptySession) rather than a
 // blank window.
 //
 // The active tab is re-pointed by counting the survivors BEFORE it rather than

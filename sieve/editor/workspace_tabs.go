@@ -10,10 +10,10 @@ import (
 	"sieve/sieve/domain"
 )
 
-func (ws *workspaceService) OpenTab(id string) (domain.Tab, error) {
+func (ws *workspaceService) OpenTab(id string) (PageSession, error) {
 	tab, err := ws.tabFor(id)
 	if err != nil {
-		return domain.Tab{}, err
+		return PageSession{}, err
 	}
 	holds := false
 	if tab.ContainerKind() != domain.TabKindPrompt {
@@ -21,7 +21,7 @@ func (ws *workspaceService) OpenTab(id string) (domain.Tab, error) {
 		case err == nil:
 			holds = true
 		case !errors.Is(err, ErrHeld):
-			return domain.Tab{}, err
+			return PageSession{}, err
 		}
 	}
 	session, err := ws.updateSession(func(session *domain.Session) { session.OpenTab(tab, time.Now()) })
@@ -29,12 +29,36 @@ func (ws *workspaceService) OpenTab(id string) (domain.Tab, error) {
 		if holds {
 			ws.editor.Close(id)
 		}
-		return domain.Tab{}, err
+		return PageSession{}, err
 	}
-	return session.Tabs[session.ActiveIdx], nil
+	return ws.PageSessionOf(session), nil
 }
 
-func (ws *workspaceService) CloseTabs(ids []string) (domain.Tab, error) {
+func (ws *workspaceService) Activate(uuid string) (PageSession, error) {
+	now := time.Now()
+	shown := false
+	session, err := ws.updateSession(func(session *domain.Session) {
+		for i, t := range session.Tabs {
+			if t.ID == uuid {
+				shown = true
+				if i != session.ActiveIdx {
+					session.Activate(i, now)
+				}
+				return
+			}
+		}
+	})
+	if err != nil {
+		return PageSession{}, err
+	}
+	if !shown {
+		return PageSession{}, fmt.Errorf("activate %q: %w", uuid, ErrNoTab)
+	}
+	ws.editor.Show(uuid)
+	return ws.PageSessionOf(session), nil
+}
+
+func (ws *workspaceService) CloseTabs(ids []string) (PageSession, error) {
 	var closed []string
 	now := time.Now()
 	session, err := ws.updateSession(func(session *domain.Session) {
@@ -45,7 +69,7 @@ func (ws *workspaceService) CloseTabs(ids []string) (domain.Tab, error) {
 		}
 	})
 	if err != nil {
-		return domain.Tab{}, err
+		return PageSession{}, err
 	}
 	for _, id := range closed {
 		ws.editor.CloseDocument(id)
@@ -58,21 +82,22 @@ func (ws *workspaceService) CloseTabs(ids []string) (domain.Tab, error) {
 	}
 	if len(session.Tabs) == 0 {
 		if session, err = ws.FillEmptySession(); err != nil {
-			return domain.Tab{}, err
+			return PageSession{}, err
 		}
 	}
-	return session.Tabs[session.ActiveIdx], nil
+	return ws.PageSessionOf(session), nil
 }
 
-func (ws *workspaceService) MoveTab(from, to int) error {
+func (ws *workspaceService) MoveTab(from, to int) (PageSession, error) {
 	moved := false
-	if _, err := ws.updateSession(func(session *domain.Session) { moved = session.MoveTab(from, to) }); err != nil {
-		return err
+	session, err := ws.updateSession(func(session *domain.Session) { moved = session.MoveTab(from, to) })
+	if err != nil {
+		return PageSession{}, err
 	}
 	if !moved {
-		return fmt.Errorf("editor: no tab moves from %d to %d", from, to)
+		return PageSession{}, fmt.Errorf("editor: no tab moves from %d to %d", from, to)
 	}
-	return nil
+	return ws.PageSessionOf(session), nil
 }
 
 func (ws *workspaceService) FillEmptySession() (domain.Session, error) {
@@ -82,8 +107,8 @@ func (ws *workspaceService) FillEmptySession() (domain.Session, error) {
 	}
 	tab := domain.Tab{
 		ID:          buffer.UUID(),
-		Kind:        string(buffer.Kind()),
-		Mode:        "wysiwyg",
+		Kind:        buffer.Kind(),
+		Mode:        domain.ModeWysiwyg,
 		DisplayName: buffer.Meta().DisplayName(),
 		Status:      buffer.Kind().FiledStatus(),
 	}
@@ -115,12 +140,14 @@ func (ws *workspaceService) updateTab(uuid string, change func(*domain.Tab)) {
 	}
 }
 
-func (ws *workspaceService) SetPresenting(uuid string, presenting bool) {
+func (ws *workspaceService) SetPresenting(uuid string, presenting bool) PageSession {
 	ws.updateTab(uuid, func(t *domain.Tab) { t.Presenting = presenting })
+	return ws.Session()
 }
 
-func (ws *workspaceService) SetScroll(uuid string, offset int) {
+func (ws *workspaceService) SetScroll(uuid string, offset int) PageSession {
 	ws.updateTab(uuid, func(t *domain.Tab) { t.Scroll = offset })
+	return ws.Session()
 }
 
 func (ws *workspaceService) Focus(uuid string) {
@@ -147,7 +174,7 @@ func (ws *workspaceService) updateSession(edit func(*domain.Session)) (domain.Se
 func (ws *workspaceService) tabFor(id string) (domain.Tab, error) {
 	prompts, nodes := ws.prompts, ws.nodes
 	if name, isPrompt := strings.CutPrefix(id, "prompt:"); isPrompt {
-		tab := domain.Tab{ID: id, Kind: string(domain.TabKindPrompt), Mode: "markdown", DisplayName: name + " Prompt", Status: "filed"}
+		tab := domain.Tab{ID: id, Kind: domain.TabKindPrompt, Mode: domain.ModeMarkdown, DisplayName: name + " Prompt", Status: domain.StatusFiled}
 		if prompts != nil {
 			for _, p := range prompts.ListPrompts() {
 				if p.ID == id {
@@ -169,16 +196,16 @@ func (ws *workspaceService) tabFor(id string) (domain.Tab, error) {
 		if name == "" {
 			name = node.Kind
 		}
-		return domain.Tab{ID: id, Kind: node.Kind, DisplayName: name}, nil
+		return domain.Tab{ID: id, Kind: domain.ContainerKind(node.Kind), DisplayName: name}, nil
 	}
 	doc, err := ws.documents.LoadByUUID(node.ID)
 	if err != nil {
 		return domain.Tab{}, err
 	}
-	tab := domain.Tab{ID: id, Mode: "wysiwyg"}
+	tab := domain.Tab{ID: id, Mode: domain.ModeWysiwyg}
 	tab.Follow(doc)
 	if mode := doc.Meta().All()["mode"]; mode != "" {
-		tab.Mode = mode
+		tab.Mode = domain.EditorMode(mode)
 	}
 	return tab, nil
 }
