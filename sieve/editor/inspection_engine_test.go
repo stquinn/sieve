@@ -1,7 +1,6 @@
 package editor
 
 import (
-	"context"
 	"errors"
 	"reflect"
 	"slices"
@@ -1173,7 +1172,7 @@ func openInspected(t *testing.T, asChat bool, lead, tail string, exchanges ...do
 	// A run never finishes while the test reads: an exchange left being answered
 	// stays so until the test ends.
 	done := make(chan struct{})
-	es, chats, _, uuid := newChatEditor(t, func(context.Context, domain.Exchange, string) (string, error) { <-done; return "", nil })
+	es, chats, _, uuid := newChatEditor(t, func(domain.Exchange, string) (string, error) { <-done; return "", nil })
 	t.Cleanup(func() { close(done) })
 	got := inspectedContainer{es: es}
 	for _, ex := range exchanges {

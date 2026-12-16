@@ -209,7 +209,7 @@ func (p *WebClipBlockProcessor) DescribeJob(jctx block.JobContext) *block.Proces
 			if p.svc.AI == nil {
 				return nil, fmt.Errorf("webclip job failed: AI service is unavailable")
 			}
-			title, content, cliErr := p.svc.AI.RunWebClip(jctx.Ctx, uuid, id, source, mode, docContent)
+			title, content, cliErr := p.svc.AI.RunWebClip(uuid, id, source, mode, docContent)
 			if cliErr != nil {
 				return nil, cliErr
 			}

@@ -1,7 +1,6 @@
 package editor
 
 import (
-	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -49,7 +48,7 @@ func TestSubmitBlockJob_AppliesThenFinishesOnSuccess(t *testing.T) {
 				b.Attrs["language"] = result.(string)
 			},
 		}
-		es.submitBlockJob(context.Background(), job, domain.JobInfo{JobID: "b1", Label: "Refining…"}, blk, func(err error) {
+		es.submitBlockJob(job, domain.JobInfo{JobID: "b1", Label: "Refining…"}, blk, func(err error) {
 			mu.Lock()
 			order = append(order, "finish")
 			mu.Unlock()
@@ -78,7 +77,7 @@ func TestSubmitBlockJob_ErrorSkipsApply(t *testing.T) {
 			Work:     func() (any, error) { return nil, errors.New("boom") },
 			Apply:    func(any, *domain.SieveBlock) { applied = true },
 		}
-		es.submitBlockJob(context.Background(), job, domain.JobInfo{JobID: "b1", Label: "Boom…"}, blk, func(err error) { done <- err })
+		es.submitBlockJob(job, domain.JobInfo{JobID: "b1", Label: "Boom…"}, blk, func(err error) { done <- err })
 		if err := settledWith(t, done); err == nil {
 			t.Fatal("expected error to reach onDone")
 		}
@@ -98,7 +97,7 @@ func TestSubmitBlockJob_panicsOnEmptyLabel(t *testing.T) {
 		}
 	}()
 	// meta.Label is empty — a submitted ProcessorJob must declare a non-empty Label.
-	es.submitBlockJob(context.Background(), job, domain.JobInfo{JobID: "b1", Label: ""}, blk, func(error) {})
+	es.submitBlockJob(job, domain.JobInfo{JobID: "b1", Label: ""}, blk, func(error) {})
 }
 
 func TestSubmitBlockJob_NilWorkStillApplies(t *testing.T) {
@@ -107,7 +106,7 @@ func TestSubmitBlockJob_NilWorkStillApplies(t *testing.T) {
 		blk := &domain.SieveBlock{ID: "b1", Attrs: map[string]interface{}{}}
 		done := make(chan error, 1)
 		job := block.ProcessorJob{Category: block.CategoryAI, Label: "Settling…", Apply: func(_ any, b *domain.SieveBlock) { b.Attrs["applied"] = true }}
-		es.submitBlockJob(context.Background(), job, domain.JobInfo{JobID: "b1", Label: "Settling…"}, blk, func(err error) { done <- err })
+		es.submitBlockJob(job, domain.JobInfo{JobID: "b1", Label: "Settling…"}, blk, func(err error) { done <- err })
 		if err := settledWith(t, done); err != nil {
 			t.Errorf("nil Work should be success, got %v", err)
 		}

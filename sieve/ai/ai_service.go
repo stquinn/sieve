@@ -1,7 +1,6 @@
 package ai
 
 import (
-	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -29,9 +28,9 @@ import (
 // the read verbs; verbs are the names of the verbs the run may call. An
 // empty URL means no server is reachable, so the profile renders without MCP
 // flags. EndRun ends the run holding token once its CLI has exited, however it
-// ended, or as soon as the run is stopped, whichever comes first: the token is
-// refused from then on, and EndRun returns how many elements of the exchange's
-// answer the run wrote. The internal MCP server satisfies it.
+// ended: the token is refused from then on, and EndRun returns how many
+// elements of the exchange's answer the run wrote. The internal MCP server
+// satisfies it.
 type MCPEndpoint interface {
 	EndpointFor(ex domain.Exchange, writes bool) (url, token string, verbs []string, scratchDir string)
 	EndRun(token string) (written int)
@@ -137,11 +136,10 @@ func (s *AIService) withScratch(p domain.ContainmentProfile, scratchDir string) 
 // the task's output allows. Its prompt is built once the run's backend has said
 // whether it carries the Sieve tools. Every CLI run takes this path: the token
 // is issued for the run alone and ended once the CLI has exited, however it
-// exited, or at once when ctx is done, and the response log is told when the
-// final message was discarded for a written answer. The CLI runs while ctx
-// allows (CLIRunner). The Answer says whether the model wrote ex's answer
+// exited, and the response log is told when the final message was discarded
+// for a written answer. The Answer says whether the model wrote ex's answer
 // through the MCP.
-func (s *AIService) run(ctx context.Context, settings domain.Settings, name string, data TaskData, cwd string, ex domain.Exchange) (Answer, error) {
+func (s *AIService) run(settings domain.Settings, name string, data TaskData, cwd string, ex domain.Exchange) (Answer, error) {
 	task, err := s.prompts.Task(name)
 	if err != nil {
 		return Answer{}, err
@@ -157,9 +155,7 @@ func (s *AIService) run(ctx context.Context, settings domain.Settings, name stri
 		LibraryDir: s.storePath,
 	}
 	run.Prompt = s.prompts.Prompt(task, data, ex.Container, scratchDir, run.carriesSieveTools())
-	stopEnding := context.AfterFunc(ctx, func() { held.end() })
-	defer stopEnding()
-	text, err := s.runner.Run(ctx, run, held.responseNote)
+	text, err := s.runner.Run(run, held.responseNote)
 	written := held.end()
 	if err != nil {
 		return Answer{}, err
@@ -167,10 +163,10 @@ func (s *AIService) run(ctx context.Context, settings domain.Settings, name stri
 	return Answer{Text: text, Written: written > 0}, nil
 }
 
-// mcpRun is a run's hold on its MCP token. It ends once: when the run's context
-// is done, when the response log asks what became of the final message, or
-// when the CLI exited without one; from then on it knows how many elements of
-// its exchange's answer the run wrote.
+// mcpRun is a run's hold on its MCP token. It ends once: when the response log
+// asks what became of the final message, or when the CLI exited without one;
+// from then on it knows how many elements of its exchange's answer the run
+// wrote.
 type mcpRun struct {
 	mcp     MCPEndpoint // nil when the run holds no token
 	token   string
@@ -232,7 +228,7 @@ func (s *AIService) savedProfile() domain.ContainmentProfile {
 // the document is left where it is (Rejected), carrying the verdict: a buffer
 // stays unfiled and a note is not refiled. A failed
 // evaluation is no verdict and leaves the document as it was.
-func (s *AIService) EvaluateAndFileDoc(ctx context.Context, id string, fileAfter bool, allowDiscard bool) (FilingOutcome, error) {
+func (s *AIService) EvaluateAndFileDoc(id string, fileAfter bool, allowDiscard bool) (FilingOutcome, error) {
 	doc, err := s.documents.LoadByUUID(id)
 	if err != nil {
 		return FilingOutcome{}, err
@@ -261,7 +257,7 @@ func (s *AIService) EvaluateAndFileDoc(ctx context.Context, id string, fileAfter
 
 	settings := s.state.LoadSettings()
 	if settings.Tier() != domain.TierDumb {
-		rec, err := s.runEvaluateBuffer(ctx, id, meta, body, settings)
+		rec, err := s.runEvaluateBuffer(id, meta, body, settings)
 		if err != nil {
 			return FilingOutcome{}, fmt.Errorf("filing: eval %s: %w", doc.Storable().ExternalRef(), err)
 		}
@@ -285,47 +281,47 @@ func (s *AIService) EvaluateAndFileDoc(ctx context.Context, id string, fileAfter
 // EvaluateBuffer runs the AI evaluation over a loaded document and returns the
 // filing recommendation. The caller provides meta and body from an already-loaded
 // document; folders, settings, and the prompt template are resolved internally.
-func (s *AIService) EvaluateBuffer(ctx context.Context, meta domain.DocumentMeta, body []byte) (*domain.FilingRecommendation, error) {
+func (s *AIService) EvaluateBuffer(meta domain.DocumentMeta, body []byte) (*domain.FilingRecommendation, error) {
 	settings := s.state.LoadSettings()
 	if settings.Tier() == domain.TierDumb {
 		return nil, fmt.Errorf("AI evaluation not available in Dumb mode")
 	}
-	return s.runEvaluateBuffer(ctx, "", meta, body, settings)
+	return s.runEvaluateBuffer("", meta, body, settings)
 }
 
 // RunExplain asks the AI to explain the given content for the exchange ex. The
 // CLI runs in the directory of ex's container, and its MCP grant is bound to ex,
 // so the model may write its answer into ex's block.
-func (s *AIService) RunExplain(ctx context.Context, content, history, question string, ex domain.Exchange) (Answer, error) {
+func (s *AIService) RunExplain(content, history, question string, ex domain.Exchange) (Answer, error) {
 	settings := s.state.LoadSettings()
 	if settings.Tier() == domain.TierDumb {
 		return Answer{}, fmt.Errorf("explain not available in dumb mode")
 	}
 	data := ThreadData{ContentType: s.detectContentType(content), Content: content, History: history, Action: question}
-	return s.run(ctx, settings, "explain", data, s.containerDir(ex.Container), ex)
+	return s.run(settings, "explain", data, s.containerDir(ex.Container), ex)
 }
 
 // RunAsk asks the AI a question with the given content as context. history may
 // be empty for first-turn asks. ex follows the same conventions as RunExplain.
-func (s *AIService) RunAsk(ctx context.Context, content, history, question string, ex domain.Exchange) (Answer, error) {
+func (s *AIService) RunAsk(content, history, question string, ex domain.Exchange) (Answer, error) {
 	settings := s.state.LoadSettings()
 	if settings.Tier() == domain.TierDumb {
 		return Answer{}, fmt.Errorf("ask not available in dumb mode")
 	}
 	data := ThreadData{ContentType: s.detectContentType(content), Content: content, History: history, Action: question}
-	return s.run(ctx, settings, "ask", data, s.containerDir(ex.Container), ex)
+	return s.run(settings, "ask", data, s.containerDir(ex.Container), ex)
 }
 
 // RunChat answers the exchange ex of a chat, given the chat so far in data. The
 // CLI runs in the chat's own folder, so the files it keeps resolve by name, and
 // its MCP grant is bound to ex, so the model may write its answer into ex's
 // block.
-func (s *AIService) RunChat(ctx context.Context, data ChatData, ex domain.Exchange) (Answer, error) {
+func (s *AIService) RunChat(data ChatData, ex domain.Exchange) (Answer, error) {
 	settings := s.state.LoadSettings()
 	if settings.Tier() == domain.TierDumb {
 		return Answer{}, fmt.Errorf("chat not available in dumb mode")
 	}
-	return s.run(ctx, settings, "chat", data, s.containerDir(ex.Container), ex)
+	return s.run(settings, "chat", data, s.containerDir(ex.Container), ex)
 }
 
 // RunBtw answers a popup command's question for the exchange ex, the command's
@@ -333,7 +329,7 @@ func (s *AIService) RunChat(ctx context.Context, data ChatData, ex domain.Exchan
 // this path never touches the ShadowDoc); an empty one is the floor (no open
 // tab) and falls back to the store root as cwd. The run's MCP grant is bound to
 // ex, so the model may write its answer into the command's block.
-func (s *AIService) RunBtw(ctx context.Context, question, selection, content, docTitle, docSummary string, ex domain.Exchange) (Answer, error) {
+func (s *AIService) RunBtw(question, selection, content, docTitle, docSummary string, ex domain.Exchange) (Answer, error) {
 	settings := s.state.LoadSettings()
 	if settings.Tier() == domain.TierDumb {
 		return Answer{}, fmt.Errorf("btw not available in dumb mode")
@@ -343,7 +339,7 @@ func (s *AIService) RunBtw(ctx context.Context, question, selection, content, do
 	if ex.Container != "" {
 		cwd = s.containerDir(ex.Container)
 	}
-	return s.run(ctx, settings, "btw", data, cwd, ex)
+	return s.run(settings, "btw", data, cwd, ex)
 }
 
 // Tier exposes the current capability tier so AI-backed commands can fail
@@ -355,7 +351,7 @@ func (s *AIService) Tier() domain.Tier { return s.state.LoadSettings().Tier() }
 // summary, and a suggested filename. src is the block's stored asset reference
 // (sieve://{container}/{key}, or a legacy spelling ResolveAssetReference reads),
 // resolved against document uuid; the image file is whatever the NodeResolver says it names.
-func (s *AIService) DescribeImage(ctx context.Context, uuid string, src string, blkId string) (domain.ImageDesc, error) {
+func (s *AIService) DescribeImage(uuid string, src string, blkId string) (domain.ImageDesc, error) {
 	settings := s.state.LoadSettings()
 	if settings.Tier() == domain.TierDumb {
 		return domain.ImageDesc{}, fmt.Errorf("dumb mode")
@@ -368,7 +364,7 @@ func (s *AIService) DescribeImage(ctx context.Context, uuid string, src string, 
 	}
 
 	logger.Info("About to Describe", "path", imagePath)
-	resp, err := s.run(ctx, settings, "image", ImageData{File: filepath.Base(imagePath)}, filepath.Dir(imagePath), domain.Exchange{Container: uuid})
+	resp, err := s.run(settings, "image", ImageData{File: filepath.Base(imagePath)}, filepath.Dir(imagePath), domain.Exchange{Container: uuid})
 	if err != nil {
 		return domain.ImageDesc{}, err
 	}
@@ -388,7 +384,7 @@ func (s *AIService) DescribeImage(ctx context.Context, uuid string, src string, 
 // file name. The library's top-level folders are offered as the categories to
 // choose from. The answer is parsed and nothing else is checked of it, but the CLI
 // that ran, as the settings name it, is the description's CLI.
-func (s *AIService) DescribeNote(ctx context.Context, uuid string, pages []domain.Address) (domain.NoteMetadata, error) {
+func (s *AIService) DescribeNote(uuid string, pages []domain.Address) (domain.NoteMetadata, error) {
 	settings := s.state.LoadSettings()
 	if settings.Tier() == domain.TierDumb {
 		return domain.NoteMetadata{}, fmt.Errorf("note description not available in dumb mode")
@@ -410,7 +406,7 @@ func (s *AIService) DescribeNote(ctx context.Context, uuid string, pages []domai
 		files = append(files, filepath.Base(path))
 	}
 	data := NoteMetaData{Pages: files, Categories: s.libraryFolders()}
-	resp, err := s.run(ctx, settings, "note-meta", data, cwd, domain.Exchange{Container: uuid})
+	resp, err := s.run(settings, "note-meta", data, cwd, domain.Exchange{Container: uuid})
 	if err != nil {
 		return domain.NoteMetadata{}, err
 	}
@@ -428,7 +424,7 @@ func (s *AIService) DescribeNote(ctx context.Context, uuid string, pages []domai
 // offered as the categories to choose from. The answer is parsed and nothing else
 // is checked of it, but the CLI that ran, as the settings name it, is the description's CLI. A
 // chat with no turns is an error, and the CLI does not run.
-func (s *AIService) DescribeChat(ctx context.Context, uuid string, turns []string) (domain.NoteMetadata, error) {
+func (s *AIService) DescribeChat(uuid string, turns []string) (domain.NoteMetadata, error) {
 	settings := s.state.LoadSettings()
 	if settings.Tier() == domain.TierDumb {
 		return domain.NoteMetadata{}, fmt.Errorf("chat description not available in dumb mode")
@@ -437,7 +433,7 @@ func (s *AIService) DescribeChat(ctx context.Context, uuid string, turns []strin
 		return domain.NoteMetadata{}, fmt.Errorf("chat %s: no answered exchange to describe", uuid)
 	}
 	data := ChatMetaData{Turns: turns, Categories: s.libraryFolders()}
-	resp, err := s.run(ctx, settings, "chat-meta", data, s.containerDir(uuid), domain.Exchange{Container: uuid})
+	resp, err := s.run(settings, "chat-meta", data, s.containerDir(uuid), domain.Exchange{Container: uuid})
 	if err != nil {
 		return domain.NoteMetadata{}, err
 	}
@@ -453,7 +449,7 @@ func (s *AIService) DescribeChat(ctx context.Context, uuid string, turns []strin
 // the absolute address of an image of it, an asset of that container: the CLI
 // runs in the image's directory, which the prompt names it in. The answer is
 // parsed and nothing else is checked of it.
-func (s *AIService) TranscribePage(ctx context.Context, uuid string, page domain.Address) (domain.PageTranscript, error) {
+func (s *AIService) TranscribePage(uuid string, page domain.Address) (domain.PageTranscript, error) {
 	settings := s.state.LoadSettings()
 	if settings.Tier() == domain.TierDumb {
 		return domain.PageTranscript{}, fmt.Errorf("page transcript not available in dumb mode")
@@ -462,7 +458,7 @@ func (s *AIService) TranscribePage(ctx context.Context, uuid string, page domain
 	if err != nil {
 		return domain.PageTranscript{}, fmt.Errorf("note %s: page image %s: %w", uuid, page, err)
 	}
-	resp, err := s.run(ctx, settings, "page-transcript", PageTranscriptData{File: filepath.Base(path)}, filepath.Dir(path), domain.Exchange{Container: uuid})
+	resp, err := s.run(settings, "page-transcript", PageTranscriptData{File: filepath.Base(path)}, filepath.Dir(path), domain.Exchange{Container: uuid})
 	if err != nil {
 		return domain.PageTranscript{}, err
 	}
@@ -495,13 +491,13 @@ func (s *AIService) assetPath(uuid, src string) (string, error) {
 
 // RefineLanguage asks the AI to identify the programming language of a code
 // snippet. Returns the lowercase language name or empty string.
-func (s *AIService) RefineLanguage(ctx context.Context, content, currentLanguage, detectionMethod string) (string, error) {
+func (s *AIService) RefineLanguage(content, currentLanguage, detectionMethod string) (string, error) {
 	settings := s.state.LoadSettings()
 	// cwd is never unset: refine has no note context, so fall back to the library
 	// root rather than the process cwd (which on a Finder/Dock-launched macOS app
 	// is /). #41.
 	data := RefineData{Content: content, CurrentLanguage: currentLanguage, DetectionMethod: detectionMethod}
-	resp, err := s.run(ctx, settings, "refine", data, s.storePath, domain.Exchange{})
+	resp, err := s.run(settings, "refine", data, s.storePath, domain.Exchange{})
 	if err != nil {
 		return "", err
 	}
@@ -525,11 +521,11 @@ func (s *AIService) RefineLanguage(ctx context.Context, content, currentLanguage
 // DetectCodeLanguage returns the programming language for source code.
 // It tries heuristics first (fast, no AI call). If heuristics are not
 // confident, RefineLanguage is called. Returns "unknown" on failure.
-func (s *AIService) DetectCodeLanguage(ctx context.Context, source, hint string) (string, error) {
+func (s *AIService) DetectCodeLanguage(source, hint string) (string, error) {
 	if lang, ok := lheur.DetectByHeuristics(source, hint); ok {
 		return lang, nil
 	}
-	lang, err := s.RefineLanguage(ctx, source, "", "")
+	lang, err := s.RefineLanguage(source, "", "")
 	if err != nil {
 		return "unknown", err
 	}
@@ -597,7 +593,7 @@ func (s *AIService) timeoutFor(settings domain.Settings, promptName string) int 
 
 // runEvaluateBuffer runs the filing evaluation of the document id, which may be
 // empty when the caller holds only its meta and body.
-func (s *AIService) runEvaluateBuffer(ctx context.Context, id string, meta domain.DocumentMeta, body []byte, settings domain.Settings) (*domain.FilingRecommendation, error) {
+func (s *AIService) runEvaluateBuffer(id string, meta domain.DocumentMeta, body []byte, settings domain.Settings) (*domain.FilingRecommendation, error) {
 	data := FilingData{
 		Folders:    s.libraryFolders(),
 		Now:        time.Now(),
@@ -610,7 +606,7 @@ func (s *AIService) runEvaluateBuffer(ctx context.Context, id string, meta domai
 	// cwd is never unset: the filing evaluation reads no note files, so fall back
 	// to the library root rather than the process cwd (/ on a Finder-launched
 	// macOS app). #41.
-	resp, err := s.run(ctx, settings, "file", data, s.storePath, domain.Exchange{Container: id})
+	resp, err := s.run(settings, "file", data, s.storePath, domain.Exchange{Container: id})
 	if err != nil {
 		return nil, err
 	}
@@ -735,7 +731,7 @@ func (s *AIService) extractFirstHeading(content string) string {
 // mode (web-clip-summarise for "summarise", web-clip-fetch otherwise), runs
 // image localisation on the result, and returns (title, content, error).
 // docContent is the current document body (the summarise task's context).
-func (s *AIService) RunWebClip(ctx context.Context, uuid, id, source, mode, docContent string) (title, content string, err error) {
+func (s *AIService) RunWebClip(uuid, id, source, mode, docContent string) (title, content string, err error) {
 	settings := s.state.LoadSettings()
 
 	taskName, data := "web-clip-fetch", TaskData(WebClipFetchData{Source: source})
@@ -749,7 +745,7 @@ func (s *AIService) RunWebClip(ctx context.Context, uuid, id, source, mode, docC
 		cwd = docDir
 	}
 
-	raw, err := s.run(ctx, settings, taskName, data, cwd, domain.Exchange{Container: uuid})
+	raw, err := s.run(settings, taskName, data, cwd, domain.Exchange{Container: uuid})
 	if err != nil {
 		return "", "", err
 	}

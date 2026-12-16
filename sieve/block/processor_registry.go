@@ -246,10 +246,6 @@ const (
 	// after it: it carries no answer of its own, and its AnsweredByAttr names the
 	// exchange whose answer covers it. It is neither COMPLETE nor an error.
 	BlockStatusFolded = "FOLDED"
-	// BlockStatusStopped is the settled state of a block whose job a person
-	// stopped while it was queued or running. It keeps whatever the run wrote
-	// before the stop, and its job may be run again.
-	BlockStatusStopped = "STOPPED"
 )
 
 type BlockMode string
@@ -358,8 +354,6 @@ const (
 // JobContext is the complete input to a processor's DescribeJob.
 // EditorService assembles it at dispatch time — processors never reach back into services.
 type JobContext struct {
-	// Ctx is the job's run: it is done once the run is stopped. Work that waits,
-	// a CLI run above all, gives up when it is done.
 	Ctx    context.Context
 	UUID   string
 	Doc    ContainerView // immutable, lock-free snapshot of the container

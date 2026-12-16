@@ -20,7 +20,7 @@ type ChatDescriber interface {
 	Tier() domain.Tier
 	// DescribeChat describes the chat uuid from turns, its answered exchanges oldest first, each
 	// its question and answer as block.ChatView.Answered renders them.
-	DescribeChat(ctx context.Context, uuid string, turns []string) (domain.NoteMetadata, error)
+	DescribeChat(uuid string, turns []string) (domain.NoteMetadata, error)
 }
 
 // ChatSettings is where the namer reads how long a chat takes to settle. services.StateService
@@ -275,7 +275,7 @@ func (n *ChatNamer) submit(uuid, name string) {
 				return nil, err
 			}
 			turns := n.answered(chat)
-			d, err := n.describer.DescribeChat(context.Background(), uuid, turns)
+			d, err := n.describer.DescribeChat(uuid, turns)
 			if err != nil {
 				return nil, failedDescription{answered: len(turns), err: err}
 			}

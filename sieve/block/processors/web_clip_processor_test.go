@@ -17,7 +17,7 @@ type stubWebClipRunner struct {
 	err error
 }
 
-func (s stubWebClipRunner) Run(_ context.Context, _ ai.Run, _ ai.ResponseNote) (string, error) {
+func (s stubWebClipRunner) Run(_ ai.Run, _ ai.ResponseNote) (string, error) {
 	return s.ret, s.err
 }
 

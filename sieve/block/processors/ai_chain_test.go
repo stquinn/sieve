@@ -1,7 +1,6 @@
 package processors
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -595,7 +594,7 @@ func TestDescribeJob_TheViewDecidesTheTask(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			blk := tc.exchange.Clone()
-			job := p.DescribeJob(block.JobContext{Ctx: context.Background(), UUID: tc.view.Container(), Doc: tc.view, Block: &blk})
+			job := p.DescribeJob(block.JobContext{UUID: tc.view.Container(), Doc: tc.view, Block: &blk})
 			if _, err := job.Work(); err != nil {
 				t.Fatalf("Work: %v", err)
 			}

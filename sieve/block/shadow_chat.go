@@ -1,7 +1,6 @@
 package block
 
 import (
-	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -142,35 +141,19 @@ func (s *ShadowChat) Batch(id string) []string {
 	return NewChatView(s.UUID, s.Blocks, s.registry).Batch(id)
 }
 
-// ErrNotLastExchange is a retry asked of a chat exchange with a later question
-// after it: every later run was given it as it stands.
-var ErrNotLastExchange = errors.New("only the last exchange of a chat runs again")
-
 // AdmitRetry reports why the job of block id may not be run again: id names an
-// exchange of the chat that is not its last (ErrNotLastExchange), or the last
-// exchange when it has an answer, is being answered, or was answered with a
-// later question (FOLDED). Only the last exchange whose job ended in error or
-// timeout, was stopped, or never ran, is run again; running the last of a batch
-// again runs the whole batch, since the batch is read from AnsweredByAttr. A
-// block that is not an exchange, an element of an answer, is not the chat's to
-// refuse.
+// exchange of the chat that has an answer, is being answered, or was answered
+// with a later question (FOLDED). Only an exchange whose job ended in error or
+// timeout, or never ran, is run again; running the last of a batch again runs
+// the whole batch, since the batch is read from AnsweredByAttr. A block that is
+// not an exchange, an element of an answer, is not the chat's to refuse.
 func (s *ShadowChat) AdmitRetry(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	index := -1
-	for i := range s.Blocks {
-		if s.Blocks[i].ID == id {
-			index = i
-		}
-	}
-	if index < 0 {
+	if s.IndexOfBlock(id) < 0 {
 		return nil
 	}
-	if index != len(s.Blocks)-1 {
-		return fmt.Errorf("chat %s: exchange %q: %w", s.UUID, id, ErrNotLastExchange)
-	}
-	switch status := s.Blocks[index].Status(); status {
-	case BlockStatusError, BlockStatusTimeout, BlockStatusStopped, BlockStatusPending:
+	exchange, _ := s.SnapshotBlock(id)
+	switch status := exchange.Status(); status {
+	case BlockStatusError, BlockStatusTimeout, BlockStatusPending:
 		return nil
 	case BlockStatusFolded:
 		return fmt.Errorf("chat %s: exchange %q was answered with a later question", s.UUID, id)

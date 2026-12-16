@@ -1,7 +1,6 @@
 package services
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"runtime/debug"
@@ -25,10 +24,6 @@ const queueBacklog = 1024
 // runs nothing more. Work that waits on a device, a network or a person carries
 // its own deadline and returns an error once it has passed.
 //
-// Ctx, when set, is the job's run: a job whose Ctx is done before it begins is
-// never run, and its OnError is given Ctx's error. Work is handed nothing of it;
-// a submitter that wants Work to end with Ctx closes over it.
-//
 // Exactly one of OnFinished and OnError is called when Work returns, unless the
 // job was cancelled. A panic in Work is the job's error, given to OnError. A
 // panic in OnFinished or OnError ends that call and is logged; the job's owner
@@ -38,7 +33,6 @@ const queueBacklog = 1024
 type JobDescriptor struct {
 	Category   string
 	Meta       domain.JobInfo
-	Ctx        context.Context
 	Work       func() (any, error)
 	OnFinished func(result any)
 	OnError    func(err error)
@@ -163,15 +157,6 @@ func (e *JobEngine) run(d JobDescriptor) {
 	if e.takeCancelled(d.Meta.JobID) { // cancelled while queued: never run
 		if e.tracker != nil {
 			e.tracker.Finish(d.Meta.JobID)
-		}
-		return
-	}
-	if d.Ctx != nil && d.Ctx.Err() != nil { // its run ended while it was queued: never run
-		if e.tracker != nil {
-			e.tracker.Finish(d.Meta.JobID)
-		}
-		if d.OnError != nil {
-			d.OnError(d.Ctx.Err())
 		}
 		return
 	}

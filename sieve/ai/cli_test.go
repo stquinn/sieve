@@ -1,11 +1,6 @@
 package ai
 
 import (
-	"context"
-	"errors"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -225,41 +220,6 @@ func TestExecCLIRunner_ResponseLabelCarriesTheNote(t *testing.T) {
 		if got := (execCLIRunner{}).responseLabel("ask", 12, 34, tc.note); got != tc.want {
 			t.Errorf("%s: label = %q, want %q", tc.name, got, tc.want)
 		}
-	}
-}
-
-// A run whose context ends while its CLI runs ends the process, and fails with an error wrapping the
-// context's, never a timeout. The stand-in CLI, no AI CLI, says it has started and then sleeps for
-// longer than any test runs, so only its process being ended lets the run return.
-func TestExecCLIRunner_AStoppedRunEndsItsProcess(t *testing.T) {
-	sleep, err := exec.LookPath("sleep")
-	if err != nil {
-		t.Skipf("no sleep to stand in for a CLI: %v", err)
-	}
-	dir := t.TempDir()
-	started := filepath.Join(dir, "started")
-	if err := exec.Command("mkfifo", started).Run(); err != nil {
-		t.Skipf("no mkfifo: %v", err)
-	}
-	cli := filepath.Join(dir, "slow-cli")
-	if err := os.WriteFile(cli, []byte("#!/bin/sh\necho started > "+started+"\nexec "+sleep+" 3600\n"), 0o755); err != nil {
-		t.Fatalf("write the stand-in CLI: %v", err)
-	}
-	run := runFor("claude", domain.DefaultContainmentProfile())
-	run.CLI.Binary, run.CLI.TimeoutSecs, run.Cwd = cli, 3600, dir
-
-	ctx, stop := context.WithCancel(context.Background())
-	failed := make(chan error, 1)
-	go func() {
-		_, err := (execCLIRunner{}).Run(ctx, run, nil)
-		failed <- err
-	}()
-	if _, err := os.ReadFile(started); err != nil {
-		t.Fatalf("waiting for the CLI to start: %v", err)
-	}
-	stop()
-	if err := <-failed; !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "timeout") {
-		t.Errorf("the stopped run = %v, want an error wrapping context.Canceled and no timeout", err)
 	}
 }
 

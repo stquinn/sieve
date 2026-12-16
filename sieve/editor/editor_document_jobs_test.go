@@ -1,7 +1,6 @@
 package editor
 
 import (
-	"context"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -21,7 +20,7 @@ type recordingFiler struct {
 	release chan struct{}
 }
 
-func (r *recordingFiler) EvaluateAndFileDoc(_ context.Context, id string, fileAfter, allowDiscard bool) (ai.FilingOutcome, error) {
+func (r *recordingFiler) EvaluateAndFileDoc(id string, fileAfter, allowDiscard bool) (ai.FilingOutcome, error) {
 	r.mu.Lock()
 	r.seen[id]++
 	r.active++

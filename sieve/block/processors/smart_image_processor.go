@@ -598,7 +598,7 @@ func (p *SmartImageProcessor) DescribeJob(jctx block.JobContext) *block.Processo
 		Label:    "Describing image…",
 		Work: func() (any, error) {
 			logger.Info("smart-image: calling DescribeImage", "block", id, "src", src)
-			desc, err := p.svc.AI.DescribeImage(jctx.Ctx, uuid, src, id)
+			desc, err := p.svc.AI.DescribeImage(uuid, src, id)
 			if err != nil {
 				logger.Warn("smart-image: DescribeImage failed", "block", id, "err", err)
 				return nil, err

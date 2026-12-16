@@ -26,7 +26,7 @@ import (
 // docFiler files a document: EditorService's document-lifecycle jobs call it,
 // synchronously, inside their Work. *ai.AIService is one (SetAI).
 type docFiler interface {
-	EvaluateAndFileDoc(ctx context.Context, id string, fileAfter, allowDiscard bool) (ai.FilingOutcome, error)
+	EvaluateAndFileDoc(id string, fileAfter, allowDiscard bool) (ai.FilingOutcome, error)
 }
 
 // ErrNoNamer is a container whose kind nothing names on demand.
@@ -150,15 +150,6 @@ type PageEditor interface {
 	// RetryBlockJob runs the job of block id in container uuid again, as
 	// notebook.PageJobs says; its progress arrives as editor:block-changed events.
 	RetryBlockJob(uuid, id string) error
-	// StopBlockJob stops the job of block id in container uuid while it is
-	// queued or running: a queued job never runs, a running one has its CLI
-	// ended and its MCP token revoked, and the block settles
-	// block.BlockStatusStopped at once, keeping whatever the run wrote before,
-	// told as its change; what the run does after the stop is not written. In a
-	// chat the exchange next in line then runs. A block whose job this process
-	// is not running (none, one waiting its turn, one already settled) is
-	// refused with ErrNoJobRunning, changing nothing.
-	StopBlockJob(uuid, id string) error
 	// AppendExchange asks question in the open chat uuid and answers the new
 	// exchange, inserted, as the change it made. The question blocks become,
 	// verbatim and in order, the question elements of a new ai-block, made by the
@@ -404,10 +395,6 @@ type openContainers interface {
 // ErrStopped is a hold asked of an EditorService once it has stopped.
 var ErrStopped = errors.New("the editor has stopped")
 
-// ErrNoJobRunning is a stop asked of a block whose job is neither queued nor
-// running.
-var ErrNoJobRunning = errors.New("no job of this block is running")
-
 var _ EditorService = (*editorService)(nil)
 
 // editorService is the EditorService over the containers' services.
@@ -516,34 +503,11 @@ type runningJobs struct {
 
 // jobRun is one claimed run of the job of block id, and the hold on its
 // container it keeps, under the name holder, from its claim until its settle
-// has landed. ctx is the run's context, done once the run is stopped or has
-// ended. The run settles once: by its job's end or by a stop, whichever takes
-// the settle first (settle).
+// has landed.
 type jobRun struct {
-	id      string
-	inst    *ContainerInstance
-	holder  string
-	ctx     context.Context
-	cancel  context.CancelFunc
-	settled atomic.Bool
-}
-
-// newJobRun is a claimed run of the job of block id in inst, held under holder,
-// with a context of its own.
-func newJobRun(id string, inst *ContainerInstance, holder string) *jobRun {
-	ctx, cancel := context.WithCancel(context.Background())
-	return &jobRun{id: id, inst: inst, holder: holder, ctx: ctx, cancel: cancel}
-}
-
-// settle takes the run's one settle and reports whether it was free. The nil
-// run, a job nothing claimed, always settles.
-func (r *jobRun) settle() bool {
-	return r == nil || r.settled.CompareAndSwap(false, true)
-}
-
-// live reports whether the run has not settled; the nil run is live.
-func (r *jobRun) live() bool {
-	return r == nil || !r.settled.Load()
+	id     string
+	inst   *ContainerInstance
+	holder string
 }
 
 // start records that run is claimed.
@@ -1519,9 +1483,7 @@ func (es *editorService) submitDocFiling(id, jobPrefix, label string, fileAfter,
 	es.engine.Submit(services.JobDescriptor{
 		Category: block.CategoryAI,
 		Meta:     domain.JobInfo{JobID: jobPrefix + id, Label: label, DocID: id, SpinTab: spinTab},
-		Work: func() (any, error) {
-			return es.ai.EvaluateAndFileDoc(context.Background(), id, fileAfter, allowDiscard)
-		},
+		Work:     func() (any, error) { return es.ai.EvaluateAndFileDoc(id, fileAfter, allowDiscard) },
 		OnError: func(err error) {
 			logger.Warn("editor: document filing failed", "job", jobPrefix+id, "uuid", id, "err", err)
 		},
@@ -1586,13 +1548,12 @@ func (es *editorService) KeepAndFile(uuid string) {
 // submitBlockJob turns a block ProcessorJob into a JobDescriptor and submits it
 // to the communal engine, guaranteeing Apply-before-finish and finish-once. The
 // wrap lives here because Apply and onDone (the attr-diff/shadow merge) operate
-// on EditorService-owned data. onDone is the caller's finish closure. ctx is the
-// job's run: a job whose run ends while it is queued never runs (JobDescriptor.Ctx).
+// on EditorService-owned data. onDone is the caller's finish closure.
 //
 // INVARIANT: every submitted job has a non-empty Label — a nil DescribeJob is
 // never submitted, and a non-nil ProcessorJob is real async work that MUST label
 // itself for the status bar. An empty Label is a processor programming error.
-func (es *editorService) submitBlockJob(ctx context.Context, job block.ProcessorJob, meta domain.JobInfo, blk *domain.SieveBlock, onDone func(err error)) {
+func (es *editorService) submitBlockJob(job block.ProcessorJob, meta domain.JobInfo, blk *domain.SieveBlock, onDone func(err error)) {
 	if meta.Label == "" {
 		panic(fmt.Sprintf("submitBlockJob: block %q (kind via meta) has an empty Label — a submitted ProcessorJob must declare a non-empty Label", meta.JobID))
 	}
@@ -1600,7 +1561,6 @@ func (es *editorService) submitBlockJob(ctx context.Context, job block.Processor
 	es.engine.Submit(services.JobDescriptor{
 		Category: job.Category,
 		Meta:     meta,
-		Ctx:      ctx,
 		Work:     job.Work,
 		OnFinished: func(result any) {
 			defer es.outstanding.Done()
@@ -2007,10 +1967,10 @@ func (es *editorService) mergeAndReact(uuid string, op block.BlockOp) (blk domai
 
 // DispatchJobIfNeeded checks if the block — a top-level block or an element of one
 // — has status PENDING. If so, it claims the block's run (claimJob) and runs the
-// job in its own goroutine, under the run's context.
+// job in its own goroutine.
 func (es *editorService) DispatchJobIfNeeded(uuid, blockID string) {
-	run := es.claimJob(uuid, blockID)
-	if run == nil {
+	claimed, ok := es.claimJob(uuid, blockID)
+	if !ok {
 		return
 	}
 	// Track the goroutine so a retiring service / a WaitForJobs caller can block
@@ -2020,7 +1980,7 @@ func (es *editorService) DispatchJobIfNeeded(uuid, blockID string) {
 	go func() {
 		defer es.jobsWG.Done()
 		defer es.outstanding.Done()
-		es.RunJob(uuid, run.id, run)
+		es.RunJob(context.Background(), uuid, claimed)
 	}()
 }
 
@@ -2043,28 +2003,28 @@ func (es *editorService) dispatchHeld(uuid, id string) {
 // of container uuid, holding the container from the claim until the run's
 // settle has landed (jobRun), loaded for it when nobody holds it. It notifies
 // the listener of every block the claim changed (ContainerFunctions.claimed), as the
-// top-level block that is it or holds it, saves, and returns the run, which
-// names the block whose job is to run. That is blockID, except in a chat, where
-// the claim may fold the exchanges queued after it into its run and the run is
-// the batch's last. It returns nil when there is nothing to run: the container
+// top-level block that is it or holds it, saves, and returns the id of the
+// block whose job is to run. That is blockID, except in a chat, where the claim
+// may fold the exchanges queued after it into its run and the run is the
+// batch's last. It returns false when there is nothing to run: the container
 // holds no jobs, the block is not PENDING, its kind refuses its job now
 // (block.Registry.AdmitJob), which leaves it PENDING, or a chat refuses it
 // while another exchange is being answered.
-func (es *editorService) claimJob(uuid, blockID string) *jobRun {
+func (es *editorService) claimJob(uuid, blockID string) (string, bool) {
 	done, err := es.enter()
 	if err != nil {
-		return nil
+		return "", false
 	}
 	defer done()
 	holder := es.work("run " + blockID)
 	inst, _, err := es.hold(uuid, holder)
 	if err != nil {
-		return nil
+		return "", false
 	}
 	run := es.claimRun(inst, holder, blockID)
 	if run == nil {
 		es.release(inst, holder)
-		return nil
+		return "", false
 	}
 	jobs, _ := inst.jobs()
 	for _, id := range inst.functions.claimed(inst, run.id) {
@@ -2073,7 +2033,7 @@ func (es *editorService) claimJob(uuid, blockID string) *jobRun {
 		}
 	}
 	_ = inst.functions.save(inst, "explicit")
-	return run
+	return run.id, true
 }
 
 // claimRun marks block blockID of inst DISPATCHED and records its run, which
@@ -2097,7 +2057,7 @@ func (es *editorService) claimRun(inst *ContainerInstance, holder, blockID strin
 	if !ok {
 		return nil
 	}
-	run := newJobRun(claimed.ID, inst, holder)
+	run := &jobRun{id: claimed.ID, inst: inst, holder: holder}
 	es.runs.start(run)
 	return run
 }
@@ -2118,14 +2078,13 @@ func (es *editorService) jobDeadline() time.Time {
 	return time.Now().Add(settings.LongestCLITimeout() + jobDeadlineGrace)
 }
 
-// endRun records that run has settled, or will never run, ends its context and
-// gives up the hold it kept on its container. A nil run, the run of a job
-// nothing claimed, ends nothing.
+// endRun records that run has settled, or will never run, and gives up the hold
+// it kept on its container. A nil run, the run of a job nothing claimed, ends
+// nothing.
 func (es *editorService) endRun(run *jobRun) {
 	if run == nil {
 		return
 	}
-	run.cancel()
 	es.runs.end(run)
 	es.release(run.inst, run.holder)
 }
@@ -2271,32 +2230,6 @@ func (es *editorService) RetryBlockJob(uuid, id string) error {
 	return nil
 }
 
-func (es *editorService) StopBlockJob(uuid, id string) error {
-	run := es.runs.of(id)
-	if run == nil || run.inst.uuid != uuid {
-		return fmt.Errorf("stop-block-job %s: %w", id, ErrNoJobRunning)
-	}
-	stopped := false
-	err := es.holding(uuid, "stop "+id, func(_ *ContainerInstance, jobs block.JobHolder) {
-		if stopped = run.settle(); !stopped {
-			return
-		}
-		// The block is STOPPED before the run is told, so nothing the run does
-		// once told is written into it.
-		defer run.cancel()
-		if blk, ok := jobs.SnapshotBlock(id); ok {
-			es.applyJobUpdate(uuid, id, blk.Kind, map[string]interface{}{"status": block.BlockStatusStopped}, []string{"error"}, true)
-		}
-	})
-	if err == nil && !stopped {
-		err = ErrNoJobRunning
-	}
-	if err != nil {
-		return fmt.Errorf("stop-block-job %s: %w", id, err)
-	}
-	return nil
-}
-
 // RunJob asks the block's processor to DESCRIBE its job (DescribeJob), then routes
 // it through the communal engine via submitBlockJob. The framework owns the
 // lifecycle: the engine runs Work on a per-Category worker pool and drives the job
@@ -2307,16 +2240,8 @@ func (es *editorService) StopBlockJob(uuid, id string) error {
 // Once the settle is written, the block's run ends (endRun), giving up the hold
 // on its container that its claim took, and then the job's Settled runs. The
 // container is held while the job is described (holding).
-//
-// run is the block's claimed run (claimJob), or nil for a job nothing claimed.
-// The job is described with the run's context and its Work is run under it. A
-// run a stop settled first (StopBlockJob) writes nothing more, neither its
-// progress nor its result, and its Settled does not run.
-func (es *editorService) RunJob(uuid, blockID string, run *jobRun) {
-	ctx := context.Background()
-	if run != nil {
-		ctx = run.ctx
-	}
+func (es *editorService) RunJob(ctx context.Context, uuid, blockID string) {
+	run := es.runs.of(blockID)
 	// A run that ends before its job is handed on never settles: it is not running.
 	handedOn := false
 	defer func() {
@@ -2329,8 +2254,8 @@ func (es *editorService) RunJob(uuid, blockID string, run *jobRun) {
 	})
 }
 
-// runJob is RunJob against jobs for run, under ctx, and reports whether the
-// job was handed on to run.
+// runJob is RunJob against jobs for run, the block's claimed run or nil, and
+// reports whether the job was handed on to run.
 func (es *editorService) runJob(ctx context.Context, uuid, blockID string, jobs block.JobHolder, run *jobRun) bool {
 	// One lock: a deep copy of the target block (for Apply to mutate) plus an
 	// immutable ContainerView the job uses to resolve any block by id.
@@ -2351,9 +2276,7 @@ func (es *editorService) runJob(ctx context.Context, uuid, blockID string, jobs 
 	// notify lets the processor push intermediate attr updates mid-job
 	// (e.g. push src immediately after saving, before slow AI describe).
 	notify := func(bID string, partialAttrs map[string]interface{}) {
-		if run.live() {
-			es.applyJobUpdate(uuid, bID, kind, partialAttrs, nil, false)
-		}
+		es.applyJobUpdate(uuid, bID, kind, partialAttrs, nil, false)
 	}
 
 	job := processor.DescribeJob(block.JobContext{
@@ -2378,10 +2301,6 @@ func (es *editorService) runJob(ctx context.Context, uuid, blockID string, jobs 
 	// written for one left with no run. A settle that is written then runs the
 	// job's Settled.
 	finish := func(err error) {
-		if !run.settle() {
-			es.endRun(run)
-			return
-		}
 		var stored bool
 		if err != nil {
 			stored = es.applyJobUpdate(uuid, blockID, kind, map[string]interface{}{
@@ -2413,17 +2332,12 @@ func (es *editorService) runJob(ctx context.Context, uuid, blockID string, jobs 
 	meta := domain.JobInfo{JobID: blockID, Label: job.Label, DocID: uuid, SpinTab: false}
 
 	if es.engine != nil {
-		es.submitBlockJob(ctx, *job, meta, blkCopy, finish)
+		es.submitBlockJob(*job, meta, blkCopy, finish)
 		return true
 	}
 
 	// Fallback for tests where no engine is wired: run the job inline, preserving
-	// Apply-before-finish and finish-once, and as the engine does, never running
-	// a job whose run has ended. A submitted job always has non-nil Work.
-	if err := ctx.Err(); err != nil {
-		finish(err)
-		return true
-	}
+	// Apply-before-finish and finish-once. A submitted job always has non-nil Work.
 	if job.Work != nil {
 		r, e := job.Work()
 		if e != nil {

@@ -38,7 +38,7 @@ func (f *fakeTranscriber) Tier() domain.Tier {
 	return f.tier
 }
 
-func (f *fakeTranscriber) TranscribePage(_ context.Context, _ string, page domain.Address) (domain.PageTranscript, error) {
+func (f *fakeTranscriber) TranscribePage(_ string, page domain.Address) (domain.PageTranscript, error) {
 	f.mu.Lock()
 	f.read = append(f.read, page)
 	during, transcript, err := f.during, f.transcript, f.err
@@ -169,7 +169,7 @@ func (f *fakePageJobs) run(uuid string, p link.ID) error {
 	if !ok {
 		return fmt.Errorf("no page %s", p)
 	}
-	job := f.kind.DescribeJob(block.JobContext{Ctx: context.Background(), UUID: uuid, Block: &pg})
+	job := f.kind.DescribeJob(block.JobContext{UUID: uuid, Block: &pg})
 	return f.runJob(job, func(apply func(*domain.SieveBlock)) {
 		if err := f.notes.updatePage(uuid, p, apply); err != nil {
 			f.t.Errorf("landing the job of page %s: %v", p, err)
@@ -180,7 +180,7 @@ func (f *fakePageJobs) run(uuid string, p link.ID) error {
 // runHeld runs the job of pg, a page held in container uuid, which is no notebook: its Apply lands on
 // pg, which is then all uuid holds.
 func (f *fakePageJobs) runHeld(uuid string, pg *domain.SieveBlock) error {
-	job := f.kind.DescribeJob(block.JobContext{Ctx: context.Background(), UUID: uuid, Block: pg})
+	job := f.kind.DescribeJob(block.JobContext{UUID: uuid, Block: pg})
 	return f.runJob(job, func(apply func(*domain.SieveBlock)) {
 		apply(pg)
 		f.hold(uuid, *pg)
@@ -528,7 +528,7 @@ func TestPageTranscripts_APageMadeFromAnImageIsTranscribedWhereItIsHeld(t *testi
 				if tc.key != "" {
 					pg.Attrs[AttrTranscriptKey] = strings.ReplaceAll(tc.key, "{image}", image)
 				}
-				if job := rig.transcripts.job(context.Background(), doc, pg); job == nil || job.Label != "Transcribing an image" {
+				if job := rig.transcripts.job(doc, pg); job == nil || job.Label != "Transcribing an image" {
 					t.Fatalf("the job is %+v", job)
 				}
 				err := rig.jobs.runHeld(doc, &pg)
@@ -593,7 +593,7 @@ func TestPageTranscripts_AnImagePageTranscribedAgainDropsTheSVGsNothingHolds(t *
 // running already is no failure; any other refusal of the job is the ask's.
 func TestPageTranscripts_APagesJobIsNamedForItsNoteAndPage(t *testing.T) {
 	rig := newTranscriptsRig(t, header("Ideas"), pageAdd(page(1), 0, nil, link.BoundsFixed), strokeAdd(page(1), stroke(1)))
-	if job := rig.transcripts.job(context.Background(), rig.uuid(), rig.page(page(1))); job.Label != "Transcribing Ideas, page 1" || job.Category != block.CategoryAI {
+	if job := rig.transcripts.job(rig.uuid(), rig.page(page(1))); job.Label != "Transcribing Ideas, page 1" || job.Category != block.CategoryAI {
 		t.Errorf("the job is %q in %q", job.Label, job.Category)
 	}
 	refused := errors.New("refused")

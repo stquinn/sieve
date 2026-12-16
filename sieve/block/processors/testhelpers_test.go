@@ -1,7 +1,6 @@
 package processors
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -105,7 +104,7 @@ type recordingRunner struct {
 	last ai.Run
 }
 
-func (r *recordingRunner) Run(_ context.Context, run ai.Run, _ ai.ResponseNote) (string, error) {
+func (r *recordingRunner) Run(run ai.Run, _ ai.ResponseNote) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.last = run

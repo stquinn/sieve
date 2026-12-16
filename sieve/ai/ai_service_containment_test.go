@@ -1,7 +1,6 @@
 package ai
 
 import (
-	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -255,7 +254,7 @@ type captureRunner struct {
 	noted string // what the run's ResponseNote said, asked as the real runner asks it
 }
 
-func (c *captureRunner) Run(_ context.Context, run Run, note ResponseNote) (string, error) {
+func (c *captureRunner) Run(run Run, note ResponseNote) (string, error) {
 	c.run = run
 	if c.err == nil && note != nil {
 		c.noted = note()
@@ -288,7 +287,7 @@ func TestRefineLanguage_ThreadsProfileAndLibraryDir(t *testing.T) {
 	cap := &captureRunner{ret: "go"}
 	svc := &AIService{state: state, prompts: prompts, storePath: "/vault/library", runner: cap}
 
-	lang, err := svc.RefineLanguage(context.Background(), "func main() {}", "", "")
+	lang, err := svc.RefineLanguage("func main() {}", "", "")
 	if err != nil {
 		t.Fatalf("RefineLanguage: %v", err)
 	}
@@ -347,7 +346,7 @@ func TestRefineLanguage_CLIPathOverridesBinaryNotDialect(t *testing.T) {
 	cap := &captureRunner{ret: "go"}
 	svc := &AIService{state: state, prompts: prompts, storePath: "/vault/library", runner: cap}
 
-	if _, err := svc.RefineLanguage(context.Background(), "func main() {}", "", ""); err != nil {
+	if _, err := svc.RefineLanguage("func main() {}", "", ""); err != nil {
 		t.Fatalf("RefineLanguage: %v", err)
 	}
 	if cap.run.CLI.Binary != "/opt/bin/claude-query.sh" {

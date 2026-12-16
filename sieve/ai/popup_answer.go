@@ -1,7 +1,6 @@
 package ai
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -84,7 +83,7 @@ func (p popupAnswer) job(label, typ string, question interface{}, prompt, conten
 		Work: func() (command.Block, error) {
 			title := inv.Title()
 			summary := inv.Summary()
-			answer, err := p.ai.RunBtw(context.Background(), ctx.Attachments.AppendTo(prompt), ctx.SelectedText, content, title, summary, ctx.Exchange)
+			answer, err := p.ai.RunBtw(ctx.Attachments.AppendTo(prompt), ctx.SelectedText, content, title, summary, ctx.Exchange)
 			if err != nil {
 				return command.Block{}, err
 			}

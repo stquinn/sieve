@@ -20,7 +20,7 @@ type NoteDescriber interface {
 	Tier() domain.Tier
 	// DescribeNote describes the note in container uuid from pages, the absolute addresses of
 	// images of its pages in page order, all assets of that container.
-	DescribeNote(ctx context.Context, uuid string, pages []domain.Address) (domain.NoteMetadata, error)
+	DescribeNote(uuid string, pages []domain.Address) (domain.NoteMetadata, error)
 }
 
 // PageImager is the images of notes' pages. PageImages implements it.
@@ -457,7 +457,7 @@ func (n *NoteNamer) describe(uuid string, pages int) (domain.NoteMetadata, error
 		note.asked = n.now()
 	}
 	n.mu.Unlock()
-	return n.describer.DescribeNote(context.Background(), uuid, addresses)
+	return n.describer.DescribeNote(uuid, addresses)
 }
 
 // finished is the job of the note in uuid over with the note described, or found to need no

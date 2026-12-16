@@ -19,12 +19,10 @@ import (
 // so ops-level tests can stub the subprocess (CI has no CLI binaries installed);
 // execCLIRunner is the production implementation that actually spawns the process.
 //
-// The CLI runs for as long as ctx and the run's own timeout allow: once ctx is
-// done the process is ended and Run returns an error wrapping ctx's error. note,
-// when non-nil, is asked once the CLI has exited with a response, and what it
-// says is logged on that response's header.
+// note, when non-nil, is asked once the CLI has exited with a response, and what
+// it says is logged on that response's header.
 type CLIRunner interface {
-	Run(ctx context.Context, run Run, note ResponseNote) (string, error)
+	Run(run Run, note ResponseNote) (string, error)
 }
 
 // CLI is the configured CLI a run spawns. Binary is the executable; Dialect
@@ -62,10 +60,6 @@ type ResponseNote func() string
 // and spawns the CLI subprocess.
 type execCLIRunner struct{}
 
-// cliWaitDelay is how long a killed CLI's output may stay open before Run
-// returns without it.
-const cliWaitDelay = 5 * time.Second
-
 // bearerTokenRe matches the MCP bearer token inside the inline --mcp-config JSON
 // so it can be redacted from the logged command line (the token is a per-run
 // secret; the rest of the command line is safe to log verbatim).
@@ -90,13 +84,9 @@ func floorCwd(cwd, libraryDir string) string {
 //
 // The profile is the containment floor rendered to CLI args (never config
 // files). The note directory is the cwd and needs no grant.
-//
-// The process is killed when parent is done or the run's timeout passes; Run
-// then waits at most cliWaitDelay for the process's output to close, so a child
-// the CLI left holding it cannot keep the run from returning.
-func (r execCLIRunner) Run(parent context.Context, run Run, note ResponseNote) (string, error) {
+func (r execCLIRunner) Run(run Run, note ResponseNote) (string, error) {
 	op, timeoutSecs := run.Task.Name, run.CLI.TimeoutSecs
-	ctx, cancel := context.WithTimeout(parent, time.Duration(timeoutSecs)*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSecs)*time.Second)
 	defer cancel()
 
 	// cwd is never unset: an AI op always operates on a note/buffer, or failing
@@ -108,7 +98,6 @@ func (r execCLIRunner) Run(parent context.Context, run Run, note ResponseNote) (
 	args := run.args()
 
 	cmd := exec.CommandContext(ctx, run.CLI.Binary, args...)
-	cmd.WaitDelay = cliWaitDelay
 	cmd.Stdin = bytes.NewBufferString(run.stdin())
 	if run.Cwd != "" {
 		cmd.Dir = run.Cwd
@@ -131,10 +120,6 @@ func (r execCLIRunner) Run(parent context.Context, run Run, note ResponseNote) (
 	err := cmd.Run()
 	elapsedMs := time.Since(started).Milliseconds()
 
-	if stopped := parent.Err(); err != nil && stopped != nil {
-		logger.Info("ai cli stopped ▸ "+op, "cli", run.CLI.Binary, "elapsed_ms", elapsedMs)
-		return "", fmt.Errorf("cli stopped: %w", stopped)
-	}
 	if ctx.Err() == context.DeadlineExceeded {
 		logger.Error("ai cli FAILED ▸ "+op, "cli", run.CLI.Binary, "timeout_s", timeoutSecs, "elapsed_ms", elapsedMs)
 		return "", fmt.Errorf("cli timeout after %d seconds", timeoutSecs)

@@ -136,7 +136,7 @@ func (k InkPageKind) DescribeJob(ctx block.JobContext) *block.ProcessorJob {
 	if k.transcripts == nil {
 		return nil
 	}
-	return k.transcripts.job(ctx.Ctx, ctx.UUID, *ctx.Block)
+	return k.transcripts.job(ctx.UUID, *ctx.Block)
 }
 
 // InitAttrs is overrides with id pinned.
@@ -365,7 +365,7 @@ func (k InkPageKind) Due(page *domain.SieveBlock) bool {
 // waiting or being transcribed is left as it is.
 func (k InkPageKind) MarkDue(page *domain.SieveBlock) {
 	switch k.Status(page) {
-	case block.BlockStatusComplete, block.BlockStatusError, block.BlockStatusTimeout, block.BlockStatusStopped:
+	case block.BlockStatusComplete, block.BlockStatusError, block.BlockStatusTimeout:
 	default:
 		return
 	}

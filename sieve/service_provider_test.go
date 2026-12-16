@@ -664,7 +664,7 @@ type transcribingCLI struct {
 	tasks []string
 }
 
-func (c *transcribingCLI) Run(_ context.Context, run ai.Run, _ ai.ResponseNote) (string, error) {
+func (c *transcribingCLI) Run(run ai.Run, _ ai.ResponseNote) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.tasks = append(c.tasks, run.Task.Name)
