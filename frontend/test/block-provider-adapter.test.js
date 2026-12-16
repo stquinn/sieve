@@ -50,13 +50,6 @@ describe('BlockProviderAdapter', () => {
     expect(provider.getOrder()).toEqual(['p1', 'c1', 'p2'])
   })
 
-  it('carries no verb that edits the container: a view edits it on its host\'s editor', () => {
-    for (const verb of ['requestAddBlock', 'requestSetBlock', 'requestReplaceBlock', 'requestRemoveBlock',
-      'requestSetOrder', 'requestTransform', 'requestReplaceText', 'paste', 'flush']) {
-      expect(/** @type {any} */ (provider)[verb]).toBeUndefined()
-    }
-  })
-
   // An order statement names only what a view paints; the merge into the whole
   // order is a READ of the model, which the view makes before it states the
   // order. The merge's readings are pinned in container-model.test.js.

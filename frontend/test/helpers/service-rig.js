@@ -183,8 +183,8 @@ export function fakeBinding(binding, answers) {
 
 /**
  * The verbs EditorService.Ordered answers: the methods of Go's OrderedVerbs
- * (sieve/editor/editor_service.go), which TestPageEditor_EveryVerbIsOrderedOrImmediate
- * pins on the Go side.
+ * (sieve/editor/editor_service.go). TestPageEditor_EveryVerbIsOrderedOrImmediate
+ * reads this list and fails when it is not those methods.
  */
 export const ORDERED_VERBS = Object.freeze(['AppendExchange', 'ApplyOp', 'Drop', 'EnterMarkdown', 'EnterWysiwyg', 'ExportAs', 'Extract', 'Flush', 'Load', 'Paste', 'PasteSlice', 'Place', 'ReplaceText', 'Restore', 'SetFeature', 'UpdateMarkdown'])
 

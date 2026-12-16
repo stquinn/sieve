@@ -31,7 +31,7 @@
 // link names, through the LensHost's editor (BlockJob),
 // offered while the notebook can transcribe. The copy's block is a cache of the
 // CACHED attrs: each time the source is taken and the block's differ from it,
-// or the block holds a job's state or error, one write through the provider
+// or the block holds a job's state or error, one write on the host's editor
 // puts the source's CACHED attrs in the block and clears its status and error
 // (#cache). The transcript differs when its key does, or when the source holds
 // none and the block one. The source is taken, the block written, and only
@@ -71,7 +71,7 @@
 // `view` attr (PageView): the mode chosen, and a fixed page's scale and scroll
 // or a whiteboard's window. It opens as its view says, and with none at its
 // defaults: a fixed page whole within its frame, a whiteboard framing its ink.
-// The view is written through the provider when a gesture ends (a run of the
+// The view is written on the host's editor when a gesture ends (a run of the
 // wheel settling, a drag or pinch released, a control pressed, the mode
 // chosen), and only when it changed; a read-only page, or one with no provider,
 // keeps it for its own life and writes nothing (BlockRenderer._pushAttrs). A

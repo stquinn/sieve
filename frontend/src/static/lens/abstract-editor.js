@@ -764,13 +764,13 @@ export class AbstractEditor extends Lens {
    * Hands the container the whole raw buffer this lens holds — the whole-content
    * flavour of `flush` — on the host's editor (`UpdateMarkdown`). Deliberately
    * NOT `setContents`: that means "re-parse this", and a half-typed break-glass
-   * buffer must not be re-parsed. A host whose editor keeps no buffer keeps
-   * nothing.
+   * buffer must not be re-parsed. A lens that cannot edit its container's
+   * blocks, or a host whose editor keeps no buffer, hands over nothing.
    * @param {string} raw
    */
   setRawContent(raw) {
     const editor = this.#lensHost.editor
-    if (typeof editor?.UpdateMarkdown !== 'function') return
+    if (!this.canEditBlocks || typeof editor?.UpdateMarkdown !== 'function') return
     EditorCall.settle(editor.UpdateMarkdown(this.#uuid, raw || ''), 'hand-over of the buffer of ' + this.#uuid)
   }
 
@@ -1237,7 +1237,8 @@ export class AbstractEditor extends Lens {
    * Hands the provider any edit the surface's debounce still holds, then saves
    * the container on the host's editor (`Flush`), queued behind those edits. Both
    * are asked before this returns and neither is awaited: the save announces
-   * itself as a `container-updated`. A host with no editor saves nothing. The
+   * itself as a `container-updated`. A lens that cannot edit its container's
+   * blocks, or a host with no editor, saves nothing. The
    * returned promise is already settled.
    * @returns {Promise<unknown>}
    */
@@ -1245,7 +1246,7 @@ export class AbstractEditor extends Lens {
     const s = this.#surface
     if (s) s.flushPending()
     const editor = this.#lensHost.editor
-    if (typeof editor?.Flush === 'function') EditorCall.settle(editor.Flush(this.#uuid), 'save of ' + this.#uuid)
+    if (this.canEditBlocks && typeof editor?.Flush === 'function') EditorCall.settle(editor.Flush(this.#uuid), 'save of ' + this.#uuid)
     return Promise.resolve()
   }
 

@@ -10,7 +10,9 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
+	"regexp"
 	"sieve/ident"
 	"sieve/sieve/ai"
 	"sieve/sieve/block"
@@ -2521,5 +2523,24 @@ func TestPageEditor_EveryVerbIsOrderedOrImmediate(t *testing.T) {
 	}
 	if got := es.Ordered(); !slices.Equal(got, want) || len(got) == 0 {
 		t.Errorf("Ordered() = %v, want %v", got, want)
+	}
+
+	// The page's tests answer Ordered from a list of their own: it is these verbs.
+	const rig = "../../frontend/test/helpers/service-rig.js"
+	src, err := os.ReadFile(rig)
+	if err != nil {
+		t.Fatalf("read %s: %v", rig, err)
+	}
+	list := regexp.MustCompile(`ORDERED_VERBS = Object\.freeze\(\[([^\]]*)\]\)`).FindSubmatch(src)
+	if list == nil {
+		t.Fatalf("%s declares no ORDERED_VERBS list", rig)
+	}
+	var faked []string
+	for _, name := range regexp.MustCompile(`'(\w+)'`).FindAllSubmatch(list[1], -1) {
+		faked = append(faked, string(name[1]))
+	}
+	slices.Sort(faked)
+	if !slices.Equal(faked, want) {
+		t.Errorf("%s ORDERED_VERBS = %v, want the ordered verbs %v", rig, faked, want)
 	}
 }

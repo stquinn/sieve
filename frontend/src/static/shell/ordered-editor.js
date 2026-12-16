@@ -39,6 +39,7 @@ export class OrderedEditor {
   /** @type {CallChain} */ #chain = new CallChain()
   /** @type {ReadonlySet<string>|null} the ordered verbs, once Go has answered */ #ordered = null
   /** @type {Promise<void>} settles once #ordered is known */ #known
+  /** @type {number} calls made before #ordered was known and not yet sent on */ #waiting = 0
   /** @type {Map<string, Function>} verb name → the function `editor` answers for it */ #verbs = new Map()
   /** @type {Map<string, Function>} verb name → the function the editor `across` hands answers for it */ #unqueued = new Map()
   /** @type {EditorBindings} */ #editor
@@ -75,8 +76,20 @@ export class OrderedEditor {
    * @returns {Promise<T>}
    */
   across(uuids, call) {
-    if (!this.#ordered) return this.#known.then(() => this.across(uuids, call))
-    return this.#chain.enqueueAcross(uuids, () => call(this.#turn))
+    return this.#whenKnown(() => this.#chain.enqueueAcross(uuids, () => call(this.#turn)))
+  }
+
+  /**
+   * Runs `go` once Go has said which verbs are ordered, after every call that
+   * was made before it: a call made while earlier ones still wait, waits behind
+   * them.
+   * @template T
+   * @param {() => Promise<T>} go @returns {Promise<T>}
+   */
+  #whenKnown(go) {
+    if (this.#ordered && this.#waiting === 0) return go()
+    this.#waiting++
+    return this.#known.then(() => { this.#waiting--; return go() })
   }
 
   /** The bound editor with each verb `name` answered by `verb(name)`.
@@ -104,9 +117,8 @@ export class OrderedEditor {
 
   /** @param {string} name @param {any[]} args @returns {Promise<any>} */
   #call(name, args) {
-    if (!this.#ordered) return this.#known.then(() => this.#call(name, args))
     const call = () => this.#applied(name, args)
-    return this.#ordered.has(name) ? this.#chain.enqueue(args[0], call) : call()
+    return this.#whenKnown(() => (/** @type {ReadonlySet<string>} */ (this.#ordered)).has(name) ? this.#chain.enqueue(args[0], call) : call())
   }
 
   /** Makes the call of verb `name` now, and answers its answer once it is

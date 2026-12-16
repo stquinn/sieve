@@ -29,7 +29,9 @@ A mount is a HOST verb: `MountBinding` binds one uuid, hands the lens a provider
 container's model, and the lens reads-and-paints on `onChanged` — so the ORIGIN of a mutation (a
 lens verb, a menu, an AI job, the watcher) is indistinguishable by construction.
 
-Lenses are transport-blind: a lens reaches Go only through the provider it was handed. A bound
+Lenses are transport-blind: a lens reads its container from the provider it was handed and calls
+Go on the bound services its host carries (`host.editor`, `host.desktop`), knowing nothing of where
+they came from. A bound
 call is made by `container/` and `shell/` alone, through `ServiceContext`; what Go tells the page
 reaches it as a typed Wails event through `DesktopBridge`. The `fetch` left is the shell's, for
 the fragments Go renders.
@@ -127,7 +129,9 @@ It imports nothing but the generated models. What each package may import is one
   are the wall: the model, read, over (model, `DocumentService`, the bound services), computing
   nothing. No provider edits its container: a view does, on its host's `editor`. A provider keeps
   a verb only for what is not an edit of the container's blocks. `BlockProviderAdapter` is a
-  document's provider: `setContents`, and spelling answered from `DocumentService.spelling`.
+  document's provider: spelling answered from `DocumentService.spelling`, and `setContents`, the
+  one edit a provider makes, because it is two verbs that must reach Go as one turn
+  (`OrderedEditor.across`), which a lens is not given.
   `ProviderAdapter` delivers every container's feed, and a kind's adapter decides which of its
   events (a notebook's `notebook:ink`) become feed events.
 - `InMemoryContainerProvider` (`in-memory-container-provider.js`) is the composer's draft: its

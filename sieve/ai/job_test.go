@@ -63,8 +63,8 @@ func TestJob_Stop(t *testing.T) {
 				}
 				close(release)
 				err := <-done
-				if tc.stopFirst && !errors.Is(err, services.ErrJobStopped) {
-					t.Errorf("Run = %v, want ErrJobStopped", err)
+				if !errors.Is(err, services.ErrJobStopped) {
+					t.Errorf("Run = %v, want ErrJobStopped: a job stopped before its work returned is stopped, whatever the work answered", err)
 				}
 				_, stops, forgotten := runner.seen()
 				if worked != tc.wantWork || !slices.Equal(stops, tc.wantStops) {

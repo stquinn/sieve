@@ -65,7 +65,7 @@ describe('BlockLens', () => {
     lens.setRawContent('raw')
     await lens.flushSave()
     expect(await lens.setMode('markdown')).toBe(false)
-    const edits = ['ApplyOp', 'ReplaceText', 'Paste', 'Place', 'PasteSlice', 'Drop', 'Extract', 'AppendExchange']
+    const edits = ['ApplyOp', 'ReplaceText', 'Paste', 'Place', 'PasteSlice', 'Drop', 'Extract', 'AppendExchange', 'UpdateMarkdown', 'Flush']
     expect(edits.filter((verb) => lensHost.editor[verb].mock.calls.length)).toEqual([])
   })
 

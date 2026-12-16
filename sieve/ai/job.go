@@ -28,9 +28,10 @@ func NewJob(ai *AIService, id string, work func() (any, error)) *Job {
 	return &Job{JobBase: services.JobBase{JobID: id}, ai: ai, work: work}
 }
 
-// Run runs the job's work, unless the job was stopped first, which runs nothing
-// and fails with services.ErrJobStopped. Once the work has returned, runs a
-// stop marked stopped are forgotten (AIService.ForgetRun).
+// Run runs the job's work, unless the job was stopped first, which runs nothing.
+// A job stopped before its work returned fails with services.ErrJobStopped
+// whatever the work answered. Once the work has returned, runs a stop marked
+// stopped are forgotten (AIService.ForgetRun).
 func (j *Job) Run() (any, error) {
 	j.mu.Lock()
 	if j.stopped {
@@ -40,7 +41,14 @@ func (j *Job) Run() (any, error) {
 	j.running = true
 	j.mu.Unlock()
 	defer j.end()
-	return j.work()
+	result, err := j.work()
+	j.mu.Lock()
+	stopped := j.stopped
+	j.mu.Unlock()
+	if stopped {
+		return nil, fmt.Errorf("job %s: %w", j.ID(), services.ErrJobStopped)
+	}
+	return result, err
 }
 
 // end ends the job's running and forgets the runs a stop marked.
